@@ -101,6 +101,18 @@ test("#613: neutral surfaces and text stay near-neutral warm gray in both scheme
     assert.ok(C >= 0.0035 && C <= 0.0065, `${scheme} ${name} (${hex}) chroma ${C.toFixed(4)} out of neutral warm-gray range`);
     assert.ok(h >= 55 && h <= 85, `${scheme} ${name} (${hex}) hue ${h.toFixed(1)} drifted from warm ~70`);
   }
+  const orb = (scope, name) => parseFloat(scope.match(new RegExp(`${name}:\\s*([\\d.]+)%`))[1]) / 100;
+  const darkRoot = css.match(/:root \{([^}]*)\}/)[1];
+  const kourai = JSON.parse(readFileSync(new URL("fleet/themes/kourai.json", import.meta.url), "utf8")).backdrop;
+  for (const [scheme, wall, glow, alpha] of [
+    ["dark", token("--wall-bg"), kourai.glow, orb(darkRoot, "--bg-orb1-alpha")],
+    ["dark", token("--wall-bg"), kourai.secondary, orb(darkRoot, "--bg-orb2-alpha")],
+    ["light", lt("--wall-bg"), kourai.glow, orb(lightRoot, "--bg-orb1-alpha")],
+    ["light", lt("--wall-bg"), kourai.secondary, orb(lightRoot, "--bg-orb2-alpha")],
+  ]) {
+    const { C } = oklch(mixOklab(wall, glow, alpha));
+    assert.ok(C <= 0.01, `${scheme} backdrop orb peak (${glow} at ${alpha * 100}% on ${wall}) chroma ${C.toFixed(4)} > 0.01`);
+  }
 });
 
 test("the primary button's label holds 4.5:1 at rest and on hover, in both schemes", () => {
