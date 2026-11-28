@@ -369,9 +369,9 @@ function jumpable(s, native) {
 }
 
 /** The Open terminal button's resting and hover backgrounds (wall.css --button-bg, --button-hover); a style test keeps them equal. */
-export const BUTTON_BGS = ["#2c241a", "#372d21"];
+export const BUTTON_BGS = ["#272523", "#312f2d"];
 /** The light scheme's card, wall and button surfaces (wall.css, prefers-color-scheme: light); a style test keeps them equal. */
-export const LIGHT_SURFACES = ["#fbf6ec", "#f5eee1", "#efe6d6", "#f1e6d3", "#e8dac2"];
+export const LIGHT_SURFACES = ["#f9f6f3", "#f1eeeb", "#eae7e4", "#ebe8e5", "#dedbd8"];
 /**
  * The comfortable card's header band (wall.css): its plate, its light (a glow
  * and rays, each at most this strong), the mask that lets only `underText` of
@@ -379,7 +379,7 @@ export const LIGHT_SURFACES = ["#fbf6ec", "#f5eee1", "#efe6d6", "#f1e6d3", "#e8d
  * character's light, and a quiet card's dim light. A style test keeps these
  * equal to the stylesheet's.
  */
-export const BAND = { plate: "#1a140d", glow: 0.62, rays: 0.16, underText: 0.15, needs: "#e69f00", dimWith: "#4a4034", dimShare: 0.3 };
+export const BAND = { plate: "#171513", glow: 0.62, rays: 0.16, underText: 0.15, needs: "#e69f00", dimWith: "#43413f", dimShare: 0.3 };
 const LIGHT_AT_TEXT = (1 - (1 - BAND.glow) * (1 - BAND.rays)) * BAND.underText;
 
 /** The brightest the band gets under its text, in each light a character's card can wear: its own, needs-you, quiet. */
@@ -392,7 +392,7 @@ const accentInk = (accent) => {
   if (!inks.has(accent)) inks.set(accent, readableOn(accent, bandGrounds(accent)));
   return inks.get(accent);
 };
-// On parchment the same character keeps its hue, deepened just until its edge, chips and marker hold 3:1.
+// On the light scheme the same character keeps its hue, deepened just until its edge, chips and marker hold 3:1.
 const lightEdges = new Map();
 export const accentLight = (accent) => {
   if (!lightEdges.has(accent)) lightEdges.set(accent, readableOn(accent, LIGHT_SURFACES, 3));

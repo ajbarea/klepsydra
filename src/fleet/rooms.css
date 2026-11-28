@@ -1,9 +1,9 @@
 /* Needs you and Agents (#386): the header pills, the Needs you room in its
    three layouts (body[data-layout] B, D, E), the wall's status lanes, the
-   toast and the phone's tabs. The wall's own tokens throughout: bronze, with
-   amber only where something waits on you. */
+   toast and the phone's tabs. The wall's own tokens throughout: neutral warm
+   gray, with amber only where something waits on you. */
 
-/* Header pills: Needs you amber while anything waits, bronze at zero. */
+/* Header pills: Needs you amber while anything waits, neutral at zero. */
 .rooms-nav { display: flex; gap: var(--space-3); align-items: center; }
 .room-pill {
   display: inline-flex; align-items: center; gap: var(--space-3);

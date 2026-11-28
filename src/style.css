@@ -6,23 +6,23 @@
   --bar-radius: 999px;
 
   /* Fill ramp: the colour at 0%, at the midpoint, and at 100%. */
-  --ramp-low: #d9c6a5;   /* parchment: calm (#247: klepsydra is warm bronze, never blue) */
+  --ramp-low: #d9c6a5;   /* parchment: calm (#247: klepsydra never uses blue for healthy) */
   --ramp-mid: #eab308;   /* yellow */
   --ramp-high: #ef4444;  /* red    */
   --ramp-mid-at: 60;     /* blend: where --ramp-mid sits; bands: yellow starts */
   --ramp-high-at: 85;    /* bands only: where red takes over */
   --ramp-mode: bands;    /* blend | bands */
 
-  --track: #322a1f;
+  --track: #2d2b29;
   --panel-alpha: 0.85;  /* the background opacity setting (#438, opacity.js) sets it */
-  --panel-bg: rgb(20 16 11 / var(--panel-alpha));
-  --panel-solid: #14100b; /* --panel-bg's colour, opaque: a spent pip's notch */
+  --panel-bg: rgb(18 16 14 / var(--panel-alpha));
+  --panel-solid: #12100e; /* --panel-bg's colour, opaque: a spent pip's notch */
   --panel-radius: 10px;
   --panel-pad-y: 8px;
   --panel-pad-x: 12px;
 
-  --text: #f2eadf;
-  --text-dim: #b9a993;  /* the wall's dim: the gauge's old #a09079 was too faint see-through */
+  --text: #edeae7;
+  --text-dim: #b3b0ad;
   --route: #f3ead7;     /* ivory: the one route mark, never a status hue (#421) */
   --font: ui-sans-serif, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   --size-label: 13px;
@@ -33,7 +33,7 @@
   --waiting-opacity: 0.38;
 
   --grip-width: 12px;
-  --grip-dot: #74624c;
+  --grip-dot: #686664;
   --grip-dot-hover: #d9c6a5;
 
   /* Fleet strip: a portrait per Claude Code session, right of the gauge. */
@@ -51,20 +51,20 @@
   --pip-lead-h: 15px;
 }
 
-/* The light scheme: the wall's parchment tokens (#421 mockups). */
+/* The light scheme: the wall's neutral warm-gray tokens (#613). */
 @media (prefers-color-scheme: light) {
   :root {
-    --track: #e8dcc8;
-    --panel-bg: rgb(251 246 236 / var(--panel-alpha));
-    --panel-solid: #fbf6ec;
-    --text: #2b2118;
-    --text-dim: #64533f;
-    --route: #2b2118;
+    --track: #e0ddda;
+    --panel-bg: rgb(249 246 243 / var(--panel-alpha));
+    --panel-solid: #f9f6f3;
+    --text: #242220;
+    --text-dim: #545250;
+    --route: #242220;
     --ramp-low: #6a5640;
     --ramp-mid: #9a6b00;
     --ramp-high: #b3261e;
-    --grip-dot: #a8957a;
-    --grip-dot-hover: #2b2118;
+    --grip-dot: #9a9794;
+    --grip-dot-hover: #242220;
   }
 }
 
@@ -74,15 +74,15 @@
 :root[data-ink="full"] #panel { --text-dim: var(--text); }
 @media (prefers-color-scheme: light) {
   /* A light panel half see-through over a dark desktop needs its darkest ink. */
-  :root[data-ink="full"] #panel { --text: #120c07; --text-dim: #120c07; --route: #120c07; }
+  :root[data-ink="full"] #panel { --text: #100e0c; --text-dim: #100e0c; --route: #100e0c; }
 }
 /* Halo: the panel no longer carries the text, in either scheme. Light ink
    with a dark halo, never a light one, and a ramp bright enough over it. A
    spent pip's notch is the halo's black, not the missing panel's colour. */
 :root[data-ink="halo"] #panel {
   --panel-solid: #000;
-  --text: #f7f1e6;
-  --text-dim: #efe6d6;
+  --text: #f5f2ef;
+  --text-dim: #eae7e4;
   --route: #ffffff;
   --track: rgb(0 0 0 / 0.45);
   --ramp-low: #f3e6cc;
@@ -342,7 +342,7 @@ html, body {
   padding: calc(2px * var(--scale)) calc(10px * var(--scale));
   border-radius: 999px;
   background: rgba(0, 0, 0, 0.78);
-  color: #f2eadf;
+  color: #edeae7;
   font-size: calc(var(--size-sub) * var(--scale));
   font-variant-numeric: tabular-nums;
   opacity: 0;
