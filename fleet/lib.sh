@@ -1406,11 +1406,14 @@ id_has_room() { # ID NOW
 
 # The config folder to start on at NOW: the first logged-in folder in
 # FLEET_ACCOUNTS with room (id_has_room: a spent weekly window reads as a full
-# five-hour one once that lapses); when none has room, the one with the most,
-# the five-hour window first, then the weekly. Prints nothing when none is
-# logged in. Heph's order is FLEET_ACCOUNTS=$FLEET_HEPH_ACCOUNTS.
+# five-hour one once that lapses); when none has room, the one with the most:
+# the tighter of its two windows first (either at its limit blocks every
+# request, so a spent week is no room however empty the five hours), then the
+# weekly window (it resets later), then the five-hour. Prints nothing when none
+# is logged in.
+# Heph's order is FLEET_ACCOUNTS=$FLEET_HEPH_ACCOUNTS.
 best_account() { # NOW
-  local dir id five seven best="" best_five=-1 best_seven=-1
+  local dir id five seven low best="" best_low=0 best_five=0 best_seven=0
   for dir in $FLEET_ACCOUNTS; do
     id=$(account_of "$dir") || continue
     if id_has_room "$id" "$1"; then
@@ -1418,8 +1421,9 @@ best_account() { # NOW
       return
     fi
     read -r five seven <<<"$(headroom "$id" "$1")"
-    if (( five > best_five || (five == best_five && seven > best_seven) )); then
-      best=$dir best_five=$five best_seven=$seven
+    low=$(( five < seven ? five : seven ))
+    if [[ -z $best ]] || (( low > best_low || (low == best_low && (seven > best_seven || (seven == best_seven && five > best_five))) )); then
+      best=$dir best_low=$low best_five=$five best_seven=$seven
     fi
   done
   printf '%s' "$best"

@@ -2069,6 +2069,15 @@ check "a folder not logged in is never picked" "$(best_account "$now")" "$work/c
 jq -n --argjson r "$((now + 3600))" '{label: "RIT", windows: {five_hour: {used_percentage: 0, resets_at: $r}, seven_day: {used_percentage: 100, resets_at: ($r + 86400)}}}' >"$KLEPSYDRA_DIR/accounts/b/s.json"
 login b; jq -n --argjson r "$((now + 3600))" '{label: "Personal", windows: {five_hour: {used_percentage: 40, resets_at: $r}, seven_day: {used_percentage: 50, resets_at: $r}}}' >"$KLEPSYDRA_DIR/accounts/a/s.json"
 check "review 2B: an account whose week is spent is not picked over one with room" "$(best_account "$now")" "$work/cfg-a"
+jq -n --argjson r "$((now + 3600))" '{label: "Personal", windows: {five_hour: {used_percentage: 7, resets_at: $r}, seven_day: {used_percentage: 96, resets_at: ($r + 86400)}}}' >"$KLEPSYDRA_DIR/accounts/a/s.json"
+check "11-29: with none in room, a spent week loses to a week near its end, however empty its five hours" "$(best_account "$now")" "$work/cfg-a"
+check "11-29: Heph's order too (fleet recover started him on the spent account)" "$(FLEET_ACCOUNTS=$FLEET_HEPH_ACCOUNTS best_account "$now")" "$work/cfg-a"
+jq -n --argjson r "$((now + 3600))" '{label: "Personal", windows: {five_hour: {used_percentage: 100, resets_at: $r}, seven_day: {used_percentage: 50, resets_at: ($r + 86400)}}}' >"$KLEPSYDRA_DIR/accounts/a/s.json"
+check "11-29 review: both at 0, the spent five hours beat the spent week, in either order" \
+  "$(best_account "$now") $(FLEET_ACCOUNTS=$FLEET_HEPH_ACCOUNTS best_account "$now")" "$work/cfg-a $work/cfg-a"
+jq -n --argjson r "$((now + 3600))" '{label: "Personal", windows: {five_hour: {used_percentage: 300, resets_at: $r}}}' >"$KLEPSYDRA_DIR/accounts/a/s.json"
+logout b
+check "11-29 review: a logged-in account is picked however far past its limit it reads" "$(best_account "$now")" "$work/cfg-a"
 logout b
 login b
 reading a Personal 100 1000; reading b RIT 10 2000
