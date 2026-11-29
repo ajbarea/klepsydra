@@ -129,8 +129,9 @@ succeeds=""
 pin=""
 [[ $voice =~ ^[a-z0-9_+().-]+$ ]] && pin="KERYX_VOICE=$(printf '%q' "$voice") "
 cmd="$(fleet_oom_floor)env -u KERYX_ENABLED -u KERYX_VOICE -u KLEPSYDRA_WORKER ${NO_KEY_ENV}$(config_env "$account")$(fleet_oom_env)${pin}KLEPSYDRA_AGENT=$(printf '%q' "$name") ${succeeds}${settings:+KLEPSYDRA_WORKER=1 }CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=2 ${FLEET_CLAUDE:-claude} --session-id $sid${settings:+ --settings $(printf '%q' "$settings")} $* --remote-control $(printf '%q' "$name") \"\$(cat -- $(printf '%q' "$txt"))\""
-tmax="" role=""
+tmax="" slice_role=""
 if [[ ${FLEET_SCOPE:-1} != 0 ]]; then
+  slice_role=$role
   # A task cap of its own (#289): inherited, it was DefaultTasksMax, and on
   # 11-03 one worker's scope filled it and its claude aborted.
   tasks=""
@@ -186,7 +187,7 @@ marker=$FLEET_STATE/launching/$pane
 [[ ${FLEET_KEEP_MARK:-0} == 1 ]] || trap 'rm -f -- "${marker:?}"' EXIT
 trap 'exit 143' TERM INT
 exec 8>&-
-flog INFO "window opened" name="$name" pane="$pane" account="$account" tasks_max="${tmax:-none}" slice="${role:-none}" took_s="$(took)"
+flog INFO "window opened" name="$name" pane="$pane" account="$account" tasks_max="${tmax:-none}" slice="${slice_role:-none}" took_s="$(took)"
 # The brief went in as claude's first prompt, and Remote Control came up with
 # it (#315). The session's transcript says when the brief was taken (its first
 # prompt record) and whether Remote Control is on; the screen only shows a limit.
