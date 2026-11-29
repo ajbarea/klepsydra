@@ -1097,6 +1097,10 @@ fleet_pane_of() { # SID
 FLEET_DEFAULT_CONFIG=${FLEET_DEFAULT_CONFIG:-$HOME/.claude}
 FLEET_ACCOUNTS=${FLEET_ACCOUNTS:-$FLEET_DEFAULT_CONFIG $HOME/.claude-rit}
 FLEET_ROOM_PCT=${FLEET_ROOM_PCT:-90} # a five-hour window used past this has no room
+# The last FLEET_WEEK_RESERVE_PCT of each account's week is Heph's: workers see
+# no room in it, so they cannot spend what the orchestrator needs to steer.
+FLEET_WEEK_RESERVE_PCT=${FLEET_WEEK_RESERVE_PCT:-5}
+[[ $FLEET_WEEK_RESERVE_PCT =~ ^(0|[1-9][0-9]?)$ ]] || FLEET_WEEK_RESERVE_PCT=5
 # FLEET_ACCOUNTS is also the workers' preference order (#175): the first folder
 # with room is used, whatever the others' room, so the RIT Team seat (no weekly
 # cap) is spent first. A pane moved off its role's first folder moves back once
@@ -1397,21 +1401,26 @@ headroom() { # ID NOW (a window at a limit seen on it is 0, #319)
 }
 
 # Whether account ID has room to work at NOW: its five-hour window under
-# FLEET_ROOM_PCT used and its weekly one under 95%.
+# FLEET_ROOM_PCT used and more of its week left than FLEET_WEEK_RESERVE_PCT.
 id_has_room() { # ID NOW
   local five seven
   read -r five seven <<<"$(headroom "$1" "$2")"
-  (( five > 100 - FLEET_ROOM_PCT && seven > 5 ))
+  (( five > 100 - FLEET_ROOM_PCT && seven > FLEET_WEEK_RESERVE_PCT ))
 }
+
+# Run an account helper as Heph: his own order, and the weekly reserve open to him.
+as_heph() { FLEET_ACCOUNTS=$FLEET_HEPH_ACCOUNTS FLEET_WEEK_RESERVE_PCT=0 "$@"; } # CMD ARGS...
 
 # The config folder to start on at NOW: the first logged-in folder in
 # FLEET_ACCOUNTS with room (id_has_room: a spent weekly window reads as a full
 # five-hour one once that lapses); when none has room, the one with the most:
 # the tighter of its two windows first (either at its limit blocks every
 # request, so a spent week is no room however empty the five hours), then the
-# weekly window (it resets later), then the five-hour. Prints nothing when none
-# is logged in.
-# Heph's order is FLEET_ACCOUNTS=$FLEET_HEPH_ACCOUNTS.
+# weekly window (it resets later), then the five-hour. A spent window counts
+# as 0 however far past its limit, and a week inside the reserve as -1, so a
+# worker waits on a spent account rather than take Heph's reserve (with every
+# account inside it, the best of those). Prints nothing when none is logged
+# in. Heph's pick is as_heph best_account.
 best_account() { # NOW
   local dir id five seven low best="" best_low=0 best_five=0 best_seven=0
   for dir in $FLEET_ACCOUNTS; do
@@ -1421,6 +1430,8 @@ best_account() { # NOW
       return
     fi
     read -r five seven <<<"$(headroom "$id" "$1")"
+    (( five < 0 )) && five=0
+    if (( seven <= 0 )); then seven=0; elif (( seven <= FLEET_WEEK_RESERVE_PCT )); then seven=-1; fi
     low=$(( five < seven ? five : seven ))
     if [[ -z $best ]] || (( low > best_low || (low == best_low && (seven > best_seven || (seven == best_seven && five > best_five))) )); then
       best=$dir best_low=$low best_five=$five best_seven=$seven
@@ -1450,7 +1461,7 @@ back_room() { # ID NOW
   local five seven
   reading_of "$1" >/dev/null || return 1
   read -r five seven <<<"$(headroom "$1" "$2")"
-  (( five >= FLEET_BACK_ROOM_PCT && seven > 5 ))
+  (( five >= FLEET_BACK_ROOM_PCT && seven > FLEET_WEEK_RESERVE_PCT ))
 }
 
 # The config folder the orchestrator runs on: his live session's process's

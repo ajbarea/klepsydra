@@ -978,7 +978,7 @@ one() { # PANE
   # from it unsent). A failed move is tried again at the next pass, then every 15 min.
   local other carry="" rc
   if (( !fresh_typing && !switched )) && { [[ -n $reg ]] || (( orch )); } && (( due[$p] - NOW >= MOVE_MIN_S )) && move_hold_ok "$p" &&
-    other=$(if (( orch )); then FLEET_ACCOUNTS=$FLEET_HEPH_ACCOUNTS room_elsewhere "$cfg" "$NOW"; else room_elsewhere "$cfg" "$NOW"; fi) &&
+    other=$(if (( orch )); then as_heph room_elsewhere "$cfg" "$NOW"; else room_elsewhere "$cfg" "$NOW"; fi) &&
     ! back_held "${ACCT_ID[$other]:-}"; then
     # What AJ typed while it waited is carried even when he sent it: the
     # session answered only with the limit, so it never acted on it. (Heph's

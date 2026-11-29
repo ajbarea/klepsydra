@@ -213,7 +213,7 @@ elif (( orch_too )) && [[ -n $orch$osid ]]; then
       # shellcheck disable=SC2016 # `fleet recover` is a command named in the text
       heph_note "was stopped by a hard shutdown of the PC" "$osid" "$HEPH" '`fleet recover` has relaunched the agents in panes.tsv.' >"$txt"
       stagger
-      heph_on=$(FLEET_ACCOUNTS=$FLEET_HEPH_ACCOUNTS best_account "$(date +%s)")
+      heph_on=$(as_heph best_account "$(date +%s)")
       new=$(launch "$FLEET_ORCH_NAME" "$txt" FLEET_SETTINGS= FLEET_ACCOUNT="${heph_on:-$FLEET_DEFAULT_CONFIG}")
       if [[ -n $new ]]; then
         printf '%s\n' "${new%% *}" >"$FLEET_STATE/orchestrator.pane"
