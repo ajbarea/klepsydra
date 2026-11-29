@@ -179,7 +179,10 @@ step. The orchestrator (Heph) is looked after too: at a limit he is resumed at
 the reset, or moved to the other account as a fresh session from `HEPH.md` when
 that one has room. His own account order is the workers' reversed
 (`FLEET_HEPH_ACCOUNTS`, Personal first), so worker load never stalls him; he
-moves back to it the same way.
+moves back to it the same way. The last 5% of each account's week
+(`FLEET_WEEK_RESERVE_PCT`) is kept for him: with no account in room, a worker
+waits on a spent account rather than start in that reserve, unless every
+account is inside it.
 
 ## Install
 
