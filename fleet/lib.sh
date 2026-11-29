@@ -1405,17 +1405,17 @@ headroom() { # ID NOW (a window at a limit seen on it is 0, #319)
 # the reversed order (the default for 2+ folders), only its first folder is
 # Heph's, so the rest stay available to workers.
 heph_reserved_accounts() {
-  local -a accts=() heph=() rev=()
+  local -a _hr_accts=() _hr_heph=() _hr_rev=()
   local i
-  read -ra accts <<<"$FLEET_ACCOUNTS"
-  read -ra heph <<<"$FLEET_HEPH_ACCOUNTS"
-  for (( i = ${#accts[@]} - 1; i >= 0; i-- )); do
-    rev+=("${accts[i]}")
+  read -ra _hr_accts <<<"$FLEET_ACCOUNTS"
+  read -ra _hr_heph <<<"$FLEET_HEPH_ACCOUNTS"
+  for (( i = ${#_hr_accts[@]} - 1; i >= 0; i-- )); do
+    _hr_rev+=("${_hr_accts[i]}")
   done
   if [[ -z ${_FLEET_HEPH_SET:-} && $FLEET_HEPH_ACCOUNTS == "${_FLEET_HEPH_DEFAULT:-}" ]]; then
-    (( ${#accts[@]} >= 2 )) && printf '%s' "${heph[0]:-}"
-  elif (( ${#accts[@]} >= 2 )) && [[ "${heph[*]}" == "${rev[*]}" ]]; then
-    printf '%s' "${heph[0]:-}"
+    (( ${#_hr_accts[@]} >= 2 )) && printf '%s' "${_hr_heph[0]:-}"
+  elif (( ${#_hr_accts[@]} >= 2 )) && [[ "${_hr_heph[*]}" == "${_hr_rev[*]}" ]]; then
+    printf '%s' "${_hr_heph[0]:-}"
   else
     printf '%s' "$FLEET_HEPH_ACCOUNTS"
   fi
