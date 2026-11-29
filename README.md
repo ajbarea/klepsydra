@@ -160,10 +160,12 @@ CLAUDE_CONFIG_DIR=~/.claude-rit claude auth login
 ```
 
 The order of `FLEET_ACCOUNTS` is the workers' preference: the fleet starts each
-agent on the first account with room (RIT, `~/.claude`, by default) and, when an
-agent hits a limit with over 15 minutes to wait, moves it to a fresh session on
-the other account if that one has room, carrying anything typed at the limited
-pane. Once the preferred account has half its five-hour window free again, each
+agent on the first worker account with room (RIT, `~/.claude`, by default) and, when an
+agent hits a limit with at least 30 minutes (`MOVE_MIN_S`, default 1800) to wait, moves it to a fresh session on
+another worker account with room (`FLEET_MOVE_WEEK_FLOOR`, default 15% weekly room), carrying anything typed at the limited
+pane. A worker never lands on the orchestrator's account (`FLEET_HEPH_ACCOUNTS`):
+when no worker account has room, a recovered worker is paused with a logged
+reason and a limited worker waits in place for its reset. Once the preferred account has half its five-hour window free again (and at least `FLEET_MOVE_WEEK_FLOOR` weekly room), each
 moved agent goes back at its next finished turn, never mid-turn. A worker that
 keeps background work past its turns (a job watcher, a CI monitor) is asked,
 once that account has had room for 5 minutes, to save, stop it and reply with
@@ -171,7 +173,7 @@ once that account has had room for 5 minutes, to save, stop it and reply with
 that reply (a task notification) voids it, and it is asked again each hour.
 Heph is never asked. A worker whose
 account has used 95% of a window (`FLEET_PREMOVE_PCT`) moves at its next
-finished turn too, before the limit can stop it mid-turn. Moves run side by
+finished turn too, before the limit can stop it mid-turn, if another worker account has room. Moves run side by
 side (two at a time), each launch has 120 seconds, and a failed move at a limit
 or before it is tried again at the next pass, then every 15 minutes. `fleet accounts` shows
 each folder's account and room; `fleet doctor` checks both are logged in and in

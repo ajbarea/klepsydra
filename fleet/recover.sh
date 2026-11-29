@@ -126,6 +126,7 @@ launch() { # NAME TEXTFILE [env...]: one launch; prints "PANE SESSION"
 }
 
 lost=0
+now_epoch=${FLEET_NOW:-$(date +%s)}
 # The registry comes in on fd 3, so nothing in the loop can read its rows away (#242).
 while IFS=$'\t' read -r -u 3 p name brief sid _; do
   [[ -n $p && -n $name && -n $brief ]] || continue
@@ -166,8 +167,27 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
   tp=$(transcript "$sid")
   replies="" impl=""
   [[ -n $tp ]] && replies=$(last_replies "$tp") && impl=$(newest_impl "$tp")
+  if acct=$(pick_account worker "$now_epoch"); then
+    if id=$(account_of "$acct"); then
+      read -r five seven <<<"$(headroom "$id" "$now_epoch")"
+      why="worker account $(account_label "$id") has room: 5h ${five}%, 7d ${seven}% >= ${FLEET_MOVE_WEEK_FLOOR}%"
+    else
+      why="default worker folder, no accounts logged in"
+    fi
+  else
+    reason=$(no_worker_room_reason "$now_epoch")
+    if (( dry )); then
+      echo "would pause: $name ($reason)"
+      continue
+    fi
+    bash "$here/pause.sh" pause "$name" "$reason" >/dev/null 2>&1 || true
+    (( was_paused )) && { with_registry drop_unpaused "$sid" >/dev/null 2>&1 || true; }
+    flog WARN "recovery paused: no worker account with room" name="$name" pane="$p" session="$sid" reason="$reason"
+    echo "paused: $name ($reason)"
+    continue
+  fi
   if (( dry )); then
-    echo "would recover: $name (session ${sid:-unknown}, transcript ${tp:-none}, IMPL.md ${impl:-none})"
+    echo "would recover: $name (session ${sid:-unknown}, transcript ${tp:-none}, IMPL.md ${impl:-none}; account $acct, $why)"
     continue
   fi
   txt="$FLEET_STATE/fresh-$name-$(date +%Y%m%d-%H%M)-recover.src"
@@ -179,8 +199,9 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
     printf '\n'
     cat "$brief"
   } >"$txt"
+  flog INFO "recover account chosen" name="$name" pane="$p" account="$acct" why="$why"
   stagger
-  got=$(launch "$name" "$txt")
+  got=$(launch "$name" "$txt" FLEET_ACCOUNT="$acct")
   new=${got%% *}
   (( cold )) && [[ -z $first_view ]] && first_view=$(in_view_pane)
   echo "recovered: $name -> ${new:-NOT STARTED}"
@@ -206,14 +227,15 @@ elif (( orch_too )) && [[ -n $heph_pane ]]; then
   fi
 elif (( orch_too )) && [[ -n $orch$osid ]]; then
     lost=$((lost + 1))
+    heph_on=$(pick_account orchestrator "$now_epoch") || heph_on=""
     if (( dry )); then
-      echo "would recover: orchestrator (session ${osid:-unknown}, $(heph_asks "$osid" "$HEPH" | grep -c .) messages since HEPH.md)"
+      echo "would recover: orchestrator (account ${heph_on:-$FLEET_DEFAULT_CONFIG}, session ${osid:-unknown}, $(heph_asks "$osid" "$HEPH" | grep -c .) messages since HEPH.md)"
     else
       txt="$FLEET_STATE/heph-recover-$(date +%Y%m%d-%H%M).md"
       # shellcheck disable=SC2016 # `fleet recover` is a command named in the text
       heph_note "was stopped by a hard shutdown of the PC" "$osid" "$HEPH" '`fleet recover` has relaunched the agents in panes.tsv.' >"$txt"
+      flog INFO "recover account chosen" name="$FLEET_ORCH_NAME" account="${heph_on:-$FLEET_DEFAULT_CONFIG}" why="first orchestrator account with room (FLEET_HEPH_ACCOUNTS)"
       stagger
-      heph_on=$(FLEET_ACCOUNTS=$FLEET_HEPH_ACCOUNTS best_account "$(date +%s)")
       new=$(launch "$FLEET_ORCH_NAME" "$txt" FLEET_SETTINGS= FLEET_ACCOUNT="${heph_on:-$FLEET_DEFAULT_CONFIG}")
       if [[ -n $new ]]; then
         printf '%s\n' "${new%% *}" >"$FLEET_STATE/orchestrator.pane"

@@ -2058,12 +2058,14 @@ now=$(date +%s)
 check "#175: the first folder with room wins over one with more room" "$(best_account "$now")" "$work/cfg-a"
 check "Heph's order starts from the other end" "$(FLEET_ACCOUNTS=$FLEET_HEPH_ACCOUNTS best_account "$now")" "$work/cfg-b"
 reading a Personal 95 1000
-check "the first folder out of room gives way to the next with room" "$(best_account "$now")" "$work/cfg-b"
+check "the first folder out of room gives way to the next worker folder with room" "$(FLEET_HEPH_ACCOUNTS="$work/cfg-h" best_account "$now")" "$work/cfg-b"
+check "#587: orchestrator account (default order) is never chosen for a worker when the worker account is out of room" "$(best_account "$now" || echo none)" "none"
 reading b RIT 95 2000
 jq -n --argjson r "$((now + 3600))" '{label: "RIT", windows: {five_hour: {used_percentage: 95, resets_at: $r}, seven_day: {used_percentage: 20, resets_at: $r}}}' >"$KLEPSYDRA_DIR/accounts/a/s.json"
-check "with none in room, a five-hour tie goes to the weekly window (a Team seat has none)" "$(best_account "$now")" "$work/cfg-b"
+check "with none in room, a five-hour tie for Heph goes to the weekly window (a Team seat has none)" "$(FLEET_ACCOUNTS=$FLEET_HEPH_ACCOUNTS best_account "$now")" "$work/cfg-b"
 reading a Personal 98 1000
-check "with none in room, the most five-hour room" "$(best_account "$now")" "$work/cfg-b"
+check "with none in room, Heph gets the most five-hour room" "$(FLEET_ACCOUNTS=$FLEET_HEPH_ACCOUNTS best_account "$now")" "$work/cfg-b"
+check "#575/#587: with no worker room, worker picker returns none instead of a spent account" "$(FLEET_HEPH_ACCOUNTS="$work/cfg-h" best_account "$now" || echo none)" "none"
 reading a Personal 40 1000; reading b RIT 0 2000; logout b
 check "a folder not logged in is never picked" "$(best_account "$now")" "$work/cfg-a"
 jq -n --argjson r "$((now + 3600))" '{label: "RIT", windows: {five_hour: {used_percentage: 0, resets_at: $r}, seven_day: {used_percentage: 100, resets_at: ($r + 86400)}}}' >"$KLEPSYDRA_DIR/accounts/b/s.json"
@@ -2072,9 +2074,97 @@ check "review 2B: an account whose week is spent is not picked over one with roo
 logout b
 login b
 reading a Personal 100 1000; reading b RIT 10 2000
-check "room elsewhere: the other account, when it has room" "$(room_elsewhere "$work/cfg-a" "$now")" "$work/cfg-b"
+check "room elsewhere: the other worker account, when it has room" "$(FLEET_HEPH_ACCOUNTS="$work/cfg-h" room_elsewhere "$work/cfg-a" "$now")" "$work/cfg-b"
+check "#587: room elsewhere never returns the orchestrator account for a worker" "$(room_elsewhere "$work/cfg-a" "$now" || echo none)" "none"
 reading b RIT 95 2000
-check "and none when it is nearly full too" "$(room_elsewhere "$work/cfg-a" "$now" || echo none)" "none"
+check "and none when it is nearly full too" "$(FLEET_HEPH_ACCOUNTS="$work/cfg-h" room_elsewhere "$work/cfg-a" "$now" || echo none)" "none"
+
+# Table-driven worker account picker and move guards (#587, #575)
+mkdir -p "$work/cfg-c" "$work/cfg-h" "$KLEPSYDRA_DIR/accounts/c"
+: >"$work/cfg-c/.credentials.json"; printf '{"oauthAccount":{"accountUuid":"c"}}\n' >"$work/cfg-c/.claude.json"
+: >"$work/cfg-h/.credentials.json"; printf '{"oauthAccount":{"accountUuid":"c"}}\n' >"$work/cfg-h/.claude.json"
+set_win() { # ID LABEL 5H_USED 7D_USED
+  jq -n --arg l "$2" --argjson u5 "$3" --argjson u7 "$4" --argjson r "$((now + 3600))" --argjson r7 "$((now + 86400))" \
+    '{label: $l, windows: {five_hour: {used_percentage: $u5, resets_at: $r}, seven_day: {used_percentage: $u7, resets_at: $r7}}}' >"$KLEPSYDRA_DIR/accounts/$1/s.json"
+}
+# Rows: case | accounts | heph_accounts | a5 a7 | b5 b7 | c5 c7 | exclude | want
+picker_cases=(
+  "orch-default|$work/cfg-a $work/cfg-b||95 20|10 10|10 10||none"
+  "orch-explicit|$work/cfg-a $work/cfg-b|$work/cfg-b|95 20|10 10|10 10||none"
+  "orch-sole|$work/cfg-b|$work/cfg-b|10 10|10 10|10 10||none"
+  "week-below-floor|$work/cfg-a $work/cfg-b $work/cfg-c|$work/cfg-c|95 20|10 86|10 10||none"
+  "week-at-floor|$work/cfg-a $work/cfg-b $work/cfg-c|$work/cfg-c|95 20|10 85|10 10||$work/cfg-b"
+  "ample-week-elsewhere|$work/cfg-a $work/cfg-b $work/cfg-c|$work/cfg-c|95 20|10 30|10 10|$work/cfg-a|$work/cfg-b"
+  "orch-alias-uuid|$work/cfg-a $work/cfg-b|$work/cfg-h|95 20|10 10|10 10||none"
+)
+for row in "${picker_cases[@]}"; do
+  IFS='|' read -r cname accts heph ab57 bb57 cb57 ex want <<<"$row"
+  read -r a5 a7 <<<"$ab57"; read -r b5 b7 <<<"$bb57"; read -r c5 c7 <<<"$cb57"
+  set_win a Personal "$a5" "$a7"; set_win b RIT "$b5" "$b7"; set_win c Orch "$c5" "$c7"
+  if [[ $cname == orch-alias-uuid ]]; then
+    printf '{"oauthAccount":{"accountUuid":"c"}}\n' >"$work/cfg-b/.claude.json"
+  else
+    printf '{"oauthAccount":{"accountUuid":"b"}}\n' >"$work/cfg-b/.claude.json"
+  fi
+  # shellcheck disable=SC2016 # $1, $2, $3 expand inside the inner bash -c
+  got=$(env -u FLEET_HEPH_ACCOUNTS FLEET_ACCOUNTS="$accts" ${heph:+FLEET_HEPH_ACCOUNTS="$heph"} bash -c '
+    . "$1"
+    if [[ -n $3 ]]; then room_elsewhere "$3" "$2" worker || echo none
+    else pick_account worker "$2" || echo none; fi
+  ' _ "$here/lib.sh" "$now" "$ex")
+  check "#587/#575 picker [$cname]" "$got" "$want"
+done
+printf '{"oauthAccount":{"accountUuid":"b"}}\n' >"$work/cfg-b/.claude.json"
+rm -rf -- "${work:?}/cfg-c" "${work:?}/cfg-h" "${KLEPSYDRA_DIR:?}/accounts/c"
+
+# Table-driven resume-at-reset limit move: short wait, week below floor, orch account, ample week
+cat >"$work/launch-tbl.sh" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$FLEET_ACCOUNT" >"$work/tbl-moved"
+echo "pane=%991 session=x account=\$FLEET_ACCOUNT avail=1MiB brief=started"
+EOF
+chmod +x "$work/launch-tbl.sh"
+cat >"$work/launch-fail-tbl.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$FLEET_ACCOUNT" >>"$work/tbl-launched"
+exit 1
+EOF
+chmod +x "$work/launch-fail-tbl.sh"
+# Rows: case | reset_time | heph_accounts | b_7d_used | want_moved | want_log
+limit_cases=(
+  "wait-under-threshold|12:20pm|$work/cfg-h|10|none|limit wait under threshold"
+  "week-below-floor|1:10pm|$work/cfg-h|86|none|limit move skipped"
+  "orch-offered|1:10pm|$work/cfg-b|10|none|limit move skipped"
+  "ample-week-moves|1:10pm|$work/cfg-h|20|$work/cfg-b|moved to the other account at a limit"
+)
+for row in "${limit_cases[@]}"; do
+  IFS='|' read -r cname rtime heph b7 want_moved want_log <<<"$row"
+  : >"$FLEET_LOG"; rm -f "$work/tbl-moved" "$FLEET_STATE/resume-state" "$FLEET_STATE/back-hold"
+  set_win a Personal 100 20; set_win b RIT 10 "$b7"
+  banner="  ⎿  You've hit your session limit · resets $rtime (America/New_York)"
+  pt=$(pane "t_$cname" "{\"above\":[\"⏺ Done. done 11:50 AM\",\"$banner\"]}"); settle
+  live "$pt"
+  printf '%s\t%s\t%s\t%s\t/w\t%s\n' "$pt" "t_$cname" "$work/brief.src" "$SID" "$work/cfg-a" >"$REGISTRY"
+  FLEET_HEPH_ACCOUNTS="$heph" LAUNCH="$work/launch-tbl.sh" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
+  got_moved=$(cat "$work/tbl-moved" 2>/dev/null || echo none)
+  check "#575/#587 limit move [$cname]" "$got_moved $(grep -c "$want_log" "$FLEET_LOG")" "$want_moved 1"
+  t kill-window -t "$pt" 2>/dev/null; : >"$REGISTRY"
+done
+# Workers cannot be launched or relaunched onto orchestrator or spent accounts
+set_win a Personal 10 96; set_win b RIT 10 10
+: >"$FLEET_LOG"; rm -f "$work/tbl-launched"
+out_lh=$(FLEET_ACCOUNTS="$work/cfg-a $work/cfg-b" FLEET_CLAUDE=false FLEET_LAUNCHER="$work/launch-fail-tbl.sh" FLEET_MIN_AVAIL_MB=0 \
+  bash "$here/launch.sh" w_hold "$work/brief.src" 2>&1); rc_lh=$?
+check "#587 launch.sh holds worker when only orchestrator account has room" \
+  "$rc_lh $(grep -c '^HOLD: no worker account with room' <<<"$out_lh") $([[ -e $work/tbl-launched ]] && echo launched || echo none) $(grep -c 'launch held: no worker account with room' "$FLEET_LOG")" "2 1 none 1"
+pr=$(pane rel_hold '{"above":["idle"]}'); settle; live "$pr"
+printf '%s\trel_hold\t%s\t%s\t/w\t%s\n' "$pr" "$work/brief.src" "$SID" "$work/cfg-a" >"$REGISTRY"
+: >"$FLEET_LOG"; rm -f "$work/tbl-launched"
+FLEET_ACCOUNTS="$work/cfg-a $work/cfg-b" LAUNCH="$work/launch-fail-tbl.sh" \
+  bash "$here/relaunch-fresh.sh" "$pr" rel_hold "$work/brief.src" "hint" >/dev/null 2>&1; rc_rh=$?
+check "#587 relaunch-fresh refuses worker when only orchestrator account has room" \
+  "$rc_rh $([[ -e $work/tbl-launched ]] && echo launched || echo none) $(grep -c 'relaunch refused: no worker account with room' "$FLEET_LOG")" "1 none 1"
+t kill-window -t "$pr" 2>/dev/null; : >"$REGISTRY"; rm -f "$work/tbl-moved" "$work/tbl-launched"
 
 echo "fresh-now moves every row, even when a launch reads stdin (#242)"
 reading a Personal 95 1000; reading b RIT 10 2000
@@ -2095,7 +2185,7 @@ echo "\$new" >>"$work/fm.panes"
 echo "pane=\$new session=x account=\${FLEET_ACCOUNT:-} avail=1MiB brief=started"
 EOF
 # A pipe on stdin, not the runner's /dev/null, so the launch's own </dev/null is what the stub sees.
-out=$(printf 'stdin\n' | LAUNCH="$work/launch-fm.sh" bash "$here/fresh-now.sh" 2>/dev/null)
+out=$(printf 'stdin\n' | FLEET_HEPH_ACCOUNTS="$work/cfg-h" LAUNCH="$work/launch-fm.sh" bash "$here/fresh-now.sh" 2>/dev/null)
 check "both rows are moved to the account with room, not just the first" "$(sort "$work/fm.log" | tr '\n' '|')" "fma $work/cfg-b|fmb $work/cfg-b|"
 check "and each says so" "$(grep -c '^fresh: fm[ab] moved to' <<<"$out")" "2"
 check "each launch gets no stdin and not the registry's fd 3" "$(sort -u "$work/fm.fds")" "/dev/null fd3=closed"
@@ -2154,8 +2244,8 @@ echo "two accounts: launch"
 : >"$REGISTRY"
 reading a Personal 95 1000; reading b RIT 10 2000
 cp "$work/task.src" "$FLEET_STATE/task-acct1.src"; cp "$work/task.src" "$FLEET_STATE/task-acct2.src"
-out=$(launch acct1 '{"above":["Claude Code"]}')
-check "launch starts the session on the first account with room" "$(grep -c "^CONFIG $work/cfg-b$" "$work/acct1.log") $(grep -o 'account=[^ ]*' <<<"$out")" "1 account=$work/cfg-b"
+out=$(FLEET_HEPH_ACCOUNTS="$work/cfg-h" launch acct1 '{"above":["Claude Code"]}')
+check "launch starts the session on the first worker account with room" "$(grep -c "^CONFIG $work/cfg-b$" "$work/acct1.log") $(grep -o 'account=[^ ]*' <<<"$out")" "1 account=$work/cfg-b"
 check "and records the folder in the registry" "$(awk -F'\t' '$2 == "acct1" { print $6 }' "$REGISTRY")" "$work/cfg-b"
 reading a Personal 40 1000; reading b RIT 10 2000
 t set-environment -g CLAUDE_CONFIG_DIR "$work/cfg-b"   # a tmux server started from the second folder's shell
@@ -2182,7 +2272,7 @@ printf '%s\n' "\$FLEET_ACCOUNT" "\$@" >"$work/moved"
 cp "\$2" "$work/moved-brief"
 echo "pane=%997 session=x account=\$FLEET_ACCOUNT avail=1MiB brief=started"
 EOF
-mover() { LAUNCH="$work/launch-move.sh" FLEET_NOW=$1 bash "$here/resume-at-reset.sh" --once 2>/dev/null; } # NOW
+mover() { FLEET_HEPH_ACCOUNTS="$work/cfg-h" LAUNCH="$work/launch-move.sh" FLEET_NOW=$1 bash "$here/resume-at-reset.sh" --once 2>/dev/null; } # NOW
 : >"$FLEET_LOG"; : >"$work/moved"
 p=$(pane mover "{\"above\":[\"⏺ Done. done 11:50 AM\",\"$LIMIT\"]}"); settle
 live "$p"
@@ -2207,7 +2297,7 @@ chmod +x "$work/launch-lim3.sh"
 p=$(pane wkly "{\"above\":[\"⏺ Done. done 11:50 AM\",\"  ⎿  You've hit your weekly limit · resets Nov 2, 1pm (America/New_York)\"]}"); settle
 live "$p"
 printf '%s\twkly\t%s\t%s\t/w\t%s\n' "$p" "$work/brief.src" "$SID" "$work/cfg-a" >"$REGISTRY"
-LAUNCH="$work/launch-lim3.sh" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
+FLEET_HEPH_ACCOUNTS="$work/cfg-h" LAUNCH="$work/launch-lim3.sh" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
 check "#322 review 2: a weekly limit marks the account's weekly window, and the log names the mark" \
   "$([[ -e $FLEET_STATE/limited/a.seven ]] && echo seven) $([[ -e $FLEET_STATE/limited/a.five ]] && echo five) $(jq -r 'select(.message == "limit seen") | .marked' "$FLEET_LOG" | tail -1)" "seven  a.seven"
 check "#322 review 2: and the move whose brief met a limit on the other account marks that one" "$([[ -e $FLEET_STATE/limited/b.five ]] && echo marked)" "marked"
@@ -2226,7 +2316,7 @@ chmod +x "$work/launch-limturn.sh"
 p=$(pane limturn "{\"above\":[\"⏺ Done. done 11:50 AM\",\"$LIMIT\"]}"); settle
 live "$p"
 printf '%s\tlimturn\t%s\t%s\t/w\t%s\n' "$p" "$work/brief.src" "$SID" "$work/cfg-a" >"$REGISTRY"
-LAUNCH="$work/launch-limturn.sh" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
+FLEET_HEPH_ACCOUNTS="$work/cfg-h" LAUNCH="$work/launch-limturn.sh" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
 check "#198 review 3: a notification's turn during a move at a limit does not keep the old pane" \
   "$(events limturn) $(logged 'moved to the other account at a limit')" "SUBMIT /exit $p "
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
@@ -2322,7 +2412,7 @@ for view in self other; do
   live "$p"
   printf '%s\twfwd\t%s\t%s\t/w\t%s\n' "$p" "$work/brief.src" "$SID" "$work/cfg-a" >"$REGISTRY"
   if [[ $view == self ]]; then t select-window -t "$p"; else t select-window -t "$wv"; fi
-  LAUNCH="$work/launch-wfwd.sh" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
+  FLEET_HEPH_ACCOUNTS="$work/cfg-h" LAUNCH="$work/launch-wfwd.sh" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
   np=$(cat "$work/wfwd.new" 2>/dev/null)
   want=$np; [[ $view == other ]] && want=$wv
   check "#229 review: a worker moved while $([[ $view == self ]] && echo "AJ watched it: its successor is in view" || echo "AJ watched another: he stays there")" \
@@ -2384,7 +2474,7 @@ check "review 1: a session other than the recorded Heph in his pane is never rep
 check "review 2: nor recorded as Heph" "$(cat "$FLEET_STATE/orchestrator.session")" "aaaaaaaa-0000-4000-8000-0000000000ee"
 printf '%s\tw\t%s\t%s\t/w\t%s\n' "$h" "$work/brief.src" "$SID" "$work/cfg-a" >"$REGISTRY"
 rm -f "$FLEET_STATE/orchestrator.session"
-LAUNCH="$work/launch-heph.sh" FLEET_NOW=$((noon + 1000)) bash "$here/resume-at-reset.sh" --once 2>/dev/null
+FLEET_HEPH_ACCOUNTS="$work/cfg-h" LAUNCH="$work/launch-heph.sh" FLEET_NOW=$((noon + 1000)) bash "$here/resume-at-reset.sh" --once 2>/dev/null
 check "review 1: a registered agent in the pane orchestrator.pane names is moved as a worker, not as Heph" "$(sed -n 2p "$work/moved")" "w"
 t kill-window -t "$h" 2>/dev/null; : >"$REGISTRY"
 
@@ -3101,7 +3191,7 @@ LAUNCH="$work/launch-limited.sh" FLEET_NOW=$((noon + 960)) bash "$here/resume-at
 check "#319: a move back whose brief meets the limit tells the stopped worker to carry on where it is" \
   "$(grep -c '^SUBMIT The move back to Personal did not happen: its brief met the usage limit there. Carry on here' "$work/stale.log") $(logged "told the worker to carry on: the move back did not happen")" "1 $p "
 check "#322 review 1: and the account it met the limit on reads full for new launches too" \
-  "$([[ -e $FLEET_STATE/limited/a.five ]] && echo marked) $(best_account "$((noon + 1000))")" "marked $work/cfg-b"
+  "$([[ -e $FLEET_STATE/limited/a.five ]] && echo marked) $(FLEET_HEPH_ACCOUNTS="$work/cfg-h" best_account "$((noon + 1000))")" "marked $work/cfg-b"
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
 # #322 review 1: a worker asked, that declined, then finished a turn of its own,
 # was never stopped for the move: a failed move back sends it no note.
@@ -3451,10 +3541,10 @@ sleep 1
 sed -i "s|^$p\t\(.*\)\t$work/cfg-a\$|%995\t\1\t$work/cfg-b|" "$REGISTRY"
 echo "pane=%995 session=x account=$work/cfg-b avail=1MiB brief=started"
 EOF
-LAUNCH="$work/launch-rb.sh" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
+FLEET_HEPH_ACCOUNTS="$work/cfg-h" LAUNCH="$work/launch-rb.sh" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
 check "review 2: a move AJ undid points the row back at the old pane and its own account" "$(cut -f1,4,6 "$REGISTRY")" "$p	$SID	$work/cfg-a"
 : >"$work/moved"
-LAUNCH="$work/launch-move.sh" FLEET_NOW=$((noon + 60)) bash "$here/resume-at-reset.sh" --once 2>/dev/null
+FLEET_HEPH_ACCOUNTS="$work/cfg-h" LAUNCH="$work/launch-move.sh" FLEET_NOW=$((noon + 60)) bash "$here/resume-at-reset.sh" --once 2>/dev/null
 check "review 5: and it waits before launching again" "$(wc -c <"$work/moved")" "0"
 t kill-window -t "$p"; : >"$REGISTRY"
 
@@ -3471,7 +3561,7 @@ echo "pane=\$new session=x account=$work/cfg-b avail=1MiB brief=NOT-DELIVERED"
 EOF
 t send-keys -t "$p" -l "AJ: keep this"; settle
 resume "$noon"
-LAUNCH="$work/launch-nd.sh" FLEET_NOW=$((noon + 60)) bash "$here/resume-at-reset.sh" --once 2>/dev/null
+FLEET_HEPH_ACCOUNTS="$work/cfg-h" LAUNCH="$work/launch-nd.sh" FLEET_NOW=$((noon + 60)) bash "$here/resume-at-reset.sh" --once 2>/dev/null
 check "review 3: a brief that never started leaves the old pane, AJ's line and the row as they were" \
   "$(grep -c '^SUBMIT' "$work/nd.log") [$(input_text "$(screen "$p")")] $(cut -f1,6 "$REGISTRY")" "0 [AJ: keep this] $p	$work/cfg-a"
 check "and the new pane is exited" "$(grep -c 'SUBMIT /exit' "$work/ndnew.log")" "1"
@@ -3534,7 +3624,7 @@ new=\$(tmux -L "$FLEET_SOCK" new-window -d -P -F '#{pane_id}' -t fleet: "python3
 sed -i "s|^$p\t\(.*\)\t$work/cfg-a\$|\$new\t\1\t$work/cfg-b|" "$REGISTRY"
 echo "pane=\$new session=x account=$work/cfg-b avail=1MiB brief=NOT-DELIVERED"
 EOF
-LAUNCH="$work/launch-stuck.sh" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
+FLEET_HEPH_ACCOUNTS="$work/cfg-h" LAUNCH="$work/launch-stuck.sh" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
 check "review 2C: a new pane whose brief sits unsent in its box is cleared and exited, never left running" "$(grep -c 'SUBMIT /exit' "$work/stucknew.log") $(grep -c 'SUBMIT the brief' "$work/stucknew.log")" "1 0"
 t kill-window -t "$p"; : >"$REGISTRY"
 logout a; logout b; reading a Personal 40 1000; rm -f "$KLEPSYDRA_DIR/accounts/b/s.json"
@@ -3553,7 +3643,7 @@ date +%s.%N >>"$work/par-starts"
 sleep 5
 echo "pane=%99\$\$ session=x account=\$FLEET_ACCOUNT avail=1MiB brief=started"
 EOF
-LAUNCH="$work/launch-par.sh" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
+FLEET_HEPH_ACCOUNTS="$work/cfg-h" LAUNCH="$work/launch-par.sh" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
 check "#187: two limited panes start their moves in one pass, side by side" \
   "$(wc -l <"$work/par-starts") $(sort -n "$work/par-starts" | awk 'NR == 1 { a = $1 } END { print ($1 - a < 3) }')" "2 1"
 check "and both are moved" "$(logged 'moved to the other account at a limit' | wc -w)" "2"
@@ -3574,7 +3664,7 @@ echo "pane=\$new session=x account=$work/cfg-b avail=1MiB brief=NOT-DELIVERED"
 EOF
 }
 nd2
-LAUNCH="$work/launch-nd2.sh" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
+FLEET_HEPH_ACCOUNTS="$work/cfg-h" LAUNCH="$work/launch-nd2.sh" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
 check "#187: a move whose brief never started is tried again at the next pass" "$(logged 'trying again next pass' | wc -w)" "1"
 mover "$((noon + 60))"
 check "and that try moves it" "$(head -2 "$work/moved" | tr '\n' ' ')" "$work/cfg-b retry "
@@ -3585,8 +3675,8 @@ p=$(pane retry "{\"above\":[\"⏺ Done. done 11:50 AM\",\"$LIMIT\"]}"); settle
 live "$p"
 printf '%s\tretry\t%s\t%s\t/w\t%s\n' "$p" "$work/brief.src" "$SID" "$work/cfg-a" >"$REGISTRY"
 nd2
-LAUNCH="$work/launch-nd2.sh" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
-LAUNCH="$work/launch-nd2.sh" FLEET_NOW=$((noon + 60)) bash "$here/resume-at-reset.sh" --once 2>/dev/null
+FLEET_HEPH_ACCOUNTS="$work/cfg-h" LAUNCH="$work/launch-nd2.sh" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
+FLEET_HEPH_ACCOUNTS="$work/cfg-h" LAUNCH="$work/launch-nd2.sh" FLEET_NOW=$((noon + 60)) bash "$here/resume-at-reset.sh" --once 2>/dev/null
 mover "$((noon + 120))"
 check "two failures in a row wait 15 min before the next try" "$(wc -l <"$work/nd2-calls") $(wc -c <"$work/moved") $(logged 'trying again in 15 min' | wc -w)" "2 0 1"
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
@@ -3642,7 +3732,7 @@ date +%s.%N >>"$work/par-starts"
 sleep 3
 echo "pane=%99\$\$ session=x account=\$FLEET_ACCOUNT avail=1MiB brief=started"
 EOF
-LAUNCH="$work/launch-slow3.sh" FLEET_NOW=$noon POLL_S=1 timeout 40 bash "$here/resume-at-reset.sh" 2>/dev/null &
+FLEET_HEPH_ACCOUNTS="$work/cfg-h" LAUNCH="$work/launch-slow3.sh" FLEET_NOW=$noon POLL_S=1 timeout 40 bash "$here/resume-at-reset.sh" 2>/dev/null &
 svc=$!
 for _ in $(seq 60); do [[ -n $(logged 'moved to the other account at a limit') ]] && break; sleep 0.5; done
 sleep 2.5 # two more passes, which must not launch again
@@ -3659,7 +3749,7 @@ jq -c -n --arg p "$q2" '{v: 1, session_id: "y", ended: null, tmux: {pane: $p}}' 
 jq -c -n --arg p "$q3" '{v: 1, session_id: "z", ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$SID3.json"
 printf '%s\tcap1\t%s\t%s\t/w\t%s\n%s\tcap2\t%s\t%s\t/w\t%s\n%s\tcap3\t%s\t%s\t/w\t%s\n' \
   "$q1" "$work/brief.src" "$SID" "$work/cfg-a" "$q2" "$work/brief.src" "$SID2" "$work/cfg-a" "$q3" "$work/brief.src" "$SID3" "$work/cfg-a" >"$REGISTRY"
-LAUNCH="$work/launch-slow3.sh" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
+FLEET_HEPH_ACCOUNTS="$work/cfg-h" LAUNCH="$work/launch-slow3.sh" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
 check "review 1: at most two moves at once (each starts a session beside the old); the third waits a pass" \
   "$(wc -l <"$work/par-starts") $(logged 'move put off to a later pass' | wc -w)" "2 1"
 for q in "$q1" "$q2" "$q3"; do t kill-window -t "$q" 2>/dev/null; done
@@ -3671,7 +3761,7 @@ live "$p"
 printf '%s\tcadence\t%s\t%s\t/w\t%s\n' "$p" "$work/brief.src" "$SID" "$work/cfg-a" >"$REGISTRY"
 nd2
 for at in 0 60 120 960 1020 1080; do
-  LAUNCH="$work/launch-nd2.sh" FLEET_NOW=$((noon + at)) bash "$here/resume-at-reset.sh" --once 2>/dev/null
+  FLEET_HEPH_ACCOUNTS="$work/cfg-h" LAUNCH="$work/launch-nd2.sh" FLEET_NOW=$((noon + at)) bash "$here/resume-at-reset.sh" --once 2>/dev/null
 done
 check "review 2: a move that keeps failing is tried, tried again the next pass, then once every 15 min" "$(wc -l <"$work/nd2-calls")" "3"
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
@@ -4881,6 +4971,43 @@ out=$(rec)
 check "Heph's live session wins over the stale record; nothing launches" "$(tr '\n' '|' <<<"$out")$(wc -l <"$work/rec.log")" "running: orchestrator (%4)|nothing to recover|0"
 rm -f "$KLEPSYDRA_DIR/fleet/$SLIVE.json" "$KLEPSYDRA_DIR/fleet/$SDEADH.json"
 
+# #587/#575: recover picks worker accounts only, skips week below floor, pauses on no room, and logs account choice
+login a; login b
+rnow=$(date +%s)
+rec_win() { # ID LABEL 5H_USED 7D_USED
+  jq -n --arg l "$2" --argjson u5 "$3" --argjson u7 "$4" --argjson r "$((rnow + 3600))" --argjson r7 "$((rnow + 86400))" \
+    '{label: $l, windows: {five_hour: {used_percentage: $u5, resets_at: $r}, seven_day: {used_percentage: $u7, resets_at: $r7}}}' >"$KLEPSYDRA_DIR/accounts/$1/s.json"
+}
+mkdir -p "$work/cfg-c" "$KLEPSYDRA_DIR/accounts/c"
+: >"$work/cfg-c/.credentials.json"; printf '{"oauthAccount":{"accountUuid":"c"}}\n' >"$work/cfg-c/.claude.json"
+rec_win c Orch 10 10
+# Table: case | a_7d_used | b_7d_used | accts | heph | dry_want | live_want | log_msg
+rec_cases=(
+  "orch-only-pauses|96|10|$work/cfg-a $work/cfg-b||would pause: rw|paused: rw|recovery paused: no worker account with room"
+  "week-floor-pauses|96|86|$work/cfg-a $work/cfg-b $work/cfg-c|$work/cfg-c|would pause: rw|paused: rw|recovery paused: no worker account with room"
+  "ample-worker-chooses|20|10|$work/cfg-a $work/cfg-b||; account $work/cfg-a|recovered: rw ->|recover account chosen"
+)
+for row in "${rec_cases[@]}"; do
+  IFS='|' read -r cname a7 b7 accts heph dry_want live_want log_msg <<<"$row"
+  rec_win a RIT 0 "$a7"; rec_win b Personal 10 "$b7"
+  : >"$FLEET_LOG"; : >"$work/rec.log"; rm -f -- "$FLEET_STATE/paused.tsv"
+  printf '%s\trw\t%s\t%s\t/w\n' %2 "$work/bb.src" "$SB" >"$REGISTRY"
+  dry_out=$(env -u FLEET_HEPH_ACCOUNTS FLEET_NOW="$rnow" FLEET_ACCOUNTS="$accts" ${heph:+FLEET_HEPH_ACCOUNTS="$heph"} \
+    LAUNCH="$work/launch-rec.sh" FLEET_STAGGER_S=0 bash "$here/recover.sh" --dry-run --no-orchestrator 2>/dev/null)
+  check "#587/#575 recover dry-run [$cname]" "$(grep -cF -- "$dry_want" <<<"$dry_out") $(wc -l <"$work/rec.log")" "1 0"
+  live_out=$(env -u FLEET_HEPH_ACCOUNTS FLEET_NOW="$rnow" FLEET_ACCOUNTS="$accts" ${heph:+FLEET_HEPH_ACCOUNTS="$heph"} \
+    LAUNCH="$work/launch-rec.sh" FLEET_STAGGER_S=0 bash "$here/recover.sh" --no-orchestrator 2>/dev/null)
+  check "#587/#575 recover live [$cname]" "$(grep -cF -- "$live_want" <<<"$live_out")" "1"
+  check "#587/#575 recover log [$cname]" \
+    "$(jq -r --arg m "$log_msg" 'select(.target == "fleet::recover" and .message == $m) | .name' "$FLEET_LOG" | head -1)" "rw"
+  if [[ $live_want == paused:* ]]; then
+    check "#587 recover paused.tsv [$cname]" "$(awk -F'\t' '$1 == "rw" { print $1 }' "$FLEET_STATE/paused.tsv") $(wc -l <"$REGISTRY") $(wc -l <"$work/rec.log")" "rw 0 0"
+  else
+    check "#587 recover chose account [$cname]" "$(cut -d' ' -f4 "$work/rec.log")" "account=$work/cfg-a"
+  fi
+done
+logout a; logout b; rm -rf -- "${work:?}/cfg-c" "${KLEPSYDRA_DIR:?}/accounts/c" "$FLEET_STATE/paused.tsv"; rm -f -- "$KLEPSYDRA_DIR/accounts/b/s.json"; : >"$REGISTRY"; : >"$work/rec.log"
+
 echo "recover: a pane that still runs a session the row does not name"
 SOLD=aaaaaaaa-0000-4000-8000-0000000000c4 SCUR=aaaaaaaa-0000-4000-8000-0000000000c5
 sfile "$SOLD" 4242 778 "$NOWBOOT" %8; sfile "$SCUR" 4242 777 "$NOWBOOT" %8   # this server, its process gone (a /clear)
@@ -4982,7 +5109,7 @@ sfile "$SW1" 4242 777 "$OLDBOOT" %1; sfile "$SH2" 4242 777 "$NOWBOOT" %1
 printf '%s\tw1\t%s\t%s\t/w\n' %1 "$work/ba.src" "$SW1" >"$REGISTRY"
 printf '%%0\n' >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' "$SH" >"$FLEET_STATE/orchestrator.session"
 check "the calling Heph in %1 is recognised and w1 is relaunched" \
-  "$(CLAUDECODE=1 TMUX_PANE=%1 TMUX="/tmp/tmux-1/$FLEET_SOCK,1,0" rec --dry-run | tr '\n' '|' | cut -d'|' -f1-2)" \
+  "$(CLAUDECODE=1 TMUX_PANE=%1 TMUX="/tmp/tmux-1/$FLEET_SOCK,1,0" rec --dry-run | sed 's/; account [^)]*)/)/' | tr '\n' '|' | cut -d'|' -f1-2)" \
   "would recover: w1 (session $SW1, transcript none, IMPL.md none)|running: orchestrator (%1)"
 rm -f "$KLEPSYDRA_DIR/fleet/$SH2.json"   # no live Heph: the gone path reads the record
 check "a record that names an agent is no Heph's" \

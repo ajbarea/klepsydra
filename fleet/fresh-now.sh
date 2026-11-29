@@ -28,7 +28,7 @@ while IFS=$'\t' read -r -u 3 p name brief sid _ account; do
     continue
   fi
   account=${account:-$FLEET_DEFAULT_CONFIG}
-  best=$(best_account "$(date +%s)")
+  best=$(pick_account worker "$(date +%s)") || best=""
   if [[ -n $best && $best != "$account" && $(account_of "$best") != "$(account_of "$account")" ]]; then
     out=$(FLEET_ACCOUNT=$best FLEET_WHY="had grown too large to keep resuming, and starts again on the preferred account with room" \
       bash "$here/relaunch-fresh.sh" "$p" "$name" "$brief" "none: carry on from the brief" </dev/null 3<&- 2>/dev/null)

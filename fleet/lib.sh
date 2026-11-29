@@ -1097,6 +1097,7 @@ fleet_pane_of() { # SID
 FLEET_DEFAULT_CONFIG=${FLEET_DEFAULT_CONFIG:-$HOME/.claude}
 FLEET_ACCOUNTS=${FLEET_ACCOUNTS:-$FLEET_DEFAULT_CONFIG $HOME/.claude-rit}
 FLEET_ROOM_PCT=${FLEET_ROOM_PCT:-90} # a five-hour window used past this has no room
+FLEET_MOVE_WEEK_FLOOR=${FLEET_MOVE_WEEK_FLOOR:-15} # minimum weekly room (%) required on a worker's account
 # FLEET_ACCOUNTS is also the workers' preference order (#175): the first folder
 # with room is used, whatever the others' room, so the RIT Team seat (no weekly
 # cap) is spent first. A pane moved off its role's first folder moves back once
@@ -1110,9 +1111,11 @@ FLEET_DEFAULT_CONFIG=$(nodir "$FLEET_DEFAULT_CONFIG")
 FLEET_ACCOUNTS=$(for d in $FLEET_ACCOUNTS; do printf '%s ' "$(nodir "$d")"; done)
 # The orchestrator's own order (#175): the same folders, last first, so worker
 # burn on the first account's window never stalls him.
+_FLEET_HEPH_SET=${FLEET_HEPH_ACCOUNTS+1}
 # shellcheck disable=SC2086 # split on purpose: one folder per line
 FLEET_HEPH_ACCOUNTS=${FLEET_HEPH_ACCOUNTS:-$(printf '%s\n' $FLEET_ACCOUNTS | tac | tr '\n' ' ')}
 FLEET_HEPH_ACCOUNTS=$(for d in $FLEET_HEPH_ACCOUNTS; do printf '%s ' "$(nodir "$d")"; done)
+_FLEET_HEPH_DEFAULT=$FLEET_HEPH_ACCOUNTS
 
 # The task cap for a fleet session's scope (#289): the tightest pids.max above
 # the caller's own cgroup (on AJ's PC the user slice's), split over
@@ -1396,57 +1399,160 @@ headroom() { # ID NOW (a window at a limit seen on it is 0, #319)
   echo "$five $seven"
 }
 
-# Whether account ID has room to work at NOW: its five-hour window under
-# FLEET_ROOM_PCT used and its weekly one under 95%.
-id_has_room() { # ID NOW
-  local five seven
-  read -r five seven <<<"$(headroom "$1" "$2")"
-  (( five > 100 - FLEET_ROOM_PCT && seven > 5 ))
-}
-
-# The config folder to start on at NOW: the first logged-in folder in
-# FLEET_ACCOUNTS with room (id_has_room: a spent weekly window reads as a full
-# five-hour one once that lapses); when none has room, the one with the most,
-# the five-hour window first, then the weekly. Prints nothing when none is
-# logged in. Heph's order is FLEET_ACCOUNTS=$FLEET_HEPH_ACCOUNTS.
-best_account() { # NOW
-  local dir id five seven best="" best_five=-1 best_seven=-1
-  for dir in $FLEET_ACCOUNTS; do
-    id=$(account_of "$dir") || continue
-    if id_has_room "$id" "$1"; then
-      printf '%s' "$dir"
-      return
-    fi
-    read -r five seven <<<"$(headroom "$id" "$1")"
-    if (( five > best_five || (five == best_five && seven > best_seven) )); then
-      best=$dir best_five=$five best_seven=$seven
-    fi
+# Config folders reserved for the orchestrator (#587).
+# When FLEET_HEPH_ACCOUNTS was explicitly set to something other than the
+# reversed FLEET_ACCOUNTS order, every folder in it is reserved; when it equals
+# the reversed order (the default for 2+ folders), only its first folder is
+# Heph's, so the rest stay available to workers.
+heph_reserved_accounts() {
+  local -a accts=() heph=() rev=()
+  local i
+  read -ra accts <<<"$FLEET_ACCOUNTS"
+  read -ra heph <<<"$FLEET_HEPH_ACCOUNTS"
+  for (( i = ${#accts[@]} - 1; i >= 0; i-- )); do
+    rev+=("${accts[i]}")
   done
-  printf '%s' "$best"
+  if [[ -z ${_FLEET_HEPH_SET:-} && $FLEET_HEPH_ACCOUNTS == "${_FLEET_HEPH_DEFAULT:-}" ]]; then
+    (( ${#accts[@]} >= 2 )) && printf '%s' "${heph[0]:-}"
+  elif (( ${#accts[@]} >= 2 )) && [[ "${heph[*]}" == "${rev[*]}" ]]; then
+    printf '%s' "${heph[0]:-}"
+  else
+    printf '%s' "$FLEET_HEPH_ACCOUNTS"
+  fi
 }
 
-# A logged-in config folder other than DIR, on another account, with room at
-# NOW: the first such in FLEET_ACCOUNTS. Fails when there is none.
-room_elsewhere() { # DIR NOW
-  local dir id mine
-  mine=$(account_of "$1")
-  for dir in $FLEET_ACCOUNTS; do
-    [[ $dir == "$1" ]] && continue
-    id=$(account_of "$dir") || continue
-    [[ $id == "$mine" ]] && continue
-    id_has_room "$id" "$2" && { printf '%s' "$dir"; return; }
+# Whether DIR (or the account logged into it) is reserved for the orchestrator.
+is_heph_account() { # DIR
+  local d h did hid
+  d=$(nodir "$1")
+  did=$(account_of "$d") || did=""
+  for h in $(heph_reserved_accounts); do
+    h=$(nodir "$h")
+    [[ $d == "$h" ]] && return 0
+    if [[ -n $did ]]; then
+      hid=$(account_of "$h") || hid=""
+      [[ -n $hid && $did == "$hid" ]] && return 0
+    fi
   done
   return 1
 }
 
+# Whether account ID has room to work at NOW: its five-hour window under
+# FLEET_ROOM_PCT used and its weekly one at least WEEK_FLOOR (default
+# FLEET_MOVE_WEEK_FLOOR for workers; 6 for the orchestrator).
+id_has_room() { # ID NOW [WEEK_FLOOR]
+  local five seven floor=${3:-$FLEET_MOVE_WEEK_FLOOR}
+  [[ $floor =~ ^[0-9]+$ ]] || floor=15
+  read -r five seven <<<"$(headroom "$1" "$2")"
+  (( five > 100 - FLEET_ROOM_PCT && seven >= floor ))
+}
+
+# Single account picker (#587, #575) for ROLE (worker|orchestrator) at NOW,
+# optionally skipping EXCLUDE_DIR (and any folder on its same logged-in account).
+# Workers never receive an orchestrator account (heph_reserved_accounts) or an
+# account below FLEET_MOVE_WEEK_FLOOR weekly room, and fail when none has room.
+pick_account() { # ROLE NOW [EXCLUDE_DIR]
+  local role=$1 now=$2 ex="" ex_id="" dir id five seven best="" best_five=-1 best_seven=-1
+  local any_logged=0 non_heph=0 first_non_heph="" floor
+  if [[ -n ${3:-} ]]; then
+    ex=$(nodir "$3")
+    ex_id=$(account_of "$ex") || ex_id=""
+  fi
+  if [[ $role == orchestrator ]]; then
+    for dir in $FLEET_HEPH_ACCOUNTS; do
+      dir=$(nodir "$dir")
+      [[ -n $ex && $dir == "$ex" ]] && continue
+      id=$(account_of "$dir") || continue
+      [[ -n $ex_id && $id == "$ex_id" ]] && continue
+      if id_has_room "$id" "$now" 6; then
+        printf '%s' "$dir"
+        return 0
+      fi
+      read -r five seven <<<"$(headroom "$id" "$now")"
+      if (( five > best_five || (five == best_five && seven > best_seven) )); then
+        best=$dir best_five=$five best_seven=$seven
+      fi
+    done
+    [[ -z $ex && -n $best ]] && { printf '%s' "$best"; return 0; }
+    return 1
+  fi
+  floor=$FLEET_MOVE_WEEK_FLOOR
+  [[ $floor =~ ^[0-9]+$ ]] || floor=15
+  for dir in $FLEET_HEPH_ACCOUNTS; do
+    account_of "$(nodir "$dir")" >/dev/null && { any_logged=1; break; }
+  done
+  for dir in $FLEET_ACCOUNTS; do
+    dir=$(nodir "$dir")
+    account_of "$dir" >/dev/null && any_logged=1
+    is_heph_account "$dir" && continue
+    non_heph=$((non_heph + 1))
+    [[ -n $first_non_heph ]] || first_non_heph=$dir
+    [[ -n $ex && $dir == "$ex" ]] && continue
+    id=$(account_of "$dir") || continue
+    [[ -n $ex_id && $id == "$ex_id" ]] && continue
+    if id_has_room "$id" "$now" "$floor"; then
+      printf '%s' "$dir"
+      return 0
+    fi
+  done
+  if (( !any_logged && non_heph > 0 )) && [[ -z $ex ]]; then
+    printf '%s' "$first_non_heph"
+    return 0
+  fi
+  return 1
+}
+
+# Human-readable summary of why no worker account has room at NOW.
+no_worker_room_reason() { # NOW [EXCLUDE_DIR]
+  local now=$1 ex=${2:-} dir id five seven floor=$FLEET_MOVE_WEEK_FLOOR parts=""
+  [[ -n $ex ]] && ex=$(nodir "$ex")
+  [[ $floor =~ ^[0-9]+$ ]] || floor=15
+  for dir in $FLEET_ACCOUNTS; do
+    dir=$(nodir "$dir")
+    if is_heph_account "$dir"; then
+      parts+="$(tilde "$dir"): orchestrator; "
+    elif [[ -n $ex && $dir == "$ex" ]]; then
+      parts+="$(tilde "$dir"): current; "
+    elif ! id=$(account_of "$dir"); then
+      parts+="$(tilde "$dir"): not logged in; "
+    else
+      read -r five seven <<<"$(headroom "$id" "$now")"
+      parts+="$(tilde "$dir") ($(account_label "$id")): 5h=${five}% 7d=${seven}%; "
+    fi
+  done
+  parts=${parts%; }
+  printf 'no worker account with room (5h > %s%%, 7d >= %s%%): %s' "$((100 - FLEET_ROOM_PCT))" "$floor" "${parts:-none configured}"
+}
+
+# The config folder to start on at NOW: first logged-in worker folder with room
+# (never an orchestrator account or below FLEET_MOVE_WEEK_FLOOR). Heph's order
+# is FLEET_ACCOUNTS=$FLEET_HEPH_ACCOUNTS.
+best_account() { # NOW
+  if [[ $FLEET_ACCOUNTS == "$FLEET_HEPH_ACCOUNTS" ]]; then
+    pick_account orchestrator "$1"
+  else
+    pick_account worker "$1"
+  fi
+}
+
+# A logged-in config folder other than DIR, on another account, with room at
+# NOW (ROLE defaults to worker). Fails when there is none.
+room_elsewhere() { # DIR NOW [ROLE]
+  local role=${3:-worker}
+  [[ $FLEET_ACCOUNTS == "$FLEET_HEPH_ACCOUNTS" ]] && role=orchestrator
+  pick_account "$role" "$2" "$1"
+}
+
 # Whether account ID has room enough at NOW for a pane to move back to it: a
 # reading at all (none says nothing), FLEET_BACK_ROOM_PCT of its five-hour
-# window free and its week not spent.
-back_room() { # ID NOW
-  local five seven
+# window free and weekly room above the role's floor.
+back_room() { # ID NOW [ROLE]
+  local five seven floor=$FLEET_MOVE_WEEK_FLOOR
+  [[ ${3:-worker} == orchestrator ]] && floor=6
+  [[ $floor =~ ^[0-9]+$ ]] || floor=15
   reading_of "$1" >/dev/null || return 1
   read -r five seven <<<"$(headroom "$1" "$2")"
-  (( five >= FLEET_BACK_ROOM_PCT && seven > 5 ))
+  (( five >= FLEET_BACK_ROOM_PCT && seven >= floor ))
 }
 
 # The config folder the orchestrator runs on: his live session's process's

@@ -40,8 +40,28 @@ if (( avail < ${FLEET_MIN_AVAIL_MB:-3000} )); then
 fi
 dir=${FLEET_DIR:-$HOME/ajsoftworks}
 sid=$(cat /proc/sys/kernel/random/uuid)
-account=${FLEET_ACCOUNT:-$(best_account "$(date +%s)")}
-account=${account:-$FLEET_DEFAULT_CONFIG}
+role=worker
+[[ $name == "$FLEET_ORCH_NAME" ]] && role=orchestrator
+now=$(date +%s)
+if [[ -z ${FLEET_ACCOUNT:-} ]]; then
+  if [[ $role == orchestrator ]]; then
+    account=$(pick_account orchestrator "$now") || account=$FLEET_DEFAULT_CONFIG
+  else
+    account=$(pick_account worker "$now") || {
+      reason=$(no_worker_room_reason "$now")
+      flog ERROR "launch held: $reason" name="$name" role="$role"
+      echo "HOLD: $reason" # logcheck: ignore[stderr-for-errors] # the result line callers read; flog has it on stderr
+      exit 2
+    }
+  fi
+else
+  account=$(nodir "$FLEET_ACCOUNT")
+  if [[ $role == worker ]] && is_heph_account "$account"; then
+    flog ERROR "launch refused: worker cannot start on orchestrator account" name="$name" account="$account"
+    echo "launch refused: $account is reserved for the orchestrator" # logcheck: ignore[stderr-for-errors] # the result line
+    exit 2
+  fi
+fi
 account=$(nodir "$account") # "~/.claude/" is the default too, which must not set CLAUDE_CONFIG_DIR
 # Workers bypass permissions and Heph does not, so Heph's SendMessage would wait
 # for AJ's approval; worker-settings.json accepts it (AJ approved 2026-10-27).
@@ -123,8 +143,6 @@ if [[ ${FLEET_SCOPE:-1} != 0 ]]; then
   # hook know it) sits in the fleet's slice beside the workers' (#353). No
   # MemoryHigh: past it the kernel throttles the scope, claude too, and never
   # kills (11-11: a worker froze there, load 110).
-  role=worker
-  [[ $name == "$FLEET_ORCH_NAME" ]] && role=orchestrator
   # The brief is an argument: a description of its own keeps it out of the unit's
   # name in the journal, and systemd 258 expands ${VAR} in a scope's arguments
   # unless told not to (the flag is new in 254).

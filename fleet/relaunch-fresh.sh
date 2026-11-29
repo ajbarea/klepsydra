@@ -44,10 +44,31 @@ if ! idle_empty "$s"; then
   fi
 fi
 why=${FLEET_WHY:-saved its state and stopped so another brief could use its slot}
-# The account named, as launch.sh would pick it: fresh() then keeps the new
-# pane only if its brief started a turn (a brief at a limit leaves the old pane).
-account=${FLEET_ACCOUNT:-$(best_account "$(date +%s)")}
-account=${account:-$FLEET_DEFAULT_CONFIG}
+# Pick through the shared account picker (#587, #575): a worker never lands on
+# an orchestrator account or one under FLEET_MOVE_WEEK_FLOOR; fresh() then
+# keeps the new pane only if its brief started a turn.
+role=worker
+[[ $name == "$FLEET_ORCH_NAME" ]] && role=orchestrator
+now=$(date +%s)
+if [[ -z ${FLEET_ACCOUNT:-} ]]; then
+  if [[ $role == orchestrator ]]; then
+    account=$(pick_account orchestrator "$now") || account=$FLEET_DEFAULT_CONFIG
+  else
+    account=$(pick_account worker "$now") || {
+      reason=$(no_worker_room_reason "$now")
+      flog WARN "relaunch refused: $reason" pane="$p" name="$name"
+      err "relaunch of $name in $p refused ($reason); the old pane is kept"
+      exit 1
+    }
+  fi
+else
+  account=$(nodir "$FLEET_ACCOUNT")
+  if [[ $role == worker ]] && is_heph_account "$account"; then
+    flog WARN "relaunch refused: worker cannot move to orchestrator account" pane="$p" name="$name" account="$account"
+    err "relaunch of $name in $p refused ($account is reserved for the orchestrator); the old pane is kept"
+    exit 1
+  fi
+fi
 new=$(FRESH_HINT=$hint fresh "$p" "$name" "$brief" "$why" "$account")
 rc=$?
 if (( rc != 0 )) || [[ -z $new ]]; then

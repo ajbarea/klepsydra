@@ -46,12 +46,12 @@ here=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 LAUNCH=${LAUNCH:-$here/launch.sh}
 FRESH_AFTER_S=${FRESH_AFTER_S:-3300} # Claude Code's prompt cache lives an hour
 POLL_S=${POLL_S:-60}
-MOVE_MIN_S=${MOVE_MIN_S:-900} # a nearer reset is waited for: a fresh start costs more than the wait
+MOVE_MIN_S=${MOVE_MIN_S:-1800} # waits under 30 min keep the warm prompt cache instead of spending a cold fresh start on another account
 FLEET_PREMOVE_PCT=${FLEET_PREMOVE_PCT:-95} # a window used this far moves a worker at its next finished turn
 DOCTOR=${DOCTOR:-$here/doctor.sh}
 MSG='The usage limit has reset. Continue from where you stopped: re-run a subagent that failed on the limit only if you still need its result (each re-run starts cold and costs a full context), then carry on with your queue. Re-read PR comments before any merge.'
 
-declare -A last due seen_on rc_on note move_failed move_tries fresh_failed asked job_kind job_ctx held_said checkpointed screen_seen pane_session pane_claude
+declare -A last due seen_on rc_on note move_failed move_tries fresh_failed asked job_kind job_ctx held_said checkpointed screen_seen pane_session pane_claude wait_logged paused_logged
 declare -A job=() # set, so ${#job[@]} reads 0 under set -u
 # What the service knows per pane survives its own restart (a cut-over, a
 # reboot's unit start), for as long as the same tmux server holds the panes.
@@ -193,15 +193,15 @@ sent_already() { # SCREEN LINE
   [[ $above == *"$want"* ]]
 }
 
-forget() { unset "due[$1]" "seen_on[$1]" "note[$1]"; }
+forget() { unset "due[$1]" "seen_on[$1]" "note[$1]" "wait_logged[$1]" "paused_logged[$1]"; }
 
 # Since when account ID has had room to move back to (back_room), kept across
 # passes and restarts in back-room-since; an account without room is dropped.
 BACK_ASK_AFTER_S=${BACK_ASK_AFTER_S:-300}
 BACK_SINCE=$FLEET_STATE/back-room-since
-room_since() { # ID
+room_since() { # ID [ROLE]
   local at
-  if ! back_room "$1" "$NOW"; then
+  if ! back_room "$1" "$NOW" "${2:-worker}"; then
     grep -q "^$1 " "$BACK_SINCE" 2>/dev/null && { grep -v "^$1 " "$BACK_SINCE" >"$BACK_SINCE.tmp"; mv -f -- "$BACK_SINCE.tmp" "$BACK_SINCE"; }
     return 1
   fi
@@ -816,7 +816,7 @@ one() { # PANE
   local pref pref_id back_why idle_stamp since back_ok=0
   if (( orch )); then pref=${FLEET_HEPH_ACCOUNTS%% *}; else pref=${FLEET_ACCOUNTS%% *}; fi
   pref_id=${ACCT_ID[$pref]:-}
-  [[ -n $pref_id ]] && since=$(room_since "$pref_id")
+  [[ -n $pref_id ]] && since=$(room_since "$pref_id" "$( (( orch )) && echo orchestrator || echo worker )")
   if [[ -z $limit && -z ${due[$p]:-} && -n $pref_id && -n ${since:-} && $cfg != "$pref" && $pref_id != "${PANE_ID:-}" ]] &&
     { (( orch )) || [[ -n $(reg_field "$p" 2) ]]; } && (( NOW - ${move_failed[$p]:-0} >= 900 )) && ! back_held "$pref_id"; then
     back_ok=1
@@ -864,7 +864,7 @@ one() { # PANE
   [[ -n ${PANE_ID:-} ]] && read -r five seven <<<"$(headroom "$PANE_ID" "$NOW")"
   if (( !orch && (five <= 100 - FLEET_PREMOVE_PCT || seven <= 100 - FLEET_PREMOVE_PCT) )) &&
     [[ -z $limit && -z ${due[$p]:-} && -n $(reg_field "$p" 2) ]] && move_hold_ok "$p" &&
-    ahead=$(room_elsewhere "$cfg" "$NOW") && ! back_held "${ACCT_ID[$ahead]:-}" && idle_empty "$s" && idle_stamp=$(turn_done "$p"); then
+    ahead=$(room_elsewhere "$cfg" "$NOW" worker) && ! back_held "${ACCT_ID[$ahead]:-}" && idle_empty "$s" && idle_stamp=$(turn_done "$p"); then
     local left_txt="$five% of its five-hour window left"
     (( seven <= 100 - FLEET_PREMOVE_PCT )) && left_txt="$seven% of its weekly window left"
     spawn "$p" pre "$cfg$US$ahead$US$orch$US" fresh "$p" "$(reg_field "$p" 2)" "$(reg_field "$p" 3)" \
@@ -976,31 +976,43 @@ one() { # PANE
   # Two accounts: a registered pane with a long wait (and no switch of its own) moves to the other one
   # now, if it has room, carrying what AJ typed (still in the box, or gone
   # from it unsent). A failed move is tried again at the next pass, then every 15 min.
+  # Short waits under MOVE_MIN_S are waited out in place; when no worker account
+  # has room, a worker stays paused at its limit with a logged reason, never moved
+  # onto an orchestrator account or one below FLEET_MOVE_WEEK_FLOOR.
   local other carry="" rc
-  if (( !fresh_typing && !switched )) && { [[ -n $reg ]] || (( orch )); } && (( due[$p] - NOW >= MOVE_MIN_S )) && move_hold_ok "$p" &&
-    other=$(if (( orch )); then FLEET_ACCOUNTS=$FLEET_HEPH_ACCOUNTS room_elsewhere "$cfg" "$NOW"; else room_elsewhere "$cfg" "$NOW"; fi) &&
-    ! back_held "${ACCT_ID[$other]:-}"; then
-    # What AJ typed while it waited is carried even when he sent it: the
-    # session answered only with the limit, so it never acted on it. (Heph's
-    # note carries AJ's sent messages from his transcript itself.)
-    if [[ -n $typed ]]; then
-      carry=$typed
-    elif [[ -n ${note[$p]:-} ]]; then
-      carry=${note[$p]}
-    elif (( !orch )); then
-      carry=$(answered_by_limit "$s")
-    fi
-    # A pasted block or an image shows in the box only as its placeholder: its
-    # content cannot be carried, so the pane keeps it and waits for its reset.
-    if [[ $carry == *"[Pasted text #"* || $carry == *"[Image #"* ]]; then
-      flog WARN "a pasted block cannot be carried to the other account; the pane waits for its reset" pane="$p" text="$carry"
-    elif [[ -z $typed || -n $carry ]]; then
-      if (( orch )); then
-        STAMP_KIND=prompt spawn "$p" limit "$name$US$orch$US$cfg$US$other" heph_move "$p" "$other" "stopped at a usage limit on one account, and moves to the other, which has room" "$carry"
-      else
-        STAMP_KIND=prompt spawn "$p" limit "$name$US$orch$US$cfg$US$other" fresh "$p" "$name" "$brief" "stopped at a usage limit on one account, and you continue on the other, which has room" "$other" "$carry"
+  if (( !fresh_typing && !switched )) && { [[ -n $reg ]] || (( orch )); } && move_hold_ok "$p"; then
+    if (( due[$p] - NOW < MOVE_MIN_S )); then
+      if (( !orch && NOW < due[$p] )) && [[ -z ${wait_logged[$p]:-} ]]; then
+        wait_logged[$p]=$NOW
+        flog INFO "limit wait under threshold; waiting for reset instead of moving" pane="$p" name="${name:-unknown}" wait_s="$((due[$p] - NOW))" move_min_s="$MOVE_MIN_S"
       fi
-      return
+    elif other=$(if (( orch )); then room_elsewhere "$cfg" "$NOW" orchestrator; else room_elsewhere "$cfg" "$NOW" worker; fi) &&
+      ! back_held "${ACCT_ID[$other]:-}"; then
+      # What AJ typed while it waited is carried even when he sent it: the
+      # session answered only with the limit, so it never acted on it. (Heph's
+      # note carries AJ's sent messages from his transcript itself.)
+      if [[ -n $typed ]]; then
+        carry=$typed
+      elif [[ -n ${note[$p]:-} ]]; then
+        carry=${note[$p]}
+      elif (( !orch )); then
+        carry=$(answered_by_limit "$s")
+      fi
+      # A pasted block or an image shows in the box only as its placeholder: its
+      # content cannot be carried, so the pane keeps it and waits for its reset.
+      if [[ $carry == *"[Pasted text #"* || $carry == *"[Image #"* ]]; then
+        flog WARN "a pasted block cannot be carried to the other account; the pane waits for its reset" pane="$p" text="$carry"
+      elif [[ -z $typed || -n $carry ]]; then
+        if (( orch )); then
+          STAMP_KIND=prompt spawn "$p" limit "$name$US$orch$US$cfg$US$other" heph_move "$p" "$other" "stopped at a usage limit on one account, and moves to the other, which has room" "$carry"
+        else
+          STAMP_KIND=prompt spawn "$p" limit "$name$US$orch$US$cfg$US$other" fresh "$p" "$name" "$brief" "stopped at a usage limit on one account, and you continue on the other, which has room" "$other" "$carry"
+        fi
+        return
+      fi
+    elif (( !orch )) && [[ -z ${paused_logged[$p]:-} ]]; then
+      paused_logged[$p]=$NOW
+      flog WARN "limit move skipped: worker paused at limit until reset; $(no_worker_room_reason "$NOW" "$cfg")" pane="$p" name="${name:-unknown}" resets="$(date -d @"$((due[$p] - 120))" '+%a %F %H:%M')"
     fi
   fi
 
@@ -1027,8 +1039,12 @@ one() { # PANE
     # Past an hour idle a registered pane starts fresh from its brief; a pane
     # that no longer runs its registered session (2) is resumed in place instead.
     if [[ -n $reg && -z ${fresh_failed[$p]:-} ]] && idle=$((NOW - $(stopped_at "$p" "$ps"))) && (( idle >= FRESH_AFTER_S )); then
-      spawn "$p" idle "$name$US$((idle / 60))$US${ACTIVE:-unknown}$US" fresh "$p" "$name" "$brief"
-      return
+      local idle_acct
+      if idle_acct=$(pick_account worker "$NOW"); then
+        spawn "$p" idle "$name$US$((idle / 60))$US${ACTIVE:-unknown}$US" fresh "$p" "$name" "$brief" "" "$idle_acct"
+        return
+      fi
+      flog WARN "idle fresh skipped: resuming in place; $(no_worker_room_reason "$NOW")" pane="$p" name="$name"
     fi
     unset "fresh_failed[$p]"
     got=$(pane_locked "$p" resume_typed "$p") || got="no: another typer held the pane"
