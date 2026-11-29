@@ -11,12 +11,26 @@ here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
 PAUSED=${FLEET_PAUSED:-$FLEET_STATE/paused.tsv}
-cmd=${1:-} name=${2:-}
-shift 2 2>/dev/null
-why="$*"
+cmd=${1:-}
+shift || true
+name="" why=""
 case $cmd in
-  pause) [[ -n $name && -n ${why//[[:space:]]/} ]] || { err "usage: fleet pause NAME WHY..."; exit 2; } ;;
-  unpause) [[ -n $name && $# -eq 0 ]] || { err "usage: fleet unpause NAME"; exit 2; } ;;
+  pause)
+    pause_usage="usage: fleet pause NAME WHY..."
+    fleet_guard_positional "$pause_usage" 0 "${@:1:2}"
+    name=${1:-}
+    shift || true
+    why="$*"
+    [[ -n $name && -n ${why//[[:space:]]/} ]] || { err "$pause_usage"; exit 2; }
+    ;;
+  unpause)
+    unpause_usage="usage: fleet unpause NAME"
+    fleet_guard_positional "$unpause_usage" 0 "$@"
+    name=${1:-}
+    [[ -n $name && $# -eq 1 ]] || { err "$unpause_usage"; exit 2; }
+    ;;
+  -h | --help) echo "usage: fleet pause NAME WHY... | fleet unpause NAME"; exit 0 ;;
+  -*) fleet_unknown_opt "$cmd" "usage: pause.sh pause NAME WHY... | unpause NAME" ;;
   *) err "usage: pause.sh pause NAME WHY... | unpause NAME"; exit 2 ;;
 esac
 [[ $name != *[[:space:]]* ]] || { err "fleet $cmd: a name has no spaces"; exit 2; }

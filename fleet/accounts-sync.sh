@@ -25,8 +25,17 @@ FLEET_TARGET=fleet::accounts
 here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
+usage="usage: fleet accounts sync [--check] [DIR...]"
 check=0
-[[ ${1:-} == --check ]] && { check=1; shift; }
+while (( $# )); do
+  case $1 in
+    -h | --help) echo "$usage"; exit 0 ;;
+    --check) check=1; shift ;;
+    --) shift; break ;;
+    -*) fleet_unknown_opt "$1" "$usage" ;;
+    *) break ;;
+  esac
+done
 SRC=${FLEET_CLAUDE_SRC:-$FLEET_DEFAULT_CONFIG}
 SRC_JSON=$(config_json "$SRC")
 LINKS=(CLAUDE.md agents commands rules output-styles keybindings.json techne.toml hooks projects)

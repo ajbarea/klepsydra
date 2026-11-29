@@ -494,10 +494,45 @@ cmd_ls() {
 
 sub=${1:-}
 case $sub in
-  msg) shift; (( $# >= 2 )) || die "usage: fleet delegate msg ID TEXT"; cmd_msg "$@"; exit ;;
-  read) shift; (( $# == 1 )) || die "usage: fleet delegate read ID"; cmd_read "$1"; exit ;;
-  stop) shift; (( $# == 1 )) || die "usage: fleet delegate stop ID"; cmd_stop "$1"; exit ;;
-  ls) cmd_ls; exit ;;
+  msg)
+    shift
+    msg_usage="usage: fleet delegate msg ID TEXT"
+    if (( $# == 1 )); then
+      fleet_guard_positional "$msg_usage" 0 "$1"
+    elif (( $# == 2 )); then
+      fleet_guard_positional "$msg_usage" 0 "$1"
+      fleet_guard_positional "$msg_usage" 1 "$2"
+    elif (( $# > 2 )); then
+      fleet_guard_positional "$msg_usage" 0 "$1" "$2"
+    fi
+    (( $# >= 2 )) || die "$msg_usage"
+    cmd_msg "$@"
+    exit
+    ;;
+  read)
+    shift
+    read_usage="usage: fleet delegate read ID"
+    fleet_guard_positional "$read_usage" 0 "$@"
+    (( $# == 1 )) || die "$read_usage"
+    cmd_read "$1"
+    exit
+    ;;
+  stop)
+    shift
+    stop_usage="usage: fleet delegate stop ID"
+    fleet_guard_positional "$stop_usage" 0 "$@"
+    (( $# == 1 )) || die "$stop_usage"
+    cmd_stop "$1"
+    exit
+    ;;
+  ls)
+    shift
+    ls_usage="usage: fleet delegate ls"
+    fleet_guard_positional "$ls_usage" 0 "$@"
+    (( $# == 0 )) || die "$ls_usage"
+    cmd_ls
+    exit
+    ;;
   __watch) shift; valid_id "${1:-}" || exit 2; cmd_watch "$1"; exit ;;
   -h | --help | help) usage; exit 0 ;;
 esac

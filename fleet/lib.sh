@@ -73,6 +73,28 @@ t() { tmux -L "$FLEET_SOCK" "$@"; }
 
 err() { printf 'error: %s\n' "$*" >&2; }
 
+# Refuse an unknown flag with exit 2, naming it (and optional usage).
+fleet_unknown_opt() { # FLAG [USAGE]
+  err "unknown option: $1"
+  [[ -n ${2:-} ]] && err "$2"
+  exit 2
+}
+
+# Guard positional arguments before any side effect: -h/--help prints USAGE and
+# exits 0; any other leading-dash argument (except lone "-" when ALLOW_DASH=1)
+# is refused with exit 2.
+fleet_guard_positional() { # USAGE ALLOW_DASH [ARG...]
+  local usage=$1 allow_dash=$2 a
+  shift 2
+  for a in "$@"; do
+    case $a in -h | --help) printf '%s\n' "$usage"; exit 0 ;; esac
+  done
+  for a in "$@"; do
+    [[ $allow_dash == 1 && $a == - ]] && continue
+    [[ $a == -* ]] && fleet_unknown_opt "$a" "$usage"
+  done
+}
+
 # tilde TEXT: TEXT with the home folder read as ~, as doctor prints it and as
 # the phone's report shows it.
 tilde() { local s=${1//"$HOME/"/\~/}; [[ $s == "$HOME" ]] && s="~"; printf '%s' "$s"; }

@@ -49,13 +49,21 @@ saved_mode() {
   case $(prefs_get voices) in '"everyone"') echo everyone ;; '"off"') echo off ;; *) echo heph ;; esac
 }
 
+usage="usage: fleet voices [heph|everyone|off|--if-changed|--check]"
 run=apply mode=${1:-}
 case $mode in
+  -h | --help) echo "$usage"; exit 0 ;;
   --check) run=check mode="" ;;
   --if-changed) run=if-changed mode="" ;;
+  -*) fleet_unknown_opt "$mode" "$usage" ;;
 esac
+if (( $# > 1 )); then
+  fleet_guard_positional "$usage" 0 "${@:2}"
+  err "$usage"
+  exit 2
+fi
 if [[ -n $mode ]]; then
-  [[ $mode == heph || $mode == everyone || $mode == off ]] || { err "usage: fleet voices [heph|everyone|off|--if-changed|--check]"; exit 2; }
+  [[ $mode == heph || $mode == everyone || $mode == off ]] || { err "$usage"; exit 2; }
 fi
 FAILED=$FLEET_STATE/voices.failed
 # Whether the service should leave MODE alone after a failure: a keryx without

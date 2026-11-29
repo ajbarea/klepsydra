@@ -19,7 +19,16 @@ FLEET_TARGET=fleet::send
 here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
-(( $# >= 2 )) || { err "usage: fleet send PANE TEXT... (TEXT - reads stdin)"; exit 2; }
+usage="usage: fleet send PANE TEXT... (TEXT - reads stdin)"
+if (( $# == 1 )); then
+  fleet_guard_positional "$usage" 0 "$1"
+elif (( $# == 2 )); then
+  fleet_guard_positional "$usage" 0 "$1"
+  fleet_guard_positional "$usage" 1 "$2"
+elif (( $# > 2 )); then
+  fleet_guard_positional "$usage" 0 "$1" "$2"
+fi
+(( $# >= 2 )) || { err "$usage"; exit 2; }
 p=$1
 shift
 [[ $p =~ ^%[0-9]+$ ]] || { err "a pane is %N: $p"; exit 2; }

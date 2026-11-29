@@ -39,6 +39,19 @@ FLEET_TARGET=fleet::doctor
 here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
+usage="usage: fleet doctor [--json FILE] [--prune]"
+json="" prune=0
+while (( $# )); do
+  case $1 in
+    -h | --help) echo "$usage"; exit 0 ;;
+    --json)
+      (( $# >= 2 )) && [[ -n $2 && $2 != -* ]] || { err "--json takes a file"; exit 2; }
+      json=$2; shift 2 ;;
+    --prune) prune=1; shift ;;
+    -*) fleet_unknown_opt "$1" "$usage" ;;
+    *) err "$usage"; exit 2 ;;
+  esac
+done
 SYSTEMCTL=${FLEET_SYSTEMCTL:-systemctl}
 # The phone wall listens on Windows' loopback, which WSL reaches only through Windows' own curl.
 CURL=${FLEET_CURL:-curl.exe}
@@ -49,10 +62,6 @@ BEAT_MAX_S=${FLEET_BEAT_MAX_S:-600}
 FRESH_MAX_S=120
 now=$(date +%s)
 failed=0
-json=""
-if [[ ${1:-} == --json ]]; then
-  json=${2:?--json takes a file}
-fi
 
 # Each check's status at the last --json run.
 declare -A was=() was_quit=()
@@ -136,7 +145,7 @@ prune_now() { # PANE/SID...
   awk -F'\t' -v drop="$*" 'BEGIN { n = split(drop, d, " "); for (i = 1; i <= n; i++) gone[d[i]] = 1 } !(($1 "/" $4) in gone)' "$REGISTRY" >"$tmp" &&
     mv -f -- "$tmp" "$REGISTRY" && printf '%s\n' "$bak" "$@"
 }
-if [[ ${1:-} == --prune ]]; then
+if (( prune )); then
   mapfile -t rows < <(finished_rows)
   if (( ! ${#rows[@]} )); then
     echo "nothing to prune: no finished agent's row in panes.tsv"
