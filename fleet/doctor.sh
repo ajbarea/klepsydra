@@ -16,6 +16,7 @@
 # have a MemoryMax, nest, and every fleet scope started since sits in its slice
 # (a FAIL), and the caps fit this machine and the orchestrator's peak (a warning).
 # The auth mode: subscription only, or subscription + headless credit (#260),
+# a warning while that credit is spent, until the reset its error named (#429),
 # and a FAIL when an interactive config folder sets an API key or helper.
 # The heavy lock's holders (pid, command, age, scope, headless job) and the
 # runs queued on it, with a warning when a holder is a bare sleep or outlived
@@ -441,8 +442,7 @@ while IFS=$'\t' read -r _ expected pid start ended; do
   actual=""
   [[ -r $voice_voices ]] &&
     actual=$(jq -r --arg h "$pid:$start" '.holders[$h].voice // empty | strings' "$voice_voices" 2>/dev/null)
-  [[ -n $actual ]] || actual=$(tr '\0' '\n' <"$proc_root/$pid/environ" 2>/dev/null |
-    sed -n 's/^KERYX_VOICE=//p' | head -n 1)
+  [[ -n $actual ]] || actual=$(proc_env "$pid" "$proc_root" | sed -n 's/^KERYX_VOICE=//p' | head -n 1)
   [[ -n $actual && $actual != "$expected" ]] || continue
   report warn "voice $pid" "card has $expected but terminal has $actual" \
     pid="$pid" expected="$expected" actual="$actual"
@@ -571,7 +571,7 @@ heavy_lock_check() {
   local lock=${FLEET_HEAVY_LOCK:-/tmp/fleet-heavy.lock} real p q rc comm args age cg job st jpid wchan what=() bad=() waiting=0
   local -a open=() stat=()
   local -A waiter=()
-  local up hz
+  local up hz env
   read -r up _ </proc/uptime; up=${up%.*}; hz=$(getconf CLK_TCK 2>/dev/null || echo 100)
   real=$(readlink -f -- "$lock" 2>/dev/null) && [[ -f $real ]] || { report ok "heavy lock" "free"; return; }
   # flock exits 1 only when another holds it; other codes are its own failures.
@@ -589,7 +589,7 @@ heavy_lock_check() {
   for p in "${open[@]}"; do
     [[ -n ${waiter[$p]-} || ! -d /proc/$p ]] && continue
     comm=$(cat "/proc/$p/comm" 2>/dev/null) || continue
-    args=$(tr '\0[:cntrl:]' '  ' <"/proc/$p/cmdline" 2>/dev/null | cut -c1-80) args=${args% }
+    args=$(tr '\0[:cntrl:]' '  ' 2>/dev/null <"/proc/$p/cmdline" | cut -c1-80) args=${args% }
     # Its age from its start (the 20th field after the name), in clock ticks.
     age="" stat=()
     { read -r st <"/proc/$p/stat"; } 2>/dev/null && read -r -a stat <<<"${st##*) }"
@@ -598,9 +598,8 @@ heavy_lock_check() {
     # Its headless job: the job's variables, which every process the job
     # starts inherits, else the scope headless.sh named for it.
     job=""
-    if tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null | grep -qx 'KLEPSYDRA_HEADLESS=1'; then
-      job=$(tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null | sed -n 's/^KLEPSYDRA_AGENT=//p' | head -n 1)
-    fi
+    env=$(proc_env "$p")
+    [[ $'\n'$env$'\n' == *$'\nKLEPSYDRA_HEADLESS=1\n'* ]] && job=$(sed -n 's/^KLEPSYDRA_AGENT=//p' <<<"$env" | head -n 1)
     [[ -z $job && $cg =~ ^fleet-headless-(.+)-[0-9]+\.scope$ ]] && job=${BASH_REMATCH[1]}
     q="pid $p ($args), ${age:-?} s, ${cg:-no scope}${job:+, job $job}"
     what+=("$q")
@@ -836,6 +835,11 @@ if [[ -n $keyed ]]; then
   report FAIL "auth mode" "${keyed% } sets an API key or helper, so interactive launches are refused; interactive sessions run on the subscription only (keys belong in $FLEET_HEADLESS_CONFIG)"
 elif ! key_config "$FLEET_HEADLESS_CONFIG"; then
   report ok "auth mode" "subscription only (no headless credit configured in $FLEET_HEADLESS_CONFIG)"
+elif credit=$(credit_out "${FLEET_NOW:-$(date +%s)}"); then
+  # A spent credit (#429): jobs are refused until the limit lifts.
+  read -r c_at c_known c_job c_ended <<<"$credit"
+  report warn "auth mode" "subscription only until $(credit_label "$c_at" "$c_known"): the headless credit is spent (job $c_job hit the API spend limit at $c_ended), so fleet headless refuses jobs until then" \
+    credit_reset="$(date -u -d "@$c_at" +%FT%TZ)" job="$c_job"
 else
   credit_login=1
   command -v "${FLEET_ANT:-ant}" >/dev/null && { credit_login=0; headless_login || credit_login=$?; }

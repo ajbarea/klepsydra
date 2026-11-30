@@ -1214,6 +1214,11 @@ cgroup_kept_mib() { # CG
 proc_cgroup() { # PID
   awk -F: '$1 == "0" { print $3; f = 1 } END { exit !f }' "${FLEET_PROC:-/proc}/$1/cgroup" 2>/dev/null
 }
+# Process PID's environment, one variable a line; fails, silently, when it
+# cannot be read (another user's process, or one gone). The 2>/dev/null comes
+# before the input: bash reports a redirection it cannot open on the stderr in
+# place at that moment (#429: a "Permission denied" per process).
+proc_env() { tr '\0' '\n' 2>/dev/null <"${2:-/proc}/$1/environ"; } # PID [PROC_ROOT]
 
 # The claude process of live session SID (its fleet file's pid, alive by session_alive).
 session_pid() { # SID
@@ -1732,6 +1737,60 @@ headless_login() {
     auth print-credentials --access-token 2>&1 >/dev/null) || rc=$?
   (( rc )) && return "$rc"
   [[ ${e,,} != *" expired at "* ]]
+}
+
+# The credit's spend limit (#429). Past a spend limit set on the organization
+# or a workspace, the API answers 400 "You have reached your specified
+# [workspace ]API usage limits. You will regain access on 2026-12-01 at 00:00
+# UTC." (platform.claude.com/docs/en/api/rate-limits), and claude -p ends its
+# run on it with an error result. No resume gets past it.
+CREDIT_RE='reached your specified (workspace )?API usage limits'
+# Whether RESULT (a stream-json result message) is that error: an error result,
+# status 400 when it carries one, whose text names the limit. A report quoting
+# the message is no error, and a 429 rate limit or 529 overload names no limit.
+credit_spent() { # RESULT
+  jq -e --arg re "$CREDIT_RE" '.is_error == true and ((.api_error_status // 400) == 400)
+    and (.result // "" | tostring | test($re))' <<<"$1" >/dev/null 2>&1
+}
+# When the limit in TEXT lifts: "EPOCH known", or "EPOCH unknown" when TEXT
+# names no date and time it can read, which is then the 1st of the month after
+# NOW, 00:00 UTC.
+credit_reset() { # TEXT NOW
+  local at
+  if [[ $1 =~ regain\ access\ on\ ([0-9]{4}-[0-9]{2}-[0-9]{2})\ at\ ([0-9]{2}:[0-9]{2})\ UTC ]] &&
+    at=$(date -u -d "${BASH_REMATCH[1]} ${BASH_REMATCH[2]} UTC" +%s 2>/dev/null) && [[ $at =~ ^[0-9]+$ ]]; then
+    printf '%s known\n' "$at"
+  else
+    printf '%s unknown\n' "$(date -u -d "$(date -u -d "@$2" +%Y-%m-01) +1 month" +%s)"
+  fi
+}
+# The limit a headless job last hit, while it holds at NOW: prints "EPOCH
+# known|unknown JOB ENDED" and succeeds when, of the ledger's jobs that ended
+# on a spent credit or with success, the newest ended on a spent credit whose
+# reset is still ahead. A job that succeeded since (one started with
+# FLEET_HEADLESS_IGNORE_CREDIT=1 once the limit was raised) clears it.
+credit_out() { # NOW
+  local f=$FLEET_STATE/headless/ledger.jsonl at known job ended
+  [[ -s $f ]] || return 1
+  read -r at known job ended < <(jq -rR 'fromjson? | objects | select(.result == "credit-exhausted" or .result == "success")
+      | if .result == "success" then "ok" else
+        "\(.credit_reset // "" | tostring | try fromdateiso8601 catch "?") \(if .credit_reset_known == true then "known" else "unknown" end) \(.name // "?" | tostring | gsub("\\s"; "_")) \(.ended_at // "?" | tostring | gsub("\\s"; "_"))" end' "$f" 2>/dev/null | tail -n 1)
+  [[ -n ${at:-} && $at != ok ]] || return 1
+  # A record with no reset it can read holds to the month after it ended.
+  if ! [[ $at =~ ^[0-9]+$ ]]; then
+    local e
+    e=$(date -u -d "$ended" +%s 2>/dev/null) || e=$1
+    read -r at known < <(credit_reset "" "$e")
+  fi
+  (( $1 < at )) || return 1
+  printf '%s %s %s %s\n' "$at" "$known" "$job" "$ended"
+}
+# EPOCH as the error gave it and in local time, with the rule for an unknown one.
+credit_label() { # EPOCH known|unknown
+  local s
+  s="$(date -u -d "@$1" '+%Y-%m-%d %H:%M UTC') ($(date -d "@$1" '+%Y-%m-%d %H:%M %Z') here)"
+  [[ $2 == known ]] || s+=", taken as the 1st of the month after the error, 00:00 UTC, since it named no reset time"
+  printf '%s' "$s"
 }
 
 # /exit the claude in PANE and close the pane once it has gone, or after 30 s.

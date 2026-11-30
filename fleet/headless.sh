@@ -18,7 +18,10 @@
 # call under 9 minutes, the heavy lock per command, and a final message that
 # starts with `FINAL REPORT:`. A run whose last message lacks it (or says it is
 # waiting) is resumed (`claude -p --resume`) up to FLEET_HEADLESS_RESUMES times
-# (4) within the budget, and then the job reads stalled. After every run, what
+# (4) within the budget, and then the job reads stalled. A run that ends on the
+# API spend limit's 400 ends the job at once as credit-exhausted, with the reset
+# the error names (else the 1st of next month, 00:00 UTC), and until then no
+# job starts unless FLEET_HEADLESS_IGNORE_CREDIT=1 (#429). After every run, what
 # claude left behind in the job's scope or its session is stopped (#260, 11-13).
 # Each job keeps job.json, brief.md, stream.jsonl and stderr.log in
 # $FLEET_STATE/headless/NAME/; when it ends, one line with its name, model,
@@ -110,7 +113,7 @@ reap() { # SID UNIT (job.json's, or empty)
       read -r -a st <<<"${mine##*) }"
       (( ${st[19]:-0} >= RUNNER_START )) || continue
       if [[ $sid =~ ^[1-9][0-9]*$ && ${st[3]} == "$sid" ]]; then left+=("$p"); continue; fi
-      env=$(tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null) || continue
+      env=$(proc_env "$p") || continue
       [[ $'\n'$env$'\n' == *$'\nKLEPSYDRA_HEADLESS=1\n'* && $'\n'$env$'\n' == *$'\nKLEPSYDRA_AGENT='"$JOB_NAME"$'\n'* ]] && left+=("$p")
     done
     (( ${#left[@]} )) || break
@@ -164,6 +167,7 @@ run_job() { # NAME
   local max_resumes=${FLEET_HEADLESS_RESUMES:-4}
   [[ $max_resumes =~ ^[0-9]{1,3}$ ]] && max_resumes=$((10#$max_resumes)) || max_resumes=4
   local rc=0 resumes=0 waits=0 spent=null sid="" outcome="" res="" last_res="" partial=false lines left rem input text why=""
+  local reset="" reset_known=""
   local -a args
   stopping=0 cpid=""
   # A stop (systemctl stop, Ctrl-C under --wait) ends claude, then the record
@@ -206,7 +210,7 @@ run_job() { # NAME
     # This run's last result message: its kind of end, cost (the session's
     # whole spend: a resumed run counts the earlier runs too), session and text.
     res=$(tail -n "+$((lines + 1))" "$dir/stream.jsonl" | jq -cR 'fromjson? | select(type == "object" and .type == "result")
-        | {total_cost_usd, duration_ms, num_turns, subtype, is_error, session_id, result}' 2>/dev/null | tail -n 1)
+        | {total_cost_usd, duration_ms, num_turns, subtype, is_error, api_error_status, session_id, result}' 2>/dev/null | tail -n 1)
     # The session's spend only grows: a crash's result may carry it as 0.
     [[ -n $res ]] && spent=$(jq -c --argjson prev "$spent" '[.total_cost_usd, $prev] | map(select(type == "number")) | max' <<<"$res")
     if [[ -z $res ]]; then
@@ -216,8 +220,15 @@ run_job() { # NAME
       if (( stopping )); then outcome=stopped; elif (( rc == 124 )); then outcome=timeout; else outcome="no result"; fi
       break
     fi
-    (( stopping )) && { outcome=stopped; break; }
     last_res=$res
+    # A spent credit ends the job at once, with when it comes back (#429).
+    if credit_spent "$res"; then
+      outcome="credit-exhausted"
+      read -r reset reset_known < <(credit_reset "$(jq -r '.result // "" | tostring' <<<"$res")" "${FLEET_NOW:-$(date +%s)}")
+      reset=$(date -u -d "@$reset" +%FT%TZ)
+      break
+    fi
+    (( stopping )) && { outcome=stopped; break; }
     outcome=$(jq -r '.subtype // "no result"' <<<"$res")
     [[ $outcome == success ]] || break
     text=$(jq -r '.result // "" | tostring' <<<"$res")
@@ -250,21 +261,25 @@ run_job() { # NAME
   last=${res:-'{}'}
   rec=$(jq -c --argjson res "$last" --argjson exit "$rc" --argjson secs "$secs" --arg ended "$(date -u +%FT%TZ)" \
     --arg outcome "$outcome" --argjson spent "$spent" --argjson resumes "$resumes" --argjson reaped "${REAPED_ALL:-0}" \
-    --argjson partial "$partial" '
+    --argjson partial "$partial" --arg reset "$reset" --arg known "$reset_known" '
     . + {state: "finished", exit: $exit, secs: $secs, ended_at: $ended,
          total_cost_usd: $spent, duration_ms: ($res.duration_ms // null),
          num_turns: ($res.num_turns // null), result: $outcome, resumes: $resumes, reaped: $reaped}
-      + (if $partial then {cost_partial: true} else {} end)' "$dir/job.json")
+      + (if $partial then {cost_partial: true} else {} end)
+      + (if $reset == "" then {} else {credit_reset: $reset, credit_reset_known: ($known == "known")} end)' "$dir/job.json")
   printf '%s\n' "$rec" >"$dir/job.json.tmp" && mv -f -- "$dir/job.json.tmp" "$dir/job.json"
-  ( flock 9; printf '%s\n' "$(jq -c '{name, model, budget_usd, total_cost_usd, cost_partial, secs, exit, result, resumes, reaped, started_at, ended_at, worktree} | with_entries(select(.key != "cost_partial" or .value))' <<<"$rec")" >>"$LEDGER" ) 9>>"$HDIR/.lock"
+  ( flock 9; printf '%s\n' "$(jq -c '{name, model, budget_usd, total_cost_usd, cost_partial, secs, exit, result, resumes, reaped, started_at, ended_at, worktree, credit_reset, credit_reset_known}
+      | with_entries(select(if .key == "cost_partial" then .value elif (.key | startswith("credit_")) then .value != null else true end))' <<<"$rec")" >>"$LEDGER" ) 9>>"$HDIR/.lock"
   # The pid file stays: the claim is the runner's for good, so a starter that
   # gave up waiting can never claim it after the job ran.
   local level=INFO
-  [[ $outcome == stalled ]] && level=WARN
+  local -a creditlog=()
+  [[ $outcome == stalled || $outcome == credit-exhausted ]] && level=WARN
+  [[ -n $reset ]] && creditlog=(credit_reset="$reset" credit_reset_known="$reset_known")
   flog "$level" "headless job ended" name="$name" model="$model" cost_usd="$(jq -r '.total_cost_usd // "unknown"' <<<"$rec")" \
-    budget_usd="$budget" secs="$secs" exit="$rc" result="$outcome" resumes="$resumes" reaped="${REAPED_ALL:-0}"
-  # A stalled job did not finish, whatever its last run's exit.
-  [[ $outcome == stalled ]] && (( rc == 0 )) && rc=1
+    budget_usd="$budget" secs="$secs" exit="$rc" result="$outcome" resumes="$resumes" reaped="${REAPED_ALL:-0}" "${creditlog[@]}"
+  # A stalled job, or one the credit ended, did not finish, whatever its last run's exit.
+  [[ $outcome == stalled || $outcome == credit-exhausted ]] && (( rc == 0 )) && rc=1
   return "$rc"
 }
 
@@ -272,12 +287,16 @@ run_job() { # NAME
 job_alive() { # DIR
   local p
   p=$(cat "$1/pid" 2>/dev/null) && [[ $p =~ ^[0-9]+$ ]] && kill -0 "$p" 2>/dev/null &&
-    tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null | grep -qF "headless.sh --run ${1##*/} "
+    tr '\0' ' ' 2>/dev/null <"/proc/$p/cmdline" | grep -qF "headless.sh --run ${1##*/} "
 }
 
 status() {
-  local d any=0 now
+  local d any=0 now credit at known job ended
   now=$(date +%s)
+  if credit=$(credit_out "${FLEET_NOW:-$now}"); then
+    read -r at known job ended <<<"$credit"
+    printf 'Credit: spent until %s; job %s hit the spend limit at %s\n' "$(credit_label "$at" "$known")" "$job" "$ended"
+  fi
   printf 'Running:\n'
   for d in "$HDIR"/*/; do
     [[ -f $d/job.json ]] || continue
@@ -294,7 +313,7 @@ status() {
   (( any )) || printf '  none\n'
   printf 'Finished (newest last):\n'
   if [[ -s $LEDGER ]]; then
-    tail -n "${FLEET_HEADLESS_SHOW:-20}" "$LEDGER" | jq -r "$USD_JQ"'"  \(.ended_at[0:16])  \(.name)  \(.model)  $\(.total_cost_usd | usd)\(if .cost_partial then "+" else "" end) of $\(.budget_usd)  \(.secs)s  exit \(.exit)  \(.result)\(if (.resumes // 0) > 0 then " after \(.resumes) resume\(if .resumes == 1 then "" else "s" end)" else "" end)\(if .result == "stalled" then ": STALLED, no FINAL REPORT (see stream.jsonl)" else "" end)\(if (.reaped // 0) > 0 then ", \(.reaped) leftover process\(if .reaped == 1 then "" else "es" end) stopped" else "" end)"'
+    tail -n "${FLEET_HEADLESS_SHOW:-20}" "$LEDGER" | jq -r "$USD_JQ"'"  \(.ended_at[0:16])  \(.name)  \(.model)  $\(.total_cost_usd | usd)\(if .cost_partial then "+" else "" end) of $\(.budget_usd)  \(.secs)s  exit \(.exit)  \(.result)\(if (.resumes // 0) > 0 then " after \(.resumes) resume\(if .resumes == 1 then "" else "s" end)" else "" end)\(if .result == "stalled" then ": STALLED, no FINAL REPORT (see stream.jsonl)" elif .result == "credit-exhausted" then ": API credit spent until \(.credit_reset // "?")\(if .credit_reset_known == false then " (no reset in the error)" else "" end)" else "" end)\(if (.reaped // 0) > 0 then ", \(.reaped) leftover process\(if .reaped == 1 then "" else "es" end) stopped" else "" end)"'
     jq -rs "$USD_JQ"'"Total: $\(map(.total_cost_usd // 0) | add | usd) over \(length) job\(if length == 1 then "" else "s" end)"' "$LEDGER"
   else
     printf '  none\n'
@@ -342,6 +361,14 @@ if [[ $brief == - ]]; then text=$(cat); else [[ -r $brief && -f $brief ]] || { e
 [[ -n ${text//[[:space:]]/} ]] || { err "the brief is empty"; exit 2; }
 [[ -r $RULES && -s $RULES ]] || { err "the headless rules are missing: $(tilde "$RULES")"; exit 2; }
 
+# A spent credit refuses the job until the limit lifts (#429): every job would
+# end on its first request.
+if [[ ${FLEET_HEADLESS_IGNORE_CREDIT:-0} != 1 ]] && credit=$(credit_out "${FLEET_NOW:-$(date +%s)}"); then
+  read -r at known job ended <<<"$credit"
+  err "the API credit is spent until $(credit_label "$at" "$known"): job $job hit the spend limit at $ended. Jobs start again after that; once the limit is raised in the Console, FLEET_HEADLESS_IGNORE_CREDIT=1 starts one now"
+  flog WARN "headless job refused: the API credit is spent" name="$name" credit_reset="$(date -u -d "@$at" +%FT%TZ)" credit_reset_known="$known" job="$job"
+  exit 2
+fi
 # The credit's login and helper, before anything is made.
 if ! command -v "${FLEET_ANT:-ant}" >/dev/null; then
   err "the ant CLI is not installed (github.com/anthropics/anthropic-cli); headless jobs need it"
@@ -423,7 +450,7 @@ if (( wait )); then
   "${runner[@]}" </dev/null 2> >(tee -a "$dir/runner.log" >&2)
   rc=$?
   [[ $(jq -r .state "$dir/job.json") == finished ]] || { failed_start "$rc"; exit "$(( rc ? rc : 1 ))"; }
-  jq -r "$USD_JQ"'"\(.name): exit \(.exit), $\(.total_cost_usd | usd) of $\(.budget_usd), \(.secs)s, \(.result)"' "$dir/job.json"
+  jq -r "$USD_JQ"'"\(.name): exit \(.exit), $\(.total_cost_usd | usd) of $\(.budget_usd), \(.secs)s, \(.result)\(if .credit_reset then " until \(.credit_reset)" else "" end)"' "$dir/job.json"
   exit "$rc"
 fi
 setsid -f "${runner[@]}" </dev/null >>"$dir/runner.log" 2>&1
