@@ -28,13 +28,22 @@ from pathlib import Path
 
 HOME = Path.home()
 STATE = Path(os.environ.get("FLEET_STATE", HOME / ".local/state/fleet-orchestrator"))
-# BRIEFING_DIR, else the folder lib.sh resolves (#531), passed in by `fleet shots`;
-# the WSL clone for a bare run.
-REPO = Path(
-    os.environ.get("BRIEFING_DIR")
-    or os.environ.get("FLEET_BRIEFING")
-    or "/mnt/c/Users/ajbar/fleet-briefing"
-)
+BRIEFING_WSL_DEFAULT = "/mnt/c/Users/ajbar/fleet-briefing"
+
+
+def briefing_dir(env=os.environ, home: Path | None = None) -> Path:
+    """The briefing clone: BRIEFING_DIR, else FLEET_BRIEFING, else as lib.sh resolves it
+    (FLEET_WSL_BRIEFING or the WSL clone, else ~/fleet-briefing when only that is there).
+    An empty value is unset, never the current folder. fleet tidy reads it from here too."""
+    for key in ("BRIEFING_DIR", "FLEET_BRIEFING"):
+        if env.get(key):
+            return Path(env[key])
+    wsl = Path(env.get("FLEET_WSL_BRIEFING") or BRIEFING_WSL_DEFAULT)
+    native = (home or Path.home()) / "fleet-briefing"
+    return native if not wsl.is_dir() and native.is_dir() else wsl
+
+
+REPO = briefing_dir()
 SLUG = os.environ.get("BRIEFING_SLUG", "ajbarea/fleet-briefing")
 GH = os.environ.get("FLEET_GH", "gh")
 NOW = float(os.environ.get("FLEET_NOW", time.time()))

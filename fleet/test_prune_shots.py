@@ -26,14 +26,18 @@ def img(path: str) -> str:
     return f'<img src="https://github.com/ajbarea/fleet-briefing/blob/main/shots/{path}?raw=true" width="320">'
 
 
+EMPTY_HOME = tempfile.mkdtemp(prefix="test-shots-home-")
+
+
 def fresh(env, expr):
     """prune_shots.py's settings in a fresh interpreter under ENV alone (#531)."""
     code = f"import sys; sys.path.insert(0, {str(HERE)!r}); import prune_shots; print(prune_shots.{expr})"
     keep = {
         k: v
         for k, v in os.environ.items()
-        if k not in ("FLEET_BRIEFING", "FLEET_QUEUE", "BRIEFING_DIR")
-    }
+        if k
+        not in ("FLEET_BRIEFING", "FLEET_QUEUE", "BRIEFING_DIR", "FLEET_WSL_BRIEFING")
+    } | {"HOME": EMPTY_HOME}  # no ~/fleet-briefing, so the default is lib.sh's WSL path
     return subprocess.run(
         [sys.executable, "-I", "-c", code],
         env=keep | env,
@@ -57,6 +61,14 @@ class Briefing(unittest.TestCase):
         self.assertEqual(
             fresh({"BRIEFING_DIR": "", "FLEET_BRIEFING": "/b"}, "REPO"), "/b"
         )
+
+    def test_unset_falls_back_to_home_fleet_briefing_as_lib_sh_does(self):
+        home = Path(tempfile.mkdtemp())
+        (home / "fleet-briefing").mkdir()
+        env = {"HOME": str(home), "FLEET_WSL_BRIEFING": str(home / "no-wsl")}
+        self.assertEqual(fresh(env, "REPO"), str(home / "fleet-briefing"))
+        (home / "no-wsl").mkdir()  # the WSL clone, when there, wins
+        self.assertEqual(fresh(env, "REPO"), str(home / "no-wsl"))
 
 
 class PruneShots(unittest.TestCase):

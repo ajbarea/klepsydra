@@ -42,6 +42,8 @@ SAFE_ENV = {
     "FLEET_GH": str(SANDBOX / "gh"),
     "BRIEFING_SLUG": "test/no-such-briefing",
     "FLEET_PRUNE_SHOTS": str(SANDBOX / "shots.py"),
+    # lib.sh's WSL clone, missing: a child with no BRIEFING_DIR never reaches the live one.
+    "FLEET_WSL_BRIEFING": str(SANDBOX / "no-wsl-briefing"),
 }
 os.environ.update(SAFE_ENV)
 NEEDS_TECHNE = unittest.skipUnless(
@@ -112,19 +114,30 @@ class Tidy(unittest.TestCase):
         git(self.brief, "init", "-q")
         (self.brief / "README.md").write_text("# briefing\n")
         (self.brief / "queue.md").write_text("# Queue\n")
+        (self.brief / "needs-you.md").write_text("# Needs you\n")
         git(self.brief, "add", "-A")
         git(self.brief, "commit", "-qm", "init")
         self.shots = self.tmp / "shots.py"
         self.shots.write_text("raise SystemExit(0)\n")
 
     def tidy(
-        self, *args: str, now: float = NOW, dry_first: bool = True, **env: str
+        self,
+        *args: str,
+        now: float = NOW,
+        dry_first: bool = True,
+        cwd: Path | None = None,
+        **env: str | None,
     ) -> subprocess.CompletedProcess:
-        """Run tidy as the fleet does. --apply goes only after a dry run of the same parts
-        (the guard tested in test_apply_drops_only_what_the_dry_run_listed)."""
+        """Run tidy as the fleet does (an ENV value of None unsets that key). --apply goes
+        only after a dry run of the same parts (the guard tested in
+        test_apply_drops_only_what_the_dry_run_listed)."""
         if "--apply" in args and dry_first:
             self.tidy(
-                *(a for a in args if a != "--apply"), now=now, dry_first=False, **env
+                *(a for a in args if a != "--apply"),
+                now=now,
+                dry_first=False,
+                cwd=cwd,
+                **env,
             )
         e = {
             k: v
@@ -145,11 +158,13 @@ class Tidy(unittest.TestCase):
             "GIT_COMMITTER_EMAIL": "t@t",
         }
         e |= env
+        e = {k: v for k, v in e.items() if v is not None}
         return subprocess.run(
             [sys.executable, "-I", str(HERE / "tidy.py"), *args],
             capture_output=True,
             text=True,
             env=e,
+            cwd=cwd,
             timeout=60,
             check=False,
         )
@@ -434,6 +449,7 @@ class Tidy(unittest.TestCase):
             left,
             [
                 "README.md",
+                "needs-you.md",
                 "queue.md",
                 "review/bare.md",
                 "review/live/README.md",
@@ -1132,7 +1148,7 @@ class ReviewRound1(unittest.TestCase):
         (self.brief / "done" / "W9.md").write_text("x")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(mod.git_remove(["done/W9.md"], "m"), 1)
+            self.assertEqual(mod.git_remove("done", ["done/W9.md"], "m"), 1)
         self.assertIn(
             "refused: changed or untracked since the scan: done/W9.md", out.getvalue()
         )
@@ -1272,7 +1288,7 @@ class ReviewRound1(unittest.TestCase):
         (self.brief / "done" / "W1.md").write_text("x")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(mod.git_remove(["done/W1.md"], "m"), 1)
+            self.assertEqual(mod.git_remove("done", ["done/W1.md"], "m"), 1)
         self.assertTrue((self.brief / "done" / "W1.md").exists())
         self.assertIn(
             "refused: changed or untracked since the scan: done/W1.md", out.getvalue()
@@ -1288,7 +1304,7 @@ class ReviewRound1(unittest.TestCase):
         mod = load_tidy(self.state, self.brief)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(mod.git_remove(["done/W1.md"], "m"), 1)
+            self.assertEqual(mod.git_remove("done", ["done/W1.md"], "m"), 1)
         self.assertEqual(f.read_text(), "edited after the scan")
         self.assertIn(
             "refused: changed or untracked since the scan: done/W1.md", out.getvalue()
@@ -1309,7 +1325,7 @@ class ReviewRound1(unittest.TestCase):
             return real(*args)
 
         mod.git = racing
-        self.assertEqual(mod.git_remove(["done/W1.md"], "m"), 1)
+        self.assertEqual(mod.git_remove("done", ["done/W1.md"], "m"), 1)
         self.assertEqual(f.read_text(), "edited meanwhile")
 
     @NEEDS_TECHNE
@@ -1319,14 +1335,14 @@ class ReviewRound1(unittest.TestCase):
         path.write_text(q)
         self.tidy("queue")  # the dry run --apply needs
         mod = load_tidy(self.state, self.brief)
-        real = mod.BriefingLock.__enter__
+        real = mod.FileLock.__enter__
 
         def enter(lock):
             got = real(lock)
             path.write_text(q + "- a line added meanwhile\n")
             return got
 
-        mod.BriefingLock.__enter__ = enter
+        mod.FileLock.__enter__ = enter
         self.assertEqual(mod.tidy_queue(True, mod.techne_cleanup()), 1)
         self.assertIn("added meanwhile", path.read_text())
 
@@ -1342,8 +1358,8 @@ class ReviewRound1(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertTrue((self.brief / "review" / "a.png").exists())
 
-    def test_report_survives_a_prune_that_hangs_and_a_missing_briefing(self):
-        mod = load_tidy(self.state, self.tmp / "no-briefing")
+    def test_report_survives_a_prune_that_hangs(self):
+        mod = load_tidy(self.state, self.brief)
         real = mod.subprocess.run
 
         def hang(cmd, *a, **k):
@@ -1358,8 +1374,20 @@ class ReviewRound1(unittest.TestCase):
         finally:
             mod.subprocess.run = real
         data = json.loads(out.read_text())
-        self.assertEqual((data["shots_rc"], data["briefing"]), (124, None))
+        self.assertEqual((data["shots_rc"], data["briefing"]), (124, str(self.brief)))
         self.assertIn("timed out", data["shots_said"])
+
+    def test_report_on_a_missing_briefing_prunes_nothing_and_says_why(self):
+        mod = load_tidy(self.state, self.tmp / "no-briefing")
+        ran = self.tmp / "ran"
+        self.shots.write_text(f"import pathlib; pathlib.Path({str(ran)!r}).touch()\n")
+        out = self.tmp / "r.json"
+        with mock.patch.dict(os.environ, {"FLEET_PRUNE_SHOTS": str(self.shots)}):
+            self.assertEqual(mod.report(out), 0)
+        data = json.loads(out.read_text())
+        self.assertEqual((data["shots_rc"], data["briefing"]), (None, None))
+        self.assertIn("no folder", data["briefing_said"])
+        self.assertFalse(ran.exists())
 
     def test_report_names_a_crash(self):
         mod = load_tidy(self.state, self.brief)
@@ -1371,6 +1399,302 @@ class ReviewRound1(unittest.TestCase):
         out = self.tmp / "r.json"
         self.assertEqual(mod.report(out), 0)
         self.assertIn("roster broke", json.loads(out.read_text())["error"])
+
+
+def make_briefing(path: Path, done: bool = True) -> Path:
+    """A briefing clone at PATH (queue.md, needs-you.md, one done/ file), committed."""
+    path.mkdir(parents=True)
+    git(path, "init", "-q")
+    (path / "queue.md").write_text("# Queue\n")
+    (path / "needs-you.md").write_text("# Needs you\n")
+    if done:
+        (path / "done").mkdir()
+        (path / "done" / "W1.md").write_text("x")
+    git(path, "add", "-A")
+    git(path, "commit", "-qm", "init")
+    return path
+
+
+class BriefingPath(unittest.TestCase):
+    """B1/B2/S3 of the review at 46fbd19: which folder is the briefing, the refusal of any
+    other, and the sync lock's bounded wait."""
+
+    setUp = Tidy.setUp
+    tidy = Tidy.tidy
+    heph = Tidy.heph
+
+    def resolve(self, env: dict, home: Path) -> str:
+        sys.path.insert(0, str(HERE))
+        try:
+            import prune_shots
+        finally:
+            sys.path.pop(0)
+        return str(prune_shots.briefing_dir(env, home))
+
+    def lib_sh(self, env: dict, home: Path) -> str:
+        e = {"PATH": os.environ["PATH"], "HOME": str(home)} | env
+        return subprocess.run(
+            ["bash", "-c", f'. {str(HERE / "lib.sh")!r}; printf %s "$FLEET_BRIEFING"'],
+            env=e,
+            capture_output=True,
+            text=True,
+            check=True,
+            cwd=self.tmp,
+        ).stdout
+
+    def test_the_order_is_briefing_dir_then_fleet_briefing_and_empty_is_unset(self):
+        home = self.tmp / "home"  # no fleet-briefing in it
+        wsl = "/mnt/c/Users/ajbar/fleet-briefing"
+        cells = [
+            ({}, wsl),
+            ({"BRIEFING_DIR": ""}, wsl),
+            ({"BRIEFING_DIR": "", "FLEET_BRIEFING": ""}, wsl),
+            ({"FLEET_BRIEFING": "/b"}, "/b"),
+            ({"BRIEFING_DIR": "/d"}, "/d"),
+            ({"BRIEFING_DIR": "/d", "FLEET_BRIEFING": "/b"}, "/d"),
+            ({"BRIEFING_DIR": "", "FLEET_BRIEFING": "/b"}, "/b"),
+        ]
+        for env, want in cells:
+            with self.subTest(env=env):
+                got = self.resolve(env, home)
+                self.assertEqual(got, want)
+                self.assertNotIn(got, ("", "."))
+
+    def test_the_default_matches_lib_sh_in_every_cell(self):
+        # FLEET_BRIEFING unset, empty or set; the WSL clone and ~/fleet-briefing each there or not.
+        for fb in (None, "", "/elsewhere"):
+            for wsl_there in (True, False):
+                for home_there in (True, False):
+                    cell = self.tmp / f"c-{fb!r}-{wsl_there}-{home_there}".replace(
+                        "/", "_"
+                    )
+                    wsl, home = cell / "wsl", cell / "home"
+                    home.mkdir(parents=True)
+                    if wsl_there:
+                        wsl.mkdir()
+                    if home_there:
+                        (home / "fleet-briefing").mkdir()
+                    env = {"FLEET_WSL_BRIEFING": str(wsl)}
+                    if fb is not None:
+                        env["FLEET_BRIEFING"] = fb
+                    with self.subTest(fb=fb, wsl=wsl_there, home=home_there):
+                        self.assertEqual(
+                            self.resolve(env, home), self.lib_sh(env, home)
+                        )
+
+    def test_unset_reaches_home_fleet_briefing_when_no_wsl_clone(self):
+        native = make_briefing(self.tmp / "fleet-briefing")  # HOME is self.tmp
+        r = self.tidy("--apply", "done", BRIEFING_DIR=None)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse((native / "done").exists())
+
+    def test_fleet_briefing_alone_is_honoured(self):
+        other = make_briefing(self.tmp / "other")
+        r = self.tidy("--apply", "done", BRIEFING_DIR=None, FLEET_BRIEFING=str(other))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse((other / "done").exists())
+
+    def test_briefing_dir_alone_is_honoured(self):
+        other = make_briefing(self.tmp / "other")
+        r = self.tidy("--apply", "done", BRIEFING_DIR=str(other))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse((other / "done").exists())
+
+    def test_briefing_dir_wins_over_fleet_briefing(self):
+        d = make_briefing(self.tmp / "d")
+        b = make_briefing(self.tmp / "b")
+        r = self.tidy("--apply", "done", BRIEFING_DIR=str(d), FLEET_BRIEFING=str(b))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse((d / "done").exists())
+        self.assertTrue((b / "done" / "W1.md").exists())
+
+    def test_an_empty_briefing_dir_never_acts_on_the_current_folder(self):
+        here = make_briefing(self.tmp / "cwd")  # looks like a briefing, and is the cwd
+        before = git(here, "rev-parse", "HEAD")
+        for env in ({"BRIEFING_DIR": ""}, {"BRIEFING_DIR": "", "FLEET_BRIEFING": ""}):
+            with self.subTest(env=env):
+                r = self.tidy("--apply", "done", cwd=here, **env)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("so it is not the briefing", r.stdout)
+                self.assertTrue((here / "done" / "W1.md").exists())
+                self.assertEqual(git(here, "rev-parse", "HEAD"), before)
+
+    def test_a_relative_briefing_dir_is_refused(self):
+        here = make_briefing(self.tmp / "cwd")
+        r = self.tidy("--apply", "done", cwd=here, BRIEFING_DIR=".")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("is not an absolute path", r.stdout)
+        self.assertTrue((here / "done" / "W1.md").exists())
+
+    def refused(self, brief: Path, why: str, *parts: str) -> None:
+        heph = self.heph()
+        heph_before = heph.read_text()
+        r = self.tidy("--apply", *parts, BRIEFING_DIR=str(brief))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(why, r.stdout)
+        self.assertIn("nothing changed", r.stdout)
+        self.assertEqual(heph.read_text(), heph_before)  # refused before any write
+
+    def test_a_repo_that_is_not_the_briefing_is_refused(self):
+        other = self.tmp / "other"
+        other.mkdir()
+        git(other, "init", "-q")
+        (other / "queue.md").write_text("# Queue\n")  # no needs-you.md
+        (other / "done").mkdir()
+        (other / "done" / "W1.md").write_text("x")
+        git(other, "add", "-A")
+        git(other, "commit", "-qm", "init")
+        self.refused(other, "holds no queue.md and needs-you.md", "heph", "done")
+        self.assertTrue((other / "done" / "W1.md").exists())
+        self.assertEqual(git(other, "status", "--porcelain"), "")
+
+    def test_a_missing_briefing_is_refused(self):
+        self.refused(self.tmp / "gone", "is no folder", "heph", "queue")
+
+    def test_a_briefing_that_is_no_git_repo_is_refused(self):
+        plain = self.tmp / "plain"
+        plain.mkdir()
+        (plain / "queue.md").write_text("# Queue\n")
+        (plain / "needs-you.md").write_text("# Needs you\n")
+        self.refused(plain, "is not a git repository", "heph", "expired")
+
+    def test_a_briefing_inside_another_repo_is_refused(self):
+        outer = make_briefing(self.tmp / "outer")
+        inner = outer / "inner"
+        inner.mkdir()
+        (inner / "queue.md").write_text("# Queue\n")
+        (inner / "needs-you.md").write_text("# Needs you\n")
+        (inner / "done").mkdir()
+        (inner / "done" / "W2.md").write_text("x")
+        git(outer, "add", "-A")
+        git(outer, "commit", "-qm", "inner")
+        before = git(outer, "rev-parse", "HEAD")
+        self.refused(inner, "is not the top of its git repository", "heph", "done")
+        self.assertEqual(git(outer, "rev-parse", "HEAD"), before)
+        self.assertTrue((inner / "done" / "W2.md").exists())
+
+    def test_heph_alone_needs_no_briefing(self):
+        r = self.tidy("heph", BRIEFING_DIR=str(self.tmp / "gone"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_report_on_a_repo_that_is_not_the_briefing_prunes_nothing(self):
+        other = self.tmp / "other"
+        other.mkdir()
+        git(other, "init", "-q")
+        ran = self.tmp / "ran"
+        self.shots.write_text(f"import pathlib; pathlib.Path({str(ran)!r}).touch()\n")
+        out = self.tmp / "report.json"
+        r = self.tidy("--report", str(out), BRIEFING_DIR=str(other))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        data = json.loads(out.read_text())
+        self.assertIsNone(data["briefing"])
+        self.assertIn("holds no queue.md", data["briefing_said"])
+        self.assertFalse(ran.exists())
+
+    # --- S3: the sync lock ----------------------------------------------------------------
+
+    @contextlib.contextmanager
+    def sync_lock_held(self):
+        with open(self.brief / ".git" / "fleet-sync.lock", "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            yield
+
+    def test_a_held_sync_lock_skips_done_within_the_wait(self):
+        (self.brief / "done").mkdir()
+        (self.brief / "done" / "W1.md").write_text("x")
+        git(self.brief, "add", "-A")
+        git(self.brief, "commit", "-qm", "d")
+        self.tidy("done")  # the dry run, outside the lock
+        before = git(self.brief, "rev-parse", "HEAD")
+        with self.sync_lock_held():
+            t0 = time.monotonic()
+            r = self.tidy("--apply", "done", dry_first=False, FLEET_SYNC_WAIT="1")
+            took = time.monotonic() - t0
+        self.assertEqual(r.returncode, 75, r.stdout + r.stderr)
+        self.assertLess(took, 15)
+        self.assertIn(
+            "done: skipped: the briefing sync held its lock for 1 s", r.stdout
+        )
+        self.assertTrue((self.brief / "done" / "W1.md").exists())
+        self.assertEqual(git(self.brief, "rev-parse", "HEAD"), before)
+        self.assertEqual(git(self.brief, "status", "--porcelain"), "")
+        self.assertIn("done", (self.state / "tidy-preview.md").read_text())  # list kept
+
+    @NEEDS_TECHNE
+    def test_a_held_sync_lock_skips_the_queue_with_nothing_written(self):
+        q = "# Queue\n\n## Done since 11-09\n- ✅ **Sun 11-15:** last week\n"
+        (self.brief / "queue.md").write_text(q)
+        self.tidy("queue")
+        with self.sync_lock_held():
+            t0 = time.monotonic()
+            r = self.tidy("--apply", "queue", dry_first=False, FLEET_SYNC_WAIT="1")
+            took = time.monotonic() - t0
+        self.assertEqual(r.returncode, 75, r.stdout + r.stderr)
+        self.assertLess(took, 15)
+        self.assertEqual((self.brief / "queue.md").read_text(), q)
+        self.assertEqual(
+            sorted(
+                x.name for x in self.brief.iterdir() if x.name.startswith(".queue.")
+            ),
+            [],
+        )
+
+    def test_a_failure_outranks_a_busy_lock(self):
+        (self.brief / "done").mkdir()
+        (self.brief / "done" / "W1.md").write_text("x")
+        git(self.brief, "add", "-A")
+        git(self.brief, "commit", "-qm", "d")
+        self.heph("# H\n## 2026-11-01\n- x\n")  # no START HERE: heph refuses
+        self.tidy("done")
+        with self.sync_lock_held():
+            r = self.tidy(
+                "--apply", "heph", "done", dry_first=False, FLEET_SYNC_WAIT="0"
+            )
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("done: skipped", r.stdout)
+
+    def test_a_freed_sync_lock_lets_done_go(self):
+        (self.brief / "done").mkdir()
+        (self.brief / "done" / "W1.md").write_text("x")
+        git(self.brief, "add", "-A")
+        git(self.brief, "commit", "-qm", "d")
+        holder = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import fcntl, sys, time; f = open(sys.argv[1], 'a'); "
+                "fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); time.sleep(1.5)",
+                str(self.brief / ".git" / "fleet-sync.lock"),
+            ],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), "held")
+            self.tidy("done")
+            r = self.tidy("--apply", "done", dry_first=False, FLEET_SYNC_WAIT="20")
+        finally:
+            holder.wait(timeout=30)
+            holder.stdout.close()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse((self.brief / "done").exists())
+
+    # --- report() writing its file ----------------------------------------------------------
+
+    def test_a_report_that_cannot_be_written_says_so_and_leaves_no_temp(self):
+        for out, why in (
+            (self.tmp / "no-folder" / "r.json", "No such file"),
+            (self.tmp / "a-folder", "could not write"),
+        ):
+            with self.subTest(out=out):
+                if why == "could not write":
+                    out.mkdir()
+                r = self.tidy("--report", str(out))
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("report: could not write", r.stderr)
+                self.assertIn(why, r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
+                self.assertEqual([x.name for x in self.tmp.rglob("*.tmp")], [])
 
 
 if __name__ == "__main__":

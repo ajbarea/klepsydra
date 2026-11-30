@@ -32,6 +32,10 @@ Finished work is recorded once, in merged PRs, closed issues and git history, so
   expired  briefing files past the `expires` date their frontmatter carries,
            or a README.md above them carries (git rm, one commit). Harvest them first.
 Briefing deletions are committed under the lock the briefing sync holds; git keeps them.
+The briefing is BRIEFING_DIR, else FLEET_BRIEFING, else lib.sh's folder (an empty value is
+unset); a run with queue, done or expired refuses unless it is the top of a git repository
+holding queue.md and needs-you.md. A briefing write waits FLEET_SYNC_WAIT seconds (60) for
+the sync's lock, then skips that part, nothing written: exit 75 when that is all that failed.
 """
 
 # research(2026-11): one history in git and GitHub, generated changelogs over kept lists
@@ -62,10 +66,17 @@ import time
 from pathlib import Path
 
 HOME = Path.home()
-STATE = Path(os.environ.get("FLEET_STATE", HOME / ".local/state/fleet-orchestrator"))
-BRIEFING = Path(os.environ.get("BRIEFING_DIR", "/mnt/c/Users/ajbar/fleet-briefing"))
-NOW = float(os.environ.get("FLEET_NOW", time.time()))
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+try:
+    import prune_shots  # the briefing's path and the app log's JSON line format, one place
+finally:
+    sys.path.pop(0)
+STATE = Path(os.environ.get("FLEET_STATE", HOME / ".local/state/fleet-orchestrator"))
+BRIEFING = (
+    prune_shots.briefing_dir()
+)  # BRIEFING_DIR, FLEET_BRIEFING, then lib.sh's default
+NOW = float(os.environ.get("FLEET_NOW", time.time()))
 KEEP_DAYS = 7
 WRITE_QUIET_S = 120
 
@@ -80,6 +91,10 @@ def wait_seconds(raw: str | None) -> float:
 
 
 REGISTRY_WAIT_S = wait_seconds(os.environ.get("FLEET_REGISTRY_WAIT"))
+# How long a briefing write waits for the sync's lock, as sync-briefing.sh's `flock -w 60`.
+SYNC_WAIT_S = wait_seconds(os.environ.get("FLEET_SYNC_WAIT"))
+BUSY = 75  # EX_TEMPFAIL: the sync held the briefing lock; nothing written, run it again
+BRIEFING_PARTS = ("queue", "done", "expired")
 PARTS = ("heph", "briefs", "archive", "queue", "done", "expired")
 # The briefing's permanent files, and what other tools own: everything else is transient.
 BRIEFING_KEEP = [
@@ -98,11 +113,6 @@ log = logging.getLogger("fleet::tidy")
 
 
 def setup_log() -> None:
-    sys.path.insert(0, str(HERE))
-    try:
-        import prune_shots  # the app log's JSON line format, one place
-    finally:
-        sys.path.pop(0)
     folder = STATE / "log"
     folder.mkdir(parents=True, exist_ok=True)
     handler = logging.handlers.RotatingFileHandler(
@@ -159,6 +169,30 @@ def is_state_folder(p: Path) -> bool:
     """Only the fleet's own state folder is tidied: a FLEET_STATE that names / or $HOME by
     mistake holds no panes.tsv, so nothing in it is touched."""
     return p.is_dir() and not p.is_symlink() and (p / "panes.tsv").is_file()
+
+
+def not_the_briefing(p: Path) -> str | None:
+    """Why P is not the briefing clone, or None when it is: an absolute folder holding
+    queue.md and needs-you.md that is the top of its own git repository. Anything else (an
+    empty or relative path, a folder inside another repo) is never written to."""
+    if not p.is_absolute():
+        return f"{p} is not an absolute path"
+    if not p.is_dir():
+        return f"{p} is no folder"
+    if not all((p / f).is_file() for f in ("queue.md", "needs-you.md")):
+        return f"{p} holds no queue.md and needs-you.md"
+    try:
+        top = subprocess.run(
+            ["git", "-C", str(p), "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return f"{p} is not a git repository"
+    if os.path.realpath(top) != os.path.realpath(p):
+        return f"{p} is not the top of its git repository ({top} is)"
+    return None
 
 
 def ago(seconds: float) -> str:
@@ -857,7 +891,9 @@ def tidy_queue(apply: bool, mod) -> int:
     if not apply or not dropped:
         return 0
     try:
-        with BriefingLock():
+        with briefing_lock() as held:
+            if not held:
+                return lock_busy("queue")
             if read_exact(path) != text:
                 print(
                     "queue: refused: queue.md changed during the tidy; nothing written"
@@ -889,28 +925,30 @@ def git(*args: str) -> str:
     ).stdout
 
 
-class BriefingLock:
+def briefing_lock() -> FileLock:
     """The lock the briefing sync and `fleet shots --apply` take (.git/fleet-sync.lock), so a
-    sync never commits or rebases over half a change."""
-
-    def __enter__(self):
-        self.f = open(
-            Path(git("rev-parse", "--absolute-git-dir").strip()) / "fleet-sync.lock",
-            "w",
-        )
-        fcntl.flock(self.f, fcntl.LOCK_EX)
-        return self
-
-    def __exit__(self, *exc: object) -> None:
-        self.f.close()
+    sync never commits or rebases over half a change; waited for up to SYNC_WAIT_S."""
+    gitdir = Path(git("rev-parse", "--absolute-git-dir").strip())
+    return FileLock(gitdir / "fleet-sync.lock", SYNC_WAIT_S)
 
 
-def git_remove(paths: list[str], message: str) -> int:
+def lock_busy(part: str) -> int:
+    print(
+        f"{part}: skipped: the briefing sync held its lock for {SYNC_WAIT_S:.0f} s "
+        "(FLEET_SYNC_WAIT); nothing written, run it again"
+    )
+    event(logging.WARNING, "briefing lock busy", part=part, waited=SYNC_WAIT_S)
+    return BUSY
+
+
+def git_remove(part: str, paths: list[str], message: str) -> int:
     """git rm PATHS and commit only them, under the briefing lock, as `fleet shots --apply`
     does. A path changed or untracked since the scan stops it. On a failure only the files it
     removed come back: an edit someone saved meanwhile is never checked out over."""
     try:
-        with BriefingLock():
+        with briefing_lock() as held:
+            if not held:
+                return lock_busy(part)
             tracked = set(
                 git("--literal-pathspecs", "ls-files", "-z", "--", *paths).split("\0")
             )
@@ -978,7 +1016,7 @@ def tidy_done(apply: bool) -> int:
         return 1
     if not apply or not files:
         return 0
-    return git_remove(files, "Retire done/: finished work lives in GitHub")
+    return git_remove("done", files, "Retire done/: finished work lives in GitHub")
 
 
 def briefing_status(mod):
@@ -1008,7 +1046,7 @@ def tidy_expired(apply: bool, mod) -> int:
         return 1
     if not apply or not files:
         return 0
-    return git_remove(files, f"Remove {len(files)} expired briefing files")
+    return git_remove("expired", files, f"Remove {len(files)} expired briefing files")
 
 
 # --- the timer's report --------------------------------------------------------------------
@@ -1017,27 +1055,32 @@ def tidy_expired(apply: bool, mod) -> int:
 def report(out: Path) -> int:
     """Prune the shots, then write what the next tidy would do, for doctor. Never ends without
     a report: a timeout or a crash is written into it as `error`, so doctor names the cause."""
-    data: dict = {
-        "ts": int(NOW),
-        "briefing": str(BRIEFING) if BRIEFING.is_dir() else None,
-    }
+    why = not_the_briefing(BRIEFING)
+    data: dict = {"ts": int(NOW), "briefing": None if why else str(BRIEFING)}
+    if why:  # no prune --apply, and no scan, of a folder that is not the briefing
+        data["briefing_said"] = why[:300]
     try:
-        shots = subprocess.run(
-            [
-                sys.executable,
-                "-I",
-                os.environ.get("FLEET_PRUNE_SHOTS", str(HERE / "prune_shots.py")),
-                "--apply",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=540,
-            check=False,
-            # The same briefing and state this tidy reads, never the defaults.
-            env=os.environ | {"BRIEFING_DIR": str(BRIEFING), "FLEET_STATE": str(STATE)},
+        shots = (
+            None
+            if why
+            else subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    os.environ.get("FLEET_PRUNE_SHOTS", str(HERE / "prune_shots.py")),
+                    "--apply",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=540,
+                check=False,
+                # The same briefing and state this tidy reads, never the defaults.
+                env=os.environ
+                | {"BRIEFING_DIR": str(BRIEFING), "FLEET_STATE": str(STATE)},
+            )
         )
-        data["shots_rc"] = shots.returncode
-        if shots.returncode:
+        data["shots_rc"] = shots.returncode if shots else None
+        if shots and shots.returncode:
             said = (shots.stderr or shots.stdout).strip().splitlines()
             data["shots_said"] = (
                 said[-1][-300:] if said else ""
@@ -1095,10 +1138,21 @@ def report(out: Path) -> int:
             data["archive_stale"] = len(stale_archive())
     except Exception as exc:  # the report is written whatever failed, naming it
         data["error"] = f"{type(exc).__name__}: {exc}"[:300]
-    fd, tmp = tempfile.mkstemp(dir=out.parent, prefix=f".{out.name}.", suffix=".tmp")
-    with os.fdopen(fd, "w") as f:
-        json.dump(data, f)
-    os.replace(tmp, out)
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=out.parent, prefix=f".{out.name}.", suffix=".tmp"
+        )
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, out)
+    except OSError as exc:
+        if tmp:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+        print(f"report: could not write {out}: {exc.strerror or exc}", file=sys.stderr)
+        event(logging.ERROR, "cleanup report not written", out=str(out), said=str(exc))
+        return 1
     event(
         logging.INFO,
         "cleanup report written",
@@ -1128,6 +1182,13 @@ def main(argv: list[str]) -> int:
             f"refused: {STATE} holds no panes.tsv, so it is not the fleet's state folder"
         )
         return 1
+    why = not_the_briefing(BRIEFING) if set(BRIEFING_PARTS) & set(parts) else None
+    if why:
+        print(
+            f"refused: {why}, so it is not the briefing (set BRIEFING_DIR or "
+            "FLEET_BRIEFING to the clone); nothing changed"
+        )
+        return 1
     # Every run that may write the saved list holds the lock, briefing-only runs too.
     lock = open(STATE / ".tidy.lock", "a") if is_state_folder(STATE) else None
     if lock:
@@ -1137,7 +1198,7 @@ def main(argv: list[str]) -> int:
             print("refused: another fleet tidy is running")
             return 1
     mod = techne_cleanup() if {"queue", "expired"} & set(parts) else None
-    failed = 0
+    results: list[int] = []
     done: list[str] = []
     for part in parts:
         if part == "heph":
@@ -1150,14 +1211,17 @@ def main(argv: list[str]) -> int:
             rc = tidy_done(a.apply)
         else:
             rc = tidy_expired(a.apply, mod)
-        failed |= rc
+        results.append(rc)
         if rc == 0:
             done.append(part)
     if not a.apply:
         print(f"dry run: nothing changed; {write_preview(parts)}; add --apply to do it")
     elif is_state_folder(STATE):
         forget_preview(done)  # a refused part keeps its list for the next try
-    return failed
+    # A failure outranks a part skipped for the sync's lock, which outranks success.
+    if any(rc not in (0, BUSY) for rc in results):
+        return 1
+    return BUSY if BUSY in results else 0
 
 
 if __name__ == "__main__":

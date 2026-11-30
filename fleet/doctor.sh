@@ -569,7 +569,7 @@ elif ! cl=$(jq -r --argjson now "$now" '
     [ (if ($now - (.ts // 0)) > 50400 then "the cleanup timer last ran \((($now - (.ts // 0)) / 3600) | floor) h ago: systemctl --user start fleet-cleanup.service, or fleet install" else empty end),
       (if n("shots_rc") != 0 then "fleet shots --apply failed (\(.shots_said // "see log/shots.log" | gsub("\\s+"; " ") | .[0:120])): run it and read log/shots.log" else empty end),
       (if .error then "the cleanup report run failed (\(.error | gsub("\\s+"; " ") | .[0:120])): read log/tidy.log, then fleet tidy --report again" else empty end),
-      (if has("briefing") and .briefing == null then "the briefing folder was not there, so it was not checked: is C: mounted?" else empty end),
+      (if has("briefing") and .briefing == null then "the briefing was not checked (\(.briefing_said // "its folder was not there" | gsub("\\s+"; " ") | .[0:120])): is C: mounted, or is BRIEFING_DIR / FLEET_BRIEFING wrong?" else empty end),
       (if .techne == null then "techne cleanup.py not found, so the briefing expiry and queue checks did not run: set TECHNE_CLEANUP or install techne" else empty end),
       (if n("done_files") > 0 then "done/ holds \(n("done_files")) retired week files: harvest lessons from fleet tidy done (it lists them), then --apply" else empty end),
       (if ((.stale // []) | length) > 0 then "\(.stale | length) briefing owners past their date or missing a field (\(.stale[0] | gsub("\\s+"; " ") | .[0:80])): harvest an expired one into its repo, then fleet tidy expired lists them and --apply removes them; fix the frontmatter of the rest" else empty end),

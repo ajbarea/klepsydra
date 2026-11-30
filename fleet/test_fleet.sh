@@ -1551,6 +1551,9 @@ for want in "the cleanup timer last ran 24 h ago" "fleet shots --apply failed (g
   "HEPH.md has 12 lines a tidy would drop: the orchestrator runs fleet tidy heph (it lists them), then --apply" "HEPH.md cannot be tidied: line 9 is a START HERE block" "queue.md cannot be tidied: queue.md holds a line break" "5 stale briefs and 1 old archive entries: fleet tidy briefs archive lists them all, then --apply"; do
   check "#511: a report with work left names: $want" "$(grep -cF -- "$want" <<<"$got")" "1"
 done
+printf '{"ts":%s,"briefing":null,"briefing_said":"/x holds no queue.md and needs-you.md","shots_rc":null,"techne":"/t/cleanup.py"}\n' "$(date +%s)" >"$cr"
+check "#514: a report that refused the briefing names why, and no failed prune" \
+  "$(FLEET_CLEANUP_REPORT="$cr" doctor | grep '^warn cleanup' | grep -cF 'the briefing was not checked (/x holds no queue.md and needs-you.md)'):$(FLEET_CLEANUP_REPORT="$cr" doctor | grep -c 'fleet shots --apply failed')" "1:0"
 printf 'not json' >"$cr"
 check "#511: a report that cannot be read warns" "$(FLEET_CLEANUP_REPORT="$cr" doctor | grep -c '^warn cleanup: could not read')" "1"
 # The orchestrator's claude (pid 4242 in the section's /proc) in its scope.
