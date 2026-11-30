@@ -24,6 +24,8 @@
 # past FLEET_BROWSER_IDLE_MIN or for one whose MCP server is gone (#379).
 # agy's and Copilot's model lists, kept in models-<engine>.txt: a change is a
 # warning to review routing in docs/engines.md for 3 days (#513).
+# The lock folder the hooks and launcher share (FAIL with the reason when they
+# cannot lock; a warning when the fleet hook could not in the last hour).
 # Briefs whose shared rules
 # are out of date, and a second folder not logged in, are warnings. Cleanup (#511): what the
 # fleet-cleanup timer's report says is still kept outside git and GitHub, as a warning that
@@ -177,16 +179,24 @@ fi
 
 # The newest live session file of tmux pane PANE.
 session_of() {
-  local f best="" best_at=-1 at
-  for f in "$KLEPSYDRA_DIR"/fleet/*.json; do
-    [[ -f $f ]] || continue
-    at=$(jq -r --arg p "$1" 'select(.tmux.pane == $p and .ended == null) | (.started_at // 0)' "$f" 2>/dev/null)
-    [[ -n $at ]] && (( ${at%.*} > best_at )) && best=$f best_at=${at%.*}
-  done
+  local f pane ended at best="" best_at=-1
+  while IFS=$'\t' read -r f pane _ ended at _; do
+    [[ $pane == "$1" && $ended == 0 ]] || continue
+    (( ${at%.*} > best_at )) && best=$KLEPSYDRA_DIR/fleet/$f best_at=${at%.*}
+  done < <(fleet_sessions_tsv)
   printf '%s' "$best"
 }
 orch=$(orchestrator)
 panes=$(awk -F'\t' 'NF >= 3 { print $1 }' "$REGISTRY" 2>/dev/null)
+# One read of every session file for the whole run: the checks below ask it per pane.
+# shellcheck disable=SC2034 # read by fleet_sessions_tsv
+SESSION_ROWS=$(fleet_sessions_tsv)
+if [[ -s ${FLEET_STATE:-}/bad-sessions ]]; then
+  bad_sessions=$(tr '\n' ' ' <"${FLEET_STATE:-}/bad-sessions" | sed 's/ $//')
+  report warn "session files" "corrupt or truncated: $bad_sessions" files="$bad_sessions"
+else
+  report ok "session files" "every session file parsed"
+fi
 
 # Limits as the fleet hook's StopFailure record dates them (#311), else as the
 # panes show them (#263): one still at a limit OVERDUE_S past its reset was
@@ -238,12 +248,22 @@ elif [[ -n $unknown ]]; then
 else
   report ok "limits" "no pane waits past its reset"
 fi
+declare -A dead=() # pane -> why its agent is dead though the pane is open (#288)
 for p in $orch $panes; do
   who=$(reg_field "$p" 2)
   [[ $p == "$orch" ]] && who=orchestrator
   if ! fleet_panes | grep -qx "$p"; then
     # A worker's gone pane gets its one verdict from the agents check (#220).
     [[ $p == "$orch" ]] && report FAIL "remote control $p ($who)" "the orchestrator's pane is gone"
+    continue
+  fi
+  # Open with its agent dead (#288): the session file still holds the link, so
+  # the check below would pass. A shell in front gets a second look (a starting
+  # command shows one for a moment). A worker's verdict is the agents check's.
+  if why=$(pane_dead_why "$p") && { [[ $why != *prompt* ]] || { sleep "${FLEET_DEAD_RECHECK_S:-1}"; why=$(pane_dead_why "$p"); }; }; then
+    flog WARN "doctor: pane open with its agent dead" pane="$p" who="$who" reason="$why"
+    dead[$p]=$why
+    [[ $p == "$orch" ]] && report FAIL "remote control $p ($who)" "the pane is open but its agent is dead: $why"
     continue
   fi
   f=$(session_of "$p")
@@ -418,13 +438,8 @@ voice_voices=${KERYX_VOICES:-${XDG_CACHE_HOME:-$HOME/.cache}/keryx/voices.json}
 proc_root=${KLEPSYDRA_PROC:-/proc}
 # What keryx speaks is its hold in voices.json (a `keryx voice` pick outranks the
 # session's KERYX_VOICE); the session's KERYX_VOICE stands in when it holds none.
-for f in "$KLEPSYDRA_DIR"/fleet/*.json; do
-  [[ -f $f ]] || continue
-  IFS=$'\x1f' read -r expected pid start ended < <(jq -r '[
-    (if .orchestrator == true then (if .orchestrator_face == "bf_emma" or .orchestrator_face == "bf_alice" then "bf_emma" else "am_michael" end)
-     else (.voice // "") end),
-    (.claude.pid // "" | tostring), (.claude.start // "" | tostring), (if .ended then "ended" else "" end)] | join("\u001f")' "$f" 2>/dev/null)
-  [[ -z $ended && -n $expected && $pid =~ ^[1-9][0-9]*$ ]] || continue
+while IFS=$'\t' read -r _ expected pid start ended; do
+  [[ $ended == 0 && $expected != '?' && $pid =~ ^[1-9][0-9]*$ ]] || continue
   actual=""
   [[ -r $voice_voices ]] &&
     actual=$(jq -r --arg h "$pid:$start" '.holders[$h].voice // empty | strings' "$voice_voices" 2>/dev/null)
@@ -433,7 +448,8 @@ for f in "$KLEPSYDRA_DIR"/fleet/*.json; do
   [[ -n $actual && $actual != "$expected" ]] || continue
   report warn "voice $pid" "card has $expected but terminal has $actual" \
     pid="$pid" expected="$expected" actual="$actual"
-done
+done < <(fleet_rows "$KLEPSYDRA_DIR/fleet" '[(if .orchestrator == true then orch_face else (.voice | or_q) end),
+  ((.claude.pid // "-") | tostring | or_q), ((.claude.start // "-") | tostring | or_q), (if .ended then 1 else 0 end)]')
 
 # CI reds routed to an agent (#180) wait in its inbox for an idle prompt; an hour is too long.
 stale_inbox=$(find "$FLEET_STATE/inbox" -mindepth 2 -maxdepth 2 -name '*.txt' -type f -mmin +60 -printf '%P ' 2>/dev/null)
@@ -484,6 +500,8 @@ while IFS= read -r row; do
   # The row's finish and unpause records follow its session's own file first (#261).
   forget_resumed "$sid" "$name"
   state=$(row_state "$p" "$sid")
+  # A pane open with its agent dead is gone, unless that agent had finished.
+  [[ -n ${dead[$p]:-} && $state != finished ]] && state=gone
   # Running as its /clear successor: the row names that session from now on,
   # as recover's repair does, so the successor's own end decides (#261 review 6).
   if [[ $state == running ]] && ! session_alive "$sid" && succ=$(row_successor "$p" "$sid") && [[ -n $succ ]]; then
@@ -497,7 +515,7 @@ while IFS= read -r row; do
       # Recorded on first sight, so the finish outlives the session's file.
       with_registry record_finished "$row" || flog WARN "doctor: could not record a finished row" name="$name"
       ;;
-    gone) gone+="$name " ;;
+    gone) gone+="$name${dead[$p]:+ (pane $p open, ${dead[$p]})} " ;;
   esac
 done < <(cat "$REGISTRY" 2>/dev/null)
 if [[ -n $gone ]]; then
@@ -512,20 +530,21 @@ fi
 paused=$(awk -F'\t' '$1 != "" && $1 !~ /^#/ { printf "%s, ", $1 }' "${FLEET_PAUSED:-$FLEET_STATE/paused.tsv}" 2>/dev/null)
 [[ -n $paused ]] && report ok "paused agents" "${paused%, }: fleet unpause NAME brings one back" paused="${paused%, }"
 # Reports `fleet done` could not deliver, and finished panes left open and
-# unread (done-reports.tsv; `fleet close NAME` clears a row), #445.
+# unread (done-reports.tsv; `fleet close NAME` clears a row), #445, #367.
 undelivered="" unread="" panes_now=$(fleet_panes)
-while IFS=$'\t' read -r at rname rpane rresult; do
+# shellcheck disable=SC2034 # _ absorbs the optional 5th column (the report text)
+while IFS=$'\t' read -r at rname rpane rresult _; do
   [[ $at =~ ^[0-9]+$ ]] || continue
   if [[ $rresult == pending ]] && (( now - at <= 300 )); then
     : # its send is still running
-  elif [[ $rresult != sent && $rresult != queued ]]; then
+  elif [[ $rresult != sent && $rresult != queued && $rresult != delivered && $rresult != acked ]]; then
     undelivered+="$rname ($rresult), "
   elif (( now - at > ${FLEET_UNREAD_S:-1800} )) && grep -qx -- "$rpane" <<<"$panes_now"; then
     unread+="$rname ($rpane, $(( (now - at) / 60 )) min), "
   fi
 done < <(cat "$DONE_REPORTS" 2>/dev/null)
 if [[ -n $undelivered ]]; then
-  report warn "done reports" "not delivered to the orchestrator: ${undelivered%, }: in the queue file's Running now; fleet close NAME once read" undelivered="${undelivered%, }"
+  report warn "done reports" "not delivered to the orchestrator: ${undelivered%, }: fleet inbox (or queue file's Running now); fleet close NAME once read" undelivered="${undelivered%, }"
 elif [[ -n $unread ]]; then
   report warn "done reports" "finished and left open, report unread for over $(( ${FLEET_UNREAD_S:-1800} / 60 )) min: ${unread%, }: fleet close NAME" unread="${unread%, }"
 else
@@ -645,7 +664,7 @@ heavy_lock_check
 # last changed). One idle past FLEET_BROWSER_IDLE_MIN minutes (30) warns, as
 # does one whose MCP server is gone (the resume service closes it).
 browser_check() {
-  local min=${FLEET_BROWSER_IDLE_MIN:-30} idle_max pid server claude idle dir who f list="" warned=0
+  local min=${FLEET_BROWSER_IDLE_MIN:-30} idle_max pid server claude idle dir who f list="" warned=0 cpid
   [[ $min =~ ^[0-9]+$ ]] || min=30
   idle_max=$((min * 60))
   while IFS=$'\t' read -r pid server claude idle dir; do
@@ -653,9 +672,9 @@ browser_check() {
     who="claude $claude"
     if [[ $claude == - ]]; then who="no session"
     else
-      while IFS= read -r f; do
-        jq -e --argjson p "$claude" '.claude.pid == $p and .ended == null' "$f" >/dev/null 2>&1 && { who="session $(basename "$f" .json | cut -c1-8)"; break; }
-      done < <(grep -lE -- "\"pid\": *${claude}[,} ]" "$KLEPSYDRA_DIR"/fleet/*.json 2>/dev/null)
+      while IFS=$'\t' read -r f _ _ ended _ cpid _; do
+        [[ $cpid == "$claude" && $ended == 0 ]] && { who="session ${f:0:8}"; break; }
+      done < <(fleet_sessions_tsv)
     fi
     list+="pid $pid ($who, idle $( [[ $idle == - ]] && echo '?' || echo "$((idle / 60)) min")"
     if [[ $server == - ]]; then list+=", its MCP server is gone"; warned=1
@@ -788,6 +807,30 @@ elif [[ -n $differ ]]; then
 else
   report ok "installed copies" "the hooks, status line, launcher and cast match $root"
 fi
+# The lock folder (#517, #518): without one the fleet hook records no session
+# and the launcher refuses every click. The installed hook's own lock_dir block
+# says whether it can lock now and why not; the line the hook leaves when it
+# could not (KLEPSYDRA_DIR/lock-refused) says when it last failed this boot.
+lock_check() {
+  local src=$FLEET_HOOK_DIR/klepsydra-fleet.sh live rc t="" why="" btime="" key val trace=${KLEPSYDRA_DIR:-}/lock-refused
+  grep -q '^# --- lock dir' "$src" 2>/dev/null || src=$root/hooks/klepsydra-fleet.sh
+  # shellcheck disable=SC2016 # the inner shell expands its own variables
+  live=$(bash -c 'eval "$(sed -n "/^# --- lock dir/,/^# --- end lock dir ---\$/p" "$1")"
+    if lock_dir; then printf "%s" "$LOCK_DIR"; else printf "%s" "$LOCK_WHY"; exit 1; fi' _ "$src" 2>/dev/null </dev/null)
+  rc=$?
+  [[ -n ${KLEPSYDRA_DIR:-} && -f $trace && ! -L $trace ]] && { read -r t why <"$trace"; } 2>/dev/null
+  local proc_stat=${FLEET_PROC:-/proc}/stat
+  [[ -e $proc_stat ]] || proc_stat=/proc/stat
+  { while read -r key val; do [[ $key == btime ]] && { btime=$val; break; }; done <"$proc_stat"; } 2>/dev/null
+  if (( rc )); then
+    report FAIL "lock folder" "${live:-lock_dir did not run}: until it is fixed the fleet hook records no session and the launcher refuses clicks" why="$live"
+  elif [[ $t =~ ^[0-9]{1,12}$ && $btime =~ ^[0-9]+$ ]] && (( t >= btime && t <= now && now - t < 3600 )); then
+    report warn "lock folder" "the fleet hook could not lock at $(date -d "@$t" +%H:%M) ($why), so it recorded no session then; it can now, in $live" refused_at="$t" why="$why"
+  else
+    report ok "lock folder" "$live"
+  fi
+}
+lock_check
 # tmux 3.4 dies on a focus event to a dead pane (#290): the fleet's server must
 # carry the pane-died hook, which a server reads from its conf only at start.
 if t has-session 2>/dev/null; then

@@ -17,6 +17,10 @@ export FLEET_HOOK_DIR="$work/claude" # never the real ~/.claude
 # Never AJ's keryx: the resume service skips voices, and voices.sh finds no keryx
 # and reads a private keryx config, unless a case hands it a stub (#273).
 export FLEET_LIVE_CONF=0 FLEET_VOICES=0 FLEET_BROWSERS=0 FLEET_KERYX="$work/no-keryx" XDG_CONFIG_HOME="$work/xdg"
+# The hooks' lock folder is the suite's, and recover waits for no real user
+# manager unless a case says so (#517).
+printf 'testhost\n' >"$work/hostname"
+export KLEPSYDRA_STATE="$work/klepsydra-state" KLEPSYDRA_HOSTNAME="$work/hostname" FLEET_SYSTEMD_BOOTED="$work/no-systemd"
 real_keryx_config=${HOME}/.config/keryx/config.json
 real_keryx_sum=$(sha256sum "$real_keryx_config" 2>/dev/null | cut -d' ' -f1)
 # A copy as it was, so a change can be told apart from a toggle (#516).
@@ -27,7 +31,7 @@ export KLEPSYDRA_DIR="$work/klepsydra" FLEET_TICK=0.1 FLEET_START_WAIT=4 FLEET_T
 export FLEET_QUEUE_MD="$work/queue.md"
 # Nor the host's briefing folder, so a brief renders the same on WSL and Debian (#531).
 export FLEET_BRIEFING="$work/briefing"
-mkdir -p "$FLEET_STATE" "$KLEPSYDRA_DIR/accounts/a" "$KLEPSYDRA_DIR/accounts/b"
+mkdir -p "$FLEET_STATE/log" "$KLEPSYDRA_DIR/accounts/a" "$KLEPSYDRA_DIR/accounts/b"
 # Two config folders, logged out until a case logs one in (accounts a and b).
 export FLEET_DEFAULT_CONFIG="$work/cfg-a" FLEET_DEFAULT_JSON="$work/cfg-a.json" FLEET_ACCOUNTS="$work/cfg-a $work/cfg-b"
 export FLEET_HEADLESS_CONFIG="$work/no-api" # never the real ~/.claude-api (#260)
@@ -176,7 +180,7 @@ resume() { FLEET_NOW=$1 bash "$here/resume-at-reset.sh" --once 2>/dev/null; } # 
 # A registered session, live in pane $1 by klepsydra's fleet file.
 SID=11111111-2222-4333-8444-555555555555
 mkdir -p "$KLEPSYDRA_DIR/fleet"
-live() { jq -n --arg p "$1" '{session_id: "x", ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/${2:-$SID}.json"; }
+live() { jq -c -n --arg p "$1" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/${2:-$SID}.json"; }
 logged() { jq -r --arg m "$1" 'select(.message | contains($m)) | .pane' "$FLEET_LOG" 2>/dev/null | tr '\n' ' '; }
 
 echo "reset times"
@@ -257,8 +261,8 @@ t kill-window -t "$p"
 echo "limits from events (#311)"
 # A session the fleet hook recorded at STATE (default: a StopFailure rate_limit), in pane PANE.
 stop_file() { # SID PANE STATE_AT ACCOUNT MESSAGE [STATE REASON]
-  jq -n --arg p "$2" --argjson at "$3" --arg a "$4" --arg m "$5" --arg st "${6:-error}" --arg r "${7:-rate limit}" \
-    '{session_id: "x", ended: null, tmux: {pane: $p}, state: $st, reason: $r, state_at: $at, error: $m}
+  jq -c -n --arg p "$2" --argjson at "$3" --arg a "$4" --arg m "$5" --arg st "${6:-error}" --arg r "${7:-rate limit}" \
+    '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: $st, reason: $r, state_at: $at, error: $m}
      + (if $a == "" then {} else {account: {id: $a, label: "Ev"}} end)' >"$KLEPSYDRA_DIR/fleet/$1.json"
 }
 # A usage reading for account ID: each window's percentage used and reset.
@@ -325,12 +329,14 @@ stop_file "$E1" %9001 "$evn" ev-none "$L5"
 check "no reading: the message's reset" "$(ev | cut -f1)" "$((evn + 4200))"
 stop_file "$E1" %90010 "$evn" ev1 "$L5"
 check "a file naming pane %90010 is no session of pane %9001" "$(ev)" "none"
+E2=aaaaaaaa-0000-4000-8000-000000000312
+EL=aaaaaaaa-0000-4000-8000-000000000310
 stop_file "$E1" %9001 "$evn" ev1 "$L5"
-ln -s "$KLEPSYDRA_DIR/fleet/$E1.json" "$KLEPSYDRA_DIR/fleet/link.json"
+ln -s "$KLEPSYDRA_DIR/fleet/$E1.json" "$KLEPSYDRA_DIR/fleet/$EL.json"
 check "a link to a session file is no second session" "$(ev | cut -f1)" "$((evn + 4000))"
-cp "$KLEPSYDRA_DIR/fleet/$E1.json" "$KLEPSYDRA_DIR/fleet/copy.json"
+cp "$KLEPSYDRA_DIR/fleet/$E1.json" "$KLEPSYDRA_DIR/fleet/$E2.json"
 check "two live files naming the pane are no answer" "$(ev)" "none"
-rm -f -- "$KLEPSYDRA_DIR/fleet/link.json" "$KLEPSYDRA_DIR/fleet/copy.json" "$KLEPSYDRA_DIR/fleet/${E1:?}.json"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$EL.json" "$KLEPSYDRA_DIR/fleet/$E2.json" "$KLEPSYDRA_DIR/fleet/${E1:?}.json"
 
 : >"$FLEET_LOG"
 p=$(pane evlim '{"above":["work"],"on_submit":"busy"}'); settle
@@ -440,6 +446,196 @@ state sent "{\"above\":[\"work\",\"❯ AJ: sent while limited\",\"$LIMIT\"],\"cl
 resume "$(( noon + 4330 ))"
 check "a line AJ already sent is not sent twice; the continue message follows it" "$(has "$(events sent)" "SUBMIT The usage limit has reset.") $(grep -c 'AJ: sent' "$work/sent.log")" "yes 0"
 t kill-window -t "$p"
+
+echo "resume: agy heartbeat and task state (#416)"
+: >"$FLEET_LOG"
+AGY_SID=aaaaaaaa-4444-4111-8222-333333333333
+CLA_SID=bbbbbbbb-4444-4111-8222-333333333334
+aproc=$work/agyproc
+# The service takes the hook's lock in the suite's private state folder (KLEPSYDRA_STATE), never the real one.
+aresume() { FLEET_PROC=$aproc resume "$1"; }
+# A fake /proc: agy (pid 78910, start 4242) and the children listed after it,
+# each "pid:comm:state" (a bash child is a tool call, npm an MCP server).
+agytree() {
+  local c pid comm st kids=""
+  rm -rf -- "${aproc:?}"
+  mkdir -p "$aproc/78910/task/78910"
+  printf '78910 (agy) S 1 %s\n' "$(seq -s ' ' 2 18) 4242 $(seq -s ' ' 20 48)" >"$aproc/78910/stat"
+  for c in "$@"; do
+    IFS=: read -r pid comm st <<<"$c"
+    mkdir -p "$aproc/$pid"
+    printf '%s (%s) %s 78910 %s\n' "$pid" "$comm" "$st" "$(seq -s ' ' 2 48)" >"$aproc/$pid/stat"
+    printf '%s\n' "$comm" >"$aproc/$pid/comm"
+    kids+="$pid "
+  done
+  printf '%s' "$kids" >"$aproc/78910/task/78910/children"
+}
+# The session file the hook writes for agy, with FIELDS (jq) on top.
+agyfile() {
+  jq -c -n --arg p "$p_agy" "{v: 1, session_id: \"$AGY_SID\", engine: \"agy\", state: \"working\", reason: null,
+    state_at: 1, written_at: 1, claude: {pid: 78910, start: 4242}, tmux: {pane: \$p}} | $1" >"$KLEPSYDRA_DIR/fleet/$AGY_SID.json"
+}
+afield() { jq -c "$1" "$KLEPSYDRA_DIR/fleet/$AGY_SID.json"; }
+beat() { cat "$KLEPSYDRA_DIR/fleet/$1.beat" 2>/dev/null || echo none; }
+
+p_agy=$(pane agybeat '{"above":["agy task running..."],"below":["esc to cancel"]}'); settle
+printf '%s\tagy-worker\t%s\t%s\t/w\n' "$p_agy" "$work/agy.brief" "$AGY_SID" >>"$REGISTRY"
+p_cla=$(pane clabeat '{"above":["claude working..."]}'); settle
+printf '%s\tclaude-worker\t%s\t%s\t/w\n' "$p_cla" "$work/claude.brief" "$CLA_SID" >>"$REGISTRY"
+jq -c -n --arg p "$p_cla" "{v: 1, session_id: \"$CLA_SID\", engine: \"claude\", state: \"working\", tmux: {pane: \$p}}" >"$KLEPSYDRA_DIR/fleet/$CLA_SID.json"
+agytree
+agyfile .
+
+state agybeat '{"above":["⠋ Running command... 5s","agy task running..."],"below":["esc to cancel"]}'
+aresume "$noon"
+check "#416: agy's first screen writes its beat, named from its registry row" "$(beat "$AGY_SID")" "agy-worker"$'\t'"$((noon / 10))"
+state agybeat '{"above":["⠙ Running command... 15s","agy task running...","tool executed: edits made"],"below":["esc to cancel"]}'
+aresume "$((noon + 60))"
+check "#416: a new line is progress: the beat moves" "$(beat "$AGY_SID")" "agy-worker"$'\t'"$(((noon + 60) / 10))"
+# A frozen agent redraws its spinner, timer and colours; none of it is progress
+# (#563 review: Claude's glyphs, timers past 10 min, colour-only changes).
+state agybeat '{"above":["\u001b[33m✻ Running command... (12m 3s)\u001b[0m","\u001b[2magy task running...\u001b[0m","tool executed: edits made"],"below":["esc to cancel"]}'
+aresume "$((noon + 160))"
+check "#416: spinner glyph, a 12 min timer and colour alone leave the beat where it was" "$(beat "$AGY_SID")" "agy-worker"$'\t'"$(((noon + 60) / 10))"
+state agybeat '{"above":["⣟ Running command... (1000s)","agy task running...","tool executed: edits made"],"below":["esc to cancel"]}'
+aresume "$((noon + 220))"
+check "#416: ... and so does a 1000 s timer" "$(beat "$AGY_SID")" "agy-worker"$'\t'"$(((noon + 60) / 10))"
+
+# A pane seen to hold Claude costs no process a pass while that Claude process
+# runs (#563 r1 S2), and is looked up again once it is gone (r2 S1): a Claude
+# that exited may leave its pane to agy. A fake /proc holds the Claude process.
+claproc=$work/claproc
+mkdir -p "$claproc/78920"
+printf '78920 (claude) S 1 %s\n' "$(seq -s ' ' 2 18) 4343 $(seq -s ' ' 20 48)" >"$claproc/78920/stat"
+# The Claude session file as the hook writes it, its process in the fake /proc:
+# the first pass resolves the pane and remembers that process (r3 S1).
+jq -c '.claude = {pid: 78920, start: 4343}' "$KLEPSYDRA_DIR/fleet/$CLA_SID.json" >"$work/cla.json" &&
+  mv -f "$work/cla.json" "$KLEPSYDRA_DIR/fleet/$CLA_SID.json"
+# shellcheck disable=SC2016 # expanded by the inner bash
+check "#416: a Claude pane's process is remembered from its own session file" \
+  "$(FLEET_PROC=$claproc bash -c '. "$1/resume-at-reset.sh"; NOW=$2; update_heartbeat "$3" x; echo "${pane_claude[$3]:-none}"' _ "$here" "$noon" "$p_cla" 2>/dev/null)" "78920 4343"
+# shellcheck disable=SC2016 # expanded by the inner bash
+hbreach() { # PROC_ROOT: "looked up" when update_heartbeat went past its Claude cache
+  FLEET_PROC=$1 bash -c '. "$1/resume-at-reset.sh"; NOW=$2
+    pane_sid() { echo "looked up"; return 1; }
+    pane_claude[$3]="78920 4343"; update_heartbeat "$3" x' _ "$here" "$noon" "$p_cla" 2>/dev/null
+}
+check "#416: a pane whose Claude still runs is not looked up again" "$(hbreach "$claproc")" ""
+check "#416 r2: once that Claude process is gone, the pane is looked up again" "$(hbreach "$work/noproc")" "looked up"
+if command -v strace >/dev/null; then
+  # shellcheck disable=SC2016 # expanded by the inner bash
+  hbforks() { # PASSES: the forks of that many update_heartbeat passes on the Claude pane
+    FLEET_PROC=$claproc strace -f -qq -e trace=clone,clone3,fork,vfork -o "$work/hb.st" bash -c \
+      '. "$1/resume-at-reset.sh"; NOW=$2; for ((i = 0; i < $4; i++)); do update_heartbeat "$3" x; done' \
+      _ "$here" "$noon" "$p_cla" "$1" 2>/dev/null
+    grep -cE '^[0-9]+ +(clone|clone3|fork|vfork)\(' "$work/hb.st"
+  }
+  hb1=$(hbforks 1) hb3=$(hbforks 3)
+  # A strace that cannot trace (ptrace blocked) writes nothing: both counts 0.
+  check "#416: strace saw the first pass fork" "$(( hb1 > 0 ))" 1
+  check "#416: after its first pass, a Claude pane forks nothing a pass" "$(( hb3 - hb1 ))" 0
+else
+  echo "  skip #416 fork budget: no strace"
+fi
+# A Claude session beats from its own status line: a stale one is still left alone.
+printf 'claude-tab\t%s\n' "$((noon / 10))" >"$KLEPSYDRA_DIR/fleet/$CLA_SID.beat"
+state clabeat '{"above":["claude working...","new output"]}'
+aresume "$((noon + 230))"
+check "#416: a Claude pane's beat is the status line's alone, even 230 s old" "$(beat "$CLA_SID")" "claude-tab"$'\t'"$((noon / 10))"
+
+# A live child shell is agy's task: working whatever the screen, on a pass
+# whose screen did not change (#563 review 8), with state_at moved (review 7).
+agyfile '.state = "done"'
+agytree 78911:bash:S 78912:npm:S
+aresume "$((noon + 240))"
+check "#416: a live call under agy reads working, on an unchanged screen; MCP servers do not count" \
+  "$(afield '[.state, .reason, .shells_live, .state_at]')" "[\"working\",\"background\",1,$((noon + 240))]"
+check "#416 review 1: turn_done holds a move while agy's call runs" \
+  "$(bash -c '. "$1/lib.sh"; turn_done "$2" >/dev/null && echo free || echo held' _ "$here" "$p_agy")" held
+check "#416 review 1: and the watcher sees background work" \
+  "$(bash -c '. "$1/lib.sh"; pane_background "$2" "$3" && echo out || echo none' _ "$here" "$p_agy" "$((noon + 240))")" out
+# Busy footer, no child: the turn runs on; nothing changes.
+agytree 78911:bash:Z 78912:npm:S
+state agybeat '{"above":["⣟ Running command... 3s","agy task running..."],"below":["esc to cancel"]}'
+aresume "$((noon + 250))"
+check "#416: the call ended mid-turn (busy footer): still working, the turn's own, no call counted" "$(afield '[.state, .reason, .shells_live]')" '["working",null,0]'
+# The status line alone (agy 1.5.12+) is no idle footer: eng_state decides, not ctx/5h text (review 9).
+state agybeat '{"above":["⣟ Running command... 3s","agy task running..."],"below":["Gemini 4 Hydrogen (High) · ctx 3% · 5h 6% · 7d 95%"]}'
+aresume "$((noon + 255))"
+check "#416 review 9: a status line under a spinner is not idle" "$(afield '[.state, .reason]')" '["working",null]'
+# Idle at the prompt with the child gone (a zombie is gone): done, its stale task with it.
+agyfile '.state = "working" | .reason = "background" | .shells_live = 1 | .background = [{id: "t1", kind: "task", at: 1}]'
+state agybeat '{"above":["Done! Everything resolved."],"below":["? for shortcuts"]}'
+aresume "$((noon + 260))"
+check "#416: idle, no live call: done, its listed task cleared, state_at moved" \
+  "$(afield '[.state, .reason, .shells_live, (.background | length), .state_at]')" "[\"done\",null,0,0,$((noon + 260))]"
+check "#416 review 1: and turn_done frees the pane" \
+  "$(bash -c '. "$1/lib.sh"; turn_done "$2" >/dev/null && echo free || echo held' _ "$here" "$p_agy")" free
+# agy 1.5.17 with a status line: that line is the footer, and with no spinner
+# or running task above it the prompt is idle (#563 r1 B1).
+agyfile '.state = "working" | .reason = "background" | .shells_live = 1'
+agytree
+state agybeat '{"above":["● Bash(sleep 40 && echo finished)","  done"],"below":["Gemini 4 Hydrogen (High) · ctx 3% · 5h 6% · 7d 95%"]}'
+aresume "$((noon + 262))"
+check "#416: agy 1.5.17 idle under its status line, no live call: done" "$(afield '[.state, .shells_live]')" '["done",0]'
+state agybeat '{"above":["\u001b[33m● [18:58:51] sleep 40 && echo finished running\u001b[0m"],"below":["Gemini 4 Hydrogen (High) · ctx 3% · 5h 6% · 7d 95%"]}'
+agyfile '.state = "working" | .reason = "background" | .shells_live = 1'
+aresume "$((noon + 264))"
+check "#416: ... but a coloured running-task line above it is a turn at work" "$(afield '[.state, .reason]')" '["working",null]'
+# An agy asking AJ keeps its ask though a call runs.
+agyfile '.state = "needs_you" | .reason = "approve Bash"'
+agytree 78911:bash:S
+aresume "$((noon + 270))"
+check "#416: an ask is never covered by a running call" "$(afield '[.state, .reason]')" '["needs_you","approve Bash"]'
+
+# The service writes under the hook's lock and reads the file again there, so
+# a hook write made while it waited is kept (review 7).
+agyfile '.state = "done"'
+agytree 78911:bash:S
+lockf=$KLEPSYDRA_STATE/run-testhost-$(</proc/sys/kernel/random/boot_id)/klepsydra-fleet-$UID.lock
+mkdir -p -- "${lockf%/*}" && chmod 700 -- "${lockf%/*}"
+exec {hold}>>"$lockf"
+flock "$hold"
+aresume "$((noon + 280))" &
+rpid=$!
+# Wait until the service holds the lock file open (it is then waiting on it),
+# 10 s at most. Only its own process tree is searched: a scan of every
+# process's fds on a busy host outlasts the service's 5 s wait on the lock.
+holds_lock() { # PID: PID or a process under it has $lockf open
+  local -a q=("$1")
+  local x c
+  local -a kids
+  while (( ${#q[@]} )); do
+    x=${q[0]} q=("${q[@]:1}")
+    for c in /proc/"$x"/fd/*; do [[ $(readlink -- "$c" 2>/dev/null) == "$lockf" ]] && return 0; done
+    for c in /proc/"$x"/task/*/children; do
+      kids=()
+      { read -r -a kids <"$c"; } 2>/dev/null
+      q+=("${kids[@]}")
+    done
+  done
+  return 1
+}
+for _ in $(seq 200); do
+  holds_lock "$rpid" && break
+  sleep 0.05
+done
+check "#416 review 7: the service waits on the hook's lock" "$(holds_lock "$rpid" && echo waiting)" waiting
+agyfile '.state = "done" | .name = "from-hook"'
+flock -u "$hold"
+exec {hold}>&-
+wait "$rpid"
+check "#416 review 7: a hook write made while the service waited on the lock is kept" \
+  "$(afield '[.name, .state, .shells_live]')" '["from-hook","working",1]'
+
+check "#416: agy's last screen is kept for the next start of the service" "$([[ -f $FLEET_STATE/screens/${p_agy//%/_} ]] && echo kept)" kept
+t kill-window -t "$p_agy"
+t kill-window -t "$p_cla"
+aresume "$((noon + 290))"
+check "#416: a closed pane's last screen is pruned" "$([[ -e $FLEET_STATE/screens/${p_agy//%/_} ]] && echo left || echo pruned)" pruned
+rm -rf -- "${aproc:?}"
+rm -f "$KLEPSYDRA_DIR/fleet/$AGY_SID.beat" "$KLEPSYDRA_DIR/fleet/$AGY_SID.json" \
+      "$KLEPSYDRA_DIR/fleet/$CLA_SID.beat" "$KLEPSYDRA_DIR/fleet/$CLA_SID.json"
 
 echo "resume: review round 1 (S1, S2, S5, S6)"
 : >"$FLEET_LOG"
@@ -637,7 +833,7 @@ t kill-window -t "$p"; : >"$REGISTRY"
 echo "live_session"
 p=$(pane two '{"above":["idle"]}'); settle
 live "$p"
-jq -n --arg p "$p" '{ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/88888888-2222-4333-8444-555555555555.json"
+jq -c -n --arg p "$p" '{v: 1, ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/88888888-2222-4333-8444-555555555555.json"
 check "two live files naming one pane are no answer" "$(live_session "$p" || echo none)" "none"
 rm -f -- "${KLEPSYDRA_DIR:?}/fleet/88888888-2222-4333-8444-555555555555.json"
 check "one is the answer" "$(live_session "$p")" "$SID"
@@ -649,8 +845,8 @@ live "$p"
 printf '%s\tclr\t%s\t%s\t/w\n' "$p" "$work/brief.src" "$SID" >"$REGISTRY"
 NEW_SID=99999999-2222-4333-8444-555555555555
 ( for _ in $(seq 50); do grep -q '^SUBMIT /clear' "$work/clr.log" 2>/dev/null && break; sleep 0.2; done
-  jq '.ended = {reason: "clear"}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/e.json" && mv "$work/e.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
-  jq -n --arg p "$p" '{ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$NEW_SID.json" ) &
+  jq -c '.ended = {reason: "clear"}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/e.json" && mv "$work/e.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
+  jq -c -n --arg p "$p" '{v: 1, ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$NEW_SID.json" ) &
 FLEET_START_WAIT=2 FLEET_TURN_WAIT=2 bash "$here/fresh-now.sh" "$p" >/dev/null 2>&1
 wait
 check "S-1: after /clear the registry follows the new session id" "$(cut -f4 "$REGISTRY")" "$NEW_SID"
@@ -796,13 +992,14 @@ printf 'Do the thing.\nThen the other thing.\n' >"$work/task.src"
 launch() { # NAME STATE-JSON: launch.sh with a fake claude starting from STATE
   printf '%s' "$2" >"$work/$1.json"; : >"$work/$1.log"
   FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="${LAUNCHER:-$work/launcher.sh}" FLEET_DIR="$work" \
-    FLEET_CLAUDE="python3 -I $fake $work/$1.json $work/$1.log" bash "$here/launch.sh" "$1" "$work/task.src" 2>/dev/null | head -1
+    FLEET_CLAUDE="python3 -I $fake $work/$1.json $work/$1.log" bash "$here/launch.sh" "$1" "${BRIEF:-$work/task.src}" 2>/dev/null | head -1
 }
 cp "$work/task.src" "$FLEET_STATE/task-agent1.src"
 out=$(launch agent1 '{"above":["Claude Code"]}')
-check "delivered: Remote Control settles first, then the brief goes in whole and a turn starts" \
-  "$(events agent1)" $'RC REQUESTED\nRC ON\nPASTE 36\nSUBMIT Do the thing.\\nThen the other thing.\\n'
+check "#315: Remote Control and the whole brief come on claude's command line; nothing is typed or pasted" \
+  "$(events agent1)" $'RC ARG agent1\nRC ON\nSUBMIT Do the thing.\\nThen the other thing.'
 check "reported started" "${out##* }" "brief=started"
+check "#315: Remote Control on, read from the transcript" "$(jq -r 'select(.target == "fleet::launch" and .name == "agent1") | .message' "$FLEET_LOG" | grep -c '^remote control on$')" "1"
 check "#216: it asks the launcher to open behind the window in view" "$(cat "$work/launcher-bg")" "1"
 sid=$(sed -E 's/.*session=([^ ]+).*/\1/' <<<"$out")
 check "registered with its session id and folder" "$(cut -f2,3,4,5 "$REGISTRY")" "agent1	$FLEET_STATE/task-agent1.src	$sid	$work"
@@ -827,6 +1024,7 @@ echo 26237 >"$cgr/user.slice/user-1.slice/pids.max"
 # A systemd-run that records its arguments and runs the command after its options.
 cat >"$work/systemd-run" <<EOF
 #!/usr/bin/env bash
+[[ \$1 == --version ]] && { echo "systemd \${SDRUN_VERSION:-255} (255.4-1ubuntu8)"; exit 0; }
 printf '%s\n' "\$*" >>"$work/sdrun.calls"
 while [[ \$1 == --* || \$1 == -p ]]; do [[ \$1 == -p ]] && shift; shift; done
 exec "\$@"
@@ -844,18 +1042,21 @@ t kill-pane -t "$(sed -E 's/^pane=([^ ]+).*/\1/' <<<"$out")" 2>/dev/null
 # #353: the scope in the workers' slice, kept when the kernel kills a job in it,
 # capped hard (no MemoryHigh: it freezes rather than kills); claude at OOM rank
 # 0, and every shell it starts ranked first through BASH_ENV.
-call=$(tail -1 "$work/sdrun.calls")
+call=$(<"$work/sdrun.calls")
 check "#353: a worker's scope sits in the workers' slice and outlives an OOM kill in it" \
   "$(grep -o -- '--slice=[^ ]* -p OOMPolicy=[^ ]* -p MemoryMax=[^ ]* -p MemorySwapMax=[^ ]*' <<<"$call")" "--slice=fleet-workers.slice -p OOMPolicy=continue -p MemoryMax=5G -p MemorySwapMax=1G"
 check "#353: no MemoryHigh on the scope" "$(grep -c MemoryHigh <<<"$call")" "0"
+check "#316 review: the scope is described by its name alone (the brief stays out of the journal), and \${VAR} in the brief is never expanded" \
+  "$(grep -c -- '--description=fleet scoped --expand-environment=no --slice=' <<<"$call")" "1"
 check "#353: claude starts at OOM rank 0, its shells ranked first by BASH_ENV" \
   "$(grep -c "fleet-oom env .*BASH_ENV=$here/oom-tool.sh KLEPSYDRA_AGENT=scoped" <<<"$call") $(grep -c 'echo 0 >/proc/self/oom_score_adj' <<<"$call")" "1 1"
 : >"$work/sdrun.calls"
-out=$(FLEET_SETTINGS='' FLEET_SCOPE=1 FLEET_SYSTEMD_RUN="$work/systemd-run" FLEET_CGROUP_ROOT="$cgr" FLEET_CGROUP=$leaf FLEET_MIN_AVAIL_MB=0 \
+out=$(SDRUN_VERSION=249 FLEET_SETTINGS='' FLEET_SCOPE=1 FLEET_SYSTEMD_RUN="$work/systemd-run" FLEET_CGROUP_ROOT="$cgr" FLEET_CGROUP=$leaf FLEET_MIN_AVAIL_MB=0 \
   FLEET_LAUNCHER="$work/launcher.sh" FLEET_DIR="$work" FLEET_CLAUDE="python3 -I $fake $work/scoped.json $work/scoped.log" \
   bash "$here/launch.sh" heph "$work/task.src" 2>/dev/null | head -1)
 check "#353: the orchestrator's scope sits in the fleet's slice, beside the workers'" \
   "$(grep -o -- '--slice=[^ ]* -p OOMPolicy=[^ ]*' "$work/sdrun.calls")" "--slice=fleet.slice -p OOMPolicy=continue"
+check "#316 review: a systemd older than 254 gets no --expand-environment, which it lacks" "$(grep -c -- '--expand-environment' "$work/sdrun.calls")" "0"
 check "#353: and the launch logs which" "$(jq -r 'select(.message == "window opened" and .name == "heph") | .slice' "$FLEET_LOG")" "orchestrator"
 t kill-pane -t "$(sed -E 's/^pane=([^ ]+).*/\1/' <<<"$out")" 2>/dev/null
 # Placed by name, not by missing settings: a bare launch under another name is a worker.
@@ -918,18 +1119,43 @@ rm -f "$KLEPSYDRA_DIR/picks.json"
 
 out=$(launch agent2 '{"above":["Claude Code"],"on_submit":"limit"}')
 check "blocked by a limit" "${out##* }" "brief=blocked-by-limit"
+out=$(launch agent2b '{"above":["Claude Code"],"on_submit":"limit","limit_delay":1.5}')
+check "#316 review 2: a limit that spins first, then writes its error record and banner, is still a limit" "${out##* }" "brief=blocked-by-limit"
+out=$(launch agent2c '{"above":["Claude Code"],"on_submit":"limit","limit_delay":0.4}')
+check "#316 review 3: and so is one that settles in 0.4 s, the usual time" "${out##* }" "brief=blocked-by-limit"
 
-out=$(launch agent3 '{"above":["Claude Code"],"on_submit":"none"}')
-check "not delivered when no turn ever starts" "${out##* }" "brief=NOT-DELIVERED"
-check "and the retries never sent Escape" "$(grep -cE 'ESC|INTERRUPTED' "$work/agent3.log")" "0"
+out=$(FLEET_READY_WAIT=4 launch agent3 '{"above":["Claude Code"],"on_submit":"none","meta_first":true}')
+check "not delivered when no turn ever starts (a meta prompt record is not the brief)" "${out##* }" "brief=NOT-DELIVERED"
+check "and no key was sent to the pane" "$(grep -cE 'ESC|INTERRUPTED|^PASTE|RC REQUESTED' "$work/agent3.log")" "0"
+out=$(FLEET_TURN_WAIT=4 launch agent3b '{"above":["Claude Code"],"on_submit":"taken"}')
+check "#316 review: a brief taken but never answered is not delivered" "${out##* }" "brief=NOT-DELIVERED"
+out=$(cd "$work" && BRIEF=task.src launch agent3c '{"above":["Claude Code"]}')
+check "#316 review: a relative brief is read from where launch ran, not the pane's folder" "${out##* } $(grep -c '^SUBMIT Do the thing' "$work/agent3c.log")" "brief=started 1"
 
-out=$(launch agent4 '{"above":["Claude Code"],"rc":"on","rc_delay":6}')
-check "10-28 2c: a slow Remote Control menu is answered before the brief is pasted" "$(events agent4)" \
-  $'RC REQUESTED\nRC CONTINUE\nPASTE 36\nSUBMIT Do the thing.\\nThen the other thing.\\n'
-check "reported started" "${out##* }" "brief=started"
+: >"$FLEET_LOG"
+out=$(launch agent4 '{"above":["Claude Code"],"rc_delay":30}')
+check "#315: a Remote Control slow to come up never holds the brief" "${out##* } $(grep -c '^SUBMIT' "$work/agent4.log")" "brief=started 1"
+check "#315: and its absence is logged" "$(jq -r 'select(.name == "agent4") | .message' "$FLEET_LOG" | grep -c '^remote control not in the transcript$')" "1"
+printf -- '-p do this\n' >"$work/dash.src"
+check "#315: a brief claude would read as an option is refused" \
+  "$(FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/launcher.sh" bash "$here/launch.sh" dash "$work/dash.src" >/dev/null 2>&1; echo $?)" "2"
+: >"$work/empty.src"
+check "#315: so is an empty one" \
+  "$(FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/launcher.sh" bash "$here/launch.sh" empty "$work/empty.src" >/dev/null 2>&1; echo $?)" "2"
+printf ' \n\t\n' >"$work/blank.src"
+check "#316 review 3: a brief whose folder is missing is refused by its own name, logged, exit 2" \
+  "$(FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/launcher.sh" bash "$here/launch.sh" nodir "$work/no/such/b.src" --model x 2>&1 >/dev/null | grep -c "^error: no brief at $work/no/such/b.src$"; echo $?) $(jq -r 'select(.message | startswith("launch refused: no brief")) | .name' "$FLEET_LOG" | tail -1)" "1
+2 nodir"
+check "#316 review 2: a refused brief is in the fleet log too" "$(jq -r 'select(.message | startswith("launch refused: a brief cannot start with -")) | .name' "$FLEET_LOG" | tail -1)" "dash"
+check "#316 review: and one of whitespace alone" \
+  "$(FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/launcher.sh" bash "$here/launch.sh" blank "$work/blank.src" >/dev/null 2>&1; echo $?)" "2"
+head -c 120001 /dev/zero | tr '\0' x >"$work/big.src"
+check "#316 review: and one over the 120000 bytes a command line argument holds, with a reason (exit 2)" \
+  "$(FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/launcher.sh" bash "$here/launch.sh" big "$work/big.src" 2>&1 >/dev/null | grep -c '^error: .*over the 120000'; echo $?)" "1
+2"
 
 out=$(FLEET_START_WAIT=1 launch agent5 '{"above":["Claude Code"],"busy_delay":2}')
-check "a turn whose spinner shows late is never interrupted by a retry" "$(grep -cE 'ESC|INTERRUPTED' "$work/agent5.log") ${out##* }" "0 brief=started"
+check "a turn whose spinner shows late is never interrupted" "$(grep -cE 'ESC|INTERRUPTED' "$work/agent5.log") ${out##* }" "0 brief=started"
 check "nor submitted twice" "$(grep -c '^SUBMIT' "$work/agent5.log")" "1"
 # The cause, with the screen mocked: the wait after Enter ends, the log line after it takes
 # long enough for the box to empty, and the second Enter must not be pressed on the old reading.
@@ -945,20 +1171,15 @@ check "a box that emptied while the retry's log line ran gets no second Enter (t
 
 echo "launch.sh: a slow or stuck start (#187)"
 : >"$FLEET_LOG"
-out=$(launch agent6 '{"above":["Claude Code"],"enter_ignore":1}')
-check "#187: an Enter lost after the paste is pressed again, and the brief starts once" \
-  "${out##* } $(grep -c '^SUBMIT' "$work/agent6.log") $(grep -c 'lost after a paste' "$work/agent6.log")" "brief=started 1 1"
-check "the second press is logged" "$(jq -r 'select(.message | startswith("the brief is still in the prompt")) | .try' "$FLEET_LOG")" "1"
-: >"$FLEET_LOG"
 began=$SECONDS
 out=$(FLEET_LAUNCH_DEADLINE=8 launch agent7 '{"above":["Claude Code"],"stall":120}')
 check "#187: a session that takes no Enter fails within the launch's deadline, not 9 min later" \
   "${out##* } $(( SECONDS - began < 25 ))" "brief=NOT-DELIVERED 1"
-check "with no Escape sent, and Remote Control's unsent command backed out before the paste" \
-  "$(grep -cE 'ESC|INTERRUPTED' "$work/agent7.log") $(grep -c '^PASTE' "$work/agent7.log")" "0 1"
+check "with no key sent to the pane" \
+  "$(grep -cE 'ESC|INTERRUPTED|^PASTE|RC REQUESTED' "$work/agent7.log")" "0"
 check "each step is logged with its time" \
   "$(jq -r 'select(.target == "fleet::launch" and .took_s != null) | .message' "$FLEET_LOG" | tr '\n' '|')" \
-  "window opened|prompt showed|remote control did not settle before the brief|brief not delivered|"
+  "window opened|remote control on|brief not delivered|"
 cat >"$work/launcher-hold.sh" <<EOF
 #!/usr/bin/env bash
 tmux -L "\$KLEPSYDRA_TMUX_SOCKET" new-window -d -t fleet: -c "\$3" "\$KLEPSYDRA_CLAUDE"
@@ -1242,7 +1463,7 @@ w=$(pane wpane '{"above":["idle"]}'); o=$(pane opane '{"above":["idle"]}'); sett
 printf '%s\tworker\t%s\t%s\n' "$w" "$FLEET_STATE/task-demo.src" "$(sid_of w1)" >"$REGISTRY"
 printf '%s\n' "$o" >"$FLEET_STATE/orchestrator.pane"
 session_file() { # ID PANE [URL]
-  jq -n --arg p "$2" --arg u "${3:-}" '{session_id: "x", started_at: 5, ended: null, claude: {pid: 4242, start: 777}, host: {boot: "44444444-4444-4444-8444-444444444444"}, tmux: {pane: $p}} + (if $u == "" then {} else {remote_url: $u} end)' \
+  jq -c -n --arg p "$2" --arg u "${3:-}" '{v: 1, session_id: "x", started_at: 5, ended: null, claude: {pid: 4242, start: 777}, host: {boot: "44444444-4444-4444-8444-444444444444"}, tmux: {pane: $p}} + (if $u == "" then {} else {remote_url: $u} end)' \
     >"$KLEPSYDRA_DIR/fleet/$(sid_of "$1").json"
 }
 session_file w1 "$w" https://claude.ai/code/session_01W; session_file o1 "$o"
@@ -1465,6 +1686,29 @@ printf '# 10-29 copy\n' >>"$FLEET_HOOK_DIR/klepsydra-fleet.sh"
 check "#244: a hook copy older than the checkout fails, and only it is named" \
   "$(doctor | grep '^FAIL installed copies')" "FAIL installed copies: make install-fleet: differ from $(tilde "$root"): klepsydra-fleet.sh"
 cp "$root/hooks/klepsydra-fleet.sh" "$FLEET_HOOK_DIR/klepsydra-fleet.sh"
+# #518: the lock folder, from the installed hook's own block.
+lkrun="$KLEPSYDRA_STATE/run-testhost-$(</proc/sys/kernel/random/boot_id)"
+check "#518: a lock folder the hooks can use is ok, and named" "$(doctor | grep 'lock folder')" "ok   lock folder: $(tilde "$lkrun")"
+ln -s "$KLEPSYDRA_STATE" "$work/lk-link"
+check "#518: one they cannot use fails with the reason" "$(KLEPSYDRA_STATE="$work/lk-link" doctor | grep 'lock folder' | cut -d: -f1-2)" \
+  "FAIL lock folder: $(tilde "$work/lk-link") is a symlink"
+rm -f -- "$work/lk-link"
+lknow=$(date +%s)
+printf 'btime %s\n' $((lknow - 600)) >"$work/dproc/stat"
+printf '%s %s\n' $((lknow - 60)) "cannot make x: No space left on device" >"$KLEPSYDRA_DIR/lock-refused"
+check "#518: a refusal the hook traced in the last hour is a warning, with its reason" \
+  "$(doctor | grep 'lock folder' | grep -c '^warn lock folder: the fleet hook could not lock at [0-9:]* (cannot make x: No space left on device), so it recorded no session then; it can now')" "1"
+printf '%s old\n' $((lknow - 900)) >"$KLEPSYDRA_DIR/lock-refused"
+check "#518: one from before this boot is not" "$(doctor | grep 'lock folder' | cut -c1-4)" "ok  "
+printf 'btime %s\n' $((lknow - 7200)) >"$work/dproc/stat"
+printf '%s old\n' $((lknow - 3700)) >"$KLEPSYDRA_DIR/lock-refused"
+check "#518: nor one over an hour old" "$(doctor | grep 'lock folder' | cut -c1-4)" "ok  "
+printf '%s future\n' $((lknow + 600)) >"$KLEPSYDRA_DIR/lock-refused"
+check "#518: nor one stamped in the future" "$(doctor | grep 'lock folder' | cut -c1-4)" "ok  "
+rm -f -- "$KLEPSYDRA_DIR/lock-refused" "$work/dproc/stat"
+printf '#!/usr/bin/env bash\n# an old hook with no lock folder of its own\n' >"$FLEET_HOOK_DIR/klepsydra-fleet.sh"
+check "#518: an installed hook with no lock_dir is checked with the checkout's" "$(doctor | grep 'lock folder')" "ok   lock folder: $(tilde "$lkrun")"
+cp "$root/hooks/klepsydra-fleet.sh" "$FLEET_HOOK_DIR/klepsydra-fleet.sh"
 check "the phone wall and its Tailscale twin answer" "$(grep -c '^ok   phone wall.*: answers at ' <<<"$out")" "2"
 check "#246: and the usage readings are fresh" "$(grep -c '^ok   usage readings: observed 3[0-9] s ago' <<<"$out")" "1"
 : >"$work/flaky"
@@ -1493,7 +1737,7 @@ check "#246: logged with the limited panes and the reset" \
 w2=$(pane wpane2 '{"above":["idle"]}'); settle
 printf '%s\tworker2\t%s\t%s\n' "$w2" "$FLEET_STATE/task-demo.src" "$(sid_of w2)" >>"$REGISTRY"; session_file w2 "$w2" https://claude.ai/code/session_01X
 check "#246: with one agent free, no watcher still fails" "$(doctor | grep -c '^FAIL pane watcher: none running')" "1"
-t kill-window -t "$w2"; rm -f "$KLEPSYDRA_DIR/fleet/w2.json"
+t kill-window -t "$w2"; rm -f "$KLEPSYDRA_DIR/fleet/$(sid_of w2).json" "$KLEPSYDRA_DIR/fleet/w2.json"
 # A registry whose panes are all gone leaves nothing to watch (#348).
 printf '%%998\tworker\t%s\tgone\n' "$FLEET_STATE/task-demo.src" >"$REGISTRY"
 check "#348: no watcher and no live agent pane is ok, not a FAIL" \
@@ -1505,6 +1749,12 @@ state wpane '{"above":["idle"]}'
 printf 'parked\tPAUSED 11-01 07:16: no room\n' >"$FLEET_STATE/paused.tsv"
 check "#246: paused agents are listed, never a failure" "$(doctor | grep '^ok   paused agents')" "ok   paused agents: parked: fleet unpause NAME brings one back"
 rm -f "$FLEET_STATE/paused.tsv"
+trunc_id="00000000-0000-4000-8000-000000000099"
+printf '{"v":1,"tmux":' >"$KLEPSYDRA_DIR/fleet/$trunc_id.json"
+check "#492 review 2: a truncated session file warns in doctor, named" \
+  "$(doctor | grep '^warn session files')" "warn session files: corrupt or truncated: $trunc_id.json"
+rm -f "$KLEPSYDRA_DIR/fleet/$trunc_id.json"
+check "#492 review 2: clean session files pass" "$(doctor | grep -c '^ok   session files')" "1"
 jq -n '{usage: [{observed_at: 1000}]}' >"$work/fleet.json"
 touch -d '@1000' "$FLEET_STATE/resume.beat"
 check "a resume loop that stopped passing fails" "$(doctor | grep -c '^FAIL resume loop: last pass')" "1"
@@ -1842,6 +2092,23 @@ check "a folder not logged in is never picked" "$(best_account "$now")" "$work/c
 jq -n --argjson r "$((now + 3600))" '{label: "RIT", windows: {five_hour: {used_percentage: 0, resets_at: $r}, seven_day: {used_percentage: 100, resets_at: ($r + 86400)}}}' >"$KLEPSYDRA_DIR/accounts/b/s.json"
 login b; jq -n --argjson r "$((now + 3600))" '{label: "Personal", windows: {five_hour: {used_percentage: 40, resets_at: $r}, seven_day: {used_percentage: 50, resets_at: $r}}}' >"$KLEPSYDRA_DIR/accounts/a/s.json"
 check "review 2B: an account whose week is spent is not picked over one with room" "$(best_account "$now")" "$work/cfg-a"
+jq -n --argjson r "$((now + 3600))" '{label: "Personal", windows: {five_hour: {used_percentage: 7, resets_at: $r}, seven_day: {used_percentage: 96, resets_at: ($r + 86400)}}}' >"$KLEPSYDRA_DIR/accounts/a/s.json"
+check "11-29: Heph takes the last of a week over a spent one (fleet recover started him on the spent account)" "$(as_heph best_account "$now")" "$work/cfg-a"
+check "11-29: a worker leaves the last of a week to Heph and waits on the spent account" "$(best_account "$now")" "$work/cfg-b"
+check "11-29: Heph stuck on the spent account has room elsewhere; a worker has none" \
+  "$(as_heph room_elsewhere "$work/cfg-b" "$now") $(room_elsewhere "$work/cfg-b" "$now" || echo none)" "$work/cfg-a none"
+check "11-29: the reserve is the line, not a hard 5" "$(FLEET_WEEK_RESERVE_PCT=3 best_account "$now")" "$work/cfg-a"
+jq -n --argjson r "$((now + 3600))" '{label: "RIT", windows: {five_hour: {used_percentage: 60, resets_at: $r}, seven_day: {used_percentage: 100, resets_at: ($r + 86400)}}}' >"$KLEPSYDRA_DIR/accounts/b/s.json"
+check "11-29 review: the reserve loses to a spent week even with more five-hour room" "$(best_account "$now") $(as_heph best_account "$now")" "$work/cfg-b $work/cfg-a"
+jq -n --argjson r "$((now + 3600))" '{label: "RIT", windows: {five_hour: {used_percentage: 150, resets_at: $r}, seven_day: {used_percentage: 50, resets_at: ($r + 86400)}}}' >"$KLEPSYDRA_DIR/accounts/b/s.json"
+check "11-29 review: five hours read past their limit still beat the reserve" "$(best_account "$now")" "$work/cfg-b"
+jq -n --argjson r "$((now + 3600))" '{label: "RIT", windows: {five_hour: {used_percentage: 60, resets_at: $r}, seven_day: {used_percentage: 100, resets_at: ($r + 86400)}}}' >"$KLEPSYDRA_DIR/accounts/b/s.json"
+jq -n --argjson r "$((now + 3600))" '{label: "Personal", windows: {five_hour: {used_percentage: 100, resets_at: $r}, seven_day: {used_percentage: 50, resets_at: ($r + 86400)}}}' >"$KLEPSYDRA_DIR/accounts/a/s.json"
+check "11-29 review: both at 0, the spent five hours beat the spent week, in either order" \
+  "$(best_account "$now") $(as_heph best_account "$now")" "$work/cfg-a $work/cfg-a"
+jq -n --argjson r "$((now + 3600))" '{label: "Personal", windows: {five_hour: {used_percentage: 300, resets_at: $r}}}' >"$KLEPSYDRA_DIR/accounts/a/s.json"
+logout b
+check "11-29 review: a logged-in account is picked however far past its limit it reads" "$(best_account "$now")" "$work/cfg-a"
 logout b
 login b
 reading a Personal 100 1000; reading b RIT 10 2000
@@ -1991,7 +2258,7 @@ t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"; rm -rf -- "${FLEET_STATE:?}/l
 cat >"$work/launch-limturn.sh" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$FLEET_ACCOUNT" "\$@" >"$work/moved"
-jq '.turn_at = 999999999999' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st.json" && mv "$work/st.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
+jq -c '.turn_at = 999999999999' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st.json" && mv "$work/st.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
 echo "pane=%995 session=x account=\$FLEET_ACCOUNT avail=1MiB brief=started"
 EOF
 chmod +x "$work/launch-limturn.sh"
@@ -2109,7 +2376,7 @@ cat >"$work/launch-hturn.sh" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$FLEET_ACCOUNT" "\$1" >"$work/moved"
 printf '%s\n' "\${FLEET_SUCCEEDS-unset}" >"$work/succeeds"
-jq '.turn_at = 999999999999' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st.json" && mv "$work/st.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
+jq -c '.turn_at = 999999999999' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st.json" && mv "$work/st.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
 echo "pane=%993 session=aaaaaaaa-0000-4000-8000-0000000000cd account=\$FLEET_ACCOUNT avail=1MiB brief=started"
 EOF
 chmod +x "$work/launch-hturn.sh"
@@ -2166,8 +2433,8 @@ logout a; logout b; reading a Personal 40 1000; rm -f "$KLEPSYDRA_DIR/accounts/b
 
 echo "two accounts: back to the preferred account (#175)"
 # The live session in pane $1, at turn state $2 with background work $3.
-done_live() { jq -n --arg p "$1" --arg st "${2:-done}" --argjson bg "${3:-[]}" \
-  '{session_id: "x", ended: null, tmux: {pane: $p}, state: $st, reason: null, background: $bg}' >"$KLEPSYDRA_DIR/fleet/$SID.json"; }
+done_live() { jq -c -n --arg p "$1" --arg st "${2:-done}" --argjson bg "${3:-[]}" \
+  '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: $st, reason: null, background: $bg}' >"$KLEPSYDRA_DIR/fleet/$SID.json"; }
 login a; login b; reading a Personal 10 5000; reading b RIT 10 4000
 backpane() { # NAME: a registered pane on the second folder, idle at a finished turn
   local q
@@ -2194,7 +2461,7 @@ check "#269: an unknown name is refused and changes nothing" "$(bash "$here/flee
 check "#269 review: a pane id from another tmux server (AJ's terminal) is refused, and nothing moves" \
   "$(TMUX=/tmp/tmux-1/default,1,0 TMUX_PANE="$p" bash "$here/fleet" "done" "r" >/dev/null 2>&1; echo $?) $(wc -l <"$REGISTRY")" "2 2"
 fsock="TMUX=/tmp/tmux-1/$FLEET_SOCK,1,0"
-jq --arg p "%9998" '.tmux.pane = $p' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st.json" && mv "$work/st.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
+jq -c --arg p "%9998" '.tmux.pane = $p' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st.json" && mv "$work/st.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
 check "#269 review: a stale row whose session runs in another pane is refused" \
   "$(env "$fsock" TMUX_PANE="$p" bash "$here/fleet" "done" "r" >/dev/null 2>&1; echo $?) $(wc -l <"$REGISTRY")" "1 2"
 done_live "$p"
@@ -2340,19 +2607,28 @@ check "#445 review: an idle-looking pane whose session file says working is refu
   "$(bash "$here/fleet" close wrk7 2>&1 | grep -c 'working again (its session file says so)') $(bash "$here/fleet" close wrk7 >/dev/null 2>&1; echo $?) $(grep -c '^SUBMIT' "$work/wrk7.log") $(fleet_panes | grep -cx -- "$b")" "1 1 0 1"
 done_live "$b" "done" '[]'
 # Another live file for the same %N on AJ's own tmux is no session of ours; one on the fleet's server is.
-jq -n --arg p "$b" '{session_id: "y", ended: null, tmux: {pane: $p, socket: "/tmp/tmux-1/default"}, state: "working", background: []}' >"$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000a1.json"
+jq -c -n --arg p "$b" '{v: 1, session_id: "y", ended: null, tmux: {pane: $p, socket: "/tmp/tmux-1/default"}, state: "working", background: []}' >"$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000a1.json"
 done_live "$b" "done" '[{"id": "t1", "kind": "shell"}]'
 check "#445 review: with a file for the same pane on AJ's tmux beside it, a running shell still refuses the close (1, nothing typed)" \
   "$(bash "$here/fleet" close wrk7 2>&1 | grep -c 'background work running') $(grep -c '^SUBMIT' "$work/wrk7.log") $(fleet_panes | grep -cx -- "$b")" "1 0 1"
 done_live "$b" "done" '[]'
-jq -n --arg p "$b" '{session_id: "z", ended: null, tmux: {pane: $p}, state: "done", background: []}' >"$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000a2.json"
+jq -c -n --arg p "$b" '{v: 1, session_id: "z", ended: null, tmux: {pane: $p}, state: "done", background: []}' >"$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000a2.json"
 check "#445 review: a second live session on the fleet's server naming the pane is not confirmed idle: refused (1), nothing typed" \
   "$(bash "$here/fleet" close wrk7 2>&1 | grep -c 'cannot confirm wrk7 is idle') $(grep -c '^SUBMIT' "$work/wrk7.log")" "1 0"
 rm -f "$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000a2.json"
+# The last close record for NAME in the fleet log, read through JQ (#483).
+lastclose() { grep -a -F '"fleet::close"' "$FLEET_LOG" | jq -r --arg n "$1" "select(.name == \$n) | $2" | tail -1; } # NAME JQ
 printf '%s\n' "$b" >"$FLEET_STATE/orchestrator.pane"
 check "#445 review: fleet close refuses the orchestrator's own pane even when idle, where that check is the only guard (1)" \
-  "$(bash "$here/fleet" close wrk7 2>&1 | grep -c "the orchestrator's pane") $(bash "$here/fleet" close wrk7 >/dev/null 2>&1; echo $?) $(grep -c '^SUBMIT' "$work/wrk7.log")" "1 1 0"
+  "$(bash "$here/fleet" close wrk7 2>&1 | grep -c "refused: .* is the orchestrator's pane") $(bash "$here/fleet" close wrk7 >/dev/null 2>&1; echo $?) $(grep -c '^SUBMIT' "$work/wrk7.log")" "1 1 0"
+check "#483: that refusal logs check orchestrator" "$(lastclose wrk7 .check)" "orchestrator"
 rm -f "$FLEET_STATE/orchestrator.pane"
+jq '.orchestrator = true' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/sf.t" && mv -f "$work/sf.t" "$KLEPSYDRA_DIR/fleet/$SID.json"
+check "#496 review: a session file that says orchestrator refuses the close with no orchestrator.pane (1), by session_file, nothing typed" \
+  "$(bash "$here/fleet" close wrk7 2>&1 | grep -c "refused: .* is the orchestrator's pane \[check: orchestrator;") $(lastclose wrk7 '.check + " " + .by') $(grep -c '^SUBMIT' "$work/wrk7.log")" "1 orchestrator session_file 0"
+done_live "$b" "done" '[]'
+check "#496 review: a name with no finished row logs check finished and names it in the error" \
+  "$(bash "$here/fleet" close ghost 2>&1 | grep -c '\[check: finished\]$') $(lastclose ghost .check)" "1 finished"
 # The race: the pane goes busy while close waits for the pane lock (a send mid-paste); the check runs under the lock.
 exec 8>"$FLEET_STATE/locks/send-${b#%}"; flock 8
 FLEET_SEND_WAIT=8 bash "$here/fleet" close wrk7 >"$work/clr.out" 2>&1 & clp=$!
@@ -2387,18 +2663,29 @@ rm -f "$KLEPSYDRA_DIR/wrapup/$SID.json"
 check "#454 B1: a turn printing text with no spinner busy can read is refused (1): its screen changed in the quiet window" \
   "$(bash "$here/fleet" close wrk7 2>&1 | grep -c '^error: .*its screen changed within') $(grep -c '^SUBMIT' "$work/wrk7.log") $(fleet_panes | grep -cx -- "$b")" "1 0 1"
 kill "$wrp" 2>/dev/null; wait "$wrp" 2>/dev/null
+# The log names the check that failed and quotes what differed (#483).
+check "#483: a refusal in the quiet window logs check quiet_screen and the line that changed" \
+  "$(lastclose wrk7 .check) $(lastclose wrk7 .differs | grep -c '> ⏺ Writing line [0-9]')" "quiet_screen 1"
+# Live 11-19: the hint row Claude Code shows for a few seconds after a turn went with 5 blank rows,
+# and the excerpt quoted only the blanks. Blank lines are counted, so the changed line is quoted.
+check "#483 live: the excerpt quotes the changed line before blank ones, and counts the blanks" \
+  "$( eval "$(sed -n '/^excerpt() {/,/^}/p' "$here/close.sh")"; excerpt $'done\n\n\n\n\n\n                ◐ medium · /effort' 'done')" \
+  "<                 ◐ medium · /effort | (5 blank lines)"
 state wrk7 '{"above":["done"],"busy":false,"exit_on_exit":true,"on_submit":"none","log_typed":true}'; settle; : >"$work/wrk7.log"
 # The hook writes the file async, up to a second after the prompt the screen showed: a write in the window refuses.
-( for i in $(seq 40); do jq -n --arg p "$b" --argjson i "$i" '{session_id: "x", ended: null, tmux: {pane: $p}, state: "done", reason: null, background: [], turn_at: $i}' >"$work/sf.t"
+( for i in $(seq 40); do jq -c -n --arg p "$b" --argjson i "$i" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: "done", reason: null, background: [], turn_at: $i}' >"$work/sf.t"
     mv -f "$work/sf.t" "$KLEPSYDRA_DIR/fleet/$SID.json"; sleep 0.2; done ) & wrp=$!
 check "#454 S1: a session file written within the quiet window is refused (1) before /exit is typed at all" \
   "$(bash "$here/fleet" close wrk7 2>&1 | grep -c '^error: .*its session file was written within') $(grep -c '^TYPED' "$work/wrk7.log") $(grep -c '^SUBMIT' "$work/wrk7.log")" "1 0 0"
 kill "$wrp" 2>/dev/null; wait "$wrp" 2>/dev/null
+check "#483: a session file written in the quiet window logs check fingerprint with both fingerprints, which differ, and the file's state" \
+  "$(lastclose wrk7 .check) $(lastclose wrk7 '(.fp_before != .fp_after and (.fp_before | test("^[0-9]+ [0-9]+$")))') $(lastclose wrk7 .session | jq -r .state)" "fingerprint true done"
 done_live "$b" "done" '[]'
 # Settled and quiet, but the box holds text (AJ typing a reply) or a menu stands where it was.
 state wrk7 '{"above":["done"],"busy":false,"exit_on_exit":true,"on_submit":"none","log_typed":true,"input":"a draft reply"}'; settle; : >"$work/wrk7.log"
 check "#454 verify: a quiet, settled pane whose input box holds text is refused (1), nothing typed, the text kept" \
   "$(bash "$here/fleet" close wrk7 2>&1 | grep -c '^error: .*its input box is not showing, or holds text') $(grep -c '^TYPED\|^SUBMIT' "$work/wrk7.log") $(input_text "$(screen "$b")")" "1 0 a draft reply"
+check "#483: a box holding text logs check input_box and the text" "$(lastclose wrk7 .check) $(lastclose wrk7 .text)" "input_box a draft reply"
 state wrk7 '{"above":["done"],"busy":false,"exit_on_exit":true,"on_submit":"none","log_typed":true,"clear":true,"menu":"limit"}'; settle; : >"$work/wrk7.log"
 check "#454 verify: a quiet, settled pane with a menu where its input box was is refused (1), nothing typed" \
   "$(bash "$here/fleet" close wrk7 2>&1 | grep -c '^error: .*its input box is not showing, or holds text') $(grep -c '^TYPED\|^SUBMIT' "$work/wrk7.log") $(fleet_panes | grep -cx -- "$b")" "1 0 1"
@@ -2411,20 +2698,137 @@ check "#454 S1: /exit that opens the stop-tasks dialog is cancelled with Esc, ne
 state wrk7 '{"above":["done"],"busy":false,"on_submit":"none"}'; settle; : >"$work/wrk7.log"
 check "#454 S1: a pane still there after /exit is left open, never killed (1), and its record stays" \
   "$(FLEET_CLOSE_EXIT_WAIT=2 bash "$here/fleet" close wrk7 2>&1 | grep -c "left open: $b is still there after /exit") $(grep -c '^SUBMIT /exit' "$work/wrk7.log") $(fleet_panes | grep -cx -- "$b") $(cut -f2 "$DONE_REPORTS" | grep -c '^wrk7$')" "1 1 1 1"
+check "#496 review: that left-open logs check exit_wait" "$(lastclose wrk7 .check)" "exit_wait"
 state wrk7 '{"above":["done"],"busy":false,"exit_on_exit":true,"on_submit":"none"}'; settle; : >"$work/wrk7.log"
-# Typing /exit opens Claude Code's command menu above the box; in a full screen it scrolls the transcript up.
+# "/exit " (a trailing space) keeps Claude Code's command menu shut; a line arriving as it goes in shows above the box.
 long=$(jq -nc '[range(60) | "⏺ line \(.)"]')
 state wrk7 "{\"above\":$long,\"busy\":false,\"slash_menu\":true,\"slash_adds\":\"❯ a phone prompt\",\"on_submit\":\"none\"}"; settle
 check "#454 S1: a transcript line that shows as /exit goes in refuses the close (1); our /exit is backed out, nothing submitted" \
   "$(bash "$here/fleet" close wrk7 2>&1 | grep -c '^error: .*changed as /exit went in') $(grep -c '^SUBMIT' "$work/wrk7.log") $(sleep 0.5; input_text "$(screen "$b")" | grep -c .)" "1 0 0"
 # A reused pane whose new occupant writes no file: the only file predates the pane's process.
-jq -n --arg p "$b" '{session_id: "x", ended: null, tmux: {pane: $p}, state: "done", reason: null, background: [], started_at: 900, written_at: 1000}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
+jq -c -n --arg p "$b" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: "done", reason: null, background: [], started_at: 900, written_at: 1000}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
 touch -d @1000 "$KLEPSYDRA_DIR/fleet/$SID.json"
 check "#454 nit: a session file last written before the pane's process started (a reused pane) is refused (1), nothing typed" \
   "$(bash "$here/fleet" close wrk7 2>&1 | grep -c "^error: .*last written before $b's process started") $(grep -c '^SUBMIT' "$work/wrk7.log")" "1 0"
 done_live "$b" "done" '[]'
+# Any line that shows above the box as /exit goes in refuses the close; a long one is quoted cut short (#483).
+stray="⏺ $(printf 'x%.0s' $(seq 200))"
+state wrk7 "{\"above\":$long,\"busy\":false,\"slash_menu\":true,\"slash_after\":\"$stray\",\"exit_on_exit\":true,\"on_submit\":\"none\"}"; settle; : >"$work/wrk7.log"
+out=$(bash "$here/fleet" close wrk7 2>&1)
+check "#483: a line above the box refuses the close (1) at check transcript, says so in one line, nothing submitted, /exit backed out" \
+  "$(grep -c '^error: refused: .*its screen changed as /exit went in.*\[check: transcript; fleet close --why wrk7\]$' <<<"$out") $(grep -c '^SUBMIT' "$work/wrk7.log") $(sleep 0.5; input_text "$(screen "$b")" | grep -c .) $(fleet_panes | grep -cx -- "$b")" "1 0 0 1"
+check "#483: its log quotes at most 5 differing lines, each cut to 120 characters, and counts the lines" \
+  "$(lastclose wrk7 .differs | sed 's/^.*; differs: //' | awk -F' [|] ' '{ m = 0; for (i = 1; i <= NF; i++) if (length($i) > m) m = length($i); print NF <= 5, m <= 122 }') $(lastclose wrk7 .differs | grep -c '^[<>] ⏺ ')" "1 1 1"
+check "#483: fleet close --why NAME prints the last refusal's check and reason, and -h the usage (0)" \
+  "$(bash "$here/fleet" close --why wrk7 | grep -c '^  check: transcript$') $(bash "$here/fleet" close --why wrk7 | grep -c '^  why: working (its screen changed as /exit went in)$') $(bash "$here/fleet" close --help; echo $?)" "1 1 usage: fleet close NAME | fleet close --why NAME
+0"
+check "#483: --why for a name with no close fails (1); --why with no name is bad usage (2)" \
+  "$(bash "$here/fleet" close --why nobody >/dev/null 2>&1; echo $?) $(bash "$here/fleet" close --why >/dev/null 2>&1; echo $?)" "1 2"
+# Real screens (Claude Code 2.1.316, captured 11-19 and 11-20) replayed through close_now's own comparison,
+# no tmux: the screen above the box, escapes kept, before the quiet window and after "/exit " went in.
+replay() { # BEFORE AFTER: same or differs
+  ( eval "$(awk '/^above_raw\(\)/,/^steady\(\)/' "$here/close.sh" | sed '$d')"
+    [[ $(above_raw "$(cat "$1")") == "$(above_raw "$(cat "$2")")" ]] && echo same || echo differs )
+}
+cs=$here/tests/close-screens
+check "#496 review 3: \"/exit \" keeps the menu shut, so a resting screen reads the same (a fresh pane's gap above the box, one reply, a full screen; 84 and 160 columns)" \
+  "$(for p in gap short full; do for w in 84 160; do replay "$cs/space-$p-$w-before.txt" "$cs/space-$p-$w-after.txt"; done; done | sort | uniq -c | tr -s ' ')" " 6 same"
+# "/exit" with no space opens the menu over the transcript's last rows; were "/exit " ever to open it, every such screen
+# is refused: 5 resting transcripts and a gap under the menu, and 10 that scrolled up under it (#483).
+check "#496 review 3: every screen with the /exit menu open differs (16 captures)" \
+  "$(for f in "$cs"/*-after.txt "$cs"/*-scroll*.txt; do [[ $f == */space-* ]] && continue; fn=${f##*/}; replay "$cs/${fn%-*}-before.txt" "$f"; done | sort | uniq -c | tr -s ' ')" " 16 differs"
+# The menu check on real screens: it sees the menu on each of those 16 and on no "/exit " screen (#496 review 5).
+menu_seen() { # SCREEN-FILE: menu or none
+  ( eval "$(awk '/^above_raw\(\)/,/^steady\(\)/' "$here/close.sh" | sed '$d')"
+    menu_open "$(above_raw "$(cat "$1")")" && echo menu || echo none )
+}
+check "#496 review 5: menu_open finds the menu on all 16 real menu screens and on none of the 6 \"/exit \" screens" \
+  "$(for f in "$cs"/*-after.txt "$cs"/*-scroll*.txt; do [[ $f == */space-* ]] && continue; menu_seen "$f"; done | sort | uniq -c | tr -s ' ') $(for f in "$cs"/space-*-after.txt; do menu_seen "$f"; done | sort | uniq -c | tr -s ' ')" " 16 menu  6 none"
+# The last look before Enter, its screen read stubbed with a real capture (#496 review 2): unchanged it
+# passes; a spinner just above the box, a changed transcript row, or more text in the box each refuse.
+look() { # SREF-SCREEN NOW-SCREEN: ok, or the check that failed
+  ( eval "$(awk '/^above_raw\(\)/,/^steady\(\)/' "$here/close.sh" | sed '$d')"
+    eval "$(awk '/^last_look\(\)/,/^}/' "$here/close.sh")"
+    now=$2
+    # shellcheck disable=SC2329 # last_look reads the screen through it
+    screen() { cat "$now"; }
+    # shellcheck disable=SC2034 # last_look sets more
+    check='' why='' more=() box=''
+    last_look %0 "$(above_raw "$(cat "$1")")" 2 && echo ok || echo "$check" )
+}
+for w in 84 160; do
+  lk=$cs/space-full-$w-after.txt
+  lkr=$(plain <"$lk" | grep -n '^────' | tail -2 | head -1 | cut -d: -f1)
+  sed "$((lkr - 1))s/.*/✢ Churning… (1s · esc to interrupt)/" "$lk" >"$work/look-spin"
+  sed "1s/.*/⏺ a changed row/" "$lk" >"$work/look-moved"
+  sed $'s#m/exit\e\\[39m$#m/exit typed\e[39m#' "$lk" >"$work/look-box"
+  check "#496 review 2: at $w columns the last look passes an unchanged screen and refuses a spinner (busy), a changed row (quiet_screen), more text in the box (input_text)" \
+    "$(for f in "$lk" "$work/look-spin" "$work/look-moved" "$work/look-box"; do printf '%s ' "$(look "$lk" "$f")"; done)" "ok busy quiet_screen input_text "
+done
+# A Claude Code that kept the menu open after the space would draw it over the transcript's last rows: refused at
+# its own check, the error saying close needs updating rather than that the agent works (#496 reviews 3 and 4).
+for m in true '"wide"'; do
+  state wrk7 "{\"above\":$long,\"busy\":false,\"slash_menu\":$m,\"slash_menu_space\":true,\"exit_on_exit\":true,\"on_submit\":\"none\"}"; settle; : >"$work/wrk7.log"
+  check "#496 review 4: a menu still open after \"/exit \" (slash_menu $m) is refused (1) at check menu, says close needs updating, nothing submitted, /exit backed out" \
+    "$(bash "$here/fleet" close wrk7 2>&1 >/dev/null | grep -c "opened Claude Code's command menu.*needs updating.*\[check: menu;") $(lastclose wrk7 .check) $(grep -c '^SUBMIT' "$work/wrk7.log") $(sleep 0.5; input_text "$(screen "$b")" | grep -c .)" "1 menu 0 0"
+done
+# A prompt and its spinner arriving as /exit goes in scroll the transcript up; the menu being shut, the spinner shows (#483 review).
+state wrk7 "{\"above\":$long,\"busy\":false,\"slash_menu\":true,\"slash_hidden\":[\"❯ a phone prompt\",\"✢ Churning… (1s · esc to interrupt)\"],\"exit_on_exit\":true,\"on_submit\":\"none\"}"; settle; : >"$work/wrk7.log"
+check "#483 review: a turn that scrolled the transcript up as /exit went in is refused (1) at check busy, nothing submitted" \
+  "$(bash "$here/fleet" close wrk7 >/dev/null 2>&1; echo $?) $(lastclose wrk7 .check) $(grep -c '^SUBMIT' "$work/wrk7.log")" "1 busy 0"
+state wrk7 "{\"above\":$long,\"busy\":false,\"slash_menu\":true,\"slash_hidden\":[\"❯ a phone prompt\"],\"exit_on_exit\":true,\"on_submit\":\"none\"}"; settle; : >"$work/wrk7.log"
+check "#496 review 3: a prompt with no spinner yet that scrolled the transcript up is refused (1) at check transcript, nothing submitted" \
+  "$(bash "$here/fleet" close wrk7 >/dev/null 2>&1; echo $?) $(lastclose wrk7 .check) $(grep -c '^SUBMIT' "$work/wrk7.log")" "1 transcript 0"
+# A turn that lands in the gap a short transcript leaves above the box moves no row, but shows, the menu being shut (#496 reviews 1 and 3).
+gap5=$(jq -nc '[range(34) | "⏺ line \(.)"] + ["", "", "", "", ""]')
+for fill in '"❯ a phone prompt","","✢ Churning… (1s · esc to interrupt)"' '"❯ a phone prompt"'; do
+  state wrk7 "{\"above\":$gap5,\"busy\":false,\"slash_menu\":true,\"slash_fill\":[$fill],\"exit_on_exit\":true,\"on_submit\":\"none\"}"; settle; : >"$work/wrk7.log"
+  check "#496 review 3: a turn arriving in a 5-row gap above the box ($fill) is refused (1), nothing submitted, /exit backed out" \
+    "$(bash "$here/fleet" close wrk7 >/dev/null 2>&1; echo $?) $(lastclose wrk7 .check) $(grep -c '^SUBMIT' "$work/wrk7.log") $(sleep 0.5; input_text "$(screen "$b")" | grep -c .)" \
+    "1 $([[ $fill == *Churning* ]] && echo busy || echo transcript) 0 0"
+done
+# The hook writes the session file up to a second after a prompt: a write just after /exit went in is seen before Enter.
+state wrk7 "{\"above\":$long,\"busy\":false,\"slash_menu\":true,\"exit_on_exit\":true,\"on_submit\":\"none\",\"log_typed\":true}"; settle; : >"$work/wrk7.log"
+( for i in $(seq 100); do grep -q '^TYPED' "$work/wrk7.log" && break; sleep 0.1; done; sleep 1.2
+  jq -n --arg p "$b" '{session_id: "x", ended: null, tmux: {pane: $p}, state: "working", reason: null, background: []}' >"$work/sf.t"
+  mv -f "$work/sf.t" "$KLEPSYDRA_DIR/fleet/$SID.json" ) & wrp=$!
+check "#483 review: a session file written within the settle window after /exit went in refuses the close (1), nothing submitted, /exit backed out" \
+  "$(FLEET_CLOSE_SETTLE=3 bash "$here/fleet" close wrk7 >/dev/null 2>&1; echo $?) $(lastclose wrk7 .check) $(grep -c '^SUBMIT' "$work/wrk7.log") $(sleep 0.5; input_text "$(screen "$b")" | grep -c .)" "1 session_file 0 0"
+wait "$wrp" 2>/dev/null
+done_live "$b" "done" '[]'
+# STATE-JSON for wrk7 once /exit has gone in and a second has passed (while close settles).
+after_typed() { # STATE-JSON
+  ( for i in $(seq 100); do grep -q '^TYPED' "$work/wrk7.log" && break; sleep 0.1; done; sleep 1.2
+    printf '%s' "$1" >"$work/wrk7.json.t"; mv -f "$work/wrk7.json.t" "$work/wrk7.json" ) & wrp=$!
+}
+# A line arriving within the settle window moves the rows above the box: seen by the screen re-read alone (#483 review 2).
+state wrk7 "{\"above\":$long,\"busy\":false,\"slash_menu\":true,\"exit_on_exit\":true,\"on_submit\":\"none\",\"log_typed\":true}"; settle; : >"$work/wrk7.log"
+after_typed "{\"above\":$long,\"busy\":false,\"slash_menu\":true,\"slash_hidden\":[\"❯ a phone prompt\"],\"exit_on_exit\":true,\"on_submit\":\"none\",\"log_typed\":true}"
+check "#483 review 2: a transcript that moves within the settle window after /exit went in refuses the close (1) at check quiet_screen, nothing submitted, /exit backed out" \
+  "$(FLEET_CLOSE_SETTLE=3 bash "$here/fleet" close wrk7 >/dev/null 2>&1; echo $?) $(lastclose wrk7 .check) $(grep -c '^SUBMIT' "$work/wrk7.log") $(sleep 0.5; input_text "$(screen "$b")" | grep -c .)" "1 quiet_screen 0 0"
+wait "$wrp" 2>/dev/null
+# Spaces after our "/exit " do not show in the box: the back-out erases what is left of /exit too, so no "/e" stays (#496 review 4).
+state wrk7 "{\"above\":$long,\"busy\":false,\"slash_menu\":true,\"exit_on_exit\":true,\"on_submit\":\"none\",\"log_typed\":true}"; settle; : >"$work/wrk7.log"
+after_typed "{\"above\":$long,\"busy\":false,\"slash_menu\":true,\"slash_hidden\":[\"❯ a phone prompt\"],\"exit_on_exit\":true,\"on_submit\":\"none\",\"log_typed\":true,\"input\":\"/exit   \"}"
+check "#496 review 4: with two more spaces after \"/exit \" a refusal (1, quiet_screen) still leaves the box empty, nothing submitted" \
+  "$(FLEET_CLOSE_SETTLE=3 bash "$here/fleet" close wrk7 >/dev/null 2>&1; echo $?) $(lastclose wrk7 .check) $(grep -c '^SUBMIT' "$work/wrk7.log") $(sleep 1.5; input_text "$(screen "$b")" | grep -c .)" "1 quiet_screen 0 0"
+wait "$wrp" 2>/dev/null
+# The box is read once more just before Enter: text added to it within the settle window refuses the close and stays (#483 review 2).
+state wrk7 "{\"above\":$long,\"busy\":false,\"slash_menu\":true,\"exit_on_exit\":true,\"on_submit\":\"none\",\"log_typed\":true}"; settle; : >"$work/wrk7.log"
+after_typed "{\"above\":$long,\"busy\":false,\"slash_menu\":true,\"exit_on_exit\":true,\"on_submit\":\"none\",\"log_typed\":true,\"input\":\"/exit now\"}"
+check "#483 review 2: text typed into the box within the settle window refuses the close (1) at check input_text, nothing submitted, the text kept, and the refusal says to delete the \"/exit \" before it (#496 review 6)" \
+  "$(FLEET_CLOSE_SETTLE=3 bash "$here/fleet" close wrk7 >/dev/null 2>"$work/wrk7.err"; echo $?) $(lastclose wrk7 .check) $(grep -c '^SUBMIT' "$work/wrk7.log") $(sleep 0.5; input_text "$(screen "$b")") $(grep -c 'delete "/exit " before pressing Enter' "$work/wrk7.err")" "1 input_text 0 /exit now 1"
+wait "$wrp" 2>/dev/null
+state wrk7 "{\"above\":$long,\"busy\":false,\"exit_on_exit\":true,\"on_submit\":\"none\",\"clear\":true}"; settle
+# With the menu an 84-column pane draws on "/exit" (the 11-19 ns477 refusals), "/exit " keeps it shut: it closes.
 state wrk7 "{\"above\":$long,\"busy\":false,\"slash_menu\":true,\"exit_on_exit\":true,\"on_submit\":\"none\"}"; settle; : >"$work/wrk7.log"
-check "#445 review: once the turn has ended the same close goes through (AJ's tmux file beside it is no bar; the menu /exit opens covers a full screen's last rows), and its record goes" "$(bash "$here/fleet" close wrk7 2>/dev/null) $(grep -c '^SUBMIT /exit' "$work/wrk7.log") $(cut -f2 "$DONE_REPORTS" | grep -c '^wrk7$')" "closed: wrk7 ($b) 1 0"
+check "#445 review: once the turn has ended the same close goes through (AJ's tmux file beside it is no bar; the menu stays shut after \"/exit \", #483), and its record goes" "$(bash "$here/fleet" close wrk7 2>/dev/null) $(grep -c '^SUBMIT /exit' "$work/wrk7.log") $(cut -f2 "$DONE_REPORTS" | grep -c '^wrk7$')" "closed: wrk7 ($b) 1 0"
+check "#483: a close that went through logs it, and --why shows it" "$(bash "$here/fleet" close --why wrk7 | head -1 | grep -c "INFO close: finished agent's pane closed$")" "1"
+# The same in a wide pane (the 11-19 close-454 close).
+v=$(pane wrk12 "{\"above\":$long,\"busy\":false,\"slash_menu\":\"wide\",\"exit_on_exit\":true,\"on_submit\":\"none\"}"); settle
+done_live "$v" "done" '[]'
+printf '%s\twrk12\t%s\t%s\t/w\t%s\t2026-11-02T20:00:00-05:00\n' "$v" "$work/brief.src" "$SID" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
+check "#483: a wide pane closes too" "$(bash "$here/fleet" close wrk12 2>/dev/null) $(grep -c '^SUBMIT /exit' "$work/wrk12.log")" "closed: wrk12 ($v) 1"
 # A pane id another live session now holds: left open, and the finished agent's record is cleared.
 x=$(pane wrk10 '{"above":["idle"],"on_submit":"none"}'); settle
 done_live "$x"
@@ -2436,7 +2840,7 @@ t kill-window -t "$x" 2>/dev/null
 # A file for the pane on AJ's tmux only is no other session of ours: the record stays, exit 1 (not cleared).
 rm -f "$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000a1.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
 y=$(pane wrk11 '{"above":["idle"],"on_submit":"none"}'); settle
-jq -n --arg p "$y" '{session_id: "y", ended: null, tmux: {pane: $p, socket: "/tmp/tmux-1/default"}, state: "done", background: []}' >"$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000a3.json"
+jq -c -n --arg p "$y" '{v: 1, session_id: "y", ended: null, tmux: {pane: $p, socket: "/tmp/tmux-1/default"}, state: "done", background: []}' >"$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000a3.json"
 printf '%s\twrk11\t%s\t%s\t/w\t%s\t2026-11-02T20:00:00-05:00\n' "$y" "$work/brief.src" "$SID" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
 printf '1\twrk11\t%s\tsent\n' "$y" >>"$DONE_REPORTS"
 check "#445 review: a file for the pane on AJ's tmux is not another session of ours: exit 1, the record stays" \
@@ -2470,6 +2874,194 @@ t kill-window -t "$h" 2>/dev/null; t kill-window -t "$w2" 2>/dev/null; t kill-wi
 t kill-window -t "$w4" 2>/dev/null; t kill-window -t "$w5" 2>/dev/null
 : >"$REGISTRY"; rm -f "$FLEET_STATE/finished.tsv" "$FLEET_STATE/orchestrator.pane" "$DONE_REPORTS" "$KLEPSYDRA_DIR/fleet/$SID.json"
 
+echo "fleet done reports must reach the orchestrator (durable inbox: #367)"
+export FLEET_CLOSE_QUIET=1 FLEET_CLOSE_EXIT_WAIT=5
+printf '# Fleet queue\n\n## Running now\nChecked: Tue.\n\n- ✅ **other:** unchanged.\n\n## Next\n1. 📋 later\n' >"$FLEET_QUEUE_MD"
+rm -f "$DONE_REPORTS" "$FLEET_STATE/finished.tsv"
+: >"$REGISTRY"
+h367=$(pane hph367 '{"above":["idle"],"on_submit":"none"}')
+printf '%s\n' "$h367" >"$FLEET_STATE/orchestrator.pane"
+
+# 1. busy pane: orchestrator pane busy (AJ typing in box), fleet done cannot paste -> recorded in done-reports.tsv (mode 0600, result not-pasted, report in col 5)
+w_busy=$(dpane wrk_busy)
+t send-keys -t "$h367" -l "AJ: busy working"; settle
+out=$(fdone "$w_busy" "PR #301 open, CI green" 2>&1); rc=$?
+check "#367: fleet done into busy orchestrator pane reports not-pasted" \
+  "$rc $(tail -1 <<<"$out" | cut -c1-40)" "0 report: not-pasted; written to the queue"
+check "#367: undelivered report is written to done-reports.tsv (mode 0600, result not-pasted, col 5 report)" \
+  "$(stat -c %a "$DONE_REPORTS") $(awk -F'\t' '$2 == "wrk_busy" { print $4 "\t" $5 }' "$DONE_REPORTS")" \
+  "600 not-pasted	PR #301 open, CI green"
+check "#367: fleet inbox lists the unread report" \
+  "$(bash "$here/fleet" inbox | grep -c 'wrk_busy .*not-pasted.*: PR #301 open, CI green')" "1"
+check "#367: doctor flags the undelivered report" \
+  "$(doctor | grep '^warn  *done reports' | sed -E 's/.*not delivered to the orchestrator: ([^:]*):.*/\1/')" "wrk_busy (not-pasted)"
+
+# 2. limited pane: orchestrator pane at usage limit
+w_lim=$(dpane wrk_lim)
+t send-keys -t "$h367" C-u; settle
+state hph367 "{\"above\":[\"work\",\"$LIMIT\"],\"on_submit\":\"none\"}"; settle
+out=$(fdone "$w_lim" "PR #302 open" 2>&1); rc=$?
+check "#367: fleet done into limited orchestrator pane reports limited" \
+  "$rc $(tail -1 <<<"$out" | cut -c1-40)" "0 report: limited; written to the queue fi"
+check "#367: limited report written to done-reports.tsv" \
+  "$(awk -F'\t' '$2 == "wrk_lim" { print $4 "\t" $5 }' "$DONE_REPORTS")" "limited	PR #302 open"
+
+# 3. gone pane: orchestrator pane is gone / dead
+w_gone=$(dpane wrk_gone)
+rm -f "$FLEET_STATE/orchestrator.pane"
+out=$(fdone "$w_gone" "PR #303 open" 2>&1); rc=$?
+check "#367: fleet done with gone orchestrator pane reports no-orchestrator-pane" \
+  "$rc $(tail -1 <<<"$out" | cut -c1-48)" "0 report: no-orchestrator-pane; written to the que"
+check "#367: gone pane report written to done-reports.tsv" \
+  "$(awk -F'\t' '$2 == "wrk_gone" { print $4 }' "$DONE_REPORTS")" "no-orchestrator-pane"
+
+# Restore orchestrator.pane for subsequent tests
+printf '%s\n' "$h367" >"$FLEET_STATE/orchestrator.pane"
+state hph367 '{"above":["idle"],"on_submit":"none"}'; settle
+: >"$work/hph367.log"
+
+# 4. concurrent reports: six workers call fleet done concurrently while orchestrator cannot paste
+t send-keys -t "$h367" -l "AJ: typing again"; settle
+panes_c=()
+for n in 1 2 3 4 5 6; do
+  pw=$(dpane "wrk_c$n")
+  panes_c+=("$pw")
+  fdone "$pw" "concurrent report $n" >/dev/null 2>&1 &
+done
+wait
+check "#367: concurrent fleet done calls all land atomically in done-reports.tsv (mode 0600)" \
+  "$(stat -c %a "$DONE_REPORTS") $(awk -F'\t' '$2 ~ /^wrk_c[1-6]$/ && $4 == "not-pasted" { c++ } END { print c + 0 }' "$DONE_REPORTS")" "600 6"
+
+# 5. ack: fleet inbox ack acknowledges individual reports and --all
+check "#367: fleet inbox ack NAME acknowledges the report" \
+  "$(bash "$here/fleet" inbox ack wrk_busy)" "acknowledged: wrk_busy"
+check "#367: acked report has status acked in done-reports.tsv and no longer appears in unread list" \
+  "$(awk -F'\t' '$2 == "wrk_busy" { print $4 }' "$DONE_REPORTS") $(bash "$here/fleet" inbox | grep -c 'wrk_busy')" "acked 0"
+check "#367: fleet inbox ack unknown name fails with exit 1" \
+  "$(bash "$here/fleet" inbox ack wrk_busy >/dev/null 2>&1; echo $?)" "1"
+check "#367: fleet inbox ack --all acknowledges all remaining unread reports" \
+  "$(bash "$here/fleet" inbox ack --all | sed -E 's/[0-9]+/N/g')" "acknowledged: all (N reports)"
+check "#367: fleet inbox shows no unread reports" \
+  "$(bash "$here/fleet" inbox)" "no unread reports"
+check "#367: doctor reports ok once all reports are acked" \
+  "$(doctor | grep -c '^ok  *done reports')" "1"
+
+# 6. a later successful paste of a pending item marks the earlier row delivered, never leaving an unread warning
+t send-keys -t "$h367" -l "AJ: busy again"; settle
+w_ret=$(dpane wrk_ret)
+fdone "$w_ret" "PR #304 open" >/dev/null 2>&1
+check "#367: report waiting in inbox as unread" \
+  "$(bash "$here/fleet" inbox | grep -c 'wrk_ret')" "1"
+t send-keys -t "$h367" C-u; settle
+state hph367 '{"above":["idle"],"on_submit":"none"}'; settle
+: >"$work/hph367.log"
+out_ret=$(bash "$here/fleet" "done" wrk_ret "PR #304 open" 2>&1)
+check "#367: successful retry delivers report to orchestrator" \
+  "$(grep -c 'already finished: wrk_ret' <<<"$out_ret") $(grep -c 'report: sent' <<<"$out_ret") $(grep -c '^SUBMIT wrk_ret finished: PR #304 open$' "$work/hph367.log")" \
+  "1 1 1"
+check "#367: earlier undelivered row in done-reports.tsv is marked delivered; doctor is ok" \
+  "$(awk -F'\t' '$2 == "wrk_ret" && $4 != "sent" && $4 != "delivered" { c++ } END { print c + 0 }' "$DONE_REPORTS") $(doctor | grep -c '^ok  *done reports')" "0 1"
+bash "$here/fleet" "done" wrk_ret "PR #304 open" >/dev/null 2>&1
+check "#367: fleet inbox shows 0 unread reports after retry" \
+  "$(bash "$here/fleet" inbox)" "no unread reports"
+
+# 7. Finding 2: an acked report must not hide a newer pending one from the same agent (even in the same second)
+t send-keys -t "$h367" -l "AJ: busy again"; settle
+w_reup=$(dpane wrk_reup)
+fdone "$w_reup" "first report" >/dev/null 2>&1
+bash "$here/fleet" inbox ack wrk_reup >/dev/null 2>&1
+check "#367: first report is acked" \
+  "$(awk -F'\t' '$2 == "wrk_reup" { print $4 }' "$DONE_REPORTS")" "acked"
+check "#367: doctor reports ok with first report acked" \
+  "$(doctor | grep -c '^ok  *done reports')" "1"
+# Second report from same agent while orchestrator pane is still busy (runs within the same second)
+bash "$here/fleet" "done" wrk_reup "second report" >/dev/null 2>&1
+check "#367: second report appears as unread in fleet inbox" \
+  "$(bash "$here/fleet" inbox --json | jq -r 'select(.name == "wrk_reup") | .report')" "second report"
+check "#367: doctor flags the newer pending report despite earlier acked one" \
+  "$(doctor | grep '^warn  *done reports' | sed -E 's/.*not delivered to the orchestrator: ([^:]*):.*/\1/')" "wrk_reup (not-pasted)"
+bash "$here/fleet" inbox ack wrk_reup >/dev/null 2>&1
+check "#367: both reports are now acked and doctor is ok" \
+  "$(awk -F'\t' '$2 == "wrk_reup" { print $4 }' "$DONE_REPORTS" | sort -u) $(doctor | grep -c '^ok  *done reports')" "acked 1"
+
+# 8. Finding 3: fleet inbox deliver sends the whole multi-line report (and preserves backslashes/tabs)
+t send-keys -t "$h367" C-u; settle
+state hph367 '{"above":["idle"],"on_submit":"none"}'; settle
+: >"$work/hph367.log"
+w_ml=$(dpane wrk_ml)
+printf '%s\twrk_ml\t%s\t%s\t/w\t%s\t2026-11-02T20:00:00-05:00\n' "$w_ml" "$work/brief.src" "$SID" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
+with_registry dr_append "$(date +%s)" wrk_ml "$w_ml" not-pasted $'line 1\nline 2\\nlit'
+check "#367: multi-line report in inbox preserves newlines and literal backslashes in JSON" \
+  "$(bash "$here/fleet" inbox --json | jq -r 'select(.name == "wrk_ml") | .report')" $'line 1\nline 2\\nlit'
+out_ml=$(bash "$here/fleet" inbox deliver wrk_ml 2>&1)
+check "#367: fleet inbox deliver succeeds for multi-line report" \
+  "$(grep -c 'delivered: wrk_ml (sent)' <<<"$out_ml")" "1"
+check "#367: whole multi-line report was submitted to orchestrator pane" \
+  "$(grep '^SUBMIT wrk_ml' "$work/hph367.log")" \
+  'SUBMIT wrk_ml finished: line 1\nline 2\nlit'
+
+# 9. Finding 4: done-reports.tsv is the single source of delivery state and prunes on fleet close
+check "#367: no second inbox.jsonl copy exists" \
+  "$(test -e "$FLEET_STATE/inbox.jsonl" && echo exists || echo single)" "single"
+check "#367: done-reports.tsv tracks delivered status in column 4 and report in column 5" \
+  "$(awk -F'\t' '$2 == "wrk_ml" { print $2 "\t" $4 "\t" $5 }' "$DONE_REPORTS")" \
+  'wrk_ml	sent	line 1\nline 2\\nlit'
+done_live "$w_ml"
+bash "$here/fleet" close wrk_ml >/dev/null 2>&1
+check "#367: fleet close prunes wrk_ml from done-reports.tsv and fleet inbox --all" \
+  "$(awk -F'\t' '$2 == "wrk_ml"' "$DONE_REPORTS" | wc -l) $(bash "$here/fleet" inbox --all --json | jq -s '[.[] | select(.name == "wrk_ml")] | length')" "0 0"
+
+# 10. 4-column row written by older fleet versions delivers pointing to queue file
+now_4col=$(date +%s)
+: >"$work/hph367.log"
+printf '%s\twrk_4col\t%%99\tnot-pasted\n' "$now_4col" >>"$DONE_REPORTS"
+out_4col=$(bash "$here/fleet" inbox deliver wrk_4col 2>&1)
+check "#367: 4-column row delivers message pointing to queue file" \
+  "$(grep -c 'delivered: wrk_4col (sent)' <<<"$out_4col") $(grep -c "^SUBMIT wrk_4col finished (see $FLEET_QUEUE_MD)$" "$work/hph367.log")" \
+  "1 1"
+check "#367: 4-column row marked sent in done-reports.tsv" \
+  "$(awk -F'\t' '$2 == "wrk_4col" { print $4 }' "$DONE_REPORTS")" "sent"
+
+# 11. failed paste keeps row pending
+t send-keys -t "$h367" -l "AJ: typing"; settle
+with_registry dr_append "$now_4col" wrk_fail %99 not-pasted "keep pending"
+rc_fail=0
+bash "$here/fleet" inbox deliver wrk_fail >/dev/null 2>&1 || rc_fail=$?
+check "#367: failed delivery to busy pane exits non-zero and keeps row status not-pasted" \
+  "$rc_fail $(awk -F'\t' '$2 == "wrk_fail" { print $4 }' "$DONE_REPORTS")" "1 not-pasted"
+t send-keys -t "$h367" C-u; settle
+
+# 12. same-second dr_set picks pending row over acked
+now_same=$(date +%s)
+with_registry dr_append "$now_same" wrk_same %99 acked "first"
+with_registry dr_append "$now_same" wrk_same %99 pending "second"
+with_registry dr_set "$now_same" wrk_same not-pasted
+check "#367: same-second dr_set updates pending row, leaving acked intact" \
+  "$(awk -F'\t' '$2 == "wrk_same" { printf "%s,", $4 }' "$DONE_REPORTS")" "acked,not-pasted,"
+
+# 13. concurrency lock on inbox ack --all
+now_conc=$(date +%s)
+for i in $(seq 1 20); do
+  ( with_registry dr_append "$now_conc" "ack_c$i" %99 not-pasted "rep $i" ) &
+  ( bash "$here/fleet" inbox ack --all >/dev/null 2>&1 ) &
+done
+wait
+check "#367: concurrent appends and inbox ack --all lose no rows" \
+  "$(awk -F'\t' '$2 ~ /^ack_c[0-9]+$/' "$DONE_REPORTS" | wc -l)" "20"
+
+# 14. a row whose time jq cannot format does not hide the inbox
+printf '99999999999999999999999\tbadtime\t%%9\tnot-pasted\tx\n' >>"$DONE_REPORTS"
+with_registry dr_append "$(date +%s)" wrk_late %98 not-pasted "late report"
+check "#367: a corrupt row's neighbour is still listed" \
+  "$(bash "$here/fleet" inbox 2>&1 | grep -c 'wrk_late .*late report')" "1"
+
+t kill-window -t "$h367" 2>/dev/null; t kill-window -t "$w_busy" 2>/dev/null
+t kill-window -t "$w_lim" 2>/dev/null; t kill-window -t "$w_gone" 2>/dev/null
+t kill-window -t "$w_ret" 2>/dev/null; t kill-window -t "$w_reup" 2>/dev/null
+t kill-window -t "$w_ml" 2>/dev/null
+for cp in "${panes_c[@]}"; do t kill-window -t "$cp" 2>/dev/null; done
+: >"$REGISTRY"; rm -f "$FLEET_STATE/finished.tsv" "$FLEET_STATE/orchestrator.pane" "$DONE_REPORTS"
+
 : >"$work/moved"
 p=$(backpane bgwork); done_live "$p" working '[{"id": "t1", "kind": "agent"}]'
 mover "$noon"; mover "$((noon + 60))"
@@ -2486,8 +3078,8 @@ echo "two accounts: a worker that keeps background work is asked to move back (#
 # The live session in pane $1, as the hook writes it: its turn $2 (settled:
 # over, with background work left; running), background $3, last reply $4 at
 # $5 (the turn started a little before it).
-reply_live() { jq -n --arg p "$1" --arg turn "$2" --argjson bg "$3" --arg r "$4" --argjson at "$5" \
-  '{session_id: "x", ended: null, tmux: {pane: $p}, state: "working", reason: (if $turn == "settled" then "background" else null end),
+reply_live() { jq -c -n --arg p "$1" --arg turn "$2" --argjson bg "$3" --arg r "$4" --argjson at "$5" \
+  '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: "working", reason: (if $turn == "settled" then "background" else null end),
     background: $bg, reply: {text: $r, at: $at}, prompt: {at: 1}, turn_at: ($at - 5)}' >"$KLEPSYDRA_DIR/fleet/$SID.json"; }
 : >"$FLEET_LOG"; : >"$work/moved"; rm -f "$FLEET_STATE/resume-state" "$FLEET_STATE/back-room-since"
 p=$(backpane keeper); state keeper '{"above":["⏺ Done. done 11:50 AM"],"on_submit":"none"}'
@@ -2507,7 +3099,7 @@ reply_live "$p" settled '[{"id": "w1", "kind": "bash"}]' "READY-TO-MOVE" "$((noo
 mover "$((noon + 420))"
 check "#198: a READY-TO-MOVE from before the request does not move it" "$(wc -c <"$work/moved")" "0"
 reply_live "$p" settled '[{"id": "w1", "kind": "bash"}]' "READY-TO-MOVE" "$((noon + 410))"
-jq ".turn_at = $((noon + 415))" "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st.json" && mv "$work/st.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
+jq -c ".turn_at = $((noon + 415))" "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st.json" && mv "$work/st.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
 mover "$((noon + 425))"
 check "#198 review 2: nor one a later turn, ended with no reply, left standing" "$(wc -c <"$work/moved")" "0"
 reply_live "$p" running '[{"id": "w1", "kind": "bash"}]' "READY-TO-MOVE" "$((noon + 430))"
@@ -2581,7 +3173,7 @@ reply_live "$p" settled '[{"id": "w1", "kind": "bash"}]' "Watching." "$noon"
 mover "$noon"; mover "$((noon + 300))"
 # It answers half an hour after the ask (it saved and pushed first), so the
 # note's hour and the ask's differ.
-jq -n --arg p "$p" --argjson at "$((noon + 2100))" '{session_id: "x", ended: null, tmux: {pane: $p}, state: "done", reason: null,
+jq -c -n --arg p "$p" --argjson at "$((noon + 2100))" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: "done", reason: null,
   background: [], reply: {text: "READY-TO-MOVE", at: $at}, prompt: {at: 1}, turn_at: ($at - 5)}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
 LAUNCH="$work/launch-nd.sh" FLEET_NOW=$((noon + 2130)) bash "$here/resume-at-reset.sh" --once 2>/dev/null
 check "#322 review 2: a worker that stopped its shells and answered READY-TO-MOVE is told to carry on when the new session never starts" \
@@ -2592,7 +3184,7 @@ mover "$((noon + 300 + 3600 + 60))"
 check "#322 review 3: and it is not asked again within the hour of the note, though the ask's hour has passed" "$(grep -c '^SUBMIT Your preferred account' "$work/rtm.log")" "1"
 mover "$((noon + 2130 + 3600 + 10))"
 check "#322 review 3: an hour after the note it is asked again" "$(grep -c '^SUBMIT Your preferred account' "$work/rtm.log")" "2"
-jq -n --arg p "$p" --argjson at "$((noon + 5800))" '{session_id: "x", ended: null, tmux: {pane: $p}, state: "done", reason: null,
+jq -c -n --arg p "$p" --argjson at "$((noon + 5800))" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: "done", reason: null,
   background: [], reply: {text: "READY-TO-MOVE", at: $at}, prompt: {at: 1}, turn_at: ($at - 5)}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
 # The launch leaves the old pane busy (a turn started meanwhile), so the note cannot go in.
 cat >"$work/launch-busy.sh" <<EOF
@@ -2684,7 +3276,7 @@ t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"; rm -rf -- "${FLEET_STATE:?}/l
 cat >"$work/launch-turn.sh" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$FLEET_ACCOUNT" "\$@" >"$work/moved"
-jq '.turn_at = 999999999999' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st.json" && mv "$work/st.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
+jq -c '.turn_at = 999999999999' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st.json" && mv "$work/st.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
 echo "pane=%996 session=x account=\$FLEET_ACCOUNT avail=1MiB brief=started"
 EOF
 chmod +x "$work/launch-turn.sh"
@@ -2817,7 +3409,7 @@ t kill-window -t "$p"; : >"$REGISTRY"
 p=$(backpane phoned)
 cat >"$work/launch-phoned.sh" <<EOF
 #!/usr/bin/env bash
-jq '.prompt.at = 5' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st.json" && mv "$work/st.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
+jq -c '.prompt.at = 5' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st.json" && mv "$work/st.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
 echo "pane=%995 session=x account=\$FLEET_ACCOUNT avail=1MiB brief=started"
 EOF
 LAUNCH="$work/launch-phoned.sh" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
@@ -2850,7 +3442,7 @@ heph_away() { # BACKGROUND-JSON: Heph on the workers' account, his turn over wit
   printf '%s\n' "$work/cfg-a" >"$FLEET_STATE/orchestrator.config"
   h=$(pane hephwatch '{"above":["⏺ Done. done 11:50 AM"]}'); settle
   printf '%s\n' "$h" >"$FLEET_STATE/orchestrator.pane"; done_live "$h" working "$1"
-  jq '.reason = "background"' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st.json" && mv "$work/st.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
+  jq -c '.reason = "background"' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st.json" && mv "$work/st.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
 }
 w=$(pane watched '{"above":["⏺ ok"]}'); settle
 w2=$(pane watched2 '{"above":["⏺ ok"]}'); settle
@@ -2992,7 +3584,7 @@ login a; login b; reading a Personal 100 5000; reading b RIT 10 4000
 : >"$FLEET_LOG"; : >"$work/par-starts"; rm -f "$FLEET_STATE/resume-state"
 SID2=22222222-2222-4333-8444-555555555555
 p1=$(pane par1 "{\"above\":[\"⏺ Done. done 11:50 AM\",\"$LIMIT\"]}"); p2=$(pane par2 "{\"above\":[\"⏺ Done. done 11:50 AM\",\"$LIMIT\"]}"); settle
-live "$p1"; jq -n --arg p "$p2" '{session_id: "y", ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$SID2.json"
+live "$p1"; jq -c -n --arg p "$p2" '{v: 1, session_id: "y", ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$SID2.json"
 printf '%s\tpar1\t%s\t%s\t/w\t%s\n%s\tpar2\t%s\t%s\t/w\t%s\n' "$p1" "$work/brief.src" "$SID" "$work/cfg-a" "$p2" "$work/brief.src" "$SID2" "$work/cfg-a" >"$REGISTRY"
 cat >"$work/launch-par.sh" <<EOF
 #!/usr/bin/env bash
@@ -3103,8 +3695,8 @@ t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
 SID3=33333333-2222-4333-8444-555555555555
 q1=$(pane cap1 "{\"above\":[\"⏺ Done. done 11:50 AM\",\"$LIMIT\"],\"exit_on_exit\":true}"); q2=$(pane cap2 "{\"above\":[\"⏺ Done. done 11:50 AM\",\"$LIMIT\"],\"exit_on_exit\":true}"); q3=$(pane cap3 "{\"above\":[\"⏺ Done. done 11:50 AM\",\"$LIMIT\"],\"exit_on_exit\":true}"); settle
 live "$q1"
-jq -n --arg p "$q2" '{session_id: "y", ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$SID2.json"
-jq -n --arg p "$q3" '{session_id: "z", ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$SID3.json"
+jq -c -n --arg p "$q2" '{v: 1, session_id: "y", ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$SID2.json"
+jq -c -n --arg p "$q3" '{v: 1, session_id: "z", ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$SID3.json"
 printf '%s\tcap1\t%s\t%s\t/w\t%s\n%s\tcap2\t%s\t%s\t/w\t%s\n%s\tcap3\t%s\t%s\t/w\t%s\n' \
   "$q1" "$work/brief.src" "$SID" "$work/cfg-a" "$q2" "$work/brief.src" "$SID2" "$work/cfg-a" "$q3" "$work/brief.src" "$SID3" "$work/cfg-a" >"$REGISTRY"
 LAUNCH="$work/launch-slow3.sh" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
@@ -3336,15 +3928,16 @@ check "review 4: pasted as AJ began a line, nothing is sent and none of his line
 t kill-window -t "$p"
 echo "#515: the context budget: checkpoint, then a fresh session"
 login a; login b; reading a Personal 10 5000; reading b RIT 10 4000
-ctx_file() { # PANE TOKENS STAMP [STATE]: the hook's file for the session live in PANE
-  jq -n --arg p "$1" --argjson t "$2" --arg at "$3" --arg st "${4:-done}" \
-    '{session_id: "x", ended: null, tmux: {pane: $p}, state: $st, reason: null, background: [], call_tokens: $t, prompt: {at: $at}, turn_at: $at}' \
+ctx_file() { # PANE TOKENS STAMP [STATE]: the hook's file for the session live in PANE, one line as the hook writes it
+  jq -cn --arg p "$1" --argjson t "$2" --arg at "$3" --arg st "${4:-done}" \
+    '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: $st, reason: null, background: [], call_tokens: $t, prompt: {at: $at}, turn_at: $at}' \
     >"$KLEPSYDRA_DIR/fleet/$SID.json"
 }
 ctx_idle='{"above":["⏺ Done. done 11:50 AM"],"rc":"on"}'
 : >"$FLEET_LOG"; : >"$work/moved"; rm -f "$FLEET_STATE/resume-state"
 p=$(pane ctx "$ctx_idle"); settle
 ctx_file "$p" 300000 t1
+check "#515: the fixture reads as the pane's live session" "$(live_session "$p")" "$SID"
 printf '%s\tctx\t%s\t%s\t/w\t%s\n' "$p" "$work/brief.src" "$SID" "$work/cfg-a" >"$REGISTRY"
 mover "$((noon - 60))" # an idle pane's first pass turns Remote Control on
 mover "$noon"
@@ -3397,7 +3990,7 @@ printf '%s\tctxlow\t%s\t%s\t/w\t%s\n' "$p" "$work/brief.src" "$SID" "$work/cfg-a
 mover "$((noon - 60))" # an idle pane's first pass turns Remote Control on
 mover "$noon"; mover "$((noon + 60))"
 check "#515: one token under the budget, nothing is asked or moved" "$(grep -c '^SUBMIT' "$work/ctxlow.log") $(wc -c <"$work/moved")" "0 0"
-jq 'del(.call_tokens)' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/ctx.tmp" && mv -- "$work/ctx.tmp" "$KLEPSYDRA_DIR/fleet/$SID.json"
+jq -c 'del(.call_tokens)' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/ctx.tmp" && mv -- "$work/ctx.tmp" "$KLEPSYDRA_DIR/fleet/$SID.json"
 mover "$((noon + 120))"
 check "#515: nor for a session an older hook never measured" "$(grep -c '^SUBMIT' "$work/ctxlow.log") $(wc -c <"$work/moved")" "0 0"
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
@@ -3490,7 +4083,7 @@ printf '%s\tlive1\t%s\t%s\t/w\n' "$lv" "$work/brief.src" "$SID" >"$REGISTRY"
 # A session alive by the same test as recover's: this boot, the same process.
 mkdir -p "$work/pproc/4242"; printf '4242 (claude) S %s 777 1 2 3\n' "$(seq -s ' ' 1 18)" >"$work/pproc/4242/stat"
 echo 33333333-3333-4333-8333-333333333333 >"$work/pboot"
-jq -n --arg p "$lv" '{session_id: "x", ended: null, claude: {pid: 4242, start: 777}, host: {boot: "33333333-3333-4333-8333-333333333333"}, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
+jq -c -n --arg p "$lv" '{v: 1, session_id: "x", ended: null, claude: {pid: 4242, start: 777}, host: {boot: "33333333-3333-4333-8333-333333333333"}, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
 check "#246: an agent whose session still runs is never paused" \
   "$(FLEET_PROC=$work/pproc FLEET_BOOT_ID=$work/pboot fp pause live1 because | grep -c "live1 still runs in $lv"; grep -c . "$REGISTRY")" $'1\n1'
 rm -f -- "$KLEPSYDRA_DIR/fleet/$SID.json"
@@ -3524,7 +4117,7 @@ kill_watch() { # JOB [TIMEOUT_S]
 echo "the watcher does not wake a pane whose background shell still runs (#453)"
 : >"$FLEET_LOG"
 wp=$(pane w453 '{"above":["⏺ Done. done 11:50 AM"],"below":["  ⏵⏵ bypass permissions on · 1 shell"]}'); settle
-jq -n --arg p "$wp" --argjson at "$(date +%s)" '{session_id: "x", ended: null, tmux: {pane: $p},
+jq -c -n --arg p "$wp" --argjson at "$(date +%s)" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p},
   state: "working", reason: "background",
   background: [{id: "s1", kind: "shell", at: $at}]}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
 IDLE_S=0 WATCH_TICK=0.1 timeout 60 bash "$here/watch-panes.sh" "$wp" >"$work/w453.out" 2>/dev/null &
@@ -3533,7 +4126,7 @@ sleep 1.5
 check "#453: a pane idle at done with a background shell does not wake" \
   "$(kill -0 "$w453job" 2>/dev/null && echo watching || echo "woke: $(cat "$work/w453.out")")" "watching"
 # Remove the background shell: now it should wake.
-jq -n --arg p "$wp" '{session_id: "x", ended: null, tmux: {pane: $p},
+jq -c -n --arg p "$wp" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p},
   state: "done", reason: null, background: []}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
 local_i=0
 while kill -0 "$w453job" 2>/dev/null && (( local_i < 50 )); do
@@ -3581,7 +4174,7 @@ watch_wake() { # PANE [WAIT_S]
 
 echo "cell A1: fresh shell entry with shells_live 0, screen says done with no shell"
 wa1=$(pane cA1 '{"above":["✻ Baked for 2s · done 11:50 AM"],"below":["  ⏵⏵ bypass permissions on"]}'); settle
-jq -n --arg p "$wa1" --argjson at "$(date +%s)" '{session_id: "x", ended: null, tmux: {pane: $p}, state: "working", reason: "background", background: [{id: "s1", kind: "shell", at: $at}], shells_live: 0}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
+jq -c -n --arg p "$wa1" --argjson at "$(date +%s)" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: "working", reason: "background", background: [{id: "s1", kind: "shell", at: $at}], shells_live: 0}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
 check "#453 cell A1: fresh entry with shells_live 0 wakes" "$(watch_wake "$wa1")" "IDLE"
 check "#453: working file logs valid summary, not corrupt" \
   "$(jq -r 'select(.message == "watched pane idle") | .session' "$FLEET_LOG" | tail -1)" "state=working:crew=0:bg=1:live=0"
@@ -3589,13 +4182,13 @@ t kill-window -t "$wa1"; rm -f "$KLEPSYDRA_DIR/fleet/$SID.json"
 
 echo "cell A2: stale entry (3602s old), screen says done with no shell"
 wa2=$(pane cA2 '{"above":["✻ Baked for 2s · done 11:50 AM"],"below":["  ⏵⏵ bypass permissions on"]}'); settle
-jq -n --arg p "$wa2" --argjson at "$(( $(date +%s) - 3602 ))" '{session_id: "x", ended: null, tmux: {pane: $p}, state: "working", reason: "background", background: [{id: "s1", kind: "shell", at: $at}]}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
+jq -c -n --arg p "$wa2" --argjson at "$(( $(date +%s) - 3602 ))" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: "working", reason: "background", background: [{id: "s1", kind: "shell", at: $at}]}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
 check "#453 cell A2: stale 3602s entry wakes" "$(watch_wake "$wa2")" "IDLE"
 t kill-window -t "$wa2"; rm -f "$KLEPSYDRA_DIR/fleet/$SID.json"
 
 echo "cell B: two live files name the pane (reused id), screen says shell still running"
 wb=$(pane cB '{"above":["✻ Baked for 2s · done 11:50 AM · 1 shell still running"],"below":["  ⏵⏵ bypass permissions on · 1 shell"]}'); settle
-for s in $SID 22222222-2222-4333-8444-555555555555; do jq -n --arg p "$wb" --argjson at "$(date +%s)" '{session_id: "x", ended: null, tmux: {pane: $p}, state: "working", reason: "background", background: [{id: "s1", kind: "shell", at: $at}]}' >"$KLEPSYDRA_DIR/fleet/$s.json"; done
+for s in $SID 22222222-2222-4333-8444-555555555555; do jq -c -n --arg p "$wb" --argjson at "$(date +%s)" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: "working", reason: "background", background: [{id: "s1", kind: "shell", at: $at}]}' >"$KLEPSYDRA_DIR/fleet/$s.json"; done
 check "#453 cell B: two live files falls back to the grep" "$(watch_held "$wb")" "held"
 t kill-window -t "$wb"; rm -f "$KLEPSYDRA_DIR"/fleet/*.json
 
@@ -3606,32 +4199,32 @@ t kill-window -t "$wc_"
 
 echo "cell D: JSON with no background key, screen says shell still running"
 wd=$(pane cD '{"above":["✻ Baked for 2s · done 11:50 AM · 1 shell still running"],"below":["  ⏵⏵ bypass permissions on · 1 shell"]}'); settle
-jq -n --arg p "$wd" '{session_id: "x", ended: null, tmux: {pane: $p}, state: "done", reason: null}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
+jq -c -n --arg p "$wd" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: "done", reason: null}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
 check "#453 cell D: no .background falls back to the grep" "$(watch_held "$wd")" "held"
 t kill-window -t "$wd"; rm -f "$KLEPSYDRA_DIR/fleet/$SID.json"
 
 echo "cell G: entry without at, screen says done with no shell (view.rs drops it)"
 wg=$(pane cG '{"above":["✻ Baked for 2s · done 11:50 AM"],"below":["  ⏵⏵ bypass permissions on · 1 shell"]}'); settle
-jq -n --arg p "$wg" '{session_id: "x", ended: null, tmux: {pane: $p}, state: "working", reason: "background", background: [{id: "s1", kind: "shell"}]}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
+jq -c -n --arg p "$wg" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: "working", reason: "background", background: [{id: "s1", kind: "shell"}]}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
 check "#453 cell G: no-at entry wakes" "$(watch_wake "$wg")" "IDLE"
 t kill-window -t "$wg"; rm -f "$KLEPSYDRA_DIR/fleet/$SID.json"
 
 echo "cell X: state error with fresh entry, screen says done with no shell (view.rs counts no crew)"
 wx=$(pane cX '{"above":["✻ Baked for 2s · done 11:50 AM"],"below":["  ⏵⏵ bypass permissions on · 1 shell"]}'); settle
-jq -n --arg p "$wx" --argjson at "$(date +%s)" '{session_id: "x", ended: null, tmux: {pane: $p}, state: "error", reason: null, background: [{id: "s1", kind: "shell", at: $at}]}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
+jq -c -n --arg p "$wx" --argjson at "$(date +%s)" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: "error", reason: null, background: [{id: "s1", kind: "shell", at: $at}]}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
 check "#453 cell X: state error wakes" "$(watch_wake "$wx")" "IDLE"
 t kill-window -t "$wx"; rm -f "$KLEPSYDRA_DIR/fleet/$SID.json"
 
 echo "cell M: one malformed entry beside a good one"
 wm=$(pane cM '{"above":["✻ Baked for 2s · done 11:50 AM"],"below":["  ⏵⏵ bypass permissions on · 1 shell"]}'); settle
-jq -n --arg p "$wm" --argjson at "$(date +%s)" '{session_id: "x", ended: null, tmux: {pane: $p}, state: "working", reason: "background", background: [{id: "bad", kind: "shell", at: "x"}, {id: "a1", kind: "agent", at: $at}]}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
+jq -c -n --arg p "$wm" --argjson at "$(date +%s)" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: "working", reason: "background", background: [{id: "bad", kind: "shell", at: "x"}, {id: "a1", kind: "agent", at: $at}]}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
 check "#453 cell M: good entry still holds" "$(watch_held "$wm")" "held"
 t kill-window -t "$wm"; rm -f "$KLEPSYDRA_DIR/fleet/$SID.json"
 
 echo "cell F61: at 61s in future (view.rs drops future beyond ahead)"
 wf=$(pane cF '{"above":["✻ Baked for 2s · done 11:50 AM"],"below":["  ⏵⏵ bypass permissions on · 1 shell"]}'); settle
 now=1000000000
-jq -n --arg p "$wf" --argjson at "$(( now + 61 ))" '{session_id: "x", ended: null, tmux: {pane: $p}, state: "working", reason: "background", background: [{id: "s1", kind: "shell", at: $at}]}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
+jq -c -n --arg p "$wf" --argjson at "$(( now + 61 ))" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: "working", reason: "background", background: [{id: "s1", kind: "shell", at: $at}]}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
 f61_passes=0
 for _ in $(seq 1 25); do
   if ! pane_background "$wf" "$now"; then
@@ -3643,13 +4236,13 @@ t kill-window -t "$wf"; rm -f "$KLEPSYDRA_DIR/fleet/$SID.json"
 
 echo "cell K_unk: unknown background kind, screen says done with no shell (view.rs counts only agent/shell/task)"
 wk=$(pane cK '{"above":["✻ Baked for 2s · done 11:50 AM"],"below":["  ⏵⏵ bypass permissions on · 1 shell"]}'); settle
-jq -n --arg p "$wk" --argjson at "$(date +%s)" '{session_id: "x", ended: null, tmux: {pane: $p}, state: "working", reason: "background", background: [{id: "s1", kind: "alien", at: $at}]}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
+jq -c -n --arg p "$wk" --argjson at "$(date +%s)" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: "working", reason: "background", background: [{id: "s1", kind: "alien", at: $at}]}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
 check "#453 cell K_unk: unknown background kind wakes" "$(watch_wake "$wk")" "IDLE"
 t kill-window -t "$wk"; rm -f "$KLEPSYDRA_DIR/fleet/$SID.json"
 
 echo "cell ID_empty: empty id, screen says done with no shell (view.rs requires non-empty string id)"
 wi=$(pane cI '{"above":["✻ Baked for 2s · done 11:50 AM"],"below":["  ⏵⏵ bypass permissions on · 1 shell"]}'); settle
-jq -n --arg p "$wi" --argjson at "$(date +%s)" '{session_id: "x", ended: null, tmux: {pane: $p}, state: "working", reason: "background", background: [{id: "", kind: "shell", at: $at}]}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
+jq -c -n --arg p "$wi" --argjson at "$(date +%s)" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: "working", reason: "background", background: [{id: "", kind: "shell", at: $at}]}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
 check "#453 cell ID_empty: empty id wakes" "$(watch_wake "$wi")" "IDLE"
 t kill-window -t "$wi"; rm -f "$KLEPSYDRA_DIR/fleet/$SID.json"
 
@@ -3729,8 +4322,8 @@ spid=$(t display -p '#{pid}')
 mkdir -p "$FLEET_PROC/$spid"
 printf '%s (tmux: server) S %s 500 1 2 3\n' "$spid" "$(seq -s ' ' 1 18)" >"$FLEET_PROC/$spid/stat"
 sfile() { # SID PID START BOOT PANE [STARTED_AT]
-  jq -n --argjson pid "$2" --argjson st "$3" --arg b "$4" --arg p "$5" --argjson at "${6:-1}" \
-    '{session_id: "x", started_at: $at, ended: null, claude: {pid: $pid, start: $st}, host: {boot: $b}, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$1.json"
+  jq -c -n --argjson pid "$2" --argjson st "$3" --arg b "$4" --arg p "$5" --argjson at "${6:-1}" \
+    '{v: 1, session_id: "x", started_at: $at, ended: null, claude: {pid: $pid, start: $st}, host: {boot: $b}, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$1.json"
 }
 NOWBOOT=11111111-1111-4111-8111-111111111111 OLDBOOT=22222222-2222-4222-8222-222222222222
 SA=aaaaaaaa-0000-4000-8000-000000000001 SB=aaaaaaaa-0000-4000-8000-000000000002 SC=aaaaaaaa-0000-4000-8000-000000000003
@@ -3742,7 +4335,7 @@ sfile "$SB" 4242 778 "$NOWBOOT" %2
 check "dead: the pid now runs another process" "$(session_alive "$SB" || echo no)" "no"
 sfile "$SB" 4243 777 "$NOWBOOT" %2
 check "dead: no such process" "$(session_alive "$SB" || echo no)" "no"
-jq '.ended = {reason: "other", at: 1}' "$KLEPSYDRA_DIR/fleet/$SA.json" >"$work/e.json"
+jq -c '.ended = {reason: "other", at: 1}' "$KLEPSYDRA_DIR/fleet/$SA.json" >"$work/e.json"
 check "dead: it ended" "$(KLEPSYDRA_DIR="$work/x" session_alive "$SA" || echo no)" "no"
 sfile "$SB" 4242 777 "$OLDBOOT" %2; sfile "$SC" 4242 777 "$OLDBOOT" %3
 repo=$work/recrepo
@@ -3845,7 +4438,7 @@ check "once they run, a second run recovers nothing" "$(rec --no-orchestrator | 
 echo "finished agents: one verdict per row, and --prune (#220)"
 SF=aaaaaaaa-0000-4000-8000-0000000000f1 SL=aaaaaaaa-0000-4000-8000-0000000000f2 SR=aaaaaaaa-0000-4000-8000-0000000000f3
 # The hook's own shape: SessionEnd's reason (prompt_input_exit, a /exit), or "gone".
-ended() { jq --arg r "${2:-prompt_input_exit}" '.ended = {reason: $r, at: 1792520221}' "$KLEPSYDRA_DIR/fleet/$1.json" >"$work/ended.tmp" && mv -f -- "$work/ended.tmp" "$KLEPSYDRA_DIR/fleet/$1.json"; }
+ended() { jq -c --arg r "${2:-prompt_input_exit}" '.ended = {reason: $r, at: 1792520221}' "$KLEPSYDRA_DIR/fleet/$1.json" >"$work/ended.tmp" && mv -f -- "$work/ended.tmp" "$KLEPSYDRA_DIR/fleet/$1.json"; }
 sfile "$SF" 4242 777 "$NOWBOOT" %4; ended "$SF"   # finished cleanly
 cp -p -- "$REGISTRY" "$work/reg-before-220"
 printf '%s\td\t%s\t%s\t/w\n%s\te\t%s\t%s\t/w\n' %4 "$work/bc.src" "$SF" %5 "$work/bc.src" "$SL" >>"$REGISTRY"
@@ -4102,7 +4695,7 @@ for path in hook poll; do
         printf '%s\tlivey\t%s\t%s\t/w\n%s\tfinx\t%s\t%s\t/w\n' %2 "$work/bc.src" "$S2" - "$work/bc.src" "$S1" >"$REGISTRY"
       fi
       case $sock in fleet) sp=$fsock ;; foreign) sp=/tmp/tmux-1/default ;; none) sp="" ;; esac
-      jq -n --arg s "$sp" '{session_id: "x", ended: null, claude: {pid: 4242, start: 777}, host: {boot: "'"$NOWBOOT"'"}, tmux: ({pane: "%2"} + (if $s == "" then {} else {socket: $s} end))}' >"$KLEPSYDRA_DIR/fleet/$S1.json"
+      jq -c -n --arg s "$sp" '{v: 1, session_id: "x", ended: null, claude: {pid: 4242, start: 777}, host: {boot: "'"$NOWBOOT"'"}, tmux: ({pane: "%2"} + (if $s == "" then {} else {socket: $s} end))}' >"$KLEPSYDRA_DIR/fleet/$S1.json"
       if [[ $path == hook ]]; then rev SessionStart "$S1" resume %2 "" "$sp"; else forget_resumed "$S1" finx; fi
       want="-"; [[ $sock == fleet ]] && want="%2"
       check "#261 review 9 ($path, $sock server, $order): the finished row takes the pane only on the fleet's server" \
@@ -4111,9 +4704,9 @@ for path in hook poll; do
     done
   done
 done
-sfile "$S1" 4242 777 "$NOWBOOT" %2; jq '.tmux.socket = "/tmp/tmux-1/default"' "$KLEPSYDRA_DIR/fleet/$S1.json" >"$work/s1.tmp" && mv -f -- "$work/s1.tmp" "$KLEPSYDRA_DIR/fleet/$S1.json"
+sfile "$S1" 4242 777 "$NOWBOOT" %2; jq -c '.tmux.socket = "/tmp/tmux-1/default"' "$KLEPSYDRA_DIR/fleet/$S1.json" >"$work/s1.tmp" && mv -f -- "$work/s1.tmp" "$KLEPSYDRA_DIR/fleet/$S1.json"
 check "#261 review 9: pane_runs refuses a session in another tmux server's pane of the same id" "$(pane_runs %2 "$S1" && echo runs || echo refused)" "refused"
-jq ".tmux.socket = \"$fsock\"" "$KLEPSYDRA_DIR/fleet/$S1.json" >"$work/s1.tmp" && mv -f -- "$work/s1.tmp" "$KLEPSYDRA_DIR/fleet/$S1.json"
+jq -c ".tmux.socket = \"$fsock\"" "$KLEPSYDRA_DIR/fleet/$S1.json" >"$work/s1.tmp" && mv -f -- "$work/s1.tmp" "$KLEPSYDRA_DIR/fleet/$S1.json"
 check "#261 review 9: and accepts it on the fleet's own server" "$(pane_runs %2 "$S1" && echo runs || echo refused)" "runs"
 rm -f -- "$KLEPSYDRA_DIR/fleet/$S1.json"
 cp -p -- "$work/reg-before-261r8" "$REGISTRY"; with_registry forget_finished "$S1" >/dev/null
@@ -4221,7 +4814,7 @@ rm -f -- "$FLEET_STATE/finished.tsv" "$FLEET_STATE/unpaused.tsv" "$work/p2.tsv"
 SX=aaaaaaaa-0000-4000-8000-0000000000f6 SY=aaaaaaaa-0000-4000-8000-0000000000f7 SZ=aaaaaaaa-0000-4000-8000-0000000000f8
 sfile "$SX" 4242 777 "$NOWBOOT" %8; ended "$SX" clear
 sfile "$SY" 4242 777 "$NOWBOOT" %8
-jq -n '{session_id: "x", ended: null, claude: {pid: 4242, start: 777}, host: {boot: "11111111-1111-4111-8111-111111111111"}, tmux: {pane: "%8", socket: "/tmp/tmux-1/default"}}' >"$KLEPSYDRA_DIR/fleet/$SZ.json"
+jq -c -n '{v: 1, session_id: "x", ended: null, claude: {pid: 4242, start: 777}, host: {boot: "11111111-1111-4111-8111-111111111111"}, tmux: {pane: "%8", socket: "/tmp/tmux-1/default"}}' >"$KLEPSYDRA_DIR/fleet/$SZ.json"
 printf '%s\tcl\t%s\t%s\t/w\n' %8 "$work/bc.src" "$SX" >>"$REGISTRY"
 check "#261 review 2: a /clear's successor is found beside a same-id pane on another server" "$(row_state %8 "$SX")" "running"
 check "#261 review 2: and the row is never paused while it runs" "$(bash "$here/pause.sh" pause cl x 2>&1 | grep -c '^error:.*still runs')" "1"
@@ -4256,6 +4849,25 @@ check "its note names HEPH.md and holds AJ's messages since it was written, noth
   "$(grep -c "Read $work/HEPH.md first" "$work/rec-heph.txt") $(grep '^- ' "$work/rec-heph.txt" | tr '\n' '|')" "1 - AJ: move InteFL to Friday|- AJ: and ping Dima|"
 check "and orchestrator.pane follows it" "$(cat "$FLEET_STATE/orchestrator.pane")" "$(tail -1 <<<"$out" | grep -o '%[0-9]*')"
 check "and orchestrator.session records its session" "$(cat "$FLEET_STATE/orchestrator.session")" "x"
+# #625: recover always leaves a Heph. With no orchestrator on record he starts
+# fresh, and his note says so instead of naming a session he replaces.
+mv -f -- "$FLEET_STATE/orchestrator.pane" "$work/opane.bak"; rm -f "$FLEET_STATE/orchestrator.session"; : >"$work/rec.log"
+check "#625: with no orchestrator on record, a dry run says Heph starts fresh" "$(FLEET_HEPH="$work/HEPH.md" rec --dry-run | tr '\n' '|')" "would start: orchestrator (a new session)|"
+out=$(FLEET_HEPH="$work/HEPH.md" rec)
+check "#625: and the run starts him, saying started" "$(cut -d' ' -f2 "$work/rec.log") $(tail -1 <<<"$out" | sed 's/%[0-9]*/%N/')" "heph started: orchestrator -> %N"
+check "#625: his note is a new session's: no session to replace, HEPH.md first" \
+  "$(grep -c 'is you, in a new session\. Read' "$work/rec-heph.txt") $(grep -c 'you replace it' "$work/rec-heph.txt") $(grep -c "Read $work/HEPH.md first" "$work/rec-heph.txt")" "1 0 1"
+# A recorded Heph whose session ended cleanly left nothing cut off: he starts fresh too.
+rm -f -- "$work/opane.bak"; printf '%%0\n' >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' "$SH" >"$FLEET_STATE/orchestrator.session"
+check "#625: a recorded Heph cut off mid-work is recovered" "$(FLEET_HEPH="$work/HEPH.md" rec --dry-run)" "would recover: orchestrator (session $SH, 2 messages since HEPH.md)"
+ended "$SH"
+check "#625: one whose session ended cleanly starts fresh" "$(FLEET_HEPH="$work/HEPH.md" rec --dry-run)" "would start: orchestrator (a new session)"
+# #625 review: a recorded Heph alive outside the fleet's tmux (no pane) runs:
+# recover never starts a second orchestrator beside him.
+sfile "$SH" 4242 777 "$NOWBOOT" "?" 9; : >"$work/rec.log"
+check "#625 review: a recorded Heph alive outside the fleet's tmux is running, not started again" \
+  "$(FLEET_HEPH="$work/HEPH.md" rec | tr '\n' '|')$(wc -l <"$work/rec.log")" "running: orchestrator (session $SH, outside the fleet's tmux)|nothing to recover|0"
+sfile "$SH" 4242 777 "$OLDBOOT" %0 9   # cut off again, for the checks below
 # #216, #229 review: with the fleet's session already running, the relaunched
 # Heph opens behind and AJ stays where he is.
 cat >"$work/launch-recfwd.sh" <<EOF
@@ -4307,7 +4919,7 @@ cat >"$work/launch-steal.sh" <<STEAL
 #!/usr/bin/env bash
 printf '%s\n' "\$1" >>"$work/rec.log"
 if [[ \$1 == w ]]; then
-  jq -n '{session_id: "x", started_at: 99, ended: null, claude: {pid: 4242, start: 777}, host: {boot: "$NOWBOOT"}, tmux: {pane: "%0"}}' >"$KLEPSYDRA_DIR/fleet/$SNEW.json"
+  jq -c -n '{v: 1, session_id: "x", started_at: 99, ended: null, claude: {pid: 4242, start: 777}, host: {boot: "$NOWBOOT"}, tmux: {pane: "%0"}}' >"$KLEPSYDRA_DIR/fleet/$SNEW.json"
   echo "pane=%0 session=$SNEW account=x avail=1MiB brief=started"
 else
   echo "pane=%950 session=heph-new account=x avail=1MiB brief=started"
@@ -4396,7 +5008,7 @@ cat >"$work/launch-takes2.sh" <<TAKES
 #!/usr/bin/env bash
 printf '%s\n' "\$1" >>"$work/rec.log"
 if [[ \$1 == a ]]; then
-  jq -n '{session_id: "x", started_at: 50, ended: null, claude: {pid: 4242, start: 777}, host: {boot: "$NOWBOOT"}, tmux: {pane: "%2"}}' >"$KLEPSYDRA_DIR/fleet/$SNEWA.json"
+  jq -c -n '{v: 1, session_id: "x", started_at: 50, ended: null, claude: {pid: 4242, start: 777}, host: {boot: "$NOWBOOT"}, tmux: {pane: "%2"}}' >"$KLEPSYDRA_DIR/fleet/$SNEWA.json"
   echo "pane=%2 session=$SNEWA account=x avail=1MiB brief=started"
 else
   echo "pane=%7 session=b-new account=x avail=1MiB brief=started"
@@ -4418,7 +5030,7 @@ rm -f "$KLEPSYDRA_DIR/fleet/$SHEPH.json" "$KLEPSYDRA_DIR/fleet/$SW0.json"; : >"$
 echo "recover: a session on another tmux server is never taken for a row"
 SX=aaaaaaaa-0000-4000-8000-0000000000d7 SAJ=aaaaaaaa-0000-4000-8000-0000000000d8
 sfile "$SX" 4242 778 "$NOWBOOT" %3
-jq -n '{session_id: "x", started_at: 1, ended: null, claude: {pid: 4242, start: 777}, host: {boot: "'"$NOWBOOT"'"}, tmux: {pane: "%3", socket: "/tmp/tmux-1001/default"}}' >"$KLEPSYDRA_DIR/fleet/$SAJ.json"
+jq -c -n '{v: 1, session_id: "x", started_at: 1, ended: null, claude: {pid: 4242, start: 777}, host: {boot: "'"$NOWBOOT"'"}, tmux: {pane: "%3", socket: "/tmp/tmux-1001/default"}}' >"$KLEPSYDRA_DIR/fleet/$SAJ.json"
 printf '%s\tw\t%s\t%s\t/w\n' %3 "$work/ba.src" "$SX" >"$REGISTRY"
 check "AJ's own session in pane %3 of his tmux is not worker w's" "$(rec --no-orchestrator --dry-run | head -1 | cut -d' ' -f1-3)" "would recover: w"
 rm -f "$KLEPSYDRA_DIR/fleet/$SX.json" "$KLEPSYDRA_DIR/fleet/$SAJ.json"; : >"$REGISTRY"
@@ -4465,6 +5077,21 @@ flock "$FLEET_STATE/.recover.lock" sleep 3 &
 sleep 0.3
 check "a second run while one holds the lock refuses" "$(bash "$here/recover.sh" --no-orchestrator 2>&1; echo "rc=$?")" $'error: another fleet recover is running\nrc=1'
 wait
+# At a boot the wait for the runtime folder runs under the lock (#517), so a
+# second run is refused at once, not after the wait.
+XDG_RUNTIME_DIR="$work/rec-not-yet" FLEET_RUNTIME_WAIT=10 FLEET_RUNTIME_TICK=0.1 LAUNCH=/bin/false \
+  bash "$here/recover.sh" --no-orchestrator >/dev/null 2>"$work/rec-wait.err" &
+rw=$!
+for _ in $(seq 100); do grep -q 'waiting for the runtime folder' "$work/rec-wait.err" && break; sleep 0.1; done
+s=$EPOCHREALTIME
+out=$(XDG_RUNTIME_DIR="$work/rec-not-yet" FLEET_RUNTIME_WAIT=10 LAUNCH=/bin/false bash "$here/recover.sh" --no-orchestrator 2>&1; echo "rc=$?")
+e=$EPOCHREALTIME
+check "#517: a second run while one waits for the runtime folder is refused at once" \
+  "$out|$(( (${e/./} - ${s/./}) < 2000000 ))" $'error: another fleet recover is running\nrc=1|1'
+mkdir -m 700 "$work/rec-not-yet"
+wait "$rw"
+check "#517: and the first goes on once the folder comes, after one log line" \
+  "$(grep -c 'waiting for the runtime folder' "$work/rec-wait.err") $(grep -c 'did not appear' "$work/rec-wait.err")" "1 0"
 rm -f "$FLEET_STATE/orchestrator.pane" "$FLEET_STATE/orchestrator.session"; : >"$REGISTRY"; unset FLEET_BOOT_ID FLEET_PROC FLEET_PROJECTS
 
 echo "the orchestrator's identity across /clear and tmux restarts (#173 review)"
@@ -4474,8 +5101,8 @@ export FLEET_BOOT_ID="$work/boot_id" FLEET_PROC="$work/proc"
 login a; login b; reading a Personal 100 5000; reading b RIT 10 4000
 OS=aaaaaaaa-0000-4000-8000-0000000000a1 CUR=aaaaaaaa-0000-4000-8000-0000000000a2
 hfile() { # SID PID START PANE [ENDED-AT]: a fleet file, ended when ENDED-AT is given
-  jq -n --argjson pid "$2" --argjson st "$3" --arg b "$NOWBOOT" --arg p "$4" --arg e "${5:-}" \
-    '{session_id: "x", started_at: 1, ended: (if $e == "" then null else {at: ($e | tonumber)} end),
+  jq -c -n --argjson pid "$2" --argjson st "$3" --arg b "$NOWBOOT" --arg p "$4" --arg e "${5:-}" \
+    '{v: 1, session_id: "x", started_at: 1, ended: (if $e == "" then null else {at: ($e | tonumber)} end),
       claude: {pid: $pid, start: $st}, host: {boot: $b}, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$1.json"
 }
 hcase() { # NAME OS-START: Heph's recorded session OS ended (started at OS-START); CUR, alive, in his pane
@@ -4506,7 +5133,7 @@ printf '%s\n' "$h" >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' "$CUR" >"$FL
 hfile "$CUR" 4242 777 "$h"
 cat >"$work/launch-heph-phone.sh" <<EOF
 #!/usr/bin/env bash
-jq '.prompt.at = 5' "$KLEPSYDRA_DIR/fleet/$CUR.json" >"$work/st.json" && mv "$work/st.json" "$KLEPSYDRA_DIR/fleet/$CUR.json"
+jq -c '.prompt.at = 5' "$KLEPSYDRA_DIR/fleet/$CUR.json" >"$work/st.json" && mv "$work/st.json" "$KLEPSYDRA_DIR/fleet/$CUR.json"
 echo "pane=%996 session=x account=\$FLEET_ACCOUNT avail=1MiB brief=started"
 EOF
 LAUNCH="$work/launch-heph-phone.sh" FLEET_HEPH="$work/HEPH.md" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
@@ -4753,6 +5380,7 @@ printf '#!/usr/bin/env bash\n[[ -e %s ]] && { echo "leak: token"; exit 1; }\nexi
 bsync() { BRIEFING_DIR="$work/brief" FLEET_GITLEAKS="$work/bin/gitleaks" GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t bash "$here/sync-briefing.sh" 2>/dev/null; echo $?; }
 check "nothing changed: no commit" "$(bsync) $(git -C "$work/brief" rev-list --count HEAD)" "0 1"
 printf 'q\n' >"$work/brief/queue.md"; printf 'n\n' >"$work/brief/needs-you.md"; printf 'x\n' >"$work/brief/notes.txt"
+mkdir -p "$work/brief/reports" "$work/brief/rehearsal/t"; printf 'r\n' >"$work/brief/reports/r.md"; printf 'a\n' >"$work/brief/rehearsal/t/talk.mp3"
 touch "$work/leak"
 check "a gitleaks finding blocks the commit, and is logged" "$(bsync) $(git -C "$work/brief" rev-list --count HEAD) $(jq -r 'select(.message | contains("gitleaks found")) | .level' "$FLEET_LOG")" "1 1 ERROR"
 check "and leaves nothing staged" "$(git -C "$work/brief" diff --cached --name-only | wc -l)" "0"
@@ -4761,7 +5389,7 @@ printf '#!/usr/bin/env bash\necho "ERR [git] fatal: bad object" >&2\nexit 0\n' >
 check "a scanner that exits 0 with an error is no verdict" \
   "$(BRIEFING_DIR="$work/brief" FLEET_GITLEAKS="$work/bin/gitleaks-err" bash "$here/sync-briefing.sh" 2>/dev/null; echo $?) $(git -C "$work/brief" rev-list --count HEAD)" "1 1"
 check "a change is committed and pushed" "$(bsync) $(git -C "$work/brief-remote.git" rev-list --count HEAD)" "0 2"
-check "only the briefing's own files go in, AJ's needs-you.md included" "$(git -C "$work/brief" show --name-only --format= HEAD | paste -sd' ')" "needs-you.md queue.md"
+check "only the briefing's own files go in: needs-you.md, worker reports and rehearsal audio included" "$(git -C "$work/brief" show --name-only --format= HEAD | paste -sd' ')" "needs-you.md queue.md rehearsal/t/talk.mp3 reports/r.md"
 git -C "$work/brief" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "a prune commit"
 touch "$work/leak"
 check "a commit about to be pushed is scanned first" "$(bsync) $(git -C "$work/brief-remote.git" rev-list --count HEAD)" "1 2"
@@ -5169,10 +5797,13 @@ check "tmux-conf.sh with no server running does nothing" "$(FLEET_SOCK=$cs bash 
 mkdir -p "$work/dproc/91001" "$work/dproc/91002" "$KLEPSYDRA_DIR/fleet"
 printf 'KERYX_VOICE=am_michael\0' >"$work/dproc/91001/environ"
 printf 'KERYX_VOICE=am_puck\0' >"$work/dproc/91002/environ"
-cat >"$KLEPSYDRA_DIR/fleet/s1.json" <<EOF
+S1=aaaaaaaa-0000-4000-8000-000000000481
+S2=aaaaaaaa-0000-4000-8000-000000000482
+S3=aaaaaaaa-0000-4000-8000-000000000483
+cat >"$KLEPSYDRA_DIR/fleet/$S1.json" <<EOF
 {"v":1,"session_id":"s1","orchestrator":true,"orchestrator_face":"am_michael","claude":{"pid":91001,"start":1}}
 EOF
-cat >"$KLEPSYDRA_DIR/fleet/s2.json" <<EOF
+cat >"$KLEPSYDRA_DIR/fleet/$S2.json" <<EOF
 {"v":1,"session_id":"s2","orchestrator":false,"voice":"af_bella","claude":{"pid":91002,"start":1}}
 EOF
 check "#389: doctor warns when card and terminal voices differ" \
@@ -5182,12 +5813,12 @@ check "#389: doctor does not warn when card and terminal voices match" \
   "$(KLEPSYDRA_PROC="$work/dproc" bash "$here/doctor.sh" 2>/dev/null | grep -c '^warn voice 91001:')" "0"
 # #417 review: a card with no voice keeps its fields in place (a merged empty
 # field read the start time as the pid and checked another process).
-cat >"$KLEPSYDRA_DIR/fleet/s3.json" <<EOF
+cat >"$KLEPSYDRA_DIR/fleet/$S3.json" <<EOF
 {"v":1,"session_id":"s3","orchestrator":false,"claude":{"pid":91003,"start":91002}}
 EOF
 check "#417 review: a card with no voice is not checked, and no other pid is" \
   "$(KLEPSYDRA_PROC="$work/dproc" bash "$here/doctor.sh" 2>/dev/null | grep -c '^warn voice 9100[23]:')" "1"
-rm -f "$KLEPSYDRA_DIR/fleet/s3.json"
+rm -f "$KLEPSYDRA_DIR/fleet/$S3.json"
 # The real wiring: the card's voice came from KERYX_VOICE, so the environment
 # always agrees; keryx's hold is what it speaks (a fallback or a pick).
 printf 'KERYX_VOICE=af_bella\0' >"$work/dproc/91002/environ"
@@ -5195,7 +5826,7 @@ printf '{"holders":{"91002:1":{"voice":"am_puck","seen":1}}}' >"$work/dvoices.js
 check "#395 review: doctor reads keryx's hold before the environment" \
   "$(KERYX_VOICES="$work/dvoices.json" KLEPSYDRA_PROC="$work/dproc" bash "$here/doctor.sh" 2>/dev/null | grep '^warn voice 91002:' | tr -s ' ')" \
   "warn voice 91002: card has af_bella but terminal has am_puck"
-rm -f "$KLEPSYDRA_DIR/fleet/s1.json" "$KLEPSYDRA_DIR/fleet/s2.json"
+rm -f "$KLEPSYDRA_DIR/fleet/$S1.json" "$KLEPSYDRA_DIR/fleet/$S2.json"
 rm -rf "$work/dproc/91001" "$work/dproc/91002"
 
 echo "#515: a brief naming more than one repo's items"
@@ -5210,12 +5841,147 @@ check "#515: two repos' items warn, naming both" \
 check "#515: and the brief is still written" "$(test -s "$FLEET_STATE/task-two-repo.src" && echo yes)" "yes"
 rm -f -- "$FLEET_STATE/task-one-repo.src" "$FLEET_STATE/task-two-repo.src"
 
+echo "a pane open with its agent dead (#288)"
+: >"$FLEET_LOG"
+# A crash: tmux keeps the pane (the fleet's remain-on-exit failed) once its process aborts.
+dp=$(t new-window -d -P -F '#{pane_id}' -t fleet: "sh -c 'sleep 0.5; kill -ABRT \$\$'")
+t set -p -t "$dp" remain-on-exit failed
+sleep 1.5
+check "#288: a crashed pane is open and dead, with its signal" "$(pane_dead_why "$dp")" "its process ended on signal 6"
+IDLE_S=0 WATCH_TICK=0.1 timeout 20 bash "$here/watch-panes.sh" "$dp" >"$work/wdead.out" 2>/dev/null
+check "#288: the watcher wakes on it at once (03:07 on 11-03 woke nobody)" "$(cat "$work/wdead.out")" "DEAD $dp (its process ended on signal 6)"
+check "#288: logged with its reason" "$(jq -r 'select(.message | startswith("watched pane'"'"'s agent is dead")) | .pane + " " + .reason' "$FLEET_LOG")" "$dp its process ended on signal 6"
+# A shell in front where claude ran: dead on the second look in a row.
+sp=$(t new-window -d -P -F '#{pane_id}' -t fleet: "bash --norc --noprofile -i"); sleep 0.5
+check "#288: a shell in front reads as dead" "$(pane_dead_why "$sp")" "a bash prompt is in front where its claude ran"
+IDLE_S=0 WATCH_TICK=0.1 timeout 20 bash "$here/watch-panes.sh" "$sp" >"$work/wdead.out" 2>/dev/null
+check "#288: the watcher wakes on a shell in front after a second look" \
+  "$(cat "$work/wdead.out") | $(grep -c 'looking again next tick' "$FLEET_LOG")" "DEAD $sp (a bash prompt is in front where its claude ran) | 1"
+# A command that shows a shell for a moment as it starts wakes nobody.
+rm -f -- "$work/gate288"
+gp=$(t new-window -d -P -F '#{pane_id}' -t fleet: "bash --norc --noprofile -c 'until [ -e $work/gate288 ]; do read -rt 0.05 _; done; exec sleep 600'")
+: >"$FLEET_LOG"
+IDLE_S=600 WATCH_TICK=0.4 timeout 20 bash "$here/watch-panes.sh" "$gp" >"$work/wdead.out" 2>/dev/null &
+wjob=$!
+for _ in $(seq 50); do grep -q 'looking again next tick' "$FLEET_LOG" 2>/dev/null && break; sleep 0.05; done
+touch "$work/gate288"; sleep 1.5
+check "#288: a shell seen once, then the agent's command, wakes nobody" \
+  "$(grep -c 'looking again next tick' "$FLEET_LOG") $(kill -0 "$wjob" 2>/dev/null && echo watching || echo "woke: $(cat "$work/wdead.out")")" "1 watching"
+kill "$wjob" 2>/dev/null; wait "$wjob" 2>/dev/null
+check "#288: a live pane and a gone one are not dead" "$(pane_dead_why "$gp" || echo alive) $(pane_dead_why %9999 || echo none)" "alive none"
+# #290's pane-died hook starts a dead pane again on its saved screen and marks it
+# "<viewer pid> <reason>"; a mark another pid left (the pane started again by hand) is stale.
+t set -p -t "$gp" @klepsydra_dead "1 its process ended on signal 6"
+check "#314 review: a mark left by another pid does not make a live pane dead" "$(pane_dead_why "$gp" || echo alive)" "alive"
+t set -p -t "$gp" @klepsydra_dead "$(t display -p -t "$gp" '#{pane_pid}') its process ended on signal 6"
+check "#314 review: the viewer's own mark reads dead, its pid left out" "$(pane_dead_why "$gp")" "its process ended on signal 6"
+IDLE_S=600 WATCH_TICK=0.1 timeout 20 bash "$here/watch-panes.sh" "$gp" >"$work/wdead.out" 2>/dev/null
+check "#288: a pane the pane-died hook marked is dead at once, with the hook's reason" "$(cat "$work/wdead.out")" "DEAD $gp (its process ended on signal 6)"
+t set -p -t "$gp" @klepsydra_dead "1 its process ended on signal 6"
+IDLE_S=600 WATCH_TICK=0.2 timeout 1 bash "$here/watch-panes.sh" "$gp" >"$work/wdead.out" 2>/dev/null
+check "#314 review: the watcher wakes on no stale mark" "$(cat "$work/wdead.out")" ""
+# The doctor: a row whose session file still reads alive, in a dead pane, is
+# gone with the pane named; Heph dead in his pane is his remote control FAIL.
+# The recover section's fake /proc and boot id: process 4242 started at tick 777.
+export FLEET_BOOT_ID="$work/boot_id" FLEET_PROC="$work/proc"
+SD=aaaaaaaa-0000-4000-8000-0000000000d1
+sfile "$SD" 4242 777 "$NOWBOOT" "$dp"
+cp -p -- "$REGISTRY" "$work/reg-before-288"
+printf '%s\tdeadone\t%s\t%s\t/w\n' "$dp" "$work/bc.src" "$SD" >>"$REGISTRY"
+check "#288: the row's own session reads alive by its file" "$(row_state "$dp" "$SD")" "running"
+cp -p -- "$FLEET_STATE/orchestrator.pane" "$work/orch-before-288" 2>/dev/null
+printf '%s\n' "$sp" >"$FLEET_STATE/orchestrator.pane"
+doc=$(FLEET_DEAD_RECHECK_S=0 bash "$here/doctor.sh" 2>/dev/null)
+check "#288: doctor counts the dead pane's agent as gone, naming the pane" \
+  "$(grep '^FAIL agents' <<<"$doc" | grep -o "deadone (pane $dp open, its process ended on signal 6)")" "deadone (pane $dp open, its process ended on signal 6)"
+check "#288: Heph dead in his pane fails his remote control check; the worker gets no remote control line" \
+  "$(grep "^FAIL remote control $sp (orchestrator)" <<<"$doc") | $(grep -c "remote control $dp " <<<"$doc")" \
+  "FAIL remote control $sp (orchestrator): the pane is open but its agent is dead: a bash prompt is in front where its claude ran | 0"
+# An agent that finished and then exited leaves a dead pane too: still finished, never gone.
+SF=aaaaaaaa-0000-4000-8000-0000000000d2
+sfile "$SF" 4243 778 "$NOWBOOT" "$dp"
+jq '. + {ended: {reason: "prompt_input_exit"}}' "$KLEPSYDRA_DIR/fleet/$SF.json" >"$work/sf.json" && mv -- "$work/sf.json" "$KLEPSYDRA_DIR/fleet/$SF.json"
+printf '%s\tdoneone\t%s\t%s\t/w\n' "$dp" "$work/bc.src" "$SF" >>"$REGISTRY"
+doc=$(FLEET_DEAD_RECHECK_S=0 bash "$here/doctor.sh" 2>/dev/null)
+check "#288: a finished agent in a dead pane is a finished warn, not a gone FAIL" \
+  "$(grep '^FAIL agents' <<<"$doc" | grep -c doneone) $(grep -cE '^warn (finished )?agents: .*doneone' <<<"$doc")" "0 1"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$SF.json"
+rm -f -- "$FLEET_STATE/orchestrator.pane" "$KLEPSYDRA_DIR/fleet/$SD.json"
+[[ -e $work/orch-before-288 ]] && cp -p -- "$work/orch-before-288" "$FLEET_STATE/orchestrator.pane"
+cp -p -- "$work/reg-before-288" "$REGISTRY"
+for w in "$dp" "$sp" "$gp"; do t kill-pane -t "$w" 2>/dev/null; done
+unset FLEET_BOOT_ID FLEET_PROC
+
 echo "the fleet log"
 check "every line is one JSON object with ts, level, target and message" \
   "$(jq -s 'all(has("ts") and has("level") and has("target") and has("message"))' "$FLEET_LOG")" "true"
 FLEET_LOG_MAX=200 FLEET_TARGET=fleet::test bash -c ". '$here/lib.sh'; for i in 1 2 3 4 5 6 7 8; do flog INFO line\$i; done"
 check "past its cap the log is renamed, and only the newest four are kept" \
   "$(find "${FLEET_LOG%/*}" -name 'fleet_*.log' | wc -l)" "4"
+
+echo "wait_runtime_dir: recover's wait for the boot's runtime folder (#517)"
+# wr VAR=value...: "rc|stderr lines joined by ;|now (under 0.9 s), 1-3s or slow"
+wr() {
+  local s e rc
+  s=$EPOCHREALTIME
+  # shellcheck disable=SC2016 # the inner shell expands its own $1
+  env "$@" bash -c '. "$1"; wait_runtime_dir' _ "$here/lib.sh" 2>"$work/wr.err"; rc=$?
+  e=$EPOCHREALTIME
+  local us=$(( ${e/./} - ${s/./} )) took=slow
+  if (( us < 900000 )); then took=now; elif (( us >= 1000000 && us < 3000000 )); then took=1-3s; fi
+  printf '%s|%s|%s' "$rc" "$(sed -E 's/^[^ ]+ [^ ]+ //' "$work/wr.err" | paste -sd';')" "$took"
+}
+mkdir -m 700 "$work/wr-own"
+check "#517: unset XDG_RUNTIME_DIR: nothing to wait for" "$(wr -u XDG_RUNTIME_DIR)" "0||now"
+check "#517: a folder of ours: no wait, no line" "$(wr XDG_RUNTIME_DIR="$work/wr-own/")" "0||now"
+( sleep 0.4; mkdir -m 700 "$work/wr-late" ) &
+out=$(wr XDG_RUNTIME_DIR="$work/wr-late" FLEET_RUNTIME_WAIT=5 FLEET_RUNTIME_TICK=0.1)
+wait
+check "#517: a folder made while it waits: one line, then on" "${out%|*}" "0|INFO waiting for the runtime folder before launching dir=$work/wr-late timeout_s=5"
+check "#517: as soon as it comes" "${out##*|}" "now"
+out=$(wr XDG_RUNTIME_DIR="$work/wr-never" FLEET_RUNTIME_WAIT=1 FLEET_RUNTIME_TICK=0.1)
+check "#517: never made: gives up at its timeout with a warning" "$out" \
+  "1|INFO waiting for the runtime folder before launching dir=$work/wr-never timeout_s=1;WARN the runtime folder did not appear; launching anyway dir=$work/wr-never timeout_s=1|1-3s"
+check "#517: FLEET_RUNTIME_WAIT=0 gives up at once" "$(wr XDG_RUNTIME_DIR="$work/wr-never" FLEET_RUNTIME_WAIT=0)" \
+  "1|WARN the runtime folder did not appear; launching anyway dir=$work/wr-never timeout_s=0|now"
+# Waiting cannot make a folder ours: warned at once, whatever the timeout.
+check "#517 N4: a foreign folder is no runtime folder, and no wait" "$(wr XDG_RUNTIME_DIR=/usr FLEET_RUNTIME_WAIT=5)" \
+  "1|WARN the runtime folder is not this user's own; launching anyway dir=/usr|now"
+( sleep 0.3; ln -s "$work/wr-own" "$work/wr-late-link" ) &
+out=$(wr XDG_RUNTIME_DIR="$work/wr-late-link" FLEET_RUNTIME_WAIT=5 FLEET_RUNTIME_TICK=0.1)
+wait
+check "#517 N4: one that comes as a symlink ends the wait at once, warned" "${out#*;}" \
+  "WARN the runtime folder is not this user's own; launching anyway dir=$work/wr-late-link|now"
+ln -s "$work/wr-own" "$work/wr-link"
+# Where systemd booted, the user manager's socket ends the wait, not the folder.
+mkdir -p "$work/wr-sd" "$work/wr-own/systemd"
+( sleep 0.4; python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$work/wr-own/systemd/private" ) &
+out=$(wr XDG_RUNTIME_DIR="$work/wr-own" FLEET_SYSTEMD_BOOTED="$work/wr-sd" FLEET_RUNTIME_WAIT=5 FLEET_RUNTIME_TICK=0.1)
+wait
+check "#517 review: with systemd, the folder alone is not enough: waits for the user manager" "$out" \
+  "0|INFO waiting for the runtime folder before launching dir=$work/wr-own timeout_s=5 user_manager=$work/wr-own/systemd/private|now"
+rm -f -- "$work/wr-own/systemd/private"
+check "#517 review: and a user manager that never starts is warned about at the timeout" \
+  "$(wr XDG_RUNTIME_DIR="$work/wr-own" FLEET_SYSTEMD_BOOTED="$work/wr-sd" FLEET_RUNTIME_WAIT=1 FLEET_RUNTIME_TICK=0.1)" \
+  "1|INFO waiting for the runtime folder before launching dir=$work/wr-own timeout_s=1 user_manager=$work/wr-own/systemd/private;WARN the user manager did not start; launching anyway dir=$work/wr-own timeout_s=1|1-3s"
+rm -rf -- "${work:?}/wr-own/systemd" "${work:?}/wr-sd"
+check "#517 N4: nor a symlink, even to a folder of ours" "$(wr XDG_RUNTIME_DIR="$work/wr-link" FLEET_RUNTIME_WAIT=5)" \
+  "1|WARN the runtime folder is not this user's own; launching anyway dir=$work/wr-link|now"
+for v in abc 1.5 -3 1234567; do
+  check "#517 N1: FLEET_RUNTIME_WAIT=$v is warned about and taken as 180" "$(wr XDG_RUNTIME_DIR="$work/wr-own" FLEET_RUNTIME_WAIT="$v")" \
+    "0|WARN FLEET_RUNTIME_WAIT is not a whole number of seconds; waiting 180 value=$v|now"
+done
+check "#517 N1: a leading zero is still seconds" "$(wr XDG_RUNTIME_DIR="$work/wr-own" FLEET_RUNTIME_WAIT=08)" "0||now"
+# #518 N2: the wait runs on the time since boot (/proc/uptime), which a WSL
+# clock step does not move: uptime jumping 200 s ends a 5 s wait at once.
+printf '1000.00 5.00\n' >"$work/wr-uptime"
+( sleep 0.3; printf '1200.00 5.00\n' >"$work/wr-uptime" ) &
+out=$(wr XDG_RUNTIME_DIR="$work/wr-never" FLEET_RUNTIME_WAIT=5 FLEET_RUNTIME_TICK=0.1 FLEET_UPTIME="$work/wr-uptime")
+wait
+check "#518 N2: the deadline is uptime's, not the wall clock's" "${out%%|*}|${out##*|}" "1|now"
+check "#518 N2: without /proc/uptime it counts its ticks, still to the timeout" \
+  "$(wr XDG_RUNTIME_DIR="$work/wr-never" FLEET_RUNTIME_WAIT=1 FLEET_RUNTIME_TICK=0.1 FLEET_UPTIME="$work/no-uptime" | sed 's/.*|//')" "1-3s"
+rm -rf -- "${work:?}/wr-own" "${work:?}/wr-late" "${work:?}/wr-link" "${work:?}/wr-late-link"
 
 echo "the suite's own isolation"
 check "#265 review: no case reached a systemctl it did not stub" "$(cat "$work/guard.calls" 2>/dev/null)" ""
