@@ -4826,6 +4826,25 @@ check "its note names HEPH.md and holds AJ's messages since it was written, noth
   "$(grep -c "Read $work/HEPH.md first" "$work/rec-heph.txt") $(grep '^- ' "$work/rec-heph.txt" | tr '\n' '|')" "1 - AJ: move InteFL to Friday|- AJ: and ping Dima|"
 check "and orchestrator.pane follows it" "$(cat "$FLEET_STATE/orchestrator.pane")" "$(tail -1 <<<"$out" | grep -o '%[0-9]*')"
 check "and orchestrator.session records its session" "$(cat "$FLEET_STATE/orchestrator.session")" "x"
+# #625: recover always leaves a Heph. With no orchestrator on record he starts
+# fresh, and his note says so instead of naming a session he replaces.
+mv -f -- "$FLEET_STATE/orchestrator.pane" "$work/opane.bak"; rm -f "$FLEET_STATE/orchestrator.session"; : >"$work/rec.log"
+check "#625: with no orchestrator on record, a dry run says Heph starts fresh" "$(FLEET_HEPH="$work/HEPH.md" rec --dry-run | tr '\n' '|')" "would start: orchestrator (a new session)|"
+out=$(FLEET_HEPH="$work/HEPH.md" rec)
+check "#625: and the run starts him, saying started" "$(cut -d' ' -f2 "$work/rec.log") $(tail -1 <<<"$out" | sed 's/%[0-9]*/%N/')" "heph started: orchestrator -> %N"
+check "#625: his note is a new session's: no session to replace, HEPH.md first" \
+  "$(grep -c 'is you, in a new session\. Read' "$work/rec-heph.txt") $(grep -c 'you replace it' "$work/rec-heph.txt") $(grep -c "Read $work/HEPH.md first" "$work/rec-heph.txt")" "1 0 1"
+# A recorded Heph whose session ended cleanly left nothing cut off: he starts fresh too.
+rm -f -- "$work/opane.bak"; printf '%%0\n' >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' "$SH" >"$FLEET_STATE/orchestrator.session"
+check "#625: a recorded Heph cut off mid-work is recovered" "$(FLEET_HEPH="$work/HEPH.md" rec --dry-run)" "would recover: orchestrator (session $SH, 2 messages since HEPH.md)"
+ended "$SH"
+check "#625: one whose session ended cleanly starts fresh" "$(FLEET_HEPH="$work/HEPH.md" rec --dry-run)" "would start: orchestrator (a new session)"
+# #625 review: a recorded Heph alive outside the fleet's tmux (no pane) runs:
+# recover never starts a second orchestrator beside him.
+sfile "$SH" 4242 777 "$NOWBOOT" "?" 9; : >"$work/rec.log"
+check "#625 review: a recorded Heph alive outside the fleet's tmux is running, not started again" \
+  "$(FLEET_HEPH="$work/HEPH.md" rec | tr '\n' '|')$(wc -l <"$work/rec.log")" "running: orchestrator (session $SH, outside the fleet's tmux)|nothing to recover|0"
+sfile "$SH" 4242 777 "$OLDBOOT" %0 9   # cut off again, for the checks below
 # #216, #229 review: with the fleet's session already running, the relaunched
 # Heph opens behind and AJ stays where he is.
 cat >"$work/launch-recfwd.sh" <<EOF

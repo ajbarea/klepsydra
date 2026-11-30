@@ -172,6 +172,34 @@ pub fn apply_voices() {
     });
 }
 
+/// How long Ignite the forge waits for `fleet recover`'s plan: a cold WSL
+/// start, then a dry run that reads every session file.
+const RECOVER_TIMEOUT: Duration = Duration::from_secs(120);
+
+fn recover_timed_out() -> String {
+    format!(
+        "WSL did not answer within {} seconds, so fleet recover did not start. Run it in a terminal to see why.",
+        RECOVER_TIMEOUT.as_secs()
+    )
+}
+
+/// Ignite the forge (#625): the launcher answers with `fleet recover`'s plan
+/// and starts it, in the launch's distro, one launch at a time with
+/// + New session.
+#[tauri::command]
+pub async fn recover_fleet(app: tauri::AppHandle) -> Result<String, String> {
+    let args = list_args(crate::read_prefs(&app).as_ref(), "recover");
+    tauri::async_runtime::spawn_blocking(move || {
+        gated(&app.state::<InFlight>(), || {
+            logged("recover", None, || {
+                run(&args, RECOVER_TIMEOUT, recover_timed_out)
+            })
+        })
+    })
+    .await
+    .map_err(|e| format!("Could not run fleet recover: {e}"))?
+}
+
 /// What the launcher does to a session's tmux pane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaneVerb {
@@ -934,14 +962,9 @@ fn launch_plan(prefs: &Prefs) -> Result<(&str, Vec<String>), String> {
 
 /// The folder a launch would start in, when prefs.json can be read and the
 /// launch would run.
+#[cfg(test)]
 fn launch_dir_of(prefs: Option<&Prefs>) -> Option<String> {
     launch_plan(prefs?).ok().map(|(dir, _)| dir.to_owned())
-}
-
-/// The folder + New session starts in, for the wall's empty state. Reads only.
-#[tauri::command]
-pub async fn get_launch_dir(app: tauri::AppHandle) -> Option<String> {
-    launch_dir_of(crate::read_prefs(&app).as_ref())
 }
 
 /// What + New session starts (#440): Claude on an account (on a model, or its
@@ -1406,7 +1429,7 @@ mod tests {
     }
 
     #[test]
-    fn the_empty_state_names_the_folder_a_launch_would_use() {
+    fn a_launch_starts_in_the_folder_prefs_name() {
         let prefs = |v: Value| v.as_object().cloned().unwrap();
         assert_eq!(launch_dir_of(None), None, "prefs.json unreadable");
         assert_eq!(launch_dir_of(Some(&prefs(json!({})))).as_deref(), Some("~"));
@@ -1426,7 +1449,7 @@ mod tests {
                 None
             );
         }
-        // Not a string: the launch falls back to ~, so the label does too.
+        // Not a string: the launch falls back to ~.
         assert_eq!(
             launch_dir_of(Some(&prefs(json!({"launch_dir": 3})))).as_deref(),
             Some("~")
@@ -1434,7 +1457,7 @@ mod tests {
     }
 
     #[test]
-    fn the_label_names_a_folder_only_when_the_launch_would_run() {
+    fn a_launch_folder_counts_only_when_the_launch_would_run() {
         let prefs = |v: Value| v.as_object().cloned().unwrap();
         let bad = prefs(json!({"launch_dir": "/home/aj", "launch_distro": "Ubuntu 24.04"}));
         assert_eq!(
@@ -1793,6 +1816,23 @@ mod tests {
         assert!(folder_args("/home/aj/../x", Some("Ubuntu")).is_err());
         assert!(folder_args("/home/aj", Some("Ubuntu;rm")).is_err());
         assert!(folder_args("/home/aj/../x", None).is_err());
+    }
+
+    #[test]
+    fn recover_runs_the_launcher_in_the_launch_distro() {
+        assert_eq!(
+            list_args(None, "recover"),
+            ["--cd", "~", "-e", "bash", "-l", SCRIPT, "recover"]
+        );
+        let p = json!({"launch_distro": "Ubuntu-24.04"});
+        assert_eq!(
+            list_args(p.as_object(), "recover")[..2],
+            ["-d", "Ubuntu-24.04"]
+        );
+        assert_eq!(
+            linux_argv(Some("/home/aj"), &list_args(None, "recover")).unwrap(),
+            ["-l", "/home/aj/.claude/klepsydra-launch.sh", "recover"]
+        );
     }
 
     #[test]

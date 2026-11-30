@@ -4,9 +4,10 @@
 # longer runs (session_alive: not on this boot, or its process gone) is
 # launched fresh from its brief, one at a time FLEET_STAGGER_S apart, with a
 # resume hint: its transcript's last two replies and a pointer to its newest
-# IMPL.md. The orchestrator, when its session is gone too, is launched from a
-# note naming HEPH.md and holding AJ's messages to it since HEPH.md was last
-# written. A running agent is left alone, so a second run does nothing; a
+# IMPL.md. The orchestrator, when his session is gone too, is launched from a
+# note naming HEPH.md and holding AJ's messages to him since HEPH.md was last
+# written; with no session of his on record, or one that ended cleanly, he
+# starts fresh (#625), so a run always leaves a Heph. A running agent is left alone, so a second run does nothing; a
 # pane that still runs a live session gets its row repaired, not a second
 # agent. One run at a time (a lock), so AJ and Heph never both launch.
 set -u
@@ -165,7 +166,8 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
   lost=$((lost + 1))
   tp=$(transcript "$sid")
   replies="" impl=""
-  [[ -n $tp ]] && replies=$(last_replies "$tp") && impl=$(newest_impl "$tp")
+  # A dry run prints no replies, so it never reads a whole transcript for them.
+  [[ -n $tp ]] && { (( dry )) || replies=$(last_replies "$tp"); } && impl=$(newest_impl "$tp")
   if (( dry )); then
     echo "would recover: $name (session ${sid:-unknown}, transcript ${tp:-none}, IMPL.md ${impl:-none})"
     continue
@@ -204,14 +206,30 @@ elif (( orch_too )) && [[ -n $heph_pane ]]; then
     [[ -n $osid ]] && printf '%s\n' "$osid" >"$FLEET_STATE/orchestrator.session"
     flog INFO "orchestrator record follows the live Heph" pane="$heph_pane" session="$osid"
   fi
-elif (( orch_too )) && [[ -n $orch$osid ]]; then
+elif (( orch_too )) && [[ -n $osid ]] && session_alive "$osid" &&
+  ! awk -F'\t' -v s="$osid" '$2 == s && $3 == 1 { f = 1 } END { exit !f }' <<<"$live_now"; then
+  # Alive, but not where the fleet's tmux shows him (another server, or no
+  # pane): he runs, so a second orchestrator is never started. A session live
+  # in the fleet's tmux is another's (a worker's /clear in a reused pane id).
+  echo "running: orchestrator (session $osid, outside the fleet's tmux)"
+elif (( orch_too )); then
+    # No Heph runs, so recover always leaves one (#625): one cut off with work
+    # on record is recovered; with no session on record, or one that ended
+    # cleanly, he starts fresh.
+    fresh=""
+    if [[ -z $orch$osid ]] || { [[ -n $osid ]] && session_finished "$osid"; }; then fresh=1; fi
     lost=$((lost + 1))
     if (( dry )); then
-      echo "would recover: orchestrator (session ${osid:-unknown}, $(heph_asks "$osid" "$HEPH" | grep -c .) messages since HEPH.md)"
+      if [[ -n $fresh ]]; then echo "would start: orchestrator (a new session)"
+      else echo "would recover: orchestrator (session ${osid:-unknown}, $(heph_asks "$osid" "$HEPH" | grep -c .) messages since HEPH.md)"; fi
     else
       txt="$FLEET_STATE/heph-recover-$(date +%Y%m%d-%H%M).md"
       # shellcheck disable=SC2016 # `fleet recover` is a command named in the text
-      heph_note "was stopped by a hard shutdown of the PC" "$osid" "$HEPH" '`fleet recover` has relaunched the agents in panes.tsv.' >"$txt"
+      if [[ -n $fresh ]]; then
+        heph_note "is you, in a new session" "$osid" "$HEPH" '`fleet recover` found no orchestrator to bring back and relaunched the agents in panes.tsv.' fresh >"$txt"
+      else
+        heph_note "was stopped by a hard shutdown of the PC" "$osid" "$HEPH" '`fleet recover` has relaunched the agents in panes.tsv.' >"$txt"
+      fi
       stagger
       heph_on=$(as_heph best_account "$(date +%s)")
       new=$(launch "$FLEET_ORCH_NAME" "$txt" FLEET_SETTINGS= FLEET_ACCOUNT="${heph_on:-$FLEET_DEFAULT_CONFIG}")
@@ -222,7 +240,7 @@ elif (( orch_too )) && [[ -n $orch$osid ]]; then
         if (( cold )) && [[ -n $first_view && $(in_view_pane) == "$first_view" ]]; then
           t select-window -t "${new%% *}" 2>/dev/null # he opened behind (#216)
         fi
-        echo "recovered: orchestrator -> ${new%% *}"
+        if [[ -n $fresh ]]; then echo "started: orchestrator -> ${new%% *}"; else echo "recovered: orchestrator -> ${new%% *}"; fi
       else
         flog ERROR "recovery launch failed" name=orchestrator brief="$txt"
         echo "recovered: orchestrator -> NOT STARTED"
