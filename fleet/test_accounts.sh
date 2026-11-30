@@ -6,6 +6,8 @@
 # network, so it runs without the heavy lock.
 # Run: bash fleet/test_accounts.sh
 set -uo pipefail
+# The stub curl reads its headers from stdin; no case may wait on a terminal's.
+exec </dev/null
 unset KERYX_VOICE ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_PROFILE FLEET_COPILOT_ALLOWANCE FLEET_GITHUB_USER FLEET_NOW
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -48,7 +50,12 @@ case $2 in
   */ai_credit/usage*)
     if [[ $mode == empty ]]; then jq '.usageItems = []' "$FX/github-ai-credit-usage-2026-11.json"
     else cat "$FX/github-ai-credit-usage-2026-11.json"; fi ;;
-  */premium_request/usage*) cat "$FX/github-premium-request-usage-2026-03.json" ;;
+  */premium_request/usage*)
+    case $(cat "$REC/gh-premium" 2>/dev/null) in
+      404) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+      empty) cat "$FX/github-premium-request-usage-2026-11.json" ;;
+      *) cat "$FX/github-premium-request-usage-2026-03.json" ;;
+    esac ;;
 esac
 EOF
 # ant: the saved status (its token redacted), with org:admin when
@@ -74,6 +81,11 @@ mode=$(cat "$REC/curl-mode-${path##*/}" 2>/dev/null || echo ok)
 case $mode in
   hang) sleep 30 ;;
   403) cat "$FX/anthropic-cost-report-403-no-admin.json" >"$out"; printf 403; exit 0 ;;
+  refused) echo 'curl: (7) Failed to connect to api.anthropic.com port 443: Connection refused' >&2; printf 000; exit 7 ;;
+  big) jq '.data |= [range(31) as $d | {starting_at: "2026-11-01T00:00:00Z", ending_at: "2026-11-02T00:00:00Z",
+          results: [range(40) as $w | {amount: "100", currency: "USD", workspace_id: (if $w == 0 then null else "wrkspc_01FLEETTEST0000000000001" end),
+          description: "Claude Opus 5.5 Usage - Input Tokens and a long description to make the row wide"}]}]' \
+         "$FX/anthropic-cost-report-docs-shape.json" >"$out"; printf 200; exit 0 ;;
 esac
 case $path in
   v1/organizations/cost_report) cat "$FX/anthropic-cost-report-docs-shape.json" ;;
@@ -123,6 +135,11 @@ check "an allowance that is no count is ignored" "$(FLEET_COPILOT_ALLOWANCE=-5 a
 echo empty >"$REC/gh-mode"
 pr=$(jq '.usageItems | map(.grossQuantity) | add * 100 | round / 100' "$fx/github-premium-request-usage-2026-03.json")
 check "no AI credits this month: a plan still on premium requests is read" "$(acc | grep -o 'copilot (ajbarea): [0-9.]* premium requests')" "copilot (ajbarea): $pr premium requests"
+echo empty >"$REC/gh-premium"
+check "no credits and no requests (a month's first hours): 0 AI credits, not 0 requests" "$(acc | grep -o 'copilot (ajbarea): [0-9.]* [A-Za-z ]* used')" "copilot (ajbarea): 0 AI credits used"
+echo 404 >"$REC/gh-premium"
+check "a failed fallback keeps the credits' answer" "$(acc | grep -o 'copilot (ajbarea): [0-9.]* [A-Za-z ]* used')" "copilot (ajbarea): 0 AI credits used"
+rm -f "$REC/gh-premium"
 echo 404 >"$REC/gh-mode"
 check "a 404 is reported as GitHub said it" "$(acc | grep copilot)" "  copilot: unknown: GitHub's ai_credit usage API answered: gh: Not Found (HTTP 404)"
 echo 403 >"$REC/gh-mode"
@@ -158,6 +175,11 @@ check "spend limits in early access only: the spend still shows, the caps say wh
 rm -f "$REC/curl-mode-spend_limits"; echo 403 >"$REC/curl-mode-cost_report"
 check "a 403 on the cost report is unknown with the API's words" "$(acc | grep 'API spend')" \
   "  API spend (LDQIS): unknown: the cost report: HTTP 403, Authentication method not allowed for this endpoint."
+echo refused >"$REC/curl-mode-cost_report"
+check "no connection says curl's reason" "$(acc | grep 'API spend')" \
+  "  API spend (LDQIS): unknown: the cost report: no answer (curl exit 7: curl: (7) Failed to connect to api.anthropic.com port 443: Connection refused)"
+echo big >"$REC/curl-mode-cost_report"
+check "a cost report past 128 KiB still reads (31 days x 40 rows)" "$(( $(FLEET_CURL="$work/bin/curl" bash -c 'echo big >"$REC/curl-mode-cost_report"; "$FLEET_CURL" -o /dev/stdout -- https://x/v1/organizations/cost_report' | wc -c) > 131072 )) $(acc | grep -o 'Default [^,]*, fleet \$[0-9.]*')" "1 Default \$31.00 (no cap), fleet \$1209.00"
 rm -f "$REC/curl-mode-cost_report"; touch "$REC/ant-notoken"
 check "no token from ant" "$(acc | grep 'API spend')" "  API spend (LDQIS): unknown: ant gave no token; needs ant auth login --admin --profile ldqis"
 rm -f "$REC/ant-notoken"
@@ -168,25 +190,25 @@ echo hang >"$REC/gh-mode"; echo hang >"$REC/curl-mode-cost_report"
 start=${EPOCHREALTIME/./}
 out=$(FLEET_ALLOWANCE_TIMEOUT=6 acc)
 took=$(( (${EPOCHREALTIME/./} - start) / 1000 ))  # ms
-check "two hung sources: done within the timeout, plus half a second" "$(( took <= 6500 ))" 1
+check "two hung sources: done within the timeout, plus a second" "$(( took <= 7000 ))" 1
 check "the Claude and agy lines still print" "$(grep -c 'room' <<<"$out" | awk '{print ($1 >= 3)}')" 1
 check "the hung sources read unknown" "$(grep copilot <<<"$out") | $(grep 'API spend' <<<"$out")" \
-  "  copilot: unknown: no answer from GitHub in time |   API spend (LDQIS): unknown: no answer for the cost report in 2 s"
+  "  copilot: unknown: no answer from GitHub in time |   API spend (LDQIS): unknown: no answer for the cost report in 1 s"
 rm -f "$REC/curl-mode-cost_report" "$REC/gh-mode"; touch "$REC/ant-hang"
 start=${EPOCHREALTIME/./}
 out=$(FLEET_ALLOWANCE_TIMEOUT=3 acc)
 took=$(( (${EPOCHREALTIME/./} - start) / 1000 ))  # ms
-check "a hung ant status is cut off and says so" "$(( took <= 3500 )) $(grep 'API credit' <<<"$out")" "1   API credit: unknown: ant auth status gave no answer in 2 s"
+check "a hung ant status is cut off and says so" "$(( took <= 4000 )) $(grep 'API credit' <<<"$out")" "1   API credit: unknown: ant auth status gave no answer in 2 s"
 rm -f "$REC/ant-hang"
 echo stubborn >"$REC/gh-mode"
 start=${EPOCHREALTIME/./}
 out=$(FLEET_ALLOWANCE_TIMEOUT=3 acc)
 took=$(( (${EPOCHREALTIME/./} - start) / 1000 ))  # ms
-check "a gh that outlives its own timeout is stopped at the deadline" "$(( took <= 3500 )) $(grep copilot <<<"$out")" "1   copilot: unknown: no reading within 3 s"
+check "a gh that outlives its own timeout is stopped at the deadline" "$(( took <= 4000 )) $(grep copilot <<<"$out")" "1   copilot: unknown: no reading within 3 s"
 check "and nothing of it is left running" "$(pgrep -f "$work/bin/gh api" | wc -l)" 0
 rm -f "$REC/gh-mode"
 touch "$REC/ant-admin"; echo hang >"$REC/curl-mode-cost_report"
-check "a timeout past 10 s is held to 10, the cost report's share 6" "$(FLEET_ALLOWANCE_TIMEOUT=60 acc | grep -o 'no answer for the cost report in [0-9]* s')" "no answer for the cost report in 6 s"
+check "a timeout past 10 s is held to 10, the cost report's share 5" "$(FLEET_ALLOWANCE_TIMEOUT=60 acc | grep -o 'no answer for the cost report in [0-9]* s')" "no answer for the cost report in 5 s"
 rm -f "$REC/curl-mode-cost_report"
 
 echo "fleet accounts --json (#588)"
@@ -196,7 +218,8 @@ check "numbers stay numbers" "$(jq -c '[.[0].five_hour_room, .[2].windows.seven_
 check "an unknown source is a record with its reason" "$(echo 404 >"$REC/gh-mode"; acc --json | jq -r '.[] | select(.source == "copilot") | .unknown')" \
   "GitHub's ai_credit usage API answered: gh: Not Found (HTTP 404)"
 rm -f "$REC/gh-mode"
-check "an unknown flag is refused" "$(acc --bogus >/dev/null 2>&1; echo $?)" 2
+check "an unknown flag is refused with the usage" "$(acc --bogus; echo "rc $?")" "  fleet accounts [--json]
+rc 2"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))

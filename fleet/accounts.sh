@@ -19,7 +19,7 @@ json=0
 case ${1:-} in
   --json) json=1 ;;
   '') ;;
-  *) sed -n '3p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+  *) sed -n '4p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac
 secs=${FLEET_ALLOWANCE_TIMEOUT:-10}
 [[ $secs =~ ^[1-9]$|^10$ ]] || secs=10
@@ -49,23 +49,28 @@ first_err() { head -n 1 | sed -E 's/(sk-ant-|gh[opsu]_|github_pat_)[A-Za-z0-9_-]
 # when set, else unknown. Allowances reset on the 1st, 00:00 UTC
 # (docs.github.com/en/copilot/reference/copilot-billing/request-based-billing-legacy/monitor-premium-requests).
 copilot() {
-  local user out err rc=0 y=${month%-*} m=$((10#${month#*-})) kind=ai_credit
+  local user out why y=${month%-*} m=$((10#${month#*-})) kind=ai_credit
   local allow=${FLEET_COPILOT_ALLOWANCE:-}
   command -v "$GH" >/dev/null 2>&1 || { unknown copilot "gh not found"; return; }
   user=${FLEET_GITHUB_USER:-$(timeout 2 "$GH" config get -h github.com user 2>/dev/null)}
   [[ $user =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}$ ]] || { unknown copilot "no GitHub user: gh auth login"; return; }
   [[ $allow =~ ^[1-9][0-9]{0,6}$ ]] || allow=null
-  for kind in ai_credit premium_request; do
-    rc=0
-    out=$(timeout "$(( (secs - 2) / 2 > 0 ? (secs - 2) / 2 : 1 ))" "$GH" api "/users/$user/settings/billing/$kind/usage?year=$y&month=$m" 2>"$tmp/copilot.err") || rc=$?
-    if (( rc == 124 )); then unknown copilot "no answer from GitHub in time"; return; fi
-    if (( rc )); then
-      err=$(first_err <"$tmp/copilot.err")
-      unknown copilot "GitHub's $kind usage API answered: ${err:-exit $rc}"; return
-    fi
-    jq -e '.usageItems | type == "array"' <<<"$out" >/dev/null 2>&1 || { unknown copilot "GitHub's $kind usage API answered no usageItems"; return; }
-    [[ $kind == ai_credit && $(jq '.usageItems | length' <<<"$out") == 0 ]] || break
-  done
+  # One month's usage of KIND into out, else the reason into why.
+  gh_usage() { # KIND
+    local rc=0 err
+    out=$(timeout "$(( (secs - 3) / 2 > 0 ? (secs - 3) / 2 : 1 ))" "$GH" api "/users/$user/settings/billing/$1/usage?year=$y&month=$m" 2>"$tmp/copilot.err") || rc=$?
+    if (( rc == 124 )); then why="no answer from GitHub in time"; return 1; fi
+    if (( rc )); then err=$(first_err <"$tmp/copilot.err"); why="GitHub's $1 usage API answered: ${err:-exit $rc}"; return 1; fi
+    jq -e '.usageItems | type == "array"' <<<"$out" >/dev/null 2>&1 || { why="GitHub's $1 usage API answered no usageItems"; return 1; }
+  }
+  gh_usage ai_credit || { unknown copilot "$why"; return; }
+  # No credits this month: a plan still on requests shows them; any miss there
+  # keeps the credits' answer, zero.
+  if [[ $(jq '.usageItems | length' <<<"$out") == 0 ]]; then
+    local credits=$out
+    if gh_usage premium_request && [[ $(jq '.usageItems | length' <<<"$out") != 0 ]]; then kind=premium_request
+    else out=$credits; fi
+  fi
   jq -c --arg user "$user" --arg month "$month" --arg reset "$reset" --arg kind "$kind" --argjson allow "$allow" '
     def r2: . * 100 | round / 100;
     (.usageItems | map(.grossQuantity // 0) | add // 0 | r2) as $used
@@ -117,31 +122,39 @@ api_credit() {
   get() { # PATH OUT [BETA]
     printf 'Authorization: Bearer %s\n' "$tok" |
       timeout "$t" "$CURL" -sS -m "$t" -H @- -H 'anthropic-version: 2026-10-21' \
-        ${3:+-H "anthropic-beta: $3"} -o "$2" -w '%{http_code}' -- "$API$1" 2>/dev/null
+        ${3:+-H "anthropic-beta: $3"} -o "$2" -w '%{http_code}' -- "$API$1" 2>"$2.err"
   }
-  # What is left of the budget after the two ant calls.
-  local t=$(( secs > 5 ? secs - 4 : 1 ))
+  # What is left of the budget after the two ant calls, less a second of slack.
+  local t=$(( secs > 6 ? secs - 5 : 1 ))
   q="starting_at=$month-01T00:00:00Z&bucket_width=1d&limit=31&group_by%5B%5D=workspace_id"
   get "/v1/organizations/cost_report?$q" "$tmp/cost" >"$tmp/cost.code" & local p1=$!
   get "/v1/organizations/workspaces?limit=100&include_archived=true" "$tmp/ws" >"$tmp/ws.code" & local p2=$!
   get "/v1/organizations/spend_limits?limit=1000" "$tmp/lim" spend-limit-reads-2026-09-26 >"$tmp/lim.code" & local p3=$!
   wait "$p1" || cost_rc=$?; wait "$p2" || ws_rc=$?; wait "$p3" || lim_rc=$?
   unset tok
-  # An answer as JSON, or the reason it is none: {"unknown": WHY}.
+  # An answer as JSON into NAME.ans, or the reason it is none: {"unknown": WHY}.
   answer() { # NAME RC WHAT
     local code
     code=$(cat "$tmp/$1.code" 2>/dev/null)
     if [[ $code == 200 ]] && jq -e 'type == "object"' "$tmp/$1" >/dev/null 2>&1; then cat "$tmp/$1"
     elif (( $2 == 124 || $2 == 28 )); then jq -cn --arg w "no answer for $3 in $t s" '{unknown: $w}'
+    elif [[ $code == 000 || -z $code ]]; then
+      local e
+      e=$(first_err <"$tmp/$1.err" 2>/dev/null)
+      jq -cn --arg w "$3: no answer (curl exit $2${e:+: $e})" '{unknown: $w}'
     else
       jq -cn --arg w "$3: HTTP ${code:-none}" --arg m "$(jq -r '.error.message // empty' "$tmp/$1" 2>/dev/null | first_err)" \
         '{unknown: ($w + (if $m == "" then "" else ", " + $m end))}'
     fi
   }
+  # The answers go to jq as files: a month of daily rows can pass the 128 KiB
+  # a single argument may take.
+  answer cost "$cost_rc" "the cost report" >"$tmp/cost.ans"
+  answer ws "$ws_rc" "the workspace list" >"$tmp/ws.ans"
+  answer lim "$lim_rc" "the spend limits" >"$tmp/lim.ans"
   jq -cn --arg org "$org" --arg b "$balance" --arg month "$month" --arg reset "$reset" \
-    --argjson cost "$(answer cost "$cost_rc" "the cost report")" \
-    --argjson ws "$(answer ws "$ws_rc" "the workspace list")" \
-    --argjson lim "$(answer lim "$lim_rc" "the spend limits")" '
+    --slurpfile cost "$tmp/cost.ans" --slurpfile ws "$tmp/ws.ans" --slurpfile lim "$tmp/lim.ans" '
+    $cost[0] as $cost | $ws[0] as $ws | $lim[0] as $lim |
     def usd: tonumber? // 0 | round / 100;
     def name($id): if $id == null then "Default" else (($ws.data // []) | map(select(.id == $id)) | first | .name) // $id end;
     # The first monthly cap of a scope that matches F, in dollars; null with none.
