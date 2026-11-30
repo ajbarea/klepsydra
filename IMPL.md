@@ -1,58 +1,43 @@
-# IMPL: #416 agy cards read silent (PR #563, branch agy/silent-416-r2)
+# IMPL: klepsydra#511, fleet cleanup enforced in code (PR #514)
 
-Issue: https://github.com/ajbarea/klepsydra/issues/416. Supersedes #508.
-Opus redesign at the free-engine cap; spec: the 9 findings in
-https://github.com/ajbarea/klepsydra/pull/563#issuecomment-7173164692
+Branch feat/fleet-cleanup-511 (local worktree .claude/worktrees/pr-514, branch tidy-514).
+Refs #349. Needs techne#394 (`_shared/cleanup.py`). Rule (AJ 11-20): finished work lives only
+in git + GitHub; nothing else keeps a done list. #621 builds on this after merge.
 
 ## Slice
-agy has no status line and lists no background work, so the resume service
-gives it a heartbeat from screen progress and reads its tasks from the
-pane's live child shells. Claude's readings stay as on main.
+- `fleet/tidy.py` (`fleet tidy [--apply] [PART...]`, dry run by default; --apply drops only
+  what the saved tidy-preview.md shows): heph, briefs, archive, queue, done, expired.
+  `--report FILE` for the fleet-cleanup timer (every 6 h); doctor's `cleanup` line reads it.
+- Shared in `prune_shots.py`, imported by tidy: `briefing_dir()` (BRIEFING_DIR, else
+  FLEET_BRIEFING, else lib.sh's rule; empty = unset), `state_dir()` (empty = unset),
+  `run_git()` (strips every GIT_* but the author/committer identity), `wait_seconds`,
+  `FileLock`, `sync_lock()` (FLEET_SYNC_WAIT, 60 s, used by tidy and `fleet shots`).
+- `not_the_briefing()`: queue/done/expired refuse unless absolute, queue.md + needs-you.md,
+  own git toplevel; report() then skips the prune and writes `briefing_said`.
+- Busy sync lock: tidy part skipped, exit 75 (a real failure, 1, outranks it); prune exits 1.
+- heph: an undated section whose list items mostly open with a stamp (`is_log`, HEPH.md's
+  `## Log (append below)`) is cut by position like a dated one, never an undated START
+  HERE; the margin guard covers every later START HERE; the unit is an entry (`entries`:
+  a `- ` item + its indented lines) for the cut and the standing keep; no MM-DD compared.
+  `FLEET_HEPH` names the file (empty = unset, relative refused). Doctor warns past
+  FLEET_HEPH_WARN_KB (256) when no tidy is due.
 
-## Done (11-26)
-- B1: `shells_live` is agy's crew in `view.rs` and in lib.sh's `turn_done`,
-  `turn_settled`, `pane_background` (shared `CREW_JQ`, `AGY_IDLE_JQ`); a Rust
-  test parses the exact JSON the service writes.
-- B2: the extglob squeeze is gone; `screen_progress` is one bash pass over
-  `SCR_PLAIN`'s lines. Real captures 2.6/3.2/5.0 KB: old 14.4/30.8/138.7 s,
-  new 7/6/9 ms; a 300x80 timing check in `fleet/test_forks_screen.sh`.
-- S3/S4: the no-child rule and the Done-not-Silent exemption are agy-only, in
-  the hook and `view.rs`; Claude cases on both sides.
-- S5: progress reads the plain screen less spinner, cue and usage lines;
-  seeded property test (60 redraws, 60 one-char edits) + real agy fixtures.
-- S6: only bash/zsh/bwrap children count; agy starts MCP servers as npm, uv
-  or node, so no cmdline match is needed.
-- S7: the service takes the hook's lock (lock_dir block shared with the
-  hooks since #517) and re-reads the file under it.
-- S8: agy rules run every pass; only the beat waits on a screen change.
-- S9: idle comes from `eng_state agy`.
-- The last progress per pane persists in `$FLEET_STATE/screens/` (a restart
-  never beats a frozen screen); closed panes' files are pruned.
-- Review r1 (fresh Opus, on 6d7a81c): 1 Blocking, 2 Should-fix, fixed:
-  `eng_state agy` reads agy 1.5.17's status-line footer (spinner or running
-  task line = busy), fed the plain screen; a known Claude pane forks nothing
-  (strace test); calls recounted under the lock; empty pane list prunes
-  nothing; statusline name fallback dropped, hook registry read builtin;
-  `live_shells` array renamed (`callers`); resume-at-reset.sh finds its
-  folder from BASH_SOURCE so sourcing it never runs a pass. Mutants: no fast
-  path, no status-line footer: each red.
-- Review r2 (on 78060e0): 1 Should-fix (vacuous-guard): the fast path's
-  `ended` test never matched the hook's `{reason, at}` object. Now the fast
-  path holds only while the pane's Claude process (pid + start, read from
-  /proc, no fork) runs; tests: still running = not looked up, gone = looked up.
-- Review r3 (on a781016): the r2 fix holds and opened nothing new; 1
-  Should-fix (test only): the cache was hand-filled in every test. Now the
-  first pass fills it from a session file in the hook's format, and the fork
-  count is 3 passes less 1; deleting the fill line turns both red.
+## Done
+- ✅ r1-r5 + 14 verify passes; agy/Heph review at 46fbd19 (B1, B2, S3 + 2 leads) in c4c32dd.
+- ✅ Opus r1 on c4c32dd: heph log never shrank (real copy +3,000 lines: 3,169 -> 620 now),
+  inherited GIT_* aimed git at a decoy repo, restore-after-failed-commit untested, empty
+  FLEET_STATE = cwd, prune_shots' unbounded lock wait. All fixed with tests; each mutant red.
+- ✅ Opus r2 on 4466862 (r1 fixes held): undated handover cut as a log, per-line cut and
+  standing keep, silent dead trim, FLEET_HEPH ignored. Fixed with tests; each mutant red.
+- ✅ PR body refreshed (counts, today's HEPH.md numbers, `## Crons` by-design note).
 
 ## Verify
-- `make test-delegate` (takes the heavy lock)
-- `bash fleet/test_forks_screen.sh`
-- `make test-fleet FLEET_SHARD=resume` (takes the heavy lock)
-- `flock -o /tmp/fleet-heavy.lock timeout 1500 bash hooks/test_fleet.sh`
-- `cd src-tauri && cargo test -p klepsydra-fleet view`
+- `TECHNE_CLEANUP=<cleanup.py at ci.yml's pin> python3 -I fleet/test_tidy.py` (115 OK)
+- `python3 -I fleet/test_prune_shots.py` (13), `bash fleet/test_sync_mirror.sh` (8)
+- `make test-fleet FLEET_PICK=doctor`, `make shellcheck`, `uvx ruff@0.17.3 check`
 
 ## Next
-1. 📋 Verify pass clean (its strace guard added: a no-trace strace now fails), CI green, merge,
-   then `fleet install` (touches hooks and fleet scripts).
-2. Follow-up: one shared copy of `live_shells` with the hooks-common work.
+1. 📋 Fresh-reviewer round 3 on the round-2 fix commit (diff + this list).
+2. 📋 After techne#394 merges: repin ci.yml's techne ref to its merge SHA (another task).
+3. 📋 Open: the saved dry-run list has no age limit (deferred in the PR body).
+- Never `--apply heph` on the live file yourself; the orchestrator runs it after the dry run.

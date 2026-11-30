@@ -1,6 +1,7 @@
 """Tests for prune_shots.py with a fake gh and a scratch briefing repo.
 Run: python3 -I fleet/test_prune_shots.py"""
 
+import fcntl
 import json
 import os
 import subprocess
@@ -26,14 +27,18 @@ def img(path: str) -> str:
     return f'<img src="https://github.com/ajbarea/fleet-briefing/blob/main/shots/{path}?raw=true" width="320">'
 
 
+EMPTY_HOME = tempfile.mkdtemp(prefix="test-shots-home-")
+
+
 def fresh(env, expr):
     """prune_shots.py's settings in a fresh interpreter under ENV alone (#531)."""
     code = f"import sys; sys.path.insert(0, {str(HERE)!r}); import prune_shots; print(prune_shots.{expr})"
     keep = {
         k: v
         for k, v in os.environ.items()
-        if k not in ("FLEET_BRIEFING", "FLEET_QUEUE", "BRIEFING_DIR")
-    }
+        if k
+        not in ("FLEET_BRIEFING", "FLEET_QUEUE", "BRIEFING_DIR", "FLEET_WSL_BRIEFING")
+    } | {"HOME": EMPTY_HOME}  # no ~/fleet-briefing, so the default is lib.sh's WSL path
     return subprocess.run(
         [sys.executable, "-I", "-c", code],
         env=keep | env,
@@ -57,6 +62,14 @@ class Briefing(unittest.TestCase):
         self.assertEqual(
             fresh({"BRIEFING_DIR": "", "FLEET_BRIEFING": "/b"}, "REPO"), "/b"
         )
+
+    def test_unset_falls_back_to_home_fleet_briefing_as_lib_sh_does(self):
+        home = Path(tempfile.mkdtemp())
+        (home / "fleet-briefing").mkdir()
+        env = {"HOME": str(home), "FLEET_WSL_BRIEFING": str(home / "no-wsl")}
+        self.assertEqual(fresh(env, "REPO"), str(home / "fleet-briefing"))
+        (home / "no-wsl").mkdir()  # the WSL clone, when there, wins
+        self.assertEqual(fresh(env, "REPO"), str(home / "no-wsl"))
 
 
 class PruneShots(unittest.TestCase):
@@ -111,6 +124,11 @@ class PruneShots(unittest.TestCase):
         )
 
     def run_it(self, *args):
+        out = self.run_env({}, *args)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout
+
+    def run_env(self, extra, *args, timeout=60):
         env = os.environ | {
             "BRIEFING_DIR": str(self.repo),
             "FLEET_GH": str(self.tmp / "gh"),
@@ -123,14 +141,61 @@ class PruneShots(unittest.TestCase):
             "GIT_COMMITTER_NAME": "t",
             "GIT_COMMITTER_EMAIL": "t@t",
         }
-        out = subprocess.run(
+        return subprocess.run(
             [sys.executable, "-I", str(HERE / "prune_shots.py"), *args],
             capture_output=True,
             text=True,
-            env=env,
+            env=env | extra,
+            timeout=timeout,
+        )
+
+    def head(self, repo):
+        return subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+
+    def test_a_held_sync_lock_skips_the_prune_within_its_wait(self):
+        self.review(self.BODY)
+        before = self.head(self.repo)
+        with open(self.repo / ".git" / "fleet-sync.lock", "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            t0 = time.monotonic()
+            out = self.run_env({"FLEET_SYNC_WAIT": "1"}, "--apply", timeout=30)
+            took = time.monotonic() - t0
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertLess(took, 15)
+        self.assertIn(
+            "prune skipped, nothing removed: the briefing sync held", out.stdout
+        )
+        self.assertTrue((self.repo / "shots/2026-10-28/a-1-after-dark.png").exists())
+        self.assertEqual(self.head(self.repo), before)
+        self.assertNotIn("close", self.calls.read_text())
+
+    def test_an_inherited_git_dir_and_index_never_reach_another_repo(self):
+        decoy = self.tmp / "decoy"
+        (decoy / "shots/2026-10-10").mkdir(parents=True)
+        (decoy / "shots/2026-10-10/old-9-x.png").write_bytes(b"decoy")
+        g = ["git", "-C", str(decoy), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(["git", "init", "-q", str(decoy)], check=True)
+        subprocess.run([*g, "add", "-A"], check=True)
+        subprocess.run([*g, "commit", "-qm", "decoy"], check=True)
+        before = self.head(decoy)
+        self.review(self.BODY)
+        out = self.run_env(
+            {
+                "GIT_DIR": str(decoy / ".git"),
+                "GIT_WORK_TREE": str(decoy),
+                "GIT_INDEX_FILE": str(decoy / ".git" / "index"),
+            },
+            "--apply",
         )
         self.assertEqual(out.returncode, 0, out.stderr)
-        return out.stdout
+        self.assertFalse((self.repo / "shots/2026-10-10/old-9-x.png").exists())
+        self.assertEqual(self.head(decoy), before)
+        self.assertTrue((decoy / "shots/2026-10-10/old-9-x.png").exists())
 
     BODY = (
         "Tick a box.\n\n## 1. Thing A\n- [x] Looks right\n- [x] Reads right\n\n"
