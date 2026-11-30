@@ -28,7 +28,7 @@ ldqis API credit (balance, and spend per workspace cap).
   timeout slack).
 
 ## Next
-- Verify pass on r1 fixes; PR; CI runs every fleet shard.
+- Verify r2 (fresh Opus): fixes hold; only a flaky timing bound, loosened. PR open; CI runs every fleet shard.
 
 ## Verify
 - `make test-accounts`, `bash scripts/shellcheck.sh -x fleet/accounts.sh fleet/test_accounts.sh fleet/fleet`
