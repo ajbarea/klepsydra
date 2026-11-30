@@ -206,9 +206,11 @@ elif (( orch_too )) && [[ -n $heph_pane ]]; then
     [[ -n $osid ]] && printf '%s\n' "$osid" >"$FLEET_STATE/orchestrator.session"
     flog INFO "orchestrator record follows the live Heph" pane="$heph_pane" session="$osid"
   fi
-elif (( orch_too )) && [[ -n $osid ]] && session_alive "$osid"; then
+elif (( orch_too )) && [[ -n $osid ]] && session_alive "$osid" &&
+  ! awk -F'\t' -v s="$osid" '$2 == s && $3 == 1 { f = 1 } END { exit !f }' <<<"$live_now"; then
   # Alive, but not where the fleet's tmux shows him (another server, or no
-  # pane): he runs, so a second orchestrator is never started.
+  # pane): he runs, so a second orchestrator is never started. A session live
+  # in the fleet's tmux is another's (a worker's /clear in a reused pane id).
   echo "running: orchestrator (session $osid, outside the fleet's tmux)"
 elif (( orch_too )); then
     # No Heph runs, so recover always leaves one (#625): one cut off with work

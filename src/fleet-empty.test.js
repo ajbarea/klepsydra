@@ -40,6 +40,7 @@ test("Ignite the forge says what fleet recover's plan brings back or starts (#62
   assert.equal(igniteNote(plan("would recover: alpha (session a)", unsure)), unsure, "a refusal is said as it is");
   assert.equal(igniteNote("would recover: alpha (session a)\twould start: orchestrator (a new session)"), "Recovering 1 agent; Heph starts fresh.", "the launcher joins the plan with tabs");
   assert.equal(igniteNote(""), "fleet recover started; the cards show what it brings back.");
+  assert.equal(igniteNote(plan("would recover: orchestrator-x (session a)", "running: orchestrator (%1)")), "Recovering 1 agent; Heph is already running.", "an agent named like Heph is an agent");
 });
 
 test("the clear link counts the ended sessions", () => {

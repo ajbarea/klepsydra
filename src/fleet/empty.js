@@ -20,11 +20,12 @@ export const endedIds = (sessions) => sessions.filter((s) => s.status === "ended
 export function igniteNote(plan) {
   const lines = String(plan ?? "").split(/[\n\t]/).map((l) => l.trim()).filter(Boolean);
   if (!lines.length) return "fleet recover started; the cards show what it brings back.";
-  const unsure = lines.find((l) => l.startsWith("not recovered: orchestrator"));
+  const isHeph = (l, verbs) => new RegExp(`^(${verbs}): orchestrator( |$)`).test(l);
+  const unsure = lines.find((l) => isHeph(l, "not recovered"));
   if (unsure) return unsure;
-  const agents = lines.filter((l) => l.startsWith("would recover: ") && !l.startsWith("would recover: orchestrator")).length;
-  const heph = lines.some((l) => /^would (recover|start): orchestrator/.test(l));
-  const fresh = lines.some((l) => l.startsWith("would start: orchestrator"));
+  const agents = lines.filter((l) => l.startsWith("would recover: ") && !isHeph(l, "would recover")).length;
+  const heph = lines.some((l) => isHeph(l, "would recover|would start"));
+  const fresh = lines.some((l) => isHeph(l, "would start"));
   const them = agents ? `${agents} agent${agents === 1 ? "" : "s"}` : "";
   if (heph && fresh) return them ? `Recovering ${them}; Heph starts fresh.` : "The forge is lit: Heph starts fresh.";
   if (heph) return them ? `Recovering ${them} and Heph.` : "Recovering Heph.";
