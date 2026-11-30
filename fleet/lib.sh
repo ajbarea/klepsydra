@@ -1218,7 +1218,7 @@ proc_cgroup() { # PID
 # cannot be read (another user's process, or one gone). The 2>/dev/null comes
 # before the input: bash reports a redirection it cannot open on the stderr in
 # place at that moment (#429: a "Permission denied" per process).
-proc_env() { tr '\0' '\n' 2>/dev/null <"${2:-/proc}/$1/environ"; } # PID [PROC_ROOT]
+proc_env() { tr '\0' '\n' 2>/dev/null <"${2:-${FLEET_PROC:-/proc}}/$1/environ"; } # PID [PROC_ROOT]
 
 # The claude process of live session SID (its fleet file's pid, alive by session_alive).
 session_pid() { # SID
@@ -1745,11 +1745,11 @@ headless_login() {
 # UTC." (platform.claude.com/docs/en/api/rate-limits), and claude -p ends its
 # run on it with an error result. No resume gets past it.
 CREDIT_RE='reached your specified (workspace )?API usage limits'
-# Whether RESULT (a stream-json result message) is that error: an error result,
-# status 400 when it carries one, whose text names the limit. A report quoting
+# Whether RESULT (a stream-json result message) is that error: an error result
+# with status 400 whose text names the limit. A report quoting
 # the message is no error, and a 429 rate limit or 529 overload names no limit.
 credit_spent() { # RESULT
-  jq -e --arg re "$CREDIT_RE" '.is_error == true and ((.api_error_status // 400) == 400)
+  jq -e --arg re "$CREDIT_RE" '.is_error == true and .api_error_status == 400
     and (.result // "" | tostring | test($re))' <<<"$1" >/dev/null 2>&1
 }
 # When the limit in TEXT lifts: "EPOCH known", or "EPOCH unknown" when TEXT
@@ -1764,23 +1764,30 @@ credit_reset() { # TEXT NOW
     printf '%s unknown\n' "$(date -u -d "$(date -u -d "@$2" +%Y-%m-01) +1 month" +%s)"
   fi
 }
-# The limit a headless job last hit, while it holds at NOW: prints "EPOCH
-# known|unknown JOB ENDED" and succeeds when, of the ledger's jobs that ended
-# on a spent credit or with success, the newest ended on a spent credit whose
-# reset is still ahead. A job that succeeded since (one started with
-# FLEET_HEADLESS_IGNORE_CREDIT=1 once the limit was raised) clears it.
+# The limit a headless job last hit, while it holds at NOW. Of the ledger's
+# credit-exhausted lines, the newest stands until a job that started once it
+# ended (or, with no end to read, any later one) succeeds, as one started with
+# FLEET_HEADLESS_IGNORE_CREDIT=1 once the limit was raised; a job that started
+# before it ended says nothing about it.
+# Prints "EPOCH known|unknown JOB ENDED" and succeeds while that reset is
+# ahead. A record with no reset it can read holds to the 1st of the month
+# after it ended; one with no end it can read either blocks nothing: it prints
+# "? unknown JOB ENDED" and returns 2. Otherwise returns 1.
 credit_out() { # NOW
-  local f=$FLEET_STATE/headless/ledger.jsonl at known job ended
+  local f=$FLEET_STATE/headless/ledger.jsonl at known job ended endep
   [[ -s $f ]] || return 1
-  read -r at known job ended < <(jq -rR 'fromjson? | objects | select(.result == "credit-exhausted" or .result == "success")
-      | if .result == "success" then "ok" else
-        "\(.credit_reset // "" | tostring | try fromdateiso8601 catch "?") \(if .credit_reset_known == true then "known" else "unknown" end) \(.name // "?" | tostring | gsub("\\s"; "_")) \(.ended_at // "?" | tostring | gsub("\\s"; "_"))" end' "$f" 2>/dev/null | tail -n 1)
-  [[ -n ${at:-} && $at != ok ]] || return 1
-  # A record with no reset it can read holds to the month after it ended.
+  read -r at known job ended endep < <(jq -rnR 'def ep: try (tostring | fromdateiso8601) catch null;
+      reduce (inputs | fromjson? | objects | select(.result == "credit-exhausted" or .result == "success")) as $l (null;
+        if $l.result == "credit-exhausted" then $l
+        elif . != null and ($l.started_at | ep) != null
+          and ((.ended_at | ep) == null or ($l.started_at | ep) >= (.ended_at | ep)) then null
+        else . end)
+      | select(. != null)
+      | "\(.credit_reset | ep // "?") \(if .credit_reset_known == true then "known" else "unknown" end) \(.name // "?" | tostring | gsub("\\s"; "_")) \(.ended_at // "?" | tostring | gsub("\\s"; "_")) \(.ended_at | ep // "?")"' "$f" 2>/dev/null)
+  [[ -n ${at:-} ]] || return 1
   if ! [[ $at =~ ^[0-9]+$ ]]; then
-    local e
-    e=$(date -u -d "$ended" +%s 2>/dev/null) || e=$1
-    read -r at known < <(credit_reset "" "$e")
+    [[ $endep =~ ^[0-9]+$ ]] || { printf '? unknown %s %s\n' "$job" "$ended"; return 2; }
+    read -r at known < <(credit_reset "" "$endep")
   fi
   (( $1 < at )) || return 1
   printf '%s %s %s %s\n' "$at" "$known" "$job" "$ended"

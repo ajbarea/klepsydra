@@ -23,8 +23,16 @@ jobs are refused until then, doctor and `--status` say so, and the reaper reads
   429, 529 and a quoting report stay on the resume path. Mutants (8) each red.
 - Docs: docs/headless.md, docs/fleet.md.
 
+- Review r1 (fresh Opus, on 4c92dcb, no Blocking): a success clears a record
+  only when it started at or after the record ended; a record with neither
+  reset nor end blocks nothing and says so (status, doctor, log); the
+  override is stripped from the job's env and logs a WARN; the credit match
+  needs `api_error_status == 400`; tests for known:false in the refusal,
+  doctor and --status, stop vs credit, `proc_env` under FLEET_PROC. Each
+  fix's mutant red.
+
 ## Next
-- PR review; merge after an independent read.
+- Round-2 verify pass; merge after it.
 
 ## Verify
 - `make test-headless`, `make test-fleet`, `bash scripts/shellcheck.sh -x fleet/*.sh`

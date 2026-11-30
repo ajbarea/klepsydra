@@ -113,7 +113,7 @@ reap() { # SID UNIT (job.json's, or empty)
       read -r -a st <<<"${mine##*) }"
       (( ${st[19]:-0} >= RUNNER_START )) || continue
       if [[ $sid =~ ^[1-9][0-9]*$ && ${st[3]} == "$sid" ]]; then left+=("$p"); continue; fi
-      env=$(proc_env "$p") || continue
+      env=$(proc_env "$p" /proc) || continue
       [[ $'\n'$env$'\n' == *$'\nKLEPSYDRA_HEADLESS=1\n'* && $'\n'$env$'\n' == *$'\nKLEPSYDRA_AGENT='"$JOB_NAME"$'\n'* ]] && left+=("$p")
     done
     (( ${#left[@]} )) || break
@@ -148,7 +148,7 @@ run_job() { # NAME
   # messaging socket, entrypoint), and the telemetry settings of the default
   # config folder, so the job reaches the ledger like any session.
   local -a envargs=(-u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_PROFILE -u CLAUDE_CODE_OAUTH_TOKEN
-    -u CLAUDECODE -u KERYX_ENABLED -u KLEPSYDRA_WORKER -u BASH_DEFAULT_TIMEOUT_MS -u BASH_MAX_TIMEOUT_MS)
+    -u CLAUDECODE -u KERYX_ENABLED -u KLEPSYDRA_WORKER -u BASH_DEFAULT_TIMEOUT_MS -u BASH_MAX_TIMEOUT_MS -u FLEET_HEADLESS_IGNORE_CREDIT)
   local v
   credential_unsets envargs
   while IFS= read -r v; do [[ -n $v ]] && envargs+=("$v"); done < <(jq -r '(.env // {}) | to_entries[]
@@ -293,10 +293,13 @@ job_alive() { # DIR
 status() {
   local d any=0 now credit at known job ended
   now=$(date +%s)
-  if credit=$(credit_out "${FLEET_NOW:-$now}"); then
-    read -r at known job ended <<<"$credit"
-    printf 'Credit: spent until %s; job %s hit the spend limit at %s\n' "$(credit_label "$at" "$known")" "$job" "$ended"
-  fi
+  credit=$(credit_out "${FLEET_NOW:-$now}")
+  case $? in
+    0) read -r at known job ended <<<"$credit"
+       printf 'Credit: spent until %s; job %s hit the spend limit at %s\n' "$(credit_label "$at" "$known")" "$job" "$ended" ;;
+    2) read -r _ _ job ended <<<"$credit"
+       printf 'Credit: job %s ended credit-exhausted, but its record has no reset or end time to read (ended %s), so it blocks nothing\n' "$job" "$ended" ;;
+  esac
   printf 'Running:\n'
   for d in "$HDIR"/*/; do
     [[ -f $d/job.json ]] || continue
@@ -363,12 +366,20 @@ if [[ $brief == - ]]; then text=$(cat); else [[ -r $brief && -f $brief ]] || { e
 
 # A spent credit refuses the job until the limit lifts (#429): every job would
 # end on its first request.
-if [[ ${FLEET_HEADLESS_IGNORE_CREDIT:-0} != 1 ]] && credit=$(credit_out "${FLEET_NOW:-$(date +%s)}"); then
-  read -r at known job ended <<<"$credit"
-  err "the API credit is spent until $(credit_label "$at" "$known"): job $job hit the spend limit at $ended. Jobs start again after that; once the limit is raised in the Console, FLEET_HEADLESS_IGNORE_CREDIT=1 starts one now"
-  flog WARN "headless job refused: the API credit is spent" name="$name" credit_reset="$(date -u -d "@$at" +%FT%TZ)" credit_reset_known="$known" job="$job"
-  exit 2
-fi
+# FLEET_HEADLESS_IGNORE_CREDIT=1 starts it anyway, and the log says so.
+credit=$(credit_out "${FLEET_NOW:-$(date +%s)}")
+case $? in
+  0) read -r at known job ended <<<"$credit"
+     if [[ ${FLEET_HEADLESS_IGNORE_CREDIT:-0} == 1 ]]; then
+       flog WARN "headless job started over a spent credit: FLEET_HEADLESS_IGNORE_CREDIT=1" name="$name" credit_reset="$(date -u -d "@$at" +%FT%TZ)" credit_reset_known="$known" job="$job"
+     else
+       err "the API credit is spent until $(credit_label "$at" "$known"): job $job hit the spend limit at $ended. Jobs start again after that; once the limit is raised in the Console, FLEET_HEADLESS_IGNORE_CREDIT=1 starts one now"
+       flog WARN "headless job refused: the API credit is spent" name="$name" credit_reset="$(date -u -d "@$at" +%FT%TZ)" credit_reset_known="$known" job="$job"
+       exit 2
+     fi ;;
+  2) read -r _ _ job ended <<<"$credit"
+     flog WARN "headless: a credit-exhausted record has no reset or end time to read, so it blocks nothing" name="$name" job="$job" ended="$ended" ;;
+esac
 # The credit's login and helper, before anything is made.
 if ! command -v "${FLEET_ANT:-ant}" >/dev/null; then
   err "the ant CLI is not installed (github.com/anthropics/anthropic-cli); headless jobs need it"

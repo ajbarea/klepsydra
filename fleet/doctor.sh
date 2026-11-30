@@ -598,7 +598,7 @@ heavy_lock_check() {
     # Its headless job: the job's variables, which every process the job
     # starts inherits, else the scope headless.sh named for it.
     job=""
-    env=$(proc_env "$p")
+    env=$(proc_env "$p" /proc)
     [[ $'\n'$env$'\n' == *$'\nKLEPSYDRA_HEADLESS=1\n'* ]] && job=$(sed -n 's/^KLEPSYDRA_AGENT=//p' <<<"$env" | head -n 1)
     [[ -z $job && $cg =~ ^fleet-headless-(.+)-[0-9]+\.scope$ ]] && job=${BASH_REMATCH[1]}
     q="pid $p ($args), ${age:-?} s, ${cg:-no scope}${job:+, job $job}"
@@ -849,6 +849,11 @@ else
     report warn "auth mode" "subscription only: the headless credit has no ant login (ant --profile $FLEET_HEADLESS_PROFILE auth login)"
   else
     report ok "auth mode" "subscription + headless credit: interactive sessions on the subscription, fleet headless jobs on ant profile $FLEET_HEADLESS_PROFILE ($FLEET_HEADLESS_CONFIG)"
+  fi
+  # A credit-exhausted record it cannot date blocks nothing: said, not hidden.
+  if [[ $credit == '? '* ]]; then
+    read -r _ _ c_job c_ended <<<"$credit"
+    report warn "headless credit" "job $c_job ended credit-exhausted, but its record has no reset or end time to read (ended $c_ended), so it blocks nothing; check the credit in the Console" job="$c_job"
   fi
 fi
 # The engine lanes (`fleet delegate`): each engine's binary, its login where a
