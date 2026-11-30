@@ -158,6 +158,16 @@ pane() { # NAME STATE-JSON
 state() { printf '%s' "$2" >"$work/$1.json"; sleep 0.4; } # NAME STATE-JSON
 events() { cat "$work/$1.log"; }
 settle() { sleep 0.6; }
+# A delivery can report sent before the fake starts the turn it submitted; wait for that
+# turn, so a state written next is not overwritten by it (#628).
+turn_started() { # NAME
+  local _
+  for _ in $(seq 100); do
+    [[ $(jq -r '.busy // false' "$work/$1.json" 2>/dev/null) == true ]] && return
+    sleep 0.05
+  done
+  echo "turn_started: $1 never went busy" >&2
+}
 # A mock launcher reports only once its new pane drew TEXT, as launch.sh does before it
 # reports NOT-DELIVERED (#532); a pane that never draws it is written to drawn.timeouts.
 cat >"$work/drawn.sh" <<EOF
@@ -3892,10 +3902,11 @@ state cib '{"above":["⏺ Done. done 11:50 AM"]}'
 t send-keys -t "$p" -l "AJ: half"; settle
 check "review 1: nor one where AJ has begun a line" "$(inbox_deliver "$p" "$work/alert3.txt") [$(input_text "$(screen "$p")")] $(grep -c '^SUBMIT' "$work/cib.log")" "not-pasted [AJ: half] 0"
 t kill-window -t "$p"
-p=$(pane cil '{"above":["⏺ Done. done 11:50 AM"]}'); settle
+p=$(pane cil '{"above":["⏺ Done. done 11:50 AM"],"busy_delay":0.8}'); settle
 head -c 900 /dev/zero | tr '\0' 'x' >"$work/alert-long.txt"
 check "review 2: an alert over 800 characters (shown as [Pasted text #1]) is sent" \
   "$(inbox_deliver "$p" "$work/alert-long.txt") $(grep -c '^SUBMIT x' "$work/cil.log")" "sent 1"
+turn_started cil
 state cil '{"above":["⏺ Done. done 11:50 AM"],"paste_prefix":"AJ: ","clear":true}'
 check "review 5: a long alert pasted as AJ began a line shows beside it, and nothing is sent" \
   "$(inbox_deliver "$p" "$work/alert-long.txt") [$(input_text "$(screen "$p")")] $(grep -c '^SUBMIT' "$work/cil.log")" "mixed [AJ: [Pasted text #2]] 1"
