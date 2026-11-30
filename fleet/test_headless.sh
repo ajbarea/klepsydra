@@ -103,6 +103,12 @@ case $(cat "$REC/mode" 2>/dev/null || echo ok) in
   ghost) setsid -f env -i bash -c 'echo $$ >"$1"; exec sleep 300' _ "$REC/leftover" >/dev/null 2>&1
          for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -s $REC/leftover ]] && break; sleep 0.1; done
          res success 0.1 'FINAL REPORT: done, left a ghost.' ;;
+  # Ends every run on the result line in $REC/line.
+  line) cat "$REC/line" ;;
+  # Stopped mid-run, it still writes the result line in $REC/line.
+  termline) trap 'cat "$REC/line"; exit 1' TERM; sleep 30 & wait $! ;;
+  # Works, then its resume ends on the result line in $REC/line.
+  linelate) if [[ $resumed == no ]]; then res success 1 'Working.'; else cat "$REC/line"; fi ;;
   budget) printf '%s\n' '{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_cost_usd":2.51,"duration_ms":9000,"num_turns":9}'; exit 1 ;;
   crash) echo boom >&2; exit 3 ;;
   slow) sleep 2; printf '%s\n' '{"type":"result","subtype":"success","total_cost_usd":0.01,"duration_ms":2000}' ;;
@@ -309,6 +315,136 @@ else
   echo "  skip the scope's reaper: no systemd user manager"
 fi
 echo ok >"$work/rec/mode"
+
+echo "headless: a spent API credit ends the job and refuses the next (#429)"
+# A state folder of its own: a spent credit would refuse the later sections' jobs.
+FLEET_STATE=$work/cstate
+# The result claude -p wrote on 11-17 when the workspace hit its spend limit,
+# copied from heavy-pool-423's stream.jsonl.
+real=$here/fixtures/headless-credit-spent-2.1.316.jsonl
+line() { jq -c "$1" "$real" >"$work/rec/line"; } # FILTER over the real line
+crec() { jq -r "$2" "$FLEET_STATE/headless/$1/job.json"; } # NAME FILTER
+d1201=$(date -u -d '2026-12-01 00:00 UTC' +%s)
+before=$((d1201 - 3600))
+# Not the credit: each goes down the resume path as before.
+echo line >"$work/rec/mode"
+line '.api_error_status = 429 | .result = "API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"This request would exceed the rate limit for your organization of 30,000 input tokens per minute.\"}}"'
+check "a 429 rate limit is resumed, then stalls" "$(FLEET_HEADLESS_RESUMES=1 runj n1) $(wc -l <"$work/rec/calls") $(crec n1 '[.result, .resumes, (.credit_reset // "none")] | join(" ")')" "1 2 stalled 1 none"
+line '.api_error_status = 529 | .result = "API Error: 529 overloaded_error, the request was retried three times and failed."'
+check "a 529 overload is resumed, then stalls" "$(FLEET_HEADLESS_RESUMES=1 runj n2) $(wc -l <"$work/rec/calls") $(crec n2 '[.result, .resumes] | join(" ")')" "1 2 stalled 1"
+line '.api_error_status = 429'
+check "a 429 that names the spend limit is still no spent credit" "$(FLEET_HEADLESS_RESUMES=1 runj n3) $(crec n3 '[.result, .resumes] | join(" ")')" "1 stalled 1"
+line '.is_error = false | del(.api_error_status) | .result = "FINAL REPORT: fixed #429; the job now reads You have reached your specified workspace API usage limits as spent."'
+check "a report that quotes the message is a success" "$(runj n4) $(wc -l <"$work/rec/calls") $(crec n4 .result)" "0 1 success"
+line '.subtype = "error_max_turns" | del(.api_error_status) | .result = "Stopped at max turns while reading: You have reached your specified workspace API usage limits."'
+check "an error with no status that quotes the message is no spent credit" "$(runj n6) $(crec n6 '[.result, (.credit_reset // "none")] | join(" ")')" "0 error_max_turns none"
+echo ok >"$work/rec/mode"
+check "none of them refuses the next job" "$(FLEET_NOW=$before runj n5) $(crec n5 .result)" "0 success"
+echo line >"$work/rec/mode"
+# The credit.
+cp -- "$real" "$work/rec/line"
+check "the real 400 ends the job at once, with no resume" "$(runj c1) $(wc -l <"$work/rec/calls")" "1 1"
+check "its record: credit-exhausted, the reset the error names, what it spent" "$(crec c1 '[.result, .resumes, .credit_reset, .credit_reset_known, .total_cost_usd] | join(" ")')" "credit-exhausted 0 2026-12-01T00:00:00Z true 0.8287540000000001"
+check "the ledger keeps the reset" "$(jq -r 'select(.name == "c1") | [.result, .credit_reset, .credit_reset_known] | join(" ")' "$FLEET_STATE/headless/ledger.jsonl")" "credit-exhausted 2026-12-01T00:00:00Z true"
+check "the fleet log warns, with the reset" "$(jq -r 'select(.message == "headless job ended" and .name == "c1") | [.level, .result, .credit_reset] | join(" ")' "$FLEET_STATE/log/fleet.log")" "WARN credit-exhausted 2026-12-01T00:00:00Z"
+echo linelate >"$work/rec/mode"
+check "a resume that meets it ends there" "$(FLEET_NOW=$d1201 runj c2) $(wc -l <"$work/rec/calls") $(crec c2 '[.result, .resumes, .credit_reset] | join(" ")')" "1 2 credit-exhausted 1 2026-12-01T00:00:00Z"
+echo line >"$work/rec/mode"
+out=$(FLEET_NOW=$d1201 hl c3 "$work/brief.md" --repo "$repo" --wait 2>/dev/null)
+check "--wait says until when" "$out" "c3: exit 0, \$0.8288 of \$10, $(crec c3 .secs)s, credit-exhausted until 2026-12-01T00:00:00Z"
+# The reset is unknown: the 1st of the month after the error, 00:00 UTC.
+nov17=$(date -u -d '2026-11-17 10:22 UTC' +%s)
+i=0
+while IFS='|' read -r what t; do
+  line ".result = $(jq -n --arg t "$t" '$t')"
+  i=$((i + 1)) n="u$i"
+  check "$what: the 1st of next month" "$(FLEET_HEADLESS_IGNORE_CREDIT=1 FLEET_NOW=$nov17 runj "$n" </dev/null) $(crec "$n" '[.result, .credit_reset, .credit_reset_known] | join(" ")')" "1 credit-exhausted 2026-12-01T00:00:00Z false"
+done <<'EOF'
+the organization's limit, with no date|API Error: 400 You have reached your specified API usage limits.
+a date that does not exist|API Error: 400 You have reached your specified workspace API usage limits. You will regain access on 2026-13-45 at 00:00 UTC.
+no date and time|API Error: 400 You have reached your specified workspace API usage limits. You will regain access soon.
+EOF
+line '.result = "API Error: 400 You have reached your specified API usage limits."'
+check "late in December the 1st of next month is in January" "$(FLEET_NOW=$(date -u -d '2026-12-31 23:59 UTC' +%s) runj u9) $(crec u9 .credit_reset)" "1 2027-01-01T00:00:00Z"
+check "the ledger keeps a reset the error did not name as false, not missing" "$(jq -r 'select(.name == "u9") | .credit_reset_known' "$FLEET_STATE/headless/ledger.jsonl")" "false"
+rule='taken as the 1st of the month after the error, 00:00 UTC, since it named no reset time'
+echo ok >"$work/rec/mode"
+out=$(FLEET_NOW=$before hl k1 "$work/brief.md" --repo "$repo" 2>&1); rc=$?
+check "an undated reset: the refusal states the rule" "$rc $(has "$out" "until 2027-01-01 00:00 UTC (.*here), $rule: job u9")" "2 yes"
+st=$(FLEET_NOW=$before bash "$here/headless.sh" --status)
+check "an undated reset: --status states it" "$(has "$(head -n 1 <<<"$st")" "^Credit: spent until 2027-01-01 00:00 UTC (.*here), $rule; job u9") $(grep -c 'u9 .*API credit spent until 2027-01-01T00:00:00Z (no reset in the error)' <<<"$st")" "yes 1"
+check "an undated reset: doctor states it" "$(has "$(FLEET_SYSTEMCTL=false FLEET_CURL=false FLEET_TAILSCALE=false FLEET_NOW=$before bash "$here/doctor.sh" 2>/dev/null | grep '^warn *auth mode:')" "until 2027-01-01 00:00 UTC (.*here), $rule: the headless credit is spent (job u9")" "yes"
+echo line >"$work/rec/mode"
+# The next start, while the credit is spent.
+cp -- "$real" "$work/rec/line"; FLEET_HEADLESS_IGNORE_CREDIT=1 runj c4 >/dev/null
+echo ok >"$work/rec/mode"; rm -f -- "$work/rec/calls"
+out=$(FLEET_NOW=$before hl c5 "$work/brief.md" --repo "$repo" --wait 2>&1); rc=$?
+check "a job before the reset is refused" "$rc $([[ -e $FLEET_STATE/headless/c5 ]] && echo job || echo none) $([[ -e $work/rec/calls ]] && echo ran || echo never)" "2 none never"
+check "it says until when, in UTC and here, and which job hit it" "$(has "$out" "credit is spent until 2026-12-01 00:00 UTC ($(date -d "@$d1201" '+%Y-%m-%d %H:%M %Z') here): job c4 hit the spend limit at ")" "yes"
+check "and how to start one once the limit is raised" "$(has "$out" 'FLEET_HEADLESS_IGNORE_CREDIT=1 starts one now')" "yes"
+check "the fleet log has the refusal" "$(jq -r 'select(.message == "headless job refused: the API credit is spent" and .name == "c5") | [.name, .credit_reset, .job] | join(" ")' "$FLEET_STATE/log/fleet.log")" "c5 2026-12-01T00:00:00Z c4"
+check "--status says the credit is spent" "$(FLEET_NOW=$before bash "$here/headless.sh" --status | head -n 1 | cut -c 1-46) $(FLEET_NOW=$before bash "$here/headless.sh" --status | grep -c 'c4 .*credit-exhausted: API credit spent until 2026-12-01T00:00:00Z')" "Credit: spent until 2026-12-01 00:00 UTC (2026 1"
+check "at the reset, jobs start again" "$(FLEET_NOW=$d1201 runj c6) $(wc -l <"$work/rec/calls")" "0 1"
+check "and --status no longer says it" "$(FLEET_NOW=$d1201 bash "$here/headless.sh" --status | grep -c '^Credit:')" "0"
+# c6's success clears it: append a spent credit again.
+cp -- "$real" "$work/rec/line"; echo line >"$work/rec/mode"; runj c7 >/dev/null; echo ok >"$work/rec/mode"
+check "FLEET_HEADLESS_IGNORE_CREDIT=1 starts one before the reset" "$(FLEET_NOW=$before FLEET_HEADLESS_IGNORE_CREDIT=1 runj c8) $(crec c8 .result)" "0 success"
+check "the override stays out of the job's environment" "$(grep -c '^FLEET_HEADLESS_IGNORE_CREDIT=' "$work/rec/env")" "0"
+check "and the log says it skipped a spent credit" "$(jq -r 'select(.message == "headless job started over a spent credit: FLEET_HEADLESS_IGNORE_CREDIT=1" and .name == "c8") | [.level, .name, .credit_reset, .job] | join(" ")' "$FLEET_STATE/log/fleet.log")" "WARN c8 2026-12-01T00:00:00Z c7"
+check "and its success clears the record" "$(FLEET_NOW=$before runj c9)" "0"
+led=$FLEET_STATE/headless/ledger.jsonl
+printf 'not json\n{"name":"c10","result":"credit-exhausted","ended_at":"2026-11-17T10:00:00Z"}\n[1]\n' >>"$led"
+out=$(FLEET_NOW=$nov17 hl c11 "$work/brief.md" --repo "$repo" 2>&1); rc=$?
+check "a record with no reset holds to the 1st of next month, and says that rule" "$rc $(has "$out" 'until 2026-12-01 00:00 UTC (.*here), taken as the 1st of the month after the error, 00:00 UTC, since it named no reset time: job c10')" "2 yes"
+check "past it, jobs start" "$(FLEET_NOW=$d1201 runj c12)" "0"
+doccredit() { FLEET_SYSTEMCTL=false FLEET_CURL=false FLEET_TAILSCALE=false bash "$here/doctor.sh" 2>/dev/null | grep '^[a-zA-Z]* *auth mode:'; }
+cp -- "$real" "$work/rec/line"; echo line >"$work/rec/mode"; runj c13 >/dev/null; echo ok >"$work/rec/mode"
+out=$(FLEET_NOW=$before doccredit)
+check "doctor: the credit is out until the reset, in UTC and here" "$(has "$out" "^warn auth mode: subscription only until 2026-12-01 00:00 UTC ($(date -d "@$d1201" '+%Y-%m-%d %H:%M %Z') here): the headless credit is spent (job c13 hit the API spend limit at ")" "yes"
+check "doctor: at the reset, back to subscription + credit" "$(FLEET_NOW=$d1201 doccredit | cut -c1-46)" "ok   auth mode: subscription + headless credit"
+rm -f -- "$led"
+check "doctor: no ledger, no spent credit" "$(FLEET_NOW=$before doccredit | cut -c1-46)" "ok   auth mode: subscription + headless credit"
+# Only a job that started once the record ended can clear it.
+printf '%s\n' '{"name":"a1","result":"credit-exhausted","started_at":"2026-11-17T10:20:00Z","ended_at":"2026-11-17T10:26:12Z","credit_reset":"2026-12-01T00:00:00Z","credit_reset_known":true}' \
+  '{"name":"b1","result":"success","started_at":"2026-11-17T09:00:00Z","ended_at":"2026-11-17T10:26:20Z"}' >"$led"
+check "a success that started before the record ended does not clear it" "$(FLEET_NOW=$before hl o1 "$work/brief.md" --repo "$repo" >/dev/null 2>&1; echo $?)" "2"
+printf '%s\n' '{"name":"b2","result":"success","started_at":"2026-11-17T10:30:00Z","ended_at":"2026-11-17T10:40:00Z"}' >>"$led"
+check "one that started after it does" "$(FLEET_NOW=$before runj o2)" "0"
+# A record with neither reset nor end to read blocks nothing, and says so.
+for e in missing garbled; do
+  if [[ $e == missing ]]; then j='{"name":"x1","result":"credit-exhausted"}'; else j='{"name":"x1","result":"credit-exhausted","ended_at":"Tuesday night"}'; fi
+  printf '%s\n' "$j" >"$led"
+  st=$(FLEET_NOW=$before bash "$here/headless.sh" --status | head -n 1)
+  check "no reset, $e end: --status says it blocks nothing" "$(has "$st" '^Credit: job x1 ended credit-exhausted, but its record has no reset or end time to read .*, so it blocks nothing')" "yes"
+  check "no reset, $e end: doctor warns it blocks nothing" "$(FLEET_SYSTEMCTL=false FLEET_CURL=false FLEET_TAILSCALE=false FLEET_NOW=$before bash "$here/doctor.sh" 2>/dev/null | grep -c '^warn headless credit: job x1 ended credit-exhausted, .*so it blocks nothing')" "1"
+  check "no reset, $e end: a job starts, and the log says why" "$(FLEET_NOW=$before runj "x-$e") $(jq -r --arg n "x-$e" 'select(.name == $n and (.message | startswith("headless: a credit-exhausted record has no reset"))) | .job' "$FLEET_STATE/log/fleet.log")" "0 x1"
+  check "no reset, $e end: that job's success clears it" "$(FLEET_NOW=$before bash "$here/headless.sh" --status | grep -c '^Credit:')" "0"
+done
+# A stop mid-run that still ends on the credit's error reads credit-exhausted.
+rm -f -- "$led" "$work/rec/stdin"; cp -- "$real" "$work/rec/line"; echo termline >"$work/rec/mode"
+hl s1 "$work/brief.md" --repo "$repo" >/dev/null 2>&1
+for _ in $(seq 25); do [[ $(cat "$FLEET_STATE/headless/s1/pid" 2>/dev/null) =~ ^[0-9]+$ && -e $work/rec/stdin ]] && break; sleep 0.2; done
+sleep 0.5; kill -TERM "$(cat "$FLEET_STATE/headless/s1/pid")"
+for _ in $(seq 50); do [[ $(crec s1 .state) == finished ]] && break; sleep 0.2; done
+check "a stopped run that ended on the spend limit records it" "$(crec s1 '[.state, .result, .credit_reset] | join(" ")')" "finished credit-exhausted 2026-12-01T00:00:00Z"
+echo ok >"$work/rec/mode"
+FLEET_STATE=$work/state
+
+echo "reading another process's /proc quietly (#429)"
+if [[ $(id -u) != 0 && -e /proc/1/environ && ! -r /proc/1/environ ]]; then
+  # shellcheck source=fleet/lib.sh
+  check "an environment it cannot read fails, saying nothing" "$( (. "$here/lib.sh"; proc_env 1 >/dev/null; echo "rc=$?") 2>&1)" "rc=1"
+else
+  echo "  skip: /proc/1/environ is readable here"
+fi
+mkdir -p "$work/fproc/4242"; printf 'A=1\0B=2\0' >"$work/fproc/4242/environ"
+# shellcheck source=fleet/lib.sh
+check "it reads FLEET_PROC's folder when set" "$( (. "$here/lib.sh"; FLEET_PROC=$work/fproc proc_env 4242 | tr '\n' ' ') 2>&1)" "A=1 B=2 "
+# shellcheck source=fleet/lib.sh
+check "nor one that is gone" "$( (. "$here/lib.sh"; proc_env 999999999 >/dev/null; echo "rc=$?") 2>&1)" "rc=1"
+# The shape that printed "Permission denied" per process: the input opened
+# before 2>/dev/null takes effect.
+check "no /proc read opens its input before silencing errors" "$(grep -nE '<"[^"]*(/proc|proc_root|FLEET_PROC)[^"]*" 2>/dev/null' "$here"/*.sh "$here/fleet" "$here"/../hooks/*.sh | grep -v '^[^:]*test_' || true)" ""
 
 echo "launch: interactive sessions never get a key (#260)"
 cat >"$work/bin/launcher" <<'EOF'
