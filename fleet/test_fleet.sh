@@ -1554,6 +1554,16 @@ done
 printf '{"ts":%s,"briefing":null,"briefing_said":"/x holds no queue.md and needs-you.md","shots_rc":null,"techne":"/t/cleanup.py"}\n' "$(date +%s)" >"$cr"
 check "#514: a report that refused the briefing names why, and no failed prune" \
   "$(FLEET_CLEANUP_REPORT="$cr" doctor | grep '^warn cleanup' | grep -cF 'the briefing was not checked (/x holds no queue.md and needs-you.md)'):$(FLEET_CLEANUP_REPORT="$cr" doctor | grep -c 'fleet shots --apply failed')" "1:0"
+printf '{"ts":%s,"shots_rc":0,"techne":"/t/cleanup.py","heph_bytes":300000,"heph_drop":3,"heph_due":false}\n' "$(date +%s)" >"$cr"
+check "#514: a big HEPH.md a tidy would not trim warns (a dead trim is visible)" \
+  "$(FLEET_CLEANUP_REPORT="$cr" doctor | grep '^warn cleanup' | grep -cF 'HEPH.md is 292 KB, over 256 KB (FLEET_HEPH_WARN_KB), and a tidy would not trim it')" "1"
+check "#514: FLEET_HEPH_WARN_KB raises the size limit" \
+  "$(FLEET_HEPH_WARN_KB=400 FLEET_CLEANUP_REPORT="$cr" doctor | grep -c '^ok   cleanup')" "1"
+check "#514: a FLEET_HEPH_WARN_KB that is no number is the default" \
+  "$(FLEET_HEPH_WARN_KB=x FLEET_CLEANUP_REPORT="$cr" doctor | grep -c 'over 256 KB')" "1"
+printf '{"ts":%s,"shots_rc":0,"techne":"/t/cleanup.py","heph_bytes":300000,"heph_drop":900,"heph_due":true}\n' "$(date +%s)" >"$cr"
+check "#514: a big HEPH.md with a tidy due names the tidy, not the size" \
+  "$(FLEET_CLEANUP_REPORT="$cr" doctor | grep '^warn cleanup' | grep -c 'a tidy would not trim it'):$(FLEET_CLEANUP_REPORT="$cr" doctor | grep -c 'HEPH.md has 900 lines a tidy would drop')" "0:1"
 printf 'not json' >"$cr"
 check "#511: a report that cannot be read warns" "$(FLEET_CLEANUP_REPORT="$cr" doctor | grep -c '^warn cleanup: could not read')" "1"
 # The orchestrator's claude (pid 4242 in the section's /proc) in its scope.

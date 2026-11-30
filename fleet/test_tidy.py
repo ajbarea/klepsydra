@@ -597,11 +597,16 @@ class ReviewRound1(unittest.TestCase):
         kept, _ = mod.plan_heph(doc(20), 40)  # among the kept lines: it stays
         self.assertIn("- later\n", kept)
         kept, _ = mod.plan_heph(doc(20), 28)  # it is the first kept line: no refusal
-        undated_later = doc(20).replace(
-            "## START HERE (12-30 handoff)", "## START HERE"
-        )
-        kept, _ = mod.plan_heph(undated_later, 5)  # undated: kept whole, so no refusal
-        self.assertIn("- later\n", kept)
+        # An undated later block refuses in the margin too, and far above it stays whole.
+        undated = {
+            g: doc(g).replace("## START HERE (12-30 handoff)", "## START HERE")
+            for g in (20, 140)
+        }
+        with self.assertRaisesRegex(
+            ValueError, "START HERE block just above the kept lines"
+        ):
+            mod.plan_heph(undated[20], 5)
+        kept, _ = mod.plan_heph(undated[140], 5)
         self.assertIn("- later\n", kept)
 
     def test_standing_rules_in_old_sections_stay(self):
@@ -1892,6 +1897,122 @@ class Round1(unittest.TestCase):
         self.assertEqual(prune_shots.state_dir({"FLEET_STATE": ""}), default)
         self.assertEqual(prune_shots.state_dir({}), default)
         self.assertEqual(prune_shots.state_dir({"FLEET_STATE": "/s"}), Path("/s"))
+
+
+HANDOVER = (
+    "## START HERE (handover: Athena -> Heph)\n"
+    "- 13:5x cp42 running on RIT, watcher on %2\n"
+    "- 13:5x read queue.md before anything else\n"
+    "## Log (append below)\n"
+)
+
+
+def log_lines(a: int, b: int) -> str:
+    return "".join(f"- 11-29 {k % 24:02d}:{k % 6}x entry {k}\n" for k in range(a, b))
+
+
+class Round2(unittest.TestCase):
+    """The review of 4466862: an undated handover block, entries cut and kept whole, a
+    dead trim made visible by size, and FLEET_HEPH."""
+
+    setUp = Tidy.setUp
+    tidy = Tidy.tidy
+    heph = Tidy.heph
+    plan = ReviewRound1.plan
+
+    def handover_doc(self, below: int) -> str:
+        """The real shape with an undated handover block, then BELOW log lines under it."""
+        return (
+            REAL_HEPH_HEAD + log_lines(0, 900) + HANDOVER + log_lines(900, 900 + below)
+        )
+
+    # --- 1. an undated START HERE block is never cut as a log ------------------------------
+
+    def test_an_undated_handover_just_above_the_cut_refuses_end_to_end(self):
+        p = self.heph(self.handover_doc(640))  # its end sits 40 lines above the cut
+        before = p.read_text()
+        out = self.tmp / "report.json"
+        r = self.tidy("--report", str(out), FLEET_HEPH_KEEP="600")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        data = json.loads(out.read_text())
+        self.assertTrue(data["heph_due"])
+        self.assertIn(
+            "START HERE block just above the kept lines", data["heph_refused"]
+        )
+        r = self.tidy("--apply", "heph", FLEET_HEPH_KEEP="600")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("refused", r.stdout)
+        self.assertEqual(p.read_text(), before)
+
+    def test_an_undated_handover_far_above_the_cut_stays_whole(self):
+        p = self.heph(self.handover_doc(900))
+        r = self.tidy("--apply", "heph", FLEET_HEPH_KEEP="600")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        text = p.read_text()
+        self.assertIn(HANDOVER.split("## Log")[0], text)  # heading and both bullets
+        self.assertNotIn("entry 899\n", text)  # the log above it still goes
+        self.assertLess(len(text.splitlines()), 640)
+
+    # --- 2. an entry goes or stays whole ----------------------------------------------------
+
+    def test_an_entry_reaching_the_cut_stays_whole(self):
+        text = (
+            "## START HERE\n- now\n## Log (append below)\n- 11-27 09:00 one\n"
+            "- 11-27 12:3x two, written\n  over two lines\n- 11-28 09:00 three\n"
+        )
+        kept, s = self.plan(text, 2)  # the cut falls on "over two lines"
+        joined = "".join(kept)
+        self.assertIn("- 11-27 12:3x two, written\n  over two lines\n", joined)
+        self.assertNotIn("one\n", joined)
+        self.assertNotIn("- 11-27 12:3x two", "".join(s["dropped_lines"]))
+
+    def test_a_standing_entry_keeps_its_continuation(self):
+        text = (
+            "## START HERE\n- now\n## Log (append below)\n"
+            "- 11-27 12:3x AJ (standing): max two workers,\n  one job each\n"
+            "- 11-27 12:4x other\n  its detail\n- 11-28 09:00 last\n"
+        )
+        kept, s = self.plan(text, 1)
+        joined = "".join(kept)
+        self.assertIn("(standing): max two workers,\n  one job each\n", joined)
+        self.assertNotIn("other", joined)
+        self.assertNotIn("its detail", joined)  # no orphaned continuation line
+        self.assertEqual(s["standing"], 1)
+
+    # --- 4. FLEET_HEPH, as lib.sh -----------------------------------------------------------
+
+    def test_fleet_heph_names_the_file_and_empty_is_unset(self):
+        own = self.heph(real_heph(1500))
+        own_before = own.read_text()
+        other = self.tmp / "elsewhere" / "HEPH.md"
+        other.parent.mkdir()
+        other.write_text(real_heph(1500))
+        age(other, 3600)
+        r = self.tidy("--apply", "heph", FLEET_HEPH_KEEP="600", FLEET_HEPH=str(other))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertLess(len(other.read_text().splitlines()), 640)
+        self.assertEqual(own.read_text(), own_before)
+        r = self.tidy("--apply", "heph", FLEET_HEPH_KEEP="600", FLEET_HEPH="")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertLess(len(own.read_text().splitlines()), 640)
+
+    def test_a_relative_fleet_heph_is_refused(self):
+        cwd = self.tmp / "cwd"
+        cwd.mkdir()
+        (cwd / "HEPH.md").write_text(real_heph(1500))
+        before = (cwd / "HEPH.md").read_text()
+        r = self.tidy("--apply", "heph", cwd=cwd, FLEET_HEPH="HEPH.md")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("is not an absolute path", r.stdout)
+        self.assertEqual((cwd / "HEPH.md").read_text(), before)
+
+    def test_the_report_sizes_fleet_heph(self):
+        other = self.tmp / "elsewhere.md"
+        other.write_text("x" * 5000)
+        out = self.tmp / "report.json"
+        r = self.tidy("--report", str(out), FLEET_HEPH=str(other))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(json.loads(out.read_text())["heph_bytes"], 5000)
 
 
 if __name__ == "__main__":

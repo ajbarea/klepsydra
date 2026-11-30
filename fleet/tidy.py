@@ -15,8 +15,9 @@ Finished work is recorded once, in merged PRs, closed issues and git history, so
            (a log, like `## Log (append below)`, is cut by position), standing rules and
            its last HEPH_KEEP lines (FLEET_HEPH_KEEP, 600 by default): position alone decides,
            so a line goes only once that many newer lines sit below it, whatever any clock
-           says. A dated later START HERE block reaching within START_MARGIN lines of the cut
-           refuses the tidy. What goes is copied to archive/ for KEEP_DAYS first (HEPH.md is in no repo). Refused while another
+           says. A `- ` entry and its indented lines go or stay together. A later START
+           HERE block, dated or not, reaching within START_MARGIN lines of the cut refuses
+           the tidy; an undated one is never cut as a log. FLEET_HEPH names the file. What goes is copied to archive/ for KEEP_DAYS first (HEPH.md is in no repo). Refused while another
            process has it open or wrote it in the last WRITE_QUIET_S seconds. Its time is kept,
            since `fleet recover` reads AJ's messages since HEPH.md was last written. Writers
            take no lock, so a write between the last check and the swap is lost, and the kept
@@ -254,7 +255,24 @@ def keep_lines(raw: str | None) -> int:
 
 
 HEPH_KEEP = keep_lines(os.environ.get("FLEET_HEPH_KEEP"))
+# FLEET_HEPH, else the state folder's HEPH.md, as lib.sh; an empty value is unset.
+HEPH = Path(os.environ.get("FLEET_HEPH") or STATE / "HEPH.md")
 START_MARGIN = 100  # a later START HERE this close above the cut refuses the tidy
+
+
+def entries(lines: list[str], start: int, end: int) -> list[list[int]]:
+    """Lines START..END-1 as units: a `- ` item with the indented lines below it, or any
+    other line alone."""
+    out: list[list[int]] = []
+    i = start
+    while i < end:
+        j = i + 1
+        if lines[i].startswith("- "):
+            while j < end and lines[j][:1] in (" ", "\t") and lines[j].strip():
+                j += 1
+        out.append(list(range(i, j)))
+        i = j
+    return out
 
 
 def plan_heph(
@@ -263,10 +281,13 @@ def plan_heph(
     """The lines HEPH.md keeps, and a summary of what goes. Position alone decides, never a
     clock or a date: the last KEEP_LAST lines (HEPH_KEEP) stay, so a line goes only once that
     many newer lines sit below it; above that cut the head, the first START HERE block,
-    undated sections that are no log (is_log) and standing rules stay too. MM-DD stamps
-    carry no year, so none is compared: 01-02 below 12-30 is newer by position alone. Raises ValueError when there is no START
-    HERE block, or another one sits within START_MARGIN lines above the cut, where it may be
-    a recent handoff written lower down."""
+    undated sections that are no log (is_log; an undated START HERE block is never a log)
+    and standing rules stay too. The unit is an entry: a `- ` item and its indented lines
+    below go or stay together, so one reaching the cut, or holding a standing rule, stays
+    whole. MM-DD stamps carry no year, so none is compared: 01-02 below 12-30 is newer by
+    position alone. Raises ValueError when there is no START HERE block, or another one,
+    dated or not, sits within START_MARGIN lines above the cut, where it may be a recent
+    handoff written lower down."""
     keep_last = keep_last or HEPH_KEEP
     lines = split_lines(text)
     heads = [i for i, ln in enumerate(lines) if H2.match(ln)]
@@ -279,18 +300,18 @@ def plan_heph(
     s1 = next((i for i in heads if i > s0), len(lines))
     cut = max(0, len(lines) - keep_last)  # every line from here down stays
     for s in starts[1:] if guard else []:
-        # A dated block (an undated one is kept whole anyway) that reaches into the margin
-        # above the cut, by any of its lines, may be a recent handoff: refuse.
+        # A later block, dated or not, that reaches into the margin above the cut, by any
+        # of its lines, may be a recent handoff: refuse.
         end = next((h for h in heads if h > s), len(lines))
-        if s < cut and end > cut - START_MARGIN and not undated(lines[s]):
+        if s < cut and end > cut - START_MARGIN:
             raise ValueError(
                 f"line {s + 1} is a START HERE block just above the kept lines: merge it into "
                 "the top one, or keep more lines (FLEET_HEPH_KEEP)"
             )
-    kept_whole: set[int] = set()  # lines of undated sections that are no log
+    kept_whole: set[int] = set()  # undated sections that are no log, and START HERE
     for n, h in enumerate(heads):
         end = heads[n + 1] if n + 1 < len(heads) else len(lines)
-        if undated(lines[h]) and not is_log(lines[h + 1 : end]):
+        if undated(lines[h]) and (h in starts or not is_log(lines[h + 1 : end])):
             kept_whole.update(range(h, end))
     keep = set(range(heads[0])) | set(range(s0, s1)) | set(range(cut, len(lines)))
     standing = 0
@@ -300,12 +321,23 @@ def plan_heph(
             continue
         end = heads[n + 1] if n + 1 < len(heads) else len(lines)
         body = range(h + 1, end)
+        units = entries(lines, h + 1, end)
         # A blank line keeps nothing alive; it stays with the section around it.
-        recent = [i for i in body if lines[i].strip() and (i in kept_whole or i >= cut)]
+        recent = [
+            i
+            for u in units
+            if any(lines[i].strip() and (i in kept_whole or i >= cut) for i in u)
+            for i in u
+        ]
         new = set(recent)
-        marked = [i for i in body if i not in new and STANDING.search(lines[i])]
+        marked = [
+            u
+            for u in units
+            if not new.intersection(u) and any(STANDING.search(lines[i]) for i in u)
+        ]
         standing += len(marked)
-        recent += marked  # a standing rule stays until someone moves it to its home
+        # A standing rule stays, with the rest of its entry, until someone moves it home.
+        recent += [i for u in marked for i in u]
         if h in kept_whole or recent:  # a heading below the cut is kept with it
             keep.add(h)
             keep.update(recent)
@@ -350,7 +382,10 @@ def open_elsewhere(path: Path) -> list[int]:
 
 
 def tidy_heph(apply: bool) -> int:
-    path = STATE / "HEPH.md"
+    path = HEPH
+    if not path.is_absolute():
+        print(f"heph: refused: FLEET_HEPH ({path}) is not an absolute path")
+        return 1
     try:
         st = path.lstat()
     except FileNotFoundError:
@@ -417,7 +452,7 @@ def tidy_heph(apply: bool) -> int:
         f.write("".join(s["dropped_lines"]))
         f.flush()
         os.fsync(f.fileno())  # on disk before HEPH.md loses these lines
-    fd, tmp = tempfile.mkstemp(dir=STATE, prefix=".HEPH.", suffix=".tmp")
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".HEPH.", suffix=".tmp")
     try:
         with os.fdopen(
             fd, "w", encoding="utf-8", errors="surrogateescape", newline=""
@@ -1089,11 +1124,11 @@ def report(out: Path) -> int:
                 data["queue_refused"] = str(exc)[:200]
         data["done_files"] = len(done_files()) if data["briefing"] else 0
         try:
-            data["heph_bytes"] = (STATE / "HEPH.md").stat().st_size
+            data["heph_bytes"] = HEPH.stat().st_size
         except OSError:
             data["heph_bytes"] = 0
         if is_state_folder(STATE):
-            heph = STATE / "HEPH.md"
+            heph = HEPH
             if heph.is_file() and not heph.is_symlink():
                 text = read_exact(heph)
                 try:

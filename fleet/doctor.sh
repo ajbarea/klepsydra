@@ -562,9 +562,12 @@ fi
 # Cleanup (#511): the fleet-cleanup timer prunes the shots and writes what is still left;
 # doctor reads that report rather than walking the briefing over 9P every 5 minutes.
 cleanup_report=${FLEET_CLEANUP_REPORT:-$FLEET_STATE/cleanup-report.json}
+# A trimmed HEPH.md (600 lines) stays near 170 KB; past this, its trim is not working.
+heph_warn_kb=${FLEET_HEPH_WARN_KB:-256}
+[[ $heph_warn_kb =~ ^[1-9][0-9]{0,6}$ ]] || heph_warn_kb=256
 if [[ ! -f $cleanup_report ]]; then
   report warn "cleanup" "no cleanup report yet: fleet install adds the fleet-cleanup timer (or run fleet tidy --report $(tilde "$cleanup_report"))"
-elif ! cl=$(jq -r --argjson now "$now" '
+elif ! cl=$(jq -r --argjson now "$now" --argjson hephkb "$heph_warn_kb" '
     def n(k): (.[k] // 0);
     [ (if ($now - (.ts // 0)) > 50400 then "the cleanup timer last ran \((($now - (.ts // 0)) / 3600) | floor) h ago: systemctl --user start fleet-cleanup.service, or fleet install" else empty end),
       (if n("shots_rc") != 0 then "fleet shots --apply failed (\(.shots_said // "see log/shots.log" | gsub("\\s+"; " ") | .[0:120])): run it and read log/shots.log" else empty end),
@@ -577,6 +580,7 @@ elif ! cl=$(jq -r --argjson now "$now" '
       (if n("queue_old") > 0 then "\(n("queue_old")) Done lines in queue.md predate this week: harvest lessons from fleet tidy queue (it lists them), then --apply" else empty end),
       (if .heph_due then "HEPH.md has \(n("heph_drop")) lines a tidy would drop: the orchestrator runs fleet tidy heph (it lists them), then --apply" else empty end),
       (if .heph_refused then "HEPH.md cannot be tidied: \(.heph_refused)" else empty end),
+      (if n("heph_bytes") > $hephkb * 1024 and (.heph_due | not) then "HEPH.md is \(n("heph_bytes") / 1024 | floor) KB, over \($hephkb) KB (FLEET_HEPH_WARN_KB), and a tidy would not trim it: if fleet tidy heph lists little, its log no longer reads as one (lines starting - MM-DD HH:Mx)" else empty end),
       (if .queue_refused then "queue.md cannot be tidied: \(.queue_refused)" else empty end),
       (if (n("briefs_stale") + n("archive_stale")) > 0 then "\(n("briefs_stale")) stale briefs and \(n("archive_stale")) old archive entries: fleet tidy briefs archive lists them all, then --apply" else empty end)
     ] | join("; ")' "$cleanup_report" 2>/dev/null); then
