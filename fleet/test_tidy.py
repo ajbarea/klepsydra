@@ -1319,10 +1319,10 @@ class ReviewRound1(unittest.TestCase):
         mod = load_tidy(self.state, self.brief)
         real = mod.git
 
-        def racing(*args):
+        def racing(*args, **kw):
             if "rm" in args:
                 f.write_text("edited meanwhile")
-            return real(*args)
+            return real(*args, **kw)
 
         mod.git = racing
         self.assertEqual(mod.git_remove("done", ["done/W1.md"], "m"), 1)
@@ -1342,8 +1342,9 @@ class ReviewRound1(unittest.TestCase):
             path.write_text(q + "- a line added meanwhile\n")
             return got
 
-        mod.FileLock.__enter__ = enter
-        self.assertEqual(mod.tidy_queue(True, mod.techne_cleanup()), 1)
+        # FileLock is prune_shots' class, shared by every load: restore it after.
+        with mock.patch.object(mod.FileLock, "__enter__", enter):
+            self.assertEqual(mod.tidy_queue(True, mod.techne_cleanup()), 1)
         self.assertIn("added meanwhile", path.read_text())
 
     @NEEDS_TECHNE
@@ -1695,6 +1696,202 @@ class BriefingPath(unittest.TestCase):
                 self.assertIn(why, r.stderr)
                 self.assertNotIn("Traceback", r.stderr)
                 self.assertEqual([x.name for x in self.tmp.rglob("*.tmp")], [])
+
+
+# HEPH.md as the orchestrator writes it (11-30): START HERE first with bold paragraphs, older
+# handoffs kept as PREVIOUS START HERE sections, then every log line under one undated heading.
+REAL_HEPH_HEAD = """## START HERE (Sun 11-29 10:0x, Heph 24dcc544 on Personal; written before a shutdown)
+
+**Sun 11-29 13:5x update (Heph 315ee84e, pane %1):** the current state.
+**Resume steps:** (1) orchestrator.pane = your own. (2) read queue.md.
+
+## PREVIOUS START HERE (Fri 11-27 17:2x, Heph 24dcc544 pane %1; replaced at each handover)
+
+**Crons (this session):** Duet 067ef5bf; stall sweep paused while idle.
+
+## PREVIOUS START HERE (Fri 11-27 12:2x, Heph ec770f57 pane %0; replaced at each handover)
+
+**AJ 11-27 12:3x (standing until he says otherwise):** at most two workers at once.
+
+## Log (append below)
+- 13:3x ROTATION Athena 2fa9e91a (%95, ctx 34%) -> Heph.
+- 11-27 12:2x RECOVER Heph ec770f57 (%0): orchestrator.pane set.
+"""
+
+
+def real_heph(extra: int, start: tuple[int, int] = (11, 28)) -> str:
+    """REAL_HEPH_HEAD plus EXTRA log lines "- MM-DD HH:Mx ...", one day per 10 lines from
+    START, rolling over the year end."""
+    day = dt.date(2026, *start)
+    out = []
+    for i in range(extra):
+        d = day + dt.timedelta(days=i // 10)
+        out.append(f"- {d:%m-%d} {i % 24:02d}:{i % 6}x entry {i}\n")
+    return REAL_HEPH_HEAD + "".join(out)
+
+
+class Round1(unittest.TestCase):
+    """The review of c4c32dd: HEPH.md's real undated log, inherited GIT_* variables, the
+    restore after a failed commit, and an empty FLEET_STATE."""
+
+    setUp = Tidy.setUp
+    tidy = Tidy.tidy
+    heph = Tidy.heph
+    plan = ReviewRound1.plan
+
+    # --- 1. the undated log section is cut by position ----------------------------------
+
+    def test_the_real_log_section_shrinks_to_its_last_lines(self):
+        text = real_heph(3000)
+        kept, s = self.plan(text, 600)
+        joined = "".join(kept)
+        self.assertLess(
+            s["kept"], 640, s["kept"]
+        )  # 600 + START HERE + headings + standing
+        self.assertIn("## START HERE (Sun 11-29", joined)
+        self.assertIn("**Resume steps:**", joined)
+        self.assertIn("## Log (append below)\n", joined)
+        self.assertIn("entry 2999\n", joined)
+        self.assertIn("entry 2400\n", joined)  # the 600th line from the end
+        self.assertNotIn("entry 2399\n", joined)
+        self.assertNotIn("- 13:3x ROTATION", joined)  # the oldest log line goes
+        self.assertIn(
+            "standing until he says otherwise", joined
+        )  # a standing rule stays
+        self.assertEqual(s["standing"], 1)
+
+    def test_a_short_real_log_keeps_everything(self):
+        text = real_heph(100)
+        kept, s = self.plan(text, 600)
+        self.assertEqual("".join(kept), text)
+
+    def test_the_log_is_cut_by_position_across_the_year_end(self):
+        # 12-28 .. 01-06: MM-DD carries no year, so position alone says 01-02 is newer.
+        text = real_heph(100, start=(12, 28))
+        kept, _ = self.plan(text, 40)
+        log = [ln for ln in kept if ln.startswith("- ") and "entry" in ln]
+        self.assertEqual(
+            [ln.split()[-1] for ln in log], [str(i) for i in range(60, 100)]
+        )
+        self.assertEqual({ln[2:7] for ln in log}, {"01-03", "01-04", "01-05", "01-06"})
+        self.assertFalse(any(ln[2:4] == "12" for ln in kept if ln.startswith("- ")))
+
+    def test_an_undated_section_that_is_no_log_stays_whole(self):
+        text = (
+            "## START HERE\n- now\n"
+            "## Role\nHeph runs the fleet.\n- rule one\n- rule two\n"
+            "## Log (append below)\n- 13:3x one\n- 11-27 12:2x two\n- 11-28 09:00 three\n"
+        )
+        kept, _ = self.plan(text, 1)
+        self.assertEqual(
+            "".join(kept),
+            "## START HERE\n- now\n## Role\nHeph runs the fleet.\n- rule one\n- rule two\n"
+            "## Log (append below)\n- 11-28 09:00 three\n",
+        )
+
+    def test_apply_shrinks_a_real_shaped_heph_and_the_report_says_it_is_due(self):
+        p = self.heph(real_heph(1500))
+        out = self.tmp / "report.json"
+        r = self.tidy("--report", str(out), FLEET_HEPH_KEEP="600")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(json.loads(out.read_text())["heph_due"])
+        r = self.tidy("--apply", "heph", FLEET_HEPH_KEEP="600")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertLess(len(p.read_text().splitlines()), 640)
+
+    # --- 2. inherited GIT_* variables never aim git at another repository -----------------
+
+    def decoy(self) -> Path:
+        d = make_briefing(self.tmp / "decoy")
+        (d / "done" / "DECOY.md").write_text("x")
+        git(d, "add", "-A")
+        git(d, "commit", "-qm", "decoy")
+        return d
+
+    def git_env(self, d: Path) -> dict:
+        return {
+            "GIT_DIR": str(d / ".git"),
+            "GIT_WORK_TREE": str(d),
+            "GIT_INDEX_FILE": str(d / ".git" / "index"),
+            "GIT_OBJECT_DIRECTORY": str(d / ".git" / "objects"),
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "core.hooksPath",
+            "GIT_CONFIG_VALUE_0": str(self.tmp / "no-hooks"),
+        }
+
+    def test_done_ignores_an_inherited_git_dir_and_index(self):
+        d = self.decoy()
+        (self.brief / "done").mkdir()
+        (self.brief / "done" / "W1.md").write_text("x")
+        git(self.brief, "add", "-A")
+        git(self.brief, "commit", "-qm", "d")
+        before = git(d, "rev-parse", "HEAD")
+        r = self.tidy("--apply", "done", **self.git_env(d))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse((self.brief / "done").exists())
+        self.assertIn("Retire done/", git(self.brief, "log", "-1", "--format=%s"))
+        self.assertEqual(git(self.brief, "status", "--porcelain"), "")
+        self.assertEqual(git(d, "rev-parse", "HEAD"), before)
+        self.assertTrue((d / "done" / "DECOY.md").exists())
+        self.assertEqual(git(d, "status", "--porcelain"), "")
+
+    def test_the_identity_check_ignores_an_inherited_git_dir(self):
+        d = self.decoy()
+        plain = self.tmp / "plain"
+        plain.mkdir()
+        (plain / "queue.md").write_text("# Queue\n")
+        (plain / "needs-you.md").write_text("# Needs you\n")
+        env = self.git_env(d) | {"GIT_WORK_TREE": str(plain)}
+        r = self.tidy("--apply", "done", BRIEFING_DIR=str(plain), **env)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("is not a git repository", r.stdout)
+        self.assertTrue((d / "done" / "DECOY.md").exists())
+
+    # --- 3. a failed commit puts back what git rm removed --------------------------------
+
+    def test_a_commit_refused_by_a_hook_restores_the_removed_files(self):
+        (self.brief / "done").mkdir()
+        (self.brief / "done" / "W1.md").write_text("x")
+        git(self.brief, "add", "-A")
+        git(self.brief, "commit", "-qm", "d")
+        hook = self.brief / ".git" / "hooks" / "pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho refused by hook >&2\nexit 1\n")
+        hook.chmod(0o755)
+        before = git(self.brief, "rev-parse", "HEAD")
+        r = self.tidy("--apply", "done")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("failed, nothing removed", r.stdout)
+        self.assertEqual((self.brief / "done" / "W1.md").read_text(), "x")
+        self.assertEqual(git(self.brief, "rev-parse", "HEAD"), before)
+        self.assertEqual(git(self.brief, "status", "--porcelain"), "")
+
+    # --- 4. an empty FLEET_STATE is unset, never the current folder ---------------------
+
+    def test_an_empty_fleet_state_never_tidies_the_current_folder(self):
+        cwd = self.tmp / "cwd"
+        cwd.mkdir()
+        (cwd / "panes.tsv").write_text("")
+        heph = cwd / "HEPH.md"
+        heph.write_text(HEPH)
+        age(heph, 3600)
+        before = heph.read_text()
+        r = self.tidy("--apply", "heph", cwd=cwd, FLEET_STATE="")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(".local/state/fleet-orchestrator holds no panes.tsv", r.stdout)
+        self.assertEqual(heph.read_text(), before)
+        self.assertFalse((cwd / "tidy-preview.md").exists())
+
+    def test_state_dir_reads_empty_as_unset(self):
+        sys.path.insert(0, str(HERE))
+        try:
+            import prune_shots
+        finally:
+            sys.path.pop(0)
+        default = Path.home() / ".local/state/fleet-orchestrator"
+        self.assertEqual(prune_shots.state_dir({"FLEET_STATE": ""}), default)
+        self.assertEqual(prune_shots.state_dir({}), default)
+        self.assertEqual(prune_shots.state_dir({"FLEET_STATE": "/s"}), Path("/s"))
 
 
 if __name__ == "__main__":

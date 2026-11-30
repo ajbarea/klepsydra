@@ -8,32 +8,30 @@ in git + GitHub; nothing else keeps a done list. #621 builds on this after merge
 - `fleet/tidy.py` (`fleet tidy [--apply] [PART...]`, dry run by default; --apply drops only
   what the saved tidy-preview.md shows): heph, briefs, archive, queue, done, expired.
   `--report FILE` for the fleet-cleanup timer (every 6 h); doctor's `cleanup` line reads it.
-- Briefing path: `prune_shots.briefing_dir()` is the one Python resolver (BRIEFING_DIR, else
-  FLEET_BRIEFING, else lib.sh's rule: FLEET_WSL_BRIEFING or the WSL clone, else
-  ~/fleet-briefing). Empty = unset. tidy imports it.
-- `not_the_briefing()`: queue/done/expired refuse unless the folder is absolute, holds
-  queue.md + needs-you.md and is its own git toplevel; checked in main before any part runs.
-  report() skips the shots prune and the scan then, and writes `briefing_said`.
-- Sync lock: `briefing_lock()` = FileLock(.git/fleet-sync.lock, FLEET_SYNC_WAIT, 60 s like
-  sync-briefing.sh's `flock -w 60`); busy -> part skipped, nothing written, exit 75
-  (EX_TEMPFAIL). A real failure (1) outranks 75.
-- report(): a report it cannot write exits 1 with a message and leaves no temp file.
+- Shared in `prune_shots.py`, imported by tidy: `briefing_dir()` (BRIEFING_DIR, else
+  FLEET_BRIEFING, else lib.sh's rule; empty = unset), `state_dir()` (empty = unset),
+  `run_git()` (strips every GIT_* but the author/committer identity), `wait_seconds`,
+  `FileLock`, `sync_lock()` (FLEET_SYNC_WAIT, 60 s, used by tidy and `fleet shots`).
+- `not_the_briefing()`: queue/done/expired refuse unless absolute, queue.md + needs-you.md,
+  own git toplevel; report() then skips the prune and writes `briefing_said`.
+- Busy sync lock: tidy part skipped, exit 75 (a real failure, 1, outranks it); prune exits 1.
+- heph: an undated section whose list items mostly open with a stamp (`is_log`, HEPH.md's
+  `## Log (append below)`) is cut by position like a dated one; no MM-DD is compared.
 
 ## Done
-- ✅ r1-r5 + 14 verify passes (see git log).
-- ✅ agy/Heph review at 46fbd19: B1 (FLEET_BRIEFING ignored), B2 (empty BRIEFING_DIR = cwd),
-  S3 (unbounded sync-lock wait) fixed with tests; leads fixed: non-git / nested briefing
-  refused, report() mkstemp guarded. Each fix mutation-checked (12 mutants, all red).
+- ✅ r1-r5 + 14 verify passes; agy/Heph review at 46fbd19 (B1, B2, S3 + 2 leads) in c4c32dd.
+- ✅ Opus r1 on c4c32dd: heph log never shrank (real copy +3,000 lines: 3,169 -> 620 now),
+  inherited GIT_* aimed git at a decoy repo, restore-after-failed-commit untested, empty
+  FLEET_STATE = cwd, prune_shots' unbounded lock wait. All fixed with tests; each mutant red.
+- ✅ PR body refreshed (counts, today's HEPH.md numbers).
 
 ## Verify
-- `TECHNE_CLEANUP=<cleanup.py at ci.yml's pin> python3 -I fleet/test_tidy.py` (98 OK)
-- `python3 -I fleet/test_prune_shots.py` (11), `bash fleet/test_sync_mirror.sh` (8)
-- `make test-fleet FLEET_PICK=doctor` (193), `make shellcheck`, `uvx ruff@0.17.3 check`
+- `TECHNE_CLEANUP=<cleanup.py at ci.yml's pin> python3 -I fleet/test_tidy.py` (108 OK)
+- `python3 -I fleet/test_prune_shots.py` (13), `bash fleet/test_sync_mirror.sh` (8)
+- `make test-fleet FLEET_PICK=doctor`, `make shellcheck`, `uvx ruff@0.17.3 check`
 
 ## Next
-1. 📋 Independent review of the B1/B2/S3 fix commit (fresh reviewer, diff + open findings).
+1. 📋 Fresh-reviewer round 2 on the round-1 fix commit (diff + this list).
 2. 📋 After techne#394 merges: repin ci.yml's techne ref to its merge SHA (another task).
-3. 📋 Open leads, not fixed here: prune_shots' own fleet-sync.lock wait is unbounded
-   (the timer path is capped by report's 540 s timeout); git calls inherit GIT_* env;
-   the saved dry-run list has no age limit.
+3. 📋 Open: the saved dry-run list has no age limit (deferred in the PR body).
 - Never `--apply heph` on the live file yourself; the orchestrator runs it after the dry run.

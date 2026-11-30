@@ -11,7 +11,8 @@ Usage:
                                       --apply), then write what is still left to FILE for doctor
 
 Finished work is recorded once, in merged PRs, closed issues and git history, so:
-  heph     HEPH.md keeps its head, its START HERE block, undated sections, standing rules and
+  heph     HEPH.md keeps its head, its START HERE block, undated sections that are no log
+           (a log, like `## Log (append below)`, is cut by position), standing rules and
            its last HEPH_KEEP lines (FLEET_HEPH_KEEP, 600 by default): position alone decides,
            so a line goes only once that many newer lines sit below it, whatever any clock
            says. A dated later START HERE block reaching within START_MARGIN lines of the cut
@@ -72,7 +73,7 @@ try:
     import prune_shots  # the briefing's path and the app log's JSON line format, one place
 finally:
     sys.path.pop(0)
-STATE = Path(os.environ.get("FLEET_STATE", HOME / ".local/state/fleet-orchestrator"))
+STATE = prune_shots.state_dir()  # FLEET_STATE, empty = unset, as lib.sh
 BRIEFING = (
     prune_shots.briefing_dir()
 )  # BRIEFING_DIR, FLEET_BRIEFING, then lib.sh's default
@@ -81,18 +82,12 @@ KEEP_DAYS = 7
 WRITE_QUIET_S = 120
 
 
-def wait_seconds(raw: str | None) -> float:
-    """FLEET_REGISTRY_WAIT in seconds; empty, unreadable or out of range falls back to 60."""
-    try:
-        v = float(raw or "60")
-    except ValueError:
-        return 60.0
-    return v if 0 <= v < 86400 else 60.0  # also rejects nan and inf
-
-
+wait_seconds = (
+    prune_shots.wait_seconds
+)  # FLEET_REGISTRY_WAIT, FLEET_SYNC_WAIT: 60 s default
+FileLock = prune_shots.FileLock
+SYNC_WAIT_S = prune_shots.SYNC_WAIT_S
 REGISTRY_WAIT_S = wait_seconds(os.environ.get("FLEET_REGISTRY_WAIT"))
-# How long a briefing write waits for the sync's lock, as sync-briefing.sh's `flock -w 60`.
-SYNC_WAIT_S = wait_seconds(os.environ.get("FLEET_SYNC_WAIT"))
 BUSY = 75  # EX_TEMPFAIL: the sync held the briefing lock; nothing written, run it again
 BRIEFING_PARTS = ("queue", "done", "expired")
 PARTS = ("heph", "briefs", "archive", "queue", "done", "expired")
@@ -182,12 +177,7 @@ def not_the_briefing(p: Path) -> str | None:
     if not all((p / f).is_file() for f in ("queue.md", "needs-you.md")):
         return f"{p} holds no queue.md and needs-you.md"
     try:
-        top = subprocess.run(
-            ["git", "-C", str(p), "rev-parse", "--show-toplevel"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
+        top = prune_shots.run_git(p, "rev-parse", "--show-toplevel").stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return f"{p} is not a git repository"
     if os.path.realpath(top) != os.path.realpath(p):
@@ -235,6 +225,20 @@ STANDING = re.compile(
 )  # a rule AJ set to last
 
 
+# A log entry: "- 11-27 12:3x ..." or "- 13:2x ..." (the day carried from the line above).
+LOG_ITEM = re.compile(r"^- (?:\d\d-\d\d )?~?\d\d:\d[\dx]\b")
+
+
+def is_log(body: list[str]) -> bool:
+    """Whether a section's lines are a log: at least half its list items open with a time
+    stamp, as HEPH.md's `## Log (append below)` does. A log is cut by position like a dated
+    section, never kept whole for its undated heading."""
+    items = [ln for ln in body if ln.startswith("- ")]
+    return bool(items) and 2 * sum(1 for ln in items if LOG_ITEM.match(ln)) >= len(
+        items
+    )
+
+
 def undated(heading: str) -> bool:
     """Whether a ## heading names no date-shaped text (a regex, never a clock)."""
     return not (FULL_DATE.search(heading) or SHORT_DATE.search(heading))
@@ -259,7 +263,8 @@ def plan_heph(
     """The lines HEPH.md keeps, and a summary of what goes. Position alone decides, never a
     clock or a date: the last KEEP_LAST lines (HEPH_KEEP) stay, so a line goes only once that
     many newer lines sit below it; above that cut the head, the first START HERE block,
-    undated sections and standing rules stay too. Raises ValueError when there is no START
+    undated sections that are no log (is_log) and standing rules stay too. MM-DD stamps
+    carry no year, so none is compared: 01-02 below 12-30 is newer by position alone. Raises ValueError when there is no START
     HERE block, or another one sits within START_MARGIN lines above the cut, where it may be
     a recent handoff written lower down."""
     keep_last = keep_last or HEPH_KEEP
@@ -282,12 +287,11 @@ def plan_heph(
                 f"line {s + 1} is a START HERE block just above the kept lines: merge it into "
                 "the top one, or keep more lines (FLEET_HEPH_KEEP)"
             )
-    kept_whole: set[int] = set()  # lines of undated sections
+    kept_whole: set[int] = set()  # lines of undated sections that are no log
     for n, h in enumerate(heads):
-        if undated(lines[h]):
-            kept_whole.update(
-                range(h, heads[n + 1] if n + 1 < len(heads) else len(lines))
-            )
+        end = heads[n + 1] if n + 1 < len(heads) else len(lines)
+        if undated(lines[h]) and not is_log(lines[h + 1 : end]):
+            kept_whole.update(range(h, end))
     keep = set(range(heads[0])) | set(range(s0, s1)) | set(range(cut, len(lines)))
     standing = 0
     losses: list[tuple[str, int]] = []
@@ -720,29 +724,6 @@ def remove(paths: list[Path], under: Path) -> int:
     return failed
 
 
-class FileLock:
-    """An exclusive flock on PATH, waited for up to WAIT seconds; False from __enter__ when
-    another holder kept it that long."""
-
-    def __init__(self, path: Path, wait: float) -> None:
-        self.path, self.wait = path, wait
-
-    def __enter__(self) -> bool:
-        self.f = open(self.path, "a")
-        end = time.monotonic() + self.wait
-        while True:
-            try:
-                fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return True
-            except BlockingIOError:
-                if time.monotonic() >= end:
-                    return False
-                time.sleep(0.2)
-
-    def __exit__(self, *exc: object) -> None:
-        self.f.close()
-
-
 def tidy_files(part: str, apply: bool) -> int:
     if part != "briefs":
         return tidy_found(part, stale_archive(), apply)
@@ -919,17 +900,15 @@ def tidy_queue(apply: bool, mod) -> int:
     return 0
 
 
-def git(*args: str) -> str:
-    return subprocess.run(
-        ["git", "-C", str(BRIEFING), *args], capture_output=True, text=True, check=True
-    ).stdout
+def git(*args: str, check: bool = True) -> str:
+    """git in the briefing, with no inherited GIT_* variable but the commit identity."""
+    return prune_shots.run_git(BRIEFING, *args, check=check).stdout
 
 
 def briefing_lock() -> FileLock:
     """The lock the briefing sync and `fleet shots --apply` take (.git/fleet-sync.lock), so a
     sync never commits or rebases over half a change; waited for up to SYNC_WAIT_S."""
-    gitdir = Path(git("rev-parse", "--absolute-git-dir").strip())
-    return FileLock(gitdir / "fleet-sync.lock", SYNC_WAIT_S)
+    return prune_shots.sync_lock(BRIEFING)
 
 
 def lock_busy(part: str) -> int:
@@ -978,17 +957,15 @@ def git_remove(part: str, paths: list[str], message: str) -> int:
                     *paths,
                 )
             except subprocess.CalledProcessError:
-                subprocess.run(
-                    ["git", "-C", str(BRIEFING), "reset", "-q", "--", *paths],
-                    check=False,
-                    capture_output=True,
-                )
+                git("--literal-pathspecs", "reset", "-q", "--", *paths, check=False)
                 missing = [p for p in paths if not os.path.lexists(BRIEFING / p)]
                 if missing:
-                    subprocess.run(
-                        ["git", "-C", str(BRIEFING), "checkout", "--", *missing],
+                    git(
+                        "--literal-pathspecs",
+                        "checkout",
+                        "--",
+                        *missing,
                         check=False,
-                        capture_output=True,
                     )
                 raise
     except (OSError, subprocess.CalledProcessError) as exc:

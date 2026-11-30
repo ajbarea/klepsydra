@@ -27,7 +27,16 @@ import time
 from pathlib import Path
 
 HOME = Path.home()
-STATE = Path(os.environ.get("FLEET_STATE", HOME / ".local/state/fleet-orchestrator"))
+
+
+def state_dir(env=os.environ) -> Path:
+    """FLEET_STATE, else lib.sh's default; an empty value is unset, as `${FLEET_STATE:-...}`."""
+    return Path(
+        env.get("FLEET_STATE") or Path.home() / ".local/state/fleet-orchestrator"
+    )
+
+
+STATE = state_dir()
 BRIEFING_WSL_DEFAULT = "/mnt/c/Users/ajbar/fleet-briefing"
 
 
@@ -91,10 +100,81 @@ def gh_json(*args: str) -> object:
     return json.loads(out.stdout)
 
 
-def git(*args: str) -> str:
+# A commit's author and committer; no other GIT_* variable reaches git, so an inherited
+# GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE or GIT_CONFIG_* never aims it at another repository.
+GIT_IDENTITY = (
+    "GIT_AUTHOR_NAME",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL",
+)
+
+
+def run_git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    """git -C REPO ARGS with every GIT_* variable but the identity removed. fleet tidy runs
+    its git calls through here too."""
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("GIT_") or k in GIT_IDENTITY
+    }
     return subprocess.run(
-        ["git", "-C", str(REPO), *args], capture_output=True, text=True, check=True
-    ).stdout
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        check=check,
+        env=env,
+    )
+
+
+def git(*args: str) -> str:
+    return run_git(REPO, *args).stdout
+
+
+def wait_seconds(raw: str | None) -> float:
+    """A wait in seconds from the environment; empty, unreadable or out of range is 60."""
+    try:
+        v = float(raw or "60")
+    except ValueError:
+        return 60.0
+    return v if 0 <= v < 86400 else 60.0  # also rejects nan and inf
+
+
+# How long a briefing write waits for the sync's lock, as sync-briefing.sh's `flock -w 60`.
+SYNC_WAIT_S = wait_seconds(os.environ.get("FLEET_SYNC_WAIT"))
+
+
+class FileLock:
+    """An exclusive flock on PATH, waited for up to WAIT seconds; False from __enter__ when
+    another holder kept it that long."""
+
+    def __init__(self, path: Path, wait: float) -> None:
+        self.path, self.wait = path, wait
+
+    def __enter__(self) -> bool:
+        self.f = open(self.path, "a")
+        end = time.monotonic() + self.wait
+        while True:
+            try:
+                fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return True
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    return False
+                time.sleep(0.2)
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        if getattr(self, "f", None) is not None:
+            self.f.close()
+
+
+def sync_lock(repo: Path) -> FileLock:
+    """The lock the briefing sync takes (.git/fleet-sync.lock), waited for SYNC_WAIT_S."""
+    gitdir = Path(run_git(repo, "rev-parse", "--absolute-git-dir").stdout.strip())
+    return FileLock(gitdir / "fleet-sync.lock", SYNC_WAIT_S)
 
 
 SECTION = re.compile(r"^## (\d+)\.", re.M)
@@ -183,11 +263,14 @@ def apply(readme: Path, dropped: set[str], gone: dict[str, str]) -> bool:
     before = readme.read_text() if readme.exists() else ""
     lock = None
     try:
-        lock = open(
-            Path(git("rev-parse", "--absolute-git-dir").strip()) / "fleet-sync.lock",
-            "w",
-        )
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        lock = sync_lock(REPO)
+        if not lock.__enter__():
+            event(logging.WARNING, "shots prune skipped: briefing lock busy")
+            print(
+                f"prune skipped, nothing removed: the briefing sync held its lock for "
+                f"{SYNC_WAIT_S:.0f} s (FLEET_SYNC_WAIT); run it again"
+            )
+            return False
         changed = [
             ln[3:]
             for ln in git("status", "--porcelain", "-z", "--", *paths).split("\0")
@@ -223,22 +306,16 @@ def apply(readme: Path, dropped: set[str], gone: dict[str, str]) -> bool:
         )
     except (OSError, subprocess.CalledProcessError) as exc:
         said = getattr(exc, "stderr", "") or str(exc)
-        subprocess.run(
-            ["git", "-C", str(REPO), "reset", "-q", "--", "shots"], check=False
-        )
+        run_git(REPO, "reset", "-q", "--", "shots", check=False)
         missing = [x for x in paths if not (REPO / x).exists()]
         if missing:
-            subprocess.run(
-                [
-                    "git",
-                    "-C",
-                    str(REPO),
-                    "--literal-pathspecs",
-                    "checkout",
-                    "-q",
-                    "--",
-                    *missing,
-                ],
+            run_git(
+                REPO,
+                "--literal-pathspecs",
+                "checkout",
+                "-q",
+                "--",
+                *missing,
                 check=False,
             )
         if readme.exists() or before:
