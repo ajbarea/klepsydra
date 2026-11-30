@@ -654,11 +654,11 @@ running brings its card back at its next event, without its start time or the
 repos it touched.
 
 With no session running, Hesychia, Keeper of Quiet, holds the wall in place of
-the cards: "All quiet.", a line on what will appear, and **Start a session in
-DIR**, which starts a session as **+ New session** does, answers in the same
-note beside **+**, and names `launch_dir` when a launch there would run
-(otherwise it reads **Start a session**; the folder is read again whenever the
-wall window comes back). While one start runs, the other is off. When only ended cards remain, the same view shows with **Clear N
+the cards: "All quiet.", a line on what will appear, and one large **Ignite
+the forge** button. It runs `fleet recover`, which brings back what a restart
+stopped or, with nothing to bring back, starts a fresh orchestrator, and says
+which in the note beside **+**. **+ New session** stays the way to open a plain
+session. While one runs, the other is off. When only ended cards remain, the same view shows with **Clear N
 ended sessions** beside the button. Clicking a strip portrait of an ended
 session shows the ended cards instead, until a session starts or they are all
 cleared. It fades in, and appears at once under reduced motion.
@@ -859,8 +859,8 @@ session. When a pane's process ends with an error, its `pane-died` hook
 (`klepsydra-pane-died.sh`) starts the pane again on its saved last screen until
 Enter closes it, since tmux 3.4 crashes on a focus event to a dead pane (#290);
 `fleet install` has a running server read the conf, so it takes the hook at
-once. The `fleet-tmux-watch.timer` runs `fleet recover` when the fleet's server
-dies with a crash record (WSL's crash dump or journal line), also on the next
+once. The `fleet-tmux-watch.timer` runs `fleet recover` (which also starts a
+fresh Heph when none is on record) when the fleet's server dies with a crash record (WSL's crash dump or journal line), also on the next
 boot when WSL shut down after the crash (the watchdog is a systemd timer, not
 the overlay). At a boot, `fleet recover` first waits up to `FLEET_RUNTIME_WAIT` seconds (180)
 for `XDG_RUNTIME_DIR` and, where systemd booted, the user manager's socket,
@@ -1549,7 +1549,7 @@ JSON line in `log/fleet.log`, in the app log's shape.
 | `fleet doctor` | One line per check, one verdict per agent; exits non-zero on a failure. `--json FILE` writes a report, which the wall and phone show as a **Fleet** button. `--prune` drops finished agents' rows. |
 | `fleet log [N]` | The last N decisions (default 30). |
 | `fleet accounts` | Each config folder with its account and room. `accounts sync` makes the second folder behave like `~/.claude`. |
-| `fleet recover` | After a hard shutdown, relaunches every agent whose session is gone. |
+| `fleet recover` | Relaunches every agent whose session is gone, and Heph: recovered, or fresh when none is on record. The wall's **Ignite the forge** runs it. |
 | `fleet pause NAME WHY` / `unpause NAME` | Sets an agent aside, or puts it back. |
 | `fleet brief NAME BODY-FILE` | Writes `task-NAME.src`: the text of BODY-FILE, then the shared rules. `--check` and `--refresh` keep old briefs current. |
 | `fleet send PANE TEXT` | Sends a message so it is submitted (`-` reads stdin). Prints `sent`, `queued`, `limited`, `not-pasted`, `mixed` or `held`. |
@@ -1670,8 +1670,8 @@ A release ships only when all three hold:
       - Close the tab, then press **+**: the tab reattaches and adds a window.
       - Press **Clear** on an ended card: it goes.
       - With every session ended, the wall reads "All quiet." with **Clear N
-        ended sessions**; press it, then **Start a session in DIR**: one
-        window starts in `launch_dir`.
+        ended sessions**; press it, then **Ignite the forge**: Heph starts
+        (or `fleet recover` brings back what was running).
       - Run `wsl --shutdown` and start klepsydra and a session again: the old
         cards read "ended · gone".
    8. Restore your settings:

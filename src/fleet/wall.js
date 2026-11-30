@@ -15,7 +15,7 @@ import { showFace } from "./face.js";
 import { MAKER_ICONS } from "./icons.js";
 import { GOLD, SPEAK_FADE_MS, STILL, Speaker, WAVE, waves } from "./speaking.js";
 import { parseDensity, resolveDensity } from "./density.js";
-import { clearAll, clearLabel, endedIds, startLabel, wallState } from "./empty.js";
+import { clearAll, clearLabel, endedIds, igniteNote, wallState } from "./empty.js";
 import { wireSplit } from "./split.js";
 import { follow } from "../ipc.js";
 import { ciView } from "./ci.js";
@@ -168,7 +168,6 @@ function paintButton() {
   mono.textContent = entry.badge;
   newButton.title = buttonTitle(entry);
   setWaiting(newButton, !ns.ready);
-  setWaiting(startButton, !ns.ready);
   newButton.setAttribute("aria-label", `New ${entry.name} session`);
   newKind.hidden = !inTauri;
   footWhy.textContent = `Default: ${entry.name}, ${reason}.`;
@@ -405,7 +404,21 @@ if (inTauri) {
 paintNewSession();
 startButton.hidden = !inTauri;
 // Its answer goes to the bar's note, which stays in view once the empty state gives way.
-startButton.addEventListener("click", () => startDefault(startButton));
+startButton.addEventListener("click", ignite);
+
+// Ignite the forge (#625): fleet recover brings back what a restart stopped or
+// starts a fresh Heph; the cards show each launch as it lands. It answers in
+// the bar's note, which outlives the empty state.
+async function ignite() {
+  if (startButton.getAttribute("aria-disabled") === "true") return;
+  const others = [newButton, newKind];
+  for (const b of others) setOff(b, true);
+  try {
+    await press(startButton, newNote, () => window.__TAURI__.core.invoke("recover_fleet").then(igniteNote), "Igniting…");
+  } finally {
+    for (const b of others) setOff(b, false);
+  }
+}
 // A cleared id stays off the link until the snapshot that drops its card.
 let cleared = new Set();
 // The phone cards whose Full text is open, by id; a card that leaves drops out.
@@ -523,10 +536,7 @@ const speaker = new Speaker();
 let speakingEl = null; // the card whose portrait shows the waves
 let frameId = 0;
 let stillTimer = 0;
-let wasState = null;
 let revealed = false; // a focus request named an ended card, so the ended cards show
-let launchDir = null;
-let dirAsk = 0; // the latest get_launch_dir request; an older answer is dropped
 
 // The empty state stands in for the wall while nothing runs. With only ended
 // cards it still does, and offers to clear them, until a focus request asks
@@ -537,38 +547,10 @@ const visibleCards = () => (showsCards() ? latest.cards : []);
 function paintEmpty(quiet) {
   empty.hidden = !quiet;
   wall.hidden = quiet; // it holds no card then
-  paintStart();
   const n = latest.state === "ended" ? toClear().length : 0;
   clearEnded.hidden = n === 0 || !inTauri;
   setText(clearEnded, n ? clearLabel(n) : "");
 }
-
-function paintStart() {
-  const label = startLabel(launchDir);
-  setText(startButton, label);
-  startButton.title = label;
-}
-
-// The launch folder, read again each time the empty state comes back and,
-// while it shows, each time the window does (it hides rather than closes, so
-// a prefs.json edit lands meanwhile). Its answer changes the label only.
-function readLaunchDir() {
-  if (!inTauri) return;
-  const ask = ++dirAsk;
-  window.__TAURI__.core.invoke("get_launch_dir").then(
-    (dir) => {
-      if (ask !== dirAsk) return;
-      launchDir = dir;
-      paintStart();
-    },
-    () => {},
-  );
-}
-const rereadLaunchDir = () => {
-  if (!empty.hidden && !document.hidden) readLaunchDir();
-};
-addEventListener("focus", rereadLaunchDir);
-document.addEventListener("visibilitychange", rereadLaunchDir);
 
 // Everything session-derived goes in as text; the badge and branch icon are
 // markup built from constants.
@@ -933,8 +915,6 @@ function render(snapshot) {
   const now = Date.now();
   const state = wallState(sessions);
   if (state !== "ended") revealed = false;
-  if (state !== wasState && state !== "cards") readLaunchDir();
-  wasState = state;
   paintTally();
   paintLimits(now);
   const cards = sessions.map((s) => card(s, cast, now, request, native));

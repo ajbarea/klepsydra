@@ -707,7 +707,7 @@ t kill-pane -t "$p"
 
 out=$(bash "$launch" bogus 2>&1); rc=$?
 check "unknown command: exit 1" "$rc" "1"
-check "unknown command: says so" "$out" "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]] | models | engines | voices | jump|end|interrupt|wrapup SOCKET PANE PID START"
+check "unknown command: says so" "$out" "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]] | models | engines | voices | recover | jump|end|interrupt|wrapup SOCKET PANE PID START"
 check "unknown command: no tab" "$(tabs)" "1"
 
 # #273: the tray's Voices change runs the installed fleet voices at once, with
@@ -720,6 +720,31 @@ out=$(FLEET_BIN="$work/fbin" bash "$launch" voices everyone 2>&1); rc=$?
 check "#273: a mode argument is refused before anything runs" "$rc $(wc -l <"$work/fleet.calls")" "1 1"
 out=$(FLEET_BIN="$work/nofleet" bash "$launch" voices 2>&1); rc=$?
 check "#273: without the fleet installed it says so" "$rc $out" "1 The fleet commands are not installed (make install-fleet)."
+
+# #625: Ignite the forge answers with recover's plan (a dry run), then runs
+# fleet recover on its own, since its launches are a minute apart.
+cat >"$work/fbin/fleet" <<EOS
+#!/usr/bin/env bash
+printf "[%s]\\n" "\$*" >>"$work/fleet.calls"
+[[ \$* == "recover --dry-run" ]] && { echo "would recover: alpha (session x)"; echo "would start: orchestrator (a new session)"; echo "log line" >&2; }
+exit 0
+EOS
+: >"$work/fleet.calls"
+out=$(FLEET_BIN="$work/fbin" bash "$launch" recover 2>&1); rc=$?
+for _ in $(seq 50); do (( $(wc -l <"$work/fleet.calls") >= 2 )) && break; sleep 0.1; done
+check "#625: recover answers with the plan alone, on one line, and opens no tab" "$rc|$out|$(tabs)" "0|would recover: alpha (session x)	would start: orchestrator (a new session)|1"
+check "#625: the dry run first, then fleet recover itself" "$(tr '\n' ' ' <"$work/fleet.calls")" "[recover --dry-run] [recover] "
+mkdir -p "$work/fstate"; ( exec 9>"$work/fstate/.recover.lock"; flock 9; exec sleep 30 ) & lockholder=$!
+for _ in $(seq 50); do flock -n "$work/fstate/.recover.lock" true || break; sleep 0.1; done
+: >"$work/fleet.calls"
+out=$(FLEET_STATE="$work/fstate" FLEET_BIN="$work/fbin" bash "$launch" recover 2>&1); rc=$?
+check "#625: a second click while recover runs says so and starts nothing" "$rc|$out|$(wc -l <"$work/fleet.calls")" "1|fleet recover is already running; the cards show what it brings back.|0"
+kill "$lockholder" 2>/dev/null; wait "$lockholder" 2>/dev/null
+out=$(FLEET_BIN="$work/fbin" bash "$launch" recover now 2>&1); rc=$?
+check "#625: an argument is refused" "$rc $out" "1 usage: klepsydra-launch.sh recover"
+printf '#!/usr/bin/env bash\nexit 1\n' >"$work/fbin/fleet"
+out=$(FLEET_BIN="$work/fbin" bash "$launch" recover 2>&1); rc=$?
+check "#625: a dry run that fails starts nothing and says so" "$rc $out" "1 fleet recover --dry-run failed; see fleet log."
 
 # Another click holding the lock past its 10 s: the window is selected anyway.
 detach_all; : >"$WT_LOG"

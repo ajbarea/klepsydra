@@ -1,7 +1,7 @@
-// The wall with nothing running: Hesychia's empty state, its start button and,
+// The wall with nothing running: Hesychia's empty state, Ignite the forge and,
 // while only ended cards remain, a link that clears them.
 
-export const START = "Start a session";
+export const IGNITE = "Ignite the forge";
 
 /** "empty" with no sessions, "ended" when every one has ended, else "cards". */
 export function wallState(sessions) {
@@ -12,8 +12,25 @@ export function wallState(sessions) {
 /** The ended sessions' ids, in the reader's order. */
 export const endedIds = (sessions) => sessions.filter((s) => s.status === "ended").map((s) => s.session_id);
 
-/** The start button's label: the launch folder when known. */
-export const startLabel = (dir) => (typeof dir === "string" && dir.trim() ? `${START} in ${dir}` : START);
+/**
+ * What Ignite the forge says, from `fleet recover`'s plan (#625), its lines
+ * joined by tabs: who it brings back or starts, that Heph already runs, or why
+ * it starts no Heph.
+ */
+export function igniteNote(plan) {
+  const lines = String(plan ?? "").split(/[\n\t]/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return "fleet recover started; the cards show what it brings back.";
+  const unsure = lines.find((l) => l.startsWith("not recovered: orchestrator"));
+  if (unsure) return unsure;
+  const agents = lines.filter((l) => l.startsWith("would recover: ") && !l.startsWith("would recover: orchestrator")).length;
+  const heph = lines.some((l) => /^would (recover|start): orchestrator/.test(l));
+  const fresh = lines.some((l) => l.startsWith("would start: orchestrator"));
+  const them = agents ? `${agents} agent${agents === 1 ? "" : "s"}` : "";
+  if (heph && fresh) return them ? `Recovering ${them}; Heph starts fresh.` : "The forge is lit: Heph starts fresh.";
+  if (heph) return them ? `Recovering ${them} and Heph.` : "Recovering Heph.";
+  if (them) return `Recovering ${them}; Heph is already running.`;
+  return "The forge is already lit: Heph is running.";
+}
 
 export const clearLabel = (n) => `Clear ${n} ended session${n === 1 ? "" : "s"}`;
 

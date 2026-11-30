@@ -9,7 +9,7 @@
 #   fleet accounts        each config folder: its account and its room (* where a
 #                         new worker starts; workers prefer the first, Heph the last)
 #   fleet accounts sync   make the second config folder behave like ~/.claude
-#   fleet recover         after a hard shutdown, relaunch every agent whose session is gone
+#   fleet recover         relaunch every agent whose session is gone, and Heph (fresh when none is on record)
 #   fleet send PANE TEXT  send a message to the session in PANE so it is submitted (TEXT - reads stdin)
 #   fleet delegate [OPTIONS] TASK-FILE  hand read-only research, drafts, PR review or CI triage to agy or Copilot (fleet delegate --help)
 #   fleet headless NAME BRIEF [--budget USD] [--model M] [--repo DIR] [--wait]  run a job as `claude -p` on the API credit, capped (docs/headless.md); --status lists jobs and costs

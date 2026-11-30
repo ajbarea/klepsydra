@@ -437,9 +437,8 @@ button:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px
 .empty h2 { font: 700 28px/1.15 var(--title); letter-spacing: 0.04em; color: var(--ivory); }
 .empty h2:focus { outline: none; } /* focused only when the last card leaves (wall.js) */
 .empty-body { max-width: 34em; color: var(--text-dim); font-size: 15px; }
-/* A long launch_dir cuts short inside the window; the button's title holds all of it. */
 .empty-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--space-5) var(--space-9); max-width: 100%; margin-top: var(--space-5); }
-#start-session { min-width: 0; max-width: min(100%, 520px); padding: 13px 22px; font-size: 15px; overflow: hidden; text-overflow: ellipsis; }
+#start-session { min-width: 0; max-width: min(100%, 520px); padding: 18px 40px; font-size: 20px; letter-spacing: 0.02em; overflow: hidden; text-overflow: ellipsis; }
 /* Quiet beside the start button; 25 px tall, past the 24 px minimum target (WCAG 2.2, 2.5.8). */
 #clear-ended { padding: 6px 0; color: var(--text-dim); font-weight: 400; }
 #clear-ended:hover:not([aria-disabled="true"]) { color: var(--text); }

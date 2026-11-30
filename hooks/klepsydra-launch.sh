@@ -901,6 +901,25 @@ voices() {
   "$fleet" voices || fail "fleet voices failed; see fleet log."
 }
 
+# The wall's Ignite the forge (#625): `fleet recover` recovers what a restart
+# stopped, or starts a fresh Heph when there is nothing to bring back. Its
+# launches are a minute apart, so it runs on its own after this answers with
+# its plan (a dry run); the cards show each launch as it lands.
+# The plan comes back as one line, its lines joined by tabs, since the app
+# keeps only a call's last line.
+recover() {
+  local fleet=${FLEET_BIN:-$HOME/.local/bin}/fleet plan lock
+  lock=${FLEET_STATE:-$HOME/.local/state/fleet-orchestrator}/.recover.lock
+  [[ -x $fleet ]] || fail "The fleet commands are not installed (make install-fleet)."
+  if [[ -e $lock ]] && ! flock -n "$lock" true; then fail "fleet recover is already running; the cards show what it brings back."; fi
+  plan=$("$fleet" recover --dry-run 2>/dev/null) || fail "fleet recover --dry-run failed; see fleet log."
+  # Its launches outlive this call's wsl.exe, whose interop socket goes with
+  # it: init's own lives as long as the distro, so a new tab can still open.
+  [[ -S ${FLEET_INIT_INTEROP:-/run/WSL/1_interop} ]] && export WSL_INTEROP=${FLEET_INIT_INTEROP:-/run/WSL/1_interop}
+  setsid -f "$fleet" recover </dev/null >/dev/null 2>&1 || fail "fleet recover did not start."
+  printf '%s\n' "$plan" | paste -sd '\t' -
+}
+
 # Hand `target` (a folder or an https GitHub URL) to the desktop. On WSL that is
 # Explorer (it exits 1 even when it opened the target); natively xdg-open, which
 # must exist and, if it fails at once, fails the call. One still running after
@@ -950,6 +969,7 @@ case ${1:-} in
   models) (( $# == 1 )) || fail "usage: klepsydra-launch.sh models"; models ;;
   engines) (( $# == 1 )) || fail "usage: klepsydra-launch.sh engines"; engines ;;
   voices) (( $# == 1 )) || fail "usage: klepsydra-launch.sh voices"; voices ;;
+  recover) (( $# == 1 )) || fail "usage: klepsydra-launch.sh recover"; recover ;;
   folder) (( $# == 2 )) || fail "usage: klepsydra-launch.sh folder DIR"; folder "$2" ;;
   github) (( $# == 2 )) || fail "usage: klepsydra-launch.sh github URL"; github "$2" ;;
   link) (( $# == 2 )) || fail "usage: klepsydra-launch.sh link URL"; link "$2" ;;
@@ -957,5 +977,5 @@ case ${1:-} in
   end) (( $# == 5 )) || fail "usage: klepsydra-launch.sh end SOCKET PANE PID START"; end_session "$2" "$3" "$4" "$5" ;;
   wrapup) (( $# == 5 )) || fail "usage: klepsydra-launch.sh wrapup SOCKET PANE PID START"; wrapup "$2" "$3" "$4" "$5" ;;
   interrupt) (( $# == 5 )) || fail "usage: klepsydra-launch.sh interrupt SOCKET PANE PID START"; interrupt "$2" "$3" "$4" "$5" ;;
-  *) fail "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]] | models | engines | voices | jump|end|interrupt|wrapup SOCKET PANE PID START" ;;
+  *) fail "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]] | models | engines | voices | recover | jump|end|interrupt|wrapup SOCKET PANE PID START" ;;
 esac

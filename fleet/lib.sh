@@ -2193,10 +2193,11 @@ heph_asks() { # SID HEPH
 # The note a fresh orchestrator starts from: why it replaces the last one, where
 # its state is (HEPH.md, the queue), what the fleet does meanwhile, and AJ's
 # messages to the last one since HEPH.md was written.
-heph_note() { # WHY SID HEPH DOING
-  local asks
+heph_note() { # WHY SID HEPH DOING [FRESH: no session to replace]
+  local asks lead="; you replace it"
   asks=$(heph_asks "$2" "$3")
-  printf 'Fresh start: the orchestrator (Heph) %s; you replace it. Read %s first, then the "Running now" lines in %s/queue.md; %s Put anything below that changes the plan into HEPH.md now.\n\n' "$1" "$3" "$FLEET_BRIEFING" "$4"
+  [[ -n ${5:-} ]] && lead=""
+  printf 'Fresh start: the orchestrator (Heph) %s%s. Read %s first, then the "Running now" lines in %s/queue.md; %s Put anything below that changes the plan into HEPH.md now.\n\n' "$1" "$lead" "$3" "$FLEET_BRIEFING" "$4"
   printf "AJ's messages to the last orchestrator after HEPH.md was last written:\n%s\n" "${asks:-- (none)}"
 }
 

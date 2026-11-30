@@ -904,7 +904,7 @@ fn main() {
             launch::engines_status,
             launch::new_session_prefs,
             launch::set_new_session_default,
-            launch::get_launch_dir
+            launch::recover_fleet
         ])
         .setup(|app| {
             logging::start(app.handle());
