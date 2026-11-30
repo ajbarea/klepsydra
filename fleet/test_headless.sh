@@ -177,6 +177,7 @@ check "it starts from main, not the checkout's branch" "$(git -C "$repo" rev-par
 check "the prompt is the headless rules, then the brief" "$(head -n "$(wc -l <"$here/headless-rules.md")" "$work/rec/stdin" | cmp -s - "$here/headless-rules.md" && echo rules) $(tail -n 2 "$work/rec/stdin" | tr '\n' '|')" "rules Do the thing.|Second line.|"
 # shellcheck disable=SC2016 # backticks are the text sought
 check "the rules carry the marker, the foreground rule and the per-command lock" "$(grep -c 'starts with `FINAL REPORT:`' "$here/headless-rules.md") $(grep -c 'Never start a background job' "$here/headless-rules.md") $(grep -c 'flock -o -E 75 -w 420 /tmp/fleet-heavy.lock timeout 480 <one command>' "$here/headless-rules.md")" "1 1 1"
+check "the rules ask the job to log friction and list it in its final report" "$(grep -c '^6. Friction' "$here/headless-rules.md") $(grep -c 'ends with a `Friction:` list' "$here/headless-rules.md")" "1 1"
 env=$(cat "$work/rec/env")
 check "no key, token or profile reaches the child" "$(grep -cE '^(ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|ANTHROPIC_PROFILE|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_SESSION_ID|ANTHROPIC_BASE_URL)=' <<<"$env")" "0"
 check "it runs on the credit's config folder" "$(grep '^CLAUDE_CONFIG_DIR=' <<<"$env")" "CLAUDE_CONFIG_DIR=$work/api"
