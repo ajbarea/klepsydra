@@ -1,0 +1,126 @@
+{
+  "timePeriod": {
+    "year": 2026,
+    "month": 3
+  },
+  "user": "ajbarea",
+  "usageItems": [
+    {
+      "product": "Copilot",
+      "sku": "Copilot Premium Request",
+      "model": "Auto: Claude Haiku 4.5",
+      "unitType": "requests",
+      "pricePerUnit": 0.04,
+      "grossQuantity": 0.9,
+      "grossAmount": 0.036,
+      "discountQuantity": 0.9,
+      "discountAmount": 0.036,
+      "netQuantity": 0.0,
+      "netAmount": 0.0
+    },
+    {
+      "product": "Copilot",
+      "sku": "Copilot Premium Request",
+      "model": "Auto: GPT-5.3-Codex",
+      "unitType": "requests",
+      "pricePerUnit": 0.04,
+      "grossQuantity": 2.7,
+      "grossAmount": 0.108,
+      "discountQuantity": 2.7,
+      "discountAmount": 0.108,
+      "netQuantity": 0.0,
+      "netAmount": 0.0
+    },
+    {
+      "product": "Copilot",
+      "sku": "Copilot Premium Request",
+      "model": "Claude Haiku 4.5",
+      "unitType": "requests",
+      "pricePerUnit": 0.04,
+      "grossQuantity": 33.0,
+      "grossAmount": 1.32,
+      "discountQuantity": 33.0,
+      "discountAmount": 1.32,
+      "netQuantity": 0.0,
+      "netAmount": 0.0
+    },
+    {
+      "product": "Copilot",
+      "sku": "Copilot Premium Request",
+      "model": "Claude Opus 4.6",
+      "unitType": "requests",
+      "pricePerUnit": 0.04,
+      "grossQuantity": 177.0,
+      "grossAmount": 7.08,
+      "discountQuantity": 177.0,
+      "discountAmount": 7.08,
+      "netQuantity": 0.0,
+      "netAmount": 0.0
+    },
+    {
+      "product": "Copilot",
+      "sku": "Copilot Premium Request",
+      "model": "Claude Sonnet 4.5",
+      "unitType": "requests",
+      "pricePerUnit": 0.04,
+      "grossQuantity": 46.74,
+      "grossAmount": 1.8696,
+      "discountQuantity": 46.74,
+      "discountAmount": 1.8696,
+      "netQuantity": 0.0,
+      "netAmount": 0.0
+    },
+    {
+      "product": "Copilot",
+      "sku": "Copilot Premium Request",
+      "model": "Claude Sonnet 4.6",
+      "unitType": "requests",
+      "pricePerUnit": 0.04,
+      "grossQuantity": 31.0,
+      "grossAmount": 1.24,
+      "discountQuantity": 31.0,
+      "discountAmount": 1.24,
+      "netQuantity": 0.0,
+      "netAmount": 0.0
+    },
+    {
+      "product": "Copilot",
+      "sku": "Copilot Premium Request",
+      "model": "Gemini 3.1 Pro",
+      "unitType": "requests",
+      "pricePerUnit": 0.04,
+      "grossQuantity": 5.0,
+      "grossAmount": 0.2,
+      "discountQuantity": 5.0,
+      "discountAmount": 0.2,
+      "netQuantity": 0.0,
+      "netAmount": 0.0
+    },
+    {
+      "product": "Copilot",
+      "sku": "Copilot Premium Request",
+      "model": "GPT-5.1-Codex-Mini",
+      "unitType": "requests",
+      "pricePerUnit": 0.04,
+      "grossQuantity": 0.66,
+      "grossAmount": 0.0264,
+      "discountQuantity": 0.66,
+      "discountAmount": 0.0264,
+      "netQuantity": 0.0,
+      "netAmount": 0.0
+    },
+    {
+      "product": "Copilot",
+      "sku": "Copilot Premium Request",
+      "model": "GPT-5.3-Codex",
+      "unitType": "requests",
+      "pricePerUnit": 0.04,
+      "grossQuantity": 3.0,
+      "grossAmount": 0.12,
+      "discountQuantity": 3.0,
+      "discountAmount": 0.12,
+      "netQuantity": 0.0,
+      "netAmount": 0.0
+    }
+  ]
+}
