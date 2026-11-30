@@ -113,7 +113,7 @@ reap() { # SID UNIT (job.json's, or empty)
       read -r -a st <<<"${mine##*) }"
       (( ${st[19]:-0} >= RUNNER_START )) || continue
       if [[ $sid =~ ^[1-9][0-9]*$ && ${st[3]} == "$sid" ]]; then left+=("$p"); continue; fi
-      env=$(proc_env "$p" /proc) || continue
+      env=$(proc_env "$p" /proc 2>/dev/null) || continue
       [[ $'\n'$env$'\n' == *$'\nKLEPSYDRA_HEADLESS=1\n'* && $'\n'$env$'\n' == *$'\nKLEPSYDRA_AGENT='"$JOB_NAME"$'\n'* ]] && left+=("$p")
     done
     (( ${#left[@]} )) || break
