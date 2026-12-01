@@ -8,7 +8,6 @@ is invented: session ids, titles, times and counts. Repos are public ones only.
 """
 
 import argparse
-import collections
 import heapq
 import json
 import random
@@ -280,8 +279,8 @@ def main():
     for t, kind in changes:
         open_prs += 1 if kind == "pr_open" else -1
         reviews.append([t, open_prs])
-    counted = collections.Counter(e["kind"] for ag in agents for e in ag["events"])
-    assert open_prs == 41 + counted["pr_open"] - counted["pr_merge"], "the open-PR series follows the PR events"
+    steps = [b[1] - a[1] for a, b in zip(reviews, reviews[1:])]
+    assert all(abs(d) == 1 for d in steps) and min(n for _, n in reviews) >= 0, "the open-PR series moves one PR at a time and never goes below none"
 
     holds.sort(key=lambda h: h["start"])
     waits.sort(key=lambda w: w["start"])

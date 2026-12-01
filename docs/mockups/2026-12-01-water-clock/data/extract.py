@@ -51,32 +51,40 @@ TOOL_NAMES = {"Bash", "Agent", "Task", "Monitor", "WebFetch", "WebSearch", "Skil
 REVIEW_SKILLS = {"code-review", "techne:elenchus", "elenchus", "security-review", "superpowers:requesting-code-review"}
 
 
-def tracked_by_git(path):
-    """True when PATH lies in a git work tree that would not ignore it."""
+def git_refusal(path):
+    """Why writing PATH could publish it, or None: it lies in a git work tree that
+    tracks it or does not ignore it, or git could not say (missing, or refusing
+    the folder). Only "not a git repository" lets a path outside any repo pass."""
     folder = os.path.dirname(os.path.abspath(path))
+    while folder and not os.path.isdir(folder):
+        folder = os.path.dirname(folder)
+    env = dict(os.environ, LC_ALL="C")
     try:
         inside = subprocess.run(["git", "-C", folder, "rev-parse", "--is-inside-work-tree"],
-                                capture_output=True, text=True, timeout=10)
-        if inside.returncode != 0 or inside.stdout.strip() != "true":
-            return False
-        ignored = subprocess.run(["git", "-C", folder, "check-ignore", "-q", "--no-index", os.path.abspath(path)],
-                                 capture_output=True, timeout=10)
-        return ignored.returncode != 0
-    except (OSError, subprocess.SubprocessError):
-        return True
+                                capture_output=True, text=True, timeout=10, env=env)
+        if inside.returncode != 0:
+            return None if "not a git repository" in inside.stderr else f"git could not check the folder: {inside.stderr.strip()}"
+        # Without --no-index: a tracked file counts as tracked, whatever the ignore rules say.
+        ignored = subprocess.run(["git", "-C", folder, "check-ignore", "-q", os.path.abspath(path)],
+                                 capture_output=True, timeout=10, env=env)
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"git could not check it: {e}"
+    return None if ignored.returncode == 0 else "git would track it (name it *.local.json, or write outside the repo)"
 
 
 def write_private(path, data):
     """Write DATA to PATH through a temp file git ignores like the result (*.local.json),
-    refusing any PATH (or temp name) a git work tree would track."""
+    refusing any PATH (or temp name) git_refusal() names a reason for."""
     folder = os.path.dirname(os.path.abspath(path)) or "."
+    why = git_refusal(path)
+    if why:
+        sys.exit(f"extract.py: refusing to write {path}: {why}")
     os.makedirs(folder, exist_ok=True)
-    if tracked_by_git(path):
-        sys.exit(f"extract.py: refusing to write {path}: git would track it (name it *.local.json, or write outside the repo)")
     fd, tmp = tempfile.mkstemp(dir=folder, prefix=".fleet-day.", suffix=".local.json")
     try:
-        if tracked_by_git(tmp):
-            sys.exit(f"extract.py: refusing to write {tmp}: git would track it")
+        why = git_refusal(tmp)
+        if why:
+            sys.exit(f"extract.py: refusing to write {tmp}: {why}")
         with os.fdopen(fd, "w") as f:
             json.dump(data, f, separators=(",", ":"))
         os.replace(tmp, path)
@@ -484,6 +492,10 @@ def main():
     ap.add_argument("--gh-owner", default="ajbarea")
     ap.add_argument("--no-gh", action="store_true")
     a = ap.parse_args()
+    # Before the extraction runs, not after: a refused path costs nothing.
+    why = git_refusal(a.out)
+    if why:
+        sys.exit(f"extract.py: refusing to write {a.out}: {why}")
 
     now = time.time()
     W1 = a.end or now
@@ -1075,7 +1087,6 @@ def main():
         "reviews": reviews,
         "gaps": gaps,
     }
-    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     write_private(a.out, out)
     ST["agents"] = len(agents)
     ST["lock_holds"] = len(lock_holds)

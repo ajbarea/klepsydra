@@ -1073,4 +1073,19 @@ test("the water clock's extraction refuses to write where git would track it, an
   } finally {
     rmSync(ok, { force: true });
   }
+  // A tracked file is refused even under a name the ignore rules match (git add -f).
+  const repo = mkdtempSync(join(tmpdir(), "klepsydra-forced-"));
+  try {
+    const git = (...args) => spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { encoding: "utf8" });
+    git("init", "-q");
+    writeFileSync(join(repo, ".gitignore"), "*.local.json\n");
+    writeFileSync(join(repo, "forced.local.json"), "{}");
+    git("add", "-f", "forced.local.json", ".gitignore");
+    const forced = write(join(repo, "forced.local.json"));
+    assert.notEqual(forced.status, 0, "a force-added *.local.json is still tracked");
+    assert.equal(readFileSync(join(repo, "forced.local.json"), "utf8"), "{}", "and is left as it was");
+    assert.equal(write(join(repo, "fresh.local.json")).status, 0, "an ignored, untracked name is written");
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
 });
