@@ -634,7 +634,7 @@ heavy_lock_check
 # from heavy.sh's run log. A waiter in line past FLEET_HEAVY_WAIT_WARN_MIN
 # minutes (60) warns.
 heavy_pool_check() {
-  local lock=${FLEET_HEAVY_LOCK:-/tmp/fleet-heavy.lock} log size n=1 k f rc pid est cur start rest t
+  local lock=${FLEET_HEAVY_LOCK:-/tmp/fleet-heavy.lock} log size n=1 k f rc pid est cur start rest t hb
   local held=() line=0 oldest=0 now=$EPOCHSECONDS warn_min=${FLEET_HEAVY_WAIT_WARN_MIN:-60} level=ok stats
   [[ $warn_min =~ ^[0-9]+$ ]] || warn_min=60
   [[ -L $lock ]] && lock=$(readlink -f -- "$lock")
@@ -642,9 +642,10 @@ heavy_pool_check() {
   size=$(FLEET_HEAVY_PROBE=1 FLEET_HEAVY_LOCK=$lock bash "$here/heavy.sh" 2>/dev/null </dev/null) || size=""
   [[ $size =~ slots=([0-9]+) ]] && n=${BASH_REMATCH[1]}
   [[ $size =~ cap_mib=([0-9]+)\ cpus=([0-9]+) ]] && size="$n slots (${BASH_REMATCH[1]} MiB cap, ${BASH_REMATCH[2]} CPUs)" || size="$n slots"
-  for (( k = 2; k <= n; k++ )); do
-    f=$lock.$k
-    [[ -f $f ]] || continue
+  # Every slot file there is: a caller sized for more slots than this shell may hold them.
+  for f in "$lock".[0-9]*; do
+    k=${f##*.}
+    [[ -f $f && $k =~ ^[0-9]+$ ]] || continue
     flock -n "$f" true 2>/dev/null; rc=$?
     (( rc == 1 )) || continue
     pid="" est="" cur="" start="" rest=""
@@ -655,16 +656,28 @@ heavy_pool_check() {
       held+=("slot $k held by the first in line, waiting")
     fi
   done
+  # A waiter is live while its ticket's heartbeat is fresh (heavy.sh rewrites it every poll);
+  # its name holds its arrival in microseconds.
   for t in "$lock.d"/w.*; do
-    [[ -e $t && -d /proc/${t##*.} ]] || continue
+    [[ -e $t ]] || continue
+    hb=""
+    { read -r hb _ <"$t"; } 2>/dev/null
+    [[ $hb =~ ^[0-9]+$ ]] || continue
+    (( now - hb <= 60 )) || continue
     line=$((line + 1))
     t=${t#"$lock.d"/w.}; t=${t%%.*}
+    [[ $t =~ ^[0-9]{16}$ ]] || continue
+    t=$(( 10#$t / 1000000 ))
     (( oldest == 0 || t < oldest )) && oldest=$t
   done
   (( line && (now - oldest) / 60 >= warn_min )) && level=warn
+  local logs=()
+  [[ -r $log.1 ]] && logs+=("$log.1")
+  logs+=("$log")
   stats=$(awk -F'\t' -v since=$((now - 86400)) '$1 >= since { n++; if ($3 > 0) { w++; s += $3; if ($3 > m) { m = $3; why = $7 } } }
     END { if (!n) { print "no runs logged"; exit }
-          printf "%d runs, %d waited %d min in all", n, w, s / 60; if (w) printf " (longest %d min, for %s)", m / 60, why }' "$log" 2>/dev/null)
+          printf "%d runs, %d waited %d min in all", n, w, s / 60; if (w) printf " (longest %d min, for %s)", m / 60, why }' \
+    "${logs[@]}" 2>/dev/null)
   local list=""
   (( ${#held[@]} )) && list=$(printf '%s; ' "${held[@]}")
   report "$level" "heavy pool" "$size; ${list}$line in line$( (( line )) && printf ' (first waiting %d min)' $(( (now - oldest) / 60 )) ); last 24 h: ${stats:-no run log}" lock="$lock"

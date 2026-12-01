@@ -560,7 +560,7 @@ check "the last 24 hours of waits, from the run log" "$(has "$(docpool)" 'last 2
 mkdir -p "$lock.d"; : >"$lock.2"
 FLEET_HEAVY_SLOTS=2 FLEET_HEAVY_CPUS=8 FLEET_HEAVY_LOCK="$lock" FLEET_HEAVY_LOG="$plog" FLEET_HEAVY_CGROUP=/none bash "$here/heavy.sh" sleep 30.6 2>/dev/null & h=$!
 for _ in $(seq 50); do [[ -s $lock.d/run.2 ]] && break; sleep 0.1; done
-printf 'x\n' >"$lock.d/w.$((EPOCHSECONDS - 3700)).000001.$$"
+printf '%s x\n' "$EPOCHSECONDS" >"$lock.d/w.$(( (EPOCHSECONDS - 3700) * 1000000 )).$$"
 out=$(docpool)
 check "a pool slot's holder is named with its target, age and memory" "$(has "$out" "slot 2 pid $h ([^:]*: sleep 30.6, 0 min, [0-9]* of ~[0-9]* MiB)")" "yes"
 check "a waiter in line past an hour warns" "$(has "$out" '^warn heavy pool: .*; 1 in line [(]first waiting 61 min[)]')" "yes"

@@ -341,10 +341,29 @@ open_slots=$(for l in /proc/"$second"/fd/*; do readlink "$l"; done 2>/dev/null |
 check "a waiter second in line holds no slot file open" "${second:+found} $open_slots" "found 0"
 wait "$q0" "$q1" "$q2"
 
-# A waiter that died (SIGKILL: no trap ran) keeps no place in the line.
+# A waiter that died (SIGKILL: no trap ran) keeps no place in the line, even
+# when its pid now belongs to another live process: its heartbeat went stale.
 printf 'dead\n' >"$pl.d/w.1000000000.000001.999999999"
+printf '%s reused\n' $((EPOCHSECONDS - 120)) >"$pl.d/w.1000000000000000.$$"
 check "a dead waiter's ticket holds no one up" "$(FLEET_HEAVY_SLOTS=1 timeout 10 bash -c 'pv echo past' 2>&1)" "past"
-check "and is cleared" "$(find "$pl.d" -name 'w.1000000000*' | wc -l)" "0"
+check "and is cleared, the reused pid's ticket too" "$(find "$pl.d" -name 'w.1000000000*' | wc -l)" "0"
+
+# A slot past this caller's own count, held for a caller sized for more, is busy:
+# a run sized for 2 slots does not take itself for alone beside it.
+mi 16384 2000
+flock -o "$pl.3" sleep 2 &
+s3=$!
+for _ in $(seq 50); do [[ $(slot_held "$pl.3") == held ]] && break; sleep 0.05; done
+out=$(FLEET_HEAVY_SLOTS=2 pv echo sized2 2>&1)
+wait "$s3"
+check "a slot past its own count, held, makes a run wait for memory" "$(grep -c ': memory: ' <<<"$out") $(grep -c '^sized2$' <<<"$out")" "1 1"
+mi 16384 12000
+
+# A flock that fails (not a busy slot) ends heavy.sh with its exit code, not a wait.
+mkdir -p "$work/badflock"
+printf '#!/bin/sh\nexit 66\n' >"$work/badflock/flock"; chmod +x "$work/badflock/flock"
+out=$(PATH="$work/badflock:$PATH" pv echo never 2>&1); rc=$?
+check "a failing flock: exit 2, saying so" "$rc $(grep -c 'flock failed (exit 66)' <<<"$out") $(grep -c '^never$' <<<"$out")" "2 1 0"
 
 # Draining: the first in line keeps each slot that frees while it waits, so a
 # run too big to fit beside others is not overtaken by bare flocks on slot 1.
@@ -391,18 +410,21 @@ rm -f -- "${pl:?}.d"
 mv "$work/pool-d-real" "$pl.d"
 
 
-# The log keeps its last 2000 lines once past 4000, but only a log of heavy.sh's
-# own lines: one aimed at another file is appended to, never cut.
+# Past 2000 lines a .tsv log moves to LOG.1 (a rename: nothing is cut), and the
+# estimate still reads it; a log not named .tsv is only appended to.
 rl="$work/rot.tsv"
-awk 'BEGIN { for (i = 1; i <= 4001; i++) printf "%d\t2\t0\t1\t5\t0\t-\tklepsydra: r%d\n", 1000 + i, i }' >"$rl"
+awk 'BEGIN { for (i = 1; i <= 2000; i++) printf "%d\t2\t0\t1\t%d\t0\t-\tklepsydra: %s\n", 1000 + i, (i == 1 ? 777 : 5), (i == 1 ? "big" : "r" i) }' >"$rl"
 PLOG=$rl pv true 2>/dev/null
-check "a heavy.sh log past 4000 lines keeps its last 2000, the new line among them" "$(wc -l <"$rl") $(head -1 "$rl" | cut -f8) $(tail -n 1 "$rl" | cut -f8)" "2000 klepsydra: r2003 klepsydra: true"
-{ echo "my notes"; awk 'BEGIN { for (i = 1; i <= 4001; i++) printf "%d\t2\t0\t1\t5\t0\t-\tklepsydra: r%d\n", 1000 + i, i }'; } >"$rl"
-PLOG=$rl pv true 2>/dev/null
-check "a log with a line not its own is never cut" "$(wc -l <"$rl") $(head -1 "$rl")" "4003 my notes"
-awk 'BEGIN { for (i = 1; i <= 4001; i++) printf "%d\t2\t0\t1\t5\t0\t-\tklepsydra: r%d\n", 1000 + i, i }' >"$work/rot.txt"
-PLOG=$work/rot.txt pv true 2>/dev/null
-check "nor is one not named .tsv" "$(wc -l <"$work/rot.txt")" "4002"
+check "a log at 2000 lines moves whole to LOG.1, the new line with it" "$([[ -e $rl ]] && echo there || echo moved) $(wc -l <"$rl.1")" "moved 2001"
+: >"$pl.d/run.2"
+# shellcheck disable=SC2016 # expanded by the command's shell
+PLOG=$rl pv bash -c 'touch "$1"; sleep 1' _ "$work/rot.up" 2>/dev/null &
+rp=$!
+up "$work/rot.up"
+read -r _ re _ <"$pl.d/run.2"
+wait "$rp"
+check "and the estimate still reads LOG.1 (an unknown target: the default)" "$re" "1536"
+check "a log not named .tsv is never moved" "$(awk 'BEGIN { for (i = 1; i <= 2000; i++) print i "\t2\t0\t1\t5\t0\t-\tk: x" }' >"$work/rot.txt"; PLOG=$work/rot.txt pv true 2>/dev/null; wc -l <"$work/rot.txt")" "2001"
 
 # The wall's history (klepsydra#656): JSON lines a reader can parse, written
 # only where the history folder exists.
@@ -424,8 +446,18 @@ check "the waiter wrote queued, then ran, with one id and its session" \
 check "ran carries wait <= hold <= t, its slot, peak, rc, what it waited for and the target" \
   "$(jq -r 'select(.e == "ran" and .sid != "") | "\(.k) \(.wait <= .hold and .hold <= .t) \(.slot > 0) \(.peak_mib >= 0) \(.rc) \(.waited_for) \(.target | endswith("echo \"a \\\"quoted\\\" \\\\ target\""))"' "$hf")" \
   "lock true true true 0 memory true"
+FLEET_HEAVY_SLOTS=1 pv sleep 3 2>/dev/null &
+hl1=$!
+for _ in $(seq 50); do [[ $(slot_held "$pl") == held ]] && break; sleep 0.05; done
+FLEET_HEAVY_SLOTS=1 CLAUDE_CODE_SESSION_ID=1b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d pv true 2>/dev/null &
+hl2=$!
+for _ in $(seq 50); do [[ -n $(find "$pl.d" -name 'w.*') ]] && break; sleep 0.1; done
+pkill -TERM -P "$hl2" -x timeout 2>/dev/null
+wait "$hl1" "$hl2" 2>/dev/null
+check "a waiter stopped in line closes its queued line with a left one" \
+  "$(jq -r 'select(.sid == "1b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d") | "\(.e) \(.rc // "")"' "$hf" | tr '\n' ' ')" "queued  left 143 "
 check "a run that did not wait writes ran only, with no session outside Claude Code" \
-  "$(jq -r 'select(.sid == "") | "\(.e) \(.waited_for)"' "$hf" | tr '\n' ' ')" "ran  "
+  "$(jq -r 'select(.target | test("touch")) | "\(.e) \(.sid) \(.waited_for)"' "$hf" | tr '\n' ' ')" "ran   "
 n0=$(wc -l <"$hf")
 : >"$hf.full"
 pv true 2>/dev/null

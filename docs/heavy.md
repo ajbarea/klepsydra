@@ -13,7 +13,8 @@ scripts and other repos' Makefiles still count as a run. Slots 2 to N are
 `/tmp/fleet-heavy.lock.2` and up. N is the tightest memory cap over the caller
 (MemTotal and every enclosing cgroup's `memory.max`) divided by
 `FLEET_HEAVY_SLOT_MIB`, at most half the CPUs it may use and at most
-`FLEET_HEAVY_SLOTS`, at least 1. `fleet doctor` shows the size.
+`FLEET_HEAVY_SLOTS`, at least 1. A caller with a smaller N still counts a slot
+past it as busy when another caller holds it. `fleet doctor` shows the size.
 
 ## Admission
 
@@ -34,10 +35,12 @@ beside it.
 ## The line
 
 Waiters hold tickets in `/tmp/fleet-heavy.lock.d` and start in the order they
-came. Only the first in line takes slots. While it waits for memory it keeps
-each slot that frees, so a large run is not overtaken by smaller ones. It says
-what it waits for (a slot, memory, pressure, or its place in line) and says
-again when the reason changes.
+came. A ticket is live while its heartbeat, rewritten every poll, is fresh, so
+a waiter killed outright holds no place even if its pid is reused. Only the
+first in line takes slots. While it waits for memory it keeps each slot that
+frees, so no later heavy.sh run overtakes it; on slot 1 it waits in the
+kernel's queue beside bare flocks. It says what it waits for (a slot, memory,
+pressure, or its place in line) and says again when the reason changes.
 
 ## The log
 
@@ -46,10 +49,11 @@ Each run appends one tab-separated line to
 time, slot, seconds waited, seconds run, peak MiB, exit code, what it waited
 for, and the target (`repo: command`). Peak memory is the PSS (anon plus shmem)
 summed over the run's process group and every process descended from it,
-sampled every `FLEET_HEAVY_SAMPLE_S` seconds. Past 4000 lines the log keeps
-its last 2000. The wall reads the same runs from JSON lines in
+sampled every `FLEET_HEAVY_SAMPLE_S` seconds; a daemon that detaches (a tmux
+server) escapes the measure. Past 2000 lines the log moves to `heavy-runs.tsv.1`,
+which the estimate still reads. The wall reads the same runs from JSON lines in
 `$KLEPSYDRA_DIR/history/YYYY-MM-DD.jsonl` (#656): `queued` when a run must wait,
-`ran` when it ends.
+`ran` when it ends, `left` when a waiter is stopped in line.
 
 ## What it keeps from the single lock
 
