@@ -259,6 +259,7 @@ EOF
 # Differential: each command runs in real bash against stub gh, git, cat, grep
 # and nice; the gate must say "opens a PR" exactly when bash ran gh pr create.
 mkdir -p "$work/diffbin"
+# shellcheck disable=SC2016 # the stub's own $1 and $a expand when it runs
 printf '#!/bin/sh\nfor a; do [ "$a" = --help ] && exit 0; done\n[ "$1" = pr ] && { [ "$2" = create ] || [ "$2" = new ]; } && echo PRCREATE >>"%s"\nexit 0\n' "$work/diff.log" >"$work/diffbin/gh"
 printf '#!/bin/sh\nexit 0\n' | tee "$work/diffbin/git" "$work/diffbin/cat" "$work/diffbin/grep" >/dev/null
 printf '#!/bin/sh\nexec "$@"\n' >"$work/diffbin/nice"
