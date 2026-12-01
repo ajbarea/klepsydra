@@ -929,9 +929,9 @@ for e in "${ENGINES[@]}"; do
   # checked too (the timer's environment has none).
   if [[ $e == agy ]]; then
     list=$(cat -- "$snap")
-    pick=${FLEET_AGY_MODEL:-$(eng_pick_model agy "$list")}
-    if [[ -n ${FLEET_AGY_MODEL-} ]] && ! grep -qxF -- "$pick" <<<"$list"; then
-      report warn "model agy" "FLEET_AGY_MODEL $pick is not in its model list: agy delegates fail with it" model="$pick"
+    pick=$(eng_pick_model agy "$list")
+    if [[ -n ${FLEET_AGY_MODEL-} ]] && ! grep -qxF -- "$FLEET_AGY_MODEL" <<<"$list"; then
+      report warn "model agy" "FLEET_AGY_MODEL $FLEET_AGY_MODEL is not in its model list: agy delegates fail with it" model="$FLEET_AGY_MODEL"
     elif ! grep -qxF -- "$ENG_AGY_MODEL" <<<"$list"; then
       if grep -qxF -- "$pick" <<<"$list"; then
         report warn "model agy" "$ENG_AGY_MODEL (fleet/engines.sh) is gone: delegates run on $pick, unmeasured; see docs/engines.md" model="$pick"
@@ -939,7 +939,7 @@ for e in "${ENGINES[@]}"; do
         report warn "model agy" "$ENG_AGY_MODEL (fleet/engines.sh) is gone and no Gemini -high replaces it: agy delegates fail" model="$pick"
       fi
     else
-      report ok "model agy" "$pick" model="$pick"
+      report ok "model agy" "$pick${FLEET_AGY_MODEL:+ (this shell: FLEET_AGY_MODEL $FLEET_AGY_MODEL)}" model="${FLEET_AGY_MODEL:-$pick}"
     fi
   fi
 done

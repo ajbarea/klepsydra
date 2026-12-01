@@ -67,7 +67,7 @@ eng_pick_model() { # ENGINE LIST
   case $1 in
     agy)
       if [[ -n $list ]] && ! grep -qxF -- "$ENG_AGY_MODEL" <<<"$list"; then
-        pick=$(grep -E '^gemini-[0-9][0-9.]*-.*-high$' <<<"$list" | awk -F- '{ print $2 "\t" $0 }' |
+        pick=$(grep -E '^gemini-[0-9][0-9.]*-(.*-)?high$' <<<"$list" | awk -F- '{ print $2 "\t" $0 }' |
           LC_ALL=C sort -t $'\t' -k1,1V -k2,2 | tail -n 1 | cut -f2)
       fi
       printf '%s' "${pick:-$ENG_AGY_MODEL}"

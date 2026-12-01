@@ -4519,6 +4519,10 @@ check "doctor: #636 a FLEET_AGY_MODEL agy no longer lists is a warning" "$(mmode
   "warn model agy: FLEET_AGY_MODEL gemini-3.8-flash-high is not in its model list: agy delegates fail with it"
 check "doctor: #636 the measured model gone is a warning that names the unmeasured pick" "$(mmodel $'gemini-5-a-high\ngemini-5-a-low')" \
   "warn model agy: gemini-4-hydrogen-high (fleet/engines.sh) is gone: delegates run on gemini-5-a-high, unmeasured; see docs/engines.md"
+check "doctor: #636 a listed FLEET_AGY_MODEL is named beside the pick" "$(mmodel "$hyd" FLEET_AGY_MODEL=gemini-4-hydrogen-low)" \
+  "ok   model agy: gemini-4-hydrogen-high (this shell: FLEET_AGY_MODEL gemini-4-hydrogen-low)"
+check "doctor: #636 a listed override does not hide that the measured model is gone" "$(mmodel $'gemini-5-a-high\ngemini-5-a-low' FLEET_AGY_MODEL=gemini-5-a-low)" \
+  "warn model agy: gemini-4-hydrogen-high (fleet/engines.sh) is gone: delegates run on gemini-5-a-high, unmeasured; see docs/engines.md"
 check "doctor: #636 and with no Gemini -high left, delegates fail" "$(mmodel $'gemini-5-a-low\nclaude-sonnet-4-6')" \
   "warn model agy: gemini-4-hydrogen-high (fleet/engines.sh) is gone and no Gemini -high replaces it: agy delegates fail"
 # The parsers, on what the engines really print and store (agy `agy models` 11-23; Copilot CLI 1.0 data.db).

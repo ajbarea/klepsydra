@@ -243,7 +243,7 @@ check "an empty box prompt is no echo" "$(eng_answer agy $'────\n> ask\n
 echo "agy's model, picked from its own list at call time (#636)"
 check "the measured model while agy lists it" "$(eng_model agy research)" "gemini-4-hydrogen-high"
 check "a retired one falls to the highest Gemini version's -high, never -xhigh, whatever the list order" \
-  "$(FLEET_AGY_MODELS=$'gemini-9-y-high\ngemini-10-x-high\ngemini-10-x-xhigh\ngemini-4.5-z-high' eng_model agy research) $(FLEET_AGY_MODELS=$'gemini-4.5-z-high\ngemini-4-pro-high' eng_model agy research)" "gemini-10-x-high gemini-4.5-z-high"
+  "$(FLEET_AGY_MODELS=$'gemini-9-y-high\ngemini-10-x-high\ngemini-10-x-xhigh\ngemini-4.5-z-high' eng_model agy research) $(FLEET_AGY_MODELS=$'gemini-4.5-z-high\ngemini-4-pro-high' eng_model agy research) $(FLEET_AGY_MODELS=$'gemini-5-high\ngemini-4-pro-high' eng_model agy research)" "gemini-10-x-high gemini-4.5-z-high gemini-5-high"
 check "never a non-Gemini id: with no Gemini -high left, the measured model (the doctor warns)" \
   "$(FLEET_AGY_MODELS=$'gemini-5-a-low\nclaude-sonnet-4-6\nfoo-high' eng_model agy research)" "gemini-4-hydrogen-high"
 printf '%s\n' '#!/usr/bin/env bash' 'exit 1' >"$work/bin/agy-nolist"; chmod +x "$work/bin/agy-nolist"

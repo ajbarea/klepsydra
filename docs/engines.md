@@ -58,7 +58,7 @@ When a new model appears:
    evidence in the table above.
 
 agy runs on `ENG_AGY_MODEL` while `agy models` lists it. Once agy retires it,
-each call picks the Gemini `-high` with the highest version number from the live
+each call picks the Gemini `-high` (gemini-<version>-…-high or gemini-<version>-high) with the highest version from the live
 list (never a non-Gemini id), and the doctor warns until a measured model is set:
 
     warn model agy: gemini-4-hydrogen-high (fleet/engines.sh) is gone: delegates run on gemini-5-a-high, unmeasured; see docs/engines.md
