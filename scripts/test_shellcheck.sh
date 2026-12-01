@@ -149,9 +149,16 @@ chmod +x "$work/crash-shellcheck"
 check "CI prints output that is not JSON as it is, and keeps its exit status" \
   "$(run SHELLCHECK_BIN="$work/crash-shellcheck" CI=true -- -x "$small")" "shellcheck: internal error
 rc=137"
+# JSON of another shape (an object with no comments list) is printed as it came.
+printf '%s\n' '#!/usr/bin/env bash' "echo '{\"line\":1}'" 'exit 1' >"$work/array-shellcheck"
+chmod +x "$work/array-shellcheck"
+check "CI prints JSON without a comments list as it is" \
+  "$(run SHELLCHECK_BIN="$work/array-shellcheck" CI=true -- -x "$small")" '{"line":1}
+rc=1'
 # Without jq: gcc lines, said once on stderr.
 mkdir -p "$work/nojq"
-for d in /usr/local/bin /usr/bin /bin; do
+IFS=: read -r -a pathdirs <<<"$PATH"
+for d in "${pathdirs[@]}"; do
   for f in "$d"/*; do [[ ${f##*/} == jq || -e $work/nojq/${f##*/} || -L $work/nojq/${f##*/} ]] || ln -s -- "$f" "$work/nojq/"; done
 done
 check "CI without jq asks for gcc and says why" "$(run PATH="$work/nojq" CI=true -- -x "$small")" "note: no jq, so findings print as gcc lines, without GitHub annotations
