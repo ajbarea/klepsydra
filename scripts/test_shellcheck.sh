@@ -141,5 +141,22 @@ rc=0"
 check "CI respects -P/tmp/f (f in value, not format)" "$(run CI=true -- -P/tmp/f "$small")" "checked: -f json1 -P/tmp/f -- $small
 rc=0"
 
+check "CI respects --format gcc as two words, and an abbreviated --form=gcc" \
+  "$(run CI=true -- --format gcc "$small" | head -1) $(run CI=true -- --form=gcc "$small" | head -1)" "checked: --format gcc -- $small checked: --form=gcc -- $small"
+# Output that is not JSON (a crash) is printed as it came, with the checker's exit status.
+printf '%s\n' '#!/usr/bin/env bash' 'echo "shellcheck: internal error"' 'exit 137' >"$work/crash-shellcheck"
+chmod +x "$work/crash-shellcheck"
+check "CI prints output that is not JSON as it is, and keeps its exit status" \
+  "$(run SHELLCHECK_BIN="$work/crash-shellcheck" CI=true -- -x "$small")" "shellcheck: internal error
+rc=137"
+# Without jq: gcc lines, said once on stderr.
+mkdir -p "$work/nojq"
+for d in /usr/local/bin /usr/bin /bin; do
+  for f in "$d"/*; do [[ ${f##*/} == jq || -e $work/nojq/${f##*/} || -L $work/nojq/${f##*/} ]] || ln -s -- "$f" "$work/nojq/"; done
+done
+check "CI without jq asks for gcc and says why" "$(run PATH="$work/nojq" CI=true -- -x "$small")" "note: no jq, so findings print as gcc lines, without GitHub annotations
+checked: -f gcc -x -- $small
+rc=0"
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))

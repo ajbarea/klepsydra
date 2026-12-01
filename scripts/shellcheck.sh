@@ -124,6 +124,7 @@ run_sc() { # [FLAGS_AND_FILES...]
     return
   fi
   if ! command -v jq >/dev/null 2>&1; then
+    printf 'note: no jq, so findings print as gcc lines, without GitHub annotations\n' >&2
     "${sc[@]}" -f gcc "$@"
     return
   fi
