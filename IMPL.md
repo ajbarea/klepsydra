@@ -13,7 +13,7 @@ shows in `fleet accounts`, the review cost per engine in `fleet prs`.
   >100 PRs, bad cap/TTL/timeout). Counts a PR when any engine label (any case)
   is agy/copilot, whoever opened it. `unlabelled`: AJ's solo-repo PRs since
   2026-12-01. `labels`: solo sisters only.
-- Gates: hooks/klepsydra-pr-gate.sh (shlex-split commands; gh pr create|new
+- Gates: hooks/klepsydra-pr-gate.sh (its own bash word scanner; gh pr create|new
   needs `--label engine:<own>` and `fleet prs --cap` read fresh; gh api
   /pulls writes and createPullRequest denied). agy: the adapter sources it
   (PreToolUse timeout 15 s, decision before the card update). Copilot:
@@ -32,9 +32,13 @@ shows in `fleet accounts`, the review cost per engine in `fleet prs`.
   (newlines, comments, heredocs, $(...), reserved words, redirects); a
   differential test runs 32 commands in real bash with a stub gh and the gate
   agrees on all. CI red on guards-reach (copilot.json unlisted): listed.
+- r4 (1 Blocking: heredoc in $(...) with an apostrophe hid later commands):
+  substitutions scanned recursively, heredoc-aware; an unclosed scan that
+  names a PR denies (fail closed); command on fd 3; 146-row corpus in
+  fleet/fixtures/pr-gate-corpus.txt agrees with bash.
 
 ## Next
-- Round 4, fresh Opus reader; repeat until clean.
+- Round 5, fresh Opus reader; repeat until clean.
 - After merge: `fleet install --hooks` puts both hooks live.
 - ldqis/ldqis holds four engine labels from the headless run (needs-you).
 
