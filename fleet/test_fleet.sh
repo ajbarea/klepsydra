@@ -4510,6 +4510,15 @@ rm -rf -- "${models_dir:?}"; mkdir -p "$models_dir"; : >"$work/agy-calls"
 mdoc "" FLEET_AGY="$work/fail-agy" FLEET_MODELS_EVERY_S=3600 >/dev/null
 check "doctor: #513 with no list yet, a failing lister is not asked on every run" \
   "$(mdoc "" FLEET_AGY="$work/fail-agy" FLEET_MODELS_EVERY_S=3600; wc -l <"$work/agy-calls")" $'warn models agy: its model list could not be read (asked WHEN): changes go unseen\n1'
+# #636: the model delegate would use, checked against the recorded list.
+mmodel() { mdoc "$@" >/dev/null; env HOME="$work/enghome" FLEET_AGY=/bin/true FLEET_COPILOT=/bin/true FLEET_HOOK_DIR="$here/../hooks" \
+  FLEET_MODELS_DIR="$models_dir" FLEET_MODELS_EVERY_S=3600 FLEET_AGY_MODELS="$1" "${@:2}" bash "$here/doctor.sh" 2>/dev/null | grep -E '^(ok|warn|FAIL) +model agy:'; }
+hyd=$'gemini-4-hydrogen-high\ngemini-4-hydrogen-xhigh\ngemini-4-hydrogen-low'
+check "doctor: #636 the default picked from agy's list is ok" "$(mmodel "$hyd")" "ok   model agy: gemini-4-hydrogen-high"
+check "doctor: #636 a FLEET_AGY_MODEL agy no longer lists is a warning" "$(mmodel "$hyd" FLEET_AGY_MODEL=gemini-3.8-flash-high)" \
+  "warn model agy: not in its model list: default gemini-3.8-flash-high (FLEET_AGY_MODEL): agy delegates fail with it"
+check "doctor: #636 a fallback agy no longer lists is a warning (it runs when the list cannot be read)" "$(mmodel $'gemini-5-a-high\ngemini-5-a-low')" \
+  "warn model agy: not in its model list: fallback gemini-4-hydrogen-high (fleet/engines.sh): agy delegates fail with it"
 # The parsers, on what the engines really print and store (agy `agy models` 11-23; Copilot CLI 1.0 data.db).
 # shellcheck disable=SC2016 # the stub's $1 is its own
 printf '%s\n' '#!/usr/bin/env bash' '[[ $1 == models ]] || exit 2' "printf 'Fetching available models...\\n'" \

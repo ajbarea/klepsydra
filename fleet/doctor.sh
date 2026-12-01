@@ -923,6 +923,20 @@ for e in "${ENGINES[@]}"; do
   else
     report ok "models $e" "$count models" count="$count"
   fi
+  # The model delegate would pick (#636), checked against the recorded list: an
+  # override or the fallback (used when the list cannot be read) that the engine
+  # no longer offers makes every call fail.
+  if [[ $e == agy ]]; then
+    list=$(cat -- "$snap") gone=""
+    if [[ -n ${FLEET_AGY_MODEL-} ]]; then pick=$FLEET_AGY_MODEL; else pick=$(eng_pick_model agy "$list"); fi
+    grep -qxF -- "$pick" <<<"$list" || gone+="default $pick (FLEET_AGY_MODEL); "
+    grep -qxF -- "$ENG_AGY_FALLBACK" <<<"$list" || gone+="fallback $ENG_AGY_FALLBACK (fleet/engines.sh); "
+    if [[ -n $gone ]]; then
+      report warn "model agy" "not in its model list: ${gone%; }: agy delegates fail with it" model="$pick"
+    else
+      report ok "model agy" "$pick" model="$pick"
+    fi
+  fi
 done
 # Every PR a fleet lane opens carries engine:<agy|copilot|opus|sonnet> (#618):
 # the review cap counts free-engine PRs by it and `fleet prs` costs each engine's

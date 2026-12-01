@@ -41,10 +41,33 @@ eng_bin() {
 }
 eng_has() { command -v "$(eng_bin "$1")" >/dev/null 2>&1; }
 
-# One model per engine until a kind earns another; --model overrides.
+# One model per engine until a kind earns another; --model overrides. agy retires
+# model ids (#636: gemini-3.8-flash-high went in 12-2026 and every call failed), so
+# its model is picked from its own list at call time: FLEET_AGY_MODEL if set, else
+# eng_pick_model over `eng_models agy`, else ENG_AGY_FALLBACK when no list is read.
+ENG_AGY_FALLBACK=gemini-4-hydrogen-high
 eng_model() { # ENGINE KIND
   case $1 in
-    agy) printf 'gemini-3.8-flash-high' ;;
+    agy)
+      if [[ -n ${FLEET_AGY_MODEL-} ]]; then printf '%s' "$FLEET_AGY_MODEL"; return; fi
+      eng_pick_model agy "$(eng_models agy 2>/dev/null)"
+      ;;
+    copilot) printf 'auto' ;;
+  esac
+}
+
+# The default model out of LIST (one id a line), in order: the newest Gemini
+# family's -high, any -high, the first id; an empty LIST gives the fallback.
+# -xhigh is never a -high match (the hyphen is part of the pattern).
+eng_pick_model() { # ENGINE LIST
+  local list=$2 pick
+  case $1 in
+    agy)
+      pick=$(grep -E '^gemini-.*-high$' <<<"$list" | sort -V | tail -n 1)
+      [[ -n $pick ]] || pick=$(grep -m1 -E -- '-high$' <<<"$list")
+      [[ -n $pick ]] || pick=$(grep -m1 . <<<"$list")
+      printf '%s' "${pick:-$ENG_AGY_FALLBACK}"
+      ;;
     copilot) printf 'auto' ;;
   esac
 }
