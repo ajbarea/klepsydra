@@ -441,7 +441,7 @@ t kill-window -t "$p"
 
 # #573 review: the old limit banner over AJ's line is no sign the Enter landed.
 : >"$FLEET_LOG"
-p=$(pane typed_slow "{\"above\":[\"work\",\"$LIMIT\"],\"submit_delay\":3}"); settle
+p=$(pane typed_slow "{\"above\":[\"work\",\"$LIMIT\"],\"submit_delay\":6}"); settle
 t send-keys -t "$p" -l "AJ: a slow Enter"; settle
 resume "$noon"
 FLEET_START_WAIT=1 resume "$(( noon + 4330 ))"
