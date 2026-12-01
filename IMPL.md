@@ -36,9 +36,11 @@ shows in `fleet accounts`, the review cost per engine in `fleet prs`.
   substitutions scanned recursively, heredoc-aware; an unclosed scan that
   names a PR denies (fail closed); command on fd 3; 146-row corpus in
   fleet/fixtures/pr-gate-corpus.txt agrees with bash.
+- r5 (1 Should-fix: EOF) inside $( held a labelled PR): fixed, plus -o
+  values, flock/xargs -I, list-built words (300 KB in 35 ms).
 
 ## Next
-- Round 5, fresh Opus reader; repeat until clean.
+- Round 6, fresh Opus reader; repeat until clean.
 - After merge: `fleet install --hooks` puts both hooks live.
 - ldqis/ldqis holds four engine labels from the headless run (needs-you).
 

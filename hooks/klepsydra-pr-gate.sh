@@ -24,15 +24,16 @@ with os.fdopen(3) as f:
     cmd = f.read()[:-1]  # the here-string's own newline
 SEP = "\x00"  # a command boundary: newline ; & | ( ) and their doubles
 WRAP = {"command", "env", "sudo", "doas", "exec", "nohup", "time", "timeout",
-        "xargs", "builtin", "nice", "ionice", "stdbuf", "setsid"}
+        "xargs", "builtin", "nice", "ionice", "stdbuf", "setsid", "flock"}
 # Words that start no command: the shell's own grammar.
 RESERVED = {"if", "then", "else", "elif", "fi", "do", "done", "while", "until",
             "{", "}", "!", "esac", "function", "coproc", "[[", "]]"}
 # A segment headed by one of these runs no command of its own (for x in ...).
 HEADS = {"for", "case", "select"}
 # Wrapper options that take the next word (sudo -u USER, timeout -s SIG, nice -n N).
-WRAP_VALUED = {"-u", "-g", "-n", "-s", "-k", "-c", "-C", "--signal", "--kill-after",
-               "--user", "--group", "--adjustment", "--class"}
+WRAP_VALUED = {"-u", "-g", "-n", "-s", "-k", "-c", "-C", "-I", "-w", "-E", "-d", "-P",
+               "--signal", "--kill-after", "--user", "--group", "--adjustment", "--class",
+               "--timeout", "--conflict-exit-code", "--replace", "--delimiter", "--max-procs"}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 RANK = {"none": 0, "create-labelled": 1, "create-unlabelled": 2, "api-write": 3, "unreadable": 4}
 # What names a PR being opened, read from the raw text when the scan cannot finish.
@@ -45,6 +46,11 @@ VALUED = {
     "--body-file", "-B", "--base", "-a", "--assignee", "-r", "--reviewer", "-m",
     "--milestone", "-P", "--project",
 }
+
+
+# Runs of characters that mean nothing special, read in one step.
+PLAIN_RUN = re.compile(r"[^\\'\"$`\s;&|()<>]+")
+QUOTED_RUN = re.compile(r'[^"\\$`]+')
 
 
 class Unclosed(Exception):
@@ -73,13 +79,19 @@ def scan(s, i=0, inner=False, subs=None, scripts=None):
     scripts = [] if scripts is None else scripts
     out, n, cur, skip, heredocs, depth = [], len(s), None, False, [], 0
 
+    def add(part):  # the word so far is a list of parts: a long word stays linear
+        nonlocal cur
+        if cur is None:
+            cur = []
+        cur.append(part)
+
     def flush():
         nonlocal cur, skip
         if cur is not None:
             if skip:
                 skip = False
             else:
-                out.append(cur)
+                out.append("".join(cur))
         cur = None
 
     def boundary():
@@ -132,49 +144,63 @@ def scan(s, i=0, inner=False, subs=None, scripts=None):
             if i + 1 < n and s[i + 1] == "\n":
                 i += 2
                 continue
-            cur, i = (cur or "") + s[i + 1:i + 2], i + 2
+            add(s[i + 1:i + 2])
+            i += 2
         elif s.startswith("$'", i):  # ANSI-C quoting: backslash escapes inside
             j = i + 2
             while j < n and s[j] != "'":
                 j += 2 if s[j] == "\\" else 1
             if j >= n:
                 raise Unclosed
-            cur, i = (cur or "") + s[i + 2:j], j + 1
+            add(s[i + 2:j])
+            i = j + 1
         elif c == "'":
             j = s.find("'", i + 1)
             if j < 0:
                 raise Unclosed
-            cur, i = (cur or "") + s[i + 1:j], j + 1
+            add(s[i + 1:j])
+            i = j + 1
         elif c == '"':
-            i, buf = i + 1, ""
+            i, buf = i + 1, []
             while i < n and s[i] != '"':
                 if s[i] == "\\" and i + 1 < n:
-                    buf, i = buf + s[i + 1], i + 2
+                    buf.append(s[i + 1])
+                    i += 2
                 elif s.startswith("$((", i):
-                    i, buf = arith_end(s, i + 1), buf + "_"
+                    i = arith_end(s, i + 1)
+                    buf.append("_")
                 elif s.startswith("$(", i):
-                    i, buf = body(i + 2), buf + "_"
+                    i = body(i + 2)
+                    buf.append("_")
                 elif s[i] == "`":
                     j = s.find("`", i + 1)
                     if j < 0:
                         raise Unclosed
                     subs.append(scan(s[i + 1:j], 0, False, subs)[0])
-                    i, buf = j + 1, buf + "_"
+                    i = j + 1
+                    buf.append("_")
                 else:
-                    buf, i = buf + s[i], i + 1
+                    m = QUOTED_RUN.match(s, i)
+                    j = m.end() if m else i + 1
+                    buf.append(s[i:j])
+                    i = j
             if i >= n:
                 raise Unclosed
-            cur, i = (cur or "") + buf, i + 1
+            add("".join(buf))
+            i += 1
         elif s.startswith("$((", i):
-            i, cur = arith_end(s, i + 1), (cur or "") + "_"
+            i = arith_end(s, i + 1)
+            add("_")
         elif s.startswith("$(", i):
-            i, cur = body(i + 2), (cur or "") + "_"
+            i = body(i + 2)
+            add("_")
         elif c == "`":
             j = s.find("`", i + 1)
             if j < 0:
                 raise Unclosed
             subs.append(scan(s[i + 1:j], 0, False, subs)[0])
-            i, cur = j + 1, (cur or "") + "_"
+            i = j + 1
+            add("_")
         elif c == "(" and cur is None and s.startswith("((", i):  # an arithmetic command
             i = arith_end(s, i)
         elif c == "#" and cur is None:
@@ -189,19 +215,29 @@ def scan(s, i=0, inner=False, subs=None, scripts=None):
             # Here-document bodies are the command's input: text, except what an
             # unquoted one expands, and a script when a shell reads it.
             for delim, strip, quoted, at in heredocs:
-                start = i
+                start, early = i, False
                 while True:
                     if i >= n:
                         raise Unclosed
                     j = s.find("\n", i)
                     j = n if j < 0 else j
-                    line, i = s[i:j], j + 1
-                    if (line.lstrip("\t") if strip else line) == delim:
+                    ls, line, i = i, s[i:j], j + 1
+                    key = line.lstrip("\t") if strip else line
+                    if key == delim:
                         break
-                text = s[start:i - len(line) - 1]
+                    if inner and key.startswith(delim) and key[len(delim):].lstrip(" \t").startswith(")"):
+                        # Inside $(, bash also ends the body at "EOF)" and goes on at the ).
+                        i = ls + len(line) - len(key) + len(delim)
+                        while s[i] in " \t":
+                            i += 1
+                        early = True
+                        break
+                text = s[start:ls]
                 if not quoted:
                     expand(text)
                 scripts.append((at, text))
+                if early:
+                    break
             heredocs = []
         elif c == ")" and inner and depth == 0:
             flush()
@@ -214,7 +250,7 @@ def scan(s, i=0, inner=False, subs=None, scripts=None):
             boundary()
             i += 1
         elif c in "<>":
-            if cur is not None and cur.isdigit():
+            if cur is not None and "".join(cur).isdigit():
                 cur = None  # 2>&1: the fd number is no word
             flush()
             j = i
@@ -231,7 +267,10 @@ def scan(s, i=0, inner=False, subs=None, scripts=None):
             else:
                 skip = True
         else:
-            cur, i = (cur or "") + c, i + 1
+            m = PLAIN_RUN.match(s, i)
+            j = m.end() if m else i + 1
+            add(s[i:j])
+            i = j
     flush()
     if inner or heredocs:
         raise Unclosed
@@ -308,7 +347,7 @@ def classify_words(ws, depth):
     for c, at in commands(ws):
         # Past the shell's grammar, VAR=value prefixes and wrappers (with their
         # options and a duration).
-        i, wrapped = 0, False
+        i, wrapped, lockfile = 0, False, False
         while i < len(c):
             w = c[i]
             if w in ("function", "coproc") and i + 2 < len(c) and (w == "function" or c[i + 2] == "{"):
@@ -317,6 +356,10 @@ def classify_words(ws, depth):
                 i += 1
             elif re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", w) or w in WRAP:
                 wrapped = wrapped or w in WRAP
+                lockfile = lockfile or w == "flock"
+                i += 1
+            elif lockfile and not w.startswith("-"):
+                lockfile = False  # flock FILE COMMAND: the file runs nothing
                 i += 1
             elif wrapped and w.startswith("-"):
                 i += 2 if w in WRAP_VALUED else 1
@@ -335,8 +378,17 @@ def classify_words(ws, depth):
                     v = classify(args[k + 1], depth + 1)
                     break
             else:
-                if not [a for a in args if not a.startswith("-")]:
-                    v = "stdin"  # a script on its input: a pipe or a here-document
+                # Its words past options (-o NAME, -euo NAME take a value): none
+                # means a script on its input, from a pipe or a here-document.
+                k, named = 0, False
+                while k < len(args) and not named:
+                    a = args[k]
+                    if a[:1] in "-+":
+                        k += 2 if a[-1:] in "oO" else 1
+                    else:
+                        named = True
+                if not named:
+                    v = "stdin"
         elif depth < 4 and word == "eval":
             v = classify(" ".join(args), depth + 1)
         verdicts.append((v, at))

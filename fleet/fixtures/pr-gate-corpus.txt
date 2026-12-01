@@ -150,3 +150,9 @@ gh pr edit 3 --add-label engine:agy
 gh pr merge 3 --squash
 gh pr comment 3 --body "Round 1 at abc: gh pr create looks fine"
 gh pr create --title t --body "$(cat <<EOF\nBranch: $(git branch --show-current)\nIt's done\nEOF\n)" --label engine:agy
+gh pr create --fill --body "$(cat <<'EOF2'\nit's (done\nEOF2)"
+git commit -m "$(cat <<'EOF2'\nfix: don't\nEOF2)" && gh pr create --fill
+bash -euo pipefail <<'EOF2'\ngh pr create --fill\nEOF2
+flock lockf gh pr create --fill
+echo a | xargs -I {} gh pr create --fill
+cat <<EOF2\n`gh pr create --fill`\nEOF2

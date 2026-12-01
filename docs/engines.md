@@ -149,11 +149,12 @@ session started. It reads the command as bash would and, before a `gh pr create`
 `fleet prs --cap` fresh; over the cap it denies the call with the count and the oldest PRs, and
 the worker pushes its branch and stops. A `gh api` write to `/pulls` or the
 `createPullRequest` mutation is denied, since neither carries the label.
-`fleet delegate --kind draft` is refused too. `fleet accounts` shows the
-queue. Read-only jobs and rebases are never refused. When GitHub cannot be
-read, a new PR is refused. Outside the hook the read is cached 120 s
-(`FLEET_REVIEW_CAP_TTL`). A hard limit on open PRs makes review capacity, not
-authoring speed, set the pace
+A command it cannot finish reading that names a PR is denied too, as is
+`fleet delegate --kind draft`.
+Read-only jobs and rebases are never refused. When GitHub cannot be read, a
+new PR is refused. Outside the hook the read is cached 120 s
+(`FLEET_REVIEW_CAP_TTL`). A hard limit on open PRs lets review capacity
+set the pace
 ([Big Agile](https://big-agile.com/blog/you-moved-the-bottleneck),
 [AlterSquare](https://altersquare.io/blog/ai-agents-open-dozens-prs-code-review-burden-teams-underestimate)).
 It holds an agent that follows its rules, not one trying to escape: a script it writes and then runs is not read. Both engines honour a hook's deny
@@ -164,7 +165,7 @@ It holds an agent that follows its rules, not one trying to escape: a script it 
 PRs, their median age and the Opus review rounds: the verdict comments
 ("Round N", "Independent review", "Opus review", "Holding this one", "Not
 clean", "Clean"), or the highest round one of them names. A first pass by agy
-or Copilot is no Opus round. The rule: when an engine's PRs in an area average
+or Copilot is not one. The rule: when an engine's PRs in an area average
 2 or more Opus rounds, that area routes to Opus directly.
 
 ## Two modes, one interface

@@ -257,7 +257,7 @@ none|grep -rn "gh pr create" docs
 none|gh issue create --label engine:agy
 EOF
 # Differential (fixtures/pr-gate-corpus.txt): each command runs in real bash,
-# with only stubs on PATH and no gh login, and the gate must call it a PR create
+# with the stubs first on PATH and no gh login, and the gate must call it a PR create
 # exactly when bash ran gh pr create; "!! " rows may be held though bash ran none.
 mkdir -p "$work/diffbin" "$work/diffrun/repo" "$work/ghcfg"
 echo '[]' >"$work/diffrun/f.json"
@@ -283,6 +283,8 @@ done <"$here/fixtures/pr-gate-corpus.txt"
 check "the gate agrees with bash on every corpus command ($total)" "${differ:-agrees}" agrees
 check "a here-document with an apostrophe inside \$(...) hides no later command" "$(pr_classify agy $'git commit -m "$(cat <<\'EOF\'\nfix: don\'t crash\nEOF\n)" && gh pr create --fill')" create-unlabelled
 check "and keeps a label after it" "$(pr_classify agy $'gh pr create --body "$(cat <<\'EOF\'\nAJ\'s (fix\nEOF\n)" --label engine:agy')" create-labelled
+check "inside \$(...) a here-document may end at EOF) on one line, as bash allows" "$(pr_classify agy $'gh pr create --body "$(cat <<\'EOF\'\nit\'s (done\nEOF)" --label engine:agy')" create-labelled
+check "a 300 KB word scans in well under a second" "$(s=$(date +%s%N); pr_classify agy "echo \"$(head -c 300000 /dev/zero | tr '\0' x)\"" >/dev/null; echo $(( ($(date +%s%N) - s) / 1000000 < 1000 )))" 1
 check "a script a shell reads from a here-document is read as one" "$(pr_classify agy $'bash <<\'EOF\'\ngh pr create --fill --label engine:agy\nEOF')" create-labelled
 check "(( a << b )) is arithmetic, not a here-document" "$(pr_classify agy $'(( x = 1 << 2 )); gh pr create --label engine:agy')" create-labelled
 check "a command over 128 KiB is read (on fd 3, not argv)" "$(pr_classify agy "cat >notes.py <<'EOF'
