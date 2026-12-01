@@ -109,6 +109,73 @@ screen() { t capture-pane -e -p -t "$1" 2>/dev/null; }
 # Text with its escapes removed: SGR and other CSI, and OSC 8 links.
 plain() { sed -E $'s/\e\\][^\a\e]*(\a|\e\\\\)//g; s/\e\\[[0-9;?]*[A-Za-z]//g'; }
 
+# wait_runtime_dir: what fleet recover does before it launches anyone. A WSL
+# boot sets XDG_RUNTIME_DIR before logind makes the folder and starts the user
+# manager the fleet's scopes run under (#517), so wait up to FLEET_RUNTIME_WAIT
+# seconds (180) for the folder to exist as ours and, where systemd booted, for
+# the user manager's socket in it, with one log line while it waits and a
+# warning if they never come. A folder that is there but not ours, or a
+# symlink, will not change by waiting: warned at once. Unset: no wait. Fails
+# when it gave up; the launches go ahead either way. Polling, since
+# `systemctl --user is-system-running --wait` has no timeout of its own.
+# uptime_cs: sets UPTIME_CS to the centiseconds since boot. /proc/uptime runs
+# on CLOCK_BOOTTIME, which a WSL clock step does not move, unlike
+# EPOCHREALTIME; read by a builtin. Fails when it does not read (FLEET_UPTIME:
+# tests' file).
+uptime_cs() {
+  local up=""
+  { read -r up _ <"${FLEET_UPTIME:-/proc/uptime}"; } 2>/dev/null
+  [[ $up =~ ^([0-9]{1,12})\.([0-9]{2})$ ]] || return 1
+  UPTIME_CS=$((10#${BASH_REMATCH[1]} * 100 + 10#${BASH_REMATCH[2]}))
+}
+runtime_state() { # DIR BUS: sets RT_STATE to ready, missing, foreign or nobus
+  if [[ -L $1 || ( -e $1 && ! ( -d $1 && -O $1 ) ) ]]; then RT_STATE=foreign
+  elif [[ ! -e $1 ]]; then RT_STATE=missing
+  elif [[ -n $2 && ! -S $2 ]]; then RT_STATE=nobus
+  else RT_STATE=ready; fi
+}
+wait_runtime_dir() {
+  local d=${XDG_RUNTIME_DIR:-} wait=${FLEET_RUNTIME_WAIT:-180} tick=${FLEET_RUNTIME_TICK:-1} deadline left tick_ms bus=""
+  [[ $tick =~ ^[0-9]{1,3}(\.[0-9]{1,3})?$ && ! $tick =~ ^0+(\.0+)?$ ]] || tick=1
+  [[ $tick =~ ^([0-9]+)(\.([0-9]+))?$ ]]
+  local frac=${BASH_REMATCH[3]}000
+  tick_ms=$(( 10#${BASH_REMATCH[1]} * 1000 + 10#${frac:0:3} ))
+  while [[ $d == */ ]]; do d=${d%/}; done
+  [[ -n $d ]] || return 0
+  if [[ ! $wait =~ ^[0-9]{1,6}$ ]]; then
+    flog WARN "FLEET_RUNTIME_WAIT is not a whole number of seconds; waiting 180" value="$wait"
+    wait=180
+  fi
+  wait=$((10#$wait))
+  [[ -d ${FLEET_SYSTEMD_BOOTED:-/run/systemd/system} ]] && bus=$d/systemd/private
+  runtime_state "$d" "$bus"
+  if [[ $RT_STATE == missing || $RT_STATE == nobus ]] && (( wait > 0 )); then
+    flog INFO "waiting for the runtime folder before launching" dir="$d" timeout_s="$wait" ${bus:+user_manager="$bus"}
+    if uptime_cs; then
+      deadline=$(( UPTIME_CS + wait * 100 ))
+      while [[ $RT_STATE == missing || $RT_STATE == nobus ]] && uptime_cs && (( UPTIME_CS < deadline )); do
+        sleep "$tick"
+        runtime_state "$d" "$bus"
+      done
+    else # no /proc/uptime: count the ticks instead, never the wall clock
+      deadline=$(( wait * 1000 ))
+      left=$deadline
+      while [[ $RT_STATE == missing || $RT_STATE == nobus ]] && (( left > 0 )); do
+        sleep "$tick"
+        runtime_state "$d" "$bus"
+        left=$(( left - tick_ms ))
+      done
+    fi
+  fi
+  case $RT_STATE in
+    ready) return 0 ;;
+    foreign) flog WARN "the runtime folder is not this user's own; launching anyway" dir="$d" ;;
+    nobus) flog WARN "the user manager did not start; launching anyway" dir="$d" timeout_s="$wait" ;;
+    *) flog WARN "the runtime folder did not appear; launching anyway" dir="$d" timeout_s="$wait" ;;
+  esac
+  return 1
+}
+
 # screen_parse SCREEN: what the helpers below read from a capture (with its
 # escapes), worked out by one awk and kept until a different SCREEN comes:
 #   SCR_PLAIN  the screen with its escapes removed (plain's output)
@@ -155,6 +222,29 @@ screen_parse() { # SCREEN
   # Only a whole answer is kept: an awk that failed (a refused fork, a kill)
   # is asked again at the next call, as each old helper was.
   if ((${#f[@]} == 5)); then SCR_RAW=$1; else unset SCR_RAW; fi
+}
+
+# The screen as progress reads it (#416), into PROGRESS: the plain text (a
+# colour change is no progress) less every line an engine redraws while
+# nothing moves: a spinner line (Braille, as agy draws it, or Claude Code's
+# ✢ ✳ ✶ ✻ ✽) with its timer, an "esc to" or "ctrl+c" cue, and agy's status
+# line, whose usage percentages move with any session on the account. One
+# pass over the lines in bash: no fork, and linear in the screen's size.
+screen_progress() { # SCREEN
+  screen_parse "$1"
+  progress_lines
+}
+# shellcheck disable=SC2034 # PROGRESS is for the caller
+progress_lines() { # SCR_PLAIN into PROGRESS, comparing bytes whatever the locale
+  local LC_ALL=C line lead out=""
+  while IFS= read -r line; do
+    lead=${line#"${line%%[![:space:]]*}"}
+    case ${lead:0:2} in $'\xe2\xa0' | $'\xe2\xa1' | $'\xe2\xa2' | $'\xe2\xa3') continue ;; esac
+    case ${lead:0:3} in $'\xe2\x9c\xa2' | $'\xe2\x9c\xb3' | $'\xe2\x9c\xb6' | $'\xe2\x9c\xbb' | $'\xe2\x9c\xbd') continue ;; esac
+    case $line in *"esc to interrupt"* | *"esc to cancel"* | *"ctrl+c interrupt"* | *" · ctx "[0-9]*"% · "*) continue ;; esac
+    out+=$line$'\n'
+  done <<<"$SCR_PLAIN"
+  PROGRESS=$out
 }
 
 # nonblank_tail N TEXT: NEAR is TEXT's last N lines that are not blank.
@@ -574,31 +664,133 @@ registered() { awk -F'\t' -v p="$1" '$1 == p { f = 1 } END { exit !f }' "$REGIST
 reg_field() { awk -F'\t' -v p="$1" -v n="$2" '$1 == p { print $n; exit }' "$REGISTRY" 2>/dev/null; }
 orchestrator() { cat "$FLEET_STATE/orchestrator.pane" 2>/dev/null; }
 # Reports `fleet done` sent: time, name, pane, send result (pending while the
-# send runs, then sent, queued or why not); `fleet close` removes them. Every
-# write goes through the registry lock (with_registry).
-# shellcheck disable=SC2034 # read by done.sh, close.sh and doctor.sh
+# send runs, then sent, queued, delivered, acked or why not), and optional
+# escaped report text in column 5; `fleet close` removes them. Every write goes
+# through the registry lock (with_registry) and keeps mode 0600.
+# shellcheck disable=SC2034 # read by done.sh, close.sh, inbox.sh and doctor.sh
 DONE_REPORTS=${FLEET_DONE_REPORTS:-$FLEET_STATE/done-reports.tsv}
-dr_append() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >>"$DONE_REPORTS"; } # AT NAME PANE RESULT
-dr_set() { # AT NAME RESULT: the result of the row AT and NAME name
-  local tmp
+dr_escape() { # TEXT -> single-line TSV-safe string
+  local rep=$1
+  rep=${rep//\\/\\\\}
+  rep=${rep//$'\n'/\\n}
+  rep=${rep//$'\r'/}
+  rep=${rep//$'\t'/\\t}
+  printf '%s' "$rep"
+}
+_dr_rewrite() { # stdin: AWK program
+  local tmp prog
+  [[ -e $DONE_REPORTS ]] || return 0
+  prog=$(cat)
   tmp=$(mktemp "$DONE_REPORTS.XXXXXX") || return 1
-  if awk -F'\t' -v OFS='\t' -v a="$1" -v n="$2" -v r="$3" '$1 == a && $2 "" == n "" && !d { $4 = r; d = 1 } { print }' "$DONE_REPORTS" >"$tmp"; then
-    mv -f -- "$tmp" "$DONE_REPORTS"
+  if awk -F'\t' -v OFS='\t' "$prog" "$DONE_REPORTS" >"$tmp"; then
+    chmod 0600 "$tmp" 2>/dev/null || true
+    if mv -f -- "$tmp" "$DONE_REPORTS"; then
+      return 0
+    fi
+  fi
+  rm -f -- "${tmp:?}"
+  return 1
+}
+dr_append() { # AT NAME PANE RESULT [REPORT]
+  local rep
+  mkdir -p -- "$(dirname "$DONE_REPORTS")"
+  if [[ ! -e $DONE_REPORTS ]]; then
+    ( umask 077 && touch "$DONE_REPORTS" )
+  fi
+  chmod 0600 "$DONE_REPORTS" 2>/dev/null || true
+  if (( $# >= 5 )); then
+    rep=$(dr_escape "$5")
+    printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$rep" >>"$DONE_REPORTS"
   else
-    rm -f -- "${tmp:?}"
-    return 1
+    printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >>"$DONE_REPORTS"
   fi
 }
+dr_set() { # AT NAME RESULT: update the pending (or undelivered) row for AT and NAME
+  DR_AT=$1 DR_NAME=$2 DR_RES=$3 _dr_rewrite <<'AWK'
+    BEGIN { a = ENVIRON["DR_AT"]; n = ENVIRON["DR_NAME"]; r = ENVIRON["DR_RES"] }
+    { lines[NR] = $0; f1[NR] = $1; f2[NR] = $2; f4[NR] = $4 }
+    END {
+      pick = 0
+      for (i = 1; i <= NR; i++) {
+        if (f1[i] == a && f2[i] "" == n "" && f4[i] == "pending") { pick = i; break }
+      }
+      if (!pick) {
+        for (i = NR; i >= 1; i--) {
+          if (f1[i] == a && f2[i] "" == n "" && f4[i] != "sent" && f4[i] != "queued" && f4[i] != "delivered" && f4[i] != "acked") { pick = i; break }
+        }
+      }
+      if (!pick) {
+        for (i = 1; i <= NR; i++) {
+          if (f1[i] == a && f2[i] "" == n "") { pick = i; break }
+        }
+      }
+      for (i = 1; i <= NR; i++) {
+        if (i == pick) {
+          $0 = lines[i]
+          $4 = r
+          print
+        } else {
+          print lines[i]
+        }
+      }
+    }
+AWK
+}
+dr_deliver_row() { # AT NAME OLD_RESULT REPORT NEW_RESULT
+  local rep
+  rep=$(dr_escape "$4")
+  DR_AT=$1 DR_NAME=$2 DR_OLD=$3 DR_REP=$rep DR_NEW=$5 _dr_rewrite <<'AWK'
+    BEGIN {
+      a = ENVIRON["DR_AT"]; n = ENVIRON["DR_NAME"]
+      old = ENVIRON["DR_OLD"]; rep = ENVIRON["DR_REP"]; r = ENVIRON["DR_NEW"]
+      d = 0
+    }
+    $1 == a && $2 "" == n "" && $4 "" == old "" && (rep == "" || $5 "" == rep "") && !d {
+      $4 = r
+      d = 1
+    }
+    { print }
+    END { if (!d) exit 2 }
+AWK
+}
+dr_mark_delivered() { # NAME REPORT [AT]
+  local rep
+  rep=$(dr_escape "$2")
+  DR_NAME=$1 DR_REP=$rep DR_AT=${3:-0} _dr_rewrite <<'AWK'
+    BEGIN { n = ENVIRON["DR_NAME"]; rep = ENVIRON["DR_REP"]; at = ENVIRON["DR_AT"] + 0 }
+    $2 "" == n "" && $4 != "sent" && $4 != "queued" && $4 != "delivered" && $4 != "acked" &&
+      ($4 != "pending" || (at > 0 && $1 + 0 < at)) && $5 "" == rep "" { $4 = "delivered" }
+    { print }
+AWK
+}
 dr_drop() { # NAME: forget its reports
-  local tmp
-  [[ -e $DONE_REPORTS ]] || return 0
-  tmp=$(mktemp "$DONE_REPORTS.XXXXXX") || return 1
-  if awk -F'\t' -v n="$1" '$2 "" != n ""' "$DONE_REPORTS" >"$tmp"; then
-    mv -f -- "$tmp" "$DONE_REPORTS"
-  else
-    rm -f -- "${tmp:?}"
+  DR_NAME=$1 _dr_rewrite <<'AWK'
+    BEGIN { n = ENVIRON["DR_NAME"] }
+    $2 "" != n ""
+AWK
+}
+dr_ack() { # TARGET [--all or NAME] [NOW]
+  local target=$1 now=${2:-$(date +%s)} count_file count
+  [[ -f $DONE_REPORTS ]] || return 1
+  count_file=$(mktemp "$DONE_REPORTS.cnt.XXXXXX") || return 1
+  if ! DR_TARGET=$target DR_NOW=$now DR_CF=$count_file _dr_rewrite <<'AWK'; then
+    BEGIN { target = ENVIRON["DR_TARGET"]; now = ENVIRON["DR_NOW"] + 0; cf = ENVIRON["DR_CF"]; c = 0 }
+    $1 ~ /^[0-9]+$/ && (target == "--all" || $2 "" == target "") &&
+      $4 != "sent" && $4 != "queued" && $4 != "delivered" && $4 != "acked" &&
+      ($4 != "pending" || (now - $1) > 300) {
+      $4 = "acked"
+      c++
+    }
+    { print }
+    END { print c > cf; close(cf) }
+AWK
+    rm -f -- "${count_file:?}"
     return 1
   fi
+  count=$(cat "$count_file" 2>/dev/null)
+  rm -f -- "${count_file:?}"
+  [[ $count =~ ^[0-9]+$ ]] && (( count > 0 )) || return 1
+  echo "$count"
 }
 # The briefing's queue file (not FLEET_QUEUE: ci_watch.py reads that name as needs-you.md).
 FLEET_QUEUE_MD=${FLEET_QUEUE_MD:-$FLEET_BRIEFING/queue.md}
@@ -620,7 +812,8 @@ queue_note_now() {
     limited) line="the orchestrator's pane is at a usage limit; send it after the reset" ;;
     *) line="the orchestrator did not get it" ;;
   esac
-  line="- 📋 **$1 (fleet done, report not delivered: $2):** $3 ($line.) $(date '+%a %m-%d %H:%M')"
+  local rep=${3//$'\n'/ }
+  line="- 📋 **$1 (fleet done, report not delivered: $2):** $rep ($line.) $(date '+%a %m-%d %H:%M')"
   tmp=$(mktemp "$FLEET_QUEUE_MD.XXXXXX") || return 1
   # Before the section's trailing blank lines.
   QLINE=$line awk 'BEGIN { line = ENVIRON["QLINE"] }
@@ -646,10 +839,133 @@ pane_folder() { # PANE
 # shellcheck disable=SC2034 # read by recover.sh and resume-at-reset.sh
 HEPH=${FLEET_HEPH:-$FLEET_STATE/HEPH.md}
 fleet_panes() { t list-panes -s -t "$FLEET_SESSION" -F '#{pane_id}' 2>/dev/null; }
+UUID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+# --- session rows: identical in hooks/klepsydra-fleet.sh and fleet/lib.sh ---
+# One tab-separated row per named session file whose first line is a v1
+# object: its name, then what the jq array `fields` picks from the object
+# (`last_active` is its newest time field, `or_q` a string or "?"). One jq
+# reads every file; a file without a final newline cannot run into the next,
+# and a line that does not parse yields nothing. Callers pass only names they
+# checked, from inside the fleet folder.
+session_rows() { # fields file...
+  local fields=$1 f line
+  shift
+  (( $# )) || return 0
+  for f in "$@"; do
+    line=""
+    { IFS= read -r line <"$f"; } 2>/dev/null
+    printf '%s\t%s\n' "$f" "$line"
+  done | jq -Rr '
+    def last_active: [.started_at, .state_at, .where.at, .prompt.at, .reply.at, .ended.at, .written_at]
+      | map(numbers) | max // 0 | floor;
+    def or_q: if type == "string" and length > 0 then . else "?" end;
+    # The face of an orchestrator file, as the crate reads it: Athena (bf_alice
+    # was her key before 11-02), else Hephaestus.
+    def orch_face: if (.orchestrator_face | IN("bf_emma", "bf_alice")) then "bf_emma" else "am_michael" end;
+    (index("\t")) as $i | .[:$i] as $f
+    | (try (.[$i + 1:] | fromjson) catch empty) | select(type == "object" and .v == 1)
+    | try ([$f] + ('"$fields"')) catch empty
+    | @tsv' 2>/dev/null
+}
+
+# session_rows FIELDS over every session file in FOLDER (<uuid>.json, a file,
+# never a link), read from inside it, where every name is short.
+fleet_rows() { # folder fields
+  ( cd -- "$1" 2>/dev/null || exit 0
+    local f names=()
+    for f in *.json; do
+      [[ ${f%.json} =~ $UUID_RE && -f $f && ! -L $f ]] && names+=("$f")
+    done
+    session_rows "$2" "${names[@]}" )
+}
+# --- end session rows ---
+
+# Every session file as one row: NAME (<uuid>.json), PANE, SOCKET ("-" when
+# none), ENDED (0 or 1), STARTED_AT (0 when none), PID and START ("-" when
+# none); "?" for an empty or non-string value. One jq for the whole folder.
+# A caller that reads them many times in one run sets SESSION_ROWS to this
+# output first (doctor.sh does); the rows then come from it.
+SESSION_FIELDS='[(.tmux.pane | or_q), (if .tmux.socket == null then "-" else (.tmux.socket | or_q) end),
+  (if .ended == null then 0 else 1 end), ((.started_at | numbers) // 0), ((.claude.pid | numbers) // "-"),
+  ((.claude.start | numbers) // "-")]'
+fleet_sessions_tsv() {
+  if [[ -n ${SESSION_ROWS+set} ]]; then [[ -z $SESSION_ROWS ]] || printf '%s\n' "$SESSION_ROWS"; return 0; fi
+  if [[ ${FUNCNAME[1]:-} == live_session ]]; then
+    fleet_rows "$KLEPSYDRA_DIR/fleet" "$SESSION_FIELDS"
+    return
+  fi
+  local dir="${KLEPSYDRA_DIR:-$HOME/.local/share/klepsydra}/fleet"
+  local f b names=() rows
+  for f in "$dir"/*.json; do
+    [[ -f $f && ! -L $f ]] || continue
+    b=${f##*/}
+    [[ ${b%.json} =~ $UUID_RE ]] && names+=("$b")
+  done
+  rows=$(fleet_rows "$dir" "$SESSION_FIELDS")
+  local n_files=${#names[@]} n_rows=0
+  if [[ -n $rows ]]; then
+    mapfile -t _r <<<"$rows"
+    n_rows=${#_r[@]}
+  fi
+  if (( n_files != n_rows )); then
+    local parsed_names bad=()
+    parsed_names=$(awk -F'\t' '{ print $1 }' <<<"$rows")
+    for f in "${names[@]}"; do
+      grep -qxF -- "$f" <<<"$parsed_names" || bad+=("$f")
+    done
+    flog WARN "session file parse mismatch" named="$n_files" returned="$n_rows" bad="${bad[*]}"
+    [[ -n ${FLEET_STATE:-} && -d $FLEET_STATE ]] && printf '%s\n' "${bad[@]}" >"$FLEET_STATE/bad-sessions" 2>/dev/null || true
+  else
+    [[ -n ${FLEET_STATE:-} && -f $FLEET_STATE/bad-sessions ]] && rm -f -- "$FLEET_STATE/bad-sessions" 2>/dev/null || true
+  fi
+  [[ -z $rows ]] || printf '%s\n' "$rows"
+}
 # Whether PANE's window is the one its tmux session shows (#216). A pane's
 # successor opens behind and comes forward only in place of a window AJ was
 # looking at, so a replacement never moves him off the agent he is watching.
 in_view() { [[ $(t display-message -p -t "$1" '#{window_active}' 2>/dev/null) == 1 ]]; }
+
+# Why PANE is open with no agent in it (#288): its process ended and tmux kept
+# the pane (remain-on-exit failed keeps a crash on screen), or a shell is in
+# front where claude ran, or the pane-died hook (#290) marked it. Prints the
+# reason; fails while the pane looks alive or is gone. A shell in front is also
+# what a pane shows for a moment while its command starts, so callers confirm
+# that one on a second look.
+SHELLS=" sh bash dash zsh fish ksh "
+# The fields pane_dead_reason reads, tab-separated (tmux prints other control
+# characters as octal) with "-" for a field that can be empty (tab is IFS
+# whitespace, so an empty field would shift the rest; tmux 3.8 prints no pid
+# for a dead pane), @klepsydra_dead last since it holds spaces.
+PANE_DEAD_FMT=$'#{pane_dead}\t#{?pane_dead_status,#{pane_dead_status},-}\t#{?pane_dead_signal,#{pane_dead_signal},-}\t#{?pane_pid,#{pane_pid},-}\t#{pane_current_command}\t#{@klepsydra_dead}'
+# Sets DEAD_WHY and returns 0 when the fields read from tmux say the pane's
+# agent is dead (pane_dead, @klepsydra_dead, or a shell in front); 1 otherwise.
+pane_dead_reason() { # DEAD ST SIG PID CMD MARK
+  local dead=$1 st=$2 sig=$3 pid=$4 cmd=$5 mark=$6
+  [[ $st == - ]] && st=""
+  [[ $sig == - ]] && sig=""
+  DEAD_WHY=""
+  # Started again on its saved screen by the pane-died hook (#290), which marks
+  # it "<viewer pid> <reason>". Only that viewer's own mark counts: one left
+  # behind after the pane was started again by hand is the hook's to clear.
+  if [[ -n $mark && ${mark%% *} == "$pid" ]]; then
+    DEAD_WHY=${mark#* }
+    return 0
+  fi
+  if [[ $dead == 1 ]]; then
+    if [[ -n $sig ]]; then DEAD_WHY="its process ended on signal $sig"
+    else DEAD_WHY="its process exited with status ${st:-unknown}"; fi
+    return 0
+  fi
+  [[ -n $cmd && $SHELLS == *" ${cmd#-} "* ]] || return 1
+  DEAD_WHY="a ${cmd#-} prompt is in front where its claude ran"
+}
+
+pane_dead_why() { # PANE
+  local dead st sig pid cmd mark
+  IFS=$'\t' read -r dead st sig pid cmd mark < <(t display-message -p -t "$1" "$PANE_DEAD_FMT" 2>/dev/null) || return 1
+  pane_dead_reason "$dead" "$st" "$sig" "$pid" "$cmd" "$mark" || return 1
+  printf '%s' "$DEAD_WHY"
+}
 
 # Whether the session live in PANE is one finished.tsv names (`fleet done`,
 # or a finish the doctor or recover recorded; the registry's columns, pane
@@ -666,13 +982,17 @@ finished_here() { # PANE
 # Two live files naming one pane (a killed pane never writes "ended", and
 # tmux reuses its id) is no answer at all.
 live_session() { # PANE
-  local f found=()
-  # Only files that name the pane at all: one grep over the folder costs a
-  # third of a stat and a jq per file on the Windows mount (#311).
-  while IFS= read -r f; do
-    [[ -f $f && ! -L $f ]] || continue
-    jq -e --arg p "$1" '.tmux.pane == $p and .ended == null' "$f" >/dev/null 2>&1 && found+=("$(basename "$f" .json)")
-  done < <(grep -l -F -- "\"$1\"" "$KLEPSYDRA_DIR"/fleet/*.json 2>/dev/null)
+  if [[ -z ${SESSION_ROWS+set} ]]; then
+    local _j _has=0
+    for _j in "$KLEPSYDRA_DIR"/fleet/*.json; do
+      [[ -f $_j && ! -L $_j ]] && { _has=1; break; }
+    done
+    (( _has )) || return 1
+  fi
+  local f pane ended found=()
+  while IFS=$'\t' read -r f pane _ ended _; do
+    [[ $pane == "$1" && $ended == 0 ]] && found+=("${f%.json}")
+  done < <(fleet_sessions_tsv)
   (( ${#found[@]} == 1 )) || return 1
   printf '%s' "${found[0]}"
 }
@@ -777,6 +1097,10 @@ fleet_pane_of() { # SID
 FLEET_DEFAULT_CONFIG=${FLEET_DEFAULT_CONFIG:-$HOME/.claude}
 FLEET_ACCOUNTS=${FLEET_ACCOUNTS:-$FLEET_DEFAULT_CONFIG $HOME/.claude-rit}
 FLEET_ROOM_PCT=${FLEET_ROOM_PCT:-90} # a five-hour window used past this has no room
+# The last FLEET_WEEK_RESERVE_PCT of each account's week is Heph's: workers see
+# no room in it, so they cannot spend what the orchestrator needs to steer.
+FLEET_WEEK_RESERVE_PCT=${FLEET_WEEK_RESERVE_PCT:-5}
+[[ $FLEET_WEEK_RESERVE_PCT =~ ^(0|[1-9][0-9]?)$ ]] || FLEET_WEEK_RESERVE_PCT=5
 # FLEET_ACCOUNTS is also the workers' preference order (#175): the first folder
 # with room is used, whatever the others' room, so the RIT Team seat (no weekly
 # cap) is spent first. A pane moved off its role's first folder moves back once
@@ -890,6 +1214,11 @@ cgroup_kept_mib() { # CG
 proc_cgroup() { # PID
   awk -F: '$1 == "0" { print $3; f = 1 } END { exit !f }' "${FLEET_PROC:-/proc}/$1/cgroup" 2>/dev/null
 }
+# Process PID's environment, one variable a line; fails, silently, when it
+# cannot be read (another user's process, or one gone). The 2>/dev/null comes
+# before the input: bash reports a redirection it cannot open on the stderr in
+# place at that moment (#429: a "Permission denied" per process).
+proc_env() { tr '\0' '\n' 2>/dev/null <"${2:-${FLEET_PROC:-/proc}}/$1/environ"; } # PID [PROC_ROOT]
 
 # The claude process of live session SID (its fleet file's pid, alive by session_alive).
 session_pid() { # SID
@@ -1077,20 +1406,28 @@ headroom() { # ID NOW (a window at a limit seen on it is 0, #319)
 }
 
 # Whether account ID has room to work at NOW: its five-hour window under
-# FLEET_ROOM_PCT used and its weekly one under 95%.
+# FLEET_ROOM_PCT used and more of its week left than FLEET_WEEK_RESERVE_PCT.
 id_has_room() { # ID NOW
   local five seven
   read -r five seven <<<"$(headroom "$1" "$2")"
-  (( five > 100 - FLEET_ROOM_PCT && seven > 5 ))
+  (( five > 100 - FLEET_ROOM_PCT && seven > FLEET_WEEK_RESERVE_PCT ))
 }
+
+# Run an account helper as Heph: his own order, and the weekly reserve open to him.
+as_heph() { FLEET_ACCOUNTS=$FLEET_HEPH_ACCOUNTS FLEET_WEEK_RESERVE_PCT=0 "$@"; } # CMD ARGS...
 
 # The config folder to start on at NOW: the first logged-in folder in
 # FLEET_ACCOUNTS with room (id_has_room: a spent weekly window reads as a full
-# five-hour one once that lapses); when none has room, the one with the most,
-# the five-hour window first, then the weekly. Prints nothing when none is
-# logged in. Heph's order is FLEET_ACCOUNTS=$FLEET_HEPH_ACCOUNTS.
+# five-hour one once that lapses); when none has room, the one with the most:
+# the tighter of its two windows first (either at its limit blocks every
+# request, so a spent week is no room however empty the five hours), then the
+# weekly window (it resets later), then the five-hour. A spent window counts
+# as 0 however far past its limit, and a week inside the reserve as -1, so a
+# worker waits on a spent account rather than take Heph's reserve (with every
+# account inside it, the best of those). Prints nothing when none is logged
+# in. Heph's pick is as_heph best_account.
 best_account() { # NOW
-  local dir id five seven best="" best_five=-1 best_seven=-1
+  local dir id five seven low best="" best_low=0 best_five=0 best_seven=0
   for dir in $FLEET_ACCOUNTS; do
     id=$(account_of "$dir") || continue
     if id_has_room "$id" "$1"; then
@@ -1098,8 +1435,11 @@ best_account() { # NOW
       return
     fi
     read -r five seven <<<"$(headroom "$id" "$1")"
-    if (( five > best_five || (five == best_five && seven > best_seven) )); then
-      best=$dir best_five=$five best_seven=$seven
+    (( five < 0 )) && five=0
+    if (( seven <= 0 )); then seven=0; elif (( seven <= FLEET_WEEK_RESERVE_PCT )); then seven=-1; fi
+    low=$(( five < seven ? five : seven ))
+    if [[ -z $best ]] || (( low > best_low || (low == best_low && (seven > best_seven || (seven == best_seven && five > best_five))) )); then
+      best=$dir best_low=$low best_five=$five best_seven=$seven
     fi
   done
   printf '%s' "$best"
@@ -1126,7 +1466,7 @@ back_room() { # ID NOW
   local five seven
   reading_of "$1" >/dev/null || return 1
   read -r five seven <<<"$(headroom "$1" "$2")"
-  (( five >= FLEET_BACK_ROOM_PCT && seven > 5 ))
+  (( five >= FLEET_BACK_ROOM_PCT && seven > FLEET_WEEK_RESERVE_PCT ))
 }
 
 # The config folder the orchestrator runs on: his live session's process's
@@ -1168,12 +1508,25 @@ wrapup_pending() { # SID
 # (klepsydra's) says done, or stopped with only background work, and lists no
 # background work still running, and no wrap-up answer is owed. Prints the session's stamp from the same
 # read, for prompt_stamp comparisons.
+# agy lists no background work: its live child shells (shells_live, which the
+# hook and the resume service count) are its crew, as in view.rs (#416).
+AGY_IDLE_JQ='(.engine != "agy" or ((.shells_live // 0) == 0))'
+# The crew a session file shows, as view.rs counts it, from $crew (its fresh
+# entries) and $root (the file): agy's live shells are its crew, and a task it
+# listed with none left has ended; Claude's count only caps the shells it named.
+# shellcheck disable=SC2016 # jq's $vars, not the shell's
+CREW_JQ='($root.shells_live) as $live
+        | (if $root.engine == "agy" then ([$crew.shells, ($live // 0)] | max)
+           elif ($live | type == "number") then ([$crew.shells, $live] | min)
+           else $crew.shells end) as $shells
+        | (if $root.engine == "agy" and $live == 0 then 0 else $crew.tasks end) as $tasks'
+
 turn_done() { # PANE [SID]: SID when the caller already has PANE's live session
   local sid=${2:-}
   [[ -n $sid ]] || sid=$(live_session "$1") || return 1
   ! wrapup_pending "$sid" >/dev/null || return 1
   jq -er 'select((.state == "done" or (.state == "working" and .reason == "background"))
-    and ((.background // []) | length) == 0) | '"$STAMP_JQ" "$KLEPSYDRA_DIR/fleet/$sid.json" 2>/dev/null
+    and ((.background // []) | length) == 0 and '"$AGY_IDLE_JQ"') | '"$STAMP_JQ" "$KLEPSYDRA_DIR/fleet/$sid.json" 2>/dev/null
 }
 
 # Whether the agent in PANE has finished its turn but keeps background work
@@ -1182,7 +1535,7 @@ turn_settled() { # PANE
   local sid
   sid=$(live_session "$1") || return 1
   jq -e '(.state == "done" or (.state == "working" and .reason == "background"))
-    and ((.background // []) | length) > 0' "$KLEPSYDRA_DIR/fleet/$sid.json" >/dev/null 2>&1
+    and (((.background // []) | length) > 0 or ('"$AGY_IDLE_JQ"' | not))' "$KLEPSYDRA_DIR/fleet/$sid.json" >/dev/null 2>&1
 }
 
 # How long a forgotten shell keeps a finished session working (view.rs: BACKGROUND_STALE_AFTER).
@@ -1202,10 +1555,10 @@ pane_background() { # PANE [NOW]
   jq -e --argjson now "$now" \
         --argjson stale "$BACKGROUND_STALE_AFTER" \
         --argjson ahead "$BACKGROUND_AHEAD" '
-    select(has("background") and (.background | type == "array"))
+    select((has("background") and (.background | type == "array")) or .engine == "agy")
     | . as $root
     | (if ($root.state == "working" or $root.state == "needs_you") then
-        (reduce .background[] as $b ({agents: 0, shells: 0, tasks: 0};
+        (reduce (.background // [])[] as $b ({agents: 0, shells: 0, tasks: 0};
           if ($b | type == "object")
              and ($b.id | type == "string" and length > 0)
              and ($b.at | type == "number")
@@ -1218,9 +1571,8 @@ pane_background() { # PANE [NOW]
           else .
           end
         )) as $crew
-        | ($root.shells_live) as $live
-        | (if ($live | type == "number") then ([$crew.shells, $live] | min) else $crew.shells end) as $shells
-        | select(($crew.agents + $shells + $crew.tasks) > 0)
+        | '"$CREW_JQ"'
+        | select(($crew.agents + $shells + $tasks) > 0)
       else empty
       end)
   ' "$f" >/dev/null 2>&1
@@ -1241,12 +1593,13 @@ pane_background_summary() { # PANE [NOW]
   jq -r --argjson now "$now" \
         --argjson stale "$BACKGROUND_STALE_AFTER" \
         --argjson ahead "$BACKGROUND_AHEAD" '
-    if (has("background") and (.background | type == "array")) | not then
+    . as $root
+    | if ((has("background") and (.background | type == "array")) or .engine == "agy") | not then
       "state=\(.state // "none"):no-background"
     elif .state != "working" and .state != "needs_you" then
       "state=\(.state // "none")"
     else
-      (reduce .background[] as $b ({agents: 0, shells: 0, tasks: 0};
+      (reduce (.background // [])[] as $b ({agents: 0, shells: 0, tasks: 0};
         if ($b | type == "object")
            and ($b.id | type == "string" and length > 0)
            and ($b.at | type == "number")
@@ -1259,9 +1612,8 @@ pane_background_summary() { # PANE [NOW]
         else .
         end
       )) as $crew
-      | (.shells_live) as $live
-      | (if ($live | type == "number") then ([$crew.shells, $live] | min) else $crew.shells end) as $shells
-      | "state=\(.state):crew=\($crew.agents + $shells + $crew.tasks):bg=\(.background | length):live=\($live // "none")"
+      | '"$CREW_JQ"'
+      | "state=\(.state):crew=\($crew.agents + $shells + $tasks):bg=\((.background // []) | length):live=\($live // "none")"
     end' "$f" 2>/dev/null || echo "corrupt-session-file"
 }
 
@@ -1385,6 +1737,67 @@ headless_login() {
     auth print-credentials --access-token 2>&1 >/dev/null) || rc=$?
   (( rc )) && return "$rc"
   [[ ${e,,} != *" expired at "* ]]
+}
+
+# The credit's spend limit (#429). Past a spend limit set on the organization
+# or a workspace, the API answers 400 "You have reached your specified
+# [workspace ]API usage limits. You will regain access on 2026-12-01 at 00:00
+# UTC." (platform.claude.com/docs/en/api/rate-limits), and claude -p ends its
+# run on it with an error result. No resume gets past it.
+CREDIT_RE='reached your specified (workspace )?API usage limits'
+# Whether RESULT (a stream-json result message) is that error: an error result
+# with status 400 whose text names the limit. A report quoting
+# the message is no error, and a 429 rate limit or 529 overload names no limit.
+credit_spent() { # RESULT
+  jq -e --arg re "$CREDIT_RE" '.is_error == true and .api_error_status == 400
+    and (.result // "" | tostring | test($re))' <<<"$1" >/dev/null 2>&1
+}
+# When the limit in TEXT lifts: "EPOCH known", or "EPOCH unknown" when TEXT
+# names no date and time it can read, which is then the 1st of the month after
+# NOW, 00:00 UTC.
+credit_reset() { # TEXT NOW
+  local at
+  if [[ $1 =~ regain\ access\ on\ ([0-9]{4}-[0-9]{2}-[0-9]{2})\ at\ ([0-9]{2}:[0-9]{2})\ UTC ]] &&
+    at=$(date -u -d "${BASH_REMATCH[1]} ${BASH_REMATCH[2]} UTC" +%s 2>/dev/null) && [[ $at =~ ^[0-9]+$ ]]; then
+    printf '%s known\n' "$at"
+  else
+    printf '%s unknown\n' "$(date -u -d "$(date -u -d "@$2" +%Y-%m-01) +1 month" +%s)"
+  fi
+}
+# The limit a headless job last hit, while it holds at NOW. Of the ledger's
+# credit-exhausted lines, the newest stands until a job that started once it
+# ended (or, with no end to read, any later one) succeeds, as one started with
+# FLEET_HEADLESS_IGNORE_CREDIT=1 once the limit was raised; a job that started
+# before it ended says nothing about it.
+# Prints "EPOCH known|unknown JOB ENDED" and succeeds while that reset is
+# ahead. A record with no reset it can read holds to the 1st of the month
+# after it ended; one with no end it can read either blocks nothing: it prints
+# "? unknown JOB ENDED" and returns 2. Otherwise returns 1.
+credit_out() { # NOW
+  local f=$FLEET_STATE/headless/ledger.jsonl at known job ended endep
+  [[ -s $f ]] || return 1
+  read -r at known job ended endep < <(jq -rnR 'def ep: try (tostring | fromdateiso8601) catch null;
+      reduce (inputs | fromjson? | objects | select(.result == "credit-exhausted" or .result == "success")) as $l (null;
+        if $l.result == "credit-exhausted" then $l
+        elif . != null and ($l.started_at | ep) != null
+          and ((.ended_at | ep) == null or ($l.started_at | ep) >= (.ended_at | ep)) then null
+        else . end)
+      | select(. != null)
+      | "\(.credit_reset | ep // "?") \(if .credit_reset_known == true then "known" else "unknown" end) \(.name // "?" | tostring | gsub("\\s"; "_")) \(.ended_at // "?" | tostring | gsub("\\s"; "_")) \(.ended_at | ep // "?")"' "$f" 2>/dev/null)
+  [[ -n ${at:-} ]] || return 1
+  if ! [[ $at =~ ^[0-9]+$ ]]; then
+    [[ $endep =~ ^[0-9]+$ ]] || { printf '? unknown %s %s\n' "$job" "$ended"; return 2; }
+    read -r at known < <(credit_reset "" "$endep")
+  fi
+  (( $1 < at )) || return 1
+  printf '%s %s %s %s\n' "$at" "$known" "$job" "$ended"
+}
+# EPOCH as the error gave it and in local time, with the rule for an unknown one.
+credit_label() { # EPOCH known|unknown
+  local s
+  s="$(date -u -d "@$1" '+%Y-%m-%d %H:%M UTC') ($(date -d "@$1" '+%Y-%m-%d %H:%M %Z') here)"
+  [[ $2 == known ]] || s+=", taken as the 1st of the month after the error, 00:00 UTC, since it named no reset time"
+  printf '%s' "$s"
 }
 
 # /exit the claude in PANE and close the pane once it has gone, or after 30 s.
@@ -1623,7 +2036,8 @@ session_alive() { # SID
   f=$KLEPSYDRA_DIR/fleet/$1.json
   [[ -f $f && ! -L $f ]] || return 1
   read -r pid start boot < <(jq -r 'select(.ended == null) | "\(.claude.pid // 0) \(.claude.start // 0) \(.host.boot // "")"' "$f" 2>/dev/null)
-  [[ ${pid:-0} =~ ^[1-9][0-9]*$ && -n ${boot:-} && $boot == "$(cat "${FLEET_BOOT_ID:-/proc/sys/kernel/random/boot_id}" 2>/dev/null)" ]] || return 1
+  local now_boot=""; { read -r now_boot <"${FLEET_BOOT_ID:-/proc/sys/kernel/random/boot_id}"; } 2>/dev/null
+  [[ ${pid:-0} =~ ^[1-9][0-9]*$ && -n ${boot:-} && $boot == "$now_boot" ]] || return 1
   [[ $(proc_start "$pid") == "$start" ]]
 }
 
@@ -1755,14 +2169,13 @@ drop_unpaused() { # SID
 # session_alive (this boot, the same process), ON_FLEET 1 when its socket is
 # the fleet's (or not recorded).
 live_fleet_sessions() {
-  local f id row
-  for f in "$KLEPSYDRA_DIR"/fleet/*.json; do
-    [[ -f $f && ! -L $f ]] || continue
-    id=$(basename "$f" .json)
-    row=$(jq -r --arg s "/$FLEET_SOCK" 'select(.ended == null and .tmux.pane != null)
-      | [.tmux.pane, (if .tmux.socket == null or (.tmux.socket | endswith($s)) then 1 else 0 end)] | @tsv' "$f" 2>/dev/null) || continue
-    [[ -n $row ]] && session_alive "$id" && printf '%s\t%s\t%s\n' "${row%%$'\t'*}" "$id" "${row##*$'\t'}"
-  done
+  local f pane sock ended id
+  while IFS=$'\t' read -r f pane sock ended _; do
+    [[ $ended == 0 && $pane != '?' ]] || continue
+    id=${f%.json}
+    session_alive "$id" || continue
+    if [[ $sock == - || $sock == */"$FLEET_SOCK" ]]; then printf '%s\t%s\t1\n' "$pane" "$id"; else printf '%s\t%s\t0\n' "$pane" "$id"; fi
+  done < <(fleet_sessions_tsv)
 }
 
 # The one live fleet session in PANE that is neither OSID nor in AGENTS (the
@@ -1846,10 +2259,11 @@ heph_asks() { # SID HEPH
 # The note a fresh orchestrator starts from: why it replaces the last one, where
 # its state is (HEPH.md, the queue), what the fleet does meanwhile, and AJ's
 # messages to the last one since HEPH.md was written.
-heph_note() { # WHY SID HEPH DOING
-  local asks
+heph_note() { # WHY SID HEPH DOING [FRESH: no session to replace]
+  local asks lead="; you replace it"
   asks=$(heph_asks "$2" "$3")
-  printf 'Fresh start: the orchestrator (Heph) %s; you replace it. Read %s first, then the "Running now" lines in %s/queue.md; %s Put anything below that changes the plan into HEPH.md now.\n\n' "$1" "$3" "$FLEET_BRIEFING" "$4"
+  [[ -n ${5:-} ]] && lead=""
+  printf 'Fresh start: the orchestrator (Heph) %s%s. Read %s first, then the "Running now" lines in %s/queue.md; %s Put anything below that changes the plan into HEPH.md now.\n\n' "$1" "$lead" "$3" "$FLEET_BRIEFING" "$4"
   printf "AJ's messages to the last orchestrator after HEPH.md was last written:\n%s\n" "${asks:-- (none)}"
 }
 
@@ -1857,3 +2271,162 @@ heph_note() { # WHY SID HEPH DOING
 # call) before the resume service asks the worker to checkpoint and start
 # fresh (#515). The wall's ledger.js CONTEXT_BUDGET holds the same number.
 FLEET_CONTEXT_BUDGET=${FLEET_CONTEXT_BUDGET:-300000}
+
+# What an engine process runs now, for the resume service's agy rules (#416).
+# The hook reads the same tree; tests point FLEET_PROC at a fake /proc.
+PROC_ROOT=${FLEET_PROC:-/proc}
+# --- proc stat: identical in hooks/klepsydra-fleet.sh, hooks/klepsydra-launch.sh, hooks/klepsydra-browser.sh and fleet/lib.sh ---
+# Fields of $PROC_ROOT/<pid>/stat after the command name, into the caller's
+# `stat`: [0] is the state, [1] the parent pid, [19] the start time (field 22).
+# The name sits in parentheses and may itself contain spaces or ")".
+proc_stat() { # pid
+  local raw=""
+  { IFS= read -r raw <"$PROC_ROOT/$1/stat"; } 2>/dev/null
+  [[ $raw == *") "* ]] || return 1
+  read -r -a stat <<<"${raw##*") "}"
+  (( ${#stat[@]} > 19 ))
+}
+
+# Whether `pid` runs with start time `start`: a zombie has exited, and a pid
+# with another start time is a later process.
+proc_is() { # pid start
+  local -a stat=()
+  [[ $1 =~ ^[0-9]+$ && $2 =~ ^[0-9]+$ ]] || return 1
+  proc_stat "$1" && [[ ${stat[0]} != Z && ${stat[19]} == "$2" ]]
+}
+
+# The kernel's release string ("...microsoft-standard-WSL2" under WSL), into the
+# caller's `osrelease`; fails when it cannot be read.
+proc_osrelease() {
+  osrelease=""
+  { IFS= read -r osrelease <"$PROC_ROOT/sys/kernel/osrelease"; } 2>/dev/null
+  [[ -n $osrelease ]]
+}
+# --- end proc stat ---
+
+# The hook's lock folder, so the resume service writes a session file under
+# the hook's own lock (#416).
+# --- lock dir: identical in hooks/klepsydra-fleet.sh, hooks/klepsydra-launch.sh, statusline/klepsydra-statusline.sh and fleet/lib.sh ---
+# The folder for the locks and stamps every caller must share: one per host and
+# boot in ~/.local/state/klepsydra (KLEPSYDRA_STATE), made with mode 0700 and
+# used only while it and the folder above it are ours, not symlinks and the
+# folder above it is writable by no one else. Sets LOCK_DIR, or empties it,
+# says why in LOCK_WHY and fails; never waits, never prints. Not
+# XDG_RUNTIME_DIR: a WSL boot sets it before logind makes it, and the overlay's
+# shells may lack it, so callers would split between two locks (#517). Making
+# this boot's folder removes this host's folders last changed before this boot
+# began (btime), which only ended boots can be. Another host's are untouched
+# while hostnames differ (same-name hosts on one shared HOME still prune each
+# other). An unusable hostname never prunes, so run-_-* accumulates one small
+# folder per boot. The host is the kernel's hostname, so renaming a host
+# mid-boot moves its lock.
+lock_why() { # PATH [w]: fails with LOCK_WHY set when PATH is no folder of ours (w: or not writable)
+  local mode
+  if [[ -L $1 ]]; then LOCK_WHY="$1 is a symlink"
+  elif [[ ! -e $1 ]]; then LOCK_WHY="$1 is missing"
+  elif [[ ! -d $1 ]]; then LOCK_WHY="$1 is not a folder"
+  elif [[ ! -O $1 ]]; then LOCK_WHY="$1 belongs to another user"
+  elif [[ -n ${2:-} && ! -w $1 ]]; then
+    mode=$(stat -c %A -- "$1" 2>/dev/null)
+    if [[ ${mode:2:1} == w ]]; then LOCK_WHY="$1 cannot be written (a read-only file system, or locked)"
+    else LOCK_WHY="$1 is not writable (mode ${mode:-unknown})"; fi
+  else return 0; fi
+  return 1
+}
+# shellcheck disable=SC2034 # LOCK_WHY is for the caller
+lock_dir() {
+  local base=${KLEPSYDRA_STATE:-} given boot="" host="" run old name mode key val btime="" m err prune=1
+  LOCK_DIR="" LOCK_WHY=""
+  if [[ -z $base ]]; then
+    if [[ -n ${HOME:-} ]]; then base=$HOME
+    else local HOME; unset HOME; base=~; fi # bash reads the password file's home
+    base=$base/.local/state/klepsydra
+  fi
+  given=$base
+  while [[ $base == */ ]]; do base=${base%/}; done
+  if [[ $base != /* ]]; then
+    if [[ $given == /* ]]; then LOCK_WHY="the state folder cannot be /"
+    else LOCK_WHY="the state folder '$given' is not an absolute path"; fi
+    return 1
+  fi
+  # builtin reads: no process
+  { read -r boot <"${KLEPSYDRA_BOOT_ID:-/proc/sys/kernel/random/boot_id}"; } 2>/dev/null
+  [[ $boot =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || boot=unknown prune=0
+  { read -r host <"${KLEPSYDRA_HOSTNAME:-/proc/sys/kernel/hostname}"; } 2>/dev/null
+  [[ ${#host} -le 253 && $host =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || host=_ prune=0 # no hostname has a _, so no host's prune reaches it
+  run=$base/run-$host-$boot
+  if [[ ! -e $run && ! -L $run ]]; then
+    if [[ ! -e $base && ! -L $base ]]; then
+      if ! err=$({ mkdir -p -- "${base%/*}" && mkdir -m 700 -- "$base"; } 2>&1); then
+        if [[ ! -e $base && ! -L $base ]]; then # not another caller's mkdir winning
+          LOCK_WHY="cannot make $base${err:+: ${err##*: }}"; return 1
+        fi
+      fi
+    fi
+    lock_why "$base" || return 1
+    mode=$(stat -c %a -- "$base" 2>/dev/null) # once a boot: others could plant links
+    if [[ ! $mode =~ ^[0-7]{3,4}$ ]] || (( (8#$mode & 8#022) != 0 )); then
+      LOCK_WHY="$base is writable by its group or others (mode ${mode:-unknown})"; return 1
+    fi
+    if err=$(mkdir -m 700 -- "$run" 2>&1); then
+      if (( prune )); then
+        while read -r key val; do [[ $key == btime ]] && { btime=$val; break; }; done 2>/dev/null </proc/stat
+        for old in "$base/run-$host-"*; do
+          name=${old##*/}; name=${name#"run-$host-"}
+          [[ $btime =~ ^[0-9]+$ && $name =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ &&
+            $old != "$run" && -d $old && ! -L $old ]] || continue
+          m=$(stat -c %Y -- "$old" 2>/dev/null) && [[ $m =~ ^[0-9]+$ ]] && (( m < btime )) && rm -rf -- "${old:?}" 2>/dev/null
+        done
+      fi
+    elif [[ ! -e $run && ! -L $run ]]; then # not another caller's mkdir winning
+      LOCK_WHY="cannot make $run${err:+: ${err##*: }}"; return 1
+    fi
+  fi
+  lock_why "$base" && lock_why "$run" w || return 1
+  LOCK_DIR=$run
+}
+# --- end lock dir ---
+
+# --- live shells: identical in hooks/klepsydra-fleet.sh and fleet/lib.sh ---
+# How many tool calls the engine process `pid` runs now: its child shells, one
+# per call however many subshells or pipes the call starts, less the one
+# running this hook (`me` and its parents). Claude Code's footer counts them
+# so; the hook events cannot, since none fires when a background shell ends
+# mid-turn. agy runs each call as `bash -c CMD` too, and starts its MCP servers
+# as npm, uv or node, never a shell (agy 1.5.17, 11-25), so the same rule
+# counts its tasks and never its servers. A zombie has ended; sh and dash are
+# hook wrappers (dash keeps its process for `sh -c CMD`), never a tool call:
+# the engines run those in bash or zsh, or the CLAUDE_CODE_SHELL it names.
+# Where /bin/sh is bash, a hook wrapper can briefly count; the card's min with
+# its set bounds that. Prints nothing when no children list is readable, 0 for
+# an empty one, and nothing under CLAUDE_CODE_SHELL_PREFIX, whose wrapper
+# hides the shell.
+live_shells() { # pid me
+  local pid=$1 p=$2 f child comm n=0 listed=0 i own=${CLAUDE_CODE_SHELL:-}
+  local -a stat=() callers=()
+  [[ -n ${CLAUDE_CODE_SHELL_PREFIX:-} ]] && return 0
+  own=${own##*/}
+  [[ $own == sh || $own == dash ]] && own=""
+  for ((i = 0; i < 32; i++)); do
+    [[ $p == "$pid" ]] && break
+    callers+=("$p")
+    proc_stat "$p" || break
+    p=${stat[1]}
+    (( p >= 1 )) || break
+  done
+  for f in "$PROC_ROOT/$pid"/task/*/children; do
+    [[ -r $f ]] || continue
+    listed=1
+    for child in $(<"$f"); do
+      [[ $child =~ ^[0-9]+$ ]] || continue
+      [[ " ${callers[*]} " == *" $child "* ]] && continue
+      proc_stat "$child" && [[ ${stat[0]} == Z ]] && continue
+      comm=""
+      { IFS= read -r comm <"$PROC_ROOT/$child/comm"; } 2>/dev/null
+      # bwrap: a call in Claude Code's sandbox.
+      [[ $comm == bash || $comm == zsh || $comm == bwrap || (-n $own && $comm == "${own:0:15}") ]] && n=$((n + 1))
+    done
+  done
+  (( listed )) && printf '%s' "$n"
+}
+# --- end live shells ---

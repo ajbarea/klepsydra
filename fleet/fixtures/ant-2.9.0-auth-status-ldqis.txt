@@ -1,0 +1,21 @@
+Active profile:  ldqis (from --profile / ANTHROPIC_PROFILE)
+Config dir:      /home/aj/.config/anthropic
+Profile config:  /home/aj/.config/anthropic/configs/ldqis.json
+Credentials:     /home/aj/.config/anthropic/credentials/ldqis.json
+
+Credentials
+  Logged in to LDQIS as aj@example.edu
+  (active) * Profile (user_oauth) [via --profile/ANTHROPIC_PROFILE] sk-ant-oat01-REDACTED
+               expires:        2026-11-30T20:30:47-05:00 (in 4h31m0s)
+               scope:          user:developer user:inference user:profile
+               organization:   LDQIS (00000000-0000-4000-8000-000000000001)
+               client_id:      00000000-0000-4000-8000-000000000002
+
+Base URL
+  (active) * SDK default                                    https://api.anthropic.com
+
+Organization
+  (active) * Profile organization_id                        00000000-0000-4000-8000-000000000001
+
+Workspace
+  (active) * Profile workspace_id                           wrkspc_01FLEETTEST0000000000001

@@ -11,7 +11,8 @@ belong here.
 - description: a thin always-on-top bar showing how much of the Claude Code
   rate-limit windows has been used, fed by the `statusLine` hook rather than by
   any API call, plus the fleet wall: a card per Claude Code session (fed by the
-  fleet hook), the token ledger (a local OTLP receiver), the Queue panel,
+  fleet hook), the token ledger (a local OTLP receiver), the Needs you and
+  Agents rooms,
   wrap-up, split mode and a read-only phone wall
 - language: JavaScript (frontend, `src/`), Rust (shell, `src-tauri/`), Bash
   (the two hooks and the build scripts)
@@ -79,9 +80,12 @@ files belong to: the JS guards scan hooks and scripts too.
 - `bash hooks/test_fleet.sh`: the fleet hook's states, where, identity,
   pruning (every refusal first) and the README settings block.
 - `bash scripts/test_measure_memory.sh`: the release memory rule.
-- `make test-fleet` (it takes the heavy lock): the fleet engine against fake Claude Code panes
+- `make test-fleet` (it takes the heavy lock; `make test-fleet FLEET_SHARD=<area>` runs one shard, as CI does on a pull request, and a `FLEET_SHARD` exported in the shell is ignored): the fleet engine against fake Claude Code panes
   on a private tmux socket (limits, reset parsing, typed lines, launch
-  delivery, doctor, install).
+  delivery, doctor, install). The shards a change reaches:
+  `git diff --name-only main... | bash scripts/split-fleet-suite.sh --select`.
+- `python3 -I scripts/test_split_fleet_suite.py`: the suite's split into shards
+  (deterministic, every check in one shard, drift stops the split, path selection).
 - `python3 -I fleet/test_ci_watch.py`: the CI watch against a fake GitHub.
 - `python3 -I fleet/test_prune_shots.py`: the briefing's screenshot prune against a fake gh.
 - `bash fleet/test_sync_mirror.sh`: the briefing sync's Drive mirror refusals (no tmux, no lock).
@@ -130,19 +134,25 @@ files belong to: the JS guards scan hooks and scripts too.
   through the boundary, and where the comfortable bar is taller), and a
   compact note covers no text; the empty state (no sessions, or only ended
   ones) fits both sizes, a long launch folder fits 420 px, and its buttons
-  send only launch_session and clear_session, each into its own note; the
-  Queue panel docks at 1920 and is a dialog at 945, resizes by keyboard,
-  renders as text only and follows its channel; each character theme
+  send only launch_session and clear_session, each into its own note; each character theme
   (Kourai, Professions, DiceBear) worn from the saved choice and switched
   live from the tray or the picker (names, faces and epithets change; cards,
   order, accents and focus do not; an unknown theme is Kourai), its keeper and
   every card's portrait loading, and its comfortable wall still fitting; one
   switch through all three with the Ledger docked and a portrait open
-  repaints cards, portrait, Ledger and keeper with no Ledger read, the Queue
-  renames its keeper, the picker saves once where it rests, and the picker
+  repaints cards, portrait, Ledger and keeper with no Ledger read, the picker
+  saves once where it rests, and the picker
   never makes the bar taller. Takes a few minutes. Needs
   Playwright's Chromium, or a Chrome at `$KLEPSYDRA_CHROME`; local only, not
   in CI.
+- `uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py`:
+  Needs you and Agents (#386) in layouts B, D and E at 1920 and 390, fed as
+  the app feeds them: one count everywhere, the blocked rows first, Answer's
+  jump, E / U writing and restoring the file's exact lines, the keys that must
+  do nothing (Ctrl+C, a held E, Enter after E, behind a dialog), the block
+  toast and Amber Door's auto-open, and the file's text staying text.
+  `--shots DIR` saves a screenshot per layout and width; `--needs FILE` shows
+  that file's shape with every word swapped. Local only.
 
 ### do_not_run (interactive / long-running / platform-bound)
 
@@ -166,12 +176,21 @@ files belong to: the JS guards scan hooks and scripts too.
 
 ## ci_audit
 
-- workflows: `.github/workflows/ci.yml` (two jobs), and
+- workflows: `.github/workflows/ci.yml` (the jobs below), and
   `.github/workflows/dependabot-auto-merge.yml`.
-- `Gauge logic + statusLine hook` runs on `ubuntu-latest` with Node 24: unit
+- `Hooks, lints and the other suites` runs on `ubuntu-latest` with Node 24: unit
   tests, both hooks' tests, the release memory check's tests, shellcheck,
   Biome and ruff (the logging lints, as annotations), and the
-  install-directory guard.
+  install-directory guard. On a pull request, `Pick fleet shards` asks
+  `scripts/split-fleet-suite.sh --select` which shards of `fleet/test_fleet.sh`
+  the change reaches (every shard unless the change is app code that no
+  fleet script names), and `Fleet shard (<area>)` runs each as its own job
+  (one that is not needed passes at once, so none sits pending); on main,
+  nightly and by hand every shard runs, and `Fleet engine tests` runs the
+  whole suite in one job as well. The `ci:full` label runs every shard
+  (re-run the jobs after adding it). `Gauge logic + statusLine hook` needs
+  all of them and passes only when each did; it is the name branch
+  protection requires.
 - `Rust (fmt + clippy, <os>)` is a matrix over `windows-latest` and
   `ubuntu-latest`, for the reason in `## repo`; the Linux leg installs the
   WebKitGTK and tray headers first. Clippy is `-D warnings`, so a warning is a

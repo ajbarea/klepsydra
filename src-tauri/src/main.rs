@@ -889,6 +889,11 @@ fn main() {
             launch::cancel_wrapup,
             fleet::get_wall_density,
             fleet::set_wall_density,
+            fleet::get_needs_layout,
+            fleet::set_needs_layout,
+            fleet::needs_done,
+            fleet::needs_undo,
+            fleet::needs_open,
             theme::theme_subscribe,
             theme::set_theme,
             opacity::opacity_subscribe,
@@ -899,7 +904,7 @@ fn main() {
             launch::engines_status,
             launch::new_session_prefs,
             launch::set_new_session_default,
-            launch::get_launch_dir
+            launch::recover_fleet
         ])
         .setup(|app| {
             logging::start(app.handle());

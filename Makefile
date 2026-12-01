@@ -1,4 +1,4 @@
-.PHONY: install-hooks install-fleet test-fleet test-launch test-delegate test-engine test-headless test-heavy-lock test-slice test-forks shellcheck test-shellcheck
+.PHONY: install-hooks install-fleet test-fleet test-launch test-delegate test-engine test-headless test-accounts test-heavy-lock test-slice test-forks shellcheck test-shellcheck
 
 # Copy the hooks, status line, launcher and cast into ~/.claude (fleet/install.sh --hooks).
 install-hooks:
@@ -21,8 +21,17 @@ HEAVY = $(if $(filter 1,$(FLEET_HEAVY_HELD)),,FLEET_HEAVY_HELD=1 bash fleet/heav
 SHELLCHECK ?= bash scripts/shellcheck.sh
 SHELL_FILES = hooks/*.sh statusline/*.sh scripts/*.sh fleet/*.sh fleet/fleet
 
+# make test-fleet FLEET_SHARD=<area> runs one shard of it, as CI runs a pull request (#547);
+# a FLEET_SHARD exported in the shell runs the whole suite. The shards a change reaches:
+# git diff --name-only main... | bash scripts/split-fleet-suite.sh --select
+FLEET_PICK = $(if $(filter command line,$(origin FLEET_SHARD)),$(FLEET_SHARD))
+ifneq ($(filter environment%,$(origin FLEET_SHARD)),)
+ifneq ($(filter test-fleet,$(MAKECMDGOALS)),)
+$(warning FLEET_SHARD from the environment is ignored, so the whole suite runs; for one shard run make test-fleet FLEET_SHARD=$(FLEET_SHARD))
+endif
+endif
 test-fleet:
-	$(HEAVY) bash fleet/test_fleet.sh
+	$(HEAVY) bash $(if $(FLEET_PICK),-c 'bash scripts/split-fleet-suite.sh && exec bash fleet/tests/shards/$(FLEET_PICK).sh',fleet/test_fleet.sh)
 
 test-launch:
 	$(HEAVY) bash hooks/test_launch.sh
@@ -36,6 +45,10 @@ test-engine:
 # fleet headless (#260): starts no tmux server, so it runs without the lock.
 test-headless:
 	bash fleet/test_headless.sh
+
+# fleet accounts (#588): stub gh, ant and curl, no tmux server, so no lock.
+test-accounts:
+	bash fleet/test_accounts.sh
 
 test-heavy-lock:
 	$(HEAVY) bash fleet/test_heavy_lock.sh
