@@ -20,27 +20,46 @@
   --head-gap: var(--space-6);
   --wall-face: 80px;
   --face-inset: 9px; /* inside the thick arc (7 px at the edge), with a hairline of card between */
-  --wall-bg: #14100b; /* warm bronze near-black: klepsydra's own, never slate or blue (AJ 11-12) */
-  --card-bg: #1f1912;
-  --card-quiet: #19140e;
-  --card-line: #3b3125;
-  --card-focus: #f2eadf; /* neutral: amber means needs you */
-  --text: #f2eadf;
-  --text-dim: #b9a993;
-  --text-quiet: #a09079;
-  --text-faint: #8c7d68;
+  /* Neutral warm-gray scale, derived in OKLCH (L, C 0.004-0.006, h ~68):
+     never cool or slate, gold/bronze only on accents and status (#613).
+       --plinth-bg       L=0.156 C=0.0054 h=67.4   #0e0c0a
+       --wall-bg         L=0.175 C=0.0052 h=67.5   #12100e
+       --card-quiet      L=0.193 C=0.0051 h=67.5   #161412
+       --plate-bg        L=0.197 C=0.0051 h=67.5   #171513
+       --card-bg         L=0.219 C=0.0050 h=67.6   #1c1a18
+       --button-bg       L=0.266 C=0.0047 h=67.6   #272523
+       --ring-track      L=0.290 C=0.0046 h=67.6   #2d2b29
+       --button-hover    L=0.307 C=0.0046 h=67.7   #312f2d
+       --card-line       L=0.318 C=0.0045 h=67.7   #343230
+       --button-line     L=0.369 C=0.0044 h=67.7   #413f3d
+       --dim-light-with  L=0.377 C=0.0043 h=67.7   #43413f
+       --tone-quiet      L=0.648 C=0.0057 h=67.7   #918e8b
+       --text-faint      L=0.681 C=0.0056 h=67.7   #9b9895
+       --text-quiet      L=0.720 C=0.0055 h=67.7   #a7a4a1
+       --text-dim        L=0.759 C=0.0055 h=67.7   #b3b0ad
+       --pill-age        L=0.790 C=0.0054 h=67.7   #bdbab7
+       --text            L=0.939 C=0.0052 h=67.8   #edeae7 */
+  --wall-bg: #12100e;
+  --card-bg: #1c1a18;
+  --card-quiet: #161412;
+  --card-line: #343230;
+  --card-focus: #edeae7; /* neutral: amber means needs you */
+  --text: #edeae7;
+  --text-dim: #b3b0ad;
+  --text-quiet: #a7a4a1;
+  --text-faint: #9b9895;
   --text-error: #e8743b;
-  --pill-age: #c4b6a0; /* 4.5:1 on every tone's pill, on the card and the band */
+  --pill-age: #bdbab7; /* 4.5:1 on every tone's pill, on the card and the band */
   --tone-needs: var(--badge-needs);
   --tone-error: var(--badge-error);
   --tone-working: #d9c6a5; /* healthy stays quiet (#248): parchment, not a loud hue */
   --tone-done: var(--badge-done);
-  --tone-quiet: #9a8d7b;
-  --ring-track: #322a1f;
+  --tone-quiet: #918e8b;
+  --ring-track: #2d2b29;
   --crew-gold: #f0e442; /* Okabe-Ito yellow: an agent's segment with no character; amber means needs you */
-  --button-bg: #2c241a;
-  --button-line: #4a3d2d;
-  --button-hover: #372d21;
+  --button-bg: #272523;
+  --button-line: #413f3d;
+  --button-hover: #312f2d;
   --primary-hover: #ffffff; /* the primary button lifts toward the wall's far end; light deepens it instead */
   --needs-ink: #000000; /* on --tone-needs */
   --danger-bg: #b3261e; /* End <Character>: filled, so it reads as the weighty choice; never the default */
@@ -59,8 +78,8 @@
   /* The comfortable card's header band (#62); model.js BAND holds the same numbers. */
   --band-h: 120px;
   --fig-over: 60px; /* the figure's 52 px over the card's top edge, and 8 px clear */
-  --plate-bg: #1a140d;
-  --plinth-bg: #0f0c08;
+  --plate-bg: #171513;
+  --plinth-bg: #0e0c0a;
   --band-line: #6f5a2c; /* the band's gilded rule */
   --band-gold: #c9a24a; /* a medallion's light */
   --ivory: #f3ead7;
@@ -69,10 +88,10 @@
   --glow-alpha: 62%;
   --rays-alpha: 16%;
   --under-text: 15%; /* of the light that reaches past the figure to the text */
-  --dim-light-with: #4a4034;
+  --dim-light-with: #43413f;
   --dim-light-share: 30%;
-  --bg-orb1-alpha: 13%;
-  --bg-orb2-alpha: 11%;
+  --bg-orb1-alpha: 2.5%;
+  --bg-orb2-alpha: 2.5%;
   --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .05 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 @font-face {
@@ -974,7 +993,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
   border: 1px solid var(--band-line);
   border-radius: 14px;
 }
-#portrait::backdrop { background: rgb(6 8 11 / 0.8); }
+#portrait::backdrop { background: rgb(12 11 10 / 0.8); }
 #portrait .full {
   display: block;
   width: 100%;
@@ -1730,58 +1749,74 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
 #health .health-detail, #health .health-note { color: var(--text-dim); font-size: 12.5px; overflow-wrap: anywhere; }
 #health .health-detail:empty, #health .health-note:empty { display: none; }
 
-/* Light: parchment surfaces, the same bronze family. The header band stays a
-   dark stage in both schemes, like a card's art box, so a figure keeps its
-   light and the band's text its contrast (fleet-accent.test.js reads both). */
+/* Light: near-neutral warm gray surfaces (OKLCH C 0.004-0.006, h ~68). The
+   header band stays a dark stage in both schemes, like a card's art box, so a
+   figure keeps its light and the band's text its contrast (fleet-accent.test.js
+   reads both).
+     --primary-hover   L=0.146 C=0.0057 h=69.2   #0c0a08
+     --text            L=0.253 C=0.0048 h=67.6   #242220
+     --pill-age        L=0.421 C=0.0042 h=67.7   #4f4d4b
+     --text-dim        L=0.440 C=0.0042 h=67.7   #545250
+     --text-quiet      L=0.465 C=0.0041 h=67.7   #5b5957
+     --text-faint      L=0.490 C=0.0041 h=67.7   #62605e
+     --tone-quiet      L=0.550 C=0.0059 h=67.7   #74716e
+     --button-line     L=0.794 C=0.0054 h=67.7   #bebbb8
+     --card-line       L=0.847 C=0.0053 h=67.8   #cfccc9
+     --button-hover    L=0.893 C=0.0052 h=67.8   #dedbd8
+     --ring-track      L=0.899 C=0.0052 h=67.8   #e0ddda
+     --wall-bg         L=0.929 C=0.0052 h=67.8   #eae7e4
+     --button-bg       L=0.932 C=0.0052 h=67.8   #ebe8e5
+     --card-quiet      L=0.951 C=0.0052 h=67.8   #f1eeeb
+     --card-bg         L=0.975 C=0.0051 h=67.8   #f9f6f3 */
 :root:not(.served) { color-scheme: dark light; } /* the phone wall stays dark (.served) */
 @media (prefers-color-scheme: light) {
   :root:not(.served) {
-    --wall-bg: #efe6d6;
-    --card-bg: #fbf6ec;
-    --card-quiet: #f5eee1;
-    --card-line: #d9cbb3;
-    --card-focus: #2b2118;
-    --text: #2b2118;
-    --text-dim: #64533f;
-    --text-quiet: #6f5e49;
-    --text-faint: #74624c;
+    --wall-bg: #eae7e4;
+    --card-bg: #f9f6f3;
+    --card-quiet: #f1eeeb;
+    --card-line: #cfccc9;
+    --card-focus: #242220;
+    --text: #242220;
+    --text-dim: #545250;
+    --text-quiet: #5b5957;
+    --text-faint: #62605e;
     --text-error: #a83a08;
-    --pill-age: #5e4e3b;
+    --pill-age: #4f4d4b;
     --tone-needs: #ac6700;
     --tone-done: #00805c;
     --tone-working: #6a5640;
-    --tone-quiet: #7d6f5e;
-    --ring-track: #e8dcc8;
+    --tone-quiet: #74716e;
+    --ring-track: #e0ddda;
     --crew-gold: #8a6a00;
-    --button-bg: #f1e6d3;
-    --button-line: #ccb998;
-    --button-hover: #e8dac2;
-    --primary-hover: #0d0a07;
+    --button-bg: #ebe8e5;
+    --button-line: #bebbb8;
+    --button-hover: #dedbd8;
+    --primary-hover: #0c0a08;
     --pill-mix: black;
     --working-ink: #ffffff;
-    --bg-orb1-alpha: 8%;
-    --bg-orb2-alpha: 7%;
+    --bg-orb1-alpha: 2%;
+    --bg-orb2-alpha: 2%;
   }
   :root:not(.served) .card { --on-card: var(--accent-light, var(--accent)); }
   /* The band and the portrait stay the dark stage: their text and pills keep the dark scheme's tones. */
   :root:not(.served) .wall:not([data-density="compact"]) .card header, :root:not(.served) #portrait {
-    --text: #f2eadf;
-    --text-dim: #b9a993;
-    --text-quiet: #a09079;
-    --pill-age: #c4b6a0;
+    --text: #edeae7;
+    --text-dim: #b3b0ad;
+    --text-quiet: #a7a4a1;
+    --pill-age: #bdbab7;
     --tone-needs: var(--badge-needs);
     --tone-done: var(--badge-done);
     --tone-working: #d9c6a5;
-    --tone-quiet: #9a8d7b;
-    --button-bg: #2c241a;
-    --button-line: #4a3d2d;
-    --button-hover: #372d21;
-    --card-focus: #f2eadf;
+    --tone-quiet: #918e8b;
+    --button-bg: #272523;
+    --button-line: #413f3d;
+    --button-hover: #312f2d;
+    --card-focus: #edeae7;
     --pill-mix: white;
     --working-ink: #000000;
   }
   /* The band's "+N" badge keeps the dark card under the band's light text. */
-  :root:not(.served) .wall:not([data-density="compact"]) .card header .portrait .more { background: #1f1912; border-color: #3b3125; }
+  :root:not(.served) .wall:not([data-density="compact"]) .card header .portrait .more { background: #1c1a18; border-color: #343230; }
   :root:not(.served) :is(.empty h2, [data-density="compact"] :is(.name, button.menu)) { color: var(--text); }
   :root:not(.served) .ledger .fill { background: var(--accent-light, var(--accent, var(--text-quiet))); }
 }

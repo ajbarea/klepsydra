@@ -1328,7 +1328,7 @@ the fleet make it read the ledger again, at most once every 5 seconds.
 The wall has two rooms. **Needs you** is what waits on you: sessions blocked
 on a question, then your own to-do file. **Agents** is what the fleet is
 doing: the session cards, with the queue file folded below them. Each has a
-pill in the header, **Needs you · N** (amber while N is above zero, bronze at
+pill in the header, **Needs you · N** (amber while N is above zero, neutral at
 zero) and **Agents · M working**. Press **N** or **A** to switch, **Esc** to
 go back to Agents. On a phone-width window the pills become two tabs at the
 bottom.
@@ -1443,8 +1443,9 @@ rebuild, done.
 The fleet strip's sizes and the compact layout's ring sit in the same block,
 followed by the few tokens the compact layout changes. The strip's badge colours are in
 `src/fleet/badge.css`, where a test holds each to 3:1 contrast, and the card
-wall's tokens open `src/fleet/wall.css`, with a copy of the ramp for the
-phone's gauges that a test holds equal to this one.
+wall's tokens open `src/fleet/wall.css` (surfaces and text in near-neutral warm
+gray, with gold and bronze kept for accents and status), with a copy of the
+ramp for the phone's gauges that a test holds equal to this one.
 
 ## When it does not know
 

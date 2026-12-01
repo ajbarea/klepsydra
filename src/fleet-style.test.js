@@ -124,7 +124,13 @@ test("both densities keep Open terminal, Clear and the density choices at 24x24 
 test("the wall's text meets 4.5:1 on live and quiet cards", () => {
   const css = read("./fleet/wall.css");
   for (const bg of ["--card-bg", "--card-quiet"]) {
-    for (const fg of ["--text", "--text-dim", "--text-error", "--text-quiet"]) {
+    for (const fg of ["--text", "--text-dim", "--text-error", "--text-quiet", "--text-faint", "--pill-age"]) {
+      const r = contrast(token(css, fg), token(css, bg));
+      assert.ok(r >= 4.5, `${fg} on ${bg}: ${r.toFixed(2)}`);
+    }
+  }
+  for (const bg of ["--wall-bg", "--button-bg"]) {
+    for (const fg of ["--text", "--text-dim", "--text-quiet", "--text-faint", "--pill-age"]) {
       const r = contrast(token(css, fg), token(css, bg));
       assert.ok(r >= 4.5, `${fg} on ${bg}: ${r.toFixed(2)}`);
     }
