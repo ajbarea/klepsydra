@@ -923,16 +923,21 @@ for e in "${ENGINES[@]}"; do
   else
     report ok "models $e" "$count models" count="$count"
   fi
-  # The model delegate would pick (#636), checked against the recorded list: an
-  # override or the fallback (used when the list cannot be read) that the engine
-  # no longer offers makes every call fail.
+  # The model delegate runs agy on (#636), against the recorded list: the
+  # measured ENG_AGY_MODEL gone means delegates moved to an unmeasured pick, or
+  # fail when no Gemini -high is left; a FLEET_AGY_MODEL of this run's shell is
+  # checked too (the timer's environment has none).
   if [[ $e == agy ]]; then
-    list=$(cat -- "$snap") gone=""
-    if [[ -n ${FLEET_AGY_MODEL-} ]]; then pick=$FLEET_AGY_MODEL; else pick=$(eng_pick_model agy "$list"); fi
-    grep -qxF -- "$pick" <<<"$list" || gone+="default $pick (FLEET_AGY_MODEL); "
-    grep -qxF -- "$ENG_AGY_FALLBACK" <<<"$list" || gone+="fallback $ENG_AGY_FALLBACK (fleet/engines.sh); "
-    if [[ -n $gone ]]; then
-      report warn "model agy" "not in its model list: ${gone%; }: agy delegates fail with it" model="$pick"
+    list=$(cat -- "$snap")
+    pick=${FLEET_AGY_MODEL:-$(eng_pick_model agy "$list")}
+    if [[ -n ${FLEET_AGY_MODEL-} ]] && ! grep -qxF -- "$pick" <<<"$list"; then
+      report warn "model agy" "FLEET_AGY_MODEL $pick is not in its model list: agy delegates fail with it" model="$pick"
+    elif ! grep -qxF -- "$ENG_AGY_MODEL" <<<"$list"; then
+      if grep -qxF -- "$pick" <<<"$list"; then
+        report warn "model agy" "$ENG_AGY_MODEL (fleet/engines.sh) is gone: delegates run on $pick, unmeasured; see docs/engines.md" model="$pick"
+      else
+        report warn "model agy" "$ENG_AGY_MODEL (fleet/engines.sh) is gone and no Gemini -high replaces it: agy delegates fail" model="$pick"
+      fi
     else
       report ok "model agy" "$pick" model="$pick"
     fi

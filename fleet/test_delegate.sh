@@ -241,11 +241,11 @@ check "a quoted line in the answer does not restart it when the sent prompt is k
 check "an empty box prompt is no echo" "$(eng_answer agy $'────\n> ask\n  ans\n────\n>     \n────\n? for shortcuts')" "  ans"
 
 echo "agy's model, picked from its own list at call time (#636)"
-check "the newest Gemini family's -high, never -xhigh" "$(eng_model agy research)" "gemini-4-hydrogen-high"
-check "a newer family's -high wins over an older one, whatever the list order" \
-  "$(FLEET_AGY_MODELS=$'gemini-4-hydrogen-high\ngemini-10-x-high\ngemini-9-y-high' eng_model agy research)" "gemini-10-x-high"
-check "a list without the preferred id: any -high, then the first listed" \
-  "$(FLEET_AGY_MODELS=$'gemini-5-a-low\nclaude-sonnet-4-6\nfoo-high' eng_model agy research) $(FLEET_AGY_MODELS=$'gemini-5-a-low\ngemini-5-a-xhigh' eng_model agy research)" "foo-high gemini-5-a-low"
+check "the measured model while agy lists it" "$(eng_model agy research)" "gemini-4-hydrogen-high"
+check "a retired one falls to the highest Gemini version's -high, never -xhigh, whatever the list order" \
+  "$(FLEET_AGY_MODELS=$'gemini-9-y-high\ngemini-10-x-high\ngemini-10-x-xhigh\ngemini-4.5-z-high' eng_model agy research) $(FLEET_AGY_MODELS=$'gemini-4.5-z-high\ngemini-4-pro-high' eng_model agy research)" "gemini-10-x-high gemini-4.5-z-high"
+check "never a non-Gemini id: with no Gemini -high left, the measured model (the doctor warns)" \
+  "$(FLEET_AGY_MODELS=$'gemini-5-a-low\nclaude-sonnet-4-6\nfoo-high' eng_model agy research)" "gemini-4-hydrogen-high"
 printf '%s\n' '#!/usr/bin/env bash' 'exit 1' >"$work/bin/agy-nolist"; chmod +x "$work/bin/agy-nolist"
 check "an unreadable list (agy models fails) gives the fallback, a current id" \
   "$(FLEET_AGY_MODELS='' FLEET_AGY="$work/bin/agy-nolist" eng_model agy research) $(FLEET_AGY_MODELS='' FLEET_AGY=/nonexistent eng_model agy research)" "gemini-4-hydrogen-high gemini-4-hydrogen-high"
@@ -269,8 +269,8 @@ check "lock agy: research may read URLs (the deny list has no read_url)" "$(jq -
 mode agy ok
 out=$(FLEET_AGY_MODEL=gemini-4-hydrogen-low dl --engine agy --kind research --model gemini-4-hydrogen-medium --dir "$repo" "$work/task.md")
 check "--model overrides FLEET_AGY_MODEL and the list, and the call names it" "$(field "$out" model) $(has "$(lastargs)" '--model gemini-4-hydrogen-medium')" "gemini-4-hydrogen-medium yes"
-out=$(FLEET_AGY_MODELS=$'gemini-5-a-low\nfoo-high' dl --engine agy --kind research --dir "$repo" "$work/task.md")
-check "delegate runs on the picked model and names it" "$(field "$out" model) $(has "$(lastargs)" '--model foo-high')" "foo-high yes"
+out=$(FLEET_AGY_MODELS=$'gemini-5-a-low\ngemini-5-a-high' dl --engine agy --kind research --dir "$repo" "$work/task.md")
+check "delegate runs on the picked model and names it" "$(field "$out" model) $(has "$(lastargs)" '--model gemini-5-a-high')" "gemini-5-a-high yes"
 dl --engine agy --kind draft --dir "$repo" "$work/task.md" >/dev/null
 check "lock agy: a draft may not (read_url denied)" "$(jq -r '.permissions.deny | index("read_url(*)") != null' "$STUB_DIR/$(last)/settings.json")" "true"
 check "lock agy: the one trusted workspace is the snapshot it ran in" "$(jq -r '.trustedWorkspaces[0]' "$s" | grep -c '/delegate/.*/work$')" "1"
