@@ -18,3 +18,6 @@ fleet/tests/shards/
 
 # A worker's private spec stays beside the worktree, never in the public repo
 IMPL-agy.md
+
+# The water clock mockups' private extraction, wherever it is written
+*.local.json

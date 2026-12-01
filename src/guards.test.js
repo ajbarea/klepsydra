@@ -1040,3 +1040,122 @@ test("the vendor check catches an edited, an added and a removed file", () => {
   writeFileSync(join(dir, "VENDOR.json"), JSON.stringify(manifest));
   assert.deepEqual(vendorDrift(dir).missing, ["gone.mjs"]);
 });
+
+test("the water clock's private extraction is ignored wherever it is written", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const paths = [
+    "fleet-day.local.json",
+    "docs/mockups/2026-12-01-water-clock/fleet-day.local.json",
+    "docs/mockups/2026-12-01-water-clock/data/fleet-day.local.json",
+    "docs/mockups/2026-12-01-water-clock/streams/data/fleet-day.local.json",
+    "docs/mockups/2026-12-01-water-clock/data/.fleet-day.k3j9x_q.local.json",
+  ];
+  const out = execFileSync("git", ["check-ignore", "--no-index", ...paths], { cwd: ROOT, encoding: "utf8" });
+  assert.deepEqual(out.trim().split("\n"), paths);
+});
+
+test("the water clock's extraction refuses to write where git would track it, and writes where git ignores it", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { rmSync } = await import("node:fs");
+  const dir = join(ROOT, "docs/mockups/2026-12-01-water-clock/data");
+  const write = (out) =>
+    spawnSync("python3", ["-I", "-c", "import importlib.util,sys;s=importlib.util.spec_from_file_location('x',sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);m.write_private(sys.argv[2],{'v':1})", join(dir, "extract.py"), out], { encoding: "utf8" });
+  const leak = join(dir, `leak-${process.pid}.json`);
+  const r = write(leak);
+  assert.notEqual(r.status, 0, "a tracked name is refused");
+  assert.match(r.stderr, /refusing to write/);
+  assert.equal(existsSync(leak), false, "and nothing is left behind");
+  const ok = join(dir, `guard-${process.pid}.local.json`);
+  try {
+    assert.equal(write(ok).status, 0);
+    assert.equal(readFileSync(ok, "utf8"), '{"v":1}');
+    assert.deepEqual(readdirSync(dir).filter((f) => f.startsWith(".fleet-day.")), [], "no temp file stays");
+  } finally {
+    rmSync(ok, { force: true });
+  }
+  // A tracked file is refused even under a name the ignore rules match (git add -f).
+  const repo = mkdtempSync(join(tmpdir(), "klepsydra-forced-"));
+  try {
+    const git = (...args) => spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { encoding: "utf8" });
+    git("init", "-q");
+    writeFileSync(join(repo, ".gitignore"), "*.local.json\n");
+    writeFileSync(join(repo, "forced.local.json"), "{}");
+    git("add", "-f", "forced.local.json", ".gitignore");
+    const forced = write(join(repo, "forced.local.json"));
+    assert.notEqual(forced.status, 0, "a force-added *.local.json is still tracked");
+    assert.equal(readFileSync(join(repo, "forced.local.json"), "utf8"), "{}", "and is left as it was");
+    assert.equal(write(join(repo, "fresh.local.json")).status, 0, "an ignored, untracked name is written");
+    // git's own variables cannot point the check elsewhere.
+    const env = (extra) => ({ ...process.env, ...extra });
+    const withEnv = (out, extra) =>
+      spawnSync("python3", ["-I", "-c", "import importlib.util,sys;s=importlib.util.spec_from_file_location('x',sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);m.write_private(sys.argv[2],{'v':1})", join(dir, "extract.py"), out], { encoding: "utf8", env: env(extra) });
+    const viaDir = withEnv(join(repo, "plain.json"), { GIT_DIR: "/nonexistent" });
+    assert.notEqual(viaDir.status, 0, "GIT_DIR does not make a repo look like no repo");
+    assert.match(viaDir.stderr, /git would track it/);
+    const viaIndex = withEnv(join(repo, "forced.local.json"), { GIT_INDEX_FILE: join(repo, "no-index") });
+    assert.notEqual(viaIndex.status, 0, "GIT_INDEX_FILE does not untrack a file");
+    assert.match(viaIndex.stderr, /git would track it/);
+    // Git that cannot answer refuses: a junk .git, or no git at all.
+    const junk = mkdtempSync(join(tmpdir(), "klepsydra-junk-"));
+    try {
+      writeFileSync(join(junk, ".git"), "not a gitdir\n");
+      const r1 = write(join(junk, "x.local.json"));
+      assert.notEqual(r1.status, 0);
+      assert.match(r1.stderr, /could not check/);
+      const { symlinkSync } = await import("node:fs");
+      const py = spawnSync("sh", ["-c", "command -v python3"], { encoding: "utf8" }).stdout.trim();
+      mkdirSync(join(junk, "bin"));
+      symlinkSync(py, join(junk, "bin", "python3"));
+      const r2 = withEnv(join(repo, "fresh2.local.json"), { PATH: join(junk, "bin") });
+      assert.notEqual(r2.status, 0, "no git on PATH refuses");
+      assert.match(r2.stderr, /could not check/);
+    } finally {
+      rmSync(junk, { recursive: true, force: true });
+    }
+    // The command refuses before it extracts anything (its first act after the
+    // check reads the clock, stubbed here to stop the run), and says why.
+    const cli = spawnSync(
+      "python3",
+      ["-I", "-c", "import importlib.util,sys;s=importlib.util.spec_from_file_location('x',sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);m.time=type('T',(),{'time':staticmethod(lambda:sys.exit('extraction ran'))});sys.argv=['extract.py','--out',sys.argv[2],'--no-gh'];m.main()", join(dir, "extract.py"), join(repo, "plain.json")],
+      { encoding: "utf8" },
+    );
+    assert.notEqual(cli.status, 0);
+    assert.match(cli.stderr, /refusing to write .*git would track it/);
+    assert.doesNotMatch(cli.stderr, /extraction ran/, "refused before the extraction ran");
+    // A repo git cannot read (a corrupt index) refuses with git's own reason.
+    const broken = mkdtempSync(join(tmpdir(), "klepsydra-broken-"));
+    try {
+      spawnSync("git", ["-C", broken, "init", "-q"]);
+      writeFileSync(join(broken, ".git", "index"), "junk");
+      const r3 = write(join(broken, "x.local.json"));
+      assert.notEqual(r3.status, 0);
+      assert.match(r3.stderr, /could not check it: fatal: .*index/);
+      assert.equal(existsSync(join(broken, "x.local.json")), false);
+    } finally {
+      rmSync(broken, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("the water clock's demo day is what demo.py writes, and its open-PR count follows its PR events", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const dir = join(ROOT, "docs/mockups/2026-12-01-water-clock/data");
+  const { rmSync } = await import("node:fs");
+  const tmp = mkdtempSync(join(tmpdir(), "klepsydra-demo-"));
+  const out = join(tmp, "demo.json");
+  let made;
+  try {
+    assert.equal(spawnSync("python3", ["-I", join(dir, "demo.py"), "--out", out]).status, 0);
+    made = readFileSync(out, "utf8");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+  const committed = readFileSync(join(dir, "fleet-day.demo.json"), "utf8");
+  assert.equal(made, committed, "regenerated byte for byte");
+  const d = JSON.parse(committed);
+  const n = (kind) => d.agents.reduce((k, a) => k + a.events.filter((e) => e.kind === kind).length, 0);
+  assert.equal(d.reviews.at(-1)[1] - d.reviews[0][1], n("pr_open") - n("pr_merge"));
+  assert.equal(d.reviews.length - 1, n("pr_open") + n("pr_merge"), "one step per PR event");
+});
