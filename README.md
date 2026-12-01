@@ -1549,6 +1549,7 @@ JSON line in `log/fleet.log`, in the app log's shape.
 |---|---|
 | `fleet doctor` | One line per check, one verdict per agent; exits non-zero on a failure. `--json FILE` writes a report, which the wall and phone show as a **Fleet** button. `--prune` drops finished agents' rows. |
 | `fleet log [N]` | The last N decisions (default 30). |
+| `fleet prs [--json]` | The review queue per engine label: open PRs, median age, Opus review rounds. `--cap` is the free-engine PR cap (#618) that `fleet delegate --kind draft` and `fleet brief` enforce. |
 | `fleet accounts [--json]` | Every allowance the fleet routes on: each config folder's account and room, agy, Copilot's AI credits, and the API credit's spend per workspace cap. `accounts sync` makes the second folder behave like `~/.claude`. |
 | `fleet recover` | Relaunches every agent whose session is gone, and Heph: recovered, or fresh when none is on record. The wall's **Ignite the forge** runs it. |
 | `fleet pause NAME WHY` / `unpause NAME` | Sets an agent aside, or puts it back. |

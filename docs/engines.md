@@ -126,6 +126,45 @@ When a new model appears:
   that worker checks it; the verify pass before a merge stays with Opus
   (HEPH 11-11 06:24 budget rule).
 
+## The review queue: cap, engine labels and review cost
+
+<!-- budget: 400 words for this section -->
+
+Free engines open PRs faster than Opus can review them: 49 fleet PRs were
+open on 12-01, most from two unattended agy weekends. Three pieces, in code
+(#618), keep the queue bounded and make each engine's review cost visible.
+
+**Engine labels.** Every PR a fleet lane opens carries `engine:agy`,
+`engine:copilot`, `engine:opus` or `engine:sonnet`. The brief tail and the
+headless rules say so; `fleet brief` refuses a body whose `gh pr create` has
+no engine label; `fleet doctor` warns about open fleet PRs with none and lists
+them. `fleet prs --labels` creates the four labels in every active sister
+(`~/.claude/techne.toml`) and skips those that exist.
+
+**The cap.** At `FLEET_REVIEW_CAP` (default 10) open `engine:agy` and
+`engine:copilot` PRs across the active sisters, these are refused, with the
+count, the cap and the PRs named on stderr and in the fleet log:
+`fleet delegate --kind draft`, `fleet brief` for a brief that opens a PR on a
+free engine (its label, or a name starting `agy-` or `copilot-`), and any
+free-engine worker started by hand: run `fleet prs --cap` first (exit 0 go,
+3 full, 4 unknown). Read-only jobs (delegate research, review, ci) are never
+refused; they drain the queue. When GitHub cannot be read, writing jobs are
+refused: an unknown queue counts as full. One GraphQL call reads every
+sister; a good read is cached 120 s (`FLEET_REVIEW_CAP_TTL`). A hard limit on
+open PRs makes review capacity, not authoring speed, set the pace
+([Big Agile](https://big-agile.com/blog/you-moved-the-bottleneck),
+[AlterSquare](https://altersquare.io/blog/ai-agents-open-dozens-prs-code-review-burden-teams-underestimate));
+LinearB measured agent PRs waiting 5.3 times longer for a reviewer
+([LinearB](https://linearb.io/resources/ai-code-review-bottleneck)).
+
+**Review cost decides routing.** `fleet prs` prints, per engine label, the open
+PRs, their median age and the Opus review rounds: the verdict comments
+("Round N", "Independent review", "Opus review", "Holding this one", "Not
+clean", "Clean"), or the highest round one of them names. A first pass by agy
+or Copilot is no Opus round. The rule: when an engine's PRs in an area average
+2 or more Opus rounds, that area routes to Opus directly. Writing the change
+once costs less than reviewing it twice.
+
 ## Two modes, one interface
 
 | | Print mode (default) | Interactive lane (`--interactive`) |

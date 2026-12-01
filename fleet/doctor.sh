@@ -924,6 +924,23 @@ for e in "${ENGINES[@]}"; do
     report ok "models $e" "$count models" count="$count"
   fi
 done
+# Every PR a fleet lane opens carries engine:<agy|copilot|opus|sonnet> (#618):
+# the review cap counts free-engine PRs by it and `fleet prs` costs each engine's
+# reviews by it, so an unlabelled one is invisible to both. One GitHub read of the
+# active sisters, cached FLEET_DOCTOR_PRS_TTL seconds (the timer runs every few
+# minutes); FLEET_PRS=0 skips it (the suite).
+if [[ ${FLEET_PRS:-1} != 0 ]]; then
+  if prs_out=$(FLEET_REVIEW_CAP_TTL=${FLEET_DOCTOR_PRS_TTL:-900} timeout 40 python3 -I "$here/review_queue.py" unlabelled 2>/dev/null); then
+    prs_n=$(jq ".prs | length" <<<"$prs_out")
+    if (( prs_n > 0 )); then
+      report warn "engine labels" "$prs_n open PRs carry no engine:<x> label: $(jq -r '[.prs[] | "\(.repo)#\(.number)"] | join(" ")' <<<"$prs_out") (label each: gh pr edit N -R OWNER/REPO --add-label engine:<x>)" count="$prs_n"
+    else
+      report ok "engine labels" "every open fleet PR names its engine"
+    fi
+  else
+    report warn "engine labels" "the open PRs could not be read: $(jq -r '.error // "no answer"' <<<"$prs_out" 2>/dev/null)"
+  fi
+fi
 if [[ -n $json ]]; then
   tmp=$json.tmp.$$
   if printf '%s\n' "${results[@]}" | jq -R -s --argjson at "$now" --argjson failed "$failed" \

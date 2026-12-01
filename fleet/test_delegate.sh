@@ -36,6 +36,11 @@ export FLEET_MIN_AVAIL_MB=1 FLEET_AGY="$work/bin/agy" FLEET_COPILOT="$work/bin/c
 export FLEET_DELEGATE_FILE_MB=1 FLEET_DELEGATE_POLL=0.5 HOME="$work/home"
 mkdir -p "$HOME"
 delegate="$here/delegate.sh"
+# A draft asks the review queue first (#618): one sister, no open PRs (test_review_cap.sh tests the cap).
+export FLEET_TECHNE_TOML="$work/techne.toml" FLEET_GH="$work/bin/gh"
+printf 'github_user = "o"\n[[sisters]]\nname = "r"\nstatus = "active"\n' >"$FLEET_TECHNE_TOML"
+printf '#!/bin/sh\necho %s\n' "'{\"data\":{\"r0\":{\"nameWithOwner\":\"o/r\",\"pullRequests\":{\"pageInfo\":{\"hasNextPage\":false},\"nodes\":[]}}}}'" >"$FLEET_GH"
+chmod +x "$FLEET_GH"
 
 # The stub engine, one script for both names. $STUB_DIR/mode-NAME holds ok, limit,
 # auth, empty, fail, hang, longquota. Print mode writes its answer; interactive

@@ -2,6 +2,8 @@
 # brief.sh NAME BODY-FILE: write task-NAME.src in the fleet's state folder as
 # BODY-FILE's text followed by the canonical brief tail (brief-tail.md), the
 # rules every brief shares. A brief it replaces is kept in archive/briefs/.
+# A body that opens a PR (gh pr create) must label it engine:<x>, and a
+# free-engine one waits while FLEET_REVIEW_CAP PRs wait for review (#618).
 # brief.sh --check [FILE...]: list the briefs (default: every task-*.src) whose
 # shared rules differ from what --refresh would write; fails when any does.
 # brief.sh --refresh [FILE...]: rewrite those briefs with the current tail.
@@ -137,6 +139,24 @@ repos=$(repos_named "$body")
 if (( $(grep -c . <<<"$repos") > 1 )); then
   flog WARN "brief names more than one repo's issues or PRs; one PR-sized item a session" name="$name" repos="$(paste -sd' ' - <<<"$repos")"
   printf "warning: brief %s names issues or PRs in %s; one PR-sized item a session keeps its context small (chain briefs instead)\n" "$name" "$(paste -sd' ' - <<<"$repos" | sed 's/ /, /g')" >&2
+fi
+
+# Every PR a fleet lane opens names its engine (#618): a body that opens one
+# (gh pr create) must pass --label engine:<agy|copilot|opus|sonnet>. A free-engine
+# one (that label is agy or copilot, or the name starts agy- or copilot-) is
+# refused while the review queue is at its cap (review-cap.sh).
+if grep -qiE 'gh pr create' -- "$body"; then
+  engine=$(grep -oE -- "(--label|-l)[ =][\"']?([A-Za-z0-9:._-]+,)*engine:(agy|copilot|opus|sonnet)" "$body" | head -n1 | sed 's/.*engine://')
+  if [[ -z $engine ]]; then
+    flog ERROR "brief refused: it opens a PR with no engine label" name="$name"
+    err "brief $name opens a PR (gh pr create) without --label engine:<agy|copilot|opus|sonnet>; add the lane's engine label to that command; nothing written"
+    exit 2
+  fi
+  if [[ $engine == agy || $engine == copilot || $name == agy-* || $name == copilot-* ]]; then
+    # shellcheck source=fleet/review-cap.sh
+    . "$here/review-cap.sh"
+    review_cap_gate "brief $name" || exit "$?"
+  fi
 fi
 
 out=$FLEET_STATE/task-$name.src

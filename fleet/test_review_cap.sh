@@ -1,0 +1,213 @@
+#!/usr/bin/env bash
+# Tests for the review-queue cap (#618): review_queue.py, review-cap.sh, `fleet prs`,
+# and the paths that ask it (fleet delegate --kind draft, fleet brief), against a
+# stub gh that serves a GraphQL reply this file writes. Starts no tmux server.
+# Run: make test-review-cap
+set -uo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'tmux -L "rc-test-$$" kill-server 2>/dev/null; rm -rf -- "${work:?}"' EXIT
+
+pass=0 fail=0
+check() { # NAME GOT WANT
+  if [[ "$2" == "$3" ]]; then pass=$((pass + 1)); printf '  ok   %s\n' "$1"
+  else fail=$((fail + 1)); printf '  FAIL %s\n       want: %s\n       got:  %s\n' "$1" "$3" "$2"; fi
+}
+has() { grep -qF -- "$2" <<<"$1" && echo yes || echo no; } # TEXT NEEDLE
+n() { local f c=0; for f in "$@"; do [[ -e $f ]] && c=$((c + 1)); done; echo "$c"; } # PATH...: how many exist
+
+mkdir -p "$work/bin" "$work/state" "$work/home" "$work/repo"
+export HOME="$work/home" FLEET_STATE="$work/state" FLEET_LOG="$work/state/log/fleet.log"
+export FLEET_TECHNE_TOML="$work/techne.toml" FLEET_GH="$work/bin/gh" FLEET_REVIEW_CAP_TTL=0
+export FLEET_SYSTEMD_RUN=none FLEET_MIN_AVAIL_MB=1 FLEET_AGY="$work/bin/no-agy" FLEET_COPILOT="$work/bin/no-copilot"
+export FLEET_SEND_CMD=/bin/true FLEET_PRS=0
+unset FLEET_REVIEW_CAP
+cat >"$FLEET_TECHNE_TOML" <<'EOF'
+github_user = "aj"
+[[sisters]]
+name = "one"
+status = "active"
+[[sisters]]
+name = "two"
+status = "active"
+[[sisters]]
+name = "gone"
+status = "active"
+[[sisters]]
+name = "old"
+status = "backburner"
+EOF
+git -C "$work/repo" init -q && echo x >"$work/repo/f" && git -C "$work/repo" add f && git -C "$work/repo" -c user.name=t -c user.email=t@t commit -qm x
+
+# The stub gh: `api graphql` prints $work/reply.json (or fails as $work/gh-mode says)
+# and counts its calls; `label list` and `label create` serve and record labels.
+cat >"$FLEET_GH" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >>"$work/gh-calls"
+case "\$1 \$2" in
+  "api graphql")
+    case \$(cat "$work/gh-mode" 2>/dev/null) in
+      down) echo "HTTP 502: Bad Gateway" >&2; exit 1 ;;
+      garbage) echo "<html>"; exit 0 ;;
+    esac
+    cat "$work/reply.json"; [[ \$(jq '.errors | length' "$work/reply.json") == 0 ]] ;;
+  "label list") cat "$work/labels-\$(sed 's|.*/||' <<<"\$4").json" 2>/dev/null || echo '[]' ;;
+  "label create") echo "\$*" >>"$work/labels-made" ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$FLEET_GH"
+
+# reply SPEC...: a GraphQL reply for sisters one, two and gone (gone: NOT_FOUND).
+# SPEC is REPO:ENGINE[:AUTHOR[:DAYS[:COMMENT|COMMENT...]]], ENGINE "-" for none, "a+b" for two labels.
+reply() {
+  python3 -I - "$@" >"$work/reply.json" <<'PY'
+import json, sys
+from datetime import datetime, timedelta, timezone
+repos = {"one": [], "two": []}
+for n, spec in enumerate(sys.argv[1:], 1):
+    f = spec.split(":", 4) + [""] * 4
+    repo, eng, author, days, comments = f[0], f[1], f[2] or "aj", f[3] or "1", f[4]
+    labels = [] if eng == "-" else [{"name": "engine:" + e} for e in eng.split("+")]
+    created = (datetime.now(timezone.utc) - timedelta(days=float(days))).strftime("%Y-%m-%dT%H:%M:%SZ")
+    repos[repo].append({"number": n, "title": f"pr {n}", "url": f"https://github.com/aj/{repo}/pull/{n}",
+        "createdAt": created, "isDraft": False, "author": {"login": author},
+        "labels": {"nodes": labels + [{"name": "bug"}]},
+        "comments": {"nodes": [{"body": c.replace("\\n", "\n")} for c in comments.split("|") if c]},
+        "reviews": {"nodes": []}})
+data = {f"r{i}": {"nameWithOwner": f"aj/{r}", "pullRequests": {"pageInfo": {"hasNextPage": False}, "nodes": repos[r]}}
+        for i, r in enumerate(["one", "two"])}
+data["r2"] = None
+print(json.dumps({"data": data, "errors": [{"type": "NOT_FOUND", "path": ["r2"], "message": "Could not resolve"}]}))
+PY
+}
+# free N: N free-engine PRs (agy and Copilot, both repos) plus PRs that never count.
+free() {
+  local -a s=(one:opus two:sonnet one:-:aj one:agy:dependabot two:copilot:someone)
+  local i
+  for ((i = 0; i < $1; i++)); do s+=("$( ((i % 2)) && echo two:copilot || echo one:agy)"); done
+  reply "${s[@]}"
+}
+q() { python3 -I "$here/review_queue.py" "$@"; }
+rc() { "$@" >/dev/null 2>&1; echo $?; }
+dl() { bash "$here/delegate.sh" --dir "$work/repo" "$@" "$work/task.md"; }
+echo "a task" >"$work/task.md"
+
+echo "cap: under, at and over"
+free 9
+check "9 free-engine PRs: under the cap of 10, counting only agy and Copilot by aj" "$(q cap | jq -c '[.count, .cap, .refuse, .skipped]'; echo "rc ${PIPESTATUS[0]}")" '[9,10,false,["aj/gone"]]
+rc 0'
+check "fleet prs --cap says so" "$(bash "$here/prs.sh" --cap 2>&1; echo "rc $?")" "ok: 9 free-engine PRs wait for review, under the cap of 10
+rc 0"
+check "under the cap a draft starts (it gets past the gate)" "$(has "$(dl --kind draft 2>&1)" 'refused:')" no
+free 10
+lanes=$(n "$FLEET_STATE"/delegate/*)
+check "10: at the cap, refused" "$(q cap | jq -c '[.count, .refuse]'; echo "rc ${PIPESTATUS[0]}")" '[10,true]
+rc 3'
+out=$(dl --kind draft 2>&1); r=$?
+check "at the cap a draft is refused with exit 3" "$r" 3
+check "the refusal names the count, the cap and the PRs" "$(has "$out" "refused: 10 free-engine PRs wait for review, at or over the cap of 10 (FLEET_REVIEW_CAP): one#")" yes
+check "and says how to proceed" "$(has "$out" "Review and merge or close some (fleet prs lists them per engine), or give this job to Opus")" yes
+check "the log line is structured: count, cap, PRs, job" "$(tail -n1 "$FLEET_LOG" | jq -c '[.level, .target, .message, .count, .cap, .job, (.prs | test("two#[0-9]+ \\(copilot, "))]')" \
+  '["WARN","fleet::delegate","review cap: free-engine job refused","10","10","delegate draft",true]'
+check "nothing reached an engine" "$(n "$FLEET_STATE"/delegate/*)" "$lanes"
+free 11
+check "11: over the cap, refused" "$(rc dl --kind draft)" 3
+check "FLEET_REVIEW_CAP=12 admits it" "$(FLEET_REVIEW_CAP=12 q cap | jq .refuse)" false
+check "a cap that is not a number fails closed" "$(FLEET_REVIEW_CAP=ten rc q cap)" 4
+check "fleet prs --cap over the cap: exit 3" "$(rc bash "$here/prs.sh" --cap)" 3
+
+echo "read-only jobs are never refused"
+echo down >"$work/gh-mode"
+: >"$work/gh-calls"
+for k in research review ci; do
+  check "delegate --kind $k with GitHub down: not refused" "$(has "$(dl --kind "$k" 2>&1)" 'refused:')" no
+done
+check "and they never ask GitHub" "$(wc -l <"$work/gh-calls")" 0
+
+echo "GitHub unreadable: writing jobs fail closed"
+out=$(dl --kind draft 2>&1); r=$?
+check "a draft is refused with exit 4" "$r" 4
+check "saying why" "$(has "$out" "refused: the review queue cannot be counted (GitHub cannot be read: gh exit 1: HTTP 502: Bad Gateway)")" yes
+check "logged as an error with the reason" "$(tail -n1 "$FLEET_LOG" | jq -c '[.level, .reason]')" '["ERROR","GitHub cannot be read: gh exit 1: HTTP 502: Bad Gateway"]'
+echo garbage >"$work/gh-mode"
+check "an answer that is not JSON: exit 4" "$(rc q cap)" 4
+rm -f "$work/gh-mode"
+free 1
+jq '.errors += [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]' "$work/reply.json" >"$work/r" && mv "$work/r" "$work/reply.json"
+check "a rate limit beside the data: exit 4" "$(q cap | jq -r .error; echo "rc ${PIPESTATUS[0]}")" "GitHub cannot be read: API rate limit exceeded
+rc 4"
+free 1
+jq '.data.r0.pullRequests.pageInfo.hasNextPage = true' "$work/reply.json" >"$work/r" && mv "$work/r" "$work/reply.json"
+check "over 100 open PRs in a sister cannot be counted: exit 4" "$(rc q cap)" 4
+free 1
+jq '.data.r1 = null | .errors = []' "$work/reply.json" >"$work/r" && mv "$work/r" "$work/reply.json"
+check "a sister with no answer and no error: exit 4" "$(rc q cap)" 4
+check "no sister list: exit 4" "$(FLEET_TECHNE_TOML=$work/none rc q cap)" 4
+
+echo "the cache"
+free 2
+rm -f "$FLEET_STATE"/review-queue-*.json
+: >"$work/gh-calls"
+FLEET_REVIEW_CAP_TTL=60 q cap >/dev/null
+check "a fresh cache answers the second ask" "$(FLEET_REVIEW_CAP_TTL=60 q cap | jq -r .source; wc -l <"$work/gh-calls")" "cache
+1"
+echo down >"$work/gh-mode"
+rm -f "$FLEET_STATE"/review-queue-*.json
+FLEET_REVIEW_CAP_TTL=60 q cap >/dev/null
+check "a failed read is never cached" "$(n "$FLEET_STATE"/review-queue-*.json)" 0
+rm -f "$work/gh-mode"
+
+echo "fleet brief: the engine label and the cap"
+body() { printf 'Do the thing.\nThen: gh pr create --fill %s --assignee aj\n' "$1" >"$work/body.md"; }
+brief() { bash "$here/brief.sh" "$1" "$work/body.md"; }
+free 10
+body "--label enhancement"
+out=$(brief w1 2>&1); r=$?
+check "a brief that opens a PR with no engine label is refused" "$r $(has "$out" "without --label engine:<agy|copilot|opus|sonnet>") $(n "$FLEET_STATE"/task-w1.src)" "2 yes 0"
+body "--label engine:opus"
+check "an Opus brief over the cap is written" "$(rc brief w2) $(n "$FLEET_STATE"/task-w2.src)" "0 1"
+body "--label bug,engine:agy"
+check "an agy brief at the cap is refused" "$(rc brief w3) $(n "$FLEET_STATE"/task-w3.src)" "3 0"
+body '-l "engine:copilot"'
+check "a Copilot brief (-l, quoted) at the cap is refused" "$(rc brief w4)" 3
+body "--label engine:opus"
+check "a brief named agy-* is a free-engine brief whatever its label" "$(rc brief agy-w5)" 3
+printf 'Read the logs and report.\n' >"$work/body.md"
+check "a free-engine brief that opens no PR is written" "$(rc brief agy-w6)" 0
+free 3
+body "--label engine:agy"
+check "under the cap an agy brief is written" "$(rc brief w7)" 0
+
+echo "fleet prs: review cost per engine"
+reply "one:agy:aj:2:Round 1 at abc: 2 Blocking|**Not clean**: 1 Should-fix|First-pass review by agy (read-only)|Independent review by copilot: 2 leads|Merged main in" \
+  "two:agy:aj:4:Independent review, three rounds. Round 1 found 2, round 2 found 1, Round 3 clean." \
+  "one:opus:aj:1" "two:-:aj:9:Clean at 123abc" "one:agy+copilot:aj:1"
+rep=$(q report)
+check "agy: 2 PRs, median age 3 days, 5 rounds (2 verdicts; one comment naming Round 3)" "$(jq -c '.engines[] | select(.engine == "agy") | [.open, .median_age_days, .rounds_total, .rounds_mean]' <<<"$rep")" "[2,3.0,5,2.5]"
+check "every engine row, unlabelled and mixed last" "$(jq -c '[.engines[] | [.engine, .open, .rounds_total]]' <<<"$rep")" '[["agy",2,5],["opus",1,0],["unlabelled",1,1],["mixed",1,0]]'
+check "the text report has a row per engine" "$(bash "$here/prs.sh" | awk 'NR > 1 && !/^skipped/ { print $1, $2 }' | paste -sd,)" "agy 2,opus 1,unlabelled 1,mixed 1"
+check "and names the sister with no GitHub repo" "$(bash "$here/prs.sh" | tail -n1)" "skipped (no GitHub repo): aj/gone"
+check "fleet prs --unlabelled lists the PRs with no single engine label" "$(bash "$here/prs.sh" --unlabelled | cut -f1 | paste -sd' ')" "one#5 two#4"
+check "an unknown flag: usage, exit 2" "$(rc bash "$here/prs.sh" --bogus)" 2
+
+echo "fleet doctor: open PRs with no engine label"
+doc() { FLEET_PRS=1 FLEET_DOCTOR_PRS_TTL=0 FLEET_SOCK="rc-test-$$" FLEET_SYSTEMCTL=false FLEET_CURL=false FLEET_TAILSCALE=false timeout 120 bash "$here/doctor.sh" 2>/dev/null | grep 'engine labels'; }
+check "doctor warns and lists them" "$(doc)" "warn engine labels: 2 open PRs carry no engine:<x> label: one#5 two#4 (label each: gh pr edit N -R OWNER/REPO --add-label engine:<x>)"
+reply one:agy two:copilot
+check "every PR labelled: ok" "$(doc)" "ok   engine labels: every open fleet PR names its engine"
+echo down >"$work/gh-mode"
+check "GitHub down: a warning that says why" "$(doc)" "warn engine labels: the open PRs could not be read: GitHub cannot be read: gh exit 1: HTTP 502: Bad Gateway"
+rm -f "$work/gh-mode"
+check "FLEET_PRS=0 skips the check" "$(FLEET_SOCK="rc-test-$$" FLEET_SYSTEMCTL=false FLEET_CURL=false FLEET_TAILSCALE=false timeout 120 bash "$here/doctor.sh" 2>/dev/null | grep -c 'engine labels')" 0
+
+echo "fleet prs --labels: idempotent"
+echo '[{"name":"engine:agy"},{"name":"engine:copilot"},{"name":"engine:opus"},{"name":"engine:sonnet"}]' >"$work/labels-one.json"
+echo '[{"name":"engine:agy"}]' >"$work/labels-two.json"
+: >"$work/labels-made"
+bash "$here/prs.sh" --labels >/dev/null 2>&1
+check "only the missing labels are made: none in one, three in two, four in gone" "$(grep -c '' "$work/labels-made") $(grep -c -- '-R aj/two' "$work/labels-made")" "7 3"
+
+printf '\n%d passed, %d failed\n' "$pass" "$fail"
+(( fail == 0 ))

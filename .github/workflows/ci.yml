@@ -93,6 +93,8 @@ jobs:
         run: make test-headless
       - name: Allowance tests
         run: make test-accounts
+      - name: Review cap tests
+        run: make test-review-cap
       - name: Heavy lock release tests
         run: make test-heavy-lock FLEET_HEAVY_HELD=1
       - name: Memory slice tests
