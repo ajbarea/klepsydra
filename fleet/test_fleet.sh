@@ -6075,6 +6075,7 @@ FLAG_CASES=(
   "doctor|$here/fleet doctor"
   "doctor-prune|$here/fleet doctor --prune"
   "accounts|$here/fleet accounts"
+  "accounts-json|$here/fleet accounts --json"
   "accounts-sync|$here/fleet accounts sync"
   "shots|$here/fleet shots"
 )

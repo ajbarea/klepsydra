@@ -17,11 +17,17 @@ here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
 json=0
-case ${1:-} in
-  --json) json=1 ;;
-  '') ;;
-  *) sed -n '4p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
-esac
+usage="usage: fleet accounts [--json] | fleet accounts sync [--check] [DIR...]"
+for a in "$@"; do
+  case $a in -h | --help) echo "$usage"; exit 0 ;; esac
+done
+for a in "$@"; do
+  case $a in
+    --json) json=1 ;;
+    -*) fleet_unknown_opt "$a" "$usage" ;;
+    *) err "$usage"; exit 2 ;;
+  esac
+done
 secs=${FLEET_ALLOWANCE_TIMEOUT:-10}
 [[ $secs =~ ^[1-9]$|^10$ ]] || secs=10
 GH=${FLEET_GH:-gh}
