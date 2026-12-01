@@ -2610,6 +2610,8 @@ for _ in $(seq 60); do
     ! flock -w 0 "$LOCK_DIR/klepsydra-ask-$UID-$A.lock" true && break
   sleep 0.05
 done
+check "a real watcher starts and holds its ask lock" \
+  "$(pgrep -f "watch-ask $A" >/dev/null && echo running) $(flock -w 0 "$LOCK_DIR/klepsydra-ask-$UID-$A.lock" true || echo held)" "running held"
 check "a real watcher leaves the fleet lock free" \
   "$(pgrep -f "watch-ask $A" >/dev/null && echo running) $(flock -w 0 "$LOCK" true && echo free)" "running free"
 for _ in $(seq 50); do pgrep -f "watch-ask $A" >/dev/null || break; sleep 0.1; done
