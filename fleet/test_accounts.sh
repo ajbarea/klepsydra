@@ -31,6 +31,16 @@ export FLEET_HEADLESS_CONFIG="$work/no-api" FLEET_LIVE_CONF=0 FLEET_VOICES=0
 export FLEET_GH="$work/bin/gh" FLEET_ANT="$work/bin/ant" FLEET_CURL="$work/bin/curl" REC="$work/rec" FX="$fx"
 # 2026-11-30 12:00 UTC: the fixtures' month.
 export FLEET_NOW=1796040000
+# The review queue (#618): one sister, read fresh every time.
+export FLEET_TECHNE_TOML="$work/techne.toml" FLEET_REVIEW_CAP_TTL=0
+printf 'github_user = "ajbarea"\n[[sisters]]\nname = "one"\nstatus = "active"\n' >"$FLEET_TECHNE_TOML"
+# graphql N: a reply with N open agy PRs in sister one, PR k opened k days ago
+# (by the clock: review_queue.py ages PRs against now, not FLEET_NOW).
+graphql() {
+  jq -cn --argjson n "$1" '{data: {r0: {nameWithOwner: "ajbarea/one", pullRequests: {pageInfo: {hasNextPage: false},
+    nodes: [range(1; $n + 1) | {number: ., title: "pr", url: "u", isDraft: false, author: {login: "ajbarea"},
+      createdAt: (now - . * 86400 | todate), labels: {nodes: [{name: "engine:agy"}]}}]}}}}' >"$REC/graphql.json"
+}
 
 # gh: `config get` names the user; `api PATH` serves the fixture for PATH as
 # $REC/gh-mode says (ok; empty: no AI credits this month; 404; hang; garbage).
@@ -39,6 +49,8 @@ cat >"$work/bin/gh" <<'EOF'
 echo "$*" >>"$REC/gh-calls"
 if [[ $1 == config ]]; then [[ -f $REC/gh-nouser ]] || echo ajbarea; exit 0; fi
 mode=$(cat "$REC/gh-mode" 2>/dev/null || echo ok)
+# The review queue's one GraphQL read (#618): $REC/graphql.json, else a failure.
+if [[ $2 == graphql ]]; then [[ $mode == ok && -f $REC/graphql.json ]] || { echo 'HTTP 502' >&2; exit 1; }; cat "$REC/graphql.json"; exit 0; fi
 case $mode in
   hang) sleep 30 ;;
   stubborn) trap '' TERM; sleep 8; exit 0 ;;
@@ -153,7 +165,7 @@ echo garbage >"$REC/gh-mode"
 check "an answer with no usage items is unknown, not zero" "$(acc | grep copilot)" "  copilot: unknown: GitHub's ai_credit usage API answered no usageItems"
 rm -f "$REC/gh-mode"; touch "$REC/gh-nouser"
 check "no gh login names no user" "$(acc | grep copilot)" "  copilot: unknown: no GitHub user: gh auth login"
-check "a user that could be an option is never passed to gh" "$(rm -f "$REC/gh-calls"; FLEET_GITHUB_USER=--paginate acc | grep -c 'no GitHub user'; grep -c '^api' "$REC/gh-calls" 2>/dev/null || echo 0)" "1
+check "a user that could be an option is never passed to gh" "$(rm -f "$REC/gh-calls"; FLEET_GITHUB_USER=--paginate acc | grep -c 'no GitHub user'; cat "$REC/gh-calls" 2>/dev/null | grep -c '^api /users')" "1
 0"
 rm -f "$REC/gh-nouser"
 check "gh missing" "$(FLEET_GH="$work/no-gh" acc | grep copilot)" "  copilot: unknown: gh not found"
@@ -222,9 +234,19 @@ touch "$REC/ant-admin"; echo hang >"$REC/curl-mode-cost_report"
 check "a timeout past 10 s is held to 10, the cost report's share 5" "$(FLEET_ALLOWANCE_TIMEOUT=60 acc | grep -o 'no answer for the cost report in [0-9]* s')" "no answer for the cost report in 5 s"
 rm -f "$REC/curl-mode-cost_report"
 
+echo "fleet accounts: the review queue (#618)"
+graphql 3
+check "under the cap: the count, the cap and the oldest PR" "$(acc | grep 'review queue' | sed -E 's/\(([0-9]+)\.[0-9]d\)/(\1d)/')" "  review queue: 3 free-engine PRs wait for review, cap 10, oldest one#3 (3d)"
+graphql 11
+check "at or over the cap it says new free-engine PR jobs are refused" "$(acc | grep -c 'review queue: 11 free-engine PRs wait for review, cap 10, oldest one#11 .*; new free-engine PR jobs are refused$')" 1
+check "and --json carries the numbers" "$(acc --json | jq -c '.[] | select(.source == "review") | [.count, .cap, .refuse, .oldest.pr]')" '[11,10,true,"one#11"]'
+rm -f "$REC/graphql.json"
+check "GitHub unreadable: unknown, with why" "$(acc | grep 'review queue')" "  review queue: unknown: GitHub cannot be read: gh exit 1: HTTP 502"
+check "no sister list: unknown, with why" "$(FLEET_TECHNE_TOML=$work/none acc | grep -c 'review queue: unknown: cannot read the sister list')" 1
+
 echo "fleet accounts --json (#588)"
 j=$(acc --json)
-check "one array, a record per line of the text" "$(jq -r 'map(.source) | join(" ")' <<<"$j")" "claude claude reading copilot api"
+check "one array, a record per line of the text" "$(jq -r 'map(.source) | join(" ")' <<<"$j")" "claude claude reading copilot api review"
 check "numbers stay numbers" "$(jq -c '[.[0].five_hour_room, .[2].windows.seven_day, .[3].used, .[4].spend.workspaces[1].cap_usd]' <<<"$j")" "[0,2,200,50]"
 check "an unknown source is a record with its reason" "$(echo 404 >"$REC/gh-mode"; acc --json | jq -r '.[] | select(.source == "copilot") | .unknown')" \
   "GitHub's ai_credit usage API answered: gh: Not Found (HTTP 404)"

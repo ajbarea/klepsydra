@@ -50,6 +50,7 @@ briefing_paths() {
 HOOK_COPIES=(
   "hooks/klepsydra-fleet.sh klepsydra-fleet.sh"
   "hooks/klepsydra-engine.sh klepsydra-engine.sh"
+  "hooks/klepsydra-pr-gate.sh klepsydra-pr-gate.sh"
   "hooks/klepsydra-launch.sh klepsydra-launch.sh"
   "hooks/klepsydra-agy.json klepsydra-agy.json"
   "hooks/klepsydra-agy-locked.json klepsydra-agy-locked.json"

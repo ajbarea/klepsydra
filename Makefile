@@ -1,4 +1,4 @@
-.PHONY: install-hooks install-fleet test-fleet test-launch test-delegate test-engine test-headless test-accounts test-heavy-lock test-slice test-forks shellcheck test-shellcheck
+.PHONY: install-hooks install-fleet test-fleet test-launch test-delegate test-engine test-headless test-accounts test-review-cap test-heavy-lock test-slice test-forks shellcheck test-shellcheck
 
 # Copy the hooks, status line, launcher and cast into ~/.claude (fleet/install.sh --hooks).
 install-hooks:
@@ -49,6 +49,10 @@ test-headless:
 # fleet accounts (#588): stub gh, ant and curl, no tmux server, so no lock.
 test-accounts:
 	bash fleet/test_accounts.sh
+
+# The review-queue cap (#618): stub gh, no tmux server, so no lock.
+test-review-cap:
+	bash fleet/test_review_cap.sh
 
 test-heavy-lock:
 	$(HEAVY) bash fleet/test_heavy_lock.sh

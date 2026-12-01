@@ -23,7 +23,7 @@ has() { grep -q -- "$2" <<<"$1" && echo yes || echo no; } # TEXT PATTERN
 mkdir -p "$work/bin" "$work/state" "$work/rec" "$work/home" "$work/api" "$work/sub"
 # A headless job may run this suite: its own job's variables stay out.
 unset CLAUDE_CONFIG_DIR ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_PROFILE KLEPSYDRA_HEADLESS KLEPSYDRA_AGENT
-export HOME="$work/home" FLEET_STATE="$work/state" FLEET_SOCK="hl-test-$$" FLEET_SCOPE=0
+export FLEET_PRS=0 HOME="$work/home" FLEET_STATE="$work/state" FLEET_SOCK="hl-test-$$" FLEET_SCOPE=0
 export FLEET_ANT="$work/bin/ant" FLEET_CLAUDE="$work/bin/claude" FLEET_HEADLESS_CONFIG="$work/api"
 export FLEET_DEFAULT_CONFIG="$work/sub" FLEET_ACCOUNTS="$work/sub" REC="$work/rec"
 printf '{"apiKeyHelper": "ant --profile ldqis auth print-credentials --access-token"}\n' >"$work/api/settings.json"

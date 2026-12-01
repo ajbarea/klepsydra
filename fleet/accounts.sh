@@ -7,7 +7,8 @@
 # the last), each other account klepsydra holds a reading of (agy's statusLine),
 # Copilot's AI credits this month, and the API credit of the ant profile
 # FLEET_HEADLESS_PROFILE (ldqis) with this month's spend against each workspace
-# cap. A source that cannot be read says `unknown: <why>`. The network sources
+# cap, then the review queue: the free-engine PRs waiting for review against
+# FLEET_REVIEW_CAP (#618). A source that cannot be read says `unknown: <why>`. The network sources
 # run side by side, each bounded to FLEET_ALLOWANCE_TIMEOUT seconds (10, at most
 # 10), and never hold back the Claude and agy lines. --json prints the same as
 # one JSON array of records, one per line above.
@@ -182,6 +183,19 @@ api_credit() {
       end'
 }
 
+# The review queue (#618): free-engine PRs waiting for review, the cap, the
+# oldest; review_queue.py reads GitHub once per FLEET_REVIEW_CAP_TTL (cached).
+review() {
+  local out rc=0
+  out=$(FLEET_REVIEW_CAP_TIMEOUT=$(( secs > 2 ? secs - 1 : 1 )) python3 -I "$here/review_queue.py" cap 2>/dev/null) || rc=$?
+  if (( rc == 0 || rc == 3 )) && jq -e '.count | numbers' >/dev/null 2>&1 <<<"$out"; then
+    jq -c '{source: "review", count, cap, refuse,
+      oldest: (.prs[0] | if . == null then null else {pr: "\(.repo)#\(.number)", age_days} end)}' <<<"$out"
+  else
+    unknown review "$(jq -r '.error // empty' <<<"$out" 2>/dev/null | first_err | grep . || echo "review_queue.py exit $rc")"
+  fi
+}
+
 # Stop PID and every process under it: a reader that outlived its own timeout.
 # Each is frozen before its children are listed, so none forks one unlisted,
 # and the call returns once all are gone: SIGKILL lands asynchronously.
@@ -201,12 +215,12 @@ kill_tree() { # PID...
 }
 
 tmp=$(mktemp -d)
-cop="" apid=""
+cop="" apid="" rvid=""
 trap 'rm -rf -- "$tmp"' EXIT
 # A caller that stops this command stops its readers too.
 for sig in HUP INT TERM; do
   # shellcheck disable=SC2064 # the signal's name, fixed now
-  trap "kill_tree \$cop \$apid 2>/dev/null; exit \$(( 128 + \$(kill -l $sig) ))" "$sig"
+  trap "kill_tree \$cop \$apid \$rvid 2>/dev/null; exit \$(( 128 + \$(kill -l $sig) ))" "$sig"
 done
 usec() { echo "${EPOCHREALTIME/./}"; }
 deadline=$(( $(usec) + secs * 1000000 ))
@@ -215,6 +229,8 @@ copilot >"$tmp/copilot.json" 2>/dev/null &
 cop=$!
 api_credit >"$tmp/api.json" 2>/dev/null &
 apid=$!
+review >"$tmp/review.json" 2>/dev/null &
+rvid=$!
 
 # Claude: each config folder, then every other account with a reading (agy).
 best=$(best_account "$now")
@@ -276,23 +292,28 @@ elif .source == "api" then
     + (if .spend.unknown_caps then "; caps unknown: \(.spend.unknown_caps)" else "" end)
     + "; resets \(.spend.resets_at | when)"
   end
+elif .source == "review" and .unknown then "  review queue: unknown: \(.unknown)"
+elif .source == "review" then
+  "  review queue: \(.count) free-engine PRs wait for review, cap \(.cap)"
+  + (if .oldest then ", oldest \(.oldest.pr) (\(.oldest.age_days)d)" else "" end)
+  + (if .refuse then "; new free-engine PR jobs are refused" else "" end)
 else empty end'
 
 if (( ! json )); then
   # The local lines print now, before any network answer.
   jq -r "$TEXT_JQ" "$tmp/local.jsonl"
 fi
-# One deadline for both, secs after they started: a source still running at
+# One deadline for all three, secs after they started: a source still running at
 # it is stopped and reads unknown.
 late=""
-for s in copilot:$cop api:$apid; do
+for s in copilot:$cop api:$apid review:$rvid; do
   p=${s#*:}
   while kill -0 "$p" 2>/dev/null && (( $(usec) < deadline )); do sleep 0.1; done
   # bash reports a killed job on stderr as soon as it reaps it.
   if kill -0 "$p" 2>/dev/null; then late+=" ${s%%:*}"; kill_tree "$p" 2>/dev/null; fi
   wait "$p" 2>/dev/null
 done
-for s in copilot api; do
+for s in copilot api review; do
   if [[ " $late " == *" $s "* ]]; then unknown "$s" "no reading within $secs s" >"$tmp/$s.json"
   elif ! jq -e 'type == "object"' "$tmp/$s.json" >/dev/null 2>&1 || [[ $(wc -l <"$tmp/$s.json") != 1 ]]; then
     unknown "$s" "its reader failed (a bug in fleet/accounts.sh)" >"$tmp/$s.json"

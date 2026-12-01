@@ -7,6 +7,7 @@
 #   fleet delegate [--engine auto|agy|copilot] [--kind research|draft|review|ci]
 #                  [--model M] [--dir REPO] [--timeout S] [--notify PANE]
 #                  [--interactive] TASK-FILE
+#   (--kind draft is refused while FLEET_REVIEW_CAP free-engine PRs wait for review: fleet prs)
 #   fleet delegate msg ID TEXT     a follow-up to an interactive lane (TEXT - reads stdin)
 #   fleet delegate read ID         the lane's latest answer
 #   fleet delegate stop ID         end the lane, remove its snapshot
@@ -528,6 +529,14 @@ REPO=$(cd "$REPO" && pwd -P)
 # The task goes to another vendor's service: a file that looks like a secret is refused.
 if looks_secret <"$TASK"; then
   die "the task file holds what looks like a secret; nothing was sent"
+fi
+# A draft is new code that becomes a PR someone reviews: refused while the
+# review queue is full (#618).
+# Research, review and ci are read-only and drain the queue, so they never ask.
+if [[ $KIND == draft ]]; then
+  # shellcheck source=fleet/review-cap.sh
+  . "$here/review-cap.sh"
+  review_cap_gate "delegate draft" || exit "$?"
 fi
 
 avail=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)

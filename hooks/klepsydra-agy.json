@@ -21,7 +21,7 @@
           {
             "type": "command",
             "command": "bash ~/.claude/klepsydra-engine.sh agy PreToolUse",
-            "timeout": 10
+            "timeout": 15
           }
         ]
       }

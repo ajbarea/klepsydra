@@ -23,10 +23,27 @@ case "$engine:$source_event" in
   *) fail "unknown engine event" ;;
 esac
 
-command -v jq >/dev/null 2>&1 || fail "jq is not installed"
-[[ -f "$fleet" ]] || fail "fleet hook is missing"
-
 input=$(cat)
+# The review cap (klepsydra#618): a free engine's call that opens a PR over the
+# cap or without its engine label is denied (klepsydra-pr-gate.sh); the card
+# still sees the call. Every other call goes on unchanged.
+deny=""
+if [[ $target_event == PreToolUse ]]; then
+  if [[ -f $here/klepsydra-pr-gate.sh ]]; then
+    # shellcheck source=hooks/klepsydra-pr-gate.sh
+    . "$here/klepsydra-pr-gate.sh"
+    deny=$(pr_gate_payload "$engine" "$input")
+  elif [[ $input == *gh* && ( $input == *pr* || $input == *pulls* ) ]]; then
+    deny="klepsydra-pr-gate.sh is missing beside this hook, so the review cap cannot check this call (klepsydra#618)"
+    pr_decision() { printf '%s\n' "{\"decision\":\"deny\",\"reason\":\"$2\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"$2\"}"; }
+  fi
+fi
+
+if ! command -v jq >/dev/null 2>&1; then
+  [[ -z $deny ]] || pr_decision "$engine" "$deny"
+  fail "jq is not installed"
+fi
+[[ -f "$fleet" ]] || { [[ -z $deny ]] || pr_decision "$engine" "$deny"; fail "fleet hook is missing"; }
 
 last_msg=""
 if [[ "$engine" == "agy" && ( "$target_event" == "Stop" || "$target_event" == "PostToolUse" ) ]]; then
@@ -107,4 +124,9 @@ printf '%s' "$input" | jq -c \
     then del(.session_title)
     else .
     end
-' | exec bash "$fleet"
+' | if [[ -z $deny ]]; then exec bash "$fleet"; else
+  # The decision first, within the engine's hook timeout; the card's update
+  # runs on in the background with no hold on the engine's pipe.
+  pr_decision "$engine" "$deny"
+  bash "$fleet" >/dev/null 2>&1 </dev/stdin &
+fi
