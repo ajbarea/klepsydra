@@ -2631,15 +2631,22 @@ def reply_buttons(wall):
     during = button.get_attribute("aria-label")
     sent = page.evaluate("window.__calls.filter(([c]) => c === 'reply_clip')")
     src = page.evaluate("document.getElementById('reply-audio').src")
+    # Read before `ended`, which revokes the URL: the blob is the clip's WAV.
+    blob = page.evaluate("""async (src) => {
+      const b = await (await fetch(src)).blob();
+      const head = new Uint8Array(await b.slice(0, 12).arrayBuffer());
+      return [b.type, String.fromCharCode(...head.subarray(0, 4)), String.fromCharCode(...head.subarray(8, 12))];
+    }""", src)
     page.evaluate("document.getElementById('reply-audio').dispatchEvent(new Event('ended'))")
     page.wait_for_selector(f'.card[data-key="{key}"] .play:not(.playing)')
     wall.check(
         before == f"Play {name}'s last reply"
         and during == f"Stop {name}'s reply"
         and sent == [["reply_clip", {"id": key}]]
-        and src.startswith("blob:"),
-        "a press reads that session's clip and plays it, Stop while it plays, Play once it ends",
-        [before, during, sent, src],
+        and src.startswith("blob:")
+        and blob == ["audio/wav", "RIFF", "WAVE"],
+        "a press reads that session's clip and calls play() on its WAV, Stop while it plays, Play once it ends",
+        [before, during, sent, src, blob],
     )
     page.evaluate("window.__clip = null")
     button.click()

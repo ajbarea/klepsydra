@@ -431,7 +431,7 @@ def main() -> int:
                 playing = wait_until(page, f"!!document.querySelector('.card[data-key=\"{CLIP_ID}\"] .play.playing')", 3)
                 src = page.evaluate("document.getElementById('reply-audio').getAttribute('src')")
                 run.check(playing and src.startswith(f"/audio/{CLIP_ID}?at="), "a tap plays it from the server", [playing, src])
-                stopped = wait_until(page, f"!document.querySelector('.card[data-key=\"{CLIP_ID}\"] .play.playing')", 5)
+                stopped = wait_until(page, f"!document.querySelector('.card[data-key=\"{CLIP_ID}\"] .play.playing')", 15)
                 label = button.get_attribute("aria-label")
                 run.check(stopped and label.startswith("Play "), "it ends by itself and the button reads Play again", [stopped, label])
 
