@@ -194,7 +194,7 @@ mi() { printf 'MemTotal: %s kB\nMemAvailable: %s kB\n' $(($1 << 10)) $(($2 << 10
 psi() { printf 'some avg10=%s avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n' "$2" >"$work/psi/$1"; } # memory|cpu AVG10
 mi 16384 12000; psi memory 0.00; psi cpu 0.00
 pv() { # heavy.sh on the private pool, 8 CPUs, no cgroup over it; a case that hangs fails at 40 s
-  FLEET_HEAVY_LOCK=$pl FLEET_HEAVY_LOG=$plog FLEET_HEAVY_CGROUP=${PCG:-/none} FLEET_CGROUP_ROOT=$cgr FLEET_HEAVY_MEMINFO=$work/mi \
+  FLEET_HEAVY_LOCK=$pl FLEET_HEAVY_LOG=${PLOG:-$plog} FLEET_HEAVY_CGROUP=${PCG:-/none} FLEET_CGROUP_ROOT=$cgr FLEET_HEAVY_MEMINFO=$work/mi \
     FLEET_HEAVY_PSI_DIR=$work/psi FLEET_HEAVY_CPUS=8 FLEET_HEAVY_POLL_S=1 FLEET_HEAVY_SAMPLE_S=1 timeout 40 "$root/fleet/heavy.sh" "$@"
 }
 export -f pv
@@ -390,6 +390,19 @@ check "a ticket folder that is a symlink is not used, and the run goes on" "$(pv
 rm -f -- "${pl:?}.d"
 mv "$work/pool-d-real" "$pl.d"
 
+
+# The log keeps its last 2000 lines once past 4000, but only a log of heavy.sh's
+# own lines: one aimed at another file is appended to, never cut.
+rl="$work/rot.tsv"
+awk 'BEGIN { for (i = 1; i <= 4001; i++) printf "%d\t2\t0\t1\t5\t0\t-\tklepsydra: r%d\n", 1000 + i, i }' >"$rl"
+PLOG=$rl pv true 2>/dev/null
+check "a heavy.sh log past 4000 lines keeps its last 2000, the new line among them" "$(wc -l <"$rl") $(head -1 "$rl" | cut -f8) $(tail -n 1 "$rl" | cut -f8)" "2000 klepsydra: r2003 klepsydra: true"
+{ echo "my notes"; awk 'BEGIN { for (i = 1; i <= 4001; i++) printf "%d\t2\t0\t1\t5\t0\t-\tklepsydra: r%d\n", 1000 + i, i }'; } >"$rl"
+PLOG=$rl pv true 2>/dev/null
+check "a log with a line not its own is never cut" "$(wc -l <"$rl") $(head -1 "$rl")" "4003 my notes"
+awk 'BEGIN { for (i = 1; i <= 4001; i++) printf "%d\t2\t0\t1\t5\t0\t-\tklepsydra: r%d\n", 1000 + i, i }' >"$work/rot.txt"
+PLOG=$work/rot.txt pv true 2>/dev/null
+check "nor is one not named .tsv" "$(wc -l <"$work/rot.txt")" "4002"
 
 # The wall's history (klepsydra#656): JSON lines a reader can parse, written
 # only where the history folder exists.

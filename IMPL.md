@@ -1,51 +1,32 @@
-# IMPL: #618 review-queue cap (branch feat/618-review-cap, PR #653)
+# IMPL: #423 heavy pool (branch feat/heavy-pool-423)
 
-Issue: https://github.com/ajbarea/klepsydra/issues/618
+Issue: https://github.com/ajbarea/klepsydra/issues/423 (12-01 comment: #546
+folded in; techne quality/run.py shares the pool). Detail: docs/heavy.md.
 
 ## Slice
-No free engine (agy, Copilot) opens a PR while `FLEET_REVIEW_CAP` (10) of
-their PRs wait for review; every fleet PR carries `engine:<x>`; the queue
-shows in `fleet accounts`, the review cost per engine in `fleet prs`.
+fleet/heavy.sh: a memory-aware pool of slots (slot 1 = /tmp/fleet-heavy.lock,
+so bare flocks still count), arrival-order line, per-run log with peak memory,
+wall history lines (#656); `fleet heavy`; doctor "heavy pool" line; brief tail
+sends heavy runs through `fleet heavy`, full suites to CI.
 
 ## Done (12-01)
-- review_queue.py: one GraphQL read of the active sisters, 120 s cache
-  (versioned), fail closed (GitHub down, rate limit, no sister answering,
-  >100 PRs, bad cap/TTL/timeout). Counts a PR when any engine label (any case)
-  is agy/copilot, whoever opened it. `unlabelled`: AJ's solo-repo PRs since
-  2026-12-01. `labels`: solo sisters only.
-- Gates: hooks/klepsydra-pr-gate.sh (its own bash word scanner; gh pr create|new
-  needs `--label engine:<own>` and `fleet prs --cap` read fresh; gh api
-  /pulls writes and createPullRequest denied). agy: the adapter sources it
-  (PreToolUse timeout 15 s, decision before the card update). Copilot:
-  ~/.copilot/hooks/klepsydra-review-cap.json from `fleet install`.
-  Also `fleet delegate --kind draft` and `fleet prs --cap`.
-- `fleet accounts` review-queue line; doctor's unlabelled warning; brief tail
-  and headless rule 7 ask for the label; docs/fleet.md + engines.md.
-- Backfill: 21 open agy PRs labelled `engine:agy` from worktree + HEPH.md
-  evidence.
-- Tests: test_review_cap.sh 99, test_accounts.sh 49, test_engine; mutants
-  r1 19/19, r2 28/28. test_fleet keeps install off real ~/.gemini, ~/.copilot.
-- Live: real agy and Copilot sessions ran gh pr create; the gate denied it
-  with the real queue (22 vs 10). agy payload: plain `CommandLine`.
-- Review: r1 (1 Blocking, 5 Should-fix), r2 (4 Should-fix), r3 (1 Blocking:
-  shlex read newlines as blanks) fixed. The gate now scans as bash does
-  (newlines, comments, heredocs, $(...), reserved words, redirects); a
-  differential test runs 32 commands in real bash with a stub gh and the gate
-  agrees on all. CI red on guards-reach (copilot.json unlisted): listed.
-- r4 (1 Blocking: heredoc in $(...) with an apostrophe hid later commands):
-  substitutions scanned recursively, heredoc-aware; an unclosed scan that
-  names a PR denies (fail closed); command on fd 3; 152-row corpus in
-  fleet/fixtures/pr-gate-corpus.txt agrees with bash.
-- r5 (1 Should-fix: EOF) inside $( held a labelled PR): fixed, plus -o
-  values, flock/xargs -I, list-built words (300 KB in 35 ms).
+- heavy.sh rewrite + tests (fleet/test_heavy_lock.sh pool section, 60/60 on the
+  heavy.sh and pool sections; tmux-suite section not run locally).
+- doctor heavy pool line + fleet/test_headless.sh (181/181).
+- k656 agreed the history format (fleet send %10); `.full` day skip added.
+- Measured (live log ~/.local/state/fleet-orchestrator/heavy-runs.tsv):
+  shellcheck peak 2133 MiB after a 944 s wait; tmux suites under 10 MiB.
+  Evidence day (water-clock extraction, private): 113 waits, 13 h 23 m queued,
+  72 holds, 4 h 27 m held, deepest queue 13.
+- techne worktree ~/ajsoftworks/techne/.claude/worktrees/heavy-pool, branch
+  feat/heavy-pool: run.py heavy_prefix/heavy_run + 8 tests, make lint clean.
 
 ## Next
-- r6: CLEAN (Nits only, filed as #655). CI green on f208b7e. Not merged:
-  waiting on the orchestrator's merge.
-- After merge: `fleet install --hooks` puts both hooks live.
-- ldqis/ldqis holds four engine labels from the headless run (needs-you).
+- Mutation batch (scratchpad mutate.py, 19 guards) and browser peak: running.
+- Compare test-launch #290 and test-slice oom-floor failures on bare flock.
+- /techne:elenchus with fresh Opus readers until clean; PRs both repos.
+- After merge: fleet install --hooks from main; fleet brief --refresh.
 
 ## Verify
-`bash fleet/test_review_cap.sh`; `bash fleet/test_accounts.sh`;
-`bash hooks/test_engine.sh`; `make test-fleet FLEET_SHARD=doctor`;
-`fleet prs --cap; echo $?`.
+make test-heavy-lock (takes a slot), bash fleet/test_headless.sh,
+techne: uv run pytest tests/test_quality_run.py -k heavy.

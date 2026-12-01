@@ -217,11 +217,12 @@ done
 key="${repo:-${PWD##*/}}: $*"
 key=${key//[$'\t\n\r']/ }
 key=${key:0:200}
-est=0 lines=0
+est=0 lines=0 bad=0
 peaks=()
 if [[ -r $runlog ]]; then
-  while IFS=$'\t' read -r _ _ _ _ pk _ _ k; do
+  while IFS=$'\t' read -r e _ _ _ pk _ _ k; do
     lines=$((lines + 1))
+    [[ $e =~ ^[0-9]+$ && -n $k ]] || bad=$((bad + 1))
     if [[ $k == "$key" && $pk =~ ^[0-9]+$ ]]; then
       peaks+=("$pk")
       (( ${#peaks[@]} > 5 )) && peaks=("${peaks[@]:1}")
@@ -391,7 +392,7 @@ if [[ -z $head ]] && flock -n "$doorfd"; then
   attempt || true
 fi
 if (( ! mine )); then
-  hist "${t0%.*}" "\"e\":\"queued\",\"id\":\"$$.${t0%.*}\",\"sid\":\"$sid\""
+  hist "${t0%[!0-9]*}" "\"e\":\"queued\",\"id\":\"$$.${t0%[!0-9]*}\",\"sid\":\"$sid\""
   if [[ -n $dir ]]; then
     mytk="$dir/w.$EPOCHREALTIME.$$"
     { printf '%s\n' "$key" >"$mytk"; } 2>/dev/null || mytk=""
@@ -419,6 +420,8 @@ if (( ! mine )); then
   done
 fi
 t1=$EPOCHREALTIME
+secs() { REPLY=$(( (10#${2//[!0-9]/} - 10#${1//[!0-9]/} + 500000) / 1000000 )); } # FROM TO (EPOCHREALTIME): whole seconds, rounded
+secs "$t0" "$t1"; waited_s=$REPLY
 # Admitted: keep this slot (every slot taken, when exclusive). The door, the
 # other slots and the nap go; kept holds the descriptors COMMAND must not inherit.
 kept=()
@@ -430,17 +433,17 @@ exec {doorfd}>&-
 [[ -n $mytk ]] && rm -f -- "${mytk:?}"
 mytk=""
 if (( exclusive )); then
-  echo "heavy.sh: running alone in slot $mine of $n after $(( ${t1%.*} - ${t0%.*} )) s: its ~$est MiB does not fit beside another run, so it keeps slots $(printf '%s\n' "${!have[@]}" | sort -n | tr '\n' ' ' | sed 's/ $//')" >&2
+  echo "heavy.sh: running alone in slot $mine of $n after $waited_s s: its ~$est MiB does not fit beside another run, so it keeps slots $(printf '%s\n' "${!have[@]}" | sort -n | tr '\n' ' ' | sed 's/ $//')" >&2
 elif [[ -n $said ]]; then
-  echo "heavy.sh: running in slot $mine of $n after $(( ${t1%.*} - ${t0%.*} )) s" >&2
+  echo "heavy.sh: running in slot $mine of $n after $waited_s s" >&2
 fi
 ticket=""
 if [[ -n $dir ]]; then
   ticket=$dir/run.$mine
-  { printf '%s %s 0 0 %s %s\n' "$$" "$est" "${t1%.*}" "$key" >"$ticket"; } 2>/dev/null || ticket=""
+  { printf '%s %s 0 0 %s %s\n' "$$" "$est" "${t1%[!0-9]*}" "$key" >"$ticket"; } 2>/dev/null || ticket=""
   if (( exclusive )); then
     for k in "${!have[@]}"; do
-      (( k == mine )) || { printf '%s 0 0 0 %s %s (alone)\n' "$$" "${t1%.*}" "$key" >"$dir/run.$k"; } 2>/dev/null
+      (( k == mine )) || { printf '%s 0 0 0 %s %s (alone)\n' "$$" "${t1%[!0-9]*}" "$key" >"$dir/run.$k"; } 2>/dev/null
     done
   fi
 fi
@@ -502,7 +505,7 @@ if [[ -n $peakf ]]; then
     while [[ -d /proc/$me ]] && kill -0 "$job" 2>/dev/null; do
       tree_mib "$job"
       if (( REPLY > pk )); then pk=$REPLY; printf '%s\n' "$pk" >"$peakf"; fi
-      [[ -n $ticket ]] && printf '%s %s %s %s %s %s\n' "$me" "$est" "$REPLY" "$pk" "${t1%.*}" "$key" >"$ticket"
+      [[ -n $ticket ]] && printf '%s %s %s %s %s %s\n' "$me" "$est" "$REPLY" "$pk" "${t1%[!0-9]*}" "$key" >"$ticket"
       read -rt "$sample" -u "$nap" _
     done
   ) 2>/dev/null &
@@ -525,12 +528,15 @@ fi
 
 jstr "${waited_for:-}"; wf=$REPLY
 jstr "$key"
-hist "${t2%.*}" "\"e\":\"ran\",\"id\":\"$$.${t0%.*}\",\"sid\":\"$sid\",\"wait\":${t0%.*},\"hold\":${t1%.*},\"slot\":$mine,\"peak_mib\":$peak,\"rc\":$rc,\"waited_for\":\"$wf\",\"target\":\"$REPLY\""
+hist "${t2%[!0-9]*}" "\"e\":\"ran\",\"id\":\"$$.${t0%[!0-9]*}\",\"sid\":\"$sid\",\"wait\":${t0%[!0-9]*},\"hold\":${t1%[!0-9]*},\"slot\":$mine,\"peak_mib\":$peak,\"rc\":$rc,\"waited_for\":\"$wf\",\"target\":\"$REPLY\""
 # One line per run; past 4000 lines the log keeps its last 2000.
 if { [[ -d ${runlog%/*} ]] || mkdir -p -- "${runlog%/*}"; } 2>/dev/null; then
-  { printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${t2%.*}" "$mine" "$(( ${t1%.*} - ${t0%.*} ))" "$(( ${t2%.*} - ${t1%.*} ))" \
+  secs "$t1" "$t2"
+  { printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${t2%[!0-9]*}" "$mine" "$waited_s" "$REPLY" \
       "$peak" "$rc" "${waited_for:--}" "$key" >>"$runlog"; } 2>/dev/null
-  if (( lines > 4000 )); then
+  # Only a .tsv file every line of which has heavy.sh's eight fields: a
+  # FLEET_HEAVY_LOG aimed at some other file is appended to, never cut.
+  if (( lines > 4000 && bad == 0 )) && [[ $runlog == *.tsv ]]; then
     tmp=$(mktemp "$runlog.XXXXXX" 2>/dev/null) && tail -n 2000 -- "$runlog" >"$tmp" && mv -f -- "$tmp" "$runlog"
   fi
 fi
