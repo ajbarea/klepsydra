@@ -68,7 +68,7 @@ check "with no cgroup limit, a machine short of memory does the same" \
   "$(grep -c 'extended-analysis=false' <<<"$out") $(grep -c '1953 MiB of room' <<<"$out")" "1 1"
 check "FLEET_SHELLCHECK_ALL=1 runs it in full regardless" "$(run FLEET_SHELLCHECK_ALL=1 -- -x "$big")" "checked: -x -- $big
 rc=0"
-check "so does CI (and requests json for GitHub annotations)" "$(run CI=true -- -x "$big")" "checked: -f json -x -- $big
+check "so does CI (and requests json1 for GitHub annotations)" "$(run CI=true -- -x "$big")" "checked: -f json1 -x -- $big
 rc=0"
 check "small and big files each go to their own run" "$(run -- -x "$small" "$big" | grep -c '^checked:')" "2"
 cp "$small" "$work/bad.sh"
@@ -113,11 +113,11 @@ cat >"$work/json-shellcheck" <<'STUB'
 #!/usr/bin/env bash
 for a; do
   if [[ $a == *bad* ]]; then
-    printf '[{"file":"%s","line":2,"endLine":2,"column":6,"endColumn":10,"level":"warning","code":2154,"message":"100%% bad: a, b\\nline2"}]\n' "$a"
+    printf '{"comments":[{"file":"%s","line":2,"endLine":2,"column":6,"endColumn":10,"level":"warning","code":2154,"message":"100%% bad: a, b\\nline2"}]}\n' "$a"
     exit 1
   fi
 done
-printf '[]\n'
+printf '{"comments":[]}\n'
 STUB
 chmod +x "$work/json-shellcheck"
 weird="$work/a,b:c.sh"
@@ -138,7 +138,7 @@ check "CI respects grouped -xf gcc" "$(run CI=true -- -xf gcc "$small")" "checke
 rc=0"
 check "CI respects --format=tty" "$(run CI=true -- --format=tty "$small")" "checked: --format=tty -- $small
 rc=0"
-check "CI respects -P/tmp/f (f in value, not format)" "$(run CI=true -- -P/tmp/f "$small")" "checked: -f json -P/tmp/f -- $small
+check "CI respects -P/tmp/f (f in value, not format)" "$(run CI=true -- -P/tmp/f "$small")" "checked: -f json1 -P/tmp/f -- $small
 rc=0"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

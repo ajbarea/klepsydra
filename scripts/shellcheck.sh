@@ -12,7 +12,8 @@
 # through dataflow (ShellCheck 0.9.0 changelog), and without it flagged 73 safe
 # expansions in this tree (11-24), all of which the full check clears. Full analysis
 # always on CI (CI or GITHUB_ACTIONS set) or with FLEET_SHELLCHECK_ALL=1;
-# in CI (unless -f/--format is passed), findings emit GitHub ::error annotations.
+# in CI (unless -f/--format is passed), findings emit GitHub ::error annotations,
+# read from json1 (columns count a tab as one, as GitHub does; json's tab stop is 8).
 # The exit status is the checker's own: no file is skipped.
 set -uo pipefail
 
@@ -127,13 +128,13 @@ run_sc() { # [FLAGS_AND_FILES...]
     return
   fi
   local out rc
-  out=$("${sc[@]}" -f json "$@")
+  out=$("${sc[@]}" -f json1 "$@")
   rc=$?
-  if [[ -n $out ]] && jq -e 'type == "array"' <<<"$out" >/dev/null 2>&1; then
+  if [[ -n $out ]] && jq -e '.comments | type == "array"' <<<"$out" >/dev/null 2>&1; then
     jq -r '
       def esc_data: tostring | gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A");
       def esc_prop: esc_data | gsub(":"; "%3A") | gsub(","; "%2C");
-      .[] | "::error title=shellcheck (SC\(.code)),file=\(.file | esc_prop),line=\(.line),col=\(.column),endLine=\(.endLine),endColumn=\(.endColumn)::\("\(.file):\(.line):\(.column): \(.level): \(.message) [SC\(.code)]" | esc_data)"
+      .comments[] | "::error title=shellcheck (SC\(.code)),file=\(.file | esc_prop),line=\(.line),col=\(.column),endLine=\(.endLine),endColumn=\(.endColumn)::\("\(.file):\(.line):\(.column): \(.level): \(.message) [SC\(.code)]" | esc_data)"
     ' <<<"$out"
   elif [[ -n $out ]]; then
     printf '%s\n' "$out"
