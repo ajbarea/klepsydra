@@ -54,7 +54,16 @@ When a new model appears:
 1. **Measure it on our own work first.** A vendor's benchmarks are not evidence
    for this fleet: run it on real items (qualifier sweeps, doc lint, research).
 2. **Then review routing.** If it holds up, update `eng_order()` and
-   `eng_model()` in `fleet/engines.sh` and record the evidence in the table above.
+   `ENG_AGY_MODEL` (or `eng_model()`) in `fleet/engines.sh` and record the
+   evidence in the table above.
+
+agy runs on `ENG_AGY_MODEL` while `agy models` lists it. Once agy retires it,
+each call picks the Gemini `-high` (gemini-<version>-…-high or gemini-<version>-high) with the highest version from the live
+list (never a non-Gemini id), and the doctor warns until a measured model is set:
+
+    warn model agy: gemini-4-hydrogen-high (fleet/engines.sh) is gone: delegates run on gemini-5-a-high, unmeasured; see docs/engines.md
+
+`FLEET_AGY_MODEL` overrides it for one shell; `--model` overrides both.
 
 ### Briefing a lane
 

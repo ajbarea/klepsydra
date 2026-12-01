@@ -34,6 +34,9 @@ mkdir -p "$work/bin" "$work/state" "$work/rec"
 export FLEET_STATE="$work/state" FLEET_HOOK_DIR="$root/hooks" FLEET_SOCK="$sock" FLEET_SYSTEMD_RUN=none
 export FLEET_MIN_AVAIL_MB=1 FLEET_AGY="$work/bin/agy" FLEET_COPILOT="$work/bin/copilot" FLEET_SEND_CMD="$work/bin/fsend"
 export FLEET_DELEGATE_FILE_MB=1 FLEET_DELEGATE_POLL=0.5 HOME="$work/home"
+# agy's model list as `agy models` gave it on 12-01 (#636); the stub has no `models`.
+export FLEET_AGY_MODELS=$'gemini-4-hydrogen-high\ngemini-4-hydrogen-xhigh\ngemini-4-hydrogen-medium\ngemini-4-hydrogen-low'
+unset FLEET_AGY_MODEL
 mkdir -p "$HOME"
 delegate="$here/delegate.sh"
 # A draft asks the review queue first (#618): one sister, no open PRs (test_review_cap.sh tests the cap).
@@ -237,21 +240,37 @@ quoted=$'────\n> Read TASK.md in the working folder and go\n  intro\n> a
 check "a quoted line in the answer does not restart it when the sent prompt is known" "$(eng_answer agy "$quoted" 'Read TASK.md in the working folder')" $'  intro\n> a quoted line in the answer\n  more'
 check "an empty box prompt is no echo" "$(eng_answer agy $'────\n> ask\n  ans\n────\n>     \n────\n? for shortcuts')" "  ans"
 
+echo "agy's model, picked from its own list at call time (#636)"
+check "the measured model while agy lists it" "$(eng_model agy research)" "gemini-4-hydrogen-high"
+check "a retired one falls to the highest Gemini version's -high, never -xhigh, whatever the list order" \
+  "$(FLEET_AGY_MODELS=$'gemini-9-y-high\ngemini-10-x-high\ngemini-10-x-xhigh\ngemini-4.5-z-high' eng_model agy research) $(FLEET_AGY_MODELS=$'gemini-4.5-z-high\ngemini-4-pro-high' eng_model agy research) $(FLEET_AGY_MODELS=$'gemini-5-high\ngemini-4-pro-high' eng_model agy research)" "gemini-10-x-high gemini-4.5-z-high gemini-5-high"
+check "never a non-Gemini id: with no Gemini -high left, the measured model (the doctor warns)" \
+  "$(FLEET_AGY_MODELS=$'gemini-5-a-low\nclaude-sonnet-4-6\nfoo-high' eng_model agy research)" "gemini-4-hydrogen-high"
+printf '%s\n' '#!/usr/bin/env bash' 'exit 1' >"$work/bin/agy-nolist"; chmod +x "$work/bin/agy-nolist"
+check "an unreadable list (agy models fails) gives the fallback, a current id" \
+  "$(FLEET_AGY_MODELS='' FLEET_AGY="$work/bin/agy-nolist" eng_model agy research) $(FLEET_AGY_MODELS='' FLEET_AGY=/nonexistent eng_model agy research)" "gemini-4-hydrogen-high gemini-4-hydrogen-high"
+check "FLEET_AGY_MODEL overrides the list" "$(FLEET_AGY_MODEL=gemini-4-hydrogen-low eng_model agy research)" "gemini-4-hydrogen-low"
+
 echo "print mode"
 mode agy ok; mode copilot ok
 out=$(dl --engine agy --kind research --dir "$repo" "$work/task.md"); rc=$?
 ans=$(field "$out" path)
-check "one line: engine, model, status, path" "$rc $(field "$out" engine) $(field "$out" model) $(field "$out" status)" "0 agy gemini-3.8-flash-high ok"
-check "the answer is stamped an unverified lead with engine and model, then the text" "$(head -1 "$ans" | cut -c1-50)|$(sed -n 3p "$ans")" "> Unverified lead from agy (gemini-3.8-flash-high)|ANSWER from agy"
+check "one line: engine, model, status, path" "$rc $(field "$out" engine) $(field "$out" model) $(field "$out" status)" "0 agy gemini-4-hydrogen-high ok"
+check "the answer is stamped an unverified lead with engine and model, then the text" "$(head -1 "$ans" | cut -c1-51)|$(sed -n 3p "$ans")" "> Unverified lead from agy (gemini-4-hydrogen-high)|ANSWER from agy"
 check "the call is in the fleet log, for the ledger" "$(grep -c '"message":"delegate call".*"engine":"agy"' "$FLEET_LOG")" "1"
 a=$(lastargs)
-check "lock agy: print mode, the model, a settings file and --sandbox" "$(has "$a" '^-p ')$(has "$a" '--model gemini-3.8-flash-high')$(has "$a" '--sandbox')$(has "$a" '--settings')" "yesyesyesyes"
+check "lock agy: print mode, the model, a settings file and --sandbox" "$(has "$a" '^-p ')$(has "$a" '--model gemini-4-hydrogen-high')$(has "$a" '--sandbox')$(has "$a" '--settings')" "yesyesyesyes"
 s="$STUB_DIR/$(last)/settings.json"
 check "lock agy: writes, the shell, MCP and the browser are denied, and nothing outside the workspace" \
   "$(jq -r '[.allowNonWorkspaceAccess, .enableTerminalSandbox, (.permissions.deny | sort | join(","))] | join(" ")' "$s")" \
   "false true command(*),execute_url(*),mcp(*),write_file(*)"
 check "lock agy: its settings are its own: AJ's agy settings file is not named anywhere" "$(has "$a" '\.gemini/')" "no"
 check "lock agy: research may read URLs (the deny list has no read_url)" "$(jq -r '.permissions.deny | index("read_url(*)") // "none"' "$s")" "none"
+mode agy ok
+out=$(FLEET_AGY_MODEL=gemini-4-hydrogen-low dl --engine agy --kind research --model gemini-4-hydrogen-medium --dir "$repo" "$work/task.md")
+check "--model overrides FLEET_AGY_MODEL and the list, and the call names it" "$(field "$out" model) $(has "$(lastargs)" '--model gemini-4-hydrogen-medium')" "gemini-4-hydrogen-medium yes"
+out=$(FLEET_AGY_MODELS=$'gemini-5-a-low\ngemini-5-a-high' dl --engine agy --kind research --dir "$repo" "$work/task.md")
+check "delegate runs on the picked model and names it" "$(field "$out" model) $(has "$(lastargs)" '--model gemini-5-a-high')" "gemini-5-a-high yes"
 dl --engine agy --kind draft --dir "$repo" "$work/task.md" >/dev/null
 check "lock agy: a draft may not (read_url denied)" "$(jq -r '.permissions.deny | index("read_url(*)") != null' "$STUB_DIR/$(last)/settings.json")" "true"
 check "lock agy: the one trusted workspace is the snapshot it ran in" "$(jq -r '.trustedWorkspaces[0]' "$s" | grep -c '/delegate/.*/work$')" "1"

@@ -41,10 +41,37 @@ eng_bin() {
 }
 eng_has() { command -v "$(eng_bin "$1")" >/dev/null 2>&1; }
 
-# One model per engine until a kind earns another; --model overrides.
+# One model per engine until a kind earns another; --model overrides. agy's is
+# the measured model, ENG_AGY_MODEL, while agy still lists it; agy retires ids
+# (#636: gemini-3.8-flash-high went 12-01 and every call failed), so a retired
+# one falls to eng_pick_model over agy's live list. FLEET_AGY_MODEL overrides
+# both (a shell's: the doctor timer does not see it).
+ENG_AGY_MODEL=gemini-4-hydrogen-high
 eng_model() { # ENGINE KIND
   case $1 in
-    agy) printf 'gemini-3.8-flash-high' ;;
+    agy)
+      if [[ -n ${FLEET_AGY_MODEL-} ]]; then printf '%s' "$FLEET_AGY_MODEL"; return; fi
+      eng_pick_model agy "$(eng_models agy 2>/dev/null)"
+      ;;
+    copilot) printf 'auto' ;;
+  esac
+}
+
+# The model out of LIST (one id a line): ENG_AGY_MODEL when listed or when no
+# list was read, else the Gemini -high with the highest version number (within
+# one version, the last by name), else ENG_AGY_MODEL. Never a non-Gemini id: those
+# spend another pool. `fleet doctor` warns whenever ENG_AGY_MODEL is gone.
+# -xhigh is never a -high match (the hyphen is part of the pattern).
+eng_pick_model() { # ENGINE LIST
+  local list=$2 pick=""
+  case $1 in
+    agy)
+      if [[ -n $list ]] && ! grep -qxF -- "$ENG_AGY_MODEL" <<<"$list"; then
+        pick=$(grep -E '^gemini-[0-9][0-9.]*-(.*-)?high$' <<<"$list" | awk -F- '{ print $2 "\t" $0 }' |
+          LC_ALL=C sort -t $'\t' -k1,1V -k2,2 | tail -n 1 | cut -f2)
+      fi
+      printf '%s' "${pick:-$ENG_AGY_MODEL}"
+      ;;
     copilot) printf 'auto' ;;
   esac
 }
@@ -71,7 +98,7 @@ eng_models_raw() { # ENGINE
     agy)
       # Whole, or not at all: a listing cut short by an error would read as models gone.
       local out
-      out=$(timeout "${FLEET_MODELS_TIMEOUT:-10}" "$(eng_bin agy)" models 2>/dev/null) || return 1
+      out=$(timeout "${FLEET_MODELS_TIMEOUT:-10}" "$(eng_bin agy)" models </dev/null 2>/dev/null) || return 1
       awk -F'\t' 'NF >= 2 && $1 ~ /^[A-Za-z0-9][A-Za-z0-9._-]*$/ { print $1 }' <<<"$out"
       ;;
     copilot)

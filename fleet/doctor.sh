@@ -923,6 +923,25 @@ for e in "${ENGINES[@]}"; do
   else
     report ok "models $e" "$count models" count="$count"
   fi
+  # The model delegate runs agy on (#636), against the recorded list: the
+  # measured ENG_AGY_MODEL gone means delegates moved to an unmeasured pick, or
+  # fail when no Gemini -high is left; a FLEET_AGY_MODEL of this run's shell is
+  # checked too (the timer's environment has none).
+  if [[ $e == agy ]]; then
+    list=$(cat -- "$snap")
+    pick=$(eng_pick_model agy "$list")
+    if [[ -n ${FLEET_AGY_MODEL-} ]] && ! grep -qxF -- "$FLEET_AGY_MODEL" <<<"$list"; then
+      report warn "model agy" "FLEET_AGY_MODEL $FLEET_AGY_MODEL is not in its model list: agy delegates fail with it" model="$FLEET_AGY_MODEL"
+    elif ! grep -qxF -- "$ENG_AGY_MODEL" <<<"$list"; then
+      if grep -qxF -- "$pick" <<<"$list"; then
+        report warn "model agy" "$ENG_AGY_MODEL (fleet/engines.sh) is gone: delegates run on $pick, unmeasured; see docs/engines.md" model="$pick"
+      else
+        report warn "model agy" "$ENG_AGY_MODEL (fleet/engines.sh) is gone and no Gemini -high replaces it: agy delegates fail" model="$pick"
+      fi
+    else
+      report ok "model agy" "$pick${FLEET_AGY_MODEL:+ (this shell: FLEET_AGY_MODEL $FLEET_AGY_MODEL)}" model="${FLEET_AGY_MODEL:-$pick}"
+    fi
+  fi
 done
 # Every PR a fleet lane opens carries engine:<agy|copilot|opus|sonnet> (#618):
 # the review cap counts free-engine PRs by it and `fleet prs` costs each engine's

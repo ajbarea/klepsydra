@@ -4510,6 +4510,21 @@ rm -rf -- "${models_dir:?}"; mkdir -p "$models_dir"; : >"$work/agy-calls"
 mdoc "" FLEET_AGY="$work/fail-agy" FLEET_MODELS_EVERY_S=3600 >/dev/null
 check "doctor: #513 with no list yet, a failing lister is not asked on every run" \
   "$(mdoc "" FLEET_AGY="$work/fail-agy" FLEET_MODELS_EVERY_S=3600; wc -l <"$work/agy-calls")" $'warn models agy: its model list could not be read (asked WHEN): changes go unseen\n1'
+# #636: the model delegate would use, checked against the recorded list.
+mmodel() { mdoc "$@" >/dev/null; env HOME="$work/enghome" FLEET_AGY=/bin/true FLEET_COPILOT=/bin/true FLEET_HOOK_DIR="$here/../hooks" \
+  FLEET_MODELS_DIR="$models_dir" FLEET_MODELS_EVERY_S=3600 FLEET_AGY_MODELS="$1" "${@:2}" bash "$here/doctor.sh" 2>/dev/null | grep -E '^(ok|warn|FAIL) +model agy:'; }
+hyd=$'gemini-4-hydrogen-high\ngemini-4-hydrogen-xhigh\ngemini-4-hydrogen-low'
+check "doctor: #636 the default picked from agy's list is ok" "$(mmodel "$hyd")" "ok   model agy: gemini-4-hydrogen-high"
+check "doctor: #636 a FLEET_AGY_MODEL agy no longer lists is a warning" "$(mmodel "$hyd" FLEET_AGY_MODEL=gemini-3.8-flash-high)" \
+  "warn model agy: FLEET_AGY_MODEL gemini-3.8-flash-high is not in its model list: agy delegates fail with it"
+check "doctor: #636 the measured model gone is a warning that names the unmeasured pick" "$(mmodel $'gemini-5-a-high\ngemini-5-a-low')" \
+  "warn model agy: gemini-4-hydrogen-high (fleet/engines.sh) is gone: delegates run on gemini-5-a-high, unmeasured; see docs/engines.md"
+check "doctor: #636 a listed FLEET_AGY_MODEL is named beside the pick" "$(mmodel "$hyd" FLEET_AGY_MODEL=gemini-4-hydrogen-low)" \
+  "ok   model agy: gemini-4-hydrogen-high (this shell: FLEET_AGY_MODEL gemini-4-hydrogen-low)"
+check "doctor: #636 a listed override does not hide that the measured model is gone" "$(mmodel $'gemini-5-a-high\ngemini-5-a-low' FLEET_AGY_MODEL=gemini-5-a-low)" \
+  "warn model agy: gemini-4-hydrogen-high (fleet/engines.sh) is gone: delegates run on gemini-5-a-high, unmeasured; see docs/engines.md"
+check "doctor: #636 and with no Gemini -high left, delegates fail" "$(mmodel $'gemini-5-a-low\nclaude-sonnet-4-6')" \
+  "warn model agy: gemini-4-hydrogen-high (fleet/engines.sh) is gone and no Gemini -high replaces it: agy delegates fail"
 # The parsers, on what the engines really print and store (agy `agy models` 11-23; Copilot CLI 1.0 data.db).
 # shellcheck disable=SC2016 # the stub's $1 is its own
 printf '%s\n' '#!/usr/bin/env bash' '[[ $1 == models ]] || exit 2' "printf 'Fetching available models...\\n'" \
