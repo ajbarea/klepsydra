@@ -24,7 +24,8 @@ for each capped cgroup, the cap less its kept memory (anon, shmem and kernel;
 page cache is reclaimed first), each less `FLEET_HEAVY_MARGIN_PCT` of its total.
 From that comes what the runs already in the pool may still take: their
 estimate past their current use, or `FLEET_HEAVY_DEFAULT_MIB` for a bare flock,
-whose size nobody knows. Memory or CPU pressure (PSI `some avg10`) past its
+whose size nobody knows. Slot 1 counts at least `FLEET_HEAVY_DEFAULT_MIB`
+whatever holds it, since a bare flock may take it next. Memory or CPU pressure (PSI `some avg10`) past its
 threshold also waits.
 
 A target's estimate is the highest peak of its last five runs in the log, or
@@ -37,7 +38,8 @@ starts but keeps every slot it took.
 
 Waiters hold tickets in `/tmp/fleet-heavy.lock.d` and start in the order they
 came. A ticket is live while its heartbeat, rewritten every poll, is fresh, so
-a waiter killed outright holds no place even if its pid is reused. Only the
+a waiter killed outright loses its place within 30 seconds, even if its pid is
+reused. Only the
 first in line takes slots. While it waits for memory it keeps each slot that
 frees, so no later heavy.sh run overtakes it; on slot 1 it waits in the
 kernel's queue beside bare flocks. It says what it waits for (a slot, memory,
@@ -48,7 +50,8 @@ pressure, or its place in line) and says again when the reason changes.
 Each run appends one tab-separated line to
 `~/.local/state/fleet-orchestrator/heavy-runs.tsv` (`FLEET_HEAVY_LOG`): end
 time, slot, seconds waited, seconds run, peak MiB, exit code, what it waited
-for, and the target (`repo: command`). Peak memory is the PSS (anon plus shmem)
+for, and the target (`repo: command`); the peak is `-` when no sample was
+taken, and such a run teaches the estimate nothing. Peak memory is the PSS (anon plus shmem)
 summed over the run's process group and every process descended from it,
 sampled every `FLEET_HEAVY_SAMPLE_S` seconds; a daemon that detaches (a tmux
 server) escapes the measure. Past 2000 lines the log moves to `heavy-runs.tsv.1`

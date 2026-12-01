@@ -384,6 +384,33 @@ wait "$d1" "$d2" "$d3"
 check "a bare flock that came later starts after it" "$(tr '\n' ' ' <"$work/dorder")" "big bare "
 mi 16384 12000
 
+# Slot 1 counts at least FLEET_HEAVY_DEFAULT_MIB whatever holds it: a small
+# heavy.sh run there hands it to a bare flock when it ends.
+mi 16384 2138 # room 500 MiB
+FLEET_HEAVY_SLOTS=1 FLEET_HEAVY_DEFAULT_MIB=100 hold2 "$work/z.up" &
+z1=$!
+up "$work/z.up"
+out=$(FLEET_HEAVY_SLOTS=2 FLEET_HEAVY_DEFAULT_MIB=300 pv echo w 2>&1)
+wait "$z1"
+check "a small run holding slot 1 still counts a bare flock's share" \
+  "$(grep -cE 'memory: this run needs ~300 MiB, room [0-9-]+ MiB \(500 MiB at MemAvailable less (29[0-9]|300) MiB' <<<"$out")" "1"
+mi 16384 12000
+
+# A run with no memory sample (here no temp file for it) logs no peak, and a
+# target whose runs logged none is estimated at the default, never at 0.
+# shellcheck disable=SC2016 # expanded by the command's shell
+TMPDIR=$work/no-such-dir pv bash -c 'sleep 0.5; : unsampled' >/dev/null 2>&1
+check "no sample: the log's peak is -" "$(logcol 5 'unsampled')" "-"
+: >"$pl.d/run.2"
+# shellcheck disable=SC2016 # expanded by the command's shell
+pv bash -c 'sleep 0.5; : unsampled' 2>/dev/null &
+u1=$!
+for _ in $(seq 40); do [[ -s $pl.d/run.2 ]] && break; sleep 0.02; done
+ue=""
+read -r _ ue _ <"$pl.d/run.2"
+wait "$u1"
+check "and a target whose runs logged no peak is estimated at the default" "$ue" "1536"
+
 # A bare flock checks no memory: a run that leaves too little room for one keeps
 # slot 1 too, so a bare flock that comes later starts after it.
 mi 16384 4000
@@ -449,7 +476,9 @@ r1=$!
 PLOG=$rl pv sleep 2 2>/dev/null &
 r2=$!
 wait "$r1" "$r2"
-check "two runs at the threshold: LOG.1 keeps the 2000 and one, LOG the other" "$(wc -l <"$rl.1") $(wc -l <"$rl")" "2001 1"
+# Which file takes the second line depends on when the second run opened the log.
+check "two runs at the threshold: every line kept, the oldest included" \
+  "$(cat "$rl.1" "$rl" 2>/dev/null | wc -l) $(cut -f8 "$rl.1" | grep -cx 'klepsydra: r1')" "2002 1"
 check "a log not named .tsv is never moved" "$(awk 'BEGIN { for (i = 1; i <= 2000; i++) print i "\t2\t0\t1\t5\t0\t-\tk: x" }' >"$work/rot.txt"; PLOG=$work/rot.txt pv true 2>/dev/null; wc -l <"$work/rot.txt")" "2001"
 
 # The wall's history (klepsydra#656): JSON lines a reader can parse, written
@@ -470,7 +499,7 @@ check "the waiter wrote queued, then ran, with one id and its session" \
   "$(jq -r 'select(.sid != "") | "\(.e) \(.id | test("^[0-9]+[.][0-9]+$")) \(.sid)"' "$hf" | tr '\n' ' ')" \
   "queued true 0b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d ran true 0b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d "
 check "ran carries wait <= hold <= t, its slot, peak, rc, what it waited for and the target" \
-  "$(jq -r 'select(.e == "ran" and .sid != "") | "\(.k) \(.wait <= .hold and .hold <= .t) \(.slot > 0) \(.peak_mib >= 0) \(.rc) \(.waited_for) \(.target | endswith("echo \"a \\\"quoted\\\" \\\\ target\""))"' "$hf")" \
+  "$(jq -r 'select(.e == "ran" and .sid != "") | "\(.k) \(.wait <= .hold and .hold <= .t) \(.slot > 0) \(.peak_mib == null or .peak_mib >= 0) \(.rc) \(.waited_for) \(.target | endswith("echo \"a \\\"quoted\\\" \\\\ target\""))"' "$hf")" \
   "lock true true true 0 memory true"
 FLEET_HEAVY_SLOTS=1 pv sleep 3 2>/dev/null &
 hl1=$!

@@ -635,6 +635,7 @@ heavy_lock_check
 # minutes (60) warns.
 heavy_pool_check() {
   local lock=${FLEET_HEAVY_LOCK:-/tmp/fleet-heavy.lock} log size n=1 k f rc pid est cur start rest t hb
+  local -a args=()
   local held=() line=0 oldest=0 now=$EPOCHSECONDS warn_min=${FLEET_HEAVY_WAIT_WARN_MIN:-60} level=ok stats
   [[ $warn_min =~ ^[0-9]+$ ]] || warn_min=60
   # A ticket is live as heavy.sh judges it: its heartbeat within 5 polls, at least 30 s.
@@ -654,7 +655,10 @@ heavy_pool_check() {
     (( rc == 1 )) || continue
     pid="" est="" cur="" start="" rest=""
     { read -r pid est cur _ start rest <"$lock.d/run.$k"; } 2>/dev/null
-    if [[ $pid =~ ^[0-9]+$ && -d /proc/$pid && $start =~ ^[0-9]+$ ]]; then
+    args=()
+    [[ $pid =~ ^[1-9][0-9]*$ ]] && { mapfile -d '' args <"/proc/$pid/cmdline"; } 2>/dev/null
+    # A pid reused after its heavy.sh was killed outright is not the holder.
+    if [[ " ${args[*]} " == *"heavy.sh "* && $start =~ ^[0-9]+$ ]]; then
       held+=("slot $k pid $pid (${rest:0:60}, $(( (now - start) / 60 )) min, ${cur:-?} of ~${est:-?} MiB)")
     else
       held+=("slot $k held by the first in line, waiting")

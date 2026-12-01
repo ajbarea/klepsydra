@@ -379,7 +379,7 @@ take() { # FD [WAIT_S]: 0 taken, 1 held by another; any other flock failure ends
 # beside bare flocks, rather than polling it (blocked=1). Returns 0 with mine
 # set, else 1 having said why.
 attempt() {
-  local block=${1:-} k busy=() first=0 room name c cname cmax ckept out=0 pid e cur rest list=""
+  local block=${1:-} k busy=() first=0 room name c cname cmax ckept out=0 list=""
   blocked=0
   for (( k = 2; k <= n; k++ )); do
     [[ -n ${have[$k]-} ]] && continue
@@ -415,15 +415,7 @@ attempt() {
     read -r cname cmax ckept <<<"$c"
     (( cmax - ckept - cmax * margin_pct / 100 < room )) && { room=$(( cmax - ckept - cmax * margin_pct / 100 )); name=$cname; }
   done
-  for k in "${busy[@]}"; do
-    pid="" e="" cur=""
-    [[ -n $dir ]] && { read -r pid e cur rest <"$dir/run.$k"; } 2>/dev/null
-    if runs_heavy "$pid" && [[ $e =~ ^[0-9]+$ && $cur =~ ^[0-9]+$ ]]; then
-      (( e > cur )) && out=$(( out + e - cur ))
-    else
-      out=$(( out + default_mib ))
-    fi
-  done
+  for k in "${busy[@]}"; do reserve "$k"; out=$(( out + REPLY )); done
   # Alone it always runs; one that does not fit even alone runs exclusive,
   # keeping every slot it took, so no bare flock starts beside it.
   if (( ${#busy[@]} == 0 )); then
@@ -442,6 +434,20 @@ attempt() {
   if (( cpu_psi && REPLY > cpu_psi )); then say pressure "CPU pressure ${REPLY}% (some avg10) over ${cpu_psi}%"; return 1; fi
   mine=$first
   fence_slot1 $(( room - out ))
+}
+# What busy slot K may still take, in REPLY: its run's estimate past its current
+# use, or FLEET_HEAVY_DEFAULT_MIB when nothing says (a bare flock's run). Slot 1
+# counts at least FLEET_HEAVY_DEFAULT_MIB whatever holds it: when its holder
+# lets go, a bare flock may take it and checks no memory.
+reserve() { # K
+  local pid="" e="" cur="" rest
+  [[ -n $dir ]] && { read -r pid e cur rest <"$dir/run.$1"; } 2>/dev/null
+  if runs_heavy "$pid" && [[ $e =~ ^[0-9]+$ && $cur =~ ^[0-9]+$ ]]; then
+    (( $1 == 1 && e < default_mib )) && e=$default_mib
+    REPLY=$(( e > cur ? e - cur : 0 ))
+  else
+    REPLY=$default_mib
+  fi
 }
 # A bare flock on slot 1 checks no memory. A run that leaves less room than a
 # bare flock's run is counted at (FLEET_HEAVY_DEFAULT_MIB) keeps slot 1 too,
@@ -495,6 +501,20 @@ kept=()
 for k in "${!sfd[@]}"; do
   if (( k == mine )) || { (( exclusive )) && [[ -n ${have[$k]-} ]]; } || (( fence && k == 1 )); then kept+=("${sfd[$k]}"); else drop_slot "$k"; fi
 done
+# Its tickets, written before the door goes, so no run admitted next reads them
+# half written. The sampler rewrites run.N in place (1<>) at this same width.
+ticket=""
+if [[ -n $dir ]]; then
+  ticket=$dir/run.$mine
+  { printf '%s %s %10s %10s %s %s\n' "$$" "$est" 0 0 "${t1%[!0-9]*}" "$key" >"$ticket"; } 2>/dev/null || ticket=""
+  if (( exclusive )); then
+    for k in "${!have[@]}"; do
+      (( k == mine )) || { printf '%s 0 0 0 %s %s (alone)\n' "$$" "${t1%[!0-9]*}" "$key" >"$dir/run.$k"; } 2>/dev/null
+    done
+  elif (( fence )); then
+    { printf '%s 0 0 0 %s %s (keeps slot 1: no room for a bare flock)\n' "$$" "${t1%[!0-9]*}" "$key" >"$dir/run.1"; } 2>/dev/null
+  fi
+fi
 exec {doorfd}>&-
 [[ -n $nap ]] && exec {nap}>&-
 [[ -n $mytk ]] && rm -f -- "${mytk:?}"
@@ -503,18 +523,6 @@ if (( exclusive )); then
   echo "heavy.sh: running alone in slot $mine of $n after $waited_s s: its ~$est MiB does not fit beside another run, so it keeps slots $(printf '%s\n' "${!have[@]}" | sort -n | tr '\n' ' ' | sed 's/ $//')" >&2
 elif [[ -n $said ]]; then
   echo "heavy.sh: running in slot $mine of $n after $waited_s s" >&2
-fi
-ticket=""
-if [[ -n $dir ]]; then
-  ticket=$dir/run.$mine
-  { printf '%s %s 0 0 %s %s\n' "$$" "$est" "${t1%[!0-9]*}" "$key" >"$ticket"; } 2>/dev/null || ticket=""
-  if (( exclusive )); then
-    for k in "${!have[@]}"; do
-      (( k == mine )) || { printf '%s 0 0 0 %s %s (alone)\n' "$$" "${t1%[!0-9]*}" "$key" >"$dir/run.$k"; } 2>/dev/null
-    done
-  elif (( fence )); then
-    { printf '%s 0 0 0 %s %s (keeps slot 1: no room for a bare flock)\n' "$$" "${t1%[!0-9]*}" "$key" >"$dir/run.1"; } 2>/dev/null
-  fi
 fi
 # A make target COMMAND runs takes no second lock.
 export FLEET_HEAVY_HELD=1
@@ -568,13 +576,13 @@ if [[ -n $peakf ]]; then
   (
     for x in "${kept[@]}"; do exec {x}>&-; done
     trap - INT TERM HUP
-    pk=0
+    pk=-1
     exec {nap}<> <(:)
-    read -rt 0.3 -u "$nap" _
+    read -rt 0.05 -u "$nap" _
     while [[ -d /proc/$me ]] && kill -0 "$job" 2>/dev/null; do
       tree_mib "$job"
       if (( REPLY > pk )); then pk=$REPLY; printf '%s\n' "$pk" >>"$peakf"; fi
-      [[ -n $ticket ]] && printf '%s %s %s %s %s %s\n' "$me" "$est" "$REPLY" "$pk" "${t1%[!0-9]*}" "$key" >"$ticket"
+      [[ -n $ticket ]] && printf '%s %s %10s %10s %s %s\n' "$me" "$est" "$REPLY" "$pk" "${t1%[!0-9]*}" "$key" 1<>"$ticket"
       read -rt "$sample" -u "$nap" _
     done
   ) 2>/dev/null &
@@ -587,13 +595,15 @@ while :; do
 done
 t2=$EPOCHREALTIME
 [[ -n $sampler ]] && { kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null; }
-peak=0
+peak=""
 # Appended, never rewritten: a kill between samples cannot leave it empty.
 if [[ -n $peakf ]]; then
   { while read -r l; do [[ $l =~ ^[0-9]+$ ]] && peak=$l; done <"$peakf"; } 2>/dev/null
   rm -f -- "${peakf:?}"
 fi
-[[ $peak =~ ^[0-9]+$ ]] || peak=0
+# No sample (a run shorter than the first, or no temp file): no peak, so the
+# estimate is not taught a 0.
+[[ $peak =~ ^[0-9]+$ ]] || peak=""
 [[ -n $ticket ]] && { : >"$ticket"; } 2>/dev/null
 if [[ -n $dir ]]; then
   if (( exclusive )); then
@@ -605,7 +615,7 @@ fi
 
 jstr "${waited_for:-}"; wf=$REPLY
 jstr "$key"
-hist "${t2%[!0-9]*}" "\"e\":\"ran\",\"id\":\"$$.${t0%[!0-9]*}\",\"sid\":\"$sid\",\"wait\":${t0%[!0-9]*},\"hold\":${t1%[!0-9]*},\"slot\":$mine,\"peak_mib\":$peak,\"rc\":$rc,\"waited_for\":\"$wf\",\"target\":\"$REPLY\""
+hist "${t2%[!0-9]*}" "\"e\":\"ran\",\"id\":\"$$.${t0%[!0-9]*}\",\"sid\":\"$sid\",\"wait\":${t0%[!0-9]*},\"hold\":${t1%[!0-9]*},\"slot\":$mine,\"peak_mib\":${peak:-null},\"rc\":$rc,\"waited_for\":\"$wf\",\"target\":\"$REPLY\""
 # One line per run, appended under a flock on the log. Past 2000 lines the log
 # moves to LOG.1 (the older LOG.1 is dropped), decided under that lock from the
 # file as it is then, and only while the file locked is still the log: a run
@@ -614,7 +624,7 @@ if { [[ -d ${runlog%/*} ]] || mkdir -p -- "${runlog%/*}"; } 2>/dev/null && { exe
   secs "$t1" "$t2"
   if flock -w 10 "$lf"; then
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${t2%[!0-9]*}" "$mine" "$waited_s" "$REPLY" \
-      "$peak" "$rc" "${waited_for:--}" "$key" >&"$lf"
+      "${peak:--}" "$rc" "${waited_for:--}" "$key" >&"$lf"
     if (( lines >= 1999 )) && [[ $runlog == *.tsv && /proc/$$/fd/$lf -ef $runlog ]]; then
       lines=0
       { while IFS= read -r _; do lines=$((lines + 1)); done <"$runlog"; } 2>/dev/null
