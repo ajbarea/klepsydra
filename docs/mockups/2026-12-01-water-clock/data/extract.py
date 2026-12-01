@@ -22,6 +22,7 @@ import json
 import os
 import re
 import shlex
+import tempfile
 import subprocess
 import sys
 import time
@@ -48,6 +49,40 @@ CMD_WORDS = {
 TOOL_NAMES = {"Bash", "Agent", "Task", "Monitor", "WebFetch", "WebSearch", "Skill", "Read", "Write", "Edit",
               "Grep", "Glob", "Workflow", "NotebookEdit", "TaskOutput", "BashOutput", "ToolSearch"}
 REVIEW_SKILLS = {"code-review", "techne:elenchus", "elenchus", "security-review", "superpowers:requesting-code-review"}
+
+
+def tracked_by_git(path):
+    """True when PATH lies in a git work tree that would not ignore it."""
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        inside = subprocess.run(["git", "-C", folder, "rev-parse", "--is-inside-work-tree"],
+                                capture_output=True, text=True, timeout=10)
+        if inside.returncode != 0 or inside.stdout.strip() != "true":
+            return False
+        ignored = subprocess.run(["git", "-C", folder, "check-ignore", "-q", "--no-index", os.path.abspath(path)],
+                                 capture_output=True, timeout=10)
+        return ignored.returncode != 0
+    except (OSError, subprocess.SubprocessError):
+        return True
+
+
+def write_private(path, data):
+    """Write DATA to PATH through a temp file git ignores like the result (*.local.json),
+    refusing any PATH (or temp name) a git work tree would track."""
+    folder = os.path.dirname(os.path.abspath(path)) or "."
+    os.makedirs(folder, exist_ok=True)
+    if tracked_by_git(path):
+        sys.exit(f"extract.py: refusing to write {path}: git would track it (name it *.local.json, or write outside the repo)")
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".fleet-day.", suffix=".local.json")
+    try:
+        if tracked_by_git(tmp):
+            sys.exit(f"extract.py: refusing to write {tmp}: git would track it")
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f, separators=(",", ":"))
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 def iso(s):
@@ -826,7 +861,7 @@ def main():
             add_activity(buckets, t, toks=toks)
         for t, repo, to in ci_routed:
             if fleet_name_to_sid.get(to) == sid:
-                events.append((t, "ci_red", f"{safe_repo(repo, public)} CI red"))
+                events.append((t, "ci_red", f"{safe_repo(repo, public)} CI red" if repo else "CI red"))
         # identity
         # klepsydra's card identity: the orchestrator's face; else the wall's crate pick, the
         # day ledger's pick, then the session's own cast voice.
@@ -1041,10 +1076,7 @@ def main():
         "gaps": gaps,
     }
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-    tmp = a.out + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(out, f, separators=(",", ":"))
-    os.replace(tmp, a.out)
+    write_private(a.out, out)
     ST["agents"] = len(agents)
     ST["lock_holds"] = len(lock_holds)
     ST["lock_waits"] = len(lock_waits)

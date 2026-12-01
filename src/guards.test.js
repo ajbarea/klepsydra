@@ -1048,7 +1048,29 @@ test("the water clock's private extraction is ignored wherever it is written", a
     "docs/mockups/2026-12-01-water-clock/fleet-day.local.json",
     "docs/mockups/2026-12-01-water-clock/data/fleet-day.local.json",
     "docs/mockups/2026-12-01-water-clock/streams/data/fleet-day.local.json",
+    "docs/mockups/2026-12-01-water-clock/data/.fleet-day.k3j9x_q.local.json",
   ];
   const out = execFileSync("git", ["check-ignore", "--no-index", ...paths], { cwd: ROOT, encoding: "utf8" });
   assert.deepEqual(out.trim().split("\n"), paths);
+});
+
+test("the water clock's extraction refuses to write where git would track it, and writes where git ignores it", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { rmSync } = await import("node:fs");
+  const dir = join(ROOT, "docs/mockups/2026-12-01-water-clock/data");
+  const write = (out) =>
+    spawnSync("python3", ["-I", "-c", "import importlib.util,sys;s=importlib.util.spec_from_file_location('x',sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);m.write_private(sys.argv[2],{'v':1})", join(dir, "extract.py"), out], { encoding: "utf8" });
+  const leak = join(dir, `leak-${process.pid}.json`);
+  const r = write(leak);
+  assert.notEqual(r.status, 0, "a tracked name is refused");
+  assert.match(r.stderr, /refusing to write/);
+  assert.equal(existsSync(leak), false, "and nothing is left behind");
+  const ok = join(dir, `guard-${process.pid}.local.json`);
+  try {
+    assert.equal(write(ok).status, 0);
+    assert.equal(readFileSync(ok, "utf8"), '{"v":1}');
+    assert.deepEqual(readdirSync(dir).filter((f) => f.startsWith(".fleet-day.")), [], "no temp file stays");
+  } finally {
+    rmSync(ok, { force: true });
+  }
 });

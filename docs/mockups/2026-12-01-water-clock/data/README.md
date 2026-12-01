@@ -4,7 +4,7 @@
 `fleet-day.local.json` holds what every fleet agent on this machine did over the last 24 hours. The three water-clock mockups are drawn from it. The file is gitignored because it is built from private session records. `extract.py` rebuilds it:
 
 ```
-python3 -I extract.py --out fleet-day.local.json   # --end EPOCH --hours 24 --no-gh are optional
+python3 -I extract.py   # --out PATH --end EPOCH --hours 24 --no-gh are optional
 ```
 
 Without the private file, the mockups load `fleet-day.demo.json`: a made-up day in the same schema, written by `demo.py` (seeded, so every run gives the same file). Its sessions, times and counts are invented, and it names only public repos.

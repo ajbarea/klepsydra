@@ -8,6 +8,7 @@ is invented: session ids, titles, times and counts. Repos are public ones only.
 """
 
 import argparse
+import collections
 import heapq
 import json
 import random
@@ -119,7 +120,6 @@ def interactive_worker(rng, n, character, title, repo, branch, start, stop, port
     ag = Agent(rng, n, character=character, title=title, account="Personal", repo=repo,
                branch=branch, portrait=portrait, accent=accent)
     t = start
-    ag.ev(t, "prompt", "brief")
     while t < stop:
         dur = rng.randint(120, 900)
         ship = ["commit", "push"] if rng.random() < 0.45 else []
@@ -250,6 +250,9 @@ def main():
                   (hm(6, 30), hm(7, 12), "activity in log")], "ended")
     # a long-lived lane: idle, not exited
     cop["segments"][-1]["state"], cop["segments"][-1]["note"] = "idle", ""
+    if len(cop["segments"]) > 1 and cop["segments"][-2]["state"] == "idle":
+        cop["segments"][-2]["end"] = cop["segments"][-1]["end"]
+        cop["segments"].pop()
     agents.append(cop)
     n = 7
     for i, (h, m, repo) in enumerate(((18, 40, "techne"), (4, 12, "klepsydra"), (9, 5, "talks"), (13, 40, "klepsydra"))):
@@ -277,7 +280,8 @@ def main():
     for t, kind in changes:
         open_prs += 1 if kind == "pr_open" else -1
         reviews.append([t, open_prs])
-    assert open_prs == 41 + sum(1 if k == "pr_open" else -1 for _, k in changes)
+    counted = collections.Counter(e["kind"] for ag in agents for e in ag["events"])
+    assert open_prs == 41 + counted["pr_open"] - counted["pr_merge"], "the open-PR series follows the PR events"
 
     holds.sort(key=lambda h: h["start"])
     waits.sort(key=lambda w: w["start"])

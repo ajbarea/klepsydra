@@ -1230,7 +1230,7 @@ function renderLegend() {
   const items = [["working", "Flowing: working"], ["tool_wait", "Bubbles: long tool call"], ["lock_wait", "Dammed: lock queue"], ["waiting_you", "Amber: waiting on you"], ["idle", "Trickle: idle"], ["error", "Cracked: API error"], ["done", "Chalk: reported done"], ["ended", "Dry: session ended"]];
   const marks = [["commit", "Commit"], ["pr_open", "PR opened"], ["pr_merge", "PR merged"], ["ci_red", "CI went red"]];
   $("legend").innerHTML = `<h2>Reading the vessel</h2><p class="foot" style="margin:-2px 0 10px">The surface is now; each layer down is an hour older. Faster flow means more tool calls. Click a channel or a figure to pin it.</p><div class="legend">${items.map(([k, l]) => `<div><span class="sw" data-s="${k}"></span>${l}</div>`).join("")}<div><span class="sw" data-s="coarse"></span>Speckled: coarse log</div>${marks.map(([k, l]) => `<div>${markSvg(k)}${l}</div>`).join("")}</div>
-  <p class="gapnote">Not measured: lock use by agy and Copilot, and 19 test runs that ran in the background. A lock hold covers its whole tool call.</p>`;
+  <p class="gapnote">Not measured: lock use by agy and Copilot, and test runs started in the background. A lock hold covers its whole tool call.</p>`;
   $("legend").querySelectorAll(".sw").forEach((el) => el.replaceWith(el.dataset.s === "coarse" ? coarseSwatch() : swatch(el.dataset.s)));
 }
 function renderReading() {
