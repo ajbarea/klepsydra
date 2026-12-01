@@ -532,9 +532,8 @@ button:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px
 .updated { display: none !important; }
 .ledger-line:not(:has(.chip:not([hidden]), .partial:not([hidden]))) { display: none; }
 .card:not(.open-text) .crew-line { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-/* A done, not started, silent or ended card is a slim row: who, where, its
+/* A done, not started, silent or ended card is slim inside its frame: who, where, its
    latest reply on one line (with its play button) and its actions. */
-.wall:not([data-density="compact"]) .card:is(.tone-done, .dim) { align-self: start; } /* Compact is already the slim form: its cards keep one height */
 .card:is(.tone-done, .dim):not(.open-text) .ask { display: none; }
 .card:is(.tone-done, .dim):not(.open-text) .said p.reply { -webkit-line-clamp: 1; }
 .wall:not([data-density="compact"]) .card:is(.tone-done, .dim) { --band-h: 72px; }
@@ -957,7 +956,9 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 }
 .chip::after { content: ""; position: absolute; inset: -4px 0; }
 
-.actions { display: flex; align-items: center; gap: 8px; border-top: 1px solid color-mix(in oklab, var(--on-card, var(--card-line)) 30%, var(--card-line)); padding-top: var(--space-3); }
+/* Cards in a row share its height (the grid stretches them), so each action row
+   sits at the card's foot and the buttons line up across the row. */
+.actions { margin-top: auto; display: flex; align-items: center; gap: 8px; border-top: 1px solid color-mix(in oklab, var(--on-card, var(--card-line)) 30%, var(--card-line)); padding-top: var(--space-3); }
 /* 28 px tall, over the 24x24 minimum (WCAG 2.2, 2.5.8); compact sets its own. */
 .actions .jump, .actions .clear, .actions .undo { min-height: 28px; padding: 0 var(--space-5); }
 .actions .note { color: var(--text-dim); font-size: 12.5px; margin-right: auto; overflow-wrap: anywhere; }
