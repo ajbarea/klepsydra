@@ -1460,7 +1460,7 @@ function describeDial() {
 
 async function main() {
   let d;
-  try { for (const u of DATA_URLS) { const r = await fetch(u).catch(() => null); if (r && r.ok) { d = await r.json(); break; } } if (!d) throw new Error("no data"); }
+  try { for (const u of DATA_URLS) { const r = await fetch(u).catch(() => null); if (r && r.ok) { d = await r.json().catch(() => null); if (d) break; } } if (!d) throw new Error("no data"); }
   catch (e) { document.getElementById("stage").innerHTML = `<p class="load-error">The fleet's day could not be read from ${DATA_URL}. Serve this folder's parent over HTTP and reload.</p>`; return; }
   buildModel(d);
   computeNeeds();

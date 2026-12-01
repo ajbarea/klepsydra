@@ -1246,9 +1246,12 @@ function renderReading() {
 (async function boot() {
   buildTextures();
   let res;
-  for (const p of ["../data/fleet-day.local.json", "data/fleet-day.local.json", "../data/fleet-day.demo.json"]) { try { res = await fetch(p); if (res.ok) break; } catch (e) { res = null; } }
-  if (!res || !res.ok) { wrap.innerHTML = `<p style="padding:40px;color:#edeae7">The fleet's day file is missing. Rebuild it with data/extract.py.</p>`; return; }
-  load(await res.json());
+  let day = null;
+  for (const p of ["../data/fleet-day.local.json", "data/fleet-day.local.json", "../data/fleet-day.demo.json"]) {
+    try { res = await fetch(p); if (res.ok) { day = await res.json(); break; } } catch (e) { res = null; }
+  }
+  if (!day) { wrap.innerHTML = `<p style="padding:40px;color:#edeae7">The fleet's day did not load. Serve this folder's parent over HTTP (python3 -m http.server) so data/fleet-day.demo.json can be read, then reload.</p>`; return; }
+  load(day);
   await Promise.all([document.fonts.load("600 12px Cinzel"), document.fonts.load("600 12px Inter")]).catch(() => {});
   layout(); fitDay();
   renderLegend(); renderReading();

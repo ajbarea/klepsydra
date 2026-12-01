@@ -427,7 +427,7 @@ class Timeline:
 # ------------------------------------------------------------------ main ---
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--out", default="fleet-day.local.json")
+    ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "fleet-day.local.json"))
     ap.add_argument("--end", type=float, default=None, help="window end, epoch seconds (default now)")
     ap.add_argument("--hours", type=float, default=24)
     ap.add_argument("--fleet-dir", default=os.path.join(APPDATA, "fleet"))
@@ -442,7 +442,7 @@ def main():
     ap.add_argument("--cast", default=os.path.join(HOME, ".claude/klepsydra-cast.json"))
     ap.add_argument("--klepsydra-dir", default=os.path.join(HOME, "ajsoftworks/klepsydra"))
     ap.add_argument("--copilot-logs", default=os.path.join(HOME, ".copilot/logs"))
-    ap.add_argument("--public-repos", default="klepsydra,techne,talks,claude-prefs")
+    ap.add_argument("--public-repos", default="klepsydra,techne,talks")
     ap.add_argument("--heavy-make", default="klepsydra:test-fleet,klepsydra:test-launch,klepsydra:test-delegate,"
                     "klepsydra:test-heavy-lock,klepsydra:test-slice,klepsydra:shellcheck,klepsydra:test-shellcheck",
                     help="REPO:TARGET pairs whose recipe runs under fleet/heavy.sh")
@@ -840,7 +840,7 @@ def main():
             job = (hl or {}).get("name") or os.path.basename(s.cwd0 or "").replace("headless-", "")
             title = job if repo_pub else f"{re.split(r'[-_]', job)[0] if re.split(r'[-_]', job)[0] in ('review', 'fix', 'verify', 'rebase', 'feat') else 'headless'} job (private repo)"
         else:
-            title = w.get("name") or ledger_labels.get(sid) or rec.get("name") or rec.get("fleet_name") or "session"
+            title = (w.get("name") or ledger_labels.get(sid) or rec.get("name") or rec.get("fleet_name") or "session") if repo_pub else "session (private repo)"
         account = (rec.get("account") or {}).get("label") or labels_by_dir.get(os.path.realpath(s.cfg)) or None
         if account is None:
             ST["claude_account_unknown"] += 1
@@ -1041,8 +1041,10 @@ def main():
         "gaps": gaps,
     }
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-    with open(a.out, "w") as f:
+    tmp = a.out + ".tmp"
+    with open(tmp, "w") as f:
         json.dump(out, f, separators=(",", ":"))
+    os.replace(tmp, a.out)
     ST["agents"] = len(agents)
     ST["lock_holds"] = len(lock_holds)
     ST["lock_waits"] = len(lock_waits)

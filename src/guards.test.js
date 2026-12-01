@@ -1040,3 +1040,15 @@ test("the vendor check catches an edited, an added and a removed file", () => {
   writeFileSync(join(dir, "VENDOR.json"), JSON.stringify(manifest));
   assert.deepEqual(vendorDrift(dir).missing, ["gone.mjs"]);
 });
+
+test("the water clock's private extraction is ignored wherever it is written", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const paths = [
+    "fleet-day.local.json",
+    "docs/mockups/2026-12-01-water-clock/fleet-day.local.json",
+    "docs/mockups/2026-12-01-water-clock/data/fleet-day.local.json",
+    "docs/mockups/2026-12-01-water-clock/streams/data/fleet-day.local.json",
+  ];
+  const out = execFileSync("git", ["check-ignore", "--no-index", ...paths], { cwd: ROOT, encoding: "utf8" });
+  assert.deepEqual(out.trim().split("\n"), paths);
+});

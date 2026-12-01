@@ -15,7 +15,7 @@ import random
 END = 1796153100  # 2026-12-01 14:25 America/New_York
 START = END - 24 * 3600
 BUCKET = 300
-PUBLIC_REPOS = ("klepsydra", "techne", "talks", "claude-prefs")
+PUBLIC_REPOS = ("klepsydra", "techne", "talks")
 
 
 def hm(h, m=0):
@@ -216,10 +216,13 @@ def headless_jobs(rng, first_n):
     for j in jobs:
         ag = j["ag"]
         if j["kind"] == "fix" and j["t"] > hm(3, 0):
+            # The retry came before the job reported done: done moves past it.
             mid = ag.d["segments"][-1]["end"]
+            ag.d["events"] = [e for e in ag.d["events"] if e["kind"] != "done"]
             ag.ev(mid, "error", "API retry")
             ag.seg(mid, mid + 70, "error", "API retry")
             j["end"] = mid + 70
+            ag.ev(j["end"], "done", "reported done")
         out.append(ag.finish(ended_at=j["end"] + 20))
     return out, holds, waits, n
 
@@ -270,10 +273,11 @@ def main():
     agents[1]["events"].sort(key=lambda e: e["at"])
 
     reviews, open_prs = [[START, 41]], 41
-    for t in sorted(e["at"] for ag in agents for e in ag["events"] if e["kind"] in ("pr_open", "pr_merge")):
-        kind = next(e["kind"] for ag in agents for e in ag["events"] if e["at"] == t)
+    changes = sorted((e["at"], e["kind"]) for ag in agents for e in ag["events"] if e["kind"] in ("pr_open", "pr_merge"))
+    for t, kind in changes:
         open_prs += 1 if kind == "pr_open" else -1
         reviews.append([t, open_prs])
+    assert open_prs == 41 + sum(1 if k == "pr_open" else -1 for _, k in changes)
 
     holds.sort(key=lambda h: h["start"])
     waits.sort(key=lambda w: w["start"])

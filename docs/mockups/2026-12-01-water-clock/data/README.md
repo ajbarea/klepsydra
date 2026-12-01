@@ -13,7 +13,7 @@ Without the private file, the mockups load `fleet-day.demo.json`: a made-up day 
 python3 -I demo.py --out fleet-day.demo.json
 ```
 
-The script reads only from its arguments or default paths, and it prints its run counts to stderr. It never copies prompt, reply or tool text. Notes and labels come from fixed word lists, public repo names (klepsydra, techne, talks, claude-prefs), PR numbers and an allowlist of command words. Every other repo is shown as `private repo`.
+The script reads only from its arguments or default paths, and it prints its run counts to stderr. It never copies prompt, reply or tool text. Notes and labels come from fixed word lists, public repo names (klepsydra, techne, talks), PR numbers and an allowlist of command words. Every other repo is shown as `private repo`.
 
 ## Fields
 
