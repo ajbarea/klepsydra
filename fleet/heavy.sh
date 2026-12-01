@@ -1,66 +1,446 @@
 #!/usr/bin/env bash
-# Run COMMAND under the fleet's heavy lock (#289), for the Makefile's heavy targets.
-# Says so when another run holds the lock, and refuses to wait on a lock one of
-# its own callers holds (an outer flock on the same file would wait forever).
-# The lock stays with this script, never with COMMAND, so nothing COMMAND
-# leaves running keeps it (as flock -o). COMMAND runs under timeout in its own
-# process group: at the limit every process in it gets TERM, then KILL after
-# FLEET_HEAVY_KILL_S. INT, TERM or HUP here (Ctrl-C, a stopped tool call) is
-# passed on to that group as TERM, which a script's background job never ignores;
-# setpriv --pdeathsig TERM delivers the same TERM to timeout if this script
-# dies by SIGKILL (#595).
+# Run COMMAND in a slot of the fleet's heavy pool (#289, #423).
+#
+# Slots. Slot 1 is FLEET_HEAVY_LOCK itself, so a bare `flock -o` on that file
+# (briefs, other repos' Makefiles) still takes a slot; slots 2..N are LOCK.2 ..
+# LOCK.N. N comes from the machine: the tightest memory cap over this process
+# (MemTotal and every enclosing cgroup's memory.max) per FLEET_HEAVY_SLOT_MIB,
+# at most half the CPUs it may use and FLEET_HEAVY_SLOTS, at least 1.
+#
+# Admission. A run alone in the pool always starts. Beside others it starts
+# only when the room left covers its estimate: the least of MemAvailable and,
+# per capped cgroup, the cap less its kept memory (anon, shmem, kernel: page
+# cache is reclaimed first), each less FLEET_HEAVY_MARGIN_PCT of its total,
+# then less what the runs already in the pool may still take (their estimate
+# past their current use; a slot held by a bare flock counts
+# FLEET_HEAVY_DEFAULT_MIB). Memory pressure (PSI some avg10) past
+# FLEET_HEAVY_MEM_PSI, or CPU pressure past FLEET_HEAVY_CPU_PSI, also waits.
+# A target's estimate is the highest peak of its last five runs in the log,
+# else FLEET_HEAVY_DEFAULT_MIB.
+#
+# The line. Waiters queue in arrival order by tickets in LOCK.d, and only the
+# first in line takes slots. It keeps each slot that frees until its run fits
+# or runs alone, so a big run is never starved by smaller ones. It says what it
+# waits for, again whenever that changes.
+#
+# The log. Each run appends one line to FLEET_HEAVY_LOG, tab-separated: end
+# time, slot, seconds waited, seconds run, peak MiB of its processes (PSS anon
+# plus shmem over its process group and descendants, sampled every
+# FLEET_HEAVY_SAMPLE_S), exit code, what it waited for, and its target (repo:
+# command). Readings come from files: no process is started to take one.
+#
+# Kept from the single lock: it refuses to wait on a slot one of its own
+# callers holds (an outer flock on the same file would wait forever). The slot
+# stays with this script, never with COMMAND, so nothing COMMAND leaves running
+# keeps it (as flock -o). COMMAND runs under timeout in its own process group:
+# at the limit every process in it gets TERM, then KILL after FLEET_HEAVY_KILL_S.
+# INT, TERM or HUP here (Ctrl-C, a stopped tool call) is passed on to that group
+# as TERM, which a script's background job never ignores; setpriv --pdeathsig
+# TERM delivers the same TERM to timeout if this script dies by SIGKILL (#595).
+# FLEET_HEAVY_PROBE=1 prints the pool's sizing and exits.
 # Usage: fleet/heavy.sh COMMAND [ARGS...]
 set -u
 lock=${FLEET_HEAVY_LOCK:-/tmp/fleet-heavy.lock}
+# Through a symlinked name the pool's other files sit beside the real one.
+[[ -L $lock ]] && { lock=$(readlink -f -- "$lock") || { echo "heavy.sh: cannot resolve $FLEET_HEAVY_LOCK" >&2; exit 2; }; }
 limit=${FLEET_HEAVY_TIMEOUT:-3600}
 grace=${FLEET_HEAVY_KILL_S:-30}
-(( $# )) || { echo "usage: fleet/heavy.sh COMMAND [ARGS...]" >&2; exit 2; }
-{ exec {fd}>>"$lock"; } 2>/dev/null || { echo "heavy.sh: cannot open $lock" >&2; exit 2; }
-
-# The pids other than this one with $lock open (its real path, so a symlinked
-# name counts too). A flock belongs to the open file, not to the process that
-# called flock(2) (a heavy.sh's own lock is taken by a flock(1) that exits at
-# once), so the holder is found by its open file: the run holding it, or a run
-# waiting on it. Read only when the lock is busy.
-openers() {
-  local real q a mine out=()
-  real=$(readlink -f -- "$lock") || return 0
-  for q in $(find /proc/[0-9]*/fd -maxdepth 1 -lname "$real" -printf '%h\n' 2>/dev/null | cut -d/ -f3 | sort -un); do
-    # Not this script, nor its own short-lived helpers (they inherit the file).
-    mine=0 a=$q
-    while [[ $a =~ ^[0-9]+$ ]] && (( a > 1 )); do
-      [[ $a == "$$" ]] && { mine=1; break; }
-      a=$(ppid "$a") || break
-    done
-    (( mine )) || [[ ! -d /proc/$q ]] || out+=("$q")
-  done
-  printf '%s' "${out[*]}"
+runlog=${FLEET_HEAVY_LOG:-${FLEET_STATE:-$HOME/.local/state/fleet-orchestrator}/heavy-runs.tsv}
+cgroot=${FLEET_CGROUP_ROOT:-/sys/fs/cgroup}
+meminfo=${FLEET_HEAVY_MEMINFO:-/proc/meminfo}
+psidir=${FLEET_HEAVY_PSI_DIR:-/proc/pressure}
+num() { # VALUE DEFAULT: REPLY is VALUE when it is a whole number, else DEFAULT
+  if [[ $1 =~ ^[0-9]+$ ]]; then REPLY=$((10#$1)); else REPLY=$2; fi
 }
-ppid() { # PID: its parent's pid, read with no process spawned
+num "${FLEET_HEAVY_SLOTS:-}" 4; slots_max=$REPLY
+num "${FLEET_HEAVY_SLOT_MIB:-}" 2048; slot_mib=$REPLY
+num "${FLEET_HEAVY_DEFAULT_MIB:-}" 1536; default_mib=$REPLY
+num "${FLEET_HEAVY_MARGIN_PCT:-}" 10; margin_pct=$REPLY
+num "${FLEET_HEAVY_MEM_PSI:-}" 10; mem_psi=$REPLY
+num "${FLEET_HEAVY_CPU_PSI:-}" 80; cpu_psi=$REPLY
+num "${FLEET_HEAVY_POLL_S:-}" 2; poll=$REPLY
+num "${FLEET_HEAVY_SAMPLE_S:-}" 2; sample=$REPLY
+(( slots_max >= 1 && slot_mib >= 1 && poll >= 1 && sample >= 1 )) ||
+  { echo "heavy.sh: FLEET_HEAVY_SLOTS, _SLOT_MIB, _POLL_S and _SAMPLE_S must be 1 or more" >&2; exit 2; }
+[[ ${FLEET_HEAVY_PROBE:-} == 1 ]] || (( $# )) || { echo "usage: fleet/heavy.sh COMMAND [ARGS...]" >&2; exit 2; }
+t0=$EPOCHREALTIME
+
+# The wall's history (klepsydra#656): a "queued" line when a run must wait and
+# a "ran" line when it ends, in KLEPSYDRA_DIR/history/YYYY-MM-DD.jsonl (the UTC
+# day), appended under that folder's .lock. Skipped where there is no history
+# folder (TIGRIS, CI).
+# --- klepsydra dir: identical in hooks/klepsydra-fleet.sh and statusline/klepsydra-statusline.sh ---
+# The overlay's app-local-data dir, named for the bundle identifier in
+# src-tauri/tauri.conf.json. Not the install dir: the uninstaller's "delete app
+# data" reaches only this one, and a per-machine install cannot be written to.
+# Under WSL the overlay is a Windows app, so the hook writes across to it. On
+# Linux, Tauri honours XDG_DATA_HOME only when it is absolute, and so must we,
+# or the readings land under whatever directory Claude Code is running in.
+if [[ -z "${KLEPSYDRA_DIR:-}" ]]; then
+  osrelease=""
+  { read -r osrelease </proc/sys/kernel/osrelease; } 2>/dev/null  # builtin: no process per run
+  if [[ "$osrelease" == *[Mm]icrosoft* ]]; then
+    if [[ -n "${USER:-}" ]]; then
+      KLEPSYDRA_DIR="/mnt/c/Users/$USER/AppData/Local/dev.ajsoftworks.klepsydra"
+    fi
+  else
+    data_home="${HOME:-}/.local/share"
+    [[ "${XDG_DATA_HOME:-}" == /* ]] && data_home="$XDG_DATA_HOME"
+    [[ "$data_home" == /* ]] && KLEPSYDRA_DIR="$data_home/dev.ajsoftworks.klepsydra"
+  fi
+fi
+# --- end klepsydra dir ---
+sid=""
+[[ ${CLAUDE_CODE_SESSION_ID:-} =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && sid=$CLAUDE_CODE_SESSION_ID
+hist() { # T JSON-FIELDS: one line, {"v":1,"t":T,"k":"lock",FIELDS}
+  local h=${KLEPSYDRA_DIR:-}/history day hl
+  [[ -n ${KLEPSYDRA_DIR:-} && -d $h ]] || return 0
+  TZ=UTC0 printf -v day '%(%Y-%m-%d)T' "$1"
+  # Opened and closed by hand: a {var} redirection on a command leaves its
+  # descriptor open after it (bash's varredir_close is off), and with it the flock.
+  { exec {hl}>>"$h/.lock"; } 2>/dev/null || return 0
+  { flock -w 5 "$hl" && printf '{"v":1,"t":%s,"k":"lock",%s}\n' "$1" "$2" >>"$h/$day.jsonl"; } 2>/dev/null
+  exec {hl}>&-
+  return 0
+}
+jstr() { # TEXT: REPLY, TEXT as a JSON string's body
+  local t=${1//\\/\\\\}
+  t=${t//\"/\\\"}
+  REPLY=${t//[[:cntrl:]]/ }
+}
+
+# --- readings (each helper leaves its answer in REPLY) ---
+
+# The cgroup this script runs in, as a path under $cgroot.
+cg=${FLEET_HEAVY_CGROUP:-}
+if [[ -z $cg ]]; then
+  { while IFS=: read -r h _ p; do [[ $h == 0 ]] && cg=$p; done <"/proc/$$/cgroup"; } 2>/dev/null
+fi
+sum_keys() { # FILE KEY...: the sum of those keys' numbers ("Key: N kB" or "key N"); fails when none is there
+  local f=$1 k v s=0 n=0
+  shift
+  local -A want=()
+  for k; do want[$k]=1; done
+  { while read -r k v _; do
+      k=${k%:}
+      [[ -n ${want[$k]-} && $v =~ ^[0-9]+$ ]] && { s=$((s + v)); n=$((n + 1)); }
+    done <"$f"; } 2>/dev/null
+  REPLY=$s
+  (( n ))
+}
+# caps: "name cap_mib kept_mib" for each memory-capped cgroup over this one, leaf first.
+caps=()
+read_caps() {
+  local p=$cg max
+  caps=()
+  while [[ -n $p && $p != / ]]; do
+    max=""
+    { read -r max <"$cgroot$p/memory.max"; } 2>/dev/null
+    if [[ $max =~ ^[0-9]+$ ]]; then
+      sum_keys "$cgroot$p/memory.stat" anon shmem kernel || REPLY=0
+      caps+=("${p##*/} $((max >> 20)) $((REPLY >> 20))")
+    fi
+    p=${p%/*}
+  done
+}
+mem_total=0 mem_avail=0
+read_meminfo() {
   local k v
-  [[ -r /proc/$1/status ]] || return 1
-  { while read -r k v; do [[ $k == PPid: ]] && { printf '%s' "$v"; return 0; }; done <"/proc/$1/status"; } 2>/dev/null
+  { while read -r k v _; do
+      case $k in MemTotal:) mem_total=$((v >> 10)) ;; MemAvailable:) mem_avail=$((v >> 10)) ;; esac
+    done <"$meminfo"; } 2>/dev/null
+}
+# The CPUs this script may use: its affinity list, less any cgroup cpu.max quota.
+count_cpus() {
+  local l="" r a b n=0 p=$cg q per
+  { while read -r a b; do [[ $a == Cpus_allowed_list: ]] && l=$b; done <"/proc/$$/status"; } 2>/dev/null
+  local IFS=,
+  for r in $l; do
+    if [[ $r =~ ^([0-9]+)-([0-9]+)$ ]]; then n=$((n + BASH_REMATCH[2] - BASH_REMATCH[1] + 1))
+    elif [[ $r =~ ^[0-9]+$ ]]; then n=$((n + 1)); fi
+  done
+  IFS=' '
+  while [[ -n $p && $p != / ]]; do
+    q="" per=""
+    { read -r q per <"$cgroot$p/cpu.max"; } 2>/dev/null
+    if [[ $q =~ ^[0-9]+$ && $per =~ ^[1-9][0-9]*$ ]]; then
+      q=$(( (q + per - 1) / per ))
+      (( n == 0 || q < n )) && n=$q
+    fi
+    p=${p%/*}
+  done
+  REPLY=$(( n > 0 ? n : 1 ))
+}
+psi10() { # FILE: the whole part of its "some avg10", else 0
+  local k a
+  REPLY=0
+  { read -r k a _ <"$1"; } 2>/dev/null && [[ $k == some && $a =~ ^avg10=([0-9]+) ]] && REPLY=${BASH_REMATCH[1]}
+  return 0
+}
+slotfile() { if (( $1 == 1 )); then REPLY=$lock; else REPLY=$lock.$1; fi; } # K
+ppid() { # PID: its parent's pid
+  local k v
+  { while read -r k v; do [[ $k == PPid: ]] && { REPLY=$v; return 0; }; done <"/proc/$1/status"; } 2>/dev/null
   return 1
 }
-ancestors() { # this shell's parent chain, one pid per line
-  local p=$$
-  while [[ $p =~ ^[0-9]+$ ]] && (( p > 1 )); do
-    p=$(ppid "$p") || break
-    [[ -n $p ]] && echo "$p"
+alive() { [[ $1 =~ ^[1-9][0-9]*$ && -d /proc/$1 ]]; }
+
+# --- the pool's size ---
+
+read_meminfo; read_caps
+cap=$mem_total
+for c in "${caps[@]}"; do c=${c#* }; c=${c%% *}; (( cap == 0 || c < cap )) && cap=$c; done
+if [[ ${FLEET_HEAVY_CPUS:-} =~ ^[1-9][0-9]*$ ]]; then ncpu=$FLEET_HEAVY_CPUS; else count_cpus; ncpu=$REPLY; fi
+n=$(( cap / slot_mib ))
+(( n > ncpu / 2 )) && n=$(( ncpu / 2 ))
+(( n > slots_max )) && n=$slots_max
+(( n < 1 )) && n=1
+if [[ ${FLEET_HEAVY_PROBE:-} == 1 ]]; then
+  printf 'slots=%s cap_mib=%s cpus=%s slot_mib=%s\n' "$n" "$cap" "$ncpu" "$slot_mib"
+  exit 0
+fi
+
+# --- the target and its estimate ---
+
+repo="" d=$PWD l=""
+while [[ -n $d ]]; do
+  if [[ -d $d/.git ]]; then repo=${d##*/}; break
+  elif [[ -f $d/.git ]]; then
+    { read -r l <"$d/.git"; } 2>/dev/null
+    l=${l#gitdir: }
+    if [[ $l == */.git/worktrees/* ]]; then l=${l%%/.git/worktrees/*}; repo=${l##*/}; else repo=${d##*/}; fi
+    break
+  fi
+  d=${d%/*}
+done
+key="${repo:-${PWD##*/}}: $*"
+key=${key//[$'\t\n\r']/ }
+key=${key:0:200}
+est=0 lines=0
+peaks=()
+if [[ -r $runlog ]]; then
+  while IFS=$'\t' read -r _ _ _ _ pk _ _ k; do
+    lines=$((lines + 1))
+    if [[ $k == "$key" && $pk =~ ^[0-9]+$ ]]; then
+      peaks+=("$pk")
+      (( ${#peaks[@]} > 5 )) && peaks=("${peaks[@]:1}")
+    fi
+  done <"$runlog"
+fi
+for c in "${peaks[@]}"; do (( c > est )) && est=$c; done
+(( ${#peaks[@]} )) || est=$default_mib
+
+# --- the pool's files ---
+
+{ exec {fd1}>>"$lock"; } 2>/dev/null || { echo "heavy.sh: cannot open $lock" >&2; exit 2; }
+door=$lock.door dir=$lock.d
+{ exec {doorfd}>>"$door"; } 2>/dev/null || { echo "heavy.sh: cannot open $door" >&2; exit 2; }
+declare -A sfd=([1]=$fd1) have=()
+open_slot() { # K: an open descriptor on slot K in sfd[K]
+  [[ -n ${sfd[$1]-} ]] && return 0
+  local f
+  slotfile "$1"
+  { exec {f}>>"$REPLY"; } 2>/dev/null || return 1
+  sfd[$1]=$f
+}
+drop_slot() { # K: let slot K go (closing the only descriptor on it releases a flock taken through it)
+  [[ -n ${sfd[$1]-} ]] || return 0
+  local f=${sfd[$1]}
+  exec {f}>&-
+  unset 'sfd[$1]' 'have[$1]'
+}
+# Tickets live in a folder only this user owns; without one the line has no order.
+[[ -d $dir ]] || mkdir -m 700 -- "$dir" 2>/dev/null
+[[ -d $dir && ! -L $dir && -O $dir && -w $dir ]] || dir=""
+
+# Refuse a slot a caller holds: a caller with a pool file open that is busy is
+# past its own flock on it (heavy.sh above us, or an outer `flock` on the file).
+a=$$ refuse=""
+while ppid "$a" && a=$REPLY && [[ $a =~ ^[0-9]+$ ]] && (( a > 1 )); do
+  for l in /proc/"$a"/fd/*; do
+    for (( k = 1; k <= slots_max; k++ )); do
+      slotfile "$k"
+      [[ -e $REPLY && $l -ef $REPLY ]] || continue
+      f=$REPLY
+      { exec {t}>>"$f"; } 2>/dev/null || continue
+      if flock -n "$t"; then exec {t}>&-; else refuse=$f; break 2; fi
+    done
+  done 2>/dev/null
+  [[ -n $refuse ]] && { echo "heavy.sh: a caller (pid $a) already holds $refuse; run the make target bare, or pass FLEET_HEAVY_HELD=1" >&2; exit 2; }
+done
+
+# --- the line and admission ---
+
+mytk="" nap="" head=""
+snooze() { # S: sleep S seconds with no process started per sleep
+  [[ -n $nap ]] || exec {nap}<> <(:)
+  read -rt "$1" -u "$nap" _
+}
+first_in_line() { # head: the oldest live ticket ("" when none); dead ones are removed
+  local t
+  head=""
+  [[ -n $dir ]] || return 0
+  for t in "$dir"/w.*; do
+    [[ -e $t ]] || continue
+    if alive "${t##*.}"; then head=$t; return 0; fi
+    rm -f -- "${t:?}"
   done
 }
-
-if ! flock -n "$fd"; then
-  open=$(openers)
-  # A caller with the lock open is past its own flock on it, so it holds it.
-  for a in $(ancestors); do
-    if [[ " $open " == *" $a "* ]]; then
-      echo "heavy.sh: a caller (pid $a) already holds $lock; run the make target bare, or pass FLEET_HEAVY_HELD=1" >&2
-      exit 2
+behind() { # REPLY: how many live tickets are ahead of mine
+  local t
+  REPLY=0
+  for t in "$dir"/w.*; do [[ $t == "$mytk" ]] && break; alive "${t##*.}" && REPLY=$((REPLY + 1)); done
+}
+openers() { # FILE: REPLY, the pids that have FILE open, other than this script
+  local l q
+  REPLY=""
+  for l in /proc/[0-9]*/fd/*; do
+    [[ $l -ef $1 ]] || continue
+    q=${l#/proc/}; q=${q%%/*}
+    [[ $q == "$$" ]] && continue
+    [[ " $REPLY " == *" $q "* ]] || REPLY+="${REPLY:+ }$q"
+  done 2>/dev/null
+}
+holder() { # K: REPLY, who holds slot K, for a message
+  local pid e cur pk start rest
+  if [[ -n $dir ]] && { read -r pid e cur pk start rest <"$dir/run.$1"; } 2>/dev/null && alive "$pid" && [[ $start =~ ^[0-9]+$ ]]; then
+    REPLY="slot $1 pid $pid (${rest:0:60}, $(( (EPOCHSECONDS - start) / 60 )) min)"
+  else
+    slotfile "$1"
+    openers "$REPLY"
+    REPLY="slot $1 open in pid ${REPLY:-unknown}"
+  fi
+}
+mine=0 exclusive=0 waited_for="" said="" door_held=0
+# shellcheck disable=SC2329 # run by the traps below
+leave() { [[ -n $mytk ]] && rm -f -- "${mytk:?}"; exit "$1"; }
+say() { # CLASS TEXT: print TEXT when the reason's class has changed
+  [[ $1 == "$said" ]] && return
+  if [[ -z $said ]]; then echo "heavy.sh: waiting for $lock: $2" >&2
+  else echo "heavy.sh: still waiting: $2" >&2; fi
+  said=$1
+  [[ ",$waited_for," == *",$1,"* ]] || waited_for="${waited_for:+$waited_for,}$1"
+}
+# One admission try by the first in line, with the door held. It takes the free
+# slots and keeps them while it waits (draining), then admits when it runs
+# alone or fits. Returns 0 with mine set, else 1 having said why. With "wait",
+# holding no slot, it waits on slot 1 for a poll; without, it never blocks.
+attempt() {
+  local block=${1:-} k busy=() first=0 room name c cname cmax ckept out=0 pid e cur rest list=""
+  for (( k = 2; k <= n; k++ )); do
+    [[ -n ${have[$k]-} ]] && continue
+    open_slot "$k" || continue
+    if flock -n "${sfd[$k]}"; then have[$k]=1; else busy+=("$k"); drop_slot "$k"; fi
+  done
+  if [[ -z ${have[1]-} ]] && open_slot 1; then
+    # Bare flocks also queue on slot 1 in the kernel: with no slot in hand,
+    # wait there for a poll's length, so this run competes with them fairly.
+    if [[ $block == wait ]] && (( ${#have[@]} == 0 )); then
+      if flock -w "$poll" "${sfd[1]}"; then have[1]=1; else busy+=(1); fi
+    elif flock -n "${sfd[1]}"; then have[1]=1
+    else busy+=(1); fi
+  fi
+  if (( ${#have[@]} == 0 )); then
+    for k in "${busy[@]}"; do holder "$k"; list+="$REPLY; "; done
+    if (( n == 1 )); then say slots "its one slot is busy: ${list%; }"; else say slots "all $n slots are busy: ${list%; }"; fi
+    return 1
+  fi
+  for (( k = 2; k <= n; k++ )); do [[ -n ${have[$k]-} ]] && { first=$k; break; }; done
+  (( first )) || first=1
+  # Is there room for this run's estimate beside the others?
+  read_meminfo; read_caps
+  room=$(( mem_avail - mem_total * margin_pct / 100 )) name=MemAvailable
+  for c in "${caps[@]}"; do
+    read -r cname cmax ckept <<<"$c"
+    (( cmax - ckept - cmax * margin_pct / 100 < room )) && { room=$(( cmax - ckept - cmax * margin_pct / 100 )); name=$cname; }
+  done
+  for k in "${busy[@]}"; do
+    pid="" e="" cur=""
+    [[ -n $dir ]] && { read -r pid e cur rest <"$dir/run.$k"; } 2>/dev/null
+    if alive "$pid" && [[ $e =~ ^[0-9]+$ && $cur =~ ^[0-9]+$ ]]; then
+      (( e > cur )) && out=$(( out + e - cur ))
+    else
+      out=$(( out + default_mib ))
     fi
   done
-  echo "heavy.sh: waiting for $lock (open in pid ${open:-unknown}: the run holding it, and any others waiting)" >&2
-  flock "$fd" || { echo "heavy.sh: could not lock $lock" >&2; exit 2; }
+  # Alone it always runs; one that does not fit even alone runs exclusive,
+  # keeping every slot it took, so no bare flock starts beside it.
+  if (( ${#busy[@]} == 0 )); then
+    mine=$first
+    (( room < est )) && exclusive=1
+    return 0
+  fi
+  if (( room - out < est )); then
+    say memory "memory: this run needs ~$est MiB, room $(( room - out )) MiB ($room MiB at $name less $out MiB the other runs may still take); holding the slots that free until it fits or runs alone"
+    return 1
+  fi
+  psi10 "$psidir/memory"
+  if (( mem_psi && REPLY > mem_psi )); then say pressure "memory pressure ${REPLY}% (some avg10) over ${mem_psi}%"; return 1; fi
+  psi10 "$psidir/cpu"
+  if (( cpu_psi && REPLY > cpu_psi )); then say pressure "CPU pressure ${REPLY}% (some avg10) over ${cpu_psi}%"; return 1; fi
+  mine=$first
+}
+
+trap 'leave 129' HUP
+trap 'leave 130' INT
+trap 'leave 143' TERM
+first_in_line
+if [[ -z $head ]] && flock -n "$doorfd"; then
+  door_held=1
+  attempt || true
+fi
+if (( ! mine )); then
+  hist "${t0%.*}" "\"e\":\"queued\",\"id\":\"$$.${t0%.*}\",\"sid\":\"$sid\""
+  if [[ -n $dir ]]; then
+    mytk="$dir/w.$EPOCHREALTIME.$$"
+    { printf '%s\n' "$key" >"$mytk"; } 2>/dev/null || mytk=""
+  fi
+  while :; do
+    first_in_line
+    if [[ -z $mytk || $head == "$mytk" ]]; then
+      if (( door_held )) || flock -n "$doorfd"; then
+        door_held=1
+        attempt wait && break
+        # Holding a slot, wait here; holding none, attempt already waited on slot 1.
+        (( ${#have[@]} )) && snooze "$poll"
+      else
+        say line "another run is being admitted"
+        snooze 1
+      fi
+    else
+      if (( door_held )); then exec {doorfd}>&-; door_held=0; exec {doorfd}>>"$door"; fi
+      for k in "${!have[@]}"; do drop_slot "$k"; done
+      behind
+      say line "in line behind $REPLY (first: pid ${head##*.})"
+      snooze "$poll"
+    fi
+  done
+fi
+t1=$EPOCHREALTIME
+# Admitted: keep this slot (every slot taken, when exclusive). The door, the
+# other slots and the nap go; kept holds the descriptors COMMAND must not inherit.
+kept=()
+for k in "${!sfd[@]}"; do
+  if (( k == mine )) || { (( exclusive )) && [[ -n ${have[$k]-} ]]; }; then kept+=("${sfd[$k]}"); else drop_slot "$k"; fi
+done
+exec {doorfd}>&-
+[[ -n $nap ]] && exec {nap}>&-
+[[ -n $mytk ]] && rm -f -- "${mytk:?}"
+mytk=""
+if (( exclusive )); then
+  echo "heavy.sh: running alone in slot $mine of $n after $(( ${t1%.*} - ${t0%.*} )) s: its ~$est MiB does not fit beside another run, so it keeps slots $(printf '%s\n' "${!have[@]}" | sort -n | tr '\n' ' ' | sed 's/ $//')" >&2
+elif [[ -n $said ]]; then
+  echo "heavy.sh: running in slot $mine of $n after $(( ${t1%.*} - ${t0%.*} )) s" >&2
+fi
+ticket=""
+if [[ -n $dir ]]; then
+  ticket=$dir/run.$mine
+  { printf '%s %s 0 0 %s %s\n' "$$" "$est" "${t1%.*}" "$key" >"$ticket"; } 2>/dev/null || ticket=""
+  if (( exclusive )); then
+    for k in "${!have[@]}"; do
+      (( k == mine )) || { printf '%s 0 0 0 %s %s (alone)\n' "$$" "${t1%.*}" "$key" >"$dir/run.$k"; } 2>/dev/null
+    done
+  fi
 fi
 # A make target COMMAND runs takes no second lock.
 export FLEET_HEAVY_HELD=1
@@ -75,12 +455,81 @@ me=$BASHPID
 # Arm PR_SET_PDEATHSIG=TERM so even SIGKILL on this script triggers timeout's
 # group cleanup; checking PPID closes the fork-to-prctl race if this script died first.
 # shellcheck disable=SC2016 # expanded by the inner sh
-setpriv --pdeathsig TERM sh -c '[ "$PPID" = "$1" ] || exit 1; g=$2 l=$3; shift 3; exec timeout -k "$g" -- "$l" "$@"' _ "$me" "$grace" "$limit" "$@" 0<&0 {fd}>&- &
+(
+  for x in "${kept[@]}"; do exec {x}>&-; done
+  exec setpriv --pdeathsig TERM sh -c '[ "$PPID" = "$1" ] || exit 1; g=$2 l=$3; shift 3; exec timeout -k "$g" -- "$l" "$@"' _ "$me" "$grace" "$limit" "$@"
+) 0<&0 &
 job=$!
 (( stopping )) && kill -TERM -- "$job" 2>/dev/null
+
+# The sampler: the run's memory (PSS anon plus shmem, else RSS anon plus shmem)
+# over its process group and every process descended from it, written to the
+# ticket (current and peak) every $sample s. It holds no slot, and ends with
+# the run or with this script.
+tree_mib() { # ROOT: REPLY, in MiB
+  local f l p a i s=0
+  local -A par=() grp=()
+  for f in /proc/[0-9]*/stat; do
+    { read -r l <"$f"; } 2>/dev/null || continue
+    p=${f#/proc/}; p=${p%/stat}
+    l=${l##*) }
+    [[ $l =~ ^[A-Za-z]\ (-?[0-9]+)\ (-?[0-9]+) ]] || continue
+    par[$p]=${BASH_REMATCH[1]} grp[$p]=${BASH_REMATCH[2]}
+  done
+  for p in "${!par[@]}"; do
+    if [[ ${grp[$p]} != "$1" ]]; then
+      a=$p
+      for (( i = 0; i < 64 && a > 1; i++ )); do [[ $a == "$1" ]] && break; a=${par[$a]:-0}; done
+      [[ $a == "$1" ]] || continue
+    fi
+    sum_keys "/proc/$p/smaps_rollup" Pss_Anon Pss_Shmem || sum_keys "/proc/$p/status" RssAnon RssShmem || REPLY=0
+    s=$((s + REPLY))
+  done
+  REPLY=$(( s >> 10 ))
+}
+peakf=""
+peakf=$(mktemp "${TMPDIR:-/tmp}/heavy-peak.XXXXXX" 2>/dev/null) || peakf=""
+sampler=""
+if [[ -n $peakf ]]; then
+  (
+    for x in "${kept[@]}"; do exec {x}>&-; done
+    trap - INT TERM HUP
+    pk=0
+    exec {nap}<> <(:)
+    read -rt 0.3 -u "$nap" _
+    while [[ -d /proc/$me ]] && kill -0 "$job" 2>/dev/null; do
+      tree_mib "$job"
+      if (( REPLY > pk )); then pk=$REPLY; printf '%s\n' "$pk" >"$peakf"; fi
+      [[ -n $ticket ]] && printf '%s %s %s %s %s %s\n' "$me" "$est" "$REPLY" "$pk" "${t1%.*}" "$key" >"$ticket"
+      read -rt "$sample" -u "$nap" _
+    done
+  ) 2>/dev/null &
+  sampler=$!
+fi
 rc=0
 while :; do
   wait "$job"; rc=$?
   kill -0 "$job" 2>/dev/null || break # a trapped signal ended the wait, not the job
 done
+t2=$EPOCHREALTIME
+[[ -n $sampler ]] && { kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null; }
+peak=0
+[[ -n $peakf ]] && { { read -r peak <"$peakf"; } 2>/dev/null; rm -f -- "${peakf:?}"; }
+[[ $peak =~ ^[0-9]+$ ]] || peak=0
+[[ -n $ticket ]] && { : >"$ticket"; } 2>/dev/null
+if (( exclusive )) && [[ -n $dir ]]; then
+  for k in "${!have[@]}"; do (( k == mine )) || { : >"$dir/run.$k"; } 2>/dev/null; done
+fi
+
+jstr "${waited_for:-}"; wf=$REPLY
+jstr "$key"
+hist "${t2%.*}" "\"e\":\"ran\",\"id\":\"$$.${t0%.*}\",\"sid\":\"$sid\",\"wait\":${t0%.*},\"hold\":${t1%.*},\"slot\":$mine,\"peak_mib\":$peak,\"rc\":$rc,\"waited_for\":\"$wf\",\"target\":\"$REPLY\""
+# One line per run; past 4000 lines the log keeps its last 2000.
+if { [[ -d ${runlog%/*} ]] || mkdir -p -- "${runlog%/*}"; } 2>/dev/null; then
+  { printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${t2%.*}" "$mine" "$(( ${t1%.*} - ${t0%.*} ))" "$(( ${t2%.*} - ${t1%.*} ))" \
+      "$peak" "$rc" "${waited_for:--}" "$key" >>"$runlog"; } 2>/dev/null
+  if (( lines > 4000 )); then
+    tmp=$(mktemp "$runlog.XXXXXX" 2>/dev/null) && tail -n 2000 -- "$runlog" >"$tmp" && mv -f -- "$tmp" "$runlog"
+  fi
+fi
 exit "$rc"
