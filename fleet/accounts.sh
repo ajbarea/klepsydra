@@ -71,9 +71,11 @@ copilot() {
     if gh_usage premium_request && [[ $(jq '.usageItems | length' <<<"$out") != 0 ]]; then kind=premium_request
     else out=$credits; fi
   fi
+  # The allowance counts AI credits: premium requests get no room from it.
   jq -c --arg user "$user" --arg month "$month" --arg reset "$reset" --arg kind "$kind" --argjson allow "$allow" '
     def r2: . * 100 | round / 100;
-    (.usageItems | map(.grossQuantity // 0) | add // 0 | r2) as $used
+    (if $kind == "ai_credit" then $allow else null end) as $allow
+    | (.usageItems | map(.grossQuantity // 0) | add // 0 | r2) as $used
     | {source: "copilot", user: $user, month: $month,
        unit: (if $kind == "ai_credit" then "AI credits" else "premium requests" end),
        used: $used,
@@ -82,7 +84,8 @@ copilot() {
        allowance: $allow,
        room_pct: (if $allow == null then null else ([0, 100 - ($used * 100 / $allow)] | max | floor) end),
        resets_at: $reset}
-    + (if $allow == null then {unknown_allowance: "GitHub reports use, not the plan'"'"'s size (set FLEET_COPILOT_ALLOWANCE)"} else {} end)' <<<"$out"
+    + (if $kind != "ai_credit" then {unknown_allowance: "FLEET_COPILOT_ALLOWANCE counts AI credits, not premium requests"}
+       elif $allow == null then {unknown_allowance: "GitHub reports use, not the plan'"'"'s size (set FLEET_COPILOT_ALLOWANCE)"} else {} end)' <<<"$out"
 }
 
 # The API credit of org FLEET_HEADLESS_PROFILE (#588).
@@ -179,8 +182,32 @@ api_credit() {
       end'
 }
 
+# Stop PID and every process under it: a reader that outlived its own timeout.
+# Each is frozen before its children are listed, so none forks one unlisted,
+# and the call returns once all are gone: SIGKILL lands asynchronously.
+kill_tree() { # PID...
+  local p c st left=() i
+  for p in "$@"; do
+    kill -STOP "$p" 2>/dev/null || continue
+    left+=("$p")
+    for c in $(pgrep -P "$p" 2>/dev/null); do kill_tree "$c"; done
+    kill -KILL "$p" 2>/dev/null
+  done
+  # Up to a second for each to exit; a zombie has exited.
+  for (( i = 0; i < 50 && ${#left[@]}; i++ )); do
+    p=${left[0]}
+    if st=$(ps -o stat= -p "$p" 2>/dev/null) && [[ $st != Z* ]]; then sleep 0.02; else left=("${left[@]:1}"); fi
+  done
+}
+
 tmp=$(mktemp -d)
+cop="" apid=""
 trap 'rm -rf -- "$tmp"' EXIT
+# A caller that stops this command stops its readers too.
+for sig in HUP INT TERM; do
+  # shellcheck disable=SC2064 # the signal's name, fixed now
+  trap "kill_tree \$cop \$apid 2>/dev/null; exit \$(( 128 + \$(kill -l $sig) ))" "$sig"
+done
 usec() { echo "${EPOCHREALTIME/./}"; }
 deadline=$(( $(usec) + secs * 1000000 ))
 # The network sources start first and run while the local ones are read.
@@ -257,17 +284,12 @@ if (( ! json )); then
 fi
 # One deadline for both, secs after they started: a source still running at
 # it is stopped and reads unknown.
-# Stop PID and every process under it: a reader that outlived its own timeout.
-kill_tree() { # PID
-  local c
-  for c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$c"; done
-  kill -KILL "$1" 2>/dev/null
-}
 late=""
 for s in copilot:$cop api:$apid; do
   p=${s#*:}
   while kill -0 "$p" 2>/dev/null && (( $(usec) < deadline )); do sleep 0.1; done
-  if kill -0 "$p" 2>/dev/null; then late+=" ${s%%:*}"; kill_tree "$p"; fi
+  # bash reports a killed job on stderr as soon as it reaps it.
+  if kill -0 "$p" 2>/dev/null; then late+=" ${s%%:*}"; kill_tree "$p" 2>/dev/null; fi
   wait "$p" 2>/dev/null
 done
 for s in copilot api; do

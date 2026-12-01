@@ -135,6 +135,10 @@ check "an allowance that is no count is ignored" "$(FLEET_COPILOT_ALLOWANCE=-5 a
 echo empty >"$REC/gh-mode"
 pr=$(jq '.usageItems | map(.grossQuantity) | add * 100 | round / 100' "$fx/github-premium-request-usage-2026-03.json")
 check "no AI credits this month: a plan still on premium requests is read" "$(acc | grep -o 'copilot (ajbarea): [0-9.]* premium requests')" "copilot (ajbarea): $pr premium requests"
+check "the allowance counts AI credits, so premium requests get no room from it" "$(FLEET_COPILOT_ALLOWANCE=300 acc | grep copilot | grep -o 'premium requests used\|room [0-9]*%\|allowance unknown: .*;')" \
+  "premium requests used
+allowance unknown: FLEET_COPILOT_ALLOWANCE counts AI credits, not premium requests;"
+check "and --json gives no room" "$(FLEET_COPILOT_ALLOWANCE=300 acc --json | jq -c '.[] | select(.source == "copilot") | [.unit, .room_pct, .allowance]')" '["premium requests",null,null]'
 echo empty >"$REC/gh-premium"
 check "no credits and no requests (a month's first hours): 0 AI credits, not 0 requests" "$(acc | grep -o 'copilot (ajbarea): [0-9.]* [A-Za-z ]* used')" "copilot (ajbarea): 0 AI credits used"
 echo 404 >"$REC/gh-premium"
@@ -195,10 +199,12 @@ check "the Claude and agy lines still print" "$(grep -c 'room' <<<"$out" | awk '
 check "the hung sources read unknown" "$(grep copilot <<<"$out") | $(grep 'API spend' <<<"$out")" \
   "  copilot: unknown: no answer from GitHub in time |   API spend (LDQIS): unknown: no answer for the cost report in 1 s"
 rm -f "$REC/curl-mode-cost_report" "$REC/gh-mode"; touch "$REC/ant-hang"
+# ant's own 2 s cut-off, with the 10 s deadline far from it: at 3 s the two
+# raced, and a loaded runner lost the 1 s between them.
 start=${EPOCHREALTIME/./}
-out=$(FLEET_ALLOWANCE_TIMEOUT=3 acc)
+out=$(FLEET_ALLOWANCE_TIMEOUT=10 acc)
 took=$(( (${EPOCHREALTIME/./} - start) / 1000 ))  # ms
-check "a hung ant status is cut off and says so" "$(( took <= 5500 )) $(grep 'API credit' <<<"$out")" "1   API credit: unknown: ant auth status gave no answer in 2 s"
+check "a hung ant status is cut off at 2 s, not at the deadline, and says so" "$(( took < 8000 )) $(grep 'API credit' <<<"$out")" "1   API credit: unknown: ant auth status gave no answer in 2 s"
 rm -f "$REC/ant-hang"
 echo stubborn >"$REC/gh-mode"
 start=${EPOCHREALTIME/./}
@@ -206,6 +212,11 @@ out=$(FLEET_ALLOWANCE_TIMEOUT=3 acc)
 took=$(( (${EPOCHREALTIME/./} - start) / 1000 ))  # ms
 check "a gh that outlives its own timeout is stopped at the deadline" "$(( took <= 5500 )) $(grep copilot <<<"$out")" "1   copilot: unknown: no reading within 3 s"
 check "and nothing of it is left running" "$(pgrep -f "$work/bin/gh api" | wc -l)" 0
+echo hang >"$REC/gh-mode"
+bash "$here/fleet" accounts >/dev/null 2>&1 & k=$!
+for (( i = 0; i < 100; i++ )); do pgrep -f "$work/bin/gh api" >/dev/null && break; sleep 0.05; done
+kill -TERM "$k"; wait "$k"; rc=$?
+check "a caller that stops it stops its readers too" "$rc $(pgrep -f "$work/bin/gh api" | wc -l)" "143 0"
 rm -f "$REC/gh-mode"
 touch "$REC/ant-admin"; echo hang >"$REC/curl-mode-cost_report"
 check "a timeout past 10 s is held to 10, the cost report's share 5" "$(FLEET_ALLOWANCE_TIMEOUT=60 acc | grep -o 'no answer for the cost report in [0-9]* s')" "no answer for the cost report in 5 s"
