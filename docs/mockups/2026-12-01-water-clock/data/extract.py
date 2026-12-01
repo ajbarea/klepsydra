@@ -59,7 +59,7 @@ def git_refusal(path):
     while folder and not os.path.isdir(folder):
         folder = os.path.dirname(folder)
     # git's own variables (set inside hooks, rebase --exec, bisect run) would point it elsewhere.
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"LC_ALL": "C"}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k == "GIT_DISCOVERY_ACROSS_FILESYSTEM"} | {"LC_ALL": "C"}
     try:
         inside = subprocess.run(["git", "-C", folder, "rev-parse", "--is-inside-work-tree"],
                                 capture_output=True, text=True, timeout=10, env=env)
