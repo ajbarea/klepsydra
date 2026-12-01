@@ -290,8 +290,10 @@ clock() { # CODE: runs CODE with headless.sh's now_cs and lib.sh's uptime_cs
   (. "$here/lib.sh"; eval "$(sed -n '/^now_cs() {/,/^}/p' "$here/headless.sh")"; eval "$1")
 }
 echo "100.00 5" >"$work/uptime"
+# shellcheck disable=SC2016 # clock evals the code, in its own shell
 check "the clock reads /proc/uptime, and keeps to it when a later read fails" \
   "$(clock 'export FLEET_UPTIME=$work/uptime; now_cs; a=$NOW_CS; echo "101.50 5" >"$FLEET_UPTIME"; now_cs; b=$NOW_CS; rm -f -- "$FLEET_UPTIME"; now_cs; echo "$NOW_CS_SRC $a $b $(( NOW_CS >= b && NOW_CS <= b + 300 ))"')" "uptime 10000 10150 1"
+# shellcheck disable=SC2016 # clock evals the code, in its own shell
 check "without /proc/uptime it reads EPOCHREALTIME in hundredths" \
   "$(clock 'FLEET_UPTIME=$work/no-uptime; now_cs; e=${EPOCHREALTIME//[!0-9]/}; d=$(( e / 10000 - NOW_CS )); echo "$NOW_CS_SRC $(( d >= 0 && d < 1000 ))"')" "real 1"
 echo ok >"$work/rec/mode"
