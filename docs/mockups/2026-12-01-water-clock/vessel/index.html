@@ -1,0 +1,1264 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Water clock</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+@font-face {
+  font-family: "Cinzel"; /* SIL OFL 1.1, fonts/OFL.txt */
+  src: url("fonts/cinzel-latin-wght-normal.woff2") format("woff2");
+  font-weight: 400 900;
+  font-display: block;
+}
+:root {
+  /* klepsydra wall.css tokens */
+  --plinth-bg: #0e0c0a;
+  --wall-bg: #12100e;
+  --card-quiet: #161412;
+  --card-bg: #1c1a18;
+  --button-bg: #272523;
+  --ring-track: #2d2b29;
+  --button-hover: #312f2d;
+  --card-line: #343230;
+  --button-line: #413f3d;
+  --text: #edeae7;
+  --text-dim: #b3b0ad;
+  --text-quiet: #a7a4a1;
+  --text-faint: #9b9895;
+  --ivory: #f3ead7;
+  --band-line: #6f5a2c;
+  --band-gold: #c9a24a;
+  --needs: #e69f00;
+  --error: #d55e00;
+  --done: #009e73;
+  --working: #d9c6a5;
+  --focus: #edeae7;
+  --font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --title: "Cinzel", "Trajan Pro", Georgia, serif;
+  --bar-h: 56px;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .05 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { background: var(--wall-bg); }
+body {
+  background: var(--wall-bg) var(--grain);
+  color: var(--text);
+  font: 400 14px/1.45 var(--font);
+  font-variant-numeric: tabular-nums;
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* ---- bar ---- */
+.bar {
+  height: var(--bar-h);
+  display: flex; align-items: center; gap: 18px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--card-line);
+  background: linear-gradient(var(--card-quiet), var(--wall-bg));
+}
+.brand { display: flex; align-items: baseline; gap: 14px; min-width: 0; }
+.wordmark { font: 700 13px/1 var(--title); letter-spacing: 0.16em; color: var(--band-gold); }
+h1 { font: 600 22px/1 var(--title); letter-spacing: 0.04em; color: var(--ivory); white-space: nowrap; }
+.reading { display: flex; align-items: center; gap: 10px; margin-left: 10px; color: var(--text-dim); white-space: nowrap; }
+.reading strong { color: var(--ivory); font-weight: 600; }
+.reading.replay strong { color: var(--needs); }
+.tools { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+.btn {
+  min-height: 32px; min-width: 32px; padding: 0 12px;
+  border: 1px solid var(--button-line); background: var(--button-bg);
+  border-radius: 4px; cursor: pointer; font-weight: 600; font-size: 13px; color: var(--text);
+  display: inline-flex; align-items: center; justify-content: center; text-decoration: none;
+}
+.btn:hover { background: var(--button-hover); }
+.btn.sq { padding: 0; font-size: 18px; line-height: 1; }
+.btn.gold { border-color: var(--band-line); color: var(--ivory); }
+
+/* ---- layout ---- */
+main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 420px;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas: "v n" "v a";
+  height: calc(100vh - var(--bar-h));
+}
+#vesselWrap { grid-area: v; position: relative; min-height: 0; overflow: hidden; }
+#cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+#cv.dragging { cursor: grabbing; }
+#cv:focus-visible { outline-offset: -3px; }
+.needs { grid-area: n; }
+aside { grid-area: a; overflow-y: auto; min-height: 0; }
+.needs, aside { border-left: 1px solid var(--card-line); background: rgb(14 12 10 / 0.55); }
+
+/* ---- rim (figures lean over the vessel's lip) ---- */
+#rim { position: absolute; inset: 0; pointer-events: none; }
+.lip {
+  position: absolute; height: 16px;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Cpath d='M0 9h14V1H4v6h6V4' fill='none' stroke='%23c9a24a' stroke-opacity='.38' stroke-width='1.2'/%3E%3C/svg%3E") 0 4px / 20px 10px repeat-x,
+    linear-gradient(180deg, #5a4f3f 0, #3a352f 2px, #2a2724 6px, #1a1816 15px, #0e0c0a 16px);
+  border-radius: 3px;
+  box-shadow: 0 6px 12px rgb(0 0 0 / 0.55);
+  z-index: 3;
+}
+.fig {
+  position: absolute; pointer-events: auto;
+  background: none; border: 0; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center;
+  z-index: 2;
+}
+.fig .plaque { position: relative; z-index: 2; text-align: center; line-height: 1.15; pointer-events: none; text-shadow: 0 1px 3px #000, 0 0 8px #000; }
+.fig .nm { display: block; font: 700 13px/1.1 var(--title); letter-spacing: 0.05em; color: var(--ivory); white-space: nowrap; }
+.fig .st { display: block; font: 500 11.5px/1.25 var(--font); color: var(--text-dim); white-space: nowrap; margin-top: 2px; }
+.fig .st b { font-weight: 700; }
+.fig .well { position: relative; overflow: hidden; margin-top: 4px; }
+.fig img, .fig .medal {
+  position: absolute; left: 50%; top: 0; width: 118%; transform: translateX(-50%);
+  transform-origin: 50% 100%;
+  transition: transform 600ms cubic-bezier(.2,.8,.2,1), filter 600ms;
+}
+.fig .medal {
+  width: 64%; aspect-ratio: 1; top: 14%; border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #4a4540, #23201d 70%);
+  border: 2px solid var(--band-line);
+  display: grid; place-items: center;
+  font: 700 15px/1 var(--title); color: var(--working);
+}
+.fig.s-working img, .fig.s-working .medal { filter: brightness(0.92) saturate(0.95); }
+.fig.s-quiet img, .fig.s-quiet .medal { filter: brightness(0.5) saturate(0.45); }
+.fig.s-ended img, .fig.s-ended .medal { filter: brightness(0.3) saturate(0.2); transform: translateX(-50%) translateY(34%); }
+.fig.s-needs { z-index: 4; }
+.fig.s-needs .well { overflow: visible; }
+.fig.s-needs img, .fig.s-needs .medal {
+  transform: translateX(-50%) translateY(16%) rotate(-9deg) scale(1.3);
+  filter: brightness(1.08) drop-shadow(0 0 14px rgb(230 159 0 / 0.75));
+}
+.fig.s-needs .st { color: var(--needs); font-weight: 700; }
+.fig.pinned .nm { text-decoration: underline; text-decoration-color: var(--band-gold); text-underline-offset: 4px; text-decoration-thickness: 2px; }
+.fig:focus-visible { outline-offset: -2px; }
+.zone-label { position: absolute; text-align: center; pointer-events: auto; background: none; border: 0; cursor: pointer; }
+.zone-label .nm { display: block; font: 700 13px/1.1 var(--title); letter-spacing: 0.05em; color: var(--ivory); }
+.zone-label .st { display: block; font: 500 11.5px/1.25 var(--font); color: var(--text-dim); margin-top: 2px; }
+.zone-label.pinned .nm { text-decoration: underline; text-decoration-color: var(--band-gold); text-underline-offset: 4px; text-decoration-thickness: 2px; }
+.compact .fig .plaque, .compact .zone-label .st { display: none; }
+.compact .zone-label .nm { font-size: 10px; }
+
+.keys {
+  position: absolute; left: 72px; right: 0; bottom: 6px; padding: 0 16px;
+  font-size: 12px; color: var(--text-faint); pointer-events: none;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.keys kbd { font: 600 11px/1 var(--font); color: var(--text-dim); border: 1px solid var(--button-line); border-radius: 3px; padding: 1px 4px; }
+
+/* ---- hover detail ---- */
+#tip {
+  position: absolute; z-index: 10; pointer-events: none;
+  min-width: 220px; max-width: 320px;
+  padding: 10px 12px 11px;
+  background: rgb(14 12 10 / 0.96);
+  border: 1px solid var(--button-line);
+  border-top: 2px solid var(--band-line);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.6);
+  font-size: 13px; color: var(--text);
+}
+#tip h3 { font: 700 14px/1.2 var(--title); letter-spacing: 0.04em; color: var(--ivory); margin-bottom: 2px; }
+#tip .when { color: var(--text-dim); font-size: 12px; margin-bottom: 6px; }
+#tip p { margin-top: 3px; }
+#tip .q { color: var(--text-dim); }
+#tip .amb { color: var(--needs); font-weight: 600; }
+
+/* ---- side ledger ---- */
+.sec { padding: 14px 20px 16px; border-bottom: 1px solid var(--card-line); }
+.sec h2 { font: 700 15px/1.2 var(--title); letter-spacing: 0.05em; color: var(--ivory); margin-bottom: 8px; display: flex; align-items: baseline; gap: 8px; }
+.sec h2 small { font: 500 12px/1 var(--font); letter-spacing: 0; color: var(--text-faint); margin-left: auto; }
+.needs .sec { border-bottom: 1px solid var(--card-line); }
+.calm { color: var(--text-dim); }
+.calm strong { color: var(--text); font-weight: 600; }
+.asker { display: grid; grid-template-columns: 76px 1fr; gap: 14px; align-items: center; }
+.asker .face { width: 76px; height: 76px; border-radius: 50%; overflow: hidden; border: 3px solid var(--needs); box-shadow: 0 0 22px rgb(230 159 0 / 0.55); background: #23201d; }
+.asker .face img { width: 140%; margin-left: -20%; }
+.asker .who { font: 700 22px/1.1 var(--title); color: var(--ivory); letter-spacing: 0.03em; }
+.asker .how { color: var(--needs); font-weight: 700; font-size: 16px; margin-top: 2px; }
+.asker .what { color: var(--text-dim); font-size: 12.5px; margin-top: 2px; }
+.asker + .asker { margin-top: 12px; }
+.needs.on { background: linear-gradient(90deg, rgb(230 159 0 / 0.16), rgb(14 12 10 / 0.55) 70%); border-left: 4px solid var(--needs); }
+
+.tally { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.tally div { display: flex; flex-direction: column; }
+.tally b { font: 600 24px/1.1 var(--font); color: var(--ivory); }
+.tally span { font-size: 12px; color: var(--text-dim); display: flex; align-items: center; gap: 5px; }
+.tally svg { flex: none; }
+.foot { font-size: 12.5px; color: var(--text-dim); margin-top: 8px; }
+
+.lost { display: grid; grid-template-columns: 26px 1fr auto; gap: 6px 10px; align-items: center; }
+.lost canvas { width: 26px; height: 16px; border: 1px solid var(--card-line); }
+.lost .lbl { font-size: 13px; color: var(--text); }
+.lost .bar { grid-column: 2 / 4; height: 4px; background: var(--ring-track); margin-top: -3px; }
+.lost .bar i { display: block; height: 100%; background: var(--text-quiet); }
+.lost .bar i.lock { background: var(--band-gold); }
+.lost .bar i.you { background: var(--needs); }
+.lost .bar i.err { background: var(--error); }
+.lost .val { font-weight: 600; color: var(--ivory); font-size: 13px; }
+
+.stale { list-style: none; }
+.stale li + li { margin-top: 2px; }
+.stale button {
+  width: 100%; min-height: 32px; text-align: left; cursor: pointer;
+  background: none; border: 0; border-left: 3px solid var(--button-line);
+  padding: 3px 0 3px 10px; display: block;
+}
+.stale button:hover { border-left-color: var(--band-gold); background: rgb(255 255 255 / 0.025); }
+.stale b { font: 700 13px/1.2 var(--title); letter-spacing: 0.04em; color: var(--ivory); }
+.stale span { font-size: 12.5px; color: var(--text-dim); }
+
+.pin dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 13px; }
+.pin dt { color: var(--text-dim); }
+.pin dd { color: var(--text); }
+.pin .runs { list-style: none; font-size: 12.5px; }
+.pin .runs li { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 2px 0; border-bottom: 1px solid #23211f; }
+.pin .runs li span:last-child { color: var(--text-dim); }
+.pin .hint { color: var(--text-faint); font-size: 12.5px; }
+
+.legend { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; }
+.legend div { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-dim); }
+.legend canvas { flex: none; width: 26px; height: 16px; border: 1px solid var(--card-line); }
+.legend svg { flex: none; }
+.gapnote { font-size: 12px; color: var(--text-faint); margin-top: 10px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .fig img, .fig .medal { transition: none; }
+}
+@media (max-width: 1100px) {
+  main { grid-template-columns: minmax(0, 1fr) 340px; }
+}
+@media (max-width: 820px) {
+  .bar { height: auto; flex-wrap: wrap; padding: 10px 16px; gap: 8px 12px; }
+  .reading { margin-left: 0; order: 3; width: 100%; }
+  .tools { margin-left: auto; }
+  .tools .wide { display: none; }
+  main { display: block; height: auto; }
+  #vesselWrap { height: 560px; }
+  .needs, aside { border-left: 0; }
+  .needs.on { border-left: 0; border-top: 4px solid var(--needs); }
+  .sec { padding: 14px 16px; }
+  .keys { display: none; }
+}
+@media (max-width: 420px) {
+  h1 { font-size: 19px; }
+  .tally { grid-template-columns: 1fr 1fr; row-gap: 10px; }
+  .tally b { font-size: 20px; }
+  .legend { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><span class="wordmark">Klepsydra</span><h1>Water clock</h1></div>
+  <div class="reading" id="reading" aria-live="polite"></div>
+  <div class="tools">
+    <button class="btn sq" id="zin" aria-label="Zoom in" title="Zoom in (W)">+</button>
+    <button class="btn sq" id="zout" aria-label="Zoom out" title="Zoom out (S)">&minus;</button>
+    <button class="btn" id="fit" title="Whole day (F)">Whole day</button>
+    <button class="btn" id="tonow" title="Back to the surface (Home)">Now</button>
+    <a class="btn gold wide" href="#" id="wall">Card wall</a>
+  </div>
+</header>
+<main>
+  <section class="needs" id="needs" aria-live="polite" aria-label="Who needs you"></section>
+  <section id="vesselWrap" aria-label="The fleet's day as a water clock">
+    <canvas id="cv" tabindex="0" aria-label="Vessel: now is the water surface at the top, the past sinks below. Arrow keys move the reading cursor, Enter pins a channel, R replays the moment under the cursor."></canvas>
+    <div id="rim"></div>
+    <div id="tip" hidden></div>
+    <p class="keys">Drag or scroll to read deeper. <kbd>W</kbd> <kbd>S</kbd> zoom. Click an hour to replay that moment. Click a channel to pin it.</p>
+  </section>
+  <aside>
+    <section class="sec" id="inview"></section>
+    <section class="sec" id="lost"></section>
+    <section class="sec" id="stale"></section>
+    <section class="sec pin" id="pin"></section>
+    <section class="sec" id="legend"></section>
+  </aside>
+</main>
+<script>
+"use strict";
+// ---------- time helpers ----------
+const TZ = "America/New_York";
+const fmtHM = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const fmtDay = new Intl.DateTimeFormat("en-US", { timeZone: TZ, weekday: "short", day: "numeric", month: "short" });
+const hm = (t) => fmtHM.format(new Date(t * 1000));
+const fmtWd = new Intl.DateTimeFormat("en-US", { timeZone: TZ, weekday: "short" });
+function spanLabel(a, b) {
+  const wa = fmtWd.format(new Date(a * 1000)), wb = fmtWd.format(new Date(b * 1000));
+  return wa === wb ? `${hm(a)} to ${hm(b)}` : `${wa} ${hm(a)} to ${wb} ${hm(b)}`;
+}
+function dur(s) {
+  s = Math.max(0, Math.round(s));
+  if (s < 60) return s + " s";
+  const m = Math.round(s / 60);
+  if (m < 60) return m + " m";
+  const h = Math.floor(m / 60), r = m % 60;
+  return r ? `${h} h ${r} m` : `${h} h`;
+}
+function tzOffset(t) {
+  const p = new Intl.DateTimeFormat("en-US", { timeZone: TZ, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date(t * 1000));
+  const g = (k) => +p.find((x) => x.type === k).value;
+  return Date.UTC(g("year"), g("month") - 1, g("day"), g("hour"), g("minute"), g("second")) / 1000 - t;
+}
+const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// ---------- vocabulary ----------
+const STATE_WORDS = {
+  working: "Working", tool_wait: "Waiting on a long tool call", lock_wait: "Queued for the heavy lock",
+  waiting_you: "Waiting on you", idle: "Idle, nothing asked", error: "Stopped on an API error",
+  done: "Reported done", ended: "Session ended", unborn: "Not started yet",
+};
+const SHORT = { working: "working", tool_wait: "on a tool", lock_wait: "queued for lock", waiting_you: "waiting on you", idle: "idle", error: "error", done: "done", ended: "ended", unborn: "not started" };
+const MARK_KINDS = ["commit", "pr_open", "pr_merge", "ci_red"];
+const FIGS = { athena: 1, argos: 1, metis: 1, chronos: 1, cupid: 1, aidos: 1 };
+
+// ---------- colour ----------
+function hexRgb(h) { h = h.replace("#", ""); return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)); }
+function mix(a, b, t, alpha = 1) {
+  const A = hexRgb(a), B = hexRgb(b);
+  const c = A.map((v, i) => Math.round(v + (B[i] - v) * t));
+  return `rgba(${c[0]},${c[1]},${c[2]},${alpha})`;
+}
+const WATER_FLOW = "#3c5048", WATER_STILL = "#26322d", WATER_DAM = "#1c2521";
+
+// ---------- textures ----------
+function mkCanvas(w, h) { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; }
+let seed = 7;
+const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+const TEX = {};
+function buildTextures() {
+  // flow streaks: long soft parchment highlights, tile vertically
+  const fa = mkCanvas(96, 256), a = fa.getContext("2d");
+  for (let i = 0; i < 80; i++) {
+    const x = rnd() * 96, y = rnd() * 256, len = 18 + rnd() * 80, w = 0.6 + rnd() * 1.7, al = 0.05 + rnd() * 0.2;
+    for (const oy of [y, y - 256]) for (const ox of [x, x - 96]) {
+      const g = a.createLinearGradient(0, oy, 0, oy + len);
+      g.addColorStop(0, "rgba(243,234,215,0)"); g.addColorStop(0.55, `rgba(243,234,215,${al})`); g.addColorStop(1, "rgba(243,234,215,0)");
+      a.fillStyle = g; a.fillRect(ox, oy, w, len);
+    }
+  }
+  TEX.flowA = fa;
+  // caustic blobs, larger and slower
+  const fb = mkCanvas(128, 256), b = fb.getContext("2d");
+  for (let i = 0; i < 26; i++) {
+    const x = rnd() * 128, y = rnd() * 256, r = 6 + rnd() * 16;
+    for (const oy of [y, y - 256, y + 256]) for (const ox of [x, x - 128, x + 128]) {
+      const g = b.createRadialGradient(ox, oy, 0, ox, oy, r);
+      g.addColorStop(0, "rgba(201,162,74,0.10)"); g.addColorStop(1, "rgba(201,162,74,0)");
+      b.save(); b.translate(ox, oy); b.scale(0.55, 1.6); b.translate(-ox, -oy);
+      b.fillStyle = g; b.beginPath(); b.arc(ox, oy, r, 0, 7); b.fill(); b.restore();
+    }
+  }
+  TEX.flowB = fb;
+  const small = (w, h, fn) => { const c = mkCanvas(w, h); fn(c.getContext("2d")); return c; };
+  TEX.hatch = small(8, 8, (g) => { g.strokeStyle = "rgba(201,162,74,0.55)"; g.lineWidth = 1.2; g.beginPath(); g.moveTo(-2, 10); g.lineTo(10, -2); g.moveTo(-2, 2); g.lineTo(2, -2); g.moveTo(6, 10); g.lineTo(10, 6); g.stroke(); });
+  TEX.bubbles = small(12, 12, (g) => { g.strokeStyle = "rgba(237,234,231,0.45)"; g.lineWidth = 1; g.beginPath(); g.arc(3.5, 3.5, 1.6, 0, 7); g.stroke(); g.beginPath(); g.arc(9.5, 9, 1.1, 0, 7); g.stroke(); });
+  TEX.chevron = small(10, 8, (g) => { g.strokeStyle = "rgba(0,0,0,0.55)"; g.lineWidth = 1.4; g.beginPath(); g.moveTo(1.5, 6); g.lineTo(5, 2.5); g.lineTo(8.5, 6); g.stroke(); });
+  TEX.zigzag = small(12, 8, (g) => { g.strokeStyle = "rgba(213,94,0,0.95)"; g.lineWidth = 1.3; g.beginPath(); g.moveTo(0, 6); g.lineTo(3, 2); g.lineTo(6, 6); g.lineTo(9, 2); g.lineTo(12, 6); g.stroke(); });
+  TEX.sediment = small(6, 5, (g) => { g.fillStyle = "rgba(217,198,165,0.42)"; g.fillRect(0, 0, 6, 1); });
+  TEX.coarse = small(4, 4, (g) => { g.fillStyle = "rgba(14,12,10,0.6)"; g.fillRect(0, 0, 1, 1); g.fillRect(2, 2, 1, 1); g.fillStyle = "rgba(237,234,231,0.13)"; g.fillRect(2, 0, 1, 1); });
+  // stone: tileable value noise
+  const N = 256, st = mkCanvas(N, N), s = st.getContext("2d"), img = s.createImageData(N, N);
+  const grid = (n) => { const a = []; for (let i = 0; i < n * n; i++) a.push(rnd()); return a; };
+  const octs = [[8, 0.5], [32, 0.3], [128, 0.2]].map(([n, w]) => ({ n, w, g: grid(n) }));
+  const sm = (t) => t * t * (3 - 2 * t);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    let v = 0;
+    for (const o of octs) {
+      const fx = (x / N) * o.n, fy = (y / N) * o.n, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = sm(fx - x0), ty = sm(fy - y0);
+      const at = (i, j) => o.g[((j + o.n) % o.n) * o.n + ((i + o.n) % o.n)];
+      const top = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * tx, bot = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * tx;
+      v += (top + (bot - top) * ty) * o.w;
+    }
+    const k = (y * N + x) * 4, l = v > 0.5 ? 255 : 0;
+    img.data[k] = l; img.data[k + 1] = l - (l ? 12 : 0); img.data[k + 2] = l - (l ? 30 : 0);
+    img.data[k + 3] = Math.round(Math.abs(v - 0.5) * 70);
+  }
+  s.putImageData(img, 0, 0);
+  TEX.stone = st;
+}
+const patCache = new WeakMap();
+function pat(ctx, name) {
+  let m = patCache.get(ctx); if (!m) { m = {}; patCache.set(ctx, m); }
+  return m[name] || (m[name] = ctx.createPattern(TEX[name], "repeat"));
+}
+
+// ---------- data ----------
+let D, W0, W1, NOW, LIVE_NOW, OFF;
+let channels = [], cistern = [], holds = [], waits = [], byId = new Map(), allAgents = [];
+function lastActive(a) { for (let i = a.segs.length - 1; i >= 0; i--) if (a.segs[i].state !== "ended") return a.segs[i]; return a.segs[0]; }
+function stateIdx(segs, t) {
+  let lo = 0, hi = segs.length - 1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (segs[m].end <= t) lo = m + 1; else if (segs[m].start > t) hi = m - 1; else return m; }
+  return -1;
+}
+function segAt(a, t) { const i = stateIdx(a.segs, t); return i < 0 ? null : a.segs[i]; }
+function prep(raw) {
+  const segs = raw.segments.slice().sort((x, y) => x.start - y.start);
+  const act = new Map(); for (const [b, n] of raw.activity || []) act.set(b, n);
+  const a = { ...raw, segs, events: raw.events.slice().sort((x, y) => x.at - y.at), act };
+  for (const s of segs) {
+    s.coarse = s.source === "coarse";
+    if (s.state === "working") {
+      let n = 0, sum = 0;
+      for (let b = Math.floor(s.start / 300) * 300; b < s.end; b += 300) { sum += act.get(b) || 0; n++; }
+      const rate = n ? sum / n : 0;
+      s.cls = s.coarse ? 0 : rate < 6 ? 0 : rate < 20 ? 1 : 2;
+    }
+  }
+  return a;
+}
+function isNamed(a) {
+  if (a.role === "orchestrator" || a.account === "Personal") return true;
+  if (a.account === "API" || a.id.startsWith("delegate:")) return false;
+  let active = 0; for (const s of a.segs) if (s.state !== "ended" && s.state !== "done") active += s.end - s.start;
+  return active >= 20 * 60;
+}
+let CIS_TL = [], Q_TL = [];
+function tlAt(TL, t) {
+  let lo = 0, hi = TL.length - 1, r = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (TL[m].t <= t) { r = m; lo = m + 1; } else hi = m - 1; }
+  return r < 0 ? null : TL[r];
+}
+function buildTimelines() {
+  // cistern: counts per state between every change (segment edges and 5-minute activity buckets)
+  const bs = new Set();
+  for (const a of cistern) for (const s of a.segs) { bs.add(s.start); bs.add(s.end); }
+  for (let b = Math.floor(W0 / 300) * 300; b <= W1; b += 300) bs.add(b);
+  const B = [...bs].sort((x, y) => x - y);
+  const live = cistern.map((a) => ({ a, s: a.segs[0].start, e: lastActive(a).end }));
+  CIS_TL = B.map((t, i) => {
+    const tm = i < B.length - 1 ? (t + B[i + 1]) / 2 : t + 0.5;
+    const cnt = { t, working: 0, tool_wait: 0, lock_wait: 0, error: 0, cls: 0 };
+    let calls = 0;
+    for (const r of live) {
+      if (tm < r.s || tm >= r.e) continue;
+      const sg = segAt(r.a, tm); if (!sg || !(sg.state in cnt)) continue;
+      cnt[sg.state]++;
+      if (sg.state === "working") calls += r.a.act.get(Math.floor(tm / 300) * 300) || 0;
+    }
+    cnt.cls = cnt.working ? (calls / cnt.working < 6 ? 0 : calls / cnt.working < 20 ? 1 : 2) : 0;
+    cnt.key = [cnt.working, cnt.tool_wait, cnt.lock_wait, cnt.error, cnt.cls].join(",");
+    return cnt;
+  });
+  const qb = [...new Set(waits.flatMap((w) => [w.start, w.end]))].sort((x, y) => x - y);
+  Q_TL = qb.map((t, i) => {
+    const tm = i < qb.length - 1 ? (t + qb[i + 1]) / 2 : t + 0.5;
+    let n = 0; for (const w of waits) if (w.start <= tm && w.end > tm) n++;
+    return { t, n };
+  });
+}
+function load(d) {
+  D = d; W0 = d.window.start; W1 = d.window.end; LIVE_NOW = W1; NOW = W1; OFF = tzOffset(W1);
+  allAgents = d.agents.map(prep);
+  const named = [], lane = [];
+  for (const a of allAgents) {
+    if (!isNamed(a)) { cistern.push(a); byId.set(a.id, { kind: "cistern", a }); continue; }
+    if (a.id.startsWith("copilot-pid:")) lane.push(a); else named.push(a);
+  }
+  if (lane.length) {
+    lane.sort((x, y) => x.segs[0].start - y.segs[0].start);
+    const latest = lane[lane.length - 1];
+    const segs = [];
+    for (const a of lane) for (const s of a.segs) if (s.state !== "ended" || a === latest) segs.push(s);
+    segs.sort((x, y) => x.start - y.start);
+    for (let i = 0; i < segs.length - 1; i++) if (segs[i].end > segs[i + 1].start) segs[i] = { ...segs[i], end: segs[i + 1].start };
+    const merged = { ...latest, id: "copilot-lane", title: "Copilot write lane", segs, events: lane.flatMap((a) => a.events).sort((x, y) => x.at - y.at), act: new Map(), members: lane };
+    named.push(merged);
+    for (const a of lane) byId.set(a.id, { kind: "named", a: merged });
+  }
+  for (const a of named) {
+    a.name = a.character || (a.engine === "copilot" ? "Copilot lane" : a.title);
+    a.fig = a.character && FIGS[a.character.toLowerCase()] ? `img/${a.character.toLowerCase()}-figure.webp` : null;
+    a.accent = a.accent || (a.engine === "copilot" ? "#bdbab7" : "#d9c6a5");
+    a.water = { flow: mix(WATER_FLOW, a.accent, 0.22), still: mix(WATER_STILL, a.accent, 0.14), dam: mix(WATER_DAM, a.accent, 0.08) };
+    if (!byId.has(a.id)) byId.set(a.id, { kind: "named", a });
+  }
+  channels = named;
+  holds = d.lock.holds.slice().sort((x, y) => x.start - y.start);
+  waits = d.lock.waits.slice().sort((x, y) => x.start - y.start);
+  orderChannels();
+  buildTimelines();
+}
+function orderChannels() {
+  const rank = (a) => {
+    if (a.role === "orchestrator") return 1e12;
+    const s = segAt(a, NOW - 1);
+    const live = s && s.state !== "ended";
+    return (s && s.state === "waiting_you" ? 1e11 : 0) + (live ? 1e10 : 0) + lastActive(a).end;
+  };
+  channels.sort((x, y) => rank(y) - rank(x));
+}
+function nameOf(id) {
+  const r = byId.get(id); if (!r) return "unknown";
+  return r.kind === "named" ? r.a.name : r.a.title;
+}
+
+// ---------- layout + view ----------
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+const wrap = document.getElementById("vesselWrap"), rim = document.getElementById("rim"), tip = document.getElementById("tip");
+let st = mkCanvas(1, 1), sctx = st.getContext("2d");
+const L = {}; const V = { topT: 0, k: 0 };
+let DPR = 1, dirty = true, pinned = null, hover = null, kbd = null;
+let flowPaths = [];
+function layout() {
+  const r = wrap.getBoundingClientRect();
+  L.W = r.width; L.H = r.height;
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  for (const c of [cv, st]) { c.width = Math.round(L.W * DPR); c.height = Math.round(L.H * DPR); }
+  L.compact = L.W < 700;
+  L.g = L.compact ? 40 : 72;
+  L.x0 = L.g; L.x1 = L.W - (L.compact ? 6 : 14);
+  L.wall = L.compact ? 7 : 16;
+  L.ix0 = L.x0 + L.wall; L.ix1 = L.x1 - L.wall; L.iw = L.ix1 - L.ix0;
+  L.sep = L.compact ? 6 : 14;
+  const avail = L.iw - 2 * L.sep;
+  L.namedW = avail * (L.compact ? 0.5 : 0.53); L.neckW = avail * (L.compact ? 0.18 : 0.15);
+  L.pitch = L.namedW / channels.length;
+  L.cw = Math.min(56, L.pitch * 0.62);
+  L.nx0 = L.ix0 + L.namedW + L.sep; L.nx1 = L.nx0 + L.neckW; L.ncx = (L.nx0 + L.nx1) / 2;
+  L.slot = Math.max(5, Math.min(14, L.neckW * 0.08));
+  L.cx0 = L.nx1 + L.sep; L.cx1 = L.ix1;
+  L.RIM = L.compact ? 76 : 168;
+  L.SURF = L.RIM + 18; L.TOP = L.SURF + 16; L.BOT = L.H - (L.compact ? 14 : 30);
+  L.qmax = 13; L.q = Math.min(9, (L.neckW - L.slot) / 2 / (L.qmax + 1));
+  L.cmax = 18; L.u = Math.min(24, (L.cx1 - L.cx0 - 18) / L.cmax);
+  wave.init();
+  buildBase();
+  buildRim();
+}
+const chX = (i) => L.ix0 + L.pitch * (i + 0.5);
+const yAt = (t) => L.TOP + (V.topT - t) * V.k;
+const tAt = (y) => V.topT - (y - L.TOP) / V.k;
+function fitK() { return (L.BOT - L.TOP) / (NOW - W0); }
+function clampView() {
+  const kmin = fitK() * 0.9, kmax = 0.6;
+  if (!Number.isFinite(V.k)) V.k = fitK();
+  if (!Number.isFinite(V.topT)) V.topT = NOW;
+  V.k = Math.min(kmax, Math.max(kmin, V.k));
+  const span = (L.BOT - L.TOP) / V.k;
+  V.topT = Math.min(NOW, Math.max(W0 + Math.min(span, NOW - W0) * 0.25, V.topT));
+  if (span >= NOW - W0) V.topT = NOW;
+}
+function fitDay() { V.k = fitK(); V.topT = NOW; dirty = true; }
+function zoomAt(y, f) { const t = tAt(y); V.k *= f; clampView(); V.topT = t + (y - L.TOP) / V.k; clampView(); dirty = true; }
+function panPx(dy) { V.topT += dy / V.k; clampView(); dirty = true; }
+
+// ---------- state drawing (shared by vessel, legend and ledger swatches) ----------
+function drawState(c, state, x, y, w, h, a, coarse) {
+  const wt = a ? a.water : { flow: WATER_FLOW, still: WATER_STILL, dam: WATER_DAM };
+  switch (state) {
+    case "working": c.fillStyle = wt.flow; c.fillRect(x, y, w, h); break;
+    case "tool_wait":
+      c.fillStyle = wt.still; c.fillRect(x, y, w, h);
+      c.fillStyle = pat(c, "bubbles"); c.fillRect(x, y, w, h); break;
+    case "lock_wait":
+      c.fillStyle = wt.dam; c.fillRect(x, y, w, h);
+      c.fillStyle = pat(c, "hatch"); c.fillRect(x, y, w, h);
+      c.fillStyle = "#c9a24a"; c.fillRect(x - 2, y, w + 4, Math.min(2.5, h)); break;
+    case "waiting_you":
+      c.fillStyle = "#e69f00"; c.fillRect(x, y, w, h);
+      if (h > 5) { c.fillStyle = pat(c, "chevron"); c.fillRect(x, y, w, h); } break;
+    case "idle": {
+      const tw = Math.max(2, w * 0.26); c.fillStyle = wt.still; c.fillRect(x + (w - tw) / 2, y, tw, h); break;
+    }
+    case "error":
+      c.fillStyle = "#2c160c"; c.fillRect(x, y, w, h);
+      c.fillStyle = pat(c, "zigzag"); c.fillRect(x, y, w, h); break;
+    case "done":
+      c.fillStyle = "rgba(217,198,165,0.13)"; c.fillRect(x, y, w, h);
+      c.fillStyle = pat(c, "sediment"); c.fillRect(x, y, w, h);
+      c.fillStyle = "#009e73"; c.fillRect(x, y, 2, h); break;
+    default: break;
+  }
+  if (coarse && state !== "ended") { c.fillStyle = pat(c, "coarse"); c.fillRect(x, y, w, h); }
+}
+function markGlyph(c, kind, x, y, s = 1) {
+  c.save(); c.translate(x, y); c.scale(s, s);
+  if (kind === "commit") { c.fillStyle = "#d9c6a5"; c.beginPath(); c.arc(0, 0, 2.2, 0, 7); c.fill(); }
+  else if (kind === "pr_open") { c.strokeStyle = "#f3ead7"; c.lineWidth = 1.5; c.beginPath(); c.arc(0, 0, 3.6, 0, 7); c.stroke(); }
+  else if (kind === "pr_merge") { c.fillStyle = "#c9a24a"; c.beginPath(); c.moveTo(0, -4.6); c.lineTo(4.6, 0); c.lineTo(0, 4.6); c.lineTo(-4.6, 0); c.closePath(); c.fill(); c.strokeStyle = "#f3ead7"; c.lineWidth = 1; c.stroke(); }
+  else if (kind === "ci_red") { c.fillStyle = "#d55e00"; c.beginPath(); c.moveTo(0, -4.2); c.lineTo(4, 3.2); c.lineTo(-4, 3.2); c.closePath(); c.fill(); }
+  c.restore();
+}
+function markSvg(kind) {
+  const c = mkCanvas(28, 28), g = c.getContext("2d"); g.scale(2, 2); markGlyph(g, kind, 7, 7, 1.15);
+  return `<img src="${c.toDataURL()}" width="14" height="14" alt="">`;
+}
+
+// ---------- cached per layout: the stone body and the carved grooves ----------
+const BASE = {};
+function buildBase() {
+  BASE.body = mkCanvas(Math.round(L.W * DPR), Math.round(L.H * DPR));
+  let c = BASE.body.getContext("2d"); c.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const bg = c.createLinearGradient(L.x0, 0, L.x1, 0);
+  bg.addColorStop(0, "#151311"); bg.addColorStop(0.18, "#211e1b"); bg.addColorStop(0.6, "#1e1b18"); bg.addColorStop(1, "#131110");
+  c.fillStyle = bg; c.fillRect(L.x0, L.RIM, L.x1 - L.x0, L.H - L.RIM);
+  c.fillStyle = pat(c, "stone"); c.fillRect(L.x0, L.RIM, L.x1 - L.x0, L.H - L.RIM);
+  BASE.grooves = mkCanvas(Math.round(L.W * DPR), Math.round(L.H * DPR));
+  c = BASE.grooves.getContext("2d"); c.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const H = L.H - L.SURF;
+  const groove = (x, w) => {
+    c.fillStyle = "#0b0a09"; c.fillRect(x, L.SURF, w, H);
+    c.fillStyle = "rgba(0,0,0,0.6)"; c.fillRect(x, L.SURF, 1.5, H);
+    c.fillStyle = "rgba(255,236,210,0.07)"; c.fillRect(x + w - 1, L.SURF, 1, H);
+  };
+  channels.forEach((a, i) => groove(chX(i) - L.cw / 2, L.cw));
+  groove(L.ncx - L.slot / 2, L.slot);
+  // the cistern is a wide basin: its dry floor is carved stone, not a void
+  c.fillStyle = "#100e0c"; c.fillRect(L.cx0, L.SURF, L.cx1 - L.cx0, H);
+  c.fillStyle = pat(c, "stone"); c.fillRect(L.cx0, L.SURF, L.cx1 - L.cx0, H);
+  c.fillStyle = "rgba(0,0,0,0.6)"; c.fillRect(L.cx0, L.SURF, 2, H);
+  c.fillStyle = "rgba(255,236,210,0.07)"; c.fillRect(L.cx1 - 1, L.SURF, 1, H);
+}
+
+// ---------- static layer: stone, strata, channels, neck, cistern, marks ----------
+function renderStatic() {
+  const c = sctx;
+  c.setTransform(DPR, 0, 0, DPR, 0, 0);
+  c.clearRect(0, 0, L.W, L.H);
+  flowPaths = [new Path2D(), new Path2D(), new Path2D()];
+  const floorY = Math.min(L.BOT + 60, yAt(W0) + 18);
+  // vessel body
+  c.save();
+  c.beginPath();
+  c.moveTo(L.x0, L.RIM); c.lineTo(L.x1, L.RIM);
+  c.lineTo(L.x1 - 6, floorY - 22); c.quadraticCurveTo(L.x1 - 8, floorY, L.x1 - 40, floorY);
+  c.lineTo(L.x0 + 40, floorY); c.quadraticCurveTo(L.x0 + 8, floorY, L.x0 + 6, floorY - 22); c.closePath();
+  c.clip();
+  c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(BASE.body, 0, 0); c.setTransform(DPR, 0, 0, DPR, 0, 0);
+  // strata: one band per hour, night darker
+  const tTop = Math.min(NOW, tAt(L.TOP)), tBot = Math.max(W0, tAt(L.BOT));
+  const hourPx = V.k * 3600;
+  const step = hourPx >= 34 ? 1 : hourPx >= 16 ? 2 : 3;
+  const first = Math.floor((tBot + OFF) / 3600) * 3600 - OFF;
+  for (let h = first; h < tTop; h += 3600) {
+    const y0 = Math.max(L.TOP, yAt(Math.min(h + 3600, NOW))), y1 = Math.min(floorY, yAt(Math.max(h, W0)));
+    const lh = new Date((h + OFF) * 1000).getUTCHours();
+    if (y1 > y0) {
+      c.fillStyle = (lh >= 22 || lh < 6) ? "rgba(0,0,0,0.26)" : (lh % 2 ? "rgba(255,240,220,0.018)" : "rgba(0,0,0,0.05)");
+      c.fillRect(L.x0, y0, L.x1 - L.x0, y1 - y0);
+    }
+  }
+  c.restore();
+  // hour seams and labels
+  c.save();
+  c.font = `600 ${L.compact ? 10 : 12.5}px Cinzel`;
+  c.textAlign = "right"; c.textBaseline = "middle";
+  const bigTicks = hourPx > 200;
+  for (let h = first; h <= tTop + 1; h += bigTicks ? 900 : 3600) {
+    if (h < W0) continue;
+    const y = yAt(h); if (y < L.TOP - 1 || y > Math.min(L.BOT, floorY)) continue;
+    const local = new Date((h + OFF) * 1000), lh = local.getUTCHours(), lm = local.getUTCMinutes();
+    const full = lm === 0;
+    c.fillStyle = "rgba(0,0,0,0.55)"; c.fillRect(L.x0 + 2, Math.round(y), L.x1 - L.x0 - 4, full ? 1 : 0.5);
+    c.fillStyle = "rgba(255,236,210,0.06)"; c.fillRect(L.x0 + 2, Math.round(y) + 1, L.x1 - L.x0 - 4, full ? 1 : 0.5);
+    if (full && lh % step === 0 || (!full && hourPx > 200)) {
+      c.fillStyle = full ? "#a7a4a1" : "#7d7a77";
+      c.fillText(hm(h), L.g - 8, y);
+      if (lh === 0 && full) {
+        c.font = `500 ${L.compact ? 9 : 11}px Inter`; c.fillStyle = "#c9a24a";
+        c.fillText(L.compact ? fmtWd.format(new Date(h * 1000)) : fmtDay.format(new Date(h * 1000)), L.g - 8, y + 13);
+        c.font = `600 ${L.compact ? 10 : 12.5}px Cinzel`;
+      }
+    }
+  }
+  c.restore();
+  // everything below the surface is clipped to the strata
+  c.save();
+  c.beginPath(); c.rect(0, L.TOP, L.W, Math.min(L.BOT, floorY) - L.TOP); c.clip();
+  const vis = (s, e) => !(yAt(s) < L.TOP || yAt(e) > L.BOT);
+  // grooves, cut once per layout; the day's floor ends them
+  {
+    const gy = Math.round(L.TOP * DPR), gh = Math.max(0, Math.round((Math.min(L.BOT, floorY) - L.TOP) * DPR));
+    if (gh > 0) { c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(BASE.grooves, 0, gy, BASE.grooves.width, gh, 0, gy, BASE.grooves.width, gh); c.setTransform(DPR, 0, 0, DPR, 0, 0); }
+  }
+  for (let h = Math.floor((tAt(L.BOT) + OFF) / 3600) * 3600 - OFF; h <= NOW; h += 3600) {
+    const y = Math.round(yAt(h)); if (y < L.TOP || y > L.BOT || h < W0) continue;
+    c.fillStyle = "rgba(0,0,0,0.5)"; c.fillRect(L.cx0 + 2, y, L.cx1 - L.cx0 - 3, 1);
+    c.fillStyle = "rgba(255,236,210,0.045)"; c.fillRect(L.cx0 + 2, y + 1, L.cx1 - L.cx0 - 3, 1);
+  }
+  // named channels
+  channels.forEach((a, i) => {
+    const x = chX(i) - L.cw / 2;
+    for (const s of a.segs) {
+      if (s.start >= NOW || !vis(s.start, Math.min(s.end, NOW))) continue;
+      const y0 = yAt(Math.min(s.end, NOW)), y1 = yAt(s.start), h = Math.max(y1 - y0, s.state === "waiting_you" ? 2 : 0.6);
+      drawState(c, s.state, x, y0, L.cw, h, a, s.coarse);
+      if (s.state === "working") flowPaths[s.cls].rect(x, y0, L.cw, h);
+    }
+    // marks carved beside the channel
+    for (const e of a.events) {
+      if (e.at > NOW || !MARK_KINDS.includes(e.kind)) continue;
+      const y = yAt(e.at); if (y < L.TOP || y > L.BOT) continue;
+      markGlyph(c, e.kind, x + L.cw + (L.compact ? 3 : 7), y, L.compact ? 0.7 : 1);
+    }
+  });
+  // neck: queue pools either side of the one-slot sluice, holds flow through it
+  {
+    const pools = new Path2D();
+    const s0 = Math.max(L.TOP, yAt(NOW)), s1 = Math.min(L.BOT, floorY);
+    let prevN = -1, runY = s0;
+    const flush = (yEnd) => {
+      if (prevN > 0) {
+        const w = prevN * L.q;
+        pools.rect(L.ncx - L.slot / 2 - w, runY, w, yEnd - runY);
+        pools.rect(L.ncx + L.slot / 2, runY, w, yEnd - runY);
+      }
+    };
+    for (let y = s0; y < s1; y += 1) {
+      const e = tlAt(Q_TL, tAt(y + 0.5)), n = e ? e.n : 0;
+      if (n !== prevN) { flush(y); prevN = n; runY = y; }
+    }
+    flush(s1);
+    c.fillStyle = WATER_DAM; c.fill(pools);
+    c.fillStyle = pat(c, "hatch"); c.fill(pools);
+    for (const hd of holds) {
+      if (hd.start >= NOW || !vis(hd.start, Math.min(hd.end, NOW))) continue;
+      const y0 = yAt(Math.min(hd.end, NOW)), y1 = yAt(hd.start);
+      const r = byId.get(hd.agent_id);
+      c.fillStyle = mix(WATER_FLOW, r && r.kind === "named" ? r.a.accent : "#d9c6a5", 0.45);
+      c.fillRect(L.ncx - L.slot / 2, y0, L.slot, Math.max(1, y1 - y0));
+      flowPaths[1].rect(L.ncx - L.slot / 2, y0, L.slot, Math.max(1, y1 - y0));
+      c.fillStyle = "#c9a24a"; c.fillRect(L.ncx - L.slot / 2 - 3, y1 - 1, L.slot + 6, 1.5); // gate opens
+    }
+  }
+  // cistern: water stacked against its left wall, width = runs at that depth
+  {
+    const P = { working: new Path2D(), tool_wait: new Path2D(), lock_wait: new Path2D(), error: new Path2D() };
+    const order = ["working", "tool_wait", "lock_wait", "error"];
+    const s0 = Math.max(L.TOP, yAt(NOW)), s1 = Math.min(L.BOT, floorY);
+    let prev = "", runY = s0, prevC = null;
+    const flush = (yEnd) => {
+      if (!prevC || !prevC.key) return;
+      let x = L.cx0 + 3;
+      for (const k of order) { const w = prevC[k] * L.u; if (w > 0) { P[k].rect(x, runY, w, yEnd - runY); if (k === "working") flowPaths[prevC.cls].rect(x, runY, w, yEnd - runY); x += w; } }
+    };
+    for (let y = s0; y < s1; y += 1) {
+      const cnt = tlAt(CIS_TL, tAt(y + 0.5)), key = cnt ? cnt.key : "";
+      if (key !== prev) { flush(y); prev = key; runY = y; prevC = cnt; }
+    }
+    flush(s1);
+    c.fillStyle = WATER_FLOW; c.fill(P.working);
+    c.fillStyle = WATER_STILL; c.fill(P.tool_wait); c.fillStyle = pat(c, "bubbles"); c.fill(P.tool_wait);
+    c.fillStyle = WATER_DAM; c.fill(P.lock_wait); c.fillStyle = pat(c, "hatch"); c.fill(P.lock_wait);
+    c.fillStyle = "#2c160c"; c.fill(P.error); c.fillStyle = pat(c, "zigzag"); c.fill(P.error);
+    // run starts (a thin tick on the wall) and shipping marks
+    for (const a of cistern) {
+      const t0 = a.segs[0].start; if (t0 < NOW) { const y = yAt(t0); if (y >= L.TOP && y <= L.BOT) { c.fillStyle = "rgba(217,198,165,0.35)"; c.fillRect(L.cx0, y, 3, 1); } }
+      for (const e of a.events) {
+        if (e.at > NOW || !MARK_KINDS.includes(e.kind)) continue;
+        const y = yAt(e.at); if (y < L.TOP || y > L.BOT) continue;
+        markGlyph(c, e.kind, L.cx1 - (L.compact ? 5 : 9), y, L.compact ? 0.7 : 1);
+      }
+    }
+  }
+  // pin: everything else sinks back
+  if (pinned) {
+    c.fillStyle = "rgba(14,12,10,0.6)";
+    channels.forEach((a, i) => { if (pinned !== a.id) c.fillRect(chX(i) - L.pitch / 2, L.TOP, L.pitch, L.BOT - L.TOP); });
+    if (pinned !== "cistern") c.fillRect(L.cx0 - 2, L.TOP, L.cx1 - L.cx0 + 4, L.BOT - L.TOP);
+    c.fillRect(L.nx0, L.TOP, L.nx1 - L.nx0, L.BOT - L.TOP);
+  }
+  c.restore();
+  // floor of the day
+  if (floorY < L.BOT - 8) {
+    c.font = `500 ${L.compact ? 10 : 12}px Inter`; c.fillStyle = "#9b9895"; c.textAlign = "right"; c.textBaseline = "top";
+    c.fillText("24 h ago", L.g - 8, floorY - 6);
+  }
+  // a gap between the surface and the top of what is shown
+  if (V.topT < NOW - 1) {
+    c.fillStyle = "rgba(14,12,10,0.85)"; c.fillRect(L.ix0, L.TOP - 1, L.iw, 18);
+    c.fillStyle = pat(c, "coarse"); c.fillRect(L.ix0, L.TOP - 1, L.iw, 18);
+    c.font = `600 ${L.compact ? 10.5 : 12}px Inter`; c.fillStyle = "#edeae7"; c.textAlign = "left"; c.textBaseline = "middle";
+    c.fillText(`${dur(NOW - V.topT)} above this line. Press Now to rise to the surface.`, L.ix0 + 8, L.TOP + 8);
+  }
+  // rim zone: neck gate and cistern basin at the surface
+  drawGate(c);
+  renderAside();
+  syncRim();
+}
+function drawGate(c) {
+  const held = holds.find((h) => h.start <= NOW && h.end > NOW);
+  const q = waits.filter((w) => w.start <= NOW && w.end > NOW).length;
+  const x = L.ncx, y = L.RIM - 4, ph = L.compact ? 18 : 44, pw = L.compact ? 3 : 7, gap = L.slot + 8;
+  c.fillStyle = "#3a352f";
+  c.fillRect(x - gap / 2 - pw, y - ph, pw, ph); c.fillRect(x + gap / 2, y - ph, pw, ph);
+  c.fillStyle = "#6f5a2c"; c.fillRect(x - gap / 2 - pw - 2, y - ph - 3, gap + pw * 2 + 4, 3);
+  if (held) { c.fillStyle = "#c9a24a"; c.fillRect(x - gap / 2, y - ph * 0.45, gap, ph * 0.45); }
+  // the queue: drops waiting above the gate
+  for (let i = 0; i < q; i++) {
+    const col = i % 3, row = Math.floor(i / 3);
+    const dx = x + (col - 1) * 9, dy = y - ph - 12 - row * 10;
+    c.fillStyle = "#26322d"; c.strokeStyle = "#c9a24a"; c.lineWidth = 1;
+    c.beginPath(); c.moveTo(dx, dy - 5); c.quadraticCurveTo(dx + 4, dy, dx, dy + 3.5); c.quadraticCurveTo(dx - 4, dy, dx, dy - 5); c.fill(); c.stroke();
+  }
+}
+
+// ---------- the rim: figures, plaques, lip ----------
+function chState(a) {
+  const s = segAt(a, NOW - 1);
+  if (!s) return NOW < a.segs[0].start ? { state: "unborn", since: NOW } : { state: "ended", since: a.segs[0].start };
+  // how long has it been in this kind of state (merge same-state neighbours)
+  let i = stateIdx(a.segs, NOW - 1), since = s.start;
+  while (i > 0 && a.segs[i - 1].state === s.state) { i--; since = a.segs[i].start; }
+  return { state: s.state, since, seg: s };
+}
+function buildRim() {
+  rim.innerHTML = "";
+  rim.classList.toggle("compact", L.compact);
+  wrap.classList.toggle("compact", L.compact);
+  const lip = document.createElement("div"); lip.className = "lip";
+  const lo = L.compact ? 3 : 10;
+  Object.assign(lip.style, { left: L.x0 - lo + "px", width: L.x1 - L.x0 + 2 * lo + "px", top: L.RIM - 8 + "px" });
+  rim.append(lip);
+  channels.forEach((a, i) => {
+    const b = document.createElement("button");
+    b.className = "fig"; b.dataset.id = a.id;
+    const fw = L.compact ? L.pitch * 1.5 : Math.min(L.pitch * 1.05, 104);
+    const wellH = L.compact ? 40 : 92;
+    b.style.left = chX(i) - fw / 2 + "px"; b.style.width = fw + "px";
+    b.style.top = (L.compact ? L.RIM - wellH - 2 : 4) + "px";
+    b.innerHTML = `<span class="plaque"><span class="nm">${a.name}</span><span class="st"></span></span>
+      <span class="well" style="width:${fw}px;height:${wellH + (L.compact ? 2 : 8)}px">${a.fig ? `<img src="${a.fig}" alt="">` : `<span class="medal">${a.engine === "copilot" ? "Co" : a.name.slice(0, 2)}</span>`}</span>`;
+    b.addEventListener("click", () => togglePin(a.id));
+    rim.append(b);
+  });
+  const zl = (cls, x, w, nm, id) => {
+    const el = document.createElement(id ? "button" : "div");
+    el.className = "zone-label " + cls;
+    Object.assign(el.style, { left: x + "px", width: w + "px", top: (L.compact ? 4 : 8) + "px" });
+    el.innerHTML = `<span class="nm">${nm}</span><span class="st"></span>`;
+    if (id) { el.dataset.id = id; el.addEventListener("click", () => togglePin(id)); }
+    rim.append(el); return el;
+  };
+  zl("neck", L.nx0 - 20, L.nx1 - L.nx0 + 40, L.compact ? "Lock" : "Heavy lock");
+  zl("cis", L.cx0, L.cx1 - L.cx0, L.compact ? "Runs" : "Headless and delegate runs", "cistern");
+}
+function syncRim() {
+  rim.querySelectorAll(".fig").forEach((b) => {
+    const a = channels.find((x) => x.id === b.dataset.id); if (!a) return;
+    const s = chState(a);
+    const cls = s.state === "waiting_you" ? "s-needs" : (s.state === "ended" || s.state === "unborn") ? "s-ended" : ["working", "tool_wait", "lock_wait"].includes(s.state) ? "s-working" : "s-quiet";
+    b.className = `fig ${cls}${pinned === a.id ? " pinned" : ""}`;
+    const words = s.state === "working" || s.state === "unborn" ? SHORT[s.state] : `${SHORT[s.state]} <b>${dur(NOW - s.since)}</b>`;
+    b.querySelector(".st").innerHTML = words;
+    b.setAttribute("aria-label", `${a.name}: ${STATE_WORDS[s.state]}${s.state === "unborn" ? "" : ` for ${dur(NOW - s.since)}`}. ${pinned === a.id ? "Unpin" : "Pin"} this channel.`);
+    b.setAttribute("aria-pressed", pinned === a.id);
+  });
+  const held = holds.find((h) => h.start <= NOW && h.end > NOW);
+  const q = waits.filter((w) => w.start <= NOW && w.end > NOW).length;
+  const neck = rim.querySelector(".neck .st");
+  neck.textContent = held ? `held by ${nameOf(held.agent_id)}${q ? `, ${q} queued` : ""}` : q ? `${q} queued` : "open, no queue";
+  const running = cistern.filter((a) => { const s = segAt(a, NOW - 1); return s && !["ended", "done"].includes(s.state); });
+  const lastEnd = Math.max(...cistern.map((a) => Math.min(NOW, lastActive(a).end)).filter((e) => e <= NOW), W0);
+  const cs = rim.querySelector(".cis");
+  cs.querySelector(".st").textContent = running.length ? `${running.length} running` : `none running, last ended ${dur(NOW - lastEnd)} ago`;
+  cs.classList.toggle("pinned", pinned === "cistern");
+  cs.setAttribute("aria-pressed", pinned === "cistern");
+}
+
+// ---------- the surface ----------
+const wave = {
+  init() { this.n = Math.max(8, Math.ceil(L.iw / 3) + 1); this.h = new Float32Array(this.n); this.v = new Float32Array(this.n); },
+  hit(x, amp) {
+    const i = Math.round((x - L.ix0) / 3);
+    for (let d = -3; d <= 3; d++) { const j = i + d; if (j > 0 && j < this.n - 1) this.v[j] += amp * Math.exp(-d * d / 4); }
+  },
+  step() {
+    const { h, v, n } = this;
+    for (let i = 1; i < n - 1; i++) v[i] += (h[i - 1] + h[i + 1] - 2 * h[i]) * 0.2 - h[i] * 0.004;
+    for (let i = 0; i < n; i++) { v[i] *= 0.982; h[i] += v[i]; }
+  },
+};
+let drops = [], rings = [];
+function eventX(e, agentRef) {
+  if (agentRef.kind === "named") return chX(channels.indexOf(agentRef.a));
+  return L.cx0 + 20 + rnd() * (L.cx1 - L.cx0 - 40);
+}
+function dropSequence() {
+  if (REDUCED) return;
+  const evs = [];
+  for (const a of allAgents) for (const e of a.events) if (MARK_KINDS.includes(e.kind) && e.at <= NOW && e.at > NOW - 5400) evs.push({ e, r: byId.get(a.id) });
+  evs.sort((x, y) => x.e.at - y.e.at);
+  const pick = evs.slice(-22);
+  const t0 = performance.now() + 500;
+  pick.forEach((p, i) => drops.push({ x: eventX(p.e, p.r), kind: p.e.kind, start: t0 + i * 170, dur: 520 }));
+}
+function surfaceAmbient() {
+  // flow speed = activity: working channels at the surface keep it moving; waiting ones leave it still
+  channels.forEach((a, i) => {
+    const s = segAt(a, NOW - 1); if (!s || s.state !== "working") return;
+    const calls = (a.act.get(Math.floor((NOW - 1) / 300) * 300) || 0) + (a.act.get(Math.floor((NOW - 301) / 300) * 300) || 0);
+    if (Math.random() < 0.03 + Math.min(0.25, calls * 0.006)) wave.hit(chX(i) + (Math.random() - 0.5) * L.cw * 0.6, 0.35 + Math.random() * 0.5);
+  });
+  let run = 0; for (const a of cistern) { const s = segAt(a, NOW - 1); if (s && s.state === "working") run++; }
+  if (run && Math.random() < run * 0.02) wave.hit(L.cx0 + 10 + Math.random() * run * L.u, 0.4);
+}
+
+// ---------- frame ----------
+const SPEED = [9, 24, 56];
+let raf = 0, last = 0;
+const flowM = [new DOMMatrix(), new DOMMatrix()];
+function frame(ts) {
+  raf = 0;
+  if (dirty) { clampView(); renderStatic(); dirty = false; }
+  const sec = REDUCED ? 0 : ts / 1000;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.drawImage(st, 0, 0);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  // flowing water
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, L.TOP, L.W, L.BOT - L.TOP); ctx.clip();
+  const pa = pat(ctx, "flowA"), pb = pat(ctx, "flowB");
+  for (let k = 0; k < 3; k++) {
+    flowM[0].m41 = 0; flowM[0].m42 = (sec * SPEED[k]) % 256; pa.setTransform(flowM[0]);
+    ctx.fillStyle = pa; ctx.fill(flowPaths[k]);
+    flowM[1].m41 = k * 31; flowM[1].m42 = (sec * SPEED[k] * 0.55) % 256; pb.setTransform(flowM[1]);
+    ctx.fillStyle = pb; ctx.fill(flowPaths[k]);
+  }
+  ctx.restore();
+  drawSurface(ts);
+  drawCursor();
+  if (!REDUCED && !document.hidden) raf = requestAnimationFrame(frame);
+}
+function drawSurface(ts) {
+  if (!REDUCED) { surfaceAmbient(); wave.step(); wave.step(); }
+  const c = ctx, n = wave.n, h = wave.h;
+  // waiting-on-you pools rise above the surface: level = how long they have waited
+  channels.forEach((a, i) => {
+    const s = chState(a); if (s.state !== "waiting_you") return;
+    const lvl = Math.min(L.compact ? 26 : 60, 6 + (NOW - s.since) / 60 * 2.2);
+    const x = chX(i) - L.cw / 2 - 3, w = L.cw + 6;
+    const pulse = REDUCED ? 0.5 : 0.5 + 0.5 * Math.sin(ts / 700);
+    const g = c.createLinearGradient(0, L.SURF - lvl, 0, L.TOP);
+    g.addColorStop(0, `rgba(230,159,0,${0.75 + 0.2 * pulse})`); g.addColorStop(1, "rgba(230,159,0,0.95)");
+    c.fillStyle = g; c.fillRect(x, L.SURF - lvl, w, L.TOP - L.SURF + lvl);
+    c.fillStyle = `rgba(255,214,140,${0.6 + 0.3 * pulse})`; c.fillRect(x, L.SURF - lvl, w, 2);
+    c.save(); c.globalCompositeOperation = "lighter";
+    const gl = c.createRadialGradient(x + w / 2, L.SURF - lvl, 2, x + w / 2, L.SURF - lvl, 70);
+    gl.addColorStop(0, `rgba(230,159,0,${0.22 + 0.12 * pulse})`); gl.addColorStop(1, "rgba(230,159,0,0)");
+    c.fillStyle = gl; c.fillRect(x - 70, L.SURF - lvl - 70, w + 140, 140); c.restore();
+  });
+  c.beginPath();
+  c.moveTo(L.ix0, L.TOP);
+  for (let i = 0; i < n; i++) c.lineTo(Math.min(L.ix1, L.ix0 + i * 3), L.SURF + h[i]);
+  c.lineTo(L.ix1, L.TOP); c.closePath();
+  const g = c.createLinearGradient(0, L.SURF - 4, 0, L.TOP);
+  g.addColorStop(0, "#4d6359"); g.addColorStop(1, "#1d2723");
+  c.fillStyle = g; c.fill();
+  c.beginPath();
+  for (let i = 0; i < n; i++) { const x = Math.min(L.ix1, L.ix0 + i * 3), y = L.SURF + h[i]; i ? c.lineTo(x, y) : c.moveTo(x, y); }
+  c.strokeStyle = "rgba(243,234,215,0.55)"; c.lineWidth = 1.2; c.stroke();
+  // drops and rings
+  const now = performance.now();
+  drops = drops.filter((d) => {
+    if (now < d.start) return true;
+    const p = (now - d.start) / d.dur;
+    if (p >= 1) { wave.hit(d.x, d.kind === "pr_merge" ? -3.2 : -1.6); rings.push({ x: d.x, t: now, big: d.kind === "pr_merge", kind: d.kind }); return false; }
+    const y = L.RIM - 50 + (L.SURF - L.RIM + 50) * p * p;
+    c.fillStyle = d.kind === "pr_merge" ? "#c9a24a" : d.kind === "ci_red" ? "#d55e00" : "#d9c6a5";
+    c.beginPath(); c.moveTo(d.x, y - 6); c.quadraticCurveTo(d.x + 3.5, y, d.x, y + 3); c.quadraticCurveTo(d.x - 3.5, y, d.x, y - 6); c.fill();
+    return true;
+  });
+  rings = rings.filter((r) => {
+    const p = (now - r.t) / 1400; if (p >= 1) return false;
+    const rx = (r.big ? 46 : 26) * Math.sqrt(p);
+    c.strokeStyle = r.kind === "pr_merge" ? `rgba(201,162,74,${0.8 * (1 - p)})` : `rgba(243,234,215,${0.6 * (1 - p)})`;
+    c.lineWidth = 1.2; c.beginPath(); c.ellipse(r.x, L.SURF + 1, rx, rx * 0.16, 0, 0, 7); c.stroke();
+    return true;
+  });
+}
+function drawCursor() {
+  const p = hover || kbd; if (!p) return;
+  const c = ctx, y = p.y;
+  if (y < L.TOP || y > L.BOT) return;
+  c.fillStyle = "rgba(243,234,215,0.06)"; c.fillRect(L.x0, y - 6, L.x1 - L.x0, 12);
+  c.fillStyle = "rgba(243,234,215,0.55)"; c.fillRect(L.x0, Math.round(y), L.x1 - L.x0, 1);
+  c.font = `600 ${L.compact ? 10 : 12}px Inter`; c.textAlign = "right"; c.textBaseline = "middle";
+  const label = hm(tAt(y));
+  const w = c.measureText(label).width + 10;
+  c.fillStyle = "#c9a24a"; c.fillRect(L.g - w - 4, y - 9, w, 18);
+  c.fillStyle = "#0e0c0a"; c.fillText(label, L.g - 9, y + 0.5);
+  if (p.rect) { c.strokeStyle = "#f3ead7"; c.lineWidth = 1.5; c.strokeRect(p.rect[0] - 1, p.rect[1] - 1, p.rect[2] + 2, p.rect[3] + 2); }
+}
+function request() { if (!raf) raf = requestAnimationFrame(frame); }
+document.addEventListener("visibilitychange", () => { if (!document.hidden) request(); });
+
+// ---------- hit testing and the hover detail ----------
+function hitAt(x, y) {
+  if (y < L.TOP || y > L.BOT) return null;
+  const t = tAt(y); if (t > NOW || t < W0) return null;
+  const out = { x, y, t };
+  if (x < L.x0) { out.zone = "gutter"; return out; }
+  if (x < L.ix0 + L.namedW) {
+    const i = Math.max(0, Math.min(channels.length - 1, Math.floor((x - L.ix0) / L.pitch)));
+    const a = channels[i]; out.zone = "named"; out.a = a; out.i = i;
+    const s = segAt(a, t); out.seg = s;
+    if (s) { const y0 = yAt(Math.min(s.end, NOW)), y1 = yAt(s.start); out.rect = [chX(i) - L.cw / 2, Math.max(L.TOP, y0), L.cw, Math.max(2, Math.min(L.BOT, y1) - Math.max(L.TOP, y0))]; }
+    return out;
+  }
+  if (x < L.cx0 - L.sep / 2) { out.zone = "neck"; return out; }
+  out.zone = "cistern"; return out;
+}
+function tipHtml(h) {
+  const near = 7 / V.k;
+  const when = `<div class="when">${hm(h.t)}${h.t < NOW - 60 ? `, ${dur(NOW - h.t)} before ${NOW === LIVE_NOW ? "now" : "the replayed moment"}` : ""}</div>`;
+  if (h.zone === "gutter") return `<h3>${hm(h.t)}</h3><p class="q">Click to replay the fleet as it stood at ${hm(h.t)}.</p>`;
+  if (h.zone === "named") {
+    const a = h.a, s = h.seg;
+    let html = `<h3>${a.name}</h3>${when}`;
+    if (!s) return html + `<p class="q">No sign of this session yet.</p>`;
+    const span = `${hm(s.start)} to ${hm(Math.min(s.end, NOW))}, ${dur(Math.min(s.end, NOW) - s.start)}`;
+    html += `<p class="${s.state === "waiting_you" ? "amb" : ""}">${STATE_WORDS[s.state]}${s.note && (s.state === "working" || s.state === "tool_wait") ? ` <span class="q">(${s.note})</span>` : ""}</p><p class="q">${span}</p>`;
+    if (s.coarse && (s.state === "working" || s.state === "idle")) html += `<p class="q">Coarse log: this engine records only when it started and stopped.</p>`;
+    const calls = a.act.get(Math.floor(h.t / 300) * 300);
+    if (calls) html += `<p class="q">${calls} tool calls in these 5 minutes</p>`;
+    const evs = a.events.filter((e) => MARK_KINDS.includes(e.kind) && Math.abs(e.at - h.t) < near);
+    for (const e of evs.slice(0, 4)) html += `<p>${markSvg(e.kind)} ${({ commit: "Commit", pr_open: "PR opened", pr_merge: "PR merged", ci_red: "CI went red" })[e.kind]} <span class="q">${e.label || ""} at ${hm(e.at)}</span></p>`;
+    return html;
+  }
+  if (h.zone === "neck") {
+    const hd = holds.filter((x) => x.start <= h.t && x.end > h.t);
+    const q = waits.filter((w) => w.start <= h.t && w.end > h.t);
+    let html = `<h3>Heavy lock</h3>${when}`;
+    html += hd.length ? hd.map((x) => `<p>Held by ${nameOf(x.agent_id)} <span class="q">(${x.target}, ${dur(x.end - x.start)})</span></p>`).join("") : `<p class="q">Open: nobody holding the lock.</p>`;
+    if (q.length) {
+      const names = [...new Set(q.map((w) => nameOf(w.agent_id)))];
+      html += `<p>${q.length} queued: <span class="q">${names.slice(0, 6).join(", ")}${names.length > 6 ? ` and ${names.length - 6} more` : ""}</span></p>`;
+    }
+    html += `<p class="q">A hold is the whole tool call, so it can run long. Lock use by agy and Copilot is not recorded.</p>`;
+    return html;
+  }
+  const cnt = {}; const working = [];
+  for (const a of cistern) { const s = segAt(a, h.t); if (!s || s.state === "ended" || s.state === "done") continue; cnt[s.state] = (cnt[s.state] || 0) + 1; if (s.state === "working") working.push(a.title); }
+  const n = Object.values(cnt).reduce((x, y) => x + y, 0);
+  let html = `<h3>Headless and delegate runs</h3>${when}`;
+  if (!n) return html + `<p class="q">None running.</p>`;
+  html += `<p>${n} running</p>`;
+  for (const k of ["working", "lock_wait", "tool_wait", "error"]) if (cnt[k]) html += `<p class="q">${cnt[k]} ${({ working: "working", lock_wait: "queued for the lock", tool_wait: "waiting on a tool", error: "stopped on an error" })[k]}</p>`;
+  if (working.length) html += `<p class="q">Working: ${working.slice(0, 4).join(", ")}${working.length > 4 ? ` and ${working.length - 4} more` : ""}</p>`;
+  return html;
+}
+function showTip(h) {
+  if (!h) { tip.hidden = true; return; }
+  tip.innerHTML = tipHtml(h); tip.hidden = false;
+  const r = tip.getBoundingClientRect();
+  let x = h.x + 18, y = h.y + 14;
+  if (x + r.width > L.W - 8) x = h.x - r.width - 18;
+  if (y + r.height > L.H - 8) y = h.y - r.height - 14;
+  tip.style.left = Math.max(4, x) + "px"; tip.style.top = Math.max(4, y) + "px";
+}
+
+// ---------- input ----------
+let drag = null;
+cv.addEventListener("pointerdown", (e) => { drag = { y: e.offsetY, x: e.offsetX, moved: 0 }; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener("pointermove", (e) => {
+  if (drag) {
+    const dy = e.offsetY - drag.y; drag.moved += Math.abs(dy) + Math.abs(e.offsetX - drag.x); drag.y = e.offsetY; drag.x = e.offsetX;
+    if (drag.moved > 4) { cv.classList.add("dragging"); panPx(-dy); hover = null; showTip(null); request(); return; }
+  }
+  if (e.pointerType === "touch") return;
+  hover = hitAt(e.offsetX, e.offsetY); kbd = null; showTip(hover); request();
+});
+cv.addEventListener("pointerup", (e) => {
+  const was = drag; drag = null; cv.classList.remove("dragging");
+  if (!was || was.moved > 4) return;
+  const h = hitAt(e.offsetX, e.offsetY);
+  if (!h) return;
+  if (e.pointerType === "touch") { hover = h; showTip(h); }
+  if (h.zone === "gutter") setRead(h.t);
+  else if (h.zone === "named") togglePin(h.a.id);
+  else if (h.zone === "cistern") togglePin("cistern");
+  request();
+});
+cv.addEventListener("pointerleave", () => { hover = null; showTip(null); request(); });
+cv.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  if (e.ctrlKey || e.metaKey) zoomAt(e.offsetY, Math.exp(-e.deltaY * 0.0025));
+  else panPx(e.deltaY * (e.deltaMode === 1 ? 16 : 1));
+  if (hover) { hover = hitAt(hover.x, hover.y); showTip(hover); }
+  request();
+}, { passive: false });
+function kbdMove(dx, dy) {
+  if (!kbd) kbd = { x: chX(0), y: L.TOP + 20 };
+  const zones = [...channels.map((_, i) => chX(i)), L.ncx, (L.cx0 + L.cx1) / 2];
+  let zi = zones.findIndex((z) => Math.abs(z - kbd.x) < 2); if (zi < 0) zi = 0;
+  zi = Math.max(0, Math.min(zones.length - 1, zi + dx));
+  let y = kbd.y + dy;
+  if (y > L.BOT - 4) { panPx(y - (L.BOT - 4)); y = L.BOT - 4; }
+  if (y < L.TOP + 2) { panPx(y - (L.TOP + 2)); y = L.TOP + 2; }
+  if (dirty) { clampView(); renderStatic(); dirty = false; }
+  kbd = hitAt(zones[zi], y) || { x: zones[zi], y };
+  hover = null; showTip(kbd.zone ? kbd : null); request();
+}
+cv.addEventListener("keydown", (e) => {
+  const k = e.key;
+  if (k === "w" || k === "W") zoomAt(kbd ? kbd.y : L.TOP + 40, 1.35);
+  else if (k === "s" || k === "S") zoomAt(kbd ? kbd.y : L.TOP + 40, 1 / 1.35);
+  else if (k === "a" || k === "A" || k === "PageUp") panPx(-(L.BOT - L.TOP) * 0.4);
+  else if (k === "d" || k === "D" || k === "PageDown") panPx((L.BOT - L.TOP) * 0.4);
+  else if (k === "ArrowDown") return kbdMove(0, 12), e.preventDefault();
+  else if (k === "ArrowUp") return kbdMove(0, -12), e.preventDefault();
+  else if (k === "ArrowLeft") return kbdMove(-1, 0), e.preventDefault();
+  else if (k === "ArrowRight") return kbdMove(1, 0), e.preventDefault();
+  else if (k === "Enter" && kbd && kbd.zone) { if (kbd.zone === "named") togglePin(kbd.a.id); else if (kbd.zone === "cistern") togglePin("cistern"); }
+  else if ((k === "r" || k === "R") && kbd && kbd.t) setRead(kbd.t);
+  else if (k === "Home") { V.topT = NOW; dirty = true; }
+  else if (k === "f" || k === "F") fitDay();
+  else if (k === "Escape") { if (pinned) togglePin(pinned); else if (NOW !== LIVE_NOW) setRead(LIVE_NOW); kbd = null; showTip(null); }
+  else return;
+  e.preventDefault(); request();
+});
+document.getElementById("zin").onclick = () => { zoomAt(L.TOP + 40, 1.5); request(); };
+document.getElementById("zout").onclick = () => { zoomAt(L.TOP + 40, 1 / 1.5); request(); };
+document.getElementById("fit").onclick = () => { fitDay(); request(); };
+document.getElementById("tonow").onclick = () => { V.topT = NOW; dirty = true; request(); };
+document.getElementById("wall").onclick = (e) => e.preventDefault();
+function togglePin(id) { pinned = pinned === id ? null : id; dirty = true; request(); }
+function setRead(t) {
+  NOW = Math.round(t); orderChannels(); buildRim();
+  const k = V.k; V.topT = NOW; V.k = k; dirty = true;
+  drops = []; rings = []; dropSequence(); renderReading(); request();
+}
+window.addEventListener("resize", () => { if (!D) return; const k = V.k, fit = Math.abs(V.k - fitK()) < 1e-9; layout(); if (fit) V.k = fitK(); else V.k = k; dirty = true; request(); });
+
+// ---------- the ledger ----------
+const $ = (id) => document.getElementById(id);
+function overlap(s, e, a, b) { return Math.max(0, Math.min(e, b) - Math.max(s, a)); }
+function swatch(state, a) {
+  const c = mkCanvas(52, 32), g = c.getContext("2d"); g.scale(2, 2);
+  g.fillStyle = "#0b0a09"; g.fillRect(0, 0, 26, 16);
+  drawState(g, state, 4, 0, 18, 16, a, false);
+  if (state === "working") { g.fillStyle = g.createPattern(TEX.flowA, "repeat"); g.fillRect(4, 0, 18, 16); }
+  return c;
+}
+function coarseSwatch() { const c = swatch("working"); const g = c.getContext("2d"); g.setTransform(2, 0, 0, 2, 0, 0); g.fillStyle = g.createPattern(TEX.coarse, "repeat"); g.fillRect(4, 0, 18, 16); return c; }
+function renderAside() {
+  const vt = Math.min(NOW, tAt(L.TOP)), vb = Math.max(W0, tAt(L.BOT));
+  // 1. who needs you
+  const asking = channels.map((a) => ({ a, s: chState(a) })).filter((x) => x.s.state === "waiting_you");
+  const nd = $("needs");
+  nd.classList.toggle("on", asking.length > 0);
+  if (asking.length) {
+    nd.innerHTML = `<div class="sec"><h2>Needs you</h2>${asking.map(({ a, s }) => `
+      <div class="asker"><div class="face">${a.fig ? `<img src="${a.fig}" alt="">` : ""}</div>
+      <div><div class="who">${a.name}</div><div class="how">has waited ${dur(NOW - s.since)}</div><div class="what">asked a question at ${hm(s.since)}${a.repo && a.repo !== "private repo" ? ` in ${a.repo}` : ""}</div></div></div>`).join("")}</div>`;
+  } else {
+    let lastQ = null;
+    for (const a of channels) for (const s of a.segs) if (s.state === "waiting_you" && s.start < NOW && (!lastQ || s.start > lastQ.s.start)) lastQ = { a, s };
+    nd.innerHTML = `<div class="sec"><h2>Needs you</h2><p class="calm"><strong>No one is waiting on you.</strong>${lastQ ? ` ${lastQ.a.name} last asked at ${hm(lastQ.s.start)} and had an answer in ${dur(Math.min(lastQ.s.end, NOW) - lastQ.s.start)}.` : ""}</p></div>`;
+  }
+  // 2. what happened in view
+  const cnt = { commit: 0, pr_open: 0, pr_merge: 0, ci_red: 0 };
+  for (const a of allAgents) for (const e of a.events) if (e.at >= vb && e.at <= vt && e.kind in cnt) cnt[e.kind]++;
+  const started = allAgents.filter((a) => a.segs[0].start >= vb && a.segs[0].start <= vt).length;
+  const prAt = (t) => { let v = D.reviews[0][1]; for (const [rt, n] of D.reviews) { if (rt > t) break; v = n; } return v; };
+  $("inview").innerHTML = `<h2>What happened<small>${spanLabel(vb, vt)}</small></h2>
+    <div class="tally">
+      <div><b>${cnt.commit}</b><span>${markSvg("commit")}commits</span></div>
+      <div><b>${cnt.pr_open}</b><span>${markSvg("pr_open")}PRs opened</span></div>
+      <div><b>${cnt.pr_merge}</b><span>${markSvg("pr_merge")}merged</span></div>
+      <div><b>${cnt.ci_red}</b><span>${markSvg("ci_red")}CI red</span></div>
+    </div>
+    <p class="foot">${started} sessions and runs started. Open PRs went from ${prAt(vb)} to ${prAt(vt)}.</p>`;
+  // 3. where time went
+  const lost = { lock_wait: 0, tool_wait: 0, waiting_you: 0, error: 0 }; const lockRuns = new Set();
+  for (const a of allAgents) for (const s of a.segs) if (s.state in lost) { const o = overlap(s.start, s.end, vb, vt); lost[s.state] += o; if (o && s.state === "lock_wait") lockRuns.add(a.id); }
+  let qmax = 0, qat = 0;
+  const pts = [];
+  for (const w of waits) { if (w.end < vb || w.start > vt) continue; pts.push([Math.max(w.start, vb), 1], [Math.min(w.end, vt), -1]); }
+  pts.sort((x, y) => x[0] - y[0] || x[1] - y[1]); let q = 0;
+  for (const [t, d] of pts) { q += d; if (q > qmax) { qmax = q; qat = t; } }
+  const mx = Math.max(...Object.values(lost), 1);
+  const row = (k, label, cls) => `<span class="sw" data-s="${k}"></span><span class="lbl">${label}</span><span class="val">${lost[k] ? dur(lost[k]) : "none"}</span><span class="bar"><i class="${cls}" style="width:${(lost[k] / mx) * 100}%"></i></span>`;
+  $("lost").innerHTML = `<h2>Where time went<small>agent time</small></h2>
+    <div class="lost">${row("lock_wait", "Queued for the heavy lock", "lock")}${row("tool_wait", "Waiting on long tool calls", "")}${row("waiting_you", "Waiting on you", "you")}${row("error", "Stopped on API errors", "err")}</div>
+    <p class="foot">${qmax ? `${lockRuns.size} ${lockRuns.size === 1 ? "agent" : "agents"} queued for the lock. The longest queue was ${qmax} deep at ${hm(qat)}.` : "No one queued for the lock in this span."}</p>`;
+  $("lost").querySelectorAll(".sw").forEach((el) => el.replaceWith(swatch(el.dataset.s)));
+  // 4. gone still
+  const stale = [];
+  for (const a of channels) {
+    const s = chState(a);
+    if (["done", "idle", "ended"].includes(s.state) && NOW - s.since > 3600) stale.push({ a, s });
+  }
+  const cisLast = Math.max(...cistern.map((a) => lastActive(a).end).filter((e) => e <= NOW), 0);
+  $("stale").innerHTML = `<h2>Gone still</h2>${stale.length || cisLast ? `<ul class="stale">${stale.map(({ a, s }) => `<li><button data-id="${a.id}" data-t="${s.since}"><b>${a.name}</b> <span>${s.state === "done" ? "done" : s.state === "idle" ? "idle" : "ended"} at ${hm(s.since)}, still for ${dur(NOW - s.since)}</span></button></li>`).join("")}${cisLast && NOW - cisLast > 3600 ? `<li><button data-id="cistern" data-t="${cisLast}"><b>Headless runs</b> <span>last ended at ${hm(cisLast)}, none for ${dur(NOW - cisLast)}</span></button></li>` : ""}</ul>` : `<p class="calm">Every channel moved in the last hour.</p>`}`;
+  $("stale").querySelectorAll("button").forEach((b) => b.onclick = () => {
+    pinned = b.dataset.id; const t = +b.dataset.t;
+    if (yAt(t) > L.BOT - 30) V.topT = t + (L.BOT - L.TOP) * 0.7 / V.k;
+    dirty = true; request();
+  });
+  // 5. pinned
+  const pn = $("pin");
+  pn.hidden = !pinned;
+  if (!pinned) pn.innerHTML = "";
+  else if (pinned === "cistern") {
+    const runs = cistern.filter((a) => a.segs[0].start <= vt && lastActive(a).end >= vb).map((a) => {
+      let lw = 0, err = 0; for (const s of a.segs) { if (s.state === "lock_wait") lw += s.end - s.start; if (s.state === "error") err++; }
+      return { a, lw, err, end: lastActive(a) };
+    }).sort((x, y) => y.lw - x.lw);
+    pn.innerHTML = `<h2>Headless and delegate runs<small>${runs.length} in view</small></h2>
+      <ul class="runs">${runs.slice(0, 9).map((r) => `<li><span>${r.a.title}</span><span>${r.lw ? `lock ${dur(r.lw)}` : `${dur(r.end.end - r.a.segs[0].start)}`}${r.end.state === "error" ? ", ended on error" : ""}</span></li>`).join("")}</ul>
+      ${runs.length > 9 ? `<p class="hint">and ${runs.length - 9} more, sorted by time queued for the lock</p>` : ""}`;
+  } else {
+    const a = channels.find((x) => x.id === pinned) || byId.get(pinned)?.a;
+    if (!a) { pn.innerHTML = ""; return; }
+    const tot = {}; for (const s of a.segs) tot[s.state] = (tot[s.state] || 0) + overlap(s.start, s.end, vb, vt);
+    const ev = { commit: 0, pr_open: 0, pr_merge: 0 }; for (const e of a.events) if (e.at >= vb && e.at <= vt && e.kind in ev) ev[e.kind]++;
+    const s = chState(a);
+    pn.innerHTML = `<h2>${a.name}<small>pinned</small></h2>
+      <dl><dt>Card</dt><dd>${a.title}</dd><dt>Where</dt><dd>${a.repo || "no repo"}, ${a.engine}, ${a.account}</dd>
+      <dt>Now</dt><dd>${STATE_WORDS[s.state]}${s.state === "unborn" ? "" : ` for ${dur(NOW - s.since)}`}</dd>
+      <dt>In view</dt><dd>${["working", "waiting_you", "lock_wait", "tool_wait", "idle", "done"].filter((k) => tot[k] > 30).map((k) => `${SHORT[k]} ${dur(tot[k])}`).join(", ") || "nothing"}</dd>
+      <dt>Shipped</dt><dd>${ev.commit} commits, ${ev.pr_open} PRs opened, ${ev.pr_merge} merged</dd></dl>`;
+  }
+}
+function renderLegend() {
+  const items = [["working", "Flowing: working"], ["tool_wait", "Bubbles: long tool call"], ["lock_wait", "Dammed: lock queue"], ["waiting_you", "Amber: waiting on you"], ["idle", "Trickle: idle"], ["error", "Cracked: API error"], ["done", "Chalk: reported done"], ["ended", "Dry: session ended"]];
+  const marks = [["commit", "Commit"], ["pr_open", "PR opened"], ["pr_merge", "PR merged"], ["ci_red", "CI went red"]];
+  $("legend").innerHTML = `<h2>Reading the vessel</h2><p class="foot" style="margin:-2px 0 10px">The surface is now; each layer down is an hour older. Faster flow means more tool calls. Click a channel or a figure to pin it.</p><div class="legend">${items.map(([k, l]) => `<div><span class="sw" data-s="${k}"></span>${l}</div>`).join("")}<div><span class="sw" data-s="coarse"></span>Speckled: coarse log</div>${marks.map(([k, l]) => `<div>${markSvg(k)}${l}</div>`).join("")}</div>
+  <p class="gapnote">Not measured: lock use by agy and Copilot, and 19 test runs that ran in the background. A lock hold covers its whole tool call.</p>`;
+  $("legend").querySelectorAll(".sw").forEach((el) => el.replaceWith(el.dataset.s === "coarse" ? coarseSwatch() : swatch(el.dataset.s)));
+}
+function renderReading() {
+  const r = $("reading");
+  const live = NOW === LIVE_NOW;
+  r.classList.toggle("replay", !live);
+  r.innerHTML = live ? `<span>Surface at <strong>${hm(NOW)}</strong>, ${fmtDay.format(new Date(NOW * 1000))}</span>`
+    : `<span>Replaying <strong>${hm(NOW)}</strong></span> <button class="btn" id="back">Return to now</button>`;
+  if (!live) $("back").onclick = () => { setRead(LIVE_NOW); renderReading(); };
+}
+
+// ---------- boot ----------
+(async function boot() {
+  buildTextures();
+  let res;
+  for (const p of ["../data/fleet-day.local.json", "data/fleet-day.local.json", "../data/fleet-day.demo.json"]) { try { res = await fetch(p); if (res.ok) break; } catch (e) { res = null; } }
+  if (!res || !res.ok) { wrap.innerHTML = `<p style="padding:40px;color:#edeae7">The fleet's day file is missing. Rebuild it with data/extract.py.</p>`; return; }
+  load(await res.json());
+  await Promise.all([document.fonts.load("600 12px Cinzel"), document.fonts.load("600 12px Inter")]).catch(() => {});
+  layout(); fitDay();
+  renderLegend(); renderReading();
+  const at = new URLSearchParams(location.search).get("at");
+  if (at && /^\d\d:\d\d$/.test(at)) {
+    for (let t = Math.floor(W1 / 60) * 60; t > W0; t -= 60) if (hm(t) === at) { setRead(t); break; }
+  } else dropSequence();
+  request();
+  if (REDUCED) frame(0);
+})();
+</script>
+</body>
+</html>
