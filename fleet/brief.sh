@@ -146,13 +146,15 @@ fi
 # one (that label is agy or copilot, or the name starts agy- or copilot-) is
 # refused while the review queue is at its cap (review-cap.sh).
 if grep -qiE 'gh pr create' -- "$body"; then
-  engine=$(grep -oE -- "(--label|-l)[ =][\"']?([A-Za-z0-9:._-]+,)*engine:(agy|copilot|opus|sonnet)" "$body" | head -n1 | sed 's/.*engine://')
+  # Every engine the body's labels name: one free engine among them makes it a
+  # free-engine brief, whichever comes first.
+  engine=$(grep -oE -- "(--label|-l)[ =][\"']?([A-Za-z0-9:._-]+,)*engine:(agy|copilot|opus|sonnet)" "$body" | sed 's/.*engine://' | sort -u)
   if [[ -z $engine ]]; then
     flog ERROR "brief refused: it opens a PR with no engine label" name="$name"
     err "brief $name opens a PR (gh pr create) without --label engine:<agy|copilot|opus|sonnet>; add the lane's engine label to that command; nothing written"
     exit 2
   fi
-  if [[ $engine == agy || $engine == copilot || $name == agy-* || $name == copilot-* ]]; then
+  if grep -qxE 'agy|copilot' <<<"$engine" || [[ $name == agy-* || $name == copilot-* ]]; then
     # shellcheck source=fleet/review-cap.sh
     . "$here/review-cap.sh"
     review_cap_gate "brief $name" || exit "$?"

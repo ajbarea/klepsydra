@@ -11,7 +11,7 @@ REVIEW_QUEUE_PY=${REVIEW_QUEUE_PY:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")
 
 # review_cap_gate WHAT: 0 when a free-engine job that opens a PR may start;
 # else 3 (the queue is at or over the cap) or 4 (GitHub cannot be read), with
-# the count, the cap and the PRs counted in the fleet log and on stderr.
+# the count, the cap and the oldest PRs counted in the fleet log and on stderr.
 review_cap_gate() { # WHAT (for the log: "delegate draft", "brief agy-619", ...)
   local what=$1 out rc count cap list
   out=$(python3 -I "$REVIEW_QUEUE_PY" cap)
@@ -20,7 +20,9 @@ review_cap_gate() { # WHAT (for the log: "delegate draft", "brief agy-619", ...)
     0) return 0 ;;
     3)
       count=$(jq -r .count <<<"$out") cap=$(jq -r .cap <<<"$out")
-      list=$(jq -r '[.prs[] | "\(.repo)#\(.number) (\(.engine), \(.age_days)d)"] | join(", ")' <<<"$out")
+      # The oldest five by name; `fleet prs` lists the rest.
+      list=$(jq -r '.prs as $p | ([$p[:5][] | "\(.repo)#\(.number) (\(.engine), \(.age_days)d)"] | join(", "))
+        + (if ($p | length) > 5 then " and \(($p | length) - 5) more" else "" end)' <<<"$out")
       flog WARN "review cap: free-engine job refused" job="$what" count="$count" cap="$cap" prs="$list" source="$(jq -r .source <<<"$out")"
       err "refused: $count free-engine PRs wait for review, at or over the cap of $cap (FLEET_REVIEW_CAP): $list."
       err "Review and merge or close some (fleet prs lists them per engine), or give this job to Opus; read-only jobs (delegate research, review, ci) still run."

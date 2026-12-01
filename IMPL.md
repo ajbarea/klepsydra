@@ -1,35 +1,33 @@
-# IMPL: #588 one command for every allowance (branch headless-588-usage)
+# IMPL: #618 review-queue cap (branch feat/618-review-cap)
 
-Issue: https://github.com/ajbarea/klepsydra/issues/588 (11-30 scope comment)
+Issue: https://github.com/ajbarea/klepsydra/issues/618
 
 ## Slice
-`fleet accounts [--json]` shows every allowance the fleet routes on: the
-Claude folders and agy as before, Copilot's AI credits this month, and the
-ldqis API credit (balance, and spend per workspace cap).
+Refuse new free-engine (agy, Copilot) PR jobs while `FLEET_REVIEW_CAP` (10)
+of their PRs wait for review; label every fleet PR `engine:<x>`; show the
+queue in `fleet accounts` and the review cost per engine in `fleet prs`.
 
-## Done (11-30)
-- fleet/accounts.sh takes the subcommand over from fleet/fleet. Records first,
-  then text or `--json`. agy's windows lose main's trailing comma.
-- Copilot: GitHub's `ai_credit/usage` (premium requests replaced 06-01);
-  `premium_request/usage` only when the credits are empty and it has rows.
-  Allowance not in any API: `FLEET_COPILOT_ALLOWANCE` gives room, else unknown.
-- API: no Admin API for the credit balance or expiry (claude-code#111609), so
-  unknown. Spend per workspace from cost_report, names from workspaces, caps
-  from spend_limits (beta), only when `ant auth status` shows `org:admin`;
-  else `unknown: needs ant auth login --admin --profile ldqis`.
-- Bounds: one 10 s deadline for both network readers, inner timeouts with
-  slack, the reader's process tree killed at the deadline. Token on curl's
-  stdin only.
-- Tests: fleet/test_accounts.sh (`make test-accounts`, CI step), stubs serve
-  fleet/fixtures (GitHub and the 403 live; Admin API 200s docs-shaped).
-  12 guard mutants each red.
-- Review r1 (fresh Opus): 5 Should-fix, all fixed (fallback unit, fallback
-  error, argv size via --slurpfile, usage line, curl's reason on no answer,
-  timeout slack).
+## Done (12-01)
+- Headless commit (rebased on main ee2decc, clean): review_queue.py (one
+  GraphQL read of the active sisters, 120 s cache, fail closed),
+  review-cap.sh gate, `fleet prs`, gates in `delegate --kind draft` and
+  `fleet brief`, doctor's unlabelled warning, brief tail + headless rule 7.
+- Opus pass: the cap counts a PR whenever any engine label is agy/copilot and
+  whoever opened it (cloud Copilot agent, Opus takeover); unknown engine:<x>
+  ignored; cache versioned (CACHE_V); doctor/--unlabelled only for PRs opened
+  since 2026-12-01 (LABELS_SINCE); brief.sh checks every label, not the first;
+  `fleet accounts` gains a review-queue line (third network source, same
+  deadline); docs/fleet.md routing row says `fleet prs --cap` before a free
+  worker.
+- Tests: test_review_cap.sh 47/47, test_accounts.sh 49/49; 19/19 refusal
+  mutants red (scratch harness mutants.py, see PR).
+- Live: labels created; 22 open agy/Copilot PRs backfilled from worktree +
+  HEPH.md evidence; `fleet prs --cap` exits 3.
 
 ## Next
-- Verify r2 (fresh Opus): fixes hold; only a flaky timing bound, loosened. PR open; CI runs every fleet shard.
+- PR, independent Opus review rounds until clean.
+- #639 (`fleet launch --engine`) must call `review_cap_gate` (comment there).
 
 ## Verify
-- `make test-accounts`, `bash scripts/shellcheck.sh -x fleet/accounts.sh fleet/test_accounts.sh fleet/fleet`
-- Live: `fleet accounts` and `fleet accounts --json`.
+`bash fleet/test_review_cap.sh`; `bash fleet/test_accounts.sh`;
+`make test-delegate`; `fleet prs --cap; echo $?` (live).

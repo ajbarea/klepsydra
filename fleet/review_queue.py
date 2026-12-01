@@ -4,16 +4,19 @@
     review_queue.py cap        JSON: the free-engine PRs waiting for review and the cap;
                                exit 0 under the cap, 3 at or over it, 4 when GitHub cannot be read
     review_queue.py report     JSON: per engine, open PRs, median age and review rounds
-    review_queue.py unlabelled JSON: open fleet PRs with no engine:<x> label
+    review_queue.py unlabelled JSON: github_user's open PRs opened since LABELS_SINCE
+                               with no engine:<x> label
     review_queue.py labels     create the missing engine:<x> labels in every active sister
 
 Sisters are the `status = "active"` entries of ~/.claude/techne.toml
 (FLEET_TECHNE_TOML); each is `<github_user>/<name>`, or its `repo = "owner/name"`.
 One GraphQL call reads every sister; a good read is cached for FLEET_REVIEW_CAP_TTL
 seconds (default 120) in $FLEET_STATE/review-queue-<mode>.json, a failed one never.
-A PR counts when it is open and authored by github_user: fleet lanes push as AJ, so
-Dependabot and outside contributors never count. A draft counts too: an engine's
-draft waits for review like any other. FLEET_REVIEW_CAP sets the cap (default 10).
+A PR is the fleet's when it carries an engine:<x> label, whoever opened it (a cloud
+Copilot agent opens as itself), or when github_user opened it; Dependabot and outside
+contributors never count. It counts against the cap when any of its engine labels is
+a free engine's, so a free-engine PR an Opus session took over still waits. A draft
+counts too. FLEET_REVIEW_CAP sets the cap (default 10).
 """
 
 from __future__ import annotations
@@ -45,6 +48,11 @@ VERDICT = re.compile(
 )
 NOT_OPUS = re.compile(r"first[- ]pass|by (agy|copilot)\b", re.I)
 ROUND_NO = re.compile(r"\bround[- ]?(\d+)\b", re.I)
+# The engine-label rule's first day (#618): an older PR's engine is not on record,
+# so `unlabelled` (and fleet doctor) asks a label only of PRs opened since.
+LABELS_SINCE = "2026-12-01T00:00:00Z"
+# The cache's row shape; a cache of another shape is read again.
+CACHE_V = 2
 
 
 def fail(msg: str, code: int = 4) -> None:
@@ -104,7 +112,7 @@ def read(mode: str) -> dict:
     try:
         if time.time() - cache.stat().st_mtime < ttl:
             data = json.loads(cache.read_text())
-            if data.get("repos_asked") == repos:
+            if data.get("v") == CACHE_V and data.get("repos_asked") == repos:
                 data["source"] = "cache"
                 return data
     except (OSError, ValueError):
@@ -154,12 +162,17 @@ def read(mode: str) -> dict:
         if conn["pageInfo"]["hasNextPage"]:
             fail(f"{repo} has over 100 open PRs; the queue cannot be counted")
         for pr in conn["nodes"]:
-            if ((pr.get("author") or {}).get("login") or "") != user:
+            # Only the four engine labels: an unknown engine:<x> names no engine.
+            engines = sorted(
+                {
+                    n["name"][len("engine:") :]
+                    for n in pr["labels"]["nodes"]
+                    if n["name"].startswith("engine:")
+                }
+                & set(ENGINES)
+            )
+            if not engines and ((pr.get("author") or {}).get("login") or "") != user:
                 continue
-            labels = [n["name"] for n in pr["labels"]["nodes"]]
-            engines = [
-                lab.split(":", 1)[1] for lab in labels if lab.startswith("engine:")
-            ]
             created = datetime.fromisoformat(pr["createdAt"].replace("Z", "+00:00"))
             row = {
                 "repo": repo.split("/")[1],
@@ -170,6 +183,8 @@ def read(mode: str) -> dict:
                 "engine": engines[0]
                 if len(engines) == 1
                 else ("mixed" if engines else ""),
+                "free": any(e in FREE for e in engines),
+                "created_at": pr["createdAt"],
                 "age_days": round((now - created).total_seconds() / 86400, 1),
             }
             if full:
@@ -179,6 +194,7 @@ def read(mode: str) -> dict:
                 )
             prs.append(row)
     data = {
+        "v": CACHE_V,
         "repos_asked": repos,
         "skipped": skipped,
         "prs": prs,
@@ -213,9 +229,7 @@ def cap() -> None:
     except ValueError:
         fail("FLEET_REVIEW_CAP is not a number")
     data = read("cap")
-    free = sorted(
-        (p for p in data["prs"] if p["engine"] in FREE), key=lambda p: -p["age_days"]
-    )
+    free = sorted((p for p in data["prs"] if p["free"]), key=lambda p: -p["age_days"])
     over = len(free) >= limit
     print(
         json.dumps(
@@ -261,7 +275,9 @@ def report() -> None:
 
 def unlabelled() -> None:
     data = read("cap")
-    rows = [p for p in data["prs"] if p["engine"] in ("", "mixed")]
+    rows = [
+        p for p in data["prs"] if p["engine"] == "" and p["created_at"] >= LABELS_SINCE
+    ]
     print(
         json.dumps({"prs": rows, "source": data["source"], "skipped": data["skipped"]})
     )

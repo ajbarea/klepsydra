@@ -60,7 +60,8 @@ EOF
 chmod +x "$FLEET_GH"
 
 # reply SPEC...: a GraphQL reply for sisters one, two and gone (gone: NOT_FOUND).
-# SPEC is REPO:ENGINE[:AUTHOR[:DAYS[:COMMENT|COMMENT...]]], ENGINE "-" for none, "a+b" for two labels.
+# SPEC is REPO:ENGINE[:AUTHOR[:AGE[:COMMENT|COMMENT...]]], ENGINE "-" for none, "a+b" for
+# two labels; AGE is days (default 1) or a date (YYYY-MM-DD) the PR was opened.
 reply() {
   python3 -I - "$@" >"$work/reply.json" <<'PY'
 import json, sys
@@ -70,7 +71,8 @@ for n, spec in enumerate(sys.argv[1:], 1):
     f = spec.split(":", 4) + [""] * 4
     repo, eng, author, days, comments = f[0], f[1], f[2] or "aj", f[3] or "1", f[4]
     labels = [] if eng == "-" else [{"name": "engine:" + e} for e in eng.split("+")]
-    created = (datetime.now(timezone.utc) - timedelta(days=float(days))).strftime("%Y-%m-%dT%H:%M:%SZ")
+    when = datetime.fromisoformat(days + "T00:00:00+00:00") if "-" in days else datetime.now(timezone.utc) - timedelta(days=float(days))
+    created = when.strftime("%Y-%m-%dT%H:%M:%SZ")
     repos[repo].append({"number": n, "title": f"pr {n}", "url": f"https://github.com/aj/{repo}/pull/{n}",
         "createdAt": created, "isDraft": False, "author": {"login": author},
         "labels": {"nodes": labels + [{"name": "bug"}]},
@@ -82,9 +84,10 @@ data["r2"] = None
 print(json.dumps({"data": data, "errors": [{"type": "NOT_FOUND", "path": ["r2"], "message": "Could not resolve"}]}))
 PY
 }
-# free N: N free-engine PRs (agy and Copilot, both repos) plus PRs that never count.
+# free N: N free-engine PRs (agy and Copilot, both repos) plus PRs that never count:
+# Opus and Sonnet, unlabelled ones, Dependabot's and an outsider's, an unknown engine.
 free() {
-  local -a s=(one:opus two:sonnet one:-:aj one:agy:dependabot two:copilot:someone)
+  local -a s=(one:opus two:sonnet one:-:aj one:-:dependabot two:-:someone one:gemini)
   local i
   for ((i = 0; i < $1; i++)); do s+=("$( ((i % 2)) && echo two:copilot || echo one:agy)"); done
   reply "${s[@]}"
@@ -96,7 +99,7 @@ echo "a task" >"$work/task.md"
 
 echo "cap: under, at and over"
 free 9
-check "9 free-engine PRs: under the cap of 10, counting only agy and Copilot by aj" "$(q cap | jq -c '[.count, .cap, .refuse, .skipped]'; echo "rc ${PIPESTATUS[0]}")" '[9,10,false,["aj/gone"]]
+check "9 free-engine PRs: under the cap of 10, counting only agy and Copilot labels" "$(q cap | jq -c '[.count, .cap, .refuse, .skipped]'; echo "rc ${PIPESTATUS[0]}")" '[9,10,false,["aj/gone"]]
 rc 0'
 check "fleet prs --cap says so" "$(bash "$here/prs.sh" --cap 2>&1; echo "rc $?")" "ok: 9 free-engine PRs wait for review, under the cap of 10
 rc 0"
@@ -108,8 +111,9 @@ rc 3'
 out=$(dl --kind draft 2>&1); r=$?
 check "at the cap a draft is refused with exit 3" "$r" 3
 check "the refusal names the count, the cap and the PRs" "$(has "$out" "refused: 10 free-engine PRs wait for review, at or over the cap of 10 (FLEET_REVIEW_CAP): one#")" yes
+check "naming the oldest five and how many more" "$(grep -c -- ' and 5 more\.$' <<<"$out")" 1
 check "and says how to proceed" "$(has "$out" "Review and merge or close some (fleet prs lists them per engine), or give this job to Opus")" yes
-check "the log line is structured: count, cap, PRs, job" "$(tail -n1 "$FLEET_LOG" | jq -c '[.level, .target, .message, .count, .cap, .job, (.prs | test("two#[0-9]+ \\(copilot, "))]')" \
+check "the log line is structured: count, cap, PRs, job" "$(tail -n1 "$FLEET_LOG" | jq -c '[.level, .target, .message, .count, .cap, .job, (.prs | test("^(one|two)#[0-9]+ \\((agy|copilot), [0-9.]+d\\), .* and 5 more$"))]')" \
   '["WARN","fleet::delegate","review cap: free-engine job refused","10","10","delegate draft",true]'
 check "nothing reached an engine" "$(n "$FLEET_STATE"/delegate/*)" "$lanes"
 free 11
@@ -117,6 +121,8 @@ check "11: over the cap, refused" "$(rc dl --kind draft)" 3
 check "FLEET_REVIEW_CAP=12 admits it" "$(FLEET_REVIEW_CAP=12 q cap | jq .refuse)" false
 check "a cap that is not a number fails closed" "$(FLEET_REVIEW_CAP=ten rc q cap)" 4
 check "fleet prs --cap over the cap: exit 3" "$(rc bash "$here/prs.sh" --cap)" 3
+reply one:agy two:copilot:copilot-swe-agent one:agy+opus two:opus one:-:aj
+check "a cloud Copilot agent's PR and a free-engine PR Opus took over both count" "$(q cap | jq -c '[.count, ([.prs[].number] | sort)]')" '[3,[1,2,3]]'
 
 echo "read-only jobs are never refused"
 echo down >"$work/gh-mode"
@@ -174,6 +180,8 @@ body '-l "engine:copilot"'
 check "a Copilot brief (-l, quoted) at the cap is refused" "$(rc brief w4)" 3
 body "--label engine:opus"
 check "a brief named agy-* is a free-engine brief whatever its label" "$(rc brief agy-w5)" 3
+printf 'Review: gh pr create --label engine:opus\nThen your own: gh pr create --label engine:agy\n' >"$work/body.md"
+check "a brief whose labels name Opus first and agy later is a free-engine brief" "$(rc brief w8) $(n "$FLEET_STATE"/task-w8.src)" "3 0"
 printf 'Read the logs and report.\n' >"$work/body.md"
 check "a free-engine brief that opens no PR is written" "$(rc brief agy-w6)" 0
 free 3
@@ -189,12 +197,13 @@ check "agy: 2 PRs, median age 3 days, 5 rounds (2 verdicts; one comment naming R
 check "every engine row, unlabelled and mixed last" "$(jq -c '[.engines[] | [.engine, .open, .rounds_total]]' <<<"$rep")" '[["agy",2,5],["opus",1,0],["unlabelled",1,1],["mixed",1,0]]'
 check "the text report has a row per engine" "$(bash "$here/prs.sh" | awk 'NR > 1 && !/^skipped/ { print $1, $2 }' | paste -sd,)" "agy 2,opus 1,unlabelled 1,mixed 1"
 check "and names the sister with no GitHub repo" "$(bash "$here/prs.sh" | tail -n1)" "skipped (no GitHub repo): aj/gone"
-check "fleet prs --unlabelled lists the PRs with no single engine label" "$(bash "$here/prs.sh" --unlabelled | cut -f1 | paste -sd' ')" "one#5 two#4"
+reply one:agy:aj:0.2 two:-:aj:0.2 one:-:aj:2026-11-20 two:-:dependabot:0.2 one:agy+opus:aj:0.2 one:-:aj:0.1
+check "fleet prs --unlabelled: aj's PRs with no engine label, opened since the rule began" "$(bash "$here/prs.sh" --unlabelled | cut -f1 | paste -sd' ')" "one#6 two#2"
 check "an unknown flag: usage, exit 2" "$(rc bash "$here/prs.sh" --bogus)" 2
 
 echo "fleet doctor: open PRs with no engine label"
 doc() { FLEET_PRS=1 FLEET_DOCTOR_PRS_TTL=0 FLEET_SOCK="rc-test-$$" FLEET_SYSTEMCTL=false FLEET_CURL=false FLEET_TAILSCALE=false timeout 120 bash "$here/doctor.sh" 2>/dev/null | grep 'engine labels'; }
-check "doctor warns and lists them" "$(doc)" "warn engine labels: 2 open PRs carry no engine:<x> label: one#5 two#4 (label each: gh pr edit N -R OWNER/REPO --add-label engine:<x>)"
+check "doctor warns and lists them" "$(doc)" "warn engine labels: 2 open PRs carry no engine:<x> label: one#6 two#2 (label each: gh pr edit N -R OWNER/REPO --add-label engine:<x>)"
 reply one:agy two:copilot
 check "every PR labelled: ok" "$(doc)" "ok   engine labels: every open fleet PR names its engine"
 echo down >"$work/gh-mode"
