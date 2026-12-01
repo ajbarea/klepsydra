@@ -71,7 +71,7 @@ reply() {
   python3 -I - "$@" >"$work/reply.json" <<'PY'
 import json, sys
 from datetime import datetime, timedelta, timezone
-repos = {"one": [], "two": []}
+repos = {"one": [], "two": [], "lab": []}
 for n, spec in enumerate(sys.argv[1:], 1):
     f = spec.split(":", 4) + [""] * 4
     repo, eng, author, days, comments = f[0], f[1], f[2] or "aj", f[3] or "1", f[4]
@@ -86,7 +86,7 @@ for n, spec in enumerate(sys.argv[1:], 1):
 data = {f"r{i}": {"nameWithOwner": f"aj/{r}", "pullRequests": {"pageInfo": {"hasNextPage": False}, "nodes": repos[r]}}
         for i, r in enumerate(["one", "two"])}
 data["r2"] = None
-data["r3"] = {"nameWithOwner": "labs/lab", "pullRequests": {"pageInfo": {"hasNextPage": False}, "nodes": []}}
+data["r3"] = {"nameWithOwner": "labs/lab", "pullRequests": {"pageInfo": {"hasNextPage": False}, "nodes": repos["lab"]}}
 print(json.dumps({"data": data, "errors": [{"type": "NOT_FOUND", "path": ["r2"], "message": "Could not resolve"}]}))
 PY
 }
@@ -202,6 +202,8 @@ free 10
 : >"$work/hook-calls"
 out=$(hk agy 'git push -u origin b && gh pr create --fill --label "bug,engine:agy" --assignee aj')
 check "at the cap it is denied: one JSON decision, the count and what to do" "$(jq -c '[.decision, (.reason | startswith("refused: 10 free-engine PRs wait for review")), (.reason | test("Stop here: push the branch, leave the PR unopened"))]' <<<"$out")" '["deny",true,true]'
+# The card's update runs after the decision, in the background: up to 5 s for it.
+for (( i = 0; i < 50; i++ )); do [[ -s $work/hook-calls ]] && break; sleep 0.1; done
 check "and the card still sees the call" "$(jq -r '.tool_input.command' "$work/hook-calls" 2>/dev/null | grep -c 'gh pr create')" 1
 check "gh -R REPO pr new counts as opening one" "$(deny "$(hk agy 'gh -R aj/one pr new --label engine:agy')" | cut -c1-8)" refused:
 check "a PR with no engine label is denied, even under the cap" "$(free 3; deny "$(hk agy 'gh pr create --fill')")" "label the PR with the engine that wrote it: add --label engine:agy to gh pr create (klepsydra#618)"
@@ -217,6 +219,66 @@ free 10
 check "Copilot's shape gets Copilot's decision" "$(hk copilot 'gh pr create --label engine:copilot' | jq -c '[.permissionDecision, (.permissionDecisionReason | startswith("refused: 10"))]')" '["deny",true]'
 check "fleet missing: denied, never waved through" "$(deny "$(KLEPSYDRA_FLEET_CMD=$work/no-fleet hk agy 'gh pr create --label engine:agy')" | cut -c1-48)" "refused: the review queue could not be checked ("
 
+echo "the gate reads a command as a shell splits it"
+# shellcheck source=hooks/klepsydra-pr-gate.sh
+. "$here/../hooks/klepsydra-pr-gate.sh"
+while IFS='|' read -r want c; do
+  check "$want: $c" "$(pr_classify agy "$c")" "$want"
+done <<'EOF'
+create-labelled|gh pr create --fill --label engine:agy
+create-labelled|gh pr create --label "bug, engine:agy" --title t
+create-labelled|gh pr create -lengine:agy
+create-labelled|gh pr create --label=Engine:AGY
+create-labelled|gh -R aj/one pr new -l engine:agy
+create-labelled|gh pr -R aj/one create --label engine:agy
+create-labelled|GH_REPO=aj/one command /usr/bin/gh pr create --label engine:agy
+create-labelled|timeout 30 gh pr create --label engine:agy
+create-unlabelled|gh pr create --fill
+create-unlabelled|gh pr create --title "engine:agy" --body "engine:agy"
+create-unlabelled|gh pr create --fill # --label engine:agy
+create-unlabelled|gh pr create --label engine:opus
+create-unlabelled|bash -c 'cd x && gh pr create --fill'
+create-unlabelled|bash -lc "gh pr create"
+create-unlabelled|eval gh pr create --fill
+create-unlabelled|"gh" pr create
+create-unlabelled|gh pr create --label engine:agy; gh pr create --fill
+api-write|gh api repos/aj/one/pulls -f title=x -f head=b -f base=main
+api-write|gh api -X POST repos/aj/one/pulls --input body.json
+api-write|gh api repos/aj/one/pulls -ftitle=x
+api-write|gh api graphql -f query='mutation { createPullRequest(input: {}) { clientMutationId } }'
+none|gh pr view 3
+none|gh pr list --state open
+none|gh pr create --help
+none|gh api repos/aj/one/pulls
+none|gh api repos/aj/one/pulls/3/comments -f body=x
+none|git commit -m "never run gh pr create here"
+none|echo gh pr create
+none|grep -rn "gh pr create" docs
+none|gh issue create --label engine:agy
+EOF
+check "a line continuation is one command" "$(pr_classify agy $'git push && gh \\\n  pr create --fill')" create-unlabelled
+mkdir -p "$work/nopy" && printf '#!/bin/sh\nexit 1\n' >"$work/nopy/python3" && chmod +x "$work/nopy/python3"
+check "a command the gate cannot read (python3 fails) is held, not waved through" "$(PATH="$work/nopy:$PATH" pr_gate agy 'gh pr create --label engine:agy')" "this command could not be read for the review cap, so it does not run (klepsydra#618)"
+check "an unclosed quote is read word by word" "$(pr_classify agy 'gh pr create --title "oops')" create-unlabelled
+out=$(free 10; jq -cn '{sessionId: "s1", toolName: "bash", toolArgs: ({command: "gh pr create --label engine:copilot"} | tojson)}' |
+  KLEPSYDRA_FLEET_CMD="$here/fleet" bash "$here/../hooks/klepsydra-pr-gate.sh" copilot)
+check "Copilot's own hook (the gate alone) denies in Copilot's shape" "$(jq -c '[.permissionDecision, (.permissionDecisionReason | startswith("refused: 10"))]' <<<"$out")" '["deny",true]'
+check "and says nothing on any other call" "$(jq -cn '{toolName: "bash", toolArgs: ({command: "gh pr view 3"} | tojson)}' | bash "$here/../hooks/klepsydra-pr-gate.sh" copilot | wc -c)" 0
+mkdir -p "$work/lonehook"; cp "$here/../hooks/klepsydra-engine.sh" "$work/lonehook/"
+check "the gate file missing beside the agy hook: a PR call is denied, not waved through" "$(jq -cn '{conversationId: "s1", toolCall: {name: "run_command", args: {CommandLine: "gh pr create --label engine:agy"}}}' |
+  KLEPSYDRA_FLEET_HOOK="$work/fleet-hook.sh" bash "$work/lonehook/klepsydra-engine.sh" agy PreToolUse | jq -r .decision)" deny
+check "the live agy payload's shape (captured 12-01) is read" "$(pr_payload_command '{"toolInput":{"CommandLine":"gh pr create --fill","WaitMsBeforeAsync":5000,"toolSummary":"Run gh pr create"}}')" "gh pr create --fill"
+
+echo "fleet install registers the gate for both engines"
+mkdir -p "$work/inst/copilot" "$work/inst/gemini/config"
+FLEET_HOOK_DIR="$work/inst/claude" COPILOT_HOME="$work/inst/copilot" GEMINI_CONFIG_DIR="$work/inst/gemini/config" FLEET_LIVE_CONF=0 \
+  bash "$here/install.sh" --hooks --force --no-cutover >/dev/null 2>&1
+check "the gate is copied beside the agy hook" "$(cmp -s "$here/../hooks/klepsydra-pr-gate.sh" "$work/inst/claude/klepsydra-pr-gate.sh" && echo same)" same
+check "Copilot's preToolUse runs the gate alone" "$(jq -r '.version, .hooks.preToolUse[0].bash' "$work/inst/copilot/hooks/klepsydra-review-cap.json")" "1
+test -f ~/.claude/klepsydra-pr-gate.sh || exit 0; bash ~/.claude/klepsydra-pr-gate.sh copilot"
+check "agy's PreToolUse waits long enough for the gate (15 s)" "$(jq '.klepsydra.PreToolUse[0].hooks[0].timeout' "$work/inst/gemini/config/hooks.json")" 15
+check "no Copilot folder: none is made" "$(rm -rf -- "${work:?}/inst/copilot"; FLEET_HOOK_DIR="$work/inst/claude" COPILOT_HOME="$work/inst/copilot" GEMINI_CONFIG_DIR="$work/inst/gemini/config" FLEET_LIVE_CONF=0 bash "$here/install.sh" --hooks --force --no-cutover >/dev/null 2>&1; [[ -e $work/inst/copilot ]] && echo made || echo none)" none
+
 echo "fleet prs: review cost per engine"
 reply "one:agy:aj:2:Round 1 at abc: 2 Blocking|**Not clean**: 1 Should-fix|First-pass review by agy (read-only)|Independent review by copilot: 2 leads|Merged main in" \
   "two:agy:aj:4:Independent review, three rounds. Round 1 found 2, round 2 found 1, Round 3 clean." \
@@ -226,8 +288,8 @@ check "agy: 2 PRs, median age 3 days, 5 rounds (2 verdicts; one comment naming R
 check "every engine row, unlabelled and mixed last" "$(jq -c '[.engines[] | [.engine, .open, .rounds_total]]' <<<"$rep")" '[["agy",2,5],["opus",1,0],["unlabelled",1,1],["mixed",1,0]]'
 check "the text report has a row per engine" "$(bash "$here/prs.sh" | awk 'NR > 1 && !/^skipped/ { print $1, $2 }' | paste -sd,)" "agy 2,opus 1,unlabelled 1,mixed 1"
 check "and names the sister with no GitHub repo" "$(bash "$here/prs.sh" | tail -n1)" "skipped (no GitHub repo): aj/gone"
-reply one:agy:aj:0.2 two:-:aj:0.2 one:-:aj:2026-11-20 two:-:dependabot:0.2 one:agy+opus:aj:0.2 one:-:aj:0.1
-check "fleet prs --unlabelled: aj's PRs with no engine label, opened since the rule began" "$(bash "$here/prs.sh" --unlabelled | cut -f1 | paste -sd' ')" "one#6 two#2"
+reply one:agy:aj:0.2 two:-:aj:0.2 one:-:aj:2026-11-20 two:-:dependabot:0.2 one:agy+opus:aj:0.2 one:-:aj:0.1 lab:-:aj:0.1
+check "fleet prs --unlabelled: aj's PRs with no engine label, opened since the rule began, never a team repo's" "$(bash "$here/prs.sh" --unlabelled | cut -f1 | paste -sd' ')" "one#6 two#2"
 check "an unknown flag: usage, exit 2" "$(rc bash "$here/prs.sh" --bogus)" 2
 
 echo "fleet doctor: open PRs with no engine label"

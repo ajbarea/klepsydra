@@ -13,6 +13,9 @@ work=$(mktemp -d)
 export TZ=America/New_York # the fixtures' times are AJ's
 export FLEET_SOCK="fleet-test-$$" FLEET_STATE="$work/state" FLEET_SESSION=fleet
 export FLEET_HOOK_DIR="$work/claude" # never the real ~/.claude
+# Nor the host's engine configs, where install.sh writes agy's and Copilot's
+# hooks (#618): folders of the suite's that do not exist.
+export GEMINI_CONFIG_DIR="$work/no-gemini/config" FLEET_COPILOT_HOOKS="$work/no-copilot/hooks"
 # Never the host's browsers: the resume service reaps none unless a case asks (#379).
 # Never AJ's keryx: the resume service skips voices, and voices.sh finds no keryx
 # and reads a private keryx config, unless a case hands it a stub (#273).

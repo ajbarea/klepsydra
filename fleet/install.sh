@@ -87,6 +87,23 @@ if [[ -d ${gemini_config%/*} || -d $gemini_config ]]; then
   fi
 fi
 
+# Copilot CLI reads personal hooks from ~/.copilot/hooks/*.json ($COPILOT_HOME;
+# FLEET_COPILOT_HOOKS names that folder): its preToolUse runs the review cap's
+# gate alone (klepsydra#618). No Copilot folder, no hook.
+cop_hooks=${FLEET_COPILOT_HOOKS:-${COPILOT_HOME:-${HOME:-}/.copilot}/hooks}
+if [[ -d ${cop_hooks%/*} ]]; then
+  cop_src=$root/hooks/klepsydra-copilot.json cop_dest=$cop_hooks/klepsydra-review-cap.json
+  if (( dry )); then
+    printf 'would: configure Copilot hooks in %s\n' "$cop_dest"
+  elif ! cmp -s -- "$cop_src" "$cop_dest"; then
+    if mkdir -p -- "${cop_dest%/*}" && cp -- "$cop_src" "$cop_dest.tmp.$$" && mv -f -- "$cop_dest.tmp.$$" "$cop_dest"; then
+      ilog INFO "installed Copilot hooks" file="$cop_dest"
+    else
+      failed=1
+    fi
+  fi
+fi
+
 # A running fleet server read its conf when it started, so it never sees a new
 # hook: tmux-conf.sh has it read the installed conf now (#290). Off in the
 # suite, which tests the script itself (FLEET_LIVE_CONF=0).

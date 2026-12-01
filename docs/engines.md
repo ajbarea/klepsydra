@@ -136,31 +136,30 @@ each engine's review cost visible.
 
 **Engine labels.** Every PR a fleet lane opens carries `engine:agy`,
 `engine:copilot`, `engine:opus` or `engine:sonnet`. The brief tail and the
-headless rules say so; the agy hook denies an agy `gh pr create` without
-`engine:agy`; `fleet doctor` lists AJ's open PRs opened since 2026-12-01 with
+headless rules say so; the engine hooks deny an agy or Copilot `gh pr create`
+whose `--label` values lack its engine; `fleet doctor` lists AJ's open PRs opened since 2026-12-01 with
 none (an older PR's engine is not on record). `fleet prs --labels` creates
 the four labels in every active solo sister and skips those that exist.
 
 **The cap.** At `FLEET_REVIEW_CAP` (default 10) open PRs across the active
 sisters with an `engine:agy` or `engine:copilot` label (beside any other,
-whoever opened them), no free engine opens another. The agy hook
-(`hooks/klepsydra-engine.sh`, whoever started the session) runs `fleet prs --cap` before a `gh pr create` and denies it with the
-count and the oldest PRs; the worker pushes its branch and stops. A `gh api`
-write to `/pulls` is denied, since it cannot carry the label. `fleet delegate
---kind draft` is refused too, and a worker started by hand checks `fleet prs
---cap` first (exit 0 go, 3 full, 4 unknown). `fleet accounts` shows the queue
-on its last line. Read-only jobs and rebases are never refused; they drain the
-queue. When GitHub cannot be read, a new PR is refused: an unknown queue counts
-as full. One GraphQL call reads every sister; the hook reads it fresh, the
-rest cache it 120 s (`FLEET_REVIEW_CAP_TTL`). A hard limit on open PRs makes
-review capacity, not authoring speed, set the pace
+whoever opened them), no free engine opens another. Each engine's pre-tool
+hook runs `hooks/klepsydra-pr-gate.sh` on every shell command, however the
+session started. It splits the command as a shell would (through `bash -c`,
+`eval` and env prefixes) and, before a `gh pr create`, runs `fleet prs --cap`
+fresh; over the cap it denies the call with the count and the oldest PRs, and
+the worker pushes its branch and stops. A `gh api` write to `/pulls` or the
+`createPullRequest` mutation is denied, since neither carries the label.
+`fleet delegate --kind draft` is refused too. `fleet accounts` shows the
+queue. Read-only jobs and rebases are never refused. When GitHub cannot be
+read, a new PR is refused. Outside the hook the read is cached 120 s
+(`FLEET_REVIEW_CAP_TTL`). A hard limit on open PRs makes review capacity, not
+authoring speed, set the pace
 ([Big Agile](https://big-agile.com/blog/you-moved-the-bottleneck),
 [AlterSquare](https://altersquare.io/blog/ai-agents-open-dozens-prs-code-review-burden-teams-underestimate)).
-The deny is agy's documented hook decision
-([agent hooks](https://ai.google.dev/gemini-api/docs/agent-hooks)); the
-adapter answers Copilot's shape too
-([Copilot CLI hooks](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-hooks-reference)),
-though nothing registers Copilot's hooks yet.
+Both engines honour a hook's deny
+([agent hooks](https://ai.google.dev/gemini-api/docs/agent-hooks),
+[Copilot CLI hooks](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-hooks-reference)).
 
 **Review cost decides routing.** `fleet prs` prints, per engine label, the open
 PRs, their median age and the Opus review rounds: the verdict comments
@@ -299,7 +298,7 @@ Guard mutants, first sweep (`test_delegate.sh`, 16 hand mutants: each Copilot fl
 
 `hooks/klepsydra-engine.sh` converts agy and Copilot hook payloads to the Claude Code event shape consumed by `hooks/klepsydra-fleet.sh`: session-file creation, state transitions and lifecycle handling therefore remain shared across harnesses. It also stamps `engine: "agy"` or `engine: "copilot"` into the session file so the wall cards display the engine badge.
 
-The agy configuration in `hooks/klepsydra-agy.json` registers `SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, and `Stop` to feed `klepsydra-engine.sh`. `fleet install` merges it into `~/.gemini/config/hooks.json`. The adapter also maps Copilot's `sessionStart`, `userPromptSubmitted`, `preToolUse`, `postToolUse`, `agentStop` and `sessionEnd`. Nothing in this repo registers those.
+The agy configuration in `hooks/klepsydra-agy.json` registers `SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, and `Stop` to feed `klepsydra-engine.sh`. `fleet install` merges it into `~/.gemini/config/hooks.json`. The adapter also maps Copilot's `sessionStart`, `userPromptSubmitted`, `preToolUse`, `postToolUse`, `agentStop` and `sessionEnd`; nothing registers those for cards yet. For the review cap, `fleet install` writes `~/.copilot/hooks/klepsydra-review-cap.json`, whose `preToolUse` runs `klepsydra-pr-gate.sh copilot` alone.
 
 On `PostToolUse`, the fleet hook (and, for agy, the adapter) also keeps the newest thing the agent said as `said`, so a working card shows it until the turn's reply replaces it (#410).
 

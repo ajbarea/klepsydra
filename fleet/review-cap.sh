@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # review-cap.sh: the review-queue cap (#618), sourced after lib.sh by fleet
-# delegate --kind draft and fleet prs --cap; the agy hook runs `fleet prs --cap`
-# before a free engine opens a PR (hooks/klepsydra-engine.sh). Free engines open
+# delegate --kind draft and fleet prs --cap; the engines' hooks run `fleet prs --cap`
+# before a free engine opens a PR (hooks/klepsydra-pr-gate.sh). Free engines open
 # PRs faster than Opus reviews them; at FLEET_REVIEW_CAP (default 10) open agy
 # and Copilot PRs across the active sisters, no new one is admitted until the
 # queue drains. Read-only jobs never come here. When GitHub cannot be read the

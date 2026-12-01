@@ -110,8 +110,9 @@ def read(mode: str) -> dict:
     cache = state / f"review-queue-{'full' if full else 'lite'}.json"
     try:
         ttl = int(os.environ.get("FLEET_REVIEW_CAP_TTL", "120"))
+        gh_timeout = int(os.environ.get("FLEET_REVIEW_CAP_TIMEOUT", "30"))
     except ValueError:
-        fail("FLEET_REVIEW_CAP_TTL is not a number")
+        fail("FLEET_REVIEW_CAP_TTL or FLEET_REVIEW_CAP_TIMEOUT is not a number")
     user, repos = sisters()
     try:
         if 0 <= time.time() - cache.stat().st_mtime < ttl:
@@ -132,7 +133,7 @@ def read(mode: str) -> dict:
             ],
             capture_output=True,
             text=True,
-            timeout=int(os.environ.get("FLEET_REVIEW_CAP_TIMEOUT", "30")),
+            timeout=gh_timeout,
         )
     except (OSError, subprocess.TimeoutExpired) as e:
         fail(f"GitHub cannot be read: {e}")
@@ -226,7 +227,8 @@ def rounds(bodies: list[str]) -> int:
         if not VERDICT.match(first) or NOT_OPUS.search(first):
             continue
         n += 1
-        top = max([top] + [int(m) for m in ROUND_NO.findall(b)])
+        # A round past 20 is a typo or another number, not a review round.
+        top = max([top] + [int(m) for m in ROUND_NO.findall(b) if int(m) <= 20])
     return max(n, top)
 
 
@@ -282,8 +284,12 @@ def report() -> None:
 
 def unlabelled() -> None:
     data = read("cap")
+    # A team repo's labels are its team's: no fleet label is asked of its PRs.
+    solo = {r.split("/")[1] for r in sisters(team=False)[1]}
     rows = [
-        p for p in data["prs"] if p["engine"] == "" and p["created_at"] >= LABELS_SINCE
+        p
+        for p in data["prs"]
+        if p["engine"] == "" and p["created_at"] >= LABELS_SINCE and p["repo"] in solo
     ]
     print(
         json.dumps({"prs": rows, "source": data["source"], "skipped": data["skipped"]})
@@ -317,7 +323,8 @@ def labels() -> None:
         if p.returncode:
             failed.append(repo)
             continue
-        have = {x["name"] for x in json.loads(p.stdout or "[]")}
+        # GitHub's label names ignore case: Engine:Agy is engine:agy.
+        have = {x["name"].lower() for x in json.loads(p.stdout or "[]")}
         for e in ENGINES:
             if f"engine:{e}" in have:
                 continue
