@@ -362,7 +362,7 @@ case ${1:-} in
     [[ ${2:-} =~ $NAME_RE && -f $HDIR/$2/job.json ]] &&
       [[ $(jq -r .state "$HDIR/$2/job.json" 2>/dev/null) == running ]] || { err "--run takes a job fleet headless has just set up"; exit 2; }
     run_job "$2"; exit ;;
-  -h | --help) sed -n '3,4p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h | --help) sed -n 's/^#   \(fleet headless .*\)/usage: \1/p' "$0"; exit 0 ;;
   '') usage ;;
   -*) fleet_unknown_opt "$1" "usage: fleet headless NAME BRIEF [OPTIONS] | fleet headless --status" ;;
 esac
