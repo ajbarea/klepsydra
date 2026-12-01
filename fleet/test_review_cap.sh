@@ -256,6 +256,61 @@ none|echo gh pr create
 none|grep -rn "gh pr create" docs
 none|gh issue create --label engine:agy
 EOF
+# Differential: each command runs in real bash against stub gh, git, cat, grep
+# and nice; the gate must say "opens a PR" exactly when bash ran gh pr create.
+mkdir -p "$work/diffbin"
+printf '#!/bin/sh\nfor a; do [ "$a" = --help ] && exit 0; done\n[ "$1" = pr ] && { [ "$2" = create ] || [ "$2" = new ]; } && echo PRCREATE >>"%s"\nexit 0\n' "$work/diff.log" >"$work/diffbin/gh"
+printf '#!/bin/sh\nexit 0\n' | tee "$work/diffbin/git" "$work/diffbin/cat" "$work/diffbin/grep" >/dev/null
+printf '#!/bin/sh\nexec "$@"\n' >"$work/diffbin/nice"
+chmod +x "$work/diffbin/"*
+agree=0 total=0 differ=""
+while IFS= read -r line; do
+  c=$(printf '%b' "$line")
+  : >"$work/diff.log"
+  (cd "$work" && PATH="$work/diffbin:$PATH" timeout 5 bash -c "$c" >/dev/null 2>&1)
+  ran=$([[ -s $work/diff.log ]] && echo yes || echo no)
+  said=$([[ $(pr_classify agy "$c") == create-* ]] && echo yes || echo no)
+  total=$((total + 1))
+  if [[ $ran == "$said" ]]; then agree=$((agree + 1)); else differ+=" [$line: bash $ran, gate $said]"; fi
+done <<'EOF'
+gh pr create --fill
+git push\ngh pr create --fill
+git push # note\ngh pr create --fill
+git checkout -b fix#12 && gh pr create --fill
+if git push; then gh pr create --fill; fi
+{ gh pr create --fill; }
+for r in a; do gh pr create --fill; done
+! gh pr create --fill
+x=`gh pr create --fill`
+echo "$(gh pr create --fill)"
+url=$(gh pr create --fill)
+nice gh pr create --fill
+while true; do gh pr create --fill; break; done
+case x in x) gh pr create --fill;; esac
+f() { gh pr create --fill; }; f
+gh pr create --fill || echo failed
+true && gh pr create --fill
+gh pr create --fill 2>&1 | cat
+gh pr create --fill >out.txt
+>out.txt gh pr create --fill
+2>/dev/null gh pr create --fill
+GH_REPO=aj/one gh pr create --fill
+command gh pr create --fill
+echo gh pr create --fill
+git commit -m "gh pr create later"
+cat <<'EOF2'\ngh pr create --fill\nEOF2
+cat <<-X\n\tgh pr create\n\tX
+grep -rn "gh pr create" .
+gh pr create --help
+echo '$(gh pr create --fill)'
+# gh pr create --fill
+true # && gh pr create
+EOF
+check "the gate agrees with bash on every command ($total)" "$agree${differ}" "$total"
+check "a label before a redirect is still a label" "$(pr_classify agy 'gh pr create --label engine:agy>out.txt')" create-labelled
+check "a mid-word # is no comment" "$(pr_classify agy 'gh pr create --title fix#1 --label engine:agy')" create-labelled
+mkdir -p "$work/nopy" && printf '#!/bin/sh\nexit 1\n' >"$work/nopy/python3" && chmod +x "$work/nopy/python3"
+check "an edit whose text names gh pr create is no shell call (python3 never asked)" "$(PATH="$work/nopy:$PATH" pr_gate_payload agy '{"toolInput":{"Path":"notes.md","CodeContent":"run gh pr create later"}}' | wc -c)" 0
 check "a line continuation is one command" "$(pr_classify agy $'git push && gh \\\n  pr create --fill')" create-unlabelled
 mkdir -p "$work/nopy" && printf '#!/bin/sh\nexit 1\n' >"$work/nopy/python3" && chmod +x "$work/nopy/python3"
 check "a command the gate cannot read (python3 fails) is held, not waved through" "$(PATH="$work/nopy:$PATH" pr_gate agy 'gh pr create --label engine:agy')" "this command could not be read for the review cap, so it does not run (klepsydra#618)"

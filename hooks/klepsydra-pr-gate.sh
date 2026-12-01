@@ -9,17 +9,24 @@
 #                                           the engine's deny decision, or nothing
 # klepsydra-engine.sh sources it for agy, whose PreToolUse hook feeds the card too.
 
-# What a shell command does about PRs, as a shell would split it (python's shlex):
-# api-write, create-unlabelled, create-labelled or none, the worst of its
-# commands, looking inside bash -c, sh -c and eval and past env prefixes,
-# command/env/sudo/timeout and a path to gh.
+# What a shell command does about PRs, read as bash splits it: api-write,
+# create-unlabelled, create-labelled or none, the worst of its commands, on any
+# line, inside $(...), backticks, bash -c, sh -c and eval, past the shell's
+# grammar (if, {, !, ...), env prefixes, wrappers (command, env, sudo, nice,
+# timeout, ...) and a path to gh; comments and here-document bodies are text.
 pr_classify() { # ENGINE COMMAND
   python3 -I - "$1" "$2" <<'PY'
-import os, re, shlex, sys
+import os, re, sys
 
 eng, cmd = sys.argv[1], sys.argv[2]
-SEP = set(";&|()\n")
-WRAP = {"command", "env", "sudo", "exec", "nohup", "time", "timeout", "xargs", "builtin"}
+SEP = "\x00"  # a command boundary: newline ; & | ( ) and their doubles
+WRAP = {"command", "env", "sudo", "doas", "exec", "nohup", "time", "timeout",
+        "xargs", "builtin", "nice", "ionice", "stdbuf"}
+# Words that start no command: the shell's own grammar.
+RESERVED = {"if", "then", "else", "elif", "fi", "do", "done", "while", "until",
+            "{", "}", "!", "esac", "function", "coproc", "[[", "]]"}
+# A segment headed by one of these runs no command of its own (for x in ...).
+HEADS = {"for", "case", "select"}
 RANK = {"none": 0, "create-labelled": 1, "create-unlabelled": 2, "api-write": 3}
 # gh options that take the next word as their value (gh api and gh pr create).
 VALUED = {
@@ -31,26 +38,138 @@ VALUED = {
 }
 
 
-def words(s):
-    lx = shlex.shlex(s.replace("\\\n", " "), posix=True, punctuation_chars=";&|()")
-    lx.whitespace_split = True
-    try:
-        return list(lx)
-    except ValueError:  # an unclosed quote: read it word by word
-        return s.split()
+def close_paren(s, i):
+    """The index of the ) that closes the ( at s[i], past quotes; len(s) if none."""
+    depth, q = 0, ""
+    while i < len(s):
+        c = s[i]
+        if q:
+            if c == "\\" and q == '"':
+                i += 1
+            elif c == q:
+                q = ""
+        elif c in "'\"":
+            q = c
+        elif c == "\\":
+            i += 1
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return len(s)
+
+
+def scan(s):
+    """The words of s as bash splits them, SEP between commands, and the text
+    of every $(...) and `...` in it (run too, so classified apart). Comments,
+    here-document bodies and redirections with their targets are dropped."""
+    out, subs, cur, i, n = [], [], None, 0, len(s)
+    skip_target, heredocs = False, []
+
+    def flush():
+        nonlocal cur, skip_target
+        if cur is not None:
+            if skip_target:
+                skip_target = False
+            else:
+                out.append(cur)
+        cur = None
+
+    def sub_at(i):  # $( or ` at i: the substitution's text and the index past it
+        if s[i] == "`":
+            j = s.find("`", i + 1)
+            j = n if j < 0 else j
+            return s[i + 1:j], j + 1
+        j = close_paren(s, i + 1)
+        return s[i + 2:j], j + 1
+
+    while i < n:
+        c = s[i]
+        if c == "\\":
+            if i + 1 < n and s[i + 1] == "\n":
+                i += 2
+                continue
+            cur = (cur or "") + s[i + 1:i + 2]
+            i += 2
+        elif c == "'":
+            j = s.find("'", i + 1)
+            j = n if j < 0 else j
+            cur = (cur or "") + s[i + 1:j]
+            i = j + 1
+        elif c == '"':
+            i, buf = i + 1, ""
+            while i < n and s[i] != '"':
+                if s[i] == "\\" and i + 1 < n:
+                    buf, i = buf + s[i + 1], i + 2
+                elif s[i] == "`" or s.startswith("$(", i):
+                    t, i = sub_at(i)
+                    subs.append(t)
+                    buf += "_"
+                else:
+                    buf, i = buf + s[i], i + 1
+            cur, i = (cur or "") + buf, i + 1
+        elif c == "`" or s.startswith("$(", i):
+            t, i = sub_at(i)
+            subs.append(t)
+            cur = (cur or "") + "_"
+        elif c == "#" and cur is None:
+            j = s.find("\n", i)
+            i = n if j < 0 else j
+        elif c in " \t\r":
+            flush()
+            i += 1
+        elif c == "\n":
+            flush()
+            out.append(SEP)
+            i += 1
+            for delim, strip in heredocs:  # here-document bodies are text, not commands
+                while i < n:
+                    j = s.find("\n", i)
+                    j = n if j < 0 else j
+                    line, i = s[i:j], j + 1
+                    if (line.lstrip("\t") if strip else line) == delim:
+                        break
+            heredocs = []
+        elif c in ";&|()":
+            flush()
+            out.append(SEP)
+            i += 1
+        elif c in "<>":
+            if cur is not None and cur.isdigit():
+                cur = None  # 2>&1: the fd number is no word
+            flush()
+            j = i
+            while j < n and s[j] in "<>&|-":
+                j += 1
+            op, i = s[i:j], j
+            if op.startswith("<<") and not op.startswith("<<<"):
+                while i < n and s[i] in " \t":
+                    i += 1
+                m = re.match(r"""(['"]?)([^\s'";&|<>()]+)\1""", s[i:])
+                if m:
+                    heredocs.append((m.group(2), op.endswith("-")))
+                    i += m.end()
+            else:
+                skip_target = True
+        else:
+            cur = (cur or "") + c
+            i += 1
+    flush()
+    return out, subs
 
 
 def commands(ws):
     cur = []
-    for w in ws:
-        if w and set(w) <= SEP:
+    for w in ws + [SEP]:
+        if w == SEP:
             if cur:
                 yield cur
             cur = []
         else:
             cur.append(w)
-    if cur:
-        yield cur
 
 
 def gh(args):
@@ -108,12 +227,17 @@ def gh(args):
 
 def classify(s, depth=0):
     worst = "none"
-    for c in commands(words(s)):
-        # Past VAR=value prefixes and wrappers (with their options and a duration).
+    ws, subs = scan(s)
+    verdicts = [classify(t, depth + 1) for t in subs] if depth < 4 else []
+    for c in commands(ws):
+        # Past the shell's grammar, VAR=value prefixes and wrappers (with their
+        # options and a duration).
         i, wrapped = 0, False
         while i < len(c):
             w = c[i]
-            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", w) or w in WRAP:
+            if w in RESERVED:
+                i += 1
+            elif re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", w) or w in WRAP:
                 wrapped = wrapped or w in WRAP
                 i += 1
             elif wrapped and w.startswith("-"):
@@ -122,7 +246,7 @@ def classify(s, depth=0):
                 i += 1
             else:
                 break
-        if i >= len(c):
+        if i >= len(c) or c[i] in HEADS:
             continue
         word, args, v = os.path.basename(c[i]), c[i + 1:], "none"
         if word == "gh":
@@ -134,6 +258,8 @@ def classify(s, depth=0):
                     break
         elif depth < 4 and word == "eval":
             v = classify(" ".join(args), depth + 1)
+        verdicts.append(v)
+    for v in verdicts:
         if RANK[v] > RANK[worst]:
             worst = v
     return worst
@@ -195,7 +321,11 @@ pr_gate_payload() {
       echo "jq is not installed, so the review cap cannot read this call (klepsydra#618)"
     return 0
   fi
-  pr_gate "$1" "$(pr_payload_command "$2")"
+  local cmd
+  cmd=$(pr_payload_command "$2")
+  # A call with no shell command (an edit, a read) opens no PR.
+  [[ -n $cmd ]] || return 0
+  pr_gate "$1" "$cmd"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then

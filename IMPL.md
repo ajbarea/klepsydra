@@ -27,10 +27,14 @@ shows in `fleet accounts`, the review cost per engine in `fleet prs`.
   r1 19/19, r2 28/28. test_fleet keeps install off real ~/.gemini, ~/.copilot.
 - Live: real agy and Copilot sessions ran gh pr create; the gate denied it
   with the real queue (22 vs 10). agy payload: plain `CommandLine`.
-- Review: r1 (1 Blocking, 5 Should-fix) and r2 (4 Should-fix) fixed.
+- Review: r1 (1 Blocking, 5 Should-fix), r2 (4 Should-fix), r3 (1 Blocking:
+  shlex read newlines as blanks) fixed. The gate now scans as bash does
+  (newlines, comments, heredocs, $(...), reserved words, redirects); a
+  differential test runs 32 commands in real bash with a stub gh and the gate
+  agrees on all. CI red on guards-reach (copilot.json unlisted): listed.
 
 ## Next
-- Round 3, fresh Opus reader; repeat until clean.
+- Round 4, fresh Opus reader; repeat until clean.
 - After merge: `fleet install --hooks` puts both hooks live.
 - ldqis/ldqis holds four engine labels from the headless run (needs-you).
 

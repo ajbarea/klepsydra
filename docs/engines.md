@@ -145,9 +145,8 @@ the four labels in every active solo sister and skips those that exist.
 sisters with an `engine:agy` or `engine:copilot` label (beside any other,
 whoever opened them), no free engine opens another. Each engine's pre-tool
 hook runs `hooks/klepsydra-pr-gate.sh` on every shell command, however the
-session started. It splits the command as a shell would (through `bash -c`,
-`eval` and env prefixes) and, before a `gh pr create`, runs `fleet prs --cap`
-fresh; over the cap it denies the call with the count and the oldest PRs, and
+session started. It reads the command as bash would and, before a `gh pr create`, runs
+`fleet prs --cap` fresh; over the cap it denies the call with the count and the oldest PRs, and
 the worker pushes its branch and stops. A `gh api` write to `/pulls` or the
 `createPullRequest` mutation is denied, since neither carries the label.
 `fleet delegate --kind draft` is refused too. `fleet accounts` shows the
@@ -157,7 +156,7 @@ read, a new PR is refused. Outside the hook the read is cached 120 s
 authoring speed, set the pace
 ([Big Agile](https://big-agile.com/blog/you-moved-the-bottleneck),
 [AlterSquare](https://altersquare.io/blog/ai-agents-open-dozens-prs-code-review-burden-teams-underestimate)).
-Both engines honour a hook's deny
+It holds an agent that follows its rules, not one trying to escape: a script it writes and then runs is not read. Both engines honour a hook's deny
 ([agent hooks](https://ai.google.dev/gemini-api/docs/agent-hooks),
 [Copilot CLI hooks](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-hooks-reference)).
 
