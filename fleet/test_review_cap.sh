@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests for the review-queue cap (#618): review_queue.py, review-cap.sh, `fleet prs`,
-# and the paths that ask it (fleet delegate --kind draft, fleet brief), against a
+# and the paths that ask it (fleet delegate --kind draft, the agy hook), against a
 # stub gh that serves a GraphQL reply this file writes. Starts no tmux server.
 # Run: make test-review-cap
 set -uo pipefail
@@ -37,6 +37,11 @@ status = "active"
 [[sisters]]
 name = "old"
 status = "backburner"
+[[sisters]]
+name = "lab"
+repo = "labs/lab"
+status = "active"
+kind = "team"
 EOF
 git -C "$work/repo" init -q && echo x >"$work/repo/f" && git -C "$work/repo" add f && git -C "$work/repo" -c user.name=t -c user.email=t@t commit -qm x
 
@@ -81,6 +86,7 @@ for n, spec in enumerate(sys.argv[1:], 1):
 data = {f"r{i}": {"nameWithOwner": f"aj/{r}", "pullRequests": {"pageInfo": {"hasNextPage": False}, "nodes": repos[r]}}
         for i, r in enumerate(["one", "two"])}
 data["r2"] = None
+data["r3"] = {"nameWithOwner": "labs/lab", "pullRequests": {"pageInfo": {"hasNextPage": False}, "nodes": []}}
 print(json.dumps({"data": data, "errors": [{"type": "NOT_FOUND", "path": ["r2"], "message": "Could not resolve"}]}))
 PY
 }
@@ -151,6 +157,17 @@ free 1
 jq '.data.r1 = null | .errors = []' "$work/reply.json" >"$work/r" && mv "$work/r" "$work/reply.json"
 check "a sister with no answer and no error: exit 4" "$(rc q cap)" 4
 check "no sister list: exit 4" "$(FLEET_TECHNE_TOML=$work/none rc q cap)" 4
+jq -c '.data |= map_values(null) | .errors = [range(4) | {type: "NOT_FOUND", path: ["r\(.)"], message: "Could not resolve"}]' "$work/reply.json" >"$work/r" && mv "$work/r" "$work/reply.json"
+check "every sister NOT_FOUND (a token that sees none): exit 4, not an empty queue" "$(q cap | jq -r .error | cut -c1-48; echo "rc ${PIPESTATUS[0]}")" "GitHub cannot be read: no active sister answered
+rc 4"
+check "a TTL that is not a number fails closed" "$(FLEET_REVIEW_CAP_TTL=soon rc q cap)" 4
+reply one:AGY two:Engine:Copilot
+jq '.data.r1.pullRequests.nodes[0].labels.nodes = [{"name": "Engine:Copilot"}] | .data.r0.pullRequests.nodes[0].labels.nodes = [{"name": "engine:AGY"}]' "$work/reply.json" >"$work/r" && mv "$work/r" "$work/reply.json"
+check "engine labels match in any case" "$(q cap | jq -c '[.count, [.prs[].engine]]')" '[2,["agy","copilot"]]'
+free 3
+: >"$work/gh-calls"
+bash "$here/prs.sh" --cap >/dev/null 2>&1
+check "fleet prs --cap reads GitHub once" "$(grep -c '^api graphql' "$work/gh-calls")" 1
 
 echo "the cache"
 free 2
@@ -165,28 +182,40 @@ FLEET_REVIEW_CAP_TTL=60 q cap >/dev/null
 check "a failed read is never cached" "$(n "$FLEET_STATE"/review-queue-*.json)" 0
 rm -f "$work/gh-mode"
 
-echo "fleet brief: the engine label and the cap"
-body() { printf 'Do the thing.\nThen: gh pr create --fill %s --assignee aj\n' "$1" >"$work/body.md"; }
-brief() { bash "$here/brief.sh" "$1" "$work/body.md"; }
-free 10
-body "--label enhancement"
-out=$(brief w1 2>&1); r=$?
-check "a brief that opens a PR with no engine label is refused" "$r $(has "$out" "without --label engine:<agy|copilot|opus|sonnet>") $(n "$FLEET_STATE"/task-w1.src)" "2 yes 0"
-body "--label engine:opus"
-check "an Opus brief over the cap is written" "$(rc brief w2) $(n "$FLEET_STATE"/task-w2.src)" "0 1"
-body "--label bug,engine:agy"
-check "an agy brief at the cap is refused" "$(rc brief w3) $(n "$FLEET_STATE"/task-w3.src)" "3 0"
-body '-l "engine:copilot"'
-check "a Copilot brief (-l, quoted) at the cap is refused" "$(rc brief w4)" 3
-body "--label engine:opus"
-check "a brief named agy-* is a free-engine brief whatever its label" "$(rc brief agy-w5)" 3
-printf 'Review: gh pr create --label engine:opus\nThen your own: gh pr create --label engine:agy\n' >"$work/body.md"
-check "a brief whose labels name Opus first and agy later is a free-engine brief" "$(rc brief w8) $(n "$FLEET_STATE"/task-w8.src)" "3 0"
-printf 'Read the logs and report.\n' >"$work/body.md"
-check "a free-engine brief that opens no PR is written" "$(rc brief agy-w6)" 0
+echo "the agy and Copilot hook: a PR opened over the cap is denied (#618)"
+# The fleet hook stub records the call and prints what the engine must never read.
+cat >"$work/fleet-hook.sh" <<EOF
+#!/usr/bin/env bash
+cat >>"$work/hook-calls"; echo; echo CARD-OUTPUT
+EOF
+hk() { # ENGINE COMMAND: the hook's stdout for a PreToolUse running COMMAND
+  local payload
+  if [[ $1 == agy ]]; then payload=$(jq -cn --arg c "$2" '{conversationId: "s1", toolCall: {name: "run_command", args: {CommandLine: $c}}}')
+  else payload=$(jq -cn --arg c "$2" '{sessionId: "s1", toolName: "bash", toolArgs: ({command: $c} | tojson)}'); fi
+  KLEPSYDRA_FLEET_HOOK="$work/fleet-hook.sh" KLEPSYDRA_FLEET_CMD="${KLEPSYDRA_FLEET_CMD:-$here/fleet}" \
+    bash "$here/../hooks/klepsydra-engine.sh" "$1" "$([[ $1 == agy ]] && echo PreToolUse || echo preToolUse)" <<<"$payload"
+}
+deny() { jq -r '.reason // .permissionDecisionReason // empty' 2>/dev/null <<<"$1" | head -n 1; } # OUT: the deny reason
 free 3
-body "--label engine:agy"
-check "under the cap an agy brief is written" "$(rc brief w7)" 0
+check "under the cap an agy PR with its label opens (the card's hook runs as before)" "$(hk agy 'gh pr create --fill --label engine:agy' | tail -n 1)" CARD-OUTPUT
+free 10
+: >"$work/hook-calls"
+out=$(hk agy 'git push -u origin b && gh pr create --fill --label "bug,engine:agy" --assignee aj')
+check "at the cap it is denied: one JSON decision, the count and what to do" "$(jq -c '[.decision, (.reason | startswith("refused: 10 free-engine PRs wait for review")), (.reason | test("Stop here: push the branch, leave the PR unopened"))]' <<<"$out")" '["deny",true,true]'
+check "and the card still sees the call" "$(jq -r '.tool_input.command' "$work/hook-calls" 2>/dev/null | grep -c 'gh pr create')" 1
+check "gh -R REPO pr new counts as opening one" "$(deny "$(hk agy 'gh -R aj/one pr new --label engine:agy')" | cut -c1-8)" refused:
+check "a PR with no engine label is denied, even under the cap" "$(free 3; deny "$(hk agy 'gh pr create --fill')")" "label the PR with the engine that wrote it: add --label engine:agy to gh pr create (klepsydra#618)"
+check "agy cannot label its PR as another engine's" "$(free 3; deny "$(hk agy 'gh pr create --label engine:opus')" | cut -c1-14)" "label the PR w"
+check "gh api writing to /pulls is denied: it cannot label the PR" "$(free 3; deny "$(hk agy 'gh api repos/aj/one/pulls -f title=x -f head=b -f base=main')" | cut -c1-28)" "open the PR with gh pr creat"
+for c in 'gh pr view 3' 'gh pr list --state open' 'gh api repos/aj/one/pulls' 'gh pr checks 3' 'gh api repos/aj/one/pulls/3/comments -f body=x'; do
+  check "at the cap, '$c' runs" "$(free 10; hk agy "$c" | tail -n 1)" CARD-OUTPUT
+done
+echo down >"$work/gh-mode"
+check "GitHub unreadable: denied (fail closed)" "$(deny "$(hk agy 'gh pr create --label engine:agy')" | cut -c1-48)" "refused: the review queue cannot be counted (Git"
+rm -f "$work/gh-mode"
+free 10
+check "Copilot's shape gets Copilot's decision" "$(hk copilot 'gh pr create --label engine:copilot' | jq -c '[.permissionDecision, (.permissionDecisionReason | startswith("refused: 10"))]')" '["deny",true]'
+check "fleet missing: denied, never waved through" "$(deny "$(KLEPSYDRA_FLEET_CMD=$work/no-fleet hk agy 'gh pr create --label engine:agy')" | cut -c1-48)" "refused: the review queue could not be checked ("
 
 echo "fleet prs: review cost per engine"
 reply "one:agy:aj:2:Round 1 at abc: 2 Blocking|**Not clean**: 1 Should-fix|First-pass review by agy (read-only)|Independent review by copilot: 2 leads|Merged main in" \
@@ -216,7 +245,7 @@ echo '[{"name":"engine:agy"},{"name":"engine:copilot"},{"name":"engine:opus"},{"
 echo '[{"name":"engine:agy"}]' >"$work/labels-two.json"
 : >"$work/labels-made"
 bash "$here/prs.sh" --labels >/dev/null 2>&1
-check "only the missing labels are made: none in one, three in two, four in gone" "$(grep -c '' "$work/labels-made") $(grep -c -- '-R aj/two' "$work/labels-made")" "7 3"
+check "only the missing labels are made: none in one, three in two, four in gone, none in the team repo" "$(grep -c '' "$work/labels-made") $(grep -c -- '-R aj/two' "$work/labels-made") $(cat "$work/labels-made" "$work/gh-calls" | grep -c -- '-R labs/lab')" "7 3 0"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))

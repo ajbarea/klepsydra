@@ -530,7 +530,8 @@ REPO=$(cd "$REPO" && pwd -P)
 if looks_secret <"$TASK"; then
   die "the task file holds what looks like a secret; nothing was sent"
 fi
-# A draft becomes a free-engine PR: refused while the review queue is full (#618).
+# A draft is new code that becomes a PR someone reviews: refused while the
+# review queue is full (#618).
 # Research, review and ci are read-only and drain the queue, so they never ask.
 if [[ $KIND == draft ]]; then
   # shellcheck source=fleet/review-cap.sh

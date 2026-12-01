@@ -24,10 +24,22 @@ queue in `fleet accounts` and the review cost per engine in `fleet prs`.
 - Live: labels created; 22 open agy/Copilot PRs backfilled from worktree +
   HEPH.md evidence; `fleet prs --cap` exits 3.
 
+- Round 1 (fresh Opus, NOT CLEAN: 1 Blocking, 5 Should-fix): gate moved to
+  where free PRs open: hooks/klepsydra-engine.sh denies an agy/Copilot
+  `gh pr create|new` over the cap or GitHub-unknown (fresh read), without its
+  own engine label, and any `gh api` write to /pulls; brief.sh prose gate
+  removed (missed every real brief); all-NOT_FOUND fails closed; --labels
+  skips team sisters; --cap reads once; labels case-insensitive; bad TTL fails
+  closed; future cache ignored; tmp cache cleaned. 59/59 tests, 28/28 mutants.
+  Live: worktree hook + real queue -> deny (22 vs 10), gh pr view passes.
+
 ## Next
-- PR, independent Opus review rounds until clean.
-- #639 (`fleet launch --engine`) must call `review_cap_gate` (comment there).
+- Round 2 with a fresh Opus reader; fix; repeat until clean.
+- After merge: `fleet install --hooks` puts the hook live (agy reads
+  ~/.claude/klepsydra-engine.sh); Copilot hook registration is a follow-up.
+- ldqis/ldqis already holds the four engine labels (made by the headless
+  run before the team skip); left for the team.
 
 ## Verify
 `bash fleet/test_review_cap.sh`; `bash fleet/test_accounts.sh`;
-`make test-delegate`; `fleet prs --cap; echo $?` (live).
+`bash hooks/test_engine.sh`; `make test-delegate`; `fleet prs --cap; echo $?`.

@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
-# review-cap.sh: the review-queue cap (#618), sourced after lib.sh by every path
-# that starts a free-engine job which would open a PR (fleet delegate --kind
-# draft, fleet brief for an agy or Copilot brief, fleet prs --cap before a
-# free-engine worker starts). Free engines open PRs faster than Opus reviews
-# them; at FLEET_REVIEW_CAP (default 10) open agy and Copilot PRs across the
-# active sisters, no new one is admitted until the queue drains. Read-only jobs
-# never come here. When GitHub cannot be read the gate refuses: an unknown
-# queue is treated as a full one.
+# review-cap.sh: the review-queue cap (#618), sourced after lib.sh by fleet
+# delegate --kind draft and fleet prs --cap; the agy hook runs `fleet prs --cap`
+# before a free engine opens a PR (hooks/klepsydra-engine.sh). Free engines open
+# PRs faster than Opus reviews them; at FLEET_REVIEW_CAP (default 10) open agy
+# and Copilot PRs across the active sisters, no new one is admitted until the
+# queue drains. Read-only jobs never come here. When GitHub cannot be read the
+# gate refuses: an unknown queue is treated as a full one.
 REVIEW_QUEUE_PY=${REVIEW_QUEUE_PY:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/review_queue.py}
 
 # review_cap_gate WHAT: 0 when a free-engine job that opens a PR may start;
 # else 3 (the queue is at or over the cap) or 4 (GitHub cannot be read), with
 # the count, the cap and the oldest PRs counted in the fleet log and on stderr.
-review_cap_gate() { # WHAT (for the log: "delegate draft", "brief agy-619", ...)
+# The reading it decided on stays in REVIEW_CAP_JSON for the caller.
+review_cap_gate() { # WHAT (for the log: "delegate draft", "fleet prs --cap")
   local what=$1 out rc count cap list
   out=$(python3 -I "$REVIEW_QUEUE_PY" cap)
   rc=$?
+  # shellcheck disable=SC2034 # read by prs.sh
+  REVIEW_CAP_JSON=$out
   case $rc in
     0) return 0 ;;
     3)

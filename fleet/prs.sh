@@ -21,8 +21,7 @@ case ${1:-} in
   --cap)
     (( $# == 1 )) || { usage >&2; exit 2; }
     review_cap_gate "fleet prs --cap" || exit "$?"
-    out=$(python3 -I "$REVIEW_QUEUE_PY" cap)
-    echo "ok: $(jq -r '"\(.count) free-engine PRs wait for review, under the cap of \(.cap)"' <<<"$out")"
+    echo "ok: $(jq -r '"\(.count) free-engine PRs wait for review, under the cap of \(.cap)"' <<<"$REVIEW_CAP_JSON")"
     ;;
   --labels)
     (( $# == 1 )) || { usage >&2; exit 2; }

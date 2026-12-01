@@ -27,6 +27,41 @@ command -v jq >/dev/null 2>&1 || fail "jq is not installed"
 [[ -f "$fleet" ]] || fail "fleet hook is missing"
 
 input=$(cat)
+deny=""
+
+# The review cap (klepsydra#618), whoever started the engine: a free engine's
+# shell command that opens a PR is denied while FLEET_REVIEW_CAP of the free
+# engines' PRs wait for review or the queue cannot be counted (`fleet prs --cap`),
+# and when it does not label the PR engine:<this engine>. Every other call goes
+# on unchanged.
+# `gh`, then any -R/--repo, as a command word (start, after ; & | ( ` or a blank).
+GH_RE='(^|[;&|(`]|[[:space:]])gh([[:space:]]+(-R|--repo)([[:space:]]+|=)[^[:space:]]+)*[[:space:]]+'
+PR_CREATE_RE="${GH_RE}pr[[:space:]]+(create|new)([[:space:]]|\$)"
+# A gh api call that writes: a field, an input file, or an explicit POST.
+API_WRITE_RE='[[:space:]](-[fF]|--field|--raw-field|--input|(-X|--method)([[:space:]]+|=)?[Pp][Oo][Ss][Tt])([[:space:]=]|$)'
+# pr_gate CMD: the reason to deny CMD, or nothing when it may run.
+pr_gate() {
+  local out
+  if [[ ! $1 =~ $PR_CREATE_RE ]]; then
+    # gh api cannot label a PR as it opens it, so a free engine opens none that way.
+    [[ $1 =~ ${GH_RE}api[[:space:]] && $1 =~ /pulls([[:space:]\"\'?]|$) && $1 =~ $API_WRITE_RE ]] || return 0
+    echo "open the PR with gh pr create --label engine:$engine, so the fleet can count it (klepsydra#618)"; return 0
+  fi
+  if ! grep -qiE "engine:$engine([\"', ]|$)" <<<"$1"; then
+    echo "label the PR with the engine that wrote it: add --label engine:$engine to gh pr create (klepsydra#618)"; return 0
+  fi
+  # The queue as it is now, not as cached: two workers a minute apart see each other's PRs.
+  out=$(FLEET_REVIEW_CAP_TTL=0 FLEET_REVIEW_CAP_TIMEOUT=6 timeout 8 "${KLEPSYDRA_FLEET_CMD:-$HOME/.local/bin/fleet}" prs --cap 2>&1) && return 0
+  out=$(grep -E '^(error: )?refused:' <<<"$out" | head -n 1 | sed 's/^error: //; s/\.$//')
+  echo "${out:-refused: the review queue could not be checked (fleet prs --cap), so no free-engine PR opens}. Stop here: push the branch, leave the PR unopened, and report that the review cap held it (klepsydra#618)."
+}
+if [[ $target_event == PreToolUse && $engine =~ ^(agy|copilot)$ && $input == *gh* && ( $input == *pr* || $input == *pulls* ) ]]; then
+  cmd=$(printf '%s' "$input" | jq -r '
+    (.toolInput // .tool_input // .toolCall.args // (.toolArgs | if type == "string" then (fromjson? // {}) else . end) // {})
+    | if type == "object" then (.CommandLine // .command // "") else "" end
+    | if type == "string" then . else "" end' 2>/dev/null)
+  deny=$(pr_gate "$cmd")
+fi
 
 last_msg=""
 if [[ "$engine" == "agy" && ( "$target_event" == "Stop" || "$target_event" == "PostToolUse" ) ]]; then
@@ -107,4 +142,9 @@ printf '%s' "$input" | jq -c \
     then del(.session_title)
     else .
     end
-' | exec bash "$fleet"
+' | if [[ -z $deny ]]; then exec bash "$fleet"; else
+  # The card still sees the call; the engine reads only the decision.
+  bash "$fleet" >/dev/null 2>&1
+  if [[ $engine == agy ]]; then jq -cn --arg r "$deny" '{decision: "deny", reason: $r}'
+  else jq -cn --arg r "$deny" '{permissionDecision: "deny", permissionDecisionReason: $r}'; fi
+fi

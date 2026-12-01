@@ -43,7 +43,7 @@ LABEL_DESC = "PR opened by a fleet lane on {} (klepsydra#618)"
 # A first pass by a free engine is not an Opus round.
 VERDICT = re.compile(
     r"^[\W_]*(round[- ]?\d+|r\d+\b|independent review|opus review|review round"
-    r"|re-?review|holding this one|not clean|clean\b)",
+    r"|re-?review|holding this one|not clean|clean\b(?!\s+up))",
     re.I,
 )
 NOT_OPUS = re.compile(r"first[- ]pass|by (agy|copilot)\b", re.I)
@@ -60,7 +60,8 @@ def fail(msg: str, code: int = 4) -> None:
     sys.exit(code)
 
 
-def sisters() -> tuple[str, list[str]]:
+def sisters(team: bool = True) -> tuple[str, list[str]]:
+    """github_user and the active sisters; team=False leaves out `kind = "team"` ones."""
     path = Path(
         os.environ.get("FLEET_TECHNE_TOML") or Path.home() / ".claude/techne.toml"
     )
@@ -73,7 +74,7 @@ def sisters() -> tuple[str, list[str]]:
         fail(f"no github_user in {path}")
     repos = []
     for s in conf.get("sisters", []):
-        if s.get("status") != "active":
+        if s.get("status") != "active" or (not team and s.get("kind") == "team"):
             continue
         repo = s.get("repo") or f"{user}/{s.get('name', '')}"
         if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", repo):
@@ -107,10 +108,13 @@ def read(mode: str) -> dict:
         os.environ.get("FLEET_STATE") or Path.home() / ".local/state/fleet-orchestrator"
     )
     cache = state / f"review-queue-{'full' if full else 'lite'}.json"
-    ttl = int(os.environ.get("FLEET_REVIEW_CAP_TTL", "120"))
+    try:
+        ttl = int(os.environ.get("FLEET_REVIEW_CAP_TTL", "120"))
+    except ValueError:
+        fail("FLEET_REVIEW_CAP_TTL is not a number")
     user, repos = sisters()
     try:
-        if time.time() - cache.stat().st_mtime < ttl:
+        if 0 <= time.time() - cache.stat().st_mtime < ttl:
             data = json.loads(cache.read_text())
             if data.get("v") == CACHE_V and data.get("repos_asked") == repos:
                 data["source"] = "cache"
@@ -165,9 +169,9 @@ def read(mode: str) -> dict:
             # Only the four engine labels: an unknown engine:<x> names no engine.
             engines = sorted(
                 {
-                    n["name"][len("engine:") :]
+                    n["name"].lower()[len("engine:") :]
                     for n in pr["labels"]["nodes"]
-                    if n["name"].startswith("engine:")
+                    if n["name"].lower().startswith("engine:")
                 }
                 & set(ENGINES)
             )
@@ -193,6 +197,9 @@ def read(mode: str) -> dict:
                     + [n["body"] for n in pr["reviews"]["nodes"]]
                 )
             prs.append(row)
+    # Every sister unseen is a token that sees none of them, not an empty queue.
+    if len(skipped) == len(repos):
+        fail(f"GitHub cannot be read: no active sister answered ({', '.join(skipped)})")
     data = {
         "v": CACHE_V,
         "repos_asked": repos,
@@ -200,13 +207,13 @@ def read(mode: str) -> dict:
         "prs": prs,
         "read_at": now.isoformat(),
     }
+    tmp = cache.with_suffix(f".tmp{os.getpid()}")
     try:
         state.mkdir(parents=True, exist_ok=True)
-        tmp = cache.with_suffix(f".tmp{os.getpid()}")
         tmp.write_text(json.dumps(data))
         tmp.replace(cache)
     except OSError:
-        pass
+        tmp.unlink(missing_ok=True)
     data["source"] = "github"
     return data
 
@@ -285,7 +292,8 @@ def unlabelled() -> None:
 
 def labels() -> None:
     gh = os.environ.get("FLEET_GH", "gh")
-    _, repos = sisters()
+    # A team repo's labels are its team's to change, not the fleet's.
+    _, repos = sisters(team=False)
     made, failed = [], []
     for repo in repos:
         p = subprocess.run(

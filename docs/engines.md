@@ -130,42 +130,44 @@ When a new model appears:
 
 <!-- budget: 400 words for this section -->
 
-Free engines open PRs faster than Opus can review them: on 12-01, 22 open
-fleet PRs came from agy or Copilot, most from two unattended agy weekends.
-Three pieces (#618) keep the queue bounded and make each engine's
-review cost visible.
+On 12-01, 22 open fleet PRs came from agy or Copilot, most from two
+unattended agy weekends. Three pieces (#618) keep the queue bounded and make
+each engine's review cost visible.
 
 **Engine labels.** Every PR a fleet lane opens carries `engine:agy`,
 `engine:copilot`, `engine:opus` or `engine:sonnet`. The brief tail and the
-headless rules say so; `fleet brief` refuses a body whose `gh pr create` has
-no engine label; `fleet doctor` warns about AJ's open PRs opened since
-2026-12-01 with none and lists them (an older PR's engine is not on record). `fleet prs --labels` creates the four labels in every active sister
-(`~/.claude/techne.toml`) and skips those that exist.
+headless rules say so; the agy hook denies an agy `gh pr create` without
+`engine:agy`; `fleet doctor` lists AJ's open PRs opened since 2026-12-01 with
+none (an older PR's engine is not on record). `fleet prs --labels` creates
+the four labels in every active solo sister and skips those that exist.
 
 **The cap.** At `FLEET_REVIEW_CAP` (default 10) open PRs across the active
-sisters with an `engine:agy` or `engine:copilot` label (beside any other
-engine label, and whoever opened them), these are refused, with the
-count, the cap and the PRs named on stderr and in the fleet log:
-`fleet delegate --kind draft`, `fleet brief` for a brief that opens a PR on a
-free engine (any of its labels, or a name starting `agy-` or `copilot-`), and
-any free-engine worker started by hand: run `fleet prs --cap` first (exit 0
-go, 3 full, 4 unknown). `fleet accounts` shows the queue on its last line. Read-only jobs (delegate research, review, ci) are never
-refused; they drain the queue. When GitHub cannot be read, writing jobs are
-refused: an unknown queue counts as full. One GraphQL call reads every
-sister; a good read is cached 120 s (`FLEET_REVIEW_CAP_TTL`). A hard limit on
-open PRs makes review capacity, not authoring speed, set the pace
+sisters with an `engine:agy` or `engine:copilot` label (beside any other,
+whoever opened them), no free engine opens another. The agy hook
+(`hooks/klepsydra-engine.sh`, whoever started the session) runs `fleet prs --cap` before a `gh pr create` and denies it with the
+count and the oldest PRs; the worker pushes its branch and stops. A `gh api`
+write to `/pulls` is denied, since it cannot carry the label. `fleet delegate
+--kind draft` is refused too, and a worker started by hand checks `fleet prs
+--cap` first (exit 0 go, 3 full, 4 unknown). `fleet accounts` shows the queue
+on its last line. Read-only jobs and rebases are never refused; they drain the
+queue. When GitHub cannot be read, a new PR is refused: an unknown queue counts
+as full. One GraphQL call reads every sister; the hook reads it fresh, the
+rest cache it 120 s (`FLEET_REVIEW_CAP_TTL`). A hard limit on open PRs makes
+review capacity, not authoring speed, set the pace
 ([Big Agile](https://big-agile.com/blog/you-moved-the-bottleneck),
-[AlterSquare](https://altersquare.io/blog/ai-agents-open-dozens-prs-code-review-burden-teams-underestimate));
-LinearB measured agent PRs waiting 5.3 times longer for a reviewer
-([LinearB](https://linearb.io/resources/ai-code-review-bottleneck)).
+[AlterSquare](https://altersquare.io/blog/ai-agents-open-dozens-prs-code-review-burden-teams-underestimate)).
+The deny is agy's documented hook decision
+([agent hooks](https://ai.google.dev/gemini-api/docs/agent-hooks)); the
+adapter answers Copilot's shape too
+([Copilot CLI hooks](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-hooks-reference)),
+though nothing registers Copilot's hooks yet.
 
 **Review cost decides routing.** `fleet prs` prints, per engine label, the open
 PRs, their median age and the Opus review rounds: the verdict comments
 ("Round N", "Independent review", "Opus review", "Holding this one", "Not
 clean", "Clean"), or the highest round one of them names. A first pass by agy
 or Copilot is no Opus round. The rule: when an engine's PRs in an area average
-2 or more Opus rounds, that area routes to Opus directly. Writing the change
-once costs less than reviewing it twice.
+2 or more Opus rounds, that area routes to Opus directly.
 
 ## Two modes, one interface
 
