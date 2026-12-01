@@ -68,7 +68,7 @@ check "with no cgroup limit, a machine short of memory does the same" \
   "$(grep -c 'extended-analysis=false' <<<"$out") $(grep -c '1953 MiB of room' <<<"$out")" "1 1"
 check "FLEET_SHELLCHECK_ALL=1 runs it in full regardless" "$(run FLEET_SHELLCHECK_ALL=1 -- -x "$big")" "checked: -x -- $big
 rc=0"
-check "so does CI" "$(run CI=true -- -x "$big")" "checked: -x -- $big
+check "so does CI (and requests json1 for GitHub annotations)" "$(run CI=true -- -x "$big")" "checked: -f json1 -x -- $big
 rc=0"
 check "small and big files each go to their own run" "$(run -- -x "$small" "$big" | grep -c '^checked:')" "2"
 cp "$small" "$work/bad.sh"
@@ -105,6 +105,64 @@ check "a missing file is quiet: no shell error before the checker's own" "$(run 
 check "after --, every word is a file, and the reduced flags stay before it" \
   "$(run -- -x -- "$big" | grep -c "^checked: $R -x -- $big\$")" "1"
 check "no file at all goes to shellcheck, which reports it" "$(run -- -x)" "checked: -x
+rc=0"
+
+# In CI (CI or GITHUB_ACTIONS set), JSON findings become GitHub ::error annotations;
+# an explicit -f/--format keeps the caller's format.
+cat >"$work/json-shellcheck" <<'STUB'
+#!/usr/bin/env bash
+for a; do
+  if [[ $a == *bad* ]]; then
+    printf '{"comments":[{"file":"%s","line":2,"endLine":2,"column":6,"endColumn":10,"level":"warning","code":2154,"message":"100%% bad: a, b\\nline2"}]}\n' "$a"
+    exit 1
+  fi
+done
+printf '{"comments":[]}\n'
+STUB
+chmod +x "$work/json-shellcheck"
+weird="$work/a,b:c.sh"
+printf 'echo hi\n' >"$weird"
+bad_weird="$work/bad,a:b.sh"
+printf 'echo hi\n' >"$bad_weird"
+esc_bad_weird=${bad_weird//,/\%2C}
+esc_bad_weird=${esc_bad_weird//:/\%3A}
+out=$(run SHELLCHECK_BIN="$work/json-shellcheck" CI=true -- -x "$bad_weird")
+check "CI turns JSON findings into escaped ::error annotations and keeps exit code" "$out" \
+  "::error title=shellcheck (SC2154),file=${esc_bad_weird},line=2,col=6,endLine=2,endColumn=10::${bad_weird}:2:6: warning: 100%25 bad: a, b%0Aline2 [SC2154]
+rc=1"
+out=$(run SHELLCHECK_BIN="$work/json-shellcheck" GITHUB_ACTIONS=true -- -x "$weird")
+check "GITHUB_ACTIONS with clean JSON emits nothing and exits 0" "$out" "rc=0"
+check "CI respects explicit -f gcc" "$(run CI=true -- -x -f gcc "$small")" "checked: -x -f gcc -- $small
+rc=0"
+check "CI respects grouped -xf gcc" "$(run CI=true -- -xf gcc "$small")" "checked: -xf gcc -- $small
+rc=0"
+check "CI respects --format=tty" "$(run CI=true -- --format=tty "$small")" "checked: --format=tty -- $small
+rc=0"
+check "CI respects -P/tmp/f (f in value, not format)" "$(run CI=true -- -P/tmp/f "$small")" "checked: -f json1 -P/tmp/f -- $small
+rc=0"
+
+check "CI respects --format gcc as two words, and an abbreviated --form=gcc" \
+  "$(run CI=true -- --format gcc "$small" | head -1) $(run CI=true -- --form=gcc "$small" | head -1)" "checked: --format gcc -- $small checked: --form=gcc -- $small"
+# Output that is not JSON (a crash) is printed as it came, with the checker's exit status.
+printf '%s\n' '#!/usr/bin/env bash' 'echo "shellcheck: internal error"' 'exit 137' >"$work/crash-shellcheck"
+chmod +x "$work/crash-shellcheck"
+check "CI prints output that is not JSON as it is, and keeps its exit status" \
+  "$(run SHELLCHECK_BIN="$work/crash-shellcheck" CI=true -- -x "$small")" "shellcheck: internal error
+rc=137"
+# JSON of another shape (an object with no comments list) is printed as it came.
+printf '%s\n' '#!/usr/bin/env bash' "echo '{\"line\":1}'" 'exit 1' >"$work/array-shellcheck"
+chmod +x "$work/array-shellcheck"
+check "CI prints JSON without a comments list as it is" \
+  "$(run SHELLCHECK_BIN="$work/array-shellcheck" CI=true -- -x "$small")" '{"line":1}
+rc=1'
+# Without jq: gcc lines, said once on stderr.
+mkdir -p "$work/nojq"
+IFS=: read -r -a pathdirs <<<"$PATH"
+for d in "${pathdirs[@]}"; do
+  for f in "$d"/*; do [[ ${f##*/} == jq || -e $work/nojq/${f##*/} || -L $work/nojq/${f##*/} ]] || ln -s -- "$f" "$work/nojq/"; done
+done
+check "CI without jq asks for gcc and says why" "$(run PATH="$work/nojq" CI=true -- -x "$small")" "note: no jq, so findings print as gcc lines, without GitHub annotations
+checked: -f gcc -x -- $small
 rc=0"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
