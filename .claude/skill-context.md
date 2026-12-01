@@ -30,8 +30,8 @@ belong here.
   has no WebKitGTK headers, so the app crate is checked with
   `bash scripts/build-windows.sh --check`; the fleet crate tests anywhere.
 - runner: a small Makefile: `make test-fleet`, `make test-launch`,
-  `make test-delegate`, `make test-heavy-lock`, `make test-slice` and `make shellcheck` take the fleet's heavy lock
-  themselves (run them bare),
+  `make test-delegate`, `make test-heavy-lock`, `make test-slice` and `make shellcheck` take a slot of the fleet's
+  heavy pool themselves (run them bare; any other heavy command: `fleet heavy <command>`),
   `make install-fleet`. No
   `logs/dev-<ts>-*.log` archive convention, so the audit's log-reconciliation phase is N/A.
 - data flow: Claude Code pipes a JSON blob to the `statusLine` command on every

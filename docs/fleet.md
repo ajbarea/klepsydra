@@ -77,8 +77,8 @@ hourly and whenever `~/.claude`'s settings or plugin lists change. `fleet-memfra
 logs WSL memory fragmentation every 30 minutes to `memfrag.log`. `fleet-doctor`
 is described above. `fleet/fresh-now.sh [PANE...]` gives each registered pane a
 fresh conversation in place (`/clear`, `/remote-control`, then its brief), or
-relaunches it on another account when that one has room. `bash fleet/heavy.sh
-COMMAND` runs any other heavy command under the heavy lock. `FLEET_VOICES=0`
+relaunches it on another account when that one has room. `fleet heavy
+COMMAND` runs any other heavy command in the heavy pool ([heavy.md](heavy.md)). `FLEET_VOICES=0`
 stops the resume service from applying the Voices mode. `bash fleet/attack_live.sh`
 asks each real engine, locked, to write a file and commit; it spends engine
 quota, so run it by hand when a lock changes.

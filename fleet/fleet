@@ -3,6 +3,9 @@
 #   fleet doctor [--json FILE]  check the fleet's health, one line per check (and a report)
 #   fleet doctor --prune        drop finished agents' rows from panes.tsv (a backup beside it)
 #   fleet log [N]         the last N decisions (default 30), as plain lines
+#   fleet heavy COMMAND [ARGS...]  run a heavy command (suite, build, browser run, measurement) in the
+#                         heavy pool: it waits for a slot and the memory its target needs, logs the run,
+#                         and stops it at FLEET_HEAVY_TIMEOUT seconds (3600)
 #   fleet brief NAME BODY-FILE  write task-NAME.src: BODY-FILE's text plus the shared rules
 #   fleet brief --check   list briefs whose shared rules are out of date
 #   fleet brief --refresh rewrite them with the current shared rules
@@ -35,6 +38,7 @@ cmd=${1:-}
 shift || true
 case $cmd in
   doctor) exec bash "$here/doctor.sh" "$@" ;;
+  heavy) exec bash "$here/heavy.sh" "$@" ;;
   headless) exec bash "$here/headless.sh" "$@" ;;
   delegate) exec bash "$here/delegate.sh" "$@" ;;
   prs) exec bash "$here/prs.sh" "$@" ;;

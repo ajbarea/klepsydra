@@ -68,6 +68,9 @@ done
 echo "fleet/heavy.sh (#291 reviews 4 and 5), one slot"
 # One slot: the single lock these cases were written for. The pool's own cases follow.
 export FLEET_HEAVY_SLOTS=1 FLEET_HEAVY_LOG="$work/heavy-runs.tsv"
+# Plenty of memory and no cgroup over it, whatever this machine is doing.
+printf 'MemTotal: 16777216 kB\nMemAvailable: 12582912 kB\n' >"$work/mi-legacy"
+export FLEET_HEAVY_MEMINFO="$work/mi-legacy" FLEET_HEAVY_CGROUP=/none
 hl="$work/heavy-sh.lock"; : >"$hl"
 hv() { FLEET_HEAVY_LOCK=$hl "$root/fleet/heavy.sh" "$@"; }
 gone() { # pattern: wait up to 5 s for no process with that exact command line
@@ -182,7 +185,7 @@ kill -KILL "$hp" 2>/dev/null; wait "$hp" 2>/dev/null
 check "SIGKILL on heavy.sh: a command ignoring TERM is killed after the grace" "$(pid_gone "$cpid") $(held)" "gone free"
 
 echo "fleet/heavy.sh: the pool (#423)"
-unset FLEET_HEAVY_SLOTS
+unset FLEET_HEAVY_SLOTS FLEET_HEAVY_MEMINFO FLEET_HEAVY_CGROUP
 # A pool on private files: a fake meminfo, cgroup tree and PSI, so admission
 # reads what each case writes, never this machine's memory.
 pl="$work/pool/heavy.lock" plog="$work/pool/runs.tsv" cgr="$work/cg"
@@ -316,6 +319,27 @@ done
 wait "$p6" "${waiters[@]}"
 check "six waiters start in the order they came" "$(tr '\n' ' ' <"$work/order")" "1 2 3 4 5 6 "
 check "and leave no ticket behind" "$(find "$pl.d" -name 'w.*' | wc -l)" "0"
+
+# A waiter behind another holds no slot file open, so fleet doctor, which names
+# whoever has slot 1 open, never takes it for a holder.
+FLEET_HEAVY_SLOTS=1 pv sleep 2.5 2>/dev/null &
+q0=$!
+for _ in $(seq 50); do [[ $(slot_held "$pl") == held ]] && break; sleep 0.05; done
+FLEET_HEAVY_SLOTS=1 pv true 2>/dev/null &
+q1=$!
+sleep 0.3
+FLEET_HEAVY_SLOTS=1 pv true 2>/dev/null &
+q2=$!
+second=""
+for _ in $(seq 50); do
+  mapfile -t tks < <(find "$pl.d" -name 'w.*' | sort)
+  (( ${#tks[@]} >= 2 )) && { second=${tks[1]##*.}; break; }
+  sleep 0.1
+done
+sleep 1.2 # past its first poll
+open_slots=$(for l in /proc/"$second"/fd/*; do readlink "$l"; done 2>/dev/null | grep -c "^$pl\(\.[0-9]*\)\?$")
+check "a waiter second in line holds no slot file open" "${second:+found} $open_slots" "found 0"
+wait "$q0" "$q1" "$q2"
 
 # A waiter that died (SIGKILL: no trap ran) keeps no place in the line.
 printf 'dead\n' >"$pl.d/w.1000000000.000001.999999999"

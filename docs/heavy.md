@@ -1,0 +1,74 @@
+<!-- budget: 650 words -->
+# The heavy pool
+
+Heavy commands (test suites, builds, browser runs, measurements, shellcheck
+over the tree) run through `fleet heavy <command>`, or a klepsydra `make`
+target that calls `fleet/heavy.sh` itself. The pool lets two or more of them
+run at once when memory allows, and makes the rest wait in arrival order.
+
+## Slots
+
+Slot 1 is `/tmp/fleet-heavy.lock`, the file a bare `flock -o` takes, so older
+scripts and other repos' Makefiles still count as a run. Slots 2 to N are
+`/tmp/fleet-heavy.lock.2` and up. N is the tightest memory cap over the caller
+(MemTotal and every enclosing cgroup's `memory.max`) divided by
+`FLEET_HEAVY_SLOT_MIB`, at most half the CPUs it may use and at most
+`FLEET_HEAVY_SLOTS`, at least 1. `fleet doctor` shows the size.
+
+## Admission
+
+A run alone in the pool always starts. Beside other runs it starts only when
+the room left covers its estimate. The room is the least of MemAvailable and,
+for each capped cgroup, the cap less its kept memory (anon, shmem and kernel;
+page cache is reclaimed first), each less `FLEET_HEAVY_MARGIN_PCT` of its total.
+From that comes what the runs already in the pool may still take: their
+estimate past their current use, or `FLEET_HEAVY_DEFAULT_MIB` for a bare flock,
+whose size nobody knows. Memory or CPU pressure (PSI `some avg10`) past its
+threshold also waits.
+
+A target's estimate is the highest peak of its last five runs in the log, or
+`FLEET_HEAVY_DEFAULT_MIB` for a target never seen. A run that does not fit even
+alone still starts, but keeps every slot until it ends, so no bare flock starts
+beside it.
+
+## The line
+
+Waiters hold tickets in `/tmp/fleet-heavy.lock.d` and start in the order they
+came. Only the first in line takes slots. While it waits for memory it keeps
+each slot that frees, so a large run is not overtaken by smaller ones. It says
+what it waits for (a slot, memory, pressure, or its place in line) and says
+again when the reason changes.
+
+## The log
+
+Each run appends one tab-separated line to
+`~/.local/state/fleet-orchestrator/heavy-runs.tsv` (`FLEET_HEAVY_LOG`): end
+time, slot, seconds waited, seconds run, peak MiB, exit code, what it waited
+for, and the target (`repo: command`). Peak memory is the PSS (anon plus shmem)
+summed over the run's process group and every process descended from it,
+sampled every `FLEET_HEAVY_SAMPLE_S` seconds. Past 4000 lines the log keeps
+its last 2000. The wall reads the same runs from JSON lines in
+`$KLEPSYDRA_DIR/history/YYYY-MM-DD.jsonl` (#656): `queued` when a run must wait,
+`ran` when it ends.
+
+## What it keeps from the single lock
+
+- It refuses at once to wait on a slot one of its callers holds.
+- The slot stays with heavy.sh, never with the command, so nothing the command
+  leaves running keeps it.
+- At `FLEET_HEAVY_TIMEOUT` (3600 s) every process in the run's group gets TERM,
+  then KILL after `FLEET_HEAVY_KILL_S`. Ctrl-C or a stopped tool call reaches
+  the group as TERM, and if heavy.sh itself is killed, the parent-death signal
+  stops the run.
+
+## Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FLEET_HEAVY_SLOTS` | 4 | most slots |
+| `FLEET_HEAVY_SLOT_MIB` | 2048 | memory cap per slot, for sizing |
+| `FLEET_HEAVY_DEFAULT_MIB` | 1536 | estimate of an unknown target or a bare flock |
+| `FLEET_HEAVY_MARGIN_PCT` | 10 | memory left free under each cap |
+| `FLEET_HEAVY_MEM_PSI`, `FLEET_HEAVY_CPU_PSI` | 10, 80 | pressure thresholds, 0 to switch off |
+| `FLEET_HEAVY_TIMEOUT` | 3600 | seconds a run may take |
+| `FLEET_HEAVY_PROBE=1` | | print the sizing and exit |

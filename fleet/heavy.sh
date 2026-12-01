@@ -368,7 +368,7 @@ attempt() {
   # keeping every slot it took, so no bare flock starts beside it.
   if (( ${#busy[@]} == 0 )); then
     mine=$first
-    (( room < est )) && exclusive=1
+    (( room < est && ${#have[@]} > 1 )) && exclusive=1
     return 0
   fi
   if (( room - out < est )); then

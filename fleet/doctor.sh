@@ -20,7 +20,8 @@
 # and a FAIL when an interactive config folder sets an API key or helper.
 # The heavy lock's holders (pid, command, age, scope, headless job) and the
 # runs queued on it, with a warning when a holder is a bare sleep or outlived
-# its headless job (#260).
+# its headless job (#260). The heavy pool: its size, the holders of slots 2..N,
+# the line, and the last 24 hours of waits, warning on a wait past an hour (#423).
 # Open Playwright MCP browsers (pid, owning session, idle time), with a warning
 # past FLEET_BROWSER_IDLE_MIN or for one whose MCP server is gone (#379).
 # agy's and Copilot's model lists, kept in models-<engine>.txt: a change is a
