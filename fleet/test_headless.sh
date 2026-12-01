@@ -284,6 +284,16 @@ check "--status shows a partial cost with +" "$(bash "$here/headless.sh" --statu
 echo slownever >"$work/rec/mode"
 check "the job's deadline holds across resumes" "$(FLEET_HEADLESS_TIMEOUT=3 runj r6g) $(rec r6g '[.result, .resumes] | join(" ")')" "124 timeout 1"
 check "the job's deadline holds without /proc/uptime" "$(FLEET_UPTIME="$work/no-uptime" FLEET_HEADLESS_TIMEOUT=3 runj r6g2) $(rec r6g2 '[.result, .resumes] | join(" ")')" "124 timeout 1"
+# The job's clock, apart: chosen once, and in centiseconds on each fallback.
+clock() { # CODE: runs CODE with headless.sh's now_cs and lib.sh's uptime_cs
+  # shellcheck source=fleet/lib.sh
+  (. "$here/lib.sh"; eval "$(sed -n '/^now_cs() {/,/^}/p' "$here/headless.sh")"; eval "$1")
+}
+echo "100.00 5" >"$work/uptime"
+check "the clock reads /proc/uptime, and keeps it when a later read fails" \
+  "$(clock 'export FLEET_UPTIME=$work/uptime; now_cs; a=$NOW_CS; echo "101.50 5" >"$FLEET_UPTIME"; now_cs; b=$NOW_CS; rm -f -- "$FLEET_UPTIME"; now_cs; echo "$NOW_CS_SRC $a $b $NOW_CS"')" "uptime 10000 10150 10150"
+check "without /proc/uptime it keeps EPOCHREALTIME's hundredths" \
+  "$(clock 'FLEET_UPTIME=$work/no-uptime; now_cs; a=$NOW_CS; sleep 0.3; now_cs; d=$((NOW_CS - a)); echo "$NOW_CS_SRC $(( d >= 25 && d < 100 ))"')" "real 1"
 echo ok >"$work/rec/mode"
 KLEPSYDRA_HEADLESS=1 KLEPSYDRA_AGENT=r7e sleep 300 & before=$!
 check "a process older than the job, though it carries its variables, is left alone" "$(runj r7e) $(kill -0 "$before" 2>/dev/null && echo alive || echo gone)" "0 alive"

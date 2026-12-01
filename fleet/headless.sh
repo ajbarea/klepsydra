@@ -130,17 +130,22 @@ reap() { # SID UNIT (job.json's, or empty)
   REAPED=${#seen[@]}
 }
 
-# Monotonic clock in centiseconds: /proc/uptime via uptime_cs, falling back
-# to EPOCHREALTIME (or whole SECONDS) when unavailable.
+# now_cs: sets NOW_CS to a clock in centiseconds: /proc/uptime (uptime_cs,
+# which a WSL clock step does not move), else EPOCHREALTIME, else whole SECONDS.
+# The clock is chosen on the first call and kept (NOW_CS_SRC), so one job never
+# mixes two; a later failed uptime read keeps the last reading. EPOCHREALTIME is
+# read by its digits, whatever decimal mark the locale prints.
 now_cs() {
-  if uptime_cs; then
-    NOW_CS=$UPTIME_CS
-  elif [[ ${EPOCHREALTIME:-} =~ ^([0-9]+)\.([0-9]+)$ ]]; then
-    local frac=${BASH_REMATCH[2]}00
-    NOW_CS=$(( 10#${BASH_REMATCH[1]} * 100 + 10#${frac:0:2} ))
-  else
-    NOW_CS=$(( SECONDS * 100 ))
+  if [[ -z ${NOW_CS_SRC:-} ]]; then
+    if uptime_cs; then NOW_CS_SRC=uptime NOW_CS=$UPTIME_CS; return; fi
+    if [[ ${EPOCHREALTIME:-} =~ ^[0-9]+[^0-9][0-9]{6}$ ]]; then NOW_CS_SRC=real; else NOW_CS_SRC=seconds; fi
   fi
+  case $NOW_CS_SRC in
+    uptime) uptime_cs && NOW_CS=$UPTIME_CS ;;
+    real) local us=${EPOCHREALTIME//[!0-9]/}; NOW_CS=$(( 10#$us / 10000 )) ;;
+    *) NOW_CS=$(( SECONDS * 100 )) ;;
+  esac
+  return 0
 }
 
 # The job's runner, inside its scope: claude, resumed until it ends with its
