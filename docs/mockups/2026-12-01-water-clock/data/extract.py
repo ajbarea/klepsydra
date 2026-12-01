@@ -58,7 +58,8 @@ def git_refusal(path):
     folder = os.path.dirname(os.path.abspath(path))
     while folder and not os.path.isdir(folder):
         folder = os.path.dirname(folder)
-    env = dict(os.environ, LC_ALL="C")
+    # git's own variables (set inside hooks, rebase --exec, bisect run) would point it elsewhere.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"LC_ALL": "C"}
     try:
         inside = subprocess.run(["git", "-C", folder, "rev-parse", "--is-inside-work-tree"],
                                 capture_output=True, text=True, timeout=10, env=env)
@@ -66,10 +67,14 @@ def git_refusal(path):
             return None if "not a git repository" in inside.stderr else f"git could not check the folder: {inside.stderr.strip()}"
         # Without --no-index: a tracked file counts as tracked, whatever the ignore rules say.
         ignored = subprocess.run(["git", "-C", folder, "check-ignore", "-q", os.path.abspath(path)],
-                                 capture_output=True, timeout=10, env=env)
+                                 capture_output=True, text=True, timeout=10, env=env)
     except (OSError, subprocess.SubprocessError) as e:
         return f"git could not check it: {e}"
-    return None if ignored.returncode == 0 else "git would track it (name it *.local.json, or write outside the repo)"
+    if ignored.returncode == 0:
+        return None
+    if ignored.returncode == 1:
+        return "git would track it (name it *.local.json, or write outside the repo)"
+    return f"git could not check it: {(ignored.stderr.strip().splitlines() or ['exit ' + str(ignored.returncode)])[0]}"
 
 
 def write_private(path, data):
