@@ -1,8 +1,7 @@
 //! The CI watch's file, `ci.json` in the data folder, as the wall and the phone
-//! show it: each red run with its repo, workflow, branch, failing step and
-//! triage, and how many Dependabot reds wait for the morning. The file is
-//! written by `fleet/ci_watch.py`; it is read capped, its text capped per
-//! field, and a link kept only when it is a GitHub Actions run.
+//! show it: red runs, Dependabot, and bounded counts for open backlog. The file
+//! is written by `fleet/ci_watch.py`; it is read capped, its text capped per
+//! field, and links are kept only when they are GitHub Actions runs.
 
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -16,6 +15,8 @@ const MAX_BYTES: u64 = 1 << 20;
 const MAX_RED: usize = 20;
 /// The most characters kept of any text field.
 const MAX_CHARS: usize = 300;
+/// The most repository rows the backlog view keeps.
+const MAX_BACKLOG_REPOS: usize = 100;
 /// A reading older than this says the watch has stopped.
 pub const STALE_S: i64 = 15 * 60;
 
@@ -71,22 +72,84 @@ fn red_run(r: &Value) -> Value {
     Value::Object(out)
 }
 
+fn count(v: &Value) -> Value {
+    v.as_u64().map_or(Value::Null, Value::from)
+}
+
+fn change(v: &Value) -> Value {
+    v.as_i64().map_or(Value::Null, Value::from)
+}
+
+fn backlog_repo(r: &Value) -> Option<Value> {
+    let repo = r["repo"].as_str().filter(|s| !s.is_empty())?;
+    let issues = r["issues"].as_u64()?;
+    let prs = r["prs"].as_u64()?;
+    Some(json!({ "repo": text(&Value::from(repo)), "issues": issues, "prs": prs }))
+}
+
+fn backlog(v: &Value) -> Option<Value> {
+    v.as_object()?;
+    let repos: Vec<Value> = v["repos"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter_map(backlog_repo)
+                .take(MAX_BACKLOG_REPOS)
+                .collect()
+        })
+        .unwrap_or_default();
+    let changes = &v["changes"];
+    let unread = count(&v["unread"]);
+    let repo_incomplete = unread.as_u64().unwrap_or(0) > 0;
+    let briefing_complete = v["queue"].as_u64().is_some() && v["yours"].as_u64().is_some();
+    let complete = v["complete"]
+        .as_bool()
+        .unwrap_or(!repo_incomplete && briefing_complete)
+        && !repo_incomplete
+        && briefing_complete;
+    let incomplete = !complete;
+    let changes = if incomplete {
+        json!({"issues": null, "prs": null, "queue": null, "yours": null, "window_s": null})
+    } else {
+        json!({
+            "issues": change(&changes["issues"]),
+            "prs": change(&changes["prs"]),
+            "queue": change(&changes["queue"]),
+            "yours": change(&changes["yours"]),
+            "window_s": count(&changes["window_s"]),
+        })
+    };
+    Some(json!({
+        "issues": if repo_incomplete { Value::Null } else { count(&v["issues"]) },
+        "prs": if repo_incomplete { Value::Null } else { count(&v["prs"]) },
+        "queue": count(&v["queue"]),
+        "yours": count(&v["yours"]),
+        "unread": unread,
+        "complete": complete,
+        "changes": changes,
+        "repos": repos,
+    }))
+}
+
 /// The view of a `ci.json` text at time `now`: the red runs, the Dependabot
 /// count, how many repos could not be read, and whether the reading is stale.
 pub fn view(raw: &str, now: i64) -> Option<Value> {
     let v: Value = serde_json::from_str(raw).ok()?;
     let observed = v["observed_at"].as_i64()?;
+    let age_s = now.saturating_sub(observed).max(0);
     let red: Vec<Value> = v["red"]
         .as_array()
         .map(|a| a.iter().take(MAX_RED).map(red_run).collect())
         .unwrap_or_default();
     Some(json!({
         "observed_at": observed,
-        "stale": now - observed > STALE_S,
+        "age_minutes": age_s / 60,
+        "stale": age_s > STALE_S,
         "repos": v["repos"].as_u64().unwrap_or(0),
         "red": red,
         "dependabot": v["dependabot"].as_array().map_or(0, Vec::len),
         "unread": v["errors"].as_array().map_or(0, Vec::len),
+        "backlog": v.get("backlog").and_then(backlog),
     }))
 }
 
@@ -129,11 +192,16 @@ impl Follower {
             .ok();
         if self.read_once && modified == self.seen {
             let view = self.view.as_mut()?;
-            let stale = now - view["observed_at"].as_i64().unwrap_or(now) > STALE_S;
-            if view["stale"] == stale {
+            let observed = view["observed_at"].as_i64().unwrap_or(now);
+            let age_s = now.saturating_sub(observed).max(0);
+            let age_minutes = age_s / 60;
+            let stale = age_s > STALE_S;
+            let age_changed = stale && view["age_minutes"].as_i64() != Some(age_minutes);
+            if view["stale"] == stale && !age_changed {
                 return None;
             }
             view["stale"] = Value::Bool(stale);
+            view["age_minutes"] = Value::from(age_minutes);
             return Some(view.clone());
         }
         let first = !self.read_once;
@@ -167,7 +235,14 @@ mod tests {
                 "triage": {"state": "done", "cause": "a test fails", "location": "a.py:3",
                            "summary": "s", "report": "/home/aj/x/report.md"}
             }],
-            "dependabot": [{}, {}], "errors": [{"repo": "x"}]
+            "dependabot": [{}, {}], "errors": [],
+            "backlog": {
+                "issues": 11, "prs": 4, "queue": 3, "yours": 1, "unread": 0,
+                "complete": true,
+                "changes": {"issues": -1, "prs": 2, "queue": 0, "yours": -3, "window_s": 86460},
+                "repos": [{"repo": "pharos", "issues": 2, "prs": 1, "discard": "not forwarded"}],
+                "discard": "not forwarded"
+            }
         })
     }
 
@@ -176,8 +251,19 @@ mod tests {
         let v = view(&sample().to_string(), 1100).unwrap();
         assert_eq!(v["repos"], 14);
         assert_eq!(v["dependabot"], 2);
-        assert_eq!(v["unread"], 1);
+        assert_eq!(v["unread"], 0);
         assert_eq!(v["stale"], false);
+        assert_eq!(v["age_minutes"], 1);
+        assert_eq!(
+            v["backlog"],
+            json!({
+                "issues": 11, "prs": 4, "queue": 3, "yours": 1,
+                "unread": 0,
+                "complete": true,
+                "changes": {"issues": -1, "prs": 2, "queue": 0, "yours": -3, "window_s": 86460},
+                "repos": [{"repo": "pharos", "issues": 2, "prs": 1}]
+            })
+        );
         let r = &v["red"][0];
         assert_eq!(r["url"], "https://github.com/ajbarea/pharos/actions/runs/5");
         assert_eq!(r["failing"]["step"], "pytest");
@@ -186,6 +272,64 @@ mod tests {
             r["triage"].get("report").is_none(),
             "a local path never reaches the phone"
         );
+    }
+
+    #[test]
+    fn a_partial_backlog_hides_fleet_totals_and_all_trends() {
+        let mut s = sample();
+        s["errors"] = json!([{"repo": "unread"}]);
+        s["backlog"]["unread"] = Value::from(1);
+
+        let backlog = view(&s.to_string(), 1100).unwrap()["backlog"].clone();
+
+        assert_eq!(backlog["unread"], 1);
+        assert_eq!(backlog["complete"], false);
+        assert!(backlog["issues"].is_null());
+        assert!(backlog["prs"].is_null());
+        for key in ["issues", "prs", "queue", "yours", "window_s"] {
+            assert!(backlog["changes"][key].is_null(), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_legacy_backlog_without_a_completeness_marker_is_still_supported() {
+        let mut s = sample();
+        s["backlog"].as_object_mut().unwrap().remove("complete");
+
+        let backlog = view(&s.to_string(), 1100).unwrap()["backlog"].clone();
+
+        assert_eq!(backlog["complete"], true);
+        assert_eq!(backlog["changes"]["window_s"], 86460);
+    }
+
+    #[test]
+    fn a_legacy_backlog_with_a_missing_briefing_count_is_incomplete() {
+        let mut s = sample();
+        s["backlog"].as_object_mut().unwrap().remove("complete");
+        s["backlog"]["queue"] = Value::Null;
+
+        let backlog = view(&s.to_string(), 1100).unwrap()["backlog"].clone();
+
+        assert_eq!(backlog["complete"], false);
+        assert_eq!(backlog["issues"], 11);
+        for key in ["issues", "prs", "queue", "yours", "window_s"] {
+            assert!(backlog["changes"][key].is_null(), "{key}");
+        }
+    }
+
+    #[test]
+    fn an_unread_briefing_keeps_repo_totals_but_hides_all_trends() {
+        let mut s = sample();
+        s["backlog"]["complete"] = Value::Bool(false);
+
+        let backlog = view(&s.to_string(), 1100).unwrap()["backlog"].clone();
+
+        assert_eq!(backlog["complete"], false);
+        assert_eq!(backlog["issues"], 11);
+        assert_eq!(backlog["prs"], 4);
+        for key in ["issues", "prs", "queue", "yours", "window_s"] {
+            assert!(backlog["changes"][key].is_null(), "{key}");
+        }
     }
 
     #[test]
@@ -218,12 +362,18 @@ mod tests {
 
     #[test]
     fn an_old_reading_is_stale_and_a_bad_file_is_no_view() {
-        assert_eq!(
-            view(&sample().to_string(), 1000 + STALE_S + 1).unwrap()["stale"],
-            true
-        );
+        let stale_reading = view(&sample().to_string(), 1000 + STALE_S + 1).unwrap();
+        assert_eq!(stale_reading["stale"], true);
+        assert_eq!(stale_reading["age_minutes"], 15);
         assert!(view("{not json", 0).is_none());
         assert!(view("{}", 0).is_none(), "no observed_at");
+    }
+
+    #[test]
+    fn a_backlog_from_an_older_ci_file_is_absent() {
+        let mut s = sample();
+        s.as_object_mut().unwrap().remove("backlog");
+        assert!(view(&s.to_string(), 1100).unwrap()["backlog"].is_null());
     }
 
     #[test]
@@ -245,6 +395,9 @@ mod tests {
         assert_eq!(f.step(&dir, 1001), None, "unchanged");
         let stale = f.step(&dir, 1000 + STALE_S + 1).unwrap();
         assert_eq!(stale["stale"], true, "going stale is a change");
+        assert_eq!(stale["age_minutes"], 15);
+        let older = f.step(&dir, 1000 + STALE_S + 61).unwrap();
+        assert_eq!(older["age_minutes"], 16, "stale age advances by minute");
         std::fs::remove_file(dir.join(FILE)).unwrap();
         assert_eq!(
             f.step(&dir, 1000).unwrap(),

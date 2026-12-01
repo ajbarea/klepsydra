@@ -18,12 +18,62 @@ export function ciView(view) {
   }));
   const extras = [later && `${later} Dependabot ${later === 1 ? "run" : "runs"} for the morning`, unread && `${unread} ${unread === 1 ? "repo" : "repos"} not read`].filter(Boolean);
   if (view.stale) {
-    return { hidden: false, label: "CI ?", tone: "stale", title: "The CI watch has not reported for 15 minutes", rows, note: "The CI watch has stopped reporting; its last reading is below." };
+    const age = duration(count(view.age_minutes)) ?? "at least 15m";
+    return { hidden: false, label: "CI ?", tone: "stale", title: `The CI watch stopped reporting; its last reading is ${age} old.`, rows, note: `The CI watch stopped reporting; its last reading is ${age} old.` };
   }
   if (rows.length) {
     return { hidden: false, label: `CI ${rows.length} red`, tone: "red", title: `${rows.length} red CI ${rows.length === 1 ? "run" : "runs"} across ${repos} repos`, rows, note: extras.join("; ") };
   }
   return { hidden: !extras.length, label: "CI ok", tone: "ok", title: `CI green across ${repos} repos`, rows, note: extras.join("; ") || `Green across ${repos} repos.` };
+}
+
+const count = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
+const delta = (value) => {
+  if (!Number.isSafeInteger(value)) return "?";
+  if (value > 0) return `+${value}`;
+  if (value < 0) return `−${Math.abs(value)}`;
+  return "0";
+};
+const duration = (minutes) => {
+  if (!Number.isSafeInteger(minutes) || minutes < 0) return null;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return hours ? `${hours}h${rest ? ` ${rest}m` : ""}` : `${minutes}m`;
+};
+
+/** The backlog line and its per-repository popover rows, hidden until ci.json has backlog data. */
+export function backlogView(backlog, { stale = false, ageMinutes = null } = {}) {
+  if (!backlog || typeof backlog !== "object" || Array.isArray(backlog)) {
+    return { hidden: true, label: "", title: "", rows: [] };
+  }
+  const unread = count(backlog.unread) ?? 0;
+  const repoIncomplete = unread > 0;
+  const briefingIncomplete = count(backlog.queue) === null || count(backlog.yours) === null;
+  const incomplete = repoIncomplete || briefingIncomplete || backlog.complete === false;
+  const windowSeconds = count(backlog.changes?.window_s);
+  const window = windowSeconds === null ? null : duration(Math.floor(windowSeconds / 60));
+  const staleAge = duration(count(ageMinutes)) ?? "at least 15m";
+  const metric = (key, name) => {
+    const total = repoIncomplete && (key === "issues" || key === "prs") ? null : count(backlog[key]);
+    return `${total ?? "?"} ${name} (${delta(incomplete || stale ? null : backlog.changes?.[key])})`;
+  };
+  const rows = (Array.isArray(backlog.repos) ? backlog.repos : [])
+    .filter((r) => typeof r?.repo === "string" && r.repo)
+    .map((r) => ({ repo: r.repo, issues: count(r.issues), prs: count(r.prs) }));
+  return {
+    hidden: false,
+    label: `Open${stale ? ` (stale ${staleAge})` : ""}: ${metric("issues", "issues")} · ${metric("prs", "PRs")} · ${metric("queue", "queue")} · ${metric("yours", "yours")}`,
+    title: stale
+      ? `The CI watch last reported ${staleAge} ago; backlog totals may be outdated, and trend changes are withheld.`
+      : repoIncomplete
+        ? `${unread} active ${unread === 1 ? "repository could" : "repositories could"} not be read; issue and PR totals are unknown, and all 24-hour changes are withheld.`
+        : incomplete
+          ? "The queue or to-do file could not be read; all 24-hour changes are withheld."
+      : window
+        ? `Changes compare complete samples ${window} apart.`
+        : "24-hour changes appear after a complete history sample is available.",
+    rows,
+  };
 }
 
 function triageNote(state) {

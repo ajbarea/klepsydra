@@ -18,7 +18,7 @@ import { parseDensity, resolveDensity } from "./density.js";
 import { clearAll, clearLabel, endedIds, igniteNote, wallState } from "./empty.js";
 import { wireSplit } from "./split.js";
 import { follow } from "../ipc.js";
-import { ciView } from "./ci.js";
+import { backlogView, ciView } from "./ci.js";
 import { healthView } from "./health.js";
 import { createReplayer } from "./replay.js";
 import { cutsText } from "./fulltext.js";
@@ -1168,8 +1168,29 @@ function showButton(button, panel, hidden) {
 // comes with each snapshot; the app's through ci_subscribe.
 const ciButton = document.getElementById("ci-open");
 const ciPanel = document.getElementById("ci");
+const backlogButton = document.getElementById("backlog-open");
+const backlogPanel = document.getElementById("backlog");
+function showBacklog(backlog, stale, ageMinutes) {
+  const v = backlogView(backlog, { stale, ageMinutes });
+  showButton(backlogButton, backlogPanel, v.hidden);
+  backlogButton.textContent = v.label;
+  backlogButton.title = v.title;
+  backlogPanel.querySelector(".backlog-title").textContent = v.title;
+  backlogPanel.querySelector("tbody").replaceChildren(
+    ...v.rows.map((r) => {
+      const tr = document.createElement("tr");
+      for (const value of [r.repo, r.issues ?? "?", r.prs ?? "?"]) {
+        const td = document.createElement("td");
+        td.textContent = String(value);
+        tr.append(td);
+      }
+      return tr;
+    }),
+  );
+}
 function showCi(view) {
   const v = ciView(view);
+  showBacklog(view?.backlog, view?.stale, view?.age_minutes);
   showButton(ciButton, ciPanel, v.hidden);
   ciButton.textContent = v.label;
   ciButton.title = v.title;

@@ -23,6 +23,7 @@
         <button type="button" id="agents-pill" class="room-pill rp-agents" aria-pressed="true" aria-keyshortcuts="A" title="Agents (A)"><span class="rp-name">Agents</span> <span class="rp-count">0 working</span><kbd aria-hidden="true">A</kbd></button>
       </nav>
       <button type="button" id="ci-open" popovertarget="ci" data-phone hidden>CI</button>
+      <button type="button" id="backlog-open" popovertarget="backlog" data-phone hidden></button>
       <button type="button" id="health-open" popovertarget="health" data-phone hidden>Fleet</button>
       <p class="wrapup-bar" hidden>
         <span class="wrapup-count"></span>
@@ -277,6 +278,13 @@
     <h2 class="ci-title"></h2>
     <ul class="ci-runs"></ul>
     <p class="ci-note"></p>
+  </section>
+  <section id="backlog" popover aria-label="Open work by repository">
+    <h2 class="backlog-title"></h2>
+    <table class="backlog-table">
+      <thead><tr><th scope="col">Repository</th><th scope="col">Issues</th><th scope="col">PRs</th></tr></thead>
+      <tbody></tbody>
+    </table>
   </section>
   <section id="health" popover aria-label="Fleet health">
     <h2 class="health-title"></h2>

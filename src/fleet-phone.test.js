@@ -132,7 +132,7 @@ test("only a claude.ai Claude Code session link becomes the card's link", () => 
   assert.equal(card(base, { characters: {} }, 2000).remote, null);
 });
 
-test("on the phone every desktop action is hidden: only buttons marked data-phone show", () => {
+test("on the phone only the intended data-phone actions show", () => {
   const html = read("src/wall.html");
   const css = read("src/fleet/wall.css");
   const wall = read("src/fleet/wall.js");
@@ -141,8 +141,8 @@ test("on the phone every desktop action is hidden: only buttons marked data-phon
   const phone = buttons.filter((b) => /\bdata-phone\b/.test(b));
   assert.deepEqual(
     phone.map((b) => (b.match(/class="([^"]+)"/) ?? b.match(/id="([^"]+)"/))[1]).sort(),
-    ["ci-open", "close", "health-open", "look", "play", "unfold"],
-    "only the portrait's look, its Close, a card's reply button, its Full text, the CI list and the fleet's health act on the phone",
+    ["backlog-open", "ci-open", "close", "health-open", "look", "play", "unfold"],
+    "only the portrait, close, reply, full-text, CI, backlog and fleet-health controls act on the phone",
   );
   for (const action of ['id="new-session"', 'class="jump"', 'class="clear"', 'class="menu"', 'data-act="interrupt"', 'data-act="end"', 'class="undo"', 'class="end-confirm"', 'id="ledger-open"', 'class="chip"']) {
     const b = buttons.find((x) => x.includes(action));
