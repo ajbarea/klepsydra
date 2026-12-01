@@ -10,8 +10,8 @@ install-fleet:
 
 # The heavy pool (#289, #423): the suite starts tmux servers, and shellcheck over the
 # tree took 1.7 GB on 11-03, when a worker's scope filled its task cap with both running.
-# These targets take a slot themselves, so run them bare: inside another flock or
-# fleet heavy the inner heavy.sh refuses. FLEET_HEAVY_HELD=1 says the caller holds
+# These targets take a slot themselves, so run them bare: inside fleet heavy they
+# share its slot, inside a bare flock the inner heavy.sh refuses. FLEET_HEAVY_HELD=1 says the caller holds
 # one already (or, in CI, that there is none to take); any other value takes one.
 # fleet/heavy.sh waits for a slot and its target's memory, says why it waits, logs
 # the run, and ends every process the run started at its limit or on Ctrl-C.

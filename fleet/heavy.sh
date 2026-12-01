@@ -196,6 +196,14 @@ ppid() { # PID: its parent's pid
   return 1
 }
 alive() { [[ $1 =~ ^[1-9][0-9]*$ && -d /proc/$1 ]]; }
+runs_heavy() { # PID: alive and running heavy.sh (a run ticket's pid, reused after a SIGKILL, is not)
+  local a
+  local -a args=()
+  alive "$1" || return 1
+  { mapfile -d '' args <"/proc/$1/cmdline"; } 2>/dev/null
+  for a in "${args[@]}"; do [[ $a == *heavy.sh ]] && return 0; done
+  return 1
+}
 
 # --- the pool's size ---
 
@@ -274,7 +282,12 @@ while ppid "$a" && a=$REPLY && [[ $a =~ ^[0-9]+$ ]] && (( a > 1 )); do
     for f in "$lock" "$lock".[0-9]*; do
       [[ -e $f && $l -ef $f ]] || continue
       { exec {t}>>"$f"; } 2>/dev/null || continue
-      if flock -n "$t"; then exec {t}>&-; else refuse=$f; break 2; fi
+      flock -n "$t"; rc=$?
+      exec {t}>&-
+      (( rc == 0 )) && continue
+      (( rc == 1 )) || { echo "heavy.sh: flock failed (exit $rc) on $f" >&2; exit 2; }
+      refuse=$f
+      break 2
     done
   done 2>/dev/null
   [[ -n $refuse ]] && { echo "heavy.sh: a caller (pid $a) already holds $refuse; run this bare (a klepsydra make target given FLEET_HEAVY_HELD=1 runs in the caller's slot)" >&2; exit 2; }
@@ -296,7 +309,9 @@ fresh() { # TICKET: its heartbeat is recent (this waiter's own always is)
   [[ $1 == "$mytk" ]] && return 0
   { read -r hb _ <"$1"; } 2>/dev/null && [[ $hb =~ ^[0-9]+$ ]] && (( EPOCHSECONDS - hb <= stale ))
 }
-beat() { [[ -n $mytk ]] && { printf '%s %s\n' "$EPOCHSECONDS" "$key" >"$mytk"; } 2>/dev/null; } # write (or rewrite) this waiter's ticket
+# Written in place (1<>, no truncation; the line's length never changes), so a
+# reader never finds it empty mid-write and takes it for stale.
+beat() { [[ -n $mytk ]] && { printf '%s %s\n' "$EPOCHSECONDS" "$key" 1<>"$mytk"; } 2>/dev/null; } # write (or rewrite) this waiter's ticket
 first_in_line() { # head: the oldest live ticket ("" when none); stale ones are removed
   local t
   head=""
@@ -324,7 +339,7 @@ openers() { # FILE: REPLY, the pids that have FILE open, other than this script
 }
 holder() { # K: REPLY, who holds slot K, for a message
   local pid e cur pk start rest
-  if [[ -n $dir ]] && { read -r pid e cur pk start rest <"$dir/run.$1"; } 2>/dev/null && alive "$pid" && [[ $start =~ ^[0-9]+$ ]]; then
+  if [[ -n $dir ]] && { read -r pid e cur pk start rest <"$dir/run.$1"; } 2>/dev/null && runs_heavy "$pid" && [[ $start =~ ^[0-9]+$ ]]; then
     REPLY="slot $1 pid $pid (${rest:0:60}, $(( (EPOCHSECONDS - start) / 60 )) min)"
   else
     slotfile "$1"
@@ -332,7 +347,7 @@ holder() { # K: REPLY, who holds slot K, for a message
     REPLY="slot $1 open in pid ${REPLY:-unknown}"
   fi
 }
-mine=0 exclusive=0 waited_for="" said="" door_held=0 blocked=0
+mine=0 exclusive=0 fence=0 waited_for="" said="" door_held=0 blocked=0
 # shellcheck disable=SC2329 # run by the traps below
 leave() { # RC: out of the line, its "queued" history line closed by a "left" one
   [[ -n $mytk ]] && rm -f -- "${mytk:?}"
@@ -403,7 +418,7 @@ attempt() {
   for k in "${busy[@]}"; do
     pid="" e="" cur=""
     [[ -n $dir ]] && { read -r pid e cur rest <"$dir/run.$k"; } 2>/dev/null
-    if alive "$pid" && [[ $e =~ ^[0-9]+$ && $cur =~ ^[0-9]+$ ]]; then
+    if runs_heavy "$pid" && [[ $e =~ ^[0-9]+$ && $cur =~ ^[0-9]+$ ]]; then
       (( e > cur )) && out=$(( out + e - cur ))
     else
       out=$(( out + default_mib ))
@@ -414,6 +429,7 @@ attempt() {
   if (( ${#busy[@]} == 0 )); then
     mine=$first
     (( room < est && ${#have[@]} > 1 )) && exclusive=1
+    fence_slot1 "$room"
     return 0
   fi
   if (( room - out < est )); then
@@ -425,6 +441,14 @@ attempt() {
   psi10 "$psidir/cpu"
   if (( cpu_psi && REPLY > cpu_psi )); then say pressure "CPU pressure ${REPLY}% (some avg10) over ${cpu_psi}%"; return 1; fi
   mine=$first
+  fence_slot1 $(( room - out ))
+}
+# A bare flock on slot 1 checks no memory. A run that leaves less room than a
+# bare flock's run is counted at (FLEET_HEAVY_DEFAULT_MIB) keeps slot 1 too,
+# when it took it, so none starts beside it.
+fence_slot1() { # ROOM
+  (( mine != 1 && ! exclusive )) && [[ -n ${have[1]-} ]] && (( $1 - est < default_mib )) && fence=1
+  return 0
 }
 
 trap 'leave 129' HUP
@@ -469,7 +493,7 @@ secs "$t0" "$t1"; waited_s=$REPLY
 # other slots and the nap go; kept holds the descriptors COMMAND must not inherit.
 kept=()
 for k in "${!sfd[@]}"; do
-  if (( k == mine )) || { (( exclusive )) && [[ -n ${have[$k]-} ]]; }; then kept+=("${sfd[$k]}"); else drop_slot "$k"; fi
+  if (( k == mine )) || { (( exclusive )) && [[ -n ${have[$k]-} ]]; } || (( fence && k == 1 )); then kept+=("${sfd[$k]}"); else drop_slot "$k"; fi
 done
 exec {doorfd}>&-
 [[ -n $nap ]] && exec {nap}>&-
@@ -488,6 +512,8 @@ if [[ -n $dir ]]; then
     for k in "${!have[@]}"; do
       (( k == mine )) || { printf '%s 0 0 0 %s %s (alone)\n' "$$" "${t1%[!0-9]*}" "$key" >"$dir/run.$k"; } 2>/dev/null
     done
+  elif (( fence )); then
+    { printf '%s 0 0 0 %s %s (keeps slot 1: no room for a bare flock)\n' "$$" "${t1%[!0-9]*}" "$key" >"$dir/run.1"; } 2>/dev/null
   fi
 fi
 # A make target COMMAND runs takes no second lock.
@@ -569,19 +595,32 @@ if [[ -n $peakf ]]; then
 fi
 [[ $peak =~ ^[0-9]+$ ]] || peak=0
 [[ -n $ticket ]] && { : >"$ticket"; } 2>/dev/null
-if (( exclusive )) && [[ -n $dir ]]; then
-  for k in "${!have[@]}"; do (( k == mine )) || { : >"$dir/run.$k"; } 2>/dev/null; done
+if [[ -n $dir ]]; then
+  if (( exclusive )); then
+    for k in "${!have[@]}"; do (( k == mine )) || { : >"$dir/run.$k"; } 2>/dev/null; done
+  elif (( fence )); then
+    { : >"$dir/run.1"; } 2>/dev/null
+  fi
 fi
 
 jstr "${waited_for:-}"; wf=$REPLY
 jstr "$key"
 hist "${t2%[!0-9]*}" "\"e\":\"ran\",\"id\":\"$$.${t0%[!0-9]*}\",\"sid\":\"$sid\",\"wait\":${t0%[!0-9]*},\"hold\":${t1%[!0-9]*},\"slot\":$mine,\"peak_mib\":$peak,\"rc\":$rc,\"waited_for\":\"$wf\",\"target\":\"$REPLY\""
-# One line per run. Past 2000 lines the log moves to LOG.1 (a rename: an append
-# racing it lands in LOG.1, and nothing is cut), and only a .tsv log is moved.
-if { [[ -d ${runlog%/*} ]] || mkdir -p -- "${runlog%/*}"; } 2>/dev/null; then
+# One line per run, appended under a flock on the log. Past 2000 lines the log
+# moves to LOG.1 (the older LOG.1 is dropped), decided under that lock from the
+# file as it is then, and only while the file locked is still the log: a run
+# queued on the old file appends into LOG.1 and moves nothing. Only a .tsv log moves.
+if { [[ -d ${runlog%/*} ]] || mkdir -p -- "${runlog%/*}"; } 2>/dev/null && { exec {lf}>>"$runlog"; } 2>/dev/null; then
   secs "$t1" "$t2"
-  { printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${t2%[!0-9]*}" "$mine" "$waited_s" "$REPLY" \
-      "$peak" "$rc" "${waited_for:--}" "$key" >>"$runlog"; } 2>/dev/null
-  (( lines >= 2000 )) && [[ $runlog == *.tsv ]] && mv -f -- "$runlog" "$runlog.1" 2>/dev/null
+  if flock -w 10 "$lf"; then
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${t2%[!0-9]*}" "$mine" "$waited_s" "$REPLY" \
+      "$peak" "$rc" "${waited_for:--}" "$key" >&"$lf"
+    if (( lines >= 1999 )) && [[ $runlog == *.tsv && /proc/$$/fd/$lf -ef $runlog ]]; then
+      lines=0
+      { while IFS= read -r _; do lines=$((lines + 1)); done <"$runlog"; } 2>/dev/null
+      (( lines >= 2000 )) && mv -f -- "$runlog" "$runlog.1" 2>/dev/null
+    fi
+  fi
+  exec {lf}>&-
 fi
 exit "$rc"

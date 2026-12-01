@@ -384,6 +384,22 @@ wait "$d1" "$d2" "$d3"
 check "a bare flock that came later starts after it" "$(tr '\n' ' ' <"$work/dorder")" "big bare "
 mi 16384 12000
 
+# A bare flock checks no memory: a run that leaves too little room for one keeps
+# slot 1 too, so a bare flock that comes later starts after it.
+mi 16384 4000
+: >"$work/forder"
+# shellcheck disable=SC2016 # expanded by the command's shell
+FLEET_HEAVY_DEFAULT_MIB=1536 pv bash -c 'touch "$1"; sleep 1.5; echo run >>"$2"' _ "$work/f.up" "$work/forder" 2>/dev/null &
+f1=$!
+up "$work/f.up"
+check "a run with no room left for a bare flock keeps slot 1 too" "$(slot_held "$pl.2") $(slot_held "$pl")" "held held"
+# shellcheck disable=SC2016 # expanded by the command's shell
+flock -o "$pl" bash -c 'echo bare >>"$1"' _ "$work/forder" &
+f2=$!
+wait "$f1" "$f2"
+check "so the bare flock starts after it" "$(tr '\n' ' ' <"$work/forder")" "run bare "
+mi 16384 12000
+
 # Nesting is refused in the pool too, whichever slot the caller holds.
 # The inner call names its pool in full: sh (dash, under timeout) drops exported functions.
 inner="FLEET_HEAVY_LOCK='$pl' FLEET_HEAVY_LOG='$plog' FLEET_HEAVY_CGROUP=/none FLEET_HEAVY_MEMINFO='$work/mi' FLEET_HEAVY_CPUS=8 '$root/fleet/heavy.sh' echo inner"
@@ -424,6 +440,16 @@ up "$work/rot.up"
 read -r _ re _ <"$pl.d/run.2"
 wait "$rp"
 check "and the estimate still reads LOG.1 (an unknown target: the default)" "$re" "1536"
+# Two runs that both saw the log at 2000 lines: the first moves it, the second
+# appends to the new one and moves nothing, so no history is lost.
+awk 'BEGIN { for (i = 1; i <= 2000; i++) printf "%d\t2\t0\t1\t5\t0\t-\tklepsydra: r%d\n", 1000 + i, i }' >"$rl"
+rm -f -- "${rl:?}.1"
+PLOG=$rl pv sleep 1 2>/dev/null &
+r1=$!
+PLOG=$rl pv sleep 2 2>/dev/null &
+r2=$!
+wait "$r1" "$r2"
+check "two runs at the threshold: LOG.1 keeps the 2000 and one, LOG the other" "$(wc -l <"$rl.1") $(wc -l <"$rl")" "2001 1"
 check "a log not named .tsv is never moved" "$(awk 'BEGIN { for (i = 1; i <= 2000; i++) print i "\t2\t0\t1\t5\t0\t-\tk: x" }' >"$work/rot.txt"; PLOG=$work/rot.txt pv true 2>/dev/null; wc -l <"$work/rot.txt")" "2001"
 
 # The wall's history (klepsydra#656): JSON lines a reader can parse, written

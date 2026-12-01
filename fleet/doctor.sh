@@ -637,6 +637,10 @@ heavy_pool_check() {
   local lock=${FLEET_HEAVY_LOCK:-/tmp/fleet-heavy.lock} log size n=1 k f rc pid est cur start rest t hb
   local held=() line=0 oldest=0 now=$EPOCHSECONDS warn_min=${FLEET_HEAVY_WAIT_WARN_MIN:-60} level=ok stats
   [[ $warn_min =~ ^[0-9]+$ ]] || warn_min=60
+  # A ticket is live as heavy.sh judges it: its heartbeat within 5 polls, at least 30 s.
+  local poll=${FLEET_HEAVY_POLL_S:-2} stale
+  [[ $poll =~ ^[1-9][0-9]*$ ]] || poll=2
+  stale=$(( poll * 5 > 30 ? poll * 5 : 30 ))
   [[ -L $lock ]] && lock=$(readlink -f -- "$lock")
   log=${FLEET_HEAVY_LOG:-${FLEET_STATE:-$HOME/.local/state/fleet-orchestrator}/heavy-runs.tsv}
   size=$(FLEET_HEAVY_PROBE=1 FLEET_HEAVY_LOCK=$lock bash "$here/heavy.sh" 2>/dev/null </dev/null) || size=""
@@ -663,7 +667,7 @@ heavy_pool_check() {
     hb=""
     { read -r hb _ <"$t"; } 2>/dev/null
     [[ $hb =~ ^[0-9]+$ ]] || continue
-    (( now - hb <= 60 )) || continue
+    (( now - hb <= stale )) || continue
     line=$((line + 1))
     t=${t#"$lock.d"/w.}; t=${t%%.*}
     [[ $t =~ ^[0-9]{16}$ ]] || continue
