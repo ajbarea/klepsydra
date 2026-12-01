@@ -1548,7 +1548,7 @@ JSON line in `log/fleet.log`, in the app log's shape.
 |---|---|
 | `fleet doctor` | One line per check, one verdict per agent; exits non-zero on a failure. `--json FILE` writes a report, which the wall and phone show as a **Fleet** button. `--prune` drops finished agents' rows. |
 | `fleet log [N]` | The last N decisions (default 30). |
-| `fleet accounts` | Each config folder with its account and room. `accounts sync` makes the second folder behave like `~/.claude`. |
+| `fleet accounts [--json]` | Every allowance the fleet routes on: each config folder's account and room, agy, Copilot's AI credits, and the API credit's spend per workspace cap. `accounts sync` makes the second folder behave like `~/.claude`. |
 | `fleet recover` | Relaunches every agent whose session is gone, and Heph: recovered, or fresh when none is on record. The wall's **Ignite the forge** runs it. |
 | `fleet pause NAME WHY` / `unpause NAME` | Sets an agent aside, or puts it back. |
 | `fleet brief NAME BODY-FILE` | Writes `task-NAME.src`: the text of BODY-FILE, then the shared rules. `--check` and `--refresh` keep old briefs current. |
@@ -1574,7 +1574,7 @@ are in [docs/fleet.md](docs/fleet.md).
 Six `make` targets (`test-launch`, `test-delegate`, `test-fleet`, `test-heavy-lock`,
 `test-slice`, `shellcheck`) start tmux servers or lint the whole tree, so each takes
 the fleet's heavy lock (`/tmp/fleet-heavy.lock`) itself: run them bare.
-`make test-headless` starts no tmux server and takes no lock.
+`make test-headless` and `make test-accounts` start no tmux server and take no lock.
 
 ```bash
 bash statusline/test_statusline.sh       # usage hook and heartbeat, against recorded payloads
@@ -1582,6 +1582,7 @@ bash hooks/test_fleet.sh                 # fleet hook: states, where, identity, 
 make test-launch                         # launcher: new, jump, tab reuse, against a private tmux socket
 make test-delegate                       # fleet delegate: locked agy and Copilot lanes against stub engines
 make test-headless                       # fleet headless: budget, login, record, scope, resume, reaper and doctor's lock holder; interactive launches never get a key
+make test-accounts                       # fleet accounts: every allowance, against stub gh, ant and curl and saved responses
 make test-fleet                          # fleet engine: limits, resets, typed lines, launch delivery, doctor, against fake panes
 make test-heavy-lock                     # a stopped suite keeps no lock; heavy.sh waits, refuses and limits
 make test-slice                          # memory slices: sizes, OOM ranks, and a live OOM in a capped slice (skips with no user manager)

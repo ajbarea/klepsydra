@@ -6,8 +6,9 @@
 #   fleet brief NAME BODY-FILE  write task-NAME.src: BODY-FILE's text plus the shared rules
 #   fleet brief --check   list briefs whose shared rules are out of date
 #   fleet brief --refresh rewrite them with the current shared rules
-#   fleet accounts        each config folder: its account and its room (* where a
-#                         new worker starts; workers prefer the first, Heph the last)
+#   fleet accounts [--json]  every allowance: each config folder's account and room (* where
+#                         a new worker starts; workers prefer the first, Heph the last), agy,
+#                         Copilot's AI credits and the API credit's spend per workspace cap
 #   fleet accounts sync   make the second config folder behave like ~/.claude
 #   fleet recover         relaunch every agent whose session is gone, and Heph (fresh when none is on record)
 #   fleet send PANE TEXT  send a message to the session in PANE so it is submitted (TEXT - reads stdin)
@@ -48,38 +49,7 @@ case $cmd in
     FLEET_BRIEFING=$(. "$here/lib.sh" && printf %s "$FLEET_BRIEFING") exec python3 -I "$here/prune_shots.py" "$@" ;;
   accounts)
     if [[ ${1:-} == sync ]]; then shift; exec bash "$here/accounts-sync.sh" "$@"; fi
-    # shellcheck source=fleet/lib.sh
-    . "$here/lib.sh"
-    now=$(date +%s) best=$(best_account "$now")
-    for dir in $FLEET_ACCOUNTS; do
-      if id=$(account_of "$dir"); then
-        read -r five seven <<<"$(headroom "$id" "$now")"
-        printf '%s %s: %s, five-hour room %s%%, weekly room %s%%%s\n' "$([[ $dir == "$best" ]] && echo '*' || echo ' ')" "$dir" "$(account_label "$id")" "$five" "$seven" \
-          "$([[ $dir == "${FLEET_ACCOUNTS%% *}" ]] && echo ' (workers prefer)')$([[ $dir == "${FLEET_HEPH_ACCOUNTS%% *}" ]] && echo ' (Heph prefers)')"
-      else
-        hint="claude auth login"
-        [[ $dir == "$FLEET_DEFAULT_CONFIG" ]] || hint="CLAUDE_CONFIG_DIR=$dir $hint"
-        printf '  %s: not logged in (%s)\n' "$dir" "$hint"
-      fi
-    done
-    for acct_dir in "$KLEPSYDRA_DIR"/accounts/*; do
-      [[ -d "$acct_dir" ]] || continue
-      acct=$(basename "$acct_dir")
-      skip=0
-      for dir in $FLEET_ACCOUNTS; do
-        if id=$(account_of "$dir") && [[ "$id" == "$acct" ]]; then skip=1; break; fi
-      done
-      (( skip )) && continue
-      f=$(reading_of "$acct") || continue
-      lbl=$(account_label "$acct")
-      windows_info=$(jq -r --argjson now "$now" '
-        def room(w): if w == null or (w.resets_at // 0) <= $now then 100
-          else 100 - (w.used_percentage // 0) end;
-        .windows | to_entries[] | "\(.key) room \((room(.value) | floor))%"
-      ' "$f" 2>/dev/null | tr '\n' ', ' | sed 's/, $//')
-      [[ -n $windows_info ]] && printf '  %s: %s, %s\n' "$acct" "$lbl" "$windows_info"
-    done
-    ;;
+    exec bash "$here/accounts.sh" "$@" ;;
   log)
     # shellcheck source=fleet/lib.sh
     . "$here/lib.sh"

@@ -1,0 +1,236 @@
+#!/usr/bin/env bash
+# Tests for `fleet accounts` (#588): every allowance from one command, against
+# stub gh, ant and curl that serve responses saved in fleet/fixtures (GitHub's
+# and the 403 live from 11-30; the Admin API's 200s shaped after its docs, with
+# no org:admin login to save them from). Starts no tmux server and touches no
+# network, so it runs without the heavy lock.
+# Run: bash fleet/test_accounts.sh
+set -uo pipefail
+# The stub curl reads its headers from stdin; no case may wait on a terminal's.
+exec </dev/null
+unset KERYX_VOICE ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_PROFILE FLEET_COPILOT_ALLOWANCE FLEET_GITHUB_USER FLEET_NOW
+
+here=$(cd "$(dirname "$0")" && pwd)
+fx=$here/fixtures
+work=$(mktemp -d)
+cleanup() { rm -rf -- "${work:?}"; }
+trap cleanup EXIT
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+
+pass=0 fail=0
+check() { # NAME GOT WANT
+  if [[ "$2" == "$3" ]]; then pass=$((pass + 1)); printf '  ok   %s\n' "$1"
+  else fail=$((fail + 1)); printf '  FAIL %s\n       want: %s\n       got:  %s\n' "$1" "$3" "$2"; fi
+}
+has() { grep -qF -- "$2" <<<"$1" && echo yes || echo no; } # TEXT NEEDLE
+
+mkdir -p "$work/bin" "$work/state" "$work/rec" "$work/home" "$work/cfg-a" "$work/cfg-b" "$work/kd/accounts"
+export HOME="$work/home" FLEET_STATE="$work/state" FLEET_SOCK="acct-test-$$" KLEPSYDRA_DIR="$work/kd"
+export FLEET_DEFAULT_CONFIG="$work/cfg-a" FLEET_DEFAULT_JSON="$work/cfg-a.json" FLEET_ACCOUNTS="$work/cfg-a $work/cfg-b"
+export FLEET_HEADLESS_CONFIG="$work/no-api" FLEET_LIVE_CONF=0 FLEET_VOICES=0
+export FLEET_GH="$work/bin/gh" FLEET_ANT="$work/bin/ant" FLEET_CURL="$work/bin/curl" REC="$work/rec" FX="$fx"
+# 2026-11-30 12:00 UTC: the fixtures' month.
+export FLEET_NOW=1796040000
+
+# gh: `config get` names the user; `api PATH` serves the fixture for PATH as
+# $REC/gh-mode says (ok; empty: no AI credits this month; 404; hang; garbage).
+cat >"$work/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$REC/gh-calls"
+if [[ $1 == config ]]; then [[ -f $REC/gh-nouser ]] || echo ajbarea; exit 0; fi
+mode=$(cat "$REC/gh-mode" 2>/dev/null || echo ok)
+case $mode in
+  hang) sleep 30 ;;
+  stubborn) trap '' TERM; sleep 8; exit 0 ;;
+  404) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+  403) echo 'gh: Resource not accessible by integration (HTTP 403) ghp_SECRETSECRET' >&2; exit 1 ;;
+  garbage) echo '<html>'; exit 0 ;;
+esac
+case $2 in
+  */ai_credit/usage*)
+    if [[ $mode == empty ]]; then jq '.usageItems = []' "$FX/github-ai-credit-usage-2026-11.json"
+    else cat "$FX/github-ai-credit-usage-2026-11.json"; fi ;;
+  */premium_request/usage*)
+    case $(cat "$REC/gh-premium" 2>/dev/null) in
+      404) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+      empty) cat "$FX/github-premium-request-usage-2026-11.json" ;;
+      *) cat "$FX/github-premium-request-usage-2026-03.json" ;;
+    esac ;;
+esac
+EOF
+# ant: the saved status (its token redacted), with org:admin when
+# $REC/ant-admin exists; print-credentials hands a token.
+cat >"$work/bin/ant" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$REC/ant-calls"
+if [[ " $* " == *" print-credentials "* ]]; then [[ -f $REC/ant-notoken ]] && exit 1; echo sk-ant-oat01-SECRETSECRET; exit 0; fi
+[[ -f $REC/ant-hang ]] && sleep 30
+if [[ -f $REC/ant-admin ]]; then sed 's/scope: *user:developer /&org:admin /' "$FX/ant-2.9.0-auth-status-ldqis.txt"
+else cat "$FX/ant-2.9.0-auth-status-ldqis.txt"; fi
+EOF
+# curl: writes the fixture for the URL's path to -o, prints its code (-w); the
+# headers on stdin go to $REC/curl-stdin, the argv to $REC/curl-calls.
+cat >"$work/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$REC/curl-calls"
+cat >>"$REC/curl-stdin"
+out=/dev/null url=
+while (( $# )); do case $1 in -o) out=$2; shift 2 ;; --) url=$2; shift 2 ;; *) shift ;; esac; done
+path=${url#*://*/}; path=${path%%\?*}
+mode=$(cat "$REC/curl-mode-${path##*/}" 2>/dev/null || echo ok)
+case $mode in
+  hang) sleep 30 ;;
+  403) cat "$FX/anthropic-cost-report-403-no-admin.json" >"$out"; printf 403; exit 0 ;;
+  refused) echo 'curl: (7) Failed to connect to api.anthropic.com port 443: Connection refused' >&2; printf 000; exit 7 ;;
+  big) jq '.data |= [range(31) as $d | {starting_at: "2026-11-01T00:00:00Z", ending_at: "2026-11-02T00:00:00Z",
+          results: [range(40) as $w | {amount: "100", currency: "USD", workspace_id: (if $w == 0 then null else "wrkspc_01FLEETTEST0000000000001" end),
+          description: "Claude Opus 5.5 Usage - Input Tokens and a long description to make the row wide"}]}]' \
+         "$FX/anthropic-cost-report-docs-shape.json" >"$out"; printf 200; exit 0 ;;
+esac
+case $path in
+  v1/organizations/cost_report) cat "$FX/anthropic-cost-report-docs-shape.json" ;;
+  v1/organizations/workspaces) cat "$FX/anthropic-workspaces-docs-shape.json" ;;
+  v1/organizations/spend_limits) cat "$FX/anthropic-spend-limits-docs-shape.json" ;;
+  *) echo '{}' ;;
+esac >"$out"
+printf 200
+EOF
+chmod +x "$work/bin/gh" "$work/bin/ant" "$work/bin/curl"
+
+login() { # a|b ID
+  local j=$work/cfg-$1/.claude.json
+  [[ $1 == a ]] && j=$FLEET_DEFAULT_JSON
+  : >"$work/cfg-$1/.credentials.json"
+  jq -n --arg u "$2" '{oauthAccount: {accountUuid: $u}}' >"$j"
+}
+reading() { # ID LABEL FIVE_USED SEVEN_USED
+  mkdir -p "$KLEPSYDRA_DIR/accounts/$1"
+  jq -n --arg l "$2" --argjson f "$3" --argjson s "$4" --argjson r "$((FLEET_NOW + 3600))" \
+    '{label: $l, windows: {five_hour: {used_percentage: $f, resets_at: $r}, seven_day: {used_percentage: $s, resets_at: ($r + 86400)}}}' \
+    >"$KLEPSYDRA_DIR/accounts/$1/s.json"
+}
+login a rit; login b personal
+reading rit RIT 100 50; reading personal Personal 57 7; reading agy-primary "Google AI Pro" 0 98
+acc() { bash "$here/fleet" accounts "$@" 2>&1; }
+
+echo "fleet accounts: the Claude and agy lines"
+out=$(acc)
+check "each config folder, its room and who prefers it, as before #588" "$(sed -n 1,2p <<<"$out")" \
+"  $work/cfg-a: RIT, five-hour room 0%, weekly room 50% (workers prefer)
+* $work/cfg-b: Personal, five-hour room 43%, weekly room 93% (Heph prefers)"
+check "agy's windows, comma-separated with no trailing comma (main left one)" "$(sed -n 3p <<<"$out")" \
+  "  agy-primary: Google AI Pro, five_hour room 100%, seven_day room 2%"
+rm -f "$work/cfg-b/.credentials.json"
+check "a folder not logged in says how to log in" "$(acc | grep -c "cfg-b: not logged in (CLAUDE_CONFIG_DIR=$work/cfg-b claude auth login)")" 1
+login b personal
+
+echo "fleet accounts: Copilot from GitHub's AI credit usage (#588)"
+rm -f "$REC/gh-calls"; out=$(acc)
+check "the month's AI credits, inside the plan and billed, from the 11-30 response" "$(grep copilot <<<"$out")" \
+  "  copilot (ajbarea): 200 AI credits used in 2026-11, 200 inside the plan, \$0.00 billed; allowance unknown: GitHub reports use, not the plan's size (set FLEET_COPILOT_ALLOWANCE); resets 2026-12-01 00:00 UTC"
+check "it asks for this month's AI credits, for the gh user" "$(grep -c '^api /users/ajbarea/settings/billing/ai_credit/usage?year=2026&month=11$' "$REC/gh-calls")" 1
+check "a set allowance gives the room left" "$(FLEET_COPILOT_ALLOWANCE=300 acc | grep -o 'room [0-9]*% of 300')" "room 33% of 300"
+check "used past the allowance reads 0%, never negative" "$(FLEET_COPILOT_ALLOWANCE=150 acc | grep -o 'room [-0-9]*% of 150')" "room 0% of 150"
+check "an allowance that is no count is ignored" "$(FLEET_COPILOT_ALLOWANCE=-5 acc | grep -c 'allowance unknown')" 1
+echo empty >"$REC/gh-mode"
+pr=$(jq '.usageItems | map(.grossQuantity) | add * 100 | round / 100' "$fx/github-premium-request-usage-2026-03.json")
+check "no AI credits this month: a plan still on premium requests is read" "$(acc | grep -o 'copilot (ajbarea): [0-9.]* premium requests')" "copilot (ajbarea): $pr premium requests"
+check "the allowance counts AI credits, so premium requests get no room from it" "$(FLEET_COPILOT_ALLOWANCE=300 acc | grep copilot | grep -o 'premium requests used\|room [0-9]*%\|allowance unknown: .*;')" \
+  "premium requests used
+allowance unknown: FLEET_COPILOT_ALLOWANCE counts AI credits, not premium requests;"
+check "and --json gives no room" "$(FLEET_COPILOT_ALLOWANCE=300 acc --json | jq -c '.[] | select(.source == "copilot") | [.unit, .room_pct, .allowance]')" '["premium requests",null,null]'
+echo empty >"$REC/gh-premium"
+check "no credits and no requests (a month's first hours): 0 AI credits, not 0 requests" "$(acc | grep -o 'copilot (ajbarea): [0-9.]* [A-Za-z ]* used')" "copilot (ajbarea): 0 AI credits used"
+echo 404 >"$REC/gh-premium"
+check "a failed fallback keeps the credits' answer" "$(acc | grep -o 'copilot (ajbarea): [0-9.]* [A-Za-z ]* used')" "copilot (ajbarea): 0 AI credits used"
+rm -f "$REC/gh-premium"
+echo 404 >"$REC/gh-mode"
+check "a 404 is reported as GitHub said it" "$(acc | grep copilot)" "  copilot: unknown: GitHub's ai_credit usage API answered: gh: Not Found (HTTP 404)"
+echo 403 >"$REC/gh-mode"
+out=$(acc)
+check "a missing scope too, with no token-shaped word" "$(has "$out" 'HTTP 403') $(has "$out" SECRET)" "yes no"
+echo garbage >"$REC/gh-mode"
+check "an answer with no usage items is unknown, not zero" "$(acc | grep copilot)" "  copilot: unknown: GitHub's ai_credit usage API answered no usageItems"
+rm -f "$REC/gh-mode"; touch "$REC/gh-nouser"
+check "no gh login names no user" "$(acc | grep copilot)" "  copilot: unknown: no GitHub user: gh auth login"
+check "a user that could be an option is never passed to gh" "$(rm -f "$REC/gh-calls"; FLEET_GITHUB_USER=--paginate acc | grep -c 'no GitHub user'; grep -c '^api' "$REC/gh-calls" 2>/dev/null || echo 0)" "1
+0"
+rm -f "$REC/gh-nouser"
+check "gh missing" "$(FLEET_GH="$work/no-gh" acc | grep copilot)" "  copilot: unknown: gh not found"
+
+echo "fleet accounts: the API credit (#588)"
+out=$(acc)
+check "without org:admin: the balance has no API, the spend needs an admin login" "$(grep API <<<"$out")" \
+"  API credit (LDQIS): unknown: no Admin API endpoint returns the credit balance or its expiry; the Console's Billing page shows them
+  API spend (LDQIS): unknown: needs ant auth login --admin --profile ldqis"
+check "and no token is asked for or sent" "$(grep -c print-credentials "$REC/ant-calls") $([[ -e $REC/curl-calls ]] && echo sent || echo none)" "0 none"
+touch "$REC/ant-admin"
+check "the stub's admin status names org:admin" "$("$work/bin/ant" auth status | grep -c 'scope:.* org:admin ')" 1
+out=$(acc)
+check "with org:admin: each workspace's month against its cap, the default first, the archived one gone" "$(grep 'API spend' <<<"$out")" \
+  "  API spend (LDQIS) in 2026-11: Default \$12.35 (no cap), fleet \$3.50 of \$50.00 cap, idle \$0.00 (no cap); org cap \$100.00; tier cap \$500.00; resets 2026-12-01 00:00 UTC"
+check "the token goes on stdin only, never on a command line" \
+  "$(grep -c SECRETSECRET "$REC/curl-calls") $(grep -c '^Authorization: Bearer sk-ant-oat01-SECRETSECRET$' "$REC/curl-stdin") $(has "$out" SECRET)" "0 3 no"
+check "the spend limits are read with their beta header" "$(grep spend_limits "$REC/curl-calls" | grep -c 'anthropic-beta: spend-limit-reads-2026-09-26')" 1
+check "the cost report covers the month from its 1st, by workspace" "$(grep -c 'cost_report?starting_at=2026-11-01T00:00:00Z&bucket_width=1d&limit=31&group_by%5B%5D=workspace_id' "$REC/curl-calls")" 1
+echo 403 >"$REC/curl-mode-spend_limits"
+check "spend limits in early access only: the spend still shows, the caps say why" "$(acc | grep 'API spend')" \
+  "  API spend (LDQIS) in 2026-11: Default \$12.35, fleet \$3.50, idle \$0.00; caps unknown: the spend limits: HTTP 403, Authentication method not allowed for this endpoint.; resets 2026-12-01 00:00 UTC"
+rm -f "$REC/curl-mode-spend_limits"; echo 403 >"$REC/curl-mode-cost_report"
+check "a 403 on the cost report is unknown with the API's words" "$(acc | grep 'API spend')" \
+  "  API spend (LDQIS): unknown: the cost report: HTTP 403, Authentication method not allowed for this endpoint."
+echo refused >"$REC/curl-mode-cost_report"
+check "no connection says curl's reason" "$(acc | grep 'API spend')" \
+  "  API spend (LDQIS): unknown: the cost report: no answer (curl exit 7: curl: (7) Failed to connect to api.anthropic.com port 443: Connection refused)"
+echo big >"$REC/curl-mode-cost_report"
+check "a cost report past 128 KiB still reads (31 days x 40 rows)" "$(( $(FLEET_CURL="$work/bin/curl" bash -c 'echo big >"$REC/curl-mode-cost_report"; "$FLEET_CURL" -o /dev/stdout -- https://x/v1/organizations/cost_report' | wc -c) > 131072 )) $(acc | grep -o 'Default [^,]*, fleet \$[0-9.]*')" "1 Default \$31.00 (no cap), fleet \$1209.00"
+rm -f "$REC/curl-mode-cost_report"; touch "$REC/ant-notoken"
+check "no token from ant" "$(acc | grep 'API spend')" "  API spend (LDQIS): unknown: ant gave no token; needs ant auth login --admin --profile ldqis"
+rm -f "$REC/ant-notoken"
+check "ant missing" "$(FLEET_ANT="$work/no-ant" acc | grep 'API credit')" "  API credit: unknown: ant not found; needs ant auth login --admin --profile ldqis"
+
+echo "fleet accounts: slow sources never hold back the rest (#588)"
+echo hang >"$REC/gh-mode"; echo hang >"$REC/curl-mode-cost_report"
+start=${EPOCHREALTIME/./}
+out=$(FLEET_ALLOWANCE_TIMEOUT=6 acc)
+took=$(( (${EPOCHREALTIME/./} - start) / 1000 ))  # ms
+check "two hung sources: done near the timeout (slack for a loaded runner)" "$(( took <= 8500 ))" 1
+check "the Claude and agy lines still print" "$(grep -c 'room' <<<"$out" | awk '{print ($1 >= 3)}')" 1
+check "the hung sources read unknown" "$(grep copilot <<<"$out") | $(grep 'API spend' <<<"$out")" \
+  "  copilot: unknown: no answer from GitHub in time |   API spend (LDQIS): unknown: no answer for the cost report in 1 s"
+rm -f "$REC/curl-mode-cost_report" "$REC/gh-mode"; touch "$REC/ant-hang"
+# ant's own 2 s cut-off, with the 10 s deadline far from it: at 3 s the two
+# raced, and a loaded runner lost the 1 s between them.
+start=${EPOCHREALTIME/./}
+out=$(FLEET_ALLOWANCE_TIMEOUT=10 acc)
+took=$(( (${EPOCHREALTIME/./} - start) / 1000 ))  # ms
+check "a hung ant status is cut off at 2 s, not at the deadline, and says so" "$(( took < 8000 )) $(grep 'API credit' <<<"$out")" "1   API credit: unknown: ant auth status gave no answer in 2 s"
+rm -f "$REC/ant-hang"
+echo stubborn >"$REC/gh-mode"
+start=${EPOCHREALTIME/./}
+out=$(FLEET_ALLOWANCE_TIMEOUT=3 acc)
+took=$(( (${EPOCHREALTIME/./} - start) / 1000 ))  # ms
+check "a gh that outlives its own timeout is stopped at the deadline" "$(( took <= 5500 )) $(grep copilot <<<"$out")" "1   copilot: unknown: no reading within 3 s"
+check "and nothing of it is left running" "$(pgrep -f "$work/bin/gh api" | wc -l)" 0
+echo hang >"$REC/gh-mode"
+bash "$here/fleet" accounts >/dev/null 2>&1 & k=$!
+for (( i = 0; i < 100; i++ )); do pgrep -f "$work/bin/gh api" >/dev/null && break; sleep 0.05; done
+kill -TERM "$k"; wait "$k"; rc=$?
+check "a caller that stops it stops its readers too" "$rc $(pgrep -f "$work/bin/gh api" | wc -l)" "143 0"
+rm -f "$REC/gh-mode"
+touch "$REC/ant-admin"; echo hang >"$REC/curl-mode-cost_report"
+check "a timeout past 10 s is held to 10, the cost report's share 5" "$(FLEET_ALLOWANCE_TIMEOUT=60 acc | grep -o 'no answer for the cost report in [0-9]* s')" "no answer for the cost report in 5 s"
+rm -f "$REC/curl-mode-cost_report"
+
+echo "fleet accounts --json (#588)"
+j=$(acc --json)
+check "one array, a record per line of the text" "$(jq -r 'map(.source) | join(" ")' <<<"$j")" "claude claude reading copilot api"
+check "numbers stay numbers" "$(jq -c '[.[0].five_hour_room, .[2].windows.seven_day, .[3].used, .[4].spend.workspaces[1].cap_usd]' <<<"$j")" "[0,2,200,50]"
+check "an unknown source is a record with its reason" "$(echo 404 >"$REC/gh-mode"; acc --json | jq -r '.[] | select(.source == "copilot") | .unknown')" \
+  "GitHub's ai_credit usage API answered: gh: Not Found (HTTP 404)"
+rm -f "$REC/gh-mode"
+check "an unknown flag is refused with the usage" "$(acc --bogus; echo "rc $?")" "  fleet accounts [--json]
+rc 2"
+
+printf '\n%d passed, %d failed\n' "$pass" "$fail"
+(( fail == 0 ))
