@@ -125,10 +125,12 @@ exhausted() {
     | select(. != null and (.used_percentage // 0) >= 100 and (.resets_at // 0) > $now)' "$f" >/dev/null 2>&1
 }
 
-# Press Enter on PANE's input and say whether a turn (or the limit again) followed.
+# Press Enter on PANE's input and say whether it left the box: a turn, the limit
+# again, or an emptied box. Not `started`: the old limit banner above the box
+# reads as started before the Enter lands (#573).
 submit() { # PANE
   t send-keys -t "$1" Enter
-  if wait_for "$1" "${FLEET_START_WAIT:-30}" started; then echo yes; else echo no; fi
+  if wait_for "$1" "${FLEET_START_WAIT:-30}" sent_or_started; then echo yes; else echo no; fi
 }
 # Type the continue message into PANE's empty box and submit it. Run it under
 # pane_locked, as every typer is.

@@ -436,6 +436,17 @@ resume "$noon"
 check "the typed line is logged while the pane waits" "$(jq -r 'select(.message | startswith("AJ typed")) | .text' "$FLEET_LOG")" "AJ: also fix the footer"
 resume "$(( noon + 4330 ))"
 check "at the reset it is sent as AJ typed it, with nothing typed over it" "$(events typed)" "SUBMIT AJ: also fix the footer"
+check "and logged as started once the box let it go" "$(jq -r 'select(.message | startswith("resumed: sent what AJ typed")) | .started' "$FLEET_LOG")" "yes"
+t kill-window -t "$p"
+
+# #573 review: the old limit banner over AJ's line is no sign the Enter landed.
+: >"$FLEET_LOG"
+p=$(pane typed_slow "{\"above\":[\"work\",\"$LIMIT\"],\"submit_delay\":3}"); settle
+t send-keys -t "$p" -l "AJ: a slow Enter"; settle
+resume "$noon"
+FLEET_START_WAIT=1 resume "$(( noon + 4330 ))"
+check "#573: an Enter the box has not taken yet is logged as not started" \
+  "$(jq -r 'select(.message | startswith("resumed: sent what AJ typed")) | .started' "$FLEET_LOG")" "no"
 t kill-window -t "$p"
 
 : >"$FLEET_LOG"
