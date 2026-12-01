@@ -17,7 +17,7 @@ log with peak memory, wall history lines (#656: queued, ran, left);
   fixed in 90ccf23, f11fe2b, 5b5592c. Cut suite 72/72, headless 181/181.
 - k656 agreed the history format (fleet send %10), `.full` day skip, `left`.
 - Measured: shellcheck peak 2133 MiB after a 944 s wait; tmux suites under
-  10 MiB; Chromium run queued. Evidence day (private extraction): 113 waits,
+  10 MiB; the Chromium measurement waited 4234 s, then failed in 1 s (rerun it). Evidence day (private extraction): 113 waits,
   13 h 23 m queued, 72 holds, 4 h 27 m held, deepest queue 13.
 - techne worktree ~/ajsoftworks/techne/.claude/worktrees/heavy-pool, branch
   feat/heavy-pool: run.py heavy_run/heavy_prefix/heavy_lock_path, reader r1
