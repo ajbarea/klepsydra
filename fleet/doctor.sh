@@ -628,6 +628,48 @@ heavy_lock_check() {
 }
 heavy_lock_check
 
+# The heavy pool (#423): its size from this machine, who holds slots 2..N (the
+# line above is slot 1), how many wait in line, and the last 24 hours of waits
+# from heavy.sh's run log. A waiter in line past FLEET_HEAVY_WAIT_WARN_MIN
+# minutes (60) warns.
+heavy_pool_check() {
+  local lock=${FLEET_HEAVY_LOCK:-/tmp/fleet-heavy.lock} log size n=1 k f rc pid est cur start rest t
+  local held=() line=0 oldest=0 now=$EPOCHSECONDS warn_min=${FLEET_HEAVY_WAIT_WARN_MIN:-60} level=ok stats
+  [[ $warn_min =~ ^[0-9]+$ ]] || warn_min=60
+  [[ -L $lock ]] && lock=$(readlink -f -- "$lock")
+  log=${FLEET_HEAVY_LOG:-${FLEET_STATE:-$HOME/.local/state/fleet-orchestrator}/heavy-runs.tsv}
+  size=$(FLEET_HEAVY_PROBE=1 FLEET_HEAVY_LOCK=$lock bash "$here/heavy.sh" 2>/dev/null </dev/null) || size=""
+  [[ $size =~ slots=([0-9]+) ]] && n=${BASH_REMATCH[1]}
+  [[ $size =~ cap_mib=([0-9]+)\ cpus=([0-9]+) ]] && size="$n slots (${BASH_REMATCH[1]} MiB cap, ${BASH_REMATCH[2]} CPUs)" || size="$n slots"
+  for (( k = 2; k <= n; k++ )); do
+    f=$lock.$k
+    [[ -f $f ]] || continue
+    flock -n "$f" true 2>/dev/null; rc=$?
+    (( rc == 1 )) || continue
+    pid="" est="" cur="" start="" rest=""
+    { read -r pid est cur _ start rest <"$lock.d/run.$k"; } 2>/dev/null
+    if [[ $pid =~ ^[0-9]+$ && -d /proc/$pid && $start =~ ^[0-9]+$ ]]; then
+      held+=("slot $k pid $pid (${rest:0:60}, $(( (now - start) / 60 )) min, ${cur:-?} of ~${est:-?} MiB)")
+    else
+      held+=("slot $k held by the first in line, waiting")
+    fi
+  done
+  for t in "$lock.d"/w.*; do
+    [[ -e $t && -d /proc/${t##*.} ]] || continue
+    line=$((line + 1))
+    t=${t#"$lock.d"/w.}; t=${t%%.*}
+    (( oldest == 0 || t < oldest )) && oldest=$t
+  done
+  (( line && (now - oldest) / 60 >= warn_min )) && level=warn
+  stats=$(awk -F'\t' -v since=$((now - 86400)) '$1 >= since { n++; if ($3 > 0) { w++; s += $3; if ($3 > m) { m = $3; why = $7 } } }
+    END { if (!n) { print "no runs logged"; exit }
+          printf "%d runs, %d waited %d min in all", n, w, s / 60; if (w) printf " (longest %d min, for %s)", m / 60, why }' "$log" 2>/dev/null)
+  local list=""
+  (( ${#held[@]} )) && list=$(printf '%s; ' "${held[@]}")
+  report "$level" "heavy pool" "$size; ${list}$line in line$( (( line )) && printf ' (first waiting %d min)' $(( (now - oldest) / 60 )) ); last 24 h: ${stats:-no run log}" lock="$lock"
+}
+heavy_pool_check
+
 # Open Playwright MCP browsers (#379): pid, owning session (its fleet file's
 # session id by the claude pid, else that pid) and idle time (since its profile
 # last changed). One idle past FLEET_BROWSER_IDLE_MIN minutes (30) warns, as

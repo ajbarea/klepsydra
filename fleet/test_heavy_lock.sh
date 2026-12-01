@@ -389,6 +389,10 @@ check "ran carries wait <= hold <= t, its slot, peak, rc, what it waited for and
   "lock true true true 0 memory true"
 check "a run that did not wait writes ran only, with no session outside Claude Code" \
   "$(jq -r 'select(.sid == "") | "\(.e) \(.waited_for)"' "$hf" | tr '\n' ' ')" "ran  "
+n0=$(wc -l <"$hf")
+: >"$hf.full"
+pv true 2>/dev/null
+check "a day the hook marked full gets no more lines" "$(wc -l <"$hf")" "$n0"
 block() { sed -n '/^# --- klepsydra dir/,/^# --- end klepsydra dir ---$/p' "$1"; }
 check "the klepsydra dir block is the fleet hook's" "$(block "$root/fleet/heavy.sh")" "$(block "$root/hooks/klepsydra-fleet.sh")"
 

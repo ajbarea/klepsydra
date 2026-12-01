@@ -68,7 +68,7 @@ t0=$EPOCHREALTIME
 # The wall's history (klepsydra#656): a "queued" line when a run must wait and
 # a "ran" line when it ends, in KLEPSYDRA_DIR/history/YYYY-MM-DD.jsonl (the UTC
 # day), appended under that folder's .lock. Skipped where there is no history
-# folder (TIGRIS, CI).
+# folder (TIGRIS, CI), and for a day the hook has marked full.
 # --- klepsydra dir: identical in hooks/klepsydra-fleet.sh and statusline/klepsydra-statusline.sh ---
 # The overlay's app-local-data dir, named for the bundle identifier in
 # src-tauri/tauri.conf.json. Not the install dir: the uninstaller's "delete app
@@ -96,6 +96,7 @@ hist() { # T JSON-FIELDS: one line, {"v":1,"t":T,"k":"lock",FIELDS}
   local h=${KLEPSYDRA_DIR:-}/history day hl
   [[ -n ${KLEPSYDRA_DIR:-} && -d $h ]] || return 0
   TZ=UTC0 printf -v day '%(%Y-%m-%d)T' "$1"
+  [[ -e $h/$day.jsonl.full ]] && return 0 # the hook's prune marks a day past 16 MiB
   # Opened and closed by hand: a {var} redirection on a command leaves its
   # descriptor open after it (bash's varredir_close is off), and with it the flock.
   { exec {hl}>>"$h/.lock"; } 2>/dev/null || return 0
@@ -409,7 +410,8 @@ if (( ! mine )); then
       fi
     else
       if (( door_held )); then exec {doorfd}>&-; door_held=0; exec {doorfd}>>"$door"; fi
-      for k in "${!have[@]}"; do drop_slot "$k"; done
+      # Not first: hold no slot file open, so fleet doctor does not take it for a holder.
+      for k in "${!sfd[@]}"; do drop_slot "$k"; done
       behind
       say line "in line behind $REPLY (first: pid ${head##*.})"
       snooze "$poll"
