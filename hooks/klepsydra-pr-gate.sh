@@ -419,9 +419,25 @@ def shell_script(args):
     return "stdin", None
 
 
+def flock_script(c):
+    """The script of flock ... -c TEXT (flock runs it with sh -c), else None."""
+    if not any(os.path.basename(w) == "flock" for w in c):
+        return None
+    for k, w in enumerate(c):
+        if w in ("-c", "--command") and k + 1 < len(c):
+            return c[k + 1]
+        if w.startswith("--command="):
+            return w.partition("=")[2]
+    return None
+
+
 def classify_words(ws, depth):
     verdicts = []
     for c, at in commands(ws):
+        t = flock_script(c)
+        if t is not None:
+            verdicts.append((classify(t, depth + 1) if depth < 4 else "unreadable", at))
+            continue
         i = head(c)
         if i >= len(c) or c[i] in HEADS:
             continue
@@ -471,9 +487,9 @@ GIT_VALUED = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-pr
 GIT_ENV = {"GIT_DIR", "GIT_WORK_TREE", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
 NAMES_PUSH = re.compile(r"\bgit\b.*\bpush\b", re.S)
 # Every folder a cd, pushd, popd or git -C in the command reaches, however the
-# shell scopes it: the guard goes on each one that is a worktree, so a folder
-# the walk places wrongly (a group in a pipe, a cd that ran or did not) is
-# guarded anyway. Over-installing in a worker's worktrees does no harm.
+# shell scopes it. Another linked worktree among them denies the call (the
+# hook), so a folder the walk places wrongly (a group in a pipe, a cd that ran
+# or did not) can never hide a push from an unguarded worktree.
 REACH = set()
 ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*")
 
@@ -551,6 +567,10 @@ def pushes(s, cwd, depth=0):
             if item == PIPE:
                 continue
             c, at = item
+            t = flock_script(c)
+            if t is not None:  # flock ... -c TEXT: a shell runs TEXT where flock runs
+                found.extend(pushes(t, cur, depth + 1) if depth < 4 else [(cur, "the command nests too deep to read")])
+                continue
             # A command on either side of a pipe runs in a subshell: its cd ends with it.
             piped = (n > 0 and items[n - 1] == PIPE) or (n + 1 < len(items) and items[n + 1] == PIPE)
             if top:  # the substitutions in this command's words run first, where it runs
@@ -674,8 +694,8 @@ pr_decision() {
 push_guard_ensure() {
   [[ $1 == *push* ]] || return 0
   command -v jq >/dev/null 2>&1 || { echo "jq is not installed, so the push guard cannot read where this call runs (klepsydra#596)"; return 0; }
-  local cmd cwd list why dir extra top out fleet=${KLEPSYDRA_FLEET_CMD:-$HOME/.local/bin/fleet}
-  local -A seen=()
+  local cmd cwd list why dir extra top gd linked out fleet=${KLEPSYDRA_FLEET_CMD:-$HOME/.local/bin/fleet}
+  local -A seen=() pushed=()
   cmd=$(pr_payload_command "$1")
   [[ $cmd == *push* ]] || return 0
   # agy names the folder in the call's own args (Cwd, at times JSON-quoted),
@@ -689,22 +709,37 @@ push_guard_ensure() {
     echo "this command could not be read for the push guard (no python3?), so it does not run (klepsydra#596)"
     return 0
   fi
-  # Each push's own folder first (a deny stops there), then every other folder
-  # the call reaches (extra): guarded when a worktree, else passed over.
+  # Each push's own folder first: a linked worktree, where the guard goes once
+  # nothing denies the call. Then every other folder the call reaches (extra): another
+  # linked worktree denies the call, so the guard never lands in a worktree the
+  # worker does not push from (a reviewer's); a main checkout or a folder that
+  # is no repo is passed over (agy runs from the repo's own folder).
   while IFS= read -r -d '' why && IFS= read -r -d '' dir && IFS= read -r -d '' extra; do
     [[ -z $why ]] || { echo "this git push does not run: $why; push with plain git push from the worktree (klepsydra#596)"; return 0; }
     [[ -n $dir ]] || { echo "the folder this git push runs in cannot be told before it runs (a variable, a substitution or cd -), so it does not run; cd to the worktree by its path, then push (klepsydra#596)"; return 0; }
     [[ -z ${seen[$dir]:-} ]] || continue
     seen[$dir]=1
-    if ! top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null); then
-      [[ -n $extra ]] && continue
-      echo "this git push runs in $dir, which is not a git worktree (yet), so the push guard cannot be turned on there and the push does not run; push as a command of its own from the worktree (klepsydra#596)"
-      return 0
+    linked=""
+    if top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) &&
+       gd=$(git -C "$top" rev-parse --absolute-git-dir 2>/dev/null) &&
+       [[ $gd != "$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]]; then
+      linked=1
     fi
-    [[ $(git -C "$top" config --worktree --get core.hooksPath 2>/dev/null) == "$(git -C "$top" rev-parse --absolute-git-dir 2>/dev/null)/fleet-hooks" ]] && continue
+    if [[ -n $extra ]]; then
+      [[ -n $linked && -z ${pushed[$top]:-} ]] &&
+        { echo "this call reaches the worktree $top as well as the one it pushes from, so it does not run (the push guard stays out of worktrees a worker does not push from); push as a command of its own (klepsydra#596)"; return 0; }
+      continue
+    fi
+    [[ -n $linked ]] ||
+      { echo "this git push runs in $dir, which is not a linked git worktree (a repo's main checkout, or no repo yet), so the push guard is not turned on there and the push does not run; push from your own worktree (klepsydra#596)"; return 0; }
+    pushed[$top]=$gd
+  done < <(jq -j '.[] | (.why // ""), "\u0000", (.dir // ""), "\u0000", (if .extra then "1" else "" end), "\u0000"' <<<"$list")
+  # Nothing denied it: the guard goes on where each push runs.
+  for top in "${!pushed[@]}"; do
+    [[ $(git -C "$top" config --worktree --get core.hooksPath 2>/dev/null) == "${pushed[$top]}/fleet-hooks" ]] && continue
     out=$(timeout 10 "$fleet" push-guard install "$top" 2>&1) ||
       { echo "the push guard could not be turned on in $top ($(head -c 200 <<<"$out" | tr '\n' ' ')), so no push runs from there; report it (klepsydra#596)"; return 0; }
-  done < <(jq -j '.[] | (.why // ""), "\u0000", (.dir // ""), "\u0000", (if .extra then "1" else "" end), "\u0000"' <<<"$list")
+  done
 }
 
 # pr_gate_payload ENGINE PAYLOAD: the reason to deny the payload's call, or nothing.

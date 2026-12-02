@@ -21,7 +21,8 @@ trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 pass=0 fail=0
 check() { # NAME GOT WANT
   if [[ "$2" == "$3" ]]; then pass=$((pass + 1)); printf '  ok   %s\n' "$1"
-  else fail=$((fail + 1)); printf '  FAIL %s\n       want: %s\n       got:  %s\n' "$1" "$3" "$2"; fi
+  else fail=$((fail + 1)); printf '  FAIL %s\n       want: %s\n       got:  %s\n' "$1" "$3" "$2"
+    [[ -z ${GITHUB_ACTIONS:-} ]] || printf '::error file=fleet/test_push_guard.sh::FAIL %s\n' "$1"; fi
 }
 has() { grep -qF -- "$2" <<<"$1" && echo yes || echo no; } # TEXT NEEDLE
 
@@ -259,7 +260,7 @@ check "  so that push, to a branch in review, is refused" "$(touch "$REC/review-
 check "an edit whose text says git push installs nothing" \
   "[$(gate "$(jq -cn --arg d "$work/wt3" '{toolInput: {file_path: "x.md", content: "git push origin feat"}, cwd: $d}')")] $(hp "$work/wt3")" "[] unset"
 check "a command without push installs nothing" "[$(gate "$(pl 'git status' "$work/wt3")")] $(hp "$work/wt3")" "[] unset"
-check "a push from a folder that is no repo is denied: no guard can be on there" "$(has "$(gate "$(pl 'git push' "$work/home")")" "runs in $work/home, which is not a git worktree")" "yes"
+check "a push from a folder that is no repo is denied: no guard can be on there" "$(has "$(gate "$(pl 'git push' "$work/home")")" "runs in $work/home, which is not a linked git worktree")" "yes"
 out=$(gate "$(pl 'git push' "$work/wt3")" /bin/false)
 check "when the guard cannot be turned on, the push is denied and says why" "$(has "$out" "push guard could not be turned on in $work/wt3") $(hp "$work/wt3")" "yes unset"
 git -C "$r" worktree add -q -b w4 "$work/wt4" feat
@@ -287,7 +288,7 @@ done
 check "  and agy's home folder, no repo, gets nothing" "$(git -C "$work/home" rev-parse --git-dir 2>/dev/null || echo none)" "none"
 # shellcheck disable=SC2016 # the payload's own $WT, never expanded here
 check "a folder only a variable names is denied: it cannot be told before the push" "$(has "$(gate "$(agy_pl 'cd "$WT" && git push')")" 'cannot be told before it runs')" "yes"
-check "a worktree the same command makes is denied: no guard can be on it yet" "$(has "$(gate "$(agy_pl "git -C $r worktree add $work/later && cd $work/later && git push")")" "runs in $work/later, which is not a git worktree")" "yes"
+check "a worktree the same command makes is denied: no guard can be on it yet" "$(has "$(gate "$(agy_pl "git -C $r worktree add $work/later && cd $work/later && git push")")" "runs in $work/later, which is not a linked git worktree")" "yes"
 for c in 'git push --no-verify' 'git push --no-veri origin x' 'git -c core.hooksPath=/dev/null push' 'git -c core.hookspath= push' 'GIT_DIR=x git push' 'git --git-dir=x push' 'git --work-tree x push' "echo 'git push' | bash" 'git push "x'; do
   check "a push that would get round the guard is denied: $c" "$(has "$(gate "$(pl "$c" "$work/wt2")")" 'does not run')" "yes"
 done
@@ -299,8 +300,8 @@ check "a payload that names no folder: the hook's own" \
   "[$(cd "$work/wt13" && gate '{"toolInput": {"CommandLine": "git push"}}')] $(hp "$work/wt13")" "[] $(git -C "$work/wt13" rev-parse --absolute-git-dir)/fleet-hooks"
 git -C "$r" worktree add -q -b w14 "$work/wt14" feat
 git -C "$r" worktree add -q -b w15 "$work/wt15" feat
-check "a cd inside ( ) ends with it: the guard goes where the push runs (and where the cd went)" \
-  "[$(gate "$(pl "(cd $work/wt15 && git status) && git push" "$work/wt14")")] $(hp "$work/wt14") $(hp "$work/wt15")" "[] $(git -C "$work/wt14" rev-parse --absolute-git-dir)/fleet-hooks $(git -C "$work/wt15" rev-parse --absolute-git-dir)/fleet-hooks"
+check "a call that reaches another worktree is denied, and that worktree is left unguarded (a reviewer's)" \
+  "$(has "$(gate "$(pl "(cd $work/wt15 && git status) && git push" "$work/wt14")")" "reaches the worktree $work/wt15") $(hp "$work/wt15")" "yes unset"
 check "  so a cd there into a folder that is no repo denies nothing" "[$(gate "$(pl "(cd $work/home && true) && git status && git push" "$work/wt14")")]" "[]"
 git -C "$r" worktree add -q -b w17 "$work/wt17" feat
 check "  and a cd in a pipe ends there too" "[$(gate "$(pl "cd $work/home | true; git push" "$work/wt17")")] $(hp "$work/wt17")" "[] $(git -C "$work/wt17" rev-parse --absolute-git-dir)/fleet-hooks"
@@ -311,17 +312,24 @@ check "find -exec git push is a push where find runs" "[$(gate "$(pl 'find . -ma
 for c in '$GIT push' '${GIT:-git} push origin x' 'git $OPTS push'; do
   check "a git that only a variable names is denied: $c" "$(has "$(gate "$(pl "$c" "$work/wt2")")" 'does not run')" "yes"
 done
-echo "every folder the call reaches gets the guard (#596 review 4)"
-reach() { # NAME COMMAND-WITH-O-AND-X: the push runs in X; O is another worktree; both end guarded
+echo "a call that reaches a worktree it does not push from is denied (#596 reviews 4, 5)"
+reach() { # NAME COMMAND: run from @X@, reaching another worktree @O@: denied, @O@ never guarded
   local o=$work/r-$1-o x=$work/r-$1-x
   git -C "$r" worktree add -q -b "r-$1-o" "$o" feat; git -C "$r" worktree add -q -b "r-$1-x" "$x" feat
-  local c=${2//O/$o}; c=${c//X/$x}
-  check "  $2: no deny, X guarded" "[$(gate "$(pl "$c" "$x")")] $(hp "$x")" "[] $(git -C "$x" rev-parse --absolute-git-dir)/fleet-hooks"
+  local c=${2//@O@/$o}; c=${c//@X@/$x} # placeholders no temp folder name can hold
+  check "  $2: denied, the other worktree unguarded" "$(has "$(gate "$(pl "$c" "$x")")" 'reaches the worktree') $(hp "$o")" "yes unset"
 }
-reach g1 '{ cd O; } | cat; git push'
-reach g2 'cd O || cd X; git push'
-reach g3 '(case a in a) true;; esac; cd O); git push'
-reach g4 'if false; then cd O; fi; git push'
+reach g1 '{ cd @O@; } | cat; git push'
+reach g2 'cd @O@ || cd @X@; git push'
+reach g3 '(case a in a) true;; esac; cd @O@); git push'
+reach g4 'if false; then cd @O@; fi; git push'
+check "  a main checkout it reaches is passed over, and stays unguarded" \
+  "[$(gate "$(pl "cd $r && git fetch -q 2>/dev/null; cd $work/wt2 && git push" "$work/home")")] $(git -C "$r" config --get core.hooksPath || echo unset)" "[] unset"
+check "a push from a repo's main checkout is denied, and nothing is installed there" \
+  "$(has "$(gate "$(pl 'git push' "$r")")" 'not a linked git worktree') $(git -C "$r" config --get core.hooksPath || echo unset)" "yes unset"
+git -C "$r" worktree add -q -b w18 "$work/wt18" feat
+check "flock -c TEXT is read like bash -c: the guard goes where its push runs" \
+  "[$(gate "$(pl "flock -o $work/l -c 'cd $work/wt18 && git push'" "$work/home")")] $(hp "$work/wt18")" "[] $(git -C "$work/wt18" rev-parse --absolute-git-dir)/fleet-hooks"
 check "  a reached folder that is no worktree is passed over" "[$(gate "$(pl "(cd $work/home && true) && git push" "$work/wt2")")]" "[]"
 for c in 'eval cd /tmp; git push' 'env -C /tmp git push' 'sudo -D /tmp git push'; do
   check "a push whose folder a wrapper or eval moves is denied: $c" "$(has "$(gate "$(pl "$c" "$work/wt2")")" 'does not run')" "yes"
