@@ -1,27 +1,24 @@
-# IMPL: #680 Today on the phone wall (branch fix/today-served-680, PR #681)
+# IMPL: #680 Today on the phone wall (PR #681)
 
-#656 done: #660, #662, #676 merged; app installed 12-02 (1ab4612). Follow-ups #672, #678.
+#656 done: #660, #662, #676 merged. #680 done: #681 merged 12-02, app installed and
+checked live at 390 and 1920 from :8318 (fleet-briefing shots/2026-12-02).
 
 ## Done
-- Today's view-only buttons via viewButton() (data-phone); Answer stays el(); Today
-  pill alone in the phone header; Agents/Today tabs at phone width; 44 px on touch;
-  Show runs moves only on touch. Review r1-r4 fixed, each mutation-checked.
-- #676 flake fixed (9a81577): Unpin's focus check pinned by clicking the first river,
-  which back at now could be the pinned one (1 in 10 runs failed before).
-- r5 code-review fixes: one media query `(max-width: 600px), (pointer: coarse)` for
-  Today's 44 px in wall.css and clock.js (touchMQ, TOUCH), tied by fleet-phone.test.js;
-  the phone example serves $KLEPSYDRA_DIR/day.json; the phone suite opens Today on the
-  real server (8 checks); Needs you wording (blocked sessions lead the Agents wall).
+- Today's view-only buttons via viewButton() (data-phone); Answer stays el(); Today pill
+  alone in the phone header; Agents/Today tabs at phone width.
+- Today's controls 44 px under one query `(max-width: 600px), (pointer: coarse)` shared by
+  wall.css and clock.js (touchMQ, TOUCH); the app's own wall keeps its layout.
+- The phone example serves $KLEPSYDRA_DIR/day.json; the phone suite opens Today on the
+  real server.
+- Flakes fixed: #676's Unpin focus check (1 in 10), the phone suite's gauge bar measured
+  with the backlog line still up (2 in 3).
 
 ## Next
-- r5 reader (9a81577): mergeable; its should-fix (touchSized served half untested) and
-  minors fixed and mutation-checked. Next: fresh verify reader on the final head.
-- Loop water_clock 20x on the final head; CI green; merge #681.
-- build-windows.sh (touch src-tauri/*/src/*.rs first), stop exe, installer /S, start;
-  live check at 390 and 1920 from :8318; shots in fleet-briefing/shots/2026-12-02/ + README.
+- #672 (day log reads every repo a Bash call names), #678 (sessions keep their identity
+  after they leave the snapshot), #684 (ERR_NETWORK_CHANGED timeouts in the browser suites).
 
 ## Verify
 - `node --test src/*.test.js` (651), `npm run -s lint`, `uvx ruff check scripts/`
-- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py water_clock`
+- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py water_clock` (29)
 - `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py`
-  (97 pass; 5 fail as on main: #490, #266, #578)
+  (98 pass; 5 fail as on main: #490, #266, #578)
