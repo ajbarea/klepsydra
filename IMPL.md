@@ -1,47 +1,61 @@
-# IMPL: #423 heavy pool (branch feat/heavy-pool-423)
+# IMPL: #533 show when an agent holds the shared browser (PR #556, branch feat/browser-in-use-533)
 
-Issue: https://github.com/ajbarea/klepsydra/issues/423 (12-01 comment: #546
-folded in; techne quality/run.py shares the pool). Detail: docs/heavy.md.
+Issue #533. Opus redesign at the free-engine cap; spec: the smaller design in
+https://github.com/ajbarea/klepsydra/pull/556#issuecomment-7182947522
+Paused 11-27 (RIT weekly limit); resume from here.
 
 ## Slice
-fleet/heavy.sh: a memory-aware pool of slots (slot 1 = /tmp/fleet-heavy.lock,
-so bare flocks still count), an arrival-order line (tickets with expiry and
-pid namespace), a door held for one non-blocking admission try, a per-run log
-(peak memory, samples), wall history lines (#656); `fleet heavy`; doctor's
-"heavy pool" line (stopped holders warn); brief tail sends heavy runs through
-`fleet heavy` and full suites to CI. techne branch feat/heavy-pool: run.py
-runs through heavy.sh.
+Card shows a **browser** chip while the session's file mark is "used" or
+"open". Fleet hook (PostToolUse, `mcp__*playwright*__browser_*`) marks
+"used"; `klepsydra-browser.sh` confirms "open" once it sees that claude's own
+mcp-chrome Chrome, marks "closed" when it goes. `--pre-tool` never blocks:
+when a confirmed window closed under the caller it adds a note (tell the
+user) once, exit 0. No deny state, no state files.
 
-## Done (12-01)
-- Review rounds 0 (/code-review medium) to 6 fixed; round 7 clean (b17e221),
-  its minors fixed and verified (f21a722). techne: r4 clean, r5 verify clean.
-- r3: clean runs (rc 0, two samples) teach the estimate; others only raise.
-- r4: never block holding the door (slot 1 waited for between tries).
-- r5: a removed ticket folder is made again; brace group guards in-place edits.
-- r6: no busy loop with no line; fallback when the folder cannot be made.
-- Tests: heavy cut 91/91 (tmux section not run locally), test_headless 186.
-- Mutants: 46 of 49 killed (1fe89a1 for code untouched since, a45a37b for the
-  rest); the 3 left guard races (slot-1 kernel queue, rotation's same-file
-  check, the running line after a door race).
-- Measured (live pool, real log): shellcheck peak 2133 MiB; wall browser suite
-  582 MiB (843 s, 356 samples); test_headless 95; tmux suites under 10;
-  heavy cut 91. Evidence day (private extraction): 113 waits, 13 h 23 m
-  queued, 72 holds, 4 h 27 m held, deepest queue 13.
+## Done (head 5448859 + this commit)
+- Fleet hook: "used" (keeps "open"); browser_close, SessionEnd, any start but
+  a compaction and `mark_gone` drop it. Shared `host facts` block.
+- `reconcile` decides every mark under the fleet hook's lock from the mark and
+  /proc as they are then (modes sync, tell, close); moves written_at/turns_at.
+- `--sync` (resume pass, this boot+distro only); `--pre-tool` (builtins, walks
+  /proc only for a marked session); usage exits 1.
+- `fleet install` registers `--pre-tool || true` once the copy is this
+  checkout's; atomic write at the resolved path keeps symlink and mode.
+- doctor = main's + holder name (fleet socket only) + per-account "browser hook".
+- Rust `browser: bool` ("used"/"open", not when ended); chip = icon + "browser".
+- Reviews: /code-review medium (10 findings) + readers r1, r2 (all fixed);
+  round-3 reader ran on 5448859 (see PR comment / report for its result).
+
+Consumers traced (readers r1-r2): fleet hook PostToolUse has no matcher (sees
+every Playwright tool); resume pass runs `--sync` from the checkout with
+KLEPSYDRA_DIR; doctor TSV columns line up; HOOK_COPIES installs the script;
+Rust reads leniently, JS `=== true`; phone carries the bool; accounts-sync
+copies the hook to ~/.claude-rit.
+
+## Measured (tmpfs fake /proc, 3 browsers, 43 session files; fcd8d71 vs ac67195)
+pre-tool 70.9 ms/28 execs -> 5.7 ms/1; unmarked 3.6 ms/1; sync 69.1 ms/26 ->
+20.7 ms/3 (338 procs: 73.8 -> 5.5; 70.8 -> 23.5). Harness and outputs:
+~/.local/state/fleet-orchestrator/reports/redesign-556/ (measure.sh NEW OLD
+[EXTRA]; needs host boot in session files since r2). Not re-measured on 5448859.
 
 ## Next
-PRs #671 (Closes #423) and techne#478: CI green, review clean; Heph merges
-#671 first, then techne#478; then `fleet install --hooks` from main.
-
-## Deferred
-- test-slice OOM-floor check fails in agent shells on main too (#472).
-- A daemon that detaches (tmux server) escapes the peak measure.
-- Headless jobs still use a bare flock -w 420: needs a bounded wait (#664).
-- On slot 1 the first in line competes with bare flocks in the kernel's queue
-  (fair, not ordered); no deterministic test.
-- A stopped first in line keeps the slots it took (doctor names it).
-- Doctor's stopped-holder scan duplicates heavy.sh's lockers().
-- Other long fleet scripts are not parsed whole (friction.md 12-01).
+1. Doctor shard: `#533: a pass marks the session holding a browser open`
+   failed (null) on CI and locally, also at 7cf956e before the host check. The
+   fixture now carries host boot+distro (`bsync`), but a second cause is open:
+   `--sync` run by hand on the same fake /proc writes "open" (scratch repro
+   works), so suspect the resume pass env (bash `VAR=x func` export? lib.sh?).
+   Trace with `bash -x` inside the pass. Watcher "review 5" red on CI is a
+   tmux paste-timing test outside this diff: rerun to confirm a flake.
+2. Run (heavy lock, do not edit the suite while it runs): `make test-fleet`,
+   cargo test/clippy/fmt, `test_wall_browser.py browser_chip chip_name`,
+   re-measure with measure.sh, `make shellcheck`.
+3. Fresh Opus reader (elenchus medium) until a round is clean, then a verify
+   pass. Rewrite the PR body (still the old deny design), merge on clean + CI.
+4. Live: `fleet install`; chip on a real card during a Playwright MCP call;
+   `fleet doctor` "browser hook" ok on both accounts; registered command with
+   an old script exits 0. Write reports/redesign-556.md; `fleet done`.
 
 ## Verify
-make test-heavy-lock (takes a slot), bash fleet/test_headless.sh via
-fleet heavy, techne: uv run pytest tests/test_quality_run.py.
+`bash hooks/test_browser.sh` (92), `bash hooks/test_fleet.sh` (690),
+`make test-fleet FLEET_SHARD=doctor`, `cargo test -p klepsydra-fleet` (473 on
+ac67195), `node --test src/fleet-model.test.js`.
