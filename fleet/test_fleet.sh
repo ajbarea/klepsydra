@@ -2020,6 +2020,8 @@ check "#533: the script's copy failed: no entry, the install fails, said so" \
 chmod u+w "$inst/claude" "$inst/claude/klepsydra-browser.sh"
 printf 'not json\n' >"$inst/dotfiles/settings.json"
 check "#533: settings that do not parse are left alone and the install fails" "$(binst) $(cat "$inst/dotfiles/settings.json")" "1 not json"
+: >"$inst/dotfiles/settings.json"
+check "#533: an empty settings file is left alone and the install fails" "$(binst) $(wc -c <"$inst/dotfiles/settings.json")" "1 0"
 rm -rf -- "${inst:?}/cfg" "${inst:?}/dotfiles"
 before=$(find "$inst/state/archive" -type f | wc -l)
 check "#244 nit: an install with nothing changed copies and archives nothing" \
@@ -2043,8 +2045,8 @@ check "#208 review 1: and what it prints stays out of the journal" "$(grep -c '^
 # In a folder of its own: the dry-run case below lists what $inst holds.
 iw=$work/inst-wsl
 WSL_DISTRO_NAME=Test FLEET_STATE="$iw/s" FLEET_UNITS="$iw/u" FLEET_BIN="$iw/b" FLEET_HOOK_DIR="$iw/c" bash "$here/install.sh" --force >/dev/null 2>&1
-check "#292 review 4: an install on WSL passes WSL_DISTRO_NAME to the doctor's and the watchdog's units" \
-  "$(grep -c '^Environment=.*"WSL_DISTRO_NAME=Test"' "$iw/u/fleet-doctor.service" "$iw/u/fleet-tmux-watch.service" | cut -d: -f2 | paste -sd' ')" "1 1"
+check "#292 review 4 / #533: an install on WSL passes WSL_DISTRO_NAME to the doctor's, the watchdog's and the resume pass's units" \
+  "$(grep -c '^Environment=.*"WSL_DISTRO_NAME=Test"' "$iw/u/fleet-doctor.service" "$iw/u/fleet-tmux-watch.service" "$iw/u/fleet-resume-at-reset.service" | cut -d: -f2 | paste -sd' ')" "1 1 1"
 FLEET_STATE="$inst/s2" FLEET_UNITS="$inst/u2" FLEET_BIN="$inst/b2" FLEET_HOOK_DIR="$inst/c2" bash "$here/install.sh" --dry-run --force >"$work/dry" 2>/dev/null
 check "a dry run says what it would do and changes nothing" "$(grep -c '^would' "$work/dry" | sed 's/^[1-9][0-9]*$/some/') $(find "$inst" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | tr '\n' ' ')" "some bin claude state units "
 # #353: the fleet's slice and the workers' inside it, sized from MemTotal (the

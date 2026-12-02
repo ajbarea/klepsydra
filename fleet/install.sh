@@ -136,6 +136,7 @@ register_browser_hook() { # settings.json
     .hooks.PreToolUse = ([(.hooks.PreToolUse // [])[]
       | if any(.hooks[]?; browser) then (.hooks |= map(select(browser | not))) | select(.hooks | length > 0) else . end] + [$e])' "$cfg") ||
     { ilog ERROR "settings did not parse; the browser hook is not registered" file="$cfg"; return 1; }
+  [[ -n $want ]] || { ilog ERROR "settings are empty; the browser hook is not registered" file="$cfg"; return 1; }
   [[ $want == "$(jq . "$cfg")" ]] && return 0
   if (( dry )); then printf 'would: register the browser hook in %s\n' "$cfg"; return 0; fi
   if ! real=$(readlink -f -- "$cfg") || ! tmp=$(mktemp -- "$real.XXXXXX"); then
@@ -182,7 +183,7 @@ unit fleet-resume-at-reset.service "[Unit]
 Description=klepsydra fleet: resume panes stopped on a usage limit
 
 [Service]
-Environment=\"PATH=$PATH\" \"HOME=$HOME\"
+Environment=\"PATH=$PATH\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
 ExecStart=/usr/bin/bash $FLEET_STATE/resume-at-reset.sh
 Restart=always
 RestartSec=30

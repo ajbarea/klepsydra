@@ -430,7 +430,7 @@ reconcile() { # file pid start sync|tell|close
 sync_marks() {
   local -A held=()
   local pid start ppid server claude dir name ended boot distro cpid cstart mark
-  [[ -n $SESSIONS && -d $SESSIONS ]] && own_data_dir "$KLEPSYDRA_DIR" || return 0
+  [[ -n $SESSIONS && -d $SESSIONS && ! -L $SESSIONS ]] && own_data_dir "$KLEPSYDRA_DIR" || return 0
   host_facts
   while read -r pid start ppid server claude dir; do
     [[ $claude == - ]] || held[$claude]=1
@@ -461,7 +461,7 @@ pre_tool() {
   [[ $payload =~ \"tool_name\"[[:space:]]*:[[:space:]]*\"([^\"]*)\" ]] || return 0
   tool=${BASH_REMATCH[1]}
   [[ $tool =~ ^mcp__.*playwright.*__browser_ ]] || return 0
-  [[ -n $SESSIONS ]] && own_data_dir "$KLEPSYDRA_DIR" || return 0
+  [[ -n $SESSIONS && ! -L $SESSIONS ]] && own_data_dir "$KLEPSYDRA_DIR" || return 0
   [[ $payload =~ \"session_id\"[[:space:]]*:[[:space:]]*\"([^\"]*)\" ]] || return 0
   sid=${BASH_REMATCH[1]}
   [[ $sid =~ $UUID_RE ]] || return 0
