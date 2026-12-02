@@ -4912,6 +4912,36 @@ def water_clock(wall):
                    f"served at {width}: Today's tab, river labels and ranges show; Needs you stays off the phone", got)
         page.close()
 
+    # Touch screens: every visible control on Today is 44 px both ways (the
+    # phone suite's own rule), in each state Today can be in, and Show runs
+    # stays inside its row.
+    small = """() => [...document.querySelectorAll('button')]
+      .filter((b) => b.offsetParent && getComputedStyle(b).display !== 'none' && getComputedStyle(b).visibility !== 'hidden')
+      .map((b) => [b.dataset.focus || b.className || b.id || b.textContent.trim().slice(0, 12), Math.round(b.getBoundingClientRect().width), Math.round(b.getBoundingClientRect().height)])
+      .filter(([, w, h]) => w < 44 || h < 44)"""
+    inside = """() => { const m = document.querySelector('#water-clock .more'), st = document.getElementById('wc-stage');
+      return m ? Math.round(st.getBoundingClientRect().bottom - m.getBoundingClientRect().bottom) : null; }"""
+    for width, height in ((390, 844), (820, 1180)):
+        seen = {}
+        for state in ("today", "pinned", "runs", "replay"):
+            page = wall.browser.new_page(viewport={"width": width, "height": height}, has_touch=True, is_mobile=width < 600)
+            watch(page)
+            page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16" + ("&at=22:00" if state == "replay" else ""))
+            painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+            page.evaluate("document.documentElement.classList.add('served')")
+            page.evaluate("(document.querySelector('#phone-tabs [data-view=day]').offsetParent ? document.querySelector('#phone-tabs [data-view=day]') : document.getElementById('day-pill')).click()")
+            painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+            page.wait_for_timeout(SETTLE_MS)
+            if state == "pinned":
+                page.evaluate("""document.querySelector('#water-clock .src[data-key^="r:"]').click()""")
+            if state == "runs":
+                page.evaluate("document.querySelector('#water-clock .more').click()")
+            page.wait_for_timeout(SETTLE_MS)
+            seen[state] = {"small": page.evaluate(small), "more room": page.evaluate(inside)}
+            page.close()
+        wall.check(all(not v["small"] and (v["more room"] is None or v["more room"] >= 0) for v in seen.values()),
+                   f"served on touch at {width}: every Today control 44 px both ways, Show runs inside its row, in every state", seen)
+
 
 def living_backdrop_and_arrival_motifs(wall):
     """#385: living backdrop reflects the theme worn (motif and ambient glow);

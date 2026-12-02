@@ -162,6 +162,7 @@ test("on the phone only the intended data-phone actions show", () => {
   assert.deepEqual(args(/\bel\(\s*["'`]button["'`]\s*(?:,\s*([^,)]*))?/g), ["cls", '"answer"'], "only Answer (and viewButton itself) is a plain button");
   assert.deepEqual(args(/\bviewButton\(\s*([^,)]*)/g), ['"src"', '"more"', '"answer is-quiet"', "null", '"x"']);
   assert.equal([...clock.matchAll(/dataset\.phone\b|["'`]data-phone["'`]|\[["'`]phone["'`]\]|createElement\(/g)].length, 2, "the mark is set in viewButton alone; buttons are made by el alone");
+  assert.doesNotMatch(clock, /<button/, "no button in a template, where the allow-list could not see it");
   for (const action of ['id="new-session"', 'class="jump"', 'class="clear"', 'class="menu"', 'data-act="interrupt"', 'data-act="end"', 'class="undo"', 'class="end-confirm"', 'id="ledger-open"', 'class="chip"']) {
     const b = buttons.find((x) => x.includes(action));
     assert.ok(b, `${action} found`);

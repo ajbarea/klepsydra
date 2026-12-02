@@ -40,6 +40,9 @@ const HEADLESS_ACC = "#d9c6a5";
 const COPILOT_ACC = "#a7a4a1";
 const GOLD = "#c9a24a";
 const reduceMQ = matchMedia("(prefers-reduced-motion: reduce)");
+const coarseMQ = matchMedia("(pointer: coarse)");
+// The phone wall's controls are 44 px (wall.css), at phone width or on a touch screen.
+const touchSized = () => document.documentElement.classList.contains("served") && (S.phone || coarseMQ.matches);
 // Wider than this, a minute is under a pixel: short spans fold into 5-minute strata.
 const FOLD_SPAN_S = 6 * 3600;
 
@@ -300,7 +303,8 @@ function layout() {
     add({ kind: "gap", h: 6 });
     for (const l of S.headless.lanes) add({ kind: "lane", ref: l, key: l.key, h: S.phone ? 13 : 15, mode: 3 });
   }
-  add({ kind: "headless", ref: S.headless, key: "h", h: S.phone ? 86 : 116, mode: 1 });
+  // Room under the label for its Show runs button: 18 px more where it is 44 px tall.
+  add({ kind: "headless", ref: S.headless, key: "h", h: (S.phone ? 86 : 116) + (touchSized() ? 18 : 0), mode: 1 });
   add({ kind: "gap", h: 8 });
   if (!S.phone) {
     // grow the rivers to fill the screen, so the day reads from across the room
@@ -405,8 +409,10 @@ function fillSide() {
         more.setAttribute("aria-expanded", String(S.expanded));
         more.setAttribute("aria-label", S.expanded ? "Fold the headless runs into one river" : `Show all ${r.runs.length} headless runs`);
         more.addEventListener("click", () => { S.expanded = !S.expanded; layout(); kick(); queueMicrotask(() => $("button.more")?.focus()); });
-        more.style.top = (row.y + row.h / 2 + (S.phone ? 26 : 22)) + "px";
-        s.style.paddingBottom = S.phone ? "26px" : "30px";
+        // Anchored to the row's bottom at its own height, so it never hangs below the row.
+        const moreH = touchSized() ? 44 : 26;
+        more.style.top = (row.y + row.h - moreH - 6) + "px";
+        s.style.paddingBottom = (moreH + (S.phone ? 4 : 8)) + "px";
         more.dataset.focus = "more";
         queueMicrotask(() => { stage.append(more); sideEls.push(more); });
       } else {

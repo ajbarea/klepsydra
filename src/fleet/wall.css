@@ -1712,6 +1712,7 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
   .served #water-clock .pool .answer,
   .served #water-clock .replay button,
   .served #water-clock .detail .x { min-height: 44px; }
+  .served #water-clock .detail .x { min-width: 44px; }
 }
 
 /* A touch screen wider than a phone takes a card's links at the phone's 44 px too. */
@@ -1724,6 +1725,7 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
   .served #water-clock .pool .answer,
   .served #water-clock .replay button,
   .served #water-clock .detail .x { min-height: 44px; }
+  .served #water-clock .detail .x { min-width: 44px; }
   /* No keyboard to press T on. */
   .served #day-pill kbd { display: none; }
 }
