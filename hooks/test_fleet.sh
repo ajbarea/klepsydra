@@ -1860,6 +1860,15 @@ check "no distro either side, alive: unchanged" "$(state_of $A2)" "working/-"
 check "a distro the host lacks: unchanged" "$(state_of $A3)" "working/-"
 rm -f "$dir"/fleet/aaaaaaaa-*.json
 
+# `klepsydra-fleet.sh mark-gone` marks dead sessions without a SessionStart (#561).
+put $A1 'done' $B Ubuntu 4999 1
+put $A2 working $B Ubuntu 500 8717628
+KLEPSYDRA_DIR=$dir KLEPSYDRA_NOW=$now KLEPSYDRA_PROC=$work/proc KLEPSYDRA_BOOT_ID=$boot_file \
+  WSL_DISTRO_NAME=Ubuntu bash "$hook" mark-gone
+check "mark-gone subcommand: dead pid is ended/gone, alive pid unchanged" \
+  "$(state_of $A1) $(state_of $A2)" "ended/gone working/-"
+rm -f "$dir"/fleet/aaaaaaaa-*.json
+
 # The listing reads every file with one jq, however many there are; only a
 # session it marks costs another.
 gd="$work/many/dev.ajsoftworks.klepsydra"

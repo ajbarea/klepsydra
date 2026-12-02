@@ -1951,6 +1951,33 @@ check "#533: and closed once its window is gone" "$(jq -r .browser "$bk/fleet/$b
 rm -rf -- "${work:?}/bk"
 rm -rf -- "${work:?}/dproc/4300" "${work:?}/dproc/4301" "${work:?}/dproc/4302" "${work:?}/bcache"
 
+# Each pass marks sessions whose process is no longer alive as ended · gone (#561).
+gk=$work/gk/dev.ajsoftworks.klepsydra
+gsid_live=eeeeeeee-0000-4000-8000-000000000561
+gsid_old=eeeeeeee-0000-4000-8000-000000000562
+gsid_new=eeeeeeee-0000-4000-8000-000000000563
+mkdir -p "$gk/fleet" "$work/dproc/4243"
+printf '4243 (agy) S %s 778 1 2 3\n' "$(seq -s ' ' 1 18)" >"$work/dproc/4243/stat"
+printf 'agy\n' >"$work/dproc/4243/comm"
+printf '{"v":1,"session_id":"%s","engine":"agy","state":"working","state_at":%s,"written_at":%s,"claude":{"pid":4243,"start":778},"host":{"boot":"bbbbbbbb-0000-4000-8000-000000000533","distro":"Test"},"tmux":{"pane":"%%98"},"ended":null}\n' \
+  "$gsid_live" "$bnow" "$bnow" >"$gk/fleet/$gsid_live.json"
+gpass() { KLEPSYDRA_DIR=$gk KLEPSYDRA_BOOT_ID=$work/bboot WSL_DISTRO_NAME=Test bpass "$1"; }
+gpass $((bnow + 150))
+check "#561: live, quiet agy pane stays non-ended on refresh" \
+  "$(jq -r .state "$gk/fleet/$gsid_live.json")" "working"
+rm -rf -- "${work:?}/dproc/4243"
+gpass $((bnow + 160))
+check "#561: closed agy pane reads ended/gone within one refresh" \
+  "$(jq -r '[.state, .reason, .ended.reason] | join("/")' "$gk/fleet/$gsid_live.json")" "ended/gone/gone"
+printf '{"v":1,"session_id":"%s","engine":"agy","state":"done","state_at":%s,"written_at":%s,"claude":{"pid":4244,"start":779},"host":{"boot":"bbbbbbbb-0000-4000-8000-000000000533","distro":"Test"},"tmux":{"pane":"%%99"},"ended":null}\n' \
+  "$gsid_old" "$bnow" "$bnow" >"$gk/fleet/$gsid_old.json"
+printf '{"v":1,"session_id":"%s","engine":"agy","state":"working","state_at":%s,"written_at":%s,"claude":{"pid":4242,"start":%s},"host":{"boot":"bbbbbbbb-0000-4000-8000-000000000533","distro":"Test"},"tmux":{"pane":"%%99"},"ended":null}\n' \
+  "$gsid_new" "$bnow" "$bnow" "$(cut -d' ' -f22 "$work/dproc/4242/stat")" >"$gk/fleet/$gsid_new.json"
+gpass $((bnow + 170))
+check "#561: respawned pane still reads gone while new session stays working" \
+  "$(jq -r '[.state, .reason] | join("/")' "$gk/fleet/$gsid_old.json") $(jq -r .state "$gk/fleet/$gsid_new.json")" "ended/gone working"
+rm -rf -- "${work:?}/gk"
+
 echo "install"
 inst=$work/inst
 mkdir -p "$inst/state" "$inst/claude"

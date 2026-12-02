@@ -1728,6 +1728,21 @@ main() {
   return 0
 }
 
+# `klepsydra-fleet.sh mark-gone`: mark any non-ended session whose engine
+# process is no longer alive (a closed or respawned pane for an engine with no
+# SessionEnd hook, #561). Runs under the fleet lock on every resume pass.
+mark_gone_cmd() {
+  local now=${KLEPSYDRA_NOW:-} lock
+  [[ -n ${KLEPSYDRA_DIR:-} && -n $LOCK ]] || return 0
+  [[ $now =~ ^[0-9]+$ ]] || printf -v now '%(%s)T' -1
+  host_facts
+  { exec {lock}>>"$LOCK"; } 2>/dev/null || { lock_trace "cannot open $LOCK"; return 0; }
+  flock -w 5 "$lock" || { exec {lock}>&-; return 0; }
+  mark_gone "$KLEPSYDRA_DIR" "$now" ""
+  { exec {lock}>&-; } 2>/dev/null
+  return 0
+}
+
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   if [[ ${1:-} == queue || ${1:-} == needs ]]; then
     queue_cmd "$@"
@@ -1739,6 +1754,10 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   fi
   if [[ ${1:-} == watch-ask ]]; then
     (watch_ask "${2:-}") >/dev/null 2>&1
+    exit 0
+  fi
+  if [[ ${1:-} == mark-gone ]]; then
+    (mark_gone_cmd) >/dev/null 2>&1
     exit 0
   fi
   (main) >/dev/null 2>&1 # a subshell, so no failure inside can end this shell non-zero
