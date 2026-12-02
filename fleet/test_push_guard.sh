@@ -216,13 +216,13 @@ fh=$(git -C "$work/fast" rev-parse --absolute-git-dir)/fleet-hooks
 check "  install leaves .prev no older than the config it wrote (the fast path is on)" \
   "$([[ $(git -C "$work/fast" rev-parse --absolute-git-dir)/config.worktree -nt $fh/.prev || $work/slow/.git/config -nt $fh/.prev ]] && echo stale || echo fresh)" "fresh"
 # The slow path renames a new .prev into place; the fast path never touches it.
-ino=$(stat -c %i "$fh/.prev"); git -C "$work/fast" commit -q --allow-empty -m f0 >/dev/null 2>&1
-check "  a commit right after install takes the fast path (.prev left as it was)" "$(stat -c %i "$fh/.prev")" "$ino"
+ino=$(stat -c '%i %z' "$fh/.prev"); git -C "$work/fast" commit -q --allow-empty -m f0 >/dev/null 2>&1
+check "  a commit right after install takes the fast path (.prev left as it was)" "$(stat -c '%i %z' "$fh/.prev")" "$ino"
 sleep 1; git -C "$work/fast" config branch.fast.merge refs/heads/x  # as git push -u writes an upstream
 git -C "$work/fast" commit -q --allow-empty -m f1 >/dev/null 2>&1
 check "  one slow hook after a config write puts the fast path back" "$([[ $work/slow/.git/config -nt $fh/.prev ]] && echo stale || echo fresh)" "fresh"
-ino=$(stat -c %i "$fh/.prev"); git -C "$work/fast" commit -q --allow-empty -m f1b >/dev/null 2>&1
-check "  and the next commit takes it" "$(stat -c %i "$fh/.prev")" "$ino"
+ino=$(stat -c '%i %z' "$fh/.prev"); git -C "$work/fast" commit -q --allow-empty -m f1b >/dev/null 2>&1
+check "  and the next commit takes it" "$(stat -c '%i %z' "$fh/.prev")" "$ino"
 mkdir -p "$HOME/.gh-late"; printf '#!/bin/sh\necho global-late-ran\n' >"$HOME/.gh-late/pre-commit"; chmod +x "$HOME/.gh-late/pre-commit"
 git -C "$work/slow" config --unset core.hooksPath
 git -C "$work/fast" commit -q --allow-empty -m heal1 >/dev/null 2>&1  # .prev fresh again: only the global file changes next
@@ -252,6 +252,12 @@ git -C "$work/slow" worktree add -q "$work/ovr"; GIT_CONFIG_GLOBAL=/dev/null bas
 check "  an install under GIT_CONFIG_GLOBAL caches nothing: the next commit runs the global hooks path" \
   "$(git -C "$work/ovr" commit --allow-empty -m ov 2>&1 | grep -c global-late-ran)" "1"
 git config --global --unset core.hooksPath
+# Review 15: another XDG_CONFIG_HOME (its config older than .prev) is not served the cached answer either.
+git -C "$work/fast" commit -q --allow-empty -m fx0 >/dev/null 2>&1  # .prev fresh, XDG unset
+mkdir -p "$work/x2/git" "$work/hx2"; printf '#!/bin/sh\necho HX2-ran\n' >"$work/hx2/pre-commit"; chmod +x "$work/hx2/pre-commit"
+printf '[core]\n\thooksPath = %s\n' "$work/hx2" >"$work/x2/git/config"; touch -d '-1 hour' "$work/x2/git/config"
+check "  a commit under another XDG_CONFIG_HOME runs its hooks" "$(XDG_CONFIG_HOME=$work/x2 git -C "$work/fast" commit --allow-empty -m fx1 2>&1 | grep -c HX2-ran)" "1"
+check "  and the next one without it does not" "$(git -C "$work/fast" commit --allow-empty -m fx2 2>&1 | grep -c HX2-ran)" "0"
 # Review 12: a worktree made from a guarded one never writes that one's .prev.
 git -C "$work/slow" worktree add -q "$work/own"; bash "$PG" install "$work/own" >/dev/null 2>&1
 git -C "$work/own" worktree add -q "$work/copy2" 2>/dev/null
