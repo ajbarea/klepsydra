@@ -6102,8 +6102,9 @@ for entry in "${FLAG_CASES[@]}"; do
     "$rc|$(grep -qF -- '--bogus' <<<"$err_txt" && echo named || echo unnamed)|$([[ $before_snap == "$after_snap" ]] && echo clean || echo dirty)" \
     "2|named|clean"
 done
-check "#554 a flag after accounts sync's DIR is never synced as a folder" \
-  "$(ls -d -- ./--help ./--bogus 2>/dev/null | wc -l)" "0"
+flag_dirs=0
+for flag_dir in ./--help ./--bogus; do if [[ -e $flag_dir ]]; then flag_dirs=$((flag_dirs + 1)); fi; done
+check "#554 a flag after accounts sync's DIR is never synced as a folder" "$flag_dirs" "0"
 # Leading-dash report/message arguments are refused (except lone - for stdin).
 DASH_CASES=(
   "done-dash|$here/fleet done -foo"
