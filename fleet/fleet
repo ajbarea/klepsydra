@@ -3,6 +3,10 @@
 #   fleet doctor [--json FILE]  check the fleet's health, one line per check (and a report)
 #   fleet doctor --prune        drop finished agents' rows from panes.tsv (a backup beside it)
 #   fleet log [N]         the last N decisions (default 30), as plain lines
+#   fleet trace [--session SID | --name NAME | --pr N --repo R | --run ID | --commit SHA] [--since T] [--gh]
+#                         one timeline from every fleet, hook, CI, delegate, headless, keryx and
+#                         transcript log for that subject; --failures [--hours N] lists what went
+#                         wrong, one incident per cause (fleet trace --help)
 #   fleet heavy COMMAND [ARGS...]  run a heavy command (suite, build, browser run, measurement) in the
 #                         heavy pool: it waits for a slot and the memory its target needs, logs the run,
 #                         and stops it at FLEET_HEAVY_TIMEOUT seconds (3600)
@@ -82,6 +86,10 @@ case $cmd in
     fi
     tail -n "${1:-30}" "$FLEET_LOG" | jq -r '[.ts[0:19], .level, .target, .message] + ([to_entries[] | select(.key | IN("ts","level","target","message","run_id") | not) | "\(.key)=\(.value)"]) | join(" ")'
     ;;
+  trace)
+    # shellcheck source=fleet/lib.sh
+    . "$here/lib.sh"
+    FLEET_STATE=$FLEET_STATE KLEPSYDRA_DIR=$KLEPSYDRA_DIR FLEET_ORCH_NAME=$FLEET_ORCH_NAME exec python3 -I "$here/trace.py" "$@" ;;
   cutover) exec bash "$here/cutover.sh" "$@" ;;
   -h | --help | help) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; [[ -z $cmd ]] || exit 2 ;;

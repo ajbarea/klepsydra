@@ -63,7 +63,17 @@ looks_secret() { grep -Eq -- "$SECRET_RE"; (( $? != 1 )); }
 OUTSIDE_PATH_RE='(^|[[:space:]"'\''`])(/home/|/mnt/|/tmp/|/root/|~/|\$HOME/|\$\{HOME\}/)'
 
 usage() { sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
-die() { err "$*"; exit 2; }
+# A refusal before any engine starts: on stderr for the caller, and in the
+# fleet log with the test that failed and what it compared.
+die() { # MESSAGE [KEY=VALUE...]
+  local msg=$1
+  shift
+  err "$msg"
+  flog WARN "delegate refused: $msg" event=fleet.delegate.refused kind="${KIND:-}" engine="${ENGINE:-}" task="${TASK:-}" "$@"
+  exit 2
+}
+# snapshot's refusals: SNAP_TEST names the check, SNAP_INPUT what it read.
+snap_refuse() { SNAP_TEST=$1 SNAP_INPUT=${3:-}; err "$2"; }
 
 # A scope with a memory and task cap around a command, in the workers' slice as
 # launch.sh gives a worker, with the command ranked first for the OOM killer
@@ -119,10 +129,10 @@ SNAP_DROPPED=0 SNAP_BINARY=0
 snapshot() { # REPO TASK SNAP (sets SNAP_DROPPED)
   local repo=$1 task=$2 snap=$3 top mb
   SNAP_DROPPED=0 SNAP_BINARY=0
-  top=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || { err "$repo is not inside a git repository"; return 1; }
-  [[ $top != "$HOME" && $top != / ]] || { err "refusing to snapshot $top"; return 1; }
+  top=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || { snap_refuse git_repo "$repo is not inside a git repository" "$repo"; return 1; }
+  [[ $top != "$HOME" && $top != / ]] || { snap_refuse not_home_or_root "refusing to snapshot $top" "$top"; return 1; }
   mkdir -p -- "$snap" || return 1
-  timeout 120 git -C "$top" archive --format=tar HEAD | tar -x -C "$snap" 2>/dev/null || { err "git archive of $top failed"; return 1; }
+  timeout 120 git -C "$top" archive --format=tar HEAD | tar -x -C "$snap" 2>/dev/null || { snap_refuse git_archive "git archive of $top failed" "$top"; return 1; }
   # A tracked symlink can point at a file outside the snapshot, which a read tool follows.
   find "$snap" -type l -delete 2>/dev/null
   local c
@@ -130,8 +140,8 @@ snapshot() { # REPO TASK SNAP (sets SNAP_DROPPED)
   # agy reads hooks, plugin and MCP lists from plugin folders too: those files by name, wherever they sit.
   find "$snap" -type f \( -iname hooks.json -o -iname plugins.json -o -iname skills.json -o -iname mcp_config.json \) -delete 2>/dev/null
   # Whole directories too (secrets/, credentials/, .env/): pruned, not walked, then checked.
-  find "$snap" -mindepth 1 \( "${SECRET_FILES[@]}" \) "${SECRET_KEEP[@]}" -prune -exec rm -rf -- {} + || { err "the secret filter failed"; return 1; }
-  [[ -z $(find "$snap" -mindepth 1 \( "${SECRET_FILES[@]}" \) "${SECRET_KEEP[@]}" -print -quit) ]] || { err "the secret filter left a file behind"; return 1; }
+  find "$snap" -mindepth 1 \( "${SECRET_FILES[@]}" \) "${SECRET_KEEP[@]}" -prune -exec rm -rf -- {} + || { snap_refuse secret_filter "the secret filter failed"; return 1; }
+  [[ -z $(find "$snap" -mindepth 1 \( "${SECRET_FILES[@]}" \) "${SECRET_KEEP[@]}" -print -quit) ]] || { snap_refuse secret_filter_complete "the secret filter left a file behind"; return 1; }
   # Files with a NUL byte anywhere (UTF-16, compiled, archives) hold what a text scan cannot see and no
   # text engine reads them: withheld first (grep -l stops at the first match, but a file with no newline is
   # held whole while it is read, which is why the size cap below runs before it).
@@ -140,14 +150,14 @@ snapshot() { # REPO TASK SNAP (sets SNAP_DROPPED)
   big=$(find "$snap" -type f -size +"${FLEET_DELEGATE_FILE_MB:-25}"M -print -delete 2>/dev/null | wc -l)
   LC_ALL=C grep -rlaZP --exclude-dir=.git '\x00' "$snap" >"$list.bin" 2>/dev/null
   rc=$?
-  (( rc <= 1 )) || { rm -f -- "${list:?}" "${list:?}.bin"; err "the binary scan failed"; return 1; }
+  (( rc <= 1 )) || { rm -f -- "${list:?}" "${list:?}.bin"; snap_refuse binary_scan "the binary scan failed"; return 1; }
   nul=$(tr -cd '\0' <"$list.bin" | wc -c)
   xargs -0 -r rm -f -- <"$list.bin"
   rm -f -- "${list:?}.bin"
   # Then by content: a text file that holds what looks like a credential does not go either.
   grep -rlaZE --exclude-dir=.git -e "$SECRET_RE" "$snap" >"$list" 2>/dev/null
   rc=$?
-  (( rc <= 1 )) || { rm -f -- "${list:?}"; err "the content scan failed"; return 1; }
+  (( rc <= 1 )) || { rm -f -- "${list:?}"; snap_refuse content_scan "the content scan failed"; return 1; }
   dropped=$(tr -cd '\0' <"$list" | wc -c)
   xargs -0 -r rm -f -- <"$list"
   SNAP_BINARY=$(( nul + big ))
@@ -158,11 +168,11 @@ snapshot() { # REPO TASK SNAP (sets SNAP_DROPPED)
   (( SNAP_BINARY )) && flog INFO "snapshot: binary or oversized files withheld" count="$SNAP_BINARY"
   rm -f -- "${list:?}"
   mb=$(du -sm -- "$snap" | cut -f1)
-  (( mb <= SNAP_MAX_MB )) || { err "the snapshot of $top is ${mb} MB, over the ${SNAP_MAX_MB} MB limit"; return 1; }
+  (( mb <= SNAP_MAX_MB )) || { snap_refuse snapshot_size "the snapshot of $top is ${mb} MB, over the ${SNAP_MAX_MB} MB limit" "${mb} MB > ${SNAP_MAX_MB} MB"; return 1; }
   if ! { { if [[ -f $snap/AGENTS.md ]]; then cat -- "$snap/AGENTS.md"; printf '\n\n'; fi
            cat -- "${FLEET_ENGINE_RULES:-$FLEET_HOOK_DIR/klepsydra-engine-rules.md}"; } >"$snap/AGENTS.md.new" 2>/dev/null &&
          mv -f -- "$snap/AGENTS.md.new" "$snap/AGENTS.md"; }; then
-    err "the helper rules cannot be read"; return 1
+    snap_refuse rules_readable "the helper rules cannot be read" "${FLEET_ENGINE_RULES:-$FLEET_HOOK_DIR/klepsydra-engine-rules.md}"; return 1
   fi
   # The engine is told, so a review does not read a missing file as an absent one.
   if (( SNAP_DROPPED )); then printf '\n\n%s file(s) were withheld from this copy because they looked like they hold a credential.\n' "$SNAP_DROPPED" >>"$snap/AGENTS.md"; fi
@@ -187,7 +197,7 @@ snapshot() { # REPO TASK SNAP (sets SNAP_DROPPED)
     r=$outside
     # shellcheck disable=SC2088 # matches the literal ~/ spelling found in the task
     case $r in "~/"*) r=$HOME/${r#"~/"} ;; "\$HOME/"*) r=$HOME/${r#"\$HOME/"} ;; "\${HOME}/"*) r=$HOME/${r#"\${HOME}/"} ;; esac
-    err "TASK.md names $outside ($r), outside the snapshot of $top: inline the file or use a path relative to $top"
+    snap_refuse no_outside_path "TASK.md names $outside ($r), outside the snapshot of $top: inline the file or use a path relative to $top" "$outside"
     return 1
   fi
   chmod -R a-w -- "$snap"
@@ -246,8 +256,8 @@ cmd_print() { # args after option parsing
   id=$(new_id) kind=$KIND
   dir=$DEL_ROOT/$id snap=$DEL_ROOT/$id/work
   mkdir -p -- "$dir" || die "cannot write in $DEL_ROOT"
-  meta_set "$id" kind="$kind" mode=print dir="$REPO" notify="$NOTIFY"
-  snapshot "$REPO" "$TASK" "$snap" || { flog WARN "delegate refused" id="$id" why="snapshot"; drop_snapshot "$snap"; report "$id" - - refused "$dir" "snapshot"; return 1; }
+  meta_set "$id" kind="$kind" mode=print dir="$REPO" notify="$NOTIFY" caller_session="${CLAUDE_CODE_SESSION_ID:-}" trace_id="$FLEET_TRACE_ID"
+  snapshot "$REPO" "$TASK" "$snap" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="snapshot" test="${SNAP_TEST:-snapshot}" input="${SNAP_INPUT:-}"; drop_snapshot "$snap"; report "$id" - - refused "$dir" "snapshot"; return 1; }
   if [[ $ENGINE == auto ]]; then order=$(eng_order "$kind"); else order=$ENGINE; fi
   t0=$SECONDS
   for e in $order; do
@@ -284,6 +294,14 @@ cmd_print() { # args after option parsing
   if [[ $ENGINE == auto && ( $status == limit || $status == auth || $status == denied ) ]]; then status="both-out"; fi
   meta_set "$id" engine="$used" model="$model" status="$status" secs="$((SECONDS - t0))" tried="${note%,}"
   flog INFO "delegate call" id="$id" engine="$used" model="$model" kind="$kind" mode=print status="$status" secs="$((SECONDS - t0))" path="$out"
+  # An engine that could not do the task answers, and says so in its first lines
+  # (12-01: agy's lane could not open a URL, and the call read as ok).
+  local blocked
+  blocked=$(head -n 12 -- "$out" 2>/dev/null | grep -m1 -iE '^[[:space:]]*(\*\*)?blocked\b' | cut -c1-300)
+  if [[ $status == ok && -n $blocked ]]; then
+    meta_set "$id" outcome=blocked
+    flog WARN "delegate answer says it was blocked" event=fleet.delegate.blocked id="$id" engine="$used" model="$model" kind="$kind" said="$blocked"
+  fi
   report "$id" "$used" "$model" "$status" "$out" "${note%,}"
   [[ -n $NOTIFY ]] && notify "$id" "[fleet delegate] $id engine=$used status=$status answer=$out (an unverified lead: read it, verify what you use)"
   [[ $status == ok ]]
@@ -339,10 +357,10 @@ cmd_interactive() {
   for e in $order; do eng_can "$e" interactive && eng_has "$e" && { engine=$e; break; }; done
   [[ -n $engine ]] || { report "$id" - - unavailable "$dir" "no interactive lane for: $order"; return 3; }
   model=${MODEL:-$(eng_model "$engine" "$kind")}
-  meta_set "$id" kind="$kind" mode=interactive dir="$REPO" engine="$engine" model="$model" status=starting notify="$(notify_target "$NOTIFY")"
-  snapshot "$REPO" "$TASK" "$snap" || { drop_snapshot "$snap"; report "$id" - - refused "$dir" snapshot; return 1; }
+  meta_set "$id" kind="$kind" mode=interactive dir="$REPO" engine="$engine" model="$model" status=starting notify="$(notify_target "$NOTIFY")" caller_session="${CLAUDE_CODE_SESSION_ID:-}" trace_id="$FLEET_TRACE_ID"
+  snapshot "$REPO" "$TASK" "$snap" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="snapshot" test="${SNAP_TEST:-snapshot}" input="${SNAP_INPUT:-}"; drop_snapshot "$snap"; report "$id" - - refused "$dir" snapshot; return 1; }
   settings=$dir/agy-settings.json
-  eng_settings "$kind" "$snap" "$settings" || { drop_snapshot "$snap"; report "$id" "$engine" "$model" refused "$dir" "lock policy unreadable"; return 1; }
+  eng_settings "$kind" "$snap" "$settings" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="lock policy unreadable" engine="$engine"; drop_snapshot "$snap"; report "$id" "$engine" "$model" refused "$dir" "lock policy unreadable"; return 1; }
   eng_argv "$engine" interactive "$model" "$kind" "$settings" "" || { drop_snapshot "$snap"; return 1; }
   name=eng-$engine-$id
   local cmd
@@ -574,14 +592,15 @@ done
 [[ $TIMEOUT =~ ^[1-9][0-9]{0,4}$ ]] || die "--timeout is seconds"
 [[ -z $NOTIFY || $NOTIFY =~ ^%[0-9]+$ ]] || die "--notify is a pane (%N)"
 [[ -n $TASK ]] || { usage >&2; exit 2; }
-[[ -f $TASK && -r $TASK ]] || die "no task file $TASK"
-(( $(stat -c %s -- "$TASK") <= TASK_MAX )) || die "the task file is over $TASK_MAX bytes"
-[[ -d $REPO ]] || die "no folder $REPO"
+[[ -f $TASK && -r $TASK ]] || die "no task file $TASK" test=task_readable
+task_bytes=$(stat -c %s -- "$TASK")
+(( task_bytes <= TASK_MAX )) || die "the task file is over $TASK_MAX bytes" test=task_size bytes="$task_bytes" max="$TASK_MAX"
+[[ -d $REPO ]] || die "no folder $REPO" test=dir_exists dir="$REPO"
 REPO_SPELLED=$(cd "$REPO" && pwd -L) # as the caller spells it (a link): its TASK.md paths may too
 REPO=$(cd "$REPO" && pwd -P)
 # The task goes to another vendor's service: a file that looks like a secret is refused.
 if looks_secret <"$TASK"; then
-  die "the task file holds what looks like a secret; nothing was sent"
+  die "the task file holds what looks like a secret; nothing was sent" test=no_secret
 fi
 # A draft is new code that becomes a PR someone reviews: refused while the
 # review queue is full (#618).

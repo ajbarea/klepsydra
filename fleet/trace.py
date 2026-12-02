@@ -1,0 +1,1616 @@
+#!/usr/bin/env python3
+"""fleet trace: one timeline from every log the fleet, its hooks and its helpers write.
+
+Reads (never writes) the fleet log and its rotations, the CI watcher's log and alerts, the
+day logs the wall reads, headless jobs, delegates, phylax denials, the hook log, am-auth,
+keryx, the done and finished records, HEPH.md, and Claude Code transcripts for the sessions
+in view. Each source becomes events with one shape; a subject (a session, an agent or job
+name, a PR, a run id) pulls in every event that shares an id with it, one hop out.
+
+  fleet trace [SUBJECT FILTERS] [--since T] [--until T] [--json]
+  fleet trace --failures [--hours N]   what went wrong, one incident per cause, repeats folded
+  fleet trace --sources                every source, its path, and how many events it gave
+
+Run: python3 -I fleet/trace.py --help
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+
+HOME = Path.home()
+
+
+def env_path(name: str, default: Path | str) -> Path:
+    return Path(os.environ.get(name) or default)
+
+
+STATE = env_path("FLEET_STATE", HOME / ".local/state/fleet-orchestrator")
+KDIR = env_path(
+    "KLEPSYDRA_DIR", "/mnt/c/Users/ajbar/AppData/Local/dev.ajsoftworks.klepsydra"
+)
+PHYLAX = env_path("PHYLAX_STATE_DIR", HOME / ".local/state/phylax")
+KERYX_LOG = env_path("KERYX_LOG", HOME / ".local/state/keryx/log/daemon.log")
+AM_AUTH_LOG = env_path("AM_AUTH_LOG", HOME / ".local/state/am-auth/log/am-auth.jsonl")
+HOOK_LOG = env_path(
+    "CLAUDE_PREFS_HOOK_LOG", HOME / ".local/state/claude-prefs/log/hooks.jsonl"
+)
+CLAUDE_DIRS = [
+    Path(p)
+    for p in (
+        os.environ.get("FLEET_CLAUDE_DIRS") or f"{HOME}/.claude:{HOME}/.claude-rit"
+    ).split(":")
+    if p
+]
+GH_OWNER = os.environ.get("FLEET_GH_OWNER", "ajbarea")
+
+LEVELS = {
+    "TRACE": 0,
+    "DEBUG": 1,
+    "NOTE": 2,
+    "INFO": 3,
+    "WARN": 4,
+    "WARNING": 4,
+    "ERROR": 5,
+    "CRITICAL": 6,
+}
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+# Keys that hold a secret are never shown, whatever the source wrote (the logging standard).
+SECRET_KEY = re.compile(
+    r"token|secret|passw|api_?key|authorization|cookie|credential", re.I
+)
+# Speech runs at about 15 characters a second; a stop sooner than a clip's length cut it.
+KERYX_CHARS_PER_SEC = 15.0
+# A transcript entry this close before a keryx stop is what stopped it.
+CAUSE_WINDOW = 2.0
+
+
+# --- the event ---------------------------------------------------------------------------
+
+
+def event(
+    t: float, src: str, name: str, msg: str = "", level: str = "INFO", **ids
+) -> dict:
+    """One event. ids: sid, trace, unit, agent, pane, repo, pr, branch, run, reason, approx,
+    attrs (a dict of anything else worth showing)."""
+    e = {"t": t, "src": src, "event": name, "level": level.upper(), "msg": msg}
+    for k, v in ids.items():
+        if v not in (None, "", {}):
+            e[k] = v
+    if e["level"] == "WARNING":
+        e["level"] = "WARN"
+    return e
+
+
+def parse_ts(s: object) -> float | None:
+    """Epoch seconds from an ISO timestamp (Z, an offset, or none: local time), or a number."""
+    if isinstance(s, (int, float)):
+        return float(s)
+    if not isinstance(s, str) or not s:
+        return None
+    s = s.strip()
+    if re.fullmatch(r"\d{9,11}(\.\d+)?", s):
+        return float(s)
+    s = s.replace("Z", "+00:00")
+    s = re.sub(r"([+-]\d\d)(\d\d)$", r"\1:\2", s)
+    try:
+        d = dt.datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if d.tzinfo is None:
+        d = d.astimezone()
+    return d.timestamp()
+
+
+def read_jsonl(path: Path) -> Iterator[dict]:
+    try:
+        with path.open("rb") as f:
+            for raw in f:
+                try:
+                    d = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(d, dict):
+                    yield d
+    except OSError:
+        return
+
+
+def rotations(path: Path) -> list[Path]:
+    """A log and its renamed copies (name.1, name_<stamp>.log, name.log.2), oldest last."""
+    if not path.parent.is_dir():
+        return []
+    stem = path.name.removesuffix(".log").removesuffix(".jsonl")
+    out = [
+        p
+        for p in path.parent.iterdir()
+        if p.name == path.name
+        or p.name.startswith(stem + "_")
+        or p.name.startswith(path.name + ".")
+    ]
+    return sorted(out)
+
+
+def clip(s: object, n: int = 240) -> str:
+    s = " ".join(str(s).split())
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def slug(*parts: str) -> str:
+    s = ".".join(re.sub(r"[^a-z0-9]+", "_", p.lower()).strip("_") for p in parts if p)
+    return s[:60]
+
+
+def is_sid(v: object) -> bool:
+    return isinstance(v, str) and bool(UUID.fullmatch(v))
+
+
+# --- sources -----------------------------------------------------------------------------
+
+# The fleet log's own keys, and the event-specific keys that name an id.
+CORE = {
+    "ts",
+    "level",
+    "target",
+    "message",
+    "msg",
+    "event",
+    "run_id",
+    "trace_id",
+    "span_id",
+    "parent_span_id",
+    "logger",
+    "caller_session",
+}
+SID_KEYS = ("session_id", "session", "sid")
+NAME_KEYS = ("name", "agent", "job")
+REASON_KEYS = ("reason", "error", "said", "why", "test")
+
+
+def from_structured(d: dict, src_default: str, gh_run: bool = False) -> dict | None:
+    """An event from a line in the fleet log's shape (ts, level, target, message, fields)."""
+    t = parse_ts(d.get("ts"))
+    if t is None:
+        return None
+    src = str(d.get("target") or d.get("logger") or src_default)
+    msg = str(d.get("message") or d.get("msg") or "")
+    name = d.get("event") or slug(src.split("::")[-1], msg[:40])
+    sid = next((d[k] for k in SID_KEYS if is_sid(d.get(k))), None)
+    agent = next((str(d[k]) for k in NAME_KEYS if d.get(k)), None)
+    reason = next((clip(d[k]) for k in REASON_KEYS if d.get(k)), None)
+    attrs = {
+        k: v
+        for k, v in d.items()
+        if k not in CORE
+        and k not in SID_KEYS
+        and k not in NAME_KEYS
+        and k not in ("pane", "repo", "pr", "branch")
+    }
+    attrs = {k: ("<redacted>" if SECRET_KEY.search(k) else v) for k, v in attrs.items()}
+    trace = d.get("trace_id")
+    run = d.get("run_id") if gh_run else None
+    return event(
+        t,
+        src,
+        str(name),
+        msg,
+        str(d.get("level") or "INFO"),
+        sid=sid,
+        agent=agent,
+        trace=trace,
+        legacy_run=None if gh_run else d.get("run_id"),
+        pane=d.get("pane"),
+        repo=d.get("repo"),
+        pr=_int(d.get("pr")),
+        branch=d.get("branch"),
+        run=_int(run),
+        reason=reason,
+        attrs=attrs,
+        span=d.get("span_id"),
+        parent=d.get("parent_span_id"),
+        caller=d.get("caller_session") if is_sid(d.get("caller_session")) else None,
+        link_trace=d.get("worker_trace"),
+    )
+
+
+def _int(v: object) -> int | None:
+    try:
+        return int(v)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
+def src_fleet_log() -> Iterator[dict]:
+    for p in rotations(STATE / "log" / "fleet.log"):
+        for d in read_jsonl(p):
+            e = from_structured(d, "fleet")
+            if e:
+                yield e
+
+
+def src_ci_log() -> Iterator[dict]:
+    for p in rotations(STATE / "log" / "ci.log"):
+        for d in read_jsonl(p):
+            e = from_structured(d, "fleet::ci", gh_run=True)
+            if e:
+                if e.get("run"):
+                    e["unit"] = f"ci:{e['run']}"
+                yield e
+
+
+def src_alerts() -> Iterator[dict]:
+    for p in rotations(STATE / "ci" / "alerts.jsonl"):
+        for d in read_jsonl(p):
+            t = parse_ts(d.get("at"))
+            if t is None:
+                continue
+            kind = str(d.get("kind") or "alert")
+            level = "INFO" if kind == "withdrawn" else "WARN"
+            run = _int(d.get("run_id"))
+            yield event(
+                t,
+                "fleet::ci",
+                f"ci.alert.{kind}",
+                clip(d.get("text") or kind, 200),
+                level,
+                repo=d.get("repo"),
+                branch=d.get("branch"),
+                pr=_int(d.get("pr")),
+                run=run,
+                unit=f"ci:{run}" if run else None,
+                reason=clip(d.get("text") or "", 200),
+            )
+
+
+def src_day_logs() -> Iterator[dict]:
+    hist = KDIR / "history"
+    if not hist.is_dir():
+        return
+    for p in sorted(hist.glob("*.jsonl")):
+        writer = p.name.split("-")[0] if not p.name[0].isdigit() else "heavy"
+        for d in read_jsonl(p):
+            t = parse_ts(d.get("t"))
+            if t is None:
+                continue
+            k, e = d.get("k"), d.get("e")
+            sid = d.get("sid") if is_sid(d.get("sid")) else None
+            if k == "state":
+                s = d.get("s")
+                yield event(
+                    t,
+                    "klepsydra::hook",
+                    "session.state",
+                    f"state {s}",
+                    "WARN" if s == "error" else "INFO",
+                    sid=sid,
+                    reason=d.get("why"),
+                    attrs={"state": s},
+                )
+            elif k == "lock":
+                rc = _int(d.get("rc"))
+                # A suite that fails is a worker's ordinary day; one the pool stopped is not.
+                killed = e == "ran" and rc in (124, 137, 143)
+                yield event(
+                    t,
+                    "fleet::heavy",
+                    f"heavy.{e}",
+                    clip(d.get("target") or "", 160),
+                    "WARN" if killed else "DEBUG" if rc in (None, 0) else "INFO",
+                    sid=sid,
+                    reason=f"exit {rc}: stopped by the pool's timeout or a kill"
+                    if killed
+                    else f"exit {rc}"
+                    if rc not in (None, 0)
+                    else None,
+                    attrs={
+                        x: d[x]
+                        for x in ("rc", "slot", "peak_mib", "waited_for")
+                        if x in d
+                    },
+                )
+            elif k == "ship":
+                what = f"#{d['pr']}" if d.get("pr") else str(d.get("sha") or "")[:7]
+                yield event(
+                    t,
+                    f"klepsydra::{writer}",
+                    f"ship.{e}",
+                    f"{e} {d.get('repo', '')} {what}".strip(),
+                    "WARN" if str(e).startswith("ci_red") else "INFO",
+                    sid=sid,
+                    repo=d.get("repo"),
+                    branch=d.get("branch"),
+                    pr=_int(d.get("pr")),
+                    attrs={"sha": d["sha"]} if d.get("sha") else None,
+                )
+            elif k == "tool":
+                yield event(
+                    t,
+                    "klepsydra::hook",
+                    "tool.long",
+                    clip(d.get("tool") or d.get("name") or "tool call", 80),
+                    "DEBUG",
+                    sid=sid,
+                    attrs={
+                        x: v for x, v in d.items() if x not in ("v", "t", "k", "sid")
+                    },
+                )
+            else:
+                yield event(
+                    t,
+                    f"klepsydra::{writer}",
+                    slug(str(k), str(e or "")),
+                    "",
+                    "DEBUG",
+                    sid=sid,
+                    attrs={
+                        x: v for x, v in d.items() if x not in ("v", "t", "k", "sid")
+                    },
+                )
+
+
+def src_headless() -> Iterator[dict]:
+    root = STATE / "headless"
+    seen: set[tuple[str, str]] = set()
+    jobs = [
+        json.loads(p.read_text()) for p in root.glob("*/job.json") if _readable_json(p)
+    ]
+    jobs += list(read_jsonl(root / "ledger.jsonl"))
+    for j in jobs:
+        key = (str(j.get("name")), str(j.get("started_at")))
+        if key in seen:
+            continue
+        seen.add(key)
+        name = str(j.get("name") or "?")
+        unit = f"headless:{name}"
+        ids = {
+            "unit": unit,
+            "agent": name,
+            "trace": j.get("trace_id"),
+            "link_trace": j.get("parent_trace"),
+            "sid": j.get("session_id") if is_sid(j.get("session_id")) else None,
+            "caller": j.get("caller_session")
+            if is_sid(j.get("caller_session"))
+            else None,
+            "repo": Path(str(j.get("repo") or "")).name or None,
+            "branch": j.get("branch"),
+        }
+        t0 = parse_ts(j.get("started_at"))
+        if t0:
+            yield event(
+                t0,
+                "fleet::headless",
+                "headless.started",
+                f"job {name} on {j.get('model')}",
+                attrs={"budget_usd": j.get("budget_usd")},
+                **ids,
+            )
+        t1 = parse_ts(j.get("ended_at"))
+        if t1:
+            result = str(j.get("result") or j.get("state") or "?")
+            ok = result == "success"
+            yield event(
+                t1,
+                "fleet::headless",
+                f"headless.{result}",
+                f"job {name} ended {result} after {j.get('resumes', 0)} resumes, ${j.get('total_cost_usd', 0):.2f}"
+                if isinstance(j.get("total_cost_usd"), (int, float))
+                else f"job {name} ended {result}",
+                "INFO" if ok else "ERROR",
+                reason=None if ok else _headless_said(root / name),
+                attrs={"exit": j.get("exit"), "resumes": j.get("resumes")},
+                **ids,
+            )
+
+
+def _readable_json(p: Path) -> bool:
+    try:
+        json.loads(p.read_text())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _headless_said(d: Path) -> str | None:
+    """The job's last words: the runner's last `said=` text, else the stream's last result."""
+    try:
+        lines = (d / "runner.log").read_text(errors="replace").splitlines()
+    except OSError:
+        lines = []
+    for line in reversed(lines):
+        m = re.search(r"said=(.*)$", line)
+        if m and m.group(1).strip():
+            return "said: " + clip(m.group(1), 200)
+    for d2 in reversed(list(read_jsonl(d / "stream.jsonl"))[-50:]):
+        if d2.get("type") == "result":
+            return "result: " + clip(d2.get("result") or d2.get("subtype") or "", 200)
+    return "ended without a FINAL REPORT" if lines else None
+
+
+def src_delegates() -> Iterator[dict]:
+    root = STATE / "delegate"
+    if not root.is_dir():
+        return
+    for d in sorted(root.iterdir()):
+        m = re.fullmatch(r"(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)-[0-9a-f]+", d.name)
+        meta_p = d / "meta.json"
+        if not m or not meta_p.is_file():
+            continue
+        try:
+            meta = json.loads(meta_p.read_text())
+            mtime = meta_p.stat().st_mtime
+        except (OSError, ValueError):
+            continue
+        year = dt.datetime.fromtimestamp(mtime).year
+        mo, day, hh, mi, ss = (int(x) for x in m.groups())
+        try:
+            start = dt.datetime(year, mo, day, hh, mi, ss).astimezone().timestamp()
+        except ValueError:
+            continue
+        if start > mtime + 86400:  # a December id read in January
+            start = dt.datetime(year - 1, mo, day, hh, mi, ss).astimezone().timestamp()
+        unit = f"delegate:{d.name}"
+        ids = {
+            "unit": unit,
+            "trace": meta.get("trace_id"),
+            "repo": Path(str(meta.get("dir") or "")).name or None,
+            "caller": meta.get("caller_session")
+            if is_sid(meta.get("caller_session"))
+            else None,
+        }
+        engine = f"{meta.get('engine', '?')} ({meta.get('model', '?')})"
+        yield event(
+            start,
+            "fleet::delegate",
+            "delegate.started",
+            f"{meta.get('kind', '?')} for {engine}",
+            "INFO",
+            **ids,
+        )
+        status = str(meta.get("status") or "?")
+        end = start + float(_int(meta.get("secs")) or 0)
+        blocked = _blocked_line(
+            d / "answer.md"
+        )  # meta's outcome is newer than 12-02; this reads older ones
+        outcome = "blocked" if blocked or meta.get("outcome") == "blocked" else status
+        bad = outcome not in ("ok",)
+        yield event(
+            end,
+            "fleet::delegate",
+            f"delegate.{outcome}",
+            f"{engine} answered {outcome}",
+            "WARN" if bad else "INFO",
+            reason=blocked
+            or (f"status {status}, tried {meta.get('tried', '')}" if bad else None),
+            attrs={"tried": meta.get("tried")},
+            **ids,
+        )
+
+
+def _blocked_line(p: Path) -> str | None:
+    """The answer's first 'Blocked' line: an engine that could not do the task says so there."""
+    try:
+        with p.open(errors="replace") as f:
+            head = [next(f, "") for _ in range(12)]
+    except OSError:
+        return None
+    for line in head:
+        if re.match(r"\s*(\*\*)?blocked\b", line, re.I):
+            return clip(re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line.strip()), 220)
+    return None
+
+
+def src_phylax() -> Iterator[dict]:
+    for p in rotations(PHYLAX / "denied-calls.jsonl"):
+        for d in read_jsonl(p):
+            t = parse_ts(d.get("epoch") or d.get("ts"))
+            if t is None:
+                continue
+            sid = d.get("session_id") if is_sid(d.get("session_id")) else None
+            yield event(
+                t,
+                "phylax",
+                f"phylax.{d.get('event', 'deny')}",
+                f"{d.get('guard', '?')} refused a call",
+                "WARN",
+                sid=sid,
+                trace=d.get("trace_id"),
+                reason=clip(d.get("reason") or "", 220),
+                attrs={"guard": d.get("guard"), "tool_use_id": d.get("tool_use_id")},
+            )
+
+
+def src_structured(path: Path, src: str) -> Iterator[dict]:
+    for p in rotations(path):
+        for d in read_jsonl(p):
+            e = from_structured(d, src)
+            if e:
+                yield e
+
+
+KERYX_MSG = re.compile(
+    r"^(?P<verb>say|stop|quit|ping|shortened)\s+(?P<label>\S*)\s+(?P<chars>\d+) chars"
+    r"(?:.*?session=(?P<sid>[0-9a-f-]{36}))?"
+)
+
+
+def src_keryx() -> Iterator[dict]:
+    for p in rotations(KERYX_LOG):
+        for d in read_jsonl(p):
+            t = parse_ts(d.get("ts"))
+            msg = str(d.get("message") or "")
+            if t is None:
+                continue
+            m = KERYX_MSG.match(msg)
+            if m and m.group("verb") in ("say", "stop"):
+                yield event(
+                    t,
+                    "keryx",
+                    f"keryx.{m.group('verb')}",
+                    f"{m.group('verb')} {m.group('label')} {m.group('chars')} chars",
+                    "DEBUG",
+                    sid=m.group("sid"),
+                    attrs={"chars": int(m.group("chars")), "label": m.group("label")},
+                )
+            elif str(d.get("level", "")).upper() in (
+                "WARN",
+                "WARNING",
+                "ERROR",
+                "CRITICAL",
+            ):
+                yield event(t, "keryx", "keryx.problem", clip(msg), str(d.get("level")))
+
+
+def src_done() -> Iterator[dict]:
+    try:
+        lines = (STATE / "done-reports.tsv").read_text(errors="replace").splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        f = line.split("\t")
+        if len(f) >= 5 and (t := parse_ts(f[0])):
+            yield event(
+                t,
+                "fleet::done",
+                "fleet.done",
+                clip(f[4], 200),
+                agent=f[1],
+                pane=f[2],
+                attrs={"delivery": f[3]},
+            )
+    try:
+        lines = (STATE / "finished.tsv").read_text(errors="replace").splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        f = line.split("\t")
+        if len(f) >= 7 and (t := parse_ts(f[6])):
+            yield event(
+                t,
+                "fleet::done",
+                "fleet.finished",
+                f"{f[1]} finished in {f[0]}",
+                agent=f[1],
+                pane=f[0],
+                sid=f[3] if is_sid(f[3]) else None,
+            )
+
+
+HEPH_LINE = re.compile(r"^\s*-\s+(\d\d)-(\d\d)\s+(\d\d):(\d)(\d|x)\b\s*(.*)")
+
+
+def src_heph() -> Iterator[dict]:
+    """HEPH.md's dated bullets: hand-written, to ten minutes (`03:1x`), so shown as approximate."""
+    p = STATE / "HEPH.md"
+    try:
+        text = p.read_text(errors="replace")
+        year = dt.datetime.fromtimestamp(p.stat().st_mtime).year
+    except OSError:
+        return
+    for line in text.splitlines():
+        m = HEPH_LINE.match(line)
+        if not m:
+            continue
+        mo, day, hh, m10, m1, rest = m.groups()
+        minute = int(m10) * 10 + (0 if m1 == "x" else int(m1))
+        try:
+            t = (
+                dt.datetime(year, int(mo), int(day), int(hh), minute)
+                .astimezone()
+                .timestamp()
+            )
+        except ValueError:
+            continue
+        prs = [int(x) for x in re.findall(r"#(\d{2,5})\b", rest)]
+        yield event(
+            t,
+            "heph",
+            "heph.note",
+            clip(rest, 220),
+            "NOTE",
+            approx=m1 == "x",
+            attrs={"mentions": prs} if prs else None,
+        )
+
+
+SOURCES = {
+    "fleet": src_fleet_log,
+    "ci": src_ci_log,
+    "alerts": src_alerts,
+    "daylog": src_day_logs,
+    "headless": src_headless,
+    "delegate": src_delegates,
+    "phylax": src_phylax,
+    "hooks": lambda: src_structured(HOOK_LOG, "claude-prefs::hook"),
+    "am-auth": lambda: src_structured(AM_AUTH_LOG, "am-auth"),
+    "keryx": src_keryx,
+    "done": src_done,
+    "heph": src_heph,
+}
+SOURCE_PATHS = {
+    "fleet": STATE / "log" / "fleet.log",
+    "ci": STATE / "log" / "ci.log",
+    "alerts": STATE / "ci" / "alerts.jsonl",
+    "daylog": KDIR / "history",
+    "headless": STATE / "headless",
+    "delegate": STATE / "delegate",
+    "phylax": PHYLAX / "denied-calls.jsonl",
+    "hooks": HOOK_LOG,
+    "am-auth": AM_AUTH_LOG,
+    "keryx": KERYX_LOG,
+    "done": STATE / "done-reports.tsv",
+    "heph": STATE / "HEPH.md",
+}
+
+
+# --- transcripts ------------------------------------------------------------------------
+
+HOOK_REFUSAL = re.compile(
+    r"^(PreToolUse|PostToolUse|UserPromptSubmit|Stop)(:\S+)? hook (blocking )?error",
+    re.M,
+)
+# Cheap byte tests before a line is parsed; the parse decides.
+FAILURE_MARKS = (
+    b'"isApiErrorMessage"',
+    b"hook error",
+    b"hook blocking error",
+    b'"hookErrors"',
+)
+TURN_MARKS = (
+    b'"turnOrigin"',
+    b"scheduled_task_fire",
+    b'"absorbed_mid_turn"',
+    b'"turn_duration"',
+)
+
+
+def transcript_files(sids: Iterable[str] | None, since: float | None) -> list[Path]:
+    out = []
+    for root in CLAUDE_DIRS:
+        proj = root / "projects"
+        if not proj.is_dir():
+            continue
+        if sids is not None:
+            for sid in sids:
+                out.extend(proj.glob(f"*/{sid}*.jsonl"))
+        else:
+            for p in proj.glob("*/*.jsonl"):
+                try:
+                    if since is None or p.stat().st_mtime >= since:
+                        out.append(p)
+                except OSError:
+                    pass
+    seen, uniq = set(), []
+    for p in out:  # ~/.claude-rit may share folders with ~/.claude
+        try:
+            key = p.resolve()
+        except OSError:
+            continue
+        if key not in seen:
+            seen.add(key)
+            uniq.append(p)
+    return uniq
+
+
+def src_transcript(
+    path: Path, since: float | None, until: float | None, turns: bool
+) -> Iterator[dict]:
+    """What a session's transcript shows that no log does: API errors (a usage limit ends a
+    turn), hook refusals and hook errors, and, with turns, what started each turn."""
+    sid = path.stem
+    marks = FAILURE_MARKS + (TURN_MARKS if turns else ())
+    try:
+        f = path.open("rb")
+    except OSError:
+        return
+    with f:
+        for raw in f:
+            if not any(m in raw for m in marks):
+                continue
+            try:
+                d = json.loads(raw)
+            except ValueError:
+                continue
+            t = parse_ts(d.get("timestamp"))
+            if t is None or (since and t < since) or (until and t > until):
+                continue
+            yield from _transcript_event(d, t, sid, turns)
+
+
+def _text_of(content: object) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(
+            _text_of(
+                c.get("content")
+                if isinstance(c, dict) and "content" in c
+                else c.get("text", "")
+                if isinstance(c, dict)
+                else c
+            )
+            for c in content
+        )
+    return ""
+
+
+def _transcript_event(d: dict, t: float, sid: str, turns: bool) -> Iterator[dict]:
+    kind, sub = d.get("type"), d.get("subtype")
+    if d.get("isApiErrorMessage"):
+        text = _text_of((d.get("message") or {}).get("content"))
+        yield event(
+            t,
+            "claude",
+            "session.api_error",
+            f"turn ended by an API error: {d.get('error', '?')}",
+            "ERROR",
+            sid=sid,
+            reason=clip(text or d.get("error") or "", 200),
+            attrs={"error": d.get("error"), "status": d.get("apiErrorStatus")},
+        )
+    elif kind == "system" and sub == "stop_hook_summary" and d.get("hookErrors"):
+        yield event(
+            t,
+            "claude",
+            "hook.error",
+            "a Stop hook failed",
+            "WARN",
+            sid=sid,
+            reason=clip(json.dumps(d.get("hookErrors"))[:300]),
+        )
+    elif kind == "user" and isinstance((d.get("message") or {}).get("content"), list):
+        for block in d["message"]["content"]:
+            if isinstance(block, dict) and block.get("type") == "tool_result":
+                text = _text_of(block.get("content"))
+                m = HOOK_REFUSAL.search(text)
+                if m:
+                    first = text[m.start() :].splitlines()
+                    yield event(
+                        t,
+                        "claude",
+                        "hook.refused",
+                        f"{m.group(1)}{m.group(2) or ''} hook refused a call",
+                        "WARN",
+                        sid=sid,
+                        reason=clip(" ".join(first[:2]), 220),
+                        attrs={"tool_use_id": block.get("tool_use_id")},
+                    )
+    if not turns:
+        return
+    if kind == "user" and d.get("turnOrigin"):
+        yield event(
+            t,
+            "claude",
+            "session.turn_started",
+            f"turn started by {d['turnOrigin'].replace('_', ' ')}",
+            "DEBUG",
+            sid=sid,
+            attrs={"origin": d["turnOrigin"]},
+        )
+    elif kind == "system" and sub == "scheduled_task_fire":
+        yield event(
+            t,
+            "claude",
+            "session.scheduled_fire",
+            f"scheduled task {d.get('taskId', '')} fired ({d.get('cron', '')})",
+            "DEBUG",
+            sid=sid,
+            attrs={"origin": "scheduled_task"},
+        )
+    elif kind == "queue-operation" and d.get("reason") == "absorbed_mid_turn":
+        yield event(
+            t,
+            "claude",
+            "session.prompt_absorbed",
+            "a queued prompt was taken mid-turn",
+            "DEBUG",
+            sid=sid,
+            attrs={"origin": "queued_prompt"},
+        )
+    elif kind == "system" and sub == "turn_duration":
+        yield event(
+            t,
+            "claude",
+            "session.turn_ended",
+            f"turn ended after {int(d.get('durationMs') or 0) / 1000:.0f} s",
+            "DEBUG",
+            sid=sid,
+        )
+
+
+# --- GitHub (only with --gh) -----------------------------------------------------------
+
+
+def src_github(repo: str, branch: str | None, sha: str | None) -> Iterator[dict]:
+    """Every workflow run on a branch or commit, cancelled ones and reruns included: the CI
+    watcher logs only the red ones it acts on."""
+    cmd = [
+        "gh",
+        "run",
+        "list",
+        "-R",
+        f"{GH_OWNER}/{repo}",
+        "--limit",
+        "60",
+        "--json",
+        "databaseId,headSha,status,conclusion,createdAt,updatedAt,event,attempt,workflowName,headBranch",
+    ]
+    if branch:
+        cmd += ["--branch", branch]
+    if sha:
+        try:  # gh run list matches a full SHA only
+            sha = (
+                subprocess.run(
+                    [
+                        "gh",
+                        "api",
+                        f"repos/{GH_OWNER}/{repo}/commits/{sha}",
+                        "--jq",
+                        ".sha",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    check=True,
+                ).stdout.strip()
+                or sha
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+        cmd += ["--commit", sha]
+    try:
+        out = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=60, check=True
+        ).stdout
+        runs = json.loads(out)
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        print(f"fleet trace: GitHub not read for {repo}: {exc}", file=sys.stderr)
+        return
+    for r in runs:
+        if r.get("conclusion") == "skipped":  # a workflow whose condition did not hold
+            continue
+        run = r.get("databaseId")
+        ids = {
+            "repo": repo,
+            "branch": r.get("headBranch"),
+            "run": run,
+            "unit": f"ci:{run}",
+            "attrs": {
+                "sha": str(r.get("headSha", ""))[:7],
+                "attempt": r.get("attempt"),
+                "workflow": r.get("workflowName"),
+            },
+        }
+        if t := parse_ts(r.get("createdAt")):
+            yield event(
+                t,
+                "github",
+                "ci.run.started",
+                f"{r.get('workflowName')} run {run} ({r.get('event')})",
+                "DEBUG",
+                **ids,
+            )
+        concl = r.get("conclusion") or r.get("status")
+        if (t := parse_ts(r.get("updatedAt"))) and r.get("status") == "completed":
+            yield event(
+                t,
+                "github",
+                f"ci.run.{concl}",
+                f"{r.get('workflowName')} run {run} {concl}",
+                "WARN" if concl == "failure" else "INFO",
+                **ids,
+            )
+
+
+def src_github_run(repo: str, run: int) -> Iterator[dict]:
+    """One run's failed and rerun jobs, attempt by attempt: when each failed job ended, which
+    step failed, and when a rerun went green. The watcher sees a run only once it completes."""
+    base = ["gh", "run", "view", str(run), "-R", f"{GH_OWNER}/{repo}", "--json"]
+    try:
+        top = json.loads(
+            subprocess.run(
+                base + ["attempt,headSha,headBranch,workflowName"],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=True,
+            ).stdout
+        )
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        print(f"fleet trace: GitHub run {run} not read: {exc}", file=sys.stderr)
+        return
+    prev_end = 0.0
+    for attempt in range(1, int(top.get("attempt") or 1) + 1):
+        try:
+            jobs = json.loads(
+                subprocess.run(
+                    base + ["jobs", "--attempt", str(attempt)],
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    check=True,
+                ).stdout
+            ).get("jobs", [])
+        except (OSError, subprocess.SubprocessError, ValueError):
+            continue
+        ids = {
+            "repo": repo,
+            "branch": top.get("headBranch"),
+            "run": run,
+            "unit": f"ci:{run}",
+            "attrs": {"sha": str(top.get("headSha", ""))[:7], "attempt": attempt},
+        }
+        # A rerun keeps the jobs that passed, with their first attempt's times.
+        starts = [
+            t for j in jobs if (t := parse_ts(j.get("startedAt"))) and t >= prev_end
+        ]
+        ends = [t for j in jobs if (t := parse_ts(j.get("completedAt")))]
+        if starts:
+            actor = None
+            if attempt > 1:
+                try:
+                    actor = subprocess.run(
+                        [
+                            "gh",
+                            "api",
+                            f"repos/{GH_OWNER}/{repo}/actions/runs/{run}/attempts/{attempt}",
+                            "--jq",
+                            ".triggering_actor.login",
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=60,
+                        check=True,
+                    ).stdout.strip()
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            yield event(
+                min(starts),
+                "github",
+                "ci.attempt.started",
+                f"{top.get('workflowName')} attempt {attempt}"
+                + (f", rerun by {actor}" if actor else ""),
+                "INFO",
+                **ids,
+            )
+        for j in jobs:
+            if j.get("conclusion") == "failure" and (
+                t := parse_ts(j.get("completedAt"))
+            ):
+                steps = [
+                    x.get("name")
+                    for x in j.get("steps", [])
+                    if x.get("conclusion") == "failure"
+                ]
+                yield event(
+                    t,
+                    "github",
+                    "ci.job.failure",
+                    f"job '{j.get('name')}' failed (attempt {attempt})",
+                    "WARN",
+                    reason="failed step: " + ", ".join(steps) if steps else None,
+                    **ids,
+                )
+        if ends:
+            prev_end = max(ends)
+            bad = any(j.get("conclusion") == "failure" for j in jobs)
+            yield event(
+                max(ends),
+                "github",
+                f"ci.attempt.{'failure' if bad else 'success'}",
+                f"attempt {attempt} finished {'red' if bad else 'green'}",
+                "WARN" if bad else "INFO",
+                **ids,
+            )
+
+
+# --- selection -------------------------------------------------------------------------
+
+
+def parse_when(s: str, now: float) -> float:
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)([smhd])", s)
+    if m:
+        return (
+            now
+            - float(m.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
+        )
+    t = parse_ts(s)
+    if t is None:
+        raise argparse.ArgumentTypeError(
+            f"not a time: {s!r} (use 12h, 30m, 2d or an ISO time)"
+        )
+    return t
+
+
+def names_index() -> dict[str, set[str]]:
+    """Agent or job name -> its Claude session ids, from panes.tsv, finished.tsv, paused.tsv."""
+    idx: dict[str, set[str]] = {}
+    for f in ("panes.tsv", "finished.tsv", "paused.tsv"):
+        try:
+            lines = (STATE / f).read_text(errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            parts = line.split("\t")
+            if len(parts) >= 4 and is_sid(parts[3]):
+                idx.setdefault(parts[1], set()).add(parts[3])
+    try:  # the orchestrator's session, one id per line
+        for sid in (STATE / "orchestrator.session").read_text().split():
+            if is_sid(sid):
+                idx.setdefault(os.environ.get("FLEET_ORCH_NAME", "heph"), set()).add(
+                    sid
+                )
+    except OSError:
+        pass
+    return idx
+
+
+class Subject:
+    """What the user asked to see, grown one hop through the ids its events carry."""
+
+    def __init__(self, a: argparse.Namespace, idx: dict[str, set[str]]):
+        self.sids = {s for s in a.session or []}
+        self.asked = list(a.session or [])
+        self.agents = set(a.name or [])
+        self.prs = set(a.pr or [])
+        self.repo = a.repo
+        self.ids = set(a.run or [])  # a trace id, legacy run id, GitHub run id, or unit
+        self.commits = {c.lower() for c in ([a.commit] if a.commit else [])}
+        self.branches: set[str] = set()
+        self.shas: set[str] = set()  # the heads a PR's runs tested, so its pushes join
+        self.runs: set[int] = set()
+        self.traces: set[str] = set()
+        self.units: set[str] = set()
+        for n in self.agents:
+            self.sids |= idx.get(n, set())
+        for i in self.ids:
+            if i.isdigit():
+                self.runs.add(int(i))
+            elif ":" in i:
+                self.units.add(i)
+            else:
+                self.traces.add(i)
+
+    @property
+    def empty(self) -> bool:
+        return not (self.sids or self.agents or self.prs or self.ids or self.commits)
+
+    def describe(self) -> str:
+        parts = [f"session {s[:8]}" for s in self.asked]
+        parts += [f"{n}" for n in sorted(self.agents)]
+        parts += [f"{self.repo or ''}#{p}" for p in sorted(self.prs)]
+        parts += sorted(self.ids) + [f"commit {c[:7]}" for c in sorted(self.commits)]
+        return ", ".join(parts) or "everything"
+
+    def _sid_match(self, e: dict) -> bool:
+        return any(
+            v and any(v.startswith(s) for s in self.sids)
+            for v in (e.get("sid"), e.get("caller"))
+        )
+
+    def direct(self, e: dict) -> bool:
+        if (
+            self._sid_match(e)
+            or (e.get("agent") in self.agents)
+            or (e.get("unit") in self.units)
+        ):
+            return True
+        if e.get("unit", "").split(":", 1)[-1] in self.agents:
+            return True
+        if e.get("pr") in self.prs and (
+            not self.repo or e.get("repo") in (None, self.repo)
+        ):
+            return True
+        sha = str((e.get("attrs") or {}).get("sha") or "").lower()
+        if len(sha) >= 7 and any(sha[:7] == c[:7] for c in self.commits | self.shas):
+            return True
+        if (
+            e.get("run") in self.runs
+            or e.get("legacy_run") in self.traces
+            or (self.traces & {e.get("trace"), e.get("link_trace")} - {None})
+        ):
+            return True
+        if any(i and (i in str(e.get("unit", ""))) for i in self.ids):
+            return True
+        if e.get("src") == "heph":
+            if self.prs and set((e.get("attrs") or {}).get("mentions", [])) & self.prs:
+                return True
+            words = (
+                [str(r) for r in self.runs]
+                + [c[:7] for c in self.commits]
+                + [s[:8] for s in self.sids]
+            )
+            return any(w in e["msg"] for w in words)
+        return False
+
+    def grow(self, events: list[dict]) -> None:
+        """One hop: the branches, runs, traces and sessions the direct events name."""
+        for e in events:
+            if not self.direct(e):
+                continue
+            if e.get("branch") and self.prs:
+                self.branches.add(e["branch"])
+            if e.get("run"):
+                self.runs.add(e["run"])
+            sha = str((e.get("attrs") or {}).get("sha") or "")
+            if self.prs and e.get("src") == "github" and len(sha) >= 7:
+                self.shas.add(sha.lower())
+            if e.get("trace") and not self.sids and not self.agents:
+                self.traces.add(
+                    e["trace"]
+                )  # a session's own lines carry many callers' traces
+            if e.get("link_trace") and (self.sids or self.agents) and e.get("sid"):
+                self.traces.add(
+                    e["link_trace"]
+                )  # a worker's launch line names its trace
+            if e.get("sid") and (self.agents or self.units or self.traces):
+                self.sids.add(e["sid"])
+
+    def match(self, e: dict) -> bool:
+        if self.direct(e):
+            return True
+        if e.get("branch") in self.branches and (
+            not self.repo or e.get("repo") in (None, self.repo)
+        ):
+            return True
+        return False
+
+
+def collect(names: Iterable[str], counts: dict[str, int]) -> list[dict]:
+    out: list[dict] = []
+    for n in names:
+        got = list(SOURCES[n]())
+        counts[n] = len(got)
+        out.extend(got)
+    return out
+
+
+def dedupe(events: list[dict]) -> list[dict]:
+    """The same line logged twice (runner.log and the fleet log both carry a headless line)."""
+    seen, out = set(), []
+    for e in events:
+        k = (int(e["t"]), e["src"], e["msg"][:80], e.get("agent"), e.get("sid"))
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(e)
+    return out
+
+
+def keryx_cuts(events: list[dict]) -> list[dict]:
+    """A keryx clip stopped before it could have finished, and the transcript entry that
+    stopped it (keryx#115: a notification turn's prompt hook stops the voice)."""
+    says: dict[str, dict] = {}
+    causes = sorted(
+        (
+            e
+            for e in events
+            if e["src"] == "claude"
+            and e["event"]
+            in (
+                "session.turn_started",
+                "session.scheduled_fire",
+                "session.prompt_absorbed",
+            )
+        ),
+        key=lambda e: e["t"],
+    )
+    out = []
+    for e in sorted(events, key=lambda e: e["t"]):
+        if e["src"] != "keryx" or not e.get("sid"):
+            continue
+        if e["event"] == "keryx.say":
+            says[e["sid"]] = e
+        elif e["event"] == "keryx.stop" and (s := says.pop(e["sid"], None)):
+            spoke = e["t"] - s["t"]
+            needed = s["attrs"]["chars"] / KERYX_CHARS_PER_SEC
+            if spoke >= needed:
+                continue
+            cause = next(
+                (
+                    c
+                    for c in reversed(causes)
+                    if c["sid"] == e["sid"] and 0 <= e["t"] - c["t"] <= CAUSE_WINDOW
+                ),
+                None,
+            )
+            why = (
+                f"a {(cause.get('attrs') or {}).get('origin', cause['event']).replace('_', ' ')} turn "
+                f"{e['t'] - cause['t']:.2f} s before"
+                if cause
+                else "nothing in the transcript within 2 s"
+            )
+            out.append(
+                event(
+                    e["t"],
+                    "keryx",
+                    "keryx.clip_cut",
+                    f"clip of {s['attrs']['chars']} chars cut after {spoke:.1f} s of ~{needed:.0f} s",
+                    "WARN",
+                    sid=e["sid"],
+                    reason=f"stopped by {why}",
+                )
+            )
+    return out
+
+
+# --- failures ----------------------------------------------------------------------------
+
+
+def is_failure(e: dict) -> bool:
+    return LEVELS.get(e["level"], 3) >= LEVELS["WARN"]
+
+
+def incident_key(e: dict) -> tuple:
+    subject = (
+        e.get("unit")
+        or e.get("sid")
+        or e.get("agent")
+        or e.get("pane")
+        or e.get("repo")
+        or ""
+    )
+    if e["event"] in ("ci.alert.agent", "ci.alert.heph", "ci.alert.escalate"):
+        subject = e.get("unit") or subject
+        return ("ci.alert", subject)
+    if e.get("unit"):
+        return (e["event"], subject)
+    return (e["msg"], subject)  # one message from several scripts is one incident
+
+
+def incidents(events: list[dict]) -> list[dict]:
+    groups: dict[tuple, dict] = {}
+    for e in sorted(events, key=lambda e: e["t"]):
+        if not is_failure(e):
+            continue
+        k = incident_key(e)
+        g = groups.get(k)
+        if g is None:
+            groups[k] = {"first": e, "last": e, "count": 1}
+        else:
+            g["last"], g["count"] = e, g["count"] + 1
+            if LEVELS.get(e["level"], 3) > LEVELS.get(g["first"]["level"], 3):
+                g["first"] = {**e, "t": g["first"]["t"]}
+    return sorted(groups.values(), key=lambda g: g["first"]["t"])
+
+
+def enrich_session_errors(events: list[dict]) -> None:
+    """A session's `error` state gets the API error its transcript recorded at that moment."""
+    errs = [e for e in events if e["event"] == "session.api_error"]
+    for e in events:
+        if (
+            e["event"] == "session.state"
+            and e.get("level") == "WARN"
+            and not e.get("reason")
+        ):
+            near = [
+                x
+                for x in errs
+                if x.get("sid") == e.get("sid") and abs(x["t"] - e["t"]) < 120
+            ]
+            if near:
+                e["reason"] = (
+                    f"{near[0]['attrs'].get('error')}: {near[0].get('reason', '')}"
+                )
+
+
+# --- output ------------------------------------------------------------------------------
+
+
+def fmt_time(t: float, utc: bool, day: bool = False) -> str:
+    d = (
+        dt.datetime.fromtimestamp(t, dt.timezone.utc)
+        if utc
+        else dt.datetime.fromtimestamp(t).astimezone()
+    )
+    return (
+        d.strftime("%m-%d %H:%M:%S" if day else "%H:%M:%S")
+        + f".{int(t * 1000) % 1000:03d}"
+    )
+
+
+SESSION_NAMES: dict[str, str] = {}
+
+
+def who(e: dict) -> str:
+    if e.get("unit"):
+        return e["unit"]
+    if e.get("agent"):
+        return e["agent"] + (f" {e['pane']}" if e.get("pane") else "")
+    if e.get("sid") or e.get("caller"):
+        sid = e.get("sid") or e["caller"]
+        name = SESSION_NAMES.get(sid)
+        label = f"{name} ({sid[:8]})" if name else "session " + sid[:8]
+        return label if e.get("sid") else "via " + label
+    if e.get("repo"):
+        return (
+            f"{e['repo']}"
+            + (f"#{e['pr']}" if e.get("pr") else "")
+            + (f" {e['branch']}" if e.get("branch") and not e.get("pr") else "")
+        )
+    return e.get("pane") or ""
+
+
+def line(e: dict, utc: bool, day: bool) -> str:
+    approx = "≈" if e.get("approx") else " "
+    extra = []
+    for k in ("repo", "pr", "branch", "run"):
+        if e.get(k) and k not in ("repo",) and str(e.get(k)) not in who(e):
+            extra.append(f"{k}={e[k]}")
+    tail = f"  [{' '.join(extra)}]" if extra else ""
+    reason = (
+        f"\n{'':>{14 if not day else 20}}  ↳ {e['reason']}"
+        if e.get("reason") and e["reason"] != e["msg"]
+        else ""
+    )
+    return (
+        f"{approx}{fmt_time(e['t'], utc, day)}  {e['level']:<5} {e['src']:<18} {e['event']:<24} "
+        f"{who(e):<26} {e['msg']}{tail}{reason}"
+    )
+
+
+def header(title: str, since: float | None, until: float | None, utc: bool) -> str:
+    zone = "UTC" if utc else (dt.datetime.now().astimezone().tzname() or "local")
+    span = ""
+    if since or until:
+        span = f" · {fmt_time(since, utc, True) if since else 'start'} → {fmt_time(until, utc, True) if until else 'now'}"
+    return f"fleet trace: {title}{span} ({zone})"
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(
+        prog="fleet trace", description=__doc__.split("\n\n")[0]
+    )
+    p.add_argument(
+        "--session",
+        action="append",
+        metavar="SID",
+        help="a Claude session id (8+ characters)",
+    )
+    p.add_argument(
+        "--name", action="append", metavar="NAME", help="an agent or headless job name"
+    )
+    p.add_argument(
+        "--pr", action="append", type=int, metavar="N", help="a pull request number"
+    )
+    p.add_argument(
+        "--repo", help="the repo the PR or --gh reads (klepsydra, techne, ...)"
+    )
+    p.add_argument(
+        "--run",
+        action="append",
+        metavar="ID",
+        help="a trace id, fleet run id, GitHub run id, or unit (delegate:ID, headless:NAME)",
+    )
+    p.add_argument(
+        "--since",
+        metavar="T",
+        help="12h, 30m, 2d or an ISO time (default: 24h without a subject)",
+    )
+    p.add_argument("--until", metavar="T")
+    p.add_argument(
+        "--failures",
+        action="store_true",
+        help="what went wrong: one incident per cause",
+    )
+    p.add_argument(
+        "--hours", type=float, default=12.0, help="--failures window (default 12)"
+    )
+    p.add_argument(
+        "--source",
+        action="append",
+        choices=sorted(SOURCES),
+        help="read only these sources",
+    )
+    p.add_argument(
+        "--gh",
+        action="store_true",
+        help="also read the PR's or branch's workflow runs from GitHub",
+    )
+    p.add_argument("--branch", help="with --gh: the branch to read runs for")
+    p.add_argument("--commit", help="with --gh: the commit to read runs for")
+    p.add_argument(
+        "--all",
+        action="store_true",
+        help="include DEBUG events (tool calls, lock queueing, turns)",
+    )
+    p.add_argument("--json", action="store_true", help="one JSON event per line")
+    p.add_argument("--utc", action="store_true", help="times in UTC (default: local)")
+    p.add_argument(
+        "--sources",
+        action="store_true",
+        help="list each source, its path and event count",
+    )
+    a = p.parse_args(argv)
+    for sid in a.session or []:
+        if not re.fullmatch(r"[0-9a-f-]{8,36}", sid):
+            p.error(
+                f"--session takes 8 or more characters of a session id, got {sid!r}"
+            )
+
+    now = dt.datetime.now().timestamp()
+    counts: dict[str, int] = {}
+    names = a.source or list(SOURCES)
+    events = collect(names, counts)
+    idx = names_index()
+    for e in events:  # launch and delivery lines pair a name with its session
+        if e.get("agent") and e.get("sid") and not e.get("unit"):
+            idx.setdefault(e["agent"], set()).add(e["sid"])
+    SESSION_NAMES.update({sid: n for n, sids in idx.items() for sid in sids})
+    subj = Subject(a, idx)
+    since = parse_when(a.since, now) if a.since else None
+    until = parse_when(a.until, now) if a.until else None
+    if a.failures and since is None:
+        since = now - a.hours * 3600
+    if subj.empty and since is None and not a.sources:
+        since = now - 86400
+
+    if a.sources:
+        for n in SOURCES:
+            path = SOURCE_PATHS[n]
+            state = "missing" if not path.exists() else f"{counts.get(n, 0)} events"
+            print(f"{n:<9} {state:<14} {path}")
+        return 0
+
+    sids_in_view: set[str] | None = None
+    if not subj.empty:
+        subj.grow(events)
+        sids_in_view = set(subj.sids)
+        for e in events:
+            if subj.match(e) and e.get("sid"):
+                sids_in_view.add(e["sid"])
+        if a.repo and a.gh:
+            if subj.prs or a.commit:
+                branch = (
+                    a.branch or next(iter(subj.branches), None) if subj.prs else None
+                )
+                events.extend(src_github(a.repo, branch, a.commit))
+                subj.grow(events)
+            for run in sorted(subj.runs):
+                events.extend(src_github_run(a.repo, run))
+            subj.grow(events)
+    elif a.gh and a.repo:
+        events.extend(src_github(a.repo, a.branch, a.commit))
+
+    turns = sids_in_view is not None
+    for path in transcript_files(sids_in_view, since):
+        events.extend(src_transcript(path, since, until, turns))
+    if not turns:  # what started each turn, for the sessions whose voice was stopped
+        spoken = {
+            e["sid"]
+            for e in events
+            if e["event"] == "keryx.stop"
+            and e.get("sid")
+            and (since is None or e["t"] >= since)
+            and (until is None or e["t"] <= until)
+        }
+        for path in transcript_files(spoken, None):
+            events.extend(
+                x
+                for x in src_transcript(path, since, until, True)
+                if x["level"] == "DEBUG"
+            )
+    events.extend(keryx_cuts(events))
+    events = dedupe(sorted(events, key=lambda e: e["t"]))
+    enrich_session_errors(events)
+
+    window = [
+        e
+        for e in events
+        if (since is None or e["t"] >= since) and (until is None or e["t"] <= until)
+    ]
+    if not subj.empty:
+        subj.grow(window)
+        window = [e for e in window if subj.match(e)]
+    if not a.all and not a.failures and not a.json:
+        window = [
+            e
+            for e in window
+            if LEVELS.get(e["level"], 3) >= LEVELS["NOTE"]
+            or e["event"]
+            in (
+                "session.turn_started",
+                "session.scheduled_fire",
+                "session.prompt_absorbed",
+                "keryx.stop",
+                "keryx.say",
+                "ci.run.started",
+            )
+        ]
+    day = bool(window) and (
+        window[-1]["t"] - window[0]["t"] > 20 * 3600
+        or dt.datetime.fromtimestamp(window[0]["t"]).date()
+        != dt.datetime.fromtimestamp(window[-1]["t"]).date()
+    )
+
+    if a.json:
+        for e in window if not a.failures else [e for e in window if is_failure(e)]:
+            print(
+                json.dumps(
+                    {
+                        **e,
+                        "ts": dt.datetime.fromtimestamp(e["t"], dt.timezone.utc)
+                        .isoformat(timespec="milliseconds")
+                        .replace("+00:00", "Z"),
+                    },
+                    default=str,
+                )
+            )
+        return 0
+
+    if a.failures:
+        inc = incidents(window)
+        print(
+            header(
+                f"failures, {subj.describe()}" if not subj.empty else "failures",
+                since,
+                until,
+                a.utc,
+            )
+            + f" · {len(inc)} incidents"
+        )
+        for i, g in enumerate(inc, 1):
+            e, last = g["first"], g["last"]
+            times = fmt_time(e["t"], a.utc, day)
+            if g["count"] > 1:
+                times += f" → {fmt_time(last['t'], a.utc, day)} ×{g['count']}"
+            print(
+                f"\n{i:>3}. {times}  {e['level']}  {e['src']}  {e['event']}  {who(e)}"
+            )
+            print(f"     {e['msg']}")
+            cause = last.get("reason") or e.get("reason")
+            if cause and cause != e["msg"]:
+                print(f"     cause: {cause}")
+            follow = (
+                f"--run {e['unit']}"
+                if e.get("unit")
+                else f"--session {e['sid'][:8]}"
+                if e.get("sid")
+                else f"--name {e['agent']}"
+                if e.get("agent")
+                else f"--pr {e['pr']} --repo {e['repo']}"
+                if e.get("pr") and e.get("repo")
+                else ""
+            )
+            if follow:
+                print(f"     more: fleet trace {follow}")
+        return 0
+
+    print(header(subj.describe(), since, until, a.utc) + f" · {len(window)} events")
+    for e in window:
+        print(line(e, a.utc, day))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except BrokenPipeError:
+        sys.exit(0)

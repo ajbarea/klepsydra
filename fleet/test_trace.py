@@ -1,0 +1,705 @@
+"""Tests for trace.py (fleet trace) and the trace context lib.sh gives every fleet line.
+Run: python3 -I fleet/test_trace.py"""
+
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+TMP = Path(tempfile.mkdtemp())
+os.environ |= {
+    "FLEET_STATE": str(TMP / "state"),
+    "KLEPSYDRA_DIR": str(TMP / "k"),
+    "PHYLAX_STATE_DIR": str(TMP / "phylax"),
+    "KERYX_LOG": str(TMP / "keryx" / "daemon.log"),
+    "AM_AUTH_LOG": str(TMP / "am-auth.jsonl"),
+    "CLAUDE_PREFS_HOOK_LOG": str(TMP / "hooks.jsonl"),
+    "FLEET_CLAUDE_DIRS": str(TMP / "claude"),
+    "TZ": "America/New_York",
+}
+time.tzset()
+sys.path.insert(0, str(HERE))
+import trace as fleet_trace  # noqa: E402
+
+STATE = TMP / "state"
+SID_A = "aaaaaaaa-1111-4111-8111-111111111111"
+SID_H = "cccccccc-3333-4333-8333-333333333333"
+T0 = 1796200000.0  # 2026-12-02T05:46:40Z
+
+
+def iso(t: float) -> str:
+    return (
+        time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t))
+        + f".{int(t * 1000) % 1000:03d}Z"
+    )
+
+
+def write_jsonl(path: Path, rows: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+
+
+def reset() -> None:
+    import shutil
+
+    for p in TMP.iterdir():
+        shutil.rmtree(p) if p.is_dir() else p.unlink()
+    STATE.mkdir(parents=True)
+
+
+def run(*argv: str) -> str:
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        fleet_trace.main(list(argv))
+    return out.getvalue()
+
+
+def events(*argv: str) -> list[dict]:
+    return [json.loads(x) for x in run(*argv, "--json").splitlines() if x.strip()]
+
+
+class Readers(unittest.TestCase):
+    def setUp(self) -> None:
+        reset()
+
+    def test_a_fleet_line_keeps_its_ids_and_redacts_secret_keys(self) -> None:
+        write_jsonl(
+            STATE / "log" / "fleet.log",
+            [
+                {
+                    "ts": iso(T0),
+                    "level": "WARN",
+                    "target": "fleet::delegate",
+                    "message": "delegate refused",
+                    "event": "fleet.delegate.refused",
+                    "run_id": "abc",
+                    "trace_id": "f" * 32,
+                    "span_id": "1" * 16,
+                    "caller_session": SID_A,
+                    "test": "task_size",
+                    "api_token": "s3cr3t",
+                    "bytes": "70000",
+                }
+            ],
+        )
+        [e] = events("--since", iso(T0 - 60))
+        self.assertEqual(
+            (e["event"], e["level"], e["trace"], e["caller"], e["reason"]),
+            ("fleet.delegate.refused", "WARN", "f" * 32, SID_A, "task_size"),
+        )
+        self.assertEqual(e["attrs"]["api_token"], "<redacted>")
+        self.assertNotIn("s3cr3t", run("--since", iso(T0 - 60), "--all"))
+
+    def test_rotated_fleet_logs_are_read_too(self) -> None:
+        write_jsonl(
+            STATE / "log" / "fleet.log",
+            [{"ts": iso(T0), "level": "INFO", "target": "fleet::x", "message": "new"}],
+        )
+        write_jsonl(
+            STATE / "log" / "fleet_20261201T000000Z.log",
+            [
+                {
+                    "ts": iso(T0 - 10),
+                    "level": "INFO",
+                    "target": "fleet::x",
+                    "message": "old",
+                }
+            ],
+        )
+        self.assertEqual(
+            [e["msg"] for e in events("--since", iso(T0 - 60))], ["old", "new"]
+        )
+
+    def test_a_delegate_whose_answer_says_blocked_is_a_warning_with_its_words(
+        self,
+    ) -> None:
+        d = STATE / "delegate" / "1201-200056-9fa0"
+        d.mkdir(parents=True)
+        (d / "meta.json").write_text(
+            json.dumps(
+                {
+                    "kind": "research",
+                    "engine": "agy",
+                    "model": "m",
+                    "status": "ok",
+                    "secs": "74",
+                }
+            )
+        )
+        (d / "answer.md").write_text(
+            "> lead\n\n**Blocked:** I cannot open the cited URLs in [TASK.md](file:///x) here.\n"
+        )
+        os.utime(d / "meta.json", (T0, T0))
+        ev = events("--run", "delegate:1201-200056-9fa0")
+        self.assertEqual(
+            [e["event"] for e in ev], ["delegate.started", "delegate.blocked"]
+        )
+        self.assertEqual(ev[1]["level"], "WARN")
+        self.assertIn("cannot open the cited URLs in TASK.md here", ev[1]["reason"])
+
+    def test_an_ordinary_delegate_answer_is_no_failure(self) -> None:
+        d = STATE / "delegate" / "1201-200056-0000"
+        d.mkdir(parents=True)
+        (d / "meta.json").write_text(
+            json.dumps({"engine": "agy", "status": "ok", "secs": "5"})
+        )
+        (d / "answer.md").write_text("The blocked queue drains in order.\n")
+        self.assertEqual(
+            [e["level"] for e in events("--run", "delegate:1201-200056-0000")],
+            ["INFO", "INFO"],
+        )
+
+    def test_a_stalled_headless_job_names_its_last_words(self) -> None:
+        d = STATE / "headless" / "logging-sota"
+        d.mkdir(parents=True)
+        (d / "job.json").write_text(
+            json.dumps(
+                {
+                    "name": "logging-sota",
+                    "model": "m",
+                    "started_at": iso(T0),
+                    "ended_at": iso(T0 + 600),
+                    "result": "stalled",
+                    "resumes": 4,
+                    "total_cost_usd": 4.95,
+                    "trace_id": "e" * 32,
+                }
+            )
+        )
+        (d / "runner.log").write_text(
+            "2026-12-01 04:50:15 WARN headless job resumed: name=logging-sota said=Credit balance is too low \n"
+        )
+        ev = events("--name", "logging-sota")
+        self.assertEqual(ev[-1]["event"], "headless.stalled")
+        self.assertEqual(ev[-1]["level"], "ERROR")
+        self.assertEqual(ev[-1]["reason"], "said: Credit balance is too low")
+        self.assertEqual(ev[-1]["trace"], "e" * 32)
+
+    def test_a_heavy_run_the_pool_killed_is_a_warning_and_a_failing_suite_is_not(
+        self,
+    ) -> None:
+        write_jsonl(
+            TMP / "k" / "history" / "2026-12-02.jsonl",
+            [
+                {
+                    "v": 1,
+                    "t": T0,
+                    "k": "lock",
+                    "e": "ran",
+                    "sid": SID_A,
+                    "rc": 143,
+                    "target": "suite",
+                },
+                {
+                    "v": 1,
+                    "t": T0 + 1,
+                    "k": "lock",
+                    "e": "ran",
+                    "sid": SID_A,
+                    "rc": 1,
+                    "target": "suite",
+                },
+            ],
+        )
+        ev = events("--session", SID_A[:8])
+        self.assertEqual([e["level"] for e in ev], ["WARN", "INFO"])
+
+    def test_phylax_and_hook_log_lines_are_read(self) -> None:
+        write_jsonl(
+            TMP / "phylax" / "denied-calls.jsonl",
+            [
+                {
+                    "epoch": T0,
+                    "event": "deny",
+                    "guard": "g",
+                    "session_id": SID_A,
+                    "reason": "refused: x",
+                    "trace_id": "d" * 32,
+                }
+            ],
+        )
+        write_jsonl(
+            TMP / "hooks.jsonl",
+            [
+                {
+                    "ts": iso(T0 + 1),
+                    "level": "WARN",
+                    "target": "claude-prefs::poll-loop",
+                    "message": "foreground wait refused",
+                    "event": "claude_prefs.hook.refused",
+                    "session_id": SID_A,
+                }
+            ],
+        )
+        self.assertEqual(
+            [e["src"] for e in events("--session", SID_A[:8])],
+            ["phylax", "claude-prefs::poll-loop"],
+        )
+
+    def test_heph_notes_are_approximate_and_join_a_pr_they_mention(self) -> None:
+        (STATE / "HEPH.md").write_text(
+            "- 12-02 01:5x CI red #611 sent to review.\n- 12-02 02:00 unrelated #612\n"
+        )
+        os.utime(STATE / "HEPH.md", (T0, T0))
+        ev = events("--pr", "611")
+        self.assertEqual(len(ev), 1)
+        self.assertTrue(ev[0]["approx"])
+        self.assertIn("≈", run("--pr", "611"))
+
+
+class Transcripts(unittest.TestCase):
+    def setUp(self) -> None:
+        reset()
+        self.tr = TMP / "claude" / "projects" / "p" / f"{SID_H}.jsonl"
+
+    def test_a_usage_limit_names_the_turn_it_ended_and_the_error_state_gets_its_cause(
+        self,
+    ) -> None:
+        write_jsonl(
+            self.tr,
+            [
+                {
+                    "type": "assistant",
+                    "timestamp": iso(T0),
+                    "isApiErrorMessage": True,
+                    "error": "rate_limit",
+                    "apiErrorStatus": 429,
+                    "message": {
+                        "content": [{"type": "text", "text": "You've hit your limit"}]
+                    },
+                }
+            ],
+        )
+        write_jsonl(
+            TMP / "k" / "history" / "hook-2026-12-02.jsonl",
+            [{"v": 1, "t": T0 + 1, "sid": SID_H, "k": "state", "s": "error"}],
+        )
+        out = run("--failures", "--since", iso(T0 - 60))
+        self.assertIn("turn ended by an API error: rate_limit", out)
+        self.assertIn("cause: rate_limit: You've hit your limit", out)
+
+    def test_a_hook_refusal_in_a_tool_result_is_a_warning(self) -> None:
+        write_jsonl(
+            self.tr,
+            [
+                {
+                    "type": "user",
+                    "timestamp": iso(T0),
+                    "message": {
+                        "content": [
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": "t1",
+                                "is_error": True,
+                                "content": "PreToolUse:Monitor hook error: Foreground polling wait-loop refused.\nmore",
+                            }
+                        ]
+                    },
+                }
+            ],
+        )
+        [e] = events("--session", SID_H[:8])
+        self.assertEqual((e["event"], e["level"]), ("hook.refused", "WARN"))
+        self.assertIn("wait-loop refused", e["reason"])
+
+    def test_a_keryx_clip_cut_names_the_turn_that_stopped_it(self) -> None:
+        write_jsonl(
+            TMP / "keryx" / "daemon.log",
+            [
+                {
+                    "ts": iso(T0),
+                    "level": "INFO",
+                    "message": f"say ldqis 526 chars session={SID_H} -> ok",
+                },
+                {
+                    "ts": iso(T0 + 3.9),
+                    "level": "INFO",
+                    "message": f"stop ldqis 0 chars session={SID_H} -> ok",
+                },
+                {
+                    "ts": iso(T0 + 10),
+                    "level": "INFO",
+                    "message": f"say ldqis 30 chars session={SID_H} -> ok",
+                },
+                {
+                    "ts": iso(T0 + 13),
+                    "level": "INFO",
+                    "message": f"stop ldqis 0 chars session={SID_H} -> ok",
+                },
+            ],
+        )
+        write_jsonl(
+            self.tr,
+            [
+                {
+                    "type": "system",
+                    "subtype": "scheduled_task_fire",
+                    "timestamp": iso(T0 + 3.8),
+                    "taskId": "0eca079c",
+                    "cron": "*/20 * * * *",
+                }
+            ],
+        )
+        cuts = [
+            e
+            for e in events("--failures", "--since", iso(T0 - 60))
+            if e["event"] == "keryx.clip_cut"
+        ]
+        self.assertEqual(len(cuts), 1, "a clip that had time to finish is no cut")
+        self.assertIn("scheduled task turn 0.10 s before", cuts[0]["reason"])
+
+    def test_a_stop_with_nothing_in_the_transcript_says_so(self) -> None:
+        write_jsonl(
+            TMP / "keryx" / "daemon.log",
+            [
+                {
+                    "ts": iso(T0),
+                    "level": "INFO",
+                    "message": f"say x 600 chars session={SID_H} -> ok",
+                },
+                {
+                    "ts": iso(T0 + 5),
+                    "level": "INFO",
+                    "message": f"stop x 0 chars session={SID_H} -> ok",
+                },
+            ],
+        )
+        write_jsonl(
+            self.tr, [{"type": "user", "timestamp": iso(T0 + 1), "turnOrigin": "human"}]
+        )
+        [cut] = [
+            e
+            for e in events("--failures", "--since", iso(T0 - 60))
+            if e["event"] == "keryx.clip_cut"
+        ]
+        self.assertIn("nothing in the transcript", cut["reason"])
+
+
+class Subjects(unittest.TestCase):
+    def setUp(self) -> None:
+        reset()
+        write_jsonl(
+            STATE / "log" / "ci.log",
+            [
+                {
+                    "ts": iso(T0),
+                    "level": "WARN",
+                    "target": "fleet::ci",
+                    "message": "red run",
+                    "repo": "k",
+                    "run_id": 11,
+                    "branch": "fix/a",
+                },
+                {
+                    "ts": iso(T0 + 1),
+                    "level": "WARN",
+                    "target": "fleet::ci",
+                    "message": "red run",
+                    "repo": "k",
+                    "run_id": 22,
+                    "branch": "main",
+                },
+                {
+                    "ts": iso(T0 + 2),
+                    "level": "INFO",
+                    "target": "fleet::ci",
+                    "message": "red run superseded",
+                    "repo": "k",
+                    "run_id": 11,
+                    "pr": 611,
+                },
+            ],
+        )
+
+    def test_a_pr_pulls_in_its_branch_and_runs(self) -> None:
+        self.assertEqual(
+            [e.get("run") for e in events("--pr", "611", "--repo", "k")], [11, 11]
+        )
+
+    def test_a_run_id_never_grows_to_its_whole_branch(self) -> None:
+        write_jsonl(
+            STATE / "log" / "ci.log",
+            [
+                {
+                    "ts": iso(T0 + 3),
+                    "level": "WARN",
+                    "target": "fleet::ci",
+                    "message": "red run",
+                    "repo": "k",
+                    "run_id": 33,
+                    "branch": "main",
+                }
+            ],
+        )
+        self.assertEqual([e.get("run") for e in events("--run", "22")], [22])
+
+    def test_a_name_finds_its_sessions_and_the_lines_its_commands_wrote(self) -> None:
+        (STATE / "panes.tsv").write_text(f"%3\tk656\t/b\t{SID_A}\t/w\t/c\n")
+        write_jsonl(
+            STATE / "log" / "fleet.log",
+            [
+                {
+                    "ts": iso(T0 + 5),
+                    "level": "INFO",
+                    "target": "fleet::done",
+                    "message": "done",
+                    "caller_session": SID_A,
+                },
+                {
+                    "ts": iso(T0 + 6),
+                    "level": "INFO",
+                    "target": "fleet::done",
+                    "message": "someone else's",
+                    "caller_session": SID_H,
+                },
+                # A session's own lines carry the traces of whoever called it; those traces do not join.
+                {
+                    "ts": iso(T0 + 7),
+                    "level": "INFO",
+                    "target": "fleet::send",
+                    "message": "sent",
+                    "session_id": SID_A,
+                    "trace_id": "9" * 32,
+                },
+                {
+                    "ts": iso(T0 + 8),
+                    "level": "INFO",
+                    "target": "fleet::send",
+                    "message": "the sender's next line",
+                    "trace_id": "9" * 32,
+                },
+            ],
+        )
+        ev = events("--name", "k656")
+        self.assertEqual([e["msg"] for e in ev], ["done", "sent"])
+        self.assertIn("via k656 (aaaaaaaa)", run("--name", "k656"))
+
+    def test_a_workers_launch_line_joins_its_trace(self) -> None:
+        (STATE / "panes.tsv").write_text(f"%3\tk656\t/b\t{SID_A}\t/w\t/c\n")
+        write_jsonl(
+            STATE / "log" / "fleet.log",
+            [
+                {
+                    "ts": iso(T0),
+                    "level": "INFO",
+                    "target": "fleet::launch",
+                    "message": "window opened",
+                    "name": "k656",
+                    "session_id": SID_A,
+                    "worker_trace": "b" * 32,
+                    "trace_id": "0" * 31 + "1",
+                },
+                {
+                    "ts": iso(T0 + 9),
+                    "level": "INFO",
+                    "target": "fleet::heavy",
+                    "message": "a child of the worker",
+                    "trace_id": "b" * 32,
+                },
+            ],
+        )
+        self.assertEqual(
+            [e["msg"] for e in events("--name", "k656")],
+            ["window opened", "a child of the worker"],
+        )
+
+    def test_a_commit_finds_the_push_that_shipped_it(self) -> None:
+        write_jsonl(
+            TMP / "k" / "history" / "hook-2026-12-02.jsonl",
+            [
+                {
+                    "v": 1,
+                    "t": T0,
+                    "sid": SID_A,
+                    "k": "ship",
+                    "e": "push",
+                    "sha": "17aadc5b1fef",
+                    "repo": "k",
+                },
+                {
+                    "v": 1,
+                    "t": T0 + 1,
+                    "sid": SID_A,
+                    "k": "ship",
+                    "e": "push",
+                    "sha": "17aadc6000000",
+                    "repo": "k",
+                },
+            ],
+        )
+        self.assertEqual(
+            [e["msg"] for e in events("--commit", "17aadc5")], ["push k 17aadc5"]
+        )
+
+    def test_a_short_session_prefix_is_refused(self) -> None:
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            run("--session", "c")
+
+
+class Failures(unittest.TestCase):
+    def setUp(self) -> None:
+        reset()
+
+    def test_one_message_from_several_scripts_folds_into_one_incident(self) -> None:
+        rows = [
+            {
+                "ts": iso(T0 + i),
+                "level": "WARN",
+                "target": f"fleet::{src}",
+                "message": "session file parse mismatch",
+            }
+            for i, src in enumerate(["resume", "doctor", "resume", "close"])
+        ]
+        write_jsonl(STATE / "log" / "fleet.log", rows)
+        out = run("--failures", "--since", iso(T0 - 60))
+        self.assertIn("1 incidents", out)
+        self.assertIn("×4", out)
+
+    def test_info_and_a_withdrawn_alert_are_no_failure(self) -> None:
+        write_jsonl(
+            STATE / "log" / "fleet.log",
+            [{"ts": iso(T0), "level": "INFO", "target": "fleet::x", "message": "ok"}],
+        )
+        write_jsonl(
+            STATE / "ci" / "alerts.jsonl",
+            [
+                {
+                    "at": T0,
+                    "kind": "withdrawn",
+                    "repo": "k",
+                    "run_id": 5,
+                    "text": "red run withdrawn",
+                }
+            ],
+        )
+        self.assertIn("0 incidents", run("--failures", "--since", iso(T0 - 60)))
+
+    def test_the_window_bounds_the_failures(self) -> None:
+        write_jsonl(
+            STATE / "log" / "fleet.log",
+            [
+                {
+                    "ts": iso(T0 - 7200),
+                    "level": "ERROR",
+                    "target": "fleet::x",
+                    "message": "old",
+                }
+            ],
+        )
+        self.assertIn("0 incidents", run("--failures", "--since", iso(T0 - 60)))
+
+    def test_sources_lists_a_missing_source_as_missing(self) -> None:
+        out = run("--sources")
+        self.assertRegex(out, r"hooks\s+missing")
+
+
+class TraceContext(unittest.TestCase):
+    """lib.sh: each process gets a span under its parent's, in the same trace."""
+
+    def sh(self, script: str, **env: str) -> str:
+        e = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("TRACEPARENT", "CLAUDE_CODE_SESSION_ID")
+        }
+        e |= {
+            "FLEET_STATE": str(STATE),
+            "FLEET_TARGET": "fleet::test",
+            "KLEPSYDRA_DIR": str(TMP / "k"),
+        } | env
+        return subprocess.run(
+            ["bash", "-c", f". '{HERE}/lib.sh'; {script}"],
+            env=e,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+
+    def lines(self) -> list[dict]:
+        return [
+            json.loads(x)
+            for x in (STATE / "log" / "fleet.log").read_text().splitlines()
+        ]
+
+    def setUp(self) -> None:
+        reset()
+
+    def test_a_child_keeps_the_trace_and_names_its_parent_span(self) -> None:
+        self.sh(f"flog INFO parent; bash -c \". '{HERE}/lib.sh'; flog INFO child\"")
+        parent, child = self.lines()
+        self.assertRegex(parent["trace_id"], r"^[0-9a-f]{32}$")
+        self.assertRegex(parent["span_id"], r"^[0-9a-f]{16}$")
+        self.assertNotIn("parent_span_id", parent)
+        self.assertEqual(child["trace_id"], parent["trace_id"])
+        self.assertEqual(child["parent_span_id"], parent["span_id"])
+        self.assertNotEqual(child["span_id"], parent["span_id"])
+
+    def test_an_incoming_traceparent_is_continued(self) -> None:
+        tp = "00-" + "a" * 32 + "-" + "b" * 16 + "-01"
+        self.sh("flog INFO x", TRACEPARENT=tp)
+        [line] = self.lines()
+        self.assertEqual(
+            (line["trace_id"], line["parent_span_id"]), ("a" * 32, "b" * 16)
+        )
+
+    def test_an_invalid_or_all_zero_traceparent_starts_a_new_trace(self) -> None:
+        for tp in (
+            "00-" + "0" * 32 + "-" + "b" * 16 + "-01",
+            "00-" + "a" * 32 + "-" + "0" * 16 + "-01",
+            "garbage",
+            "00-" + "A" * 32 + "-" + "b" * 16 + "-01",
+        ):
+            reset()
+            self.sh("flog INFO x", TRACEPARENT=tp)
+            [line] = self.lines()
+            self.assertNotIn(line["trace_id"], ("0" * 32, "a" * 32, "A" * 32), tp)
+            self.assertNotIn("parent_span_id", line, tp)
+
+    def test_the_calling_session_is_on_each_line_and_a_named_session_stays_apart(
+        self,
+    ) -> None:
+        self.sh(f"flog INFO x session_id={SID_H}", CLAUDE_CODE_SESSION_ID=SID_A)
+        [line] = self.lines()
+        self.assertEqual((line["caller_session"], line["session_id"]), (SID_A, SID_H))
+
+    def test_no_calling_session_writes_no_empty_field(self) -> None:
+        self.sh("flog INFO x said=")
+        [line] = self.lines()
+        self.assertNotIn("caller_session", line)
+        self.assertEqual(line["said"], "", "an event's own empty field is kept")
+
+    def test_a_new_traceparent_is_valid_and_new_each_time(self) -> None:
+        a, b = self.sh("fleet_new_traceparent; echo; fleet_new_traceparent").split()
+        for tp in (a, b):
+            self.assertRegex(tp, r"^00-[0-9a-f]{32}-[0-9a-f]{16}-01$")
+        self.assertNotEqual(a[3:35], b[3:35])
+
+    def test_an_unreadable_session_file_is_logged_once_per_change(self) -> None:
+        fleet = TMP / "k" / "fleet"
+        fleet.mkdir(parents=True)
+        (fleet / f"{SID_A}.json").write_text("{not json")
+        self.sh(
+            "fleet_sessions_tsv >/dev/null; fleet_sessions_tsv >/dev/null; fleet_sessions_tsv >/dev/null"
+        )
+        warn = [
+            x for x in self.lines() if x.get("event") == "fleet.session_file.unreadable"
+        ]
+        self.assertEqual(len(warn), 1)
+        (fleet / f"{SID_A}.json").unlink()
+        self.sh("fleet_sessions_tsv >/dev/null; fleet_sessions_tsv >/dev/null")
+        self.assertEqual(
+            [x["event"] for x in self.lines()].count("fleet.session_file.readable"), 1
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
