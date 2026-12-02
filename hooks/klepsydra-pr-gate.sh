@@ -47,7 +47,8 @@ HEADS = {"for", "case", "select"}
 # Wrapper options that take the next word (sudo -u USER, timeout -s SIG, nice -n N).
 WRAP_VALUED = {"-u", "-g", "-n", "-s", "-k", "-c", "-C", "-I", "-w", "-E", "-d", "-P",
                "--signal", "--kill-after", "--user", "--group", "--adjustment", "--class",
-               "--timeout", "--conflict-exit-code", "--replace", "--delimiter", "--max-procs"}
+               "--timeout", "--conflict-exit-code", "--replace", "--delimiter", "--max-procs",
+               "-D", "--chdir"}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 RANK = {"none": 0, "create-labelled": 1, "create-unlabelled": 2, "api-write": 3, "unreadable": 4}
 # What names a PR being opened, read from the raw text when the scan cannot finish.
@@ -469,6 +470,11 @@ GIT_VALUED = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-pr
 # Variables that point git at another repository or other config, so another hooks path.
 GIT_ENV = {"GIT_DIR", "GIT_WORK_TREE", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
 NAMES_PUSH = re.compile(r"\bgit\b.*\bpush\b", re.S)
+# Every folder a cd, pushd, popd or git -C in the command reaches, however the
+# shell scopes it: the guard goes on each one that is a worktree, so a folder
+# the walk places wrongly (a group in a pipe, a cd that ran or did not) is
+# guarded anyway. Over-installing in a worker's worktrees does no harm.
+REACH = set()
 ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*")
 
 
@@ -516,6 +522,8 @@ def git_push(args, cur, env):
             break
         if len(a) > len("--no-ver") and "--no-verify".startswith(a):
             why = "--no-verify skips the push guard"
+    if d:
+        REACH.add(d)
     return [(d, why)]
 
 
@@ -554,7 +562,7 @@ def pushes(s, cwd, depth=0):
             word, args = os.path.basename(c[i]), c[i + 1:]
             to = cur
             if "$" in c[i] or SUB in c[i]:
-                if "push" in args:
+                if "push" in args and "git" in c[i].lower():
                     found.append((cur, UNKNOWN_CMD))
             elif word in ("cd", "pushd"):
                 rest = [a for a in args if a == "-" or not a.startswith("-")]
@@ -565,7 +573,10 @@ def pushes(s, cwd, depth=0):
                 to = dirs.pop() if dirs else None
             elif word == "git":
                 env = {w.partition("=")[0] for w in c[:i] if ASSIGN.fullmatch(w)}
-                found.extend(git_push(args, cur, env))
+                moved = any(w in ("-C", "-D", "--chdir") or w.startswith("--chdir=") for w in c[:i])
+                for d, why in git_push(args, cur, env):
+                    # env -C DIR / sudo -D DIR git push: the wrapper moves git's folder.
+                    found.append((d, why or ("a wrapper (env -C, sudo -D) moves git's folder past the push guard" if moved else None)))
             elif word == "find":
                 # find ... -exec git push \; runs git in each place it finds (-execdir: there).
                 for k, a in enumerate(args):
@@ -584,7 +595,11 @@ def pushes(s, cwd, depth=0):
                     elif NAMES_PUSH.search(s):
                         found.append((cur, "a shell reads its script from a pipe, which the push guard cannot see"))
             elif depth < 4 and word == "eval":
+                if any(a in ("cd", "pushd", "popd") for a in args) and NAMES_PUSH.search(s):
+                    found.append((cur, "eval runs a cd, whose folder the push guard cannot follow"))
                 found.extend(pushes(" ".join(args), cur, depth + 1))
+            if to and to != cur:
+                REACH.add(to)
             if not piped:
                 cur = to
         while top and todo:
@@ -595,7 +610,11 @@ def pushes(s, cwd, depth=0):
 
 
 if mode == "push":
-    print(json.dumps([{"dir": d, "why": w} for d, w in pushes(cmd, arg)]))
+    found = pushes(cmd, arg)
+    out = [{"dir": d, "why": w} for d, w in found]
+    if found:  # the call's own folder and every folder it reaches, guarded where a worktree
+        out += [{"dir": d, "why": None, "extra": True} for d in sorted(REACH | {arg}) if d not in {f for f, _ in found}]
+    print(json.dumps(out))
 else:
     print(classify(cmd))
 PY
@@ -655,7 +674,7 @@ pr_decision() {
 push_guard_ensure() {
   [[ $1 == *push* ]] || return 0
   command -v jq >/dev/null 2>&1 || { echo "jq is not installed, so the push guard cannot read where this call runs (klepsydra#596)"; return 0; }
-  local cmd cwd list why dir top out fleet=${KLEPSYDRA_FLEET_CMD:-$HOME/.local/bin/fleet}
+  local cmd cwd list why dir extra top out fleet=${KLEPSYDRA_FLEET_CMD:-$HOME/.local/bin/fleet}
   local -A seen=()
   cmd=$(pr_payload_command "$1")
   [[ $cmd == *push* ]] || return 0
@@ -670,17 +689,22 @@ push_guard_ensure() {
     echo "this command could not be read for the push guard (no python3?), so it does not run (klepsydra#596)"
     return 0
   fi
-  while IFS= read -r -d '' why && IFS= read -r -d '' dir; do
+  # Each push's own folder first (a deny stops there), then every other folder
+  # the call reaches (extra): guarded when a worktree, else passed over.
+  while IFS= read -r -d '' why && IFS= read -r -d '' dir && IFS= read -r -d '' extra; do
     [[ -z $why ]] || { echo "this git push does not run: $why; push with plain git push from the worktree (klepsydra#596)"; return 0; }
     [[ -n $dir ]] || { echo "the folder this git push runs in cannot be told before it runs (a variable, a substitution or cd -), so it does not run; cd to the worktree by its path, then push (klepsydra#596)"; return 0; }
     [[ -z ${seen[$dir]:-} ]] || continue
     seen[$dir]=1
-    top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) ||
-      { echo "this git push runs in $dir, which is not a git worktree (yet), so the push guard cannot be turned on there and the push does not run; push as a command of its own from the worktree (klepsydra#596)"; return 0; }
+    if ! top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null); then
+      [[ -n $extra ]] && continue
+      echo "this git push runs in $dir, which is not a git worktree (yet), so the push guard cannot be turned on there and the push does not run; push as a command of its own from the worktree (klepsydra#596)"
+      return 0
+    fi
     [[ $(git -C "$top" config --worktree --get core.hooksPath 2>/dev/null) == "$(git -C "$top" rev-parse --absolute-git-dir 2>/dev/null)/fleet-hooks" ]] && continue
     out=$(timeout 10 "$fleet" push-guard install "$top" 2>&1) ||
       { echo "the push guard could not be turned on in $top ($(head -c 200 <<<"$out" | tr '\n' ' ')), so no push runs from there; report it (klepsydra#596)"; return 0; }
-  done < <(jq -j '.[] | (.why // ""), "\u0000", (.dir // ""), "\u0000"' <<<"$list")
+  done < <(jq -j '.[] | (.why // ""), "\u0000", (.dir // ""), "\u0000", (if .extra then "1" else "" end), "\u0000"' <<<"$list")
 }
 
 # pr_gate_payload ENGINE PAYLOAD: the reason to deny the payload's call, or nothing.

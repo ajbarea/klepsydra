@@ -190,12 +190,15 @@ rejected, and a force push would have dropped the worker's commit. So:
    worktree a push runs in, unless the guard is on there already: the call's
    own folder moved by each `cd`, `pushd`, `popd` and `git -C` before the push
    (agy pushes as `cd <worktree> && git push` from a folder that is no repo),
-   a `cd` inside `( )` or a pipe ending with it. That sets `core.hooksPath` for that worktree only
+   a `cd` inside `( )` or a pipe ending with it. It also guards every other
+   worktree the call's `cd`, `pushd` or `git -C` reaches, however the shell
+   scopes it, so a folder it places wrongly is guarded anyway. That sets `core.hooksPath` for that worktree only
    (`git config --worktree`) to a hooks folder in the worktree's own git folder,
    whose `pre-push` runs the guard and then the repo's own `pre-push`; the
    repo's other hooks are wrapped in. The call is denied, with the reason, when
    the guard cannot be on where the push runs: a folder only a variable or a
    substitution names, one that is no worktree yet, a `git` named by a variable,
+   a folder moved where the guard cannot follow (`eval cd`, `env -C`, `sudo -D`),
    or a push that would get round the guard (`--no-verify`, `-c core.hooksPath`,
    `GIT_DIR`, `--git-dir`, a script piped to a shell). The worker does nothing.
 2. **Handoff.** The reviewer, on taking a PR up, runs

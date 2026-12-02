@@ -130,7 +130,7 @@ guard=$(printf %q "$here/push-guard.sh")
 # git worktree add copies a worktree's config to the new one, this hooks path
 # with it: the guard runs only in the worktree it was installed in.
 # Only a copy that is plainly another worktree's skips it; any doubt runs it.
-own=\$(cd -- "\$(git rev-parse --absolute-git-dir 2>/dev/null)" 2>/dev/null && pwd -P) && own=\$own/fleet-hooks
+own=\$(git rev-parse --absolute-git-dir 2>/dev/null) && [[ -n \$own ]] && own=\$(cd -- "\$own" 2>/dev/null && pwd -P) && own=\$own/fleet-hooks || own=""
 mine=\$(cd -- "\${0%/*}" 2>/dev/null && pwd -P)
 if [[ -z \$own || -z \$mine || \$own == "\$mine" ]]; then
   [[ -r \$guard ]] || { echo "refused: the push guard \$guard is gone; run fleet push-guard install again" >&2; exit 1; }

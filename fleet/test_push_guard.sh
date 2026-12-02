@@ -299,17 +299,36 @@ check "a payload that names no folder: the hook's own" \
   "[$(cd "$work/wt13" && gate '{"toolInput": {"CommandLine": "git push"}}')] $(hp "$work/wt13")" "[] $(git -C "$work/wt13" rev-parse --absolute-git-dir)/fleet-hooks"
 git -C "$r" worktree add -q -b w14 "$work/wt14" feat
 git -C "$r" worktree add -q -b w15 "$work/wt15" feat
-check "a cd inside ( ) ends with it: the guard goes where the push runs" \
-  "[$(gate "$(pl "(cd $work/wt15 && git status) && git push" "$work/wt14")")] $(hp "$work/wt14") $(hp "$work/wt15")" "[] $(git -C "$work/wt14" rev-parse --absolute-git-dir)/fleet-hooks unset"
+check "a cd inside ( ) ends with it: the guard goes where the push runs (and where the cd went)" \
+  "[$(gate "$(pl "(cd $work/wt15 && git status) && git push" "$work/wt14")")] $(hp "$work/wt14") $(hp "$work/wt15")" "[] $(git -C "$work/wt14" rev-parse --absolute-git-dir)/fleet-hooks $(git -C "$work/wt15" rev-parse --absolute-git-dir)/fleet-hooks"
+check "  so a cd there into a folder that is no repo denies nothing" "[$(gate "$(pl "(cd $work/home && true) && git status && git push" "$work/wt14")")]" "[]"
 git -C "$r" worktree add -q -b w17 "$work/wt17" feat
-check "  and a cd in a pipe ends there too" "[$(gate "$(pl "cd $work/wt15 | true; git push" "$work/wt17")")] $(hp "$work/wt17") $(hp "$work/wt15")" "[] $(git -C "$work/wt17" rev-parse --absolute-git-dir)/fleet-hooks unset"
-check "  and popd comes back from pushd" "[$(gate "$(pl "pushd $work/wt15; popd; git push" "$work/wt12")")] $(hp "$work/wt15")" "[] unset"
+check "  and a cd in a pipe ends there too" "[$(gate "$(pl "cd $work/home | true; git push" "$work/wt17")")] $(hp "$work/wt17")" "[] $(git -C "$work/wt17" rev-parse --absolute-git-dir)/fleet-hooks"
+check "  and popd comes back from pushd" "[$(gate "$(pl "pushd $work/home; popd; git push" "$work/wt12")")]" "[]"
 git -C "$r" worktree add -q -b w16 "$work/wt16" feat
 check "find -exec git push is a push where find runs" "[$(gate "$(pl 'find . -maxdepth 0 -exec git push \;' "$work/wt16")")] $(hp "$work/wt16")" "[] $(git -C "$work/wt16" rev-parse --absolute-git-dir)/fleet-hooks"
 # shellcheck disable=SC2016 # the payloads' own variables, never expanded here
 for c in '$GIT push' '${GIT:-git} push origin x' 'git $OPTS push'; do
   check "a git that only a variable names is denied: $c" "$(has "$(gate "$(pl "$c" "$work/wt2")")" 'does not run')" "yes"
 done
+echo "every folder the call reaches gets the guard (#596 review 4)"
+reach() { # NAME COMMAND-WITH-O-AND-X: the push runs in X; O is another worktree; both end guarded
+  local o=$work/r-$1-o x=$work/r-$1-x
+  git -C "$r" worktree add -q -b "r-$1-o" "$o" feat; git -C "$r" worktree add -q -b "r-$1-x" "$x" feat
+  local c=${2//O/$o}; c=${c//X/$x}
+  check "  $2: no deny, X guarded" "[$(gate "$(pl "$c" "$x")")] $(hp "$x")" "[] $(git -C "$x" rev-parse --absolute-git-dir)/fleet-hooks"
+}
+reach g1 '{ cd O; } | cat; git push'
+reach g2 'cd O || cd X; git push'
+reach g3 '(case a in a) true;; esac; cd O); git push'
+reach g4 'if false; then cd O; fi; git push'
+check "  a reached folder that is no worktree is passed over" "[$(gate "$(pl "(cd $work/home && true) && git push" "$work/wt2")")]" "[]"
+for c in 'eval cd /tmp; git push' 'env -C /tmp git push' 'sudo -D /tmp git push'; do
+  check "a push whose folder a wrapper or eval moves is denied: $c" "$(has "$(gate "$(pl "$c" "$work/wt2")")" 'does not run')" "yes"
+done
+# shellcheck disable=SC2016 # the payload's own $PY, never expanded here
+check "a variable command that is not git is let be: \$PY tool.py push" "[$(gate "$(pl '$PY tool.py push' "$work/wt2")")]" "[]"
+
 # shellcheck source=hooks/klepsydra-pr-gate.sh
 check "a push the scanner cannot read (no python3) is denied" \
   "$(has "$( . "$here/../hooks/klepsydra-pr-gate.sh"; pr_scan() { return 1; }; pr_gate_payload agy "$(pl 'git push' "$work/wt2")")" 'could not be read for the push guard')" "yes"
