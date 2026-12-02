@@ -17,8 +17,8 @@
 # FLEET_PUSH_GUARD_TIMEOUT seconds) it refuses too. A remote that is not on
 # GitHub has no PRs and is let through.
 # install sets core.hooksPath for that worktree only (extensions.worktreeConfig,
-# `git config --worktree`): the main checkout and the reviewer's worktrees keep
-# their hooks. Its hooks folder sits in the worktree's own git folder, wraps the
+# `git config --worktree`): the reviewer's worktrees keep their hooks (the main
+# checkout too, unless an engine pushed from it). Its hooks folder sits in the worktree's own git folder, wraps the
 # hooks the repo used before, and its pre-push runs the repo's own pre-push after
 # the guard. A free engine's pre-tool hook (hooks/klepsydra-pr-gate.sh) runs
 # install before any git push it makes, so no worker has to remember it. A

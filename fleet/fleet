@@ -31,7 +31,7 @@
 #   fleet shots [--apply] prune the briefing's decided and old screenshots (dry run without --apply)
 #   fleet push-guard install [DIR] | handoff PR [-R OWNER/REPO]
 #                         a worker's worktree refuses pushes to a branch whose PR is in review;
-#                         handoff labels PR in-review and turns the guard on (#596)
+#                         the reviewer's handoff labels PR in-review (#596)
 #   fleet install [--dry-run] [--hooks] [--force] [--no-cutover]  link this checkout's scripts and units into place,
 #                         copy the hooks, status line, launcher and cast
 #   fleet cutover         move the fleet's units onto the installed unit files and start them

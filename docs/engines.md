@@ -209,8 +209,13 @@ rejected, and a force push would have dropped the worker's commit. So:
 
 The guard is a client-side hook: it stops a worker that follows its brief, not
 one set on getting round it (`--no-verify`, another clone). The hook installs
-in the folder the call starts in, so `git -C other push` or `cd other && git
-push` from a folder outside the worktree is not guarded until a push runs there. It checks PRs on the repo it
+in the folder the call starts in, so a push that reaches another worktree
+(`cd other && git push`) is guarded there only once a call that starts in that
+folder has pushed, and a push not spelled `git ... push` (an alias, a make
+target) installs nothing. `install` sets `extensions.worktreeConfig` in the
+repo's shared config; Antigravity IDE and libgit2 before 1.8 have choked on it
+([report](https://discuss.ai.google.dev/t/antigravity-agent-becomes-unresponsive-in-repositories-with-extensions-worktreeconfig-in-git-config/137358)),
+while the agy CLI runs there. It checks PRs on the repo it
 pushes to, so a push to a fork's branch is not checked against the upstream PR.
 The repo's other hooks are wrapped when it installs: run `install` again after
 the repo adds a hook. It refuses to install in a bare repo with worktrees

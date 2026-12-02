@@ -15,6 +15,7 @@ PG=${PUSH_GUARD:-$here/push-guard.sh}
 work=$(mktemp -d)
 cleanup() { rm -rf -- "${work:?}"; }
 trap cleanup EXIT
+cd "$work" || exit 1 # a hook that falls back to $PWD never reaches the caller's checkout
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 
 pass=0 fail=0
@@ -226,6 +227,16 @@ check "a command without push installs nothing" "[$(gate "$(pl 'git status' "$wo
 check "a push from outside any repo is no business of the guard" "[$(gate "$(pl 'git push' "$work/home")")]" "[]"
 out=$(gate "$(pl 'cd x && git push' "$work/wt3")" /bin/false)
 check "when the guard cannot be turned on, the push is denied and says why" "$(has "$out" "push guard could not be turned on in $work/wt3") $(hp "$work/wt3")" "yes unset"
+git -C "$r" worktree add -q -b w4 "$work/wt4" feat
+check "agy's own Cwd (JSON-quoted, as agy sends it) is where the guard goes" \
+  "[$(cd "$work/home" && gate "$(jq -cn --arg d "\"$work/wt4\"" '{toolCall: {args: {CommandLine: "git -C . push origin HEAD:feat", Cwd: $d}}, cwd: ""}')")] $(hp "$work/wt4")" \
+  "[] $(git -C "$work/wt4" rev-parse --absolute-git-dir)/fleet-hooks"
+for c in 'git stash push -m wip' 'git commit -m "fix push guard"' 'echo pushing; git status' 'docker push img'; do
+  check "not a git push, so never denied even when the guard cannot install: $c" "[$(gate "$(pl "$c" "$work/wt3")" /bin/false)]" "[]"
+done
+for c in 'git push' 'git -C sub push origin x' 'git --no-pager push' 'make && git push -u origin HEAD' '(git push)'; do
+  check "a git push however spelled is denied when the guard cannot install: $c" "$(has "$(gate "$(pl "$c" "$work/wt3")" /bin/false)" 'push guard could not be turned on')" "yes"
+done
 check "a guard already on is not installed again" "$(touch "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker"; gate "$(pl 'git push' "$work/wt2")" /bin/false; ls "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker")" "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

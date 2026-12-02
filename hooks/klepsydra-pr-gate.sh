@@ -468,6 +468,8 @@ pr_decision() {
   fi
 }
 
+# git, any global options (-C DIR, -c K=V, --flag), then the push subcommand.
+PUSH_RE='(^|[;&|(`[:space:]])git([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+push([[:space:];&|)]|$)'
 # push_guard_ensure PAYLOAD: before a call that may run git push, the pre-push
 # guard (klepsydra#596, `fleet push-guard install`) is on in the worktree the
 # call runs in, so a worker never has to remember it and a branch in review
@@ -477,10 +479,16 @@ push_guard_ensure() {
   [[ $1 == *git* && $1 == *push* ]] || return 0
   command -v jq >/dev/null 2>&1 || { echo "jq is not installed, so the push guard cannot read where this call runs (klepsydra#596)"; return 0; }
   local cmd cwd out
-  # Only a shell command that names git and push: an edit's text does not.
+  # Only a shell command that runs git push (git, its options, then push): an
+  # edit's text, git stash push or a commit message that says push do not.
   cmd=$(pr_payload_command "$1")
-  [[ $cmd == *git* && $cmd == *push* ]] || return 0
-  cwd=$(jq -r '(.cwd // .workingDirectory // (.workspacePaths[0]?) // "") | if type == "string" then . else "" end' <<<"$1" 2>/dev/null)
+  [[ $cmd =~ $PUSH_RE ]] || return 0
+  # Where it runs: agy names it in the call's own args (Cwd, at times
+  # JSON-quoted), Copilot and Claude-shaped payloads at the top.
+  cwd=$(jq -r 'def p: if type == "string" then ((fromjson? | strings) // .) else empty end;
+    [((.toolCall.args // .toolInput // .tool_input // .toolArgs // {}) | if type == "string" then (fromjson? // {}) else . end
+      | objects | (.Cwd, .cwd)), .cwd, .workingDirectory, (.workspacePaths[0]?)]
+    | map(p | select(. != "")) | first // ""' <<<"$1" 2>/dev/null)
   [[ -n $cwd && -d $cwd ]] || cwd=$PWD
   git -C "$cwd" rev-parse --git-dir >/dev/null 2>&1 || return 0
   [[ $(git -C "$cwd" config --worktree --get core.hooksPath 2>/dev/null) == "$(git -C "$cwd" rev-parse --absolute-git-dir 2>/dev/null)/fleet-hooks" ]] && return 0
