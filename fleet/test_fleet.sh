@@ -6083,6 +6083,9 @@ FLAG_CASES=(
   "prs|$here/fleet prs"
   "prs-json|$here/fleet prs --json"
   "shots|$here/fleet shots"
+  "close-why|$here/fleet close --why wrk"
+  "log|$here/fleet log"
+  "inbox-list|$here/fleet inbox list"
 )
 before_snap=$(snap_scratch)
 guard_before=0
@@ -6126,8 +6129,8 @@ guard_after=0
 check "#554/#567 no systemctl call escaped during flag checks" "$guard_after" "$guard_before"
 # Lone - still reads stdin rather than being refused as a flag.
 run_scratch bash "$here/fleet" "done" - <<<"ok" >/dev/null 2>"$work/flag.err"; rc=$?
-check "#567 done - reads stdin (not refused as unknown option)" \
-  "$rc|$(grep -cF 'unknown option' "$work/flag.err")" "2|0"
+check "#567 done - reads stdin (not refused as unknown option), then wants a fleet pane" \
+  "$rc|$(grep -cF 'unknown option' "$work/flag.err")|$(grep -cF 'not in a fleet pane' "$work/flag.err")" "2|0|1"
 rm -rf -- "${scratch:?}"
 
 echo "the suite's own isolation"

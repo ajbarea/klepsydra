@@ -33,9 +33,10 @@ why_report() { # NAME
 case ${1:-} in
   -h | --help) echo "$usage"; exit 0 ;;
   --why)
-    (( $# == 2 )) && [[ -n $2 ]] || { err "$usage"; exit 2; }
-    fleet_guard_positional "$usage" 0 "$2"
-    why_report "$2"
+    shift
+    fleet_guard_positional "$usage" 0 "$@"
+    (( $# == 1 )) && [[ -n $1 ]] || { err "$usage"; exit 2; }
+    why_report "$1"
     exit
     ;;
   -*) fleet_unknown_opt "$1" "$usage" ;;
