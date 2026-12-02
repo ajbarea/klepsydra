@@ -1435,6 +1435,36 @@ the queue file itself is refused, naming the two commands that fix it.
   over 256 KB, or one that is not UTF-8 text is not read, and the room says
   which. A path with no file yet is an empty list, not an error.
 
+### Today: the water clock
+
+**Today** (the third pill, or **T**) shows the fleet's last 24 hours as a
+water clock: one river per agent, flowing left to right into now, with the
+heavy test lock as a sluice across the top. A river runs wider and faster
+with more turns, slows during a long tool call, lies still while idle, pools
+amber while it asks you something and dams while it queues for the lock.
+Commits, PRs opened and merged, and red CI runs sit on the rivers; headless
+and delegated runs share one river at the bottom, which unfolds into lanes.
+
+The pool at the top left is still water while nobody waits on you. When
+someone does, it turns amber with that agent's portrait, how long it has
+waited and an **Answer** button that opens its terminal (in the app; the
+phone shows its river). Beside it: time lost to the lock, to long tool calls
+and to waiting on you, and what shipped. **Gone still** lists the agents on
+the wall quiet for an hour or more.
+
+Wheel or **W** / **S** zoom, drag or **A** / **D** pan, a click pins a river,
+**0** shows the whole day. At whole-day zoom, spans shorter than a few minutes
+fold into 5-minute strata (an ask always shows). A click on the hours, or
+`?at=HH:MM` in a browser, replays the day as it stood then. With reduced
+motion the water is drawn still.
+
+The day comes from the hook's day log (`history/` in the app data dir, see
+the hook's section under Install). Before a session's first logged change,
+its river shows the card's own state since that state began; agy's and
+Copilot's runs on the heavy lock show without a name. A session the wall no
+longer lists (10 minutes after it ends) shows in the headless lane without its
+character (#678).
+
 ## How often it refreshes
 
 The status line is event-driven: Claude Code runs it as you work, and the hook

@@ -85,6 +85,11 @@ export function demoLedgerUrl(app, search) {
   return !app && new URLSearchParams(search).has("demo") ? "../scripts/fixtures/ledger-demo.json" : null;
 }
 
+/** The browser's sample of the fleet's day for the water clock, only with ?demo and never inside the app. */
+export function demoDayUrl(app, search) {
+  return !app && new URLSearchParams(search).has("demo") ? "../scripts/fixtures/day-demo.json" : null;
+}
+
 /** The browser's wrap-up sample, only with ?demo&wrapup and never inside the app. */
 export function demoWrapupUrl(app, search) {
   const q = new URLSearchParams(search);

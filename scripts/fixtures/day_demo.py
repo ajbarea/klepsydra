@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Write day-demo.json: a made-up day for the wall's ?demo sessions, in the
+shape the app's day view takes (src-tauri/fleet/src/history.rs build()).
+
+Seeded and stdlib only, so every run writes the same file. Each session's
+day ends in the status fleet-demo.json gives it, at its status_at.
+
+    python3 -I scripts/fixtures/day_demo.py
+"""
+
+import json
+import random
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+DEMO = json.loads((HERE / "fleet-demo.json").read_text(encoding="utf-8"))
+NOW = DEMO["at"]
+START = NOW - 24 * 3600
+HOOK = {"needs_you": "needs_you", "working": "working", "done": "done", "error": "error", "ended": "ended", "new": "new"}
+NOTES = ("make", "flock", "gh", "uv", "cargo", "playwright")
+
+
+def session_day(rng, s, i, prs):
+    end_state = HOOK.get(s.get("status"), "done")
+    last_at = min(s.get("status_at") or NOW, NOW)
+    t = START + rng.randint(0, 9 * 3600) if i % 3 else START + rng.randint(600, 3000)
+    states, tools, ships = [[t, "working"]], [], []
+    night = (START + 7 * 3600, START + 12 * 3600)
+    while t < last_at - 900:
+        t += rng.choice((90, 240, 600, 1200, 2400))
+        if night[0] <= t < night[1] and i % 4:
+            t = night[1] + rng.randint(0, 1800)
+        if t >= last_at - 600:
+            break
+        nxt = rng.choices(("done", "working", "needs_you", "working"), weights=(5, 3, 0.35, 2))[0]
+        if states[-1][1] != nxt:
+            states.append([t, nxt])
+        if nxt == "working" and rng.random() < 0.3:
+            d = rng.randint(130, 900)
+            tools.append([t + 30, min(t + 30 + d, last_at - 60), rng.choice(NOTES)])
+        if nxt == "done" and rng.random() < 0.45:
+            sha = f"{rng.getrandbits(48):012x}"
+            ships.append([t - 20, "commit", sha, s.get("where", {}).get("repo")])
+            ships.append([t - 15, "push", sha, s.get("where", {}).get("repo")])
+            where = s.get("where", {})
+            if rng.random() < 0.25 and where.get("repo") and where.get("branch"):
+                prs.append([t - 10, "pr_open", where["repo"], where["branch"], 600 + i])
+    if states[-1][1] != end_state:
+        states.append([last_at, end_state])
+    return {"states": states, "tools": [x for x in tools if x[1] > x[0]], "ships": ships}
+
+
+def main():
+    rng = random.Random(656)
+    sessions, prs = {}, []
+    for i, s in enumerate(DEMO["sessions"]):
+        sessions[s["session_id"]] = session_day(rng, s, i, prs)
+    ids = list(sessions)
+    # The night's lock rush: one holder at a time, the rest queued.
+    runs, free = [], START + 13 * 3600
+    for k in range(12):
+        sid = ids[k % len(ids)]
+        wait = START + 13 * 3600 + k * 120
+        hold = max(wait, free)
+        end = hold + rng.randint(240, 600)
+        runs.append([sid, wait, hold, end, 1])
+        free = end
+    runs.sort(key=lambda r: r[1])
+    day = {
+        "v": 1,
+        "start": START,
+        "end": NOW,
+        "sessions": sessions,
+        "lock": {"runs": runs, "queued": [[ids[3], NOW - 240]]},
+        "branch_ships": sorted(prs + [[NOW - 5400, "ci_red", "klepsydra", "feat/fleet-launch", 1]]),
+    }
+    (HERE / "day-demo.json").write_text(json.dumps(day, separators=(",", ":")) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

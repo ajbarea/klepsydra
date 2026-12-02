@@ -5,7 +5,7 @@
 // open only through the app's checked command.
 import { build } from "./queue.js";
 import { dueLabel, dueNow, isTodaySection, needsModel } from "./needs.js";
-import { press, say, setOff, syncChildren } from "./dom.js";
+import { OVERLAYS, press, say, setOff, syncChildren } from "./dom.js";
 import { startedNeeding } from "./model.js";
 import { createSidePanel } from "./sidepanel.js";
 
@@ -91,7 +91,8 @@ export function keyAction(e, ctx) {
   if (e.repeat) return null;
   if (k === "n" || k === "N") return "needs";
   if (k === "a" || k === "A") return "agents";
-  if (k === "Escape") return ctx.view === "needs" ? "back" : null;
+  if (k === "t" || k === "T") return "day";
+  if (k === "Escape") return ctx.view === "needs" || ctx.view === "day" ? "back" : null;
   if (k === "Enter") return ctx.control ? null : ctx.jump ? "jump" : ctx.view === "needs" ? "open" : null;
   if (ctx.view !== "needs") return null;
   return { o: "open", e: "done", u: "undo", c: "copy" }[k] ?? null;
@@ -188,9 +189,10 @@ export function createRooms({
   savePanelWidth = () => {},
   onPanelResized = () => {},
   onLayout = () => {},
+  onView = () => {},
   now = () => new Date(),
 }) {
-  const { needsPill, agentsPill, tabs, room, tab, toast, picker, note } = nodes;
+  const { needsPill, agentsPill, dayPill = null, tabs, room, tab, toast, picker, note } = nodes;
   const groupsBox = room.querySelector(".ny-groups");
   const sub = room.querySelector(".ny-sub");
   const problemLine = room.querySelector(".ny-problem");
@@ -231,8 +233,9 @@ export function createRooms({
     for (const [pill, name] of [
       [needsPill, "needs"],
       [agentsPill, "agents"],
+      [dayPill, "day"],
     ]) {
-      pill.setAttribute("aria-pressed", String(view === name));
+      pill?.setAttribute("aria-pressed", String(view === name));
     }
     for (const t of tabs.querySelectorAll("button")) {
       t.setAttribute("aria-pressed", String(t.dataset.view === view));
@@ -443,9 +446,17 @@ export function createRooms({
     if (view === "needs") paintRoom();
   }
 
-  function setView(next, { focus = true, focusTo = null } = {}) {
-    view = next === "needs" ? "needs" : "agents";
+  // Every change of view goes through here, the side panel's own open and
+  // shut too, so the caller always hears of it (Today's loop stops on leaving).
+  function moveTo(next) {
+    const was = view;
+    view = next === "needs" || next === "day" ? next : "agents";
     paint();
+    if (view !== was) onView(view);
+  }
+
+  function setView(next, { focus = true, focusTo = null } = {}) {
+    moveTo(next);
     if (panel && layout === "E") {
       if (view === "needs") panel.open(false);
       else panel.close(focusTo ?? needsPill);
@@ -662,6 +673,7 @@ export function createRooms({
 
   needsPill.addEventListener("click", () => setView((layout === "D" || layout === "E") && view === "needs" ? "agents" : "needs", { focusTo: needsPill }));
   agentsPill.addEventListener("click", () => setView("agents", { focusTo: room.contains(doc.activeElement) ? agentsPill : false }));
+  dayPill?.addEventListener("click", () => setView(view === "day" ? "agents" : "day", { focusTo: dayPill }));
   for (const t of tabs.querySelectorAll("button")) t.addEventListener("click", () => setView(t.dataset.view));
   picker?.addEventListener("change", () => setLayout(picker.value, true));
 
@@ -685,7 +697,7 @@ export function createRooms({
   }
 
   const typingIn = (a) => Boolean(a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)));
-  const modalOpen = () => Boolean(doc.querySelector("dialog[open]:modal, :popover-open, [role='menu']:not([hidden]), details.gear[open]"));
+  const modalOpen = () => Boolean(doc.querySelector(OVERLAYS));
   const onControl = (a) => Boolean(a && a !== room && a.closest?.("button, a, summary, [role='menuitem'], [role='button']"));
 
   doc.addEventListener("keydown", (e) => {
@@ -696,6 +708,7 @@ export function createRooms({
     if (act === "needs") setView((layout === "D" || layout === "E") && view === "needs" ? "agents" : "needs", { focusTo: needsPill });
     else if (act === "agents") setView("agents", { focusTo: room.contains(a) ? agentsPill : false });
     else if (act === "back") setView("agents", { focusTo: needsPill });
+    else if (act === "day") setView(view === "day" ? "agents" : "day", { focusTo: false });
     else if (act === "jump") jumpTo(toastJump);
     else if (act === "down") step(1);
     else if (act === "up") step(-1);
@@ -727,16 +740,10 @@ export function createRooms({
       saveWidth: savePanelWidth,
       returnTo: () => needsPill,
       onOpen: () => {
-        if (view !== "needs") {
-          view = "needs";
-          paint();
-        }
+        if (view !== "needs") moveTo("needs");
       },
       onShut: () => {
-        if (view === "needs") {
-          view = "agents";
-          paint();
-        }
+        if (view === "needs") moveTo("agents");
       },
       onResized: onPanelResized,
     });

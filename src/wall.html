@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="fleet/badge.css" />
 <link rel="stylesheet" href="fleet/wall.css" />
 <link rel="stylesheet" href="fleet/rooms.css" />
+<link rel="stylesheet" href="fleet/clock.css" />
 </head>
 <body>
   <header class="bar">
@@ -21,6 +22,7 @@
       <nav class="rooms-nav" aria-label="Views">
         <button type="button" id="needs-pill" class="room-pill rp-needs" aria-pressed="false" aria-keyshortcuts="N" title="Needs you (N)"><span class="rp-name">Needs you</span> <span class="rp-count">0</span><kbd aria-hidden="true">N</kbd></button>
         <button type="button" id="agents-pill" class="room-pill rp-agents" aria-pressed="true" aria-keyshortcuts="A" title="Agents (A)"><span class="rp-name">Agents</span> <span class="rp-count">0 working</span><kbd aria-hidden="true">A</kbd></button>
+        <button type="button" id="day-pill" class="room-pill rp-day" aria-pressed="false" aria-keyshortcuts="T" title="Today: the fleet's day as a water clock (T)"><span class="rp-name">Today</span><kbd aria-hidden="true">T</kbd></button>
       </nav>
       <button type="button" id="ci-open" popovertarget="ci" data-phone hidden>CI</button>
       <button type="button" id="backlog-open" popovertarget="backlog" data-phone hidden></button>
@@ -81,6 +83,54 @@
   </section>
   <h1 id="wall-title" class="visually-hidden">Claude Code sessions</h1>
   <section id="wall" class="wall" aria-labelledby="wall-title" tabindex="-1"></section>
+  <section id="water-clock" class="water-clock" aria-label="The fleet's day" tabindex="-1" hidden>
+    <header class="top">
+      <div class="needs pool" id="wc-needs"></div>
+      <div class="mid">
+        <h2 class="span-label" id="wc-span-label">The fleet's last 24 hours</h2>
+        <div class="losses" id="wc-losses"></div>
+        <div class="shipped" id="wc-shipped" aria-label="Shipped"></div>
+      </div>
+      <div class="side-ctl">
+        <nav class="ranges" aria-label="Time range">
+          <button type="button" data-range="day" aria-pressed="true">Whole day</button>
+          <button type="button" data-range="rush">Lock rush</button>
+          <button type="button" data-range="recent">Last 2 hours</button>
+        </nav>
+        <p class="replay" id="wc-replay" role="status" hidden></p>
+      </div>
+    </header>
+    <div id="wc-stage" role="region" aria-label="Agents over the last 24 hours, one river each">
+      <canvas id="wc-un" aria-hidden="true"></canvas>
+      <canvas id="wc-gl" aria-hidden="true"></canvas>
+      <canvas id="wc-ov" aria-hidden="true"></canvas>
+      <div id="wc-plot" tabindex="0" role="application" data-focus="plot"
+           aria-label="Timeline. W and S zoom, A and D pan, drag to pan, click a river to pin it, Escape unpins, 0 shows the whole day.">
+        <div class="cross" id="wc-cross" hidden><span></span></div>
+      </div>
+      <div class="tip" id="wc-tip" hidden></div>
+    </div>
+
+    <section class="detail" id="wc-detail" hidden aria-live="polite"></section>
+    <section class="still-list" id="wc-still" aria-label="Gone still" hidden></section>
+
+    <div class="legend" id="wc-legend">
+      <div><svg viewBox="0 0 44 18" aria-hidden="true"><path d="M0 4C11 2 33 2 44 4V14C33 16 11 16 0 14Z" fill="#4d4637"/><path d="M3 7h14M20 10h18M8 12h10" stroke="#f3ead7" stroke-width="1.3" stroke-linecap="round"/></svg>Working: wider and faster with more turns</div>
+      <div><svg viewBox="0 0 44 18" aria-hidden="true"><path d="M0 6C11 5 33 5 44 6V12C33 13 11 13 0 12Z" fill="#3a352c"/><path d="M4 9h6M16 9h6M28 9h6" stroke="#f3ead7" stroke-width="1.1" stroke-linecap="round" opacity=".7"/></svg>Slow current: a long tool call</div>
+      <div><svg viewBox="0 0 44 18" aria-hidden="true"><path d="M0 7.5C11 7 33 7 44 7.5V10.5C33 11 11 11 0 10.5Z" fill="#2a2620"/></svg>Still trickle: idle</div>
+      <div><svg viewBox="0 0 44 18" aria-hidden="true"><ellipse cx="22" cy="9" rx="20" ry="8" fill="#e69f00" opacity=".25"/><ellipse cx="22" cy="9" rx="16" ry="6" fill="#b37a05"/><ellipse cx="22" cy="9" rx="10" ry="3.6" fill="none" stroke="#ffd27a" stroke-width="1"/><ellipse cx="20" cy="7" rx="5" ry="1.4" fill="#ffe7b0"/></svg>Rising amber pool: asking you</div>
+      <div><svg viewBox="0 0 44 18" aria-hidden="true"><path d="M0 3C10 2 26 2 34 3V15C26 16 10 16 0 15Z" fill="#26231d"/><path d="M2 6h30M2 9h30M2 12h30" stroke="#6f5a2c" stroke-width=".9"/><rect x="33" y="0" width="5" height="18" fill="#8f8576" stroke="#0e0c0a"/><path d="M38 9h6" stroke="#4d4637" stroke-width="3"/></svg>Dam: queued for the heavy lock</div>
+      <div><svg viewBox="0 0 44 18" aria-hidden="true"><path d="M0 5C11 4 33 4 44 5V13C33 14 11 14 0 13Z" fill="#7a3510"/><path d="M2 12 7 6 12 12 17 6 22 12 27 6 32 12 37 6 42 12" stroke="#f0a070" stroke-width="1.2" fill="none"/></svg>Roiling: API error or retry</div>
+      <div><svg viewBox="0 0 44 18" aria-hidden="true"><path d="M0 6.5C11 6 33 6 44 6.5V11.5C33 12 11 12 0 11.5Z" fill="#0d4a38"/><path d="M4 9h36" stroke="#3fc79c" stroke-width=".8" opacity=".7"/></svg>Green still: reported done</div>
+      <div><svg viewBox="0 0 44 18" aria-hidden="true"><path d="M0 8h44v2H0z" fill="#33302c"/><circle cx="6" cy="9" r="1" fill="#6d665c"/><circle cx="17" cy="9" r="1" fill="#6d665c"/><circle cx="29" cy="9" r="1" fill="#6d665c"/><circle cx="39" cy="9" r="1" fill="#6d665c"/></svg>Dry bed: session ended</div>
+      <div><svg viewBox="0 0 44 18" aria-hidden="true"><defs><pattern id="wc-hz" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="3" height="6" fill="#6b6253"/></pattern></defs><path d="M0 4C11 3 33 3 44 4V14C33 15 11 15 0 14Z" fill="#3d3830"/><path d="M0 4C11 3 33 3 44 4V14C33 15 11 15 0 14Z" fill="url(#wc-hz)" opacity=".7"/></svg>Hatched: only start and end are known</div>
+      <div><svg class="sm" viewBox="0 0 16 18" aria-hidden="true"><circle cx="8" cy="9" r="3.2" fill="#f3ead7" stroke="#0e0c0a"/></svg>Commit</div>
+      <div><svg class="sm" viewBox="0 0 16 18" aria-hidden="true"><path d="M4 16V2" stroke="#f3ead7" stroke-width="1.4"/><path d="M4 2l9 3-9 3z" fill="#c9a24a"/></svg>PR opened</div>
+      <div><svg class="sm" viewBox="0 0 16 18" aria-hidden="true"><path d="M8 3l5 6-5 6-5-6z" fill="#c9a24a" stroke="#0e0c0a"/></svg>PR merged</div>
+      <div><svg class="sm" viewBox="0 0 16 18" aria-hidden="true"><path d="M3 4l10 10M13 4 3 14" stroke="#e8743b" stroke-width="2.4" stroke-linecap="round"/></svg>CI red</div>
+      <p class="how">Each agent is a river, flowing left to right into now. Drag or <kbd>A</kbd> <kbd>D</kbd> to pan, wheel or <kbd>W</kbd> <kbd>S</kbd> to zoom, click a river or its source to pin it, click the hours to replay that moment, <kbd>Esc</kbd> to unpin, <kbd>0</kbd> for the whole day.</p>
+    </div>
+  </section>
   <section id="empty" class="empty" aria-labelledby="empty-title" hidden>
     <img class="keeper" alt="" />
     <h2 id="empty-title" tabindex="-1">All quiet.</h2>
@@ -295,6 +345,7 @@
   <nav id="phone-tabs" class="phone-tabs" aria-label="Views">
     <button type="button" data-view="needs" aria-pressed="false"><span class="pt-name">Needs you</span> <span class="pt-count">0</span></button>
     <button type="button" data-view="agents" aria-pressed="true"><span class="pt-name">Agents</span> <span class="pt-count">0</span></button>
+    <button type="button" data-view="day" aria-pressed="false"><span class="pt-name">Today</span></button>
   </nav>
 </body>
 </html>

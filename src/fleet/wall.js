@@ -4,11 +4,13 @@ import { RINGS, accountsDiffer, arrivalLine, arrivals, branchPage, announcements
 import { announcer, press, say, setOff, setWaiting, syncChildren } from "./dom.js";
 import { ARM_MS, confirmCopy, createEnder, endAllCopy, endingAnnouncement, endingText, withdrawnText } from "./end.js";
 import { askedNote, asking, isReady, readiness, wrapupAnnouncements, wrapupCopy, wrapupLines } from "./wrapup.js";
-import { inTauri, served, subscribe, subscribeTheme, todayLedger } from "./feed.js";
+import { demoDayUrl, inTauri, served, subscribe, subscribeTheme, todayLedger } from "./feed.js";
 import { DEFAULT_THEME, THEME_LABELS, THEME_SAVE_MS, THEME_WAIT_MS, keeperOf, loadTheme, loadedTheme, themeFile, themeId } from "./theme.js";
 import { createDrawer } from "./drawer.js";
 import { createQueueFile, followNeeds } from "./queuepanel.js";
 import { DEFAULT_LAYOUT, createRooms, lanes } from "./rooms.js";
+import { createClock } from "./clock.js";
+import { at as dayAt, fleetDay, replayAt, shiftDay } from "./day.js";
 import { safeHref } from "./queue.js";
 import { createEdge } from "./sidepanel.js";
 import { showFace } from "./face.js";
@@ -484,6 +486,76 @@ const queueSection = document.getElementById("queue-file");
 // Its height counts in Auto's fit, so opening or showing it re-measures.
 const queueFile = served ? null : createQueueFile({ section: queueSection, cast: () => cast, onToggle: () => showDensity() });
 // Needs you and Agents (#386): one room each, laid out as the settings pick.
+// The water clock (#656): the fleet's day from the app's day logs (history.rs)
+// and the cards. The app pushes each change; the phone wall reads /day.json
+// while the clock shows. ?at= (or a click on the hours) replays a moment.
+const clockRoot = document.getElementById("water-clock");
+const PAGE_LOADED_S = Math.floor(Date.now() / 1000);
+let dayView = null;
+let replay = null; // epoch seconds while replaying, else null
+let askedAt = new URLSearchParams(location.search).get("at");
+let clockDrawn = 0;
+const clock = createClock({
+  root: clockRoot,
+  log,
+  onAnswer: inTauri
+    ? (id, button, note) => {
+        const c = latest.cards.find((x) => x.id === id);
+        return press(button, note, () => tauri("jump_to_terminal", { id, name: c?.session ?? "" }));
+      }
+    : null,
+  onReplay: (t) => {
+    replay = t;
+    drawClock(true);
+  },
+});
+/** Redraw the clock while it shows: at once when forced, else at most every CLOCK_EVERY_MS. */
+const CLOCK_EVERY_MS = 5000;
+function drawClock(force = false) {
+  if (!clock.shown || (!force && Date.now() - clockDrawn < CLOCK_EVERY_MS)) return;
+  clockDrawn = Date.now();
+  const nowS = Math.floor(clockDrawn / 1000);
+  const fd = fleetDay(dayView, sessions, latest.cards, nowS, null);
+  // ?at= names a time of the day shown: resolved once that day has arrived.
+  if (askedAt !== null && dayView) {
+    replay = replayAt(askedAt, fd.window, undefined);
+    askedAt = null;
+  }
+  // The log reaches back 24 h from now: a moment that has left it ends the replay.
+  if (replay !== null && replay < fd.window.start) replay = null;
+  clock.update(replay !== null ? dayAt(fd, replay) : fd, { replaying: replay !== null });
+}
+// Now moves on while nothing else changes.
+setInterval(() => drawClock(), 60_000);
+function readDay() {
+  const url = served ? "/day.json" : demoDayUrl(inTauri, location.search);
+  if (!url) return;
+  fetch(url, { cache: "no-store" })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((v) => {
+      // The sample day moves up to the page's load, as the sample fleet does
+      // (both samples end at the same second), so the two keep one clock.
+      if (v) dayView = served ? v : shiftDay(v, PAGE_LOADED_S - v.end);
+      drawClock(true);
+    })
+    .catch(() => {});
+}
+// The app's day feed is followed from the first time Today opens: a wall that
+// never shows it takes no day view at all.
+let dayFollowed = false;
+function followDay() {
+  if (dayFollowed || !inTauri) return;
+  dayFollowed = true;
+  follow("day_subscribe", (v) => {
+    dayView = v;
+    drawClock(true);
+  }).catch((err) => {
+    dayFollowed = false;
+    log.warn("the fleet's day did not follow", { why: String(err) });
+  });
+}
+if (!inTauri && served) setInterval(() => clock.shown && readDay(), 30_000);
+
 const rooms = createRooms({
   nodes: {
     needsPill: document.getElementById("needs-pill"),
@@ -494,6 +566,7 @@ const rooms = createRooms({
     toast: document.getElementById("room-toast"),
     picker: document.getElementById("needs-layout"),
     note: document.getElementById("layout-note"),
+    dayPill: document.getElementById("day-pill"),
   },
   edge,
   cards: () => latest.cards,
@@ -536,7 +609,16 @@ const rooms = createRooms({
     render();
     showDensity();
   },
+  onView: (view) => {
+    if (view === "day") {
+      clock.show();
+      drawClock(true);
+      if (inTauri) followDay();
+      else readDay();
+    } else clock.hide();
+  },
 });
+
 // The phone wall serves no file: its Needs you lists the sessions blocked on you.
 if (served) rooms.updateNeeds({ text: null, calm: true, problem: "Your to-do list stays in the app on the PC; sessions blocked on you show here." });
 else followNeeds((view) => rooms.updateNeeds(view));
@@ -941,6 +1023,7 @@ function render(snapshot) {
   cleared = new Set([...cleared].filter((id) => cardOf.has(id)));
   openText = new Set([...openText].filter((id) => cardOf.has(id)));
   rooms.updateSessions(sessions, { snapshot: Boolean(snapshot) });
+  drawClock();
   const said = wrapupAnnouncements(wrapupBefore, cards);
   wrapupBefore = wrapupLines(cards);
   const r = readiness(sessions, request);
