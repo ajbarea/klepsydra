@@ -4882,6 +4882,34 @@ def water_clock(wall):
     wall.check(p["sideways"] <= 0 and len(set(p["tabs"])) == 1 and p["pool"] > 300, "phone: no sideways scroll, three tabs in one row, the pool full width", p)
     page.close()
 
+    # The phone wall (html.served) hides every button not marked data-phone:
+    # Today's view-only controls and its tab are marked, Needs you's is not
+    # (the phone server serves no Needs you file).
+    shown = """(sel) => [...document.querySelectorAll(sel)].filter((b) => getComputedStyle(b).display !== 'none').length"""
+    for width, height in ((1920, 1080), (390, 844)):
+        page = wall.browser.new_page(viewport={"width": width, "height": height}, has_touch=width < 600)
+        watch(page)
+        page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
+        painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+        page.evaluate("document.documentElement.classList.add('served')")
+        if width < 600:
+            tabs = {v: page.evaluate(shown, f'#phone-tabs [data-view="{v}"]') for v in ("needs", "agents", "day")}
+            page.click('#phone-tabs [data-view="day"]')
+        else:
+            tabs = {v: page.evaluate(shown, f"#{v}-pill") for v in ("needs", "agents", "day")}
+            page.click("#day-pill")
+        painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+        page.wait_for_timeout(SETTLE_MS)
+        got = {
+            "tabs": tabs,
+            "rivers": page.evaluate(shown, '#water-clock .src[data-key^="r:"]'),
+            "all rivers": page.evaluate("document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]').length"),
+            "ranges": page.evaluate(shown, "#water-clock .ranges button:not([hidden])"),
+        }
+        wall.check(tabs == {"needs": 0, "agents": 1, "day": 1} and got["rivers"] == got["all rivers"] > 3 and got["ranges"] >= 2,
+                   f"served at {width}: Today's tab, river labels and ranges show; Needs you stays off the phone", got)
+        page.close()
+
 
 def living_backdrop_and_arrival_motifs(wall):
     """#385: living backdrop reflects the theme worn (motif and ambient glow);

@@ -44,7 +44,15 @@ const reduceMQ = matchMedia("(prefers-reduced-motion: reduce)");
 const FOLD_SPAN_S = 6 * 3600;
 
 const $ = (s) => root.querySelector(s);
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+// Today's buttons only look (pin, range, replay, unpin), so the phone wall
+// shows them (it hides any button without data-phone); Answer opts out.
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  if (tag === "button") e.dataset.phone = "";
+  return e;
+};
 const hex = (h) => { const n = parseInt(h.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
@@ -1209,6 +1217,7 @@ function fillHeader() {
     box.append(say);
     if (!replaying && onAnswer && a.jump?.enabled) {
       const btn = el("button", "answer", "Answer"); btn.type = "button"; btn.dataset.focus = "pool";
+      delete btn.dataset.phone; // opens a terminal: the app's, never the phone's
       btn.title = `Open ${a.name}'s terminal`;
       const note = el("span", "answer-note");
       note.setAttribute("role", "status");

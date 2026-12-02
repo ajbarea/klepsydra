@@ -139,11 +139,22 @@ test("on the phone only the intended data-phone actions show", () => {
   assert.match(css, /\.served button:not\(\[data-phone\]\),\s*\.served \.gear,\s*\.served \.tools \{ display: none !important; \}/);
   const buttons = [...html.matchAll(/<button\b[^>]*>/g)].map((m) => m[0]);
   const phone = buttons.filter((b) => /\bdata-phone\b/.test(b));
+  const label = (b) => {
+    const m = b.match(/data-range="([^"]+)"/) ?? b.match(/data-view="([^"]+)"/);
+    if (m) return `${b.includes("data-range") ? "range" : "tab"}:${m[1]}`;
+    return (b.match(/class="([^"]+)"/) ?? b.match(/id="([^"]+)"/))[1];
+  };
   assert.deepEqual(
-    phone.map((b) => (b.match(/class="([^"]+)"/) ?? b.match(/id="([^"]+)"/))[1]).sort(),
-    ["backlog-open", "ci-open", "close", "health-open", "look", "play", "unfold"],
-    "only the portrait, close, reply, full-text, CI, backlog and fleet-health controls act on the phone",
+    phone.map(label).sort(),
+    ["backlog-open", "ci-open", "close", "health-open", "look", "play", "range:day", "range:recent", "range:rush", "room-pill rp-agents", "room-pill rp-day", "tab:agents", "tab:day", "unfold"],
+    "only the portrait, close, reply, full-text, CI, backlog, fleet-health and view controls (Agents, Today and its ranges) act on the phone",
   );
+  // Needs you reads a file the phone server does not serve: its pill and tab stay off the phone.
+  for (const b of buttons.filter((x) => /id="needs-pill"|data-view="needs"/.test(x))) assert.doesNotMatch(b, /data-phone/);
+  // Today's own buttons only look (pin, range, replay, unpin); its Answer opens a terminal and is not the phone's.
+  const clock = read("src/fleet/clock.js");
+  assert.match(clock, /if \(tag === "button"\) e\.dataset\.phone = "";/);
+  assert.match(clock, /const btn = el\("button", "answer", "Answer"\);[^\n]*\n\s*delete btn\.dataset\.phone;/);
   for (const action of ['id="new-session"', 'class="jump"', 'class="clear"', 'class="menu"', 'data-act="interrupt"', 'data-act="end"', 'class="undo"', 'class="end-confirm"', 'id="ledger-open"', 'class="chip"']) {
     const b = buttons.find((x) => x.includes(action));
     assert.ok(b, `${action} found`);
