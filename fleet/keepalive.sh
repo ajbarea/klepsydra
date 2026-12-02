@@ -1,0 +1,725 @@
+#!/usr/bin/env bash
+# keepalive.sh [on | off | status | --doctor] (`fleet keepalive`): keep the
+# fleet working while any engine has room (#661), run every 10 minutes by
+# fleet-keepalive.timer, with no model involved. One pass:
+#   - the orchestrator, read as `fleet recover --dry-run` reads him: gone (pane
+#     or session; a clean /exit too, so `fleet keepalive off` first to stop him
+#     on purpose) with room left: fleet recover, at most once per
+#     FLEET_KEEPALIVE_RECOVER_GAP_S (a new boot lifts that), never while another recover runs or
+#     tmux-watch's is pending, nor on a machine with no orchestrator on record;
+#     one that leaves anyone NOT STARTED is logged as a failure, and none runs
+#     while a worker still runs with its file gone. Alive outside the fleet's
+#     tmux: nothing is done. Unclear or held off: the doctor warns, and after
+#     2 x WAIT_S one line goes under Needs you; keepalive's second recover in one
+#     trouble span (he went down again after the first) tells at once. Still
+#     running in his own pane with his file gone: alive, so nudged as usual.
+#   - a worker running (a live fleet session other than the orchestrator's,
+#     working or waiting on AJ and written within the hour, no finished agent's;
+#     a headless job; a delegate run), or the orchestrator at work himself (a
+#     turn, or a subagent of his): nothing to do
+#   - no room on any engine: log "all usage spent" with each engine's reset, and
+#     read again at the earliest reset or within FLEET_KEEPALIVE_QUIET_UNKNOWN_S
+#   - no open work (queue.md's 📋 items under Now, Running now and Next, PRs
+#     waiting for review, open issues labelled FLEET_KEEPALIVE_LABEL): quiet
+#   - an engine fleet doctor finds dead (signed out, or its model gone with no
+#     fallback): one line under Needs you, its room no room, until it is well
+#   - else a miss: `fleet send` the orchestrator "keepalive: N items open, room on
+#     <engines>, nothing running: pick up next". A nudge is answered by an
+#     outcome: a worker starts (the next idle pass then starts a new cycle), or
+#     queue and review work falls (the next nudge comes FLEET_KEEPALIVE_WAIT_S,
+#     20 min, later). His own work puts the next step back that long; a prompt
+#     that reaches him does so once per nudge. Unanswered, it is sent
+#     again after that long, and as long after the second, one line
+#     goes under Needs you in AJ's needs-you.md (ci_watch's model-free notify
+#     path), dropped once the miss ends (a worker runs, an answer, no room or no
+#     work, a new orchestrator).
+# Every idle span (no room, no work, or a miss) over FLEET_KEEPALIVE_SPAN_S
+# (15 min) is logged with its reason, once when it passes that and once when it
+# ends. `off` pauses it (keepalive.off), `on` resumes it and ends a quiet,
+# `status` prints its state, and --doctor prints fleet doctor's line
+# ("ok|warn|FAIL<TAB>detail").
+set -u
+FLEET_TARGET=fleet::keepalive
+here=$(dirname "$(readlink -f "$0")")
+# shellcheck source=fleet/lib.sh
+. "$here/lib.sh"
+now=${FLEET_NOW:-$(date +%s)}
+STATE_F=$FLEET_STATE/keepalive.state
+OFF_F=$FLEET_STATE/keepalive.off
+SEND=${FLEET_SEND_CMD:-$here/send.sh}
+RECOVER=${FLEET_RECOVER:-$here/recover.sh}
+PENDING=$FLEET_STATE/tmux-recover.pending # tmux-watch's recover not yet done
+NEEDS_YOU=${FLEET_NEEDS_YOU:-$FLEET_BRIEFING/needs-you.md}
+GH=${FLEET_GH:-gh}
+LABEL=${FLEET_KEEPALIVE_LABEL:-fleet}
+WAIT_S=${FLEET_KEEPALIVE_WAIT_S:-1200}
+SPAN_S=${FLEET_KEEPALIVE_SPAN_S:-900}
+TROUBLE_GAP_S=${FLEET_KEEPALIVE_TROUBLE_GAP_S:-4200} # passes further apart (the PC off) end a trouble span
+RECOVER_GAP_S=${FLEET_KEEPALIVE_RECOVER_GAP_S:-1800}
+QUIET_UNKNOWN_S=${FLEET_KEEPALIVE_QUIET_UNKNOWN_S:-3600} # all spent with no reset known
+STALE_S=${FLEET_KEEPALIVE_STALE_S:-1500}                 # doctor: a run older than this warns
+BUSY_STALE_S=${FLEET_KEEPALIVE_BUSY_STALE_S:-3600}       # a turn not written for this long is no turn
+HEALTH=${FLEET_HEALTH:-$KLEPSYDRA_DIR/fleet-health.json} # fleet doctor's report, every 5 min
+SYSTEMCTL=${FLEET_SYSTEMCTL:-systemctl}
+MARK="<!-- keepalive -->"
+ORCH_MARK="<!-- keepalive:orchestrator -->"
+
+# The state, one KEY=VALUE a line; only these keys are read, never evaluated.
+KEYS=(last_run last_result quiet_until recover_at idle_since idle_reason idle_logged nudges nudged_at nudged_first nudged_sid nudged_work postponed pushed dead_told orch_bad_since orch_recovers orch_told orch_down orch_watch boot span_reason span_start span_end)
+declare -A S=()
+load() {
+  local k v
+  [[ -f $STATE_F ]] || return 0
+  while IFS='=' read -r k v; do
+    [[ " ${KEYS[*]} " == *" $k "* ]] && S[$k]=$v
+  done <"$STATE_F"
+}
+num() { [[ ${S[$1]:-} =~ ^[0-9]+$ ]] && echo "${S[$1]}" || echo 0; } # KEY: its value, 0 unless a number
+FILE_GONE="" TROUBLE="" WATCH="" KEEP_RUN=""
+BOOT=$(cat "${FLEET_BOOT_ID:-/proc/sys/kernel/random/boot_id}" 2>/dev/null)
+save() { # RESULT (KEEP_RUN=1: not a pass, so last_run and boot stay)
+  local k
+  [[ -n $KEEP_RUN ]] || S[last_run]=$now S[boot]=$BOOT
+  S[last_result]=${1//[$'\n=']/ }${FILE_GONE:+ (his session file gone)}
+  S[orch_down]=$TROUBLE # set only by orch_trouble's own save: the doctor's "down"
+  # Whether this pass watched the orchestrator's trouble (it was down and acted on,
+  # a recover ran, or he was up within the hour after one): the trouble clock
+  # runs on only across passes that did (see after load).
+  S[orch_watch]=${WATCH:-$TROUBLE}
+  mkdir -p -- "$FLEET_STATE" || return 1
+  for k in "${KEYS[@]}"; do printf '%s=%s\n' "$k" "${S[$k]:-}"; done >"$STATE_F.$$" && mv -f -- "$STATE_F.$$" "$STATE_F"
+}
+hm() { date -d "@$1" +%H:%M 2>/dev/null || echo "$1"; } # EPOCH
+when() { date -d "@$1" '+%a %m-%d %H:%M' 2>/dev/null || echo "$1"; } # EPOCH
+
+# --- the doctor's line, from the state alone (no accounts read, no network) ---
+doctor_line() {
+  local st=ok d span="" age
+  load
+  if $SYSTEMCTL --user is-active --quiet fleet-keepalive.timer 2>/dev/null; then
+    d="timer active"
+  else
+    st=FAIL d="timer not active: fleet install, then fleet cutover"
+  fi
+  if [[ -e $OFF_F ]]; then
+    d+="; paused since $(when "$(stat -c %Y -- "$OFF_F")") (fleet keepalive on)"
+    # A pause forgotten for half a day shows on the wall.
+    (( now - $(stat -c %Y -- "$OFF_F") > 43200 )) && [[ $st == ok ]] && st=warn
+  elif (( $(num last_run) == 0 )); then
+    d+="; no run yet"
+  else
+    age=$(( (now - $(num last_run)) / 60 ))
+    d+="; last run ${age} min ago: ${S[last_result]:-?}"
+    (( now - $(num last_run) > STALE_S )) && [[ $st == ok ]] && st=warn
+  fi
+  # An orchestrator down that keepalive cannot bring back shows on the wall: the
+  # last pass was one of orch_trouble's (not a pause, a pass that saw him, a recover).
+  if (( $(num orch_bad_since) )) && [[ ${S[orch_down]:-} == 1 ]]; then
+    [[ $st == ok ]] && st=warn
+    d+="; orchestrator down since $(hm "$(num orch_bad_since)")"
+  fi
+  if [[ -n ${S[idle_reason]:-} && $(num idle_since) -gt 0 ]]; then
+    span="idle since $(hm "$(num idle_since)") ($(( (now - $(num idle_since)) / 60 )) min, ${S[idle_reason]})"
+  fi
+  if [[ -n ${S[span_reason]:-} ]]; then
+    span+="${span:+; }last idle span $(hm "$(num span_start)")-$(hm "$(num span_end)") ($(( ($(num span_end) - $(num span_start)) / 60 )) min, ${S[span_reason]})"
+  fi
+  printf '%s\t%s%s\n' "$st" "$d" "${span:+; $span}"
+}
+
+USAGE="usage: fleet keepalive [on | off | status]   (no argument: one pass, as the timer runs it)"
+# Every argument before anything else (#617): help prints and exits 0, an unknown
+# flag is refused naming it, and nothing is changed either way.
+for a in "$@"; do
+  case $a in
+    -h | --help) printf '%s\n' "$USAGE"; sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --doctor) ;;
+    -*) fleet_unknown_opt "$a" "$USAGE" ;;
+  esac
+done
+(( $# <= 1 )) || { err "$USAGE"; exit 2; }
+case ${1:-} in
+  --doctor) doctor_line; exit 0 ;;
+  off | on) # Under the pass lock, so a pass running now finishes first.
+    mkdir -p -- "$FLEET_STATE" || exit 1
+    exec 9>>"$FLEET_STATE/.keepalive.lock"
+    flock -w 120 9 || { err "a keepalive pass held its lock for 2 min; try again"; exit 1; }
+    if [[ $1 == off ]]; then : >"$OFF_F" && flog INFO "keepalive paused" && echo "keepalive paused: fleet keepalive on resumes it"; exit; fi
+    # on also ends an all-spent quiet: AJ may have just added room. It is no pass:
+    # the span, its watch, the doctor's flag and the last pass's time stay as they were.
+    rm -f -- "${OFF_F:?}" && load && S[quiet_until]="" && WATCH=${S[orch_watch]:-} TROUBLE=${S[orch_down]:-} KEEP_RUN=1 save "resumed" &&
+      flog INFO "keepalive resumed" && echo "keepalive resumed"; exit ;;
+  status) [[ -e $OFF_F ]] && echo "paused (fleet keepalive on resumes it)"; load; for k in "${KEYS[@]}"; do [[ -n ${S[$k]:-} ]] && echo "$k=${S[$k]}"; done; exit 0 ;;
+  '') ;;
+  *) err "$USAGE"; exit 2 ;;
+esac
+
+# --- idle spans: close_span first, an early exit below may need it ---
+close_span() { # [END]: end the open idle span (at END, now by default), logging it when it ran past SPAN_S
+  local since reason mins end=${1:-$now}
+  since=$(num idle_since) reason=${S[idle_reason]:-}
+  (( since )) || return 0
+  mins=$(( (end - since) / 60 ))
+  if (( end - since > SPAN_S )); then
+    flog WARN "idle span ended" reason="$reason" since="$(when "$since")" minutes="$mins"
+    S[span_reason]=$reason S[span_start]=$since S[span_end]=$end
+  fi
+  S[idle_since]="" S[idle_reason]="" S[idle_logged]=""
+}
+# One pass at a time: a recover can outlast the timer's period. flock -o holds
+# the lock in flock itself, so nothing the pass starts (a reader that outlives
+# its timeout, a tmux server a recover starts) can keep it after the pass.
+mkdir -p -- "$FLEET_STATE"
+if [[ ${KEEPALIVE_LOCKED:-} != "$FLEET_STATE" ]]; then
+  KEEPALIVE_LOCKED=$FLEET_STATE exec flock -n -E 0 -o "$FLEET_STATE/.keepalive.lock" bash "$0"
+fi
+load
+# The orchestrator's trouble span runs only across adjacent passes that watched
+# it: after one that did not (a pause, a quiet, no room, a pass that saw him well),
+# a gap longer than TROUBLE_GAP_S, or a new boot (the PC off or restarted), it starts again at the next
+# pass that finds him down, which dates it truly.
+# A gap or a new boot also ends an open idle span at the last pass (a night the PC
+# slept is no orchestrator's miss), and a new boot forgets keepalive's last
+# recover (that session is gone with it; the gap between recovers is no bar now).
+ASLEEP=""
+(( now - $(num last_run) > TROUBLE_GAP_S )) && ASLEEP=1
+[[ ${S[boot]:-} != "$BOOT" ]] && ASLEEP=1 S[recover_at]=""
+if [[ ${S[orch_watch]:-} != 1 || -n $ASLEEP ]]; then
+  S[orch_bad_since]="" S[orch_recovers]=""
+fi
+# Before any early exit (a paused pass would save over the sleep's last_run).
+[[ -n $ASLEEP ]] && close_span "$(num last_run)"
+if [[ -e $OFF_F ]]; then save "paused"; exit 0; fi
+
+# --- idle spans ---
+reset_cycle() { # a miss's nudges start again at the next miss; its needs-you line goes
+  S[nudges]="" S[nudged_at]="" S[nudged_first]="" S[nudged_sid]="" S[nudged_work]="" S[postponed]=""
+  # A line that could not be dropped stays on record, so the next pass tries again.
+  (( $(num pushed) )) && ! needs_you drop && return
+  S[pushed]=""
+}
+idle() { # REASON: this pass found the fleet idle for REASON
+  if [[ ${S[idle_reason]:-} != "$1" ]]; then
+    close_span
+    S[idle_since]=$now S[idle_reason]=$1
+  fi
+  [[ $1 == miss ]] || reset_cycle
+  if (( now - $(num idle_since) > SPAN_S )) && [[ -z ${S[idle_logged]:-} ]]; then
+    flog WARN "idle span over $((SPAN_S / 60)) min" reason="$1" since="$(when "$(num idle_since)")" minutes="$(( (now - $(num idle_since)) / 60 ))"
+    S[idle_logged]=1
+  fi
+}
+
+# --- inputs ---
+# Every allowance, once a pass and only when asked: FLEET_KEEPALIVE_ACCOUNTS is a
+# file holding fleet accounts --json's answer (the tests').
+ACC="" acc_read=0
+accounts() {
+  (( acc_read )) && return
+  acc_read=1
+  if [[ -n ${FLEET_KEEPALIVE_ACCOUNTS:-} ]]; then ACC=$(cat -- "$FLEET_KEEPALIVE_ACCOUNTS" 2>/dev/null)
+  else ACC=$(bash "$here/accounts.sh" --json 2>/dev/null); fi
+  jq -e 'type == "array"' >/dev/null 2>&1 <<<"$ACC" || ACC=""
+}
+# Each engine as "NAME<TAB>ROOM<TAB>RESET": ROOM 1 when it has room to work, ?
+# when its reading cannot say (a Claude folder whose room is unknown),
+# (lib.sh's id_has_room: its five-hour window under FLEET_ROOM_PCT used, more of
+# its week left than FLEET_WEEK_RESERVE_PCT; every other window under
+# FLEET_ROOM_PCT used), RESET when the windows that stop it reset ("-": unknown).
+# An engine with two records (Copilot's reading and GitHub's count) has room when
+# either says so. Sources with no known room (the API credit, Copilot's credits
+# with no allowance set) are left out.
+# shellcheck disable=SC2016 # jq's own $vars
+ENGINES_JQ='
+def name: if .source == "claude" then .label
+  elif .source == "copilot" or (.account // "" | startswith("copilot")) then "Copilot"
+  elif (.account // "" | startswith("agy")) then "agy" else (.label // .account) end;
+def latest(rs): if rs == [] then null elif any(rs[]; . == null) then null else (rs | max) end;
+[.[] |
+  if .source == "claude" and ((.five_hour_room | type) != "number" or (.weekly_room | type) != "number") then
+    {name: name, room: null, reset: null}
+  elif .source == "claude" then
+    {name: name, room: (.five_hour_room > $thr and .weekly_room > $wk),
+     reset: latest([(if .five_hour_room <= $thr then .five_hour_resets_at else empty end),
+                    (if .weekly_room <= $wk then .weekly_resets_at else empty end)])}
+  elif .source == "reading" and (.windows | type) == "object" and (.windows | length) > 0 then
+    (.resets_at // {}) as $at
+    | {name: name, room: all(.windows[]; . > $thr),
+       reset: latest([.windows | to_entries[] | select(.value <= $thr) | $at[.key]])}
+  elif .source == "copilot" and (.room_pct | type) == "number" then
+    {name: name, room: (.room_pct > 0), reset: (.resets_at | fromdateiso8601? // null)}
+  else empty end]
+| group_by(.name) | map({name: .[0].name,
+    room: (if any(.[]; .room == true) then true elif any(.[]; .room == null) then null else false end),
+    reset: (if any(.[]; .room != false) then null else latest(map(.reset)) end)})
+| .[] | "\(.name)\t\(if .room == true then 1 elif .room == null then "?" else 0 end)\t\(.reset // "-")"'
+ENG="" eng_read=0
+engines() {
+  (( eng_read )) && return
+  eng_read=1 ENG=""
+  accounts
+  [[ -n $ACC ]] || return 0
+  ENG=$(jq -r --argjson thr "$((100 - FLEET_ROOM_PCT))" --argjson wk "$FLEET_WEEK_RESERVE_PCT" "$ENGINES_JQ" <<<"$ACC" 2>/dev/null)
+}
+# Engines fleet doctor's report finds dead, into DEAD as "NAME<TAB>WHY" lines:
+# an engine or model check that is not ok and says so in ENGINE_DEAD_RE's words
+# (signed out, or a model gone with nothing to fall back on). Fails when the
+# report is older than 30 min, missing or unreadable: unknown, not well.
+DEAD=""
+dead_engines() {
+  local at
+  DEAD=""
+  # Its own time (WSL's clock), not the file's (Windows', which drifts after a sleep).
+  at=$(jq -r 'if (.checks | type) == "array" then (.observed_at | numbers | floor) else empty end' "$HEALTH" 2>/dev/null)
+  [[ $at =~ ^[0-9]+$ ]] && (( now - at <= 1800 )) || return 1
+  DEAD=$(jq -r --arg re "$ENGINE_DEAD_RE" '.checks[] | select((.check | test("^(engine|model) (agy|copilot)$"))
+      and .status != "ok" and (.detail | test($re))) |
+    "\(.check | split(" ")[1] | if . == "copilot" then "Copilot" else . end)\t\(.detail // "" | gsub("[\t\n]"; " "))"' "$HEALTH" 2>/dev/null) || { DEAD=""; return 1; }
+}
+# A dead engine is an event (#661, AJ 12-01): one line under Needs you for each,
+# dropped once the doctor finds it well again; its room is no room meanwhile.
+engine_events() {
+  local name why told=" ${S[dead_told]:-} " now_dead=" " e
+  # Unknown changes nothing: the engines told dead stay so, their lines stay.
+  if ! dead_engines; then
+    DEAD=$(for e in $told; do printf '%s\tunknown\n' "$e"; done)
+    return 0
+  fi
+  while IFS=$'\t' read -r name why; do
+    [[ -n $name ]] || continue
+    now_dead+="$name "
+    [[ $told == *" $name "* ]] && continue
+    # Once: a line that could not be written is logged, not tried every pass.
+    w=yes; needs_you add "- 🔴 **$name is dead**: $why. Work routed to it fails until it is fixed (fleet doctor)." "<!-- keepalive:$name -->" || w=no
+    told+="$name "
+    flog ERROR "keepalive: an engine is dead; AJ told" engine="$name" why="$why" written="$w"
+  done <<<"$DEAD"
+  for e in $told; do
+    [[ $now_dead == *" $e "* ]] && continue
+    needs_you drop "<!-- keepalive:$e -->" && { told=${told/ $e / }; flog INFO "keepalive: an engine is well again" engine="$e"; }
+  done
+  told=$(xargs <<<"$told")
+  S[dead_told]=$told
+}
+
+# ROOM: the engines with room, comma-separated; "unread" when fleet accounts gave
+# no answer or no engine in it could be read (never read as spent); empty when
+# none has room. Not in a subshell: ENG is read again after it.
+ROOM=""
+room_on() {
+  engines
+  if [[ -z $ACC || -z $ENG ]]; then ROOM=unread; return; fi
+  # A dead engine's room is none (engine_events read DEAD this pass).
+  ROOM=$(awk -F'\t' -v dead="$(cut -f1 <<<"$DEAD" | paste -sd' ')" 'BEGIN { split(dead, d, " "); for (k in d) x[d[k]] = 1 }
+    $2 == 1 && !($1 in x) { printf "%s%s", (n++ ? ", " : ""), $1 }' <<<"$ENG")
+  # None with room, but one that cannot say: unread, never spent.
+  [[ -z $ROOM ]] && awk -F'\t' '$2 == "?" { f = 1 } END { exit !f }' <<<"$ENG" && ROOM=unread
+  return 0
+}
+
+# Open work: queue.md's 📋 items under Now, Running now and Next, the PRs
+# waiting for review (fleet accounts' review record), then, only when both are
+# none, the open issues labelled LABEL across the owner's repos. Prints the total
+# and the queue and review part ("? ?" when the search, or the lookup of whose
+# repos, cannot answer: unknown work is neither none nor some).
+work_count() {
+  local q=0 r=0 i=0 user
+  if [[ -f $FLEET_QUEUE_MD ]]; then
+    q=$(awk '/^## /{ s = ($0 ~ /^## (Now|Running now|Next)[[:space:]]*$/) } s && /^[[:space:]]*- 📋/ { n++ } END { print n + 0 }' "$FLEET_QUEUE_MD")
+  fi
+  accounts
+  # The review queue unread (no accounts answer, or its own reader failed): its
+  # count is unknown. With queue items the work is still some; with none, unknown.
+  [[ -n $ACC ]] && r=$(jq -r 'first(.[] | select(.source == "review") | .count | numbers) // "?"' <<<"$ACC" 2>/dev/null)
+  if [[ ! $r =~ ^[0-9]+$ ]]; then
+    (( q > 0 )) && { echo "$q ?"; return; }
+    echo "? ?"; return
+  fi
+  if (( q + r == 0 )); then
+    user=${FLEET_GITHUB_USER:-$(timeout 5 "$GH" config get -h github.com user 2>/dev/null)}
+    [[ $user =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}$ ]] || { echo "? ?"; return; }
+    i=$(timeout 15 "$GH" search issues --owner "$user" --label "$LABEL" --state open --limit 100 --json number --jq length 2>/dev/null)
+    [[ $i =~ ^[0-9]+$ ]] || { echo "? ?"; return; }
+  fi
+  echo "$(( q + r + i )) $(( q + r ))"
+}
+
+# The orchestrator's pane and live session (OPANE, OSID) and ORCH, as fleet
+# recover itself reads them (its --dry-run verdict, so the two never disagree):
+# alive (a pane on the fleet's tmux), outside (alive, not on the fleet's tmux),
+# unsure (live sessions that are no agent's and none on record as Heph), dead
+# (recover would start or recover him), unread (no verdict), or none (no
+# orchestrator on record here). Its log is not ours: a dry run every pass.
+OPANE="" OSID="" ORCH="" LIVE=""
+# fleet recover, never as the caller's pane (run by hand inside the fleet's tmux,
+# recover would take the caller for Heph), nor on the lock's fd (a tmux server it
+# starts would hold that for good). The dry run and the real one both.
+recover_run() { env -u CLAUDECODE -u TMUX -u TMUX_PANE -u KEEPALIVE_LOCKED bash "$@" </dev/null; } # SCRIPT [ARG...]
+orch_state() {
+  local line rec
+  OPANE=$(orchestrator) OSID="" ORCH=none
+  rec=$(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)
+  [[ $OPANE =~ ^%[0-9]+$ || $rec =~ $UUID_RE ]] || return 0
+  LIVE=$(live_fleet_sessions) # every live session, read once a pass (workers reads it too)
+  line=$(FLEET_LOG=/dev/null recover_run "$here/recover.sh" --dry-run 2>/dev/null |
+    grep -E '^(running|would recover|would start|not recovered): orchestrator ' | head -n 1)
+  case $line in
+    "running: orchestrator (%"*")")
+      OPANE=${line#*(} OPANE=${OPANE%)}
+      # One live session in his pane; two after a /clear not yet marked ended: the recorded one.
+      OSID=$(awk -F'\t' -v p="$OPANE" -v r="$rec" '$1 == p && $3 == 1 { s[++n] = $2; if ($2 == r) m = $2 }
+        END { if (n == 1) print s[1]; else if (m != "") print m; else exit 1 }' <<<"$LIVE") && ORCH=alive || ORCH=unread ;;
+    "running: orchestrator (session "*) ORCH=outside ;;
+    "not recovered: orchestrator "*) ORCH=unsure ;;
+    "would "*) ORCH=dead ;;
+    *) ORCH=unread ;;
+  esac
+}
+# The running workers, one name a line: each live fleet session other than the
+# orchestrator's at work (lib.sh's WORKER_AT_WORK_JQ, written within
+# BUSY_STALE_S), and no finished agent's (finished.tsv, as recover reads it: a
+# dev server left behind is no work), then each headless job and each delegate
+# run. One running with its file gone is not counted (at most a nudge too many);
+# it only holds off a recover (unseen_workers).
+# FLEET_KEEPALIVE_PS is a file standing in for `ps -eo pid=,args=` (the tests').
+workers() {
+  local pane sid in pid args fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} done_sids=""
+  [[ -s $fin ]] && done_sids=$(cut -f4 "$fin" 2>/dev/null)
+  while IFS=$'\t' read -r pane sid in; do
+    [[ $in == 1 && -n $sid && $sid != "$OSID" && $pane != "$OPANE" ]] || continue
+    grep -qxF -- "$sid" <<<"$done_sids" && continue
+    jq -e --argjson now "$now" --argjson stale "$BUSY_STALE_S" "$WORKER_AT_WORK_JQ" "$KLEPSYDRA_DIR/fleet/$sid.json" >/dev/null 2>&1 && echo "$pane"
+  done <<<"$LIVE"
+  while read -r pid args; do
+    [[ $pid != "$$" ]] || continue
+    case $args in *"headless.sh --run "* | *"/delegate.sh "*) echo "pid $pid" ;; esac
+  done < <(if [[ -n ${FLEET_KEEPALIVE_PS:-} ]]; then cat -- "$FLEET_KEEPALIVE_PS"; else ps -eo pid=,args= 2>/dev/null; fi)
+}
+# When the orchestrator last took a prompt that was no keepalive nudge (epoch, 0
+# when none or unknown): the fleet hook records each nudge he takes as his
+# prompt too, so only someone else's (AJ's, a report's) says he is engaged.
+orch_other_prompt_at() {
+  local at=""
+  [[ -n $OSID ]] && at=$(jq -r 'if (.prompt.text // "" | startswith("keepalive")) then 0 else ((.prompt.at // 0) | floor) end' "$KLEPSYDRA_DIR/fleet/$OSID.json" 2>/dev/null)
+  [[ $at =~ ^[0-9]+$ ]] && echo "$at" || echo 0
+}
+# One predicate for whether an agent still runs in a pane, for the orchestrator
+# and the workers alike (a recover must never start a second copy of either).
+#
+# The Claude Code that PANE runs on the fleet's tmux server: the pane's own
+# process (launch.sh's exec chain leaves claude there), or the only child of a
+# shell that is (phylax respawns an idle pane as `<shell> -lic "claude --resume
+# ID; ..."`). Prints the session its command line names with an exact
+# `--session-id ID` or `--resume ID` pair, or nothing (a hand start). Only those
+# processes count: a tmux server keeps the command line of the first session it
+# started, and a grep can name an id too. Fails when no Claude Code runs there.
+pane_claude() { # PANE
+  local info pid a prev="" argv=() kids=()
+  info=$(t display-message -p -t "$1" '#{pane_id} #{pane_dead} #{pane_pid}' 2>/dev/null) || return 1
+  [[ $info == "$1 0 "* ]] || return 1
+  pid=${info##* }
+  [[ $pid =~ ^[0-9]+$ ]] || return 1
+  { mapfile -d '' -t argv <"${FLEET_PROC:-/proc}/$pid/cmdline"; } 2>/dev/null || return 1
+  a=${argv[0]-} a=${a##*/} a=${a#-}
+  if [[ $SHELLS == *" $a "* ]]; then
+    { read -r -a kids <"${FLEET_PROC:-/proc}/$pid/task/$pid/children"; } 2>/dev/null
+    (( ${#kids[@]} == 1 )) && [[ ${kids[0]} =~ ^[0-9]+$ ]] || return 1
+    { mapfile -d '' -t argv <"${FLEET_PROC:-/proc}/${kids[0]}/cmdline"; } 2>/dev/null || return 1
+  fi
+  [[ ${argv[0]-} == claude || ${argv[0]-} == */claude ]] || return 1
+  for a in "${argv[@]:1}"; do
+    [[ ($prev == --session-id || $prev == --resume) && $a =~ $UUID_RE ]] && { printf '%s' "$a"; return 0; }
+    prev=$a
+  done
+  return 0
+}
+# Whether the agent whose session is OWN runs in PANE, into RUN_SID (the session
+# its command line names, if any): Claude Code there whose session is OWN, none,
+# or no other registered or finished agent's (its launch id after a /clear moved
+# its record to a new one).
+pane_runs_own() { # PANE OWN
+  local fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
+  RUN_SID=$(pane_claude "$1") || { RUN_SID=""; return 1; }
+  [[ -z $RUN_SID || $RUN_SID == "$2" ]] && return 0
+  ! cut -f4 "$REGISTRY" "$fin" 2>/dev/null | grep -vxF -- "$2" | grep -qxF -- "$RUN_SID"
+}
+# Whether the orchestrator still runs though his session file is gone (the wall's
+# Clear drops a silent card's file; /mnt/c can go unreadable): his recorded pane
+# belongs to this tmux server (orchestrator.pane written after the server
+# started, by tmux's own wall clock, so the id was not handed out again since)
+# and runs him (pane_runs_own). A record naming a registered or finished agent is
+# no orchestrator's (fleet recover voids it too).
+RUN_SID=""
+orch_runs() {
+  local pane se at own fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
+  RUN_SID=""
+  pane=$(orchestrator)
+  [[ $pane =~ ^%[0-9]+$ ]] || return 1
+  se=$(t display-message -p '#{start_time}' 2>/dev/null) && [[ $se =~ ^[0-9]+$ ]] || return 1
+  at=$(stat -c %Y -- "$FLEET_STATE/orchestrator.pane" 2>/dev/null) && (( at >= se )) || return 1
+  own=$(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)
+  [[ -n $own ]] && cut -f4 "$REGISTRY" "$fin" 2>/dev/null | grep -qxF -- "$own" && own=""
+  pane_runs_own "$pane" "$own"
+}
+# Registered workers whose session file is gone (not merely ended: a file that
+# says ended, or from an earlier boot, is no running worker) but who still run in
+# their own pane (pane_runs_own; the wall's Clear, an unreadable /mnt/c), one name
+# a line: a recover would launch a second copy of each.
+unseen_workers() {
+  local p name sid
+  while IFS=$'\t' read -r p name _ sid _; do
+    [[ $p =~ ^%[0-9]+$ && -n $sid ]] || continue
+    [[ -e $KLEPSYDRA_DIR/fleet/$sid.json ]] && continue
+    pane_runs_own "$p" "$sid" && echo "$name"
+  done <"$REGISTRY" 2>/dev/null
+}
+# Whether the orchestrator is at work now (a turn, or a subagent of his): a nudge
+# then waits for the next pass.
+orch_busy() {
+  [[ -n $OSID ]] && jq -e --argjson now "$now" --argjson stale "$BUSY_STALE_S" \
+    "$ORCH_AT_WORK_JQ" "$KLEPSYDRA_DIR/fleet/$OSID.json" >/dev/null 2>&1
+}
+# The orchestrator down and keepalive unable to bring him back (held off, unclear,
+# a failed recover): the result saved as WHY, and once that has lasted 2 x WAIT_S,
+# one line under Needs you (a doctor warning alone went unread for 12 h on 12-01).
+orch_trouble() { # WHY
+  (( $(num orch_bad_since) )) || S[orch_bad_since]=$now
+  orch_escalate "$1"
+  TROUBLE=1 save "$1"
+}
+# One line under Needs you naming WHY, once per span. orch_trouble asks for it
+# once the span has lasted 2 x WAIT_S; a recover that ran asks when it is
+# keepalive's second in the span (he went down again after the first).
+orch_escalate() { # WHY [now]: "now" skips the 2 x WAIT_S wait
+  local w
+  [[ -z ${S[orch_told]:-} ]] || return 0
+  [[ ${2:-} == now ]] || (( now - $(num orch_bad_since) >= 2 * WAIT_S )) || return 0
+  w=yes; needs_you add "- 🔴 **Fleet orchestrator down**: $1; in trouble since $(when "$(num orch_bad_since)"); keepalive cannot bring him back on its own." "$ORCH_MARK" || w=no
+  S[orch_told]=1
+  flog ERROR "keepalive: the orchestrator stays down; AJ told" why="$1" written="$w"
+}
+# He is back (or running somewhere the fleet can see): the trouble and its line
+# end, but only once he has stayed up 2 x RECOVER_GAP_S after keepalive's last
+# recover: one who goes down again soon after each recover keeps the trouble
+# ageing until AJ is told.
+orch_fine() {
+  (( $(num orch_bad_since) && now - $(num recover_at) < 2 * RECOVER_GAP_S )) && { WATCH=1; return 0; }
+  if [[ -n ${S[orch_told]:-} ]]; then needs_you drop "$ORCH_MARK" && S[orch_told]=""; fi
+  S[orch_bad_since]="" S[orch_recovers]=""
+}
+# A nudge postponed: he is at work, or a prompt reached him, so the next step
+# waits WAIT_S from now; the count stays (only an outcome answers a nudge).
+postpone() { # WHY
+  [[ -n ${S[postponed]:-} ]] || flog INFO "keepalive nudge postponed" pane="$OPANE" why="$1" nudges="$(num nudges)"
+  S[postponed]=$now
+}
+# A nudge answered by an outcome (open work fell): the next comes WAIT_S from now,
+# as a first, and AJ's line goes.
+answered() { # WHY
+  flog INFO "keepalive nudge answered" pane="$OPANE" why="$1" nudges="$(num nudges)"
+  S[nudges]="" S[nudged_at]=$now S[nudged_first]="" S[nudged_work]="" S[postponed]=""
+  (( $(num pushed) )) && needs_you drop && S[pushed]=""
+}
+
+# --- AJ's needs-you line (ci_watch's notify path): add or drop it ---
+# Through ci_watch.py's own writer, so CI's lines and these share one rule for
+# where a line goes and how it leaves (a temp file beside it, read again when
+# someone saved the file meanwhile). Fails when the file does not hold the change.
+needs_you() { # add TEXT [MARK] | drop [MARK]: MARK names the line (MARK, the idle fleet's, by default)
+  local mark
+  if [[ $1 == add ]]; then
+    mark=${3:-$MARK}
+    FLEET_QUEUE=$NEEDS_YOU python3 -I "$here/ci_watch.py" needs-you add "$mark" "$2" 2>/dev/null ||
+      { flog WARN "needs-you line not written" path="$NEEDS_YOU" mark="$mark"; return 1; }
+  else
+    mark=${2:-$MARK}
+    FLEET_QUEUE=$NEEDS_YOU python3 -I "$here/ci_watch.py" needs-you drop "$mark" 2>/dev/null ||
+      { flog WARN "needs-you line not dropped" path="$NEEDS_YOU" mark="$mark"; return 1; }
+  fi
+}
+
+# --- the pass ---
+if (( $(num quiet_until) > now )); then save "quiet: all usage spent until $(when "$(num quiet_until)")"; exit 0; fi
+orch_state
+# No orchestrator on record: this machine runs no fleet, so there is nothing to
+# keep alive and no engine of its to report.
+if [[ $ORCH == none ]]; then save "no orchestrator on record"; exit 0; fi
+engine_events
+case $ORCH in
+  outside) orch_fine; save "the orchestrator runs outside the fleet's tmux: nothing to nudge or recover"; exit 0 ;;
+  unsure) [[ ${S[last_result]:-} == "orchestrator unclear"* ]] || flog WARN "orchestrator unclear: live sessions belong to no agent and none is on record as Heph (orchestrator.pane)"
+    orch_trouble "orchestrator unclear: live sessions belong to no agent and none is on record as Heph"; exit 0 ;;
+  unread) [[ ${S[last_result]:-} == "orchestrator unknown"* ]] || flog WARN "orchestrator unknown: fleet recover --dry-run gave no verdict"
+    orch_trouble "orchestrator unknown: fleet recover --dry-run gave no verdict"; exit 0 ;;
+esac
+# A nudge cycle belongs to the orchestrator it nudged: a new one (recovered by
+# anyone, or a fresh session) starts his own.
+if [[ $ORCH == alive && -n ${S[nudged_sid]:-} && ${S[nudged_sid]} != "$OSID" ]]; then reset_cycle; fi
+# His file gone while he runs: alive, so no recover; the pass goes on and a nudge
+# (whose prompt the hook records) brings his file back.
+if [[ $ORCH == dead ]] && orch_runs; then
+  [[ ${S[last_result]:-} == *"file gone"* ]] || flog WARN "orchestrator's session file is gone but he still runs: not recovered, nudged as usual" pane="$(orchestrator)" session="$RUN_SID"
+  ORCH=alive OPANE=$(orchestrator) OSID=$RUN_SID FILE_GONE=1
+fi
+[[ $ORCH == alive ]] && orch_fine
+if [[ $ORCH == dead ]]; then
+  room_on
+  if [[ -z $ROOM ]]; then
+    flog INFO "orchestrator gone, but no engine has room: not recovering" pane="$OPANE"
+    save "orchestrator gone: no engine has room, so no recover"; exit 0
+  fi
+  WATCH=1 # every branch below watches him down
+  if [[ -s $PENDING && -n $(find "$PENDING" -mmin -120 2>/dev/null) ]] ||
+    [[ $($SYSTEMCTL --user is-active fleet-tmux-watch.service 2>/dev/null) == @(active|activating) ]]; then
+    flog INFO "orchestrator gone; tmux-watch's recover is pending, so it is left to that" pane="$OPANE"
+    orch_trouble "orchestrator gone: tmux-watch's recover is pending"; exit 0
+  elif w=$(unseen_workers | head -n 1) && [[ -n $w ]]; then
+    [[ ${S[last_result]:-} == "orchestrator gone: held off by worker $w"* ]] ||
+      flog WARN "orchestrator gone, but worker $w still runs with its session file gone: not recovering (a second copy would start)" pane="$OPANE"
+    orch_trouble "orchestrator gone: held off by worker $w, which still runs with its session file gone"; exit 0
+  elif ! flock -n "$FLEET_STATE/.recover.lock" true 2>/dev/null; then
+    flog INFO "orchestrator gone; another fleet recover is running" pane="$OPANE"
+    orch_trouble "orchestrator gone: another fleet recover is running"; exit 0
+  elif (( now - $(num recover_at) < RECOVER_GAP_S )); then
+    flog INFO "orchestrator gone; fleet recover already tried at $(hm "$(num recover_at)")" pane="$OPANE"
+    orch_trouble "orchestrator gone: fleet recover tried at $(hm "$(num recover_at)") and he is still gone"; exit 0
+  else
+    if ! fleet_interop; then
+      flog ERROR "orchestrator gone; fleet recover needs Windows interop" pane="$OPANE" why="$INTEROP_WHY"
+      orch_trouble "orchestrator gone: recover not run, $INTEROP_WHY"; exit 1
+    fi
+    prev_recover=$(num recover_at)
+    S[recover_at]=$now
+    save "recovering"
+    flog WARN "orchestrator gone; running fleet recover" pane="$OPANE" room="$ROOM"
+    out=$(recover_run "$RECOVER" 2>&1); rc=$?
+    # The recovered orchestrator starts a nudge cycle of its own.
+    reset_cycle
+    if (( rc != 0 )) && grep -q 'another fleet recover is running' <<<"$out"; then
+      # Someone else's recover (AJ, Heph, tmux-watch) holds its lock: theirs counts, ours is tried next pass.
+      S[recover_at]=$prev_recover # theirs ran, not ours: the last one of ours stands
+      flog INFO "orchestrator gone; another fleet recover is running" pane="$OPANE"
+      orch_trouble "orchestrator gone: another fleet recover is running"; exit 0
+    fi
+    # Exit 0 with an agent NOT STARTED (tmux-watch reads that as a failure too), or the orchestrator not recovered, is a failure.
+    if (( rc == 0 )) && ! grep -qE 'NOT STARTED|not recovered: orchestrator' <<<"$out"; then
+      flog INFO "fleet recover finished" result="$(tr '\n' ';' <<<"$out")"
+      # Not fine yet: recover counts a launch whose session dies at once. Only a
+      # pass that sees him ends the trouble (orch_fine), so one crashing after
+      # every recover still reaches AJ.
+      (( $(num orch_bad_since) )) || S[orch_bad_since]=$now
+      S[orch_recovers]=$(( $(num orch_recovers) + 1 ))
+      (( $(num orch_recovers) >= 2 )) && orch_escalate "he went down again after each of $(num orch_recovers) fleet recovers" now
+      save "orchestrator recovered (fleet recover ran)"
+    else
+      flog ERROR "fleet recover did not bring everyone back" exit="$rc" result="$(tr '\n' ';' <<<"$out")"
+      orch_trouble "orchestrator gone: fleet recover exited $rc$(grep -qE 'NOT STARTED|not recovered: orchestrator' <<<"$out" && echo ", not everyone back")"; exit 1
+    fi
+    exit 0
+  fi
+fi
+
+running=$(workers)
+if [[ -n $running ]]; then
+  close_span
+  reset_cycle
+  save "working: $(grep -c . <<<"$running") running"
+  exit 0
+fi
+
+# His own work is no idle fleet (before room and work: an all-spent quiet must
+# not start while he works). Seen after a nudge, it puts the next step back.
+if orch_busy; then
+  (( $(num nudges) > 0 )) && postpone "a turn or a subagent of his"
+  close_span
+  save "the orchestrator is at work (a turn or a subagent of his); nudge at the next pass if still idle"; exit 0
+fi
+room_on
+room=$ROOM
+if [[ -z $room ]]; then
+  was=${S[idle_reason]:-}
+  idle "no room"
+  # Each engine's reset; quiet until the earliest (QUIET_UNKNOWN_S when none is known).
+  resets="" earliest=""
+  while IFS=$'\t' read -r name _ at; do
+    [[ -n $name ]] || continue
+    if [[ $at =~ ^[0-9]+$ ]]; then
+      resets+="${resets:+, }$name resets $(when "$at")"
+      { [[ -z $earliest ]] || (( at < earliest )); } && earliest=$at
+    else
+      resets+="${resets:+, }$name reset unknown"
+    fi
+  done <<<"$ENG"
+  # Quiet until the earliest reset, but read again within QUIET_UNKNOWN_S: room can
+  # come back sooner (a reset token, a new allowance) or from an engine whose reset is unknown.
+  { [[ $earliest =~ ^[0-9]+$ ]] && (( earliest > now && earliest < now + QUIET_UNKNOWN_S )); } || earliest=$(( now + QUIET_UNKNOWN_S ))
+  S[quiet_until]=$earliest
+  dead=$(cut -f1 <<<"$DEAD" | paste -sd, -)
+  [[ -n $dead ]] && resets+="; dead: $dead"
+  [[ $was == "no room" ]] || flog WARN "all usage spent" resets="$resets" next_read="$(when "$earliest")"
+  save "all usage spent: quiet until $(when "$earliest") ($resets)"
+  exit 0
+fi
+
+read -r n qr <<<"$(work_count)"
+if [[ ! $n =~ ^[0-9]+$ ]]; then
+  flog WARN "open work unknown: GitHub did not answer whose issues, or which are labelled" label="$LABEL"
+  save "open work unknown (gh did not answer): nothing changed"; exit 0
+fi
+if (( n == 0 )); then
+  idle "no work"
+  save "no open work"
+  exit 0
+fi
+
+idle miss
+nudges=$(num nudges)
+# Answered only by an outcome: open work fell since the nudge (he closed or merged
+# something; queue and review items only, labelled issues count only when those
+# are none), or a worker started (the working branch above). A prompt that
+# reached him after it (AJ's, a report's, his own cron's) puts the next step back.
+# The wait runs from the last nudge, or from when it was last put back.
+from=$(num nudged_at); (( $(num postponed) > from )) && from=$(num postponed)
+if (( nudges > 0 )) && [[ $qr =~ ^[0-9]+$ ]] && (( qr < $(num nudged_work) )); then
+  answered "open work fell"
+  nudges=0 from=$now
+# Once per nudge: prompts as often as a cron's would otherwise put it back forever.
+elif (( nudges > 0 && $(num postponed) <= $(num nudged_at) )) && (( $(orch_other_prompt_at) >= from )); then
+  postpone "a prompt reached him"
+  from=$now
+fi
+since=$(( now - from ))
+if (( nudges >= 2 && $(num pushed) )); then
+  save "miss: nudged twice and AJ told; waiting for a worker"; exit 0
+fi
+if (( nudges >= 2 )); then
+  if (( since >= WAIT_S )); then
+    text="**Fleet idle**: keepalive nudged Heph at $(hm "$(num nudged_first)") and $(hm "$(num nudged_at)") with $n items open and room on $room; nothing has started since. Look at the orchestrator pane ($OPANE)."
+    # Once: a line that could not be written is logged, not tried every pass.
+    told=yes; needs_you add "- 🔴 $text" || told=no
+    S[pushed]=1
+    flog ERROR "keepalive: two nudges unanswered; telling AJ" pane="$OPANE" items="$n" room="$room" written="$told"
+    save "miss: two nudges unanswered, needs-you line $( [[ $told == yes ]] && echo written || echo "NOT written")"
+  else
+    save "miss: second nudge sent at $(hm "$(num nudged_at)")"
+  fi
+  exit 0
+fi
+if (( nudges <= 1 && $(num nudged_at) > 0 && since < WAIT_S )); then
+  save "miss: $( (( nudges )) && echo nudged || echo "nudge answered") at $(hm "$(num nudged_at)")"; exit 0
+fi
+msg="keepalive: $n items open, room on $room, nothing running: pick up next"
+(( nudges == 1 )) && msg="keepalive (again, $((WAIT_S / 60)) min unanswered): $n items open, room on $room, nothing running: pick up next"
+got=$(printf '%s' "$msg" | bash "$SEND" "$OPANE" - 2>&1 | tail -n 1)
+case $got in
+  limited)
+    flog INFO "keepalive nudge held: the orchestrator is at a usage limit" pane="$OPANE"
+    save "miss: the orchestrator is at a usage limit; the resume service brings it back"; exit 0 ;;
+esac
+# A nudge counts once tried: a dialog or typing in the box (held, mixed) is the
+# kind of stall that should reach AJ.
+S[nudges]=$((nudges + 1)) S[nudged_at]=$now S[nudged_sid]=$OSID S[nudged_work]=${qr//\?/} S[postponed]=""
+(( nudges )) || S[nudged_first]=$now
+flog WARN "keepalive nudge" pane="$OPANE" nudge="${S[nudges]}" items="$n" room="$room" result="$got"
+save "miss: nudge ${S[nudges]} ($got)"
+exit 0
