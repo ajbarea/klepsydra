@@ -5,41 +5,31 @@ folded in; techne quality/run.py shares the pool). Detail: docs/heavy.md.
 
 ## Slice
 fleet/heavy.sh: a memory-aware pool of slots (slot 1 = /tmp/fleet-heavy.lock,
-so bare flocks still count), arrival-order line (heartbeat tickets), per-run
-log with peak memory, wall history lines (#656: queued, ran, left);
-`fleet heavy`; doctor "heavy pool" line; brief tail sends heavy runs through
-`fleet heavy` and full suites to CI.
+so bare flocks still count), an arrival-order line (tickets with expiry and
+pid namespace), a door held for one non-blocking admission try, a per-run log
+(peak memory, samples), wall history lines (#656); `fleet heavy`; doctor's
+"heavy pool" line (stopped holders warn); brief tail sends heavy runs through
+`fleet heavy` and full suites to CI. techne branch feat/heavy-pool: run.py
+runs through heavy.sh.
 
 ## Done (12-01)
-- heavy.sh + tests: fleet/test_heavy_lock.sh heavy.sh and pool sections 69/69
-  (the tmux-suite section is not run locally); fleet/test_headless.sh 181/181.
-- Review: /code-review medium (10), r1 (2 Blocking), r2 (1 Blocking, 2 Should-fix)
-  fixed in 90ccf23, f11fe2b, 5b5592c. Cut suite 72/72, headless 181/181.
-- k656 agreed the history format (fleet send %10), `.full` day skip, `left`.
-- Measured: shellcheck peak 2133 MiB after a 944 s wait; tmux suites under
-  10 MiB; the Chromium measurement waited 4234 s, then failed in 1 s (rerun it). Evidence day (private extraction): 113 waits,
-  13 h 23 m queued, 72 holds, 4 h 27 m held, deepest queue 13.
-- techne worktree ~/ajsoftworks/techne/.claude/worktrees/heavy-pool, branch
-  feat/heavy-pool: run.py heavy_run/heavy_prefix/heavy_lock_path, reader r1
-  and r2 fixed (825f2c0); reader r3 running.
-- techne#476 (skill fix: a mutation check runs the base first), for Heph.
+- Review rounds 0 (/code-review medium) to 5 fixed; r6 reader running on
+  1fe89a1. techne: r4 clean, r5 verify clean.
+- r3: clean runs (rc 0, two samples) teach the estimate; others only raise.
+- r4: never block holding the door (slot 1 waited for between tries).
+- r5: a removed ticket folder is made again; brace group guards in-place edits.
+- Tests: heavy cut 89/89 (tmux section not run locally), test_headless 186.
+- Mutants on ee2583c: 35 of 37 killed (2 equivalent or badly built); full
+  batch of 48 on 1fe89a1 running (scratchpad mutate-final.py).
+- Measured (live pool, real log): shellcheck peak 2133 MiB; wall browser suite
+  582 MiB (843 s, 356 samples); test_headless 95; tmux suites under 10;
+  heavy cut 91. Evidence day (private extraction): 113 waits, 13 h 23 m
+  queued, 72 holds, 4 h 27 m held, deepest queue 13.
 
-## Next (review round 3 open: 2 Should-fix, from the r3 reader 12-01)
-1. Estimate learning (boundary-input, third time: structural): only rc-0 runs with
-   at least two samples fill the five-run window; any other run may raise the
-   estimate, never lower it. Test over rc (0,1,124,143) x short/long x sampled.
-   Note in docs/heavy.md that 2 s sampling misses short spikes.
-2. A stopped (SIGSTOP/Ctrl-Z) first-in-line holds the door and stalls the pool:
-   hold the door only per admission attempt, a "door" say class naming its holder
-   and state, doctor warns on a pool-file holder in state T.
-3. Minors: skip an empty ticket rather than delete it; a dead pid's ticket is
-   stale at once; stale threshold independent of the reader's poll; key quoting
-   (printf %q); list heavy.sh's progress lines in docs/heavy.md (techne parses them).
-4. Then a fresh round-4 reader; final mutation batch on the final source
-   (scratchpad mutate.py; batch on the r1 source: every mutant killed so far).
-5. PRs: klepsydra (Closes #423) then techne feat/heavy-pool (r4 clean, Minors
-   fixed in a09ec9a; verify reader stopped unrun), linked both ways; merge
-   klepsydra first; then fleet install --hooks; fleet brief --refresh.
+## Next
+1. r6 verdict; fix to clean; final mutation results into the PR body.
+2. PRs: klepsydra (Closes #423) then techne feat/heavy-pool, linked both ways;
+   merge klepsydra first; `fleet install --hooks` from main; fleet done.
 
 ## Deferred
 - test-slice OOM-floor check fails in agent shells on main too (#472).
@@ -47,7 +37,10 @@ log with peak memory, wall history lines (#656: queued, ran, left);
 - Headless jobs still use a bare flock -w 420: needs a bounded wait (#664).
 - On slot 1 the first in line competes with bare flocks in the kernel's queue
   (fair, not ordered); no deterministic test.
+- A stopped first in line keeps the slots it took (doctor names it).
+- Doctor's stopped-holder scan duplicates heavy.sh's lockers().
+- Other long fleet scripts are not parsed whole (friction.md 12-01).
 
 ## Verify
-make test-heavy-lock (takes a slot), bash fleet/test_headless.sh,
-techne: uv run pytest tests/test_quality_run.py.
+make test-heavy-lock (takes a slot), bash fleet/test_headless.sh via
+fleet heavy, techne: uv run pytest tests/test_quality_run.py.
