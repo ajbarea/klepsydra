@@ -26,6 +26,15 @@ export function paneKnown(s, native = false) {
   return named && known;
 }
 
+/**
+ * Whether a session has a terminal of its own, whatever its status: a name
+ * Jump can find its tab by, or a known pane. Jump adds "not ended"; Today
+ * draws such a session as a river, else as a headless run.
+ */
+export function terminalKnown(s, native = false) {
+  return Boolean(s?.name) || paneKnown(s, native);
+}
+
 /** Whether session `s` runs in klepsydra's tmux with a known Claude process: the panes the launcher types into. */
 export function inFleet(s, native = false) {
   return paneKnown(s, native) && s.tmux.socket.split("/").pop() === FLEET_SOCKET;

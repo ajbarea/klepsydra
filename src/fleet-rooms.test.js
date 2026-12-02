@@ -310,6 +310,22 @@ test("keys: N, A, Esc and the room's letters; never with a modifier, a repeat, a
   assert.equal(keyAction(k("e", { defaultPrevented: true }), needs), null);
 });
 
+test("keys: T opens Today and Esc leaves it; W A S D are the clock's there, not the wall's (#656)", () => {
+  const k = (key, more = {}) => ({ key, ctrlKey: false, metaKey: false, altKey: false, repeat: false, defaultPrevented: false, ...more });
+  const day = { view: "day", typing: false, modal: false, control: false, jump: false };
+  const agents = { ...day, view: "agents" };
+  assert.equal(keyAction(k("t"), agents), "day");
+  assert.equal(keyAction(k("T"), { ...day, view: "needs" }), "day");
+  assert.equal(keyAction(k("t"), day), "day", "T again goes back (the wall toggles)");
+  assert.equal(keyAction(k("Escape"), day), "back");
+  // The clock takes W A S D, and Esc while a river is pinned, in the capture phase.
+  assert.equal(keyAction(k("a", { defaultPrevented: true }), day), null);
+  assert.equal(keyAction(k("Escape", { defaultPrevented: true }), day), null);
+  for (const key of ["o", "e", "u", "c", "j"]) assert.equal(keyAction(k(key), day), null, `${key} is the Needs room's alone`);
+  assert.equal(keyAction(k("t", { repeat: true }), agents), null);
+  assert.equal(keyAction(k("t"), { ...agents, typing: true }), null);
+});
+
 test("a Done swipe is rightward, long and level; a diagonal scroll is not one", () => {
   assert.equal(swipeDone(120, 4), true);
   assert.equal(swipeDone(120, 30), false);

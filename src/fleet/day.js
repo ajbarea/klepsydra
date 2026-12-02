@@ -1,0 +1,331 @@
+// The water clock's model (#656): the app's day view (history.rs: each
+// session's states, long tool calls, commits and pushes, the heavy lock's
+// runs, and PRs and red CI runs by branch) and the wall's cards, as one fleet day. Pure: no DOM,
+// no clock of its own, so it tests under node.
+import { terminalKnown } from "./end.js";
+
+/** The hook's states as the clock draws them. */
+const FROM_HOOK = { new: "idle", working: "working", needs_you: "waiting_you", done: "idle", error: "error", ended: "ended" };
+/** A card's status where no day log covers a session yet. */
+const FROM_CARD = { ...FROM_HOOK, silent: "idle" };
+export const BUCKET_S = 300;
+/** Quiet this long, and an agent is listed under Gone still. */
+export const STILL_S = 3600;
+/** States that win a folded bucket whenever they hold any of it: an ask, then an error. */
+const LOUD = ["waiting_you", "error"];
+
+/**
+ * Paint `state` over [a, b) of the segments `segs` (sorted, end to end),
+ * splitting what it covers; a span that is ended is left alone.
+ */
+export function paint(segs, a, b, state, note = "") {
+  if (!(b > a)) return segs;
+  const out = [];
+  for (const s of segs) {
+    if (s.end <= a || s.start >= b || s.state === "ended") {
+      out.push(s);
+      continue;
+    }
+    if (s.start < a) out.push({ ...s, end: a });
+    out.push({ ...s, start: Math.max(s.start, a), end: Math.min(s.end, b), state, note });
+    if (s.end > b) out.push({ ...s, start: b });
+  }
+  return merge(out);
+}
+
+/** Adjacent segments of one state and note as one. */
+export function merge(segs) {
+  const out = [];
+  for (const s of segs) {
+    if (!(s.end > s.start)) continue;
+    const last = out.at(-1);
+    if (last && last.state === s.state && last.note === s.note && last.end === s.start && last.source === s.source) last.end = s.end;
+    else out.push({ ...s });
+  }
+  return out;
+}
+
+/** A session's segments from its day log, from the window's start (or its first state) to `end`. */
+function segmentsOf(lanes, start, end) {
+  const states = (lanes?.states ?? []).filter(([t]) => t <= end);
+  const segs = [];
+  states.forEach(([t, s], i) => {
+    const to = i + 1 < states.length ? states[i + 1][0] : end;
+    segs.push({ start: Math.max(t, start), end: Math.min(to, end), state: FROM_HOOK[s] ?? "idle", source: "log", note: "" });
+  });
+  return merge(segs);
+}
+
+/**
+ * The fleet's day at `now` (epoch seconds): the app's `day` view and the
+ * snapshot's `sessions` with their `cards` (model.js card(), same order or
+ * keyed by id). Every session the window reaches becomes an agent in the
+ * fleet-day schema the mockups were drawn from (docs/mockups/2026-12-01-water-clock/data/README.md).
+ */
+export function fleetDay(day, sessions, cards, now, tz) {
+  const end = now;
+  const start = end - 24 * 3600;
+  const cardOf = new Map(cards.map((c) => [c.id, c]));
+  const sessionOf = new Map(sessions.map((s) => [s.session_id, s]));
+  const logged = day?.sessions ?? {};
+  const ids = new Set([...Object.keys(logged), ...sessions.map((s) => s.session_id)]);
+  // Every agent has at least one span; a session whose first state came this
+  // very second has none yet and waits in `pending`, which only needsYou reads.
+  const agents = [];
+  const pending = [];
+  const runsOf = new Map();
+  for (const [sid, wait, hold, to, slot] of day?.lock?.runs ?? []) {
+    if (!runsOf.has(sid)) runsOf.set(sid, []);
+    runsOf.get(sid).push({ wait, hold, end: to, slot });
+  }
+  const queuedOf = new Map((day?.lock?.queued ?? []).map(([sid, t]) => [sid, t]));
+  for (const id of ids) {
+    const s = sessionOf.get(id);
+    const c = cardOf.get(id);
+    const lanes = logged[id];
+    let segs = segmentsOf(lanes, start, end);
+    // Before this session's first logged state, the card's own status since status_at (a real time).
+    const at = typeof s?.status_at === "number" ? Math.max(s.status_at, start) : null;
+    if (s && at !== null && at < end && (!segs.length || at < segs[0].start)) {
+      const to = segs.length ? segs[0].start : end;
+      segs = merge([{ start: at, end: to, state: FROM_CARD[s.status] ?? "idle", source: "card", note: "" }, ...segs]);
+    }
+    // Where it is now: its latest logged state (or the card's), so an ask
+    // logged in this very second counts though its span has no length yet.
+    const nowState = lanes?.states?.length
+      ? { state: FROM_HOOK[lanes.states.at(-1)[1]] ?? "idle", since: Math.max(lanes.states.at(-1)[0], start) }
+      : at !== null && s ? { state: FROM_CARD[s.status] ?? "idle", since: at } : null;
+    if (!segs.length && !nowState) continue;
+    for (const [from, to, note] of lanes?.tools ?? []) segs = paint(segs, from, Math.min(to, end), "tool_wait", note);
+    const events = [];
+    for (const r of runsOf.get(id) ?? []) {
+      if (r.hold > r.wait) {
+        segs = paint(segs, r.wait, Math.min(r.hold, end), "lock_wait", "heavy lock");
+        events.push({ at: r.wait, kind: "lock_wait", label: "heavy lock" });
+      }
+    }
+    if (queuedOf.has(id)) {
+      segs = paint(segs, queuedOf.get(id), end, "lock_wait", "heavy lock");
+      events.push({ at: queuedOf.get(id), kind: "lock_wait", label: "heavy lock" });
+    }
+    for (const [t, s2] of lanes?.states ?? []) {
+      if (t >= start && s2 === "working") events.push({ at: t, kind: "prompt", label: "turn" });
+      if (t >= start && s2 === "error") events.push({ at: t, kind: "error", label: "error" });
+    }
+    for (const [t, kind, sha, repo] of lanes?.ships ?? []) events.push({ at: t, kind, label: repo ?? "", sha: sha ?? null });
+    const activity = new Map();
+    for (const e of events) if (e.kind === "prompt") activity.set(e.at - (e.at % BUCKET_S), (activity.get(e.at - (e.at % BUCKET_S)) ?? 0) + 1);
+    (segs.length ? agents : pending).push({
+      id,
+      character: c?.name ?? null,
+      title: c?.session ?? s?.name ?? null,
+      engine: s?.engine ?? (c ? "claude" : null),
+      account: s?.account?.label ?? null,
+      repo: s?.where?.repo ?? null,
+      branch: s?.where?.branch ?? null,
+      portrait: c?.face ?? null,
+      accent: c?.accent ?? null,
+      // A terminal of its own (a pane, or a name Jump finds its tab by), for
+      // every status alike: an agent of its own river; else a headless or
+      // delegated run.
+      role: Boolean(s?.tmux?.pane) || s?.in_pane === true || terminalKnown(s) ? "agent" : "run",
+      now: nowState,
+      status: s?.status ?? null,
+      jump: c?.jump ?? null,
+      segments: segs,
+      events: events.sort((a, b) => a.at - b.at),
+      // Turns begun per 5 minutes: what the river's speed and width follow.
+      activity: [...activity].sort((a, b) => a[0] - b[0]).map(([b, n]) => [b, n, n]),
+    });
+  }
+  // A PR or a red CI run on a branch belongs to the session working there:
+  // the latest to have started by then, else the first to start after.
+  const loose = [];
+  const onBranch = new Map();
+  for (const a of agents) {
+    if (!a.repo || !a.branch) continue;
+    const key = `${a.repo}\u0000${a.branch}`;
+    if (!onBranch.has(key)) onBranch.set(key, []);
+    onBranch.get(key).push(a);
+  }
+  for (const list of onBranch.values()) list.sort((x, y) => x.segments[0].start - y.segments[0].start);
+  for (const [t, kind, repo, branch, pr] of day?.branch_ships ?? []) {
+    if (!["pr_open", "pr_merge", "ci_red"].includes(kind)) continue;
+    const list = onBranch.get(`${repo}\u0000${branch}`) ?? [];
+    const on = list.findLast((a) => a.segments[0].start <= t) ?? list[0];
+    const ev = { at: t, kind, label: repo, pr: pr ?? null };
+    if (on) on.events.push(ev);
+    else loose.push(ev);
+  }
+  for (const a of agents) a.events.sort((x, y) => x.at - y.at);
+  const lock = { holds: [], waits: [] };
+  for (const [sid, wait, hold, to] of day?.lock?.runs ?? []) {
+    lock.holds.push({ start: hold, end: to, agent_id: sid, target: "" });
+    if (hold > wait) lock.waits.push({ start: wait, end: hold, agent_id: sid });
+  }
+  for (const [sid, t] of day?.lock?.queued ?? []) lock.waits.push({ start: t, end: end, agent_id: sid });
+  return {
+    window: { start, end, tz: tz ?? null, generated_at: end },
+    agents,
+    pending,
+    lock,
+    loose,
+    reviews: [],
+    gaps: [
+      "agy and Copilot runs on the heavy lock carry no session",
+      "a session shows its card's state until its first logged change",
+    ],
+  };
+}
+
+/** Shipped totals over [t0, t1]: commits, PRs opened and merged, red CI runs. */
+export function shipped(fd, t0, t1) {
+  const n = { commit: 0, pr_open: 0, pr_merge: 0, ci_red: 0 };
+  const count = (e) => {
+    if (e.at >= t0 && e.at <= t1 && e.kind in n) n[e.kind] += 1;
+  };
+  for (const a of fd.agents) a.events.forEach(count);
+  (fd.loose ?? []).forEach(count);
+  return n;
+}
+
+/**
+ * Short segments folded into 5-minute buckets, for a whole-day view where a
+ * minute is under a pixel: a bucket crossed by three or more segments becomes
+ * one, in the state that held most of it, unless an ask or an error held any
+ * of it (an ask never folds away; an error shows unless an ask shares its bucket).
+ */
+export function fold(segs, bucket = BUCKET_S) {
+  if (segs.length < 3) return segs;
+  const out = [];
+  let k = 0;
+  const first = segs[0].start - (segs[0].start % bucket);
+  for (let b0 = first; b0 < segs.at(-1).end; b0 += bucket) {
+    const b1 = b0 + bucket;
+    while (k < segs.length && segs[k].end <= b0) k += 1;
+    const inside = [];
+    for (let j = k; j < segs.length && segs[j].start < b1; j += 1) inside.push(segs[j]);
+    const clip = (x) => ({ ...x, start: Math.max(x.start, b0), end: Math.min(x.end, b1) });
+    if (inside.length < 3) {
+      out.push(...inside.map(clip));
+      continue;
+    }
+    const held = new Map();
+    for (const x of inside.map(clip)) held.set(x.state, (held.get(x.state) ?? 0) + x.end - x.start);
+    const loud = LOUD.find((st) => (held.get(st) ?? 0) > 0);
+    const state = loud ?? [...held].sort((a, b) => b[1] - a[1])[0][0];
+    const span = inside.map(clip);
+    out.push({ start: span[0].start, end: span.at(-1).end, state, note: "", source: "folded", folded: inside.length });
+  }
+  return merge(out);
+}
+
+/** Agents quiet STILL_S or longer: done, idle or ended, with the time they went still. */
+export function goneStill(fd, now) {
+  const out = [];
+  for (const a of fd.agents) {
+    const last = a.segments.at(-1);
+    if (!last || !["idle", "ended", "done"].includes(last.state)) continue;
+    if (now - last.start < STILL_S) continue;
+    out.push({ id: a.id, name: a.character ?? a.title ?? "Session", state: last.state, since: last.start, for: now - last.start });
+  }
+  return out.sort((a, b) => b.for - a.for);
+}
+
+/** Who waits on AJ at `now`, longest wait first, with the card's face and jump. */
+export function needsYou(fd, now) {
+  const out = [];
+  for (const a of [...fd.agents, ...(fd.pending ?? [])]) {
+    const seg = a.segments.find((x) => x.start <= now && now < x.end) ?? (a.segments.at(-1)?.end === now ? a.segments.at(-1) : null);
+    // A span cut short by now has no length yet: the agent's latest state says it.
+    const s = a.now && a.now.since <= now && (!seg || a.now.since >= seg.start) ? { state: a.now.state, start: a.now.since } : seg;
+    if (s?.state !== "waiting_you") continue;
+    out.push({ id: a.id, name: a.character ?? a.title ?? "Session", title: a.title, portrait: a.portrait, accent: a.accent, since: s.start, wait: now - s.start, jump: a.jump });
+  }
+  return out.sort((a, b) => b.wait - a.wait);
+}
+
+/**
+ * The moment `?at=` names, as epoch seconds inside the window: HH:MM (the
+ * latest such time at or before the window's end, in `tz`) or epoch seconds.
+ * Null for anything else.
+ */
+export function replayAt(param, window, tz) {
+  if (!param) return null;
+  let t = null;
+  if (/^\d{9,11}$/.test(param)) t = Number(param);
+  const m = /^(\d{1,2}):(\d{2})$/.exec(param);
+  if (m) {
+    const h = Number(m[1]);
+    const min = Number(m[2]);
+    if (h > 23 || min > 59) return null;
+    const parts = new Intl.DateTimeFormat("en-GB", { timeZone: tz || undefined, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
+      .formatToParts(new Date(window.end * 1000))
+      .reduce((o, p) => ({ ...o, [p.type]: Number(p.value) }), {});
+    const sinceMidnight = parts.hour * 3600 + parts.minute * 60 + parts.second;
+    t = window.end - sinceMidnight + h * 3600 + min * 60;
+    if (t > window.end) t -= 86400;
+  }
+  if (t === null || t < window.start || t > window.end) return null;
+  return t;
+}
+
+/**
+ * The day as it stood at `t`: every span cut there, events after it dropped.
+ * `t` is held inside the window, so the window never ends before it starts;
+ * the log reaches back 24 h from now, so a replay shows only [start, t].
+ */
+export function at(fd, t) {
+  t = Math.min(Math.max(t, fd.window.start), fd.window.end);
+  const cut = (segs) => segs.filter((s) => s.start < t).map((s) => (s.end > t ? { ...s, end: t } : s));
+  return {
+    ...fd,
+    window: { ...fd.window, end: t },
+    // `now` is the present's: a replay reads its moment from the cut spans.
+    agents: fd.agents
+      .map((a) => ({ ...a, now: null, segments: cut(a.segments), events: a.events.filter((e) => e.at <= t) }))
+      .filter((a) => a.segments.length),
+    pending: [],
+    lock: {
+      holds: fd.lock.holds.filter((h) => h.start < t).map((h) => ({ ...h, end: Math.min(h.end, t) })),
+      waits: fd.lock.waits.filter((w) => w.start < t).map((w) => ({ ...w, end: Math.min(w.end, t) })),
+    },
+    loose: (fd.loose ?? []).filter((e) => e.at <= t),
+  };
+}
+
+/**
+ * The words over Today for `window` ({start, end}, epoch seconds) in `tz`:
+ * the last 24 hours now, or the span a replay shows, with weekdays when it
+ * crosses midnight, so it always reads forward.
+ */
+export function spanLabel(window, replaying, tz) {
+  if (!replaying) return "The fleet's last 24 hours";
+  const at = (opts) => new Intl.DateTimeFormat("en-GB", { timeZone: tz || undefined, ...opts });
+  const hm = at({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const day = at({ weekday: "short" });
+  const ymd = at({ year: "numeric", month: "2-digit", day: "2-digit" });
+  const [s, e] = [new Date(window.start * 1000), new Date(window.end * 1000)];
+  if (ymd.format(s) === ymd.format(e)) return `The fleet from ${hm.format(s)} to ${hm.format(e)}`;
+  return `The fleet from ${day.format(s)} ${hm.format(s)} to ${day.format(e)} ${hm.format(e)}`;
+}
+
+/**
+ * The sample day (history.rs's shape) with every time moved by `by` seconds,
+ * as the sample fleet's are, so the two share one clock: its end becomes now.
+ */
+export function shiftDay(day, by) {
+  if (!day || typeof day !== "object") return day;
+  const at = (xs, ...cols) => (xs ?? []).map((row) => row.map((v, i) => (cols.includes(i) && typeof v === "number" ? v + by : v)));
+  const sessions = Object.fromEntries(
+    Object.entries(day.sessions ?? {}).map(([id, l]) => [id, { states: at(l.states, 0), tools: at(l.tools, 0, 1), ships: at(l.ships, 0) }]),
+  );
+  return {
+    ...day,
+    start: day.start + by,
+    end: day.end + by,
+    sessions,
+    lock: { runs: at(day.lock?.runs, 1, 2, 3), queued: at(day.lock?.queued, 1) },
+    branch_ships: at(day.branch_ships, 0),
+  };
+}

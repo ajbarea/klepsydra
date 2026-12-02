@@ -125,6 +125,7 @@ const SESSION_FIELDS: [&str; 28] = [
 ];
 
 /// The snapshot as the phone gets it: each session cut to `SESSION_FIELDS`,
+/// whether it runs in a terminal pane (`in_pane`, never the pane itself),
 /// its launch folder to the folder's own name (a card with no name or voice
 /// is named by it), the speaking line, and the wall's wrap-up request while
 /// one is shown. The receiver's status stays home.
@@ -144,6 +145,14 @@ pub fn phone_view(snapshot: &Value) -> Value {
                     if let Some(place) = out.get_mut("where").and_then(Value::as_object_mut) {
                         place.remove("dir");
                     }
+                    // Whether it runs in a terminal pane (a river of its own on the water
+                    // clock) or headless; never the pane itself.
+                    let in_pane = s
+                        .get("tmux")
+                        .and_then(|t| t.get("pane"))
+                        .and_then(Value::as_str)
+                        .is_some_and(|p| !p.is_empty());
+                    out.insert("in_pane".into(), Value::Bool(in_pane));
                     if let Some(dir) = s.get("launch_dir").and_then(Value::as_str) {
                         let base = dir.trim_end_matches(['/', '\\']);
                         let base = base.rsplit(['/', '\\']).next().unwrap_or("");
@@ -1157,9 +1166,12 @@ mod tests {
         keys.sort_unstable();
         let mut want: Vec<&str> = SESSION_FIELDS.to_vec();
         want.push("launch_dir");
+        want.push("in_pane");
         want.sort_unstable();
         assert_eq!(keys, want);
         assert_eq!(s["launch_dir"], "klepsydra");
+        assert_eq!(s["in_pane"], true, "a pane is told as a yes, never named");
+        assert_eq!(v["sessions"][1]["in_pane"], false);
         assert_eq!(v["sessions"][1]["launch_dir"], "proj");
         assert_eq!(
             v["sessions"].as_array().unwrap().len(),
