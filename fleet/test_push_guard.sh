@@ -26,7 +26,7 @@ check() { # NAME GOT WANT
 has() { grep -qF -- "$2" <<<"$1" && echo yes || echo no; } # TEXT NEEDLE
 
 mkdir -p "$work/bin" "$work/home" "$work/state" "$work/rec"
-export HOME="$work/home" FLEET_STATE="$work/state" REC="$work/rec" FLEET_GH="$work/bin/gh"
+export HOME="$work/home" FLEET_STATE="$work/state" FLEET_LOG="$work/state/log/fleet.log" REC="$work/rec" FLEET_GH="$work/bin/gh"
 export GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 git config --global init.defaultBranch main
 git config --global url."$work/up.git".insteadOf https://github.com/o/r.git
@@ -210,12 +210,14 @@ check "a PR that is not a number is refused" "$(bash "$PG" handoff x 2>/dev/null
 
 echo "a free engine's pre-tool hook turns the guard on before its push (#596 review: enforced, not a rule)"
 # fleet stub: `fleet push-guard ...` runs the push-guard under test.
+# shellcheck disable=SC2016 # the stub's own $1 and $@
 printf '#!/usr/bin/env bash\n[[ $1 == push-guard ]] || exit 9\nshift; exec bash %q "$@"\n' "$PG" >"$work/bin/fleet"
 chmod +x "$work/bin/fleet"
 git -C "$r" worktree add -q -b w2 "$work/wt2" feat
 git -C "$r" worktree add -q -b w3 "$work/wt3" feat
 gate() { # PAYLOAD [FLEET CMD]: pr_gate_payload's answer for agy
-  ( KLEPSYDRA_FLEET_CMD=${2:-$work/bin/fleet}; . "$here/../hooks/klepsydra-pr-gate.sh"; pr_gate_payload agy "$1" )
+  # shellcheck source=hooks/klepsydra-pr-gate.sh
+  ( export KLEPSYDRA_FLEET_CMD=${2:-$work/bin/fleet}; . "$here/../hooks/klepsydra-pr-gate.sh"; pr_gate_payload agy "$1" )
 }
 hp() { git -C "$1" config --worktree --get core.hooksPath || echo unset; }
 pl() { jq -cn --arg c "$1" --arg d "$2" '{toolInput: {CommandLine: $c}, cwd: $d}'; } # COMMAND CWD
@@ -224,8 +226,8 @@ check "  so that push, to a branch in review, is refused" "$(touch "$REC/review-
 check "an edit whose text says git push installs nothing" \
   "[$(gate "$(jq -cn --arg d "$work/wt3" '{toolInput: {file_path: "x.md", content: "git push origin feat"}, cwd: $d}')")] $(hp "$work/wt3")" "[] unset"
 check "a command without push installs nothing" "[$(gate "$(pl 'git status' "$work/wt3")")] $(hp "$work/wt3")" "[] unset"
-check "a push from outside any repo is no business of the guard" "[$(gate "$(pl 'git push' "$work/home")")]" "[]"
-out=$(gate "$(pl 'cd x && git push' "$work/wt3")" /bin/false)
+check "a push from a folder that is no repo is denied: no guard can be on there" "$(has "$(gate "$(pl 'git push' "$work/home")")" "runs in $work/home, which is not a git worktree")" "yes"
+out=$(gate "$(pl 'git push' "$work/wt3")" /bin/false)
 check "when the guard cannot be turned on, the push is denied and says why" "$(has "$out" "push guard could not be turned on in $work/wt3") $(hp "$work/wt3")" "yes unset"
 git -C "$r" worktree add -q -b w4 "$work/wt4" feat
 check "agy's own Cwd (JSON-quoted, as agy sends it) is where the guard goes" \
@@ -234,8 +236,26 @@ check "agy's own Cwd (JSON-quoted, as agy sends it) is where the guard goes" \
 for c in 'git stash push -m wip' 'git commit -m "fix push guard"' 'echo pushing; git status' 'docker push img'; do
   check "not a git push, so never denied even when the guard cannot install: $c" "[$(gate "$(pl "$c" "$work/wt3")" /bin/false)]" "[]"
 done
+mkdir -p "$work/wt3/sub"
 for c in 'git push' 'git -C sub push origin x' 'git --no-pager push' 'make && git push -u origin HEAD' '(git push)'; do
   check "a git push however spelled is denied when the guard cannot install: $c" "$(has "$(gate "$(pl "$c" "$work/wt3")" /bin/false)" 'push guard could not be turned on')" "yes"
+done
+
+echo "agy's real shape: cd WORKTREE && git push from a folder that is no repo (#596 review 2, Blocking 1)"
+agy_pl() { jq -cn --arg c "$1" --arg d "\"$work/home\"" '{toolCall: {args: {CommandLine: $c, Cwd: $d}}}'; } # COMMAND: agy's payload, run from its home folder
+for spec in "w5|cd $work/wt5 && git push -u origin HEAD:feat" "w6|git -C $work/wt6 push origin HEAD:feat" \
+  "w7|bash -c 'cd $work/wt7 && git push'" "w8|cd $work/wt8; \`git push\`" "w9|cd $work/wt9 && /usr/bin/git push" \
+  "w10|cd $work && git -C \"wt 10\" push" "w11|pushd $work/wt11 >/dev/null && timeout 60 git push origin x"; do
+  b=${spec%%|*} c=${spec#*|} d=$work/wt${b#w}
+  [[ $b == w10 ]] && d="$work/wt 10"
+  git -C "$r" worktree add -q -b "$b" "$d" feat
+  check "the guard goes where the push runs, not agy's Cwd: $c" "[$(gate "$(agy_pl "$c")")] $(hp "$d")" "[] $(git -C "$d" rev-parse --absolute-git-dir)/fleet-hooks"
+done
+check "  and agy's home folder, no repo, gets nothing" "$(git -C "$work/home" rev-parse --git-dir 2>/dev/null || echo none)" "none"
+check "a folder only a variable names is denied: it cannot be told before the push" "$(has "$(gate "$(agy_pl 'cd "$WT" && git push')")" 'cannot be told before it runs')" "yes"
+check "a worktree the same command makes is denied: no guard can be on it yet" "$(has "$(gate "$(agy_pl "git -C $r worktree add $work/later && cd $work/later && git push")")" "runs in $work/later, which is not a git worktree")" "yes"
+for c in 'git push --no-verify' 'git push --no-veri origin x' 'git -c core.hooksPath=/dev/null push' 'git -c core.hookspath= push' 'GIT_DIR=x git push' 'git --git-dir=x push' 'git --work-tree x push' "echo 'git push' | bash" 'git push "x'; do
+  check "a push that would get round the guard is denied: $c" "$(has "$(gate "$(pl "$c" "$work/wt2")")" 'does not run')" "yes"
 done
 check "a guard already on is not installed again" "$(touch "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker"; gate "$(pl 'git push' "$work/wt2")" /bin/false; ls "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker")" "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker"
 

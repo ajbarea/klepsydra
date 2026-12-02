@@ -18,13 +18,21 @@
 # timeout, ...) and a path to gh; comments and here-document bodies are text.
 pr_classify() { # ENGINE COMMAND
   # The command goes on fd 3, not argv: one argument holds at most 128 KiB.
-  python3 -I - "$1" 3<<<"$2" <<'PY'
-import os, re, sys
+  pr_scan classify "$1" 3<<<"$2"
+}
 
-eng = sys.argv[1]
+# pr_scan MODE ARG, the command on fd 3: classify ENGINE prints pr_classify's
+# verdict; push CWD prints, as JSON, each git push the command runs (push_guard_ensure).
+pr_scan() {
+  python3 -I - "$@" <<'PY'
+import json, os, re, sys
+
+mode, arg = sys.argv[1], sys.argv[2]
+eng = arg
 with os.fdopen(3) as f:
     cmd = f.read()[:-1]  # the here-string's own newline
 SEP = "\x00"  # a command boundary: newline ; & | ( ) and their doubles
+SUB = "\x01"  # what a $(...), `...` or $((...)) stands for in a word: unknown text
 WRAP = {"command", "env", "sudo", "doas", "exec", "nohup", "time", "timeout",
         "xargs", "builtin", "nice", "ionice", "stdbuf", "setsid", "flock"}
 # Words that start no command: the shell's own grammar.
@@ -70,16 +78,23 @@ def arith_end(s, i):
     raise Unclosed
 
 
-def scan(s, i=0, inner=False, subs=None, scripts=None):
+def scan(s, i=0, inner=False, subs=None, scripts=None, pos=None):
     """The words of s from i as bash splits them, SEP between commands; every
-    $(...) and `...` body goes to subs as its own word list
-    (bash runs those too); every here-document body goes to scripts with the
+    $(...) and `...` body goes to subs as (where, its own word list), where the
+    index in the outermost word list of the word it sits in (pos, when this
+    scan is itself a body) (bash runs those too, before that word's command); every here-document body goes to scripts with the
     word count before it, so a shell that reads it can be read too. Comments,
     arithmetic and redirections with their targets are dropped. inner: a $( body, which ends
     at its closing ). Returns (words, index past the end)."""
     subs = [] if subs is None else subs
     scripts = [] if scripts is None else scripts
     out, n, cur, skip, heredocs, depth = [], len(s), None, False, [], 0
+
+    def sub(text, k, nested):  # a body of text from k, kept with where it sits
+        at = len(out) if pos is None else pos
+        words, j = scan(text, k, nested, subs, scripts if nested else None, at)
+        subs.append((at, words))
+        return j
 
     def add(part):  # the word so far is a list of parts: a long word stays linear
         nonlocal cur
@@ -103,9 +118,7 @@ def scan(s, i=0, inner=False, subs=None, scripts=None):
         out.append(SEP)
 
     def body(i):  # a $( or <( body at s[i] (just past the open paren)
-        words, j = scan(s, i, True, subs, scripts)
-        subs.append(words)
-        return j
+        return sub(s, i, True)
 
     def word_text(i):  # a here-document delimiter: one word, quotes removed
         w, quoted = "", False
@@ -129,13 +142,12 @@ def scan(s, i=0, inner=False, subs=None, scripts=None):
             elif text.startswith("$((", k):
                 k = arith_end(text, k + 1)
             elif text.startswith("$(", k):
-                words, k = scan(text, k + 2, True, subs)
-                subs.append(words)
+                k = sub(text, k + 2, True)
             elif text[k] == "`":
                 j = text.find("`", k + 1)
                 if j < 0:
                     raise Unclosed
-                subs.append(scan(text[k + 1:j], 0, False, subs)[0])
+                sub(text[k + 1:j], 0, False)
                 k = j + 1
             else:
                 k += 1
@@ -170,17 +182,17 @@ def scan(s, i=0, inner=False, subs=None, scripts=None):
                     i += 2
                 elif s.startswith("$((", i):
                     i = arith_end(s, i + 1)
-                    buf.append("_")
+                    buf.append(SUB)
                 elif s.startswith("$(", i):
                     i = body(i + 2)
-                    buf.append("_")
+                    buf.append(SUB)
                 elif s[i] == "`":
                     j = s.find("`", i + 1)
                     if j < 0:
                         raise Unclosed
-                    subs.append(scan(s[i + 1:j], 0, False, subs)[0])
+                    sub(s[i + 1:j], 0, False)
                     i = j + 1
-                    buf.append("_")
+                    buf.append(SUB)
                 else:
                     m = QUOTED_RUN.match(s, i)
                     j = m.end() if m else i + 1
@@ -192,17 +204,17 @@ def scan(s, i=0, inner=False, subs=None, scripts=None):
             i += 1
         elif s.startswith("$((", i):
             i = arith_end(s, i + 1)
-            add("_")
+            add(SUB)
         elif s.startswith("$(", i):
             i = body(i + 2)
-            add("_")
+            add(SUB)
         elif c == "`":
             j = s.find("`", i + 1)
             if j < 0:
                 raise Unclosed
-            subs.append(scan(s[i + 1:j], 0, False, subs)[0])
+            sub(s[i + 1:j], 0, False)
             i = j + 1
-            add("_")
+            add(SUB)
         elif c == "(" and cur is None and s.startswith("((", i):  # an arithmetic command
             i = arith_end(s, i)
         elif c == "#" and cur is None:
@@ -344,53 +356,65 @@ def gh(args):
     return "none"
 
 
+def head(c):
+    """The index of the word c runs, past the shell's grammar, VAR=value
+    prefixes and wrappers (with their options and a duration); len(c) or a
+    HEADS word when it runs none."""
+    i, wrapped, lockfile = 0, False, False
+    while i < len(c):
+        w = c[i]
+        if w in ("function", "coproc") and i + 2 < len(c) and (w == "function" or c[i + 2] == "{"):
+            i += 2  # function NAME { / coproc NAME {: the name runs nothing
+        elif w in RESERVED:
+            i += 1
+        elif re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", w) or w in WRAP:
+            wrapped = wrapped or w in WRAP
+            lockfile = lockfile or w == "flock"
+            i += 1
+        elif lockfile and not w.startswith("-"):
+            lockfile = False  # flock FILE COMMAND: the file runs nothing
+            i += 1
+        elif wrapped and w.startswith("-"):
+            i += 2 if w in WRAP_VALUED else 1
+        elif wrapped and re.fullmatch(r"[0-9.]+[smhd]?", w):
+            i += 1
+        else:
+            break
+    return i
+
+
+def shell_script(args):
+    """For bash/sh ARGS: ("c", TEXT) for -c TEXT, ("stdin", None) when it reads
+    a script on its input, else (None, None)."""
+    for k, a in enumerate(args):
+        if re.fullmatch(r"-[a-z]*c[a-z]*", a) and k + 1 < len(args):
+            return "c", args[k + 1]
+    # Its words past options (-o NAME, -euo NAME take a value): none means a
+    # script on its input, from a pipe or a here-document.
+    k = 0
+    while k < len(args):
+        a = args[k]
+        if a[:1] not in "-+":
+            return None, None
+        k += 2 if a[-1:] in "oO" else 1
+    return "stdin", None
+
+
 def classify_words(ws, depth):
     verdicts = []
     for c, at in commands(ws):
-        # Past the shell's grammar, VAR=value prefixes and wrappers (with their
-        # options and a duration).
-        i, wrapped, lockfile = 0, False, False
-        while i < len(c):
-            w = c[i]
-            if w in ("function", "coproc") and i + 2 < len(c) and (w == "function" or c[i + 2] == "{"):
-                i += 2  # function NAME { / coproc NAME {: the name runs nothing
-            elif w in RESERVED:
-                i += 1
-            elif re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", w) or w in WRAP:
-                wrapped = wrapped or w in WRAP
-                lockfile = lockfile or w == "flock"
-                i += 1
-            elif lockfile and not w.startswith("-"):
-                lockfile = False  # flock FILE COMMAND: the file runs nothing
-                i += 1
-            elif wrapped and w.startswith("-"):
-                i += 2 if w in WRAP_VALUED else 1
-            elif wrapped and re.fullmatch(r"[0-9.]+[smhd]?", w):
-                i += 1
-            else:
-                break
+        i = head(c)
         if i >= len(c) or c[i] in HEADS:
             continue
         word, args, v = os.path.basename(c[i]), c[i + 1:], "none"
         if word == "gh":
             v = gh(args)
         elif depth < 4 and word in SHELLS:
-            for k, a in enumerate(args):
-                if re.fullmatch(r"-[a-z]*c[a-z]*", a) and k + 1 < len(args):
-                    v = classify(args[k + 1], depth + 1)
-                    break
-            else:
-                # Its words past options (-o NAME, -euo NAME take a value): none
-                # means a script on its input, from a pipe or a here-document.
-                k, named = 0, False
-                while k < len(args) and not named:
-                    a = args[k]
-                    if a[:1] in "-+":
-                        k += 2 if a[-1:] in "oO" else 1
-                    else:
-                        named = True
-                if not named:
-                    v = "stdin"
+            how, text = shell_script(args)
+            if how == "c":
+                v = classify(text, depth + 1)
+            elif how == "stdin":
+                v = "stdin"
         elif depth < 4 and word == "eval":
             v = classify(" ".join(args), depth + 1)
         verdicts.append((v, at))
@@ -406,7 +430,7 @@ def classify(s, depth=0):
     except (Unclosed, RecursionError):
         return "unreadable" if NAMES_PR.search(s) else "none"
     found = classify_words(ws, depth)
-    for w in subs:
+    for _, w in subs:
         found += classify_words(w, depth)
     verdicts = []
     for v, at in found:
@@ -421,7 +445,108 @@ def classify(s, depth=0):
     return max(verdicts, key=RANK.get, default="none")
 
 
-print(classify(cmd))
+# git's options before its subcommand that take the next word (git(1)).
+GIT_VALUED = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix",
+              "--config-env", "--shallow-file", "--attr-source"}
+# Variables that point git at another repository or other config, so another hooks path.
+GIT_ENV = {"GIT_DIR", "GIT_WORK_TREE", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
+NAMES_PUSH = re.compile(r"\bgit\b.*\bpush\b", re.S)
+ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*")
+
+
+def resolve(cur, d):
+    """The folder cd D (or git -C D) moves to from cur; None when it cannot be told."""
+    if cur is None or SUB in d or "$" in d or d == "-":
+        return None
+    if d == "~" or d.startswith("~/"):
+        d = os.path.expanduser(d)
+    elif d.startswith("~"):
+        return None
+    return os.path.normpath(os.path.join(cur, d))
+
+
+def git_push(args, cur, env):
+    """[(folder, why)] when git ARGS is a push, else []: the folder it runs in
+    (None when unknown) and why it may not run (None when it may)."""
+    d, why, k = cur, None, 0
+    if env & GIT_ENV:
+        why = "it sets " + "/".join(sorted(env & GIT_ENV)) + ", which can point git past the push guard"
+    while k < len(args):
+        a = args[k]
+        key, _, val = a.partition("=")
+        if key in GIT_VALUED and not _:
+            val = args[k + 1] if k + 1 < len(args) else ""
+            k += 2
+        else:
+            k += 1
+        if key == "-C" and val:
+            d = resolve(d, val)
+        elif key in ("-c", "--config-env") and val.lower().startswith("core.hookspath"):
+            why = "-c core.hooksPath sets the hooks path, so the push guard would not run"
+        elif key in ("--git-dir", "--work-tree"):
+            why = key + " points git at another repository, past the push guard"
+        elif not a.startswith("-"):
+            if a != "push":
+                return []
+            break
+    else:
+        return []
+    for a in args[k:]:
+        if a == "--":
+            break
+        if len(a) > len("--no-ver") and "--no-verify".startswith(a):
+            why = "--no-verify skips the push guard"
+    return [(d, why)]
+
+
+def pushes(s, cwd, depth=0):
+    """Each git push s runs, as (folder, why), read as classify reads s; cd and
+    pushd move the folder for the commands after them."""
+    subs, scripts = [], []
+    try:
+        ws, _ = scan(s, 0, False, subs, scripts)
+    except (Unclosed, RecursionError):
+        return [(None, "the command could not be read (an unclosed quote, substitution or here-document)")] if NAMES_PUSH.search(s) else []
+    found, todo = [], list(subs)
+
+    def walk(ws, cur, top):
+        for c, at in commands(ws):
+            if top:  # the substitutions in this command's words run first, where it runs
+                while todo and todo[0][0] <= at + len(c):
+                    walk(todo.pop(0)[1], cur, False)
+            i = head(c)
+            if i >= len(c) or c[i] in HEADS:
+                continue
+            word, args = os.path.basename(c[i]), c[i + 1:]
+            if word in ("cd", "pushd"):
+                rest = [a for a in args if a == "-" or not a.startswith("-")]
+                cur = resolve(cur, rest[0]) if rest else (os.path.expanduser("~") if cur is not None else None)
+            elif word == "git":
+                env = {w.partition("=")[0] for w in c[:i] if ASSIGN.fullmatch(w)}
+                found.extend(git_push(args, cur, env))
+            elif depth < 4 and word in SHELLS:
+                how, text = shell_script(args)
+                if how == "c":
+                    found.extend(pushes(text, cur, depth + 1))
+                elif how == "stdin":
+                    bodies = [t for k, t in scripts if at <= k]
+                    if bodies:
+                        found.extend(pushes(bodies[0], cur, depth + 1))
+                    elif NAMES_PUSH.search(s):
+                        found.append((cur, "a shell reads its script from a pipe, which the push guard cannot see"))
+            elif depth < 4 and word == "eval":
+                found.extend(pushes(" ".join(args), cur, depth + 1))
+        while top and todo:
+            walk(todo.pop(0)[1], cur, False)
+
+    walk(ws, cwd, True)
+    return found
+
+
+if mode == "push":
+    print(json.dumps([{"dir": d, "why": w} for d, w in pushes(cmd, arg)]))
+else:
+    print(classify(cmd))
 PY
 }
 
@@ -468,32 +593,41 @@ pr_decision() {
   fi
 }
 
-# git, any global options (-C DIR, -c K=V, --flag), then the push subcommand.
-PUSH_RE='(^|[;&|(`[:space:]])git([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+push([[:space:];&|)]|$)'
-# push_guard_ensure PAYLOAD: before a call that may run git push, the pre-push
-# guard (klepsydra#596, `fleet push-guard install`) is on in the worktree the
-# call runs in, so a worker never has to remember it and a branch in review
-# refuses its push. Prints the reason to deny when it cannot be turned on there;
-# a call that names no push costs nothing.
+# push_guard_ensure PAYLOAD: before a call that runs git push, the pre-push
+# guard (klepsydra#596, `fleet push-guard install`) is on in each worktree a push
+# runs in, so a worker never has to remember it and a branch in review refuses
+# its push. The folder is the call's own (agy's Cwd, Copilot's cwd) moved by
+# each cd, pushd and git -C before the push, read as bash splits the command
+# (pr_scan push): agy pushes as `cd WORKTREE && git push` from a folder that is
+# no repo. Prints the reason to deny when the guard cannot be on there, or the
+# push would get round it; a call that names no push costs no process.
 push_guard_ensure() {
   [[ $1 == *git* && $1 == *push* ]] || return 0
   command -v jq >/dev/null 2>&1 || { echo "jq is not installed, so the push guard cannot read where this call runs (klepsydra#596)"; return 0; }
-  local cmd cwd out
-  # Only a shell command that runs git push (git, its options, then push): an
-  # edit's text, git stash push or a commit message that says push do not.
+  local cmd cwd list why dir top out fleet=${KLEPSYDRA_FLEET_CMD:-$HOME/.local/bin/fleet}
+  local -A seen=()
   cmd=$(pr_payload_command "$1")
-  [[ $cmd =~ $PUSH_RE ]] || return 0
-  # Where it runs: agy names it in the call's own args (Cwd, at times
-  # JSON-quoted), Copilot and Claude-shaped payloads at the top.
+  [[ $cmd == *git* && $cmd == *push* ]] || return 0
+  # agy names the folder in the call's own args (Cwd, at times JSON-quoted),
+  # Copilot and Claude-shaped payloads at the top.
   cwd=$(jq -r 'def p: if type == "string" then ((fromjson? | strings) // .) else empty end;
     [((.toolCall.args // .toolInput // .tool_input // .toolArgs // {}) | if type == "string" then (fromjson? // {}) else . end
       | objects | (.Cwd, .cwd)), .cwd, .workingDirectory, (.workspacePaths[0]?)]
     | map(p | select(. != "")) | first // ""' <<<"$1" 2>/dev/null)
   [[ -n $cwd && -d $cwd ]] || cwd=$PWD
-  git -C "$cwd" rev-parse --git-dir >/dev/null 2>&1 || return 0
-  [[ $(git -C "$cwd" config --worktree --get core.hooksPath 2>/dev/null) == "$(git -C "$cwd" rev-parse --absolute-git-dir 2>/dev/null)/fleet-hooks" ]] && return 0
-  out=$(timeout 10 "${KLEPSYDRA_FLEET_CMD:-$HOME/.local/bin/fleet}" push-guard install "$cwd" 2>&1) ||
-    echo "the push guard could not be turned on in $cwd ($(head -c 200 <<<"$out" | tr '\n' ' ')), so no push runs from there; report it (klepsydra#596)"
+  list=$(pr_scan push "$cwd" 3<<<"$cmd" 2>/dev/null) && jq -e 'type == "array"' >/dev/null 2>&1 <<<"$list" ||
+    { echo "this command could not be read for the push guard (no python3?), so it does not run (klepsydra#596)"; return 0; }
+  while IFS= read -r -d '' why && IFS= read -r -d '' dir; do
+    [[ -z $why ]] || { echo "this git push does not run: $why; push with plain git push from the worktree (klepsydra#596)"; return 0; }
+    [[ -n $dir ]] || { echo "the folder this git push runs in cannot be told before it runs (a variable, a substitution or cd -), so it does not run; cd to the worktree by its path, then push (klepsydra#596)"; return 0; }
+    [[ -z ${seen[$dir]:-} ]] || continue
+    seen[$dir]=1
+    top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) ||
+      { echo "this git push runs in $dir, which is not a git worktree (yet), so the push guard cannot be turned on there and the push does not run; push as a command of its own from the worktree (klepsydra#596)"; return 0; }
+    [[ $(git -C "$top" config --worktree --get core.hooksPath 2>/dev/null) == "$(git -C "$top" rev-parse --absolute-git-dir 2>/dev/null)/fleet-hooks" ]] && continue
+    out=$(timeout 10 "$fleet" push-guard install "$top" 2>&1) ||
+      { echo "the push guard could not be turned on in $top ($(head -c 200 <<<"$out" | tr '\n' ' ')), so no push runs from there; report it (klepsydra#596)"; return 0; }
+  done < <(jq -j '.[] | (.why // ""), "\u0000", (.dir // ""), "\u0000"' <<<"$list")
 }
 
 # pr_gate_payload ENGINE PAYLOAD: the reason to deny the payload's call, or nothing.
