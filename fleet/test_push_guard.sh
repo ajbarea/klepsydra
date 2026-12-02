@@ -231,6 +231,24 @@ rm -f -- "$HOME/.config/git/config"
 ln -s "$fh" "$work/loop-hooks"; sleep 1; git -C "$work/slow" config core.hooksPath "$work/loop-hooks"
 check "  a hooks path that links back to a fleet-hooks folder is not followed (no loop)" "$(timeout 10 git -C "$work/fast" commit -q --allow-empty -m f4 >/dev/null 2>&1; echo $?)" "0"
 git -C "$work/slow" config --unset core.hooksPath
+# Review 12: one command under a GIT_CONFIG_* override never sets the answer for the next.
+sleep 1; git config --global core.hooksPath "$HOME/.gh-late"
+git -C "$work/fast" commit -q --allow-empty -m f4b >/dev/null 2>&1  # .prev fresh, holding the global path
+check "  a commit under GIT_CONFIG_GLOBAL=/dev/null runs no global hook (no fast path under an override)" \
+  "$(GIT_CONFIG_GLOBAL=/dev/null git -C "$work/fast" commit --allow-empty -m f5 2>&1 | grep -c global-late-ran)" "0"
+check "  a commit under GIT_CONFIG_GLOBAL leaves the next commit its global hooks path" "$(git -C "$work/fast" commit --allow-empty -m f6 2>&1 | grep -c global-late-ran)" "1"
+git config --global --unset core.hooksPath
+# Review 12: a worktree made from a guarded one never writes that one's .prev.
+git -C "$work/slow" worktree add -q "$work/own"; bash "$PG" install "$work/own" >/dev/null 2>&1
+git -C "$work/own" worktree add -q "$work/copy2" 2>/dev/null
+for w in own copy2; do mkdir -p "$work/$w/.hk"; printf '#!/bin/sh\necho RAN-FROM-%s\n' "$w" >"$work/$w/.hk/pre-commit"; chmod +x "$work/$w/.hk/pre-commit"; done
+sleep 1; git -C "$work/slow" config core.hooksPath .hk
+git -C "$work/own" commit -q --allow-empty -m o0 >/dev/null 2>&1  # own's .prev fresh: its next commit takes the fast path
+check "  a worktree made from a guarded one runs its own hooks, not the guarded one's" \
+  "$(git -C "$work/copy2" commit --allow-empty -m c1 2>&1 | grep -o 'RAN-FROM-[a-z0-9]*')" "RAN-FROM-copy2"
+check "  a commit in a worktree made from a guarded one leaves the guarded one's hooks its own" \
+  "$(git -C "$work/own" commit --allow-empty -m o1 2>&1 | grep -o 'RAN-FROM-[a-z0-9]*')" "RAN-FROM-own"
+git -C "$work/slow" config --unset core.hooksPath
 
 echo "GitHub remote URLs in every form are checked (#596 review r2)"
 for u in https://github.com/o/r https://github.com/o/r.git https://github.com/o/r/ https://github.com/o/r.git/ \

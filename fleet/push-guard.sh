@@ -87,13 +87,17 @@ hook() { # REMOTE URL, the refs on stdin
 # one the guard replaced (.prev-wt), else the last core.hooksPath that is no
 # fleet-hooks, else the shared hooks; relative to the worktree's top, where git
 # runs hooks; then written back to .prev, so a config write (git push -u sets an
-# upstream) costs one slow hook, not every one after. Not seen by the fast
-# path: a change inside an include.path file, GIT_CONFIG_GLOBAL, includeIf
-# onbranch, a config restored with an older mtime. POSIX sh, so a commit's
+# upstream) costs one slow hook, not every one after. A GIT_CONFIG_* override
+# or another HOME or XDG_CONFIG_HOME takes the slow path and writes nothing
+# back. Not seen by the fast path: a change inside an include.path file or the
+# system config, includeIf onbranch, a config restored with an older mtime, a
+# config write between a slow lookup and its write-back. POSIX sh, so a commit's
 # wrappers start as dash, not bash; the wrappers carry it as text.
 # shellcheck disable=SC2016 # the wrappers' own variables
-RESOLVE='d=${0%/*} prev="" g=${GIT_DIR:-$PWD/.git} c=""
-if [ -d "$g" ] && [ -f "$d/.prev" ]; then
+RESOLVE='d=${0%/*} prev="" g=${GIT_DIR:-$PWD/.git} c="" e="" o="${HOME:-}|${XDG_CONFIG_HOME:-}"
+x=${GIT_CONFIG_GLOBAL+1}${GIT_CONFIG_SYSTEM+1}${GIT_CONFIG_COUNT+1}${GIT_CONFIG_PARAMETERS+1}${GIT_CONFIG+1}
+{ IFS= read -r e <"$d/.prev-env"; } 2>/dev/null
+if [ -z "$x" ] && [ "$e" = "$o" ] && [ "$d" = "$g/fleet-hooks" ] && [ -f "$d/.prev" ]; then
   { IFS= read -r c <"$g/commondir"; } 2>/dev/null
   case $c in ""|/*) ;; *) c=$g/$c ;; esac
   c=${c:-$g}
@@ -108,9 +112,12 @@ if [ -z "$prev" ]; then
   [ -n "$prev" ] || prev=$(git config --path --get-all core.hooksPath 2>/dev/null | grep -vE "/fleet-hooks$" | tail -n 1)
   [ -n "$prev" ] || prev=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/hooks
   case $prev in /*) ;; *) prev=$PWD/$prev ;; esac
-  # Kept for the next hook, which then takes the fast path again; only from
-  # the folder of this worktree, never one inherited by git worktree add.
-  [ "$d" != "$g/fleet-hooks" ] || { printf "%s\n" "$prev" >"$d/.prev"; } 2>/dev/null
+  # Kept for the next hook, which then takes the fast path again: only from
+  # the folder of this worktree (never one inherited by git worktree add), and
+  # only when no GIT_CONFIG_* override of this one command shaped the answer.
+  if [ -z "$x" ] && [ "$d" = "$g/fleet-hooks" ]; then
+    { printf "%s\n" "$o" >"$d/.prev-env" && printf "%s\n" "$prev" >"$d/.prev"; } 2>/dev/null
+  fi
 fi'
 
 install() { # [DIR]
@@ -150,7 +157,7 @@ install() { # [DIR]
   # after install is followed. Every client hook git runs per command gets one;
   # the frequent ones (reference-transaction, post-index-change) only when the
   # repo has them at install, so a commit spawns nothing for them.
-  find "$hooks" -maxdepth 1 ! -type d ! -name pre-push ! -name .prev ! -name .prev-wt -delete
+  find "$hooks" -maxdepth 1 ! -type d ! -name pre-push ! -name .prev ! -name .prev-wt ! -name .prev-env -delete
   local -a names=(applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit prepare-commit-msg
     commit-msg post-commit pre-rebase post-checkout post-merge post-rewrite pre-auto-gc sendemail-validate)
   for f in "$prev"/*; do
@@ -185,7 +192,9 @@ EOF
      ! git -C "$top" config --worktree core.hooksPath "$hooks"; then
     err "push-guard: could not set core.hooksPath for $top"; exit 2
   fi
-  # The wrappers' fast path trusts .prev while no config file is newer than it.
+  # The wrappers' fast path trusts .prev while no config file is newer than it,
+  # for the home and XDG folders it was found under (.prev-env).
+  printf '%s|%s\n' "${HOME:-}" "${XDG_CONFIG_HOME:-}" >"$hooks/.prev-env"
   touch -- "$hooks/.prev"
   flog INFO "push guard installed" worktree="$top"
   printf 'push guard on in %s\n' "$top"
