@@ -1,32 +1,26 @@
-# IMPL: #680 Today on the phone wall (branch fix/today-served-680, PR #681)
-
-#656 done: #660, #662, #676 merged. #680: PR #681 reviewed clean, NOT YET MERGED.
+# IMPL: #586 Amber Door row disclosure (branch fix/amber-expand-586)
 
 ## Done
-- Today's view-only buttons via viewButton() (data-phone); Answer stays el(); Today pill
-  alone in the phone header; Agents/Today tabs at phone width.
-- Today's controls 44 px under one query `(max-width: 600px), (pointer: coarse)` shared by
-  wall.css and clock.js (touchMQ, TOUCH); the app's own wall keeps its layout.
-- The phone example serves $KLEPSYDRA_DIR/day.json; the phone suite opens Today on the
-  real server.
-- Flakes fixed: #676's Unpin focus check (1 in 10), the phone suite's gauge bar measured
-  with the backlog line still up (2 in 3). Filed #684 (ERR_NETWORK_CHANGED timeouts).
-- Review: r5 code-review medium + Opus reader, then 2 fresh verify readers: mergeable, no
-  open Blocking/Should-fix; every new guard mutation-checked. CI green on 0b157a2.
-- App built from 0b157a2 (tree = merged tree; main still 1ab4612), installed 12:21,
-  live-checked at 390 and 1920 from :8318; shots + README pushed to fleet-briefing (829876e).
-- #681 touches neither #672 nor #678.
+- E item titles are disclosure buttons. Clicking toggles one row's details, nested lines,
+  links and Copy in place; Enter/Space toggle and Escape collapses while preserving focus.
+- J/K move and expand the active row; O and E remain functional. D keeps its original
+  focused-row disclosure mechanism.
+- Removed the separate focus card so the E row is the only place showing the item's detail.
+- Added browser coverage for toggle, keyboard actions, one-open-row behavior, D regression,
+  polite status announcements, reduced motion and stable row position.
+- Captured before/expanded E screenshots from the demo fixture at 1920 and 390, dark and
+  light, under `/mnt/c/Users/ajbar/fleet-briefing/shots/2026-12-02/`.
 
 ## Next
-- CI on this head: the push of 694657f fired no run (GitHub lost the event); the PR was
-  closed and reopened 17:55Z to retrigger. If still no run, push an empty commit.
-- On green: re-read #681 comments, `gh pr merge 681 --squash` (no attribution lines),
-  delete the branch; remove worktree .claude/worktrees/r5-681 (detached, no local edits).
-- Report to the orchestrator pane (`fleet send "$(cat ~/.local/state/fleet-orchestrator/orchestrator.pane)"`,
-  only when its prompt is empty), then `fleet done`. Follow-ups: #672, #678, #684.
+- Commit and push this branch, then open the labeled PR for #586. Opus reviews, rebuilds
+  the installed app and checks it live.
+- Write the orchestrator report to
+  `~/.local/state/fleet-orchestrator/briefs-free/klepsydra-586-report.md`.
 
 ## Verify
-- `node --test src/*.test.js` (651), `npm run -s lint`, `uvx ruff check scripts/`
-- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py water_clock` (29)
-- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py`
-  (98 pass; 5 fail as on main: #490, #266, #578)
+- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py`: 117 passed.
+- `node --test src/*.test.js`: 651 passed.
+- `npm run lint` and `uvx ruff check`: passed.
+- Inverting the row-toggle condition made the browser suite fail as expected.
+- `make lint` is not a defined Make target; the repository's available JS and Python lint commands passed.
+- Installed app not rebuilt.
