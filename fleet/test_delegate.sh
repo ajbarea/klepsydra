@@ -72,6 +72,7 @@ if (( ! interactive )); then
     denied) echo "Error: a tool required the read_file permission that headless mode cannot prompt for, so it was auto-denied" >&2; exit 1 ;;
     denied0) echo 'jetski: no output produced — a tool required the "read_file" permission that headless mode cannot prompt for, so it was auto-denied.' >&2 ;;
     shortlimit) echo "Rate limit reached, try again later" ;;
+    blocked) printf '**Blocked:** I cannot open the cited URLs: every fetch tool is denied.\n\n### Evidence\n' ;;
     longquota) { echo "The doc says quota and rate limit apply:"; head -c 1500 /dev/zero | tr '\0' x; } ;;
     empty) : ;;
     fail) echo "boom" >&2; exit 3 ;;
@@ -316,6 +317,8 @@ check "snapshot: repo absolute path is rewritten to repo-relative" "$(cat "$STUB
 echo "Read /home/other/file" >"$work/task_outside.md"
 out=$(dl --engine agy --kind research --dir "$repo" "$work/task_outside.md")
 check "snapshot: outside path is refused" "$(field "$out" status)" "refused"
+check "the refusal is logged with the check that failed and the path it read" \
+  "$(jq -r 'select(.event == "fleet.delegate.refused") | "\(.test) \(.input)"' "$FLEET_STATE/log/fleet.log" | tail -1)" "no_outside_path /home/other/file"
 # The repo root is matched as text: the same path with its dot swapped is another folder.
 if [[ $repo == *.* ]]; then
   echo "Read ${repo%%.*}X${repo#*.}/src/a.py" >"$work/task_lookalike.md"
@@ -377,6 +380,15 @@ check "more credential formats are refused (hf_, npm_, GOCSPX, ya29, JWT, PGP bl
 check "a word that merely ends in sk- is no secret" "$(field "$(dl --dir "$repo" "$work/word.md")" status)" "ok"
 head -c 70000 /dev/zero | tr '\0' a >"$work/big.md"
 check "a task over the size cap is refused" "$(bash "$delegate" --dir "$repo" "$work/big.md" >/dev/null 2>&1; echo $?)" "2"
+check "the size refusal is logged at warn with both sides it compared" \
+  "$(jq -r 'select(.event == "fleet.delegate.refused" and .test == "task_size") | "\(.level) \(.bytes) \(.max)"' "$FLEET_STATE/log/fleet.log" | tail -1)" "WARN 70000 65536"
+mode agy blocked
+out=$(dl --engine agy --kind research --dir "$repo" "$work/task.md"); idb=$(field "$out" id)
+check "an answer that says it was blocked keeps status ok and is marked blocked, with its words in the log (12-01)" \
+  "$(field "$out" status) $(jq -r '.outcome // "none"' "$FLEET_STATE/delegate/$idb/meta.json") $(jq -r --arg id "$idb" 'select(.event == "fleet.delegate.blocked" and .id == $id) | .said' "$FLEET_STATE/log/fleet.log" | grep -c 'cannot open the cited URLs')" "ok blocked 1"
+mode agy ok
+out=$(dl --engine agy --kind research --dir "$repo" "$work/task.md"); idb=$(field "$out" id)
+check "an ordinary answer is not marked blocked" "$(jq -r '.outcome // "none"' "$FLEET_STATE/delegate/$idb/meta.json")" "none"
 mkdir -p "$work/plain"
 mkdir -p "$work/empty" && git -C "$work/empty" init -q .
 out=$(dl --dir "$work/empty" "$work/task.md"); rc=$?

@@ -1,32 +1,36 @@
-# IMPL: #680 Today on the phone wall (branch fix/today-served-680, PR #681)
+# IMPL: workflow tracing, `fleet trace` (branch feat/fleet-trace)
 
-#656 done: #660, #662, #676 merged. #680: PR #681 reviewed clean, NOT YET MERGED.
+AJ 12-02: "improve our logging so that we know when our workflow messes up and can
+trace exactly what happened". Sister PRs: techne (logging standard, phylax trace
+fields) and the private prefs repo (poll-loop hook refusals logged).
 
-## Done
-- Today's view-only buttons via viewButton() (data-phone); Answer stays el(); Today pill
-  alone in the phone header; Agents/Today tabs at phone width.
-- Today's controls 44 px under one query `(max-width: 600px), (pointer: coarse)` shared by
-  wall.css and clock.js (touchMQ, TOUCH); the app's own wall keeps its layout.
-- The phone example serves $KLEPSYDRA_DIR/day.json; the phone suite opens Today on the
-  real server.
-- Flakes fixed: #676's Unpin focus check (1 in 10), the phone suite's gauge bar measured
-  with the backlog line still up (2 in 3). Filed #684 (ERR_NETWORK_CHANGED timeouts).
-- Review: r5 code-review medium + Opus reader, then 2 fresh verify readers: mergeable, no
-  open Blocking/Should-fix; every new guard mutation-checked. CI green on 0b157a2.
-- App built from 0b157a2 (tree = merged tree; main still 1ab4612), installed 12:21,
-  live-checked at 390 and 1920 from :8318; shots + README pushed to fleet-briefing (829876e).
-- #681 touches neither #672 nor #678.
+## Slice
+`fleet trace` (fleet/trace.py, stdlib, read-only) merges every fleet log into one
+timeline for a session, agent or job name, PR, run id, unit or commit, and
+`--failures` lists what went wrong, one incident per cause, repeats folded. Writers
+now carry the joins: W3C TRACEPARENT per unit of work (lib.sh; a worker, headless
+job and delegate each start a trace), flog stamps trace_id/span_id/parent_span_id
+and the calling Claude session (caller_session).
+
+## Done (12-02)
+- trace.py readers: fleet.log + rotations, ci.log, alerts, day logs, headless,
+  delegates, phylax, the prefs hook log, am-auth, keryx, done/finished, HEPH.md
+  (approximate), transcripts (API errors, hook refusals, what started each turn),
+  GitHub runs and attempts with --gh. keryx clip cuts are derived with their cause.
+- launch.sh: each worker its own trace; the launcher drops TRACEPARENT/FLEET_RUN_ID
+  so the tmux server no longer hands one run id to every pane (it had since 11-29).
+- delegate.sh: every refusal logged at warn with its test and inputs (task size,
+  outside path, folder, secret); caller_session + trace in meta.json; an answer
+  that opens "Blocked" gets outcome=blocked and a warn line (12-01 agy lane).
+- headless.sh: job trace, parent_trace, caller_session, session_id in job.json.
+- lib.sh: the unreadable-card warning logs once per change (was ~70% of fleet.log).
+- Replay of 12-01/02: all four incidents reconstruct (PR body has the output).
 
 ## Next
-- CI on this head: the push of 694657f fired no run (GitHub lost the event); the PR was
-  closed and reopened 17:55Z to retrigger. If still no run, push an empty commit.
-- On green: re-read #681 comments, `gh pr merge 681 --squash` (no attribution lines),
-  delete the branch; remove worktree .claude/worktrees/r5-681 (detached, no local edits).
-- Report to the orchestrator pane (`fleet send "$(cat ~/.local/state/fleet-orchestrator/orchestrator.pane)"`,
-  only when its prompt is empty), then `fleet done`. Follow-ups: #672, #678, #684.
+PR, elenchus with an independent reader, merge; `fleet install` so the live fleet
+runs the new lib.sh; update the installed phylax (11-16 build lacks denial logging).
 
 ## Verify
-- `node --test src/*.test.js` (651), `npm run -s lint`, `uvx ruff check scripts/`
-- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py water_clock` (29)
-- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py`
-  (98 pass; 5 fail as on main: #490, #266, #578)
+`python3 -I fleet/test_trace.py`; `make test-headless`; `make test-delegate`;
+`make shellcheck`; live: `fleet trace --failures --hours 12`,
+`fleet trace --commit c02dbdc --repo klepsydra --gh`.
