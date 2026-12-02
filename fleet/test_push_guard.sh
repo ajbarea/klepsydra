@@ -330,6 +330,15 @@ check "a push from a repo's main checkout is denied, and nothing is installed th
 git -C "$r" worktree add -q -b w18 "$work/wt18" feat
 check "flock -c TEXT is read like bash -c: the guard goes where its push runs" \
   "[$(gate "$(pl "flock -o $work/l -c 'cd $work/wt18 && git push'" "$work/home")")] $(hp "$work/wt18")" "[] $(git -C "$work/wt18" rev-parse --absolute-git-dir)/fleet-hooks"
+git -C "$r" worktree add -q -b w19 "$work/wt19" feat
+check "flock FILE git -c KEY=VALUE push: git's -c is git's, and the guard goes on" \
+  "[$(gate "$(pl "flock -o $work/l git -c http.postBuffer=524288000 push origin HEAD:w19" "$work/wt19")")] $(hp "$work/wt19")" "[] $(git -C "$work/wt19" rev-parse --absolute-git-dir)/fleet-hooks"
+check "  and flock FILE git -c core.hooksPath=... push is denied" "$(has "$(gate "$(pl "flock -o $work/l git -c core.hooksPath=/dev/null push" "$work/wt19")")" 'does not run')" "yes"
+for c in "cd $work/wt2 & git push" "timeout 5 cd $work/wt2; git push" "coproc cd $work/wt2; git push" "f() { cd $work/wt2; }; git push"; do
+  check "a cd the walk cannot place is denied beside a push: $c" "$(has "$(gate "$(pl "$c" "$r")")" 'cannot be told')" "yes"
+done
+check "  a push sent to the background with no cd is not" "[$(gate "$(pl 'git push &' "$work/wt2")")]" "[]"
+check "  a push from the main checkout gets the main-checkout reason" "$(has "$(gate "$(pl 'git push' "$r")")" 'not a linked git worktree')" "yes"
 check "  a reached folder that is no worktree is passed over" "[$(gate "$(pl "(cd $work/home && true) && git push" "$work/wt2")")]" "[]"
 for c in 'eval cd /tmp; git push' 'env -C /tmp git push' 'sudo -D /tmp git push'; do
   check "a push whose folder a wrapper or eval moves is denied: $c" "$(has "$(gate "$(pl "$c" "$work/wt2")")" 'does not run')" "yes"

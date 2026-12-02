@@ -193,7 +193,8 @@ rejected, and a force push would have dropped the worker's commit. So:
    a `cd` inside `( )` or a pipe ending with it. The push must run in a linked
    worktree (never a repo's main checkout), and a call that also reaches
    another linked worktree is denied, so the guard lands only where the worker
-   pushes and a folder the walk places wrongly cannot hide an unguarded push.
+   pushes. A `cd` the walk cannot place (sent to the background with `&`, under
+   a wrapper such as `timeout`, in a function body) is denied beside a push.
    That sets `core.hooksPath` for that worktree only
    (`git config --worktree`) to a hooks folder in the worktree's own git folder,
    whose `pre-push` runs the guard and then the repo's own `pre-push`; the

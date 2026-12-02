@@ -35,8 +35,8 @@ SEP = "\x00"  # a command boundary: newline ; & | ( ) and their doubles
 SUB = "\x01"  # what a $(...), `...` or $((...)) stands for in a word: unknown text
 # Marks after a boundary: a subshell opens or closes, a pipe joins two commands
 # (each side a subshell of its own). Commands read them as boundaries.
-OPEN, CLOSE, PIPE = "\x02(", "\x02)", "\x02|"
-MARKS = {OPEN, CLOSE, PIPE}
+OPEN, CLOSE, PIPE, BG = "\x02(", "\x02)", "\x02|", "\x02&"
+MARKS = {OPEN, CLOSE, PIPE, BG}
 WRAP = {"command", "env", "sudo", "doas", "exec", "nohup", "time", "timeout",
         "xargs", "builtin", "nice", "ionice", "stdbuf", "setsid", "flock"}
 # Words that start no command: the shell's own grammar.
@@ -273,6 +273,8 @@ def scan(s, i=0, inner=False, subs=None, scripts=None, pos=None):
                 out.append(CLOSE)
             elif c == "|" and s[i + 1:i + 2] != "|" and s[i - 1:i] != "|":
                 out.append(PIPE)
+            elif c == "&" and s[i + 1:i + 2] != "&" and s[i - 1:i] not in ("&", "|"):
+                out.append(BG)
             i += 1
         elif c in "<>":
             if cur is not None and "".join(cur).isdigit():
@@ -419,15 +421,27 @@ def shell_script(args):
     return "stdin", None
 
 
+FLOCK_VALUED = {"-w", "--wait", "--timeout", "-E", "--conflict-exit-code"}
+
+
 def flock_script(c):
-    """The script of flock ... -c TEXT (flock runs it with sh -c), else None."""
-    if not any(os.path.basename(w) == "flock" for w in c):
+    """The script of flock [OPTIONS] FILE -c TEXT, when flock is a wrapper in
+    front of the command (flock runs TEXT with sh -c), else None. Only the -c
+    right after the lock file is flock's: a later one is the command's own
+    (git -c KEY=VALUE)."""
+    i = head(c)
+    for k in range(min(i, len(c))):
+        if os.path.basename(c[k]) != "flock":
+            continue
+        j = k + 1
+        while j < len(c) and c[j].startswith("-") and c[j] not in ("-c", "--command") and not c[j].startswith("--command="):
+            j += 2 if c[j] in FLOCK_VALUED else 1
+        j += 1  # the lock file
+        if j < len(c) and c[j] in ("-c", "--command") and j + 1 < len(c):
+            return c[j + 1]
+        if j < len(c) and c[j].startswith("--command="):
+            return c[j].partition("=")[2]
         return None
-    for k, w in enumerate(c):
-        if w in ("-c", "--command") and k + 1 < len(c):
-            return c[k + 1]
-        if w.startswith("--command="):
-            return w.partition("=")[2]
     return None
 
 
@@ -486,6 +500,14 @@ GIT_VALUED = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-pr
 # Variables that point git at another repository or other config, so another hooks path.
 GIT_ENV = {"GIT_DIR", "GIT_WORK_TREE", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
 NAMES_PUSH = re.compile(r"\bgit\b.*\bpush\b", re.S)
+# A function defined in the command: its body's cd runs only when it is called.
+DEFINES = re.compile(r"(^|[;&|(\s])(function\s+[\w.:-]+|[\w.:-]+\s*\(\s*\))\s*[{(]")
+# Shapes whose cd the walk cannot place, denied beside a push rather than modelled.
+UNPLACED = {
+    "bg": "a command runs in the background (&) beside a cd, so the folder the push runs in cannot be told",
+    "wrapped": "a cd runs under a wrapper or coproc, so the folder the push runs in cannot be told",
+    "func": "a function defined here holds a cd, so the folder the push runs in cannot be told",
+}
 # Every folder a cd, pushd, popd or git -C in the command reaches, however the
 # shell scopes it. Another linked worktree among them denies the call (the
 # hook), so a folder the walk places wrongly (a group in a pipe, a cd that ran
@@ -551,7 +573,7 @@ def pushes(s, cwd, depth=0):
         ws, _ = scan(s, 0, False, subs, scripts)
     except (Unclosed, RecursionError):
         return [(None, "the command could not be read (an unclosed quote, substitution or here-document)")] if NAMES_PUSH.search(s) else []
-    found, todo = [], list(subs)
+    found, todo, seen = [], list(subs), set()  # seen: shapes from UNPLACED, and "cd"
     UNKNOWN_CMD = "the command's name is a variable or a substitution, so it cannot be told whether it runs git push"
 
     def walk(ws, cur, top):
@@ -565,6 +587,9 @@ def pushes(s, cwd, depth=0):
                 cur = saved.pop() if saved else cur
                 continue
             if item == PIPE:
+                continue
+            if item == BG:
+                seen.add("bg")
                 continue
             c, at = item
             t = flock_script(c)
@@ -584,12 +609,16 @@ def pushes(s, cwd, depth=0):
             if "$" in c[i] or SUB in c[i]:
                 if "push" in args and "git" in c[i].lower():
                     found.append((cur, UNKNOWN_CMD))
+            elif word in ("cd", "pushd", "popd") and (set(c[:i]) & (WRAP - {"command", "builtin"}) or "coproc" in c[:i]):
+                seen.add("wrapped")  # timeout cd X, coproc cd X: never the shell's own folder
             elif word in ("cd", "pushd"):
+                seen.add("cd")
                 rest = [a for a in args if a == "-" or not a.startswith("-")]
                 to = resolve(cur, rest[0]) if rest else (None if word == "pushd" else os.path.expanduser("~") if cur is not None else None)
                 if word == "pushd" and not piped:
                     dirs.append(cur)
             elif word == "popd":
+                seen.add("cd")
                 to = dirs.pop() if dirs else None
             elif word == "git":
                 env = {w.partition("=")[0] for w in c[:i] if ASSIGN.fullmatch(w)}
@@ -626,6 +655,12 @@ def pushes(s, cwd, depth=0):
             walk(todo.pop(0)[1], cur, False)
 
     walk(ws, cwd, True)
+    if found:
+        if "cd" in seen and DEFINES.search(s):
+            seen.add("func")
+        for shape in ("wrapped", "func") + (("bg",) if "cd" in seen else ()):
+            if shape in seen:
+                found.insert(0, (cwd, UNPLACED[shape]))
     return found
 
 
