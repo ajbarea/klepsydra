@@ -434,8 +434,12 @@ FLEET_HEAVY_SLOTS=2 FLEET_HEAVY_DEFAULT_MIB=1 pv echo stopped-busy >/dev/null 2>
 sb=$!
 for _ in $(seq 50); do [[ -n $(find "$pl.d" -name 'w.*') ]] && break; sleep 0.1; done
 sbp=$(find "$pl.d" -name 'w.*' | head -n 1); sbp=${sbp##*.}
+# Twenty stops at random: the door is free at nearly every one, and the last
+# stop is kept where it is free.
 free_door=0
-for _ in $(seq 20); do kill -STOP "$sbp"; doorheld "$sbp" || { free_door=1; break; }; kill -CONT "$sbp"; sleep 0.05; done
+for _ in $(seq 20); do kill -STOP "$sbp"; doorheld "$sbp" || free_door=$((free_door + 1)); kill -CONT "$sbp"; sleep 0.05; done
+for _ in $(seq 20); do kill -STOP "$sbp"; doorheld "$sbp" || break; kill -CONT "$sbp"; sleep 0.05; done
+free_door=$(( free_door >= 15 ))
 printf '1 0 x\n' 1<>"$(find "$pl.d" -name "w.*.$sbp")"
 wait "$sr"
 s0=$EPOCHSECONDS
@@ -453,6 +457,20 @@ out=$(FLEET_HEAVY_SLOTS=1 PT=3 pv echo door 2>&1)
 check "a held door names its holder and that it is stopped" "$(grep -c "another run is being admitted (pid $dh (stopped))" <<<"$out")" "1"
 ds=$(pgrep -P "$dh" -x sleep)
 kill -CONT "$dh"; kill "$dh" ${ds:+"$ds"} 2>/dev/null; wait "$dh" 2>/dev/null
+
+# Round 5: its ticket folder removed while it waits (a pool cleared by hand),
+# a waiter makes it again and runs once its slot frees, not waiting behind no one.
+flock -o "$pl" sleep 2.3 &
+mf=$!
+for _ in $(seq 50); do [[ $(slot_held "$pl") == held ]] && break; sleep 0.05; done
+FLEET_HEAVY_SLOTS=1 PT=15 pv echo after-rm >"$work/rm.out" 2>&1 &
+mw=$!
+for _ in $(seq 50); do [[ -n $(find "$pl.d" -name 'w.*') ]] && break; sleep 0.1; done
+rm -rf -- "${pl:?}.d"
+wait "$mw"; rc=$?
+wait "$mf"
+check "a ticket folder removed mid-wait: the waiter still runs once its slot frees" "$rc $(grep -c '^after-rm$' "$work/rm.out")" "0 1"
+mkdir -p "$pl.d"
 
 # A slot past this caller's own count, held for a caller sized for more, is busy:
 # a run sized for 2 slots does not take itself for alone beside it.

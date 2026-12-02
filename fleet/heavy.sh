@@ -458,7 +458,7 @@ attempt() {
     return 0
   fi
   if (( room - out < est )); then
-    say memory "memory: this run needs ~$est MiB, room $(( room - out )) MiB ($room MiB at $name less $out MiB the other runs may still take); holding the slots that free until it fits or runs alone"
+    say memory "memory: this run needs ~$est MiB, room $(( room - out )) MiB ($room MiB at $name less $out MiB the other runs may still take)${mytk:+; holding the slots that free until it fits or runs alone}"
     return 1
   fi
   psi10 "$psidir/memory"
@@ -503,15 +503,22 @@ if [[ -z $head ]] && take "$doorfd"; then
 fi
 if (( ! mine )); then
   queued=1
-  hist "${t0%[!0-9]*}" "\"e\":\"queued\",\"id\":\"$$.${t0%[!0-9]*}\",\"sid\":\"$sid\""
   # Named for its arrival (microseconds, a fixed 16 digits, whatever the locale), so names sort in order.
   [[ -n $dir ]] && { mytk="$dir/w.${t0//[!0-9]/}.$$"; pidns; }
   # Its ticket is written before the door goes, so no later arrival finds the line empty.
   beat
   open_door
+  hist "${t0%[!0-9]*}" "\"e\":\"queued\",\"id\":\"$$.${t0%[!0-9]*}\",\"sid\":\"$sid\""
   while :; do
     beat
     first_in_line
+    # Its ticket gone with its folder (someone cleared the pool's files): make
+    # the folder again, else go on with no line rather than wait behind no one.
+    if [[ -n $mytk && -z $head ]]; then
+      [[ -d $dir ]] || mkdir -m 700 -- "$dir" 2>/dev/null
+      if [[ -d $dir && ! -L $dir && -O $dir && -w $dir ]]; then beat; first_in_line; fi
+      [[ -z $head ]] && mytk="" dir=""
+    fi
     if [[ -z $mytk || $head == "$mytk" ]]; then
       if take "$doorfd"; then
         attempt && break
