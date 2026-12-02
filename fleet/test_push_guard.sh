@@ -41,6 +41,8 @@ printf '%s\n' "$*" >>"$REC/gh-calls"
 case $(cat "$REC/gh-mode" 2>/dev/null) in
   fail) echo 'HTTP 401: Bad credentials' >&2; exit 1 ;;
   garbage) echo 'Welcome to GitHub CLI'; exit 0 ;;
+  oddshape) echo '[1]'; exit 0 ;;
+  warn) echo 'A new release of gh is available: 2.0 -> 3.0' >&2 ;;
   hang) exec sleep 30 ;;
 esac
 case $1 in
@@ -112,6 +114,11 @@ echo fail >"$REC/gh-mode"
 check "gh fails (HTTP 401)" "$(push p origin feat) $(up feat) $(has "$(o)" 'Bad credentials')" "1 $base yes"
 echo garbage >"$REC/gh-mode"
 check "gh prints no JSON" "$(push q origin feat) $(up feat)" "1 $base"
+echo oddshape >"$REC/gh-mode"
+check "gh prints JSON of another shape" "$(push q2 origin feat) $(up feat)" "1 $base"
+echo warn >"$REC/gh-mode"
+check "a warning on gh's stderr does not hide its answer: in review, refused" "$(touch "$REC/review-feat"; push q3 origin feat) $(up feat) $(has "$(o)" 'has label')" "1 $base yes"
+check "  and not in review, through" "$(rm -f "$REC/review-feat"; push q4 origin HEAD:warned) $(up warned)" "0 $(git -C "$wt" rev-parse HEAD)"
 echo hang >"$REC/gh-mode"
 check "gh gives no answer in time" "$(FLEET_PUSH_GUARD_TIMEOUT=1 push r origin feat) $(up feat)" "1 $base"
 rm -f "$REC/gh-mode"
@@ -151,6 +158,18 @@ check "the repo's pre-push never runs for a refused push" "$(push y origin feat)
 rm -f "$REC/review-feat"
 bash "$PG" install "$wt" >/dev/null 2>&1
 check "installing again keeps the repo's hooks folder" "$(cat "$(git -C "$wt" rev-parse --absolute-git-dir)/fleet-hooks/.prev")" "$wt/.githooks"
+git -C "$r" config --unset core.hooksPath
+git -C "$r" worktree add -q -b w-scoped "$work/wtsc" main
+git -C "$work/wtsc" config extensions.worktreeConfig true
+git -C "$work/wtsc" config --worktree core.hooksPath .wt-hooks
+bash "$PG" install "$work/wtsc" >/dev/null 2>&1; bash "$PG" install "$work/wtsc" >/dev/null 2>&1
+check "a worktree-scoped hooks folder outlives installing twice" "$(cat "$(git -C "$work/wtsc" rev-parse --absolute-git-dir)/fleet-hooks/.prev")" "$work/wtsc/.wt-hooks"
+# shellcheck disable=SC2088 # git expands the ~, not the shell
+git -C "$r" config core.hooksPath '~/.tilde-hooks'
+bash "$PG" install "$wt" >/dev/null 2>&1
+check "a ~ hooks folder is the home one" "$(cat "$(git -C "$wt" rev-parse --absolute-git-dir)/fleet-hooks/.prev")" "$HOME/.tilde-hooks"
+git -C "$r" config core.hooksPath .githooks
+bash "$PG" install "$wt" >/dev/null 2>&1
 
 echo "hooks that find their files through \$0, as husky's do (#596 review r2)"
 mkdir -p "$wt/.husky/_" "$wt/.husky"
@@ -168,7 +187,7 @@ bash "$PG" install "$wt" >/dev/null 2>&1
 
 echo "GitHub remote URLs in every form are checked (#596 review r2)"
 for u in https://github.com/o/r https://github.com/o/r.git https://github.com/o/r/ https://github.com/o/r.git/ \
-  ssh://git@github.com/o/r.git ssh://git@github.com:22/o/r.git git@github.com:o/r.git https://tok@github.com/o/r https://GitHub.com/o/r.git/; do
+  ssh://git@github.com/o/r.git ssh://git@github.com:22/o/r.git git@github.com:o/r.git git@github.com:123/r.git https://tok@github.com/o/r https://GitHub.com/o/r.git/; do
   check "  $u is asked about (gh failing refuses)" \
     "$(cd "$wt" && printf 'refs/heads/f 1 refs/heads/f 0\n' | FLEET_GH=/bin/false bash "$PG" hook nosuch "$u" >/dev/null 2>&1; echo $?)" "1"
 done
@@ -182,6 +201,8 @@ git -C "$work/b.git" worktree add -q --orphan -b b2 "$work/b2" 2>/dev/null || gi
 out=$(bash "$PG" install "$work/b1" 2>&1); rc=$?
 check "install refuses and says why" "$rc $(has "$out" 'core.bare=true or core.worktree')" "2 yes"
 check "  and the other worktree still works" "$(git -C "$work/b2" status >/dev/null 2>&1; echo $?) $(git -C "$work/b.git" config --get extensions.worktreeConfig || echo unset)" "0 unset"
+git -C "$work/b.git" config core.bare yes
+check "core.bare=yes (any git boolean) is a bare repo too" "$(bash "$PG" install "$work/b1" >/dev/null 2>&1; echo $?) $(git -C "$work/b.git" config --get extensions.worktreeConfig || echo unset)" "2 unset"
 
 echo "a guard that is gone refuses (#596)"
 mkdir -p "$work/copy"
@@ -257,6 +278,14 @@ check "a worktree the same command makes is denied: no guard can be on it yet" "
 for c in 'git push --no-verify' 'git push --no-veri origin x' 'git -c core.hooksPath=/dev/null push' 'git -c core.hookspath= push' 'GIT_DIR=x git push' 'git --git-dir=x push' 'git --work-tree x push' "echo 'git push' | bash" 'git push "x'; do
   check "a push that would get round the guard is denied: $c" "$(has "$(gate "$(pl "$c" "$work/wt2")")" 'does not run')" "yes"
 done
+git -C "$r" worktree add -q -b w12 "$work/wt12" feat
+git -C "$r" worktree add -q -b w13 "$work/wt13" feat
+check "Copilot's workingDirectory is where the guard goes" \
+  "[$(gate "$(jq -cn --arg d "$work/wt12" '{toolArgs: ({command: "git push"} | tojson), workingDirectory: $d}')")] $(hp "$work/wt12")" "[] $(git -C "$work/wt12" rev-parse --absolute-git-dir)/fleet-hooks"
+check "a payload that names no folder: the hook's own" \
+  "[$(cd "$work/wt13" && gate '{"toolInput": {"CommandLine": "git push"}}')] $(hp "$work/wt13")" "[] $(git -C "$work/wt13" rev-parse --absolute-git-dir)/fleet-hooks"
+check "a push the scanner cannot read (no python3) is denied" \
+  "$(has "$( . "$here/../hooks/klepsydra-pr-gate.sh"; pr_scan() { return 1; }; pr_gate_payload agy "$(pl 'git push' "$work/wt2")")" 'could not be read for the push guard')" "yes"
 check "a guard already on is not installed again" "$(touch "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker"; gate "$(pl 'git push' "$work/wt2")" /bin/false; ls "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker")" "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

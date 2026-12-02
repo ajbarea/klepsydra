@@ -611,7 +611,7 @@ push_guard_ensure() {
   # agy names the folder in the call's own args (Cwd, at times JSON-quoted),
   # Copilot and Claude-shaped payloads at the top.
   cwd=$(jq -r 'def p: if type == "string" then ((fromjson? | strings) // .) else empty end;
-    [((.toolCall.args // .toolInput // .tool_input // .toolArgs // {}) | if type == "string" then (fromjson? // {}) else . end
+    [((.toolInput // .tool_input // .toolCall.args // .toolArgs // {}) | if type == "string" then (fromjson? // {}) else . end
       | objects | (.Cwd, .cwd)), .cwd, .workingDirectory, (.workspacePaths[0]?)]
     | map(p | select(. != "")) | first // ""' <<<"$1" 2>/dev/null)
   [[ -n $cwd && -d $cwd ]] || cwd=$PWD

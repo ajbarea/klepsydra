@@ -53,7 +53,7 @@ refuse() { # BRANCH WHY
 }
 
 hook() { # REMOTE URL, the refs on stdin
-  local remote=${1:-} url=${2:-} raw slug="" rref branch out n
+  local remote=${1:-} url=${2:-} raw slug="" rref branch out n errf
   # The remote's own URL before any insteadOf (git hands the hook the rewritten
   # one), then what git hands over.
   raw=$(git config --get "remote.$remote.pushurl" 2>/dev/null || git config --get "remote.$remote.url" 2>/dev/null) || raw=$remote
@@ -65,11 +65,16 @@ hook() { # REMOTE URL, the refs on stdin
     [[ -z ${seen[$branch]:-} ]] || continue
     seen[$branch]=1
     command -v "$GH" >/dev/null 2>&1 || refuse "$branch" "cannot check whether it is in review: no $GH on PATH; the push waits until GitHub can be asked"
-    if ! out=$(timeout "$ASK" "$GH" pr list -R "$slug" --head "$branch" --state open --json number,labels 2>&1 </dev/null) ||
-       ! jq -e 'type == "array"' >/dev/null 2>&1 <<<"$out"; then
-      refuse "$branch" "cannot check whether it is in review ($GH pr list -R $slug failed: $(head -c 200 <<<"$out" | tr '\n' ' ')); the push waits until GitHub can be asked"
+    # gh's stderr (an update notice, a warning) is kept apart from its JSON and
+    # shown only when it fails.
+    errf=$(mktemp) || refuse "$branch" "cannot check whether it is in review: no temp file; the push waits"
+    if ! out=$(timeout "$ASK" "$GH" pr list -R "$slug" --head "$branch" --state open --json number,labels 2>"$errf" </dev/null) ||
+       ! n=$(jq -er --arg l "$LABEL" 'if type == "array" then [.[] | select(any(.labels[]?; (.name | ascii_downcase) == $l)) | "#\(.number)"] | join(", ") else error end' 2>/dev/null <<<"$out"); then
+      out=$(head -c 200 "$errf" | tr '\n' ' ')${out:0:200}
+      rm -f -- "${errf:?}"
+      refuse "$branch" "cannot check whether it is in review ($GH pr list -R $slug failed: $out); the push waits until GitHub can be asked"
     fi
-    n=$(jq -r --arg l "$LABEL" '[.[] | select(any(.labels[]?; (.name | ascii_downcase) == $l)) | "#\(.number)"] | join(", ")' <<<"$out")
+    rm -f -- "${errf:?}"
     [[ -z $n ]] || refuse "$branch" "PR $n on $slug has label \"$LABEL\": it is in review, and only the reviewer pushes to it"
   done
   return 0
@@ -84,24 +89,31 @@ install() { # [DIR]
   # git-worktree(1): with extensions.worktreeConfig on, a core.bare=true or
   # core.worktree in the shared config applies to every worktree, which then
   # stop working (a bare repo with worktrees). Refuse rather than move them.
-  if [[ $(git -C "$top" config --get extensions.worktreeConfig) != true ]] &&
-     { [[ $(git config --file "$common/config" --get core.bare) == true ]] ||
+  if [[ $(git -C "$top" config --type=bool --get extensions.worktreeConfig 2>/dev/null) != true ]] &&
+     { [[ $(git config --type=bool --file "$common/config" --get core.bare 2>/dev/null) == true ]] ||
        git config --file "$common/config" --get core.worktree >/dev/null; }; then
     err "push-guard: $common/config sets core.bare=true or core.worktree, so a per-worktree hooks path would break every worktree of this repo; not installed"
     exit 2
   fi
   # The hooks folder the repo uses besides this one: the last core.hooksPath in
-  # any scope other than ours (relative to the worktree's top), else the shared
-  # .git/hooks. Read afresh on each install, so installing again follows a change.
-  prev=$(git -C "$top" config --get-all core.hooksPath | grep -vxF -- "$hooks" | tail -n 1)
+  # any scope other than ours (relative to the worktree's top, ~ expanded), else
+  # the shared .git/hooks. Read afresh on each install, so installing again
+  # follows a change. A worktree-scoped one, which ours replaces, is kept in
+  # .prev-wt: it outranks the others, and git no longer shows it.
+  mkdir -p -- "$hooks" || exit 2
+  if [[ $(git -C "$top" config --type=bool --get extensions.worktreeConfig 2>/dev/null) == true ]]; then
+    prev=$(git -C "$top" config --worktree --path --get core.hooksPath 2>/dev/null)
+    [[ -z $prev || $prev == "$hooks" ]] || printf '%s\n' "$prev" >"$hooks/.prev-wt"
+  fi
+  prev=$(cat -- "$hooks/.prev-wt" 2>/dev/null) ||
+    prev=$(git -C "$top" config --path --get-all core.hooksPath | grep -vxF -- "$hooks" | tail -n 1)
   [[ -n $prev ]] || prev=$common/hooks
   [[ $prev == /* ]] || prev=$top/$prev
-  mkdir -p -- "$hooks" || exit 2
   printf '%s\n' "$prev" >"$hooks/.prev"
   # The repo's other hooks, each a wrapper that execs it (not a link: a hook
   # that finds its files through $0, as husky's do, needs its real path). A hook
   # the repo adds later needs install again.
-  find "$hooks" -maxdepth 1 ! -type d ! -name pre-push ! -name .prev -delete
+  find "$hooks" -maxdepth 1 ! -type d ! -name pre-push ! -name .prev ! -name .prev-wt -delete
   for f in "$prev"/*; do
     [[ -f $f && -x $f && ${f##*/} != pre-push && ${f##*/} != *.sample ]] || continue
     # shellcheck disable=SC2016 # the wrapper's own $h and $@
