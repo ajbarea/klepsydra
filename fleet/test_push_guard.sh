@@ -210,6 +210,28 @@ mkdir -p "$HOME/.th"; printf '#!/bin/sh\necho tilde-ran\n' >"$HOME/.th/pre-commi
 git -C "$work/slow" config core.hooksPath '~/.th'
 check "  a ~ hooks path set after install runs from the home folder" "$(git -C "$work/sloww2" commit --allow-empty -m t 2>&1 | grep -c tilde-ran)" "1"
 
+# The fast path (review 11): taken right after install, and back after one slow hook.
+git -C "$work/slow" worktree add -q "$work/fast"; bash "$PG" install "$work/fast" >/dev/null 2>&1
+fh=$(git -C "$work/fast" rev-parse --absolute-git-dir)/fleet-hooks
+check "  install leaves .prev no older than the config it wrote (the fast path is on)" \
+  "$([[ $(git -C "$work/fast" rev-parse --absolute-git-dir)/config.worktree -nt $fh/.prev || $work/slow/.git/config -nt $fh/.prev ]] && echo stale || echo fresh)" "fresh"
+sleep 1; git -C "$work/fast" config branch.fast.merge refs/heads/x  # as git push -u writes an upstream
+git -C "$work/fast" commit -q --allow-empty -m f1 >/dev/null 2>&1
+check "  one slow hook after a config write puts the fast path back" "$([[ $work/slow/.git/config -nt $fh/.prev ]] && echo stale || echo fresh)" "fresh"
+mkdir -p "$HOME/.gh-late"; printf '#!/bin/sh\necho global-late-ran\n' >"$HOME/.gh-late/pre-commit"; chmod +x "$HOME/.gh-late/pre-commit"
+git -C "$work/slow" config --unset core.hooksPath
+git -C "$work/fast" commit -q --allow-empty -m heal1 >/dev/null 2>&1  # .prev fresh again: only the global file changes next
+sleep 1; git config --global core.hooksPath "$HOME/.gh-late"
+check "  a global hooks path set after install is followed" "$(git -C "$work/fast" commit --allow-empty -m f2 2>&1 | grep -c global-late-ran)" "1"
+git config --global --unset core.hooksPath
+git -C "$work/fast" commit -q --allow-empty -m heal2 >/dev/null 2>&1
+mkdir -p "$HOME/.config/git"; sleep 1; printf '[core]\n\thooksPath = %s\n' "$HOME/.gh-late" >"$HOME/.config/git/config"
+check "  an XDG hooks path set after install is followed" "$(git -C "$work/fast" commit --allow-empty -m f3 2>&1 | grep -c global-late-ran)" "1"
+rm -f -- "$HOME/.config/git/config"
+ln -s "$fh" "$work/loop-hooks"; sleep 1; git -C "$work/slow" config core.hooksPath "$work/loop-hooks"
+check "  a hooks path that links back to a fleet-hooks folder is not followed (no loop)" "$(timeout 10 git -C "$work/fast" commit -q --allow-empty -m f4 >/dev/null 2>&1; echo $?)" "0"
+git -C "$work/slow" config --unset core.hooksPath
+
 echo "GitHub remote URLs in every form are checked (#596 review r2)"
 for u in https://github.com/o/r https://github.com/o/r.git https://github.com/o/r/ https://github.com/o/r.git/ \
   ssh://git@github.com/o/r.git ssh://git@github.com:22/o/r.git git@github.com:o/r.git git@github.com:123/r.git https://tok@github.com/o/r https://GitHub.com/o/r.git/; do

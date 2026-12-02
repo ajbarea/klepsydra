@@ -86,8 +86,11 @@ hook() { # REMOTE URL, the refs on stdin
 # file has changed since. Otherwise, as install finds it: the worktree-scoped
 # one the guard replaced (.prev-wt), else the last core.hooksPath that is no
 # fleet-hooks, else the shared hooks; relative to the worktree's top, where git
-# runs hooks. POSIX sh, so a commit's wrappers start as dash, not bash; the
-# wrappers carry it as text.
+# runs hooks; then written back to .prev, so a config write (git push -u sets an
+# upstream) costs one slow hook, not every one after. Not seen by the fast
+# path: a change inside an include.path file, GIT_CONFIG_GLOBAL, includeIf
+# onbranch, a config restored with an older mtime. POSIX sh, so a commit's
+# wrappers start as dash, not bash; the wrappers carry it as text.
 # shellcheck disable=SC2016 # the wrappers' own variables
 RESOLVE='d=${0%/*} prev="" g=${GIT_DIR:-$PWD/.git} c=""
 if [ -d "$g" ] && [ -f "$d/.prev" ]; then
@@ -105,6 +108,9 @@ if [ -z "$prev" ]; then
   [ -n "$prev" ] || prev=$(git config --path --get-all core.hooksPath 2>/dev/null | grep -vE "/fleet-hooks$" | tail -n 1)
   [ -n "$prev" ] || prev=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/hooks
   case $prev in /*) ;; *) prev=$PWD/$prev ;; esac
+  # Kept for the next hook, which then takes the fast path again; only from
+  # the folder of this worktree, never one inherited by git worktree add.
+  [ "$d" != "$g/fleet-hooks" ] || { printf "%s\n" "$prev" >"$d/.prev"; } 2>/dev/null
 fi'
 
 install() { # [DIR]
