@@ -4919,8 +4919,13 @@ def water_clock(wall):
       .filter((b) => b.offsetParent && getComputedStyle(b).display !== 'none' && getComputedStyle(b).visibility !== 'hidden')
       .map((b) => [b.dataset.focus || b.className || b.id || b.textContent.trim().slice(0, 12), Math.round(b.getBoundingClientRect().width), Math.round(b.getBoundingClientRect().height)])
       .filter(([, w, h]) => w < 44 || h < 44)"""
-    inside = """() => { const m = document.querySelector('#water-clock .more'), st = document.getElementById('wc-stage');
-      return m ? Math.round(st.getBoundingClientRect().bottom - m.getBoundingClientRect().bottom) : null; }"""
+    # Show runs inside the headless row, clear of its label's face and name,
+    # and the face inside the row too: the px to spare, negative when not.
+    inside = """() => { const m = document.querySelector('#water-clock .more'), row = document.querySelector('#water-clock .src[data-key="h"]');
+      if (!m || !row) return null;
+      const r = row.getBoundingClientRect(), b = m.getBoundingClientRect();
+      const face = row.querySelector('.face').getBoundingClientRect(), nm = row.querySelector('.nm').getBoundingClientRect();
+      return Math.round(Math.min(r.bottom - b.bottom, b.top - face.bottom, b.top - nm.bottom, face.top - r.top, r.bottom - face.bottom)); }"""
     for width, height in ((390, 844), (820, 1180)):
         seen = {}
         for state in ("today", "pinned", "runs", "replay"):
@@ -4941,6 +4946,19 @@ def water_clock(wall):
             page.close()
         wall.check(all(not v["small"] and (v["more room"] is None or v["more room"] >= 0) for v in seen.values()),
                    f"served on touch at {width}: every Today control 44 px both ways, Show runs inside its row, in every state", seen)
+
+    # The desktop wall (no touch): Show runs sits just under its label, as
+    # before the phone's sizing, however tall the rows grow.
+    gaps = {}
+    for cards in (2, 16):
+        page = wall.open(1920, 1080, cards)
+        page.keyboard.press("t")
+        painted(page, "document.querySelectorAll('#water-clock .src').length > 1")
+        page.wait_for_timeout(SETTLE_MS)
+        gaps[cards] = page.evaluate("""() => { const m = document.querySelector('#water-clock .more'), f = document.querySelector('#water-clock .src[data-key="h"] .face');
+          return m && f ? Math.round(m.getBoundingClientRect().top - f.getBoundingClientRect().bottom) : null; }""")
+        page.close()
+    wall.check(all(g is None or 0 <= g <= 16 for g in gaps.values()), "desktop: Show runs sits just under its label, few rivers or many", gaps)
 
 
 def living_backdrop_and_arrival_motifs(wall):

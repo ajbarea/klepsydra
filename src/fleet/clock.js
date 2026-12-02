@@ -41,7 +41,8 @@ const COPILOT_ACC = "#a7a4a1";
 const GOLD = "#c9a24a";
 const reduceMQ = matchMedia("(prefers-reduced-motion: reduce)");
 const coarseMQ = matchMedia("(pointer: coarse)");
-// The phone wall's controls are 44 px (wall.css), at phone width or on a touch screen.
+// The phone wall's controls are 44 px (wall.css) on a touch screen and at phone width; the
+// clock's phone layout (S.phone) starts at 700 px, so 600 to 700 px gets room it may not use.
 const touchSized = () => document.documentElement.classList.contains("served") && (S.phone || coarseMQ.matches);
 // Wider than this, a minute is under a pixel: short spans fold into 5-minute strata.
 const FOLD_SPAN_S = 6 * 3600;
@@ -409,10 +410,10 @@ function fillSide() {
         more.setAttribute("aria-expanded", String(S.expanded));
         more.setAttribute("aria-label", S.expanded ? "Fold the headless runs into one river" : `Show all ${r.runs.length} headless runs`);
         more.addEventListener("click", () => { S.expanded = !S.expanded; layout(); kick(); queueMicrotask(() => $("button.more")?.focus()); });
-        // Anchored to the row's bottom at its own height, so it never hangs below the row.
-        const moreH = touchSized() ? 44 : 26;
-        more.style.top = (row.y + row.h - moreH - 6) + "px";
-        s.style.paddingBottom = (moreH + (S.phone ? 4 : 8)) + "px";
+        // Just under the label; at 44 px on touch, held inside the row.
+        const under = row.y + row.h / 2 + (S.phone ? 26 : 22);
+        more.style.top = (touchSized() ? Math.min(under, row.y + row.h - 44 - 6) : under) + "px";
+        s.style.paddingBottom = (touchSized() ? 48 : S.phone ? 26 : 30) + "px";
         more.dataset.focus = "more";
         queueMicrotask(() => { stage.append(more); sideEls.push(more); });
       } else {
@@ -1579,6 +1580,8 @@ function frame(ts) {
 }
 document.addEventListener("visibilitychange", () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; lastT = 0; } else kick(); });
 reduceMQ.addEventListener("change", kick);
+// A touch screen's controls are taller (touchSized): a pointer change lays the rows out again.
+coarseMQ.addEventListener("change", () => { if (S.win && !root.hidden) { layout(); kick(); } });
 let rz = 0;
 addEventListener("resize", () => { if (!S.win || root.hidden) return; cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { layout(); kick(); }); });
 
