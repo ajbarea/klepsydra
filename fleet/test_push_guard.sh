@@ -8,7 +8,7 @@
 # copy of push-guard.sh, as the mutation check does)
 set -uo pipefail
 exec </dev/null
-unset KERYX_VOICE FLEET_PUSH_GUARD_TIMEOUT GIT_DIR GIT_WORK_TREE
+unset KERYX_VOICE FLEET_PUSH_GUARD_TIMEOUT GIT_DIR GIT_WORK_TREE XDG_CONFIG_HOME GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
 
 here=$(cd "$(dirname "$0")" && pwd)
 PG=${PUSH_GUARD:-$here/push-guard.sh}
