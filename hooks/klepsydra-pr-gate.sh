@@ -33,6 +33,10 @@ with os.fdopen(3) as f:
     cmd = f.read()[:-1]  # the here-string's own newline
 SEP = "\x00"  # a command boundary: newline ; & | ( ) and their doubles
 SUB = "\x01"  # what a $(...), `...` or $((...)) stands for in a word: unknown text
+# Marks after a boundary: a subshell opens or closes, a pipe joins two commands
+# (each side a subshell of its own). Commands read them as boundaries.
+OPEN, CLOSE, PIPE = "\x02(", "\x02)", "\x02|"
+MARKS = {OPEN, CLOSE, PIPE}
 WRAP = {"command", "env", "sudo", "doas", "exec", "nohup", "time", "timeout",
         "xargs", "builtin", "nice", "ionice", "stdbuf", "setsid", "flock"}
 # Words that start no command: the shell's own grammar.
@@ -262,6 +266,12 @@ def scan(s, i=0, inner=False, subs=None, scripts=None, pos=None):
             if inner:
                 depth += {"(": 1, ")": -1}.get(c, 0)
             boundary()
+            if c == "(":
+                out.append(OPEN)
+            elif c == ")":
+                out.append(CLOSE)
+            elif c == "|" and s[i + 1:i + 2] != "|" and s[i - 1:i] != "|":
+                out.append(PIPE)
             i += 1
         elif c in "<>":
             if cur is not None and "".join(cur).isdigit():
@@ -291,16 +301,24 @@ def scan(s, i=0, inner=False, subs=None, scripts=None, pos=None):
     return out, i
 
 
-def commands(ws):
-    """Each command's words, with the index of its first word in ws."""
+def segments(ws):
+    """Each command's words with the index of its first word in ws, and the
+    MARKS between them, in order."""
     cur, start = [], 0
     for k, w in enumerate(ws + [SEP]):
-        if w == SEP:
+        if w == SEP or w in MARKS:
             if cur:
                 yield cur, start
             cur, start = [], k + 1
+            if w in MARKS:
+                yield w
         else:
             cur.append(w)
+
+
+def commands(ws):
+    """Each command's words, with the index of its first word in ws."""
+    return (x for x in segments(ws) if not isinstance(x, str))
 
 
 def gh(args):
@@ -486,6 +504,8 @@ def git_push(args, cur, env):
         elif key in ("--git-dir", "--work-tree"):
             why = key + " points git at another repository, past the push guard"
         elif not a.startswith("-"):
+            if "$" in a or SUB in a:  # git $OPTS push: the subcommand cannot be told
+                return [(d, "a variable or substitution stands before git's subcommand")] if "push" in args[k:] else []
             if a != "push":
                 return []
             break
@@ -508,9 +528,23 @@ def pushes(s, cwd, depth=0):
     except (Unclosed, RecursionError):
         return [(None, "the command could not be read (an unclosed quote, substitution or here-document)")] if NAMES_PUSH.search(s) else []
     found, todo = [], list(subs)
+    UNKNOWN_CMD = "the command's name is a variable or a substitution, so it cannot be told whether it runs git push"
 
     def walk(ws, cur, top):
-        for c, at in commands(ws):
+        saved, dirs = [], []  # cur at each open subshell; pushd's stack
+        items = list(segments(ws))
+        for n, item in enumerate(items):
+            if item == OPEN:
+                saved.append(cur)
+                continue
+            if item == CLOSE:
+                cur = saved.pop() if saved else cur
+                continue
+            if item == PIPE:
+                continue
+            c, at = item
+            # A command on either side of a pipe runs in a subshell: its cd ends with it.
+            piped = (n > 0 and items[n - 1] == PIPE) or (n + 1 < len(items) and items[n + 1] == PIPE)
             if top:  # the substitutions in this command's words run first, where it runs
                 while todo and todo[0][0] <= at + len(c):
                     walk(todo.pop(0)[1], cur, False)
@@ -518,12 +552,27 @@ def pushes(s, cwd, depth=0):
             if i >= len(c) or c[i] in HEADS:
                 continue
             word, args = os.path.basename(c[i]), c[i + 1:]
-            if word in ("cd", "pushd"):
+            to = cur
+            if "$" in c[i] or SUB in c[i]:
+                if "push" in args:
+                    found.append((cur, UNKNOWN_CMD))
+            elif word in ("cd", "pushd"):
                 rest = [a for a in args if a == "-" or not a.startswith("-")]
-                cur = resolve(cur, rest[0]) if rest else (os.path.expanduser("~") if cur is not None else None)
+                to = resolve(cur, rest[0]) if rest else (None if word == "pushd" else os.path.expanduser("~") if cur is not None else None)
+                if word == "pushd" and not piped:
+                    dirs.append(cur)
+            elif word == "popd":
+                to = dirs.pop() if dirs else None
             elif word == "git":
                 env = {w.partition("=")[0] for w in c[:i] if ASSIGN.fullmatch(w)}
                 found.extend(git_push(args, cur, env))
+            elif word == "find":
+                # find ... -exec git push \; runs git in each place it finds (-execdir: there).
+                for k, a in enumerate(args):
+                    if a in ("-exec", "-execdir", "-ok", "-okdir") and k + 1 < len(args) and os.path.basename(args[k + 1]) == "git":
+                        tail = args[k + 2:]
+                        end = next((j for j, t in enumerate(tail) if t in (";", "+")), len(tail))
+                        found.extend(git_push(tail[:end], cur if a in ("-exec", "-ok") else None, set()))
             elif depth < 4 and word in SHELLS:
                 how, text = shell_script(args)
                 if how == "c":
@@ -536,6 +585,8 @@ def pushes(s, cwd, depth=0):
                         found.append((cur, "a shell reads its script from a pipe, which the push guard cannot see"))
             elif depth < 4 and word == "eval":
                 found.extend(pushes(" ".join(args), cur, depth + 1))
+            if not piped:
+                cur = to
         while top and todo:
             walk(todo.pop(0)[1], cur, False)
 
@@ -602,12 +653,12 @@ pr_decision() {
 # no repo. Prints the reason to deny when the guard cannot be on there, or the
 # push would get round it; a call that names no push costs no process.
 push_guard_ensure() {
-  [[ $1 == *git* && $1 == *push* ]] || return 0
+  [[ $1 == *push* ]] || return 0
   command -v jq >/dev/null 2>&1 || { echo "jq is not installed, so the push guard cannot read where this call runs (klepsydra#596)"; return 0; }
   local cmd cwd list why dir top out fleet=${KLEPSYDRA_FLEET_CMD:-$HOME/.local/bin/fleet}
   local -A seen=()
   cmd=$(pr_payload_command "$1")
-  [[ $cmd == *git* && $cmd == *push* ]] || return 0
+  [[ $cmd == *push* ]] || return 0
   # agy names the folder in the call's own args (Cwd, at times JSON-quoted),
   # Copilot and Claude-shaped payloads at the top.
   cwd=$(jq -r 'def p: if type == "string" then ((fromjson? | strings) // .) else empty end;
@@ -633,8 +684,10 @@ push_guard_ensure() {
 # pr_gate_payload ENGINE PAYLOAD: the reason to deny the payload's call, or nothing.
 pr_gate_payload() {
   local why
-  why=$(push_guard_ensure "$2")
-  [[ -z $why ]] || { echo "$why"; return 0; }
+  if [[ $2 == *push* ]]; then
+    why=$(push_guard_ensure "$2")
+    [[ -z $why ]] || { echo "$why"; return 0; }
+  fi
   pr_maybe "$2" || return 0
   if ! command -v jq >/dev/null 2>&1; then
     # No jq, no reading the payload: a call that names a PR is held.

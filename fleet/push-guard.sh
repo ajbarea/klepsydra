@@ -99,14 +99,15 @@ install() { # [DIR]
   # any scope other than ours (relative to the worktree's top, ~ expanded), else
   # the shared .git/hooks. Read afresh on each install, so installing again
   # follows a change. A worktree-scoped one, which ours replaces, is kept in
-  # .prev-wt: it outranks the others, and git no longer shows it.
+  # .prev-wt: it outranks the others in git too, and git no longer shows it.
   mkdir -p -- "$hooks" || exit 2
   if [[ $(git -C "$top" config --type=bool --get extensions.worktreeConfig 2>/dev/null) == true ]]; then
     prev=$(git -C "$top" config --worktree --path --get core.hooksPath 2>/dev/null)
-    [[ -z $prev || $prev == "$hooks" ]] || printf '%s\n' "$prev" >"$hooks/.prev-wt"
+    # Another worktree's guard, copied by git worktree add, is no hooks folder of the repo's.
+    [[ -z $prev || $prev == "$hooks" || $prev == */fleet-hooks ]] || printf '%s\n' "$prev" >"$hooks/.prev-wt"
   fi
   prev=$(cat -- "$hooks/.prev-wt" 2>/dev/null) ||
-    prev=$(git -C "$top" config --path --get-all core.hooksPath | grep -vxF -- "$hooks" | tail -n 1)
+    prev=$(git -C "$top" config --path --get-all core.hooksPath | grep -vE -- '/fleet-hooks$' | tail -n 1)
   [[ -n $prev ]] || prev=$common/hooks
   [[ $prev == /* ]] || prev=$top/$prev
   printf '%s\n' "$prev" >"$hooks/.prev"
@@ -126,8 +127,15 @@ install() { # [DIR]
 # fleet push-guard (klepsydra#596): written by $here/push-guard.sh install
 refs=\$(cat; echo .); refs=\${refs%.}
 guard=$(printf %q "$here/push-guard.sh")
-[[ -r \$guard ]] || { echo "refused: the push guard \$guard is gone; run fleet push-guard install again" >&2; exit 1; }
-printf '%s' "\$refs" | bash "\$guard" hook "\$@" || exit 1
+# git worktree add copies a worktree's config to the new one, this hooks path
+# with it: the guard runs only in the worktree it was installed in.
+# Only a copy that is plainly another worktree's skips it; any doubt runs it.
+own=\$(cd -- "\$(git rev-parse --absolute-git-dir 2>/dev/null)" 2>/dev/null && pwd -P) && own=\$own/fleet-hooks
+mine=\$(cd -- "\${0%/*}" 2>/dev/null && pwd -P)
+if [[ -z \$own || -z \$mine || \$own == "\$mine" ]]; then
+  [[ -r \$guard ]] || { echo "refused: the push guard \$guard is gone; run fleet push-guard install again" >&2; exit 1; }
+  printf '%s' "\$refs" | bash "\$guard" hook "\$@" || exit 1
+fi
 prev=$(printf %q "$prev/pre-push")
 if [[ -x \$prev ]]; then printf '%s' "\$refs" | "\$prev" "\$@"; fi
 EOF

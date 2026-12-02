@@ -204,6 +204,18 @@ check "  and the other worktree still works" "$(git -C "$work/b2" status >/dev/n
 git -C "$work/b.git" config core.bare yes
 check "core.bare=yes (any git boolean) is a bare repo too" "$(bash "$PG" install "$work/b1" >/dev/null 2>&1; echo $?) $(git -C "$work/b.git" config --get extensions.worktreeConfig || echo unset)" "2 unset"
 
+echo "a worktree made from a guarded one is not guarded (#596 review 3, Blocking 1)"
+# git worktree add copies config.worktree, the guard's hooks path with it.
+git -C "$wt" worktree add -q -b rv-7 "$work/rv7" feat 2>/dev/null
+check "  the copy carries the guard's hooks path" "$(git -C "$work/rv7" config --get core.hooksPath)" "$(git -C "$wt" rev-parse --absolute-git-dir)/fleet-hooks"
+touch "$REC/review-feat"
+git -C "$work/rv7" commit -q --allow-empty -m reviewer
+check "  yet the reviewer there pushes to the branch in review" "$(git -C "$work/rv7" push -q origin HEAD:feat --force >/dev/null 2>&1; echo $?) $(up feat)" "0 $(git -C "$work/rv7" rev-parse HEAD)"
+check "  while the worker's own worktree is still refused" "$(git -C "$wt" commit -q --allow-empty -m w2; push rv origin feat --force)" "1"
+bash "$PG" install "$work/rv7" >/dev/null 2>&1
+check "  installing there takes the repo's hooks, not the other guard" "$(grep -c fleet-hooks "$(git -C "$work/rv7" rev-parse --absolute-git-dir)/fleet-hooks/.prev"; [[ -e $(git -C "$work/rv7" rev-parse --absolute-git-dir)/fleet-hooks/.prev-wt ]] && echo prev-wt)" "0"
+rm -f "$REC/review-feat"
+
 echo "a guard that is gone refuses (#596)"
 mkdir -p "$work/copy"
 cp "$PG" "$here/lib.sh" "$work/copy/"
@@ -284,6 +296,16 @@ check "Copilot's workingDirectory is where the guard goes" \
   "[$(gate "$(jq -cn --arg d "$work/wt12" '{toolArgs: ({command: "git push"} | tojson), workingDirectory: $d}')")] $(hp "$work/wt12")" "[] $(git -C "$work/wt12" rev-parse --absolute-git-dir)/fleet-hooks"
 check "a payload that names no folder: the hook's own" \
   "[$(cd "$work/wt13" && gate '{"toolInput": {"CommandLine": "git push"}}')] $(hp "$work/wt13")" "[] $(git -C "$work/wt13" rev-parse --absolute-git-dir)/fleet-hooks"
+git -C "$r" worktree add -q -b w14 "$work/wt14" feat
+git -C "$r" worktree add -q -b w15 "$work/wt15" feat
+check "a cd inside ( ) ends with it: the guard goes where the push runs" \
+  "[$(gate "$(pl "(cd $work/wt15 && git status) && git push" "$work/wt14")")] $(hp "$work/wt14") $(hp "$work/wt15")" "[] $(git -C "$work/wt14" rev-parse --absolute-git-dir)/fleet-hooks unset"
+check "  and popd comes back from pushd" "[$(gate "$(pl "pushd $work/wt15; popd; git push" "$work/wt12")")] $(hp "$work/wt15")" "[] unset"
+git -C "$r" worktree add -q -b w16 "$work/wt16" feat
+check "find -exec git push is a push where find runs" "[$(gate "$(pl 'find . -maxdepth 0 -exec git push \;' "$work/wt16")")] $(hp "$work/wt16")" "[] $(git -C "$work/wt16" rev-parse --absolute-git-dir)/fleet-hooks"
+for c in '$GIT push' '${GIT:-git} push origin x' 'git $OPTS push'; do
+  check "a git that only a variable names is denied: $c" "$(has "$(gate "$(pl "$c" "$work/wt2")")" 'does not run')" "yes"
+done
 check "a push the scanner cannot read (no python3) is denied" \
   "$(has "$( . "$here/../hooks/klepsydra-pr-gate.sh"; pr_scan() { return 1; }; pr_gate_payload agy "$(pl 'git push' "$work/wt2")")" 'could not be read for the push guard')" "yes"
 check "a guard already on is not installed again" "$(touch "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker"; gate "$(pl 'git push' "$work/wt2")" /bin/false; ls "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker")" "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker"
