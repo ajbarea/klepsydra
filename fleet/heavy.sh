@@ -44,6 +44,9 @@
 # FLEET_HEAVY_PROBE=1 prints the pool's sizing and exits.
 # Usage: fleet/heavy.sh COMMAND [ARGS...]
 set -u
+# One brace group to the end: bash parses it whole before it runs any of it, so
+# a file rewritten in place during a run (up to an hour) cannot change what runs.
+{
 lock=${FLEET_HEAVY_LOCK:-/tmp/fleet-heavy.lock}
 # Through a symlinked name the pool's other files sit beside the real one.
 [[ -L $lock ]] && { lock=$(readlink -f -- "$lock") || { echo "heavy.sh: cannot resolve $FLEET_HEAVY_LOCK" >&2; exit 2; }; }
@@ -677,3 +680,4 @@ if { [[ -d ${runlog%/*} ]] || mkdir -p -- "${runlog%/*}"; } 2>/dev/null && { exe
   exec {lf}>&-
 fi
 exit "$rc"
+}

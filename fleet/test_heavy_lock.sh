@@ -195,7 +195,7 @@ psi() { printf 'some avg10=%s avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 av
 mi 16384 12000; psi memory 0.00; psi cpu 0.00
 pv() { # heavy.sh on the private pool, 8 CPUs, no cgroup over it; a case that hangs fails at PT s (40)
   FLEET_HEAVY_LOCK=$pl FLEET_HEAVY_LOG=${PLOG:-$plog} FLEET_HEAVY_CGROUP=${PCG:-/none} FLEET_CGROUP_ROOT=$cgr FLEET_HEAVY_MEMINFO=$work/mi \
-    FLEET_HEAVY_PSI_DIR=$work/psi FLEET_HEAVY_CPUS=8 FLEET_HEAVY_POLL_S=1 FLEET_HEAVY_SAMPLE_S=1 timeout "${PT:-40}" "$root/fleet/heavy.sh" "$@"
+    FLEET_HEAVY_PSI_DIR=$work/psi FLEET_HEAVY_CPUS=8 FLEET_HEAVY_POLL_S=1 FLEET_HEAVY_SAMPLE_S=1 timeout "${PT:-40}" "${HV:-$root/fleet/heavy.sh}" "$@"
 }
 export -f pv
 export pl plog cgr work root
@@ -532,6 +532,18 @@ f2=$!
 wait "$f1" "$f2"
 check "so the bare flock starts after it" "$(tr '\n' ' ' <"$work/forder")" "run bare "
 mi 16384 12000
+
+# The whole file is parsed before any of it runs: rewritten in place mid-run
+# (an editor, sed -i: the same inode), the run ends as it began and logs its line.
+mkdir -p "$work/inplace/fleet"; cp "$root/fleet/heavy.sh" "$work/inplace/fleet/heavy.sh"
+# shellcheck disable=SC2016 # expanded by the command's shell
+HV=$work/inplace/fleet/heavy.sh PLOG=$work/ip.tsv pv bash -c 'touch "$1"; sleep 1.5; exit 3' _ "$work/ip.up" >"$work/ip.out" 2>&1 &
+ip=$!
+up "$work/ip.up"
+for _ in $(seq 2000); do printf 'echo garbage-ran; exit 99\n'; done >"$work/inplace/fleet/heavy.sh"
+wait "$ip"; rc=$?
+check "rewritten in place mid-run, it ends as it began: the command's exit, its log line, no new code run" \
+  "$rc $(wc -l <"$work/ip.tsv" 2>/dev/null) $(grep -c garbage-ran "$work/ip.out")" "3 1 0"
 
 # Nesting is refused in the pool too, whichever slot the caller holds.
 # The inner call names its pool in full: sh (dash, under timeout) drops exported functions.

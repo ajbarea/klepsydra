@@ -78,6 +78,8 @@ slot K of N after W s: ...` whenever it runs exclusive, waited or not. Other `he
 ## What it keeps from the single lock
 
 - It refuses at once to wait on a slot one of its callers holds.
+- bash parses the whole script before it runs, so a run in progress is not
+  changed by an edit to `fleet/heavy.sh`.
 - The slot stays with heavy.sh, never with the command, so nothing the command
   leaves running keeps it.
 - At `FLEET_HEAVY_TIMEOUT` (3600 s) every process in the run's group gets TERM,
