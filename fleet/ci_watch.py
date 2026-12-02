@@ -733,31 +733,21 @@ def record_backlog_history(
     metrics = ("issues", "prs", "queue", "yours")
     if not complete:
         return {key: None for key in (*metrics, "window_s")}
-    history = []
+    history, rows = [], []
     rewrite = False
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = path.read_bytes().splitlines()
     except FileNotFoundError:
         lines = []
-    except UnicodeError as e:
-        event(
-            logging.WARNING,
-            "backlog history not read",
-            file=path.name,
-            error=f"{type(e).__name__}: {e}"[:200],
-        )
-        lines = []
-        rewrite = True
+    # Each line on its own, so one damaged line costs only itself.
     for number, line in enumerate(lines, start=1):
         try:
-            row = json.loads(line)
-            if (
-                type(row.get("ts")) is not int
-                or row["ts"] > now
-                or any(type(row.get(key)) is not int or row[key] < 0 for key in metrics)
+            row = json.loads(line.decode("utf-8"))
+            if type(row.get("ts")) is not int or any(
+                type(row.get(key)) is not int or row[key] < 0 for key in metrics
             ):
                 raise ValueError("invalid backlog sample")
-        except (AttributeError, json.JSONDecodeError, TypeError, ValueError) as e:
+        except (AttributeError, UnicodeError, json.JSONDecodeError, TypeError, ValueError) as e:
             event(
                 logging.WARNING,
                 "backlog history line skipped",
@@ -766,10 +756,19 @@ def record_backlog_history(
             )
             rewrite = True
             continue
-        if row["ts"] < now - BACKLOG_KEEP_S:
+        rows.append({key: row[key] for key in ("ts", *metrics)})
+    # 90 days back from now, unless that would prune every sample (a clock
+    # stepped far forward): then from the newest. A sample from a clock now
+    # behind it is kept, unused, until the clock passes it.
+    newest = max((row["ts"] for row in rows), default=now)
+    cutoff = now - BACKLOG_KEEP_S
+    if newest < cutoff:
+        cutoff = newest - BACKLOG_KEEP_S
+    for row in rows:
+        if row["ts"] < cutoff:
             rewrite = True
             continue
-        history.append({key: row[key] for key in ("ts", *metrics)})
+        history.append(row)
     history.sort(key=lambda row: row["ts"])
 
     # The newest sample at least 24 h old, up to two sample intervals older:
@@ -794,7 +793,8 @@ def record_backlog_history(
     changes["window_s"] = now - baseline["ts"] if baseline else None
 
     if all(type(backlog.get(key)) is int and backlog[key] >= 0 for key in metrics) and (
-        not history or now - history[-1]["ts"] >= BACKLOG_SAMPLE_S
+        not (past := [row for row in history if row["ts"] <= now])
+        or now - past[-1]["ts"] >= BACKLOG_SAMPLE_S
     ):
         history.append({"ts": now} | {key: backlog[key] for key in metrics})
         rewrite = True

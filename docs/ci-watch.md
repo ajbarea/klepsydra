@@ -50,6 +50,16 @@ button is a full 44 px touch target. The app reads the file capped, cuts each te
 characters and keeps a link only when it is a GitHub Actions run, so a
 local path never reaches the phone.
 
+Beside it, the **Open** line counts the fleet's open work (#642): open issues
+and open PRs across the active repos (a repo's `open_issues_count` less its
+open PRs), the 📋 items in the briefing's queue.md, and AJ's 📋 to-dos in
+needs-you.md, each with its change over about 24 hours. It opens a table of
+issues and PRs per repo. The watcher keeps one complete sample an hour in
+`backlog.jsonl` in the app data folder, 90 days of them; the change compares
+with the newest sample 24 to 26 hours old. A pass that could not read every
+repo or both briefing files shows `?` for what it lacks and withholds every
+change, as does a stale reading.
+
 The watcher logs
 one JSON line per decision to `log/ci.log` in the fleet's state folder (rotated
 past 1 MiB, four kept). `make install-fleet` installs it as the

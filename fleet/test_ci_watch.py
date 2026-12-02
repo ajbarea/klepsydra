@@ -285,7 +285,7 @@ class Backlog(unittest.TestCase):
             changes = ci_watch.record_backlog_history(path, current, now)
 
         self.assertIn(
-            "backlog history not read", [record.getMessage() for record in logs.records]
+            "backlog history line skipped", [record.getMessage() for record in logs.records]
         )
         self.assertEqual(
             changes,
@@ -451,7 +451,37 @@ class Backlog(unittest.TestCase):
         )
 
         rows = [json.loads(line) for line in path.read_text().splitlines()]
-        self.assertEqual([row["ts"] for row in rows], [now])
+        # Kept, unused, from a clock now behind it; the new sample still lands.
+        self.assertEqual(sorted(row["ts"] for row in rows), [now, now + 86400])
+
+    def test_a_clock_stepped_far_forward_keeps_the_history(self):
+        now = 1_800_000_000
+        path = TMP / "backlog-jump.jsonl"
+        rows = [
+            {"ts": now - h * 3600, "issues": 1, "prs": 1, "queue": 1, "yours": 1}
+            for h in range(48)
+        ]
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        ci_watch.record_backlog_history(
+            path, {"issues": 2, "prs": 2, "queue": 2, "yours": 2}, now + 100 * 86400
+        )
+        kept = [json.loads(line) for line in path.read_text().splitlines()]
+        self.assertEqual(len(kept), 49)
+
+    def test_one_damaged_line_costs_only_itself(self):
+        now = 1_800_000_000
+        path = TMP / "backlog-one-bad.jsonl"
+        good = [
+            json.dumps({"ts": now - h * 3600, "issues": 1, "prs": 1, "queue": 1, "yours": 1}).encode()
+            for h in (3, 2)
+        ]
+        path.write_bytes(good[0] + b"\n" + b'{"ts":\xff}\n' + good[1] + b"\n")
+        with self.assertLogs(ci_watch.log, "WARNING"):
+            ci_watch.record_backlog_history(
+                path, {"issues": 2, "prs": 2, "queue": 2, "yours": 2}, now
+            )
+        kept = [json.loads(line)["ts"] for line in path.read_text().splitlines()]
+        self.assertEqual(kept, [now - 3 * 3600, now - 2 * 3600, now])
 
 
 class OneLine(unittest.TestCase):

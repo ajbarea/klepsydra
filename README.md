@@ -1504,6 +1504,10 @@ Dependabot runs kept for the morning, red with a count when a run is red, and
 failing step, triaged cause and GitHub link. The
 app reads the file capped, cuts each text to 300 characters and keeps a link
 only when it is a GitHub Actions run, so a local path never reaches the phone.
+Beside it, an **Open** line counts open issues and PRs across the active repos,
+the briefing's 📋 queue items and AJ's 📋 to-dos, each with its change over
+about 24 hours, from hourly samples kept 90 days in `backlog.jsonl`; it opens a
+table per repo (docs/ci-watch.md).
 
 `make install-fleet` installs the watcher as the `fleet-ci-watch.service` user
 unit, and `fleet cutover` starts it. It logs one JSON line per decision to
