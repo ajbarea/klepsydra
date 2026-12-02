@@ -33,7 +33,6 @@ while (( $# )); do
   case $1 in
     -h | --help) echo "$usage"; exit 0 ;;
     --check) check=1; shift ;;
-    --) shift; dsts+=("$@"); break ;;
     -*) fleet_unknown_opt "$1" "$usage" ;;
     *) dsts+=("$1"); shift ;;
   esac

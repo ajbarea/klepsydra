@@ -392,7 +392,7 @@ if ! [[ $budget =~ $USD_RE ]] || awk -v b="$budget" -v m="$MAX_USD" 'BEGIN { exi
   err "--budget takes dollars above 0 and at most $MAX_USD (FLEET_HEADLESS_MAX_USD), such as 10 or 2.50"
   exit 2
 fi
-[[ $model =~ ^[A-Za-z0-9._-]+$ ]] || { err "--model takes a model name, such as claude-opus-5-5"; exit 2; }
+[[ $model =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { err "--model takes a model name, such as claude-opus-5-5"; exit 2; }
 repo=${repo:-.}
 repo=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || { err "--repo is not a git repository"; exit 2; }
 # A worktree's own checkout makes a worktree of its main repository.

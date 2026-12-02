@@ -6080,6 +6080,8 @@ FLAG_CASES=(
   "accounts-sync-dir|$here/fleet accounts sync $scratch/flagcase-dir"
   "delegate-opt|$here/fleet delegate --kind research"
   "headless-pos|$here/fleet headless flagjob -"
+  "prs|$here/fleet prs"
+  "prs-json|$here/fleet prs --json"
   "shots|$here/fleet shots"
 )
 before_snap=$(snap_scratch)
@@ -6114,9 +6116,9 @@ for entry in "${DASH_CASES[@]}"; do
   read -ra cmd_args <<<"$cmd_str"
   run_scratch bash "${cmd_args[@]}" </dev/null >/dev/null 2>"$work/flag.err"; rc=$?
   after_snap=$(snap_scratch)
-  check "#567 $label refuses leading-dash arg with exit 2 and no side effects" \
-    "$rc|$([[ $before_snap == "$after_snap" ]] && echo clean || echo dirty)" \
-    "2|clean"
+  check "#567 $label refuses leading-dash arg with exit 2, names it, and has no side effects" \
+    "$rc|$(grep -qF -- 'unknown option: -foo' "$work/flag.err" && echo named || echo unnamed)|$([[ $before_snap == "$after_snap" ]] && echo clean || echo dirty)" \
+    "2|named|clean"
 done
 guard_after=0
 [[ -f $work/guard.calls ]] && guard_after=$(wc -l <"$work/guard.calls")
