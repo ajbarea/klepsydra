@@ -81,16 +81,31 @@ hook() { # REMOTE URL, the refs on stdin
   return 0
 }
 
-# The repo's own hooks folder, found by a wrapper as its hook runs: the
-# worktree-scoped one the guard replaced (.prev-wt), else the last
-# core.hooksPath that is no fleet-hooks, else the shared hooks; relative to the
-# worktree's top. Wrappers carry it as text.
+# The repo's own hooks folder, found by a wrapper as its hook runs. Fast path,
+# bash builtins only: the folder install found (.prev), while no git config
+# file has changed since. Otherwise, as install finds it: the worktree-scoped
+# one the guard replaced (.prev-wt), else the last core.hooksPath that is no
+# fleet-hooks, else the shared hooks; relative to the worktree's top, where git
+# runs hooks. POSIX sh, so a commit's wrappers start as dash, not bash; the
+# wrappers carry it as text.
 # shellcheck disable=SC2016 # the wrappers' own variables
-RESOLVE='d=${0%/*}
-prev=$(cat -- "$d/.prev-wt" 2>/dev/null) ||
-  prev=$(git config --path --get-all core.hooksPath 2>/dev/null | grep -vE "/fleet-hooks$" | tail -n 1)
-[[ -n $prev ]] || prev=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/hooks
-[[ $prev == /* ]] || prev=$(git rev-parse --show-toplevel 2>/dev/null)/$prev'
+RESOLVE='d=${0%/*} prev="" g=${GIT_DIR:-$PWD/.git} c=""
+if [ -d "$g" ] && [ -f "$d/.prev" ]; then
+  { IFS= read -r c <"$g/commondir"; } 2>/dev/null
+  case $c in ""|/*) ;; *) c=$g/$c ;; esac
+  c=${c:-$g}
+  if ! [ "$c/config" -nt "$d/.prev" ] && ! [ "$g/config.worktree" -nt "$d/.prev" ] &&
+     ! [ "${HOME:-/nonexistent}/.gitconfig" -nt "$d/.prev" ] &&
+     ! [ "${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/git/config" -nt "$d/.prev" ]; then
+    { IFS= read -r prev <"$d/.prev"; } 2>/dev/null
+  fi
+fi
+if [ -z "$prev" ]; then
+  { IFS= read -r prev <"$d/.prev-wt"; } 2>/dev/null
+  [ -n "$prev" ] || prev=$(git config --path --get-all core.hooksPath 2>/dev/null | grep -vE "/fleet-hooks$" | tail -n 1)
+  [ -n "$prev" ] || prev=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/hooks
+  case $prev in /*) ;; *) prev=$PWD/$prev ;; esac
+fi'
 
 install() { # [DIR]
   local dir=${1:-.} top gitdir common prev hooks f
@@ -137,7 +152,7 @@ install() { # [DIR]
   done
   for f in $(printf '%s\n' "${names[@]}" | sort -u); do
     # shellcheck disable=SC2016 # the wrapper's own $prev, $h and $@
-    printf '#!/usr/bin/env bash\n%s\nh=$prev/%s\n[[ -x $h && $h != */fleet-hooks/* ]] || exit 0\nexec "$h" "$@"\n' "$RESOLVE" "$f" >"$hooks/$f" &&
+    printf '#!/bin/sh\n%s\nh=$prev/%s\n[ -x "$h" ] || exit 0\ncase $h in */fleet-hooks/*) exit 0 ;; esac\ncase $(cd -P -- "${h%%/*}" 2>/dev/null && pwd) in */fleet-hooks) exit 0 ;; esac\nexec "$h" "$@"\n' "$RESOLVE" "$f" >"$hooks/$f" &&
       chmod +x "$hooks/$f"
   done
   # The guard first; a guard that is gone refuses, never lets the push through.
@@ -157,13 +172,15 @@ if [[ -z \$own || -z \$mine || \$own == "\$mine" ]]; then
 fi
 $RESOLVE
 h=\$prev/pre-push
-if [[ -x \$h && \$h != */fleet-hooks/* ]]; then printf '%s' "\$refs" | "\$h" "\$@"; fi
+if [[ -x \$h && \$h != */fleet-hooks/* && \$(cd -P -- "\${h%/*}" 2>/dev/null && pwd) != */fleet-hooks ]]; then printf '%s' "\$refs" | "\$h" "\$@"; fi
 EOF
   chmod +x "$hooks/pre-push.new" && mv -f -- "$hooks/pre-push.new" "$hooks/pre-push" || exit 2
   if ! git -C "$top" config extensions.worktreeConfig true ||
      ! git -C "$top" config --worktree core.hooksPath "$hooks"; then
     err "push-guard: could not set core.hooksPath for $top"; exit 2
   fi
+  # The wrappers' fast path trusts .prev while no config file is newer than it.
+  touch -- "$hooks/.prev"
   flog INFO "push guard installed" worktree="$top"
   printf 'push guard on in %s\n' "$top"
 }

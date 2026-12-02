@@ -239,8 +239,11 @@ repo's shared config; Antigravity IDE and libgit2 before 1.8 have choked on it
 ([report](https://discuss.ai.google.dev/t/antigravity-agent-becomes-unresponsive-in-repositories-with-extensions-worktreeconfig-in-git-config/137358)),
 while the agy CLI runs there. It checks PRs on the repo it
 pushes to, so a push to a fork's branch is not checked against the upstream PR.
-The repo's other hooks are wrapped when it installs: run `install` again after
-the repo adds a hook. It refuses to install in a bare repo with worktrees
+Each client hook a git command runs has a wrapper that finds the repo's hook as
+it runs (POSIX sh, reading the folder install found while no git config file
+changed: about 1.5 ms a hook), so a hook or hooks path the repo adds later is
+followed; only `reference-transaction` and `post-index-change`, which fire on
+every ref or index write, need `install` again once the repo adds them. It refuses to install in a bare repo with worktrees
 (`core.bare=true` in the shared config), where a per-worktree hooks path would
 break every worktree.
 

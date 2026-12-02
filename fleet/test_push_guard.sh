@@ -195,6 +195,21 @@ mkdir -p "$work/latew/.githooks"; printf '#!/bin/sh\necho later-path-ran\n' >"$w
 git -C "$work/late" config core.hooksPath .githooks
 check "  a core.hooksPath set after install is followed" "$(git -C "$work/latew" commit --allow-empty -m y 2>&1 | grep -c later-path-ran)" "1"
 
+# Once a config file changes, the wrappers find the folder as install does: a
+# worktree-scoped one it replaced, a ~ path (review 10's mutants: both passed before).
+git init -q "$work/slow"; git -C "$work/slow" commit -q --allow-empty -m b; git -C "$work/slow" worktree add -q "$work/sloww"
+git -C "$work/sloww" config extensions.worktreeConfig true
+git -C "$work/sloww" config --worktree core.hooksPath .wt-hooks
+mkdir -p "$work/sloww/.wt-hooks"; printf '#!/bin/sh\necho wt-scoped-ran\n' >"$work/sloww/.wt-hooks/pre-commit"; chmod +x "$work/sloww/.wt-hooks/pre-commit"
+bash "$PG" install "$work/sloww" >/dev/null 2>&1
+touch -d '+5 seconds' "$work/slow/.git/config"
+check "  a worktree-scoped hooks folder the guard replaced still runs after a config change" "$(git -C "$work/sloww" commit --allow-empty -m s 2>&1 | grep -c wt-scoped-ran)" "1"
+git -C "$work/slow" worktree add -q "$work/sloww2"; bash "$PG" install "$work/sloww2" >/dev/null 2>&1
+mkdir -p "$HOME/.th"; printf '#!/bin/sh\necho tilde-ran\n' >"$HOME/.th/pre-commit"; chmod +x "$HOME/.th/pre-commit"
+# shellcheck disable=SC2088 # git expands the ~, not the shell
+git -C "$work/slow" config core.hooksPath '~/.th'
+check "  a ~ hooks path set after install runs from the home folder" "$(git -C "$work/sloww2" commit --allow-empty -m t 2>&1 | grep -c tilde-ran)" "1"
+
 echo "GitHub remote URLs in every form are checked (#596 review r2)"
 for u in https://github.com/o/r https://github.com/o/r.git https://github.com/o/r/ https://github.com/o/r.git/ \
   ssh://git@github.com/o/r.git ssh://git@github.com:22/o/r.git git@github.com:o/r.git git@github.com:123/r.git https://tok@github.com/o/r https://GitHub.com/o/r.git/; do
