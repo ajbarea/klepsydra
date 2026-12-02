@@ -151,14 +151,17 @@ test("on the phone only the intended data-phone actions show", () => {
   );
   // Needs you reads a file the phone server does not serve: its pill and tab stay off the phone.
   for (const b of buttons.filter((x) => /id="needs-pill"|data-view="needs"/.test(x))) assert.doesNotMatch(b, /data-phone/);
-  // Today's buttons: every one it makes is listed here, so a new one fails
-  // until someone decides whether it only looks (viewButton, on the phone) or
-  // acts (el, off it). Answer opens a terminal: the app's, never the phone's.
+  // Today's buttons: each call that makes one is listed here, and the phone
+  // mark is set in one place, so a new button fails until someone decides
+  // whether it only looks (viewButton, on the phone) or acts (el, off it).
+  // Answer opens a terminal: the app's, never the phone's.
   const clock = read("src/fleet/clock.js");
   assert.match(clock, /const viewButton = \(cls, text\) => \{ const b = el\("button", cls, text\); b\.type = "button"; b\.dataset\.phone = ""; return b; \};/);
-  assert.deepEqual([...clock.matchAll(/el\("button", ("[^"]*"|null)/g)].map((m) => m[1]), ['"answer"'], "only Answer is a plain button");
-  assert.deepEqual([...clock.matchAll(/viewButton\(("[^"]*"|null)/g)].map((m) => m[1]), ['"src"', '"more"', '"answer is-quiet"', "null", '"x"']);
-  assert.doesNotMatch(clock, /createElement\("button"\)|dataset\.phone = ""[^;]*;[^\n]*answer"/);
+  // Every way to make or mark a button, whatever its arguments or quotes.
+  const args = (re) => [...clock.matchAll(re)].map((m) => (m[1] ?? "").trim());
+  assert.deepEqual(args(/\bel\(\s*["'`]button["'`]\s*(?:,\s*([^,)]*))?/g), ["cls", '"answer"'], "only Answer (and viewButton itself) is a plain button");
+  assert.deepEqual(args(/\bviewButton\(\s*([^,)]*)/g), ['"src"', '"more"', '"answer is-quiet"', "null", '"x"']);
+  assert.equal([...clock.matchAll(/dataset\.phone\b|["'`]data-phone["'`]|\[["'`]phone["'`]\]|createElement\(/g)].length, 2, "the mark is set in viewButton alone; buttons are made by el alone");
   for (const action of ['id="new-session"', 'class="jump"', 'class="clear"', 'class="menu"', 'data-act="interrupt"', 'data-act="end"', 'class="undo"', 'class="end-confirm"', 'id="ledger-open"', 'class="chip"']) {
     const b = buttons.find((x) => x.includes(action));
     assert.ok(b, `${action} found`);

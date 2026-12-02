@@ -386,7 +386,6 @@ function fillSide() {
     } else if (row.kind === "river" || row.kind === "headless") {
       const r = row.ref;
       const s = viewButton("src");
-      s.type = "button";
       s.style.setProperty("--acc", r.accent);
       s.setAttribute("aria-pressed", String(S.pinned === r.key));
       s.dataset.key = r.key;
@@ -403,7 +402,6 @@ function fillSide() {
         t.append(el("span", "sub", `${r.runs.length} runs: ${fc.api} API jobs, ${fc.agy} agy, ${fc.copilot} Copilot`));
         // a sibling button, never nested in the pin button
         const more = viewButton("more", S.expanded ? (S.phone ? "Fold" : "Fold runs") : (S.phone ? "Show" : `Show ${r.runs.length} runs`));
-        more.type = "button";
         more.setAttribute("aria-expanded", String(S.expanded));
         more.setAttribute("aria-label", S.expanded ? "Fold the headless runs into one river" : `Show all ${r.runs.length} headless runs`);
         more.addEventListener("click", () => { S.expanded = !S.expanded; layout(); kick(); queueMicrotask(() => $("button.more")?.focus()); });
