@@ -43,7 +43,7 @@ case $(cat "$REC/gh-mode" 2>/dev/null) in
   hang) exec sleep 30 ;;
 esac
 case $1 in
-  label) [[ -f $REC/label-exists ]] && { echo 'HTTP 422: Label already exists' >&2; exit 1; }; exit 0 ;;
+  label) [[ -f $REC/label-exists && " $* " != *" --force "* ]] && { echo 'HTTP 422: Label already exists' >&2; exit 1; }; exit 0 ;;
   pr) [[ $2 == edit ]] && exit 0 ;;
 esac
 b="" r=""; while (( $# )); do case $1 in --head) b=$2; shift ;; -R) r=$2; shift ;; esac; shift; done
@@ -195,10 +195,10 @@ git init -q "$work/fresh"
 : >"$REC/gh-calls"
 out=$(cd "$work/fresh" && bash "$PG" handoff 12 -R o/r 2>&1); rc=$?
 check "handoff makes the label, labels the PR and says so" "$rc $(has "$out" 'PR #12 labelled in-review')" "0 yes"
-check "  gh: label create in-review, then pr edit --add-label in-review" \
-  "$(grep -o '^label create in-review -R o/r\|^pr edit 12 -R o/r --add-label in-review' "$REC/gh-calls" | tr '\n' '|')" \
-  "label create in-review -R o/r|pr edit 12 -R o/r --add-label in-review|"
-check "  and turns the guard on where it runs" "$(git -C "$work/fresh" config core.hooksPath)" "$(git -C "$work/fresh" rev-parse --absolute-git-dir)/fleet-hooks"
+check "  gh: label create in-review --force, then pr edit --add-label in-review" \
+  "$(grep -o '^label create in-review -R o/r --force\|^pr edit 12 -R o/r --add-label in-review' "$REC/gh-calls" | tr '\n' '|')" \
+  "label create in-review -R o/r --force|pr edit 12 -R o/r --add-label in-review|"
+check "  and leaves the reviewer's own pushes alone (no guard where it runs)" "$(git -C "$work/fresh" config core.hooksPath || echo unset)" "unset"
 touch "$REC/label-exists"
 check "a label that exists already is fine" "$(cd "$work/fresh" && bash "$PG" handoff 12 -R o/r >/dev/null 2>&1; echo $?)" "0"
 echo fail >"$REC/gh-mode"
@@ -206,6 +206,27 @@ check "a failed label is an error" "$(cd "$work/fresh" && bash "$PG" handoff 12 
 1"
 rm -f "$REC/gh-mode" "$REC/label-exists"
 check "a PR that is not a number is refused" "$(bash "$PG" handoff x 2>/dev/null; echo $?)" "2"
+
+echo "a free engine's pre-tool hook turns the guard on before its push (#596 review: enforced, not a rule)"
+# fleet stub: `fleet push-guard ...` runs the push-guard under test.
+printf '#!/usr/bin/env bash\n[[ $1 == push-guard ]] || exit 9\nshift; exec bash %q "$@"\n' "$PG" >"$work/bin/fleet"
+chmod +x "$work/bin/fleet"
+git -C "$r" worktree add -q -b w2 "$work/wt2" feat
+git -C "$r" worktree add -q -b w3 "$work/wt3" feat
+gate() { # PAYLOAD [FLEET CMD]: pr_gate_payload's answer for agy
+  ( KLEPSYDRA_FLEET_CMD=${2:-$work/bin/fleet}; . "$here/../hooks/klepsydra-pr-gate.sh"; pr_gate_payload agy "$1" )
+}
+hp() { git -C "$1" config --worktree --get core.hooksPath || echo unset; }
+pl() { jq -cn --arg c "$1" --arg d "$2" '{toolInput: {CommandLine: $c}, cwd: $d}'; } # COMMAND CWD
+check "a git push call: no deny, and the guard is on in its worktree" "[$(gate "$(pl 'git push origin HEAD:feat' "$work/wt2")")] $(hp "$work/wt2")" "[] $(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks"
+check "  so that push, to a branch in review, is refused" "$(touch "$REC/review-feat"; git -C "$work/wt2" push origin HEAD:feat >/dev/null 2>&1; echo $?)" "1"
+check "an edit whose text says git push installs nothing" \
+  "[$(gate "$(jq -cn --arg d "$work/wt3" '{toolInput: {file_path: "x.md", content: "git push origin feat"}, cwd: $d}')")] $(hp "$work/wt3")" "[] unset"
+check "a command without push installs nothing" "[$(gate "$(pl 'git status' "$work/wt3")")] $(hp "$work/wt3")" "[] unset"
+check "a push from outside any repo is no business of the guard" "[$(gate "$(pl 'git push' "$work/home")")]" "[]"
+out=$(gate "$(pl 'cd x && git push' "$work/wt3")" /bin/false)
+check "when the guard cannot be turned on, the push is denied and says why" "$(has "$out" "push guard could not be turned on in $work/wt3") $(hp "$work/wt3")" "yes unset"
+check "a guard already on is not installed again" "$(touch "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker"; gate "$(pl 'git push' "$work/wt2")" /bin/false; ls "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker")" "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))

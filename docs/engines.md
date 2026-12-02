@@ -184,15 +184,18 @@ A free-engine worker that opened a PR kept pushing rebases and commits to it
 while an Opus reviewer was fixing it (#538, #539): the reviewer's push was
 rejected, and a force push would have dropped the worker's commit. So:
 
-1. **Guard on.** The worker runs `fleet push-guard install` in its worktree
-   right after making it (`fleet/brief-tail.md` says so). That sets
-   `core.hooksPath` for that worktree only (`git config --worktree`) to a hooks
-   folder in the worktree's own git folder, whose `pre-push` runs the guard and
-   then the repo's own `pre-push`; the repo's other hooks are wrapped in.
-2. **Handoff.** Once the PR is open and green, the worker runs
-   `fleet push-guard handoff <PR> -R <owner/repo>`: it installs the guard if it
-   was not, makes the `in-review` label if the repo lacks it, and adds it to
-   the PR.
+1. **Guard on.** Before a free engine (agy, Copilot) runs a shell command
+   that names `git` and `push`, its pre-tool hook (`hooks/klepsydra-pr-gate.sh`)
+   runs `fleet push-guard install` in the call's working folder unless the guard
+   is on there already. That sets `core.hooksPath` for that worktree only
+   (`git config --worktree`) to a hooks folder in the worktree's own git folder,
+   whose `pre-push` runs the guard and then the repo's own `pre-push`; the
+   repo's other hooks are wrapped in. When it cannot turn the guard on, the call
+   is denied with the reason. The worker does nothing.
+2. **Handoff.** The reviewer, on taking a PR up, runs
+   `fleet push-guard handoff <PR> -R <owner/repo>`: it makes or refreshes the
+   `in-review` label (`gh label create --force`) and adds it to the PR. Claude
+   sessions have no such hook, so the reviewer's own worktree stays unguarded.
 3. **Refusal.** git hands the `pre-push` hook the remote branches a push would
    update, however the push was spelled (`HEAD`, `src:dst`, `-u`, `-o X`,
    several refspecs, a deletion). For each one on a GitHub remote the guard asks
@@ -205,9 +208,9 @@ rejected, and a force push would have dropped the worker's commit. So:
    branch back to the worker.
 
 The guard is a client-side hook: it stops a worker that follows its brief, not
-one set on getting round it (`--no-verify`, another clone). It guards only
-worktrees where `install` or `handoff` ran, so a label added by hand reaches a
-worker only if its worktree has the guard already. It checks PRs on the repo it
+one set on getting round it (`--no-verify`, another clone). The hook installs
+in the folder the call starts in, so `git -C other push` or `cd other && git
+push` from a folder outside the worktree is not guarded until a push runs there. It checks PRs on the repo it
 pushes to, so a push to a fork's branch is not checked against the upstream PR.
 The repo's other hooks are wrapped when it installs: run `install` again after
 the repo adds a hook. It refuses to install in a bare repo with worktrees

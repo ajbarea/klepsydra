@@ -5,9 +5,8 @@
 #   fleet push-guard install [DIR]   in the worktree holding DIR (default: here),
 #                                    every git push first runs this guard
 #   fleet push-guard handoff PR [-R OWNER/REPO]
-#                                    hand PR to review: label it in-review (the
-#                                    label is made if the repo lacks it), and
-#                                    install the guard here
+#                                    the reviewer, on taking PR up: label it
+#                                    in-review (made if the repo lacks it)
 #   fleet push-guard hook REMOTE URL the pre-push hook itself (git runs it)
 # The hook reads the refs git is about to update from stdin (git's pre-push
 # format, `<local ref> <local sha> <remote ref> <remote sha>` a line), so every
@@ -21,8 +20,10 @@
 # `git config --worktree`): the main checkout and the reviewer's worktrees keep
 # their hooks. Its hooks folder sits in the worktree's own git folder, wraps the
 # hooks the repo used before, and its pre-push runs the repo's own pre-push after
-# the guard. A client-side hook stops a worker following its brief, not one set on
-# getting round it (--no-verify).
+# the guard. A free engine's pre-tool hook (hooks/klepsydra-pr-gate.sh) runs
+# install before any git push it makes, so no worker has to remember it. A
+# client-side hook stops a worker following its brief, not one set on getting
+# round it (--no-verify).
 set -uo pipefail
 FLEET_TARGET=fleet::push-guard
 here=$(dirname "$(readlink -f "$0")")
@@ -34,7 +35,7 @@ LABEL_COLOR=d93f0b
 LABEL_DESC="Handed to review: the reviewer is the branch's only writer (klepsydra#596)"
 GH=${FLEET_GH:-gh}
 ASK=${FLEET_PUSH_GUARD_TIMEOUT:-30}
-usage() { sed -n '5,11p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '5,10p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # OWNER/REPO for a GitHub remote URL (https, ssh with or without a port, scp
 # form, trailing slashes, any case: GitHub's are case-blind), else nothing.
@@ -137,14 +138,13 @@ handoff() { # PR [-R OWNER/REPO]
     '') ;;
     *) usage ;;
   esac
-  # Install first: a label on a branch whose worker can still push is the race.
-  install . || exit
+  # The label, made or refreshed (--force: no parsing of an "already exists").
   local out
-  out=$("$GH" label create "$LABEL" "${repo[@]}" --color "$LABEL_COLOR" --description "$LABEL_DESC" 2>&1) ||
-    grep -qi 'already exists' <<<"$out" || { err "push-guard: could not make label $LABEL: $out"; exit 1; }
+  out=$("$GH" label create "$LABEL" "${repo[@]}" --force --color "$LABEL_COLOR" --description "$LABEL_DESC" 2>&1) ||
+    { err "push-guard: could not make label $LABEL: $out"; exit 1; }
   "$GH" pr edit "$pr" "${repo[@]}" --add-label "$LABEL" >/dev/null || { err "push-guard: could not label PR #$pr $LABEL"; exit 1; }
   flog INFO "PR handed to review" pr="$pr" label="$LABEL"
-  printf 'PR #%s labelled %s: from now on only its reviewer pushes to it\n' "$pr" "$LABEL"
+  printf 'PR #%s labelled %s: from now on only its reviewer pushes to it (remove the label to hand it back)\n' "$pr" "$LABEL"
 }
 
 case ${1:-} in

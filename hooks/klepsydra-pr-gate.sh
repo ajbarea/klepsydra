@@ -8,6 +8,8 @@
 #   klepsydra-pr-gate.sh ENGINE < PAYLOAD   Copilot CLI's preToolUse hook: prints
 #                                           the engine's deny decision, or nothing
 # klepsydra-engine.sh sources it for agy, whose PreToolUse hook feeds the card too.
+# Before a call that may run git push it also turns on the pre-push guard in the
+# call's worktree (push_guard_ensure, klepsydra#596).
 
 # What a shell command does about PRs, read as bash splits it: api-write,
 # create-unlabelled, create-labelled or none, the worst of its commands, on any
@@ -466,8 +468,31 @@ pr_decision() {
   fi
 }
 
+# push_guard_ensure PAYLOAD: before a call that may run git push, the pre-push
+# guard (klepsydra#596, `fleet push-guard install`) is on in the worktree the
+# call runs in, so a worker never has to remember it and a branch in review
+# refuses its push. Prints the reason to deny when it cannot be turned on there;
+# a call that names no push costs nothing.
+push_guard_ensure() {
+  [[ $1 == *git* && $1 == *push* ]] || return 0
+  command -v jq >/dev/null 2>&1 || { echo "jq is not installed, so the push guard cannot read where this call runs (klepsydra#596)"; return 0; }
+  local cmd cwd out
+  # Only a shell command that names git and push: an edit's text does not.
+  cmd=$(pr_payload_command "$1")
+  [[ $cmd == *git* && $cmd == *push* ]] || return 0
+  cwd=$(jq -r '(.cwd // .workingDirectory // (.workspacePaths[0]?) // "") | if type == "string" then . else "" end' <<<"$1" 2>/dev/null)
+  [[ -n $cwd && -d $cwd ]] || cwd=$PWD
+  git -C "$cwd" rev-parse --git-dir >/dev/null 2>&1 || return 0
+  [[ $(git -C "$cwd" config --worktree --get core.hooksPath 2>/dev/null) == "$(git -C "$cwd" rev-parse --absolute-git-dir 2>/dev/null)/fleet-hooks" ]] && return 0
+  out=$(timeout 10 "${KLEPSYDRA_FLEET_CMD:-$HOME/.local/bin/fleet}" push-guard install "$cwd" 2>&1) ||
+    echo "the push guard could not be turned on in $cwd ($(head -c 200 <<<"$out" | tr '\n' ' ')), so no push runs from there; report it (klepsydra#596)"
+}
+
 # pr_gate_payload ENGINE PAYLOAD: the reason to deny the payload's call, or nothing.
 pr_gate_payload() {
+  local why
+  why=$(push_guard_ensure "$2")
+  [[ -z $why ]] || { echo "$why"; return 0; }
   pr_maybe "$2" || return 0
   if ! command -v jq >/dev/null 2>&1; then
     # No jq, no reading the payload: a call that names a PR is held.
