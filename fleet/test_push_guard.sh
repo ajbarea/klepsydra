@@ -454,5 +454,32 @@ check "a push the scanner cannot read (no python3) is denied" \
   "$(has "$( . "$here/../hooks/klepsydra-pr-gate.sh"; pr_scan() { return 1; }; pr_gate_payload agy "$(pl 'git push' "$work/wt2")")" 'could not be read for the push guard')" "yes"
 check "a guard already on is not installed again" "$(touch "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker"; gate "$(pl 'git push' "$work/wt2")" /bin/false; ls "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker")" "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker"
 
+echo "refuse checkout -B / switch -C / branch -f on a branch another worktree has checked out (#679)"
+git -C "$r" worktree add -q -b bm-own "$work/bm-own" feat
+git -C "$r" worktree add -q --detach "$work/bm-rev" feat
+for c in \
+  'git checkout -B bm-own origin/bm-own' \
+  'git checkout -Bbm-own origin/bm-own' \
+  'git switch -C bm-own origin/bm-own' \
+  'git switch --force-create=bm-own origin/bm-own' \
+  'git branch -f bm-own origin/bm-own' \
+  'git branch --force bm-own origin/bm-own'; do
+  out=$(gate "$(pl "$c" "$work/bm-rev")")
+  check "  refused in another worktree: $c" \
+    "$(has "$out" "checked out in another worktree ($work/bm-own)") $(has "$out" "Work detached") $(has "$out" "git push --force-with-lease origin HEAD:bm-own")" \
+    "yes yes yes"
+done
+check "  refused via git -C from outside" \
+  "$(has "$(gate "$(pl "git -C $work/bm-rev checkout -B bm-own" "$work/home")")" "checked out in another worktree")" "yes"
+check "  refused via cd from outside" \
+  "$(has "$(gate "$(pl "cd $work/bm-rev && git switch -C bm-own" "$work/home")")" "checked out in another worktree")" "yes"
+check "  allowed on the worktree's own branch" "[$(gate "$(pl 'git checkout -B bm-own' "$work/bm-own")")]" "[]"
+git -C "$r" branch -q bm-free feat
+for c in 'git checkout -B bm-free' 'git checkout -b bm-own' 'git switch -c bm-own' 'git branch -D bm-own' 'echo "git checkout -B bm-own"'; do
+  check "  allowed when safe or not a force-move: $c" "[$(gate "$(pl "$c" "$work/bm-rev")")]" "[]"
+done
+check "brief-tail names the detached review workflow (#679)" \
+  "$(grep -c 'klepsydra#679.*git push --force-with-lease origin HEAD:<branch>' "$here/brief-tail.md")" "1"
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))
