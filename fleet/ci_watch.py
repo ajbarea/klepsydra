@@ -747,7 +747,7 @@ def record_backlog_history(
                 type(row.get(key)) is not int or row[key] < 0 for key in metrics
             ):
                 raise ValueError("invalid backlog sample")
-        except (AttributeError, UnicodeError, json.JSONDecodeError, TypeError, ValueError) as e:
+        except (AttributeError, RecursionError, UnicodeError, json.JSONDecodeError, TypeError, ValueError) as e:
             event(
                 logging.WARNING,
                 "backlog history line skipped",
@@ -757,15 +757,12 @@ def record_backlog_history(
             rewrite = True
             continue
         rows.append({key: row[key] for key in ("ts", *metrics)})
-    # 90 days back from now, unless that would prune every sample (a clock
-    # stepped far forward): then from the newest. A sample from a clock now
-    # behind it is kept, unused, until the clock passes it.
-    newest = max((row["ts"] for row in rows), default=now)
-    cutoff = now - BACKLOG_KEEP_S
-    if newest < cutoff:
-        cutoff = newest - BACKLOG_KEEP_S
+    # A sample more than one interval ahead of the clock came from a clock that
+    # ran ahead, and goes; a nearer one (a small step back) is kept, unused,
+    # until the clock passes it. The file holds 90 days' worth of samples by
+    # count, the oldest going first, so no clock step can empty it.
     for row in rows:
-        if row["ts"] < cutoff:
+        if row["ts"] > now + BACKLOG_SAMPLE_S:
             rewrite = True
             continue
         history.append(row)
@@ -797,6 +794,10 @@ def record_backlog_history(
         or now - past[-1]["ts"] >= BACKLOG_SAMPLE_S
     ):
         history.append({"ts": now} | {key: backlog[key] for key in metrics})
+        rewrite = True
+    if len(history) > BACKLOG_KEEP_S // BACKLOG_SAMPLE_S:
+        history.sort(key=lambda row: row["ts"])
+        history = history[-(BACKLOG_KEEP_S // BACKLOG_SAMPLE_S):]
         rewrite = True
 
     if rewrite:

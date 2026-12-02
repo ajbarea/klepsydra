@@ -302,7 +302,7 @@ class Backlog(unittest.TestCase):
             {"issues": 1, "prs": 1, "queue": 1, "yours": 1, "window_s": 86460},
         )
 
-    def test_history_drops_samples_older_than_ninety_days_and_computes_24h_change(self):
+    def test_history_computes_24h_change_and_keeps_older_samples_under_the_cap(self):
         now = 1_800_000_000
         path = TMP / "backlog.jsonl"
         old = {"ts": now - 91 * 86400, "issues": 99, "prs": 99, "queue": 99, "yours": 99}
@@ -317,7 +317,7 @@ class Backlog(unittest.TestCase):
             {"issues": 2, "prs": 2, "queue": -1, "yours": -2, "window_s": 86460},
         )
         rows = [json.loads(line) for line in path.read_text().splitlines()]
-        self.assertEqual([row["ts"] for row in rows], [before["ts"], now])
+        self.assertEqual([row["ts"] for row in rows], [old["ts"], before["ts"], now])
         self.assertEqual(
             {key: rows[-1][key] for key in current},
             current,
@@ -451,8 +451,20 @@ class Backlog(unittest.TestCase):
         )
 
         rows = [json.loads(line) for line in path.read_text().splitlines()]
-        # Kept, unused, from a clock now behind it; the new sample still lands.
-        self.assertEqual(sorted(row["ts"] for row in rows), [now, now + 86400])
+        # A day ahead: written by a clock that ran ahead, so it goes.
+        self.assertEqual([row["ts"] for row in rows], [now])
+
+    def test_a_sample_a_little_ahead_is_kept_unused_and_new_samples_land(self):
+        now = 1_800_000_000
+        path = TMP / "backlog-near-future.jsonl"
+        near = {"ts": now + 300, "issues": 1, "prs": 2, "queue": 3, "yours": 4}
+        before = {"ts": now - 3600, "issues": 1, "prs": 2, "queue": 3, "yours": 4}
+        path.write_text(f"{json.dumps(before)}\n{json.dumps(near)}\n")
+        ci_watch.record_backlog_history(
+            path, {"issues": 2, "prs": 3, "queue": 4, "yours": 5}, now
+        )
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        self.assertEqual(sorted(row["ts"] for row in rows), [now - 3600, now, now + 300])
 
     def test_a_clock_stepped_far_forward_keeps_the_history(self):
         now = 1_800_000_000
@@ -462,11 +474,38 @@ class Backlog(unittest.TestCase):
             for h in range(48)
         ]
         path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        jumped = now + 100 * 86400
+        for t in (jumped, jumped + 120, jumped + 3700):  # passes while the clock is ahead
+            ci_watch.record_backlog_history(
+                path, {"issues": 2, "prs": 2, "queue": 2, "yours": 2}, t
+            )
+        self.assertEqual(len(path.read_text().splitlines()), 50)
+        # The clock comes back: what it wrote while ahead goes, the history stays.
         ci_watch.record_backlog_history(
-            path, {"issues": 2, "prs": 2, "queue": 2, "yours": 2}, now + 100 * 86400
+            path, {"issues": 3, "prs": 3, "queue": 3, "yours": 3}, now + 120
         )
-        kept = [json.loads(line) for line in path.read_text().splitlines()]
-        self.assertEqual(len(kept), 49)
+        kept = [json.loads(line)["ts"] for line in path.read_text().splitlines()]
+        self.assertEqual((len(kept), max(kept)), (48, now))
+
+    def test_the_history_holds_ninety_days_of_samples_by_count(self):
+        now = 1_800_000_000
+        path = TMP / "backlog-cap.jsonl"
+        cap = ci_watch.BACKLOG_KEEP_S // ci_watch.BACKLOG_SAMPLE_S
+        path.write_text("".join(
+            json.dumps({"ts": now - h * 3600, "issues": 1, "prs": 1, "queue": 1, "yours": 1}) + "\n"
+            for h in range(cap + 5, 0, -1)
+        ))
+        ci_watch.record_backlog_history(path, {"issues": 2, "prs": 2, "queue": 2, "yours": 2}, now)
+        kept = [json.loads(line)["ts"] for line in path.read_text().splitlines()]
+        self.assertEqual((len(kept), kept[0], kept[-1]), (cap, now - (cap - 1) * 3600, now))
+
+    def test_a_line_nested_past_the_parser_costs_only_itself(self):
+        now = 1_800_000_000
+        path = TMP / "backlog-deep.jsonl"
+        path.write_text("[" * 200_000 + "\n")
+        with self.assertLogs(ci_watch.log, "WARNING"):
+            ci_watch.record_backlog_history(path, {"issues": 2, "prs": 2, "queue": 2, "yours": 2}, now)
+        self.assertEqual(len(path.read_text().splitlines()), 1)
 
     def test_one_damaged_line_costs_only_itself(self):
         now = 1_800_000_000

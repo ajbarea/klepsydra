@@ -55,7 +55,7 @@ and open PRs across the active repos (a repo's `open_issues_count` less its
 open PRs), the 📋 items in the briefing's queue.md, and AJ's 📋 to-dos in
 needs-you.md, each with its change over about 24 hours. It opens a table of
 issues and PRs per repo. The watcher keeps one complete sample an hour in
-`backlog.jsonl` in the app data folder, 90 days of them; the change compares
+`backlog.jsonl` in the app data folder, 90 days' worth by count (a clock step never empties it); the change compares
 with the newest sample 24 to 26 hours old. A pass that could not read every
 repo or both briefing files shows `?` for what it lacks and withholds every
 change, as does a stale reading.
