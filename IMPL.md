@@ -1,34 +1,37 @@
-# IMPL: #533 show when an agent holds the shared browser (PR #556, branch feat/browser-in-use-533)
-
-Issue #533. Opus redesign to the smaller design in
-https://github.com/ajbarea/klepsydra/pull/556#issuecomment-7182947522;
-rebased as one commit on main 12-02, reviewed by a fresh Opus reader.
+<!-- budget: 180 words -->
+# IMPL: #642 backlog counts on the wall
 
 ## Slice
-Card shows a **browser** chip while the session's file mark is "used" or
-"open". Fleet hook (PostToolUse, `mcp__*playwright*__browser_*`) marks
-"used"; `klepsydra-browser.sh` confirms "open" once it sees that claude's own
-mcp-chrome Chrome, marks "closed" when it goes. `--pre-tool` never blocks:
-when a confirmed window closed under the caller it adds a note once, exit 0.
+Show active sister-repo issue and PR totals, queue and AJ-to-do counts, and
+24-hour changes on the wall. The popover lists per-repo issue and PR counts.
+The hourly history lives in the app data folder and keeps 90 days.
 
 ## Done
-- Fleet hook marks; `reconcile` decides every mark under the fleet lock;
-  `--sync` from each resume pass; `--pre-tool` builtins-only until a mark.
-- `fleet install` registers `--pre-tool || true` once the copy matches; keeps
-  symlink and mode; refuses empty or unparseable settings.
-- Resume unit carries WSL_DISTRO_NAME (12-02 review Blocking: without it
-  `--sync` skipped every session, since the files carry the hook's distro).
-- doctor: holder name, per-account "browser hook" line. Rust `browser: bool`.
-- 12-02 checks: doctor shard 193/0, hooks/test_fleet.sh 691/0,
-  hooks/test_browser.sh 92/0, cargo test -p klepsydra-fleet 473/0,
-  test_wall_browser browser_chip chip_name 5/0, node fleet-model 81/0.
-  Pre-tool cost: 1 exec, 4 ms unmarked; 6-7 execs, under 30 ms marked.
+- Read `open_issues_count` and the existing open-PR response for each repo;
+  paginate beyond 100 PRs; unread repos stay skipped and logged, with fleet
+  totals and trends withheld until the next complete poll.
+- Count top-level hyphenated and numbered `📋` items in `queue.md` and
+  `needs-you.md` under the configured briefing folder.
+- Add hourly totals to `backlog.jsonl`, trim old entries, and derive changes
+  from a complete sample near 24 hours old; expose the actual sample interval
+  so the wall does not overstate the trend window. Repo or briefing read
+  failures, including invalid UTF-8, withhold trends; malformed history is
+  logged and rebuilt without a trend. Stale readings label their age and
+  withhold trends.
+- Pass only bounded backlog totals and repo rows through Rust to the wall and
+  phone. Show the change line and the per-repo table without new colors.
+- Watcher, JavaScript wall/phone, and Rust fleet tests pass; mutation checks
+  trip on the pagination, incomplete-state, trend-window, and item-format
+  guards.
 
 ## Next
-1. CI green on the pushed head; verify pass on the 12-02 fixes.
-2. Merge; `fleet install` (unit + hook); live: chip on a real card during a
-   Playwright call, `fleet doctor` "browser hook" ok on both accounts.
+Commit and push the branch, then open the assigned PR with the verified live
+counts and clear separation between live checks and tests. Wait for CI green,
+write the orchestrator report and send it; do not merge.
 
 ## Verify
-`make test-fleet FLEET_SHARD=doctor`, `bash hooks/test_browser.sh`,
-`bash hooks/test_fleet.sh` (heavy lock), `cargo test -p klepsydra-fleet`.
+`uv run --no-project --with pytest pytest fleet/test_ci_watch.py -q`;
+`uvx ruff check`; `node --test src/*.test.js`;
+`cargo test -p klepsydra-fleet`; isolated live poll: 15/15 repos, 388 issues,
+45 PRs, 16 queue items and 19 to-dos. Wall browser suite did not complete;
+phone suite failures were reproduced on `origin/main`.

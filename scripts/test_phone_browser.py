@@ -385,6 +385,19 @@ def main() -> int:
                 href = page.evaluate("document.querySelector('#ci .ci-head')?.getAttribute('href')")
                 run.check(href == "https://github.com/ajbarea/pharos/actions/runs/5", "on the phone the run is a link", href)
                 page.keyboard.press("Escape")
+                # The backlog line (#642): its longest label wraps inside the phone's width.
+                (pathlib.Path(tmp) / "klepsydra" / "ci.json").write_text(json.dumps({
+                    "v": 1, "observed_at": int(time.time()), "repos": 14, "dependabot": [], "errors": [], "red": [],
+                    "backlog": {"issues": 388, "prs": 45, "queue": 16, "yours": 19, "unread": 0, "complete": True,
+                                "changes": {"issues": -2, "prs": 1, "queue": None, "yours": 0, "window_s": 86460},
+                                "repos": [{"repo": "a-repository-name-long-enough-to-need-breaking-somewhere", "issues": 3, "prs": 1}]},
+                }))
+                shown = wait_until(page, "!document.getElementById('backlog-open').hidden", 10)
+                bl = page.evaluate("""() => { const b = document.getElementById('backlog-open'), r = b.getBoundingClientRect();
+                  return { right: Math.round(r.right), vw: document.documentElement.clientWidth, h: r.height,
+                    hscroll: document.documentElement.scrollWidth - document.documentElement.clientWidth }; }""")
+                run.check(shown and bl["right"] <= bl["vw"] and bl["hscroll"] <= 0 and bl["h"] >= 44,
+                          "the backlog line fits the phone's width, at least 44 px tall", bl)
                 (pathlib.Path(tmp) / "klepsydra" / "ci.json").unlink()
                 gone = wait_until(page, "document.getElementById('ci-open').hidden", 15)
                 run.check(gone, "once ci.json is gone the phone hides the button", gone)

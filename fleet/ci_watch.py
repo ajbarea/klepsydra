@@ -47,6 +47,7 @@ RED = ("failure", "timed_out", "startup_failure")
 DECISIVE = RED + ("success",)
 KEEP_REPORTS_S = 14 * 86400
 POLL_S = 120
+PULLS_PER_PAGE = 100
 DEPENDABOT = "dependabot[bot]"
 HOME = Path.home()
 STATE = Path(os.environ.get("FLEET_STATE", HOME / ".local/state/fleet-orchestrator"))
@@ -60,9 +61,13 @@ TECHNE_TOML = Path(os.environ.get("TECHNE_TOML", HOME / ".claude/techne.toml"))
 # the WSL clone for a bare run.
 BRIEFING = Path(os.environ.get("FLEET_BRIEFING") or "/mnt/c/Users/ajbar/fleet-briefing")
 QUEUE = Path(os.environ.get("FLEET_QUEUE", BRIEFING / "needs-you.md"))
+BACKLOG_QUEUE = BRIEFING / "queue.md"
 SWEEP_HOUR = int(os.environ.get("CI_SWEEP_HOUR", "6"))
 ESCALATE_S = int(os.environ.get("CI_ESCALATE_S", "1800"))
 ALERTS_MAX = 1 << 20
+BACKLOG_KEEP_S = 90 * 86400
+BACKLOG_SAMPLE_S = 3600
+BACKLOG_TREND_S = 24 * 3600
 BOOT_ID = Path(os.environ.get("FLEET_BOOT_ID", "/proc/sys/kernel/random/boot_id"))
 
 log = logging.getLogger("fleet::ci")
@@ -107,6 +112,23 @@ def sisters(toml: Path) -> tuple[str, list[str]]:
     return data["github_user"], [
         s["name"] for s in data.get("sisters", []) if s.get("status") == "active"
     ]
+
+
+def count_briefing_items(path: Path) -> int | None:
+    """Count top-level marked backlog items, or log and leave the count unknown."""
+    try:
+        return sum(
+            line.startswith("- 📋") or re.match(r"\d+\. 📋", line) is not None
+            for line in path.read_text(encoding="utf-8").splitlines()
+        )
+    except (OSError, UnicodeError) as e:
+        event(
+            logging.WARNING,
+            "backlog file not read",
+            file=path.name,
+            error=f"{type(e).__name__}: {e}"[:200],
+        )
+        return None
 
 
 class GitHub:
@@ -185,23 +207,37 @@ def slim_pulls(body: list) -> list[dict]:
 
 def runs_that_count(
     user: str, repo: str, gh: GitHub
-) -> tuple[list[dict], str, dict[int, str]]:
+) -> tuple[list[dict], str, dict[int, str], dict[str, int]]:
     """The decisive run (succeeded or failed) newest per workflow and branch, on
     the default branch or at an open PR's head, the default branch, and each open
     PR's head commit by number. Each is asked for by branch or by head, so a busy
-    repo cannot page one out."""
+    repo cannot page one out. Also return the open issue and PR counts from the
+    metadata and all open-PR pages."""
+    meta_path = f"/repos/{user}/{repo}"
+    cache = getattr(gh, "cache", None)
+    held = cache.get(meta_path) if isinstance(cache, dict) else None
+    if held and "open_issues_count" not in held.get("body", {}):
+        cache.pop(meta_path, None)
     meta = gh.get(
-        f"/repos/{user}/{repo}",
+        meta_path,
         keep=lambda b: {
             "default_branch": b["default_branch"],
             "full_name": b["full_name"],
+            "open_issues_count": b["open_issues_count"],
         },
     )
     # A transferred repo answers under its new owner; compared without case.
     default, own = meta["default_branch"], meta["full_name"].lower()
-    pulls = gh.get(
-        f"/repos/{user}/{repo}/pulls?state=open&per_page=100", keep=slim_pulls
-    )
+    pull_path = f"/repos/{user}/{repo}/pulls?state=open&per_page={PULLS_PER_PAGE}"
+    pulls = []
+    page = 1
+    while True:
+        page_path = pull_path if page == 1 else f"{pull_path}&page={page}"
+        page_pulls = gh.get(page_path, keep=slim_pulls)
+        pulls.extend(page_pulls)
+        if len(page_pulls) < PULLS_PER_PAGE:
+            break
+        page += 1
     runs = gh.get(
         f"/repos/{user}/{repo}/actions/runs?branch={default}&status=completed&per_page=100",
         keep=slim_runs,
@@ -225,7 +261,16 @@ def runs_that_count(
         key = (r["workflow_id"], pr["number"] if pr else default)
         if key not in newest or r["created_at"] > newest[key]["created_at"]:
             newest[key] = r | {"_pr": pr}
-    return list(newest.values()), default, {p["number"]: p["sha"] for p in pulls}
+    backlog = {
+        "issues": max(0, meta["open_issues_count"] - len(pulls)),
+        "prs": len(pulls),
+    }
+    return (
+        list(newest.values()),
+        default,
+        {p["number"]: p["sha"] for p in pulls},
+        backlog,
+    )
 
 
 def workflow_ids(user: str, repo: str, gh) -> list[int]:
@@ -681,6 +726,102 @@ def write_json(path: Path, data: dict) -> None:
     tmp.replace(path)
 
 
+def record_backlog_history(
+    path: Path, backlog: dict, now: int, *, complete: bool = True
+) -> dict:
+    """Keep 90 days of hourly totals and return changes plus their sample interval."""
+    metrics = ("issues", "prs", "queue", "yours")
+    if not complete:
+        return {key: None for key in (*metrics, "window_s")}
+    history, rows = [], []
+    rewrite = False
+    try:
+        lines = path.read_bytes().splitlines()
+    except FileNotFoundError:
+        lines = []
+    # Each line on its own, so one damaged line costs only itself.
+    for number, line in enumerate(lines, start=1):
+        try:
+            row = json.loads(line.decode("utf-8"))
+            if type(row.get("ts")) is not int or any(
+                type(row.get(key)) is not int or row[key] < 0 for key in metrics
+            ):
+                raise ValueError("invalid backlog sample")
+        except (AttributeError, RecursionError, UnicodeError, json.JSONDecodeError, TypeError, ValueError) as e:
+            event(
+                logging.WARNING,
+                "backlog history line skipped",
+                line=number,
+                error=f"{type(e).__name__}: {e}"[:200],
+            )
+            rewrite = True
+            continue
+        rows.append({key: row[key] for key in ("ts", *metrics)})
+    # A sample more than one interval ahead of the clock came from a clock that
+    # ran ahead, and goes; a nearer one (a small step back) is kept, unused,
+    # until the clock passes it. A fast clock and a slow one look alike, so a
+    # step back of over an interval costs the samples it left ahead (a day of ?
+    # trends at most). The file holds 90 days' worth of samples by count, the
+    # oldest going first, so a forward step never empties it.
+    for row in rows:
+        if row["ts"] > now + BACKLOG_SAMPLE_S:
+            rewrite = True
+            continue
+        history.append(row)
+    history.sort(key=lambda row: row["ts"])
+
+    # The newest sample at least 24 h old, up to two sample intervals older:
+    # passes land every POLL_S plus the repos' read time, so samples sit a
+    # little over BACKLOG_SAMPLE_S apart, and one interval wide would miss them.
+    trend_start = now - BACKLOG_TREND_S - 2 * BACKLOG_SAMPLE_S
+    trend_end = now - BACKLOG_TREND_S
+    baseline = next(
+        (
+            row
+            for row in reversed(history)
+            if trend_start <= row["ts"] <= trend_end
+        ),
+        None,
+    )
+    changes = {
+        key: backlog[key] - baseline[key]
+        if baseline and type(backlog.get(key)) is int
+        else None
+        for key in metrics
+    }
+    changes["window_s"] = now - baseline["ts"] if baseline else None
+
+    if all(type(backlog.get(key)) is int and backlog[key] >= 0 for key in metrics) and (
+        not (past := [row for row in history if row["ts"] <= now])
+        or now - past[-1]["ts"] >= BACKLOG_SAMPLE_S
+    ):
+        history.append({"ts": now} | {key: backlog[key] for key in metrics})
+        rewrite = True
+    if len(history) > BACKLOG_KEEP_S // BACKLOG_SAMPLE_S:
+        history.sort(key=lambda row: row["ts"])
+        history = history[-(BACKLOG_KEEP_S // BACKLOG_SAMPLE_S):]
+        rewrite = True
+
+    if rewrite:
+        tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
+        try:
+            tmp.write_text(
+                "".join(json.dumps(row, separators=(",", ":")) + "\n" for row in history)
+            )
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+    return changes
+
+
+def backlog_is_complete(backlog: dict) -> bool:
+    """Whether all active repos and both briefing sources were read."""
+    return backlog.get("unread") == 0 and all(
+        type(backlog.get(key)) is int and backlog[key] >= 0
+        for key in ("issues", "prs", "queue", "yours")
+    )
+
+
 def route_and_escalate(repo: str, run_id: int, item: dict, k: dict, save_known) -> None:
     """Route red run ITEM (its record K) once; escalate it once it stays red
     ESCALATE_S after routing. An entry queued before routing existed was
@@ -725,10 +866,10 @@ def poll(
 ) -> dict:
     """One pass: the red runs that count, triaged once each, and the Dependabot reds.
     A repo that fails anywhere is skipped for this pass and logged."""
-    red, dependabot, errors = [], [], []
+    red, dependabot, errors, backlog_repos = [], [], [], []
     for repo in repos:
         try:
-            red_here, dep_here = repo_pass(user, repo, gh, known, save_known)
+            red_here, dep_here, counts = repo_pass(user, repo, gh, known, save_known)
         except Exception as e:  # noqa: BLE001 — one repo never stops the watch
             errors.append({"repo": repo, "error": f"{type(e).__name__}: {e}"[:200]})
             event(
@@ -740,15 +881,27 @@ def poll(
             continue
         red += red_here
         dependabot += dep_here
-    return {"red": red, "dependabot": dependabot, "errors": errors}
+        backlog_repos.append({"repo": repo} | counts)
+    backlog_repos.sort(key=lambda row: row["repo"])
+    return {
+        "red": red,
+        "dependabot": dependabot,
+        "errors": errors,
+        "backlog": {
+            "issues": sum(row["issues"] for row in backlog_repos) if not errors else None,
+            "prs": sum(row["prs"] for row in backlog_repos) if not errors else None,
+            "unread": len(errors),
+            "repos": backlog_repos,
+        },
+    }
 
 
 def repo_pass(
     user: str, repo: str, gh: GitHub, known: dict, save_known
-) -> tuple[list, list]:
+) -> tuple[list, list, dict]:
     red, dependabot = [], []
     # Read before anything is triaged, so a failed read changes nothing.
-    runs, _, open_prs = runs_that_count(user, repo, gh)
+    runs, _, open_prs, backlog = runs_that_count(user, repo, gh)
     workflows = set(workflow_ids(user, repo, gh))
     for r in runs:
         place = (r["workflow_id"], r["_pr"]["number"] if r["_pr"] else "default")
@@ -884,7 +1037,7 @@ def repo_pass(
                 {x: v for x, v in held.items() if x not in ("workflow_id", "place")}
                 | {"failing": k["failing"], "triage": k["triage"]}
             )
-    return red, dependabot
+    return red, dependabot, backlog
 
 
 def sweep(user: str, repos: list[str], gh: GitHub, swept: set) -> list[dict]:
@@ -892,7 +1045,7 @@ def sweep(user: str, repos: list[str], gh: GitHub, swept: set) -> list[dict]:
     found = []
     for repo in repos:
         try:
-            runs, default, _ = runs_that_count(user, repo, gh)
+            runs, default, _, _ = runs_that_count(user, repo, gh)
         except Exception as e:  # noqa: BLE001 — the sweep skips what it cannot read
             event(
                 logging.WARNING,
@@ -997,6 +1150,25 @@ def main(argv: list[str]) -> int:
     while True:
         try:
             state = poll(user, repos, gh, known, save_known)
+            now = int(time.time())
+            backlog = state.get("backlog", {"issues": None, "prs": None, "unread": 1, "repos": []}) | {
+                "queue": count_briefing_items(BACKLOG_QUEUE),
+                "yours": count_briefing_items(QUEUE),
+            }
+            backlog_complete = backlog_is_complete(backlog)
+            backlog["complete"] = backlog_complete
+            try:
+                backlog["changes"] = record_backlog_history(
+                    KLEPSYDRA_DIR / "backlog.jsonl",
+                    backlog,
+                    now,
+                    complete=backlog_complete,
+                )
+            except OSError:
+                log.exception("backlog history not written")
+                backlog["changes"] = {
+                    key: None for key in ("issues", "prs", "queue", "yours", "window_s")
+                }
             today = time.strftime("%F")
             due = (
                 last_sweep.get("date") != today
@@ -1012,9 +1184,10 @@ def main(argv: list[str]) -> int:
                 )
                 sweeping.start()
             state |= {
+                "backlog": backlog,
                 "sweep": {k: v for k, v in last_sweep.items() if k != "swept"},
                 "v": 1,
-                "observed_at": int(time.time()),
+                "observed_at": now,
                 "repos": len(repos),
             }
             try:

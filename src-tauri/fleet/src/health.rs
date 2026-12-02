@@ -149,6 +149,10 @@ mod tests {
             f.step(&s.0, 1000 + crate::ci::STALE_S + 1).unwrap()["stale"],
             true
         );
+        assert!(
+            f.step(&s.0, 1000 + crate::ci::STALE_S + 181).is_none(),
+            "a stale health view is not sent again each minute"
+        );
         s.write(crate::ci::FILE, "{}");
         assert!(
             f.step(&s.0, 1000 + crate::ci::STALE_S + 1).is_none(),

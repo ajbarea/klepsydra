@@ -22,9 +22,11 @@ os.environ |= {
     "FLEET_STATE": str(TMP / "state"),
     "KLEPSYDRA_DIR": str(TMP / "k"),
     "FLEET_QUEUE": str(TMP / "q.md"),
+    "FLEET_BRIEFING": str(TMP / "briefing"),
     "FLEET_BOOT_ID": str(TMP / "boot"),
 }
 (TMP / "k").mkdir()
+(TMP / "briefing").mkdir()
 sys.path.insert(0, str(HERE))
 import ci_watch  # noqa: E402
 
@@ -62,10 +64,18 @@ class Fake:
     """GitHub's raw answers, filtered by the query as the API would."""
 
     def __init__(
-        self, runs, pulls=(), jobs=None, broken=(), full_name=None, workflows=(1, 2, 3)
+        self,
+        runs,
+        pulls=(),
+        jobs=None,
+        broken=(),
+        full_name=None,
+        workflows=(1, 2, 3),
+        open_issues_count=5,
     ):
         self.runs, self.pulls = list(runs), list(pulls)
         self.full_name, self.workflows = full_name, workflows
+        self.open_issues_count = open_issues_count
         self.jobs = jobs or {
             "jobs": [
                 {
@@ -92,7 +102,9 @@ class Fake:
         if url.path.endswith("/jobs"):
             body = self.jobs
         elif url.path.endswith("/pulls"):
-            body = self.pulls
+            page = int(q.get("page", "1"))
+            start = (page - 1) * ci_watch.PULLS_PER_PAGE
+            body = self.pulls[start : start + ci_watch.PULLS_PER_PAGE]
         elif url.path.endswith("/actions/workflows"):
             body = {"workflows": [{"id": w, "state": "active"} for w in self.workflows]}
         elif url.path.endswith("/actions/runs"):
@@ -107,6 +119,7 @@ class Fake:
             body = {
                 "default_branch": "main",
                 "full_name": self.full_name or url.path.removeprefix("/repos/"),
+                "open_issues_count": self.open_issues_count,
             }
         return keep(body) if keep else body
 
@@ -135,6 +148,11 @@ class Briefing(unittest.TestCase):
     def test_fleet_queue_still_wins(self):
         self.assertEqual(
             fresh({"FLEET_BRIEFING": "/b", "FLEET_QUEUE": "/q.md"}, "QUEUE"), "/q.md"
+        )
+
+    def test_queue_backlog_uses_the_briefing_folder(self):
+        self.assertEqual(
+            fresh({"FLEET_BRIEFING": "/b"}, "BACKLOG_QUEUE"), "/b/queue.md"
         )
 
     def test_a_bare_run_keeps_the_wsl_default(self):
@@ -195,6 +213,314 @@ class Counts(unittest.TestCase):
     def test_a_fork_pr_branch_named_main_is_not_the_default_branch(self):
         fork = run(4, sha="x") | {"head_repository": {"full_name": "someone/r"}}
         self.assertEqual(self.ids(Fake([fork])), [])
+
+    def test_open_issues_subtracts_the_open_prs_from_the_repo_total(self):
+        backlog = ci_watch.runs_that_count(
+            "o", "r", Fake([], pulls=[pr(7, "p"), pr(8, "q")], open_issues_count=9)
+        )[3]
+        self.assertEqual(backlog, {"issues": 7, "prs": 2})
+
+    def test_issue_count_does_not_go_negative_if_the_repo_read_races(self):
+        backlog = ci_watch.runs_that_count(
+            "o", "r", Fake([], pulls=[pr(7, "p"), pr(8, "q")], open_issues_count=1)
+        )[3]
+        self.assertEqual(backlog, {"issues": 0, "prs": 2})
+
+    def test_open_pr_list_paginates_before_subtracting_issue_count(self):
+        pulls = [pr(number, f"sha-{number}") for number in range(120)]
+        gh = Fake([], pulls=pulls, open_issues_count=150)
+
+        backlog = ci_watch.runs_that_count("o", "r", gh)[3]
+
+        self.assertEqual(backlog, {"issues": 30, "prs": 120})
+        self.assertIn(
+            "/repos/o/r/pulls?state=open&per_page=100&page=2", gh.calls
+        )
+
+    def test_old_repo_metadata_cache_is_refetched_for_the_issue_count(self):
+        gh = Fake([], open_issues_count=7)
+        gh.cache = {
+            "/repos/o/r": {
+                "etag": '"old"',
+                "body": {"default_branch": "main", "full_name": "o/r"},
+            }
+        }
+
+        ci_watch.runs_that_count("o", "r", gh)
+
+        self.assertNotIn("/repos/o/r", gh.cache)
+
+
+class Backlog(unittest.TestCase):
+    def test_counts_top_level_hyphenated_and_numbered_items_only(self):
+        path = TMP / "briefing" / "queue.md"
+        path.write_text(
+            "- 📋 one\n"
+            "  - 📋 nested\n"
+            "1. 📋 two\n"
+            "  2. 📋 nested\n"
+            "- ✅ done\n"
+            "2. ✅ completed\n"
+            "- 📋 three\n"
+        )
+        self.assertEqual(ci_watch.count_briefing_items(path), 3)
+
+    def test_invalid_encoding_briefing_file_is_unreadable(self):
+        path = TMP / "briefing" / "invalid-queue.md"
+        path.write_bytes(b"- \xff\n")
+
+        with self.assertLogs(ci_watch.log, "WARNING") as logs:
+            count = ci_watch.count_briefing_items(path)
+
+        self.assertIsNone(count)
+        self.assertIn("backlog file not read", [record.getMessage() for record in logs.records])
+
+    def test_invalid_history_encoding_is_logged_and_rebuilt_without_a_trend(self):
+        now = 1_800_000_000
+        path = TMP / "backlog-invalid-encoding.jsonl"
+        path.write_bytes(b'{"ts":\xff}\n')
+        current = {"issues": 7, "prs": 4, "queue": 3, "yours": 1}
+
+        with self.assertLogs(ci_watch.log, "WARNING") as logs:
+            changes = ci_watch.record_backlog_history(path, current, now)
+
+        self.assertIn(
+            "backlog history line skipped", [record.getMessage() for record in logs.records]
+        )
+        self.assertEqual(
+            changes,
+            {key: None for key in ("issues", "prs", "queue", "yours", "window_s")},
+        )
+        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(rows, [{"ts": now} | current])
+
+        changes = ci_watch.record_backlog_history(
+            path, {"issues": 8, "prs": 5, "queue": 4, "yours": 2}, now + 86460
+        )
+        self.assertEqual(
+            changes,
+            {"issues": 1, "prs": 1, "queue": 1, "yours": 1, "window_s": 86460},
+        )
+
+    def test_history_computes_24h_change_and_keeps_older_samples_under_the_cap(self):
+        now = 1_800_000_000
+        path = TMP / "backlog.jsonl"
+        old = {"ts": now - 91 * 86400, "issues": 99, "prs": 99, "queue": 99, "yours": 99}
+        before = {"ts": now - 86400 - 60, "issues": 5, "prs": 2, "queue": 4, "yours": 3}
+        path.write_text(f"{json.dumps(old)}\n{json.dumps(before)}\n")
+        current = {"issues": 7, "prs": 4, "queue": 3, "yours": 1}
+
+        changes = ci_watch.record_backlog_history(path, current, now)
+
+        self.assertEqual(
+            changes,
+            {"issues": 2, "prs": 2, "queue": -1, "yours": -2, "window_s": 86460},
+        )
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        self.assertEqual([row["ts"] for row in rows], [old["ts"], before["ts"], now])
+        self.assertEqual(
+            {key: rows[-1][key] for key in current},
+            current,
+        )
+
+    def test_a_sample_a_little_over_a_day_old_still_gives_the_trend(self):
+        # Samples land a little over an hour apart (a pass every POLL_S plus
+        # the repos' read time), so the one nearest a day ago can be over 25 h old.
+        now = 1_800_000_000
+        path = TMP / "backlog-late-sample.jsonl"
+        before = {"ts": now - 86400 - 3650, "issues": 5, "prs": 2, "queue": 4, "yours": 3}
+        path.write_text(json.dumps(before) + "\n")
+
+        changes = ci_watch.record_backlog_history(
+            path, {"issues": 6, "prs": 2, "queue": 3, "yours": 3}, now
+        )
+
+        self.assertEqual(
+            changes,
+            {"issues": 1, "prs": 0, "queue": -1, "yours": 0, "window_s": 90050},
+        )
+
+    def test_history_does_not_use_a_month_old_sample_as_a_24h_trend(self):
+        now = 1_800_000_000
+        path = TMP / "backlog-stale-trend.jsonl"
+        old = {
+            "ts": now - 30 * 86400,
+            "issues": 5,
+            "prs": 2,
+            "queue": 4,
+            "yours": 3,
+        }
+        original = json.dumps(old) + "\n"
+        path.write_text(original)
+
+        changes = ci_watch.record_backlog_history(
+            path,
+            {"issues": 15, "prs": 7, "queue": None, "yours": None},
+            now,
+        )
+
+        self.assertEqual(
+            changes,
+            {key: None for key in ("issues", "prs", "queue", "yours", "window_s")},
+        )
+        self.assertEqual(path.read_text(), original)
+
+    def test_history_adds_at_most_one_sample_per_hour(self):
+        now = 1_800_000_000
+        path = TMP / "backlog-hourly.jsonl"
+        prior = {"ts": now - 1800, "issues": 1, "prs": 2, "queue": 3, "yours": 4}
+        path.write_text(f"{json.dumps(prior)}\n")
+
+        ci_watch.record_backlog_history(
+            path, {"issues": 2, "prs": 3, "queue": 4, "yours": 5}, now
+        )
+
+        self.assertEqual(len(path.read_text().splitlines()), 1)
+
+    def test_partial_history_is_not_saved_or_used_after_repo_recovery(self):
+        now = 1_800_000_000
+        path = TMP / "backlog-partial.jsonl"
+        baseline = {
+            "ts": now - 24 * 3600 - 60,
+            "issues": 5,
+            "prs": 2,
+            "queue": 4,
+            "yours": 3,
+        }
+        original = json.dumps(baseline) + "\n"
+        path.write_text(original)
+
+        changes = ci_watch.record_backlog_history(
+            path,
+            {"issues": 8, "prs": 0, "queue": 7, "yours": 8},
+            now,
+            complete=False,
+        )
+        self.assertEqual(
+            changes,
+            {key: None for key in ("issues", "prs", "queue", "yours", "window_s")},
+        )
+        self.assertEqual(path.read_text(), original)
+
+        recovered = {"issues": 12, "prs": 6, "queue": 8, "yours": 10}
+        changes = ci_watch.record_backlog_history(path, recovered, now + 60)
+
+        self.assertEqual(
+            changes,
+            {"issues": 7, "prs": 4, "queue": 4, "yours": 7, "window_s": 86520},
+        )
+
+    def test_unread_briefing_file_makes_the_sample_incomplete(self):
+        now = 1_800_000_000
+        path = TMP / "backlog-briefing-incomplete.jsonl"
+        baseline = {
+            "ts": now - 86460,
+            "issues": 5,
+            "prs": 2,
+            "queue": 4,
+            "yours": 3,
+        }
+        original = json.dumps(baseline) + "\n"
+        path.write_text(original)
+        backlog = {
+            "unread": 0,
+            "issues": 7,
+            "prs": 4,
+            "queue": ci_watch.count_briefing_items(TMP / "missing-queue.md"),
+            "yours": 1,
+        }
+
+        complete = ci_watch.backlog_is_complete(backlog)
+        changes = ci_watch.record_backlog_history(path, backlog, now, complete=complete)
+
+        self.assertFalse(complete)
+        self.assertEqual(
+            changes,
+            {key: None for key in ("issues", "prs", "queue", "yours", "window_s")},
+        )
+        self.assertEqual(path.read_text(), original)
+
+    def test_a_future_history_sample_does_not_suppress_new_samples(self):
+        now = 1_800_000_000
+        path = TMP / "backlog-future.jsonl"
+        future = {"ts": now + 86400, "issues": 1, "prs": 2, "queue": 3, "yours": 4}
+        path.write_text(f"{json.dumps(future)}\n")
+
+        ci_watch.record_backlog_history(
+            path, {"issues": 2, "prs": 3, "queue": 4, "yours": 5}, now
+        )
+
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        # A day ahead: written by a clock that ran ahead, so it goes.
+        self.assertEqual([row["ts"] for row in rows], [now])
+
+    def test_a_sample_a_little_ahead_is_kept_unused_and_new_samples_land(self):
+        now = 1_800_000_000
+        path = TMP / "backlog-near-future.jsonl"
+        near = {"ts": now + 300, "issues": 1, "prs": 2, "queue": 3, "yours": 4}
+        before = {"ts": now - 3600, "issues": 1, "prs": 2, "queue": 3, "yours": 4}
+        path.write_text(f"{json.dumps(before)}\n{json.dumps(near)}\n")
+        ci_watch.record_backlog_history(
+            path, {"issues": 2, "prs": 3, "queue": 4, "yours": 5}, now
+        )
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        self.assertEqual(sorted(row["ts"] for row in rows), [now - 3600, now, now + 300])
+
+    def test_a_clock_stepped_far_forward_keeps_the_history(self):
+        now = 1_800_000_000
+        path = TMP / "backlog-jump.jsonl"
+        rows = [
+            {"ts": now - h * 3600, "issues": 1, "prs": 1, "queue": 1, "yours": 1}
+            for h in range(48)
+        ]
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        jumped = now + 100 * 86400
+        for t in (jumped, jumped + 120, jumped + 3700):  # passes while the clock is ahead
+            ci_watch.record_backlog_history(
+                path, {"issues": 2, "prs": 2, "queue": 2, "yours": 2}, t
+            )
+        self.assertEqual(len(path.read_text().splitlines()), 50)
+        # The clock comes back: what it wrote while ahead goes, the history stays.
+        ci_watch.record_backlog_history(
+            path, {"issues": 3, "prs": 3, "queue": 3, "yours": 3}, now + 120
+        )
+        kept = [json.loads(line)["ts"] for line in path.read_text().splitlines()]
+        self.assertEqual((len(kept), max(kept)), (48, now))
+
+    def test_the_history_holds_ninety_days_of_samples_by_count(self):
+        now = 1_800_000_000
+        path = TMP / "backlog-cap.jsonl"
+        cap = ci_watch.BACKLOG_KEEP_S // ci_watch.BACKLOG_SAMPLE_S
+        path.write_text("".join(
+            json.dumps({"ts": now - h * 3600, "issues": 1, "prs": 1, "queue": 1, "yours": 1}) + "\n"
+            for h in range(cap + 5, 0, -1)
+        ))
+        ci_watch.record_backlog_history(path, {"issues": 2, "prs": 2, "queue": 2, "yours": 2}, now)
+        kept = [json.loads(line)["ts"] for line in path.read_text().splitlines()]
+        self.assertEqual((len(kept), kept[0], kept[-1]), (cap, now - (cap - 1) * 3600, now))
+
+    def test_a_line_nested_past_the_parser_costs_only_itself(self):
+        now = 1_800_000_000
+        path = TMP / "backlog-deep.jsonl"
+        path.write_text("[" * 200_000 + "\n")
+        with self.assertLogs(ci_watch.log, "WARNING"):
+            ci_watch.record_backlog_history(path, {"issues": 2, "prs": 2, "queue": 2, "yours": 2}, now)
+        self.assertEqual(len(path.read_text().splitlines()), 1)
+
+    def test_one_damaged_line_costs_only_itself(self):
+        now = 1_800_000_000
+        path = TMP / "backlog-one-bad.jsonl"
+        good = [
+            json.dumps({"ts": now - h * 3600, "issues": 1, "prs": 1, "queue": 1, "yours": 1}).encode()
+            for h in (3, 2)
+        ]
+        path.write_bytes(good[0] + b"\n" + b'{"ts":\xff}\n' + good[1] + b"\n")
+        with self.assertLogs(ci_watch.log, "WARNING"):
+            ci_watch.record_backlog_history(
+                path, {"issues": 2, "prs": 2, "queue": 2, "yours": 2}, now
+            )
+        kept = [json.loads(line)["ts"] for line in path.read_text().splitlines()]
+        self.assertEqual(kept, [now - 3 * 3600, now - 2 * 3600, now])
 
 
 class OneLine(unittest.TestCase):
@@ -315,6 +641,22 @@ class Poll(unittest.TestCase):
             [r["run_id"] for r in ci_watch.poll("o", ["r"], Fake([run(5)]), {})["red"]],
             [5],
         )
+
+    def test_unread_repo_is_logged_and_makes_fleet_totals_unknown(self):
+        gh = Fake([], broken=("/repos/o/bad",), open_issues_count=8)
+        with self.assertLogs(ci_watch.log, "WARNING") as logs:
+            got = ci_watch.poll("o", ["good", "bad"], gh, {})
+
+        self.assertEqual(
+            got["backlog"],
+            {
+                "issues": None,
+                "prs": None,
+                "unread": 1,
+                "repos": [{"repo": "good", "issues": 8, "prs": 0}],
+            },
+        )
+        self.assertIn("repo not read", [record.getMessage() for record in logs.records])
 
     def test_a_timeout_reading_github_is_one_repos_error_not_the_watchs_end(self):
         class Slow(Fake):
@@ -1176,6 +1518,22 @@ class Held(unittest.TestCase):
         ):
             ci_watch.main(["ci_watch.py", "--once"])
         self.assertGreater(seen["r:1"]["seen"], time.time() - 60)
+
+    def test_a_pass_with_no_backlog_still_writes_ci_json_marked_incomplete(self):
+        with (
+            mock.patch.object(
+                ci_watch, "poll", return_value={"red": [], "dependabot": [], "errors": []}
+            ),
+            mock.patch.object(
+                ci_watch.subprocess, "run", return_value=mock.Mock(stdout="t0ken")
+            ),
+            mock.patch.object(ci_watch, "sisters", return_value=("o", ["r"])),
+            mock.patch.object(ci_watch, "KLEPSYDRA_DIR", TMP),
+        ):
+            (TMP / "ci.json").unlink(missing_ok=True)
+            ci_watch.main(["ci_watch.py", "--once"])
+        backlog = json.loads((TMP / "ci.json").read_text())["backlog"]
+        self.assertEqual((backlog["complete"], backlog["issues"]), (False, None))
 
     def test_a_queue_file_that_will_not_decode_hides_no_red(self):
         (TMP / "q.md").write_bytes(b"\xff\xfe## Needs you\n")
