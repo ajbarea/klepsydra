@@ -101,12 +101,14 @@ fn backlog(v: &Value) -> Option<Value> {
     let changes = &v["changes"];
     let unread = count(&v["unread"]);
     let repo_incomplete = unread.as_u64().unwrap_or(0) > 0;
-    let briefing_complete = v["queue"].as_u64().is_some() && v["yours"].as_u64().is_some();
+    let totals_known = ["issues", "prs", "queue", "yours"]
+        .iter()
+        .all(|k| v[*k].as_u64().is_some());
     let complete = v["complete"]
         .as_bool()
-        .unwrap_or(!repo_incomplete && briefing_complete)
+        .unwrap_or(!repo_incomplete && totals_known)
         && !repo_incomplete
-        && briefing_complete;
+        && totals_known;
     let incomplete = !complete;
     let changes = if incomplete {
         json!({"issues": null, "prs": null, "queue": null, "yours": null, "window_s": null})
@@ -196,12 +198,18 @@ impl Follower {
             let age_s = now.saturating_sub(observed).max(0);
             let age_minutes = age_s / 60;
             let stale = age_s > STALE_S;
-            let age_changed = stale && view["age_minutes"].as_i64() != Some(age_minutes);
+            // Only a view that shows its age (the CI view; not the health view
+            // that shares this follower) is sent again as a stale age grows.
+            let shows_age = view.get("age_minutes").is_some();
+            let age_changed =
+                shows_age && stale && view["age_minutes"].as_i64() != Some(age_minutes);
             if view["stale"] == stale && !age_changed {
                 return None;
             }
             view["stale"] = Value::Bool(stale);
-            view["age_minutes"] = Value::from(age_minutes);
+            if shows_age {
+                view["age_minutes"] = Value::from(age_minutes);
+            }
             return Some(view.clone());
         }
         let first = !self.read_once;
@@ -300,6 +308,17 @@ mod tests {
 
         assert_eq!(backlog["complete"], true);
         assert_eq!(backlog["changes"]["window_s"], 86460);
+    }
+
+    #[test]
+    fn a_backlog_without_repo_totals_is_incomplete_even_with_nothing_unread() {
+        let mut s = sample();
+        s["backlog"]["issues"] = Value::Null;
+
+        let backlog = view(&s.to_string(), 1100).unwrap()["backlog"].clone();
+
+        assert_eq!(backlog["complete"], false);
+        assert!(backlog["changes"]["issues"].is_null());
     }
 
     #[test]

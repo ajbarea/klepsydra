@@ -82,6 +82,15 @@ test("the backlog line shows 24-hour changes and keeps per-repo counts", () => {
   assert.equal(v.hidden, false);
 });
 
+test("missing repo totals withhold every trend, even with nothing unread", () => {
+  const v = backlogView({
+    issues: null, prs: null, queue: 3, yours: 1, unread: 0,
+    changes: { issues: -2, prs: 1, queue: 0, yours: 0, window_s: 86460 },
+    repos: [],
+  });
+  assert.equal(v.label, "Open: ? issues (?) · ? PRs (?) · 3 queue (?) · 1 yours (?)");
+});
+
 test("a stale backlog says its age and withholds trends", () => {
   const v = backlogView(
     {

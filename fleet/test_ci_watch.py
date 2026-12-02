@@ -323,6 +323,23 @@ class Backlog(unittest.TestCase):
             current,
         )
 
+    def test_a_sample_a_little_over_a_day_old_still_gives_the_trend(self):
+        # Samples land a little over an hour apart (a pass every POLL_S plus
+        # the repos' read time), so the one nearest a day ago can be over 25 h old.
+        now = 1_800_000_000
+        path = TMP / "backlog-late-sample.jsonl"
+        before = {"ts": now - 86400 - 3650, "issues": 5, "prs": 2, "queue": 4, "yours": 3}
+        path.write_text(json.dumps(before) + "\n")
+
+        changes = ci_watch.record_backlog_history(
+            path, {"issues": 6, "prs": 2, "queue": 3, "yours": 3}, now
+        )
+
+        self.assertEqual(
+            changes,
+            {"issues": 1, "prs": 0, "queue": -1, "yours": 0, "window_s": 90050},
+        )
+
     def test_history_does_not_use_a_month_old_sample_as_a_24h_trend(self):
         now = 1_800_000_000
         path = TMP / "backlog-stale-trend.jsonl"
@@ -1432,6 +1449,22 @@ class Held(unittest.TestCase):
         ):
             ci_watch.main(["ci_watch.py", "--once"])
         self.assertGreater(seen["r:1"]["seen"], time.time() - 60)
+
+    def test_a_pass_with_no_backlog_still_writes_ci_json_marked_incomplete(self):
+        with (
+            mock.patch.object(
+                ci_watch, "poll", return_value={"red": [], "dependabot": [], "errors": []}
+            ),
+            mock.patch.object(
+                ci_watch.subprocess, "run", return_value=mock.Mock(stdout="t0ken")
+            ),
+            mock.patch.object(ci_watch, "sisters", return_value=("o", ["r"])),
+            mock.patch.object(ci_watch, "KLEPSYDRA_DIR", TMP),
+        ):
+            (TMP / "ci.json").unlink(missing_ok=True)
+            ci_watch.main(["ci_watch.py", "--once"])
+        backlog = json.loads((TMP / "ci.json").read_text())["backlog"]
+        self.assertEqual((backlog["complete"], backlog["issues"]), (False, None))
 
     def test_a_queue_file_that_will_not_decode_hides_no_red(self):
         (TMP / "q.md").write_bytes(b"\xff\xfe## Needs you\n")

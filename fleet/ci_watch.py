@@ -119,7 +119,7 @@ def count_briefing_items(path: Path) -> int | None:
     try:
         return sum(
             line.startswith("- 📋") or re.match(r"\d+\. 📋", line) is not None
-            for line in path.read_text().splitlines()
+            for line in path.read_text(encoding="utf-8").splitlines()
         )
     except (OSError, UnicodeError) as e:
         event(
@@ -772,7 +772,10 @@ def record_backlog_history(
         history.append({key: row[key] for key in ("ts", *metrics)})
     history.sort(key=lambda row: row["ts"])
 
-    trend_start = now - BACKLOG_TREND_S - BACKLOG_SAMPLE_S
+    # The newest sample at least 24 h old, up to two sample intervals older:
+    # passes land every POLL_S plus the repos' read time, so samples sit a
+    # little over BACKLOG_SAMPLE_S apart, and one interval wide would miss them.
+    trend_start = now - BACKLOG_TREND_S - 2 * BACKLOG_SAMPLE_S
     trend_end = now - BACKLOG_TREND_S
     baseline = next(
         (
@@ -812,7 +815,7 @@ def backlog_is_complete(backlog: dict) -> bool:
     """Whether all active repos and both briefing sources were read."""
     return backlog.get("unread") == 0 and all(
         type(backlog.get(key)) is int and backlog[key] >= 0
-        for key in ("queue", "yours")
+        for key in ("issues", "prs", "queue", "yours")
     )
 
 
@@ -1145,7 +1148,7 @@ def main(argv: list[str]) -> int:
         try:
             state = poll(user, repos, gh, known, save_known)
             now = int(time.time())
-            backlog = state["backlog"] | {
+            backlog = state.get("backlog", {"issues": None, "prs": None, "unread": 1, "repos": []}) | {
                 "queue": count_briefing_items(BACKLOG_QUEUE),
                 "yours": count_briefing_items(QUEUE),
             }
@@ -1161,7 +1164,7 @@ def main(argv: list[str]) -> int:
             except OSError:
                 log.exception("backlog history not written")
                 backlog["changes"] = {
-                    key: None for key in ("issues", "prs", "queue", "yours")
+                    key: None for key in ("issues", "prs", "queue", "yours", "window_s")
                 }
             today = time.strftime("%F")
             due = (

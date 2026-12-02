@@ -48,7 +48,7 @@ export function backlogView(backlog, { stale = false, ageMinutes = null } = {}) 
   }
   const unread = count(backlog.unread) ?? 0;
   const repoIncomplete = unread > 0;
-  const briefingIncomplete = count(backlog.queue) === null || count(backlog.yours) === null;
+  const briefingIncomplete = ["issues", "prs", "queue", "yours"].some((key) => count(backlog[key]) === null);
   const incomplete = repoIncomplete || briefingIncomplete || backlog.complete === false;
   const windowSeconds = count(backlog.changes?.window_s);
   const window = windowSeconds === null ? null : duration(Math.floor(windowSeconds / 60));
