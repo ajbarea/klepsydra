@@ -458,7 +458,7 @@ attempt() {
     return 0
   fi
   if (( room - out < est )); then
-    say memory "memory: this run needs ~$est MiB, room $(( room - out )) MiB ($room MiB at $name less $out MiB the other runs may still take)${mytk:+; holding the slots that free until it fits or runs alone}"
+    say memory "memory: this run needs ~$est MiB, room $(( room - out )) MiB ($room MiB at $name less $out MiB the other runs may still take)${dir:+; holding the slots that free until it fits or runs alone}"
     return 1
   fi
   psi10 "$psidir/memory"
@@ -529,8 +529,9 @@ if (( ! mine )); then
         lockers "$door"; say door "another run is being admitted (pid ${REPLY:-unknown})"
       fi
       # Between tries, outside the door: wait for slot 1 in the kernel's queue
-      # beside bare flocks, for a poll at most, else sleep a poll.
-      if [[ -z ${have[1]-} ]] && open_slot 1; then
+      # beside bare flocks, for a poll at most, else sleep a poll. With no line
+      # it dropped slot 1 after its try, so it only sleeps (no busy loop).
+      if [[ -n $mytk && -z ${have[1]-} ]] && open_slot 1; then
         take "${sfd[1]}" "$poll" && have[1]=1
       else
         snooze "$poll"

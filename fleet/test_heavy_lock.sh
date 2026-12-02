@@ -467,9 +467,11 @@ FLEET_HEAVY_SLOTS=1 PT=15 pv echo after-rm >"$work/rm.out" 2>&1 &
 mw=$!
 for _ in $(seq 50); do [[ -n $(find "$pl.d" -name 'w.*') ]] && break; sleep 0.1; done
 rm -rf -- "${pl:?}.d"
+remade=no
+for _ in $(seq 30); do [[ -n $(find "$pl.d" -name "w.*" 2>/dev/null) ]] && { remade=yes; break; }; sleep 0.05; done
 wait "$mw"; rc=$?
 wait "$mf"
-check "a ticket folder removed mid-wait: the waiter still runs once its slot frees" "$rc $(grep -c '^after-rm$' "$work/rm.out")" "0 1"
+check "a ticket folder removed mid-wait: made again with the waiter's ticket, and it runs once its slot frees" "$remade $rc $(grep -c '^after-rm$' "$work/rm.out")" "yes 0 1"
 mkdir -p "$pl.d"
 
 # A slot past this caller's own count, held for a caller sized for more, is busy:
@@ -585,6 +587,20 @@ check "through a symlinked name, nesting is still refused" "$? $(grep -c 'alread
 mv "$pl.d" "$work/pool-d-real"
 ln -s "$work/pool-d-real" "$pl.d"
 check "a ticket folder that is a symlink is not used, and the run goes on" "$(pv echo ok 2>&1)" "ok"
+# Round 6: with no line, a run waiting for memory (slot 1 free) sleeps a poll
+# between tries rather than looping: its flock calls over 3 s stay few.
+mkdir -p "$work/flockshim"
+printf '#!/bin/sh\necho >>"%s"\nexec %s "$@"\n' "$work/flock.calls" "$(command -v flock)" >"$work/flockshim/flock"
+chmod +x "$work/flockshim/flock"
+mi 16384 2000
+FLEET_HEAVY_SLOTS=2 hold2 "$work/nl.up" &
+nh=$!
+up "$work/nl.up"
+: >"$work/flock.calls"
+PATH="$work/flockshim:$PATH" FLEET_HEAVY_SLOTS=2 FLEET_HEAVY_DEFAULT_MIB=1800 PT=3 pv echo no-line >/dev/null 2>&1
+check "no line, waiting for memory with slot 1 free: no busy loop" "$(( $(wc -l <"$work/flock.calls") < 30 ))" "1"
+wait "$nh"
+mi 16384 12000
 rm -f -- "${pl:?}.d"
 mv "$work/pool-d-real" "$pl.d"
 
