@@ -1,47 +1,34 @@
-# IMPL: #423 heavy pool (branch feat/heavy-pool-423)
+# IMPL: #533 show when an agent holds the shared browser (PR #556, branch feat/browser-in-use-533)
 
-Issue: https://github.com/ajbarea/klepsydra/issues/423 (12-01 comment: #546
-folded in; techne quality/run.py shares the pool). Detail: docs/heavy.md.
+Issue #533. Opus redesign to the smaller design in
+https://github.com/ajbarea/klepsydra/pull/556#issuecomment-7182947522;
+rebased as one commit on main 12-02, reviewed by a fresh Opus reader.
 
 ## Slice
-fleet/heavy.sh: a memory-aware pool of slots (slot 1 = /tmp/fleet-heavy.lock,
-so bare flocks still count), an arrival-order line (tickets with expiry and
-pid namespace), a door held for one non-blocking admission try, a per-run log
-(peak memory, samples), wall history lines (#656); `fleet heavy`; doctor's
-"heavy pool" line (stopped holders warn); brief tail sends heavy runs through
-`fleet heavy` and full suites to CI. techne branch feat/heavy-pool: run.py
-runs through heavy.sh.
+Card shows a **browser** chip while the session's file mark is "used" or
+"open". Fleet hook (PostToolUse, `mcp__*playwright*__browser_*`) marks
+"used"; `klepsydra-browser.sh` confirms "open" once it sees that claude's own
+mcp-chrome Chrome, marks "closed" when it goes. `--pre-tool` never blocks:
+when a confirmed window closed under the caller it adds a note once, exit 0.
 
-## Done (12-01)
-- Review rounds 0 (/code-review medium) to 6 fixed; round 7 clean (b17e221),
-  its minors fixed and verified (f21a722). techne: r4 clean, r5 verify clean.
-- r3: clean runs (rc 0, two samples) teach the estimate; others only raise.
-- r4: never block holding the door (slot 1 waited for between tries).
-- r5: a removed ticket folder is made again; brace group guards in-place edits.
-- r6: no busy loop with no line; fallback when the folder cannot be made.
-- Tests: heavy cut 91/91 (tmux section not run locally), test_headless 186.
-- Mutants: 46 of 49 killed (1fe89a1 for code untouched since, a45a37b for the
-  rest); the 3 left guard races (slot-1 kernel queue, rotation's same-file
-  check, the running line after a door race).
-- Measured (live pool, real log): shellcheck peak 2133 MiB; wall browser suite
-  582 MiB (843 s, 356 samples); test_headless 95; tmux suites under 10;
-  heavy cut 91. Evidence day (private extraction): 113 waits, 13 h 23 m
-  queued, 72 holds, 4 h 27 m held, deepest queue 13.
+## Done
+- Fleet hook marks; `reconcile` decides every mark under the fleet lock;
+  `--sync` from each resume pass; `--pre-tool` builtins-only until a mark.
+- `fleet install` registers `--pre-tool || true` once the copy matches; keeps
+  symlink and mode; refuses empty or unparseable settings.
+- Resume unit carries WSL_DISTRO_NAME (12-02 review Blocking: without it
+  `--sync` skipped every session, since the files carry the hook's distro).
+- doctor: holder name, per-account "browser hook" line. Rust `browser: bool`.
+- 12-02 checks: doctor shard 193/0, hooks/test_fleet.sh 691/0,
+  hooks/test_browser.sh 92/0, cargo test -p klepsydra-fleet 473/0,
+  test_wall_browser browser_chip chip_name 5/0, node fleet-model 81/0.
+  Pre-tool cost: 1 exec, 4 ms unmarked; 6-7 execs, under 30 ms marked.
 
 ## Next
-PRs #671 (Closes #423) and techne#478: CI green, review clean; Heph merges
-#671 first, then techne#478; then `fleet install --hooks` from main.
-
-## Deferred
-- test-slice OOM-floor check fails in agent shells on main too (#472).
-- A daemon that detaches (tmux server) escapes the peak measure.
-- Headless jobs still use a bare flock -w 420: needs a bounded wait (#664).
-- On slot 1 the first in line competes with bare flocks in the kernel's queue
-  (fair, not ordered); no deterministic test.
-- A stopped first in line keeps the slots it took (doctor names it).
-- Doctor's stopped-holder scan duplicates heavy.sh's lockers().
-- Other long fleet scripts are not parsed whole (friction.md 12-01).
+1. CI green on the pushed head; verify pass on the 12-02 fixes.
+2. Merge; `fleet install` (unit + hook); live: chip on a real card during a
+   Playwright call, `fleet doctor` "browser hook" ok on both accounts.
 
 ## Verify
-make test-heavy-lock (takes a slot), bash fleet/test_headless.sh via
-fleet heavy, techne: uv run pytest tests/test_quality_run.py.
+`make test-fleet FLEET_SHARD=doctor`, `bash hooks/test_browser.sh`,
+`bash hooks/test_fleet.sh` (heavy lock), `cargo test -p klepsydra-fleet`.
