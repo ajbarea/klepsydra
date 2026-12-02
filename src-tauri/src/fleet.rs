@@ -122,6 +122,39 @@ pub fn start_health(app: &AppHandle, dir: Option<PathBuf>) {
     });
 }
 
+/// Who follows the fleet's day (the `history/` day logs), managed as app state.
+#[derive(Default)]
+pub struct DayFeed(pub Hub<Webview>);
+
+/// A window follows the fleet's day from now on, starting with its latest view.
+#[tauri::command]
+pub fn day_subscribe(
+    window: tauri::WebviewWindow,
+    feed: tauri::State<'_, DayFeed>,
+    on_message: Channel<Value>,
+) {
+    feed.0.subscribe(window.label(), Webview(on_message));
+}
+
+/// Follow the day logs for as long as the app runs, sending each change of the
+/// day to the wall and the phone. A step reads only the lines added since.
+pub fn start_day(app: &AppHandle, dir: Option<PathBuf>) {
+    let Some(dir) = dir else {
+        return;
+    };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let mut follower = klepsydra_fleet::history::Follower::default();
+        loop {
+            if let Some(view) = follower.step(&dir, unix_now()) {
+                app.state::<DayFeed>().0.publish(view.clone());
+                crate::phone::set_day(&app, &view);
+            }
+            std::thread::sleep(REPORT_POLL);
+        }
+    });
+}
+
 /// A webview asks for snapshots: the latest at once, then each new one.
 #[tauri::command]
 pub fn fleet_subscribe(

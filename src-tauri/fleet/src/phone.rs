@@ -178,6 +178,8 @@ enum Route {
     Home,
     Snapshot,
     Events,
+    /// The fleet's day for the water clock (`history::Follower`).
+    Day,
     /// A session's latest spoken reply, by its id.
     Clip(String),
 }
@@ -282,6 +284,7 @@ fn route(path: &str) -> Option<Route> {
         "/wall.html" => Some(Route::Home),
         "/fleet.json" => Some(Route::Snapshot),
         "/events" => Some(Route::Events),
+        "/day.json" => Some(Route::Day),
         _ if path.starts_with("/audio/") => {
             let id = &path["/audio/".len()..];
             crate::session::is_session_id(id).then(|| Route::Clip(id.into()))
@@ -427,6 +430,8 @@ struct Shared {
     assets: Assets,
     clips: Clips,
     snapshots: watch::Receiver<Option<Bytes>>,
+    /// The fleet's day as JSON, once the app has read it.
+    day: Arc<std::sync::Mutex<Option<Bytes>>>,
     streams: Arc<Semaphore>,
     heartbeat: Duration,
 }
@@ -544,6 +549,16 @@ fn handle(req: &Request<Incoming>, s: &Shared) -> Reply {
                 only_head,
             ),
             // No snapshot yet: an empty wall would say no session runs.
+            None => refuse(StatusCode::SERVICE_UNAVAILABLE),
+        },
+        Route::Day => match s.day.lock().map(|d| d.clone()).unwrap_or(None) {
+            Some(json) => answer(
+                StatusCode::OK,
+                Some("application/json"),
+                "no-store",
+                Some(json),
+                only_head,
+            ),
             None => refuse(StatusCode::SERVICE_UNAVAILABLE),
         },
         // Only a card the phone shows with a clip: what its wall would offer.
@@ -690,6 +705,7 @@ fn offers_clip(json: &[u8], id: &str, query: Option<&str>) -> bool {
 pub struct Server {
     addr: SocketAddr,
     feed: Arc<Feed>,
+    day: Arc<std::sync::Mutex<Option<Bytes>>>,
     stop: Option<oneshot::Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -727,11 +743,13 @@ impl Server {
             snapshots,
         });
         let (stop, stopped) = oneshot::channel::<()>();
+        let day = Arc::new(std::sync::Mutex::new(None));
         let shared = Arc::new(Shared {
             bound,
             assets,
             clips,
             snapshots: watcher,
+            day: day.clone(),
             streams: Arc::new(Semaphore::new(limits.streams)),
             heartbeat: limits.heartbeat,
         });
@@ -753,6 +771,7 @@ impl Server {
         Ok(Server {
             addr: bound,
             feed,
+            day,
             stop: Some(stop),
             thread: Some(thread),
         })
@@ -786,6 +805,17 @@ impl Server {
     pub fn set_health(&self, view: &Value) {
         let view = view.clone();
         self.feed.update(|p| p.health = Some(view));
+    }
+
+    /// Serve the fleet's day (`history::Follower`) at `/day.json`. It carries
+    /// session ids, state names, tool words from a fixed list, commit ids,
+    /// repo and branch names and PR numbers, as the cards already do; never a
+    /// command or a lock target.
+    pub fn set_day(&self, view: &Value) {
+        let json = serde_json::to_vec(view).ok().map(Bytes::from);
+        if let Ok(mut d) = self.day.lock() {
+            *d = json;
+        }
     }
 
     /// Close the port and every connection, and return once they are closed.
@@ -1002,6 +1032,7 @@ mod tests {
             "/",
             "/fleet.json",
             "/events",
+            "/day.json",
             "/fleet/wall.js",
             "/nowhere",
             "/v1/logs",
@@ -1066,6 +1097,7 @@ mod tests {
             ),
             ("/fleet.json", Some(Route::Snapshot)),
             ("/events", Some(Route::Events)),
+            ("/day.json", Some(Route::Day)),
         ] {
             assert_eq!(route(path), want, "{path}");
         }
@@ -1444,6 +1476,28 @@ mod tests {
             "speaking": null,
             "receiver": {"addr": "127.0.0.1:4318", "listening": true, "error": null}
         })
+    }
+
+    #[test]
+    fn day_json_is_the_latest_day_and_unavailable_before_one() {
+        let p = serve(QUICK);
+        let addr = p.server.addr();
+        assert_eq!(get(addr, "GET", "/day.json", "").0, 503, "no day read yet");
+        p.server
+            .set_day(&serde_json::json!({"v": 1, "start": 1, "end": 2, "sessions": {}}));
+        let day = serde_json::json!({"v": 1, "start": 3, "end": 4, "sessions": {}});
+        p.server.set_day(&day);
+        let (code, headers, body) = get(addr, "GET", "/day.json", "");
+        assert_eq!(code, 200);
+        let lower = headers.to_ascii_lowercase();
+        assert!(
+            lower.contains("content-type: application/json"),
+            "{headers}"
+        );
+        assert!(lower.contains("cache-control: no-store"), "{headers}");
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), day);
+        let (code, _, body) = get(addr, "HEAD", "/day.json", "");
+        assert_eq!((code, body.len()), (200, 0));
     }
 
     #[test]

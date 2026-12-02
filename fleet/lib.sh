@@ -2459,3 +2459,43 @@ live_shells() { # pid me
   (( listed )) && printf '%s' "$n"
 }
 # --- end live shells ---
+
+# --- day log: identical in hooks/klepsydra-fleet.sh and fleet/lib.sh ---
+# Append TEXT, whole lines, to today's hook day log (#656) in DIR (the app's
+# data dir), the file the wall's water clock reads. Every caller holds the
+# fleet lock, which orders the appends. A link, or a file the prune marked
+# full, takes nothing.
+history_append() { # dir now text
+  local dir f day
+  [[ -n $1 && -n $3 ]] || return 0
+  dir=$1/history
+  TZ=UTC printf -v day '%(%F)T' "$2"
+  f=$dir/hook-$day.jsonl
+  # The data dir may be a 9p mount (WSL's /mnt/c), where each test costs a
+  # round trip: three tests and the append, and the folder made only when an
+  # append fails.
+  [[ -L $dir || -L $f || -e $f.full ]] && return 0
+  { printf '%s' "$3" >>"$f"; } 2>/dev/null && return 0
+  [[ -d $dir ]] || mkdir -p -- "$dir" 2>/dev/null || return 0
+  [[ -L $dir ]] || { printf '%s' "$3" >>"$f"; } 2>/dev/null
+  return 0
+}
+# The day log's line when a session file's state moved from OLD's to NEW's
+# (the files' own text, compact or spaced); nothing when it did not.
+history_state() { # dir now sid old new
+  local line=""
+  state_line "$2" "$3" "$4" "$5"
+  history_append "$1" "$2" "$line"
+}
+
+# Sets `line` to the day log's state line when NEW's state differs from OLD's,
+# else to "".
+state_line() { # now sid old new
+  local was="" is="" re='"state"[[:space:]]*:[[:space:]]*"([a-z_]+)"'
+  line=""
+  [[ $3 =~ $re ]] && was=${BASH_REMATCH[1]}
+  [[ $4 =~ $re ]] && is=${BASH_REMATCH[1]}
+  [[ -n $is && $is != "$was" ]] || return 0
+  printf -v line '{"v":1,"t":%s,"sid":"%s","k":"state","s":"%s"}\n' "$1" "$2" "$is"
+}
+# --- end day log ---

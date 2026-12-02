@@ -187,55 +187,79 @@ BACKGROUND_MAX=64
 # Async hooks can land out of order: a subagent's stop seen before its start is
 # remembered this long, so the late start adds no phantom.
 STOPPED_TTL=60
+# The day log the wall's water clock reads (#656): one JSON line per state
+# change, tool call of TOOL_WAIT_MS or longer, and change shipped (commit,
+# push, PR opened or merged), in <KLEPSYDRA_DIR>/history/hook-<UTC date>.jsonl,
+# written under the fleet lock. The hourly prune keeps HISTORY_DAYS days before
+# today, and marks a file past HISTORY_MAX_BYTES full, which ends its appends.
+TOOL_WAIT_MS=120000
+HISTORY_DAYS=2
+HISTORY_MAX_BYTES=$((16 * 1024 * 1024))
 
 # Sets where_repo, where_worktree and where_branch for `path` (empty when
 # none), and where_bare=1 when no repo holds it, reading .git directly as keryx's source_name does, so no git process
 # runs. A worktree is named by its main checkout, a submodule by its own folder,
 # and a path outside any repo by its own name.
-git_where() { # path
-  local here=${1%/} folder dotgit link gitdir common main
-  where_repo="" where_worktree="" where_branch="" where_git="" where_bare=0 where_dir="" where_remote=""
-  [[ -n $here ]] || here=/
-  if [[ $here != /* ]]; then where_repo=${here##*/} where_bare=1; return; fi
-  folder=$here
+# Sets git_root to the folder at or above PATH (absolute) that holds a .git,
+# git_link to that .git when it is a folder, else to the git dir its gitdir:
+# line names (a worktree's), and git_kind to dir, file or "" (none found, or a
+# .git file that names no git dir). No process.
+git_root_of() { # path
+  local folder=${1%/} link gitdir
+  git_root="" git_link="" git_kind=""
+  [[ -n $folder ]] || folder=/
+  [[ $folder == /* ]] || return 0
   while :; do
-    dotgit=$folder/.git
-    if [[ -d $dotgit ]]; then
-      where_repo=${folder##*/} where_git=$dotgit where_dir=$folder
-      branch_of "$dotgit"
-      remote_of "$dotgit/config"
-      return
-    elif [[ -f $dotgit ]]; then
-      link=""
-      { IFS= read -r link <"$dotgit"; } 2>/dev/null
-      where_repo=${folder##*/} common=""
-      [[ $link == gitdir:* ]] || return
+    if [[ -d $folder/.git ]]; then
+      git_root=$folder git_link=$folder/.git git_kind=dir
+      return 0
+    elif [[ -f $folder/.git ]]; then
+      git_root=$folder link=""
+      { IFS= read -r link <"$folder/.git"; } 2>/dev/null
+      [[ $link == gitdir:* ]] || return 0
       gitdir=${link#gitdir:}
       gitdir=${gitdir#"${gitdir%%[![:space:]]*}"}
       gitdir=${gitdir%"${gitdir##*[![:space:]]}"} # a CRLF file, as keryx strips it
       [[ $gitdir == /* ]] || gitdir=$folder/$gitdir
-      if [[ -f $gitdir/commondir ]]; then
-        common=""
-        { IFS= read -r common <"$gitdir/commondir"; } 2>/dev/null
-        common=${common#"${common%%[![:space:]]*}"}
-        common=${common%"${common##*[![:space:]]}"}
-        [[ $common == /* ]] || common=$gitdir/$common
-        if main=$(cd "$common" 2>/dev/null && pwd -P); then
-          main=${main%/*}
-          where_repo=${main##*/}
-          where_worktree=${folder##*/}
-        fi
-      fi
-      where_git=$gitdir where_dir=$folder
-      branch_of "$gitdir"
-      remote_of "${common:-$gitdir}/config"
-      return
+      git_link=$gitdir git_kind=file
+      return 0
     fi
-    [[ $folder == / ]] && break
+    [[ $folder == / ]] && return 0
     folder=${folder%/*}
     [[ -n $folder ]] || folder=/
   done
-  where_repo=${here##*/} where_bare=1
+}
+
+git_where() { # path
+  local here=${1%/} gitdir common main git_root git_link git_kind
+  where_repo="" where_worktree="" where_branch="" where_git="" where_bare=0 where_dir="" where_remote=""
+  [[ -n $here ]] || here=/
+  if [[ $here != /* ]]; then where_repo=${here##*/} where_bare=1; return; fi
+  git_root_of "$here"
+  if [[ -z $git_root ]]; then where_repo=${here##*/} where_bare=1; return; fi
+  where_repo=${git_root##*/}
+  if [[ $git_kind == dir ]]; then
+    where_git=$git_link where_dir=$git_root
+    branch_of "$git_link"
+    remote_of "$git_link/config"
+    return
+  fi
+  [[ $git_kind == file ]] || return
+  gitdir=$git_link common=""
+  if [[ -f $gitdir/commondir ]]; then
+    { IFS= read -r common <"$gitdir/commondir"; } 2>/dev/null
+    common=${common#"${common%%[![:space:]]*}"}
+    common=${common%"${common##*[![:space:]]}"}
+    [[ $common == /* ]] || common=$gitdir/$common
+    if main=$(cd "$common" 2>/dev/null && pwd -P); then
+      main=${main%/*}
+      where_repo=${main##*/}
+      where_worktree=${git_root##*/}
+    fi
+  fi
+  where_git=$gitdir where_dir=$git_root
+  branch_of "$gitdir"
+  remote_of "${common:-$gitdir}/config"
 }
 
 # Sets where_remote to the GitHub page of the repo whose git config is
@@ -502,11 +526,75 @@ prune_fleet() { # dir now
   own_data_dir "$dir" || return 1
   while [[ $dir == */ ]]; do dir=${dir%/}; done
   [[ $now =~ ^[0-9]+$ ]] || return 1
+  prune_history "$dir" "$now"
   [[ -L $dir/fleet ]] && return 1
   [[ -d $dir/fleet ]] || return 0
   # From inside the folder every name is short, which matters on /mnt/c.
   ( cd -- "$dir/fleet" 2>/dev/null && prune_here "$now" )
 }
+
+# The day logs' prune (#656): any writer's file dated before HISTORY_DAYS days
+# ago goes, with its full mark; a file past HISTORY_MAX_BYTES gets one. Names
+# are [<writer>-]<YYYY-MM-DD>.jsonl (fleet/heavy.sh writes the unprefixed one);
+# only a name this function globbed is deleted.
+prune_history() { # dir now
+  local dir=$1/history now=$2 cut name day size
+  [[ -d $dir && ! -L $dir ]] || return 0
+  TZ=UTC printf -v cut '%(%F)T' "$(( now - HISTORY_DAYS * 86400 ))"
+  (
+    cd -- "$dir" 2>/dev/null || exit 0
+    for name in *????-??-??.jsonl *????-??-??.jsonl.full; do
+      [[ $name =~ ^([a-z]+-)?([0-9]{4}-[0-9]{2}-[0-9]{2})\.jsonl(\.full)?$ ]] || continue
+      day=${BASH_REMATCH[2]}
+      [[ $day < $cut ]] && rm -f -- "$name"
+    done
+    while IFS='|' read -r -d '' size name; do
+      [[ $name =~ ^([a-z]+-)?[0-9]{4}-[0-9]{2}-[0-9]{2}\.jsonl$ && $size =~ ^[0-9]+$ ]] || continue
+      (( size > HISTORY_MAX_BYTES )) && [[ ! -e $name.full && ! -L $name.full ]] && : >"$name.full"
+    done < <(LC_ALL=C stat --printf '%s|%n\0' -- *????-??-??.jsonl 2>/dev/null)
+  ) 2>/dev/null
+  return 0
+}
+
+# --- day log: identical in hooks/klepsydra-fleet.sh and fleet/lib.sh ---
+# Append TEXT, whole lines, to today's hook day log (#656) in DIR (the app's
+# data dir), the file the wall's water clock reads. Every caller holds the
+# fleet lock, which orders the appends. A link, or a file the prune marked
+# full, takes nothing.
+history_append() { # dir now text
+  local dir f day
+  [[ -n $1 && -n $3 ]] || return 0
+  dir=$1/history
+  TZ=UTC printf -v day '%(%F)T' "$2"
+  f=$dir/hook-$day.jsonl
+  # The data dir may be a 9p mount (WSL's /mnt/c), where each test costs a
+  # round trip: three tests and the append, and the folder made only when an
+  # append fails.
+  [[ -L $dir || -L $f || -e $f.full ]] && return 0
+  { printf '%s' "$3" >>"$f"; } 2>/dev/null && return 0
+  [[ -d $dir ]] || mkdir -p -- "$dir" 2>/dev/null || return 0
+  [[ -L $dir ]] || { printf '%s' "$3" >>"$f"; } 2>/dev/null
+  return 0
+}
+# The day log's line when a session file's state moved from OLD's to NEW's
+# (the files' own text, compact or spaced); nothing when it did not.
+history_state() { # dir now sid old new
+  local line=""
+  state_line "$2" "$3" "$4" "$5"
+  history_append "$1" "$2" "$line"
+}
+
+# Sets `line` to the day log's state line when NEW's state differs from OLD's,
+# else to "".
+state_line() { # now sid old new
+  local was="" is="" re='"state"[[:space:]]*:[[:space:]]*"([a-z_]+)"'
+  line=""
+  [[ $3 =~ $re ]] && was=${BASH_REMATCH[1]}
+  [[ $4 =~ $re ]] && is=${BASH_REMATCH[1]}
+  [[ -n $is && $is != "$was" ]] || return 0
+  printf -v line '{"v":1,"t":%s,"sid":"%s","k":"state","s":"%s"}\n' "$1" "$2" "$is"
+}
+# --- end day log ---
 
 # prune_fleet's work, in the fleet folder. Types and mtimes of every candidate
 # come from one stat (which does not follow links); the session files are read
@@ -584,7 +672,9 @@ mark_gone() { # dir now self
     new=$(jq -c --argjson now "$now" \
       '.state = "ended" | .reason = "gone" | .needs = null | .ended = {reason: "gone", at: $now} | .state_at = $now | .written_at = $now | del(.browser)' \
       "$dir/fleet/$f" 2>/dev/null) || continue
-    [[ -n $new ]] && write_atomic "$dir/fleet/$f" "$new"
+    [[ -n $new ]] || continue
+    write_atomic "$dir/fleet/$f" "$new"
+    history_state "$dir" "$now" "${f%.json}" "\"state\":\"$state\"" "$new"
   done < <(fleet_rows "$dir/fleet" '[(.state | or_q), (.host.boot | or_q), (.host.distro | or_q),
       ((.claude.pid | numbers) // 0 | floor), ((.claude.start | numbers) // 0 | floor), last_active]')
 }
@@ -1081,6 +1171,55 @@ def assistant_text($line):
 JQ
 APPLY=$STATE_DEFS$'\n'$APPLY
 
+# The fields main reads from the event, joined by \x1f. For the day log
+# (#656): a tool call's seconds when it ran TOOL_WAIT_MS or longer and what it
+# ran (a word from a fixed list, never the command's text; heredoc bodies and
+# quoted text are cut first), and the seconds of a Bash call that exited 0 in
+# the foreground, the window reflog_ships reads git's own record in.
+read -r -d '' FIELD_DEFS <<'JQ' || true
+def s: if type == "string" then gsub("[\u001f\n]"; " ") else "" end;
+def raw: if type == "string" then . else "" end;
+def simple_cmds:
+  .[0:65536]
+  | gsub("\\\\\n"; " ")
+  | gsub("<<-[ \t]*['\"\\\\]?(?<d>[A-Za-z_][A-Za-z0-9_]*)['\"]?[^\n]*\n(?:[^\n]*\n)*?\t*\\k<d>(?:\n|$)"; "\n")
+  | gsub("(?<!<)<<(?![-<])[ \t]*['\"\\\\]?(?<d>[A-Za-z_][A-Za-z0-9_]*)['\"]?[^\n]*\n(?:[^\n]*\n)*?\\k<d>(?:\n|$)"; "\n")
+  | gsub("'[^']*'|\"(?:\\\\.|[^\"\\\\])*\""; "''")
+  | [splits("[;&|\n()`{}]+|\\$\\(") | gsub("^\\s+|\\s+$"; "") | select(length > 0)];
+def words: [splits("\\s+")] | until(length == 0 or (.[0] | test("^[A-Za-z_][A-Za-z0-9_]*=|^(sudo|env|nice|nohup|command|exec|time)$") | not); .[1:]);
+def program: words | (.[0] // "") | sub(".*/"; "");
+def note_word: if IN("git", "gh", "make", "bash", "sh", "python", "python3", "uv", "uvx", "npm", "npx", "node",
+    "cargo", "pytest", "curl", "flock", "docker", "tmux", "claude", "playwright", "latexmk", "ssh", "rsync",
+    "fleet", "timeout", "heavy.sh", "sleep", "until", "while", "for", "wait", "agy", "copilot", "sbatch", "srun")
+  then . else "command" end;
+def tool_note:
+  if .tool_name == "Bash" then
+    ((.tool_input.command | raw | simple_cmds | map(program) | map(select(IN("cd", "export", "mkdir", "source", ".", "set", "") | not)) | .[0]) // "" | note_word)
+  elif (.tool_name | s | startswith("mcp__")) then "MCP tool"
+  elif (.tool_name | IN("Agent", "Task", "WebFetch", "WebSearch", "Skill", "Workflow", "Monitor", "TaskOutput", "BashOutput")) then .tool_name
+  else "tool" end;
+JQ
+read -r -d '' FIELD_ROW <<'JQ' || true
+.hook_event_name as $e
+| (($e | IN("PostToolUse", "PostToolUseFailure")) and ((.duration_ms | numbers) // 0) >= $tool_ms) as $long
+| [ (.session_id | s), ($e | s), (.cwd | s),
+    (if $e == "PostToolUse" and (.tool_name | IN("Edit", "Write", "NotebookEdit"))
+     then ((.tool_input.file_path // .tool_input.notebook_path) | s) else "" end),
+    (.transcript_path | s), (.source | s), (.engine | s),
+    (.prompt | s),
+    (if $long then (.duration_ms / 1000 | floor | tostring) else "" end),
+    (if $long then tool_note else "" end),
+    (if $e == "PostToolUse" and .tool_name == "Bash" and .tool_input.run_in_background != true
+        and (.tool_response | type) == "object" and .tool_response.interrupted != true and .tool_response.backgroundTaskId == null
+     then ((.duration_ms | numbers) // 0) / 1000 | ceil | tostring else "" end)
+  ] | join("\u001f")
+JQ
+FIELDS=$FIELD_DEFS$'\n'$FIELD_ROW
+# The same row for an event that can log no tool call or change shipped (most
+# events): stubs in place of the command readers, which jq would otherwise
+# compile on every run.
+FIELDS_LITE='def s: if type == "string" then gsub("[\u001f\n]"; " ") else "" end; def raw: ""; def simple_cmds: []; def tool_note: "";'$'\n'$FIELD_ROW
+
 # Replace the file with `text` through a temp file in the same directory, so a
 # reader never sees half of it.
 write_atomic() { # file text
@@ -1280,9 +1419,86 @@ ask_answered() { # file asked_at now
   new=$(jq -c --argjson asked "$2" --argjson now "$3" "$STATE_DEFS"'
     select(.state == "needs_you" and .state_at == $asked) | answered as $t
     | .state = $t.state | .reason = $t.reason | .needs = null | .state_at = $now | .written_at = $now | .turns_at = $now' "$1" 2>/dev/null) || new=""
-  [[ -n $new ]] && write_atomic "$1" "$new"
+  if [[ -n $new ]]; then
+    write_atomic "$1" "$new"
+    local sid=${1##*/}
+    sid=${sid%.json}
+    [[ $sid =~ $UUID_RE ]] && history_state "${1%/fleet/*}" "$3" "$sid" '"state":"needs_you"' "$new"
+  fi
   { exec {lock}>&-; } 2>/dev/null
   return 0
+}
+
+# Commits and pushes a Bash call made, from git's own record of them (#656):
+# a "commit" entry in this worktree's HEAD reflog, and an "update by push"
+# entry in the reflog of <remote>/<this branch> whose new commit is this
+# worktree's HEAD, each timed inside the call (REFLOG_SLACK before it: the
+# hook runs after it). Each line names its commit, so the reader drops
+# one a later call finds again. Appends to `ships`. One tail
+# reads every log's end: a glob names only this branch's remote-tracking logs,
+# so a repo with thousands of remote refs costs no more. Runs before the fleet
+# lock is taken, into `ships`. Nothing for a repo it cannot read, a detached
+# HEAD's push, or a push under another branch name.
+REFLOG_SLACK=15
+reflog_ships() { # gitdir now seconds
+  local g=$1 to=$2 from=$(( $2 - $3 - REFLOG_SLACK )) common=$1 entry t new msg head="" ref="" line name packed f
+  local rx=$'^[0-9a-f]{40,64} ([0-9a-f]{40,64}) .* ([0-9]+) [-+][0-9]{4}\t(.*)$'
+  local -a logs=()
+  [[ -n $g && -d $g && ! -L $g ]] || return 0
+  if [[ -f $g/commondir ]]; then
+    { IFS= read -r common <"$g/commondir"; } 2>/dev/null
+    [[ $common == /* ]] || common=$g/$common
+  fi
+  [[ -f $g/logs/HEAD && ! -L $g/logs/HEAD ]] && logs+=("$g/logs/HEAD")
+  # This worktree's branch and its commit, by a loose ref file, else packed-refs.
+  { IFS= read -r head <"$g/HEAD"; } 2>/dev/null
+  if [[ $head == "ref: refs/heads/"* ]]; then
+    ref=${head#ref: } head=""
+    if [[ $ref =~ ^refs/heads/[A-Za-z0-9._/-]+$ && $ref != *..* ]]; then
+      if [[ -f $common/$ref ]]; then { IFS= read -r head <"$common/$ref"; } 2>/dev/null
+      elif [[ -f $common/packed-refs ]]; then
+        while IFS=' ' read -r packed name; do [[ $name == "$ref" ]] && { head=$packed; break; }; done <"$common/packed-refs"
+      fi
+    fi
+  else
+    head=""
+  fi
+  if [[ $head =~ ^[0-9a-f]{40,64}$ && -d $common/logs/refs/remotes && ! -L $common/logs/refs/remotes ]]; then
+    for f in "$common/logs/refs/remotes/"*/"${ref#refs/heads/}"; do
+      [[ -f $f && ! -L $f ]] && logs+=("$f")
+    done
+  fi
+  (( ${#logs[@]} )) || return 0
+  while IFS= read -r entry; do
+    # A glob first: bash compiles a regex on every match, a glob costs nothing.
+    [[ $entry == *$'\t'commit* || $entry == *$'\t'"update by push" ]] || continue
+    [[ $entry =~ $rx ]] || continue
+    new=${BASH_REMATCH[1]} t=${BASH_REMATCH[2]} msg=${BASH_REMATCH[3]}
+    (( t >= from && t <= to )) || continue
+    if [[ $msg =~ ^commit(\ \((amend|merge|initial)\))?: ]]; then
+      printf -v line '{"v":1,"t":%s,"sid":"%s","k":"ship","e":"commit","sha":"%s"%s}\n' "$t" "$session" "${new:0:12}" "${repo:+,\"repo\":\"$repo\"}"
+    elif [[ $msg == "update by push" && $new == "$head" ]]; then
+      printf -v line '{"v":1,"t":%s,"sid":"%s","k":"ship","e":"push","sha":"%s"%s}\n' "$t" "$session" "${new:0:12}" "${repo:+,\"repo\":\"$repo\"}"
+    else
+      continue
+    fi
+    ships+=$line
+  done < <(tail -q -c 16384 -- "${logs[@]}" 2>/dev/null)
+  return 0
+}
+
+# The day log's lines for this event (#656), from main's locals, under the
+# fleet lock: the session's new state when it changed, a long tool call, and
+# each change shipped. Built with printf alone: no process.
+history_lines() {
+  local hist="" line=""
+  if [[ -n $new ]]; then state_line "$now" "$session" "$old" "$new"; hist+=$line; fi
+  if [[ $tool_s =~ ^[0-9]{1,7}$ && $tool_note =~ ^[A-Za-z0-9.\ _-]{1,24}$ ]]; then
+    printf -v line '{"v":1,"t":%s,"sid":"%s","k":"tool","from":%s,"note":"%s"}\n' "$now" "$session" "$(( now - 10#$tool_s ))" "$tool_note"
+    hist+=$line
+  fi
+  hist+=$ships
+  history_append "${KLEPSYDRA_DIR:-}" "$now" "$hist"
 }
 
 # The fleet registry follows a session at the event (#261), through the
@@ -1300,18 +1516,39 @@ fleet_registry_event() { # state event session source input cleared_sid
   return 0
 }
 
+# Sets `program` to the fields program the event INPUT needs: the command
+# readers (FIELDS) only for a finished tool call that ran long or may have
+# shipped (a Bash call whose input names git or gh as a word); jq still decides
+# both. Every other event gets FIELDS_LITE, which jq compiles faster.
+pick_fields() { # reads main's `input`, never copied: it may be MiBs
+  # The event and tool name lead the input, duration_ms ends it: a slice of each,
+  # so a large tool response costs no scan of its own. Sets `program` (FIELDS
+  # for a call that ran long, else FIELDS_LITE) and `git_call` (a Bash call
+  # whose input names git as a word, which reflog_ships then reads).
+  # Bytes, not characters: C locale slicing costs no UTF-8 scan.
+  local LC_ALL=C
+  local head=${input:0:4096} tail=${input: -512} asked word='(^|[^[:alnum:]_.-]|\\[nt])git[[:space:]]'
+  program=$FIELDS_LITE git_call=0
+  [[ $head =~ \"hook_event_name\"[[:space:]]*:[[:space:]]*\"PostToolUse ]] || return 0
+  if [[ $tail =~ \"duration_ms\"[[:space:]]*:[[:space:]]*[0-9]{6,} || $head =~ \"duration_ms\"[[:space:]]*:[[:space:]]*[0-9]{6,} ]]; then
+    program=$FIELDS
+  fi
+  if [[ $head =~ \"tool_name\"[[:space:]]*:[[:space:]]*\"Bash\" ]]; then
+    asked=${input:0:65536}
+    asked=${asked#*\"tool_input\"}
+    asked=${asked%%\"tool_response\"*}
+    [[ $asked =~ $word ]] && git_call=1
+  fi
+  return 0
+}
+
 main() {
-  local input fields session event cwd edited transcript source now file old new lock voice="" cwd_repo by=cwd remote="" cleared="" cleared_sid="" homes='{}' old_git where_gone=false account=null engine="" call_tokens="" prompt=""
+  local input fields session event cwd edited transcript source tool_s tool_note call_s git_call=0 now file old new lock voice="" cwd_repo by=cwd remote="" cleared="" cleared_sid="" homes='{}' old_git where_gone=false account=null engine="" call_tokens="" prompt=""
   input=$(cat)
-  fields=$(printf '%s' "$input" | jq -r '
-    def s: if type == "string" then gsub("[\u001f\n]"; " ") else "" end;
-    [ (.session_id | s), (.hook_event_name | s), (.cwd | s),
-      (if .hook_event_name == "PostToolUse" and (.tool_name | IN("Edit", "Write", "NotebookEdit"))
-       then ((.tool_input.file_path // .tool_input.notebook_path) | s) else "" end),
-      (.transcript_path | s), (.source | s), (.engine | s),
-      (.prompt | s)
-    ] | join("\u001f")' 2>/dev/null) || return 0
-  IFS=$'\x1f' read -r session event cwd edited transcript source engine prompt <<<"$fields"
+  local program
+  pick_fields
+  fields=$(printf '%s' "$input" | jq -r --argjson tool_ms "$TOOL_WAIT_MS" "$program" 2>/dev/null) || return 0
+  IFS=$'\x1f' read -r session event cwd edited transcript source engine prompt tool_s tool_note call_s <<<"$fields"
   [[ $session =~ $UUID_RE && " $EVENTS " == *" $event "* ]] || return 0
 
   now=${KLEPSYDRA_NOW:-}
@@ -1400,6 +1637,15 @@ main() {
     fi
   fi
   [[ -n $LOCK ]] || return 0
+  # The commits and pushes a git call made, read before the lock: the reflogs
+  # need no lock, and other sessions' hooks wait on it.
+  # Only the session folder's repo: a git -C DIR or cd DIR call elsewhere is
+  # not read.
+  local ships="" repo=""
+  if (( git_call )) && [[ $call_s =~ ^[0-9]{1,7}$ ]]; then
+    [[ $where_repo =~ ^[A-Za-z0-9._-]{1,100}$ ]] && repo=$where_repo
+    reflog_ships "$where_git" "$now" "$call_s"
+  fi
   { exec {lock}>>"$LOCK"; } 2>/dev/null || { lock_trace "cannot open $LOCK"; return 0; }
   flock -w 5 "$lock" || return 0
 
@@ -1462,6 +1708,7 @@ main() {
   if [[ ${tmux_socket##*/} == klepsydra && -n $tmux_pane && -f $file && -n $CAST && $CAST -nt $file ]]; then recolour=1; fi
   [[ -n $new ]] && write_atomic "$file" "$new"
   (( recolour )) && touch -c -- "$file" 2>/dev/null
+  history_lines
   # Only a start, a changed face or a new theme touches the window. The face
   # follows the wall's rule: Heph's for the orchestrator, never for a worker.
   local was_voice now_voice

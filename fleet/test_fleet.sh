@@ -586,6 +586,8 @@ agytree 78911:bash:S 78912:npm:S
 aresume "$((noon + 240))"
 check "#416: a live call under agy reads working, on an unchanged screen; MCP servers do not count" \
   "$(afield '[.state, .reason, .shells_live, .state_at]')" "[\"working\",\"background\",1,$((noon + 240))]"
+check "#656: the move is one state line in the wall's day log" \
+  "$(cat "$KLEPSYDRA_DIR"/history/hook-*.jsonl 2>/dev/null | jq -c "select(.sid == \"$AGY_SID\") | [.t, .s]" | tail -n 1)" "[$((noon + 240)),\"working\"]"
 check "#416 review 1: turn_done holds a move while agy's call runs" \
   "$(bash -c '. "$1/lib.sh"; turn_done "$2" >/dev/null && echo free || echo held' _ "$here" "$p_agy")" held
 check "#416 review 1: and the watcher sees background work" \

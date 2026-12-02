@@ -2,6 +2,7 @@
 
 import http.server
 import json
+import re
 import os
 import shlex
 import shutil
@@ -56,8 +57,18 @@ def run(
     }
 
 
-def pr(n, sha, login="ajbarea"):
-    return {"number": n, "head": {"sha": sha}, "user": {"login": login}}
+def pr(n, sha, login="ajbarea", branch=None, created=None, fork=False):
+    return {
+        "number": n,
+        "head": {
+            "sha": sha,
+            "ref": branch or f"feat/{n}",
+            "repo": {"full_name": "someone/r" if fork else "o/r"},
+        },
+        "base": {"repo": {"full_name": "o/r"}},
+        "user": {"login": login},
+        "created_at": created,
+    }
 
 
 class Fake:
@@ -101,6 +112,11 @@ class Fake:
         q = dict(urllib.parse.parse_qsl(url.query))
         if url.path.endswith("/jobs"):
             body = self.jobs
+        elif re.search(r"/pulls/\d+$", url.path):
+            n = int(url.path.rsplit("/", 1)[1])
+            body = pr(n, "x", fork=n in getattr(self, "forks", ())) | {
+                "merged_at": getattr(self, "merged", {}).get(n)
+            }
         elif url.path.endswith("/pulls"):
             page = int(q.get("page", "1"))
             start = (page - 1) * ci_watch.PULLS_PER_PAGE
@@ -918,6 +934,131 @@ class Route(unittest.TestCase):
                 "o", ["r"], Fake([run(6, workflow=1, conclusion="success")]), known
             )
         self.assertEqual([a["kind"] for a in self.alerts()], ["heph"])
+
+    def test_a_routed_red_is_one_line_in_the_walls_day_log(self):
+        hist = TMP / "k" / "history"
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        path = hist / f"ci-{day}.jsonl"
+        try:
+            ci_watch.poll("o", ["r"], Fake([run(5)]), {})
+            self.assertFalse(
+                hist.exists(), "no history folder: nothing written, none made"
+            )
+            hist.mkdir()
+            ci_watch.poll("o", ["r"], Fake([run(6)]), {})
+            lines = [json.loads(ln) for ln in path.read_text().splitlines()]
+            self.assertEqual(len(lines), 1)
+            self.assertEqual(
+                {k: lines[0][k] for k in ("v", "k", "e", "repo", "branch")},
+                {"v": 1, "k": "ship", "e": "ci_red", "repo": "r", "branch": "main"},
+            )
+            path.with_name(path.name + ".full").write_text("")
+            ci_watch.poll("o", ["r"], Fake([run(7)]), {})
+            self.assertEqual(
+                len(path.read_text().splitlines()), 1, "a full day log takes no more"
+            )
+        finally:
+            shutil.rmtree(hist, ignore_errors=True)
+
+    def test_prs_opened_and_merged_reach_the_day_log_from_githubs_record(self):
+        hist = TMP / "k" / "history"
+        state = TMP / "state" / "ci" / "open-prs.json"
+        hist.mkdir(parents=True, exist_ok=True)
+        try:
+
+            def iso(t):
+                return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+            def lines():
+                return [
+                    json.loads(ln)
+                    for f in sorted(hist.glob("ci-*.jsonl"))
+                    for ln in f.read_text().splitlines()
+                ]
+
+            opened, merged = int(time.time()) - 600, int(time.time()) - 60
+            state.unlink(missing_ok=True)
+            ci_watch.poll("o", ["r"], Fake([], pulls=[pr(1, "a")]), {})
+            self.assertEqual(lines(), [], "the first pass only records what is open")
+            ci_watch.poll(
+                "o",
+                ["r"],
+                Fake([], pulls=[pr(1, "a"), pr(2, "b", created=iso(opened))]),
+                {},
+            )
+            self.assertEqual(
+                [(x["e"], x["branch"], x["pr"]) for x in lines()],
+                [("pr_open", "feat/2", 2)],
+            )
+            self.assertEqual(lines()[0]["t"], opened, "at GitHub's creation time")
+            gone = Fake([], pulls=[])
+            gone.merged = {2: iso(merged)}
+            ci_watch.poll("o", ["r"], gone, {})
+            self.assertEqual(
+                [(x["e"], x["pr"]) for x in lines()],
+                [("pr_open", 2), ("pr_merge", 2)],
+                "#1 closed unmerged: nothing",
+            )
+            self.assertEqual(lines()[1]["t"], merged)
+            self.assertIn(
+                "/repos/o/r/pulls/1",
+                gone.calls,
+                "a PR that left the open set is asked for once",
+            )
+        finally:
+            shutil.rmtree(hist, ignore_errors=True)
+            state.unlink(missing_ok=True)
+
+    def test_pr_moves_survive_an_old_cache_a_fork_and_a_pass_that_fails(self):
+        hist = TMP / "k" / "history"
+        state = TMP / "state" / "ci" / "open-prs.json"
+        hist.mkdir(parents=True, exist_ok=True)
+
+        def lines():
+            return [
+                (x["e"], x["branch"], x["pr"])
+                for f in sorted(hist.glob("ci-*.jsonl"))
+                for x in map(json.loads, f.read_text().splitlines())
+            ]
+
+        try:
+            when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60))
+            # A set saved from a cached list of the old shape: no branch.
+            state.parent.mkdir(parents=True, exist_ok=True)
+            state.write_text(json.dumps({"r": {"5": None, "6": None}}))
+            gone = Fake([], pulls=[])
+            gone.merged = {5: when, 6: when}
+            gone.forks = {6}
+            ci_watch.poll("o", ["r"], gone, {})
+            self.assertEqual(
+                lines(),
+                [("pr_merge", "feat/5", 5)],
+                "the branch GitHub names; a fork's PR is left out",
+            )
+            # A fork's PR is never in the open set, so it never opens either.
+            ci_watch.poll("o", ["r"], Fake([], pulls=[pr(8, "f", fork=True)]), {})
+            self.assertEqual(json.loads(state.read_text())["r"], {})
+            # A pass that fails on its second PR writes nothing, and the next
+            # writes each line once.
+            state.write_text(json.dumps({"r": {"1": "feat/1", "2": "feat/2"}}))
+            flaky = Fake([], pulls=[pr(3, "c")], broken=("/pulls/2",))
+            flaky.merged = {1: when, 2: when}
+            ci_watch.poll("o", ["r"], flaky, {})
+            self.assertEqual(lines(), [("pr_merge", "feat/5", 5)])
+            again = Fake([], pulls=[pr(3, "c")])
+            again.merged = {1: when, 2: when}
+            ci_watch.poll("o", ["r"], again, {})
+            self.assertEqual(
+                lines()[1:],
+                [
+                    ("pr_open", "feat/3", 3),
+                    ("pr_merge", "feat/1", 1),
+                    ("pr_merge", "feat/2", 2),
+                ],
+            )
+        finally:
+            shutil.rmtree(hist, ignore_errors=True)
+            state.unlink(missing_ok=True)
 
     def test_a_red_on_main_wakes_heph(self):
         self.session("s1", "%4", "main")

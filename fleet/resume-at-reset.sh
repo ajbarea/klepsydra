@@ -591,10 +591,11 @@ done_move() { # PANE KIND RC NEW CTX
 # The calls are counted again under the lock: a count that changed while the
 # service waited (a call ended, a hook wrote) leaves this pass to the next.
 agy_state() { # SID LIVE ST PID
-  local f=$KLEPSYDRA_DIR/fleet/$1.json lk new tmp
+  local f=$KLEPSYDRA_DIR/fleet/$1.json lk new tmp old=""
   [[ -n ${LOCK_DIR:-} ]] || lock_dir || return 0
   { exec {lk}>>"$LOCK_DIR/klepsydra-fleet-$UID.lock"; } 2>/dev/null || return 0
   if flock -w 5 "$lk" && [[ -f $f && ! -L $f && $(live_shells "$4" "$$") == "$2" ]]; then
+    { old=$(<"$f"); } 2>/dev/null
     new=$(jq -c --argjson now "$NOW" --argjson live "$2" --arg st "$3" '
       select(.engine == "agy" and (.state == "working" or .state == "done"))
       | if $live > 0 then
@@ -614,6 +615,7 @@ agy_state() { # SID LIVE ST PID
     if [[ -n $new ]]; then
       tmp=$f.$$.tmp
       if printf '%s\n' "$new" >"$tmp" 2>/dev/null; then mv -f "$tmp" "$f" 2>/dev/null || rm -f "$tmp"; fi
+      history_state "$KLEPSYDRA_DIR" "$NOW" "$1" "$old" "$new"
     fi
   fi
   exec {lk}>&-

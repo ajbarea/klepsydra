@@ -1,37 +1,36 @@
-<!-- budget: 180 words -->
-# IMPL: #642 backlog counts on the wall
+# IMPL: #656 water clock, step 2: the day log (branch feat/day-history-656)
+
+Issue: https://github.com/ajbarea/klepsydra/issues/656 (design = SEELE pick C).
+Steps, one PR each, merged in order: 1 mockups (#660), 2 this day log, 3 the view
+(branch feat/water-clock-656, worktree clock-656, stacked on this one).
 
 ## Slice
-Show active sister-repo issue and PR totals, queue and AJ-to-do counts, and
-24-hour changes on the wall. The popover lists per-repo issue and PR counts.
-The hourly history lives in the app data folder and keeps 90 days.
+The fleet's day as JSON lines in the app data dir's `history/`, and the app
+serving the last 24 h to the wall (`day_subscribe`) and the phone (`/day.json`).
 
-## Done
-- Read `open_issues_count` and the existing open-PR response for each repo;
-  paginate beyond 100 PRs; unread repos stay skipped and logged, with fleet
-  totals and trends withheld until the next complete poll.
-- Count top-level hyphenated and numbered `📋` items in `queue.md` and
-  `needs-you.md` under the configured briefing folder.
-- Add hourly totals to `backlog.jsonl`, trim old entries, and derive changes
-  from a complete sample near 24 hours old; expose the actual sample interval
-  so the wall does not overstate the trend window. Repo or briefing read
-  failures, including invalid UTF-8, withhold trends; malformed history is
-  logged and rebuilt without a trend. Stale readings label their age and
-  withhold trends.
-- Pass only bounded backlog totals and repo rows through Rust to the wall and
-  phone. Show the change line and the per-repo table without new colors.
-- Watcher, JavaScript wall/phone, and Rust fleet tests pass; mutation checks
-  trip on the pagination, incomplete-state, trend-window, and item-format
-  guards.
+## Done (12-01)
+- Hook: a line per state change and per tool call of 2 min or more (a word from
+  a fixed list), one append per event. Commits and pushes from git's reflog
+  (reflog_ships, before the fleet lock, one tail: HEAD's log and
+  <remote>/<branch>'s), for a Bash call naming git, in the session folder's
+  repo only (git -C / cd elsewhere: #672). 28-case corpus against real git,
+  1500-remote-ref timing case.
+- Same-format writers: the resume service's agy state (block identical in the
+  hook and fleet/lib.sh), ci_watch.py (red runs; PRs opened and merged from the
+  shared open-PR list, forks skipped, set saved before lines), heavy.sh (#423).
+- Prune: hourly, today and two days before; a file past 16 MiB gets `.full`.
+- history.rs: new bytes only, partial lines held, shrunk files reread; dedupes
+  ships on (sid, kind, sha) and PR moves on (kind, repo, pr); serves
+  branch_ships; never a lock target.
+- Review r5: the r4 stamp gate dropped (unsound with parallel calls and shared
+  session ids); history_append 3 tests + the append (9p data dir). r6 verify:
+  the r5 git -C reading regressed mixed commands; backed out, limit pinned by a
+  test, follow-up #672.
 
 ## Next
-Commit and push the branch, then open the assigned PR with the verified live
-counts and clear separation between live checks and tests. Wait for CI green,
-write the orchestrator report and send it; do not merge.
+- Last-fix verify pass (fresh Opus), CI, merge; then step 3 (clock-656 IMPL.md).
 
 ## Verify
-`uv run --no-project --with pytest pytest fleet/test_ci_watch.py -q`;
-`uvx ruff check`; `node --test src/*.test.js`;
-`cargo test -p klepsydra-fleet`; isolated live poll: 15/15 repos, 388 issues,
-45 PRs, 16 queue items and 19 to-dos. Wall browser suite did not complete;
-phone suite failures were reproduced on `origin/main`.
+- `bash hooks/test_fleet.sh` (730 checks), `python3 -I fleet/test_ci_watch.py`,
+  `(cd src-tauri && cargo test -p klepsydra-fleet history phone)`,
+  `node --test src/*.test.js`, `make shellcheck`, `make test-fleet` (CI).
