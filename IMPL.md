@@ -12,10 +12,10 @@
   light, under `/mnt/c/Users/ajbar/fleet-briefing/shots/2026-12-02/`.
 
 ## Next
-- Commit and push this branch, then open the labeled PR for #586. Opus reviews, rebuilds
-  the installed app and checks it live.
-- Write the orchestrator report to
-  `~/.local/state/fleet-orchestrator/briefs-free/klepsydra-586-report.md`.
+- PR #701 is open with `bug`, `engine:copilot`, and assignee `ajbarea`. CI was pending on
+  the one check; no review comments had arrived.
+- Opus reviews, rebuilds the installed app and checks it live. Do not merge this PR.
+- Report is at `~/.local/state/fleet-orchestrator/briefs-free/klepsydra-586-report.md`.
 
 ## Verify
 - `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py`: 117 passed.
