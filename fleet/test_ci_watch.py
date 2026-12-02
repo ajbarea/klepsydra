@@ -40,6 +40,7 @@ def run(
     conclusion="failure",
     at="2026-10-28T10:00:00Z",
     actor="ajbarea",
+    status="completed",
 ):
     return {
         "id": i,
@@ -47,7 +48,7 @@ def run(
         "workflow_id": workflow,
         "head_branch": branch,
         "head_sha": sha,
-        "status": "completed",
+        "status": status,
         "conclusion": conclusion,
         "created_at": at,
         "updated_at": at,
@@ -83,10 +84,12 @@ class Fake:
         full_name=None,
         workflows=(1, 2, 3),
         open_issues_count=5,
+        comments=None,
     ):
         self.runs, self.pulls = list(runs), list(pulls)
         self.full_name, self.workflows = full_name, workflows
         self.open_issues_count = open_issues_count
+        self.comments = comments or {}
         self.jobs = jobs or {
             "jobs": [
                 {
@@ -112,6 +115,8 @@ class Fake:
         q = dict(urllib.parse.parse_qsl(url.query))
         if url.path.endswith("/jobs"):
             body = self.jobs
+        elif m := re.search(r"/issues/(\d+)/comments$", url.path):
+            body = self.comments.get(int(m.group(1)), [])
         elif re.search(r"/pulls/\d+$", url.path):
             n = int(url.path.rsplit("/", 1)[1])
             body = pr(n, "x", fork=n in getattr(self, "forks", ())) | {
@@ -2030,6 +2035,131 @@ class Conditional(unittest.TestCase):
         kept = (TMP / "etags.json").read_text()
         self.assertNotIn("t0ken", kept, "the token is never written")
         self.assertNotIn("xxxx", kept, "only the cut is kept, not the whole body")
+
+
+class RoutedAndInFlight(unittest.TestCase):
+    def setUp(self):
+        self.q_backup = (TMP / "q.md").read_text() if (TMP / "q.md").exists() else ""
+        (TMP / "q.md").write_text("# Needs you\n\n## Later\n")
+        self.bq = TMP / "briefing" / "queue.md"
+        self.bq.unlink(missing_ok=True)
+        self.alerts = TMP / "state" / "ci" / "alerts.jsonl"
+        self.alerts.unlink(missing_ok=True)
+
+    def tearDown(self):
+        (TMP / "q.md").write_text(self.q_backup)
+        self.bq.unlink(missing_ok=True)
+
+    def _alerts(self):
+        if not self.alerts.exists():
+            return []
+        return [json.loads(ln) for ln in self.alerts.read_text().splitlines() if ln]
+
+    def test_routed_by_owner_comment_newer_than_run_skips_escalation_and_needs_you(self):
+        known = {}
+        gh = Fake(
+            [run(5, branch="fix/one", sha="p1", at="2026-11-24T19:00:00Z")],
+            pulls=[pr(4, "p1", branch="fix/one")],
+            comments={
+                4: [
+                    {
+                        "user": {"login": "o"},
+                        "author_association": "OWNER",
+                        "created_at": "2026-11-24T19:05:00Z",
+                    }
+                ]
+            },
+        )
+        with mock.patch.object(ci_watch, "ESCALATE_S", 1800):
+            ci_watch.poll("o", ["r"], gh, known)
+            known["r:5"]["routed"]["at"] -= 1801
+            ci_watch.poll("o", ["r"], gh, known)
+        self.assertNotIn("escalated", known["r:5"])
+        self.assertFalse(known["r:5"]["queued"])
+        self.assertNotIn("ci:r:5", (TMP / "q.md").read_text())
+        self.assertFalse(any(a["kind"] == "escalate" for a in self._alerts()))
+
+    def test_routed_by_queue_line_skips_escalation_and_needs_you(self):
+        self.bq.write_text("- 📋 **r#4 fix**: routed to worker\n")
+        known = {}
+        gh = Fake(
+            [run(5, branch="fix/one", sha="p1", at="2026-11-24T19:00:00Z")],
+            pulls=[pr(4, "p1", branch="fix/one")],
+        )
+        with mock.patch.object(ci_watch, "ESCALATE_S", 1800):
+            ci_watch.poll("o", ["r"], gh, known)
+            known["r:5"]["routed"]["at"] -= 1801
+            ci_watch.poll("o", ["r"], gh, known)
+        self.assertNotIn("escalated", known["r:5"])
+        self.assertFalse(known["r:5"]["queued"])
+        self.assertNotIn("ci:r:5", (TMP / "q.md").read_text())
+        self.assertFalse(any(a["kind"] == "escalate" for a in self._alerts()))
+
+    def test_newer_head_sha_resets_escalation_clock(self):
+        known = {}
+        gh1 = Fake(
+            [run(5, branch="fix/one", sha="p1", at="2026-11-24T19:00:00Z")],
+            pulls=[pr(4, "p1", branch="fix/one")],
+        )
+        with mock.patch.object(ci_watch, "ESCALATE_S", 1800):
+            ci_watch.poll("o", ["r"], gh1, known)
+            known["r:5"]["routed"]["at"] -= 3600
+            gh2 = Fake(
+                [run(5, branch="fix/one", sha="p2", at="2026-11-24T19:30:00Z")],
+                pulls=[pr(4, "p2", branch="fix/one")],
+            )
+            ci_watch.poll("o", ["r"], gh2, known)
+        self.assertEqual(known["r:5"]["routed"]["sha"], "p2")
+        self.assertLess(time.time() - known["r:5"]["routed"]["at"], 60)
+        self.assertNotIn("escalated", known["r:5"])
+        self.assertNotIn("ci:r:5", (TMP / "q.md").read_text())
+
+    def test_queued_run_on_main_marks_fix_in_flight_not_red(self):
+        known = {}
+        gh = Fake(
+            [
+                run(5, branch="main", sha="m1", at="2026-11-24T19:00:00Z"),
+                run(
+                    6,
+                    branch="main",
+                    sha="m2",
+                    conclusion=None,
+                    status="queued",
+                    at="2026-11-24T19:05:00Z",
+                ),
+            ]
+        )
+        got = ci_watch.poll("o", ["r"], gh, known)
+        self.assertEqual(got["red"], [])
+        self.assertEqual(len(got["fix_in_flight"]), 1)
+        self.assertEqual(got["fix_in_flight"][0]["run_id"], 6)
+        self.assertEqual(got["fix_in_flight"][0]["status"], "queued")
+        self.assertNotIn("ci:r:5", (TMP / "q.md").read_text())
+
+    def test_unrouted_red_still_escalates_after_30_minutes(self):
+        self.bq.write_text("- 📋 **other#4**: unrelated repo\n")
+        known = {}
+        gh = Fake(
+            [run(5, branch="fix/unrouted", sha="p1", at="2026-11-24T19:00:00Z")],
+            pulls=[pr(4, "p1", branch="fix/unrouted")],
+            comments={
+                4: [
+                    {
+                        "user": {"login": "o"},
+                        "author_association": "OWNER",
+                        "created_at": "2026-11-24T18:50:00Z",
+                    }
+                ]
+            },
+        )
+        with mock.patch.object(ci_watch, "ESCALATE_S", 1800):
+            ci_watch.poll("o", ["r"], gh, known)
+            known["r:5"]["routed"]["at"] -= 1801
+            ci_watch.poll("o", ["r"], gh, known)
+        self.assertIn("escalated", known["r:5"])
+        self.assertTrue(known["r:5"]["queued"])
+        self.assertIn("ci:r:5", (TMP / "q.md").read_text())
+        self.assertTrue(any(a["kind"] == "escalate" for a in self._alerts()))
 
 
 class Sisters(unittest.TestCase):

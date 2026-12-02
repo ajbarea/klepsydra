@@ -189,6 +189,21 @@ RUN_FIELDS = (
 )
 
 
+def slim_comments(body: list) -> list[dict]:
+    """Keep only author login, association, and timestamp from PR comments."""
+    return [
+        {
+            "user": ((c.get("user") or {}).get("login") or ""),
+            "assoc": c.get("author_association") or "",
+            "at": c.get("created_at") or "",
+        }
+        for c in body
+    ]
+
+
+IN_FLIGHT = frozenset({"queued", "in_progress", "waiting", "pending", "requested"})
+
+
 def slim_runs(body: dict) -> list[dict]:
     return [
         {k: r.get(k) for k in RUN_FIELDS}
@@ -786,7 +801,7 @@ def route(run: dict) -> dict:
         run_id=run["run_id"],
         to=name or "heph",
     )
-    return {"to": name or "heph", "at": int(time.time())}
+    return {"to": name or "heph", "at": int(time.time()), "sha": run.get("sha")}
 
 
 def drop_inbox(repo: str, run_id: object) -> None:
@@ -971,7 +986,83 @@ def backlog_is_complete(backlog: dict) -> bool:
     )
 
 
-def route_and_escalate(repo: str, run_id: int, item: dict, k: dict, save_known) -> None:
+def routed_in_queue(repo: str, item: dict) -> bool:
+    """True when fleet-briefing queue.md names this run id, PR, or branch."""
+    if not BACKLOG_QUEUE.exists():
+        return False
+    try:
+        lines = BACKLOG_QUEUE.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return False
+    run_id = str(item.get("run_id") or "")
+    branch = str(item.get("branch") or "")
+    pr = item.get("pr")
+    run_pat = re.compile(rf"(?<!\d){re.escape(run_id)}(?!\d)") if run_id else None
+    branch_pat = (
+        re.compile(rf"(?<![A-Za-z0-9_./-]){re.escape(branch)}(?![A-Za-z0-9_./-])")
+        if branch and branch not in ("main", "master")
+        else None
+    )
+    pr_pat = (
+        re.compile(
+            rf"(?:(?<![A-Za-z0-9_.-]){re.escape(repo)}#|/{re.escape(repo)}/pull/){int(pr)}(?!\d)",
+            re.I,
+        )
+        if pr
+        else None
+    )
+    for line in lines:
+        if not line.strip():
+            continue
+        if (
+            (run_pat and run_pat.search(line))
+            or (pr_pat and pr_pat.search(line))
+            or (branch_pat and branch_pat.search(line))
+        ):
+            return True
+    return False
+
+
+def routed_by_comment(user: str, repo: str, item: dict, gh: GitHub | None) -> bool:
+    """True when the PR has an owner/orchestrator comment newer than the red run."""
+    pr = item.get("pr")
+    if gh is None or not pr or not user:
+        return False
+    run_at = epoch(item.get("at"))
+    if run_at is None:
+        return False
+    try:
+        comments = gh.get(
+            f"/repos/{user}/{repo}/issues/{pr}/comments?per_page=100",
+            keep=slim_comments,
+        )
+    except Exception:  # noqa: BLE001 — comment fetch error must not block watch
+        return False
+    for c in comments:
+        is_owner = (
+            c.get("user", "").lower() == user.lower()
+            or c.get("assoc") == "OWNER"
+        )
+        c_at = epoch(c.get("at"))
+        if is_owner and c_at is not None and c_at > run_at:
+            return True
+    return False
+
+
+def is_routed(user: str, repo: str, item: dict, gh: GitHub | None) -> bool:
+    """True when a red run is already routed via queue.md or a PR comment."""
+    return routed_in_queue(repo, item) or routed_by_comment(user, repo, item, gh)
+
+
+def route_and_escalate(
+    repo: str,
+    run_id: int,
+    item: dict,
+    k: dict,
+    save_known,
+    user: str = "",
+    gh: GitHub | None = None,
+) -> None:
     """Route red run ITEM (its record K) once; escalate it once it stays red
     ESCALATE_S after routing. An entry queued before routing existed was
     already AJ's. A red waiting for its triage is routed once it has a cause,
@@ -988,8 +1079,35 @@ def route_and_escalate(repo: str, run_id: int, item: dict, k: dict, save_known) 
     if (
         "routed" in k
         and not k.get("queued")
+        and item.get("sha")
+        and k["routed"].get("sha")
+        and item["sha"] != k["routed"]["sha"]
+    ):
+        # A new head SHA on the branch resets the 30-minute escalation clock.
+        k["routed"] = {
+            "to": k["routed"]["to"],
+            "at": int(time.time()),
+            "sha": item["sha"],
+        }
+        k.pop("escalated", None)
+        k.pop("routed_noted", None)
+        save_known()
+    if (
+        "routed" in k
+        and not k.get("queued")
         and time.time() - k["routed"]["at"] >= ESCALATE_S
     ):
+        if is_routed(user, repo, item, gh):
+            if not k.get("routed_noted"):
+                event(
+                    logging.INFO,
+                    "red run already routed; escalation skipped",
+                    repo=repo,
+                    run_id=run_id,
+                )
+                k["routed_noted"] = True
+                save_known()
+            return
         if not k.get("escalated"):
             alert(
                 "escalate",
@@ -1015,10 +1133,12 @@ def poll(
 ) -> dict:
     """One pass: the red runs that count, triaged once each, and the Dependabot reds.
     A repo that fails anywhere is skipped for this pass and logged."""
-    red, dependabot, errors, backlog_repos = [], [], [], []
+    red, dependabot, errors, backlog_repos, fix_in_flight = [], [], [], [], []
     for repo in repos:
         try:
-            red_here, dep_here, counts = repo_pass(user, repo, gh, known, save_known)
+            red_here, dep_here, counts, flight_here = repo_pass(
+                user, repo, gh, known, save_known
+            )
         except Exception as e:  # noqa: BLE001 — one repo never stops the watch
             errors.append({"repo": repo, "error": f"{type(e).__name__}: {e}"[:200]})
             event(
@@ -1030,11 +1150,13 @@ def poll(
             continue
         red += red_here
         dependabot += dep_here
+        fix_in_flight += flight_here
         backlog_repos.append({"repo": repo} | counts)
     backlog_repos.sort(key=lambda row: row["repo"])
     return {
         "red": red,
         "dependabot": dependabot,
+        "fix_in_flight": fix_in_flight,
         "errors": errors,
         "backlog": {
             "issues": sum(row["issues"] for row in backlog_repos)
@@ -1049,10 +1171,19 @@ def poll(
 
 def repo_pass(
     user: str, repo: str, gh: GitHub, known: dict, save_known
-) -> tuple[list, list, dict]:
-    red, dependabot = [], []
+) -> tuple[list, list, dict, list]:
+    red, dependabot, fix_in_flight = [], [], []
     # Read before anything is triaged, so a failed read changes nothing.
-    runs, _, open_prs, backlog, pulls = runs_that_count(user, repo, gh)
+    runs, default, open_prs, backlog, pulls = runs_that_count(user, repo, gh)
+    active_default: list[dict] = []
+    if any(r.get("conclusion") in RED and not r.get("_pr") for r in runs):
+        try:
+            active_default = gh.get(
+                f"/repos/{user}/{repo}/actions/runs?branch={default}&per_page=20",
+                keep=slim_runs,
+            )
+        except Exception:  # noqa: BLE001 — in-flight check never stops repo_pass
+            active_default = []
     try:
         pr_moves(user, repo, gh, pulls)
     except Exception as e:  # noqa: BLE001 — the day log never stops the watch
@@ -1083,6 +1214,42 @@ def repo_pass(
                 run_id=r["id"],
             )
             continue
+        if not r["_pr"]:
+            flight = next(
+                (
+                    q
+                    for q in active_default
+                    if q.get("head_branch") == default
+                    and q.get("status") in IN_FLIGHT
+                    and q.get("workflow_id") == r["workflow_id"]
+                    and (q.get("created_at") or "") >= (r.get("created_at") or "")
+                ),
+                None,
+            )
+            if flight is not None:
+                fix_in_flight.append(
+                    {
+                        "repo": repo,
+                        "branch": default,
+                        "workflow": flight.get("name") or r["name"],
+                        "run_id": flight["id"],
+                        "status": flight["status"],
+                        "url": flight.get("html_url") or r["html_url"],
+                    }
+                )
+                key = f"{repo}:{r['id']}"
+                if key in known and "item" in known[key]:
+                    drop_held(repo, known[key], "fix in flight on main", cleared=True)
+                event(
+                    logging.INFO,
+                    "fix in flight on main",
+                    repo=repo,
+                    branch=default,
+                    workflow=r["name"],
+                    run_id=flight["id"],
+                    status=flight["status"],
+                )
+                continue
         pr = r["_pr"]
         item = {
             "repo": repo,
@@ -1144,7 +1311,7 @@ def repo_pass(
             "workflow_id": r["workflow_id"],
             "place": pr["number"] if pr else "default",
         }
-        route_and_escalate(repo, r["id"], item, known[key], save_known)
+        route_and_escalate(repo, r["id"], item, known[key], save_known, user=user, gh=gh)
         known[key]["seen"] = int(time.time())
         item |= {k: known[key][k] for k in ("failing", "triage")}
         red.append(item)
@@ -1192,12 +1359,14 @@ def repo_pass(
             continue
         if place not in places:
             retriage(user, repo, held["run_id"], k, save_known)
-            route_and_escalate(repo, held["run_id"], held, k, save_known)
+            route_and_escalate(
+                repo, held["run_id"], held, k, save_known, user=user, gh=gh
+            )
             red.append(
                 {x: v for x, v in held.items() if x not in ("workflow_id", "place")}
                 | {"failing": k["failing"], "triage": k["triage"]}
             )
-    return red, dependabot, backlog
+    return red, dependabot, backlog, fix_in_flight
 
 
 def sweep(user: str, repos: list[str], gh: GitHub, swept: set) -> list[dict]:
