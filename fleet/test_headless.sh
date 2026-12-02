@@ -600,5 +600,10 @@ sleep 3
 check "the starter says it failed, and claude never ran" "$rc $([[ -e $work/rec/argv ]] && echo ran || echo never)" "1 never"
 check "the record stays failed, and status lists it" "$(jq -r .state "$work/state/headless/job7/job.json") $(bash "$here/headless.sh" --status | grep -c 'job7 .*runner did not start')" "failed 1"
 
+echo "fleet headless --help (#554)"
+check "--help prints both usage lines and exits 0" "$(bash "$here/headless.sh" --help; echo "rc $?")" "usage: fleet headless NAME BRIEF [--budget USD] [--model MODEL] [--repo DIR] [--wait]
+usage: fleet headless --status
+rc 0"
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))

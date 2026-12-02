@@ -24,6 +24,14 @@ here=$(dirname "$(readlink -f "$0")")
 . "$here/lib.sh"
 FINISHED=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
 usage='usage: fleet done [NAME] "REPORT" (a one-line report; - reads stdin), e.g. fleet done "PR #12 open, CI green"'
+if (( $# == 1 )); then
+  fleet_guard_positional "$usage" 1 "$1"
+elif (( $# == 2 )); then
+  fleet_guard_positional "$usage" 0 "$1"
+  fleet_guard_positional "$usage" 1 "$2"
+else
+  fleet_guard_positional "$usage" 0 "$@"
+fi
 (( $# >= 1 && $# <= 2 )) || { err "$usage"; exit 2; }
 name="" pane="" sid=""
 (( $# == 2 )) && name=$1

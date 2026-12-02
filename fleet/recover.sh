@@ -17,9 +17,15 @@ here=$(dirname "$(readlink -f "$0")")
 . "$here/lib.sh"
 LAUNCH=${LAUNCH:-$here/launch.sh}
 STAGGER=${FLEET_STAGGER_S:-60} # launches far apart: a burst of new sessions jams WSL's network
+usage="usage: fleet recover [--dry-run] [--no-orchestrator]"
 dry=0 orch_too=1
 for a in "$@"; do
-  case $a in --dry-run) dry=1 ;; --no-orchestrator) orch_too=0 ;; *) err "usage: recover.sh [--dry-run] [--no-orchestrator]"; exit 2 ;; esac
+  case $a in
+    --dry-run) dry=1 ;;
+    --no-orchestrator) orch_too=0 ;;
+    -h | --help) echo "$usage"; exit 0 ;;
+    *) fleet_unknown_opt "$a" "$usage" ;;
+  esac
 done
 if (( ! dry )); then
   exec 9>"$FLEET_STATE/.recover.lock"

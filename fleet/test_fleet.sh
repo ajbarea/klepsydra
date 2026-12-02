@@ -6018,6 +6018,121 @@ check "#518 N2: without /proc/uptime it counts its ticks, still to the timeout" 
   "$(wr XDG_RUNTIME_DIR="$work/wr-never" FLEET_RUNTIME_WAIT=1 FLEET_RUNTIME_TICK=0.1 FLEET_UPTIME="$work/no-uptime" | sed 's/.*|//')" "1-3s"
 rm -rf -- "${work:?}/wr-own" "${work:?}/wr-late" "${work:?}/wr-link" "${work:?}/wr-late-link"
 
+echo "fleet subcommand flags"
+# Table-driven test (#554, #567): every mutating subcommand (and launch.sh)
+# refuses --help/-h (exit 0, prints usage) and unknown flags (exit 2, names flag)
+# with zero side effects under a scratch HOME/XDG.
+scratch=$(mktemp -d)
+mkdir -p "$scratch/home" "$scratch/xdg-cfg" "$scratch/xdg-state" "$scratch/xdg-data" "$scratch/xdg-run" \
+  "$scratch/state" "$scratch/hooks" "$scratch/units" "$scratch/bin" "$scratch/klepsydra" \
+  "$scratch/kstate" "$scratch/briefing" "$scratch/gemini" "$scratch/api"
+scratch_sock="fleet-flagtest-$$"
+snap_scratch() {
+  find "$scratch" -mindepth 1 -printf '%P %y %s\n' 2>/dev/null | LC_ALL=C sort
+  tmux -L "$scratch_sock" list-sessions 2>/dev/null || true
+}
+run_scratch() {
+  env -i PATH="$work/guard:$PATH" HOME="$scratch/home" \
+    XDG_CONFIG_HOME="$scratch/xdg-cfg" XDG_STATE_HOME="$scratch/xdg-state" \
+    XDG_DATA_HOME="$scratch/xdg-data" XDG_RUNTIME_DIR="$scratch/xdg-run" \
+    FLEET_STATE="$scratch/state" FLEET_HOOK_DIR="$scratch/hooks" \
+    FLEET_UNIT_DIR="$scratch/units" FLEET_BIN="$scratch/bin" \
+    KLEPSYDRA_DIR="$scratch/klepsydra" KLEPSYDRA_STATE="$scratch/kstate" \
+    FLEET_BRIEFING="$scratch/briefing" FLEET_LOG="$scratch/state/log/fleet.log" \
+    FLEET_SOCK="$scratch_sock" FLEET_SYSTEMCTL="$work/guard/systemctl" \
+    FLEET_LIVE_CONF=0 FLEET_HEADLESS_CONFIG="$scratch/api" \
+    GEMINI_CONFIG_DIR="$scratch/gemini" \
+    "$@"
+}
+# Each entry: "label|cmd..." (cmd relative to $here, or "fleet ...")
+FLAG_CASES=(
+  "install|$here/fleet install"
+  "cutover|$here/fleet cutover"
+  "done|$here/fleet done"
+  "done-2arg|$here/fleet done wrk"
+  "send|$here/fleet send"
+  "send-pane|$here/fleet send %1"
+  "close|$here/fleet close"
+  "delegate|$here/fleet delegate"
+  "delegate-msg|$here/fleet delegate msg"
+  "delegate-msg-id|$here/fleet delegate msg 0101-010101-abcd"
+  "delegate-read|$here/fleet delegate read"
+  "delegate-stop|$here/fleet delegate stop"
+  "delegate-ls|$here/fleet delegate ls"
+  "recover|$here/fleet recover"
+  "launch|$here/launch.sh"
+  "pause|$here/fleet pause"
+  "pause-2arg|$here/fleet pause wrk"
+  "unpause|$here/fleet unpause"
+  "brief|$here/fleet brief"
+  "brief-refresh|$here/fleet brief --refresh"
+  "inbox-ack|$here/fleet inbox ack"
+  "inbox-deliver|$here/fleet inbox deliver"
+  "voices|$here/fleet voices"
+  "voices-mode|$here/fleet voices heph"
+  "headless|$here/fleet headless"
+  "headless-status|$here/fleet headless --status"
+  "doctor|$here/fleet doctor"
+  "doctor-prune|$here/fleet doctor --prune"
+  "accounts|$here/fleet accounts"
+  "accounts-json|$here/fleet accounts --json"
+  "accounts-sync|$here/fleet accounts sync"
+  "accounts-sync-dir|$here/fleet accounts sync $scratch/flagcase-dir"
+  "delegate-opt|$here/fleet delegate --kind research"
+  "headless-pos|$here/fleet headless flagjob -"
+  "prs|$here/fleet prs"
+  "prs-json|$here/fleet prs --json"
+  "shots|$here/fleet shots"
+  "close-why|$here/fleet close --why wrk"
+  "log|$here/fleet log"
+  "inbox-list|$here/fleet inbox list"
+)
+before_snap=$(snap_scratch)
+guard_before=0
+[[ -f $work/guard.calls ]] && guard_before=$(wc -l <"$work/guard.calls")
+for entry in "${FLAG_CASES[@]}"; do
+  label=${entry%%|*} cmd_str=${entry#*|}
+  read -ra cmd_args <<<"$cmd_str"
+  out=$(run_scratch bash "${cmd_args[@]}" --help </dev/null 2>"$work/flag.err"); rc=$?
+  after_snap=$(snap_scratch)
+  check "#554/#567 $label --help exits 0 with usage and no side effects" \
+    "$rc|$([[ -n $out ]] && echo has_out || echo no_out)|$([[ $before_snap == "$after_snap" ]] && echo clean || echo dirty)" \
+    "0|has_out|clean"
+  out=$(run_scratch bash "${cmd_args[@]}" --bogus </dev/null 2>"$work/flag.err"); rc=$?
+  err_txt=$(cat "$work/flag.err")
+  after_snap=$(snap_scratch)
+  check "#554/#567 $label --bogus exits 2, names --bogus, and has no side effects" \
+    "$rc|$(grep -qF -- '--bogus' <<<"$err_txt" && echo named || echo unnamed)|$([[ $before_snap == "$after_snap" ]] && echo clean || echo dirty)" \
+    "2|named|clean"
+done
+flag_dirs=0
+for flag_dir in ./--help ./--bogus; do if [[ -e $flag_dir ]]; then flag_dirs=$((flag_dirs + 1)); fi; done
+check "#554 a flag after accounts sync's DIR is never synced as a folder" "$flag_dirs" "0"
+# Leading-dash report/message arguments are refused (except lone - for stdin).
+DASH_CASES=(
+  "done-dash|$here/fleet done -foo"
+  "done-2arg-dash|$here/fleet done wrk -foo"
+  "send-dash|$here/fleet send %1 -foo"
+  "delegate-msg-dash|$here/fleet delegate msg 0101-010101-abcd -foo"
+)
+for entry in "${DASH_CASES[@]}"; do
+  label=${entry%%|*} cmd_str=${entry#*|}
+  read -ra cmd_args <<<"$cmd_str"
+  run_scratch bash "${cmd_args[@]}" </dev/null >/dev/null 2>"$work/flag.err"; rc=$?
+  after_snap=$(snap_scratch)
+  check "#567 $label refuses leading-dash arg with exit 2, names it, and has no side effects" \
+    "$rc|$(grep -qF -- 'unknown option: -foo' "$work/flag.err" && echo named || echo unnamed)|$([[ $before_snap == "$after_snap" ]] && echo clean || echo dirty)" \
+    "2|named|clean"
+done
+guard_after=0
+[[ -f $work/guard.calls ]] && guard_after=$(wc -l <"$work/guard.calls")
+check "#554/#567 no systemctl call escaped during flag checks" "$guard_after" "$guard_before"
+# Lone - still reads stdin rather than being refused as a flag.
+run_scratch bash "$here/fleet" "done" - <<<"ok" >/dev/null 2>"$work/flag.err"; rc=$?
+check "#567 done - reads stdin (not refused as unknown option), then wants a fleet pane" \
+  "$rc|$(grep -cF 'unknown option' "$work/flag.err")|$(grep -cF 'not in a fleet pane' "$work/flag.err")" "2|0|1"
+rm -rf -- "${scratch:?}"
+
 echo "the suite's own isolation"
 check "#265 review: no case reached a systemctl it did not stub" "$(cat "$work/guard.calls" 2>/dev/null)" ""
 check_keryx_isolation

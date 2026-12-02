@@ -39,7 +39,8 @@ USD_RE='^(0|[1-9][0-9]{0,5})(\.[0-9]{1,2})?$' # dollars: no sign, exponent or le
 NAME_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
 # Dollars as the status shows them: four places, or ? when the run left none.
 USD_JQ='def usd: if type == "number" then (. * 10000 | round / 10000 | tostring) else "?" end;'
-usage() { sed -n '3,4p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage_text() { sed -n 's/^#   \(fleet headless .*\)/usage: \1/p' "$0"; }
+usage() { usage_text >&2; exit 2; }
 
 # The job's preamble (headless-rules.md) and its end: a job is done only when
 # its last message starts with MARK (#260, 11-13: a run whose turn ended on a
@@ -351,17 +352,25 @@ status() {
 }
 
 case ${1:-} in
-  --status) status; exit 0 ;;
+  --status)
+    shift
+    fleet_guard_positional "usage: fleet headless --status" 0 "$@"
+    (( $# == 0 )) || { err "usage: fleet headless --status"; exit 2; }
+    status; exit 0 ;;
   --run)
     # Only a job this command just set up: a valid name, still running. Its pid
     # file (claimed in run_job) admits one runner, never after a starter gave up.
     [[ ${2:-} =~ $NAME_RE && -f $HDIR/$2/job.json ]] &&
       [[ $(jq -r .state "$HDIR/$2/job.json" 2>/dev/null) == running ]] || { err "--run takes a job fleet headless has just set up"; exit 2; }
     run_job "$2"; exit ;;
-  ''|-h|--help) usage ;;
+  -h | --help) usage_text; exit 0 ;;
+  '') usage ;;
+  -*) fleet_unknown_opt "$1" "usage: fleet headless NAME BRIEF [OPTIONS] | fleet headless --status" ;;
 esac
 
 name=$1 brief=${2:-}
+fleet_guard_positional "usage: fleet headless NAME BRIEF [OPTIONS]" 0 "$name"
+[[ -n $brief ]] && fleet_guard_positional "usage: fleet headless NAME BRIEF [OPTIONS]" 1 "$brief"
 shift 2 2>/dev/null || usage
 budget=10 model=claude-opus-5-5 repo="" wait=0
 while (( $# )); do
@@ -370,6 +379,7 @@ while (( $# )); do
     --model) model=${2:-}; shift 2 || usage ;;
     --repo) repo=${2:-}; shift 2 || usage ;;
     --wait) wait=1; shift ;;
+    -h | --help) usage_text; exit 0 ;;
     *) err "unknown option: $1"; usage ;;
   esac
 done
@@ -382,7 +392,7 @@ if ! [[ $budget =~ $USD_RE ]] || awk -v b="$budget" -v m="$MAX_USD" 'BEGIN { exi
   err "--budget takes dollars above 0 and at most $MAX_USD (FLEET_HEADLESS_MAX_USD), such as 10 or 2.50"
   exit 2
 fi
-[[ $model =~ ^[A-Za-z0-9._-]+$ ]] || { err "--model takes a model name, such as claude-opus-5-5"; exit 2; }
+[[ $model =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { err "--model takes a model name, such as claude-opus-5-5"; exit 2; }
 repo=${repo:-.}
 repo=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || { err "--repo is not a git repository"; exit 2; }
 # A worktree's own checkout makes a worktree of its main repository.

@@ -251,8 +251,15 @@ check "numbers stay numbers" "$(jq -c '[.[0].five_hour_room, .[2].windows.seven_
 check "an unknown source is a record with its reason" "$(echo 404 >"$REC/gh-mode"; acc --json | jq -r '.[] | select(.source == "copilot") | .unknown')" \
   "GitHub's ai_credit usage API answered: gh: Not Found (HTTP 404)"
 rm -f "$REC/gh-mode"
-check "an unknown flag is refused with the usage" "$(acc --bogus; echo "rc $?")" "  fleet accounts [--json]
+usage="usage: fleet accounts [--json] | fleet accounts sync [--check] [DIR...]"
+check "an unknown flag is refused, named, with the usage" "$(acc --bogus; echo "rc $?")" "error: unknown option: --bogus
+error: $usage
 rc 2"
+check "an unknown flag after --json is refused too" "$(acc --json --bogus >/dev/null; echo "rc $?")" "rc 2"
+check "a stray argument is refused" "$(acc extra; echo "rc $?")" "error: $usage
+rc 2"
+check "--help prints the usage and exits 0" "$(acc --help; echo "rc $?")" "$usage
+rc 0"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))

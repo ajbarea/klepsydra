@@ -18,7 +18,9 @@ FLEET_TARGET=fleet::launch
 here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
-(( $# >= 2 )) || { err "usage: launch.sh NAME TEXTFILE [claude args...]"; exit 2; }
+usage="usage: launch.sh NAME TEXTFILE [claude args...]"
+fleet_guard_positional "$usage" 0 "${@:1:2}"
+(( $# >= 2 )) || { err "$usage"; exit 2; }
 # A refused brief, on stderr and in the fleet log (fleet recover keeps no stderr).
 refuse() { err "$1"; flog ERROR "launch refused: $1" name="$name"; exit 2; }
 name=$1 txt=$2

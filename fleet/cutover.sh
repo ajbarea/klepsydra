@@ -10,6 +10,9 @@ FLEET_TARGET=fleet::cutover
 here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
+usage="usage: fleet cutover"
+fleet_guard_positional "$usage" 0 "$@"
+(( $# == 0 )) || { err "$usage"; exit 2; }
 SYSTEMCTL=${FLEET_SYSTEMCTL:-systemctl}
 UNITS=(fleet-resume-at-reset.service fleet-memfrag-log.timer fleet-accounts-sync.path fleet-accounts-sync.timer fleet-sync-briefing.timer fleet-ci-watch.service fleet-doctor.timer fleet-tmux-watch.timer)
 [[ -e ${FLEET_UNITS:-$HOME/.config/systemd/user}/wsl-mem-watch.service ]] && UNITS+=(wsl-mem-watch.service)

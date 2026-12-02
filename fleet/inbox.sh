@@ -28,6 +28,9 @@ if (( $# > 0 )); then
       echo "       fleet inbox deliver [NAME...] | --all"
       exit 0
       ;;
+    -*)
+      fleet_unknown_opt "$1" "$usage"
+      ;;
     *)
       err "$usage"
       exit 2
@@ -40,6 +43,11 @@ if [[ $cmd == list ]]; then
     case $1 in
       --json) json=1; shift ;;
       --all) all=1; shift ;;
+      -h | --help)
+        echo "usage: fleet inbox [--json] [--all]"
+        exit 0
+        ;;
+      -*) fleet_unknown_opt "$1" "$usage" ;;
       *) err "$usage"; exit 2 ;;
     esac
   done
@@ -95,13 +103,17 @@ case $cmd in
     fi
     ;;
   ack)
-    (( $# > 0 )) || { err "usage: fleet inbox ack NAME... | --all"; exit 2; }
+    ack_usage="usage: fleet inbox ack NAME... | --all"
+    (( $# > 0 )) || { err "$ack_usage"; exit 2; }
     if [[ $1 == --all ]]; then
+      (( $# == 1 )) || fleet_guard_positional "$ack_usage" 0 "${@:2}"
+      (( $# == 1 )) || { err "$ack_usage"; exit 2; }
       count=$(with_registry dr_ack --all) || { err "no unread reports to acknowledge"; exit 1; }
       flog INFO "inbox: acknowledged all unread reports" count="$count"
       echo "acknowledged: all ($count report$( (( count > 1 )) && echo s ))"
       exit 0
     fi
+    fleet_guard_positional "$ack_usage" 0 "$@"
     for name in "$@"; do
       count=$(with_registry dr_ack "$name") || { err "no unread report for $name"; exit 1; }
       flog INFO "inbox: acknowledged report" name="$name" count="$count"
@@ -109,6 +121,13 @@ case $cmd in
     done
     ;;
   deliver)
+    deliver_usage="usage: fleet inbox deliver [NAME...] | --all"
+    if [[ ${1:-} == --all ]]; then
+      (( $# == 1 )) || fleet_guard_positional "$deliver_usage" 0 "${@:2}"
+      (( $# == 1 )) || { err "$deliver_usage"; exit 2; }
+    else
+      fleet_guard_positional "$deliver_usage" 0 "$@"
+    fi
     orch=$(orchestrator)
     if [[ ! $orch =~ ^%[0-9]+$ ]]; then
       err "no orchestrator pane"

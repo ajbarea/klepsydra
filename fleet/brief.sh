@@ -15,6 +15,12 @@ FLEET_TARGET=fleet::brief
 here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
+usage="usage: fleet brief NAME BODY-FILE | fleet brief --check [FILE...] | fleet brief --refresh [FILE...]"
+case ${1:-} in
+  -h | --help) echo "$usage"; exit 0 ;;
+  --check | --refresh) fleet_guard_positional "$usage" 0 "${@:2}" ;;
+  *) fleet_guard_positional "$usage" 0 "$@" ;;
+esac
 TAIL=$here/brief-tail.md
 # Every mode writes the tail: a missing or empty one (a checkout mid-switch, an
 # editor's rewrite) would strip every brief's rules, so nothing runs without it.

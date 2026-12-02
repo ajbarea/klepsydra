@@ -162,6 +162,7 @@ TABLE = [
             r"^fleet voices: keryx follows",
             r"^keryx isolation check",
             r"^the fleet log$",
+            r"^fleet subcommand flags$",
         ],
     ),
 ]

@@ -25,8 +25,18 @@ FLEET_TARGET=fleet::accounts
 here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
+usage="usage: fleet accounts sync [--check] [DIR...]"
 check=0
-[[ ${1:-} == --check ]] && { check=1; shift; }
+# Options anywhere, before any folder is touched: a flag after a DIR is never a folder.
+dsts=()
+while (( $# )); do
+  case $1 in
+    -h | --help) echo "$usage"; exit 0 ;;
+    --check) check=1; shift ;;
+    -*) fleet_unknown_opt "$1" "$usage" ;;
+    *) dsts+=("$1"); shift ;;
+  esac
+done
 SRC=${FLEET_CLAUDE_SRC:-$FLEET_DEFAULT_CONFIG}
 SRC_JSON=$(config_json "$SRC")
 LINKS=(CLAUDE.md agents commands rules output-styles keybindings.json techne.toml hooks projects)
@@ -35,9 +45,7 @@ LINKS=(CLAUDE.md agents commands rules output-styles keybindings.json techne.tom
 SHARED='with_entries(select(.key as $x | $k | index($x)))
   | if (.projects | type) == "object" then .projects |= map_values(with_entries(select(.key | IN("hasTrustDialogAccepted", "allowedTools", "hasClaudeMdExternalIncludesApproved")))) else . end'
 SHARED_KEYS='["mcpServers","projects","githubRepoPaths","hasCompletedOnboarding","lastOnboardingVersion","lastReleaseNotesSeen","installMethod","autoUpdates","autoUpdatesProtectedForNative","shiftEnterKeyBindingInstalled","remoteDialogSeen","hasUsedRemoteControl","effortCalloutV2Dismissed","hasSeenAutoModeEntryWarning"]'
-if (( $# )); then
-  dsts=("$@")
-else
+if (( ! ${#dsts[@]} )); then
   read -ra dsts <<<"$FLEET_ACCOUNTS"
   dsts=("${dsts[@]:1}")
 fi

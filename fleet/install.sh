@@ -14,9 +14,17 @@ FLEET_TARGET=fleet::install
 here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
+usage="usage: fleet install [--dry-run] [--hooks] [--force] [--no-cutover]"
 dry=0 force=0 hooks_only=0 cut=1
 for a in "$@"; do
-  case $a in --dry-run) dry=1 ;; --force) force=1 ;; --hooks) hooks_only=1 ;; --no-cutover) cut=0 ;; esac
+  case $a in
+    --dry-run) dry=1 ;;
+    --force) force=1 ;;
+    --hooks) hooks_only=1 ;;
+    --no-cutover) cut=0 ;;
+    -h | --help) echo "$usage"; exit 0 ;;
+    *) fleet_unknown_opt "$a" "$usage" ;;
+  esac
 done
 if (( !force )) && [[ $(git -C "$here" rev-parse --path-format=absolute --git-dir 2>/dev/null) != "$(git -C "$here" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]]; then
   err "this checkout is a git worktree; links into it break when it is removed. Install from the main checkout, or pass --force."

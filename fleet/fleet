@@ -60,8 +60,14 @@ case $cmd in
   log)
     # shellcheck source=fleet/lib.sh
     . "$here/lib.sh"
+    fleet_guard_positional "usage: fleet log [N]" 0 "$@"
+    if (( $# > 1 )) || { (( $# == 1 )) && [[ ! $1 =~ ^[1-9][0-9]*$ ]]; }; then
+      err "usage: fleet log [N]"
+      exit 2
+    fi
     tail -n "${1:-30}" "$FLEET_LOG" | jq -r '[.ts[0:19], .level, .target, .message] + ([to_entries[] | select(.key | IN("ts","level","target","message","run_id") | not) | "\(.key)=\(.value)"]) | join(" ")'
     ;;
   cutover) exec bash "$here/cutover.sh" "$@" ;;
+  -h | --help | help) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; [[ -z $cmd ]] || exit 2 ;;
 esac
