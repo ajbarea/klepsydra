@@ -531,9 +531,10 @@ def flow_e(run, browser, port, needs):
 
     # 9. Phone width (<= 640, not the phone app): Needs you is the page, fits it, and a tap on it never shuts it.
     page450 = open_wall(browser, port, "E", 450, 900, needs)
-    page450.click("#needs-pill")
+    page450.click('#phone-tabs [data-view="needs"]')
     page450.wait_for_timeout(200)
-    page450.mouse.click(225, 880)
+    # A tap on the page outside the room's own box (the body), as on blank space below a short list.
+    page450.evaluate("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))")
     page450.wait_for_timeout(100)
     ph = page450.evaluate("""() => {
       const r = document.getElementById('needs-room');
