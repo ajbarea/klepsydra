@@ -228,7 +228,13 @@ command). A push not spelled as one (a git alias, a make target, a script)
 installs nothing. `git worktree add` copies the guard's hooks path into a
 worktree made from a guarded one; the hook runs the guard only from its own
 worktree's hooks folder, so such a copy (a reviewer's worktree) stays unguarded.
-With a hooks path set, `pre-commit install` refuses in a guarded worktree. `install` sets `extensions.worktreeConfig` in the
+With a hooks path set, `pre-commit install` refuses in a guarded worktree.
+A guarded main checkout asks GitHub on every push and refuses when it cannot;
+a reviewer who pushes from one sheds the guard with
+`git config --worktree --unset core.hooksPath`. Not followed: a script sourced
+beside the push (`. go.sh`), a cd that fails before a relative one that lands in
+a sibling repo, a submodule reached by a cd (its install is refused, so the
+call is denied). `install` sets `extensions.worktreeConfig` in the
 repo's shared config; Antigravity IDE and libgit2 before 1.8 have choked on it
 ([report](https://discuss.ai.google.dev/t/antigravity-agent-becomes-unresponsive-in-repositories-with-extensions-worktreeconfig-in-git-config/137358)),
 while the agy CLI runs there. It checks PRs on the repo it

@@ -509,7 +509,7 @@ NAMES_PUSH = re.compile(r"\bgit\b.*\bpush\b", re.S)
 # Shapes whose cd the walk cannot place, denied beside a push rather than modelled.
 UNPLACED = {
     "bg": "a command runs in the background (&) beside a cd, so the folder the push runs in cannot be told",
-    "wrapped": "a cd runs under a wrapper or coproc, so the folder the push runs in cannot be told",
+    "wrapped": "a cd runs under a wrapper, coproc or CDPATH, so the folder the push runs in cannot be told",
     "compound": "a cd runs inside { }, if, while, until, for or case's body, so the folder the push runs in cannot be told",
 }
 # Every folder a cd, pushd, popd or git -C in the command reaches, however the
@@ -620,6 +620,8 @@ def pushes(s, cwd, depth=0):
             elif word in ("cd", "pushd", "popd") and set(c[:i]) & RESERVED:
                 seen.add("compound")  # { cd X; } | cat, while ...; do cd X; done | ...
                 REACH.update(d for d in [resolve(cur, a) for a in args if not a.startswith("-")][:1] if d)
+            elif word in ("cd", "pushd") and any(w.startswith("CDPATH=") for w in c[:i]):
+                seen.add("wrapped")  # CDPATH=X cd Y: the folder is CDPATH's to pick
             elif word in ("cd", "pushd"):
                 seen.add("cd")
                 rest = [a for a in args if a == "-" or not a.startswith("-")]

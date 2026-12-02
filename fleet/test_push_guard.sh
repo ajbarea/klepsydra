@@ -186,6 +186,15 @@ check "a hook the repo drops later is skipped, not an error" "$(git -C "$wt" com
 git -C "$wt" config --unset core.hooksPath
 bash "$PG" install "$wt" >/dev/null 2>&1
 
+echo "a hook or hooks path the repo adds after install is followed (#596 review 9)"
+git init -q "$work/late"; git -C "$work/late" commit -q --allow-empty -m b; git -C "$work/late" worktree add -q "$work/latew"
+bash "$PG" install "$work/latew" >/dev/null 2>&1
+printf '#!/bin/sh\necho late-hook-ran\n' >"$work/late/.git/hooks/pre-commit"; chmod +x "$work/late/.git/hooks/pre-commit"
+check "  a pre-commit added to .git/hooks after install runs" "$(git -C "$work/latew" commit --allow-empty -m x 2>&1 | grep -c late-hook-ran)" "1"
+mkdir -p "$work/latew/.githooks"; printf '#!/bin/sh\necho later-path-ran\n' >"$work/latew/.githooks/pre-commit"; chmod +x "$work/latew/.githooks/pre-commit"
+git -C "$work/late" config core.hooksPath .githooks
+check "  a core.hooksPath set after install is followed" "$(git -C "$work/latew" commit --allow-empty -m y 2>&1 | grep -c later-path-ran)" "1"
+
 echo "GitHub remote URLs in every form are checked (#596 review r2)"
 for u in https://github.com/o/r https://github.com/o/r.git https://github.com/o/r/ https://github.com/o/r.git/ \
   ssh://git@github.com/o/r.git ssh://git@github.com:22/o/r.git git@github.com:o/r.git git@github.com:123/r.git https://tok@github.com/o/r https://GitHub.com/o/r.git/; do
@@ -344,7 +353,7 @@ git -C "$r" worktree add -q -b w19 "$work/wt19" feat
 check "flock FILE git -c KEY=VALUE push: git's -c is git's, and the guard goes on" \
   "[$(gate "$(pl "flock -o $work/l git -c http.postBuffer=524288000 push origin HEAD:w19" "$work/wt19")")] $(hp "$work/wt19")" "[] $(git -C "$work/wt19" rev-parse --absolute-git-dir)/fleet-hooks"
 check "  and flock FILE git -c core.hooksPath=... push is denied" "$(has "$(gate "$(pl "flock -o $work/l git -c core.hooksPath=/dev/null push" "$work/wt19")")" 'does not run')" "yes"
-for c in "cd $work/wt2 & git push" "timeout 5 cd $work/wt2; git push" "coproc cd $work/wt2; git push" "f() { cd $work/wt2; }; git push"; do
+for c in "cd $work/wt2 & git push" "timeout 5 cd $work/wt2; git push" "coproc cd $work/wt2; git push" "f() { cd $work/wt2; }; git push" "CDPATH=$work cd wt2 && git push"; do
   check "a cd the walk cannot place is denied beside a push: $c" "$(has "$(gate "$(pl "$c" "$r")")" 'cannot be told')" "yes"
 done
 check "  a push sent to the background with no cd is not" "[$(gate "$(pl 'git push &' "$work/wt2")")]" "[]"

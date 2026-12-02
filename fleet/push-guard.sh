@@ -76,10 +76,21 @@ hook() { # REMOTE URL, the refs on stdin
       refuse "$branch" "cannot check whether it is in review ($GH pr list -R $slug failed: $out); the push waits until GitHub can be asked"
     fi
     rm -f -- "${errf:?}"
-    [[ -z $n ]] || refuse "$branch" "PR $n on $slug has label \"$LABEL\": it is in review, and only the reviewer pushes to it"
+    [[ -z $n ]] || refuse "$branch" "PR $n on $slug has label \"$LABEL\": it is in review, and only the reviewer pushes to it (the guard is fleet push-guard's; a reviewer's checkout sheds it with git config --worktree --unset core.hooksPath)"
   done
   return 0
 }
+
+# The repo's own hooks folder, found by a wrapper as its hook runs: the
+# worktree-scoped one the guard replaced (.prev-wt), else the last
+# core.hooksPath that is no fleet-hooks, else the shared hooks; relative to the
+# worktree's top. Wrappers carry it as text.
+# shellcheck disable=SC2016 # the wrappers' own variables
+RESOLVE='d=${0%/*}
+prev=$(cat -- "$d/.prev-wt" 2>/dev/null) ||
+  prev=$(git config --path --get-all core.hooksPath 2>/dev/null | grep -vE "/fleet-hooks$" | tail -n 1)
+[[ -n $prev ]] || prev=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/hooks
+[[ $prev == /* ]] || prev=$(git rev-parse --show-toplevel 2>/dev/null)/$prev'
 
 install() { # [DIR]
   local dir=${1:-.} top gitdir common prev hooks f
@@ -112,15 +123,22 @@ install() { # [DIR]
   [[ -n $prev ]] || prev=$common/hooks
   [[ $prev == /* ]] || prev=$top/$prev
   printf '%s\n' "$prev" >"$hooks/.prev"
-  # The repo's other hooks, each a wrapper that execs it (not a link: a hook
-  # that finds its files through $0, as husky's do, needs its real path). A hook
-  # the repo adds later needs install again.
+  # The repo's other hooks, each a wrapper that finds the repo's hook as it
+  # runs and execs it (not a link: a hook that finds its files through $0, as
+  # husky's do, needs its real path), so a hook or hooks path the repo adds
+  # after install is followed. Every client hook git runs per command gets one;
+  # the frequent ones (reference-transaction, post-index-change) only when the
+  # repo has them at install, so a commit spawns nothing for them.
   find "$hooks" -maxdepth 1 ! -type d ! -name pre-push ! -name .prev ! -name .prev-wt -delete
+  local -a names=(applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit prepare-commit-msg
+    commit-msg post-commit pre-rebase post-checkout post-merge post-rewrite pre-auto-gc sendemail-validate)
   for f in "$prev"/*; do
-    [[ -f $f && -x $f && ${f##*/} != pre-push && ${f##*/} != *.sample ]] || continue
-    # shellcheck disable=SC2016 # the wrapper's own $h and $@
-    printf '#!/usr/bin/env bash\nh=%q\n[[ -x $h ]] || exit 0\nexec "$h" "$@"\n' "$f" >"$hooks/${f##*/}" &&
-      chmod +x "$hooks/${f##*/}"
+    [[ -f $f && -x $f && ${f##*/} != pre-push && ${f##*/} != *.sample ]] && names+=("${f##*/}")
+  done
+  for f in $(printf '%s\n' "${names[@]}" | sort -u); do
+    # shellcheck disable=SC2016 # the wrapper's own $prev, $h and $@
+    printf '#!/usr/bin/env bash\n%s\nh=$prev/%s\n[[ -x $h && $h != */fleet-hooks/* ]] || exit 0\nexec "$h" "$@"\n' "$RESOLVE" "$f" >"$hooks/$f" &&
+      chmod +x "$hooks/$f"
   done
   # The guard first; a guard that is gone refuses, never lets the push through.
   cat >"$hooks/pre-push.new" <<EOF
@@ -137,8 +155,9 @@ if [[ -z \$own || -z \$mine || \$own == "\$mine" ]]; then
   [[ -r \$guard ]] || { echo "refused: the push guard \$guard is gone; run fleet push-guard install again" >&2; exit 1; }
   printf '%s' "\$refs" | bash "\$guard" hook "\$@" || exit 1
 fi
-prev=$(printf %q "$prev/pre-push")
-if [[ -x \$prev ]]; then printf '%s' "\$refs" | "\$prev" "\$@"; fi
+$RESOLVE
+h=\$prev/pre-push
+if [[ -x \$h && \$h != */fleet-hooks/* ]]; then printf '%s' "\$refs" | "\$h" "\$@"; fi
 EOF
   chmod +x "$hooks/pre-push.new" && mv -f -- "$hooks/pre-push.new" "$hooks/pre-push" || exit 2
   if ! git -C "$top" config extensions.worktreeConfig true ||
