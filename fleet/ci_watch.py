@@ -759,8 +759,10 @@ def record_backlog_history(
         rows.append({key: row[key] for key in ("ts", *metrics)})
     # A sample more than one interval ahead of the clock came from a clock that
     # ran ahead, and goes; a nearer one (a small step back) is kept, unused,
-    # until the clock passes it. The file holds 90 days' worth of samples by
-    # count, the oldest going first, so no clock step can empty it.
+    # until the clock passes it. A fast clock and a slow one look alike, so a
+    # step back of over an interval costs the samples it left ahead (a day of ?
+    # trends at most). The file holds 90 days' worth of samples by count, the
+    # oldest going first, so a forward step never empties it.
     for row in rows:
         if row["ts"] > now + BACKLOG_SAMPLE_S:
             rewrite = True
