@@ -692,6 +692,17 @@ REGISTRY=${REGISTRY:-$FLEET_STATE/panes.tsv}
 registered() { awk -F'\t' -v p="$1" '$1 == p { f = 1 } END { exit !f }' "$REGISTRY" 2>/dev/null; }
 reg_field() { awk -F'\t' -v p="$1" -v n="$2" '$1 == p { print $n; exit }' "$REGISTRY" 2>/dev/null; }
 orchestrator() { cat "$FLEET_STATE/orchestrator.pane" 2>/dev/null; }
+
+# Windows interop, which opening a terminal tab needs (fleet recover from a
+# unit): a unit has no WSL_INTEROP, so init's own socket (it lives as long as
+# the distro) is used. Fails with INTEROP_WHY set. tmux-watch and keepalive.
+# shellcheck disable=SC2034 # INTEROP_WHY is for the caller
+fleet_interop() {
+  [[ -n ${WSL_INTEROP:-} && -S $WSL_INTEROP ]] || { [[ -S ${FLEET_INIT_INTEROP:-/run/WSL/1_interop} ]] && export WSL_INTEROP=${FLEET_INIT_INTEROP:-/run/WSL/1_interop}; }
+  [[ ${WSL_DISTRO_NAME:-} =~ ^[A-Za-z0-9._-]{1,64}$ ]] || { INTEROP_WHY="the service has no WSL_DISTRO_NAME (fleet install sets it)"; return 1; }
+  # shellcheck disable=SC2086 # the probe is a command line
+  timeout 20 ${FLEET_INTEROP_PROBE:-cmd.exe /c exit 0} </dev/null >/dev/null 2>&1 || { INTEROP_WHY="Windows interop did not answer (WSL_INTEROP=${WSL_INTEROP:-none})"; return 1; }
+}
 # Reports `fleet done` sent: time, name, pane, send result (pending while the
 # send runs, then sent, queued, delivered, acked or why not), and optional
 # escaped report text in column 5; `fleet close` removes them. Every write goes
@@ -1416,23 +1427,32 @@ account_label() { # ID
   printf '%s' "${l:-$1}"
 }
 
-# Account ID's room from its newest reading, as "FIVE SEVEN": 100 less the
-# percentage used, or 100 for a window that has reset, that the account does
-# not have (a Team seat has no weekly window), or with no reading at all.
-headroom() { # ID NOW (a window at a limit seen on it is 0, #319)
-  local f five=100 seven=100 marked
+# Account ID's room and resets from its newest reading, as "FIVE SEVEN FIVE_AT
+# SEVEN_AT". Room is 100 less the percentage used, or 100 for a window that has
+# reset, that the account does not have (a Team seat has no weekly window), or
+# with no reading at all; a window at a limit seen on it is 0 (#319). A reset is
+# its epoch, the limit mark's when one holds the window, "-" when unknown or past.
+# room_resets_vars sets RR_FIVE RR_SEVEN RR_FIVE_AT RR_SEVEN_AT instead: no fork.
+room_resets() { room_resets_vars "$@"; echo "$RR_FIVE $RR_SEVEN $RR_FIVE_AT $RR_SEVEN_AT"; } # ID NOW
+room_resets_vars() { # ID NOW
+  local f five=100 seven=100 five_at=- seven_at=- w r
   if f=$(reading_of "$1"); then
-    read -r five seven < <(jq -r --argjson now "$2" 'def room(w): if w == null or (w.resets_at // 0) <= $now then 100
+    read -r five seven five_at seven_at < <(jq -r --argjson now "$2" 'def room(w): if w == null or (w.resets_at // 0) <= $now then 100
         else 100 - (w.used_percentage // 0) end;
-      "\(room(.windows.five_hour) | floor) \(room(.windows.seven_day) | floor)"' "$f" 2>/dev/null)
+      def at(w): if (w.resets_at // 0) > $now then (w.resets_at | floor) else "-" end;
+      "\(room(.windows.five_hour) | floor) \(room(.windows.seven_day) | floor) \(at(.windows.five_hour)) \(at(.windows.seven_day))"' "$f" 2>/dev/null)
     [[ $five =~ ^-?[0-9]+$ && $seven =~ ^-?[0-9]+$ ]] || five=100 seven=100
   fi
-  if marked=$(limited_until "$1" "$2"); then
-    [[ $marked == *five* ]] && five=0
-    [[ $marked == *seven* ]] && seven=0
-  fi
-  echo "$five $seven"
+  for w in $(limited_until "$1" "$2"); do
+    { read -r r _ <"$LIMITED_DIR/$1.$w"; } 2>/dev/null
+    if [[ $w == five ]]; then five=0 five_at=${r:--}; else seven=0 seven_at=${r:--}; fi
+  done
+  [[ $five_at =~ ^[0-9]+$ ]] || five_at=-
+  [[ $seven_at =~ ^[0-9]+$ ]] || seven_at=-
+  RR_FIVE=$five RR_SEVEN=$seven RR_FIVE_AT=$five_at RR_SEVEN_AT=$seven_at
 }
+# Account ID's room, as "FIVE SEVEN" (room_resets).
+headroom() { room_resets_vars "$1" "$2"; echo "$RR_FIVE $RR_SEVEN"; } # ID NOW
 
 # Whether account ID has room to work at NOW: its five-hour window under
 # FLEET_ROOM_PCT used and more of its week left than FLEET_WEEK_RESERVE_PCT.
@@ -1550,12 +1570,41 @@ CREW_JQ='($root.shells_live) as $live
            else $crew.shells end) as $shells
         | (if $root.engine == "agy" and $live == 0 then 0 else $crew.tasks end) as $tasks'
 
+# A fleet file whose turn has ended with nothing left running, as turn_done
+# reads it; keepalive's running workers are the sessions this is false for.
+TURN_DONE_JQ='((.state == "done" or (.state == "working" and .reason == "background"))
+    and ((.background // []) | length) == 0 and '"$AGY_IDLE_JQ"')'
+# A fleet file whose turn is running now: working, and not only waiting on
+# background work it started (keepalive's busy orchestrator).
+# shellcheck disable=SC2034 # read by keepalive.sh
+TURN_RUNNING_JQ='(.state == "working" and .reason != "background")'
+# A session at work, from its fleet file ($now and $stale given; keepalive):
+# nothing counts once it is $stale seconds old (a hung turn, a forgotten shell).
+# The orchestrator: a turn running, or a subagent he started (a PR review runs
+# as one, async), and never while he waits on AJ; background shells alone are a
+# watcher, not work (11-30). A worker: a turn not ended (waiting on AJ, a job it
+# watches, agy's live shells), unless it stopped on an error or never took a prompt.
+# The hook stamps written_at on every write (a background entry keeps its first .at).
+# shellcheck disable=SC2034,SC2016 # read by keepalive.sh; jq's $vars, not the shell's
+FRESH_JQ='def fresh: (. // 0) >= $now - $stale;'
+# A file's time: when it was last written, else when its state changed or it started.
+# shellcheck disable=SC2034,SC2016
+FILE_AT_JQ='(.written_at // .state_at // .started_at)'
+# shellcheck disable=SC2034,SC2016
+ORCH_AT_WORK_JQ="$FRESH_JQ"' ('"$FILE_AT_JQ"' | fresh) and .state != "needs_you" and ('"$TURN_RUNNING_JQ"'
+  or any(.background[]?; .kind == "agent" and (.at | fresh)))'
+# shellcheck disable=SC2034,SC2016
+WORKER_AT_WORK_JQ="$FRESH_JQ"' (.state | IN("error", "new") | not) and ('"$TURN_DONE_JQ"' | not)
+  and ('"$FILE_AT_JQ"' | fresh)'
+# The words fleet doctor's engine and model checks use for an engine whose calls
+# fail (fleet/doctor.sh; test_keepalive.sh holds the two to each other).
+# shellcheck disable=SC2034 # read by keepalive.sh
+ENGINE_DEAD_RE='not signed in|delegates fail'
 turn_done() { # PANE [SID]: SID when the caller already has PANE's live session
   local sid=${2:-}
   [[ -n $sid ]] || sid=$(live_session "$1") || return 1
   ! wrapup_pending "$sid" >/dev/null || return 1
-  jq -er 'select((.state == "done" or (.state == "working" and .reason == "background"))
-    and ((.background // []) | length) == 0 and '"$AGY_IDLE_JQ"') | '"$STAMP_JQ" "$KLEPSYDRA_DIR/fleet/$sid.json" 2>/dev/null
+  jq -er "select($TURN_DONE_JQ) | $STAMP_JQ" "$KLEPSYDRA_DIR/fleet/$sid.json" 2>/dev/null
 }
 
 # Whether the agent in PANE has finished its turn but keeps background work

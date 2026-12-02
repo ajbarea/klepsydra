@@ -2047,8 +2047,8 @@ check "#208 review 1: and what it prints stays out of the journal" "$(grep -c '^
 # In a folder of its own: the dry-run case below lists what $inst holds.
 iw=$work/inst-wsl
 WSL_DISTRO_NAME=Test FLEET_STATE="$iw/s" FLEET_UNITS="$iw/u" FLEET_BIN="$iw/b" FLEET_HOOK_DIR="$iw/c" bash "$here/install.sh" --force >/dev/null 2>&1
-check "#292 review 4 / #533: an install on WSL passes WSL_DISTRO_NAME to the doctor's, the watchdog's and the resume pass's units" \
-  "$(grep -c '^Environment=.*"WSL_DISTRO_NAME=Test"' "$iw/u/fleet-doctor.service" "$iw/u/fleet-tmux-watch.service" "$iw/u/fleet-resume-at-reset.service" | cut -d: -f2 | paste -sd' ')" "1 1 1"
+check "#292 review 4 / #533 / #661: an install on WSL passes WSL_DISTRO_NAME to the doctor's, the watchdog's, the resume pass's and the keepalive's units" \
+  "$(grep -c '^Environment=.*"WSL_DISTRO_NAME=Test"' "$iw/u/fleet-doctor.service" "$iw/u/fleet-tmux-watch.service" "$iw/u/fleet-resume-at-reset.service" "$iw/u/fleet-keepalive.service" | cut -d: -f2 | paste -sd' ')" "1 1 1 1"
 FLEET_STATE="$inst/s2" FLEET_UNITS="$inst/u2" FLEET_BIN="$inst/b2" FLEET_HOOK_DIR="$inst/c2" bash "$here/install.sh" --dry-run --force >"$work/dry" 2>/dev/null
 check "a dry run says what it would do and changes nothing" "$(grep -c '^would' "$work/dry" | sed 's/^[1-9][0-9]*$/some/') $(find "$inst" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | tr '\n' ' ')" "some bin claude state units "
 # #353: the fleet's slice and the workers' inside it, sized from MemTotal (the
@@ -2150,6 +2150,7 @@ ok   fleet-sync-briefing.timer: enabled and active
 ok   fleet-ci-watch.service: enabled and active
 ok   fleet-doctor.timer: enabled and active
 ok   fleet-tmux-watch.timer: enabled and active
+ok   fleet-keepalive.timer: enabled and active
 ok   the resume service logged its start
 rc=0"
 check "no transient unit is left" "$(find "$SC" -name '*.transient' | wc -l)" "0"
@@ -5826,7 +5827,7 @@ check "#290: the recorded server still runs (it did not answer once): nothing ye
   "$(cat "$tw/recover.calls" 2>/dev/null || echo none) $(cut -d' ' -f1 "$FLEET_STATE/tmux-server")" "none 7001"
 gone_server; : >"$tw/crashes/wsl-crash-1-7001-_usr_bin_tmux-11.dmp"; echo "7001 555 $PREV 1793600005" >"$FLEET_STATE/tmux-server"
 WSOCK=gone-$$ WPROC="$tw/proc" W
-check "#290: a server from an earlier boot is left to fleet recover by hand" \
+check "#290: a server from an earlier boot is left to fleet keepalive (#661), not recovered here" \
   "$(cat "$tw/recover.calls" 2>/dev/null || echo none) $(grep -c 'from an earlier boot' "$FLEET_LOG")" "none 1"
 # #292 review 2: on 11-03 WSL shut down 17 s after the crash took the fleet's
 # tab, before the watchdog's next minute; the next boot finds the crash in the
@@ -5857,13 +5858,18 @@ printf '#!/usr/bin/env bash\necho recover >>%q\necho "recovered: x -> NOT STARTE
 crash; for _ in 1 2 3; do FLEET_RECOVER_TRIES=3 WREC="$tw/recover-ns" WSOCK=gone-$$ WPROC="$tw/proc" W; done
 check "#292 review: an agent NOT STARTED is tried again each minute, then given up after the tries and said so" \
   "$(wc -l <"$tw/recover.calls") $(test -e "$FLEET_STATE/tmux-recover.pending" && echo pending || echo cleared) $(grep -c 'gave up; run fleet recover by hand' "$FLEET_LOG")" "3 cleared 1"
+printf '#!/usr/bin/env bash\necho recover >>%q\necho "error: another fleet recover is running"; exit 1\n' "$tw/recover.calls" >"$tw/recover-busy"; chmod +x "$tw/recover-busy"
+crash; for _ in 1 2 3 4; do FLEET_RECOVER_TRIES=3 WREC="$tw/recover-busy" WSOCK=gone-$$ WPROC="$tw/proc" W; done
+check "#661: another recover holding the lock (keepalive's) uses no try: still pending after more runs than tries" \
+  "$(test -e "$FLEET_STATE/tmux-recover.pending" && echo pending || echo cleared) $(grep -c 'gave up; run fleet recover by hand' "$FLEET_LOG") $(grep -c 'waits: another fleet recover is running' "$FLEET_LOG")" "pending 0 4"
+rm -f -- "$FLEET_STATE/tmux-recover.pending" "$tw/recover.calls"
 crash; WSOCK=gone-$$ WPROC="$tw/proc" FLEET_STATE=$FLEET_STATE FLEET_SOCK=gone-$$ FLEET_PROC="$tw/proc" FLEET_BOOT_ID="$tw/boot" FLEET_CRASH_DIR="$tw/crashes" \
   FLEET_JOURNAL="$tw/journal" FLEET_RECOVER="$tw/recover" FLEET_INTEROP_PROBE=true env -u WSL_DISTRO_NAME bash "$here/tmux-watch.sh" 2>/dev/null
 check "#292 review: a unit with no WSL_DISTRO_NAME says so and launches nothing" \
   "$(cat "$tw/recover.calls" 2>/dev/null || echo none) $(jq -r '.why // empty' "$FLEET_LOG" | grep -c 'no WSL_DISTRO_NAME')" "none 1"
 rm -f -- "$FLEET_STATE/tmux-server" "$FLEET_STATE/tmux-recover.pending"
-check "#292 review / #533: install passes WSL_DISTRO_NAME into the watchdog's, the doctor's and the resume pass's units, the watchdog with an hour to run" \
-  "$(grep -cF 'WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=' "$here/install.sh") $(grep -c '^TimeoutStartSec=3600$' "$here/install.sh")" "3 1"
+check "#292 review / #533 / #661: install passes WSL_DISTRO_NAME into the watchdog's, the doctor's, the resume pass's and the keepalive's units, the two that recover with an hour to run" \
+  "$(grep -cF 'WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=' "$here/install.sh") $(grep -c '^TimeoutStartSec=3600$' "$here/install.sh")" "4 2"
 
 echo "the running server reads the installed conf (#292 review)"
 cs="kl-conf-$$" cdir="$work/confdir"; mkdir -p "$cdir"
@@ -6159,6 +6165,9 @@ FLAG_CASES=(
   "close-why|$here/fleet close --why wrk"
   "log|$here/fleet log"
   "inbox-list|$here/fleet inbox list"
+  "keepalive|$here/fleet keepalive"
+  "keepalive-on|$here/fleet keepalive on"
+  "keepalive-off|$here/fleet keepalive off"
 )
 before_snap=$(snap_scratch)
 guard_before=0

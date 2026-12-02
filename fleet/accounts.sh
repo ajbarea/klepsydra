@@ -11,7 +11,8 @@
 # FLEET_REVIEW_CAP (#618). A source that cannot be read says `unknown: <why>`. The network sources
 # run side by side, each bounded to FLEET_ALLOWANCE_TIMEOUT seconds (10, at most
 # 10), and never hold back the Claude and agy lines. --json prints the same as
-# one JSON array of records, one per line above.
+# one JSON array of records, one per line above, with each window's reset
+# (epoch, null when unknown or past) beside its room.
 set -u
 here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
@@ -242,13 +243,15 @@ rvid=$!
 best=$(best_account "$now")
 for dir in $FLEET_ACCOUNTS; do
   if id=$(account_of "$dir"); then
-    read -r five seven <<<"$(headroom "$id" "$now")"
+    read -r five seven five_at seven_at <<<"$(room_resets "$id" "$now")"
     jq -cn --arg dir "$dir" --arg id "$id" --arg label "$(account_label "$id")" --arg five "$five" --arg seven "$seven" \
+      --arg five_at "$five_at" --arg seven_at "$seven_at" \
       --argjson best "$([[ $dir == "$best" ]] && echo true || echo false)" \
       --argjson workers "$([[ $dir == "${FLEET_ACCOUNTS%% *}" ]] && echo true || echo false)" \
       --argjson heph "$([[ $dir == "${FLEET_HEPH_ACCOUNTS%% *}" ]] && echo true || echo false)" \
       '{source: "claude", dir: $dir, account: $id, label: $label, five_hour_room: ($five | tonumber? // $five),
-        weekly_room: ($seven | tonumber? // $seven), best: $best, workers_prefer: $workers, heph_prefers: $heph}'
+        weekly_room: ($seven | tonumber? // $seven), best: $best, workers_prefer: $workers, heph_prefers: $heph,
+        five_hour_resets_at: ($five_at | tonumber? // null), weekly_resets_at: ($seven_at | tonumber? // null)}'
   else
     hint="claude auth login"
     [[ $dir == "$FLEET_DEFAULT_CONFIG" ]] || hint="CLAUDE_CONFIG_DIR=$dir $hint"
@@ -267,7 +270,8 @@ for acct_dir in "$KLEPSYDRA_DIR"/accounts/*; do
   jq -c --arg acct "$acct" --arg label "$(account_label "$acct")" --argjson now "$now" '
     def room(w): if w == null or (w.resets_at // 0) <= $now then 100 else 100 - (w.used_percentage // 0) end;
     {source: "reading", account: $acct, label: $label,
-     windows: (.windows // {} | with_entries(.value = (room(.value) | floor)))}
+     windows: (.windows // {} | with_entries(.value = (room(.value) | floor))),
+     resets_at: (.windows // {} | with_entries(.value = (if (.value.resets_at // 0) > $now then (.value.resets_at | floor) else null end)))}
     | select(.windows != {})' "$f" 2>/dev/null
 done >>"$tmp/local.jsonl"
 

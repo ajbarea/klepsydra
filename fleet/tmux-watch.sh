@@ -11,7 +11,8 @@
 # minute, FLEET_RECOVER_TRIES times. A server that ended with no crash record
 # (kill-server, its last pane closed, or a kill that leaves no core, such as
 # the OOM killer's) is logged and left to AJ or Heph. A new boot whose previous
-# boot's journal holds no crash for that server is #154's case: `fleet recover` by hand.
+# boot's journal holds no crash for that server is #154's case: fleet keepalive
+# (#661) runs `fleet recover` at its next pass when an engine has room.
 set -u
 FLEET_TARGET=fleet::tmux-watch
 here=$(dirname "$(readlink -f "$0")")
@@ -26,14 +27,8 @@ PENDING=$FLEET_STATE/tmux-recover.pending # "PID TRIES": a recover not yet done
 TRIES=${FLEET_RECOVER_TRIES:-5}
 boot=$(cat "${FLEET_BOOT_ID:-/proc/sys/kernel/random/boot_id}" 2>/dev/null)
 
-# Windows interop, which opening a terminal tab needs: a unit has no
-# WSL_INTEROP, so init's own socket (it lives as long as the distro) is used.
-interop() {
-  [[ -n ${WSL_INTEROP:-} && -S $WSL_INTEROP ]] || { [[ -S ${FLEET_INIT_INTEROP:-/run/WSL/1_interop} ]] && export WSL_INTEROP=${FLEET_INIT_INTEROP:-/run/WSL/1_interop}; }
-  [[ ${WSL_DISTRO_NAME:-} =~ ^[A-Za-z0-9._-]{1,64}$ ]] || { why="the service has no WSL_DISTRO_NAME (fleet install sets it)"; return 1; }
-  # shellcheck disable=SC2086 # the probe is a command line
-  timeout 20 ${FLEET_INTEROP_PROBE:-cmd.exe /c exit 0} </dev/null >/dev/null 2>&1 || { why="Windows interop did not answer (WSL_INTEROP=${WSL_INTEROP:-none})"; return 1; }
-}
+# Windows interop for the recover's tabs (fleet_interop, lib.sh).
+interop() { fleet_interop || { why=$INTEROP_WHY; return 1; }; }
 
 # fleet recover for the server PID that crashed: done (0) once every agent
 # whose session was gone is started again; otherwise left pending for the next
@@ -47,6 +42,12 @@ run_recover() { # PID
     rc=1 out=""
   else
     out=$(bash "$RECOVER" 2>&1 </dev/null); rc=$?
+    # Another recover (keepalive's, AJ's) holds the lock: its run counts, so this try does not.
+    if (( rc != 0 )) && grep -q 'another fleet recover is running' <<<"$out"; then
+      printf '%s %s\n' "$1" "$(( tries - 1 ))" >"$PENDING.$$" && mv -f -- "$PENDING.$$" "$PENDING"
+      flog INFO "fleet recover after the tmux crash waits: another fleet recover is running" pid="$1" tries="$(( tries - 1 ))"
+      return 1
+    fi
     (( rc == 0 )) && grep -q 'NOT STARTED' <<<"$out" && { rc=1; why="an agent was NOT STARTED"; }
     (( rc == 0 )) || why=${why:-"fleet recover exited $rc"}
   fi
@@ -95,7 +96,7 @@ read -r was_pid was_start was_boot was_epoch <<<"$was"
 # shuts down within seconds (instanceIdleTimeout, 15 s by default): the crash
 # is then found on the next boot, in the previous boot's journal, and recovered
 # there, every session being gone. A server from an earlier boot with no crash
-# record ended with a shutdown: #154's `fleet recover` by hand.
+# record ended with a shutdown: #154's case, which fleet keepalive recovers.
 if [[ $was_boot != "$boot" ]]; then
   record
   # Only a line dated after that server started (a record from before EPOCH
@@ -107,7 +108,7 @@ if [[ $was_boot != "$boot" ]]; then
     run_recover "$was_pid" || exit 1
     exit 0
   fi
-  flog INFO "the fleet's tmux server was from an earlier boot and no crash ended it; fleet recover brings the agents back by hand" pid="$was_pid"
+  flog INFO "the fleet's tmux server was from an earlier boot and no crash ended it; fleet keepalive recovers the agents at its next pass" pid="$was_pid"
   exit 0
 fi
 # The recorded server still runs (it did not answer this once): nothing yet.

@@ -33,7 +33,7 @@ fi
 do_() { if (( dry )); then printf 'would: %s\n' "$*"; else "$@"; fi; }
 # A dry run writes nothing, its log included: its events go to stderr only.
 ilog() { if (( dry )); then printf '%s %s %s\n' "$(date '+%F %T')" "$1" "${*:2}" >&2; else flog "$@"; fi; }
-SCRIPTS=(launch.sh delegate.sh headless.sh engines.sh fresh-now.sh resume-at-reset.sh watch-panes.sh tmux-watch.sh memfrag-log.sh relaunch-fresh.sh done.sh close.sh send.sh inbox.sh voices.sh brief.sh doctor.sh cutover.sh accounts-sync.sh recover.sh pause.sh registry-event.sh sync-briefing.sh push-guard.sh ci_watch.py prune_shots.py worker-settings.json)
+SCRIPTS=(launch.sh delegate.sh headless.sh engines.sh fresh-now.sh resume-at-reset.sh watch-panes.sh tmux-watch.sh keepalive.sh memfrag-log.sh relaunch-fresh.sh done.sh close.sh send.sh inbox.sh voices.sh brief.sh doctor.sh cutover.sh accounts-sync.sh recover.sh pause.sh registry-event.sh sync-briefing.sh push-guard.sh ci_watch.py prune_shots.py worker-settings.json)
 # Scripts the checkout no longer has: their links in the state folder go (#326).
 RETIRED=(agora.py digest.py)
 UNITS=$FLEET_UNIT_DIR
@@ -300,6 +300,26 @@ Description=klepsydra fleet: check the fleet's tmux server every minute
 OnBootSec=1min
 OnUnitActiveSec=1min
 AccuracySec=1s
+
+[Install]
+WantedBy=timers.target"
+# The keepalive (#661): every 10 min, off the minutes the other timers take, a
+# model-free check that nudges the orchestrator while room and work sit idle.
+unit fleet-keepalive.service "[Unit]
+Description=klepsydra fleet: keep the fleet working while any engine has room
+
+[Service]
+Type=oneshot
+# A recover staggers its launches a minute apart, so a fleet takes a while.
+TimeoutStartSec=3600
+Environment=\"PATH=$PATH\" \"HOME=$HOME\" \"FLEET_BRIEFING=$FLEET_BRIEFING\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+ExecStart=/usr/bin/bash $FLEET_STATE/keepalive.sh"
+unit fleet-keepalive.timer "[Unit]
+Description=klepsydra fleet: fleet keepalive every 10 min
+
+[Timer]
+OnCalendar=*:02/10
+Persistent=true
 
 [Install]
 WantedBy=timers.target"

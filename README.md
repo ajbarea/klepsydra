@@ -1594,13 +1594,13 @@ JSON line in `log/fleet.log`, in the app log's shape.
 | `fleet headless NAME BRIEF` | Runs a job as `claude -p` on the API credit, capped. See [docs/headless.md](docs/headless.md). |
 | `fleet voices [MODE]` | Sets keryx to the tray's Voices mode now. |
 | `fleet shots [--apply]` | Prunes the briefing's decided and old screenshots; a dry run without `--apply`. |
-| `fleet install` / `fleet cutover` | Install the scripts and units; move the eight units (nine with `wsl-mem-watch.service` when installed) onto the installed files. |
+| `fleet install` / `fleet cutover` | Install the scripts and units; move the nine units (ten with `wsl-mem-watch.service` when installed) onto the installed files. |
 
 `fleet/launch.sh NAME BRIEF` starts an agent in a memory-capped scope, and
 `fleet/resume-at-reset.sh` is the resume service: it resumes a limited pane at
 its reset, moves workers between accounts, and starts an idle registered pane
 fresh after 55 minutes. Each command's flags, the timers (`fleet-doctor`,
-`fleet-sync-briefing`, `fleet-tmux-watch`, `fleet-memfrag-log`,
+`fleet-sync-briefing`, `fleet-tmux-watch`, `fleet-keepalive`, `fleet-memfrag-log`,
 `fleet-accounts-sync`) and the log files
 are in [docs/fleet.md](docs/fleet.md).
 

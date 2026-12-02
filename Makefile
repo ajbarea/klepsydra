@@ -1,4 +1,4 @@
-.PHONY: install-hooks install-fleet test-fleet test-launch test-delegate test-engine test-headless test-accounts test-review-cap test-push-guard test-heavy-lock test-slice test-forks shellcheck test-shellcheck
+.PHONY: install-hooks install-fleet test-fleet test-launch test-delegate test-engine test-headless test-accounts test-review-cap test-push-guard test-keepalive test-heavy-lock test-slice test-forks shellcheck test-shellcheck
 
 # Copy the hooks, status line, launcher and cast into ~/.claude (fleet/install.sh --hooks).
 install-hooks:
@@ -56,6 +56,10 @@ test-review-cap:
 # fleet push-guard (#596): real git on temp repos, a stub gh, no tmux, so no lock.
 test-push-guard:
 	bash fleet/test_push_guard.sh
+
+# The keepalive (#661): fixtures only, no tmux server. --mutate also checks each guard.
+test-keepalive:
+	bash fleet/test_keepalive.sh
 
 test-heavy-lock:
 	$(HEAVY) bash fleet/test_heavy_lock.sh

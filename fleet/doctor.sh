@@ -186,6 +186,10 @@ else
   report FAIL "resume loop" "$( ((beat)) && echo "last pass $((now - beat)) s ago" || echo "no pass recorded")"
 fi
 
+# The keepalive timer (#661): its health and the last idle span, from its state.
+IFS=$'\t' read -r ka_st ka_d < <(bash "$here/keepalive.sh" --doctor 2>/dev/null)
+report "${ka_st:-FAIL}" "keepalive" "${ka_d:-fleet keepalive --doctor gave no answer}"
+
 # The newest live session file of tmux pane PANE.
 session_of() {
   local f pane ended at best="" best_at=-1

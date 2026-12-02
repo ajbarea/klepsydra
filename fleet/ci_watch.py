@@ -484,41 +484,84 @@ def needs_you(run: dict) -> bool:
     """One line under the queue file's "Needs you" for a new red run, once.
     True when the line is there (written now or before)."""
     mark = queue_mark(run["repo"], run["run_id"])
+    t = run.get("triage", {})
+    cause = one_line(t.get("cause") or "triage pending")
+    where = f" ({one_line(t['location'], 120)})" if t.get("location") else ""
+    what = one_line(
+        f"{run.get('workflow', '?')} failed on {run.get('branch', '?')}", 160
+    )
+    line = f"- 🔴 **CI {one_line(str(run['repo']), 60)}**: {what}: {cause}{where}. {run.get('url', '')}"
+    return add_line(line, mark, repo=run["repo"], run_id=run["run_id"])
+
+
+def add_line(line: str, mark: str, **fields: object) -> bool:
+    """LINE, then MARK, at the top of AJ's list (needs_you_at), once: True when
+    the file holds it. The one writer for CI's lines and fleet keepalive's."""
 
     def add(text: str) -> str | None:
         if mark in text:
             return text
-        m = re.search(r"^## Needs you[^\n]*\n", text, re.M)
-        if not m:
+        at = needs_you_at(text)
+        if at is None:
             event(
                 logging.WARNING,
                 "queue line not written: no Needs you heading",
                 path=str(QUEUE),
             )
             return None
-        t = run.get("triage", {})
-        cause = one_line(t.get("cause") or "triage pending")
-        where = f" ({one_line(t['location'], 120)})" if t.get("location") else ""
-        what = one_line(f"{run['workflow']} failed on {run['branch']}", 160)
-        line = f"- 🔴 **CI {one_line(run['repo'], 60)}**: {what}: {cause}{where}. {run['url']} {mark}\n"
-        return text[: m.end()] + line + text[m.end() :]
+        pos, gap = at
+        return text[:pos] + f"{one_line(line, 2000)} {mark}\n" + gap + text[pos:]
 
-    return rewrite_queue(
-        add, "written", "queue line added", repo=run["repo"], run_id=run["run_id"]
-    )
+    return rewrite_queue(add, "written", "queue line added", **fields)
+
+
+def needs_you_at(text: str) -> tuple[int, str] | None:
+    """Where a new line goes at the top of AJ's list, and what follows it: right
+    under a "## Needs you" heading, else (the file's own title is "# Needs you")
+    before the first "## " heading after that title, with a blank line after it.
+    None when the file has neither. fleet/keepalive.sh writes through it too."""
+    m = re.search(r"^## Needs you[^\n]*\n", text, re.M)
+    if m:
+        return m.end(), ""
+    h = re.search(r"^# Needs you[^\n]*\n", text, re.M)
+    n = re.search(r"^## ", text[h.end() :], re.M) if h else None
+    if not h or not n:
+        return None
+    return h.end() + n.start(), "\n"
+
+
+def drop_lines(text: str, mark: str) -> str:
+    """TEXT less every line holding MARK, and the blank line after one when one
+    is above it too (the gap needs_you_at wrote)."""
+    out: list[str] = []
+    lines = text.splitlines(True)
+    skip = False
+    for ln in lines:
+        if skip and ln.strip() == "" and out and out[-1].strip() == "":
+            skip = False
+            continue
+        skip = False
+        if mark in ln:
+            skip = True
+            continue
+        out.append(ln)
+    return "".join(out)
 
 
 def drop_queue_line(repo: str, run_id: object) -> bool:
     """Remove red run RUN_ID's line from the queue file once it no longer needs
     AJ (#321). True when no such line is left."""
-    mark = queue_mark(repo, run_id)
+    return drop_line(queue_mark(repo, run_id), repo=repo, run_id=run_id)
+
+
+def drop_line(mark: str, **fields: object) -> bool:
+    """Remove the line MARK names from AJ's list: True when none is left."""
     return rewrite_queue(
-        lambda text: "".join(ln for ln in text.splitlines(True) if mark not in ln),
+        lambda text: drop_lines(text, mark),
         "removed",
         "queue line removed",
         missing_ok=True,
-        repo=repo,
-        run_id=run_id,
+        **fields,
     )
 
 
@@ -1223,6 +1266,15 @@ def prune_reports(folder: Path, now: float) -> None:
 
 
 def main(argv: list[str]) -> int:
+    # fleet keepalive's lines (#661): `needs-you add MARK LINE` or `needs-you drop
+    # MARK`, through the same writer as CI's. Exit 0 when the file holds the change.
+    if argv[1:2] == ["needs-you"]:
+        if argv[2:3] == ["add"] and len(argv) == 5 and argv[3]:
+            return 0 if add_line(argv[4], argv[3], marker=argv[3]) else 1
+        if argv[2:3] == ["drop"] and len(argv) == 4 and argv[3]:
+            return 0 if drop_line(argv[3], marker=argv[3]) else 1
+        print("usage: ci_watch.py needs-you add MARK LINE | drop MARK", file=sys.stderr)
+        return 2
     setup_log()
     token = subprocess.run(
         ["gh", "auth", "token"], capture_output=True, text=True
