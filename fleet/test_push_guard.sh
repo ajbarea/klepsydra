@@ -323,10 +323,20 @@ reach g1 '{ cd @O@; } | cat; git push'
 reach g2 'cd @O@ || cd @X@; git push'
 reach g3 '(case a in a) true;; esac; cd @O@); git push'
 reach g4 'if false; then cd @O@; fi; git push'
-check "  a main checkout it reaches is passed over, and stays unguarded" \
-  "[$(gate "$(pl "cd $r && git fetch -q 2>/dev/null; cd $work/wt2 && git push" "$work/home")")] $(git -C "$r" config --get core.hooksPath || echo unset)" "[] unset"
+git init -q "$work/m1"; git -C "$work/m1" commit -q --allow-empty -m base
 check "a push from a repo's main checkout is denied, and nothing is installed there" \
-  "$(has "$(gate "$(pl 'git push' "$r")")" 'not a linked git worktree') $(git -C "$r" config --get core.hooksPath || echo unset)" "yes unset"
+  "$(has "$(gate "$(pl 'git push' "$work/m1")")" 'not a linked git worktree') $(git -C "$work/m1" config --get core.hooksPath || echo unset)" "yes unset"
+check "  a main checkout the call reaches gets the guard too (a net for a misplaced push), with no deny" \
+  "[$(gate "$(pl "cd $r && git fetch -q 2>/dev/null; cd $work/wt2 && git push" "$work/home")")] $(git -C "$r" config --worktree --get core.hooksPath || echo unset)" "[] $r/.git/fleet-hooks"
+# Review 8's shape: the walk places the push in a worktree, bash runs it in the main checkout (agy's Cwd).
+git init -q "$work/m2"; git -C "$work/m2" commit -q --allow-empty -m base
+git -C "$work/m2" remote add origin https://github.com/o/r.git
+git -C "$work/m2" worktree add -q -b m2w "$work/m2w"
+check "  a cd later in a piped group: the main checkout it really runs in is guarded" \
+  "[$(gate "$(pl "{ echo hi; cd $work/m2w; } | cat; git push origin HEAD:feat" "$work/m2")")] $(git -C "$work/m2" config --worktree --get core.hooksPath || echo unset)" "[] $work/m2/.git/fleet-hooks"
+touch "$REC/review-feat"
+check "  so that push, to a branch in review, is refused" "$(git -C "$work/m2" push -q origin HEAD:feat >/dev/null 2>&1; echo $?)" "1"
+rm -f "$REC/review-feat"
 git -C "$r" worktree add -q -b w18 "$work/wt18" feat
 check "flock -c TEXT is read like bash -c: the guard goes where its push runs" \
   "[$(gate "$(pl "flock -o $work/l -c 'cd $work/wt18 && git push'" "$work/home")")] $(hp "$work/wt18")" "[] $(git -C "$work/wt18" rev-parse --absolute-git-dir)/fleet-hooks"

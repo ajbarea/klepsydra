@@ -192,9 +192,12 @@ rejected, and a force push would have dropped the worker's commit. So:
    (agy pushes as `cd <worktree> && git push` from a folder that is no repo),
    a `cd` inside `( )` or a pipe ending with it. The push must run in a linked
    worktree (never a repo's main checkout), and a call that also reaches
-   another linked worktree is denied, so the guard lands only where the worker
-   pushes. A `cd` the walk cannot place (sent to the background with `&`, under
-   a wrapper such as `timeout`, in a function body) is denied beside a push.
+   another linked worktree is denied, so the guard never lands in a worktree
+   the worker does not push from. Each main checkout the call reaches (its own
+   folder included) gets the guard as well: a push the walk places wrongly then
+   still runs where the guard is. A `cd` the walk cannot place (sent to the
+   background with `&`, under a wrapper such as `timeout`, inside `{ }` or a
+   loop) is denied beside a push.
    That sets `core.hooksPath` for that worktree only
    (`git config --worktree`) to a hooks folder in the worktree's own git folder,
    whose `pre-push` runs the guard and then the repo's own `pre-push`; the

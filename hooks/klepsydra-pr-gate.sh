@@ -513,9 +513,10 @@ UNPLACED = {
     "compound": "a cd runs inside { }, if, while, until, for or case's body, so the folder the push runs in cannot be told",
 }
 # Every folder a cd, pushd, popd or git -C in the command reaches, however the
-# shell scopes it. Another linked worktree among them denies the call (the
-# hook), so a folder the walk places wrongly (a group in a pipe, a cd that ran
-# or did not) can never hide a push from an unguarded worktree.
+# shell scopes it, and the call's own. The hook denies the call when one is
+# another linked worktree and guards each main checkout among them, so a push
+# the walk places wrongly (a cd later in a piped group, one that did not run)
+# still runs where the guard is, or is refused, or fails outside any repo.
 REACH = set()
 ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*")
 
@@ -613,10 +614,12 @@ def pushes(s, cwd, depth=0):
             if "$" in c[i] or SUB in c[i]:
                 if "push" in args and "git" in c[i].lower():
                     found.append((cur, UNKNOWN_CMD))
-            elif word in ("cd", "pushd", "popd") and ({os.path.basename(w) for w in c[:i]} & (WRAP - {"command", "builtin"}) or "coproc" in c[:i]):
+            elif word in ("cd", "pushd", "popd") and ({os.path.basename(w) for w in c[:i] if not ASSIGN.fullmatch(w)} & (WRAP - {"command", "builtin"}) or "coproc" in c[:i]):
                 seen.add("wrapped")  # timeout cd X, coproc cd X: never the shell's own folder
+                REACH.update(d for d in [resolve(cur, a) for a in args if not a.startswith("-")][:1] if d)
             elif word in ("cd", "pushd", "popd") and set(c[:i]) & RESERVED:
                 seen.add("compound")  # { cd X; } | cat, while ...; do cd X; done | ...
+                REACH.update(d for d in [resolve(cur, a) for a in args if not a.startswith("-")][:1] if d)
             elif word in ("cd", "pushd"):
                 seen.add("cd")
                 rest = [a for a in args if a == "-" or not a.startswith("-")]
@@ -735,7 +738,7 @@ push_guard_ensure() {
   [[ $1 == *push* ]] || return 0
   command -v jq >/dev/null 2>&1 || { echo "jq is not installed, so the push guard cannot read where this call runs (klepsydra#596)"; return 0; }
   local cmd cwd list why dir extra top gd linked out fleet=${KLEPSYDRA_FLEET_CMD:-$HOME/.local/bin/fleet}
-  local -A seen=() pushed=()
+  local -A seen=() pushed=() mains=()
   cmd=$(pr_payload_command "$1")
   [[ $cmd == *push* ]] || return 0
   # agy names the folder in the call's own args (Cwd, at times JSON-quoted),
@@ -750,16 +753,18 @@ push_guard_ensure() {
     return 0
   fi
   # Each push's own folder first: a linked worktree, where the guard goes once
-  # nothing denies the call. Then every other folder the call reaches (extra): another
-  # linked worktree denies the call, so the guard never lands in a worktree the
-  # worker does not push from (a reviewer's); a main checkout or a folder that
-  # is no repo is passed over (agy runs from the repo's own folder).
+  # nothing denies the call. Then every other folder the call reaches (extra):
+  # another linked worktree denies the call, so the guard never lands in a
+  # worktree the worker does not push from (a reviewer's); a main checkout gets
+  # the guard too, as a net for a push the walk placed wrongly (pushes to main
+  # go by PR, reviewers work in their own worktrees, and a worktree made from
+  # it skips an inherited guard); a folder that is no repo is passed over.
   while IFS= read -r -d '' why && IFS= read -r -d '' dir && IFS= read -r -d '' extra; do
     [[ -z $why ]] || { echo "this git push does not run: $why; push with plain git push from the worktree (klepsydra#596)"; return 0; }
     [[ -n $dir ]] || { echo "the folder this git push runs in cannot be told before it runs (a variable, a substitution or cd -), so it does not run; cd to the worktree by its path, then push (klepsydra#596)"; return 0; }
     [[ -z ${seen[$dir]:-} ]] || continue
     seen[$dir]=1
-    linked=""
+    linked="" gd=""
     if top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) &&
        gd=$(git -C "$top" rev-parse --absolute-git-dir 2>/dev/null) &&
        [[ $gd != "$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]]; then
@@ -768,13 +773,16 @@ push_guard_ensure() {
     if [[ -n $extra ]]; then
       [[ -n $linked && -z ${pushed[$top]:-} ]] &&
         { echo "this call reaches the worktree $top as well as the one it pushes from, so it does not run (the push guard stays out of worktrees a worker does not push from); push as a command of its own (klepsydra#596)"; return 0; }
+      [[ -z $linked && -n $top && -n $gd ]] && mains[$top]=$gd
       continue
     fi
     [[ -n $linked ]] ||
       { echo "this git push runs in $dir, which is not a linked git worktree (a repo's main checkout, or no repo yet), so the push guard is not turned on there and the push does not run; push from your own worktree (klepsydra#596)"; return 0; }
     pushed[$top]=$gd
   done < <(jq -j '.[] | (.why // ""), "\u0000", (.dir // ""), "\u0000", (if .extra then "1" else "" end), "\u0000"' <<<"$list")
-  # Nothing denied it: the guard goes on where each push runs.
+  # Nothing denied it: the guard goes on where each push runs, and on each
+  # main checkout the call reaches.
+  for top in "${!mains[@]}"; do [[ -n ${pushed[$top]:-} ]] || pushed[$top]=${mains[$top]}; done
   for top in "${!pushed[@]}"; do
     [[ $(git -C "$top" config --worktree --get core.hooksPath 2>/dev/null) == "${pushed[$top]}/fleet-hooks" ]] && continue
     out=$(timeout 10 "$fleet" push-guard install "$top" 2>&1) ||
