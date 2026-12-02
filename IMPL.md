@@ -14,7 +14,8 @@
   real server (8 checks); Needs you wording (blocked sessions lead the Agents wall).
 
 ## Next
-- r5 reader on 9a81577 (running), then a fresh verify reader on the final head.
+- r5 reader (9a81577): mergeable; its should-fix (touchSized served half untested) and
+  minors fixed and mutation-checked. Next: fresh verify reader on the final head.
 - Loop water_clock 20x on the final head; CI green; merge #681.
 - build-windows.sh (touch src-tauri/*/src/*.rs first), stop exe, installer /S, start;
   live check at 390 and 1920 from :8318; shots in fleet-briefing/shots/2026-12-02/ + README.

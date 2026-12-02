@@ -4825,11 +4825,12 @@ def water_clock(wall):
     wall.check(kept["replay"] == "replay" and kept["pool"] == "pool" and kept["unpin"] == "unpin" and kept["river"] == river,
                "a redraw keeps focus on Return to now, the pool's button, Unpin and a river", {**kept, "focused river": river})
     # A control that removes itself hands the keyboard on: Unpin to its river,
-    # Return to now to the timeline. The sweep left a river pinned, and back at
-    # now the rivers may sort another way: a click on a pinned river unpins it.
+    # Return to now to the timeline. The second river, so focus sent to the
+    # first one instead fails; back at now the rivers may sort another way,
+    # and a click on a river already pinned would unpin it.
     page.evaluate("""(() => {
-      const r = document.querySelector('#water-clock .src[data-key^="r:"]');
-      if (!document.querySelector('#water-clock .src[aria-pressed=true]')) r.click();
+      const r = document.querySelectorAll('#water-clock .src[data-key^="r:"]')[1];
+      if (r.getAttribute('aria-pressed') !== 'true') r.click();
     })()""")
     page.clock.fast_forward(100)
     pinned = page.evaluate("document.querySelector('#water-clock .src[aria-pressed=true]')?.dataset.focus")
@@ -4930,10 +4931,11 @@ def water_clock(wall):
       const r = row.getBoundingClientRect(), b = m.getBoundingClientRect();
       const face = row.querySelector('.face').getBoundingClientRect(), nm = row.querySelector('.nm').getBoundingClientRect();
       return Math.round(Math.min(r.bottom - b.bottom, b.top - face.bottom, b.top - nm.bottom, face.top - r.top, r.bottom - face.bottom)); }"""
-    for width, height in ((390, 844), (820, 1180)):
+    # At 390 with a mouse too: the phone width alone takes the 44 px.
+    for width, height, touch in ((390, 844, True), (820, 1180, True), (390, 844, False)):
         seen = {}
         for state in ("today", "pinned", "runs", "replay"):
-            page = wall.browser.new_page(viewport={"width": width, "height": height}, has_touch=True, is_mobile=width < 600)
+            page = wall.browser.new_page(viewport={"width": width, "height": height}, has_touch=touch, is_mobile=touch and width < 600)
             watch(page)
             page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16" + ("&at=22:00" if state == "replay" else ""))
             painted(page, "document.querySelectorAll('#wall > .card').length === 16")
@@ -4949,7 +4951,7 @@ def water_clock(wall):
             seen[state] = {"small": page.evaluate(small), "more room": page.evaluate(inside)}
             page.close()
         wall.check(all(not v["small"] and (v["more room"] is None or v["more room"] >= 0) for v in seen.values()),
-                   f"served on touch at {width}: every Today control 44 px both ways, Show runs inside its row, in every state", seen)
+                   f"served {'on touch' if touch else 'with a mouse'} at {width}: every Today control 44 px both ways, Show runs inside its row, in every state", seen)
 
     # The desktop wall (no touch): Show runs sits just under its label, as
     # before the phone's sizing, however tall the rows grow.
@@ -4963,6 +4965,32 @@ def water_clock(wall):
           return m && f ? Math.round(m.getBoundingClientRect().top - f.getBoundingClientRect().bottom) : null; }""")
         page.close()
     wall.check(all(g is None or 0 <= g <= 16 for g in gaps.values()), "desktop: Show runs sits just under its label, few rivers or many", gaps)
+
+    # The phone's 44 px sizing is the served page's alone: the app's wall, on a
+    # touch screen or at phone width, lays the headless row out as it always has.
+    def headless_row(width, height, touch, served):
+        page = wall.browser.new_page(viewport={"width": width, "height": height}, has_touch=touch, is_mobile=touch and width < 600)
+        watch(page)
+        page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
+        painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+        if served:
+            page.evaluate("document.documentElement.classList.add('served')")
+        page.evaluate("(document.querySelector('#phone-tabs [data-view=day]').offsetParent ? document.querySelector('#phone-tabs [data-view=day]') : document.getElementById('day-pill')).click()")
+        painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+        page.wait_for_timeout(SETTLE_MS)
+        got = page.evaluate("""() => { const m = document.querySelector('#water-clock .more'), row = document.querySelector('#water-clock .src[data-key="h"]');
+          return row && m ? [Math.round(row.getBoundingClientRect().height), Math.round(m.getBoundingClientRect().top - row.getBoundingClientRect().top)] : null; }""")
+        page.close()
+        return got
+    rows = {
+        "app 820 touch": headless_row(820, 1180, True, False),
+        "app 820": headless_row(820, 1180, False, False),
+        "app 390 touch": headless_row(390, 844, True, False),
+        "served 390 touch": headless_row(390, 844, True, True),
+    }
+    ok = (None not in rows.values() and rows["app 820 touch"] == rows["app 820"]
+          and rows["served 390 touch"][0] - rows["app 390 touch"][0] == 44 - 26)
+    wall.check(ok, "the app's wall ignores touch: only the served page grows the headless row for 44 px controls", rows)
 
 
 def living_backdrop_and_arrival_motifs(wall):

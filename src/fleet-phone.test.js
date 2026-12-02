@@ -158,7 +158,8 @@ test("on the phone only the intended data-phone actions show", () => {
   // Answer opens a terminal: the app's, never the phone's.
   const clock = read("src/fleet/clock.js");
   assert.match(clock, /const viewButton = \(cls, text\) => \{ const b = el\("button", cls, text\); b\.type = "button"; b\.dataset\.phone = ""; return b; \};/);
-  // Every way to make or mark a button, whatever its arguments or quotes.
+  // The usual ways to make or mark a button, whatever their arguments or quotes
+  // (a source check: an alias or Object.assign on dataset would get past it).
   const args = (re) => [...clock.matchAll(re)].map((m) => (m[1] ?? "").trim());
   assert.deepEqual(args(/\bel\(\s*["'`]button["'`]\s*(?:,\s*([^,)]*))?/g), ["cls", '"answer"'], "only Answer (and viewButton itself) is a plain button");
   assert.deepEqual(args(/\bviewButton\(\s*([^,)]*)/g), ['"src"', '"more"', '"answer is-quiet"', "null", '"x"']);
