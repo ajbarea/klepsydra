@@ -178,6 +178,41 @@ PRs, their median age and the Opus review rounds: the verdict comments
 clean", "Clean"), or the highest round one of them names. A first pass by agy
 or Copilot is not one. The rule: when an engine's PRs in an area average
 2 or more Opus rounds, that area routes to Opus directly.
+### Review handoff: the reviewer is the branch's only writer (#596)
+
+A free-engine worker that opened a PR kept pushing rebases and commits to it
+while an Opus reviewer was fixing it (#538, #539): the reviewer's push was
+rejected, and a force push would have dropped the worker's commit. So:
+
+1. **Guard on.** The worker runs `fleet push-guard install` in its worktree
+   right after making it (`fleet/brief-tail.md` says so). That sets
+   `core.hooksPath` for that worktree only (`git config --worktree`) to a hooks
+   folder in the worktree's own git folder, whose `pre-push` runs the guard and
+   then the repo's own `pre-push`; the repo's other hooks are wrapped in.
+2. **Handoff.** Once the PR is open and green, the worker runs
+   `fleet push-guard handoff <PR> -R <owner/repo>`: it installs the guard if it
+   was not, makes the `in-review` label if the repo lacks it, and adds it to
+   the PR.
+3. **Refusal.** git hands the `pre-push` hook the remote branches a push would
+   update, however the push was spelled (`HEAD`, `src:dst`, `-u`, `-o X`,
+   several refspecs, a deletion). For each one on a GitHub remote the guard asks
+   `gh pr list --head <branch> --state open`, and refuses the push when an open
+   PR carries `in-review`. When it cannot ask (no `gh`, an error, no answer in
+   `FLEET_PUSH_GUARD_TIMEOUT` seconds, default 30) it refuses too.
+4. **Reviewer.** The reviewer works in its own worktree, which has no guard,
+   fetches before every push, and pushes with
+   `--force-with-lease=<branch>:<sha it read>`. Removing the label gives the
+   branch back to the worker.
+
+The guard is a client-side hook: it stops a worker that follows its brief, not
+one set on getting round it (`--no-verify`, another clone). It guards only
+worktrees where `install` or `handoff` ran, so a label added by hand reaches a
+worker only if its worktree has the guard already. It checks PRs on the repo it
+pushes to, so a push to a fork's branch is not checked against the upstream PR.
+The repo's other hooks are wrapped when it installs: run `install` again after
+the repo adds a hook. It refuses to install in a bare repo with worktrees
+(`core.bare=true` in the shared config), where a per-worktree hooks path would
+break every worktree.
 
 ## Two modes, one interface
 

@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+# Tests for `fleet push-guard` (#596): a worker's worktree refuses every push to
+# a branch whose open PR is labelled in-review, however the push is spelled, and
+# refuses when it cannot ask GitHub. Real git against a bare repo that an
+# insteadOf rule presents as github.com/o/r; a stub gh answers from files.
+# Starts no tmux server and touches no network, so it runs without the heavy lock.
+# Run: bash fleet/test_push_guard.sh   (PUSH_GUARD=FILE runs it against another
+# copy of push-guard.sh, as the mutation check does)
+set -uo pipefail
+exec </dev/null
+unset KERYX_VOICE FLEET_PUSH_GUARD_TIMEOUT GIT_DIR GIT_WORK_TREE
+
+here=$(cd "$(dirname "$0")" && pwd)
+PG=${PUSH_GUARD:-$here/push-guard.sh}
+work=$(mktemp -d)
+cleanup() { rm -rf -- "${work:?}"; }
+trap cleanup EXIT
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+
+pass=0 fail=0
+check() { # NAME GOT WANT
+  if [[ "$2" == "$3" ]]; then pass=$((pass + 1)); printf '  ok   %s\n' "$1"
+  else fail=$((fail + 1)); printf '  FAIL %s\n       want: %s\n       got:  %s\n' "$1" "$3" "$2"; fi
+}
+has() { grep -qF -- "$2" <<<"$1" && echo yes || echo no; } # TEXT NEEDLE
+
+mkdir -p "$work/bin" "$work/home" "$work/state" "$work/rec"
+export HOME="$work/home" FLEET_STATE="$work/state" REC="$work/rec" FLEET_GH="$work/bin/gh"
+export GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+git config --global init.defaultBranch main
+git config --global url."$work/up.git".insteadOf https://github.com/o/r.git
+git config --global --add url."$work/up.git".insteadOf git@github.com:o/r.git
+
+# gh: `pr list -R o/r --head B` answers PR #7 labelled in-review when
+# $REC/review-B exists, PR #8 with another label when $REC/open-B exists, else
+# no PR; $REC/gh-mode makes it fail, print garbage or hang.
+cat >"$work/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$REC/gh-calls"
+case $(cat "$REC/gh-mode" 2>/dev/null) in
+  fail) echo 'HTTP 401: Bad credentials' >&2; exit 1 ;;
+  garbage) echo 'Welcome to GitHub CLI'; exit 0 ;;
+  hang) exec sleep 30 ;;
+esac
+case $1 in
+  label) [[ -f $REC/label-exists ]] && { echo 'HTTP 422: Label already exists' >&2; exit 1; }; exit 0 ;;
+  pr) [[ $2 == edit ]] && exit 0 ;;
+esac
+b="" r=""; while (( $# )); do case $1 in --head) b=$2; shift ;; -R) r=$2; shift ;; esac; shift; done
+[[ $r == o/r ]] || { echo "no repo $r" >&2; exit 1; }
+if [[ -f $REC/review-$b ]]; then echo '[{"number":7,"labels":[{"name":"bug"},{"name":"In-Review"}]}]'
+elif [[ -f $REC/open-$b ]]; then echo '[{"number":8,"labels":[{"name":"review"}]}]'
+else echo '[]'; fi
+EOF
+chmod +x "$work/bin/gh"
+
+git init -q --bare "$work/up.git"
+git -C "$work/up.git" config receive.advertisePushOptions true
+git init -q "$work/repo"
+r=$work/repo
+git -C "$r" commit -q --allow-empty -m base
+git -C "$r" remote add origin https://github.com/o/r.git
+git -C "$r" push -q origin main main:feat main:other 2>/dev/null
+# The worker's worktree, on feat, with the guard; the main checkout is the reviewer's.
+git -C "$r" worktree add -q -b feat-local "$work/wt" main
+wt=$work/wt
+git -C "$wt" branch -q -f feat main
+git -C "$wt" switch -q feat
+git -C "$wt" branch -q -u origin/feat 2>/dev/null || git -C "$wt" branch -q --set-upstream-to=origin/feat
+git -C "$wt" commit -q --allow-empty -m work
+git -C "$wt" branch -q -f feat-local feat
+up() { git -C "$work/up.git" rev-parse "refs/heads/$1" 2>/dev/null || echo none; }
+base=$(git -C "$r" rev-parse main)
+
+echo "fleet push-guard install (#596)"
+out=$(bash "$PG" install "$wt" 2>&1); rc=$?
+check "install succeeds and says where" "$rc $(has "$out" "push guard on in $wt")" "0 yes"
+check "the hooks path is the worktree's own" "$(git -C "$wt" config core.hooksPath)" "$(git -C "$wt" rev-parse --absolute-git-dir)/fleet-hooks"
+check "the main checkout keeps its hooks (the reviewer's side)" "$(git -C "$r" config core.hooksPath || echo unset)" "unset"
+
+touch "$REC/review-feat"
+# push NAME ARGS...: run `git push ARGS` in the guarded worktree; prints its rc.
+# push NAME ARGS...: its output goes to $work/out (o reads it), since each check
+# runs it in a subshell.
+push() { shift; git -C "$wt" push "$@" >"$work/out" 2>&1; printf '%s' "$?"; }
+o() { cat "$work/out"; }
+
+echo "each spelling of a push to a branch in review is refused (#596 review finding 2)"
+check "git push origin feat" "$(push a origin feat) $(up feat)" "1 $base"
+check "  the refusal names the label and the PR" "$(has "$(o)" 'PR #7 on o/r has label "in-review"')" "yes"
+check "bare git push (upstream)" "$(push b) $(up feat)" "1 $base"
+check "git push origin HEAD" "$(push c origin HEAD) $(up feat)" "1 $base"
+check "git push -u origin HEAD" "$(push d -u origin HEAD) $(up feat)" "1 $base"
+check "git push origin HEAD:feat" "$(push e origin HEAD:feat) $(up feat)" "1 $base"
+check "git push origin local:feat (another local name)" "$(push f origin feat-local:feat) $(up feat)" "1 $base"
+check "git push origin local:refs/heads/feat" "$(push f2 origin feat-local:refs/heads/feat) $(up feat)" "1 $base"
+check "git push -o ci.skip origin feat" "$(push g -o ci.skip origin feat) $(up feat)" "1 $base"
+check "git push --force origin +feat" "$(push h --force origin +feat) $(up feat)" "1 $base"
+check "feat as the second refspec refuses the whole push" "$(push i origin main:other feat) $(up feat) $(up other)" "1 $base $base"
+check "git push origin :feat (a deletion)" "$(push j origin :feat) $(up feat)" "1 $base"
+check "git push to the URL, not the remote's name" "$(push k https://github.com/o/r.git feat) $(up feat)" "1 $base"
+check "git push --repo=origin" "$(push l --repo=origin) $(up feat)" "1 $base"
+git -C "$wt" remote add scp git@github.com:o/r.git
+check "an scp-style GitHub remote" "$(push m scp feat) $(up feat)" "1 $base"
+
+echo "when GitHub cannot be asked, the push is refused (#596 review finding 4)"
+rm -f "$REC/review-feat"
+check "FLEET_GH=/bin/false" "$(FLEET_GH=/bin/false push n origin feat) $(up feat) $(has "$(o)" 'cannot check whether it is in review')" "1 $base yes"
+check "no gh on PATH" "$(FLEET_GH="$work/no-gh" push o origin feat) $(up feat) $(has "$(o)" 'no ')" "1 $base yes"
+echo fail >"$REC/gh-mode"
+check "gh fails (HTTP 401)" "$(push p origin feat) $(up feat) $(has "$(o)" 'Bad credentials')" "1 $base yes"
+echo garbage >"$REC/gh-mode"
+check "gh prints no JSON" "$(push q origin feat) $(up feat)" "1 $base"
+echo hang >"$REC/gh-mode"
+check "gh gives no answer in time" "$(FLEET_PUSH_GUARD_TIMEOUT=1 push r origin feat) $(up feat)" "1 $base"
+rm -f "$REC/gh-mode"
+
+echo "other pushes go through"
+check "a PR whose only label is review (not in-review)" "$(touch "$REC/open-feat"; push s origin feat) $(up feat)" "0 $(git -C "$wt" rev-parse feat)"
+rm -f "$REC/open-feat"
+touch "$REC/review-feat"
+git -C "$wt" commit -q --allow-empty -m more
+check "a branch with no PR, while feat is in review" "$(push t origin HEAD:fresh) $(up fresh)" "0 $(git -C "$wt" rev-parse HEAD)"
+: >"$REC/gh-calls"
+check "a tag asks GitHub nothing" "$(git -C "$wt" tag v1; push u origin v1) $(wc -l <"$REC/gh-calls")" "0 0"
+git init -q --bare "$work/plain.git"
+check "a remote off GitHub asks GitHub nothing" "$(push v "$work/plain.git" feat) $(wc -l <"$REC/gh-calls")" "0 0"
+check "the reviewer's checkout pushes to feat" "$(git -C "$r" push -q origin feat-local:feat --force 2>&1; echo $?) $(up feat)" "0 $(git -C "$r" rev-parse feat-local)"
+rm -f "$REC/review-feat"
+
+echo "the repo's own hooks still run (#596)"
+mkdir -p "$r/.githooks"
+# shellcheck disable=SC2016 # the hook's own $1 and $(...), expanded when it runs
+printf '#!/bin/sh\necho repo-pre-push "$1"; cat >"%s/pp-stdin"; exit "$(cat "%s/pp-rc" 2>/dev/null || echo 0)"\n' "$REC" "$REC" >"$r/.githooks/pre-push"
+printf '#!/bin/sh\necho repo-pre-commit\n' >"$r/.githooks/pre-commit"
+chmod +x "$r/.githooks/pre-push" "$r/.githooks/pre-commit"
+git -C "$r" config core.hooksPath .githooks
+cp -r "$r/.githooks" "$wt/.githooks"
+bash "$PG" install "$wt" >/dev/null 2>&1
+check "a relative core.hooksPath is followed" "$(cat "$(git -C "$wt" rev-parse --absolute-git-dir)/fleet-hooks/.prev")" "$wt/.githooks"
+check "its pre-commit is linked in" "$(git -C "$wt" commit --allow-empty -m c 2>&1 | grep -c repo-pre-commit)" "1"
+check "its pre-push runs after the guard, with git's refs" "$(push w origin feat) $(has "$(o)" 'repo-pre-push origin') $(grep -c ' refs/heads/feat ' "$REC/pp-stdin")" "0 yes 1"
+git -C "$wt" commit -q --allow-empty -m next >/dev/null
+echo 1 >"$REC/pp-rc"
+check "and its refusal still stops the push" "$(push x origin feat)" "1"
+rm -f "$REC/pp-rc" "$REC/pp-stdin"
+git -C "$wt" commit -q --allow-empty -m next >/dev/null
+touch "$REC/review-feat"
+check "the repo's pre-push never runs for a refused push" "$(push y origin feat) $([[ -e $REC/pp-stdin ]] && echo ran || echo not-run)" "1 not-run"
+rm -f "$REC/review-feat"
+bash "$PG" install "$wt" >/dev/null 2>&1
+check "installing again keeps the repo's hooks folder" "$(cat "$(git -C "$wt" rev-parse --absolute-git-dir)/fleet-hooks/.prev")" "$wt/.githooks"
+
+echo "hooks that find their files through \$0, as husky's do (#596 review r2)"
+mkdir -p "$wt/.husky/_" "$wt/.husky"
+# shellcheck disable=SC2016 # the hook's own $0
+printf '#!/bin/sh\n. "$(dirname "$0")/h"\n' >"$wt/.husky/_/pre-commit"
+printf 'echo husky-ran\n' >"$wt/.husky/_/h"
+chmod +x "$wt/.husky/_/pre-commit"
+git -C "$wt" config core.hooksPath .husky/_
+bash "$PG" install "$wt" >/dev/null 2>&1
+check "a husky-style pre-commit still runs" "$(git -C "$wt" commit --allow-empty -m h 2>&1 | grep -c husky-ran)" "1"
+rm -f "$wt/.husky/_/pre-commit"
+check "a hook the repo drops later is skipped, not an error" "$(git -C "$wt" commit -q --allow-empty -m h2 >/dev/null 2>&1; echo $?)" "0"
+git -C "$wt" config --unset core.hooksPath
+bash "$PG" install "$wt" >/dev/null 2>&1
+
+echo "GitHub remote URLs in every form are checked (#596 review r2)"
+for u in https://github.com/o/r https://github.com/o/r.git https://github.com/o/r/ https://github.com/o/r.git/ \
+  ssh://git@github.com/o/r.git ssh://git@github.com:22/o/r.git git@github.com:o/r.git https://tok@github.com/o/r https://GitHub.com/o/r.git/; do
+  check "  $u is asked about (gh failing refuses)" \
+    "$(cd "$wt" && printf 'refs/heads/f 1 refs/heads/f 0\n' | FLEET_GH=/bin/false bash "$PG" hook nosuch "$u" >/dev/null 2>&1; echo $?)" "1"
+done
+check "  a path off GitHub is let through" \
+  "$(cd "$wt" && printf 'refs/heads/f 1 refs/heads/f 0\n' | FLEET_GH=/bin/false bash "$PG" hook nosuch /srv/git/r.git >/dev/null 2>&1; echo $?)" "0"
+
+echo "a bare repo with worktrees is left alone (#596 review r2)"
+git init -q --bare "$work/b.git"
+git -C "$work/b.git" worktree add -q --orphan -b b1 "$work/b1" 2>/dev/null || git -C "$work/b.git" worktree add -q -b b1 "$work/b1"
+git -C "$work/b.git" worktree add -q --orphan -b b2 "$work/b2" 2>/dev/null || git -C "$work/b.git" worktree add -q -b b2 "$work/b2"
+out=$(bash "$PG" install "$work/b1" 2>&1); rc=$?
+check "install refuses and says why" "$rc $(has "$out" 'core.bare=true or core.worktree')" "2 yes"
+check "  and the other worktree still works" "$(git -C "$work/b2" status >/dev/null 2>&1; echo $?) $(git -C "$work/b.git" config --get extensions.worktreeConfig || echo unset)" "0 unset"
+
+echo "a guard that is gone refuses (#596)"
+mkdir -p "$work/copy"
+cp "$PG" "$here/lib.sh" "$work/copy/"
+bash "$work/copy/push-guard.sh" install "$wt" >/dev/null 2>&1
+rm -f "$work/copy/push-guard.sh"
+check "the hook refuses and says to install again" "$(push z origin feat) $(has "$(o)" 'run fleet push-guard install again')" "1 yes"
+bash "$PG" install "$wt" >/dev/null 2>&1
+
+echo "fleet push-guard handoff (#596 review finding 3)"
+git init -q "$work/fresh"
+: >"$REC/gh-calls"
+out=$(cd "$work/fresh" && bash "$PG" handoff 12 -R o/r 2>&1); rc=$?
+check "handoff makes the label, labels the PR and says so" "$rc $(has "$out" 'PR #12 labelled in-review')" "0 yes"
+check "  gh: label create in-review, then pr edit --add-label in-review" \
+  "$(grep -o '^label create in-review -R o/r\|^pr edit 12 -R o/r --add-label in-review' "$REC/gh-calls" | tr '\n' '|')" \
+  "label create in-review -R o/r|pr edit 12 -R o/r --add-label in-review|"
+check "  and turns the guard on where it runs" "$(git -C "$work/fresh" config core.hooksPath)" "$(git -C "$work/fresh" rev-parse --absolute-git-dir)/fleet-hooks"
+touch "$REC/label-exists"
+check "a label that exists already is fine" "$(cd "$work/fresh" && bash "$PG" handoff 12 -R o/r >/dev/null 2>&1; echo $?)" "0"
+echo fail >"$REC/gh-mode"
+check "a failed label is an error" "$(cd "$work/fresh" && bash "$PG" handoff 12 -R o/r 2>&1 >/dev/null | grep -c 'could not make label in-review'; echo "${PIPESTATUS[0]}")" "1
+1"
+rm -f "$REC/gh-mode" "$REC/label-exists"
+check "a PR that is not a number is refused" "$(bash "$PG" handoff x 2>/dev/null; echo $?)" "2"
+
+printf '\n%d passed, %d failed\n' "$pass" "$fail"
+(( fail == 0 ))

@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# push-guard.sh (`fleet push-guard`): once a pull request is handed to review,
+# the worker that wrote it stops pushing to its branch, so the reviewer is its
+# only writer (#596; #538 and #539 raced an Opus review).
+#   fleet push-guard install [DIR]   in the worktree holding DIR (default: here),
+#                                    every git push first runs this guard
+#   fleet push-guard handoff PR [-R OWNER/REPO]
+#                                    hand PR to review: label it in-review (the
+#                                    label is made if the repo lacks it), and
+#                                    install the guard here
+#   fleet push-guard hook REMOTE URL the pre-push hook itself (git runs it)
+# The hook reads the refs git is about to update from stdin (git's pre-push
+# format, `<local ref> <local sha> <remote ref> <remote sha>` a line), so every
+# spelling of a push (`HEAD`, `src:dst`, `-u`, `-o X`, several refspecs, a
+# deletion) reaches it as the real remote branch. For each branch it asks GitHub
+# for an open PR whose head it is, and refuses the whole push when one carries
+# the in-review label. When it cannot ask (gh missing, failing or past
+# FLEET_PUSH_GUARD_TIMEOUT seconds) it refuses too. A remote that is not on
+# GitHub has no PRs and is let through.
+# install sets core.hooksPath for that worktree only (extensions.worktreeConfig,
+# `git config --worktree`): the main checkout and the reviewer's worktrees keep
+# their hooks. Its hooks folder sits in the worktree's own git folder, wraps the
+# hooks the repo used before, and its pre-push runs the repo's own pre-push after
+# the guard. A client-side hook stops a worker following its brief, not one set on
+# getting round it (--no-verify).
+set -uo pipefail
+FLEET_TARGET=fleet::push-guard
+here=$(dirname "$(readlink -f "$0")")
+# shellcheck source=fleet/lib.sh
+. "$here/lib.sh"
+
+LABEL=in-review
+LABEL_COLOR=d93f0b
+LABEL_DESC="Handed to review: the reviewer is the branch's only writer (klepsydra#596)"
+GH=${FLEET_GH:-gh}
+ASK=${FLEET_PUSH_GUARD_TIMEOUT:-30}
+usage() { sed -n '5,11p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+# OWNER/REPO for a GitHub remote URL (https, ssh with or without a port, scp
+# form, trailing slashes, any case: GitHub's are case-blind), else nothing.
+gh_slug() {
+  local u=${1,,}
+  while [[ $u == */ ]]; do u=${u%/}; done
+  [[ $u =~ github\.com(:[0-9]+)?[:/]+([^/]+)/([^/]+)$ ]] || return 1
+  printf '%s/%s' "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]%.git}"
+}
+
+refuse() { # BRANCH WHY
+  flog WARN "push refused" branch="$1" why="$2"
+  printf 'refused: push to "%s": %s\n' "$1" "$2" >&2
+  exit 1
+}
+
+hook() { # REMOTE URL, the refs on stdin
+  local remote=${1:-} url=${2:-} raw slug="" rref branch out n
+  # The remote's own URL before any insteadOf (git hands the hook the rewritten
+  # one), then what git hands over.
+  raw=$(git config --get "remote.$remote.pushurl" 2>/dev/null || git config --get "remote.$remote.url" 2>/dev/null) || raw=$remote
+  slug=$(gh_slug "$raw") || slug=$(gh_slug "$url") || return 0
+  local -A seen=()
+  while read -r _ _ rref _; do
+    [[ $rref == refs/heads/* ]] || continue
+    branch=${rref#refs/heads/}
+    [[ -z ${seen[$branch]:-} ]] || continue
+    seen[$branch]=1
+    command -v "$GH" >/dev/null 2>&1 || refuse "$branch" "cannot check whether it is in review: no $GH on PATH; the push waits until GitHub can be asked"
+    if ! out=$(timeout "$ASK" "$GH" pr list -R "$slug" --head "$branch" --state open --json number,labels 2>&1 </dev/null) ||
+       ! jq -e 'type == "array"' >/dev/null 2>&1 <<<"$out"; then
+      refuse "$branch" "cannot check whether it is in review ($GH pr list -R $slug failed: $(head -c 200 <<<"$out" | tr '\n' ' ')); the push waits until GitHub can be asked"
+    fi
+    n=$(jq -r --arg l "$LABEL" '[.[] | select(any(.labels[]?; (.name | ascii_downcase) == $l)) | "#\(.number)"] | join(", ")' <<<"$out")
+    [[ -z $n ]] || refuse "$branch" "PR $n on $slug has label \"$LABEL\": it is in review, and only the reviewer pushes to it"
+  done
+  return 0
+}
+
+install() { # [DIR]
+  local dir=${1:-.} top gitdir common prev hooks f
+  top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || { err "push-guard: $dir is not in a git worktree"; exit 2; }
+  gitdir=$(git -C "$top" rev-parse --absolute-git-dir) || exit 2
+  common=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir) || exit 2
+  hooks=$gitdir/fleet-hooks
+  # git-worktree(1): with extensions.worktreeConfig on, a core.bare=true or
+  # core.worktree in the shared config applies to every worktree, which then
+  # stop working (a bare repo with worktrees). Refuse rather than move them.
+  if [[ $(git -C "$top" config --get extensions.worktreeConfig) != true ]] &&
+     { [[ $(git config --file "$common/config" --get core.bare) == true ]] ||
+       git config --file "$common/config" --get core.worktree >/dev/null; }; then
+    err "push-guard: $common/config sets core.bare=true or core.worktree, so a per-worktree hooks path would break every worktree of this repo; not installed"
+    exit 2
+  fi
+  # The hooks folder the repo uses besides this one: the last core.hooksPath in
+  # any scope other than ours (relative to the worktree's top), else the shared
+  # .git/hooks. Read afresh on each install, so installing again follows a change.
+  prev=$(git -C "$top" config --get-all core.hooksPath | grep -vxF -- "$hooks" | tail -n 1)
+  [[ -n $prev ]] || prev=$common/hooks
+  [[ $prev == /* ]] || prev=$top/$prev
+  mkdir -p -- "$hooks" || exit 2
+  printf '%s\n' "$prev" >"$hooks/.prev"
+  # The repo's other hooks, each a wrapper that execs it (not a link: a hook
+  # that finds its files through $0, as husky's do, needs its real path). A hook
+  # the repo adds later needs install again.
+  find "$hooks" -maxdepth 1 ! -type d ! -name pre-push ! -name .prev -delete
+  for f in "$prev"/*; do
+    [[ -f $f && -x $f && ${f##*/} != pre-push && ${f##*/} != *.sample ]] || continue
+    # shellcheck disable=SC2016 # the wrapper's own $h and $@
+    printf '#!/usr/bin/env bash\nh=%q\n[[ -x $h ]] || exit 0\nexec "$h" "$@"\n' "$f" >"$hooks/${f##*/}" &&
+      chmod +x "$hooks/${f##*/}"
+  done
+  # The guard first; a guard that is gone refuses, never lets the push through.
+  cat >"$hooks/pre-push.new" <<EOF
+#!/usr/bin/env bash
+# fleet push-guard (klepsydra#596): written by $here/push-guard.sh install
+refs=\$(cat; echo .); refs=\${refs%.}
+guard=$(printf %q "$here/push-guard.sh")
+[[ -r \$guard ]] || { echo "refused: the push guard \$guard is gone; run fleet push-guard install again" >&2; exit 1; }
+printf '%s' "\$refs" | bash "\$guard" hook "\$@" || exit 1
+prev=$(printf %q "$prev/pre-push")
+if [[ -x \$prev ]]; then printf '%s' "\$refs" | "\$prev" "\$@"; fi
+EOF
+  chmod +x "$hooks/pre-push.new" && mv -f -- "$hooks/pre-push.new" "$hooks/pre-push" || exit 2
+  if ! git -C "$top" config extensions.worktreeConfig true ||
+     ! git -C "$top" config --worktree core.hooksPath "$hooks"; then
+    err "push-guard: could not set core.hooksPath for $top"; exit 2
+  fi
+  flog INFO "push guard installed" worktree="$top"
+  printf 'push guard on in %s\n' "$top"
+}
+
+handoff() { # PR [-R OWNER/REPO]
+  local pr=${1:-}
+  local -a repo=()
+  [[ $pr =~ ^[0-9]+$ ]] || usage
+  shift
+  case ${1:-} in
+    -R | --repo) [[ -n ${2:-} ]] || usage; repo=(-R "$2") ;;
+    '') ;;
+    *) usage ;;
+  esac
+  # Install first: a label on a branch whose worker can still push is the race.
+  install . || exit
+  local out
+  out=$("$GH" label create "$LABEL" "${repo[@]}" --color "$LABEL_COLOR" --description "$LABEL_DESC" 2>&1) ||
+    grep -qi 'already exists' <<<"$out" || { err "push-guard: could not make label $LABEL: $out"; exit 1; }
+  "$GH" pr edit "$pr" "${repo[@]}" --add-label "$LABEL" >/dev/null || { err "push-guard: could not label PR #$pr $LABEL"; exit 1; }
+  flog INFO "PR handed to review" pr="$pr" label="$LABEL"
+  printf 'PR #%s labelled %s: from now on only its reviewer pushes to it\n' "$pr" "$LABEL"
+}
+
+case ${1:-} in
+  install) shift; (( $# <= 1 )) || usage; install "$@" ;;
+  handoff) shift; handoff "$@" ;;
+  hook) shift; hook "$@" ;;
+  *) usage ;;
+esac
