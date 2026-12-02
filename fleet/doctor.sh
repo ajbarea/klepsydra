@@ -634,14 +634,10 @@ heavy_lock_check
 # from heavy.sh's run log. A waiter in line past FLEET_HEAVY_WAIT_WARN_MIN
 # minutes (60) warns.
 heavy_pool_check() {
-  local lock=${FLEET_HEAVY_LOCK:-/tmp/fleet-heavy.lock} log size n=1 k f rc pid est cur start rest t hb
+  local lock=${FLEET_HEAVY_LOCK:-/tmp/fleet-heavy.lock} log size n=1 k f rc pid est cur start rest t exp l q fd st
   local -a args=()
-  local held=() line=0 oldest=0 now=$EPOCHSECONDS warn_min=${FLEET_HEAVY_WAIT_WARN_MIN:-60} level=ok stats
+  local held=() stopped=() line=0 oldest=0 now=$EPOCHSECONDS warn_min=${FLEET_HEAVY_WAIT_WARN_MIN:-60} level=ok stats
   [[ $warn_min =~ ^[0-9]+$ ]] || warn_min=60
-  # A ticket is live as heavy.sh judges it: its heartbeat within 5 polls, at least 30 s.
-  local poll=${FLEET_HEAVY_POLL_S:-2} stale
-  [[ $poll =~ ^[1-9][0-9]*$ ]] || poll=2
-  stale=$(( poll * 5 > 30 ? poll * 5 : 30 ))
   [[ -L $lock ]] && lock=$(readlink -f -- "$lock")
   log=${FLEET_HEAVY_LOG:-${FLEET_STATE:-$HOME/.local/state/fleet-orchestrator}/heavy-runs.tsv}
   size=$(FLEET_HEAVY_PROBE=1 FLEET_HEAVY_LOCK=$lock bash "$here/heavy.sh" 2>/dev/null </dev/null) || size=""
@@ -664,14 +660,13 @@ heavy_pool_check() {
       held+=("slot $k held by the first in line, waiting")
     fi
   done
-  # A waiter is live while its ticket's heartbeat is fresh (heavy.sh rewrites it every poll);
-  # its name holds its arrival in microseconds.
+  # A waiter is live until the expiry it rewrites every poll (and while its pid
+  # lives); its ticket's name holds its arrival in microseconds and its pid.
   for t in "$lock.d"/w.*; do
     [[ -e $t ]] || continue
-    hb=""
-    { read -r hb _ <"$t"; } 2>/dev/null
-    [[ $hb =~ ^[0-9]+$ ]] || continue
-    (( now - hb <= stale )) || continue
+    exp=""
+    { read -r exp _ <"$t"; } 2>/dev/null
+    [[ $exp =~ ^[0-9]+$ ]] && (( now <= exp )) && [[ -d /proc/${t##*.} ]] || continue
     line=$((line + 1))
     t=${t#"$lock.d"/w.}; t=${t%%.*}
     [[ $t =~ ^[0-9]{16}$ ]] || continue
@@ -679,15 +674,28 @@ heavy_pool_check() {
     (( oldest == 0 || t < oldest )) && oldest=$t
   done
   (( line && (now - oldest) / 60 >= warn_min )) && level=warn
+  # A stopped process (Ctrl-Z, SIGSTOP) holding a pool file's flock holds its
+  # slot, or the door every admission needs, until it is continued or killed.
+  for l in /proc/[0-9]*/fd/*; do
+    for f in "$lock" "$lock".[0-9]* "$lock.door"; do
+      [[ -e $f && $l -ef $f ]] || continue
+      q=${l#/proc/}; fd=${q##*/}; q=${q%%/*}
+      grep -q '^lock:' "/proc/$q/fdinfo/$fd" 2>/dev/null || continue
+      st=$(cat "/proc/$q/stat" 2>/dev/null) st=${st##*) }
+      [[ ${st:0:1} == [Tt] ]] && stopped+=("pid $q holds ${f##*/} stopped: kill -CONT $q or kill $q")
+    done
+  done 2>/dev/null
+  (( ${#stopped[@]} )) && level=warn
   local logs=()
   [[ -r $log.1 ]] && logs+=("$log.1")
   logs+=("$log")
-  stats=$(awk -F'\t' -v since=$((now - 86400)) '$1 >= since { n++; if ($3 > 0) { w++; s += $3; if ($3 > m) { m = $3; why = $7 } } }
+  stats=$(awk -F'\t' -v since=$((now - 86400)) '$1 >= since { n++; if ($3 > 0) { w++; s += $3; if ($3 > m) { m = $3; why = $8 } } }
     END { if (!n) { print "no runs logged"; exit }
           printf "%d runs, %d waited %d min in all", n, w, s / 60; if (w) printf " (longest %d min, for %s)", m / 60, why }' \
     "${logs[@]}" 2>/dev/null)
   local list=""
-  (( ${#held[@]} )) && list=$(printf '%s; ' "${held[@]}")
+  (( ${#stopped[@]} )) && list=$(printf '%s; ' "${stopped[@]}")
+  (( ${#held[@]} )) && list+=$(printf '%s; ' "${held[@]}")
   report "$level" "heavy pool" "$size; ${list}$line in line$( (( line )) && printf ' (first waiting %d min)' $(( (now - oldest) / 60 )) ); last 24 h: ${stats:-no run log}" lock="$lock"
 }
 heavy_pool_check

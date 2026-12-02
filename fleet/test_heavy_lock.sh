@@ -84,8 +84,8 @@ flock -o "$hl" sleep 1.5 &
 holder=$!
 for _ in $(seq 50); do [[ $(held) == held ]] && break; sleep 0.05; done
 check "a held lock: it names the run holding it, then runs once the lock is free" \
-  "$(hv echo ran 2>&1 | sed -e "s/open in pid $holder\$/open in pid HOLDER/" -e 's/after [0-9]* s$/after N s/')" \
-  $'heavy.sh: waiting for '"$hl"$': its one slot is busy: slot 1 open in pid HOLDER\nheavy.sh: running in slot 1 of 1 after N s\nran'
+  "$(hv echo ran 2>&1 | sed -e "s/held by pid $holder\$/held by pid HOLDER/" -e 's/after [0-9]* s$/after N s/')" \
+  $'heavy.sh: waiting for '"$hl"$': its one slot is busy: slot 1 held by pid HOLDER\nheavy.sh: running in slot 1 of 1 after N s\nran'
 wait "$holder"
 # Review 6: heavy.sh as the holder (its lock is taken by a flock(1) that
 # exits, so /proc/locks names no live pid): named, and refused when nested.
@@ -205,7 +205,7 @@ up() { # FILE: wait up to 5 s for FILE to exist
   for i in $(seq 100); do [[ -e $1 ]] && return 0; sleep 0.05; done
   return 1
 }
-logcol() { awk -F'\t' -v c="$1" -v k="$2" '$8 ~ k { v = $c } END { print v }' "$plog"; } # COLUMN KEY-REGEX: that column of the last match
+logcol() { awk -F'\t' -v c="$1" -v k="$2" '$9 ~ k { v = $c } END { print v }' "$plog"; } # COLUMN KEY-REGEX: that column of the last match
 # shellcheck disable=SC2016 # expanded by the command's shell
 # FILE: a 2 s run that touches FILE once it runs, estimated at 1 MiB (an unknown
 # target that does not fit even alone would run exclusive, keeping every slot).
@@ -240,7 +240,7 @@ s0=$EPOCHSECONDS
 out=$(pv echo second 2>&1)
 check "with room, a second run starts at once beside it" "$out $(( EPOCHSECONDS - s0 < 2 ))" "second 1"
 wait "$p1"
-check "the log says it waited for nothing" "$(logcol 3 'echo second') $(logcol 7 'echo second')" "0 -"
+check "the log says it waited for nothing" "$(logcol 3 'echo second') $(logcol 8 'echo second')" "0 -"
 
 # No room: the second waits for memory, says so, and starts once the first ends.
 mi 16384 2000
@@ -250,7 +250,7 @@ up "$work/p2.up"
 out=$(pv echo third 2>&1)
 wait "$p2"
 check "without room, it waits, naming memory, and runs after" \
-  "$(grep -c 'waiting for .*: memory: this run needs ~1536 MiB' <<<"$out") $(grep -c '^third$' <<<"$out") $(logcol 7 'echo third')" "1 1 memory"
+  "$(grep -c 'waiting for .*: memory: this run needs ~1536 MiB' <<<"$out") $(grep -c '^third$' <<<"$out") $(logcol 8 'echo third')" "1 1 memory"
 mi 16384 10
 out=$(pv echo alone 2>"$work/alone.err")
 check "alone, a run starts however little room is left" "$out" "alone"
@@ -290,8 +290,43 @@ e5=""
 read -r _ e5 _ <"$pl.d/run.2"
 wait "$p5"
 check "a target's next run is estimated at its logged peak" "$e5" "$pk"
-check "the log line: slot, waited, ran, rc and the target with its repo" \
-  "$(awk -F'\t' 'END { print $2, $3, ($4 >= 2), $6, ($8 ~ /^[^:]+: python3 -c b = bytearray/) }' "$plog")" "2 0 1 0 1"
+check "the log line: slot, waited, ran, samples, rc and the target with its repo, quoted" \
+  "$(awk -F'\t' 'END { print $2, $3, ($4 >= 2), ($6 >= 2), $7, ($9 ~ /^[^:]+: python3 -c b\\ =\\ bytearray/) }' "$plog")" "2 0 1 1 0 1"
+pv printf '%s\n' 'q a' >/dev/null 2>&1; pv printf '%s\n' q a >/dev/null 2>&1
+check "arguments are quoted in the target: one argument and two are two targets" "$(awk -F'\t' '$9 ~ /printf/ { print $9 }' "$plog" | sort -u | wc -l) $(awk -F'\t' '$9 ~ /printf .* q\\ a$/' "$plog" | wc -l)" "2 1"
+
+# Estimate learning (review 3, boundary-input): only a clean run (exit 0, two
+# samples or more) fills the window of five; any other run among the target's
+# last five may raise the estimate, never lower it. The probe run reads its own
+# estimate from its run ticket; the log is written by hand for each cell.
+# shellcheck disable=SC2016 # expanded by the probe's shell
+ep=(bash -c 'read -r _ e _ <"$1/run.2"; echo "$e"' _ "$pl.d")
+PLOG=$work/est.tsv pv "${ep[@]}" >/dev/null 2>&1
+ekey=$(awk -F'\t' 'END { print $9 }' "$work/est.tsv")
+est_after() { # "PEAK SAMPLES RC"...: the estimate after a log of those runs of the probe's target
+  local l pk sm rc
+  : >"$work/est.tsv"
+  for l; do
+    read -r pk sm rc <<<"$l"
+    printf '1\t2\t0\t1\t%s\t%s\t%s\t-\t%s\n' "$pk" "$sm" "$rc" "$ekey" >>"$work/est.tsv"
+  done
+  PLOG=$work/est.tsv pv "${ep[@]}" 2>/dev/null
+}
+check "estimate: a target never seen gets the default" "$(est_after)" "1536"
+check "estimate: a clean run teaches its peak" "$(est_after '500 3 0')" "500"
+check "estimate: an unsampled run teaches nothing" "$(est_after '500 3 0' '- 0 0')" "500"
+check "estimate: a short or failed run alone never lowers the default" "$(est_after '200 1 0') $(est_after '200 3 1')" "1536 1536"
+cells="" want=""
+for rc in 0 1 124 143; do
+  for sm in 1 3; do
+    lower=500; [[ $rc == 0 && $sm == 3 ]] && lower=200
+    cells+="$(est_after '500 3 0' "200 $sm $rc" "200 $sm $rc" "200 $sm $rc" "200 $sm $rc" "200 $sm $rc")/$(est_after '500 3 0' "900 $sm $rc") "
+    want+="$lower/900 "
+  done
+done
+check "estimate over exit 0, 1, 124, 143 x one sample or three: only clean runs lower it, every run raises it" "$cells" "$want"
+check "estimate: a failed run's raise ages out after five newer runs" "$(est_after '900 3 1' '300 3 0' '300 3 0' '300 3 0' '300 3 0' '300 3 0')" "300"
+check "estimate: the window holds five clean runs" "$(est_after '800 3 0' '300 3 0' '300 3 0' '300 3 0' '300 3 0' '300 3 0')" "300"
 
 # A bare flock on slot 1 is a member of the pool: heavy.sh runs beside it in
 # slot 2 when there is room, counting it at FLEET_HEAVY_DEFAULT_MIB.
@@ -347,6 +382,53 @@ printf 'dead\n' >"$pl.d/w.1000000000.000001.999999999"
 printf '%s reused\n' $((EPOCHSECONDS - 120)) >"$pl.d/w.1000000000000000.$$"
 check "a dead waiter's ticket holds no one up" "$(FLEET_HEAVY_SLOTS=1 timeout 10 bash -c 'pv echo past' 2>&1)" "past"
 check "and is cleared, the reused pid's ticket too" "$(find "$pl.d" -name 'w.1000000000*' | wc -l)" "0"
+# Review 3 minors. A ticket is stale at once when its pid is gone from this pid
+# namespace, though it has not expired; one from another namespace is not.
+myns=$(readlink /proc/self/ns/pid); myns=${myns//[!0-9]/}
+printf '%s %s x\n' $((EPOCHSECONDS + 100)) "$myns" >"$pl.d/w.1000000000000001.999999999"
+check "a dead pid's unexpired ticket holds no one up" "$(FLEET_HEAVY_SLOTS=1 timeout 10 bash -c 'pv echo past' 2>&1) $(find "$pl.d" -name 'w.1000000000000001.*' | wc -l)" "past 0"
+printf '%s 1 x\n' $((EPOCHSECONDS + 100)) >"$pl.d/w.1000000000000002.999999999"
+out=$(FLEET_HEAVY_SLOTS=1 timeout 4 bash -c 'pv echo past' 2>&1)
+check "one from another pid namespace keeps its place until it expires" "$(grep -c 'in line behind 1' <<<"$out") $(grep -c '^past$' <<<"$out")" "1 0"
+rm -f -- "$pl.d/w.1000000000000002.999999999"
+# A live waiter's expiry is its own: a reader with a shorter poll does not take
+# a slower waiter's ticket for gone (a waiter polling every 20 s writes 100 s).
+printf '%s %s x\n' $((EPOCHSECONDS + 100)) "$myns" >"$pl.d/w.1000000000000003.$$"
+out=$(FLEET_HEAVY_SLOTS=1 timeout 4 bash -c 'pv echo past' 2>&1)
+check "a slower waiter's unexpired ticket keeps its place" "$(grep -c 'in line behind 1' <<<"$out") $(grep -c '^past$' <<<"$out")" "1 0"
+rm -f -- "$pl.d/w.1000000000000003.$$"
+# A ticket not yet written (empty) by a live waiter is skipped, not deleted.
+: >"$pl.d/w.1000000000000004.$$"
+check "an empty ticket of a live waiter: skipped and kept" "$(FLEET_HEAVY_SLOTS=1 timeout 10 bash -c 'pv echo past' 2>&1) $(find "$pl.d" -name 'w.1000000000000004.*' | wc -l)" "past 1"
+rm -f -- "$pl.d/w.1000000000000004.$$"
+
+# The door is held for one admission try at a time (review 3): a first in line
+# stopped (SIGSTOP) while it waits blocks no later run once its ticket expires.
+mi 16384 2000
+FLEET_HEAVY_SLOTS=2 hold2 "$work/st.up" &
+sa=$!
+up "$work/st.up"
+FLEET_HEAVY_SLOTS=2 FLEET_HEAVY_DEFAULT_MIB=1800 pv echo stopped-big >/dev/null 2>&1 &
+sb=$!
+for _ in $(seq 50); do [[ -n $(find "$pl.d" -name 'w.*') ]] && break; sleep 0.1; done
+sbp=$(find "$pl.d" -name 'w.*' | head -n 1); sbp=${sbp##*.}
+doorheld() { local l q; for l in /proc/"$1"/fd/*; do [[ $l -ef $pl.door ]] && { q=${l##*/}; grep -q '^lock:' "/proc/$1/fdinfo/$q" && return 0; }; done 2>/dev/null; return 1; }
+for _ in $(seq 20); do kill -STOP "$sbp"; doorheld "$sbp" || break; kill -CONT "$sbp"; sleep 0.05; done
+printf '1 0 x\n' 1<>"$(find "$pl.d" -name "w.*.$sbp")" # its ticket expired (it cannot rewrite it while stopped)
+s0=$EPOCHSECONDS
+out=$(FLEET_HEAVY_SLOTS=2 FLEET_HEAVY_DEFAULT_MIB=1 timeout 15 bash -c 'pv echo after-stopped' 2>&1)
+check "a stopped first in line does not hold the door: the next run starts" "$(grep -c '^after-stopped$' <<<"$out") $(grep -c 'being admitted' <<<"$out") $(( EPOCHSECONDS - s0 < 10 ))" "1 0 1"
+kill -CONT "$sbp"
+wait "$sa" "$sb" 2>/dev/null
+mi 16384 12000
+# Who holds the door, and whether it is stopped, is named.
+flock -o "$pl.door" sleep 30.9 &
+dh=$!
+for _ in $(seq 50); do [[ $(slot_held "$pl.door") == held ]] && break; sleep 0.05; done
+kill -STOP "$dh"
+out=$(FLEET_HEAVY_SLOTS=1 timeout 3 bash -c 'pv echo door' 2>&1)
+check "a held door names its holder and that it is stopped" "$(grep -c "another run is being admitted (pid $dh (stopped))" <<<"$out")" "1"
+kill -CONT "$dh"; kill "$dh" 2>/dev/null; pkill -fx 'sleep 30.9' 2>/dev/null; wait "$dh" 2>/dev/null
 
 # A slot past this caller's own count, held for a caller sized for more, is busy:
 # a run sized for 2 slots does not take itself for alone beside it.
@@ -456,7 +538,7 @@ mv "$work/pool-d-real" "$pl.d"
 # Past 2000 lines a .tsv log moves to LOG.1 (a rename: nothing is cut), and the
 # estimate still reads it; a log not named .tsv is only appended to.
 rl="$work/rot.tsv"
-awk 'BEGIN { for (i = 1; i <= 2000; i++) printf "%d\t2\t0\t1\t%d\t0\t-\tklepsydra: %s\n", 1000 + i, (i == 1 ? 777 : 5), (i == 1 ? "big" : "r" i) }' >"$rl"
+awk 'BEGIN { for (i = 1; i <= 2000; i++) printf "%d\t2\t0\t1\t%d\t3\t0\t-\tklepsydra: %s\n", 1000 + i, (i == 1 ? 777 : 5), (i == 1 ? "big" : "r" i) }' >"$rl"
 PLOG=$rl pv true 2>/dev/null
 check "a log at 2000 lines moves whole to LOG.1, the new line with it" "$([[ -e $rl ]] && echo there || echo moved) $(wc -l <"$rl.1")" "moved 2001"
 : >"$pl.d/run.2"
@@ -469,7 +551,7 @@ wait "$rp"
 check "and the estimate still reads LOG.1 (an unknown target: the default)" "$re" "1536"
 # Two runs that both saw the log at 2000 lines: the first moves it, the second
 # appends to the new one and moves nothing, so no history is lost.
-awk 'BEGIN { for (i = 1; i <= 2000; i++) printf "%d\t2\t0\t1\t5\t0\t-\tklepsydra: r%d\n", 1000 + i, i }' >"$rl"
+awk 'BEGIN { for (i = 1; i <= 2000; i++) printf "%d\t2\t0\t1\t5\t3\t0\t-\tklepsydra: r%d\n", 1000 + i, i }' >"$rl"
 rm -f -- "${rl:?}.1"
 PLOG=$rl pv sleep 1 2>/dev/null &
 r1=$!
@@ -478,8 +560,8 @@ r2=$!
 wait "$r1" "$r2"
 # Which file takes the second line depends on when the second run opened the log.
 check "two runs at the threshold: every line kept, the oldest included" \
-  "$(cat "$rl.1" "$rl" 2>/dev/null | wc -l) $(cut -f8 "$rl.1" | grep -cx 'klepsydra: r1')" "2002 1"
-check "a log not named .tsv is never moved" "$(awk 'BEGIN { for (i = 1; i <= 2000; i++) print i "\t2\t0\t1\t5\t0\t-\tk: x" }' >"$work/rot.txt"; PLOG=$work/rot.txt pv true 2>/dev/null; wc -l <"$work/rot.txt")" "2001"
+  "$(cat "$rl.1" "$rl" 2>/dev/null | wc -l) $(cut -f9 "$rl.1" | grep -cx 'klepsydra: r1')" "2002 1"
+check "a log not named .tsv is never moved" "$(awk 'BEGIN { for (i = 1; i <= 2000; i++) print i "\t2\t0\t1\t5\t3\t0\t-\tk: x" }' >"$work/rot.txt"; PLOG=$work/rot.txt pv true 2>/dev/null; wc -l <"$work/rot.txt")" "2001"
 
 # The wall's history (klepsydra#656): JSON lines a reader can parse, written
 # only where the history folder exists.
@@ -498,8 +580,9 @@ check "every line is one JSON object under 1 KiB" "$(jq -c . "$hf" >/dev/null 2>
 check "the waiter wrote queued, then ran, with one id and its session" \
   "$(jq -r 'select(.sid != "") | "\(.e) \(.id | test("^[0-9]+[.][0-9]+$")) \(.sid)"' "$hf" | tr '\n' ' ')" \
   "queued true 0b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d ran true 0b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d "
-check "ran carries wait <= hold <= t, its slot, peak, rc, what it waited for and the target" \
-  "$(jq -r 'select(.e == "ran" and .sid != "") | "\(.k) \(.wait <= .hold and .hold <= .t) \(.slot > 0) \(.peak_mib == null or .peak_mib >= 0) \(.rc) \(.waited_for) \(.target | endswith("echo \"a \\\"quoted\\\" \\\\ target\""))"' "$hf")" \
+tk=$(awk -F'\t' '$9 ~ /quoted/ { k = $9 } END { print k }' "$plog")
+check "ran carries wait <= hold <= t, its slot, peak, rc, what it waited for and the target (the log's, through JSON)" \
+  "$(jq -r --arg tk "$tk" 'select(.e == "ran" and .sid != "") | "\(.k) \(.wait <= .hold and .hold <= .t) \(.slot > 0) \(.peak_mib == null or .peak_mib >= 0) \(.rc) \(.waited_for) \(.target == $tk and ($tk | test("quoted")))"' "$hf")" \
   "lock true true true 0 memory true"
 FLEET_HEAVY_SLOTS=1 pv sleep 3 2>/dev/null &
 hl1=$!
@@ -514,7 +597,7 @@ check "a waiter stopped in line closes its queued line with a left one" \
 check "a run that did not wait writes ran only, with no session outside Claude Code" \
   "$(jq -r 'select(.target | test("touch")) | "\(.e) \(.sid) \(.waited_for)"' "$hf" | tr '\n' ' ')" "ran   "
 n0=$(wc -l <"$hf")
-: >"$hf.full"
+[[ -n $hf ]] && : >"$hf.full"
 pv true 2>/dev/null
 check "a day the hook marked full gets no more lines" "$(wc -l <"$hf")" "$n0"
 block() { sed -n '/^# --- klepsydra dir/,/^# --- end klepsydra dir ---$/p' "$1"; }

@@ -15,11 +15,13 @@
 # past their current use; a slot held by a bare flock counts
 # FLEET_HEAVY_DEFAULT_MIB). Memory pressure (PSI some avg10) past
 # FLEET_HEAVY_MEM_PSI, or CPU pressure past FLEET_HEAVY_CPU_PSI, also waits.
-# A target's estimate is the highest peak of its last five runs in the log,
-# else FLEET_HEAVY_DEFAULT_MIB.
+# A target's estimate is the highest peak of its last five clean runs in the
+# log (exit 0, two samples or more), else FLEET_HEAVY_DEFAULT_MIB; any other
+# run among its last five may raise it, never lower it.
 #
-# The line. Waiters queue in arrival order by tickets in LOCK.d (live while
-# their heartbeat is fresh), and only the first in line takes slots. It keeps
+# The line. Waiters queue in arrival order by tickets in LOCK.d (live until
+# the expiry each rewrites every poll), and only the first in line takes slots,
+# holding the door (LOCK.door) for one admission try at a time. It keeps
 # each slot that frees until its run fits or runs alone, so later heavy.sh runs
 # never overtake it; on slot 1 it waits in the kernel's queue beside bare
 # flocks. It says what it waits for, again whenever that changes.
@@ -28,8 +30,8 @@
 # 2000 lines), tab-separated: end
 # time, slot, seconds waited, seconds run, peak MiB of its processes (PSS anon
 # plus shmem over its process group and descendants, sampled every
-# FLEET_HEAVY_SAMPLE_S), exit code, what it waited for, and its target (repo:
-# command). Readings come from files: no process is started to take one.
+# FLEET_HEAVY_SAMPLE_S), samples taken, exit code, what it waited for, and its
+# target (repo: command, its arguments quoted). Readings come from files: no process is started to take one.
 #
 # Kept from the single lock: it refuses to wait on a slot one of its own
 # callers holds (an outer flock on the same file would wait forever). The slot
@@ -233,23 +235,32 @@ while [[ -n $d ]]; do
   fi
   d=${d%/*}
 done
-key="${repo:-${PWD##*/}}: $*"
+printf -v key '%q ' "$@" # quoted, so `a "b c"` and `a b c` are different targets
+key="${repo:-${PWD##*/}}: ${key% }"
 key=${key//[$'\t\n\r']/ }
 key=${key:0:200}
+# A run that ended well (exit 0) with two samples or more fills the window of
+# five; any other run (failed, stopped, too short to sample twice) may raise the
+# estimate while it is among the target's last five runs, never lower it.
 est=0 lines=0
-peaks=()
+peaks=() recent=()
 for f in "$runlog.1" "$runlog"; do # the rotated half first, so the newest five win
   [[ -r $f ]] || continue
-  while IFS=$'\t' read -r _ _ _ _ pk _ _ k; do
+  while IFS=$'\t' read -r _ _ _ _ pk smp rc _ k; do
     [[ $f == "$runlog" ]] && lines=$((lines + 1))
-    if [[ $k == "$key" && $pk =~ ^[0-9]+$ ]]; then
-      peaks+=("$pk")
+    [[ $k == "$key" && $pk =~ ^[0-9]+$ ]] || continue
+    if [[ $rc == 0 && $smp =~ ^[0-9]+$ ]] && (( smp >= 2 )); then
+      peaks+=("$pk"); recent+=(0)
       (( ${#peaks[@]} > 5 )) && peaks=("${peaks[@]:1}")
+    else
+      recent+=("$pk")
     fi
+    (( ${#recent[@]} > 5 )) && recent=("${recent[@]:1}")
   done <"$f"
 done
 for c in "${peaks[@]}"; do (( c > est )) && est=$c; done
 (( ${#peaks[@]} )) || est=$default_mib
+for c in "${recent[@]}"; do (( c > est )) && est=$c; done
 
 # --- the pool's files ---
 
@@ -295,46 +306,71 @@ done
 
 # --- the line and admission ---
 
-mytk="" nap="" head="" queued=0
-# A waiter rewrites its ticket (heartbeat, then target) every poll, so a ticket
-# is live while its heartbeat is fresh: a pid alone could be reused, or belong
-# to another pid namespace sharing this /tmp.
-stale=$(( poll * 5 > 30 ? poll * 5 : 30 ))
+mytk="" nap="" head="" queued=0 myns=""
+# A waiter rewrites its ticket every poll: "EXPIRY NS TARGET", EXPIRY its own
+# poll's five rounds (at least 30 s) from now, so a reader with a shorter poll
+# never takes a slower waiter for gone. A pid alone could be reused, or belong
+# to another pid namespace sharing this /tmp (NS: the waiter's), so a ticket is
+# stale once it expires, or at once when its pid is gone from this namespace.
+ttl=$(( poll * 5 > 30 ? poll * 5 : 30 ))
+pidns() { # myns: this script's pid namespace number (one process, once)
+  [[ -n $myns ]] && return 0
+  myns=$(readlink /proc/$$/ns/pid 2>/dev/null)
+  myns=${myns//[!0-9]/}
+  : "${myns:=0}"
+}
 snooze() { # S: sleep S seconds with no process started per sleep
   [[ -n $nap ]] || exec {nap}<> <(:)
   read -rt "$1" -u "$nap" _
 }
-fresh() { # TICKET: its heartbeat is recent (this waiter's own always is)
-  local hb
+fresh() { # TICKET: 0 live (this waiter's own always is), 1 stale, 2 not yet written (skipped, kept)
+  local exp="" ns="" pid=${1##*.}
   [[ $1 == "$mytk" ]] && return 0
-  { read -r hb _ <"$1"; } 2>/dev/null && [[ $hb =~ ^[0-9]+$ ]] && (( EPOCHSECONDS - hb <= stale ))
+  { read -r exp ns _ <"$1"; } 2>/dev/null
+  if [[ ! $exp =~ ^[0-9]+$ ]]; then
+    alive "$pid" && return 2
+    return 1
+  fi
+  (( EPOCHSECONDS > exp )) && return 1
+  if ! alive "$pid"; then pidns; [[ $ns == "$myns" ]] && return 1; fi
+  return 0
 }
 # Written in place (1<>, no truncation; the line's length never changes), so a
 # reader never finds it empty mid-write and takes it for stale.
-beat() { [[ -n $mytk ]] && { printf '%s %s\n' "$EPOCHSECONDS" "$key" 1<>"$mytk"; } 2>/dev/null; } # write (or rewrite) this waiter's ticket
+beat() { [[ -n $mytk ]] && { printf '%s %s %s\n' $(( EPOCHSECONDS + ttl )) "$myns" "$key" 1<>"$mytk"; } 2>/dev/null; } # write (or rewrite) this waiter's ticket
 first_in_line() { # head: the oldest live ticket ("" when none); stale ones are removed
   local t
   head=""
   [[ -n $dir ]] || return 0
   for t in "$dir"/w.*; do
     [[ -e $t ]] || continue
-    if fresh "$t"; then head=$t; return 0; fi
-    rm -f -- "${t:?}"
+    fresh "$t"
+    case $? in
+      0) head=$t; return 0 ;;
+      1) rm -f -- "${t:?}" ;;
+    esac
   done
 }
 behind() { # REPLY: how many live tickets are ahead of mine
   local t
   REPLY=0
   for t in "$dir"/w.*; do [[ $t == "$mytk" ]] && break; fresh "$t" && REPLY=$((REPLY + 1)); done
+  return 0
 }
-openers() { # FILE: REPLY, the pids that have FILE open, other than this script
-  local l q
+lockers() { # FILE: REPLY, each pid (other than this script) whose open descriptor on FILE holds its flock, "(stopped)" when stopped
+  local l q fd k st s=""
   REPLY=""
   for l in /proc/[0-9]*/fd/*; do
     [[ $l -ef $1 ]] || continue
-    q=${l#/proc/}; q=${q%%/*}
-    [[ $q == "$$" ]] && continue
-    [[ " $REPLY " == *" $q "* ]] || REPLY+="${REPLY:+ }$q"
+    q=${l#/proc/}; fd=${q##*/}; q=${q%%/*}
+    [[ $q == "$$" || " $s " == *" $q "* ]] && continue
+    { while read -r k _; do [[ $k == lock: ]] && break; done <"/proc/$q/fdinfo/$fd"; } 2>/dev/null
+    [[ $k == lock: ]] || continue
+    s+=" $q" st=""
+    { read -r st <"/proc/$q/stat"; } 2>/dev/null
+    st=${st##*) }
+    [[ ${st:0:1} == [Tt] ]] && q+=" (stopped)"
+    REPLY+="${REPLY:+, }$q"
   done 2>/dev/null
 }
 holder() { # K: REPLY, who holds slot K, for a message
@@ -343,11 +379,11 @@ holder() { # K: REPLY, who holds slot K, for a message
     REPLY="slot $1 pid $pid (${rest:0:60}, $(( (EPOCHSECONDS - start) / 60 )) min)"
   else
     slotfile "$1"
-    openers "$REPLY"
-    REPLY="slot $1 open in pid ${REPLY:-unknown}"
+    lockers "$REPLY"
+    REPLY="slot $1 held by pid ${REPLY:-unknown}"
   fi
 }
-mine=0 exclusive=0 fence=0 waited_for="" said="" door_held=0 blocked=0
+mine=0 exclusive=0 fence=0 waited_for="" said="" blocked=0
 # shellcheck disable=SC2329 # run by the traps below
 leave() { # RC: out of the line, its "queued" history line closed by a "left" one
   [[ -n $mytk ]] && rm -f -- "${mytk:?}"
@@ -460,30 +496,35 @@ fence_slot1() { # ROOM
 trap 'leave 129' HUP
 trap 'leave 130' INT
 trap 'leave 143' TERM
+# The door is held for one admission try at a time, never across a wait, so a
+# first in line that is stopped (Ctrl-Z, SIGSTOP) between tries holds no one
+# else's admission.
+open_door() { exec {doorfd}>&-; exec {doorfd}>>"$door"; } # let the door go (closing the descriptor drops its flock)
 first_in_line
 if [[ -z $head ]] && take "$doorfd"; then
-  door_held=1
   attempt || true
 fi
 if (( ! mine )); then
   queued=1
   hist "${t0%[!0-9]*}" "\"e\":\"queued\",\"id\":\"$$.${t0%[!0-9]*}\",\"sid\":\"$sid\""
   # Named for its arrival (microseconds, a fixed 16 digits, whatever the locale), so names sort in order.
-  [[ -n $dir ]] && mytk="$dir/w.${t0//[!0-9]/}.$$"
+  [[ -n $dir ]] && { mytk="$dir/w.${t0//[!0-9]/}.$$"; pidns; }
+  # Its ticket is written before the door goes, so no later arrival finds the line empty.
+  beat
+  open_door
   while :; do
     beat
     first_in_line
     if [[ -z $mytk || $head == "$mytk" ]]; then
-      if (( door_held )) || take "$doorfd"; then
-        door_held=1
+      if take "$doorfd"; then
         attempt wait && break
+        open_door
         (( blocked )) || snooze "$poll"
       else
-        say line "another run is being admitted"
+        if [[ $said != door ]]; then lockers "$door"; say door "another run is being admitted (pid ${REPLY:-unknown})"; fi
         snooze 1
       fi
     else
-      if (( door_held )); then exec {doorfd}>&-; door_held=0; exec {doorfd}>>"$door"; fi
       # Not first: hold no slot file open, so fleet doctor does not take it for a holder.
       for k in "${!sfd[@]}"; do drop_slot "$k"; done
       behind
@@ -581,7 +622,8 @@ if [[ -n $peakf ]]; then
     read -rt 0.05 -u "$nap" _
     while [[ -d /proc/$me ]] && kill -0 "$job" 2>/dev/null; do
       tree_mib "$job"
-      if (( REPLY > pk )); then pk=$REPLY; printf '%s\n' "$pk" >>"$peakf"; fi
+      (( REPLY > pk )) && pk=$REPLY
+      printf '%s\n' "$REPLY" >>"$peakf" # one line per sample
       [[ -n $ticket ]] && printf '%s %s %10s %10s %s %s\n' "$me" "$est" "$REPLY" "$pk" "${t1%[!0-9]*}" "$key" 1<>"$ticket"
       read -rt "$sample" -u "$nap" _
     done
@@ -595,10 +637,10 @@ while :; do
 done
 t2=$EPOCHREALTIME
 [[ -n $sampler ]] && { kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null; }
-peak=""
+peak="" nsamp=0
 # Appended, never rewritten: a kill between samples cannot leave it empty.
 if [[ -n $peakf ]]; then
-  { while read -r l; do [[ $l =~ ^[0-9]+$ ]] && peak=$l; done <"$peakf"; } 2>/dev/null
+  { while read -r l; do [[ $l =~ ^[0-9]+$ ]] && { nsamp=$((nsamp + 1)); (( nsamp == 1 || l > peak )) && peak=$l; }; done <"$peakf"; } 2>/dev/null
   rm -f -- "${peakf:?}"
 fi
 # No sample (a run shorter than the first, or no temp file): no peak, so the
@@ -623,8 +665,8 @@ hist "${t2%[!0-9]*}" "\"e\":\"ran\",\"id\":\"$$.${t0%[!0-9]*}\",\"sid\":\"$sid\"
 if { [[ -d ${runlog%/*} ]] || mkdir -p -- "${runlog%/*}"; } 2>/dev/null && { exec {lf}>>"$runlog"; } 2>/dev/null; then
   secs "$t1" "$t2"
   if flock -w 10 "$lf"; then
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${t2%[!0-9]*}" "$mine" "$waited_s" "$REPLY" \
-      "${peak:--}" "$rc" "${waited_for:--}" "$key" >&"$lf"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${t2%[!0-9]*}" "$mine" "$waited_s" "$REPLY" \
+      "${peak:--}" "$nsamp" "$rc" "${waited_for:--}" "$key" >&"$lf"
     if (( lines >= 1999 )) && [[ $runlog == *.tsv && /proc/$$/fd/$lf -ef $runlog ]]; then
       lines=0
       { while IFS= read -r _; do lines=$((lines + 1)); done <"$runlog"; } 2>/dev/null

@@ -1,4 +1,4 @@
-<!-- budget: 650 words -->
+<!-- budget: 800 words -->
 # The heavy pool
 
 Heavy commands (test suites, builds, browser runs, measurements, shellcheck
@@ -28,8 +28,11 @@ whose size nobody knows. Slot 1 counts at least `FLEET_HEAVY_DEFAULT_MIB`
 whatever holds it, since a bare flock may take it next. Memory or CPU pressure (PSI `some avg10`) past its
 threshold also waits.
 
-A target's estimate is the highest peak of its last five runs in the log, or
-`FLEET_HEAVY_DEFAULT_MIB` for a target never seen. A bare flock checks no
+A target's estimate is the highest peak of its last five clean runs in the
+log (exit 0, at least two memory samples), or `FLEET_HEAVY_DEFAULT_MIB` for a
+target with none. A failed, stopped or unsampled run among the target's last
+five may raise the estimate, never lower it. Sampling every 2 s misses a spike
+shorter than that. A bare flock checks no
 memory, so a run that leaves less room than one more `FLEET_HEAVY_DEFAULT_MIB`
 also keeps slot 1 until it ends, and a run that does not fit even alone still
 starts but keeps every slot it took.
@@ -37,10 +40,12 @@ starts but keeps every slot it took.
 ## The line
 
 Waiters hold tickets in `/tmp/fleet-heavy.lock.d` and start in the order they
-came. A ticket is live while its heartbeat, rewritten every poll, is fresh, so
-a waiter killed outright loses its place within 30 seconds, even if its pid is
-reused. Only the
-first in line takes slots. While it waits for memory it keeps each slot that
+came. Each waiter rewrites its ticket's expiry every poll (five of its own
+polls, at least 30 s ahead), so a waiter killed outright loses its place at
+once when its pid is gone, and at its expiry when the pid was reused. Only the
+first in line takes slots, holding `/tmp/fleet-heavy.lock.door` for one
+admission try at a time, so a first in line that is stopped (Ctrl-Z) between
+tries blocks no one's admission; `fleet doctor` warns on a stopped holder. While it waits for memory it keeps each slot that
 frees, so no later heavy.sh run overtakes it; on slot 1 it waits in the
 kernel's queue beside bare flocks. It says what it waits for (a slot, memory,
 pressure, or its place in line) and says again when the reason changes.
@@ -49,15 +54,24 @@ pressure, or its place in line) and says again when the reason changes.
 
 Each run appends one tab-separated line to
 `~/.local/state/fleet-orchestrator/heavy-runs.tsv` (`FLEET_HEAVY_LOG`): end
-time, slot, seconds waited, seconds run, peak MiB, exit code, what it waited
-for, and the target (`repo: command`); the peak is `-` when no sample was
-taken, and such a run teaches the estimate nothing. Peak memory is the PSS (anon plus shmem)
+time, slot, seconds waited, seconds run, peak MiB, samples taken, exit code,
+what it waited for, and the target (`repo: command`, arguments quoted); the
+peak is `-` when no sample was taken, and such a run teaches the estimate
+nothing. Peak memory is the PSS (anon plus shmem)
 summed over the run's process group and every process descended from it,
 sampled every `FLEET_HEAVY_SAMPLE_S` seconds; a daemon that detaches (a tmux
 server) escapes the measure. Past 2000 lines the log moves to `heavy-runs.tsv.1`
 (the older `.1` is dropped), decided under a lock on the log; the estimate reads both. The wall reads the same runs from JSON lines in
 `$KLEPSYDRA_DIR/history/YYYY-MM-DD.jsonl` (#656): `queued` when a run must wait,
 `ran` when it ends, `left` when a waiter is stopped in line.
+
+## What it prints
+
+On stderr, and only when it must wait: `heavy.sh: waiting for LOCK: REASON`,
+then `heavy.sh: still waiting: REASON` when the reason changes, then
+`heavy.sh: running in slot K of N after W s` or `heavy.sh: running alone in
+slot K of N after W s: ...`. Other `heavy.sh:` lines are refusals or errors
+(exit 2). techne's `quality/run.py` reads these lines.
 
 ## What it keeps from the single lock
 
