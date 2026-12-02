@@ -472,6 +472,19 @@ for _ in $(seq 30); do [[ -n $(find "$pl.d" -name "w.*" 2>/dev/null) ]] && { rem
 wait "$mw"; rc=$?
 wait "$mf"
 check "a ticket folder removed mid-wait: made again with the waiter's ticket, and it runs once its slot frees" "$remade $rc $(grep -c '^after-rm$' "$work/rm.out")" "yes 0 1"
+# And when the folder cannot be made again (a file now has its name), it goes
+# on with no line rather than waiting behind no one.
+flock -o "$pl" sleep 2.3 &
+mf=$!
+for _ in $(seq 50); do [[ $(slot_held "$pl") == held ]] && break; sleep 0.05; done
+FLEET_HEAVY_SLOTS=1 PT=15 pv echo after-file >"$work/rmf.out" 2>&1 &
+mw=$!
+for _ in $(seq 50); do [[ -n $(find "$pl.d" -name 'w.*') ]] && break; sleep 0.1; done
+rm -rf -- "${pl:?}.d"; : >"$pl.d"
+wait "$mw"; rc=$?
+wait "$mf"
+check "a ticket folder that cannot be made again: the waiter runs with no line once its slot frees" "$rc $(grep -c '^after-file$' "$work/rmf.out")" "0 1"
+rm -f -- "${pl:?}.d"
 mkdir -p "$pl.d"
 
 # A slot past this caller's own count, held for a caller sized for more, is busy:
