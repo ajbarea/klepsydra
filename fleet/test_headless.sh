@@ -562,10 +562,12 @@ FLEET_HEAVY_SLOTS=2 FLEET_HEAVY_CPUS=8 FLEET_HEAVY_LOCK="$lock" FLEET_HEAVY_LOG=
 for _ in $(seq 50); do [[ -s $lock.d/run.2 ]] && break; sleep 0.1; done
 printf '%s 0 x\n' $((EPOCHSECONDS + 60)) >"$lock.d/w.$(( (EPOCHSECONDS - 3700) * 1000000 )).$$"
 printf '%s 0 x\n' $((EPOCHSECONDS - 1)) >"$lock.d/w.$(( (EPOCHSECONDS - 7400) * 1000000 )).$$"
-printf '%s 0 x\n' $((EPOCHSECONDS + 60)) >"$lock.d/w.$(( (EPOCHSECONDS - 7400) * 1000000 )).999999999"
+myns=$(readlink /proc/self/ns/pid); myns=${myns//[!0-9]/}
+printf '%s %s x\n' $((EPOCHSECONDS + 60)) "$myns" >"$lock.d/w.$(( (EPOCHSECONDS - 7400) * 1000000 )).999999999"
+printf '%s 1 x\n' $((EPOCHSECONDS + 60)) >"$lock.d/w.$(( (EPOCHSECONDS - 60) * 1000000 )).999999998"
 out=$(docpool)
 check "a pool slot's holder is named with its target, age and memory" "$(has "$out" "slot 2 pid $h ([^:]*: sleep 30.6, 0 min, [0-9]* of ~[0-9]* MiB)")" "yes"
-check "a waiter in line past an hour warns; an expired ticket, or a dead pid's, is not in line" "$(has "$out" '^warn heavy pool: .*; 1 in line [(]first waiting 61 min[)]')" "yes"
+check "a waiter in line past an hour warns; an expired ticket, or a dead pid's here, is not in line; one from another pid namespace is" "$(has "$out" '^warn heavy pool: .*; 2 in line [(]first waiting 61 min[)]')" "yes"
 rm -f -- "$lock.d/w."*
 check "a running pool warns on nothing" "$(has "$(docpool)" '^ok   heavy pool: ')" "yes"
 kill -STOP "$h"

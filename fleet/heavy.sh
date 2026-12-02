@@ -383,7 +383,7 @@ holder() { # K: REPLY, who holds slot K, for a message
     REPLY="slot $1 held by pid ${REPLY:-unknown}"
   fi
 }
-mine=0 exclusive=0 fence=0 waited_for="" said="" blocked=0
+mine=0 exclusive=0 fence=0 waited_for="" said=""
 # shellcheck disable=SC2329 # run by the traps below
 leave() { # RC: out of the line, its "queued" history line closed by a "left" one
   [[ -n $mytk ]] && rm -f -- "${mytk:?}"
@@ -408,15 +408,13 @@ take() { # FD [WAIT_S]: 0 taken, 1 held by another; any other flock failure ends
   echo "heavy.sh: flock failed (exit $rc) on a pool file of $lock" >&2
   leave 2
 }
-# One admission try by the first in line, with the door held. It takes the free
-# slots of its own N and keeps them while it waits (draining); slots past its N
-# that another caller sized for count as busy when held. It admits when it runs
-# alone or fits. With "wait" it waits on slot 1 for a poll in the kernel's queue,
-# beside bare flocks, rather than polling it (blocked=1). Returns 0 with mine
-# set, else 1 having said why.
+# One admission try by the first in line, with the door held: it never blocks.
+# It takes the free slots of its own N and keeps them while it waits
+# (draining); slots past its N that another caller sized for count as busy
+# when held. It admits when it runs alone or fits. Returns 0 with mine set,
+# else 1 having said why.
 attempt() {
-  local block=${1:-} k busy=() first=0 room name c cname cmax ckept out=0 list=""
-  blocked=0
+  local k busy=() first=0 room name c cname cmax ckept out=0 list=""
   for (( k = 2; k <= n; k++ )); do
     [[ -n ${have[$k]-} ]] && continue
     open_slot "$k" || continue
@@ -429,11 +427,7 @@ attempt() {
     drop_slot "$k"
   done
   if [[ -z ${have[1]-} ]] && open_slot 1; then
-    if [[ $block == wait ]]; then
-      blocked=1
-      if take "${sfd[1]}" "$poll"; then have[1]=1; else busy+=(1); fi
-    elif take "${sfd[1]}"; then have[1]=1
-    else busy+=(1); fi
+    if take "${sfd[1]}"; then have[1]=1; else busy+=(1); fi
   fi
   if (( ${#have[@]} == 0 )); then
     if [[ $said != slots ]]; then
@@ -496,9 +490,9 @@ fence_slot1() { # ROOM
 trap 'leave 129' HUP
 trap 'leave 130' INT
 trap 'leave 143' TERM
-# The door is held for one admission try at a time, never across a wait, so a
-# first in line that is stopped (Ctrl-Z, SIGSTOP) between tries holds no one
-# else's admission.
+# The door is held for one admission try at a time and never across a wait or
+# a block, so a first in line that is stopped (Ctrl-Z, SIGSTOP) holds no one
+# else's admission; it keeps only the slots it took (fleet doctor warns).
 open_door() { exec {doorfd}>&-; exec {doorfd}>>"$door"; } # let the door go (closing the descriptor drops its flock)
 first_in_line
 if [[ -z $head ]] && take "$doorfd"; then
@@ -517,12 +511,19 @@ if (( ! mine )); then
     first_in_line
     if [[ -z $mytk || $head == "$mytk" ]]; then
       if take "$doorfd"; then
-        attempt wait && break
+        attempt && break
         open_door
-        (( blocked )) || snooze "$poll"
+        # With no line (no ticket folder) every waiter tries: keep no slot between tries.
+        [[ -z $mytk ]] && for k in "${!sfd[@]}"; do drop_slot "$k"; done
+      elif [[ $said != door ]]; then
+        lockers "$door"; say door "another run is being admitted (pid ${REPLY:-unknown})"
+      fi
+      # Between tries, outside the door: wait for slot 1 in the kernel's queue
+      # beside bare flocks, for a poll at most, else sleep a poll.
+      if [[ -z ${have[1]-} ]] && open_slot 1; then
+        take "${sfd[1]}" "$poll" && have[1]=1
       else
-        if [[ $said != door ]]; then lockers "$door"; say door "another run is being admitted (pid ${REPLY:-unknown})"; fi
-        snooze 1
+        snooze "$poll"
       fi
     else
       # Not first: hold no slot file open, so fleet doctor does not take it for a holder.
@@ -562,7 +563,7 @@ exec {doorfd}>&-
 mytk=""
 if (( exclusive )); then
   echo "heavy.sh: running alone in slot $mine of $n after $waited_s s: its ~$est MiB does not fit beside another run, so it keeps slots $(printf '%s\n' "${!have[@]}" | sort -n | tr '\n' ' ' | sed 's/ $//')" >&2
-elif [[ -n $said ]]; then
+elif (( queued )); then
   echo "heavy.sh: running in slot $mine of $n after $waited_s s" >&2
 fi
 # A make target COMMAND runs takes no second lock.

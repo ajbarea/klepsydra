@@ -660,13 +660,17 @@ heavy_pool_check() {
       held+=("slot $k held by the first in line, waiting")
     fi
   done
-  # A waiter is live until the expiry it rewrites every poll (and while its pid
-  # lives); its ticket's name holds its arrival in microseconds and its pid.
+  # A waiter is live as heavy.sh judges it: until the expiry it rewrites every
+  # poll, and while its pid lives when it shares this pid namespace. The
+  # ticket's name holds its arrival in microseconds and its pid.
+  local tns myns
+  myns=$(readlink /proc/self/ns/pid 2>/dev/null) myns=${myns//[!0-9]/}
   for t in "$lock.d"/w.*; do
     [[ -e $t ]] || continue
-    exp=""
-    { read -r exp _ <"$t"; } 2>/dev/null
-    [[ $exp =~ ^[0-9]+$ ]] && (( now <= exp )) && [[ -d /proc/${t##*.} ]] || continue
+    exp="" tns=""
+    { read -r exp tns _ <"$t"; } 2>/dev/null
+    if [[ ! $exp =~ ^[0-9]+$ ]] || (( now > exp )); then continue; fi
+    [[ -d /proc/${t##*.} || $tns != "${myns:-0}" ]] || continue
     line=$((line + 1))
     t=${t#"$lock.d"/w.}; t=${t%%.*}
     [[ $t =~ ^[0-9]{16}$ ]] || continue

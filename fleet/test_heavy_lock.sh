@@ -193,9 +193,9 @@ mkdir -p "$work/pool" "$cgr" "$work/psi"
 mi() { printf 'MemTotal: %s kB\nMemAvailable: %s kB\n' $(($1 << 10)) $(($2 << 10)) >"$work/mi"; } # TOTAL_MIB AVAIL_MIB
 psi() { printf 'some avg10=%s avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n' "$2" >"$work/psi/$1"; } # memory|cpu AVG10
 mi 16384 12000; psi memory 0.00; psi cpu 0.00
-pv() { # heavy.sh on the private pool, 8 CPUs, no cgroup over it; a case that hangs fails at 40 s
+pv() { # heavy.sh on the private pool, 8 CPUs, no cgroup over it; a case that hangs fails at PT s (40)
   FLEET_HEAVY_LOCK=$pl FLEET_HEAVY_LOG=${PLOG:-$plog} FLEET_HEAVY_CGROUP=${PCG:-/none} FLEET_CGROUP_ROOT=$cgr FLEET_HEAVY_MEMINFO=$work/mi \
-    FLEET_HEAVY_PSI_DIR=$work/psi FLEET_HEAVY_CPUS=8 FLEET_HEAVY_POLL_S=1 FLEET_HEAVY_SAMPLE_S=1 timeout 40 "$root/fleet/heavy.sh" "$@"
+    FLEET_HEAVY_PSI_DIR=$work/psi FLEET_HEAVY_CPUS=8 FLEET_HEAVY_POLL_S=1 FLEET_HEAVY_SAMPLE_S=1 timeout "${PT:-40}" "$root/fleet/heavy.sh" "$@"
 }
 export -f pv
 export pl plog cgr work root
@@ -380,26 +380,26 @@ wait "$q0" "$q1" "$q2"
 # when its pid now belongs to another live process: its heartbeat went stale.
 printf 'dead\n' >"$pl.d/w.1000000000.000001.999999999"
 printf '%s reused\n' $((EPOCHSECONDS - 120)) >"$pl.d/w.1000000000000000.$$"
-check "a dead waiter's ticket holds no one up" "$(FLEET_HEAVY_SLOTS=1 timeout 10 bash -c 'pv echo past' 2>&1)" "past"
+check "a dead waiter's ticket holds no one up" "$(FLEET_HEAVY_SLOTS=1 PT=10 pv echo past 2>&1)" "past"
 check "and is cleared, the reused pid's ticket too" "$(find "$pl.d" -name 'w.1000000000*' | wc -l)" "0"
 # Review 3 minors. A ticket is stale at once when its pid is gone from this pid
 # namespace, though it has not expired; one from another namespace is not.
 myns=$(readlink /proc/self/ns/pid); myns=${myns//[!0-9]/}
 printf '%s %s x\n' $((EPOCHSECONDS + 100)) "$myns" >"$pl.d/w.1000000000000001.999999999"
-check "a dead pid's unexpired ticket holds no one up" "$(FLEET_HEAVY_SLOTS=1 timeout 10 bash -c 'pv echo past' 2>&1) $(find "$pl.d" -name 'w.1000000000000001.*' | wc -l)" "past 0"
+check "a dead pid's unexpired ticket holds no one up" "$(FLEET_HEAVY_SLOTS=1 PT=10 pv echo past 2>&1) $(find "$pl.d" -name 'w.1000000000000001.*' | wc -l)" "past 0"
 printf '%s 1 x\n' $((EPOCHSECONDS + 100)) >"$pl.d/w.1000000000000002.999999999"
-out=$(FLEET_HEAVY_SLOTS=1 timeout 4 bash -c 'pv echo past' 2>&1)
+out=$(FLEET_HEAVY_SLOTS=1 PT=4 pv echo past 2>&1)
 check "one from another pid namespace keeps its place until it expires" "$(grep -c 'in line behind 1' <<<"$out") $(grep -c '^past$' <<<"$out")" "1 0"
 rm -f -- "$pl.d/w.1000000000000002.999999999"
 # A live waiter's expiry is its own: a reader with a shorter poll does not take
 # a slower waiter's ticket for gone (a waiter polling every 20 s writes 100 s).
 printf '%s %s x\n' $((EPOCHSECONDS + 100)) "$myns" >"$pl.d/w.1000000000000003.$$"
-out=$(FLEET_HEAVY_SLOTS=1 timeout 4 bash -c 'pv echo past' 2>&1)
+out=$(FLEET_HEAVY_SLOTS=1 PT=4 pv echo past 2>&1)
 check "a slower waiter's unexpired ticket keeps its place" "$(grep -c 'in line behind 1' <<<"$out") $(grep -c '^past$' <<<"$out")" "1 0"
 rm -f -- "$pl.d/w.1000000000000003.$$"
 # A ticket not yet written (empty) by a live waiter is skipped, not deleted.
 : >"$pl.d/w.1000000000000004.$$"
-check "an empty ticket of a live waiter: skipped and kept" "$(FLEET_HEAVY_SLOTS=1 timeout 10 bash -c 'pv echo past' 2>&1) $(find "$pl.d" -name 'w.1000000000000004.*' | wc -l)" "past 1"
+check "an empty ticket of a live waiter: skipped and kept" "$(FLEET_HEAVY_SLOTS=1 PT=10 pv echo past 2>&1) $(find "$pl.d" -name 'w.1000000000000004.*' | wc -l)" "past 1"
 rm -f -- "$pl.d/w.1000000000000004.$$"
 
 # The door is held for one admission try at a time (review 3): a first in line
@@ -416,19 +416,43 @@ doorheld() { local l q; for l in /proc/"$1"/fd/*; do [[ $l -ef $pl.door ]] && { 
 for _ in $(seq 20); do kill -STOP "$sbp"; doorheld "$sbp" || break; kill -CONT "$sbp"; sleep 0.05; done
 printf '1 0 x\n' 1<>"$(find "$pl.d" -name "w.*.$sbp")" # its ticket expired (it cannot rewrite it while stopped)
 s0=$EPOCHSECONDS
-out=$(FLEET_HEAVY_SLOTS=2 FLEET_HEAVY_DEFAULT_MIB=1 timeout 15 bash -c 'pv echo after-stopped' 2>&1)
+out=$(FLEET_HEAVY_SLOTS=2 FLEET_HEAVY_DEFAULT_MIB=1 PT=15 pv echo after-stopped 2>&1)
 check "a stopped first in line does not hold the door: the next run starts" "$(grep -c '^after-stopped$' <<<"$out") $(grep -c 'being admitted' <<<"$out") $(( EPOCHSECONDS - s0 < 10 ))" "1 0 1"
 kill -CONT "$sbp"
 wait "$sa" "$sb" 2>/dev/null
 mi 16384 12000
+# Round 4: the same with every slot busy. The first in line waits for slot 1
+# outside the door, so a stop finds it without the door; once slot 2 frees,
+# the next run starts though the stopped one is still first.
+flock -o "$pl" sleep 6.3 &
+sf=$!
+for _ in $(seq 50); do [[ $(slot_held "$pl") == held ]] && break; sleep 0.05; done
+FLEET_HEAVY_SLOTS=2 FLEET_HEAVY_DEFAULT_MIB=1 pv sleep 3 2>/dev/null &
+sr=$!
+for _ in $(seq 50); do [[ $(slot_held "$pl.2") == held ]] && break; sleep 0.05; done
+FLEET_HEAVY_SLOTS=2 FLEET_HEAVY_DEFAULT_MIB=1 pv echo stopped-busy >/dev/null 2>&1 &
+sb=$!
+for _ in $(seq 50); do [[ -n $(find "$pl.d" -name 'w.*') ]] && break; sleep 0.1; done
+sbp=$(find "$pl.d" -name 'w.*' | head -n 1); sbp=${sbp##*.}
+free_door=0
+for _ in $(seq 20); do kill -STOP "$sbp"; doorheld "$sbp" || { free_door=1; break; }; kill -CONT "$sbp"; sleep 0.05; done
+printf '1 0 x\n' 1<>"$(find "$pl.d" -name "w.*.$sbp")"
+wait "$sr"
+s0=$EPOCHSECONDS
+out=$(FLEET_HEAVY_SLOTS=2 FLEET_HEAVY_DEFAULT_MIB=1 PT=15 pv echo after-busy 2>&1)
+check "every slot busy: a stop finds the first in line outside the door, and the next run starts once a slot frees" \
+  "$free_door $(grep -c '^after-busy$' <<<"$out") $(grep -c 'being admitted' <<<"$out") $(( EPOCHSECONDS - s0 < 10 ))" "1 1 0 1"
+kill -CONT "$sbp"
+wait "$sf" "$sb" 2>/dev/null
 # Who holds the door, and whether it is stopped, is named.
 flock -o "$pl.door" sleep 30.9 &
 dh=$!
 for _ in $(seq 50); do [[ $(slot_held "$pl.door") == held ]] && break; sleep 0.05; done
 kill -STOP "$dh"
-out=$(FLEET_HEAVY_SLOTS=1 timeout 3 bash -c 'pv echo door' 2>&1)
+out=$(FLEET_HEAVY_SLOTS=1 PT=3 pv echo door 2>&1)
 check "a held door names its holder and that it is stopped" "$(grep -c "another run is being admitted (pid $dh (stopped))" <<<"$out")" "1"
-kill -CONT "$dh"; kill "$dh" 2>/dev/null; pkill -fx 'sleep 30.9' 2>/dev/null; wait "$dh" 2>/dev/null
+ds=$(pgrep -P "$dh" -x sleep)
+kill -CONT "$dh"; kill "$dh" ${ds:+"$ds"} 2>/dev/null; wait "$dh" 2>/dev/null
 
 # A slot past this caller's own count, held for a caller sized for more, is busy:
 # a run sized for 2 slots does not take itself for alone beside it.
