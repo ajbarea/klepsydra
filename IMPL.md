@@ -13,12 +13,13 @@ pid namespace), a door held for one non-blocking admission try, a per-run log
 runs through heavy.sh.
 
 ## Done (12-01)
-- Review rounds 0 (/code-review medium) to 5 fixed; r6 reader running on
-  1fe89a1. techne: r4 clean, r5 verify clean.
+- Review rounds 0 (/code-review medium) to 6 fixed; round 7 clean (b17e221),
+  its minors fixed after. techne: r4 clean, r5 verify clean.
 - r3: clean runs (rc 0, two samples) teach the estimate; others only raise.
 - r4: never block holding the door (slot 1 waited for between tries).
 - r5: a removed ticket folder is made again; brace group guards in-place edits.
-- Tests: heavy cut 89/89 (tmux section not run locally), test_headless 186.
+- r6: no busy loop with no line; fallback when the folder cannot be made.
+- Tests: heavy cut 91/91 (tmux section not run locally), test_headless 186.
 - Mutants on ee2583c: 35 of 37 killed (2 equivalent or badly built); full
   batch of 48 on 1fe89a1 running (scratchpad mutate-final.py).
 - Measured (live pool, real log): shellcheck peak 2133 MiB; wall browser suite
@@ -27,7 +28,7 @@ runs through heavy.sh.
   queued, 72 holds, 4 h 27 m held, deepest queue 13.
 
 ## Next
-1. r6 verdict; fix to clean; final mutation results into the PR body.
+1. Verify read of the r7 minors; final mutation results into the PR body.
 2. PRs: klepsydra (Closes #423) then techne feat/heavy-pool, linked both ways;
    merge klepsydra first; `fleet install --hooks` from main; fleet done.
 

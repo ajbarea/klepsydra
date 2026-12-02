@@ -48,7 +48,9 @@ first in line takes slots. It waits for slot 1 outside the door
 which never blocks. A first in line stopped (Ctrl-Z) between tries blocks no
 one's admission and keeps only the slots it took; one stopped during a try
 (milliseconds) still holds the door. `fleet doctor` warns on a stopped holder
-of any pool file. A waiter whose ticket folder was removed makes it again. While it waits for memory it keeps each slot that
+of any pool file. A waiter whose ticket folder was removed makes it again;
+when it cannot, it goes on with no line, trying each poll and keeping no
+slot between tries. While it waits for memory it keeps each slot that
 frees, so no later heavy.sh run overtakes it; on slot 1 it waits in the
 kernel's queue beside bare flocks. It says what it waits for (a slot, memory,
 pressure, or its place in line) and says again when the reason changes.

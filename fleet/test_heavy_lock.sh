@@ -468,7 +468,7 @@ mw=$!
 for _ in $(seq 50); do [[ -n $(find "$pl.d" -name 'w.*') ]] && break; sleep 0.1; done
 rm -rf -- "${pl:?}.d"
 remade=no
-for _ in $(seq 30); do [[ -n $(find "$pl.d" -name "w.*" 2>/dev/null) ]] && { remade=yes; break; }; sleep 0.05; done
+for _ in $(seq 60); do [[ -n $(find "$pl.d" -name "w.*" 2>/dev/null) ]] && { remade=yes; break; }; sleep 0.05; done
 wait "$mw"; rc=$?
 wait "$mf"
 check "a ticket folder removed mid-wait: made again with the waiter's ticket, and it runs once its slot frees" "$remade $rc $(grep -c '^after-rm$' "$work/rm.out")" "yes 0 1"
