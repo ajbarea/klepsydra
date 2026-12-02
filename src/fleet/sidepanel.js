@@ -320,6 +320,14 @@ export function createSidePanel({
       if (dialog.contains(e.target) || button.contains(e.target)) return;
       if (e.target.closest?.(".bar, #room-toast, dialog[open], [popover]:popover-open, [role='menu']:not([hidden])")) return;
       setView("shut", returnTo());
+      // The tap that shuts the overlay does only that, as a modal's backdrop
+      // absorbs it: the click it makes never reaches the dimmed card below.
+      const swallow = (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+      };
+      document.addEventListener("click", swallow, { capture: true, once: true });
+      setTimeout(() => document.removeEventListener("click", swallow, { capture: true }), 700);
     });
   }
   wide.addEventListener("change", () => {

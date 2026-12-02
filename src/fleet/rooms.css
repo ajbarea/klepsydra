@@ -117,8 +117,6 @@ body[data-layout="E"] .needs-body {
   padding: var(--space-6) var(--space-8) 96px;
 }
 body[data-layout="E"] .ny-head { align-items: center; }
-/* The bar's menus (the gear's view) drop below its foot, where the panel stands. */
-body[data-layout="E"][data-view="needs"] .bar { z-index: 31; }
 body[data-layout="E"] .ny-row { grid-template-columns: auto minmax(0, 1fr) auto; padding-block: var(--space-3); align-items: center; }
 body[data-layout="E"] .ny-item :is(.ny-detail, .ny-more, .ny-links, .ny-copy) { display: none; }
 body[data-layout="E"] .ny-item .ny-title { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

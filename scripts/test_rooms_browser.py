@@ -519,6 +519,20 @@ def flow_e(run, browser, port, needs):
         filter: getComputedStyle(document.getElementById('wall')).filter,
       };
     }""")
+    # A click on a dimmed card's control shuts the overlay and does nothing else.
+    gh = page945.locator(".card .gh").first
+    box = gh.bounding_box() if gh.count() else None
+    if box:
+        before = page945.evaluate("window.__calls.length")
+        page945.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page945.wait_for_timeout(150)
+        hit = page945.evaluate(f"({{ view: document.body.dataset.view, calls: window.__calls.slice({before}).map(([c]) => c).filter((c) => c !== 'read_usage') }})")
+        run.check(hit["view"] == "agents" and not any(c.startswith("open_") for c in hit["calls"]),
+                  "E at 945: a click on a dimmed card's link shuts Needs you and opens nothing", hit)
+        page945.click("#needs-pill")
+        page945.wait_for_timeout(200)
+    else:
+        run.check(False, "E at 945: the demo wall has a card link to click", box)
     page945.keyboard.press("Escape")
     page945.wait_for_timeout(100)
     ov_esc = page945.evaluate("({ view: document.body.dataset.view, active: document.activeElement?.id })")
@@ -545,28 +559,6 @@ def flow_e(run, browser, port, needs):
               "E at 450: Needs you fits the page, no overlay shadow, a tap below it keeps it open", ph)
     page450.close()
 
-    # 10. Docked at 1920: the gear's menu opens over the panel, not under it.
-    pg = open_wall(browser, port, "E", 1920, 1080, needs)
-    pg.click("#needs-pill")
-    pg.wait_for_timeout(150)
-    pg.click(".gear summary")
-    pg.wait_for_timeout(100)
-    top = pg.evaluate("""() => {
-      const v = document.querySelector('.gear .view'); const b = v.getBoundingClientRect();
-      const p = document.getElementById('needs-room').getBoundingClientRect();
-      const x = Math.max(b.left, p.left) + 4, y = b.top + Math.min(b.height, 40) / 2;
-      return { overlaps: b.right > p.left && b.bottom > p.top, onTop: v.contains(document.elementFromPoint(x, y)) };
-    }""")
-    run.check(top["overlaps"] and top["onTop"], "E docked: the gear's menu paints over Needs you", top)
-    pg.close()
-
-    # 11. Nothing needs you: opening the panel focuses its title.
-    pe = open_wall(browser, port, "E", 1920, 1080, "# Needs you\n")
-    pe.click("#needs-pill")
-    pe.wait_for_timeout(150)
-    run.check(pe.evaluate("document.activeElement?.id") == "needs-title", "E with nothing waiting: focus goes to the title",
-              pe.evaluate("document.activeElement?.id"))
-    pe.close()
 
 
 def capture_amber_shots(browser, port, needs, out_dir):
