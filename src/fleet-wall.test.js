@@ -1,6 +1,6 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { NOTE_MS, announcer, press, say, setOff } from "./fleet/dom.js";
+import { MAX_TOASTS, NOTE_MS, announcer, createToast, press, say, setOff } from "./fleet/dom.js";
 
 // A button and a note: just the attributes, dataset and text the helpers touch.
 const button = () => ({
@@ -113,4 +113,103 @@ test("a note's full text is its title, so a cut-off note can still be read", () 
   } finally {
     mock.timers.reset();
   }
+});
+
+function toastDoc() {
+  const listeners = new Map();
+  const makeEl = (tag) => {
+    const elListeners = new Map();
+    const classes = new Set();
+    const el = {
+      tagName: tag.toUpperCase(),
+      children: [],
+      attrs: {},
+      textContent: "",
+      parent: null,
+      classList: {
+        add: (...cs) => cs.forEach((c) => classes.add(c)),
+        contains: (c) => classes.has(c),
+      },
+      set className(v) { classes.clear(); for (const c of String(v).split(/\s+/).filter(Boolean)) classes.add(c); },
+      get className() { return [...classes].join(" "); },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k] ?? null; },
+      append(...nodes) { for (const n of nodes) { n.parent = this; this.children.push(n); } },
+      prepend(...nodes) { for (const n of [...nodes].reverse()) { n.parent = this; this.children.unshift(n); } },
+      remove() { if (!this.parent) return; const i = this.parent.children.indexOf(this); if (i !== -1) this.parent.children.splice(i, 1); this.parent = null; },
+      contains(other) { return other === this || this.children.some((c) => c.contains(other)); },
+      addEventListener(type, fn) { if (!elListeners.has(type)) elListeners.set(type, []); elListeners.get(type).push(fn); },
+      fire(type, ev = {}) { for (const fn of elListeners.get(type) ?? []) fn(ev); },
+    };
+    return el;
+  };
+  const doc = {
+    activeElement: null,
+    createElement: (tag) => makeEl(tag),
+    querySelector: () => null,
+    addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
+    fire(type, ev = {}) { for (const fn of listeners.get(type) ?? []) fn({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...ev }); },
+  };
+  const root = makeEl("div");
+  return { doc, root };
+}
+
+test("createToast stacks newest on top up to MAX_TOASTS, marks errors as alert, pauses on hover, and dismisses via close or Escape", () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    const { doc, root } = toastDoc();
+    const toast = createToast(root, doc);
+    toast.show("First");
+    toast.show("Second", { error: true });
+    toast.show("Third");
+    assert.equal(root.children.length, MAX_TOASTS);
+    assert.deepEqual(root.children.map((c) => c.children[0].textContent), ["Third", "Second", "First"]);
+    assert.equal(root.children[1].getAttribute("role"), "alert");
+    assert.equal(root.children[0].getAttribute("role"), null);
+
+    // 4th drops the oldest ("First")
+    toast.show("Fourth");
+    assert.equal(root.children.length, MAX_TOASTS);
+    assert.deepEqual(root.children.map((c) => c.children[0].textContent), ["Fourth", "Third", "Second"]);
+
+    // Hover pauses timers
+    root.fire("pointerenter");
+    mock.timers.tick(10000);
+    assert.equal(toast.count(), MAX_TOASTS);
+    root.fire("pointerleave");
+    mock.timers.tick(4000);
+    assert.equal(toast.count(), 0);
+    mock.timers.tick(250);
+    assert.equal(root.children.length, 0);
+
+    // Close button and Escape dismiss
+    const a = toast.show("One");
+    const b = toast.show("Two");
+    assert.equal(toast.count(), 2);
+    a.el.children.at(-1).fire("click"); // close button on "One"
+    assert.equal(toast.count(), 1);
+    doc.fire("keydown", { key: "Escape" });
+    assert.equal(toast.count(), 0);
+    assert.ok(b);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("toast.sink replaces a pending message from press() and marks rejected errors as alert", async () => {
+  const { doc, root } = toastDoc();
+  const toast = createToast(root, doc);
+  const sink = toast.sink("test");
+  const b = button();
+  await press(b, sink, async () => {
+    assert.equal(root.children[0].children[0].textContent, "Working…");
+    return "Done";
+  }, "Working…");
+  assert.equal(toast.count(), 1);
+  assert.equal(root.children[0].children[0].textContent, "Done");
+
+  await press(b, sink, async () => { throw new Error("boom"); });
+  assert.equal(toast.count(), 2);
+  assert.equal(root.children[0].getAttribute("role"), "alert");
+  assert.equal(root.children[0].children[0].textContent, "Error: boom");
 });

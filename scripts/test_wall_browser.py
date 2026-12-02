@@ -1355,7 +1355,7 @@ def empty_state(wall):
             page.locator("#new-session").click()
             page.wait_for_timeout(200)
             sent = calls(page, "launch_session")
-            note = page.locator("#new-note").inner_text()
+            note = page.locator("#room-toast .rt-text").first.inner_text()
             wall.check(
                 sent == [["launch_session", {}], ["launch_session", {}]] and note == "ok",
                 "Start a session and + New session send the same launch, and its note shows the answer",
@@ -1436,7 +1436,7 @@ def separate_notes(wall):
     page.locator("#start-session").click()
     page.locator("#clear-ended").click()
     page.wait_for_timeout(500)
-    got = page.evaluate("[document.getElementById('new-note').textContent, document.getElementById('clear-note').textContent]")
+    got = page.evaluate("[document.querySelector('#room-toast .rt-text')?.textContent ?? '', document.getElementById('clear-note').textContent]")
     wall.check(got == ["no distro", "1 of 1 not cleared: running again"], "Start's note and the clear link's note stay apart", got)
     page.close()
 
@@ -1455,7 +1455,7 @@ def launch_note_outlives_empty_state(wall):
     page.evaluate("window.__fail('The terminal tab has not attached yet.')")
     page.wait_for_timeout(200)
     got = page.evaluate(
-        "[document.getElementById('empty').checkVisibility(), [...document.querySelectorAll('[role=status]')].filter((n) => n.checkVisibility() && n.textContent).map((n) => n.textContent)]"
+        "[document.getElementById('empty').checkVisibility(), [...document.querySelectorAll('#room-toast .rt-item[role=alert] .rt-text')].map((n) => n.textContent)]"
     )
     wall.check(got == [False, ["The terminal tab has not attached yet."]], "a late launch error shows after the empty state gives way", got)
     page.close()
@@ -2391,8 +2391,8 @@ def wrapup_confirm_lists_routes(wall):
     fills = page.evaluate("() => [getComputedStyle(document.querySelector('.end-confirm')).backgroundColor, getComputedStyle(document.querySelector('.end-cancel')).backgroundColor]")
     wall.check(fills[0] == fills[1], "its armed button is the plain fill, as Cancel's, not the danger one", fills)
     page.get_by_role("button", name="Ask 12 sessions").click()
-    page.wait_for_function("document.getElementById('wrapup-note').textContent.startsWith('Typed into')")
-    note = page.evaluate("document.getElementById('wrapup-note').textContent")
+    page.wait_for_function("document.querySelector('#room-toast .rt-text')?.textContent.startsWith('Typed into')")
+    note = page.evaluate("document.querySelector('#room-toast .rt-text').textContent")
     card_note = page.evaluate("document.querySelector('.card[data-key=\"demo-5-bf_isabella\"] .note').textContent")
     who = page.evaluate("document.querySelector('.card[data-key=\"demo-5-bf_isabella\"] .name').textContent")
     starts = page.evaluate(STARTS)
@@ -3522,7 +3522,7 @@ def split_toggle(wall):
       const x = r.left + r.width / 2, at = (y) => b.contains(document.elementFromPoint(x, y));
       return [b.hidden, b.getAttribute('aria-pressed'), b.textContent.trim(),
               at(r.top - 3) && at(r.bottom + 2.5) && r.height + 6 >= 24,
-              document.getElementById('split-note').textContent]; }"""
+              document.querySelector('#room-toast .rt-text')?.textContent ?? '']; }"""
     before = page.evaluate(state)
     wall.check(before[:4] == [False, "false", "Split with terminal", True], "the app shows the toggle, off, named, with a 24 px target", before)
     page.click("#split")
@@ -3535,8 +3535,8 @@ def split_toggle(wall):
     shot = os.environ.get("KLEPSYDRA_SPLIT_SHOT")
     # The toolbar row, from the left edge to past the toggle's note.
     bar = """() => { const r = (id) => document.getElementById(id).getBoundingClientRect();
-      const b = r('split'), n = r('split-note'), top = Math.min(b.top, n.top) - 12;
-      return { x: 0, y: Math.max(0, top), width: innerWidth, height: Math.max(b.bottom, n.bottom) - top + 24 }; }"""
+      const b = r('split'), top = b.top - 12;
+      return { x: 0, y: Math.max(0, top), width: innerWidth, height: b.bottom - top + 24 }; }"""
     if shot:
         page.screenshot(path=f"{shot}-on.png", clip=page.evaluate(bar))
     said = "Split off: the fleet terminal was maximized, so both windows stay where they are."
@@ -3553,6 +3553,105 @@ def split_toggle(wall):
     again = page.evaluate(state)
     calls = page.evaluate("window.__calls.filter(([c]) => c.endsWith('split_mode'))")
     wall.check(again[1] == "true" and calls[-1] == ["set_split_mode", {"on": True}], "one click snaps it back", [again, calls])
+    page.close()
+
+
+def one_toast_no_header_shift(wall):
+    """Toggling Split overlays one toast without moving any header element,
+    the live region exists before the first message, hover pauses the timer,
+    close and Escape dismiss, and a fourth toast drops the oldest (#690)."""
+    for scheme in ("dark", "light"):
+        for width, height in ((1920, 1000), (390, 844)):
+            page = open_app(wall, width, height)
+            page.emulate_media(color_scheme=scheme)
+            pre = page.evaluate("""() => {
+              const t = document.getElementById('room-toast');
+              return Boolean(t && !t.hidden && t.getAttribute('role') === 'status' && t.getAttribute('aria-live') === 'polite');
+            }""")
+            wall.check(pre, f"live region exists before the first message ({scheme} {width})", pre)
+            page.evaluate("""() => {
+              window.__shifts = [];
+              new PerformanceObserver((list) => {
+                for (const e of list.getEntries()) {
+                  if (!e.hadRecentInput) window.__shifts.push(e.value);
+                }
+              }).observe({ type: 'layout-shift', buffered: false });
+              const inv = window.__TAURI__.core.invoke;
+              window.__TAURI__.core.invoke = (c, a) => {
+                if (c === 'set_split_mode') return Promise.resolve(a.on ? 'Split: the wall on the left, the fleet terminal on the right.' : 'Split off: both windows are back where they were.');
+                return inv(c, a);
+              };
+            }""")
+            before_rects = page.evaluate("[...document.querySelectorAll('.bar *')].map((el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })")
+            page.click("#split")
+            page.wait_for_selector("#room-toast .rt-item")
+            after_rects = page.evaluate("[...document.querySelectorAll('.bar *')].map((el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })")
+            shifts = page.evaluate("window.__shifts")
+            toast_text = page.locator("#room-toast .rt-text").first.inner_text()
+            wall.check(
+                before_rects == after_rects and sum(shifts) == 0 and toast_text.startswith("Split:"),
+                f"toggling Split moves no header element and causes zero layout shift ({scheme} {width})",
+                {"shifts": shifts, "toast": toast_text},
+            )
+            page.close()
+
+    # Hover pauses the timer; close button and Escape dismiss; a fourth toast drops the oldest; errors use role=alert.
+    page = open_app(wall, 1920, 1000)
+    page.clock.install()
+    page.evaluate("""() => {
+      let n = 0;
+      const inv = window.__TAURI__.core.invoke;
+      window.__TAURI__.core.invoke = (c, a) => {
+        if (c === 'set_split_mode') {
+          n += 1;
+          if (n === 99) return Promise.reject('The fleet terminal is not open.');
+          return Promise.resolve(`Split ${n}`);
+        }
+        return inv(c, a);
+      };
+    }""")
+    page.click("#split")
+    page.wait_for_selector("#room-toast .rt-item")
+    page.locator("#room-toast .rt-item").hover()
+    page.clock.run_for(10_000)
+    still_there = page.locator("#room-toast .rt-item").count()
+    page.mouse.move(10, 10)
+    page.clock.run_for(10_000)
+    gone = page.locator("#room-toast .rt-item:not(.is-leaving)").count()
+    wall.check(still_there == 1 and gone == 0, "hover pauses the toast timer and leaving lets it expire", [still_there, gone])
+
+    # Close button dismisses.
+    page.click("#split")
+    page.wait_for_selector("#room-toast .rt-item:not(.is-leaving)")
+    page.locator("#room-toast .rt-close").first.click()
+    page.clock.run_for(300)
+    after_close = page.locator("#room-toast .rt-item").count()
+    wall.check(after_close == 0, "close button dismisses the toast", after_close)
+
+    # Escape dismisses.
+    page.click("#split")
+    page.wait_for_selector("#room-toast .rt-item:not(.is-leaving)")
+    page.keyboard.press("Escape")
+    page.clock.run_for(300)
+    after_esc = page.locator("#room-toast .rt-item").count()
+    wall.check(after_esc == 0, "Escape dismisses the toast", after_esc)
+
+    # A fourth toast drops the oldest, newest on top.
+    for _ in range(4):
+        page.click("#split")
+        page.wait_for_timeout(30)
+    texts = page.evaluate("[...document.querySelectorAll('#room-toast .rt-item .rt-text')].map((e) => e.textContent)")
+    wall.check(len(texts) == 3 and texts[0] == "Split 7" and texts[-1] == "Split 5", "at most 3 toasts stack, newest on top, 4th drops oldest", texts)
+
+    # Errors use role=alert.
+    page.evaluate("""() => {
+      const inv = window.__TAURI__.core.invoke;
+      window.__TAURI__.core.invoke = (c, a) => c === 'set_split_mode' ? Promise.reject('No terminal') : inv(c, a);
+    }""")
+    page.click("#split")
+    page.wait_for_selector("#room-toast .rt-item[role='alert']")
+    alert_text = page.locator("#room-toast .rt-item[role='alert'] .rt-text").first.inner_text()
+    wall.check(alert_text == "No terminal", "error toast uses role=alert", alert_text)
     page.close()
 
 
@@ -5458,6 +5557,7 @@ def main() -> int:
             ledger_reads_bounded,
             ledger_rolls_over_at_midnight,
             split_toggle,
+            one_toast_no_header_shift,
             ci_watch,
             themes_switch_live,
             gauge_opacity_slider,
