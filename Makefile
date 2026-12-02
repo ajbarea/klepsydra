@@ -8,13 +8,13 @@ install-hooks:
 install-fleet:
 	bash fleet/install.sh
 
-# The heavy lock (#289): the suite starts tmux servers, and shellcheck over the tree
-# took 1.7 GB on 11-03, when a worker's scope filled its task cap with both running.
-# These targets take it themselves, so run them bare: inside another flock on the
-# same file the inner one would wait on the outer forever. FLEET_HEAVY_HELD=1 says
-# the caller holds it already (or, in CI, that there is none to take); any other
-# value takes it. fleet/heavy.sh says when it waits, refuses a lock its caller
-# holds, and ends every process the run started at its limit or on Ctrl-C.
+# The heavy pool (#289, #423): the suite starts tmux servers, and shellcheck over the
+# tree took 1.7 GB on 11-03, when a worker's scope filled its task cap with both running.
+# These targets take a slot themselves, so run them bare: inside fleet heavy they
+# share its slot, inside a bare flock the inner heavy.sh refuses. FLEET_HEAVY_HELD=1 says the caller holds
+# one already (or, in CI, that there is none to take); any other value takes one.
+# fleet/heavy.sh waits for a slot and its target's memory, says why it waits, logs
+# the run, and ends every process the run started at its limit or on Ctrl-C.
 HEAVY = $(if $(filter 1,$(FLEET_HEAVY_HELD)),,FLEET_HEAVY_HELD=1 bash fleet/heavy.sh)
 # The files and flags CI's shell lint uses. The runner checks a file too big for
 # the room left without dataflow analysis, rather than be killed (#503).

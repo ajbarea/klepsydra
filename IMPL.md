@@ -1,51 +1,47 @@
-# IMPL: #618 review-queue cap (branch feat/618-review-cap, PR #653)
+# IMPL: #423 heavy pool (branch feat/heavy-pool-423)
 
-Issue: https://github.com/ajbarea/klepsydra/issues/618
+Issue: https://github.com/ajbarea/klepsydra/issues/423 (12-01 comment: #546
+folded in; techne quality/run.py shares the pool). Detail: docs/heavy.md.
 
 ## Slice
-No free engine (agy, Copilot) opens a PR while `FLEET_REVIEW_CAP` (10) of
-their PRs wait for review; every fleet PR carries `engine:<x>`; the queue
-shows in `fleet accounts`, the review cost per engine in `fleet prs`.
+fleet/heavy.sh: a memory-aware pool of slots (slot 1 = /tmp/fleet-heavy.lock,
+so bare flocks still count), an arrival-order line (tickets with expiry and
+pid namespace), a door held for one non-blocking admission try, a per-run log
+(peak memory, samples), wall history lines (#656); `fleet heavy`; doctor's
+"heavy pool" line (stopped holders warn); brief tail sends heavy runs through
+`fleet heavy` and full suites to CI. techne branch feat/heavy-pool: run.py
+runs through heavy.sh.
 
 ## Done (12-01)
-- review_queue.py: one GraphQL read of the active sisters, 120 s cache
-  (versioned), fail closed (GitHub down, rate limit, no sister answering,
-  >100 PRs, bad cap/TTL/timeout). Counts a PR when any engine label (any case)
-  is agy/copilot, whoever opened it. `unlabelled`: AJ's solo-repo PRs since
-  2026-12-01. `labels`: solo sisters only.
-- Gates: hooks/klepsydra-pr-gate.sh (its own bash word scanner; gh pr create|new
-  needs `--label engine:<own>` and `fleet prs --cap` read fresh; gh api
-  /pulls writes and createPullRequest denied). agy: the adapter sources it
-  (PreToolUse timeout 15 s, decision before the card update). Copilot:
-  ~/.copilot/hooks/klepsydra-review-cap.json from `fleet install`.
-  Also `fleet delegate --kind draft` and `fleet prs --cap`.
-- `fleet accounts` review-queue line; doctor's unlabelled warning; brief tail
-  and headless rule 7 ask for the label; docs/fleet.md + engines.md.
-- Backfill: 21 open agy PRs labelled `engine:agy` from worktree + HEPH.md
-  evidence.
-- Tests: test_review_cap.sh 99, test_accounts.sh 49, test_engine; mutants
-  r1 19/19, r2 28/28. test_fleet keeps install off real ~/.gemini, ~/.copilot.
-- Live: real agy and Copilot sessions ran gh pr create; the gate denied it
-  with the real queue (22 vs 10). agy payload: plain `CommandLine`.
-- Review: r1 (1 Blocking, 5 Should-fix), r2 (4 Should-fix), r3 (1 Blocking:
-  shlex read newlines as blanks) fixed. The gate now scans as bash does
-  (newlines, comments, heredocs, $(...), reserved words, redirects); a
-  differential test runs 32 commands in real bash with a stub gh and the gate
-  agrees on all. CI red on guards-reach (copilot.json unlisted): listed.
-- r4 (1 Blocking: heredoc in $(...) with an apostrophe hid later commands):
-  substitutions scanned recursively, heredoc-aware; an unclosed scan that
-  names a PR denies (fail closed); command on fd 3; 152-row corpus in
-  fleet/fixtures/pr-gate-corpus.txt agrees with bash.
-- r5 (1 Should-fix: EOF) inside $( held a labelled PR): fixed, plus -o
-  values, flock/xargs -I, list-built words (300 KB in 35 ms).
+- Review rounds 0 (/code-review medium) to 6 fixed; round 7 clean (b17e221),
+  its minors fixed and verified (f21a722). techne: r4 clean, r5 verify clean.
+- r3: clean runs (rc 0, two samples) teach the estimate; others only raise.
+- r4: never block holding the door (slot 1 waited for between tries).
+- r5: a removed ticket folder is made again; brace group guards in-place edits.
+- r6: no busy loop with no line; fallback when the folder cannot be made.
+- Tests: heavy cut 91/91 (tmux section not run locally), test_headless 186.
+- Mutants: 46 of 49 killed (1fe89a1 for code untouched since, a45a37b for the
+  rest); the 3 left guard races (slot-1 kernel queue, rotation's same-file
+  check, the running line after a door race).
+- Measured (live pool, real log): shellcheck peak 2133 MiB; wall browser suite
+  582 MiB (843 s, 356 samples); test_headless 95; tmux suites under 10;
+  heavy cut 91. Evidence day (private extraction): 113 waits, 13 h 23 m
+  queued, 72 holds, 4 h 27 m held, deepest queue 13.
 
 ## Next
-- r6: CLEAN (Nits only, filed as #655). CI green on f208b7e. Not merged:
-  waiting on the orchestrator's merge.
-- After merge: `fleet install --hooks` puts both hooks live.
-- ldqis/ldqis holds four engine labels from the headless run (needs-you).
+PRs #671 (Closes #423) and techne#478: CI green, review clean; Heph merges
+#671 first, then techne#478; then `fleet install --hooks` from main.
+
+## Deferred
+- test-slice OOM-floor check fails in agent shells on main too (#472).
+- A daemon that detaches (tmux server) escapes the peak measure.
+- Headless jobs still use a bare flock -w 420: needs a bounded wait (#664).
+- On slot 1 the first in line competes with bare flocks in the kernel's queue
+  (fair, not ordered); no deterministic test.
+- A stopped first in line keeps the slots it took (doctor names it).
+- Doctor's stopped-holder scan duplicates heavy.sh's lockers().
+- Other long fleet scripts are not parsed whole (friction.md 12-01).
 
 ## Verify
-`bash fleet/test_review_cap.sh`; `bash fleet/test_accounts.sh`;
-`bash hooks/test_engine.sh`; `make test-fleet FLEET_SHARD=doctor`;
-`fleet prs --cap; echo $?`.
+make test-heavy-lock (takes a slot), bash fleet/test_headless.sh via
+fleet heavy, techne: uv run pytest tests/test_quality_run.py.

@@ -549,6 +549,32 @@ echo '{"name":"oldjob","state":"running"}' >"$work/state/headless/oldjob/job.jso
 check "one whose job still runs is named with its job" "$(has "$(doclock)" "^ok   heavy lock: held by pid $h .*, job oldjob$")" "yes"
 kill "$h" 2>/dev/null; wait "$h" 2>/dev/null
 
+echo "doctor: the heavy pool (#423)"
+plog=$work/heavy-runs.tsv
+docpool() { FLEET_HEAVY_LOCK="$lock" FLEET_HEAVY_LOG="$plog" FLEET_HEAVY_SLOTS=2 FLEET_HEAVY_CPUS=8 FLEET_SYSTEMCTL=false FLEET_CURL=false FLEET_TAILSCALE=false bash "$here/doctor.sh" 2>/dev/null | grep '^[a-zA-Z]* *heavy pool:'; }
+check "an idle pool: its size, no one in line, no log yet" "$(has "$(docpool)" '^ok   heavy pool: [0-9]* slots .*; 0 in line; last 24 h: no run')" "yes"
+now=$EPOCHSECONDS
+printf '%s\t2\t0\t60\t300\t30\t0\t-\tklepsydra: a\n%s\t2\t600\t60\t300\t30\t0\tmemory\tklepsydra: b\n%s\t1\t9000\t60\t300\t30\t0\tslots\tklepsydra: old\n' \
+  "$now" "$now" $((now - 90000)) >"$plog"
+check "the last 24 hours of waits, from the run log" "$(has "$(docpool)" 'last 24 h: 2 runs, 1 waited 10 min in all [(]longest 10 min, for memory[)]$')" "yes"
+mkdir -p "$lock.d"; : >"$lock.2"
+FLEET_HEAVY_SLOTS=2 FLEET_HEAVY_CPUS=8 FLEET_HEAVY_LOCK="$lock" FLEET_HEAVY_LOG="$plog" FLEET_HEAVY_CGROUP=/none bash "$here/heavy.sh" sleep 30.6 2>/dev/null & h=$!
+for _ in $(seq 50); do [[ -s $lock.d/run.2 ]] && break; sleep 0.1; done
+printf '%s 0 x\n' $((EPOCHSECONDS + 60)) >"$lock.d/w.$(( (EPOCHSECONDS - 3700) * 1000000 )).$$"
+printf '%s 0 x\n' $((EPOCHSECONDS - 1)) >"$lock.d/w.$(( (EPOCHSECONDS - 7400) * 1000000 )).$$"
+myns=$(readlink /proc/self/ns/pid); myns=${myns//[!0-9]/}
+printf '%s %s x\n' $((EPOCHSECONDS + 60)) "$myns" >"$lock.d/w.$(( (EPOCHSECONDS - 7400) * 1000000 )).999999999"
+printf '%s 1 x\n' $((EPOCHSECONDS + 60)) >"$lock.d/w.$(( (EPOCHSECONDS - 60) * 1000000 )).999999998"
+out=$(docpool)
+check "a pool slot's holder is named with its target, age and memory" "$(has "$out" "slot 2 pid $h ([^:]*: sleep 30.6, 0 min, [0-9]* of ~[0-9]* MiB)")" "yes"
+check "a waiter in line past an hour warns; an expired ticket, or a dead pid's here, is not in line; one from another pid namespace is" "$(has "$out" '^warn heavy pool: .*; 2 in line [(]first waiting 61 min[)]')" "yes"
+rm -f -- "$lock.d/w."*
+check "a running pool warns on nothing" "$(has "$(docpool)" '^ok   heavy pool: ')" "yes"
+kill -STOP "$h"
+check "a stopped holder of a pool slot warns, naming the pid to continue or stop" "$(has "$(docpool)" "^warn heavy pool: [^;]*; pid $h holds ${lock##*/}.2 stopped: kill -CONT $h or kill $h; ")" "yes"
+kill -CONT "$h"
+kill "$h" 2>/dev/null; wait "$h" 2>/dev/null
+
 echo "the tray's launcher drops the same variables as launch.sh"
 list=$(bash -c ". '$here/lib.sh' && printf %s \"\$NO_KEY_ENV\"")
 check "klepsydra-launch.sh starts claude without them" "$(grep -cF "cmd=\"env ${list}\$cmd\"" "$here/../hooks/klepsydra-launch.sh")" "1"

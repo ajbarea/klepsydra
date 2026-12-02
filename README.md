@@ -1575,7 +1575,8 @@ are in [docs/fleet.md](docs/fleet.md).
 
 Six `make` targets (`test-launch`, `test-delegate`, `test-fleet`, `test-heavy-lock`,
 `test-slice`, `shellcheck`) start tmux servers or lint the whole tree, so each takes
-the fleet's heavy lock (`/tmp/fleet-heavy.lock`) itself: run them bare.
+a slot of the fleet's heavy pool (`/tmp/fleet-heavy.lock` and its siblings) itself:
+run them bare. Any other heavy command runs as `fleet heavy <command>`.
 `make test-headless` and `make test-accounts` start no tmux server and take no lock.
 
 ```bash

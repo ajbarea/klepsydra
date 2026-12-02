@@ -20,7 +20,8 @@
 # and a FAIL when an interactive config folder sets an API key or helper.
 # The heavy lock's holders (pid, command, age, scope, headless job) and the
 # runs queued on it, with a warning when a holder is a bare sleep or outlived
-# its headless job (#260).
+# its headless job (#260). The heavy pool: its size, the holders of slots 2..N,
+# the line, and the last 24 hours of waits, warning on a wait past an hour (#423).
 # Open Playwright MCP browsers (pid, owning session, idle time), with a warning
 # past FLEET_BROWSER_IDLE_MIN or for one whose MCP server is gone (#379).
 # agy's and Copilot's model lists, kept in models-<engine>.txt: a change is a
@@ -627,6 +628,81 @@ heavy_lock_check() {
   fi
 }
 heavy_lock_check
+
+# The heavy pool (#423): its size from this machine, who holds slots 2..N (the
+# line above is slot 1), how many wait in line, and the last 24 hours of waits
+# from heavy.sh's run log. A waiter in line past FLEET_HEAVY_WAIT_WARN_MIN
+# minutes (60) warns.
+heavy_pool_check() {
+  local lock=${FLEET_HEAVY_LOCK:-/tmp/fleet-heavy.lock} log size n=1 k f rc pid est cur start rest t exp l q fd st
+  local -a args=()
+  local held=() stopped=() line=0 oldest=0 now=$EPOCHSECONDS warn_min=${FLEET_HEAVY_WAIT_WARN_MIN:-60} level=ok stats
+  [[ $warn_min =~ ^[0-9]+$ ]] || warn_min=60
+  [[ -L $lock ]] && lock=$(readlink -f -- "$lock")
+  log=${FLEET_HEAVY_LOG:-${FLEET_STATE:-$HOME/.local/state/fleet-orchestrator}/heavy-runs.tsv}
+  size=$(FLEET_HEAVY_PROBE=1 FLEET_HEAVY_LOCK=$lock bash "$here/heavy.sh" 2>/dev/null </dev/null) || size=""
+  [[ $size =~ slots=([0-9]+) ]] && n=${BASH_REMATCH[1]}
+  [[ $size =~ cap_mib=([0-9]+)\ cpus=([0-9]+) ]] && size="$n slots (${BASH_REMATCH[1]} MiB cap, ${BASH_REMATCH[2]} CPUs)" || size="$n slots"
+  # Every slot file there is: a caller sized for more slots than this shell may hold them.
+  for f in "$lock".[0-9]*; do
+    k=${f##*.}
+    [[ -f $f && $k =~ ^[0-9]+$ ]] || continue
+    flock -n "$f" true 2>/dev/null; rc=$?
+    (( rc == 1 )) || continue
+    pid="" est="" cur="" start="" rest=""
+    { read -r pid est cur _ start rest <"$lock.d/run.$k"; } 2>/dev/null
+    args=()
+    [[ $pid =~ ^[1-9][0-9]*$ ]] && { mapfile -d '' args <"/proc/$pid/cmdline"; } 2>/dev/null
+    # A pid reused after its heavy.sh was killed outright is not the holder.
+    if [[ " ${args[*]} " == *"heavy.sh "* && $start =~ ^[0-9]+$ ]]; then
+      held+=("slot $k pid $pid (${rest:0:60}, $(( (now - start) / 60 )) min, ${cur:-?} of ~${est:-?} MiB)")
+    else
+      held+=("slot $k held by the first in line, waiting")
+    fi
+  done
+  # A waiter is live as heavy.sh judges it: until the expiry it rewrites every
+  # poll, and while its pid lives when it shares this pid namespace. The
+  # ticket's name holds its arrival in microseconds and its pid.
+  local tns myns
+  myns=$(readlink /proc/self/ns/pid 2>/dev/null) myns=${myns//[!0-9]/}
+  for t in "$lock.d"/w.*; do
+    [[ -e $t ]] || continue
+    exp="" tns=""
+    { read -r exp tns _ <"$t"; } 2>/dev/null
+    if [[ ! $exp =~ ^[0-9]+$ ]] || (( now > exp )); then continue; fi
+    [[ -d /proc/${t##*.} || $tns != "${myns:-0}" ]] || continue
+    line=$((line + 1))
+    t=${t#"$lock.d"/w.}; t=${t%%.*}
+    [[ $t =~ ^[0-9]{16}$ ]] || continue
+    t=$(( 10#$t / 1000000 ))
+    (( oldest == 0 || t < oldest )) && oldest=$t
+  done
+  (( line && (now - oldest) / 60 >= warn_min )) && level=warn
+  # A stopped process (Ctrl-Z, SIGSTOP) holding a pool file's flock holds its
+  # slot, or the door every admission needs, until it is continued or killed.
+  for l in /proc/[0-9]*/fd/*; do
+    for f in "$lock" "$lock".[0-9]* "$lock.door"; do
+      [[ -e $f && $l -ef $f ]] || continue
+      q=${l#/proc/}; fd=${q##*/}; q=${q%%/*}
+      grep -q '^lock:' "/proc/$q/fdinfo/$fd" 2>/dev/null || continue
+      st=$(cat "/proc/$q/stat" 2>/dev/null) st=${st##*) }
+      [[ ${st:0:1} == [Tt] ]] && stopped+=("pid $q holds ${f##*/} stopped: kill -CONT $q or kill $q")
+    done
+  done 2>/dev/null
+  (( ${#stopped[@]} )) && level=warn
+  local logs=()
+  [[ -r $log.1 ]] && logs+=("$log.1")
+  logs+=("$log")
+  stats=$(awk -F'\t' -v since=$((now - 86400)) '$1 >= since { n++; if ($3 > 0) { w++; s += $3; if ($3 > m) { m = $3; why = $8 } } }
+    END { if (!n) { print "no runs logged"; exit }
+          printf "%d runs, %d waited %d min in all", n, w, s / 60; if (w) printf " (longest %d min, for %s)", m / 60, why }' \
+    "${logs[@]}" 2>/dev/null)
+  local list=""
+  (( ${#stopped[@]} )) && list=$(printf '%s; ' "${stopped[@]}")
+  (( ${#held[@]} )) && list+=$(printf '%s; ' "${held[@]}")
+  report "$level" "heavy pool" "$size; ${list}$line in line$( (( line )) && printf ' (first waiting %d min)' $(( (now - oldest) / 60 )) ); last 24 h: ${stats:-no run log}" lock="$lock"
+}
+heavy_pool_check
 
 # Open Playwright MCP browsers (#379): pid, owning session (its fleet file's
 # session id by the claude pid, else that pid) and idle time (since its profile
