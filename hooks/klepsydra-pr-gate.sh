@@ -666,8 +666,10 @@ push_guard_ensure() {
       | objects | (.Cwd, .cwd)), .cwd, .workingDirectory, (.workspacePaths[0]?)]
     | map(p | select(. != "")) | first // ""' <<<"$1" 2>/dev/null)
   [[ -n $cwd && -d $cwd ]] || cwd=$PWD
-  list=$(pr_scan push "$cwd" 3<<<"$cmd" 2>/dev/null) && jq -e 'type == "array"' >/dev/null 2>&1 <<<"$list" ||
-    { echo "this command could not be read for the push guard (no python3?), so it does not run (klepsydra#596)"; return 0; }
+  if ! list=$(pr_scan push "$cwd" 3<<<"$cmd" 2>/dev/null) || ! jq -e 'type == "array"' >/dev/null 2>&1 <<<"$list"; then
+    echo "this command could not be read for the push guard (no python3?), so it does not run (klepsydra#596)"
+    return 0
+  fi
   while IFS= read -r -d '' why && IFS= read -r -d '' dir; do
     [[ -z $why ]] || { echo "this git push does not run: $why; push with plain git push from the worktree (klepsydra#596)"; return 0; }
     [[ -n $dir ]] || { echo "the folder this git push runs in cannot be told before it runs (a variable, a substitution or cd -), so it does not run; cd to the worktree by its path, then push (klepsydra#596)"; return 0; }

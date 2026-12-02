@@ -250,7 +250,7 @@ git -C "$r" worktree add -q -b w2 "$work/wt2" feat
 git -C "$r" worktree add -q -b w3 "$work/wt3" feat
 gate() { # PAYLOAD [FLEET CMD]: pr_gate_payload's answer for agy
   # shellcheck source=hooks/klepsydra-pr-gate.sh
-  ( export KLEPSYDRA_FLEET_CMD=${2:-$work/bin/fleet}; . "$here/../hooks/klepsydra-pr-gate.sh"; pr_gate_payload agy "$1" )
+  ( . "$here/../hooks/klepsydra-pr-gate.sh"; KLEPSYDRA_FLEET_CMD=${2:-$work/bin/fleet} pr_gate_payload agy "$1" )
 }
 hp() { git -C "$1" config --worktree --get core.hooksPath || echo unset; }
 pl() { jq -cn --arg c "$1" --arg d "$2" '{toolInput: {CommandLine: $c}, cwd: $d}'; } # COMMAND CWD
@@ -285,6 +285,7 @@ for spec in "w5|cd $work/wt5 && git push -u origin HEAD:feat" "w6|git -C $work/w
   check "the guard goes where the push runs, not agy's Cwd: $c" "[$(gate "$(agy_pl "$c")")] $(hp "$d")" "[] $(git -C "$d" rev-parse --absolute-git-dir)/fleet-hooks"
 done
 check "  and agy's home folder, no repo, gets nothing" "$(git -C "$work/home" rev-parse --git-dir 2>/dev/null || echo none)" "none"
+# shellcheck disable=SC2016 # the payload's own $WT, never expanded here
 check "a folder only a variable names is denied: it cannot be told before the push" "$(has "$(gate "$(agy_pl 'cd "$WT" && git push')")" 'cannot be told before it runs')" "yes"
 check "a worktree the same command makes is denied: no guard can be on it yet" "$(has "$(gate "$(agy_pl "git -C $r worktree add $work/later && cd $work/later && git push")")" "runs in $work/later, which is not a git worktree")" "yes"
 for c in 'git push --no-verify' 'git push --no-veri origin x' 'git -c core.hooksPath=/dev/null push' 'git -c core.hookspath= push' 'GIT_DIR=x git push' 'git --git-dir=x push' 'git --work-tree x push' "echo 'git push' | bash" 'git push "x'; do
@@ -305,9 +306,11 @@ check "  and a cd in a pipe ends there too" "[$(gate "$(pl "cd $work/wt15 | true
 check "  and popd comes back from pushd" "[$(gate "$(pl "pushd $work/wt15; popd; git push" "$work/wt12")")] $(hp "$work/wt15")" "[] unset"
 git -C "$r" worktree add -q -b w16 "$work/wt16" feat
 check "find -exec git push is a push where find runs" "[$(gate "$(pl 'find . -maxdepth 0 -exec git push \;' "$work/wt16")")] $(hp "$work/wt16")" "[] $(git -C "$work/wt16" rev-parse --absolute-git-dir)/fleet-hooks"
+# shellcheck disable=SC2016 # the payloads' own variables, never expanded here
 for c in '$GIT push' '${GIT:-git} push origin x' 'git $OPTS push'; do
   check "a git that only a variable names is denied: $c" "$(has "$(gate "$(pl "$c" "$work/wt2")")" 'does not run')" "yes"
 done
+# shellcheck source=hooks/klepsydra-pr-gate.sh
 check "a push the scanner cannot read (no python3) is denied" \
   "$(has "$( . "$here/../hooks/klepsydra-pr-gate.sh"; pr_scan() { return 1; }; pr_gate_payload agy "$(pl 'git push' "$work/wt2")")" 'could not be read for the push guard')" "yes"
 check "a guard already on is not installed again" "$(touch "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker"; gate "$(pl 'git push' "$work/wt2")" /bin/false; ls "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker")" "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker"
