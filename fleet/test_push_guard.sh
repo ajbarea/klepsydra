@@ -300,6 +300,8 @@ git -C "$r" worktree add -q -b w14 "$work/wt14" feat
 git -C "$r" worktree add -q -b w15 "$work/wt15" feat
 check "a cd inside ( ) ends with it: the guard goes where the push runs" \
   "[$(gate "$(pl "(cd $work/wt15 && git status) && git push" "$work/wt14")")] $(hp "$work/wt14") $(hp "$work/wt15")" "[] $(git -C "$work/wt14" rev-parse --absolute-git-dir)/fleet-hooks unset"
+git -C "$r" worktree add -q -b w17 "$work/wt17" feat
+check "  and a cd in a pipe ends there too" "[$(gate "$(pl "cd $work/wt15 | true; git push" "$work/wt17")")] $(hp "$work/wt17") $(hp "$work/wt15")" "[] $(git -C "$work/wt17" rev-parse --absolute-git-dir)/fleet-hooks unset"
 check "  and popd comes back from pushd" "[$(gate "$(pl "pushd $work/wt15; popd; git push" "$work/wt12")")] $(hp "$work/wt15")" "[] unset"
 git -C "$r" worktree add -q -b w16 "$work/wt16" feat
 check "find -exec git push is a push where find runs" "[$(gate "$(pl 'find . -maxdepth 0 -exec git push \;' "$work/wt16")")] $(hp "$work/wt16")" "[] $(git -C "$work/wt16" rev-parse --absolute-git-dir)/fleet-hooks"
