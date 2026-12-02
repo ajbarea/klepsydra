@@ -231,6 +231,7 @@ TODAY = """() => {
     pressed: document.querySelector('#phone-tabs [data-view="day"]').getAttribute('aria-pressed'),
     rivers: [...clock.querySelectorAll('.src[data-key]')].filter(shown).map((b) => b.innerText.trim().split('\\n')[0]),
     ranges: [...clock.querySelectorAll('.ranges button')].filter(shown).length,
+    shipped: document.getElementById('wc-shipped').innerText.replace(/\\s+/g, ' ').trim(),
     answer: [...clock.querySelectorAll('button.answer:not(.is-quiet)')].filter(shown).length,
     unmarked: buttons.filter((b) => !b.hasAttribute('data-phone')).map((b) => b.className || b.textContent),
     small: buttons.filter((b) => r(b).width < 44 || r(b).height < 44).map((b) => `${b.className || b.textContent} ${Math.round(r(b).width)}x${Math.round(r(b).height)}`),
@@ -443,8 +444,9 @@ def main() -> int:
                 run.check(shown and bl["right"] <= bl["vw"] and bl["hscroll"] <= 0 and bl["h"] >= 44,
                           "the backlog line fits the phone's width, at least 44 px tall", bl)
                 (pathlib.Path(tmp) / "klepsydra" / "ci.json").unlink()
-                gone = wait_until(page, "document.getElementById('ci-open').hidden", 15)
-                run.check(gone, "once ci.json is gone the phone hides the button", gone)
+                # The backlog's ci.json has no red run, so the CI button is hidden already: wait on the backlog line too.
+                gone = wait_until(page, "document.getElementById('ci-open').hidden && document.getElementById('backlog-open').hidden", 15)
+                run.check(gone, "once ci.json is gone the phone hides the CI button and the backlog line", gone)
 
                 # The usage-limit gauges: every account and window, in the gauge's words and order.
                 wait_until(page, "document.querySelectorAll('.limit-rows > li').length === 3", 10)
@@ -773,7 +775,9 @@ def main() -> int:
                 run.check(t["open"] and t["pressed"] == "true", "a tap on Today opens it, its tab pressed", t)
                 run.check(len(t["rivers"]) > 3 and all(t["rivers"]), "Today's rivers show their names", t["rivers"])
                 run.check(t["ranges"] == 3, "Today's three ranges show", t["ranges"])
-                run.check(t["answer"] == 0 and t["unmarked"] == [], "Today shows no Answer and no button the phone hides", t)
+                commits = re.search(r"(\d+) commits?\b", t["shipped"])
+                run.check(commits and int(commits[1]) > 0, "Today reads the served day.json: its commits counted", t["shipped"])
+                run.check(t["answer"] == 0 and t["unmarked"] == [], "no Answer and no unmarked button shows (the CSS rule and onAnswer keep both off)", t)
                 run.check(t["small"] == [] and t["hscroll"] <= 0, "Today's controls are at least 44 px, with no sideways scroll", t)
                 page.locator('#water-clock .src[data-key^="r:"]').first.tap()
                 page.wait_for_timeout(300)
