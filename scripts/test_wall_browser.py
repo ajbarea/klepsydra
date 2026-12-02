@@ -4825,8 +4825,12 @@ def water_clock(wall):
     wall.check(kept["replay"] == "replay" and kept["pool"] == "pool" and kept["unpin"] == "unpin" and kept["river"] == river,
                "a redraw keeps focus on Return to now, the pool's button, Unpin and a river", {**kept, "focused river": river})
     # A control that removes itself hands the keyboard on: Unpin to its river,
-    # Return to now to the timeline.
-    page.evaluate("""document.querySelector('#water-clock .src[data-key^="r:"]').click()""")
+    # Return to now to the timeline. The sweep left a river pinned, and back at
+    # now the rivers may sort another way: a click on a pinned river unpins it.
+    page.evaluate("""(() => {
+      const r = document.querySelector('#water-clock .src[data-key^="r:"]');
+      if (!document.querySelector('#water-clock .src[aria-pressed=true]')) r.click();
+    })()""")
     page.clock.fast_forward(100)
     pinned = page.evaluate("document.querySelector('#water-clock .src[aria-pressed=true]')?.dataset.focus")
     page.evaluate("document.querySelector('#wc-detail button.x').focus(); document.querySelector('#wc-detail button.x').click()")
