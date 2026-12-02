@@ -1707,27 +1707,26 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
   .served .card .play { width: 44px; height: 44px; }
   .served .card .unfold { min-height: 44px; }
   .served #portrait .close { min-height: 44px; }
-  .served #water-clock .more,
-  .served #water-clock .ranges button,
-  .served #water-clock .pool .answer,
-  .served #water-clock .replay button,
-  .served #water-clock .detail .x { min-height: 44px; }
-  .served #water-clock .detail .x { min-width: 44px; }
 }
 
 /* A touch screen wider than a phone takes a card's links at the phone's 44 px too. */
 @media (pointer: coarse) {
   .served .card .unfold,
   .served a.remote,
-  .served #day-pill,
+  .served #day-pill { min-height: 44px; }
+  /* No keyboard to press T on. */
+  .served #day-pill kbd { display: none; }
+}
+
+/* Today's controls at 44 px at phone width and on any touch screen. clock.js
+   reads this same query (touchMQ) to make room for them: keep the two one. */
+@media (max-width: 600px), (pointer: coarse) {
   .served #water-clock .more,
   .served #water-clock .ranges button,
   .served #water-clock .pool .answer,
   .served #water-clock .replay button,
   .served #water-clock .detail .x { min-height: 44px; }
   .served #water-clock .detail .x { min-width: 44px; }
-  /* No keyboard to press T on. */
-  .served #day-pill kbd { display: none; }
 }
 
 /* CI watch: the bar's CI button (its tone says green, red or stopped) and its popover. */

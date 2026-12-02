@@ -40,10 +40,11 @@ const HEADLESS_ACC = "#d9c6a5";
 const COPILOT_ACC = "#a7a4a1";
 const GOLD = "#c9a24a";
 const reduceMQ = matchMedia("(prefers-reduced-motion: reduce)");
-const coarseMQ = matchMedia("(pointer: coarse)");
-// The phone wall's controls are 44 px (wall.css) on a touch screen and at phone width; the
-// clock's phone layout (S.phone) starts at 700 px, so 600 to 700 px gets room it may not use.
-const touchSized = () => document.documentElement.classList.contains("served") && (S.phone || coarseMQ.matches);
+// The phone wall draws Today's controls TOUCH px tall under this query (wall.css has the
+// same one): the rows make room for them exactly where they are drawn that tall.
+const touchMQ = matchMedia("(max-width: 600px), (pointer: coarse)");
+const TOUCH = 44;
+const touchSized = () => document.documentElement.classList.contains("served") && touchMQ.matches;
 // Wider than this, a minute is under a pixel: short spans fold into 5-minute strata.
 const FOLD_SPAN_S = 6 * 3600;
 
@@ -304,8 +305,8 @@ function layout() {
     add({ kind: "gap", h: 6 });
     for (const l of S.headless.lanes) add({ kind: "lane", ref: l, key: l.key, h: S.phone ? 13 : 15, mode: 3 });
   }
-  // Room under the label for its Show runs button: 18 px more where it is 44 px tall.
-  add({ kind: "headless", ref: S.headless, key: "h", h: (S.phone ? 86 : 116) + (touchSized() ? 18 : 0), mode: 1 });
+  // Room under the label for its Show runs button: TOUCH less its usual 26 px where it is that tall.
+  add({ kind: "headless", ref: S.headless, key: "h", h: (S.phone ? 86 : 116) + (touchSized() ? TOUCH - 26 : 0), mode: 1 });
   add({ kind: "gap", h: 8 });
   if (!S.phone) {
     // grow the rivers to fill the screen, so the day reads from across the room
@@ -412,8 +413,8 @@ function fillSide() {
         more.addEventListener("click", () => { S.expanded = !S.expanded; layout(); kick(); queueMicrotask(() => $("button.more")?.focus()); });
         // Just under the label; at 44 px on touch, held inside the row.
         const under = row.y + row.h / 2 + (S.phone ? 26 : 22);
-        more.style.top = (touchSized() ? Math.min(under, row.y + row.h - 44 - 6) : under) + "px";
-        s.style.paddingBottom = (touchSized() ? 48 : S.phone ? 26 : 30) + "px";
+        more.style.top = (touchSized() ? Math.min(under, row.y + row.h - TOUCH - 6) : under) + "px";
+        s.style.paddingBottom = (touchSized() ? TOUCH + 4 : S.phone ? 26 : 30) + "px";
         more.dataset.focus = "more";
         queueMicrotask(() => { stage.append(more); sideEls.push(more); });
       } else {
@@ -1580,8 +1581,8 @@ function frame(ts) {
 }
 document.addEventListener("visibilitychange", () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; lastT = 0; } else kick(); });
 reduceMQ.addEventListener("change", kick);
-// A touch screen's controls are taller (touchSized): a pointer change lays the rows out again.
-coarseMQ.addEventListener("change", () => { if (S.win && !root.hidden) { layout(); kick(); } });
+// Today's controls are taller under touchMQ: a pointer or width change across it lays the rows out again.
+touchMQ.addEventListener("change", () => { if (S.win && !root.hidden) { layout(); kick(); } });
 let rz = 0;
 addEventListener("resize", () => { if (!S.win || root.hidden) return; cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { layout(); kick(); }); });
 

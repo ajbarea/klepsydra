@@ -149,7 +149,8 @@ test("on the phone only the intended data-phone actions show", () => {
     ["backlog-open", "ci-open", "close", "health-open", "look", "play", "range:day", "range:recent", "range:rush", "room-pill rp-day", "tab:agents", "tab:day", "unfold"],
     "only the portrait, close, reply, full-text, CI, backlog, fleet-health and view controls (Today, its ranges, and the phone's Agents tab) act on the phone",
   );
-  // Needs you reads a file the phone server does not serve: its pill and tab stay off the phone.
+  // Needs you's to-do file stays on the PC, and blocked sessions already lead the phone's
+  // Agents wall: its pill and tab stay off the phone.
   for (const b of buttons.filter((x) => /id="needs-pill"|data-view="needs"/.test(x))) assert.doesNotMatch(b, /data-phone/);
   // Today's buttons: each call that makes one is listed here, and the phone
   // mark is set in one place, so a new button fails until someone decides
@@ -163,6 +164,9 @@ test("on the phone only the intended data-phone actions show", () => {
   assert.deepEqual(args(/\bviewButton\(\s*([^,)]*)/g), ['"src"', '"more"', '"answer is-quiet"', "null", '"x"']);
   assert.equal([...clock.matchAll(/dataset\.phone\b|["'`]data-phone["'`]|\[["'`]phone["'`]\]|createElement\(/g)].length, 2, "the mark is set in viewButton alone; buttons are made by el alone");
   assert.doesNotMatch(clock, /<button/, "no button in a template, where the allow-list could not see it");
+  // clock.js makes room for Today's 44 px controls under the very query wall.css draws them under.
+  const touch = clock.match(/const touchMQ = matchMedia\("([^"]+)"\)/)?.[1];
+  assert.ok(touch && css.includes(`@media ${touch} {\n  .served #water-clock .more,`), "clock.js and wall.css size Today's controls under one query");
   for (const action of ['id="new-session"', 'class="jump"', 'class="clear"', 'class="menu"', 'data-act="interrupt"', 'data-act="end"', 'class="undo"', 'class="end-confirm"', 'id="ledger-open"', 'class="chip"']) {
     const b = buttons.find((x) => x.includes(action));
     assert.ok(b, `${action} found`);

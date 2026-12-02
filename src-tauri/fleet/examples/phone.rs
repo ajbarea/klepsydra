@@ -6,9 +6,10 @@
 //! Port 0, the default, picks a free one. Prints the bound address, and logs
 //! to stderr at `KLEPSYDRA_LOG`'s level (info by default). With
 //! `KLEPSYDRA_DIR` set, reply clips come from its `replies/`, the usage
-//! gauges from its `accounts/`, the character theme from its `prefs.json`
-//! and the CI watch from its `ci.json`, read again each time they change, as
-//! the app reads them.
+//! gauges from its `accounts/`, the character theme from its `prefs.json`,
+//! the CI watch from its `ci.json` and Today from its `day.json` (the app's
+//! day view, served as is), read again each time they change, as the app
+//! reads them.
 
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::PathBuf;
@@ -84,6 +85,7 @@ fn main() {
         None => Arc::new(|_| None),
     };
     let prefs = dir.as_ref().map(|d| d.join("prefs.json"));
+    let day = dir.as_ref().map(|d| d.join("day.json"));
     let ci_dir = dir.clone();
     let mut ci = klepsydra_fleet::ci::Follower::default();
     let usage: Option<Usage> = dir.map(|dir| {
@@ -102,6 +104,7 @@ fn main() {
     let snapshot = PathBuf::from(snapshot);
     let mut seen: Option<SystemTime> = None;
     let mut theme_seen: Option<SystemTime> = None;
+    let mut day_seen: Option<SystemTime> = None;
     loop {
         if let Some(prefs) = &prefs {
             let changed = std::fs::metadata(prefs).and_then(|m| m.modified()).ok();
@@ -111,6 +114,18 @@ fn main() {
                     .ok()
                     .and_then(|t| serde_json::from_str::<Value>(&t).ok());
                 server.set_theme(theme::of(saved.as_ref().and_then(Value::as_object)));
+            }
+        }
+        if let Some(day) = &day {
+            let changed = std::fs::metadata(day).and_then(|m| m.modified()).ok();
+            if changed != day_seen {
+                day_seen = changed;
+                let view = std::fs::read_to_string(day)
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+                if let Some(view) = view {
+                    server.set_day(&view);
+                }
             }
         }
         if let Some(view) = ci_dir.as_ref().and_then(|d| ci.step(d, unix_now())) {
