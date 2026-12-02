@@ -176,6 +176,15 @@ check "another distro's session (its pids not in this /proc) is never written" "
 rm -f -- "$K/fleet/$S4.json"
 tree; sessions
 check "no data dir of the overlay's own: a sync writes nothing" "$(KLEPSYDRA_DIR=$work/elsewhere bash "$script" --sync; mark $S1)" "-"
+# A sessions folder that is a symlink is not the overlay's own (the fleet hook refuses it too).
+tree; sessions; mv -- "$K/fleet" "$work/fleet-real"; ln -s "$work/fleet-real" "$K/fleet"
+bash "$script" --sync
+check "a symlinked sessions folder: a sync writes nothing through it" "$(jq -r '.browser // "-"' "$work/fleet-real/$S1.json")" "-"
+jq -c '.browser = "open"' "$work/fleet-real/$S1.json" >"$work/s1.tmp" && mv -f -- "$work/s1.tmp" "$work/fleet-real/$S1.json"
+printf '{"session_id":"%s","hook_event_name":"PreToolUse","tool_name":"mcp__plugin_playwright_playwright__browser_close","tool_input":{}}' "$S1" | bash "$script" --pre-tool
+check "  nor does browser_close's pre-tool" "$(jq -r '.browser // "-"' "$work/fleet-real/$S1.json")" "open"
+rm -f -- "$K/fleet"; rm -rf -- "${work:?}/fleet-real"
+tree; sessions
 lockfile=$(echo "$work"/state/run-*/klepsydra-fleet-"$UID".lock)
 exec {held}>>"$lockfile"; flock "$held"
 KLEPSYDRA_LOCK_WAIT_S=0.2 bash "$script" --sync
