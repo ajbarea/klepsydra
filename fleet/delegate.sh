@@ -547,6 +547,7 @@ while (( $# )); do
     --timeout) TIMEOUT=${2:-}; shift 2 || die "--timeout needs a value" ;;
     --notify) NOTIFY=${2:-}; shift 2 || die "--notify needs a value" ;;
     --interactive) INTERACTIVE=1; shift ;;
+    -h | --help) usage; exit 0 ;;
     -*) die "unknown option $1 (fleet delegate --help)" ;;
     *) [[ -z $TASK ]] || die "one task file only"; TASK=$1; shift ;;
   esac

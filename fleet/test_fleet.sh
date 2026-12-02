@@ -6077,6 +6077,9 @@ FLAG_CASES=(
   "accounts|$here/fleet accounts"
   "accounts-json|$here/fleet accounts --json"
   "accounts-sync|$here/fleet accounts sync"
+  "accounts-sync-dir|$here/fleet accounts sync $scratch/flagcase-dir"
+  "delegate-opt|$here/fleet delegate --kind research"
+  "headless-pos|$here/fleet headless flagjob -"
   "shots|$here/fleet shots"
 )
 before_snap=$(snap_scratch)
@@ -6097,6 +6100,8 @@ for entry in "${FLAG_CASES[@]}"; do
     "$rc|$(grep -qF -- '--bogus' <<<"$err_txt" && echo named || echo unnamed)|$([[ $before_snap == "$after_snap" ]] && echo clean || echo dirty)" \
     "2|named|clean"
 done
+check "#554 a flag after accounts sync's DIR is never synced as a folder" \
+  "$(ls -d -- ./--help ./--bogus 2>/dev/null | wc -l)" "0"
 # Leading-dash report/message arguments are refused (except lone - for stdin).
 DASH_CASES=(
   "done-dash|$here/fleet done -foo"
