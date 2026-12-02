@@ -1,32 +1,24 @@
-# IMPL: #680 Today on the phone wall (branch fix/today-served-680, PR #681)
-
-#656 done: #660, #662, #676 merged. #680: PR #681 reviewed clean, NOT YET MERGED.
+# IMPL #585: log Needs you Done and Undo
 
 ## Done
-- Today's view-only buttons via viewButton() (data-phone); Answer stays el(); Today pill
-  alone in the phone header; Agents/Today tabs at phone width.
-- Today's controls 44 px under one query `(max-width: 600px), (pointer: coarse)` shared by
-  wall.css and clock.js (touchMQ, TOUCH); the app's own wall keeps its layout.
-- The phone example serves $KLEPSYDRA_DIR/day.json; the phone suite opens Today on the
-  real server.
-- Flakes fixed: #676's Unpin focus check (1 in 10), the phone suite's gauge bar measured
-  with the backlog line still up (2 in 3). Filed #684 (ERR_NETWORK_CHANGED timeouts).
-- Review: r5 code-review medium + Opus reader, then 2 fresh verify readers: mergeable, no
-  open Blocking/Should-fix; every new guard mutation-checked. CI green on 0b157a2.
-- App built from 0b157a2 (tree = merged tree; main still 1ab4612), installed 12:21,
-  live-checked at 390 and 1920 from :8318; shots + README pushed to fleet-briefing (829876e).
-- #681 touches neither #672 nor #678.
+- Done and Undo outcomes now log INFO on success and WARN on refusal through
+  the app logger. Records include the title, file name, 1-based line and, on
+  refusal, the same reason returned to the wall.
+- Only the title is logged; it is capped at 120 characters. Rust unit tests
+  cover both actions, both outcomes and a long private body.
 
 ## Next
-- CI on this head: the push of 694657f fired no run (GitHub lost the event); the PR was
-  closed and reopened 17:55Z to retrigger. If still no run, push an empty commit.
-- On green: re-read #681 comments, `gh pr merge 681 --squash` (no attribution lines),
-  delete the branch; remove worktree .claude/worktrees/r5-681 (detached, no local edits).
-- Report to the orchestrator pane (`fleet send "$(cat ~/.local/state/fleet-orchestrator/orchestrator.pane)"`,
-  only when its prompt is empty), then `fleet done`. Follow-ups: #672, #678, #684.
+- Open the PR and hand it to Athena for review.
+- Do not check the live app here. After review, Athena will build, install and
+  click Done/Undo on a scratch Needs you item. Never use AJ's real file.
 
 ## Verify
-- `node --test src/*.test.js` (651), `npm run -s lint`, `uvx ruff check scripts/`
-- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py water_clock` (29)
-- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py`
-  (98 pass; 5 fail as on main: #490, #266, #578)
+- Passed: `npm run lint`, `uvx ruff check`, `cargo fmt --all --check`,
+  `cargo test -p klepsydra-fleet` and fleet-crate Clippy.
+- The Windows build check passed before the final small edits; subsequent
+  attempts were blocked by Windows interop timing out. Linux app tests cannot
+  compile here because WebKitGTK/GObject development libraries are absent.
+- `hooks/test_fleet.sh` (7 failures) and `make test-review-cap` (1 failure)
+  also fail on `origin/main`; these changes do not touch either code path.
+- `make lint` is not a target in this checkout. `make shellcheck` was queued
+  behind another repo's heavy-lock holder and could not run.

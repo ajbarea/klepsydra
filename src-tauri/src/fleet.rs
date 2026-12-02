@@ -624,6 +624,140 @@ fn needs_file(app: &AppHandle) -> Result<PathBuf, String> {
     needs_source(app).0
 }
 
+fn needs_log_file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+const NEEDS_LOG_TITLE_CHARS: usize = 120;
+
+#[derive(Debug, PartialEq, Eq)]
+struct NeedsLogEvent {
+    level: log::Level,
+    action: &'static str,
+    title: String,
+    file: String,
+    line: usize,
+    reason: Option<String>,
+}
+
+fn needs_item_title(block: &str) -> String {
+    let first = block.lines().next().unwrap_or_default().trim_start();
+    let first = if let Some(rest) = first.strip_prefix(['-', '*', '+']) {
+        if rest.starts_with([' ', '\t']) {
+            rest.trim_start()
+        } else {
+            first
+        }
+    } else {
+        let digits = first.bytes().take_while(u8::is_ascii_digit).count();
+        if (1..=9).contains(&digits)
+            && first
+                .as_bytes()
+                .get(digits)
+                .is_some_and(|mark| matches!(mark, b'.' | b')'))
+            && first
+                .as_bytes()
+                .get(digits + 1)
+                .is_some_and(|space| matches!(space, b' ' | b'\t'))
+        {
+            first[digits + 2..].trim_start()
+        } else {
+            first
+        }
+    };
+    let first = first.strip_prefix("📋").unwrap_or(first).trim_start();
+    let title = first
+        .strip_prefix("**")
+        .and_then(|rest| rest.split_once("**").map(|(title, _)| title))
+        .map(|title| {
+            let title = title.trim();
+            title
+                .strip_suffix(':')
+                .or_else(|| title.strip_suffix('.'))
+                .unwrap_or(title)
+                .trim()
+        })
+        .unwrap_or_else(|| first.trim());
+    let normalized = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = normalized.chars();
+    let mut short: String = chars.by_ref().take(NEEDS_LOG_TITLE_CHARS).collect();
+    if chars.next().is_some() {
+        short.pop();
+        short.push('…');
+    }
+    if short.is_empty() {
+        "(untitled item)".to_string()
+    } else {
+        short
+    }
+}
+
+fn report_needs_outcome<T>(
+    action: &'static str,
+    title: String,
+    file: String,
+    line: usize,
+    outcome: Result<T, String>,
+    emit: impl FnOnce(NeedsLogEvent),
+) -> Result<T, String> {
+    let event = match &outcome {
+        Ok(_) => NeedsLogEvent {
+            level: log::Level::Info,
+            action,
+            title,
+            file,
+            line: line.saturating_add(1),
+            reason: None,
+        },
+        Err(reason) => NeedsLogEvent {
+            level: log::Level::Warn,
+            action,
+            title,
+            file,
+            line: line.saturating_add(1),
+            reason: Some(reason.clone()),
+        },
+    };
+    emit(event);
+    outcome
+}
+
+fn write_needs_log(event: NeedsLogEvent) {
+    let NeedsLogEvent {
+        level,
+        action,
+        title,
+        file,
+        line,
+        reason,
+    } = event;
+    match level {
+        log::Level::Info => log::info!(
+            target: "klepsydra::fleet",
+            action = action,
+            title = title.as_str(),
+            file = file.as_str(),
+            line;
+            "Needs you item marked {action}"
+        ),
+        log::Level::Warn => {
+            let reason = reason.expect("refused outcomes include their reason");
+            log::warn!(
+                target: "klepsydra::fleet",
+                action = action,
+                title = title.as_str(),
+                file = file.as_str(),
+                line,
+                reason = reason.as_str();
+                "Needs you item {action} refused: {reason}"
+            );
+        }
+        _ => unreachable!("Needs you outcomes use only INFO and WARN"),
+    }
+}
+
 /// Mark a Needs you item done from the wall: `block` is the item's lines,
 /// starting at `line` of `seen`, the file as the wall rendered it; they leave
 /// the file only while it is still `seen`. Returns what Undo needs and the
@@ -635,19 +769,57 @@ pub async fn needs_done(
     block: String,
     line: usize,
 ) -> Result<needs::Done, String> {
-    let path = needs_file(&app)?;
-    tauri::async_runtime::spawn_blocking(move || needs::mark_done(&path, &seen, &block, line))
-        .await
-        .map_err(|e| format!("Could not save the Needs you file: {e}"))?
+    let title = needs_item_title(&block);
+    let path = match needs_file(&app) {
+        Ok(path) => path,
+        Err(reason) => {
+            return report_needs_outcome(
+                "Done",
+                title,
+                "unknown".to_string(),
+                line,
+                Err(reason),
+                write_needs_log,
+            );
+        }
+    };
+    let file = needs_log_file_name(&path);
+    let outcome = match tauri::async_runtime::spawn_blocking(move || {
+        needs::mark_done(&path, &seen, &block, line)
+    })
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(error) => Err(format!("Could not save the Needs you file: {error}")),
+    };
+    report_needs_outcome("Done", title, file, line, outcome, write_needs_log)
 }
 
 /// Put back an item marked done from the wall; the file as written.
 #[tauri::command]
 pub async fn needs_undo(app: AppHandle, undo: needs::Undo) -> Result<String, String> {
-    let path = needs_file(&app)?;
-    tauri::async_runtime::spawn_blocking(move || needs::undo_done(&path, &undo))
-        .await
-        .map_err(|e| format!("Could not save the Needs you file: {e}"))?
+    let title = needs_item_title(&undo.block);
+    let line = undo.at;
+    let path = match needs_file(&app) {
+        Ok(path) => path,
+        Err(reason) => {
+            return report_needs_outcome(
+                "Undo",
+                title,
+                "unknown".to_string(),
+                line,
+                Err(reason),
+                write_needs_log,
+            );
+        }
+    };
+    let file = needs_log_file_name(&path);
+    let outcome =
+        match tauri::async_runtime::spawn_blocking(move || needs::undo_done(&path, &undo)).await {
+            Ok(outcome) => outcome,
+            Err(error) => Err(format!("Could not save the Needs you file: {error}")),
+        };
+    report_needs_outcome("Undo", title, file, line, outcome, write_needs_log)
 }
 
 /// Open `url`, a link written in the Needs you file, in the default browser:
@@ -669,6 +841,99 @@ pub async fn needs_open(app: AppHandle, url: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn needs_event(
+        action: &'static str,
+        block: &str,
+        outcome: Result<(), String>,
+    ) -> (Result<(), String>, NeedsLogEvent) {
+        let mut event = None;
+        let result = report_needs_outcome(
+            action,
+            needs_item_title(block),
+            "needs-you.md".to_string(),
+            7,
+            outcome,
+            |written| event = Some(written),
+        );
+        (result, event.expect("outcome was logged"))
+    }
+
+    #[test]
+    fn needs_done_logs_info_with_title_file_and_line() {
+        let (result, event) = needs_event("Done", "1. 📋 **Keeper face:** private details", Ok(()));
+        assert!(result.is_ok());
+        assert_eq!(event.level, log::Level::Info);
+        assert_eq!(event.action, "Done");
+        assert_eq!(event.title, "Keeper face");
+        assert_eq!(event.file, "needs-you.md");
+        assert_eq!(event.line, 8);
+        assert_eq!(event.reason, None);
+    }
+
+    #[test]
+    fn needs_done_logs_warn_with_the_refusal_reason() {
+        let reason = "The Needs you file changed since the wall showed it.";
+        let (result, event) = needs_event(
+            "Done",
+            "- 📋 **Keeper face:** private details",
+            Err(reason.into()),
+        );
+        assert_eq!(result.unwrap_err(), reason);
+        assert_eq!(event.level, log::Level::Warn);
+        assert_eq!(event.action, "Done");
+        assert_eq!(event.title, "Keeper face");
+        assert_eq!(event.file, "needs-you.md");
+        assert_eq!(event.line, 8);
+        assert_eq!(event.reason.as_deref(), Some(reason));
+    }
+
+    #[test]
+    fn needs_undo_logs_info_with_title_file_and_line() {
+        let (result, event) = needs_event("Undo", "- 📋 **Keeper face:** private details", Ok(()));
+        assert!(result.is_ok());
+        assert_eq!(event.level, log::Level::Info);
+        assert_eq!(event.action, "Undo");
+        assert_eq!(event.title, "Keeper face");
+        assert_eq!(event.file, "needs-you.md");
+        assert_eq!(event.line, 8);
+        assert_eq!(event.reason, None);
+    }
+
+    #[test]
+    fn needs_undo_logs_warn_with_the_refusal_reason() {
+        let reason = "That item is not in the Needs you file where the wall showed it.";
+        let (result, event) = needs_event(
+            "Undo",
+            "- 📋 **Keeper face:** private details",
+            Err(reason.into()),
+        );
+        assert_eq!(result.unwrap_err(), reason);
+        assert_eq!(event.level, log::Level::Warn);
+        assert_eq!(event.action, "Undo");
+        assert_eq!(event.title, "Keeper face");
+        assert_eq!(event.file, "needs-you.md");
+        assert_eq!(event.line, 8);
+        assert_eq!(event.reason.as_deref(), Some(reason));
+    }
+
+    #[test]
+    fn needs_logs_include_only_a_truncated_title_not_the_item_body() {
+        let body = format!("- 📋 **{}:** sensitive body text", "t".repeat(200));
+        let (_, event) = needs_event("Done", &body, Ok(()));
+        assert_eq!(event.title.chars().count(), NEEDS_LOG_TITLE_CHARS);
+        assert!(event.title.ends_with('…'));
+        assert!(!event.title.contains("sensitive body text"));
+        assert!(!event.title.contains("**"));
+    }
+
+    #[test]
+    fn an_unbolded_item_keeps_its_first_line_as_its_title() {
+        assert_eq!(
+            needs_item_title("- 📋 Check the folder: include all files"),
+            "Check the folder: include all files"
+        );
+    }
 
     fn prefs(v: Value) -> serde_json::Map<String, Value> {
         v.as_object().cloned().unwrap()
