@@ -146,7 +146,7 @@ chmod +x "$r/.githooks/pre-push" "$r/.githooks/pre-commit"
 git -C "$r" config core.hooksPath .githooks
 cp -r "$r/.githooks" "$wt/.githooks"
 bash "$PG" install "$wt" >/dev/null 2>&1
-check "a relative core.hooksPath is followed" "$(cat "$(git -C "$wt" rev-parse --absolute-git-dir)/fleet-hooks/.prev")" "$wt/.githooks"
+check "a relative core.hooksPath is followed" "$(head -n 1 "$(git -C "$wt" rev-parse --absolute-git-dir)/fleet-hooks/.prev")" "$wt/.githooks"
 check "its pre-commit is linked in" "$(git -C "$wt" commit --allow-empty -m c 2>&1 | grep -c repo-pre-commit)" "1"
 check "its pre-push runs after the guard, with git's refs" "$(push w origin feat) $(has "$(o)" 'repo-pre-push origin') $(grep -c ' refs/heads/feat ' "$REC/pp-stdin")" "0 yes 1"
 git -C "$wt" commit -q --allow-empty -m next >/dev/null
@@ -158,17 +158,17 @@ touch "$REC/review-feat"
 check "the repo's pre-push never runs for a refused push" "$(push y origin feat) $([[ -e $REC/pp-stdin ]] && echo ran || echo not-run)" "1 not-run"
 rm -f "$REC/review-feat"
 bash "$PG" install "$wt" >/dev/null 2>&1
-check "installing again keeps the repo's hooks folder" "$(cat "$(git -C "$wt" rev-parse --absolute-git-dir)/fleet-hooks/.prev")" "$wt/.githooks"
+check "installing again keeps the repo's hooks folder" "$(head -n 1 "$(git -C "$wt" rev-parse --absolute-git-dir)/fleet-hooks/.prev")" "$wt/.githooks"
 git -C "$r" config --unset core.hooksPath
 git -C "$r" worktree add -q -b w-scoped "$work/wtsc" main
 git -C "$work/wtsc" config extensions.worktreeConfig true
 git -C "$work/wtsc" config --worktree core.hooksPath .wt-hooks
 bash "$PG" install "$work/wtsc" >/dev/null 2>&1; bash "$PG" install "$work/wtsc" >/dev/null 2>&1
-check "a worktree-scoped hooks folder outlives installing twice" "$(cat "$(git -C "$work/wtsc" rev-parse --absolute-git-dir)/fleet-hooks/.prev")" "$work/wtsc/.wt-hooks"
+check "a worktree-scoped hooks folder outlives installing twice" "$(head -n 1 "$(git -C "$work/wtsc" rev-parse --absolute-git-dir)/fleet-hooks/.prev")" "$work/wtsc/.wt-hooks"
 # shellcheck disable=SC2088 # git expands the ~, not the shell
 git -C "$r" config core.hooksPath '~/.tilde-hooks'
 bash "$PG" install "$wt" >/dev/null 2>&1
-check "a ~ hooks folder is the home one" "$(cat "$(git -C "$wt" rev-parse --absolute-git-dir)/fleet-hooks/.prev")" "$HOME/.tilde-hooks"
+check "a ~ hooks folder is the home one" "$(head -n 1 "$(git -C "$wt" rev-parse --absolute-git-dir)/fleet-hooks/.prev")" "$HOME/.tilde-hooks"
 git -C "$r" config core.hooksPath .githooks
 bash "$PG" install "$wt" >/dev/null 2>&1
 
@@ -237,6 +237,12 @@ git -C "$work/fast" commit -q --allow-empty -m f4b >/dev/null 2>&1  # .prev fres
 check "  a commit under GIT_CONFIG_GLOBAL=/dev/null runs no global hook (no fast path under an override)" \
   "$(GIT_CONFIG_GLOBAL=/dev/null git -C "$work/fast" commit --allow-empty -m f5 2>&1 | grep -c global-late-ran)" "0"
 check "  a commit under GIT_CONFIG_GLOBAL leaves the next commit its global hooks path" "$(git -C "$work/fast" commit --allow-empty -m f6 2>&1 | grep -c global-late-ran)" "1"
+# Review 13: another HOME (its config older than .prev) is not served the cached answer.
+mkdir -p "$work/homeB" "$work/hb"; printf '#!/bin/sh\necho HB-ran\n' >"$work/hb/pre-commit"; chmod +x "$work/hb/pre-commit"
+printf '[core]\n\thooksPath = %s\n' "$work/hb" >"$work/homeB/.gitconfig"; touch -d '-1 hour' "$work/homeB/.gitconfig"
+git -C "$work/fast" commit -q --allow-empty -m f7 >/dev/null 2>&1  # .prev fresh under this HOME
+check "  a commit under another HOME runs that home's hooks" "$(HOME=$work/homeB git -C "$work/fast" commit --allow-empty -m f8 2>&1 | grep -c HB-ran)" "1"
+check "  and the next one back home runs this home's" "$(git -C "$work/fast" commit --allow-empty -m f9 2>&1 | grep -c global-late-ran)" "1"
 git config --global --unset core.hooksPath
 # Review 12: a worktree made from a guarded one never writes that one's .prev.
 git -C "$work/slow" worktree add -q "$work/own"; bash "$PG" install "$work/own" >/dev/null 2>&1
