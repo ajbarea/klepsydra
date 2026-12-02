@@ -248,6 +248,22 @@ with subagents or background shells still running stays working. A subagent
 whose start was missed is picked up from its own tool events.
 For the gauge alone, keep `statusLine` and leave out `hooks`.
 
+The hook also keeps the fleet's day for the wall's water clock: one JSON line
+per state change, per tool call of 2 minutes or longer, and per commit or push,
+in `history/hook-<UTC date>.jsonl` in the app data dir. A tool call is named by
+a word from a fixed list (`make`, `flock`, `gh`...), never by its command.
+Commits and pushes come from git's own reflog after a Bash call that ran git: a
+commit in the worktree's HEAD log, and a push of the current branch in its
+remote-tracking log, in the repo of the session's folder (a push under another
+branch name, or a commit made through `git -C` or `cd` in another repo, is not
+read). The CI
+watch adds each red run it routes and each PR opened or merged, from GitHub's
+open-PR list, by repo and branch, to `history/ci-<UTC date>.jsonl`; the heavy
+lock's runs and waits go to `history/<UTC date>.jsonl` (`fleet/heavy.sh`,
+#423). agy and Copilot report no tool durations, so their long calls are not
+logged. The hook's hourly prune keeps today and the two days before, and a file
+past 16 MiB takes no more lines.
+
 For Wrap up (see [Wrapping up](#wrapping-up)), step 1 installs its script and
 skill; register the script as a second `Stop` hook. Unlike the fleet
 hook it is not `async`: Claude Code reads what it prints, which is nothing

@@ -69,6 +69,9 @@ pub fn set(app: &AppHandle, on: bool) -> bool {
             app.state::<crate::fleet::HealthFeed>()
                 .0
                 .with_latest(|v| server.set_health(v));
+            app.state::<crate::fleet::DayFeed>()
+                .0
+                .with_latest(|v| server.set_day(v));
             log::info!("phone: wall serving on {ADDR}");
             *slot = Some(server);
             true
@@ -94,6 +97,15 @@ pub fn set_ci(app: &AppHandle, view: &serde_json::Value) {
     if let Ok(slot) = app.state::<Phone>().0.lock() {
         if let Some(server) = slot.as_ref() {
             server.set_ci(view);
+        }
+    }
+}
+
+/// Serve a running server's phones the fleet's day.
+pub fn set_day(app: &AppHandle, view: &serde_json::Value) {
+    if let Ok(slot) = app.state::<Phone>().0.lock() {
+        if let Some(server) = slot.as_ref() {
+            server.set_day(view);
         }
     }
 }

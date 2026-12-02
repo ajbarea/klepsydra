@@ -33,6 +33,44 @@ fn open(path: &Path) -> std::io::Result<File> {
     options.open(path)
 }
 
+/// The bytes of the regular file at `path` from offset `from` to its end,
+/// at most the last `max` of them, and the file's length when read. The same
+/// type checks as `read_text`; a file shorter than `from` (truncated or
+/// replaced) is read from its start.
+pub fn read_from(path: &Path, from: u64, max: u64) -> Result<(Vec<u8>, u64, u64), Refused> {
+    use std::io::{Seek, SeekFrom};
+    let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if gone(&e) => return Err(Refused::Missing),
+        Err(e) => return Err(Refused::Unreadable(e)),
+    };
+    if !meta.is_file() {
+        return Err(Refused::NotFile);
+    }
+    let mut file = match open(path) {
+        Ok(f) => f,
+        Err(e) if gone(&e) => return Err(Refused::Missing),
+        #[cfg(unix)]
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Err(Refused::NotFile),
+        Err(e) => return Err(Refused::Unreadable(e)),
+    };
+    let held = file.metadata().map_err(Refused::Unreadable)?;
+    if !held.is_file() {
+        return Err(Refused::NotFile);
+    }
+    let len = held.len();
+    let from = if from > len { 0 } else { from };
+    let start = from.max(len.saturating_sub(max));
+    file.seek(SeekFrom::Start(start))
+        .map_err(Refused::Unreadable)?;
+    let mut bytes = Vec::new();
+    file.take(len - start)
+        .read_to_end(&mut bytes)
+        .map_err(Refused::Unreadable)?;
+    Ok((bytes, start, len))
+}
+
 /// A byte-order mark at the start of a text: an editor's (Windows PowerShell
 /// 5.1 writes one), not the text's.
 pub const BOM: char = '\u{feff}';

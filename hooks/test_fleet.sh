@@ -62,7 +62,8 @@ printf '%s\n' 0b6e1c5a-1111-4222-8333-444455556666 >"$boot_file"
 # never the caller's live ones (#230 reviews 2 and 3).
 host_file="$work/hostname"
 printf 'testhost\n' >"$host_file"
-export KLEPSYDRA_STATE="$work/state" KLEPSYDRA_BOOT_ID="$boot_file" KLEPSYDRA_HOSTNAME="$host_file"
+# A data dir of the suite's own, so nothing sourced reaches the live one (#656).
+export KLEPSYDRA_STATE="$work/state" KLEPSYDRA_BOOT_ID="$boot_file" KLEPSYDRA_HOSTNAME="$host_file" KLEPSYDRA_DIR="$work/no-live-dir"
 # shellcheck source=hooks/klepsydra-fleet.sh
 source "$hook"
 
@@ -1736,6 +1737,9 @@ check "lock dir block present" "$([[ -n "$(lblock "$hook")" ]] && echo yes)" "ye
 check "lock dir block identical in the launcher" "$(lblock "$hook")" "$(lblock "$here/klepsydra-launch.sh")"
 check "lock dir block identical in the statusline" "$(lblock "$hook")" "$(lblock "$here/../statusline/klepsydra-statusline.sh")"
 check "lock dir block identical in the fleet scripts (#416)" "$(lblock "$hook")" "$(lblock "$here/../fleet/lib.sh")"
+hblock() { sed -n '/^# --- day log/,/^# --- end day log ---$/p' "$1"; }
+check "day log block present (#656)" "$([[ -n "$(hblock "$hook")" ]] && echo yes)" "yes"
+check "day log block identical in the fleet scripts (#656)" "$(hblock "$hook")" "$(hblock "$here/../fleet/lib.sh")"
 # shellcheck disable=SC2016 # literal names, as the scripts spell them
 check "#517 B3, N3, N5: the hooks and statusline source nothing, read no XDG_RUNTIME_DIR and name no /tmp path" \
   "$(cat "$hook" "$here/klepsydra-launch.sh" "$here/../statusline/klepsydra-statusline.sh" | grep -v '^[[:space:]]*#' | grep -cE '^[[:space:]]*(\.|source)[[:space:]]+["$/~]|XDG_RUNTIME_DIR|runtime_dir|/tmp')" "0"
@@ -2753,6 +2757,253 @@ check "an end with its reason, a /clear with the session it cleared, its pane an
 SessionStart|$R2|clear|%7|$R|$work/sock/klepsydra|
 SessionEnd|$R2|prompt_input_exit|%7||$work/sock/klepsydra|"
 rm -f "$work/fleet-state/registry-event.sh" "$work/fleet-state/panes.tsv" "$work/reg-events" "$rfile" "$rfile2"
+
+echo "day log (#656)"
+hdir="$work/hist/dev.ajsoftworks.klepsydra"
+H=22222222-3333-4444-8555-666666666666
+hday() { TZ=UTC printf '%(%F)T' "$1"; }
+hlog() { cat "$hdir/history/hook-$(hday "$1").jsonl" 2>/dev/null; }
+hfire() { # now fixture [filter] [VAR=value...]
+  local saved_dir=$dir saved_now=$now fx flt
+  dir=$hdir now=$1
+  fx=$2 flt=${3:-.}
+  shift 2; (( $# )) && shift
+  fire "$fx" ".session_id = \"$H\" | $flt" "$@" >/dev/null
+  dir=$saved_dir now=$saved_now
+}
+hn=1792400000
+hfire $hn session-start.json
+hfire $((hn + 1)) user-prompt.json
+hfire $((hn + 2)) post-tool-bash.json '.tool_input.command = "git add -A && git commit -m \"x\" && git push -u origin HEAD" | .duration_ms = 3000 | .tool_response.stdout = "[feat/x 1a2b3c4] x\n 1 file changed\n" | .tool_response.stderr = "To github.com:a/b.git\n * [new branch]      HEAD -> feat/x\nbranch '"'"'feat/x'"'"' set up to track '"'"'origin/feat/x'"'"'.\n"'
+hfire $((hn + 300)) post-tool-bash.json '.tool_input.command = "cd /r && flock -o /tmp/fleet-heavy.lock make test" | .duration_ms = 240000'
+hfire $((hn + 301)) post-tool-bash.json '.tool_input.command = "gh pr create --fill" | .tool_response.stdout = "https://github.com/ajbarea/klepsydra/pull/42\n"'
+hfire $((hn + 302)) post-tool-bash.json '.hook_event_name = "PostToolUseFailure" | .tool_input.command = "git commit -m y"'
+hfire $((hn + 303)) post-tool-bash-background.json '.tool_input.command = "git push"'
+hfire $((hn + 304)) post-tool-bash-timed-out.json '.tool_input.command = "gh pr merge 42 --squash"'
+hfire $((hn + 305)) post-tool-bash.json '.tool_input.command = "cat >m <<'"'"'EOF'"'"'\ngit commit -m z\nEOF\ngh pr merge 7" | .tool_response.stdout = "✓ Squashed and merged pull request ajbarea/klepsydra#7 (x)\n"'
+hfire $((hn + 310)) pre-tool-question.json
+hfire $((hn + 320)) stop.json
+hfire $((hn + 330)) stop-failure.json
+hfire $((hn + 340)) session-end.json
+# Ships come from git's own reflog (reflog_ships, against real git below): these
+# events run no git, so they log none.
+check "a line per state change and long tool call; a call that ran no git ships nothing" "$(hlog $hn)" \
+"{\"v\":1,\"t\":$hn,\"sid\":\"$H\",\"k\":\"state\",\"s\":\"new\"}
+{\"v\":1,\"t\":$((hn + 1)),\"sid\":\"$H\",\"k\":\"state\",\"s\":\"working\"}
+{\"v\":1,\"t\":$((hn + 300)),\"sid\":\"$H\",\"k\":\"tool\",\"from\":$((hn + 60)),\"note\":\"flock\"}
+{\"v\":1,\"t\":$((hn + 304)),\"sid\":\"$H\",\"k\":\"tool\",\"from\":$((hn + 184)),\"note\":\"gh\"}
+{\"v\":1,\"t\":$((hn + 310)),\"sid\":\"$H\",\"k\":\"state\",\"s\":\"needs_you\"}
+{\"v\":1,\"t\":$((hn + 320)),\"sid\":\"$H\",\"k\":\"state\",\"s\":\"done\"}
+{\"v\":1,\"t\":$((hn + 330)),\"sid\":\"$H\",\"k\":\"state\",\"s\":\"error\"}
+{\"v\":1,\"t\":$((hn + 340)),\"sid\":\"$H\",\"k\":\"state\",\"s\":\"ended\"}"
+check "every line is JSON with the fields the reader takes" \
+  "$(hlog $hn | jq -c 'select((.v == 1) and (.t | type) == "number" and (.sid | length) == 36 and (.k | IN("state", "tool", "ship")))' | wc -l)" "8"
+check "the log is the session's only new file in the history folder" "$(ls "$hdir/history")" "hook-$(hday $hn).jsonl"
+
+hfire $((hn + 86400)) session-start.json '.source = "resume"'
+check "a new UTC day starts a new file" "$(hlog $((hn + 86400)) | jq -r .s)" "done"
+
+echo "day log: what shipped, against real git (#656)"
+# Each case runs in real bash with real git, in a fresh clone of a local bare
+# remote; its setup is dated long ago, so only the case itself falls in the
+# window. The truth is read from git: a commit reachable from HEAD made during
+# the case, a remote ref that moved or appeared. reflog_ships, given the
+# call's window, must name the same, and the gate must mark every call that
+# shipped as a git call. (A call that exits non-zero reaches the hook as
+# PostToolUseFailure, which logs nothing.)
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+# plain: clone in step with main; staged: a change staged; ahead: the remote
+# gained a commit the clone lacks and the clone one of its own; behind: the
+# remote gained a commit; moved: another branch moved on the remote; branch:
+# the remote has feat-x; worktree: the clone has a second worktree on feat-y.
+scene() { # kind
+  local s=$work/scene
+  rm -rf -- "${s:?}"
+  (
+    export GIT_COMMITTER_DATE="@1700000000 +0000" GIT_AUTHOR_DATE="@1700000000 +0000"
+    git init -q --bare -b main "$s/remote.git"
+    git clone -q "$s/remote.git" "$s/seed" 2>/dev/null
+    git -C "$s/seed" commit -q --allow-empty -m one && git -C "$s/seed" push -q origin HEAD:main HEAD:feat-x 2>/dev/null
+    git clone -q "$s/remote.git" "$s/clone" 2>/dev/null
+    case $1 in
+      ahead) git -C "$s/seed" commit -q --allow-empty -m two && git -C "$s/seed" push -q origin HEAD:main 2>/dev/null
+        git -C "$s/clone" commit -q --allow-empty -m mine ;;
+      behind) git -C "$s/seed" commit -q --allow-empty -m two && git -C "$s/seed" push -q origin HEAD:main 2>/dev/null ;;
+      moved) git -C "$s/seed" commit -q --allow-empty -m two && git -C "$s/seed" push -q origin HEAD:feat-x 2>/dev/null ;;
+      staged) echo x >"$s/clone/f" && git -C "$s/clone" add f ;;
+      worktree) git -C "$s/clone" worktree add -q -b feat-y "$s/wt2" 2>/dev/null ;;
+    esac
+  )
+}
+remote_refs() { git -C "$work/scene/remote.git" for-each-ref --format='%(refname) %(objectname)' 2>/dev/null; }
+# shellcheck disable=SC2016 # literal commands: bash -c runs each as written
+corpus=(
+  'staged|git commit -m "x"'
+  'staged|git add -A && git commit -m "fix: git push later" && git push -u origin HEAD'
+  'staged|git -C . commit -m msg'
+  'staged|git commit -m one && git commit --amend --no-edit -m two && git push --force-with-lease origin HEAD:main'
+  'plain|git push --dry-run origin HEAD:main'
+  'staged|git commit -m x && git push --dry-run origin HEAD:main'
+  'plain|git push origin HEAD:main'
+  'staged|echo "git commit -m x"'
+  $'staged|cat >m <<\'EOF\'\ngit commit -m z\nEOF\necho done'
+  'staged|if git commit -m x; then git push origin HEAD:main; fi'
+  'staged|timeout 60 git commit -m x && timeout 60 git push origin HEAD:main'
+  'staged|git commit -q -m quiet && git push -q origin HEAD:main'
+  'staged|git commit -m x && nohup git push origin HEAD:main >/dev/null 2>&1'
+  'staged|true || git push origin HEAD:main'
+  'staged|for f in a b; do git commit --allow-empty -m "$f"; done'
+  'ahead|git push origin HEAD:main 2>&1 | tail -1'
+  'ahead|git push origin HEAD:main || true'
+  'plain|git commit -m x | tail -2'
+  'plain|git commit -m x || true'
+  'staged|git commit --dry-run -m x'
+  'branch|git push origin --delete feat-x'
+  'moved|git fetch origin && git push origin HEAD:main'
+  'behind|git pull --rebase && git push'
+  'behind|git pull --rebase 2>&1 | tail -1; git log --oneline -1'
+  'worktree|(cd ../wt2 && git commit --allow-empty -m w && git push origin HEAD:feat-y) && git status'
+  'plain|git tag v1 && git push origin v1'
+  'staged|git commit -m x && git push origin HEAD:feat-new'
+  'staged|git commit -m x && git pack-refs --all && git push origin HEAD:main'
+)
+# Where the record and the reader part on purpose: a push of another worktree's
+# branch (or a tag) is not this session's HEAD reaching the remote, and a push
+# under another branch name is not read (only <remote>/<this branch>'s log is,
+# so the cost stays flat in a repo with thousands of remote refs).
+diverge=(
+  'worktree|(cd ../wt2 && git commit --allow-empty -m w && git push origin HEAD:feat-y) && git status|'
+  'plain|git tag v1 && git push origin v1|'
+  'staged|git commit -m x && git push origin HEAD:feat-new|commit '
+)
+gitdir=$work/scene/clone/.git
+for entry in "${corpus[@]}"; do
+  kind=${entry%%|*} c=${entry#*|}
+  scene "$kind"
+  before=$(remote_refs)
+  t0=$EPOCHSECONDS
+  shown=$(cd "$work/scene/clone" && bash -c "$c" 2>&1); rc=$?
+  after=$(remote_refs)
+  ran=""
+  [[ -n $(git -C "$work/scene/clone" log --since="@$t0" --format=%H HEAD 2>/dev/null) ]] && ran+="commit "
+  [[ $after != "$before" && $(wc -l <<<"$after") -ge $(wc -l <<<"$before") ]] && ran+="push "
+  ships="" repo="" session=s
+  (( rc )) || reflog_ships "$gitdir" "$EPOCHSECONDS" "$(( EPOCHSECONDS - t0 + 1 ))"
+  got=$(printf '%s' "$ships" | jq -r '.e' 2>/dev/null | sort -u | tr '\n' ' ')
+  (( rc )) && ran=""
+  want=$ran
+  for d in "${diverge[@]}"; do [[ ${d%|*} == "$entry" ]] && want="${d##*|}"; done
+  check "ships of: ${c//$'\n'/⏎}" "$got" "$want"
+  input=$(jq -cn --arg c "$c" --arg out "$shown" '{session_id:"s",hook_event_name:"PostToolUse",tool_name:"Bash",tool_input:{command:$c},tool_response:{stdout:$out}}')
+  pick_fields
+  [[ -z $ran || $git_call == 1 ]] || check "the gate marks a git call: ${c//$'\n'/⏎}" "no" "yes"
+done
+c1=$(printf '%s' "$ships" | jq -r '.sha' | head -1)
+check "a ship line names its commit, so a repeat is known as one" "$([[ $c1 =~ ^[0-9a-f]{12}$ ]] && echo yes)" "yes"
+check "the packed-refs case really packed the branch" "$([[ -f $gitdir/refs/heads/main ]] && echo loose || echo packed)" "packed"
+# A fetch of 1500 remote branches leaves 1500 fresh remote-tracking logs: a
+# git call right after must cost what it costs in a small repo, one tail.
+scene staged
+(
+  cd "$work/scene/seed" || exit 1
+  sha=$(git rev-parse HEAD)
+  for i in $(seq 1 1500); do printf '%s refs/heads/many-%04d\n' "$sha" "$i"; done >>"$work/scene/remote.git/packed-refs"
+)
+git -C "$work/scene/clone" fetch -q origin 2>/dev/null
+check "the scene has 1500 fresh remote-tracking logs" "$(find "$gitdir/logs/refs/remotes/origin" -name 'many-*' | wc -l)" "1500"
+(cd "$work/scene/clone" && git commit -q -m x && git push -q origin HEAD:main 2>/dev/null)
+ships="" repo="" session=s
+t0=$EPOCHREALTIME
+for _ in 1 2 3 4 5; do ships=""; reflog_ships "$gitdir" "$EPOCHSECONDS" 30; done
+t1=$EPOCHREALTIME
+check "with 1500 fresh remote logs, five reads cost under 60 ms in all and still find the commit and the push" \
+  "$(( (${t1/./} - ${t0/./}) / 1000 < 60 )) $(printf '%s' "$ships" | jq -r .e | sort -u | tr '\n' ' ')" "1 commit push "
+# Only the session folder's repo is read: a commit made through git -C in
+# another worktree is not this session's folder's (a known limit, #672), and
+# the call that names it still logs the folder's own commit.
+scene worktree
+cdir=$work/hc/dev.ajsoftworks.klepsydra
+mkdir -p "$cdir/fleet" "$cdir/history"
+(cd "$work/scene/clone" && git -C ../wt2 commit -q --allow-empty -m w && git commit -q --allow-empty -m here)
+csha=$(cd "$work/scene/clone" && git rev-parse HEAD)
+saved_dir=$dir saved_now=$now
+dir=$cdir now=$EPOCHSECONDS
+fire post-tool-bash.json ".session_id = \"$H\" | .cwd = \"$work/scene/clone\" | .tool_input.command = \"git -C ../wt2 commit -q --allow-empty -m w && git commit -q --allow-empty -m here\" | .duration_ms = 3000" >/dev/null
+dir=$saved_dir now=$saved_now
+check "through the hook: the session folder's commit is read, another worktree's (git -C) is not" \
+  "$(cat "$cdir"/history/hook-*.jsonl 2>/dev/null | jq -r 'select(.e == "commit") | .sha' | tr '\n' ' ')" "${csha:0:12} "
+export -f git_root_of
+# shellcheck disable=SC2016 # expanded by the inner bash, not here
+check "git_root_of on a relative path finds nothing and stops" \
+  "$(timeout 5 bash -c 'git_root_of rel/dir; printf "[%s|%s]" "$git_root" "$git_kind"')" "[|]"
+export -nf git_root_of
+unset GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL input
+
+head -c 1048576 /dev/zero | tr '\0' x >"$work/big.txt"
+input=$(jq -cn --rawfile o "$work/big.txt" '{session_id:"s",hook_event_name:"PostToolUse",tool_name:"Read",tool_input:{file_path:"/x"},tool_response:{content:$o},duration_ms:40}')
+check "the timed event really is over 1 MiB" "$(( ${#input} > 1048576 ))" "1"
+t0=$EPOCHREALTIME
+for _ in 1 2 3 4 5; do pick_fields; done
+t1=$EPOCHREALTIME
+check "the gate reads slices: five 1 MiB events cost under 50 ms in all, and get the light reader" \
+  "$(( (${t1/./} - ${t0/./}) / 1000 < 50 )) $([[ $program == "$FIELDS_LITE" && $git_call == 0 ]] && echo lite)" "1 lite"
+unset input
+
+echo "day log: every writer, into the dir it is given (#656)"
+gdir="$work/hgone/dev.ajsoftworks.klepsydra"
+mkdir -p "$gdir/fleet"
+G1=33333333-4444-4555-8666-777777777777
+G2=44444444-5555-4666-8777-888888888888
+gnow=1792400500
+jq -nc --argjson t $((gnow - 100)) '{v:1, state:"working", state_at:$t, written_at:$t, host:{boot:"another-boot"}, claude:{pid:1, start:1}}' >"$gdir/fleet/$G1.json"
+jq -nc --argjson t $((gnow - 50)) '{v:1, state:"needs_you", reason:"question", state_at:$t, written_at:$t, needs:{by:"", tool:null}}' >"$gdir/fleet/$G2.json"
+host_facts
+mark_gone "$gdir" "$gnow" "$G2"
+ask_answered "$gdir/fleet/$G2.json" $((gnow - 50)) $((gnow + 1))
+check "mark_gone and ask_answered each log one line, in the dir they were given" \
+  "$(cat "$gdir"/history/hook-*.jsonl | jq -c '[.sid[0:2], .s]' | tr '\n' ' ')" '["33","ended"] ["44","working"] '
+check "and nothing reached the live data dir" "$([[ -e $work/no-live-dir/history ]] && echo written || echo untouched)" "untouched"
+spaced=$'{\n  "state": "working"\n}'
+check "a spaced session file's state is read, so a rewrite logs no second line" \
+  "$(history_state "$gdir" "$gnow" "$G1" "$spaced" '{"state":"working"}'; cat "$gdir"/history/hook-*.jsonl | wc -l)" "2"
+
+echo "day log: prune and bounds (#656)"
+pd2="$work/hprune/dev.ajsoftworks.klepsydra"
+mkdir -p "$pd2/history" "$pd2/fleet"
+pn=1792400000
+for d in 0 1 2 3 5; do
+  for w in hook- ''; do : >"$pd2/history/$w$(hday $((pn - d * 86400))).jsonl"; done
+done
+: >"$pd2/history/hook-$(hday $((pn - 4 * 86400))).jsonl.full"
+: >"$pd2/history/notes.txt"
+: >"$pd2/history/Hook-1999-01-01.jsonl"
+head -c $((HISTORY_MAX_BYTES + 1)) /dev/zero >"$pd2/history/$(hday $pn).jsonl"
+head -c $((HISTORY_MAX_BYTES + 1)) /dev/zero >"$pd2/history/hook-$(hday $((pn - 86400))).jsonl"
+ln -s "$work/dangling-full" "$pd2/history/hook-$(hday $((pn - 86400))).jsonl.full"
+prune_fleet "$pd2" "$pn"
+check "a full mark that is a dangling link is never written through" "$([[ -e $work/dangling-full ]] && echo written || echo untouched)" "untouched"
+rm -f -- "$pd2/history/hook-$(hday $((pn - 86400))).jsonl.full"
+: >"$pd2/history/hook-$(hday $((pn - 86400))).jsonl"
+check "the prune keeps today and two days before it, for every writer, and only names it knows" \
+  "$(cd "$pd2/history" && export LC_ALL=C && printf '%s ' *)" \
+  "$(hday $((pn - 2 * 86400))).jsonl $(hday $((pn - 86400))).jsonl $(hday $pn).jsonl $(hday $pn).jsonl.full Hook-1999-01-01.jsonl hook-$(hday $((pn - 2 * 86400))).jsonl hook-$(hday $((pn - 86400))).jsonl hook-$(hday $pn).jsonl notes.txt "
+: >"$pd2/history/hook-$(hday $pn).jsonl.full"
+history_append "$pd2" "$pn" $'{"x":1}\n'
+check "a file marked full takes no more lines" "$(wc -c <"$pd2/history/hook-$(hday $pn).jsonl")" "0"
+pd3="$work/hlink/dev.ajsoftworks.klepsydra"
+mkdir -p "$pd3" "$work/hlink-target"
+: >"$work/hlink-target/hook-1999-01-01.jsonl"
+ln -s "$work/hlink-target" "$pd3/history"
+history_append "$pd3" "$pn" $'{"x":1}\n'
+check "a history folder that is a link is never written through" "$(cat "$work/hlink-target"/*)" ""
+prune_fleet "$pd3" "$pn"
+check "nor pruned through: an old file behind the link stays" "$(ls "$work/hlink-target")" "hook-1999-01-01.jsonl"
+pd4="$work/hfile/dev.ajsoftworks.klepsydra"
+mkdir -p "$pd4/history"
+printf 'outside\n' >"$work/hfile-outside"
+ln -s "$work/hfile-outside" "$pd4/history/hook-$(hday $pn).jsonl"
+history_append "$pd4" "$pn" $'{"x":1}\n'
+check "a day log that is a link is never written through" "$(cat "$work/hfile-outside")" "outside"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ $fail -eq 0 ]]

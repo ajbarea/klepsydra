@@ -28,6 +28,7 @@ what it has triaged is saved as soon as it is, so a restart triages no finished
 red twice.
 """
 
+import datetime as dt
 import json
 import logging
 import logging.handlers
@@ -68,6 +69,7 @@ ALERTS_MAX = 1 << 20
 BACKLOG_KEEP_S = 90 * 86400
 BACKLOG_SAMPLE_S = 3600
 BACKLOG_TREND_S = 24 * 3600
+OPEN_PRS = STATE / "ci" / "open-prs.json"
 BOOT_ID = Path(os.environ.get("FLEET_BOOT_ID", "/proc/sys/kernel/random/boot_id"))
 
 log = logging.getLogger("fleet::ci")
@@ -198,21 +200,37 @@ def slim_runs(body: dict) -> list[dict]:
     ]
 
 
+def from_fork(p: dict) -> bool:
+    """A PR whose head lives in another repo (or a deleted one)."""
+    head = (p.get("head") or {}).get("repo") or {}
+    base = (p.get("base") or {}).get("repo") or {}
+    return (
+        str(head.get("full_name", "")).lower() != str(base.get("full_name", "")).lower()
+    )
+
+
 def slim_pulls(body: list) -> list[dict]:
     return [
-        {"number": p["number"], "sha": p["head"]["sha"], "user": p["user"]["login"]}
+        {
+            "number": p["number"],
+            "sha": p["head"]["sha"],
+            "user": p["user"]["login"],
+            "branch": p["head"].get("ref"),
+            "created": p.get("created_at"),
+            "fork": from_fork(p),
+        }
         for p in body
     ]
 
 
 def runs_that_count(
     user: str, repo: str, gh: GitHub
-) -> tuple[list[dict], str, dict[int, str], dict[str, int]]:
+) -> tuple[list[dict], str, dict[int, str], dict[str, int], list[dict]]:
     """The decisive run (succeeded or failed) newest per workflow and branch, on
     the default branch or at an open PR's head, the default branch, and each open
     PR's head commit by number. Each is asked for by branch or by head, so a busy
     repo cannot page one out. Also return the open issue and PR counts from the
-    metadata and all open-PR pages."""
+    metadata and all open-PR pages, and the open PRs (slim_pulls)."""
     meta_path = f"/repos/{user}/{repo}"
     cache = getattr(gh, "cache", None)
     held = cache.get(meta_path) if isinstance(cache, dict) else None
@@ -270,6 +288,7 @@ def runs_that_count(
         default,
         {p["number"]: p["sha"] for p in pulls},
         backlog,
+        pulls,
     )
 
 
@@ -617,6 +636,87 @@ def alert(kind: str, wake: bool, run: dict, **fields: object) -> None:
         f.write(json.dumps(line) + "\n")
 
 
+def day_log(
+    kind: str, repo: str, branch: str, pr: object = None, at: int | None = None
+) -> None:
+    """A line in the wall's day log (klepsydra#656): a red run routed, or a PR
+    opened or merged, by repo and branch (the wall finds the session on it), in
+    history/ci-<UTC date>.jsonl in klepsydra's data folder, which this watch
+    alone writes. Only when the folder exists, is no link and the day's file
+    is not marked full; never fails the watch."""
+    folder = KLEPSYDRA_DIR / "history"
+    now = int(time.time())
+    t = at if isinstance(at, int) and 0 < at <= now else now
+    path = folder / f"ci-{time.strftime('%Y-%m-%d', time.gmtime(t))}.jsonl"
+    try:
+        if not folder.is_dir() or folder.is_symlink() or path.is_symlink():
+            return
+        if path.with_name(path.name + ".full").exists():
+            return
+        line = {"v": 1, "t": t, "k": "ship", "e": kind, "repo": repo, "branch": branch}
+        if isinstance(pr, int):
+            line["pr"] = pr
+        with path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(line, separators=(",", ":")) + "\n")
+    except OSError as e:
+        event(logging.WARNING, "day log not written", error=str(e))
+
+
+def epoch(stamp: object) -> int | None:
+    """GitHub's ISO time as epoch seconds, or None."""
+    try:
+        return int(
+            dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
+        )
+    except ValueError:
+        return None
+
+
+def pr_moves(user: str, repo: str, gh: GitHub, pulls: list[dict]) -> None:
+    """PRs opened and merged since the last pass, from GitHub's own record, as
+    day log lines (klepsydra#656). `pulls` is the open set runs_that_count read
+    (slim_pulls); it is kept per repo in ci/open-prs.json, and a repo's first
+    pass only records it. A PR gone from the set is asked for once: merged, it
+    is a merge at its merge time, on the branch GitHub names; closed, nothing.
+    PRs from forks are left out (their branch names no local session). The set
+    is saved before the lines are written, so a pass that fails part way
+    writes nothing and the next one writes each line once."""
+    # A cached list from before "fork" was kept carries no key: not a fork.
+    mine = [p for p in pulls if p.get("fork") is not True]
+    now_open = {str(p["number"]): p.get("branch") for p in mine}
+    created = {str(p["number"]): epoch(p.get("created")) for p in mine}
+    lines = []
+    try:
+        seen = json.loads(OPEN_PRS.read_text())
+        seen = seen if isinstance(seen, dict) else {}
+    except (OSError, ValueError):
+        seen = {}
+    prev = seen.get(repo)
+    if isinstance(prev, dict):
+        for n, branch in now_open.items():
+            if n not in prev and branch:
+                lines.append(("pr_open", branch, int(n), created.get(n)))
+        for n, branch in prev.items():
+            if n in now_open or not n.isdigit():
+                continue
+            # Asked once per PR, so not kept in the ETag cache.
+            raw = gh.get(f"/repos/{user}/{repo}/pulls/{n}")
+            body = {
+                "merged_at": raw.get("merged_at"),
+                "branch": (raw.get("head") or {}).get("ref"),
+                "fork": from_fork(raw),
+            }
+            branch = body.get("branch") or branch
+            merged = epoch(body.get("merged_at")) if body.get("merged_at") else None
+            if merged and branch and body.get("fork") is not True:
+                lines.append(("pr_merge", branch, int(n), merged))
+    seen[repo] = now_open
+    OPEN_PRS.parent.mkdir(parents=True, exist_ok=True)
+    write_json(OPEN_PRS, seen)
+    for kind, branch, n, t in lines:
+        day_log(kind, repo, branch, n, t)
+
+
 def route(run: dict) -> dict:
     """Send a new red run to the agent on its PR's branch (an inbox file the
     resume service types in), else to Heph. Returns where it went and when."""
@@ -635,6 +735,7 @@ def route(run: dict) -> dict:
         alert("agent", False, run, agent=name)
     else:
         alert("heph", True, run)
+    day_log("ci_red", run["repo"], run["branch"], run.get("pr"))
     event(
         logging.INFO,
         "red run routed",
@@ -747,7 +848,14 @@ def record_backlog_history(
                 type(row.get(key)) is not int or row[key] < 0 for key in metrics
             ):
                 raise ValueError("invalid backlog sample")
-        except (AttributeError, RecursionError, UnicodeError, json.JSONDecodeError, TypeError, ValueError) as e:
+        except (
+            AttributeError,
+            RecursionError,
+            UnicodeError,
+            json.JSONDecodeError,
+            TypeError,
+            ValueError,
+        ) as e:
             event(
                 logging.WARNING,
                 "backlog history line skipped",
@@ -776,11 +884,7 @@ def record_backlog_history(
     trend_start = now - BACKLOG_TREND_S - 2 * BACKLOG_SAMPLE_S
     trend_end = now - BACKLOG_TREND_S
     baseline = next(
-        (
-            row
-            for row in reversed(history)
-            if trend_start <= row["ts"] <= trend_end
-        ),
+        (row for row in reversed(history) if trend_start <= row["ts"] <= trend_end),
         None,
     )
     changes = {
@@ -799,14 +903,16 @@ def record_backlog_history(
         rewrite = True
     if len(history) > BACKLOG_KEEP_S // BACKLOG_SAMPLE_S:
         history.sort(key=lambda row: row["ts"])
-        history = history[-(BACKLOG_KEEP_S // BACKLOG_SAMPLE_S):]
+        history = history[-(BACKLOG_KEEP_S // BACKLOG_SAMPLE_S) :]
         rewrite = True
 
     if rewrite:
         tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
         try:
             tmp.write_text(
-                "".join(json.dumps(row, separators=(",", ":")) + "\n" for row in history)
+                "".join(
+                    json.dumps(row, separators=(",", ":")) + "\n" for row in history
+                )
             )
             tmp.replace(path)
         finally:
@@ -888,7 +994,9 @@ def poll(
         "dependabot": dependabot,
         "errors": errors,
         "backlog": {
-            "issues": sum(row["issues"] for row in backlog_repos) if not errors else None,
+            "issues": sum(row["issues"] for row in backlog_repos)
+            if not errors
+            else None,
             "prs": sum(row["prs"] for row in backlog_repos) if not errors else None,
             "unread": len(errors),
             "repos": backlog_repos,
@@ -901,7 +1009,16 @@ def repo_pass(
 ) -> tuple[list, list, dict]:
     red, dependabot = [], []
     # Read before anything is triaged, so a failed read changes nothing.
-    runs, _, open_prs, backlog = runs_that_count(user, repo, gh)
+    runs, _, open_prs, backlog, pulls = runs_that_count(user, repo, gh)
+    try:
+        pr_moves(user, repo, gh, pulls)
+    except Exception as e:  # noqa: BLE001 — the day log never stops the watch
+        event(
+            logging.WARNING,
+            "PR moves not read",
+            repo=repo,
+            error=f"{type(e).__name__}: {e}"[:200],
+        )
     workflows = set(workflow_ids(user, repo, gh))
     for r in runs:
         place = (r["workflow_id"], r["_pr"]["number"] if r["_pr"] else "default")
@@ -1045,7 +1162,7 @@ def sweep(user: str, repos: list[str], gh: GitHub, swept: set) -> list[dict]:
     found = []
     for repo in repos:
         try:
-            runs, default, _, _ = runs_that_count(user, repo, gh)
+            runs, default, _, _, _ = runs_that_count(user, repo, gh)
         except Exception as e:  # noqa: BLE001 — the sweep skips what it cannot read
             event(
                 logging.WARNING,
@@ -1151,7 +1268,9 @@ def main(argv: list[str]) -> int:
         try:
             state = poll(user, repos, gh, known, save_known)
             now = int(time.time())
-            backlog = state.get("backlog", {"issues": None, "prs": None, "unread": 1, "repos": []}) | {
+            backlog = state.get(
+                "backlog", {"issues": None, "prs": None, "unread": 1, "repos": []}
+            ) | {
                 "queue": count_briefing_items(BACKLOG_QUEUE),
                 "yours": count_briefing_items(QUEUE),
             }
