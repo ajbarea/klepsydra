@@ -22,7 +22,7 @@
       <nav class="rooms-nav" aria-label="Views">
         <button type="button" id="needs-pill" class="room-pill rp-needs" aria-pressed="false" aria-keyshortcuts="N" title="Needs you (N)"><span class="rp-name">Needs you</span> <span class="rp-count">0</span><kbd aria-hidden="true">N</kbd></button>
         <button type="button" id="agents-pill" class="room-pill rp-agents" aria-pressed="true" aria-keyshortcuts="A" title="Agents (A)"><span class="rp-name">Agents</span> <span class="rp-count">0 working</span><kbd aria-hidden="true">A</kbd></button>
-        <button type="button" id="day-pill" class="room-pill rp-day" aria-pressed="false" aria-keyshortcuts="T" title="Today: the fleet's day as a water clock (T)"><span class="rp-name">Today</span><kbd aria-hidden="true">T</kbd></button>
+        <button type="button" data-phone id="day-pill" class="room-pill rp-day" aria-pressed="false" aria-keyshortcuts="T" title="Today: the fleet's day as a water clock (T)"><span class="rp-name">Today</span><kbd aria-hidden="true">T</kbd></button>
       </nav>
       <button type="button" id="ci-open" popovertarget="ci" data-phone hidden>CI</button>
       <button type="button" id="backlog-open" popovertarget="backlog" data-phone hidden></button>
@@ -93,9 +93,9 @@
       </div>
       <div class="side-ctl">
         <nav class="ranges" aria-label="Time range">
-          <button type="button" data-range="day" aria-pressed="true">Whole day</button>
-          <button type="button" data-range="rush">Lock rush</button>
-          <button type="button" data-range="recent">Last 2 hours</button>
+          <button type="button" data-phone data-range="day" aria-pressed="true">Whole day</button>
+          <button type="button" data-phone data-range="rush">Lock rush</button>
+          <button type="button" data-phone data-range="recent">Last 2 hours</button>
         </nav>
         <p class="replay" id="wc-replay" role="status" hidden></p>
       </div>
@@ -344,8 +344,8 @@
   <div id="room-toast" class="room-toast" role="status" aria-live="polite" hidden></div>
   <nav id="phone-tabs" class="phone-tabs" aria-label="Views">
     <button type="button" data-view="needs" aria-pressed="false"><span class="pt-name">Needs you</span> <span class="pt-count">0</span></button>
-    <button type="button" data-view="agents" aria-pressed="true"><span class="pt-name">Agents</span> <span class="pt-count">0</span></button>
-    <button type="button" data-view="day" aria-pressed="false"><span class="pt-name">Today</span></button>
+    <button type="button" data-phone data-view="agents" aria-pressed="true"><span class="pt-name">Agents</span> <span class="pt-count">0</span></button>
+    <button type="button" data-phone data-view="day" aria-pressed="false"><span class="pt-name">Today</span></button>
   </nav>
 </body>
 </html>

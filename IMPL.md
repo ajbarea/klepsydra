@@ -1,38 +1,32 @@
-# IMPL: #656 water clock, step 3: the view (branch feat/water-clock-656)
+# IMPL: #680 Today on the phone wall (branch fix/today-served-680, PR #681)
 
-Issue: https://github.com/ajbarea/klepsydra/issues/656 (design = SEELE pick C).
-Steps: 1 mockups (#660), 2 day log (#662), both merged; 3 this view, PR #676.
+#656 done: #660, #662, #676 merged. #680: PR #681 reviewed clean, NOT YET MERGED.
 
-## Slice
-Streams ported into the wall as **Today** (pill, key T, phone tab): rivers per
-agent from the day log and the cards, Dial's Needs-you pool (amber, face, wait,
-Answer opens the terminal), Vessel's shipped totals, ?at= replay (and a click
-on the hours), 5-minute folding past 6 h zoom, Gone still.
+## Done
+- Today's view-only buttons via viewButton() (data-phone); Answer stays el(); Today pill
+  alone in the phone header; Agents/Today tabs at phone width.
+- Today's controls 44 px under one query `(max-width: 600px), (pointer: coarse)` shared by
+  wall.css and clock.js (touchMQ, TOUCH); the app's own wall keeps its layout.
+- The phone example serves $KLEPSYDRA_DIR/day.json; the phone suite opens Today on the
+  real server.
+- Flakes fixed: #676's Unpin focus check (1 in 10), the phone suite's gauge bar measured
+  with the backlog line still up (2 in 3). Filed #684 (ERR_NETWORK_CHANGED timeouts).
+- Review: r5 code-review medium + Opus reader, then 2 fresh verify readers: mergeable, no
+  open Blocking/Should-fix; every new guard mutation-checked. CI green on 0b157a2.
+- App built from 0b157a2 (tree = merged tree; main still 1ab4612), installed 12:21,
+  live-checked at 390 and 1920 from :8318; shots + README pushed to fleet-briefing (829876e).
+- #681 touches neither #672 nor #678.
 
-## Done (12-01/02)
-- src/fleet/day.js (pure model + tests: sha ships, branch_ships attributed to
-  the session on that branch by then), clock.js (renderer), clock.css, wall.html
-  section, rooms.js third view, wall.js feed (day_subscribe from the first
-  opening; /day.json on the phone; scripts/fixtures/day-demo.json with ?demo).
-- Phone cut gains `in_pane`.
-- Browser case water_clock 22/22 (loop, held keys, layout E door, dry bed,
-  shared voice, pane-less ask, focus sweep, replay label; each mutation-checked).
-- JS suite 651/0; rooms suite 104/0; wall suite: the 11 Start-panel failures are
-  main's (#669), the rest pass.
-
-## Next (12-02)
-- Review: r1-r4 fixed with mutation-checked tests; r5 (the ceiling): span invariant
-  fixed (pending), identity after the snapshot deferred to #678; last-fix
-  verify pass next.
-- Then CI green, merge #676; build-windows.sh (touch src-tauri sources first:
-  stale cargo cache, friction 12-02), stop exe, installer /S, start; live 1920
-  shot of Today from :8318 (Today pill), frame check in the installed app
-  (#water-clock data-frames); shots README line; fleet done.
-- Live: #662 installed 12-02 04:28 (app + fleet install --hooks + ci-watch
-  restart); the hook logs this session's commits and pushes.
+## Next
+- CI on this head: the push of 694657f fired no run (GitHub lost the event); the PR was
+  closed and reopened 17:55Z to retrigger. If still no run, push an empty commit.
+- On green: re-read #681 comments, `gh pr merge 681 --squash` (no attribution lines),
+  delete the branch; remove worktree .claude/worktrees/r5-681 (detached, no local edits).
+- Report to the orchestrator pane (`fleet send "$(cat ~/.local/state/fleet-orchestrator/orchestrator.pane)"`,
+  only when its prompt is empty), then `fleet done`. Follow-ups: #672, #678, #684.
 
 ## Verify
-- `node --test src/*.test.js`, `npm run lint`,
-  `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py water_clock`,
-  `uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py`,
-  `(cd src-tauri && cargo test -p klepsydra-fleet phone)`.
+- `node --test src/*.test.js` (651), `npm run -s lint`, `uvx ruff check scripts/`
+- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py water_clock` (29)
+- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py`
+  (98 pass; 5 fail as on main: #490, #266, #578)

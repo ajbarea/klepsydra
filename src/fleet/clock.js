@@ -40,11 +40,20 @@ const HEADLESS_ACC = "#d9c6a5";
 const COPILOT_ACC = "#a7a4a1";
 const GOLD = "#c9a24a";
 const reduceMQ = matchMedia("(prefers-reduced-motion: reduce)");
+// The phone wall draws Today's controls TOUCH px tall under this query (wall.css has the
+// same one): the rows make room for them exactly where they are drawn that tall.
+const touchMQ = matchMedia("(max-width: 600px), (pointer: coarse)");
+const TOUCH = 44;
+const touchSized = () => document.documentElement.classList.contains("served") && touchMQ.matches;
 // Wider than this, a minute is under a pixel: short spans fold into 5-minute strata.
 const FOLD_SPAN_S = 6 * 3600;
 
 const $ = (s) => root.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+// A button that only changes what the page shows (pin, fold, replay, unpin):
+// marked data-phone, so the phone wall shows it. The phone hides every other
+// button, so one that acts (Answer) is made with el() and stays off it.
+const viewButton = (cls, text) => { const b = el("button", cls, text); b.type = "button"; b.dataset.phone = ""; return b; };
 const hex = (h) => { const n = parseInt(h.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
@@ -296,7 +305,8 @@ function layout() {
     add({ kind: "gap", h: 6 });
     for (const l of S.headless.lanes) add({ kind: "lane", ref: l, key: l.key, h: S.phone ? 13 : 15, mode: 3 });
   }
-  add({ kind: "headless", ref: S.headless, key: "h", h: S.phone ? 86 : 116, mode: 1 });
+  // Room under the label for its Show runs button: TOUCH less its usual 26 px where it is that tall.
+  add({ kind: "headless", ref: S.headless, key: "h", h: (S.phone ? 86 : 116) + (touchSized() ? TOUCH - 26 : 0), mode: 1 });
   add({ kind: "gap", h: 8 });
   if (!S.phone) {
     // grow the rivers to fill the screen, so the day reads from across the room
@@ -381,8 +391,7 @@ function fillSide() {
       }
     } else if (row.kind === "river" || row.kind === "headless") {
       const r = row.ref;
-      const s = el("button", "src");
-      s.type = "button";
+      const s = viewButton("src");
       s.style.setProperty("--acc", r.accent);
       s.setAttribute("aria-pressed", String(S.pinned === r.key));
       s.dataset.key = r.key;
@@ -398,13 +407,14 @@ function fillSide() {
         const fc = r.famCount;
         t.append(el("span", "sub", `${r.runs.length} runs: ${fc.api} API jobs, ${fc.agy} agy, ${fc.copilot} Copilot`));
         // a sibling button, never nested in the pin button
-        const more = el("button", "more", S.expanded ? (S.phone ? "Fold" : "Fold runs") : (S.phone ? "Show" : `Show ${r.runs.length} runs`));
-        more.type = "button";
+        const more = viewButton("more", S.expanded ? (S.phone ? "Fold" : "Fold runs") : (S.phone ? "Show" : `Show ${r.runs.length} runs`));
         more.setAttribute("aria-expanded", String(S.expanded));
         more.setAttribute("aria-label", S.expanded ? "Fold the headless runs into one river" : `Show all ${r.runs.length} headless runs`);
         more.addEventListener("click", () => { S.expanded = !S.expanded; layout(); kick(); queueMicrotask(() => $("button.more")?.focus()); });
-        more.style.top = (row.y + row.h / 2 + (S.phone ? 26 : 22)) + "px";
-        s.style.paddingBottom = S.phone ? "26px" : "30px";
+        // Just under the label; at 44 px on touch, held inside the row.
+        const under = row.y + row.h / 2 + (S.phone ? 26 : 22);
+        more.style.top = (touchSized() ? Math.min(under, row.y + row.h - TOUCH - 6) : under) + "px";
+        s.style.paddingBottom = (touchSized() ? TOUCH + 4 : S.phone ? 26 : 30) + "px";
         more.dataset.focus = "more";
         queueMicrotask(() => { stage.append(more); sideEls.push(more); });
       } else {
@@ -1215,7 +1225,7 @@ function fillHeader() {
       btn.addEventListener("click", () => onAnswer(a.id, btn, note));
       box.append(btn, note);
     } else {
-      const btn = el("button", "answer is-quiet", "Show"); btn.type = "button"; btn.dataset.focus = "pool";
+      const btn = viewButton("answer is-quiet", "Show"); btn.dataset.focus = "pool";
       btn.title = a.rowKey === "h" ? "Pin the headless river" : `Pin ${a.name}'s river`;
       btn.disabled = !a.rowKey;
       btn.addEventListener("click", () => a.rowKey && pin(a.rowKey));
@@ -1256,7 +1266,7 @@ function fillHeader() {
   rp.replaceChildren(); // emptied when hidden too: a hidden button cannot take focus back
   if (replaying) {
     rp.replaceChildren(el("span", null, "Replaying "), el("b", null, hm(now)));
-    const back = el("button", null, "Return to now"); back.type = "button"; back.dataset.focus = "replay"; back.dataset.focusNext = "plot";
+    const back = viewButton(null, "Return to now"); back.dataset.focus = "replay"; back.dataset.focusNext = "plot";
     back.addEventListener("click", () => onReplay(null));
     rp.append(back);
   }
@@ -1350,7 +1360,7 @@ function fillDetail() {
   }
   if (r.coarse || r.kind === "headless") ship.append(el("span", null, r.kind === "headless" ? "agy and Copilot runs show only start and end" : "Only start and end are known for this engine"));
   mid.append(ship);
-  const x = el("button", "x", "✕"); x.type = "button"; x.title = "Unpin"; x.setAttribute("aria-label", "Unpin"); x.dataset.focus = "unpin";
+  const x = viewButton("x", "✕"); x.title = "Unpin"; x.setAttribute("aria-label", "Unpin"); x.dataset.focus = "unpin";
   x.dataset.focusNext = "src:" + S.pinned;
   x.addEventListener("click", () => pin(null));
   box.append(mid, x);
@@ -1571,6 +1581,8 @@ function frame(ts) {
 }
 document.addEventListener("visibilitychange", () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; lastT = 0; } else kick(); });
 reduceMQ.addEventListener("change", kick);
+// Today's controls are taller under touchMQ: a pointer or width change across it lays the rows out again.
+touchMQ.addEventListener("change", () => { if (S.win && !root.hidden) { layout(); kick(); } });
 let rz = 0;
 addEventListener("resize", () => { if (!S.win || root.hidden) return; cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { layout(); kick(); }); });
 
