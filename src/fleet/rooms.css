@@ -117,6 +117,8 @@ body[data-layout="E"] .needs-body {
   padding: var(--space-6) var(--space-8) 96px;
 }
 body[data-layout="E"] .ny-head { align-items: center; }
+/* The bar's menus (the gear's view) drop below its foot, where the panel stands. */
+body[data-layout="E"][data-view="needs"] .bar { z-index: 31; }
 body[data-layout="E"] .ny-row { grid-template-columns: auto minmax(0, 1fr) auto; padding-block: var(--space-3); align-items: center; }
 body[data-layout="E"] .ny-item :is(.ny-detail, .ny-more, .ny-links, .ny-copy) { display: none; }
 body[data-layout="E"] .ny-item .ny-title { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -185,7 +187,7 @@ body[data-layout="E"] .ny-focus-card .ny-more { display: block; }
   .phone-tabs button[data-view="needs"].is-amber .pt-count { color: var(--needs-ink); }
   body { padding-bottom: 72px; }
   body[data-view="needs"] :is(#wall, #empty, .limits, #queue-file) { display: none !important; }
-  body[data-layout="E"] .needs-room { position: relative; inset: auto; width: auto; border-left: 0; box-shadow: none; padding: var(--space-5) var(--space-5) 96px; background: transparent; }
+  body[data-layout="E"] :is(.needs-room, .needs-room[data-mode="overlay"]) { position: relative; inset: auto; width: auto; border-left: 0; box-shadow: none; padding: var(--space-5) var(--space-5) 96px; background: transparent; }
   body[data-layout="E"] .needs-body { height: auto; overflow: visible; padding: 0; }
   .needs-resize, .needs-close, .needs-tab { display: none !important; }
   .needs-room { padding: var(--space-5) var(--space-5) 96px; }

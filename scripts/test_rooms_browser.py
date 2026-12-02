@@ -529,6 +529,44 @@ def flow_e(run, browser, port, needs):
     )
     page945.close()
 
+    # 9. Phone width (<= 640, not the phone app): Needs you is the page, fits it, and a tap on it never shuts it.
+    page450 = open_wall(browser, port, "E", 450, 900, needs)
+    page450.click("#needs-pill")
+    page450.wait_for_timeout(200)
+    page450.mouse.click(225, 880)
+    page450.wait_for_timeout(100)
+    ph = page450.evaluate("""() => {
+      const r = document.getElementById('needs-room');
+      return { view: document.body.dataset.view, w: Math.round(r.getBoundingClientRect().width),
+        shadow: getComputedStyle(r).boxShadow, hscroll: document.documentElement.scrollWidth > innerWidth };
+    }""")
+    run.check(ph["view"] == "needs" and ph["w"] <= 450 and ph["shadow"] == "none" and not ph["hscroll"],
+              "E at 450: Needs you fits the page, no overlay shadow, a tap below it keeps it open", ph)
+    page450.close()
+
+    # 10. Docked at 1920: the gear's menu opens over the panel, not under it.
+    pg = open_wall(browser, port, "E", 1920, 1080, needs)
+    pg.click("#needs-pill")
+    pg.wait_for_timeout(150)
+    pg.click(".gear summary")
+    pg.wait_for_timeout(100)
+    top = pg.evaluate("""() => {
+      const v = document.querySelector('.gear .view'); const b = v.getBoundingClientRect();
+      const p = document.getElementById('needs-room').getBoundingClientRect();
+      const x = Math.max(b.left, p.left) + 4, y = b.top + Math.min(b.height, 40) / 2;
+      return { overlaps: b.right > p.left && b.bottom > p.top, onTop: v.contains(document.elementFromPoint(x, y)) };
+    }""")
+    run.check(top["overlaps"] and top["onTop"], "E docked: the gear's menu paints over Needs you", top)
+    pg.close()
+
+    # 11. Nothing needs you: opening the panel focuses its title.
+    pe = open_wall(browser, port, "E", 1920, 1080, "# Needs you\n")
+    pe.click("#needs-pill")
+    pe.wait_for_timeout(150)
+    run.check(pe.evaluate("document.activeElement?.id") == "needs-title", "E with nothing waiting: focus goes to the title",
+              pe.evaluate("document.activeElement?.id"))
+    pe.close()
+
 
 def capture_amber_shots(browser, port, needs, out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)

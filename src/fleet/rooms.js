@@ -450,7 +450,7 @@ export function createRooms({
       if (view === "needs") panel.open(false);
       else panel.close(focusTo ?? needsPill);
     }
-    if (view === "needs" && focus) focusRow(focusKey) ?? panel?.title?.focus({ preventScroll: true }) ?? room.focus({ preventScroll: true });
+    if (view === "needs" && focus && !focusRow(focusKey)) ((layout === "E" && panel?.title) || room).focus({ preventScroll: true });
   }
 
   function focusRow(key) {
@@ -720,6 +720,8 @@ export function createRooms({
       tab,
       edge: edge ?? undefined,
       active: () => layout === "E",
+      // At phone width Needs you is the whole page, not an overlay: a tap on it never shuts it.
+      dismissOutside: () => matchMedia("(min-width: 641px)").matches,
       persistView: false,
       wireButton: false,
       saveWidth: savePanelWidth,

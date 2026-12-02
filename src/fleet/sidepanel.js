@@ -150,13 +150,14 @@ const store = (key, value) => {
  * `-resize`, `-smaller`, `-reset`, `-larger`, `-full`, `-close` and `-live`.
  * `active()` says whether the panel is currently acting as an edge panel;
  * `persistView` keeps the view across loads; `wireButton` wires clicks on
- * `button`; `saveWidth(w)` persists width to `prefs.json`; `returnTo()` is
+ * `button`; `saveWidth(w)` persists width to `prefs.json`; `dismissOutside()`
+ * says whether a pointerdown outside a region overlay shuts it; `returnTo()` is
  * where focus goes when closed (Close, Esc, the button); `onOpen()`, `onShut()`,
  * `onLayout()`, and `onResized()` run at those lifecycle points.
  */
 export function createSidePanel({
   name, dialog, button, tab, edge = createEdge(), returnTo = () => button,
-  active = () => true, persistView = true, wireButton = true, saveWidth = () => {},
+  active = () => true, persistView = true, wireButton = true, saveWidth = () => {}, dismissOutside = () => true,
   onOpen = () => {}, onShut = () => {}, onLayout = () => {}, onResized = () => {},
 }) {
   const isDialog = typeof dialog.showModal === "function";
@@ -315,7 +316,7 @@ export function createSidePanel({
     });
   } else {
     document.addEventListener("pointerdown", (e) => {
-      if (!active() || view === "shut" || dialog.dataset.mode !== "overlay") return;
+      if (!active() || view === "shut" || dialog.dataset.mode !== "overlay" || !dismissOutside()) return;
       if (dialog.contains(e.target) || button.contains(e.target)) return;
       if (e.target.closest?.(".bar, #room-toast, dialog[open], [popover]:popover-open, [role='menu']:not([hidden])")) return;
       setView("shut", returnTo());
