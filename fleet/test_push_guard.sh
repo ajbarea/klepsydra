@@ -317,7 +317,7 @@ reach() { # NAME COMMAND: run from @X@, reaching another worktree @O@: denied, @
   local o=$work/r-$1-o x=$work/r-$1-x
   git -C "$r" worktree add -q -b "r-$1-o" "$o" feat; git -C "$r" worktree add -q -b "r-$1-x" "$x" feat
   local c=${2//@O@/$o}; c=${c//@X@/$x} # placeholders no temp folder name can hold
-  check "  $2: denied, the other worktree unguarded" "$(has "$(gate "$(pl "$c" "$x")")" 'reaches the worktree') $(hp "$o")" "yes unset"
+  check "  $2: denied, the other worktree unguarded" "$(has "$(gate "$(pl "$c" "$x")")" 'does not run') $(hp "$o")" "yes unset"
 }
 reach g1 '{ cd @O@; } | cat; git push'
 reach g2 'cd @O@ || cd @X@; git push'
@@ -338,6 +338,15 @@ for c in "cd $work/wt2 & git push" "timeout 5 cd $work/wt2; git push" "coproc cd
   check "a cd the walk cannot place is denied beside a push: $c" "$(has "$(gate "$(pl "$c" "$r")")" 'cannot be told')" "yes"
 done
 check "  a push sent to the background with no cd is not" "[$(gate "$(pl 'git push &' "$work/wt2")")]" "[]"
+for c in "{ cd $work/wt2; } | cat; git push" "echo | while read l; do cd $work/wt2; done; git push" "if cd $work/wt2; then :; fi | cat; git push"; do
+  check "a cd inside a compound command is denied beside a push: $c" "$(has "$(gate "$(pl "$c" "$r")")" 'cannot be told')" "yes"
+done
+for c in "cd $work/wt2 && git push origin HEAD:x &>/dev/null" "cd $work/wt2 && git commit -q --allow-empty -m 'fix parse() (#3)' && git push" "cd $work/wt2 && git commit -q --allow-empty -m 'drop the old function guard (unused)' && git push"; do
+  check "an ordinary worker push is not denied: $c" "[$(gate "$(pl "$c" "$r")")]" "[]"
+done
+git -C "$r" worktree add -q -b w20 "$work/wt20" feat
+check "a wrapper named by its path is still a wrapper: /usr/bin/flock -c" \
+  "[$(gate "$(pl "/usr/bin/flock -o $work/l -c 'cd $work/wt20 && git push'" "$r")")] $(hp "$work/wt20")" "[] $(git -C "$work/wt20" rev-parse --absolute-git-dir)/fleet-hooks"
 check "  a push from the main checkout gets the main-checkout reason" "$(has "$(gate "$(pl 'git push' "$r")")" 'not a linked git worktree')" "yes"
 check "  a reached folder that is no worktree is passed over" "[$(gate "$(pl "(cd $work/home && true) && git push" "$work/wt2")")]" "[]"
 for c in 'eval cd /tmp; git push' 'env -C /tmp git push' 'sudo -D /tmp git push'; do

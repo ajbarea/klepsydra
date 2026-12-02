@@ -263,6 +263,12 @@ def scan(s, i=0, inner=False, subs=None, scripts=None, pos=None):
             if heredocs:
                 raise Unclosed
             return out, i + 1
+        elif c == "&" and s[i + 1:i + 2] == ">":  # &>FILE, &>>FILE: a redirection
+            flush()
+            i += 1
+            while i < n and s[i] == ">":
+                i += 1
+            skip = True
         elif c in ";&|()":
             if inner:
                 depth += {"(": 1, ")": -1}.get(c, 0)
@@ -388,9 +394,9 @@ def head(c):
             i += 2  # function NAME { / coproc NAME {: the name runs nothing
         elif w in RESERVED:
             i += 1
-        elif re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", w) or w in WRAP:
-            wrapped = wrapped or w in WRAP
-            lockfile = lockfile or w == "flock"
+        elif re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", w) or os.path.basename(w) in WRAP:
+            wrapped = wrapped or os.path.basename(w) in WRAP
+            lockfile = lockfile or os.path.basename(w) == "flock"
             i += 1
         elif lockfile and not w.startswith("-"):
             lockfile = False  # flock FILE COMMAND: the file runs nothing
@@ -500,13 +506,11 @@ GIT_VALUED = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-pr
 # Variables that point git at another repository or other config, so another hooks path.
 GIT_ENV = {"GIT_DIR", "GIT_WORK_TREE", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
 NAMES_PUSH = re.compile(r"\bgit\b.*\bpush\b", re.S)
-# A function defined in the command: its body's cd runs only when it is called.
-DEFINES = re.compile(r"(^|[;&|(\s])(function\s+[\w.:-]+|[\w.:-]+\s*\(\s*\))\s*[{(]")
 # Shapes whose cd the walk cannot place, denied beside a push rather than modelled.
 UNPLACED = {
     "bg": "a command runs in the background (&) beside a cd, so the folder the push runs in cannot be told",
     "wrapped": "a cd runs under a wrapper or coproc, so the folder the push runs in cannot be told",
-    "func": "a function defined here holds a cd, so the folder the push runs in cannot be told",
+    "compound": "a cd runs inside { }, if, while, until, for or case's body, so the folder the push runs in cannot be told",
 }
 # Every folder a cd, pushd, popd or git -C in the command reaches, however the
 # shell scopes it. Another linked worktree among them denies the call (the
@@ -609,8 +613,10 @@ def pushes(s, cwd, depth=0):
             if "$" in c[i] or SUB in c[i]:
                 if "push" in args and "git" in c[i].lower():
                     found.append((cur, UNKNOWN_CMD))
-            elif word in ("cd", "pushd", "popd") and (set(c[:i]) & (WRAP - {"command", "builtin"}) or "coproc" in c[:i]):
+            elif word in ("cd", "pushd", "popd") and ({os.path.basename(w) for w in c[:i]} & (WRAP - {"command", "builtin"}) or "coproc" in c[:i]):
                 seen.add("wrapped")  # timeout cd X, coproc cd X: never the shell's own folder
+            elif word in ("cd", "pushd", "popd") and set(c[:i]) & RESERVED:
+                seen.add("compound")  # { cd X; } | cat, while ...; do cd X; done | ...
             elif word in ("cd", "pushd"):
                 seen.add("cd")
                 rest = [a for a in args if a == "-" or not a.startswith("-")]
@@ -656,9 +662,8 @@ def pushes(s, cwd, depth=0):
 
     walk(ws, cwd, True)
     if found:
-        if "cd" in seen and DEFINES.search(s):
-            seen.add("func")
-        for shape in ("wrapped", "func") + (("bg",) if "cd" in seen else ()):
+        # A function body's cd is a cd in { } (compound) or in ( ) (scoped).
+        for shape in ("wrapped", "compound") + (("bg",) if "cd" in seen else ()):
             if shape in seen:
                 found.insert(0, (cwd, UNPLACED[shape]))
     return found
