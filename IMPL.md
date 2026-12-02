@@ -1,7 +1,6 @@
-# IMPL: #680 Today on the phone wall (PR #681)
+# IMPL: #680 Today on the phone wall (branch fix/today-served-680, PR #681)
 
-#656 done: #660, #662, #676 merged. #680 done: #681 merged 12-02, app installed and
-checked live at 390 and 1920 from :8318 (fleet-briefing shots/2026-12-02).
+#656 done: #660, #662, #676 merged. #680: PR #681 reviewed clean, NOT YET MERGED.
 
 ## Done
 - Today's view-only buttons via viewButton() (data-phone); Answer stays el(); Today pill
@@ -11,11 +10,20 @@ checked live at 390 and 1920 from :8318 (fleet-briefing shots/2026-12-02).
 - The phone example serves $KLEPSYDRA_DIR/day.json; the phone suite opens Today on the
   real server.
 - Flakes fixed: #676's Unpin focus check (1 in 10), the phone suite's gauge bar measured
-  with the backlog line still up (2 in 3).
+  with the backlog line still up (2 in 3). Filed #684 (ERR_NETWORK_CHANGED timeouts).
+- Review: r5 code-review medium + Opus reader, then 2 fresh verify readers: mergeable, no
+  open Blocking/Should-fix; every new guard mutation-checked. CI green on 0b157a2.
+- App built from 0b157a2 (tree = merged tree; main still 1ab4612), installed 12:21,
+  live-checked at 390 and 1920 from :8318; shots + README pushed to fleet-briefing (829876e).
+- #681 touches neither #672 nor #678.
 
 ## Next
-- #672 (day log reads every repo a Bash call names), #678 (sessions keep their identity
-  after they leave the snapshot), #684 (ERR_NETWORK_CHANGED timeouts in the browser suites).
+- CI on this head: the push of 694657f fired no run (GitHub lost the event); the PR was
+  closed and reopened 17:55Z to retrigger. If still no run, push an empty commit.
+- On green: re-read #681 comments, `gh pr merge 681 --squash` (no attribution lines),
+  delete the branch; remove worktree .claude/worktrees/r5-681 (detached, no local edits).
+- Report to the orchestrator pane (`fleet send "$(cat ~/.local/state/fleet-orchestrator/orchestrator.pane)"`,
+  only when its prompt is empty), then `fleet done`. Follow-ups: #672, #678, #684.
 
 ## Verify
 - `node --test src/*.test.js` (651), `npm run -s lint`, `uvx ruff check scripts/`
