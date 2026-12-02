@@ -178,6 +178,74 @@ PRs, their median age and the Opus review rounds: the verdict comments
 clean", "Clean"), or the highest round one of them names. A first pass by agy
 or Copilot is not one. The rule: when an engine's PRs in an area average
 2 or more Opus rounds, that area routes to Opus directly.
+### Review handoff: the reviewer is the branch's only writer (#596)
+
+A free-engine worker that opened a PR kept pushing rebases and commits to it
+while an Opus reviewer was fixing it (#538, #539): the reviewer's push was
+rejected, and a force push would have dropped the worker's commit. So:
+
+1. **Guard on.** Before a free engine (agy, Copilot) runs a shell command
+   that runs `git push`, its pre-tool hook (`hooks/klepsydra-pr-gate.sh`) reads
+   the command as bash splits it and runs `fleet push-guard install` in each
+   worktree a push runs in, unless the guard is on there already: the call's
+   own folder moved by each `cd`, `pushd`, `popd` and `git -C` before the push
+   (agy pushes as `cd <worktree> && git push` from a folder that is no repo),
+   a `cd` inside `( )` or a pipe ending with it. The push must run in a linked
+   worktree (never a repo's main checkout), and a call that also reaches
+   another linked worktree is denied, so the guard never lands in a worktree
+   the worker does not push from. Each main checkout the call reaches (its own
+   folder included) gets the guard as well: a push the walk places wrongly then
+   still runs where the guard is. A `cd` the walk cannot place (sent to the
+   background with `&`, under a wrapper such as `timeout`, inside `{ }` or a
+   loop) is denied beside a push.
+   That sets `core.hooksPath` for that worktree only
+   (`git config --worktree`) to a hooks folder in the worktree's own git folder,
+   whose `pre-push` runs the guard and then the repo's own `pre-push`; the
+   repo's other hooks are wrapped in. The call is denied, with the reason, when
+   the guard cannot be on where the push runs: a folder only a variable or a
+   substitution names, one that is no worktree yet, a `git` named by a variable,
+   a folder moved where the guard cannot follow (`eval cd`, `env -C`, `sudo -D`),
+   or a push that would get round the guard (`--no-verify`, `-c core.hooksPath`,
+   `GIT_DIR`, `--git-dir`, a script piped to a shell). The worker does nothing.
+2. **Handoff.** The reviewer, on taking a PR up, runs
+   `fleet push-guard handoff <PR> -R <owner/repo>`: it makes or refreshes the
+   `in-review` label (`gh label create --force`) and adds it to the PR. Claude
+   sessions have no such hook, so the reviewer's own worktree stays unguarded.
+3. **Refusal.** git hands the `pre-push` hook the remote branches a push would
+   update, however the push was spelled (`HEAD`, `src:dst`, `-u`, `-o X`,
+   several refspecs, a deletion). For each one on a GitHub remote the guard asks
+   `gh pr list --head <branch> --state open`, and refuses the push when an open
+   PR carries `in-review`. When it cannot ask (no `gh`, an error, no answer in
+   `FLEET_PUSH_GUARD_TIMEOUT` seconds, default 30) it refuses too.
+4. **Reviewer.** The reviewer works in its own worktree, which has no guard,
+   fetches before every push, and pushes with
+   `--force-with-lease=<branch>:<sha it read>`. Removing the label gives the
+   branch back to the worker.
+
+The guard is a client-side hook: it stops a worker that follows its brief, not
+one set on getting round it (another clone, an `export GIT_DIR` earlier in the
+command). A push not spelled as one (a git alias, a make target, a script)
+installs nothing. `git worktree add` copies the guard's hooks path into a
+worktree made from a guarded one; the hook runs the guard only from its own
+worktree's hooks folder, so such a copy (a reviewer's worktree) stays unguarded.
+With a hooks path set, `pre-commit install` refuses in a guarded worktree.
+A guarded main checkout asks GitHub on every push and refuses when it cannot;
+a reviewer who pushes from one sheds the guard with
+`git config --worktree --unset core.hooksPath`. Not followed: a script sourced
+beside the push (`. go.sh`), a cd that fails before a relative one that lands in
+a sibling repo, a submodule reached by a cd (its install is refused, so the
+call is denied). `install` sets `extensions.worktreeConfig` in the
+repo's shared config; Antigravity IDE and libgit2 before 1.8 have choked on it
+([report](https://discuss.ai.google.dev/t/antigravity-agent-becomes-unresponsive-in-repositories-with-extensions-worktreeconfig-in-git-config/137358)),
+while the agy CLI runs there. It checks PRs on the repo it
+pushes to, so a push to a fork's branch is not checked against the upstream PR.
+Each client hook a git command runs has a wrapper that finds the repo's hook as
+it runs (POSIX sh, reading the folder install found while no git config file
+changed: about 1.5 ms a hook), so a hook or hooks path the repo adds later is
+followed; only `reference-transaction` and `post-index-change`, which fire on
+every ref or index write, need `install` again once the repo adds them. It refuses to install in a bare repo with worktrees
+(`core.bare=true` in the shared config), where a per-worktree hooks path would
+break every worktree.
 
 ## Two modes, one interface
 
