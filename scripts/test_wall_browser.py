@@ -4906,7 +4906,9 @@ def water_clock(wall):
             "all rivers": page.evaluate("document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]').length"),
             "ranges": page.evaluate(shown, "#water-clock .ranges button:not([hidden])"),
         }
-        wall.check(tabs == {"needs": 0, "agents": 1, "day": 1} and got["rivers"] == got["all rivers"] > 3 and got["ranges"] >= 2,
+        # Wide, Today's pill alone (it toggles back): one pill fits the tally's row.
+        want = {"needs": 0, "agents": 1, "day": 1} if width < 600 else {"needs": 0, "agents": 0, "day": 1}
+        wall.check(tabs == want and got["rivers"] == got["all rivers"] > 3 and got["ranges"] >= 2,
                    f"served at {width}: Today's tab, river labels and ranges show; Needs you stays off the phone", got)
         page.close()
 

@@ -197,3 +197,5 @@ body[data-layout="E"] .ny-focus-card .ny-more { display: block; }
   .room-toast { bottom: 84px; }
   .ny-keys { display: none; }
 }
+/* The phone wall shows no Needs you tab (it serves no Needs you file): two tabs fill the row. */
+.served .phone-tabs { grid-template-columns: 1fr 1fr; }

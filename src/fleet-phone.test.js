@@ -146,15 +146,19 @@ test("on the phone only the intended data-phone actions show", () => {
   };
   assert.deepEqual(
     phone.map(label).sort(),
-    ["backlog-open", "ci-open", "close", "health-open", "look", "play", "range:day", "range:recent", "range:rush", "room-pill rp-agents", "room-pill rp-day", "tab:agents", "tab:day", "unfold"],
-    "only the portrait, close, reply, full-text, CI, backlog, fleet-health and view controls (Agents, Today and its ranges) act on the phone",
+    ["backlog-open", "ci-open", "close", "health-open", "look", "play", "range:day", "range:recent", "range:rush", "room-pill rp-day", "tab:agents", "tab:day", "unfold"],
+    "only the portrait, close, reply, full-text, CI, backlog, fleet-health and view controls (Today, its ranges, and the phone's Agents tab) act on the phone",
   );
   // Needs you reads a file the phone server does not serve: its pill and tab stay off the phone.
   for (const b of buttons.filter((x) => /id="needs-pill"|data-view="needs"/.test(x))) assert.doesNotMatch(b, /data-phone/);
-  // Today's own buttons only look (pin, range, replay, unpin); its Answer opens a terminal and is not the phone's.
+  // Today's buttons: every one it makes is listed here, so a new one fails
+  // until someone decides whether it only looks (viewButton, on the phone) or
+  // acts (el, off it). Answer opens a terminal: the app's, never the phone's.
   const clock = read("src/fleet/clock.js");
-  assert.match(clock, /if \(tag === "button"\) e\.dataset\.phone = "";/);
-  assert.match(clock, /const btn = el\("button", "answer", "Answer"\);[^\n]*\n\s*delete btn\.dataset\.phone;/);
+  assert.match(clock, /const viewButton = \(cls, text\) => \{ const b = el\("button", cls, text\); b\.type = "button"; b\.dataset\.phone = ""; return b; \};/);
+  assert.deepEqual([...clock.matchAll(/el\("button", ("[^"]*"|null)/g)].map((m) => m[1]), ['"answer"'], "only Answer is a plain button");
+  assert.deepEqual([...clock.matchAll(/viewButton\(("[^"]*"|null)/g)].map((m) => m[1]), ['"src"', '"more"', '"answer is-quiet"', "null", '"x"']);
+  assert.doesNotMatch(clock, /createElement\("button"\)|dataset\.phone = ""[^;]*;[^\n]*answer"/);
   for (const action of ['id="new-session"', 'class="jump"', 'class="clear"', 'class="menu"', 'data-act="interrupt"', 'data-act="end"', 'class="undo"', 'class="end-confirm"', 'id="ledger-open"', 'class="chip"']) {
     const b = buttons.find((x) => x.includes(action));
     assert.ok(b, `${action} found`);
