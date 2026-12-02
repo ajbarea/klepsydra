@@ -316,6 +316,7 @@ export function createSidePanel({
     });
   } else {
     document.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || !e.isPrimary) return; // as a backdrop: the main button, one pointer
       if (!active() || view === "shut" || dialog.dataset.mode !== "overlay" || !dismissOutside()) return;
       if (dialog.contains(e.target) || button.contains(e.target)) return;
       if (e.target.closest?.(".bar, #room-toast, dialog[open], [popover]:popover-open, [role='menu']:not([hidden])")) return;
@@ -326,8 +327,14 @@ export function createSidePanel({
         ev.preventDefault();
         ev.stopPropagation();
       };
+      const disarm = () => {
+        document.removeEventListener("click", swallow, { capture: true });
+        document.removeEventListener("pointercancel", disarm, { capture: true });
+      };
       document.addEventListener("click", swallow, { capture: true, once: true });
-      setTimeout(() => document.removeEventListener("click", swallow, { capture: true }), 700);
+      // A press that never becomes a click (a touch pan) takes nothing with it.
+      document.addEventListener("pointercancel", disarm, { capture: true, once: true });
+      setTimeout(disarm, 700);
     });
   }
   wide.addEventListener("change", () => {

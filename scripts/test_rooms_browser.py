@@ -147,10 +147,21 @@ STATE = """() => {
 }"""
 
 
-def open_wall(browser, port, layout, width, height, needs, scheme="dark", panel_widths=None):
+def calmed(v):
+    """The snapshot with no session blocked: needs_you and error read as working."""
+    if isinstance(v, dict):
+        return {k: ("working" if k == "status" and x in ("needs_you", "error") else calmed(x)) for k, x in v.items()}
+    if isinstance(v, list):
+        return [calmed(x) for x in v]
+    return v
+
+
+def open_wall(browser, port, layout, width, height, needs, scheme="dark", panel_widths=None, calm=False):
     fixture = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
     at = fixture.pop("at")
     snapshot = shifted(fixture, int(time.time()) - at)
+    if calm:
+        snapshot = calmed(snapshot)
     page = browser.new_page(viewport={"width": width, "height": height}, color_scheme=scheme, reduced_motion="reduce")
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -166,7 +177,8 @@ def open_wall(browser, port, layout, width, height, needs, scheme="dark", panel_
     )
     page.goto(f"http://127.0.0.1:{port}/src/wall.html")
     page.wait_for_function("document.querySelectorAll('#wall > .card').length > 0")
-    page.wait_for_function("document.querySelector('#needs-pill .rp-count').textContent !== '0'")
+    if not calm:
+        page.wait_for_function("document.querySelector('#needs-pill .rp-count').textContent !== '0'")
     page.wait_for_timeout(300)
     page.snapshot = snapshot
     page.errors = errors
@@ -531,6 +543,11 @@ def flow_e(run, browser, port, needs):
                   "E at 945: a click on a dimmed card's link shuts Needs you and opens nothing", hit)
         page945.click("#needs-pill")
         page945.wait_for_timeout(200)
+        # A right-click is no backdrop click: the overlay stays, and arms nothing.
+        page945.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, button="right")
+        page945.wait_for_timeout(100)
+        run.check(page945.evaluate("document.body.dataset.view") == "needs",
+                  "E at 945: a right-click on the dimmed wall leaves Needs you open", page945.evaluate("document.body.dataset.view"))
     else:
         run.check(False, "E at 945: the demo wall has a card link to click", box)
     page945.keyboard.press("Escape")
@@ -558,6 +575,14 @@ def flow_e(run, browser, port, needs):
     run.check(ph["view"] == "needs" and ph["w"] <= 450 and ph["shadow"] == "none" and not ph["hscroll"],
               "E at 450: Needs you fits the page, no overlay shadow, a tap below it keeps it open", ph)
     page450.close()
+
+    # Nothing waiting (no ask, no blocked session): opening the panel focuses its title.
+    pe = open_wall(browser, port, "E", 1920, 1080, "# Needs you\n", calm=True)
+    pe.click("#needs-pill")
+    pe.wait_for_timeout(150)
+    got = pe.evaluate("[document.querySelector('#needs-pill .rp-count').textContent, document.activeElement?.id]")
+    run.check(got == ["0", "needs-title"], "E with nothing waiting: focus goes to the title", got)
+    pe.close()
 
 
 
