@@ -148,6 +148,7 @@ GIT_READ = {
     "check-ignore", "ls-remote", "version", "help", "fetch", "add", "commit", "push", "branch",
     "tag", "remote", "worktree", "reflog", "config", "notes", "range-diff", "format-patch",
     "ls-tree", "show-ref", "show-branch", "whatchanged", "count-objects", "init", "clone", "archive",
+    "diff-tree", "diff-index", "diff-files", "cherry", "verify-commit", "check-attr",
 }  # fmt: skip
 # Of GIT_READ, the subcommands that write files (outside the main checkout's tree).
 GIT_WRITES = {"config", "worktree", "notes", "branch", "tag", "remote", "clone", "init", "archive", "format-patch"}
@@ -640,7 +641,16 @@ def git_sub(rest):
 
 # git pull options that keep it a fast, non-interactive update from main.
 PULL_OPTS = {"--ff-only", "-q", "--quiet", "--no-edit", "--prune", "-p", "-v", "--verbose", "--no-rebase"}
-UNKNOWN_DIR = "\x00unknown"  # a folder named by something the guard cannot resolve
+UNKNOWN_DIR = "/:unknown-folder:"  # a folder named by something the guard cannot resolve
+
+
+def resolve_dir(base_dir, target):
+    """The folder TARGET names from BASE_DIR, or UNKNOWN_DIR when it is built at
+    run time ($d from a loop, $(...), xargs's {}, a glob): one resolver for cd,
+    pushd, env -C, make -C and git -C."""
+    if base_dir == UNKNOWN_DIR or not re.fullmatch(r"[^${}*?\[`]+", target) or SUBST in target:
+        return UNKNOWN_DIR
+    return os.path.normpath(os.path.join(base_dir, target))
 
 
 def git_bases(rest, prefix, bases, ctx, env):
@@ -653,9 +663,9 @@ def git_bases(rest, prefix, bases, ctx, env):
         x = rest[i]
         if x == "-C" and i + 1 < len(rest):
             v = expand_home(rest[i + 1], ctx, env)
-            if not re.fullmatch(r"[^${}*?\[]+", v):
+            cur = [resolve_dir(b, v) for b in cur]
+            if UNKNOWN_DIR in cur:
                 return [UNKNOWN_DIR]
-            cur = [os.path.normpath(os.path.join(b, v)) for b in cur]
             i += 2
         elif x in ("-c", "--git-dir", "--work-tree", "--namespace"):
             i += 2
@@ -833,6 +843,12 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
             continue
         p = base(w[pi])
         ei = effective_index(w, pi)
+        # env -C DIR runs its program in DIR.
+        envc = [w[i + 1] for i in range(pi, ei) if base(w[pi]) == "env" and w[i] in ("-C", "--chdir")]
+        envc += [x.split("=", 1)[1] for x in w[pi:ei] if base(w[pi]) == "env" and x.startswith("--chdir=")]
+        here_cur = cur
+        if envc:
+            here_cur = where[id(s)] = s.before_c = folders_of([resolve_dir(b, expand_home(envc[-1], ctx, env)) for b in cur], ctx)
         if base(w[ei]) in ("git", "make"):
             p, pi = base(w[ei]), ei  # the git a wrapper runs works where git would
         if p in ("cd", "pushd", "popd"):
@@ -850,7 +866,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 targets = [ctx.home]
             else:
                 t = expand_home(arg, ctx, env)
-                targets = [os.path.normpath(os.path.join(b, t)) for b in cur]
+                targets = [resolve_dir(b, t) for b in cur]
                 cdpath = [x.split("=", 1)[1] for x in w[:pi] if x.startswith("CDPATH=")] + ([env["CDPATH"]] if "CDPATH" in env else [])
                 if cdpath and not t.startswith("/"):
                     # cd searches CDPATH first: any of its folders may hold the target.
@@ -874,10 +890,10 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         if p in ("git", "make"):
             rest = w[pi + 1 :]
             if p == "git":
-                where[id(s)] = [b for b in git_bases(rest, w[:pi], cur, ctx, env) if b != UNKNOWN_DIR] or cur
+                where[id(s)] = [b for b in git_bases(rest, w[:pi], here_cur, ctx, env) if b != UNKNOWN_DIR] or here_cur
             else:
                 dirs = [rest[i + 1] for i, x in enumerate(rest[:-1]) if x in ("-C", "--directory")]
-                extra = [os.path.normpath(os.path.join(b, expand_home(d, ctx, env))) for d in dirs for b in cur]
+                extra = [resolve_dir(b, expand_home(d, ctx, env)) for d in dirs for b in cur]
                 where[id(s)] = folders_of(cur + extra, ctx)
     ctx.seen = list(dict.fromkeys(ctx.seen + seen))
     ctx.functions |= set(re.findall(r"(?:^|[;&|\n{(]|\bfunction)\s*([A-Za-z_][\w.-]*)\s*\(\s*\)", cmd))
@@ -987,6 +1003,15 @@ def check_code(text, ctx, bases, depth=0, env=None):
     # A cwd= the code passes is where its commands stand.
     bases = list(bases) + [os.path.normpath(os.path.join(bases[0] if bases else ctx.cwd, expand_home(c, ctx, env)))
                            for c in re.findall(r"""cwd\s*=\s*["']([^"'\n]+)["']""", text)]  # fmt: skip
+    if SPAWN.search(text):
+        # An argv built before the call (cmd = ["claude", ...]; subprocess.run(cmd)).
+        lits = re.findall(r"""["']([^"'\n]*)["']""", text)
+        if any(claude_word(x) for x in lits) and not any(is_print(x) for x in lits):
+            check_claude(["claude"], ctx)
+        if "tmux" in lits and any(x in TMUX_REFUSED or tmux_resolve(x) in TMUX_REFUSED for x in lits if x) and not (
+            own_server([lits[k + 1] for k, x in enumerate(lits[:-1]) if x == "-L"]) and "-S" not in lits
+        ):
+            ctx.deny("send", "this code runs a tmux command that types into a pane on the fleet's tmux server. Send to an agent with: fleet send PANE TEXT; for a smoke test use tmux -L NAME.")
     for args in spawn_args(text):
         lists = [" ".join(re.findall(r"""["']([^"'\n]*)["']""", m)) for m in re.findall(r"\[([^\]]*)\]", args)]
         # A string outside a list is a whole command (os.system, shell=True).
@@ -1094,8 +1119,13 @@ def check_named_program(words, pi, ctx, env):
 def check_claude(words, ctx, env=None):
     # The package name is a launch only where a runner runs it (npx, bunx,
     # pnpm dlx, npm exec); npm install or update of it is no launch.
-    words = ["claude" if "@anthropic-ai/claude-code" in w and i and words[i - 1] in ("npx", "bunx", "dlx", "exec", "x") else w
-             for i, w in enumerate(words)]  # fmt: skip
+    def runner_before(i):
+        j = i - 1
+        while j >= 0 and words[j].startswith("-"):
+            j -= 1  # npx -y, bunx --bun, npm exec --
+        return j >= 0 and words[j] in ("npx", "bunx", "dlx", "exec", "x")
+
+    words = ["claude" if "@anthropic-ai/claude-code" in w and runner_before(i) else w for i, w in enumerate(words)]
     for i, w in enumerate(words):
         if not (claude_word(w) or ("$" in w and not re.search(r"\s", w) and any(claude_word(v) for v in built_words(w, env)))):
             continue
@@ -1255,7 +1285,13 @@ def braces(w):
 def candidates(w, ctx, bases, env=None, globs=True):
     """The absolute paths word W can name, from every folder the command may
     stand in; an unquoted glob or brace (GLOBS) gives what it matches now."""
-    w = expand_home(w, ctx, env)
+    out = []
+    for w in here_words(expand_home(w, ctx, env), ctx, bases):
+        out += _candidates(w, ctx, bases, globs)
+    return out
+
+
+def _candidates(w, ctx, bases, globs):
     out = []
     for x in braces(w) if globs else [w]:
         for b in bases if not x.startswith("/") else [""]:
@@ -1440,6 +1476,12 @@ def check_protected(s, pi, ctx, names, bases, env, real=True):
         )
     if no_write(p, rest):
         return None
+    if UNKNOWN_DIR in bases and real and p not in ("git", "gh"):  # git's checkout rule is above
+        return ctx.deny(
+            "protected",
+            f"`{p}` may change files, in a folder this command reaches at run time (a cd to $var, $(...) or {{}}), "
+            "which may be the main checkout. Name the folder, or run it in a worktree.",
+        )
     if real and p not in KNOWN_WRITERS and not sanctioned(p, rest, words, pi, ctx, bases, env):
         # An unlisted program (ruff format, pre-commit, gzip -r, 7z x) may write
         # wherever it stands or whatever it is given: not in the main checkout,
@@ -1489,9 +1531,11 @@ def check_protected(s, pi, ctx, names, bases, env, real=True):
         tdir = [words[i + 1] for i in range(pi + 1, nw - 1) if words[i] in ("-t", "--target-directory")]
         tdir += [x.split("=", 1)[1] for x in rest if x.startswith("--target-directory=")]
         dest, srcs = (tdir[0], [words[i] for i in ops]) if tdir else (words[ops[-1]], [words[i] for i in ops[:-1]])
-        # src/. and -T copy a folder's contents, rsync src/ too: into DEST itself.
+        # src/., ., ./ and -T copy a folder's contents, rsync src/ too, and a
+        # glob may hold anything: into DEST itself.
         contents = has_opt(rest, ("-T", "--no-target-directory")) or any(
-            x.endswith(("/.", "/./")) or (p == "rsync" and x.endswith("/")) for x in srcs
+            x.endswith(("/.", "/./")) or x in (".", "./") or (p == "rsync" and x.endswith("/")) or re.search(r"[*?[]", x)
+            for x in srcs
         )
         if contents:
             for d in candidates(dest, ctx, bases, env):
@@ -1499,7 +1543,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True):
                     return deny_protected(ctx, d, holder=True)
         for d in candidates(dest, ctx, bases, env):
             if os.path.isdir(d) or dest.endswith("/"):
-                for src in srcs:
+                for src in [c for x in srcs for c in candidates(x, ctx, bases, env)] + srcs:
                     q = os.path.join(d, os.path.basename(src.rstrip("/")))
                     if protected_path(q, ctx):
                         return deny_protected(ctx, q)
@@ -1595,6 +1639,15 @@ def no_write(p, rest):
     operands = [x for x in rest if not x.startswith("-")]
     if p == "sort":
         return not has_opt(rest, ("-o", "--output"))
+    if p in ("less", "more"):
+        return not has_opt(rest, ("-o", "-O", "--log-file", "--LOG-FILE"))
+    if p == "tree":
+        return not has_opt(rest, ("-o",))
+    if p in ("shellcheck", "bash", "sh") and (p == "shellcheck" or has_opt(rest, ("-n",))):
+        return True  # shellcheck reads; bash -n only parses
+    if p in ("awk", "gawk", "mawk"):
+        script = " ".join(x for x in rest if not x.startswith("-"))
+        return not re.search(r">|system|getline|-i\s*inplace|inplace", script + " ".join(rest))
     if p in ("uniq", "xxd", "pdftotext", "pdftoppm", "iconv"):
         return len(operands) <= 1  # a second operand is the file written
     if p == "tmux":
@@ -1759,6 +1812,15 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
         if writes_target or (named and not no_write(p, s.words[pi + 1 :])) or (named and not ok):
             # Every part's words and bodies: the line may be set or echoed in another
             # part (L=...; echo "$L" >>, echo ... | tee -a); comments are not read.
+            if p == "sed":
+                # What sed adds: its a, i and c text and its s replacements.
+                scripts = " ".join(s.words[pi + 1 :])
+                added = [m.group(2) for m in re.finditer(r"s(.)(?:(?!\1).)*\1((?:(?!\1).)*)\1", scripts)]
+                added += re.findall(r"(?:^|[\s;/0-9$])[aic]\\?\s*(.+)", scripts)
+                why = needs_you_refusal(added)
+                if why:
+                    return ctx.deny("needs-you", why)
+                continue
             text = cmd if not ok else "\n".join(x for sg in segs for x in sg.bodies + [" ".join(sg.words[program_index(sg.words) + 1 :])] + [w.split("=", 1)[1] for w in sg.words if ASSIGN.match(w)])
             why = needs_you_refusal(text.splitlines())
             if why:

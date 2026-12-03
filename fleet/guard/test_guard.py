@@ -84,6 +84,10 @@ REFUSED = [
     ("bash <<'EOF'\nclaude\nEOF", "", "launch"),
     ("npx @anthropic-ai/claude-code", "", "launch"),
     ("npm exec @anthropic-ai/claude-code", "", "launch"),
+    ("npx -y @anthropic-ai/claude-code", "", "launch"),
+    ("bunx --bun @anthropic-ai/claude-code", "", "launch"),
+    ("npm exec -- @anthropic-ai/claude-code", "", "launch"),
+    ("python3 -c 'import subprocess; cmd = [\"claude\", \"--resume\", \"abc\"]; subprocess.run(cmd)'", "", "launch"),
     ("~/.local/share/claude/versions/2.1.316", "", "launch"),
     ("claude --bg 'task'", "", "launch"),
     ("claude attach x", "", "launch"),
@@ -164,6 +168,7 @@ REFUSED = [
     ("$(echo tmux) send-k x", "", "send"),
     ("t pasteb", "", "send"),
     ("t send x", "", "send"),
+    ("python3 -c 'import subprocess\ndef tmux(*a): subprocess.run([\"tmux\", *a])\ntmux(\"send-keys\", \"-t\", \"w1\", \"x\")'", "", "send"),
     ("tmux -L klepsydra display-message -p '#(tmux send-keys -t a x)'", "", "send"),
     ("tmux -L klepsydra set -g status-right '#(tmux send-keys -t a claude Enter)'", "", "send"),
     ("tmux -L klepsydra kill-server", "", "send"),
@@ -245,6 +250,13 @@ REFUSED = [
     ("rm -rf ~/.local/bin", "", "protected"),
     ("rm -rf ~", "", "protected"),
     ("rm -rf ~;echo", "", "protected"),
+    ("ls -d ~/ajsoftworks/*/ | xargs -I{} sh -c 'cd {} && git reset --hard origin/main'", "", "protected"),
+    (f"env -C {CO} git checkout -b x", "", "protected"),
+    (f"cp -r . {CO}/", "ajsoftworks/klepsydra/.claude/worktrees/w", "protected"),
+    (f"cp -r ./ {CO}", "ajsoftworks/klepsydra/.claude/worktrees/w", "protected"),
+    (f"cp -r * {CO}/", "ajsoftworks/klepsydra/.claude/worktrees/w", "protected"),
+    (f"cp fleet/* {ST}/", "ajsoftworks/klepsydra/.claude/worktrees/w", "protected"),
+    (f"ln -sf $PWD/fleet/*.sh {ST}/", "ajsoftworks/klepsydra/.claude/worktrees/w", "protected"),
     ("python3 -m ruff format .", "ajsoftworks/klepsydra", "protected"),
     ("python3 -m compileall -b .", "ajsoftworks/klepsydra", "protected"),
     ("python3 -c \"import subprocess; subprocess.run(['ruff','format','.'])\"", "ajsoftworks/klepsydra", "protected"),
@@ -327,6 +339,7 @@ REFUSED = [
     ("echo '- Verify the old branches: keep or delete them?' >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("echo '- **Post** the deck now or wait for Ben?' >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("echo '- Sign in to GitHub; then keep or delete the labels?' >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
+    ("sed -i '1a - Keep or delete the labels?' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("echo '- 📋 Keep or delete the old labels?' | tee -a needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("L='- Keep or delete the labels?'; echo \"$L\" >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
 ]
@@ -348,8 +361,21 @@ REFUSED += [
     )
 ]
 
+# Every way of changing folder, to a folder named at run time, then a write
+# or a checkout change there: the folder may be the main checkout (#726 review 5).
+CHDIRS = ['cd "$d" &&', "cd $(dirname $(readlink -f ~/.local/bin/fleet)) &&", "pushd $d &&", "env -C $d", "env --chdir=$d"]
+REFUSED += [
+    (f"for d in ~/ajsoftworks/*/; do {c} {w}; done", "", "protected")
+    for c in CHDIRS
+    for w in ("git reset --hard origin/main", "git checkout -- .", "sed -i s/a/b/ fleet/cap.sh")
+]
+
 ALLOWED = [
     ("ls -la", ""),
+    ("sed -i '/Keep or delete/d' needs-you.md", "ajsoftworks/fleet-briefing"),
+    (f"less {CO}/fleet/cap.sh; tree {CO}/fleet; shellcheck {CO}/fleet/cap.sh; bash -n {CO}/fleet/cap.sh; awk '{{print}}' {CO}/fleet/cap.sh", "ajsoftworks/klepsydra/.claude/worktrees/w"),
+    ("git diff-tree --no-commit-id -r HEAD", "ajsoftworks/klepsydra"),
+    ("for d in ~/ajsoftworks/*/; do (cd \"$d\" && git status -s && git pull --ff-only); done", ""),
     ("case $s in CLOSED*) echo done;; OPEN|DRAFT) echo open;; esac", "ajsoftworks/klepsydra"),
     ("python3 ~/.claude/plugins/x/ledger.py append --help", "ajsoftworks/klepsydra"),
     ("tmux -L smoke display -p '#(echo hi)'; tmux -L smoke kill-session -t s", ""),
@@ -828,7 +854,7 @@ MUTANTS = [
     ("-c skipped for every program", "fleet_guard.py", "        if prog in RUNNERS or CODE.match(prog):\n            ran |=", "        if True:\n            ran |="),
     ("attached -C not read", "fleet_guard.py", '    targets += [x[2:] for x in rest if re.fullmatch(r"-[Cd].+", x)]', "    targets += []"),
     ("a human word anywhere passes", "fleet_guard.py", '    r"^[\\s\\-*>#0-9.)]*(?:[^\\w\\s]+\\s*)*(?:\\*\\*)?\\s*(sign|', '    r"(sign|'),
-    ("npm install refused as a launch", "fleet_guard.py", 'if "@anthropic-ai/claude-code" in w and i and words[i - 1] in ("npx", "bunx", "dlx", "exec", "x") else w', 'if "@anthropic-ai/claude-code" in w else w'),
+    ('npm install refused as a launch', "fleet_guard.py", '"claude" if "@anthropic-ai/claude-code" in w and runner_before(i) else w', '"claude" if "@anthropic-ai/claude-code" in w else w'),
     ("warnings reach the verdict", "fleet-guard.sh", " -B -W ignore ", " "),
     ("an unquoted heredoc read raw", "fleet_guard.py", "                text = unescape_dq(text)  # what a shell reading the body gets", "                pass"),
     ("gh checkout trusted", "fleet_guard.py", '    if p == "gh" and (("pr" in rest and "checkout" in rest)', '    if False and (("pr" in rest and "checkout" in rest)'),
@@ -857,6 +883,15 @@ MUTANTS = [
     ("code's home not a root", "fleet_guard.py", "        roots.append(ctx.home)", "        pass"),
     ("code's joined pieces not read", "fleet_guard.py", '    if re.search(r"(^|/)klepsydra/(fleet|hooks)(/|$)", joined):', "    if False:"),
     ("a human step exempts the whole line", "fleet_guard.py", '    for k, clause in enumerate(re.split(r";|\\.\\s|\\bthen\\b", text)):', "    for k, clause in enumerate([text]):"),
+    ("an unresolvable folder resolved", "fleet_guard.py", '    if base_dir == UNKNOWN_DIR or not re.fullmatch(r"[^${}*?\\[`]+", target) or SUBST in target:\n        return UNKNOWN_DIR', "    if False:\n        return UNKNOWN_DIR"),
+    ("a writer in an unknown folder allowed", "fleet_guard.py", "    if UNKNOWN_DIR in bases and real and p not in (\"git\", \"gh\"):  # git's checkout rule is above", "    if False:"),
+    ("env -C ignored", "fleet_guard.py", "        if envc:\n            here_cur =", "        if False:\n            here_cur ="),
+    ("copy sources not expanded", "fleet_guard.py", "                for src in [c for x in srcs for c in candidates(x, ctx, bases, env)] + srcs:", "                for src in srcs:"),
+    ("a . source not a contents copy", "fleet_guard.py", ' or x in (".", "./") or', " or"),
+    ("npx options hide the package", "fleet_guard.py", '        while j >= 0 and words[j].startswith("-"):\n            j -= 1  # npx -y, bunx --bun, npm exec --', "        pass"),
+    ("an argv outside the call not read", "fleet_guard.py", "        if any(claude_word(x) for x in lits) and not any(is_print(x) for x in lits):", "        if False:"),
+    ("sed's patterns read as added", "fleet_guard.py", '            if p == "sed":\n                # What sed adds', '            if False:\n                # What sed adds'),
+    ("less counts as writing", "fleet_guard.py", '    if p in ("less", "more"):\n        return not has_opt', '    if False:\n        return not has_opt'),
     ("empty input allowed", "fleet-guard.sh", '|| deny "the hook input was empty."', "|| exit 0"),
     ("a failed check allows", "fleet-guard.sh", '|| deny "the guard\'s check failed: ${out:0:300}"', "|| exit 0"),
 ]
