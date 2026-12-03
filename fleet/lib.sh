@@ -2565,20 +2565,20 @@ state_line() { # now sid old new
 # processes count: a tmux server keeps the command line of the first session it
 # started, and a grep can name an id too. Fails when no Claude Code runs there.
 pane_claude() { # PANE
-  local info pid a prev="" argv=() kids=()
+  local info pid a prev="" pc_argv=() pc_kids=()
   info=$(t display-message -p -t "$1" '#{pane_id} #{pane_dead} #{pane_pid}' 2>/dev/null) || return 1
   [[ $info == "$1 0 "* ]] || return 1
   pid=${info##* }
   [[ $pid =~ ^[0-9]+$ ]] || return 1
-  { mapfile -d '' -t argv <"${FLEET_PROC:-/proc}/$pid/cmdline"; } 2>/dev/null || return 1
-  a=${argv[0]-} a=${a##*/} a=${a#-}
+  { mapfile -d '' -t pc_argv <"${FLEET_PROC:-/proc}/$pid/cmdline"; } 2>/dev/null || return 1
+  a=${pc_argv[0]-} a=${a##*/} a=${a#-}
   if [[ $SHELLS == *" $a "* ]]; then
-    { read -r -a kids <"${FLEET_PROC:-/proc}/$pid/task/$pid/children"; } 2>/dev/null
-    (( ${#kids[@]} == 1 )) && [[ ${kids[0]} =~ ^[0-9]+$ ]] || return 1
-    { mapfile -d '' -t argv <"${FLEET_PROC:-/proc}/${kids[0]}/cmdline"; } 2>/dev/null || return 1
+    { read -r -a pc_kids <"${FLEET_PROC:-/proc}/$pid/task/$pid/children"; } 2>/dev/null
+    (( ${#pc_kids[@]} == 1 )) && [[ ${pc_kids[0]} =~ ^[0-9]+$ ]] || return 1
+    { mapfile -d '' -t pc_argv <"${FLEET_PROC:-/proc}/${pc_kids[0]}/cmdline"; } 2>/dev/null || return 1
   fi
-  [[ ${argv[0]-} == claude || ${argv[0]-} == */claude ]] || return 1
-  for a in "${argv[@]:1}"; do
+  [[ ${pc_argv[0]-} == claude || ${pc_argv[0]-} == */claude ]] || return 1
+  for a in "${pc_argv[@]:1}"; do
     [[ ($prev == --session-id || $prev == --resume) && $a =~ $UUID_RE ]] && { printf '%s' "$a"; return 0; }
     prev=$a
   done

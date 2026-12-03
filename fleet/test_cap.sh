@@ -60,7 +60,7 @@ M = [
     ("send: a parked worker woken over the cap", '  cap_take "$1" "$2" "$3" || { CAP_WHY=full; return 1; }', '  :', "cap.sh"),
     ("wake: a worker still at its limit woken", '  if (( CAP_DUE > ${FLEET_NOW:-$(date +%s)} )); then CAP_WHY=limit; return 1; fi', '  :', "cap.sh"),
     ("fresh-now: a parked worker cleared over the cap", '  if ! cap_wake "$account" "$name" "$p"; then', '  if false; then', "fresh-now.sh"),
-    ("resume: tmux's order, not priority", '  for p in $(by_priority $panes); do one "$p"; done', '  for p in $panes; do one "$p"; done', "resume-at-reset.sh"),
+    ("resume: tmux's order, not priority", '  # shellcheck disable=SC2086 # one pane id a word\n  for p in $(by_priority $panes); do one "$p"; done', '  for p in $panes; do one "$p"; done', "resume-at-reset.sh"),
     ("back: asked into no slot", "&& ! back_held \"$pref_id\" && (( pref_slot )); then", "&& ! back_held \"$pref_id\"; then", "resume-at-reset.sh"),
     ("back: a stopped worker refused for a slot never carries on", "back_held \"$pref_id\" || (( !pref_slot )); }", "back_held \"$pref_id\"; }", "resume-at-reset.sh"),
     ("res: pruned outside the lock", "  cap_reservations prune >/dev/null\n", "", "cap.sh"),

@@ -1187,6 +1187,7 @@ pass() {
   panes=$(fleet_panes)
   # Highest priority first (#693): a worker that spills to the other account
   # takes its slot before a lower one does.
+  # shellcheck disable=SC2086 # one pane id a word
   for p in $(by_priority $panes); do one "$p"; done
   reap_browsers
   doctor_after_switch
