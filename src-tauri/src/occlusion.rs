@@ -37,6 +37,9 @@ pub struct Facts {
     pub shaped: bool,
     /// Cloaked by DWM: on another virtual desktop, or a suspended app.
     pub cloaked: bool,
+    /// One of this app's own windows: the gauge is transparent around its
+    /// strip, so the wall shows through it.
+    pub own: bool,
 }
 
 /// A layered window's attributes.
@@ -51,7 +54,7 @@ pub struct Layered {
 
 /// Whether a window with `f` hides what lies under its rectangle.
 pub fn hides(f: &Facts) -> bool {
-    if !f.visible || f.minimized || f.click_through || f.shaped || f.cloaked {
+    if !f.visible || f.minimized || f.own || f.click_through || f.shaped || f.cloaked {
         return false;
     }
     if (f.tool || f.popup) && !f.taskbar {
@@ -69,6 +72,15 @@ fn meet(a: Rect, b: Rect) -> Option<Rect> {
     let (l, t) = (a.x.max(b.x), a.y.max(b.y));
     let (r, btm) = (a.right().min(b.right()), a.bottom().min(b.bottom()));
     (l < r && t < btm).then(|| Rect::from_edges(l, t, r, btm))
+}
+
+/// What a window with a rectangular window region paints: its frame within
+/// the region's box, which is relative to the window's top-left `origin`.
+pub fn in_region(frame: Rect, origin: (i32, i32), region: Rect) -> Option<Rect> {
+    meet(
+        frame,
+        Rect::new(origin.0 + region.x, origin.1 + region.y, region.w, region.h),
+    )
 }
 
 /// What of `parts` (rectangles that do not overlap) `cover` leaves: each part
@@ -118,11 +130,13 @@ pub fn occluded() -> bool {
     false
 }
 
-/// The wall was just brought to the front (open_wall): it is seen until the
-/// tracker, woken by that foreground change, looks again.
+/// The wall was just brought to the front (open_wall): it counts as seen for
+/// `win::RAISING_MS`, while Windows raises it, so a look already due cannot
+/// hide the page open_wall just showed; the foreground change it causes, or
+/// the next second's look, then looks again.
 pub fn assume_seen() {
     #[cfg(windows)]
-    win::OCCLUDED.store(false, std::sync::atomic::Ordering::Relaxed);
+    win::assume_seen();
 }
 
 /// Watch window `wall` (its HWND) and call `changed` each time it becomes
@@ -136,11 +150,13 @@ pub fn watch(wall: isize, changed: impl Fn() + Send + 'static) {
 
 #[cfg(windows)]
 mod win {
-    use super::{covered, hides, Facts, Layered};
+    use super::{covered, hides, in_region, Facts, Layered};
     use crate::geometry::Rect;
-    use std::cell::Cell;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::cell::{Cell, RefCell};
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
     use windows::core::{BOOL, PWSTR};
     use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
     use windows::Win32::Graphics::Dwm::{
@@ -148,42 +164,65 @@ mod win {
     };
     use windows::Win32::Graphics::Gdi::{
         ClientToScreen, EnumDisplayMonitors, GetWindowRgnBox, COMPLEXREGION, HDC, HMONITOR,
+        SIMPLEREGION,
     };
     use windows::Win32::System::RemoteDesktop::{
         WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW,
         WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK,
     };
     use windows::Win32::System::Threading::GetCurrentProcessId;
-    use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
+    use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
     use windows::Win32::UI::WindowsAndMessaging::{
         DispatchMessageW, EnumWindows, GetAncestor, GetClassNameW, GetClientRect,
-        GetLayeredWindowAttributes, GetMessageW, GetWindowLongW, GetWindowRect, IsIconic,
-        IsWindowVisible, KillTimer, SetTimer, TranslateMessage, CHILDID_SELF, EVENT_OBJECT_CLOAKED,
-        EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE,
-        EVENT_OBJECT_STATECHANGE, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_DESKTOPSWITCH,
-        EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
-        EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, GA_ROOT, GWL_EXSTYLE, GWL_STYLE,
-        LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, LWA_COLORKEY, MSG, OBJID_WINDOW,
-        WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNTHREAD, WM_TIMER, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
-        WS_EX_TRANSPARENT, WS_POPUP,
+        GetLayeredWindowAttributes, GetMessageW, GetWindowLongW, GetWindowRect,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible, KillTimer, SetTimer, TranslateMessage,
+        CHILDID_SELF, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE,
+        EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_STATECHANGE, EVENT_OBJECT_UNCLOAKED,
+        EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
+        EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, GA_ROOT,
+        GWL_EXSTYLE, GWL_STYLE, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, LWA_COLORKEY, MSG,
+        OBJID_WINDOW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNTHREAD, WM_TIMER, WS_EX_LAYERED,
+        WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
     };
 
     pub static OCCLUDED: AtomicBool = AtomicBool::new(false);
     static STARTED: OnceLock<()> = OnceLock::new();
+    /// When assume_seen last ran, in ms from START (0: never).
+    static SEEN_AT: AtomicU64 = AtomicU64::new(0);
+    static START: OnceLock<Instant> = OnceLock::new();
 
-    /// The look after a window event waits this long, so a burst of events
-    /// (a window shown, focused and moved at once) costs one look.
+    /// The look after a window event, while the wall shows, waits this long,
+    /// so a burst of events (a window shown, focused and moved at once) costs
+    /// one look. While it is covered an event looks at once: what uncovers
+    /// it must draw without delay.
     const SETTLE_MS: u32 = 16;
-    /// And it looks every second whatever happens: a window moved by a
-    /// program raises no event this hooks, and a wall left hidden by a
-    /// missed event shows again within that second.
+    /// And it looks every second whatever happens: a missed event costs at
+    /// most that second.
     const EVERY_MS: u32 = 1000;
+    /// How long a wall open_wall raised counts as seen.
+    pub const RAISING_MS: u64 = 400;
+    /// A move or resize by hand that has not ended after this long (its end
+    /// event lost) no longer counts: occlusion would stay off for good.
+    const MOVE_LIMIT: Duration = Duration::from_secs(30);
 
     thread_local! {
         static WALL: Cell<isize> = const { Cell::new(0) };
         static SETTLE: Cell<usize> = const { Cell::new(0) };
-        /// A window is being moved or resized by hand: what it uncovers must draw.
-        static MOVING: Cell<bool> = const { Cell::new(false) };
+        /// A window is being moved or resized by hand, since then: what it uncovers must draw.
+        static MOVING: Cell<Option<Instant>> = const { Cell::new(None) };
+        static CHANGED: RefCell<Option<Box<dyn Fn() + Send>>> = const { RefCell::new(None) };
+        /// Location hooks on the processes whose windows cover the wall now: their
+        /// windows restored, snapped or moved by a program raise no other event.
+        static WATCHED: RefCell<HashMap<u32, HWINEVENTHOOK>> = RefCell::new(HashMap::new());
+    }
+
+    fn now_ms() -> u64 {
+        START.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
+    }
+
+    pub fn assume_seen() {
+        OCCLUDED.store(false, Ordering::Relaxed);
+        SEEN_AT.store(now_ms(), Ordering::Relaxed);
     }
 
     pub fn watch(wall: isize, changed: Box<dyn Fn() + Send>) {
@@ -198,20 +237,24 @@ mod win {
         }
     }
 
-    fn run(wall: isize, changed: Box<dyn Fn() + Send>) {
-        WALL.with(|w| w.set(wall));
+    fn hook(min: u32, max: u32, process: u32) -> HWINEVENTHOOK {
         // Out of context, the hooks call back on this thread, inside GetMessageW.
-        let hook = |min, max| unsafe {
+        unsafe {
             SetWinEventHook(
                 min,
                 max,
                 None,
                 Some(event),
-                0,
+                process,
                 0,
                 WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNTHREAD,
             )
-        };
+        }
+    }
+
+    fn run(wall: isize, changed: Box<dyn Fn() + Send>) {
+        WALL.with(|w| w.set(wall));
+        CHANGED.with(|c| *c.borrow_mut() = Some(changed));
         let hooks: Vec<HWINEVENTHOOK> = [
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
             (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
@@ -223,26 +266,20 @@ mod win {
             (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
         ]
         .into_iter()
-        .map(|(min, max)| hook(min, max))
-        .collect();
+        .map(|(min, max)| hook(min, max, 0))
         // Moves of this app's own windows (Split moves the wall); every
         // process's would wake this thread for each caret blink.
-        let own = unsafe {
-            SetWinEventHook(
-                EVENT_OBJECT_LOCATIONCHANGE,
-                EVENT_OBJECT_LOCATIONCHANGE,
-                None,
-                Some(event),
-                GetCurrentProcessId(),
-                0,
-                WINEVENT_OUTOFCONTEXT,
-            )
-        };
-        if hooks.iter().chain([&own]).any(|h| h.is_invalid()) {
+        .chain([hook(
+            EVENT_OBJECT_LOCATIONCHANGE,
+            EVENT_OBJECT_LOCATIONCHANGE,
+            unsafe { GetCurrentProcessId() },
+        )])
+        .collect();
+        if hooks.iter().any(|h| h.is_invalid()) {
             log::warn!("some window events will not reach the wall's occlusion watch; it still looks every second");
         }
         let every = unsafe { SetTimer(None, 0, EVERY_MS, None) };
-        look(&*changed);
+        look();
         let mut msg = MSG::default();
         // GetMessageW is -1 on an error and 0 on WM_QUIT.
         while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
@@ -251,9 +288,9 @@ mod win {
                 if msg.wParam.0 == settle {
                     SETTLE.with(|s| s.set(0));
                     let _ = unsafe { KillTimer(None, settle) };
-                    look(&*changed);
+                    look();
                 } else if msg.wParam.0 == every {
-                    look(&*changed);
+                    look();
                 }
                 continue;
             }
@@ -282,8 +319,8 @@ mod win {
         _at: u32,
     ) {
         match kind {
-            EVENT_SYSTEM_MOVESIZESTART => MOVING.with(|m| m.set(true)),
-            EVENT_SYSTEM_MOVESIZEEND => MOVING.with(|m| m.set(false)),
+            EVENT_SYSTEM_MOVESIZESTART => MOVING.with(|m| m.set(Some(Instant::now()))),
+            EVENT_SYSTEM_MOVESIZEEND => MOVING.with(|m| m.set(None)),
             EVENT_SYSTEM_DESKTOPSWITCH => {}
             // The rest name a window: only a top-level one itself, not a caret, cursor or control.
             _ => {
@@ -293,50 +330,122 @@ mod win {
                 }
             }
         }
-        settle();
-    }
-
-    /// Look at the wall now, and tell `changed` when that differs from before.
-    fn look(changed: &dyn Fn()) {
-        let now = is_covered(HWND(WALL.with(Cell::get) as *mut _));
-        if OCCLUDED.swap(now, Ordering::Relaxed) != now {
-            log::debug!(covered = now; "the wall's page {}", if now { "is covered" } else { "shows" });
-            changed();
+        if OCCLUDED.load(Ordering::Relaxed) {
+            look();
+        } else {
+            settle();
         }
     }
 
-    fn is_covered(wall: HWND) -> bool {
+    /// Look at the wall now, and tell the app when that differs from before.
+    fn look() {
+        let mut covering = Vec::new();
+        let now = is_covered(HWND(WALL.with(Cell::get) as *mut _), &mut covering);
+        follow(if now { &covering } else { &[] });
+        if OCCLUDED.swap(now, Ordering::Relaxed) != now {
+            log::debug!(covered = now; "the wall's page {}", if now { "is covered" } else { "shows" });
+            CHANGED.with(|c| {
+                if let Some(changed) = c.borrow().as_ref() {
+                    changed();
+                }
+            });
+        }
+    }
+
+    /// Hook the location changes of exactly the processes in `pids`.
+    fn follow(pids: &[u32]) {
+        WATCHED.with(|w| {
+            let mut w = w.borrow_mut();
+            w.retain(|pid, h| {
+                let keep = pids.contains(pid);
+                if !keep {
+                    let _ = unsafe { UnhookWinEvent(*h) };
+                }
+                keep
+            });
+            for &pid in pids {
+                if let std::collections::hash_map::Entry::Vacant(slot) = w.entry(pid) {
+                    let h = hook(
+                        EVENT_OBJECT_LOCATIONCHANGE,
+                        EVENT_OBJECT_LOCATIONCHANGE,
+                        pid,
+                    );
+                    if !h.is_invalid() {
+                        slot.insert(h);
+                    }
+                }
+            }
+        });
+    }
+
+    /// Whether the wall is covered; `covering` gets the processes of the windows over it.
+    fn is_covered(wall: HWND, covering: &mut Vec<u32>) -> bool {
         // Closed or minimized is page_seen's to judge; a move in progress may be uncovering it.
-        if MOVING.with(Cell::get)
+        let moving = MOVING.with(|m| match m.get() {
+            Some(at) if at.elapsed() > MOVE_LIMIT => {
+                log::warn!("a window move never reported its end; the occlusion watch looks again");
+                m.set(None);
+                false
+            }
+            at => at.is_some(),
+        });
+        let raising = {
+            let at = SEEN_AT.load(Ordering::Relaxed);
+            at != 0 && now_ms().saturating_sub(at) < RAISING_MS
+        };
+        if moving
+            || raising
             || !unsafe { IsWindowVisible(wall) }.as_bool()
             || unsafe { IsIconic(wall) }.as_bool()
         {
             return false;
         }
-        if locked() || cloaked(wall) {
+        if cloaked(wall) || locked() {
             return true;
         }
         let Some(page) = page(wall) else {
             return false;
         };
         let monitors = monitors();
-        let mut above = Vec::new();
-        let mut state = (wall, &mut above, false);
+        let mut state = Collect {
+            wall,
+            own: unsafe { GetCurrentProcessId() },
+            above: Vec::new(),
+            pids: Vec::new(),
+            reached: false,
+        };
         // Front to back; the callback stops at the wall itself.
         let _ = unsafe { EnumWindows(Some(collect), LPARAM(&mut state as *mut _ as isize)) };
         // Never reaching the wall means the list is not the wall's world: seen.
-        state.2 && covered(page, &monitors, above)
+        let covered = state.reached && covered(page, &monitors, state.above);
+        if covered {
+            state.pids.sort_unstable();
+            state.pids.dedup();
+            *covering = state.pids;
+        }
+        covered
+    }
+
+    struct Collect {
+        wall: HWND,
+        own: u32,
+        above: Vec<Rect>,
+        pids: Vec<u32>,
+        reached: bool,
     }
 
     unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
-        let (wall, above, reached) = unsafe { &mut *(data.0 as *mut (HWND, &mut Vec<Rect>, bool)) };
-        if hwnd == *wall {
-            *reached = true;
+        let c = unsafe { &mut *(data.0 as *mut Collect) };
+        if hwnd == c.wall {
+            c.reached = true;
             return BOOL(0);
         }
-        if hides(&facts(hwnd)) {
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        if hides(&facts(hwnd, pid == c.own)) {
             if let Some(r) = frame(hwnd) {
-                above.push(r);
+                c.above.push(r);
+                c.pids.push(pid);
             }
         }
         BOOL(1)
@@ -345,13 +454,14 @@ mod win {
     /// A window's facts, read cheapest first: once one fact rules it out
     /// (`hides` would say no whatever the rest), the rest are left unread.
     /// This runs for every window above the wall on every look.
-    fn facts(h: HWND) -> Facts {
+    fn facts(h: HWND, own: bool) -> Facts {
         let mut f = Facts {
-            visible: unsafe { IsWindowVisible(h) }.as_bool(),
+            own,
+            visible: !own && unsafe { IsWindowVisible(h) }.as_bool(),
             ..Facts::default()
         };
         f.minimized = f.visible && unsafe { IsIconic(h) }.as_bool();
-        if !f.visible || f.minimized {
+        if !hides(&f) {
             return f;
         }
         let ex = unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32;
@@ -444,6 +554,16 @@ mod win {
             unsafe { GetWindowRect(h, &mut r) }.ok()?;
         }
         let rect = Rect::from_edges(r.left, r.top, r.right, r.bottom);
+        // A rectangular window region paints only its box (a complex one never got here).
+        let mut rgn = RECT::default();
+        let rect = if unsafe { GetWindowRgnBox(h, &mut rgn) } == SIMPLEREGION {
+            let mut at = RECT::default();
+            unsafe { GetWindowRect(h, &mut at) }.ok()?;
+            let region = Rect::from_edges(rgn.left, rgn.top, rgn.right, rgn.bottom);
+            in_region(rect, (at.left, at.top), region)?
+        } else {
+            rect
+        };
         (rect.w > 0 && rect.h > 0).then_some(rect)
     }
 
@@ -516,6 +636,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_window_region_box_limits_what_the_window_covers() {
+        let frame = r(100, 100, 400, 300);
+        // A region box 10 px in from the window's top-left, 50 x 40: only that part paints.
+        assert_eq!(
+            in_region(frame, (100, 100), r(10, 10, 50, 40)),
+            Some(r(110, 110, 50, 40))
+        );
+        // The window's rect starts 8 px outside its DWM frame (the invisible border).
+        assert_eq!(in_region(frame, (92, 92), r(0, 0, 416, 316)), Some(frame));
+        assert_eq!(
+            in_region(frame, (100, 100), r(500, 0, 10, 10)),
+            None,
+            "a box outside the frame"
+        );
     }
 
     #[test]
@@ -637,6 +774,7 @@ mod tests {
                 cloaked: true,
                 ..plain
             },
+            Facts { own: true, ..plain },
             Facts {
                 layered: Some(None),
                 ..plain

@@ -996,13 +996,14 @@ def text_reads(wall, page, lane):
     what = "the lane's name and count or " if lane else ""
     wall.check(len(got) == want and max(got.values()) <= 24, f"nothing of him or his smoke under {what}the pill (alpha under each, of 255)", got)
     # The nameplate: where each box's glyphs lie (drawn magenta, with no shadow and no loop), then
+    # (in its box and 3 px around it, where a box that clips its own shadow would cut the ring)
     # in each frame the brightest pixel touching their strokes: a neighbour of a pixel the glyph
     # covers whole (as a contrast checker samples solid ink), itself outside the glyph's
     # antialiased fringe.
     texts = page.evaluate("""() => { const card = document.querySelector('video.loop').closest('.card');
       return ['name', 'epithet', 'task'].map((k) => { const e = card.querySelector('header .' + k); const r = e.getBoundingClientRect();
         return { k, color: getComputedStyle(e.matches('.epithet') ? e.querySelector('span') : e).color.match(/[0-9.]+/g).slice(0, 3).map(Number),
-                 box: [Math.floor(r.left), Math.floor(r.top), Math.ceil(r.width) + 1, Math.ceil(r.height) + 1] }; }); }""")
+                 box: [Math.floor(r.left) - 3, Math.floor(r.top) - 3, Math.ceil(r.width) + 7, Math.ceil(r.height) + 7] }; }); }""")
     probe = page.add_style_tag(content="header .laurel { visibility: hidden !important; }")
     mask = page.add_style_tag(content="header :is(.name, .epithet span, .task) { color: #f0f !important; text-shadow: none !important; } video.loop { visibility: hidden !important; }")
     glyphs = {}

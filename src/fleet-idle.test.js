@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { idleLoops, mayPlay, setLoop } from "./fleet/idle.js";
-import { idleLoop } from "./fleet/model.js";
+import { identity } from "./fleet/model.js";
 
 test("#388: a loop plays only on screen, in a shown page, with motion allowed, on an awake card", () => {
   for (const onScreen of [false, true])
@@ -166,27 +166,29 @@ const loopSlots = () => readdirSync(new URL("./fleet/themes/", import.meta.url))
   .filter((f) => f.endsWith(".json"))
   .flatMap((f) => {
     const theme = JSON.parse(readFileSync(new URL(`./fleet/themes/${f}`, import.meta.url), "utf8"));
-    return Object.values(theme.characters ?? {}).filter((c) => "idle" in c).map((c) => ({ theme: f, folder: theme.faces, face: c.face, idle: c.idle }));
+    return Object.entries(theme.characters ?? {}).filter(([, c]) => "idle" in c).map(([voice, c]) => ({ theme: f, cast: theme, voice, folder: theme.faces, face: c.face }));
   });
 
 test("#388: each character's loop is a file drop: three files beside its face and one idle key, checked here", () => {
   const slots = loopSlots();
   assert.ok(slots.length >= 1, "Hephaestus's at least");
-  for (const { theme, folder, face, idle } of slots) {
-    const at = (name) => new URL(`./fleet/faces/${folder}/${face}-${name}`, import.meta.url);
-    assert.ok(idleLoop(`x/${face}`, idle), `${theme} ${face}: idle is [x, y], each a fraction`);
+  for (const { theme, cast, voice, face } of slots) {
+    // The loop the wall builds for a card wearing this character (a placed head and idle both needed).
+    const { loop } = identity({ session_id: `slot-${voice}`, voice }, cast);
+    assert.ok(loop, `${theme} ${face}: a card of theirs gets a loop (head [x, y, r] and idle [x, y], each a fraction)`);
+    const at = (path) => new URL(`./${path}`, import.meta.url);
     // The CSS lays every loop out at 480 x 344 (wall.css --fig-w), and the 1x copy at half that.
-    for (const [file, size] of [["idle.webm", [480, 344]], ["idle-1x.webm", [240, 172]]]) {
-      assert.ok(existsSync(at(file)), `${face}-${file} is there`);
+    for (const [file, size] of [[loop.webm, [480, 344]], [loop.webm1x, [240, 172]]]) {
+      assert.ok(existsSync(at(file)), `${file} is there`);
       const webm = readFileSync(at(file));
       // A WebM audio track has an "A_" codec id (Matroska); VP9's alpha rides in BlockAdditions, flagged ALPHA_MODE (0x53C0) = 1.
-      assert.ok(webm.includes("V_VP9") && !/A_(OPUS|VORBIS|AAC|MPEG)/.test(webm.toString("latin1")), `${face}-${file}: VP9 only`);
-      assert.ok(webm.includes(Buffer.from([0x53, 0xc0, 0x81, 0x01])), `${face}-${file}: alpha`);
-      assert.deepEqual(webmSize(webm), size, `${face}-${file}: its size`);
+      assert.ok(webm.includes("V_VP9") && !/A_(OPUS|VORBIS|AAC|MPEG)/.test(webm.toString("latin1")), `${file}: VP9 only`);
+      assert.ok(webm.includes(Buffer.from([0x53, 0xc0, 0x81, 0x01])), `${file}: alpha`);
+      assert.deepEqual(webmSize(webm), size, `${file}: its size`);
     }
     // A WebP with alpha is VP8X with the alpha flag (0x10), or lossless VP8L.
-    assert.ok(existsSync(at("idle.webp")), `${face}-idle.webp is there`);
-    const webp = readFileSync(at("idle.webp"));
+    assert.ok(existsSync(at(loop.poster)), `${loop.poster} is there`);
+    const webp = readFileSync(at(loop.poster));
     const kind = webp.toString("latin1", 12, 16);
     assert.ok((kind === "VP8X" && (webp[20] & 0x10) !== 0) || kind === "VP8L", `${face}: poster with alpha (${kind})`);
   }
