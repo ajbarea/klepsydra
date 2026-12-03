@@ -27,6 +27,21 @@ check_stage() {
     echo "$dir is not empty and is not a klepsydra stage; refusing to mirror into it." >&2
     return 2
   fi
+  # A clone has a .git folder; a stage never does (a worktree's .git file is not copied).
+  if [[ -d $dir/.git ]]; then
+    echo "$dir is a git clone, not a stage; refusing to mirror into it." >&2
+    return 2
+  fi
+}
+
+# Refuses a repo and stage nested either way: rsync --delete would wipe the repo
+# from under itself, or copy the stage into itself. Both paths come resolved.
+check_nesting() { # REPO STAGE
+  local repo=$1 stage=$2
+  if [[ $stage/ == "$repo"/* || $repo/ == "$stage"/* ]]; then
+    echo "build-windows: the stage $stage and the repo $repo are nested; refusing." >&2
+    return 2
+  fi
 }
 
 # Returns the anchored PowerShell filter matching this stage folder on command lines.
@@ -108,11 +123,12 @@ run_powershell() {
 # Sourced by scripts/test_build_windows.sh for the check alone.
 [[ ${BASH_SOURCE[0]} != "$0" ]] && return 0
 
-repo=$(cd "$(dirname "$0")/.." && pwd)
+repo=$(cd "$(dirname "$0")/.." && pwd -P)
 stage_name=${KLEPSYDRA_STAGE:-klepsydra-build}
 stage_root=$(realpath -m -- "${KLEPSYDRA_STAGE_ROOT:-/mnt/c/Users/$USER}")
 stage="$stage_root/$stage_name"
 check_stage "$stage_name" "$stage" || exit 2
+check_nesting "$repo" "$stage" || exit 2
 
 # The Windows path of the stage, derived from the stage itself, never given.
 if [[ -n ${KLEPSYDRA_STAGE_ROOT:-} ]]; then
@@ -149,9 +165,14 @@ trap 'on_signal 143' TERM
 trap '[[ -n ${build_log:-} && -f $build_log ]] && rm -f "$build_log"' EXIT
 
 mkdir -p "$stage"
-# Everything except build output and VCS; target/ and node_modules/ stay put.
+# Checked again where it is used: nothing may have made the stage a link since.
+[[ -L $stage ]] && { echo "$stage is a symlink; refusing to mirror into it." >&2; exit 2; }
+# A .git file an older copy brought from a worktree points git at that worktree.
+[[ -f $stage/.git && ! -L $stage/.git ]] && rm -f -- "$stage/.git"
+# Everything except build output and VCS (a .git folder, or a worktree's .git
+# file); target/ and node_modules/ stay put.
 rsync -a --delete \
-  --exclude 'src-tauri/target/' --exclude 'node_modules/' --exclude '.git/' \
+  --exclude 'src-tauri/target/' --exclude 'node_modules/' --exclude '.git' \
   --exclude 'src/dev-fixture.json' --exclude 'src/dev-fleet.json' --exclude '.claude/' \
   "$repo"/ "$stage"/
 

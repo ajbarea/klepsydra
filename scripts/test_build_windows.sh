@@ -86,15 +86,54 @@ mkdir -p "$work/decoy/src-tauri" "$work/stage_root"
 touch "$work/decoy/src-tauri/Cargo.toml" "$work/decoy/keep-me"
 ln -s "$work/decoy" "$work/stage_root/klepsydra-build"
 rc_link=0
-timeout -k 2s 10s bash "$here/build-windows.sh" --check >/dev/null 2>&1 || rc_link=$?
+err_link=$(KLEPSYDRA_STAGE=klepsydra-build timeout -k 2s 10s bash "$here/build-windows.sh" --check 2>&1 >/dev/null) || rc_link=$?
 check "the build refuses a symlinked stage and leaves its target alone" "$rc_link $(ls "$work/decoy")" "2 keep-me
 src-tauri"
+check "the symlink refusal names the link" "$(grep -c 'is a symlink; refusing' <<<"$err_link")" 1
 rm "$work/stage_root/klepsydra-build"
+# A clone at the stage path is refused; a stage holding a worktree's old .git file is not.
+mkdir -p "$work/clone/.git" "$work/clone/src-tauri" "$work/gitfile/src-tauri"
+touch "$work/clone/src-tauri/Cargo.toml" "$work/gitfile/src-tauri/Cargo.toml"
+echo "gitdir: /nowhere" >"$work/gitfile/.git"
+check "refuses a git clone at the stage path" "$(verdict klepsydra-build "$work/clone")" 2
+check "accepts a stage holding an old .git file" "$(verdict klepsydra-build "$work/gitfile")" 0
+nesting() { check_nesting "$1" "$2" >/dev/null 2>&1; echo $?; }
+check "refuses a stage inside the repo" "$(nesting "$work/r" "$work/r/klepsydra-build")" 2
+check "refuses the repo inside the stage" "$(nesting "$work/s/klepsydra-build/k" "$work/s/klepsydra-build")" 2
+check "refuses the repo as the stage" "$(nesting "$work/s/klepsydra-build" "$work/s/klepsydra-build")" 2
+check "accepts sibling repo and stage" "$(nesting "$work/r" "$work/klepsydra-build")" 0
+check "accepts a stage whose path only starts with the repo's" "$(nesting "$work/r" "$work/r2/klepsydra-build")" 0
+# End to end: the build run from a repo that is its own stage refuses, and its files stay.
+nest=$work/nest/klepsydra-build-nest
+mkdir -p "$nest/scripts" "$nest/src-tauri"
+cp "$here/build-windows.sh" "$nest/scripts/"
+touch "$nest/src-tauri/Cargo.toml" "$nest/my-work.txt"
+rc_nest=0
+KLEPSYDRA_STAGE_ROOT=$work/nest KLEPSYDRA_STAGE=klepsydra-build-nest timeout -k 2s 10s bash "$nest/scripts/build-windows.sh" --check >/dev/null 2>&1 || rc_nest=$?
+check "the build refuses a repo that is its own stage and keeps its files" "$rc_nest $(ls "$nest" | tr '\n' ' ')" "2 my-work.txt scripts src-tauri "
+# The copy drops an old .git file a worktree build left, so git in the stage never reaches the worktree.
+mkdir -p "$work/stage_root/klepsydra-build-gitfile/src-tauri"
+touch "$work/stage_root/klepsydra-build-gitfile/src-tauri/Cargo.toml"
+echo "gitdir: /nowhere" >"$work/stage_root/klepsydra-build-gitfile/.git"
+KLEPSYDRA_STAGE=klepsydra-build-gitfile timeout -k 2s 10s bash "$here/build-windows.sh" --check >/dev/null 2>&1
+check "the copy leaves no .git in the stage" "$(ls -A "$work/stage_root/klepsydra-build-gitfile" | grep -cx '.git')" 0
+# A link made after the check, where the build creates the stage, is still refused before rsync.
+mkdir -p "$work/mkbin"
+cat >"$work/mkbin/mkdir" <<EOF
+#!/usr/bin/env bash
+[[ \${*: -1} == */klepsydra-build-race ]] && exec ln -s "$work/decoy" "\${*: -1}"
+exec /bin/mkdir "\$@"
+EOF
+chmod +x "$work/mkbin/mkdir"
+rc_race=0
+KLEPSYDRA_STAGE=klepsydra-build-race PATH="$work/mkbin:$PATH" timeout -k 2s 10s bash "$here/build-windows.sh" --check >/dev/null 2>&1 || rc_race=$?
+check "a stage turned into a link after the check is refused before rsync" "$rc_race $(ls "$work/decoy")" "2 keep-me
+src-tauri"
 
 # The stage copy must skip agent worktrees: 11-24 it copied 455 MB of them and failed.
 # shellcheck disable=SC2016 # $repo is the literal text in build-windows.sh, not a variable here
 excludes=$(sed -n '/^rsync -a --delete/,/"\$repo"/p' "$(dirname "$0")/build-windows.sh")
-for path in .claude/ .git/ node_modules/ src-tauri/target/; do
+for path in .claude/ .git node_modules/ src-tauri/target/; do
   check "stage copy excludes $path" "$(grep -cF -- "--exclude '$path'" <<<"$excludes")" 1
 done
 
