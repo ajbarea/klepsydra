@@ -19,6 +19,8 @@ export GEMINI_CONFIG_DIR="$work/no-gemini/config" FLEET_COPILOT_HOOKS="$work/no-
 # Never the host's browsers: the resume service reaps none unless a case asks (#379).
 # Never AJ's keryx: the resume service skips voices, and voices.sh finds no keryx
 # and reads a private keryx config, unless a case hands it a stub (#273).
+# The worker cap (#693) has its own suite (test_cap.sh); here it never holds a case back.
+export FLEET_MAX_WORKERS=99 FLEET_CAP_CONF="$work/no-cap.conf"
 export FLEET_PRS=0 FLEET_LIVE_CONF=0 FLEET_VOICES=0 FLEET_BROWSERS=0 FLEET_KERYX="$work/no-keryx" XDG_CONFIG_HOME="$work/xdg"
 # The hooks' lock folder is the suite's, and recover waits for no real user
 # manager unless a case says so (#517).
@@ -1379,9 +1381,9 @@ check "#423: the tail's hand form is fleet heavy, its timeout inside the pool (n
 # unless the caller says it holds it, a test target runs a file that exists,
 # and the brief tail, the skill context and CI each name it.
 heavy_targets=$(awk '/^[A-Za-z][A-Za-z0-9_-]*:/ { t = $1; sub(/:.*/, "", t) } /^\t@?\$\(HEAVY\)/ { print t }' "$here/../Makefile" | paste -sd ' ' -)
-check "#291 review 4: the Makefile's heavy targets" "$heavy_targets" "test-fleet test-launch test-delegate test-heavy-lock test-slice shellcheck"
+check "#291 review 4: the Makefile's heavy targets" "$heavy_targets" "test-fleet test-launch test-delegate test-cap test-heavy-lock test-slice shellcheck"
 # What each runs, exactly (review 5: "a file that exists" passed a swapped suite).
-declare -A heavy_runs=([test-fleet]="bash fleet/test_fleet.sh" [test-launch]="bash hooks/test_launch.sh" [test-delegate]="bash fleet/test_delegate.sh"
+declare -A heavy_runs=([test-fleet]="bash fleet/test_fleet.sh" [test-launch]="bash hooks/test_launch.sh" [test-delegate]="bash fleet/test_delegate.sh" [test-cap]="bash fleet/test_cap.sh"
   [test-heavy-lock]="bash fleet/test_heavy_lock.sh" [test-slice]="bash fleet/test_slice.sh" [shellcheck]="sc -x hooks/*.sh statusline/*.sh scripts/*.sh fleet/*.sh fleet/fleet")
 for ht in $heavy_targets; do
   check "#291 review 4: make $ht takes the lock unless held, runs its own suite, and the tail, skill context and CI name it" \
@@ -4162,7 +4164,7 @@ check "#246: pausing it twice is refused" "$(fp pause gone1 again; echo "rc=$?")
 check "#246: a pause needs a reason" "$(fp pause other; echo "rc=$?")" $'error: usage: fleet pause NAME WHY...\nrc=2'
 check "#246: unpause puts the row back, its past pane id parked, and records the unpause (#261 review 10)" \
   "$(fp unpause gone1) | $(grep -c . "$FLEET_STATE/paused.tsv") | $(grep -c -xF -- "-${row1#%41}" "$REGISTRY") $(grep -c '^%41' "$REGISTRY") | $(cut -f1,2 "$FLEET_STATE/unpaused.tsv")" \
-  "unpaused: gone1: fleet recover launches it fresh from its brief | 0 | 1 0 | gone1	$SG"
+  "unpaused: gone1: fleet recover launches it fresh from its brief once its account has a slot under the worker cap | 0 | 1 0 | gone1	$SG"
 rm -f -- "$FLEET_STATE/unpaused.tsv"
 printf '%%43\t01\t/b.src\t%s\n%%44\t1\t/c.src\t%s\n' 33333333-2222-4333-8444-000000000043 33333333-2222-4333-8444-000000000044 >>"$REGISTRY"
 check "#261 review: a name is matched as text, so 1 is not 01" \

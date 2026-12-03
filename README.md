@@ -1650,6 +1650,7 @@ make test-delegate                       # fleet delegate: locked agy and Copilo
 make test-headless                       # fleet headless: budget, login, record, scope, resume, reaper and doctor's lock holder; interactive launches never get a key
 make test-accounts                       # fleet accounts: every allowance, against stub gh, ant and curl and saved responses
 make test-fleet                          # fleet engine: limits, resets, typed lines, launch delivery, doctor, against fake panes
+make test-cap                            # the worker cap: every start path held to N per account, against fake panes
 make test-heavy-lock                     # a stopped suite keeps no lock; heavy.sh waits, refuses and limits
 make test-slice                          # memory slices: sizes, OOM ranks, and a live OOM in a capped slice (skips with no user manager)
 make shellcheck                          # CI's shell lint, with -x

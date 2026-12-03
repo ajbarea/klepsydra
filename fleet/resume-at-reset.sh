@@ -433,7 +433,7 @@ spawn() { # PANE KIND CTX CMD...
     fi
     printf '%s\t%s\n' "$rc" "$new" >"$out.tmp" && mv -f -- "$out.tmp" "$out"
   ) &
-  job[$p]=$! job_kind[$p]=$kind job_ctx[$p]=$ctx job_name[$p]=$(reg_field "$p" 2)
+  job[$p]=$! job_kind[$p]=$kind job_ctx[$p]=$ctx
   flog INFO "move started" pane="$p" kind="$kind"
 }
 # The worker cap (#693): a worker's move or fresh session starts only with a
@@ -449,7 +449,10 @@ cap_spawn() { # TO PANE KIND CTX CMD...
     cap_wait "$p" "$to" "$2"
     return 1
   fi
-  spawn "$@" && return 0
+  if spawn "$@"; then
+    job_name[$p]=$name # reap drops what is left of its reservation
+    return 0
+  fi
   [[ -n $name ]] && cap_release "$name" $$
   return 1
 }
