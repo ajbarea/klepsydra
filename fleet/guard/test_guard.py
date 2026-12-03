@@ -134,6 +134,8 @@ REFUSED = [
     ("$'\\x63laude' --resume x; cat <<EOF", "", "malformed"),
     ("${X:-claude} --resume x; echo $(case x in x) :;; esac)", "", "malformed"),
     ("X=$(echo claude); $X", "", "launch"),
+    ("p=$(command -v claude); \"$p\" --resume x", "", "launch"),
+    ("t=$(which tmux); $t send-keys -t %3 x", "", "send"),
     ("export X=$(echo claude); $X", "", "launch"),
     ("echo a#b; claude", "", "launch"),
     ("bash ~/.claude/klepsydra-launch.sh new ~/x claude rit", "", "tray"),
@@ -330,6 +332,8 @@ REFUSED += [
 
 ALLOWED = [
     ("ls -la", ""),
+    ("p=$(ls -t ~/.claude/plugins/cache/*/bin/sweep | head -1); timeout 180 \"$p\" --since 1", ""),
+    ("file ~/.local/bin/fleet; readlink -f ~/.local/bin/fleet", ""),
     ("for d in a b; do echo \"$d $(git log --format=%as -- videos/$d | tail -1)\"; done", ""),
     ("source .venv/bin/activate && pytest -q; make menu", "ajsoftworks/klepsydra/.claude/worktrees/w"),
     ("source ~/.bashrc; . ~/.profile", ""),
@@ -801,7 +805,8 @@ MUTANTS = [
     ("unlisted programs in the main checkout allowed", "fleet_guard.py", "        if any(in_main_checkout(b, ctx) for b in bases):\n            return ctx.deny(\n                \"protected\",\n                f\"`{p}` may change files", "        if False:\n            return ctx.deny(\n                \"protected\",\n                f\"`{p}` may change files"),
     ("unlisted programs on a holder allowed", "fleet_guard.py", "                hit = next((c for c in candidates(w, ctx, bases, env, False) if holds_protected(c, ctx)), None)\n                if hit:\n                    return deny_protected(ctx, hit, holder=True)\n    ops", "                hit = None\n                if hit:\n                    return deny_protected(ctx, hit, holder=True)\n    ops"),
     ("cd - trusted", "fleet_guard.py", '            if (p == "popd" or arg == "-") and seen == list(start):', "            if False:"),
-    ("deep nesting allowed", "fleet_guard.py", '        ctx.deny("malformed", "the command nests quoted commands more than six deep, too deep to read. Split it up.")', "        pass"),
+    ("deep nesting allowed", "fleet_guard.py", '        ctx.deny("malformed", "the command nests shells more than six deep, too deep to read. Split it up.")', "        pass"),
+    ("a filled variable trusted", "fleet_guard.py", '            if any(claude_word(x) or base(x) in ("tmux", "klepsydra-launch.sh", "klepsydra-launch") or "$" in x for x in inner):', "            if False:"),
     ("needs-you text from the writer only", "fleet_guard.py", '            text = cmd if not ok else "\\n".join(x for sg in segs for x in', '            text = cmd if not ok else "\\n".join(x for sg in [s] for x in'),
     ("computed writes in main allowed", "fleet_guard.py", "    if computed and real and any(in_main_checkout(b, ctx) for b in bases):", "    if False:"),
     ("empty input allowed", "fleet-guard.sh", '|| deny "the hook input was empty."', "|| exit 0"),

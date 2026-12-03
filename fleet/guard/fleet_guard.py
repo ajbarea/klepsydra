@@ -105,7 +105,7 @@ SUBSCRIPT_EVAL = {"test", "[", "[[", "printf", "read", "declare", "local", "expo
 # Of those, the ones that write no file either.
 NO_WRITE = {
     "grep", "egrep", "fgrep", "rg", "ag", "pgrep", "ps", "pidof", "cat", "tac", "head", "tail",
-    "wc", "jq", "ls", "stat", "du", "df", "echo", "printf",
+    "wc", "jq", "ls", "stat", "file", "du", "df", "echo", "printf",
     "diff", "cmp", "comm", "cut", "tr", "column", "nl", "fold", "fmt",
     "basename", "dirname", "realpath", "readlink", "test", "[", "[[", "true", "false", "which",
     "whereis", "type", "date", "sleep", "cd", "pushd", "popd", "pwd", "md5sum", "sha256sum",
@@ -515,6 +515,7 @@ class Ctx:
         self.findings = []
         self.seen = [self.cwd]  # every folder a command has been in (for $OLDPWD, ~-)
         self.all_words = []  # every word of the command being read (xargs's input may be any)
+        self.filled = {}  # NAME -> the words of the $(...) that filled it
 
     def deny(self, kind, reason):
         self.findings.append((kind, reason))
@@ -673,15 +674,18 @@ def effective_program(words, pi):
     return base(words[i]) if i < len(words) else ""
 
 
-def analyze(cmd, ctx, depth=0, start=None, env=None, real=True):
+def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     """Every finding for Bash command CMD, into ctx.findings. START: the folders
     it may stand in (the call's cwd at the top); ENV: the variables an outer
     command set. REAL: CMD is a command something runs (the call itself, code a
     shell or wrapper is given), not a word read as one only to over-approximate."""
     start = list(start or [ctx.cwd])
     env = dict(env or {})
-    if depth > 6:
-        ctx.deny("malformed", "the command nests quoted commands more than six deep, too deep to read. Split it up.")
+    if real and rdepth > 6:
+        ctx.deny("malformed", "the command nests shells more than six deep, too deep to read. Split it up.")
+        return
+    if depth > 12:
+        scan_flat(cmd, ctx)  # a word read as a command only to over-approximate
         return
     lx = Lexer(cmd)
     segs = [s for s in lx.run() if s.words or s.redirs or s.bodies]
@@ -762,6 +766,13 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True):
             name = m.group(1)
             if straight and s.sep != "&&" and name not in unsure and SUBST not in x and "+=" not in x[: m.end(1) + 2]:
                 env[name] = expand_home(m.group(2), ctx, env)
+            elif SUBST in x and name not in unsure and "+=" not in x[: m.end(1) + 2]:
+                # NAME=$(...): its value is that command's output; keep the
+                # substitution's words to judge NAME by where it is run.
+                idx = w.index(x)
+                inner = [sg for sg in segs if sg.parent is not None and sg.parent[0] is s and sg.parent[1] == idx]
+                ctx.filled[name] = [wd for sg in inner for wd in sg.words]
+                env.pop(name, None)
             else:
                 env.pop(name, None)
                 unsure.add(name)
@@ -858,7 +869,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True):
                 whole = ep in ("eval", "ssh", "su", "wsl", "wsl.exe", "at", "batch")
                 for text in texts:
                     real_text = text in code or whole or (text in s.bodies and ep in RUNNERS)
-                    analyze(text, ctx, depth + 1, here, env, real=real_text)
+                    analyze(text, ctx, depth + 1, here, env, real=real_text, rdepth=rdepth + 1 if real_text else rdepth)
         # Every position that names git or a program that writes is checked, as
         # check_claude scans every word: a wrapper the guard does not list
         # (xargs, flock, sudo) cannot hide the program it runs.
@@ -976,7 +987,17 @@ def check_named_program(words, pi, ctx, env):
         if "$" not in w:
             continue
         refs = re.findall(r"\$\{?([A-Za-z_]\w*|[0-9@*#?$!-])", w)
-        if [r for r in refs if r not in (env or {}) and r not in FIXED_VARS]:
+        # NAME=$(...) earlier: the program is that command's output, which can
+        # name claude, tmux or the tray launcher only if those words are in it.
+        for r in [r for r in refs if r in ctx.filled]:
+            inner = ctx.filled[r]
+            if any(claude_word(x) or base(x) in ("tmux", "klepsydra-launch.sh", "klepsydra-launch") or "$" in x for x in inner):
+                return ctx.deny(
+                    "launch",
+                    f"this runs a program named by ${r}, which a command filled with output naming claude, tmux or "
+                    "the tray launcher (or another expansion). Name the program.",
+                )
+        if [r for r in refs if r not in (env or {}) and r not in FIXED_VARS and r not in ctx.filled]:
             return ctx.deny(
                 "launch",
                 f"this runs a program named by an expansion the command does not fix ({w[:60]}), so the guard "
