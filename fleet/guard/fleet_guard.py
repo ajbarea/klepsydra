@@ -109,7 +109,9 @@ NO_WRITE = {
     "diff", "cmp", "comm", "cut", "tr", "column", "nl", "fold", "fmt",
     "basename", "dirname", "realpath", "readlink", "test", "[", "[[", "true", "false", "which",
     "whereis", "type", "date", "sleep", "cd", "pushd", "popd", "pwd", "md5sum", "sha256sum",
-    "sha1sum", "base64", "od", "hexdump", "strings", "id", "whoami",
+    "sha1sum", "base64", "od", "hexdump", "strings", "id", "whoami", "seq", "yes", "nproc", "free",
+    "uptime", "uname", "hostname", "printenv", "expr", "bc", "numfmt", "systemctl", "journalctl",
+    "pgrep", "lsof", "ss", "ip", "getent", "locale", "tty", "groups", "md5sum", "cksum", "b2sum",
 }  # fmt: skip
 # Programs that run shell commands they read (stdin, a file, their arguments):
 # with one in a command, no argument anywhere in it is plain text.
@@ -123,7 +125,7 @@ CODE = re.compile(r"^(python[0-9.]*|node|nodejs|deno|bun|perl|ruby|php|lua[0-9.]
 # Words that run the next word as the program (timeout 5 python3 ...).
 # Wrapper options that take the next word as their value (env -u NAME).
 WRAPPER_VALUED = {"-u", "--unset", "-C", "--chdir", "-s", "--signal", "-k", "--kill-after", "-n", "--adjustment", "--with", "-p", "--python", "-f", "--format", "-o", "--output"}
-WRAPPERS = {"timeout", "env", "nice", "ionice", "nohup", "setsid", "stdbuf", "command", "exec", "time", "chrt", "taskset", "uv", "uvx", "run"}
+WRAPPERS = {"flock", "sudo", "doas", "unbuffer", "xvfb-run", "timeout", "env", "nice", "ionice", "nohup", "setsid", "stdbuf", "command", "exec", "time", "chrt", "taskset", "uv", "uvx"}
 KEYWORDS = {
     "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "in", "case",
     "esac", "function", "select", "time", "!", "{", "}", "]]", "coproc",
@@ -269,6 +271,12 @@ class Lexer:
                 i = self.backtick(i + 1, here())
                 st["word"].append(SUBST)
                 st["has"] = st["subst"] = True
+            elif c == "$" and s.startswith("$((", i) and self.arith_end(i + 3) is not None:
+                j = self.arith_end(i + 3)
+                self.expansions(s[i + 3 : j], here())
+                st["word"].append("0")  # a number
+                st["has"] = True
+                i = j + 2
             elif c == "$" and i + 1 < n and s[i + 1] == "(":
                 i = self.parse(i + 2, ")", here())
                 st["word"].append(SUBST)
@@ -323,6 +331,23 @@ class Lexer:
             self.ok = False
         self.heredocs_unclosed(pending)
         return i
+
+    def arith_end(self, i):
+        """Where the $(( )) opened before I closes (the index of its "))"), or
+        None when the text is a $( ( ) ) subshell instead."""
+        s, depth = self.s, 0
+        while i < len(s):
+            c = s[i]
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                if depth == 0:
+                    return i if s.startswith("))", i) else None
+                depth -= 1
+            elif c in "'\"`;&|\n":
+                return None  # quotes or a command separator: not arithmetic
+            i += 1
+        return None
 
     def heredocs_unclosed(self, pending):
         if pending:  # a heredoc whose body never started: bash reads it from what follows
@@ -516,6 +541,7 @@ class Ctx:
         self.seen = [self.cwd]  # every folder a command has been in (for $OLDPWD, ~-)
         self.all_words = []  # every word of the command being read (xargs's input may be any)
         self.filled = {}  # NAME -> the words of the $(...) that filled it
+        self.functions = set()  # functions the command defines
 
     def deny(self, kind, reason):
         self.findings.append((kind, reason))
@@ -664,8 +690,19 @@ def effective_index(words, pi):
     """The index of the program a wrapper runs (timeout 5 python3 x -> 2), or
     the segment's own."""
     i = pi
-    while i < len(words) and (base(words[i]) in WRAPPERS or words[i].startswith("-") or re.fullmatch(r"[0-9]+(\.[0-9]+)?[smhd]?", words[i]) or ASSIGN.match(words[i])):
+    while i < len(words) and (
+        base(words[i]) in WRAPPERS
+        or words[i].startswith("-")
+        or re.fullmatch(r"[0-9]+(\.[0-9]+)?[smhd]?", words[i])
+        or ASSIGN.match(words[i])
+        or (words[i] == "run" and i > pi and base(words[i - 1]) in ("uv", "poetry", "pipenv", "pdm", "hatch", "rye"))
+    ):
+        flock = base(words[i]) == "flock"
         i += 2 if words[i] in WRAPPER_VALUED else 1
+        if flock:  # flock [OPTIONS] LOCKFILE COMMAND: skip to the lock file, past it
+            while i < len(words) and words[i].startswith("-"):
+                i += 1
+            i += 1
     return i if i < len(words) else pi
 
 
@@ -764,7 +801,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
             if not m:
                 continue
             name = m.group(1)
-            if straight and s.sep != "&&" and name not in unsure and SUBST not in x and "+=" not in x[: m.end(1) + 2]:
+            if straight and name not in unsure and SUBST not in x and "+=" not in x[: m.end(1) + 2]:
                 env[name] = expand_home(m.group(2), ctx, env)
             elif SUBST in x and name not in unsure and "+=" not in x[: m.end(1) + 2]:
                 # NAME=$(...): its value is that command's output; keep the
@@ -827,6 +864,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 extra = [os.path.normpath(os.path.join(b, expand_home(d, ctx, env))) for d in dirs for b in cur]
                 where[id(s)] = folders_of(cur + extra, ctx)
     ctx.seen = list(dict.fromkeys(ctx.seen + seen))
+    ctx.functions |= set(re.findall(r"(?:^|[;&|\n{(]|\bfunction)\s*([A-Za-z_][\w.-]*)\s*\(\s*\)", cmd))
     ctx.all_words = [w for sg in segs for w in sg.words + [t for _, t in sg.redirs] if not w.startswith("-")]
     names = protected_names(segs, ctx, where, env)
     if depth == 0:
@@ -906,6 +944,25 @@ WRITES = re.compile(
 SPAWN = re.compile(r"\b(subprocess|Popen|os\.(system|exec\w*|spawn\w*|popen)|child_process|exec(Sync|File)|spawn(Sync)?|system\s*\(|qx|IO\.popen|pty\.spawn)")
 
 
+def spawn_args(text):
+    """The argument text of each process start in TEXT: what follows
+    subprocess.run(, os.system(, Popen(, spawnSync( and kin, up to its closing
+    parenthesis."""
+    out = []
+    for m in SPAWN.finditer(text):
+        k = text.find("(", m.end() - 1 if text[m.end() - 1 : m.end()] == "(" else m.end())
+        if k < 0 or k - m.end() > 40:
+            continue
+        depth, j = 0, k
+        while j < len(text):
+            depth += {"(": 1, ")": -1}.get(text[j], 0)
+            if depth == 0:
+                break
+            j += 1
+        out.append(text[k + 1 : j])
+    return out
+
+
 def check_code(text, ctx, bases, depth=0, env=None):
     """Another language's code (python3 -c, node -e, a heredoc for them). With a
     process start in it, each string and each list of strings (an argv) is
@@ -914,15 +971,15 @@ def check_code(text, ctx, bases, depth=0, env=None):
     # A cwd= the code passes is where its commands stand.
     bases = list(bases) + [os.path.normpath(os.path.join(bases[0] if bases else ctx.cwd, expand_home(c, ctx, env)))
                            for c in re.findall(r"""cwd\s*=\s*["']([^"'\n]+)["']""", text)]  # fmt: skip
-    if SPAWN.search(text):
-        lists = [" ".join(re.findall(r"""["']([^"'\n]*)["']""", m)) for m in re.findall(r"\[([^\]]*)\]", text)]
+    for args in spawn_args(text):
+        lists = [" ".join(re.findall(r"""["']([^"'\n]*)["']""", m)) for m in re.findall(r"\[([^\]]*)\]", args)]
         # A string outside a list is a whole command (os.system, shell=True).
-        strings = re.findall(r"""["']([^"'\n]*)["']""", re.sub(r"\[[^\]]*\]", " ", text))
+        strings = re.findall(r"""["']([^"'\n]*)["']""", re.sub(r"\[[^\]]*\]", " ", args))
         for cmd in dict.fromkeys(x for x in lists + strings if x.strip()):
             analyze(cmd, ctx, depth + 1, bases, env, real=False)
     if not WRITES.search(text):
         return
-    wipes = re.search(r"rmtree|rmdir|removedirs|os\.remove|unlink|fs\.rm|rimraf", text)
+    wipes = re.search(r"rmtree|removedirs|rimraf|fs\.rm(Sync)?\(|recursive\s*:\s*true", text)
     for lit in re.findall(r"""["']([^"'\s]+)["']""", text):
         for q in candidates(lit, ctx, list(bases) + [ctx.cwd], globs=False):
             if protected_path(q, ctx) or (wipes and holds_protected(q, ctx)):
@@ -976,6 +1033,8 @@ def built_words(w, env):
 
 # Variables whose value the guard knows without the command setting them.
 FIXED_VARS = {"HOME", "PWD", "OLDPWD", "USER", "TMPDIR"}
+# Variables that name folders apart from the checkout (klepsydra's app data).
+APART_VARS = {"KLEPSYDRA_DIR", "KLEPSYDRA_STATE", "TMPDIR"}
 
 
 def check_named_program(words, pi, ctx, env):
@@ -991,11 +1050,11 @@ def check_named_program(words, pi, ctx, env):
         # name claude, tmux or the tray launcher only if those words are in it.
         for r in [r for r in refs if r in ctx.filled]:
             inner = ctx.filled[r]
-            if any(claude_word(x) or base(x) in ("tmux", "klepsydra-launch.sh", "klepsydra-launch") or "$" in x for x in inner):
+            if any(claude_word(x) or base(x) in ("tmux", "klepsydra-launch.sh", "klepsydra-launch") for x in inner):
                 return ctx.deny(
                     "launch",
                     f"this runs a program named by ${r}, which a command filled with output naming claude, tmux or "
-                    "the tray launcher (or another expansion). Name the program.",
+                    "the tray launcher. Name the program.",
                 )
         if [r for r in refs if r not in (env or {}) and r not in FIXED_VARS and r not in ctx.filled]:
             return ctx.deny(
@@ -1214,11 +1273,13 @@ def run_file_index(words, pi):
     None: that file is run, not written (#287: only these shapes, and a word
     with a leading dash is an option, never the file)."""
     pi = effective_index(words, pi)
-    if pi >= len(words) or not re.fullmatch(r"bash|python3(\.[0-9]+)?|source|\.", base(words[pi])):
+    if pi >= len(words) or not re.fullmatch(r"bash|sh|python3?(\.[0-9]+)?|node|source|\.", base(words[pi])):
         return None
     f = pi + 1
-    if base(words[pi]).startswith("python3") and words[f : f + 1] == ["-I"]:
+    if base(words[pi]).startswith("python") and words[f : f + 1] == ["-I"]:
         f += 1
+    while base(words[pi]) == "node" and f < len(words) and re.fullmatch(r"--(test|experimental-[\w-]+|no-warnings)", words[f]):
+        f += 1  # node --test FILE
     if f < len(words) and not words[f].startswith(("-", "+")):
         return f
     return None
@@ -1275,7 +1336,9 @@ def protected_word(w, ctx, bases, env, globs=True):
         if "$" in expand_home(x, ctx, env):
             # A path behind a variable this command did not set: it may be one,
             # when it says so ($K/fleet/x, $X/klepsydra/hooks, $S/fleet-orchestrator/x.sh).
-            if re.search(r"^\$\{?\w+\}?/(fleet|hooks)(/|$)|(^|/)klepsydra/(fleet|hooks)(/|$)|fleet-orchestrator/[^/]+\.(sh|py)$", x):
+            var = re.match(r"^\$\{?(\w+)", x)
+            temp = var and (var.group(1) in APART_VARS or ctx.filled.get(var.group(1), [""])[:1] == ["mktemp"])
+            if not temp and re.search(r"^\$\{?\w+\}?/(fleet|hooks)(/|$)|(^|/)klepsydra/(fleet|hooks)(/|$)|fleet-orchestrator/[^/]+\.(sh|py)$", x):
                 return x
             continue
         hit = next((p for p in candidates(x, ctx, bases, env, globs) if protected_path(p, ctx)), None)
@@ -1444,7 +1507,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True):
         return deny_protected(ctx, next(iter(names.values())))
     # In the main checkout, files a writer gets from xargs or a substitution may
     # be any of its own (git ls-files | xargs sed -i; sed -i ... $(grep -rl x .)).
-    if computed and real and any(in_main_checkout(b, ctx) for b in bases):
+    if computed and real and p != "git" and any(in_main_checkout(b, ctx) for b in bases):
         return ctx.deny(
             "protected",
             f"`{p}` writes files it gets at run time, in the main checkout ({tilde(ctx.checkout, ctx)}), which only "
@@ -1477,12 +1540,12 @@ def sanctioned(p, rest, words, pi, ctx, bases, env):
         return rest[:1] != ["heavy"]
     if p == "make":
         return bool(set(rest) & {"install-fleet", "install-hooks"}) and set(x for x in rest if not x.startswith("-")) <= {"install-fleet", "install-hooks", "-C"} | set(rest[i + 1] for i, x in enumerate(rest[:-1]) if x == "-C")
-    if p == "gh":
-        return True
+    if p == "gh" or p in ctx.functions:
+        return True  # gh's checkout rule is above; a function's body is read where it is defined
     rf = run_file_index(words, pi)
     if rf is not None:
-        # The fleet's own scripts (fleet/, as installed or in the main checkout).
-        return any(protected_path(c, ctx) for c in candidates(words[rf], ctx, bases, env, False))
+        # A script of the main checkout (merged code, the fleet's own among them).
+        return any(protected_path(c, ctx) or in_main_checkout(c, ctx) for c in candidates(words[rf], ctx, bases, env, False))
     return (p in RUNNERS or CODE.match(p)) and any(x in ("-c", "-e", "--eval", "-") for x in rest)
 
 
@@ -1492,7 +1555,7 @@ def no_write(p, rest):
     operands = [x for x in rest if not x.startswith("-")]
     if p == "sort":
         return not has_opt(rest, ("-o", "--output"))
-    if p in ("uniq", "xxd"):
+    if p in ("uniq", "xxd", "pdftotext", "pdftoppm", "iconv"):
         return len(operands) <= 1  # a second operand is the file written
     if p == "tmux":
         return not any(tmux_resolve(x) in ("save-buffer", "pipe-pane", "source-file") for x in rest if not x.startswith("-"))
