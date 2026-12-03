@@ -583,7 +583,10 @@ done_move() { # PANE KIND RC NEW CTX
           # place, now while it still sits idle at an empty prompt, else at
           # its next pass (never fresh again for this wait).
           fresh_failed[$p]=1
-          if fleet_panes | grep -qx -- "$p" && idle_empty "$(screen "$p")"; then
+          # In place on its own folder: a slot there first (#693).
+          if fleet_panes | grep -qx -- "$p" && idle_empty "$(screen "$p")" && ! cap_take "$(pane_config "$p")" "$a" "$p"; then
+            cap_wait "$p" "$(pane_config "$p")" resume
+          elif fleet_panes | grep -qx -- "$p" && idle_empty "$(screen "$p")"; then
             got=$(pane_locked "$p" resume_typed "$p") || got="no: another typer held the pane"
             flog INFO "resumed with the continue message" pane="$p" account="$c" switched=0 started="$got"
             last[$p]=$NOW
@@ -1066,7 +1069,10 @@ one() { # PANE
     # Past an hour idle a registered pane starts fresh from its brief; a pane
     # that no longer runs its registered session (2) is resumed in place instead.
     if [[ -n $reg && -z ${fresh_failed[$p]:-} ]] && idle=$((NOW - $(stopped_at "$p" "$ps"))) && (( idle >= FRESH_AFTER_S )); then
-      cap_spawn "$(cap_best_account "$NOW" "$name" "$p")" "$p" idle "$name$US$((idle / 60))$US${ACTIVE:-unknown}$US" fresh "$p" "$name" "$brief"
+      # The folder the slot is reserved on is the one the launch lands on.
+      local to
+      to=$(cap_best_account "$NOW" "$name" "$p")
+      cap_spawn "$to" "$p" idle "$name$US$((idle / 60))$US$to$US" fresh "$p" "$name" "$brief" "" "$to"
       return
     fi
     # The worker cap (#693): a parked worker resumes only into a free slot, and

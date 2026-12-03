@@ -73,26 +73,27 @@ on_exit() {
 }
 trap on_exit EXIT
 if [[ $name != "$FLEET_ORCH_NAME" ]]; then
-  # A second session under one name: the row would follow the new one and
-  # leave the old running, counted nowhere.
-  while IFS=$'\t' read -r rp rsid; do
-    [[ -n $rp && $rp != "$replaces" && $(row_state "$rp" "$rsid") == running ]] || continue
-    flog WARN "launch refused: the agent already runs" name="$name" pane="$rp"
-    err "launch refused: $name already runs in $rp; relaunch-fresh.sh replaces it, fleet done ends it"
-    echo "launch refused: $name already runs in $rp" # logcheck: ignore[stderr-for-errors] # the result line
-    exit 2
-  done < <(awk -F'\t' -v n="$name" '$2 == n { print $1 "\t" $4 }' "$REGISTRY" 2>/dev/null)
-  if (( forced )); then
-    cap_check "$account" "$name" "$replaces" || :
-    cap_locked cap_write_res "$account" "$name" $$ || :
-    flog WARN "launch over the worker cap: forced" name="$name" account="$account" reason="$force" running="$CAP_N" cap="$CAP_MAX" who="$CAP_WHO"
-  elif ! cap_reserve "$account" "$name" $$ "$replaces"; then
-    said=$(cap_said "$account")
-    flog WARN "launch refused: the worker cap" name="$name" account="$account" running="$CAP_N" cap="$CAP_MAX" who="$CAP_WHO" waiting="$CAP_WAITING"
-    err "launch refused: $said. Wait for one to finish (fleet done), or pass --force REASON first."
-    echo "CAP: $said" # logcheck: ignore[stderr-for-errors] # the result line callers read
+  if ! cap_reserve "$account" "$name" $$ "$replaces" "$forced"; then
+    case $CAP_WHY in
+      running | starting)
+        # A second session under one name: the row would follow the new one
+        # and leave the old running, counted nowhere.
+        where="runs in $CAP_WHERE"
+        [[ $CAP_WHY == starting ]] && where="is being started (pid $CAP_WHERE)"
+        flog WARN "launch refused: the agent already runs" name="$name" why="$CAP_WHY" where="$CAP_WHERE"
+        err "launch refused: $name already $where; relaunch-fresh.sh replaces it, fleet done ends it"
+        echo "launch refused: $name already $where" # logcheck: ignore[stderr-for-errors] # the result line
+        ;;
+      *)
+        said=$(cap_said "$account")
+        flog WARN "launch refused: the worker cap" name="$name" account="$account" running="$CAP_N" cap="$CAP_MAX" who="$CAP_WHO" waiting="$CAP_WAITING"
+        err "launch refused: $said. Wait for one to finish (fleet done), or pass --force REASON first."
+        echo "CAP: $said" # logcheck: ignore[stderr-for-errors] # the result line callers read
+        ;;
+    esac
     exit 2
   fi
+  (( forced )) && flog WARN "launch over the worker cap: forced" name="$name" account="$account" reason="$force" running="$CAP_N" cap="$CAP_MAX" who="$CAP_WHO"
 fi
 # Workers bypass permissions and Heph does not, so Heph's SendMessage would wait
 # for AJ's approval; worker-settings.json accepts it (AJ approved 2026-10-27).
@@ -258,7 +259,7 @@ esac
 
 # The registry row for NAME, repointed at this pane and session; a new row when
 # task-NAME.src exists. Other rows are kept as they are.
-row_brief=$(awk -F'\t' -v n="$name" '$2 == n { print $3; exit }' "$REGISTRY" 2>/dev/null)
+row_brief=$(awk -F'\t' -v n="$name" '$2 "" == n "" { print $3; exit }' "$REGISTRY" 2>/dev/null)
 [[ -z $row_brief && -f $FLEET_STATE/task-$name.src ]] && row_brief=$FLEET_STATE/task-$name.src
 exec 9>>"$FLEET_STATE/.registry.lock"
 if ! flock -w 60 9; then
@@ -269,7 +270,7 @@ if [[ -n $row_brief ]]; then
   [[ -e $REGISTRY ]] || : >"$REGISTRY"
   tmp=$(mktemp "$REGISTRY.XXXXXX")
   awk -F'\t' -v OFS='\t' -v n="$name" -v row="$pane	$name	$row_brief	$sid	$dir	$account" '
-    $2 == n { if (!done) print row; done = 1; next } { print } END { if (!done) print row }' "$REGISTRY" 2>/dev/null >"$tmp"
+    $2 "" == n "" { if (!done) print row; done = 1; next } { print } END { if (!done) print row }' "$REGISTRY" 2>/dev/null >"$tmp"
   mv -- "$tmp" "$REGISTRY"
 fi
 echo "pane=$pane session=$sid account=$account avail=${avail}MiB brief=$brief"

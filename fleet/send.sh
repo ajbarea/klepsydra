@@ -39,8 +39,9 @@ if [[ $1 == - && $# -eq 1 ]]; then text=$(cat); else text="$*"; fi
 [[ -n ${text//[[:space:]]/} ]] || { err "nothing to send"; exit 2; }
 # A worker parked at a limit wakes only into a free slot under the worker cap
 # (#693): a message would start its turn. Otherwise it waits, and gets nothing.
+# One still inside its limit is left to the check below, which says limited.
 name=$(reg_field "$p" 2)
-if [[ -n $name ]] && cap_parked "$p" "$(reg_field "$p" 4)" && ! cap_take "$(pane_config "$p")" "$name" "$p"; then
+if [[ -n $name ]] && ! cap_wake "$(pane_config "$p")" "$name" "$p" && [[ $CAP_WHY == full ]]; then
   said=$(cap_said "$(pane_config "$p")")
   flog WARN "message not sent: the worker waits its turn under the worker cap" pane="$p" name="$name" said="$said"
   err "$name in $p waits its turn: $said"
@@ -56,6 +57,7 @@ rm -f -- "${f:?}"
 if [[ $got == sent || $got == queued ]]; then
   flog INFO "message sent" pane="$p" chars="${#text}" result="$got"
 else
+  cap_repark # nothing started: it waits again
   flog WARN "message not sent" pane="$p" chars="${#text}" result="$got" text="${text:0:120}"
 fi
 echo "$got"

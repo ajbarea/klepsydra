@@ -154,27 +154,45 @@ cap_reservations() {
   done
 }
 
-# Every worker on config folder FOLDER: "PANE<TAB>NAME<TAB>SID<TAB>STATE"
-# (running or waiting), in panes.tsv order.
+# Every worker on config folder FOLDER: "PANE<TAB>NAME<TAB>SID<TAB>STATE<TAB>DUE"
+# (STATE running or waiting), in panes.tsv order, then the live sessions
+# launch.sh started that no row names (a launch that could not register its
+# row, or the old session of a row since repointed), which run.
 cap_rows() { # FOLDER
-  local d p name sid acct osid="" eng f
+  local d p name sid acct osid="" eng st at f id regs fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
+  local sock orch ended
   d=$(cap_folder "$1")
-  [[ -r $REGISTRY ]] || return 0
   { read -r osid <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null
-  while IFS=$'\t' read -r -u 4 p name _ sid _ acct; do
-    [[ -n $p && -n $name ]] || continue
-    [[ $name == "$FLEET_ORCH_NAME" || ( -n $sid && $sid == "$osid" ) ]] && continue
-    [[ $(cap_folder "${acct:-$FLEET_DEFAULT_CONFIG}") == "$d" ]] || continue
-    [[ $(row_state "$p" "$sid") == running ]] || continue
-    f=$KLEPSYDRA_DIR/fleet/$sid.json
-    eng=$(jq -r '.engine // "claude"' "$f" 2>/dev/null)
-    [[ -z $eng || $eng == claude ]] || continue
-    if cap_parked "$p" "$sid"; then
-      printf '%s\t%s\t%s\twaiting\t%s\n' "$p" "$name" "$sid" "$CAP_DUE"
-    else
-      printf '%s\t%s\t%s\trunning\t0\n' "$p" "$name" "$sid"
-    fi
-  done 4<"$REGISTRY"
+  if [[ -r $REGISTRY ]]; then
+    while IFS=$'\t' read -r -u 4 p name _ sid _ acct; do
+      [[ -n $p && -n $name ]] || continue
+      [[ $name == "$FLEET_ORCH_NAME" || ( -n $sid && $sid == "$osid" ) ]] && continue
+      [[ $(cap_folder "${acct:-$FLEET_DEFAULT_CONFIG}") == "$d" ]] || continue
+      [[ $(row_state "$p" "$sid") == running ]] || continue
+      f=$KLEPSYDRA_DIR/fleet/$sid.json
+      IFS=$'\t' read -r eng st at < <(jq -r '[.engine // "claude", .state // "", (.state_at // 0 | floor)] | @tsv' "$f" 2>/dev/null)
+      [[ -z $eng || $eng == claude ]] || continue
+      # A mark the session outran (AJ resumed it by hand while the resume
+      # service was down) no longer holds: it works again, so it runs.
+      if cap_parked "$p" "$sid" && ! [[ $st == working && ${at:-0} -gt $(stat -c %Y -- "$(cap_mark "$p")" 2>/dev/null || echo 0) ]]; then
+        printf '%s\t%s\t%s\twaiting\t%s\n' "$p" "$name" "$sid" "$CAP_DUE"
+      else
+        printf '%s\t%s\t%s\trunning\t0\n' "$p" "$name" "$sid"
+      fi
+    done 4<"$REGISTRY"
+  fi
+  id=$(account_of "$d") || return 0
+  regs=$(cut -f4 "$REGISTRY" "$fin" 2>/dev/null)
+  while IFS=$'\t' read -r f p sock name acct orch eng ended; do
+    sid=${f%.json}
+    [[ $ended == 0 && $orch != true && $name != "?" && $name != "$FLEET_ORCH_NAME" && $acct == "$id" ]] || continue
+    [[ $eng == "?" || $eng == claude ]] || continue
+    [[ $sock == "?" || $sock == */"$FLEET_SOCK" ]] || continue
+    [[ -n $osid && $sid == "$osid" ]] && continue
+    grep -qxF -- "$sid" <<<"$regs" && continue
+    session_alive "$sid" || continue
+    printf '%s\t%s\t%s\trunning\t0\n' "$p" "$name" "$sid"
+  done < <(fleet_rows "$KLEPSYDRA_DIR/fleet" '[(.tmux.pane | or_q), (.tmux.socket | or_q), (.fleet_name | or_q), (.account.id | or_q), (.orchestrator == true | tostring), (.engine | or_q), (if .ended == null then 0 else 1 end)]')
 }
 
 # Whether one more worker NAME may run on FOLDER now. PANE, when given, is the
@@ -184,7 +202,8 @@ cap_rows() { # FOLDER
 # has come (due) and who comes before NAME in priority order, so a reset
 # starts the queue from its head. Sets CAP_N (that count), CAP_MAX, CAP_WHO
 # (who counted, as "name (pane)", comma-separated) and CAP_WAITING (the other
-# waiting workers on FOLDER).
+# waiting workers on FOLDER). An empty NAME only looks (the doctor): no one is
+# waiting ahead of it, so CAP_N is who runs and who is starting.
 cap_check() { # FOLDER NAME [PANE]
   local d=$1 name=$2 pane=${3:-} p n s st due mine now r
   local -A counted=()
@@ -203,7 +222,7 @@ cap_check() { # FOLDER NAME [PANE]
     if [[ $st == running ]]; then
       counted[$n]=1
       CAP_N=$((CAP_N + 1)) CAP_WHO+="${CAP_WHO:+, }$n ($p)"
-    elif (( due <= now )) && (( $(cap_rank "$n") < mine )); then
+    elif [[ -n $name ]] && (( due <= now )) && (( $(cap_rank "$n") < mine )); then
       counted[$n]=1
       CAP_N=$((CAP_N + 1)) CAP_WHO+="${CAP_WHO:+, }$n ($p, waiting ahead)"
     else
@@ -247,10 +266,55 @@ cap_locked() { # CMD ARGS...
   return "$rc"
 }
 
+# Whether PID is this process or one of its parents (the resume service that
+# reserved a slot for the launch it then runs).
+cap_mine() { # PID
+  local p=$$ ppid _k
+  while [[ $p =~ ^[0-9]+$ ]] && (( p > 1 )); do
+    [[ $p == "$1" ]] && return 0
+    ppid=""
+    while read -r _k ppid; do [[ $_k == PPid: ]] && break; ppid=""; done 2>/dev/null </proc/"$p"/status
+    p=$ppid
+  done
+  return 1
+}
+# Whether NAME already runs (in a pane other than PANE) or is being started
+# by another process; sets CAP_WHY (running or starting) and CAP_WHERE.
+cap_taken() { # NAME [PANE]
+  local dir p n f d pid start since nm
+  for dir in $FLEET_ACCOUNTS; do
+    while IFS=$'\t' read -r p n _ _ _; do
+      [[ $n == "$1" && $p != "${2:-}" ]] || continue
+      CAP_WHY=running CAP_WHERE=$p
+      return 0
+    done < <(cap_rows "$dir")
+  done
+  f=$(cap_res_file "$1")
+  if IFS=$'\t' read -r d pid start since nm 2>/dev/null <"$f" && [[ $nm == "$1" ]] &&
+    cap_reservations | grep -qxF -- "$d"$'\t'"$1" && ! cap_mine "$pid"; then
+    CAP_WHY=starting CAP_WHERE=$pid
+    return 0
+  fi
+  return 1
+}
 # Admit NAME onto FOLDER for process PID (a launch, or the resume service
 # before it starts a move): on yes, a reservation counts it until PID exits.
-_cap_reserve() { cap_check "$1" "$2" "${4:-}" && cap_write_res "$1" "$2" "$3"; }
-cap_reserve() { cap_locked _cap_reserve "$@"; } # FOLDER NAME PID [PANE]
+# FORCE 1 admits over the cap (the verdict is still worked out, for the log);
+# a NAME already running or starting is refused either way. CAP_WHY says why:
+# running, starting or full.
+_cap_reserve() { # FOLDER NAME PID [PANE] [FORCE]
+  local ok=0
+  # shellcheck disable=SC2034 # read by launch.sh
+  CAP_WHY="" CAP_WHERE=""
+  if [[ $2 != "$FLEET_ORCH_NAME" ]] && cap_taken "$2" "${4:-}"; then
+    cap_check "$1" "$2" "${4:-}" || :
+    return 1
+  fi
+  cap_check "$1" "$2" "${4:-}" && ok=1
+  if (( !ok )) && [[ ${5:-0} != 1 ]]; then CAP_WHY=full; return 1; fi
+  cap_write_res "$1" "$2" "$3"
+}
+cap_reserve() { cap_locked _cap_reserve "$@"; } # FOLDER NAME PID [PANE] [FORCE]
 
 # Wake NAME's parked PANE on FOLDER in place (a continue message, a send): on
 # yes its parked mark goes, so it counts as running from then on.
@@ -259,6 +323,30 @@ _cap_take() {
   cap_check "$1" "$2" "$3" && cap_unpark "$3"
 }
 cap_take() { cap_locked _cap_take "$@"; } # FOLDER NAME PANE
+
+# Before a send or fresh-now wakes PANE (NAME's, on FOLDER): fine when it is
+# not parked; a parked one wakes only once its turn has come (its reset is
+# due; before that it is still at its limit, CAP_WHY=limit) and into a free
+# slot (CAP_WHY=full). A woken one is noted, so cap_repark puts the mark back
+# when the wake then fails.
+CAP_WOKE=""
+cap_wake() { # FOLDER NAME PANE
+  local sid
+  CAP_WOKE="" CAP_WHY=""
+  sid=$(reg_field "$3" 4)
+  cap_parked "$3" "$sid" || return 0
+  if (( CAP_DUE > ${FLEET_NOW:-$(date +%s)} )); then CAP_WHY=limit; return 1; fi
+  # shellcheck disable=SC2034 # read by send.sh and fresh-now.sh
+  cap_take "$1" "$2" "$3" || { CAP_WHY=full; return 1; }
+  CAP_WOKE="$3"$'\t'"$sid"$'\t'"$CAP_DUE"
+}
+cap_repark() { # put back the mark cap_wake took, when its wake failed
+  local p s d
+  [[ -n $CAP_WOKE ]] || return 0
+  IFS=$'\t' read -r p s d <<<"$CAP_WOKE"
+  cap_park "$p" "$s" "$d"
+  CAP_WOKE=""
+}
 
 # The config folder a new worker NAME starts on at NOW: the first in
 # FLEET_ACCOUNTS with room and a free slot, else best_account's pick (whose

@@ -200,7 +200,8 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
   got=""
   if [[ -n $cap_said ]]; then got="CAP $cap_said"; else
     stagger
-    got=$(launch "$name" "$txt")
+    # On the folder the check found a slot on: one decision, not two.
+    got=$(launch "$name" "$txt" FLEET_ACCOUNT="$cap_to")
   fi
   if [[ $got == "CAP "* ]]; then
     echo "waiting: $name (${got#CAP }); a later fleet recover starts it when a slot frees"
@@ -217,9 +218,10 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
     awk -F'\t' -v n="$name" -v s="${got#* }" '$2 "" == n "" && $4 == s { f = 1 } END { exit !f }' "$REGISTRY" 2>/dev/null; then
     with_registry drop_unpaused "$sid" || flog WARN "recover: could not clear the unpause record" name="$name" session="$sid"
   fi
-done 3< <(cap_ranks; i=0; while IFS= read -r row; do
-  printf '%s\t%s\t%s\n' "$(cap_rank "$(cut -f2 <<<"$row")")" "$((i++))" "$row"
-done <"$REGISTRY" 2>/dev/null | sort -n -k1,1 -k2,2 | cut -f3-)
+done 3< <(cap_ranks; i=0; [[ -r $REGISTRY ]] && while IFS= read -r row; do
+  IFS=$'\t' read -r _ rname _ <<<"$row"
+  printf '%s\t%s\t%s\n' "$(cap_rank "$rname")" "$((i++))" "$row"
+done <"$REGISTRY" | sort -n -k1,1 -k2,2 | cut -f3-)
 
 # The orchestrator, by what was alive before the launches.
 if (( orch_too && heph_unsure )); then
