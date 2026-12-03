@@ -740,21 +740,14 @@ pub async fn needs_done(
     block: String,
     line: usize,
 ) -> Result<needs::Done, String> {
+    let title = item_title(&block);
     let path = match needs_file(&app) {
         Ok(p) => p,
         Err(why) => {
-            log_needs(
-                "done",
-                "not done",
-                &item_title(&block),
-                None,
-                line,
-                Some(&why),
-            );
+            log_needs("done", "not done", &title, None, line, Some(&why));
             return Err(why);
         }
     };
-    let title = item_title(&block);
     tauri::async_runtime::spawn_blocking(move || mark_done_and_log(&path, &seen, &block, line))
         .await
         .map_err(|e| {
