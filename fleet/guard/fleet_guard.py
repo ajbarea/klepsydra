@@ -108,6 +108,8 @@ RUNNERS = {
 # as shell (python3 - <<EOF holds Python).
 CODE = re.compile(r"^(python[0-9.]*|node|nodejs|deno|bun|perl|ruby|php|lua[0-9.]*|tclsh|Rscript|awk|gawk|mawk)$")
 # Words that run the next word as the program (timeout 5 python3 ...).
+# Wrapper options that take the next word as their value (env -u NAME).
+WRAPPER_VALUED = {"-u", "--unset", "-C", "--chdir", "-s", "--signal", "-k", "--kill-after", "-n", "--adjustment", "--with", "-p", "--python", "-f", "--format", "-o", "--output"}
 WRAPPERS = {"timeout", "env", "nice", "ionice", "nohup", "setsid", "stdbuf", "command", "exec", "time", "chrt", "taskset", "uv", "uvx", "run"}
 KEYWORDS = {
     "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "in", "case",
@@ -123,6 +125,7 @@ GIT_READ = {
     "describe", "cat-file", "for-each-ref", "merge-base", "shortlog", "name-rev",
     "check-ignore", "ls-remote", "version", "help", "fetch", "add", "commit", "push", "branch",
     "tag", "remote", "worktree", "reflog", "config", "notes", "range-diff", "format-patch",
+    "ls-tree", "show-ref", "show-branch", "whatchanged", "count-objects", "init", "clone", "archive",
 }  # fmt: skip
 # Of GIT_READ, the subcommands that run no command given to them.
 GIT_NO_EXEC = GIT_READ - {"config", "worktree"} | {
@@ -150,6 +153,7 @@ class Seg:
     def __init__(self, parent=None):
         self.words, self.strings, self.bodies, self.redirs = [], [], [], []
         self.subst_words = set()  # indexes of words holding a substitution
+        self.glob_words = set()  # indexes of words with an unquoted * ? [ or {
         self.parent = parent
         self.paren = 0  # inside ( ): its cd moves no later command
         self.piped = False  # in a pipeline or backgrounded: a subshell too
@@ -192,8 +196,10 @@ class Lexer:
                         self.ok = False
                     if st.get("subst"):
                         st["seg"].subst_words.add(len(st["seg"].words))
+                    if st.get("glob"):
+                        st["seg"].glob_words.add(len(st["seg"].words))
                     st["seg"].words.append(w)
-            st["word"], st["has"], st["quoted"], st["subst"] = [], False, False, False
+            st["word"], st["has"], st["quoted"], st["subst"], st["glob"] = [], False, False, False, False
 
         def endseg():
             endword()
@@ -287,6 +293,7 @@ class Lexer:
             else:
                 st["word"].append(c)
                 st["has"] = True
+                st["glob"] = st.get("glob") or c in "*?[{"
                 i += 1
         endword()
         if close is not None or st["redir"] is not None:
@@ -533,7 +540,7 @@ def effective_index(words, pi):
     the segment's own."""
     i = pi
     while i < len(words) and (base(words[i]) in WRAPPERS or words[i].startswith("-") or words[i].isdigit() or ASSIGN.match(words[i])):
-        i += 1
+        i += 2 if words[i] in WRAPPER_VALUED else 1
     return i if i < len(words) else pi
 
 
@@ -589,7 +596,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None):
     # The folders each command may stand in, following cd in order: a cd to a
     # folder that exists moves what follows, unless it runs in a subshell or
     # pipeline; any other cd adds its target to the folders already possible.
-    cur, where = start, {}
+    cur, where, made = start, {}, set()
     for s in segs:
         if s.parent is not None and id(s.parent[0]) in where:
             where[id(s)] = where[id(s.parent[0])]
@@ -613,12 +620,18 @@ def analyze(cmd, ctx, depth=0, start=None, env=None):
             else:
                 t = expand_home(arg, ctx, env)
                 targets = [os.path.normpath(os.path.join(b, t)) for b in cur]
-            if not s.paren and not s.piped and "$" not in "".join(targets) and all(os.path.isdir(t) for t in targets):
+            if not s.paren and not s.piped and "$" not in "".join(targets) and all(os.path.isdir(t) or t in made for t in targets):
                 cur = targets
             else:
                 cur = cur + targets
             cur = list(dict.fromkeys(cur))[:16]
-        elif p in ("git", "make"):
+        elif p == "mkdir" or (p == "git" and git_sub(w[pi + 1 :]) in ("worktree", "clone")):
+            # Folders this command makes: a later cd into one moves what follows.
+            ops = [x for x in w[pi + 1 :] if not x.startswith("-") and x not in ("worktree", "add", "clone")]
+            if p == "git" and ops:
+                ops = ops[-1:] if git_sub(w[pi + 1 :]) == "clone" else ops[:1]
+            made |= {os.path.normpath(os.path.join(b, expand_home(x, ctx, env))) for x in ops for b in cur}
+        if p in ("git", "make"):
             rest = w[pi + 1 :]
             dirs = git_dirs(rest) if p == "git" else [rest[i + 1] for i, x in enumerate(rest[:-1]) if x in ("-C", "--directory")]
             extra = [os.path.normpath(os.path.join(b, expand_home(d, ctx, env))) for d in dirs for b in cur]
@@ -637,8 +650,6 @@ def analyze(cmd, ctx, depth=0, start=None, env=None):
                 val = w.split("=", 1)[1]
                 if val.strip():
                     analyze(val, ctx, depth + 1, here, env)
-        if words[:1] == ["for"]:
-            check_claude(words[words.index("in") + 1 :] if "in" in words else [], ctx)
         if not free:
             check_tray(words, ctx)
             check_claude(words, ctx)
@@ -668,6 +679,11 @@ def scan_flat(text, ctx):
 CLAUDE_LITERAL = re.compile(r"""["'][ \t]*(?:[^"'\s]*/)?claude(?:\.exe)?(?:[ \t][^"'\n]*)?["']""")
 
 
+# A file write in another language's code.
+WRITES = re.compile(
+    r"""open\([^\n]*?,\s*["'][rwax+bt]*[wax+]|write_(text|bytes)|\.write\(|os\.(remove|unlink|rename|replace|chmod)|shutil\.|"""
+    r"""unlink\(|rmtree|writeFile|appendFile|fs\.(rm|unlink|rename|write)|print\s*>|>>?\s*["']"""
+)
 # A process start in another language's code.
 SPAWN = re.compile(r"\b(subprocess|Popen|os\.(system|exec\w*|spawn\w*|popen)|child_process|exec(Sync|File)|spawn(Sync)?|system\s*\(|qx|IO\.popen|pty\.spawn)")
 
@@ -687,8 +703,8 @@ def check_code(text, ctx, bases):
     if re.search(r"\btmux\b", text) and any(re.search(r"\b" + re.escape(w) + r"\b", text) for w in TMUX_SEND_WORDS):
         if not re.search(r"""["']-L["']|-L\s*[A-Za-z]""", text):
             ctx.deny("send", "this code runs a tmux command that types into a pane on the fleet's tmux server. Send to an agent with: fleet send PANE TEXT; for a smoke test use tmux -L NAME.")
-    m = MARKERS.search(text)
-    if not m and any(in_main_checkout(b, ctx) for b in bases):
+    m = MARKERS.search(text) if WRITES.search(text) else None
+    if not m and WRITES.search(text) and any(in_main_checkout(b, ctx) for b in bases):
         m = re.search(r"""(?:^|[\s"'(=])(?:\./)?((?:fleet|hooks)/[^\s"')]*)""", text)
     if m:
         deny_protected(ctx, m.group(0).strip(" \"'(="))
@@ -831,16 +847,16 @@ def braces(w):
     return out[:64]
 
 
-def candidates(w, ctx, bases, env=None):
+def candidates(w, ctx, bases, env=None, globs=True):
     """The absolute paths word W can name, from every folder the command may
-    stand in; a glob gives what it matches now."""
+    stand in; an unquoted glob or brace (GLOBS) gives what it matches now."""
     w = expand_home(w, ctx, env)
     out = []
-    for x in braces(w):
+    for x in braces(w) if globs else [w]:
         for b in bases if not x.startswith("/") else [""]:
             p = os.path.normpath(os.path.join(b, x)) if b else os.path.normpath(x)
             out.append(p)
-            if re.search(r"[*?[]", x):
+            if globs and re.search(r"[*?[]", x):
                 out += [os.path.normpath(g) for g in glob.glob(p)[:256]]
     return out
 
@@ -895,7 +911,8 @@ def run_file_index(words, pi):
 
 
 MARKERS = re.compile(
-    r"klepsydra/(fleet|hooks)(/|$)|fleet-orchestrator/[^/\s'\"]+\.(sh|py)\b|\.local/bin/fleet\b|\.claude/klepsydra-"
+    r"(~|\$HOME|\$\{HOME\}|/home/[^/\s'\"]+)/(ajsoftworks/klepsydra/(fleet|hooks)(/|\b)|"
+    r"\.local/state/fleet-orchestrator/[^/\s'\"]+\.(sh|py)\b|\.local/bin/fleet\b|\.claude/klepsydra-)"
 )
 
 
@@ -911,23 +928,25 @@ def protected_names(segs, ctx, where, env):
         ran = {run_file_index(s.words, pi), effective_index(s.words, pi) if pi < len(s.words) else None}
         for i, w in enumerate(s.words + [t for _, t in s.redirs]):
             if i not in ran:
-                hit = protected_word(w, ctx, where.get(id(s), [ctx.cwd]), env)
+                hit = protected_word(w, ctx, where.get(id(s), [ctx.cwd]), env, i in s.glob_words or i >= len(s.words))
                 if hit:
                     out[(id(s), i)] = hit
     return out
 
 
-def protected_word(w, ctx, bases, env):
+def protected_word(w, ctx, bases, env, globs=True):
     if re.search(r"[\s();|&<>'\"]", w):
         return None  # code, not a path: read as a command (shell) or searched (check_code)
-    for x in [w] + ([w.split("=", 1)[1]] if "=" in w else []):
+    # An option is no path; its value (--file=PATH) may be.
+    xs = [w.split("=", 1)[1]] if "=" in w else ([] if w.startswith("-") else [w])
+    for x in xs:
         if "$" in expand_home(x, ctx, env):
             # A path behind a variable this command did not set: it may be one,
-            # when it says so.
-            if re.search(r"(^|/)(fleet|hooks)(/|$)|klepsydra|fleet-orchestrator", x):
+            # when it says so ($K/fleet/x, $X/klepsydra/hooks, $S/fleet-orchestrator/x.sh).
+            if re.search(r"^\$\{?\w+\}?/(fleet|hooks)(/|$)|(^|/)klepsydra/(fleet|hooks)(/|$)|fleet-orchestrator/[^/]+\.(sh|py)$", x):
                 return x
             continue
-        hit = next((p for p in candidates(x, ctx, bases, env) if protected_path(p, ctx)), None)
+        hit = next((p for p in candidates(x, ctx, bases, env, globs) if protected_path(p, ctx)), None)
         if hit:
             return hit
     return None
@@ -952,7 +971,12 @@ def check_protected(s, pi, ctx, names, bases, env):
     rest = words[pi + 1 :]
     if p == "git":
         sub = git_sub(rest)
-        pull_ok = sub == "pull" and all(x.startswith("-") or x in ("origin", "main") for x in rest[rest.index("pull") + 1 :])
+        after = rest[rest.index(sub) + 1 :] if sub in rest else []
+        # Only main reaches the main checkout: git pull [origin main], git merge
+        # --ff-only origin/main; git stash list and show change nothing.
+        pull_ok = sub == "pull" and all(x.startswith("-") or x in ("origin", "main") for x in after)
+        pull_ok = pull_ok or (sub == "merge" and "--ff-only" in after and all(x.startswith("-") or x == "origin/main" for x in after))
+        pull_ok = pull_ok or (sub == "stash" and after[:1] in (["list"], ["show"]))
         if sub not in GIT_READ and not pull_ok and any(in_main_checkout(b, ctx) for b in bases):
             return ctx.deny(
                 "protected",
@@ -982,7 +1006,10 @@ def check_protected(s, pi, ctx, names, bases, env):
     # A program that may write what it reads or computes, in a command that names
     # a protected path elsewhere (find fleet | xargs rm; ls fleet | while read f;
     # do sed -i x "$f"; done).
-    computed = p in ("xargs", "parallel") or (p in RUNNERS and run_file_index(words, pi) is None)
+    # (A shell given its code with -c, and eval, are read as commands above.)
+    computed = p in ("xargs", "parallel") or (
+        p in RUNNERS and p != "eval" and "-c" not in rest and run_file_index(words, pi) is None
+    )
     computed = computed or bool(s.subst_words) or any(
         "$" in expand_home(w, ctx, env) and not re.search(r"[\s;|&<>'\"]", w) for w in rest
     )
@@ -994,6 +1021,8 @@ def check_protected(s, pi, ctx, names, bases, env):
 def no_write(p, rest):
     if p in NO_WRITE:
         return True
+    if p == "tmux":
+        return not any(tmux_resolve(x) in ("save-buffer", "pipe-pane", "source-file") for x in rest if not x.startswith("-"))
     if p == "git":
         return git_sub(rest) in GIT_READ - {"config", "worktree", "notes", "branch", "tag", "remote"}
     if p == "sed":
