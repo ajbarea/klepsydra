@@ -758,10 +758,11 @@ busy="That session is already being ended or interrupted."
 
 # A pane in copy mode swallows keys as copy-mode commands, so leave it first.
 leave_modes() {
-  local _
-  for _ in $(seq 5); do
+  local n
+  for n in 1 2 3 4 5 6; do
     [[ $(tmux "${t[@]}" display-message -p -t "$pane" '#{pane_in_mode}' 2>/dev/null) == 1 ]] || return 0
-    tmux "${t[@]}" send-keys -t "$pane" -X cancel 2>/dev/null || return 0
+    (( n < 6 )) || break
+    tmux "${t[@]}" send-keys -t "$pane" -X cancel 2>/dev/null || tmux "${t[@]}" send-keys -t "$pane" q 2>/dev/null
   done
   fail "The session's pane is in a tmux mode that would not close. Open its terminal to $open_to."
 }

@@ -966,7 +966,7 @@ check "#715: an old pane that will not take /exit is killed once its fresh sessi
   "$(head -1 "$work/launched") $(fleet_panes | grep -cx -- "$p")" "idler 0"
 check "#715: the kill is logged" "$(logged "the old pane would not take /exit; killed, its work is in the fresh session")" "$p "
 check "#715: the refusal logs what the screen showed around the box" \
-  "$(jq -r 'select(.message == "could not type /exit; the pane is left running") | [.box, .input_chars, (.above | contains("Done. done 9:00 AM"))] | map(tostring) | join(" ")' "$FLEET_LOG")" "1 0 true"
+  "$(jq -r 'select(.message == "could not type /exit") | [.box, .input_chars, (.above | contains("Done. done 9:00 AM"))] | map(tostring) | join(" ")' "$FLEET_LOG")" "1 0 true"
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
 
 # retire_into OLD NEW kill CARRIED, for a pane that will not take /exit: what the box shows
@@ -981,7 +981,7 @@ kill_case() { # NAME STATE [CARRIED [STAMP]]
 : >"$FLEET_LOG"
 check "#715: a box holding AJ's text is kept" "$(kill_case keep '{"above":["idle"],"deaf":true,"input":"AJ is typing"}')" "1 1"
 check "#715: and logged as kept, its text not logged" \
-  "$(grep -c 'AJ is typing' "$FLEET_LOG") $(jq -r 'select(.message == "could not type /exit; the pane is left running") | .input_chars' "$FLEET_LOG")" "0 12"
+  "$(grep -c 'AJ is typing' "$FLEET_LOG") $(jq -r 'select(.message == "could not type /exit") | .input_chars' "$FLEET_LOG")" "0 12"
 check "#715: a box holding the note carried into the new brief is killed" \
   "$(kill_case carried '{"above":["idle"],"deaf":true,"input":"see the PR"}' "see the PR")" "0 0"
 check "#715: a box holding what is left of /exit is killed" "$(kill_case leftover '{"above":["idle"],"deaf":true,"input":"/e"}')" "0 0"
@@ -1011,6 +1011,22 @@ rc=0; FLEET_SEND_WAIT=1 retire_into "$o" "$n" kill "" "$(prompt_stamp "$o")" 2>/
 exec 8>&-
 check "#715: a pane whose typing lock is held is kept" "$rc $(fleet_panes | grep -cx -- "$o")" "1 1"
 t kill-window -t "$o"; t kill-window -t "$n"
+# A pane in a mode that takes no key (tree-mode with no client) is kept, never typed into.
+o=$(pane treemode '{"above":["idle"]}'); n=$(pane treemode-new '{"above":["idle"]}'); settle
+t choose-tree -t "$o"
+rc=0; retire_into "$o" "$n" kill "" "$(prompt_stamp "$o")" 2>/dev/null || rc=$?
+check "#715: a pane stuck in tree-mode is kept and nothing is typed into it" \
+  "$rc $(fleet_panes | grep -cx -- "$o") $(grep -c . "$work/treemode.log")" "1 1 0"
+t kill-window -t "$o"; t kill-window -t "$n"
+# A killed pane whose process ignores the hangup is made to end, not left holding its slot.
+: >"$FLEET_LOG"
+o=$(pane linger '{"above":["idle"],"deaf":true,"linger":true}'); n=$(pane linger-new '{"above":["idle"]}'); settle
+lpids="$(t display -p -t "$o" '#{pane_pid}') $(ps -o pid= --ppid "$(t display -p -t "$o" '#{pane_pid}')" | tr -s ' \n' ' ')"
+retire_into "$o" "$n" kill "" "$(prompt_stamp "$o")" 2>/dev/null
+lalive=0; for lp in $lpids; do kill -0 "$lp" 2>/dev/null && lalive=1; done
+check "#715: a killed pane's process that ignores the hangup ends, and that is logged" \
+  "$lalive $(logged "outlived it; sent SIGKILL" | wc -w)" "0 1"
+t kill-window -t "$n" 2>/dev/null
 # AJ watching the old pane is left on the new one once the old is killed.
 o=$(pane viewed '{"above":["idle"],"deaf":true}'); n=$(pane viewed-new '{"above":["idle"]}'); settle
 t select-window -t "$o"

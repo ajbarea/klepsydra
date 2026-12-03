@@ -1911,7 +1911,7 @@ retire() { # PANE [INTERRUPT]
     screen_parse "$seen"
     nonblank_tail 6 "$ABOVE"
     above=$(printf '%s\n' "${NEAR[@]}")
-    flog ERROR "could not type /exit; the pane is left running" pane="$1" \
+    flog ERROR "could not type /exit" pane="$1" \
       box="$SCR_BOX" input_chars="${#SCR_INPUT}" above="$above" below="$BELOW"
     return 1
   fi
@@ -1922,11 +1922,12 @@ retire() { # PANE [INTERRUPT]
 # A pane in a tmux mode (copy mode, after a scroll) takes keys as mode commands,
 # so /exit would never reach its box: leave the mode first. The twin of
 # hooks/klepsydra-launch.sh's leave_modes, which cannot source this file.
-leave_modes() { # PANE
-  local _
-  for _ in 1 2 3 4 5; do
+leave_modes() { # PANE: fails while it stays in one (tree-mode takes no key without a client)
+  local n
+  for n in 1 2 3 4 5 6; do
     [[ $(t display-message -p -t "$1" '#{pane_in_mode}' 2>/dev/null) == 1 ]] || return 0
-    t send-keys -t "$1" -X cancel 2>/dev/null || return 0
+    (( n < 6 )) || break
+    t send-keys -t "$1" -X cancel 2>/dev/null || t send-keys -t "$1" q 2>/dev/null
   done
   return 1
 }
@@ -1948,8 +1949,9 @@ retire_into() { # OLD NEW [kill CARRIED STAMP]
   retire "$1" || rc=$?
   (( rc == 0 )) && return 0
   fleet_panes | grep -qx -- "$1" || return 0
-  if [[ ${3:-} == kill ]] && (( rc == 1 )) && killable "$1" "${4:-}" "${5:-}"; then
-    if t kill-pane -t "$1" 2>/dev/null; then
+  if [[ ${3:-} == kill ]] && (( rc == 1 )); then
+    # Checked and killed under the pane's typing lock, so no script types in between.
+    if pane_locked "$1" kill_old "$1" "${4:-}" "${5:-}"; then
       flog WARN "the old pane would not take /exit; killed, its work is in the fresh session" pane="$1" new_pane="$2"
       return 0
     fi
@@ -1957,6 +1959,27 @@ retire_into() { # OLD NEW [kill CARRIED STAMP]
   fi
   (( viewed )) && in_view "$2" && t select-window -t "$1" 2>/dev/null
   return 1
+}
+
+# Kill PANE if killable, and see its processes end: Claude Code handles SIGHUP in
+# its event loop, so a hung one would outlive its pane and keep its cap slot. The
+# pane's own process and its children, read before the kill, get SIGKILL after 5 s.
+kill_old() { # PANE CARRIED STAMP
+  local top pids pid alive=1 _
+  killable "$1" "$2" "$3" || return 1
+  top=$(t display-message -p -t "$1" '#{pane_pid}' 2>/dev/null)
+  [[ $top =~ ^[1-9][0-9]*$ ]] || return 1
+  pids="$top $(ps -o pid= --ppid "$top" 2>/dev/null | tr -s ' \n' ' ')"
+  t kill-pane -t "$1" 2>/dev/null || return 1
+  for _ in $(seq 10); do
+    alive=0
+    for pid in $pids; do kill -0 "$pid" 2>/dev/null && alive=1; done
+    (( alive )) || return 0
+    sleep 0.5
+  done
+  for pid in $pids; do kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null; done
+  flog WARN "the killed pane's processes outlived it; sent SIGKILL" pane="$1" pids="$pids"
+  return 0
 }
 
 # PANE is idle at its input box, which holds nothing but what the fleet put
