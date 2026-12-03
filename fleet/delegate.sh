@@ -179,7 +179,7 @@ snapshot() { # REPO TASK SNAP (sets SNAP_DROPPED)
   # The repo root as a literal: a dot or bar in a folder name is no pattern.
   TOP="$top/" awk '{ out = ""; while ((i = index($0, ENVIRON["TOP"])) > 0) { out = out substr($0, 1, i - 1); $0 = substr($0, i + length(ENVIRON["TOP"])) } print out $0 }' "$task" >"$snap/TASK.md" || return 1
   local outside
-  outside=$(grep -Eom1 -- "$OUTSIDE_PATH_RE" "$snap/TASK.md" 2>/dev/null || true)
+  outside=$(grep -Eom1 -- "${OUTSIDE_PATH_RE}[^[:space:]\"'\`]*" "$snap/TASK.md" 2>/dev/null || true)
   if [[ -n $outside ]]; then
     snap_refuse no_outside_path "TASK.md names an absolute path outside the snapshot (${outside//[[:space:]\"\'\`]/}): inline the file or use a repo-relative path" "${outside//[[:space:]\"\'\`]/}"
     return 1

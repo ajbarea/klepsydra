@@ -26,10 +26,24 @@ and the calling Claude session (caller_session).
 - lib.sh: the unreadable-card warning logs once per change (was ~70% of fleet.log).
 - Replay of 12-01/02: all four incidents reconstruct (PR body has the output).
 
-## Next
-PR, elenchus with an independent reader, merge; `fleet install` so the live fleet
-runs the new lib.sh; update the installed phylax (11-16 build lacks denial logging).
-
+## Next (paused 12-02 for the IAAI-27 deck; issue #702, fixes #627)
+- Rebased on main 51dc026 (IMPL.md conflict only). trace tests 29 OK; make shellcheck OK;
+  make test-headless 186/1 FAIL (not yet read); make test-delegate 175/2 FAIL:
+  1. "refusal is logged with the path it read": fixed in the pause commit (grep now takes the
+     whole path token, OUTSIDE_PATH_RE + `[^space quote]*`), NOT re-run yet.
+  2. "a follow-up too long to echo whole is refused with the way out" counts 'task file' twice
+     on stderr (want 1): delegate.sh:458 `die` for msg size; find what else now prints
+     'task file' (likely flog echoing to stderr, or the die line duplicated). Check on main too.
+- Display bugs seen in the 12-02 13:38 replay: keryx cause time printed UTC under an EST
+  header; derived event names cut mid-word (ci.queue_line_not_written_no_needs_you_hea);
+  resume.session_file_parse_mismatch x853 is noise worth folding or fixing at the writer.
+- Add `# research(2026-12)` tags in lib.sh (W3C env carrier, Stable:
+  https://opentelemetry.io/docs/specs/otel/context/env-carriers/) and trace.py.
+- Then: rerun the replay (`fleet trace --failures --since '12-01 19:00' --until '12-02 07:00'`)
+  for the PR body (four incidents: c02dbdc #674, #611 reds, agy lane URLs, keryx#115);
+  PR (enhancement, engine:opus, assignee ajbarea, Closes #702 #627); elenchus HIGH tier
+  (launch/delegate guards): `/code-review medium` + fresh Opus reader, until clean; merge;
+  `fleet install`; `fleet done`.
 ## Verify
 `python3 -I fleet/test_trace.py`; `make test-headless`; `make test-delegate`;
 `make shellcheck`; live: `fleet trace --failures --hours 12`,
