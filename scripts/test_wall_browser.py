@@ -838,6 +838,10 @@ def drawer_follows_snapshots(wall):
     page.close()
 
 
+# A card's visible portrait button: its idle loop's column (#388), else its figure, or in Compact its face.
+OPENER = ".card :is(.loop-col, .look):visible"
+
+
 def comfortable(wall, width, cards):
     page = wall.open(width, 2400, cards)
     page.set_default_timeout(5000)
@@ -857,7 +861,7 @@ def portrait_dialog(wall):
       name: document.getElementById('portrait-name').textContent,
     })"""
     # A card with an idle loop opens it from the loop's column (#388), any other from its figure.
-    look = page.locator(".card :is(.loop-col, .look):visible").first
+    look = page.locator(OPENER).first
     who = look.get_attribute("aria-label")
     opener = look.get_attribute("class")
     wall.check(opener == "loop-col", "Hephaestus's card, first, opens its portrait from the loop", opener)
@@ -890,7 +894,7 @@ def portrait_dialog(wall):
     wall.check(gone["focus"] == "wall", "a card gone while open hands focus to the wall", gone)
     page.close()
     page = wall.open(945, 1000, 8)
-    page.locator(".card .look:not([hidden])").first.click()
+    page.locator(OPENER).first.click()
     compact = page.evaluate(state)
     wall.check(compact["open"], "the compact face opens it", compact)
     page.close()
@@ -1084,7 +1088,7 @@ def dialog_backdrop_only(wall):
     page = wall.open(1280, 360, 4)
     pick(page, ".density label:has([value=comfortable])")
     page.wait_for_timeout(SETTLE_MS)
-    page.locator(".card .look:not([hidden])").first.click()
+    page.locator(OPENER).first.click()
     box = page.evaluate(
         "(() => { const d = document.getElementById('portrait').getBoundingClientRect(); const i = document.querySelector('#portrait .full').getBoundingClientRect(); return [d.left, d.top, d.right, i.right, i.bottom]; })()"
     )
@@ -1166,8 +1170,8 @@ def dialog_caption_fits(wall):
     pick(page, ".density label:has([value=comfortable])")
     page.wait_for_timeout(SETTLE_MS)
     cut = []
-    for i in range(page.locator(".card .look:not([hidden])").count()):
-        page.locator(".card .look:not([hidden])").nth(i).click()
+    for i in range(page.locator(OPENER).count()):
+        page.locator(OPENER).nth(i).click()
         cut += page.evaluate(
             """() => {
           const d = document.getElementById('portrait');
@@ -1203,7 +1207,7 @@ def band_clear(wall):
             const text = [...card.querySelectorAll('header .name, header .epithet, header .task, header .pill')].filter(shown);
             // The portrait's waves reach 12/80 of it past its edge; the aura only clips them.
             const grow = (r, by) => ({ left: r.left - by, right: r.right + by, top: r.top - by, bottom: r.bottom + by });
-            for (const el of ['.look', '.marks', '.portrait']) {
+            for (const el of ['.look', '.loop-col', '.marks', '.portrait']) {
               const e = card.querySelector(el);
               if (!shown(e)) continue;
               const box = e.getBoundingClientRect();
@@ -1283,7 +1287,8 @@ FITS = """() => {
   const cards = [...wall.querySelectorAll(':scope > .card')];
   const rows = [...new Set(cards.map((c) => Math.round(c.getBoundingClientRect().top)))].sort((a, b) => a - b);
   // Each figure breaks its card's top edge, and stays clear of the bar and of the row above.
-  const breakout = cards.filter((c) => c.classList.contains('has-figure')).map((c) => {
+  // An idle loop's column stands inside its card instead (#388).
+  const breakout = cards.filter((c) => c.classList.contains('has-figure') && c.querySelector('.figure').checkVisibility()).map((c) => {
     const [card, fig] = [c, c.querySelector('.figure')].map((e) => e.getBoundingClientRect());
     const above = cards.map((o) => o.getBoundingClientRect()).filter((o) => o.bottom <= card.top && o.left < card.right && card.left < o.right);
     const floor = Math.max(bar.bottom, ...above.map((o) => o.bottom));
@@ -2911,7 +2916,7 @@ def one_click_or_key_never_ends_all(wall):
 
 
 def open_portrait(page):
-    page.locator(".card .look:not([hidden])").first.click()
+    page.locator(OPENER).first.click()
     page.wait_for_function("document.getElementById('portrait').open")
 
 
@@ -4193,7 +4198,7 @@ def themes_keeper_and_portrait(wall):
             bad = []
             keys = [k for k in page.evaluate("[...document.querySelectorAll('#wall .card')].map((c) => c.dataset.key)") if voices.get(k) in cast]
             for key in keys:
-                page.locator(f'.card[data-key="{key}"] .look').click()
+                page.locator(f'.card[data-key="{key}"] :is(.loop-col, .look):visible').click()
                 page.wait_for_function("document.getElementById('portrait').open && document.querySelector('#portrait .full').complete")
                 got = page.evaluate("(() => { const i = document.querySelector('#portrait .full'); return [i.getAttribute('src'), i.naturalWidth, document.getElementById('portrait-name').textContent]; })()")
                 ch = cast[voices[key]]
@@ -4254,7 +4259,7 @@ def theme_everywhere(wall):
     voices = {s["session_id"]: s.get("voice") for s in json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())["sessions"]}
     ledger_voices = set(json.loads((ROOT / "scripts/fixtures/ledger-demo.json").read_text())["day"]["voices"].values())
     michael = next(k for k, v in voices.items() if v == "am_michael")
-    page.locator(f'.card[data-key="{michael}"] .look').click()
+    page.locator(f'.card[data-key="{michael}"] :is(.loop-col, .look):visible').click()
     page.wait_for_function("document.getElementById('portrait').open")
     for density in ("comfortable", "compact"):
         if density == "compact":
