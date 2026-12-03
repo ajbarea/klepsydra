@@ -78,6 +78,18 @@ touch "$work/other/file" "$work/stage/src-tauri/Cargo.toml"
 check "refuses a non-empty foreign folder" "$(verdict klepsydra-build "$work/other")" 2
 check "accepts an existing stage" "$(verdict klepsydra-build "$work/stage")" 0
 check "accepts an empty folder" "$(verdict klepsydra-build "$work/empty")" 0
+ln -s "$work/stage" "$work/linked" && ln -s "$work/nowhere" "$work/dangling"
+check "refuses a stage that is a symlink to a checkout" "$(verdict klepsydra-build "$work/linked")" 2
+check "refuses a stage that is a dangling symlink" "$(verdict klepsydra-build "$work/dangling")" 2
+# End to end: a default-named stage linked to another checkout is refused before rsync.
+mkdir -p "$work/decoy/src-tauri" "$work/stage_root"
+touch "$work/decoy/src-tauri/Cargo.toml" "$work/decoy/keep-me"
+ln -s "$work/decoy" "$work/stage_root/klepsydra-build"
+rc_link=0
+timeout -k 2s 10s bash "$here/build-windows.sh" --check >/dev/null 2>&1 || rc_link=$?
+check "the build refuses a symlinked stage and leaves its target alone" "$rc_link $(ls "$work/decoy")" "2 keep-me
+src-tauri"
+rm "$work/stage_root/klepsydra-build"
 
 # The stage copy must skip agent worktrees: 11-24 it copied 455 MB of them and failed.
 # shellcheck disable=SC2016 # $repo is the literal text in build-windows.sh, not a variable here
@@ -301,7 +313,8 @@ check "the stop refuses a home folder" "$(refused klepsydra-build 'C:\Users\x')"
 check "the stop refuses another stage's folder" "$(refused klepsydra-build 'C:\Users\x\klepsydra-build-foo')" "2 0"
 check "the stop refuses a quote" "$(refused klepsydra-build "C:\\Users\\x'\\klepsydra-build")" "2 0"
 check "the stop refuses a stage name the stage check refuses" "$(refused Documents 'C:\Users\x\Documents')" "2 0"
-check "the stop accepts its own stage" "$(refused klepsydra-build "C:\\Users\\x\\klepsydra-build\\")" "0 1"
+check "the stop refuses a trailing backslash" "$(refused klepsydra-build "C:\\Users\\x\\klepsydra-build\\")" "2 0"
+check "the stop accepts its own stage" "$(refused klepsydra-build "C:\\Users\\x\\klepsydra-build")" "0 1"
 # A stage whose derived Windows path carries a quote never reaches powershell.
 mkdir -p "$work/qbin"
 printf '%s\n' '#!/usr/bin/env bash' "printf 'C:\\\\Users\\\\it'\"'\"'s\\\\%s\\n' \"\${2##*/}\"" >"$work/qbin/wslpath"

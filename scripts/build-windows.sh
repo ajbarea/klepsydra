@@ -18,6 +18,11 @@ check_stage() {
     echo "KLEPSYDRA_STAGE must be klepsydra-build or klepsydra-build-<name>: $name" >&2
     return 2
   fi
+  # rsync writes through a symlinked stage into its target, which may be another checkout.
+  if [[ -L $dir ]]; then
+    echo "$dir is a symlink; refusing to mirror into it." >&2
+    return 2
+  fi
   if [[ -d $dir && -n $(ls -A "$dir") && ! -f $dir/src-tauri/Cargo.toml ]]; then
     echo "$dir is not empty and is not a klepsydra stage; refusing to mirror into it." >&2
     return 2
@@ -39,7 +44,7 @@ END
 # the last part the stage name. Anything else is refused, never stopped.
 STAGE_WIN_RE='^([A-Za-z]:|\\\\wsl(\.localhost|\$))(\\[A-Za-z0-9 ._-]*[A-Za-z0-9_-])+$'
 check_stage_win() { # NAME WINPATH
-  local LC_ALL=C name=$1 win=${2%\\}
+  local LC_ALL=C name=$1 win=$2
   [[ $name =~ $STAGE_NAME_RE && $win =~ $STAGE_WIN_RE && ${win##*\\} == "$name" ]] && return 0
   echo "build-windows: refusing Windows stage path '$2' for stage $name" >&2
   return 2
