@@ -4050,8 +4050,8 @@ check "#515: passes while the checkpoint turn runs (each its own process) keep t
   "$(cut -d$'\x1f' -f12 <(grep -F "$p" "$FLEET_STATE/resume-state")) $(wc -c <"$work/moved")" "$SID t1/t1 0"
 state ctx "$ctx_idle"; ctx_file "$p" 310000 t2
 mover "$((noon + 240))"
-check "#515: once the checkpoint turn has ended, a fresh session takes the pane (launch.sh picks its account), asked once" \
-  "[$(head -1 "$work/moved")] $(sed -n 2p "$work/moved") $(grep -c '^SUBMIT Your context' "$work/ctx.log")" "[] ctx 1"
+check "#515: once the checkpoint turn has ended, a fresh session takes the pane on its own account (where its slot is reserved, #693), asked once" \
+  "[$(head -1 "$work/moved")] $(sed -n 2p "$work/moved") $(grep -c '^SUBMIT Your context' "$work/ctx.log")" "[$work/cfg-a] ctx 1"
 check "#515: its brief says why" "$(grep -c 'passed the context budget (310000 of 300000 tokens a request) and wrote its resume state' "$work/moved-brief")" "1"
 check "#515: logged" "$(logged 'context budget: a fresh session took over')" "$p "
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"

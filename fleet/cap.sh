@@ -163,14 +163,16 @@ cap_reservations() { # [prune]
 # register its row, or the old session of a row since repointed), which run.
 # A row whose session file is gone (the wall's Clear, an unreadable /mnt/c)
 # still runs while its pane's Claude Code names its session. A parked worker
-# is waiting only while nothing but the fleet can wake it: no turn since its
-# mark (the service touches the mark each pass it stays parked), and, once
-# its reset is due, no background work whose end would start a turn.
+# is waiting while no turn ran since its mark (the service touches the mark
+# each pass it stays parked). One with background work out could wake itself
+# when that work ends after its reset; it still queues by priority like any
+# other (the queue's head goes first), and a self-wake shows as over the cap
+# in the doctor (#706 makes the broker hold it).
 cap_rows() { # FOLDER
-  local d p name sid acct osid="" eng st at bg f id regs fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
-  local sock orch ended now mt
+  local d p name sid acct osid="" eng st at f id regs fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
+  local sock orch ended mt
+  local -A row_at=() # PANE -> NAME of each row counted, so its /clear successor is not counted again
   d=$(cap_folder "$1")
-  now=${FLEET_NOW:-$(date +%s)}
   { read -r osid <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null
   if [[ -r $REGISTRY ]]; then
     while IFS=$'\t' read -r -u 4 p name _ sid _ acct; do
@@ -180,15 +182,17 @@ cap_rows() { # FOLDER
       f=$KLEPSYDRA_DIR/fleet/$sid.json
       if [[ $(row_state "$p" "$sid") != running ]]; then
         [[ ! -e $f && $sid =~ $UUID_RE && $(pane_claude "$p") == "$sid" ]] || continue
+        row_at[$p]=$name
         printf '%s\t%s\t%s\trunning\t0\trow\n' "$p" "$name" "$sid"
         continue
       fi
-      eng="" st="" at=0 bg=0
-      IFS=$'\t' read -r eng st at bg < <(jq -r '[.engine // "claude", .state // "", (.state_at // 0 | floor), (.background // [] | length)] | @tsv' "$f" 2>/dev/null)
+      row_at[$p]=$name
+      eng="" st="" at=0
+      IFS=$'\t' read -r eng st at < <(jq -r '[.engine // "claude", .state // "", (.state_at // 0 | floor)] | @tsv' "$f" 2>/dev/null)
       [[ -z $eng || $eng == claude ]] || continue
       if cap_parked "$p" "$sid"; then
         mt=$(stat -c %Y -- "$(cap_mark "$p")" 2>/dev/null || echo 0)
-        if (( ${at:-0} <= mt )) && { (( ${bg:-0} == 0 )) || (( CAP_DUE > now )); }; then
+        if (( ${at:-0} <= mt )); then
           printf '%s\t%s\t%s\twaiting\t%s\trow\n' "$p" "$name" "$sid" "$CAP_DUE"
           continue
         fi
@@ -204,6 +208,8 @@ cap_rows() { # FOLDER
     # launch.sh always starts one in a pane; one with none is a claude a
     # session ran from its own shell (claude -p), which inherits the name.
     [[ $p == %* ]] || continue
+    # A row's own pane: its session after a /clear, already counted with the row.
+    [[ ${row_at[$p]:-} == "$name" ]] && continue
     [[ $eng == "?" || $eng == claude ]] || continue
     [[ $sock == "?" || $sock == */"$FLEET_SOCK" ]] || continue
     [[ -n $osid && $sid == "$osid" ]] && continue

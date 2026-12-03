@@ -141,7 +141,7 @@ M = [
     ("room: nothing parsed read as spent", "if [[ -z $ACC || -z $ENG ]]; then ROOM=unread", "if [[ -z $ACC ]]; then ROOM=unread"),
 ]
 # A fourth element names the file mutated (lib.sh's shared predicates); else keepalive.sh.
-FILES = ("keepalive.sh", "lib.sh", "recover.sh", "doctor.sh", "ci_watch.py", "test_keepalive.sh")
+FILES = ("keepalive.sh", "lib.sh", "cap.sh", "recover.sh", "doctor.sh", "ci_watch.py", "test_keepalive.sh")
 src = {f: open(os.path.join(here, f), encoding="utf-8").read() for f in FILES}
 M = [m if len(m) == 4 else (*m, "keepalive.sh") for m in M]
 bad = [(name, f, src[f].count(a)) for name, a, _, f in M if src[f].count(a) != 1]
@@ -167,6 +167,10 @@ def run(m):
         shutil.rmtree(d, ignore_errors=True)
 
 
+# The unmutated copy first: red there, every mutant would read killed.
+name, dead = run(("baseline", "", "", "keepalive.sh"))
+if dead:
+    sys.exit("the unmutated copy fails: fix the harness (FILES) before any mutant runs")
 from concurrent.futures import ThreadPoolExecutor
 killed = survived = 0
 with ThreadPoolExecutor(max_workers=int(os.environ.get("KEEPALIVE_MUTATE_JOBS", "4"))) as pool:
