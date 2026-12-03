@@ -983,7 +983,7 @@ def backlog_is_complete(backlog: dict) -> bool:
 def routed_in_queue(repo: str, item: dict) -> bool:
     """True when an item of fleet-briefing queue.md not marked done names this run id,
     PR, or PR branch. One line may hold several items, each opened by its own mark
-    (✅ done, 🔄 running, 📋 pending): only the text after a ✅ counts as done."""
+    (✅ done, 🔄 running, 📋 pending, ⏸ parked): only the text after a ✅ counts as done."""
     if not BACKLOG_QUEUE.exists():
         return False
     try:
@@ -1159,7 +1159,9 @@ def repo_pass(
     red, dependabot, fix_in_flight = [], [], []
     # Read before anything is triaged, so a failed read changes nothing.
     runs, default, open_prs, backlog, pulls = runs_that_count(user, repo, gh)
-    own = f"{user}/{repo}".lower()
+    own = (
+        f"{user}/{repo}".lower()
+    )  # a run's own repo name wins: a moved repo keeps runs
     active_default: list[dict] = []
     if any(r.get("conclusion") in RED and not r.get("_pr") for r in runs):
         try:
@@ -1209,7 +1211,7 @@ def repo_pass(
                     if q.get("head_branch") == default
                     and q.get("status") in IN_FLIGHT
                     and q.get("workflow_id") == r["workflow_id"]
-                    and (q.get("repo") or own).lower() == own
+                    and (q.get("repo") or "").lower() == (r.get("repo") or own).lower()
                     and (q.get("created_at") or "") >= (r.get("created_at") or "")
                     and time.time() - (epoch(q.get("created_at")) or 0) < FLIGHT_S
                 ),
@@ -1226,8 +1228,8 @@ def repo_pass(
                         "url": flight.get("html_url") or r["html_url"],
                     }
                 )
-                # A held red keeps its record and any needs-you line: a cancelled or red
-                # fix brings it back, a green one clears it as any newer green run does.
+                # A held red keeps its record and any needs-you line: a cancelled fix brings
+                # it back, a green or red one takes its place as any newer run does.
                 event(
                     logging.INFO,
                     "fix in flight on main",

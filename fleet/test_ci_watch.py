@@ -2243,6 +2243,15 @@ class RoutedAndInFlight(unittest.TestCase):
         self.assertEqual(got["fix_in_flight"], [])
         self.assertEqual([r["run_id"] for r in got["red"]], [5])
 
+    def test_a_moved_repo_still_sees_its_own_fix_in_flight(self):
+        runs = self._main_red_and_fix(fix_repo="new/r")
+        runs[0]["head_repository"] = {"full_name": "new/r"}
+        gh = Fake(runs, full_name="new/r")
+        with mock.patch.object(ci_watch, "FLIGHT_S", 10**10):
+            got = ci_watch.poll("o", ["r"], gh, {})
+        self.assertEqual(len(got["fix_in_flight"]), 1)
+        self.assertEqual(got["red"], [])
+
     def test_a_fix_queued_past_its_window_hides_nothing(self):
         gh = Fake(self._main_red_and_fix(fix_status="waiting"))
         with mock.patch.object(ci_watch, "FLIGHT_S", 60):
