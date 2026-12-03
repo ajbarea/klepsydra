@@ -22,7 +22,12 @@ export const NOTE_MS = 8000;
 const timers = new WeakMap();
 
 /** Show `text` in `note` for `ms`, or until replaced when `ms` is 0; a newer text restarts the clock. */
-export function say(note, text, ms = NOTE_MS) {
+export function say(note, text, ms = NOTE_MS, opts = undefined) {
+  if (!note) return;
+  if (typeof note.say === "function") {
+    note.say(text, ms, opts);
+    return;
+  }
   clearTimeout(timers.get(note));
   // The title holds the whole text where a narrow card cuts it short.
   note.textContent = note.title = text ?? "";
@@ -58,7 +63,7 @@ export async function press(button, note, call, pending) {
   try {
     say(note, await call());
   } catch (err) {
-    say(note, String(err));
+    say(note, String(err), NOTE_MS, { error: true });
   } finally {
     delete button.dataset.busy;
     refresh(button);
@@ -80,3 +85,149 @@ export function announcer(live) {
 
 /** Open overlays that page-wide keys yield to (the rooms' and Today's). */
 export const OVERLAYS = "dialog[open]:modal, :popover-open, [role='menu']:not([hidden]), details.gear[open]";
+
+/** Maximum number of stacked toasts in the live region; a newer one drops the oldest. */
+export const MAX_TOASTS = 3;
+
+/**
+ * One overlaid toast stack inside `root` (a persistent `role="status"` live
+ * region): newest on top, at most MAX_TOASTS stacked, error toasts marked
+ * `role="alert"`, timers paused on hover and focus, each with a close button,
+ * and Escape dismissing when no overlay is open.
+ */
+export function createToast(root, doc = root?.ownerDocument) {
+  const active = [];
+  let hovered = false;
+  const focused = () => Boolean(doc?.activeElement && root.contains(doc.activeElement));
+  const paused = () => hovered || focused();
+
+  function remove(item, { immediate = false, runExpire = false } = {}) {
+    const idx = active.indexOf(item);
+    if (idx === -1) return;
+    active.splice(idx, 1);
+    clearTimeout(item.timer);
+    item.timer = 0;
+    const onExpire = item.onExpire;
+    item.onExpire = null;
+    if (immediate) {
+      item.el.remove();
+    } else {
+      item.el.setAttribute("aria-hidden", "true");
+      item.el.classList.add("is-leaving");
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(fallback);
+        item.el.remove();
+      };
+      const fallback = setTimeout(finish, 200);
+      item.el.addEventListener("animationend", finish, { once: true });
+    }
+    if (runExpire) onExpire?.();
+  }
+
+  function arm(item, ms) {
+    clearTimeout(item.timer);
+    item.left = ms;
+    item.started = Date.now();
+    if (!ms || paused()) {
+      item.timer = 0;
+      return;
+    }
+    item.timer = setTimeout(() => remove(item, { immediate: false, runExpire: true }), ms);
+  }
+
+  function pauseAll() {
+    for (const item of active) {
+      if (!item.ms || !item.timer) continue;
+      clearTimeout(item.timer);
+      item.timer = 0;
+      item.left = Math.max(1000, item.left - (Date.now() - item.started));
+    }
+  }
+
+  function resumeAll() {
+    if (paused()) return;
+    for (const item of [...active]) {
+      if (!item.ms || item.timer) continue;
+      arm(item, item.left);
+    }
+  }
+
+  root.addEventListener("pointerenter", () => {
+    hovered = true;
+    pauseAll();
+  });
+  root.addEventListener("pointerleave", () => {
+    hovered = false;
+    resumeAll();
+  });
+  root.addEventListener("focusin", pauseAll);
+  root.addEventListener("focusout", () => setTimeout(() => { if (!focused()) resumeAll(); }, 0));
+
+  doc?.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented || active.length === 0) return;
+    if (doc.querySelector?.(OVERLAYS)) return;
+    e.preventDefault();
+    const target = active.find((it) => it.el.contains(doc.activeElement)) ?? active[0];
+    remove(target, { immediate: false, runExpire: true });
+  });
+
+  function show(text, { action = null, onAction = null, ms = 4000, jump = null, onExpire = null, error = false, key = null, pending = false } = {}) {
+    if (key) {
+      for (const it of [...active]) {
+        if (it.key === key && it.pending) remove(it, { immediate: true, runExpire: false });
+      }
+    }
+    if (!text) return null;
+    while (active.length >= MAX_TOASTS) {
+      remove(active[active.length - 1], { immediate: true, runExpire: true });
+    }
+    const el = doc.createElement("div");
+    el.className = error ? "rt-item is-error" : "rt-item";
+    if (error) el.setAttribute("role", "alert");
+    const msg = doc.createElement("span");
+    msg.className = "rt-text";
+    msg.textContent = text;
+    el.append(msg);
+    const item = { el, timer: 0, left: ms, started: 0, ms, onExpire, jump, key, pending };
+    if (action) {
+      const b = doc.createElement("button");
+      b.type = "button";
+      b.className = "rt-action";
+      b.textContent = action;
+      b.addEventListener("click", () => {
+        remove(item, { immediate: true, runExpire: false });
+        onAction?.();
+      });
+      el.append(b);
+    }
+    const close = doc.createElement("button");
+    close.type = "button";
+    close.className = "rt-close";
+    close.setAttribute("aria-label", "Dismiss");
+    close.textContent = "×";
+    close.addEventListener("click", () => remove(item, { immediate: false, runExpire: true }));
+    el.append(close);
+    active.unshift(item);
+    root.prepend(el);
+    arm(item, ms);
+    return item;
+  }
+
+  return {
+    show,
+    dismiss: (item, opts) => item && remove(item, opts),
+    clear: () => {
+      for (const item of [...active]) remove(item, { immediate: true, runExpire: false });
+    },
+    jumpId: () => active.find((it) => it.jump)?.jump ?? null,
+    count: () => active.length,
+    sink: (key) => ({
+      say(text, ms = NOTE_MS, opts = undefined) {
+        show(text, { ...opts, ms, key, pending: ms === 0 });
+      },
+    }),
+  };
+}

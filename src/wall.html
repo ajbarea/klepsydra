@@ -33,11 +33,8 @@
         <button type="button" id="wrapup-stop">Stop wrap-up</button>
         <button type="button" id="end-ready" aria-haspopup="dialog" hidden>End all ready sessions…</button>
       </p>
-      <span id="wrapup-note" role="status"></span>
       <p id="link" role="status" hidden></p>
     </div>
-    <span id="new-note" role="status"></span>
-    <span id="split-note" role="status"></span>
     <span id="theme-note" role="status"></span>
     <span id="density-note" role="status"></span>
     <span id="opacity-note" role="status"></span>
@@ -65,7 +62,6 @@
               <option value="E">Amber Door</option>
             </select>
           </label>
-          <span id="layout-note" class="ny-note" role="status"></span>
           <label class="opacity-pick" title="The floating gauge's background: 0% shows only its text" hidden><span>Gauge background</span><input id="gauge-opacity" type="range" min="0" max="100" step="5" value="85" aria-valuetext="85%" /><span class="opacity-value" aria-hidden="true">85%</span></label>
         </div>
       </details>
@@ -340,7 +336,7 @@
     <ul class="health-checks"></ul>
     <p class="health-note"></p>
   </section>
-  <div id="room-toast" class="room-toast" role="status" aria-live="polite" hidden></div>
+  <div id="room-toast" class="room-toast" role="status" aria-live="polite"></div>
   <nav id="phone-tabs" class="phone-tabs" aria-label="Views">
     <button type="button" data-view="needs" aria-pressed="false"><span class="pt-name">Needs you</span> <span class="pt-count">0</span></button>
     <button type="button" data-phone data-view="agents" aria-pressed="true"><span class="pt-name">Agents</span> <span class="pt-count">0</span></button>

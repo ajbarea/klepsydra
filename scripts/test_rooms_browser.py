@@ -303,6 +303,22 @@ def flow_b(run, page, needs):
     page.wait_for_timeout(700)
     s = state(page)
     run.check(page.evaluate("window.__needsText") == needs and int(s["pill"]) == before and s["rows"] == before, f"{tag}: E then U at once shows the item again", [s["pill"], s["rows"]])
+    # Two Dones in a row: the writer keeps only the newer Done's Undo, so one Undo toast shows,
+    # and it is the newer one's.
+    page.locator(".ny-item .ny-done").nth(0).click()
+    page.wait_for_timeout(300)
+    page.locator(".ny-item .ny-done").nth(0).click()
+    page.wait_for_timeout(300)
+    second = [a for c, a in state(page)["calls"] if c == "needs_done"][-1]["block"]
+    offers = page.evaluate("[...document.querySelectorAll('#room-toast .rt-item')].filter((t) => t.querySelector('.rt-action')).map((t) => t.querySelector('.rt-text').textContent)")
+    title = second.split("**")[1].rstrip(":") if "**" in second else second
+    run.check(len(offers) == 1 and title in offers[0], f"{tag}: two Dones in a row leave one Undo toast, the newer one's", offers)
+    page.locator("#room-toast .rt-action").first.click()
+    page.wait_for_timeout(300)
+    undo = [a for c, a in state(page)["calls"] if c == "needs_undo"]
+    run.check(undo and undo[-1]["undo"]["block"] == second, f"{tag}: its Undo puts back the newer Done", undo[-1:] and undo[-1]["undo"]["block"])
+    page.evaluate("(t) => { window.__needsText = t; window.__republish(); }", needs)
+    page.wait_for_timeout(200)
     # Twins: Done on the second removes the second, and the first stays in view.
     twin = "- 📋 **Twin:** same words"
     page.evaluate("(t) => { window.__needsText = t; window.__republish(); }", needs.replace("## When convenient\n", f"## When convenient\n\n{twin}\n", 1).replace("## Coming up\n", f"## Coming up\n\n{twin}\n", 1))

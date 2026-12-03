@@ -92,7 +92,6 @@ body[data-layout="E"][data-view="needs"]:not(.needs-docked) :is(#wall, #empty, .
 .ny-clear-sub { color: var(--text-dim); margin-top: var(--space-4); }
 .ny-keys { margin-top: var(--space-9); color: var(--text-faint); font-size: 12px; text-align: center; }
 .ny-keys kbd { font: 600 10.5px/1 var(--font); padding: 2px 5px; border-radius: 4px; border: 1px solid var(--button-line); margin: 0 1px; }
-.ny-note:empty { display: none; }
 
 /* D, Inbox and Floor: one line a row; the focused row opens to its detail and links. */
 body[data-layout="D"] .ny-row:not(.is-focused):not(.ny-blocked) { padding-block: var(--space-3); align-items: center; }
@@ -152,19 +151,34 @@ body[data-layout="E"] .ny-item.is-focused .ny-acts { justify-content: flex-start
 .qf-head h2 { font: 650 17px/1.2 var(--display); }
 .qf-head .list-path { color: var(--text-faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 0; }
 
-/* The toast: bottom centre, one at a time; it never takes focus. */
+/* The toast: bottom centre, stacked up to three, newest on top; it never takes focus. */
 .room-toast {
   position: fixed; z-index: 60; left: 50%; bottom: 24px; transform: translateX(-50%);
-  display: flex; align-items: center; gap: var(--space-6); max-width: min(640px, calc(100vw - 32px));
-  padding: var(--space-5) var(--space-7); border-radius: 10px; border: 1px solid var(--button-line);
-  background: var(--card-bg); color: var(--text); box-shadow: 0 12px 32px rgb(0 0 0 / 40%); font-size: 14px;
+  display: flex; flex-direction: column; align-items: center; gap: var(--space-3);
+  max-width: min(640px, calc(100vw - 32px)); pointer-events: none;
 }
-.room-toast[hidden] { display: none; }
-.room-toast .rt-text { overflow-wrap: anywhere; }
-.room-toast .rt-action { flex: none; height: 30px; padding: 0 var(--space-5); border-radius: 7px; border: 1px solid var(--tone-needs); background: transparent; color: var(--tone-needs); font-weight: 650; cursor: pointer; }
-.room-toast:not([hidden]) { animation: toast-in 180ms ease-out 1; }
-@keyframes toast-in { from { opacity: 0; transform: translate(-50%, 8px); } }
-@media (prefers-reduced-motion: reduce) { .room-toast:not([hidden]) { animation: none; } }
+.rt-item {
+  pointer-events: auto;
+  display: flex; align-items: center; gap: var(--space-5); max-width: 100%;
+  padding: var(--space-4) var(--space-6); border-radius: 10px; border: 1px solid var(--button-line);
+  background: var(--card-bg); color: var(--text); box-shadow: 0 12px 32px rgb(0 0 0 / 40%); font-size: 14px;
+  animation: toast-in 180ms ease-out 1;
+}
+.rt-item.is-error { border-color: var(--tone-error); }
+.rt-item.is-leaving { animation: toast-out 140ms ease-in forwards; pointer-events: none; }
+.rt-text { overflow-wrap: anywhere; }
+.rt-action { flex: none; height: 30px; padding: 0 var(--space-5); border-radius: 7px; border: 1px solid var(--tone-needs); background: transparent; color: var(--tone-needs); font-weight: 650; cursor: pointer; }
+.rt-close {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  min-width: 28px; min-height: 28px; padding: 0; border-radius: 7px; border: 0;
+  background: transparent; color: var(--text-dim); font-size: 18px; line-height: 1; cursor: pointer;
+}
+.rt-close:hover { color: var(--text); background: var(--button-hover); }
+@keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes toast-out { to { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) {
+  .rt-item, .rt-item.is-leaving { animation: none; }
+}
 
 /* The phone: bottom tabs replace the pills; every layout is one full page. */
 .phone-tabs { display: none; }

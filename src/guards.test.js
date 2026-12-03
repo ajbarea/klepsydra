@@ -562,7 +562,7 @@ test("the wall's Jump passes the session id along with its name", () => {
 
 test("the wall has a New session button that calls the launcher", () => {
   assert.match(read("src/wall.html"), /<button type="button" id="new-session" class="primary"><span class="ico" aria-hidden="true"><\/span><span class="new-label">\+ New session<\/span>/);
-  assert.match(read("src/wall.html"), /<span id="new-note" role="status"><\/span>/);
+  assert.match(read("src/wall.html"), /<div id="room-toast" class="room-toast" role="status" aria-live="polite"><\/div>/);
   assert.match(read("src/fleet/wall.js"), /invoke\("launch_session"/);
   assert.match(read("src/fleet/wall.js"), /newButton\.hidden = !inTauri/);
   const html = read("src/wall.html");
@@ -835,7 +835,7 @@ test("the wrap-up line and the confirm's lists go in as text", () => {
   assert.doesNotMatch(read("src/fleet/wrapup.js"), /innerHTML|insertAdjacentHTML/);
   const open = wall.slice(wall.indexOf("function openConfirm("), wall.indexOf("const endable"));
   assert.doesNotMatch(open, /innerHTML|insertAdjacentHTML/);
-  assert.match(read("src/wall.html"), /<span id="wrapup-note" role="status"><\/span>/);
+  assert.match(read("src/wall.html"), /<div id="room-toast" class="room-toast" role="status" aria-live="polite"><\/div>/);
   assert.match(wall, /wrapButton\.hidden = !inTauri/);
 });
 

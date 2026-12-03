@@ -5,7 +5,7 @@
 // open only through the app's checked command.
 import { build } from "./queue.js";
 import { dueLabel, dueNow, isTodaySection, needsModel } from "./needs.js";
-import { OVERLAYS, press, say, setOff, syncChildren } from "./dom.js";
+import { NOTE_MS, OVERLAYS, createToast, press, say, setOff, syncChildren } from "./dom.js";
 import { startedNeeding } from "./model.js";
 import { createSidePanel } from "./sidepanel.js";
 
@@ -210,8 +210,8 @@ export function createRooms({
   let focusKey = null;
   let expandedKey = null;
   let before = null; // statuses at the last look
-  let toastTimer = 0;
-  let toastJump = null; // the session id a jump toast names
+  const toastCtl = typeof toast?.show === "function" ? toast : createToast(toast, doc);
+  let activeUndoToast = null;
   let panel = null;
 
   const blocked = () => cards().filter((c) => isBlocked(c.status));
@@ -560,64 +560,20 @@ export function createRooms({
     } else if (r.why) showToast(`Not undone: ${r.why}`);
   }
 
-  // The toast: one at a time, never taking focus; its timer waits while the pointer or focus is in it.
-  let toastLeft = 0;
-  let toastStarted = 0;
-  let toastExpire = null;
-  const toastHidden = () => toast.hidden;
-  function hideToast() {
-    clearTimeout(toastTimer);
-    toast.hidden = true;
-    toast.replaceChildren();
-    toastJump = null;
-    toastExpire = null;
-  }
-  function arm(ms) {
-    clearTimeout(toastTimer);
-    toastLeft = ms;
-    toastStarted = Date.now();
-    toastTimer = setTimeout(() => {
-      const expire = toastExpire;
-      hideToast();
-      expire?.();
-    }, ms);
-  }
-  const pause = () => {
-    if (toast.hidden) return;
-    clearTimeout(toastTimer);
-    toastLeft = Math.max(1000, toastLeft - (Date.now() - toastStarted));
+  const hideToast = () => {
+    toastCtl.dismiss(activeUndoToast, { immediate: true, runExpire: false });
+    activeUndoToast = null;
   };
-  const resume = () => {
-    if (!toast.hidden && !toast.contains(doc.activeElement)) arm(toastLeft);
+  const showToast = (text, opts = {}) => {
+    // One Undo at a time: the writer keeps only the newest Done's, so an older Undo toast goes.
+    if (opts.onExpire && activeUndoToast) toastCtl.dismiss(activeUndoToast, { immediate: true, runExpire: true });
+    const item = toastCtl.show(text, opts);
+    if (opts.onExpire) activeUndoToast = item;
+    return item;
   };
-  toast.addEventListener("pointerenter", pause);
-  toast.addEventListener("pointerleave", resume);
-  toast.addEventListener("focusin", pause);
-  toast.addEventListener("focusout", () => setTimeout(resume, 0));
-
-  function showToast(text, { action = null, onAction = null, ms = 4000, jump = null, onExpire = null } = {}) {
-    // A toast that replaces Undo's leaves Undo its time: U still works until then.
-    const prev = toastExpire;
-    const left = toastHidden() ? 0 : Math.max(0, toastLeft - (Date.now() - toastStarted));
-    hideToast();
-    if (prev && prev !== onExpire) setTimeout(prev, left);
-    toast.append(el(doc, "span", "rt-text", text));
-    if (action) {
-      const b = button(doc, "rt-action", action);
-      b.addEventListener("click", () => {
-        hideToast();
-        onAction();
-      });
-      toast.append(b);
-    }
-    toastJump = jump;
-    toastExpire = onExpire;
-    toast.hidden = false;
-    arm(ms);
-  }
 
   function jumpTo(id) {
-    hideToast();
+    toastCtl.clear();
     if (layout !== "E") setView("agents", { focus: false });
     focusCard(id);
   }
@@ -711,7 +667,7 @@ export function createRooms({
         .then(() => saveLayout(layout))
         .then(
           () => note && say(note, ""),
-          (err) => note && say(note, `Not saved: ${err}`),
+          (err) => note && say(note, `Not saved: ${err}`, NOTE_MS, { error: true }),
         );
     onLayout(layout);
   }
@@ -729,14 +685,14 @@ export function createRooms({
         return;
       }
     }
-    const act = keyAction(e, { view, typing: typingIn(a), modal: modalOpen(), control: onControl(a), jump: Boolean(toastJump) });
+    const act = keyAction(e, { view, typing: typingIn(a), modal: modalOpen(), control: onControl(a), jump: Boolean(toastCtl.jumpId()) });
     if (!act) return;
     e.preventDefault();
     if (act === "needs") setView((layout === "D" || layout === "E") && view === "needs" ? "agents" : "needs", { focusTo: needsPill });
     else if (act === "agents") setView("agents", { focusTo: room.contains(a) ? agentsPill : false });
     else if (act === "back") setView("agents", { focusTo: needsPill });
     else if (act === "day") setView(view === "day" ? "agents" : "day", { focusTo: false });
-    else if (act === "jump") jumpTo(toastJump);
+    else if (act === "jump") jumpTo(toastCtl.jumpId());
     else if (act === "down") step(1);
     else if (act === "up") step(-1);
     else if (act === "undo") undo();
