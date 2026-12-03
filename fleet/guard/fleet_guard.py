@@ -181,7 +181,8 @@ class Seg:
         self.parent = parent
         self.paren = 0  # inside ( ): its cd moves no later command
         self.sep = ""
-        self.before_c = None  # the operator before it: "", ";", "\n", "&&", "||", "|", "&", "(", ")"
+        self.before_c = None
+        self.pattern = False  # a case pattern  # the operator before it: "", ";", "\n", "&&", "||", "|", "&", "(", ")"
         self.piped = False  # in a pipeline or backgrounded: a subshell too
 
 
@@ -216,6 +217,10 @@ class Lexer:
                         st["seg"].redirs.append((op, w))
                     st["redir"] = None
                 else:
+                    if not st["quoted"] and st["seg"].words[:1] == ["case"] and len(st["seg"].words) == 2 and w == "in":
+                        st["case"] = "pattern"  # case WORD in: patterns until a )
+                    if not st["quoted"] and w == "esac":
+                        st["case"] = None
                     if close == ")" and w == "case" and not st["quoted"]:
                         # A case pattern's ")" would end this substitution early:
                         # read the whole command as code instead.
@@ -303,6 +308,12 @@ class Lexer:
                 st["redir"] = op
             elif c in ";|&":
                 op = s[i : i + 2] if s[i : i + 2] in ("&&", "||", ";;", "|&") else c
+                if op == "|" and st.get("case") == "pattern":
+                    endword()  # a | between case patterns is no pipe
+                    i += 1
+                    continue
+                if op == ";;" and st.get("case"):
+                    st["case"] = "pattern"  # the next case pattern
                 prev = st["seg"]
                 endseg(op)
                 if op in ("|", "|&", "&"):
@@ -312,6 +323,11 @@ class Lexer:
             elif c == "(":
                 st["depth"] += 1
                 endseg("(")
+                i += 1
+            elif c == ")" and st.get("case") == "pattern":
+                st["seg"].pattern = True  # a case pattern, not a command
+                st["case"] = "body"
+                endseg(")")
                 i += 1
             elif c == ")":
                 if close == ")" and st["depth"] == 0:
@@ -725,7 +741,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         scan_flat(cmd, ctx)  # a word read as a command only to over-approximate
         return
     lx = Lexer(cmd)
-    segs = [s for s in lx.run() if s.words or s.redirs or s.bodies]
+    segs = [s for s in lx.run() if (s.words or s.redirs or s.bodies) and not s.pattern]
     if not lx.ok and re.search(r"\$'|\\\n|\$\{|\\x[0-9A-Fa-f]|\\[0-7]{3}", cmd):
         # Unreadable as commands, and holding an expansion or escape that can
         # spell any word: no reading of it is safe.
@@ -1056,7 +1072,9 @@ def check_named_program(words, pi, ctx, env):
                     f"this runs a program named by ${r}, which a command filled with output naming claude, tmux or "
                     "the tray launcher. Name the program.",
                 )
-        if [r for r in refs if r not in (env or {}) and r not in FIXED_VARS and r not in ctx.filled]:
+        # $1.. and $@ name what a function's caller passed: those words are
+        # read where the function is called.
+        if [r for r in refs if r not in (env or {}) and r not in FIXED_VARS and r not in ctx.filled and not re.fullmatch(r"[0-9@*]", r)]:
             return ctx.deny(
                 "launch",
                 f"this runs a program named by an expansion the command does not fix ({w[:60]}), so the guard "
@@ -1542,10 +1560,10 @@ def sanctioned(p, rest, words, pi, ctx, bases, env):
         return bool(set(rest) & {"install-fleet", "install-hooks"}) and set(x for x in rest if not x.startswith("-")) <= {"install-fleet", "install-hooks", "-C"} | set(rest[i + 1] for i, x in enumerate(rest[:-1]) if x == "-C")
     if p == "gh" or p in ctx.functions:
         return True  # gh's checkout rule is above; a function's body is read where it is defined
-    rf = run_file_index(words, pi)
-    if rf is not None:
-        # A script of the main checkout (merged code, the fleet's own among them).
-        return any(protected_path(c, ctx) or in_main_checkout(c, ctx) for c in candidates(words[rf], ctx, bases, env, False))
+    if run_file_index(words, pi) is not None or (CODE.match(p) and "-m" in rest):
+        # A script or module run: what a script file does is out of this check's
+        # reach (see the docstring), and the file itself is read, not written.
+        return True
     return (p in RUNNERS or CODE.match(p)) and any(x in ("-c", "-e", "--eval", "-") for x in rest)
 
 

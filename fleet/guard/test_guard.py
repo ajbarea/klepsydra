@@ -115,6 +115,8 @@ REFUSED = [
     ("sort --compress-prog=claude f", "", "launch"),
     ("cl$@aude --resume x", "", "launch"),
     ("cl$!aude", "", "launch"),
+    ("case x in x) claude;; esac", "", "launch"),
+    ("probe() { \"$@\"; }; probe claude --resume x", "", "launch"),
     ("echo $(( $(claude) ))", "", "launch"),
     ("git -c alias.x='!claude' x", "", "launch"),
     ("git -c alias.y='!claude --resume z' y", "", "launch"),
@@ -333,6 +335,9 @@ REFUSED += [
 
 ALLOWED = [
     ("ls -la", ""),
+    ("case $s in CLOSED*) echo done;; OPEN|DRAFT) echo open;; esac", "ajsoftworks/klepsydra"),
+    ("python3 ~/.claude/plugins/x/ledger.py append --help; python3 -m pytest -q", "ajsoftworks/klepsydra"),
+    ("probe() { echo \"== $*\"; \"$@\"; }; probe ls -la", ""),
     ("t0=$EPOCHREALTIME; t1=$EPOCHREALTIME; echo $(( ${t1/./}-${t0/./} ))", ""),
     ("cd .. && B=\"uv run --no-project pytest\"; $B -q", "ajsoftworks/klepsydra/.claude/worktrees/w/fleet"),
     ("python3 - <<'EOF'\nimport subprocess\np='t.sh'; s=open(p).read().replace('claude --resume x','y'); open(p,'w').write(s)\nEOF", "ajsoftworks/klepsydra/.claude/worktrees/w"),
@@ -775,7 +780,7 @@ MUTANTS = [
     ("--add-dir's value is no value", "fleet_guard.py", '    "--add-dir", "--allowedTools",', '    "--allowedTools",'),
     ("fast path skips .local", "fleet-guard.sh", "$cmd != *.local* && ", ""),
     ("fast path skips wide folders", "fleet-guard.sh", " && ! $cmd =~ $wide", ""),
-    ("code's list strings read alone", "fleet_guard.py", 're.sub(r"\\[[^\\]]*\\]", " ", text))', "text)"),
+    ("code's list strings read alone", "fleet_guard.py", 're.sub(r"\\[[^\\]]*\\]", " ", args))', 'args)'),
     ("wrappers hide the program from the file checks", "fleet_guard.py", "    pi = effective_index(words, pi)  # the program a wrapper runs: nice rm, timeout 9 git", "    pass"),
     ("a wrapped git works in the cwd only", "fleet_guard.py", '        if base(w[ei]) in ("git", "make"):\n            p, pi = base(w[ei]), ei', '        if False:\n            p, pi = base(w[ei]), ei'),
     ("xargs's input trusted", "fleet_guard.py", '    if p in ("xargs", "parallel") and any(holds_protected(c, ctx)', '    if False and any(holds_protected(c, ctx)'),
@@ -826,7 +831,8 @@ MUTANTS = [
     ("functions the command defines refused", "fleet_guard.py", '    if p == "gh" or p in ctx.functions:', '    if p == "gh":'),
     ("code's strings read outside a process start", "fleet_guard.py", "    for args in spawn_args(text):", "    for args in [text] if SPAWN.search(text) else []:"),
     ("node --test FILE not a script", "fleet_guard.py", '    while base(words[pi]) == "node" and f < len(words)', '    while False and f < len(words)'),
-    ("main checkout scripts refused", "fleet_guard.py", "        return any(protected_path(c, ctx) or in_main_checkout(c, ctx) for c in", "        return any(protected_path(c, ctx) for c in"),
+    ("scripts refused in the main checkout", "fleet_guard.py", '    if run_file_index(words, pi) is not None or (CODE.match(p) and "-m" in rest):', "    if False:"),
+    ("case patterns read as commands", "fleet_guard.py", "                st[\"seg\"].pattern = True  # a case pattern, not a command", "                pass"),
     ("empty input allowed", "fleet-guard.sh", '|| deny "the hook input was empty."', "|| exit 0"),
     ("a failed check allows", "fleet-guard.sh", '|| deny "the guard\'s check failed: ${out:0:300}"', "|| exit 0"),
 ]
