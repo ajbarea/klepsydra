@@ -4,6 +4,8 @@
 // play() is called here, never by an `autoplay` attribute, so reduced motion
 // never starts one (web.dev, "Lazy loading video").
 
+import { resting } from "./rest.js";
+
 /** Whether a loop may play: on screen, the page shown, motion allowed, its card awake. */
 export const mayPlay = ({ onScreen, hidden, reduced, resting }) => Boolean(onScreen && !hidden && !reduced && !resting);
 
@@ -28,8 +30,8 @@ export function loopVideo(doc = document) {
 
 /**
  * Point `v` at `loop` (model.js idleLoop): its poster always, its source only
- * when `sources`: the phone wall serves no video, and an engine that may not
- * draw VP9's alpha (WebKit: Safari, WebKitGTK) shows the poster. A display at
+ * when `sources`: an engine that may not draw VP9's alpha (WebKit: Safari,
+ * WebKitGTK) shows the poster. A display at
  * `dpr` 1.25 or less gets the 1x copy: Chromium decodes VP9's alpha in
  * software, so a quarter of the pixels is a quarter of that work.
  * Unchanged, it is left alone: a repaint must not restart the loop.
@@ -54,6 +56,8 @@ export function setLoop(v, loop, sources, dpr = globalThis.devicePixelRatio ?? 1
  * motion setting change. `watch` a loop after each repaint of its card (a
  * card that turns dim rests); `prune` drops loops whose cards have left the
  * page. `failed(error, video)` hears of a loop that could not start.
+ * A wall covered by other windows (rest.js) rests every loop as a hidden
+ * page does; its change fires "restchange".
  */
 export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-motion: reduce)"), failed = () => {}) {
   const watched = new Set();
@@ -77,7 +81,7 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
   const update = (v) => {
     const play =
       v.isConnected &&
-      mayPlay({ onScreen: onScreen.has(v), hidden: doc.hidden, reduced: reduce.matches, resting: Boolean(v.closest(".card.dim")) });
+      mayPlay({ onScreen: onScreen.has(v), hidden: resting(doc), reduced: reduce.matches, resting: Boolean(v.closest(".card.dim")) });
     if (play) {
       // A pause before it started rejects with AbortError: no matter. Any other rejection is a failure.
       if (v.paused && v.querySelector("source") && !broken(v)) v.play().catch((e) => e?.name === "AbortError" || fail(v, e));
@@ -98,6 +102,7 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
     for (const v of watched) update(v);
   };
   doc.addEventListener("visibilitychange", all);
+  doc.addEventListener("restchange", all);
   reduce.addEventListener("change", all);
   return {
     watch(v) {

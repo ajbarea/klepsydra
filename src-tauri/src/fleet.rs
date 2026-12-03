@@ -122,6 +122,22 @@ pub fn start_health(app: &AppHandle, dir: Option<PathBuf>) {
     });
 }
 
+/// Who follows whether other windows cover the wall (occlusion.rs), managed
+/// as app state: the wall rests its idle loops and clock while covered, and
+/// keeps painting, so a wrong guess costs a paused loop, never a blank window.
+#[derive(Default)]
+pub struct CoveredFeed(pub Hub<Webview>);
+
+/// The wall follows whether it is covered from now on, starting with the latest.
+#[tauri::command]
+pub fn covered_subscribe(
+    window: tauri::WebviewWindow,
+    feed: tauri::State<'_, CoveredFeed>,
+    on_message: Channel<Value>,
+) {
+    feed.0.subscribe(window.label(), Webview(on_message));
+}
+
 /// Who follows the fleet's day (the `history/` day logs), managed as app state.
 #[derive(Default)]
 pub struct DayFeed(pub Hub<Webview>);
@@ -479,6 +495,8 @@ pub async fn open_wall(app: AppHandle, focus: String) -> Result<(), String> {
         wall.show().map_err(|e| e.to_string())?;
         let _ = wall.unminimize();
         let _ = wall.set_focus();
+        // Shown and in front: the watch says so at once, hooks its events again and looks.
+        crate::occlusion::assume_seen();
         return Ok(());
     }
     let wall = WebviewWindowBuilder::new(&app, "wall", WebviewUrl::App("wall.html".into()))
@@ -495,18 +513,31 @@ pub async fn open_wall(app: AppHandle, focus: String) -> Result<(), String> {
             page_shown(&handle, false, false);
         }
         // Minimized and restored, by hand, by the taskbar or by Split.
-        tauri::WindowEvent::Resized(size) => {
-            let seen = page_seen(
-                size.width,
-                size.height,
-                handle.is_visible().unwrap_or(true),
-                handle.is_minimized().unwrap_or(false),
-            );
-            page_shown(&handle, seen, true);
-        }
+        tauri::WindowEvent::Resized(size) => refresh(&handle, (size.width, size.height)),
         _ => {}
     });
+    // Buried under other windows, it rests its loops (the page keeps painting).
+    #[cfg(windows)]
+    if let Ok(hwnd) = wall.hwnd() {
+        let app = app.clone();
+        crate::occlusion::watch(hwnd.0 as isize, move |covered| {
+            app.state::<CoveredFeed>()
+                .0
+                .publish(serde_json::json!({ "covered": covered }));
+        });
+    }
     Ok(())
+}
+
+/// Tell the wall's page whether it can be seen now, after a resize to `size`.
+fn refresh(wall: &tauri::WebviewWindow, size: (u32, u32)) {
+    let seen = page_seen(
+        size.0,
+        size.1,
+        wall.is_visible().unwrap_or(true),
+        wall.is_minimized().unwrap_or(false),
+    );
+    page_shown(wall, seen, true);
 }
 
 /// Whether the wall's page can be seen after a resize to `width` x `height`:

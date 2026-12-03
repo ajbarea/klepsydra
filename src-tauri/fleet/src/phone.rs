@@ -243,7 +243,7 @@ fn same_origin(origin: &str, host: &str) -> bool {
 }
 
 /// The frontend files the wall needs, and their types: its page, its
-/// folder, the IPC shim, the wheel steps and the gauge's model and rows it
+/// folder (an idle loop's video too), the IPC shim, the wheel steps and the gauge's model and rows it
 /// shares with the gauge, the vendored markdown-it it imports, the install
 /// files and the icons. The gauge's page, the tests and the dev snapshots
 /// are not among them.
@@ -282,6 +282,7 @@ pub fn asset_type(path: &str) -> Option<&'static str> {
         "webmanifest" => "application/manifest+json",
         "png" => "image/png",
         "webp" => "image/webp",
+        "webm" => "video/webm",
         "woff2" => "font/woff2",
         _ => return None,
     })
@@ -530,9 +531,18 @@ fn handle(req: &Request<Incoming>, s: &Shared) -> Reply {
         Err(status) => return refuse(status),
     };
     match route {
+        // A video (an idle loop) in the ranges a browser asks it in; every other
+        // file whole, as before. Range applies to GET only (RFC 9110 14.2).
         Route::Asset(path) => {
             let kind = asset_type(&path);
             match (s.assets)(&path) {
+                Some(bytes) if kind.is_some_and(|k| k.starts_with("video/")) => ranged(
+                    Bytes::from(bytes),
+                    kind,
+                    "no-cache",
+                    header(RANGE).filter(|_| !only_head),
+                    only_head,
+                ),
                 Some(bytes) => answer(
                     StatusCode::OK,
                     kind,
@@ -573,9 +583,10 @@ fn handle(req: &Request<Incoming>, s: &Shared) -> Reply {
         // Only a card the phone shows with a clip: what its wall would offer.
         Route::Clip(id) => match s.snapshots.borrow().clone() {
             Some(json) if offers_clip(&json, &id, req.uri().query()) => match (s.clips)(&id) {
-                // Range applies to GET only (RFC 9110 14.2).
-                Some(bytes) => clip(
+                Some(bytes) => ranged(
                     Bytes::from(bytes),
+                    Some("audio/wav"),
+                    "no-store",
                     header(RANGE).filter(|_| !only_head),
                     only_head,
                 ),
@@ -652,22 +663,22 @@ fn byte_range(header: Option<&str>, len: usize) -> Result<Option<(usize, usize)>
     Ok(Some((start, end)))
 }
 
-/// A reply clip, whole or the range asked for.
-fn clip(bytes: Bytes, range: Option<&str>, head: bool) -> Reply {
+/// A file of type `kind` (a reply clip, an asset), whole or the range asked for.
+fn ranged(
+    bytes: Bytes,
+    kind: Option<&str>,
+    cache: &'static str,
+    range: Option<&str>,
+    head: bool,
+) -> Reply {
     let len = bytes.len();
     let mut r = match byte_range(range, len) {
-        Ok(None) => answer(
-            StatusCode::OK,
-            Some("audio/wav"),
-            "no-store",
-            Some(bytes),
-            head,
-        ),
+        Ok(None) => answer(StatusCode::OK, kind, cache, Some(bytes), head),
         Ok(Some((start, end))) => {
             let mut r = answer(
                 StatusCode::PARTIAL_CONTENT,
-                Some("audio/wav"),
-                "no-store",
+                kind,
+                cache,
                 Some(bytes.slice(start..=end)),
                 head,
             );
@@ -1084,6 +1095,12 @@ mod tests {
                 )),
             ),
             (
+                "/fleet/faces/kourai/hephaestus-idle.webm",
+                Some(Route::Asset(
+                    "fleet/faces/kourai/hephaestus-idle.webm".into(),
+                )),
+            ),
+            (
                 "/fleet/fonts/cinzel-latin-wght-normal.woff2",
                 Some(Route::Asset(
                     "fleet/fonts/cinzel-latin-wght-normal.woff2".into(),
@@ -1224,11 +1241,15 @@ mod tests {
     const CLIP: &[u8] = b"RIFF....WAVEfmt  a clip";
 
     /// The stub bundle: the wall, one of its files, and the gauge's page.
-    const BUNDLE: [(&str, &[u8]); 3] = [
+    const BUNDLE: [(&str, &[u8]); 4] = [
         ("wall.html", b"<!doctype html><title>wall</title>"),
         ("fleet/wall.js", b"export {};"),
+        ("fleet/faces/kourai/hephaestus-idle.webm", LOOP),
         ("index.html", b"<!doctype html><title>gauge</title>"),
     ];
+
+    /// An idle loop's bytes, as the bundle holds one.
+    const LOOP: &[u8] = b"\x1aE\xdf\xa3webm-loop-bytes";
 
     /// What Tauri 2's asset resolver answers for `path` (tauri
     /// `manager::AppManager::get_asset`): the file, else `<path>.html`, else
@@ -1640,6 +1661,58 @@ mod tests {
             404,
             "an older clip's range"
         );
+    }
+
+    #[test]
+    fn an_idle_loop_is_served_as_video_in_the_ranges_a_browser_asks_for() {
+        let p = serve(QUICK);
+        let addr = p.server.addr();
+        let path = "/fleet/faces/kourai/hephaestus-idle.webm";
+        let len = LOOP.len();
+        let (code, headers, body) = get(addr, "GET", path, "");
+        let lower = headers.to_ascii_lowercase();
+        assert_eq!((code, body.as_slice()), (200, LOOP));
+        assert!(lower.contains("content-type: video/webm"), "{headers}");
+        assert!(lower.contains("cache-control: no-cache"), "{headers}");
+        assert!(lower.contains("accept-ranges: bytes"), "{headers}");
+        let (code, headers, body) = get(addr, "GET", path, "Range: bytes=0-3\r\n");
+        assert_eq!((code, body.as_slice()), (206, &LOOP[..4]));
+        let lower = headers.to_ascii_lowercase();
+        assert!(
+            lower.contains(&format!("content-range: bytes 0-3/{len}")),
+            "{headers}"
+        );
+        assert!(lower.contains("content-type: video/webm"), "{headers}");
+        let (code, _, body) = get(addr, "GET", path, "Range: bytes=-4\r\n");
+        assert_eq!((code, body.as_slice()), (206, &LOOP[len - 4..]));
+        let (code, _, body) = get(addr, "GET", path, &format!("Range: bytes={len}-\r\n"));
+        assert_eq!((code, body.len()), (416, 0));
+        let (code, headers, body) = get(addr, "HEAD", path, "Range: bytes=0-3\r\n");
+        assert!(
+            code == 200
+                && body.is_empty()
+                && headers
+                    .to_ascii_lowercase()
+                    .contains(&format!("content-length: {len}")),
+            "HEAD ignores Range: {headers}"
+        );
+        // Every other file comes whole, whatever range is asked, as before videos were served.
+        for range in [
+            "Range: bytes=0-5\r\n",
+            "Range: bytes=5-2\r\n",
+            "Range: bytes=a-b\r\n",
+        ] {
+            let (code, headers, body) = get(addr, "GET", "/fleet/wall.js", range);
+            assert_eq!(
+                (code, body.as_slice()),
+                (200, &b"export {};"[..]),
+                "{range}"
+            );
+            assert!(
+                !headers.to_ascii_lowercase().contains("accept-ranges"),
+                "{headers}"
+            );
+        }
     }
 
     #[test]

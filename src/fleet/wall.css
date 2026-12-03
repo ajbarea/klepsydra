@@ -735,9 +735,9 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
    their figure does, on the band's foot and over the card's top edge, the
    card's body covering them below, and breathes. The video is a cut-out with
    alpha, as tall as the figure and wider on the right, where the forge's smoke
-   and embers rise over the band's empty top and past the card's edge. Its
-   frames fade out at every edge but the foot and before the nameplate, and
-   hold the body's shadow and the embers, so no effect runs beside the video.
+   and embers rise over the band and past the card's edge. Its frames fade out
+   at every edge but the foot, keep the embers off the nameplate, and hold the
+   body's shadow and the embers, so no effect runs beside the video.
    A slim (done or dim) card, Compact, and a wall under 500 px (one column,
    where the pill comes left over the art) keep their still portrait, and the
    loop rests (idle.js plays only a loop on screen): every loop rule sits in
@@ -762,6 +762,20 @@ video.loop { display: none; }
     top: calc(var(--loop-head-y) * var(--fig) - var(--wall-face) / 2);
   }
   .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .marks:not(:empty) { left: calc(var(--loop-left) + var(--loop-head-x) * var(--fig-w)); }
+  /* His smoke rises on behind the nameplate (AJ, 12-03): the band drops its colour wash, so it
+     reads as open air the smoke drifts through, and the name, epithet and task sit over the
+     smoke, each glyph ringed by 1 px of the plate and a soft halo, so what touches the letters
+     keeps them at contrast (idle_loop's text_reads). */
+  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) header { background: var(--plate-bg); }
+  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) header :is(.name, .epithet, .task) {
+    --ring: var(--plate-bg);
+    position: relative;
+    z-index: 2;
+    text-shadow:
+      -1px -1px 0 var(--ring), 0 -1px 0 var(--ring), 1px -1px 0 var(--ring), -1px 0 0 var(--ring),
+      1px 0 0 var(--ring), -1px 1px 0 var(--ring), 0 1px 0 var(--ring), 1px 1px 0 var(--ring),
+      0 0 4px var(--ring), 0 0 9px var(--ring);
+  }
   /* A lane that starts with a loop card names itself past his art, which ends 228 px into the card. */
   .wall:not([data-density="compact"]) > .lane-head:has(+ .card.has-loop:not(.tone-done, .dim)) { padding-left: 232px; }
 }

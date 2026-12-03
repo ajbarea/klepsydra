@@ -3,13 +3,15 @@
 Its start moves to an eyes-open frame; the crop runs from his hair to the band's foot, where the
 card's body covers him, and wide enough on the right for the forge's smoke. Embers and one spark
 burst rise past the card's top edge, all periodic in the loop's 62 frames so the loop stays
-seamless; smoke and embers fade out above the nameplate. Then encode, as in the PR:
+seamless. The smoke drifts on behind the nameplate, which the card draws over it; the embers, bright
+points that would break up the letters, fade out above it. Then encode, as in the PR:
 
     uv run --no-project --with numpy --with pillow python -I compose.py KEYED/ OUT/
     ffmpeg -framerate 24 -i OUT/%03d.png -c:v libvpx-vp9 -pix_fmt yuva420p -b:v 0 -crf 30 \
       -auto-alt-ref 0 -g 62 -row-mt 1 -an hephaestus-idle.webm
     ffmpeg -framerate 24 -i OUT/%03d.png -vf scale=240:172:flags=lanczos -c:v libvpx-vp9 \
       -pix_fmt yuva420p -b:v 0 -crf 30 -auto-alt-ref 0 -g 62 -row-mt 1 -an hephaestus-idle-1x.webm
+    python -I -c "from PIL import Image; Image.open('OUT/000.png').save('hephaestus-idle.webp', quality=90, alpha_quality=100, method=6)"
 
 The 1x copy is for a display at 1x: Chromium decodes VP9's alpha in software, so a quarter of
 the pixels is a quarter of that work.
@@ -28,7 +30,7 @@ W = 640 - X0
 # 2x the figure slot (172 css px tall), at the crop's own aspect (520 x 373): his hair starts
 # 14 px below the slot's top, clear of whatever sits above the card, as a still figure's does.
 OUT_W, OUT_H = 480, 344
-# Crop coordinates where the nameplate begins: smoke and embers fade out past both.
+# Crop coordinates where the nameplate begins: the embers fade out past both.
 TEXT_X, TEXT_Y = 394, 168
 rng = np.random.default_rng(388)
 
@@ -118,12 +120,12 @@ yy = np.arange(h, dtype=np.float32)[:, None]
 xx = np.arange(W, dtype=np.float32)[None, :]
 # The card's body shades him where he passes behind it.
 shade = 1 - 0.42 * np.clip((yy - (h - 30)) / 30, 0, 1) ** 1.5
-# Nothing over the nameplate.
-clear = 1 - np.clip((xx - TEXT_X) / 12, 0, 1) * np.clip((yy - TEXT_Y) / 20, 0, 1)
+# No ember over the nameplate.
+off_text = 1 - np.clip((xx - TEXT_X) / 12, 0, 1) * np.clip((yy - TEXT_Y) / 20, 0, 1)
 # Every edge but the foot (where the card's body covers him) fades to nothing, so no straight
 # cut ever shows: his arm past the card's left border, the smoke at the right, his hair at the top.
 EDGE_FADE = {"top": 10, "left": 48, "right": 24}
-clear *= np.clip(yy / EDGE_FADE["top"], 0, 1)
+clear = np.clip(yy / EDGE_FADE["top"], 0, 1) * np.ones_like(xx)
 clear *= np.clip(xx / EDGE_FADE["left"], 0, 1) ** 1.3
 clear *= np.clip((W - 1 - xx) / EDGE_FADE["right"], 0, 1)
 DST.mkdir(exist_ok=True)
@@ -133,7 +135,10 @@ for i in range(N):
     )[Y0:EDGE, X0:]
     src[..., :3] *= shade[..., None]
     fig = Image.fromarray(src.round().clip(0, 255).astype(np.uint8), "RGBA")
-    frame = np.asarray(Image.alpha_composite(fig, ember_layer(i))).astype(np.float32)
+    embers = np.asarray(ember_layer(i)).astype(np.float32)
+    embers[..., 3] *= off_text
+    embers = Image.fromarray(embers.round().astype(np.uint8), "RGBA")
+    frame = np.asarray(Image.alpha_composite(fig, embers)).astype(np.float32)
     frame[..., 3] *= clear
     frame = Image.fromarray(frame.round().astype(np.uint8), "RGBA")
     frame.resize((OUT_W, OUT_H), Image.LANCZOS).save(DST / f"{i:03d}.png")

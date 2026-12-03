@@ -4,31 +4,32 @@ No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, n
 start from that file in the branch's worktree.
 
 ## Last landed (12-03)
-- #724 (#727): `transcript()` uses `find -H`, so a session is found through `~/.claude-rit/projects`
-  (a link to `~/.claude/projects`); Personal launches and resume moves stop logging "brief not
-  delivered". ledger-verify reads a linked projects folder once.
-- #388 first slice (#718, d52971c), deployed 12:34 (installer /S, `make install-hooks`):
-  Heph's card plays a cut-out idle loop (VP9 alpha) rising out of the card; other characters keep
-  stills. A loop = `<face>-idle.webm` (480x344), `-idle-1x.webm` (240x172, dpr <= 1.25),
-  `-idle.webp` + `"idle": [x, y]` in the theme; made by `scripts/idle/key.py` + `compose.py`.
-  `fleet.rs page_shown`: the wall's WebView2 page now hides with its window (hidden wall was
-  decoding at 14-16% of a core). Measured at 1920: shown +7-9 pts of a core; hidden/minimized at
-  parity. Shots: fleet-briefing/shots/2026-12-03/klepsydra-388-*.
+- #388 second slice (#729): Heph's smoke rises on behind his nameplate (compose.py no longer
+  clears the clip there; the loop card's band drops its wash; name, epithet and task sit above
+  the loop with a 1 px plate ring). `occlusion.rs` (Chromium's Windows rules, a table of real
+  Windows 11 window styles) tells the wall when it is covered (`CoveredFeed`); `rest.js` rests the
+  idle loops, clock, backdrop and speaking waves while covered or hidden, and the page keeps
+  painting. Final build at 1920: covered 2.3% of a core vs 30.4% shown (main: 17.7% covered).
+  Phone wall: phone.rs serves `.webm` in ranges; Chrome plays the loop, Safari keeps the still.
+  The loop slot test goes through `identity()`.
+- #724 (#727): `transcript()` uses `find -H`, so a session is found through `~/.claude-rit/projects`.
+- #388 first slice (#718, d52971c): Heph's card plays a cut-out idle loop (VP9 alpha) rising out
+  of the card. A loop = `<face>-idle.webm` (480x344), `-idle-1x.webm` (240x172), `-idle.webp` +
+  `"idle": [x, y]` in the theme; made by `scripts/idle/key.py` + `compose.py`.
 - #716 (142fdea): `build-windows.sh` refuses a stage that `rsync --delete` would destroy.
-- #693 worker cap (#710): `fleet/cap.sh` decides every Claude worker start (`cap.conf`).
 
 ## Next
-- #388 later slices: other characters' loops (one file drop + theme key each); working and
-  needs-you state loops; a visible hammer strike needs a new generated clip (AJ's Vids/Veo).
-- #388 deferred: phone wall shows the still (phone.rs serves no webm, no Range on assets); a wall
-  covered by other windows keeps playing (WebView2 tracks no occlusion).
-- A/B perf harness used for #718 (per-process CPU + GPU engine counters, wall maximized via CDP)
-  lives only in C:\Users\ajbar\klepsydra-perf\idle388 (measure.ps1, probe.mjs, live.ps1): worth
-  harvesting into scripts/perf for #700.
+- #388 next slice (AJ 12-03 evening): Heph bigger, head to hips, the card's hero, text beside or
+  over his lower part; clicking him opens the full idle animation playing (reduced motion: the
+  still). Then: shared `onRest` helper with a sweep test; other characters' loops; working and
+  needs-you state loops (new clips: hammer strike, turn to you, Athena and the cast).
+- Perf/occlusion harness lives only in C:\Users\ajbar\klepsydra-perf\idle388 (measure.ps1,
+  occlusion.ps1, cover.ps1, probe.mjs, live.ps1): worth harvesting into scripts/perf for #700.
+  Never run it, or `build-windows.sh --check` (Split tests focus windows), during AJ's calls.
 - Cap follow-ups: #709, #706, #707, #708, #711. #657 Dial glance mode; #672, #678, #684.
 
 ## Verify
 - `node --test src/*.test.js`, `npm run -s lint`, `uvx ruff check scripts/`
-- `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py idle_loop idle_loop_beside narrow_window_keeps_cards_inside`
+- `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py idle_loop idle_loop_beside waves_move_again_once_shown`
 - `make test-cap`, `make test-fleet`, `make shellcheck`
 - Full wall suite: 13 known failures on main (empty-state launch notes, stale focus); phone suite 5 (#490, #266, #578)

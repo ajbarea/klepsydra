@@ -21,6 +21,7 @@ import { parseDensity, resolveDensity } from "./density.js";
 import { clearAll, clearLabel, endedIds, igniteNote, wallState } from "./empty.js";
 import { wireSplit } from "./split.js";
 import { follow } from "../ipc.js";
+import { resting, setCovered } from "./rest.js";
 import { backlogView, ciView } from "./ci.js";
 import { healthView } from "./health.js";
 import { createReplayer } from "./replay.js";
@@ -630,6 +631,8 @@ let wasSafe = false;
 let pending = null; // a card to show once it exists
 const speaker = new Speaker();
 const loops = idleLoops(document, undefined, (err, v) => log.warnRepeat("idle_loop", `an idle loop did not play: ${v.currentSrc || "no source"}`, err));
+// The app says when other windows cover the wall: its motion rests, its page keeps painting.
+if (inTauri) follow("covered_subscribe", (m) => setCovered(m?.covered === true)).catch(() => {});
 let speakingEl = null; // the card whose portrait shows the waves
 let frameId = 0;
 let stillTimer = 0;
@@ -919,8 +922,9 @@ function paintBand(el, c) {
 }
 
 // A character with an idle loop (#388) rises from behind its card in the
-// figure's place: a cut-out on a VP9 video with alpha, which Chromium (WebView2)
-// draws. Elsewhere, and on the phone wall, the loop's first frame stands still.
+// figure's place: a cut-out on a VP9 video with alpha, which Chromium draws, in
+// the app (WebView2) and on a phone wall opened in Chrome. WebKit (Safari, so the
+// iPhone's phone wall) draws no VP9 alpha: the loop's first frame stands still.
 const drawsAlpha = typeof navigator.userAgentData === "object" && navigator.userAgentData !== null;
 function paintLoop(el, look, c) {
   let video = look.querySelector("video.loop");
@@ -933,9 +937,9 @@ function paintLoop(el, look, c) {
     return;
   }
   video ??= look.appendChild(loopVideo());
-  setLoop(video, c.loop, !served && drawsAlpha);
+  setLoop(video, c.loop, drawsAlpha);
   ["--loop-head-x", "--loop-head-y"].forEach((prop, i) => el.style.setProperty(prop, c.loop.head[i])); // the waves ride the loop's head
-  if (!served && drawsAlpha) loops.watch(video); // after the class: a card that just turned dim rests its loop
+  if (drawsAlpha) loops.watch(video); // after the class: a card that just turned dim rests its loop
 }
 
 // One arc per piece of background work, drawn for the density on screen.
@@ -1121,8 +1125,15 @@ const arrived = (e) => {
   el?.classList.remove("arriving");
   el?.style.removeProperty("--arrive-at");
 };
+// The wall's motion rests or moves again, one rule for both events: the page
+// hidden or shown, the wall covered or uncovered (rest.js).
+const rest = () => {
+  wallBackdrop?.classList.toggle("paused", resting());
+  if (!resting() && !frameId) drawSpeaking(); // a reply still speaking moves again
+};
+document.addEventListener("restchange", rest);
 document.addEventListener("visibilitychange", () => {
-  wallBackdrop?.classList.toggle("paused", document.hidden);
+  rest();
   if (document.hidden || !heldArrivals.size) return;
   for (const el of wall.children) if (heldArrivals.has(el.dataset.key)) el.classList.add("arriving");
   heldArrivals.clear();
@@ -1204,8 +1215,9 @@ const circles = (svg, cls, n) => {
 };
 
 // Gold waves outside the crew ring of the card that is speaking, paced by the
-// line's loudness. Frames run only while someone speaks; under reduced motion
-// a still ring shows instead, and a timer takes it down.
+// line's loudness. Frames run only while someone speaks; under reduced motion,
+// or while the wall rests (rest.js), a still ring shows instead, and a timer
+// takes it down.
 function drawSpeaking() {
   frameId = 0;
   clearTimeout(stillTimer);
@@ -1218,7 +1230,7 @@ function drawSpeaking() {
   }
   if (!f) return;
   const svg = el?.querySelector(".waves");
-  if (svg && reducedMotion()) {
+  if (svg && (reducedMotion() || resting())) {
     const [ring] = circles(svg, "still", 1);
     ring.setAttribute("r", STILL.r);
     ring.setAttribute("stroke", GOLD);
