@@ -237,6 +237,8 @@ def checks(run, browser, port, needs, shots):
             if layout == "E" and width > 640:
                 flow_e(run, browser, port, needs)
                 flow_e_expansion(run, browser, port, needs)
+            if layout == "E" and width <= 640:
+                flow_e_expansion_phone(run, browser, port, needs, width, height)
             run.check(page.errors == [], f"{tag}: no page error", page.errors)
             page.close()
     return blocks
@@ -681,6 +683,32 @@ def flow_e_expansion(run, browser, port, needs):
         [d_item.locator(".ny-title-toggle").count(), d_item.locator(".ny-detail").is_visible()],
     )
     d_page.close()
+
+
+def flow_e_expansion_phone(run, browser, port, needs, width, height):
+    page = open_wall(browser, port, "E", width, height, needs)
+    page.click("#needs-pill")
+    item = page.locator("#needs-room .ny-item").filter(has_text="lab meeting").first
+    item.locator(".ny-title-toggle").click()
+    got = item.evaluate(
+        """(row) => {
+          const done = row.querySelector('.ny-done').getBoundingClientRect();
+          const others = [...document.querySelectorAll('#needs-room .ny-item:not(.is-focused) .ny-title')];
+          return {
+            wraps: getComputedStyle(row.querySelector('.ny-title')).whiteSpace !== 'nowrap',
+            othersClip: others.length > 0 && others.every((t) => getComputedStyle(t).whiteSpace === 'nowrap'),
+            doneIn: done.width > 0 && done.left >= 0 && done.right <= innerWidth,
+            scroll: document.documentElement.scrollWidth - innerWidth,
+          };
+        }"""
+    )
+    run.check(
+        item.locator(".ny-detail").is_visible() and got["wraps"] and got["othersClip"]
+        and got["doneIn"] and got["scroll"] <= 0,
+        f"E {width}: the expanded row wraps its whole title and keeps Done on screen, with no sideways scroll",
+        got,
+    )
+    page.close()
 
 
 def capture_amber_shots(browser, port, needs, out_dir):

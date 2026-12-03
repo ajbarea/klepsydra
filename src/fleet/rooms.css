@@ -122,7 +122,8 @@ body[data-layout="E"] .ny-head { align-items: center; }
 body[data-layout="E"] .ny-row { grid-template-columns: auto minmax(0, 1fr) auto; padding-block: var(--space-3); align-items: center; }
 body[data-layout="E"] .ny-item :is(.ny-detail, .ny-more, .ny-links, .ny-copy) { display: none; }
 body[data-layout="E"] .ny-item.is-focused :is(.ny-detail, .ny-more, .ny-links, .ny-copy) { display: revert; }
-body[data-layout="E"] .ny-item .ny-title { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
+body[data-layout="E"] .ny-item:not(.is-focused) .ny-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* The wall's status lanes. */
 .wall > .lane-head {
