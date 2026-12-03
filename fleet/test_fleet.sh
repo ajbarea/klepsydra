@@ -1027,6 +1027,16 @@ lalive=0; for lp in $lpids; do kill -0 "$lp" 2>/dev/null && lalive=1; done
 check "#715: a killed pane's process that ignores the hangup ends, and that is logged" \
   "$lalive $(logged "outlived it; sent SIGKILL" | wc -w)" "0 1"
 t kill-window -t "$n" 2>/dev/null
+# A pane that takes /exit but never ends, its process ignoring the hangup, is reaped
+# by retire's own fallback kill too (after its 30 s wait).
+: >"$FLEET_LOG"
+o=$(pane lingerexit '{"above":["idle"],"on_submit":"none","linger":true}'); n=$(pane lingerexit-new '{"above":["idle"]}'); settle
+lpids="$(t display -p -t "$o" '#{pane_pid}') $(ps -o pid= --ppid "$(t display -p -t "$o" '#{pane_pid}')" | tr -s ' \n' ' ')"
+rc=0; retire_into "$o" "$n" kill "" "$(prompt_stamp "$o")" 2>/dev/null || rc=$?
+lalive=0; for lp in $lpids; do kill -0 "$lp" 2>/dev/null && lalive=1; done
+check "#715: retire's fallback kill reaps a process that ignores the hangup" \
+  "$rc $(fleet_panes | grep -cx -- "$o") $lalive $(logged "outlived it; sent SIGKILL" | wc -w)" "0 0 0 1"
+t kill-window -t "$n" 2>/dev/null
 # AJ watching the old pane is left on the new one once the old is killed.
 o=$(pane viewed '{"above":["idle"],"deaf":true}'); n=$(pane viewed-new '{"above":["idle"]}'); settle
 t select-window -t "$o"

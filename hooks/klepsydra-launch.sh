@@ -762,7 +762,12 @@ leave_modes() {
   for n in 1 2 3 4 5 6; do
     [[ $(tmux "${t[@]}" display-message -p -t "$pane" '#{pane_in_mode}' 2>/dev/null) == 1 ]] || return 0
     (( n < 6 )) || break
-    tmux "${t[@]}" send-keys -t "$pane" -X cancel 2>/dev/null || tmux "${t[@]}" send-keys -t "$pane" q 2>/dev/null
+    # Copy and view mode take a cancel; another mode (tree-mode) its q. Never
+    # both, so a mode that ended meanwhile gets no q typed into the box.
+    case $(tmux "${t[@]}" display-message -p -t "$pane" '#{pane_mode}' 2>/dev/null) in
+      copy-mode | view-mode) tmux "${t[@]}" send-keys -t "$pane" -X cancel 2>/dev/null ;;
+      ?*) tmux "${t[@]}" send-keys -t "$pane" q 2>/dev/null ;;
+    esac
   done
   fail "The session's pane is in a tmux mode that would not close. Open its terminal to $open_to."
 }

@@ -470,7 +470,8 @@ reset_label() { # RESET LINE [NOW]
 # that types into a pane's box runs as `pane_locked PANE COMMAND...`; one nested
 # in a held sequence (remote_control inside fresh-now's) runs at once. Waits up
 # to FLEET_SEND_WAIT s; exits 75, running nothing, when the lock cannot be had
-# or its file opened. Only short-lived tmux clients run under it.
+# or its file opened. Only short-lived tmux clients run under it, and kill_old,
+# which holds it while it kills a pane and waits up to 5 s for its processes.
 pane_locked() { # PANE COMMAND [ARG...]
   local p=$1
   shift
@@ -1916,7 +1917,7 @@ retire() { # PANE [INTERRUPT]
     return 1
   fi
   for _ in $(seq 30); do fleet_panes | grep -qx "$1" || return 0; sleep 1; done
-  t kill-pane -t "$1" 2>/dev/null
+  kill_pane_reaped "$1"
 }
 
 # A pane in a tmux mode (copy mode, after a scroll) takes keys as mode commands,
@@ -1927,7 +1928,12 @@ leave_modes() { # PANE: fails while it stays in one (tree-mode takes no key with
   for n in 1 2 3 4 5 6; do
     [[ $(t display-message -p -t "$1" '#{pane_in_mode}' 2>/dev/null) == 1 ]] || return 0
     (( n < 6 )) || break
-    t send-keys -t "$1" -X cancel 2>/dev/null || t send-keys -t "$1" q 2>/dev/null
+    # Copy and view mode take a cancel; another mode (tree-mode) its q. Never
+    # both, so a mode that ended meanwhile gets no q typed into the box.
+    case $(t display-message -p -t "$1" '#{pane_mode}' 2>/dev/null) in
+      copy-mode | view-mode) t send-keys -t "$1" -X cancel 2>/dev/null ;;
+      ?*) t send-keys -t "$1" q 2>/dev/null ;;
+    esac
   done
   return 1
 }
@@ -1965,11 +1971,19 @@ retire_into() { # OLD NEW [kill CARRIED STAMP]
 # its event loop, so a hung one would outlive its pane and keep its cap slot. The
 # pane's own process and its children, read before the kill, get SIGKILL after 5 s.
 kill_old() { # PANE CARRIED STAMP
-  local top pids pid alive=1 _
   killable "$1" "$2" "$3" || return 1
+  kill_pane_reaped "$1"
+}
+
+# Kill PANE and see its processes end, for every path that kills a fleet pane:
+# Claude Code handles SIGHUP in its event loop, so a hung one would outlive its
+# pane and keep its cap slot. The pane's own process and its children, read
+# before the kill, get SIGKILL if still alive after 5 s. Fails when the pane
+# could not be killed.
+kill_pane_reaped() { # PANE
+  local top pids="" pid alive _
   top=$(t display-message -p -t "$1" '#{pane_pid}' 2>/dev/null)
-  [[ $top =~ ^[1-9][0-9]*$ ]] || return 1
-  pids="$top $(ps -o pid= --ppid "$top" 2>/dev/null | tr -s ' \n' ' ')"
+  [[ $top =~ ^[1-9][0-9]*$ ]] && pids="$top $(ps -o pid= --ppid "$top" 2>/dev/null | tr -s ' \n' ' ')"
   t kill-pane -t "$1" 2>/dev/null || return 1
   for _ in $(seq 10); do
     alive=0
@@ -2009,7 +2023,7 @@ prompt_stamp() { # PANE
 
 # Retire a pane this pass launched, interrupting its turn; kill it if it will not exit.
 drop() { # PANE
-  retire "$1" interrupt || t kill-pane -t "$1" 2>/dev/null
+  retire "$1" interrupt || kill_pane_reaped "$1"
 }
 
 # Replace PANE (registry NAME, BRIEF) with a fresh session from its brief,
