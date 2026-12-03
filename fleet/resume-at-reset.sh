@@ -1141,6 +1141,12 @@ doctor_after_switch() {
 # or Edge (hooks/klepsydra-browser.sh matches only the MCP profile folders).
 # FLEET_BROWSERS=0 (the suite) leaves the host's browsers alone.
 BROWSER=${FLEET_BROWSER_SCRIPT:-${here%/fleet}/hooks/klepsydra-browser.sh}
+FLEET_HOOK=${FLEET_HOOK:-${here%/fleet}/hooks/klepsydra-fleet.sh}
+mark_gone_pass() {
+  [[ -f $FLEET_HOOK ]] || return 0
+  KLEPSYDRA_DIR="$KLEPSYDRA_DIR" KLEPSYDRA_PROC="${FLEET_PROC:-/proc}" KLEPSYDRA_NOW="$NOW" \
+    bash "$FLEET_HOOK" mark-gone </dev/null 2>/dev/null
+}
 reap_browsers() {
   [[ ${FLEET_BROWSERS:-1} == 0 ]] && return 0
   local what pid dir after
@@ -1179,6 +1185,7 @@ pass() {
   # `keryx off` between changes is left alone.
   [[ ${FLEET_VOICES:-1} == 0 ]] || bash "$here/voices.sh" --if-changed >/dev/null 2>&1 </dev/null
   reap
+  mark_gone_pass
   local p panes seen SESSION_ROWS
   # One read of every session file for the whole pass: one() asks it per pane.
   # shellcheck disable=SC2034 # read by fleet_sessions_tsv
