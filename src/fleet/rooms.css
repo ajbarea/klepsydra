@@ -124,6 +124,10 @@ body[data-layout="E"] .ny-item :is(.ny-detail, .ny-more, .ny-links, .ny-copy) { 
 body[data-layout="E"] .ny-item.is-focused :is(.ny-detail, .ny-more, .ny-links, .ny-copy) { display: revert; }
 body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
 body[data-layout="E"] .ny-item:not(.is-focused) .ny-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* An open row stacks its chip, text and buttons, so the text takes the row's whole width. */
+body[data-layout="E"] .ny-item.is-focused { grid-template-columns: minmax(0, 1fr); align-items: start; }
+body[data-layout="E"] .ny-item.is-focused .ny-lead:empty { display: none; }
+body[data-layout="E"] .ny-item.is-focused .ny-acts { justify-content: flex-start; }
 
 /* The wall's status lanes. */
 .wall > .lane-head {

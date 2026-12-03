@@ -615,6 +615,7 @@ def flow_e_expansion(run, browser, port, needs):
             transition: getComputedStyle(row).transitionDuration,
             animation: getComputedStyle(row).animationDuration,
             reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+            textShare: row.querySelector('.ny-main').getBoundingClientRect().width / row.getBoundingClientRect().width,
           };
         }""",
         key,
@@ -625,8 +626,9 @@ def flow_e_expansion(run, browser, port, needs):
         and opened["expanded"] == "true" and opened["active"] == key
         and "expanded" in opened["live"] and opened["focusCards"] == 0
         and abs(opened["top"] - top) < 1 and opened["reduced"]
-        and opened["transition"] == "0s" and opened["animation"] == "0s",
-        "E: title expands detail, nested lines, links and Copy in place, with polite announcement and no motion or jump above",
+        and opened["transition"] == "0s" and opened["animation"] == "0s"
+        and opened["textShare"] > 0.8,
+        "E: title expands detail, nested lines, links and Copy in place, across the row's width, with polite announcement and no motion or jump above",
         opened,
     )
 
