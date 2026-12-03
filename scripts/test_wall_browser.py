@@ -952,7 +952,7 @@ def idle_loop(wall):
     wall.check(others == 7, "every other character keeps its still figure", others)
     wall.check(not h["paused"] and h["muted"] and h["loop"] and h["src"] == "hephaestus-idle.webm" and h["poster"] == "hephaestus-idle.webp"
                and not h["autoplay"] and h["preload"] == "none" and not h["figure"], "it plays muted and looping in the figure's place, started by play(), never autoplay", h)
-    wall.check(h["over"] >= 50 and h["past"] >= 20 and abs(h["vid"][0] / h["vid"][1] - 538 / 344) < 0.01,
+    wall.check(h["over"] >= 50 and h["past"] >= 20 and abs(h["vid"][0] / h["vid"][1] - 538 / 350) < 0.01,
                "it rises over the card's top edge and leans past its left border, at the loop's own aspect", [h["over"], h["past"], h["vid"]])
     cast = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["idle"]
     want = [cast[0] * h["vid"][0], cast[1] * h["vid"][1]]
@@ -996,7 +996,7 @@ def idle_loop(wall):
     page.evaluate("document.querySelector('.card.has-loop').classList.add('tone-done')")
     page.wait_for_timeout(100)
     slim = page.evaluate(LOOPS)[0]
-    wall.check(abs(slim["vid"][1] - 84) < 0.5 and slim["nameWhole"], "a slim card shrinks him to its figure's 84 px and keeps the whole name", slim)
+    wall.check(abs(slim["vid"][1] - 84 * 339 / 333) < 0.5 and slim["nameWhole"], "a slim card shrinks him with its figure's 84 px and keeps the whole name", slim)
     page.close()
     # A loop with no playable source (missing file, no codec) shows its poster and says so, once.
     page = wall.browser.new_page(viewport={"width": 1920, "height": 1000})

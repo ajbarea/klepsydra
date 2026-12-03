@@ -18,11 +18,13 @@ from PIL import Image, ImageFilter
 
 SRC, DST = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 N, START = 62, 32  # loop length; eyes-open first frame
-X0, Y0, EDGE = 120, 40, 373  # crop left and top; the band's foot in the source frame
+X0, Y0, EDGE = 120, 34, 373  # crop left and top; the band's foot in the source frame
 W = 640 - X0
-OUT_W, OUT_H = 538, 344  # 2x the 269 x 172 css box (the figure slot is 172 tall)
+# 2x the css box, at the crop's own aspect (520 x 339): the slot's 172 px are its lower 333 rows,
+# so it stands 3 px taller than the figure, inside the 8 px the wall keeps clear above it.
+OUT_W, OUT_H = 538, 350
 # Crop coordinates where the nameplate begins: smoke and embers fade out past both.
-TEXT_X, TEXT_Y = 360, 140
+TEXT_X, TEXT_Y = 360, 146
 rng = np.random.default_rng(388)
 
 
@@ -79,7 +81,7 @@ EMBERS = [
         born=int(rng.integers(0, N)),
         life=int(rng.integers(34, 56)),
         x=float(rng.uniform(250, 515)),
-        y0=float(rng.uniform(180, 215)),
+        y0=float(rng.uniform(186, 221)),
         v=float(rng.uniform(3.4, 5.4)),
         drift=float(rng.uniform(-0.6, 0.3)),
         sway=float(rng.uniform(4, 12)),
@@ -90,7 +92,7 @@ EMBERS = [
     )
     for _ in range(20)
 ]
-BURST, BY = 18, 200
+BURST, BY = 18, 206
 SPARKS = []
 for _ in range(22):
     ang = math.radians(rng.uniform(-135, -45))
@@ -109,15 +111,13 @@ assert all(BURST + s["life"] < N for s in SPARKS)
 h = EDGE - Y0
 yy = np.arange(h, dtype=np.float32)[:, None]
 xx = np.arange(W, dtype=np.float32)[None, :]
-shade = (
-    1 - 0.42 * np.clip((yy - (h - 30)) / 30, 0, 1) ** 1.5
-)  # the card's body shades him where he passes behind it
-clear = 1 - np.clip((xx - TEXT_X) / 12, 0, 1) * np.clip(
-    (yy - TEXT_Y) / 20, 0, 1
-)  # nothing over the nameplate
-clear *= (
-    np.clip(xx / 48, 0, 1) ** 1.3
-)  # his arm, past the card's left border, melts into the wall: no hard cut
+# The card's body shades him where he passes behind it.
+shade = 1 - 0.42 * np.clip((yy - (h - 30)) / 30, 0, 1) ** 1.5
+# Nothing over the nameplate, no straight cut at the top, and his arm past the card's left
+# border melts into the wall.
+clear = 1 - np.clip((xx - TEXT_X) / 12, 0, 1) * np.clip((yy - TEXT_Y) / 20, 0, 1)
+clear *= np.clip(yy / 12, 0, 1)
+clear *= np.clip(xx / 48, 0, 1) ** 1.3
 DST.mkdir(exist_ok=True)
 for i in range(N):
     src = np.asarray(Image.open(SRC / f"{(START + i) % N + 1:03d}.png")).astype(

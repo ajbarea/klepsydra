@@ -469,11 +469,11 @@ test("#388: an idle loop stands in the figure's place in comfortable density onl
   const loopCss = css.slice(css.indexOf("/* An idle loop (#388)"), css.indexOf("/* The ring: the session's background crew"));
   assert.match(css, /\nvideo\.loop \{ display: none; \}/, "no video unless a loop card in comfortable density shows it");
   const video = block('.wall:not([data-density="compact"]) .card.has-loop video.loop');
-  for (const decl of ["display: block;", "position: absolute;", "left: 0;", "bottom: 0;", "width: var(--fig-w);", "height: var(--fig);", "pointer-events: none;"]) assert.ok(video.includes(decl), decl);
+  for (const decl of ["display: block;", "position: absolute;", "left: 0;", "bottom: 0;", "width: var(--fig-w);", "height: var(--fig-h);", "pointer-events: none;"]) assert.ok(video.includes(decl), decl);
   // The box keeps the loop's own aspect: the poster's canvas (VP8X, 24-bit width-1 and height-1 at 24 and 27).
   const webp = readFileSync(new URL("./fleet/faces/kourai/hephaestus-idle.webp", import.meta.url));
   const [w, h] = [24, 27].map((at) => 1 + webp.readUIntLE(at, 3));
-  assert.match(block('.wall:not([data-density="compact"]) .card.has-loop header'), new RegExp(`--fig-w: calc\\(var\\(--fig\\) \\* ${w} / ${h}\\);`), `${w} x ${h}`);
+  assert.match(block('.wall:not([data-density="compact"]) .card.has-loop header'), new RegExp(`--fig-w: calc\\(var\\(--fig-h\\) \\* ${w} / ${h}\\);`), `${w} x ${h}`);
   assert.match(block('.wall:not([data-density="compact"]) .card.has-loop .figure'), /display: none;/, "the still figure gives way");
   assert.doesNotMatch(loopCss.replace(/\/\*[\s\S]*?\*\//g, ""), /mask|clip-path|filter: drop-shadow/, "alpha in the frames, not a mask or a per-frame filter");
   // The waves and the plaque follow the head across the wider box.

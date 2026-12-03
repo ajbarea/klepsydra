@@ -747,7 +747,8 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
    beside the video. Compact keeps the round portrait, and the loop rests
    (idle.js plays only a loop on screen). */
 video.loop { display: none; }
-.wall:not([data-density="compact"]) .card.has-loop header { --fig-left: -26px; --fig-w: calc(var(--fig) * 538 / 344); }
+/* The slot's 172 px are 333 of the crop's 339 rows: the loop stands 3 px taller, its hair fading out. */
+.wall:not([data-density="compact"]) .card.has-loop header { --fig-left: -26px; --fig-h: calc(var(--fig) * 339 / 333); --fig-w: calc(var(--fig-h) * 538 / 350); }
 .wall:not([data-density="compact"]) .card.has-loop:is(.tone-done, .dim) header { --fig-left: -13px; }
 .wall:not([data-density="compact"]) .card.has-loop .figure { display: none; }
 .wall:not([data-density="compact"]) .card.has-loop video.loop {
@@ -756,11 +757,11 @@ video.loop { display: none; }
   left: 0;
   bottom: 0;
   width: var(--fig-w); /* past the button on the right: the smoke's, not a target */
-  height: var(--fig);
+  height: var(--fig-h);
   pointer-events: none;
 }
 .card.dim video.loop { filter: grayscale(0.85) brightness(0.8); }
-.wall:not([data-density="compact"]) .card.has-loop .portrait { left: calc(var(--fig-left) + var(--head-x) * var(--fig-w) - var(--wall-face) / 2); }
+.wall:not([data-density="compact"]) .card.has-loop .portrait { left: calc(var(--fig-left) + var(--head-x) * var(--fig-w) - var(--wall-face) / 2); top: calc(var(--fig) - var(--fig-h) + var(--head-y) * var(--fig-h) - var(--wall-face) / 2); }
 .wall:not([data-density="compact"]) .card.has-loop .marks:not(:empty) { left: calc(var(--fig-left) + var(--head-x) * var(--fig-w)); }
 
 /* The ring: the session's background crew, one segment per subagent (solid)

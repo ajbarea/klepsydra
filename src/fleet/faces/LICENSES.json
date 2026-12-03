@@ -336,11 +336,11 @@
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
   },
   "kourai/hephaestus-idle.webm": {
-    "source": "kourai-khryseai assets/avatars/anime/idle/hephaestus/loops/heph-idle-take1-square.mp4 (https://github.com/ajbarea/kourai-khryseai, eacd338, sha256 05875c7c0019a24da4d8d8bb88a4c3ed9e8e7f4b5784ad81471afef1847e64d1), an idle loop generated with Google Vids (Omni) from the Hephaestus portrait, cut out by scripts/idle/key.py, its start moved to frame 32, cropped from his hair to the band's foot with forge embers added by scripts/idle/compose.py, 538x344, VP9 with alpha",
+    "source": "kourai-khryseai assets/avatars/anime/idle/hephaestus/loops/heph-idle-take1-square.mp4 (https://github.com/ajbarea/kourai-khryseai, eacd338, sha256 05875c7c0019a24da4d8d8bb88a4c3ed9e8e7f4b5784ad81471afef1847e64d1), an idle loop generated with Google Vids (Omni) from the Hephaestus portrait, cut out by scripts/idle/key.py, its start moved to frame 32, cropped from his hair to the band's foot with forge embers added by scripts/idle/compose.py, 538x350, VP9 with alpha",
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
   },
   "kourai/hephaestus-idle.webp": {
-    "source": "kourai-khryseai assets/avatars/anime/idle/hephaestus/loops/heph-idle-take1-square.mp4 (https://github.com/ajbarea/kourai-khryseai, eacd338, sha256 05875c7c0019a24da4d8d8bb88a4c3ed9e8e7f4b5784ad81471afef1847e64d1), an idle loop generated with Google Vids (Omni) from the Hephaestus portrait, cut out by scripts/idle/key.py, its start moved to frame 32, cropped from his hair to the band's foot with forge embers added by scripts/idle/compose.py, 538x344, its first frame",
+    "source": "kourai-khryseai assets/avatars/anime/idle/hephaestus/loops/heph-idle-take1-square.mp4 (https://github.com/ajbarea/kourai-khryseai, eacd338, sha256 05875c7c0019a24da4d8d8bb88a4c3ed9e8e7f4b5784ad81471afef1847e64d1), an idle loop generated with Google Vids (Omni) from the Hephaestus portrait, cut out by scripts/idle/key.py, its start moved to frame 32, cropped from his hair to the band's foot with forge embers added by scripts/idle/compose.py, 538x350, its first frame",
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
   },
   "kourai/hermes-192.webp": {
