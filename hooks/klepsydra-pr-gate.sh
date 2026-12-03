@@ -747,7 +747,10 @@ def walk_git(s, cwd, kind="push", depth=0):
                         # env -C DIR / sudo -D DIR git push: the wrapper moves git's folder.
                         found.append((d, why or ("a wrapper (env -C, sudo -D) moves git's folder past the push guard" if moved else None)))
                 else:
-                    found.extend(git_branch_move(args, cur))
+                    moves = git_branch_move(args, cur)
+                    if any(os.path.basename(w) == "xargs" for w in c[:i]):  # any -I placeholder
+                        moves = [(d, None, UNREAD["branch"]) for d, _, _ in moves]
+                    found.extend(moves)
             elif word == "find":
                 # find ... -exec git ... \; runs git in each place it finds (-execdir: there).
                 for k, a in enumerate(args):
@@ -872,7 +875,7 @@ branch_move_guard() {
     [[ $1 =~ $force_re ]] && echo "refused: jq is not installed, so the branch-move guard cannot read this command (klepsydra#679)"
     return 0
   }
-  local cmd cwd list dir branch why cur_top other_wt main_wt main_branch wt line advice
+  local cmd cwd list dir branch why cur_top other_wt main_wt main_branch wt line advice gd held f
   cmd=$(pr_payload_command "$1")
   [[ $cmd == *checkout* || $cmd == *switch* ]] || return 0
   cwd=$(pr_payload_cwd "$1")
@@ -887,7 +890,12 @@ branch_move_guard() {
       echo "refused: $why, so it does not run (klepsydra#679). Name the branch and folder in the command itself, or work detached (git checkout --detach origin/<branch>)."
       return 0
     fi
-    cur_top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null || true)
+    # A folder that is no worktree yet (made earlier in the same command, or a find -exec {})
+    # cannot be checked against the worktrees that hold the branch.
+    if ! cur_top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || [[ -z $cur_top ]]; then
+      echo "refused: the folder git runs in ($dir) is not a git worktree yet, so it cannot be told whether another worktree has the branch checked out, and it does not run (klepsydra#679). Run the move as its own command once the folder exists."
+      return 0
+    fi
     other_wt="" wt="" main_wt="" main_branch=""
     while IFS= read -r line; do
       case $line in
@@ -897,6 +905,19 @@ branch_move_guard() {
           if [[ ${line#branch refs/heads/} == "$branch" && $wt != "$cur_top" ]]; then
             other_wt=$wt
             break
+          fi ;;
+        detached)
+          # A rebase or bisect stopped mid-way still holds its branch, though git lists it detached.
+          if [[ $wt != "$cur_top" ]] && gd=$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null); then
+            held=""
+            for f in rebase-merge/head-name rebase-apply/head-name; do
+              [[ -f $gd/$f ]] && held=$(<"$gd/$f") && break
+            done
+            [[ -z $held && -f $gd/BISECT_START ]] && held=refs/heads/$(<"$gd/BISECT_START")
+            if [[ $held == "refs/heads/$branch" ]]; then
+              other_wt=$wt
+              break
+            fi
           fi ;;
         "") wt="" ;;
       esac

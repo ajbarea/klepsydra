@@ -454,7 +454,7 @@ check "a push the scanner cannot read (no python3) is denied" \
   "$(has "$( . "$here/../hooks/klepsydra-pr-gate.sh"; pr_scan() { return 1; }; pr_gate_payload agy "$(pl 'git push' "$work/wt2")")" 'could not be read for the push guard')" "yes"
 check "a guard already on is not installed again" "$(touch "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker"; gate "$(pl 'git push' "$work/wt2")" /bin/false; ls "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker")" "$(git -C "$work/wt2" rev-parse --absolute-git-dir)/fleet-hooks/marker"
 
-echo "refuse checkout -B / switch -C / branch -f on a branch another worktree has checked out (#679)"
+echo "refuse checkout -B / switch -C on a branch another worktree has checked out (#679)"
 git -C "$r" worktree add -q -b bm-own "$work/bm-own" feat
 git -C "$r" worktree add -q --detach "$work/bm-rev" feat
 for c in \
@@ -473,6 +473,29 @@ check "  refused via git -C from outside" \
   "$(has "$(gate "$(pl "git -C $work/bm-rev checkout -B bm-own" "$work/home")")" "checked out in another worktree")" "yes"
 check "  refused via cd from outside" \
   "$(has "$(gate "$(pl "cd $work/bm-rev && git switch -C bm-own" "$work/home")")" "checked out in another worktree")" "yes"
+# shellcheck disable=SC2016 # the payloads' own placeholders, never expanded here
+for c in 'printf bm-own | xargs -I% git checkout -B % origin/bm-own' 'printf bm-own | xargs -I BR git switch -C BR'; do
+  check "  refused when xargs fills in the name: $c" "$(has "$(gate "$(pl "$c" "$work/bm-rev")")" "xargs' to fill in")" "yes"
+done
+for c in "git worktree add -q --detach $work/bm-new feat && cd $work/bm-new && git checkout -B bm-own" \
+  "git -C $work/bm-new switch -C bm-own" "find $work -name bm-x -exec git -C {} checkout -B bm-own \\;"; do
+  check "  refused in a folder that is no worktree yet: $c" "$(has "$(gate "$(pl "$c" "$work/bm-rev")")" "is not a git worktree yet")" "yes"
+done
+git -C "$r" worktree add -q -b bm-reb "$work/bm-reb" feat
+reb_gd=$(git -C "$work/bm-reb" rev-parse --absolute-git-dir)
+mkdir -p "${reb_gd:?}/rebase-merge"
+printf 'refs/heads/bm-reb\n' >"$reb_gd/rebase-merge/head-name"
+git -C "$work/bm-reb" checkout -q --detach
+check "  refused while the holder is stopped mid-rebase (listed detached)" \
+  "$(has "$(gate "$(pl 'git checkout -B bm-reb origin/feat' "$work/bm-rev")")" "checked out in another worktree ($work/bm-reb)")" "yes"
+printf 'refs/heads/bm-other\n' >"$reb_gd/rebase-merge/head-name"
+check "  allowed when the stopped rebase holds another branch" "[$(gate "$(pl 'git checkout -B bm-reb origin/feat' "$work/bm-rev")")]" "[]"
+rm -rf -- "${reb_gd:?}/rebase-merge"
+printf 'bm-reb\n' >"$reb_gd/BISECT_START"
+check "  and mid-bisect" \
+  "$(has "$(gate "$(pl 'git checkout -B bm-reb origin/feat' "$work/bm-rev")")" "checked out in another worktree ($work/bm-reb)")" "yes"
+rm -f -- "${reb_gd:?}/BISECT_START"
+check "  allowed once the holder is plainly detached" "[$(gate "$(pl 'git checkout -B bm-reb origin/feat' "$work/bm-rev")")]" "[]"
 check "  allowed on the worktree's own branch" "[$(gate "$(pl 'git checkout -B bm-own' "$work/bm-own")")]" "[]"
 git -C "$r" branch -q bm-free feat
 # shellcheck disable=SC2016 # the payloads' own $BR and $GIT, never expanded here
