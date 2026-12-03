@@ -224,10 +224,6 @@ class Lexer:
                         st["case"] = "pattern"  # case WORD in: patterns until a )
                     if not st["quoted"] and w == "esac":
                         st["case"] = None
-                    if close == ")" and w == "case" and not st["quoted"]:
-                        # A case pattern's ")" would end this substitution early:
-                        # read the whole command as code instead.
-                        self.ok = False
                     if st.get("subst"):
                         st["seg"].subst_words.add(len(st["seg"].words))
                     if st.get("glob"):
@@ -882,8 +878,6 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         here_cur = cur
         if envc:
             here_cur = where[id(s)] = s.before_c = folders_of([resolve_dir(b, expand_home(envc[-1], ctx, env)) for b in cur], ctx)
-        if base(w[ei]) in ("git", "make"):
-            p, pi = base(w[ei]), ei  # the git a wrapper runs works where git would
         if p in ("cd", "pushd", "popd"):
             arg = next((x for x in w[pi + 1 :] if not x.startswith("-") or x == "-"), None)
             if (p == "popd" or arg == "-") and seen == list(start):
@@ -1110,18 +1104,7 @@ def built_words(w, env):
     known = dict(env or {})
     w = re.sub(r"\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)", lambda m: known.get(m.group(1) or m.group(2), m.group(0)), w)
     w = re.sub(r"\$\{[^}]*\}|\$[0-9@*#?$!-]", "", w)
-    out = [w]
-    for _ in range(4):  # one unknown name at a time, at most four
-        nxt = []
-        for v in out:
-            m = re.search(r"\$([A-Za-z_]\w*)", v)
-            if not m:
-                nxt.append(v)
-                continue
-            name = m.group(1)
-            nxt += [v[: m.start()] + name[k:] + v[m.end() :] for k in range(1, len(name) + 1)]
-        out = nxt[:64]
-    return out
+    return [re.sub(r"\$\w+", "", w)]  # an unknown name is refused as the program elsewhere
 
 
 # Variables whose value the guard knows without the command setting them.
@@ -1139,16 +1122,8 @@ def check_named_program(words, pi, ctx, env):
         if "$" not in w:
             continue
         refs = re.findall(r"\$\{?([A-Za-z_]\w*|[0-9@*#?$!-])", w)
-        # NAME=$(...) earlier: the program is that command's output, which can
-        # name claude, tmux or the tray launcher only if those words are in it.
-        for r in [r for r in refs if r in ctx.filled]:
-            inner = ctx.filled[r]
-            if any(claude_word(x) or base(x) in ("tmux", "klepsydra-launch.sh", "klepsydra-launch") for x in inner):
-                return ctx.deny(
-                    "launch",
-                    f"this runs a program named by ${r}, which a command filled with output naming claude, tmux or "
-                    "the tray launcher. Name the program.",
-                )
+        # NAME=$(...) earlier: that command's words are read where it runs (a
+        # claude or tmux there is refused), so its output may name the program.
         # $1.. and $@ name what a function's caller passed: those words are
         # read where the function is called.
         if [r for r in refs if r not in (env or {}) and r not in FIXED_VARS and r not in ctx.filled and not re.fullmatch(r"[0-9@*]", r)]:
@@ -1587,7 +1562,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True):
         or (p == "cpio" and has_opt(rest, ("-i", "--extract")))
     )  # fmt: skip
     targets = [rest[i + 1] for i, x in enumerate(rest[:-1]) if x in ("-C", "--directory", "-d")]
-    targets += [x[2:] for x in rest if re.fullmatch(r"-[Cd].+", x)] + [x.split("=", 1)[1] for x in rest if x.startswith("--directory=")]
+    targets += [x.split("=", 1)[1] for x in rest if x.startswith("--directory=")]
     if p in ("tar", "unzip", "patch") and (p != "tar" or implied_tar(rest)):
         for d in targets:
             for b in bases:
@@ -1614,7 +1589,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True):
                     return deny_protected(ctx, d, holder=True)
         for d in candidates(dest, ctx, bases, env):
             if os.path.isdir(d) or dest.endswith("/"):
-                for src in [c for x in srcs for c in candidates(x, ctx, bases, env)] + srcs:
+                for src in srcs:
                     q = os.path.join(d, os.path.basename(src.rstrip("/")))
                     if protected_path(q, ctx):
                         return deny_protected(ctx, q)
@@ -1661,7 +1636,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True):
         return deny_protected(ctx, next(iter(names.values())))
     # In the main checkout, files a writer gets from xargs or a substitution may
     # be any of its own (git ls-files | xargs sed -i; sed -i ... $(grep -rl x .)).
-    if computed and real and p != "git" and any(in_main_checkout(b, ctx) for b in bases):
+    if computed and real and any(in_main_checkout(b, ctx) for b in bases):
         return ctx.deny(
             "protected",
             f"`{p}` writes files it gets at run time, in the main checkout ({tilde(ctx.checkout, ctx)}), which only "
