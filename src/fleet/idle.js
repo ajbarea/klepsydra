@@ -54,8 +54,10 @@ export function setLoop(v, loop, sources, dpr = globalThis.devicePixelRatio ?? 1
  * motion setting change. `watch` a loop after each repaint of its card (a
  * card that turns dim rests); `prune` drops loops whose cards have left the
  * page. `failed(error, video)` hears of a loop that could not start.
+ * `covered()` says whether other windows cover the wall (rest.js), which
+ * rests every loop as a hidden page does; its change fires "restchange".
  */
-export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-motion: reduce)"), failed = () => {}) {
+export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-motion: reduce)"), failed = () => {}, covered = () => false) {
   const watched = new Set();
   const onScreen = new WeakSet();
   const heard = new WeakSet();
@@ -77,7 +79,7 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
   const update = (v) => {
     const play =
       v.isConnected &&
-      mayPlay({ onScreen: onScreen.has(v), hidden: doc.hidden, reduced: reduce.matches, resting: Boolean(v.closest(".card.dim")) });
+      mayPlay({ onScreen: onScreen.has(v), hidden: doc.hidden || covered(), reduced: reduce.matches, resting: Boolean(v.closest(".card.dim")) });
     if (play) {
       // A pause before it started rejects with AbortError: no matter. Any other rejection is a failure.
       if (v.paused && v.querySelector("source") && !broken(v)) v.play().catch((e) => e?.name === "AbortError" || fail(v, e));
@@ -98,6 +100,7 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
     for (const v of watched) update(v);
   };
   doc.addEventListener("visibilitychange", all);
+  doc.addEventListener("restchange", all);
   reduce.addEventListener("change", all);
   return {
     watch(v) {

@@ -122,6 +122,22 @@ pub fn start_health(app: &AppHandle, dir: Option<PathBuf>) {
     });
 }
 
+/// Who follows whether other windows cover the wall (occlusion.rs), managed
+/// as app state: the wall rests its idle loops and clock while covered, and
+/// keeps painting, so a wrong guess costs a paused loop, never a blank window.
+#[derive(Default)]
+pub struct CoveredFeed(pub Hub<Webview>);
+
+/// The wall follows whether it is covered from now on, starting with the latest.
+#[tauri::command]
+pub fn covered_subscribe(
+    window: tauri::WebviewWindow,
+    feed: tauri::State<'_, CoveredFeed>,
+    on_message: Channel<Value>,
+) {
+    feed.0.subscribe(window.label(), Webview(on_message));
+}
+
 /// Who follows the fleet's day (the `history/` day logs), managed as app state.
 #[derive(Default)]
 pub struct DayFeed(pub Hub<Webview>);
@@ -475,7 +491,11 @@ fn for_wall(mut v: Value) -> Value {
 pub async fn open_wall(app: AppHandle, focus: String) -> Result<(), String> {
     app.state::<Fleet>().focus(WALL, &focus);
     if let Some(wall) = app.get_webview_window(WALL) {
-        crate::occlusion::assume_seen(); // it comes to the front; the watch looks again
+        // It comes to the front: its loops play at once, and the watch looks again.
+        crate::occlusion::assume_seen();
+        app.state::<CoveredFeed>()
+            .0
+            .publish(serde_json::json!({ "covered": false }));
         page_shown(&wall, true, false); // before the window: it never shows a blank page
         wall.show().map_err(|e| e.to_string())?;
         let _ = wall.unminimize();
@@ -496,46 +516,40 @@ pub async fn open_wall(app: AppHandle, focus: String) -> Result<(), String> {
             page_shown(&handle, false, false);
         }
         // Minimized and restored, by hand, by the taskbar or by Split.
-        tauri::WindowEvent::Resized(size) => refresh(&handle, Some((size.width, size.height))),
+        tauri::WindowEvent::Resized(size) => refresh(&handle, (size.width, size.height)),
         _ => {}
     });
-    // Buried under other windows, it hides its page as when minimized.
+    // Buried under other windows, it rests its loops (the page keeps painting).
+    #[cfg(windows)]
     if let Ok(hwnd) = wall.hwnd() {
         let app = app.clone();
         crate::occlusion::watch(hwnd.0 as isize, move || {
-            let main = app.clone();
-            let _ = app.run_on_main_thread(move || {
-                if let Some(wall) = main.get_webview_window(WALL) {
-                    refresh(&wall, None);
-                }
-            });
+            let covered = crate::occlusion::occluded();
+            app.state::<CoveredFeed>()
+                .0
+                .publish(serde_json::json!({ "covered": covered }));
         });
     }
     Ok(())
 }
 
-/// Tell the wall's page whether it can be seen now, after a resize to `size`
-/// or, with none, at its current size.
-fn refresh(wall: &tauri::WebviewWindow, size: Option<(u32, u32)>) {
-    let (width, height) = size
-        .or_else(|| wall.inner_size().ok().map(|s| (s.width, s.height)))
-        .unwrap_or((1, 1));
+/// Tell the wall's page whether it can be seen now, after a resize to `size`.
+fn refresh(wall: &tauri::WebviewWindow, size: (u32, u32)) {
     let seen = page_seen(
-        width,
-        height,
+        size.0,
+        size.1,
         wall.is_visible().unwrap_or(true),
         wall.is_minimized().unwrap_or(false),
-        crate::occlusion::occluded(),
     );
     page_shown(wall, seen, true);
 }
 
 /// Whether the wall's page can be seen after a resize to `width` x `height`:
-/// its window visible, not minimized and not buried under other windows
-/// (occlusion.rs). Windows reports a minimize as a resize to 0 x 0, read
-/// first, since is_minimized can still say false while the event is handled.
-fn page_seen(width: u32, height: u32, visible: bool, minimized: bool, covered: bool) -> bool {
-    width > 0 && height > 0 && visible && !minimized && !covered
+/// its window visible and not minimized. Windows reports a minimize as a
+/// resize to 0 x 0, read first, since is_minimized can still say false while
+/// the event is handled.
+fn page_seen(width: u32, height: u32, visible: bool, minimized: bool) -> bool {
+    width > 0 && height > 0 && visible && !minimized
 }
 
 /// What the wall's page was last told (0 not yet, 1 shown, 2 hidden): a drag
@@ -874,21 +888,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_walls_page_is_seen_only_in_a_visible_unminimized_uncovered_window_of_some_size() {
-        assert!(page_seen(1920, 1025, true, false, false));
+    fn the_walls_page_is_seen_only_in_a_visible_unminimized_window_of_some_size() {
+        assert!(page_seen(1920, 1025, true, false));
         assert!(
-            !page_seen(0, 0, true, false, false),
+            !page_seen(0, 0, true, false),
             "a minimize, as Windows reports it"
         );
-        assert!(!page_seen(1920, 0, true, false, false));
-        assert!(!page_seen(0, 1025, true, false, false));
-        assert!(!page_seen(1920, 1025, false, false, false), "hidden");
-        assert!(!page_seen(1920, 1025, true, true, false), "minimized");
-        assert!(!page_seen(1920, 1025, false, true, false));
-        assert!(
-            !page_seen(1920, 1025, true, false, true),
-            "covered by other windows"
-        );
+        assert!(!page_seen(1920, 0, true, false));
+        assert!(!page_seen(0, 1025, true, false));
+        assert!(!page_seen(1920, 1025, false, false), "hidden");
+        assert!(!page_seen(1920, 1025, true, true), "minimized");
+        assert!(!page_seen(1920, 1025, false, true));
     }
 
     fn prefs(v: Value) -> serde_json::Map<String, Value> {

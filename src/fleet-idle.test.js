@@ -15,7 +15,7 @@ test("#388: a loop plays only on screen, in a shown page, with motion allowed, o
 });
 
 // Stand-ins for the page, the reduced-motion query, the observer and a video.
-function rig() {
+function rig(covered = () => false) {
   const doc = Object.assign(new EventTarget(), { hidden: false });
   const reduce = Object.assign(new EventTarget(), { matches: false });
   let seen;
@@ -65,7 +65,7 @@ function rig() {
     return v;
   };
   const show = (v, on) => seen([{ target: v, isIntersecting: on }]);
-  return { doc, reduce, video, show, observed, loops: idleLoops(doc, reduce) };
+  return { doc, reduce, video, show, observed, loops: idleLoops(doc, reduce, () => {}, covered) };
 }
 
 test("#388: the controller plays a watched loop once it shows, and holds the poster otherwise", () => {
@@ -292,4 +292,45 @@ test("#388: a display at 1.25x or less plays the 1x copy, a sharper one the 2x; 
   const phone = video();
   setLoop(phone, loop, false, 1);
   assert.deepEqual([phone.poster, phone.children], [loop.poster, []], "no sources: the poster alone");
+});
+
+test("#388: a covered wall rests its loops as a hidden page does, and plays them again uncovered", async () => {
+  const { isCovered, resting, setCovered } = await import("./fleet/rest.js");
+  const doc = new EventTarget();
+  doc.hidden = false;
+  let heard = 0;
+  doc.addEventListener("restchange", () => heard++);
+  assert.equal(resting(doc), false);
+  setCovered(true, doc);
+  setCovered(true, doc);
+  assert.deepEqual([isCovered(), resting(doc), heard], [true, true, 1], "one change, said once");
+  setCovered(false, doc);
+  assert.deepEqual([resting(doc), heard], [false, 2]);
+  doc.hidden = true;
+  assert.equal(resting(doc), true, "a hidden page rests too");
+});
+
+test("#388: the controller rests a loop while the wall is covered, and plays it once uncovered", () => {
+  let cov = false;
+  const { doc, video, show, loops } = rig(() => cov);
+  const v = video();
+  loops.watch(v);
+  show(v, true);
+  assert.equal(v.paused, false);
+  cov = true;
+  doc.dispatchEvent(new Event("restchange"));
+  assert.deepEqual([v.paused, v.currentTime], [true, 0], "covered: paused on its first frame");
+  loops.watch(v);
+  assert.equal(v.paused, true, "a repaint while covered does not start it");
+  cov = false;
+  doc.dispatchEvent(new Event("restchange"));
+  assert.equal(v.paused, false, "uncovered, it plays again");
+});
+
+test("#388: the app tells the wall when it is covered, and the wall's loops listen", () => {
+  const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
+  assert.match(read("./fleet/wall.js"), /if \(inTauri\) follow\("covered_subscribe", \(m\) => setCovered\(m\?\.covered === true\)\)/);
+  assert.match(read("./fleet/wall.js"), /idleLoops\(document, undefined, [^\n]*, isCovered\);/);
+  assert.match(read("../src-tauri/src/main.rs"), /fleet::health_subscribe,\s*fleet::covered_subscribe,/);
+  assert.match(read("../src-tauri/src/main.rs"), /\.manage\(fleet::CoveredFeed::default\(\)\)/);
 });

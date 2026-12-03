@@ -1,18 +1,22 @@
 //! Whether other windows cover the wall completely (#388). WebView2 never
-//! learns this on its own: Microsoft asks the host to hide the page when it
-//! cannot be seen (CoreWebView2Controller.IsVisible), and the wall already
-//! does so when it is closed or minimized (fleet.rs page_shown). A wall
-//! buried under other windows kept drawing its loops and water clock. This
+//! learns this on its own: a wall buried under other windows kept decoding
+//! its idle loop and drawing its clock. The page is told (fleet.rs
+//! CoveredFeed) and rests those, but keeps painting: hiding it, as a close or
+//! minimize does (fleet.rs page_shown), would leave a blank window wherever
+//! Windows still draws a covered one (taskbar thumbnails, Alt+Tab, Task View,
+//! a translucent window over it) and on every wrong guess. This
 //! follows Chromium's own Windows occlusion tracker: a window covers what lies
 //! under its rectangle when it is visible, not minimized, not cloaked, not
 //! click-through, not a tool window or popup, and fully opaque; the wall is
 //! covered when those windows, front to back down to the wall, leave none of
 //! its page on any monitor.
 //!
-//! Hiding a page that can be seen would leave a blank window, so every doubt
-//! counts as seen: a window move or resize in progress, a call that fails, a
-//! window of a kind not listed. A cover the tracker misses only leaves the
-//! page drawing, as before.
+//! Every doubt counts as seen: a window move or resize in progress, a call
+//! that fails, a window of a kind not listed. A cover the tracker misses only
+//! leaves the loop playing, as before.
+
+// The arithmetic is tested on every platform; only Windows watches windows.
+#![cfg_attr(not(windows), allow(dead_code))]
 
 use crate::geometry::Rect;
 
@@ -214,6 +218,8 @@ mod win {
         /// Location hooks on the processes whose windows cover the wall now: their
         /// windows restored, snapped or moved by a program raise no other event.
         static WATCHED: RefCell<HashMap<u32, HWINEVENTHOOK>> = RefCell::new(HashMap::new());
+        /// The windows covering the wall now: a destroyed one has no ancestor left to check.
+        static COVERS: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
     }
 
     fn now_ms() -> u64 {
@@ -325,7 +331,12 @@ mod win {
             // The rest name a window: only a top-level one itself, not a caret, cursor or control.
             _ => {
                 let window = object == OBJID_WINDOW.0 && child == CHILDID_SELF as i32;
-                if !window || hwnd.is_invalid() || unsafe { GetAncestor(hwnd, GA_ROOT) } != hwnd {
+                if !window || hwnd.is_invalid() {
+                    return;
+                }
+                let cover_gone = kind == EVENT_OBJECT_DESTROY
+                    && COVERS.with(|c| c.borrow().contains(&(hwnd.0 as isize)));
+                if !cover_gone && unsafe { GetAncestor(hwnd, GA_ROOT) } != hwnd {
                     return;
                 }
             }
@@ -339,9 +350,10 @@ mod win {
 
     /// Look at the wall now, and tell the app when that differs from before.
     fn look() {
-        let mut covering = Vec::new();
-        let now = is_covered(HWND(WALL.with(Cell::get) as *mut _), &mut covering);
-        follow(if now { &covering } else { &[] });
+        let (mut pids, mut hwnds) = (Vec::new(), Vec::new());
+        let now = is_covered(HWND(WALL.with(Cell::get) as *mut _), &mut pids, &mut hwnds);
+        follow(if now { &pids } else { &[] });
+        COVERS.with(|c| *c.borrow_mut() = if now { hwnds } else { Vec::new() });
         if OCCLUDED.swap(now, Ordering::Relaxed) != now {
             log::debug!(covered = now; "the wall's page {}", if now { "is covered" } else { "shows" });
             CHANGED.with(|c| {
@@ -378,8 +390,9 @@ mod win {
         });
     }
 
-    /// Whether the wall is covered; `covering` gets the processes of the windows over it.
-    fn is_covered(wall: HWND, covering: &mut Vec<u32>) -> bool {
+    /// Whether the wall is covered; `pids` and `hwnds` get the processes and the
+    /// windows covering it.
+    fn is_covered(wall: HWND, pids: &mut Vec<u32>, hwnds: &mut Vec<isize>) -> bool {
         // Closed or minimized is page_seen's to judge; a move in progress may be uncovering it.
         let moving = MOVING.with(|m| match m.get() {
             Some(at) if at.elapsed() > MOVE_LIMIT => {
@@ -412,6 +425,7 @@ mod win {
             own: unsafe { GetCurrentProcessId() },
             above: Vec::new(),
             pids: Vec::new(),
+            hwnds: Vec::new(),
             reached: false,
         };
         // Front to back; the callback stops at the wall itself.
@@ -421,7 +435,8 @@ mod win {
         if covered {
             state.pids.sort_unstable();
             state.pids.dedup();
-            *covering = state.pids;
+            *pids = state.pids;
+            *hwnds = state.hwnds;
         }
         covered
     }
@@ -431,6 +446,7 @@ mod win {
         own: u32,
         above: Vec<Rect>,
         pids: Vec<u32>,
+        hwnds: Vec<isize>,
         reached: bool,
     }
 
@@ -446,6 +462,7 @@ mod win {
             if let Some(r) = frame(hwnd) {
                 c.above.push(r);
                 c.pids.push(pid);
+                c.hwnds.push(hwnd.0 as isize);
             }
         }
         BOOL(1)

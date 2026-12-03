@@ -21,6 +21,7 @@ import { parseDensity, resolveDensity } from "./density.js";
 import { clearAll, clearLabel, endedIds, igniteNote, wallState } from "./empty.js";
 import { wireSplit } from "./split.js";
 import { follow } from "../ipc.js";
+import { isCovered, resting, setCovered } from "./rest.js";
 import { backlogView, ciView } from "./ci.js";
 import { healthView } from "./health.js";
 import { createReplayer } from "./replay.js";
@@ -628,7 +629,9 @@ let wrapupBefore; // each card's wrap-up line at the last render
 let wasSafe = false;
 let pending = null; // a card to show once it exists
 const speaker = new Speaker();
-const loops = idleLoops(document, undefined, (err, v) => log.warnRepeat("idle_loop", `an idle loop did not play: ${v.currentSrc || "no source"}`, err));
+const loops = idleLoops(document, undefined, (err, v) => log.warnRepeat("idle_loop", `an idle loop did not play: ${v.currentSrc || "no source"}`, err), isCovered);
+// The app says when other windows cover the wall: its motion rests, its page keeps painting.
+if (inTauri) follow("covered_subscribe", (m) => setCovered(m?.covered === true)).catch(() => {});
 let speakingEl = null; // the card whose portrait shows the waves
 let frameId = 0;
 let stillTimer = 0;
@@ -1121,8 +1124,9 @@ const arrived = (e) => {
   el?.classList.remove("arriving");
   el?.style.removeProperty("--arrive-at");
 };
+document.addEventListener("restchange", () => wallBackdrop?.classList.toggle("paused", resting()));
 document.addEventListener("visibilitychange", () => {
-  wallBackdrop?.classList.toggle("paused", document.hidden);
+  wallBackdrop?.classList.toggle("paused", resting());
   if (document.hidden || !heldArrivals.size) return;
   for (const el of wall.children) if (heldArrivals.has(el.dataset.key)) el.classList.add("arriving");
   heldArrivals.clear();
