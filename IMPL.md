@@ -30,5 +30,5 @@ Personal launch logged "brief not delivered" and the resume service retried move
 - docs/mockups/.../extract.py globs `~/.claude*/projects` too (mockup data script, not shipped).
 
 ## Verify
-- `make test-fleet`, `make shellcheck`, `make lint`
+- `make test-fleet` (or `FLEET_PICK=launch` / `recover` shards), `make shellcheck` (no `make lint` here)
 - `cd src-tauri/fleet && cargo test --lib reconcile`
