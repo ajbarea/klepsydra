@@ -106,7 +106,7 @@ RUNNERS = {
 }  # fmt: skip
 # Interpreters of another language: their code is searched as text, not read
 # as shell (python3 - <<EOF holds Python).
-CODE = re.compile(r"^(python[0-9.]*|node|nodejs|deno|bun|perl|ruby|php|lua[0-9.]*|tclsh|Rscript)$")
+CODE = re.compile(r"^(python[0-9.]*|node|nodejs|deno|bun|perl|ruby|php|lua[0-9.]*|tclsh|Rscript|awk|gawk|mawk)$")
 # Words that run the next word as the program (timeout 5 python3 ...).
 WRAPPERS = {"timeout", "env", "nice", "ionice", "nohup", "setsid", "stdbuf", "command", "exec", "time", "chrt", "taskset", "uv", "uvx", "run"}
 KEYWORDS = {
@@ -458,7 +458,7 @@ def claude_word(w):
     if "@anthropic-ai/claude-code" in w or re.search(r"/claude/versions/[^/]+$", w):
         return True
     # A word with an expansion in it: any piece of it may be the program.
-    return "$" in w and "claude" in re.split(r"[^A-Za-z0-9_.-]+", w)
+    return "$" in w and not re.search(r"\s", w) and "claude" in re.split(r"[^A-Za-z0-9_.-]+", w)
 
 
 def is_print(w):
@@ -480,6 +480,8 @@ class Ctx:
 
 def program_index(words):
     """The index of a segment's program: past keywords and assignments."""
+    if words[:1] and words[0] in ("for", "select", "case"):
+        return len(words)  # a word list or a case word: no program
     i = 0
     while i < len(words) and (words[i] in KEYWORDS or ASSIGN.match(words[i])):
         i += 1
@@ -526,13 +528,18 @@ def git_dirs(rest):
     ]
 
 
-def effective_program(words, pi):
-    """The program a wrapper runs (timeout 5 python3 x -> python3), or the
-    segment's own."""
+def effective_index(words, pi):
+    """The index of the program a wrapper runs (timeout 5 python3 x -> 2), or
+    the segment's own."""
     i = pi
     while i < len(words) and (base(words[i]) in WRAPPERS or words[i].startswith("-") or words[i].isdigit() or ASSIGN.match(words[i])):
         i += 1
-    return base(words[i]) if i < len(words) else (base(words[pi]) if pi < len(words) else "")
+    return i if i < len(words) else pi
+
+
+def effective_program(words, pi):
+    i = effective_index(words, pi)
+    return base(words[i]) if i < len(words) else ""
 
 
 def analyze(cmd, ctx, depth=0, start=None, env=None):
@@ -574,7 +581,8 @@ def analyze(cmd, ctx, depth=0, start=None, env=None):
                 # An argument's output is text; an assignment's value is not
                 # (X=$(echo claude); $X), nor is a program's name.
                 word = psg.words[idx] if idx < len(psg.words) else ""
-                ok = text_ok(psg) and idx > program_index(psg.words) and not ASSIGN.match(word)
+                listed = psg.words[:1] in (["for"], ["select"], ["case"])  # a word list
+                ok = text_ok(psg) and (idx > program_index(psg.words) or listed) and not ASSIGN.match(word)
         texty[id(seg)] = ok
         return ok
 
@@ -629,6 +637,8 @@ def analyze(cmd, ctx, depth=0, start=None, env=None):
                 val = w.split("=", 1)[1]
                 if val.strip():
                     analyze(val, ctx, depth + 1, here, env)
+        if words[:1] == ["for"]:
+            check_claude(words[words.index("in") + 1 :] if "in" in words else [], ctx)
         if not free:
             check_tray(words, ctx)
             check_claude(words, ctx)
@@ -658,11 +668,16 @@ def scan_flat(text, ctx):
 CLAUDE_LITERAL = re.compile(r"""["'][ \t]*(?:[^"'\s]*/)?claude(?:\.exe)?(?:[ \t][^"'\n]*)?["']""")
 
 
+# A process start in another language's code.
+SPAWN = re.compile(r"\b(subprocess|Popen|os\.(system|exec\w*|spawn\w*|popen)|child_process|exec(Sync|File)|spawn(Sync)?|system\s*\(|qx|IO\.popen|pty\.spawn)")
+
+
 def check_code(text, ctx, bases):
-    """Another language's code (python3 -c, node -e, a heredoc for them): a
-    string that starts claude with no -p near it, a tmux send, or the text of
+    """Another language's code (python3 -c, node -e, a heredoc for them): with a
+    process start in it, a string that starts claude with no -p near it, a tmux send, or the text of
     a protected path (in the main checkout, a relative fleet/ or hooks/ too)."""
-    for m in CLAUDE_LITERAL.finditer(text):
+    spawns = SPAWN.search(text)
+    for m in CLAUDE_LITERAL.finditer(text if spawns else ""):
         near = text[m.start() : m.end() + 80]
         if not re.search(r"(^|[\s\"',\[])(-p|--print)\b", near) and not re.search(
             r"claude(?:\.exe)?[\"']?\s*[,\s]\s*[\"']?(" + "|".join(re.escape(x) for x in CLAUDE_OK_SUB) + r")\b", near
@@ -868,6 +883,7 @@ def run_file_index(words, pi):
     """The script word of `bash FILE`, `python3 [-I] FILE` or `source FILE`, or
     None: that file is run, not written (#287: only these shapes, and a word
     with a leading dash is an option, never the file)."""
+    pi = effective_index(words, pi)
     if pi >= len(words) or not re.fullmatch(r"bash|python3(\.[0-9]+)?|source|\.", base(words[pi])):
         return None
     f = pi + 1
@@ -890,9 +906,11 @@ def protected_names(segs, ctx, where, env):
     'open(...)'), names one when it holds a protected path's text."""
     out = {}
     for s in segs:
-        rf = run_file_index(s.words, program_index(s.words))
+        pi = program_index(s.words)
+        # The program and the script it runs are run, not written (#287).
+        ran = {run_file_index(s.words, pi), effective_index(s.words, pi) if pi < len(s.words) else None}
         for i, w in enumerate(s.words + [t for _, t in s.redirs]):
-            if i != rf:
+            if i not in ran:
                 hit = protected_word(w, ctx, where.get(id(s), [ctx.cwd]), env)
                 if hit:
                     out[(id(s), i)] = hit
@@ -901,8 +919,7 @@ def protected_names(segs, ctx, where, env):
 
 def protected_word(w, ctx, bases, env):
     if re.search(r"[\s();|&<>'\"]", w):
-        m = MARKERS.search(w)
-        return m.group(0) if m else None
+        return None  # code, not a path: read as a command (shell) or searched (check_code)
     for x in [w] + ([w.split("=", 1)[1]] if "=" in w else []):
         if "$" in expand_home(x, ctx, env):
             # A path behind a variable this command did not set: it may be one,
@@ -966,7 +983,9 @@ def check_protected(s, pi, ctx, names, bases, env):
     # a protected path elsewhere (find fleet | xargs rm; ls fleet | while read f;
     # do sed -i x "$f"; done).
     computed = p in ("xargs", "parallel") or (p in RUNNERS and run_file_index(words, pi) is None)
-    computed = computed or bool(s.subst_words) or any("$" in expand_home(w, ctx, env) for w in rest)
+    computed = computed or bool(s.subst_words) or any(
+        "$" in expand_home(w, ctx, env) and not re.search(r"[\s;|&<>'\"]", w) for w in rest
+    )
     if names and computed:
         return deny_protected(ctx, next(iter(names.values())))
     return None
