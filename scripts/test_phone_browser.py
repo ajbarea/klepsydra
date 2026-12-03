@@ -19,8 +19,11 @@ waiting, and AA contrast with the system in light and in dark. A card's
 Full text: shown on each card that cuts text short and no other, unfolding
 every cut line in place, opening nothing and asking the server nothing,
 open across a new snapshot; at 700x1000 with touch, full cards with it at
-44 px, the wall staying comfortable once it is open.
-Saves a screenshot in each scheme, and one at 700 px with Full text open.
+44 px, the wall staying comfortable once it is open. Today, from a sample
+day in the server's day.json: its tab opens it, its rivers read by name,
+its ranges and a pinned river's Unpin show at 44 px, and no Answer.
+Saves a screenshot in each scheme, one of Today, and one at 700 px with
+Full text open.
 
     uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py [shot.png]
 
@@ -44,6 +47,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 TAURI = ROOT / "src-tauri"
 DEMO = ROOT / "scripts/fixtures/fleet-demo.json"
 WRAPUP = ROOT / "scripts/fixtures/wrapup-demo.json"
+DAY = ROOT / "scripts/fixtures/day-demo.json"
 REMOTE = "https://claude.ai/code/session_01PLACEHOLDERphone"
 # The one card keryx kept a clip for that the server can serve: a real session id.
 CLIP_ID = "3f1c0a52-7b1e-4c0e-9a55-2f6f0d1d7a10"
@@ -193,6 +197,47 @@ def write_clip(klepsydra):
         w.setsampwidth(2)
         w.setframerate(24000)
         w.writeframes(b"\x00\x00" * 8000)
+
+
+def write_day(klepsydra):
+    """The sample day in the server's day.json, moved up to now as day.js
+    shiftDay moves it for ?demo (the server serves it as is)."""
+    day = json.loads(DAY.read_text())
+    by = int(time.time()) - day["end"]
+
+    def at(rows, *cols):
+        return [[v + by if i in cols and isinstance(v, (int, float)) else v for i, v in enumerate(row)] for row in rows or []]
+
+    day.update(
+        start=day["start"] + by,
+        end=day["end"] + by,
+        sessions={k: {"states": at(v.get("states"), 0), "tools": at(v.get("tools"), 0, 1), "ships": at(v.get("ships"), 0)}
+                  for k, v in day.get("sessions", {}).items()},
+        lock={"runs": at(day.get("lock", {}).get("runs"), 1, 2, 3), "queued": at(day.get("lock", {}).get("queued"), 1)},
+        branch_ships=at(day.get("branch_ships"), 0),
+    )
+    klepsydra.mkdir(exist_ok=True)
+    (klepsydra / "day.json").write_text(json.dumps(day))
+
+
+# Today on the phone: its rivers and every visible control in it.
+TODAY = """() => {
+  const r = (el) => el.getBoundingClientRect();
+  const shown = (el) => el.checkVisibility() && r(el).width > 0 && r(el).height > 0;
+  const clock = document.getElementById('water-clock');
+  const buttons = [...clock.querySelectorAll('button')].filter(shown);
+  return {
+    open: shown(clock) && !shown(document.getElementById('wall')),
+    pressed: document.querySelector('#phone-tabs [data-view="day"]').getAttribute('aria-pressed'),
+    rivers: [...clock.querySelectorAll('.src[data-key]')].filter(shown).map((b) => b.innerText.trim().split('\\n')[0]),
+    ranges: [...clock.querySelectorAll('.ranges button')].filter(shown).length,
+    shipped: document.getElementById('wc-shipped').innerText.replace(/\\s+/g, ' ').trim(),
+    answer: [...clock.querySelectorAll('button.answer:not(.is-quiet)')].filter(shown).length,
+    unmarked: buttons.filter((b) => !b.hasAttribute('data-phone')).map((b) => b.className || b.textContent),
+    small: buttons.filter((b) => r(b).width < 44 || r(b).height < 44).map((b) => `${b.className || b.textContent} ${Math.round(r(b).width)}x${Math.round(r(b).height)}`),
+    hscroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  };
+}"""
 
 
 def start_server(snapshot):
@@ -399,8 +444,9 @@ def main() -> int:
                 run.check(shown and bl["right"] <= bl["vw"] and bl["hscroll"] <= 0 and bl["h"] >= 44,
                           "the backlog line fits the phone's width, at least 44 px tall", bl)
                 (pathlib.Path(tmp) / "klepsydra" / "ci.json").unlink()
-                gone = wait_until(page, "document.getElementById('ci-open').hidden", 15)
-                run.check(gone, "once ci.json is gone the phone hides the button", gone)
+                # The backlog's ci.json has no red run, so the CI button is hidden already: wait on the backlog line too.
+                gone = wait_until(page, "document.getElementById('ci-open').hidden && document.getElementById('backlog-open').hidden", 15)
+                run.check(gone, "once ci.json is gone the phone hides the CI button and the backlog line", gone)
 
                 # The usage-limit gauges: every account and window, in the gauge's words and order.
                 wait_until(page, "document.querySelectorAll('.limit-rows > li').length === 3", 10)
@@ -712,6 +758,38 @@ def main() -> int:
                 page.goto(f"http://{addr}/wall.html")
                 at = [page.url, page.evaluate("document.documentElement.classList.contains('served')")]
                 run.check(at == [f"http://{addr}/", True], "/wall.html is the served wall at the root", at)
+
+                # Today (#680): its tab reaches it on the phone, its rivers read
+                # by name, its view controls show at 44 px and Answer, which opens
+                # a terminal, does not.
+                snapshot_file(snapshot)
+                write_day(pathlib.Path(tmp) / "klepsydra")
+                page.goto(f"http://{addr}/")
+                wait_until(page, "document.querySelectorAll('#wall > .card').length === 16", 15)
+                tab = page.locator('#phone-tabs [data-view="day"]')
+                run.check(tab.is_visible(), "the Today tab shows on the phone", tab.is_visible())
+                tab.tap()
+                wait_until(page, "document.querySelectorAll('#water-clock .src[data-key]').length > 3", 15)
+                page.wait_for_timeout(400)
+                t = page.evaluate(TODAY)
+                run.check(t["open"] and t["pressed"] == "true", "a tap on Today opens it, its tab pressed", t)
+                run.check(len(t["rivers"]) > 3 and all(t["rivers"]), "Today's rivers show their names", t["rivers"])
+                run.check(t["ranges"] == 3, "Today's three ranges show", t["ranges"])
+                commits = re.search(r"(\d+) commits?\b", t["shipped"])
+                run.check(commits and int(commits[1]) > 0, "Today reads the served day.json: its commits counted", t["shipped"])
+                run.check(t["answer"] == 0 and t["unmarked"] == [], "no Answer and no unmarked button shows (the CSS rule and onAnswer keep both off)", t)
+                run.check(t["small"] == [] and t["hscroll"] <= 0, "Today's controls are at least 44 px, with no sideways scroll", t)
+                page.locator('#water-clock .src[data-key^="r:"]').first.tap()
+                page.wait_for_timeout(300)
+                unpin = page.locator("#wc-detail button.x")
+                box = unpin.bounding_box() if unpin.count() else None
+                run.check(box is not None and box["width"] >= 44 and box["height"] >= 44, "a tapped river pins, its Unpin at least 44 px", box)
+                today_shot = shot.with_name(f"{shot.stem}-today{shot.suffix}")
+                page.screenshot(path=str(today_shot))
+                print(f"  shot {today_shot}")
+                page.locator('#phone-tabs [data-view="agents"]').tap()
+                back = wait_until(page, "document.getElementById('wall').checkVisibility()", 5)
+                run.check(back, "the Agents tab brings the wall back", back)
 
                 # A touch screen above 600 px: full cards, each with Full text at 44 px;
                 # open, the MCP tool, the error, the prompt and every repo read whole,

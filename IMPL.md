@@ -1,38 +1,19 @@
-# IMPL: #656 water clock, step 3: the view (branch feat/water-clock-656)
+# IMPL: klepsydra main
 
-Issue: https://github.com/ajbarea/klepsydra/issues/656 (design = SEELE pick C).
-Steps: 1 mockups (#660), 2 day log (#662), both merged; 3 this view, PR #676.
+No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
+start from that file in the branch's worktree.
 
-## Slice
-Streams ported into the wall as **Today** (pill, key T, phone tab): rivers per
-agent from the day log and the cards, Dial's Needs-you pool (amber, face, wait,
-Answer opens the terminal), Vessel's shipped totals, ?at= replay (and a click
-on the hours), 5-minute folding past 6 h zoom, Gone still.
+## Last landed (12-02)
+- #656 water clock: mockups #660, day log #662, Today view #676, phone-wall fix #681
+  (51dc026). App built and installed from that tree, live-checked at 390 and 1920.
+- #661 keepalive timer #666; #423 heavy pool #671.
 
-## Done (12-01/02)
-- src/fleet/day.js (pure model + tests: sha ships, branch_ships attributed to
-  the session on that branch by then), clock.js (renderer), clock.css, wall.html
-  section, rooms.js third view, wall.js feed (day_subscribe from the first
-  opening; /day.json on the phone; scripts/fixtures/day-demo.json with ?demo).
-- Phone cut gains `in_pane`.
-- Browser case water_clock 22/22 (loop, held keys, layout E door, dry bed,
-  shared voice, pane-less ask, focus sweep, replay label; each mutation-checked).
-- JS suite 651/0; rooms suite 104/0; wall suite: the 11 Start-panel failures are
-  main's (#669), the rest pass.
-
-## Next (12-02)
-- Review: r1-r4 fixed with mutation-checked tests; r5 (the ceiling): span invariant
-  fixed (pending), identity after the snapshot deferred to #678; last-fix
-  verify pass next.
-- Then CI green, merge #676; build-windows.sh (touch src-tauri sources first:
-  stale cargo cache, friction 12-02), stop exe, installer /S, start; live 1920
-  shot of Today from :8318 (Today pill), frame check in the installed app
-  (#water-clock data-frames); shots README line; fleet done.
-- Live: #662 installed 12-02 04:28 (app + fleet install --hooks + ci-watch
-  restart); the hook logs this session's commits and pushes.
+## Next
+- #657 Dial glance mode, next in the #656 line.
+- Follow-ups: #672, #678 (water clock), #684 (phone suite ERR_NETWORK_CHANGED timeouts).
 
 ## Verify
-- `node --test src/*.test.js`, `npm run lint`,
-  `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py water_clock`,
-  `uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py`,
-  `(cd src-tauri && cargo test -p klepsydra-fleet phone)`.
+- `node --test src/*.test.js`, `npm run -s lint`, `uvx ruff check scripts/`
+- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py water_clock`
+- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py`
+  (5 known failures as on main: #490, #266, #578)
