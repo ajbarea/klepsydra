@@ -477,6 +477,7 @@ pub async fn open_wall(app: AppHandle, focus: String) -> Result<(), String> {
     if let Some(wall) = app.get_webview_window(WALL) {
         wall.show().map_err(|e| e.to_string())?;
         let _ = wall.unminimize();
+        page_shown(&wall, true);
         let _ = wall.set_focus();
         return Ok(());
     }
@@ -487,13 +488,44 @@ pub async fn open_wall(app: AppHandle, focus: String) -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
     let handle = wall.clone();
-    wall.on_window_event(move |event| {
-        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+    wall.on_window_event(move |event| match event {
+        tauri::WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             let _ = handle.hide();
+            page_shown(&handle, false);
         }
+        // Minimized and restored, by hand, by the taskbar or by Split.
+        tauri::WindowEvent::Resized(_) => {
+            let seen =
+                handle.is_visible().unwrap_or(true) && !handle.is_minimized().unwrap_or(false);
+            page_shown(&handle, seen);
+        }
+        _ => {}
     });
     Ok(())
+}
+
+/// Tells the wall's page whether it can be seen: WebView2 does not learn it
+/// when its window hides or minimizes (wry sets the controller's IsVisible
+/// only at creation), so the page kept `document.hidden` false and kept
+/// drawing, the idle loops included (#388). Hidden, Chromium throttles the
+/// page and the page's own visibilitychange handlers rest it; Microsoft asks
+/// the host for exactly this (CoreWebView2Controller.IsVisible). WebKitGTK
+/// follows its window itself.
+fn page_shown(wall: &tauri::WebviewWindow, shown: bool) {
+    #[cfg(windows)]
+    {
+        let page: &tauri::Webview = wall.as_ref();
+        let done = if shown { page.show() } else { page.hide() };
+        if let Err(e) = done {
+            log::warn!(
+                "the wall's page could not be {}: {e}",
+                if shown { "shown" } else { "hidden" }
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (wall, shown);
 }
 
 /// The wall's card density choices, as prefs.json keeps them under

@@ -57,13 +57,28 @@ export function setLoop(v, loop, sources) {
 export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-motion: reduce)"), failed = () => {}) {
   const watched = new Set();
   const onScreen = new WeakSet();
+  const heard = new WeakSet();
+  // A loop that cannot play is said once and tried no more until its sources change (setLoop's key).
+  const broken = (v) => v.dataset.broken !== undefined && v.dataset.broken === v.dataset.key;
+  const fail = (v, err) => {
+    v.dataset.broken = v.dataset.key;
+    v.pause();
+    failed(err, v);
+  };
+  // When every <source> fails (a missing file, no codec) play() neither starts nor rejects:
+  // the last source's error event, which does not bubble, is the only word of it.
+  const sourceFailed = (e) => {
+    const v = e.currentTarget;
+    if (e.target !== v.lastElementChild) return;
+    fail(v, new Error(`no playable source: ${[...v.querySelectorAll("source")].map((s) => s.src.split("/").pop()).join(", ")}`));
+  };
   const update = (v) => {
     const play =
       v.isConnected &&
       mayPlay({ onScreen: onScreen.has(v), hidden: doc.hidden, reduced: reduce.matches, resting: Boolean(v.closest(".card.dim")) });
     if (play) {
-      // A pause before it started rejects with AbortError: no matter. Anything else (no codec) is said.
-      if (v.paused && v.querySelector("source")) v.play().catch((e) => e?.name === "AbortError" || failed(e, v));
+      // A pause before it started rejects with AbortError: no matter. Any other rejection is a failure.
+      if (v.paused && v.querySelector("source") && !broken(v)) v.play().catch((e) => e?.name === "AbortError" || fail(v, e));
       return;
     }
     if (!v.paused) v.pause();
@@ -84,6 +99,10 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
   reduce.addEventListener("change", all);
   return {
     watch(v) {
+      if (!heard.has(v)) {
+        heard.add(v);
+        v.addEventListener("error", sourceFailed, true);
+      }
       watched.add(v);
       seen.observe(v); // a no-op for one already observed
       update(v);

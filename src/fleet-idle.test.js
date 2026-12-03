@@ -55,6 +55,11 @@ function rig() {
       querySelector(sel) {
         return sel === "source" && this.sources ? {} : null;
       },
+      dataset: { key: "k" },
+      heard: [],
+      addEventListener(type, fn, capture) {
+        if (type === "error" && capture) this.heard.push(fn);
+      },
     };
     return v;
   };
@@ -135,7 +140,7 @@ test("#388: the loop files carry no sound track", () => {
   assert.ok(webm.includes("V_VP9") && !/A_(OPUS|VORBIS|AAC|MPEG)/.test(webm.toString("latin1")), "webm: VP9 only");
 });
 
-test("#388: a loop that cannot start is said once, a pause that cut its start is not", async () => {
+test("#388: a loop that cannot start is said once and tried no more; a pause that cut its start is not a failure", async () => {
   const doc = Object.assign(new EventTarget(), { hidden: false });
   const reduce = Object.assign(new EventTarget(), { matches: false });
   let seen;
@@ -147,17 +152,54 @@ test("#388: a loop that cannot start is said once, a pause that cut its start is
     unobserve() {}
   };
   const said = [];
-  const loops = idleLoops(doc, reduce, (e) => said.push(e.name));
-  const failing = (name) => ({
-    isConnected: true, paused: true, currentTime: 0, readyState: 0,
-    play: () => Promise.reject(Object.assign(new Error(name), { name })),
-    pause() {}, closest: () => null, querySelector: () => ({}),
+  const loops = idleLoops(doc, reduce, (e) => said.push(e.name === "Error" ? e.message : e.name));
+  const sources = [{ src: "x/heph-idle.webm" }, { src: "x/heph-idle.mp4" }];
+  const fake = (play) => ({
+    isConnected: true,
+    paused: true,
+    currentTime: 0,
+    readyState: 0,
+    plays: 0,
+    dataset: { key: "k" },
+    heard: [],
+    play() {
+      this.plays++;
+      return play();
+    },
+    pause() {
+      this.paused = true;
+    },
+    closest: () => null,
+    querySelector: () => sources[0],
+    querySelectorAll: () => sources,
+    lastElementChild: sources[1],
+    addEventListener(type, fn, capture) {
+      if (type === "error" && capture) this.heard.push(fn);
+    },
   });
-  for (const name of ["AbortError", "NotSupportedError"]) {
-    const v = failing(name);
+  const reject = (name) => () => Promise.reject(Object.assign(new Error(name), { name }));
+  const aborted = fake(reject("AbortError"));
+  const unsupported = fake(reject("NotSupportedError"));
+  // Every source failed: play() stays pending, and only the last source's error says so.
+  const pending = fake(() => new Promise(() => {}));
+  for (const v of [aborted, unsupported, pending]) {
     loops.watch(v);
     seen([{ target: v, isIntersecting: true }]);
   }
   await new Promise((r) => setTimeout(r));
-  assert.deepEqual(said, ["NotSupportedError"]);
+  pending.heard[0]({ currentTarget: pending, target: sources[0] });
+  assert.deepEqual(said, ["NotSupportedError"], "one failed source of two is not yet a failure");
+  pending.heard[0]({ currentTarget: pending, target: sources[1] });
+  assert.deepEqual(said, ["NotSupportedError", "no playable source: heph-idle.webm, heph-idle.mp4"]);
+  assert.equal(pending.paused, true, "a loop with no source is paused, so the pending play settles");
+  for (const v of [unsupported, pending]) {
+    const before = v.plays;
+    loops.watch(v);
+    doc.dispatchEvent(new Event("visibilitychange"));
+    assert.equal(v.plays, before, "a broken loop is not tried again on each repaint");
+  }
+  pending.dataset.key = "k2"; // new sources (setLoop)
+  loops.watch(pending);
+  assert.equal(pending.plays, 2, "new sources are tried");
+  assert.equal(pending.heard.length, 1, "its error is heard once, however often it is watched");
 });

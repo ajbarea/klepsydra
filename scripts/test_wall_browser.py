@@ -991,6 +991,25 @@ def idle_loop(wall):
     c = page.evaluate(LOOPS)[0]
     wall.check(not c["shown"] and c["paused"] and c["look"], "compact keeps the round portrait; the loop rests", c)
     page.close()
+    # A slim card (done) narrows the column to 104 px, so its name keeps room.
+    page = comfortable(wall, 1920, 8)
+    slim = page.evaluate("""() => { const c = document.querySelector('.card.has-loop'); c.classList.add('tone-done');
+      const name = c.querySelector('.name'); return [c.querySelector('.loop-col').getBoundingClientRect().width, name.scrollWidth <= name.clientWidth]; }""")
+    wall.check(slim == [104, True], "a slim card narrows the column and keeps the whole name", slim)
+    page.close()
+    # A loop with no playable source (missing files, no codec) shows its poster and says so, once.
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1000})
+    watch(page)
+    page.route("**/*-idle.webm", lambda r: r.abort())
+    page.route("**/*-idle.mp4", lambda r: r.abort())
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=4")
+    page.wait_for_function("document.querySelector('video.loop')?.dataset.broken !== undefined")
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_timeout(300)
+    said = [x for x in page.seen["said"] if "idle loop did not play" in x]
+    nosrc = page.evaluate(LOOPS)[0]
+    wall.check(len(said) == 1 and "no playable source" in said[0] and nosrc["paused"], "no playable source: paused on its poster, said once", [said, nosrc["paused"]])
+    page.close()
     # Light scheme: beside the band, which stays dark, the column melts into the band, below it into the light card.
     page = wall.browser.new_page(viewport={"width": 1920, "height": 1000}, color_scheme="light")
     watch(page)
