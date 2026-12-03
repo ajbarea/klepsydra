@@ -17,6 +17,8 @@ background agent (running and finished) took /exit and parsed fine.
 **Verify:** `make test-fleet FLEET_SHARD=resume`; `bash scripts/test_shellcheck.sh`.
 
 **Backlog tally (12-03):** closed 11 with evidence; merged techne#490 (#208, fa6cc4a) and
-techne#489 (#118, 2f934a5). klepsydra#716 (#576): r5 Should-fix (moved or hand-edited
-worktree) fixed in 8630956 by accepting a .git file only on proof of a stale copy; r6
-reader running; guard code, review to clean. #715 here: always-kill mutant being rerun.
+techne#489 (#118, 2f934a5). klepsydra#716 (#576): rounds 1-7 each found a new path to the
+rsync/rm (r7: two-CR .git line); structural fix 4533f9b (GIT_DIR, exact stale line, nest
+by identity); r8 reader running. #721 (#715): reader + code-review fixes applied
+(uncommitted until the mutant batch ends): refusal-only kill, killable, leave_modes.
+Verify shellcheck with `bash scripts/shellcheck.sh -x FILES`, not test_shellcheck.sh.

@@ -1894,18 +1894,41 @@ retire() { # PANE [INTERRUPT]
     t send-keys -t "$1" C-c
     wait_for "$1" 5 idle_empty || true
   fi
-  if ! pane_locked "$1" type_enter "$1" "/exit"; then
-    # What the box showed, so the next refusal says why (#715).
-    local seen
+  local rc=0
+  if ! leave_modes "$1"; then
+    flog WARN "could not type /exit: the pane stays in a tmux mode; the pane is left running" pane="$1"
+    return 76
+  fi
+  pane_locked "$1" type_enter "$1" "/exit" || rc=$?
+  if (( rc == 75 )); then
+    flog WARN "could not type /exit: another script holds the pane's typing lock; the pane is left running" pane="$1"
+    return 75
+  elif (( rc )); then
+    # What the screen showed around the box (never the box's own text), so the
+    # next refusal says why (#715).
+    local seen above NEAR=()
     seen=$(screen "$1")
     screen_parse "$seen"
-    nonblank_tail 8 "$SCR_PLAIN"
+    nonblank_tail 6 "$ABOVE"
+    above=$(printf '%s\n' "${NEAR[@]}")
     flog ERROR "could not type /exit; the pane is left running" pane="$1" \
-      box="$SCR_BOX" input="$SCR_INPUT" screen="$(printf '%s\n' "${NEAR[@]}")"
+      box="$SCR_BOX" input_chars="${#SCR_INPUT}" above="$above" below="$BELOW"
     return 1
   fi
   for _ in $(seq 30); do fleet_panes | grep -qx "$1" || return 0; sleep 1; done
   t kill-pane -t "$1" 2>/dev/null
+}
+
+# A pane in a tmux mode (copy mode, after a scroll) takes keys as mode commands,
+# so /exit would never reach its box: leave the mode first. The twin of
+# hooks/klepsydra-launch.sh's leave_modes, which cannot source this file.
+leave_modes() { # PANE
+  local _
+  for _ in 1 2 3 4 5; do
+    [[ $(t display-message -p -t "$1" '#{pane_in_mode}' 2>/dev/null) == 1 ]] || return 0
+    t send-keys -t "$1" -X cancel 2>/dev/null || return 0
+  done
+  return 1
 }
 
 # Retire OLD for its successor NEW, which opened behind (#216): when AJ is
@@ -1914,14 +1937,39 @@ retire() { # PANE [INTERRUPT]
 # as watched (#229 review). An OLD that will not exit is put back in view, only
 # while NEW still is: AJ may have moved on during retire's wait. Fails only when
 # OLD still runs; one that exited as retire gave up is gone all the same.
-retire_into() { # OLD NEW
-  local viewed=0
+# With "kill", an OLD that refused /exit is killed instead when its box shows
+# only what the fleet put there (killable): its work went to NEW, and left
+# running it would hold a worker-cap slot beside it (#715). A pane another
+# script was typing into (the lock not had) or one holding AJ's text stays.
+retire_into() { # OLD NEW [kill CARRIED STAMP]
+  local viewed=0 rc=0
   in_view "$1" && viewed=1
   (( viewed )) && t select-window -t "$2" 2>/dev/null
-  retire "$1" && return 0
+  retire "$1" || rc=$?
+  (( rc == 0 )) && return 0
   fleet_panes | grep -qx -- "$1" || return 0
+  if [[ ${3:-} == kill ]] && (( rc == 1 )) && killable "$1" "${4:-}" "${5:-}"; then
+    if t kill-pane -t "$1" 2>/dev/null; then
+      flog WARN "the old pane would not take /exit; killed, its work is in the fresh session" pane="$1" new_pane="$2"
+      return 0
+    fi
+    fleet_panes | grep -qx -- "$1" || return 0
+  fi
   (( viewed )) && in_view "$2" && t select-window -t "$1" 2>/dev/null
   return 1
+}
+
+# PANE is idle at its input box, which holds nothing but what the fleet put
+# there (nothing, the note CARRIED into its successor's brief, or what is left of
+# a /exit retire typed and could not take back), and no prompt reached it since
+# STAMP (a phone prompt its successor never got). A dialog where the box was, a
+# turn running, or any other text (AJ's) is not.
+killable() { # PANE CARRIED STAMP
+  local seen
+  seen=$(screen "$1")
+  has_input_box "$seen" && ! busy "$seen" || return 1
+  [[ -z $SCR_INPUT || $SCR_INPUT == "$2" || /exit == "$SCR_INPUT"* ]] || return 1
+  [[ $(prompt_stamp "$1") == "$3" ]]
 }
 
 LAUNCH=${LAUNCH:-$(dirname "${BASH_SOURCE[0]}")/launch.sh}
@@ -2027,24 +2075,9 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
     t send-keys -t "$p" C-c
     wait_for "$p" 5 idle_empty || true
   fi
-  retire_into "$p" "$new" || keep_or_kill_old "$p" "$new" "$name"
+  retire_into "$p" "$new" kill "$carried" "$stamp" ||
+    flog WARN "the old pane is left running beside its fresh session" pane="$p" new_pane="$new" name="$name"
   printf '%s' "$new"
-}
-
-# OLD would not take /exit after its work went to NEW. Left running it holds a
-# worker-cap slot beside its successor (#715), so it is killed, unless its box
-# holds typed text (AJ's): that one stays for him.
-keep_or_kill_old() { # OLD NEW NAME
-  local viewed=0
-  fleet_panes | grep -qx -- "$1" || return 0
-  if holds_input "$(screen "$1")"; then
-    flog WARN "the old pane is left running beside its fresh session: its box holds typed text" pane="$1" new_pane="$2" name="$3"
-    return 0
-  fi
-  in_view "$1" && viewed=1
-  t kill-pane -t "$1" 2>/dev/null
-  (( viewed )) && t select-window -t "$2" 2>/dev/null
-  flog WARN "the old pane would not take /exit; killed, its work is in the fresh session" pane="$1" new_pane="$2" name="$3"
 }
 
 # Point the row naming PANE and session SID at NEW, and at session NSID when

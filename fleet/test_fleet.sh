@@ -965,19 +965,59 @@ LAUNCH="$work/launch-stub.sh" FLEET_NOW=$(( noon + 4330 )) bash "$here/resume-at
 check "#715: an old pane that will not take /exit is killed once its fresh session runs" \
   "$(head -1 "$work/launched") $(fleet_panes | grep -cx -- "$p")" "idler 0"
 check "#715: the kill is logged" "$(logged "the old pane would not take /exit; killed, its work is in the fresh session")" "$p "
-check "#715: the refusal logs what the screen showed" \
-  "$(jq -r 'select(.message == "could not type /exit; the pane is left running") | [.box, (.screen | contains("Done. done 9:00 AM"))] | map(tostring) | join(" ")' "$FLEET_LOG")" "1 true"
+check "#715: the refusal logs what the screen showed around the box" \
+  "$(jq -r 'select(.message == "could not type /exit; the pane is left running") | [.box, .input_chars, (.above | contains("Done. done 9:00 AM"))] | map(tostring) | join(" ")' "$FLEET_LOG")" "1 0 true"
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
 
+# retire_into OLD NEW kill CARRIED, for a pane that will not take /exit: what the box shows
+# decides (#721 review). NAME STATE [CARRIED] prints rc and whether OLD still runs.
+kill_case() { # NAME STATE [CARRIED [STAMP]]
+  local o n rc=0
+  o=$(pane "$1" "$2"); n=$(pane "$1-new" '{"above":["idle"]}'); settle
+  retire_into "$o" "$n" kill "${3:-}" "${4-$(prompt_stamp "$o")}" 2>/dev/null || rc=$?
+  printf '%s %s' "$rc" "$(fleet_panes | grep -cx -- "$o")"
+  t kill-window -t "$o" 2>/dev/null; t kill-window -t "$n" 2>/dev/null
+}
 : >"$FLEET_LOG"
-k=$(pane keep '{"above":["idle"],"input":"AJ is typing"}'); g=$(pane gone '{"above":["idle"]}'); settle
-keep_or_kill_old "$k" "%999" keeper
-check "#715: an old pane holding typed text is kept" \
-  "$(fleet_panes | grep -cx -- "$k") $(logged "the old pane is left running beside its fresh session: its box holds typed text")" "1 $k "
-t kill-window -t "$g"; settle
-keep_or_kill_old "$g" "%999" gone
-check "#715: a pane already gone is neither killed nor logged" "$(jq -r 'select(.pane == "'"$g"'") | .message' "$FLEET_LOG" | wc -l)" "0"
-t kill-window -t "$k" 2>/dev/null
+check "#715: a box holding AJ's text is kept" "$(kill_case keep '{"above":["idle"],"deaf":true,"input":"AJ is typing"}')" "1 1"
+check "#715: and logged as kept, its text not logged" \
+  "$(grep -c 'AJ is typing' "$FLEET_LOG") $(jq -r 'select(.message == "could not type /exit; the pane is left running") | .input_chars' "$FLEET_LOG")" "0 12"
+check "#715: a box holding the note carried into the new brief is killed" \
+  "$(kill_case carried '{"above":["idle"],"deaf":true,"input":"see the PR"}' "see the PR")" "0 0"
+check "#715: a box holding what is left of /exit is killed" "$(kill_case leftover '{"above":["idle"],"deaf":true,"input":"/e"}')" "0 0"
+check "#715: a dialog where the box was is kept" "$(kill_case dialog '{"above":["idle"],"menu":"limit"}')" "1 1"
+check "#715: a pane that took a prompt since the fresh start is kept" \
+  "$(kill_case prompted '{"above":["idle"],"deaf":true}' "" "a prompt from before")" "1 1"
+check "#715: a pane running a turn is kept" "$(kill_case busy '{"above":["idle"],"deaf":true,"busy":true}')" "1 1"
+: >"$FLEET_LOG"
+check "#715: a pane whose footer lists a background agent takes /exit and exits" \
+  "$(kill_case agentfoot '{"above":["idle"],"exit_on_exit":true,"below":["  ⏵⏵ bypass permissions on · ← 1 agent"]}') $(logged "killed, its work" | wc -w)" "0 0 0"
+# A pane in copy mode (a scroll) leaves it, takes /exit and exits; nothing is killed.
+: >"$FLEET_LOG"
+o=$(pane copymode '{"above":["idle"],"exit_on_exit":true}'); n=$(pane copymode-new '{"above":["idle"]}'); settle
+t copy-mode -t "$o"
+rc=0; retire_into "$o" "$n" kill "" "$(prompt_stamp "$o")" 2>/dev/null || rc=$?
+check "#715: a pane in copy mode leaves it and exits through /exit" \
+  "$rc $(fleet_panes | grep -cx -- "$o") $(grep -c 'SUBMIT /exit' "$work/copymode.log") $(logged "killed, its work" | wc -w)" "0 0 1 0"
+t kill-window -t "$n" 2>/dev/null
+check "#715: without kill, a pane that refuses /exit stays" \
+  "$(o=$(pane plain '{"above":["idle"],"deaf":true}'); n=$(pane plain-new '{"above":["idle"]}'); settle
+     rc=0; retire_into "$o" "$n" 2>/dev/null || rc=$?; echo "$rc $(fleet_panes | grep -cx -- "$o")"
+     t kill-window -t "$o"; t kill-window -t "$n")" "1 1"
+# A pane another script is typing into (its lock not had) is never killed.
+o=$(pane locked '{"above":["idle"]}'); n=$(pane locked-new '{"above":["idle"]}'); settle
+exec 8>"$FLEET_STATE/locks/send-${o#%}"; flock 8
+rc=0; FLEET_SEND_WAIT=1 retire_into "$o" "$n" kill "" "$(prompt_stamp "$o")" 2>/dev/null || rc=$?
+exec 8>&-
+check "#715: a pane whose typing lock is held is kept" "$rc $(fleet_panes | grep -cx -- "$o")" "1 1"
+t kill-window -t "$o"; t kill-window -t "$n"
+# AJ watching the old pane is left on the new one once the old is killed.
+o=$(pane viewed '{"above":["idle"],"deaf":true}'); n=$(pane viewed-new '{"above":["idle"]}'); settle
+t select-window -t "$o"
+retire_into "$o" "$n" kill "" "$(prompt_stamp "$o")" 2>/dev/null
+check "#715: AJ watching the killed pane is left on its successor" \
+  "$(fleet_panes | grep -cx -- "$o") $(t display -p -t fleet: '#{pane_id}')" "0 $n"
+t kill-window -t "$n" 2>/dev/null
 
 : >"$FLEET_LOG"
 p=$(pane reused "{\"above\":[\"⏺ Done. done 9:00 AM\",\"$LIMIT\"]}"); settle
@@ -5745,7 +5785,7 @@ FLEET_SEND_WAIT=1 remote_control "$p"; rc1=$?
 got=$(FLEET_SEND_WAIT=1 deliver "$p" "$work/sny.txt")
 FLEET_SEND_WAIT=1 retire "$p" 2>/dev/null; rc2=$?
 check "#325 review 4: with the pane's lock held, remote_control, deliver and retire type nothing" \
-  "$rc1 $got $rc2 $(grep -c . "$work/sny.log") $(fleet_panes | grep -cx -- "$p")" "75 not-delivered 1 0 1"
+  "$rc1 $got $rc2 $(grep -c . "$work/sny.log") $(fleet_panes | grep -cx -- "$p")" "75 not-delivered 75 0 1"
 exec 8>&-
 check "#325 review 4: a sequence nested in a held one runs at once" \
   "$(FLEET_SEND_WAIT=1 pane_locked "$p" pane_locked "$p" echo nested; echo $?)" $'nested\n0'
