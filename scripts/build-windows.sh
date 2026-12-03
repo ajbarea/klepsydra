@@ -12,7 +12,7 @@ set -euo pipefail
 STAGE_NAME_RE='^klepsydra-build(-[A-Za-z0-9._]*[A-Za-z0-9_])?$'
 
 # Refuses a stage name or folder that rsync --delete must never touch.
-check_stage() {
+check_stage() { # NAME DIR [REPO]
   local name=$1 dir=$2
   if [[ ! $name =~ $STAGE_NAME_RE ]]; then
     echo "KLEPSYDRA_STAGE must be klepsydra-build or klepsydra-build-<name>: $name" >&2
@@ -29,7 +29,7 @@ check_stage() {
   fi
   # A checkout is never a stage (is_checkout). A stage an older copy made from a
   # worktree carries that worktree's .git file, which is shown to belong elsewhere.
-  if is_checkout "$dir"; then
+  if is_checkout "$dir" "${3:-}"; then
     echo "$dir is a git checkout, or git cannot say it is not; refusing to mirror into it." >&2
     echo "If it is an old stage, delete its .git file and run the build again." >&2
     return 2
@@ -43,33 +43,38 @@ check_stage() {
 # another worktree's (whose repository points back at that one), or one exact
 # line naming a gitdir that is gone. A clone, a live, moved or hand-edited
 # worktree, a submodule, a .git link or anything unclear refuses.
-is_checkout() { # DIR
-  local dir=$1 text named a gd common back other
+is_checkout() { # DIR [REPO]
+  local dir=$1 text named p gd common back other
   [[ -e $dir/.git || -L $dir/.git ]] || return 1
   [[ -f $dir/.git && ! -L $dir/.git ]] || return 0
   command -v git >/dev/null || return 0
+  # The repository being built: a worktree of it at DIR is live whatever its .git says.
+  if [[ -n ${2:-} ]] && common=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR \
+    git -C "$2" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+    points_back "$common" "$dir/.git" && return 0
+  fi
   text=$(cat -- "$dir/.git" 2>/dev/null) || return 0
   named=${text#gitdir: }
   [[ $named == /* ]] || named=$dir/$named
-  # The repository the line names, whatever follows <repo>/worktrees/ in it.
-  for ((a = 0; a < 8; a++)); do
-    [[ $named == */worktrees/* ]] || break
-    named=${named%/*}
-    [[ $named == */worktrees ]] && points_back "${named%/worktrees}" "$dir/.git" && return 0
+  # Every repository on the line's path (a folder holding worktrees/, or its .git).
+  p=$named
+  while [[ $p == /?* ]]; do
+    p=${p%/*}
+    [[ -d $p/worktrees ]] && points_back "$p" "$dir/.git" && return 0
+    [[ -d $p/.git/worktrees ]] && points_back "$p/.git" "$dir/.git" && return 0
   done
   if gd=$(git_dir_of "$dir/.git"); then
     common=$(env -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR GIT_DIR="$dir/.git" \
       git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
     points_back "$common" "$dir/.git" && return 0
-    back=$(cat -- "$gd/gitdir" 2>/dev/null) || return 0
+    { IFS= read -r back || [[ -n $back ]]; } <"$gd/gitdir" 2>/dev/null || return 0
     [[ $back == /* ]] || back=$gd/$back
-    [[ -f $back && ! $back -ef $dir/.git ]] || return 0
+    [[ -f $back ]] || return 0
     other=$(git_dir_of "$back") || return 0
     [[ $other -ef $gd ]] && return 1
     return 0
   fi
-  named=${text#gitdir: }
-  [[ $named == /* && $named != *[$'\r\n\t ']* && ! -e $named ]] && return 1
+  [[ $text == "gitdir: /"* && $named != *[$'\r\n\t ']* && ! -e $named ]] && return 1
   return 0
 }
 
@@ -78,7 +83,8 @@ points_back() { # COMMON DOTGIT
   local admin back
   for admin in "$1"/worktrees/*/; do
     admin=${admin%/}
-    back=$(cat -- "$admin/gitdir" 2>/dev/null) || continue
+    back=""
+    { IFS= read -r back || [[ -n $back ]]; } <"$admin/gitdir" 2>/dev/null || continue
     [[ $back == /* ]] || back=$admin/$back
     [[ $back -ef $2 ]] && return 0
   done
@@ -199,7 +205,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd -P)
 stage_name=${KLEPSYDRA_STAGE:-klepsydra-build}
 stage_root=$(realpath -m -- "${KLEPSYDRA_STAGE_ROOT:-/mnt/c/Users/$USER}")
 stage="${stage_root%/}/$stage_name"
-check_stage "$stage_name" "$stage" || exit 2
+check_stage "$stage_name" "$stage" "$repo" || exit 2
 check_nesting "$repo" "$stage" || exit 2
 
 # The Windows path of the stage, derived from the stage itself, never given.
@@ -238,7 +244,7 @@ trap '[[ -n ${build_log:-} && -f $build_log ]] && rm -f "$build_log"' EXIT
 
 mkdir -p "$stage"
 # Every check again where rsync uses the stage: nothing may have changed it since.
-check_stage "$stage_name" "$stage" || exit 2
+check_stage "$stage_name" "$stage" "$repo" || exit 2
 check_nesting "$repo" "$stage" || exit 2
 # A .git file an older copy brought from a worktree points git at that worktree;
 # check_stage has shown it is not a checkout.

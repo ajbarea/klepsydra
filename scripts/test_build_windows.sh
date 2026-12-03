@@ -274,6 +274,28 @@ check "refuses an edited live worktree whose repository points back with a relat
 mkdir -p "$work/adminlink" && stagey "$work/adminlink"
 ln -s "$(gw -C "$work/other-live" rev-parse --path-format=absolute --git-dir)" "$work/adminlink/.git"
 check "refuses a .git link to a worktree's admin folder" "$(verdict klepsydra-build "$work/adminlink")" 2
+check "refuses a live worktree whose .git names a path deep under its admin folder" \
+  "$(edited deep 'gitdir: %s/a/b/c/d/e/f/g/h/i/j\n')" "0 2"
+check "refuses a live worktree whose .git names a file of its repository" \
+  "$(edited repofile 'gitdir: %s\n' "$work/gmany/.git/HEAD")" "0 2"
+check "refuses a live worktree whose .git names a file in its repository's work tree" \
+  "$(edited rootfile 'gitdir: %s\n' "$work/gmany/README")" "0 2"
+gw -C "$work/bare.git" worktree add -q --detach "$work/ed-bare" && stagey "$work/ed-bare"
+printf 'gitdir: %s\n' "$work/bare.git/HEAD/x" >"$work/ed-bare/.git"
+check "refuses a bare repository's live worktree whose .git names a path in it" \
+  "$(gw -C "$work/bare.git" worktree list --porcelain | grep -A3 -xF "worktree $work/ed-bare" | grep -c prunable) $(verdict klepsydra-build "$work/ed-bare")" "0 2"
+mkdir -p "$work/unreadable-folder"
+shape existing "gitdir: $work/unreadable-folder"
+check "refuses a .git naming an existing folder git cannot read" "$(verdict klepsydra-build "$work/shape-existing")" 2
+shape bare "$work/nowhere/.git/worktrees/z"
+check "refuses a stale-looking .git line without its gitdir: prefix" "$(verdict klepsydra-build "$work/shape-bare")" 2
+# A worktree of the repository being built is live whatever its .git now names.
+gw -C "$work/gmany" worktree add -q --detach "$work/ed-foreign" && stagey "$work/ed-foreign"
+printf 'gitdir: %s\n' "$(gw -C "$work/stage_root/klepsydra-build-wt" rev-parse --path-format=absolute --git-dir)" >"$work/ed-foreign/.git"
+check "accepts, without the repo, a worktree whose .git names another repository's worktree" \
+  "$(verdict klepsydra-build "$work/ed-foreign")" 0
+check "refuses it once the repository being built is known" \
+  "$(check_stage klepsydra-build "$work/ed-foreign" "$work/gmany" >/dev/null 2>&1; echo $?)" 2
 # A stale copy whose repository points back with a relative path is still a stage.
 gw -C "$work/gmany" worktree add -q --detach "$work/relsrc"
 rel_admin=$(gw -C "$work/relsrc" rev-parse --path-format=absolute --git-dir)
