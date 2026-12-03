@@ -273,6 +273,12 @@ cap_park %9002 "$s2" 100
 jq -c '.state = "working" | .state_at = (now + 60 | floor)' "$KLEPSYDRA_DIR/fleet/$s2.json" >"$work/s.json" && mv "$work/s.json" "$KLEPSYDRA_DIR/fleet/$s2.json"
 check "a park mark the session outran (resumed by hand, service down) no longer parks it" "$(FLEET_NOW=50 verdict "$A" w3)" "no 2"
 cap_unpark %9002
+cap_park %9002 "$s2" 100; tnow=$(date +%s); touch -d "@$((tnow - 100))" "$(cap_mark %9002)"
+jq -c --argjson at "$tnow" '.state = "error" | .state_at = $at' "$KLEPSYDRA_DIR/fleet/$s2.json" >"$work/s.json" && mv "$work/s.json" "$KLEPSYDRA_DIR/fleet/$s2.json"
+check "a turn since the mark (one that failed at the limit) counts it as running until the next pass" "$(FLEET_NOW=50 verdict "$A" w3)" "no 2"
+cap_park %9002 "$s2" 100
+check "which parks it again: the mark is touched each pass it stays parked" "$(FLEET_NOW=50 verdict "$A" w3)" "yes 1"
+cap_unpark %9002
 chmod 000 "$KLEPSYDRA_DIR/fleet"
 check "the session folder unreadable (/mnt/c gone): no start, and it says why" "$(V_WHO=1 verdict "$A" w3)" "no the session folder $(tilde "$KLEPSYDRA_DIR/fleet") cannot be read, so who runs is unknown"
 check "and the doctor warns" "$(cap_doctor | awk -F'\t' 'NR == 1 { print $1 }')" "warn"
