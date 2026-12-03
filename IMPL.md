@@ -1,26 +1,19 @@
-# IMPL: #586 Amber Door row disclosure (branch fix/amber-expand-586)
+# IMPL: klepsydra main
 
-## Done
-- E item titles are disclosure buttons. Clicking toggles one row's details, nested lines,
-  links and Copy in place; Enter/Space toggle and Escape collapses while preserving focus.
-- J/K move and expand the active row; O and E remain functional. D keeps its original
-  focused-row disclosure mechanism.
-- Removed the separate focus card so the E row is the only place showing the item's detail.
-- Added browser coverage for toggle, keyboard actions, one-open-row behavior, D regression,
-  polite status announcements, reduced motion and stable row position.
-- Captured before/expanded E screenshots from the demo fixture at 1920 and 390, dark and
-  light, under `/mnt/c/Users/ajbar/fleet-briefing/shots/2026-12-02/`.
+No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
+start from that file in the branch's worktree.
+
+## Last landed (12-02)
+- #656 water clock: mockups #660, day log #662, Today view #676, phone-wall fix #681
+  (51dc026). App built and installed from that tree, live-checked at 390 and 1920.
+- #661 keepalive timer #666; #423 heavy pool #671.
 
 ## Next
-- PR #701 is open with `bug`, `engine:copilot`, and assignee `ajbarea`. CI was pending on
-  the one check; no review comments had arrived.
-- Opus reviews, rebuilds the installed app and checks it live. Do not merge this PR.
-- Report is at `~/.local/state/fleet-orchestrator/briefs-free/klepsydra-586-report.md`.
+- #657 Dial glance mode, next in the #656 line.
+- Follow-ups: #672, #678 (water clock), #684 (phone suite ERR_NETWORK_CHANGED timeouts).
 
 ## Verify
-- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py`: 117 passed.
-- `node --test src/*.test.js`: 651 passed.
-- `npm run lint` and `uvx ruff check`: passed.
-- Inverting the row-toggle condition made the browser suite fail as expected.
-- `make lint` is not a defined Make target; the repository's available JS and Python lint commands passed.
-- Installed app not rebuilt.
+- `node --test src/*.test.js`, `npm run -s lint`, `uvx ruff check scripts/`
+- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py water_clock`
+- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py`
+  (5 known failures as on main: #490, #266, #578)
