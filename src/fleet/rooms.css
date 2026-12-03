@@ -31,6 +31,10 @@ body[data-layout="E"][data-view="needs"]:not(.needs-docked) :is(#wall, #empty, .
 .needs-room[hidden] { display: none; }
 .ny-head { display: flex; align-items: baseline; gap: var(--space-4) var(--space-6); flex-wrap: wrap; margin-bottom: var(--space-6); }
 .needs-close { margin-left: auto; }
+.needs-full { display: inline-flex; align-items: center; margin-left: auto; padding: 0 var(--space-4); }
+body:not([data-layout="E"]) .needs-full { display: none; }
+.needs-full svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.needs-full[aria-pressed="true"] { background: var(--button-hover); border-color: var(--text-dim); }
 .ny-head h2 { font: 600 32px/1.15 var(--title); letter-spacing: 0.02em; color: var(--text); }
 .ny-sub { color: var(--text-dim); font-size: 14px; font-variant-numeric: tabular-nums; }
 .ny-problem { padding: 10px 12px; border-left: 3px solid var(--tone-error); background: var(--card-quiet); border-radius: 0 8px 8px 0; margin-bottom: var(--space-6); }
@@ -110,6 +114,7 @@ body[data-layout="E"] .needs-room[data-mode="overlay"] {
   box-shadow: -24px 0 48px rgb(0 0 0 / 35%);
 }
 body[data-layout="E"] .needs-room[data-snap="docked"] { left: auto; width: var(--panel-w); }
+body[data-layout="E"] .needs-room:is([data-mode="full"], [data-snap="full"]) { inset: 0; width: auto; }
 body[data-layout="E"] .needs-room[data-snap="shut"] { left: auto; width: 0; }
 body[data-layout="E"] .needs-room[data-snap="shut"] .needs-body { visibility: hidden; }
 body[data-layout="E"] .needs-body {
@@ -187,7 +192,7 @@ body[data-layout="E"] .ny-focus-card .ny-more { display: block; }
   body[data-view="needs"] :is(#wall, #empty, .limits, #queue-file) { display: none !important; }
   body[data-layout="E"] :is(.needs-room, .needs-room[data-mode="overlay"]) { position: relative; inset: auto; width: auto; border-left: 0; box-shadow: none; padding: var(--space-5) var(--space-5) 96px; background: transparent; }
   body[data-layout="E"] .needs-body { height: auto; overflow: visible; padding: 0; }
-  .needs-resize, .needs-close, .needs-tab { display: none !important; }
+  .needs-resize, .needs-full, .needs-close, .needs-tab { display: none !important; }
   .needs-room { padding: var(--space-5) var(--space-5) 96px; }
   .ny-head h2 { font-size: 26px; }
   /* One column in every layout: E's compact row grid is for its desktop panel. */

@@ -213,6 +213,8 @@ def checks(run, browser, port, needs, shots):
             s = state(page)
             n = int(s["pill"])
             run.check(s["view"] == "needs" and s["room"], f"{tag}: Needs you opens", s["view"])
+            if layout != "E" or width <= 640:
+                run.check(not page.locator("#needs-room .needs-full").is_visible(), f"{tag}: the side-panel Fill control is hidden outside Amber Door desktop", None)
             run.check(n == s["rows"] == int(s["tab"]) and s["sub"].startswith(f"{n} open"), f"{tag}: pill, tab, list and subtitle show one number", [s["pill"], s["tab"], s["rows"], s["sub"]])
             want_blocked = sum(x["status"] == "needs_you" for x in page.snapshot["sessions"])
             lead = page.evaluate("[...document.querySelectorAll('#needs-room .ny-row')].slice(0, %d).every((r) => r.classList.contains('ny-blocked'))" % want_blocked)
@@ -458,6 +460,88 @@ def flow_e(run, browser, port, needs):
         "E: keyboard resize steps, hits min (320, no overflow) and max (900, stays docked)",
         [kbd_up, kbd_min, kbd_max],
     )
+    page.keyboard.press("End")
+    kbd_full = page.evaluate("""() => {
+      const r = document.getElementById('needs-room');
+      const grip = r.querySelector('.needs-resize');
+      return {
+        mode: r.dataset.mode, width: Math.round(r.getBoundingClientRect().width),
+        left: Math.round(r.getBoundingClientRect().left), docked: document.body.classList.contains('needs-docked'),
+        paddingRight: getComputedStyle(document.body).paddingRight,
+        fullPressed: r.querySelector('.needs-full').getAttribute('aria-pressed'),
+        valueText: grip.getAttribute('aria-valuetext'),
+        hscroll: document.documentElement.scrollWidth > innerWidth,
+      };
+    }""")
+    run.check(
+        kbd_full["mode"] == "full" and kbd_full["width"] == 1920 and kbd_full["left"] == 0
+        and not kbd_full["docked"] and kbd_full["paddingRight"] == "0px"
+        and kbd_full["fullPressed"] == "true" and kbd_full["valueText"] == "Full screen" and not kbd_full["hscroll"],
+        "E: a second End fills the window, releases the wall, and exposes the Full screen value",
+        kbd_full,
+    )
+    if kbd_full["mode"] == "full":
+        page.keyboard.press("Escape")
+    kbd_back = page.evaluate("""() => ({
+      mode: document.getElementById('needs-room').dataset.mode,
+      width: Math.round(document.getElementById('needs-room').getBoundingClientRect().width),
+      docked: document.body.classList.contains('needs-docked'),
+      valueText: document.querySelector('#needs-room .needs-resize').getAttribute('aria-valuetext'),
+    })""")
+    run.check(
+        kbd_back["mode"] == "docked" and kbd_back["width"] == 900 and kbd_back["docked"] and kbd_back["valueText"] is None,
+        "E: Escape from full returns to the 900 px docked panel",
+        kbd_back,
+    )
+
+    page.emulate_media(reduced_motion="reduce")
+    page.click("#needs-room .needs-full")
+    fill_full = page.evaluate("""() => {
+      const r = document.getElementById('needs-room');
+      return {
+        mode: r.dataset.mode, width: Math.round(r.getBoundingClientRect().width),
+        pressed: r.querySelector('.needs-full').getAttribute('aria-pressed'),
+        transition: getComputedStyle(r).transitionDuration,
+      };
+    }""")
+    run.check(
+        fill_full["mode"] == "full" and fill_full["width"] == 1920 and fill_full["pressed"] == "true"
+        and fill_full["transition"] == "0s",
+        "E: Fill opens full screen and reduced motion disables width transitions",
+        fill_full,
+    )
+    page.click("#needs-room .needs-full")
+    fill_back = page.evaluate("""() => ({
+      mode: document.getElementById('needs-room').dataset.mode,
+      pressed: document.querySelector('#needs-room .needs-full').getAttribute('aria-pressed'),
+    })""")
+    run.check(fill_back["mode"] == "docked" and fill_back["pressed"] == "false", "E: Fill toggles full screen back to docked", fill_back)
+
+    grip = page.locator("#needs-room .needs-resize").bounding_box()
+    gx, gy = grip["x"] + grip["width"] / 2, grip["y"] + 250
+    page.mouse.move(gx, gy)
+    page.mouse.down()
+    page.mouse.move(10, gy, steps=12)
+    page.mouse.up()
+    page.wait_for_timeout(150)
+    drag_full = page.evaluate("""() => {
+      const r = document.getElementById('needs-room');
+      return {
+        mode: r.dataset.mode, width: Math.round(r.getBoundingClientRect().width),
+        left: Math.round(r.getBoundingClientRect().left),
+        pressed: r.querySelector('.needs-full').getAttribute('aria-pressed'),
+      };
+    }""")
+    run.check(
+        drag_full["mode"] == "full" and drag_full["width"] == 1920 and drag_full["left"] == 0 and drag_full["pressed"] == "true",
+        "E: dragging the separator to the left edge fills the window",
+        drag_full,
+    )
+    if drag_full["mode"] == "full":
+        page.keyboard.press("Escape")
+    drag_back = page.evaluate("document.getElementById('needs-room').dataset.mode")
+    run.check(drag_back == "docked", "E: Escape from a drag-filled panel returns to docked", drag_back)
+
     # 4. Escape closes and returns focus to #needs-pill; pill toggles open/shut.
     page.keyboard.press("Escape")
     page.wait_for_timeout(100)
@@ -477,6 +561,23 @@ def flow_e(run, browser, port, needs):
     page.wait_for_timeout(150)
     ledger_took = page.evaluate("({ ledgerOpen: document.getElementById('ledger').open, view: document.body.dataset.view, needsTab: document.getElementById('needs-tab').checkVisibility() })")
     run.check(ledger_took["ledgerOpen"] and ledger_took["view"] == "agents" and not ledger_took["needsTab"], "E: opening Ledger shuts Needs you and hides its tab", ledger_took)
+    ledger_grip = page.locator("#ledger .ledger-resize")
+    ledger_grip.focus()
+    page.keyboard.press("End")
+    ledger_max = page.evaluate("({ mode: document.getElementById('ledger').dataset.mode, width: Math.round(document.getElementById('ledger').getBoundingClientRect().width) })")
+    page.keyboard.press("End")
+    page.wait_for_timeout(150)
+    ledger_full = page.evaluate("({ mode: document.getElementById('ledger').dataset.mode, width: Math.round(document.getElementById('ledger').getBoundingClientRect().width), pressed: document.querySelector('#ledger .ledger-full').getAttribute('aria-pressed') })")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(150)
+    ledger_back = page.evaluate("({ mode: document.getElementById('ledger').dataset.mode, width: Math.round(document.getElementById('ledger').getBoundingClientRect().width) })")
+    run.check(
+        ledger_max["mode"] == "docked" and ledger_max["width"] == 900
+        and ledger_full["mode"] == "full" and ledger_full["width"] == 1920 and ledger_full["pressed"] == "true"
+        and ledger_back["mode"] == "docked" and ledger_back["width"] == 900,
+        "E: Ledger keeps its existing two-End-to-full and Enter-to-docked keyboard behavior",
+        [ledger_max, ledger_full, ledger_back],
+    )
     page.click("#ledger-open")
     page.wait_for_timeout(100)
     # 6. Auto-open on newly blocked session, and never while typing.
