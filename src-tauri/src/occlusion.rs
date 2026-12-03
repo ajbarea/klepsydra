@@ -141,7 +141,7 @@ mod win {
     use std::cell::Cell;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::OnceLock;
-    use windows::core::BOOL;
+    use windows::core::{BOOL, PWSTR};
     use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
     use windows::Win32::Graphics::Dwm::{
         DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
@@ -149,8 +149,9 @@ mod win {
     use windows::Win32::Graphics::Gdi::{
         ClientToScreen, EnumDisplayMonitors, GetWindowRgnBox, COMPLEXREGION, HDC, HMONITOR,
     };
-    use windows::Win32::System::StationsAndDesktops::{
-        CloseDesktop, OpenInputDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS,
+    use windows::Win32::System::RemoteDesktop::{
+        WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW,
+        WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK,
     };
     use windows::Win32::System::Threading::GetCurrentProcessId;
     use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
@@ -341,10 +342,29 @@ mod win {
         BOOL(1)
     }
 
+    /// A window's facts, read cheapest first: once one fact rules it out
+    /// (`hides` would say no whatever the rest), the rest are left unread.
+    /// This runs for every window above the wall on every look.
     fn facts(h: HWND) -> Facts {
+        let mut f = Facts {
+            visible: unsafe { IsWindowVisible(h) }.as_bool(),
+            ..Facts::default()
+        };
+        f.minimized = f.visible && unsafe { IsIconic(h) }.as_bool();
+        if !f.visible || f.minimized {
+            return f;
+        }
         let ex = unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32;
         let style = unsafe { GetWindowLongW(h, GWL_STYLE) } as u32;
-        let layered = (ex & WS_EX_LAYERED.0 != 0).then(|| {
+        f.click_through = ex & WS_EX_TRANSPARENT.0 != 0;
+        f.tool = ex & WS_EX_TOOLWINDOW.0 != 0;
+        f.popup = style & WS_POPUP.0 != 0;
+        // The class only where it decides: a tool or popup window that may be the taskbar.
+        f.taskbar = (f.tool || f.popup) && class(h) == "Shell_TrayWnd";
+        if !hides(&f) {
+            return f;
+        }
+        f.layered = (ex & WS_EX_LAYERED.0 != 0).then(|| {
             let (mut alpha, mut flags) = (0u8, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
             unsafe { GetLayeredWindowAttributes(h, None, Some(&mut alpha), Some(&mut flags)) }
                 .ok()
@@ -354,18 +374,13 @@ mod win {
                     color_key: flags.0 & LWA_COLORKEY.0 != 0,
                 })
         });
-        let mut rgn = RECT::default();
-        Facts {
-            visible: unsafe { IsWindowVisible(h) }.as_bool(),
-            minimized: unsafe { IsIconic(h) }.as_bool(),
-            click_through: ex & WS_EX_TRANSPARENT.0 != 0,
-            tool: ex & WS_EX_TOOLWINDOW.0 != 0,
-            popup: style & WS_POPUP.0 != 0,
-            taskbar: class(h) == "Shell_TrayWnd",
-            layered,
-            shaped: unsafe { GetWindowRgnBox(h, &mut rgn) } == COMPLEXREGION,
-            cloaked: cloaked(h),
+        if !hides(&f) {
+            return f;
         }
+        let mut rgn = RECT::default();
+        f.shaped = unsafe { GetWindowRgnBox(h, &mut rgn) } == COMPLEXREGION;
+        f.cloaked = !f.shaped && cloaked(h);
+        f
     }
 
     fn class(h: HWND) -> String {
@@ -387,16 +402,30 @@ mod win {
         got.is_ok() && v != 0
     }
 
-    /// The lock screen or a secure desktop (UAC) has the input: nothing of
-    /// the user's desktop shows. OpenInputDesktop fails for this process then.
+    /// The session is locked: the lock screen hides the whole desktop. Read
+    /// from the session's own flags, so only a lock Windows reports counts;
+    /// any failure or an unknown state counts as unlocked. (The flags were
+    /// reversed only on Windows 7, which Tauri 2 does not run on.)
     fn locked() -> bool {
-        match unsafe { OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) } {
-            Ok(d) => {
-                let _ = unsafe { CloseDesktop(d) };
-                false
-            }
-            Err(_) => true,
+        let (mut buf, mut len) = (PWSTR::null(), 0u32);
+        let asked = unsafe {
+            WTSQuerySessionInformationW(
+                Some(WTS_CURRENT_SERVER_HANDLE),
+                WTS_CURRENT_SESSION,
+                WTSSessionInfoEx,
+                &mut buf,
+                &mut len,
+            )
+        };
+        if asked.is_err() || buf.is_null() {
+            return false;
         }
+        let flags = (len as usize >= std::mem::size_of::<WTSINFOEXW>())
+            .then(|| unsafe { &*(buf.0 as *const WTSINFOEXW) })
+            .filter(|info| info.Level == 1)
+            .map(|info| unsafe { info.Data.WTSInfoExLevel1.SessionFlags });
+        unsafe { WTSFreeMemory(buf.0 as *mut _) };
+        flags == Some(WTS_SESSIONSTATE_LOCK as i32)
     }
 
     /// What a window shows of itself: DWM's frame bounds, without the
