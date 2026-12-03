@@ -564,6 +564,8 @@ export function createRooms({
     activeUndoToast = null;
   };
   const showToast = (text, opts = {}) => {
+    // One Undo at a time: the writer keeps only the newest Done's, so an older Undo toast goes.
+    if (opts.onExpire && activeUndoToast) toastCtl.dismiss(activeUndoToast, { immediate: true, runExpire: true });
     const item = toastCtl.show(text, opts);
     if (opts.onExpire) activeUndoToast = item;
     return item;
