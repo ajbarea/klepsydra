@@ -506,6 +506,7 @@ GIT_VALUED = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-pr
 # Variables that point git at another repository or other config, so another hooks path.
 GIT_ENV = {"GIT_DIR", "GIT_WORK_TREE", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
 NAMES_PUSH = re.compile(r"\bgit\b.*\bpush\b", re.S)
+NAMES_MOVE = re.compile(r"\bgit\b.*\b(checkout|switch|branch)\b", re.S)
 # Shapes whose cd the walk cannot place, denied beside a push rather than modelled.
 UNPLACED = {
     "bg": "a command runs in the background (&) beside a cd, so the folder the push runs in cannot be told",
@@ -570,9 +571,37 @@ def git_push(args, cur, env):
     return [(d, why)]
 
 
+# Each subcommand's long options as git 2.43 lists them (--git-completion-helper-all):
+# parse-options takes any prefix that names one of them alone (--force-c is --force-create).
+GIT_LONG = {
+    "switch": ("--create", "--force-create", "--guess", "--discard-changes", "--quiet",
+               "--recurse-submodules", "--progress", "--merge", "--conflict", "--detach", "--track",
+               "--force", "--orphan", "--overwrite-ignore", "--ignore-other-worktrees"),
+    "checkout": ("--guess", "--overlay", "--quiet", "--recurse-submodules", "--progress", "--merge",
+                 "--conflict", "--detach", "--track", "--force", "--orphan", "--overwrite-ignore",
+                 "--ignore-other-worktrees", "--ours", "--theirs", "--patch",
+                 "--ignore-skip-worktree-bits", "--pathspec-from-file", "--pathspec-file-nul"),
+    "branch": ("--verbose", "--quiet", "--track", "--set-upstream", "--set-upstream-to",
+               "--unset-upstream", "--color", "--remotes", "--contains", "--with", "--without",
+               "--abbrev", "--all", "--delete", "--move", "--omit-empty", "--copy", "--list",
+               "--show-current", "--create-reflog", "--edit-description", "--force", "--merged",
+               "--column", "--sort", "--points-at", "--ignore-case", "--recurse-submodules", "--format"),
+}
+UNREAD_BRANCH = "the branch name is a variable or a substitution, so it cannot be told whether another worktree has it checked out"
+
+
+def git_long(sub, key):
+    """KEY as git reads it for SUB: the option it names, or abbreviates alone; else KEY."""
+    opts = GIT_LONG[sub]
+    if key in opts:
+        return key
+    hits = [o for o in opts if o.startswith(key)] if len(key) > 2 else []
+    return hits[0] if len(hits) == 1 else key
+
+
 def git_branch_move(args, cur):
-    """[(folder, branch)] when git ARGS is checkout -B, switch -C/--force-create,
-    or branch -f/--force, else []."""
+    """[(folder, branch, why)] when git ARGS is checkout -B, switch -C/--force-create,
+    or branch -f/--force, else []: why names a branch that cannot be read."""
     d, k = cur, 0
     while k < len(args):
         a = args[k]
@@ -604,6 +633,7 @@ def git_branch_move(args, cur):
                 break
             if a.startswith("--"):
                 key, sep, val = a.partition("=")
+                key = git_long(sub, key)
                 if key == long_force:
                     branch = val if sep else nxt
                     break
@@ -624,9 +654,10 @@ def git_branch_move(args, cur):
                 continue
             i += 1
     elif sub == "branch":
-        val_opts = {"--color", "--column", "--sort", "--points-at", "--contains",
-                    "--no-contains", "--merged", "--no-merged", "--format",
-                    "--abbrev", "-u", "--set-upstream-to", "--track"}
+        # Options whose value may be the next word (--color, --column, --abbrev and
+        # --track take theirs only after =).
+        val_opts = {"--sort", "--points-at", "--contains", "--no-contains", "--merged",
+                    "--no-merged", "--format", "--set-upstream-to", "--with", "--without"}
         force, delete, pos, i, dashdash = False, False, [], 0, False
         while i < len(rest):
             a = rest[i]
@@ -634,21 +665,31 @@ def git_branch_move(args, cur):
                 dashdash = True
                 i += 1
                 continue
-            if not dashdash and a.startswith("-"):
-                if a == "--force" or (not a.startswith("--") and "f" in a[1:]):
-                    force = True
-                if a in ("-d", "-D", "--delete") or (not a.startswith("--") and ("d" in a[1:] or "D" in a[1:])):
-                    delete = True
+            if not dashdash and a.startswith("--"):
                 key, sep, _ = a.partition("=")
+                key = git_long("branch", key)
+                force |= key == "--force"
+                delete |= key == "--delete"
                 i += 2 if (key in val_opts and not sep) else 1
+            elif not dashdash and a.startswith("-") and len(a) > 1:
+                used = False  # a bundle reads letter by letter; -u takes the rest, else the next word
+                for j, ch in enumerate(a[1:], 1):
+                    force |= ch == "f"
+                    delete |= ch in "dD"
+                    if ch == "u":
+                        used = j + 1 == len(a)
+                        break
+                i += 2 if used else 1
             else:
                 pos.append(a)
                 i += 1
         if force and not delete and pos:
             branch = pos[0]
-    if not branch or "$" in branch or SUB in branch:
+    if not branch:
         return []
-    return [(d, branch)]
+    if "$" in branch or SUB in branch:
+        return [(d, None, UNREAD_BRANCH)]
+    return [(d, branch, None)]
 
 
 def walk_git(s, cwd, kind="push", depth=0):
@@ -659,6 +700,8 @@ def walk_git(s, cwd, kind="push", depth=0):
     except (Unclosed, RecursionError):
         if kind == "push" and NAMES_PUSH.search(s):
             return [(None, "the command could not be read (an unclosed quote, substitution or here-document)")]
+        if kind != "push" and NAMES_MOVE.search(s):
+            return [(None, None, "the command could not be read (an unclosed quote, substitution or here-document)")]
         return []
     found, todo, seen = [], list(subs), set()  # seen: shapes from UNPLACED, and "cd"
     UNKNOWN_CMD = "the command's name is a variable or a substitution, so it cannot be told whether it runs git push"
@@ -699,6 +742,8 @@ def walk_git(s, cwd, kind="push", depth=0):
             if "$" in c[i] or SUB in c[i]:
                 if kind == "push" and "push" in args and "git" in c[i].lower():
                     found.append((cur, UNKNOWN_CMD))
+                elif kind != "push" and {"checkout", "switch", "branch"} & set(args) and "git" in c[i].lower():
+                    found.append((cur, None, "the command's name is a variable or a substitution, so it cannot be told whether it moves a branch"))
             elif word in ("cd", "pushd", "popd") and ({os.path.basename(w) for w in c[:i] if not ASSIGN.fullmatch(w)} & (WRAP - {"command", "builtin"}) or "coproc" in c[:i]):
                 seen.add("wrapped")  # timeout cd X, coproc cd X: never the shell's own folder
                 REACH.update(d for d in [resolve(cur, a) for a in args if not a.startswith("-")][:1] if d)
@@ -768,7 +813,7 @@ def walk_git(s, cwd, kind="push", depth=0):
 
 if mode == "branch-move":
     found = walk_git(cmd, arg, kind="branch-move")
-    print(json.dumps([{"dir": d, "branch": b} for d, b in found]))
+    print(json.dumps([{"dir": d, "branch": b, "why": w} for d, b, w in found]))
 elif mode == "push":
     found = walk_git(cmd, arg, kind="push")
     out = [{"dir": d, "why": w} for d, w in found]
@@ -839,22 +884,35 @@ pr_payload_cwd() {
 # refuses these itself unless --ignore-other-worktrees; older git (WSL 2.43) does not.
 branch_move_guard() {
   [[ $1 == *checkout* || $1 == *switch* || $1 == *branch* ]] || return 0
-  command -v jq >/dev/null 2>&1 || return 0
-  local cmd cwd list dir branch check_dir cur_top other_wt wt line
+  # A call that may force a move (a -B, -C or -f letter, a --f... option) and
+  # cannot be read is refused, as the push guard refuses a push it cannot read.
+  local force_re='(^|[^[:alnum:]-])-[[:alnum:]]*[BCf]|--f'
+  command -v jq >/dev/null 2>&1 || {
+    [[ $1 =~ $force_re ]] && echo "refused: jq is not installed, so the branch-move guard cannot read this command (klepsydra#679)"
+    return 0
+  }
+  local cmd cwd list dir branch why check_dir cur_top other_wt main_wt main_branch wt line advice
   cmd=$(pr_payload_command "$1")
   [[ $cmd == *checkout* || $cmd == *switch* || $cmd == *branch* ]] || return 0
   cwd=$(pr_payload_cwd "$1")
-  list=$(pr_scan branch-move "$cwd" 3<<<"$cmd" 2>/dev/null) || return 0
-  jq -e 'type == "array" and length > 0' >/dev/null 2>&1 <<<"$list" || return 0
-  while IFS= read -r -d '' dir && IFS= read -r -d '' branch; do
+  if ! list=$(pr_scan branch-move "$cwd" 3<<<"$cmd" 2>/dev/null) || ! jq -e 'type == "array"' >/dev/null 2>&1 <<<"$list"; then
+    [[ $cmd =~ $force_re ]] && echo "refused: this command could not be read for the branch-move guard (no python3?), so it does not run (klepsydra#679)"
+    return 0
+  fi
+  while IFS= read -r -d '' dir && IFS= read -r -d '' branch && IFS= read -r -d '' why; do
+    if [[ -n $why ]]; then
+      echo "refused: $why, so it does not run (klepsydra#679). Name the branch in the command itself, or work detached (git checkout --detach origin/<branch>)."
+      return 0
+    fi
     check_dir=${dir:-$cwd}
     cur_top=""
     [[ -n $dir ]] && cur_top=$(git -C "$check_dir" rev-parse --show-toplevel 2>/dev/null || true)
-    other_wt="" wt=""
+    other_wt="" wt="" main_wt="" main_branch=""
     while IFS= read -r line; do
       case $line in
-        worktree\ *) wt=${line#worktree } ;;
+        worktree\ *) wt=${line#worktree }; [[ -n $main_wt ]] || main_wt=$wt ;;
         branch\ refs/heads/*)
+          [[ $wt == "$main_wt" ]] && main_branch=${line#branch refs/heads/}
           if [[ ${line#branch refs/heads/} == "$branch" && $wt != "$cur_top" ]]; then
             other_wt=$wt
             break
@@ -863,10 +921,17 @@ branch_move_guard() {
       esac
     done < <(git -C "$check_dir" worktree list --porcelain 2>/dev/null)
     if [[ -n $other_wt ]]; then
-      echo "refused: branch '$branch' is checked out in another worktree ($other_wt), so moving it would strand that worktree's index (klepsydra#679). Work detached (git checkout --detach origin/$branch) and push with git push --force-with-lease origin HEAD:$branch."
+      # The main checkout's branch and the default branch change only by PR: no push advice.
+      if [[ $other_wt == "$main_wt" || $branch == "$main_branch" || $branch == main || $branch == master ||
+        $(git -C "$check_dir" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null) == "origin/$branch" ]]; then
+        advice="Work detached (git checkout --detach origin/$branch); '$branch' changes only by pull request."
+      else
+        advice="Work detached (git checkout --detach origin/$branch) and push with git push --force-with-lease origin HEAD:$branch."
+      fi
+      echo "refused: branch '$branch' is checked out in another worktree ($other_wt), so moving it would strand that worktree's index (klepsydra#679). $advice"
       return 0
     fi
-  done < <(jq -j '.[] | (.dir // ""), "\u0000", (.branch // ""), "\u0000"' <<<"$list")
+  done < <(jq -j '.[] | (.dir // ""), "\u0000", (.branch // ""), "\u0000", (.why // ""), "\u0000"' <<<"$list")
 }
 
 # push_guard_ensure PAYLOAD: before a call that runs git push, the pre-push

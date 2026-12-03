@@ -463,7 +463,11 @@ for c in \
   'git switch -C bm-own origin/bm-own' \
   'git switch --force-create=bm-own origin/bm-own' \
   'git branch -f bm-own origin/bm-own' \
-  'git branch --force bm-own origin/bm-own'; do
+  'git branch --force bm-own origin/bm-own' \
+  'git switch --force-c bm-own origin/bm-own' \
+  'git switch --force-cr=bm-own origin/bm-own' \
+  'git branch --forc bm-own origin/bm-own' \
+  'git branch -f --track bm-own origin/bm-own'; do
   out=$(gate "$(pl "$c" "$work/bm-rev")")
   check "  refused in another worktree: $c" \
     "$(has "$out" "checked out in another worktree ($work/bm-own)") $(has "$out" "Work detached") $(has "$out" "git push --force-with-lease origin HEAD:bm-own")" \
@@ -475,9 +479,29 @@ check "  refused via cd from outside" \
   "$(has "$(gate "$(pl "cd $work/bm-rev && git switch -C bm-own" "$work/home")")" "checked out in another worktree")" "yes"
 check "  allowed on the worktree's own branch" "[$(gate "$(pl 'git checkout -B bm-own' "$work/bm-own")")]" "[]"
 git -C "$r" branch -q bm-free feat
-for c in 'git checkout -B bm-free' 'git checkout -b bm-own' 'git switch -c bm-own' 'git branch -D bm-own' 'echo "git checkout -B bm-own"'; do
+for c in 'git checkout -B bm-free' 'git checkout -b bm-own' 'git switch -c bm-own' 'git branch -D bm-own' 'echo "git checkout -B bm-own"' \
+  'git branch -df bm-own' 'git branch -uorigin/fx bm-own' 'git checkout -- -Bbm-own' 'git switch --forc bm-own'; do
   check "  allowed when safe or not a force-move: $c" "[$(gate "$(pl "$c" "$work/bm-rev")")]" "[]"
 done
+# shellcheck disable=SC2016 # the payloads' own $B and $(...), never expanded here
+for c in 'B=bm-own; git checkout -B "$B" origin/bm-own' 'git checkout -B $(echo bm-own) origin/bm-own' \
+  'git checkout -B bm-own origin/bm-own "unclosed' '$GIT checkout -B bm-own origin/bm-own'; do
+  check "  refused when it cannot be read: $c" "$(has "$(gate "$(pl "$c" "$work/bm-rev")")" "so it does not run (klepsydra#679)")" "yes"
+done
+# shellcheck source=hooks/klepsydra-pr-gate.sh
+check "  a force-move the scanner cannot read (no python3) is refused" \
+  "$(has "$( . "$here/../hooks/klepsydra-pr-gate.sh"; pr_scan() { return 1; }; branch_move_guard "$(pl 'git checkout -B bm-own' "$work/bm-rev")")" 'could not be read for the branch-move guard')" "yes"
+# shellcheck source=hooks/klepsydra-pr-gate.sh
+check "  a plain checkout the scanner cannot read is let be" \
+  "[$( . "$here/../hooks/klepsydra-pr-gate.sh"; pr_scan() { return 1; }; branch_move_guard "$(pl 'git checkout main' "$work/bm-rev")")]" "[]"
+main_br=$(git -C "$r" branch --show-current)
+out=$(gate "$(pl "git checkout -B $main_br origin/$main_br" "$work/bm-rev")")
+check "  the main checkout's branch is refused with no push advice" \
+  "$(has "$out" "checked out in another worktree") $(has "$out" "push with") $(has "$out" "changes only by pull request")" "yes no yes"
+git -C "$r" checkout -q -b bm-trunk
+out=$(gate "$(pl "git checkout -B bm-trunk origin/bm-trunk" "$work/bm-rev")")
+check "  so is any branch the main checkout holds" "$(has "$out" "push with") $(has "$out" "changes only by pull request")" "no yes"
+git -C "$r" checkout -q "$main_br" && git -C "$r" branch -q -D bm-trunk
 echo "the branch-move guard agrees with git itself on each spelling (#679)"
 git -C "$r" worktree add -q -b dm-own "$work/dm-own" feat
 git -C "$r" worktree add -q --detach "$work/dm-rev" feat
@@ -486,10 +510,11 @@ dm_to=$(git -C "$r" commit-tree "dm-own^{tree}" -p dm-own -m moved)
 for c in \
   "git checkout -B dm-own $dm_to" "git checkout -qB dm-own $dm_to" "git checkout -fB dm-own $dm_to" \
   "git checkout -Bdm-own $dm_to" "git checkout -qBdm-own $dm_to" "git checkout --force -B dm-own $dm_to" \
-  "git checkout -q -B dm-own $dm_to" "git checkout -b dm-x1 $dm_to" "git checkout -bB $dm_to" \
+  "git checkout -q -B dm-own $dm_to" "git checkout -b dm-x1 $dm_to" "git checkout -bB dm-own $dm_to" \
   "git checkout -q dm-own" "git checkout --detach $dm_to" \
   "git switch -C dm-own $dm_to" "git switch -qC dm-own $dm_to" "git switch -fC dm-own $dm_to" \
   "git switch --force-create dm-own $dm_to" "git switch --force-create=dm-own $dm_to" \
+  "git switch --force-c dm-own $dm_to" "git switch --force-cr=dm-own $dm_to" "git switch --forc dm-own $dm_to" \
   "git switch -c dm-x2 $dm_to" "git switch -qc dm-x3 $dm_to" "git switch -q --detach $dm_to" \
   "git checkout --ignore-other-worktrees -B dm-own $dm_to" "git switch --ignore-other-worktrees -C dm-own $dm_to"; do
   guard=$(gate "$(pl "$c" "$work/dm-rev")")
