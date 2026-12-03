@@ -133,18 +133,41 @@ KLEPSYDRA_STAGE=klepsydra-build-wt timeout -k 2s 10s bash "$here/build-windows.s
 check "the build refuses a live worktree and keeps its work and its .git" \
   "$rc_wt $(ls -A "$work/stage_root/klepsydra-build-wt" | tr '\n' ' ')$(gw -C "$work/gsrc" worktree list --porcelain | grep -c prunable)" \
   "2 .git my-notes.txt src-tauri 0"
-# A .git symlink an older copy left goes too, so git in the stage never follows it.
-mkdir -p "$work/stage_root/klepsydra-build-gitlink/src-tauri"
-touch "$work/stage_root/klepsydra-build-gitlink/src-tauri/Cargo.toml" "$work/gitlink-target"
-ln -s "$work/gitlink-target" "$work/stage_root/klepsydra-build-gitlink/.git"
-KLEPSYDRA_STAGE=klepsydra-build-gitlink timeout -k 2s 10s bash "$here/build-windows.sh" --check >/dev/null 2>&1
-check "the copy leaves no .git link in the stage, and its target alone" \
-  "$(ls -A "$work/stage_root/klepsydra-build-gitlink" | grep -cx '.git') $(ls "$work/gitlink-target")" "0 $work/gitlink-target"
-mkdir -p "$work/stage_root/klepsydra-build-gitdangle/src-tauri"
-touch "$work/stage_root/klepsydra-build-gitdangle/src-tauri/Cargo.toml"
-ln -s "$work/nowhere-git" "$work/stage_root/klepsydra-build-gitdangle/.git"
-KLEPSYDRA_STAGE=klepsydra-build-gitdangle timeout -k 2s 10s bash "$here/build-windows.sh" --check >/dev/null 2>&1
-check "the copy leaves no dangling .git link in the stage" "$(ls -A "$work/stage_root/klepsydra-build-gitdangle" | grep -cx '.git')" 0
+# Every checkout shape refuses, whatever git's listing size (a pipe once lost the
+# answer past 4 KB): the target worktree listed first among 150.
+gw init -q "$work/gmany" && gw -C "$work/gmany" commit -q --allow-empty -m init
+gw -C "$work/gmany" worktree add -q --detach "$work/many-target"
+for n in $(seq 150); do gw -C "$work/gmany" worktree add -q --detach "$work/many/w$n" 2>/dev/null; done
+stagey() { for d; do mkdir -p "$d/src-tauri" && touch "$d/src-tauri/Cargo.toml"; done; } # each passes the marker check
+stagey "$work/many-target"
+check "refuses a live worktree listed first among many" "$(verdict klepsydra-build "$work/many-target")" 2
+gw init -q --separate-git-dir "$work/sep.git" "$work/sepclone"
+stagey "$work/sepclone"
+check "refuses a clone whose .git file names its own repository" "$(verdict klepsydra-build "$work/sepclone")" 2
+gw clone -q --bare "$work/gsrc" "$work/bare.git" && gw -C "$work/bare.git" worktree add -q --detach "$work/barewt"
+stagey "$work/barewt"
+check "refuses a worktree of a bare repository" "$(verdict klepsydra-build "$work/barewt")" 2
+shape() { # NAME .GIT-LINE: a stage-shaped folder whose .git file holds LINE
+  mkdir -p "$work/shape-$1/src-tauri"; touch "$work/shape-$1/src-tauri/Cargo.toml"
+  printf '%s\n' "$2" >"$work/shape-$1/.git"
+}
+shape win 'gitdir: C:/Users/x/repo/.git/worktrees/y'
+shape rel 'gitdir: ../nowhere/.git/worktrees/y'
+shape gone "gitdir: $work/nowhere/.git/worktrees/y"
+check "refuses a .git file git cannot read (a Windows gitdir)" "$(verdict klepsydra-build "$work/shape-win")" 2
+check "refuses a .git file git cannot read (a relative gitdir)" "$(verdict klepsydra-build "$work/shape-rel")" 2
+check "accepts a stale .git file naming an absolute gitdir that is gone" "$(verdict klepsydra-build "$work/shape-gone")" 0
+mkdir -p "$work/linkstage/src-tauri" "$work/danglestage/src-tauri"
+touch "$work/linkstage/src-tauri/Cargo.toml" "$work/danglestage/src-tauri/Cargo.toml" "$work/gitlink-target"
+ln -s "$work/gitlink-target" "$work/linkstage/.git" && ln -s "$work/nowhere-git" "$work/danglestage/.git"
+check "refuses a .git link" "$(verdict klepsydra-build "$work/linkstage") $(verdict klepsydra-build "$work/danglestage")" "2 2"
+gw -C "$work/gmany" worktree add -q --detach "$work/noback"
+rm -f "$(gw -C "$work/noback" rev-parse --path-format=absolute --git-dir)/gitdir"
+mkdir -p "$work/realparent" && ln -s "$work/realparent" "$work/linkparent"
+gw -C "$work/gmany" worktree add -q --detach "$work/realparent/wtx" && stagey "$work/realparent/wtx"
+check "refuses a live worktree reached through a symlinked parent" "$(verdict klepsydra-build "$work/linkparent/wtx")" 2
+stagey "$work/noback"
+check "refuses a worktree whose repository lost its pointer back" "$(verdict klepsydra-build "$work/noback")" 2
 # With no git to ask whether a .git file is a live worktree, the stage is refused.
 mkdir -p "$work/nogit"
 for tool in ls realpath; do ln -s "$(command -v "$tool")" "$work/nogit/$tool"; done
