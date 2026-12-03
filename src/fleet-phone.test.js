@@ -139,11 +139,35 @@ test("on the phone only the intended data-phone actions show", () => {
   assert.match(css, /\.served button:not\(\[data-phone\]\),\s*\.served \.gear,\s*\.served \.tools \{ display: none !important; \}/);
   const buttons = [...html.matchAll(/<button\b[^>]*>/g)].map((m) => m[0]);
   const phone = buttons.filter((b) => /\bdata-phone\b/.test(b));
+  const label = (b) => {
+    const m = b.match(/data-range="([^"]+)"/) ?? b.match(/data-view="([^"]+)"/);
+    if (m) return `${b.includes("data-range") ? "range" : "tab"}:${m[1]}`;
+    return (b.match(/class="([^"]+)"/) ?? b.match(/id="([^"]+)"/))[1];
+  };
   assert.deepEqual(
-    phone.map((b) => (b.match(/class="([^"]+)"/) ?? b.match(/id="([^"]+)"/))[1]).sort(),
-    ["backlog-open", "ci-open", "close", "health-open", "look", "play", "unfold"],
-    "only the portrait, close, reply, full-text, CI, backlog and fleet-health controls act on the phone",
+    phone.map(label).sort(),
+    ["backlog-open", "ci-open", "close", "health-open", "look", "play", "range:day", "range:recent", "range:rush", "room-pill rp-day", "tab:agents", "tab:day", "unfold"],
+    "only the portrait, close, reply, full-text, CI, backlog, fleet-health and view controls (Today, its ranges, and the phone's Agents tab) act on the phone",
   );
+  // Needs you's to-do file stays on the PC, and blocked sessions already lead the phone's
+  // Agents wall: its pill and tab stay off the phone.
+  for (const b of buttons.filter((x) => /id="needs-pill"|data-view="needs"/.test(x))) assert.doesNotMatch(b, /data-phone/);
+  // Today's buttons: each call that makes one is listed here, and the phone
+  // mark is set in one place, so a new button fails until someone decides
+  // whether it only looks (viewButton, on the phone) or acts (el, off it).
+  // Answer opens a terminal: the app's, never the phone's.
+  const clock = read("src/fleet/clock.js");
+  assert.match(clock, /const viewButton = \(cls, text\) => \{ const b = el\("button", cls, text\); b\.type = "button"; b\.dataset\.phone = ""; return b; \};/);
+  // The usual ways to make or mark a button, whatever their arguments or quotes
+  // (a source check: an alias or Object.assign on dataset would get past it).
+  const args = (re) => [...clock.matchAll(re)].map((m) => (m[1] ?? "").trim());
+  assert.deepEqual(args(/\bel\(\s*["'`]button["'`]\s*(?:,\s*([^,)]*))?/g), ["cls", '"answer"'], "only Answer (and viewButton itself) is a plain button");
+  assert.deepEqual(args(/\bviewButton\(\s*([^,)]*)/g), ['"src"', '"more"', '"answer is-quiet"', "null", '"x"']);
+  assert.equal([...clock.matchAll(/dataset\.phone\b|["'`]data-phone["'`]|\[["'`]phone["'`]\]|createElement\(/g)].length, 2, "the mark is set in viewButton alone; buttons are made by el alone");
+  assert.doesNotMatch(clock, /<button/, "no button in a template, where the allow-list could not see it");
+  // clock.js makes room for Today's 44 px controls under the very query wall.css draws them under.
+  const touch = clock.match(/const touchMQ = matchMedia\("([^"]+)"\)/)?.[1];
+  assert.ok(touch && css.includes(`@media ${touch} {\n  .served #water-clock .more,`), "clock.js and wall.css size Today's controls under one query");
   for (const action of ['id="new-session"', 'class="jump"', 'class="clear"', 'class="menu"', 'data-act="interrupt"', 'data-act="end"', 'class="undo"', 'class="end-confirm"', 'id="ledger-open"', 'class="chip"']) {
     const b = buttons.find((x) => x.includes(action));
     assert.ok(b, `${action} found`);

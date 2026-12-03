@@ -77,3 +77,6 @@ export function announcer(live) {
     }
   };
 }
+
+/** Open overlays that page-wide keys yield to (the rooms' and Today's). */
+export const OVERLAYS = "dialog[open]:modal, :popover-open, [role='menu']:not([hidden]), details.gear[open]";

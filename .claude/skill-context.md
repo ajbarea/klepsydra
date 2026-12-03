@@ -120,7 +120,8 @@ files belong to: the JS guards scan hooks and scripts too.
   text is cut, unfolding it in place and reaching no session, at 390 and at
   700 px with touch; and the character theme saved in the server's
   prefs.json worn and followed live, an unknown one as Kourai, an open
-  portrait following it.
+  portrait following it; and Today from a sample day.json, reached by its
+  tab, its rivers named, its controls 44 px, no Answer.
   Needs cargo and Playwright's Chromium; local only.
 - `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py`:
   the wall in a real browser: 16 demo cards at 1920x1000 and 8 at 945x1000

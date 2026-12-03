@@ -174,7 +174,7 @@ body[data-layout="E"] .ny-focus-card .ny-more { display: block; }
 @media (max-width: 640px) {
   .rooms-nav { display: none; }
   .phone-tabs {
-    display: grid; grid-template-columns: 1fr 1fr; position: fixed; z-index: 50; left: 0; right: 0; bottom: 0;
+    display: grid; grid-template-columns: 1fr 1fr 0.8fr; position: fixed; z-index: 50; left: 0; right: 0; bottom: 0;
     padding: var(--space-3) var(--space-5) calc(var(--space-3) + env(safe-area-inset-bottom)); gap: var(--space-3);
     background: var(--wall-bg); border-top: 1px solid var(--card-line);
   }
@@ -197,3 +197,5 @@ body[data-layout="E"] .ny-focus-card .ny-more { display: block; }
   .room-toast { bottom: 84px; }
   .ny-keys { display: none; }
 }
+/* The phone wall shows no Needs you tab (its blocked sessions lead the Agents wall): two tabs fill the row. */
+.served .phone-tabs { grid-template-columns: 1fr 1fr; }

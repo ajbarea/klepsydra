@@ -4568,6 +4568,431 @@ def theme_retry_waits_before_loading(wall):
         page.close()
 
 
+def water_clock(wall):
+    """Today (#656): T opens the water clock and Esc leaves it; the canvas, the
+    sources and the pool paint from the demo day; the pool is amber with the
+    longest waiter's face; the page never scrolls sideways at 1920 or 390; the
+    phone's three tabs share one row; reduced motion runs no frame loop; ?at=
+    replays a moment until Return to now."""
+    # Only the clock's own frames (its loop's callback is named frame): the
+    # wall's other animations run rAF too.
+    count_frames = (
+        "window.__raf = 0; const raf = window.requestAnimationFrame.bind(window);"
+        " window.requestAnimationFrame = (f) => { if (f.name === 'frame') window.__raf += 1; return raf(f); };"
+    )
+    page = wall.open(1920, 1080, 16, query="&perf")
+    page.add_init_script(count_frames)
+    page.reload()
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    s = page.evaluate(
+        """() => ({
+          shown: !document.getElementById('water-clock').hidden,
+          wallGone: getComputedStyle(document.getElementById('wall')).display === 'none',
+          pill: document.getElementById('day-pill').getAttribute('aria-pressed'),
+          canvas: document.getElementById('wc-gl').width,
+          asking: document.getElementById('wc-needs').classList.contains('is-asking'),
+          face: (() => { const i = document.querySelector('#wc-needs .face'); return i ? i.complete && i.naturalWidth > 0 : false; })(),
+          tallies: document.querySelectorAll('#wc-shipped b').length,
+          sideways: document.documentElement.scrollWidth - innerWidth,
+        })"""
+    )
+    wall.check(s["shown"] and s["wallGone"] and s["pill"] == "true", "T opens Today in place of the cards", s)
+    wall.check(s["canvas"] > 0 and s["tallies"] == 4, "the rivers' canvas and the four shipped tallies paint", s)
+    wall.check(s["asking"] and s["face"], "the pool is amber with the waiting agent's face", s)
+    wall.check(s["sideways"] <= 0, "no sideways scroll at 1920", s["sideways"])
+    base = page.evaluate(
+        """() => ({ rivers: document.querySelectorAll('#water-clock .src[data-key^="r:"]').length,
+          more: document.querySelector('#wc-needs .more-ask')?.textContent ?? '' })"""
+    )
+    # Headless Chromium rasterizes the canvas in software (SwiftShader), a few
+    # frames a second whatever the page does, so this checks that the loop
+    # keeps going and its own work per frame (?perf) stays under 8 ms; the
+    # 60 fps budget is measured in the app's WebView2 on a GPU.
+    # Steady state only: the first frames after opening build the textures.
+    # The median, not a high percentile: a few software-GL frames are too few
+    # for one, and a rebuild under load is one frame (the app's own numbers are
+    # in the PR, measured in WebView2).
+    a = page.evaluate("[window.__raf, window.__frames.length]")
+    page.wait_for_timeout(3000)
+    flow = page.evaluate(
+        """([a, n0]) => { const js = window.__frames.slice(n0).map((f) => f[0]).sort((x, y) => x - y);
+          return { frames: window.__raf - a, n: js.length, js50: js[Math.floor(js.length * 0.5)] ?? null }; }""",
+        a,
+    )
+    wall.check(flow["frames"] >= 3 and flow["js50"] is not None and flow["js50"] < 8, "the water flows: the clock's loop keeps going, under 8 ms of work a frame (median)", flow)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(SETTLE_MS)
+    back = page.evaluate("[document.getElementById('water-clock').hidden, document.body.dataset.view, window.__raf]")
+    page.wait_for_timeout(800)
+    wall.check(back[0] and back[1] == "agents" and page.evaluate("window.__raf") - back[2] < 5, "Esc goes back to the cards and the loop stops", back)
+    page.close()
+
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1080}, reduced_motion="reduce")
+    watch(page)
+    page.add_init_script(count_frames)
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    a = page.evaluate("window.__raf")
+    page.wait_for_timeout(1000)
+    wall.check(page.evaluate("window.__raf") - a < 3, "reduced motion: a still frame, no loop", page.evaluate("window.__raf") - a)
+    page.close()
+
+    # A held key moves the view every frame: still one loop, and none once
+    # Today closes (a second loop per frame once doubled each frame).
+    ticker = count_frames + " window.__ticks = 0; (function tick() { window.__ticks += 1; raf(tick); })();"
+    page = wall.open(1920, 1080, 16)
+    page.add_init_script(ticker)
+    page.reload()
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    page.focus("#wc-plot")
+    a = page.evaluate("[window.__raf, window.__ticks]")
+    page.keyboard.down("d")
+    page.wait_for_timeout(1500)
+    page.keyboard.up("d")
+    b = page.evaluate("[window.__raf, window.__ticks]")
+    per = (b[0] - a[0]) / max(1, b[1] - a[1])
+    wall.check(per <= 1.3, "holding D keeps one clock frame per animation frame", {"clock": b[0] - a[0], "frames": b[1] - a[1]})
+    page.keyboard.press("Escape")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(SETTLE_MS)
+    c = page.evaluate("window.__raf")
+    page.wait_for_timeout(800)
+    wall.check(page.evaluate("window.__raf") - c < 3, "and after a held key, Esc still stops the loop", page.evaluate("window.__raf") - c)
+    page.close()
+
+    # Layout E: the Amber Door tab opens Needs you over Today; the clock goes
+    # with it, and stays gone after Esc.
+    page = wall.open(1920, 1000, 8, query="&layout=E")
+    page.add_init_script(count_frames)
+    page.reload()
+    painted(page, "document.querySelectorAll('#wall > .card').length === 8")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    page.click("#needs-tab")
+    page.wait_for_timeout(SETTLE_MS)
+    tab = page.evaluate("[document.getElementById('water-clock').hidden, document.body.dataset.view]")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(SETTLE_MS)
+    c = page.evaluate("window.__raf")
+    page.wait_for_timeout(800)
+    esc = page.evaluate("[document.getElementById('water-clock').hidden, document.body.dataset.view]")
+    wall.check(tab[0] and esc[0] and page.evaluate("window.__raf") - c < 3, "layout E: the door's tab closes Today and its loop", {"tab": tab, "esc": esc})
+    page.close()
+
+    # An ended session in a pane with no live span in the day: a dry bed, never
+    # a crash (every frame after threw once).
+    day = json.loads((ROOT / "scripts/fixtures/day-demo.json").read_text())
+    day["sessions"]["demo-10-bm_george"] = {"states": [[day["end"] - 7200, "ended"]], "tools": [], "ships": []}
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
+    watch(page)
+    page.route("**/day-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(day)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(1000)
+    errors = [x for x in page.seen["said"] if x.startswith("pageerror")]
+    dry = page.evaluate(
+        """() => ({ rivers: document.querySelectorAll('#water-clock .src[data-key^="r:"]').length,
+          ended: [...document.querySelectorAll('#water-clock .mouth')].some((m) => /^Ended/.test(m.textContent)) })"""
+    )
+    wall.check(not errors and dry["rivers"] == base["rivers"] and dry["ended"], "an ended session with no live span draws a dry bed, no error", {"errors": errors[:3], **dry, "base": base["rivers"]})
+    page.close()
+
+    # Two live sessions on one voice (keryx reuses one once all are taken):
+    # a river each, so the asking one still counts in the pool.
+    fleet = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    for x in fleet["sessions"]:
+        if x["session_id"] == "demo-2-af_bella":
+            x["voice"] = "am_michael"
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
+    watch(page)
+    page.route("**/fleet-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(fleet)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    shared = page.evaluate(
+        """() => ({ heph: document.querySelectorAll('#water-clock .src[data-key^="r:Hephaestus"]').length,
+          more: document.querySelector('#wc-needs .more-ask')?.textContent ?? '' })"""
+    )
+    wall.check(shared["heph"] == 2 and shared["more"] == base["more"], "two sessions on one voice: a river each, and the pool counts every ask", {"shared": shared, "base": base["more"]})
+    page.close()
+
+    # A session with no tmux pane (a terminal tab opened by hand, or a run):
+    # its ask still reaches the pool.
+    fleet = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    for x in fleet["sessions"]:
+        if x["session_id"] == "demo-11-am_fenrir":
+            x["tmux"] = None
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
+    watch(page)
+    page.route("**/fleet-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(fleet)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    paneless = page.evaluate("document.querySelector('#wc-needs .more-ask')?.textContent ?? ''")
+    wall.check(paneless == base["more"], "a session with no pane: its ask still reaches the pool", {"paneless": paneless, "base": base["more"]})
+    page.close()
+
+    # A run (no name, no pane) asking longest of all: the pool counts it and
+    # its Show pins the headless river, where it runs.
+    fleet = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    day = json.loads((ROOT / "scripts/fixtures/day-demo.json").read_text())
+    for x in fleet["sessions"]:
+        if x["session_id"] == "demo-11-am_fenrir":
+            x.update(tmux=None, name=None, status="needs_you", status_at=day["end"] - 20000)
+    day["sessions"]["demo-11-am_fenrir"] = {"states": [[day["end"] - 30000, "working"], [day["end"] - 20000, "needs_you"]], "tools": [], "ships": []}
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
+    watch(page)
+    page.route("**/fleet-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(fleet)))
+    page.route("**/day-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(day)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    run_more = page.evaluate("document.querySelector('#wc-needs .more-ask')?.textContent ?? ''")
+    page.click("#wc-needs button.answer")
+    page.wait_for_timeout(SETTLE_MS)
+    pinned = page.evaluate("document.querySelector('#water-clock .src[aria-pressed=true]')?.dataset.key ?? null")
+    wall.check(run_more == base["more"] and pinned == "h", "a run's ask counts in the pool, and Show pins the headless river", {"more": run_more, "pinned": pinned})
+    page.close()
+
+    # A session asking from this very second, with nothing logged yet: no span
+    # to draw, still in the pool, and nothing breaks.
+    fleet = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    day = json.loads((ROOT / "scripts/fixtures/day-demo.json").read_text())
+    for x in fleet["sessions"]:
+        if x["session_id"] == "demo-5-bf_isabella":
+            x.update(status="needs_you", status_at=fleet["at"])
+    day["sessions"].pop("demo-5-bf_isabella", None)
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
+    watch(page)
+    page.route("**/fleet-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(fleet)))
+    page.route("**/day-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(day)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    errors = [x for x in page.seen["said"] if x.startswith("pageerror")]
+    first = page.evaluate("document.querySelector('#wc-needs .more-ask')?.textContent ?? ''")
+    wall.check(not errors and first == "and 3 more asking", "an ask from its first second: in the pool, no error", {"more": first, "errors": errors[:2]})
+    page.close()
+
+    # A redraw (the 60 s tick) keeps the keyboard on each control it rebuilds.
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
+    watch(page)
+    # The page's timers are the fake clock's from the start (so the 60 s redraw
+    # is one fast_forward can fire), flowing as real time until it jumps.
+    page.clock.install()
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&at=22:00")
+    page.clock.resume()
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.keyboard.press("t")
+    painted(page, "!document.getElementById('wc-replay').hidden")
+    # Clicked in the page: Playwright's actionability waits on frames the fake clock paces.
+    page.evaluate("""document.querySelector('#water-clock .src[data-key^="r:"]').click()""")
+    page.wait_for_timeout(SETTLE_MS)
+    kept = {}
+    river = page.evaluate("""document.querySelector('#water-clock .src[data-key^="r:"]').dataset.focus""")
+    sweep = (("replay", "#wc-replay button"), ("unpin", "#wc-detail button.x"), ("river", '#water-clock .src[data-key^="r:"]'),
+             ("now", None), ("pool", "#wc-needs button.answer"))
+    for name, sel in sweep:
+        if sel is None:  # back to now, where the demo has asks and the pool a button
+            page.evaluate("document.querySelector('#wc-replay button').click()")
+            page.clock.fast_forward(6_000)
+            continue
+        # Focused in the page: Playwright's own focus waits on frames the fake clock holds.
+        page.evaluate("(s) => document.querySelector(s)?.focus()", sel)
+        page.clock.fast_forward(61_000)
+        page.wait_for_timeout(100)
+        kept[name] = page.evaluate("document.activeElement?.dataset?.focus ?? document.activeElement?.tagName")
+    wall.check(kept["replay"] == "replay" and kept["pool"] == "pool" and kept["unpin"] == "unpin" and kept["river"] == river,
+               "a redraw keeps focus on Return to now, the pool's button, Unpin and a river", {**kept, "focused river": river})
+    # A control that removes itself hands the keyboard on: Unpin to its river,
+    # Return to now to the timeline. The second river, so focus sent to the
+    # first one instead fails; back at now the rivers may sort another way,
+    # and a click on a river already pinned would unpin it.
+    page.evaluate("""(() => {
+      const r = document.querySelectorAll('#water-clock .src[data-key^="r:"]')[1];
+      if (r.getAttribute('aria-pressed') !== 'true') r.click();
+    })()""")
+    page.clock.fast_forward(100)
+    pinned = page.evaluate("document.querySelector('#water-clock .src[aria-pressed=true]')?.dataset.focus")
+    page.evaluate("document.querySelector('#wc-detail button.x').focus(); document.querySelector('#wc-detail button.x').click()")
+    page.clock.fast_forward(100)
+    after_unpin = page.evaluate("document.activeElement?.dataset?.focus ?? document.activeElement?.tagName")
+    wall.check(after_unpin == pinned, "Unpin hands focus to the river it pinned", {"after": after_unpin, "pinned": pinned})
+    page.close()
+
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
+    watch(page)
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&at=06:00")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.keyboard.press("t")
+    painted(page, "!document.getElementById('wc-replay').hidden")
+    label = page.inner_text("#wc-span-label")
+    page.focus("#wc-replay button")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(SETTLE_MS)
+    after_now = page.evaluate("document.activeElement?.dataset?.focus ?? document.activeElement?.tagName")
+    wall.check(after_now == "plot", "Return to now hands focus to the timeline", after_now)
+    times = re.findall(r"\d\d:\d\d", label)
+    days = re.findall(r"\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b", label)
+    wall.check(len(times) == 2 and (len(days) == 2 or times[0] <= times[1]), "a replay's label reads forward", label)
+    page.close()
+
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
+    watch(page)
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&at=22:00")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.keyboard.press("t")
+    painted(page, "!document.getElementById('wc-replay').hidden")
+    said = page.inner_text("#wc-replay")
+    wall.check("Replaying" in said and "22:00" in said, "?at= replays that moment", said)
+    page.click("#wc-replay button")
+    page.wait_for_timeout(SETTLE_MS)
+    wall.check(page.evaluate("document.getElementById('wc-replay').hidden"), "Return to now ends the replay", "")
+    page.close()
+
+    page = wall.browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True)
+    watch(page)
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.click('#phone-tabs [data-view="day"]')
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    p = page.evaluate(
+        """() => ({
+          sideways: document.documentElement.scrollWidth - innerWidth,
+          tabs: [...document.querySelectorAll('#phone-tabs button')].map((b) => Math.round(b.getBoundingClientRect().top)),
+          pool: document.getElementById('wc-needs').getBoundingClientRect().width,
+        })"""
+    )
+    wall.check(p["sideways"] <= 0 and len(set(p["tabs"])) == 1 and p["pool"] > 300, "phone: no sideways scroll, three tabs in one row, the pool full width", p)
+    page.close()
+
+    # The phone wall (html.served) hides every button not marked data-phone:
+    # Today's view-only controls and its tab are marked, Needs you's is not
+    # (the phone server serves no Needs you file).
+    shown = """(sel) => [...document.querySelectorAll(sel)].filter((b) => getComputedStyle(b).display !== 'none').length"""
+    for width, height in ((1920, 1080), (390, 844)):
+        page = wall.browser.new_page(viewport={"width": width, "height": height}, has_touch=width < 600)
+        watch(page)
+        page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
+        painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+        page.evaluate("document.documentElement.classList.add('served')")
+        if width < 600:
+            tabs = {v: page.evaluate(shown, f'#phone-tabs [data-view="{v}"]') for v in ("needs", "agents", "day")}
+            page.click('#phone-tabs [data-view="day"]')
+        else:
+            tabs = {v: page.evaluate(shown, f"#{v}-pill") for v in ("needs", "agents", "day")}
+            page.click("#day-pill")
+        painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+        page.wait_for_timeout(SETTLE_MS)
+        got = {
+            "tabs": tabs,
+            "rivers": page.evaluate(shown, '#water-clock .src[data-key^="r:"]'),
+            "all rivers": page.evaluate("document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]').length"),
+            "ranges": page.evaluate(shown, "#water-clock .ranges button:not([hidden])"),
+        }
+        # Wide, Today's pill alone (it toggles back): one pill fits the tally's row.
+        want = {"needs": 0, "agents": 1, "day": 1} if width < 600 else {"needs": 0, "agents": 0, "day": 1}
+        wall.check(tabs == want and got["rivers"] == got["all rivers"] > 3 and got["ranges"] >= 2,
+                   f"served at {width}: Today's tab, river labels and ranges show; Needs you stays off the phone", got)
+        page.close()
+
+    # Touch screens: every visible control on Today is 44 px both ways (the
+    # phone suite's own rule), in each state Today can be in, and Show runs
+    # stays inside its row.
+    small = """() => [...document.querySelectorAll('button')]
+      .filter((b) => b.offsetParent && getComputedStyle(b).display !== 'none' && getComputedStyle(b).visibility !== 'hidden')
+      .map((b) => [b.dataset.focus || b.className || b.id || b.textContent.trim().slice(0, 12), Math.round(b.getBoundingClientRect().width), Math.round(b.getBoundingClientRect().height)])
+      .filter(([, w, h]) => w < 44 || h < 44)"""
+    # Show runs inside the headless row, clear of its label's face and name,
+    # and the face inside the row too: the px to spare, negative when not.
+    inside = """() => { const m = document.querySelector('#water-clock .more'), row = document.querySelector('#water-clock .src[data-key="h"]');
+      if (!m || !row) return null;
+      const r = row.getBoundingClientRect(), b = m.getBoundingClientRect();
+      const face = row.querySelector('.face').getBoundingClientRect(), nm = row.querySelector('.nm').getBoundingClientRect();
+      return Math.round(Math.min(r.bottom - b.bottom, b.top - face.bottom, b.top - nm.bottom, face.top - r.top, r.bottom - face.bottom)); }"""
+    # At 390 with a mouse too: the phone width alone takes the 44 px.
+    for width, height, touch in ((390, 844, True), (820, 1180, True), (390, 844, False)):
+        seen = {}
+        for state in ("today", "pinned", "runs", "replay"):
+            page = wall.browser.new_page(viewport={"width": width, "height": height}, has_touch=touch, is_mobile=touch and width < 600)
+            watch(page)
+            page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16" + ("&at=22:00" if state == "replay" else ""))
+            painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+            page.evaluate("document.documentElement.classList.add('served')")
+            page.evaluate("(document.querySelector('#phone-tabs [data-view=day]').offsetParent ? document.querySelector('#phone-tabs [data-view=day]') : document.getElementById('day-pill')).click()")
+            painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+            page.wait_for_timeout(SETTLE_MS)
+            if state == "pinned":
+                page.evaluate("""document.querySelector('#water-clock .src[data-key^="r:"]').click()""")
+            if state == "runs":
+                page.evaluate("document.querySelector('#water-clock .more').click()")
+            page.wait_for_timeout(SETTLE_MS)
+            seen[state] = {"small": page.evaluate(small), "more room": page.evaluate(inside)}
+            page.close()
+        wall.check(all(not v["small"] and (v["more room"] is None or v["more room"] >= 0) for v in seen.values()),
+                   f"served {'on touch' if touch else 'with a mouse'} at {width}: every Today control 44 px both ways, Show runs inside its row, in every state", seen)
+
+    # The desktop wall (no touch): Show runs sits just under its label, as
+    # before the phone's sizing, however tall the rows grow.
+    gaps = {}
+    for cards in (2, 16):
+        page = wall.open(1920, 1080, cards)
+        page.keyboard.press("t")
+        painted(page, "document.querySelectorAll('#water-clock .src').length > 1")
+        page.wait_for_timeout(SETTLE_MS)
+        gaps[cards] = page.evaluate("""() => { const m = document.querySelector('#water-clock .more'), f = document.querySelector('#water-clock .src[data-key="h"] .face');
+          return m && f ? Math.round(m.getBoundingClientRect().top - f.getBoundingClientRect().bottom) : null; }""")
+        page.close()
+    wall.check(all(g is None or 0 <= g <= 16 for g in gaps.values()), "desktop: Show runs sits just under its label, few rivers or many", gaps)
+
+    # The phone's 44 px sizing is the served page's alone: the app's wall, on a
+    # touch screen or at phone width, lays the headless row out as it always has.
+    def headless_row(width, height, touch, served):
+        page = wall.browser.new_page(viewport={"width": width, "height": height}, has_touch=touch, is_mobile=touch and width < 600)
+        watch(page)
+        page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
+        painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+        if served:
+            page.evaluate("document.documentElement.classList.add('served')")
+        page.evaluate("(document.querySelector('#phone-tabs [data-view=day]').offsetParent ? document.querySelector('#phone-tabs [data-view=day]') : document.getElementById('day-pill')).click()")
+        painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+        page.wait_for_timeout(SETTLE_MS)
+        got = page.evaluate("""() => { const m = document.querySelector('#water-clock .more'), row = document.querySelector('#water-clock .src[data-key="h"]');
+          return row && m ? [Math.round(row.getBoundingClientRect().height), Math.round(m.getBoundingClientRect().top - row.getBoundingClientRect().top)] : null; }""")
+        page.close()
+        return got
+    rows = {
+        "app 820 touch": headless_row(820, 1180, True, False),
+        "app 820": headless_row(820, 1180, False, False),
+        "app 390 touch": headless_row(390, 844, True, False),
+        "served 390 touch": headless_row(390, 844, True, True),
+    }
+    ok = (None not in rows.values() and rows["app 820 touch"] == rows["app 820"]
+          and rows["served 390 touch"][0] - rows["app 390 touch"][0] == 44 - 26)
+    wall.check(ok, "the app's wall ignores touch: only the served page grows the headless row for 44 px controls", rows)
+
+
 def living_backdrop_and_arrival_motifs(wall):
     """#385: living backdrop reflects the theme worn (motif and ambient glow);
     arriving cards carry their character signature arrival motif."""
@@ -5052,6 +5477,7 @@ def main() -> int:
             theme_retry_waits_before_loading,
             living_backdrop_and_arrival_motifs,
             amber_door_sidepanel,
+            water_clock,
         )
         for case in cases:
             if not only or case.__name__ in only:

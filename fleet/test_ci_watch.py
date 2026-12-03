@@ -631,6 +631,24 @@ class Poll(unittest.TestCase):
             "queued on a later pass, triaged once",
         )
 
+    def test_the_list_titled_needs_you_gets_the_line_at_its_top_and_back_as_it_was(
+        self,
+    ):
+        # needs-you.md as it reads since 11-30: its title is the heading (#661).
+        before = "<!-- budget -->\n# Needs you\n\nYour list.\n\n## Done today\n- x\n"
+        (TMP / "q.md").write_text(before)
+        known = {}
+        ci_watch.poll("o", ["r"], Fake([run(5)]), known)
+        q = (TMP / "q.md").read_text()
+        self.assertEqual(known["r:5"]["queued"], True)
+        lines = q.splitlines()
+        self.assertIn("ci:r:5", lines[5], "the first line of the list")
+        self.assertEqual((lines[4], lines[6], lines[7]), ("", "", "## Done today"))
+        self.assertTrue(ci_watch.drop_queue_line("r", 5))
+        self.assertEqual(
+            (TMP / "q.md").read_text(), before, "dropped, the file is as it was"
+        )
+
     def test_dependabots_reds_wait_for_the_morning(self):
         for pulls, actor in (
             ([pr(9, "d", "dependabot[bot]")], "ajbarea"),

@@ -14,6 +14,8 @@
 #                         Copilot's AI credits and the API credit's spend per workspace cap
 #   fleet accounts sync   make the second config folder behave like ~/.claude
 #   fleet recover         relaunch every agent whose session is gone, and Heph (fresh when none is on record)
+#   fleet keepalive [on | off | status]  one keepalive pass (the timer's, every 10 min): nudge the
+#                         orchestrator while room and work sit idle, recover a gone one (#661)
 #   fleet send PANE TEXT  send a message to the session in PANE so it is submitted (TEXT - reads stdin)
 #   fleet delegate [OPTIONS] TASK-FILE  hand read-only research, drafts, PR review or CI triage to agy or Copilot (fleet delegate --help)
 #   fleet prs [--json | --cap | --unlabelled | --labels]  the review queue per engine: open PRs,
@@ -52,6 +54,7 @@ case $cmd in
   inbox) exec bash "$here/inbox.sh" "$@" ;;
   close) exec bash "$here/close.sh" "$@" ;;
   send) exec bash "$here/send.sh" "$@" ;;
+  keepalive) exec bash "$here/keepalive.sh" "$@" ;;
   voices) exec bash "$here/voices.sh" "$@" ;;
   pause | unpause) exec bash "$here/pause.sh" "$cmd" "$@" ;;
   push-guard) exec bash "$here/push-guard.sh" "$@" ;;
