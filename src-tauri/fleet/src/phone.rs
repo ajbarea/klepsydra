@@ -531,17 +531,28 @@ fn handle(req: &Request<Incoming>, s: &Shared) -> Reply {
         Err(status) => return refuse(status),
     };
     match route {
-        // In the ranges a browser asks a video for; Range applies to GET only (RFC 9110 14.2).
-        Route::Asset(path) => match (s.assets)(&path) {
-            Some(bytes) => ranged(
-                Bytes::from(bytes),
-                asset_type(&path),
-                "no-cache",
-                header(RANGE).filter(|_| !only_head),
-                only_head,
-            ),
-            None => refuse(StatusCode::NOT_FOUND),
-        },
+        // A video (an idle loop) in the ranges a browser asks it in; every other
+        // file whole, as before. Range applies to GET only (RFC 9110 14.2).
+        Route::Asset(path) => {
+            let kind = asset_type(&path);
+            match (s.assets)(&path) {
+                Some(bytes) if kind.is_some_and(|k| k.starts_with("video/")) => ranged(
+                    Bytes::from(bytes),
+                    kind,
+                    "no-cache",
+                    header(RANGE).filter(|_| !only_head),
+                    only_head,
+                ),
+                Some(bytes) => answer(
+                    StatusCode::OK,
+                    kind,
+                    "no-cache",
+                    Some(Bytes::from(bytes)),
+                    only_head,
+                ),
+                None => refuse(StatusCode::NOT_FOUND),
+            }
+        }
         Route::Home => {
             let mut r = refuse(StatusCode::PERMANENT_REDIRECT);
             r.headers_mut()
@@ -1685,15 +1696,23 @@ mod tests {
                     .contains(&format!("content-length: {len}")),
             "HEAD ignores Range: {headers}"
         );
-        // The page itself, asked in a range, is cut the same way and keeps its type.
-        let (code, headers, body) = get(addr, "GET", "/fleet/wall.js", "Range: bytes=0-5\r\n");
-        assert_eq!((code, body.as_slice()), (206, &b"export {};"[..6]));
-        assert!(
-            headers
-                .to_ascii_lowercase()
-                .contains("content-type: text/javascript"),
-            "{headers}"
-        );
+        // Every other file comes whole, whatever range is asked, as before videos were served.
+        for range in [
+            "Range: bytes=0-5\r\n",
+            "Range: bytes=5-2\r\n",
+            "Range: bytes=a-b\r\n",
+        ] {
+            let (code, headers, body) = get(addr, "GET", "/fleet/wall.js", range);
+            assert_eq!(
+                (code, body.as_slice()),
+                (200, &b"export {};"[..]),
+                "{range}"
+            );
+            assert!(
+                !headers.to_ascii_lowercase().contains("accept-ranges"),
+                "{headers}"
+            );
+        }
     }
 
     #[test]

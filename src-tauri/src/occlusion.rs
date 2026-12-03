@@ -34,6 +34,9 @@ pub struct Facts {
     pub popup: bool,
     /// The taskbar, which covers its strip although it is a tool popup.
     pub taskbar: bool,
+    /// A popup that fills its whole monitor: a borderless full-screen game or
+    /// video, never a menu or tooltip.
+    pub fullscreen: bool,
     /// WS_EX_LAYERED, with what GetLayeredWindowAttributes gave: `None` when
     /// it failed (a window drawn by UpdateLayeredWindow, translucent per pixel).
     pub layered: Option<Option<Layered>>,
@@ -61,7 +64,7 @@ pub fn hides(f: &Facts) -> bool {
     if !f.visible || f.minimized || f.own || f.click_through || f.shaped || f.cloaked {
         return false;
     }
-    if (f.tool || f.popup) && !f.taskbar {
+    if (f.tool || f.popup) && !f.taskbar && !(f.popup && f.fullscreen) {
         return false;
     }
     match f.layered {
@@ -167,8 +170,8 @@ mod win {
         DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
     };
     use windows::Win32::Graphics::Gdi::{
-        ClientToScreen, EnumDisplayMonitors, GetWindowRgnBox, COMPLEXREGION, HDC, HMONITOR,
-        SIMPLEREGION,
+        ClientToScreen, EnumDisplayMonitors, GetMonitorInfoW, GetWindowRgnBox, MonitorFromWindow,
+        COMPLEXREGION, HDC, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST, SIMPLEREGION,
     };
     use windows::Win32::System::RemoteDesktop::{
         WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW,
@@ -208,6 +211,8 @@ mod win {
     /// A move or resize by hand that has not ended after this long (its end
     /// event lost) no longer counts: occlusion would stay off for good.
     const MOVE_LIMIT: Duration = Duration::from_secs(30);
+    /// The lock is read again after this long even with no desktop switch heard.
+    const LOCK_TTL: Duration = Duration::from_secs(10);
 
     thread_local! {
         static WALL: Cell<isize> = const { Cell::new(0) };
@@ -218,6 +223,10 @@ mod win {
         /// Location hooks on the processes whose windows cover the wall now: their
         /// windows restored, snapped or moved by a program raise no other event.
         static WATCHED: RefCell<HashMap<u32, HWINEVENTHOOK>> = RefCell::new(HashMap::new());
+        /// The window events this thread hears while the wall shows (`arm`).
+        static GLOBAL: RefCell<Vec<HWINEVENTHOOK>> = const { RefCell::new(Vec::new()) };
+        /// The session's lock, as last read and when: read again on a desktop switch or after LOCK_TTL.
+        static LOCKED: Cell<Option<(bool, Instant)>> = const { Cell::new(None) };
         /// The windows covering the wall now: a destroyed one has no ancestor left to check.
         static COVERS: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
     }
@@ -261,29 +270,6 @@ mod win {
     fn run(wall: isize, changed: Box<dyn Fn() + Send>) {
         WALL.with(|w| w.set(wall));
         CHANGED.with(|c| *c.borrow_mut() = Some(changed));
-        let hooks: Vec<HWINEVENTHOOK> = [
-            (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
-            (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
-            (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
-            (EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH),
-            // Destroy, show and hide are adjacent.
-            (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE),
-            (EVENT_OBJECT_STATECHANGE, EVENT_OBJECT_STATECHANGE),
-            (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
-        ]
-        .into_iter()
-        .map(|(min, max)| hook(min, max, 0))
-        // Moves of this app's own windows (Split moves the wall); every
-        // process's would wake this thread for each caret blink.
-        .chain([hook(
-            EVENT_OBJECT_LOCATIONCHANGE,
-            EVENT_OBJECT_LOCATIONCHANGE,
-            unsafe { GetCurrentProcessId() },
-        )])
-        .collect();
-        if hooks.iter().any(|h| h.is_invalid()) {
-            log::warn!("some window events will not reach the wall's occlusion watch; it still looks every second");
-        }
         let every = unsafe { SetTimer(None, 0, EVERY_MS, None) };
         look();
         let mut msg = MSG::default();
@@ -307,6 +293,47 @@ mod win {
         }
     }
 
+    /// Hook the window events while the wall shows (`on`), and none while it
+    /// is closed or minimized: no other window's events then wake this thread.
+    fn arm(on: bool) {
+        GLOBAL.with(|g| {
+            let mut g = g.borrow_mut();
+            if on == !g.is_empty() {
+                return;
+            }
+            if !on {
+                for h in g.drain(..) {
+                    let _ = unsafe { UnhookWinEvent(h) };
+                }
+                return;
+            }
+            g.extend(
+                [
+                    (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+                    (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
+                    (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
+                    (EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH),
+                    // Destroy, show and hide are adjacent.
+                    (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE),
+                    (EVENT_OBJECT_STATECHANGE, EVENT_OBJECT_STATECHANGE),
+                    (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
+                ]
+                .into_iter()
+                .map(|(min, max)| hook(min, max, 0))
+                // Moves of this app's own windows (Split moves the wall); every
+                // process's would wake this thread for each caret blink.
+                .chain([hook(
+                    EVENT_OBJECT_LOCATIONCHANGE,
+                    EVENT_OBJECT_LOCATIONCHANGE,
+                    unsafe { GetCurrentProcessId() },
+                )]),
+            );
+            if g.iter().any(|h| h.is_invalid()) {
+                log::warn!("some window events will not reach the wall's occlusion watch; it still looks every second");
+            }
+        });
+    }
+
     /// Look again soon, once for a burst of events.
     fn settle() {
         let id = SETTLE.with(Cell::get);
@@ -327,7 +354,7 @@ mod win {
         match kind {
             EVENT_SYSTEM_MOVESIZESTART => MOVING.with(|m| m.set(Some(Instant::now()))),
             EVENT_SYSTEM_MOVESIZEEND => MOVING.with(|m| m.set(None)),
-            EVENT_SYSTEM_DESKTOPSWITCH => {}
+            EVENT_SYSTEM_DESKTOPSWITCH => LOCKED.with(|l| l.set(None)),
             // The rest name a window: only a top-level one itself, not a caret, cursor or control.
             _ => {
                 let window = object == OBJID_WINDOW.0 && child == CHILDID_SELF as i32;
@@ -341,7 +368,8 @@ mod win {
                 }
             }
         }
-        if OCCLUDED.load(Ordering::Relaxed) {
+        // Covered, what may uncover it is looked at at once; a window moving goes in bursts.
+        if OCCLUDED.load(Ordering::Relaxed) && kind != EVENT_OBJECT_LOCATIONCHANGE {
             look();
         } else {
             settle();
@@ -350,8 +378,15 @@ mod win {
 
     /// Look at the wall now, and tell the app when that differs from before.
     fn look() {
+        let wall = HWND(WALL.with(Cell::get) as *mut _);
+        arm(unsafe { IsWindowVisible(wall) }.as_bool() && !unsafe { IsIconic(wall) }.as_bool());
+        let raised = SEEN_AT.load(Ordering::Relaxed);
         let (mut pids, mut hwnds) = (Vec::new(), Vec::new());
-        let now = is_covered(HWND(WALL.with(Cell::get) as *mut _), &mut pids, &mut hwnds);
+        let now = is_covered(wall, &mut pids, &mut hwnds);
+        // open_wall raised the wall while this looked: what it saw is already stale.
+        if SEEN_AT.load(Ordering::Relaxed) != raised {
+            return;
+        }
         follow(if now { &pids } else { &[] });
         COVERS.with(|c| *c.borrow_mut() = if now { hwnds } else { Vec::new() });
         if OCCLUDED.swap(now, Ordering::Relaxed) != now {
@@ -368,13 +403,8 @@ mod win {
     fn follow(pids: &[u32]) {
         WATCHED.with(|w| {
             let mut w = w.borrow_mut();
-            w.retain(|pid, h| {
-                let keep = pids.contains(pid);
-                if !keep {
-                    let _ = unsafe { UnhookWinEvent(*h) };
-                }
-                keep
-            });
+            // A hook that would not unhook stays listed, to be tried again.
+            w.retain(|pid, h| pids.contains(pid) || !unsafe { UnhookWinEvent(*h) }.as_bool());
             for &pid in pids {
                 if let std::collections::hash_map::Entry::Vacant(slot) = w.entry(pid) {
                     let h = hook(
@@ -413,7 +443,7 @@ mod win {
         {
             return false;
         }
-        if cloaked(wall) || locked() {
+        if cloaked(wall) || locked_now() {
             return true;
         }
         let Some(page) = page(wall) else {
@@ -488,6 +518,7 @@ mod win {
         f.popup = style & WS_POPUP.0 != 0;
         // The class only where it decides: a tool or popup window that may be the taskbar.
         f.taskbar = (f.tool || f.popup) && class(h) == "Shell_TrayWnd";
+        f.fullscreen = f.popup && !f.taskbar && fills_monitor(h);
         if !hides(&f) {
             return f;
         }
@@ -510,6 +541,23 @@ mod win {
         f
     }
 
+    /// Whether `h` covers all of the monitor it is on.
+    fn fills_monitor(h: HWND) -> bool {
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let monitor = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) };
+        let (Some(at), true) = (
+            frame(h),
+            unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool(),
+        ) else {
+            return false;
+        };
+        let m = info.rcMonitor;
+        at.x <= m.left && at.y <= m.top && at.right() >= m.right && at.bottom() >= m.bottom
+    }
+
     fn class(h: HWND) -> String {
         let mut buf = [0u16; 64];
         let n = unsafe { GetClassNameW(h, &mut buf) }.max(0) as usize;
@@ -527,6 +575,19 @@ mod win {
             )
         };
         got.is_ok() && v != 0
+    }
+
+    /// The session's lock, read again only after a desktop switch (a lock or
+    /// unlock raises one) or LOCK_TTL: each read is a call to another service.
+    fn locked_now() -> bool {
+        LOCKED.with(|l| match l.get() {
+            Some((on, at)) if at.elapsed() < LOCK_TTL => on,
+            _ => {
+                let on = locked();
+                l.set(Some((on, Instant::now())));
+                on
+            }
+        })
     }
 
     /// The session is locked: the lock screen hides the whole desktop. Read
@@ -844,6 +905,28 @@ mod tests {
                 ..plain
             }),
             "a cloaked taskbar"
+        );
+        let game = Facts {
+            popup: true,
+            fullscreen: true,
+            ..plain
+        };
+        assert!(hides(&game), "a full-screen popup: a game or a video");
+        assert!(
+            !hides(&Facts {
+                fullscreen: false,
+                ..game
+            }),
+            "a menu or tooltip"
+        );
+        assert!(
+            !hides(&Facts {
+                tool: true,
+                popup: false,
+                fullscreen: true,
+                ..plain
+            }),
+            "full screen counts for a popup only"
         );
     }
 }

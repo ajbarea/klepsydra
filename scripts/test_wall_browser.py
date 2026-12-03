@@ -967,14 +967,15 @@ def text_reads(wall, page, lane):
     behind the nameplate (AJ, 12-03), so the name, epithet and task hold their
     contrast over the brightest of what lies behind them, halo included, in
     frames across the loop: 3:1 for the large name, 4.5:1 for the rest
-    (WCAG 2.2, 1.4.3). The pill, and the lane's name and count above the card,
+    (WCAG 2.2, 1.4.3), each glyph ringed so what touches it is the plate; and
+    the smoke is really there behind the name. The pill, and the lane's name and count above the card,
     which step aside for him, lie over none of the loop: the decoded alpha
     under each stays near 0."""
     got = page.evaluate("""async (lane) => {
       const v = document.querySelector('video.loop'); const card = v.closest('.card'); v.pause();
       const top = card.getBoundingClientRect().top;
       const head = lane ? [...document.querySelectorAll('.lane-head')].find((h) => { const b = h.getBoundingClientRect().bottom; return b <= top + 1 && b > top - 120; }) : null;
-      const boxes = [...card.querySelectorAll('header .pill'), ...(head ? head.querySelectorAll('.lane-name, .lane-count') : [])];
+      const boxes = [...card.querySelectorAll('header .pill, header .name, header .epithet, header .task'), ...(head ? head.querySelectorAll('.lane-name, .lane-count') : [])];
       const c = Object.assign(document.createElement('canvas'), { width: v.videoWidth, height: v.videoHeight });
       const g = c.getContext('2d', { willReadFrequently: true });
       const out = Object.fromEntries(boxes.map((b) => [b.className, 0]));
@@ -992,9 +993,12 @@ def text_reads(wall, page, lane):
         }
       }
       return out; }""", lane)
+    plate = {k: got.pop(k, None) for k in ("name", "epithet", "task")}
     want = 3 if lane else 1
     what = "the lane's name and count or " if lane else ""
     wall.check(len(got) == want and max(got.values()) <= 24, f"nothing of him or his smoke under {what}the pill (alpha under each, of 255)", got)
+    # AJ, 12-03: the smoke is not cut off at the nameplate; it rises on behind the name.
+    wall.check(all(v is not None for v in plate.values()) and plate["name"] >= 64, "his smoke rises on behind the nameplate, not cut off at it (alpha under each, of 255)", plate)
     # The nameplate: where each box's glyphs lie (drawn magenta, with no shadow and no loop), then
     # (in its box and 3 px around it, where a box that clips its own shadow would cut the ring)
     # in each frame the brightest pixel touching their strokes: a neighbour of a pixel the glyph
