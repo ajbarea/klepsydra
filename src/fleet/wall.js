@@ -898,7 +898,7 @@ function paintBand(el, c) {
     figure.removeAttribute("src");
     for (const prop of ["--head-x", "--head-y"]) el.style.removeProperty(prop);
   }
-  paintLoop(el, c);
+  paintLoop(el, look, c);
   const marks = el.querySelector(".marks");
   const key = `${c.marks.kinds.join(" ")}|${c.marks.more}`;
   if (marks.dataset.key !== key) {
@@ -917,28 +917,23 @@ function paintBand(el, c) {
   else marks.style.removeProperty("--crew");
 }
 
-// A character with an idle loop (#388) plays it in a column down the card's
-// left edge, the button that opens the portrait there; the header's figure
-// button stands in for it in compact density (wall.css). The phone wall shows
-// the loop's first frame only.
-function paintLoop(el, c) {
-  const col = el.querySelector(".loop-col");
-  col.hidden = !c.loop;
+// A character with an idle loop (#388) rises from behind its card in the
+// figure's place: a cut-out on a VP9 video with alpha, which Chromium (WebView2)
+// draws. Elsewhere, and on the phone wall, the loop's first frame stands still.
+const drawsAlpha = typeof navigator.userAgentData === "object" && navigator.userAgentData !== null;
+function paintLoop(el, look, c) {
+  let video = look.querySelector("video.loop");
   if (!c.loop) {
-    const video = col.querySelector("video");
     if (video) {
       loops.drop(video);
       video.remove();
     }
-    for (const prop of ["--loop-x", "--loop-y"]) el.style.removeProperty(prop);
     return;
   }
-  col.dataset.id = c.id;
-  col.setAttribute("aria-label", `View ${c.name}'s portrait`);
-  const video = col.querySelector("video") ?? col.appendChild(loopVideo());
-  setLoop(video, c.loop, !served);
-  ["--loop-x", "--loop-y"].forEach((prop, i) => el.style.setProperty(prop, c.loop.head[i]));
-  if (!served) loops.watch(video); // after the class: a card that just turned dim rests its loop
+  video ??= look.appendChild(loopVideo());
+  setLoop(video, c.loop, !served && drawsAlpha);
+  ["--head-x", "--head-y"].forEach((prop, i) => el.style.setProperty(prop, c.loop.head[i])); // the waves ride the loop's head
+  if (!served && drawsAlpha) loops.watch(video); // after the class: a card that just turned dim rests its loop
 }
 
 // One arc per piece of background work, drawn for the density on screen.
@@ -1169,7 +1164,7 @@ function refillPortrait() {
 portrait.addEventListener("close", () => {
   const card = [...wall.children].find((el) => el.dataset.key === openedFrom);
   openedFrom = null;
-  [card?.querySelector(".loop-col"), card?.querySelector(".look"), wall, emptyTitle].find(usable)?.focus();
+  [card?.querySelector(".look"), wall, emptyTitle].find(usable)?.focus();
 });
 // A click on the backdrop lands on the dialog itself; its content fills the rest.
 portrait.addEventListener("click", (e) => {
@@ -1415,7 +1410,7 @@ wall.addEventListener("click", (e) => {
     drawer.open(chip.dataset.id, chip);
     return;
   }
-  const look = e.target.closest(".look, .loop-col");
+  const look = e.target.closest(".look");
   if (look) {
     showPortrait(look.dataset.id);
     return;

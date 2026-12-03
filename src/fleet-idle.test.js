@@ -131,13 +131,16 @@ test("#388: a loop starts under reduced motion never, and one whose card left is
   assert.deepEqual([loops.size, observed.has(v)], [0, false], "and is no longer watched");
 });
 
-test("#388: the loop files carry no sound track", () => {
+test("#388: the loop is VP9 with alpha and no sound track, its poster a cut-out", () => {
   const faces = new URL("./fleet/faces/kourai/", import.meta.url);
-  // An MP4 audio track has a "soun" handler; a WebM one an "A_" codec id (Matroska).
-  const mp4 = readFileSync(new URL("hephaestus-idle.mp4", faces));
-  assert.ok(mp4.includes("vide") && !mp4.includes("soun"), "mp4: video only");
+  // A WebM audio track has an "A_" codec id (Matroska); VP9's alpha rides in BlockAdditions, flagged ALPHA_MODE (0x53C0) = 1.
   const webm = readFileSync(new URL("hephaestus-idle.webm", faces));
-  assert.ok(webm.includes("V_VP9") && !/A_(OPUS|VORBIS|AAC|MPEG)/.test(webm.toString("latin1")), "webm: VP9 only");
+  assert.ok(webm.includes("V_VP9") && !/A_(OPUS|VORBIS|AAC|MPEG)/.test(webm.toString("latin1")), "VP9 only");
+  assert.ok(webm.includes(Buffer.from([0x53, 0xc0, 0x81, 0x01])), "alpha");
+  // A WebP with alpha is VP8X with the alpha flag (0x10), or lossless VP8L.
+  const webp = readFileSync(new URL("hephaestus-idle.webp", faces));
+  const kind = webp.toString("latin1", 12, 16);
+  assert.ok((kind === "VP8X" && (webp[20] & 0x10) !== 0) || kind === "VP8L", `poster with alpha (${kind})`);
 });
 
 test("#388: a loop that cannot start is said once and tried no more; a pause that cut its start is not a failure", async () => {

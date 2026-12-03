@@ -27,8 +27,9 @@ export function loopVideo(doc = document) {
 }
 
 /**
- * Point `v` at `loop` (model.js idleLoop): its poster always, its sources only
- * when `sources` (the phone wall serves no video, so shows the poster).
+ * Point `v` at `loop` (model.js idleLoop): its poster always, its source only
+ * when `sources`: the phone wall serves no video, and an engine that may not
+ * draw VP9's alpha (WebKit: Safari, WebKitGTK) shows the poster.
  * Unchanged, it is left alone: a repaint must not restart the loop.
  */
 export function setLoop(v, loop, sources) {
@@ -39,10 +40,7 @@ export function setLoop(v, loop, sources) {
   const doc = v.ownerDocument;
   v.replaceChildren(
     ...(sources
-      ? [
-          Object.assign(doc.createElement("source"), { src: loop.webm, type: 'video/webm; codecs="vp9"' }),
-          Object.assign(doc.createElement("source"), { src: loop.mp4, type: "video/mp4" }),
-        ]
+      ? [Object.assign(doc.createElement("source"), { src: loop.webm, type: 'video/webm; codecs="vp9"' })]
       : []),
   );
   v.load(); // new sources: back to the poster, nothing fetched until play()

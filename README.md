@@ -983,20 +983,23 @@ the head. A medallion keeps its round portrait and ring on the band. A new
 card's figure steps in and its light rises, once, unless the system asks for
 reduced motion, and a line ("NAME has arrived!") announces it once. Compact keeps the round portrait (64 px) and its ring.
 
-A character with an idle loop (Hephaestus, so far) stands instead in a column
-down the Comfortable card's left edge and breathes: a 2.6 s muted video that
-returns to its first frame, melted into the card by a gradient. It plays only
+A character with an idle loop (Hephaestus, so far) breathes in their figure's
+place: a 2.6 s muted cut-out video (VP9 with alpha) that rises over the card's
+top edge and leans past its left border, the forge's smoke and embers drifting
+up over the band and the wall, and returns to its first frame. It plays only
 while the card is on screen, the wall is shown and not minimized, and the card
 is not dimmed; otherwise it holds its first frame, as it does under reduced
-motion, where it never loads. Compact and the phone wall show the still. A loop
-is three files beside the character's faces (`-idle.webm`, `-idle.mp4` and
-`-idle.webp`, the first frame) and an `"idle": [x, y]` in its theme entry,
-where its head sits in the loop's frame, for the speaking waves.
+motion, where it never loads. Compact keeps the round portrait; the phone wall
+and engines that do not draw VP9's alpha (WebKit) show the first frame. A loop
+is two files beside the character's faces (`-idle.webm` and `-idle.webp`, its
+first frame), made by `scripts/idle/key.py` and `scripts/idle/compose.py`, and
+an `"idle": [x, y]` in its theme entry, where its head sits in the loop's
+frame, for the speaking waves.
 
-Click a character's figure or loop (in Compact, their face), or press Enter or
-Space on it, to open their whole portrait with their name, epithet and voice.
-Escape, Close or a click outside closes it, and focus goes back to the figure
-or loop, or to the wall if the card has left.
+Click a character's figure (in Compact, their face), or press Enter or Space
+on it, to open their whole portrait with their name, epithet and voice.
+Escape, Close or a click outside closes it, and focus goes back to the figure,
+or to the wall if the card has left.
 
 The portraits are files in `src/fleet/faces`, each listed in `LICENSES.json`,
 and `scripts/cut-portraits.py` cuts them: ten from kourai-khryseai, six from

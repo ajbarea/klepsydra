@@ -1,34 +1,30 @@
 # IMPL: feat/idle-loop-388 (klepsydra#388, first slice)
 
 ## Slice
-Hephaestus's wall card plays his idle loop (Google Vids take 1, lit; kourai-khryseai#303) in a
-column down the card's left edge; every other character keeps its still. A loop is theme data
-(`"idle": [x, y]`, the head in the loop's frame) plus three files beside the face files.
+Hephaestus's wall card plays his idle loop: a cut-out (VP9 with alpha) standing where his figure
+does, rising over the card's top edge and past its left border, smoke and embers drifting over
+the band and the wall (AJ 12-03: the first, opaque column version read as caged). Every other
+character keeps its still. A loop is theme data (`"idle": [x, y]`, the head in the loop's frame)
+plus two files beside the face files, made by `scripts/idle/key.py` + `compose.py`.
 
 ## Done
-- Assets: `src/fleet/faces/kourai/hephaestus-idle.{webm,mp4,webp}` from kourai eacd338
-  `loops/heph-idle-take1-lit-tall.mp4` (sha256 eb4ff534...), start moved to frame 32 (eyes open),
-  384x640. Licences in `faces/LICENSES.json`.
-- `model.js idleLoop`, `idle.js` (play rule + controller), `wall.js paintLoop`, `wall.css` has-loop block.
-- Tests: fleet-idle (rule, controller, no audio track), model, theme, style, guards (muted play
-  exception), phone allow-list, browser `idle_loop` + `portrait_dialog`.
+- Assets from kourai eacd338 `loops/heph-idle-take1-square.mp4` (un-lit, grey 55 backdrop): keyed,
+  start moved to frame 32 (eyes open), cropped hair to band foot, embers + one burst baked in
+  (periodic, seamless), 538x344. Scripts reproduce the shipped frames byte for byte.
+- `idle.js` (play rule, controller, no-source detection), `wall.js paintLoop` (video in `.look`,
+  sources only on Chromium), `wall.css` has-loop block, `fleet.rs page_shown` (WebView2 page
+  hidden with its window: close, minimize, restore).
+- Measured (column version): hidden wall 14-16% -> 2.1% of a core after page_shown.
 
 ## Deferred findings (ledger)
-- Speaking waves draw over the opaque video, crossing Heph's face (class: none, design). The figure
-  hid them behind a cut-out; a loop card has no behind. AJ judges at 1920; a speaking state belongs to #388's later slices.
-- Phone wall shows the poster only: phone.rs serves no webm/mp4 and has no Range on assets, which
-  Safari needs for media. Later slice of #388.
-
-## Round 1 (fixed in 935cf31)
-- Light scheme: scrim faded to the light card beside the dark band (unmirrored-parallel-guard) -> band-height layer to --plate-bg; pixel check in `idle_loop`.
-- Slim ended card name cut further -> column 104 px on slim cards.
-- play() failure was silent -> logged once (not AbortError).
+- Phone wall shows the poster only: phone.rs serves no webm and has no Range on assets.
+- A visible hammer strike needs a new generated clip (Vids/Veo with AJ's account); this pass
+  adds baked embers and a spark burst instead.
 
 ## Next
-- Windows builds: base (main) and this branch; CPU per process type at 1920, wall shown/hidden.
-- Live check in the installed app at 1920 (screenshot + recording to fleet-briefing/shots/2026-12-03/).
-- Review loop (elenchus), PR, merge, deploy.
+- Rebuild, re-measure (shown, minimized, hidden), install, live shots 1920 both schemes + phone 390.
+- Fresh review round on the redesign, PR, merge, deploy (`make install-fleet` for the cast copy).
 
 ## Verify
-- `node --test src/*.test.js`, `npm run -s lint`
-- `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py idle_loop portrait_dialog`
+- `node --test src/*.test.js`, `npm run -s lint`, `uvx ruff check scripts/`
+- `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py idle_loop portrait_dialog comfortable_fits band_clear`

@@ -1,0 +1,132 @@
+"""Heph rising from the card's band (klepsydra#388), from the keyed square loop (key.py).
+
+Its start moves to an eyes-open frame; the crop runs from his hair to the band's foot, where the
+card's body covers him, and wide enough on the right for the forge's smoke. Embers and one spark
+burst rise past the card's top edge, all periodic in the loop's 62 frames so the loop stays
+seamless; smoke and embers fade out above the nameplate. Then encode, as in the PR:
+
+    uv run --no-project --with numpy --with pillow python -I compose.py KEYED/ OUT/
+    ffmpeg -framerate 24 -i OUT/%03d.png -c:v libvpx-vp9 -pix_fmt yuva420p -b:v 0 -crf 30 \
+      -auto-alt-ref 0 -g 62 -row-mt 1 -an hephaestus-idle.webm
+"""
+
+import math
+import pathlib
+import sys
+import numpy as np
+from PIL import Image, ImageFilter
+
+SRC, DST = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+N, START = 62, 32  # loop length; eyes-open first frame
+X0, Y0, EDGE = 120, 40, 373  # crop left and top; the band's foot in the source frame
+W = 640 - X0
+OUT_W, OUT_H = 538, 344  # 2x the 269 x 172 css box (the figure slot is 172 tall)
+# Crop coordinates where the nameplate begins: smoke and embers fade out past both.
+TEXT_X, TEXT_Y = 360, 140
+rng = np.random.default_rng(388)
+
+
+def ember_layer(f):
+    """RGBA float layer in source coordinates (640 x EDGE-Y0)."""
+    h = EDGE - Y0
+    pts = []
+    for e in EMBERS:
+        age = (f - e["born"]) % N
+        if age >= e["life"]:
+            continue
+        t = age / e["life"]
+        y = e["y0"] - e["v"] * age
+        x = (
+            e["x"]
+            + e["drift"] * age
+            + e["sway"] * math.sin(2 * math.pi * (age / e["life"]) + e["ph"])
+        )
+        a = e["a"] * min(1.0, 4 * t) * (1 - t) ** 1.2
+        pts.append((x, y, e["r"], a, e["hot"], None))
+    for s in SPARKS:
+        age = (f - BURST) % N
+        if age >= s["life"]:
+            continue
+        t = age / s["life"]
+        x = s["x0"] + s["vx"] * age
+        y = BY + s["vy"] * age + 0.5 * 0.8 * age * age
+        px, py = (
+            s["x0"] + s["vx"] * max(age - 1.6, 0),
+            BY + s["vy"] * max(age - 1.6, 0) + 0.4 * max(age - 1.6, 0) ** 2,
+        )
+        pts.append((x, y, s["r"], (1 - t) ** 1.5, 1.0, (px, py)))
+    img = Image.new("RGBA", (W, h))
+    glow = Image.new("RGBA", (W, h))
+    from PIL import ImageDraw
+
+    dc, dg = ImageDraw.Draw(img), ImageDraw.Draw(glow)
+    for x, y, r, a, hot, tail in pts:
+        if y < -10 or y > h + 10:
+            continue
+        col = (255, int(150 + 90 * hot), int(40 + 120 * hot**2))
+        if tail:
+            dc.line([tail, (x, y)], fill=col + (int(255 * a),), width=max(1, int(r)))
+        dc.ellipse([x - r, y - r, x + r, y + r], fill=col + (int(255 * a),))
+        g = r * 4
+        dg.ellipse([x - g, y - g, x + g, y + g], fill=(255, 130, 30, int(170 * a)))
+    glow = glow.filter(ImageFilter.GaussianBlur(6))
+    out = Image.alpha_composite(glow, img)
+    return out
+
+
+EMBERS = [
+    dict(
+        born=int(rng.integers(0, N)),
+        life=int(rng.integers(34, 56)),
+        x=float(rng.uniform(250, 515)),
+        y0=float(rng.uniform(180, 215)),
+        v=float(rng.uniform(3.4, 5.4)),
+        drift=float(rng.uniform(-0.6, 0.3)),
+        sway=float(rng.uniform(4, 12)),
+        ph=float(rng.uniform(0, 6.28)),
+        r=float(rng.uniform(2.4, 4.0)),
+        a=float(rng.uniform(0.75, 1.0)),
+        hot=float(rng.uniform(0.2, 1.0)),
+    )
+    for _ in range(20)
+]
+BURST, BY = 18, 200
+SPARKS = []
+for _ in range(22):
+    ang = math.radians(rng.uniform(-135, -45))
+    sp = rng.uniform(11, 21)
+    SPARKS.append(
+        dict(
+            x0=float(rng.uniform(330, 400)),
+            vx=float(sp * math.cos(ang)),
+            vy=float(sp * math.sin(ang)),
+            life=int(rng.integers(12, 20)),
+            r=float(rng.uniform(2.2, 3.4)),
+        )
+    )
+assert all(BURST + s["life"] < N for s in SPARKS)
+
+h = EDGE - Y0
+yy = np.arange(h, dtype=np.float32)[:, None]
+xx = np.arange(W, dtype=np.float32)[None, :]
+shade = (
+    1 - 0.42 * np.clip((yy - (h - 30)) / 30, 0, 1) ** 1.5
+)  # the card's body shades him where he passes behind it
+clear = 1 - np.clip((xx - TEXT_X) / 12, 0, 1) * np.clip(
+    (yy - TEXT_Y) / 20, 0, 1
+)  # nothing over the nameplate
+clear *= (
+    np.clip(xx / 48, 0, 1) ** 1.3
+)  # his arm, past the card's left border, melts into the wall: no hard cut
+DST.mkdir(exist_ok=True)
+for i in range(N):
+    src = np.asarray(Image.open(SRC / f"{(START + i) % N + 1:03d}.png")).astype(
+        np.float32
+    )[Y0:EDGE, X0:]
+    src[..., :3] *= shade[..., None]
+    fig = Image.fromarray(src.round().clip(0, 255).astype(np.uint8), "RGBA")
+    frame = np.asarray(Image.alpha_composite(fig, ember_layer(i))).astype(np.float32)
+    frame[..., 3] *= clear
+    frame = Image.fromarray(frame.round().astype(np.uint8), "RGBA")
+    frame.resize((OUT_W, OUT_H), Image.LANCZOS).save(DST / f"{i:03d}.png")
+print("ok", N, "frames", OUT_W, "x", OUT_H)

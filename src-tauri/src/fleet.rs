@@ -495,9 +495,13 @@ pub async fn open_wall(app: AppHandle, focus: String) -> Result<(), String> {
             page_shown(&handle, false);
         }
         // Minimized and restored, by hand, by the taskbar or by Split.
-        tauri::WindowEvent::Resized(_) => {
-            let seen =
-                handle.is_visible().unwrap_or(true) && !handle.is_minimized().unwrap_or(false);
+        // Windows reports a minimize as a resize to 0 x 0, which is read first:
+        // is_minimized can still say false while the event is handled.
+        tauri::WindowEvent::Resized(size) => {
+            let seen = size.width > 0
+                && size.height > 0
+                && handle.is_visible().unwrap_or(true)
+                && !handle.is_minimized().unwrap_or(false);
             page_shown(&handle, seen);
         }
         _ => {}

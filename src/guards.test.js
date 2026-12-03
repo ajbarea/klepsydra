@@ -296,7 +296,7 @@ test("only Ping and a card's reply button make a sound", () => {
   // A card's idle loop (#388) plays a video it made muted, and nothing else in its module sounds.
   const idle = read(IDLE);
   assert.equal(idle.match(/\.play\(/g).length, 1, "one play call, the loop's");
-  assert.equal(idle.match(/createElement\(/g).length, 3, "the loop's video and its two sources");
+  assert.equal(idle.match(/createElement\(/g).length, 2, "the loop's video and its source");
   assert.match(idle, /const v = doc\.createElement\("video"\);\n.*\n\s*v\.muted = true;\n\s*v\.defaultMuted = true;/);
   assert.deepEqual(makesSound(idle.replace(/\.play\(/, "")), [], `${IDLE}, its play call aside`);
   assert.doesNotMatch(read("src/fleet/wall.js"), /createElement\(\s*["']video["']/, "the wall's videos are idle.js's loopVideo");

@@ -838,8 +838,8 @@ def drawer_follows_snapshots(wall):
     page.close()
 
 
-# A card's visible portrait button: its idle loop's column (#388), else its figure, or in Compact its face.
-OPENER = ".card :is(.loop-col, .look):visible"
+# A card's visible portrait button: its figure (or idle loop, #388), or in Compact its face.
+OPENER = ".card .look:visible"
 
 
 def comfortable(wall, width, cards):
@@ -860,11 +860,9 @@ def portrait_dialog(wall):
       focus: document.activeElement.id || document.activeElement.className,
       name: document.getElementById('portrait-name').textContent,
     })"""
-    # A card with an idle loop opens it from the loop's column (#388), any other from its figure.
     look = page.locator(OPENER).first
     who = look.get_attribute("aria-label")
     opener = look.get_attribute("class")
-    wall.check(opener == "loop-col", "Hephaestus's card, first, opens its portrait from the loop", opener)
     for key, closer in [("Enter", "Escape"), ("Space", "close"), ("click", "backdrop")]:
         if key == "click":
             look.click()
@@ -903,16 +901,15 @@ def portrait_dialog(wall):
 # Each idle loop on the wall (#388): its state, its card, and where it and the speaking waves sit.
 LOOPS = """() => [...document.querySelectorAll('.card')].filter((c) => c.querySelector('video.loop')).map((c) => {
   const v = c.querySelector('video.loop');
-  const els = [c, c.querySelector('.loop-col'), v, c.querySelector('.portrait')];
-  const [card, col, vid, face] = els.map((e) => e.getBoundingClientRect());
+  const [card, vid, face] = [c, v, c.querySelector('.portrait')].map((e) => e.getBoundingClientRect());
+  const name = c.querySelector('.name');
   return {
     key: c.dataset.key, paused: v.paused, t: v.currentTime, ready: v.readyState, muted: v.muted, loop: v.loop,
-    src: v.currentSrc.split('/').pop(), poster: v.poster.split('/').pop(), shown: els[1].checkVisibility(),
+    src: v.currentSrc.split('/').pop(), poster: v.poster.split('/').pop(), shown: v.checkVisibility(),
     autoplay: v.hasAttribute('autoplay'), preload: v.getAttribute('preload'),
-    col: [col.left - card.left, col.top - card.top, col.width, col.height, card.height],
-    vid: [vid.width, vid.height],
-    head: [face.left + face.width / 2 - col.left, face.top + face.height / 2 - col.top],
-    look: c.querySelector('.look').checkVisibility(),
+    over: card.top - vid.top, past: card.left - vid.left, below: vid.bottom - card.top, vid: [vid.width, vid.height],
+    head: [face.left + face.width / 2 - vid.left, face.top + face.height / 2 - vid.top],
+    figure: c.querySelector('.figure').checkVisibility(), nameWhole: name.scrollWidth <= name.clientWidth,
   };
 })"""
 
@@ -939,11 +936,13 @@ def pixel(page, x, y):
 
 
 def idle_loop(wall):
-    """#388: Hephaestus's card plays his idle loop, muted, in a column down
-    its left edge, and only his; it rests (its first frame, the poster) when
-    the page is hidden, the card is off screen, in compact density, or the
-    reader asks for less motion, where it never even loads; it keeps playing
-    past its loop point; another theme takes it away."""
+    """#388: Hephaestus's card plays his idle loop, muted, a cut-out standing
+    where his figure does: over the card's top edge and past its left
+    border, with no box around him; only his card has one. It rests on its
+    first frame, the poster, when the page is hidden, the card is off screen,
+    in compact density, or the reader asks for less motion, where it never
+    even loads; it keeps playing past its loop point; a missing source is said
+    once; another theme takes it away."""
     page = comfortable(wall, 1920, 8)
     page.wait_for_function("document.querySelector('video.loop')?.currentTime > 0.3")
     got = page.evaluate(LOOPS)
@@ -952,14 +951,19 @@ def idle_loop(wall):
     others = page.evaluate("[...document.querySelectorAll('.card:not(.has-loop).has-figure .figure')].filter((f) => f.checkVisibility() && f.complete && f.naturalWidth > 0).length")
     wall.check(others == 7, "every other character keeps its still figure", others)
     wall.check(not h["paused"] and h["muted"] and h["loop"] and h["src"] == "hephaestus-idle.webm" and h["poster"] == "hephaestus-idle.webp"
-               and not h["autoplay"] and h["preload"] == "none", "it plays muted and looping, started by play(), never autoplay", h)
-    x, y, w, ht, card_h = h["col"]
-    wall.check(x <= 2 and y <= 2 and abs(w - 136) < 0.5 and abs(ht - (card_h - y * 2)) <= 2 and not h["look"],
-               "the column runs down the card's left edge, the figure button giving way to it", h["col"])
-    wall.check(abs(h["vid"][0] - 136) < 0.5 and abs(h["vid"][1] - 136 * 5 / 3) < 0.5, "the video keeps its 3:5 frame at the column's width", h["vid"])
+               and not h["autoplay"] and h["preload"] == "none" and not h["figure"], "it plays muted and looping in the figure's place, started by play(), never autoplay", h)
+    wall.check(h["over"] >= 50 and h["past"] >= 20 and abs(h["vid"][0] / h["vid"][1] - 538 / 344) < 0.01,
+               "it rises over the card's top edge and leans past its left border, at the loop's own aspect", [h["over"], h["past"], h["vid"]])
     cast = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["idle"]
-    want = [cast[0] * 136, cast[1] * 136 * 5 / 3]
-    wall.check(all(abs(a - b) < 1 for a, b in zip(h["head"], want)), "the speaking waves sit on his head in the loop", [h["head"], want])
+    want = [cast[0] * h["vid"][0], cast[1] * h["vid"][1]]
+    # Within the band's 2 px rule, as a still figure's waves are.
+    wall.check(all(abs(a - b) <= 2.5 for a, b in zip(h["head"], want)), "the speaking waves sit on his head in the loop", [h["head"], want])
+    # No box: a clear corner of the loop, over the wall above the card, is the wall's own colour.
+    box = page.evaluate("""() => { const v = document.querySelector('video.loop').getBoundingClientRect();
+      return { x: Math.round(v.right - 6), y: Math.round(v.top + 4), far: 3 }; }""")
+    near = lambda a, b: max(abs(p - q) for p, q in zip(a, b)) <= 6  # noqa: E731
+    corner, wall_bg = pixel(page, box["x"], box["y"]), pixel(page, box["far"], box["y"])
+    wall.check(near(corner, wall_bg) and sum(wall_bg) > 600, "light: no box around him, the light wall shows through", [corner, wall_bg])
     # Past the loop point it keeps going: the clock wraps back and the video never stalls.
     seen = page.evaluate("""() => new Promise((done) => { const v = document.querySelector('video.loop'); let last = v.currentTime, wraps = 0, frames = 0;
       const step = () => { frames++; if (v.currentTime < last) wraps++; last = v.currentTime; if (performance.now() - t0 > 6000) done({ wraps, frames, paused: v.paused }); else v.requestVideoFrameCallback(step); };
@@ -976,36 +980,28 @@ def idle_loop(wall):
     page.evaluate("[...document.querySelectorAll('.card')].at(-1).scrollIntoView({ block: 'end' })")
     page.wait_for_timeout(SETTLE_MS)
     off = page.evaluate(LOOPS)[0]
-    top = page.evaluate("document.querySelector('.card.has-loop').getBoundingClientRect().bottom")
-    wall.check(top < 0 and off["paused"], "off screen it rests", [top, off])
-    page.evaluate("document.querySelector('.card.has-loop').scrollIntoView({ block: 'start' })")
+    bottom = page.evaluate("document.querySelector('.card.has-loop video.loop').getBoundingClientRect().bottom")
+    wall.check(bottom < 0 and off["paused"], "off screen it rests", [bottom, off])
+    page.evaluate("document.querySelector('.card.has-loop').scrollIntoView({ block: 'end' })")
     page.wait_for_function("!document.querySelector('video.loop').paused")
     # Another theme takes the loop away.
-    page.evaluate("document.querySelector('.card.has-loop .loop-col').focus()")
     open_gear(page)
     page.select_option("#theme", "professions")
     page.wait_for_timeout(SETTLE_MS)
-    gone = page.evaluate("[document.querySelectorAll('video').length, document.querySelectorAll('.card.has-loop').length, document.querySelectorAll('.loop-col:not([hidden])').length]")
-    wall.check(gone == [0, 0, 0], "another theme has no loop and no column", gone)
+    gone = page.evaluate("[document.querySelectorAll('video').length, document.querySelectorAll('.card.has-loop').length]")
+    wall.check(gone == [0, 0], "another theme has no loop", gone)
     page.close()
-    # Compact: the round portrait, the loop at rest.
-    page = wall.open(1920, 1000, 16)
-    pick(page, ".density label:has([value=compact])")
-    page.wait_for_timeout(SETTLE_MS)
-    c = page.evaluate(LOOPS)[0]
-    wall.check(not c["shown"] and c["paused"] and c["look"], "compact keeps the round portrait; the loop rests", c)
-    page.close()
-    # A slim card (done) narrows the column to 104 px, so its name keeps room.
+    # A slim card (done) shrinks him with its figure, and its name keeps its room.
     page = comfortable(wall, 1920, 8)
-    slim = page.evaluate("""() => { const c = document.querySelector('.card.has-loop'); c.classList.add('tone-done');
-      const name = c.querySelector('.name'); return [c.querySelector('.loop-col').getBoundingClientRect().width, name.scrollWidth <= name.clientWidth]; }""")
-    wall.check(slim == [104, True], "a slim card narrows the column and keeps the whole name", slim)
+    page.evaluate("document.querySelector('.card.has-loop').classList.add('tone-done')")
+    page.wait_for_timeout(100)
+    slim = page.evaluate(LOOPS)[0]
+    wall.check(abs(slim["vid"][1] - 84) < 0.5 and slim["nameWhole"], "a slim card shrinks him to its figure's 84 px and keeps the whole name", slim)
     page.close()
-    # A loop with no playable source (missing files, no codec) shows its poster and says so, once.
+    # A loop with no playable source (missing file, no codec) shows its poster and says so, once.
     page = wall.browser.new_page(viewport={"width": 1920, "height": 1000})
     watch(page)
     page.route("**/*-idle.webm", lambda r: r.abort())
-    page.route("**/*-idle.mp4", lambda r: r.abort())
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=4")
     page.wait_for_function("document.querySelector('video.loop')?.dataset.broken !== undefined")
     page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -1014,17 +1010,22 @@ def idle_loop(wall):
     nosrc = page.evaluate(LOOPS)[0]
     wall.check(len(said) == 1 and "no playable source" in said[0] and nosrc["paused"], "no playable source: paused on its poster, said once", [said, nosrc["paused"]])
     page.close()
-    # Light scheme: beside the band, which stays dark, the column melts into the band, below it into the light card.
-    page = wall.browser.new_page(viewport={"width": 1920, "height": 1000}, color_scheme="light")
+    # Dark scheme: still no box, over the dark wall.
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1000}, color_scheme="dark")
     watch(page)
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=4")
     page.wait_for_function("document.querySelector('video.loop')?.currentTime > 0.2")
-    box = page.evaluate("""() => { const [c, h] = ['.card.has-loop .loop-col', '.card.has-loop header'].map((s) => document.querySelector(s).getBoundingClientRect());
-      return { x: c.right - 1, band: h.top + h.height / 2, body: h.bottom + 40, after: h.left + 6 }; }""")
-    edge, band = pixel(page, box["x"], box["band"]), pixel(page, box["after"], box["band"])
-    below, card = pixel(page, box["x"], box["body"]), pixel(page, box["after"], box["body"])
-    near = lambda a, b: max(abs(p - q) for p, q in zip(a, b)) <= 24  # noqa: E731
-    wall.check(near(edge, band) and near(below, card), "light scheme: the column's edge meets the dark band and the light card without a stripe", [edge, band, below, card])
+    box = page.evaluate("""() => { const v = document.querySelector('video.loop').getBoundingClientRect();
+      return { x: Math.round(v.right - 6), y: Math.round(v.top + 4), far: 3 }; }""")
+    corner, wall_bg = pixel(page, box["x"], box["y"]), pixel(page, box["far"], box["y"])
+    wall.check(near(corner, wall_bg) and sum(wall_bg) < 150, "dark: no box around him, the dark wall shows through", [corner, wall_bg])
+    page.close()
+    # Compact: the round portrait, the loop at rest.
+    page = wall.open(1920, 1000, 16)
+    pick(page, ".density label:has([value=compact])")
+    page.wait_for_timeout(SETTLE_MS)
+    c = page.evaluate(LOOPS)[0]
+    wall.check(not c["shown"] and c["paused"], "compact keeps the round portrait; the loop rests", c)
     page.close()
     # Reduced motion: the poster, and nothing loaded.
     page = wall.browser.new_page(viewport={"width": 1920, "height": 2400}, reduced_motion="reduce")
@@ -1033,8 +1034,9 @@ def idle_loop(wall):
     pick(page, ".density label:has([value=comfortable])")
     page.wait_for_timeout(SETTLE_MS + 1000)
     r = page.evaluate(LOOPS)[0]
-    fetched = [u for u in page.seen["asked"] if u.endswith((".webm", ".mp4"))]
-    wall.check(r["shown"] and r["paused"] and r["ready"] == 0 and r["t"] == 0 and not fetched, "reduced motion shows the still and loads no video", [r, fetched])
+    fetched = [u for u in page.seen["asked"] if u.endswith(".webm")]
+    wall.check(r["shown"] and r["paused"] and r["ready"] == 0 and r["t"] == 0 and r["over"] >= 50 and not fetched,
+               "reduced motion shows the still pose, already out of the frame, and loads no video", [r, fetched])
     page.close()
 
 
@@ -1207,7 +1209,7 @@ def band_clear(wall):
             const text = [...card.querySelectorAll('header .name, header .epithet, header .task, header .pill')].filter(shown);
             // The portrait's waves reach 12/80 of it past its edge; the aura only clips them.
             const grow = (r, by) => ({ left: r.left - by, right: r.right + by, top: r.top - by, bottom: r.bottom + by });
-            for (const el of ['.look', '.loop-col', '.marks', '.portrait']) {
+            for (const el of ['.look', '.marks', '.portrait']) {
               const e = card.querySelector(el);
               if (!shown(e)) continue;
               const box = e.getBoundingClientRect();
@@ -1287,9 +1289,10 @@ FITS = """() => {
   const cards = [...wall.querySelectorAll(':scope > .card')];
   const rows = [...new Set(cards.map((c) => Math.round(c.getBoundingClientRect().top)))].sort((a, b) => a - b);
   // Each figure breaks its card's top edge, and stays clear of the bar and of the row above.
-  // An idle loop's column stands inside its card instead (#388).
-  const breakout = cards.filter((c) => c.classList.contains('has-figure') && c.querySelector('.figure').checkVisibility()).map((c) => {
-    const [card, fig] = [c, c.querySelector('.figure')].map((e) => e.getBoundingClientRect());
+  // An idle loop (#388) breaks it in the figure's place.
+  const breakout = cards.filter((c) => c.classList.contains('has-figure')).map((c) => {
+    const fig0 = [c.querySelector('video.loop'), c.querySelector('.figure')].find((e) => e?.checkVisibility());
+    const [card, fig] = [c, fig0].map((e) => e.getBoundingClientRect());
     const above = cards.map((o) => o.getBoundingClientRect()).filter((o) => o.bottom <= card.top && o.left < card.right && card.left < o.right);
     const floor = Math.max(bar.bottom, ...above.map((o) => o.bottom));
     return { over: card.top - fig.top, clear: fig.top - floor };
@@ -4198,7 +4201,7 @@ def themes_keeper_and_portrait(wall):
             bad = []
             keys = [k for k in page.evaluate("[...document.querySelectorAll('#wall .card')].map((c) => c.dataset.key)") if voices.get(k) in cast]
             for key in keys:
-                page.locator(f'.card[data-key="{key}"] :is(.loop-col, .look):visible').click()
+                page.locator(f'.card[data-key="{key}"] .look:visible').click()
                 page.wait_for_function("document.getElementById('portrait').open && document.querySelector('#portrait .full').complete")
                 got = page.evaluate("(() => { const i = document.querySelector('#portrait .full'); return [i.getAttribute('src'), i.naturalWidth, document.getElementById('portrait-name').textContent]; })()")
                 ch = cast[voices[key]]
@@ -4259,7 +4262,7 @@ def theme_everywhere(wall):
     voices = {s["session_id"]: s.get("voice") for s in json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())["sessions"]}
     ledger_voices = set(json.loads((ROOT / "scripts/fixtures/ledger-demo.json").read_text())["day"]["voices"].values())
     michael = next(k for k, v in voices.items() if v == "am_michael")
-    page.locator(f'.card[data-key="{michael}"] :is(.loop-col, .look):visible').click()
+    page.locator(f'.card[data-key="{michael}"] .look:visible').click()
     page.wait_for_function("document.getElementById('portrait').open")
     for density in ("comfortable", "compact"):
         if density == "compact":
