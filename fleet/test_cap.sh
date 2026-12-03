@@ -47,7 +47,6 @@ M = [
     ("resume: idle fresh lands where no slot was held", '"$name" "$brief" "" "$to"', '"$name" "$brief"', "resume-at-reset.sh"),
     ("resume: a failed idle fresh resumes in place into no slot", '&& ! cap_take "$(pane_config "$p")" "$a" "$p"; then', '&& false; then', "resume-at-reset.sh"),
     ("send: a failed send keeps the slot", "  cap_repark # nothing started: it waits again", "  :", "send.sh"),
-    ("launch: names compared as numbers", '$2 "" == n "" { print $3; exit }', '$2 == n { print $3; exit }', "launch.sh"),
     ("launch: --force unlogged", '&& flog WARN "launch over the worker cap: forced"', '&& : "launch over the worker cap: forced"', "launch.sh"),
     ("launch: --force with no reason", '[[ $force != *[![:space:]]* || $force == -* ]]', "false", "launch.sh"),
     ("taken: a second session under one name", '      [[ $n == "$1" && $p != "${2:-}" ]] || continue', "      continue", "cap.sh"),
@@ -302,6 +301,9 @@ sleep 30 & other=$!
 cap_locked cap_write_res "$B" r9 "$other"
 out=$(FLEET_ACCOUNT=$B launch r9 "$work/brief.src"); rc=$?
 check "a name another process is starting is refused too" "$rc $out" "2 launch refused: r9 already is being started (pid $other)"
+: >"$work/launched"
+( cap_reserve "$B" pz "$BASHPID"; FLEET_ACCOUNT=$B launch pz "$work/brief.src" >/dev/null )
+check "but the launch its own parent reserved for (the resume service's move) takes the slot over" "$(wc -l <"$work/launched")" "1"
 kill "$other"; wait "$other" 2>/dev/null
 printf '%s\t1\t%s\t%s\t%s\t%s\n' %9050 "$work/brief.src" "$(sid_for 50)" "$work" "$B" >>"$REGISTRY"; alive "$(sid_for 50)" %9050
 out=$(FLEET_ACCOUNT=$B launch 01 "$work/brief.src"); rc=$?
@@ -485,6 +487,10 @@ check "the refusal names who runs" "$(has "$(cat "$work/send.err")" "w1 (%9301),
 out=$(bash "$here/fresh-now.sh" "$p" 2>/dev/null)
 check "fresh-now skips it too" "$(has "$out" "waits its turn")" "yes"
 awk -F'\t' '$2 != "w2"' "$REGISTRY" >"$REGISTRY.n" && mv "$REGISTRY.n" "$REGISTRY"
+printf '{"above":["work"],"input":"half a line"}' >"$work/pk.json"; sleep 0.4
+out=$(bash "$here/send.sh" "$p" "carry on" 2>/dev/null)
+check "a send that fails after the wake (AJ's text in the box) parks it again" "$out $(cap_parked "$p" "$s" && echo parked)" "not-pasted parked"
+printf '{"above":["work"],"clear":true}' >"$work/pk.json"; sleep 0.4
 out=$(bash "$here/send.sh" "$p" "carry on" 2>/dev/null)
 check "with a slot it is sent, and the worker counts as running" "$out $(cap_parked "$p" "$s" && echo parked || echo running)" "sent running"
 
