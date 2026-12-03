@@ -119,7 +119,10 @@ KLEPSYDRA_STAGE=klepsydra-build-gitfile timeout -k 2s 10s bash "$here/build-wind
 check "the copy leaves no .git in the stage" "$(ls -A "$work/stage_root/klepsydra-build-gitfile" | grep -cx '.git')" 0
 # A live git worktree at the stage path is a checkout: refused, its work and .git kept.
 # A copy of its .git file elsewhere (what an older build left in a stage) is a stage.
-gw() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git -c user.name=t -c user.email=t@t "$@"; }
+# Git here reads no user or system config (a global worktree.useRelativePaths would
+# change what a copied .git file names).
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+gw() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR git -c user.name=t -c user.email=t@t "$@"; }
 gw init -q "$work/gsrc" && gw -C "$work/gsrc" commit -q --allow-empty -m init
 gw -C "$work/gsrc" worktree add -q --detach "$work/stage_root/klepsydra-build-wt"
 mkdir -p "$work/stage_root/klepsydra-build-wt/src-tauri" "$work/stalecopy/src-tauri"
@@ -186,6 +189,21 @@ check "refuses a live worktree whose back-pointer is absolute" "$(backptr abs "$
 check "refuses a live worktree whose back-pointer is relative" "$(backptr rel @REL@)" 2
 check "refuses a live worktree whose back-pointer is empty" "$(backptr empty "")" 2
 check "refuses a live worktree whose back-pointer is missing" "$(backptr none -)" 2
+check "refuses a live worktree whose back-pointer ends in a space" "$(backptr space "$work/bp-space/.git ")" 2
+check "refuses a live worktree whose back-pointer names its folder" "$(backptr folder "$work/bp-folder")" 2
+check "refuses a live worktree whose back-pointer names another repository's worktree" \
+  "$(backptr elsewhere "$work/stage_root/klepsydra-build-wt/.git")" 2
+check "refuses a live worktree whose back-pointer names a .git git cannot read" "$(backptr unread "$work/shape-win/.git")" 2
+# A worktree moved by hand (git worktree repair's case) still reads as this folder to
+# git though its repository points at the old path: refused, its work kept.
+gw -C "$work/gmany" worktree add -q --detach "$work/moved-from"
+mv "$work/moved-from" "$work/stage_root/klepsydra-build-moved"
+stagey "$work/stage_root/klepsydra-build-moved"
+touch "$work/stage_root/klepsydra-build-moved/my-work.txt"
+rc_mv=0
+KLEPSYDRA_STAGE=klepsydra-build-moved timeout -k 2s 10s bash "$here/build-windows.sh" --check >/dev/null 2>&1 || rc_mv=$?
+check "the build refuses a worktree moved by hand and keeps its work" \
+  "$rc_mv $(ls -A "$work/stage_root/klepsydra-build-moved" | tr '\n' ' ')" "2 .git my-work.txt src-tauri "
 gw -C "$work/gmany" worktree add -q --detach "$work/unreadable" && stagey "$work/unreadable"
 mv "$work/gmany/.git/worktrees/unreadable/commondir" "$work/unreadable-commondir"
 check "refuses a live worktree git cannot read" "$(verdict klepsydra-build "$work/unreadable")" 2

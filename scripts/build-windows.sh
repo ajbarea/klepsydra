@@ -27,9 +27,8 @@ check_stage() {
     echo "$dir is not empty and is not a klepsydra stage; refusing to mirror into it." >&2
     return 2
   fi
-  # A checkout is never a stage, and git decides what one is (is_checkout). A
-  # stage an older copy made from a worktree carries that worktree's .git file;
-  # git shows it belongs elsewhere, so that one is a stage.
+  # A checkout is never a stage (is_checkout). A stage an older copy made from a
+  # worktree carries that worktree's .git file, which is shown to belong elsewhere.
   if is_checkout "$dir"; then
     echo "$dir is a git checkout, or git cannot say it is not; refusing to mirror into it." >&2
     echo "If it is an old stage, delete its .git file and run the build again." >&2
@@ -37,15 +36,14 @@ check_stage() {
   fi
 }
 
-# Whether DIR is itself a git checkout: a clone (a .git folder, or a .git file
-# naming its own repository, as a separate-git-dir clone or a submodule has), or
-# a worktree whose repository points back at it. A stale copy of another
-# worktree's .git file names a repository that points back elsewhere. Compared by identity (-ef), so
-# case on /mnt/c and symlinked parents do not matter, with no pipe to lose an
-# answer. A .git git cannot read counts as a checkout, except a file naming an
-# absolute gitdir that no longer exists (a stale copy).
+# Whether DIR is itself a git checkout, or git cannot show it is not. Only one
+# .git passes: a stale copy, positively shown. Either git cannot read it and it
+# names an absolute gitdir that is gone, or the repository it names points back
+# (<gitdir>/gitdir, relative to that folder since git 2.48) at another worktree's
+# existing .git file, which git reads as that same repository. A clone, a live,
+# moved or hand-edited worktree, a submodule or anything unclear refuses.
 is_checkout() { # DIR
-  local dir=$1 out gd line back
+  local dir=$1 out gd line back other
   [[ -e $dir/.git || -L $dir/.git ]] || return 1
   command -v git >/dev/null || return 0
   if ! out=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR \
@@ -54,14 +52,15 @@ is_checkout() { # DIR
     [[ $line == "gitdir: /"* && ! -e ${line#gitdir: } ]] && return 1
     return 0
   fi
-  # A linked worktree's repository names it back in <gitdir>/gitdir; a clone's
-  # (its own, separate or a submodule's) has no such file, so it refuses here.
-  gd=${out%%$'\n'*}
+  gd=$out
   back=$(cat -- "$gd/gitdir" 2>/dev/null) || return 0
   [[ -n $back ]] || return 0
-  # Relative since git 2.48's worktree.useRelativePaths: from the repository's folder.
   [[ $back == /* ]] || back=$gd/$back
-  [[ $back -ef $dir/.git ]]
+  [[ $back == */.git && -f $back && ! -L $back && ! $back -ef $dir/.git ]] || return 0
+  other=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR \
+    git -C "${back%/.git}" rev-parse --path-format=absolute --git-dir 2>/dev/null) || return 0
+  [[ $other -ef $gd ]] && return 1
+  return 0
 }
 
 # Refuses a repo and stage nested either way: rsync --delete would wipe the repo
