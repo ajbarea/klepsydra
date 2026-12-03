@@ -475,6 +475,7 @@ fn for_wall(mut v: Value) -> Value {
 pub async fn open_wall(app: AppHandle, focus: String) -> Result<(), String> {
     app.state::<Fleet>().focus(WALL, &focus);
     if let Some(wall) = app.get_webview_window(WALL) {
+        page_shown(&wall, true, false); // before the window: it never shows a blank page
         wall.show().map_err(|e| e.to_string())?;
         let _ = wall.unminimize();
         let _ = wall.set_focus();
@@ -487,13 +488,66 @@ pub async fn open_wall(app: AppHandle, focus: String) -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
     let handle = wall.clone();
-    wall.on_window_event(move |event| {
-        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+    wall.on_window_event(move |event| match event {
+        tauri::WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             let _ = handle.hide();
+            page_shown(&handle, false, false);
         }
+        // Minimized and restored, by hand, by the taskbar or by Split.
+        tauri::WindowEvent::Resized(size) => {
+            let seen = page_seen(
+                size.width,
+                size.height,
+                handle.is_visible().unwrap_or(true),
+                handle.is_minimized().unwrap_or(false),
+            );
+            page_shown(&handle, seen, true);
+        }
+        _ => {}
     });
     Ok(())
+}
+
+/// Whether the wall's page can be seen after a resize to `width` x `height`:
+/// its window visible and not minimized. Windows reports a minimize as a
+/// resize to 0 x 0, read first, since is_minimized can still say false while
+/// the event is handled.
+fn page_seen(width: u32, height: u32, visible: bool, minimized: bool) -> bool {
+    width > 0 && height > 0 && visible && !minimized
+}
+
+/// What the wall's page was last told (0 not yet, 1 shown, 2 hidden): a drag
+/// resizes the window many times a second, and a resize sends only a change.
+/// A close or an open always sends, so the page never stays wrong after a
+/// call that failed or raced another.
+static PAGE_SHOWN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Tells the wall's page whether it can be seen: WebView2 does not learn it
+/// when its window hides or minimizes (wry sets the controller's IsVisible
+/// only at creation), so the page kept `document.hidden` false and kept
+/// drawing, the idle loops included (#388). Hidden, Chromium throttles the
+/// page and the page's own visibilitychange handlers rest it; Microsoft asks
+/// the host for exactly this (CoreWebView2Controller.IsVisible). WebKitGTK
+/// follows its window itself.
+fn page_shown(wall: &tauri::WebviewWindow, shown: bool, only_a_change: bool) {
+    let now = if shown { 1 } else { 2 };
+    if PAGE_SHOWN.swap(now, std::sync::atomic::Ordering::Relaxed) == now && only_a_change {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let page: &tauri::Webview = wall.as_ref();
+        let done = if shown { page.show() } else { page.hide() };
+        if let Err(e) = done {
+            log::warn!(
+                "the wall's page could not be {}: {e}",
+                if shown { "shown" } else { "hidden" }
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (wall, shown);
 }
 
 /// The wall's card density choices, as prefs.json keeps them under
@@ -797,6 +851,20 @@ pub async fn needs_open(app: AppHandle, url: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_walls_page_is_seen_only_in_a_visible_unminimized_window_of_some_size() {
+        assert!(page_seen(1920, 1025, true, false));
+        assert!(
+            !page_seen(0, 0, true, false),
+            "a minimize, as Windows reports it"
+        );
+        assert!(!page_seen(1920, 0, true, false));
+        assert!(!page_seen(0, 1025, true, false));
+        assert!(!page_seen(1920, 1025, false, false), "hidden");
+        assert!(!page_seen(1920, 1025, true, true), "minimized");
+        assert!(!page_seen(1920, 1025, false, true));
+    }
 
     fn prefs(v: Value) -> serde_json::Map<String, Value> {
         v.as_object().cloned().unwrap()

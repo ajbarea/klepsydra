@@ -1,23 +1,30 @@
-# IMPL: klepsydra main
+# IMPL: feat/idle-loop-388 (klepsydra#388, first slice), PR #718
 
-No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
-start from that file in the branch's worktree.
+## Slice
+Hephaestus's card plays his idle loop: a cut-out (VP9 with alpha) in his figure's place on full
+comfortable cards, over the card's top edge, the art leaning 12 px past the border into the gap,
+smoke and baked embers over the band's empty top. Slim cards, Compact and walls under 500 px keep
+the still figure. A loop is three files (`-idle.webm` 480x344, `-idle-1x.webm` 240x172,
+`-idle.webp`) plus `"idle": [x, y]` in the theme, made by `scripts/idle/key.py` + `compose.py`
+from kourai eacd338 `loops/heph-idle-take1-square.mp4` (the scripts reproduce the frames).
 
-## Last landed (12-03)
-- #693 worker cap (#710, 27b2472): `fleet/cap.sh` decides every Claude worker start, N per
-  config folder (`cap.conf`). Installed and cut over 12-03 07:08; live refusal and doctor lines
-  on #710. `cap.conf` written: `max * 2`, `max ~/.claude 3` (Heph 12-03; RIT login there).
-- 12-02: #656 water clock (#660, #662, #676, #681); #661 keepalive timer #666; #423 heavy pool #671.
+## Done
+- `idle.js` (play rule, controller, failure detection, 1x/2x by devicePixelRatio), `wall.js
+  paintLoop`, `wall.css` (all loop rules in `@container wall (min-width: 500px)`), `fleet.rs
+  page_seen/page_shown` (WebView2 page hidden with its window).
+- Review: rounds 1-5 plus two verify passes; every Blocking/Should-fix fixed with a test.
+- Measured (built app, 1920, % of one core): shown 19.9/22.4 main vs 26.8/31.8; minimized and
+  hidden at parity (1.0-1.8). 24 fps, 0 dropped.
+
+## Deferred findings (ledger)
+- A visible hammer strike needs a new generated clip (a later #388 slice).
+- The phone wall shows the still: phone.rs serves no webm and has no Range on assets.
+- A wall covered by other windows (not minimized) keeps playing: WebView2 tracks no occlusion.
 
 ## Next
-- Cap follow-ups: #709 managed-settings guard (raw claude / send-keys; AJ's one root install),
-  #706 broker (resume service as sole launcher), #707 pacing to <=5% weekly room, #708 keepalive
-  free engines, #711 limit-menu auto-continue (needs a live reset).
-- #657 Dial glance mode, next in the #656 line. Follow-ups: #672, #678, #684.
+- Merge, deploy (installer /S, `make install-fleet` for the cast copy), live check, shots to
+  fleet-briefing/shots/2026-12-03/.
 
 ## Verify
-- `make test-cap` (`bash fleet/test_cap.sh --mutate` checks each guard), `make test-fleet`, `make shellcheck`
 - `node --test src/*.test.js`, `npm run -s lint`, `uvx ruff check scripts/`
-- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py water_clock`
-- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py`
-  (5 known failures as on main: #490, #266, #578)
+- `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py idle_loop idle_loop_beside narrow_window_keeps_cards_inside`
