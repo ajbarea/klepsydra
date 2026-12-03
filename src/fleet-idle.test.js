@@ -333,5 +333,8 @@ test("#388: the app tells the wall when it is covered, and the wall's loops list
   assert.match(read("../src-tauri/src/main.rs"), /fleet::health_subscribe,\s*fleet::covered_subscribe,/);
   assert.match(read("../src-tauri/src/main.rs"), /\.manage\(fleet::CoveredFeed::default\(\)\)/);
   // The backdrop rests with the loops (the clock's frame loop: fleet-day.test.js).
-  assert.match(read("./fleet/wall.js"), /addEventListener\("restchange", \(\) => \{\n  wallBackdrop\?\.classList\.toggle\("paused", resting\(\)\);\n  if \(!resting\(\) && !frameId\) drawSpeaking\(\);/);
+  // One rule rests the backdrop and the speaking waves, for a hidden page and a covered wall alike.
+  const wall = read("./fleet/wall.js");
+  assert.match(wall, /const rest = \(\) => \{\n  wallBackdrop\?\.classList\.toggle\("paused", resting\(\)\);\n  if \(!resting\(\) && !frameId\) drawSpeaking\(\);/);
+  assert.match(wall, /addEventListener\("restchange", rest\);\ndocument\.addEventListener\("visibilitychange", \(\) => \{\n  rest\(\);/);
 });

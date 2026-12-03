@@ -1125,12 +1125,15 @@ const arrived = (e) => {
   el?.classList.remove("arriving");
   el?.style.removeProperty("--arrive-at");
 };
-document.addEventListener("restchange", () => {
+// The wall's motion rests or moves again, one rule for both events: the page
+// hidden or shown, the wall covered or uncovered (rest.js).
+const rest = () => {
   wallBackdrop?.classList.toggle("paused", resting());
   if (!resting() && !frameId) drawSpeaking(); // a reply still speaking moves again
-});
+};
+document.addEventListener("restchange", rest);
 document.addEventListener("visibilitychange", () => {
-  wallBackdrop?.classList.toggle("paused", resting());
+  rest();
   if (document.hidden || !heldArrivals.size) return;
   for (const el of wall.children) if (heldArrivals.has(el.dataset.key)) el.classList.add("arriving");
   heldArrivals.clear();

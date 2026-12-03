@@ -236,8 +236,8 @@ mod win {
 
     /// The look after a window event, while the wall shows, waits this long,
     /// so a burst of events (a window shown, focused and moved at once) costs
-    /// one look. While it is covered an event looks at once: what uncovers
-    /// it must draw without delay.
+    /// one look. While it is covered it waits only Windows' shortest timer:
+    /// what uncovers it must draw without delay.
     const SETTLE_MS: u32 = 16;
     /// And it looks every second whatever happens: a missed event costs at
     /// most that second.
@@ -275,6 +275,12 @@ mod win {
     static THREAD: AtomicU32 = AtomicU32::new(0);
     /// open_wall raised the wall (`assume_seen`), told to the tracker thread.
     const RAISED: u32 = WM_APP + 388;
+
+    /// Whether open_wall raised the wall less than RAISING_MS ago.
+    fn raising() -> bool {
+        let at = SEEN_AT.load(Ordering::Relaxed);
+        at != 0 && now_ms().saturating_sub(at) < RAISING_MS
+    }
 
     pub fn assume_seen() {
         let thread = THREAD.load(Ordering::Relaxed);
@@ -448,7 +454,10 @@ mod win {
     /// Look at the wall now, and tell the app when that differs from before.
     fn look() {
         let wall = HWND(WALL.with(Cell::get) as *mut _);
-        arm(unsafe { IsWindowVisible(wall) }.as_bool() && !unsafe { IsIconic(wall) }.as_bool());
+        // Hooked while it shows, and while open_wall raises it: Windows may not have shown it yet.
+        let shows =
+            unsafe { IsWindowVisible(wall) }.as_bool() && !unsafe { IsIconic(wall) }.as_bool();
+        arm(shows || raising());
         let (mut pids, mut hwnds) = (Vec::new(), Vec::new());
         let now = is_covered(wall, &mut pids, &mut hwnds);
         follow(if now { &pids } else { &[] });
@@ -489,12 +498,8 @@ mod win {
             }
             at => at.is_some(),
         });
-        let raising = {
-            let at = SEEN_AT.load(Ordering::Relaxed);
-            at != 0 && now_ms().saturating_sub(at) < RAISING_MS
-        };
         if moving
-            || raising
+            || raising()
             || !unsafe { IsWindowVisible(wall) }.as_bool()
             || unsafe { IsIconic(wall) }.as_bool()
         {
@@ -792,9 +797,9 @@ mod tests {
         }
     }
 
-    /// Windows as Windows 11 makes them, styles read from a live desktop
-    /// (2026-12-03): (class, GWL_STYLE, GWL_EXSTYLE, fills its monitor, has the
-    /// keyboard, covers).
+    /// Windows as Windows 11 makes them: (class, GWL_STYLE, GWL_EXSTYLE, fills
+    /// its monitor, has the keyboard, covers). Styles read from a live desktop
+    /// (2026-12-03), except the rows marked made up, which pin one rule each.
     #[test]
     fn real_windows_cover_or_not_by_their_styles() {
         let shapes = [
@@ -879,9 +884,9 @@ mod tests {
             ),
             // A menu or tooltip.
             ("#32768", 0x9480_0000, 0x0000_0181, false, false, false),
-            // A bordered popup with no title bar and no tool style: a splash or a balloon.
+            // Made up: a bordered popup with no title bar and no tool style (a splash, a balloon).
             ("SplashWnd", 0x9480_0000, 0x0000_0000, false, false, false),
-            // Chromium numbers its window classes: any of them is a Chromium window.
+            // Made up: Chromium numbers its window classes, and any of them is a Chromium window.
             (
                 "Chrome_WidgetWin_2",
                 0x9600_0000,

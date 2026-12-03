@@ -27,8 +27,12 @@
 - Round 2 fixed: window rules from real Windows 11 shapes (Chromium popups cover, Windows' own
   full-screen overlays do not, a foreground full-screen game does); one writer for the covered state.
 
+- Rounds 3 and 4: the speaking waves rest too (one `rest` rule for hidden and covered), second-monitor
+  taskbars, tracker-only writes, hooks re-armed on a raise, made-up table rows labelled.
+
 ## Next
-- Round 3 review; merge; install; installed before/after shots of AJ's card at 1920.
+- Final live occlusion check of the last build (occlusion.ps1, now with open-while-covered and an
+  Edge cover) once AJ is out of his call; merge; install; installed before/after shots at 1920.
 
 ## Verify
 - `node --test src/*.test.js`, `npm run -s lint`, `uvx ruff check scripts/`

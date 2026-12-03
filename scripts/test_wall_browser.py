@@ -1035,6 +1035,29 @@ def text_reads(wall, page, lane):
                "over his smoke the name keeps 3:1 and the epithet and task 4.5:1 against what touches their letters, in every frame", worst)
 
 
+def waves_move_again_once_shown(wall):
+    """A reply that starts while the wall rests (#388: hidden here; covered
+    takes the same rule, rest.js) shows the still ring, and moving waves once
+    the page shows again, as before the wall could rest."""
+    import time
+
+    waves = """(() => { const s = [...document.querySelectorAll('.waves')].find((x) => x.childElementCount);
+      return s ? s.firstElementChild.getAttribute('class') : 'none'; })()"""
+    page = open_app(wall, 1920, 1000)
+    snap = page.snapshot
+    now = time.time()
+    line = {"session_id": snap["sessions"][0]["session_id"], "envelope": [0.5] * 200, "started_at": now, "ends_at": now + 8}
+    page.evaluate("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange'))")
+    page.evaluate("(s) => window.__channel.onmessage(s)", {**snap, "speaking": line})
+    page.wait_for_timeout(300)
+    hidden = page.evaluate(waves)
+    page.evaluate("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_function(f"{waves} === 'wave'", timeout=3000)
+    shown = page.evaluate(waves)
+    wall.check([hidden, shown] == ["still", "wave"], "a reply begun while the wall rests moves again once it shows", [hidden, shown])
+    page.close()
+
+
 def idle_loop_beside(wall):
     """#388: with Hephaestus beside another card (second in his row), his loop
     leans only into the gap between them: every press on the neighbour's
@@ -5849,6 +5872,7 @@ def main() -> int:
             portrait_dialog,
             idle_loop,
             idle_loop_beside,
+            waves_move_again_once_shown,
             band_clear,
             comfortable_fits,
             arrival_once,
