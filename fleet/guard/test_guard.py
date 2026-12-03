@@ -464,7 +464,7 @@ def latency(folder, home, n=60):
 # Each mutant: (what it breaks, file, old text, new text). A mutant no case
 # turns red is a guard condition no test holds.
 MUTANTS = [
-    ("headless -p no longer required", "fleet_guard.py", "        if any(is_print(x) for x in rest):\n            continue", "        continue"),
+    ("headless -p no longer required", "fleet_guard.py", "        if headless(rest):\n            continue", "        continue"),
     ("subcommand allow-list widened to anything", "fleet_guard.py", "        if rest[:1] and rest[0] in CLAUDE_OK_SUB:", "        if rest[:1]:"),
     ("claude.exe / versions path not claude", "fleet_guard.py", '    if "@anthropic-ai/claude-code" in w or re.search(r"/claude/versions/[^/]+$", w):', "    if False:"),
     ("a runner no longer voids text", "fleet_guard.py", "        ok = not runner and kind_of", "        ok = kind_of"),
@@ -474,7 +474,7 @@ MUTANTS = [
     ("case in a substitution trusted", "fleet_guard.py", '                    if close == ")" and w == "case" and not st["quoted"]:', "                    if False:"),
     ("comment anywhere in a word", "fleet_guard.py", '            elif c == "#" and not st["has"]:', '            elif c == "#":'),
     ("no tmux server named is not the fleet's", "fleet_guard.py", "        if not socket_named:\n            fleet_server = True", "        pass"),
-    ("-L klepsydra is not the fleet's", "fleet_guard.py", "                        if v == FLEET_SOCKET or not re.fullmatch", "                        if False and not re.fullmatch"),
+    ("-L klepsydra is not the fleet's", "fleet_guard.py", " and v != FLEET_SOCKET for v in sockets)", " for v in sockets)"),
     ("-S is trusted", "fleet_guard.py", "                    elif c in \"Sf\":\n                        fleet_server = True", "                    elif c in \"Sf\":\n                        pass"),
     ("-C is trusted", "fleet_guard.py", '                if c == "C":\n                    control = True', '                if c == "C":\n                    pass'),
     ("tmux prefixes unresolved", "fleet_guard.py", "    return hits[0] if len(hits) == 1 else None", "    return None"),
