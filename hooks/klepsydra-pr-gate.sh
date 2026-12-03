@@ -835,7 +835,8 @@ pr_payload_cwd() {
 }
 
 # branch_move_guard PAYLOAD: refuse git checkout -B, git switch -C and git branch -f
-# on a branch that another worktree has checked out (klepsydra#679).
+# on a branch that another worktree has checked out (klepsydra#679). Git 2.44+
+# refuses these itself unless --ignore-other-worktrees; older git (WSL 2.43) does not.
 branch_move_guard() {
   [[ $1 == *checkout* || $1 == *switch* || $1 == *branch* ]] || return 0
   command -v jq >/dev/null 2>&1 || return 0

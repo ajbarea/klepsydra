@@ -490,9 +490,13 @@ for c in \
   "git checkout -q dm-own" "git checkout --detach $dm_to" \
   "git switch -C dm-own $dm_to" "git switch -qC dm-own $dm_to" "git switch -fC dm-own $dm_to" \
   "git switch --force-create dm-own $dm_to" "git switch --force-create=dm-own $dm_to" \
-  "git switch -c dm-x2 $dm_to" "git switch -qc dm-x3 $dm_to" "git switch -q --detach $dm_to"; do
+  "git switch -c dm-x2 $dm_to" "git switch -qc dm-x3 $dm_to" "git switch -q --detach $dm_to" \
+  "git checkout --ignore-other-worktrees -B dm-own $dm_to" "git switch --ignore-other-worktrees -C dm-own $dm_to"; do
   guard=$(gate "$(pl "$c" "$work/dm-rev")")
-  (cd "$work/dm-rev" && eval "$c" >/dev/null 2>&1) || true
+  # Git 2.44 and later refuse -B/-C on a branch another worktree holds unless
+  # --ignore-other-worktrees; the guard covers older git, so git runs without that check.
+  g=${c/ checkout / checkout --ignore-other-worktrees }
+  (cd "$work/dm-rev" && eval "${g/ switch / switch --ignore-other-worktrees }" >/dev/null 2>&1) || true
   moved=no; [[ $(git -C "$r" rev-parse dm-own) == "$dm_base" ]] || moved=yes
   refused=no; [[ $guard == *"checked out in another worktree"* ]] && refused=yes
   check "  git moves the branch iff the guard refuses: $c" "$refused" "$moved"
