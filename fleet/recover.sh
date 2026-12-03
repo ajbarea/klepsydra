@@ -134,6 +134,11 @@ launch() { # NAME TEXTFILE [env...]: one launch; prints "PANE SESSION"
     printf 'CAP %s' "${out#CAP: }"
     return 0
   fi
+  # Another start of the same agent got there first (a hand launch).
+  if [[ $out == "launch refused: "*" already "* ]]; then
+    printf 'TAKEN %s' "${out#launch refused: }"
+    return 0
+  fi
   flog INFO "recovered" name="$name" result="$out"
   grep -q 'pane=%[0-9]' <<<"$out" || return 0
   printf '%s %s' "$(grep -o 'pane=%[0-9]*' <<<"$out" | cut -d= -f2)" "$(grep -o 'session=[^ ]*' <<<"$out" | cut -d= -f2)"
@@ -212,6 +217,11 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
   if [[ $got == "CAP "* ]]; then
     echo "waiting: $name (${got#CAP }); a later fleet recover starts it when a slot frees"
     flog WARN "recovery waits its turn under the worker cap" name="$name" said="${got#CAP }"
+    continue
+  fi
+  if [[ $got == "TAKEN "* ]]; then
+    echo "not recovered: ${got#TAKEN }"
+    flog WARN "recovery not needed: the agent was started meanwhile" name="$name" said="${got#TAKEN }"
     continue
   fi
   new=${got%% *}

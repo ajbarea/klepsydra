@@ -28,18 +28,6 @@ while IFS=$'\t' read -r -u 3 p name brief sid _ account; do
     continue
   fi
   account=${account:-$FLEET_DEFAULT_CONFIG}
-  # A worker parked at a limit wakes only once its reset is due, into a
-  # free slot (#693); a wake that then fails parks it again.
-  if ! cap_wake "$account" "$name" "$p"; then
-    if [[ $CAP_WHY == limit ]]; then
-      flog INFO "fresh session skipped: the worker is parked at a limit until its reset" pane="$p" name="$name"
-      echo "skipped: $name in $p (at its limit until the reset)"
-    else
-      flog INFO "fresh session skipped: the worker waits its turn under the worker cap" pane="$p" name="$name" said="$(cap_said "$account")"
-      echo "skipped: $name in $p (waits its turn: $(cap_said "$account"))"
-    fi
-    continue
-  fi
   best=$(cap_best_account "$(date +%s)" "$name" "$p")
   if [[ -n $best && $best != "$account" && $(account_of "$best") != "$(account_of "$account")" ]]; then
     out=$(FLEET_ACCOUNT=$best FLEET_WHY="had grown too large to keep resuming, and starts again on the preferred account with room" \
@@ -49,9 +37,21 @@ while IFS=$'\t' read -r -u 3 p name brief sid _ account; do
       flog INFO "fresh session on the preferred account with room" pane="$p" name="$name" from="$account" to="$best" result="$out"
       echo "fresh: $name moved to $best: $out"
     else
-      cap_repark
       flog WARN "fresh session not moved to the preferred account; the pane is kept" pane="$p" name="$name" from="$account" to="$best" rc="$rc"
       echo "skipped: $name in $p (relaunch on $best refused or failed; see fleet log)"
+    fi
+    continue
+  fi
+  # In place: a worker parked at a limit wakes only once its reset is due,
+  # into a free slot here (#693); a wake that then fails parks it again. (A
+  # relaunch onto another account, above, takes its slot there through launch.sh.)
+  if ! cap_wake "$account" "$name" "$p"; then
+    if [[ $CAP_WHY == limit ]]; then
+      flog INFO "fresh session skipped: the worker is parked at a limit until its reset" pane="$p" name="$name"
+      echo "skipped: $name in $p (at its limit until the reset)"
+    else
+      flog INFO "fresh session skipped: the worker waits its turn under the worker cap" pane="$p" name="$name" said="$(cap_said "$account")"
+      echo "skipped: $name in $p (waits its turn: $(cap_said "$account"))"
     fi
     continue
   fi

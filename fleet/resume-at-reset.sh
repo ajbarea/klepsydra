@@ -811,19 +811,22 @@ one() { # PANE
     return
   fi
 
-  # Claude Code's own auto-continue resumes the whole transcript; on a
-  # registered pane with over FRESH_AFTER_S to wait, cancel it ("esc to
-  # cancel") so the pane gets a fresh session at the reset. Never over typed text.
+  # Claude Code's own auto-continue resumes the whole transcript at the reset,
+  # and on its own, past the worker cap (#693): on a registered pane it is
+  # always cancelled ("esc to cancel"), so the resume at the reset goes through
+  # cap_take (or a fresh session, past FRESH_AFTER_S). Never over typed text.
   armed_at "$s"
   armed=$ARMED
   if (( !orch )) && [[ -n $armed && -z $typed ]] && registered "$p"; then
     at=$(date -d "${armed//,/}" +%s 2>/dev/null) || at=0
     (( at > 0 && NOW - at > 21600 )) && at=$((at + 86400))
+    t send-keys -t "$p" Escape
     if (( at - NOW >= FRESH_AFTER_S )); then
-      t send-keys -t "$p" Escape
       flog INFO "cancelled the built-in auto-continue: a fresh session at the reset instead" pane="$p" resets="$armed"
-      return
+    else
+      flog INFO "cancelled the built-in auto-continue: the resume at the reset waits for a slot under the worker cap" pane="$p" resets="$armed"
     fi
+    return
   fi
 
   # The fleet hook's StopFailure record first (#311); the screen until it goes.

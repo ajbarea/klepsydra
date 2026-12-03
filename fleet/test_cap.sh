@@ -65,6 +65,8 @@ M = [
     ("back: asked into no slot", "&& ! back_held \"$pref_id\" && (( pref_slot )); then", "&& ! back_held \"$pref_id\"; then", "resume-at-reset.sh"),
     ("back: a stopped worker refused for a slot never carries on", "back_held \"$pref_id\" || (( !pref_slot )); }", "back_held \"$pref_id\"; }", "resume-at-reset.sh"),
     ("res: pruned outside the lock", "  cap_reservations prune >/dev/null\n", "", "cap.sh"),
+    ("resume: auto-continue left armed short of FRESH_AFTER_S", '    t send-keys -t "$p" Escape\n    if (( at - NOW >= FRESH_AFTER_S )); then', '    if (( at - NOW >= FRESH_AFTER_S )); then\n    t send-keys -t "$p" Escape', "resume-at-reset.sh"),
+    ("rows: a nested claude -p counts", "    [[ $p == %* ]] || continue\n", "", "cap.sh"),
     ("doctor: over the cap reads ok", "    (( CAP_N > CAP_MAX )) && st=warn\n", "", "cap.sh"),
 ]
 bad = [(n, f) for n, a, _, f in M if open(os.path.join(here, f), encoding="utf-8").read().count(a) != 1]
@@ -239,6 +241,10 @@ alive "$(sid_for 501)" %9020
 jq -cs '.[0] + .[1]' "$KLEPSYDRA_DIR/fleet/$(sid_for 501).json" "$work/extra.json" >"$work/s.json" && mv "$work/s.json" "$KLEPSYDRA_DIR/fleet/$(sid_for 501).json"
 check "a session launch.sh started that no row names still counts (its agent name, its account)" "$(V_WHO=1 verdict "$A" w3)" "no w1 (%9001), w2 (%9002), adhoc (%9020)"
 check "but not on another account" "$(login b; verdict "$B" w3)" "yes 0"
+alive "$(sid_for 502)" "?"
+jq -cs '.[0] + .[1] | .tmux = null' "$KLEPSYDRA_DIR/fleet/$(sid_for 502).json" "$work/extra.json" >"$work/s.json" && mv "$work/s.json" "$KLEPSYDRA_DIR/fleet/$(sid_for 502).json"
+check "a claude -p a worker ran from its shell (no pane, its name inherited) is no second worker" "$(verdict "$A" w3)" "no 3"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$(sid_for 502).json"
 printf '%s\t%s\t%s\t%s\n' %9020 adhoc x "$(sid_for 501)" >"$FLEET_STATE/finished.tsv"
 check "nor once it is finished (fleet done)" "$(verdict "$A" w3)" "no 2"
 rm -f -- "$FLEET_STATE/finished.tsv" "$KLEPSYDRA_DIR/fleet/$(sid_for 501).json" "$work"/cfg-?/.credentials.json
@@ -357,6 +363,15 @@ check "when one finishes, the next in order takes its slot" "$(resumed)" "w2 w5 
 resume $((noon + 4500))
 check "and no more" "$(resumed)" "w2 w5 w6"
 
+echo "the resume service: Claude Code's own auto-continue is cancelled"
+reset_fleet
+acnow=$(date +%s)
+printf '{"above":["work","%s"],"below":["Continuing automatically at %s · esc to cancel"]}' "$LIMIT" "$(date -d "@$((acnow + 1800))" '+%-I:%M%P')" >"$work/ac.json"; : >"$work/ac.log"
+p=$(t new-window -d -P -F '#{pane_id}' -t fleet: "python3 -I $fake $work/ac.json $work/ac.log"); sleep 0.6
+worker ac "$p" "$A"; worker a1 %9901 "$A"; worker a2 %9902 "$A"
+FRESH_S=3300 resume "$acnow"
+check "armed 30 min out on a full account: cancelled, so the reset's resume goes through the cap" "$(grep -c '^ESC' "$work/ac.log") $(logline "cancelled the built-in auto-continue: the resume at the reset waits for a slot under the worker cap" .pane)" "1 $p"
+
 echo "the resume service: fresh sessions after a long idle"
 reset_fleet; SIX_TOP="⏺ Done. done 11:50 AM" six "$A"
 printf 'max * 2\norder w4\norder w3\n' >"$FLEET_CAP_CONF"
@@ -386,6 +401,7 @@ printf '{"above":["⏺ Done. done 11:50 AM","%s"],"on_submit":"busy"}' "$LIMIT" 
 p=$(t new-window -d -P -F '#{pane_id}' -t fleet: "python3 -I $fake $work/sp.json $work/sp.log"); sleep 0.6
 worker sp "$p" "$A"; worker a1 %9601 "$A"; worker a2 %9602 "$A"
 printf 'max * 2\n' >"$FLEET_CAP_CONF"
+# shellcheck disable=SC2016 # the stub's variable is its own
 printf '#!/usr/bin/env bash\necho "$FLEET_ACCOUNT" >>%q\n' "$work/sp-launched" >"$work/launch-fail.sh"; : >"$work/sp-launched"
 MOVE_S=999999 FRESH_S=60 LAUNCH=$work/launch-fail.sh resume "$noon"
 MOVE_S=999999 FRESH_S=60 LAUNCH=$work/launch-fail.sh resume $((noon + 4330))

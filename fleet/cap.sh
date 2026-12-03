@@ -188,6 +188,9 @@ cap_rows() { # FOLDER
   while IFS=$'\t' read -r f p sock name acct orch eng ended; do
     sid=${f%.json}
     [[ $ended == 0 && $orch != true && $name != "?" && $name != "$FLEET_ORCH_NAME" && $acct == "$id" ]] || continue
+    # launch.sh always starts one in a pane; one with none is a claude a
+    # session ran from its own shell (claude -p), which inherits the name.
+    [[ $p == %* ]] || continue
     [[ $eng == "?" || $eng == claude ]] || continue
     [[ $sock == "?" || $sock == */"$FLEET_SOCK" ]] || continue
     [[ -n $osid && $sid == "$osid" ]] && continue
