@@ -1,23 +1,17 @@
-# IMPL: klepsydra main
+# IMPL: klepsydra, branch fix/resume-retire-old-pane-715 (#715)
 
-No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
-start from that file in the branch's worktree.
+**Slice:** a resume fresh start whose old pane will not take /exit no longer leaves it running
+beside its successor, holding a worker-cap slot. `fresh()` calls `keep_or_kill_old`: the old
+pane is killed (its work is in the fresh session), unless its box holds typed text (AJ's).
+`retire()` now logs what the screen showed when /exit cannot go in (box, input, last 8 lines).
 
-## Last landed (12-03)
-- #693 worker cap (#710, 27b2472): `fleet/cap.sh` decides every Claude worker start, N per
-  config folder (`cap.conf`). Installed and cut over 12-03 07:08; live refusal and doctor lines
-  on #710. `cap.conf` written: `max * 2`, `max ~/.claude 3` (Heph 12-03; RIT login there).
-- 12-02: #656 water clock (#660, #662, #676, #681); #661 keepalive timer #666; #423 heavy pool #671.
+**Done:** code; fake pane `deaf` option; tests in test_fleet.sh after "logged with the new
+pane": e2e deaf old pane killed and logged, the refusal's screen fields, kept with typed
+text, a pane already gone untouched. Root cause not reproduced: a live Haiku pane with a
+background agent (running and finished) took /exit and parsed fine.
 
-## Next
-- Cap follow-ups: #709 managed-settings guard (raw claude / send-keys; AJ's one root install),
-  #706 broker (resume service as sole launcher), #707 pacing to <=5% weekly room, #708 keepalive
-  free engines, #711 limit-menu auto-continue (needs a live reset).
-- #657 Dial glance mode, next in the #656 line. Follow-ups: #672, #678, #684.
+**Next:** `make test-fleet FLEET_SHARD=resume` green; shellcheck; mutation-check
+`keep_or_kill_old` (the holds_input branch, the kill); restore main's IMPL.md before the PR
+(squash would replace main's); PR `Closes #715`; Opus reader (guard code: until clean).
 
-## Verify
-- `make test-cap` (`bash fleet/test_cap.sh --mutate` checks each guard), `make test-fleet`, `make shellcheck`
-- `node --test src/*.test.js`, `npm run -s lint`, `uvx ruff check scripts/`
-- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py water_clock`
-- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py`
-  (5 known failures as on main: #490, #266, #578)
+**Verify:** `make test-fleet FLEET_SHARD=resume`; `bash scripts/test_shellcheck.sh`.

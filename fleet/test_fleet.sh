@@ -954,6 +954,31 @@ check "the fresh brief starts with the preamble and ends with the brief" \
 check "logged with the new pane" "$(jq -r 'select(.message == "fresh session after a long idle") | .new_pane' "$FLEET_LOG")" "%999"
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
 
+# #715: an old pane that will not take /exit is killed, not left holding a cap slot.
+: >"$FLEET_LOG"
+p=$(pane deaf "{\"above\":[\"⏺ Done. done 9:00 AM\",\"$LIMIT\"],\"deaf\":true}"); settle
+live "$p"
+printf '%s\tidler\t%s\t%s\t/w\n' "$p" "$work/brief.src" "$SID" >"$REGISTRY"
+: >"$work/launched"
+resume "$morning"
+LAUNCH="$work/launch-stub.sh" FLEET_NOW=$(( noon + 4330 )) bash "$here/resume-at-reset.sh" --once 2>/dev/null
+check "#715: an old pane that will not take /exit is killed once its fresh session runs" \
+  "$(head -1 "$work/launched") $(fleet_panes | grep -cx -- "$p")" "idler 0"
+check "#715: the kill is logged" "$(logged "the old pane would not take /exit; killed, its work is in the fresh session")" "$p "
+check "#715: the refusal logs what the screen showed" \
+  "$(jq -r 'select(.message == "could not type /exit; the pane is left running") | [.box, (.screen | contains("Done. done 9:00 AM"))] | map(tostring) | join(" ")' "$FLEET_LOG")" "1 true"
+t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
+
+: >"$FLEET_LOG"
+k=$(pane keep '{"above":["idle"],"input":"AJ is typing"}'); g=$(pane gone '{"above":["idle"]}'); settle
+keep_or_kill_old "$k" "%999" keeper
+check "#715: an old pane holding typed text is kept" \
+  "$(fleet_panes | grep -cx -- "$k") $(logged "the old pane is left running beside its fresh session: its box holds typed text")" "1 $k "
+t kill-window -t "$g"; settle
+keep_or_kill_old "$g" "%999" gone
+check "#715: a pane already gone is neither killed nor logged" "$(jq -r 'select(.pane == "'"$g"'") | .message' "$FLEET_LOG" | wc -l)" "0"
+t kill-window -t "$k" 2>/dev/null
+
 : >"$FLEET_LOG"
 p=$(pane reused "{\"above\":[\"⏺ Done. done 9:00 AM\",\"$LIMIT\"]}"); settle
 live "%0"   # a tmux restart: the registered session now sits elsewhere; this pane id is another agent's

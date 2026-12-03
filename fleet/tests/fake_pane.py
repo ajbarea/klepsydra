@@ -51,6 +51,8 @@ A test steers it through a JSON state file, re-read on every tick:
              (2.1.316, captured 2026-11-18): Enter exits, Esc cancels it
   log_typed  log each run of typed keys (TYPED <text>), so a test can tell
              text was typed even when it was erased before any Enter
+  deaf       typed keys never reach the box (logged DEAF <text>): a pane
+             that will not take /exit, whatever the cause (#715)
   on_exit    a command /exit runs first, as Claude Code's SessionEnd hook
              (prompt_input_exit) runs the fleet hook on a real /exit
 
@@ -351,6 +353,9 @@ class Pane:
                     rest += self.buf[:1]
                     self.buf = self.buf[1:]
                 rest = rest.decode("utf-8", "replace")
+                if self.state.get("deaf"):
+                    self.log("DEAF " + rest)
+                    continue
                 self.input += rest
                 if self.state.get("log_typed"):
                     self.log("TYPED " + rest)

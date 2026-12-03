@@ -1895,7 +1895,13 @@ retire() { # PANE [INTERRUPT]
     wait_for "$1" 5 idle_empty || true
   fi
   if ! pane_locked "$1" type_enter "$1" "/exit"; then
-    flog ERROR "could not type /exit; the pane is left running" pane="$1"
+    # What the box showed, so the next refusal says why (#715).
+    local seen
+    seen=$(screen "$1")
+    screen_parse "$seen"
+    nonblank_tail 8 "$SCR_PLAIN"
+    flog ERROR "could not type /exit; the pane is left running" pane="$1" \
+      box="$SCR_BOX" input="$SCR_INPUT" screen="$(printf '%s\n' "${NEAR[@]}")"
     return 1
   fi
   for _ in $(seq 30); do fleet_panes | grep -qx "$1" || return 0; sleep 1; done
@@ -2021,9 +2027,24 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
     t send-keys -t "$p" C-c
     wait_for "$p" 5 idle_empty || true
   fi
-  retire_into "$p" "$new" ||
-    flog WARN "the old pane is left running beside its fresh session" pane="$p" new_pane="$new" name="$name"
+  retire_into "$p" "$new" || keep_or_kill_old "$p" "$new" "$name"
   printf '%s' "$new"
+}
+
+# OLD would not take /exit after its work went to NEW. Left running it holds a
+# worker-cap slot beside its successor (#715), so it is killed, unless its box
+# holds typed text (AJ's): that one stays for him.
+keep_or_kill_old() { # OLD NEW NAME
+  local viewed=0
+  fleet_panes | grep -qx -- "$1" || return 0
+  if holds_input "$(screen "$1")"; then
+    flog WARN "the old pane is left running beside its fresh session: its box holds typed text" pane="$1" new_pane="$2" name="$3"
+    return 0
+  fi
+  in_view "$1" && viewed=1
+  t kill-pane -t "$1" 2>/dev/null
+  (( viewed )) && t select-window -t "$2" 2>/dev/null
+  flog WARN "the old pane would not take /exit; killed, its work is in the fresh session" pane="$1" new_pane="$2" name="$3"
 }
 
 # Point the row naming PANE and session SID at NEW, and at session NSID when
