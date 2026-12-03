@@ -482,10 +482,24 @@ test("#388: an idle loop stands in the figure's place in comfortable density onl
   assert.match(block(`${LOOP} .portrait`), /top: calc\(var\(--loop-head-y\) \* var\(--fig\) - var\(--wall-face\) \/ 2\);/);
   // Every loop rule is for a full card: a slim one keeps its still figure, its waves on the figure's head.
   assert.deepEqual([...loopCss.matchAll(/\n([^\n{]*has-loop[^\n{]*) \{/g)].map((m) => m[1].trim()).filter((sel) => !sel.startsWith(LOOP) && sel !== `.wall:not([data-density="compact"]) > .lane-head:has(+ ${LOOP.slice(LOOP.indexOf(".card"))})`), []);
-  // Every loop rule sits in one wide-wall query: under 500 px nothing of the loop applies, so nothing is undone.
-  const wide = loopCss.slice(loopCss.indexOf("@container wall (min-width: 500px) {"));
-  assert.ok(wide.length < loopCss.length, "the loop's rules in @container wall (min-width: 500px)");
-  assert.equal([...loopCss.slice(0, loopCss.length - wide.length).matchAll(/has-loop/g)].length, 0, "no loop rule outside it");
+  // Every loop rule sits in one wide-wall query: under 500 px nothing of the loop applies, so nothing is
+  // undone. The query's extent is found by its braces; every has-loop in the wall's style sheets lies in it.
+  const open = css.indexOf("@container wall (min-width: 500px) {");
+  assert.ok(open > 0, "the loop's rules in @container wall (min-width: 500px)");
+  let depth = 0;
+  let close = open;
+  for (let i = css.indexOf("{", open); i < css.length; i++) {
+    if (css[i] === "{") depth++;
+    else if (css[i] === "}" && --depth === 0) {
+      close = i;
+      break;
+    }
+  }
+  const strip = (text) => text.replace(/\/\*[\s\S]*?\*\//g, (c) => " ".repeat(c.length)); // comments keep their length
+  const sheet = strip(css);
+  const outside = [...sheet.matchAll(/has-loop/g)].filter((m) => m.index < open || m.index > close).length;
+  assert.equal(outside, 0, "no loop rule in wall.css outside the query");
+  assert.doesNotMatch(strip(read("./fleet/rooms.css")), /has-loop/, "nor in rooms.css");
   // The button keeps the still figure's box: no --fig-left of its own, so it never reaches a neighbour.
   assert.doesNotMatch(block(`${LOOP} header`), /--fig-left/);
   assert.match(block(`${LOOP} header`), /--loop-left: -(\d+)px;/);

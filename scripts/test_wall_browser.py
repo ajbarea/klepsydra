@@ -1134,7 +1134,7 @@ def idle_loop(wall):
     # waves on the figure's head and the lane's name in its place; wider, the loop, clear of all text.
     figure_head = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["head"]
     for width, loop in ((440, False), (600, True)):
-        page = wall.browser.new_page(viewport={"width": width, "height": 1200})
+        page = wall.browser.new_page(viewport={"width": width, "height": 2400})  # his card wholly on screen
         page.add_init_script("try { localStorage.setItem('klepsydra.needs.layout', 'D'); } catch {}")
         page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=4")
         pick(page, ".density label:has([value=comfortable])")
