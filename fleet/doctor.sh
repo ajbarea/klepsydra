@@ -913,10 +913,20 @@ guard_check() {
     src=$root/fleet/guard/${f#*:}
     if [[ ${f%%:*} == managed ]]; then dst=$managed/${f#*:}; else dst=$lib/${f#*:}; fi
     if [[ ! -f $dst ]]; then missing+="$dst "; continue; fi
-    for st in "$dst" "${dst%/*}"; do
-      # owner uid, then the mode's group and other digits: neither may write.
+    # The file and every folder above it up to /: a writable one anywhere lets a
+    # session rename the guard away and put its own in place.
+    st=$dst
+    while :; do
+      # owner uid, then the mode's group and other digits (padded): neither may write.
       read -r o m < <(stat -L -c '%u %a' -- "$st" 2>/dev/null)
-      [[ $o == "$owner" && ${m: -2:1} != [2367] && ${m: -1} != [2367] ]] || [[ " $loose " == *" $st "* ]] || loose+="$st "
+      m=000$m
+      if [[ $st == "$dst" || $st == "${dst%/*}" ]]; then want=$owner; else want=${FLEET_GUARD_ABOVE_OWNER:-0}; fi
+      # A sticky folder (/tmp) lets no one rename another's entry.
+      [[ ($o == "$want" || ($o == 0 && $st != "$dst" && $st != "${dst%/*}")) &&
+        ( ${m: -4:1} == [1357] || (${m: -2:1} != [2367] && ${m: -1} != [2367]) ) ]] ||
+        [[ " $loose " == *" $st "* ]] || loose+="$st "
+      [[ $st == / || -z $st ]] && break
+      st=${st%/*}; st=${st:-/}
     done
     cmp -s -- "$src" "$dst" || stale+="${dst##*/} "
   done

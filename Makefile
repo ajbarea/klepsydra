@@ -72,6 +72,7 @@ test-guard:
 	python3 -I fleet/guard/test_guard.py
 	for seed in 709 2 3 4242; do python3 -I fleet/guard/test_differential.py 1500 $$seed || exit 1; done
 	python3 -I fleet/guard/test_guard.py --mutate
+	python3 -I fleet/guard/test_guard.py --superset
 
 test-heavy-lock:
 	$(HEAVY) bash fleet/test_heavy_lock.sh

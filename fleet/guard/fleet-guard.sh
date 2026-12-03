@@ -25,29 +25,34 @@ IFS= read -r -d '' payload || [[ -n $payload ]] || deny "the hook input was empt
 [[ $payload =~ \"tool_name\":[[:space:]]*\"([A-Za-z]+)\" ]] || deny "the hook input names no tool."
 tool=${BASH_REMATCH[1]}
 case $tool in
-  Bash) ;;
+  Bash | Monitor) ;; # Monitor runs a shell command too
   Write | Edit | MultiEdit | NotebookEdit) full=1 ;;
   *) exit 0 ;;
 esac
 if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]]; then
-  # Quotes and backslashes go first: bash joins cl'au'de into claude.
   raw=${BASH_REMATCH[1]}
-  cmd=${raw//[\'\"\\]/}
+  # A JSON tab, newline or return is a space between words; then quotes and
+  # backslashes go (bash joins cl'au'de into claude).
+  cmd=${raw//\\[tnr]/ }
+  cmd=${cmd//[\'\"\\]/}
   cwd=klepsydra # no plain cwd string: the full check reads the input
   [[ $payload =~ \"cwd\":[[:space:]]*\"([^\"\\]*)\" ]] && cwd=${BASH_REMATCH[1]}
-  # A word that names a folder holding the fleet's files: ~, /, /home.
-  wide='(^|[[:space:]])(~|/|/home|/home/[^/[:space:]]+)/?([[:space:]]|$)'
-  # Triggers: the words the full check acts on, a $'...', \u or backslash it
-  # must decode (cla\<newline>ude is claude; stripping the backslash would not be),
-  # any expansion or substitution ($X$Y, cl$@aude),
-  # a glob or brace that can name a path, and a call standing where relative
-  # paths can name a protected file (the checkout, the state folder, ~/.local/bin,
-  # ~/.claude).
+  # The full check runs on: a word it acts on; a program that deletes, moves,
+  # copies or links (a folder holding the fleet's files may be its target,
+  # however it is spelled: ., .., ~user, /home); git, and fleet/lib.sh's t; an
+  # expansion, substitution, glob, brace or ~; an escape it must decode (\u, an
+  # escaped backslash: cla\<newline>ude is claude); a . or .. path or a bare /
+  # or /home; and a call standing where a relative path can name a protected
+  # file (the checkout, the state folder, ~/.local/bin, ~/.claude).
+  words='(^|[^A-Za-z0-9_.-])(rm|rmdir|mv|cp|ln|chmod|chown|chgrp|rsync|tar|unzip|patch|install|find|truncate|shred|unlink|dd|xargs|parallel|cpio|git|t)([^A-Za-z0-9_.-]|$)'
+  dots='(^|[^A-Za-z0-9_-])\.\.?([^A-Za-z0-9_]|$)'
+  wide='(^|[[:space:];&|()<>])/(home(/[^/[:space:];&|()<>]*)?)?/?([[:space:];&|()<>]|$)'
   if [[ $cmd != *claude* && $cmd != *tmux* && $cmd != *send* && $cmd != *paste* &&
     $cmd != *respawn* && $cmd != *klepsydra* && $cmd != *fleet* && $cmd != *ajsoftworks* &&
-    $cmd != *needs-you* && $cmd != *.local* && $cmd != *[*?[\{]* && ! $cmd =~ $wide && $raw != *'\u'* && $raw != *"\\\\"* &&
-    $cmd != *'$'* && $cmd != *'`'* && $cwd != *klepsydra* && $cwd != *fleet-orchestrator* &&
-    $cwd != *.local/bin* && $cwd != *.claude* ]]; then
+    $cmd != *needs-you* && $cmd != *.local* && $cmd != *[*?[\{~\$\`]* &&
+    ! $cmd =~ $words && ! $cmd =~ $dots && ! $cmd =~ $wide &&
+    $raw != *'\u'* && $raw != *"\\\\"* &&
+    $cwd != *klepsydra* && $cwd != *fleet-orchestrator* && $cwd != *.local/bin* && $cwd != *.claude* ]]; then
     exit 0
   fi
 fi

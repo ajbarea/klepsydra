@@ -128,6 +128,13 @@ KEYWORDS = {
     "esac", "function", "select", "time", "!", "{", "}", "]]", "coproc",
 }  # fmt: skip
 # Destructive programs: one naming a folder that holds a protected path is refused.
+# Programs that write or delete files, or change a checkout: checked wherever
+# one stands in a command (xargs git checkout, flock rm -rf).
+WRITERS = {
+    "git", "rm", "rmdir", "mv", "rsync", "chmod", "chown", "chgrp", "ln", "unlink", "shred", "truncate",
+    "cp", "tar", "unzip", "cpio", "patch", "install", "find", "sed", "tee", "dd", "perl", "awk", "sort",
+    "uniq", "curl", "wget", "make",
+}  # fmt: skip
 DESTRUCTIVE = {
     "rm", "rmdir", "mv", "rsync", "chmod", "chown", "chgrp", "ln", "unlink", "shred",
     "truncate", "cp", "tar", "unzip", "cpio", "patch", "install", "find", "unlink",
@@ -476,6 +483,7 @@ def base(w):
 
 
 def claude_word(w):
+    w = w.lstrip("!")  # a git alias value: !cmd runs cmd
     if base(w) in ("claude", "claude.exe"):
         return True
     if "@anthropic-ai/claude-code" in w or re.search(r"/claude/versions/[^/]+$", w):
@@ -578,13 +586,45 @@ def git_sub(rest):
     return ""
 
 
+# git pull options that keep it a fast, non-interactive update from main.
+PULL_OPTS = {"--ff-only", "-q", "--quiet", "--no-edit", "--prune", "-p", "-v", "--verbose", "--no-rebase", "--rebase", "--autostash"}
+UNKNOWN_DIR = "\x00unknown"  # a folder named by something the guard cannot resolve
+
+
+def git_bases(rest, prefix, bases, ctx, env):
+    """The folders a git command acts on: each -C, applied in order, replaces
+    the folder it stands in; --git-dir, --work-tree, GIT_DIR and GIT_WORK_TREE
+    add theirs. A folder named by an expansion the command does not fix ($d
+    from a loop, xargs's {}) is unknown, and counts as the main checkout."""
+    cur, extra, i = list(bases), [], 0
+    while i < len(rest):
+        x = rest[i]
+        if x == "-C" and i + 1 < len(rest):
+            v = expand_home(rest[i + 1], ctx, env)
+            if not re.fullmatch(r"[^${}*?\[]+", v):
+                return [UNKNOWN_DIR]
+            cur = [os.path.normpath(os.path.join(b, v)) for b in cur]
+            i += 2
+        elif x in ("-c", "--git-dir", "--work-tree", "--namespace"):
+            i += 2
+        elif x.startswith("-"):
+            i += 1
+        else:
+            break  # the subcommand: what follows is its own
+    for d in git_dirs(rest, prefix, env):
+        d = expand_home(d, ctx, env)
+        if not re.fullmatch(r"[^${}*?\[]+", d):
+            return [UNKNOWN_DIR]
+        extra += [os.path.normpath(os.path.join(b, d)) for b in cur]
+    return folders_of(cur + extra, ctx)
+
+
 def git_dirs(rest, prefix=(), env=None):
-    """The folders a git command works in besides its cwd: -C, --git-dir and
-    --work-tree (either form), and GIT_DIR / GIT_WORK_TREE set before it or
-    earlier in the command."""
+    """The --git-dir and --work-tree folders of a git command (either form), and
+    GIT_DIR / GIT_WORK_TREE set before it or earlier in the command."""
     out = []
     for i, x in enumerate(rest):
-        if x in ("-C", "--git-dir", "--work-tree") and i + 1 < len(rest):
+        if x in ("--git-dir", "--work-tree") and i + 1 < len(rest):
             out.append(rest[i + 1])
         elif x.startswith(("--work-tree=", "--git-dir=")):
             out.append(x.split("=", 1)[1])
@@ -593,6 +633,18 @@ def git_dirs(rest, prefix=(), env=None):
             out.append(x.split("=", 1)[1])
     out += [v for k, v in (env or {}).items() if k in ("GIT_DIR", "GIT_WORK_TREE")]
     return out
+
+
+MAX_DIRS = 64
+
+
+def folders_of(folders, ctx):
+    """FOLDERS without repeats. Past MAX_DIRS the command is refused, not cut
+    short: a folder dropped from the list would go unchecked."""
+    out = list(dict.fromkeys(folders))
+    if len(out) > MAX_DIRS:
+        ctx.deny("malformed", f"this command can stand in more than {MAX_DIRS} folders, too many to check. Split it up.")
+    return out[:MAX_DIRS]
 
 
 def effective_index(words, pi):
@@ -686,7 +738,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True):
         if s.sep in ("", ";", "\n"):
             # A new && chain: after a cd inside the last one, either folder.
             if chained:
-                cur = list(dict.fromkeys(chain_from + cur))[:16]
+                cur = folders_of(chain_from + cur, ctx)
             chain_from, chained = cur, False
         bent = s.paren or s.piped or s.sep in ("||", "|", "&", "(", ")")
         bent = bent or (w[:1] and (w[0] in KEYWORDS or w[0].endswith("()")))
@@ -729,8 +781,8 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True):
                 chained = chained or s.sep == "&&"
             else:
                 cur = cur + targets
-            cur = list(dict.fromkeys(cur))[:16]
-            seen = list(dict.fromkeys(seen + cur))[:16]
+            cur = folders_of(cur, ctx)
+            seen = folders_of(seen + cur, ctx)
             cdpath = None
         elif p == "mkdir" or (p == "git" and git_sub(w[pi + 1 :]) in ("worktree", "clone")):
             # Folders this command makes: a later cd into one moves what follows.
@@ -740,9 +792,12 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True):
             made |= {os.path.normpath(os.path.join(b, expand_home(x, ctx, env))) for x in ops for b in cur}
         if p in ("git", "make"):
             rest = w[pi + 1 :]
-            dirs = git_dirs(rest, w[:pi], env) if p == "git" else [rest[i + 1] for i, x in enumerate(rest[:-1]) if x in ("-C", "--directory")]
-            extra = [os.path.normpath(os.path.join(b, expand_home(d, ctx, env))) for d in dirs for b in cur]
-            where[id(s)] = list(dict.fromkeys(cur + extra))[:16]
+            if p == "git":
+                where[id(s)] = [b for b in git_bases(rest, w[:pi], cur, ctx, env) if b != UNKNOWN_DIR] or cur
+            else:
+                dirs = [rest[i + 1] for i, x in enumerate(rest[:-1]) if x in ("-C", "--directory")]
+                extra = [os.path.normpath(os.path.join(b, expand_home(d, ctx, env))) for d in dirs for b in cur]
+                where[id(s)] = folders_of(cur + extra, ctx)
     ctx.seen = list(dict.fromkeys(ctx.seen + seen))
     ctx.all_words = [w for sg in segs for w in sg.words + [t for _, t in sg.redirs] if not w.startswith("-")]
     names = protected_names(segs, ctx, where, env)
@@ -759,6 +814,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True):
         for w in words:
             if ASSIGN.match(w) or (not free and "=" in w):
                 val = w.split("=", 1)[1]
+                val = val[1:] if val.startswith("!") else val  # git -c alias.x='!cmd' runs cmd
                 if val.strip():
                     analyze(val, ctx, depth + 1, here, env, real=False)
         if not free:
@@ -780,7 +836,13 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True):
                 runs = effective_program(words, pi) in RUNNERS  # a shell given code
                 for text in texts:
                     analyze(text, ctx, depth + 1, here, env, real=runs)
-        check_protected(s, pi, ctx, names, here, env)
+        # Every position that names git or a program that writes is checked, as
+        # check_claude scans every word: a wrapper the guard does not list
+        # (xargs, flock, sudo) cannot hide the program it runs.
+        spots = [pi] + [k for k in range(pi + 1, len(words)) if not free and base(words[k]) in WRITERS]
+        for k in spots:
+            if check_protected(s, k, ctx, names, here, env) is not None or ctx.findings:
+                break
 
 
 def own_server(sockets):
@@ -815,6 +877,9 @@ def check_code(text, ctx, bases, depth=0, env=None):
     process start in it, each string and each list of strings (an argv) is
     read as a shell command, call by call. With a file write in it, a string
     that is a path is resolved from every folder the code may run in."""
+    # A cwd= the code passes is where its commands stand.
+    bases = list(bases) + [os.path.normpath(os.path.join(bases[0] if bases else ctx.cwd, expand_home(c, ctx, env)))
+                           for c in re.findall(r"""cwd\s*=\s*["']([^"'\n]+)["']""", text)]  # fmt: skip
     if SPAWN.search(text):
         lists = [" ".join(re.findall(r"""["']([^"'\n]*)["']""", m)) for m in re.findall(r"\[([^\]]*)\]", text)]
         # A string outside a list is a whole command (os.system, shell=True).
@@ -823,10 +888,11 @@ def check_code(text, ctx, bases, depth=0, env=None):
             analyze(cmd, ctx, depth + 1, bases, env, real=False)
     if not WRITES.search(text):
         return
-    for lit in re.findall(r"""["']([^"'\n]*/[^"'\n]*|fleet|hooks)["']""", text):
-        hit = next((q for q in candidates(lit, ctx, list(bases) + [ctx.cwd], globs=False) if protected_path(q, ctx)), None)
-        if hit:
-            return deny_protected(ctx, hit)
+    wipes = re.search(r"rmtree|rmdir|removedirs|os\.remove|unlink|fs\.rm|rimraf", text)
+    for lit in re.findall(r"""["']([^"'\s]+)["']""", text):
+        for q in candidates(lit, ctx, list(bases) + [ctx.cwd], globs=False):
+            if protected_path(q, ctx) or (wipes and holds_protected(q, ctx)):
+                return deny_protected(ctx, q, holder=not protected_path(q, ctx))
 
 
 # claude options that take the next word as their value (claude --model -p is no -p).
@@ -1168,6 +1234,8 @@ def protected_word(w, ctx, bases, env, globs=True):
 
 
 def in_main_checkout(path, ctx):
+    if path == UNKNOWN_DIR:
+        return True
     r = realpath(path)
     return (r == ctx.checkout or r.startswith(ctx.checkout + "/")) and not r.startswith(
         os.path.join(ctx.checkout, ".claude", "worktrees") + "/"
@@ -1188,9 +1256,10 @@ def check_protected(s, pi, ctx, names, bases, env):
     if p == "git":
         sub = git_sub(rest)
         after = rest[rest.index(sub) + 1 :] if sub in rest else []
+        bases = git_bases(rest, words[:pi], bases, ctx, env)
         # Only main reaches the main checkout: git pull [origin main], git merge
         # --ff-only origin/main; git stash list and show change nothing.
-        pull_ok = sub == "pull" and all(x.startswith("-") or x in ("origin", "main") for x in after)
+        pull_ok = sub == "pull" and all(x in PULL_OPTS or x in ("origin", "main") for x in after)
         pull_ok = pull_ok or (sub == "merge" and "--ff-only" in after and all(x.startswith("-") or x == "origin/main" for x in after))
         pull_ok = pull_ok or (sub == "stash" and after[:1] in (["list"], ["show"]))
         if sub not in GIT_READ and not pull_ok and any(in_main_checkout(b, ctx) for b in bases):
@@ -1212,7 +1281,7 @@ def check_protected(s, pi, ctx, names, bases, env):
     ops = [i for i in range(pi + 1, nw) if not words[i].startswith("-")]
     # A destructive program on a folder holding protected files: every operand
     # of rm and kin, mv's sources, rsync's destination with --delete.
-    held = ops if p in DESTRUCTIVE - {"mv", "rsync", "cp", "install", "ln"} else []
+    held = ops if p in DESTRUCTIVE - {"mv", "rsync", "cp", "install", "ln", "tar", "unzip", "cpio", "patch"} else []
     held = ops[:-1] if p == "mv" else held
     held = ops[-1:] if p == "rsync" and any(x.startswith("--delete") for x in rest) else held
     for i in held:
@@ -1222,12 +1291,15 @@ def check_protected(s, pi, ctx, names, bases, env):
     # Programs whose target is the folder they stand in unless told otherwise:
     # tar -x without -C, unzip without -d, patch without -d, cpio -i.
     implied = (
-        (p == "tar" and any(re.fullmatch(r"-?[A-Za-z]*x[A-Za-z]*|--extract|--get", x) for x in rest[:2] + [x for x in rest if x.startswith("--")])
-         and not has_opt(rest, ("-C", "--directory")))
-        or (p == "unzip" and "-d" not in rest)
-        or (p == "patch" and not has_opt(rest, ("-d", "--directory")))
+        (p == "tar" and implied_tar(rest) and not has_opt(rest, ("-C", "--directory")))
+        or (p == "unzip" and "-d" not in rest and not any(x in ("-l", "-t", "-v", "-p", "-c", "-z", "-Z") for x in rest))
+        or (p == "patch" and not has_opt(rest, ("-d", "--directory", "--dry-run")))
         or (p == "cpio" and has_opt(rest, ("-i", "--extract")))
     )  # fmt: skip
+    for d in [rest[i + 1] for i, x in enumerate(rest[:-1]) if x in ("-C", "--directory", "-d")]:
+        if (p in ("tar", "unzip", "patch") and holds_protected(os.path.normpath(os.path.join(bases[0], expand_home(d, ctx, env))), ctx)
+                and (p != "tar" or implied_tar(rest))):  # fmt: skip
+            return deny_protected(ctx, d, holder=True)
     if implied and any(holds_protected(b, ctx) or in_main_checkout(b, ctx) for b in bases):
         return deny_protected(ctx, next(b for b in bases if holds_protected(b, ctx) or in_main_checkout(b, ctx)), holder=True)
     # A copy, move, install or link into a folder writes FOLDER/NAME, each
@@ -1261,6 +1333,12 @@ def check_protected(s, pi, ctx, names, bases, env):
         dest |= {i for i in range(pi + 1, nw) if words[i].startswith("--target-directory=")}
         dest = dest or set(ops[-1:])
         own = {i: x for i, x in own.items() if i in dest}
+    if p == "tar" and not implied_tar(rest):
+        # Creating or listing, tar writes only its archive: the word after the
+        # cluster holding f (czf ARCHIVE, -f ARCHIVE) or --file=ARCHIVE.
+        arch = {i + 1 for i in range(pi + 1, nw - 1) if re.fullmatch(r"-?[A-Za-z]*f[A-Za-z]*", words[i]) and not words[i].startswith("--")}
+        arch |= {i for i in range(pi + 1, nw) if words[i].startswith("--file=")}
+        own = {i: x for i, x in own.items() if i in arch}
     if own:
         return deny_protected(ctx, next(iter(own.values())))
     # A program that may write what it reads or computes, in a command that names
@@ -1278,6 +1356,11 @@ def check_protected(s, pi, ctx, names, bases, env):
     if names and computed:
         return deny_protected(ctx, next(iter(names.values())))
     return None
+
+
+def implied_tar(rest):
+    """Whether tar's arguments extract (x in the first cluster, --extract)."""
+    return any(re.fullmatch(r"-?[A-Za-z]*x[A-Za-z]*|--extract|--get", x) for x in rest[:2] + [x for x in rest if x.startswith("--")])
 
 
 def no_write(p, rest):
@@ -1304,7 +1387,7 @@ def no_write(p, rest):
     return p == "fleet" and rest[:1] != ["heavy"]
 
 
-def deny_protected(ctx, path, holder=False):
+def deny_protected(ctx, path, holder=False):  # returns True: a refusal was made
     what = "a folder that holds" if holder else "a write to"
     ctx.deny(
         "protected",
@@ -1312,6 +1395,7 @@ def deny_protected(ctx, path, holder=False):
         "installed copy. Change them in a worktree and land the change by PR; `git pull` in the main checkout and "
         "`fleet install` put it in place. Reading them with cat, grep, head, sed -n or git diff is fine.",
     )
+    return True
 
 
 def tilde(p, ctx):
@@ -1412,8 +1496,18 @@ def check_file(tool, ti, ctx):
 
 
 def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
-    """A Bash command that writes a needs-you.md (by name, glob or folder) and
-    holds a line offering a choice."""
+    """A Bash command that writes a needs-you.md (by name, glob or folder): the
+    text it writes there may hold no settleable choice. That text is the
+    writing command's heredoc bodies and words (a script given with -c among
+    them); a command that cannot be split is read whole. `needs-you add
+    --alert` is keepalive's own route and never an agent's."""
+    for s in segs:
+        if "needs-you" in s.words and "--alert" in s.words:
+            return ctx.deny(
+                "needs-you",
+                "`needs-you add --alert` is keepalive's route for its own alerts, which skips the choice check. "
+                "Add a line without --alert, or edit needs-you.md with the Edit tool.",
+            )
     for s in segs:
         pi = program_index(s.words)
         here = where.get(id(s), [ctx.cwd])
@@ -1428,10 +1522,11 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
         writes_target = any(names_it(len(s.words) + k, t) for k, (op, t) in enumerate(s.redirs) if ">" in op)
         p = base(s.words[pi]) if pi < len(s.words) else ""
         if writes_target or (named and not no_write(p, s.words[pi + 1 :])) or (named and not ok):
-            why = needs_you_refusal(cmd.splitlines())
+            text = cmd if not ok else "\n".join(s.bodies + [" ".join(s.words)])
+            why = needs_you_refusal(text.splitlines())
             if why:
-                ctx.deny("needs-you", why)
-            return
+                return ctx.deny("needs-you", why)
+    return None
 
 
 def decide(payload, ctx_home=None):
@@ -1449,10 +1544,10 @@ def decide(payload, ctx_home=None):
         return ("malformed", "the hook input's cwd is not a string.")
     home = ctx_home or pwd.getpwuid(os.getuid()).pw_dir
     ctx = Ctx(home, cwd if cwd and cwd.startswith("/") else None)
-    if tool == "Bash":
+    if tool in ("Bash", "Monitor"):  # Monitor runs a shell command as Bash does
         cmd = ti.get("command")
         if not isinstance(cmd, str):
-            return ("malformed", "the Bash call has no command string.")
+            return None if tool == "Monitor" and "ws" in ti else ("malformed", f"the {tool} call has no command string.")
         try:
             analyze(cmd, ctx)
         except RecursionError:
