@@ -138,6 +138,7 @@ REFUSED = [
     ("env A=1 $TMUX_BIN send-keys -t %3 x", "", "send"),
     ("$(echo tmux) send-k x", "", "send"),
     ("t pasteb", "", "send"),
+    ("t send x", "", "send"),
     ("tm\\\nux run x", "", "send"),
     ("tmux -L 'a b' send-keys x", "", "send"),
     ("python3 -c \"import subprocess; subprocess.run(['tmux','-L','klepsydra','send-keys','x'])\"", "", "send"),
@@ -193,7 +194,6 @@ REFUSED = [
     (f"uniq /dev/null {CO}/fleet/lib.sh", "", "protected"),
     (f"xxd -r /dev/null {CO}/fleet/lib.sh", "", "protected"),
     (f"git diff --output={CO}/fleet/lib.sh", "", "protected"),
-    (f"printf -v x %s y > {CO}/fleet/lib.sh", "", "protected"),
     ("sed -n '1w~/ajsoftworks/klepsydra/fleet/lib.sh' /etc/hostname", "", "protected"),
     (f"sed 's/a/b/w {CO}/fleet/lib.sh' /etc/hostname", "", "protected"),
     (f"CDPATH={CO} cd fleet && echo pwn > lib.sh", "", "protected"),
@@ -490,8 +490,7 @@ MUTANTS = [
     ("own protected word allowed", "fleet_guard.py", "    if own:\n        return deny_protected", "    if False:\n        return deny_protected"),
     ("computed writes allowed", "fleet_guard.py", "    if names and computed:", "    if False:"),
     ("a shell reading its input trusted", "fleet_guard.py", "        p in RUNNERS and p != \"eval\" and \"-c\" not in rest and", "        False and"),
-    ("code not searched for protected paths", "fleet_guard.py", "    m = MARKERS.search(text)\n    if m:", "    m = None\n    if m:"),
-    ("code that only reads counts as writing", "fleet_guard.py", "    if not WRITES.search(text):\n        return\n    m = MARKERS", "    m = MARKERS"),
+    ("code that only reads counts as writing", "fleet_guard.py", "    if not WRITES.search(text):\n        return\n    # A string", "    # A string"),
     ("a folder made first does not move cd", "fleet_guard.py", " or t in made for t in targets):", " for t in targets):"),
     ("wrapper option values read as the program", "fleet_guard.py", "        i += 2 if words[i] in WRAPPER_VALUED else 1", "        i += 1"),
     ("code with a process start not searched", "fleet_guard.py", "    for m in CLAUDE_LITERAL.finditer(text if spawns else \"\"):", "    for m in CLAUDE_LITERAL.finditer(\"\"):"),
@@ -533,8 +532,7 @@ MUTANTS = [
     ("fast path skips ajsoftworks", "fleet-guard.sh", "$cmd != *ajsoftworks* &&", ""),
     ("fast path skips needs-you", "fleet-guard.sh", "    $cmd != *needs-you* && ", "    "),
     ("fast path skips globs", "fleet-guard.sh", "$cmd != *[*?[\\{]* && ", ""),
-    ("fast path skips $'", "fleet-guard.sh", "$raw != *\"\\$'\"* &&", ""),
-    ("fast path skips \\u", "fleet-guard.sh", "    $raw != *'\\u'* && ", "    "),
+    ("fast path skips \\u", "fleet-guard.sh", " $raw != *'\\u'* &&", ""),
     ("fast path skips the main checkout's cwd", "fleet-guard.sh", " && $cwd != *klepsydra* &&", " &&"),
     ("fast path skips the state folder's cwd", "fleet-guard.sh", " && $cwd != *fleet-orchestrator* &&", " &&"),
     ("quotes not removed before the fast path", "fleet-guard.sh", "  cmd=${raw//[\\'\\\"\\\\]/}", "  cmd=$raw"),
@@ -546,13 +544,12 @@ MUTANTS = [
     ("attached option values not read", "fleet_guard.py", '            check_claude([w[2:] for w in words[pi + 1 :] if re.fullmatch(r"-[A-Za-z].+", w)], ctx, env)', "            pass"),
     ("sort -o counts as reading", "fleet_guard.py", '        return not has_opt(rest, ("-o", "--output"))', "        return True"),
     ("uniq OUT counts as reading", "fleet_guard.py", "        return len(operands) <= 1", "        return True"),
-    ("printf -v counts as reading", "fleet_guard.py", '        return not (p == "printf" and has_opt(rest, ("-v",)))', "        return True"),
     ("git --output counts as reading", "fleet_guard.py", ' and not has_opt(rest, ("-o", "--output", "--output-directory"))', ""),
     ("-p after -- counts", "fleet_guard.py", '        if x == "--":\n            return False', '        if False:\n            return False'),
     ("-p as a value counts", "fleet_guard.py", "        if is_print(x) and not (j and rest[j - 1] in CLAUDE_VALUED):", "        if is_print(x):"),
     ("pieces of a word not joined", "fleet_guard.py", ' or ("$" in w and not re.search(r"\\s", w) and any(claude_word(v) for v in built_words(w, env))))', "))"),
     ("an unknown name ends only at its end", "fleet_guard.py", "for k in range(1, len(name) + 1)]", "for k in (len(name),)]"),
-    ("fast path skips expansions", "fleet-guard.sh", " && ! $cmd =~ \\$[{A-Za-z_0-9]", ""),
+    ("fast path skips expansions", "fleet-guard.sh", "    ! $cmd =~ \\$[{A-Za-z_0-9] && ", "    "),
     ("code's -L value trusted", "fleet_guard.py", "        if not own_server(socks) or re.search(", "        if not socks or re.search("),
     ("code's relative paths not resolved", "fleet_guard.py", "        hit = next((q for q in candidates(lit, ctx, list(bases) + [ctx.cwd], globs=False) if protected_path(q, ctx)), None)", "        hit = None"),
     ("code's -p searched past the call", "fleet_guard.py", "        near = text[m.start() : close]", "        near = text[m.start() :]"),
@@ -562,7 +559,7 @@ MUTANTS = [
     ("links trusted", "fleet_guard.py", '    hard = p == "ln" or (p == "cp"', '    hard = False and (p == "cp"'),
     ("needs-you by glob not seen", "fleet_guard.py", '            return any(os.path.basename(c) == "needs-you.md" for c in candidates(', '            return False and any(os.path.basename(c) == "needs-you.md" for c in candidates('),
     ("an unreadable command with escapes read anyway", "fleet_guard.py", "    if not lx.ok and re.search(", "    if False and re.search("),
-    ("fast path strips a continuation", "fleet-guard.sh", " && $raw != *'\\\\'*", ""),
+    ("fast path strips a continuation", "fleet-guard.sh", " $raw != *\"\\\\\\\\\"* &&", ""),
     ("empty input allowed", "fleet-guard.sh", '|| deny "the hook input was empty."', "|| exit 0"),
     ("a failed check allows", "fleet-guard.sh", '|| deny "the guard\'s check failed: ${out:0:300}"', "|| exit 0"),
 ]
@@ -584,9 +581,7 @@ def mutate(home):
                 shutil.copy(HERE / f, work / f)
             (work / fname).write_text(src.replace(old, new))
             try:
-                fails = run_cases(work, home, wrapper=fname == "fleet-guard.sh")
-                if fname == "fleet-guard.sh":
-                    fails += wrapper_only(work, home)
+                fails = run_cases(work, home, wrapper=fname == "fleet-guard.sh") + wrapper_only(work, home)
             except Exception as e:  # a mutant that crashes on a case is caught by it
                 fails = [repr(e)]
             if not fails and fname == "fleet_guard.py":

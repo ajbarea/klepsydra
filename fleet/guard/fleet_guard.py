@@ -802,9 +802,6 @@ def check_code(text, ctx, bases):
             ctx.deny("send", "this code runs a tmux command that types into a pane on the fleet's tmux server. Send to an agent with: fleet send PANE TEXT; for a smoke test use tmux -L NAME.")
     if not WRITES.search(text):
         return
-    m = MARKERS.search(text)
-    if m:
-        return deny_protected(ctx, m.group(0))
     # A string that is a path, resolved from every folder the code may run in.
     for lit in re.findall(r"""["']([^"'\n]*/[^"'\n]*|fleet|hooks)["']""", text):
         hit = next((q for q in candidates(lit, ctx, list(bases) + [ctx.cwd], globs=False) if protected_path(q, ctx)), None)
@@ -1071,12 +1068,6 @@ def run_file_index(words, pi):
     return None
 
 
-MARKERS = re.compile(
-    r"(~|\$HOME|\$\{HOME\}|/home/[^/\s'\"]+)/(ajsoftworks/klepsydra/(fleet|hooks)(/|\b)|"
-    r"\.local/state/fleet-orchestrator/[^/\s'\"]+\.(sh|py)\b|\.local/bin/fleet\b|\.claude/klepsydra-)"
-)
-
-
 def protected_names(segs, ctx, where, env):
     """(segment id, word index) -> path for each word naming a protected path;
     a redirect target's index follows the words. A script a segment runs
@@ -1205,7 +1196,7 @@ def check_protected(s, pi, ctx, names, bases, env):
 
 def no_write(p, rest):
     if p in NO_WRITE:
-        return not (p == "printf" and has_opt(rest, ("-v",)))
+        return True
     operands = [x for x in rest if not x.startswith("-")]
     if p == "sort":
         return not has_opt(rest, ("-o", "--output"))

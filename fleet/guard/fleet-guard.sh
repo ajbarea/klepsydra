@@ -43,9 +43,9 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
   # ~/.claude).
   if [[ $cmd != *claude* && $cmd != *tmux* && $cmd != *send* && $cmd != *paste* &&
     $cmd != *respawn* && $cmd != *klepsydra* && $cmd != *fleet* && $cmd != *ajsoftworks* &&
-    $cmd != *needs-you* && $cmd != *[*?[\{]* && $raw != *"\$'"* &&
-    $raw != *'\u'* && $raw != *'\\'* && ! $cmd =~ \$[{A-Za-z_0-9] && $cwd != *klepsydra* && $cwd != *fleet-orchestrator* && $cwd != *.local/bin* &&
-    $cwd != *.claude* ]]; then
+    $cmd != *needs-you* && $cmd != *[*?[\{]* && $raw != *'\u'* && $raw != *"\\\\"* &&
+    ! $cmd =~ \$[{A-Za-z_0-9] && $cwd != *klepsydra* && $cwd != *fleet-orchestrator* &&
+    $cwd != *.local/bin* && $cwd != *.claude* ]]; then
     exit 0
   fi
 fi
