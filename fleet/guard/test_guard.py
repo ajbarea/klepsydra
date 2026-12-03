@@ -330,6 +330,7 @@ REFUSED += [
 
 ALLOWED = [
     ("ls -la", ""),
+    ("for d in a b; do echo \"$d $(git log --format=%as -- videos/$d | tail -1)\"; done", ""),
     ("source .venv/bin/activate && pytest -q; make menu", "ajsoftworks/klepsydra/.claude/worktrees/w"),
     ("source ~/.bashrc; . ~/.profile", ""),
     ("cat fleet/cap.sh; rg x fleet; git status; git log --oneline -3; ls hooks", "ajsoftworks/klepsydra"),
@@ -788,7 +789,7 @@ MUTANTS = [
     ("unzip -l counts as writing", "fleet_guard.py", 'and not any(x in ("-l", "-t", "-v", "-p", "-c", "-z", "-Z") for x in rest)', ""),
     ("any pull option allowed", "fleet_guard.py", '        pull_ok = sub == "pull" and all(x in PULL_OPTS or x in ("origin", "main") for x in after)', '        pull_ok = sub == "pull"'),
     ("tar's read operands count as written", "fleet_guard.py", "        own = {i: x for i, x in own.items() if i in arch}", "        pass"),
-    ("git -C applied twice", "fleet_guard.py", '        bases = git_bases(rest, words[:pi], getattr(s, "before_c", bases), ctx, env)', "        bases = git_bases(rest, words[:pi], bases, ctx, env)"),
+    ('git -C applied twice', "fleet_guard.py", '        bases = git_bases(rest, words[:pi], getattr(s, "before_c", None) or bases, ctx, env)', '        bases = git_bases(rest, words[:pi], bases, ctx, env)'),
     ("-c skipped for every program", "fleet_guard.py", "        if prog in RUNNERS or CODE.match(prog):\n            ran |=", "        if True:\n            ran |="),
     ("attached -C not read", "fleet_guard.py", '    targets += [x[2:] for x in rest if re.fullmatch(r"-[Cd].+", x)]', "    targets += []"),
     ("a human word anywhere passes", "fleet_guard.py", '    r"^[\\s\\-*>#0-9.)]*(?:[^\\w\\s]+\\s*)*(?:\\*\\*)?\\s*(sign|', '    r"(sign|'),

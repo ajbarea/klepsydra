@@ -1286,7 +1286,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True):
     if p == "git":
         sub = git_sub(rest)
         after = rest[rest.index(sub) + 1 :] if sub in rest else []
-        bases = git_bases(rest, words[:pi], getattr(s, "before_c", bases), ctx, env)
+        bases = git_bases(rest, words[:pi], getattr(s, "before_c", None) or bases, ctx, env)
         # Only main reaches the main checkout: git pull [origin main], git merge
         # --ff-only origin/main; git stash list and show change nothing.
         pull_ok = sub == "pull" and all(x in PULL_OPTS or x in ("origin", "main") for x in after)
