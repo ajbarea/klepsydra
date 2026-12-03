@@ -933,33 +933,45 @@ MUTANTS = [
 ]
 
 
-def mutate(home):
-    texts_only = os.environ.get("GUARD_MUTANT_TEXTS_ONLY")
-    killed, survived = 0, []
-    for what, fname, old, new in MUTANTS:
-        src = (HERE / fname).read_text()
-        if src.count(old) != 1:
-            survived.append(f"{what}: its text is in {fname} {src.count(old)} times, not once")
-            continue
-        if texts_only:
-            continue
-        work = Path(tempfile.mkdtemp(prefix="guard-mut-"))
+def one_mutant(args):
+    """Whether one mutant is killed: (what, killed, note)."""
+    what, fname, old, new, home = args
+    src = (HERE / fname).read_text()
+    work = Path(tempfile.mkdtemp(prefix="guard-mut-"))
+    try:
+        for f in ("fleet_guard.py", "fleet-guard.sh"):
+            shutil.copy(HERE / f, work / f)
+        (work / fname).write_text(src.replace(old, new))
         try:
-            for f in ("fleet_guard.py", "fleet-guard.sh"):
-                shutil.copy(HERE / f, work / f)
-            (work / fname).write_text(src.replace(old, new))
-            try:
-                fails = run_cases(work, home, wrapper=fname == "fleet-guard.sh") + wrapper_only(work, home)
-            except Exception as e:  # a mutant that crashes on a case is caught by it
-                fails = [repr(e)]
-            if not fails and fname == "fleet_guard.py":
-                fails = differential(work)
-            if fails:
-                killed += 1
-            else:
-                survived.append(what)
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
+            fails = run_cases(work, home, wrapper=fname == "fleet-guard.sh") + wrapper_only(work, home)
+        except Exception as e:  # a mutant that crashes on a case is caught by it
+            fails = [repr(e)]
+        if not fails and fname == "fleet_guard.py":
+            fails = differential(work)
+        return what, bool(fails), ""
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def mutate(home):
+    """Each mutant in turn (four at a time) must turn a case red."""
+    from concurrent.futures import ProcessPoolExecutor
+
+    texts_only = os.environ.get("GUARD_MUTANT_TEXTS_ONLY")
+    survived, jobs = [], []
+    for what, fname, old, new in MUTANTS:
+        n = (HERE / fname).read_text().count(old)
+        if n != 1:
+            survived.append(f"{what}: its text is in {fname} {n} times, not once")
+        elif not texts_only:
+            jobs.append((what, fname, old, new, home))
+    killed = 0
+    if jobs:
+        with ProcessPoolExecutor(max_workers=int(os.environ.get("GUARD_MUTANT_JOBS", "4"))) as pool:
+            for what, dead, _ in pool.map(one_mutant, jobs):
+                killed += dead
+                if not dead:
+                    survived.append(what)
     for s in survived:
         print(f"  SURVIVED {s}")
     if texts_only:
