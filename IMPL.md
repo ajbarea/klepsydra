@@ -10,7 +10,7 @@ pane": e2e deaf old pane killed and logged, the refusal's screen fields, kept wi
 text, a pane already gone untouched. Root cause not reproduced: a live Haiku pane with a
 background agent (running and finished) took /exit and parsed fine.
 
-**Next:** (resume shard green 171/171 at 3d7b035) shellcheck; mutation-check
+**Next (done: shard 171/171, shellcheck, 4 mutants killed; PR #721 open):** review (reader + code-review medium running); mutation-check
 `keep_or_kill_old` (the holds_input branch, the kill); restore main's IMPL.md before the PR
 (squash would replace main's); PR `Closes #715`; Opus reader (guard code: until clean).
 
