@@ -29,6 +29,7 @@ red twice.
 """
 
 import datetime as dt
+import functools
 import json
 import logging
 import logging.handlers
@@ -495,10 +496,8 @@ def needs_you(run: dict) -> bool:
     return add_line(line, mark, gate=False, repo=run["repo"], run_id=run["run_id"])
 
 
-def choice_ask(line: str) -> str | None:
-    """Why LINE offers AJ a choice the fleet can settle, or None: the fleet
-    guard's own matcher (fleet/guard/fleet_guard.py, #705), loaded by path
-    since `python3 -I` puts no script folder on sys.path."""
+@functools.cache
+def _fleet_guard():  # loaded once per process
     import importlib.util
 
     path = Path(__file__).resolve().parent / "guard" / "fleet_guard.py"
@@ -507,7 +506,14 @@ def choice_ask(line: str) -> str | None:
         raise ImportError(f"cannot load {path}")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return mod.choice_ask(line)
+    return mod
+
+
+def choice_ask(line: str) -> str | None:
+    """Why LINE offers AJ a choice the fleet can settle, or None: the fleet
+    guard's own matcher (fleet/guard/fleet_guard.py, #705), loaded by path
+    since `python3 -I` puts no script folder on sys.path."""
+    return _fleet_guard().choice_ask(line)
 
 
 def add_line(line: str, mark: str, gate: bool = True, **fields: object) -> bool:

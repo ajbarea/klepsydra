@@ -13,7 +13,8 @@
 here=${BASH_SOURCE[0]%/*}
 [[ $here == "${BASH_SOURCE[0]}" ]] && here=.
 deny() { # REASON: a deny the hook output schema accepts, built without jq
-  local r=${1//\\/\\\\}
+  local r=${1//[$'\001'-$'\037']/ } # a traceback's newlines and tabs: JSON allows none raw
+  r=${r//\\/\\\\}
   r=${r//\"/\\\"}
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"fleet-guard (malformed): %s Do not rephrase the command to get past this check."}}\n' "$r"
   exit 0
@@ -34,13 +35,17 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
   cmd=${raw//[\'\"\\]/}
   cwd=klepsydra # no plain cwd string: the full check reads the input
   [[ $payload =~ \"cwd\":[[:space:]]*\"([^\"\\]*)\" ]] && cwd=${BASH_REMATCH[1]}
-  # Triggers: the words the full check acts on, a $'...' or \u it must decode,
-  # a glob or brace that can name a path, and a call standing in the main
-  # checkout (relative paths).
+  # Triggers: the words the full check acts on, a $'...', \u or backslash it
+  # must decode (cla\<newline>ude is claude; stripping the backslash would not be),
+  # an expansion that can join pieces into a word ($X$Y),
+  # a glob or brace that can name a path, and a call standing where relative
+  # paths can name a protected file (the checkout, the state folder, ~/.local/bin,
+  # ~/.claude).
   if [[ $cmd != *claude* && $cmd != *tmux* && $cmd != *send* && $cmd != *paste* &&
     $cmd != *respawn* && $cmd != *klepsydra* && $cmd != *fleet* && $cmd != *ajsoftworks* &&
     $cmd != *needs-you* && $cmd != *[*?[\{]* && $raw != *"\$'"* &&
-    $raw != *'\u'* && $cwd != *klepsydra* ]]; then
+    $raw != *'\u'* && $raw != *'\\'* && ! $cmd =~ \$[{A-Za-z_0-9] && $cwd != *klepsydra* && $cwd != *fleet-orchestrator* && $cwd != *.local/bin* &&
+    $cwd != *.claude* ]]; then
     exit 0
   fi
 fi

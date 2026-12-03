@@ -11,12 +11,14 @@ over-approximates) and counted.
 Run: python3 -I fleet/guard/test_differential.py [N] [SEED]
 """
 
+import json
 import os
 import random
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -24,7 +26,8 @@ sys.path.insert(0, os.environ.get("GUARD_MODULE_DIR") or str(HERE))
 import fleet_guard as g  # noqa: E402
 
 REAL = ["bash", "sh", "env", "cat", "timeout", "nohup", "xargs", "nice", "head", "tr", "true", "setsid", "dash"]
-RECORDER = '#!/bin/bash\nprintf "%s\\0" "${0##*/}" "$@" >>"$GUARD_LOG"; printf "\\n" >>"$GUARD_LOG"\n'
+# One file per call: two calls at once never interleave their records.
+RECORDER = '#!/bin/bash\nprintf "%s\\0" "${0##*/}" "$@" >"$GUARD_LOG.$$.$RANDOM"\n'
 
 LAUNCH = [
     "claude", "claude hi", "claude --resume x", "claude -c", "claude --dangerously-skip-permissions",
@@ -134,9 +137,8 @@ def command(r):
 def violations(log):
     """What bash ran that the guard must refuse, from the recorders' log."""
     found = []
-    if not log.exists():
-        return found
-    for line in log.read_bytes().split(b"\n"):
+    for f in sorted(log.parent.glob(log.name + ".*")):
+        line = f.read_bytes()
         argv = [a.decode() for a in line.split(b"\0") if a]
         if not argv:
             continue
@@ -185,6 +187,18 @@ def tmux_fleet_refused(args):
     return any(c and g.tmux_resolve(c[0]) in g.TMUX_REFUSED for c in cmds)
 
 
+ENTRY = Path(os.environ.get("GUARD_MODULE_DIR") or HERE) / "fleet-guard.sh"
+
+
+def entry_denies(cmd, home):
+    """The bash entry's verdict, as the managed hook runs it, from a cwd that
+    names no trigger: its fast path must refuse whatever the check refuses."""
+    payload = json.dumps({"cwd": str(home), "tool_name": "Bash", "tool_input": {"command": cmd}})
+    out = subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(ENTRY), "--home", str(home)],
+                         input=payload, capture_output=True, text=True, timeout=30, check=False)  # fmt: skip
+    return '"permissionDecision": "deny"' in out.stdout or '"permissionDecision":"deny"' in out.stdout
+
+
 def sandbox():
     root = Path(tempfile.mkdtemp(prefix="guard-diff-"))
     b = root / "bin"
@@ -216,10 +230,13 @@ def run(n, seed):
             log = root / f"log-{i}"
             env = {"PATH": str(b), "HOME": str(home), "GUARD_LOG": str(log)}
             try:
-                subprocess.run(["bash", "-c", cmd], cwd=home, env=env, stdin=subprocess.DEVNULL,
+                # wait: a backgrounded launch is recorded before the log is read.
+                subprocess.run(["bash", "-c", cmd + "\nwait"], cwd=home, env=env, stdin=subprocess.DEVNULL,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False)  # fmt: skip
             except subprocess.TimeoutExpired:
                 pass
+            if "&" in cmd or "setsid" in cmd:
+                time.sleep(0.05)  # a job detached from the shell's wait
             bad = violations(log)
             ctx = g.Ctx(str(home), str(home))
             g.analyze(cmd, ctx)
@@ -228,6 +245,8 @@ def run(n, seed):
                 ran += 1
                 if not denied:
                     misses.append((cmd, bad))
+                elif not entry_denies(cmd, home):
+                    misses.append((cmd, bad + ["(the bash entry let it through)"]))
             elif denied:
                 refused_harmless += 1
     finally:
