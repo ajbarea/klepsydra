@@ -325,22 +325,27 @@ proc_osrelease() {
 }
 # --- end proc stat ---
 
-# Whether `pid` is Claude Code: by name, or an npm install's
-# `node .../@anthropic-ai/claude-code/cli.js`, as keryx decides.
+# --- engine process ---
+# Whether `pid` is an engine's own process (Claude Code, agy or Copilot): by
+# name, or by a path part of its first two arguments, as an npm install's
+# `node .../@anthropic-ai/claude-code/cli.js` and Copilot's native binary
+# `.../@github/copilot-linux-x64/copilot` (its comm is MainThread) run.
+engine_name() { [[ $1 == claude || $1 == claude-code || $1 == agy || $1 == antigravity || $1 == antigravity-cli || $1 == copilot ]]; }
 is_claude() { # pid
   local comm="" arg part
   local -a argv=() parts=()
   { IFS= read -r comm <"$PROC_ROOT/$1/comm"; } 2>/dev/null
-  [[ $comm == claude || $comm == claude-code || $comm == agy || $comm == antigravity || $comm == antigravity-cli ]] && return 0
+  engine_name "$comm" && return 0
   { mapfile -d '' -t -n 2 argv <"$PROC_ROOT/$1/cmdline"; } 2>/dev/null || return 1
   for arg in "${argv[@]}"; do
     IFS=/ read -r -a parts <<<"$arg"
     for part in "${parts[@]}"; do
-      [[ $part == claude || $part == claude-code || $part == agy || $part == antigravity || $part == antigravity-cli ]] && return 0
+      engine_name "$part" && return 0
     done
   done
   return 1
 }
+# --- end engine process ---
 
 # Sets found_pid and found_start to the nearest Claude Code process at or
 # above `pid`: keryx's key for a terminal (pid:starttime in voices.json).
