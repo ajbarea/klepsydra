@@ -1943,7 +1943,8 @@ drop() { # PANE
 # (STAMP: the session's stamp when the caller judged the pane idle, so a
 # prompt or turn taken since, even one already over, keeps the old pane; at a
 # limit, STAMP_KIND=prompt, a prompt only.) Returns 5 when the new session's
-# brief met a limit on ACCOUNT. FRESH_HINT, when set, goes in as a resume hint.
+# brief met a limit on ACCOUNT, 6 when the worker cap refused the launch (#693).
+# FRESH_HINT, when set, goes in as a resume hint.
 # Shared by the resume service and relaunch-fresh.sh (#274).
 fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
   local p=$1 name=$2 brief=$3 txt new
@@ -1971,9 +1972,15 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
     cat "$brief"
   } >"$txt"
   mkdir -p -- "$FLEET_STATE/log"
-  out=$(FLEET_ACCOUNT=$account bash "$LAUNCH" "$name" "$txt" 2>>"$FLEET_STATE/log/launch.err" | head -1)
+  out=$(FLEET_ACCOUNT=$account FLEET_REPLACES=$p bash "$LAUNCH" "$name" "$txt" 2>>"$FLEET_STATE/log/launch.err" | head -1)
   new=$(grep -o 'pane=%[0-9]*' <<<"$out" | cut -d= -f2) got=$(grep -o 'brief=[A-Za-z-]*' <<<"$out" | cut -d= -f2)
   [[ -n $new && -n ${MOVE_NEW:-} ]] && printf '%s\n' "$new" >"$MOVE_NEW"
+  # Over the worker cap (#693): nothing started, and the old pane waits its turn.
+  if [[ $out == "CAP: "* ]]; then
+    flog INFO "fresh session waits for a slot under the worker cap; the old pane is kept" pane="$p" name="$name" said="${out#CAP: }"
+    err "${out#CAP: }"
+    return 6
+  fi
   if [[ -z $new ]]; then
     flog ERROR "fresh session not started; the old pane is kept" pane="$p" name="$name"
     return 3
@@ -2548,3 +2555,35 @@ state_line() { # now sid old new
   printf -v line '{"v":1,"t":%s,"sid":"%s","k":"state","s":"%s"}\n' "$1" "$2" "$is"
 }
 # --- end day log ---
+
+# keepalive's and the worker cap's.
+# The Claude Code that PANE runs on the fleet's tmux server: the pane's own
+# process (launch.sh's exec chain leaves claude there), or the only child of a
+# shell that is (phylax respawns an idle pane as `<shell> -lic "claude --resume
+# ID; ..."`). Prints the session its command line names with an exact
+# `--session-id ID` or `--resume ID` pair, or nothing (a hand start). Only those
+# processes count: a tmux server keeps the command line of the first session it
+# started, and a grep can name an id too. Fails when no Claude Code runs there.
+pane_claude() { # PANE
+  local info pid a prev="" pc_argv=() pc_kids=()
+  info=$(t display-message -p -t "$1" '#{pane_id} #{pane_dead} #{pane_pid}' 2>/dev/null) || return 1
+  [[ $info == "$1 0 "* ]] || return 1
+  pid=${info##* }
+  [[ $pid =~ ^[0-9]+$ ]] || return 1
+  { mapfile -d '' -t pc_argv <"${FLEET_PROC:-/proc}/$pid/cmdline"; } 2>/dev/null || return 1
+  a=${pc_argv[0]-} a=${a##*/} a=${a#-}
+  if [[ $SHELLS == *" $a "* ]]; then
+    { read -r -a pc_kids <"${FLEET_PROC:-/proc}/$pid/task/$pid/children"; } 2>/dev/null
+    (( ${#pc_kids[@]} == 1 )) && [[ ${pc_kids[0]} =~ ^[0-9]+$ ]] || return 1
+    { mapfile -d '' -t pc_argv <"${FLEET_PROC:-/proc}/${pc_kids[0]}/cmdline"; } 2>/dev/null || return 1
+  fi
+  [[ ${pc_argv[0]-} == claude || ${pc_argv[0]-} == */claude ]] || return 1
+  for a in "${pc_argv[@]:1}"; do
+    [[ ($prev == --session-id || $prev == --resume) && $a =~ $UUID_RE ]] && { printf '%s' "$a"; return 0; }
+    prev=$a
+  done
+  return 0
+}
+# The worker cap (#693): the one place a worker start is decided.
+# shellcheck source=fleet/cap.sh
+. "$(dirname "${BASH_SOURCE[0]}")/cap.sh"

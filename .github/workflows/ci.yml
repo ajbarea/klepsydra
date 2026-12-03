@@ -99,6 +99,8 @@ jobs:
         run: make test-push-guard
       - name: Keepalive tests
         run: make test-keepalive
+      - name: Worker cap tests
+        run: make test-cap FLEET_HEAVY_HELD=1
       - name: Heavy lock release tests
         run: make test-heavy-lock FLEET_HEAVY_HELD=1
       - name: Memory slice tests

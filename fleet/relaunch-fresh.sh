@@ -6,6 +6,8 @@
 # pane in a turn is waited on for RELAUNCH_WAIT_S (default 120) and refused if
 # it is still busy, launching nothing; if the old pane takes a prompt or a turn
 # while the new one starts, the new one goes and the old one stays (#274).
+# The worker cap (#693) holds it as launch.sh does: a relaunch onto another
+# account needs a slot there; one in place adds no worker.
 # Prints pane=NEW on success. Exits 1 when refused or failed, 2 on bad usage.
 set -u
 FLEET_TARGET=fleet::relaunch
@@ -46,10 +48,15 @@ fi
 why=${FLEET_WHY:-saved its state and stopped so another brief could use its slot}
 # The account named, as launch.sh would pick it: fresh() then keeps the new
 # pane only if its brief started a turn (a brief at a limit leaves the old pane).
-account=${FLEET_ACCOUNT:-$(best_account "$(date +%s)")}
+account=${FLEET_ACCOUNT:-$(cap_best_account "$(date +%s)" "$name" "$p")}
 account=${account:-$FLEET_DEFAULT_CONFIG}
 new=$(FRESH_HINT=$hint fresh "$p" "$name" "$brief" "$why" "$account")
 rc=$?
+if (( rc == 6 )); then
+  # fresh() said who runs, on stderr.
+  flog WARN "relaunch refused by the worker cap; the old pane is kept" pane="$p" name="$name" account="$account"
+  exit 1
+fi
 if (( rc != 0 )) || [[ -z $new ]]; then
   flog ERROR "relaunch failed; the old pane is kept and no second one runs" pane="$p" name="$name" rc="$rc"
   err "relaunch of $name in $p failed (fresh: $rc); the old pane is kept"
