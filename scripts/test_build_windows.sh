@@ -241,6 +241,39 @@ stagey "$work/fifostage" && mkfifo "$work/fifostage/.git"
 # shellcheck disable=SC2016 # the inner bash expands its own $1 and $2
 check "refuses a .git that is a pipe without reading it" \
   "$(timeout -k 1 10 bash -c 'source "$1" && set +e && check_stage klepsydra-build "$2" >/dev/null 2>&1; echo $?' _ "$here/build-windows.sh" "$work/fifostage")" 2
+# Git's own verdict is the oracle: a live worktree (listed, not prunable) at the stage
+# path refuses however its .git line was edited or overwritten.
+gw -C "$work/gmany" worktree add -q --detach "$work/other-live"
+edited() { # NAME LINE-PRINTF-FORMAT [ARG]: a live worktree whose .git holds that line
+  local wt=$work/ed-$1 admin
+  gw -C "$work/gmany" worktree add -q --detach "$wt" && stagey "$wt"
+  admin=$(gw -C "$wt" rev-parse --path-format=absolute --git-dir)
+  # shellcheck disable=SC2059 # the format is the case under test
+  printf "$2" "${3:-$admin}" >"$wt/.git"
+  printf '%s %s' "$(gw -C "$work/gmany" worktree list --porcelain | grep -A3 -xF "worktree $wt" | grep -c prunable)" \
+    "$(verdict klepsydra-build "$wt")"
+}
+check "refuses a live worktree whose .git line ends in a space" "$(edited space 'gitdir: %s \n')" "0 2"
+check "refuses a live worktree whose .git line ends in a tab" "$(edited tab 'gitdir: %s\t\n')" "0 2"
+check "refuses a live worktree whose .git line ends in CR" "$(edited cr 'gitdir: %s\r\n')" "0 2"
+check "refuses a live worktree whose .git names a path under its admin folder" "$(edited extra 'gitdir: %s/x\n\n')" "0 2"
+check "refuses a live worktree whose .git holds another worktree's line" \
+  "$(edited overwritten 'gitdir: %s\n' "$(gw -C "$work/other-live" rev-parse --path-format=absolute --git-dir)")" "0 2"
+gw -C "$work/gmany" worktree add -q --detach "$work/ed-linked" && stagey "$work/ed-linked"
+ln -s "$(gw -C "$work/ed-linked" rev-parse --path-format=absolute --git-dir)" "$work/admin-alias"
+printf 'gitdir: %s\n' "$work/admin-alias" >"$work/ed-linked/.git"
+check "refuses a live worktree whose .git names its admin folder through a link" "$(verdict klepsydra-build "$work/ed-linked")" 2
+ln -s "$(gw -C "$work/other-live" rev-parse --path-format=absolute --git-dir)" "$work/other-admin-alias"
+check "refuses a live worktree whose .git names another worktree's admin folder through a link" \
+  "$(edited overlinked 'gitdir: %s\n' "$work/other-admin-alias")" "0 2"
+gw -C "$work/gmany" worktree add -q --detach "$work/ed-rel" && stagey "$work/ed-rel"
+rel_live_admin=$(gw -C "$work/ed-rel" rev-parse --path-format=absolute --git-dir)
+realpath --relative-to="$rel_live_admin" "$work/ed-rel/.git" >"$rel_live_admin/gitdir"
+printf 'gitdir: %s/x\n' "$rel_live_admin" >"$work/ed-rel/.git"
+check "refuses an edited live worktree whose repository points back with a relative path" "$(verdict klepsydra-build "$work/ed-rel")" 2
+mkdir -p "$work/adminlink" && stagey "$work/adminlink"
+ln -s "$(gw -C "$work/other-live" rev-parse --path-format=absolute --git-dir)" "$work/adminlink/.git"
+check "refuses a .git link to a worktree's admin folder" "$(verdict klepsydra-build "$work/adminlink")" 2
 # A stale copy whose repository points back with a relative path is still a stage.
 gw -C "$work/gmany" worktree add -q --detach "$work/relsrc"
 rel_admin=$(gw -C "$work/relsrc" rev-parse --path-format=absolute --git-dir)

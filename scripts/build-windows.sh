@@ -36,30 +36,53 @@ check_stage() {
   fi
 }
 
-# Whether DIR is itself a git checkout, or git cannot show it is not. Only one
-# .git passes: a stale copy, positively shown. Either git cannot read it and it
-# names an absolute gitdir that is gone, or the repository it names points back
-# (<gitdir>/gitdir, relative to that folder since git 2.48) at another worktree's
-# existing .git file, which git reads as that same repository. A clone, a live,
-# moved or hand-edited worktree, a submodule or anything unclear refuses.
+# Whether DIR is itself a git checkout, or git cannot show it is not. Git calls a
+# worktree live when its repository's worktrees/<id>/gitdir points back at it, so
+# that is asked first, of every repository the .git names, whatever its line
+# says. Only a regular .git file can then pass, as a stale copy: one git reads as
+# another worktree's (whose repository points back at that one), or one exact
+# line naming a gitdir that is gone. A clone, a live, moved or hand-edited
+# worktree, a submodule, a .git link or anything unclear refuses.
 is_checkout() { # DIR
-  local dir=$1 gd text back other
+  local dir=$1 text named a gd common back other
   [[ -e $dir/.git || -L $dir/.git ]] || return 1
+  [[ -f $dir/.git && ! -L $dir/.git ]] || return 0
   command -v git >/dev/null || return 0
-  if ! gd=$(git_dir_of "$dir/.git"); then
-    # Stale only as one exact line, "gitdir: /path" and a newline, naming a path
-    # that is gone; any other shape (a CR, more lines, a pipe) refuses.
-    [[ -f $dir/.git ]] || return 0
-    text=$(cat -- "$dir/.git" 2>/dev/null) || return 0
-    [[ $text == "gitdir: /"* && $text != *[$'\r\n']* && ! -e ${text#gitdir: } ]] && return 1
+  text=$(cat -- "$dir/.git" 2>/dev/null) || return 0
+  named=${text#gitdir: }
+  [[ $named == /* ]] || named=$dir/$named
+  # The repository the line names, whatever follows <repo>/worktrees/ in it.
+  for ((a = 0; a < 8; a++)); do
+    [[ $named == */worktrees/* ]] || break
+    named=${named%/*}
+    [[ $named == */worktrees ]] && points_back "${named%/worktrees}" "$dir/.git" && return 0
+  done
+  if gd=$(git_dir_of "$dir/.git"); then
+    common=$(env -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR GIT_DIR="$dir/.git" \
+      git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
+    points_back "$common" "$dir/.git" && return 0
+    back=$(cat -- "$gd/gitdir" 2>/dev/null) || return 0
+    [[ $back == /* ]] || back=$gd/$back
+    [[ -f $back && ! $back -ef $dir/.git ]] || return 0
+    other=$(git_dir_of "$back") || return 0
+    [[ $other -ef $gd ]] && return 1
     return 0
   fi
-  back=$(cat -- "$gd/gitdir" 2>/dev/null) || return 0
-  [[ $back == /* ]] || back=$gd/$back
-  [[ -f $back && ! $back -ef $dir/.git ]] || return 0
-  other=$(git_dir_of "$back") || return 0
-  [[ $other -ef $gd ]] && return 1
+  named=${text#gitdir: }
+  [[ $named == /* && $named != *[$'\r\n\t ']* && ! -e $named ]] && return 1
   return 0
+}
+
+# Whether a worktree of the repository at COMMON points back at DOTGIT.
+points_back() { # COMMON DOTGIT
+  local admin back
+  for admin in "$1"/worktrees/*/; do
+    admin=${admin%/}
+    back=$(cat -- "$admin/gitdir" 2>/dev/null) || continue
+    [[ $back == /* ]] || back=$admin/$back
+    [[ $back -ef $2 ]] && return 0
+  done
+  return 1
 }
 
 # The repository a .git file or folder names, as git reads that very one: GIT_DIR
@@ -90,7 +113,7 @@ within() { # PATH FOLDER
     [[ -e $p && $p -ef $2 ]] && return 0
     p=${p%/*}
   done
-  [[ / -ef $2 ]]
+  return 1
 }
 
 # Returns the anchored PowerShell filter matching this stage folder on command lines.
