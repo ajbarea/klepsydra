@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { idleLoops, mayPlay, setLoop } from "./fleet/idle.js";
+import { idleLoop } from "./fleet/model.js";
 
 test("#388: a loop plays only on screen, in a shown page, with motion allowed, on an awake card", () => {
   for (const onScreen of [false, true])
@@ -98,7 +99,7 @@ test("#388: the controller plays a watched loop once it shows, and holds the pos
   assert.equal(v.paused, false);
 });
 
-test("#388: a loop already playing is not played again, and one with no sources (the phone) never plays", () => {
+test("#388: a loop already playing is not played again, and one with no sources (WebKit, no VP9 alpha) never plays", () => {
   const { video, show, loops } = rig();
   const v = video();
   loops.watch(v);
@@ -131,18 +132,79 @@ test("#388: a loop starts under reduced motion never, and one whose card left is
   assert.deepEqual([loops.size, observed.has(v)], [0, false], "and is no longer watched");
 });
 
-test("#388: the loop is VP9 with alpha and no sound track, its poster a cut-out", () => {
-  const faces = new URL("./fleet/faces/kourai/", import.meta.url);
-  // A WebM audio track has an "A_" codec id (Matroska); VP9's alpha rides in BlockAdditions, flagged ALPHA_MODE (0x53C0) = 1.
-  for (const file of ["hephaestus-idle.webm", "hephaestus-idle-1x.webm"]) {
-    const webm = readFileSync(new URL(file, faces));
-    assert.ok(webm.includes("V_VP9") && !/A_(OPUS|VORBIS|AAC|MPEG)/.test(webm.toString("latin1")), `${file}: VP9 only`);
-    assert.ok(webm.includes(Buffer.from([0x53, 0xc0, 0x81, 0x01])), `${file}: alpha`);
+// A WebM's frame size, [PixelWidth, PixelHeight], read down the EBML tree: Segment, Tracks,
+// TrackEntry, Video. An element is an id and a size, each a variable-length integer.
+const MASTERS = new Set([0x18538067, 0x1654ae6b, 0xae, 0xe0]);
+function webmSize(webm) {
+  const vint = (at, keepMarker) => {
+    const first = webm[at];
+    const len = first ? Math.clz32(first) - 23 : 9;
+    if (len > 8 || at + len > webm.length) return null;
+    let v = keepMarker ? first : first & (0xff >> len);
+    for (let i = 1; i < len; i++) v = v * 256 + webm[at + i];
+    return { v, len };
+  };
+  const size = [null, null];
+  const walk = (from, to) => {
+    for (let at = from; at < to; ) {
+      const id = vint(at, true);
+      const len = id && vint(at + id.len, false);
+      if (!len) return;
+      const body = at + id.len + len.len;
+      const end = Math.min(to, body + len.v);
+      if (MASTERS.has(id.v)) walk(body, end);
+      else if (id.v === 0xb0 || id.v === 0xba) size[id.v === 0xb0 ? 0 : 1] = webm.readUIntBE(body, len.v);
+      at = end;
+    }
+  };
+  walk(0, webm.length);
+  return size;
+}
+
+// Every character's loop slot (model.js idleLoop): a theme entry with `idle` and its three files.
+const loopSlots = () => readdirSync(new URL("./fleet/themes/", import.meta.url))
+  .filter((f) => f.endsWith(".json"))
+  .flatMap((f) => {
+    const theme = JSON.parse(readFileSync(new URL(`./fleet/themes/${f}`, import.meta.url), "utf8"));
+    return Object.values(theme.characters ?? {}).filter((c) => "idle" in c).map((c) => ({ theme: f, folder: theme.faces, face: c.face, idle: c.idle }));
+  });
+
+test("#388: each character's loop is a file drop: three files beside its face and one idle key, checked here", () => {
+  const slots = loopSlots();
+  assert.ok(slots.length >= 1, "Hephaestus's at least");
+  for (const { theme, folder, face, idle } of slots) {
+    const at = (name) => new URL(`./fleet/faces/${folder}/${face}-${name}`, import.meta.url);
+    assert.ok(idleLoop(`x/${face}`, idle), `${theme} ${face}: idle is [x, y], each a fraction`);
+    // The CSS lays every loop out at 480 x 344 (wall.css --fig-w), and the 1x copy at half that.
+    for (const [file, size] of [["idle.webm", [480, 344]], ["idle-1x.webm", [240, 172]]]) {
+      assert.ok(existsSync(at(file)), `${face}-${file} is there`);
+      const webm = readFileSync(at(file));
+      // A WebM audio track has an "A_" codec id (Matroska); VP9's alpha rides in BlockAdditions, flagged ALPHA_MODE (0x53C0) = 1.
+      assert.ok(webm.includes("V_VP9") && !/A_(OPUS|VORBIS|AAC|MPEG)/.test(webm.toString("latin1")), `${face}-${file}: VP9 only`);
+      assert.ok(webm.includes(Buffer.from([0x53, 0xc0, 0x81, 0x01])), `${face}-${file}: alpha`);
+      assert.deepEqual(webmSize(webm), size, `${face}-${file}: its size`);
+    }
+    // A WebP with alpha is VP8X with the alpha flag (0x10), or lossless VP8L.
+    assert.ok(existsSync(at("idle.webp")), `${face}-idle.webp is there`);
+    const webp = readFileSync(at("idle.webp"));
+    const kind = webp.toString("latin1", 12, 16);
+    assert.ok((kind === "VP8X" && (webp[20] & 0x10) !== 0) || kind === "VP8L", `${face}: poster with alpha (${kind})`);
   }
-  // A WebP with alpha is VP8X with the alpha flag (0x10), or lossless VP8L.
-  const webp = readFileSync(new URL("hephaestus-idle.webp", faces));
-  const kind = webp.toString("latin1", 12, 16);
-  assert.ok((kind === "VP8X" && (webp[20] & 0x10) !== 0) || kind === "VP8L", `poster with alpha (${kind})`);
+  // And no loop file sits in a faces folder without its theme's key: it would never play.
+  for (const folder of readdirSync(new URL("./fleet/faces/", import.meta.url), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name)) {
+    for (const file of readdirSync(new URL(`./fleet/faces/${folder}/`, import.meta.url)).filter((f) => /-idle(-1x)?\.(webm|webp)$/.test(f))) {
+      const face = file.replace(/-idle(-1x)?\.(webm|webp)$/, "");
+      assert.ok(slots.some((s) => s.folder === folder && s.face === face), `${folder}/${file} has an idle key in its theme`);
+    }
+  }
+});
+
+test("#388: the loop-size reader reads a real WebM, and a file of another size fails the slot", () => {
+  const webm = readFileSync(new URL("./fleet/faces/kourai/hephaestus-idle-1x.webm", import.meta.url));
+  assert.deepEqual(webmSize(webm), [240, 172]);
+  // Video (0xE0) of 8 bytes: PixelWidth 480, PixelHeight 344; a stray B0 82 outside it is not read.
+  assert.deepEqual(webmSize(Buffer.from([0xec, 0x84, 0xb0, 0x82, 0x00, 0x10, 0xe0, 0x88, 0xb0, 0x82, 0x01, 0xe0, 0xba, 0x82, 0x01, 0x58])), [480, 344]);
+  assert.deepEqual(webmSize(Buffer.alloc(8)), [null, null], "no size elements");
 });
 
 test("#388: a loop that cannot start is said once and tried no more; a pause that cut its start is not a failure", async () => {

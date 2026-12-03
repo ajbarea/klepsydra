@@ -1,0 +1,665 @@
+//! Whether other windows cover the wall completely (#388). WebView2 never
+//! learns this on its own: Microsoft asks the host to hide the page when it
+//! cannot be seen (CoreWebView2Controller.IsVisible), and the wall already
+//! does so when it is closed or minimized (fleet.rs page_shown). A wall
+//! buried under other windows kept drawing its loops and water clock. This
+//! follows Chromium's own Windows occlusion tracker: a window covers what lies
+//! under its rectangle when it is visible, not minimized, not cloaked, not
+//! click-through, not a tool window or popup, and fully opaque; the wall is
+//! covered when those windows, front to back down to the wall, leave none of
+//! its page on any monitor.
+//!
+//! Hiding a page that can be seen would leave a blank window, so every doubt
+//! counts as seen: a window move or resize in progress, a call that fails, a
+//! window of a kind not listed. A cover the tracker misses only leaves the
+//! page drawing, as before.
+
+use crate::geometry::Rect;
+
+/// What decides whether a window can hide what lies under it, as Chromium's
+/// IsWindowVisibleAndFullyOpaque reads it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Facts {
+    pub visible: bool,
+    pub minimized: bool,
+    /// WS_EX_TRANSPARENT: clicks fall through it.
+    pub click_through: bool,
+    /// WS_EX_TOOLWINDOW: floating, off the taskbar and Alt+Tab.
+    pub tool: bool,
+    /// WS_POPUP: menus, tooltips, toasts.
+    pub popup: bool,
+    /// The taskbar, which covers its strip although it is a tool popup.
+    pub taskbar: bool,
+    /// WS_EX_LAYERED, with what GetLayeredWindowAttributes gave: `None` when
+    /// it failed (a window drawn by UpdateLayeredWindow, translucent per pixel).
+    pub layered: Option<Option<Layered>>,
+    /// A window region that is not a rectangle.
+    pub shaped: bool,
+    /// Cloaked by DWM: on another virtual desktop, or a suspended app.
+    pub cloaked: bool,
+}
+
+/// A layered window's attributes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Layered {
+    /// LWA_ALPHA is set, with `alpha`.
+    pub uses_alpha: bool,
+    pub alpha: u8,
+    /// LWA_COLORKEY is set: one colour shows through.
+    pub color_key: bool,
+}
+
+/// Whether a window with `f` hides what lies under its rectangle.
+pub fn hides(f: &Facts) -> bool {
+    if !f.visible || f.minimized || f.click_through || f.shaped || f.cloaked {
+        return false;
+    }
+    if (f.tool || f.popup) && !f.taskbar {
+        return false;
+    }
+    match f.layered {
+        None => true,
+        Some(None) => false,
+        Some(Some(l)) => !(l.uses_alpha && l.alpha < 255) && !l.color_key,
+    }
+}
+
+/// `a` and `b`'s common part, if they overlap.
+fn meet(a: Rect, b: Rect) -> Option<Rect> {
+    let (l, t) = (a.x.max(b.x), a.y.max(b.y));
+    let (r, btm) = (a.right().min(b.right()), a.bottom().min(b.bottom()));
+    (l < r && t < btm).then(|| Rect::from_edges(l, t, r, btm))
+}
+
+/// What of `parts` (rectangles that do not overlap) `cover` leaves: each part
+/// it touches splits into at most four, above, below, left and right of it.
+pub fn subtract(parts: Vec<Rect>, cover: Rect) -> Vec<Rect> {
+    let mut left = Vec::with_capacity(parts.len());
+    for p in parts {
+        let Some(c) = meet(p, cover) else {
+            left.push(p);
+            continue;
+        };
+        let pieces = [
+            Rect::from_edges(p.x, p.y, p.right(), c.y),
+            Rect::from_edges(p.x, c.bottom(), p.right(), p.bottom()),
+            Rect::from_edges(p.x, c.y, c.x, c.bottom()),
+            Rect::from_edges(c.right(), c.y, p.right(), c.bottom()),
+        ];
+        left.extend(pieces.into_iter().filter(|r| r.w > 0 && r.h > 0));
+    }
+    left
+}
+
+/// Whether `covers`, front to back, leave nothing of `page` on `monitors`.
+/// A page on no monitor at all is covered: nobody can see it. With no
+/// monitors reported, it counts as seen.
+pub fn covered(page: Rect, monitors: &[Rect], covers: impl IntoIterator<Item = Rect>) -> bool {
+    if monitors.is_empty() {
+        return false;
+    }
+    // Monitors never overlap, so neither do their parts of the page.
+    let mut left: Vec<Rect> = monitors.iter().filter_map(|&m| meet(page, m)).collect();
+    for c in covers {
+        if left.is_empty() {
+            break;
+        }
+        left = subtract(left, c);
+    }
+    left.is_empty()
+}
+
+/// Whether the wall is covered now; false off Windows and before the tracker
+/// has looked.
+pub fn occluded() -> bool {
+    #[cfg(windows)]
+    return win::OCCLUDED.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(windows))]
+    false
+}
+
+/// The wall was just brought to the front (open_wall): it is seen until the
+/// tracker, woken by that foreground change, looks again.
+pub fn assume_seen() {
+    #[cfg(windows)]
+    win::OCCLUDED.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Watch window `wall` (its HWND) and call `changed` each time it becomes
+/// covered or uncovered. Once per process; a later call does nothing.
+pub fn watch(wall: isize, changed: impl Fn() + Send + 'static) {
+    #[cfg(windows)]
+    win::watch(wall, Box::new(changed));
+    #[cfg(not(windows))]
+    let _ = (wall, changed);
+}
+
+#[cfg(windows)]
+mod win {
+    use super::{covered, hides, Facts, Layered};
+    use crate::geometry::Rect;
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::OnceLock;
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+    use windows::Win32::Graphics::Dwm::{
+        DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+    };
+    use windows::Win32::Graphics::Gdi::{
+        ClientToScreen, EnumDisplayMonitors, GetWindowRgnBox, COMPLEXREGION, HDC, HMONITOR,
+    };
+    use windows::Win32::System::StationsAndDesktops::{
+        CloseDesktop, OpenInputDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS,
+    };
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, EnumWindows, GetAncestor, GetClassNameW, GetClientRect,
+        GetLayeredWindowAttributes, GetMessageW, GetWindowLongW, GetWindowRect, IsIconic,
+        IsWindowVisible, KillTimer, SetTimer, TranslateMessage, CHILDID_SELF, EVENT_OBJECT_CLOAKED,
+        EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE,
+        EVENT_OBJECT_STATECHANGE, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_DESKTOPSWITCH,
+        EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
+        EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, GA_ROOT, GWL_EXSTYLE, GWL_STYLE,
+        LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, LWA_COLORKEY, MSG, OBJID_WINDOW,
+        WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNTHREAD, WM_TIMER, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
+        WS_EX_TRANSPARENT, WS_POPUP,
+    };
+
+    pub static OCCLUDED: AtomicBool = AtomicBool::new(false);
+    static STARTED: OnceLock<()> = OnceLock::new();
+
+    /// The look after a window event waits this long, so a burst of events
+    /// (a window shown, focused and moved at once) costs one look.
+    const SETTLE_MS: u32 = 16;
+    /// And it looks every second whatever happens: a window moved by a
+    /// program raises no event this hooks, and a wall left hidden by a
+    /// missed event shows again within that second.
+    const EVERY_MS: u32 = 1000;
+
+    thread_local! {
+        static WALL: Cell<isize> = const { Cell::new(0) };
+        static SETTLE: Cell<usize> = const { Cell::new(0) };
+        /// A window is being moved or resized by hand: what it uncovers must draw.
+        static MOVING: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub fn watch(wall: isize, changed: Box<dyn Fn() + Send>) {
+        if STARTED.set(()).is_err() {
+            return;
+        }
+        let spawned = std::thread::Builder::new()
+            .name("wall-occlusion".into())
+            .spawn(move || run(wall, changed));
+        if let Err(e) = spawned {
+            log::warn!("the wall's occlusion watch did not start: {e}");
+        }
+    }
+
+    fn run(wall: isize, changed: Box<dyn Fn() + Send>) {
+        WALL.with(|w| w.set(wall));
+        // Out of context, the hooks call back on this thread, inside GetMessageW.
+        let hook = |min, max| unsafe {
+            SetWinEventHook(
+                min,
+                max,
+                None,
+                Some(event),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNTHREAD,
+            )
+        };
+        let hooks: Vec<HWINEVENTHOOK> = [
+            (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+            (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
+            (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
+            (EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH),
+            // Destroy, show and hide are adjacent.
+            (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE),
+            (EVENT_OBJECT_STATECHANGE, EVENT_OBJECT_STATECHANGE),
+            (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
+        ]
+        .into_iter()
+        .map(|(min, max)| hook(min, max))
+        .collect();
+        // Moves of this app's own windows (Split moves the wall); every
+        // process's would wake this thread for each caret blink.
+        let own = unsafe {
+            SetWinEventHook(
+                EVENT_OBJECT_LOCATIONCHANGE,
+                EVENT_OBJECT_LOCATIONCHANGE,
+                None,
+                Some(event),
+                GetCurrentProcessId(),
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            )
+        };
+        if hooks.iter().chain([&own]).any(|h| h.is_invalid()) {
+            log::warn!("some window events will not reach the wall's occlusion watch; it still looks every second");
+        }
+        let every = unsafe { SetTimer(None, 0, EVERY_MS, None) };
+        look(&*changed);
+        let mut msg = MSG::default();
+        // GetMessageW is -1 on an error and 0 on WM_QUIT.
+        while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
+            if msg.message == WM_TIMER && msg.hwnd.is_invalid() {
+                let settle = SETTLE.with(Cell::get);
+                if msg.wParam.0 == settle {
+                    SETTLE.with(|s| s.set(0));
+                    let _ = unsafe { KillTimer(None, settle) };
+                    look(&*changed);
+                } else if msg.wParam.0 == every {
+                    look(&*changed);
+                }
+                continue;
+            }
+            unsafe {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+
+    /// Look again soon, once for a burst of events.
+    fn settle() {
+        let id = SETTLE.with(Cell::get);
+        // With no window, SetTimer replaces the timer `id` names, or makes a new one for 0.
+        let id = unsafe { SetTimer(None, id, SETTLE_MS, None) };
+        SETTLE.with(|s| s.set(id));
+    }
+
+    unsafe extern "system" fn event(
+        _hook: HWINEVENTHOOK,
+        kind: u32,
+        hwnd: HWND,
+        object: i32,
+        child: i32,
+        _thread: u32,
+        _at: u32,
+    ) {
+        match kind {
+            EVENT_SYSTEM_MOVESIZESTART => MOVING.with(|m| m.set(true)),
+            EVENT_SYSTEM_MOVESIZEEND => MOVING.with(|m| m.set(false)),
+            EVENT_SYSTEM_DESKTOPSWITCH => {}
+            // The rest name a window: only a top-level one itself, not a caret, cursor or control.
+            _ => {
+                let window = object == OBJID_WINDOW.0 && child == CHILDID_SELF as i32;
+                if !window || hwnd.is_invalid() || unsafe { GetAncestor(hwnd, GA_ROOT) } != hwnd {
+                    return;
+                }
+            }
+        }
+        settle();
+    }
+
+    /// Look at the wall now, and tell `changed` when that differs from before.
+    fn look(changed: &dyn Fn()) {
+        let now = is_covered(HWND(WALL.with(Cell::get) as *mut _));
+        if OCCLUDED.swap(now, Ordering::Relaxed) != now {
+            log::debug!(covered = now; "the wall's page {}", if now { "is covered" } else { "shows" });
+            changed();
+        }
+    }
+
+    fn is_covered(wall: HWND) -> bool {
+        // Closed or minimized is page_seen's to judge; a move in progress may be uncovering it.
+        if MOVING.with(Cell::get)
+            || !unsafe { IsWindowVisible(wall) }.as_bool()
+            || unsafe { IsIconic(wall) }.as_bool()
+        {
+            return false;
+        }
+        if locked() || cloaked(wall) {
+            return true;
+        }
+        let Some(page) = page(wall) else {
+            return false;
+        };
+        let monitors = monitors();
+        let mut above = Vec::new();
+        let mut state = (wall, &mut above, false);
+        // Front to back; the callback stops at the wall itself.
+        let _ = unsafe { EnumWindows(Some(collect), LPARAM(&mut state as *mut _ as isize)) };
+        // Never reaching the wall means the list is not the wall's world: seen.
+        state.2 && covered(page, &monitors, above)
+    }
+
+    unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
+        let (wall, above, reached) = unsafe { &mut *(data.0 as *mut (HWND, &mut Vec<Rect>, bool)) };
+        if hwnd == *wall {
+            *reached = true;
+            return BOOL(0);
+        }
+        if hides(&facts(hwnd)) {
+            if let Some(r) = frame(hwnd) {
+                above.push(r);
+            }
+        }
+        BOOL(1)
+    }
+
+    fn facts(h: HWND) -> Facts {
+        let ex = unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32;
+        let style = unsafe { GetWindowLongW(h, GWL_STYLE) } as u32;
+        let layered = (ex & WS_EX_LAYERED.0 != 0).then(|| {
+            let (mut alpha, mut flags) = (0u8, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
+            unsafe { GetLayeredWindowAttributes(h, None, Some(&mut alpha), Some(&mut flags)) }
+                .ok()
+                .map(|()| Layered {
+                    uses_alpha: flags.0 & LWA_ALPHA.0 != 0,
+                    alpha,
+                    color_key: flags.0 & LWA_COLORKEY.0 != 0,
+                })
+        });
+        let mut rgn = RECT::default();
+        Facts {
+            visible: unsafe { IsWindowVisible(h) }.as_bool(),
+            minimized: unsafe { IsIconic(h) }.as_bool(),
+            click_through: ex & WS_EX_TRANSPARENT.0 != 0,
+            tool: ex & WS_EX_TOOLWINDOW.0 != 0,
+            popup: style & WS_POPUP.0 != 0,
+            taskbar: class(h) == "Shell_TrayWnd",
+            layered,
+            shaped: unsafe { GetWindowRgnBox(h, &mut rgn) } == COMPLEXREGION,
+            cloaked: cloaked(h),
+        }
+    }
+
+    fn class(h: HWND) -> String {
+        let mut buf = [0u16; 64];
+        let n = unsafe { GetClassNameW(h, &mut buf) }.max(0) as usize;
+        String::from_utf16_lossy(&buf[..n.min(buf.len())])
+    }
+
+    fn cloaked(h: HWND) -> bool {
+        let mut v = 0u32;
+        let got = unsafe {
+            DwmGetWindowAttribute(
+                h,
+                DWMWA_CLOAKED,
+                &mut v as *mut u32 as *mut _,
+                std::mem::size_of::<u32>() as u32,
+            )
+        };
+        got.is_ok() && v != 0
+    }
+
+    /// The lock screen or a secure desktop (UAC) has the input: nothing of
+    /// the user's desktop shows. OpenInputDesktop fails for this process then.
+    fn locked() -> bool {
+        match unsafe { OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) } {
+            Ok(d) => {
+                let _ = unsafe { CloseDesktop(d) };
+                false
+            }
+            Err(_) => true,
+        }
+    }
+
+    /// What a window shows of itself: DWM's frame bounds, without the
+    /// invisible resize borders GetWindowRect counts.
+    fn frame(h: HWND) -> Option<Rect> {
+        let mut r = RECT::default();
+        let dwm = unsafe {
+            DwmGetWindowAttribute(
+                h,
+                DWMWA_EXTENDED_FRAME_BOUNDS,
+                &mut r as *mut RECT as *mut _,
+                std::mem::size_of::<RECT>() as u32,
+            )
+        };
+        if dwm.is_err() {
+            unsafe { GetWindowRect(h, &mut r) }.ok()?;
+        }
+        let rect = Rect::from_edges(r.left, r.top, r.right, r.bottom);
+        (rect.w > 0 && rect.h > 0).then_some(rect)
+    }
+
+    /// The wall's page (its client area) on screen.
+    fn page(wall: HWND) -> Option<Rect> {
+        let mut r = RECT::default();
+        unsafe { GetClientRect(wall, &mut r) }.ok()?;
+        let mut at = POINT {
+            x: r.left,
+            y: r.top,
+        };
+        if !unsafe { ClientToScreen(wall, &mut at) }.as_bool() {
+            return None;
+        }
+        let page = Rect::new(at.x, at.y, r.right - r.left, r.bottom - r.top);
+        (page.w > 0 && page.h > 0).then_some(page)
+    }
+
+    fn monitors() -> Vec<Rect> {
+        unsafe extern "system" fn add(_m: HMONITOR, _dc: HDC, r: *mut RECT, data: LPARAM) -> BOOL {
+            let (all, r) = unsafe { (&mut *(data.0 as *mut Vec<Rect>), *r) };
+            all.push(Rect::from_edges(r.left, r.top, r.right, r.bottom));
+            BOOL(1)
+        }
+        let mut all = Vec::new();
+        let _ = unsafe {
+            EnumDisplayMonitors(None, None, Some(add), LPARAM(&mut all as *mut _ as isize))
+        };
+        all
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(x: i32, y: i32, w: i32, h: i32) -> Rect {
+        Rect::new(x, y, w, h)
+    }
+
+    fn area(parts: &[Rect]) -> i64 {
+        parts.iter().map(|p| p.w as i64 * p.h as i64).sum()
+    }
+
+    #[test]
+    fn a_cover_leaves_the_rest_of_each_part_in_pieces_that_do_not_overlap() {
+        let page = r(0, 0, 100, 50);
+        // (cover, area left)
+        let cases = [
+            (r(200, 0, 10, 10), 5000),       // apart
+            (r(100, 0, 10, 50), 5000),       // touching the right edge only
+            (r(-10, -10, 200, 200), 0),      // over all of it
+            (r(0, 0, 100, 50), 0),           // exactly on it
+            (r(40, 20, 10, 10), 4900),       // inside
+            (r(-5, -5, 20, 20), 5000 - 225), // over a corner
+            (r(90, -5, 20, 100), 4500),      // across the right edge
+            (r(0, 49, 100, 5), 4900),        // the bottom row
+        ];
+        for (cover, left) in cases {
+            let parts = subtract(vec![page], cover);
+            assert_eq!(area(&parts), left, "{cover:?}");
+            for (i, a) in parts.iter().enumerate() {
+                assert!(meet(*a, cover).is_none(), "{cover:?}: {a:?} still under it");
+                assert!(
+                    meet(*a, page) == Some(*a),
+                    "{cover:?}: {a:?} outside the page"
+                );
+                for b in &parts[i + 1..] {
+                    assert!(meet(*a, *b).is_none(), "{cover:?}: {a:?} overlaps {b:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn covered_needs_every_monitor_part_of_the_page_hidden() {
+        let left = r(0, 0, 100, 100);
+        let right = r(100, 0, 100, 100);
+        let page = r(50, 10, 100, 50); // across both monitors
+        assert!(!covered(page, &[left, right], []), "nothing over it");
+        assert!(
+            !covered(page, &[left, right], [r(0, 0, 100, 100)]),
+            "half shows on the right"
+        );
+        assert!(covered(
+            page,
+            &[left, right],
+            [r(0, 0, 100, 100), r(100, 0, 100, 100)]
+        ));
+        assert!(
+            covered(page, &[left, right], [r(40, 0, 120, 70)]),
+            "one window over it all"
+        );
+        // Off every monitor, nobody sees it; with none reported, it counts as seen.
+        assert!(covered(r(500, 500, 10, 10), &[left, right], []));
+        assert!(
+            covered(page, &[left], [r(50, 10, 50, 50)]),
+            "its part off screen does not count"
+        );
+        assert!(
+            !covered(page, &[], [r(0, 0, 1000, 1000)]),
+            "no monitors: seen"
+        );
+        // A one-pixel gap between two windows keeps it seen.
+        assert!(!covered(
+            page,
+            &[left, right],
+            [r(0, 0, 99, 100), r(100, 0, 100, 100)]
+        ));
+    }
+
+    /// Pixel by pixel on a small grid, with random monitors and covers: the
+    /// rectangle arithmetic must agree with counting.
+    #[test]
+    fn covered_agrees_with_counting_pixels() {
+        let mut seed = 0x388u64;
+        let mut next = |n: i32| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((seed >> 33) % n as u64) as i32
+        };
+        let rect = |next: &mut dyn FnMut(i32) -> i32, max: i32| {
+            let (x, y) = (next(max) - 2, next(max) - 2);
+            r(x, y, next(10) + 1, next(10) + 1)
+        };
+        for _ in 0..3000 {
+            let page = rect(&mut next, 14);
+            let monitors = if next(2) == 0 {
+                vec![r(0, 0, 10, 16)]
+            } else {
+                vec![r(0, 0, 10, 16), r(10, 0, 8, 12)]
+            };
+            let n = next(6);
+            let covers: Vec<Rect> = (0..n).map(|_| rect(&mut next, 16)).collect();
+            let inside =
+                |q: Rect, x: i32, y: i32| x >= q.x && x < q.right() && y >= q.y && y < q.bottom();
+            let mut seen = 0;
+            for y in -4..30 {
+                for x in -4..30 {
+                    if inside(page, x, y)
+                        && monitors.iter().any(|&m| inside(m, x, y))
+                        && !covers.iter().any(|&c| inside(c, x, y))
+                    {
+                        seen += 1;
+                    }
+                }
+            }
+            assert_eq!(
+                covered(page, &monitors, covers.clone()),
+                seen == 0,
+                "{page:?} {monitors:?} {covers:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_shown_opaque_ordinary_window_hides_what_is_under_it() {
+        let plain = Facts {
+            visible: true,
+            ..Facts::default()
+        };
+        assert!(hides(&plain));
+        // Each fact alone keeps a plain window from hiding anything.
+        for f in [
+            Facts {
+                visible: false,
+                ..plain
+            },
+            Facts {
+                minimized: true,
+                ..plain
+            },
+            Facts {
+                click_through: true,
+                ..plain
+            },
+            Facts {
+                tool: true,
+                ..plain
+            },
+            Facts {
+                popup: true,
+                ..plain
+            },
+            Facts {
+                shaped: true,
+                ..plain
+            },
+            Facts {
+                cloaked: true,
+                ..plain
+            },
+            Facts {
+                layered: Some(None),
+                ..plain
+            },
+            Facts {
+                layered: Some(Some(Layered {
+                    uses_alpha: true,
+                    alpha: 254,
+                    color_key: false,
+                })),
+                ..plain
+            },
+            Facts {
+                layered: Some(Some(Layered {
+                    uses_alpha: false,
+                    alpha: 255,
+                    color_key: true,
+                })),
+                ..plain
+            },
+        ] {
+            assert!(!hides(&f), "{f:?}");
+        }
+        // A layered window at full alpha hides; so does the taskbar, a tool popup.
+        assert!(hides(&Facts {
+            layered: Some(Some(Layered {
+                uses_alpha: true,
+                alpha: 255,
+                color_key: false
+            })),
+            ..plain
+        }));
+        assert!(
+            hides(&Facts {
+                layered: Some(Some(Layered::default())),
+                ..plain
+            }),
+            "layered without alpha or key"
+        );
+        assert!(hides(&Facts {
+            tool: true,
+            popup: true,
+            taskbar: true,
+            ..plain
+        }));
+        assert!(
+            !hides(&Facts {
+                taskbar: true,
+                cloaked: true,
+                ..plain
+            }),
+            "a cloaked taskbar"
+        );
+    }
+}

@@ -28,8 +28,8 @@ export function loopVideo(doc = document) {
 
 /**
  * Point `v` at `loop` (model.js idleLoop): its poster always, its source only
- * when `sources`: the phone wall serves no video, and an engine that may not
- * draw VP9's alpha (WebKit: Safari, WebKitGTK) shows the poster. A display at
+ * when `sources`: an engine that may not draw VP9's alpha (WebKit: Safari,
+ * WebKitGTK) shows the poster. A display at
  * `dpr` 1.25 or less gets the 1x copy: Chromium decodes VP9's alpha in
  * software, so a quarter of the pixels is a quarter of that work.
  * Unchanged, it is left alone: a repaint must not restart the loop.

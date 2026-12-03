@@ -918,8 +918,9 @@ function paintBand(el, c) {
 }
 
 // A character with an idle loop (#388) rises from behind its card in the
-// figure's place: a cut-out on a VP9 video with alpha, which Chromium (WebView2)
-// draws. Elsewhere, and on the phone wall, the loop's first frame stands still.
+// figure's place: a cut-out on a VP9 video with alpha, which Chromium draws, in
+// the app (WebView2) and on a phone wall opened in Chrome. WebKit (Safari, so the
+// iPhone's phone wall) draws no VP9 alpha: the loop's first frame stands still.
 const drawsAlpha = typeof navigator.userAgentData === "object" && navigator.userAgentData !== null;
 function paintLoop(el, look, c) {
   let video = look.querySelector("video.loop");
@@ -932,9 +933,9 @@ function paintLoop(el, look, c) {
     return;
   }
   video ??= look.appendChild(loopVideo());
-  setLoop(video, c.loop, !served && drawsAlpha);
+  setLoop(video, c.loop, drawsAlpha);
   ["--loop-head-x", "--loop-head-y"].forEach((prop, i) => el.style.setProperty(prop, c.loop.head[i])); // the waves ride the loop's head
-  if (!served && drawsAlpha) loops.watch(video); // after the class: a card that just turned dim rests its loop
+  if (drawsAlpha) loops.watch(video); // after the class: a card that just turned dim rests its loop
 }
 
 // One arc per piece of background work, drawn for the density on screen.

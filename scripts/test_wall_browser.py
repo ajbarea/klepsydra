@@ -914,37 +914,67 @@ LOOPS = """() => [...document.querySelectorAll('.card')].filter((c) => c.querySe
 })"""
 
 
-def pixel(page, x, y):
-    """The page's colour at (x, y) as [r, g, b], from a 1 px screenshot."""
+def png_rgb(png):
+    """A truecolour PNG (a page screenshot) as (width, height, rows of [r, g, b] lists)."""
     import struct
     import zlib
 
-    png = page.screenshot(clip={"x": x, "y": y, "width": 1, "height": 1})
-    at, data, kind = 8, b"", None
+    at, data, head = 8, b"", None
     while at < len(png):
         size, tag = struct.unpack(">I4s", png[at : at + 8])
         body = png[at + 8 : at + 8 + size]
         if tag == b"IHDR":
-            kind = body[9]
+            head = struct.unpack(">IIBBBBB", body)
         elif tag == b"IDAT":
             data += body
         at += 12 + size
-    raw = zlib.decompress(data)
-    # Truecolour; on one pixel with no row above every filter (raw[0]) predicts 0, so the bytes are the colour.
-    assert kind in (2, 6) and raw[0] <= 4, (kind, raw[:1])
-    return list(raw[1:4])
+    w, h, depth, kind = head[0], head[1], head[2], head[3]
+    assert depth == 8 and kind in (2, 6), head
+    n = 3 if kind == 2 else 4
+    raw, stride, rows, prev = zlib.decompress(data), w * n, [], bytearray(w * n)
+    for y in range(h):
+        f, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1 : (y + 1) * (stride + 1)])
+        for i in range(stride):
+            a = line[i - n] if i >= n else 0
+            b, c = prev[i], prev[i - n] if i >= n else 0
+            if f == 1:
+                line[i] = (line[i] + a) & 255
+            elif f == 2:
+                line[i] = (line[i] + b) & 255
+            elif f == 3:
+                line[i] = (line[i] + (a + b) // 2) & 255
+            elif f == 4:
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append([list(line[x * n : x * n + 3]) for x in range(w)])
+        prev = line
+    return w, h, rows
 
 
-def clear_of_text(wall, page, lane):
-    """The text around a loop card (its name, epithet, task and pill, and the
-    lane's name and count above it, which step aside for him) lies over none
-    of the loop: in frames across it, the decoded alpha under each text box
-    stays near 0, so none of him or his smoke is ever over it."""
+def pixel(page, x, y):
+    """The page's colour at (x, y) as [r, g, b], from a 1 px screenshot."""
+    return png_rgb(page.screenshot(clip={"x": x, "y": y, "width": 1, "height": 1}))[2][0][0]
+
+
+def luminance(rgb):
+    """WCAG 2.2 relative luminance of an sRGB colour."""
+    lin = [c / 255 / 12.92 if c / 255 <= 0.04045 else ((c / 255 + 0.055) / 1.055) ** 2.4 for c in rgb]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+
+def text_reads(wall, page, lane):
+    """The text around a loop card reads with him there. His smoke drifts on
+    behind the nameplate (AJ, 12-03), so the name, epithet and task hold their
+    contrast over the brightest of what lies behind them, halo included, in
+    frames across the loop: 3:1 for the large name, 4.5:1 for the rest
+    (WCAG 2.2, 1.4.3). The pill, and the lane's name and count above the card,
+    which step aside for him, lie over none of the loop: the decoded alpha
+    under each stays near 0."""
     got = page.evaluate("""async (lane) => {
       const v = document.querySelector('video.loop'); const card = v.closest('.card'); v.pause();
       const top = card.getBoundingClientRect().top;
       const head = lane ? [...document.querySelectorAll('.lane-head')].find((h) => { const b = h.getBoundingClientRect().bottom; return b <= top + 1 && b > top - 120; }) : null;
-      const boxes = [...card.querySelectorAll('header .name, header .epithet, header .task, header .pill'), ...(head ? head.querySelectorAll('.lane-name, .lane-count') : [])];
+      const boxes = [...card.querySelectorAll('header .pill'), ...(head ? head.querySelectorAll('.lane-name, .lane-count') : [])];
       const c = Object.assign(document.createElement('canvas'), { width: v.videoWidth, height: v.videoHeight });
       const g = c.getContext('2d', { willReadFrequently: true });
       const out = Object.fromEntries(boxes.map((b) => [b.className, 0]));
@@ -962,9 +992,42 @@ def clear_of_text(wall, page, lane):
         }
       }
       return out; }""", lane)
-    want = 6 if lane else 4
-    what = "the lane's name and count, " if lane else ""
-    wall.check(len(got) == want and max(got.values()) <= 24, f"nothing of him or his smoke over {what}the name, epithet, task or pill (alpha under each, of 255)", got)
+    want = 3 if lane else 1
+    what = "the lane's name and count or " if lane else ""
+    wall.check(len(got) == want and max(got.values()) <= 24, f"nothing of him or his smoke under {what}the pill (alpha under each, of 255)", got)
+    # The nameplate: where each box's glyphs lie (drawn magenta, with no shadow and no loop), then
+    # in each frame the brightest pixel touching their strokes: a neighbour of a pixel the glyph
+    # covers whole (as a contrast checker samples solid ink), itself outside the glyph's
+    # antialiased fringe.
+    texts = page.evaluate("""() => { const card = document.querySelector('video.loop').closest('.card');
+      return ['name', 'epithet', 'task'].map((k) => { const e = card.querySelector('header .' + k); const r = e.getBoundingClientRect();
+        return { k, color: getComputedStyle(e.matches('.epithet') ? e.querySelector('span') : e).color.match(/[0-9.]+/g).slice(0, 3).map(Number),
+                 box: [Math.floor(r.left), Math.floor(r.top), Math.ceil(r.width) + 1, Math.ceil(r.height) + 1] }; }); }""")
+    probe = page.add_style_tag(content="header .laurel { visibility: hidden !important; }")
+    mask = page.add_style_tag(content="header :is(.name, .epithet span, .task) { color: #f0f !important; text-shadow: none !important; } video.loop { visibility: hidden !important; }")
+    glyphs = {}
+    for t in texts:
+        x, y, w, h = t["box"]
+        _, _, rows = png_rgb(page.screenshot(clip={"x": x, "y": y, "width": w, "height": h}))
+        ink = {(i, j): min(r, b) - g for j, row in enumerate(rows) for i, (r, g, b) in enumerate(row) if r - g > 24 and b - g > 24}
+        solid = [p for p, v in ink.items() if v > 224]
+        glyphs[t["k"]] = {(i + di, j + dj) for i, j in solid for di in (-1, 0, 1) for dj in (-1, 0, 1)} - ink.keys()
+    mask.evaluate("(s) => s.remove()")
+    worst = {t["k"]: 99.0 for t in texts}
+    for at in (0, 0.5, 0.8, 1, 1.5, 2, 2.4):
+        page.evaluate("""(t) => new Promise((r) => { const v = document.querySelector('video.loop'); v.addEventListener('seeked', r, { once: true }); v.currentTime = t; })""", at)
+        page.wait_for_timeout(60)  # the seeked frame reaches the compositor
+        for t in texts:
+            x, y, w, h = t["box"]
+            _, _, rows = png_rgb(page.screenshot(clip={"x": x, "y": y, "width": w, "height": h}))
+            back = max(luminance(rows[j][i]) for i, j in glyphs[t["k"]] if 0 <= j < len(rows) and 0 <= i < len(rows[0]))
+            fore = luminance(t["color"])
+            hi, lo = max(back, fore), min(back, fore)
+            worst[t["k"]] = min(worst[t["k"]], round((hi + 0.05) / (lo + 0.05), 2))
+    probe.evaluate("(s) => s.remove()")
+    wall.check(all(len(g) > 20 for g in glyphs.values()), "the pixels touching the nameplate's glyphs were found", {k: len(g) for k, g in glyphs.items()})
+    wall.check(worst["name"] >= 3 and worst["epithet"] >= 4.5 and worst["task"] >= 4.5,
+               "over his smoke the name keeps 3:1 and the epithet and task 4.5:1 against what touches their letters, in every frame", worst)
 
 
 def idle_loop_beside(wall):
@@ -1095,8 +1158,8 @@ def idle_loop(wall):
       return out; }""")
     # A straight cut is 255 there; the fades end near 0, less VP9's rounding of the alpha plane.
     wall.check(edges["frames"] >= 20 and max(edges["top"], edges["left"], edges["right"]) <= 64, "every edge but the foot fades out, in every frame", edges)
-    # The nameplate and the pill read the same with him there and without him, in every frame.
-    clear_of_text(wall, page, lane=False)
+    # The nameplate reads over his smoke, and the pill stays clear of him, in every frame.
+    text_reads(wall, page, lane=False)
     page.close()
     # With status lanes (the app's default layout), the lane's head above his card too.
     page = wall.browser.new_page(viewport={"width": 1920, "height": 2400})
@@ -1104,7 +1167,7 @@ def idle_loop(wall):
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=8")
     pick(page, ".density label:has([value=comfortable])")
     page.wait_for_function("document.querySelector('video.loop')?.readyState >= 2")
-    clear_of_text(wall, page, lane=True)
+    text_reads(wall, page, lane=True)
     page.close()
     # A loop with no playable source (missing file, no codec) shows its poster and says so, once.
     page = wall.browser.new_page(viewport={"width": 1920, "height": 1000})
@@ -1131,7 +1194,7 @@ def idle_loop(wall):
     wall.check(src2x == "hephaestus-idle.webm", "a 2x display plays the 2x copy, a 1x one the 1x copy", src2x)
     page.close()
     # A wall under 500 px (one column): the pill would come over the art, so the still figure stands, its
-    # waves on the figure's head and the lane's name in its place; wider, the loop, clear of all text.
+    # waves on the figure's head and the lane's name in its place; wider, the loop, the nameplate reading over it.
     figure_head = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["head"]
     for width, loop in ((440, False), (600, True)):
         page = wall.browser.new_page(viewport={"width": width, "height": 2400})  # his card wholly on screen
@@ -1148,7 +1211,7 @@ def idle_loop(wall):
         if loop:
             wall.check(n["shown"] and not n["figure"] and not n["paused"] and geo["pad"] == "232px", f"{width} px: the loop plays, the lane's name past it", [n, geo])
             page.wait_for_function("document.querySelector('video.loop').readyState >= 2")
-            clear_of_text(wall, page, lane=True)
+            text_reads(wall, page, lane=True)
         else:
             want = [figure_head[0] * geo["fig"], figure_head[1] * geo["fig"]]
             wall.check(not n["shown"] and n["figure"] and n["paused"] and n["t"] == 0 and geo["pad"] == "0px"

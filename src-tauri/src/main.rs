@@ -7,6 +7,7 @@ mod geometry;
 mod jump;
 mod launch;
 mod logging;
+mod occlusion;
 mod opacity;
 mod phone;
 #[cfg(windows)]
