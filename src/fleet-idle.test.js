@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { idleLoops, mayPlay } from "./fleet/idle.js";
+import { idleLoops, mayPlay, setLoop } from "./fleet/idle.js";
 
 test("#388: a loop plays only on screen, in a shown page, with motion allowed, on an awake card", () => {
   for (const onScreen of [false, true])
@@ -212,4 +212,20 @@ test("#388: a loop that cannot start is said once and tried no more; a pause tha
   loops.watch(pending);
   assert.equal(pending.plays, 2, "new sources are tried");
   assert.equal(pending.heard.length, 1, "its error is heard once, however often it is watched");
+});
+
+test("#388: a display at 1.25x or less plays the 1x copy, a sharper one the 2x; a repaint keeps it", () => {
+  const loop = { webm: "x/h-idle.webm", webm1x: "x/h-idle-1x.webm", poster: "x/h-idle.webp" };
+  const doc = { createElement: () => ({}) };
+  const video = () => ({ dataset: {}, ownerDocument: doc, loads: 0, children: [], replaceChildren(...c) { this.children = c; }, load() { this.loads++; } });
+  for (const [dpr, want] of [[1, loop.webm1x], [1.25, loop.webm1x], [1.5, loop.webm], [2, loop.webm]]) {
+    const v = video();
+    setLoop(v, loop, true, dpr);
+    assert.deepEqual([v.poster, v.children.map((s) => s.src)], [loop.poster, [want]], `dpr ${dpr}`);
+    setLoop(v, loop, true, dpr);
+    assert.equal(v.loads, 1, `dpr ${dpr}: unchanged, it is left alone`);
+  }
+  const phone = video();
+  setLoop(phone, loop, false, 1);
+  assert.deepEqual([phone.poster, phone.children], [loop.poster, []], "no sources: the poster alone");
 });

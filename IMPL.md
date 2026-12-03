@@ -10,7 +10,7 @@ plus two files beside the face files, made by `scripts/idle/key.py` + `compose.p
 ## Done
 - Assets from kourai eacd338 `loops/heph-idle-take1-square.mp4` (un-lit, grey 55 backdrop): keyed,
   start moved to frame 32 (eyes open), cropped hair to band foot, embers + one burst baked in
-  (periodic, seamless), 538x344. Scripts reproduce the shipped frames byte for byte.
+  (periodic, seamless), 480x344 and a 240x172 copy for 1x displays. Scripts reproduce the shipped frames byte for byte.
 - `idle.js` (play rule, controller, no-source detection), `wall.js paintLoop` (video in `.look`,
   sources only on Chromium), `wall.css` has-loop block, `fleet.rs page_shown` (WebView2 page
   hidden with its window: close, minimize, restore).
@@ -29,6 +29,10 @@ plus two files beside the face files, made by `scripts/idle/key.py` + `compose.p
   gap; `idle_loop_beside` presses the neighbour and reads the art's alpha over it.
 - The lane's head steps its text aside (232 px) when its first card is a loop card.
 - PAGE_SHOWN: a resize sends only changes; close and open always send.
+
+## Round 5 (clean of Blocking/Should-fix; Minors fixed)
+- Under 500 px of wall (one column) the pill came over the art: a narrow card keeps the still figure.
+- README/IMPL/PR sizes and file count; a unit test pins the 1x/2x cut at 1.25.
 
 ## Deferred findings (ledger)
 - A wall covered by other windows (not minimized) keeps playing: WebView2 tracks no occlusion.

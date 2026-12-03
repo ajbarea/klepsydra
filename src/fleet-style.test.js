@@ -481,7 +481,7 @@ test("#388: an idle loop stands in the figure's place in comfortable density onl
   assert.match(block(`${LOOP} .portrait`), /left: calc\(var\(--loop-left\) \+ var\(--loop-head-x\) \* var\(--fig-w\) - var\(--wall-face\) \/ 2\);/);
   assert.match(block(`${LOOP} .portrait`), /top: calc\(var\(--loop-head-y\) \* var\(--fig\) - var\(--wall-face\) \/ 2\);/);
   // Every loop rule is for a full card: a slim one keeps its still figure, its waves on the figure's head.
-  assert.deepEqual([...loopCss.matchAll(/\n([^\n{]*has-loop[^\n{]*) \{/g)].map((m) => m[1]).filter((sel) => !sel.startsWith(LOOP) && !sel.includes(".lane-head:has(+ .card.has-loop:not(.tone-done, .dim))")), []);
+  assert.deepEqual([...loopCss.matchAll(/\n([^\n{]*has-loop[^\n{]*) \{/g)].map((m) => m[1].trim()).filter((sel) => !sel.startsWith(LOOP) && !/^\.wall:not\(\[data-density="compact"\]\) > \.lane-head:has\(\+ \.card\.has-loop/.test(sel)), []);
   // The button keeps the still figure's box: no --fig-left of its own, so it never reaches a neighbour.
   assert.doesNotMatch(block(`${LOOP} header`), /--fig-left/);
   assert.match(block(`${LOOP} header`), /--loop-left: -(\d+)px;/);
