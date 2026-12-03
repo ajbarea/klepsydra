@@ -19,6 +19,8 @@ export GEMINI_CONFIG_DIR="$work/no-gemini/config" FLEET_COPILOT_HOOKS="$work/no-
 # Never the host's browsers: the resume service reaps none unless a case asks (#379).
 # Never AJ's keryx: the resume service skips voices, and voices.sh finds no keryx
 # and reads a private keryx config, unless a case hands it a stub (#273).
+# The worker cap (#693) has its own suite (test_cap.sh); here it never holds a case back.
+export FLEET_MAX_WORKERS=99 FLEET_CAP_CONF="$work/no-cap.conf"
 export FLEET_PRS=0 FLEET_LIVE_CONF=0 FLEET_VOICES=0 FLEET_BROWSERS=0 FLEET_KERYX="$work/no-keryx" XDG_CONFIG_HOME="$work/xdg"
 # The hooks' lock folder is the suite's, and recover waits for no real user
 # manager unless a case says so (#517).
@@ -1372,16 +1374,16 @@ check "the tail and the headless rules close the Playwright browser after its la
 check "the tail keeps asks for AJ out of public issues and PRs (AJ 10-29)" "$(grep -c '^Asks for AJ stay private' "$here/brief-tail.md")" "1"
 check "#325 review 1: the tail sends messages to panes through fleet send (#320)" "$(grep -c '^Messages to another pane .*fleet send PANE -' "$here/brief-tail.md")" "1"
 check "#239: the tail has heavy commands take the lock with flock -o, so nothing they leave running keeps it" "$(grep -c 'flock -o /tmp/fleet-heavy.lock' "$here/brief-tail.md")" "1"
-check "#291 review: the tail says the make targets take the lock themselves and run bare" "$(grep -c 'make test-fleet., .make test-launch., .make test-delegate., .make test-heavy-lock., .make test-slice. and .make shellcheck. in klepsydra take a slot themselves: run them bare' "$here/brief-tail.md")" "1"
+check "#291 review: the tail says the make targets take the lock themselves and run bare" "$(grep -c 'make test-fleet., .make test-launch., .make test-delegate., .make test-cap., .make test-heavy-lock., .make test-slice. and .make shellcheck. in klepsydra take a slot themselves: run them bare' "$here/brief-tail.md")" "1"
 check "#423: the tail's hand form is fleet heavy, its timeout inside the pool (no --foreground), and full suites go to CI" \
   "$(grep -c 'as .fleet heavy <command>..*.FLEET_HEAVY_TIMEOUT=1800 fleet heavy <command>.' "$here/brief-tail.md") $(grep -c -- '--foreground' "$here/brief-tail.md") $(grep -c 'Full suites run in CI on the pushed branch; locally, run only the targeted tests' "$here/brief-tail.md")" "1 0 1"
 # Every target whose recipe runs $(HEAVY) (#291 review 4): it takes the lock
 # unless the caller says it holds it, a test target runs a file that exists,
 # and the brief tail, the skill context and CI each name it.
 heavy_targets=$(awk '/^[A-Za-z][A-Za-z0-9_-]*:/ { t = $1; sub(/:.*/, "", t) } /^\t@?\$\(HEAVY\)/ { print t }' "$here/../Makefile" | paste -sd ' ' -)
-check "#291 review 4: the Makefile's heavy targets" "$heavy_targets" "test-fleet test-launch test-delegate test-heavy-lock test-slice shellcheck"
+check "#291 review 4: the Makefile's heavy targets" "$heavy_targets" "test-fleet test-launch test-delegate test-cap test-heavy-lock test-slice shellcheck"
 # What each runs, exactly (review 5: "a file that exists" passed a swapped suite).
-declare -A heavy_runs=([test-fleet]="bash fleet/test_fleet.sh" [test-launch]="bash hooks/test_launch.sh" [test-delegate]="bash fleet/test_delegate.sh"
+declare -A heavy_runs=([test-fleet]="bash fleet/test_fleet.sh" [test-launch]="bash hooks/test_launch.sh" [test-delegate]="bash fleet/test_delegate.sh" [test-cap]="bash fleet/test_cap.sh"
   [test-heavy-lock]="bash fleet/test_heavy_lock.sh" [test-slice]="bash fleet/test_slice.sh" [shellcheck]="sc -x hooks/*.sh statusline/*.sh scripts/*.sh fleet/*.sh fleet/fleet")
 for ht in $heavy_targets; do
   check "#291 review 4: make $ht takes the lock unless held, runs its own suite, and the tail, skill context and CI name it" \
@@ -4075,8 +4077,8 @@ check "#515: passes while the checkpoint turn runs (each its own process) keep t
   "$(cut -d$'\x1f' -f12 <(grep -F "$p" "$FLEET_STATE/resume-state")) $(wc -c <"$work/moved")" "$SID t1/t1 0"
 state ctx "$ctx_idle"; ctx_file "$p" 310000 t2
 mover "$((noon + 240))"
-check "#515: once the checkpoint turn has ended, a fresh session takes the pane (launch.sh picks its account), asked once" \
-  "[$(head -1 "$work/moved")] $(sed -n 2p "$work/moved") $(grep -c '^SUBMIT Your context' "$work/ctx.log")" "[] ctx 1"
+check "#515: once the checkpoint turn has ended, a fresh session takes the pane on its own account (where its slot is reserved, #693), asked once" \
+  "[$(head -1 "$work/moved")] $(sed -n 2p "$work/moved") $(grep -c '^SUBMIT Your context' "$work/ctx.log")" "[$work/cfg-a] ctx 1"
 check "#515: its brief says why" "$(grep -c 'passed the context budget (310000 of 300000 tokens a request) and wrote its resume state' "$work/moved-brief")" "1"
 check "#515: logged" "$(logged 'context budget: a fresh session took over')" "$p "
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
@@ -4189,7 +4191,7 @@ check "#246: pausing it twice is refused" "$(fp pause gone1 again; echo "rc=$?")
 check "#246: a pause needs a reason" "$(fp pause other; echo "rc=$?")" $'error: usage: fleet pause NAME WHY...\nrc=2'
 check "#246: unpause puts the row back, its past pane id parked, and records the unpause (#261 review 10)" \
   "$(fp unpause gone1) | $(grep -c . "$FLEET_STATE/paused.tsv") | $(grep -c -xF -- "-${row1#%41}" "$REGISTRY") $(grep -c '^%41' "$REGISTRY") | $(cut -f1,2 "$FLEET_STATE/unpaused.tsv")" \
-  "unpaused: gone1: fleet recover launches it fresh from its brief | 0 | 1 0 | gone1	$SG"
+  "unpaused: gone1: fleet recover launches it fresh from its brief once its account has a slot under the worker cap | 0 | 1 0 | gone1	$SG"
 rm -f -- "$FLEET_STATE/unpaused.tsv"
 printf '%%43\t01\t/b.src\t%s\n%%44\t1\t/c.src\t%s\n' 33333333-2222-4333-8444-000000000043 33333333-2222-4333-8444-000000000044 >>"$REGISTRY"
 check "#261 review: a name is matched as text, so 1 is not 01" \

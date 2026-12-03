@@ -9,7 +9,8 @@
 # (AJ typing) is never touched. A pane stopped at a usage limit gets nothing:
 # the resume service brings it back, and a nudge after a long limit refills a
 # cold cache (#287). TEXT "-" reads the message from stdin.
-# Prints sent, queued (Claude Code took it into its queue: delivered), limited, not-pasted (the box held text, the paste never showed,
+# Prints sent, queued (Claude Code took it into its queue: delivered), limited, waiting (a
+# worker parked under the worker cap with no slot free, #693), not-pasted (the box held text, the paste never showed,
 # or another send held the pane past FLEET_SEND_WAIT), mixed (pasted beside
 # text typed meanwhile: left unsent) or held (still in the box after three
 # Enters, or a dialog or AJ's typing took its place); exits 0 only for sent and queued, 2
@@ -36,6 +37,17 @@ shift
 [[ $(t display-message -p -t "$p" '#{pane_id}' 2>/dev/null) == "$p" ]] || { err "no pane $p on the fleet's tmux server ($FLEET_SOCK)"; exit 2; }
 if [[ $1 == - && $# -eq 1 ]]; then text=$(cat); else text="$*"; fi
 [[ -n ${text//[[:space:]]/} ]] || { err "nothing to send"; exit 2; }
+# A worker parked at a limit wakes only into a free slot under the worker cap
+# (#693): a message would start its turn. Otherwise it waits, and gets nothing.
+# One still inside its limit is left to the check below, which says limited.
+name=$(reg_field "$p" 2)
+if [[ -n $name ]] && ! cap_wake "$(pane_config "$p")" "$name" "$p" && [[ $CAP_WHY == full ]]; then
+  said=$(cap_said "$(pane_config "$p")")
+  flog WARN "message not sent: the worker waits its turn under the worker cap" pane="$p" name="$name" said="$said"
+  err "$name in $p waits its turn: $said"
+  echo waiting
+  exit 1
+fi
 # Not inbox/: the resume service types every file there into its pane.
 mkdir -p -- "$FLEET_STATE/send"
 f=$(mktemp "$FLEET_STATE/send/msg-XXXXXX") || { err "cannot write in $FLEET_STATE/send"; exit 1; }
@@ -45,6 +57,7 @@ rm -f -- "${f:?}"
 if [[ $got == sent || $got == queued ]]; then
   flog INFO "message sent" pane="$p" chars="${#text}" result="$got"
 else
+  cap_repark # nothing started: it waits again
   flog WARN "message not sent" pane="$p" chars="${#text}" result="$got" text="${text:0:120}"
 fi
 echo "$got"
