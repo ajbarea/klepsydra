@@ -915,12 +915,14 @@ guard_check() {
     if [[ ! -f $dst ]]; then missing+="$dst "; continue; fi
     # The file and every folder above it up to /: a writable one anywhere lets a
     # session rename the guard away and put its own in place.
-    st=$dst
+    # A link could point outside root's folders: the guard's files are plain files.
+    [[ -L $dst ]] && { [[ " $loose " == *" $dst "* ]] || loose+="$dst "; }
+    st=$(readlink -f -- "$dst")
     while :; do
       # owner uid, then the mode's group and other digits (padded): neither may write.
       read -r o m < <(stat -L -c '%u %a' -- "$st" 2>/dev/null)
       m=000$m
-      own=0; [[ $st == "$dst" || $st == "${dst%/*}" ]] && own=1
+      own=0; [[ $st == "$(readlink -f -- "$dst")" || $st == "$(readlink -f -- "${dst%/*}")" ]] && own=1
       if (( own )); then want=$owner; else want=${FLEET_GUARD_ABOVE_OWNER:-0}; fi
       # Above the guard's own folder, a sticky one (/tmp) lets no one rename
       # another's entry; the guard's files and folder get no such pass.

@@ -71,13 +71,13 @@ show-window-options showw;source-file source;split-window splitw;start-server st
 suspend-client suspendc;swap-pane swapp;swap-window swapw;switch-client switchc;
 unbind-key unbind;unlink-window unlinkw;wait-for wait"""
 TMUX_TABLE = [tuple(e.split()) for e in TMUX_COMMANDS.replace("\n", "").split(";")]
-# Commands that type into a pane, run commands, or restart a pane's program.
+# Commands that type into a pane, run commands, or restart, kill or replace a
+# pane's program (fleet send and fleet close are the fleet's own ways).
 TMUX_REFUSED = {
     "send-keys", "paste-buffer", "run-shell", "if-shell", "source-file", "command-prompt",
     "confirm-before", "display-popup", "display-menu", "respawn-pane", "respawn-window",
-    "set-hook", "bind-key", "pipe-pane",
+    "set-hook", "bind-key", "pipe-pane", "kill-pane", "kill-window", "kill-session", "kill-server",
 }  # fmt: skip
-# Their full names and aliases, which mean tmux wherever they stand.
 # Names that mean tmux wherever they stand: the full names and the aliases no
 # shell or everyday word shares (source, bind, send, menu, confirm do).
 TMUX_SEND_WORDS = set(TMUX_REFUSED) | {"pasteb", "respawnp", "respawnw", "pipep"}
@@ -122,15 +122,14 @@ RUNNERS = {
 # Interpreters of another language: their code is searched as text, not read
 # as shell (python3 - <<EOF holds Python).
 CODE = re.compile(r"^(python[0-9.]*|node|nodejs|deno|bun|perl|ruby|php|lua[0-9.]*|tclsh|Rscript|awk|gawk|mawk)$")
-# Words that run the next word as the program (timeout 5 python3 ...).
 # Wrapper options that take the next word as their value (env -u NAME).
 WRAPPER_VALUED = {"-u", "--unset", "-C", "--chdir", "-s", "--signal", "-k", "--kill-after", "-n", "--adjustment", "--with", "-p", "--python", "-f", "--format", "-o", "--output"}
+# Words that run the next word as the program (timeout 5 python3 ...).
 WRAPPERS = {"flock", "sudo", "doas", "unbuffer", "xvfb-run", "timeout", "env", "nice", "ionice", "nohup", "setsid", "stdbuf", "command", "exec", "time", "chrt", "taskset", "uv", "uvx"}
 KEYWORDS = {
     "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "in", "case",
     "esac", "function", "select", "time", "!", "{", "}", "]]", "coproc",
 }  # fmt: skip
-# Destructive programs: one naming a folder that holds a protected path is refused.
 # Programs that write or delete files, or change a checkout: checked wherever
 # one stands in a command (xargs git checkout, flock rm -rf).
 WRITERS = {
@@ -138,6 +137,7 @@ WRITERS = {
     "cp", "tar", "unzip", "cpio", "patch", "install", "find", "sed", "tee", "dd", "perl", "awk", "sort",
     "uniq", "curl", "wget", "make",
 }  # fmt: skip
+# Destructive programs: one naming a folder that holds a protected path is refused.
 DESTRUCTIVE = {
     "rm", "rmdir", "mv", "rsync", "chmod", "chown", "chgrp", "ln", "unlink", "shred",
     "truncate", "cp", "tar", "unzip", "cpio", "patch", "install", "find",
@@ -180,9 +180,9 @@ class Seg:
         self.glob_words = set()  # indexes of words with an unquoted * ? [ or {
         self.parent = parent
         self.paren = 0  # inside ( ): its cd moves no later command
-        self.sep = ""
-        self.before_c = None
-        self.pattern = False  # a case pattern  # the operator before it: "", ";", "\n", "&&", "||", "|", "&", "(", ")"
+        self.sep = ""  # the operator before it: "", ";", "\n", "&&", "||", "|", "&", "(", ")"
+        self.before_c = None  # the folders before a git -C
+        self.pattern = False  # a case pattern
         self.piped = False  # in a pipeline or backgrounded: a subshell too
 
 
@@ -639,7 +639,7 @@ def git_sub(rest):
 
 
 # git pull options that keep it a fast, non-interactive update from main.
-PULL_OPTS = {"--ff-only", "-q", "--quiet", "--no-edit", "--prune", "-p", "-v", "--verbose", "--no-rebase", "--rebase", "--autostash"}
+PULL_OPTS = {"--ff-only", "-q", "--quiet", "--no-edit", "--prune", "-p", "-v", "--verbose", "--no-rebase"}
 UNKNOWN_DIR = "\x00unknown"  # a folder named by something the guard cannot resolve
 
 
@@ -992,12 +992,21 @@ def check_code(text, ctx, bases, depth=0, env=None):
         # A string outside a list is a whole command (os.system, shell=True).
         strings = re.findall(r"""["']([^"'\n]*)["']""", re.sub(r"\[[^\]]*\]", " ", args))
         for cmd in dict.fromkeys(x for x in lists + strings if x.strip()):
-            analyze(cmd, ctx, depth + 1, bases, env, real=False)
+            analyze(cmd, ctx, depth + 1, bases, env, real=True)  # a process start runs it
     if not WRITES.search(text):
         return
     wipes = re.search(r"rmtree|removedirs|rimraf|fs\.rm(Sync)?\(|recursive\s*:\s*true", text)
-    for lit in re.findall(r"""["']([^"'\s]+)["']""", text):
-        for q in candidates(lit, ctx, list(bases) + [ctx.cwd], globs=False):
+    lits = re.findall(r"""["']([^"'\s]+)["']""", text)
+    # Code that starts from home (Path.home(), expanduser, $HOME) resolves a
+    # string there too; pieces joined into a path (os.path.join) are read joined.
+    roots = list(bases) + [ctx.cwd]
+    if re.search(r"Path\.home\(\)|expanduser|environ\[.HOME.\]|getenv\(.HOME.\)|homedir\(\)", text):
+        roots.append(ctx.home)
+    joined = "/".join(x.strip("/") for x in lits)
+    if re.search(r"(^|/)klepsydra/(fleet|hooks)(/|$)", joined):
+        return deny_protected(ctx, os.path.join(ctx.checkout, re.search(r"klepsydra/((fleet|hooks)\S*)", joined).group(1)))
+    for lit in lits:
+        for q in candidates(lit, ctx, roots, globs=False):
             if protected_path(q, ctx) or (wipes and holds_protected(q, ctx)):
                 return deny_protected(ctx, q, holder=not protected_path(q, ctx))
 
@@ -1178,14 +1187,26 @@ def check_tmux(seg, pi, ctx):
                 if piece and at_cmd:
                     cmd_words.append(piece)
                     at_cmd = False
-        for piece in cmd_words:
-            name = tmux_resolve(piece)
-            if name in TMUX_REFUSED:
+        # A #() format runs a shell command; an E or T modifier expands a value as
+        # a format again (#287): neither may reach the fleet's server.
+        for w in args[k:]:
+            if "#(" in w or ("#{" in w and re.search(r"[ET][;:]", w)):
                 ctx.deny(
                     "send",
-                    f"this runs `tmux {name}` on the fleet's tmux server, which types into an agent's pane or runs "
-                    "commands there. Send a message to an agent with: fleet send PANE TEXT (it checks the input box "
-                    "and submits). To drive a CLI for a smoke test, use a tmux server of your own: tmux -L NAME ....",
+                    "this gives the fleet's tmux server a format that runs a shell command (#(...), or an E or T "
+                    "modifier). Send to an agent with: fleet send PANE TEXT; for a smoke test use tmux -L NAME.",
+                )
+                return
+        for j, piece in enumerate(cmd_words):
+            name = tmux_resolve(piece)
+            killing = name == "new-window" and "-k" in args[k:]
+            if name in TMUX_REFUSED or killing:
+                what = "kills or replaces an agent's pane" if killing or (name or "").startswith("kill") else "types into an agent's pane or runs commands there"
+                ctx.deny(
+                    "send",
+                    f"this runs `tmux {name}` on the fleet's tmux server, which {what}. Send a message to an agent with: "
+                    "fleet send PANE TEXT (it checks the input box and submits); close a finished agent with: fleet close "
+                    "NAME. To drive a CLI for a smoke test, use a tmux server of your own: tmux -L NAME ....",
                 )
                 return
     if not starts:
@@ -1560,9 +1581,10 @@ def sanctioned(p, rest, words, pi, ctx, bases, env):
         return bool(set(rest) & {"install-fleet", "install-hooks"}) and set(x for x in rest if not x.startswith("-")) <= {"install-fleet", "install-hooks", "-C"} | set(rest[i + 1] for i, x in enumerate(rest[:-1]) if x == "-C")
     if p == "gh" or p in ctx.functions:
         return True  # gh's checkout rule is above; a function's body is read where it is defined
-    if run_file_index(words, pi) is not None or (CODE.match(p) and "-m" in rest):
-        # A script or module run: what a script file does is out of this check's
-        # reach (see the docstring), and the file itself is read, not written.
+    if run_file_index(words, pi) is not None:
+        # A script run: what a script file does is out of this check's reach (see
+        # the docstring), and the file itself is read, not written. A module
+        # (python3 -m ruff) is a program like any other: not sanctioned here.
         return True
     return (p in RUNNERS or CODE.match(p)) and any(x in ("-c", "-e", "--eval", "-") for x in rest)
 
@@ -1628,8 +1650,7 @@ CHOICE = [
 # and bold): one only AJ can take. Or a step on someone else's data.
 HUMAN_STEP = re.compile(
     r"^[\s\-*>#0-9.)]*(?:[^\w\s]+\s*)*(?:\*\*)?\s*(sign|pay|log ?in|sign ?in|submit|send|reply|email|e-mail|register|"
-    r"book|upload|press|accept|decline|buy|purchase|renew|verify|present|attend|fill|scan|print|post|call|join|"
-    r"enter|record|meet|rehearse|travel|drive|fly)\b",
+    r"book|press|buy|purchase|renew|present|attend|meet|rehearse|travel|drive|fly)\b",
     re.I,
 )
 OTHERS_DATA = re.compile(r"\b(someone else's|teammate's|their (data|repo|files))\b", re.I)
@@ -1640,12 +1661,17 @@ def choice_ask(line):
     step (its first verb) only AJ can take is no such ask, nor is a step on
     someone else's data; a word elsewhere in the line ("reply here") is."""
     text = re.sub(r"<!--.*?-->|\(?https?://\S+", " ", line)
-    if HUMAN_STEP.search(text) or OTHERS_DATA.search(text):
+    if OTHERS_DATA.search(text):
         return None
-    for rx in CHOICE:
-        m = rx.search(text)
-        if m:
-            return m.group(0)
+    # A human step exempts its own clause: "Sign in; then keep or delete X?" asks
+    # a choice in its second clause.
+    for k, clause in enumerate(re.split(r";|\.\s|\bthen\b", text)):
+        if k == 0 and HUMAN_STEP.search(clause):
+            continue
+        for rx in CHOICE:
+            m = rx.search(clause)
+            if m:
+                return m.group(0)
     return None
 
 
