@@ -1,23 +1,23 @@
-# IMPL: klepsydra main
+# IMPL: feat/idle-loop-388 (klepsydra#388, first slice)
 
-No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
-start from that file in the branch's worktree.
+## Slice
+Hephaestus's wall card plays his idle loop (Google Vids take 1, lit; kourai-khryseai#303) in a
+column down the card's left edge; every other character keeps its still. A loop is theme data
+(`"idle": [x, y]`, the head in the loop's frame) plus three files beside the face files.
 
-## Last landed (12-03)
-- #693 worker cap (#710, 27b2472): `fleet/cap.sh` decides every Claude worker start, N per
-  config folder (`cap.conf`). Installed and cut over 12-03 07:08; live refusal and doctor lines
-  on #710. `cap.conf` written: `max * 2`, `max ~/.claude 3` (Heph 12-03; RIT login there).
-- 12-02: #656 water clock (#660, #662, #676, #681); #661 keepalive timer #666; #423 heavy pool #671.
+## Done
+- Assets: `src/fleet/faces/kourai/hephaestus-idle.{webm,mp4,webp}` from kourai eacd338
+  `loops/heph-idle-take1-lit-tall.mp4` (sha256 eb4ff534...), start moved to frame 32 (eyes open),
+  384x640. Licences in `faces/LICENSES.json`.
+- `model.js idleLoop`, `idle.js` (play rule + controller), `wall.js paintLoop`, `wall.css` has-loop block.
+- Tests: fleet-idle (rule, controller, no audio track), model, theme, style, guards (muted play
+  exception), phone allow-list, browser `idle_loop` + `portrait_dialog`.
 
 ## Next
-- Cap follow-ups: #709 managed-settings guard (raw claude / send-keys; AJ's one root install),
-  #706 broker (resume service as sole launcher), #707 pacing to <=5% weekly room, #708 keepalive
-  free engines, #711 limit-menu auto-continue (needs a live reset).
-- #657 Dial glance mode, next in the #656 line. Follow-ups: #672, #678, #684.
+- Windows builds: base (main) and this branch; CPU per process type at 1920, wall shown/hidden.
+- Live check in the installed app at 1920 (screenshot + recording to fleet-briefing/shots/2026-12-03/).
+- Review loop (elenchus), PR, merge, deploy.
 
 ## Verify
-- `make test-cap` (`bash fleet/test_cap.sh --mutate` checks each guard), `make test-fleet`, `make shellcheck`
-- `node --test src/*.test.js`, `npm run -s lint`, `uvx ruff check scripts/`
-- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py water_clock`
-- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py`
-  (5 known failures as on main: #490, #266, #578)
+- `node --test src/*.test.js`, `npm run -s lint`
+- `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py idle_loop portrait_dialog`

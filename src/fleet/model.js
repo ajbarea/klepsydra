@@ -132,12 +132,24 @@ export function identity(s, cast) {
       accent,
       epithet: typeof character.epithet === "string" ? character.epithet : null,
       figure: placed ? { src: `${base}-figure.webp`, head } : null,
+      loop: placed ? idleLoop(base, character.idle) : null, // the figure stands in for it in compact density
       motif: typeof character.motif === "string" ? character.motif : (ORCHESTRATOR_VOICES.includes(voice) ? "burst" : "fade"),
     };
   }
   const name = own ? voiceName(own) : s.name || basename(s.launch_dir) || s.session_id.slice(0, 8);
   const face = medallion(name, own ?? s.session_id);
-  return { name, voice: null, voiceKey: null, face, face2x: face, full: null, accent: null, epithet: null, figure: null, motif: "burst" };
+  return { name, voice: null, voiceKey: null, face, face2x: face, full: null, accent: null, epithet: null, figure: null, loop: null, motif: "burst" };
+}
+
+/**
+ * A character's idle loop (#388), from its theme entry's `idle`: where its
+ * head sits in the loop's frame, [x, y] as fractions. The files sit beside its
+ * face files: "-idle.webm" (VP9), "-idle.mp4" (H.264) and "-idle.webp", the
+ * loop's first frame. Null without a well-formed `idle`.
+ */
+export function idleLoop(base, idle) {
+  const placed = Array.isArray(idle) && idle.length === 2 && idle.every((v) => typeof v === "number" && v > 0 && v < 1);
+  return placed ? { webm: `${base}-idle.webm`, mp4: `${base}-idle.mp4`, poster: `${base}-idle.webp`, head: idle } : null;
 }
 
 /**
@@ -693,6 +705,7 @@ export function card(s, cast, nowMs, request = null, native = false) {
     accentLight: who.accent ? accentLight(who.accent) : null,
     epithet: who.epithet,
     figure: who.figure,
+    loop: who.loop,
     motif: who.motif || "burst",
     ...jumpStyle(jump, s, who.accent),
     status: s.status,

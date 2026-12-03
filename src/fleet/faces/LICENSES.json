@@ -335,6 +335,18 @@
     "source": "kourai-khryseai assets/avatars/vn/hephaestus_neutral.png (https://github.com/ajbarea/kourai-khryseai), whole, 640 px",
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
   },
+  "kourai/hephaestus-idle.mp4": {
+    "source": "kourai-khryseai assets/avatars/anime/idle/hephaestus/loops/heph-idle-take1-lit-tall.mp4 (https://github.com/ajbarea/kourai-khryseai, eacd338, sha256 eb4ff53485ac193caff0db079cabc8aed82d3e90abb447841a035ee8ff59894d), an idle loop generated with Google Vids (Omni) from the Hephaestus portrait, its start moved to frame 32 and scaled to 384x640, H.264",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/hephaestus-idle.webm": {
+    "source": "kourai-khryseai assets/avatars/anime/idle/hephaestus/loops/heph-idle-take1-lit-tall.mp4 (https://github.com/ajbarea/kourai-khryseai, eacd338, sha256 eb4ff53485ac193caff0db079cabc8aed82d3e90abb447841a035ee8ff59894d), an idle loop generated with Google Vids (Omni) from the Hephaestus portrait, its start moved to frame 32 and scaled to 384x640, VP9",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/hephaestus-idle.webp": {
+    "source": "kourai-khryseai assets/avatars/anime/idle/hephaestus/loops/heph-idle-take1-lit-tall.mp4 (https://github.com/ajbarea/kourai-khryseai, eacd338, sha256 eb4ff53485ac193caff0db079cabc8aed82d3e90abb447841a035ee8ff59894d), an idle loop generated with Google Vids (Omni) from the Hephaestus portrait, frame 32, scaled to 384x640: the loop's first frame",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
   "kourai/hermes-192.webp": {
     "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/hermes.jpg), head cropped and scaled to 192 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"

@@ -461,3 +461,28 @@ test("#505: wall grid uses intrinsically responsive column sizing to prevent ove
   );
 });
 
+
+test("#388: an idle loop stands in the card's left column in comfortable density only, melted in by scrims, never a mask", () => {
+  const css = read("./fleet/wall.css");
+  const html = read("./wall.html");
+  const block = (sel) => css.match(new RegExp(`\\n${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
+  const loopCss = css.slice(css.indexOf("/* An idle loop (#388)"), css.indexOf("/* The ring: the session's background crew"));
+  assert.match(css, /\n\.loop-col \{ display: none; \}/, "no column unless a loop card in comfortable density shows it");
+  const col = block('.wall:not([data-density="compact"]) .card.has-loop .loop-col');
+  for (const decl of ["display: block;", "position: absolute;", "top: 0;", "bottom: 0;", "left: 0;", "width: var(--loop-w);", "overflow: hidden;"]) assert.ok(col.includes(decl), decl);
+  assert.match(block('.wall:not([data-density="compact"]) .card.has-loop'), /padding-left: calc\(var\(--loop-w\) \+ var\(--space-8\)\);/, "the card's text starts past the column");
+  assert.match(block('.wall:not([data-density="compact"]) .card.has-loop'), /--loop-h: calc\(var\(--loop-w\) \* 5 \/ 3\);/, "the video keeps its 3:5 frame");
+  assert.doesNotMatch(loopCss.replace(/\/\*[\s\S]*?\*\//g, ""), /mask/, "a scrim over the video, not a mask on it");
+  assert.match(block(".loop-col::after"), /linear-gradient\(90deg, transparent 60%, var\(--scrim-to\)\)/);
+  // The waves ride the head where the theme puts it in the loop's frame.
+  const portrait = block('.wall:not([data-density="compact"]) .card.has-loop .portrait');
+  assert.match(portrait, /left: calc\(var\(--loop-x\) \* var\(--loop-w\) - var\(--wall-face\) \/ 2\);/);
+  assert.match(portrait, /top: calc\(var\(--loop-y\) \* var\(--loop-h\) - var\(--wall-face\) \/ 2\);/);
+  // Past the column the band's text sits on the faded wash, 6% at most (fleet-accent.test.js checks 4.5:1 there).
+  const band = block('.wall:not([data-density="compact"]) .card.has-loop header');
+  assert.match(band, /--fade-from: 0px;\s*--fade-to: 0px;/);
+  assert.deepEqual([...band.matchAll(/var\(--band-gold\)\) (\d+)%/g)].map((m) => Number(m[1])), [6, 3]);
+  // play() alone starts a loop, so reduced motion never does (idle.js).
+  assert.doesNotMatch(`${html}${read("./fleet/idle.js")}${read("./fleet/wall.js")}`, /autoplay\s*=|["']autoplay["']|<video[^>]*\bautoplay/);
+  assert.match(css, /\n {2}\.card\.arriving \.loop-col \{ animation: light-rise 700ms/, "the column's light rises on arrival, in the motion-allowed block");
+});

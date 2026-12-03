@@ -1,0 +1,136 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { idleLoops, mayPlay } from "./fleet/idle.js";
+
+test("#388: a loop plays only on screen, in a shown page, with motion allowed, on an awake card", () => {
+  for (const onScreen of [false, true])
+    for (const hidden of [false, true])
+      for (const reduced of [false, true])
+        for (const resting of [false, true]) {
+          const want = onScreen && !hidden && !reduced && !resting;
+          assert.equal(mayPlay({ onScreen, hidden, reduced, resting }), want, JSON.stringify({ onScreen, hidden, reduced, resting }));
+        }
+});
+
+// Stand-ins for the page, the reduced-motion query, the observer and a video.
+function rig() {
+  const doc = Object.assign(new EventTarget(), { hidden: false });
+  const reduce = Object.assign(new EventTarget(), { matches: false });
+  let seen;
+  const observed = new Set();
+  globalThis.IntersectionObserver = class {
+    constructor(cb) {
+      seen = cb;
+    }
+    observe(v) {
+      observed.add(v);
+    }
+    unobserve(v) {
+      observed.delete(v);
+    }
+  };
+  const video = (opts = {}) => {
+    const v = {
+      isConnected: true,
+      paused: true,
+      currentTime: 0,
+      readyState: 0,
+      dim: false,
+      sources: opts.sources ?? true,
+      plays: 0,
+      play() {
+        this.plays++;
+        this.paused = false;
+        this.readyState = 4;
+        this.currentTime = 1.2;
+        return Promise.resolve();
+      },
+      pause() {
+        this.paused = true;
+      },
+      closest(sel) {
+        return sel === ".card.dim" && this.dim ? {} : null;
+      },
+      querySelector(sel) {
+        return sel === "source" && this.sources ? {} : null;
+      },
+    };
+    return v;
+  };
+  const show = (v, on) => seen([{ target: v, isIntersecting: on }]);
+  return { doc, reduce, video, show, observed, loops: idleLoops(doc, reduce) };
+}
+
+test("#388: the controller plays a watched loop once it shows, and holds the poster otherwise", () => {
+  const { doc, reduce, video, show, observed, loops } = rig();
+  const v = video();
+  loops.watch(v);
+  assert.ok(observed.has(v), "observed for being on screen");
+  assert.equal(v.paused, true, "not before it is seen");
+  show(v, true);
+  assert.equal(v.paused, false, "plays on screen");
+  show(v, false);
+  assert.deepEqual([v.paused, v.currentTime], [true, 0], "off screen: paused on its first frame, the poster");
+  show(v, true);
+  doc.hidden = true;
+  doc.dispatchEvent(new Event("visibilitychange"));
+  assert.deepEqual([v.paused, v.currentTime], [true, 0], "a hidden window rests it");
+  doc.hidden = false;
+  doc.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(v.paused, false, "and shown again plays it");
+  reduce.matches = true;
+  reduce.dispatchEvent(new Event("change"));
+  assert.deepEqual([v.paused, v.currentTime], [true, 0], "reduced motion shows the still");
+  reduce.matches = false;
+  reduce.dispatchEvent(new Event("change"));
+  assert.equal(v.paused, false);
+  v.dim = true;
+  loops.watch(v);
+  assert.deepEqual([v.paused, v.currentTime], [true, 0], "a resting card rests its loop");
+  v.dim = false;
+  loops.watch(v);
+  assert.equal(v.paused, false);
+});
+
+test("#388: a loop already playing is not played again, and one with no sources (the phone) never plays", () => {
+  const { video, show, loops } = rig();
+  const v = video();
+  loops.watch(v);
+  show(v, true);
+  loops.watch(v);
+  loops.watch(v);
+  assert.equal(v.plays, 1, "a repaint does not restart it");
+  loops.watch(v);
+  assert.equal(loops.size, 1, "watched once");
+  const phone = video({ sources: false });
+  loops.watch(phone);
+  show(phone, true);
+  assert.equal(phone.plays, 0);
+});
+
+test("#388: a loop starts under reduced motion never, and one whose card left is dropped", () => {
+  const { reduce, video, show, observed, loops } = rig();
+  reduce.matches = true;
+  const v = video();
+  loops.watch(v);
+  show(v, true);
+  assert.equal(v.plays, 0, "never started under reduced motion");
+  reduce.matches = false;
+  reduce.dispatchEvent(new Event("change"));
+  assert.equal(v.plays, 1);
+  v.isConnected = false;
+  reduce.dispatchEvent(new Event("change"));
+  assert.equal(v.paused, true, "a detached loop stops");
+  loops.prune();
+  assert.deepEqual([loops.size, observed.has(v)], [0, false], "and is no longer watched");
+});
+
+test("#388: the loop files carry no sound track", () => {
+  const faces = new URL("./fleet/faces/kourai/", import.meta.url);
+  // An MP4 audio track has a "soun" handler; a WebM one an "A_" codec id (Matroska).
+  const mp4 = readFileSync(new URL("hephaestus-idle.mp4", faces));
+  assert.ok(mp4.includes("vide") && !mp4.includes("soun"), "mp4: video only");
+  const webm = readFileSync(new URL("hephaestus-idle.webm", faces));
+  assert.ok(webm.includes("V_VP9") && !/A_(OPUS|VORBIS|AAC|MPEG)/.test(webm.toString("latin1")), "webm: VP9 only");
+});

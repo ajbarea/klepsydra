@@ -737,6 +737,84 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 .marks path.shell { stroke-width: 2.2px; }
 .marks b { margin-left: 2px; font: 700 11px/1 var(--font); font-variant-numeric: tabular-nums; color: var(--text); }
 
+/* An idle loop (#388): the character stands in a column down the card's left
+   edge and breathes. The video keeps its 3:5 frame at the column's width, top
+   aligned, so the head sits at a fixed point (theme "idle", as --loop-x and
+   --loop-y); a taller card shows the figure fading into the card at the foot.
+   Scrims, not a mask on the video, melt it into the card on the right and at
+   the foot. The band, the plaque and the speaking waves move right of the
+   column or over it; compact density keeps the round portrait, and the loop
+   rests (idle.js plays only a loop on screen). */
+.loop-col { display: none; }
+.wall:not([data-density="compact"]) .card.has-loop {
+  --loop-w: 136px; /* 30% of a card four to a 1920 px row */
+  --loop-h: calc(var(--loop-w) * 5 / 3); /* the video's height: 3:5 */
+  --scrim-to: var(--card-bg);
+  padding-left: calc(var(--loop-w) + var(--space-8));
+}
+.wall:not([data-density="compact"]) .card.has-loop.dim { --scrim-to: var(--card-quiet); }
+.wall:not([data-density="compact"]) .card.has-loop::before { display: none; }
+.wall:not([data-density="compact"]) .card.has-loop .loop-col {
+  display: block;
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--loop-w);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 13px 0 0 13px;
+  overflow: hidden;
+  background: var(--plate-bg);
+  cursor: zoom-in;
+}
+.wall:not([data-density="compact"]) .card.has-loop .loop-col:hover:not([aria-disabled="true"]) { background: var(--plate-bg); }
+.loop-col video { position: absolute; top: 0; left: 0; width: 100%; height: var(--loop-h); object-fit: cover; pointer-events: none; } /* absolute: a button centres its content; the press is the button's */
+.loop-col::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, transparent 60%, var(--scrim-to)),
+    linear-gradient(180deg, transparent calc(var(--loop-h) * 0.72), var(--scrim-to) var(--loop-h));
+  pointer-events: none;
+}
+.card.dim .loop-col video { filter: grayscale(0.85) brightness(0.8); }
+/* Over the column: the band stands above it (the waves and the plaque ride on the video), and starts at its edge. */
+.wall:not([data-density="compact"]) .card.has-loop header {
+  --fade-from: 0px;
+  --fade-to: 0px;
+  z-index: 2;
+  padding-left: var(--space-8);
+  border-radius: 0 13px 0 0;
+  background:
+    linear-gradient(90deg, color-mix(in oklab, var(--accent, var(--band-gold)) 6%, transparent), color-mix(in oklab, var(--accent, var(--band-gold)) 3%, transparent)),
+    var(--plate-bg);
+}
+.wall:not([data-density="compact"]) .card.has-loop .look { display: none; }
+.wall:not([data-density="compact"]) .card.has-loop .herald { left: var(--space-8); }
+.wall:not([data-density="compact"]) .card.has-loop .burst { left: calc(var(--loop-w) / -2 - 190px); }
+.wall:not([data-density="compact"]) .card.has-loop .aura {
+  inset: 0 auto auto calc(-1 * var(--loop-w));
+  width: var(--loop-w);
+  height: var(--loop-h);
+}
+.wall:not([data-density="compact"]) .card.has-loop .portrait {
+  left: calc(var(--loop-x) * var(--loop-w) - var(--wall-face) / 2);
+  top: calc(var(--loop-y) * var(--loop-h) - var(--wall-face) / 2);
+}
+/* The plaque hangs from the column's top edge. */
+.wall:not([data-density="compact"]) .card.has-loop .marks:not(:empty) {
+  top: 0;
+  bottom: auto;
+  left: calc(var(--loop-w) / -2);
+  border: 1px solid var(--band-line);
+  border-top: 0;
+  border-radius: 0 0 6px 6px;
+}
+
 /* The ring: the session's background crew, one segment per subagent (solid)
    or background shell (thinner, dashed), so the kind never rests on colour. */
 .portrait { grid-area: face; position: relative; width: var(--wall-face); height: var(--wall-face); }
@@ -1336,6 +1414,7 @@ button.link:hover:not([aria-disabled="true"]) { background: none; }
   .card.arriving .figure { transform-origin: 50% 100%; animation: figure-arrive 720ms cubic-bezier(0.2, 0.8, 0.25, 1) var(--arrive-at, 0ms) both; }
   .card.arriving .portrait { animation: face-arrive 600ms cubic-bezier(0.2, 0.8, 0.25, 1) var(--arrive-at, 0ms) both; }
   .card.arriving .stage { animation: light-rise 700ms ease-out var(--arrive-at, 0ms) both; }
+  .card.arriving .loop-col { animation: light-rise 700ms ease-out var(--arrive-at, 0ms) both; }
   .card.arriving:is([data-motif="burst"], :not([data-motif])) .burst { display: block; animation: burst 1400ms ease-out var(--arrive-at, 0ms) both; }
   .card.arriving:is([data-motif="burst"], :not([data-motif])) .burst::after { animation: ring-out 800ms ease-out calc(var(--arrive-at, 0ms) + 120ms) both; }
   .card.arriving[data-motif="sparks"] .burst {

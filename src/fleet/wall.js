@@ -16,6 +16,7 @@ import { createEdge } from "./sidepanel.js";
 import { showFace } from "./face.js";
 import { MAKER_ICONS } from "./icons.js";
 import { GOLD, SPEAK_FADE_MS, STILL, Speaker, WAVE, waves } from "./speaking.js";
+import { idleLoops, loopVideo, setLoop } from "./idle.js";
 import { parseDensity, resolveDensity } from "./density.js";
 import { clearAll, clearLabel, endedIds, igniteNote, wallState } from "./empty.js";
 import { wireSplit } from "./split.js";
@@ -627,6 +628,7 @@ let wrapupBefore; // each card's wrap-up line at the last render
 let wasSafe = false;
 let pending = null; // a card to show once it exists
 const speaker = new Speaker();
+const loops = idleLoops();
 let speakingEl = null; // the card whose portrait shows the waves
 let frameId = 0;
 let stillTimer = 0;
@@ -659,7 +661,7 @@ const show = (el, text) => {
 function paint(el, c) {
   // A repaint must not cut the pulse or the arrival short.
   const playing = ["pulse", "arriving"].filter((cls) => el.classList.contains(cls)).map((cls) => ` ${cls}`).join("");
-  el.className = `card ${c.dim ? "dim" : ""} tone-${c.tone}${c.ask ? " asking" : ""}${c.figure ? " has-figure" : ""}${c.actions.menu ? " has-menu" : ""}${openText.has(c.id) ? " open-text" : ""}${playing}`;
+  el.className = `card ${c.dim ? "dim" : ""} tone-${c.tone}${c.ask ? " asking" : ""}${c.figure ? " has-figure" : ""}${c.loop ? " has-loop" : ""}${c.actions.menu ? " has-menu" : ""}${openText.has(c.id) ? " open-text" : ""}${playing}`;
   el.dataset.motif = c.motif || "burst";
   el.style.viewTransitionName = transitionName(c.id);
   el.setAttribute("aria-label", c.label);
@@ -896,6 +898,7 @@ function paintBand(el, c) {
     figure.removeAttribute("src");
     for (const prop of ["--head-x", "--head-y"]) el.style.removeProperty(prop);
   }
+  paintLoop(el, c);
   const marks = el.querySelector(".marks");
   const key = `${c.marks.kinds.join(" ")}|${c.marks.more}`;
   if (marks.dataset.key !== key) {
@@ -912,6 +915,30 @@ function paintBand(el, c) {
   }
   if (c.ringColor) marks.style.setProperty("--crew", c.ringColor);
   else marks.style.removeProperty("--crew");
+}
+
+// A character with an idle loop (#388) plays it in a column down the card's
+// left edge, the button that opens the portrait there; the header's figure
+// button stands in for it in compact density (wall.css). The phone wall shows
+// the loop's first frame only.
+function paintLoop(el, c) {
+  const col = el.querySelector(".loop-col");
+  col.hidden = !c.loop;
+  if (!c.loop) {
+    const video = col.querySelector("video");
+    if (video) {
+      loops.drop(video);
+      video.remove();
+    }
+    for (const prop of ["--loop-x", "--loop-y"]) el.style.removeProperty(prop);
+    return;
+  }
+  col.dataset.id = c.id;
+  col.setAttribute("aria-label", `View ${c.name}'s portrait`);
+  const video = col.querySelector("video") ?? col.appendChild(loopVideo());
+  setLoop(video, c.loop, !served);
+  ["--loop-x", "--loop-y"].forEach((prop, i) => el.style.setProperty(prop, c.loop.head[i]));
+  if (!served) loops.watch(video); // after the class: a card that just turned dim rests its loop
 }
 
 // One arc per piece of background work, drawn for the density on screen.
@@ -1073,6 +1100,7 @@ function render(snapshot) {
     if (inside && lost) [emptyTitle, wall].find(usable)?.focus({ preventScroll: true });
     reconcileActions();
     syncNames();
+    loops.prune(); // the loops of cards that left
     syncFullText();
     // Auto looks again when a card arrives or leaves, not when one's text changes.
     const ids = visible.map((c) => c.id).join(" ");
@@ -1141,7 +1169,7 @@ function refillPortrait() {
 portrait.addEventListener("close", () => {
   const card = [...wall.children].find((el) => el.dataset.key === openedFrom);
   openedFrom = null;
-  [card?.querySelector(".look"), wall, emptyTitle].find(usable)?.focus();
+  [card?.querySelector(".loop-col"), card?.querySelector(".look"), wall, emptyTitle].find(usable)?.focus();
 });
 // A click on the backdrop lands on the dialog itself; its content fills the rest.
 portrait.addEventListener("click", (e) => {
@@ -1387,7 +1415,7 @@ wall.addEventListener("click", (e) => {
     drawer.open(chip.dataset.id, chip);
     return;
   }
-  const look = e.target.closest(".look");
+  const look = e.target.closest(".look, .loop-col");
   if (look) {
     showPortrait(look.dataset.id);
     return;

@@ -856,14 +856,17 @@ def portrait_dialog(wall):
       focus: document.activeElement.id || document.activeElement.className,
       name: document.getElementById('portrait-name').textContent,
     })"""
-    look = page.locator(".card .look:not([hidden])").first
+    # A card with an idle loop opens it from the loop's column (#388), any other from its figure.
+    look = page.locator(".card :is(.loop-col, .look):visible").first
     who = look.get_attribute("aria-label")
-    for opener, closer in [("Enter", "Escape"), ("Space", "close"), ("click", "backdrop")]:
-        if opener == "click":
+    opener = look.get_attribute("class")
+    wall.check(opener == "loop-col", "Hephaestus's card, first, opens its portrait from the loop", opener)
+    for key, closer in [("Enter", "Escape"), ("Space", "close"), ("click", "backdrop")]:
+        if key == "click":
             look.click()
         else:
             look.focus()
-            page.keyboard.press(opener)
+            page.keyboard.press(key)
         opened = page.evaluate(state)
         if closer == "Escape":
             page.keyboard.press("Escape")
@@ -874,8 +877,8 @@ def portrait_dialog(wall):
         page.wait_for_function("!document.getElementById('portrait').open && !document.getElementById('portrait').contains(document.activeElement)")
         closed = page.evaluate(state)
         wall.check(
-            opened["open"] and who == f"View {opened['name']}'s portrait" and not closed["open"] and closed["focus"] == "look",
-            f"{opener} opens, {closer} closes, focus returns",
+            opened["open"] and who == f"View {opened['name']}'s portrait" and not closed["open"] and closed["focus"] == opener,
+            f"{key} opens, {closer} closes, focus returns",
             [opened, closed],
         )
     look.click()
@@ -890,6 +893,92 @@ def portrait_dialog(wall):
     page.locator(".card .look:not([hidden])").first.click()
     compact = page.evaluate(state)
     wall.check(compact["open"], "the compact face opens it", compact)
+    page.close()
+
+
+# Each idle loop on the wall (#388): its state, its card, and where it and the speaking waves sit.
+LOOPS = """() => [...document.querySelectorAll('.card')].filter((c) => c.querySelector('video.loop')).map((c) => {
+  const v = c.querySelector('video.loop');
+  const els = [c, c.querySelector('.loop-col'), v, c.querySelector('.portrait')];
+  const [card, col, vid, face] = els.map((e) => e.getBoundingClientRect());
+  return {
+    key: c.dataset.key, paused: v.paused, t: v.currentTime, ready: v.readyState, muted: v.muted, loop: v.loop,
+    src: v.currentSrc.split('/').pop(), poster: v.poster.split('/').pop(), shown: els[1].checkVisibility(),
+    autoplay: v.hasAttribute('autoplay'), preload: v.getAttribute('preload'),
+    col: [col.left - card.left, col.top - card.top, col.width, col.height, card.height],
+    vid: [vid.width, vid.height],
+    head: [face.left + face.width / 2 - col.left, face.top + face.height / 2 - col.top],
+    look: c.querySelector('.look').checkVisibility(),
+  };
+})"""
+
+
+def idle_loop(wall):
+    """#388: Hephaestus's card plays his idle loop, muted, in a column down
+    its left edge, and only his; it rests (its first frame, the poster) when
+    the page is hidden, the card is off screen, in compact density, or the
+    reader asks for less motion, where it never even loads; it keeps playing
+    past its loop point; another theme takes it away."""
+    page = comfortable(wall, 1920, 8)
+    page.wait_for_function("document.querySelector('video.loop')?.currentTime > 0.3")
+    got = page.evaluate(LOOPS)
+    wall.check([g["key"] for g in got] == ["demo-1-am_michael"], "only Hephaestus has a loop", [g["key"] for g in got])
+    h = got[0]
+    others = page.evaluate("[...document.querySelectorAll('.card:not(.has-loop).has-figure .figure')].filter((f) => f.checkVisibility() && f.complete && f.naturalWidth > 0).length")
+    wall.check(others == 7, "every other character keeps its still figure", others)
+    wall.check(not h["paused"] and h["muted"] and h["loop"] and h["src"] == "hephaestus-idle.webm" and h["poster"] == "hephaestus-idle.webp"
+               and not h["autoplay"] and h["preload"] == "none", "it plays muted and looping, started by play(), never autoplay", h)
+    x, y, w, ht, card_h = h["col"]
+    wall.check(x <= 2 and y <= 2 and abs(w - 136) < 0.5 and abs(ht - (card_h - y * 2)) <= 2 and not h["look"],
+               "the column runs down the card's left edge, the figure button giving way to it", h["col"])
+    wall.check(abs(h["vid"][0] - 136) < 0.5 and abs(h["vid"][1] - 136 * 5 / 3) < 0.5, "the video keeps its 3:5 frame at the column's width", h["vid"])
+    cast = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["idle"]
+    want = [cast[0] * 136, cast[1] * 136 * 5 / 3]
+    wall.check(all(abs(a - b) < 1 for a, b in zip(h["head"], want)), "the speaking waves sit on his head in the loop", [h["head"], want])
+    # Past the loop point it keeps going: the clock wraps back and the video never stalls.
+    seen = page.evaluate("""() => new Promise((done) => { const v = document.querySelector('video.loop'); let last = v.currentTime, wraps = 0, frames = 0;
+      const step = () => { frames++; if (v.currentTime < last) wraps++; last = v.currentTime; if (performance.now() - t0 > 6000) done({ wraps, frames, paused: v.paused }); else v.requestVideoFrameCallback(step); };
+      const t0 = performance.now(); v.requestVideoFrameCallback(step); })""")
+    wall.check(seen["wraps"] >= 2 and not seen["paused"], "it loops on, twice in 6 s", seen)
+    # A hidden page rests it on its first frame; shown, it plays again.
+    page.evaluate("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange'))")
+    rest = page.evaluate(LOOPS)[0]
+    page.evaluate("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_function("!document.querySelector('video.loop').paused")
+    wall.check(rest["paused"] and rest["t"] == 0, "a hidden window rests it on its first frame", rest)
+    # Scrolled off screen, it rests.
+    page.set_viewport_size({"width": 1920, "height": 300})  # two rows of cards: the first scrolls out
+    page.evaluate("[...document.querySelectorAll('.card')].at(-1).scrollIntoView({ block: 'end' })")
+    page.wait_for_timeout(SETTLE_MS)
+    off = page.evaluate(LOOPS)[0]
+    top = page.evaluate("document.querySelector('.card.has-loop').getBoundingClientRect().bottom")
+    wall.check(top < 0 and off["paused"], "off screen it rests", [top, off])
+    page.evaluate("document.querySelector('.card.has-loop').scrollIntoView({ block: 'start' })")
+    page.wait_for_function("!document.querySelector('video.loop').paused")
+    # Another theme takes the loop away.
+    page.evaluate("document.querySelector('.card.has-loop .loop-col').focus()")
+    open_gear(page)
+    page.select_option("#theme", "professions")
+    page.wait_for_timeout(SETTLE_MS)
+    gone = page.evaluate("[document.querySelectorAll('video').length, document.querySelectorAll('.card.has-loop').length, document.querySelectorAll('.loop-col:not([hidden])').length]")
+    wall.check(gone == [0, 0, 0], "another theme has no loop and no column", gone)
+    page.close()
+    # Compact: the round portrait, the loop at rest.
+    page = wall.open(1920, 1000, 16)
+    pick(page, ".density label:has([value=compact])")
+    page.wait_for_timeout(SETTLE_MS)
+    c = page.evaluate(LOOPS)[0]
+    wall.check(not c["shown"] and c["paused"] and c["look"], "compact keeps the round portrait; the loop rests", c)
+    page.close()
+    # Reduced motion: the poster, and nothing loaded.
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 2400}, reduced_motion="reduce")
+    watch(page)
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=8")
+    pick(page, ".density label:has([value=comfortable])")
+    page.wait_for_timeout(SETTLE_MS + 1000)
+    r = page.evaluate(LOOPS)[0]
+    fetched = [u for u in page.seen["asked"] if u.endswith((".webm", ".mp4"))]
+    wall.check(r["shown"] and r["paused"] and r["ready"] == 0 and r["t"] == 0 and not fetched, "reduced motion shows the still and loads no video", [r, fetched])
     page.close()
 
 
@@ -5395,6 +5484,7 @@ def main() -> int:
             cast_pick_outlives_its_card,
             drawer_follows_snapshots,
             portrait_dialog,
+            idle_loop,
             band_clear,
             comfortable_fits,
             arrival_once,
