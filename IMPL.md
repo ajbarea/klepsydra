@@ -14,12 +14,15 @@ place, `fleet/cap.sh`, which every start path calls. Then #287 (orchestrator gua
   `cap_take` before continue, `cap_spawn` before idle-fresh and every worker move),
   recover (priority order, `waiting:` lines), send, fresh-now, relaunch-fresh, unpause note,
   doctor lines (the wall shows them through fleet-health.json).
-- `fleet/test_cap.sh` 94 checks; `--mutate` every guard; `make test-cap`, CI step.
+- `fleet/test_cap.sh` 105 checks; `--mutate` every guard; `make test-cap`, CI step.
 - Review round 1 (code-review medium + Opus reader) fixed: unregistered launches counted,
   same-name race, doctor count, one account decision per start, wake only when due, back
   move only into a slot (carry on otherwise), priority across a spill, prune under lock.
 - Round 2 fixed: auto-continue always cancelled on registered panes; nested claude -p
   not counted; fresh-now wakes only for the in-place path; recover TAKEN line.
+- Round 3 fixed: fail closed on an unreadable session folder; a worker with its file gone
+  but its pane running counts; parked + background counts once due; typer sweep test;
+  docs/fleet.md; pane_claude moved to lib.sh (keepalive's mutants point there).
 
 ## Next
 - Full suites green (test-fleet, headless, keepalive, launch), make lint, push, PR.

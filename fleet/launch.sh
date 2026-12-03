@@ -8,7 +8,8 @@
 # nothing is typed into the pane. Registers the pane, session and folder in
 # panes.tsv for NAME when NAME is a fleet agent (a row exists, or task-NAME.src).
 # The session runs on FLEET_ACCOUNT's config folder when set, else on the
-# first logged-in account with room in FLEET_ACCOUNTS order (best_account).
+# first logged-in account with room and a free slot under the worker cap, in
+# FLEET_ACCOUNTS order (cap_best_account).
 # The whole launch has FLEET_LAUNCH_DEADLINE seconds (a session that takes no
 # keys, as on 10-29, fails in bounded time instead of holding its caller), and
 # only the window's creation is serialised with other launches.

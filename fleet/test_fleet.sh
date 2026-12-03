@@ -1374,7 +1374,7 @@ check "the tail and the headless rules close the Playwright browser after its la
 check "the tail keeps asks for AJ out of public issues and PRs (AJ 10-29)" "$(grep -c '^Asks for AJ stay private' "$here/brief-tail.md")" "1"
 check "#325 review 1: the tail sends messages to panes through fleet send (#320)" "$(grep -c '^Messages to another pane .*fleet send PANE -' "$here/brief-tail.md")" "1"
 check "#239: the tail has heavy commands take the lock with flock -o, so nothing they leave running keeps it" "$(grep -c 'flock -o /tmp/fleet-heavy.lock' "$here/brief-tail.md")" "1"
-check "#291 review: the tail says the make targets take the lock themselves and run bare" "$(grep -c 'make test-fleet., .make test-launch., .make test-delegate., .make test-heavy-lock., .make test-slice. and .make shellcheck. in klepsydra take a slot themselves: run them bare' "$here/brief-tail.md")" "1"
+check "#291 review: the tail says the make targets take the lock themselves and run bare" "$(grep -c 'make test-fleet., .make test-launch., .make test-delegate., .make test-cap., .make test-heavy-lock., .make test-slice. and .make shellcheck. in klepsydra take a slot themselves: run them bare' "$here/brief-tail.md")" "1"
 check "#423: the tail's hand form is fleet heavy, its timeout inside the pool (no --foreground), and full suites go to CI" \
   "$(grep -c 'as .fleet heavy <command>..*.FLEET_HEAVY_TIMEOUT=1800 fleet heavy <command>.' "$here/brief-tail.md") $(grep -c -- '--foreground' "$here/brief-tail.md") $(grep -c 'Full suites run in CI on the pushed branch; locally, run only the targeted tests' "$here/brief-tail.md")" "1 0 1"
 # Every target whose recipe runs $(HEAVY) (#291 review 4): it takes the lock

@@ -67,6 +67,14 @@ M = [
     ("res: pruned outside the lock", "  cap_reservations prune >/dev/null\n", "", "cap.sh"),
     ("resume: auto-continue left armed short of FRESH_AFTER_S", '    t send-keys -t "$p" Escape\n    if (( at - NOW >= FRESH_AFTER_S )); then', '    if (( at - NOW >= FRESH_AFTER_S )); then\n    t send-keys -t "$p" Escape', "resume-at-reset.sh"),
     ("rows: a nested claude -p counts", "    [[ $p == %* ]] || continue\n", "", "cap.sh"),
+    ("check: an unreadable session folder counts nobody", "  if [[ -s $REGISTRY ]] && ! [[ -d $KLEPSYDRA_DIR/fleet && -r", "  if false && ! [[ -d $KLEPSYDRA_DIR/fleet && -r", "cap.sh"),
+    ("rows: a worker whose file is gone uncounted", '        [[ ! -e $f && $sid =~ $UUID_RE && $(pane_claude "$p") == "$sid" ]] || continue', "        continue", "cap.sh"),
+    ("rows: background work ignored once due", "(( ${bg:-0} == 0 )) || (( CAP_DUE > now ))", "true", "cap.sh"),
+    ("rows: a turn since the mark ignored", "if (( ${at:-0} <= mt )) && {", "if {", "cap.sh"),
+    ("park: the mark not touched while it stays parked", '{ touch -- "$f"; return 0; }', "return 0", "cap.sh"),
+    ("taken: a leftover old session bars the replacement", '      [[ -n ${2:-} && $from == loose ]] && continue\n', "", "cap.sh"),
+    ("doctor: the default cap from the environment as given", '"no $(tilde "$CAP_CONF"): default cap $(cap_max "")"', '"no $(tilde "$CAP_CONF"): default cap ${FLEET_MAX_WORKERS:-$CAP_DEFAULT}"', "cap.sh"),
+    ("resume: a CI alert typed into a parked worker", "  if (( !orch )) && [[ -z $limit && -z ${due[$p]:-} ]] && inbox_name=$(reg_field \"$p\" 2) && [[ -n $inbox_name ]] &&\n    msg=", "  if (( !orch )) && [[ -z $limit ]] && inbox_name=$(reg_field \"$p\" 2) && [[ -n $inbox_name ]] &&\n    msg=", "resume-at-reset.sh"),
     ("doctor: over the cap reads ok", "    (( CAP_N > CAP_MAX )) && st=warn\n", "", "cap.sh"),
 ]
 bad = [(n, f) for n, a, _, f in M if open(os.path.join(here, f), encoding="utf-8").read().count(a) != 1]
@@ -252,6 +260,30 @@ cap_park %9002 "$s2" 100
 jq -c '.state = "working" | .state_at = (now + 60 | floor)' "$KLEPSYDRA_DIR/fleet/$s2.json" >"$work/s.json" && mv "$work/s.json" "$KLEPSYDRA_DIR/fleet/$s2.json"
 check "a park mark the session outran (resumed by hand, service down) no longer parks it" "$(FLEET_NOW=50 verdict "$A" w3)" "no 2"
 cap_unpark %9002
+chmod 000 "$KLEPSYDRA_DIR/fleet"
+check "the session folder unreadable (/mnt/c gone): no start, and it says why" "$(V_WHO=1 verdict "$A" w3)" "no the session folder $(tilde "$KLEPSYDRA_DIR/fleet") cannot be read, so who runs is unknown"
+check "and the doctor warns" "$(cap_doctor | awk -F'\t' 'NR == 1 { print $1 }')" "warn"
+chmod 755 "$KLEPSYDRA_DIR/fleet"
+pp=$(t new-window -d -P -F '#{pane_id} #{pane_pid}' -t fleet: "sleep 600")
+printf '%s\tgone-file\t%s\t%s\t%s\t%s\n' "${pp% *}" "$work/brief.src" "$(sid_for 503)" "$work" "$A" >>"$REGISTRY"
+mkdir -p "$FLEET_PROC/${pp#* }"; printf 'claude\0--session-id\0%s\0' "$(sid_for 503)" >"$FLEET_PROC/${pp#* }/cmdline"
+check "a worker whose session file is gone still counts while its pane's claude names its session" "$(verdict "$A" w3)" "no 3"
+printf 'claude\0--session-id\0%s\0' "$(sid_for 504)" >"$FLEET_PROC/${pp#* }/cmdline"
+check "not when the pane runs another session" "$(verdict "$A" w3)" "no 2"
+awk -F'\t' '$2 != "gone-file"' "$REGISTRY" >"$REGISTRY.n" && mv "$REGISTRY.n" "$REGISTRY"; t kill-pane -t "${pp% *}"
+cap_park %9002 "$s2" 100
+jq -c '.state = "error" | .state_at = 1 | .background = [{id: "b1", kind: "bash"}]' "$KLEPSYDRA_DIR/fleet/$s2.json" >"$work/s.json" && mv "$work/s.json" "$KLEPSYDRA_DIR/fleet/$s2.json"
+check "a parked worker with background work waits while its limit holds" "$(FLEET_NOW=50 verdict "$A" w3)" "yes 1"
+check "but once its reset is due it counts as running: the work's end would start a turn" "$(FLEET_NOW=200 verdict "$A" w3)" "no 2"
+jq -c '.background = []' "$KLEPSYDRA_DIR/fleet/$s2.json" >"$work/s.json" && mv "$work/s.json" "$KLEPSYDRA_DIR/fleet/$s2.json"
+cap_unpark %9002
+sleep 30 & owner=$!
+alive "$(sid_for 505)" %9030
+jq -cs '.[0] + .[1] | .fleet_name = "w1"' "$KLEPSYDRA_DIR/fleet/$(sid_for 505).json" "$work/extra.json" >"$work/s.json" && mv "$work/s.json" "$KLEPSYDRA_DIR/fleet/$(sid_for 505).json"
+login a
+check "an old session left beside a row (a failed retire) does not bar the row's own replacement" "$(cap_reserve "$A" w1 "$owner" %9001 && echo yes; cap_release w1 "$owner")" "yes"
+check "but bars a second hand launch of that name" "$(cap_reserve "$A" w1 "$owner" || echo "no $CAP_WHY")" "no running"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$(sid_for 505).json" "$work"/cfg-?/.credentials.json; kill "$owner"; wait "$owner" 2>/dev/null
 
 echo "reservations"
 reset_fleet
@@ -362,6 +394,10 @@ resume $((noon + 4400))
 check "when one finishes, the next in order takes its slot" "$(resumed)" "w2 w5 w6"
 resume $((noon + 4500))
 check "and no more" "$(resumed)" "w2 w5 w6"
+printf '{"above":["work"],"on_submit":"busy"}' >"$work/w1.json"; sleep 0.4
+mkdir -p "$FLEET_STATE/inbox/w1"; printf 'ci-red: fix the branch\n' >"$FLEET_STATE/inbox/w1/1.txt"
+resume $((noon + 4600))
+check "a CI alert never wakes a worker the cap holds, its banner cleared at the reset" "$(grep -c 'ci-red' "$work/w1.log") $(nfiles "$FLEET_STATE/inbox/w1")" "0 1"
 
 echo "the resume service: Claude Code's own auto-continue is cancelled"
 reset_fleet
@@ -518,6 +554,8 @@ worker w4 %9404 "$A"; cap_park %9404 "$WSID" 1
 d=$(cap_doctor)
 check "a line per account: running N of cap M with names, warn over the cap" "$(awk -F'\t' 'NR == 1 { print $1 "|" $3 }' <<<"$d")" "warn|running 3 of cap 2: w1 (%9401), w2 (%9402), w3 (%9403); waiting: w4 (%9404)"
 check "an account under it reads ok" "$(awk -F'\t' 'NR == 2 { print $1 "|" $3 }' <<<"$d")" "ok|running 0 of cap 2"
+check "a FLEET_MAX_WORKERS out of range is shown as the cap it falls back to" "$(rm -f "$FLEET_CAP_CONF"; FLEET_MAX_WORKERS=100 cap_doctor | awk -F'\t' 'END { print $3 }' | grep -o 'default cap [0-9]*')" "default cap 2"
+printf 'max %s 2\norder w2\n' "$A" >"$FLEET_CAP_CONF"
 check "and the order line" "$(awk -F'\t' 'NR == 3 { print $1 "|" $3 }' <<<"$d")" "ok|w2 ($(tilde "$FLEET_CAP_CONF"))"
 check "fleet doctor prints them" "$(grep -c 'worker cap' "$here/doctor.sh")" "1"
 
@@ -536,6 +574,15 @@ check "launch.sh runs only through fresh(), recover and the orchestrator's move"
 # shellcheck disable=SC2016 # the patterns name variables literally
 check "the move's launch is the orchestrator's, which no cap counts" "$(code "$here/resume-at-reset.sh" | grep -E '"\$LAUNCH"' | grep -c '"$FLEET_ORCH_NAME"')" "1"
 check "and no script but launch.sh and headless (claude -p) starts a claude" "$starters" ""
+# Every place a fleet script types into a pane, by function: each one is behind
+# the cap (cap_take, cap_wake, cap_spawn), gated off parked panes (-z due and
+# limit), aimed at no worker (the orchestrator, agy or Copilot), or an /exit.
+# A new one fails here until someone decides which.
+typers=$(for f in "$here"/*.sh; do b=${f##*/}; [[ $b == test_* ]] && continue
+  awk -v b="$b" '/^[A-Za-z_][A-Za-z0-9_]*\(\) *\{/ { fn = $1; sub(/\(\).*/, "", fn); next } /^[[:space:]]*#/ { next }
+    /(^|[^A-Za-z_])(pane_locked|inbox_deliver|resume_typed|type_enter|remote_control|deliver|submit) / { print b ":" (fn == "" ? "main" : fn) }' "$f"; done | sort | uniq -c | awk '{ print $2 "=" $1 }' | paste -sd' ')
+check "every pane typer is a known one (see the comment above)" "$typers" \
+  "close.sh:exit_wait=1 delegate.sh:cmd_interactive=1 delegate.sh:cmd_msg=1 fresh-now.sh:main=3 inbox.sh:main=2 inbox.sh:read_reports_json=2 lib.sh:inbox_deliver=1 lib.sh:retire=1 resume-at-reset.sh:ask_back=1 resume-at-reset.sh:carry_on=1 resume-at-reset.sh:done_move=1 resume-at-reset.sh:one=6 resume-at-reset.sh:resume_typed=1 send.sh:main=1"
 check "keepalive's restarts are fleet recover's" "$(grep -c 'RECOVER=' "$here/keepalive.sh") $(grep -c 'LAUNCH' "$here/keepalive.sh")" "1 0"
 
 printf '\n%s passed, %s failed\n' "$pass" "$fail"

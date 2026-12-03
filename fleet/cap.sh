@@ -102,7 +102,8 @@ cap_park() { # PANE SID DUE
   local f tmp
   [[ $1 =~ ^%[0-9]+$ && $2 =~ ^[0-9a-f-]{36}$ && $3 =~ ^[0-9]+$ ]] || return 1
   f=$(cap_mark "$1")
-  [[ $(cat "$f" 2>/dev/null) == "$2"$'\t'"$3" ]] && return 0
+  # Touched each pass it is still parked, so a turn since the last one shows.
+  [[ $(cat "$f" 2>/dev/null) == "$2"$'\t'"$3" ]] && { touch -- "$f"; return 0; }
   mkdir -p -- "$CAP_DIR/parked"
   tmp=$(mktemp "$f.XXXXXX") || return 1
   printf '%s\t%s\n' "$2" "$3" >"$tmp" && mv -f -- "$tmp" "$f"
@@ -156,31 +157,43 @@ cap_reservations() { # [prune]
   done
 }
 
-# Every worker on config folder FOLDER: "PANE<TAB>NAME<TAB>SID<TAB>STATE<TAB>DUE"
-# (STATE running or waiting), in panes.tsv order, then the live sessions
-# launch.sh started that no row names (a launch that could not register its
-# row, or the old session of a row since repointed), which run.
+# Every worker on config folder FOLDER: "PANE<TAB>NAME<TAB>SID<TAB>STATE<TAB>DUE<TAB>FROM"
+# (STATE running or waiting; FROM row or loose), in panes.tsv order, then the
+# live sessions launch.sh started that no row names (a launch that could not
+# register its row, or the old session of a row since repointed), which run.
+# A row whose session file is gone (the wall's Clear, an unreadable /mnt/c)
+# still runs while its pane's Claude Code names its session. A parked worker
+# is waiting only while nothing but the fleet can wake it: no turn since its
+# mark (the service touches the mark each pass it stays parked), and, once
+# its reset is due, no background work whose end would start a turn.
 cap_rows() { # FOLDER
-  local d p name sid acct osid="" eng st at f id regs fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
-  local sock orch ended
+  local d p name sid acct osid="" eng st at bg f id regs fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
+  local sock orch ended now mt
   d=$(cap_folder "$1")
+  now=${FLEET_NOW:-$(date +%s)}
   { read -r osid <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null
   if [[ -r $REGISTRY ]]; then
     while IFS=$'\t' read -r -u 4 p name _ sid _ acct; do
       [[ -n $p && -n $name ]] || continue
       [[ $name == "$FLEET_ORCH_NAME" || ( -n $sid && $sid == "$osid" ) ]] && continue
       [[ $(cap_folder "${acct:-$FLEET_DEFAULT_CONFIG}") == "$d" ]] || continue
-      [[ $(row_state "$p" "$sid") == running ]] || continue
       f=$KLEPSYDRA_DIR/fleet/$sid.json
-      IFS=$'\t' read -r eng st at < <(jq -r '[.engine // "claude", .state // "", (.state_at // 0 | floor)] | @tsv' "$f" 2>/dev/null)
-      [[ -z $eng || $eng == claude ]] || continue
-      # A mark the session outran (AJ resumed it by hand while the resume
-      # service was down) no longer holds: it works again, so it runs.
-      if cap_parked "$p" "$sid" && ! [[ $st == working && ${at:-0} -gt $(stat -c %Y -- "$(cap_mark "$p")" 2>/dev/null || echo 0) ]]; then
-        printf '%s\t%s\t%s\twaiting\t%s\n' "$p" "$name" "$sid" "$CAP_DUE"
-      else
-        printf '%s\t%s\t%s\trunning\t0\n' "$p" "$name" "$sid"
+      if [[ $(row_state "$p" "$sid") != running ]]; then
+        [[ ! -e $f && $sid =~ $UUID_RE && $(pane_claude "$p") == "$sid" ]] || continue
+        printf '%s\t%s\t%s\trunning\t0\trow\n' "$p" "$name" "$sid"
+        continue
       fi
+      eng="" st="" at=0 bg=0
+      IFS=$'\t' read -r eng st at bg < <(jq -r '[.engine // "claude", .state // "", (.state_at // 0 | floor), (.background // [] | length)] | @tsv' "$f" 2>/dev/null)
+      [[ -z $eng || $eng == claude ]] || continue
+      if cap_parked "$p" "$sid"; then
+        mt=$(stat -c %Y -- "$(cap_mark "$p")" 2>/dev/null || echo 0)
+        if (( ${at:-0} <= mt )) && { (( ${bg:-0} == 0 )) || (( CAP_DUE > now )); }; then
+          printf '%s\t%s\t%s\twaiting\t%s\trow\n' "$p" "$name" "$sid" "$CAP_DUE"
+          continue
+        fi
+      fi
+      printf '%s\t%s\t%s\trunning\t0\trow\n' "$p" "$name" "$sid"
     done 4<"$REGISTRY"
   fi
   id=$(account_of "$d") || return 0
@@ -196,7 +209,7 @@ cap_rows() { # FOLDER
     [[ -n $osid && $sid == "$osid" ]] && continue
     grep -qxF -- "$sid" <<<"$regs" && continue
     session_alive "$sid" || continue
-    printf '%s\t%s\t%s\trunning\t0\n' "$p" "$name" "$sid"
+    printf '%s\t%s\t%s\trunning\t0\tloose\n' "$p" "$name" "$sid"
   done < <(fleet_rows "$KLEPSYDRA_DIR/fleet" '[(.tmux.pane | or_q), (.tmux.socket | or_q), (.fleet_name | or_q), (.account.id | or_q), (.orchestrator == true | tostring), (.engine | or_q), (if .ended == null then 0 else 1 end)]')
 }
 
@@ -216,10 +229,16 @@ cap_check() { # FOLDER NAME [PANE]
   d=$(cap_folder "$d")
   CAP_MAX=$(cap_max "$d")
   [[ $name == "$FLEET_ORCH_NAME" ]] && return 0
+  # Who runs is unknown while the session folder cannot be read (/mnt/c gone):
+  # no start then, rather than count nobody.
+  if [[ -s $REGISTRY ]] && ! [[ -d $KLEPSYDRA_DIR/fleet && -r $KLEPSYDRA_DIR/fleet && -x $KLEPSYDRA_DIR/fleet ]]; then
+    CAP_N='?' CAP_WHO="the session folder $(tilde "$KLEPSYDRA_DIR/fleet") cannot be read, so who runs is unknown"
+    return 1
+  fi
   cap_ranks
   mine=$(cap_rank "$name")
   now=${FLEET_NOW:-$(date +%s)}
-  while IFS=$'\t' read -r p n s st due; do
+  while IFS=$'\t' read -r p n s st due _; do
     if [[ $n == "$name" ]]; then
       [[ -n $pane && $p == "$pane" && $st == running ]] && CAP_REPLACES=1
       continue
@@ -286,10 +305,13 @@ cap_mine() { # PID
 # Whether NAME already runs (in a pane other than PANE) or is being started
 # by another process; sets CAP_WHY (running or starting) and CAP_WHERE.
 cap_taken() { # NAME [PANE]
-  local dir p n f d pid start since nm
+  local dir p n f d pid start since nm from
   for dir in $FLEET_ACCOUNTS; do
-    while IFS=$'\t' read -r p n _ _ _; do
+    while IFS=$'\t' read -r p n _ _ _ from; do
       [[ $n == "$1" && $p != "${2:-}" ]] || continue
+      # A replacement of the row's own pane goes on beside an old session left
+      # running (a retire that failed): that one is counted, not a bar.
+      [[ -n ${2:-} && $from == loose ]] && continue
       CAP_WHY=running CAP_WHERE=$p
       return 0
     done < <(cap_rows "$dir")
@@ -376,7 +398,7 @@ cap_doctor() {
     d=$(cap_folder "$dir")
     cap_check "$d" "" || :
     st=ok
-    (( CAP_N > CAP_MAX )) && st=warn
+    if [[ $CAP_N == '?' ]]; then st=warn; elif (( CAP_N > CAP_MAX )); then st=warn; fi
     printf '%s\tworker cap %s\trunning %s of cap %s%s%s\n' "$st" "$(cap_label "$d")" "$CAP_N" "$CAP_MAX" \
       "${CAP_WHO:+: $CAP_WHO}" "${CAP_WAITING:+; waiting: $CAP_WAITING}"
   done
@@ -389,6 +411,6 @@ cap_doctor() {
   if [[ -n $bad ]]; then
     printf 'warn\tworker cap order\t%s is not read in part (%s); %s\n' "$(tilde "$CAP_CONF")" "$bad" "${order:-panes.tsv order}"
   else
-    printf 'ok\tworker cap order\t%s (%s)\n' "${order:-panes.tsv order}" "$( [[ -r $CAP_CONF ]] && tilde "$CAP_CONF" || echo "no $(tilde "$CAP_CONF"): default cap ${FLEET_MAX_WORKERS:-$CAP_DEFAULT}")"
+    printf 'ok\tworker cap order\t%s (%s)\n' "${order:-panes.tsv order}" "$( [[ -r $CAP_CONF ]] && tilde "$CAP_CONF" || echo "no $(tilde "$CAP_CONF"): default cap $(cap_max "")")"
   fi
 }

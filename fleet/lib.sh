@@ -2556,6 +2556,34 @@ state_line() { # now sid old new
 }
 # --- end day log ---
 
+# keepalive's and the worker cap's.
+# The Claude Code that PANE runs on the fleet's tmux server: the pane's own
+# process (launch.sh's exec chain leaves claude there), or the only child of a
+# shell that is (phylax respawns an idle pane as `<shell> -lic "claude --resume
+# ID; ..."`). Prints the session its command line names with an exact
+# `--session-id ID` or `--resume ID` pair, or nothing (a hand start). Only those
+# processes count: a tmux server keeps the command line of the first session it
+# started, and a grep can name an id too. Fails when no Claude Code runs there.
+pane_claude() { # PANE
+  local info pid a prev="" argv=() kids=()
+  info=$(t display-message -p -t "$1" '#{pane_id} #{pane_dead} #{pane_pid}' 2>/dev/null) || return 1
+  [[ $info == "$1 0 "* ]] || return 1
+  pid=${info##* }
+  [[ $pid =~ ^[0-9]+$ ]] || return 1
+  { mapfile -d '' -t argv <"${FLEET_PROC:-/proc}/$pid/cmdline"; } 2>/dev/null || return 1
+  a=${argv[0]-} a=${a##*/} a=${a#-}
+  if [[ $SHELLS == *" $a "* ]]; then
+    { read -r -a kids <"${FLEET_PROC:-/proc}/$pid/task/$pid/children"; } 2>/dev/null
+    (( ${#kids[@]} == 1 )) && [[ ${kids[0]} =~ ^[0-9]+$ ]] || return 1
+    { mapfile -d '' -t argv <"${FLEET_PROC:-/proc}/${kids[0]}/cmdline"; } 2>/dev/null || return 1
+  fi
+  [[ ${argv[0]-} == claude || ${argv[0]-} == */claude ]] || return 1
+  for a in "${argv[@]:1}"; do
+    [[ ($prev == --session-id || $prev == --resume) && $a =~ $UUID_RE ]] && { printf '%s' "$a"; return 0; }
+    prev=$a
+  done
+  return 0
+}
 # The worker cap (#693): the one place a worker start is decided.
 # shellcheck source=fleet/cap.sh
 . "$(dirname "${BASH_SOURCE[0]}")/cap.sh"

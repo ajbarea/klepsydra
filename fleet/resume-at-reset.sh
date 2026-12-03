@@ -963,7 +963,7 @@ one() { # PANE
     if [[ -n ${checkpointed[$p]:-} ]]; then
       if [[ ${checkpointed[$p]#* } != "$cp_stamp" ]] && move_hold_ok "$p"; then
         cap_spawn "$cfg" "$p" context "$inbox_name$US$cur_toks" fresh "$p" "$inbox_name" "$(reg_field "$p" 3)" \
-          "passed the context budget ($cur_toks of $FLEET_CONTEXT_BUDGET tokens a request) and wrote its resume state" "" "" "$cp_stamp"
+          "passed the context budget ($cur_toks of $FLEET_CONTEXT_BUDGET tokens a request) and wrote its resume state" "$cfg" "" "$cp_stamp"
       fi
       return
     elif (( cur_toks >= FLEET_CONTEXT_BUDGET )); then
