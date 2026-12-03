@@ -8,6 +8,7 @@ app's needs.rs does, then sends the new text back as the file watcher would.
     uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py
     ... --shots DIR    save one screenshot per layout and width (needs view) to DIR
     ... --needs FILE   show FILE's shape, its words swapped for placeholders (dates kept)
+    ... --issue-shots DIR  save collapsed and expanded Amber Door screenshots for #586
 
 Needs Playwright's Chromium (`uvx playwright install chromium`).
 """
@@ -213,6 +214,8 @@ def checks(run, browser, port, needs, shots):
             s = state(page)
             n = int(s["pill"])
             run.check(s["view"] == "needs" and s["room"], f"{tag}: Needs you opens", s["view"])
+            if layout != "E" or width <= 640:
+                run.check(not page.locator("#needs-room .needs-full").is_visible(), f"{tag}: the side-panel Fill control is hidden outside Amber Door desktop", None)
             run.check(n == s["rows"] == int(s["tab"]) and s["sub"].startswith(f"{n} open"), f"{tag}: pill, tab, list and subtitle show one number", [s["pill"], s["tab"], s["rows"], s["sub"]])
             want_blocked = sum(x["status"] == "needs_you" for x in page.snapshot["sessions"])
             lead = page.evaluate("[...document.querySelectorAll('#needs-room .ny-row')].slice(0, %d).every((r) => r.classList.contains('ny-blocked'))" % want_blocked)
@@ -235,6 +238,9 @@ def checks(run, browser, port, needs, shots):
                 blocks = flow_b(run, page, needs)
             if layout == "E" and width > 640:
                 flow_e(run, browser, port, needs)
+                flow_e_expansion(run, browser, port, needs)
+            if layout == "E" and width <= 640:
+                flow_e_expansion_phone(run, browser, port, needs, width, height)
             run.check(page.errors == [], f"{tag}: no page error", page.errors)
             page.close()
     return blocks
@@ -299,6 +305,22 @@ def flow_b(run, page, needs):
     page.wait_for_timeout(700)
     s = state(page)
     run.check(page.evaluate("window.__needsText") == needs and int(s["pill"]) == before and s["rows"] == before, f"{tag}: E then U at once shows the item again", [s["pill"], s["rows"]])
+    # Two Dones in a row: the writer keeps only the newer Done's Undo, so one Undo toast shows,
+    # and it is the newer one's.
+    page.locator(".ny-item .ny-done").nth(0).click()
+    page.wait_for_timeout(300)
+    page.locator(".ny-item .ny-done").nth(0).click()
+    page.wait_for_timeout(300)
+    second = [a for c, a in state(page)["calls"] if c == "needs_done"][-1]["block"]
+    offers = page.evaluate("[...document.querySelectorAll('#room-toast .rt-item')].filter((t) => t.querySelector('.rt-action')).map((t) => t.querySelector('.rt-text').textContent)")
+    title = second.split("**")[1].rstrip(":") if "**" in second else second
+    run.check(len(offers) == 1 and title in offers[0], f"{tag}: two Dones in a row leave one Undo toast, the newer one's", offers)
+    page.locator("#room-toast .rt-action").first.click()
+    page.wait_for_timeout(300)
+    undo = [a for c, a in state(page)["calls"] if c == "needs_undo"]
+    run.check(undo and undo[-1]["undo"]["block"] == second, f"{tag}: its Undo puts back the newer Done", undo[-1:] and undo[-1]["undo"]["block"])
+    page.evaluate("(t) => { window.__needsText = t; window.__republish(); }", needs)
+    page.wait_for_timeout(200)
     # Twins: Done on the second removes the second, and the first stays in view.
     twin = "- 📋 **Twin:** same words"
     page.evaluate("(t) => { window.__needsText = t; window.__republish(); }", needs.replace("## When convenient\n", f"## When convenient\n\n{twin}\n", 1).replace("## Coming up\n", f"## Coming up\n\n{twin}\n", 1))
@@ -458,6 +480,94 @@ def flow_e(run, browser, port, needs):
         "E: keyboard resize steps, hits min (320, no overflow) and max (900, stays docked)",
         [kbd_up, kbd_min, kbd_max],
     )
+    page.keyboard.press("End")
+    kbd_full = page.evaluate("""() => {
+      const r = document.getElementById('needs-room');
+      const grip = r.querySelector('.needs-resize');
+      return {
+        mode: r.dataset.mode, width: Math.round(r.getBoundingClientRect().width),
+        left: Math.round(r.getBoundingClientRect().left), docked: document.body.classList.contains('needs-docked'),
+        paddingRight: getComputedStyle(document.body).paddingRight,
+        fullPressed: r.querySelector('.needs-full').getAttribute('aria-pressed'),
+        valueText: grip.getAttribute('aria-valuetext'),
+        hscroll: document.documentElement.scrollWidth > innerWidth,
+      };
+    }""")
+    run.check(
+        kbd_full["mode"] == "full" and kbd_full["width"] == 1920 and kbd_full["left"] == 0
+        and not kbd_full["docked"] and kbd_full["paddingRight"] == "0px"
+        and kbd_full["fullPressed"] == "true" and kbd_full["valueText"] == "Full screen" and not kbd_full["hscroll"],
+        "E: a second End fills the window, releases the wall, and exposes the Full screen value",
+        kbd_full,
+    )
+    if kbd_full["mode"] == "full":
+        page.keyboard.press("Escape")
+    kbd_back = page.evaluate("""() => ({
+      mode: document.getElementById('needs-room').dataset.mode,
+      width: Math.round(document.getElementById('needs-room').getBoundingClientRect().width),
+      docked: document.body.classList.contains('needs-docked'),
+      valueText: document.querySelector('#needs-room .needs-resize').getAttribute('aria-valuetext'),
+    })""")
+    run.check(
+        kbd_back["mode"] == "docked" and kbd_back["width"] == 900 and kbd_back["docked"] and kbd_back["valueText"] is None,
+        "E: Escape from full returns to the 900 px docked panel",
+        kbd_back,
+    )
+
+    page.emulate_media(reduced_motion="reduce")
+    page.click("#needs-room .needs-full")
+    fill_full = page.evaluate("""() => {
+      const r = document.getElementById('needs-room');
+      return {
+        mode: r.dataset.mode, width: Math.round(r.getBoundingClientRect().width),
+        pressed: r.querySelector('.needs-full').getAttribute('aria-pressed'),
+        transition: getComputedStyle(r).transitionDuration,
+      };
+    }""")
+    run.check(
+        fill_full["mode"] == "full" and fill_full["width"] == 1920 and fill_full["pressed"] == "true"
+        and fill_full["transition"] == "0s",
+        "E: Fill opens full screen and reduced motion disables width transitions",
+        fill_full,
+    )
+    gap = page.evaluate("""() => {
+      const f = document.querySelector('#needs-room .needs-full').getBoundingClientRect();
+      const c = document.querySelector('#needs-room .needs-close').getBoundingClientRect();
+      return c.width ? Math.round(c.left - f.right) : null;
+    }""")
+    run.check(gap is not None and 0 <= gap <= 24, "E: at full screen, Fill sits beside Close at the right edge", gap)
+    page.click("#needs-room .needs-full")
+    fill_back = page.evaluate("""() => ({
+      mode: document.getElementById('needs-room').dataset.mode,
+      pressed: document.querySelector('#needs-room .needs-full').getAttribute('aria-pressed'),
+    })""")
+    run.check(fill_back["mode"] == "docked" and fill_back["pressed"] == "false", "E: Fill toggles full screen back to docked", fill_back)
+
+    grip = page.locator("#needs-room .needs-resize").bounding_box()
+    gx, gy = grip["x"] + grip["width"] / 2, grip["y"] + 250
+    page.mouse.move(gx, gy)
+    page.mouse.down()
+    page.mouse.move(10, gy, steps=12)
+    page.mouse.up()
+    page.wait_for_timeout(150)
+    drag_full = page.evaluate("""() => {
+      const r = document.getElementById('needs-room');
+      return {
+        mode: r.dataset.mode, width: Math.round(r.getBoundingClientRect().width),
+        left: Math.round(r.getBoundingClientRect().left),
+        pressed: r.querySelector('.needs-full').getAttribute('aria-pressed'),
+      };
+    }""")
+    run.check(
+        drag_full["mode"] == "full" and drag_full["width"] == 1920 and drag_full["left"] == 0 and drag_full["pressed"] == "true",
+        "E: dragging the separator to the left edge fills the window",
+        drag_full,
+    )
+    if drag_full["mode"] == "full":
+        page.keyboard.press("Escape")
+    drag_back = page.evaluate("document.getElementById('needs-room').dataset.mode")
+    run.check(drag_back == "docked", "E: Escape from a drag-filled panel returns to docked", drag_back)
+
     # 4. Escape closes and returns focus to #needs-pill; pill toggles open/shut.
     page.keyboard.press("Escape")
     page.wait_for_timeout(100)
@@ -477,6 +587,23 @@ def flow_e(run, browser, port, needs):
     page.wait_for_timeout(150)
     ledger_took = page.evaluate("({ ledgerOpen: document.getElementById('ledger').open, view: document.body.dataset.view, needsTab: document.getElementById('needs-tab').checkVisibility() })")
     run.check(ledger_took["ledgerOpen"] and ledger_took["view"] == "agents" and not ledger_took["needsTab"], "E: opening Ledger shuts Needs you and hides its tab", ledger_took)
+    ledger_grip = page.locator("#ledger .ledger-resize")
+    ledger_grip.focus()
+    page.keyboard.press("End")
+    ledger_max = page.evaluate("({ mode: document.getElementById('ledger').dataset.mode, width: Math.round(document.getElementById('ledger').getBoundingClientRect().width) })")
+    page.keyboard.press("End")
+    page.wait_for_timeout(150)
+    ledger_full = page.evaluate("({ mode: document.getElementById('ledger').dataset.mode, width: Math.round(document.getElementById('ledger').getBoundingClientRect().width), pressed: document.querySelector('#ledger .ledger-full').getAttribute('aria-pressed') })")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(150)
+    ledger_back = page.evaluate("({ mode: document.getElementById('ledger').dataset.mode, width: Math.round(document.getElementById('ledger').getBoundingClientRect().width) })")
+    run.check(
+        ledger_max["mode"] == "docked" and ledger_max["width"] == 900
+        and ledger_full["mode"] == "full" and ledger_full["width"] == 1920 and ledger_full["pressed"] == "true"
+        and ledger_back["mode"] == "docked" and ledger_back["width"] == 900,
+        "E: Ledger keeps its existing two-End-to-full and Enter-to-docked keyboard behavior",
+        [ledger_max, ledger_full, ledger_back],
+    )
     page.click("#ledger-open")
     page.wait_for_timeout(100)
     # 6. Auto-open on newly blocked session, and never while typing.
@@ -585,6 +712,129 @@ def flow_e(run, browser, port, needs):
     pe.close()
 
 
+def flow_e_expansion(run, browser, port, needs):
+    page = open_wall(browser, port, "E", 1920, 1080, needs)
+    page.click("#needs-pill")
+    item = page.locator("#needs-room .ny-item").filter(has_text="lab meeting").first
+    title = item.locator(".ny-title-toggle")
+    detail = item.locator(".ny-detail")
+    more = item.locator(".ny-more")
+    links = item.locator(".ny-links")
+    copy = item.locator(".ny-copy")
+    key = item.get_attribute("data-key")
+    top = item.evaluate("(row) => row.getBoundingClientRect().top")
+    run.check(title.count() == 1 and not detail.is_visible(), "E: item titles are disclosure buttons and details start collapsed", [title.count(), detail.is_visible()])
+
+    title.click()
+    opened = page.evaluate(
+        """(key) => {
+          const row = [...document.querySelectorAll('#needs-room .ny-item')].find((r) => r.dataset.key === key);
+          return {
+            expanded: row.querySelector('.ny-title-toggle').getAttribute('aria-expanded'),
+            active: document.activeElement?.dataset?.key ?? null,
+            live: document.querySelector('#needs-room .needs-live')?.textContent,
+            focusCards: document.querySelectorAll('#needs-room .ny-focus-card').length,
+            top: row.getBoundingClientRect().top,
+            transition: getComputedStyle(row).transitionDuration,
+            animation: getComputedStyle(row).animationDuration,
+            reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+            textShare: row.querySelector('.ny-main').getBoundingClientRect().width / row.getBoundingClientRect().width,
+          };
+        }""",
+        key,
+    )
+    run.check(
+        detail.is_visible() and more.is_visible() and links.is_visible() and copy.is_visible()
+        and "Bring the two open questions" in more.inner_text()
+        and opened["expanded"] == "true" and opened["active"] == key
+        and "expanded" in opened["live"] and opened["focusCards"] == 0
+        and abs(opened["top"] - top) < 1 and opened["reduced"]
+        and opened["transition"] == "0s" and opened["animation"] == "0s"
+        and opened["textShare"] > 0.8,
+        "E: title expands detail, nested lines, links and Copy in place, across the row's width, with polite announcement and no motion or jump above",
+        opened,
+    )
+
+    title.click()
+    run.check(not detail.is_visible() and title.get_attribute("aria-expanded") == "false", "E: clicking the open title collapses its details", [detail.is_visible(), title.get_attribute("aria-expanded")])
+    page.keyboard.press("Enter")
+    run.check(detail.is_visible() and title.get_attribute("aria-expanded") == "true", "E: Enter on the focused row expands details", [detail.is_visible(), title.get_attribute("aria-expanded")])
+    page.keyboard.press("Escape")
+    run.check(not detail.is_visible() and title.get_attribute("aria-expanded") == "false" and state(page)["view"] == "needs", "E: Escape collapses details without closing the panel", [detail.is_visible(), title.get_attribute("aria-expanded"), state(page)["view"]])
+    page.keyboard.press("Space")
+    run.check(detail.is_visible() and title.get_attribute("aria-expanded") == "true", "E: Space on the focused row expands details", [detail.is_visible(), title.get_attribute("aria-expanded")])
+
+    other = page.locator("#needs-room .ny-item").filter(has_text="budget trial").first
+    other.locator(".ny-title-toggle").click()
+    run.check(
+        other.locator(".ny-detail").is_visible()
+        and not detail.is_visible()
+        and other.locator(".ny-title-toggle").get_attribute("aria-expanded") == "true"
+        and title.get_attribute("aria-expanded") == "false",
+        "E: expanding another row closes the first, so only one row is open",
+        [detail.is_visible(), other.locator(".ny-detail").is_visible()],
+    )
+    budget_key = other.get_attribute("data-key")
+    page.keyboard.press("j")
+    lab_key = item.get_attribute("data-key")
+    run.check(state(page)["active"] == lab_key and item.locator(".ny-detail").is_visible(), "E: J moves to and opens the next row", state(page)["active"])
+    page.keyboard.press("k")
+    run.check(state(page)["active"] == budget_key and other.locator(".ny-detail").is_visible(), "E: K moves back and opens that row", state(page)["active"])
+    page.keyboard.press("j")
+    page.keyboard.press("o")
+    opened_calls = [args for command, args in state(page)["calls"] if command == "needs_open"]
+    expected_url = item.locator(".ny-link").first.get_attribute("data-url")
+    run.check(opened_calls and opened_calls[-1]["url"] == expected_url, "E: O opens the focused item's first link", opened_calls)
+    page.keyboard.press("k")
+    page.keyboard.press("e")
+    page.wait_for_timeout(150)
+    done_calls = [args for command, args in state(page)["calls"] if command == "needs_done"]
+    run.check(done_calls and done_calls[-1]["block"] == budget_key, "E: E marks the focused item done", done_calls)
+    page.keyboard.press("u")
+    page.wait_for_timeout(150)
+    run.check(page.evaluate("window.__needsText") == needs, "E: U restores the item after keyboard Done", None)
+    page.close()
+
+    d_page = open_wall(browser, port, "D", 1920, 1080, needs)
+    d_page.keyboard.press("n")
+    d_item = d_page.locator("#needs-room .ny-item").filter(has_text="lab meeting").first
+    d_title = d_item.locator(".ny-title")
+    d_title.click()
+    run.check(
+        d_item.locator(".ny-title-toggle").count() == 0
+        and d_item.locator(".ny-detail").is_visible()
+        and d_item.evaluate("(row) => row.classList.contains('is-focused')"),
+        "D: the existing focused-row disclosure remains unchanged",
+        [d_item.locator(".ny-title-toggle").count(), d_item.locator(".ny-detail").is_visible()],
+    )
+    d_page.close()
+
+
+def flow_e_expansion_phone(run, browser, port, needs, width, height):
+    page = open_wall(browser, port, "E", width, height, needs)
+    page.click("#phone-tabs [data-view=needs]")
+    item = page.locator("#needs-room .ny-item").filter(has_text="lab meeting").first
+    item.locator(".ny-title-toggle").click()
+    got = item.evaluate(
+        """(row) => {
+          const done = row.querySelector('.ny-done').getBoundingClientRect();
+          const others = [...document.querySelectorAll('#needs-room .ny-item:not(.is-focused) .ny-title')];
+          return {
+            wraps: getComputedStyle(row.querySelector('.ny-title')).whiteSpace !== 'nowrap',
+            othersClip: others.length > 0 && others.every((t) => getComputedStyle(t).whiteSpace === 'nowrap'),
+            doneIn: done.width > 0 && done.left >= 0 && done.right <= innerWidth,
+            scroll: document.documentElement.scrollWidth - innerWidth,
+          };
+        }"""
+    )
+    run.check(
+        item.locator(".ny-detail").is_visible() and got["wraps"] and got["othersClip"]
+        and got["doneIn"] and got["scroll"] <= 0,
+        f"E {width}: the expanded row wraps its whole title and keeps Done on screen, with no sideways scroll",
+        got,
+    )
+    page.close()
+
 
 def capture_amber_shots(browser, port, needs, out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -600,14 +850,31 @@ def capture_amber_shots(browser, port, needs, out_dir):
             page.close()
 
 
+def capture_issue_shots(browser, port, needs, out_dir):
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for width, height in [(1920, 1080), (390, 844)]:
+        for theme in ("dark", "light"):
+            page = open_wall(browser, port, "E", width, height, needs, scheme=theme)
+            if width > 640:
+                page.click("#needs-pill")
+            else:
+                page.click('#phone-tabs [data-view="needs"]')
+            item = page.locator("#needs-room .ny-item").filter(has_text="lab meeting").first
+            page.screenshot(path=str(out_dir / f"klepsydra-586-amber-row-before-{width}-{theme}.png"))
+            item.locator(".ny-title-toggle").click()
+            page.screenshot(path=str(out_dir / f"klepsydra-586-amber-row-expanded-{width}-{theme}.png"))
+            page.close()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--shots", type=pathlib.Path)
     ap.add_argument("--amber-shots", type=pathlib.Path)
+    ap.add_argument("--issue-shots", type=pathlib.Path)
     ap.add_argument("--needs", type=pathlib.Path)
     args = ap.parse_args()
     base = scrub(args.needs.read_text()) if args.needs else (ROOT / "scripts/fixtures/needs-demo.md").read_text()
-    needs = base.replace("## When convenient\n", "## When convenient\n\n" + HOSTILE, 1) if not (args.shots or args.amber_shots) else base
+    needs = base.replace("## When convenient\n", "## When convenient\n\n" + HOSTILE, 1) if not (args.shots or args.amber_shots or args.issue_shots) else base
     if args.shots:
         args.shots.mkdir(parents=True, exist_ok=True)
     run = Run()
@@ -615,7 +882,9 @@ def main():
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch()
-            if args.amber_shots:
+            if args.issue_shots:
+                capture_issue_shots(browser, port, needs, args.issue_shots)
+            elif args.amber_shots:
                 capture_amber_shots(browser, port, needs, args.amber_shots)
             else:
                 checks(run, browser, port, needs, args.shots)

@@ -218,8 +218,6 @@ html, body { background: var(--wall-bg); color: var(--text); font: 14px/1.45 var
 .tally .t-working b { color: var(--tone-working); }
 .tally .t-done b { color: var(--tone-done); }
 .tally .t-error b { color: var(--tone-error); }
-#new-note { order: 1; color: var(--text-dim); font-size: 12.5px; }
-#new-note:empty { display: none; }
 /* + New session (#440, Variant A): the split button names its engine; the caret opens the other engines. */
 .new-split { display: inline-flex; align-items: stretch; flex: none; }
 #new-session { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
@@ -293,8 +291,6 @@ html, body { background: var(--wall-bg); color: var(--text); font: 14px/1.45 var
 #split::after { content: ""; position: absolute; inset: -4px 0; }
 #split[aria-pressed="true"] { color: var(--text); border-color: var(--text-dim); }
 #split[aria-pressed="true"]::before { background: currentColor; }
-#split-note { order: 1; color: var(--text-dim); font-size: 12.5px; }
-#split-note:empty { display: none; }
 #theme-note, #opacity-note, #density-note { order: 1; color: var(--text-dim); font-size: 12.5px; }
 #theme-note:empty, #opacity-note:empty, #density-note:empty { display: none; }
 /* Ledger, Wrap up and the wrap-up bar's buttons share one short height, so a wrapped bar grows no taller; the
@@ -305,8 +301,6 @@ html, body { background: var(--wall-bg); color: var(--text); font: 14px/1.45 var
 .wrapup-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--space-5); color: var(--text-dim); font-size: 12.5px; }
 .wrapup-count { font-variant-numeric: tabular-nums; }
 .wrapup-safe { color: var(--tone-done); font-weight: 600; }
-#wrapup-note { color: var(--text-dim); font-size: 12.5px; }
-#wrapup-note:empty { display: none; }
 
 /* The view: density, with the Characters picker set above it in the bar's
    top padding, so the picker takes no room in the bar's row: the bar never

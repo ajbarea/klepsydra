@@ -1138,6 +1138,14 @@ out=$(launch agent1 '{"above":["Claude Code"]}')
 p=${out%% *}; p=${p#pane=}
 check "a relaunch repoints the same row" "$(wc -l <"$REGISTRY") $(cut -f1 "$REGISTRY")" "1 $p"
 check "the fleet log has the launch" "$(jq -r 'select(.target == "fleet::launch" and .pane == "'"$p"'") | .message' "$FLEET_LOG" | tail -1)" "brief delivered: a turn started"
+# #724: on the second account, whose projects is a link to the first's, the launch still reads its transcript.
+had_cb=0; [[ -d $work/cfg-b ]] && had_cb=1
+mkdir -p "$work/cfg-a/projects" "$work/cfg-b"; rm -rf -- "${work:?}/cfg-b/projects"; ln -s "$work/cfg-a/projects" "$work/cfg-b/projects"
+out=$(FLEET_ACCOUNT="$work/cfg-b" launch linked '{"above":["Claude Code"]}')
+check "#724: a launch on the linked account is started, its Remote Control read from the transcript" \
+  "${out##* } $(jq -r 'select(.target == "fleet::launch" and .name == "linked") | .message' "$FLEET_LOG" | grep -c '^remote control on$')" "brief=started 1"
+t kill-pane -t "$(sed -E 's/^pane=([^ ]+).*/\1/' <<<"$out")" 2>/dev/null
+rm -f -- "$work/cfg-b/projects"; (( had_cb )) || rmdir -- "$work/cfg-b"
 
 # #289: the scope's task cap, from the tightest pids.max above the caller's own
 # cgroup, split over the two workers and Heph.
@@ -2043,6 +2051,33 @@ bsync $((bnow + 140))
 check "#533: and closed once its window is gone" "$(jq -r .browser "$bk/fleet/$bsid.json")" "closed"
 rm -rf -- "${work:?}/bk"
 rm -rf -- "${work:?}/dproc/4300" "${work:?}/dproc/4301" "${work:?}/dproc/4302" "${work:?}/bcache"
+
+# Each pass marks sessions whose process is no longer alive as ended · gone (#561).
+gk=$work/gk/dev.ajsoftworks.klepsydra
+gsid_live=eeeeeeee-0000-4000-8000-000000000561
+gsid_old=eeeeeeee-0000-4000-8000-000000000562
+gsid_new=eeeeeeee-0000-4000-8000-000000000563
+mkdir -p "$gk/fleet" "$work/dproc/4243"
+printf '4243 (agy) S %s 778 1 2 3\n' "$(seq -s ' ' 1 18)" >"$work/dproc/4243/stat"
+printf 'agy\n' >"$work/dproc/4243/comm"
+printf '{"v":1,"session_id":"%s","engine":"agy","state":"working","state_at":%s,"written_at":%s,"claude":{"pid":4243,"start":778},"host":{"boot":"bbbbbbbb-0000-4000-8000-000000000533","distro":"Test"},"tmux":{"pane":"%%98"},"ended":null}\n' \
+  "$gsid_live" "$bnow" "$bnow" >"$gk/fleet/$gsid_live.json"
+gpass() { KLEPSYDRA_DIR=$gk KLEPSYDRA_BOOT_ID=$work/bboot WSL_DISTRO_NAME=Test bpass "$1"; }
+gpass $((bnow + 150))
+check "#561: live, quiet agy pane stays non-ended on refresh" \
+  "$(jq -r .state "$gk/fleet/$gsid_live.json")" "working"
+rm -rf -- "${work:?}/dproc/4243"
+gpass $((bnow + 160))
+check "#561: closed agy pane reads ended/gone within one refresh" \
+  "$(jq -r '[.state, .reason, .ended.reason] | join("/")' "$gk/fleet/$gsid_live.json")" "ended/gone/gone"
+printf '{"v":1,"session_id":"%s","engine":"agy","state":"done","state_at":%s,"written_at":%s,"claude":{"pid":4244,"start":779},"host":{"boot":"bbbbbbbb-0000-4000-8000-000000000533","distro":"Test"},"tmux":{"pane":"%%99"},"ended":null}\n' \
+  "$gsid_old" "$bnow" "$bnow" >"$gk/fleet/$gsid_old.json"
+printf '{"v":1,"session_id":"%s","engine":"agy","state":"working","state_at":%s,"written_at":%s,"claude":{"pid":4242,"start":%s},"host":{"boot":"bbbbbbbb-0000-4000-8000-000000000533","distro":"Test"},"tmux":{"pane":"%%99"},"ended":null}\n' \
+  "$gsid_new" "$bnow" "$bnow" "$(cut -d' ' -f22 "$work/dproc/4242/stat")" >"$gk/fleet/$gsid_new.json"
+gpass $((bnow + 170))
+check "#561: respawned pane still reads gone while new session stays working" \
+  "$(jq -r '[.state, .reason] | join("/")' "$gk/fleet/$gsid_old.json") $(jq -r .state "$gk/fleet/$gsid_new.json")" "ended/gone working"
+rm -rf -- "${work:?}/gk"
 
 echo "install"
 inst=$work/inst
@@ -4571,6 +4606,14 @@ check "the brief: why, its last two replies, its newest IMPL.md, then the brief"
   "$(grep -c 'stopped by a hard shutdown' "$work/rec-b.txt") $(grep -c '^> first reply' "$work/rec-b.txt") $(grep -c '^> second reply$' "$work/rec-b.txt") $(grep -c '^> third reply$' "$work/rec-b.txt") $(grep -o 'IMPL.md: .*' "$work/rec-b.txt") | $(tail -1 "$work/rec-b.txt")" \
   "1 0 1 1 IMPL.md: $repo/.claude/worktrees/wt/IMPL.md | brief B"
 check "with no transcript it says so" "$(grep -c 'no transcript found' "$work/rec-c.txt")" "1"
+# #724: the second config folder's projects is a link to the first's, as accounts-sync makes it.
+lk=$work/link724; mkdir -p "$lk/a/projects/-w" "$lk/b"; ln -s "$lk/a/projects" "$lk/b/projects"
+printf '{"type":"user","message":{"content":"from AJ"},"timestamp":"2099-01-01T00:00:00Z"}\n' >"$lk/a/projects/-w/$SC.jsonl"
+check "#724: a session is found through a linked projects folder, alone or after the first's" \
+  "$(FLEET_PROJECTS="$lk/b/projects" transcript "$SC") | $(unset FLEET_PROJECTS; FLEET_ACCOUNTS="$lk/b $lk/a" transcript "$SC")" \
+  "$lk/b/projects/-w/$SC.jsonl | $lk/b/projects/-w/$SC.jsonl"
+check "#724: heph_asks reads AJ's messages through it" "$(FLEET_PROJECTS="$lk/b/projects" heph_asks "$SC" "$work/none")" "- from AJ"
+rm -rf -- "${lk:?}"
 
 echo "an agent's own IMPL.md (#233)"
 ir=$work/implrepo

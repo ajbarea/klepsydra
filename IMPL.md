@@ -14,10 +14,26 @@
 4. Loop slot guard: every theme `idle` key has its 3 files at 480x344 / 240x172, and every
    loop file has a key (`fleet-idle.test.js`).
 
+<<<<<<< HEAD
 ## Done
 - All four coded; JS 661/661, phone suite = main's 5 known failures (+ its day.json race fixed),
   wall `idle_loop`/`idle_loop_beside` green, Windows clippy + tests green.
 - main's build installed 15:12 and checked live (Heph loop playing, 0 dropped of 197).
+=======
+## Last landed (12-03)
+- #724 (#727): `transcript()` uses `find -H`, so a session is found through `~/.claude-rit/projects`
+  (a link to `~/.claude/projects`); Personal launches and resume moves stop logging "brief not
+  delivered". ledger-verify reads a linked projects folder once.
+- #388 first slice (#718, d52971c), deployed 12:34 (installer /S, `make install-hooks`):
+  Heph's card plays a cut-out idle loop (VP9 alpha) rising out of the card; other characters keep
+  stills. A loop = `<face>-idle.webm` (480x344), `-idle-1x.webm` (240x172, dpr <= 1.25),
+  `-idle.webp` + `"idle": [x, y]` in the theme; made by `scripts/idle/key.py` + `compose.py`.
+  `fleet.rs page_shown`: the wall's WebView2 page now hides with its window (hidden wall was
+  decoding at 14-16% of a core). Measured at 1920: shown +7-9 pts of a core; hidden/minimized at
+  parity. Shots: fleet-briefing/shots/2026-12-03/klepsydra-388-*.
+- #716 (142fdea): `build-windows.sh` refuses a stage that `rsync --delete` would destroy.
+- #693 worker cap (#710): `fleet/cap.sh` decides every Claude worker start (`cap.conf`).
+>>>>>>> origin/main
 
 ## Next
 - Live occlusion check of the branch build (C:\Users\ajbar\klepsydra-perf\idle388\occlusion.ps1),

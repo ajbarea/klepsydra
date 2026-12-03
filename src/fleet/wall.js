@@ -1,7 +1,7 @@
 // The card wall: a card per Claude Code session, in the reader's order, with
 // a way back to its terminal.
 import { RINGS, accountsDiffer, arrivalLine, arrivals, branchPage, announcements, card, castPicks, identity, needsFirst, shouldSlide, startedNeeding, transitionName, statuses, tally } from "./model.js";
-import { announcer, press, say, setOff, setWaiting, syncChildren } from "./dom.js";
+import { NOTE_MS, announcer, createToast, press, say, setOff, setWaiting, syncChildren } from "./dom.js";
 import { ARM_MS, confirmCopy, createEnder, endAllCopy, endingAnnouncement, endingText, withdrawnText } from "./end.js";
 import { askedNote, asking, isReady, readiness, wrapupAnnouncements, wrapupCopy, wrapupLines } from "./wrapup.js";
 import { demoDayUrl, inTauri, served, subscribe, subscribeTheme, todayLedger } from "./feed.js";
@@ -73,8 +73,9 @@ const live = document.getElementById("live");
 const announce = announcer(live);
 const tpl = document.getElementById("card-tpl");
 const counts = document.querySelector(".tally");
+const toast = createToast(document.getElementById("room-toast"));
 const newButton = document.getElementById("new-session");
-const newNote = document.getElementById("new-note");
+const newNote = toast.sink("new");
 const bar = document.querySelector(".bar");
 const densityPicker = document.querySelector(".density");
 const startButton = document.getElementById("start-session");
@@ -390,7 +391,7 @@ async function saveDefault(id) {
     await window.__TAURI__.core.invoke("set_new_session_default", { id });
     ns.prefs = { ...ns.prefs, default: id };
   } catch (err) {
-    say(newNote, String(err));
+    say(newNote, String(err), NOTE_MS, { error: true });
   }
   // The new default leaves the menu: focus goes to the caret, not the page.
   paintNewSession();
@@ -565,9 +566,9 @@ const rooms = createRooms({
     tabs: document.getElementById("phone-tabs"),
     room: document.getElementById("needs-room"),
     tab: document.getElementById("needs-tab"),
-    toast: document.getElementById("room-toast"),
+    toast,
     picker: document.getElementById("needs-layout"),
-    note: document.getElementById("layout-note"),
+    note: toast.sink("layout"),
     dayPill: document.getElementById("day-pill"),
   },
   edge,
@@ -1468,7 +1469,7 @@ const tauri = (command, args) =>
   inTauri && window.__TAURI__?.core ? window.__TAURI__.core.invoke(command, args) : Promise.reject("Needs the klepsydra app");
 const ender = createEnder({ invoke: tauri });
 // Split mode: the wall left, the fleet terminal right (Windows only; split.js).
-wireSplit({ button: document.getElementById("split"), note: document.getElementById("split-note"), invoke: tauri, app: inTauri, follow });
+wireSplit({ button: document.getElementById("split"), note: toast.sink("split"), invoke: tauri, app: inTauri, follow });
 const menu = document.getElementById("session-menu");
 const dialog = document.getElementById("end-dialog");
 const endCancel = dialog.querySelector(".end-cancel");
@@ -1778,7 +1779,7 @@ function reconcileActions() {
 // Wrapping up: the bar's Wrap up…, and while a request is shown its count,
 // Stop wrap-up, Safe to restart and End all ready sessions….
 const wrapButton = document.getElementById("wrapup-open");
-const wrapNote = document.getElementById("wrapup-note");
+const wrapNote = toast.sink("wrapup");
 const wrapBar = document.querySelector(".wrapup-bar");
 const stopButton = document.getElementById("wrapup-stop");
 const endReadyButton = document.getElementById("end-ready");
