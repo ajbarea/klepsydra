@@ -935,6 +935,39 @@ def pixel(page, x, y):
     return list(raw[1:4])
 
 
+def clear_of_text(wall, page, lane):
+    """The text around a loop card (its name, epithet, task and pill, and the
+    count in the lane's head above it) lies over none of the loop: in frames
+    across it, the decoded alpha under each text box stays near 0, so none of
+    him or his smoke is ever over it. The lane's name shares the gap every
+    figure rises into, and a still figure's hair and shadow lie over it too."""
+    got = page.evaluate("""async (lane) => {
+      const v = document.querySelector('video.loop'); const card = v.closest('.card'); v.pause();
+      const top = card.getBoundingClientRect().top;
+      const head = lane ? [...document.querySelectorAll('.lane-head')].find((h) => { const b = h.getBoundingClientRect().bottom; return b <= top + 1 && b > top - 120; }) : null;
+      const boxes = [...card.querySelectorAll('header .name, header .epithet, header .task, header .pill'), ...(head ? head.querySelectorAll('.lane-count') : [])];
+      const c = Object.assign(document.createElement('canvas'), { width: v.videoWidth, height: v.videoHeight });
+      const g = c.getContext('2d', { willReadFrequently: true });
+      const out = Object.fromEntries(boxes.map((b) => [b.className, 0]));
+      for (const t of [0, 0.5, 0.8, 1, 1.5, 2, 2.4]) {
+        await new Promise((r) => { v.addEventListener('seeked', r, { once: true }); v.currentTime = t; });
+        g.clearRect(0, 0, c.width, c.height); g.drawImage(v, 0, 0);
+        const vr = v.getBoundingClientRect(); const sx = c.width / vr.width; const sy = c.height / vr.height;
+        for (const b of boxes) {
+          const r = b.getBoundingClientRect();
+          const x0 = Math.max(0, Math.floor((r.left - vr.left) * sx)), x1 = Math.min(c.width, Math.ceil((r.right - vr.left) * sx));
+          const y0 = Math.max(0, Math.floor((r.top - vr.top) * sy)), y1 = Math.min(c.height, Math.ceil((r.bottom - vr.top) * sy));
+          if (x1 <= x0 || y1 <= y0) continue;
+          const d = g.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+          for (let i = 3; i < d.length; i += 4) out[b.className] = Math.max(out[b.className], d[i]);
+        }
+      }
+      return out; }""", lane)
+    want = 5 if lane else 4
+    what = "the lane's count, " if lane else ""
+    wall.check(len(got) == want and max(got.values()) <= 24, f"nothing of him or his smoke over {what}the name, epithet, task or pill (alpha under each, of 255)", got)
+
+
 def idle_loop(wall):
     """#388: Hephaestus's card plays his idle loop, muted, a cut-out standing
     where his figure does: over the card's top edge and past its left
@@ -952,7 +985,7 @@ def idle_loop(wall):
     wall.check(others == 7, "every other character keeps its still figure", others)
     wall.check(not h["paused"] and h["muted"] and h["loop"] and h["src"] == "hephaestus-idle.webm" and h["poster"] == "hephaestus-idle.webp"
                and not h["autoplay"] and h["preload"] == "none" and not h["figure"], "it plays muted and looping in the figure's place, started by play(), never autoplay", h)
-    wall.check(h["over"] >= 50 and h["past"] >= 20 and abs(h["vid"][0] / h["vid"][1] - 538 / 350) < 0.01,
+    wall.check(h["over"] >= 50 and h["past"] >= 20 and abs(h["vid"][0] / h["vid"][1] - 480 / 344) < 0.01,
                "it rises over the card's top edge and leans past its left border, at the loop's own aspect", [h["over"], h["past"], h["vid"]])
     cast = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["idle"]
     want = [cast[0] * h["vid"][0], cast[1] * h["vid"][1]]
@@ -991,12 +1024,40 @@ def idle_loop(wall):
     gone = page.evaluate("[document.querySelectorAll('video').length, document.querySelectorAll('.card.has-loop').length]")
     wall.check(gone == [0, 0], "another theme has no loop", gone)
     page.close()
-    # A slim card (done) shrinks him with its figure, and its name keeps its room.
+    # A slim card (done or dim) keeps its still figure, the loop at rest.
     page = comfortable(wall, 1920, 8)
     page.evaluate("document.querySelector('.card.has-loop').classList.add('tone-done')")
-    page.wait_for_timeout(100)
+    page.wait_for_timeout(SETTLE_MS)
     slim = page.evaluate(LOOPS)[0]
-    wall.check(abs(slim["vid"][1] - 84 * 339 / 333) < 0.5 and slim["nameWhole"], "a slim card shrinks him with its figure's 84 px and keeps the whole name", slim)
+    wall.check(not slim["shown"] and slim["paused"] and slim["figure"] and slim["nameWhole"], "a slim card keeps its still figure; the loop rests", slim)
+    page.close()
+    # Not a straight cut anywhere: the decoded frames are clear along every edge but the foot.
+    page = comfortable(wall, 1920, 8)
+    page.wait_for_function("document.querySelector('video.loop')?.readyState >= 2")
+    edges = page.evaluate("""async () => {
+      const v = document.querySelector('video.loop'); v.pause();
+      const c = Object.assign(document.createElement('canvas'), { width: v.videoWidth, height: v.videoHeight });
+      const g = c.getContext('2d', { willReadFrequently: true }); const out = { top: 0, left: 0, right: 0, frames: 0 };
+      for (let t = 0; t < v.duration; t += 0.125) {
+        await new Promise((r) => { v.addEventListener('seeked', r, { once: true }); v.currentTime = t; });
+        g.clearRect(0, 0, c.width, c.height); g.drawImage(v, 0, 0); out.frames++;
+        const max = (x, y, w, h) => { const d = g.getImageData(x, y, w, h).data; let m = 0; for (let i = 3; i < d.length; i += 4) m = Math.max(m, d[i]); return m; };
+        out.top = Math.max(out.top, max(0, 0, c.width, 3)); out.left = Math.max(out.left, max(0, 0, 3, c.height));
+        out.right = Math.max(out.right, max(c.width - 3, 0, 3, c.height));
+      }
+      return out; }""")
+    # A straight cut is 255 there; the fades end near 0, less VP9's rounding of the alpha plane.
+    wall.check(edges["frames"] >= 20 and max(edges["top"], edges["left"], edges["right"]) <= 40, "every edge but the foot fades out, in every frame", edges)
+    # The nameplate and the pill read the same with him there and without him, in every frame.
+    clear_of_text(wall, page, lane=False)
+    page.close()
+    # With status lanes (the app's default layout), the lane's head above his card too.
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 2400})
+    page.add_init_script("try { localStorage.setItem('klepsydra.needs.layout', 'D'); } catch {}")
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=8")
+    pick(page, ".density label:has([value=comfortable])")
+    page.wait_for_function("document.querySelector('video.loop')?.readyState >= 2")
+    clear_of_text(wall, page, lane=True)
     page.close()
     # A loop with no playable source (missing file, no codec) shows its poster and says so, once.
     page = wall.browser.new_page(viewport={"width": 1920, "height": 1000})

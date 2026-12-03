@@ -201,6 +201,11 @@ test("#388: a loop that cannot start is said once and tried no more; a pause tha
     doc.dispatchEvent(new Event("visibilitychange"));
     assert.equal(v.plays, before, "a broken loop is not tried again on each repaint");
   }
+  const decoding = fake(() => Promise.resolve());
+  decoding.error = { code: 3, message: "" };
+  loops.watch(decoding);
+  decoding.heard[0]({ currentTarget: decoding, target: decoding });
+  assert.equal(said.at(-1), "the loop stopped: media error 3", "a frame that will not decode, mid-play");
   pending.dataset.key = "k2"; // new sources (setLoop)
   loops.watch(pending);
   assert.equal(pending.plays, 2, "new sources are tried");

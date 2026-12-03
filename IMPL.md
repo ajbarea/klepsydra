@@ -16,7 +16,15 @@ plus two files beside the face files, made by `scripts/idle/key.py` + `compose.p
   hidden with its window: close, minimize, restore).
 - Measured (column version): hidden wall 14-16% -> 2.1% of a core after page_shown.
 
+## Round 3 (fixed)
+- Edges: one fade on every edge but the foot (structural); browser check reads decoded frames' alpha.
+- Text: slim cards keep the still figure; decoded alpha under name, epithet, task, pill and the
+  lane's count is checked per frame; lean -34 px keeps his hair off the lane's count.
+- Rust: `page_seen` pure + tested, change-only calls, page shown before the window on reopen.
+- A decode error mid-play is said (the video's own error event).
+
 ## Deferred findings (ledger)
+- A wall covered by other windows (not minimized) keeps playing: WebView2 tracks no occlusion.
 - Phone wall shows the poster only: phone.rs serves no webm and has no Range on assets.
 - A visible hammer strike needs a new generated clip (Vids/Veo with AJ's account); this pass
   adds baked embers and a spark burst instead.

@@ -468,16 +468,20 @@ test("#388: an idle loop stands in the figure's place in comfortable density onl
   const block = (sel) => css.match(new RegExp(`\\n${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
   const loopCss = css.slice(css.indexOf("/* An idle loop (#388)"), css.indexOf("/* The ring: the session's background crew"));
   assert.match(css, /\nvideo\.loop \{ display: none; \}/, "no video unless a loop card in comfortable density shows it");
-  const video = block('.wall:not([data-density="compact"]) .card.has-loop video.loop');
-  for (const decl of ["display: block;", "position: absolute;", "left: 0;", "bottom: 0;", "width: var(--fig-w);", "height: var(--fig-h);", "pointer-events: none;"]) assert.ok(video.includes(decl), decl);
+  const LOOP = '.wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim)';
+  const video = block(`${LOOP} video.loop`);
+  for (const decl of ["display: block;", "position: absolute;", "left: 0;", "bottom: 0;", "width: var(--fig-w);", "height: var(--fig);", "pointer-events: none;"]) assert.ok(video.includes(decl), decl);
   // The box keeps the loop's own aspect: the poster's canvas (VP8X, 24-bit width-1 and height-1 at 24 and 27).
   const webp = readFileSync(new URL("./fleet/faces/kourai/hephaestus-idle.webp", import.meta.url));
   const [w, h] = [24, 27].map((at) => 1 + webp.readUIntLE(at, 3));
-  assert.match(block('.wall:not([data-density="compact"]) .card.has-loop header'), new RegExp(`--fig-w: calc\\(var\\(--fig-h\\) \\* ${w} / ${h}\\);`), `${w} x ${h}`);
-  assert.match(block('.wall:not([data-density="compact"]) .card.has-loop .figure'), /display: none;/, "the still figure gives way");
+  assert.match(block(`${LOOP} header`), new RegExp(`--fig-w: calc\\(var\\(--fig\\) \\* ${w} / ${h}\\);`), `${w} x ${h}`);
+  assert.match(block(`${LOOP} .figure`), /display: none;/, "the still figure gives way, on a full card only");
   assert.doesNotMatch(loopCss.replace(/\/\*[\s\S]*?\*\//g, ""), /mask|clip-path|filter: drop-shadow/, "alpha in the frames, not a mask or a per-frame filter");
   // The waves and the plaque follow the head across the wider box.
-  assert.match(block('.wall:not([data-density="compact"]) .card.has-loop .portrait'), /left: calc\(var\(--fig-left\) \+ var\(--head-x\) \* var\(--fig-w\) - var\(--wall-face\) \/ 2\);/);
+  assert.match(block(`${LOOP} .portrait`), /left: calc\(var\(--fig-left\) \+ var\(--loop-head-x\) \* var\(--fig-w\) - var\(--wall-face\) \/ 2\);/);
+  assert.match(block(`${LOOP} .portrait`), /top: calc\(var\(--loop-head-y\) \* var\(--fig\) - var\(--wall-face\) \/ 2\);/);
+  // Every loop rule is for a full card: a slim one keeps its still figure, its waves on the figure's head.
+  assert.deepEqual([...loopCss.matchAll(/\n([^\n{]*has-loop[^\n{]*) \{/g)].map((m) => m[1]).filter((sel) => !sel.startsWith(LOOP)), []);
   // play() alone starts a loop, so reduced motion never does (idle.js).
   assert.doesNotMatch(`${html}${read("./fleet/idle.js")}${read("./fleet/wall.js")}`, /autoplay\s*=|["']autoplay["']|<video[^>]*\bautoplay/);
   assert.match(css, /\n {2}\.card\.arriving video\.loop \{ transform-origin: 50% 100%; animation: figure-arrive/, "the loop arrives as a figure does, in the motion-allowed block");

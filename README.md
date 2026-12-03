@@ -989,8 +989,9 @@ top edge and leans past its left border, the forge's smoke and embers drifting
 up over the band and the wall, and returns to its first frame. It plays only
 while the card is on screen, the wall is shown and not minimized, and the card
 is not dimmed; otherwise it holds its first frame, as it does under reduced
-motion, where it never loads. Compact keeps the round portrait; the phone wall
-and engines that do not draw VP9's alpha (WebKit) show the first frame. A loop
+motion, where it never loads. A slim (done or dim) card keeps the still figure
+and Compact the round portrait; the phone wall and engines that do not draw
+VP9's alpha (WebKit) show the first frame. A loop
 is two files beside the character's faces (`-idle.webm` and `-idle.webp`, its
 first frame), made by `scripts/idle/key.py` and `scripts/idle/compose.py`, and
 an `"idle": [x, y]` in its theme entry, where its head sits in the loop's

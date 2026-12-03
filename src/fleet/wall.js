@@ -928,11 +928,12 @@ function paintLoop(el, look, c) {
       loops.drop(video);
       video.remove();
     }
+    for (const prop of ["--loop-head-x", "--loop-head-y"]) el.style.removeProperty(prop);
     return;
   }
   video ??= look.appendChild(loopVideo());
   setLoop(video, c.loop, !served && drawsAlpha);
-  ["--head-x", "--head-y"].forEach((prop, i) => el.style.setProperty(prop, c.loop.head[i])); // the waves ride the loop's head
+  ["--loop-head-x", "--loop-head-y"].forEach((prop, i) => el.style.setProperty(prop, c.loop.head[i])); // the waves ride the loop's head
   if (!served && drawsAlpha) loops.watch(video); // after the class: a card that just turned dim rests its loop
 }
 

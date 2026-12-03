@@ -64,11 +64,12 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
     failed(err, v);
   };
   // When every <source> fails (a missing file, no codec) play() neither starts nor rejects:
-  // the last source's error event, which does not bubble, is the only word of it.
+  // the last source's error event, which does not bubble, is the only word of it. A frame that
+  // will not decode mid-play fires on the video itself.
   const sourceFailed = (e) => {
     const v = e.currentTarget;
-    if (e.target !== v.lastElementChild) return;
-    fail(v, new Error(`no playable source: ${[...v.querySelectorAll("source")].map((s) => s.src.split("/").pop()).join(", ")}`));
+    if (e.target === v) fail(v, new Error(`the loop stopped: ${v.error?.message || `media error ${v.error?.code ?? "unknown"}`}`));
+    else if (e.target === v.lastElementChild) fail(v, new Error(`no playable source: ${[...v.querySelectorAll("source")].map((s) => s.src.split("/").pop()).join(", ")}`));
   };
   const update = (v) => {
     const play =
