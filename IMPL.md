@@ -1,19 +1,29 @@
-# IMPL: klepsydra main
+# IMPL: feat/worker-cap-693
 
-No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
-start from that file in the branch's worktree.
+## Slice
+#693 worker cap: at most N Claude workers per account (config folder), decided in one
+place, `fleet/cap.sh`, which every start path calls. Then #287 (orchestrator guard).
 
-## Last landed (12-02)
-- #656 water clock: mockups #660, day log #662, Today view #676, phone-wall fix #681
-  (51dc026). App built and installed from that tree, live-checked at 390 and 1920.
-- #661 keepalive timer #666; #423 heavy pool #671.
+## Done
+- `fleet/cap.sh`: cap.conf (`max FOLDER N`, `max * N`, `order NAME`), the count (rows
+  whose session runs, minus orchestrator, other engines, parked), reservations (pid +
+  start, so a dead launch frees its slot), the waiting-ahead rule (due, higher priority),
+  one flock for decisions, `cap_doctor`.
+- Callers: launch.sh (refuse with names, `--force REASON` logged, name already running
+  refused, spill to an account with a slot), fresh() rc 6, resume service (park at limit,
+  `cap_take` before continue, `cap_spawn` before idle-fresh and every worker move),
+  recover (priority order, `waiting:` lines), send, fresh-now, relaunch-fresh, unpause note,
+  doctor lines (the wall shows them through fleet-health.json).
+- `fleet/test_cap.sh` 70 checks; `--mutate` 33/33 killed; `make test-cap`, CI step.
 
 ## Next
-- #657 Dial glance mode, next in the #656 line.
-- Follow-ups: #672, #678 (water clock), #684 (phone suite ERR_NETWORK_CHANGED timeouts).
+- Full suites green (test-fleet, headless, keepalive, launch), make lint, push, PR.
+- Review rounds until clean, then verify pass; merge; `fleet install`, restart
+  fleet-resume-at-reset; live proof (third launch refused with names; doctor lines).
+- Write `~/.local/state/fleet-orchestrator/cap.conf` (RIT 3 per Heph 12-03).
+- Issues: pacing to <=5% at weekly reset; keepalive counts free engines (#639);
+  fleet broker (daemon sole launcher); managed-settings guard.
+- #287: scope decision, fresh PR or close with link.
 
 ## Verify
-- `node --test src/*.test.js`, `npm run -s lint`, `uvx ruff check scripts/`
-- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py water_clock`
-- `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py`
-  (5 known failures as on main: #490, #266, #578)
+- `make test-cap`, `bash fleet/test_cap.sh --mutate`, `make test-fleet`, `make shellcheck`

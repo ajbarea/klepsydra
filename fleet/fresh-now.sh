@@ -28,7 +28,13 @@ while IFS=$'\t' read -r -u 3 p name brief sid _ account; do
     continue
   fi
   account=${account:-$FLEET_DEFAULT_CONFIG}
-  best=$(best_account "$(date +%s)")
+  # A worker parked at a limit wakes only into a free slot (#693).
+  if cap_parked "$p" "$sid" && ! cap_take "$account" "$name" "$p"; then
+    flog INFO "fresh session skipped: the worker waits its turn under the worker cap" pane="$p" name="$name" said="$(cap_said "$account")"
+    echo "skipped: $name in $p (waits its turn: $(cap_said "$account"))"
+    continue
+  fi
+  best=$(cap_best_account "$(date +%s)" "$name" "$p")
   if [[ -n $best && $best != "$account" && $(account_of "$best") != "$(account_of "$account")" ]]; then
     out=$(FLEET_ACCOUNT=$best FLEET_WHY="had grown too large to keep resuming, and starts again on the preferred account with room" \
       bash "$here/relaunch-fresh.sh" "$p" "$name" "$brief" "none: carry on from the brief" </dev/null 3<&- 2>/dev/null)

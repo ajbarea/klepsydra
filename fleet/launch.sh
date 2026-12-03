@@ -13,12 +13,26 @@
 # keys, as on 10-29, fails in bounded time instead of holding its caller), and
 # only the window's creation is serialised with other launches.
 # Prints one line: pane=%N session=UUID account=DIR avail=MiB brief=started|blocked-by-limit|NOT-DELIVERED.
+# The worker cap (#693, fleet/cap.sh) holds every launch but the orchestrator's:
+# over its account's cap a launch is refused, printing "CAP: " and who runs
+# (exit 2); --force REASON first launches anyway and logs REASON. FLEET_REPLACES
+# names the pane a fresh session replaces (fresh()), which adds no worker; a
+# NAME already running in another pane is refused, since its row would move and
+# leave the old session running uncounted.
 set -u
 FLEET_TARGET=fleet::launch
 here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
-usage="usage: launch.sh NAME TEXTFILE [claude args...]"
+usage="usage: launch.sh [--force REASON] NAME TEXTFILE [claude args...]"
+force="" forced=0
+case ${1:-} in
+  --force) forced=1 force=${2:-}; shift; (( $# )) && shift ;;
+  --force=*) forced=1 force=${1#--force=}; shift ;;
+esac
+if (( forced )) && [[ $force != *[![:space:]]* || $force == -* ]]; then
+  err "launch.sh: --force needs a reason, the next argument"; exit 2
+fi
 fleet_guard_positional "$usage" 0 "${@:1:2}"
 (( $# >= 2 )) || { err "$usage"; exit 2; }
 # A refused brief, on stderr and in the fleet log (fleet recover keeps no stderr).
@@ -42,9 +56,44 @@ if (( avail < ${FLEET_MIN_AVAIL_MB:-3000} )); then
 fi
 dir=${FLEET_DIR:-$HOME/ajsoftworks}
 sid=$(cat /proc/sys/kernel/random/uuid)
-account=${FLEET_ACCOUNT:-$(best_account "$(date +%s)")}
+replaces=${FLEET_REPLACES:-}
+account=${FLEET_ACCOUNT:-}
+if [[ -z $account ]]; then
+  if [[ $name == "$FLEET_ORCH_NAME" ]]; then account=$(best_account "$(date +%s)")
+  else account=$(cap_best_account "$(date +%s)" "$name" "$replaces"); fi
+fi
 account=${account:-$FLEET_DEFAULT_CONFIG}
-account=$(nodir "$account") # "~/.claude/" is the default too, which must not set CLAUDE_CONFIG_DIR
+account=$(cap_folder "$account") # "~/.claude/" is the default too, which must not set CLAUDE_CONFIG_DIR
+# The worker cap (#693). The reservation counts this launch until it exits,
+# by when its row names the new pane.
+marker=""
+on_exit() {
+  [[ -n $marker && ${FLEET_KEEP_MARK:-0} != 1 ]] && rm -f -- "$marker"
+  cap_release "$name" $$
+}
+trap on_exit EXIT
+if [[ $name != "$FLEET_ORCH_NAME" ]]; then
+  # A second session under one name: the row would follow the new one and
+  # leave the old running, counted nowhere.
+  while IFS=$'\t' read -r rp rsid; do
+    [[ -n $rp && $rp != "$replaces" && $(row_state "$rp" "$rsid") == running ]] || continue
+    flog WARN "launch refused: the agent already runs" name="$name" pane="$rp"
+    err "launch refused: $name already runs in $rp; relaunch-fresh.sh replaces it, fleet done ends it"
+    echo "launch refused: $name already runs in $rp" # logcheck: ignore[stderr-for-errors] # the result line
+    exit 2
+  done < <(awk -F'\t' -v n="$name" '$2 == n { print $1 "\t" $4 }' "$REGISTRY" 2>/dev/null)
+  if (( forced )); then
+    cap_check "$account" "$name" "$replaces" || :
+    cap_locked cap_write_res "$account" "$name" $$ || :
+    flog WARN "launch over the worker cap: forced" name="$name" account="$account" reason="$force" running="$CAP_N" cap="$CAP_MAX" who="$CAP_WHO"
+  elif ! cap_reserve "$account" "$name" $$ "$replaces"; then
+    said=$(cap_said "$account")
+    flog WARN "launch refused: the worker cap" name="$name" account="$account" running="$CAP_N" cap="$CAP_MAX" who="$CAP_WHO" waiting="$CAP_WAITING"
+    err "launch refused: $said. Wait for one to finish (fleet done), or pass --force REASON first."
+    echo "CAP: $said" # logcheck: ignore[stderr-for-errors] # the result line callers read
+    exit 2
+  fi
+fi
 # Workers bypass permissions and Heph does not, so Heph's SendMessage would wait
 # for AJ's approval; worker-settings.json accepts it (AJ approved 2026-10-27).
 # The subagent cap enforces the briefs' rule of at most two at a time.
@@ -167,7 +216,7 @@ mkdir -p -- "$FLEET_STATE/launching"
 marker=$FLEET_STATE/launching/$pane
 : >"$marker"
 # A mover (the resume service) keeps the mark until it is done with the pane.
-[[ ${FLEET_KEEP_MARK:-0} == 1 ]] || trap 'rm -f -- "${marker:?}"' EXIT
+# (on_exit removes it.)
 trap 'exit 143' TERM INT
 exec 8>&-
 flog INFO "window opened" name="$name" pane="$pane" account="$account" tasks_max="${tmax:-none}" slice="${role:-none}" took_s="$(took)"

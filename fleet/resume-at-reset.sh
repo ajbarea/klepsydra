@@ -53,6 +53,7 @@ MSG='The usage limit has reset. Continue from where you stopped: re-run a subage
 
 declare -A last due seen_on rc_on note move_failed move_tries fresh_failed asked job_kind job_ctx held_said checkpointed screen_seen pane_session pane_claude
 declare -A job=() # set, so ${#job[@]} reads 0 under set -u
+declare -A job_name=() cap_heard=()
 # What the service knows per pane survives its own restart (a cut-over, a
 # reboot's unit start), for as long as the same tmux server holds the panes.
 STATE_FILE=$FLEET_STATE/resume-state
@@ -195,7 +196,7 @@ sent_already() { # SCREEN LINE
   [[ $above == *"$want"* ]]
 }
 
-forget() { unset "due[$1]" "seen_on[$1]" "note[$1]"; }
+forget() { unset "due[$1]" "seen_on[$1]" "note[$1]"; cap_unpark "$1"; }
 
 # Since when account ID has had room to move back to (back_room), kept across
 # passes and restarts in back-room-since; an account without room is dropped.
@@ -431,8 +432,33 @@ spawn() { # PANE KIND CTX CMD...
     fi
     printf '%s\t%s\n' "$rc" "$new" >"$out.tmp" && mv -f -- "$out.tmp" "$out"
   ) &
-  job[$p]=$! job_kind[$p]=$kind job_ctx[$p]=$ctx
+  job[$p]=$! job_kind[$p]=$kind job_ctx[$p]=$ctx job_name[$p]=$(reg_field "$p" 2)
   flog INFO "move started" pane="$p" kind="$kind"
+}
+# The worker cap (#693): a worker's move or fresh session starts only with a
+# slot on the account it lands on, reserved here before the job forks, so the
+# next pane this pass sees it counted; the launch takes the reservation over,
+# and reap drops what is left of it. Over the cap the pane waits its turn
+# (cap_wait logs it), and nothing is started.
+cap_spawn() { # TO PANE KIND CTX CMD...
+  local to=$1 p=$2 name
+  shift
+  name=$(reg_field "$p" 2)
+  if [[ -n $name ]] && ! cap_reserve "$to" "$name" $$ "$p"; then
+    cap_wait "$p" "$to" "$2"
+    return 1
+  fi
+  spawn "$@" && return 0
+  [[ -n $name ]] && cap_release "$name" $$
+  return 1
+}
+# Log once per change of verdict that PANE waits its turn for FOLDER.
+cap_wait() { # PANE FOLDER WHAT
+  local said
+  said=$(cap_said "$2")
+  [[ ${cap_heard[$1]:-} == "$3 $said" ]] && return 0
+  cap_heard[$1]="$3 $said"
+  flog INFO "waits its turn under the worker cap" pane="$1" name="$(reg_field "$1" 2)" what="$3" said="$said" waiting="$CAP_WAITING"
 }
 reap() {
   local p out rc new
@@ -449,7 +475,8 @@ reap() {
     fi
     done_move "$p" "${job_kind[$p]}" "${rc:-3}" "$new" "${job_ctx[$p]}"
     rm -f -- "$JOBS/${p#%}.ctx"
-    unset "job[$p]" "job_kind[$p]" "job_ctx[$p]"
+    [[ -n ${job_name[$p]:-} ]] && cap_release "${job_name[$p]}" $$
+    unset "job[$p]" "job_kind[$p]" "job_ctx[$p]" "job_name[$p]"
   done
 }
 # At start: moves that finished while the service was down (a cut-over waits
@@ -486,7 +513,7 @@ launching() { # PANE: launch.sh is starting it (a marker under 15 min old)
 # kind: AJ typed before it started (1) costs nothing; a launch AJ undid (4) cost
 # a session, so it waits as after a second failure; anything else is a failure.
 move_refused() { # PANE RC
-  (( $2 == 1 )) && return 0
+  (( $2 == 1 || $2 == 6 )) && return 0
   moved "$1"
   (( $2 == 4 && move_tries[$1] < 2 )) && move_tries[$1]=2
   return 0
@@ -528,6 +555,7 @@ done_move() { # PANE KIND RC NEW CTX
           move_refused "$p" "$rc"
           flog INFO "AJ has the pane; leaving it to the next pass" pane="$p" why="$rc"
           ;;
+        6) flog INFO "no slot on the other account under the worker cap; the pane waits" pane="$p" name="$a" to="$d" ;;
         *)
           moved "$p"
           (( b == 1 && move_tries[$p] < 2 )) && move_tries[$p]=2
@@ -549,6 +577,7 @@ done_move() { # PANE KIND RC NEW CTX
           forget "$p"
           ;;
         1 | 4) flog INFO "AJ has the pane; leaving it to the next pass" pane="$p" why="$rc" ;;
+        6) flog INFO "the fresh session waits for a slot under the worker cap; the pane stays parked" pane="$p" name="$a" ;;
         *)
           # Not started, or no longer its registered session (2): resumed in
           # place, now while it still sits idle at an empty prompt, else at
@@ -847,7 +876,7 @@ one() { # PANE
     if (( orch )); then
       spawn "$p" back "$cfg$US$pref$US$orch$US$pref_id$US$stopped" heph_move "$p" "$pref" "$back_why" "" "$idle_stamp"
     else
-      spawn "$p" back "$cfg$US$pref$US$orch$US$pref_id$US$stopped" fresh "$p" "$(reg_field "$p" 2)" "$(reg_field "$p" 3)" "was $back_why" "$pref" "" "$idle_stamp"
+      cap_spawn "$pref" "$p" back "$cfg$US$pref$US$orch$US$pref_id$US$stopped" fresh "$p" "$(reg_field "$p" 2)" "$(reg_field "$p" 3)" "was $back_why" "$pref" "" "$idle_stamp"
     fi
     return
   fi
@@ -871,7 +900,7 @@ one() { # PANE
     ahead=$(room_elsewhere "$cfg" "$NOW") && ! back_held "${ACCT_ID[$ahead]:-}" && idle_empty "$s" && idle_stamp=$(turn_done "$p"); then
     local left_txt="$five% of its five-hour window left"
     (( seven <= 100 - FLEET_PREMOVE_PCT )) && left_txt="$seven% of its weekly window left"
-    spawn "$p" pre "$cfg$US$ahead$US$orch$US" fresh "$p" "$(reg_field "$p" 2)" "$(reg_field "$p" 3)" \
+    cap_spawn "$ahead" "$p" pre "$cfg$US$ahead$US$orch$US" fresh "$p" "$(reg_field "$p" 2)" "$(reg_field "$p" 3)" \
       "was near its usage limit on one account ($left_txt), and you continue on the other, which has room" "$ahead" "" "$idle_stamp" &&
       flog INFO "near the limit at a finished turn; moving before it" pane="$p" account="${ACTIVE:-unknown}" five_hour_left="$five" seven_day_left="$seven" to="$ahead"
     return
@@ -917,7 +946,7 @@ one() { # PANE
     [[ -n ${checkpointed[$p]:-} && ${checkpointed[$p]%% *} != "$cur_sid" ]] && unset "checkpointed[$p]"
     if [[ -n ${checkpointed[$p]:-} ]]; then
       if [[ ${checkpointed[$p]#* } != "$cp_stamp" ]] && move_hold_ok "$p"; then
-        spawn "$p" context "$inbox_name$US$cur_toks" fresh "$p" "$inbox_name" "$(reg_field "$p" 3)" \
+        cap_spawn "$cfg" "$p" context "$inbox_name$US$cur_toks" fresh "$p" "$inbox_name" "$(reg_field "$p" 3)" \
           "passed the context budget ($cur_toks of $FLEET_CONTEXT_BUDGET tokens a request) and wrote its resume state" "" "" "$cp_stamp"
       fi
       return
@@ -973,6 +1002,8 @@ one() { # PANE
   fi
   reg=$(awk -F'\t' -v p="$p" '$1 == p { print $2 "\t" $3 }' "$REGISTRY" 2>/dev/null)
   name=${reg%%$'\t'*} brief=${reg#*$'\t'}
+  # Parked at the limit (#693): waiting, not running, until it resumes.
+  [[ -n $reg ]] && cap_park "$p" "$(reg_field "$p" 4)" "${due[$p]}"
 
   local switched=0
   [[ ${seen_on[$p]} != "${ACTIVE:-unknown}" ]] && ! exhausted && switched=1
@@ -1001,9 +1032,10 @@ one() { # PANE
     elif [[ -z $typed || -n $carry ]]; then
       if (( orch )); then
         STAMP_KIND=prompt spawn "$p" limit "$name$US$orch$US$cfg$US$other" heph_move "$p" "$other" "stopped at a usage limit on one account, and moves to the other, which has room" "$carry"
-      else
-        STAMP_KIND=prompt spawn "$p" limit "$name$US$orch$US$cfg$US$other" fresh "$p" "$name" "$brief" "stopped at a usage limit on one account, and you continue on the other, which has room" "$other" "$carry"
+        return
       fi
+      # No slot on the other account (cap_spawn logs it): the pane waits for its own reset.
+      STAMP_KIND=prompt cap_spawn "$other" "$p" limit "$name$US$orch$US$cfg$US$other" fresh "$p" "$name" "$brief" "stopped at a usage limit on one account, and you continue on the other, which has room" "$other" "$carry"
       return
     fi
   fi
@@ -1013,6 +1045,9 @@ one() { # PANE
   (( fresh_typing )) && return
 
   if [[ -n $typed ]]; then
+    # AJ's own line is his call: it goes out over the cap too, logged.
+    [[ -n $reg ]] && ! cap_take "$cfg" "$name" "$p" &&
+      flog WARN "AJ's line goes out over the worker cap" pane="$p" name="$name" said="$(cap_said "$cfg")"
     got=$(pane_locked "$p" submit "$p") || got="no: another typer held the pane"
     flog INFO "resumed: sent what AJ typed" pane="$p" account="${ACTIVE:-unknown}" switched="$switched" started="$got" text="${typed:0:200}"
   elif [[ ${note[$p]:-} == "[Pasted text #"* ]] && { split_screen "$s"; ! grep -qF -- "❯ ${note[$p]}" <<<"$ABOVE"; }; then
@@ -1031,7 +1066,15 @@ one() { # PANE
     # Past an hour idle a registered pane starts fresh from its brief; a pane
     # that no longer runs its registered session (2) is resumed in place instead.
     if [[ -n $reg && -z ${fresh_failed[$p]:-} ]] && idle=$((NOW - $(stopped_at "$p" "$ps"))) && (( idle >= FRESH_AFTER_S )); then
-      spawn "$p" idle "$name$US$((idle / 60))$US${ACTIVE:-unknown}$US" fresh "$p" "$name" "$brief"
+      cap_spawn "$(cap_best_account "$NOW" "$name" "$p")" "$p" idle "$name$US$((idle / 60))$US${ACTIVE:-unknown}$US" fresh "$p" "$name" "$brief"
+      return
+    fi
+    # The worker cap (#693): a parked worker resumes only into a free slot, and
+    # those due before it in priority order count against it (cap_check), so the
+    # queue's head goes first whatever order the panes are visited in; else it
+    # waits, parked, for the next pass.
+    if [[ -n $reg ]] && ! cap_take "$cfg" "$name" "$p"; then
+      cap_wait "$p" "$cfg" resume
       return
     fi
     unset "fresh_failed[$p]"

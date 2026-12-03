@@ -117,7 +117,7 @@ unpause_now() {
     return 1
   fi
   flog INFO "agent unpaused" name="$name" old_pane="$old_pane"
-  echo "unpaused: $name: fleet recover launches it fresh from its brief"
+  echo "unpaused: $name: fleet recover launches it fresh from its brief once its account has a slot under the worker cap"
 }
 
 with_registry "${cmd}_now"

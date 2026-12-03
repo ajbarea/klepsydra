@@ -1,0 +1,300 @@
+#!/usr/bin/env bash
+# The worker cap (#693): at most a set number of Claude workers run on each
+# account (config folder) at once. Every path that starts a worker, or turns a
+# waiting one into a running one, decides here and nowhere else: launch.sh
+# (hand launches, fleet recover, the resume service's fresh sessions and moves,
+# relaunch-fresh), the resume service before it resumes a pane parked at a
+# limit, fresh-now and fleet send before they wake a parked pane. One lock
+# serialises the decisions. Sourced by lib.sh, never run.
+#
+# A worker is a panes.tsv row whose session runs (row_state), on the row's
+# config folder (column 6, else the default); the orchestrator is none, nor is
+# a session another engine runs. It is waiting, not running, while the resume
+# service has it parked at a usage limit (cap/parked/PANE names its session),
+# and starting while a launch holds a reservation for it (cap/res/, with the
+# launch's pid and start time, so a launch that died frees its slot).
+#
+# cap.conf, one setting a line, # starts a comment:
+#   max FOLDER N   the cap on config folder FOLDER (~ allowed), 0 to 99
+#   max * N        the cap on every folder no line names
+#   order NAME     the next agent in priority order, highest first; agents no
+#                  line names follow in panes.tsv order, then new names
+# Precedence: a folder's own max line (the last), then max *, then
+# FLEET_MAX_WORKERS, then 2.
+
+CAP_CONF=${FLEET_CAP_CONF:-$FLEET_STATE/cap.conf}
+CAP_DIR=${FLEET_CAP_DIR:-$FLEET_STATE/cap}
+CAP_DEFAULT=2
+CAP_RES_MAX_S=${FLEET_CAP_RES_MAX_S:-1800} # a reservation older than this is stale, its owner alive or not
+
+# FOLDER as panes.tsv and FLEET_ACCOUNTS write it: ~ read as the home folder, no trailing slash.
+cap_folder() { # FOLDER
+  local d=$1
+  # shellcheck disable=SC2088 # a literal ~ as cap.conf writes it
+  [[ $d == "~" || $d == "~/"* ]] && d=$HOME${d#\~}
+  nodir "$d"
+}
+
+# cap.conf's settings, one per line: "max<TAB>FOLDER<TAB>N" (FOLDER "*" for
+# every folder), "order<TAB>NAME", or "bad<TAB>LINE-NUMBER<TAB>TEXT".
+cap_conf() {
+  local line n=0 k a b extra
+  [[ -r $CAP_CONF ]] || return 0
+  while IFS= read -r line || [[ -n $line ]]; do
+    n=$((n + 1))
+    line=${line%$'\r'} # saved on Windows
+    line=${line%%#*}
+    k="" a="" b="" extra=""
+    read -r k a b extra <<<"$line"
+    [[ -z $k ]] && continue
+    case $k in
+      max)
+        if [[ -n $a && $b =~ ^(0|[1-9][0-9]?)$ && -z $extra ]]; then
+          [[ $a == '*' ]] || a=$(cap_folder "$a")
+          printf 'max\t%s\t%s\n' "$a" "$b"
+          continue
+        fi ;;
+      order)
+        if [[ -n $a && -z $b ]]; then printf 'order\t%s\n' "$a"; continue; fi ;;
+    esac
+    printf 'bad\t%s\t%s\n' "$n" "$(printf '%s' "$line" | tr -d '\t')"
+  done <"$CAP_CONF"
+}
+
+# The cap on config folder FOLDER (see the precedence above).
+cap_max() { # FOLDER
+  local d k f v mine="" star=""
+  d=$(cap_folder "$1")
+  while IFS=$'\t' read -r k f v; do
+    [[ $k == max ]] || continue
+    [[ $f == "$d" ]] && mine=$v
+    [[ $f == '*' ]] && star=$v
+  done < <(cap_conf)
+  if [[ -n $mine ]]; then printf '%s' "$mine"
+  elif [[ -n $star ]]; then printf '%s' "$star"
+  elif [[ ${FLEET_MAX_WORKERS:-} =~ ^(0|[1-9][0-9]?)$ ]]; then printf '%s' "$FLEET_MAX_WORKERS"
+  else printf '%s' "$CAP_DEFAULT"; fi
+}
+
+# Each agent's place in priority order, in CAP_RANK (lower goes first): its
+# order line's, else 10000 plus its panes.tsv line; a name in neither is 99999.
+declare -gA CAP_RANK=()
+cap_ranks() {
+  local k a i=0 name
+  CAP_RANK=()
+  while IFS=$'\t' read -r k a _; do
+    [[ $k == order && -z ${CAP_RANK[$a]:-} ]] && CAP_RANK[$a]=$((i++))
+  done < <(cap_conf)
+  i=10000
+  [[ -r $REGISTRY ]] || return 0
+  while IFS=$'\t' read -r _ name _; do
+    [[ -n $name && -z ${CAP_RANK[$name]:-} ]] && CAP_RANK[$name]=$i
+    i=$((i + 1))
+  done <"$REGISTRY"
+  return 0
+}
+cap_rank() { if [[ -n $1 ]]; then printf "%s" "${CAP_RANK[$1]:-99999}"; else printf 99999; fi; } # NAME
+
+# The parked mark of PANE: "SID<TAB>DUE" when the resume service parked it at
+# a limit (its session, and when the limit's reset makes it due).
+cap_mark() { printf '%s/parked/%s' "$CAP_DIR" "${1#%}"; } # PANE
+cap_park() { # PANE SID DUE
+  local f tmp
+  [[ $1 =~ ^%[0-9]+$ && $2 =~ ^[0-9a-f-]{36}$ && $3 =~ ^[0-9]+$ ]] || return 1
+  f=$(cap_mark "$1")
+  [[ $(cat "$f" 2>/dev/null) == "$2"$'\t'"$3" ]] && return 0
+  mkdir -p -- "$CAP_DIR/parked"
+  tmp=$(mktemp "$f.XXXXXX") || return 1
+  printf '%s\t%s\n' "$2" "$3" >"$tmp" && mv -f -- "$tmp" "$f"
+}
+cap_unpark() { [[ $1 =~ ^%[0-9]+$ ]] && rm -f -- "$(cap_mark "$1")"; return 0; } # PANE
+# Whether PANE is parked for session SID; sets CAP_DUE to its due time.
+cap_parked() { # PANE SID
+  local s d
+  CAP_DUE=0
+  [[ $1 =~ ^%[0-9]+$ ]] || return 1
+  IFS=$'\t' read -r s d 2>/dev/null <"$(cap_mark "$1")" || return 1
+  [[ -n $2 && $s == "$2" && $d =~ ^[0-9]+$ ]] || return 1
+  CAP_DUE=$d
+}
+
+# A reservation: one file per agent name, "FOLDER<TAB>PID<TAB>START<TAB>SINCE<TAB>NAME".
+cap_res_file() { printf '%s/res/%s' "$CAP_DIR" "$(printf '%s' "$1" | sha1sum | cut -c1-16)"; } # NAME
+cap_release() { # NAME [PID]: only PID's reservation when PID is given
+  local f pid
+  f=$(cap_res_file "$1")
+  [[ -f $f ]] || return 0
+  if [[ -n ${2:-} ]]; then
+    IFS=$'\t' read -r _ pid _ <"$f" 2>/dev/null
+    [[ $pid == "$2" ]] || return 0
+  fi
+  rm -f -- "$f"
+}
+cap_write_res() { # FOLDER NAME PID
+  local f tmp start
+  # Owners are real processes, whatever stand-in /proc FLEET_PROC names.
+  start=$(FLEET_PROC=/proc proc_start "$3") || return 1
+  f=$(cap_res_file "$2")
+  mkdir -p -- "$CAP_DIR/res"
+  tmp=$(mktemp "$f.XXXXXX") || return 1
+  printf '%s\t%s\t%s\t%s\t%s\n' "$(cap_folder "$1")" "$3" "$start" "$(date +%s)" "${2//[$'\t\n']/ }" >"$tmp" && mv -f -- "$tmp" "$f"
+}
+# The live reservations, "FOLDER<TAB>NAME" each; stale ones are removed.
+cap_reservations() {
+  local f d pid start since name now
+  now=$(date +%s)
+  for f in "$CAP_DIR"/res/*; do
+    [[ -f $f && ${f##*/} != *.* ]] || continue # a temp file (NAME.XXXXXX) is half written
+    IFS=$'\t' read -r d pid start since name <"$f" 2>/dev/null || { rm -f -- "$f"; continue; }
+    if [[ $pid =~ ^[0-9]+$ && $since =~ ^[0-9]+$ ]] && (( now - since < CAP_RES_MAX_S )) && [[ $(FLEET_PROC=/proc proc_start "$pid") == "$start" ]]; then
+      printf '%s\t%s\n' "$d" "$name"
+    else
+      rm -f -- "$f"
+    fi
+  done
+}
+
+# Every worker on config folder FOLDER: "PANE<TAB>NAME<TAB>SID<TAB>STATE"
+# (running or waiting), in panes.tsv order.
+cap_rows() { # FOLDER
+  local d p name sid acct osid="" eng f
+  d=$(cap_folder "$1")
+  [[ -r $REGISTRY ]] || return 0
+  { read -r osid <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null
+  while IFS=$'\t' read -r -u 4 p name _ sid _ acct; do
+    [[ -n $p && -n $name ]] || continue
+    [[ $name == "$FLEET_ORCH_NAME" || ( -n $sid && $sid == "$osid" ) ]] && continue
+    [[ $(cap_folder "${acct:-$FLEET_DEFAULT_CONFIG}") == "$d" ]] || continue
+    [[ $(row_state "$p" "$sid") == running ]] || continue
+    f=$KLEPSYDRA_DIR/fleet/$sid.json
+    eng=$(jq -r '.engine // "claude"' "$f" 2>/dev/null)
+    [[ -z $eng || $eng == claude ]] || continue
+    if cap_parked "$p" "$sid"; then
+      printf '%s\t%s\t%s\twaiting\t%s\n' "$p" "$name" "$sid" "$CAP_DUE"
+    else
+      printf '%s\t%s\t%s\trunning\t0\n' "$p" "$name" "$sid"
+    fi
+  done 4<"$REGISTRY"
+}
+
+# Whether one more worker NAME may run on FOLDER now. PANE, when given, is the
+# pane NAME runs in now: a running one there is replaced, which adds nothing.
+# Counted against the cap: every other running worker on FOLDER, every other
+# agent's live reservation for it, and every waiting worker on it whose turn
+# has come (due) and who comes before NAME in priority order, so a reset
+# starts the queue from its head. Sets CAP_N (that count), CAP_MAX, CAP_WHO
+# (who counted, as "name (pane)", comma-separated) and CAP_WAITING (the other
+# waiting workers on FOLDER).
+cap_check() { # FOLDER NAME [PANE]
+  local d=$1 name=$2 pane=${3:-} p n s st due mine now r
+  local -A counted=()
+  CAP_N=0 CAP_WHO="" CAP_WAITING="" CAP_REPLACES=0
+  d=$(cap_folder "$d")
+  CAP_MAX=$(cap_max "$d")
+  [[ $name == "$FLEET_ORCH_NAME" ]] && return 0
+  cap_ranks
+  mine=$(cap_rank "$name")
+  now=${FLEET_NOW:-$(date +%s)}
+  while IFS=$'\t' read -r p n s st due; do
+    if [[ $n == "$name" ]]; then
+      [[ -n $pane && $p == "$pane" && $st == running ]] && CAP_REPLACES=1
+      continue
+    fi
+    if [[ $st == running ]]; then
+      counted[$n]=1
+      CAP_N=$((CAP_N + 1)) CAP_WHO+="${CAP_WHO:+, }$n ($p)"
+    elif (( due <= now )) && (( $(cap_rank "$n") < mine )); then
+      counted[$n]=1
+      CAP_N=$((CAP_N + 1)) CAP_WHO+="${CAP_WHO:+, }$n ($p, waiting ahead)"
+    else
+      CAP_WAITING+="${CAP_WAITING:+, }$n ($p)"
+    fi
+  done < <(cap_rows "$d")
+  while IFS=$'\t' read -r r n; do
+    # One already counted here (running, or waiting ahead) is that worker's
+    # fresh session or move starting: counted once.
+    [[ $r == "$d" && $n != "$name" && -z ${counted[$n]:-} ]] || continue
+    CAP_N=$((CAP_N + 1)) CAP_WHO+="${CAP_WHO:+, }$n (starting)"
+  done < <(cap_reservations)
+  (( CAP_REPLACES )) && return 0
+  (( CAP_N < CAP_MAX ))
+}
+
+# The account's name for FOLDER, as the gauge shows it, else the folder.
+cap_label() { # FOLDER
+  local id
+  if id=$(account_of "$1") && [[ -n $id ]]; then account_label "$id"; else tilde "$1"; fi
+}
+# The last cap_check's verdict in words, for refusals and logs.
+cap_said() { # FOLDER
+  printf '%s runs %s of its cap of %s workers%s' "$(cap_label "$1")" "$CAP_N" "$CAP_MAX" "${CAP_WHO:+: $CAP_WHO}"
+}
+
+# The decisions that change state run under one lock, so two launches never
+# both take the last slot.
+cap_locked() { # CMD ARGS...
+  local fd rc
+  mkdir -p -- "$CAP_DIR"
+  exec {fd}>>"$FLEET_STATE/.cap.lock"
+  if ! flock -w "${FLEET_CAP_LOCK_WAIT:-30}" "$fd"; then
+    exec {fd}>&-
+    CAP_N='?' CAP_MAX='?' CAP_WHO="the cap's lock was held for ${FLEET_CAP_LOCK_WAIT:-30} s"
+    return 1
+  fi
+  "$@"
+  rc=$?
+  exec {fd}>&-
+  return "$rc"
+}
+
+# Admit NAME onto FOLDER for process PID (a launch, or the resume service
+# before it starts a move): on yes, a reservation counts it until PID exits.
+_cap_reserve() { cap_check "$1" "$2" "${4:-}" && cap_write_res "$1" "$2" "$3"; }
+cap_reserve() { cap_locked _cap_reserve "$@"; } # FOLDER NAME PID [PANE]
+
+# Wake NAME's parked PANE on FOLDER in place (a continue message, a send): on
+# yes its parked mark goes, so it counts as running from then on.
+_cap_take() {
+  cap_parked "$3" "$(reg_field "$3" 4)" || { cap_check "$1" "$2" "$3"; return 0; }
+  cap_check "$1" "$2" "$3" && cap_unpark "$3"
+}
+cap_take() { cap_locked _cap_take "$@"; } # FOLDER NAME PANE
+
+# The config folder a new worker NAME starts on at NOW: the first in
+# FLEET_ACCOUNTS with room and a free slot, else best_account's pick (whose
+# launch the cap then refuses, naming who runs), else the default folder.
+cap_best_account() { # NOW NAME [PANE]
+  local dir id
+  for dir in $FLEET_ACCOUNTS; do
+    id=$(account_of "$dir") || continue
+    id_has_room "$id" "$1" && cap_check "$dir" "$2" "${3:-}" && { printf '%s' "$dir"; return; }
+  done
+  # None logged in: the default, as launch.sh falls back to.
+  dir=$(best_account "$1")
+  printf '%s' "${dir:-$FLEET_DEFAULT_CONFIG}"
+}
+
+# fleet doctor's lines (#693), one per account then one for cap.conf, as
+# "STATUS<TAB>CHECK<TAB>DETAIL": warn while an account runs over its cap.
+cap_doctor() {
+  local dir d k a b bad="" st order=""
+  for dir in $FLEET_ACCOUNTS; do
+    d=$(cap_folder "$dir")
+    cap_check "$d" "" || :
+    st=ok
+    (( CAP_N > CAP_MAX )) && st=warn
+    printf '%s\tworker cap %s\trunning %s of cap %s%s%s\n' "$st" "$(cap_label "$d")" "$CAP_N" "$CAP_MAX" \
+      "${CAP_WHO:+: $CAP_WHO}" "${CAP_WAITING:+; waiting: $CAP_WAITING}"
+  done
+  while IFS=$'\t' read -r k a b; do
+    case $k in
+      order) order+="${order:+ > }$a" ;;
+      bad) bad+="${bad:+; }line $a: $b" ;;
+    esac
+  done < <(cap_conf)
+  if [[ -n $bad ]]; then
+    printf 'warn\tworker cap order\t%s is not read in part (%s); %s\n' "$(tilde "$CAP_CONF")" "$bad" "${order:-panes.tsv order}"
+  else
+    printf 'ok\tworker cap order\t%s (%s)\n' "${order:-panes.tsv order}" "$( [[ -r $CAP_CONF ]] && tilde "$CAP_CONF" || echo "no $(tilde "$CAP_CONF"): default cap ${FLEET_MAX_WORKERS:-$CAP_DEFAULT}")"
+  fi
+}

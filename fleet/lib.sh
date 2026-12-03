@@ -1943,7 +1943,8 @@ drop() { # PANE
 # (STAMP: the session's stamp when the caller judged the pane idle, so a
 # prompt or turn taken since, even one already over, keeps the old pane; at a
 # limit, STAMP_KIND=prompt, a prompt only.) Returns 5 when the new session's
-# brief met a limit on ACCOUNT. FRESH_HINT, when set, goes in as a resume hint.
+# brief met a limit on ACCOUNT, 6 when the worker cap refused the launch (#693).
+# FRESH_HINT, when set, goes in as a resume hint.
 # Shared by the resume service and relaunch-fresh.sh (#274).
 fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
   local p=$1 name=$2 brief=$3 txt new
@@ -1971,9 +1972,15 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
     cat "$brief"
   } >"$txt"
   mkdir -p -- "$FLEET_STATE/log"
-  out=$(FLEET_ACCOUNT=$account bash "$LAUNCH" "$name" "$txt" 2>>"$FLEET_STATE/log/launch.err" | head -1)
+  out=$(FLEET_ACCOUNT=$account FLEET_REPLACES=$p bash "$LAUNCH" "$name" "$txt" 2>>"$FLEET_STATE/log/launch.err" | head -1)
   new=$(grep -o 'pane=%[0-9]*' <<<"$out" | cut -d= -f2) got=$(grep -o 'brief=[A-Za-z-]*' <<<"$out" | cut -d= -f2)
   [[ -n $new && -n ${MOVE_NEW:-} ]] && printf '%s\n' "$new" >"$MOVE_NEW"
+  # Over the worker cap (#693): nothing started, and the old pane waits its turn.
+  if [[ $out == "CAP: "* ]]; then
+    flog INFO "fresh session waits for a slot under the worker cap; the old pane is kept" pane="$p" name="$name" said="${out#CAP: }"
+    err "${out#CAP: }"
+    return 6
+  fi
   if [[ -z $new ]]; then
     flog ERROR "fresh session not started; the old pane is kept" pane="$p" name="$name"
     return 3
@@ -2548,3 +2555,7 @@ state_line() { # now sid old new
   printf -v line '{"v":1,"t":%s,"sid":"%s","k":"state","s":"%s"}\n' "$1" "$2" "$is"
 }
 # --- end day log ---
+
+# The worker cap (#693): the one place a worker start is decided.
+# shellcheck source=fleet/cap.sh
+. "$(dirname "${BASH_SOURCE[0]}")/cap.sh"
