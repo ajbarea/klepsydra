@@ -78,6 +78,9 @@ M = [
     ("check: an unreadable folder with no rows counts nobody", '  if { [[ -e $fd ]] || [[ -s $REGISTRY ]]; } && ! [[', '  if [[ -s $REGISTRY ]] && ! [[', "cap.sh"),
     ("rows: a /clear successor's turn read from the old session", '      session_alive "$sid" || live=$(row_successor "$p" "$sid") || live=$sid\n', "", "cap.sh"),
     ("check: an unreadable file on another folder blocks this one", '      [[ $rname != "$FLEET_ORCH_NAME" && $(cap_folder "${racct:-$FLEET_DEFAULT_CONFIG}") == "$d" ]] || continue\n', "", "cap.sh"),
+    ("filter: the orchestrator's unreadable file blocks", '      [[ $rname != "$FLEET_ORCH_NAME" && $(cap_folder', '      [[ $(cap_folder', "cap.sh"),
+    ("filter: folders compared as written", '&& $(cap_folder "${racct:-$FLEET_DEFAULT_CONFIG}") == "$d" ]] || continue\n      [[ $rsid', '&& ${racct:-$FLEET_DEFAULT_CONFIG} == "$d" ]] || continue\n      [[ $rsid', "cap.sh"),
+    ("filter: a row with no folder is no folder's", '&& $(cap_folder "${racct:-$FLEET_DEFAULT_CONFIG}") == "$d" ]] || continue\n      [[ $rsid', '&& $(cap_folder "$racct") == "$d" ]] || continue\n      [[ $rsid', "cap.sh"),
     ("doctor: over the cap reads ok", "elif (( CAP_N > CAP_MAX )); then st=warn; fi", "elif false; then st=warn; fi", "cap.sh"),
 ]
 bad = [(n, f) for n, a, _, f in M if open(os.path.join(here, f), encoding="utf-8").read().count(a) != 1]
@@ -280,6 +283,18 @@ chmod 755 "$KLEPSYDRA_DIR/fleet"; mv "$REGISTRY.keep" "$REGISTRY"
 chmod 000 "$KLEPSYDRA_DIR/fleet/$s2.json"
 check "nor when a row's session file cannot be read" "$(V_WHO=1 verdict "$A" w3)" "no a session file in $(tilde "$KLEPSYDRA_DIR/fleet") cannot be read, so who runs is unknown"
 check "an unreadable file of another folder's row does not block this one" "$(verdict "$B" w3)" "yes 0"
+chmod 644 "$KLEPSYDRA_DIR/fleet/$s2.json"
+printf '%s\theph\t%s\t%s\t%s\t%s\n' %9070 "$work/brief.src" "$(sid_for 507)" "$work" "$A" >>"$REGISTRY"; alive "$(sid_for 507)" %9070; chmod 000 "$KLEPSYDRA_DIR/fleet/$(sid_for 507).json"
+unreadable() { V_WHO=1 verdict "$@" | grep -c 'cannot be read'; } # FOLDER NAME: 1 when refused for an unreadable file
+check "nor does the orchestrator row's" "$(unreadable "$A" w3)" "0"
+awk -F'\t' '$2 != "heph"' "$REGISTRY" >"$REGISTRY.n" && mv "$REGISTRY.n" "$REGISTRY"; rm -f -- "$KLEPSYDRA_DIR/fleet/$(sid_for 507).json"
+printf '%s\tw7\t%s\t%s\t%s\t\n' %9071 "$work/brief.src" "$(sid_for 508)" "$work" >>"$REGISTRY"; alive "$(sid_for 508)" %9071; chmod 000 "$KLEPSYDRA_DIR/fleet/$(sid_for 508).json"
+check "a row with no folder column is the default folder's: its unreadable file blocks it" "$(unreadable "$A" w3)" "1"
+awk -F'\t' '$2 != "w7"' "$REGISTRY" >"$REGISTRY.n" && mv "$REGISTRY.n" "$REGISTRY"; rm -f -- "$KLEPSYDRA_DIR/fleet/$(sid_for 508).json"
+printf '%s\tw8\t%s\t%s\t%s\t%s/\n' %9072 "$work/brief.src" "$(sid_for 509)" "$work" "$A" >>"$REGISTRY"; alive "$(sid_for 509)" %9072; chmod 000 "$KLEPSYDRA_DIR/fleet/$(sid_for 509).json"
+check "and one written with a trailing slash is the same folder" "$(unreadable "$A" w3)" "1"
+awk -F'\t' '$2 != "w8"' "$REGISTRY" >"$REGISTRY.n" && mv "$REGISTRY.n" "$REGISTRY"; rm -f -- "$KLEPSYDRA_DIR/fleet/$(sid_for 509).json"
+chmod 000 "$KLEPSYDRA_DIR/fleet/$s2.json"
 chmod 644 "$KLEPSYDRA_DIR/fleet/$s2.json"
 pp=$(t new-window -d -P -F '#{pane_id} #{pane_pid}' -t fleet: "sleep 600")
 printf '%s\tgone-file\t%s\t%s\t%s\t%s\n' "${pp% *}" "$work/brief.src" "$(sid_for 503)" "$work" "$A" >>"$REGISTRY"
