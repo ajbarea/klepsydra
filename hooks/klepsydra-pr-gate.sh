@@ -604,14 +604,15 @@ def git_long(sub, key):
     return hits[0] if len(hits) == 1 else key
 
 
-# xargs as a command word: it fills in the names of what it runs, whatever its -I placeholder.
-XARGS = re.compile(r"(?:^|[\s;&|(`'\"/])xargs(?=\s|$)")
+# Set when any command the walk reads, at any depth, runs under xargs: xargs fills in the
+# names of what it runs, whatever its -I placeholder, so no branch move in the line is read.
+XARGS = [False]
 
 
-def xargs_unread(moves, s):
-    """MOVES as unreadable when command line S runs xargs anywhere (directly, or through
-    sh -c, flock -c or find -exec), since the guard cannot see the names it fills in."""
-    if moves and XARGS.search(s):
+def xargs_unread(moves):
+    """MOVES as unreadable when the walk met xargs as a command (directly, or around
+    sh -c, flock -c or find -exec)."""
+    if moves and XARGS[0]:
         return [(d, None, UNREAD["branch"]) for d, _, _ in moves]
     return moves
 
@@ -712,6 +713,8 @@ def walk_git(s, cwd, kind="push", depth=0):
                 seen.add("bg")
                 continue
             c, at = item
+            if kind != "push" and any(os.path.basename(w) == "xargs" for w in c[: head(c)]):
+                XARGS[0] = True  # the words ahead of what runs: parsed, so "xargs" and x\args too
             t = flock_script(c)
             if t is not None:  # flock ... -c TEXT: a shell runs TEXT where flock runs
                 if depth < 4:
@@ -804,7 +807,7 @@ def walk_git(s, cwd, kind="push", depth=0):
 
 
 if mode == "branch-move":
-    found = xargs_unread(walk_git(cmd, arg, kind="branch-move"), cmd)
+    found = xargs_unread(walk_git(cmd, arg, kind="branch-move"))
     print(json.dumps([{"dir": d, "branch": b, "why": w} for d, b, w in found]))
 elif mode == "push":
     found = walk_git(cmd, arg, kind="push")

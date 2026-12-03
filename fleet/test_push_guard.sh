@@ -476,7 +476,8 @@ check "  refused via cd from outside" \
 # shellcheck disable=SC2016 # the payloads' own placeholders, never expanded here
 for c in 'printf bm-own | xargs -I% git checkout -B % origin/bm-own' 'printf bm-own | xargs -I BR git switch -C BR' \
   "printf bm-own | xargs -I% sh -c 'git checkout -B % origin/bm-own'" "printf bm-own | xargs -I% bash -c 'git switch -C %'" \
-  "printf bm-own | xargs -I% flock l -c 'git checkout -B % main'" "printf bm-own | xargs -I% find . -maxdepth 0 -exec git checkout -B % feat \\;"; do
+  "printf bm-own | xargs -I% flock l -c 'git checkout -B % main'" "printf bm-own | xargs -I% find . -maxdepth 0 -exec git checkout -B % feat \\;" \
+  "printf bm-own | \"xargs\" -I% git checkout -B % main" "printf bm-own | x\\args -I% git switch -C %" "printf bm-own | xa''rgs -I% git checkout -B % main"; do
   check "  refused when xargs fills in the name: $c" "$(has "$(gate "$(pl "$c" "$work/bm-rev")")" "xargs' to fill in")" "yes"
 done
 for c in "git worktree add -q --detach $work/bm-new feat && cd $work/bm-new && git checkout -B bm-own" \
@@ -503,6 +504,7 @@ git -C "$r" branch -q bm-free feat
 # shellcheck disable=SC2016 # the payloads' own $BR and $GIT, never expanded here
 for c in 'git checkout -B bm-free' 'git checkout -b bm-own' 'git switch -c bm-own' 'git branch -D bm-own' 'echo "git checkout -B bm-own"' \
   'git checkout -- -Bbm-own' 'git switch --forc bm-own' 'git branch -f bm-own origin/bm-own' \
+  'git log --grep xargs && git checkout -B bm-free' 'git commit -qm "xargs fix" && git switch -C bm-free' \
   'git checkout "$BR"' '$GIT checkout main' 'git log --format=%s main..bm-own'; do
   check "  allowed when safe or not a force-move: $c" "[$(gate "$(pl "$c" "$work/bm-rev")")]" "[]"
 done
