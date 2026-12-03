@@ -67,6 +67,8 @@ check() {
 }
 
 verdict() { check_stage "$1" "${2:-$work/none}" >/dev/null 2>&1; echo $?; }
+entries() { find "$1" -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort | tr '\n' ' '; } # DIR
+has_git() { if [[ -e $1/.git || -L $1/.git ]]; then echo 1; else echo 0; fi; } # DIR
 
 for bad in . .. Documents "a'b" klepsydra-buildx "" "klepsydra-build-a b" "klepsydra-build-a;b"; do
   check "refuses '$bad'" "$(verdict "$bad")" 2
@@ -104,6 +106,8 @@ nesting() { check_nesting "$1" "$2" >/dev/null 2>&1; echo $?; }
 check "refuses a stage inside the repo" "$(nesting "$work/r" "$work/r/klepsydra-build")" 2
 check "refuses the repo inside the stage" "$(nesting "$work/s/klepsydra-build/k" "$work/s/klepsydra-build")" 2
 check "refuses the repo as the stage" "$(nesting "$work/s/klepsydra-build" "$work/s/klepsydra-build")" 2
+mkdir -p "$work/s/klepsydra-build/k" && ln -s "$work/s" "$work/s-alias"
+check "refuses the repo inside the stage named another way" "$(nesting "$work/s/klepsydra-build/k" "$work/s-alias/klepsydra-build")" 2
 check "accepts sibling repo and stage" "$(nesting "$work/r" "$work/klepsydra-build")" 0
 check "accepts a stage whose path only starts with the repo's" "$(nesting "$work/r" "$work/r2/klepsydra-build")" 0
 # End to end: the build run from a repo that is its own stage refuses, and its files stay.
@@ -113,13 +117,13 @@ cp "$here/build-windows.sh" "$nest/scripts/"
 touch "$nest/src-tauri/Cargo.toml" "$nest/my-work.txt"
 rc_nest=0
 KLEPSYDRA_STAGE_ROOT=$work/nest KLEPSYDRA_STAGE=klepsydra-build-nest timeout -k 2s 10s bash "$nest/scripts/build-windows.sh" --check >/dev/null 2>&1 || rc_nest=$?
-check "the build refuses a repo that is its own stage and keeps its files" "$rc_nest $(ls "$nest" | tr '\n' ' ')" "2 my-work.txt scripts src-tauri "
+check "the build refuses a repo that is its own stage and keeps its files" "$rc_nest $(entries "$nest")" "2 my-work.txt scripts src-tauri "
 # The copy drops an old .git file a worktree build left, so git in the stage never reaches the worktree.
 mkdir -p "$work/stage_root/klepsydra-build-gitfile/src-tauri"
 touch "$work/stage_root/klepsydra-build-gitfile/src-tauri/Cargo.toml"
 echo "gitdir: /nowhere" >"$work/stage_root/klepsydra-build-gitfile/.git"
 KLEPSYDRA_STAGE=klepsydra-build-gitfile timeout -k 2s 10s bash "$here/build-windows.sh" --check >/dev/null 2>&1
-check "the copy leaves no .git in the stage" "$(ls -A "$work/stage_root/klepsydra-build-gitfile" | grep -cx '.git')" 0
+check "the copy leaves no .git in the stage" "$(has_git "$work/stage_root/klepsydra-build-gitfile")" 0
 # A live git worktree at the stage path is a checkout: refused, its work and .git kept.
 # A copy of its .git file elsewhere (what an older build left in a stage) is a stage.
 gw() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR git -c user.name=t -c user.email=t@t "$@"; }
@@ -134,7 +138,7 @@ check "accepts a stage holding a copy of a live worktree's .git file" "$(verdict
 rc_wt=0
 KLEPSYDRA_STAGE=klepsydra-build-wt timeout -k 2s 10s bash "$here/build-windows.sh" --check >/dev/null 2>&1 || rc_wt=$?
 check "the build refuses a live worktree and keeps its work and its .git" \
-  "$rc_wt $(ls -A "$work/stage_root/klepsydra-build-wt" | tr '\n' ' ')$(gw -C "$work/gsrc" worktree list --porcelain | grep -c prunable)" \
+  "$rc_wt $(entries "$work/stage_root/klepsydra-build-wt")$(gw -C "$work/gsrc" worktree list --porcelain | grep -c prunable)" \
   "2 .git my-notes.txt src-tauri 0"
 # Every checkout shape refuses, whatever git's listing size (a pipe once lost the
 # answer past 4 KB): the target worktree listed first among 150.
@@ -203,7 +207,7 @@ touch "$work/stage_root/klepsydra-build-moved/my-work.txt"
 rc_mv=0
 KLEPSYDRA_STAGE=klepsydra-build-moved timeout -k 2s 10s bash "$here/build-windows.sh" --check >/dev/null 2>&1 || rc_mv=$?
 check "the build refuses a worktree moved by hand and keeps its work" \
-  "$rc_mv $(ls -A "$work/stage_root/klepsydra-build-moved" | tr '\n' ' ')" "2 .git my-work.txt src-tauri "
+  "$rc_mv $(entries "$work/stage_root/klepsydra-build-moved")" "2 .git my-work.txt src-tauri "
 gw -C "$work/gmany" worktree add -q --detach "$work/unreadable" && stagey "$work/unreadable"
 mv "$work/gmany/.git/worktrees/unreadable/commondir" "$work/unreadable-commondir"
 check "refuses a live worktree git cannot read" "$(verdict klepsydra-build "$work/unreadable")" 2
@@ -215,6 +219,11 @@ crlf_admin=$(gw -C "$work/crlf-live" rev-parse --path-format=absolute --git-dir)
 mv "$crlf_admin/commondir" "$work/crlf-commondir"
 printf 'gitdir: %s\r\n' "$crlf_admin" >"$work/crlf-live/.git"
 check "refuses a live worktree git cannot read whose .git line ends in CR" "$(verdict klepsydra-build "$work/crlf-live")" 2
+printf 'gitdir: %s\r\r\n' "$crlf_admin" >"$work/crlf-live/.git"
+check "refuses a live worktree git cannot read whose .git line ends in two CRs" "$(verdict klepsydra-build "$work/crlf-live")" 2
+printf 'gitdir: %s\nmore\n' "$work/nowhere/x" >"$work/shape-gone/.git"
+check "refuses a stale-looking .git file with a second line" "$(verdict klepsydra-build "$work/shape-gone")" 2
+printf 'gitdir: %s\n' "$work/nowhere/.git/worktrees/y" >"$work/shape-gone/.git"
 for parent in "$work/plainparent" "$work/enclosing"; do
   for shape in emptydir dangling garbage; do
     d=$parent/klepsydra-build-$shape
@@ -229,6 +238,7 @@ for parent in "$work/plainparent" "$work/enclosing"; do
 done
 # A .git that is a pipe refuses at once instead of blocking the build on a read.
 stagey "$work/fifostage" && mkfifo "$work/fifostage/.git"
+# shellcheck disable=SC2016 # the inner bash expands its own $1 and $2
 check "refuses a .git that is a pipe without reading it" \
   "$(timeout -k 1 10 bash -c 'source "$1" && set +e && check_stage klepsydra-build "$2" >/dev/null 2>&1; echo $?' _ "$here/build-windows.sh" "$work/fifostage")" 2
 # A stale copy whose repository points back with a relative path is still a stage.

@@ -43,43 +43,54 @@ check_stage() {
 # existing .git file, which git reads as that same repository. A clone, a live,
 # moved or hand-edited worktree, a submodule or anything unclear refuses.
 is_checkout() { # DIR
-  local dir=$1 gd line back other
+  local dir=$1 gd text back other
   [[ -e $dir/.git || -L $dir/.git ]] || return 1
   command -v git >/dev/null || return 0
-  if ! gd=$(git_dir_of "$dir"); then
-    # Read as git reads a .git file: its first line, a trailing CR dropped.
-    [[ -f $dir/.git && ! -L $dir/.git ]] || return 0
-    line=$(head -n1 -- "$dir/.git" 2>/dev/null) || return 0
-    line=${line%$'\r'}
-    [[ $line == "gitdir: /"* && ! -e ${line#gitdir: } ]] && return 1
+  if ! gd=$(git_dir_of "$dir/.git"); then
+    # Stale only as one exact line, "gitdir: /path" and a newline, naming a path
+    # that is gone; any other shape (a CR, more lines, a pipe) refuses.
+    [[ -f $dir/.git ]] || return 0
+    text=$(cat -- "$dir/.git" 2>/dev/null) || return 0
+    [[ $text == "gitdir: /"* && $text != *[$'\r\n']* && ! -e ${text#gitdir: } ]] && return 1
     return 0
   fi
   back=$(cat -- "$gd/gitdir" 2>/dev/null) || return 0
   [[ $back == /* ]] || back=$gd/$back
   [[ -f $back && ! $back -ef $dir/.git ]] || return 0
-  other=$(git_dir_of "${back%/*}") || return 0
+  other=$(git_dir_of "$back") || return 0
   [[ $other -ef $gd ]] && return 1
   return 0
 }
 
-# The repository DIR itself names, as git reads it there, never one git finds by
-# climbing to a parent folder (an empty .git folder or a dangling link would send
-# it up to an enclosing checkout).
-git_dir_of() { # DIR
-  local dir=$1
-  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR \
-    GIT_CEILING_DIRECTORIES="${dir%/*}" \
-    git -C "$dir" rev-parse --path-format=absolute --git-dir 2>/dev/null
+# The repository a .git file or folder names, as git reads that very one: GIT_DIR
+# set to it, so git never searches (an empty .git folder or a dangling link would
+# otherwise send it up to an enclosing checkout).
+git_dir_of() { # DOTGIT
+  env -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR GIT_DIR="$1" \
+    git rev-parse --path-format=absolute --git-dir 2>/dev/null
 }
 
 # Refuses a repo and stage nested either way: rsync --delete would wipe the repo
-# from under itself, or copy the stage into itself. Both paths come resolved.
+# from under itself, or copy the stage into itself. Both paths come resolved;
+# folders are compared as folders (-ef), since /mnt/c ignores case.
 check_nesting() { # REPO STAGE
   local repo=$1 stage=$2
-  if [[ $stage/ == "$repo"/* || $repo/ == "$stage"/* ]]; then
+  if within "$stage" "$repo" || within "$repo" "$stage"; then
     echo "build-windows: the stage $stage and the repo $repo are nested; refusing." >&2
     return 2
   fi
+}
+
+# Whether PATH is FOLDER or lies under it: by name, or by identity for each of
+# PATH's folders that exists.
+within() { # PATH FOLDER
+  local p=$1
+  [[ $p/ == "$2"/* ]] && return 0
+  while [[ -n $p ]]; do
+    [[ -e $p && $p -ef $2 ]] && return 0
+    p=${p%/*}
+  done
+  [[ / -ef $2 ]]
 }
 
 # Returns the anchored PowerShell filter matching this stage folder on command lines.
