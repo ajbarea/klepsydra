@@ -43,24 +43,33 @@ check_stage() {
 # existing .git file, which git reads as that same repository. A clone, a live,
 # moved or hand-edited worktree, a submodule or anything unclear refuses.
 is_checkout() { # DIR
-  local dir=$1 out gd line back other
+  local dir=$1 gd line back other
   [[ -e $dir/.git || -L $dir/.git ]] || return 1
   command -v git >/dev/null || return 0
-  if ! out=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR \
-    git -C "$dir" rev-parse --path-format=absolute --git-dir 2>/dev/null); then
+  if ! gd=$(git_dir_of "$dir"); then
+    # Read as git reads a .git file: its first line, a trailing CR dropped.
+    [[ -f $dir/.git && ! -L $dir/.git ]] || return 0
     line=$(head -n1 -- "$dir/.git" 2>/dev/null) || return 0
+    line=${line%$'\r'}
     [[ $line == "gitdir: /"* && ! -e ${line#gitdir: } ]] && return 1
     return 0
   fi
-  gd=$out
   back=$(cat -- "$gd/gitdir" 2>/dev/null) || return 0
-  [[ -n $back ]] || return 0
   [[ $back == /* ]] || back=$gd/$back
-  [[ $back == */.git && -f $back && ! -L $back && ! $back -ef $dir/.git ]] || return 0
-  other=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR \
-    git -C "${back%/.git}" rev-parse --path-format=absolute --git-dir 2>/dev/null) || return 0
+  [[ -f $back && ! $back -ef $dir/.git ]] || return 0
+  other=$(git_dir_of "${back%/*}") || return 0
   [[ $other -ef $gd ]] && return 1
   return 0
+}
+
+# The repository DIR itself names, as git reads it there, never one git finds by
+# climbing to a parent folder (an empty .git folder or a dangling link would send
+# it up to an enclosing checkout).
+git_dir_of() { # DIR
+  local dir=$1
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR \
+    GIT_CEILING_DIRECTORIES="${dir%/*}" \
+    git -C "$dir" rev-parse --path-format=absolute --git-dir 2>/dev/null
 }
 
 # Refuses a repo and stage nested either way: rsync --delete would wipe the repo

@@ -7,6 +7,9 @@ work=$(mktemp -d)
 # No case may reach the real stage or real Windows, even one that forgets its
 # own settings: every run of the build script defaults to these.
 export KLEPSYDRA_STAGE_ROOT="$work/stage_root" PATH="$work/bin:$PATH"
+# Git here reads no user or system config (a global worktree.useRelativePaths would
+# change what a copied .git file names).
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 # Timeout and cleanup tests with a fake powershell.exe (#560).
 mkdir -p "$work/bin"
 cat <<'EOF' > "$work/bin/powershell.exe"
@@ -119,9 +122,6 @@ KLEPSYDRA_STAGE=klepsydra-build-gitfile timeout -k 2s 10s bash "$here/build-wind
 check "the copy leaves no .git in the stage" "$(ls -A "$work/stage_root/klepsydra-build-gitfile" | grep -cx '.git')" 0
 # A live git worktree at the stage path is a checkout: refused, its work and .git kept.
 # A copy of its .git file elsewhere (what an older build left in a stage) is a stage.
-# Git here reads no user or system config (a global worktree.useRelativePaths would
-# change what a copied .git file names).
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 gw() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR git -c user.name=t -c user.email=t@t "$@"; }
 gw init -q "$work/gsrc" && gw -C "$work/gsrc" commit -q --allow-empty -m init
 gw -C "$work/gsrc" worktree add -q --detach "$work/stage_root/klepsydra-build-wt"
@@ -207,6 +207,36 @@ check "the build refuses a worktree moved by hand and keeps its work" \
 gw -C "$work/gmany" worktree add -q --detach "$work/unreadable" && stagey "$work/unreadable"
 mv "$work/gmany/.git/worktrees/unreadable/commondir" "$work/unreadable-commondir"
 check "refuses a live worktree git cannot read" "$(verdict klepsydra-build "$work/unreadable")" 2
+# Each .git shape git cannot read as this folder's own refuses, in a plain folder and
+# inside a linked worktree, where git would otherwise climb to the enclosing checkout.
+gw -C "$work/gmany" worktree add -q --detach "$work/enclosing"
+gw -C "$work/gmany" worktree add -q --detach "$work/crlf-live" && stagey "$work/crlf-live"
+crlf_admin=$(gw -C "$work/crlf-live" rev-parse --path-format=absolute --git-dir)
+mv "$crlf_admin/commondir" "$work/crlf-commondir"
+printf 'gitdir: %s\r\n' "$crlf_admin" >"$work/crlf-live/.git"
+check "refuses a live worktree git cannot read whose .git line ends in CR" "$(verdict klepsydra-build "$work/crlf-live")" 2
+for parent in "$work/plainparent" "$work/enclosing"; do
+  for shape in emptydir dangling garbage; do
+    d=$parent/klepsydra-build-$shape
+    stagey "$d"
+    case $shape in
+      emptydir) mkdir -p "$d/.git" ;;
+      dangling) ln -s "$work/nowhere-$RANDOM" "$d/.git" ;;
+      garbage) echo "not a gitdir line" >"$d/.git" ;;
+    esac
+    check "refuses a .git that is $shape under ${parent##*/}" "$(verdict "klepsydra-build-$shape" "$d")" 2
+  done
+done
+# A .git that is a pipe refuses at once instead of blocking the build on a read.
+stagey "$work/fifostage" && mkfifo "$work/fifostage/.git"
+check "refuses a .git that is a pipe without reading it" \
+  "$(timeout -k 1 10 bash -c 'source "$1" && set +e && check_stage klepsydra-build "$2" >/dev/null 2>&1; echo $?' _ "$here/build-windows.sh" "$work/fifostage")" 2
+# A stale copy whose repository points back with a relative path is still a stage.
+gw -C "$work/gmany" worktree add -q --detach "$work/relsrc"
+rel_admin=$(gw -C "$work/relsrc" rev-parse --path-format=absolute --git-dir)
+realpath --relative-to="$rel_admin" "$work/relsrc/.git" >"$rel_admin/gitdir"
+mkdir -p "$work/relcopy" && stagey "$work/relcopy" && cp "$work/relsrc/.git" "$work/relcopy/.git"
+check "accepts a stale copy whose repository points back with a relative path" "$(verdict klepsydra-build "$work/relcopy")" 0
 # With no git to ask whether a .git file is a live worktree, the stage is refused.
 mkdir -p "$work/nogit"
 for tool in ls realpath; do ln -s "$(command -v "$tool")" "$work/nogit/$tool"; done
