@@ -198,7 +198,7 @@ export function createRooms({
   const problemLine = room.querySelector(".ny-problem");
   const nextLine = room.querySelector(".ny-next");
   const clear = room.querySelector(".ny-clear");
-  const focusBox = room.querySelector(".ny-focus");
+  const live = room.querySelector(".needs-live");
   const closeButton = room.querySelector(".needs-close");
   const writer = invoke ? createDone(invoke) : null;
 
@@ -208,6 +208,7 @@ export function createRooms({
   let fileState = { text: null, problem: null, calm: false };
   let hidden = new Set(); // items whose Done is on its way to the file
   let focusKey = null;
+  let expandedKey = null;
   let before = null; // statuses at the last look
   const toastCtl = typeof toast?.show === "function" ? toast : createToast(toast, doc);
   let activeUndoToast = null;
@@ -283,7 +284,13 @@ export function createRooms({
     const lead = el(doc, "div", "ny-lead");
     if (chip) lead.append(chip);
     const main = el(doc, "div", "ny-main");
-    main.append(el(doc, "h3", "ny-title", item.title));
+    const title = el(doc, "h3", "ny-title");
+    if (layout === "E") {
+      const toggle = button(doc, "ny-title-toggle", item.title);
+      toggle.setAttribute("aria-expanded", String(expandedKey === item.key));
+      title.append(toggle);
+    } else title.textContent = item.title;
+    main.append(title);
     if (item.detail.length) {
       const p = el(doc, "p", "ny-detail");
       for (const n of build(item.detail, doc, { copy: (t) => copyText(t), linkButtons: false })) p.append(n);
@@ -364,6 +371,7 @@ export function createRooms({
     const gs = groups();
     const order = gs.flatMap((g) => g.rows);
     if (!order.some((r) => r.key === focusKey)) focusKey = order[0]?.key ?? null;
+    if (!order.some((r) => r.kind === "item" && r.key === expandedKey)) expandedKey = null;
     const n = order.length;
     sub.textContent = n === 0 ? "" : `${n} open${blocked().length ? `, ${blocked().length} blocked` : ""}`;
     problemLine.hidden = !fileState.problem;
@@ -404,40 +412,19 @@ export function createRooms({
           (row, r) => {
             // Rebuilt only when what it shows changed: an open detail or focus survives a repaint.
             // An item's due chip reads from today, so a new day rebuilds it.
-            const sig = r.kind === "blocked" ? JSON.stringify([r.c.name, r.c.task, r.c.ask, r.c.jump, Boolean(invoke)]) : `${r.key}\u0000${day}`;
+            const sig = r.kind === "blocked" ? JSON.stringify([r.c.name, r.c.task, r.c.ask, r.c.jump, Boolean(invoke)]) : `${r.key}\u0000${day}\u0000${layout}`;
             if (row.dataset.sig !== sig) {
               (r.kind === "blocked" ? blockedRow : itemRow)(row, r.kind === "blocked" ? r.c : r.item);
               row.dataset.sig = sig;
             }
-            row.classList.toggle("is-focused", r.key === focusKey);
+            row.classList.toggle("is-focused", layout === "E" ? r.key === expandedKey : r.key === focusKey);
             row.setAttribute("aria-current", String(r.key === focusKey));
+            const toggle = row.querySelector(".ny-title-toggle");
+            if (toggle) toggle.setAttribute("aria-expanded", String(r.key === expandedKey));
           },
         );
       },
     );
-    paintFocusCard(order);
-  }
-
-  /** E's focus card: the focused ask, large, with its actions. */
-  function paintFocusCard(order) {
-    if (!focusBox) return;
-    const r = order.find((x) => x.key === focusKey);
-    focusBox.hidden = layout !== "E" || !r || r.kind !== "item";
-    if (focusBox.hidden) {
-      focusBox.replaceChildren();
-      delete focusBox.dataset.key;
-      return;
-    }
-    const sig = `${r.key}\u0000${now().toDateString()}`;
-    if (focusBox.dataset.key === sig) return;
-    focusBox.dataset.key = sig;
-    const items = order.filter((x) => x.kind === "item");
-    const holder = doc.createElement("div");
-    itemRow(holder, r.item);
-    holder.className = "ny-focus-card";
-    holder.removeAttribute("tabindex");
-    const meta = el(doc, "p", "ny-focus-meta", `${items.indexOf(r) + 1} of ${items.length} · ${r.item.section ?? "Asks"}`);
-    focusBox.replaceChildren(meta, holder);
   }
 
   function paint() {
@@ -469,10 +456,11 @@ export function createRooms({
     if (!row) return null;
     focusKey = key;
     for (const r of rows()) {
-      r.classList.toggle("is-focused", r === row);
+      r.classList.toggle("is-focused", layout === "E" ? r.dataset.key === expandedKey : r === row);
       r.setAttribute("aria-current", String(r === row));
+      const toggle = r.querySelector(".ny-title-toggle");
+      if (toggle) toggle.setAttribute("aria-expanded", String(r.dataset.key === expandedKey));
     }
-    paintFocusCard(groups().flatMap((g) => g.rows));
     row.focus({ preventScroll: true });
     row.scrollIntoView({ block: "nearest" });
     return row;
@@ -482,7 +470,20 @@ export function createRooms({
     const all = rows();
     const at = all.findIndex((r) => r.dataset.key === focusKey);
     const to = all[Math.max(0, Math.min(all.length - 1, (at < 0 ? 0 : at) + by))];
-    if (to) focusRow(to.dataset.key);
+    if (to) {
+      if (layout === "E") expandedKey = to.classList.contains("ny-item") ? to.dataset.key : null;
+      focusRow(to.dataset.key);
+    }
+  }
+
+  function toggleDetails(key) {
+    const item = shownItems().find((i) => i.key === key);
+    if (!item) return;
+    focusKey = key;
+    expandedKey = expandedKey === key ? null : key;
+    paintRoom();
+    rows().find((r) => r.dataset.key === key)?.focus({ preventScroll: true });
+    if (live) live.textContent = `${item.title} ${expandedKey === key ? "expanded" : "collapsed"}`;
   }
 
   const focusedItem = () => shownItems().find((i) => i.key === focusKey) ?? null;
@@ -580,11 +581,12 @@ export function createRooms({
   // Clicks inside the room.
   room.addEventListener("click", (e) => {
     const t = e.target;
-    const row = t.closest(".ny-row, .ny-focus-card");
+    const row = t.closest(".ny-row");
     const key = row?.dataset.key;
     const item = shownItems().find((i) => i.key === key) ?? null;
     const c = blocked().find((x) => `s:${x.id}` === key) ?? null;
-    if (t.closest(".ny-done")) {
+    if (t.closest(".ny-title-toggle") && item && layout === "E") toggleDetails(key);
+    else if (t.closest(".ny-done")) {
       if (t.closest(".ny-done").getAttribute("aria-disabled") === "true") showToast("Marking done writes the Needs you file in the app only.");
       else markDone(item);
     } else if (t.closest(".ny-link-copy")) copyText(t.closest(".ny-link-copy").dataset.url, t.closest(".ny-link-copy"));
@@ -592,8 +594,27 @@ export function createRooms({
     else if (t.closest(".ny-copy")) copyText(t.closest(".ny-copy").dataset.url, t.closest(".ny-copy"));
     else if (t.closest(".ny-answer") && c) answer(c, t.closest(".ny-answer"));
     else if (t.closest(".ny-card") && c) jumpTo(c.id);
-    else if (row?.classList.contains("ny-row") && !t.closest("button, a")) focusRow(key);
+    else if (row?.classList.contains("ny-row") && !t.closest("button, a")) {
+      focusKey = key;
+      if (layout === "E") expandedKey = item ? key : null;
+      focusRow(key);
+    }
   });
+
+  room.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.key !== "Escape" || layout !== "E" || view !== "needs" || modalOpen() || !expandedKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const key = expandedKey;
+      expandedKey = null;
+      focusRow(key);
+      const item = shownItems().find((i) => i.key === key);
+      if (live && item) live.textContent = `${item.title} collapsed`;
+    },
+    true,
+  );
 
   // A swipe right on a phone marks an ask done: mostly sideways, never a scroll.
   let touch = null;
@@ -636,7 +657,6 @@ export function createRooms({
   function setLayout(next, save = false) {
     const was = layout;
     layout = parseLayout(next);
-    if (focusBox) delete focusBox.dataset.key;
     if (panel) {
       if (layout === "E" && view === "needs") panel.open(false);
       else panel.sync();
@@ -658,6 +678,13 @@ export function createRooms({
 
   doc.addEventListener("keydown", (e) => {
     const a = doc.activeElement;
+    if (layout === "E" && view === "needs" && !modalOpen()) {
+      if (a?.classList?.contains("ny-row") && !e.ctrlKey && !e.metaKey && !e.altKey && ["Enter", " "].includes(e.key)) {
+        e.preventDefault();
+        if (!e.repeat && a.classList.contains("ny-item")) toggleDetails(a.dataset.key);
+        return;
+      }
+    }
     const act = keyAction(e, { view, typing: typingIn(a), modal: modalOpen(), control: onControl(a), jump: Boolean(toastCtl.jumpId()) });
     if (!act) return;
     e.preventDefault();

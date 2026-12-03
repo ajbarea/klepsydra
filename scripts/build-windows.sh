@@ -12,16 +12,124 @@ set -euo pipefail
 STAGE_NAME_RE='^klepsydra-build(-[A-Za-z0-9._]*[A-Za-z0-9_])?$'
 
 # Refuses a stage name or folder that rsync --delete must never touch.
-check_stage() {
+check_stage() { # NAME DIR [REPO]
   local name=$1 dir=$2
   if [[ ! $name =~ $STAGE_NAME_RE ]]; then
     echo "KLEPSYDRA_STAGE must be klepsydra-build or klepsydra-build-<name>: $name" >&2
+    return 2
+  fi
+  # rsync writes through a symlinked stage into its target, which may be another checkout.
+  if [[ -L $dir ]]; then
+    echo "$dir is a symlink; refusing to mirror into it." >&2
     return 2
   fi
   if [[ -d $dir && -n $(ls -A "$dir") && ! -f $dir/src-tauri/Cargo.toml ]]; then
     echo "$dir is not empty and is not a klepsydra stage; refusing to mirror into it." >&2
     return 2
   fi
+  # A checkout is never a stage (is_checkout). A stage an older copy made from a
+  # worktree carries that worktree's .git file, which is shown to belong elsewhere.
+  if is_checkout "$dir" "${3:-}"; then
+    echo "$dir is a git checkout, or git cannot say it is not; refusing to mirror into it." >&2
+    echo "If it is an old stage, delete its .git file and run the build again." >&2
+    return 2
+  fi
+}
+
+# Whether DIR is itself a git checkout, or git cannot show it is not. Git calls a
+# worktree live when its repository's worktrees/<id>/gitdir points back at it, so
+# that is asked first, of every repository the .git names, whatever its line
+# says. Only a regular .git file can then pass, as a stale copy: one git reads as
+# another worktree's (whose repository points back at that one), or one exact
+# line naming a gitdir that is gone. A clone, a live, moved or hand-edited
+# worktree, a submodule, a .git link or anything unclear refuses.
+is_checkout() { # DIR [REPO]
+  local dir=$1 text named p gd common back other asked=()
+  [[ -e $dir/.git || -L $dir/.git ]] || return 1
+  [[ -f $dir/.git && ! -L $dir/.git ]] || return 0
+  command -v git >/dev/null || return 0
+  # The repository being built: a worktree of it at DIR is live whatever its .git says.
+  if [[ -n ${2:-} ]] && common=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR \
+    git -C "$2" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+    points_back_once "$common" "$dir/.git" && return 0
+  fi
+  text=$(cat -- "$dir/.git" 2>/dev/null) || return 0
+  named=${text#gitdir: }
+  [[ $named == /* ]] || named=$dir/$named
+  # Every repository on the line's path (a folder holding worktrees/, or its .git).
+  p=$named
+  while [[ $p == /?* ]]; do
+    p=${p%/*}
+    [[ -d $p/worktrees ]] && points_back_once "$p" "$dir/.git" && return 0
+    [[ -d $p/.git/worktrees ]] && points_back_once "$p/.git" "$dir/.git" && return 0
+  done
+  if gd=$(git_dir_of "$dir/.git"); then
+    common=$(env -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR GIT_DIR="$dir/.git" \
+      git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
+    points_back_once "$common" "$dir/.git" && return 0
+    IFS= read -r back <"$gd/gitdir" 2>/dev/null || return 0
+    [[ $back == /* ]] || back=$gd/$back
+    [[ -f $back && ! $back -ef $dir/.git ]] || return 0
+    other=$(git_dir_of "$back") || return 0
+    [[ $other -ef $gd ]] && return 1
+    return 0
+  fi
+  [[ $text == "gitdir: /"* && $named != *[$'\r\n\t ']* && ! -e $named ]] && return 1
+  return 0
+}
+
+# Whether a worktree of the repository at COMMON points back at DOTGIT.
+points_back() { # COMMON DOTGIT
+  local admin back
+  for admin in "$1"/worktrees/*/; do
+    admin=${admin%/}
+    [[ -f $admin/gitdir ]] || continue
+    back=""
+    { IFS= read -r back || [[ -n $back ]]; } <"$admin/gitdir" || continue
+    back=${back%$'\r'}
+    [[ $back == /* ]] || back=$admin/$back
+    [[ $back -ef $2 ]] && return 0
+  done
+  return 1
+}
+
+# points_back, once per repository within one is_checkout (its asked list).
+points_back_once() { # COMMON DOTGIT
+  local seen
+  for seen in "${asked[@]}"; do [[ $seen -ef $1 ]] && return 1; done
+  asked+=("$1")
+  points_back "$1" "$2"
+}
+
+# The repository a .git file or folder names, as git reads that very one: GIT_DIR
+# set to it, so git never searches (an empty .git folder or a dangling link would
+# otherwise send it up to an enclosing checkout).
+git_dir_of() { # DOTGIT
+  env -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR GIT_DIR="$1" \
+    git rev-parse --path-format=absolute --git-dir 2>/dev/null
+}
+
+# Refuses a repo and stage nested either way: rsync --delete would wipe the repo
+# from under itself, or copy the stage into itself. Both paths come resolved;
+# folders are compared as folders (-ef), since /mnt/c ignores case.
+check_nesting() { # REPO STAGE
+  local repo=$1 stage=$2
+  if within "$stage" "$repo" || within "$repo" "$stage"; then
+    echo "build-windows: the stage $stage and the repo $repo are nested; refusing." >&2
+    return 2
+  fi
+}
+
+# Whether PATH is FOLDER or lies under it: by name, or by identity for each of
+# PATH's folders that exists.
+within() { # PATH FOLDER
+  local p=$1
+  [[ $p/ == "$2"/* ]] && return 0
+  while [[ -n $p ]]; do
+    [[ -e $p && $p -ef $2 ]] && return 0
+    p=${p%/*}
+  done
+  return 1
 }
 
 # Returns the anchored PowerShell filter matching this stage folder on command lines.
@@ -39,7 +147,7 @@ END
 # the last part the stage name. Anything else is refused, never stopped.
 STAGE_WIN_RE='^([A-Za-z]:|\\\\wsl(\.localhost|\$))(\\[A-Za-z0-9 ._-]*[A-Za-z0-9_-])+$'
 check_stage_win() { # NAME WINPATH
-  local LC_ALL=C name=$1 win=${2%\\}
+  local LC_ALL=C name=$1 win=$2
   [[ $name =~ $STAGE_NAME_RE && $win =~ $STAGE_WIN_RE && ${win##*\\} == "$name" ]] && return 0
   echo "build-windows: refusing Windows stage path '$2' for stage $name" >&2
   return 2
@@ -103,11 +211,12 @@ run_powershell() {
 # Sourced by scripts/test_build_windows.sh for the check alone.
 [[ ${BASH_SOURCE[0]} != "$0" ]] && return 0
 
-repo=$(cd "$(dirname "$0")/.." && pwd)
+repo=$(cd "$(dirname "$0")/.." && pwd -P)
 stage_name=${KLEPSYDRA_STAGE:-klepsydra-build}
 stage_root=$(realpath -m -- "${KLEPSYDRA_STAGE_ROOT:-/mnt/c/Users/$USER}")
-stage="$stage_root/$stage_name"
-check_stage "$stage_name" "$stage" || exit 2
+stage="${stage_root%/}/$stage_name"
+check_stage "$stage_name" "$stage" "$repo" || exit 2
+check_nesting "$repo" "$stage" || exit 2
 
 # The Windows path of the stage, derived from the stage itself, never given.
 if [[ -n ${KLEPSYDRA_STAGE_ROOT:-} ]]; then
@@ -144,9 +253,16 @@ trap 'on_signal 143' TERM
 trap '[[ -n ${build_log:-} && -f $build_log ]] && rm -f "$build_log"' EXIT
 
 mkdir -p "$stage"
-# Everything except build output and VCS; target/ and node_modules/ stay put.
+# Every check again where rsync uses the stage: nothing may have changed it since.
+check_stage "$stage_name" "$stage" "$repo" || exit 2
+check_nesting "$repo" "$stage" || exit 2
+# A .git file an older copy brought from a worktree points git at that worktree;
+# check_stage has shown it is not a checkout.
+if [[ -f $stage/.git ]]; then rm -f -- "$stage/.git"; fi
+# Everything except build output and VCS (a .git folder, or a worktree's .git
+# file); target/ and node_modules/ stay put.
 rsync -a --delete \
-  --exclude 'src-tauri/target/' --exclude 'node_modules/' --exclude '.git/' \
+  --exclude 'src-tauri/target/' --exclude 'node_modules/' --exclude '.git' \
   --exclude 'src/dev-fixture.json' --exclude 'src/dev-fleet.json' --exclude '.claude/' \
   "$repo"/ "$stage"/
 

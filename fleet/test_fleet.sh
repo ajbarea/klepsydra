@@ -19,6 +19,8 @@ export GEMINI_CONFIG_DIR="$work/no-gemini/config" FLEET_COPILOT_HOOKS="$work/no-
 # Never the host's browsers: the resume service reaps none unless a case asks (#379).
 # Never AJ's keryx: the resume service skips voices, and voices.sh finds no keryx
 # and reads a private keryx config, unless a case hands it a stub (#273).
+# The worker cap (#693) has its own suite (test_cap.sh); here it never holds a case back.
+export FLEET_MAX_WORKERS=99 FLEET_CAP_CONF="$work/no-cap.conf"
 export FLEET_PRS=0 FLEET_LIVE_CONF=0 FLEET_VOICES=0 FLEET_BROWSERS=0 FLEET_KERYX="$work/no-keryx" XDG_CONFIG_HOME="$work/xdg"
 # The hooks' lock folder is the suite's, and recover waits for no real user
 # manager unless a case says so (#517).
@@ -952,6 +954,97 @@ check "the fresh brief starts with the preamble and ends with the brief" \
 check "logged with the new pane" "$(jq -r 'select(.message == "fresh session after a long idle") | .new_pane' "$FLEET_LOG")" "%999"
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
 
+# #715: an old pane that will not take /exit is killed, not left holding a cap slot.
+: >"$FLEET_LOG"
+p=$(pane deaf "{\"above\":[\"⏺ Done. done 9:00 AM\",\"$LIMIT\"],\"deaf\":true}"); settle
+live "$p"
+printf '%s\tidler\t%s\t%s\t/w\n' "$p" "$work/brief.src" "$SID" >"$REGISTRY"
+: >"$work/launched"
+resume "$morning"
+LAUNCH="$work/launch-stub.sh" FLEET_NOW=$(( noon + 4330 )) bash "$here/resume-at-reset.sh" --once 2>/dev/null
+check "#715: an old pane that will not take /exit is killed once its fresh session runs" \
+  "$(head -1 "$work/launched") $(fleet_panes | grep -cx -- "$p")" "idler 0"
+check "#715: the kill is logged" "$(logged "the old pane would not take /exit; killed, its work is in the fresh session")" "$p "
+check "#715: the refusal logs what the screen showed around the box" \
+  "$(jq -r 'select(.message == "could not type /exit") | [.box, .input_chars, (.above | contains("Done. done 9:00 AM"))] | map(tostring) | join(" ")' "$FLEET_LOG")" "1 0 true"
+t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
+
+# retire_into OLD NEW kill CARRIED, for a pane that will not take /exit: what the box shows
+# decides (#721 review). NAME STATE [CARRIED] prints rc and whether OLD still runs.
+kill_case() { # NAME STATE [CARRIED [STAMP]]
+  local o n rc=0
+  o=$(pane "$1" "$2"); n=$(pane "$1-new" '{"above":["idle"]}'); settle
+  retire_into "$o" "$n" kill "${3:-}" "${4-$(prompt_stamp "$o")}" 2>/dev/null || rc=$?
+  printf '%s %s' "$rc" "$(fleet_panes | grep -cx -- "$o")"
+  t kill-window -t "$o" 2>/dev/null; t kill-window -t "$n" 2>/dev/null
+}
+: >"$FLEET_LOG"
+check "#715: a box holding AJ's text is kept" "$(kill_case keep '{"above":["idle"],"deaf":true,"input":"AJ is typing"}')" "1 1"
+check "#715: and logged as kept, its text not logged" \
+  "$(grep -c 'AJ is typing' "$FLEET_LOG") $(jq -r 'select(.message == "could not type /exit") | .input_chars' "$FLEET_LOG")" "0 12"
+check "#715: a box holding the note carried into the new brief is killed" \
+  "$(kill_case carried '{"above":["idle"],"deaf":true,"input":"see the PR"}' "see the PR")" "0 0"
+check "#715: a box holding what is left of /exit is killed" "$(kill_case leftover '{"above":["idle"],"deaf":true,"input":"/e"}')" "0 0"
+check "#715: a dialog where the box was is kept" "$(kill_case dialog '{"above":["idle"],"menu":"limit"}')" "1 1"
+check "#715: a pane that took a prompt since the fresh start is kept" \
+  "$(kill_case prompted '{"above":["idle"],"deaf":true}' "" "a prompt from before")" "1 1"
+check "#715: a pane running a turn is kept" "$(kill_case busy '{"above":["idle"],"deaf":true,"busy":true}')" "1 1"
+: >"$FLEET_LOG"
+check "#715: a pane whose footer lists a background agent takes /exit and exits" \
+  "$(kill_case agentfoot '{"above":["idle"],"exit_on_exit":true,"below":["  ⏵⏵ bypass permissions on · ← 1 agent"]}') $(logged "killed, its work" | wc -w)" "0 0 0"
+# A pane in copy mode (a scroll) leaves it, takes /exit and exits; nothing is killed.
+: >"$FLEET_LOG"
+o=$(pane copymode '{"above":["idle"],"exit_on_exit":true}'); n=$(pane copymode-new '{"above":["idle"]}'); settle
+t copy-mode -t "$o"
+rc=0; retire_into "$o" "$n" kill "" "$(prompt_stamp "$o")" 2>/dev/null || rc=$?
+check "#715: a pane in copy mode leaves it and exits through /exit" \
+  "$rc $(fleet_panes | grep -cx -- "$o") $(grep -c 'SUBMIT /exit' "$work/copymode.log") $(logged "killed, its work" | wc -w)" "0 0 1 0"
+t kill-window -t "$n" 2>/dev/null
+check "#715: without kill, a pane that refuses /exit stays" \
+  "$(o=$(pane plain '{"above":["idle"],"deaf":true}'); n=$(pane plain-new '{"above":["idle"]}'); settle
+     rc=0; retire_into "$o" "$n" 2>/dev/null || rc=$?; echo "$rc $(fleet_panes | grep -cx -- "$o")"
+     t kill-window -t "$o"; t kill-window -t "$n")" "1 1"
+# A pane another script is typing into (its lock not had) is never killed.
+o=$(pane locked '{"above":["idle"]}'); n=$(pane locked-new '{"above":["idle"]}'); settle
+exec 8>"$FLEET_STATE/locks/send-${o#%}"; flock 8
+rc=0; FLEET_SEND_WAIT=1 retire_into "$o" "$n" kill "" "$(prompt_stamp "$o")" 2>/dev/null || rc=$?
+exec 8>&-
+check "#715: a pane whose typing lock is held is kept" "$rc $(fleet_panes | grep -cx -- "$o")" "1 1"
+t kill-window -t "$o"; t kill-window -t "$n"
+# A pane in a mode that takes no key (tree-mode with no client) is kept, never typed into.
+o=$(pane treemode '{"above":["idle"]}'); n=$(pane treemode-new '{"above":["idle"]}'); settle
+t choose-tree -t "$o"
+rc=0; retire_into "$o" "$n" kill "" "$(prompt_stamp "$o")" 2>/dev/null || rc=$?
+check "#715: a pane stuck in tree-mode is kept and nothing is typed into it" \
+  "$rc $(fleet_panes | grep -cx -- "$o") $(grep -c . "$work/treemode.log")" "1 1 0"
+t kill-window -t "$o"; t kill-window -t "$n"
+# A killed pane whose process ignores the hangup is made to end, not left holding its slot.
+: >"$FLEET_LOG"
+o=$(pane linger '{"above":["idle"],"deaf":true,"linger":true}'); n=$(pane linger-new '{"above":["idle"]}'); settle
+lpids="$(t display -p -t "$o" '#{pane_pid}') $(ps -o pid= --ppid "$(t display -p -t "$o" '#{pane_pid}')" | tr -s ' \n' ' ')"
+retire_into "$o" "$n" kill "" "$(prompt_stamp "$o")" 2>/dev/null
+lalive=0; for lp in $lpids; do kill -0 "$lp" 2>/dev/null && lalive=1; done
+check "#715: a killed pane's process that ignores the hangup ends, and that is logged" \
+  "$lalive $(logged "outlived it; sent SIGKILL" | wc -w)" "0 1"
+t kill-window -t "$n" 2>/dev/null
+# A pane that takes /exit but never ends, its process ignoring the hangup, is reaped
+# by retire's own fallback kill too (after its 30 s wait).
+: >"$FLEET_LOG"
+o=$(pane lingerexit '{"above":["idle"],"on_submit":"none","linger":true}'); n=$(pane lingerexit-new '{"above":["idle"]}'); settle
+lpids="$(t display -p -t "$o" '#{pane_pid}') $(ps -o pid= --ppid "$(t display -p -t "$o" '#{pane_pid}')" | tr -s ' \n' ' ')"
+rc=0; retire_into "$o" "$n" kill "" "$(prompt_stamp "$o")" 2>/dev/null || rc=$?
+lalive=0; for lp in $lpids; do kill -0 "$lp" 2>/dev/null && lalive=1; done
+check "#715: retire's fallback kill reaps a process that ignores the hangup" \
+  "$rc $(fleet_panes | grep -cx -- "$o") $lalive $(logged "outlived it; sent SIGKILL" | wc -w)" "0 0 0 1"
+t kill-window -t "$n" 2>/dev/null
+# AJ watching the old pane is left on the new one once the old is killed.
+o=$(pane viewed '{"above":["idle"],"deaf":true}'); n=$(pane viewed-new '{"above":["idle"]}'); settle
+t select-window -t "$o"
+retire_into "$o" "$n" kill "" "$(prompt_stamp "$o")" 2>/dev/null
+check "#715: AJ watching the killed pane is left on its successor" \
+  "$(fleet_panes | grep -cx -- "$o") $(t display -p -t fleet: '#{pane_id}')" "0 $n"
+t kill-window -t "$n" 2>/dev/null
+
 : >"$FLEET_LOG"
 p=$(pane reused "{\"above\":[\"⏺ Done. done 9:00 AM\",\"$LIMIT\"]}"); settle
 live "%0"   # a tmux restart: the registered session now sits elsewhere; this pane id is another agent's
@@ -1045,6 +1138,14 @@ out=$(launch agent1 '{"above":["Claude Code"]}')
 p=${out%% *}; p=${p#pane=}
 check "a relaunch repoints the same row" "$(wc -l <"$REGISTRY") $(cut -f1 "$REGISTRY")" "1 $p"
 check "the fleet log has the launch" "$(jq -r 'select(.target == "fleet::launch" and .pane == "'"$p"'") | .message' "$FLEET_LOG" | tail -1)" "brief delivered: a turn started"
+# #724: on the second account, whose projects is a link to the first's, the launch still reads its transcript.
+had_cb=0; [[ -d $work/cfg-b ]] && had_cb=1
+mkdir -p "$work/cfg-a/projects" "$work/cfg-b"; rm -rf -- "${work:?}/cfg-b/projects"; ln -s "$work/cfg-a/projects" "$work/cfg-b/projects"
+out=$(FLEET_ACCOUNT="$work/cfg-b" launch linked '{"above":["Claude Code"]}')
+check "#724: a launch on the linked account is started, its Remote Control read from the transcript" \
+  "${out##* } $(jq -r 'select(.target == "fleet::launch" and .name == "linked") | .message' "$FLEET_LOG" | grep -c '^remote control on$')" "brief=started 1"
+t kill-pane -t "$(sed -E 's/^pane=([^ ]+).*/\1/' <<<"$out")" 2>/dev/null
+rm -f -- "$work/cfg-b/projects"; (( had_cb )) || rmdir -- "$work/cfg-b"
 
 # #289: the scope's task cap, from the tightest pids.max above the caller's own
 # cgroup, split over the two workers and Heph.
@@ -1372,16 +1473,16 @@ check "the tail and the headless rules close the Playwright browser after its la
 check "the tail keeps asks for AJ out of public issues and PRs (AJ 10-29)" "$(grep -c '^Asks for AJ stay private' "$here/brief-tail.md")" "1"
 check "#325 review 1: the tail sends messages to panes through fleet send (#320)" "$(grep -c '^Messages to another pane .*fleet send PANE -' "$here/brief-tail.md")" "1"
 check "#239: the tail has heavy commands take the lock with flock -o, so nothing they leave running keeps it" "$(grep -c 'flock -o /tmp/fleet-heavy.lock' "$here/brief-tail.md")" "1"
-check "#291 review: the tail says the make targets take the lock themselves and run bare" "$(grep -c 'make test-fleet., .make test-launch., .make test-delegate., .make test-heavy-lock., .make test-slice. and .make shellcheck. in klepsydra take a slot themselves: run them bare' "$here/brief-tail.md")" "1"
+check "#291 review: the tail says the make targets take the lock themselves and run bare" "$(grep -c 'make test-fleet., .make test-launch., .make test-delegate., .make test-cap., .make test-heavy-lock., .make test-slice. and .make shellcheck. in klepsydra take a slot themselves: run them bare' "$here/brief-tail.md")" "1"
 check "#423: the tail's hand form is fleet heavy, its timeout inside the pool (no --foreground), and full suites go to CI" \
   "$(grep -c 'as .fleet heavy <command>..*.FLEET_HEAVY_TIMEOUT=1800 fleet heavy <command>.' "$here/brief-tail.md") $(grep -c -- '--foreground' "$here/brief-tail.md") $(grep -c 'Full suites run in CI on the pushed branch; locally, run only the targeted tests' "$here/brief-tail.md")" "1 0 1"
 # Every target whose recipe runs $(HEAVY) (#291 review 4): it takes the lock
 # unless the caller says it holds it, a test target runs a file that exists,
 # and the brief tail, the skill context and CI each name it.
 heavy_targets=$(awk '/^[A-Za-z][A-Za-z0-9_-]*:/ { t = $1; sub(/:.*/, "", t) } /^\t@?\$\(HEAVY\)/ { print t }' "$here/../Makefile" | paste -sd ' ' -)
-check "#291 review 4: the Makefile's heavy targets" "$heavy_targets" "test-fleet test-launch test-delegate test-heavy-lock test-slice shellcheck"
+check "#291 review 4: the Makefile's heavy targets" "$heavy_targets" "test-fleet test-launch test-delegate test-cap test-heavy-lock test-slice shellcheck"
 # What each runs, exactly (review 5: "a file that exists" passed a swapped suite).
-declare -A heavy_runs=([test-fleet]="bash fleet/test_fleet.sh" [test-launch]="bash hooks/test_launch.sh" [test-delegate]="bash fleet/test_delegate.sh"
+declare -A heavy_runs=([test-fleet]="bash fleet/test_fleet.sh" [test-launch]="bash hooks/test_launch.sh" [test-delegate]="bash fleet/test_delegate.sh" [test-cap]="bash fleet/test_cap.sh"
   [test-heavy-lock]="bash fleet/test_heavy_lock.sh" [test-slice]="bash fleet/test_slice.sh" [shellcheck]="sc -x hooks/*.sh statusline/*.sh scripts/*.sh fleet/*.sh fleet/fleet")
 for ht in $heavy_targets; do
   check "#291 review 4: make $ht takes the lock unless held, runs its own suite, and the tail, skill context and CI name it" \
@@ -2342,7 +2443,7 @@ live "$p"
 printf '%s\twkly\t%s\t%s\t/w\t%s\n' "$p" "$work/brief.src" "$SID" "$work/cfg-a" >"$REGISTRY"
 LAUNCH="$work/launch-lim3.sh" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
 check "#322 review 2: a weekly limit marks the account's weekly window, and the log names the mark" \
-  "$([[ -e $FLEET_STATE/limited/a.seven ]] && echo seven) $([[ -e $FLEET_STATE/limited/a.five ]] && echo five) $(jq -r 'select(.message == "limit seen") | .marked' "$FLEET_LOG" | tail -1)" "seven  a.seven"
+  "$([[ -e $FLEET_STATE/limited/a.seven ]] && echo seven) $([[ -e $FLEET_STATE/limited/a.five ]] && echo five) $(jq -r --arg p "$p" 'select(.message == "limit seen" and .pane == $p) | .marked' "$FLEET_LOG" | tail -1)" "seven  a.seven"
 check "#322 review 2: and the move whose brief met a limit on the other account marks that one" "$([[ -e $FLEET_STATE/limited/b.five ]] && echo marked)" "marked"
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"; rm -rf -- "${FLEET_STATE:?}/limited"; rm -f -- "$FLEET_STATE/resume-state" "$FLEET_STATE/back-hold"
 
@@ -4048,8 +4149,8 @@ check "#515: passes while the checkpoint turn runs (each its own process) keep t
   "$(cut -d$'\x1f' -f12 <(grep -F "$p" "$FLEET_STATE/resume-state")) $(wc -c <"$work/moved")" "$SID t1/t1 0"
 state ctx "$ctx_idle"; ctx_file "$p" 310000 t2
 mover "$((noon + 240))"
-check "#515: once the checkpoint turn has ended, a fresh session takes the pane (launch.sh picks its account), asked once" \
-  "[$(head -1 "$work/moved")] $(sed -n 2p "$work/moved") $(grep -c '^SUBMIT Your context' "$work/ctx.log")" "[] ctx 1"
+check "#515: once the checkpoint turn has ended, a fresh session takes the pane on its own account (where its slot is reserved, #693), asked once" \
+  "[$(head -1 "$work/moved")] $(sed -n 2p "$work/moved") $(grep -c '^SUBMIT Your context' "$work/ctx.log")" "[$work/cfg-a] ctx 1"
 check "#515: its brief says why" "$(grep -c 'passed the context budget (310000 of 300000 tokens a request) and wrote its resume state' "$work/moved-brief")" "1"
 check "#515: logged" "$(logged 'context budget: a fresh session took over')" "$p "
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
@@ -4162,7 +4263,7 @@ check "#246: pausing it twice is refused" "$(fp pause gone1 again; echo "rc=$?")
 check "#246: a pause needs a reason" "$(fp pause other; echo "rc=$?")" $'error: usage: fleet pause NAME WHY...\nrc=2'
 check "#246: unpause puts the row back, its past pane id parked, and records the unpause (#261 review 10)" \
   "$(fp unpause gone1) | $(grep -c . "$FLEET_STATE/paused.tsv") | $(grep -c -xF -- "-${row1#%41}" "$REGISTRY") $(grep -c '^%41' "$REGISTRY") | $(cut -f1,2 "$FLEET_STATE/unpaused.tsv")" \
-  "unpaused: gone1: fleet recover launches it fresh from its brief | 0 | 1 0 | gone1	$SG"
+  "unpaused: gone1: fleet recover launches it fresh from its brief once its account has a slot under the worker cap | 0 | 1 0 | gone1	$SG"
 rm -f -- "$FLEET_STATE/unpaused.tsv"
 printf '%%43\t01\t/b.src\t%s\n%%44\t1\t/c.src\t%s\n' 33333333-2222-4333-8444-000000000043 33333333-2222-4333-8444-000000000044 >>"$REGISTRY"
 check "#261 review: a name is matched as text, so 1 is not 01" \
@@ -4478,6 +4579,14 @@ check "the brief: why, its last two replies, its newest IMPL.md, then the brief"
   "$(grep -c 'stopped by a hard shutdown' "$work/rec-b.txt") $(grep -c '^> first reply' "$work/rec-b.txt") $(grep -c '^> second reply$' "$work/rec-b.txt") $(grep -c '^> third reply$' "$work/rec-b.txt") $(grep -o 'IMPL.md: .*' "$work/rec-b.txt") | $(tail -1 "$work/rec-b.txt")" \
   "1 0 1 1 IMPL.md: $repo/.claude/worktrees/wt/IMPL.md | brief B"
 check "with no transcript it says so" "$(grep -c 'no transcript found' "$work/rec-c.txt")" "1"
+# #724: the second config folder's projects is a link to the first's, as accounts-sync makes it.
+lk=$work/link724; mkdir -p "$lk/a/projects/-w" "$lk/b"; ln -s "$lk/a/projects" "$lk/b/projects"
+printf '{"type":"user","message":{"content":"from AJ"},"timestamp":"2099-01-01T00:00:00Z"}\n' >"$lk/a/projects/-w/$SC.jsonl"
+check "#724: a session is found through a linked projects folder, alone or after the first's" \
+  "$(FLEET_PROJECTS="$lk/b/projects" transcript "$SC") | $(unset FLEET_PROJECTS; FLEET_ACCOUNTS="$lk/b $lk/a" transcript "$SC")" \
+  "$lk/b/projects/-w/$SC.jsonl | $lk/b/projects/-w/$SC.jsonl"
+check "#724: heph_asks reads AJ's messages through it" "$(FLEET_PROJECTS="$lk/b/projects" heph_asks "$SC" "$work/none")" "- from AJ"
+rm -rf -- "${lk:?}"
 
 echo "an agent's own IMPL.md (#233)"
 ir=$work/implrepo
@@ -5718,7 +5827,7 @@ FLEET_SEND_WAIT=1 remote_control "$p"; rc1=$?
 got=$(FLEET_SEND_WAIT=1 deliver "$p" "$work/sny.txt")
 FLEET_SEND_WAIT=1 retire "$p" 2>/dev/null; rc2=$?
 check "#325 review 4: with the pane's lock held, remote_control, deliver and retire type nothing" \
-  "$rc1 $got $rc2 $(grep -c . "$work/sny.log") $(fleet_panes | grep -cx -- "$p")" "75 not-delivered 1 0 1"
+  "$rc1 $got $rc2 $(grep -c . "$work/sny.log") $(fleet_panes | grep -cx -- "$p")" "75 not-delivered 75 0 1"
 exec 8>&-
 check "#325 review 4: a sequence nested in a held one runs at once" \
   "$(FLEET_SEND_WAIT=1 pane_locked "$p" pane_locked "$p" echo nested; echo $?)" $'nested\n0'

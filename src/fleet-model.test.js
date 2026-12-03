@@ -198,8 +198,29 @@ test("identity: a cast voice is its character", () => {
     accent: null, // CAST here has no accent
     epithet: null,
     figure: null, // nor a head to place the figure by
+    loop: null, // nor an idle loop
     motif: "burst",
   });
+});
+
+test("identity: a character with an idle loop brings its files and where its head sits in them (#388)", () => {
+  const cast = JSON.parse(readFileSync(new URL("./fleet/themes/kourai.json", import.meta.url), "utf8"));
+  assert.deepEqual(identity(session(), cast).loop, {
+    webm: "fleet/faces/kourai/hephaestus-idle.webm",
+    webm1x: "fleet/faces/kourai/hephaestus-idle-1x.webm",
+    poster: "fleet/faces/kourai/hephaestus-idle.webp",
+    head: cast.characters.am_michael.idle,
+  });
+  assert.equal(card(session(), cast, NOW).loop.webm, "fleet/faces/kourai/hephaestus-idle.webm", "the card carries it");
+  const heph = cast.characters.am_michael;
+  const as = (entry) => identity(session(), { ...cast, characters: { ...cast.characters, am_michael: { ...heph, ...entry } } }).loop;
+  for (const idle of [undefined, null, [], [0.3], [0.3, 0.2, 0.1], [0, 0.2], [0.3, 1], [0.3, "0.2"], [0.3, Number.NaN], "0.3,0.2", { 0: 0.3, 1: 0.2, length: 2 }]) {
+    assert.equal(as({ idle }), null, `idle ${JSON.stringify(idle)}`);
+  }
+  assert.equal(as({ head: undefined }), null, "no loop without a placed figure: compact density shows the figure's round portrait instead");
+  assert.equal(identity(session(), { characters: {} }).loop, null, "a medallion has none");
+  const other = Object.entries(cast.characters).filter(([voice]) => voice !== "am_michael");
+  for (const [voice] of other) assert.equal(identity(session({ voice }), cast).loop, null, `${voice} keeps its still`);
 });
 
 test("identity: a character brings its epithet, its figure placed by its head, and its full portrait", () => {

@@ -983,6 +983,21 @@ the head. A medallion keeps its round portrait and ring on the band. A new
 card's figure steps in and its light rises, once, unless the system asks for
 reduced motion, and a line ("NAME has arrived!") announces it once. Compact keeps the round portrait (64 px) and its ring.
 
+A character with an idle loop (Hephaestus, so far) breathes in their figure's
+place: a 2.6 s muted cut-out video (VP9 with alpha) that rises over the card's
+top edge and leans past its left border, the forge's smoke and embers drifting
+up over the band and the wall, and returns to its first frame. It plays only
+while the card is on screen, the wall is shown and not minimized, and the card
+is not dimmed; otherwise it holds its first frame, as it does under reduced
+motion, where it never loads. A slim (done or dim) card and a wall under 500 px
+(one column) keep the still figure, and Compact the round portrait; the phone wall and engines that do not draw
+VP9's alpha (WebKit) show the first frame. A loop
+is three files beside the character's faces (`-idle.webm` at twice the
+figure's size, `-idle-1x.webm` at its size for a 1x display, and `-idle.webp`,
+its first frame), made by `scripts/idle/key.py` and `scripts/idle/compose.py`,
+and an `"idle": [x, y]` in its theme entry, where its head sits in the loop's
+frame, for the speaking waves.
+
 Click a character's figure (in Compact, their face), or press Enter or Space
 on it, to open their whole portrait with their name, epithet and voice.
 Escape, Close or a click outside closes it, and focus goes back to the figure,
@@ -1051,7 +1066,7 @@ others and keyed by the same keryx voice ids; a page loads Kourai's with
 itself and another the first time it is worn, so a voice is one character in
 every theme and the speaking waves and which session keeps a face never
 change. A test holds every theme to every voice. Only Kourai has
-half-figures, so in the other two a card keeps its round face on the band
+half-figures and idle loops, so in the other two a card keeps its round face on the band
 and the portrait button opens the face drawn large. The empty wall's keeper
 is each theme's `af_nicole` (Hesychia, the Librarian, Luna). Picking with
 the arrow keys wears each theme at once and saves only where the picker
@@ -1650,6 +1665,7 @@ make test-delegate                       # fleet delegate: locked agy and Copilo
 make test-headless                       # fleet headless: budget, login, record, scope, resume, reaper and doctor's lock holder; interactive launches never get a key
 make test-accounts                       # fleet accounts: every allowance, against stub gh, ant and curl and saved responses
 make test-fleet                          # fleet engine: limits, resets, typed lines, launch delivery, doctor, against fake panes
+make test-cap                            # the worker cap: every start path held to N per account, against fake panes
 make test-heavy-lock                     # a stopped suite keeps no lock; heavy.sh waits, refuses and limits
 make test-slice                          # memory slices: sizes, OOM ranks, and a live OOM in a capped slice (skips with no user manager)
 make shellcheck                          # CI's shell lint, with -x

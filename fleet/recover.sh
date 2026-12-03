@@ -10,6 +10,9 @@
 # starts fresh (#625), so a run always leaves a Heph. A running agent is left alone, so a second run does nothing; a
 # pane that still runs a live session gets its row repaired, not a second
 # agent. One run at a time (a lock), so AJ and Heph never both launch.
+# Agents go in the worker cap's priority order (#693); one over its account's
+# cap is not launched: it prints "waiting: NAME", keeps its row, and a later
+# recover starts it once a slot frees. The orchestrator is no worker.
 set -u
 FLEET_TARGET=fleet::recover
 here=$(dirname "$(readlink -f "$0")")
@@ -127,6 +130,15 @@ launch() { # NAME TEXTFILE [env...]: one launch; prints "PANE SESSION"
   # whatever it is handed (#242). No fd 9: the launch may start the fleet's
   # tmux server, which would keep the recover lock forever.
   out=$(env "$@" bash "$LAUNCH" "$name" "$txt" </dev/null 3<&- 9>&- 2>/dev/null | head -1)
+  if [[ $out == "CAP: "* ]]; then
+    printf 'CAP %s' "${out#CAP: }"
+    return 0
+  fi
+  # Another start of the same agent got there first (a hand launch).
+  if [[ $out == "launch refused: "*" already "* ]]; then
+    printf 'TAKEN %s' "${out#launch refused: }"
+    return 0
+  fi
   flog INFO "recovered" name="$name" result="$out"
   grep -q 'pane=%[0-9]' <<<"$out" || return 0
   printf '%s %s' "$(grep -o 'pane=%[0-9]*' <<<"$out" | cut -d= -f2)" "$(grep -o 'session=[^ ]*' <<<"$out" | cut -d= -f2)"
@@ -175,11 +187,20 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
   # A dry run prints no replies, so it never reads a whole transcript for them.
   [[ -n $tp ]] && { (( dry )) || replies=$(last_replies "$tp"); } && impl=$(newest_impl "$tp")
   if (( dry )); then
-    echo "would recover: $name (session ${sid:-unknown}, transcript ${tp:-none}, IMPL.md ${impl:-none})"
+    # Each against who runs now: the dry run starts no one.
+    cap_to=$(cap_best_account "$(date +%s)" "$name")
+    if cap_check "$cap_to" "$name"; then
+      echo "would recover: $name (session ${sid:-unknown}, transcript ${tp:-none}, IMPL.md ${impl:-none})"
+    else
+      echo "would wait: $name ($(cap_said "$cap_to"))"
+    fi
     continue
   fi
+  # Over the cap (#693): no brief written, no launch, so no stagger either.
+  cap_said="" cap_to=$(cap_best_account "$(date +%s)" "$name")
+  cap_check "$cap_to" "$name" || cap_said=$(cap_said "$cap_to")
   txt="$FLEET_STATE/fresh-$name-$(date +%Y%m%d-%H%M)-recover.src"
-  {
+  [[ -z $cap_said ]] && {
     if (( was_paused )); then fresh_preamble "was set aside with fleet pause and is now back"
     else fresh_preamble "was stopped by a hard shutdown of the PC"; fi
     printf '\n\nWhere it was, its last replies:\n%s\n' "${replies:-> (no transcript found)}"
@@ -187,8 +208,22 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
     printf '\n'
     cat "$brief"
   } >"$txt"
-  stagger
-  got=$(launch "$name" "$txt")
+  got=""
+  if [[ -n $cap_said ]]; then got="CAP $cap_said"; else
+    stagger
+    # On the folder the check found a slot on: one decision, not two.
+    got=$(launch "$name" "$txt" FLEET_ACCOUNT="$cap_to")
+  fi
+  if [[ $got == "CAP "* ]]; then
+    echo "waiting: $name (${got#CAP }); a later fleet recover starts it when a slot frees"
+    flog WARN "recovery waits its turn under the worker cap" name="$name" said="${got#CAP }"
+    continue
+  fi
+  if [[ $got == "TAKEN "* ]]; then
+    echo "not recovered: ${got#TAKEN }"
+    flog WARN "recovery not needed: the agent was started meanwhile" name="$name" said="${got#TAKEN }"
+    continue
+  fi
   new=${got%% *}
   (( cold )) && [[ -z $first_view ]] && first_view=$(in_view_pane)
   echo "recovered: $name -> ${new:-NOT STARTED}"
@@ -199,7 +234,10 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
     awk -F'\t' -v n="$name" -v s="${got#* }" '$2 "" == n "" && $4 == s { f = 1 } END { exit !f }' "$REGISTRY" 2>/dev/null; then
     with_registry drop_unpaused "$sid" || flog WARN "recover: could not clear the unpause record" name="$name" session="$sid"
   fi
-done 3< <(cat "$REGISTRY" 2>/dev/null)
+done 3< <(cap_ranks; i=0; [[ -r $REGISTRY ]] && while IFS= read -r row; do
+  IFS=$'\t' read -r _ rname _ <<<"$row"
+  printf '%s\t%s\t%s\n' "$(cap_rank "$rname")" "$((i++))" "$row"
+done <"$REGISTRY" | sort -n -k1,1 -k2,2 | cut -f3-)
 
 # The orchestrator, by what was alive before the launches.
 if (( orch_too && heph_unsure )); then

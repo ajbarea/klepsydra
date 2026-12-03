@@ -186,6 +186,12 @@ else
   report FAIL "resume loop" "$( ((beat)) && echo "last pass $((now - beat)) s ago" || echo "no pass recorded")"
 fi
 
+# The worker cap (#693): who runs on each account against its cap, and the
+# priority order the resume service and fleet recover start the waiting in.
+while IFS=$'\t' read -r cap_st cap_check cap_d; do
+  report "$cap_st" "$cap_check" "$cap_d"
+done < <(cap_doctor)
+
 # The keepalive timer (#661): its health and the last idle span, from its state.
 IFS=$'\t' read -r ka_st ka_d < <(bash "$here/keepalive.sh" --doctor 2>/dev/null)
 report "${ka_st:-FAIL}" "keepalive" "${ka_d:-fleet keepalive --doctor gave no answer}"

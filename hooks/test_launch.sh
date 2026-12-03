@@ -588,6 +588,14 @@ check "copy mode, interrupt: exit 0" "$rc" "0"
 check_keys "copy mode, interrupt: Esc reached the session" "esc"
 check "copy mode, interrupt: out of copy mode" "$(t display -p -t "$p" '#{pane_in_mode}')" "0"
 
+# A mode that takes no key without a client (tree-mode) is refused, and no key is sent.
+: >"$work/fake.log"; p=$(fake)
+t choose-tree -t "$p"
+out=$(send end "$p" 2>&1); rc=$?
+check "tree mode, end: refused and says why" "$rc $(grep -c 'would not close' <<<"$out")" "1 1"
+check "tree mode, end: no key reached the session" "$(paste -sd' ' "$work/fake.log")" ""
+t kill-pane -t "$p" 2>/dev/null
+
 # An End the app gave up on may still be running: a second one is refused.
 : >"$work/fake.log"; p=$(fake)
 exec {held}>>"$ld/klepsydra-pane-$UID-${p#%}.lock"; flock -n "$held"

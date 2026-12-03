@@ -51,6 +51,10 @@ A test steers it through a JSON state file, re-read on every tick:
              (2.1.316, captured 2026-11-18): Enter exits, Esc cancels it
   log_typed  log each run of typed keys (TYPED <text>), so a test can tell
              text was typed even when it was erased before any Enter
+  linger     ignore SIGHUP and SIGTERM and stay running once the pane closes
+             (a hung Claude Code whose pane was killed)
+  deaf       no key reaches the pane (logged DEAF <keys>): one that will not
+             take /exit, whatever the cause (#715)
   on_exit    a command /exit runs first, as Claude Code's SessionEnd hook
              (prompt_input_exit) runs the fleet hook on a real /exit
 
@@ -69,6 +73,7 @@ Run: python3 -I fake_pane.py STATE LOG [claude args...]
 import json
 import os
 import select
+import signal
 import subprocess
 import sys
 import termios
@@ -268,6 +273,9 @@ class Pane:
         self.save()
 
     def key(self, data):
+        if self.state.get("deaf"):
+            self.log("DEAF " + data.decode("utf-8", "replace"))
+            return
         self.buf += data
         while self.buf:
             b = self.buf
@@ -473,6 +481,9 @@ def main():
     pane.args(sys.argv[3:])
     if os.environ.get("CLAUDE_CONFIG_DIR"):
         pane.log("CONFIG " + os.environ["CLAUDE_CONFIG_DIR"])
+    if pane.state.get("linger"):
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
     fd = sys.stdin.fileno()
     old = termios.tcgetattr(fd)
     tty.setraw(fd)
@@ -485,8 +496,13 @@ def main():
             pane.draw()
             ready, _, _ = select.select([fd], [], [], 0.05)
             if ready:
-                data = os.read(fd, 4096)
+                try:
+                    data = os.read(fd, 4096)
+                except OSError:
+                    data = b""
                 if not data:
+                    while pane.state.get("linger"):
+                        time.sleep(1)
                     break
                 pane.key(data)
                 pane.draw()

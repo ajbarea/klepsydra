@@ -57,6 +57,8 @@ body[data-layout="E"][data-view="needs"]:not(.needs-docked) :is(#wall, #empty, .
 .ny-face { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 2px var(--tone-needs); }
 .ny-main { min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); }
 .ny-title { font: 650 15.5px/1.35 var(--display); color: var(--text); overflow-wrap: anywhere; }
+.ny-title-toggle { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ny-title-toggle:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px; }
 .ny-task { font-weight: 500; color: var(--text-dim); }
 .ny-detail, .ny-more { color: var(--text-dim); font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
 .ny-more { display: none; }
@@ -118,18 +120,13 @@ body[data-layout="E"] .needs-body {
 body[data-layout="E"] .ny-head { align-items: center; }
 body[data-layout="E"] .ny-row { grid-template-columns: auto minmax(0, 1fr) auto; padding-block: var(--space-3); align-items: center; }
 body[data-layout="E"] .ny-item :is(.ny-detail, .ny-more, .ny-links, .ny-copy) { display: none; }
-body[data-layout="E"] .ny-item .ny-title { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-body[data-layout="E"] .ny-focus-card :is(.ny-detail, .ny-links, .ny-copy) { display: revert; }
-body[data-layout="E"] .ny-focus-card .ny-more { display: block; }
-.ny-focus[hidden] { display: none; }
-.ny-focus { margin-bottom: var(--space-7); }
-.ny-focus-meta { color: var(--text-faint); font-size: 12px; margin-bottom: var(--space-3); font-variant-numeric: tabular-nums; }
-.ny-focus-card {
-  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); padding: var(--space-7) var(--space-8);
-  border-radius: 12px; border: 1px solid var(--tone-needs); background: var(--card-bg);
-}
-.ny-focus-card .ny-title { font: 650 20px/1.3 var(--display); }
-.ny-focus-card .ny-acts { justify-content: flex-start; }
+body[data-layout="E"] .ny-item.is-focused :is(.ny-detail, .ny-more, .ny-links, .ny-copy) { display: revert; }
+body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
+body[data-layout="E"] .ny-item:not(.is-focused) .ny-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* An open row stacks its chip, text and buttons, so the text takes the row's whole width. */
+body[data-layout="E"] .ny-item.is-focused { grid-template-columns: minmax(0, 1fr); align-items: start; }
+body[data-layout="E"] .ny-item.is-focused .ny-lead:empty { display: none; }
+body[data-layout="E"] .ny-item.is-focused .ny-acts { justify-content: flex-start; }
 
 /* The wall's status lanes. */
 .wall > .lane-head {

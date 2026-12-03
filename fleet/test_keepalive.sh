@@ -22,8 +22,8 @@ M = [
     ("worker: an errored session counts (lib)", "(.state | IN(\"error\", \"new\") | not) and ('\"$TURN_DONE_JQ\"' | not)", "('\"$TURN_DONE_JQ\"' | not)", "lib.sh"),
     ("worker: a stale one counts (lib)", "  and ('\"$FILE_AT_JQ\"' | fresh)'", "'", "lib.sh"),
     ("recover: a live orchestrator with no session file recovered", "if [[ $ORCH == dead ]] && orch_runs; then", "if false; then"),
-    ("runs: any process in the pane counts", '  [[ ${argv[0]-} == claude || ${argv[0]-} == */claude ]] || return 1\n', ""),
-    ("runs: --resume ignored", '($prev == --session-id || $prev == --resume)', '($prev == --session-id)'),
+    ("runs: any process in the pane counts", '  [[ ${pc_argv[0]-} == claude || ${pc_argv[0]-} == */claude ]] || return 1\n', "", "lib.sh"),
+    ("runs: --resume ignored", '($prev == --session-id || $prev == --resume)', '($prev == --session-id)', "lib.sh"),
     ("runs: a pane from an earlier server counts", "(( at >= se )) || return 1", "true"),
     ("runs: another agent's session counts", '  ! cut -f4 "$REGISTRY" "$fin" 2>/dev/null | grep -vxF -- "$2" | grep -qxF -- "$RUN_SID"', "  true"),
     ("runs: a cleared worker's launch id refused", '  [[ -z $RUN_SID || $RUN_SID == "$2" ]] && return 0\n  ! cut', '  [[ -z $RUN_SID || $RUN_SID == "$2" ]] && return 0\n  return 1\n  ! cut'),
@@ -64,8 +64,8 @@ M = [
     ("postponed: a prompt reaching him ignored", "(( $(orch_other_prompt_at) >= from )); then\n  postpone", "false; then\n  postpone"),
     ("postponed: the wait ignores it", "(( $(num postponed) > from )) && from=$(num postponed)", ":"),
     ("postponed: a prompt resets the count", '  postpone "a prompt reached him"', '  answered "a prompt"; nudges=0'),
-    ("runs: phylax's shell-parent shape ignored", "  if [[ $SHELLS == *\" $a \"* ]]; then", "  if false; then"),
-    ("runs: a shell with any number of children counts", "    (( ${#kids[@]} == 1 )) && [[", "    (( ${#kids[@]} >= 1 )) && [["),
+    ("runs: phylax's shell-parent shape ignored", "  if [[ $SHELLS == *\" $a \"* ]]; then", "  if false; then", "lib.sh"),
+    ("runs: a shell with any number of children counts", "    (( ${#pc_kids[@]} == 1 )) && [[", "    (( ${#pc_kids[@]} >= 1 )) && [[", "lib.sh"),
     ("runs: a record naming an agent kept", '  [[ -n $own ]] && cut -f4 "$REGISTRY" "$fin" 2>/dev/null | grep -qxF -- "$own" && own=""\n', ""),
     ("unseen: an ended worker's file ignored", "    [[ -e $KLEPSYDRA_DIR/fleet/$sid.json ]] && continue\n", ""),
     ("trouble: ends the moment he is seen after a recover", "  (( $(num orch_bad_since) && now - $(num recover_at) < 2 * RECOVER_GAP_S )) && { WATCH=1; return 0; }\n", ""),
@@ -85,7 +85,7 @@ M = [
     ("trouble: the line kept once he is back", '  if [[ -n ${S[orch_told]:-} ]]; then needs_you drop "$ORCH_MARK" && S[orch_told]=""; fi', "  :"),
     ("trouble: unclear never escalates", '    orch_trouble "orchestrator unclear: live sessions belong to no agent and none is on record as Heph"; exit 0 ;;', '    save "orchestrator unclear"; exit 0 ;;'),
     ("doctor: trouble shows ok", "    [[ $st == ok ]] && st=warn\n    d+=\"; orchestrator down since", "    d+=\"; orchestrator down since"),
-    ("runs: a pane without --session-id (hand start, --resume) ignored", "    prev=$a\n  done\n  return 0", "    prev=$a\n  done\n  return 1"),
+    ("runs: a pane without --session-id (hand start, --resume) ignored", "    prev=$a\n  done\n  return 0", "    prev=$a\n  done\n  return 1", "lib.sh"),
     ("answered: AJ's line kept after an answer", "  (( $(num pushed) )) && needs_you drop && S[pushed]=\"\"\n}", "}"),
     ("work: a failed user lookup reads as none", '[[ $user =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}$ ]] || { echo "? ?"; return; }', ":"),
     ("answered: labelled issues compared", "(( qr < $(num nudged_work) ))", "(( n < $(num nudged_work) ))"),
@@ -141,7 +141,7 @@ M = [
     ("room: nothing parsed read as spent", "if [[ -z $ACC || -z $ENG ]]; then ROOM=unread", "if [[ -z $ACC ]]; then ROOM=unread"),
 ]
 # A fourth element names the file mutated (lib.sh's shared predicates); else keepalive.sh.
-FILES = ("keepalive.sh", "lib.sh", "recover.sh", "doctor.sh", "ci_watch.py", "test_keepalive.sh")
+FILES = ("keepalive.sh", "lib.sh", "cap.sh", "recover.sh", "doctor.sh", "ci_watch.py", "test_keepalive.sh")
 src = {f: open(os.path.join(here, f), encoding="utf-8").read() for f in FILES}
 M = [m if len(m) == 4 else (*m, "keepalive.sh") for m in M]
 bad = [(name, f, src[f].count(a)) for name, a, _, f in M if src[f].count(a) != 1]
@@ -167,6 +167,10 @@ def run(m):
         shutil.rmtree(d, ignore_errors=True)
 
 
+# The unmutated copy first: red there, every mutant would read killed.
+name, dead = run(("baseline", "", "", "keepalive.sh"))
+if dead:
+    sys.exit("the unmutated copy fails: fix the harness (FILES) before any mutant runs")
 from concurrent.futures import ThreadPoolExecutor
 killed = survived = 0
 with ThreadPoolExecutor(max_workers=int(os.environ.get("KEEPALIVE_MUTATE_JOBS", "4"))) as pool:

@@ -731,6 +731,41 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 .marks path.shell { stroke-width: 2.2px; }
 .marks b { margin-left: 2px; font: 700 11px/1 var(--font); font-variant-numeric: tabular-nums; color: var(--text); }
 
+/* An idle loop (#388): on a full comfortable card the character stands where
+   their figure does, on the band's foot and over the card's top edge, the
+   card's body covering them below, and breathes. The video is a cut-out with
+   alpha, as tall as the figure and wider on the right, where the forge's smoke
+   and embers rise over the band's empty top and past the card's edge. Its
+   frames fade out at every edge but the foot and before the nameplate, and
+   hold the body's shadow and the embers, so no effect runs beside the video.
+   A slim (done or dim) card, Compact, and a wall under 500 px (one column,
+   where the pill comes left over the art) keep their still portrait, and the
+   loop rests (idle.js plays only a loop on screen): every loop rule sits in
+   the query below, so nothing has to be undone for them. */
+video.loop { display: none; }
+@container wall (min-width: 500px) {
+  /* The button keeps the still figure's box, so it never reaches a neighbouring card; only the
+     art leans past the border, 12 px of it visible, within the 16 px between columns. */
+  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) header { --loop-left: -14px; --fig-w: calc(var(--fig) * 480 / 344); }
+  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .figure { display: none; }
+  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) video.loop {
+    display: block;
+    position: absolute;
+    left: calc(var(--loop-left) - var(--fig-left)); /* in the button's box */
+    bottom: 0;
+    width: var(--fig-w); /* past the button on both sides: art, not a target */
+    height: var(--fig);
+    pointer-events: none;
+  }
+  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .portrait {
+    left: calc(var(--loop-left) + var(--loop-head-x) * var(--fig-w) - var(--wall-face) / 2);
+    top: calc(var(--loop-head-y) * var(--fig) - var(--wall-face) / 2);
+  }
+  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .marks:not(:empty) { left: calc(var(--loop-left) + var(--loop-head-x) * var(--fig-w)); }
+  /* A lane that starts with a loop card names itself past his art, which ends 228 px into the card. */
+  .wall:not([data-density="compact"]) > .lane-head:has(+ .card.has-loop:not(.tone-done, .dim)) { padding-left: 232px; }
+}
+
 /* The ring: the session's background crew, one segment per subagent (solid)
    or background shell (thinner, dashed), so the kind never rests on colour. */
 .portrait { grid-area: face; position: relative; width: var(--wall-face); height: var(--wall-face); }
@@ -1330,6 +1365,7 @@ button.link:hover:not([aria-disabled="true"]) { background: none; }
   .card.arriving .figure { transform-origin: 50% 100%; animation: figure-arrive 720ms cubic-bezier(0.2, 0.8, 0.25, 1) var(--arrive-at, 0ms) both; }
   .card.arriving .portrait { animation: face-arrive 600ms cubic-bezier(0.2, 0.8, 0.25, 1) var(--arrive-at, 0ms) both; }
   .card.arriving .stage { animation: light-rise 700ms ease-out var(--arrive-at, 0ms) both; }
+  .card.arriving video.loop { transform-origin: 50% 100%; animation: figure-arrive 720ms cubic-bezier(0.2, 0.8, 0.25, 1) var(--arrive-at, 0ms) both; }
   .card.arriving:is([data-motif="burst"], :not([data-motif])) .burst { display: block; animation: burst 1400ms ease-out var(--arrive-at, 0ms) both; }
   .card.arriving:is([data-motif="burst"], :not([data-motif])) .burst::after { animation: ring-out 800ms ease-out calc(var(--arrive-at, 0ms) + 120ms) both; }
   .card.arriving[data-motif="sparks"] .burst {
