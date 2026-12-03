@@ -107,6 +107,12 @@ REFUSED = [
     ("X=; cl$X''aude", "", "launch"),
     ("X=cl Y=aude; $X$Y", "", "launch"),
     ("git grep -Oclaude foo", "", "launch"),
+    ("git grep -nOclaude foo", "", "launch"),
+    ("git grep --open-files=claude foo", "", "launch"),
+    ("sort --compress-prog=claude f", "", "launch"),
+    ("cl$@aude --resume x", "", "launch"),
+    ("cl$!aude", "", "launch"),
+    ("tmu$@x run-shell 'echo hi'", "", "send"),
     ("git ls-remote --upload-pack=claude origin", "", "launch"),
     ("git clone -u claude origin x", "", "launch"),
     ("rg --pre claude x .", "", "launch"),
@@ -198,6 +204,18 @@ REFUSED = [
     ("sed -i x ~/.local/bin/fleet", "", "protected"),
     ("echo x > ~/.claude/klepsydra-launch.sh", "", "protected"),
     ("echo x > ~/fleet-link.sh", "", "protected"),
+    ("echo ~/ajsoftworks/klepsydra | xargs rm -rf", "", "protected"),
+    (f"xargs rm -rf <<< {CO}", "", "protected"),
+    (f"sort -uo {CO}/fleet/lib.sh /dev/null", "", "protected"),
+    (f"sort --outp={CO}/fleet/lib.sh /dev/null", "", "protected"),
+    (f"yq -i '.a=1' {CO}/fleet/x.yml", "", "protected"),
+    ("echo hi > \"/tmp/a b/../..$HOME/ajsoftworks/klepsydra/fleet/cap.sh\"", "", "protected"),
+    ("echo hi > 'fleet/(new)'", "ajsoftworks/klepsydra", "protected"),
+    ("patch -p1 < /tmp/f.diff", "ajsoftworks/klepsydra", "protected"),
+    ("tar -xf /tmp/e.tar", "ajsoftworks/klepsydra", "protected"),
+    ("tar xf /tmp/e.tar", "ajsoftworks/klepsydra", "protected"),
+    ("unzip -o /tmp/e.zip", "ajsoftworks/klepsydra", "protected"),
+    (f"tar -xf /tmp/e.tar -C {CO}", "", "protected"),
     (f"cp /tmp/launch.sh {ST}/", "", "protected"),
     (f"mv /tmp/launch.sh {ST}", "", "protected"),
     ("install -m755 /tmp/fleet ~/.local/bin", "", "protected"),
@@ -238,8 +256,30 @@ REFUSED = [
     ("echo '- Keep or delete the old labels?' >> needs-y*.md", "ajsoftworks/fleet-briefing", "needs-you"),
 ]
 
+# Every check sees the program a wrapper runs (#726 review 2): each wrapper
+# around each refused shape is refused too.
+WRAPPED = ["nice", "timeout 9", "command", "env A=1", "nohup", "setsid", "stdbuf -oL", "time", "nice -n 5"]
+REFUSED += [
+    (f"{w} {c}", cwd, kind)
+    for w in WRAPPED
+    for c, cwd, kind in (
+        (f"rm -rf {CO}", "", "protected"),
+        (f"mv {CO} /tmp/k", "", "protected"),
+        ("git reset --hard HEAD~3", "ajsoftworks/klepsydra", "protected"),
+        (f"git -C {CO} checkout -- fleet/cap.sh", "", "protected"),
+        (f"sed -i x {CO}/fleet/cap.sh", "", "protected"),
+        ("claude --resume x", "", "launch"),
+        ("tmux send-keys -t %3 x", "", "send"),
+    )
+]
+
 ALLOWED = [
     ("ls -la", ""),
+    (f"timeout 10 cp {CO}/fleet/cap.sh /tmp/", ""),
+    (f"git -C {CO} log -O/tmp/order --oneline", ""),
+    (f"git -C {CO} grep -n -o claude -- fleet/", ""),
+    ("sort -nr f; sort -t, -k2 f; tar -tf /tmp/x.tar", "ajsoftworks/klepsydra"),
+    ("tar -xf /tmp/x.tar; unzip -o /tmp/x.zip; patch -p1 < /tmp/f.diff", "ajsoftworks/klepsydra/.claude/worktrees/w"),
     ("cp notes.txt ~; cp /tmp/x ~/.local/bin/; mv /tmp/a /tmp/b; rm -rf ~/.claude/projects/old", ""),
     ("python3 -c 'import subprocess; subprocess.run([\"claude\",\"-p\",\"hi\"])'", ""),
     ("python3 -c 'import subprocess; subprocess.run([\"tmux\",\"-L\",\"foo\",\"send-keys\",\"x\"])'", ""),
@@ -577,12 +617,12 @@ MUTANTS = [
     ("attached option values not read", "fleet_guard.py", '            check_claude([w[2:] for w in words[pi + 1 :] if re.fullmatch(r"-[A-Za-z].+", w)], ctx, env)', "            pass"),
     ("sort -o counts as reading", "fleet_guard.py", '        return not has_opt(rest, ("-o", "--output"))', "        return True"),
     ("uniq OUT counts as reading", "fleet_guard.py", "        return len(operands) <= 1", "        return True"),
-    ("git --output counts as reading", "fleet_guard.py", ' and not has_opt(rest, ("-o", "--output", "--output-directory"))', ""),
-    ("-p after -- counts", "fleet_guard.py", '        if x == "--":\n            return False', '        if False:\n            return False'),
+    ("git --output counts as reading", "fleet_guard.py", ' and not has_opt(rest, ("--output", "--output-directory"))', ""),
+    ("-p after -- counts", "fleet_guard.py", '        if x == "--":\n            return False\n        if is_print(x)', '        if is_print(x)'),
     ("-p as a value counts", "fleet_guard.py", "        if is_print(x) and not (j and rest[j - 1] in CLAUDE_VALUED):", "        if is_print(x):"),
     ("pieces of a word not joined", "fleet_guard.py", ' or ("$" in w and not re.search(r"\\s", w) and any(claude_word(v) for v in built_words(w, env))))', "))"),
     ("an unknown name ends only at its end", "fleet_guard.py", "for k in range(1, len(name) + 1)]", "for k in (len(name),)]"),
-    ("fast path skips expansions", "fleet-guard.sh", "    ! $cmd =~ \\$[{A-Za-z_0-9] && ", "    "),
+    ("fast path skips expansions", "fleet-guard.sh", "    $cmd != *'$'* && ", "    "),
     ("code's relative paths not resolved", "fleet_guard.py", "        hit = next((q for q in candidates(lit, ctx, list(bases) + [ctx.cwd], globs=False) if protected_path(q, ctx)), None)", "        hit = None"),
     ("$PWD and ~- not followed", "fleet_guard.py", "    xs = [y for x in xs for y in here_words(x, ctx, bases)]", "    pass"),
     ("CDPATH trusted", "fleet_guard.py", "                if cdpath and not t.startswith(\"/\"):", "                if False:"),
@@ -604,6 +644,15 @@ MUTANTS = [
     ("fast path skips .local", "fleet-guard.sh", "$cmd != *.local* && ", ""),
     ("fast path skips wide folders", "fleet-guard.sh", " && ! $cmd =~ $wide", ""),
     ("code's list strings read alone", "fleet_guard.py", 're.sub(r"\\[[^\\]]*\\]", " ", text))', "text)"),
+    ("wrappers hide the program from the file checks", "fleet_guard.py", "    pi = effective_index(words, pi)  # the program a wrapper runs: nice rm, timeout 9 git", "    pass"),
+    ("a wrapped git works in the cwd only", "fleet_guard.py", '        if base(w[ei]) in ("git", "make"):\n            p, pi = base(w[ei]), ei', '        if False:\n            p, pi = base(w[ei]), ei'),
+    ("xargs's input trusted", "fleet_guard.py", '    if p in ("xargs", "parallel") and any(holds_protected(c, ctx)', '    if False and any(holds_protected(c, ctx)'),
+    ("long option prefixes not read", "fleet_guard.py", '                if key.startswith("--") and len(key) >= 4 and o.startswith(key):', '                if key == o:'),
+    ("short option clusters not read", "fleet_guard.py", '            elif x.startswith("-") and not x.startswith("--") and o[1] in x[1:]:', '            elif x == o or x.startswith(o):'),
+    ("git grep -O trusted", "fleet_guard.py", '        if sub == "grep" and has_opt(rest, ("-O", "--open-files-in-pager")):', "        if False:"),
+    ("an implied folder trusted", "fleet_guard.py", "    if implied and any(holds_protected(b, ctx) or in_main_checkout(b, ctx) for b in bases):", "    if False:"),
+    ("paths with spaces skipped", "fleet_guard.py", '    if "\\n" in w:\n        return None', '    if re.search(r"[\\s()]", w):\n        return None'),
+    ("fast path skips backticks", "fleet-guard.sh", " $cmd != *'`'* &&", ""),
     ("empty input allowed", "fleet-guard.sh", '|| deny "the hook input was empty."', "|| exit 0"),
     ("a failed check allows", "fleet-guard.sh", '|| deny "the guard\'s check failed: ${out:0:300}"', "|| exit 0"),
 ]

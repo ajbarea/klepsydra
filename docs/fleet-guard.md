@@ -48,15 +48,20 @@ whose `claude`, `tmux` and launcher record their calls, and fails when bash ran
 something the guard let through. `test_guard.py --mutate` flips each guard
 condition in turn and requires a red case.
 
-A command that builds a word at run time from pieces kept elsewhere (an
-encoding, a script file written first) is beyond any text check.
+A text check cannot reach a word spliced together at run time (a `$(...)`,
+`` `...` `` or `$@` inside it), a variable filled outside the command, an
+encoding, a script file written first, or a link or copy made to give a folder
+or a program another name. The guard holds the commands agents write to do a
+job, and refuses a program named by a variable the command does not set. A
+session working to disguise a refused command is a different threat; running
+workers as another user would meet it.
 
 ## Speed
 
 A call that names none of the guard's trigger words (`claude`, `tmux`, `send`,
-`paste`, `respawn`, `klepsydra`, `fleet`, `ajsoftworks`, `needs-you`, a glob or
-brace, a `$'...'`) and does not stand in the main checkout leaves in bash
-alone. Every other call and every file edit runs the Python check.
+`paste`, `respawn`, `klepsydra`, `fleet`, `ajsoftworks`, `needs-you`, `.local`),
+no glob, brace, `$`, backtick or backslash, no `~`, `/` or `/home` alone, and
+does not stand in a folder holding the fleet's files leaves in bash alone. Every other call and every file edit runs the Python check.
 `python3 -I fleet/guard/test_guard.py --latency` measures both paths.
 
 ## Install (AJ, once, as root)

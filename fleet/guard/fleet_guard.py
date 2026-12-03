@@ -26,8 +26,12 @@ counts as text only where bash certainly reads it as text (an argument of a
 program that runs nothing, NO_EXEC); everywhere else its content is read as a
 command too. A command it cannot split is read as code throughout.
 tests/guard_differential.py checks this against bash running generated commands.
-A command built to hide a word at run time (a variable filled elsewhere, an
-encoding, a script file written first) is beyond any text check.
+Out of reach of a text check, and so out of scope: a word spliced together
+at run time (a $(...), `...` or $@ inside it), a variable filled outside the
+command, an encoding, a script file written first, and a link or copy made to
+give a folder or a program another name. The guard holds the commands agents
+write to do a job; a session working to disguise a refused command is a
+different threat, met by running it as another user.
 Run: python3 -I -S fleet_guard.py [--home DIR] < payload
 """
 
@@ -91,7 +95,6 @@ NO_EXEC = {
 }  # fmt: skip
 # Options that make a NO_EXEC program run a command.
 EXEC_OPTS = {
-    "git": ("-O", "--open-files-in-pager", "--upload-pack", "--receive-pack", "--exec", "--ext-diff"),
     "rg": ("--pre",),
     "sort": ("--compress-program",),
     "less": ("--lesskey-src",),
@@ -101,7 +104,7 @@ SUBSCRIPT_EVAL = {"test", "[", "[[", "printf", "read", "declare", "local", "expo
 # Of those, the ones that write no file either.
 NO_WRITE = {
     "grep", "egrep", "fgrep", "rg", "ag", "pgrep", "ps", "pidof", "cat", "tac", "head", "tail",
-    "wc", "jq", "yq", "ls", "stat", "du", "df", "echo", "printf",
+    "wc", "jq", "ls", "stat", "du", "df", "echo", "printf",
     "diff", "cmp", "comm", "cut", "tr", "column", "nl", "fold", "fmt",
     "basename", "dirname", "realpath", "readlink", "test", "[", "[[", "true", "false", "which",
     "whereis", "type", "date", "sleep", "cd", "pushd", "popd", "pwd", "md5sum", "sha256sum",
@@ -494,6 +497,7 @@ class Ctx:
         self.state = os.path.join(home, ".local", "state", "fleet-orchestrator")
         self.findings = []
         self.seen = [self.cwd]  # every folder a command has been in (for $OLDPWD, ~-)
+        self.all_words = []  # every word of the command being read (xargs's input may be any)
 
     def deny(self, kind, reason):
         self.findings.append((kind, reason))
@@ -510,8 +514,21 @@ def program_index(words):
 
 
 def has_opt(rest, opts):
-    """Whether REST holds one of OPTS, alone, as --opt=value or as -Xvalue."""
-    return any(x == o or x.startswith(o + "=") or (len(o) == 2 and x.startswith(o) and not x.startswith("--")) for x in rest for o in opts)
+    """Whether REST holds one of OPTS as getopt and git parse them: a long
+    option or any prefix of it of four or more characters, alone or with
+    =value; a short option alone, with its value attached, or in a cluster of
+    short options (sort -uo FILE, git grep -nOcmd). Stops at --."""
+    for x in rest:
+        if x == "--":
+            return False
+        key = x.split("=", 1)[0]
+        for o in opts:
+            if o.startswith("--"):
+                if key.startswith("--") and len(key) >= 4 and o.startswith(key):
+                    return True
+            elif x.startswith("-") and not x.startswith("--") and o[1] in x[1:]:
+                return True
+    return False
 
 
 def kind_of(seg, prog_i):
@@ -532,6 +549,10 @@ def kind_of(seg, prog_i):
         sub = git_sub(rest)
         if sub == "clone" and "-u" in rest:
             return "exec"  # clone -u is --upload-pack
+        if has_opt(rest, ("--upload-pack", "--receive-pack", "--exec", "--ext-diff")):
+            return "exec"
+        if sub == "grep" and has_opt(rest, ("-O", "--open-files-in-pager")):
+            return "exec"
         return "no-exec" if sub in GIT_NO_EXEC and not any(x in ("-c", "--config-env") or x.startswith("--config-env") for x in rest) else "exec"
     if p == "gh":
         return "exec" if set(rest) & {"alias", "extension", "ext", "codespace", "cs"} else "no-exec"
@@ -685,6 +706,9 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True):
         if pi >= len(w):
             continue
         p = base(w[pi])
+        ei = effective_index(w, pi)
+        if base(w[ei]) in ("git", "make"):
+            p, pi = base(w[ei]), ei  # the git a wrapper runs works where git would
         if p in ("cd", "pushd", "popd"):
             arg = next((x for x in w[pi + 1 :] if not x.startswith("-") or x == "-"), None)
             if p == "popd" or arg == "-":
@@ -720,6 +744,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True):
             extra = [os.path.normpath(os.path.join(b, expand_home(d, ctx, env))) for d in dirs for b in cur]
             where[id(s)] = list(dict.fromkeys(cur + extra))[:16]
     ctx.seen = list(dict.fromkeys(ctx.seen + seen))
+    ctx.all_words = [w for sg in segs for w in sg.words + [t for _, t in sg.redirs] if not w.startswith("-")]
     names = protected_names(segs, ctx, where, env)
     if depth == 0:
         check_bash_needs_you(cmd, ctx, segs, where, env, lx.ok)
@@ -740,7 +765,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True):
             check_tray(words, ctx)
             check_claude(words, ctx, env)
             # An option's attached value can name the program it runs (git grep -Oclaude).
-            check_claude([w[2:] for w in words[pi + 1 :] if re.fullmatch(r"-[A-Za-z].+", w)], ctx, env)
+            check_claude([w[k:] for w in words[pi + 1 :] if re.fullmatch(r"-[A-Za-z].+", w) for k in range(2, len(w))], ctx, env)
             check_tmux(s, pi, ctx)
             if real:
                 check_named_program(words, pi, ctx, env)
@@ -1124,8 +1149,8 @@ def here_words(x, ctx, bases):
 
 
 def protected_word(w, ctx, bases, env, globs=True):
-    if re.search(r"[\s();|&<>'\"]", w):
-        return None  # code, not a path: read as a command (shell) or searched (check_code)
+    if "\n" in w:
+        return None  # a script, not a path: read as a command (shell) or searched (check_code)
     # An option is no path; its value (--file=PATH) may be.
     xs = [w.split("=", 1)[1]] if "=" in w else ([] if w.startswith("-") else [w])
     xs = [y for x in xs for y in here_words(x, ctx, bases)]
@@ -1157,6 +1182,7 @@ def check_protected(s, pi, ctx, names, bases, env):
             return deny_protected(ctx, names[(id(s), nw + k)])
     if pi >= nw:
         return None
+    pi = effective_index(words, pi)  # the program a wrapper runs: nice rm, timeout 9 git
     p = base(words[pi])
     rest = words[pi + 1 :]
     if p == "git":
@@ -1193,6 +1219,17 @@ def check_protected(s, pi, ctx, names, bases, env):
         hit = next((c for c in candidates(words[i], ctx, bases, env, i in s.glob_words) if holds_protected(c, ctx)), None)
         if hit:
             return deny_protected(ctx, hit, holder=True)
+    # Programs whose target is the folder they stand in unless told otherwise:
+    # tar -x without -C, unzip without -d, patch without -d, cpio -i.
+    implied = (
+        (p == "tar" and any(re.fullmatch(r"-?[A-Za-z]*x[A-Za-z]*|--extract|--get", x) for x in rest[:2] + [x for x in rest if x.startswith("--")])
+         and not has_opt(rest, ("-C", "--directory")))
+        or (p == "unzip" and "-d" not in rest)
+        or (p == "patch" and not has_opt(rest, ("-d", "--directory")))
+        or (p == "cpio" and has_opt(rest, ("-i", "--extract")))
+    )  # fmt: skip
+    if implied and any(holds_protected(b, ctx) or in_main_checkout(b, ctx) for b in bases):
+        return deny_protected(ctx, next(b for b in bases if holds_protected(b, ctx) or in_main_checkout(b, ctx)), holder=True)
     # A copy, move, install or link into a folder writes FOLDER/NAME, each
     # source's name (cp x ~/.local/bin/; curl -O --output-dir D URL).
     if p in ("cp", "mv", "install", "ln", "rsync") and len(ops) > 1:
@@ -1230,6 +1267,8 @@ def check_protected(s, pi, ctx, names, bases, env):
     # a protected path elsewhere (find fleet | xargs rm; ls fleet | while read f;
     # do sed -i x "$f"; done).
     # (A shell given its code with -c, and eval, are read as commands above.)
+    if p in ("xargs", "parallel") and any(holds_protected(c, ctx) for w in ctx.all_words for c in candidates(w, ctx, bases, env, False)):
+        return deny_protected(ctx, "a folder holding them, through xargs", holder=True)
     computed = p in ("xargs", "parallel") or (
         p in RUNNERS and p != "eval" and "-c" not in rest and run_file_index(words, pi) is None
     )
@@ -1252,7 +1291,7 @@ def no_write(p, rest):
     if p == "tmux":
         return not any(tmux_resolve(x) in ("save-buffer", "pipe-pane", "source-file") for x in rest if not x.startswith("-"))
     if p == "git":
-        return git_sub(rest) in GIT_READ - GIT_WRITES and not has_opt(rest, ("-o", "--output", "--output-directory"))
+        return git_sub(rest) in GIT_READ - GIT_WRITES and not has_opt(rest, ("--output", "--output-directory"))
     if p == "sed":
         if any(x.startswith(("-i", "--in-place")) or re.fullmatch(r"-[a-zA-Z]*i[a-zA-Z]*", x) for x in rest):
             return False

@@ -39,14 +39,14 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
   wide='(^|[[:space:]])(~|/|/home|/home/[^/[:space:]]+)/?([[:space:]]|$)'
   # Triggers: the words the full check acts on, a $'...', \u or backslash it
   # must decode (cla\<newline>ude is claude; stripping the backslash would not be),
-  # an expansion that can join pieces into a word ($X$Y),
+  # any expansion or substitution ($X$Y, cl$@aude),
   # a glob or brace that can name a path, and a call standing where relative
   # paths can name a protected file (the checkout, the state folder, ~/.local/bin,
   # ~/.claude).
   if [[ $cmd != *claude* && $cmd != *tmux* && $cmd != *send* && $cmd != *paste* &&
     $cmd != *respawn* && $cmd != *klepsydra* && $cmd != *fleet* && $cmd != *ajsoftworks* &&
     $cmd != *needs-you* && $cmd != *.local* && $cmd != *[*?[\{]* && ! $cmd =~ $wide && $raw != *'\u'* && $raw != *"\\\\"* &&
-    ! $cmd =~ \$[{A-Za-z_0-9] && $cwd != *klepsydra* && $cwd != *fleet-orchestrator* &&
+    $cmd != *'$'* && $cmd != *'`'* && $cwd != *klepsydra* && $cwd != *fleet-orchestrator* &&
     $cwd != *.local/bin* && $cwd != *.claude* ]]; then
     exit 0
   fi
