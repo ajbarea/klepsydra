@@ -937,15 +937,14 @@ def pixel(page, x, y):
 
 def clear_of_text(wall, page, lane):
     """The text around a loop card (its name, epithet, task and pill, and the
-    count in the lane's head above it) lies over none of the loop: in frames
-    across it, the decoded alpha under each text box stays near 0, so none of
-    him or his smoke is ever over it. The lane's name shares the gap every
-    figure rises into, and a still figure's hair and shadow lie over it too."""
+    lane's name and count above it, which step aside for him) lies over none
+    of the loop: in frames across it, the decoded alpha under each text box
+    stays near 0, so none of him or his smoke is ever over it."""
     got = page.evaluate("""async (lane) => {
       const v = document.querySelector('video.loop'); const card = v.closest('.card'); v.pause();
       const top = card.getBoundingClientRect().top;
       const head = lane ? [...document.querySelectorAll('.lane-head')].find((h) => { const b = h.getBoundingClientRect().bottom; return b <= top + 1 && b > top - 120; }) : null;
-      const boxes = [...card.querySelectorAll('header .name, header .epithet, header .task, header .pill'), ...(head ? head.querySelectorAll('.lane-count') : [])];
+      const boxes = [...card.querySelectorAll('header .name, header .epithet, header .task, header .pill'), ...(head ? head.querySelectorAll('.lane-name, .lane-count') : [])];
       const c = Object.assign(document.createElement('canvas'), { width: v.videoWidth, height: v.videoHeight });
       const g = c.getContext('2d', { willReadFrequently: true });
       const out = Object.fromEntries(boxes.map((b) => [b.className, 0]));
@@ -963,9 +962,56 @@ def clear_of_text(wall, page, lane):
         }
       }
       return out; }""", lane)
-    want = 5 if lane else 4
-    what = "the lane's count, " if lane else ""
+    want = 6 if lane else 4
+    what = "the lane's name and count, " if lane else ""
     wall.check(len(got) == want and max(got.values()) <= 24, f"nothing of him or his smoke over {what}the name, epithet, task or pill (alpha under each, of 255)", got)
+
+
+def idle_loop_beside(wall):
+    """#388: with Hephaestus beside another card (second in his row), his loop
+    leans only into the gap between them: every press on the neighbour's
+    controls reaches the neighbour, and none of his art lies over it."""
+    demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    sessions = demo["sessions"]
+    heph = next(s for s in sessions if s["voice"] == "am_michael")
+    heph.update(status="working", reason=None)
+    for key in ("ask", "tool"):
+        heph.pop(key, None)
+    sessions.remove(heph)
+    sessions.insert(3, heph)
+    for layout in ("E", "D"):
+        page = wall.browser.new_page(viewport={"width": 1920, "height": 2400})
+        watch(page)
+        page.add_init_script(f"try {{ localStorage.setItem('klepsydra.needs.layout', '{layout}'); }} catch {{}}")
+        page.route("**/fleet-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(demo)))
+        page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=8")
+        pick(page, ".density label:has([value=comfortable])")
+        page.wait_for_function("document.querySelector('video.loop')?.readyState >= 2 && !document.querySelector('.card.arriving')")
+        got = page.evaluate("""async () => {
+          const v = document.querySelector('video.loop'); const card = v.closest('.card'); v.pause();
+          const r = card.getBoundingClientRect();
+          const left = [...document.querySelectorAll('.card')].find((c) => { const o = c.getBoundingClientRect(); return c !== card && Math.abs(o.top - r.top) < 2 && o.right <= r.left && o.right > r.left - 40; });
+          if (!left) return { left: null };
+          const o = left.getBoundingClientRect();
+          // Presses over the neighbour's right part, its menu and pill included.
+          let astray = 0, tried = 0;
+          for (let x = o.right - 30; x < o.right - 0.5; x += 3) for (let y = o.top + 4; y < o.top + 120; y += 6) {
+            tried++; if (document.elementFromPoint(x, y)?.closest('.card') === card) astray++; // its rounded corner may miss it, never land on him
+          }
+          const c = Object.assign(document.createElement('canvas'), { width: v.videoWidth, height: v.videoHeight });
+          const g = c.getContext('2d', { willReadFrequently: true }); let alpha = 0;
+          for (const t of [0, 0.8, 1.6, 2.4]) {
+            await new Promise((res) => { v.addEventListener('seeked', res, { once: true }); v.currentTime = t; });
+            g.clearRect(0, 0, c.width, c.height); g.drawImage(v, 0, 0);
+            const vr = v.getBoundingClientRect(); const sx = c.width / vr.width;
+            const x1 = Math.ceil((o.right - vr.left) * sx);
+            if (x1 > 0) { const d = g.getImageData(0, 0, Math.min(x1, c.width), c.height).data; for (let i = 3; i < d.length; i += 4) alpha = Math.max(alpha, d[i]); }
+          }
+          return { left: left.dataset.key, astray, tried, alpha };
+        }""")
+        wall.check(got["left"] and got["tried"] > 50 and got["astray"] == 0 and got["alpha"] <= 24,
+                   f"{layout}: beside another card, every press on it reaches it and none of his art lies over it", got)
+        page.close()
 
 
 def idle_loop(wall):
@@ -985,8 +1031,8 @@ def idle_loop(wall):
     wall.check(others == 7, "every other character keeps its still figure", others)
     wall.check(not h["paused"] and h["muted"] and h["loop"] and h["src"] == "hephaestus-idle-1x.webm" and h["poster"] == "hephaestus-idle.webp"
                and not h["autoplay"] and h["preload"] == "none" and not h["figure"], "it plays muted and looping in the figure's place, started by play(), never autoplay", h)
-    wall.check(h["over"] >= 50 and h["past"] >= 20 and abs(h["vid"][0] / h["vid"][1] - 480 / 344) < 0.01,
-               "it rises over the card's top edge and leans past its left border, at the loop's own aspect", [h["over"], h["past"], h["vid"]])
+    wall.check(h["over"] >= 50 and 10 <= h["past"] <= 16 and abs(h["vid"][0] / h["vid"][1] - 480 / 344) < 0.01,
+               "it rises over the card's top edge and leans past its left border within the gap between columns, at the loop's own aspect", [h["over"], h["past"], h["vid"]])
     cast = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["idle"]
     want = [cast[0] * h["vid"][0], cast[1] * h["vid"][1]]
     # Within the band's 2 px rule, as a still figure's waves are.
@@ -5609,6 +5655,7 @@ def main() -> int:
             drawer_follows_snapshots,
             portrait_dialog,
             idle_loop,
+            idle_loop_beside,
             band_clear,
             comfortable_fits,
             arrival_once,

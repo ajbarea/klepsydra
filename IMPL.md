@@ -23,6 +23,13 @@ plus two files beside the face files, made by `scripts/idle/key.py` + `compose.p
 - Rust: `page_seen` pure + tested, change-only calls, page shown before the window on reopen.
 - A decode error mid-play is said (the video's own error event).
 
+## Round 4 (fixed)
+- The 34 px lean put the figure button 18 px into a left neighbour (a press on its menu opened
+  Heph's portrait): the button keeps the still figure's box; only the art leans, 14 px, inside the
+  gap; `idle_loop_beside` presses the neighbour and reads the art's alpha over it.
+- The lane's head steps its text aside (232 px) when its first card is a loop card.
+- PAGE_SHOWN: a resize sends only changes; close and open always send.
+
 ## Deferred findings (ledger)
 - A wall covered by other windows (not minimized) keeps playing: WebView2 tracks no occlusion.
 - Phone wall shows the poster only: phone.rs serves no webm and has no Range on assets.

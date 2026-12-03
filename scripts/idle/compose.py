@@ -29,7 +29,7 @@ W = 640 - X0
 # 14 px below the slot's top, clear of whatever sits above the card, as a still figure's does.
 OUT_W, OUT_H = 480, 344
 # Crop coordinates where the nameplate begins: smoke and embers fade out past both.
-TEXT_X, TEXT_Y = 424, 168
+TEXT_X, TEXT_Y = 394, 168
 rng = np.random.default_rng(388)
 
 

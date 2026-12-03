@@ -475,7 +475,7 @@ fn for_wall(mut v: Value) -> Value {
 pub async fn open_wall(app: AppHandle, focus: String) -> Result<(), String> {
     app.state::<Fleet>().focus(WALL, &focus);
     if let Some(wall) = app.get_webview_window(WALL) {
-        page_shown(&wall, true); // before the window: it never shows a blank page
+        page_shown(&wall, true, false); // before the window: it never shows a blank page
         wall.show().map_err(|e| e.to_string())?;
         let _ = wall.unminimize();
         let _ = wall.set_focus();
@@ -492,7 +492,7 @@ pub async fn open_wall(app: AppHandle, focus: String) -> Result<(), String> {
         tauri::WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             let _ = handle.hide();
-            page_shown(&handle, false);
+            page_shown(&handle, false, false);
         }
         // Minimized and restored, by hand, by the taskbar or by Split.
         tauri::WindowEvent::Resized(size) => {
@@ -502,7 +502,7 @@ pub async fn open_wall(app: AppHandle, focus: String) -> Result<(), String> {
                 handle.is_visible().unwrap_or(true),
                 handle.is_minimized().unwrap_or(false),
             );
-            page_shown(&handle, seen);
+            page_shown(&handle, seen, true);
         }
         _ => {}
     });
@@ -518,7 +518,9 @@ fn page_seen(width: u32, height: u32, visible: bool, minimized: bool) -> bool {
 }
 
 /// What the wall's page was last told (0 not yet, 1 shown, 2 hidden): a drag
-/// resizes the window many times a second, and only a change is sent.
+/// resizes the window many times a second, and a resize sends only a change.
+/// A close or an open always sends, so the page never stays wrong after a
+/// call that failed or raced another.
 static PAGE_SHOWN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// Tells the wall's page whether it can be seen: WebView2 does not learn it
@@ -528,9 +530,9 @@ static PAGE_SHOWN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::ne
 /// page and the page's own visibilitychange handlers rest it; Microsoft asks
 /// the host for exactly this (CoreWebView2Controller.IsVisible). WebKitGTK
 /// follows its window itself.
-fn page_shown(wall: &tauri::WebviewWindow, shown: bool) {
+fn page_shown(wall: &tauri::WebviewWindow, shown: bool, only_a_change: bool) {
     let now = if shown { 1 } else { 2 };
-    if PAGE_SHOWN.swap(now, std::sync::atomic::Ordering::Relaxed) == now {
+    if PAGE_SHOWN.swap(now, std::sync::atomic::Ordering::Relaxed) == now && only_a_change {
         return;
     }
     #[cfg(windows)]
