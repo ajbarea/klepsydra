@@ -70,7 +70,7 @@ test-cap:
 # entry, a differential against bash, and each guard condition mutated in turn.
 test-guard:
 	python3 -I fleet/guard/test_guard.py
-	for seed in 709 2 3 4242; do python3 -I fleet/guard/test_differential.py 1500 $$seed || exit 1; done
+	for seed in 709 2 3 4242 $$(date +%s); do python3 -I fleet/guard/test_differential.py 1500 $$seed || exit 1; done
 	python3 -I fleet/guard/test_guard.py --mutate
 	python3 -I fleet/guard/test_guard.py --superset
 

@@ -1,6 +1,6 @@
 #!/bin/bash
-# fleet-guard.sh: the fleet guard (#709, #705), a PreToolUse hook on Bash, Write,
-# Edit, MultiEdit and NotebookEdit in every session. Installed root-owned at
+# fleet-guard.sh: the fleet guard (#709, #705), a PreToolUse hook on Bash, Monitor,
+# Write, Edit, MultiEdit and NotebookEdit in every session. Installed root-owned at
 # /usr/local/lib/fleet-guard/ beside fleet_guard.py, and registered in
 # /etc/claude-code/managed-settings.d/50-fleet-guard.json, which no session
 # running as the user can change. fleet_guard.py says what it refuses.
@@ -56,9 +56,11 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
     exit 0
   fi
 fi
+# -W ignore -B: an interpreter warning or a bytecode write never reaches the
+# verdict (a printed warning would read as a malformed answer and refuse every call).
 py=/usr/bin/python3
 [[ -x $py ]] || deny "the guard's interpreter $py is missing."
-out=$(printf '%s' "$payload" | "$py" -I -S "$here/fleet_guard.py" "$@" 2>&1) || deny "the guard's check failed: ${out:0:300}"
+out=$(printf '%s' "$payload" | "$py" -I -S -B -W ignore "$here/fleet_guard.py" "$@" 2>&1) || deny "the guard's check failed: ${out:0:300}"
 [[ -z $out || $out == '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", '* ]] ||
   deny "the guard's check printed something it never prints: ${out:0:200}"
 [[ -n $out ]] && printf '%s\n' "$out"

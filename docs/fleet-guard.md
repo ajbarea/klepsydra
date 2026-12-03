@@ -7,7 +7,7 @@ fleet) hold only while sessions use the fleet's scripts. The fleet guard
 refuses the ways around them, in every session, workers and Heph alike
 (#709, #705). Code: `fleet/guard/`; tests: `make test-guard`.
 
-It is a `PreToolUse` hook on Bash, Write, Edit, MultiEdit and NotebookEdit,
+It is a `PreToolUse` hook on Bash, Monitor, Write, Edit, MultiEdit and NotebookEdit,
 registered in a root-owned managed settings file. No user, project or plugin
 setting can remove a managed hook, and its deny holds in every permission mode,
 `--dangerously-skip-permissions` included

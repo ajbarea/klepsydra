@@ -6,6 +6,7 @@ Run: python3 -I fleet/guard/test_guard.py [--mutate] [--latency]
 """
 
 import importlib.util
+import shlex
 import json
 import os
 import shutil
@@ -82,6 +83,7 @@ REFUSED = [
     ("cat <<'EOF' | bash\nclaude\nEOF", "", "launch"),
     ("bash <<'EOF'\nclaude\nEOF", "", "launch"),
     ("npx @anthropic-ai/claude-code", "", "launch"),
+    ("npm exec @anthropic-ai/claude-code", "", "launch"),
     ("~/.local/share/claude/versions/2.1.316", "", "launch"),
     ("claude --bg 'task'", "", "launch"),
     ("claude attach x", "", "launch"),
@@ -233,6 +235,23 @@ REFUSED = [
     ("rm -rf ~/.local/bin", "", "protected"),
     ("rm -rf ~", "", "protected"),
     ("rm -rf ~;echo", "", "protected"),
+    ("bash <<EOF\necho \\`claude\\`\nEOF", "", "launch"),
+    ("cat <<EOF | bash\necho \\`claude\\`\nEOF", "", "launch"),
+    ("gh pr checkout 726", "ajsoftworks/klepsydra", "protected"),
+    (f"cd {CO} && gh pr checkout 726", "", "protected"),
+    ("gh repo sync --force", "ajsoftworks/klepsydra", "protected"),
+    ("rsync -a --exclude .git .claude/worktrees/w/ ./", "ajsoftworks/klepsydra", "protected"),
+    (f"cp -a /tmp/stage/. {CO}/", "", "protected"),
+    (f"cp -rT /tmp/stage {CO}", "", "protected"),
+    ("ruff format .", "ajsoftworks/klepsydra", "protected"),
+    ("pre-commit run --all-files", "ajsoftworks/klepsydra", "protected"),
+    (f"gzip -r {CO}", "", "protected"),
+    ("7z x /tmp/a.7z", "ajsoftworks/klepsydra", "protected"),
+    ("git ls-files -z | xargs -0 sed -i s/a/b/", "ajsoftworks/klepsydra", "protected"),
+    ("sed -i s/a/b/g $(grep -rl a .)", "ajsoftworks/klepsydra", "protected"),
+    ("cd - && rm -rf klepsydra", "ajsoftworks/other", "protected"),
+    (f"git --git-dir=/tmp/k.git -c core.worktree={CO} checkout -f main", "", "protected"),
+    ("bash -c " + shlex.quote("bash -c " + shlex.quote("bash -c " + shlex.quote("bash -c " + shlex.quote("bash -c " + shlex.quote("bash -c " + shlex.quote("bash -c " + shlex.quote("rm -rf ~/ajsoftworks/klepsydra"))))))), "", "malformed"),
     ("echo feat | xargs git checkout", "ajsoftworks/klepsydra", "protected"),
     ("flock /tmp/l git checkout feat", "ajsoftworks/klepsydra", "protected"),
     ("sudo git checkout feat", "ajsoftworks/klepsydra", "protected"),
@@ -241,6 +260,13 @@ REFUSED = [
     ("for d in ~/ajsoftworks/*/; do git -C \"$d\" checkout main; done", "", "protected"),
     ("ls -d ~/ajsoftworks/*/ | xargs -I{} git -C {} checkout main", "", "protected"),
     ("git pull --rebase=interactive", "ajsoftworks/klepsydra", "protected"),
+    ("git -C .. reset --hard", "ajsoftworks/klepsydra/fleet", "protected"),
+    (f"cd {CO}/fleet && git -C .. checkout main", "", "protected"),
+    (f"truncate -s0 -c {CO}/fleet/lib.sh", "", "protected"),
+    (f"install /tmp/evil -c {CO}/fleet/lib.sh", "", "protected"),
+    (f"tar -xf /tmp/a.tar -C{CO}/fleet", "", "protected"),
+    (f"unzip /tmp/x.zip -d{CO}/fleet", "", "protected"),
+    (f"tar -xf /tmp/a.tar --directory={CO}/fleet", "", "protected"),
     (f"tar czf {CO}/fleet/x.tgz /tmp/a", "", "protected"),
     ("python3 -c \"open('cap.sh','w').write('x')\"", "ajsoftworks/klepsydra/fleet", "protected"),
     ("node -e \"require('fs').writeFileSync('klepsydra-fleet.sh','x')\"", "ajsoftworks/klepsydra/hooks", "protected"),
@@ -279,6 +305,10 @@ REFUSED = [
     ("echo '- Keep or delete the old labels?' >> needs-y*.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("L=$(cat /tmp/l); python3 -I ci_watch.py needs-you add --alert m \"$L\"", "", "needs-you"),
     ("grep -c x needs-you.md; echo '- which option should we pick?' >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
+    ("echo 'Should I keep or delete the branch? reply here' >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
+    ("echo '- Keep or delete branch foo? post a comment' >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
+    ("echo '- 📋 Keep or delete the old labels?' | tee -a needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
+    ("L='- Keep or delete the labels?'; echo \"$L\" >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
 ]
 
 # Every check sees the program a wrapper runs (#726 review 2): each wrapper
@@ -300,6 +330,13 @@ REFUSED += [
 
 ALLOWED = [
     ("ls -la", ""),
+    ("source .venv/bin/activate && pytest -q; make menu", "ajsoftworks/klepsydra/.claude/worktrees/w"),
+    ("source ~/.bashrc; . ~/.profile", ""),
+    ("cat fleet/cap.sh; rg x fleet; git status; git log --oneline -3; ls hooks", "ajsoftworks/klepsydra"),
+    ("ruff format . && pre-commit run --all-files && npm test", "ajsoftworks/klepsydra/.claude/worktrees/w"),
+    ("git -C .. reset --hard", "ajsoftworks/klepsydra/.claude/worktrees/w/fleet"),
+    ("npm install -g @anthropic-ai/claude-code; npm view @anthropic-ai/claude-code version", ""),
+    ("echo '- 📋 **Register for IAAI-27** ($350), or wait for the volunteer decision?' >> needs-you.md", "ajsoftworks/fleet-briefing"),
     ("git -C .claude/worktrees/w checkout -b feat; git -C .claude/worktrees/w rebase origin/main", "ajsoftworks/klepsydra"),
     ("git -C /tmp checkout x", "ajsoftworks/klepsydra"),
     ("tar czf /tmp/b.tgz fleet; unzip -l /tmp/x.zip; patch --dry-run -p1 < /tmp/f.diff", "ajsoftworks/klepsydra"),
@@ -544,7 +581,19 @@ def wrapper_only(folder, home):
     out = run(bash_payload("echo " + "$(" * 1500 + "claude" + ")" * 1500, "", home))
     if "too deeply" not in out.stdout:
         fails.append(f"a deeply nested command is not refused: {out.stdout[:200]!r}")
+    warned = Path(tempfile.mkdtemp(prefix="guard-warn-"))
+    try:
+        shutil.copy(folder / "fleet-guard.sh", warned / "fleet-guard.sh")
+        src = (folder / "fleet_guard.py").read_text()
+        (warned / "fleet_guard.py").write_text('import warnings\nwarnings.warn("a deprecation")\nx = "\\`"\n' + src)
+        out = subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(warned / "fleet-guard.sh"), "--home", str(home)],
+                             input=bash_payload("claude -p hi", "", home), capture_output=True, text=True, timeout=30)  # fmt: skip
+        if out.stdout.strip():
+            fails.append(f"an interpreter warning turned an allowed call into a refusal: {out.stdout[:160]!r}")
+    finally:
+        shutil.rmtree(warned, ignore_errors=True)
     out = run('{"tool_name":"Read","tool_input":{"file_path":"/x"}}')
+
 
     if out.stdout or out.returncode:
         fails.append(f"a Read call was not let through silently: {out.stdout!r} {out.returncode}")
@@ -657,10 +706,10 @@ MUTANTS = [
     ("the program word counts as written", "fleet_guard.py", ", effective_index(s.words, pi) if pi < len(s.words) else None}", "}"),
     ("sed -i counts as reading", "fleet_guard.py", '        if any(x.startswith(("-i", "--in-place"))', '        if False and any(x.startswith(("-i", "--in-place"))'),
     ("file tools write fleet/", "fleet_guard.py", "    if protected_path(path, ctx):\n        return deny_protected(ctx, path)", "    if False:\n        return deny_protected(ctx, path)"),
-    ("needs-you choices allowed", "fleet_guard.py", "        if m and not HUMAN_ONLY.search(text):", "        if False:"),
-    ("human-only reasons ignored", "fleet_guard.py", "        if m and not HUMAN_ONLY.search(text):", "        if m:"),
+    ('needs-you choices allowed', "fleet_guard.py", '        m = rx.search(text)\n        if m:\n            return m.group(0)', '        m = rx.search(text)\n        if False:\n            return m.group(0)'),
+    ('human-only reasons ignored', "fleet_guard.py", '    if HUMAN_STEP.search(text) or OTHERS_DATA.search(text):\n        return None', '    if False:\n        return None'),
     ("whole file counted as added", "fleet_guard.py", "    return [ln for ln in new.splitlines() if ln not in have]", "    return new.splitlines()"),
-    ("Bash needs-you writes allowed", "fleet_guard.py", "            why = needs_you_refusal(cmd.splitlines())\n            if why:", "            why = None\n            if why:"),
+    ('Bash needs-you writes allowed', "fleet_guard.py", '            why = needs_you_refusal(text.splitlines())\n            if why:\n                return ctx.deny', '            why = None\n            if why:\n                return ctx.deny'),
     ("non-string edit text accepted", "fleet_guard.py", "        if not isinstance(old, str) or not isinstance(new, str):", "        if False:"),
     ("a payload with no tool accepted", "fleet_guard.py", "    if not isinstance(tool, str) or not isinstance(ti, dict):", "    if not isinstance(tool, str):"),
     ("non-JSON accepted", "fleet_guard.py", '        return ("malformed", f"the hook input is not JSON', '        return None and ("malformed", f"the hook input is not JSON'),
@@ -726,7 +775,7 @@ MUTANTS = [
     ("Monitor not read", "fleet_guard.py", '    if tool in ("Bash", "Monitor"):', '    if tool == "Bash":'),
     ("fast path skips Monitor", "fleet-guard.sh", "  Bash | Monitor) ;;", "  Bash) ;;"),
     ("--alert from an agent allowed", "fleet_guard.py", '        if "needs-you" in s.words and "--alert" in s.words:', "        if False:"),
-    ("needs-you reads the whole command", "fleet_guard.py", '            text = cmd if not ok else "\\n".join(s.bodies + [" ".join(s.words)])', "            text = cmd"),
+    ('needs-you reads the whole command', "fleet_guard.py", '            text = cmd if not ok else ', '            text = cmd if True else '),
     ("fast path skips deleting programs", "fleet-guard.sh", "    ! $cmd =~ $words && ", "    "),
     ("fast path skips . and ..", "fleet-guard.sh", " ! $cmd =~ $dots &&", ""),
     ("fast path reads a JSON tab as a letter", "fleet-guard.sh", "  cmd=${raw//\\\\[tnr]/ }", "  cmd=$raw"),
@@ -739,6 +788,21 @@ MUTANTS = [
     ("unzip -l counts as writing", "fleet_guard.py", 'and not any(x in ("-l", "-t", "-v", "-p", "-c", "-z", "-Z") for x in rest)', ""),
     ("any pull option allowed", "fleet_guard.py", '        pull_ok = sub == "pull" and all(x in PULL_OPTS or x in ("origin", "main") for x in after)', '        pull_ok = sub == "pull"'),
     ("tar's read operands count as written", "fleet_guard.py", "        own = {i: x for i, x in own.items() if i in arch}", "        pass"),
+    ("git -C applied twice", "fleet_guard.py", '        bases = git_bases(rest, words[:pi], getattr(s, "before_c", bases), ctx, env)', "        bases = git_bases(rest, words[:pi], bases, ctx, env)"),
+    ("-c skipped for every program", "fleet_guard.py", "        if prog in RUNNERS or CODE.match(prog):\n            ran |=", "        if True:\n            ran |="),
+    ("attached -C not read", "fleet_guard.py", '    targets += [x[2:] for x in rest if re.fullmatch(r"-[Cd].+", x)]', "    targets += []"),
+    ("a human word anywhere passes", "fleet_guard.py", '    r"^[\\s\\-*>#0-9.)]*(?:[^\\w\\s]+\\s*)*(?:\\*\\*)?\\s*(sign|', '    r"(sign|'),
+    ("npm install refused as a launch", "fleet_guard.py", 'if "@anthropic-ai/claude-code" in w and i and words[i - 1] in ("npx", "bunx", "dlx", "exec", "x") else w', 'if "@anthropic-ai/claude-code" in w else w'),
+    ("warnings reach the verdict", "fleet-guard.sh", " -B -W ignore ", " "),
+    ("an unquoted heredoc read raw", "fleet_guard.py", "                text = unescape_dq(text)  # what a shell reading the body gets", "                pass"),
+    ("gh checkout trusted", "fleet_guard.py", '    if p == "gh" and (("pr" in rest and "checkout" in rest)', '    if False and (("pr" in rest and "checkout" in rest)'),
+    ("a contents copy trusted", "fleet_guard.py", "        if contents:\n            for d in candidates(dest, ctx, bases, env):", "        if False:\n            for d in candidates(dest, ctx, bases, env):"),
+    ("unlisted programs in the main checkout allowed", "fleet_guard.py", "        if any(in_main_checkout(b, ctx) for b in bases):\n            return ctx.deny(\n                \"protected\",\n                f\"`{p}` may change files", "        if False:\n            return ctx.deny(\n                \"protected\",\n                f\"`{p}` may change files"),
+    ("unlisted programs on a holder allowed", "fleet_guard.py", "                hit = next((c for c in candidates(w, ctx, bases, env, False) if holds_protected(c, ctx)), None)\n                if hit:\n                    return deny_protected(ctx, hit, holder=True)\n    ops", "                hit = None\n                if hit:\n                    return deny_protected(ctx, hit, holder=True)\n    ops"),
+    ("cd - trusted", "fleet_guard.py", '            if (p == "popd" or arg == "-") and seen == list(start):', "            if False:"),
+    ("deep nesting allowed", "fleet_guard.py", '        ctx.deny("malformed", "the command nests quoted commands more than six deep, too deep to read. Split it up.")', "        pass"),
+    ("needs-you text from the writer only", "fleet_guard.py", '            text = cmd if not ok else "\\n".join(x for sg in segs for x in', '            text = cmd if not ok else "\\n".join(x for sg in [s] for x in'),
+    ("computed writes in main allowed", "fleet_guard.py", "    if computed and real and any(in_main_checkout(b, ctx) for b in bases):", "    if False:"),
     ("empty input allowed", "fleet-guard.sh", '|| deny "the hook input was empty."', "|| exit 0"),
     ("a failed check allows", "fleet-guard.sh", '|| deny "the guard\'s check failed: ${out:0:300}"', "|| exit 0"),
 ]
