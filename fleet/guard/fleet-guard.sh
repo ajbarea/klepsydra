@@ -37,14 +37,14 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
   cmd=${cmd//[\'\"\\]/}
   cwd=klepsydra # no plain cwd string: the full check reads the input
   [[ $payload =~ \"cwd\":[[:space:]]*\"([^\"\\]*)\" ]] && cwd=${BASH_REMATCH[1]}
-  # The full check runs on: a word it acts on; a program that deletes, moves,
-  # copies or links (a folder holding the fleet's files may be its target,
+  # The full check runs on: a word it acts on; cd -, popd or OLDPWD (a folder
+  # an earlier call left); a program that deletes, moves, copies or links (a folder holding the fleet's files may be its target,
   # however it is spelled: ., .., ~user, /home); git, and fleet/lib.sh's t; an
   # expansion, substitution, glob, brace or ~; an escape it must decode (\u, an
   # escaped backslash: cla\<newline>ude is claude); a . or .. path or a bare /
   # or /home; and a call standing where a relative path can name a protected
   # file (the checkout, the state folder, ~/.local/bin, ~/.claude).
-  words='(^|[^A-Za-z0-9_.-])(rm|rmdir|mv|cp|ln|chmod|chown|chgrp|rsync|tar|unzip|patch|install|find|truncate|shred|unlink|dd|xargs|parallel|cpio|git|t)([^A-Za-z0-9_.-]|$)'
+  words='(^|[^A-Za-z0-9_.-])(rm|rmdir|mv|cp|ln|chmod|chown|chgrp|rsync|tar|unzip|patch|install|find|truncate|shred|unlink|dd|xargs|parallel|cpio|git|t|popd|OLDPWD)([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_])cd[[:space:]]+-([^A-Za-z0-9_]|$)'
   dots='(^|[^A-Za-z0-9_-])\.\.?([^A-Za-z0-9_]|$)'
   wide='(^|[[:space:];&|()<>])/(home(/[^/[:space:];&|()<>]*)?)?/?([[:space:];&|()<>]|$)'
   if [[ $cmd != *claude* && $cmd != *tmux* && $cmd != *send* && $cmd != *paste* &&

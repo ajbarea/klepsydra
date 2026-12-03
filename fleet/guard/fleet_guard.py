@@ -78,6 +78,8 @@ TMUX_REFUSED = {
     "confirm-before", "display-popup", "display-menu", "respawn-pane", "respawn-window",
     "set-hook", "bind-key", "pipe-pane", "kill-pane", "kill-window", "kill-session", "kill-server",
 }  # fmt: skip
+# Commands whose -k kills the pane or window already at the target.
+TMUX_K_KILLS = {"new-window", "move-window", "link-window", "unlink-window", "respawn-pane", "respawn-window"}
 # Names that mean tmux wherever they stand: the full names and the aliases no
 # shell or everyday word shares (source, bind, send, menu, confirm do).
 TMUX_SEND_WORDS = set(TMUX_REFUSED) | {"pasteb", "respawnp", "respawnw", "pipep"}
@@ -537,7 +539,7 @@ def claude_word(w):
     w = w.lstrip("!")  # a git alias value: !cmd runs cmd
     if base(w) in ("claude", "claude.exe"):
         return True
-    if re.search(r"/claude/versions/[^/]+$", w):
+    if re.search(r"/claude/versions/[^/]+$|@anthropic-ai/claude-code/[^/]*\.[cm]?js$", w):
         return True
     # A word with an expansion in it: any piece of it may be the program.
     return "$" in w and not re.search(r"\s", w) and "claude" in re.split(r"[^A-Za-z0-9_.-]+", w)
@@ -553,6 +555,7 @@ class Ctx:
         self.cwd = cwd or home
         self.checkout = os.path.join(home, "ajsoftworks", "klepsydra")
         self.protected = [os.path.join(self.checkout, "fleet"), os.path.join(self.checkout, "hooks")]
+        self.worktrees = os.path.join(self.checkout, ".claude", "worktrees")
         self.state = os.path.join(home, ".local", "state", "fleet-orchestrator")
         self.findings = []
         self.seen = [self.cwd]  # every folder a command has been in (for $OLDPWD, ~-)
@@ -640,8 +643,36 @@ def git_sub(rest):
 
 
 # git pull options that keep it a fast, non-interactive update from main.
-PULL_OPTS = {"--ff-only", "-q", "--quiet", "--no-edit", "--prune", "-p", "-v", "--verbose", "--no-rebase"}
+PULL_OPTS = {"--ff-only", "-q", "--quiet", "--prune", "-p", "-v", "--verbose"}
+# What git may do in the main checkout, which only follows main: read, fetch,
+# branches and worktrees (git worktree add is how work leaves it). No commit,
+# add, push, config or tag: those make main something no PR merged.
+MAIN_GIT_OK = {
+    "blame", "diff", "grep", "log", "ls-files", "rev-list", "rev-parse", "show", "status", "describe",
+    "cat-file", "for-each-ref", "merge-base", "shortlog", "name-rev", "check-ignore", "ls-remote",
+    "version", "help", "fetch", "branch", "remote", "worktree", "reflog", "range-diff", "ls-tree",
+    "show-ref", "show-branch", "whatchanged", "count-objects", "diff-tree", "diff-index", "diff-files",
+    "cherry", "verify-commit", "check-attr",
+}  # fmt: skip
 UNKNOWN_DIR = "/:unknown-folder:"  # a folder named by something the guard cannot resolve
+
+
+TEMP_DIR = "/tmp/:new-temp-folder:"  # what $(mktemp -d) makes
+
+
+def subst_words(segs, seg, idx):
+    """The words of the $(...) at word IDX of SEG."""
+    return [w for sg in segs if sg.parent is not None and sg.parent[0] is seg and sg.parent[1] == idx for w in sg.words]
+
+
+def toplevel(folder):
+    """The top of the git checkout or worktree FOLDER stands in."""
+    d = folder
+    while d not in ("/", "") and d != UNKNOWN_DIR:
+        if os.path.lexists(os.path.join(d, ".git")):
+            return d
+        d = os.path.dirname(d)
+    return UNKNOWN_DIR
 
 
 def resolve_dir(base_dir, target):
@@ -835,6 +866,8 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 idx = w.index(x)
                 inner = [sg for sg in segs if sg.parent is not None and sg.parent[0] is s and sg.parent[1] == idx]
                 ctx.filled[name] = [wd for sg in inner for wd in sg.words]
+                if ctx.filled[name][:1] == ["mktemp"]:
+                    env[name] = TEMP_DIR  # a new temp folder: no checkout's
                 env.pop(name, None)
             else:
                 env.pop(name, None)
@@ -866,14 +899,20 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 targets = [ctx.home]
             else:
                 t = expand_home(arg, ctx, env)
-                targets = [resolve_dir(b, t) for b in cur]
+                inner = subst_words(segs, s, w.index(arg)) if SUBST in arg else ctx.filled.get((re.fullmatch(r"\$\{?(\w+)\}?", t) or [None, None])[1], None)
+                if inner is not None and inner[:1] == ["mktemp"]:
+                    targets = [TEMP_DIR]
+                elif inner is not None and inner[:3] == ["git", "rev-parse", "--show-toplevel"]:
+                    targets = [toplevel(b) for b in cur]
+                else:
+                    targets = [resolve_dir(b, t) for b in cur]
                 cdpath = [x.split("=", 1)[1] for x in w[:pi] if x.startswith("CDPATH=")] + ([env["CDPATH"]] if "CDPATH" in env else [])
                 if cdpath and not t.startswith("/"):
                     # cd searches CDPATH first: any of its folders may hold the target.
                     targets += [os.path.normpath(os.path.join(expand_home(d, ctx, env), t)) for c in cdpath for d in c.split(":") if d]
                     cdpath = True
             sure = straight and not (arg not in (None, "-") and cdpath is True) and s.sep in ("", ";", "\n", "&&") and p != "popd" and arg != "-"
-            if sure and "$" not in "".join(targets) and all(os.path.isdir(t) or t in made for t in targets):
+            if sure and "$" not in "".join(targets) and all(os.path.isdir(t) or t in made or t == TEMP_DIR for t in targets):
                 cur = targets
                 chained = chained or s.sep == "&&"
             else:
@@ -969,22 +1008,26 @@ def scan_flat(text, ctx):
 
 # A file write in another language's code.
 WRITES = re.compile(
-    r"""open\([^\n]*?,\s*["'][rwax+bt]*[wax+]|write_(text|bytes)|\.write\(|os\.(remove|unlink|rename|replace|chmod)|shutil\.|"""
-    r"""unlink\(|rmtree|writeFile|appendFile|fs\.(rm|unlink|rename|write)|print\s*>|>>?\s*["']"""
+    r"""open\([^\n]*?,\s*["'][rwax+bt]*[wax+]|write_(text|bytes)|\.write\(|os\.(remove|unlink|rename|replace|chmod|truncate|"""
+    r"""symlink|link|makedirs|mkdir)|shutil\.|\bunlink\b|truncate|symlink|\.touch\(|rmtree|writeFile|appendFile|"""
+    r"""fs\.(rm|unlink|rename|write|symlink|copy)|print\s*>|>>?\s*["']|File\.(delete|write|open|rename|symlink)|"""
+    r"""FileUtils|\bopen\s*\(?\s*\w*\s*,?\s*["']\+?[>]"""
 )
-# A process start in another language's code.
-SPAWN = re.compile(r"\b(subprocess|Popen|os\.(system|exec\w*|spawn\w*|popen)|child_process|exec(Sync|File)|spawn(Sync)?|system\s*\(|qx|IO\.popen|pty\.spawn)")
+# A process start in another language's code, in call shape: the name, then
+# a ( or a quoted string (perl and ruby call system "cmd" without one).
+SPAWN = re.compile(r"""\b(subprocess\.\w+|Popen|os\.(system|exec\w*|spawn\w*|popen)|child_process|execSync|execFile|spawnSync|spawn|system|exec|qx|IO\.popen|Open3\.\w+|pty\.spawn)\s*(?=[("'])""")
 
 
 def spawn_args(text):
     """The argument text of each process start in TEXT: what follows
     subprocess.run(, os.system(, Popen(, spawnSync( and kin, up to its closing
-    parenthesis."""
+    parenthesis, or a perl or ruby system "cmd" up to the statement's end."""
     out = []
     for m in SPAWN.finditer(text):
-        k = text.find("(", m.end() - 1 if text[m.end() - 1 : m.end()] == "(" else m.end())
-        if k < 0 or k - m.end() > 40:
+        if text[m.end() : m.end() + 1] in "\"'":  # system "cmd", ... up to the statement's end
+            out.append(re.split(r"[;\n]", text[m.end() :], maxsplit=1)[0])
             continue
+        k = m.end()
         depth, j = 0, k
         while j < len(text):
             depth += {"(": 1, ")": -1}.get(text[j], 0)
@@ -1006,7 +1049,7 @@ def check_code(text, ctx, bases, depth=0, env=None):
     if SPAWN.search(text):
         # An argv built before the call (cmd = ["claude", ...]; subprocess.run(cmd)).
         lits = re.findall(r"""["']([^"'\n]*)["']""", text)
-        if any(claude_word(x) for x in lits) and not any(is_print(x) for x in lits):
+        if any(claude_word(x) for x in lits) and not any(is_print(x) or x in CLAUDE_OK_SUB for x in lits):
             check_claude(["claude"], ctx)
         if "tmux" in lits and any(x in TMUX_REFUSED or tmux_resolve(x) in TMUX_REFUSED for x in lits if x) and not (
             own_server([lits[k + 1] for k, x in enumerate(lits[:-1]) if x == "-L"]) and "-S" not in lits
@@ -1200,6 +1243,10 @@ def check_tmux(seg, pi, ctx):
         if not socket_named:
             fleet_server = True
         if not fleet_server:
+            # A #() format runs its text as a shell command on this server too.
+            for w in args[k:]:
+                for inner in re.findall(r"#\(((?:[^()]|\([^()]*\))*)\)", w):
+                    analyze(inner, ctx, 1, None, None, real=True)
             continue
         if control:
             ctx.deny(
@@ -1229,7 +1276,7 @@ def check_tmux(seg, pi, ctx):
                 return
         for j, piece in enumerate(cmd_words):
             name = tmux_resolve(piece)
-            killing = name == "new-window" and "-k" in args[k:]
+            killing = name in TMUX_K_KILLS and has_opt(args[k:], ("-k",))
             if name in TMUX_REFUSED or killing:
                 what = "kills or replaces an agent's pane" if killing or (name or "").startswith("kill") else "types into an agent's pane or runs commands there"
                 ctx.deny(
@@ -1309,8 +1356,10 @@ def realpath(p):
         return p
 
 
-def protected_path(p, ctx):
-    """Whether P (absolute) is, or reaches through a link, a protected file."""
+def protected_path(p, ctx, whole=True):
+    """Whether P (absolute) is, or reaches through a link, a protected file:
+    the main checkout's fleet/ and hooks/, an installed copy, and (WHOLE) any
+    other file of the main checkout."""
     if not p:
         return False
     real = realpath(p)
@@ -1318,6 +1367,10 @@ def protected_path(p, ctx):
         for d in ctx.protected:
             if q == d or q.startswith(d + "/"):
                 return True
+        # Any file of the main checkout (its Makefile, the statusline and themes
+        # fleet install copies, .git/hooks): it only follows main.
+        if whole and (q == ctx.checkout or q.startswith(ctx.checkout + "/")) and not (q == ctx.worktrees or q.startswith(ctx.worktrees + "/")):
+            return True
     # An installed copy by its place: a state-folder file named like a fleet
     # script, ~/.local/bin/fleet, ~/.claude/klepsydra-* (a link can be replaced
     # by a plain file).
@@ -1377,7 +1430,7 @@ def protected_names(segs, ctx, where, env):
             ran |= {i + 1 for i, x in enumerate(s.words[pi + 1 :], pi + 1) if x in ("-c", "-e", "--eval")}
         for i, w in enumerate(s.words + [t for _, t in s.redirs]):
             if i not in ran:
-                hit = protected_word(w, ctx, where.get(id(s), [ctx.cwd]), env, i in s.glob_words or i >= len(s.words))
+                hit = protected_word(w, ctx, where.get(id(s), [ctx.cwd]), env, i in s.glob_words or i >= len(s.words), target=i >= len(s.words))
                 if not hit and pi < len(s.words) and base(s.words[pi]) == "sed" and i > pi:
                     # A sed script's w command writes the file named after it (1wFILE, s/a/b/w FILE).
                     for f in re.findall(r"(?:^|[\s;{}/!$0-9])[wW]\s*([^\s;{}]+)", w):
@@ -1401,11 +1454,13 @@ def here_words(x, ctx, bases):
     return [x]
 
 
-def protected_word(w, ctx, bases, env, globs=True):
+def protected_word(w, ctx, bases, env, globs=True, target=False):
     if "\n" in w:
         return None  # a script, not a path: read as a command (shell) or searched (check_code)
-    # An option is no path; its value (--file=PATH) may be.
-    xs = [w.split("=", 1)[1]] if "=" in w else ([] if w.startswith("-") else [w])
+    # An option is no path; its value (--file=PATH, -oFILE) may be.
+    xs = [w.split("=", 1)[1]] if "=" in w else ([w[2:]] if re.fullmatch(r"-[A-Za-z][^-].*", w) else [] if w.startswith("-") else [w])
+    # A path attached to a short option inside a cluster (curl -sLo~/x, sort -uoFILE).
+    xs += [w[k:] for k in range(2, len(w)) if re.fullmatch(r"-[A-Za-z]+", w[:k]) and w[k] in "/~.$"] if re.match(r"-[A-Za-z]", w) else []
     xs = [y for x in xs for y in here_words(x, ctx, bases)]
     for x in xs:
         if "$" in expand_home(x, ctx, env):
@@ -1416,9 +1471,12 @@ def protected_word(w, ctx, bases, env, globs=True):
             if not temp and re.search(r"^\$\{?\w+\}?/(fleet|hooks)(/|$)|(^|/)klepsydra/(fleet|hooks)(/|$)|fleet-orchestrator/[^/]+\.(sh|py)$", x):
                 return x
             continue
-        hit = next((p for p in candidates(x, ctx, bases, env, globs) if protected_path(p, ctx)), None)
-        if hit:
-            return hit
+        # Any file of the main checkout counts when the word clearly names a
+        # path (a / or ., a file that exists, a redirect target): a bare word
+        # such as `stash` or `w1` is an argument, not checkout/stash.
+        for c in candidates(x, ctx, bases, env, globs):
+            if protected_path(c, ctx, whole=target or "/" in x or "." in x or os.path.lexists(c)):
+                return c
     return None
 
 
@@ -1426,9 +1484,7 @@ def in_main_checkout(path, ctx):
     if path == UNKNOWN_DIR:
         return True
     r = realpath(path)
-    return (r == ctx.checkout or r.startswith(ctx.checkout + "/")) and not r.startswith(
-        os.path.join(ctx.checkout, ".claude", "worktrees") + "/"
-    )
+    return (r == ctx.checkout or r.startswith(ctx.checkout + "/")) and not r.startswith(ctx.worktrees + "/")
 
 
 def check_protected(s, pi, ctx, names, bases, env, real=True):
@@ -1448,10 +1504,13 @@ def check_protected(s, pi, ctx, names, bases, env, real=True):
         bases = git_bases(rest, words[:pi], getattr(s, "before_c", None) or bases, ctx, env)
         # Only main reaches the main checkout: git pull [origin main], git merge
         # --ff-only origin/main; git stash list and show change nothing.
-        pull_ok = sub == "pull" and all(x in PULL_OPTS or x in ("origin", "main") for x in after)
+        # A fast-forward pull from main: --ff-only, no -c (pull.rebase, pull.ff).
+        pull_ok = sub == "pull" and "--ff-only" in after and "-c" not in rest[: rest.index(sub)] and all(
+            x in PULL_OPTS or x in ("origin", "main") for x in after
+        )
         pull_ok = pull_ok or (sub == "merge" and "--ff-only" in after and all(x.startswith("-") or x == "origin/main" for x in after))
         pull_ok = pull_ok or (sub == "stash" and after[:1] in (["list"], ["show"]))
-        if sub not in GIT_READ and not pull_ok and any(in_main_checkout(b, ctx) for b in bases):
+        if sub not in MAIN_GIT_OK and not pull_ok and any(in_main_checkout(b, ctx) for b in bases):
             return ctx.deny(
                 "protected",
                 f"`git {sub}` changes the files of the main checkout ({tilde(ctx.checkout, ctx)}), whose fleet/ and "
@@ -1476,13 +1535,25 @@ def check_protected(s, pi, ctx, names, bases, env, real=True):
         )
     if no_write(p, rest):
         return None
-    if UNKNOWN_DIR in bases and real and p not in ("git", "gh"):  # git's checkout rule is above
+    if p in ("git", "gh"):
+        # Their checkout rule is above; their words are refs and folders, and the
+        # only files they write by name are --output ones.
+        outs = [x.split("=", 1)[1] for x in rest if x.startswith(("--output=", "--output-directory="))]
+        outs += [rest[i + 1] for i, x in enumerate(rest[:-1]) if x in ("--output", "--output-directory", "-o")]
+        for o in outs:
+            hit = protected_word(o, ctx, bases, env, False, target=True)
+            if hit:
+                return deny_protected(ctx, hit)
+        return None
+    if sanctioned(p, rest, words, pi, ctx, bases, env):
+        return None  # the fleet's own commands, a script run, a shell or interpreter given code
+    if UNKNOWN_DIR in bases and real:
         return ctx.deny(
             "protected",
             f"`{p}` may change files, in a folder this command reaches at run time (a cd to $var, $(...) or {{}}), "
             "which may be the main checkout. Name the folder, or run it in a worktree.",
         )
-    if real and p not in KNOWN_WRITERS and not sanctioned(p, rest, words, pi, ctx, bases, env):
+    if real and p not in KNOWN_WRITERS:
         # An unlisted program (ruff format, pre-commit, gzip -r, 7z x) may write
         # wherever it stands or whatever it is given: not in the main checkout,
         # and not on a folder holding the fleet's files.
@@ -1686,6 +1757,9 @@ CHOICE = [
     re.compile(p, re.I)
     for p in (
         r"\b(keep|leave)\b[^.?!\n]{0,60}\bor\b[^.?!\n]{0,40}\b(delete|remove|drop|close|archive|revert)",
+        # An either-or between the fleet's own steps, with or without a "?".
+        r"\b(merge|close|keep|delete|approve|reject|rebase|revert|ship|hold|drop|land|skip|retry|wait)\w*\b[^.?!\n]{0,60}\bor\s+"
+        r"(merg|clos|keep|delet|approv|reject|rebas|revert|ship|hold|drop|land|skip|retr|wait|leav)\w*\b",
         r"\b(delete|remove|drop|close|archive|revert)\b[^.?!\n]{0,60}\bor\b[^.?!\n]{0,40}\b(keep|leave)\b",
         r"\bor\b[^.!\n]{0,80}\?",
         r"\b(which|what)\s+(one|option|approach|way|do you|would you|should)\b",
@@ -1718,7 +1792,7 @@ def choice_ask(line):
         return None
     # A human step exempts its own clause: "Sign in; then keep or delete X?" asks
     # a choice in its second clause.
-    for k, clause in enumerate(re.split(r";|\.\s|\bthen\b", text)):
+    for k, clause in enumerate(re.split(r";|:|\.\s|\bthen\b|\band\b", text)):
         if k == 0 and HUMAN_STEP.search(clause):
             continue
         for rx in CHOICE:
@@ -1821,6 +1895,16 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
                 if why:
                     return ctx.deny("needs-you", why)
                 continue
+            # A file the command copies in (cat DRAFT >> needs-you.md): its lines.
+            for sg in segs:
+                if sg.words and base(sg.words[0]) in ("cat", "tee"):
+                    for f in sg.words[1:]:
+                        for c in candidates(f, ctx, here, env, False):
+                            if os.path.basename(c) != "needs-you.md" and os.path.isfile(c) and os.path.getsize(c) < 1 << 16:
+                                with open(c, encoding="utf-8", errors="replace") as fh:
+                                    why = needs_you_refusal(fh.read().splitlines())
+                                if why:
+                                    return ctx.deny("needs-you", why)
             text = cmd if not ok else "\n".join(x for sg in segs for x in sg.bodies + [" ".join(sg.words[program_index(sg.words) + 1 :])] + [w.split("=", 1)[1] for w in sg.words if ASSIGN.match(w)])
             why = needs_you_refusal(text.splitlines())
             if why:
