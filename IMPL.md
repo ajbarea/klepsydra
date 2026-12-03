@@ -34,6 +34,11 @@ plus two files beside the face files, made by `scripts/idle/key.py` + `compose.p
 - Under 500 px of wall (one column) the pill came over the art: a narrow card keeps the still figure.
 - README/IMPL/PR sizes and file count; a unit test pins the 1x/2x cut at 1.25.
 
+## Verify pass (fixed)
+- The narrow reset of the lane's padding lost on specificity (unmirrored-parallel-guard, recurring):
+  every loop rule now sits in `@container wall (min-width: 500px)`, so nothing is undone; the style
+  test holds no loop rule outside it, idle_loop checks 440 (still, waves, lane padding 0) and 600.
+
 ## Deferred findings (ledger)
 - A wall covered by other windows (not minimized) keeps playing: WebView2 tracks no occlusion.
 - Phone wall shows the poster only: phone.rs serves no webm and has no Range on assets.

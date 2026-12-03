@@ -744,37 +744,32 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
    and embers rise over the band's empty top and past the card's edge. Its
    frames fade out at every edge but the foot and before the nameplate, and
    hold the body's shadow and the embers, so no effect runs beside the video.
-   A slim (done or dim) card and Compact keep their still portrait, and the
-   loop rests (idle.js plays only a loop on screen). */
+   A slim (done or dim) card, Compact, and a wall under 500 px (one column,
+   where the pill comes left over the art) keep their still portrait, and the
+   loop rests (idle.js plays only a loop on screen): every loop rule sits in
+   the query below, so nothing has to be undone for them. */
 video.loop { display: none; }
-/* The button keeps the still figure's box, so it never reaches a neighbouring card; only the art
-   leans past the border, 12 px of it visible, within the 16 px between columns. */
-.wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) header { --loop-left: -14px; --fig-w: calc(var(--fig) * 480 / 344); }
-.wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .figure { display: none; }
-.wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) video.loop {
-  display: block;
-  position: absolute;
-  left: calc(var(--loop-left) - var(--fig-left)); /* in the button's box */
-  bottom: 0;
-  width: var(--fig-w); /* past the button on both sides: art, not a target */
-  height: var(--fig);
-  pointer-events: none;
-}
-.wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .portrait {
-  left: calc(var(--loop-left) + var(--loop-head-x) * var(--fig-w) - var(--wall-face) / 2);
-  top: calc(var(--loop-head-y) * var(--fig) - var(--wall-face) / 2);
-}
-.wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .marks:not(:empty) { left: calc(var(--loop-left) + var(--loop-head-x) * var(--fig-w)); }
-/* A lane that starts with a loop card names itself past his art, which ends 228 px into the card. */
-.wall:not([data-density="compact"]) > .lane-head:has(+ .card.has-loop:not(.tone-done, .dim)) { padding-left: 232px; }
-/* One column under 500 px (as below): the pill comes left over the art, so a narrow card keeps
-   the still figure, the loop at rest. */
-@container wall (max-width: 499.98px) {
-  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) video.loop { display: none; }
-  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .figure { display: block; }
-  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .portrait { left: calc(var(--fig-left) + var(--head-x) * var(--fig) - var(--wall-face) / 2); top: calc(var(--head-y) * var(--fig) - var(--wall-face) / 2); }
-  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .marks:not(:empty) { left: calc(var(--fig-left) + var(--fig) / 2); }
-  .wall:not([data-density="compact"]) > .lane-head:has(+ .card.has-loop) { padding-left: 0; }
+@container wall (min-width: 500px) {
+  /* The button keeps the still figure's box, so it never reaches a neighbouring card; only the
+     art leans past the border, 12 px of it visible, within the 16 px between columns. */
+  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) header { --loop-left: -14px; --fig-w: calc(var(--fig) * 480 / 344); }
+  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .figure { display: none; }
+  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) video.loop {
+    display: block;
+    position: absolute;
+    left: calc(var(--loop-left) - var(--fig-left)); /* in the button's box */
+    bottom: 0;
+    width: var(--fig-w); /* past the button on both sides: art, not a target */
+    height: var(--fig);
+    pointer-events: none;
+  }
+  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .portrait {
+    left: calc(var(--loop-left) + var(--loop-head-x) * var(--fig-w) - var(--wall-face) / 2);
+    top: calc(var(--loop-head-y) * var(--fig) - var(--wall-face) / 2);
+  }
+  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .marks:not(:empty) { left: calc(var(--loop-left) + var(--loop-head-x) * var(--fig-w)); }
+  /* A lane that starts with a loop card names itself past his art, which ends 228 px into the card. */
+  .wall:not([data-density="compact"]) > .lane-head:has(+ .card.has-loop:not(.tone-done, .dim)) { padding-left: 232px; }
 }
 
 /* The ring: the session's background crew, one segment per subagent (solid)

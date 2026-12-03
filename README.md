@@ -989,8 +989,8 @@ top edge and leans past its left border, the forge's smoke and embers drifting
 up over the band and the wall, and returns to its first frame. It plays only
 while the card is on screen, the wall is shown and not minimized, and the card
 is not dimmed; otherwise it holds its first frame, as it does under reduced
-motion, where it never loads. A slim (done or dim) card and a card under 500 px
-keep the still figure, and Compact the round portrait; the phone wall and engines that do not draw
+motion, where it never loads. A slim (done or dim) card and a wall under 500 px
+(one column) keep the still figure, and Compact the round portrait; the phone wall and engines that do not draw
 VP9's alpha (WebKit) show the first frame. A loop
 is three files beside the character's faces (`-idle.webm` at twice the
 figure's size, `-idle-1x.webm` at its size for a 1x display, and `-idle.webp`,

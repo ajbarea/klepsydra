@@ -1130,17 +1130,30 @@ def idle_loop(wall):
     src2x = page.evaluate(LOOPS)[0]["src"]
     wall.check(src2x == "hephaestus-idle.webm", "a 2x display plays the 2x copy, a 1x one the 1x copy", src2x)
     page.close()
-    # A wall under 500 px (one column): the pill would come over the art, so the still figure stands; wider, the loop, clear of all text.
+    # A wall under 500 px (one column): the pill would come over the art, so the still figure stands, its
+    # waves on the figure's head and the lane's name in its place; wider, the loop, clear of all text.
+    figure_head = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["head"]
     for width, loop in ((440, False), (600, True)):
         page = wall.browser.new_page(viewport={"width": width, "height": 1200})
+        page.add_init_script("try { localStorage.setItem('klepsydra.needs.layout', 'D'); } catch {}")
         page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=4")
         pick(page, ".density label:has([value=comfortable])")
         page.wait_for_function("document.querySelector('video.loop') && !document.querySelector('.card.arriving')")
+        page.wait_for_timeout(SETTLE_MS)
         n = page.evaluate(LOOPS)[0]
-        wall.check(n["shown"] == loop and n["figure"] != loop, f"{width} px: {'the loop' if loop else 'the still figure'}", n)
+        geo = page.evaluate("""() => { const card = document.querySelector('.card.has-loop'); const top = card.getBoundingClientRect().top;
+          const head = [...document.querySelectorAll('.lane-head')].find((h) => { const b = h.getBoundingClientRect().bottom; return b <= top + 1 && b > top - 120; });
+          const f = card.querySelector('.look').getBoundingClientRect(); const p = card.querySelector('.portrait').getBoundingClientRect();
+          return { pad: head && getComputedStyle(head).paddingLeft, face: [p.left + p.width / 2 - f.left, p.top + p.height / 2 - f.top], fig: f.width }; }""")
         if loop:
+            wall.check(n["shown"] and not n["figure"] and not n["paused"] and geo["pad"] == "232px", f"{width} px: the loop plays, the lane's name past it", [n, geo])
             page.wait_for_function("document.querySelector('video.loop').readyState >= 2")
-            clear_of_text(wall, page, lane=False)
+            clear_of_text(wall, page, lane=True)
+        else:
+            want = [figure_head[0] * geo["fig"], figure_head[1] * geo["fig"]]
+            wall.check(not n["shown"] and n["figure"] and n["paused"] and n["t"] == 0 and geo["pad"] == "0px"
+                       and all(abs(a - b) <= 2.5 for a, b in zip(geo["face"], want)),
+                       f"{width} px: the still figure, the loop at rest, the waves on the figure's head, the lane's name in its place", [n, geo, want])
         page.close()
     # Compact: the round portrait, the loop at rest.
     page = wall.open(1920, 1000, 16)
