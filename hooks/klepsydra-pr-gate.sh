@@ -604,6 +604,14 @@ def git_long(sub, key):
     return hits[0] if len(hits) == 1 else key
 
 
+def xargs_unread(moves, before):
+    """MOVES as unreadable when xargs runs them (BEFORE: the words ahead of the command):
+    it fills in the name, whatever its -I placeholder, also inside an sh -c script."""
+    if any(os.path.basename(w) == "xargs" for w in before):
+        return [(d, None, UNREAD["branch"]) for d, _, _ in moves]
+    return moves
+
+
 def may_move(words):
     """Whether WORDS (git's arguments) name checkout or switch with a force-create word."""
     return bool({"checkout", "switch"} & set(words)) and any(FORCE_ARG.match(w) for w in words)
@@ -747,10 +755,7 @@ def walk_git(s, cwd, kind="push", depth=0):
                         # env -C DIR / sudo -D DIR git push: the wrapper moves git's folder.
                         found.append((d, why or ("a wrapper (env -C, sudo -D) moves git's folder past the push guard" if moved else None)))
                 else:
-                    moves = git_branch_move(args, cur)
-                    if any(os.path.basename(w) == "xargs" for w in c[:i]):  # any -I placeholder
-                        moves = [(d, None, UNREAD["branch"]) for d, _, _ in moves]
-                    found.extend(moves)
+                    found.extend(xargs_unread(git_branch_move(args, cur), c[:i]))
             elif word == "find":
                 # find ... -exec git ... \; runs git in each place it finds (-execdir: there).
                 for k, a in enumerate(args):
@@ -765,7 +770,8 @@ def walk_git(s, cwd, kind="push", depth=0):
             elif depth < 4 and word in SHELLS:
                 how, text = shell_script(args)
                 if how == "c":
-                    found.extend(walk_git(text, cur, kind, depth + 1))
+                    inner = walk_git(text, cur, kind, depth + 1)
+                    found.extend(inner if kind == "push" else xargs_unread(inner, c[:i]))
                 elif how == "stdin":
                     bodies = [t for k, t in scripts if at <= k]
                     if bodies:
