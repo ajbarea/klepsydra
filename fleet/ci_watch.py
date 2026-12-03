@@ -40,6 +40,7 @@ import time
 import threading
 import tomllib
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -187,18 +188,6 @@ RUN_FIELDS = (
     "updated_at",
     "html_url",
 )
-
-
-def slim_comments(body: list) -> list[dict]:
-    """Keep only author login, association, and timestamp from PR comments."""
-    return [
-        {
-            "user": ((c.get("user") or {}).get("login") or ""),
-            "assoc": c.get("author_association") or "",
-            "at": c.get("created_at") or "",
-        }
-        for c in body
-    ]
 
 
 IN_FLIGHT = frozenset({"queued", "in_progress", "waiting", "pending", "requested"})
@@ -801,7 +790,7 @@ def route(run: dict) -> dict:
         run_id=run["run_id"],
         to=name or "heph",
     )
-    return {"to": name or "heph", "at": int(time.time()), "sha": run.get("sha")}
+    return {"to": name or "heph", "at": int(time.time())}
 
 
 def drop_inbox(repo: str, run_id: object) -> None:
@@ -987,7 +976,8 @@ def backlog_is_complete(backlog: dict) -> bool:
 
 
 def routed_in_queue(repo: str, item: dict) -> bool:
-    """True when fleet-briefing queue.md names this run id, PR, or branch."""
+    """True when a line of fleet-briefing queue.md not marked done (✅) names this
+    run id, PR, or branch."""
     if not BACKLOG_QUEUE.exists():
         return False
     try:
@@ -1012,7 +1002,7 @@ def routed_in_queue(repo: str, item: dict) -> bool:
         else None
     )
     for line in lines:
-        if not line.strip():
+        if not line.strip() or "✅" in line:
             continue
         if (
             (run_pat and run_pat.search(line))
@@ -1024,7 +1014,8 @@ def routed_in_queue(repo: str, item: dict) -> bool:
 
 
 def routed_by_comment(user: str, repo: str, item: dict, gh: GitHub | None) -> bool:
-    """True when the PR has an owner/orchestrator comment newer than the red run."""
+    """True when the PR has an owner comment newer than the red run (asked once per
+    red, so not kept in the ETag cache; `since` keeps a long thread's newest page)."""
     pr = item.get("pr")
     if gh is None or not pr or not user:
         return False
@@ -1032,18 +1023,18 @@ def routed_by_comment(user: str, repo: str, item: dict, gh: GitHub | None) -> bo
     if run_at is None:
         return False
     try:
+        since = urllib.parse.quote(str(item.get("at")), safe="")
         comments = gh.get(
-            f"/repos/{user}/{repo}/issues/{pr}/comments?per_page=100",
-            keep=slim_comments,
+            f"/repos/{user}/{repo}/issues/{pr}/comments?since={since}&per_page=100"
         )
     except Exception:  # noqa: BLE001 — comment fetch error must not block watch
         return False
     for c in comments:
         is_owner = (
-            c.get("user", "").lower() == user.lower()
-            or c.get("assoc") == "OWNER"
+            ((c.get("user") or {}).get("login") or "").lower() == user.lower()
+            or c.get("author_association") == "OWNER"
         )
-        c_at = epoch(c.get("at"))
+        c_at = epoch(c.get("created_at"))
         if is_owner and c_at is not None and c_at > run_at:
             return True
     return False
@@ -1079,25 +1070,9 @@ def route_and_escalate(
     if (
         "routed" in k
         and not k.get("queued")
-        and item.get("sha")
-        and k["routed"].get("sha")
-        and item["sha"] != k["routed"]["sha"]
-    ):
-        # A new head SHA on the branch resets the 30-minute escalation clock.
-        k["routed"] = {
-            "to": k["routed"]["to"],
-            "at": int(time.time()),
-            "sha": item["sha"],
-        }
-        k.pop("escalated", None)
-        k.pop("routed_noted", None)
-        save_known()
-    if (
-        "routed" in k
-        and not k.get("queued")
         and time.time() - k["routed"]["at"] >= ESCALATE_S
     ):
-        if is_routed(user, repo, item, gh):
+        if k.get("routed_noted") or is_routed(user, repo, item, gh):
             if not k.get("routed_noted"):
                 event(
                     logging.INFO,

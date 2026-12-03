@@ -2095,24 +2095,44 @@ class RoutedAndInFlight(unittest.TestCase):
         self.assertNotIn("ci:r:5", (TMP / "q.md").read_text())
         self.assertFalse(any(a["kind"] == "escalate" for a in self._alerts()))
 
-    def test_newer_head_sha_resets_escalation_clock(self):
+    def test_a_done_queue_line_is_not_routing(self):
+        self.bq.write_text("- ✅ **r#4 fix**: merged yesterday\n")
         known = {}
-        gh1 = Fake(
+        gh = Fake(
             [run(5, branch="fix/one", sha="p1", at="2026-11-24T19:00:00Z")],
             pulls=[pr(4, "p1", branch="fix/one")],
         )
         with mock.patch.object(ci_watch, "ESCALATE_S", 1800):
-            ci_watch.poll("o", ["r"], gh1, known)
-            known["r:5"]["routed"]["at"] -= 3600
-            gh2 = Fake(
-                [run(5, branch="fix/one", sha="p2", at="2026-11-24T19:30:00Z")],
-                pulls=[pr(4, "p2", branch="fix/one")],
-            )
-            ci_watch.poll("o", ["r"], gh2, known)
-        self.assertEqual(known["r:5"]["routed"]["sha"], "p2")
-        self.assertLess(time.time() - known["r:5"]["routed"]["at"], 60)
+            ci_watch.poll("o", ["r"], gh, known)
+            known["r:5"]["routed"]["at"] -= 1801
+            ci_watch.poll("o", ["r"], gh, known)
+        self.assertIn("escalated", known["r:5"])
+        self.assertIn("ci:r:5", (TMP / "q.md").read_text())
+
+    def test_a_routed_red_asks_for_its_comments_once_since_the_run(self):
+        known = {}
+        gh = Fake(
+            [run(5, branch="fix/one", sha="p1", at="2026-11-24T19:00:00Z")],
+            pulls=[pr(4, "p1", branch="fix/one")],
+            comments={
+                4: [
+                    {
+                        "user": {"login": "o"},
+                        "author_association": "OWNER",
+                        "created_at": "2026-11-24T19:05:00Z",
+                    }
+                ]
+            },
+        )
+        with mock.patch.object(ci_watch, "ESCALATE_S", 1800):
+            ci_watch.poll("o", ["r"], gh, known)
+            known["r:5"]["routed"]["at"] -= 1801
+            for _ in range(3):
+                ci_watch.poll("o", ["r"], gh, known)
+        asked = [c for c in gh.calls if "/issues/4/comments" in c]
+        self.assertEqual(len(asked), 1, asked)
+        self.assertIn("since=2026-11-24T19%3A00%3A00Z", asked[0])
         self.assertNotIn("escalated", known["r:5"])
-        self.assertNotIn("ci:r:5", (TMP / "q.md").read_text())
 
     def test_queued_run_on_main_marks_fix_in_flight_not_red(self):
         known = {}
