@@ -168,6 +168,27 @@ gw -C "$work/gmany" worktree add -q --detach "$work/realparent/wtx" && stagey "$
 check "refuses a live worktree reached through a symlinked parent" "$(verdict klepsydra-build "$work/linkparent/wtx")" 2
 stagey "$work/noback"
 check "refuses a worktree whose repository lost its pointer back" "$(verdict klepsydra-build "$work/noback")" 2
+# Every shape of a live worktree's back-pointer (<gitdir>/gitdir) refuses: absolute,
+# relative to the repository's folder (git 2.48's worktree.useRelativePaths), empty,
+# or missing; and a live worktree git cannot read (its commondir gone) refuses too.
+backptr() { # NAME CONTENT|@REL@|-: a live worktree whose back-pointer holds CONTENT, the relative path, or none
+  local wt=$work/bp-$1 admin
+  gw -C "$work/gmany" worktree add -q --detach "$wt" && stagey "$wt"
+  admin=$(gw -C "$wt" rev-parse --path-format=absolute --git-dir)
+  case $2 in
+    -) rm -f -- "$admin/gitdir" ;;
+    @REL@) realpath --relative-to="$admin" "$wt/.git" >"$admin/gitdir" ;;
+    *) printf '%s\n' "$2" >"$admin/gitdir" ;;
+  esac
+  ( cd / && verdict klepsydra-build "$wt" )
+}
+check "refuses a live worktree whose back-pointer is absolute" "$(backptr abs "$work/bp-abs/.git")" 2
+check "refuses a live worktree whose back-pointer is relative" "$(backptr rel @REL@)" 2
+check "refuses a live worktree whose back-pointer is empty" "$(backptr empty "")" 2
+check "refuses a live worktree whose back-pointer is missing" "$(backptr none -)" 2
+gw -C "$work/gmany" worktree add -q --detach "$work/unreadable" && stagey "$work/unreadable"
+mv "$work/gmany/.git/worktrees/unreadable/commondir" "$work/unreadable-commondir"
+check "refuses a live worktree git cannot read" "$(verdict klepsydra-build "$work/unreadable")" 2
 # With no git to ask whether a .git file is a live worktree, the stage is refused.
 mkdir -p "$work/nogit"
 for tool in ls realpath; do ln -s "$(command -v "$tool")" "$work/nogit/$tool"; done

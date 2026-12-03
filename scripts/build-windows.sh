@@ -32,6 +32,7 @@ check_stage() {
   # git shows it belongs elsewhere, so that one is a stage.
   if is_checkout "$dir"; then
     echo "$dir is a git checkout, or git cannot say it is not; refusing to mirror into it." >&2
+    echo "If it is an old stage, delete its .git file and run the build again." >&2
     return 2
   fi
 }
@@ -57,6 +58,9 @@ is_checkout() { # DIR
   # (its own, separate or a submodule's) has no such file, so it refuses here.
   gd=${out%%$'\n'*}
   back=$(cat -- "$gd/gitdir" 2>/dev/null) || return 0
+  [[ -n $back ]] || return 0
+  # Relative since git 2.48's worktree.useRelativePaths: from the repository's folder.
+  [[ $back == /* ]] || back=$gd/$back
   [[ $back -ef $dir/.git ]]
 }
 
