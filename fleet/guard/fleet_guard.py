@@ -127,7 +127,7 @@ KEYWORDS = {
 # Destructive programs: one naming a folder that holds a protected path is refused.
 DESTRUCTIVE = {
     "rm", "rmdir", "mv", "rsync", "chmod", "chown", "chgrp", "ln", "unlink", "shred",
-    "truncate", "cp", "tar", "unzip", "cpio", "patch", "install", "find",
+    "truncate", "cp", "tar", "unzip", "cpio", "patch", "install", "find", "unlink",
 }  # fmt: skip
 GIT_READ = {
     "blame", "diff", "grep", "log", "ls-files", "rev-list", "rev-parse", "show", "status",
@@ -588,10 +588,11 @@ def effective_program(words, pi):
     return base(words[i]) if i < len(words) else ""
 
 
-def analyze(cmd, ctx, depth=0, start=None, env=None):
+def analyze(cmd, ctx, depth=0, start=None, env=None, real=True):
     """Every finding for Bash command CMD, into ctx.findings. START: the folders
     it may stand in (the call's cwd at the top); ENV: the variables an outer
-    command set."""
+    command set. REAL: CMD is a command something runs (the call itself, code a
+    shell or wrapper is given), not a word read as one only to over-approximate."""
     start = list(start or [ctx.cwd])
     env = dict(env or {})
     if depth > 6:
@@ -734,23 +735,26 @@ def analyze(cmd, ctx, depth=0, start=None, env=None):
             if ASSIGN.match(w) or (not free and "=" in w):
                 val = w.split("=", 1)[1]
                 if val.strip():
-                    analyze(val, ctx, depth + 1, here, env)
+                    analyze(val, ctx, depth + 1, here, env, real=False)
         if not free:
             check_tray(words, ctx)
             check_claude(words, ctx, env)
             # An option's attached value can name the program it runs (git grep -Oclaude).
             check_claude([w[2:] for w in words[pi + 1 :] if re.fullmatch(r"-[A-Za-z].+", w)], ctx, env)
             check_tmux(s, pi, ctx)
+            if real:
+                check_named_program(words, pi, ctx, env)
             texts = [w for w in words[pi + 1 :] + [t for _, t in s.redirs] if re.search(r"[\s;&|()<>$`'\"\\]", w)]
             texts = [t for t in dict.fromkeys(texts + s.bodies) if t.strip() and t.strip() != cmd.strip()]
             if CODE.match(effective_program(words, pi)):
                 for text in texts:
-                    check_code(text, ctx, here)
+                    check_code(text, ctx, here, depth, env)
             else:
                 # Each word's value may itself be a command (bash -c 'cl'\''aude'),
                 # and so may a heredoc's body (bash <<EOF).
+                runs = effective_program(words, pi) in RUNNERS  # a shell given code
                 for text in texts:
-                    analyze(text, ctx, depth + 1, here, env)
+                    analyze(text, ctx, depth + 1, here, env, real=runs)
         check_protected(s, pi, ctx, names, here, env)
 
 
@@ -770,7 +774,6 @@ def scan_flat(text, ctx):
         ctx.deny("send", "this holds `tmux` and a command that types into a pane, nested too deeply to read which server it reaches. Send to an agent with: fleet send PANE TEXT.")
 
 
-CLAUDE_LITERAL = re.compile(r"""["'][ \t]*(?:[^"'\s]*/)?claude(?:\.exe)?(?:[ \t][^"'\n]*)?["']""")
 
 
 # A file write in another language's code.
@@ -782,27 +785,19 @@ WRITES = re.compile(
 SPAWN = re.compile(r"\b(subprocess|Popen|os\.(system|exec\w*|spawn\w*|popen)|child_process|exec(Sync|File)|spawn(Sync)?|system\s*\(|qx|IO\.popen|pty\.spawn)")
 
 
-def check_code(text, ctx, bases):
-    """Another language's code (python3 -c, node -e, a heredoc for them): with a
-    process start in it, a string that starts claude with no -p near it, a tmux send, or the text of
-    a protected path (in the main checkout, a relative fleet/ or hooks/ too)."""
-    spawns = SPAWN.search(text)
-    for m in CLAUDE_LITERAL.finditer(text if spawns else ""):
-        # -p counts inside the string or in the same call's arguments only.
-        close = min([k for k in (text.find(")", m.end()), text.find("]", m.end())) if k >= 0] or [len(text)])
-        near = text[m.start() : close]
-        if not re.search(r"(^|[\s\"',\[])(-p|--print)\b", near) and not re.search(
-            r"claude(?:\.exe)?[\"']?\s*[,\s]\s*[\"']?(" + "|".join(re.escape(x) for x in CLAUDE_OK_SUB) + r")\b", near
-        ):
-            check_claude(["claude"], ctx)
-            break
-    if re.search(r"\btmux\b", text) and any(re.search(r"\b" + re.escape(w) + r"\b", text) for w in TMUX_SEND_WORDS):
-        socks = re.findall(r"""-L["']?\s*,?\s*["']?([A-Za-z0-9_.$-]+)""", text)
-        if not own_server(socks) or re.search(r"""["']-S["']|-S\s""", text):
-            ctx.deny("send", "this code runs a tmux command that types into a pane on the fleet's tmux server. Send to an agent with: fleet send PANE TEXT; for a smoke test use tmux -L NAME.")
+def check_code(text, ctx, bases, depth=0, env=None):
+    """Another language's code (python3 -c, node -e, a heredoc for them). With a
+    process start in it, each string and each list of strings (an argv) is
+    read as a shell command, call by call. With a file write in it, a string
+    that is a path is resolved from every folder the code may run in."""
+    if SPAWN.search(text):
+        lists = [" ".join(re.findall(r"""["']([^"'\n]*)["']""", m)) for m in re.findall(r"\[([^\]]*)\]", text)]
+        # A string outside a list is a whole command (os.system, shell=True).
+        strings = re.findall(r"""["']([^"'\n]*)["']""", re.sub(r"\[[^\]]*\]", " ", text))
+        for cmd in dict.fromkeys(x for x in lists + strings if x.strip()):
+            analyze(cmd, ctx, depth + 1, bases, env, real=False)
     if not WRITES.search(text):
         return
-    # A string that is a path, resolved from every folder the code may run in.
     for lit in re.findall(r"""["']([^"'\n]*/[^"'\n]*|fleet|hooks)["']""", text):
         hit = next((q for q in candidates(lit, ctx, list(bases) + [ctx.cwd], globs=False) if protected_path(q, ctx)), None)
         if hit:
@@ -817,6 +812,8 @@ CLAUDE_VALUED = {
     "--permission-prompt-tool", "--plugin-dir", "--plugin-url", "--remote-control-session-name-prefix",
     "--session-id", "--setting-sources", "--settings", "--system-prompt", "--system-prompt-snapshot",
     "-r", "--resume", "--from-pr", "--cloud", "--teleport", "--remote-control", "--prompt-suggestions", "-d", "--debug",
+    "--add-dir", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--mcp-config",
+    "--tools", "--betas", "--file",
 }  # fmt: skip
 
 
@@ -850,6 +847,27 @@ def built_words(w, env):
             nxt += [v[: m.start()] + name[k:] + v[m.end() :] for k in range(1, len(name) + 1)]
         out = nxt[:64]
     return out
+
+
+# Variables whose value the guard knows without the command setting them.
+FIXED_VARS = {"HOME", "PWD", "OLDPWD", "USER", "TMPDIR"}
+
+
+def check_named_program(words, pi, ctx, env):
+    """A program word built from a variable or expansion this command does not
+    fix ($x after a loop, printf -v or read; ${EDITOR:-vi}; $X"aude"): the guard
+    cannot see what runs, so it is refused."""
+    for i in {pi, effective_index(words, pi)}:
+        w = words[i] if i < len(words) else ""
+        if "$" not in w:
+            continue
+        refs = re.findall(r"\$\{?([A-Za-z_]\w*|[0-9@*#?$!-])", w)
+        if [r for r in refs if r not in (env or {}) and r not in FIXED_VARS]:
+            return ctx.deny(
+                "launch",
+                f"this runs a program named by an expansion the command does not fix ({w[:60]}), so the guard "
+                "cannot see what runs. Name the program, or set the variable in the same command before it.",
+            )
 
 
 def check_claude(words, ctx, env=None):
@@ -1042,14 +1060,14 @@ def protected_path(p, ctx):
 
 
 def holds_protected(p, ctx):
-    """Whether P (absolute) is a folder that holds a protected path, from
-    ~/ajsoftworks down (a wider folder is beyond what this guard watches)."""
-    top = os.path.join(ctx.home, "ajsoftworks")
+    """Whether P (absolute) is a folder that holds a protected path: the main
+    checkout's fleet/ and hooks/ or the installed copies (the state folder,
+    ~/.local/bin, ~/.claude)."""
+    held = ctx.protected + [ctx.checkout, ctx.state, os.path.join(ctx.home, ".local", "bin"), os.path.join(ctx.home, ".claude")]
     for q in {p.rstrip("/") or "/", realpath(p).rstrip("/") or "/"}:
-        if q == top or q.startswith(top + "/"):
-            for d in ctx.protected + [ctx.checkout]:
-                if d == q or d.startswith(q + "/"):
-                    return True
+        for d in held:
+            if d == q or d.startswith(q.rstrip("/") + "/"):
+                return True
     return False
 
 
@@ -1157,14 +1175,44 @@ def check_protected(s, pi, ctx, names, bases, env):
                 "(git worktree add .claude/worktrees/NAME -b BRANCH origin/main) and land the change by PR; "
                 "`git pull` in the main checkout then brings it in.",
             )
+    if (p == "install.sh" or (p == "fleet" and rest[:1] == ["install"]) or (run_file_index(words, pi) is not None and base(words[run_file_index(words, pi)]) == "install.sh")) and "--force" in rest:
+        return ctx.deny(
+            "protected",
+            "`install --force` installs the fleet from a worktree, putting code no PR merged in place of the "
+            "installed copies. Merge the change, `git pull` in the main checkout, then `fleet install` there.",
+        )
     if no_write(p, rest):
         return None
-    if p in DESTRUCTIVE:
-        for w in rest:
-            if not w.startswith("-"):
-                hit = next((c for c in candidates(w, ctx, bases, env) if holds_protected(c, ctx)), None)
-                if hit:
-                    return deny_protected(ctx, hit, holder=True)
+    ops = [i for i in range(pi + 1, nw) if not words[i].startswith("-")]
+    # A destructive program on a folder holding protected files: every operand
+    # of rm and kin, mv's sources, rsync's destination with --delete.
+    held = ops if p in DESTRUCTIVE - {"mv", "rsync", "cp", "install", "ln"} else []
+    held = ops[:-1] if p == "mv" else held
+    held = ops[-1:] if p == "rsync" and any(x.startswith("--delete") for x in rest) else held
+    for i in held:
+        hit = next((c for c in candidates(words[i], ctx, bases, env, i in s.glob_words) if holds_protected(c, ctx)), None)
+        if hit:
+            return deny_protected(ctx, hit, holder=True)
+    # A copy, move, install or link into a folder writes FOLDER/NAME, each
+    # source's name (cp x ~/.local/bin/; curl -O --output-dir D URL).
+    if p in ("cp", "mv", "install", "ln", "rsync") and len(ops) > 1:
+        tdir = [words[i + 1] for i in range(pi + 1, nw - 1) if words[i] in ("-t", "--target-directory")]
+        tdir += [x.split("=", 1)[1] for x in rest if x.startswith("--target-directory=")]
+        dest, srcs = (tdir[0], [words[i] for i in ops]) if tdir else (words[ops[-1]], [words[i] for i in ops[:-1]])
+        for d in candidates(dest, ctx, bases, env):
+            if os.path.isdir(d) or dest.endswith("/"):
+                for src in srcs:
+                    q = os.path.join(d, os.path.basename(src.rstrip("/")))
+                    if protected_path(q, ctx):
+                        return deny_protected(ctx, q)
+    if p in ("curl", "wget"):
+        dirs = [words[i + 1] for i in range(pi + 1, nw - 1) if words[i] in ("--output-dir", "-P", "--directory-prefix")]
+        dirs += [x.split("=", 1)[1] for x in rest if x.startswith(("--output-dir=", "--directory-prefix="))]
+        dirs += [x[2:] for x in rest if x.startswith("-P") and len(x) > 2]
+        for d in dirs:
+            for c in candidates(d, ctx, bases, env):
+                if holds_protected(c, ctx):
+                    return deny_protected(ctx, c, holder=True)
     own = {i: x for (sid, i), x in names.items() if sid == id(s) and i < nw}
     # A link to a protected file, hard or symbolic, makes it writable through a
     # name the guard may not see (ln, cp -l, cp -s): any operand counts.
@@ -1172,7 +1220,6 @@ def check_protected(s, pi, ctx, names, bases, env):
     if p in ("cp", "install", "rsync") and not hard:
         # These write only their destination: the last operand, or -t DIR (a
         # hard link, ln or cp -l, makes the source writable through the link).
-        ops = [i for i in range(pi + 1, nw) if not words[i].startswith("-")]
         dest = {i + 1 for i in range(pi + 1, nw - 1) if words[i] in ("-t", "--target-directory")}
         dest |= {i for i in range(pi + 1, nw) if words[i].startswith("--target-directory=")}
         dest = dest or set(ops[-1:])

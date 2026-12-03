@@ -502,7 +502,7 @@ needs_you() { # add TEXT [MARK] | drop [MARK]: MARK names the line (MARK, the id
   local mark
   if [[ $1 == add ]]; then
     mark=${3:-$MARK}
-    FLEET_QUEUE=$NEEDS_YOU python3 -I "$here/ci_watch.py" needs-you add "$mark" "$2" 2>/dev/null ||
+    FLEET_QUEUE=$NEEDS_YOU python3 -I "$here/ci_watch.py" needs-you add --alert "$mark" "$2" 2>/dev/null ||
       { flog WARN "needs-you line not written" path="$NEEDS_YOU" mark="$mark"; return 1; }
   else
     mark=${2:-$MARK}

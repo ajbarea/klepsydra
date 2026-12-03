@@ -663,6 +663,11 @@ class Poll(unittest.TestCase):
             ci_watch.add_line("- Send Ben the deck, or wait for his split?", "m:3"),
             "a choice that names a step only AJ takes stays",
         )
+        # keepalive's alerts ask nothing: `needs-you add --alert` skips the gate.
+        line = "- Fleet orchestrator down: which engine, agy or Copilot?"
+        self.assertEqual(ci_watch.main(["x", "needs-you", "add", "m:4", line]), 1)
+        self.assertEqual(ci_watch.main(["x", "needs-you", "add", "--alert", "m:4", line]), 0)
+        self.assertIn("m:4", (TMP / "q.md").read_text())
 
     def test_dependabots_reds_wait_for_the_morning(self):
         for pulls, actor in (

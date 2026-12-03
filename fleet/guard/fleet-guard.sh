@@ -35,6 +35,8 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
   cmd=${raw//[\'\"\\]/}
   cwd=klepsydra # no plain cwd string: the full check reads the input
   [[ $payload =~ \"cwd\":[[:space:]]*\"([^\"\\]*)\" ]] && cwd=${BASH_REMATCH[1]}
+  # A word that names a folder holding the fleet's files: ~, /, /home.
+  wide='(^|[[:space:]])(~|/|/home|/home/[^/[:space:]]+)/?([[:space:]]|$)'
   # Triggers: the words the full check acts on, a $'...', \u or backslash it
   # must decode (cla\<newline>ude is claude; stripping the backslash would not be),
   # an expansion that can join pieces into a word ($X$Y),
@@ -43,7 +45,7 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
   # ~/.claude).
   if [[ $cmd != *claude* && $cmd != *tmux* && $cmd != *send* && $cmd != *paste* &&
     $cmd != *respawn* && $cmd != *klepsydra* && $cmd != *fleet* && $cmd != *ajsoftworks* &&
-    $cmd != *needs-you* && $cmd != *[*?[\{]* && $raw != *'\u'* && $raw != *"\\\\"* &&
+    $cmd != *needs-you* && $cmd != *.local* && $cmd != *[*?[\{]* && ! $cmd =~ $wide && $raw != *'\u'* && $raw != *"\\\\"* &&
     ! $cmd =~ \$[{A-Za-z_0-9] && $cwd != *klepsydra* && $cwd != *fleet-orchestrator* &&
     $cwd != *.local/bin* && $cwd != *.claude* ]]; then
     exit 0
