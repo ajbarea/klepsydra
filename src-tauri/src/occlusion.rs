@@ -8,9 +8,10 @@
 //! follows Chromium's own Windows occlusion tracker: a window covers what lies
 //! under its rectangle when it is visible, not minimized, not cloaked, not
 //! click-through, not a tool window (the taskbar aside), not a popup (the
-//! taskbar, Chromium's windows, a popup with a title bar and a foreground
-//! full-screen game or video aside), and fully opaque; the wall is covered when those windows, front to
-//! back down to the wall, leave none of its page on any monitor.
+//! taskbar, Chromium's windows, a popup with a title bar, and a full-screen
+//! popup with the keyboard that composition does not draw, a game or video,
+//! aside), and fully opaque; the wall is covered when those windows, front
+//! to back down to the wall, leave none of its page on any monitor.
 //!
 //! A move or resize in progress and a call that fails count as seen. A window
 //! drawn by composition that is translucent (an acrylic terminal) counts as a
@@ -878,6 +879,17 @@ mod tests {
             ),
             // A menu or tooltip.
             ("#32768", 0x9480_0000, 0x0000_0181, false, false, false),
+            // A bordered popup with no title bar and no tool style: a splash or a balloon.
+            ("SplashWnd", 0x9480_0000, 0x0000_0000, false, false, false),
+            // Chromium numbers its window classes: any of them is a Chromium window.
+            (
+                "Chrome_WidgetWin_2",
+                0x9600_0000,
+                0x0000_0000,
+                false,
+                false,
+                true,
+            ),
         ];
         for (class, style, ex, fullscreen, foreground, covers) in shapes {
             let f = Facts {

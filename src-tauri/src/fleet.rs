@@ -491,12 +491,12 @@ fn for_wall(mut v: Value) -> Value {
 pub async fn open_wall(app: AppHandle, focus: String) -> Result<(), String> {
     app.state::<Fleet>().focus(WALL, &focus);
     if let Some(wall) = app.get_webview_window(WALL) {
-        // It comes to the front: the watch says it shows at once, and looks again.
-        crate::occlusion::assume_seen();
         page_shown(&wall, true, false); // before the window: it never shows a blank page
         wall.show().map_err(|e| e.to_string())?;
         let _ = wall.unminimize();
         let _ = wall.set_focus();
+        // Shown and in front: the watch says so at once, hooks its events again and looks.
+        crate::occlusion::assume_seen();
         return Ok(());
     }
     let wall = WebviewWindowBuilder::new(&app, "wall", WebviewUrl::App("wall.html".into()))
