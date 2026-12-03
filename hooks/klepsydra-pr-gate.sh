@@ -604,10 +604,14 @@ def git_long(sub, key):
     return hits[0] if len(hits) == 1 else key
 
 
-def xargs_unread(moves, before):
-    """MOVES as unreadable when xargs runs them (BEFORE: the words ahead of the command):
-    it fills in the name, whatever its -I placeholder, also inside an sh -c script."""
-    if any(os.path.basename(w) == "xargs" for w in before):
+# xargs as a command word: it fills in the names of what it runs, whatever its -I placeholder.
+XARGS = re.compile(r"(?:^|[\s;&|(`'\"/])xargs(?=\s|$)")
+
+
+def xargs_unread(moves, s):
+    """MOVES as unreadable when command line S runs xargs anywhere (directly, or through
+    sh -c, flock -c or find -exec), since the guard cannot see the names it fills in."""
+    if moves and XARGS.search(s):
         return [(d, None, UNREAD["branch"]) for d, _, _ in moves]
     return moves
 
@@ -755,7 +759,7 @@ def walk_git(s, cwd, kind="push", depth=0):
                         # env -C DIR / sudo -D DIR git push: the wrapper moves git's folder.
                         found.append((d, why or ("a wrapper (env -C, sudo -D) moves git's folder past the push guard" if moved else None)))
                 else:
-                    found.extend(xargs_unread(git_branch_move(args, cur), c[:i]))
+                    found.extend(git_branch_move(args, cur))
             elif word == "find":
                 # find ... -exec git ... \; runs git in each place it finds (-execdir: there).
                 for k, a in enumerate(args):
@@ -770,8 +774,7 @@ def walk_git(s, cwd, kind="push", depth=0):
             elif depth < 4 and word in SHELLS:
                 how, text = shell_script(args)
                 if how == "c":
-                    inner = walk_git(text, cur, kind, depth + 1)
-                    found.extend(inner if kind == "push" else xargs_unread(inner, c[:i]))
+                    found.extend(walk_git(text, cur, kind, depth + 1))
                 elif how == "stdin":
                     bodies = [t for k, t in scripts if at <= k]
                     if bodies:
@@ -801,7 +804,7 @@ def walk_git(s, cwd, kind="push", depth=0):
 
 
 if mode == "branch-move":
-    found = walk_git(cmd, arg, kind="branch-move")
+    found = xargs_unread(walk_git(cmd, arg, kind="branch-move"), cmd)
     print(json.dumps([{"dir": d, "branch": b, "why": w} for d, b, w in found]))
 elif mode == "push":
     found = walk_git(cmd, arg, kind="push")

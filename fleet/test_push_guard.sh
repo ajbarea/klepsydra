@@ -475,7 +475,8 @@ check "  refused via cd from outside" \
   "$(has "$(gate "$(pl "cd $work/bm-rev && git switch -C bm-own" "$work/home")")" "checked out in another worktree")" "yes"
 # shellcheck disable=SC2016 # the payloads' own placeholders, never expanded here
 for c in 'printf bm-own | xargs -I% git checkout -B % origin/bm-own' 'printf bm-own | xargs -I BR git switch -C BR' \
-  "printf bm-own | xargs -I% sh -c 'git checkout -B % origin/bm-own'" "printf bm-own | xargs -I% bash -c 'git switch -C %'"; do
+  "printf bm-own | xargs -I% sh -c 'git checkout -B % origin/bm-own'" "printf bm-own | xargs -I% bash -c 'git switch -C %'" \
+  "printf bm-own | xargs -I% flock l -c 'git checkout -B % main'" "printf bm-own | xargs -I% find . -maxdepth 0 -exec git checkout -B % feat \\;"; do
   check "  refused when xargs fills in the name: $c" "$(has "$(gate "$(pl "$c" "$work/bm-rev")")" "xargs' to fill in")" "yes"
 done
 for c in "git worktree add -q --detach $work/bm-new feat && cd $work/bm-new && git checkout -B bm-own" \
