@@ -145,12 +145,13 @@ export function identity(s, cast) {
  * A character's idle loop (#388), from its theme entry's `idle`: where its
  * head sits in the loop's frame, [x, y] as fractions. The files sit beside its
  * face files: "-idle.webm" (VP9 with alpha: the character cut out, rising
- * from behind the card) and "-idle.webp", the loop's first frame. Null
- * without a well-formed `idle`.
+ * from behind the card) at twice the figure's size, "-idle-1x.webm" at its
+ * size, and "-idle.webp", the loop's first frame. Null without a well-formed
+ * `idle`.
  */
 export function idleLoop(base, idle) {
   const placed = Array.isArray(idle) && idle.length === 2 && idle.every((v) => typeof v === "number" && v > 0 && v < 1);
-  return placed ? { webm: `${base}-idle.webm`, poster: `${base}-idle.webp`, head: idle } : null;
+  return placed ? { webm: `${base}-idle.webm`, webm1x: `${base}-idle-1x.webm`, poster: `${base}-idle.webp`, head: idle } : null;
 }
 
 /**

@@ -29,18 +29,21 @@ export function loopVideo(doc = document) {
 /**
  * Point `v` at `loop` (model.js idleLoop): its poster always, its source only
  * when `sources`: the phone wall serves no video, and an engine that may not
- * draw VP9's alpha (WebKit: Safari, WebKitGTK) shows the poster.
+ * draw VP9's alpha (WebKit: Safari, WebKitGTK) shows the poster. A display at
+ * `dpr` 1.25 or less gets the 1x copy: Chromium decodes VP9's alpha in
+ * software, so a quarter of the pixels is a quarter of that work.
  * Unchanged, it is left alone: a repaint must not restart the loop.
  */
-export function setLoop(v, loop, sources) {
-  const key = `${loop.poster}|${sources ? loop.webm : ""}`;
+export function setLoop(v, loop, sources, dpr = globalThis.devicePixelRatio ?? 1) {
+  const src = dpr > 1.25 ? loop.webm : loop.webm1x;
+  const key = `${loop.poster}|${sources ? src : ""}`;
   if (v.dataset.key === key) return;
   v.dataset.key = key;
   v.poster = loop.poster;
   const doc = v.ownerDocument;
   v.replaceChildren(
     ...(sources
-      ? [Object.assign(doc.createElement("source"), { src: loop.webm, type: 'video/webm; codecs="vp9"' })]
+      ? [Object.assign(doc.createElement("source"), { src, type: 'video/webm; codecs="vp9"' })]
       : []),
   );
   v.load(); // new sources: back to the poster, nothing fetched until play()

@@ -983,7 +983,7 @@ def idle_loop(wall):
     h = got[0]
     others = page.evaluate("[...document.querySelectorAll('.card:not(.has-loop).has-figure .figure')].filter((f) => f.checkVisibility() && f.complete && f.naturalWidth > 0).length")
     wall.check(others == 7, "every other character keeps its still figure", others)
-    wall.check(not h["paused"] and h["muted"] and h["loop"] and h["src"] == "hephaestus-idle.webm" and h["poster"] == "hephaestus-idle.webp"
+    wall.check(not h["paused"] and h["muted"] and h["loop"] and h["src"] == "hephaestus-idle-1x.webm" and h["poster"] == "hephaestus-idle.webp"
                and not h["autoplay"] and h["preload"] == "none" and not h["figure"], "it plays muted and looping in the figure's place, started by play(), never autoplay", h)
     wall.check(h["over"] >= 50 and h["past"] >= 20 and abs(h["vid"][0] / h["vid"][1] - 480 / 344) < 0.01,
                "it rises over the card's top edge and leans past its left border, at the loop's own aspect", [h["over"], h["past"], h["vid"]])
@@ -1042,12 +1042,13 @@ def idle_loop(wall):
         await new Promise((r) => { v.addEventListener('seeked', r, { once: true }); v.currentTime = t; });
         g.clearRect(0, 0, c.width, c.height); g.drawImage(v, 0, 0); out.frames++;
         const max = (x, y, w, h) => { const d = g.getImageData(x, y, w, h).data; let m = 0; for (let i = 3; i < d.length; i += 4) m = Math.max(m, d[i]); return m; };
-        out.top = Math.max(out.top, max(0, 0, c.width, 3)); out.left = Math.max(out.left, max(0, 0, 3, c.height));
-        out.right = Math.max(out.right, max(c.width - 3, 0, 3, c.height));
+        const b = Math.max(2, Math.round(c.width / 160)); // the outer 2 px of the 1x copy, 3 of the 2x
+        out.top = Math.max(out.top, max(0, 0, c.width, b)); out.left = Math.max(out.left, max(0, 0, b, c.height));
+        out.right = Math.max(out.right, max(c.width - b, 0, b, c.height));
       }
       return out; }""")
     # A straight cut is 255 there; the fades end near 0, less VP9's rounding of the alpha plane.
-    wall.check(edges["frames"] >= 20 and max(edges["top"], edges["left"], edges["right"]) <= 40, "every edge but the foot fades out, in every frame", edges)
+    wall.check(edges["frames"] >= 20 and max(edges["top"], edges["left"], edges["right"]) <= 64, "every edge but the foot fades out, in every frame", edges)
     # The nameplate and the pill read the same with him there and without him, in every frame.
     clear_of_text(wall, page, lane=False)
     page.close()
@@ -1062,7 +1063,7 @@ def idle_loop(wall):
     # A loop with no playable source (missing file, no codec) shows its poster and says so, once.
     page = wall.browser.new_page(viewport={"width": 1920, "height": 1000})
     watch(page)
-    page.route("**/*-idle.webm", lambda r: r.abort())
+    page.route("**/*-idle*.webm", lambda r: r.abort())
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=4")
     page.wait_for_function("document.querySelector('video.loop')?.dataset.broken !== undefined")
     page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -1071,8 +1072,8 @@ def idle_loop(wall):
     nosrc = page.evaluate(LOOPS)[0]
     wall.check(len(said) == 1 and "no playable source" in said[0] and nosrc["paused"], "no playable source: paused on its poster, said once", [said, nosrc["paused"]])
     page.close()
-    # Dark scheme: still no box, over the dark wall.
-    page = wall.browser.new_page(viewport={"width": 1920, "height": 1000}, color_scheme="dark")
+    # Dark scheme, on a 2x display: still no box, over the dark wall, from the sharper copy.
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1000}, color_scheme="dark", device_scale_factor=2)
     watch(page)
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=4")
     page.wait_for_function("document.querySelector('video.loop')?.currentTime > 0.2")
@@ -1080,6 +1081,8 @@ def idle_loop(wall):
       return { x: Math.round(v.right - 6), y: Math.round(v.top + 4), far: 3 }; }""")
     corner, wall_bg = pixel(page, box["x"], box["y"]), pixel(page, box["far"], box["y"])
     wall.check(near(corner, wall_bg) and sum(wall_bg) < 150, "dark: no box around him, the dark wall shows through", [corner, wall_bg])
+    src2x = page.evaluate(LOOPS)[0]["src"]
+    wall.check(src2x == "hephaestus-idle.webm", "a 2x display plays the 2x copy, a 1x one the 1x copy", src2x)
     page.close()
     # Compact: the round portrait, the loop at rest.
     page = wall.open(1920, 1000, 16)

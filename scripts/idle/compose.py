@@ -8,6 +8,11 @@ seamless; smoke and embers fade out above the nameplate. Then encode, as in the 
     uv run --no-project --with numpy --with pillow python -I compose.py KEYED/ OUT/
     ffmpeg -framerate 24 -i OUT/%03d.png -c:v libvpx-vp9 -pix_fmt yuva420p -b:v 0 -crf 30 \
       -auto-alt-ref 0 -g 62 -row-mt 1 -an hephaestus-idle.webm
+    ffmpeg -framerate 24 -i OUT/%03d.png -vf scale=240:172:flags=lanczos -c:v libvpx-vp9 \
+      -pix_fmt yuva420p -b:v 0 -crf 30 -auto-alt-ref 0 -g 62 -row-mt 1 -an hephaestus-idle-1x.webm
+
+The 1x copy is for a display at 1x: Chromium decodes VP9's alpha in software, so a quarter of
+the pixels is a quarter of that work.
 """
 
 import math

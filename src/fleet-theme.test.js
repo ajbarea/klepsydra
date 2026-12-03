@@ -140,7 +140,7 @@ test("every character in every theme has its face files, and a full picture for 
     for (const c of Object.values(t.characters)) {
       const base = castFiles(c, t).replace(/^fleet\//, "src/fleet/");
       const kinds = ["96", "192", "full", ...(c.head ? ["figure"] : [])];
-      const files = [...kinds.map((kind) => `${base}-${kind}.webp`), ...(c.idle ? ["idle.webm", "idle.webp"].map((f) => `${base}-${f}`) : [])];
+      const files = [...kinds.map((kind) => `${base}-${kind}.webp`), ...(c.idle ? ["idle.webm", "idle-1x.webm", "idle.webp"].map((f) => `${base}-${f}`) : [])];
       for (const file of files) {
         assert.ok(existsSync(join(ROOT, file)), file);
         assert.ok(licenses[file.replace("src/fleet/faces/", "")]?.license, `${file} licence`);

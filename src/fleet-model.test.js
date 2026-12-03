@@ -207,6 +207,7 @@ test("identity: a character with an idle loop brings its files and where its hea
   const cast = JSON.parse(readFileSync(new URL("./fleet/themes/kourai.json", import.meta.url), "utf8"));
   assert.deepEqual(identity(session(), cast).loop, {
     webm: "fleet/faces/kourai/hephaestus-idle.webm",
+    webm1x: "fleet/faces/kourai/hephaestus-idle-1x.webm",
     poster: "fleet/faces/kourai/hephaestus-idle.webp",
     head: cast.characters.am_michael.idle,
   });
