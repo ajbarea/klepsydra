@@ -4,6 +4,9 @@ No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, n
 start from that file in the branch's worktree.
 
 ## Last landed (12-03)
+- #724 (#727): `transcript()` uses `find -H`, so a session is found through `~/.claude-rit/projects`
+  (a link to `~/.claude/projects`); Personal launches and resume moves stop logging "brief not
+  delivered". ledger-verify reads a linked projects folder once.
 - #388 first slice (#718, d52971c), deployed 12:34 (installer /S, `make install-hooks`):
   Heph's card plays a cut-out idle loop (VP9 alpha) rising out of the card; other characters keep
   stills. A loop = `<face>-idle.webm` (480x344), `-idle-1x.webm` (240x172, dpr <= 1.25),

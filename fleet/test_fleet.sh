@@ -1138,6 +1138,14 @@ out=$(launch agent1 '{"above":["Claude Code"]}')
 p=${out%% *}; p=${p#pane=}
 check "a relaunch repoints the same row" "$(wc -l <"$REGISTRY") $(cut -f1 "$REGISTRY")" "1 $p"
 check "the fleet log has the launch" "$(jq -r 'select(.target == "fleet::launch" and .pane == "'"$p"'") | .message' "$FLEET_LOG" | tail -1)" "brief delivered: a turn started"
+# #724: on the second account, whose projects is a link to the first's, the launch still reads its transcript.
+had_cb=0; [[ -d $work/cfg-b ]] && had_cb=1
+mkdir -p "$work/cfg-a/projects" "$work/cfg-b"; rm -rf -- "${work:?}/cfg-b/projects"; ln -s "$work/cfg-a/projects" "$work/cfg-b/projects"
+out=$(FLEET_ACCOUNT="$work/cfg-b" launch linked '{"above":["Claude Code"]}')
+check "#724: a launch on the linked account is started, its Remote Control read from the transcript" \
+  "${out##* } $(jq -r 'select(.target == "fleet::launch" and .name == "linked") | .message' "$FLEET_LOG" | grep -c '^remote control on$')" "brief=started 1"
+t kill-pane -t "$(sed -E 's/^pane=([^ ]+).*/\1/' <<<"$out")" 2>/dev/null
+rm -f -- "$work/cfg-b/projects"; (( had_cb )) || rmdir -- "$work/cfg-b"
 
 # #289: the scope's task cap, from the tightest pids.max above the caller's own
 # cgroup, split over the two workers and Heph.
@@ -4571,6 +4579,14 @@ check "the brief: why, its last two replies, its newest IMPL.md, then the brief"
   "$(grep -c 'stopped by a hard shutdown' "$work/rec-b.txt") $(grep -c '^> first reply' "$work/rec-b.txt") $(grep -c '^> second reply$' "$work/rec-b.txt") $(grep -c '^> third reply$' "$work/rec-b.txt") $(grep -o 'IMPL.md: .*' "$work/rec-b.txt") | $(tail -1 "$work/rec-b.txt")" \
   "1 0 1 1 IMPL.md: $repo/.claude/worktrees/wt/IMPL.md | brief B"
 check "with no transcript it says so" "$(grep -c 'no transcript found' "$work/rec-c.txt")" "1"
+# #724: the second config folder's projects is a link to the first's, as accounts-sync makes it.
+lk=$work/link724; mkdir -p "$lk/a/projects/-w" "$lk/b"; ln -s "$lk/a/projects" "$lk/b/projects"
+printf '{"type":"user","message":{"content":"from AJ"},"timestamp":"2099-01-01T00:00:00Z"}\n' >"$lk/a/projects/-w/$SC.jsonl"
+check "#724: a session is found through a linked projects folder, alone or after the first's" \
+  "$(FLEET_PROJECTS="$lk/b/projects" transcript "$SC") | $(unset FLEET_PROJECTS; FLEET_ACCOUNTS="$lk/b $lk/a" transcript "$SC")" \
+  "$lk/b/projects/-w/$SC.jsonl | $lk/b/projects/-w/$SC.jsonl"
+check "#724: heph_asks reads AJ's messages through it" "$(FLEET_PROJECTS="$lk/b/projects" heph_asks "$SC" "$work/none")" "- from AJ"
+rm -rf -- "${lk:?}"
 
 echo "an agent's own IMPL.md (#233)"
 ir=$work/implrepo
