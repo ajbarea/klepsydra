@@ -500,7 +500,11 @@ def needs_you(run: dict) -> bool:
 def _fleet_guard():  # loaded once per process
     import importlib.util
 
-    path = Path(__file__).resolve().parent / "guard" / "fleet_guard.py"
+    # The installed copy is the one the hook runs: both routes refuse the same
+    # lines. Before AJ's root install, the checkout's own.
+    path = Path("/usr/local/lib/fleet-guard/fleet_guard.py")
+    if not path.is_file():
+        path = Path(__file__).resolve().parent / "guard" / "fleet_guard.py"
     spec = importlib.util.spec_from_file_location("fleet_guard", path)
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load {path}")
@@ -1306,12 +1310,22 @@ def main(argv: list[str]) -> int:
         # choice gate; an agent's own Bash command is gated by the fleet guard.
         if argv[2:4] == ["add", "--alert"]:
             if len(argv) == 6 and argv[4]:
-                return 0 if add_line(argv[5], argv[4], gate=False, marker=argv[4]) else 1
-        elif argv[2:3] == ["add"] and len(argv) == 5 and argv[3] and not argv[3].startswith("-"):
+                return (
+                    0 if add_line(argv[5], argv[4], gate=False, marker=argv[4]) else 1
+                )
+        elif (
+            argv[2:3] == ["add"]
+            and len(argv) == 5
+            and argv[3]
+            and not argv[3].startswith("-")
+        ):
             return 0 if add_line(argv[4], argv[3], marker=argv[3]) else 1
         if argv[2:3] == ["drop"] and len(argv) == 4 and argv[3]:
             return 0 if drop_line(argv[3], marker=argv[3]) else 1
-        print("usage: ci_watch.py needs-you add [--alert] MARK LINE | drop MARK", file=sys.stderr)
+        print(
+            "usage: ci_watch.py needs-you add [--alert] MARK LINE | drop MARK",
+            file=sys.stderr,
+        )
         return 2
     setup_log()
     token = subprocess.run(
