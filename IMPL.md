@@ -1,24 +1,30 @@
-# IMPL: klepsydra, branch fix/resume-retire-old-pane-715 (#715)
+# IMPL: feat/idle-loop-388 (klepsydra#388, first slice), PR #718
 
-**Slice:** a resume fresh start whose old pane will not take /exit no longer leaves it running
-beside its successor, holding a worker-cap slot. `fresh()` calls `keep_or_kill_old`: the old
-pane is killed (its work is in the fresh session), unless its box holds typed text (AJ's).
-`retire()` now logs what the screen showed when /exit cannot go in (box, input, last 8 lines).
+## Slice
+Hephaestus's card plays his idle loop: a cut-out (VP9 with alpha) in his figure's place on full
+comfortable cards, over the card's top edge, the art leaning 12 px past the border into the gap,
+smoke and baked embers over the band's empty top. Slim cards, Compact and walls under 500 px keep
+the still figure. A loop is three files (`-idle.webm` 480x344, `-idle-1x.webm` 240x172,
+`-idle.webp`) plus `"idle": [x, y]` in the theme, made by `scripts/idle/key.py` + `compose.py`
+from kourai eacd338 `loops/heph-idle-take1-square.mp4` (the scripts reproduce the frames).
 
-**Done:** code; fake pane `deaf` option; tests in test_fleet.sh after "logged with the new
-pane": e2e deaf old pane killed and logged, the refusal's screen fields, kept with typed
-text, a pane already gone untouched. Root cause not reproduced: a live Haiku pane with a
-background agent (running and finished) took /exit and parsed fine.
+## Done
+- `idle.js` (play rule, controller, failure detection, 1x/2x by devicePixelRatio), `wall.js
+  paintLoop`, `wall.css` (all loop rules in `@container wall (min-width: 500px)`), `fleet.rs
+  page_seen/page_shown` (WebView2 page hidden with its window).
+- Review: rounds 1-5 plus two verify passes; every Blocking/Should-fix fixed with a test.
+- Measured (built app, 1920, % of one core): shown 19.9/22.4 main vs 26.8/31.8; minimized and
+  hidden at parity (1.0-1.8). 24 fps, 0 dropped.
 
-**Next (done: shard 171/171, shellcheck, 4 mutants killed; PR #721 open):** review (reader + code-review medium running); mutation-check
-`keep_or_kill_old` (the holds_input branch, the kill); restore main's IMPL.md before the PR
-(squash would replace main's); PR `Closes #715`; Opus reader (guard code: until clean).
+## Deferred findings (ledger)
+- A visible hammer strike needs a new generated clip (a later #388 slice).
+- The phone wall shows the still: phone.rs serves no webm and has no Range on assets.
+- A wall covered by other windows (not minimized) keeps playing: WebView2 tracks no occlusion.
 
-**Verify:** `make test-fleet FLEET_SHARD=resume`; `bash scripts/test_shellcheck.sh`.
+## Next
+- Merge, deploy (installer /S, `make install-fleet` for the cast copy), live check, shots to
+  fleet-briefing/shots/2026-12-03/.
 
-**Backlog tally (12-03):** closed 11 with evidence; merged techne#490 (#208, fa6cc4a) and
-techne#489 (#118, 2f934a5). klepsydra#716 (#576): rounds 1-7 each found a new path to the
-rsync/rm (r7: two-CR .git line); structural fix 4533f9b (GIT_DIR, exact stale line, nest
-by identity); r8 reader running. #721 (#715): reader + code-review fixes applied
-(uncommitted until the mutant batch ends): refusal-only kill, killable, leave_modes.
-Verify shellcheck with `bash scripts/shellcheck.sh -x FILES`, not test_shellcheck.sh.
+## Verify
+- `node --test src/*.test.js`, `npm run -s lint`, `uvx ruff check scripts/`
+- `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py idle_loop idle_loop_beside narrow_window_keeps_cards_inside`

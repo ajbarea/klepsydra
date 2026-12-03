@@ -16,6 +16,7 @@ import { createEdge } from "./sidepanel.js";
 import { showFace } from "./face.js";
 import { MAKER_ICONS } from "./icons.js";
 import { GOLD, SPEAK_FADE_MS, STILL, Speaker, WAVE, waves } from "./speaking.js";
+import { idleLoops, loopVideo, setLoop } from "./idle.js";
 import { parseDensity, resolveDensity } from "./density.js";
 import { clearAll, clearLabel, endedIds, igniteNote, wallState } from "./empty.js";
 import { wireSplit } from "./split.js";
@@ -627,6 +628,7 @@ let wrapupBefore; // each card's wrap-up line at the last render
 let wasSafe = false;
 let pending = null; // a card to show once it exists
 const speaker = new Speaker();
+const loops = idleLoops(document, undefined, (err, v) => log.warnRepeat("idle_loop", `an idle loop did not play: ${v.currentSrc || "no source"}`, err));
 let speakingEl = null; // the card whose portrait shows the waves
 let frameId = 0;
 let stillTimer = 0;
@@ -659,7 +661,7 @@ const show = (el, text) => {
 function paint(el, c) {
   // A repaint must not cut the pulse or the arrival short.
   const playing = ["pulse", "arriving"].filter((cls) => el.classList.contains(cls)).map((cls) => ` ${cls}`).join("");
-  el.className = `card ${c.dim ? "dim" : ""} tone-${c.tone}${c.ask ? " asking" : ""}${c.figure ? " has-figure" : ""}${c.actions.menu ? " has-menu" : ""}${openText.has(c.id) ? " open-text" : ""}${playing}`;
+  el.className = `card ${c.dim ? "dim" : ""} tone-${c.tone}${c.ask ? " asking" : ""}${c.figure ? " has-figure" : ""}${c.loop ? " has-loop" : ""}${c.actions.menu ? " has-menu" : ""}${openText.has(c.id) ? " open-text" : ""}${playing}`;
   el.dataset.motif = c.motif || "burst";
   el.style.viewTransitionName = transitionName(c.id);
   el.setAttribute("aria-label", c.label);
@@ -896,6 +898,7 @@ function paintBand(el, c) {
     figure.removeAttribute("src");
     for (const prop of ["--head-x", "--head-y"]) el.style.removeProperty(prop);
   }
+  paintLoop(el, look, c);
   const marks = el.querySelector(".marks");
   const key = `${c.marks.kinds.join(" ")}|${c.marks.more}`;
   if (marks.dataset.key !== key) {
@@ -912,6 +915,26 @@ function paintBand(el, c) {
   }
   if (c.ringColor) marks.style.setProperty("--crew", c.ringColor);
   else marks.style.removeProperty("--crew");
+}
+
+// A character with an idle loop (#388) rises from behind its card in the
+// figure's place: a cut-out on a VP9 video with alpha, which Chromium (WebView2)
+// draws. Elsewhere, and on the phone wall, the loop's first frame stands still.
+const drawsAlpha = typeof navigator.userAgentData === "object" && navigator.userAgentData !== null;
+function paintLoop(el, look, c) {
+  let video = look.querySelector("video.loop");
+  if (!c.loop) {
+    if (video) {
+      loops.drop(video);
+      video.remove();
+    }
+    for (const prop of ["--loop-head-x", "--loop-head-y"]) el.style.removeProperty(prop);
+    return;
+  }
+  video ??= look.appendChild(loopVideo());
+  setLoop(video, c.loop, !served && drawsAlpha);
+  ["--loop-head-x", "--loop-head-y"].forEach((prop, i) => el.style.setProperty(prop, c.loop.head[i])); // the waves ride the loop's head
+  if (!served && drawsAlpha) loops.watch(video); // after the class: a card that just turned dim rests its loop
 }
 
 // One arc per piece of background work, drawn for the density on screen.
@@ -1073,6 +1096,7 @@ function render(snapshot) {
     if (inside && lost) [emptyTitle, wall].find(usable)?.focus({ preventScroll: true });
     reconcileActions();
     syncNames();
+    loops.prune(); // the loops of cards that left
     syncFullText();
     // Auto looks again when a card arrives or leaves, not when one's text changes.
     const ids = visible.map((c) => c.id).join(" ");

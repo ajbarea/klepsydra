@@ -461,3 +461,54 @@ test("#505: wall grid uses intrinsically responsive column sizing to prevent ove
   );
 });
 
+
+test("#388: an idle loop stands in the figure's place in comfortable density only, at its own frame's aspect, never masked", () => {
+  const css = read("./fleet/wall.css");
+  const html = read("./wall.html");
+  const block = (sel) => css.match(new RegExp(`\\n\\s*${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
+  const loopCss = css.slice(css.indexOf("/* An idle loop (#388)"), css.indexOf("/* The ring: the session's background crew"));
+  assert.match(css, /\nvideo\.loop \{ display: none; \}/, "no video unless a loop card in comfortable density shows it");
+  const LOOP = '.wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim)';
+  const video = block(`${LOOP} video.loop`);
+  for (const decl of ["display: block;", "position: absolute;", "left: calc(var(--loop-left) - var(--fig-left));", "bottom: 0;", "width: var(--fig-w);", "height: var(--fig);", "pointer-events: none;"]) assert.ok(video.includes(decl), decl);
+  // The box keeps the loop's own aspect: the poster's canvas (VP8X, 24-bit width-1 and height-1 at 24 and 27).
+  const webp = readFileSync(new URL("./fleet/faces/kourai/hephaestus-idle.webp", import.meta.url));
+  const [w, h] = [24, 27].map((at) => 1 + webp.readUIntLE(at, 3));
+  assert.match(block(`${LOOP} header`), new RegExp(`--fig-w: calc\\(var\\(--fig\\) \\* ${w} / ${h}\\);`), `${w} x ${h}`);
+  assert.match(block(`${LOOP} .figure`), /display: none;/, "the still figure gives way, on a full card only");
+  assert.doesNotMatch(loopCss.replace(/\/\*[\s\S]*?\*\//g, ""), /mask|clip-path|filter: drop-shadow/, "alpha in the frames, not a mask or a per-frame filter");
+  // The waves and the plaque follow the head across the wider box.
+  assert.match(block(`${LOOP} .portrait`), /left: calc\(var\(--loop-left\) \+ var\(--loop-head-x\) \* var\(--fig-w\) - var\(--wall-face\) \/ 2\);/);
+  assert.match(block(`${LOOP} .portrait`), /top: calc\(var\(--loop-head-y\) \* var\(--fig\) - var\(--wall-face\) \/ 2\);/);
+  // Every loop rule is for a full card: a slim one keeps its still figure, its waves on the figure's head.
+  assert.deepEqual([...loopCss.matchAll(/\n([^\n{]*has-loop[^\n{]*) \{/g)].map((m) => m[1].trim()).filter((sel) => !sel.startsWith(LOOP) && sel !== `.wall:not([data-density="compact"]) > .lane-head:has(+ ${LOOP.slice(LOOP.indexOf(".card"))})`), []);
+  // Every loop rule sits in one wide-wall query: under 500 px nothing of the loop applies, so nothing is
+  // undone. Comments are blanked (offsets kept), the query's extent is found by its braces, and every
+  // has-loop in the wall's style sheets lies in it.
+  const strip = (text) => text.replace(/\/\*[\s\S]*?\*\//g, (c) => " ".repeat(c.length));
+  const sheet = strip(css);
+  const open = sheet.indexOf("@container wall (min-width: 500px) {");
+  assert.ok(open > 0, "the loop's rules in @container wall (min-width: 500px)");
+  let depth = 0;
+  let close = -1;
+  for (let i = sheet.indexOf("{", open); i < sheet.length; i++) {
+    if (sheet[i] === "{") depth++;
+    else if (sheet[i] === "}" && --depth === 0) {
+      close = i;
+      break;
+    }
+  }
+  assert.ok(close > open, "the query closes");
+  const outside = [...sheet.matchAll(/has-loop/g)].filter((m) => m.index < open || m.index > close).length;
+  assert.equal(outside, 0, "no loop rule in wall.css outside the query");
+  const others = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map((m) => m[1]).filter((href) => href !== "fleet/wall.css");
+  assert.ok(others.includes("fleet/rooms.css"), `the wall's other sheets: ${others}`);
+  for (const href of others) assert.doesNotMatch(strip(read(`./${href}`)), /has-loop/, `nor in ${href}`);
+  // The button keeps the still figure's box: no --fig-left of its own, so it never reaches a neighbour.
+  assert.doesNotMatch(block(`${LOOP} header`), /--fig-left/);
+  assert.match(block(`${LOOP} header`), /--loop-left: -(\d+)px;/);
+  assert.ok(Number(block(`${LOOP} header`).match(/--loop-left: -(\d+)px;/)[1]) <= 16, "the art leans no further than the 16 px between columns");
+  // play() alone starts a loop, so reduced motion never does (idle.js).
+  assert.doesNotMatch(`${html}${read("./fleet/idle.js")}${read("./fleet/wall.js")}`, /autoplay\s*=|["']autoplay["']|<video[^>]*\bautoplay/);
+  assert.match(css, /\n {2}\.card\.arriving video\.loop \{ transform-origin: 50% 100%; animation: figure-arrive/, "the loop arrives as a figure does, in the motion-allowed block");
+});

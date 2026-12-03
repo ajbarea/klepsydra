@@ -475,6 +475,7 @@ fn for_wall(mut v: Value) -> Value {
 pub async fn open_wall(app: AppHandle, focus: String) -> Result<(), String> {
     app.state::<Fleet>().focus(WALL, &focus);
     if let Some(wall) = app.get_webview_window(WALL) {
+        page_shown(&wall, true, false); // before the window: it never shows a blank page
         wall.show().map_err(|e| e.to_string())?;
         let _ = wall.unminimize();
         let _ = wall.set_focus();
@@ -487,13 +488,66 @@ pub async fn open_wall(app: AppHandle, focus: String) -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
     let handle = wall.clone();
-    wall.on_window_event(move |event| {
-        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+    wall.on_window_event(move |event| match event {
+        tauri::WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             let _ = handle.hide();
+            page_shown(&handle, false, false);
         }
+        // Minimized and restored, by hand, by the taskbar or by Split.
+        tauri::WindowEvent::Resized(size) => {
+            let seen = page_seen(
+                size.width,
+                size.height,
+                handle.is_visible().unwrap_or(true),
+                handle.is_minimized().unwrap_or(false),
+            );
+            page_shown(&handle, seen, true);
+        }
+        _ => {}
     });
     Ok(())
+}
+
+/// Whether the wall's page can be seen after a resize to `width` x `height`:
+/// its window visible and not minimized. Windows reports a minimize as a
+/// resize to 0 x 0, read first, since is_minimized can still say false while
+/// the event is handled.
+fn page_seen(width: u32, height: u32, visible: bool, minimized: bool) -> bool {
+    width > 0 && height > 0 && visible && !minimized
+}
+
+/// What the wall's page was last told (0 not yet, 1 shown, 2 hidden): a drag
+/// resizes the window many times a second, and a resize sends only a change.
+/// A close or an open always sends, so the page never stays wrong after a
+/// call that failed or raced another.
+static PAGE_SHOWN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Tells the wall's page whether it can be seen: WebView2 does not learn it
+/// when its window hides or minimizes (wry sets the controller's IsVisible
+/// only at creation), so the page kept `document.hidden` false and kept
+/// drawing, the idle loops included (#388). Hidden, Chromium throttles the
+/// page and the page's own visibilitychange handlers rest it; Microsoft asks
+/// the host for exactly this (CoreWebView2Controller.IsVisible). WebKitGTK
+/// follows its window itself.
+fn page_shown(wall: &tauri::WebviewWindow, shown: bool, only_a_change: bool) {
+    let now = if shown { 1 } else { 2 };
+    if PAGE_SHOWN.swap(now, std::sync::atomic::Ordering::Relaxed) == now && only_a_change {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let page: &tauri::Webview = wall.as_ref();
+        let done = if shown { page.show() } else { page.hide() };
+        if let Err(e) = done {
+            log::warn!(
+                "the wall's page could not be {}: {e}",
+                if shown { "shown" } else { "hidden" }
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (wall, shown);
 }
 
 /// The wall's card density choices, as prefs.json keeps them under
@@ -624,6 +678,111 @@ fn needs_file(app: &AppHandle) -> Result<PathBuf, String> {
     needs_source(app).0
 }
 
+/// The Needs you item's title alone, never its detail or nested lines: the
+/// leading bold span (less any trailing `:` or `.`), else its first line, or
+/// `"(untitled item)"` when blank.
+fn item_title(block: &str) -> String {
+    let first = block.split(['\r', '\n']).next().unwrap_or("").trim_start();
+    let after_marker = if let Some(rest) = first
+        .strip_prefix(['-', '*', '+'])
+        .filter(|r| r.is_empty() || r.starts_with([' ', '\t']))
+    {
+        rest
+    } else {
+        let digits = first.bytes().take_while(u8::is_ascii_digit).count();
+        if (1..=9).contains(&digits) && first[digits..].starts_with(['.', ')']) {
+            let tail = &first[digits + 1..];
+            if tail.is_empty() || tail.starts_with([' ', '\t']) {
+                tail
+            } else {
+                first
+            }
+        } else {
+            first
+        }
+    };
+    let rest = after_marker
+        .trim_start()
+        .strip_prefix('📋')
+        .unwrap_or(after_marker)
+        .trim_start();
+    let title = if let Some((inner, _)) = rest.strip_prefix("**").and_then(|s| s.split_once("**")) {
+        inner.trim().trim_end_matches([':', '.']).trim()
+    } else if let Some((inner, _)) = rest.strip_prefix("__").and_then(|s| s.split_once("__")) {
+        inner.trim().trim_end_matches([':', '.']).trim()
+    } else {
+        rest.trim()
+    };
+    if title.is_empty() {
+        "(untitled item)".to_string()
+    } else {
+        title.to_string()
+    }
+}
+
+fn log_needs(
+    verb: &str,
+    negated: &str,
+    title: &str,
+    path: Option<&Path>,
+    line: usize,
+    err: Option<&str>,
+) {
+    match (path, err) {
+        (Some(p), None) => log::info!(
+            title = title,
+            file = p.display().to_string(),
+            line = line;
+            "needs: {verb}"
+        ),
+        (Some(p), Some(why)) => log::warn!(
+            title = title,
+            file = p.display().to_string(),
+            line = line;
+            "needs: {negated}: {why}"
+        ),
+        (None, Some(why)) => log::warn!(
+            title = title,
+            line = line;
+            "needs: {negated}: {why}"
+        ),
+        (None, None) => {}
+    }
+}
+
+fn mark_done_and_log(
+    path: &Path,
+    seen: &str,
+    block: &str,
+    line: usize,
+) -> Result<needs::Done, String> {
+    let title = item_title(block);
+    let result = needs::mark_done(path, seen, block, line);
+    log_needs(
+        "done",
+        "not done",
+        &title,
+        Some(path),
+        line,
+        result.as_ref().err().map(String::as_str),
+    );
+    result
+}
+
+fn undo_done_and_log(path: &Path, undo: &needs::Undo) -> Result<String, String> {
+    let title = item_title(&undo.block);
+    let result = needs::undo_done(path, undo);
+    log_needs(
+        "undone",
+        "not undone",
+        &title,
+        Some(path),
+        undo.at,
+        result.as_ref().err().map(String::as_str),
+    );
+    result
+}
+
 /// Mark a Needs you item done from the wall: `block` is the item's lines,
 /// starting at `line` of `seen`, the file as the wall rendered it; they leave
 /// the file only while it is still `seen`. Returns what Undo needs and the
@@ -635,19 +794,42 @@ pub async fn needs_done(
     block: String,
     line: usize,
 ) -> Result<needs::Done, String> {
-    let path = needs_file(&app)?;
-    tauri::async_runtime::spawn_blocking(move || needs::mark_done(&path, &seen, &block, line))
+    let title = item_title(&block);
+    let path = match needs_file(&app) {
+        Ok(p) => p,
+        Err(why) => {
+            log_needs("done", "not done", &title, None, line, Some(&why));
+            return Err(why);
+        }
+    };
+    tauri::async_runtime::spawn_blocking(move || mark_done_and_log(&path, &seen, &block, line))
         .await
-        .map_err(|e| format!("Could not save the Needs you file: {e}"))?
+        .map_err(|e| {
+            let why = format!("Could not save the Needs you file: {e}");
+            log_needs("done", "not done", &title, None, line, Some(&why));
+            why
+        })?
 }
 
 /// Put back an item marked done from the wall; the file as written.
 #[tauri::command]
 pub async fn needs_undo(app: AppHandle, undo: needs::Undo) -> Result<String, String> {
-    let path = needs_file(&app)?;
-    tauri::async_runtime::spawn_blocking(move || needs::undo_done(&path, &undo))
+    let title = item_title(&undo.block);
+    let line = undo.at;
+    let path = match needs_file(&app) {
+        Ok(p) => p,
+        Err(why) => {
+            log_needs("undone", "not undone", &title, None, line, Some(&why));
+            return Err(why);
+        }
+    };
+    tauri::async_runtime::spawn_blocking(move || undo_done_and_log(&path, &undo))
         .await
-        .map_err(|e| format!("Could not save the Needs you file: {e}"))?
+        .map_err(|e| {
+            let why = format!("Could not save the Needs you file: {e}");
+            log_needs("undone", "not undone", &title, None, line, Some(&why));
+            why
+        })?
 }
 
 /// Open `url`, a link written in the Needs you file, in the default browser:
@@ -669,6 +851,20 @@ pub async fn needs_open(app: AppHandle, url: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_walls_page_is_seen_only_in_a_visible_unminimized_window_of_some_size() {
+        assert!(page_seen(1920, 1025, true, false));
+        assert!(
+            !page_seen(0, 0, true, false),
+            "a minimize, as Windows reports it"
+        );
+        assert!(!page_seen(1920, 0, true, false));
+        assert!(!page_seen(0, 1025, true, false));
+        assert!(!page_seen(1920, 1025, false, false), "hidden");
+        assert!(!page_seen(1920, 1025, true, true), "minimized");
+        assert!(!page_seen(1920, 1025, false, true));
+    }
 
     fn prefs(v: Value) -> serde_json::Map<String, Value> {
         v.as_object().cloned().unwrap()
@@ -783,5 +979,143 @@ mod tests {
         let bad = prefs(serde_json::json!({ "needs_width": 100, "ledger_width": "480" }));
         assert_eq!(panel_width_of(Some(&bad), "needs"), None);
         assert_eq!(panel_width_of(Some(&bad), "ledger"), None);
+    }
+
+    mod log_capture {
+        use std::sync::{Mutex, Once};
+
+        use klepsydra_fleet::logfmt;
+
+        static LINES: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
+
+        struct Keep;
+        impl log::Log for Keep {
+            fn enabled(&self, _: &log::Metadata) -> bool {
+                true
+            }
+            fn log(&self, r: &log::Record) {
+                if let Ok(v) = serde_json::from_str(&logfmt::json_line(r.args(), r)) {
+                    LINES.lock().unwrap_or_else(|e| e.into_inner()).push(v);
+                }
+            }
+            fn flush(&self) {}
+        }
+
+        pub fn start() {
+            static ONCE: Once = Once::new();
+            ONCE.call_once(|| {
+                log::set_logger(&Keep).expect("no other logger in the tests");
+                log::set_max_level(log::LevelFilter::Trace);
+            });
+        }
+
+        pub fn matching_file(path: &std::path::Path) -> Vec<serde_json::Value> {
+            let want = path.display().to_string();
+            LINES
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .filter(|v| v["file"].as_str() == Some(want.as_str()))
+                .cloned()
+                .collect()
+        }
+    }
+
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!("klepsydra-fleet-{tag}-{nanos}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn item_title_extracts_title_and_drops_body() {
+        assert_eq!(
+            item_title("- 📋 **Keeper face:** private detail\n  nested private line"),
+            "Keeper face"
+        );
+        assert_eq!(item_title("* **One.** detail"), "One");
+        assert_eq!(item_title("1. **Two**: detail"), "Two");
+        assert_eq!(
+            item_title("- 📋 Plain first line\n  nested private line"),
+            "Plain first line"
+        );
+        assert_eq!(item_title("- 📋   "), "(untitled item)");
+        assert_eq!(item_title(""), "(untitled item)");
+    }
+
+    #[test]
+    fn needs_done_and_undo_log_success_and_refusal_without_item_body() {
+        log_capture::start();
+        let dir = TempDir::new("needs-log");
+        let path = dir.0.join("needs-you.md");
+        let secret_body = "SECRET-PRIVATE-BODY-NEVER-LOG-THIS";
+        let block = format!(
+            "- 📋 **Keeper face:** {secret_body}\n  - nested {secret_body}\n  more {secret_body}"
+        );
+        let seen = format!("# Needs you\n\n## Today\n- 📋 **First:** ok\n{block}\n");
+        std::fs::write(&path, &seen).unwrap();
+
+        let done = mark_done_and_log(&path, &seen, &block, 4).unwrap();
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(!after.contains(secret_body));
+
+        let err = mark_done_and_log(&path, &seen, &block, 4).unwrap_err();
+        assert_eq!(err, needs::CHANGED);
+
+        let restored = undo_done_and_log(&path, &done.undo).unwrap();
+        assert_eq!(restored, seen);
+
+        let bad_undo = needs::Undo {
+            block: "not an item".into(),
+            after: None,
+            at: 0,
+            done: String::new(),
+        };
+        let undo_err = undo_done_and_log(&path, &bad_undo).unwrap_err();
+
+        let entries = log_capture::matching_file(&path);
+        assert_eq!(entries.len(), 4, "{entries:?}");
+
+        assert_eq!(entries[0]["level"], "INFO");
+        assert_eq!(entries[0]["message"], "needs: done");
+        assert_eq!(entries[0]["title"], "Keeper face");
+        assert_eq!(entries[0]["line"], "4");
+
+        assert_eq!(entries[1]["level"], "WARN");
+        assert_eq!(entries[1]["message"], format!("needs: not done: {err}"));
+        assert_eq!(entries[1]["title"], "Keeper face");
+        assert_eq!(entries[1]["line"], "4");
+
+        assert_eq!(entries[2]["level"], "INFO");
+        assert_eq!(entries[2]["message"], "needs: undone");
+        assert_eq!(entries[2]["title"], "Keeper face");
+        assert_eq!(entries[2]["line"], "4");
+
+        assert_eq!(entries[3]["level"], "WARN");
+        assert_eq!(
+            entries[3]["message"],
+            format!("needs: not undone: {undo_err}")
+        );
+        assert_eq!(entries[3]["line"], "0");
+
+        for entry in &entries {
+            let serialized = entry.to_string();
+            assert!(
+                !serialized.contains(secret_body),
+                "item body leaked into log: {serialized}"
+            );
+        }
     }
 }
