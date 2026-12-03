@@ -296,6 +296,34 @@ check "accepts, without the repo, a worktree whose .git names another repository
   "$(verdict klepsydra-build "$work/ed-foreign")" 0
 check "refuses it once the repository being built is known" \
   "$(check_stage klepsydra-build "$work/ed-foreign" "$work/gmany" >/dev/null 2>&1; echo $?)" 2
+# A live worktree whose .git names its admin folder through a link, its repository's
+# commondir edited to another repository: the pointer back still names this .git.
+gw -C "$work/gmany" worktree add -q --detach "$work/ed-cd" && stagey "$work/ed-cd"
+cd_admin=$(gw -C "$work/ed-cd" rev-parse --path-format=absolute --git-dir)
+ln -s "$cd_admin" "$work/cd-alias"
+printf 'gitdir: %s\n' "$work/cd-alias" >"$work/ed-cd/.git"
+printf '%s\n' "$work/gsrc/.git" >"$cd_admin/commondir"
+check "refuses a live worktree whose repository points back at it whatever its commondir says" \
+  "$(verdict klepsydra-build "$work/ed-cd")" 2
+# A back-pointer written without its newline is still read.
+gw -C "$work/gmany" worktree add -q --detach "$work/ed-nonl" && stagey "$work/ed-nonl"
+nonl_admin=$(gw -C "$work/ed-nonl" rev-parse --path-format=absolute --git-dir)
+printf '%s' "$work/ed-nonl/.git" >"$nonl_admin/gitdir"
+printf 'gitdir: %s/x\n' "$nonl_admin" >"$work/ed-nonl/.git"
+check "refuses a live worktree whose back-pointer has no newline" "$(verdict klepsydra-build "$work/ed-nonl")" 2
+# End to end, the build asks its own repository: a live worktree of it at the stage
+# path whose .git names another repository's worktree is refused, its files kept.
+mkdir -p "$work/brepo/scripts" "$work/brepo/src-tauri"
+cp "$here/build-windows.sh" "$work/brepo/scripts/" && touch "$work/brepo/src-tauri/Cargo.toml"
+gw init -q "$work/brepo" && gw -C "$work/brepo" add -A && gw -C "$work/brepo" commit -q -m init
+gw -C "$work/brepo" worktree add -q --detach "$work/stage_root/klepsydra-build-own"
+touch "$work/stage_root/klepsydra-build-own/precious"
+printf 'gitdir: %s\n' "$(gw -C "$work/stage_root/klepsydra-build-wt" rev-parse --path-format=absolute --git-dir)" \
+  >"$work/stage_root/klepsydra-build-own/.git"
+rc_own=0
+KLEPSYDRA_STAGE=klepsydra-build-own timeout -k 2s 10s bash "$work/brepo/scripts/build-windows.sh" --check >/dev/null 2>&1 || rc_own=$?
+check "the build refuses a live worktree of its own repository and keeps its files" \
+  "$rc_own $(entries "$work/stage_root/klepsydra-build-own")" "2 .git precious scripts src-tauri "
 # A stale copy whose repository points back with a relative path is still a stage.
 gw -C "$work/gmany" worktree add -q --detach "$work/relsrc"
 rel_admin=$(gw -C "$work/relsrc" rev-parse --path-format=absolute --git-dir)

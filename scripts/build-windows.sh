@@ -44,14 +44,14 @@ check_stage() { # NAME DIR [REPO]
 # line naming a gitdir that is gone. A clone, a live, moved or hand-edited
 # worktree, a submodule, a .git link or anything unclear refuses.
 is_checkout() { # DIR [REPO]
-  local dir=$1 text named p gd common back other
+  local dir=$1 text named p gd common back other asked=()
   [[ -e $dir/.git || -L $dir/.git ]] || return 1
   [[ -f $dir/.git && ! -L $dir/.git ]] || return 0
   command -v git >/dev/null || return 0
   # The repository being built: a worktree of it at DIR is live whatever its .git says.
   if [[ -n ${2:-} ]] && common=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR \
     git -C "$2" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
-    points_back "$common" "$dir/.git" && return 0
+    points_back_once "$common" "$dir/.git" && return 0
   fi
   text=$(cat -- "$dir/.git" 2>/dev/null) || return 0
   named=${text#gitdir: }
@@ -60,16 +60,16 @@ is_checkout() { # DIR [REPO]
   p=$named
   while [[ $p == /?* ]]; do
     p=${p%/*}
-    [[ -d $p/worktrees ]] && points_back "$p" "$dir/.git" && return 0
-    [[ -d $p/.git/worktrees ]] && points_back "$p/.git" "$dir/.git" && return 0
+    [[ -d $p/worktrees ]] && points_back_once "$p" "$dir/.git" && return 0
+    [[ -d $p/.git/worktrees ]] && points_back_once "$p/.git" "$dir/.git" && return 0
   done
   if gd=$(git_dir_of "$dir/.git"); then
     common=$(env -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR GIT_DIR="$dir/.git" \
       git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
-    points_back "$common" "$dir/.git" && return 0
-    { IFS= read -r back || [[ -n $back ]]; } <"$gd/gitdir" 2>/dev/null || return 0
+    points_back_once "$common" "$dir/.git" && return 0
+    IFS= read -r back <"$gd/gitdir" 2>/dev/null || return 0
     [[ $back == /* ]] || back=$gd/$back
-    [[ -f $back ]] || return 0
+    [[ -f $back && ! $back -ef $dir/.git ]] || return 0
     other=$(git_dir_of "$back") || return 0
     [[ $other -ef $gd ]] && return 1
     return 0
@@ -83,12 +83,21 @@ points_back() { # COMMON DOTGIT
   local admin back
   for admin in "$1"/worktrees/*/; do
     admin=${admin%/}
+    [[ -f $admin/gitdir ]] || continue
     back=""
-    { IFS= read -r back || [[ -n $back ]]; } <"$admin/gitdir" 2>/dev/null || continue
+    { IFS= read -r back || [[ -n $back ]]; } <"$admin/gitdir" || continue
     [[ $back == /* ]] || back=$admin/$back
     [[ $back -ef $2 ]] && return 0
   done
   return 1
+}
+
+# points_back, once per repository within one is_checkout (its asked list).
+points_back_once() { # COMMON DOTGIT
+  local seen
+  for seen in "${asked[@]}"; do [[ $seen -ef $1 ]] && return 1; done
+  asked+=("$1")
+  points_back "$1" "$2"
 }
 
 # The repository a .git file or folder names, as git reads that very one: GIT_DIR
