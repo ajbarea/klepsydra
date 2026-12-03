@@ -182,7 +182,13 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
   # A dry run prints no replies, so it never reads a whole transcript for them.
   [[ -n $tp ]] && { (( dry )) || replies=$(last_replies "$tp"); } && impl=$(newest_impl "$tp")
   if (( dry )); then
-    echo "would recover: $name (session ${sid:-unknown}, transcript ${tp:-none}, IMPL.md ${impl:-none})"
+    # Each against who runs now: the dry run starts no one.
+    cap_to=$(cap_best_account "$(date +%s)" "$name")
+    if cap_check "$cap_to" "$name"; then
+      echo "would recover: $name (session ${sid:-unknown}, transcript ${tp:-none}, IMPL.md ${impl:-none})"
+    else
+      echo "would wait: $name ($(cap_said "$cap_to"))"
+    fi
     continue
   fi
   # Over the cap (#693): no brief written, no launch, so no stagger either.

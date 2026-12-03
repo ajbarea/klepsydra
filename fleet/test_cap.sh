@@ -22,8 +22,8 @@ M = [
     ("check: always yes", "  (( CAP_N < CAP_MAX ))\n}", "  true\n}", "cap.sh"),
     ("check: a running worker not counted", '      counted[$n]=1\n      CAP_N=$((CAP_N + 1)) CAP_WHO+="${CAP_WHO:+, }$n ($p)"', '      counted[$n]=1\n      CAP_N=$((CAP_N + 0)) CAP_WHO+="${CAP_WHO:+, }$n ($p)"', "cap.sh"),
     ("check: the queue's tail goes first", "(( $(cap_rank \"$n\") < mine ))", "(( $(cap_rank \"$n\") > mine ))", "cap.sh"),
-    ("check: a due waiting worker ahead ignored", "    elif (( due <= now )) && (( $(cap_rank", "    elif false && (( $(cap_rank", "cap.sh"),
-    ("rows: a parked worker counts as running", '    if cap_parked "$p" "$sid"; then', '    if false; then', "cap.sh"),
+    ("check: a due waiting worker ahead ignored", "    elif [[ -n $name ]] && (( due <= now ))", "    elif false", "cap.sh"),
+    ("rows: a parked worker counts as running", '      if cap_parked "$p" "$sid" && ! [[', '      if false && ! [[', "cap.sh"),
     ("rows: the orchestrator counts", '    [[ $name == "$FLEET_ORCH_NAME" || ( -n $sid && $sid == "$osid" ) ]] && continue', "    :", "cap.sh"),
     ("rows: another engine counts", "    [[ -z $eng || $eng == claude ]] || continue", "    :", "cap.sh"),
     ("rows: a gone session counts", '    [[ $(row_state "$p" "$sid") == running ]] || continue', "    :", "cap.sh"),
@@ -48,7 +48,7 @@ M = [
     ("resume: a failed idle fresh resumes in place into no slot", '&& ! cap_take "$(pane_config "$p")" "$a" "$p"; then', '&& false; then', "resume-at-reset.sh"),
     ("send: a failed send keeps the slot", "  cap_repark # nothing started: it waits again", "  :", "send.sh"),
     ("launch: names compared as numbers", '$2 "" == n "" { print $3; exit }', '$2 == n { print $3; exit }', "launch.sh"),
-    ("launch: --force unlogged", '    flog WARN "launch over the worker cap: forced"', '    : "launch over the worker cap: forced"', "launch.sh"),
+    ("launch: --force unlogged", '&& flog WARN "launch over the worker cap: forced"', '&& : "launch over the worker cap: forced"', "launch.sh"),
     ("launch: --force with no reason", '[[ $force != *[![:space:]]* || $force == -* ]]', "false", "launch.sh"),
     ("taken: a second session under one name", '      [[ $n == "$1" && $p != "${2:-}" ]] || continue', "      continue", "cap.sh"),
     ("launch: the orchestrator capped", 'if [[ $name != "$FLEET_ORCH_NAME" ]]; then\n  if ! cap_reserve', 'if true; then\n  if ! cap_reserve', "launch.sh"),
@@ -58,10 +58,14 @@ M = [
     ("resume: a move or fresh start takes no slot", '  if [[ -n $name ]] && ! cap_reserve "$to" "$name" $$ "$p"; then', "  if false; then", "resume-at-reset.sh"),
     ("resume: never parked", '  [[ -n $reg ]] && cap_park "$p"', '  [[ -z $reg ]] && cap_park "$p"', "resume-at-reset.sh"),
     ("recover: no check before the launch", '  cap_check "$cap_to" "$name" || cap_said=$(cap_said "$cap_to")', "  :", "recover.sh"),
-    ("recover: registry order, not priority", "done <\"$REGISTRY\" 2>/dev/null | sort -n -k1,1 -k2,2 | cut -f3-)", "done <\"$REGISTRY\" 2>/dev/null | cut -f3-)", "recover.sh"),
+    ("recover: registry order, not priority", "done <\"$REGISTRY\" | sort -n -k1,1 -k2,2 | cut -f3-)", "done <\"$REGISTRY\" | cut -f3-)", "recover.sh"),
     ("send: a parked worker woken over the cap", '  cap_take "$1" "$2" "$3" || { CAP_WHY=full; return 1; }', '  :', "cap.sh"),
     ("wake: a worker still at its limit woken", '  if (( CAP_DUE > ${FLEET_NOW:-$(date +%s)} )); then CAP_WHY=limit; return 1; fi', '  :', "cap.sh"),
     ("fresh-now: a parked worker cleared over the cap", '  if ! cap_wake "$account" "$name" "$p"; then', '  if false; then', "fresh-now.sh"),
+    ("resume: tmux's order, not priority", '  for p in $(by_priority $panes); do one "$p"; done', '  for p in $panes; do one "$p"; done', "resume-at-reset.sh"),
+    ("back: asked into no slot", "&& ! back_held \"$pref_id\" && (( pref_slot )); then", "&& ! back_held \"$pref_id\"; then", "resume-at-reset.sh"),
+    ("back: a stopped worker refused for a slot never carries on", "back_held \"$pref_id\" || (( !pref_slot )); }", "back_held \"$pref_id\"; }", "resume-at-reset.sh"),
+    ("res: pruned outside the lock", "  cap_reservations prune >/dev/null\n", "", "cap.sh"),
     ("doctor: over the cap reads ok", "    (( CAP_N > CAP_MAX )) && st=warn\n", "", "cap.sh"),
 ]
 bad = [(n, f) for n, a, _, f in M if open(os.path.join(here, f), encoding="utf-8").read().count(a) != 1]
@@ -251,7 +255,9 @@ sleep 30 & owner=$!
 check "a reservation takes the last slot" "$(cap_reserve "$A" r1 "$owner" && echo yes) $(V_WHO=1 verdict "$A" r2)" "yes no w1 (%9001), r1 (starting)"
 check "its own name's reservation is not counted against it" "$(cap_check "$A" r1 && echo yes)" "yes"
 kill "$owner"; wait "$owner" 2>/dev/null
-check "a launch that died frees its slot, and its file goes" "$(cap_check "$A" r2 && echo yes) $(nfiles "$FLEET_STATE/cap/res")" "yes 0"
+check "a launch that died frees its slot" "$(verdict "$A" r2)" "yes 1"
+check "its file goes at the next reservation, under the lock" "$(nfiles "$FLEET_STATE/cap/res") $(cap_reserve "$A" r3 $$; nfiles "$FLEET_STATE/cap/res")" "1 1"
+cap_release r3 $$
 sleep 30 & owner=$!
 cap_reserve "$A" w1 "$owner" %9001 >/dev/null
 check "a running worker replaced in place is counted once" "$(verdict "$A" r2)" "yes 1"
@@ -334,7 +340,7 @@ six() { # FOLDER
   sleep 0.8
 }
 resumed() { local i out=""; for i in 1 2 3 4 5 6; do grep -q 'SUBMIT The usage limit has reset' "$work/w$i.log" && out+="w$i "; done; printf '%s' "${out% }"; }
-resume() { FLEET_NOW=$1 FRESH_AFTER_S=${FRESH_S:-999999} FLEET_MAX_MOVES=10 bash "$here/resume-at-reset.sh" --once 2>/dev/null; }
+resume() { FLEET_NOW=$1 FRESH_AFTER_S=${FRESH_S:-999999} MOVE_MIN_S=${MOVE_S:-900} FLEET_MAX_MOVES=10 bash "$here/resume-at-reset.sh" --once 2>/dev/null; }
 reset_fleet; six "$A"
 printf 'max * 2\norder w5\norder w2\norder w6\n' >"$FLEET_CAP_CONF"
 resume "$noon"
@@ -361,14 +367,71 @@ check "each lands on the folder its slot was reserved on" "$(sort -u "$work/idle
 check "and four wait" "$(logline "waits its turn under the worker cap" '.what' | tr ' ' '\n' | sort -u | paste -sd' ') $(logline "waits its turn under the worker cap" | wc -w)" "idle 4"
 check "no reservation outlives its move" "$(nfiles "$FLEET_STATE/cap/res")" "0"
 
+echo "the resume service: a spill to the other account keeps the priority order"
+reset_fleet; SIX_TOP="⏺ Done. done 11:50 AM" six "$A"
+login a; login b; reading a Personal 10; reading b RIT 10
+printf 'max * 2\norder w5\norder w2\norder w6\n' >"$FLEET_CAP_CONF"
+: >"$work/idle-launched"; : >"$work/idle-accounts"
+MOVE_S=999999 FRESH_S=60 LAUNCH=$work/launch-idle.sh resume "$noon"
+MOVE_S=999999 FRESH_S=60 LAUNCH=$work/launch-idle.sh resume $((noon + 4330))
+check "A full, two spill to B: the next in order (w6), then panes.tsv's first (w1), never a later one" "$(sort "$work/idle-launched" | paste -sd' ')" "w1 w2 w5 w6"
+check "two land on each account" "$(sort "$work/idle-accounts" | uniq -c | awk '{ print $1 }' | paste -sd' ')" "2 2"
+
+echo "the resume service: a failed spill never resumes in place over the cap"
+reset_fleet
+reading a Personal 10; reading b RIT 10
+printf '{"above":["⏺ Done. done 11:50 AM","%s"],"on_submit":"busy"}' "$LIMIT" >"$work/sp.json"; : >"$work/sp.log"
+p=$(t new-window -d -P -F '#{pane_id}' -t fleet: "python3 -I $fake $work/sp.json $work/sp.log"); sleep 0.6
+worker sp "$p" "$A"; worker a1 %9601 "$A"; worker a2 %9602 "$A"
+printf 'max * 2\n' >"$FLEET_CAP_CONF"
+printf '#!/usr/bin/env bash\necho "$FLEET_ACCOUNT" >>%q\n' "$work/sp-launched" >"$work/launch-fail.sh"; : >"$work/sp-launched"
+MOVE_S=999999 FRESH_S=60 LAUNCH=$work/launch-fail.sh resume "$noon"
+MOVE_S=999999 FRESH_S=60 LAUNCH=$work/launch-fail.sh resume $((noon + 4330))
+check "its fresh session tried on B, the folder with a slot" "$(cat "$work/sp-launched")" "$B"
+check "that launch failing, it is not resumed in place on full A" "$(grep -c 'SUBMIT The usage limit has reset' "$work/sp.log")" "0"
+check "it waits, logged" "$(logline "waits its turn under the worker cap" '[.name, .what] | join(" ")')" "sp resume"
+
+echo "the resume service: back to the preferred account only into a slot"
+# shellcheck disable=SC2016 # the stub's variables are its own
+printf '#!/usr/bin/env bash\necho "$FLEET_ACCOUNT $1" >>%q\n' "$work/moved" >"$work/launch-move.sh"; : >"$work/moved"
+reset_fleet
+reading a Personal 10; reading b RIT 10
+printf '{"above":["⏺ Done. done 11:50 AM"],"on_submit":"none"}' >"$work/bk.json"; : >"$work/bk.log"
+p=$(t new-window -d -P -F '#{pane_id}' -t fleet: "python3 -I $fake $work/bk.json $work/bk.log"); sleep 0.6
+worker bk "$p" "$B"; bsid=$WSID
+jq -c '.state = "done" | .reason = null | .background = []' "$KLEPSYDRA_DIR/fleet/$bsid.json" >"$work/s.json" && mv "$work/s.json" "$KLEPSYDRA_DIR/fleet/$bsid.json"
+worker a1 %9701 "$A"; worker a2 %9702 "$A"
+: >"$work/moved"
+LAUNCH=$work/launch-move.sh resume "$noon"; LAUNCH=$work/launch-move.sh resume $((noon + 60))
+check "A has room but no slot: the worker on B is neither moved nor asked" "$(wc -l <"$work/moved") $(grep -c '^SUBMIT' "$work/bk.log")" "0 0"
+awk -F'\t' '$2 != "a2"' "$REGISTRY" >"$REGISTRY.n" && mv "$REGISTRY.n" "$REGISTRY"
+LAUNCH=$work/launch-move.sh resume $((noon + 120))
+check "with a slot there it moves back" "$(cat "$work/moved")" "$A bk"
+reset_fleet; rm -f -- "$FLEET_STATE/back-room-since"
+reading a Personal 10; reading b RIT 10
+printf '{"above":["⏺ Done. done 11:50 AM"],"on_submit":"none"}' >"$work/bk.json"; : >"$work/bk.log"
+p=$(t new-window -d -P -F '#{pane_id}' -t fleet: "python3 -I $fake $work/bk.json $work/bk.log"); sleep 0.6
+worker bk "$p" "$B"; bsid=$WSID
+said() { # REPLY AT: the worker's turn ended with a background shell left and REPLY at AT
+  jq -c --arg r "$1" --argjson at "$2" '.state = "working" | .reason = "background" | .background = [{id: "w1", kind: "bash"}]
+    | .reply = {text: $r, at: $at} | .prompt = {at: 1} | .turn_at = ($at - 5)' "$KLEPSYDRA_DIR/fleet/$bsid.json" >"$work/s.json" && mv "$work/s.json" "$KLEPSYDRA_DIR/fleet/$bsid.json"
+}
+said "Watching the job." "$noon"
+: >"$work/moved"
+LAUNCH=$work/launch-move.sh resume "$noon"; LAUNCH=$work/launch-move.sh resume $((noon + 300))
+check "with a slot on A, a worker with background work is asked to stop and answer READY-TO-MOVE" "$(grep -c '^SUBMIT Your preferred account' "$work/bk.log")" "1"
+worker a1 %9801 "$A"; worker a2 %9802 "$A"
+said "READY-TO-MOVE" $((noon + 330))
+LAUNCH=$work/launch-move.sh resume $((noon + 360))
+check "A filling up meanwhile, the stopped worker is told to carry on, not left idle" "$(grep -c '^SUBMIT The move back to .* no free worker slot' "$work/bk.log") $(wc -l <"$work/moved")" "1 0"
+rm -f -- "$work"/cfg-?/.credentials.json
+
 echo "the resume service: a move to the other account"
 reset_fleet
 login a; login b; reading a Personal 100; reading b RIT 10
 printf '{"above":["⏺ Done. done 11:50 AM","%s"]}' "$LIMIT" >"$work/mv.json"; : >"$work/mv.log"
 p=$(t new-window -d -P -F '#{pane_id}' -t fleet: "python3 -I $fake $work/mv.json $work/mv.log"); sleep 0.6
 worker mv "$p" "$A"; worker b1 %9101 "$B"; worker b2 %9102 "$B"
-# shellcheck disable=SC2016 # the stub's variables are its own
-printf '#!/usr/bin/env bash\necho "$FLEET_ACCOUNT $1" >>%q\n' "$work/moved" >"$work/launch-move.sh"; : >"$work/moved"
 LAUNCH=$work/launch-move.sh resume "$noon"
 check "no move onto an account at its cap" "$(wc -l <"$work/moved")" "0"
 check "the pane waits for its own reset instead, logged" "$(logline "waits its turn under the worker cap" '[.name, .what] | join(" ")')" "mv limit"

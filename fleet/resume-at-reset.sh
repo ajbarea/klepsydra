@@ -245,11 +245,12 @@ ask_back() { # PANE FROM TO
 
 # Tell the worker in PANE, which stopped for a move back to folder TO that
 # failed with RC, to carry on where it is; it is asked again when TO has room.
-carry_on() { # PANE TO RC (3, 5, or room: TO lost its room before the move)
+carry_on() { # PANE TO RC (3, 5, room: TO lost its room before the move, slot: its worker slots filled)
   local p=$1 f got why
   case $3 in
     5) why="its brief met the usage limit there" ;;
     room) why="it has no room any more" ;;
+    slot) why="it has no free worker slot (the worker cap)" ;;
     *) why="the new session did not start" ;;
   esac
   f=$FLEET_STATE/carry-on-${p#%}.txt
@@ -849,20 +850,26 @@ one() { # PANE
   # that keeps background work past its turns is asked to stop it (ask_back)
   # once the account has had room for BACK_ASK_AFTER_S, again an hour later,
   # and moves when it answers READY-TO-MOVE.
-  local pref pref_id back_why idle_stamp since back_ok=0
+  local pref pref_id back_why idle_stamp since back_ok=0 pref_slot=1
   if (( orch )); then pref=${FLEET_HEPH_ACCOUNTS%% *}; else pref=${FLEET_ACCOUNTS%% *}; fi
   pref_id=${ACCT_ID[$pref]:-}
   [[ -n $pref_id ]] && since=$(room_since "$pref_id")
+  # A worker is asked back only into a free slot there (#693): one asked,
+  # stopped and then refused would sit idle holding its slot here.
+  if (( !orch )) && [[ -z $limit && -z ${due[$p]:-} && -n $pref_id && $cfg != "$pref" && $pref_id != "${PANE_ID:-}" ]] && [[ -n $(reg_field "$p" 2) ]] &&
+    ! cap_check "$pref" "$(reg_field "$p" 2)" "$p"; then
+    pref_slot=0
+  fi
   if [[ -z $limit && -z ${due[$p]:-} && -n $pref_id && -n ${since:-} && $cfg != "$pref" && $pref_id != "${PANE_ID:-}" ]] &&
-    { (( orch )) || [[ -n $(reg_field "$p" 2) ]]; } && (( NOW - ${move_failed[$p]:-0} >= 900 )) && ! back_held "$pref_id"; then
+    { (( orch )) || [[ -n $(reg_field "$p" 2) ]]; } && (( NOW - ${move_failed[$p]:-0} >= 900 )) && ! back_held "$pref_id" && (( pref_slot )); then
     back_ok=1
   fi
   # A worker that stopped for the move (READY-TO-MOVE) after its preferred
   # account lost its room (a limit seen, a hold) waits on nothing either: it
   # carries on here, once, and that answer no longer counts (carry_on stamps asked).
   if (( !orch && !back_ok )) && [[ -z $limit && -z ${due[$p]:-} && -n $pref_id && -n ${asked[$p]:-} && $cfg != "$pref" && $pref_id != "${PANE_ID:-}" ]] &&
-    { [[ -z ${since:-} ]] || back_held "$pref_id"; } && idle_empty "$s" && ready_to_move "$p" "${asked[$p]}" >/dev/null; then
-    carry_on "$p" "$pref" room
+    { [[ -z ${since:-} ]] || back_held "$pref_id" || (( !pref_slot )); } && idle_empty "$s" && ready_to_move "$p" "${asked[$p]}" >/dev/null; then
+    if (( pref_slot )); then carry_on "$p" "$pref" room; else carry_on "$p" "$pref" slot; fi
     return
   fi
   # Heph's pane watcher runs past every turn: a turn that ended with only
@@ -1059,7 +1066,9 @@ one() { # PANE
     return
   elif [[ -n ${note[$p]:-} ]] && ! sent_already "$s" "${note[$p]}"; then
     # Typed, then gone from the prompt without being sent (not in the
-    # transcript above it): type it again.
+    # transcript above it): type it again. AJ's line, so over the cap too, logged.
+    [[ -n $reg ]] && ! cap_take "$cfg" "$name" "$p" &&
+      flog WARN "AJ's line goes out over the worker cap" pane="$p" name="$name" said="$(cap_said "$cfg")"
     tmp=$(mktemp)
     printf '%s' "${note[$p]}" >"$tmp"
     got=$(deliver "$p" "$tmp")
@@ -1141,6 +1150,16 @@ reap_browsers() {
   # Its session files carry the distro the hook saw: the unit passes WSL_DISTRO_NAME (install.sh).
   KLEPSYDRA_DIR="$KLEPSYDRA_DIR" KLEPSYDRA_PROC="${FLEET_PROC:-/proc}" KLEPSYDRA_NOW="$NOW" bash "$BROWSER" --sync </dev/null 2>/dev/null
 }
+# PANES in the worker cap's priority order (cap.conf's order lines, then
+# panes.tsv's), then the panes no row names, each group as tmux lists it.
+by_priority() { # PANES...
+  local p n i=0
+  cap_ranks
+  for p in "$@"; do
+    n=$(reg_field "$p" 2)
+    printf '%s\t%s\t%s\n' "$(if [[ -n $n ]]; then cap_rank "$n"; else echo 999999; fi)" "$((i++))" "$p"
+  done | sort -n -k1,1 -k2,2 | cut -f3
+}
 PREV_ACCT="" DOCTOR_DUE=0 HEPH_DOUBT=""
 # The last pass's summary, from resume.beat: a --once run or a restart logs
 # only a change.
@@ -1160,7 +1179,9 @@ pass() {
   SESSION_ROWS=$(fleet_sessions_tsv)
   PASS_LIMITED=()
   panes=$(fleet_panes)
-  for p in $panes; do one "$p"; done
+  # Highest priority first (#693): a worker that spills to the other account
+  # takes its slot before a lower one does.
+  for p in $(by_priority $panes); do one "$p"; done
   reap_browsers
   doctor_after_switch
   save_state

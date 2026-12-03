@@ -139,16 +139,18 @@ cap_write_res() { # FOLDER NAME PID
   tmp=$(mktemp "$f.XXXXXX") || return 1
   printf '%s\t%s\t%s\t%s\t%s\n' "$(cap_folder "$1")" "$3" "$start" "$(date +%s)" "${2//[$'\t\n']/ }" >"$tmp" && mv -f -- "$tmp" "$f"
 }
-# The live reservations, "FOLDER<TAB>NAME" each; stale ones are removed.
-cap_reservations() {
+# The live reservations, "FOLDER<TAB>NAME" each. With "prune" (only under
+# the cap's lock, so no new reservation that replaced a dead one is lost)
+# stale ones are removed.
+cap_reservations() { # [prune]
   local f d pid start since name now
   now=$(date +%s)
   for f in "$CAP_DIR"/res/*; do
     [[ -f $f && ${f##*/} != *.* ]] || continue # a temp file (NAME.XXXXXX) is half written
-    IFS=$'\t' read -r d pid start since name <"$f" 2>/dev/null || { rm -f -- "$f"; continue; }
+    IFS=$'\t' read -r d pid start since name 2>/dev/null <"$f" || { [[ ${1:-} == prune ]] && rm -f -- "$f"; continue; }
     if [[ $pid =~ ^[0-9]+$ && $since =~ ^[0-9]+$ ]] && (( now - since < CAP_RES_MAX_S )) && [[ $(FLEET_PROC=/proc proc_start "$pid") == "$start" ]]; then
       printf '%s\t%s\n' "$d" "$name"
-    else
+    elif [[ ${1:-} == prune ]]; then
       rm -f -- "$f"
     fi
   done
@@ -304,6 +306,7 @@ cap_taken() { # NAME [PANE]
 # running, starting or full.
 _cap_reserve() { # FOLDER NAME PID [PANE] [FORCE]
   local ok=0
+  cap_reservations prune >/dev/null
   # shellcheck disable=SC2034 # read by launch.sh
   CAP_WHY="" CAP_WHERE=""
   if [[ $2 != "$FLEET_ORCH_NAME" ]] && cap_taken "$2" "${4:-}"; then
