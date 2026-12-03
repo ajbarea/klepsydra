@@ -250,7 +250,7 @@ carry_on() { # PANE TO RC (3, 5, room: TO lost its room before the move, slot: i
   case $3 in
     5) why="its brief met the usage limit there" ;;
     room) why="it has no room any more" ;;
-    slot) why="it has no free worker slot (the worker cap)" ;;
+    slot) why="the worker cap holds it (no free slot there, or who runs is unknown)" ;;
     *) why="the new session did not start" ;;
   esac
   f=$FLEET_STATE/carry-on-${p#%}.txt

@@ -14,7 +14,7 @@ place, `fleet/cap.sh`, which every start path calls. Then #287 (orchestrator gua
   `cap_take` before continue, `cap_spawn` before idle-fresh and every worker move),
   recover (priority order, `waiting:` lines), send, fresh-now, relaunch-fresh, unpause note,
   doctor lines (the wall shows them through fleet-health.json).
-- `fleet/test_cap.sh` 110 checks; `--mutate` every guard; `make test-cap`, CI step.
+- `fleet/test_cap.sh` 114 checks; `--mutate` every guard; `make test-cap`, CI step.
 - Review round 1 (code-review medium + Opus reader) fixed: unregistered launches counted,
   same-name race, doctor count, one account decision per start, wake only when due, back
   move only into a slot (carry on otherwise), priority across a spill, prune under lock.
@@ -26,6 +26,8 @@ place, `fleet/cap.sh`, which every start path calls. Then #287 (orchestrator gua
 - Round 4 fixed: background-work parked workers queue by priority (no replacement
   exemption; self-wake shows in doctor, #706); /clear successor counted once; both
   mutation harnesses run a baseline first; mutant texts checked in the normal run.
+- Round 5: no Blocking/Should-fix. Minors fixed: wider typer sweep, fail closed with no rows
+  or an unreadable session file, /clear successor not parked by the old mark, carry-on text.
 
 ## Next
 - Full suites green (test-fleet, headless, keepalive, launch), make lint, push, PR.

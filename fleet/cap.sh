@@ -190,7 +190,9 @@ cap_rows() { # FOLDER
       eng="" st="" at=0
       IFS=$'\t' read -r eng st at < <(jq -r '[.engine // "claude", .state // "", (.state_at // 0 | floor)] | @tsv' "$f" 2>/dev/null)
       [[ -z $eng || $eng == claude ]] || continue
-      if cap_parked "$p" "$sid"; then
+      # Running only through its successor (a /clear the row has not followed
+      # yet), the mark that names the old session says nothing about the new.
+      if session_alive "$sid" && cap_parked "$p" "$sid"; then
         mt=$(stat -c %Y -- "$(cap_mark "$p")" 2>/dev/null || echo 0)
         if (( ${at:-0} <= mt )); then
           printf '%s\t%s\t%s\twaiting\t%s\trow\n' "$p" "$name" "$sid" "$CAP_DUE"
@@ -235,11 +237,20 @@ cap_check() { # FOLDER NAME [PANE]
   d=$(cap_folder "$d")
   CAP_MAX=$(cap_max "$d")
   [[ $name == "$FLEET_ORCH_NAME" ]] && return 0
-  # Who runs is unknown while the session folder cannot be read (/mnt/c gone):
+  # Who runs is unknown while the session folder cannot be read (/mnt/c gone),
+  # or is missing with rows on record, or a row's session file cannot be read:
   # no start then, rather than count nobody.
-  if [[ -s $REGISTRY ]] && ! [[ -d $KLEPSYDRA_DIR/fleet && -r $KLEPSYDRA_DIR/fleet && -x $KLEPSYDRA_DIR/fleet ]]; then
-    CAP_N='?' CAP_WHO="the session folder $(tilde "$KLEPSYDRA_DIR/fleet") cannot be read, so who runs is unknown"
+  local fd=$KLEPSYDRA_DIR/fleet rsid
+  if { [[ -e $fd ]] || [[ -s $REGISTRY ]]; } && ! [[ -d $fd && -r $fd && -x $fd ]]; then
+    CAP_N='?' CAP_WHO="the session folder $(tilde "$fd") cannot be read, so who runs is unknown"
     return 1
+  fi
+  if [[ -r $REGISTRY ]]; then
+    while IFS=$'\t' read -r _ _ _ rsid _; do
+      [[ $rsid =~ $UUID_RE && -e $fd/$rsid.json && ! -r $fd/$rsid.json ]] || continue
+      CAP_N='?' CAP_WHO="a session file in $(tilde "$fd") cannot be read, so who runs is unknown"
+      return 1
+    done <"$REGISTRY"
   fi
   cap_ranks
   mine=$(cap_rank "$name")
