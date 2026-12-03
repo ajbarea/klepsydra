@@ -483,23 +483,27 @@ test("#388: an idle loop stands in the figure's place in comfortable density onl
   // Every loop rule is for a full card: a slim one keeps its still figure, its waves on the figure's head.
   assert.deepEqual([...loopCss.matchAll(/\n([^\n{]*has-loop[^\n{]*) \{/g)].map((m) => m[1].trim()).filter((sel) => !sel.startsWith(LOOP) && sel !== `.wall:not([data-density="compact"]) > .lane-head:has(+ ${LOOP.slice(LOOP.indexOf(".card"))})`), []);
   // Every loop rule sits in one wide-wall query: under 500 px nothing of the loop applies, so nothing is
-  // undone. The query's extent is found by its braces; every has-loop in the wall's style sheets lies in it.
-  const open = css.indexOf("@container wall (min-width: 500px) {");
+  // undone. Comments are blanked (offsets kept), the query's extent is found by its braces, and every
+  // has-loop in the wall's style sheets lies in it.
+  const strip = (text) => text.replace(/\/\*[\s\S]*?\*\//g, (c) => " ".repeat(c.length));
+  const sheet = strip(css);
+  const open = sheet.indexOf("@container wall (min-width: 500px) {");
   assert.ok(open > 0, "the loop's rules in @container wall (min-width: 500px)");
   let depth = 0;
-  let close = open;
-  for (let i = css.indexOf("{", open); i < css.length; i++) {
-    if (css[i] === "{") depth++;
-    else if (css[i] === "}" && --depth === 0) {
+  let close = -1;
+  for (let i = sheet.indexOf("{", open); i < sheet.length; i++) {
+    if (sheet[i] === "{") depth++;
+    else if (sheet[i] === "}" && --depth === 0) {
       close = i;
       break;
     }
   }
-  const strip = (text) => text.replace(/\/\*[\s\S]*?\*\//g, (c) => " ".repeat(c.length)); // comments keep their length
-  const sheet = strip(css);
+  assert.ok(close > open, "the query closes");
   const outside = [...sheet.matchAll(/has-loop/g)].filter((m) => m.index < open || m.index > close).length;
   assert.equal(outside, 0, "no loop rule in wall.css outside the query");
-  assert.doesNotMatch(strip(read("./fleet/rooms.css")), /has-loop/, "nor in rooms.css");
+  const others = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map((m) => m[1]).filter((href) => href !== "fleet/wall.css");
+  assert.ok(others.includes("fleet/rooms.css"), `the wall's other sheets: ${others}`);
+  for (const href of others) assert.doesNotMatch(strip(read(`./${href}`)), /has-loop/, `nor in ${href}`);
   // The button keeps the still figure's box: no --fig-left of its own, so it never reaches a neighbour.
   assert.doesNotMatch(block(`${LOOP} header`), /--fig-left/);
   assert.match(block(`${LOOP} header`), /--loop-left: -(\d+)px;/);
