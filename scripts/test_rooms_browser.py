@@ -687,7 +687,7 @@ def flow_e_expansion(run, browser, port, needs):
 
 def flow_e_expansion_phone(run, browser, port, needs, width, height):
     page = open_wall(browser, port, "E", width, height, needs)
-    page.click("#needs-pill")
+    page.click("#phone-tabs [data-view=needs]")
     item = page.locator("#needs-room .ny-item").filter(has_text="lab meeting").first
     item.locator(".ny-title-toggle").click()
     got = item.evaluate(
