@@ -170,7 +170,7 @@ cap_reservations() { # [prune]
 # in the doctor (#706 makes the broker hold it).
 cap_rows() { # FOLDER
   local d p name sid acct osid="" eng st at f id regs fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
-  local sock orch ended mt
+  local sock orch ended mt live
   local -A row_at=() # PANE -> NAME of each row counted, so its /clear successor is not counted again
   d=$(cap_folder "$1")
   { read -r osid <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null
@@ -187,12 +187,15 @@ cap_rows() { # FOLDER
         continue
       fi
       row_at[$p]=$name
+      # The session that runs: the row's, or its successor's after a /clear the
+      # row has not followed yet. The mark names the row's session (as the
+      # resume service writes it); the turn it is weighed against is this one's.
+      live=$sid
+      session_alive "$sid" || live=$(row_successor "$p" "$sid") || live=$sid
       eng="" st="" at=0
-      IFS=$'\t' read -r eng st at < <(jq -r '[.engine // "claude", .state // "", (.state_at // 0 | floor)] | @tsv' "$f" 2>/dev/null)
+      IFS=$'\t' read -r eng st at < <(jq -r '[.engine // "claude", .state // "", (.state_at // 0 | floor)] | @tsv' "$KLEPSYDRA_DIR/fleet/$live.json" 2>/dev/null)
       [[ -z $eng || $eng == claude ]] || continue
-      # Running only through its successor (a /clear the row has not followed
-      # yet), the mark that names the old session says nothing about the new.
-      if session_alive "$sid" && cap_parked "$p" "$sid"; then
+      if cap_parked "$p" "$sid"; then
         mt=$(stat -c %Y -- "$(cap_mark "$p")" 2>/dev/null || echo 0)
         if (( ${at:-0} <= mt )); then
           printf '%s\t%s\t%s\twaiting\t%s\trow\n' "$p" "$name" "$sid" "$CAP_DUE"
@@ -246,7 +249,9 @@ cap_check() { # FOLDER NAME [PANE]
     return 1
   fi
   if [[ -r $REGISTRY ]]; then
-    while IFS=$'\t' read -r _ _ _ rsid _; do
+    local rname racct
+    while IFS=$'\t' read -r _ rname _ rsid _ racct; do
+      [[ $rname != "$FLEET_ORCH_NAME" && $(cap_folder "${racct:-$FLEET_DEFAULT_CONFIG}") == "$d" ]] || continue
       [[ $rsid =~ $UUID_RE && -e $fd/$rsid.json && ! -r $fd/$rsid.json ]] || continue
       CAP_N='?' CAP_WHO="a session file in $(tilde "$fd") cannot be read, so who runs is unknown"
       return 1

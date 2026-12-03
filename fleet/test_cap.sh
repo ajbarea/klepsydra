@@ -23,7 +23,7 @@ M = [
     ("check: a running worker not counted", '      counted[$n]=1\n      CAP_N=$((CAP_N + 1)) CAP_WHO+="${CAP_WHO:+, }$n ($p)"', '      counted[$n]=1\n      CAP_N=$((CAP_N + 0)) CAP_WHO+="${CAP_WHO:+, }$n ($p)"', "cap.sh"),
     ("check: the queue's tail goes first", "(( $(cap_rank \"$n\") < mine ))", "(( $(cap_rank \"$n\") > mine ))", "cap.sh"),
     ("check: a due waiting worker ahead ignored", "    elif [[ -n $name ]] && (( due <= now ))", "    elif false", "cap.sh"),
-    ("rows: a parked worker counts as running", '      if session_alive "$sid" && cap_parked "$p" "$sid"; then', '      if false; then', "cap.sh"),
+    ("rows: a parked worker counts as running", '      if cap_parked "$p" "$sid"; then\n        mt=', '      if false; then\n        mt=', "cap.sh"),
     ("rows: the orchestrator counts", '    [[ $name == "$FLEET_ORCH_NAME" || ( -n $sid && $sid == "$osid" ) ]] && continue', "    :", "cap.sh"),
     ("rows: another engine counts", "    [[ -z $eng || $eng == claude ]] || continue", "    :", "cap.sh"),
     ("rows: a gone session counts", '      if [[ $(row_state "$p" "$sid") != running ]]; then', '      if false; then', "cap.sh"),
@@ -76,7 +76,8 @@ M = [
     ("rows: a /clear successor counted twice", '    [[ ${row_at[$p]:-} == "$name" ]] && continue\n', "", "cap.sh"),
     ("check: an unreadable session file counts nobody", '      [[ $rsid =~ $UUID_RE && -e $fd/$rsid.json && ! -r $fd/$rsid.json ]] || continue', "      continue", "cap.sh"),
     ("check: an unreadable folder with no rows counts nobody", '  if { [[ -e $fd ]] || [[ -s $REGISTRY ]]; } && ! [[', '  if [[ -s $REGISTRY ]] && ! [[', "cap.sh"),
-    ("rows: a /clear successor parked by the old session's mark", 'if session_alive "$sid" && cap_parked', 'if cap_parked', "cap.sh"),
+    ("rows: a /clear successor's turn read from the old session", '      session_alive "$sid" || live=$(row_successor "$p" "$sid") || live=$sid\n', "", "cap.sh"),
+    ("check: an unreadable file on another folder blocks this one", '      [[ $rname != "$FLEET_ORCH_NAME" && $(cap_folder "${racct:-$FLEET_DEFAULT_CONFIG}") == "$d" ]] || continue\n', "", "cap.sh"),
     ("doctor: over the cap reads ok", "elif (( CAP_N > CAP_MAX )); then st=warn; fi", "elif false; then st=warn; fi", "cap.sh"),
 ]
 bad = [(n, f) for n, a, _, f in M if open(os.path.join(here, f), encoding="utf-8").read().count(a) != 1]
@@ -97,7 +98,8 @@ def run(m):
         p = os.path.join(dst, f)
         src = open(p, encoding="utf-8").read()
         open(p, "w", encoding="utf-8").write(src.replace(a, b))
-        r = subprocess.run(["bash", os.path.join(dst, "test_cap.sh")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        r = subprocess.run(["bash", os.path.join(dst, "test_cap.sh")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           env={**os.environ, "CAP_MUTATING": "1"})
         return name, r.returncode != 0
     finally:
         shutil.rmtree(d, ignore_errors=True)
@@ -277,6 +279,7 @@ check "nor with no rows on record (launch.sh sessions no row names may run)" "$(
 chmod 755 "$KLEPSYDRA_DIR/fleet"; mv "$REGISTRY.keep" "$REGISTRY"
 chmod 000 "$KLEPSYDRA_DIR/fleet/$s2.json"
 check "nor when a row's session file cannot be read" "$(V_WHO=1 verdict "$A" w3)" "no a session file in $(tilde "$KLEPSYDRA_DIR/fleet") cannot be read, so who runs is unknown"
+check "an unreadable file of another folder's row does not block this one" "$(verdict "$B" w3)" "yes 0"
 chmod 644 "$KLEPSYDRA_DIR/fleet/$s2.json"
 pp=$(t new-window -d -P -F '#{pane_id} #{pane_pid}' -t fleet: "sleep 600")
 printf '%s\tgone-file\t%s\t%s\t%s\t%s\n' "${pp% *}" "$work/brief.src" "$(sid_for 503)" "$work" "$A" >>"$REGISTRY"
@@ -300,8 +303,11 @@ jq -c --arg y "$(sid_for 506)" '.session_id = $y | .fleet_name = "w1" | .account
 cp "$KLEPSYDRA_DIR/fleet/$s1.json" "$work/s1.keep"
 jq -c '.ended = {reason: "clear", at: 1000} | .fleet_name = "w1" | .account = {id: "a"}' "$work/s1.keep" >"$KLEPSYDRA_DIR/fleet/$s1.json"
 check "a worker after /clear (its launch id ended, its new session in its pane) counts once" "$(verdict "$A" w3)" "no 2"
-cap_park %9001 "$s1" 1
-check "and a mark naming the old session does not park the new one" "$(verdict "$A" w3)" "no 2"
+cap_park %9001 "$s1" 100
+check "parked after the /clear (the mark names the row's session), it waits" "$(FLEET_NOW=50 verdict "$A" w3)" "yes 1"
+check "and at its reset, a full account refuses its wake" "$(printf 'max * 2\n' >"$FLEET_CAP_CONF"; worker w9 %9019 "$A"; FLEET_NOW=200 cap_take "$A" w1 %9001 && echo woke || echo held; awk -F'\t' '$2 != "w9"' "$REGISTRY" >"$REGISTRY.n"; mv "$REGISTRY.n" "$REGISTRY"; rm -f "$FLEET_CAP_CONF")" "held"
+jq -c '.state_at = (now + 60 | floor)' "$KLEPSYDRA_DIR/fleet/$(sid_for 506).json" >"$work/s.json" && mv "$work/s.json" "$KLEPSYDRA_DIR/fleet/$(sid_for 506).json"
+check "a turn of the new session since the mark: it runs" "$(FLEET_NOW=50 verdict "$A" w3)" "no 2"
 cap_unpark %9001
 cp "$work/s1.keep" "$KLEPSYDRA_DIR/fleet/$s1.json"; rm -f -- "$KLEPSYDRA_DIR/fleet/$(sid_for 506).json" "$work"/cfg-?/.credentials.json
 sleep 30 & owner=$!
@@ -623,7 +629,10 @@ check "every pane typer is a known one (see the comment above)" "$typers" \
   "attack_live.sh:main=1 close.sh:close_now=2 close.sh:main=1 delegate.sh:cmd_interactive=1 delegate.sh:cmd_msg=1 delegate.sh:deliver=2 fresh-now.sh:main=3 inbox.sh:main=4 lib.sh:deliver_brief=2 lib.sh:deliver_now=2 lib.sh:inbox_deliver=1 lib.sh:remote_control_now=3 lib.sh:retire=1 lib.sh:type_exactly=1 resume-at-reset.sh:ask_back=1 resume-at-reset.sh:carry_on=1 resume-at-reset.sh:done_move=1 resume-at-reset.sh:one=7 resume-at-reset.sh:resume_typed=2 resume-at-reset.sh:submit=1 send.sh:main=1"
 check "keepalive's restarts are fleet recover's" "$(grep -c 'RECOVER=' "$here/keepalive.sh") $(grep -c 'LAUNCH' "$here/keepalive.sh")" "1 0"
 
-check "every mutant's text is in its file once (the --mutate harness runs)" "$(CAP_MUTANT_TEXTS_ONLY=1 bash "$here/test_cap.sh" --mutate 2>&1 | tail -1)" "$(grep -c '^    ("' "$here/test_cap.sh") mutant texts current"
+# Not inside a mutant's run: there the mutated text is gone by design, and
+# this check would kill every mutant whatever the cases above do.
+[[ -n ${CAP_MUTATING:-} ]] ||
+  check "every mutant's text is in its file once (the --mutate harness runs)" "$(CAP_MUTANT_TEXTS_ONLY=1 bash "$here/test_cap.sh" --mutate 2>&1 | tail -1)" "$(grep -c '^    ("' "$here/test_cap.sh") mutant texts current"
 
 printf '\n%s passed, %s failed\n' "$pass" "$fail"
 (( fail == 0 ))
