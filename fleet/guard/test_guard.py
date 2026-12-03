@@ -675,7 +675,7 @@ MUTANTS = [
     ("fast path skips needs-you", "fleet-guard.sh", "    $cmd != *needs-you* && ", "    "),
     ('fast path skips globs', "fleet-guard.sh", '$cmd != *[*?[\\{~\\$\\`]* &&', '$cmd != *[~\\$\\`]* &&'),
     ("fast path skips \\u", "fleet-guard.sh", " $raw != *'\\u'* &&", ""),
-    ("fast path skips the main checkout's cwd", "fleet-guard.sh", " && $cwd != *klepsydra* &&", " &&"),
+    ("fast path skips the main checkout's cwd", "fleet-guard.sh", "    $cwd != *klepsydra* && ", "    "),
     ("fast path skips the state folder's cwd", "fleet-guard.sh", " && $cwd != *fleet-orchestrator* &&", " &&"),
     ('quotes not removed before the fast path', "fleet-guard.sh", '  cmd=${cmd//[\\\'\\"\\\\]/}', '  cmd=$cmd'),
     ("a traceback's newlines kept raw", "fleet-guard.sh", "  local r=${1//[$'\\001'-$'\\037']/ }", "  local r=$1"),
