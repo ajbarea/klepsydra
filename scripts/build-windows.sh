@@ -86,6 +86,7 @@ points_back() { # COMMON DOTGIT
     [[ -f $admin/gitdir ]] || continue
     back=""
     { IFS= read -r back || [[ -n $back ]]; } <"$admin/gitdir" || continue
+    back=${back%$'\r'}
     [[ $back == /* ]] || back=$admin/$back
     [[ $back -ef $2 ]] && return 0
   done

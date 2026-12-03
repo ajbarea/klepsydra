@@ -324,6 +324,13 @@ rc_own=0
 KLEPSYDRA_STAGE=klepsydra-build-own timeout -k 2s 10s bash "$work/brepo/scripts/build-windows.sh" --check >/dev/null 2>&1 || rc_own=$?
 check "the build refuses a live worktree of its own repository and keeps its files" \
   "$rc_own $(entries "$work/stage_root/klepsydra-build-own")" "2 .git precious scripts src-tauri "
+# A back-pointer ending in CR (git strips it) still names this worktree.
+gw -C "$work/brepo" worktree add -q --detach "$work/ed-crback" && stagey "$work/ed-crback"
+crback_admin=$(gw -C "$work/ed-crback" rev-parse --path-format=absolute --git-dir)
+printf '%s\r\n' "$work/ed-crback/.git" >"$crback_admin/gitdir"
+printf 'gitdir: %s\n' "$(gw -C "$work/stage_root/klepsydra-build-wt" rev-parse --path-format=absolute --git-dir)" >"$work/ed-crback/.git"
+check "refuses a live worktree of the built repository whose back-pointer ends in CR" \
+  "$(gw -C "$work/brepo" worktree list --porcelain | grep -A3 -xF "worktree $work/ed-crback" | grep -c prunable) $(check_stage klepsydra-build "$work/ed-crback" "$work/brepo" >/dev/null 2>&1; echo $?)" "0 2"
 # A stale copy whose repository points back with a relative path is still a stage.
 gw -C "$work/gmany" worktree add -q --detach "$work/relsrc"
 rel_admin=$(gw -C "$work/relsrc" rev-parse --path-format=absolute --git-dir)
