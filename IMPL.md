@@ -1,28 +1,47 @@
-# IMPL: feat/fleet-guard-709 (#709 fleet guard, #705 needs-you gate)
+# IMPL: klepsydra main
 
-## Slice
-A root-installed PreToolUse guard (managed settings drop-in) refusing raw `claude`
-launches, `klepsydra-launch.sh new`, tmux sends on the fleet's server, writes to the
-main checkout's fleet/ and hooks/ (and installed copies), and needs-you choices; the
-same choice matcher in `ci_watch.py needs-you add`.
+No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
+start from that file in the branch's worktree.
 
-## Done
-- `fleet/guard/fleet-guard.sh` (bash fast path), `fleet_guard.py` (the check),
-  `50-fleet-guard.json` (managed entry: exec form, env -i, onFailure block).
-- Tests: `test_guard.py` (case table through module + bash entry, --mutate, --latency),
-  `test_differential.py` (generated commands run in sandboxed bash). `make test-guard`, CI step.
-- doctor line "fleet guard" (missing/stale warn, loose FAIL); cases in test_fleet.sh.
-- `ci_watch.add_line` refuses choice lines (gate=False for CI's own red lines).
-- docs/fleet-guard.md with AJ's PowerShell install (quoting checked on PS 5.1).
-- Harvested from #287 (feat/orch-guard-264): run-shape exemption `bash FILE` /
-  `python3 [-I] FILE` only, dash-led word is never the file; tmux table resolution by
-  name/alias/unique prefix; over-approximate, never model bash; differential vs bash.
+## In flight: feat/fleet-guard-709 (#709 fleet guard, #705 needs-you gate; PR #726)
+Slice: a root-installed PreToolUse guard (`fleet/guard/`: fleet-guard.sh fast path, fleet_guard.py,
+50-fleet-guard.json managed drop-in) refusing raw claude/tray launches, tmux sends and kills on the
+fleet's server, writes to the main checkout and installed copies, and needs-you choices; the same
+matcher gates `ci_watch.py needs-you add`. Doctor line "fleet guard".
+- Done: rounds 1-8 of review fixed; 618 cases, differential 0 let through on five seeds,
+  superset 0 let through, 201 mutants.
+- Next: round 9 (fresh reader + /code-review medium) until clean, then one verify pass; PR body
+  (results, latency, corpus, #287 reuse, decided scope); merge; on main turn this section into a
+  Last landed line, then `git pull --ff-only`, `fleet install`, live check, root command to Heph.
+- Verify: `make test-guard`, `python3 -I fleet/test_ci_watch.py`, `FLEET_PICK=doctor make test-fleet`.
+
+## Last landed (12-03)
+- #388 second slice (#729): Heph's smoke rises on behind his nameplate (compose.py no longer
+  clears the clip there; the loop card's band drops its wash; name, epithet and task sit above
+  the loop with a 1 px plate ring). `occlusion.rs` (Chromium's Windows rules, a table of real
+  Windows 11 window styles) tells the wall when it is covered (`CoveredFeed`); `rest.js` rests the
+  idle loops, clock, backdrop and speaking waves while covered or hidden, and the page keeps
+  painting. Final build at 1920: covered 2.3% of a core vs 30.4% shown (main: 17.7% covered).
+  Phone wall: phone.rs serves `.webm` in ranges; Chrome plays the loop, Safari keeps the still.
+  The loop slot test goes through `identity()`.
+- #724 (#727): `transcript()` uses `find -H`, so a session is found through `~/.claude-rit/projects`.
+- #388 first slice (#718, d52971c): Heph's card plays a cut-out idle loop (VP9 alpha) rising out
+  of the card. A loop = `<face>-idle.webm` (480x344), `-idle-1x.webm` (240x172), `-idle.webp` +
+  `"idle": [x, y]` in the theme; made by `scripts/idle/key.py` + `compose.py`.
+- #716 (142fdea): `build-windows.sh` refuses a stage that `rsync --delete` would destroy.
 
 ## Next
-- Real-corpus FP pass (scratchpad corpus.py over a week of transcripts); fix FPs.
-- Review loop (fresh Opus reader per round until clean, then verify), PR, merge.
-- After merge: `fleet install`; live check of user-level parts; root command to Heph.
+- #388 next slice (AJ 12-03 evening): Heph bigger, head to hips, the card's hero, text beside or
+  over his lower part; clicking him opens the full idle animation playing (reduced motion: the
+  still). Then: shared `onRest` helper with a sweep test; other characters' loops; working and
+  needs-you state loops (new clips: hammer strike, turn to you, Athena and the cast).
+- Perf/occlusion harness lives only in C:\Users\ajbar\klepsydra-perf\idle388 (measure.ps1,
+  occlusion.ps1, cover.ps1, probe.mjs, live.ps1): worth harvesting into scripts/perf for #700.
+  Never run it, or `build-windows.sh --check` (Split tests focus windows), during AJ's calls.
+- Cap follow-ups: #709, #706, #707, #708, #711. #657 Dial glance mode; #672, #678, #684.
 
 ## Verify
-- `make test-guard`, `python3 -I fleet/test_ci_watch.py`, `make test-fleet` (doctor),
-  `uvx ruff@0.17.3 check`, `bash scripts/shellcheck.sh -x fleet/guard/fleet-guard.sh fleet/doctor.sh`
+- `node --test src/*.test.js`, `npm run -s lint`, `uvx ruff check scripts/`
+- `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py idle_loop idle_loop_beside waves_move_again_once_shown`
+- `make test-cap`, `make test-fleet`, `make shellcheck`
+- Full wall suite: 13 known failures on main (empty-state launch notes, stale focus); phone suite 5 (#490, #266, #578)

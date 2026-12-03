@@ -64,10 +64,11 @@ the agy and Copilot hook files `fleet install` writes.
 ## Speed
 
 A call that names none of the guard's trigger words (`claude`, `tmux`, `send`,
-`paste`, `respawn`, `klepsydra`, `fleet`, `ajsoftworks`, `needs-you`, `.local`),
+`paste`, `respawn`, `klepsydra`, `fleet`, `needs-you`, `.local`),
 no program that deletes, moves, copies or links, no git, `cd -` or `popd`, no
-glob, brace, `$`, backtick or backslash, no `~`, `.`, `..`, `/` or `/home` path,
-and does not stand in a folder holding the fleet's files leaves in bash alone.
+glob, brace, `$` or backslash, no `~`, `.`, `..`, `/` or `/home` path,
+and does not stand in the checkout, the state folder, ~/.local or ~/.claude
+leaves in bash alone.
 Every other call and every file edit runs the Python check.
 `python3 -I fleet/guard/test_guard.py --latency` measures both paths.
 

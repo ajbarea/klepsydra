@@ -673,6 +673,9 @@ def toplevel(folder):
     return UNKNOWN_DIR
 
 
+SHALLOW = ("--depth", "--deepen", "--shallow-since", "--shallow-exclude", "--update-shallow")
+
+
 def main_git_ok(sub, after):
     """Whether git SUB with arguments AFTER leaves the main checkout following
     main: reads, a fetch that moves no local branch, branches without a new
@@ -680,11 +683,13 @@ def main_git_ok(sub, after):
     remote, config, tag, notes, symbolic-ref."""
     ops = [x for x in after if not x.startswith("-")]
     if sub == "fetch":
-        return "--update-head-ok" not in after and not any(":" in x for x in ops)
+        return "--update-head-ok" not in after and not any(":" in x for x in ops) and not has_opt(after, SHALLOW)
+    if sub == "reflog":
+        return not ops or ops[0] not in ("expire", "delete")
     if sub == "remote":
         return not ops or ops[0] in ("show", "get-url", "-v")
     if sub == "branch":
-        return not has_opt(after, ("-u", "--set-upstream-to", "--track", "-f", "--force", "-m", "-M", "-c", "-C"))
+        return not has_opt(after, ("--unset-upstream", "--edit-description", "-u", "--set-upstream-to", "--track", "-f", "--force", "-m", "-M", "-c", "-C"))
     if sub == "worktree":
         return not (ops[:1] == ["remove"] and has_opt(after, ("-f", "--force")))
     if sub == "config":
@@ -694,7 +699,7 @@ def main_git_ok(sub, after):
     if sub == "notes":
         return ops[:1] in ([], ["show"], ["list"])
     if sub == "symbolic-ref":
-        return len(ops) <= 1
+        return len(ops) <= 1 and not has_opt(after, ("-d", "--delete"))
     return sub in MAIN_GIT_OK
 
 
@@ -1276,6 +1281,8 @@ def check_tmux(seg, pi, ctx):
                     control = True
                 m += 1
             k += 1
+        if k < len(args) and args[k] == "--":
+            k += 1  # the end of tmux's options: its command follows
         if not socket_named:
             fleet_server = True
         if not fleet_server:
@@ -1578,6 +1585,8 @@ def check_protected(s, pi, ctx, names, bases, env, real=True):
         gops = [x for x in rest[rest.index(git_sub(rest)) + 1 :] if not x.startswith("-")] if p == "git" and git_sub(rest) in rest else []
         if p == "git" and git_sub(rest) == "worktree" and gops[:1] == ["add"]:
             outs += gops[1:2]  # the folder it makes
+        if p == "git" and git_sub(rest) == "worktree" and gops[:1] == ["move"]:
+            outs += gops[2:3]  # where it moves
         if p == "git" and git_sub(rest) == "clone":
             outs += gops[1:2]
         if p == "git" and git_sub(rest) == "bundle" and gops[:1] == ["create"]:
@@ -1825,8 +1834,10 @@ HUMAN_STEP = re.compile(
     r"book|press|buy|purchase|renew|present|attend|meet|rehearse|travel|drive|fly)\b",
     re.I,
 )
+NY_TEXT = {"echo", "printf", "cat", "tee", "sed", "sort", "uniq", "head", "tail", "cp", "mv", "install", "dd", "grep", "cut", "paste", "true", ":"}  # fmt: skip
+NY_COPIERS = {"tee", "cp", "mv", "install", "dd", "sort", "sed"}
 FLEET_STEPS = r"(merge|close|delete|keep|revert|rebase|remove|drop|archive|ship|land|prune|clean)"
-FLEET_OR = r"\bor\s+(to\s+)?" + FLEET_STEPS + r"\b"
+FLEET_OR = r"\bor\b[^?]{0,40}?\b" + FLEET_STEPS + r"\b"
 OTHERS_DATA = re.compile(r"\b(someone else's|teammate's|their (data|repo|files))\b", re.I)
 
 
@@ -1941,6 +1952,17 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
                 scripts = " ".join(s.words[pi + 1 :])
                 added = [m.group(2) for m in re.finditer(r"s(.)(?:(?!\1).)*\1((?:(?!\1).)*)\1", scripts)]
                 added += re.findall(r"(?:^|[\s;/0-9$])[aic]\\?\s*(.+)", scripts)
+                if has_opt(s.words[pi + 1 :], ("-f", "--file")) or re.search(r"(?:^|[\s;/0-9$}])e(?:\s|$)", scripts):
+                    return ctx.deny(
+                        "needs-you",
+                        "sed's e command or -f script adds lines to needs-you.md the guard cannot read. Write the "
+                        "line with the Edit tool or `needs-you add`.",
+                    )
+                for f in re.findall(r"(?:^|[\s;/0-9$}])[rR]\s*(\S+)", scripts):
+                    for c in candidates(f, ctx, here, env, False):
+                        if os.path.isfile(c) and os.path.getsize(c) < 1 << 16:
+                            with open(c, encoding="utf-8", errors="replace") as fh:
+                                added += fh.read().splitlines()
                 why = needs_you_refusal(added)
                 if why:
                     return ctx.deny("needs-you", why)
@@ -1949,19 +1971,30 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
             # redirect): the lines of every text file it names, programs apart.
             for sg in segs:
                 gi = program_index(sg.words)
-                names = sg.words[gi + 1 :] + [t for op, t in sg.redirs if "<" in op and op not in ("<<", "<<-", "<<<")]
+                ops = sg.words[gi + 1 :]
+                gp = base(sg.words[gi]) if gi < len(sg.words) else ""
+                if (CODE.match(gp) or gp in ("bash", "sh", "dash", "zsh", "ksh", "fish", "source", ".")) and ops and not ops[0].startswith("-"):
+                    ops = ops[1:]  # the script it runs is no draft
+                names = ops + [x.split("=", 1)[1] for x in ops if "=" in x]
+                names += [t for op, t in sg.redirs if "<" in op and op not in ("<<", "<<-", "<<<")]
                 for f in names:
                     for c in candidates(f, ctx, where.get(id(sg), here), env, False):
-                        if (
-                            os.path.basename(c) != "needs-you.md"
-                            and not c.endswith((".py", ".sh", ".js", ".mjs", ".cjs", ".ts"))
-                            and os.path.isfile(c)
-                            and os.path.getsize(c) < 1 << 16
-                        ):
+                        if os.path.basename(c) != "needs-you.md" and os.path.isfile(c) and os.path.getsize(c) < 1 << 16:
                             with open(c, encoding="utf-8", errors="replace") as fh:
                                 why = needs_you_refusal(fh.read().splitlines())
                             if why:
                                 return ctx.deny("needs-you", why)
+            # Text from a program the guard cannot read (git show, curl) has no
+            # words to check: only text programs may feed a written needs-you.
+            feeds = [sg for sg in segs if sg is s or sg.piped]
+            if (writes_target or p in NY_COPIERS) and any(
+                program_index(sg.words) < len(sg.words) and base(sg.words[program_index(sg.words)]) not in NY_TEXT for sg in feeds
+            ):
+                return ctx.deny(
+                    "needs-you",
+                    "this writes needs-you.md from a program whose output the guard cannot read. Write the line "
+                    "with echo, printf, the Edit tool or `needs-you add`.",
+                )
             text = cmd if not ok else "\n".join(x for sg in segs for x in sg.bodies + [" ".join(sg.words[program_index(sg.words) + 1 :])] + [w.split("=", 1)[1] for w in sg.words if ASSIGN.match(w)])
             why = needs_you_refusal(text.splitlines())
             if why:

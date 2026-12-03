@@ -37,8 +37,7 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
   cmd=${cmd//[\'\"\\]/}
   cwd=klepsydra # no plain cwd string: the full check reads the input
   [[ $payload =~ \"cwd\":[[:space:]]*\"([^\"\\]*)\" ]] && cwd=${BASH_REMATCH[1]}
-  # The full check runs on: a word it acts on (fleet paths always hold
-  # klepsydra, .local or ~); cd -, popd or OLDPWD (a folder
+  # The full check runs on: a word it acts on; cd -, popd or OLDPWD (a folder
   # an earlier call left); a program that deletes, moves, copies or links (a folder holding the fleet's files may be its target,
   # however it is spelled: ., .., ~user, /home); git, and fleet/lib.sh's t; an
   # expansion, substitution, glob, brace or ~; an escape it must decode (\u, an
@@ -49,11 +48,11 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
   dots='(^|[^A-Za-z0-9_-])\.\.?([^A-Za-z0-9_]|$)'
   wide='(^|[[:space:];&|()<>])/(home(/[^/[:space:];&|()<>]*)?)?/?([[:space:];&|()<>]|$)'
   if [[ $cmd != *claude* && $cmd != *tmux* && $cmd != *send* && $cmd != *paste* &&
-    $cmd != *respawn* && $cmd != *klepsydra* &&
+    $cmd != *respawn* && $cmd != *klepsydra* && $cmd != *fleet* &&
     $cmd != *needs-you* && $cmd != *.local* && $cmd != *[*?[\{~\$]* &&
     ! $cmd =~ $words && ! $cmd =~ $dots && ! $cmd =~ $wide &&
     $raw != *'\u'* && $raw != *"\\\\"* &&
-    $cwd != *klepsydra* && $cwd != *fleet-orchestrator* && $cwd != *.local/bin* && $cwd != *.claude* ]]; then
+    $cwd != *klepsydra* && $cwd != *fleet-orchestrator* && $cwd != *.local* && $cwd != *.claude* ]]; then
     exit 0
   fi
 fi

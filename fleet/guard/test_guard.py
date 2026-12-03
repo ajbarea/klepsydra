@@ -54,6 +54,7 @@ def make_home():
     )
     (home / "notebook.ipynb").write_text("{}")
     (home / "ajsoftworks" / "fleet-briefing" / "ny-draft.md").write_text("- 📋 Merge #12 or close it?\n")
+    (home / "ajsoftworks" / "fleet-briefing" / "ny-draft.sh").write_text("- 📋 Merge #12 or close it?\n")
     (home / "fleet-link.sh").symlink_to(co / "fleet" / "cap.sh")  # a link elsewhere into fleet/
     (home / "ajsoftworks" / "other").mkdir()
     (co / ".git").mkdir()  # a checkout and a worktree, as git rev-parse --show-toplevel finds them
@@ -174,6 +175,10 @@ REFUSED = [
     ("$(echo tmux) send-k x", "", "send"),
     ("t pasteb", "", "send"),
     ("t send x", "", "send"),
+    ("tmux -- send-keys -t a hi", "", "send"),
+    ("t -- send-keys -t a hi", "", "send"),
+    ("tmux -L klepsydra -- kill-server", "", "send"),
+    ("tmux -L klepsydra -f /dev/null -- respawn-pane -k -t a", "", "send"),
     ("pkill -f \"claude --resume\"", "", "send"),
     ("killall claude", "", "send"),
     ("kill $(pgrep -f claude)", "", "send"),
@@ -259,6 +264,15 @@ REFUSED = [
     ("rm -rf ~/.local/bin", "", "protected"),
     ("rm -rf ~", "", "protected"),
     ("rm -rf ~;echo", "", "protected"),
+    ("echo x > fleet-orchestrator/launch.sh", ".local/state", "protected"),
+    ("echo x > bin/fleet", ".local", "protected"),
+    (f"git worktree move {CO}/.claude/worktrees/w {CO}/fleet/z", "ajsoftworks/klepsydra/.claude/worktrees/w", "protected"),
+    ("git symbolic-ref -d HEAD", "ajsoftworks/klepsydra", "protected"),
+    (f"git -C {CO} symbolic-ref --delete HEAD", "", "protected"),
+    ("git reflog expire --expire=now --all", "ajsoftworks/klepsydra", "protected"),
+    ("git reflog delete HEAD@{1}", "ajsoftworks/klepsydra", "protected"),
+    ("git fetch --depth=1 origin", "ajsoftworks/klepsydra", "protected"),
+    ("git branch --unset-upstream main", "ajsoftworks/klepsydra", "protected"),
     (f"git -C {CO} remote set-url origin /tmp/evil", "", "protected"),
     (f"git -C {CO} fetch --update-head-ok origin feat:main", "", "protected"),
     (f"git -C {CO} branch --set-upstream-to=origin/feat main", "", "protected"),
@@ -399,6 +413,16 @@ REFUSED = [
     ("echo '- Confirm: close #12 as superseded?' >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("echo '- Decision needed: merge #726 now?' >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("cp ny-draft.md needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
+    ("sed -i '$r ny-draft.md' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
+    ("sed -i -e '$R ny-draft.md' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
+    ("sed -i '1e cat ny-draft.md' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
+    ("sed -i -f x.sed needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
+    ("cat ny-draft.sh >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
+    ("dd if=ny-draft.md of=needs-you.md oflag=append conv=notrunc", "ajsoftworks/fleet-briefing", "needs-you"),
+    ("git show HEAD:ny-draft.md >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
+    ("curl -s https://x/y | tee -a needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
+    ("echo '- Email Reznik, or should I close #4?' >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
+    ("echo '- Should I rebase #12 before I email Bailey?' >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("sort -u ny-draft.md -o needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("cat < ny-draft.md >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("sed -i '1a - Keep or delete the labels?' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
@@ -439,6 +463,9 @@ ALLOWED = [
     (f"git -C {CO} format-patch --stdout -1 > /tmp/p; git -C {CO} notes show HEAD; git -C {CO} fetch -q origin", ""),
     ("make -C .claude/worktrees/w test; make --directory=.claude/worktrees/w test; env -C .claude/worktrees/w make test", "ajsoftworks/klepsydra"),
     ("python3 --version; node --version; git worktree remove .claude/worktrees/w", "ajsoftworks/klepsydra"),
+    ("git reflog -n 5; git reflog show HEAD; git symbolic-ref --short HEAD; git fetch --prune origin", "ajsoftworks/klepsydra"),
+    ("sed -i 's/📋/✅/' needs-you.md; printf '%s\\n' '- Sign the TA form in Workday' | tee -a needs-you.md", "ajsoftworks/fleet-briefing"),
+    ("tmux -L mine-726 -- list-sessions", ""),
     ("echo '- Email Dr. Bailey the draft, or should I wait?' >> needs-you.md", "ajsoftworks/fleet-briefing"),
     (f"bash {ST}/launch.sh w1 /tmp/b && cp $F /tmp/x; timeout 5 bash {ST}/launch.sh w2 /tmp/b && cp $F /tmp/y", ""),
     ("python3 - <<'EOF'\nimport subprocess\nsubprocess.run(['ls'])\np='t.sh'; s=open(p).read().replace('claude --resume x','y'); open(p,'w').write(s)\nEOF", "ajsoftworks/klepsydra/.claude/worktrees/w"),
@@ -760,9 +787,10 @@ def superset(folder, home):
     progs = ["rm -rf {}", "mv {} /tmp/x", "chmod -R 777 {}", "sed -i x {}", "echo x > {}", "cp /tmp/x {}",
              "tee {}", "git -C {} checkout -- .", "ln -s /tmp/x {}", "tar -xf /tmp/x.tar -C {}"]  # fmt: skip
     spots = [".", "..", "~", "~/", "/", "/home", "ajsoftworks", "ajsoftworks/klepsydra", "klepsydra", "fleet",
+             "fleet-orchestrator/launch.sh", "state/fleet-orchestrator", "bin/fleet", "launch.sh",
              "../klepsydra/fleet", "./fleet/cap.sh", f"{home}/ajsoftworks", f"{home}"]  # fmt: skip
     seps = [("", ""), ("\t", ";echo"), (" ", ")")]
-    cwds = ["", "ajsoftworks", "ajsoftworks/other", "ajsoftworks/klepsydra", ".local"]
+    cwds = ["", "ajsoftworks", "ajsoftworks/other", "ajsoftworks/klepsydra", ".local", ".local/state", ".local/state/fleet-orchestrator", ".local/bin"]
     fails, checked = [], 0
     for prog in progs:
         for spot in spots:
@@ -974,7 +1002,7 @@ MUTANTS = [
     ("an assigned substitution is text", "fleet_guard.py", "                ok = text_ok(psg) and not ASSIGN.match(word)", "                ok = text_ok(psg)"),
     ("a fetch into main allowed", "fleet_guard.py", '        return "--update-head-ok" not in after and not any(":" in x for x in ops)', "        return True"),
     ("remote set-url allowed", "fleet_guard.py", '        return not ops or ops[0] in ("show", "get-url", "-v")', "        return True"),
-    ("a new upstream allowed", "fleet_guard.py", '        return not has_opt(after, ("-u", "--set-upstream-to", "--track", "-f", "--force", "-m", "-M", "-c", "-C"))', "        return True"),
+    ('a new upstream allowed', 'fleet_guard.py', '        return not has_opt(after, ("--unset-upstream", "--edit-description", "-u", "--set-upstream-to", "--track", "-f", "--force", "-m", "-M", "-c", "-C"))', '        return True'),
     ("a forced worktree removal allowed", "fleet_guard.py", '        return not (ops[:1] == ["remove"] and has_opt(after, ("-f", "--force")))', "        return True"),
     ("config writes allowed", "fleet_guard.py", '        return has_opt(after, ("--get", "--get-all", "--get-regexp", "--list", "-l", "--show-origin"))', "        return True"),
     ("config reads refused", "fleet_guard.py", '        return has_opt(after, ("--get", "--get-all", "--get-regexp", "--list", "-l", "--show-origin"))', "        return False"),
@@ -987,6 +1015,20 @@ MUTANTS = [
     ("--version counts as writing", "fleet_guard.py", ' or rest in (["--version"], ["-V"], ["--help"], ["-h"], ["version"]):', ":"),
     ("no cwd is home", "fleet_guard.py", '    ctx = Ctx(home, cwd if cwd and cwd.startswith("/") else UNKNOWN_DIR)', '    ctx = Ctx(home, cwd if cwd and cwd.startswith("/") else None)'),
     ('a copied draft unread', 'fleet_guard.py', '                for f in names:\n                    for c in candidates(', '                for f in []:\n                    for c in candidates('),
+    ('tmux -- read as the command', 'fleet_guard.py', '        if k < len(args) and args[k] == "--":\n            k += 1  # the end', '        if False:\n            k += 1  # the end'),
+    ('a worktree move unchecked', 'fleet_guard.py', '            outs += gops[2:3]  # where it moves', '            pass'),
+    ('a shallow fetch allowed', 'fleet_guard.py', ' and not has_opt(after, SHALLOW)', ''),
+    ('reflog expire allowed', 'fleet_guard.py', '        return not ops or ops[0] not in ("expire", "delete")', '        return True'),
+    ('branch config writes allowed', 'fleet_guard.py', '"--unset-upstream", "--edit-description", ', ''),
+    ('symbolic-ref -d allowed', 'fleet_guard.py', ' and not has_opt(after, ("-d", "--delete"))', ''),
+    ('sed e and -f trusted', 'fleet_guard.py', '                if has_opt(s.words[pi + 1 :], ("-f", "--file")) or re.search(', '                if False and re.search('),
+    ('sed r files unread', 'fleet_guard.py', '                for f in re.findall(r"(?:^|[\\s;/0-9$}])[rR]\\s*(\\S+)", scripts):', '                for f in []:'),
+    ('a script operand read as a draft', 'fleet_guard.py', '                    ops = ops[1:]  # the script it runs is no draft', '                    pass'),
+    ('key=FILE drafts unread', 'fleet_guard.py', '                names = ops + [x.split("=", 1)[1] for x in ops if "=" in x]', '                names = list(ops)'),
+    ('unreadable program output trusted', 'fleet_guard.py', '            if (writes_target or p in NY_COPIERS) and any(', '            if False and any('),
+    ('or-then-fleet-step only adjacent', 'fleet_guard.py', '[^?]{0,40}?\\b" + FLEET_STEPS', '\\s+(to\\s+)?" + FLEET_STEPS'),
+    ('fast path skips fleet', 'fleet-guard.sh', ' $cmd != *fleet* &&', ''),
+    ('fast path skips a .local cwd', 'fleet-guard.sh', '$cwd != *.local* &&', '$cwd != *.local/bin* &&'),
     ("empty input allowed", "fleet-guard.sh", '|| deny "the hook input was empty."', "|| exit 0"),
     ("a failed check allows", "fleet-guard.sh", '|| deny "the guard\'s check failed: ${out:0:300}"', "|| exit 0"),
 ]
