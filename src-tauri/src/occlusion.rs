@@ -103,7 +103,8 @@ pub fn styled(style: u32, ex: u32, class: &str) -> Facts {
         click_through: ex & WS_EX_TRANSPARENT != 0,
         tool: ex & WS_EX_TOOLWINDOW != 0,
         popup: style & WS_POPUP != 0,
-        taskbar: class == "Shell_TrayWnd",
+        // The primary monitor's taskbar, and each other monitor's.
+        taskbar: class == "Shell_TrayWnd" || class == "Shell_SecondaryTrayWnd",
         chromium: class.starts_with("Chrome_WidgetWin_"),
         framed: style & WS_CAPTION == WS_CAPTION,
         composed: ex & WS_EX_NOREDIRECTIONBITMAP != 0,
@@ -165,10 +166,10 @@ pub fn covered(page: Rect, monitors: &[Rect], covers: impl IntoIterator<Item = R
     left.is_empty()
 }
 
-/// The wall was just brought to the front (open_wall): it counts as seen for
-/// `win::RAISING_MS`, while Windows raises it, so a look already due cannot
-/// hide the page open_wall just showed; the foreground change it causes, or
-/// the next second's look, then looks again.
+/// The wall was just brought to the front (open_wall). The tracker thread,
+/// told by a message, says at once that it shows, hooks the window events
+/// again, and counts it as seen for `win::RAISING_MS` while Windows raises it;
+/// the foreground change that follows, or the next second's look, looks again.
 pub fn assume_seen() {
     #[cfg(windows)]
     win::assume_seen();
@@ -213,13 +214,14 @@ mod win {
         DispatchMessageW, EnumWindows, GetAncestor, GetClassNameW, GetClientRect,
         GetForegroundWindow, GetLayeredWindowAttributes, GetMessageW, GetWindowLongW,
         GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, KillTimer,
-        PostThreadMessageW, SetTimer, TranslateMessage, CHILDID_SELF, EVENT_OBJECT_CLOAKED,
-        EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE,
+        PeekMessageW, PostThreadMessageW, SetTimer, TranslateMessage, CHILDID_SELF,
+        EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE,
         EVENT_OBJECT_STATECHANGE, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_DESKTOPSWITCH,
         EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
         EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, GA_ROOT, GWL_EXSTYLE, GWL_STYLE,
-        LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, LWA_COLORKEY, MSG, OBJID_WINDOW,
-        WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNTHREAD, WM_APP, WM_TIMER, WS_EX_LAYERED,
+        LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, LWA_COLORKEY, MSG, OBJID_WINDOW, PM_NOREMOVE,
+        USER_TIMER_MINIMUM, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNTHREAD, WM_APP, WM_TIMER,
+        WS_EX_LAYERED,
     };
 
     /// What the app hears each time the wall's covered state changes.
@@ -284,6 +286,7 @@ mod win {
     fn raised() {
         SEEN_AT.store(now_ms(), Ordering::Relaxed);
         tell(false);
+        look(); // the window events again at once (a closed or minimized wall heard none)
     }
 
     /// Store `now` and tell the app when it differs from before.
@@ -327,6 +330,9 @@ mod win {
 
     fn run(wall: isize, changed: Changed) {
         WALL.with(|w| w.set(wall));
+        // The thread's message queue first, so open_wall's RAISED is never posted to none.
+        let mut queue = MSG::default();
+        let _ = unsafe { PeekMessageW(&mut queue, None, 0, 0, PM_NOREMOVE) };
         THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
         CHANGED.with(|c| *c.borrow_mut() = Some(changed));
         let every = unsafe { SetTimer(None, 0, EVERY_MS, None) };
@@ -397,11 +403,11 @@ mod win {
         });
     }
 
-    /// Look again soon, once for a burst of events.
-    fn settle() {
+    /// Look again soon, once for a burst of events: after `ms`.
+    fn settle(ms: u32) {
         let id = SETTLE.with(Cell::get);
         // With no window, SetTimer replaces the timer `id` names, or makes a new one for 0.
-        let id = unsafe { SetTimer(None, id, SETTLE_MS, None) };
+        let id = unsafe { SetTimer(None, id, ms, None) };
         SETTLE.with(|s| s.set(id));
     }
 
@@ -431,25 +437,19 @@ mod win {
                 }
             }
         }
-        // Covered, what may uncover it is looked at at once; a window moving goes in bursts.
-        if OCCLUDED.load(Ordering::Relaxed) && kind != EVENT_OBJECT_LOCATIONCHANGE {
-            look();
-        } else {
-            settle();
-        }
+        // Covered, what may uncover it is looked at as soon as a burst of events
+        // allows (Windows' shortest timer); shown, a little later; a moving window
+        // always goes in bursts.
+        let soon = OCCLUDED.load(Ordering::Relaxed) && kind != EVENT_OBJECT_LOCATIONCHANGE;
+        settle(if soon { USER_TIMER_MINIMUM } else { SETTLE_MS });
     }
 
     /// Look at the wall now, and tell the app when that differs from before.
     fn look() {
         let wall = HWND(WALL.with(Cell::get) as *mut _);
         arm(unsafe { IsWindowVisible(wall) }.as_bool() && !unsafe { IsIconic(wall) }.as_bool());
-        let raised = SEEN_AT.load(Ordering::Relaxed);
         let (mut pids, mut hwnds) = (Vec::new(), Vec::new());
         let now = is_covered(wall, &mut pids, &mut hwnds);
-        // open_wall raised the wall while this looked: what it saw is already stale.
-        if SEEN_AT.load(Ordering::Relaxed) != raised {
-            return;
-        }
         follow(if now { &pids } else { &[] });
         COVERS.with(|c| *c.borrow_mut() = if now { hwnds } else { Vec::new() });
         tell(now);
@@ -797,6 +797,14 @@ mod tests {
     #[test]
     fn real_windows_cover_or_not_by_their_styles() {
         let shapes = [
+            (
+                "Shell_SecondaryTrayWnd",
+                0x9600_0000,
+                0x0000_0088,
+                false,
+                false,
+                true,
+            ),
             (
                 "Shell_TrayWnd",
                 0x9600_0000,

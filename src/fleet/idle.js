@@ -4,6 +4,8 @@
 // play() is called here, never by an `autoplay` attribute, so reduced motion
 // never starts one (web.dev, "Lazy loading video").
 
+import { resting } from "./rest.js";
+
 /** Whether a loop may play: on screen, the page shown, motion allowed, its card awake. */
 export const mayPlay = ({ onScreen, hidden, reduced, resting }) => Boolean(onScreen && !hidden && !reduced && !resting);
 
@@ -54,10 +56,10 @@ export function setLoop(v, loop, sources, dpr = globalThis.devicePixelRatio ?? 1
  * motion setting change. `watch` a loop after each repaint of its card (a
  * card that turns dim rests); `prune` drops loops whose cards have left the
  * page. `failed(error, video)` hears of a loop that could not start.
- * `covered()` says whether other windows cover the wall (rest.js), which
- * rests every loop as a hidden page does; its change fires "restchange".
+ * A wall covered by other windows (rest.js) rests every loop as a hidden
+ * page does; its change fires "restchange".
  */
-export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-motion: reduce)"), failed = () => {}, covered = () => false) {
+export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-motion: reduce)"), failed = () => {}) {
   const watched = new Set();
   const onScreen = new WeakSet();
   const heard = new WeakSet();
@@ -79,7 +81,7 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
   const update = (v) => {
     const play =
       v.isConnected &&
-      mayPlay({ onScreen: onScreen.has(v), hidden: doc.hidden || covered(), reduced: reduce.matches, resting: Boolean(v.closest(".card.dim")) });
+      mayPlay({ onScreen: onScreen.has(v), hidden: resting(doc), reduced: reduce.matches, resting: Boolean(v.closest(".card.dim")) });
     if (play) {
       // A pause before it started rejects with AbortError: no matter. Any other rejection is a failure.
       if (v.paused && v.querySelector("source") && !broken(v)) v.play().catch((e) => e?.name === "AbortError" || fail(v, e));

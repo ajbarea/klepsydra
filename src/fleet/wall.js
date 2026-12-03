@@ -21,7 +21,7 @@ import { parseDensity, resolveDensity } from "./density.js";
 import { clearAll, clearLabel, endedIds, igniteNote, wallState } from "./empty.js";
 import { wireSplit } from "./split.js";
 import { follow } from "../ipc.js";
-import { isCovered, resting, setCovered } from "./rest.js";
+import { resting, setCovered } from "./rest.js";
 import { backlogView, ciView } from "./ci.js";
 import { healthView } from "./health.js";
 import { createReplayer } from "./replay.js";
@@ -630,7 +630,7 @@ let wrapupBefore; // each card's wrap-up line at the last render
 let wasSafe = false;
 let pending = null; // a card to show once it exists
 const speaker = new Speaker();
-const loops = idleLoops(document, undefined, (err, v) => log.warnRepeat("idle_loop", `an idle loop did not play: ${v.currentSrc || "no source"}`, err), isCovered);
+const loops = idleLoops(document, undefined, (err, v) => log.warnRepeat("idle_loop", `an idle loop did not play: ${v.currentSrc || "no source"}`, err));
 // The app says when other windows cover the wall: its motion rests, its page keeps painting.
 if (inTauri) follow("covered_subscribe", (m) => setCovered(m?.covered === true)).catch(() => {});
 let speakingEl = null; // the card whose portrait shows the waves
@@ -1125,7 +1125,10 @@ const arrived = (e) => {
   el?.classList.remove("arriving");
   el?.style.removeProperty("--arrive-at");
 };
-document.addEventListener("restchange", () => wallBackdrop?.classList.toggle("paused", resting()));
+document.addEventListener("restchange", () => {
+  wallBackdrop?.classList.toggle("paused", resting());
+  if (!resting() && !frameId) drawSpeaking(); // a reply still speaking moves again
+});
 document.addEventListener("visibilitychange", () => {
   wallBackdrop?.classList.toggle("paused", resting());
   if (document.hidden || !heldArrivals.size) return;
@@ -1209,8 +1212,9 @@ const circles = (svg, cls, n) => {
 };
 
 // Gold waves outside the crew ring of the card that is speaking, paced by the
-// line's loudness. Frames run only while someone speaks; under reduced motion
-// a still ring shows instead, and a timer takes it down.
+// line's loudness. Frames run only while someone speaks; under reduced motion,
+// or while the wall rests (rest.js), a still ring shows instead, and a timer
+// takes it down.
 function drawSpeaking() {
   frameId = 0;
   clearTimeout(stillTimer);
@@ -1223,7 +1227,7 @@ function drawSpeaking() {
   }
   if (!f) return;
   const svg = el?.querySelector(".waves");
-  if (svg && reducedMotion()) {
+  if (svg && (reducedMotion() || resting())) {
     const [ring] = circles(svg, "still", 1);
     ring.setAttribute("r", STILL.r);
     ring.setAttribute("stroke", GOLD);

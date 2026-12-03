@@ -15,7 +15,7 @@ test("#388: a loop plays only on screen, in a shown page, with motion allowed, o
 });
 
 // Stand-ins for the page, the reduced-motion query, the observer and a video.
-function rig(covered = () => false) {
+function rig() {
   const doc = Object.assign(new EventTarget(), { hidden: false });
   const reduce = Object.assign(new EventTarget(), { matches: false });
   let seen;
@@ -65,7 +65,7 @@ function rig(covered = () => false) {
     return v;
   };
   const show = (v, on) => seen([{ target: v, isIntersecting: on }]);
-  return { doc, reduce, video, show, observed, loops: idleLoops(doc, reduce, () => {}, covered) };
+  return { doc, reduce, video, show, observed, loops: idleLoops(doc, reduce) };
 }
 
 test("#388: the controller plays a watched loop once it shows, and holds the poster otherwise", () => {
@@ -310,29 +310,28 @@ test("#388: a covered wall rests its loops as a hidden page does, and plays them
   assert.equal(resting(doc), true, "a hidden page rests too");
 });
 
-test("#388: the controller rests a loop while the wall is covered, and plays it once uncovered", () => {
-  let cov = false;
-  const { doc, video, show, loops } = rig(() => cov);
+test("#388: the controller rests a loop while the wall is covered, and plays it once uncovered", async () => {
+  const { setCovered } = await import("./fleet/rest.js");
+  const { doc, video, show, loops } = rig();
   const v = video();
   loops.watch(v);
   show(v, true);
   assert.equal(v.paused, false);
-  cov = true;
-  doc.dispatchEvent(new Event("restchange"));
+  setCovered(true, doc);
   assert.deepEqual([v.paused, v.currentTime], [true, 0], "covered: paused on its first frame");
   loops.watch(v);
   assert.equal(v.paused, true, "a repaint while covered does not start it");
-  cov = false;
-  doc.dispatchEvent(new Event("restchange"));
+  setCovered(false, doc);
   assert.equal(v.paused, false, "uncovered, it plays again");
 });
 
 test("#388: the app tells the wall when it is covered, and the wall's loops listen", () => {
   const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
   assert.match(read("./fleet/wall.js"), /if \(inTauri\) follow\("covered_subscribe", \(m\) => setCovered\(m\?\.covered === true\)\)/);
-  assert.match(read("./fleet/wall.js"), /idleLoops\(document, undefined, [^\n]*, isCovered\);/);
+  assert.match(read("./fleet/idle.js"), /hidden: resting\(doc\)/, "the loops read rest.js's one rule");
+  assert.match(read("./fleet/wall.js"), /if \(svg && \(reducedMotion\(\) \|\| resting\(\)\)\) \{/, "the speaking waves rest too");
   assert.match(read("../src-tauri/src/main.rs"), /fleet::health_subscribe,\s*fleet::covered_subscribe,/);
   assert.match(read("../src-tauri/src/main.rs"), /\.manage\(fleet::CoveredFeed::default\(\)\)/);
   // The backdrop rests with the loops (the clock's frame loop: fleet-day.test.js).
-  assert.match(read("./fleet/wall.js"), /addEventListener\("restchange", \(\) => wallBackdrop\?\.classList\.toggle\("paused", resting\(\)\)\);/);
+  assert.match(read("./fleet/wall.js"), /addEventListener\("restchange", \(\) => \{\n  wallBackdrop\?\.classList\.toggle\("paused", resting\(\)\);\n  if \(!resting\(\) && !frameId\) drawSpeaking\(\);/);
 });
