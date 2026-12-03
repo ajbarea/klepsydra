@@ -32,6 +32,7 @@ body[data-layout="E"][data-view="needs"]:not(.needs-docked) :is(#wall, #empty, .
 .ny-head { display: flex; align-items: baseline; gap: var(--space-4) var(--space-6); flex-wrap: wrap; margin-bottom: var(--space-6); }
 .needs-close { margin-left: auto; }
 .needs-full { display: inline-flex; align-items: center; margin-left: auto; padding: 0 var(--space-4); }
+.needs-full + .needs-close { margin-left: var(--space-3); } /* one group at the right edge */
 body:not([data-layout="E"]) .needs-full { display: none; }
 .needs-full svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .needs-full[aria-pressed="true"] { background: var(--button-hover); border-color: var(--text-dim); }

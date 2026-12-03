@@ -514,6 +514,12 @@ def flow_e(run, browser, port, needs):
         "E: Fill opens full screen and reduced motion disables width transitions",
         fill_full,
     )
+    gap = page.evaluate("""() => {
+      const f = document.querySelector('#needs-room .needs-full').getBoundingClientRect();
+      const c = document.querySelector('#needs-room .needs-close').getBoundingClientRect();
+      return c.width ? Math.round(c.left - f.right) : null;
+    }""")
+    run.check(gap is not None and 0 <= gap <= 24, "E: at full screen, Fill sits beside Close at the right edge", gap)
     page.click("#needs-room .needs-full")
     fill_back = page.evaluate("""() => ({
       mode: document.getElementById('needs-room').dataset.mode,
