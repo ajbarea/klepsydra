@@ -913,6 +913,27 @@ LOOPS = """() => [...document.querySelectorAll('.card')].filter((c) => c.querySe
 })"""
 
 
+def pixel(page, x, y):
+    """The page's colour at (x, y) as [r, g, b], from a 1 px screenshot."""
+    import struct
+    import zlib
+
+    png = page.screenshot(clip={"x": x, "y": y, "width": 1, "height": 1})
+    at, data, kind = 8, b"", None
+    while at < len(png):
+        size, tag = struct.unpack(">I4s", png[at : at + 8])
+        body = png[at + 8 : at + 8 + size]
+        if tag == b"IHDR":
+            kind = body[9]
+        elif tag == b"IDAT":
+            data += body
+        at += 12 + size
+    raw = zlib.decompress(data)
+    # Truecolour; on one pixel with no row above every filter (raw[0]) predicts 0, so the bytes are the colour.
+    assert kind in (2, 6) and raw[0] <= 4, (kind, raw[:1])
+    return list(raw[1:4])
+
+
 def idle_loop(wall):
     """#388: Hephaestus's card plays his idle loop, muted, in a column down
     its left edge, and only his; it rests (its first frame, the poster) when
@@ -969,6 +990,18 @@ def idle_loop(wall):
     page.wait_for_timeout(SETTLE_MS)
     c = page.evaluate(LOOPS)[0]
     wall.check(not c["shown"] and c["paused"] and c["look"], "compact keeps the round portrait; the loop rests", c)
+    page.close()
+    # Light scheme: beside the band, which stays dark, the column melts into the band, below it into the light card.
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1000}, color_scheme="light")
+    watch(page)
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=4")
+    page.wait_for_function("document.querySelector('video.loop')?.currentTime > 0.2")
+    box = page.evaluate("""() => { const [c, h] = ['.card.has-loop .loop-col', '.card.has-loop header'].map((s) => document.querySelector(s).getBoundingClientRect());
+      return { x: c.right - 1, band: h.top + h.height / 2, body: h.bottom + 40, after: h.left + 6 }; }""")
+    edge, band = pixel(page, box["x"], box["band"]), pixel(page, box["after"], box["band"])
+    below, card = pixel(page, box["x"], box["body"]), pixel(page, box["after"], box["body"])
+    near = lambda a, b: max(abs(p - q) for p, q in zip(a, b)) <= 24  # noqa: E731
+    wall.check(near(edge, band) and near(below, card), "light scheme: the column's edge meets the dark band and the light card without a stripe", [edge, band, below, card])
     page.close()
     # Reduced motion: the poster, and nothing loaded.
     page = wall.browser.new_page(viewport={"width": 1920, "height": 2400}, reduced_motion="reduce")

@@ -52,9 +52,9 @@ export function setLoop(v, loop, sources) {
  * Plays and pauses every watched loop as its card, the page and the reader's
  * motion setting change. `watch` a loop after each repaint of its card (a
  * card that turns dim rests); `prune` drops loops whose cards have left the
- * page.
+ * page. `failed(error, video)` hears of a loop that could not start.
  */
-export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-motion: reduce)")) {
+export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-motion: reduce)"), failed = () => {}) {
   const watched = new Set();
   const onScreen = new WeakSet();
   const update = (v) => {
@@ -62,7 +62,8 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
       v.isConnected &&
       mayPlay({ onScreen: onScreen.has(v), hidden: doc.hidden, reduced: reduce.matches, resting: Boolean(v.closest(".card.dim")) });
     if (play) {
-      if (v.paused && v.querySelector("source")) v.play().catch(() => {}); // a pause before it started rejects: no matter
+      // A pause before it started rejects with AbortError: no matter. Anything else (no codec) is said.
+      if (v.paused && v.querySelector("source")) v.play().catch((e) => e?.name === "AbortError" || failed(e, v));
       return;
     }
     if (!v.paused) v.pause();

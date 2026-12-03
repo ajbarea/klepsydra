@@ -134,3 +134,30 @@ test("#388: the loop files carry no sound track", () => {
   const webm = readFileSync(new URL("hephaestus-idle.webm", faces));
   assert.ok(webm.includes("V_VP9") && !/A_(OPUS|VORBIS|AAC|MPEG)/.test(webm.toString("latin1")), "webm: VP9 only");
 });
+
+test("#388: a loop that cannot start is said once, a pause that cut its start is not", async () => {
+  const doc = Object.assign(new EventTarget(), { hidden: false });
+  const reduce = Object.assign(new EventTarget(), { matches: false });
+  let seen;
+  globalThis.IntersectionObserver = class {
+    constructor(cb) {
+      seen = cb;
+    }
+    observe() {}
+    unobserve() {}
+  };
+  const said = [];
+  const loops = idleLoops(doc, reduce, (e) => said.push(e.name));
+  const failing = (name) => ({
+    isConnected: true, paused: true, currentTime: 0, readyState: 0,
+    play: () => Promise.reject(Object.assign(new Error(name), { name })),
+    pause() {}, closest: () => null, querySelector: () => ({}),
+  });
+  for (const name of ["AbortError", "NotSupportedError"]) {
+    const v = failing(name);
+    loops.watch(v);
+    seen([{ target: v, isIntersecting: true }]);
+  }
+  await new Promise((r) => setTimeout(r));
+  assert.deepEqual(said, ["NotSupportedError"]);
+});

@@ -628,7 +628,7 @@ let wrapupBefore; // each card's wrap-up line at the last render
 let wasSafe = false;
 let pending = null; // a card to show once it exists
 const speaker = new Speaker();
-const loops = idleLoops();
+const loops = idleLoops(document, undefined, (err, v) => log.warnRepeat("idle_loop", `an idle loop did not play: ${v.currentSrc || "no source"}`, err));
 let speakingEl = null; // the card whose portrait shows the waves
 let frameId = 0;
 let stillTimer = 0;

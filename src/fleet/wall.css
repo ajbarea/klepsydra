@@ -753,6 +753,8 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   padding-left: calc(var(--loop-w) + var(--space-8));
 }
 .wall:not([data-density="compact"]) .card.has-loop.dim { --scrim-to: var(--card-quiet); }
+/* A slim card (72 px band) narrows the column as it narrows the figure, so its name keeps room. */
+.wall:not([data-density="compact"]) .card.has-loop:is(.tone-done, .dim) { --loop-w: 104px; }
 .wall:not([data-density="compact"]) .card.has-loop::before { display: none; }
 .wall:not([data-density="compact"]) .card.has-loop .loop-col {
   display: block;
@@ -772,13 +774,16 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 }
 .wall:not([data-density="compact"]) .card.has-loop .loop-col:hover:not([aria-disabled="true"]) { background: var(--plate-bg); }
 .loop-col video { position: absolute; top: 0; left: 0; width: 100%; height: var(--loop-h); object-fit: cover; pointer-events: none; } /* absolute: a button centres its content; the press is the button's */
+/* Beside the band the right edge melts into the band's plate, below it into
+   the card: the two differ in the light scheme, where the band stays dark. */
 .loop-col::after {
   content: "";
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(90deg, transparent 60%, var(--scrim-to)),
-    linear-gradient(180deg, transparent calc(var(--loop-h) * 0.72), var(--scrim-to) var(--loop-h));
+    linear-gradient(180deg, transparent calc(var(--loop-h) * 0.72), var(--scrim-to) var(--loop-h)),
+    linear-gradient(90deg, transparent 60%, var(--plate-bg)) 0 0 / 100% var(--band-h) no-repeat,
+    linear-gradient(90deg, transparent 60%, var(--scrim-to)) 0 var(--band-h) / 100% 100% no-repeat;
   pointer-events: none;
 }
 .card.dim .loop-col video { filter: grayscale(0.85) brightness(0.8); }
