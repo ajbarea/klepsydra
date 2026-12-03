@@ -1,4 +1,4 @@
-.PHONY: install-hooks install-fleet test-fleet test-launch test-delegate test-engine test-headless test-accounts test-review-cap test-push-guard test-keepalive test-cap test-heavy-lock test-slice test-forks shellcheck test-shellcheck
+.PHONY: install-hooks install-fleet test-fleet test-launch test-delegate test-engine test-headless test-accounts test-review-cap test-push-guard test-keepalive test-cap test-guard test-heavy-lock test-slice test-forks shellcheck test-shellcheck
 
 # Copy the hooks, status line, launcher and cast into ~/.claude (fleet/install.sh --hooks).
 install-hooks:
@@ -19,7 +19,7 @@ HEAVY = $(if $(filter 1,$(FLEET_HEAVY_HELD)),,FLEET_HEAVY_HELD=1 bash fleet/heav
 # The files and flags CI's shell lint uses. The runner checks a file too big for
 # the room left without dataflow analysis, rather than be killed (#503).
 SHELLCHECK ?= bash scripts/shellcheck.sh
-SHELL_FILES = hooks/*.sh statusline/*.sh scripts/*.sh fleet/*.sh fleet/fleet
+SHELL_FILES = hooks/*.sh statusline/*.sh scripts/*.sh fleet/*.sh fleet/guard/*.sh fleet/fleet
 
 # make test-fleet FLEET_SHARD=<area> runs one shard of it, as CI runs a pull request (#547);
 # a FLEET_SHARD exported in the shell runs the whole suite. The shards a change reaches:
@@ -65,6 +65,13 @@ test-keepalive:
 # bash fleet/test_cap.sh --mutate also checks each guard.
 test-cap:
 	$(HEAVY) bash fleet/test_cap.sh
+
+# The fleet guard (#709, #705): its case table through the module and the bash
+# entry, a differential against bash, and each guard condition mutated in turn.
+test-guard:
+	python3 -I fleet/guard/test_guard.py
+	python3 -I fleet/guard/test_differential.py 3000
+	python3 -I fleet/guard/test_guard.py --mutate
 
 test-heavy-lock:
 	$(HEAVY) bash fleet/test_heavy_lock.sh

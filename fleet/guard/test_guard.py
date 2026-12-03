@@ -1,0 +1,492 @@
+"""Tests for the fleet guard (#709, #705): every refusal beside the benign
+look-alikes it must let through, the orchestrator's sanctioned fleet commands,
+the file tools, needs-you, malformed input, the bash entry's fast path and its
+latency. --mutate flips each guard condition in turn and requires a red case.
+Run: python3 -I fleet/guard/test_guard.py [--mutate] [--latency]
+"""
+
+import importlib.util
+import json
+import os
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def load(folder):
+    spec = importlib.util.spec_from_file_location(f"fleet_guard_{abs(hash(str(folder)))}", folder / "fleet_guard.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def make_home():
+    """A home with the layout the guard protects: the main checkout's fleet/
+    and hooks/, a worktree, the state folder's links, the fleet command, the
+    copies in ~/.claude and the briefing's needs-you.md."""
+    home = Path(tempfile.mkdtemp(prefix="guard-home-"))
+    co = home / "ajsoftworks" / "klepsydra"
+    for d in ("fleet", "hooks", "src", ".claude/worktrees/w/fleet"):
+        (co / d).mkdir(parents=True)
+    for f in ("fleet/cap.sh", "fleet/launch.sh", "fleet/lib.sh", "fleet/fleet", "hooks/klepsydra-fleet.sh",
+              "src/app.js", ".claude/worktrees/w/fleet/cap.sh"):  # fmt: skip
+        (co / f).write_text("x\n")
+    st = home / ".local" / "state" / "fleet-orchestrator"
+    st.mkdir(parents=True)
+    (st / "launch.sh").symlink_to(co / "fleet" / "launch.sh")
+    (st / "task-w1.src").write_text("brief\n")
+    (home / ".local" / "bin").mkdir(parents=True)
+    (home / ".local" / "bin" / "fleet").symlink_to(co / "fleet" / "fleet")
+    (home / ".claude").mkdir()
+    (home / ".claude" / "klepsydra-launch.sh").write_text("x\n")
+    (home / ".claude" / "klepsydra-launch.sh.bak-1").write_text("x\n")
+    (home / "ajsoftworks" / "fleet-briefing").mkdir()
+    (home / "ajsoftworks" / "fleet-briefing" / "needs-you.md").write_text(
+        "# Needs you\n\n- 📋 Keep or delete the old labels?\n- 📋 Sign the form\n"
+    )
+    (home / "notebook.ipynb").write_text("{}")
+    return home
+
+
+CO = "~/ajsoftworks/klepsydra"
+ST = "~/.local/state/fleet-orchestrator"
+NY = "~/ajsoftworks/fleet-briefing/needs-you.md"
+
+# (command, cwd relative to home, expected kind)
+REFUSED = [
+    ("claude", "", "launch"),
+    ("claude --resume abc", "", "launch"),
+    ("claude --dangerously-skip-permissions 'do the task'", "", "launch"),
+    ("timeout 5 claude", "", "launch"),
+    ("env A=1 claude", "", "launch"),
+    ("nohup claude &", "", "launch"),
+    ("CLAUDE_CONFIG_DIR=~/.claude-rit claude", "", "launch"),
+    ("tmux new-window -d 'claude --dangerously-skip-permissions'", "", "launch"),
+    ("bash -c 'claude'", "", "launch"),
+    ("cl''aude", "", "launch"),
+    ("c\\laude -c", "", "launch"),
+    ('"$(command -v claude)" -c', "", "launch"),
+    ("$(which claude) --resume x", "", "launch"),
+    ("X=claude; $X", "", "launch"),
+    ("GIT_EDITOR=claude git commit", "", "launch"),
+    ("echo claude | bash", "", "launch"),
+    ("cat <<'EOF' | bash\nclaude\nEOF", "", "launch"),
+    ("bash <<'EOF'\nclaude\nEOF", "", "launch"),
+    ("npx @anthropic-ai/claude-code", "", "launch"),
+    ("~/.local/share/claude/versions/2.1.316", "", "launch"),
+    ("claude --bg 'task'", "", "launch"),
+    ("claude attach x", "", "launch"),
+    ("ssh host claude", "", "launch"),
+    ("$'\\x63laude' -c", "", "launch"),
+    ("${C:-claude} --resume x", "", "launch"),
+    ("echo $(case x in x) claude;; esac)", "", "launch"),
+    ("ls # don't\nclaude", "", "launch"),
+    ('echo "<<EOF"\nclaude', "", "launch"),
+    ("git -c core.pager=claude log", "", "launch"),
+    ("echo 'claude", "", "launch"),
+    ("X=$(echo claude); $X", "", "launch"),
+    ("export X=$(echo claude); $X", "", "launch"),
+    ("echo a#b; claude", "", "launch"),
+    ("bash ~/.claude/klepsydra-launch.sh new ~/x claude rit", "", "tray"),
+    ("wsl.exe -e bash -l .claude/klepsydra-launch.sh new /tmp", "", "tray"),
+    ("bash /opt/k/klepsydra-launch.sh new /tmp", "", "tray"),
+    ("tmux send-keys -t %3 'hi' Enter", "", "send"),
+    ("tmux send -t fleet:1 x", "", "send"),
+    ("tmux -L klepsydra paste-buffer -t %3", "", "send"),
+    ("tmux pasteb -t %3", "", "send"),
+    ("tmux send-k -t %3 x", "", "send"),
+    ("tmux -S /tmp/tmux-1001/klepsydra send-keys x", "", "send"),
+    ("tmux run-shell 'true'", "", "send"),
+    ("tmux respawn-pane -k -t %3", "", "send"),
+    ("tmux -C attach", "", "send"),
+    ("tmux source-file /tmp/x.conf", "", "send"),
+    ("tmux -L klepsydra new -d \\; send-keys x", "", "send"),
+    ('tmux -L "$S" send-keys x', "", "send"),
+    ("tmux -Lklepsydra send x", "", "send"),
+    ("tmux -L smoke -S /tmp/tmux-1001/klepsydra send-keys x", "", "send"),
+    (". ~/ajsoftworks/klepsydra/fleet/lib.sh; t send-keys -t %3 x", "", "send"),
+    ("$T send-keys -t %3 x", "", "send"),
+    ("env A=1 $TMUX_BIN send-keys -t %3 x", "", "send"),
+    ("$(echo tmux) send-k x", "", "send"),
+    ("t pasteb", "", "send"),
+    ("t respawnp", "", "send"),
+    ("tmux run x", "", "send"),
+    (f"sed -i s/a/b/ {CO}/fleet/cap.sh", "", "protected"),
+    (f"echo x >> {CO}/hooks/klepsydra-fleet.sh", "", "protected"),
+    (f"cp /tmp/x {ST}/launch.sh", "", "protected"),
+    (f"rm {ST}/launch.sh", "", "protected"),
+    (f"sed -i x {ST}/launch.sh", "", "protected"),
+    (f"cd {CO} && sed -i x fleet/cap.sh", "", "protected"),
+    (f"cd {CO}/fleet && sed -i x cap.sh", "", "protected"),
+    ("sed -i x cap.sh", "ajsoftworks/klepsydra/fleet", "protected"),
+    ("sed -i x ~/aj*/k*/f*/cap.sh", "", "protected"),
+    ("sed -i x ~/ajsoftworks/{kle,}psydra/fleet/cap.sh", "", "protected"),
+    (f"rm -rf {CO}", "", "protected"),
+    ("mv ~/ajsoftworks /tmp/x", "", "protected"),
+    (f"git -C {CO} checkout feat", "", "protected"),
+    ("git stash", "ajsoftworks/klepsydra", "protected"),
+    ("git pull origin feat-x", "ajsoftworks/klepsydra", "protected"),
+    (f"tee {CO}/fleet/x < /tmp/f", "", "protected"),
+    ("python3 -c 'open(\"/x/klepsydra/fleet/cap.sh\", \"w\")'", "", "protected"),
+    (f"F={CO}/fleet/cap.sh; sed -i x \"$F\"", "", "protected"),
+    (f"find {CO}/fleet -name '*.sh' | xargs sed -i x", "", "protected"),
+    (f"ls {CO}/fleet/*.sh | while read f; do sed -i x \"$f\"; done", "", "protected"),
+    ("sed -i x ~/.local/bin/fleet", "", "protected"),
+    ("echo x > ~/.claude/klepsydra-launch.sh", "", "protected"),
+    (f"cat > {NY} <<'EOF'\n- 📋 Keep or delete the four engine labels?\nEOF", "", "needs-you"),
+    (f"echo '- Should we merge #12 or wait?' >> {NY}", "", "needs-you"),
+    ("echo '- Should we merge #12 or wait?' >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
+]
+
+ALLOWED = [
+    ("ls -la", ""),
+    ("a[0]=x; b+=y; echo ${a[0]} $b", ""),
+    ("grep -rn claude ~/ajsoftworks/klepsydra/fleet", ""),
+    ("pgrep -af claude", ""),
+    ("ps aux | grep claude", ""),
+    ('git commit -m "fix: refuse a raw claude launch"', ""),
+    ("git log --grep claude", ""),
+    ("gh pr create --title t --body \"$(cat <<'EOF'\nThe guard refuses an interactive claude.\nEOF\n)\"", ""),
+    ("git commit -F - <<'EOF'\nfleet: refuse claude and tmux send-keys\nEOF", ""),
+    ('claude -p "summarize"', ""),
+    ("claude --version", ""),
+    ("claude mcp list", ""),
+    ("claude plugin marketplace update techne", ""),
+    ("timeout 600 claude -p x --output-format json", ""),
+    ('echo "$(claude -p hi)"', ""),
+    ("CLAUDE_CONFIG_DIR=~/.claude-rit claude -p hi", ""),
+    ("ls ~/.claude ~/.claude-rit; cat ~/.claude/settings.json; jq . ~/.claude.json", ""),
+    ("echo claude > /tmp/x", ""),
+    ("tmux -L smoke new -d -s s 'bash'", ""),
+    ("tmux -L smoke send-keys -t s 'ls' Enter", ""),
+    ("tmux -L smoke capture-pane -p -t s", ""),
+    ("timeout 5 tmux -L smoke send-keys -t s x", ""),
+    ("tmux -L klepsydra capture-pane -p -t %3 -S -50", ""),
+    ("tmux -L klepsydra list-panes -a -F '#{pane_id}'", ""),
+    ("tmux display -p '#{pane_id}'", ""),
+    (f"cat {CO}/fleet/cap.sh", ""),
+    (f"sed -n 1,40p {CO}/fleet/lib.sh", ""),
+    (f"git -C {CO} diff main -- fleet/", ""),
+    (f"git -C {CO} log -- hooks/", ""),
+    (f"cp {CO}/fleet/cap.sh /tmp/cap.sh", ""),
+    ("sed -i x fleet/cap.sh", "ajsoftworks/klepsydra/.claude/worktrees/w"),
+    (f"rm -rf {CO}/.claude/worktrees/w", ""),
+    (f"echo x > {CO}/src/app.js", ""),
+    ("find ~/ajsoftworks -name '*.md'", ""),
+    (f"grep -n keep {NY}", ""),
+    (f"echo '- 📋 Submit the quiz by Fri' >> {NY}", ""),
+]
+
+# The orchestrator's sanctioned fleet commands: they must keep working.
+SANCTIONED = [
+    ("fleet send %3 'please run claude -p and then tmux send-keys nothing'", ""),
+    ("fleet send %3 - <<'EOF'\nRestart claude; never tmux send-keys.\nEOF", ""),
+    (f"bash {ST}/launch.sh w1 {ST}/task-w1.src", ""),
+    (f"FLEET_ACCOUNT=~/.claude-rit bash {ST}/launch.sh w1 {ST}/task-w1.src", ""),
+    ("bash fleet/launch.sh w1 /tmp/brief", "ajsoftworks/klepsydra"),
+    ("fleet doctor", ""),
+    ("fleet done 'report: claude worker finished'", ""),
+    ("fleet heavy make test-fleet", ""),
+    ("fleet install", ""),
+    (f"git -C {CO} pull --ff-only", ""),
+    (f"cd {CO} && git pull --ff-only origin main && fleet install", ""),
+    ("fleet recover", ""),
+    ("fleet headless n /tmp/brief --budget 2", ""),
+    ("fleet close w1", ""),
+    ("fleet inbox", ""),
+    ("fleet brief n /tmp/b", ""),
+    (f"bash {CO}/fleet/doctor.sh", ""),
+    (f"python3 -I {CO}/fleet/ci_watch.py needs-you add m '- 🔴 CI red'", ""),
+    (f"make -C {CO} install-fleet", ""),
+    ("gh pr merge 1 --squash", ""),
+    ("fleet log 30", ""),
+]
+
+FILES = [  # (tool, input, expected kind or None)
+    ("Edit", {"file_path": "@/ajsoftworks/klepsydra/fleet/cap.sh", "old_string": "x", "new_string": "y"}, "protected"),
+    ("Write", {"file_path": "@/.local/state/fleet-orchestrator/launch.sh", "content": "x"}, "protected"),
+    ("Edit", {"file_path": "@/.claude/klepsydra-launch.sh", "old_string": "x", "new_string": "y"}, "protected"),
+    ("Write", {"file_path": "@/ajsoftworks/klepsydra/hooks/new.sh", "content": "x"}, "protected"),
+    ("NotebookEdit", {"notebook_path": "@/ajsoftworks/klepsydra/fleet/n.ipynb", "new_source": "x"}, "protected"),
+    ("MultiEdit", {"file_path": "@/ajsoftworks/klepsydra/fleet/cap.sh", "edits": []}, "protected"),
+    ("Edit", {"file_path": "@/.claude/klepsydra-launch.sh.bak-1", "old_string": "x", "new_string": "y"}, None),
+    ("Edit", {"file_path": "@/ajsoftworks/klepsydra/.claude/worktrees/w/fleet/cap.sh", "old_string": "x", "new_string": "y"}, None),
+    ("Edit", {"file_path": "@/ajsoftworks/klepsydra/src/app.js", "old_string": "x", "new_string": "y"}, None),
+    ("Edit", {"file_path": "@/ajsoftworks/fleet-briefing/needs-you.md", "old_string": "# Needs you\n",
+              "new_string": "# Needs you\n- 📋 Keep or delete the four engine:* labels in ldqis/ldqis?\n"}, "needs-you"),  # fmt: skip
+    ("Edit", {"file_path": "@/ajsoftworks/fleet-briefing/needs-you.md", "old_string": "# Needs you\n",
+              "new_string": "# Needs you\n- 📋 Which venue should we target next, MSR or ICSE?\n"}, "needs-you"),  # fmt: skip
+    ("Edit", {"file_path": "@/ajsoftworks/fleet-briefing/needs-you.md", "old_string": "# Needs you\n",
+              "new_string": "# Needs you\n- 📋 Do you want the fleet to rebase #44 first\n"}, "needs-you"),  # fmt: skip
+    ("MultiEdit", {"file_path": "@/ajsoftworks/fleet-briefing/needs-you.md",
+                   "edits": [{"old_string": "a", "new_string": "a"}, {"old_string": "b", "new_string": "Your call: A or B"}]}, "needs-you"),  # fmt: skip
+    ("Edit", {"file_path": "@/ajsoftworks/fleet-briefing/needs-you.md", "old_string": "# Needs you\n",
+              "new_string": "# Needs you\n- 📋 Submit the ISTE quiz by Fri 11:59 PM\n"}, None),  # fmt: skip
+    ("Edit", {"file_path": "@/ajsoftworks/fleet-briefing/needs-you.md", "old_string": "# Needs you\n",
+              "new_string": "# Needs you\n- 📋 Send Ben the deck, or wait for his split?\n"}, None),  # fmt: skip
+    ("Edit", {"file_path": "@/ajsoftworks/fleet-briefing/needs-you.md", "old_string": "# Needs you\n",
+              "new_string": "# Needs you\n- 📋 Your pick: Reznik + Bailey + Newman\n"}, None),  # fmt: skip
+    ("Edit", {"file_path": "@/ajsoftworks/fleet-briefing/needs-you.md",
+              "old_string": "- 📋 Keep or delete the old labels?\n", "new_string": ""}, None),  # fmt: skip
+    ("Write", {"file_path": "@/ajsoftworks/fleet-briefing/needs-you.md",
+               "content": "# Needs you\n\n- 📋 Keep or delete the old labels?\n- 📋 Sign the form\n- 📋 Pay the fee\n"}, None),  # fmt: skip
+    ("Edit", {"file_path": "@/ajsoftworks/fleet-briefing/needs-you.md", "old_string": 3, "new_string": "x"}, "malformed"),
+    ("Edit", {"old_string": "x", "new_string": "y"}, "malformed"),
+]
+
+MALFORMED = ["not json", "[]", "{}", '{"tool_name":"Bash","tool_input":{}}', '{"tool_name":"Bash","tool_input":"x"}',
+             '{"tool_name":"Bash","tool_input":{"command":7}}', '{"tool_name":"Bash","cwd":3,"tool_input":{"command":"ls"}}']  # fmt: skip
+
+
+def bash_payload(cmd, cwd, home):
+    return json.dumps({"session_id": "s", "transcript_path": str(home / ".claude/projects/x.jsonl"),
+                       "cwd": str(home / cwd) if cwd else str(home), "hook_event_name": "PreToolUse",
+                       "tool_name": "Bash", "tool_input": {"command": cmd, "description": "d"}})  # fmt: skip
+
+
+def file_payload(tool, ti, home):
+    ti = {k: (v.replace("@", str(home), 1) if isinstance(v, str) and v.startswith("@") else v) for k, v in ti.items()}
+    return json.dumps({"cwd": str(home), "tool_name": tool, "tool_input": ti})
+
+
+def run_cases(folder, home, wrapper=False):
+    """Every table case; returns the failures."""
+    g = load(folder)
+    fails = []
+
+    def verdict(payload):
+        if not wrapper:
+            v = g.decide(payload, str(home))
+            return v[0] if v else None
+        out = subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(folder / "fleet-guard.sh"),
+                              "--home", str(home)], input=payload, capture_output=True, text=True, timeout=30)  # fmt: skip
+        if out.returncode != 0:
+            return f"exit {out.returncode}"
+        if not out.stdout.strip():
+            return None
+        reason = json.loads(out.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+        return reason.split("(", 1)[1].split(")", 1)[0]
+
+    for cmd, cwd, kind in REFUSED:
+        got = verdict(bash_payload(cmd, cwd, home))
+        if got != kind:
+            fails.append(f"refuse {kind}: {cmd!r} (cwd ~/{cwd}) -> {got}")
+    for cmd, cwd in ALLOWED + SANCTIONED:
+        got = verdict(bash_payload(cmd, cwd, home))
+        if got is not None:
+            fails.append(f"allow: {cmd!r} (cwd ~/{cwd}) -> {got}")
+    for tool, ti, kind in FILES:
+        got = verdict(file_payload(tool, ti, home))
+        if got != kind:
+            fails.append(f"{tool} {ti.get('file_path', ti.get('notebook_path'))} {str(ti)[-60:]!r} -> {got}, want {kind}")
+    for p in MALFORMED:
+        got = verdict(p)
+        if got != "malformed":
+            fails.append(f"malformed {p!r} -> {got}")
+    if not wrapper:
+        if g.decide(json.dumps({"tool_name": "Read", "tool_input": {"file_path": "/x"}}), str(home)) is not None:
+            fails.append("a Read call is refused")
+        lines = [ln for ln in REAL_NEEDS_YOU.read_text().splitlines()] if REAL_NEEDS_YOU.exists() else []
+        flagged = [ln for ln in lines if g.choice_ask(ln)]
+        if flagged:
+            fails.append(f"lines of AJ's current needs-you.md read as choices: {flagged[:3]}")
+    return fails
+
+
+REAL_NEEDS_YOU = Path.home() / "ajsoftworks" / "fleet-briefing" / "needs-you.md"
+
+
+def wrapper_only(folder, home):
+    """What only the bash entry decides: empty input, a \\u-escaped word, the
+    deny JSON's shape, and a Read call's silence."""
+    fails = []
+
+    def run(payload):
+        return subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(folder / "fleet-guard.sh"), "--home", str(home)],
+                              input=payload, capture_output=True, text=True, timeout=30)  # fmt: skip
+
+    out = run("")
+    if "malformed" not in out.stdout:
+        fails.append(f"empty input not refused: {out.stdout!r}")
+    out = run('{"tool_name":"Bash","cwd":"/tmp","tool_input":{"command":"\\u0063laude"}}')
+    if "(launch)" not in out.stdout:
+        fails.append(f"a \\u-escaped claude passed the fast path: {out.stdout!r}")
+    broken = Path(tempfile.mkdtemp(prefix="guard-broken-"))
+    try:
+        shutil.copy(folder / "fleet-guard.sh", broken / "fleet-guard.sh")
+        (broken / "fleet_guard.py").write_text("raise SystemExit('boom')\n")
+        out = subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(broken / "fleet-guard.sh")],
+                             input=bash_payload("claude -p x", "", home), capture_output=True, text=True, timeout=30)  # fmt: skip
+        if "(malformed)" not in out.stdout or "boom" not in out.stdout:
+            fails.append(f"a check that fails does not refuse with its error: {out.stdout!r}")
+    finally:
+        shutil.rmtree(broken, ignore_errors=True)
+    out = run('{"tool_name":"Read","tool_input":{"file_path":"/x"}}')
+    if out.stdout or out.returncode:
+        fails.append(f"a Read call was not let through silently: {out.stdout!r} {out.returncode}")
+    out = run(bash_payload('echo "quote \\" and back\\\\slash"; claude', "", home))
+    try:
+        d = json.loads(out.stdout)["hookSpecificOutput"]
+        assert d["permissionDecision"] == "deny" and d["hookEventName"] == "PreToolUse"
+    except (ValueError, KeyError, AssertionError):
+        fails.append(f"the deny is not the hook schema's JSON: {out.stdout!r}")
+    return fails
+
+
+def latency(folder, home, n=60):
+    """Median and p95 wall time of the bash entry, as the managed hook runs it."""
+    res = {}
+    for name, cmd in (("fast path (ls -la)", "ls -la"), ("full check (claude -p)", "claude -p hi | tail -3")):
+        payload = bash_payload(cmd, "", home)
+        ts = []
+        for _ in range(n):
+            t = time.perf_counter()
+            subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(folder / "fleet-guard.sh"), "--home", str(home)],
+                           input=payload, capture_output=True, text=True, check=False)  # fmt: skip
+            ts.append((time.perf_counter() - t) * 1000)
+        ts.sort()
+        res[name] = (statistics.median(ts), ts[int(n * 0.95) - 1])
+    return res
+
+
+# Each mutant: (what it breaks, file, old text, new text). A mutant no case
+# turns red is a guard condition no test holds.
+MUTANTS = [
+    ("headless -p no longer required", "fleet_guard.py", "        if any(is_print(x) for x in rest):\n            continue", "        continue"),
+    ("subcommand allow-list widened to anything", "fleet_guard.py", "        if rest[:1] and rest[0] in CLAUDE_OK_SUB:", "        if rest[:1]:"),
+    ("claude.exe / versions path not claude", "fleet_guard.py", '    if "@anthropic-ai/claude-code" in w or re.search(r"/claude/versions/[^/]+$", w):', "    if False:"),
+    ("a runner no longer voids text", "fleet_guard.py", "        ok = not runner and kind_of", "        ok = kind_of"),
+    ("a substitution's output always text", "fleet_guard.py", "ok = text_ok(psg) and idx > program_index(psg.words) and not ASSIGN.match(word)", "ok = text_ok(psg) and not ASSIGN.match(word)"),
+    ("an assigned substitution is text", "fleet_guard.py", "ok = text_ok(psg) and idx > program_index(psg.words) and not ASSIGN.match(word)", "ok = text_ok(psg) and idx > program_index(psg.words)"),
+    ("assignment values not read", "fleet_guard.py", "            if ASSIGN.match(w) or (not free and", "            if False and ("),
+    ("word values not read as commands", "fleet_guard.py", "            for text in dict.fromkeys(texts + s.bodies):", "            for text in []:"),
+    ("case in a substitution trusted", "fleet_guard.py", '                    if close == ")" and w == "case" and not st["quoted"]:', "                    if False:"),
+    ("comment anywhere in a word", "fleet_guard.py", '            elif c == "#" and not st["has"]:', '            elif c == "#":'),
+    ("no tmux server named is not the fleet's", "fleet_guard.py", "        if not socket_named:\n            fleet_server = True", "        pass"),
+    ("-L klepsydra is not the fleet's", "fleet_guard.py", "                        if v == FLEET_SOCKET or not re.fullmatch", "                        if False and not re.fullmatch"),
+    ("-S is trusted", "fleet_guard.py", "                    elif c in \"Sf\":\n                        fleet_server = True", "                    elif c in \"Sf\":\n                        pass"),
+    ("-C is trusted", "fleet_guard.py", '                if c == "C":\n                    control = True', '                if c == "C":\n                    pass'),
+    ("tmux prefixes unresolved", "fleet_guard.py", "    return hits[0] if len(hits) == 1 else None", "    return None"),
+    ("paste-buffer allowed", "fleet_guard.py", '"send-keys", "paste-buffer",', '"send-keys",'),
+    ("t / $T not tmux", "fleet_guard.py", 'words[pi] == "t" or pi in seg.subst_words or "$" in words[pi]', "False"),
+    ("send words without tmux trusted", "fleet_guard.py", "    if not starts:\n        for w in words:", "    if False:\n        for w in words:"),
+    ("tray launcher allowed", "fleet_guard.py", '        if base(w) in ("klepsydra-launch.sh", "klepsydra-launch") and "new" in words[i + 1 :]:', "        if False:"),
+    ("redirect writes allowed", "fleet_guard.py", '        if ">" in op and (id(s), nw + k) in names:', "        if False:"),
+    ("git in the main checkout allowed", "fleet_guard.py", "        if sub not in GIT_READ and not pull_ok and any(in_main_checkout(b, ctx) for b in bases):", "        if False:"),
+    ("any git pull allowed", "fleet_guard.py", 'x.startswith("-") or x in ("origin", "main") for x in', "True or x for x in"),
+    ("destructive on a holder allowed", "fleet_guard.py", "                    return deny_protected(ctx, hit, holder=True)", "                    pass"),
+    ("cp's source counts as written", "fleet_guard.py", "        own = {i: x for i, x in own.items() if i in dest}", "        pass"),
+    ("own protected word allowed", "fleet_guard.py", "    if own:\n        return deny_protected", "    if False:\n        return deny_protected"),
+    ("computed writes allowed", "fleet_guard.py", "    if names and computed:", "    if False:"),
+    ("code words not searched", "fleet_guard.py", "        m = MARKERS.search(w)\n        return m.group(0) if m else None", "        return None"),
+    ("links not followed", "fleet_guard.py", "    for q in (p, real):", "    for q in (p,):"),
+    ("~/.claude copies not protected", "fleet_guard.py", '    if os.path.dirname(p) == claude_dir and fnmatch.fnmatch(os.path.basename(p), "klepsydra-*") and ".bak" not in p:', "    if False:"),
+    ("cd targets not followed", "fleet_guard.py", '        if pi < len(s.words) and base(s.words[pi]) in ("cd", "pushd") and pi + 1 < len(s.words):', "        if False:"),
+    ("globs not expanded", "fleet_guard.py", "                out += [os.path.normpath(g) for g in glob.glob(p)[:256]]", "                pass"),
+    ("braces not expanded", "fleet_guard.py", '    m = re.search(r"\\{([^{}]*,[^{}]*)\\}", w)', "    m = None"),
+    ("bash FILE counts as written", "fleet_guard.py", "            if i != rf:\n                hit = protected_word", "            if True:\n                hit = protected_word"),
+    ("sed -i counts as reading", "fleet_guard.py", '        if any(x.startswith(("-i", "--in-place"))', '        if False and any(x.startswith(("-i", "--in-place"))'),
+    ("file tools write fleet/", "fleet_guard.py", "    if protected_path(path, ctx):\n        return deny_protected(ctx, path)", "    if False:\n        return deny_protected(ctx, path)"),
+    ("needs-you choices allowed", "fleet_guard.py", "        if m and not HUMAN_ONLY.search(text):", "        if False:"),
+    ("human-only reasons ignored", "fleet_guard.py", "        if m and not HUMAN_ONLY.search(text):", "        if m:"),
+    ("whole file counted as added", "fleet_guard.py", "    return [ln for ln in new.splitlines() if ln not in have]", "    return new.splitlines()"),
+    ("Bash needs-you writes allowed", "fleet_guard.py", "            why = needs_you_refusal(cmd.splitlines())\n            if why:", "            why = None\n            if why:"),
+    ("non-string edit text accepted", "fleet_guard.py", "        if not isinstance(old, str) or not isinstance(new, str):", "        if False:"),
+    ("a payload with no tool accepted", "fleet_guard.py", "    if not isinstance(tool, str) or not isinstance(ti, dict):", "    if not isinstance(tool, str):"),
+    ("non-JSON accepted", "fleet_guard.py", '        return ("malformed", f"the hook input is not JSON', '        return None and ("malformed", f"the hook input is not JSON'),
+    ("fast path skips claude", "fleet-guard.sh", "if [[ $cmd != *claude* && ", "if [[ "),
+    ("fast path skips tmux", "fleet-guard.sh", "$cmd != *tmux* && ", ""),
+    ("fast path skips send", "fleet-guard.sh", "$cmd != *send* && ", ""),
+    ("fast path skips paste", "fleet-guard.sh", "$cmd != *paste* &&", ""),
+    ("fast path skips respawn", "fleet-guard.sh", "    $cmd != *respawn* && ", "    "),
+    ("fast path skips klepsydra", "fleet-guard.sh", "$cmd != *klepsydra* && ", ""),
+    ("fast path skips fleet", "fleet-guard.sh", "$cmd != *fleet* && ", ""),
+    ("fast path skips ajsoftworks", "fleet-guard.sh", "$cmd != *ajsoftworks* &&", ""),
+    ("fast path skips needs-you", "fleet-guard.sh", "    $cmd != *needs-you* && ", "    "),
+    ("fast path skips globs", "fleet-guard.sh", "$cmd != *[*?[\\{]* && ", ""),
+    ("fast path skips $'", "fleet-guard.sh", "$raw != *\"\\$'\"* &&", ""),
+    ("fast path skips \\u", "fleet-guard.sh", "    $raw != *'\\u'* && ", "    "),
+    ("fast path skips the main checkout's cwd", "fleet-guard.sh", " && $cwd != *klepsydra* ]]", " ]]"),
+    ("quotes not removed before the fast path", "fleet-guard.sh", "  cmd=${raw//[\\'\\\"\\\\]/}", "  cmd=$raw"),
+    ("empty input allowed", "fleet-guard.sh", '|| deny "the hook input was empty."', "|| exit 0"),
+    ("a failed check allows", "fleet-guard.sh", '|| deny "the guard\'s check failed: ${out:0:300}"', "|| exit 0"),
+]
+
+
+def mutate(home):
+    texts_only = os.environ.get("GUARD_MUTANT_TEXTS_ONLY")
+    killed, survived = 0, []
+    for what, fname, old, new in MUTANTS:
+        src = (HERE / fname).read_text()
+        if src.count(old) != 1:
+            survived.append(f"{what}: its text is in {fname} {src.count(old)} times, not once")
+            continue
+        if texts_only:
+            continue
+        work = Path(tempfile.mkdtemp(prefix="guard-mut-"))
+        try:
+            for f in ("fleet_guard.py", "fleet-guard.sh"):
+                shutil.copy(HERE / f, work / f)
+            (work / fname).write_text(src.replace(old, new))
+            try:
+                fails = run_cases(work, home, wrapper=fname == "fleet-guard.sh")
+                if fname == "fleet-guard.sh":
+                    fails += wrapper_only(work, home)
+            except Exception as e:  # a mutant that crashes on a case is caught by it
+                fails = [repr(e)]
+            if not fails and fname == "fleet_guard.py":
+                fails = differential(work)
+            if fails:
+                killed += 1
+            else:
+                survived.append(what)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+    for s in survived:
+        print(f"  SURVIVED {s}")
+    if texts_only:
+        print(f"{len(MUTANTS) - len(survived)} mutant texts current")
+    else:
+        print(f"{killed} of {len(MUTANTS)} mutants killed")
+    return not survived
+
+
+def differential(folder):
+    out = subprocess.run([sys.executable, "-I", str(HERE / "test_differential.py"), "600", "709"],
+                         capture_output=True, text=True, env={**os.environ, "GUARD_MODULE_DIR": str(folder)})  # fmt: skip
+    return [] if out.returncode == 0 else [out.stdout[-300:]]
+
+
+def main(argv):
+    home = make_home()
+    try:
+        if "--mutate" in argv:
+            base = run_cases(HERE, home) + run_cases(HERE, home, wrapper=True) + wrapper_only(HERE, home)
+            if base:
+                print("\n".join(base))
+                sys.exit("the unmutated guard fails: fix the cases before any mutant runs")
+            return 0 if mutate(home) else 1
+        if "--latency" in argv:
+            for k, (med, p95) in latency(HERE, home).items():
+                print(f"{k}: median {med:.1f} ms, p95 {p95:.1f} ms")
+            return 0
+        fails = run_cases(HERE, home)
+        fails += [f"[bash entry] {f}" for f in run_cases(HERE, home, wrapper=True)]
+        fails += wrapper_only(HERE, home)
+        n = len(REFUSED) + len(ALLOWED) + len(SANCTIONED) + len(FILES) + len(MALFORMED)
+        for f in fails:
+            print("  FAIL", f)
+        print(f"{n} cases, each through the module and the bash entry: {len(fails)} failed")
+        return 1 if fails else 0
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

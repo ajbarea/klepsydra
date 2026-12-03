@@ -28,6 +28,8 @@
 # warning to review routing in docs/engines.md for 3 days (#513).
 # The lock folder the hooks and launcher share (FAIL with the reason when they
 # cannot lock; a warning when the fleet hook could not in the last hour).
+# The fleet guard (#709): installed root-owned and the same as fleet/guard/
+# (a warning when missing or stale, a FAIL when a session could change it).
 # Briefs whose shared rules
 # are out of date, and a second folder not logged in, are warnings.
 # With `--json FILE` (the fleet-doctor timer) it also writes the checks to FILE
@@ -900,6 +902,35 @@ elif [[ -n $differ ]]; then
 else
   report ok "installed copies" "the hooks, status line, launcher and cast match $root"
 fi
+# The fleet guard (#709): its managed settings entry and its two files, each
+# root-owned and writable by root alone (else a session could rewrite it), and
+# each the same as this checkout's fleet/guard/ (else a merged change awaits
+# AJ's root install, docs/fleet-guard.md).
+guard_check() {
+  local managed=${FLEET_GUARD_MANAGED:-/etc/claude-code/managed-settings.d} lib=${FLEET_GUARD_LIB:-/usr/local/lib/fleet-guard}
+  local owner=${FLEET_GUARD_OWNER:-0} f src dst missing="" loose="" stale="" st o m
+  for f in "managed:50-fleet-guard.json" "lib:fleet-guard.sh" "lib:fleet_guard.py"; do
+    src=$root/fleet/guard/${f#*:}
+    if [[ ${f%%:*} == managed ]]; then dst=$managed/${f#*:}; else dst=$lib/${f#*:}; fi
+    if [[ ! -f $dst ]]; then missing+="$dst "; continue; fi
+    for st in "$dst" "${dst%/*}"; do
+      # owner uid, then the mode's group and other digits: neither may write.
+      read -r o m < <(stat -L -c '%u %a' -- "$st" 2>/dev/null)
+      [[ $o == "$owner" && ${m: -2:1} != [2367] && ${m: -1} != [2367] ]] || [[ " $loose " == *" $st "* ]] || loose+="$st "
+    done
+    cmp -s -- "$src" "$dst" || stale+="${dst##*/} "
+  done
+  if [[ -n $missing ]]; then
+    report warn "fleet guard" "not installed (${missing% }): AJ's one root install in docs/fleet-guard.md" missing="${missing% }"
+  elif [[ -n $loose ]]; then
+    report FAIL "fleet guard" "not root-owned or writable by others: $(tilde "${loose% }"): a session could change it" loose="${loose% }"
+  elif [[ -n $stale ]]; then
+    report warn "fleet guard" "the installed copy differs from $(tilde "$root"): ${stale% }: rerun the root install in docs/fleet-guard.md" stale="${stale% }"
+  else
+    report ok "fleet guard" "installed, root-owned, the same as $(tilde "$root")/fleet/guard"
+  fi
+}
+guard_check
 # The lock folder (#517, #518): without one the fleet hook records no session
 # and the launcher refuses every click. The installed hook's own lock_dir block
 # says whether it can lock now and why not; the line the hook leaves when it

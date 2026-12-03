@@ -1747,6 +1747,11 @@ t set-hook -g pane-died "run-shell ': klepsydra-pane-died.sh'"
 jq -n --argjson at "$(( $(date +%s) - 30 ))" '{usage: [{observed_at: $at}]}' >"$work/fleet.json"
 # Both memory slices capped, as fleet install leaves them (#353).
 export DOC_SLICES="$work/slices"
+# The fleet guard installed as AJ's root install leaves it, owned here by this user (#709).
+export FLEET_GUARD_MANAGED="$work/guard-m" FLEET_GUARD_LIB="$work/guard-l" FLEET_GUARD_OWNER="$(id -u)"
+mkdir -p "$FLEET_GUARD_MANAGED" "$FLEET_GUARD_LIB"; chmod 755 "$FLEET_GUARD_MANAGED" "$FLEET_GUARD_LIB"
+install -m 644 "$root/fleet/guard/50-fleet-guard.json" "$FLEET_GUARD_MANAGED/"
+install -m 755 "$root/fleet/guard/fleet-guard.sh" "$root/fleet/guard/fleet_guard.py" "$FLEET_GUARD_LIB/"
 out=$(DOC_UP=http DOC_SERVE="https://desk.tail1.ts.net (tailnet only)" doctor); code=$?
 # Which rows are not ok, not how many are: a new check that passes here breaks no case.
 notok() { grep -v '^ok ' | cut -d: -f1 | paste -sd'|'; }
@@ -1801,6 +1806,19 @@ printf '# 10-29 copy\n' >>"$FLEET_HOOK_DIR/klepsydra-fleet.sh"
 check "#244: a hook copy older than the checkout fails, and only it is named" \
   "$(doctor | grep '^FAIL installed copies')" "FAIL installed copies: make install-fleet: differ from $(tilde "$root"): klepsydra-fleet.sh"
 cp "$root/hooks/klepsydra-fleet.sh" "$FLEET_HOOK_DIR/klepsydra-fleet.sh"
+check "#709: the fleet guard installed, owned and current is ok" "$(doctor | grep -c '^ok   fleet guard: installed, root-owned')" "1"
+printf '#\n' >>"$FLEET_GUARD_LIB/fleet_guard.py"
+check "#709: a guard older than the checkout is a warning naming the file" "$(doctor | grep '^warn fleet guard')" \
+  "warn fleet guard: the installed copy differs from $(tilde "$root"): fleet_guard.py: rerun the root install in docs/fleet-guard.md"
+cp "$root/fleet/guard/fleet_guard.py" "$FLEET_GUARD_LIB/"; chmod 664 "$FLEET_GUARD_LIB/fleet_guard.py"
+check "#709: a guard file others can write fails" "$(doctor | grep -c "^FAIL fleet guard: not root-owned or writable by others: .*fleet_guard.py: a session could change it")" "1"
+chmod 755 "$FLEET_GUARD_LIB/fleet_guard.py"; chmod 777 "$FLEET_GUARD_MANAGED"
+check "#709: so does its folder" "$(doctor | grep -c "^FAIL fleet guard: not root-owned or writable by others: .*guard-m: a session")" "1"
+chmod 755 "$FLEET_GUARD_MANAGED"
+check "#709: a guard owned by another user fails" "$(FLEET_GUARD_OWNER=0 doctor | grep -c '^FAIL fleet guard')" "1"
+rm -f -- "$FLEET_GUARD_MANAGED/50-fleet-guard.json"
+check "#709: no managed entry is a warning naming the install" "$(doctor | grep -c "^warn fleet guard: not installed (.*50-fleet-guard.json): AJ's one root install in docs/fleet-guard.md")" "1"
+install -m 644 "$root/fleet/guard/50-fleet-guard.json" "$FLEET_GUARD_MANAGED/"
 # #518: the lock folder, from the installed hook's own block.
 lkrun="$KLEPSYDRA_STATE/run-testhost-$(</proc/sys/kernel/random/boot_id)"
 check "#518: a lock folder the hooks can use is ok, and named" "$(doctor | grep 'lock folder')" "ok   lock folder: $(tilde "$lkrun")"

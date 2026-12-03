@@ -649,6 +649,21 @@ class Poll(unittest.TestCase):
             (TMP / "q.md").read_text(), before, "dropped, the file is as it was"
         )
 
+    def test_a_line_offering_a_choice_the_fleet_can_settle_is_refused(self):
+        # #705: the writer route shares the guard's matcher.
+        before = "# Needs you\n\n## Done today\n"
+        (TMP / "q.md").write_text(before)
+        self.assertFalse(
+            ci_watch.add_line("- Keep or delete the engine:* labels?", "m:1")
+        )
+        self.assertEqual((TMP / "q.md").read_text(), before, "nothing written")
+        self.assertTrue(ci_watch.add_line("- Submit the quiz by Friday", "m:2"))
+        self.assertIn("m:2", (TMP / "q.md").read_text())
+        self.assertTrue(
+            ci_watch.add_line("- Send Ben the deck, or wait for his split?", "m:3"),
+            "a choice that names a step only AJ takes stays",
+        )
+
     def test_dependabots_reds_wait_for_the_morning(self):
         for pulls, actor in (
             ([pr(9, "d", "dependabot[bot]")], "ajbarea"),

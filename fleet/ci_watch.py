@@ -491,12 +491,39 @@ def needs_you(run: dict) -> bool:
         f"{run.get('workflow', '?')} failed on {run.get('branch', '?')}", 160
     )
     line = f"- 🔴 **CI {one_line(str(run['repo']), 60)}**: {what}: {cause}{where}. {run.get('url', '')}"
-    return add_line(line, mark, repo=run["repo"], run_id=run["run_id"])
+    # A machine-built CI record, not an agent's ask: the choice gate is not its.
+    return add_line(line, mark, gate=False, repo=run["repo"], run_id=run["run_id"])
 
 
-def add_line(line: str, mark: str, **fields: object) -> bool:
+def choice_ask(line: str) -> str | None:
+    """Why LINE offers AJ a choice the fleet can settle, or None: the fleet
+    guard's own matcher (fleet/guard/fleet_guard.py, #705), loaded by path
+    since `python3 -I` puts no script folder on sys.path."""
+    import importlib.util
+
+    path = Path(__file__).resolve().parent / "guard" / "fleet_guard.py"
+    spec = importlib.util.spec_from_file_location("fleet_guard", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.choice_ask(line)
+
+
+def add_line(line: str, mark: str, gate: bool = True, **fields: object) -> bool:
     """LINE, then MARK, at the top of AJ's list (needs_you_at), once: True when
-    the file holds it. The one writer for CI's lines and fleet keepalive's."""
+    the file holds it. The one writer for CI's lines and fleet keepalive's. A
+    line offering a choice the fleet can settle is refused (#705): False."""
+    why = choice_ask(line) if gate else None
+    if why:
+        event(
+            logging.WARNING,
+            "needs-you line refused: a choice the fleet can settle",
+            line=one_line(line, 200),
+            matched=why,
+            **fields,
+        )
+        return False
 
     def add(text: str) -> str | None:
         if mark in text:
