@@ -13,6 +13,17 @@ column down the card's left edge; every other character keeps its still. A loop 
 - Tests: fleet-idle (rule, controller, no audio track), model, theme, style, guards (muted play
   exception), phone allow-list, browser `idle_loop` + `portrait_dialog`.
 
+## Deferred findings (ledger)
+- Speaking waves draw over the opaque video, crossing Heph's face (class: none, design). The figure
+  hid them behind a cut-out; a loop card has no behind. AJ judges at 1920; a speaking state belongs to #388's later slices.
+- Phone wall shows the poster only: phone.rs serves no webm/mp4 and has no Range on assets, which
+  Safari needs for media. Later slice of #388.
+
+## Round 1 (fixed in 935cf31)
+- Light scheme: scrim faded to the light card beside the dark band (unmirrored-parallel-guard) -> band-height layer to --plate-bg; pixel check in `idle_loop`.
+- Slim ended card name cut further -> column 104 px on slim cards.
+- play() failure was silent -> logged once (not AbortError).
+
 ## Next
 - Windows builds: base (main) and this branch; CPU per process type at 1920, wall shown/hidden.
 - Live check in the installed app at 1920 (screenshot + recording to fleet-briefing/shots/2026-12-03/).
