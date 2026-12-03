@@ -462,12 +462,8 @@ for c in \
   'git checkout -Bbm-own origin/bm-own' \
   'git switch -C bm-own origin/bm-own' \
   'git switch --force-create=bm-own origin/bm-own' \
-  'git branch -f bm-own origin/bm-own' \
-  'git branch --force bm-own origin/bm-own' \
   'git switch --force-c bm-own origin/bm-own' \
-  'git switch --force-cr=bm-own origin/bm-own' \
-  'git branch --forc bm-own origin/bm-own' \
-  'git branch -f --track bm-own origin/bm-own'; do
+  'git switch --force-cr=bm-own origin/bm-own'; do
   out=$(gate "$(pl "$c" "$work/bm-rev")")
   check "  refused in another worktree: $c" \
     "$(has "$out" "checked out in another worktree ($work/bm-own)") $(has "$out" "Work detached") $(has "$out" "git push --force-with-lease origin HEAD:bm-own")" \
@@ -479,13 +475,18 @@ check "  refused via cd from outside" \
   "$(has "$(gate "$(pl "cd $work/bm-rev && git switch -C bm-own" "$work/home")")" "checked out in another worktree")" "yes"
 check "  allowed on the worktree's own branch" "[$(gate "$(pl 'git checkout -B bm-own' "$work/bm-own")")]" "[]"
 git -C "$r" branch -q bm-free feat
+# shellcheck disable=SC2016 # the payloads' own $BR and $GIT, never expanded here
 for c in 'git checkout -B bm-free' 'git checkout -b bm-own' 'git switch -c bm-own' 'git branch -D bm-own' 'echo "git checkout -B bm-own"' \
-  'git branch -df bm-own' 'git branch -uorigin/fx bm-own' 'git checkout -- -Bbm-own' 'git switch --forc bm-own'; do
+  'git checkout -- -Bbm-own' 'git switch --forc bm-own' 'git branch -f bm-own origin/bm-own' \
+  'git checkout "$BR"' '$GIT checkout main' 'git log --format=%s main..bm-own'; do
   check "  allowed when safe or not a force-move: $c" "[$(gate "$(pl "$c" "$work/bm-rev")")]" "[]"
 done
 # shellcheck disable=SC2016 # the payloads' own $B and $(...), never expanded here
 for c in 'B=bm-own; git checkout -B "$B" origin/bm-own' 'git checkout -B $(echo bm-own) origin/bm-own' \
-  'git checkout -B bm-own origin/bm-own "unclosed' '$GIT checkout -B bm-own origin/bm-own'; do
+  'git checkout -B bm-own origin/bm-own "unclosed' '$GIT checkout -B bm-own origin/bm-own' \
+  'echo "git checkout -B bm-own" | bash' 'git $OPTS checkout -B bm-own' 'git ${V:+-v} switch -C bm-own' \
+  'echo bm-own | xargs git checkout -B' 'echo bm-own | xargs -I{} git switch -C {}' \
+  "cd \"\$WT\" && git checkout -B bm-own" 'git -C "$WT" switch -C bm-own'; do
   check "  refused when it cannot be read: $c" "$(has "$(gate "$(pl "$c" "$work/bm-rev")")" "so it does not run (klepsydra#679)")" "yes"
 done
 # shellcheck source=hooks/klepsydra-pr-gate.sh
@@ -502,6 +503,13 @@ git -C "$r" checkout -q -b bm-trunk
 out=$(gate "$(pl "git checkout -B bm-trunk origin/bm-trunk" "$work/bm-rev")")
 check "  so is any branch the main checkout holds" "$(has "$out" "push with") $(has "$out" "changes only by pull request")" "no yes"
 git -C "$r" checkout -q "$main_br" && git -C "$r" branch -q -D bm-trunk
+git -C "$r" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/bm-own
+out=$(gate "$(pl "git checkout -B bm-own origin/bm-own" "$work/bm-rev")")
+check "  and the default branch (origin/HEAD)" "$(has "$out" "push with") $(has "$out" "changes only by pull request")" "no yes"
+git -C "$r" symbolic-ref -d refs/remotes/origin/HEAD
+# shellcheck source=hooks/klepsydra-pr-gate.sh disable=SC2329 # command() shadows the builtin for the guard
+check "  a force-move with no jq to read it is refused" \
+  "$(has "$( . "$here/../hooks/klepsydra-pr-gate.sh"; command() { [[ $2 == jq ]] && return 1; builtin command "$@"; }; branch_move_guard "$(pl 'git checkout -B bm-own' "$work/bm-rev")")" 'jq is not installed')" "yes"
 echo "the branch-move guard agrees with git itself on each spelling (#679)"
 git -C "$r" worktree add -q -b dm-own "$work/dm-own" feat
 git -C "$r" worktree add -q --detach "$work/dm-rev" feat
