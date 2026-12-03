@@ -478,6 +478,29 @@ git -C "$r" branch -q bm-free feat
 for c in 'git checkout -B bm-free' 'git checkout -b bm-own' 'git switch -c bm-own' 'git branch -D bm-own' 'echo "git checkout -B bm-own"'; do
   check "  allowed when safe or not a force-move: $c" "[$(gate "$(pl "$c" "$work/bm-rev")")]" "[]"
 done
+echo "the branch-move guard agrees with git itself on each spelling (#679)"
+git -C "$r" worktree add -q -b dm-own "$work/dm-own" feat
+git -C "$r" worktree add -q --detach "$work/dm-rev" feat
+dm_base=$(git -C "$r" rev-parse dm-own)
+dm_to=$(git -C "$r" commit-tree "dm-own^{tree}" -p dm-own -m moved)
+for c in \
+  "git checkout -B dm-own $dm_to" "git checkout -qB dm-own $dm_to" "git checkout -fB dm-own $dm_to" \
+  "git checkout -Bdm-own $dm_to" "git checkout -qBdm-own $dm_to" "git checkout --force -B dm-own $dm_to" \
+  "git checkout -q -B dm-own $dm_to" "git checkout -b dm-x1 $dm_to" "git checkout -bB $dm_to" \
+  "git checkout -q dm-own" "git checkout --detach $dm_to" \
+  "git switch -C dm-own $dm_to" "git switch -qC dm-own $dm_to" "git switch -fC dm-own $dm_to" \
+  "git switch --force-create dm-own $dm_to" "git switch --force-create=dm-own $dm_to" \
+  "git switch -c dm-x2 $dm_to" "git switch -qc dm-x3 $dm_to" "git switch -q --detach $dm_to"; do
+  guard=$(gate "$(pl "$c" "$work/dm-rev")")
+  (cd "$work/dm-rev" && eval "$c" >/dev/null 2>&1) || true
+  moved=no; [[ $(git -C "$r" rev-parse dm-own) == "$dm_base" ]] || moved=yes
+  refused=no; [[ $guard == *"checked out in another worktree"* ]] && refused=yes
+  check "  git moves the branch iff the guard refuses: $c" "$refused" "$moved"
+  git -C "$r" update-ref refs/heads/dm-own "$dm_base"
+  git -C "$work/dm-rev" checkout -q --detach "$dm_base" 2>/dev/null
+  git -C "$work/dm-own" reset -q --hard
+done
+
 check "brief-tail names the detached review workflow (#679)" \
   "$(grep -c 'klepsydra#679.*git push --force-with-lease origin HEAD:<branch>' "$here/brief-tail.md")" "1"
 

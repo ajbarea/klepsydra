@@ -591,40 +591,38 @@ def git_branch_move(args, cur):
         return []
 
     branch = None
-    if sub == "checkout":
-        val_opts = {"-b", "-B", "--orphan", "--conflict", "-U", "--unified",
-                    "--inter-hunk-context", "--pathspec-from-file"}
+    if sub in ("checkout", "switch"):
+        # git checkout -B NAME and git switch -C NAME; parse-options also takes the
+        # letter inside a bundle (-qB NAME, -fBNAME) and the long --force-create[=NAME].
+        force, valued, long_force = ("B", "bU", None) if sub == "checkout" else ("C", "c", "--force-create")
+        long_valued = ({"--orphan", "--conflict", "--unified", "--inter-hunk-context", "--pathspec-from-file"}
+                       if sub == "checkout" else {"--create", "--orphan", "--conflict"})
         i = 0
         while i < len(rest):
-            a = rest[i]
+            a, nxt = rest[i], (rest[i + 1] if i + 1 < len(rest) else None)
             if a == "--":
                 break
-            if a == "-B":
-                branch = rest[i + 1] if i + 1 < len(rest) else None
-                break
-            if a.startswith("-B") and len(a) > 2:
-                branch = a[2:]
-                break
-            key, sep, _ = a.partition("=")
-            i += 2 if (key in val_opts and not sep) else 1
-    elif sub == "switch":
-        val_opts = {"-c", "--create", "-C", "--force-create", "--orphan", "--conflict"}
-        i = 0
-        while i < len(rest):
-            a = rest[i]
-            if a == "--":
-                break
-            if a in ("-C", "--force-create"):
-                branch = rest[i + 1] if i + 1 < len(rest) else None
-                break
-            if a.startswith("--force-create="):
-                branch = a.partition("=")[2]
-                break
-            if a.startswith("-C") and len(a) > 2:
-                branch = a[2:]
-                break
-            key, sep, _ = a.partition("=")
-            i += 2 if (key in val_opts and not sep) else 1
+            if a.startswith("--"):
+                key, sep, val = a.partition("=")
+                if key == long_force:
+                    branch = val if sep else nxt
+                    break
+                i += 2 if (key in long_valued and not sep) else 1
+                continue
+            if a.startswith("-") and len(a) > 1:
+                used = False
+                for j, ch in enumerate(a[1:], 1):
+                    if ch == force:
+                        branch = a[j + 1:] or nxt
+                        break
+                    if ch in valued:  # its value is the bundle's rest, else the next word
+                        used = j + 1 == len(a)
+                        break
+                if branch is not None:
+                    break
+                i += 2 if used else 1
+                continue
+            i += 1
     elif sub == "branch":
         val_opts = {"--color", "--column", "--sort", "--points-at", "--contains",
                     "--no-contains", "--merged", "--no-merged", "--format",
