@@ -1818,6 +1818,12 @@ chmod 755 "$FLEET_GUARD_MANAGED"
 chmod 777 "$work"
 check "#726 review 3: a writable folder above the guard's fails" "$(doctor | grep -c "^FAIL fleet guard: not root-owned or writable by others: .*$(tilde "$work")[ :]")" "1"
 chmod 700 "$work"
+if command -v setfacl >/dev/null && setfacl -m "u:$(id -u):rwx" "$FLEET_GUARD_LIB" 2>/dev/null; then
+  check "#726 review 7: an ACL on the guard's folder fails like a loose mode" "$(doctor | grep -c "^FAIL fleet guard: not root-owned or writable by others: .*guard-l")" "1"
+  setfacl -b "$FLEET_GUARD_LIB"
+else
+  echo "SKIP #726 review 7: no setfacl here, so the ACL case runs in CI only"
+fi
 check "#709: a guard owned by another user fails" "$(FLEET_GUARD_OWNER=0 doctor | grep -c '^FAIL fleet guard')" "1"
 rm -f -- "$FLEET_GUARD_MANAGED/50-fleet-guard.json"
 check "#709: no managed entry is a warning naming the install" "$(doctor | grep -c "^warn fleet guard: not installed (.*50-fleet-guard.json): AJ's one root install in docs/fleet-guard.md")" "1"

@@ -1310,22 +1310,12 @@ def main(argv: list[str]) -> int:
         # choice gate; an agent's own Bash command is gated by the fleet guard.
         if argv[2:4] == ["add", "--alert"]:
             if len(argv) == 6 and argv[4]:
-                return (
-                    0 if add_line(argv[5], argv[4], gate=False, marker=argv[4]) else 1
-                )
-        elif (
-            argv[2:3] == ["add"]
-            and len(argv) == 5
-            and argv[3]
-            and not argv[3].startswith("-")
-        ):
+                return 0 if add_line(argv[5], argv[4], gate=False, marker=argv[4]) else 1
+        elif argv[2:3] == ["add"] and len(argv) == 5 and argv[3] and not argv[3].startswith("-"):
             return 0 if add_line(argv[4], argv[3], marker=argv[3]) else 1
         if argv[2:3] == ["drop"] and len(argv) == 4 and argv[3]:
             return 0 if drop_line(argv[3], marker=argv[3]) else 1
-        print(
-            "usage: ci_watch.py needs-you add [--alert] MARK LINE | drop MARK",
-            file=sys.stderr,
-        )
+        print("usage: ci_watch.py needs-you add [--alert] MARK LINE | drop MARK", file=sys.stderr)
         return 2
     setup_log()
     token = subprocess.run(

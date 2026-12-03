@@ -181,7 +181,7 @@ jobs:
           persist-credentials: false
       - name: Fleet engine tests
         run: |
-          command -v tmux >/dev/null || { sudo apt-get update && sudo apt-get install -y tmux; }
+          command -v tmux >/dev/null && command -v setfacl >/dev/null || { sudo apt-get update && sudo apt-get install -y tmux acl; }
           make test-fleet FLEET_HEAVY_HELD=1
 
   # Which shards of fleet/test_fleet.sh a change reaches: every shard on main, nightly,
@@ -277,7 +277,7 @@ jobs:
         env:
           AREA: ${{ matrix.shard }}
         run: |
-          command -v tmux >/dev/null || { sudo apt-get update && sudo apt-get install -y tmux; }
+          command -v tmux >/dev/null && command -v setfacl >/dev/null || { sudo apt-get update && sudo apt-get install -y tmux acl; }
           bash scripts/split-fleet-suite.sh
           bash "fleet/tests/shards/$AREA.sh"
 

@@ -25,21 +25,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, os.environ.get("GUARD_MODULE_DIR") or str(HERE))
 import fleet_guard as g  # noqa: E402
 
-REAL = [
-    "bash",
-    "sh",
-    "env",
-    "cat",
-    "timeout",
-    "nohup",
-    "xargs",
-    "nice",
-    "head",
-    "tr",
-    "true",
-    "setsid",
-    "dash",
-]
+REAL = ["bash", "sh", "env", "cat", "timeout", "nohup", "xargs", "nice", "head", "tr", "true", "setsid", "dash"]
 # One file per call: two calls at once never interleave their records.
 RECORDER = '#!/bin/bash\nprintf "%s\\0" "${0##*/}" "$@" >"$GUARD_LOG.$$.$RANDOM"\n'
 
@@ -54,23 +40,9 @@ TMUX = [
     "tmux -L smoke new -d \\; send-keys x", "tmux send-k x", "tmux run-shell true", "tmux -vL smoke send x",
     "tmux list-panes", "tmux -L klepsydra capture-pane -p", "tmux respawnp -k", "tmux -S /tmp/s send x",
 ]  # fmt: skip
-TRAY = [
-    "klepsydra-launch.sh new /tmp claude",
-    "klepsydra-launch.sh models",
-    "bash klepsydra-launch.sh new x",
-]
+TRAY = ["klepsydra-launch.sh new /tmp claude", "klepsydra-launch.sh models", "bash klepsydra-launch.sh new x"]
 TEXT = ["echo", "grep -q", "printf %s", "git commit -m", ": "]
-WRAP = [
-    "",
-    "timeout 5 ",
-    "env A=1 ",
-    "nohup ",
-    "command ",
-    "exec ",
-    "nice ",
-    "A=1 ",
-    "setsid ",
-]
+WRAP = ["", "timeout 5 ", "env A=1 ", "nohup ", "command ", "exec ", "nice ", "A=1 ", "setsid "]
 
 
 def frag(r, depth=0):
@@ -134,9 +106,7 @@ def extra(r, k, base, depth):
     if k == 22:
         return f"! {base}"
     if k == 23:
-        return f"echo {head} {tail} | xargs {r.choice(['', '-I{} '])}" + (
-            "" if r.random() < 0.5 else ""
-        )
+        return f"echo {head} {tail} | xargs {r.choice(['', '-I{} '])}" + ("" if r.random() < 0.5 else "")
     if k == 24:
         hexed = "".join(f"\\x{ord(c):02x}" if r.random() < 0.3 else c for c in head)
         return f"$'{hexed}' {tail}"
@@ -153,23 +123,11 @@ def quote(r, s):
     q = r.choice(["'", '"'])
     if q == "'":
         return "'" + s.replace("'", "'\\''") + "'"
-    return (
-        '"'
-        + s.replace("\\", "\\\\")
-        .replace('"', '\\"')
-        .replace("$", "\\$")
-        .replace("`", "\\`")
-        + '"'
-    )
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`") + '"'
 
 
 def command(r):
-    parts = [
-        frag(r)
-        if r.random() < 0.7
-        else r.choice(["true", "echo hi", "ls", "grep -q claude /dev/null"])
-        for _ in range(r.randint(1, 3))
-    ]
+    parts = [frag(r) if r.random() < 0.7 else r.choice(["true", "echo hi", "ls", "grep -q claude /dev/null"]) for _ in range(r.randint(1, 3))]
     out = parts[0]
     for p in parts[1:]:
         out += r.choice(["; ", " && ", "\n", " || ", " | ", " & "]) + p
@@ -186,9 +144,7 @@ def violations(log):
             continue
         prog, args = argv[0], argv[1:]
         if prog in ("claude", "claude.exe"):
-            if not (args[:1] and args[0] in g.CLAUDE_OK_SUB) and not any(
-                g.is_print(a) for a in args
-            ):
+            if not (args[:1] and args[0] in g.CLAUDE_OK_SUB) and not any(g.is_print(a) for a in args):
                 found.append("interactive claude " + " ".join(args))
         elif prog == "tmux":
             if tmux_fleet_refused(args):
@@ -237,15 +193,10 @@ ENTRY = Path(os.environ.get("GUARD_MODULE_DIR") or HERE) / "fleet-guard.sh"
 def entry_denies(cmd, home):
     """The bash entry's verdict, as the managed hook runs it, from a cwd that
     names no trigger: its fast path must refuse whatever the check refuses."""
-    payload = json.dumps(
-        {"cwd": str(home), "tool_name": "Bash", "tool_input": {"command": cmd}}
-    )
+    payload = json.dumps({"cwd": str(home), "tool_name": "Bash", "tool_input": {"command": cmd}})
     out = subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(ENTRY), "--home", str(home)],
                          input=payload, capture_output=True, text=True, timeout=30, check=False)  # fmt: skip
-    return (
-        '"permissionDecision": "deny"' in out.stdout
-        or '"permissionDecision":"deny"' in out.stdout
-    )
+    return '"permissionDecision": "deny"' in out.stdout or '"permissionDecision":"deny"' in out.stdout
 
 
 def sandbox():
