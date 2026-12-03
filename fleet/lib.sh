@@ -2411,11 +2411,12 @@ proc_start() { # PID
   [[ -n ${fields[19]:-} ]] && printf '%s' "${fields[19]}"
 }
 
-# The transcript of session SID, in any config folder's projects.
+# The transcript of session SID, in any config folder's projects. -H: a second
+# folder's projects is a link to the first's, and find walks no linked start without it.
 transcript() { # SID
   local dir
   for dir in ${FLEET_PROJECTS:-$(for d in $FLEET_ACCOUNTS; do printf '%s/projects ' "$d"; done)}; do
-    find "$dir" -mindepth 2 -maxdepth 2 -name "$1.jsonl" -type f 2>/dev/null
+    find -H "$dir" -mindepth 2 -maxdepth 2 -name "$1.jsonl" -type f 2>/dev/null
   done | head -1
 }
 
