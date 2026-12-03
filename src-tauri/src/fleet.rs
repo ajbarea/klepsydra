@@ -491,11 +491,8 @@ fn for_wall(mut v: Value) -> Value {
 pub async fn open_wall(app: AppHandle, focus: String) -> Result<(), String> {
     app.state::<Fleet>().focus(WALL, &focus);
     if let Some(wall) = app.get_webview_window(WALL) {
-        // It comes to the front: its loops play at once, and the watch looks again.
+        // It comes to the front: the watch says it shows at once, and looks again.
         crate::occlusion::assume_seen();
-        app.state::<CoveredFeed>()
-            .0
-            .publish(serde_json::json!({ "covered": false }));
         page_shown(&wall, true, false); // before the window: it never shows a blank page
         wall.show().map_err(|e| e.to_string())?;
         let _ = wall.unminimize();
@@ -523,8 +520,7 @@ pub async fn open_wall(app: AppHandle, focus: String) -> Result<(), String> {
     #[cfg(windows)]
     if let Ok(hwnd) = wall.hwnd() {
         let app = app.clone();
-        crate::occlusion::watch(hwnd.0 as isize, move || {
-            let covered = crate::occlusion::occluded();
+        crate::occlusion::watch(hwnd.0 as isize, move |covered| {
             app.state::<CoveredFeed>()
                 .0
                 .publish(serde_json::json!({ "covered": covered }));

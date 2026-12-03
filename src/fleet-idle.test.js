@@ -333,4 +333,6 @@ test("#388: the app tells the wall when it is covered, and the wall's loops list
   assert.match(read("./fleet/wall.js"), /idleLoops\(document, undefined, [^\n]*, isCovered\);/);
   assert.match(read("../src-tauri/src/main.rs"), /fleet::health_subscribe,\s*fleet::covered_subscribe,/);
   assert.match(read("../src-tauri/src/main.rs"), /\.manage\(fleet::CoveredFeed::default\(\)\)/);
+  // The backdrop rests with the loops (the clock's frame loop: fleet-day.test.js).
+  assert.match(read("./fleet/wall.js"), /addEventListener\("restchange", \(\) => wallBackdrop\?\.classList\.toggle\("paused", resting\(\)\)\);/);
 });

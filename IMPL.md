@@ -22,11 +22,13 @@
   hooks while covered, own windows skipped, rectangular window regions, lost move end, destroy
   of a covering window, raise grace, slot test via identity, design switch above.
 - main's build installed 15:12 and checked live (Heph loop playing, 0 dropped of 197).
+- Live occlusion check of the branch build done (occlusion.ps1 in C:\Users\ajbar\klepsydra-perf\idle388):
+  covered 1.1% of a core vs main 17.7%; half covered, minimize and close play again; no blank frame.
+- Round 2 fixed: window rules from real Windows 11 shapes (Chromium popups cover, Windows' own
+  full-screen overlays do not, a foreground full-screen game does); one writer for the covered state.
 
 ## Next
-- CI green on both OSes; live occlusion check of the branch build
-  (C:\Users\ajbar\klepsydra-perf\idle388\occlusion.ps1), CPU covered vs shown; round 2 review;
-  merge; install; installed before/after shots of AJ's card.
+- Round 3 review; merge; install; installed before/after shots of AJ's card at 1920.
 
 ## Verify
 - `node --test src/*.test.js`, `npm run -s lint`, `uvx ruff check scripts/`

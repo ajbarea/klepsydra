@@ -7,13 +7,16 @@
 //! a translucent window over it) and on every wrong guess. This
 //! follows Chromium's own Windows occlusion tracker: a window covers what lies
 //! under its rectangle when it is visible, not minimized, not cloaked, not
-//! click-through, not a tool window or popup, and fully opaque; the wall is
-//! covered when those windows, front to back down to the wall, leave none of
-//! its page on any monitor.
+//! click-through, not a tool window (the taskbar aside), not a popup (the
+//! taskbar, Chromium's windows, a popup with a title bar and a foreground
+//! full-screen game or video aside), and fully opaque; the wall is covered when those windows, front to
+//! back down to the wall, leave none of its page on any monitor.
 //!
-//! Every doubt counts as seen: a window move or resize in progress, a call
-//! that fails, a window of a kind not listed. A cover the tracker misses only
-//! leaves the loop playing, as before.
+//! A move or resize in progress and a call that fails count as seen. A window
+//! drawn by composition that is translucent (an acrylic terminal) counts as a
+//! cover, as in Chromium: that costs a paused loop the reader can see through
+//! it, never a blank window. A cover the tracker misses only leaves the loop
+//! playing, as before.
 
 // The arithmetic is tested on every platform; only Windows watches windows.
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -34,9 +37,19 @@ pub struct Facts {
     pub popup: bool,
     /// The taskbar, which covers its strip although it is a tool popup.
     pub taskbar: bool,
-    /// A popup that fills its whole monitor: a borderless full-screen game or
-    /// video, never a menu or tooltip.
+    /// A Chromium window (class Chrome_WidgetWin_*: Chrome, Edge, VS Code,
+    /// Electron apps), whose main windows are popups.
+    pub chromium: bool,
+    /// WS_CAPTION: a popup with a title bar is a framed main window (a Store
+    /// app's ApplicationFrameWindow); menus and tooltips have none.
+    pub framed: bool,
+    /// WS_EX_NOREDIRECTIONBITMAP: drawn by composition, maybe translucent
+    /// (Windows' own overlays: Alt+Tab, the emoji and clipboard panels).
+    pub composed: bool,
+    /// The window fills its whole monitor.
     pub fullscreen: bool,
+    /// The window has the keyboard: a full-screen game or video does, an overlay need not.
+    pub foreground: bool,
     /// WS_EX_LAYERED, with what GetLayeredWindowAttributes gave: `None` when
     /// it failed (a window drawn by UpdateLayeredWindow, translucent per pixel).
     pub layered: Option<Option<Layered>>,
@@ -64,13 +77,37 @@ pub fn hides(f: &Facts) -> bool {
     if !f.visible || f.minimized || f.own || f.click_through || f.shaped || f.cloaked {
         return false;
     }
-    if (f.tool || f.popup) && !f.taskbar && !(f.popup && f.fullscreen) {
+    if f.tool && !f.taskbar {
+        return false;
+    }
+    let game = f.fullscreen && f.foreground && !f.composed;
+    if f.popup && !(f.taskbar || f.chromium || f.framed || game) {
         return false;
     }
     match f.layered {
         None => true,
         Some(None) => false,
         Some(Some(l)) => !(l.uses_alpha && l.alpha < 255) && !l.color_key,
+    }
+}
+
+/// The facts a window's styles (GWL_STYLE, GWL_EXSTYLE) and class name give.
+pub fn styled(style: u32, ex: u32, class: &str) -> Facts {
+    const WS_POPUP: u32 = 0x8000_0000;
+    const WS_CAPTION: u32 = 0x00C0_0000;
+    const WS_EX_TRANSPARENT: u32 = 0x20;
+    const WS_EX_TOOLWINDOW: u32 = 0x80;
+    const WS_EX_NOREDIRECTIONBITMAP: u32 = 0x0020_0000;
+    Facts {
+        visible: true,
+        click_through: ex & WS_EX_TRANSPARENT != 0,
+        tool: ex & WS_EX_TOOLWINDOW != 0,
+        popup: style & WS_POPUP != 0,
+        taskbar: class == "Shell_TrayWnd",
+        chromium: class.starts_with("Chrome_WidgetWin_"),
+        framed: style & WS_CAPTION == WS_CAPTION,
+        composed: ex & WS_EX_NOREDIRECTIONBITMAP != 0,
+        ..Facts::default()
     }
 }
 
@@ -128,15 +165,6 @@ pub fn covered(page: Rect, monitors: &[Rect], covers: impl IntoIterator<Item = R
     left.is_empty()
 }
 
-/// Whether the wall is covered now; false off Windows and before the tracker
-/// has looked.
-pub fn occluded() -> bool {
-    #[cfg(windows)]
-    return win::OCCLUDED.load(std::sync::atomic::Ordering::Relaxed);
-    #[cfg(not(windows))]
-    false
-}
-
 /// The wall was just brought to the front (open_wall): it counts as seen for
 /// `win::RAISING_MS`, while Windows raises it, so a look already due cannot
 /// hide the page open_wall just showed; the foreground change it causes, or
@@ -146,9 +174,10 @@ pub fn assume_seen() {
     win::assume_seen();
 }
 
-/// Watch window `wall` (its HWND) and call `changed` each time it becomes
-/// covered or uncovered. Once per process; a later call does nothing.
-pub fn watch(wall: isize, changed: impl Fn() + Send + 'static) {
+/// Watch window `wall` (its HWND) and call `changed` with whether it is
+/// covered each time that changes, always from the one tracker thread, so the
+/// calls arrive in order. Once per process; a later call does nothing.
+pub fn watch(wall: isize, changed: impl Fn(bool) + Send + 'static) {
     #[cfg(windows)]
     win::watch(wall, Box::new(changed));
     #[cfg(not(windows))]
@@ -157,42 +186,46 @@ pub fn watch(wall: isize, changed: impl Fn() + Send + 'static) {
 
 #[cfg(windows)]
 mod win {
-    use super::{covered, hides, in_region, Facts, Layered};
+    use super::{covered, hides, in_region, styled, Facts, Layered};
     use crate::geometry::Rect;
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
     use std::sync::OnceLock;
     use std::time::{Duration, Instant};
     use windows::core::{BOOL, PWSTR};
-    use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::{
         DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
     };
     use windows::Win32::Graphics::Gdi::{
         ClientToScreen, EnumDisplayMonitors, GetMonitorInfoW, GetWindowRgnBox, MonitorFromWindow,
-        COMPLEXREGION, HDC, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST, SIMPLEREGION,
+        COMPLEXREGION, HDC, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST, NULLREGION,
+        SIMPLEREGION,
     };
     use windows::Win32::System::RemoteDesktop::{
         WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW,
         WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK,
     };
-    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
     use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
     use windows::Win32::UI::WindowsAndMessaging::{
         DispatchMessageW, EnumWindows, GetAncestor, GetClassNameW, GetClientRect,
-        GetLayeredWindowAttributes, GetMessageW, GetWindowLongW, GetWindowRect,
-        GetWindowThreadProcessId, IsIconic, IsWindowVisible, KillTimer, SetTimer, TranslateMessage,
-        CHILDID_SELF, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE,
-        EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_STATECHANGE, EVENT_OBJECT_UNCLOAKED,
-        EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
-        EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, GA_ROOT,
-        GWL_EXSTYLE, GWL_STYLE, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, LWA_COLORKEY, MSG,
-        OBJID_WINDOW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNTHREAD, WM_TIMER, WS_EX_LAYERED,
-        WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+        GetForegroundWindow, GetLayeredWindowAttributes, GetMessageW, GetWindowLongW,
+        GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, KillTimer,
+        PostThreadMessageW, SetTimer, TranslateMessage, CHILDID_SELF, EVENT_OBJECT_CLOAKED,
+        EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE,
+        EVENT_OBJECT_STATECHANGE, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_DESKTOPSWITCH,
+        EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
+        EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, GA_ROOT, GWL_EXSTYLE, GWL_STYLE,
+        LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, LWA_COLORKEY, MSG, OBJID_WINDOW,
+        WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNTHREAD, WM_APP, WM_TIMER, WS_EX_LAYERED,
     };
 
-    pub static OCCLUDED: AtomicBool = AtomicBool::new(false);
+    /// What the app hears each time the wall's covered state changes.
+    type Changed = Box<dyn Fn(bool) + Send>;
+
+    static OCCLUDED: AtomicBool = AtomicBool::new(false);
     static STARTED: OnceLock<()> = OnceLock::new();
     /// When assume_seen last ran, in ms from START (0: never).
     static SEEN_AT: AtomicU64 = AtomicU64::new(0);
@@ -219,7 +252,7 @@ mod win {
         static SETTLE: Cell<usize> = const { Cell::new(0) };
         /// A window is being moved or resized by hand, since then: what it uncovers must draw.
         static MOVING: Cell<Option<Instant>> = const { Cell::new(None) };
-        static CHANGED: RefCell<Option<Box<dyn Fn() + Send>>> = const { RefCell::new(None) };
+        static CHANGED: RefCell<Option<Changed>> = const { RefCell::new(None) };
         /// Location hooks on the processes whose windows cover the wall now: their
         /// windows restored, snapped or moved by a program raise no other event.
         static WATCHED: RefCell<HashMap<u32, HWINEVENTHOOK>> = RefCell::new(HashMap::new());
@@ -235,12 +268,37 @@ mod win {
         START.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
     }
 
+    /// The tracker thread, which alone stores and tells the covered state.
+    static THREAD: AtomicU32 = AtomicU32::new(0);
+    /// open_wall raised the wall (`assume_seen`), told to the tracker thread.
+    const RAISED: u32 = WM_APP + 388;
+
     pub fn assume_seen() {
-        OCCLUDED.store(false, Ordering::Relaxed);
-        SEEN_AT.store(now_ms(), Ordering::Relaxed);
+        let thread = THREAD.load(Ordering::Relaxed);
+        if thread != 0 {
+            let _ = unsafe { PostThreadMessageW(thread, RAISED, WPARAM(0), LPARAM(0)) };
+        }
     }
 
-    pub fn watch(wall: isize, changed: Box<dyn Fn() + Send>) {
+    /// The wall was raised: seen for RAISING_MS, and said so at once.
+    fn raised() {
+        SEEN_AT.store(now_ms(), Ordering::Relaxed);
+        tell(false);
+    }
+
+    /// Store `now` and tell the app when it differs from before.
+    fn tell(now: bool) {
+        if OCCLUDED.swap(now, Ordering::Relaxed) != now {
+            log::debug!(covered = now; "the wall's page {}", if now { "is covered" } else { "shows" });
+            CHANGED.with(|c| {
+                if let Some(changed) = c.borrow().as_ref() {
+                    changed(now);
+                }
+            });
+        }
+    }
+
+    pub fn watch(wall: isize, changed: Changed) {
         if STARTED.set(()).is_err() {
             return;
         }
@@ -267,14 +325,19 @@ mod win {
         }
     }
 
-    fn run(wall: isize, changed: Box<dyn Fn() + Send>) {
+    fn run(wall: isize, changed: Changed) {
         WALL.with(|w| w.set(wall));
+        THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
         CHANGED.with(|c| *c.borrow_mut() = Some(changed));
         let every = unsafe { SetTimer(None, 0, EVERY_MS, None) };
         look();
         let mut msg = MSG::default();
         // GetMessageW is -1 on an error and 0 on WM_QUIT.
         while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
+            if msg.message == RAISED && msg.hwnd.is_invalid() {
+                raised();
+                continue;
+            }
             if msg.message == WM_TIMER && msg.hwnd.is_invalid() {
                 let settle = SETTLE.with(Cell::get);
                 if msg.wParam.0 == settle {
@@ -389,14 +452,7 @@ mod win {
         }
         follow(if now { &pids } else { &[] });
         COVERS.with(|c| *c.borrow_mut() = if now { hwnds } else { Vec::new() });
-        if OCCLUDED.swap(now, Ordering::Relaxed) != now {
-            log::debug!(covered = now; "the wall's page {}", if now { "is covered" } else { "shows" });
-            CHANGED.with(|c| {
-                if let Some(changed) = c.borrow().as_ref() {
-                    changed();
-                }
-            });
-        }
+        tell(now);
     }
 
     /// Hook the location changes of exactly the processes in `pids`.
@@ -513,12 +569,24 @@ mod win {
         }
         let ex = unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32;
         let style = unsafe { GetWindowLongW(h, GWL_STYLE) } as u32;
-        f.click_through = ex & WS_EX_TRANSPARENT.0 != 0;
-        f.tool = ex & WS_EX_TOOLWINDOW.0 != 0;
-        f.popup = style & WS_POPUP.0 != 0;
-        // The class only where it decides: a tool or popup window that may be the taskbar.
-        f.taskbar = (f.tool || f.popup) && class(h) == "Shell_TrayWnd";
-        f.fullscreen = f.popup && !f.taskbar && fills_monitor(h);
+        // The class only where it decides: a tool or popup window (the taskbar, Chromium's).
+        let plain = styled(style, ex, "");
+        let class = if plain.tool || plain.popup {
+            class(h)
+        } else {
+            String::new()
+        };
+        f = Facts {
+            visible: f.visible,
+            minimized: f.minimized,
+            own: f.own,
+            ..styled(style, ex, &class)
+        };
+        // A popup that may be a full-screen game or video.
+        if f.popup && !f.tool && !f.taskbar && !f.chromium && !f.framed && !f.composed {
+            f.foreground = unsafe { GetForegroundWindow() } == h;
+            f.fullscreen = f.foreground && fills_monitor(h);
+        }
         if !hides(&f) {
             return f;
         }
@@ -559,7 +627,7 @@ mod win {
     }
 
     fn class(h: HWND) -> String {
-        let mut buf = [0u16; 64];
+        let mut buf = [0u16; 256];
         let n = unsafe { GetClassNameW(h, &mut buf) }.max(0) as usize;
         String::from_utf16_lossy(&buf[..n.min(buf.len())])
     }
@@ -581,7 +649,10 @@ mod win {
     /// unlock raises one) or LOCK_TTL: each read is a call to another service.
     fn locked_now() -> bool {
         LOCKED.with(|l| match l.get() {
-            Some((on, at)) if at.elapsed() < LOCK_TTL => on,
+            // A lock is read again each second (an unlock must not wait), no lock every LOCK_TTL.
+            Some((on, at)) if at.elapsed() < if on { Duration::from_secs(1) } else { LOCK_TTL } => {
+                on
+            }
             _ => {
                 let on = locked();
                 l.set(Some((on, Instant::now())));
@@ -628,13 +699,17 @@ mod win {
                 std::mem::size_of::<RECT>() as u32,
             )
         };
-        if dwm.is_err() {
-            unsafe { GetWindowRect(h, &mut r) }.ok()?;
-        }
+        // Without DWM's bounds, GetWindowRect would count the invisible borders: a doubt, so no cover.
+        dwm.ok()?;
         let rect = Rect::from_edges(r.left, r.top, r.right, r.bottom);
-        // A rectangular window region paints only its box (a complex one never got here).
+        // A rectangular window region paints only its box, an empty one nothing (a complex
+        // one never got here).
         let mut rgn = RECT::default();
-        let rect = if unsafe { GetWindowRgnBox(h, &mut rgn) } == SIMPLEREGION {
+        let kind = unsafe { GetWindowRgnBox(h, &mut rgn) };
+        if kind == NULLREGION {
+            return None;
+        }
+        let rect = if kind == SIMPLEREGION {
             let mut at = RECT::default();
             unsafe { GetWindowRect(h, &mut at) }.ok()?;
             let region = Rect::from_edges(rgn.left, rgn.top, rgn.right, rgn.bottom);
@@ -713,6 +788,96 @@ mod tests {
                     assert!(meet(*a, *b).is_none(), "{cover:?}: {a:?} overlaps {b:?}");
                 }
             }
+        }
+    }
+
+    /// Windows as Windows 11 makes them, styles read from a live desktop
+    /// (2026-12-03): (class, GWL_STYLE, GWL_EXSTYLE, fills its monitor, has the
+    /// keyboard, covers).
+    #[test]
+    fn real_windows_cover_or_not_by_their_styles() {
+        let shapes = [
+            (
+                "Shell_TrayWnd",
+                0x9600_0000,
+                0x0000_0088,
+                false,
+                false,
+                true,
+            ),
+            // Alt+Tab and Task View's host, open over everything with the keyboard.
+            (
+                "XamlExplorerHostIslandWindow_WASDK",
+                0x9400_0000,
+                0x0020_0088,
+                true,
+                true,
+                false,
+            ),
+            ("Progman", 0x9600_0000, 0x0020_0080, true, false, false),
+            // The emoji, clipboard and touch-keyboard panel's full-screen host.
+            (
+                "Windows.UI.Core.CoreWindow",
+                0x9400_0000,
+                0x0020_0000,
+                true,
+                true,
+                false,
+            ),
+            // NVIDIA's overlay: a layered tool popup over the whole screen.
+            (
+                "CEF-OSC-WIDGET",
+                0x9400_0000,
+                0x0808_0080,
+                true,
+                false,
+                false,
+            ),
+            (
+                "CASCADIA_HOSTING_WINDOW_CLASS",
+                0x14CF_0000,
+                0x0020_0100,
+                false,
+                true,
+                true,
+            ),
+            (
+                "ApplicationFrameWindow",
+                0x94CF_0000,
+                0x0020_0100,
+                false,
+                false,
+                true,
+            ),
+            // Chrome, Edge, VS Code: popups that are main windows, as Chromium counts them.
+            (
+                "Chrome_WidgetWin_1",
+                0x9600_0000,
+                0x0000_0100,
+                false,
+                false,
+                true,
+            ),
+            // A borderless full-screen game, and the same window behind another app.
+            ("UnityWndClass", 0x9600_0000, 0x0000_0000, true, true, true),
+            (
+                "UnityWndClass",
+                0x9600_0000,
+                0x0000_0000,
+                true,
+                false,
+                false,
+            ),
+            // A menu or tooltip.
+            ("#32768", 0x9480_0000, 0x0000_0181, false, false, false),
+        ];
+        for (class, style, ex, fullscreen, foreground, covers) in shapes {
+            let f = Facts {
+                fullscreen,
+                foreground,
+                ..styled(style, ex, class)
+            };
+            assert_eq!(hides(&f), covers, "{class} {style:#x} {ex:#x} {f:?}");
         }
     }
 
@@ -906,27 +1071,49 @@ mod tests {
             }),
             "a cloaked taskbar"
         );
+        // Each fact a full-screen game needs, taken away alone, makes it a popup like any other.
         let game = Facts {
             popup: true,
             fullscreen: true,
+            foreground: true,
             ..plain
         };
-        assert!(hides(&game), "a full-screen popup: a game or a video");
         assert!(
-            !hides(&Facts {
+            hides(&game),
+            "a full-screen game or video with the keyboard"
+        );
+        for f in [
+            Facts {
                 fullscreen: false,
                 ..game
+            },
+            Facts {
+                foreground: false,
+                ..game
+            },
+            Facts {
+                composed: true,
+                ..game
+            },
+            Facts { tool: true, ..game },
+        ] {
+            assert!(!hides(&f), "{f:?}");
+        }
+        assert!(
+            hides(&Facts {
+                popup: true,
+                chromium: true,
+                ..plain
             }),
-            "a menu or tooltip"
+            "a Chromium window"
         );
         assert!(
             !hides(&Facts {
                 tool: true,
-                popup: false,
-                fullscreen: true,
+                chromium: true,
                 ..plain
             }),
-            "full screen counts for a popup only"
+            "a Chromium tool window"
         );
     }
 }
