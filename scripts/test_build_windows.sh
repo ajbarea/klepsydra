@@ -117,6 +117,38 @@ touch "$work/stage_root/klepsydra-build-gitfile/src-tauri/Cargo.toml"
 echo "gitdir: /nowhere" >"$work/stage_root/klepsydra-build-gitfile/.git"
 KLEPSYDRA_STAGE=klepsydra-build-gitfile timeout -k 2s 10s bash "$here/build-windows.sh" --check >/dev/null 2>&1
 check "the copy leaves no .git in the stage" "$(ls -A "$work/stage_root/klepsydra-build-gitfile" | grep -cx '.git')" 0
+# A live git worktree at the stage path is a checkout: refused, its work and .git kept.
+# A copy of its .git file elsewhere (what an older build left in a stage) is a stage.
+gw() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git -c user.name=t -c user.email=t@t "$@"; }
+gw init -q "$work/gsrc" && gw -C "$work/gsrc" commit -q --allow-empty -m init
+gw -C "$work/gsrc" worktree add -q --detach "$work/stage_root/klepsydra-build-wt"
+mkdir -p "$work/stage_root/klepsydra-build-wt/src-tauri" "$work/stalecopy/src-tauri"
+touch "$work/stage_root/klepsydra-build-wt/src-tauri/Cargo.toml" "$work/stage_root/klepsydra-build-wt/my-notes.txt" \
+  "$work/stalecopy/src-tauri/Cargo.toml"
+cp "$work/stage_root/klepsydra-build-wt/.git" "$work/stalecopy/.git"
+check "refuses a live git worktree at the stage path" "$(verdict klepsydra-build-wt "$work/stage_root/klepsydra-build-wt")" 2
+check "accepts a stage holding a copy of a live worktree's .git file" "$(verdict klepsydra-build "$work/stalecopy")" 0
+rc_wt=0
+KLEPSYDRA_STAGE=klepsydra-build-wt timeout -k 2s 10s bash "$here/build-windows.sh" --check >/dev/null 2>&1 || rc_wt=$?
+check "the build refuses a live worktree and keeps its work and its .git" \
+  "$rc_wt $(ls -A "$work/stage_root/klepsydra-build-wt" | tr '\n' ' ')$(gw -C "$work/gsrc" worktree list --porcelain | grep -c prunable)" \
+  "2 .git my-notes.txt src-tauri 0"
+# A .git symlink an older copy left goes too, so git in the stage never follows it.
+mkdir -p "$work/stage_root/klepsydra-build-gitlink/src-tauri"
+touch "$work/stage_root/klepsydra-build-gitlink/src-tauri/Cargo.toml" "$work/gitlink-target"
+ln -s "$work/gitlink-target" "$work/stage_root/klepsydra-build-gitlink/.git"
+KLEPSYDRA_STAGE=klepsydra-build-gitlink timeout -k 2s 10s bash "$here/build-windows.sh" --check >/dev/null 2>&1
+check "the copy leaves no .git link in the stage, and its target alone" \
+  "$(ls -A "$work/stage_root/klepsydra-build-gitlink" | grep -cx '.git') $(ls "$work/gitlink-target")" "0 $work/gitlink-target"
+mkdir -p "$work/stage_root/klepsydra-build-gitdangle/src-tauri"
+touch "$work/stage_root/klepsydra-build-gitdangle/src-tauri/Cargo.toml"
+ln -s "$work/nowhere-git" "$work/stage_root/klepsydra-build-gitdangle/.git"
+KLEPSYDRA_STAGE=klepsydra-build-gitdangle timeout -k 2s 10s bash "$here/build-windows.sh" --check >/dev/null 2>&1
+check "the copy leaves no dangling .git link in the stage" "$(ls -A "$work/stage_root/klepsydra-build-gitdangle" | grep -cx '.git')" 0
+# With no git to ask whether a .git file is a live worktree, the stage is refused.
+mkdir -p "$work/nogit"
+for tool in ls realpath; do ln -s "$(command -v "$tool")" "$work/nogit/$tool"; done
+check "refuses a stage with a .git file when git cannot be asked" "$(PATH=$work/nogit verdict klepsydra-build "$work/stalecopy")" 2
 # A link made after the check, where the build creates the stage, is still refused before rsync.
 mkdir -p "$work/mkbin"
 cat >"$work/mkbin/mkdir" <<EOF
