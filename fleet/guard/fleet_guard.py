@@ -586,10 +586,10 @@ def analyze(cmd, ctx, depth=0, start=None, env=None):
                 ok = text_ok(psg)
             else:
                 # An argument's output is text; an assignment's value is not
-                # (X=$(echo claude); $X), nor is a program's name.
+                # (X=$(echo claude); $X). A program's name is no text: its
+                # segment runs it, so text_ok(psg) is already False.
                 word = psg.words[idx] if idx < len(psg.words) else ""
-                listed = psg.words[:1] in (["for"], ["select"], ["case"])  # a word list
-                ok = text_ok(psg) and (idx > program_index(psg.words) or listed) and not ASSIGN.match(word)
+                ok = text_ok(psg) and not ASSIGN.match(word)
         texty[id(seg)] = ok
         return ok
 
