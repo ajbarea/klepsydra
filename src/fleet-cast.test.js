@@ -66,7 +66,7 @@ test("every character has its accent, and nothing else is in an entry", () => {
   for (const c of Object.values(cast.characters)) {
     assert.match(c.accent, /^#[0-9A-Fa-f]{6}$/, `${c.name} accent`);
     assert.equal(c.accent, CANON[c.face] ?? ADDED[c.face], `${c.name} accent`);
-    assert.deepEqual(Object.keys(c).sort(), ["accent", "epithet", "face", "gender", "head", "motif", "name"]);
+    assert.deepEqual(Object.keys(c).filter((k) => k !== "idle").sort(), ["accent", "epithet", "face", "gender", "head", "motif", "name"]);
   }
 });
 

@@ -325,22 +325,27 @@ proc_osrelease() {
 }
 # --- end proc stat ---
 
-# Whether `pid` is Claude Code: by name, or an npm install's
-# `node .../@anthropic-ai/claude-code/cli.js`, as keryx decides.
+# --- engine process ---
+# Whether `pid` is an engine's own process (Claude Code, agy or Copilot): by
+# name, or by a path part of its first two arguments, as an npm install's
+# `node .../@anthropic-ai/claude-code/cli.js` and Copilot's native binary
+# `.../@github/copilot-linux-x64/copilot` (its comm is MainThread) run.
+engine_name() { [[ $1 == claude || $1 == claude-code || $1 == agy || $1 == antigravity || $1 == antigravity-cli || $1 == copilot ]]; }
 is_claude() { # pid
   local comm="" arg part
   local -a argv=() parts=()
   { IFS= read -r comm <"$PROC_ROOT/$1/comm"; } 2>/dev/null
-  [[ $comm == claude || $comm == claude-code || $comm == agy || $comm == antigravity || $comm == antigravity-cli ]] && return 0
+  engine_name "$comm" && return 0
   { mapfile -d '' -t -n 2 argv <"$PROC_ROOT/$1/cmdline"; } 2>/dev/null || return 1
   for arg in "${argv[@]}"; do
     IFS=/ read -r -a parts <<<"$arg"
     for part in "${parts[@]}"; do
-      [[ $part == claude || $part == claude-code || $part == agy || $part == antigravity || $part == antigravity-cli ]] && return 0
+      engine_name "$part" && return 0
     done
   done
   return 1
 }
+# --- end engine process ---
 
 # Sets found_pid and found_start to the nearest Claude Code process at or
 # above `pid`: keryx's key for a terminal (pid:starttime in voices.json).
@@ -1728,6 +1733,21 @@ main() {
   return 0
 }
 
+# `klepsydra-fleet.sh mark-gone`: mark any non-ended session whose engine
+# process is no longer alive (a closed or respawned pane for an engine with no
+# SessionEnd hook, #561). Runs under the fleet lock on every resume pass.
+mark_gone_cmd() {
+  local now=${KLEPSYDRA_NOW:-} lock
+  [[ -n ${KLEPSYDRA_DIR:-} && -n $LOCK ]] || return 0
+  [[ $now =~ ^[0-9]+$ ]] || printf -v now '%(%s)T' -1
+  host_facts
+  { exec {lock}>>"$LOCK"; } 2>/dev/null || { lock_trace "cannot open $LOCK"; return 0; }
+  flock -w 5 "$lock" || { exec {lock}>&-; return 0; }
+  mark_gone "$KLEPSYDRA_DIR" "$now" ""
+  { exec {lock}>&-; } 2>/dev/null
+  return 0
+}
+
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   if [[ ${1:-} == queue || ${1:-} == needs ]]; then
     queue_cmd "$@"
@@ -1739,6 +1759,10 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   fi
   if [[ ${1:-} == watch-ask ]]; then
     (watch_ask "${2:-}") >/dev/null 2>&1
+    exit 0
+  fi
+  if [[ ${1:-} == mark-gone ]]; then
+    (mark_gone_cmd) >/dev/null 2>&1
     exit 0
   fi
   (main) >/dev/null 2>&1 # a subshell, so no failure inside can end this shell non-zero

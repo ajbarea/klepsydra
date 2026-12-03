@@ -335,6 +335,18 @@
     "source": "kourai-khryseai assets/avatars/vn/hephaestus_neutral.png (https://github.com/ajbarea/kourai-khryseai), whole, 640 px",
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
   },
+  "kourai/hephaestus-idle-1x.webm": {
+    "source": "kourai-khryseai assets/avatars/anime/idle/hephaestus/loops/heph-idle-take1-square.mp4 (https://github.com/ajbarea/kourai-khryseai, eacd338, sha256 05875c7c0019a24da4d8d8bb88a4c3ed9e8e7f4b5784ad81471afef1847e64d1), an idle loop generated with Google Vids (Omni) from the Hephaestus portrait, cut out by scripts/idle/key.py, its start moved to frame 32, cropped from his hair to the band's foot with forge embers added by scripts/idle/compose.py, scaled to 240x172 for a 1x display, VP9 with alpha",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/hephaestus-idle.webm": {
+    "source": "kourai-khryseai assets/avatars/anime/idle/hephaestus/loops/heph-idle-take1-square.mp4 (https://github.com/ajbarea/kourai-khryseai, eacd338, sha256 05875c7c0019a24da4d8d8bb88a4c3ed9e8e7f4b5784ad81471afef1847e64d1), an idle loop generated with Google Vids (Omni) from the Hephaestus portrait, cut out by scripts/idle/key.py, its start moved to frame 32, cropped from his hair to the band's foot with forge embers added by scripts/idle/compose.py, 480x344, VP9 with alpha",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/hephaestus-idle.webp": {
+    "source": "kourai-khryseai assets/avatars/anime/idle/hephaestus/loops/heph-idle-take1-square.mp4 (https://github.com/ajbarea/kourai-khryseai, eacd338, sha256 05875c7c0019a24da4d8d8bb88a4c3ed9e8e7f4b5784ad81471afef1847e64d1), an idle loop generated with Google Vids (Omni) from the Hephaestus portrait, cut out by scripts/idle/key.py, its start moved to frame 32, cropped from his hair to the band's foot with forge embers added by scripts/idle/compose.py, 480x344, its first frame",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
   "kourai/hermes-192.webp": {
     "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/hermes.jpg), head cropped and scaled to 192 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"

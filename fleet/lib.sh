@@ -470,7 +470,8 @@ reset_label() { # RESET LINE [NOW]
 # that types into a pane's box runs as `pane_locked PANE COMMAND...`; one nested
 # in a held sequence (remote_control inside fresh-now's) runs at once. Waits up
 # to FLEET_SEND_WAIT s; exits 75, running nothing, when the lock cannot be had
-# or its file opened. Only short-lived tmux clients run under it.
+# or its file opened. Only short-lived tmux clients run under it, and kill_old,
+# which holds it while it kills a pane and waits up to 5 s for its processes.
 pane_locked() { # PANE COMMAND [ARG...]
   local p=$1
   shift
@@ -1894,12 +1895,47 @@ retire() { # PANE [INTERRUPT]
     t send-keys -t "$1" C-c
     wait_for "$1" 5 idle_empty || true
   fi
-  if ! pane_locked "$1" type_enter "$1" "/exit"; then
-    flog ERROR "could not type /exit; the pane is left running" pane="$1"
+  local rc=0
+  if ! leave_modes "$1"; then
+    flog WARN "could not type /exit: the pane stays in a tmux mode; the pane is left running" pane="$1"
+    return 76
+  fi
+  pane_locked "$1" type_enter "$1" "/exit" || rc=$?
+  if (( rc == 75 )); then
+    flog WARN "could not type /exit: another script holds the pane's typing lock; the pane is left running" pane="$1"
+    return 75
+  elif (( rc )); then
+    # What the screen showed around the box (never the box's own text), so the
+    # next refusal says why (#715).
+    local seen above NEAR=()
+    seen=$(screen "$1")
+    screen_parse "$seen"
+    nonblank_tail 6 "$ABOVE"
+    above=$(printf '%s\n' "${NEAR[@]}")
+    flog ERROR "could not type /exit" pane="$1" \
+      box="$SCR_BOX" input_chars="${#SCR_INPUT}" above="$above" below="$BELOW"
     return 1
   fi
   for _ in $(seq 30); do fleet_panes | grep -qx "$1" || return 0; sleep 1; done
-  t kill-pane -t "$1" 2>/dev/null
+  kill_pane_reaped "$1"
+}
+
+# A pane in a tmux mode (copy mode, after a scroll) takes keys as mode commands,
+# so /exit would never reach its box: leave the mode first. The twin of
+# hooks/klepsydra-launch.sh's leave_modes, which cannot source this file.
+leave_modes() { # PANE: fails while it stays in one (tree-mode takes no key without a client)
+  local n
+  for n in 1 2 3 4 5 6; do
+    [[ $(t display-message -p -t "$1" '#{pane_in_mode}' 2>/dev/null) == 1 ]] || return 0
+    (( n < 6 )) || break
+    # Copy and view mode take a cancel; another mode (tree-mode) its q. Never
+    # both, so a mode that ended meanwhile gets no q typed into the box.
+    case $(t display-message -p -t "$1" '#{pane_mode}' 2>/dev/null) in
+      copy-mode | view-mode) t send-keys -t "$1" -X cancel 2>/dev/null ;;
+      ?*) t send-keys -t "$1" q 2>/dev/null ;;
+    esac
+  done
+  return 1
 }
 
 # Retire OLD for its successor NEW, which opened behind (#216): when AJ is
@@ -1908,14 +1944,69 @@ retire() { # PANE [INTERRUPT]
 # as watched (#229 review). An OLD that will not exit is put back in view, only
 # while NEW still is: AJ may have moved on during retire's wait. Fails only when
 # OLD still runs; one that exited as retire gave up is gone all the same.
-retire_into() { # OLD NEW
-  local viewed=0
+# With "kill", an OLD that refused /exit is killed instead when its box shows
+# only what the fleet put there (killable): its work went to NEW, and left
+# running it would hold a worker-cap slot beside it (#715). A pane another
+# script was typing into (the lock not had) or one holding AJ's text stays.
+retire_into() { # OLD NEW [kill CARRIED STAMP]
+  local viewed=0 rc=0
   in_view "$1" && viewed=1
   (( viewed )) && t select-window -t "$2" 2>/dev/null
-  retire "$1" && return 0
+  retire "$1" || rc=$?
+  (( rc == 0 )) && return 0
   fleet_panes | grep -qx -- "$1" || return 0
+  if [[ ${3:-} == kill ]] && (( rc == 1 )); then
+    # Checked and killed under the pane's typing lock, so no script types in between.
+    if pane_locked "$1" kill_old "$1" "${4:-}" "${5:-}"; then
+      flog WARN "the old pane would not take /exit; killed, its work is in the fresh session" pane="$1" new_pane="$2"
+      return 0
+    fi
+    fleet_panes | grep -qx -- "$1" || return 0
+  fi
   (( viewed )) && in_view "$2" && t select-window -t "$1" 2>/dev/null
   return 1
+}
+
+# Kill PANE if killable, and see its processes end: Claude Code handles SIGHUP in
+# its event loop, so a hung one would outlive its pane and keep its cap slot. The
+# pane's own process and its children, read before the kill, get SIGKILL after 5 s.
+kill_old() { # PANE CARRIED STAMP
+  killable "$1" "$2" "$3" || return 1
+  kill_pane_reaped "$1"
+}
+
+# Kill PANE and see its processes end, for every path that kills a fleet pane:
+# Claude Code handles SIGHUP in its event loop, so a hung one would outlive its
+# pane and keep its cap slot. The pane's own process and its children, read
+# before the kill, get SIGKILL if still alive after 5 s. Fails when the pane
+# could not be killed.
+kill_pane_reaped() { # PANE
+  local top pids="" pid alive _
+  top=$(t display-message -p -t "$1" '#{pane_pid}' 2>/dev/null)
+  [[ $top =~ ^[1-9][0-9]*$ ]] && pids="$top $(ps -o pid= --ppid "$top" 2>/dev/null | tr -s ' \n' ' ')"
+  t kill-pane -t "$1" 2>/dev/null || return 1
+  for _ in $(seq 10); do
+    alive=0
+    for pid in $pids; do kill -0 "$pid" 2>/dev/null && alive=1; done
+    (( alive )) || return 0
+    sleep 0.5
+  done
+  for pid in $pids; do kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null; done
+  flog WARN "the killed pane's processes outlived it; sent SIGKILL" pane="$1" pids="$pids"
+  return 0
+}
+
+# PANE is idle at its input box, which holds nothing but what the fleet put
+# there (nothing, the note CARRIED into its successor's brief, or what is left of
+# a /exit retire typed and could not take back), and no prompt reached it since
+# STAMP (a phone prompt its successor never got). A dialog where the box was, a
+# turn running, or any other text (AJ's) is not.
+killable() { # PANE CARRIED STAMP
+  local seen
+  seen=$(screen "$1")
+  has_input_box "$seen" && ! busy "$seen" || return 1
+  [[ -z $SCR_INPUT || $SCR_INPUT == "$2" || /exit == "$SCR_INPUT"* ]] || return 1
+  [[ $(prompt_stamp "$1") == "$3" ]]
 }
 
 LAUNCH=${LAUNCH:-$(dirname "${BASH_SOURCE[0]}")/launch.sh}
@@ -1932,7 +2023,7 @@ prompt_stamp() { # PANE
 
 # Retire a pane this pass launched, interrupting its turn; kill it if it will not exit.
 drop() { # PANE
-  retire "$1" interrupt || t kill-pane -t "$1" 2>/dev/null
+  retire "$1" interrupt || kill_pane_reaped "$1"
 }
 
 # Replace PANE (registry NAME, BRIEF) with a fresh session from its brief,
@@ -2021,7 +2112,7 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
     t send-keys -t "$p" C-c
     wait_for "$p" 5 idle_empty || true
   fi
-  retire_into "$p" "$new" ||
+  retire_into "$p" "$new" kill "$carried" "$stamp" ||
     flog WARN "the old pane is left running beside its fresh session" pane="$p" new_pane="$new" name="$name"
   printf '%s' "$new"
 }
@@ -2320,11 +2411,12 @@ proc_start() { # PID
   [[ -n ${fields[19]:-} ]] && printf '%s' "${fields[19]}"
 }
 
-# The transcript of session SID, in any config folder's projects.
+# The transcript of session SID, in any config folder's projects. -H: a second
+# folder's projects is a link to the first's, and find walks no linked start without it.
 transcript() { # SID
   local dir
   for dir in ${FLEET_PROJECTS:-$(for d in $FLEET_ACCOUNTS; do printf '%s/projects ' "$d"; done)}; do
-    find "$dir" -mindepth 2 -maxdepth 2 -name "$1.jsonl" -type f 2>/dev/null
+    find -H "$dir" -mindepth 2 -maxdepth 2 -name "$1.jsonl" -type f 2>/dev/null
   done | head -1
 }
 

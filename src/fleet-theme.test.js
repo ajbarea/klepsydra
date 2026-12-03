@@ -41,7 +41,7 @@ test("a page loads the default theme with itself and any other once, the first t
 });
 
 test("every theme has cast.json's shape and covers every voice in the cast, and no other", () => {
-  const ALLOWED = ["accent", "epithet", "face", "gender", "head", "motif", "name"];
+  const ALLOWED = ["accent", "epithet", "face", "gender", "head", "idle", "motif", "name"];
   for (const [id, t] of Object.entries(THEMES)) {
     assert.deepEqual(Object.keys(t).sort(), ["backdrop", "characters", "faces", "keeper", "label", "v"], id);
     assert.equal(t.v, 1, id);
@@ -140,8 +140,8 @@ test("every character in every theme has its face files, and a full picture for 
     for (const c of Object.values(t.characters)) {
       const base = castFiles(c, t).replace(/^fleet\//, "src/fleet/");
       const kinds = ["96", "192", "full", ...(c.head ? ["figure"] : [])];
-      for (const kind of kinds) {
-        const file = `${base}-${kind}.webp`;
+      const files = [...kinds.map((kind) => `${base}-${kind}.webp`), ...(c.idle ? ["idle.webm", "idle-1x.webm", "idle.webp"].map((f) => `${base}-${f}`) : [])];
+      for (const file of files) {
         assert.ok(existsSync(join(ROOT, file)), file);
         assert.ok(licenses[file.replace("src/fleet/faces/", "")]?.license, `${file} licence`);
       }
@@ -181,7 +181,7 @@ test("the theme ids and names are the fleet crate's (theme.rs THEMES), the defau
 });
 
 /** A card's fields that may differ between two themes: who the session is, never what it does. */
-const LOOK = new Set(["name", "face", "face2x", "full", "epithet", "figure", "accent", "accentInk", "accentLight", "ringColor", "jumpMark", "label", "remoteLabel", "playLabel", "stopLabel", "menuLabel", "jumpLabel"]);
+const LOOK = new Set(["name", "face", "face2x", "full", "epithet", "figure", "loop", "accent", "accentInk", "accentLight", "ringColor", "jumpMark", "label", "remoteLabel", "playLabel", "stopLabel", "menuLabel", "jumpLabel"]);
 
 test("switching themes changes only each card's look (name, face, epithet, accent); rings, tone, actions and order stay", () => {
   const cards = (id) => shifted.map((s) => card(s, THEMES[id], NOW));

@@ -166,6 +166,15 @@ ancestor() { claude_ancestor "$1"; printf '%s:%s' "$found_pid" "$found_start"; }
 check "nearest claude above the hook" "$(ancestor 600)" "500:8717628"
 check "an npm install found by its argv" "$(ancestor 710)" "700:9000000"
 check "no claude above" "$(ancestor 810)" ":"
+# Copilot as it runs (12-03): node starts its native binary, whose comm is
+# MainThread; only a path part of its argv names it (#561).
+mkproc 900 1 MainThread 9200000 S node /home/u/.nvm/versions/node/v24.18.0/bin/copilot --allow-all-tools
+mkproc 910 900 MainThread 9200001 S /home/u/.nvm/versions/node/v24.18.0/lib/node_modules/@github/copilot/node_modules/@github/copilot-linux-x64/copilot --allow-all-tools
+mkproc 920 910 bash 9200002 S bash "$hook"
+mkproc 930 1 MainThread 9300000 S /opt/github.copilot-chat-0.30/server --stdio
+mkproc 940 930 bash 9300001 S bash "$hook"
+check "#561: Copilot's native binary, found by its argv" "$(ancestor 920)" "910:9200001"
+check "#561: a path naming copilot only inside a longer part is no engine" "$(ancestor 940)" ":"
 check "a missing pid" "$(ancestor 999)" ":"
 
 printf '{"homes":{"klepsydra":{"voice":"am_michael","seen":1}},"holders":{"500:8717628":{"voice":"am_michael","seen":1},"700:9000000":{"voice":"af_heart(0.5)+af_bella(0.5)","seen":1}}}\n' >"$work/voices.json"
@@ -1858,6 +1867,21 @@ fire session-start.json . >/dev/null
 check "no distro either side, pid dead: gone" "$(state_of $A1)" "ended/gone"
 check "no distro either side, alive: unchanged" "$(state_of $A2)" "working/-"
 check "a distro the host lacks: unchanged" "$(state_of $A3)" "working/-"
+rm -f "$dir"/fleet/aaaaaaaa-*.json
+
+# `klepsydra-fleet.sh mark-gone` marks dead sessions without a SessionStart (#561).
+put $A1 'done' $B Ubuntu 4999 1
+put $A2 working $B Ubuntu 500 8717628
+KLEPSYDRA_DIR=$dir KLEPSYDRA_NOW=$now KLEPSYDRA_PROC=$work/proc KLEPSYDRA_BOOT_ID=$boot_file \
+  WSL_DISTRO_NAME=Ubuntu bash "$hook" mark-gone
+check "mark-gone subcommand: dead pid is ended/gone, alive pid unchanged" \
+  "$(state_of $A1) $(state_of $A2)" "ended/gone working/-"
+# A live Copilot session, quiet past its turn, stays as it is: its process
+# is an engine's, so mark-gone keeps it (#561).
+put $A3 working $B Ubuntu 910 9200001
+KLEPSYDRA_DIR=$dir KLEPSYDRA_NOW=$now KLEPSYDRA_PROC=$work/proc KLEPSYDRA_BOOT_ID=$boot_file \
+  WSL_DISTRO_NAME=Ubuntu bash "$hook" mark-gone
+check "#561: a live Copilot session is left working" "$(state_of $A3)" "working/-"
 rm -f "$dir"/fleet/aaaaaaaa-*.json
 
 # The listing reads every file with one jq, however many there are; only a
