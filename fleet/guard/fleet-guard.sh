@@ -60,8 +60,9 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
     $cwd != *.local* && $cwd != *.config/git* && $cwd == /* ]]; then
     # Each word, each quoted string holding a space (bash keeps it one word),
     # and the cwd itself: a link in any of them goes to the full check.
+    # Over 4 KB (a heredoc), the full check costs less than the walk below.
+    (( ${#raw} > 4096 )) && q= || q=$raw
     read -ra words <<<"${cmd//[;&|()<>=:,]/ }"
-    q=$raw
     while [[ $q =~ (\\\"|\')([^\"\']*[[:space:]][^\"\']*)(\\\"|\') ]]; do
       words+=("${BASH_REMATCH[2]}")
       q=${q#*"${BASH_REMATCH[0]}"}
@@ -70,7 +71,7 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
     # A long command (a heredoc) or a Windows cwd (/mnt/c: each lookup is slow)
     # costs the full check less than the walk.
     link=0 p=$cwd
-    (( ${#words[@]} > 200 )) || [[ $cwd == /mnt/* ]] && link=1
+    (( ${#words[@]} > 200 || ${#raw} > 4096 )) || [[ $cwd == /mnt/* ]] && link=1
     while [[ -n $p ]]; do [[ -L $p ]] && link=1; p=${p%/*}; done
     for w in "${words[@]}"; do
       (( link )) && break

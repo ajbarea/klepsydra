@@ -1822,6 +1822,9 @@ chmod 700 "$work"
 if command -v setfacl >/dev/null && setfacl -m "u:$(id -u):rwx" "$FLEET_GUARD_LIB" 2>/dev/null; then
   check "#726 review 7: an ACL on the guard's folder fails like a loose mode" "$(doctor | grep -c "^FAIL fleet guard: not root-owned or writable by others: .*guard-l")" "1"
   setfacl -b "$FLEET_GUARD_LIB"
+  setfacl -d -m "u:$(id -u):r-x" "$FLEET_GUARD_LIB"
+  check "#726 review 14: a default-only ACL that grants no write is not loose" "$(doctor | grep -c '^ok   fleet guard: installed, root-owned')" "1"
+  setfacl -b "$FLEET_GUARD_LIB"
 else
   echo "SKIP #726 review 7: no setfacl here, so the ACL case runs in CI only"
 fi

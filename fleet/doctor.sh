@@ -906,6 +906,13 @@ fi
 # root-owned and writable by root alone (else a session could rewrite it), and
 # each the same as this checkout's fleet/guard/ (else a merged change awaits
 # AJ's root install, docs/fleet-guard.md).
+acl_writes() { # PATH: whether its ACL lets someone beside the owner write
+  command -v getfacl >/dev/null || return 0
+  getfacl -cp -- "$1" 2>/dev/null | awk -F: '
+    $1 == "mask" { m = $3 }
+    ($1 == "user" && $2 != "") || $1 == "group" { e[NR] = $3 }
+    END { for (i in e) if (e[i] ~ /w/ && (m == "" || m ~ /w/)) { f = 1 }; exit !f }'
+}
 guard_check() {
   local managed=${FLEET_GUARD_MANAGED:-/etc/claude-code/managed-settings.d} lib=${FLEET_GUARD_LIB:-/usr/local/lib/fleet-guard} top topdir
   local owner=${FLEET_GUARD_OWNER:-0} f src dst missing="" loose="" linked="" unread="" stale="" st o m want own
@@ -927,8 +934,10 @@ guard_check() {
       read -r o m < <(stat -L -c '%u %a' -- "$st" 2>/dev/null)
       # A folder doctor cannot stat: its owner and mode are unknown, not loose.
       [[ -n $o ]] || { [[ " $unread " == *" $st "* ]] || unread+="$st "; }
-      # An ACL (ls shows a +) can grant a write the mode bits do not show.
-      [[ $(ls -ld -- "$st" 2>/dev/null) == ??????????+* ]] && { [[ " $loose " == *" $st "* ]] || loose+="$st "; }
+      # An ACL (ls shows a +) can grant a write the mode bits do not show: an
+      # access entry beyond the owner with w that the mask lets through (a
+      # default entry only shapes new files). No getfacl: any ACL counts.
+      [[ $(ls -ld -- "$st" 2>/dev/null) == ??????????+* ]] && acl_writes "$st" && { [[ " $loose " == *" $st "* ]] || loose+="$st "; }
       m=000$m
       own=0; [[ $st == "$top" || $st == "$topdir" || $st == "$dst" || $st == "${dst%/*}" ]] && own=1
       if (( own )); then want=$owner; else want=${FLEET_GUARD_ABOVE_OWNER:-0}; fi

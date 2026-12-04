@@ -8,16 +8,16 @@ Slice: a root-installed PreToolUse guard (`fleet/guard/`: fleet-guard.sh fast pa
 50-fleet-guard.json managed drop-in) refusing raw claude/tray launches, tmux sends and kills on the
 fleet's server, writes to the main checkout and installed copies, and needs-you choices; the same
 matcher gates `ci_watch.py needs-you add`. Doctor line "fleet guard".
-- Done: rounds 1-13 fixed. Round 13 (reader + /code-review): spawn argv joined per call and
-  writers started from code judged by their path strings; one code_env_names helper (perl $ENV,
-  ruby ENV, node process.env); a ps list narrowed only by pgrep/grep; writer operands are targets
-  (GNUmakefile); path_forms shared with needs-you (of=, -o); bare tmux = the fleet's server
-  (reads + new window/session; -f refused); fast path walks the cwd and spaced quoted strings,
-  capped at 200 words; needs-you add slot must be a plain mark; echo/printf args and Edits as
-  whole lines; ci_watch has no env override; doctor checks unresolved parents, FAIL before
-  missing; guard tests in their own CI job (24 min). 946 cases, 344 mutants.
+- Done: rounds 1-14 fixed. Round 14: interpreter code read at any word position (langs); the
+  needs-you check at every real level and on code writing needs-you.md; code refused by default
+  when it names a protected path and calls anything off READ_CALLS (strict: outright paths only);
+  tar's mode in any order; bash options and stdin before an install; fetch --set-upstream and
+  --unshallow; kill 0 and $PPID; claude's optional-valued options; more asks (can I, OK to, or
+  not, needs your OK, a fleet step ending in ?); grep -f and pidof by name; kills in code; perl
+  backticks; doctor reads ACL entries; test-guard in the heavy pool. Corpus (28,347 commands of
+  the week): 50 fewer refused, 29 more (mostly guard-dev probes). 1003 cases, 376 mutants.
   GitGuardian's 2 hits are `pwd` in a program-name list (false positive on 9ef9ee1).
-- Next: round 14 (reader + /code-review medium) until clean, then one verify pass; PR body
+- Next: round 15 (reader + /code-review medium) until clean, then one verify pass; PR body
   (results, latency, corpus, #287 reuse, decided scope); merge; on main turn this section into a
   Last landed line, then `git pull --ff-only origin main`, `fleet install`, live check, root
   command to Heph (Heph must also learn the explicit pull form: a bare pull is refused).

@@ -43,9 +43,12 @@ throughout. Relative paths follow each `cd` in order and the variables the
 command sets; a folder named at run time (`cd "$d"`, `$(...)`, xargs's `{}`) may
 be the main checkout. In another language's code (`python3 - <<EOF`), the
 commands a process start runs are read as commands (each call's strings in
-order as one argv too), and a file write, or a program that changes files
-started with a string naming a protected path, is checked against the paths
-the code names. Each language's ways of setting a variable (`os.environ`, perl
+order as one argv too, perl and ruby backticks among them), and code that
+does anything but read (any call off a short read-only list, a write mode)
+is checked against the protected paths its strings name. Code an interpreter
+runs is read wherever the interpreter stands (behind xargs, find -exec,
+watch, any wrapper), and the needs-you check runs at every level a shell
+runs (bash -c, a heredoc bash reads) and on code that writes a needs-you.md. Each language's ways of setting a variable (`os.environ`, perl
 `$ENV{}`, ruby `ENV[]`, node `process.env`, `putenv`) count as setting it.
 
 `fleet/guard/test_differential.py` runs generated commands in a sandboxed bash

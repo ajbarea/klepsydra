@@ -2075,9 +2075,15 @@ class GuardMatcherFallback(unittest.TestCase):
         self.assertTrue(hasattr(mod, "choice_ask"))
 
     def test_no_variable_points_it_elsewhere(self):
-        with mock.patch.dict(os.environ, {"FLEET_GUARD_MODULE": str(TMP / "nowhere.py")}):
+        # No install, and a variable naming a matcher that allows every line:
+        # the checkout's own matcher loads, never the variable's.
+        allow_all = TMP / "allow_all.py"
+        allow_all.write_text("def choice_ask(line):\n    return None\n")
+        env = {"FLEET_GUARD_MODULE": str(allow_all), "FLEET_GUARD": str(allow_all)}
+        with mock.patch.object(ci_watch, "INSTALLED_GUARD", TMP / "not-installed.py"), mock.patch.dict(os.environ, env):
             mod = ci_watch._fleet_guard.__wrapped__()
         self.assertEqual(Path(mod.__file__).resolve(), (HERE / "guard" / "fleet_guard.py").resolve())
+        self.assertIsNotNone(mod.choice_ask("- Merge #12 or close it?"))
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
