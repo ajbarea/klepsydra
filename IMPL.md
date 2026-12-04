@@ -47,13 +47,17 @@
 - Full suites on 70ecb2b: wall 547/13, phone 101/5; all 18 also fail on main (run 12-04).
 - CI green on 26e7cc5.
 
+## Done (round 4)
+- Perf A/B in the PR body (installed main vs 26e7cc5, 1920, scale 1, 2 runs each, loop playing).
+- Round 4 reader: a 125% display played the 2x copy (main kept the 1x to 1.25x): restored as
+  LOOP_1X_STRETCH (2x only past 380 device px), unit rows 380/381, browser case at 1.25x; the
+  new browser cases wait for play (hero_arrives_scaled failed 5 of 7 on its 350 ms read).
+
 ## Next
-1. Perf A/B (ab.sh in the session scratchpad; per-run timeout; keep runs whose state shows the
-   loop playing). 12-03 21:46 run hung: probe.mjs `video` waits on a paused loop (window covered).
-2. PR body from scratchpad pr730.md with the numbers; round 4 fresh reader; merge on clean.
+1. Full wall + phone suites on head; body's suite numbers from that run.
+2. Round 5 fresh reader (the cap), then a verify pass on its fixes; merge on clean.
 3. Build + install main, live shot + recording at 1920 into fleet-briefing/shots/2026-12-04,
    README line, report to the orchestrator.
-4. Deferred (PR body): lane-head padding variable; portrait sources kept after reduced motion.
 
 ## Verify
 - `node --test src/*.test.js`, `npm run -s lint`, `uvx ruff check scripts/`

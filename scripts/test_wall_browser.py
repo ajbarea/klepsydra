@@ -1131,14 +1131,19 @@ def hero_comes_back_from_compact(wall):
 
 def hero_loop_by_size(wall):
     """#388: the hero's loop is the copy for the size it is drawn at, in device
-    pixels: the 1x copy (304 px tall) up to its height, the 2x past it. At 1x
-    both heroes play the 1x copy; at 1.5x the short hero (258 px) does too and
-    the tall one (456 px) plays the 2x."""
+    pixels: the 1x copy (304 px tall) up to 1.25x its height, the 2x past it.
+    At 1x and 1.25x both heroes play the 1x copy; at 1.5x the short hero
+    (258 px) does too and the tall one (456 px) plays the 2x."""
     for scale, height, cards, body, want in ((1, 1080, 4, None, "-idle-1x.webm"), (1, 1000, 8, busy(8), "-idle-1x.webm"),
+                                             (1.25, 1080, 4, None, "-idle-1x.webm"),
                                              (1.5, 1080, 4, None, "-idle.webm"), (1.5, 1000, 8, busy(8), "-idle-1x.webm")):
         page = wall.open(1920, height, cards, body, scale=scale)
         pick(page, ".density label:has([value=auto])")
         page.wait_for_timeout(SETTLE_MS)
+        try:  # the observer starts it in its own time; the check says if it never does
+            page.wait_for_function("!document.querySelector('.card.has-loop video.loop').paused", timeout=3000)
+        except PlaywrightTimeout:
+            pass
         got = page.evaluate("""() => { const v = document.querySelector('.card.has-loop video.loop');
           return { hero: document.getElementById('wall').dataset.hero, src: v.querySelector('source')?.getAttribute('src') ?? '', px: v.dataset.px, paused: v.paused }; }""")
         # A new source loads and pauses the video: it plays again.
@@ -1155,6 +1160,10 @@ def hero_arrives_scaled(wall):
     heph = next(s for s in page.snapshot_all if s["voice"] == "am_michael")
     others = page.snapshot["sessions"][:3]
     send(page, {"sessions": [heph] + others, "speaking": None})
+    try:  # the observer starts it in its own time; the check says if it never does
+        page.wait_for_function("!document.querySelector('.card.has-loop video.loop').paused", timeout=3000)
+    except PlaywrightTimeout:
+        pass
     got = page.evaluate("""() => { const v = document.querySelector('.card.has-loop video.loop');
       return { hero: document.getElementById('wall').dataset.hero, src: v.querySelector('source')?.getAttribute('src') ?? '', px: v.dataset.px, paused: v.paused }; }""")
     wall.check(got["hero"] == "tall" and got["src"].endswith("-idle.webm") and got["px"] == "456" and not got["paused"],

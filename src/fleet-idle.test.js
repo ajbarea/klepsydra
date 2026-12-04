@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { LOOP_1X_HEIGHT, idleLoops, mayPlay, setLoop } from "./fleet/idle.js";
+import { LOOP_1X_HEIGHT, LOOP_1X_STRETCH, idleLoops, mayPlay, setLoop } from "./fleet/idle.js";
 import { identity } from "./fleet/model.js";
 
 test("#388: a loop plays only on screen, in a shown page, with motion allowed, on an awake card", () => {
@@ -295,12 +295,15 @@ test("#388: a loop that cannot start is said once and tried no more; a pause tha
   assert.equal(pending.heard.length, 1, "its error is heard once, however often it is watched");
 });
 
-test("#388: a loop drawn no taller than the 1x copy plays it, a taller one the 2x; a repaint keeps it", () => {
+test("#388: a loop drawn up to 1.25x the 1x copy plays it, a taller one the 2x; a repaint keeps it", () => {
   const loop = { webm: "x/h-idle.webm", webm1x: "x/h-idle-1x.webm", poster: "x/h-idle.webp" };
   const doc = { createElement: () => ({}) };
   const video = () => ({ dataset: {}, ownerDocument: doc, loads: 0, children: [], replaceChildren(...c) { this.children = c; }, load() { this.loads++; } });
-  // Device px drawn: unknown, the short hero at 1x and 1.5x, the tall hero at 1x, 1.25x and 2x.
-  for (const [px, want] of [[0, loop.webm1x], [172, loop.webm1x], [258, loop.webm1x], [LOOP_1X_HEIGHT, loop.webm1x], [LOOP_1X_HEIGHT + 1, loop.webm], [380, loop.webm], [608, loop.webm]]) {
+  // Device px drawn: unknown, the short hero at 1x and 1.5x, the tall hero at 1x, 1.25x (the
+  // 1x copy stretched as far as it may go), just past that, 1.5x and 2x.
+  const edge = LOOP_1X_HEIGHT * LOOP_1X_STRETCH;
+  assert.equal(edge, 380, "the tall hero at 125%");
+  for (const [px, want] of [[0, loop.webm1x], [172, loop.webm1x], [258, loop.webm1x], [LOOP_1X_HEIGHT, loop.webm1x], [edge, loop.webm1x], [edge + 1, loop.webm], [456, loop.webm], [608, loop.webm]]) {
     const v = video();
     assert.equal(setLoop(v, loop, true, px), true, `${px} px: new sources say so (the video paused)`);
     assert.deepEqual([v.poster, v.children.map((s) => s.src)], [loop.poster, [want]], `${px} px`);
