@@ -44,7 +44,7 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
   # escaped backslash: cla\<newline>ude is claude); a . or .. path or a bare /
   # or /home; and a call standing where a relative path can name a protected
   # file (the checkout, the state folder, ~/.local/bin, ~/.claude).
-  words='(^|[^A-Za-z0-9_.-])(rm|rmdir|mv|cp|ln|chmod|chown|chgrp|rsync|tar|unzip|patch|install|find|truncate|shred|unlink|dd|xargs|parallel|cpio|git|t|popd|OLDPWD|kill|pkill|killall)([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_])cd[[:space:]]+-([^A-Za-z0-9_]|$)'
+  words='(^|[^A-Za-z0-9_.-])(rm|rmdir|mv|cp|ln|chmod|chown|chgrp|rsync|tar|unzip|patch|install|find|truncate|shred|unlink|dd|xargs|parallel|cpio|git|t|popd|OLDPWD|kill|pkill|killall|killall5|skill|fuser)([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_])cd[[:space:]]+-([^A-Za-z0-9_]|$)'
   dots='(^|[^A-Za-z0-9_-])\.\.?([^A-Za-z0-9_]|$)'
   wide='(^|[[:space:];&|()<>])/(home(/[^/[:space:];&|()<>]*)?)?/?([[:space:];&|()<>]|$)'
   if [[ $cmd != *claude* && $cmd != *tmux* && $cmd != *send* && $cmd != *paste* &&
