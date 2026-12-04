@@ -219,14 +219,20 @@ fn who(v: &Value) -> Option<Map<String, Value>> {
     let mut m = Map::new();
     if let Some(n) = v.get("name") {
         let n = n.as_str().filter(|n| {
-            !n.is_empty() && n.chars().count() <= crate::who::NAME_CHARS && !n.chars().any(char::is_control)
+            !n.is_empty()
+                && n.chars().count() <= crate::who::NAME_CHARS
+                && !n.chars().any(char::is_control)
         })?;
         m.insert("name".into(), n.into());
     }
     if let Some(f) = v.get("face") {
         m.insert("face".into(), known(&crate::picks::CAST, f)?.into());
     }
-    for (k, max, extra) in [("engine", 20, "._-"), ("repo", 100, "._-"), ("branch", 200, "._-/+")] {
+    for (k, max, extra) in [
+        ("engine", 20, "._-"),
+        ("repo", 100, "._-"),
+        ("branch", 200, "._-/+"),
+    ] {
         if let Some(x) = v.get(k) {
             m.insert(k.into(), x.as_str().filter(|x| word(x, max, extra))?.into());
         }
@@ -565,28 +571,78 @@ mod tests {
         append(&hook, &state(NOW - 3600, A, "ended"));
         append(&hook, &state(NOW - 600, B, "working"));
         let wall = h.join("wall-2026-12-01.jsonl");
-        let who = |t: i64, sid: &str, rest: &str| format!("{{\"v\":1,\"t\":{t},\"sid\":\"{sid}\",\"k\":\"who\",{rest}}}\n");
-        append(&wall, &who(NOW - 7200, A, r#""name":"old","face":"af_heart","pane":true,"orch":false"#));
-        append(&wall, &who(NOW - 7100, A, r#""name":"Athena shift","face":"bf_emma","engine":"claude","repo":"fleet-briefing","branch":"main","pane":true,"orch":true"#));
+        let who = |t: i64, sid: &str, rest: &str| {
+            format!("{{\"v\":1,\"t\":{t},\"sid\":\"{sid}\",\"k\":\"who\",{rest}}}\n")
+        };
+        append(
+            &wall,
+            &who(
+                NOW - 7200,
+                A,
+                r#""name":"old","face":"af_heart","pane":true,"orch":false"#,
+            ),
+        );
+        append(
+            &wall,
+            &who(
+                NOW - 7100,
+                A,
+                r#""name":"Athena shift","face":"bf_emma","engine":"claude","repo":"fleet-briefing","branch":"main","pane":true,"orch":true"#,
+            ),
+        );
         // Malformed lines are dropped whole: a face outside the cast, a control
         // character in a name, a missing flag, a repo that is not a word.
-        append(&wall, &who(NOW - 7000, A, r#""face":"zz_nobody","pane":true,"orch":true"#));
-        append(&wall, &who(NOW - 7000, A, r#""name":"a\u0007b","pane":true,"orch":true"#));
+        append(
+            &wall,
+            &who(
+                NOW - 7000,
+                A,
+                r#""face":"zz_nobody","pane":true,"orch":true"#,
+            ),
+        );
+        append(
+            &wall,
+            &who(
+                NOW - 7000,
+                A,
+                r#""name":"a\u0007b","pane":true,"orch":true"#,
+            ),
+        );
         append(&wall, &who(NOW - 7000, A, r#""name":"no flags""#));
-        append(&wall, &who(NOW - 7000, A, r#""repo":"../etc","pane":true,"orch":true"#));
+        append(
+            &wall,
+            &who(NOW - 7000, A, r#""repo":"../etc","pane":true,"orch":true"#),
+        );
         // A who line alone opens no river.
         let c = "33333333-4444-4555-8666-777777777777";
-        append(&wall, &who(NOW - 500, c, r#""name":"never ran","pane":true,"orch":false"#));
+        append(
+            &wall,
+            &who(
+                NOW - 500,
+                c,
+                r#""name":"never ran","pane":true,"orch":false"#,
+            ),
+        );
         let mut f = Follower::default();
         let v = f.step(d.path(), NOW).unwrap();
         assert_eq!(
             v["sessions"][A]["who"],
             json!({ "name": "Athena shift", "face": "bf_emma", "engine": "claude", "repo": "fleet-briefing", "branch": "main", "pane": true, "orch": true })
         );
-        assert!(v["sessions"][B].get("who").is_none(), "no line, no identity");
+        assert!(
+            v["sessions"][B].get("who").is_none(),
+            "no line, no identity"
+        );
         assert!(v["sessions"].get(c).is_none());
         // A newer line, read on the next step, wins.
-        append(&wall, &who(NOW - 300, A, r#""name":"renamed","face":"bf_emma","pane":true,"orch":true"#));
+        append(
+            &wall,
+            &who(
+                NOW - 300,
+                A,
+                r#""name":"renamed","face":"bf_emma","pane":true,"orch":true"#,
+            ),
+        );
         let v = f.step(d.path(), NOW + 1).unwrap();
         assert_eq!(v["sessions"][A]["who"]["name"], "renamed");
     }

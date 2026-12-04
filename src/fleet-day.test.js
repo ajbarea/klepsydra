@@ -367,6 +367,7 @@ test("a session gone from the snapshot keeps its river, character and title from
   }
 });
 
+const C = "33333333-4444-4555-8666-777777777777";
 test("a day-log identity: a headless job stays a run, a face it never had stays unknown, and the snapshot wins", () => {
   const faceOf = (face) => ({ name: face, face: `${face}.webp`, accent: "#000000" });
   const day = {
@@ -374,6 +375,7 @@ test("a day-log identity: a headless job stays a run, a face it never had stays 
     sessions: {
       [A]: { states: [[NOW - 7200, "working"], [NOW - 3600, "ended"]], tools: [], ships: [], who: { engine: "claude", repo: "techne", pane: false, orch: false } },
       [B]: { states: [[NOW - 7200, "working"]], tools: [], ships: [], who: { name: "logged name", face: "bf_emma", pane: true, orch: true } },
+      [C]: { states: [[NOW - 7200, "working"], [NOW - 3600, "ended"]], tools: [], ships: [], who: { pane: true, orch: false } },
     },
   };
   const fd = fleetDay(day, [{ session_id: B, status: "working", status_at: NOW - 7200, name: "live name", tmux: { pane: "%1" } }], [{ id: B, name: "Argos", session: "live name", face: "argos.webp", accent: "#CC79A7" }], NOW, TZ, faceOf);
@@ -381,6 +383,7 @@ test("a day-log identity: a headless job stays a run, a face it never had stays 
   assert.equal(job.role, "run");
   assert.equal(job.character, null);
   assert.equal(job.repo, "techne");
+  assert.equal(fd.agents.find((x) => x.id === C).role, "agent", "a pane, even unnamed, is a river of its own");
   assert.equal(b.character, "Argos", "a session still on the wall is the wall's card");
   assert.equal(b.title, "live name");
   assert.equal(b.orchestrator, false, "the snapshot's flag, not the log's");

@@ -208,7 +208,8 @@ impl Reader {
             }
         }
         // Who each session is, into the day log, so the water clock keeps it after it leaves the wall.
-        self.who.note(&self.dir, &snap.sessions, &listing.entries, t);
+        self.who
+            .note(&self.dir, &snap.sessions, &listing.entries, t);
         let started: HashMap<&str, Option<i64>> = listing
             .entries
             .iter()

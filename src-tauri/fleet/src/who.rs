@@ -117,15 +117,21 @@ impl Who {
             lines.push('\n');
             written.insert(sid.to_string(), (m, day.clone()));
         };
-        let files: HashMap<&str, &SessionFile> =
-            entries.iter().map(|e| (e.file.session_id.as_str(), &e.file)).collect();
+        let files: HashMap<&str, &SessionFile> = entries
+            .iter()
+            .map(|e| (e.file.session_id.as_str(), &e.file))
+            .collect();
         for v in shown {
             let file = files.get(v.session_id.as_str()).copied();
             // Once it ends the wall may give its face away (an orchestrator's
             // goes back to the pool): it keeps the identity it had while live.
             if v.status == Status::Ended {
                 if !self.written.contains_key(&v.session_id) {
-                    add(&v.session_id, file.map_or_else(|| of_view(v, false), of_file), &mut self.written);
+                    add(
+                        &v.session_id,
+                        file.map_or_else(|| of_view(v, false), of_file),
+                        &mut self.written,
+                    );
                 }
                 continue;
             }
@@ -184,8 +190,14 @@ mod tests {
 
     fn entry(sid: &str, extra: Value, at: i64) -> Entry {
         let mut v = json!({ "v": 1, "session_id": sid, "state": "working", "state_at": at, "started_at": at - 3600 });
-        v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-        Entry { file: parse(&v.to_string(), sid, at).unwrap(), modified: at, beat: None }
+        v.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        Entry {
+            file: parse(&v.to_string(), sid, at).unwrap(),
+            modified: at,
+            beat: None,
+        }
     }
 
     fn athena(at: i64, state: &str) -> Entry {
@@ -202,7 +214,13 @@ mod tests {
     struct Dir(std::path::PathBuf);
     impl Dir {
         fn new(tag: &str) -> Self {
-            let p = std::env::temp_dir().join(format!("klepsydra-who-{tag}-{}", std::process::id()));
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static N: AtomicU32 = AtomicU32::new(0);
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            let n = N.fetch_add(1, Ordering::Relaxed);
+            let p = std::env::temp_dir().join(format!("klepsydra-who-{tag}-{nanos}-{n}"));
             let _ = std::fs::remove_dir_all(&p);
             std::fs::create_dir_all(&p).unwrap();
             Dir(p)
@@ -224,16 +242,32 @@ mod tests {
     #[test]
     fn a_file_alone_gives_the_face_its_session_wore() {
         let f = |extra: Value| of_file(&entry(W, extra, NOW).file);
-        assert_eq!(f(json!({ "orchestrator": true, "orchestrator_face": "bf_emma" }))["face"], "bf_emma");
-        assert_eq!(f(json!({ "orchestrator": true, "orchestrator_face": "bf_alice" }))["face"], "bf_emma", "Athena's old key");
-        assert_eq!(f(json!({ "orchestrator": true }))["face"], "am_michael", "Hephaestus by default");
+        assert_eq!(
+            f(json!({ "orchestrator": true, "orchestrator_face": "bf_emma" }))["face"],
+            "bf_emma"
+        );
+        assert_eq!(
+            f(json!({ "orchestrator": true, "orchestrator_face": "bf_alice" }))["face"],
+            "bf_emma",
+            "Athena's old key"
+        );
+        assert_eq!(
+            f(json!({ "orchestrator": true }))["face"],
+            "am_michael",
+            "Hephaestus by default"
+        );
         // A worker keryx gave an orchestrator's voice wore a pick, unknown here.
         assert!(f(json!({ "voice": "bf_emma" })).get("face").is_none());
         assert_eq!(f(json!({ "voice": "af_heart" }))["face"], "af_heart");
         assert!(f(json!({ "voice": "not_a_voice" })).get("face").is_none());
-        let m = f(json!({ "name": format!("  {}  ", "n".repeat(300)), "tmux": { "socket": "s", "pane": "%1" } }));
+        let m = f(
+            json!({ "name": format!("  {}  ", "n".repeat(300)), "tmux": { "socket": "s", "pane": "%1" } }),
+        );
         assert_eq!(m["name"].as_str().unwrap().chars().count(), NAME_CHARS);
-        assert_eq!((m["pane"].clone(), m["orch"].clone()), (json!(true), json!(false)));
+        assert_eq!(
+            (m["pane"].clone(), m["orch"].clone()),
+            (json!(true), json!(false))
+        );
         assert!(f(json!({ "name": "   " })).get("name").is_none());
     }
 
@@ -242,23 +276,50 @@ mod tests {
         let d = Dir::new("note");
         let day = utc_day(NOW).unwrap();
         let mut who = Who::default();
-        let entries = vec![athena(NOW, "working"), entry(W, json!({ "voice": "af_heart" }), NOW)];
+        let entries = vec![
+            athena(NOW, "working"),
+            entry(W, json!({ "voice": "af_heart" }), NOW),
+        ];
         let snap = snapshot(&entries, NOW);
         assert_eq!(who.note(&d.0, &snap.sessions, &entries, NOW), 2);
         let lines = d.lines(&day);
         let a = lines.iter().find(|l| l["sid"] == SID).unwrap();
         assert_eq!(a["k"], "who");
-        assert_eq!((a["face"].clone(), a["orch"].clone(), a["pane"].clone()), (json!("bf_emma"), json!(true), json!(true)));
-        assert_eq!((a["repo"].clone(), a["branch"].clone(), a["engine"].clone()), (json!("fleet-briefing"), json!("main"), json!("claude")));
+        assert_eq!(
+            (a["face"].clone(), a["orch"].clone(), a["pane"].clone()),
+            (json!("bf_emma"), json!(true), json!(true))
+        );
+        assert_eq!(
+            (a["repo"].clone(), a["branch"].clone(), a["engine"].clone()),
+            (json!("fleet-briefing"), json!("main"), json!("claude"))
+        );
         // Nothing changed: nothing written.
         assert_eq!(who.note(&d.0, &snap.sessions, &entries, NOW + 5), 0);
         // A rename is a new line.
-        let renamed = vec![entry(W, json!({ "voice": "af_heart", "name": "now named" }), NOW + 10), athena(NOW, "working")];
-        assert_eq!(who.note(&d.0, &snapshot(&renamed, NOW + 10).sessions, &renamed, NOW + 10), 1);
+        let renamed = vec![
+            entry(
+                W,
+                json!({ "voice": "af_heart", "name": "now named" }),
+                NOW + 10,
+            ),
+            athena(NOW, "working"),
+        ];
+        assert_eq!(
+            who.note(
+                &d.0,
+                &snapshot(&renamed, NOW + 10).sessions,
+                &renamed,
+                NOW + 10
+            ),
+            1
+        );
         // A new UTC day names every shown session again, in its own file.
         let later = NOW + 86_400;
         let next = vec![athena(later, "working")];
-        assert_eq!(who.note(&d.0, &snapshot(&next, later).sessions, &next, later), 1);
+        assert_eq!(
+            who.note(&d.0, &snapshot(&next, later).sessions, &next, later),
+            1
+        );
         assert_eq!(d.lines(&utc_day(later).unwrap()).len(), 1);
     }
 
@@ -277,7 +338,10 @@ mod tests {
         let mut fresh = Who::default();
         assert_eq!(fresh.note(&d.0, &shown, &ended, NOW + 60), 1);
         let last = d.lines(&utc_day(NOW).unwrap()).pop().unwrap();
-        assert_eq!((last["face"].clone(), last["orch"].clone()), (json!("bf_emma"), json!(true)));
+        assert_eq!(
+            (last["face"].clone(), last["orch"].clone()),
+            (json!("bf_emma"), json!(true))
+        );
         // Long ended, off the wall but still on disk: named once from its file.
         let mut cold = Who::default();
         assert_eq!(cold.note(&d.0, &[], &ended, NOW + 7200), 1);
@@ -299,7 +363,12 @@ mod tests {
             std::fs::create_dir(d.0.join(DIR)).unwrap();
             let target = elsewhere.0.join("t.jsonl");
             std::fs::write(&target, "").unwrap();
-            std::os::unix::fs::symlink(&target, d.0.join(DIR).join(format!("{PREFIX}{}.jsonl", utc_day(NOW).unwrap()))).unwrap();
+            std::os::unix::fs::symlink(
+                &target,
+                d.0.join(DIR)
+                    .join(format!("{PREFIX}{}.jsonl", utc_day(NOW).unwrap())),
+            )
+            .unwrap();
             assert_eq!(Who::default().note(&d.0, &snap.sessions, &entries, NOW), 0);
             assert_eq!(std::fs::read_to_string(&target).unwrap(), "");
         }
