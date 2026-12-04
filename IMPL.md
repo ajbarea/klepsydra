@@ -53,10 +53,15 @@
   LOOP_1X_STRETCH (2x only past 380 device px), unit rows 380/381, browser case at 1.25x; the
   new browser cases wait for play (hero_arrives_scaled failed 5 of 7 on its 350 ms read).
 
+## Done (round 5, aafdd6c)
+- Round 5 reader: the tall gate read the live wall's width (0 while Needs you or Today hides it),
+  so a return to Agents painted short then tall. Now `probeWidth()` (shared with comfortableFits)
+  less padding; case `hero_survives_rooms` (Needs case fails on the old code). setLoop's unused
+  return dropped; PR body corrected (380 px, 551/13 on 6e92ddb).
+
 ## Next
-1. Full wall + phone suites on head; body's suite numbers from that run.
-2. Round 5 fresh reader (the cap), then a verify pass on its fixes; merge on clean.
-3. Build + install main, live shot + recording at 1920 into fleet-briefing/shots/2026-12-04,
+1. Verify pass (fresh reader, dispatched on aafdd6c); then merge when CI is green.
+2. Build + install main, live shot + recording at 1920 into fleet-briefing/shots/2026-12-04,
    README line, report to the orchestrator.
 
 ## Verify
