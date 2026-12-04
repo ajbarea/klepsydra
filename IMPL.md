@@ -8,18 +8,13 @@ Slice: a root-installed PreToolUse guard (`fleet/guard/`: fleet-guard.sh fast pa
 50-fleet-guard.json managed drop-in) refusing raw claude/tray launches, tmux sends and kills on the
 fleet's server, writes to the main checkout and installed copies, and needs-you choices; the same
 matcher gates `ci_watch.py needs-you add`. Doctor line "fleet guard".
-- Done: round 8 fixed (code-review's 10 in 6cebb55; the reader's 6 in this WIP commit: shared git
-  state judged by repo via in_repo/shared_git_write, only `git pull --ff-only origin main`,
-  ~/.gitconfig protected, code paths built in pieces, GIT_VALUED operands, kills_claude,
-  tray end/wrapup/interrupt, tag/notes/symbolic-ref cases). 659 cases pass, 218 mutant texts
-  current, differential 0 let through (seeds 709, 2).
-- BROKEN: `python3 -I fleet/test_ci_watch.py` has 1 failure since this commit (likely the wider
-  FLEET_OR or a test line now read as a choice); fix it first. Then a full `make test-guard`
-  (mutants), `FLEET_PICK=doctor make test-fleet` (ACL case), then round 9.
-- Next: round 9 (fresh reader + /code-review medium) until clean, then one verify pass; PR body
+- Done: rounds 1-9 fixed (a8117c9): 707 cases, 242 mutants, differential and superset 0 let
+  through; latency fast path 2.3 ms median, full check 54 ms. CI: GitGuardian's 2 hits are `pwd`
+  in a program-name list (false positive on 9ef9ee1; not a required check).
+- Next: round 10 (reader + /code-review medium) until clean, then one verify pass; PR body
   (results, latency, corpus, #287 reuse, decided scope); merge; on main turn this section into a
   Last landed line, then `git pull --ff-only origin main`, `fleet install`, live check, root
-  command to Heph (Heph must also learn the explicit pull form).
+  command to Heph (Heph must also learn the explicit pull form: a bare pull is refused).
 - Verify: `make test-guard`, `python3 -I fleet/test_ci_watch.py`, `FLEET_PICK=doctor make test-fleet`.
 
 ## Last landed (12-03)
