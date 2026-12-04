@@ -977,6 +977,28 @@ class Harness(unittest.TestCase):
             if not takes_slot:
                 self.assertEqual(c.get("paths"), ["**"], f"check {c['id']} takes no heavy slot, so it runs on any change")
 
+    def test_the_shellcheck_check_reaches_every_file_make_shellcheck_reads(self):
+        """Each SHELL_FILES glob in the Makefile (the files CI's Shell lint checks) is a path of
+        the shellcheck check, so a change to any of them runs it (#709 added fleet/guard/*.sh)."""
+        import re
+        import tomllib
+
+        root = HERE.parent
+        words = re.search(r"^SHELL_FILES = (.*)$", (root / "Makefile").read_text(), re.M).group(1).split()
+        self.assertIn("fleet/guard/*.sh", words)
+        sc = next(c for c in tomllib.loads((root / "ci-gate.toml").read_text())["check"] if c["id"] == "shellcheck")
+        for w in words:
+            self.assertIn(w, sc["paths"], f"make shellcheck reads {w}, outside the shellcheck check's paths")
+
+    def test_ci_and_the_gate_pick_the_guard_suite_from_one_pattern(self):
+        """CI's guard step and scripts/ci-gate-guard.sh both read fleet/guard/full-suite-paths.re,
+        so the gate runs the whole guard suite exactly where CI does."""
+        root = HERE.parent
+        flag = "grep -qE -f fleet/guard/full-suite-paths.re"
+        self.assertIn(flag, (root / ".github/workflows/ci.yml").read_text())
+        self.assertIn(flag, (root / "scripts/ci-gate-guard.sh").read_text())
+        self.assertTrue((root / "fleet/guard/full-suite-paths.re").read_text().strip())
+
     def test_what_the_rust_code_compiles_in_reaches_the_cargo_checks(self):
         """Every file a Rust source pulls in at compile time (include_str!, include_bytes!) is under
         the paths of each cargo check, so a change to it runs clippy and the tests."""

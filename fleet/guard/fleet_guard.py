@@ -1,0 +1,3291 @@
+"""fleet_guard.py: what the fleet guard refuses (#709, #705). fleet-guard.sh runs
+it on a hook payload when the payload names one of its triggers.
+
+Reads one PreToolUse payload (JSON) on stdin and prints nothing to allow, or one
+deny line of JSON. Refuses, in every session:
+  launch     an interactive `claude` started from a tool call (workers start
+             through fleet/launch.sh, which holds the worker cap); `claude -p`,
+             `--version`, `mcp`, `plugin` and the other subcommands pass
+  tray       the tray launcher's `klepsydra-launch.sh new`
+  send       a tmux command that types into, or runs commands on, the fleet's
+             tmux server (socket "klepsydra"): send-keys, paste-buffer, run-shell
+             and kin, by name, alias or prefix; `tmux -L NAME` with a server of
+             one's own passes
+  protected  a write to the main checkout (it only follows main; its
+             .claude/worktrees apart) or to an installed copy (the state
+             folder's links, ~/.local/bin/fleet, ~/.claude/klepsydra-*), a
+             destructive command on a folder holding them, a program that may
+             write run in the main checkout, or a git or gh command that changes
+             it (`git pull --ff-only origin main` passes)
+  needs-you  a line added to needs-you.md that offers AJ a choice the fleet can
+             settle (choice_ask)
+  malformed  a payload it cannot read
+
+It does not model bash: it splits the command at every place bash could start
+a command and over-approximates. A quoted string, a heredoc body or a comment
+counts as text only where bash certainly reads it as text (an argument of a
+program that runs nothing, NO_EXEC); everywhere else its content is read as a
+command too. A command it cannot split is read as code throughout.
+fleet/guard/test_differential.py checks this against bash running generated
+commands, through this check and through fleet-guard.sh.
+Out of reach of a text check, and so out of scope: a word spliced together
+at run time from output the command does not hold (a file's text, a command's
+output, a $@; echo, printf and : output is folded in), a variable filled outside the
+command, an encoding, a script file written first, and a link or copy made to
+give a folder or a program another name. The guard holds the commands agents
+write to do a job; a session working to disguise a refused command is a
+different threat, met by running it as another user.
+Run: python3 -I -S fleet_guard.py [--home DIR] < payload
+"""
+
+import fnmatch
+import glob
+import json
+import os
+import pwd
+import re
+import shlex
+import sys
+
+FLEET_SOCKET = "klepsydra"
+END = " Do not rephrase the command to get past this check."
+
+# tmux's command table (name, alias), as `tmux list-commands` prints it: a word
+# resolves to the command of that name or alias, else to the one command it is
+# a prefix of.
+TMUX_COMMANDS = """attach-session attach;bind-key bind;break-pane breakp;capture-pane capturep;
+choose-buffer;choose-client;choose-tree;clear-history clearhist;clear-prompt-history clearphist;
+clock-mode;command-prompt;confirm-before confirm;copy-mode;customize-mode;delete-buffer deleteb;
+detach-client detach;display-menu menu;display-message display;display-popup popup;
+display-panes displayp;find-window findw;has-session has;if-shell if;join-pane joinp;
+kill-pane killp;kill-server;kill-session;kill-window killw;last-pane lastp;last-window last;
+link-window linkw;list-buffers lsb;list-clients lsc;list-commands lscm;list-keys lsk;
+list-panes lsp;list-sessions ls;list-windows lsw;load-buffer loadb;lock-client lockc;
+lock-server lock;lock-session locks;move-pane movep;move-window movew;new-session new;
+new-window neww;next-layout nextl;next-window next;paste-buffer pasteb;pipe-pane pipep;
+previous-layout prevl;previous-window prev;refresh-client refresh;rename-session rename;
+rename-window renamew;resize-pane resizep;resize-window resizew;respawn-pane respawnp;
+respawn-window respawnw;rotate-window rotatew;run-shell run;save-buffer saveb;
+select-layout selectl;select-pane selectp;select-window selectw;send-keys send;send-prefix;
+server-access;set-buffer setb;set-environment setenv;set-hook;set-option set;
+set-window-option setw;show-buffer showb;show-environment showenv;show-hooks;
+show-messages showmsgs;show-options show;show-prompt-history showphist;
+show-window-options showw;source-file source;split-window splitw;start-server start;
+suspend-client suspendc;swap-pane swapp;swap-window swapw;switch-client switchc;
+unbind-key unbind;unlink-window unlinkw;wait-for wait"""
+TMUX_TABLE = [tuple(e.split()) for e in TMUX_COMMANDS.replace("\n", "").split(";")]
+TMUX_NAMES = {n: e[0] for e in TMUX_TABLE for n in e}  # a name or alias: the command
+# Commands that type into a pane, run commands, or restart, kill or replace a
+# pane's program (fleet send and fleet close are the fleet's own ways).
+TMUX_REFUSED = {
+    "send-keys", "paste-buffer", "run-shell", "if-shell", "source-file", "command-prompt",
+    "confirm-before", "display-popup", "display-menu", "respawn-pane", "respawn-window",
+    "set-hook", "bind-key", "pipe-pane", "kill-pane", "kill-window", "kill-session", "kill-server",
+}  # fmt: skip
+# All a session may run on the fleet's server (tmux -L klepsydra, -S, t, and a
+# bare tmux, which in an agent's pane reaches it through $TMUX): reads, and a new
+# window or session of its own (no -k), whose command is read as any other.
+# Anything else there moves, types into or reconfigures what the agents run in.
+TMUX_READ = {
+    "list-buffers", "list-clients", "list-commands", "list-keys", "list-panes", "list-sessions", "list-windows",
+    "display-message", "capture-pane", "has-session", "show-buffer", "show-environment", "show-hooks",
+    "show-messages", "show-options", "show-prompt-history", "show-window-options", "new-window", "new-session",
+}  # fmt: skip
+# Commands whose -k kills the pane or window already at the target.
+TMUX_K_KILLS = {"new-window", "move-window", "link-window", "unlink-window", "respawn-pane", "respawn-window"}
+# Names that mean tmux wherever they stand: the full names and the aliases no
+# shell or everyday word shares (source, bind, send, menu, confirm do).
+TMUX_SEND_WORDS = set(TMUX_REFUSED) | {"pasteb", "respawnp", "respawnw", "pipep"}
+
+# Programs that run nothing they are given: their arguments are text.
+NO_EXEC = {
+    "grep", "egrep", "fgrep", "rg", "ag", "pgrep", "pkill", "ps", "pidof", "cat", "tac", "head",
+    "tail", "less", "more", "wc", "jq", "yq", "ls", "tree", "stat", "file", "du", "df", "echo",
+    "printf", "diff", "cmp", "comm", "sort", "uniq", "cut", "tr", "column", "nl", "fold", "fmt",
+    "basename", "dirname", "realpath", "readlink", "test", "[", "[[", "true", "false", "which",
+    "whereis", "type", "date", "sleep", "cd", "pushd", "popd", "pwd", "mkdir", "touch", "rm",
+    "rmdir", "cp", "mv", "ln", "chmod", "chown", "kill", "tee", "curl", "wget", "md5sum",
+    "sha256sum", "sha1sum", "base64", "xxd", "od", "hexdump", "strings", "tput", "read",
+    "export", "declare", "local", "readonly", "unset", "set", "shopt", "wait", "exit", "return",
+    "break", "continue", "shift", "journalctl", "id", "whoami", "hostname", "uname", "env_list",
+}  # fmt: skip
+# Options that make a NO_EXEC program run a command.
+EXEC_OPTS = {
+    "rg": ("--pre",),
+    "sort": ("--compress-program",),
+    "less": ("--lesskey-src",),
+}
+# Builtins that evaluate an array subscript in a word (and run a $(...) there).
+SUBSCRIPT_EVAL = {"test", "[", "[[", "printf", "read", "declare", "local", "export", "readonly", "unset", "let", "typeset", "wait", "shift", "return", "exit"}
+# Of those, the ones that write no file either.
+NO_WRITE = {
+    "grep", "egrep", "fgrep", "rg", "ag", "pgrep", "ps", "pidof", "cat", "tac", "head", "tail",
+    "wc", "jq", "ls", "stat", "file", "du", "df", "echo", "printf",
+    "diff", "cmp", "comm", "cut", "tr", "column", "nl", "fold", "fmt",
+    "basename", "dirname", "realpath", "readlink", "test", "[", "[[", "true", "false", "which",
+    "whereis", "type", "date", "sleep", "cd", "pushd", "popd", "pwd", "md5sum", "sha256sum",
+    "sha1sum", "base64", "od", "hexdump", "strings", "id", "whoami", "seq", "yes", "nproc", "free",
+    "uptime", "uname", "hostname", "printenv", "expr", "bc", "numfmt", "systemctl", "journalctl",
+    "pgrep", "lsof", "ss", "ip", "getent", "locale", "tty", "groups", "md5sum", "cksum", "b2sum",
+}  # fmt: skip
+# Programs that run shell commands they read (stdin, a file, their arguments):
+# with one in a command, no argument anywhere in it is plain text.
+RUNNERS = {
+    "bash", "sh", "dash", "zsh", "ksh", "fish", "busybox", "eval", "source", ".", "xargs",
+    "parallel", "ssh", "at", "batch", "crontab", "wsl", "wsl.exe", "su",
+}  # fmt: skip
+# Interpreters of another language: their code is searched as text, not read
+# as shell (python3 - <<EOF holds Python).
+CODE = re.compile(r"^(python[0-9.]*|pypy[0-9.]*|node|nodejs|deno|bun|perl[0-9.]*|ruby[0-9.]*|irb|jruby|php[0-9.]*|lua[0-9.]*|tclsh[0-9.]*|wish[0-9.]*|expect|Rscript|awk|gawk|mawk|nawk)$")
+# Wrapper options that take the next word as their value (env -u NAME).
+WRAPPER_VALUED = {"-u", "--unset", "-C", "--chdir", "-s", "--signal", "-k", "--kill-after", "-n", "--adjustment", "--with", "-p", "--python", "-f", "--format", "-o", "--output"}
+# Words that run the next word as the program (timeout 5 python3 ...).
+WRAPPERS = {"flock", "sudo", "doas", "unbuffer", "xvfb-run", "timeout", "env", "nice", "ionice", "nohup", "setsid", "stdbuf", "command", "exec", "time", "chrt", "taskset", "uv", "uvx"}
+KEYWORDS = {
+    "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "in", "case",
+    "esac", "function", "select", "time", "!", "{", "}", "]]", "coproc",
+}  # fmt: skip
+# Programs that write or delete files, or change a checkout: checked wherever
+# one stands in a command (xargs git checkout, flock rm -rf).
+WRITERS = {
+    "git", "rm", "rmdir", "mv", "rsync", "chmod", "chown", "chgrp", "ln", "unlink", "shred", "truncate",
+    "cp", "tar", "unzip", "cpio", "patch", "install", "find", "sed", "tee", "dd", "perl", "awk", "sort",
+    "uniq", "curl", "wget", "make",
+}  # fmt: skip
+# Destructive programs: one naming a folder that holds a protected path is refused.
+DESTRUCTIVE = {
+    "rm", "rmdir", "mv", "rsync", "chmod", "chown", "chgrp", "ln", "unlink", "shred",
+    "truncate", "cp", "tar", "unzip", "cpio", "patch", "install", "find",
+}  # fmt: skip
+GIT_READ = {
+    "blame", "diff", "grep", "log", "ls-files", "rev-list", "rev-parse", "show", "status",
+    "describe", "cat-file", "for-each-ref", "merge-base", "shortlog", "name-rev",
+    "check-ignore", "ls-remote", "version", "help", "fetch", "add", "commit", "push", "branch",
+    "tag", "remote", "worktree", "reflog", "config", "notes", "range-diff", "format-patch",
+    "ls-tree", "show-ref", "show-branch", "whatchanged", "count-objects", "init", "clone", "archive",
+    "diff-tree", "diff-index", "diff-files", "cherry", "verify-commit", "check-attr",
+}  # fmt: skip
+# Of GIT_READ, the subcommands that write files (outside the main checkout's tree).
+GIT_WRITES = {"config", "worktree", "notes", "branch", "tag", "remote", "clone", "init", "archive", "format-patch"}
+# Of GIT_READ, the subcommands that run no command given to them.
+GIT_NO_EXEC = GIT_READ - {"config", "worktree"} | {
+    "checkout", "switch", "pull", "merge", "reset", "restore", "stash", "clone", "init", "mv",
+    "rm", "cherry-pick", "revert", "apply", "am", "clean",
+}  # fmt: skip
+CLAUDE_OK_SUB = {
+    "agents", "auth", "auto-mode", "doctor", "import", "install", "logs", "mcp", "plugin",
+    "plugins", "purge", "setup-token", "stop", "kill", "rm", "update", "upgrade",
+    "--version", "-v", "--help", "-h",
+}  # fmt: skip
+FIND_ACTIONS = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fls", "-fprint0"}
+SED_READ = re.compile(r"^(?:[0-9$]+(?:,[0-9$]+)?p|/[^/]*/p|s(.)(?:(?!\1).)*\1(?:(?!\1).)*\1[gpI0-9]*)$")
+# What a substitution leaves in a word: an expansion whose value is unknown,
+# which never reads as a substitution again.
+SUBST = "$\x01"
+ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=")
+
+
+class Seg:
+    """One simple command: its words (quotes removed), the inner text of its
+    quoted parts, its heredoc bodies, its redirect targets, and where a
+    command substitution that made it sits (parent segment, word index)."""
+
+    def __init__(self, parent=None):
+        self.words, self.strings, self.bodies, self.redirs = [], [], [], []
+        self.subst_words = set()  # indexes of words holding a substitution
+        self.glob_words = set()  # indexes of words with an unquoted * ? [ or {
+        self.parent = parent
+        self.paren = 0  # inside ( ): its cd moves no later command
+        self.sep = ""  # the operator before it: "", ";", "\n", "&&", "||", "|", "&", "(", ")"
+        self.before_c = None  # the folders before a git -C
+        self.pattern = False  # a case pattern
+        self.piped = False  # in a pipeline or backgrounded: a subshell too
+        self.herestring = -1  # the index of a <<< word: the command reads it on stdin
+
+
+class Lexer:
+    """Splits a command into Segs wherever bash could start a command. ok is
+    False when the text ends inside a quote, substitution or heredoc."""
+
+    def __init__(self, s):
+        self.s, self.segs, self.ok = s, [], True
+
+    def run(self):
+        i = self.parse(0, None, None)
+        while i < len(self.s):  # a stray ")" at the top: go on after it
+            i = self.parse(i + 1, None, None)
+        return self.segs
+
+    def parse(self, i, close, parent):
+        s, n = self.s, len(self.s)
+        st = {"seg": Seg(parent), "word": [], "has": False, "redir": None}
+        self.segs.append(st["seg"])
+        pending = []  # heredocs: [delim, strip_tabs, quoted, seg]
+        st["depth"] = 0
+
+        def endword():
+            if st["has"]:
+                w = "".join(st["word"])
+                if st["redir"] is not None:
+                    op = st["redir"]
+                    if op in ("<<", "<<-"):
+                        pending.append([w, op == "<<-", st["quoted"], st["seg"]])
+                    else:
+                        st["seg"].redirs.append((op, w))
+                    st["redir"] = None
+                else:
+                    if not st["quoted"] and st["seg"].words[:1] == ["case"] and len(st["seg"].words) == 2 and w == "in":
+                        st["case"] = "pattern"  # case WORD in: patterns until a )
+                    if not st["quoted"] and w == "esac":
+                        st["case"] = None
+                    if st.get("subst"):
+                        st["seg"].subst_words.add(len(st["seg"].words))
+                    if st.get("glob"):
+                        st["seg"].glob_words.add(len(st["seg"].words))
+                    st["seg"].words.append(w)
+            st["word"], st["has"], st["quoted"], st["subst"], st["glob"] = [], False, False, False, False
+
+        def endseg(op):
+            endword()
+            st["seg"] = Seg(parent)
+            st["seg"].paren, st["seg"].sep = st["depth"], op
+            self.segs.append(st["seg"])
+
+        def here():  # (segment, index) of the word being built
+            return (st["seg"], -1 if st["redir"] is not None else len(st["seg"].words))
+
+        st["quoted"] = st["subst"] = False
+        while i < n:
+            c = s[i]
+            if c in " \t":
+                endword()
+                i += 1
+            elif c == "\n":
+                endseg("\n")
+                i = self.heredocs(i + 1, pending)
+                pending = []
+            elif c == "#" and not st["has"]:
+                while i < n and s[i] != "\n":
+                    i += 1
+            elif c == "\\":
+                if i + 1 < n and s[i + 1] == "\n":
+                    i += 2
+                else:
+                    st["word"].append(s[i + 1] if i + 1 < n else "")
+                    st["has"] = st["quoted"] = True
+                    i += 2
+            elif c == "'":
+                j = s.find("'", i + 1)
+                if j < 0:
+                    self.ok = False
+                    j = n
+                st["word"].append(s[i + 1 : j])
+                st["seg"].strings.append(s[i + 1 : j])
+                st["has"] = st["quoted"] = True
+                i = j + 1
+            elif c == '"':
+                i = self.dquote(i + 1, st, here)
+            elif c == "`":
+                i = self.backtick(i + 1, here())
+                st["word"].append(SUBST)
+                st["has"] = st["subst"] = True
+            elif c == "$" and s.startswith("$((", i) and self.arith_end(i + 3) is not None:
+                j = self.arith_end(i + 3)
+                self.expansions(s[i + 3 : j], here())
+                st["word"].append("0")  # a number
+                st["has"] = True
+                i = j + 2
+            elif c == "$" and i + 1 < n and s[i + 1] == "(":
+                i = self.parse(i + 2, ")", here())
+                st["word"].append(SUBST)
+                st["has"] = st["subst"] = True
+            elif c == "$" and i + 1 < n and s[i + 1] == "{":
+                i = self.brace(i + 2, st, here)
+            elif c == "$" and i + 1 < n and s[i + 1] == "'":
+                i = self.ansi(i + 2, st)
+            elif c == "$" and i + 1 < n and s[i + 1] == '"':
+                i = self.dquote(i + 2, st, here)
+            elif c in "<>" and i + 1 < n and s[i + 1] == "(":
+                endword()
+                i = self.parse(i + 2, ")", (st["seg"], -1))
+            elif c in "<>" or (c == "&" and i + 1 < n and s[i + 1] == ">"):
+                w = "".join(st["word"])
+                if st["has"] and not (w.isdigit() and not st["quoted"]) and not re.fullmatch(r"\{[A-Za-z_]\w*\}", w):
+                    endword()
+                st["word"], st["has"] = [], False
+                m = re.match(r"<<<|<<-|<<|<>|<&|>>|>&|>\||&>>|&>|<|>", s[i:])
+                op = m.group(0)
+                i += len(op)
+                if op == "<<<":
+                    st["seg"].herestring = len(st["seg"].words)
+                    continue  # the next word is a here-string: an ordinary word
+                st["redir"] = op
+            elif c in ";|&":
+                op = s[i : i + 2] if s[i : i + 2] in ("&&", "||", ";;", "|&") else c
+                if op == "|" and st.get("case") == "pattern":
+                    endword()  # a | between case patterns is no pipe
+                    i += 1
+                    continue
+                if op == ";;" and st.get("case"):
+                    st["case"] = "pattern"  # the next case pattern
+                prev = st["seg"]
+                endseg(op)
+                if op in ("|", "|&", "&"):
+                    prev.piped = True
+                    st["seg"].piped = op != "&"
+                i += len(op)
+            elif c == "(":
+                st["depth"] += 1
+                endseg("(")
+                i += 1
+            elif c == ")" and st.get("case") == "pattern":
+                st["seg"].pattern = True  # a case pattern, not a command
+                st["case"] = "body"
+                endseg(")")
+                i += 1
+            elif c == ")":
+                if close == ")" and st["depth"] == 0:
+                    endseg(")")
+                    self.heredocs_unclosed(pending)
+                    return i + 1
+                st["depth"] -= 1 if st["depth"] else 0
+                endseg(")")
+                i += 1
+            else:
+                st["word"].append(c)
+                st["has"] = True
+                st["glob"] = st.get("glob") or c in "*?[{"
+                i += 1
+        endword()
+        if close is not None or st["redir"] is not None:
+            self.ok = False
+        self.heredocs_unclosed(pending)
+        return i
+
+    def arith_end(self, i):
+        """Where the $(( )) opened before I closes (the index of its "))"), or
+        None when the text is a $( ( ) ) subshell instead."""
+        s, depth = self.s, 0
+        while i < len(s):
+            c = s[i]
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                if depth == 0:
+                    return i if s.startswith("))", i) else None
+                depth -= 1
+            elif c in "'\"`;&|\n":
+                return None  # quotes or a command separator: not arithmetic
+            i += 1
+        return None
+
+    def heredocs_unclosed(self, pending):
+        if pending:  # a heredoc whose body never started: bash reads it from what follows
+            self.ok = False
+
+    def heredocs(self, i, pending):
+        s, n = self.s, len(self.s)
+        for delim, strip, quoted, seg in pending:
+            body = []
+            while True:
+                if i >= n:
+                    break  # bash takes the rest as the body, with a warning
+                j = s.find("\n", i)
+                j = n if j < 0 else j
+                line = s[i:j]
+                i = j + 1
+                if (line.lstrip("\t") if strip else line) == delim:
+                    break
+                body.append(line)
+            text = "\n".join(body)
+            if not quoted:
+                self.expansions(text, (seg, -1))
+                text = unescape_dq(text)  # what a shell reading the body gets
+            seg.bodies.append(text)
+        return min(i, n)
+
+    def expansions(self, text, where):
+        """The command substitutions in TEXT, which bash expands (an unquoted
+        heredoc's body, a ${...} word): each becomes segments."""
+        sub = Lexer(text)
+        k, m = 0, len(text)
+        while k < m:
+            c = text[k]
+            if c == "\\":
+                k += 2
+            elif c == "$" and k + 1 < m and text[k + 1] == "(":
+                k = sub.parse(k + 2, ")", where)
+            elif c == "`":
+                k = sub.backtick(k + 1, where)
+            else:
+                k += 1
+        self.segs.extend(sub.segs)
+        self.ok = self.ok and sub.ok
+
+    def dquote(self, i, st, here):
+        s, n = self.s, len(self.s)
+        k0 = len(st["word"])
+        while i < n and s[i] != '"':
+            c = s[i]
+            if c == "\\" and i + 1 < n:
+                if s[i + 1] != "\n":
+                    st["word"].append(s[i + 1] if s[i + 1] in '$`"\\' else s[i : i + 2])
+                i += 2
+            elif c == "$" and i + 1 < n and s[i + 1] == "(":
+                i = self.parse(i + 2, ")", here())
+                st["word"].append(SUBST)
+                st["subst"] = True
+            elif c == "$" and i + 1 < n and s[i + 1] == "{":
+                i = self.brace(i + 2, st, here)
+            elif c == "`":
+                i = self.backtick(i + 1, here())
+                st["word"].append(SUBST)
+                st["subst"] = True
+            else:
+                st["word"].append(c)
+                i += 1
+        if i >= n:
+            self.ok = False
+        # The string's value, as a command reading it would get it.
+        st["seg"].strings.append("".join(st["word"][k0:]))
+        st["has"] = st["quoted"] = True
+        return i + 1
+
+    def brace(self, i, st, here):
+        """${...}: kept in the word as written; substitutions inside it run."""
+        s, n = self.s, len(self.s)
+        depth, j = 1, i
+        while j < n and depth:
+            if s[j] == "\\":
+                j += 2
+                continue
+            if s[j] == "{":
+                depth += 1
+            elif s[j] == "}":
+                depth -= 1
+            j += 1
+        if depth:
+            self.ok = False
+        inner = s[i : j - 1] if not depth else s[i:]
+        st["word"].append("${" + inner + "}")
+        st["has"] = True
+        self.expansions(inner, here())
+        # A default value can be text that becomes a word: read it as a command too.
+        m = re.match(r"^[A-Za-z_0-9#!@*?$-]+(?::?[-=+?])(.*)$", inner, re.S)
+        if m:
+            sub = Lexer(m.group(1))
+            sub.run()
+            for seg in sub.segs:
+                seg.parent = seg.parent or here()
+            self.segs.extend(sub.segs)
+        return j
+
+    def ansi(self, i, st):
+        s, n = self.s, len(self.s)
+        j = i
+        while j < n and s[j] != "'":
+            j += 2 if s[j] == "\\" else 1
+        if j >= n:
+            self.ok = False
+        raw = s[i:j]
+        text = decode_ansi(raw)
+        if text is None:
+            text, self.ok = raw, False
+        st["word"].append(text)
+        st["seg"].strings.append(text)
+        st["has"] = st["quoted"] = True
+        return j + 1
+
+    def backtick(self, i, where):
+        s, n = self.s, len(self.s)
+        j, inner = i, []
+        while j < n and s[j] != "`":
+            if s[j] == "\\" and j + 1 < n and s[j + 1] in "`$\\":
+                inner.append(s[j + 1])
+                j += 2
+            else:
+                inner.append(s[j])
+                j += 1
+        if j >= n:
+            self.ok = False
+        sub = Lexer("".join(inner))
+        sub.parse(0, None, where)
+        self.segs.extend(sub.segs)
+        self.ok = self.ok and sub.ok
+        return j + 1
+
+
+def unescape_dq(text):
+    r"""TEXT as bash passes on a double-quoted string or an unquoted heredoc's
+    body: \` \$ \\ (and \" in quotes) lose the backslash, \<newline> joins."""
+    return re.sub(r'\\([$`"\\\n])', lambda m: "" if m.group(1) == "\n" else m.group(1), text)
+
+
+def decode_ansi(raw):
+    """The text of a $'...' body, or None when an escape cannot be decoded."""
+    try:
+        return re.sub(r"\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c.|.)", _ansi_escape, raw, flags=re.S)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _ansi_escape(m):
+    e = m.group(1)
+    simple = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b",
+              "f": "\f", "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}  # fmt: skip
+    if e[0] in "xuU" and len(e) > 1:
+        return chr(int(e[1:], 16))
+    if e[0] in "01234567":
+        return chr(int(e, 8) & 0xFF)
+    if e[0] == "c" and len(e) == 2:
+        return chr(ord(e[1]) & 0x1F)
+    return simple.get(e, "\\" + e)
+
+
+def base(w):
+    return os.path.basename(w.rstrip("/")) if "/" in w else w
+
+
+def claude_word(w):
+    w = w.lstrip("!")  # a git alias value: !cmd runs cmd
+    if base(w) in ("claude", "claude.exe"):
+        return True
+    if re.search(r"/claude/versions/[^/]+$|@anthropic-ai/claude-code/[^/]*\.[cm]?js$", w):
+        return True
+    # A word with an expansion in it: any piece of it may be the program.
+    return "$" in w and not re.search(r"\s", w) and "claude" in re.split(r"[^A-Za-z0-9_.-]+", w)
+
+
+def is_print(w):
+    return w in ("-p", "--print") or w.startswith("--print=")
+
+
+class Ctx:
+    def __init__(self, home, cwd):
+        self.home = home
+        self.cwd = cwd or home
+        self.checkout = os.path.join(home, "ajsoftworks", "klepsydra")
+        self.protected = [os.path.join(self.checkout, "fleet"), os.path.join(self.checkout, "hooks")]
+        self.worktrees = os.path.join(self.checkout, ".claude", "worktrees")
+        self.state = os.path.join(home, ".local", "state", "fleet-orchestrator")
+        self.findings = []
+        self.seen = [self.cwd]  # every folder a command has been in (for $OLDPWD, ~-)
+        self.all_words = []  # every word of the command being read (xargs's input may be any)
+        self.env_names = set()  # every variable the command sets or unsets, nested shells too
+        self.filled = {}  # NAME -> the words of the $(...) that filled it
+        self.functions = set()  # functions the command defines
+
+    def deny(self, kind, reason):
+        self.findings.append((kind, reason))
+
+
+def program_index(words):
+    """The index of a segment's program: past keywords and assignments."""
+    if words[:1] and words[0] in ("for", "select", "case"):
+        return len(words)  # a word list or a case word: no program
+    i = 0
+    while i < len(words) and (words[i] in KEYWORDS or ASSIGN.match(words[i])):
+        i += 1
+    return i
+
+
+def has_flag(rest, opts):
+    """Whether REST holds one of OPTS exactly: a short option alone, a long one
+    (or a prefix of four or more characters), alone or with =value. For the
+    allow side, where has_opt's cluster reading would over-match."""
+    for x in rest:
+        if x == "--":
+            return False
+        key = x.split("=", 1)[0]
+        for o in opts:
+            if key == o or (o.startswith("--") and key.startswith("--") and len(key) >= 4 and o.startswith(key)):
+                return True
+    return False
+
+
+def has_opt(rest, opts):
+    """Whether REST holds one of OPTS as getopt and git parse them: a long
+    option or any prefix of it of four or more characters, alone or with
+    =value; a short option alone, with its value attached, or in a cluster of
+    short options (sort -uo FILE, git grep -nOcmd). Stops at --."""
+    for x in rest:
+        if x == "--":
+            return False
+        key = x.split("=", 1)[0]
+        for o in opts:
+            if o.startswith("--"):
+                if key.startswith("--") and len(key) >= 4 and o.startswith(key):
+                    return True
+            elif x.startswith("-") and not x.startswith("--") and o[1] in x[1:]:
+                return True
+    return False
+
+
+def kind_of(seg, prog_i):
+    """'no-exec' when the program runs none of its arguments, else 'exec'.
+    A program counts as no-exec only with none of the options that make it run
+    a command (EXEC_OPTS); a builtin that evaluates an array subscript runs a
+    $(...) inside one, quoted or not (test -v 'a[$(x)]')."""
+    w = seg.words
+    if prog_i >= len(w):
+        return "no-exec"
+    p = base(w[prog_i])
+    rest = w[prog_i + 1 :]
+    if p in SUBSCRIPT_EVAL and any("[" in x and ("$(" in x or "`" in x) for x in rest):
+        return "exec"
+    if p in EXEC_OPTS and has_opt(rest, EXEC_OPTS[p]):
+        return "exec"
+    if p == "git":
+        sub = git_sub(rest)
+        if sub == "clone" and "-u" in rest:
+            return "exec"  # clone -u is --upload-pack
+        if has_opt(rest, ("--upload-pack", "--receive-pack", "--exec", "--ext-diff")):
+            return "exec"
+        if sub == "grep" and has_opt(rest, ("-O", "--open-files-in-pager")):
+            return "exec"
+        return "no-exec" if sub in GIT_NO_EXEC and not any(x in ("-c", "--config-env") or x.startswith("--config-env") for x in rest) else "exec"
+    if p == "gh":
+        return "exec" if set(rest) & {"alias", "extension", "ext", "codespace", "cs"} else "no-exec"
+    if p == "command":
+        return "no-exec" if rest[:1] in (["-v"], ["-V"]) else "exec"
+    if p == "fleet":
+        return "exec" if rest[:1] == ["heavy"] else "no-exec"
+    if p == "find":
+        return "exec" if set(rest) & FIND_ACTIONS else "no-exec"
+    return "no-exec" if p in NO_EXEC else "exec"
+
+
+# Options of git subcommands that take the next word as their value.
+GIT_VALUED = {
+    "worktree": {"-b", "-B", "--reason"},
+    "config": {"--type", "-t", "--default", "-f", "--file", "--blob", "--comment", "--value"},
+    "clone": {"--depth", "-b", "--branch", "-o", "--origin", "-c", "--config", "--reference", "--reference-if-able",
+              "--separate-git-dir", "--template", "-j", "--jobs", "--filter", "-u", "--upload-pack", "--shallow-since",
+              "--shallow-exclude", "--bundle-uri", "--server-option", "--revision"},
+}  # fmt: skip
+
+
+def git_operands(sub, after):
+    """git SUB's operands in AFTER: its words that are no option and no
+    option's value."""
+    out, skip = [], False
+    for x in after:
+        if skip:
+            skip = False
+        elif x.startswith("-"):
+            skip = x in GIT_VALUED.get(sub, ())
+        else:
+            out.append(x)
+    return out
+
+
+# git's global options (git.c): those that take the next word as their value,
+# and those that take none. Any other before the subcommand is unknown.
+GIT_GLOBAL_VALUED = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source",
+                     "--shallow-file", "--super-prefix", "--exec-path", "--list-cmds"}  # fmt: skip
+GIT_GLOBAL_FLAGS = {"-v", "--version", "-h", "--help", "--html-path", "--man-path", "--info-path", "-p",
+                    "--paginate", "-P", "--no-pager", "--no-replace-objects", "--no-lazy-fetch",
+                    "--no-optional-locks", "--no-advice", "--bare", "--literal-pathspecs", "--glob-pathspecs",
+                    "--noglob-pathspecs", "--icase-pathspecs", "--exec-path", "--no-literal-pathspecs"}  # fmt: skip
+GIT_UNKNOWN = "?unknown-global-option"
+
+
+def git_split(rest):
+    """The index of git's subcommand in REST (len(REST) when there is none),
+    reading git's global options as git.c does; None when one is unknown."""
+    i = 0
+    while i < len(rest):
+        x = rest[i]
+        if not x.startswith("-"):
+            return i
+        key = x.split("=", 1)[0]
+        if "=" in x and key in GIT_GLOBAL_VALUED:
+            i += 1
+        elif x in GIT_GLOBAL_VALUED and x != "--exec-path":
+            i += 2
+        elif x in GIT_GLOBAL_FLAGS:
+            i += 1
+        else:
+            return None
+    return len(rest)
+
+
+def git_sub(rest):
+    i = git_split(rest)
+    if i is None:
+        return GIT_UNKNOWN
+    return rest[i] if i < len(rest) else ""
+
+
+# git pull options that keep it a fast, non-interactive update from main.
+PULL_OPTS = {"--ff-only", "-q", "--quiet", "-v", "--verbose"}
+# What git may do in the main checkout, which only follows main: read, fetch,
+# branches and worktrees (git worktree add is how work leaves it). No commit,
+# add, push, config or tag: those make main something no PR merged.
+MAIN_GIT_OK = {
+    "blame", "diff", "grep", "log", "ls-files", "rev-list", "rev-parse", "show", "status", "describe",
+    "cat-file", "for-each-ref", "merge-base", "shortlog", "name-rev", "check-ignore", "ls-remote",
+    "version", "help", "fetch", "branch", "remote", "worktree", "reflog", "range-diff", "ls-tree",
+    "show-ref", "show-branch", "whatchanged", "count-objects", "diff-tree", "diff-index", "diff-files",
+    "cherry", "verify-commit", "check-attr", "archive", "format-patch", "var", "check-ref-format",
+    "bundle",
+}  # fmt: skip
+UNKNOWN_DIR = "/:unknown-folder:"  # a folder named by something the guard cannot resolve
+
+
+TEMP_DIR = "/tmp/:new-temp-folder:"  # what $(mktemp -d) makes
+
+
+def subst_output(words):
+    """What a substitution prints when its own words say so (:, true, echo,
+    printf with no conversion or %s), or None."""
+    if not words or words[0] in (":", "true"):
+        return ""
+    if words[0] == "echo":
+        rest = words[1:]
+        while rest and re.fullmatch(r"-[neE]+", rest[0]):
+            rest = rest[1:]
+        return " ".join(rest)
+    if words[0] == "printf" and len(words) > 1:
+        fmt = words[1].replace("\\n", "")
+        if "%" not in fmt:
+            return fmt
+        if fmt in ("%s", "%b"):
+            return "".join(words[2:])
+    return None
+
+
+def fold_word(segs, seg, idx):
+    """The words bash builds from word IDX of SEG when each substitution in it
+    prints its own words (cl`:`aude, $(echo cl)$(echo aude)): none when one
+    prints what the guard cannot know."""
+    kids = [sg for sg in segs if sg.parent is not None and sg.parent[0] is seg and sg.parent[1] == idx]
+    outs = [subst_output(sg.words) for sg in kids]
+    if any(o is None for o in outs):
+        return []
+    parts = seg.words[idx].split(SUBST)
+    holes = len(parts) - 1
+    full = [o for sg, o in zip(kids, outs) if sg.words]
+
+    def fill(vals):
+        return parts[0] + "".join(v + parts[k + 1] for k, v in enumerate(vals))
+
+    out = {parts[0] + "".join(outs) + "".join(parts[1:])}
+    for vals in (outs, full, full + [""] * (holes - len(full))):
+        if len(vals) == holes:
+            out.add(fill(vals))
+    return sorted(out)
+
+
+def subst_words(segs, seg, idx):
+    """The words of the $(...) at word IDX of SEG."""
+    return [w for sg in segs if sg.parent is not None and sg.parent[0] is seg and sg.parent[1] == idx for w in sg.words]
+
+
+def toplevel(folder):
+    """The top of the git checkout or worktree FOLDER stands in."""
+    d = folder
+    while d not in ("/", "") and d != UNKNOWN_DIR:
+        if os.path.lexists(os.path.join(d, ".git")):
+            return d
+        d = os.path.dirname(d)
+    return UNKNOWN_DIR
+
+
+SHALLOW = ("--depth", "--deepen", "--shallow-since", "--shallow-exclude", "--update-shallow", "--unshallow")
+
+
+def main_git_ok(sub, after):
+    """Whether git SUB with arguments AFTER leaves the main checkout following
+    main: reads, a fetch that moves no local branch, branches without a new
+    upstream, worktrees without a forced removal, and read-only forms of
+    remote, config, tag, notes, symbolic-ref."""
+    ops = [x for x in after if not x.startswith("-")]
+    if sub == "fetch":
+        return "--update-head-ok" not in after and not any(":" in x for x in ops) and not has_opt(after, SHALLOW + ("--set-upstream",))
+    if sub == "reflog":
+        return not ops or ops[0] not in ("expire", "delete")
+    if sub == "remote":
+        return not ops or ops[0] in ("show", "get-url", "-v", "prune", "update")
+    if sub == "branch":
+        return not has_opt(after, ("--unset-upstream", "--edit-description", "-u", "--set-upstream-to", "--track", "-f", "--force", "-m", "-M", "-c", "-C"))
+    if sub == "worktree":
+        return not (ops[:1] == ["remove"] and has_opt(after, ("-f", "--force")))
+    if sub == "config":
+        return has_flag(after, ("--get", "--get-all", "--get-regexp", "--list", "-l", "--show-origin"))
+    if sub == "tag":
+        return not ops or has_flag(after, ("-l", "--list", "--contains", "--points-at"))
+    if sub == "notes":
+        return ops[:1] in ([], ["show"], ["list"])
+    if sub == "symbolic-ref":
+        return len(ops) <= 1 and not has_opt(after, ("-d", "--delete"))
+    return sub in MAIN_GIT_OK
+
+
+# Options that run a program in another folder, per program.
+CHDIR_OPTS = {
+    "env": ("-C", "--chdir"), "make": ("-C", "--directory"), "uv": ("--directory", "--project"),
+    "uvx": ("--directory",), "npm": ("--prefix", "-C"), "pnpm": ("-C", "--dir"), "yarn": ("--cwd",),
+    "cargo": ("-C",), "just": ("-d", "--working-directory"),
+}  # fmt: skip
+
+
+def chdir_targets(words, pi, ei):
+    """The folders the options of a segment's programs move it to, in order:
+    each wrapper's (env -C) and the program's own (make -C, uv --directory)."""
+    out = []
+    owner = None
+    for i in range(pi, len(words)):
+        w = words[i]
+        if base(w) in CHDIR_OPTS and (i == pi or i == ei or (i < ei and base(words[i]) in WRAPPERS)):
+            owner = base(w)
+            continue
+        if owner is None:
+            continue
+        opts = CHDIR_OPTS[owner]
+        if w in opts and i + 1 < len(words):
+            out.append(words[i + 1])
+        else:
+            for o in opts:
+                if w.startswith(o + "=") or (len(o) == 2 and w.startswith(o) and len(w) > 2 and not w.startswith("--")):
+                    out.append(w.split("=", 1)[1] if "=" in w else w[2:])
+    return out
+
+
+def resolve_dir(base_dir, target):
+    """The folder TARGET names from BASE_DIR, or UNKNOWN_DIR when it is built at
+    run time ($d from a loop, $(...), xargs's {}, a glob): one resolver for cd,
+    pushd, env -C, make -C and git -C."""
+    if base_dir == UNKNOWN_DIR or not re.fullmatch(r"[^${}*?\[`]+", target) or SUBST in target:
+        return UNKNOWN_DIR
+    return os.path.normpath(os.path.join(base_dir, target))
+
+
+def git_bases(rest, prefix, bases, ctx, env):
+    """The folders a git command acts on: each -C, applied in order, replaces
+    the folder it stands in; --git-dir, --work-tree, GIT_DIR and GIT_WORK_TREE
+    add theirs. A folder named by an expansion the command does not fix ($d
+    from a loop, xargs's {}) is unknown, and counts as the main checkout."""
+    cur, extra, i = list(bases), [], 0
+    end = git_split(rest)
+    if end is None:
+        return [UNKNOWN_DIR]  # an option the guard does not know may hide a -C
+    while i < end:
+        x = rest[i]
+        if x == "-C" and i + 1 < len(rest):
+            v = expand_home(rest[i + 1], ctx, env)
+            cur = [resolve_dir(b, v) for b in cur]  # an unknown one stays UNKNOWN_DIR
+            i += 2
+        elif x in GIT_GLOBAL_VALUED and x != "--exec-path":
+            i += 2
+        else:
+            i += 1
+    for d in git_dirs(rest, prefix, env):
+        d = expand_home(d, ctx, env)
+        if not re.fullmatch(r"[^${}*?\[]+", d):
+            return [UNKNOWN_DIR]
+        extra += [os.path.normpath(os.path.join(b, d)) for b in cur]
+    return folders_of(cur + extra, ctx)
+
+
+def git_dirs(rest, prefix=(), env=None):
+    """The --git-dir and --work-tree folders of a git command (either form), and
+    GIT_DIR / GIT_WORK_TREE set before it or earlier in the command."""
+    out = []
+    for i, x in enumerate(rest):
+        if x in ("--git-dir", "--work-tree") and i + 1 < len(rest):
+            out.append(rest[i + 1])
+        elif x.startswith(("--work-tree=", "--git-dir=")):
+            out.append(x.split("=", 1)[1])
+    for i, x in enumerate(rest):
+        if x == "-c" and i + 1 < len(rest) and rest[i + 1].lower().startswith("core.worktree="):
+            out.append(rest[i + 1].split("=", 1)[1])
+    for x in prefix:
+        if x.startswith(("GIT_DIR=", "GIT_WORK_TREE=")):
+            out.append(x.split("=", 1)[1])
+    out += [v for k, v in (env or {}).items() if k in ("GIT_DIR", "GIT_WORK_TREE")]
+    return out
+
+
+MAX_DIRS = 64
+
+
+def folders_of(folders, ctx):
+    """FOLDERS without repeats. Past MAX_DIRS the command is refused, not cut
+    short: a folder dropped from the list would go unchecked."""
+    out = list(dict.fromkeys(folders))
+    if len(out) > MAX_DIRS:
+        ctx.deny("malformed", f"this command can stand in more than {MAX_DIRS} folders, too many to check. Split it up.")
+    return out[:MAX_DIRS]
+
+
+def effective_index(words, pi):
+    """The index of the program a wrapper runs (timeout 5 python3 x -> 2), or
+    the segment's own."""
+    i = pi
+    while i < len(words) and (
+        base(words[i]) in WRAPPERS
+        or words[i].startswith("-")
+        or re.fullmatch(r"[0-9]+(\.[0-9]+)?[smhd]?", words[i])
+        or ASSIGN.match(words[i])
+        or (words[i] == "run" and i > pi and base(words[i - 1]) in ("uv", "poetry", "pipenv", "pdm", "hatch", "rye"))
+    ):
+        flock = base(words[i]) == "flock"
+        i += 2 if words[i] in WRAPPER_VALUED else 1
+        if flock:  # flock [OPTIONS] LOCKFILE COMMAND: skip to the lock file, past it
+            while i < len(words) and words[i].startswith("-"):
+                i += 1
+            i += 1
+    return i if i < len(words) else pi
+
+
+def effective_program(words, pi):
+    i = effective_index(words, pi)
+    return base(words[i]) if i < len(words) else ""
+
+
+def defined_functions(segs):
+    """The functions SEGS define, as bash parses them: `NAME() {` (a word
+    alone, then an empty pair of parentheses) or `function NAME`, at the top
+    level of the command; text inside a quoted word defines none."""
+    top = [sg for sg in segs if sg.parent is None]
+    out = set()
+    for k, sg in enumerate(top):
+        if sg.words[:1] == ["function"] and len(sg.words) > 1:
+            out.add(sg.words[1])
+        elif len(sg.words) == 1 and k + 2 < len(top) and top[k + 1].sep == "(" and not top[k + 1].words and top[k + 2].sep == ")":
+            out.add(sg.words[0])
+    return {f for f in out if re.fullmatch(r"[A-Za-z_][\w.-]*", f)}
+
+
+def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
+    """Every finding for Bash command CMD, into ctx.findings. START: the folders
+    it may stand in (the call's cwd at the top); ENV: the variables an outer
+    command set. REAL: CMD is a command something runs (the call itself, code a
+    shell or wrapper is given), not a word read as one only to over-approximate."""
+    start = list(start or [ctx.cwd])
+    env = dict(env or {})
+    if real and rdepth > 6:
+        ctx.deny("malformed", "the command nests shells more than six deep, too deep to read. Split it up.")
+        return
+    if depth > 12:
+        scan_flat(cmd, ctx)  # a word read as a command only to over-approximate
+        return
+    lx = Lexer(cmd)
+    segs = [s for s in lx.run() if (s.words or s.redirs or s.bodies) and not s.pattern]
+    check_kills(cmd, ctx)  # at every level: bash -c 'pkill claude', os.system("pkill tmux")
+    stdin_progs = r"((ba|da|z|k|rba)?sh|source|\.|python[0-9.]*|node|perl|ruby|ed|ex)"
+    if real and (
+        re.search(r"(^|[\s;&|(])" + stdin_progs + r"(\s+[^|;&\n<]*)?\s*<\s*<\(", cmd)
+        or re.search(r"\|&?\s*[({][({\s]*" + stdin_progs + r"(\s+-[a-zA-Z]+)*\s*[;)}]", cmd)  # | (sh), | { bash; }
+        or re.search(r">\s*>\(\s*" + stdin_progs + r"(\s+-[a-zA-Z]+)*\s*\)", cmd)  # > >(sh)
+    ):
+        ctx.deny(  # bash < <(base64 -d x): the lexer reads < <(..) as no plain redirect
+            "malformed",
+            "this has a shell or interpreter run commands it reads from a pipe or a process substitution, text the "
+            "guard cannot read. Write "
+            "the commands to a file in a worktree and run bash FILE, or run them directly.",
+        )
+    if not lx.ok and re.search(r"\$'|\\\n|\$\{|\\x[0-9A-Fa-f]|\\[0-7]{3}", cmd):
+        # Unreadable as commands, and holding an expansion or escape that can
+        # spell any word: no reading of it is safe.
+        ctx.deny(
+            "malformed",
+            "this command cannot be split into commands (an open quote, or a case inside $(...)), and it holds a "
+            "$'...', ${...}, escape or line continuation that could spell any word. Split it into simpler commands "
+            "or write it to a script file in a worktree.",
+        )
+        return
+    if not lx.ok:
+        # Ends inside a quote, substitution or heredoc: every word is code.
+        segs = []
+        norm = re.sub(r"\\\n", "", cmd)
+        norm = re.sub(r"\$'((?:[^'\\]|\\.)*)'?", lambda m: decode_ansi(m.group(1)) or m.group(1), norm)
+        # Substitutions that print their own words are folded in, as where the
+        # command splits (c``laude, $(echo cl)aude), beside the text as written.
+        fold = re.sub(r"`\s*(?::|true)?\s*`|\$\(\s*(?::|true)?\s*\)", "", norm)
+        fold = re.sub(r"`\s*(?:echo|printf)\s+([^`;|&()]*?)\s*`|\$\(\s*(?:echo|printf)\s+([^`;|&()]*?)\s*\)", lambda m: m.group(1) or m.group(2) or "", fold)
+        for piece in re.split(r"[;&|()\n`]+|\$\(", re.sub(r"['\"\\]", "", norm + "\n" + fold)):
+            sg = Seg()
+            sg.words = piece.split()
+            segs.append(sg)
+        runner = True
+    else:
+        runner = any(
+            base(s.words[program_index(s.words)]) in RUNNERS for s in segs if program_index(s.words) < len(s.words)
+        )
+    texty = {}
+
+    def text_ok(seg):
+        """Whether SEG's quoted parts and heredoc bodies are only text."""
+        if id(seg) in texty:
+            return texty[id(seg)]
+        pi = program_index(seg.words)
+        ok = not runner and kind_of(seg, pi) == "no-exec"  # a confused lexer set runner
+        if ok and seg.parent is not None:
+            psg, idx = seg.parent
+            if idx == -1:  # in a redirect target or a heredoc body: text if its owner's are
+                ok = text_ok(psg)
+            else:
+                # An argument's output is text; an assignment's value is not
+                # (X=$(echo claude); $X). A program's name is no text: its
+                # segment runs it, so text_ok(psg) is already False.
+                word = psg.words[idx] if idx < len(psg.words) else ""
+                ok = text_ok(psg) and not ASSIGN.match(word)
+        texty[id(seg)] = ok
+        return ok
+
+    # The folders each command may stand in, following cd in order. While the
+    # command is a straight line (commands joined by ; or a newline, no group,
+    # pipeline, || or &&, no if, loop or function), a cd to a folder that exists
+    # moves what follows, and NAME=value sets NAME. After the first bend nothing
+    # is sure: a cd adds its target to the folders possible, and a variable set
+    # there is unknown from then on.
+    cur, where, made, seen, unsure, straight = start, {}, set(), list(start), set(), True
+    cdpath = None
+    chain_from, chained = cur, False  # the folders before this && chain; a cd in it
+    for s in segs:
+        if s.parent is not None and id(s.parent[0]) in where:
+            where[id(s)] = where[id(s.parent[0])]
+            continue
+        w, pi = s.words, program_index(s.words)
+        if s.sep in ("", ";", "\n"):
+            # A new && chain: after a cd inside the last one, either folder.
+            if chained:
+                cur = folders_of(chain_from + cur, ctx)
+            chain_from, chained = cur, False
+        bent = s.paren or s.piped or s.sep in ("||", "|", "&", "(", ")")
+        bent = bent or (w[:1] and (w[0] in KEYWORDS or w[0].endswith("()")))
+        straight = straight and not bent
+        where[id(s)] = cur
+        s.before_c = cur  # before a git -C: check_protected applies -C itself
+        assigns = [x for x in w if ASSIGN.match(x)] if pi >= len(w) or (pi < len(w) and base(w[pi]) in ("export", "declare", "local", "readonly", "typeset")) else []
+        for x in assigns:
+            m = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\+?=(.*)", x, re.S)
+            if not m:
+                continue
+            name = m.group(1)
+            if straight and name not in unsure and SUBST not in x and "+=" not in x[: m.end(1) + 2]:
+                env[name] = expand_home(m.group(2), ctx, env)
+            elif SUBST in x and name not in unsure and "+=" not in x[: m.end(1) + 2]:
+                # NAME=$(...): its value is that command's output; keep the
+                # substitution's words to judge NAME by where it is run.
+                idx = w.index(x)
+                inner = [sg for sg in segs if sg.parent is not None and sg.parent[0] is s and sg.parent[1] == idx]
+                ctx.filled[name] = [wd for sg in inner for wd in sg.words]
+                if ctx.filled[name][:1] == ["mktemp"]:
+                    env[name] = TEMP_DIR  # a new temp folder: no checkout's
+                env.pop(name, None)
+            else:
+                env.pop(name, None)
+                unsure.add(name)
+        if pi >= len(w):
+            continue
+        p = base(w[pi])
+        ei = effective_index(w, pi)
+        # A folder-changing option (env -C, make -C, uv --directory, npm --prefix)
+        # runs the program in that folder: each replaces the last.
+        here_cur = cur
+        for d in chdir_targets(w, pi, ei):
+            here_cur = folders_of([resolve_dir(b, expand_home(d, ctx, env)) for b in here_cur], ctx)
+        if here_cur is not cur:
+            where[id(s)] = s.before_c = here_cur
+        if p in ("cd", "pushd", "popd"):
+            arg = next((x for x in w[pi + 1 :] if not x.startswith("-") or x == "-"), None)
+            if (p == "popd" or arg == "-") and seen == list(start):
+                ctx.deny(
+                    "protected",
+                    f"`{p}{' -' if arg == '-' else ''}` returns to a folder an earlier call left, which the guard cannot "
+                    "see. cd to the folder by name.",
+                )
+                targets = [UNKNOWN_DIR]
+            elif p == "popd" or arg == "-":
+                targets = list(seen)  # OLDPWD or the stack: any folder this command was in
+            elif arg is None:
+                targets = [ctx.home]
+            else:
+                t = expand_home(arg, ctx, env)
+                inner = subst_words(segs, s, w.index(arg)) if SUBST in arg else ctx.filled.get((re.fullmatch(r"\$\{?(\w+)\}?", t) or [None, None])[1], None)
+                if inner is not None and inner[:1] == ["mktemp"]:
+                    targets = [TEMP_DIR]
+                elif inner is not None and inner[:3] == ["git", "rev-parse", "--show-toplevel"]:
+                    targets = [toplevel(b) for b in cur]
+                else:
+                    targets = [resolve_dir(b, t) for b in cur]
+                cdpath = [x.split("=", 1)[1] for x in w[:pi] if x.startswith("CDPATH=")] + ([env["CDPATH"]] if "CDPATH" in env else [])
+                if cdpath and not t.startswith("/"):
+                    # cd searches CDPATH first: any of its folders may hold the target.
+                    targets += [os.path.normpath(os.path.join(expand_home(d, ctx, env), t)) for c in cdpath for d in c.split(":") if d]
+                    cdpath = True
+            sure = straight and not (arg not in (None, "-") and cdpath is True) and s.sep in ("", ";", "\n", "&&") and p != "popd" and arg != "-"
+            if sure and "$" not in "".join(targets) and all(os.path.isdir(t) or t in made or t == TEMP_DIR for t in targets):
+                cur = targets
+                chained = chained or s.sep == "&&"
+            else:
+                cur = cur + targets
+            cur = folders_of(cur, ctx)
+            seen = folders_of(seen + cur, ctx)
+            cdpath = None
+        elif p == "mkdir" or (p == "git" and git_sub(w[pi + 1 :]) in ("worktree", "clone")):
+            # Folders this command makes: a later cd into one moves what follows.
+            ops = [x for x in w[pi + 1 :] if not x.startswith("-") and x not in ("worktree", "add", "clone")]
+            if p == "git" and ops:
+                ops = ops[-1:] if git_sub(w[pi + 1 :]) == "clone" else ops[:1]
+            made |= {os.path.normpath(os.path.join(b, expand_home(x, ctx, env))) for x in ops for b in cur}
+        if p in ("git", "make"):
+            rest = w[pi + 1 :]
+            if p == "git":
+                where[id(s)] = [b for b in git_bases(rest, w[:pi], here_cur, ctx, env) if b != UNKNOWN_DIR] or here_cur
+            else:
+                pass  # make -C is in CHDIR_OPTS
+    ctx.seen = list(dict.fromkeys(ctx.seen + seen))
+    if depth == 0:  # the command's own shell: a quoted value or a child shell defines none here
+        ctx.functions |= defined_functions(lx.segs)
+    if depth == 0:  # the whole command's words: a nested read (a value, a substitution) keeps them
+        ctx.all_words = [w for sg in segs for w in sg.words + [t for _, t in sg.redirs] if not w.startswith("-")]
+    ctx.env_names |= env_names(segs)  # a nested shell's settings count for the git it runs
+    if depth == 0:  # NAME=VALUE anywhere in the text: an outer prefix reaches the git it runs
+        ctx.env_names |= set(re.findall(r"(?<![\w$])(GIT_\w+|HOME|XDG_CONFIG_HOME)=", cmd))
+    names = protected_names(segs, ctx, where, env)
+    if depth == 0 or real:  # at every level a shell runs (bash -c, a heredoc bash reads)
+        check_bash_needs_you(cmd, ctx, segs, where, env, lx.ok)
+
+    for s in segs:
+        pi = program_index(s.words)
+        words = s.words
+        free = text_ok(s)
+        here = where.get(id(s), start)
+        # A value assigned can run later (GIT_EDITOR=claude; X='tmux send ..'; $X),
+        # and so can an option's value given to a program that runs things.
+        for w in words:
+            if ASSIGN.match(w) or (not free and "=" in w):
+                val = w.split("=", 1)[1]
+                val = val[1:] if val.startswith("!") else val  # git -c alias.x='!cmd' runs cmd
+                if val.strip():
+                    analyze(val, ctx, depth + 1, here, env, real=False)
+        if not free:
+            built = [v for k in s.subst_words if k < len(words) for v in fold_word(segs, s, k)]
+            check_tray(words + built, ctx)
+            check_wsl(words + built, ctx)
+            check_claude(words, ctx, env)
+            if built:
+                check_claude(built, ctx, env)
+            # An option's attached value can name the program it runs (git grep -Oclaude).
+            check_claude([w[k:] for w in words[pi + 1 :] if re.fullmatch(r"-[A-Za-z].+", w) for k in range(2, len(w))], ctx, env)
+            check_tmux(s, pi, ctx)
+            if real:
+                check_named_program(words, pi, ctx, env)
+            texts = [w for w in words[pi + 1 :] + [t for _, t in s.redirs] if re.search(r"[\s;&|()<>$`'\"\\]", w)]
+            texts = [t for t in dict.fromkeys(texts + s.bodies) if t.strip() and t.strip() != cmd.strip()]
+            # Code an interpreter runs, wherever the interpreter stands (behind
+            # xargs, find -exec, watch, tmux new-window, any wrapper): the code check.
+            langs = {base(x) for x in words if CODE.match(base(x))}
+            if langs:
+                for text in texts:
+                    check_code(text, ctx, here, depth, env, langs)
+            if not CODE.match(effective_program(words, pi)):
+                # Each word's value may itself be a command (bash -c 'cl'\''aude'),
+                # and so may a heredoc's body (bash <<EOF).
+                # Code that something runs: a shell's -c CODE, eval's and ssh's
+                # words, a heredoc a shell reads. Any other word is read as a
+                # command only to over-approximate (real=False).
+                ep = effective_program(words, pi)
+                code = {words[i + 1] for i in range(pi, len(words) - 1) if words[i] == "-c" and ep in RUNNERS}
+                whole = ep in ("eval", "ssh", "su", "wsl", "wsl.exe", "at", "batch")
+                for text in texts:
+                    real_text = text in code or whole or (text in s.bodies and ep in RUNNERS)
+                    analyze(text, ctx, depth + 1, here, env, real=real_text, rdepth=rdepth + 1 if real_text else rdepth)
+        # Every position that names git or a program that writes is checked, as
+        # check_claude scans every word: a wrapper the guard does not list
+        # (xargs, flock, sudo) cannot hide the program it runs.
+        check_protected(s, pi, ctx, names, here, env, real)
+        if real:  # a command that runs, not a word read as one to over-approximate
+            check_stdin_shell(s, pi, ctx, segs)
+
+
+def check_stdin_shell(s, pi, ctx, segs=()):
+    """A shell that reads its commands from a pipe, a here-string built at run
+    time, /dev/stdin or a process substitution (printf .. | sh, base64 -d | sh,
+    bash <(curl ..)): text the guard cannot read, so refused. A heredoc's body
+    and a literal here-string are read as the code they are."""
+    words = s.words
+    if pi >= len(words):
+        return
+    ei = effective_index(words, pi)
+    prog = base(words[ei])
+    if prog == "sed":
+        # sed's e command and s///e flag run text as a shell command.
+        for sc in sed_scripts(words, ei).values():
+            bare = re.sub(r"s(.)(?:(?!\1).)*\1(?:(?!\1).)*\1[gpiImMw0-9e]*", " ", sc)  # s/a/b/: no command in it
+            bare = re.sub(r"(?<![\w\\])/(?:[^/\\\n]|\\.)*/", " ", bare)  # /regex/ addresses
+            bare = re.sub(r"(^|[;\s0-9$}])[aic]\\?\s*[^;\n]*", " ", bare)  # a, i, c: their text
+            if re.search(r"(^|[;\s0-9$}{])e(\s|;|$)", bare) or re.search(r"(?:^|[;\s{])s(.)(?:(?!\1).)*\1(?:(?!\1).)*\1[gpiImMw0-9]*e", sc):
+                ctx.deny(
+                    "malformed",
+                    "this sed script runs text as a shell command (its e command or s///e flag), text the guard cannot "
+                    "read. Write the commands to a file in a worktree and run bash FILE.",
+                )
+                return
+    if (prog in ("ed", "ex") or (prog in ("make", "gmake") and any(x in ("-f-", "--file=-") or (x in ("-f", "--file") and words[k + 1 : k + 2] == ["-"]) for k, x in enumerate(words)))) and (
+        s.sep in ("|", "|&") or any(op == "<<<" for op, _ in s.redirs) or s.herestring >= 0 or prog in ("make", "gmake")
+    ):
+        ctx.deny(
+            "malformed",
+            f"this has {prog} run commands it reads from stdin (ed's !, a makefile's recipes), text the guard cannot "
+            "read. Write the commands to a file in a worktree and run bash FILE.",
+        )
+        return
+    if CODE.match(prog) and s.sep in ("|", "|&"):
+        # An interpreter reading its code from the pipe (cat <<EOF | python3,
+        # echo '..' | node): no script, no -c/-e/-m, nothing but options or -.
+        rest = words[ei + 1 :]
+        if not any(x in ("-c", "-e", "-E", "-r", "-m", "--eval", "-p", "--print", "-n") or not x.startswith("-") for x in rest if x != "-"):
+            ctx.deny(
+                "malformed",
+                f"this has {base(words[ei])} run code it reads from a pipe, text the guard cannot read. Pass the code "
+                "with -c or a heredoc (python3 - <<'EOF'), or write it to a file in a worktree and run that.",
+            )
+        return
+    if base(words[ei]) not in ("bash", "sh", "dash", "zsh", "ksh", "rbash", "source", ".") or any(
+        x == "-c" or re.fullmatch(r"-[a-zA-Z]*[cn][a-zA-Z]*", x) for x in words[ei + 1 :]
+    ):  # -c: its code is read as a command; -n: it only parses
+        return
+    ri = run_file_index(words, pi)
+    script = words[ri] if ri is not None else None
+    piped = s.sep in ("|", "|&") and script is None
+    # (a script path built by $(..) names a file: bash "$(git rev-parse --show-toplevel)/x.sh")
+    unread = script is not None and bool(re.match(r"/dev/(stdin|fd/)|/proc/self/fd/", script))
+    # bash <<< "$X": the here-string is an ordinary word here; bash <(curl ..):
+    # a substitution with no script word before it.
+    hw = words[s.herestring] if 0 <= s.herestring < len(words) else ""
+    built = (s.herestring == ri or script is None) and ("$" in hw or "`" in hw)
+    fed = script is None and (any(sg.parent is not None and sg.parent[0] is s for sg in segs) or any(op == "<" and t.startswith("(") for op, t in s.redirs))
+    if piped or unread or built or fed:
+        ctx.deny(
+            "malformed",
+            "this has a shell run commands it reads from a pipe, a here-string built at run time, /dev/stdin or a "
+            "process substitution, text the guard cannot read. Write the commands to a file in a worktree and run "
+            "bash FILE, or run them directly.",
+        )
+
+
+def own_server(sockets):
+    """Whether the -L values SOCKETS name a tmux server of the caller's own:
+    at least one, each a plain name, none the fleet's."""
+    return bool(sockets) and all(re.fullmatch(r"[A-Za-z0-9_.-]+", v) and v != FLEET_SOCKET for v in sockets)
+
+
+def scan_flat(text, ctx):
+    """What can be read from TEXT without splitting it into commands: a claude
+    or tmux word followed by what would make it a refusal."""
+    words = [w for w in re.split(r"[\s;&|()<>`'\"\\]+", text) if w]
+    check_claude(words, ctx)
+    socks = [words[i + 1] for i, w in enumerate(words[:-1]) if w == "-L"] + [w[2:] for w in words if w.startswith("-L") and len(w) > 2]
+    if any(base(w) == "tmux" for w in words) and any(w in TMUX_SEND_WORDS for w in words) and (not own_server(socks) or "-S" in words):
+        ctx.deny("send", "this holds `tmux` and a command that types into a pane, nested too deeply to read which server it reaches. Send to an agent with: fleet send PANE TEXT.")
+
+
+
+
+# A file write in another language's code.
+WRITES = re.compile(
+    r"""open\([^\n]*?,\s*["'][rwax+bt]*[wax+]|write_(text|bytes)|\.write\(|os\.(remove|unlink|rename|replace|chmod|truncate|"""
+    r"""symlink|link|makedirs|mkdir)|shutil\.|\bunlink\b|truncate|symlink|\.touch\(|rmtree|writeFile|appendFile|"""
+    r"""fs\.(rm|unlink|rename|write|symlink|copy)|print\s*>|>>?\s*["']|File\.(delete|write|open|rename|symlink)|"""
+    r"""FileUtils|\bopen\s*\(?\s*\w*\s*,?\s*["']\+?[>]"""
+)
+# A process start in another language's code, in call shape: the name, then
+# a ( or a quoted string (perl and ruby call system "cmd" without one).
+SPAWN = re.compile(r"""\b(subprocess\.\w+|Popen|os\.(system|exec\w*|spawn\w*|popen)|child_process|execSync|execFile|spawnSync|spawn|system|exec|qx|IO\.popen|Open3\.\w+|pty\.spawn)\s*(?=[("']|qw\b)""")
+# subprocess's functions by another name (import subprocess as s; from
+# subprocess import run): counted only in code that imports subprocess.
+SPAWN_ALIAS = re.compile(r"""\b(\w+\.)?(run|call|check_call|check_output|getoutput|getstatusoutput)\s*(?=\()""")
+
+
+def spawns(text):
+    """The process starts in code TEXT, as matches: SPAWN's; subprocess's
+    functions under an alias when the code imports subprocess; and any name
+    the code binds to a process start (import subprocess as s, from subprocess
+    import run as r, f = subprocess.run, asyncio's create_subprocess_*, sh)."""
+    out = list(SPAWN.finditer(text))
+    if re.search(r"\bsubprocess\b", text):
+        out += list(SPAWN_ALIAS.finditer(text))
+    names = re.findall(r"\bimport\s+(?:subprocess|sh|pty)\s+as\s+(\w+)", text)
+    for imp in re.findall(r"\bfrom\s+(?:subprocess|os|asyncio|pty|sh)\s+import\s+([^\n;]+)", text):
+        names += [p.split(" as ")[-1].strip(" ()") for p in imp.split(",")]
+    names += re.findall(r"\b(\w+)\s*=\s*(?:subprocess|os|asyncio|pty)\.\w+\s*(?:$|[\n;])", text)
+    pat = r"\b(create_subprocess_exec|create_subprocess_shell|posix_spawnp?|sh\.\w+"
+    pat += "".join("|" + re.escape(n) for n in names if re.fullmatch(r"\w+", n)) + r")\s*(?=\()"
+    for m in re.finditer(pat, text):
+        if not re.match(r"\s*import\b", text[max(0, m.start() - 40) : m.start()][-8:]):
+            out.append(m)
+    return sorted(out, key=lambda m: m.start())
+
+
+# Programs that change files: code that starts one with a string naming a
+# protected path, in any order or call, is judged as that write.
+SPAWN_WRITERS = {"rm", "rmdir", "mv", "cp", "ln", "chmod", "chown", "rsync", "tar", "unzip", "dd", "truncate",
+                 "shred", "install", "tee", "sed", "git", "patch", "cpio", "unlink", "touch", "mkdir"}  # fmt: skip
+# Programs whose operands name files they create or change.
+DEST_WRITERS = {"cp", "mv", "install", "ln", "tee", "touch", "mkdir", "truncate", "rsync", "dd", "link", "sponge", "sort"}
+# Each language's ways of setting a variable for itself and what it starts.
+ENV_SET = re.compile(r"\benv\s*[=:]|environ|putenv|setenv|\$ENV\s*\{|%ENV|\bENV\s*[\[.]|process\.env|Deno\.env")
+
+
+# Calls that only read (any language): code naming a protected path with any
+# other call, or a write mode, is judged as writing it.
+READ_CALLS = set("""
+open read readline readlines read_text read_bytes print printf say len load loads dumps json Path PurePath
+exists is_file is_dir is_symlink glob rglob iterdir stat lstat listdir scandir walk join basename dirname abspath
+realpath resolve expanduser expandvars relpath normpath split splitext splitlines strip lstrip rstrip startswith
+endswith format sorted sort enumerate range str int float bool list dict set tuple sum max min any all items keys
+values get append extend insert pop update sub subn search match findall finditer compile fullmatch group groups
+lower upper count index find encode decode isinstance hasattr getattr type repr zip map filter reversed round abs
+hex ord chr exit require readFileSync readdirSync existsSync statSync lstatSync log parse stringify toString slice
+substring trim includes indexOf forEach push entries sha256 md5 sha1 hexdigest digest getenv getcwd cwd home now
+time strftime perf_counter date datetime timedelta Counter defaultdict OrderedDict deque reader DictReader next
+iter chain product groupby Decimal sqrt floor ceil mean median stdev chomp die warn defined scalar sprintf substr
+lc uc reverse opendir readdir closedir close fromisoformat isoformat total_seconds most_common setdefault
+safe_load getsize getmtime getctime isfile isdir islink samefile fspath as_posix relative_to with_suffix with_name
+""".split())
+# A file opened to write: a mode with w, a, x or + where open takes its mode
+# (open(p, "at+"), open(p, mode="w"), Path.open("a")), or perl's open(F, ">..").
+WRITE_MODE = re.compile(
+    r"""\bopen\s*\((?:[^()]|\([^()]*\))*?,\s*(?:mode\s*=\s*)?["'][rbtU]*[wax+][rwaxbtU+]*["']"""
+    r"""|\.open\(\s*(?:mode\s*=\s*)?["'][rbtU]*[wax+][rwaxbtU+]*["']|\bmode\s*=\s*["'][rbtU]*[wax+][rwaxbtU+]*["']"""
+    r"""|\bopen\s*\(\s*(my\s+)?\$?\w+\s*,\s*["']?[>+]"""
+)
+
+
+def code_reads_only(text):
+    """Whether code TEXT calls nothing but READ_CALLS, and opens no file for
+    writing."""
+    calls = {c.rsplit(".", 1)[-1] for c in re.findall(r"([A-Za-z_][\w.]*)\s*\(", text)}
+    # str.replace(old, new) reads; Path.replace(target) renames: one argument.
+    if len(re.findall(r"\.replace\(", text)) == len(re.findall(r"""\.replace\(\s*(["'])(?:(?!\1).)*\1\s*,""", text)):
+        calls.discard("replace")
+    # perl and ruby call without parentheses: rename "a", "b"; unlink $f.
+    bare = re.search(r"""\b(rename|unlink|rmdir|mkdir|symlink|link|chmod|chown|truncate|utime|move|copy|system|exec|kill)\s+["'$]""", text)
+    # A mode held in a name that open then takes: m = "w"; open(p, m).
+    held = any(re.search(r"\bopen\s*\((?:[^()]|\([^()]*\))*,\s*(mode\s*=\s*)?" + re.escape(v) + r"\b", text)
+               for v in re.findall(r"""\b(\w+)\s*=\s*["'][rbtU]*[wax+][rwaxbtU+]*["']""", text))  # fmt: skip
+    return calls <= READ_CALLS and not WRITE_MODE.search(text) and not bare and not held
+
+
+def code_writes(text):
+    """Whether code TEXT may write: a write call, a write mode, or any call off
+    READ_CALLS (one test for every check that asks)."""
+    return bool(WRITES.search(text)) or not code_reads_only(text)
+
+
+# Strings in code, every way the languages spell them: python's triple quotes
+# (across lines), JS templates (${..} unknown), perl q qq qw qx and ruby %q %Q
+# %w %W %x %i with any delimiter, and single-line '..' and "..".
+PAIRS = {"{": "}", "(": ")", "[": "]", "<": ">"}
+
+
+def code_strings(text, keep=False, langs=()):
+    """Every string literal in code TEXT, as its text; KEEP: the code itself
+    with each literal emptied instead (what the code does, not what it says)."""
+    out, code, i, n = [], [], 0, len(text)
+    last = 0
+    while i < n:
+        c = text[i]
+        if text.startswith(('"""', "'''"), i):
+            j = text.find(text[i : i + 3], i + 3)
+            j = n if j < 0 else j
+            out.append(text[i + 3 : j])
+            code.append(text[last:i] + '""')
+            i = last = j + 3
+            continue
+        # perl's q qq qw qx and ruby's %q %w %x: only in those languages, and never
+        # with a delimiter other code uses after a name (q = 1, q.put(), q, q))
+        quoting = ("perl" in langs and c == "q") or ("ruby" in langs and c == "%")
+        m = re.match(r"(?<![\w$@%])(qq|qw|qx|q|%[qQwWxi]?)\s*([^\w\s=,;.)>:])", text[i:]) if quoting and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")) else None
+        if m and not (m.group(1) == "%" and m.group(2) not in "{([<|!/"):
+            op, close = m.group(2), PAIRS.get(m.group(2), m.group(2))
+            j, depth = i + m.end(), 1
+            start = j
+            while j < n and depth:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == close:
+                    depth -= 1
+                elif text[j] == op and op != close:
+                    depth += 1
+                j += 1
+            out.append(text[start : j - 1] if depth == 0 else text[start:])
+            code.append(text[last:i] + '""')
+            i = last = j
+            continue
+        if c in "`\"'":
+            j = i + 1
+            while j < n and text[j] != c and (c == "`" or text[j] != "\n"):
+                j += 2 if text[j] == "\\" else 1
+            if j < n and text[j] == c:
+                body = text[i + 1 : j]
+                out.append(re.sub(r"\$\{[^}]*\}", SUBST, body) if c == "`" else body)
+                code.append(text[last:i] + '""')
+                i = last = j + 1
+                continue
+        i += 1
+    return "".join(code) + text[last:] if keep else out
+
+
+# A process-start function named anywhere in code, called or not.
+SPAWN_MENTION = re.compile(
+    r"\b(subprocess\.(Popen|run|call|check_call|check_output|getoutput|getstatusoutput)|os\.(system|popen|exec\w*|spawn\w*|posix_spawnp?)"
+    r"|child_process|execSync|execFileSync|spawnSync|pty\.spawn|create_subprocess_\w+|Open3\.\w+|IO\.popen)\b"
+)
+# Code that loads the fleet's needs-you writer as a module.
+# (import forms read in the code without its strings: an edit script holding
+# ci_watch's source names no import; load calls name the module in a string.)
+CI_IMPORT = re.compile(r"\bimport\s+ci_watch|\bfrom\s+ci_watch\b")
+CI_LOAD = re.compile(r"""(import_module|__import__)\(\s*["']ci_watch|(run_path|spec_from_file_location|SourceFileLoader|exec\(open)\([^)]*ci_watch""")
+
+
+def code_env_names(text):
+    """The git-moving variables code TEXT may set (perl $ENV{X}, ruby ENV[X],
+    node process.env.X, python os.environ and env=, php putenv): every such
+    name the code holds, once it sets any variable at all."""
+    return set(re.findall(r"\b(GIT_\w+|HOME|XDG_CONFIG_HOME)\b", text)) if ENV_SET.search(text) else set()
+
+
+def spawn_args(text):
+    """The argument text of each process start in TEXT: what follows
+    subprocess.run(, os.system(, Popen(, spawnSync( and kin, up to its closing
+    parenthesis, or a perl or ruby system "cmd" up to the statement's end."""
+    out = []
+    for m in spawns(text):
+        q = re.match(r"qw\s*([(\[{/])", text[m.end() :])
+        if q:  # perl's system qw(rm -rf x): its words, quoted
+            close = {"(": ")", "[": "]", "{": "}", "/": "/"}[q.group(1)]
+            body = text[m.end() + q.end() :].split(close, 1)[0]
+            out.append(" ".join(f'"{w}"' for w in body.split()))
+            continue
+        if text[m.end() : m.end() + 1] in "\"'":  # system "cmd", ... up to the statement's end
+            out.append(re.split(r"[;\n]", text[m.end() :], maxsplit=1)[0])
+            continue
+        k = m.end()
+        depth, j = 0, k
+        while j < len(text):
+            depth += {"(": 1, ")": -1}.get(text[j], 0)
+            if depth == 0:
+                break
+            j += 1
+        out.append(text[k + 1 : j])
+    return out
+
+
+def check_code(text, ctx, bases, depth=0, env=None, langs=()):
+    """Another language's code (python3 -c, node -e, a heredoc for them). With a
+    process start in it, each string and each list of strings (an argv) is
+    read as a shell command, call by call. With a file write in it, a string
+    that is a path is resolved from every folder the code may run in."""
+    # A cwd= the code passes is where its commands stand.
+    bases = list(bases) + [os.path.normpath(os.path.join(bases[0] if bases else ctx.cwd, expand_home(c, ctx, env)))
+                           for c in re.findall(r"""cwd\s*=\s*["']([^"'\n]+)["']""", text)]  # fmt: skip
+    text = re.sub(r"""(["'])\s*(?:[+.~&|^]{1,2})?\s*\1(?=\w)""", "", text)  # "cl"+"aude", "cl"."aude", "cl" "aude"
+    ctx.env_names |= code_env_names(text)
+    # The needs-you writer's own functions are no route for an agent's code, and
+    # code that names needs-you writes its strings there as lines.
+    strs = code_strings(text, langs=langs)
+    bare_code = code_strings(text, keep=True, langs=langs)
+    if (CI_IMPORT.search(bare_code) or CI_LOAD.search(text)) and (
+        not code_reads_only(bare_code) or re.search(r"\.\w+\s*=(?!=)", bare_code)
+    ):
+        return ctx.deny(
+            "needs-you",
+            "this code calls the fleet's needs-you writer (ci_watch, add_line) itself, past its choice check. Add a "
+            "line with `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`, or edit needs-you.md with the Edit tool.",
+        )
+    # (a string that is a needs-you.md path, not an edit script's text that names one)
+    if any(re.fullmatch(r"\S*needs-you\.md", x) for x in strs) and code_writes(text):
+        why = needs_you_refusal([ln for x in strs for ln in re.split(r"\\n|\n", x)])
+        if why:
+            return ctx.deny("needs-you", why)
+    # A kill in code (os.kill, process.kill, perl kill) aimed by a list of
+    # processes or by name: the fleet's agents may be in it.
+    kill_call = re.search(
+        r"""\b(os\.kill|killpg|process\.kill|Process\.kill|terminate|send_signal)\b|\bkill\s*\(|\bkill\s+(""|''|['"]?-?\w+['"]?)\s*(,|=>)""", bare_code
+    )
+    if kill_call and re.search(
+        r"claude|tmux|pgrep|pidof|/proc|\bps\b|psutil", text
+    ):
+        ctx.deny(
+            "send",
+            "this code kills processes found by name or from the process list, the fleet's agents among them. Close "
+            "an agent with: fleet close NAME; kill a process of your own by its pid.",
+        )
+    # As kill 0 and kill $PPID in bash: a kill call in code that names the parent
+    # or a process group anywhere (p = os.getppid(); os.kill(p, 9); psutil's
+    # parent()), or passes pid 0 or a negative one.
+    # Every argument of a kill call, the signal first or last (ruby
+    # Process.kill("KILL", -1), perl kill KILL => -1): 0, a negative pid, or a
+    # name the code set to one.
+    low = set(re.findall(r"\b([A-Za-z_]\w*)\s*=\s*(?:-\s*\d+|0)\b", bare_code))
+    kill_args = [a.strip() for m in re.findall(r"\b(?:os\.kill|process\.kill|Process\.kill|kill)\s*\(((?:[^()]|\([^()]*\))*)\)", bare_code)
+                 for a in re.split(r",|=>", m)]  # fmt: skip
+    kill_args += [a.strip() for m in re.findall(r"\bkill\s+([^;(\n][^;\n]*)", bare_code) for a in re.split(r",|=>", m)]
+    if kill_call and (
+        re.search(r"\b(getppid|ppid|getpgid|getpgrp|killpg)\b|\bparent\s*\(", text)
+        or any(re.fullmatch(r"-\s*[\w$].*|0|\$\$", a) or a.lstrip("$") in low for a in kill_args[1:] + kill_args[:1] if a)
+    ):
+        ctx.deny(
+            "send",
+            "this code kills a process group (pid 0 or a negative pid) or its own parent, the agent's claude. Close an "
+            "agent with: fleet close NAME; kill a process of your own by its pid.",
+        )
+    # perl, ruby and php backticks run their text as a shell command (in python
+    # and node they are text: a markdown span, a template literal).
+    for inner in re.findall(r"`([^`\n]+)`", text) if langs & {"perl", "ruby", "php"} else []:
+        analyze(inner, ctx, depth + 1, bases, env, real=True)
+    procs = bool(spawns(text))
+    if procs:
+        # An argv built before the call (cmd = ["claude", ...]; subprocess.run(cmd)).
+        lits = strs
+        if any(claude_word(x) for x in lits) and not any(is_print(x) or x in CLAUDE_OK_SUB for x in lits):
+            check_claude(["claude"], ctx)
+        socks = [lits[k + 1] for k, x in enumerate(lits[:-1]) if x == "-L"]
+        named = {TMUX_NAMES[x] for x in lits if x in TMUX_NAMES}
+        fleet_own = "-S" in lits or not own_server(socks)
+        if "tmux" in lits and (
+            (fleet_own and named - TMUX_READ)
+            or (any(x in TMUX_REFUSED or tmux_resolve(x) in TMUX_REFUSED for x in lits if x) and not (own_server(socks) and "-S" not in lits))
+        ):
+            ctx.deny("send", "this code runs a tmux command that types into a pane on the fleet's tmux server. Send to an agent with: fleet send PANE TEXT; for a smoke test use tmux -L NAME.")
+    for args in spawn_args(text):
+        # A string outside a list is a whole command (os.system, shell=True); and
+        # every string of the call in order is one argv: run(["git", "pull"]),
+        # system("rm", "-rf", X), spawnSync("rm", ["-rf", X]), execlp, a tuple.
+        # A keyword's value (cwd="...", input="...") is no command, nor part of one.
+        args = re.sub(r"""\b\w+\s*=\s*(["'])[^"'\n]*\1""", " ", args)
+        strings = code_strings(re.sub(r"\[[^\]]*\]", " ", args), langs=langs)
+        argv = " ".join(shlex.quote(x) for x in code_strings(args, langs=langs))
+        for cmd in dict.fromkeys(x for x in strings + [argv] if x.strip()):
+            analyze(cmd, ctx, depth + 1, bases, env, real=True)  # a process start runs it
+    # perl's two-argument open glues its mode to the path (">>path", "+<path").
+    if SPAWN_MENTION.search(bare_code) and not spawn_args(text):
+        # A process start named but called some other way (x = (subprocess.Popen),
+        # {"go": subprocess.Popen}, functools.partial): each string with a space,
+        # and each list of strings joined, is read as a command.
+        lists = [" ".join(shlex.quote(x) for x in code_strings(m, langs=langs)) for m in re.findall(r"\[([^\]]*)\]", text)]
+        # (a command is short: an edit script's long texts are what it writes)
+        for cmd in list(dict.fromkeys(x for x in [y for y in strs if re.search(r"\s", y.strip()) and len(y) < 400] + lists if x.strip()))[:200]:
+            analyze(cmd, ctx, depth + 1, bases, env, real=True)
+    lits = [re.sub(r"^[+<>|]+\s*", "", x) for x in strs if x and not re.search(r"\s", x)]
+    # A writer started with its argv built elsewhere (a = ["rm", "-rf", X]; run(a)):
+    # any string naming a protected path, or a folder holding one, is its target.
+    spawned = procs and any(base(x) in SPAWN_WRITERS for x in lits)
+    # Refused by default: code naming a protected path does anything but read
+    # it (rmSync, renameSync, Path.rename, copy, File::Copy: no list of writes).
+    if not (spawned or code_writes(text)):
+        return
+    strict = not (WRITES.search(text) or spawned)
+    wipes = spawned or re.search(r"rmtree|removedirs|rimraf|fs\.rm(Sync)?\(|recursive\s*:\s*true", text)
+    # Code that starts from home (Path.home(), expanduser, $HOME) resolves a
+    # string there too; pieces joined into a path (os.path.join) are read joined.
+    roots = list(bases) + [ctx.cwd]
+    if re.search(r"Path\.home\(\)|expanduser|environ\[.HOME.\]|environ\.get\(.HOME.|getenv\(.HOME.\)|homedir\(\)|process\.env\.HOME|ENV\[.HOME.\]", text):
+        roots.append(ctx.home)
+    homey = ctx.home in roots
+    # A path built in pieces: each string, an f-string led by home, a string
+    # added to home ($HOME + "/x"), and each run of pieces joined (os.path.join).
+    paths = [re.sub(r"^\{[^}]*\}", "", x) if x.startswith("{") else x for x in lits]
+    if homey:
+        paths += [ctx.home + x for x in paths if x.startswith("/")]
+    paths += ["/".join(x.strip("/") for x in lits[i:j]) for i in range(len(lits)) for j in range(i + 2, min(len(lits), i + 8) + 1)]
+    for lit in dict.fromkeys(paths):
+        outright = lit.startswith(("/", "~"))
+        if strict and not outright and not ("/" in lit or "." in lit.rsplit("/", 1)[-1]):
+            continue  # off the read list only: a bare word is no path
+        for q in candidates(lit, ctx, roots, globs=False):
+            # Any file of the main checkout only when the string names a path (a /
+            # or ., a file that exists): a bare word such as "a" is no file there.
+            named = ("/" in lit and (lit in lits or lit[len(ctx.home) :] in lits)) or "." in lit.rsplit("/", 1)[-1] or os.path.lexists(q)
+            # Off the read list only: any file of the main checkout only for a path
+            # named outright (a relative one is judged against fleet/, hooks/ and
+            # the installed copies), and never the folder itself.
+            named = named and not (strict and (q == ctx.checkout or not outright))
+            hit = protected_path(q, ctx, whole=named)
+            if hit or (wipes and holds_protected(q, ctx)):
+                return deny_protected(ctx, q, holder=not hit)
+
+
+# claude options that take the next word as their value (claude --model -p is no -p).
+CLAUDE_VALUED = {
+    "--agent", "--agents", "--append-system-prompt", "--append-system-prompt-file", "--system-prompt-file", "--autocompact", "--debug-file", "--effort",
+    "--environment", "--fallback-model", "--input-format", "--json-schema", "--max-budget-usd",
+    "--model", "-n", "--name", "--output-format", "--permission-mode", "--permission-prompts",
+    "--permission-prompt-tool", "--plugin-dir", "--plugin-url", "--remote-control-session-name-prefix",
+    "--session-id", "--setting-sources", "--settings", "--system-prompt", "--system-prompt-snapshot",
+    "-r", "--resume", "--from-pr", "--cloud", "--teleport", "--remote-control", "--prompt-suggestions", "-d", "--debug",
+    "--add-dir", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--mcp-config",
+    "--tools", "--betas", "--file",
+}  # fmt: skip
+
+
+# Those whose value is optional (claude --help shows [value]): Commander takes
+# no word that starts with a dash as their value.
+CLAUDE_OPTIONAL = {"-r", "--resume", "-d", "--debug", "--remote-control", "--teleport", "--cloud", "--from-pr",
+                   "--prompt-suggestions"}  # fmt: skip
+
+
+def headless(rest):
+    """Whether claude's arguments REST ask for -p/--print as an option: before
+    any --, and not the value of an option that takes one."""
+    for j, x in enumerate(rest):
+        if x == "--":
+            return False
+        # An option whose value is optional ([value]) never takes a dash-led word.
+        if is_print(x) and not (j and rest[j - 1] in CLAUDE_VALUED and rest[j - 1] not in CLAUDE_OPTIONAL):
+            return True
+    return False
+
+
+def built_words(w, env):
+    """What W can read as once its pieces join: the variables the command set
+    expanded, each other expansion dropped, and an unknown name ending at any
+    letter (cl$X''aude reaches bash as cl, $X, aude; $1aude is $1 then aude)."""
+    known = dict(env or {})
+    w = re.sub(r"\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)", lambda m: known.get(m.group(1) or m.group(2), m.group(0)), w)
+    w = re.sub(r"\$\{[^}]*\}|\$[0-9@*#?$!-]", "", w)
+    return [re.sub(r"\$\w+", "", w)]  # an unknown name is refused as the program elsewhere
+
+
+# Variables whose value the guard knows without the command setting them.
+FIXED_VARS = {"HOME", "PWD", "OLDPWD", "USER", "TMPDIR"}
+# Variables that name folders apart from the checkout (klepsydra's app data).
+APART_VARS = {"KLEPSYDRA_DIR", "KLEPSYDRA_STATE", "TMPDIR"}
+
+
+def check_named_program(words, pi, ctx, env):
+    """A program word built from a variable or expansion this command does not
+    fix ($x after a loop, printf -v or read; ${EDITOR:-vi}; $X"aude"): the guard
+    cannot see what runs, so it is refused."""
+    for i in {pi, effective_index(words, pi)}:
+        w = words[i] if i < len(words) else ""
+        if "$" not in w:
+            continue
+        refs = re.findall(r"\$\{?([A-Za-z_]\w*|[0-9@*#?$!-])", w)
+        # NAME=$(...) earlier: that command's words are read where it runs (a
+        # claude or tmux there is refused), so its output may name the program.
+        # $1.. and $@ name what a function's caller passed: those words are
+        # read where the function is called.
+        if [r for r in refs if r not in (env or {}) and r not in FIXED_VARS and r not in ctx.filled and not re.fullmatch(r"[0-9@*]", r)]:
+            return ctx.deny(
+                "launch",
+                f"this runs a program named by an expansion the command does not fix ({w[:60]}), so the guard "
+                "cannot see what runs. Name the program, or set the variable in the same command before it.",
+            )
+
+
+def check_claude(words, ctx, env=None):
+    # The package name is a launch only where a runner runs it (npx, bunx,
+    # pnpm dlx, npm exec); npm install or update of it is no launch.
+    def runner_before(i):
+        j = i - 1
+        while j >= 0 and words[j].startswith("-"):
+            j -= 1  # npx -y, bunx --bun, npm exec --
+        return j >= 0 and words[j] in ("npx", "bunx", "dlx", "exec", "x")
+
+    words = ["claude" if "@anthropic-ai/claude-code" in w and runner_before(i) else w for i, w in enumerate(words)]
+    for i, w in enumerate(words):
+        if not (claude_word(w) or ("$" in w and not re.search(r"\s", w) and any(claude_word(v) for v in built_words(w, env)))):
+            continue
+        rest = words[i + 1 :]
+        if rest[:1] and rest[0] in CLAUDE_OK_SUB:
+            continue
+        if headless(rest):
+            continue
+        ctx.deny(
+            "launch",
+            "this starts an interactive Claude Code session from a tool call (`claude` without -p). "
+            "Workers start through the fleet's launcher, which holds the worker cap: "
+            "bash ~/.local/state/fleet-orchestrator/launch.sh NAME BRIEF-FILE. A headless job is `claude -p` "
+            "or `fleet headless`. If the word is only text (a commit message, a PR body, a heredoc), "
+            "write the text to a file and pass the file (git commit -F FILE, gh ... --body-file FILE).",
+        )
+        return
+
+
+def check_tray(words, ctx):
+    for i, w in enumerate(words):
+        if base(w) in ("klepsydra-launch.sh", "klepsydra-launch") and {"end", "wrapup", "interrupt"} & set(words[i + 1 : i + 2]):
+            ctx.deny(
+                "tray",
+                "`klepsydra-launch.sh end|wrapup|interrupt` is the tray's own button and types into a fleet pane past "
+                "fleet close's checks. Use: fleet close NAME, or fleet send PANE TEXT.",
+            )
+            return
+        if base(w) in ("klepsydra-launch.sh", "klepsydra-launch") and "new" in words[i + 1 :]:
+            ctx.deny(
+                "tray",
+                "`klepsydra-launch.sh new` is the tray's own launcher and starts a session past the worker cap. "
+                "Start a worker with: bash ~/.local/state/fleet-orchestrator/launch.sh NAME BRIEF-FILE.",
+            )
+            return
+
+
+# wsl.exe anywhere, bare wsl unless it is the /mnt/wsl folder or inside a name (pywsl).
+WSL_WORD = re.compile(r"(?<![\w.-])(?:(?<!/mnt/)wsl|wsl\.exe)(?![\w.\-/:\\])", re.I)
+WSL_SPLIT = re.compile(r"[\s,'\"@()\[\]{}]+")
+WSL_AS = re.compile(r"-u.*|--user(?:=.*)?|--system|--set-default-user(?:=.*)?")
+WSL_STOP = re.compile(r"-e|--exec|--|.*[;&|].*")
+# WSL's default user lives in HKCU\...\Lxss\{distro}\DefaultUid, writable without
+# elevation: a command naming Lxss may only read (PowerShell's approved verbs
+# that read, reg query, a .NET Get).
+PS_VERBS = (
+    "add approve assert backup block build checkpoint clear close compare complete compress confirm connect convert "
+    "convertfrom convertto copy debug deny deploy disable disconnect dismount edit enable enter exit expand export find "
+    "format get grant group hide import initialize install invoke join limit lock measure merge mount move new open "
+    "optimize out ping pop protect publish push read receive redo register remove rename repair request reset resize "
+    "resolve restart restore resume revoke save search select send set show skip split start step stop submit suspend "
+    "switch sync test trace unblock undo uninstall unlock unprotect unpublish unregister update use wait watch write"
+).split()
+PS_READ = {"get", "find", "search", "select", "format", "measure", "compare", "resolve", "test", "show", "watch",
+           "wait", "read", "trace", "group", "write", "convertto", "convertfrom", "split", "join", "out", "export"}  # fmt: skip
+# Windows PowerShell 5.1's built-in aliases (Get-Alias) for cmdlets that change an
+# item, a property or a drive, or run something: each alias refuses like its cmdlet.
+PS_WRITE_ALIAS = re.compile(
+    r"(?<![\w.-])(?:ac|clc|cli|clp|copy|cp|cpi|cpp|del|erase|rd|ri|rm|rmdir|rp|mi|move|mv|mp|ni|md|mkdir|ren|rni|rnp|si|sp|sc"
+    r"|iex|icm|ii|saps|start|ndr|rdr|regedit(?:\.exe)?)(?![\w.-])",
+    re.I,
+)
+
+
+def lxss_write(text):
+    """Whether TEXT names the Lxss key and does anything there but read."""
+    if "lxss" not in text.lower():
+        return False
+    verbs = {m.group(1).lower() for m in re.finditer(r"(?<![\w-])([A-Za-z]+)-[A-Za-z]+", text)}
+    return bool(
+        {v for v in verbs if v in PS_VERBS} - PS_READ
+        or PS_WRITE_ALIAS.search(text)
+        or re.search(r"(?<![\w.-])reg(?:\.exe)?(?![\w.-])(?!\s+query\b)", text, re.I)
+        or re.search(r"(?:::|\.)\s*(?:set|delete|create)\w*\s*\(", text, re.I)
+    )
+
+
+def check_wsl(words, ctx):
+    """wsl -u/--user/--system runs a command as another user, root among them,
+    with no password, past every root-owned file the guard rests on; so does
+    making root the default user. Read from the raw text, split the way the
+    Windows shells split it (a C:\\ path, %SystemRoot%, Start-Process
+    -ArgumentList '...', an @(...) array), up to the command wsl runs."""
+    text = " ".join(words)
+    hit = lxss_write(text)
+    # A launcher's own config subcommand (ubuntu.exe config --default-user root),
+    # read from the same tokens as wsl's (Start-Process argument lists, @() arrays).
+    toks = WSL_SPLIT.split(text)
+    for j, tok in enumerate(toks):
+        if tok.lower() != "config" or not j:
+            continue
+        before = toks[:j]
+        launcher = (
+            re.fullmatch(r"[A-Za-z][\w.-]*", toks[j - 1])
+            or any(re.search(r"\.exe$", x, re.I) for x in before)
+            or any(x.lower() in ("start-process", "saps", "start", "&", "-filepath") for x in before)
+        )
+        after = []
+        for x in toks[j + 1 :]:
+            if WSL_STOP.fullmatch(x):
+                break
+            after.append(x)
+        if launcher and any(x.startswith("--default-user") for x in after):
+            hit = True
+    # Its own words (an argument may hold ; or |), then the raw text.
+    for i, w in enumerate(words):
+        if WSL_WORD.search(w) and WSL_WORD.search(w).end() == len(w):
+            for x in words[i + 1 :]:
+                if x in ("-e", "--exec", "--"):
+                    break
+                if WSL_AS.fullmatch(x):
+                    hit = True
+    for m in WSL_WORD.finditer(text):
+        for tok in WSL_SPLIT.split(text[m.end() :]):
+            if WSL_STOP.fullmatch(tok):
+                break
+            if WSL_AS.fullmatch(tok):
+                hit = True
+                break
+        if hit:
+            break
+    if hit:
+        ctx.deny(
+            "protected",
+            "`wsl -u/--user/--system` (or a root default user) runs a command as another user, root included, "
+            "past the guard's root-owned files. Work as yourself in a worktree; a step that needs root is AJ's to run.",
+        )
+
+
+def tmux_resolve(word):
+    for e in TMUX_TABLE:
+        if word in e:
+            return e[0]
+    hits = [e[0] for e in TMUX_TABLE if e[0].startswith(word)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def check_tmux(seg, pi, ctx):
+    words = seg.words
+    starts = [i for i, w in enumerate(words) if base(w) == "tmux"]
+    # fleet/lib.sh's t is tmux on the fleet's server; a program named by an
+    # expansion ($(echo tmux), $T) may be tmux.
+    if pi < len(words) and (words[pi] == "t" or pi in seg.subst_words or "$" in words[pi]):
+        starts.append(pi)
+    for j in starts:
+        args = words[j + 1 :]
+        fleet_server = base(words[j]) != "tmux"
+        own_fleet = words[j] == "t"
+        socket_named = control = conf = False
+        k = 0
+        while k < len(args) and args[k].startswith("-") and args[k] not in ("-", "--"):
+            a = args[k]
+            m = 1
+            while m < len(a):
+                c = a[m]
+                if c in "cfLST":
+                    v = a[m + 1 :]
+                    if not v:
+                        k += 1
+                        v = args[k] if k < len(args) else ""
+                    if c == "L":
+                        socket_named = True
+                        if not own_server([v]):
+                            fleet_server = own_fleet = True
+                    elif c in "Sf":
+                        fleet_server = True  # a socket path or config file: not one the guard can read
+                        own_fleet = own_fleet or c == "S"
+                        conf = conf or c == "f"
+                    break
+                if c == "C":
+                    control = True
+                m += 1
+            k += 1
+        if k < len(args) and args[k] == "--":
+            k += 1  # the end of tmux's options: its command follows
+        if not socket_named:
+            fleet_server = True
+            own_fleet = own_fleet or base(words[j]) == "tmux"
+        if own_fleet and conf:
+            ctx.deny(
+                "send",
+                "`tmux -f FILE` on the fleet's tmux server would start it (when it is down) with a config the guard "
+                "cannot read, whose run-shell and hooks then run in every agent's server. Use tmux -L NAME -f FILE.",
+            )
+            return
+        if not fleet_server:
+            # A #() format runs its text as a shell command on this server too.
+            for w in args[k:]:
+                for inner in re.findall(r"#\(((?:[^()]|\([^()]*\))*)\)", w):
+                    analyze(inner, ctx, 1, None, None, real=True)
+            continue
+        if control:
+            ctx.deny(
+                "send",
+                "`tmux -C` reads tmux commands from its input on the fleet's tmux server, where it can type into any "
+                "pane. Send to an agent with: fleet send PANE TEXT; for a smoke test use tmux -L NAME.",
+            )
+            return
+        # The command words: the first after the global options and each after a ;.
+        cmd_words, at_cmd = [], True
+        for w in args[k:]:
+            for j, piece in enumerate(re.split(r"\\?;", w)):
+                if j:
+                    at_cmd = True
+                if piece and at_cmd:
+                    cmd_words.append(piece)
+                    at_cmd = False
+        # As tmux splits them: a command after an argument that ends in ; (a ; inside
+        # one, as in a window's shell command, is that command's own).
+        seq, at_cmd = [], True
+        for w in args[k:]:
+            if at_cmd and w not in (";", "\\;"):
+                seq.append(w)
+            at_cmd = w.endswith(";")
+        # A #() format runs a shell command; an E or T modifier expands a value as
+        # a format again (#287): neither may reach the fleet's server.
+        for w in args[k:]:
+            if "#(" in w or ("#{" in w and re.search(r"[ET][;:]", w)):
+                ctx.deny(
+                    "send",
+                    "this gives the fleet's tmux server a format that runs a shell command (#(...), or an E or T "
+                    "modifier). Send to an agent with: fleet send PANE TEXT; for a smoke test use tmux -L NAME.",
+                )
+                return
+        for j, piece in enumerate(cmd_words):
+            name = tmux_resolve(piece)
+            killing = name in TMUX_K_KILLS and has_opt(args[k:], ("-k",))
+            if own_fleet and piece in seq and name not in TMUX_READ and not (name or "").startswith("kill") and not killing:
+                ctx.deny(
+                    "send",
+                    f"this runs `tmux {name or piece}` on the fleet's tmux server (a bare tmux in an agent's pane "
+                    "reaches it), where a session only reads (capture-pane, list-panes, display-message, show-options) "
+                    "or opens a window of its own. Send to an agent with: fleet send PANE "
+                    "TEXT; launch with: fleet launch; close with: fleet close NAME. For a smoke test use tmux -L NAME.",
+                )
+                return
+            if name in TMUX_REFUSED or killing:
+                what = "kills or replaces an agent's pane" if killing or (name or "").startswith("kill") else "types into an agent's pane or runs commands there"
+                ctx.deny(
+                    "send",
+                    f"this runs `tmux {name}` on the fleet's tmux server, which {what}. Send a message to an agent with: "
+                    "fleet send PANE TEXT (it checks the input box and submits); close a finished agent with: fleet close "
+                    "NAME. To drive a CLI for a smoke test, use a tmux server of your own: tmux -L NAME ....",
+                )
+                return
+    if not starts:
+        for w in words:
+            if w in TMUX_SEND_WORDS:
+                ctx.deny(
+                    "send",
+                    f"`{w}` is a tmux command that types into a pane or runs commands, and the guard cannot see which "
+                    "tmux server this reaches. Send to an agent with: fleet send PANE TEXT; for a smoke test call "
+                    "tmux -L NAME directly.",
+                )
+                return
+
+
+def expand_home(w, ctx, env=None):
+    """W with ~, $HOME, $PWD and the variables ENV knows expanded."""
+    if w == "~" or w.startswith("~/"):
+        w = ctx.home + w[1:]
+    else:
+        m = re.match(r"^~([a-z_][a-z0-9_-]*)(/.*)?$", w)
+        if m:
+            try:
+                w = pwd.getpwnam(m.group(1)).pw_dir + (m.group(2) or "")
+            except KeyError:
+                pass
+    known = {"HOME": ctx.home, **(env or {})}
+
+    def sub(m):
+        name = m.group(1) or m.group(2)
+        return known[name] if name in known else m.group(0)
+
+    return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::[?][^}]*)?\}|\$([A-Za-z_][A-Za-z0-9_]*)", sub, w)
+
+
+def braces(w):
+    """Bash's brace expansion of W, for comma lists (enough to name paths)."""
+    m = re.search(r"\{([^{}]*,[^{}]*)\}", w)
+    if not m:
+        return [w]
+    out = []
+    for part in m.group(1).split(","):
+        out += braces(w[: m.start()] + part + w[m.end() :])
+    return out[:64]
+
+
+def candidates(w, ctx, bases, env=None, globs=True):
+    """The absolute paths word W can name, from every folder the command may
+    stand in; an unquoted glob or brace (GLOBS) gives what it matches now."""
+    out = []
+    for w in here_words(expand_home(w, ctx, env), ctx, bases):
+        out += _candidates(w, ctx, bases, globs)
+    return out
+
+
+def _candidates(w, ctx, bases, globs):
+    out = []
+    for x in braces(w) if globs else [w]:
+        for b in bases if not x.startswith("/") else [""]:
+            p = os.path.normpath(os.path.join(b, x)) if b else os.path.normpath(x)
+            out.append(p)
+            if globs and re.search(r"[*?[]", x):
+                out += [os.path.normpath(g) for g in glob.glob(p)[:256]]
+    return out
+
+
+def realpath(p):
+    try:
+        return os.path.realpath(p)
+    except (OSError, ValueError):
+        return p
+
+
+def protected_path(p, ctx, whole=True):
+    """Whether P (absolute) is, or reaches through a link, a protected file:
+    the main checkout's fleet/ and hooks/, an installed copy, and (WHOLE) any
+    other file of the main checkout."""
+    if not p:
+        return False
+    real = realpath(p)
+    for q in (p, real):
+        for d in ctx.protected:
+            if q == d or q.startswith(d + "/"):
+                return True
+        # Any file of the main checkout (its Makefile, the statusline and themes
+        # fleet install copies, .git/hooks): it only follows main.
+        if whole and (q == ctx.checkout or q.startswith(ctx.checkout + "/")) and not (q == ctx.worktrees or q.startswith(ctx.worktrees + "/")):
+            return True
+    # An installed copy by its place: a state-folder file named like a fleet
+    # script, ~/.local/bin/fleet, ~/.claude/klepsydra-* (a link can be replaced
+    # by a plain file).
+    if os.path.dirname(p) == ctx.state and os.path.exists(os.path.join(ctx.protected[0], os.path.basename(p))):
+        return True
+    if p == os.path.join(ctx.home, ".local", "bin", "fleet"):
+        return True
+    if p in (os.path.join(ctx.home, ".gitconfig"), "/etc/gitconfig") or p.startswith(os.path.join(ctx.home, ".config", "git") + "/"):
+        return True  # git's own config: an insteadOf or hooksPath there redirects every pull
+    claude_dir = os.path.join(ctx.home, ".claude")
+    if os.path.dirname(p) == claude_dir and fnmatch.fnmatch(os.path.basename(p), "klepsydra-*") and ".bak" not in p:
+        return True
+    return p == os.path.join(claude_dir, "skills", "klepsydra-wrapup") or p.startswith(os.path.join(claude_dir, "skills", "klepsydra-wrapup") + "/")
+
+
+def holds_protected(p, ctx):
+    """Whether P (absolute) is a folder that holds a protected path: the main
+    checkout's fleet/ and hooks/ or the installed copies (the state folder,
+    ~/.local/bin, ~/.claude)."""
+    held = ctx.protected + [ctx.checkout, ctx.state, os.path.join(ctx.home, ".local", "bin"), os.path.join(ctx.home, ".claude")]
+    for q in {p.rstrip("/") or "/", realpath(p).rstrip("/") or "/"}:
+        for d in held:
+            if d == q or d.startswith(q.rstrip("/") + "/"):
+                return True
+    return False
+
+
+def run_file_index(words, pi):
+    """The script word of `bash FILE`, `python3 [-I] FILE` or `source FILE`, or
+    None: that file is run, not written (#287: only these shapes, and a word
+    with a leading dash is an option, never the file)."""
+    pi = effective_index(words, pi)
+    if pi >= len(words) or not re.fullmatch(r"bash|sh|python3?(\.[0-9]+)?|node|source|\.", base(words[pi])):
+        return None
+    f = pi + 1
+    if base(words[pi]).startswith("python") and words[f : f + 1] == ["-I"]:
+        f += 1
+    while base(words[pi]) == "node" and f < len(words) and re.fullmatch(r"--(test|experimental-[\w-]+|no-warnings)", words[f]):
+        f += 1  # node --test FILE
+    while base(words[pi]) in ("bash", "sh") and f < len(words) and words[f][:1] in ("-", "+"):
+        if words[f] == "-c" or re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", words[f]) or words[f] in ("-s", "-"):
+            return None  # code given inline, or read from stdin
+        if words[f] == "--":
+            f += 1
+            break
+        f += 2 if words[f] in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file") else 1  # bash -x, -eu, -o pipefail FILE
+    if f < len(words) and not words[f].startswith(("-", "+")):
+        return f
+    return None
+
+
+def sed_scripts(words, pi):
+    """{word index: sed script text} for the sed at PI: each -e/--expression
+    value (a separate word, attached as -e1w F or -ne'..', or --expression=..);
+    with no -e and no -f, the first operand. sed's option words are no paths."""
+    out = {}
+    rest = list(enumerate(words[pi + 1 :], pi + 1))
+    for i, x in rest:
+        if x in ("-e", "--expression") and i + 1 < len(words):
+            out[i + 1] = words[i + 1]
+        elif x.startswith("--expression="):
+            out[i] = x.split("=", 1)[1]
+        elif re.match(r"-[a-zA-Z]*e.", x) and not x.startswith("--"):
+            out[i] = x[x.index("e", 1) + 1 :]
+        elif x.startswith("-"):
+            out.setdefault(i, "")  # another option word: no path
+    if not any(v for v in out.values()) and not has_opt(words[pi + 1 :], ("-f", "--file")):
+        first = next((i for i, x in rest if not x.startswith("-")), None)
+        if first is not None:
+            out[first] = words[first]
+    return out
+
+
+def protected_names(segs, ctx, where, env):
+    """(segment id, word index) -> path for each word naming a protected path;
+    a redirect target's index follows the words. A script a segment runs
+    (run_file_index) is left out. A word that is code, not a path (python3 -c
+    'open(...)'), names one when it holds a protected path's text."""
+    out = {}
+    for s in segs:
+        pi = program_index(s.words)
+        # The program and the script it runs are run, not written (#287).
+        ran = {run_file_index(s.words, pi), effective_index(s.words, pi) if pi < len(s.words) else None}
+        # The code a shell or interpreter is given (bash -c CODE, python3 -c CODE)
+        # is read as a command or searched, not resolved as a path.
+        prog = effective_program(s.words, pi) if pi < len(s.words) else ""
+        if prog in RUNNERS or CODE.match(prog):
+            ran |= {i + 1 for i, x in enumerate(s.words[pi + 1 :], pi + 1) if x in ("-c", "-e", "--eval")}
+        scripts = set()
+        if prog == "sed":
+            scripts = {i for i in sed_scripts(s.words, pi)}
+        for i, w in enumerate(s.words + [t for _, t in s.redirs]):
+            if i in scripts:
+                text = sed_scripts(s.words, pi)[i]
+                for f in re.findall(r"(?:^|[\s;{}/!$0-9])[wW]\s*([^\s;{}]+)", text):
+                    hit = protected_word(f, ctx, where.get(id(s), [ctx.cwd]), env, False)
+                    if hit:
+                        out[(id(s), i)] = hit
+            elif i not in ran:
+                # A writer's operand is a target even as a bare new name (cp x GNUmakefile).
+                tgt = i >= len(s.words) or (prog in DEST_WRITERS and i > pi)
+                hit = protected_word(w, ctx, where.get(id(s), [ctx.cwd]), env, i in s.glob_words or i >= len(s.words), target=tgt)
+                if hit:
+                    out[(id(s), i)] = hit
+    return out
+
+
+def here_words(x, ctx, bases):
+    """X with $PWD / ~+ as each folder the command may stand in, and $OLDPWD /
+    ~- as each folder it was in."""
+    m = re.match(r"^(\$\{?PWD\}?|~\+)(/.*)?$", x)
+    if m:
+        return [b + (m.group(2) or "") for b in bases]
+    m = re.match(r"^(\$\{?OLDPWD\}?|~-)(/.*)?$", x)
+    if m and ctx.seen == [ctx.cwd]:
+        return ["/"]  # an earlier call's folder, unknown: a folder holding everything
+    if m:
+        return [b + (m.group(2) or "") for b in ctx.seen + list(bases)]
+    return [x]
+
+
+def path_forms(w):
+    """The texts word W may name a path by: an option is no path, but its value
+    may be (--file=PATH, of=PATH, -oFILE), and so may a path attached to a short
+    option inside a cluster (curl -sLo~/x, sort -uoFILE)."""
+    xs = [w.split("=", 1)[1]] if "=" in w else ([w[2:]] if re.fullmatch(r"-[A-Za-z][^-].*", w) else [w])
+    xs += [w[k:] for k in range(2, len(w)) if re.fullmatch(r"-[A-Za-z]+", w[:k]) and w[k] in "/~.$"] if re.match(r"-[A-Za-z]", w) else []
+    return xs
+
+
+def protected_word(w, ctx, bases, env, globs=True, target=False):
+    if "\n" in w:
+        return None  # a script, not a path: read as a command (shell) or searched (check_code)
+    xs = [y for x in path_forms(w) for y in here_words(x, ctx, bases)]
+    for x in xs:
+        if "$" in expand_home(x, ctx, env):
+            # A path behind a variable this command did not set: it may be one,
+            # when it says so ($K/fleet/x, $X/klepsydra/hooks, $S/fleet-orchestrator/x.sh).
+            var = re.match(r"^\$\{?(\w+)", x)
+            temp = var and (var.group(1) in APART_VARS or ctx.filled.get(var.group(1), [""])[:1] == ["mktemp"])
+            if not temp and re.search(r"^(\$\{?\w+\}?|\$\x01)/(fleet|hooks|\.git)(/|$)|^\$\x01/config$|(^|/)klepsydra/(fleet|hooks)(/|$)|fleet-orchestrator/[^/]+\.(sh|py)$", x):
+                return x
+            continue
+        # Any file of the main checkout counts when the word clearly names a
+        # path (a / or ., a file that exists, a redirect target): a bare word
+        # such as `stash` or `w1` is an argument, not checkout/stash.
+        for c in candidates(x, ctx, bases, env, globs):
+            if protected_path(c, ctx, whole=target or "/" in x or "." in x or os.path.lexists(c)):
+                return c
+    return None
+
+
+GIT_ENV = re.compile(
+    r"^(GIT_(DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|CONFIG\w*|EXEC_PATH|TEMPLATE_DIR|SSH\w*|OBJECT_DIRECTORY|"
+    r"ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|REPLACE_REF_BASE|NO_REPLACE_OBJECTS|PROXY_COMMAND|EXTERNAL_DIFF|"
+    r"ASKPASS|CEILING_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM)|HOME|XDG_CONFIG_HOME)(=|$)"
+)
+
+
+def own_env(words, pi):
+    """The names a command sets for itself alone: its NAME=VALUE prefixes and
+    env's NAME=VALUE and -u NAME, up to its program at PI."""
+    out = {words[k + 1] for k in range(pi - 1) if words[k] in ("-u", "--unset")}
+    out |= {x.split("=", 1)[1] for x in words[:pi] if x.startswith("--unset=")}
+    return out
+
+
+def git_env_changed(ctx, strict=False, own=()):
+    """Whether the command sets or unsets a variable that moves git's repo,
+    config, refs or hooks (ctx.env_names: a prefix, env, export, declare,
+    read, printf -v, unset, code's env=): STRICT, any GIT_* at all (the
+    sanctioned pull)."""
+    rx = re.compile(r"^GIT_\w*$|^(HOME|XDG_CONFIG_HOME)$") if strict else GIT_ENV
+    return any(rx.match(n) for n in ctx.env_names | set(own))
+
+
+SETTERS = {"export", "declare", "typeset", "local", "readonly", "unset", "read"}
+
+
+def env_names(segs):
+    """The variable names SEGS set or unset where bash does: an assignment
+    before a program, env's NAME=VALUE and -u NAME, the operands of export,
+    declare, local, readonly, unset and read, and printf -v NAME."""
+    out = set()
+    for sg in segs:
+        w = sg.words
+        pi = program_index(w)
+        if w[:1] in (["for"], ["select"]) and len(w) > 1:
+            out.add(w[1])  # the loop variable
+        if pi >= len(w):
+            continue
+        ei = effective_index(w, pi)
+        p, rest = base(w[ei]), w[ei + 1 :]
+        if p == "getopts" and len(rest) > 1:
+            out.add(rest[1])
+        if p in ("mapfile", "readarray"):
+            out |= {x for x in rest[-1:] if re.fullmatch(r"[A-Za-z_]\w*", x)}
+        if p in ("declare", "typeset", "local") and has_flag(rest, ("-n",)):
+            out |= {x.split("=", 1)[1] for x in rest if "=" in x}  # a nameref: its target is set through it
+        if p in SETTERS:
+            out |= {x.split("=", 1)[0] for x in rest if re.match(r"[A-Za-z_]\w*(=|$)", x)}
+        elif p == "printf":
+            out |= {rest[k + 1] for k, x in enumerate(rest[:-1]) if x == "-v"}
+    return out
+
+
+def common_dir(folder):
+    """The git common dir (shared config and refs) of the repository FOLDER
+    stands in, as git finds it, or None outside one."""
+    d = folder
+    while d not in ("/", ""):
+        g = os.path.join(d, ".git")
+        if os.path.isdir(g):
+            return realpath(g)
+        if os.path.isfile(g):
+            try:
+                with open(g, encoding="utf-8", errors="replace") as fh:
+                    m = re.match(r"gitdir:\s*(.+)", fh.read(4096).strip())
+                if not m:
+                    return None
+                gd = os.path.join(d, m.group(1).strip())
+                cf = os.path.join(gd, "commondir")
+                if os.path.isfile(cf):
+                    with open(cf, encoding="utf-8", errors="replace") as fh:
+                        return realpath(os.path.join(gd, fh.read(4096).strip()))
+                return realpath(gd)
+            except OSError:
+                return None
+        d = os.path.dirname(d)
+    return None
+
+
+def in_repo(path, ctx):
+    """Whether PATH is in the klepsydra repository: the main checkout or any of
+    its worktrees wherever they are (/tmp too), which share its config and
+    refs; or a folder the guard cannot resolve."""
+    if path == UNKNOWN_DIR:
+        return True
+    r = realpath(path)
+    if r == ctx.checkout or r.startswith(ctx.checkout + "/"):
+        return True
+    return common_dir(r) == realpath(os.path.join(ctx.checkout, ".git"))
+
+
+# git config keys a worktree may set: they change nothing a pull of main or
+# fleet install reads (a pager, a filter, an insteadOf, hooksPath all run or redirect).
+CONFIG_OK = re.compile(
+    r"^(user|color|advice|column)\.|^init\.defaultbranch$|^push\.(autosetupremote|default)$|"
+    r"^branch\.(?!main\.)[^.]+\.(remote|merge|description|rebase|pushremote)$",
+    re.I,
+)
+
+
+# Keys a one-off -c may not set in the klepsydra repo: they name remotes and
+# refspecs, redirect URLs, or run programs.
+C_DANGER = re.compile(r"^(remote|url|branch\.main|include|includeif|filter|fetch|protocol|http|credential)\.|"
+                      r"^core\.(hookspath|fsmonitor|sshcommand|worktree|bare|gitproxy|askpass)$", re.I)  # fmt: skip
+
+
+def config_files(after):
+    """The files git config -f / --file names (any form)."""
+    out = [after[k + 1] for k, x in enumerate(after[:-1]) if x in ("-f", "--file")]
+    out += [x.split("=", 1)[1] for x in after if x.startswith("--file=")]
+    out += [x[2:] for x in after if x.startswith("-f") and len(x) > 2 and not x.startswith("--")]
+    return out
+
+
+def config_file_shared(f, ctx, bases, env):
+    """Whether config file F may be one git reads for the klepsydra repository
+    or for every repository: its own config, git's own config files, or a
+    path the guard cannot resolve."""
+    for c in candidates(f, ctx, bases, env, False) or [f]:
+        if "$" in c or protected_path(c, ctx) or re.search(r"(^|/)\.git(/worktrees/[^/]+)?/config(\.worktree)?$|/\.?gitconfig$|/\.config/git/", c):
+            return True
+    return False
+
+
+def shared_git_write(sub, after):
+    """What git SUB with AFTER changes of the state every worktree of a repo
+    shares (config, origin, main's ref, replace refs), or None."""
+    ops = [x for x in after if not x.startswith("-")]
+    if sub == "config":
+        ops = git_operands("config", after)
+        if has_flag(after, ("--get", "--get-all", "--get-regexp", "--list", "-l", "--show-origin", "--get-urlmatch")):
+            return None
+        if ops[:1] == ["edit"] or has_flag(after, ("--edit", "-e")):
+            return "git config (an edit)"
+        if ops[:1] in (["get"], ["list"]) or (ops[:1] != ["set"] and len(ops) <= 1 and not has_opt(after, ("--unset", "--unset-all", "--remove-section", "--rename-section", "--add", "--replace-all"))):
+            return None
+        key = ops[1] if ops[:1] in (["set"], ["unset"]) and len(ops) > 1 else (ops[0] if ops else "")
+        return None if CONFIG_OK.search(key) else f"git config ({key or 'an edit'})"
+    if sub == "branch" and "main" in ops and has_opt(after, ("--unset-upstream", "-u", "--set-upstream-to", "--track", "-f", "--force", "-m", "-M", "-c", "-C", "--edit-description")):
+        return "main's branch"
+    if sub == "remote" and ops[:1] == ["set-head"] and "origin" in ops and not has_flag(after, ("-a", "--auto")):
+        return "origin's HEAD"
+    if sub == "remote" and ops and ops[0] not in ("show", "get-url", "-v", "prune", "update", "set-head") and "origin" in ops:
+        return "origin"
+    if sub == "update-ref" and ("--stdin" in after or any(re.search(r"(^|/)main$|^refs/remotes/origin/", x) for x in ops)):
+        return "main's ref"
+    if sub == "fetch":
+        dsts = [x.rsplit(":", 1)[1] for x in ops if ":" in x]
+        dsts += [x.split("=", 1)[1].rsplit(":", 1)[-1] for x in after if x.startswith("--refmap=")]
+        dsts += [after[k + 1].rsplit(":", 1)[-1] for k, x in enumerate(after[:-1]) if x == "--refmap"]
+        shared = ("refs/remotes/origin/main", "refs/remotes/origin/HEAD", "refs/heads/main", "main")
+        if any(fnmatch.fnmatchcase(t, d.lstrip("+")) for d in dsts if d for t in shared):
+            return "main's ref"
+    if sub == "remote" and ops[:1] == ["add"] and has_opt(after, ("--mirror",)):
+        return "a mirror remote (its refspec writes every ref)"
+    if sub == "remote" and ops[:1] == ["add"] and len(ops) >= 3 and ops[2].startswith(("/", "../", "./", "file:", "~", "$", ".")):
+        return "a remote that is a local repository"
+    if sub == "push" and ops and (ops[0] == "." or ops[0].startswith(("/", "../", "./", "file:", "~", "$"))):
+        return "a local repository's refs"
+    # git refuses to move a branch another worktree has checked out, for every
+    # ref writer; only its overrides of that check reach main.
+    if has_flag(after, ("--ignore-other-worktrees", "--update-head-ok")) or (
+        sub == "worktree" and ops[:1] == ["add"] and has_opt(after, ("-f", "--force"))
+    ):
+        return "main's branch, past git's own check for a branch checked out elsewhere"
+    if sub == "symbolic-ref" and len(ops) >= 2:
+        return "a worktree's HEAD (git symbolic-ref)"
+    if sub == "replace" and not has_flag(after, ("-l", "--list")):
+        return "what git reads for a commit (git replace)"
+    return None
+
+
+def in_main_checkout(path, ctx):
+    if path == UNKNOWN_DIR:
+        return True
+    r = realpath(path)
+    return (r == ctx.checkout or r.startswith(ctx.checkout + "/")) and not r.startswith(ctx.worktrees + "/")
+
+
+def check_protected(s, pi, ctx, names, bases, env, real=True):
+    words = s.words
+    nw = len(words)
+    for k, (op, _) in enumerate(s.redirs):
+        if ">" in op and (id(s), nw + k) in names:
+            return deny_protected(ctx, names[(id(s), nw + k)])
+    if pi >= nw:
+        return None
+    pi = effective_index(words, pi)  # the program a wrapper runs: nice rm, timeout 9 git
+    p = base(words[pi])
+    rest = words[pi + 1 :]
+    if p == "git":
+        sub = git_sub(rest)
+        if sub == GIT_UNKNOWN:
+            return ctx.deny(
+                "malformed",
+                "this git command has a global option before its subcommand that the guard does not know, which "
+                "may hide a -C or the subcommand. Write the option with = (--opt=value) or leave it out.",
+            )
+        gi = git_split(rest)
+        after = rest[gi + 1 :]
+        bases = git_bases(rest, words[:pi], getattr(s, "before_c", None) or bases, ctx, env)
+        # Only main reaches the main checkout: `git pull --ff-only origin main`,
+        # named in full (an upstream or a bare pull reads config a worktree can
+        # change), with no -c, --git-dir or GIT_* setting; git stash list and
+        # show change nothing.
+        pre = rest[:gi]
+        plain = all(x == "-C" or (k > 0 and pre[k - 1] == "-C") for k, x in enumerate(pre))
+        mine = own_env(words, pi)
+        pull_ok = (
+            sub == "pull"
+            and plain
+            and not git_env_changed(ctx, strict=True, own=mine)
+            and "--ff-only" in after
+            and [x for x in after if not x.startswith("-")] == ["origin", "main"]
+            and all(x in PULL_OPTS for x in after if x.startswith("-"))
+        )
+        pull_ok = pull_ok or (sub == "stash" and after[:1] in (["list"], ["show"]))
+        if git_env_changed(ctx, own=mine) and any(in_repo(b, ctx) for b in bases):
+            return ctx.deny(
+                "protected",
+                f"`git {sub}` runs here with git's environment changed (GIT_DIR, GIT_CONFIG*, HOME, "
+                "XDG_CONFIG_HOME and the like), which can point the klepsydra repository's git at other config, "
+                "refs or hooks. Run git without them.",
+            )
+        ckeys = [pre[k + 1].split("=", 1)[0] for k, x in enumerate(pre[:-1]) if x in ("-c", "--config-env")]
+        ckeys += [x.split("=", 2)[1] for x in pre if x.startswith("--config-env=")]
+        if any(in_repo(b, ctx) for b in bases) and any(C_DANGER.search(k) for k in ckeys):
+            return ctx.deny(
+                "protected",
+                f"`git -c` here sets {', '.join(k for k in ckeys if C_DANGER.search(k))} for this command, which can "
+                "write the refs or run the hooks every worktree shares (a remote's fetch refspec, a hooksPath). "
+                "Leave them unset; work on a branch in a worktree.",
+            )
+        named_file = sub == "config" and (
+            has_opt(after, ("--global", "--system"))
+            or any(re.match(r"GIT_CONFIG\w*=", x) for x in words[:pi])
+            or any(config_file_shared(f, ctx, bases, env) for f in config_files(after))
+        )
+        # git config -f FILE writes FILE alone: a file git does not read for
+        # this repository is no shared state.
+        private = sub == "config" and config_files(after) and not named_file
+        if (any(in_repo(b, ctx) for b in bases) and not private) or named_file:
+            why = shared_git_write(sub, after)
+            if why:
+                return ctx.deny(
+                    "protected",
+                    f"`git {sub}` here changes {why}, which the main checkout shares with every worktree and "
+                    "`git pull --ff-only origin main` and `fleet install` trust. Leave main, origin and the shared "
+                    "config as they are; work on a branch in a worktree.",
+                )
+        if not main_git_ok(sub, after) and not pull_ok and any(in_main_checkout(b, ctx) for b in bases):
+            return ctx.deny(
+                "protected",
+                f"`git {sub}` changes the files of the main checkout ({tilde(ctx.checkout, ctx)}), whose fleet/ and "
+                "hooks/ the fleet runs. The main checkout only follows main: work in a worktree "
+                "(git worktree add .claude/worktrees/NAME -b BRANCH origin/main) and land the change by PR; "
+                "`git pull --ff-only origin main` in the main checkout then brings it in.",
+            )
+    if p == "gh" and (("pr" in rest and "checkout" in rest) or ("repo" in rest and "sync" in rest)) and any(
+        in_main_checkout(b, ctx) for b in bases
+    ):
+        return ctx.deny(
+            "protected",
+            f"`gh {' '.join(rest[:2])}` changes the files of the main checkout ({tilde(ctx.checkout, ctx)}), whose fleet/ "
+            "and hooks/ the fleet runs. Check a PR out in a worktree: git worktree add .claude/worktrees/NAME "
+            "origin/BRANCH, or gh pr checkout run inside one.",
+        )
+    if (p == "install.sh" or (p == "fleet" and rest[:1] == ["install"]) or (run_file_index(words, pi) is not None and base(words[run_file_index(words, pi)]) == "install.sh")) and "--force" in rest:
+        return ctx.deny(
+            "protected",
+            "`install --force` installs the fleet from a worktree, putting code no PR merged in place of the "
+            "installed copies. Merge the change, `git pull --ff-only origin main` in the main checkout, then `fleet install` there.",
+        )
+    ri = run_file_index(words, pi)
+    si = ri if ri is not None else pi if "/" in words[pi] or p == "install.sh" else None
+    script = words[si] if si is not None else None
+    if script is None and p in ("bash", "sh", "dash", "zsh", "ksh") and not any(x == "-c" or re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", x) for x in rest):
+        # A shell reading its script from stdin: bash < F, sh -s < F, cat F | bash.
+        fed = [t for op, t in s.redirs if op == "<"] + ([w for w in ctx.all_words if base(w) in ("install.sh", "fleet")] if s.sep in ("|", "|&") else [])
+        script = next((f for f in fed if base(f) in ("install.sh", "fleet")), None)
+        si = words.index(script) if script in words else None
+    installs = script and (
+        base(script) == "install.sh" or (base(script) == "fleet" and (si is None or words[si + 1 : si + 2] == ["install"]))
+    )
+    mains = {os.path.join(ctx.checkout, "fleet", f) for f in ("install.sh", "fleet")}
+    if (installs and any(realpath(c) not in mains and "fleet" in os.path.dirname(c).split("/") for c in candidates(script, ctx, bases, env, False))) or (
+        p in ("make", "gmake", "bmake") and any(x.startswith("install") for x in rest)
+        and any(not in_main_checkout(b, ctx) and os.path.isfile(os.path.join(b, "fleet", "install.sh")) for b in bases)
+    ):
+        return ctx.deny(
+            "protected",
+            "this runs a fleet install outside the main checkout (a worktree's install.sh or make install-*), which "
+            "can put code no PR merged in place of the installed copies. Merge the change, `git pull --ff-only origin "
+            "main` in the main checkout, then `fleet install` there.",
+        )
+    if no_write(p, rest):
+        return None
+    if p in ("git", "gh"):
+        # Their checkout rule is above; their words are refs and folders, and the
+        # only files they write by name are --output ones.
+        outs = [x.split("=", 1)[1] for x in rest if x.startswith(("--output=", "--output-directory="))]
+        gops = git_operands(git_sub(rest), rest[git_split(rest) + 1 :]) if p == "git" and git_split(rest) is not None else []
+        if p == "git" and git_sub(rest) == "worktree" and gops[:1] == ["add"]:
+            outs += gops[1:2]  # the folder it makes
+        if p == "git" and git_sub(rest) == "worktree" and gops[:1] == ["move"]:
+            outs += gops[2:3]  # where it moves
+        if p == "git" and git_sub(rest) == "clone":
+            outs += gops[1:2]
+        if p == "git" and git_sub(rest) == "bundle" and gops[:1] == ["create"]:
+            outs += gops[1:2]
+        outs += [rest[i + 1] for i, x in enumerate(rest[:-1]) if x in ("--output", "--output-directory", "-o")]
+        for o in outs:
+            hit = protected_word(o, ctx, bases, env, False, target=True)
+            if hit:
+                return deny_protected(ctx, hit)
+        return None
+    if (p in RUNNERS or CODE.match(p)) and any(x in ("-c", "-e", "--eval") or re.fullmatch(r"-[a-zA-Z]*[ce]", x) for x in rest):
+        # Code given inline may write the files named after it: in place (perl
+        # and ruby -i), or by code that writes (open(..., 'w'), > "$1").
+        ci = next(k for k, x in enumerate(rest) if x in ("-c", "-e", "--eval") or re.fullmatch(r"-[a-zA-Z]*[ce]", x))
+        code = rest[ci + 1] if ci + 1 < len(rest) else ""
+        inplace = p in ("perl", "ruby") and any(re.fullmatch(r"-[a-zA-Z]*i\S*", x) for x in rest)
+        if inplace or WRITES.search(code) or re.search(r">|\b(sed\s+-i|tee|cp|mv|rm|install|truncate|dd)\b", code):
+            for x in rest[ci + 2 :]:
+                hit = None if x.startswith("-") else protected_word(x, ctx, bases, env, False, target=True)
+                if hit:
+                    return deny_protected(ctx, hit)
+    if p in ctx.functions:
+        # A function's body is read where it is defined; its call's paths, and
+        # folders holding protected files, are judged as the body may use them.
+        own = [x for (sid, i), x in names.items() if sid == id(s) and i < nw]
+        if own:
+            return deny_protected(ctx, own[0])
+        for x in [x for x in rest if not x.startswith("-")]:
+            hit = next((c for c in candidates(x, ctx, bases, env, False) if holds_protected(c, ctx)), None)
+            if hit:
+                return deny_protected(ctx, hit, holder=True)
+        return None
+    if sanctioned(p, rest, words, pi, ctx, bases, env):
+        return None  # the fleet's own commands, a script run, a shell or interpreter given code
+    if UNKNOWN_DIR in bases and real:
+        return ctx.deny(
+            "protected",
+            f"`{p}` may change files, in a folder this command reaches at run time (a cd to $var, $(...) or {{}}), "
+            "which may be the main checkout. Name the folder, or run it in a worktree.",
+        )
+    if real and p not in KNOWN_WRITERS:
+        # An unlisted program (ruff format, pre-commit, gzip -r, 7z x) may write
+        # wherever it stands or whatever it is given: not in the main checkout,
+        # and not on a folder holding the fleet's files.
+        if any(in_main_checkout(b, ctx) for b in bases):
+            return ctx.deny(
+                "protected",
+                f"`{p}` may change files, and this runs it in the main checkout ({tilde(ctx.checkout, ctx)}), which only "
+                "follows main: run it in a worktree (git worktree add .claude/worktrees/NAME -b BRANCH origin/main).",
+            )
+        for w in rest:
+            if not w.startswith("-") and "\n" not in w:
+                hit = next((c for c in candidates(w, ctx, bases, env, False) if holds_protected(c, ctx)), None)
+                if hit:
+                    return deny_protected(ctx, hit, holder=True)
+    ops = [i for i in range(pi + 1, nw) if not words[i].startswith("-")]
+    # A destructive program on a folder holding protected files: every operand
+    # of rm and kin, mv's sources, rsync's destination with --delete.
+    held = ops if p in DESTRUCTIVE - {"mv", "rsync", "cp", "install", "ln", "tar", "unzip", "cpio", "patch"} else []
+    held = ops[:-1] if p == "mv" else held
+    held = ops[-1:] if p == "rsync" and any(x.startswith("--delete") for x in rest) else held
+    for i in held:
+        hit = next((c for c in candidates(words[i], ctx, bases, env, i in s.glob_words) if holds_protected(c, ctx)), None)
+        if hit:
+            return deny_protected(ctx, hit, holder=True)
+    # Programs whose target is the folder they stand in unless told otherwise:
+    # tar -x without -C, unzip without -d, patch without -d, cpio -i.
+    implied = (
+        (p == "tar" and implied_tar(rest) and not has_opt(rest, ("-C", "--directory")))
+        or (p == "unzip" and "-d" not in rest and not any(x in ("-l", "-t", "-v", "-p", "-c", "-z", "-Z") for x in rest))
+        or (p == "patch" and not has_opt(rest, ("-d", "--directory", "--dry-run")))
+        or (p == "cpio" and has_opt(rest, ("-i", "--extract")))
+    )  # fmt: skip
+    targets = [rest[i + 1] for i, x in enumerate(rest[:-1]) if x in ("-C", "--directory", "-d")]
+    targets += [x.split("=", 1)[1] for x in rest if x.startswith("--directory=")]
+    if p in ("tar", "unzip", "patch") and (p != "tar" or implied_tar(rest)):
+        for d in targets:
+            for b in bases:
+                q = os.path.normpath(os.path.join(b, expand_home(d, ctx, env)))
+                if holds_protected(q, ctx) or in_main_checkout(q, ctx):
+                    return deny_protected(ctx, q, holder=True)
+    if implied and any(holds_protected(b, ctx) or in_main_checkout(b, ctx) for b in bases):
+        return deny_protected(ctx, next(b for b in bases if holds_protected(b, ctx) or in_main_checkout(b, ctx)), holder=True)
+    # A copy, move, install or link into a folder writes FOLDER/NAME, each
+    # source's name (cp x ~/.local/bin/; curl -O --output-dir D URL).
+    if p in ("cp", "mv", "install", "ln", "rsync") and len(ops) > 1:
+        tdir = [words[i + 1] for i in range(pi + 1, nw - 1) if words[i] in ("-t", "--target-directory")]
+        tdir += [x.split("=", 1)[1] for x in rest if x.startswith("--target-directory=")]
+        dest, srcs = (tdir[0], [words[i] for i in ops]) if tdir else (words[ops[-1]], [words[i] for i in ops[:-1]])
+        # src/., ., ./ and -T copy a folder's contents, rsync src/ too, and a
+        # glob may hold anything: into DEST itself.
+        contents = has_opt(rest, ("-T", "--no-target-directory")) or any(
+            x.endswith(("/.", "/./")) or (p == "rsync" and x.endswith("/")) or re.search(r"[*?[]", x)
+            for x in srcs
+        )
+        if contents:
+            for d in candidates(dest, ctx, bases, env):
+                if holds_protected(d, ctx) or in_main_checkout(d, ctx):
+                    return deny_protected(ctx, d, holder=True)
+        for d in candidates(dest, ctx, bases, env):
+            if os.path.isdir(d) or dest.endswith("/"):
+                for src in srcs:
+                    q = os.path.join(d, os.path.basename(src.rstrip("/")))
+                    if protected_path(q, ctx):
+                        return deny_protected(ctx, q)
+    if p in ("curl", "wget"):
+        dirs = [words[i + 1] for i in range(pi + 1, nw - 1) if words[i] in ("--output-dir", "-P", "--directory-prefix")]
+        dirs += [x.split("=", 1)[1] for x in rest if x.startswith(("--output-dir=", "--directory-prefix="))]
+        dirs += [x[2:] for x in rest if x.startswith("-P") and len(x) > 2]
+        for d in dirs:
+            for c in candidates(d, ctx, bases, env):
+                if holds_protected(c, ctx):
+                    return deny_protected(ctx, c, holder=True)
+    own = {i: x for (sid, i), x in names.items() if sid == id(s) and i < nw}
+    # A link to a protected file, hard or symbolic, makes it writable through a
+    # name the guard may not see (ln, cp -l, cp -s): any operand counts.
+    hard = p == "ln" or (p == "cp" and any(re.fullmatch(r"-[a-zA-Z]*[ls][a-zA-Z]*|--link|--symbolic-link", x) for x in rest))
+    if p in ("cp", "install", "rsync") and not hard:
+        # These write only their destination: the last operand, or -t DIR (a
+        # hard link, ln or cp -l, makes the source writable through the link).
+        dest = {i + 1 for i in range(pi + 1, nw - 1) if words[i] in ("-t", "--target-directory")}
+        dest |= {i for i in range(pi + 1, nw) if words[i].startswith("--target-directory=")}
+        dest = dest or set(ops[-1:])
+        own = {i: x for i, x in own.items() if i in dest}
+    if p == "tar" and not implied_tar(rest):
+        # Creating or listing, tar writes only its archive: the word after the
+        # cluster holding f (czf ARCHIVE, -f ARCHIVE) or --file=ARCHIVE.
+        arch = {i + 1 for i in range(pi + 1, nw - 1) if re.fullmatch(r"-?[A-Za-z]*f[A-Za-z]*", words[i]) and not words[i].startswith("--")}
+        arch |= {i for i in range(pi + 1, nw) if words[i].startswith("--file=")}
+        own = {i: x for i, x in own.items() if i in arch}
+    if own:
+        return deny_protected(ctx, next(iter(own.values())))
+    # A program that may write what it reads or computes, in a command that names
+    # a protected path elsewhere (find fleet | xargs rm; ls fleet | while read f;
+    # do sed -i x "$f"; done).
+    # (A shell given its code with -c, and eval, are read as commands above.)
+    if p in ("xargs", "parallel") and any(holds_protected(c, ctx) for w in ctx.all_words for c in candidates(w, ctx, bases, env, False)):
+        return deny_protected(ctx, "a folder holding them, through xargs", holder=True)
+    computed = p in ("xargs", "parallel") or (
+        p in RUNNERS and p != "eval" and "-c" not in rest and run_file_index(words, pi) is None
+    )
+    computed = computed or bool(s.subst_words) or any(
+        "$" in expand_home(w, ctx, env) and not re.search(r"[\s;|&<>'\"]", w) for w in rest
+    )
+    if names and computed:
+        return deny_protected(ctx, next(iter(names.values())))
+    # In the main checkout, files a writer gets from xargs or a substitution may
+    # be any of its own (git ls-files | xargs sed -i; sed -i ... $(grep -rl x .)).
+    if computed and real and any(in_main_checkout(b, ctx) for b in bases):
+        return ctx.deny(
+            "protected",
+            f"`{p}` writes files it gets at run time, in the main checkout ({tilde(ctx.checkout, ctx)}), which only "
+            "follows main: run it in a worktree.",
+        )
+    return None
+
+
+def implied_tar(rest):
+    """Whether tar's arguments extract, in any order: x in an old-style first
+    word (xf), in any short-option cluster (-C DIR -xf), or --extract/--get."""
+    first = rest[:1] if rest and not rest[0].startswith("-") else []
+    return any(re.fullmatch(r"[A-Za-z]*x[A-Za-z]*", x) for x in first) or any(
+        re.fullmatch(r"-[A-Za-z]*x[A-Za-z]*|--extract|--get|--ex|--ext|--extr|--extra|--extrac", x) for x in rest
+    )
+
+
+# Programs whose writes this check models one by one (below and in WRITERS).
+KNOWN_WRITERS = {
+    "git", "rm", "rmdir", "mv", "rsync", "chmod", "chown", "chgrp", "ln", "unlink", "shred", "truncate",
+    "cp", "tar", "unzip", "cpio", "patch", "install", "find", "sed", "tee", "dd", "sort", "uniq", "xxd",
+    "curl", "wget", "xargs", "parallel", "mkdir", "touch", "kill", "pkill", "export", "declare", "local",
+    "readonly", "unset", "set", "shopt", "read", "wait", "exit", "return", "break", "continue", "shift",
+    "sleep", "true", "false", "printf", "echo", "cd", "pushd", "popd", "base64", "awk", "gawk", "mawk",
+}  # fmt: skip
+
+
+def sanctioned(p, rest, words, pi, ctx, bases, env):
+    """The fleet's own commands, which may run in the main checkout: fleet
+    (not heavy), make install-fleet/install-hooks, a script of the main
+    checkout's fleet/ run as bash FILE or python3 [-I] FILE, gh (its checkout rule is
+    above), a shell or interpreter given code (read as commands itself)."""
+    if p == "fleet":
+        return rest[:1] != ["heavy"]
+    if p == "make":
+        return bool(set(rest) & {"install-fleet", "install-hooks"}) and set(x for x in rest if not x.startswith("-")) <= {"install-fleet", "install-hooks", "-C"} | set(rest[i + 1] for i, x in enumerate(rest[:-1]) if x == "-C")
+    if p == "gh":
+        return True  # gh's checkout rule is above
+    if run_file_index(words, pi) is not None:
+        # A script run: what a script file does is out of this check's reach (see
+        # the docstring), and the file itself is read, not written. A module
+        # (python3 -m ruff) is a program like any other: not sanctioned here.
+        return True
+    return (p in RUNNERS or CODE.match(p)) and any(x in ("-c", "-e", "--eval", "-") for x in rest)
+
+
+def no_write(p, rest):
+    if p in NO_WRITE or rest in (["--version"], ["-V"], ["--help"], ["-h"], ["version"]):
+        return True
+    operands = [x for x in rest if not x.startswith("-")]
+    if p == "sort":
+        return not has_opt(rest, ("-o", "--output"))
+    if p in ("less", "more"):
+        return not has_opt(rest, ("-o", "-O", "--log-file", "--LOG-FILE"))
+    if p == "tree":
+        return not has_opt(rest, ("-o",))
+    if p in ("shellcheck", "bash", "sh") and (p == "shellcheck" or has_opt(rest, ("-n",))):
+        return True  # shellcheck reads; bash -n only parses
+    if p in ("awk", "gawk", "mawk"):
+        script = " ".join(x for x in rest if not x.startswith("-"))
+        return not re.search(r">|system|getline|-i\s*inplace|inplace", script + " ".join(rest))
+    if p in ("uniq", "xxd", "pdftotext", "pdftoppm", "iconv"):
+        return len(operands) <= 1  # a second operand is the file written
+    if p == "tmux":
+        return not any(tmux_resolve(x) in ("save-buffer", "pipe-pane", "source-file") for x in rest if not x.startswith("-"))
+    if p == "git":
+        return git_sub(rest) in GIT_READ - GIT_WRITES and not has_opt(rest, ("--output", "--output-directory"))
+    if p == "sed":
+        if any(x.startswith(("-i", "--in-place")) or re.fullmatch(r"-[a-zA-Z]*i[a-zA-Z]*", x) for x in rest):
+            return False
+        scripts = [x for x in rest if not x.startswith("-")][:1]
+        return bool(scripts) and bool(SED_READ.match(scripts[0]))
+    if p == "find":
+        return not set(rest) & FIND_ACTIONS
+    if p == "gh":
+        return not set(rest) & {"checkout", "clone", "download", "sync", "extension", "ext"}
+    return p == "fleet" and rest[:1] != ["heavy"]
+
+
+def deny_protected(ctx, path, holder=False):  # returns True: a refusal was made
+    what = "a folder that holds" if holder else "a write to"
+    if not holder and (path.endswith("/.gitconfig") or "/.config/git/" in path or path == "/etc/gitconfig"):
+        return ctx.deny(
+            "protected",
+            f"this writes git's own config ({tilde(path, ctx)}), which every pull of main reads (an insteadOf or "
+            "hooksPath there redirects or runs it). Set a repository's own user or branch keys with git config in "
+            "a worktree.",
+        ) or True
+    ctx.deny(
+        "protected",
+        f"this is {what} the main checkout or an installed copy of the fleet's scripts ({tilde(path, ctx)}). The main "
+        "checkout only follows main: change it in a worktree and land the change by PR; `git pull --ff-only origin "
+        "main` in the main checkout and `fleet install` put it in place. Reading with cat, grep, head, sed -n or git diff is fine.",
+    )
+    return True
+
+
+def tilde(p, ctx):
+    return "~" + p[len(ctx.home) :] if p == ctx.home or p.startswith(ctx.home + "/") else p
+
+
+# --- needs-you (#705): a choice the fleet can settle has no place there ---
+# The fleet's steps as stems, each word form (closing, merged, dropped): one list
+# for the human-step exemption and the yes-or-no clause.
+FLEET_STEMS = r"(merg|clos|delet|keep|revert|rebas|remov|archiv|ship|land|prun|clean|approv|reject|retr|push|renam|bump|tag|releas|deploy|publish|rerun|restart|cancel|agy|copilot|opus|sonnet|haiku|fable|engine|plan [a-z0-9])"
+# A needs-you line's lead (bullet, number, emoji): a capped prefix, then one
+# possessive run of punctuation, so a long rule or table row costs linear time.
+# Possessive quantifiers need Python 3.11.
+LEAD = r"[\s\-*>#0-9.)]{0,64}(?:[^\w\s][^\w]*+)?"
+LEAD_NOSTAR = r"[\s\-*>#0-9.)]{0,64}(?:[^\w\s*][^\w*]*+)?"
+# Asks addressed to the fleet itself: they hold whatever step leads the line.
+ADDRESSED = [
+    re.compile(p, re.I)
+    for p in (
+        r"\b(which|what)\s+(one|option|approach|way|do you|would you|should)\b",
+        r"\b(should|shall)\s+(i|we|it|this|that|tonight|today|tomorrow|the fleet|heph|athena)\b",
+        r"\b(do|would)\s+you\s+(want|like|prefer)\b",
+        r"\bwant\s+(me|us|the fleet)\s+to\b",
+        r"\b(your call|up to you|your choice|let me know)\b",
+        r"\b(decide|choose|pick)\s+(whether|between|which|one)\b",
+        r"\b(can|could|may|mind if)\s+(i|we|the fleet)\b",
+        r"\b(needs?|awaiting|waiting (on|for)|with|pending)\s+(your|aj'?s)\s+(ok|okay|approval|go-?ahead|sign-?off|call|decision|say-?so|nod)\b",
+        r"\b(is it|would it be|will it be|it'?s|ok|okay)\s+(ok|okay|fine|alright|all right)?\s*(to|if)\s+(i|we|you\b|"
+        r"merg|clos|delet|remov|revert|rebas|archiv|ship|land|prun|clean|approv|reject|retr|keep)",
+    )
+]
+CHOICE = [
+    re.compile(p, re.I)
+    for p in (
+        r"\b(keep|leave)\b[^.?!\n]{0,60}\bor\b[^.?!\n]{0,40}\b(delete|remove|drop|close|archive|revert)",
+        # A yes-or-no ask about one of the fleet's steps ("Delete branch x?").
+        r"(?:^" + LEAD + r"(?:\*\*)?|[:;]\s*)\s*(merge|close|delete|remove|revert|rebase|archive|drop|prune|clean|ship|land)\b[^?]*\?",
+        # An either-or between the fleet's own steps, with or without a "?".
+        r"\b(merge|close|keep|delete|approve|reject|rebase|revert|ship|hold|drop|land|skip|retry|wait)\w*\b[^.?!\n]{0,60}\bor\s+"
+        r"(merg|clos|keep|delet|approv|reject|rebas|revert|ship|hold|drop|land|skip|retr|wait|leav)\w*\b",
+        r"\b(delete|remove|drop|close|archive|revert)\b[^.?!\n]{0,60}\bor\b[^.?!\n]{0,40}\b(keep|leave)\b",
+        r"\bor\b[^.!\n]{0,80}\?",
+        r"\?\s*or\b",  # "Keep the branch? Or delete it"
+        r"\(y/n\)|\[y/n\]|\by/n\b",
+        # Any clause that names one of the fleet's steps and ends in a "?".
+        r"\b(" + FLEET_STEMS[1:-1] + r"|drop)\w*\b[^?.!\n]{0,80}\?",  # (drop: not for AJ's own steps, "drop the course")
+        r",\s*(yes|ok|okay|right|alright|correct|fine)\s*\?",  # "Rename the repo to x, yes?"
+        r"(?<!whether)(,\s*|\s+)or\s+not\b",  # "Merge #12, or not" (not "whether or not")
+        r"\b(okay|ok|approve|confirm|go ahead)\b[^.!\n]{0,40}\?",
+        r"\boption\s+[a-d1-4]\b",
+        r"\b(yes|no)\s*/\s*(yes|no)\b",
+    )
+]
+# The step a needs-you line names, as its first verb (after the bullet, emoji
+# and bold): one only AJ can take. Or a step on someone else's data.
+HUMAN_VERBS = (
+    r"(sign|pay|log ?in|sign ?in|submit|send|reply|email|e-mail|register|"
+    r"book|press(?!\s+on\b)|buy|purchase|renew|present|attend|meet|rehearse|travel|drive|fly)"
+)
+HUMAN_STEP = re.compile(r"^" + LEAD + r"(?:\*\*)?\s*" + HUMAN_VERBS + r"\b", re.I)
+# A reply, send or email alone before a colon is a label, not the step ("Reply:
+# drop branch x?"); "Book: Tuesday or Wednesday?" keeps its step.
+HUMAN_LABEL = re.compile(r"^(" + LEAD_NOSTAR + r")(?:\*\*)?(reply|send|e-?mail)(?:\*\*)?\s*:\s*", re.I)
+# A fleet step anywhere in the line ends the human-step exemption. "drop" counts
+# when its clause names a branch, PR, worktree, stash or commit, or a #N ("drop
+# the course" and "drop my TA/RA hours" are AJ's).
+FLEET_OBJECT = r"(?:\b(?:branch|pr|pull request|worktree|stash|commit)(?:e?s)?\b|#\d)"
+FLEET_STEP = re.compile(r"\b" + FLEET_STEMS + r"\w*|\bdrop\w*\b[^?!;\n]{0,80}?" + FLEET_OBJECT, re.I)
+NY_TEXT = {"echo", "printf", "cat", "tee", "sed", "sort", "uniq", "head", "tail", "cp", "mv", "install", "dd", "grep", "cut", "paste", "true", ":"}  # fmt: skip
+NY_COPIERS = {"tee", "cp", "mv", "install", "dd", "sort", "sed"}
+OTHERS_DATA = re.compile(r"\b(someone else's|teammate's|their (data|repo|files))\b", re.I)
+
+
+def choice_ask(line):
+    """Why LINE asks AJ for a choice the fleet can settle, or None. A line whose
+    step (its first verb) only AJ can take is no such ask, nor is a step on
+    someone else's data; a word elsewhere in the line ("reply here") is."""
+    text = re.sub(r"<!--.*?-->|\(?https?://\S+", " ", line)
+    # The house format's label ("- 📋 **Ben**: ...") is no clause: the step follows it.
+    text = re.sub(r"^(" + LEAD_NOSTAR + r")\*\*[^*\n]{1,80}(?::\*\*|\*\*\s*:)\s*", r"\1", text)
+    text = HUMAN_LABEL.sub(r"\1", text)
+    if OTHERS_DATA.search(text):
+        return None
+    # A line led by a step only AJ can take carries the choice about that step
+    # ("Book the flight: Tuesday or Wednesday?"), unless it names one of the
+    # fleet's own steps anywhere ("Submit or close PR #12?", "Sign in; then keep
+    # or delete X?", "Press merge on #5 or wait").
+    for rx in ADDRESSED:
+        m = rx.search(text)
+        if m:
+            return m.group(0)
+    if HUMAN_STEP.search(text) and not FLEET_STEP.search(text):
+        return None
+    for rx in CHOICE:
+        m = rx.search(text)
+        if m:
+            return m.group(0)
+    return None
+
+
+def needs_you_refusal(lines):
+    for ln in lines:
+        why = choice_ask(ln)
+        if why:
+            return (
+                f'this adds a choice to AJ\'s needs-you list ("{ln.strip()[:120]}": "{why}"). needs-you holds only '
+                "steps that need AJ himself: sign, pay, log in, submit graded work, send to a person. A choice the "
+                "fleet can settle, settle: search, decide on the evidence, do the reversible step, and record it in "
+                "queue.md. If the step does need AJ, say which of those it is in the line."
+            )
+    return None
+
+
+def added_lines(old, new):
+    have = set(old.splitlines())
+    return [ln for ln in new.splitlines() if ln not in have]
+
+
+def is_needs_you(p):
+    """Whether path P is a needs-you.md by its name or through a link."""
+    return "needs-you.md" in (os.path.basename(p), os.path.basename(realpath(p)))
+
+
+def check_file(tool, ti, ctx):
+    path = ti.get("file_path") if tool != "NotebookEdit" else ti.get("notebook_path")
+    if not isinstance(path, str) or not path:
+        return ctx.deny("malformed", f"the {tool} call names no file path.")
+    if not path.startswith("/"):
+        if ctx.cwd == UNKNOWN_DIR:
+            return ctx.deny("malformed", f"the {tool} call names a relative path ({path}) and no folder it is relative to.")
+        path = os.path.join(ctx.cwd, path)
+    path = os.path.normpath(path)
+    if protected_path(path, ctx):
+        return deny_protected(ctx, path)
+    if not is_needs_you(path):
+        return None
+    if tool == "Write":
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                old = f.read()
+        except OSError:
+            old = ""
+        new = ti.get("content")
+        pairs = [(old, new)]
+    elif tool == "Edit":
+        pairs = [(ti.get("old_string"), ti.get("new_string"))]
+    elif tool == "MultiEdit":
+        edits = ti.get("edits")
+        if not isinstance(edits, list):
+            return ctx.deny("malformed", "the MultiEdit call has no list of edits.")
+        pairs = [(e.get("old_string"), e.get("new_string")) if isinstance(e, dict) else (None, None) for e in edits]
+    else:
+        pairs = [("", ti.get("new_source"))]
+    if tool in ("Edit", "MultiEdit") and all(isinstance(a, str) and isinstance(b, str) for a, b in pairs):
+        # The whole lines the edit leaves (`#5` -> `#5?` makes `- Merge PR #5?`).
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                before = after = f.read()
+        except OSError:
+            before = after = None
+        edits = [ti] if tool == "Edit" else ti.get("edits")
+        if after is not None:
+            for (a, b), e in zip(pairs, edits):
+                if a and a in after:
+                    after = after.replace(a, b) if e.get("replace_all") else after.replace(a, b, 1)
+            pairs.append((before, after))
+    for old, new in pairs:
+        if not isinstance(old, str) or not isinstance(new, str):
+            return ctx.deny("malformed", f"the {tool} call's text is not a string.")
+        why = needs_you_refusal(added_lines(old, new))
+        if why:
+            return ctx.deny("needs-you", why)
+    return None
+
+
+def ny_feeds(segs, s):
+    """The parts whose output can reach writer S: the parts of its pipeline up
+    to it, every substitution inside those, and the commands that filled a
+    variable they use (L=$(cat d); echo "$L" >> needs-you.md)."""
+    top = [sg for sg in segs if sg.parent is None]
+    root = s
+    while root.parent is not None:
+        root = root.parent[0]
+    if root.words in ([], ["}"], ["done"], ["fi"], ["esac"]) or root.sep == ")":
+        return list(segs)  # a group, subshell or loop's redirect: everything inside feeds it
+    line = []
+    for sg in top:
+        if sg.sep not in ("|", "|&"):
+            line = []
+        line.append(sg)
+        if sg is root:
+            break
+    if any(sg.words in ([], ["}"], ["done"], ["fi"], ["esac"]) or sg.sep == ")" for sg in line[:-1]):
+        return list(segs)  # a group, subshell or loop piped in: everything inside feeds it
+    feeds = list(line)
+    used = {v for sg in feeds for w in sg.words for v in re.findall(r"\$\{?([A-Za-z_]\w*)", w)}
+    feeds += [sg for sg in top if sg not in feeds and (any(ASSIGN.match(w) and w.split("=", 1)[0] in used for w in sg.words) or env_names([sg]) & used)]
+    grew = True
+    while grew:
+        kids = [sg for sg in segs if sg.parent is not None and sg.parent[0] in feeds and sg not in feeds]
+        feeds += kids
+        grew = bool(kids)
+    return feeds
+
+
+def ny_text_args(sg):
+    """The words part SG writes as one line: LINE alone for `needs-you add MARK
+    LINE` (all ci_watch writes), else its arguments after leading options (echo -e)."""
+    w = sg.words
+    k = next((i for i in range(len(w) - 1) if w[i] == "needs-you" and w[i + 1] == "add"), None)
+    if k is not None:
+        return w[k + 3 :]
+    args = w[program_index(w) + 1 :]
+    while args and re.fullmatch(r"-[A-Za-z]+", args[0]):
+        args = args[1:]
+    return args
+
+
+def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
+    """A Bash command that writes a needs-you.md (by name, glob or folder): the
+    text it writes there may hold no settleable choice. That text is the
+    writing command's heredoc bodies and words (a script given with -c among
+    them); a command that cannot be split is read whole. `needs-you add
+    --alert` is keepalive's own route and never an agent's."""
+    # The word after `needs-you add` must be a literal mark: --alert (keepalive's
+    # route, which skips the choice check) may come from a variable, a $(...), a
+    # glob or xargs' input, and code may pass it or gate=False itself.
+    why_alert = (
+        "`needs-you add --alert` is keepalive's route for its own alerts, which skips the choice check, and the "
+        "word after `add` must be a plain mark. Add a line as `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`, or edit needs-you.md with "
+        "the Edit tool."
+    )
+    # Code (python3 -c, a shell's -c) may pass --alert or gate=False itself; a
+    # commit message or a grep that only names them is text.
+    code = re.search(r"(^|[\s;&|(/])((python[0-9.]*|node|nodejs|deno|bun|perl|ruby|php)(\s+-\w+)*\s+(-[ce]|-r|--eval|-)(\s|$)|(bash|sh|dash|zsh)\s+(-\w+\s+)*-\w*c\b|eval\b)", cmd)
+    if code and re.search(r"needs-you|ci_watch|add_line", cmd) and re.search(r"--alert|\bgate\s*=\s*False", cmd):
+        return ctx.deny("needs-you", why_alert)
+    for s in segs:
+        w = s.words
+        k = next((i + 1 for i in range(len(w) - 1) if w[i] == "needs-you" and w[i + 1] == "add"), None)
+        if k is not None and (k + 1 >= len(w) or k + 1 in s.subst_words or k + 1 in s.glob_words or re.search(r"[$`*?\[{]|^-", w[k + 1])):
+            return ctx.deny("needs-you", why_alert)
+    for s in segs:
+        pi = program_index(s.words)
+        here = where.get(id(s), [ctx.cwd])
+        targets = s.words + [t for _, t in s.redirs]
+
+        def names_it(i, w):
+            if "needs-you" in w:
+                return True
+            return any(is_needs_you(c) for x in path_forms(w) for c in candidates(x, ctx, here, env, i in s.glob_words or i >= len(s.words)))
+
+        named = [w for i, w in enumerate(targets) if names_it(i, w)]
+        writes_target = any(names_it(len(s.words) + k, t) for k, (op, t) in enumerate(s.redirs) if ">" in op)
+        p = base(s.words[pi]) if pi < len(s.words) else ""
+        if writes_target or (named and not no_write(p, s.words[pi + 1 :])) or (named and not ok):
+            # Every part's words and bodies: the line may be set or echoed in another
+            # part (L=...; echo "$L" >>, echo ... | tee -a); comments are not read.
+            if p == "sed":
+                # What sed adds: its a, i and c text and its s replacements.
+                scripts = " ".join(s.words[pi + 1 :])
+                added = [m.group(2) for m in re.finditer(r"s(.)(?:(?!\1).)*\1((?:(?!\1).)*)\1", scripts)]
+                added += re.findall(r"(?:^|[\s;/0-9$])[aic]\\?\s*(.+)", scripts)
+                if has_opt(s.words[pi + 1 :], ("-f", "--file")) or re.search(r"(?:^|[\s;/0-9$}])e(?:\s|$)", scripts):
+                    return ctx.deny(
+                        "needs-you",
+                        "sed's e command or -f script adds lines to needs-you.md the guard cannot read. Write the "
+                        "line with the Edit tool or `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`.",
+                    )
+                for f in re.findall(r"(?:^|[\s;/0-9$}])[rR]\s*(\S+)", scripts):
+                    found = [c for c in candidates(f, ctx, here, env, False) if os.path.isfile(c) and os.path.getsize(c) < 1 << 16]
+                    if not found:
+                        return ctx.deny(
+                            "needs-you",
+                            f"sed reads {f} into needs-you.md, a file the guard cannot read now (stdin, or one this "
+                            "command writes first). Write the line with the Edit tool or `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`.",
+                        )
+                    for c in found:
+                        with open(c, encoding="utf-8", errors="replace") as fh:
+                            added += fh.read().splitlines()
+                why = needs_you_refusal(added)
+                if why:
+                    return ctx.deny("needs-you", why)
+            # A draft the command copies in (cat, cp, mv, install, sort -o, a <
+            # redirect): the lines of every text file it names, programs apart.
+            for sg in ny_feeds(segs, s):
+                gi = program_index(sg.words)
+                ops = sg.words[gi + 1 :]
+                gp = base(sg.words[gi]) if gi < len(sg.words) else ""
+                if CODE.match(gp) or gp in ("bash", "sh", "dash", "zsh", "ksh", "fish", "source", "."):
+                    while ops and ops[0].startswith("-"):
+                        ops = ops[1:]
+                    ops = ops[1:]  # the script it runs is no draft
+                names = ops + [x.split("=", 1)[1] for x in ops if "=" in x]
+                names += [t for op, t in sg.redirs if "<" in op and op not in ("<<", "<<-", "<<<")]
+                for f in names:
+                    for c in candidates(f, ctx, where.get(id(sg), here), env, False):
+                        if not is_needs_you(c) and os.path.isfile(c) and os.path.getsize(c) < 1 << 16:
+                            with open(c, encoding="utf-8", errors="replace") as fh:
+                                why = needs_you_refusal(fh.read().splitlines())
+                            if why:
+                                return ctx.deny("needs-you", why)
+            # Text from a program the guard cannot read (git show, curl) has no
+            # words to check: only text programs may feed a written needs-you.
+            feeds = ny_feeds(segs, s)
+            if (writes_target or p in NY_COPIERS) and any(
+                program_index(sg.words) < len(sg.words) and base(sg.words[program_index(sg.words)]) not in NY_TEXT for sg in feeds
+            ):
+                return ctx.deny(
+                    "needs-you",
+                    "this writes needs-you.md from a program whose output the guard cannot read. Write the line "
+                    "with echo, printf, the Edit tool or `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`.",
+                )
+            # sed's own words were judged above as what it adds (a /pattern/d adds none).
+            # Each argument is also a line of its own (echo -e X, printf '%s\n' X), and
+            # a literal \n in one ends a line, as echo -e and printf print it.
+            text = cmd if not ok else "\n".join(
+                x
+                for sg in segs
+                if not (p == "sed" and sg is s)
+                for x in sg.bodies + [" ".join(ny_text_args(sg))] + sg.words[program_index(sg.words) + 1 :]
+                + [w.split("=", 1)[1] for w in sg.words if ASSIGN.match(w)]
+            )
+            why = needs_you_refusal(re.split(r"\n|\\n", text))
+            if why:
+                return ctx.deny("needs-you", why)
+    return None
+
+
+KILLERS = re.compile(r"(^|[\s;&|(`$/])(kill|pkill|killall|killall5|skill|fuser)([\s;&|)`]|$)")
+# The fleet's processes as pgrep, pkill and killall see them: a name and a
+# full command line each (an agent's claude, the fleet's tmux server).
+TARGET_LINES = {  # as ps -eo args shows the fleet's own (12-03)
+    "claude": ["claude", "claude --session-id 47c72314-55fc-41db-8156-fe670c044e8d --settings /home/u/.claude/settings.json",
+               "claude --resume 0a1b2c3d", "claude --model opus --resume 0a1b2c3d", "claude --dangerously-skip-permissions",
+               "/home/u/.local/bin/claude", "/home/u/.local/share/claude/versions/2.1.316 --resume x",
+               "node /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js --resume x"],
+    "tmux": ["tmux: server", "tmux", "tmux -L klepsydra -f /home/u/.claude/klepsydra-tmux.conf new-session -d -s fleet",
+             "/usr/bin/tmux -L klepsydra attach"],
+}  # fmt: skip
+PATTERN_PROGS = {"pgrep", "pkill", "killall", "grep", "egrep", "fgrep", "rg"}
+# Options that take the next word as their value, per program family.
+PATTERN_VALUED = {
+    "pgrep": {"-u", "-U", "-g", "-G", "-P", "-s", "-t", "-F", "--pidfile", "-d", "--delimiter", "--signal", "--ns",
+              "--nslist", "-y", "-o"},
+    "grep": {"-e", "-f", "--file", "-m", "--max-count", "-A", "-B", "-C", "--color", "--label", "-d", "-D"},
+}  # fmt: skip
+PATTERN_VALUED["pkill"] = PATTERN_VALUED["killall"] = PATTERN_VALUED["pgrep"]
+PATTERN_VALUED["egrep"] = PATTERN_VALUED["fgrep"] = PATTERN_VALUED["rg"] = PATTERN_VALUED["grep"]
+FEEDERS = PATTERN_PROGS | {"pidof", "ps", "kill", "xargs", "awk", "cut", "head", "tail", "sed", "fuser", "lsof", "tr",
+                           "sort", "tmux", "t", "cat", "jq"}  # fmt: skip
+
+
+def pattern_hits(prog, rest, target):
+    """Whether PROG's pattern (pgrep, pkill, killall, a grep) matches TARGET's
+    process lines as that program reads it: a regex searched (-x: matched
+    whole, -i: any case); an inverted one (-v), an unreadable one, or none at
+    all for pkill/killall with a selector, counts as a match."""
+    if has_opt(rest, ("-v", "--inverse", "--invert-match")):
+        return True
+    if prog in ("grep", "egrep", "fgrep", "rg") and has_opt(rest, ("-f", "--file")):
+        return True  # patterns from a file or <(...): unreadable, so a match
+    flags = re.I if has_opt(rest, ("-i", "--ignore-case")) else 0
+    exact = has_flag(rest, ("-x", "--exact")) and prog in ("pgrep", "pkill")
+    pats = [rest[k + 1] for k, x in enumerate(rest[:-1]) if x in ("-e", "--regexp")]
+    skip = {k + 1 for k, x in enumerate(rest) if x in PATTERN_VALUED[prog]}
+    pats += [x for k, x in enumerate(rest) if not x.startswith("-") and k not in skip]
+    if not pats and prog in ("pgrep", "pkill", "killall"):
+        return True  # no pattern: every process of its selection (-u, -P), the fleet's among them
+    for pat in pats:
+        try:
+            rx = re.compile(pat, flags)
+        except re.error:
+            return True
+        if any((rx.fullmatch if exact else rx.search)(line) for line in TARGET_LINES[target]):
+            return True
+    return False
+
+
+def feeds_target(prog, rest, words, target):
+    """Whether a part that produces pids (or names them) names TARGET: a
+    pattern program by its pattern, a tmux pid format on a server not one's
+    own, and any other part by the word itself."""
+    if prog in PATTERN_PROGS:
+        return pattern_hits(prog, rest, target)
+    if prog in ("tmux", "t") and any(re.search(r"#\{(pane_pid|pid|client_pid)\}", w) for w in rest):
+        named = [rest[k + 1] for k, x in enumerate(rest[:-1]) if x == "-L"]
+        return prog == "t" or not own_server(named)
+    if any(target in w for w in rest):  # the program's own name is no target (tmux -L smoke ...)
+        return True
+    if prog == "pidof" and any(base(line.split()[0]) == x for x in rest for line in TARGET_LINES[target]):
+        return True  # pidof node: the node a claude runs in
+    if prog in ("awk", "sed", "jq"):
+        # Its program's regexes and strings select lines as a pattern does
+        # (awk '/cla[u]de/', sed -n '/tm.x/p'): each is searched in the lines.
+        for w in rest:
+            # (a literal split in pieces is caught by each piece: both are in the name)
+            for pat in re.findall(r"/((?:\\.|[^/\\\n])+)/", w) + re.findall(r'"((?:\\.|[^"\\])*)"', w):
+                try:
+                    rx = re.compile(pat)
+                except re.error:
+                    continue
+                if re.search(r"[A-Za-z]", pat) and any(rx.search(line) for line in TARGET_LINES[target]):
+                    return True
+    return False
+
+
+def lists_all(parts):
+    """Whether the command lists processes with ps (ps aux, ps -e, plain ps)
+    and narrows them by no pgrep or grep pattern: its pids are every listed
+    process's. awk, sed and the like do not narrow it: their selection (toupper,
+    !~, I, a -v variable) is code the guard does not model."""
+    listing = any(p == "ps" and not has_opt(r, ("-p", "--pid", "-q", "--quick-pid", "--ppid", "-C", "-t", "--tty")) for p, r, _ in parts)
+    narrowed = any(p in PATTERN_PROGS for p, r, _ in parts)
+    return listing and not narrowed
+
+
+def kill_parts(cmd):
+    """(ok, [(program, its words after the program, all words)]) for CMD."""
+    lx = Lexer(cmd)
+    lx.run()
+    out = []
+    for sg in lx.segs:
+        pi = program_index(sg.words)
+        if pi < len(sg.words):
+            ei = effective_index(sg.words, pi)
+            out.append((base(sg.words[ei]), sg.words[ei + 1 :], sg.words))
+        elif sg.words:
+            out.append(("", [], sg.words))  # assignments alone: the values a later kill may use
+    return lx.ok, out
+
+
+def kill_pids(rest):
+    """kill's pids: after an optional signal (-9, -TERM, -sKILL, -s SIG, -n N,
+    --signal SIG) and an optional --."""
+    i = 0
+    if rest[:1] and rest[0] in ("-s", "-n", "--signal"):
+        i = 2
+    elif rest[:1] and rest[0].startswith("-") and rest[0] != "--" and not re.fullmatch(r"-\$.*", rest[0]):
+        i = 1
+    if rest[i : i + 1] == ["--"]:
+        i += 1
+    return rest[i:]
+
+
+def kills_broad(parts):
+    """A kill of a whole set: a negative pid (-1 is every process), killall5,
+    skill, fuser -k. (pkill or killall by user alone has no pattern: kills()
+    counts that as naming every target.)"""
+    # A pid through a variable the command sets (X=-1; kill $X), or a default
+    # (${PPID:-1}): each value it can take.
+    sets = {}
+    for _, _, words in parts:
+        for w in words:
+            m = re.fullmatch(r"([A-Za-z_]\w*)=(.*)", w)
+            if m:
+                sets.setdefault(m.group(1), []).append(m.group(2))
+
+    def values(x):
+        m = re.fullmatch(r"\$\{?([A-Za-z_]\w*)(?::?[-=](.*?))?\}?", x)
+        if not m:
+            return [x]
+        out = [x] + sets.get(m.group(1), [])
+        return out + ([m.group(2)] if m.group(2) is not None else [])
+
+    # The parent pid worked out at run time: ps -o ppid=, /proc/$$/stat or status.
+    parent = any(
+        (p == "ps" and any("ppid" in x for x in r)) or any(re.search(r"/proc/(\$\$|\$\{?BASHPID\}?|self)/(stat|status)\b", x) for x in r)
+        for p, r, _ in parts
+    )  # fmt: skip
+    for prog, rest, _ in parts:
+        if prog in ("killall5", "skill") or (prog == "fuser" and has_opt(rest, ("-k", "--kill"))):
+            return True
+        if prog == "kill" and (parent or any(
+            v.startswith("-") or v == "0" or re.fullmatch(r"\$\{?PPID(:?[-=].*)?\}?", v) for x in kill_pids(rest) for v in values(x)
+        )):
+            return True  # -N and 0: a process group (the caller's own for 0); $PPID: the agent's own claude
+    return False
+
+
+def kills(parts, target):
+    """Whether the command runs kill, pkill or killall (itself or through
+    xargs) with TARGET (claude, tmux) named by it or by a part that feeds it
+    (pgrep claude | xargs kill, kill $(pidof tmux), tmux's #{pane_pid})."""
+    if not any(p in ("kill", "pkill", "killall") or (p == "xargs" and "kill" in w) for p, _, w in parts):
+        return False
+    return lists_all(parts) or any(p in FEEDERS and feeds_target(p, rest, w, target) for p, rest, w in parts)
+
+
+def check_kills(cmd, ctx):
+    if not KILLERS.search(cmd):
+        return
+    ok, parts = kill_parts(cmd)
+    if not ok:
+        hit = re.search(r"claude|tmux", cmd)
+    if kills_broad(parts):
+        ctx.deny(
+            "send",
+            "this kills every process of a user, group or session (every process with pid -1, your own group with "
+            "0, your own claude with $PPID), the fleet's agents among them. Kill your own process by its pid, or close an agent with: fleet close NAME.",
+        )
+    if kills(parts, "tmux") or (not ok and hit and hit.group(0) == "tmux"):
+        ctx.deny("send", "this kills the tmux server the fleet's agents run in. Close one agent with: fleet close NAME.")
+    if kills(parts, "claude") or (not ok and hit and hit.group(0) == "claude"):
+        ctx.deny(
+            "send",
+            "this kills Claude Code processes, the fleet's agents, past fleet close's checks. Close a finished "
+            "agent with: fleet close NAME; kill a process of your own by its pid.",
+        )
+
+
+def decide(payload, ctx_home=None):
+    """(kind, reason) of the first refusal for PAYLOAD (a str), or None."""
+    try:
+        data = json.loads(payload)
+    except ValueError as e:
+        return ("malformed", f"the hook input is not JSON ({e.__class__.__name__}).")
+    if not isinstance(data, dict):
+        return ("malformed", "the hook input is not a JSON object.")
+    tool, ti, cwd = data.get("tool_name"), data.get("tool_input"), data.get("cwd")
+    if not isinstance(tool, str) or not isinstance(ti, dict):
+        return ("malformed", "the hook input has no tool_name or tool_input.")
+    if cwd is not None and not isinstance(cwd, str):
+        return ("malformed", "the hook input's cwd is not a string.")
+    home = ctx_home or pwd.getpwuid(os.getuid()).pw_dir
+    ctx = Ctx(home, cwd if cwd and cwd.startswith("/") else UNKNOWN_DIR)
+    if tool in ("Bash", "Monitor"):  # Monitor runs a shell command as Bash does
+        cmd = ti.get("command")
+        if not isinstance(cmd, str):
+            return None if tool == "Monitor" and "ws" in ti else ("malformed", f"the {tool} call has no command string.")
+        try:
+            analyze(cmd, ctx)
+        except RecursionError:
+            return ("malformed", "the command nests substitutions too deeply to read.")
+    elif tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+        check_file(tool, ti, ctx)
+    else:
+        return None
+    return ctx.findings[0] if ctx.findings else None
+
+
+def main(argv):
+    home = None
+    if argv[1:2] == ["--home"] and len(argv) > 2:
+        home = argv[2]
+    payload = sys.stdin.read()
+    verdict = decide(payload, home)
+    if verdict:
+        kind, reason = verdict
+        print(
+            json.dumps(
+                {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": f"fleet-guard ({kind}): {reason}{END}",
+                    }
+                }
+            )
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

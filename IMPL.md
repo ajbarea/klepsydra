@@ -13,13 +13,13 @@ start from that file in the branch's worktree.
   only inside 30 min of our own push of that head. `fleet ci-gate ensure` (launch, install),
   doctor warns, `fleet ci-stats DAYS`. Baseline 12-04 (7 d): klepsydra 38% cancelled, 0.72 red
   per merged PR; techne 28%, 0.96. Re-measure 12-11: red/merged halved, cancelled under 10%.
-- #717 (#736): Open terminal goes through a kept-alive launcher helper per distro (`serve` verb;
-  `helper.rs` protocol, `said.rs` card line); no helper or no ack in 2 s falls back to a new
-  wsl.exe within the same 15 s. Measured: idle gaps 6/100 wsl.exe timeouts vs 0 helper; live
-  clicks 0.04-0.06 s vs 0.21 s. Perf harness: C:\Users\ajbar\klepsydra-perf\j717 (measure.ps1,
-  live.ps1, tab.ps1). Watch klepsydra.log for "wsl jump: failed in 15" over the next days.
+- #709/#705 (#726): the fleet guard, a PreToolUse hook in root-owned managed settings
+  (`fleet/guard/`; AJ's one root install: docs/fleet-guard.md). `make test-guard`; gaps #753.
+  The push gate runs its suite where CI does (`fleet/guard/full-suite-paths.re`).
 
 ## Earlier (12-03, 12-04)
+- #717 (#736): Open terminal through a kept-alive launcher helper; watch klepsydra.log for
+  "wsl jump: failed in 15". Perf harness: C:\Users\ajbar\klepsydra-perf\j717.
 - #388 slices (#718, #729, #730): Heph's card plays a cut-out idle loop (`<face>-idle.webm`,
   `-idle-1x.webm`, `-idle.webp` + `"idle"` in the theme; `scripts/idle/`); `occlusion.rs` +
   `rest.js` rest the wall while covered (2.3% of a core covered vs 30.4% shown); Heph is his
@@ -41,13 +41,9 @@ start from that file in the branch's worktree.
   needs-you state loops (new clips: hammer strike, turn to you, Athena and the cast); AJ 12-03:
   cards in motion by state like the Ledger streams. Deferred from #730: one `--hero` width
   variable for the lane-head paddings; portrait sources kept after reduced motion turns on.
-- Perf/occlusion harness lives only in C:\Users\ajbar\klepsydra-perf\idle388 (measure.ps1,
-  occlusion.ps1, cover.ps1, probe.mjs, live.ps1): worth harvesting into scripts/perf for #700.
-  Never run it, or `build-windows.sh --check`, during AJ's calls.
+- Harvest C:\Users\ajbar\klepsydra-perf\idle388 into scripts/perf (#700); never during AJ's calls.
 - Cap follow-ups: #709, #706, #707, #708, #711. #657 Dial glance mode; #672, #678, #684.
 
 ## Verify
-- `node --test src/*.test.js`, `npm run -s lint`, `uvx ruff check scripts/`
-- `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py idle_loop idle_loop_beside waves_move_again_once_shown`
-- `make test-cap`, `make test-fleet`, `make shellcheck`
+- `make pre-push` (the CI checks a change reaches); `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py idle_loop idle_loop_beside waves_move_again_once_shown`
 - Full wall suite: 13 known failures on main (empty-state launch notes, stale focus); phone suite 5 (#490, #266, #578)

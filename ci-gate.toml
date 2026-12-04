@@ -37,7 +37,7 @@ requires = ["uvx"]
 id = "shellcheck"
 class = "shellcheck"
 ci = ["ci.yml/test/Shell lint"]
-paths = ["hooks/*.sh", "statusline/*.sh", "scripts/*.sh", "fleet/*.sh", "fleet/fleet", "**/.shellcheckrc", "Makefile"]
+paths = ["hooks/*.sh", "statusline/*.sh", "scripts/*.sh", "fleet/*.sh", "fleet/guard/*.sh", "fleet/fleet", "**/.shellcheckrc", "Makefile"]
 # CI's own command once any shell file changes: a sourced file, a deletion or .shellcheckrc
 # reaches files the change never touched. It takes a heavy slot itself.
 run = "make --no-print-directory shellcheck"
@@ -256,6 +256,15 @@ paths = ["**"]
 run = "bash scripts/ci-gate-shards.sh"
 requires = ["tmux", "jq"]
 
+[[check]]
+id = "fleet-guard"
+class = "tests"
+ci = ["ci.yml/guard/Cases, differential, mutants, superset"]
+paths = ["**"]
+# CI's own choice: the whole suite (make test-guard, which takes a heavy slot itself, mutants
+# included) when the change reaches fleet/guard/full-suite-paths.re, the case table otherwise.
+run = "bash scripts/ci-gate-guard.sh"
+
 # --- the app ---------------------------------------------------------------------------
 
 [[check]]
@@ -283,6 +292,7 @@ ci = [
   "ci.yml/test/Set Git's default branch name",
   "ci.yml/fleet/Set Git's default branch name",
   "ci.yml/shards/Set Git's default branch name",
+  "ci.yml/guard/Set Git's default branch name",
   "ci.yml/fleet-shard/Set Git's default branch name",
   "ci.yml/rust/Set Git's default branch name",
   "ci.yml/rust/Install WebKitGTK and tray headers",

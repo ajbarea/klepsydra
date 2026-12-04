@@ -1474,17 +1474,17 @@ check "the tail and the headless rules close the Playwright browser after its la
 check "the tail keeps asks for AJ out of public issues and PRs (AJ 10-29)" "$(grep -c '^Asks for AJ stay private' "$here/brief-tail.md")" "1"
 check "#325 review 1: the tail sends messages to panes through fleet send (#320)" "$(grep -c '^Messages to another pane .*fleet send PANE -' "$here/brief-tail.md")" "1"
 check "#239: the tail has heavy commands take the lock with flock -o, so nothing they leave running keeps it" "$(grep -c 'flock -o /tmp/fleet-heavy.lock' "$here/brief-tail.md")" "1"
-check "#291 review: the tail says the make targets take the lock themselves and run bare" "$(grep -c 'make test-fleet., .make test-launch., .make test-delegate., .make test-cap., .make test-heavy-lock., .make test-slice. and .make shellcheck. in klepsydra take a slot themselves: run them bare' "$here/brief-tail.md")" "1"
+check "#291 review: the tail says the make targets take the lock themselves and run bare" "$(grep -c 'make test-fleet., .make test-launch., .make test-delegate., .make test-cap., .make test-guard., .make test-heavy-lock., .make test-slice. and .make shellcheck. in klepsydra take a slot themselves: run them bare' "$here/brief-tail.md")" "1"
 check "#423: the tail's hand form is fleet heavy, its timeout inside the pool (no --foreground), and full suites go to CI" \
   "$(grep -c 'as .fleet heavy <command>..*.FLEET_HEAVY_TIMEOUT=1800 fleet heavy <command>.' "$here/brief-tail.md") $(grep -c -- '--foreground' "$here/brief-tail.md") $(grep -c 'Full suites run in CI on the pushed branch; locally, run only the targeted tests' "$here/brief-tail.md")" "1 0 1"
 # Every target whose recipe runs $(HEAVY) (#291 review 4): it takes the lock
 # unless the caller says it holds it, a test target runs a file that exists,
 # and the brief tail, the skill context and CI each name it.
 heavy_targets=$(awk '/^[A-Za-z][A-Za-z0-9_-]*:/ { t = $1; sub(/:.*/, "", t) } /^\t@?\$\(HEAVY\)/ { print t }' "$here/../Makefile" | paste -sd ' ' -)
-check "#291 review 4: the Makefile's heavy targets" "$heavy_targets" "test-fleet test-launch test-delegate test-cap test-heavy-lock test-slice shellcheck"
+check "#291 review 4: the Makefile's heavy targets" "$heavy_targets" "test-fleet test-launch test-delegate test-cap test-guard test-heavy-lock test-slice shellcheck"
 # What each runs, exactly (review 5: "a file that exists" passed a swapped suite).
 declare -A heavy_runs=([test-fleet]="bash fleet/test_fleet.sh" [test-launch]="bash hooks/test_launch.sh" [test-delegate]="bash fleet/test_delegate.sh" [test-cap]="bash fleet/test_cap.sh"
-  [test-heavy-lock]="bash fleet/test_heavy_lock.sh" [test-slice]="bash fleet/test_slice.sh" [shellcheck]="sc -x hooks/*.sh statusline/*.sh scripts/*.sh fleet/*.sh fleet/fleet")
+  [test-guard]="bash fleet/guard/test_all.sh" [test-heavy-lock]="bash fleet/test_heavy_lock.sh" [test-slice]="bash fleet/test_slice.sh" [shellcheck]="sc -x hooks/*.sh statusline/*.sh scripts/*.sh fleet/*.sh fleet/guard/*.sh fleet/fleet")
 for ht in $heavy_targets; do
   check "#291 review 4: make $ht takes the lock unless held, runs its own suite, and the tail, skill context and CI name it" \
     "$(make -s -n -C "$here/.." "$ht" FLEET_HEAVY_HELD= SHELLCHECK=sc | grep -cxF "FLEET_HEAVY_HELD=1 bash fleet/heavy.sh ${heavy_runs[$ht]:-?}") $(make -s -n -C "$here/.." "$ht" FLEET_HEAVY_HELD=0 | grep -c 'fleet/heavy.sh') | $(make -s -n -C "$here/.." "$ht" FLEET_HEAVY_HELD=1 SHELLCHECK=sc) | $(grep -c "make $ht" "$here/brief-tail.md") $(grep -c "make $ht" "$here/../.claude/skill-context.md" | sed 's/^[1-9][0-9]*$/1/') $(grep -c "make $ht .*FLEET_HEAVY_HELD=1" "$here/../.github/workflows/ci.yml")" \
@@ -1756,6 +1756,12 @@ t set-hook -g pane-died "run-shell ': klepsydra-pane-died.sh'"
 jq -n --argjson at "$(( $(date +%s) - 30 ))" '{usage: [{observed_at: $at}]}' >"$work/fleet.json"
 # Both memory slices capped, as fleet install leaves them (#353).
 export DOC_SLICES="$work/slices"
+# The fleet guard installed as AJ's root install leaves it, owned here by this user (#709).
+me=$(id -u)
+export FLEET_GUARD_MANAGED="$work/guard-m" FLEET_GUARD_LIB="$work/guard-l" FLEET_GUARD_OWNER="$me" FLEET_GUARD_ABOVE_OWNER="$me"
+mkdir -p "$FLEET_GUARD_MANAGED" "$FLEET_GUARD_LIB"; chmod 755 "$FLEET_GUARD_MANAGED" "$FLEET_GUARD_LIB"
+install -m 644 "$root/fleet/guard/50-fleet-guard.json" "$FLEET_GUARD_MANAGED/"
+install -m 755 "$root/fleet/guard/fleet-guard.sh" "$root/fleet/guard/fleet_guard.py" "$FLEET_GUARD_LIB/"
 out=$(DOC_UP=http DOC_SERVE="https://desk.tail1.ts.net (tailnet only)" doctor); code=$?
 # Which rows are not ok, not how many are: a new check that passes here breaks no case.
 notok() { grep -v '^ok ' | cut -d: -f1 | paste -sd'|'; }
@@ -1810,6 +1816,74 @@ printf '# 10-29 copy\n' >>"$FLEET_HOOK_DIR/klepsydra-fleet.sh"
 check "#244: a hook copy older than the checkout fails, and only it is named" \
   "$(doctor | grep '^FAIL installed copies')" "FAIL installed copies: make install-fleet: differ from $(tilde "$root"): klepsydra-fleet.sh"
 cp "$root/hooks/klepsydra-fleet.sh" "$FLEET_HOOK_DIR/klepsydra-fleet.sh"
+check "#709: the fleet guard installed, owned and current is ok" "$(doctor | grep -c '^ok   fleet guard: installed, root-owned')" "1"
+# The bytecode cache the root install writes (#726 review 21-23): the hook loads it.
+gpyc="$FLEET_GUARD_LIB/__pycache__/fleet_guard.$(/usr/bin/python3 -I -S -c 'import sys; print(sys.implementation.cache_tag)').pyc"
+gcache() { rm -rf -- "${FLEET_GUARD_LIB:?}/__pycache__"; (umask 022; /usr/bin/python3 -I -m compileall -f -q --invalidation-mode "$1" "$FLEET_GUARD_LIB"); }
+gcache checked-hash
+check "#726 review 21: an owned checked-hash bytecode cache is ok" "$(doctor | grep -c '^ok   fleet guard: installed, root-owned')" "1"
+chmod 666 "$gpyc"
+check "#726 review 21: a cache others can write fails" "$(doctor | grep -c "^FAIL fleet guard: not root-owned or writable by others: .*fleet_guard\..*\.pyc")" "1"
+chmod 644 "$gpyc"; chmod 777 "$FLEET_GUARD_LIB/__pycache__"
+check "#726 review 21: so does the cache's folder" "$(doctor | grep -c "^FAIL fleet guard: not root-owned or writable by others: .*__pycache__[ :]")" "1"
+rm -- "$gpyc"
+check "#726 review 22: so does an empty cache folder others can write" "$(doctor | grep -c "^FAIL fleet guard: not root-owned or writable by others: .*__pycache__")" "1"
+rm -r -- "${FLEET_GUARD_LIB:?}/__pycache__"; mkdir -m 755 "$work/pyc-elsewhere"; ln -s "$work/pyc-elsewhere" "$FLEET_GUARD_LIB/__pycache__"
+check "#726 review 22: a cache folder that is a link fails" "$(doctor | grep -c "^FAIL fleet guard: a link, not a root-owned plain file: .*__pycache__")" "1"
+rm -- "$FLEET_GUARD_LIB/__pycache__"; rmdir -- "$work/pyc-elsewhere"; ln -s "$work/pyc-nowhere" "$FLEET_GUARD_LIB/__pycache__"
+check "#726 review 23: so does a dangling one" "$(doctor | grep -c "^FAIL fleet guard: a link, not a root-owned plain file: .*__pycache__")" "1"
+rm -- "$FLEET_GUARD_LIB/__pycache__"
+gcache checked-hash; rm -- "$gpyc"; ln -s /tmp/elsewhere.pyc "$gpyc"
+check "#726 review 21: a cache that is a link fails" "$(doctor | grep -c "^FAIL fleet guard: a link, not a root-owned plain file: .*fleet_guard\..*\.pyc")" "1"
+for mode in timestamp unchecked-hash; do
+  gcache "$mode"
+  check "#726 review 22: a $mode cache fails: Python would not check it against the installed source" "$(doctor | grep -c "^FAIL fleet guard: a bytecode cache that is not the installed source compiled checked-hash: .*fleet_guard\..*\.pyc")" "1"
+done
+# Checked-hash with the installed source's hash but other code: Python loads it.
+gcache checked-hash
+/usr/bin/python3 -I -S -c 'import importlib.util as u, marshal, sys
+src = open(sys.argv[1], "rb").read()
+code = compile(b"print(1)", sys.argv[1], "exec")
+open(sys.argv[2], "wb").write(u.MAGIC_NUMBER + (3).to_bytes(4, "little") + u.source_hash(src) + marshal.dumps(code))' "$FLEET_GUARD_LIB/fleet_guard.py" "$gpyc"
+check "#726 review 23: a checked-hash cache holding other code fails" "$(doctor | grep -c "^FAIL fleet guard: a bytecode cache that is not the installed source compiled checked-hash: .*fleet_guard\..*\.pyc")" "1"
+: >"$FLEET_GUARD_LIB/__pycache__/fleet_guard.cpython-39.pyc"
+gcache checked-hash; : >"$FLEET_GUARD_LIB/__pycache__/fleet_guard.cpython-39.pyc"
+check "#726 review 23: another interpreter's cache, which the hook never loads, is not judged" "$(doctor | grep -c '^ok   fleet guard: installed, root-owned')" "1"
+rm -r -- "${FLEET_GUARD_LIB:?}/__pycache__"
+printf '#\n' >>"$FLEET_GUARD_LIB/fleet_guard.py"
+check "#709: a guard older than the checkout is a warning naming the file" "$(doctor | grep '^warn fleet guard')" \
+  "warn fleet guard: the installed copy differs from $(tilde "$root"): fleet_guard.py: rerun the root install in docs/fleet-guard.md"
+cp "$root/fleet/guard/fleet_guard.py" "$FLEET_GUARD_LIB/"; chmod 664 "$FLEET_GUARD_LIB/fleet_guard.py"
+check "#709: a guard file others can write fails" "$(doctor | grep -c "^FAIL fleet guard: not root-owned or writable by others: .*fleet_guard.py: a session could change it")" "1"
+chmod 755 "$FLEET_GUARD_LIB/fleet_guard.py"; chmod 777 "$FLEET_GUARD_MANAGED"
+check "#709: so does its folder" "$(doctor | grep -c "^FAIL fleet guard: not root-owned or writable by others: .*guard-m: a session")" "1"
+chmod 755 "$FLEET_GUARD_MANAGED"
+chmod 777 "$work"
+check "#726 review 3: a writable folder above the guard's fails" "$(doctor | grep -c "^FAIL fleet guard: not root-owned or writable by others: .*$(tilde "$work")[ :]")" "1"
+chmod 700 "$work"
+if command -v setfacl >/dev/null && setfacl -m "u:$(id -u):rwx" "$FLEET_GUARD_LIB" 2>/dev/null; then
+  check "#726 review 7: an ACL on the guard's folder fails like a loose mode" "$(doctor | grep -c "^FAIL fleet guard: not root-owned or writable by others: .*guard-l")" "1"
+  setfacl -b "$FLEET_GUARD_LIB"
+  setfacl -d -m "u:$(id -u):r-x" "$FLEET_GUARD_LIB"
+  check "#726 review 14: a default-only ACL that grants no write is not loose" "$(doctor | grep -c '^ok   fleet guard: installed, root-owned')" "1"
+  setfacl -b "$FLEET_GUARD_LIB"
+else
+  echo "SKIP #726 review 7: no setfacl here, so the ACL case runs in CI only"
+fi
+check "#709: a guard owned by another user fails" "$(FLEET_GUARD_OWNER=0 doctor | grep -c '^FAIL fleet guard')" "1"
+mv "$FLEET_GUARD_LIB/fleet_guard.py" "$work/guard-real.py"; ln -s "$work/guard-real.py" "$FLEET_GUARD_LIB/fleet_guard.py"
+check "#726 review 12: a guard file that is a link fails as a link" "$(doctor | grep -c "^FAIL fleet guard: a link, not a root-owned plain file: .*fleet_guard.py")" "1"
+rm -f -- "$FLEET_GUARD_LIB/fleet_guard.py"; mv "$work/guard-real.py" "$FLEET_GUARD_LIB/fleet_guard.py"
+rm -f -- "$FLEET_GUARD_MANAGED/50-fleet-guard.json"
+check "#726 review 15: no managed entry beside an installed guard fails: no session is guarded" "$(doctor | grep -c "^FAIL fleet guard: the managed settings entry is missing (.*50-fleet-guard.json), so no session is guarded")" "1"
+chmod 666 "$FLEET_GUARD_LIB/fleet_guard.py"
+check "#726 review 13: a writable guard file fails even while another is missing" "$(doctor | grep -c "^FAIL fleet guard: not root-owned or writable by others: .*fleet_guard.py")" "1"
+chmod 755 "$FLEET_GUARD_LIB/fleet_guard.py"
+mv "$FLEET_GUARD_LIB" "$work/guard-l.away"; mkdir -m 755 "$FLEET_GUARD_LIB"
+check "#709: nothing installed is a warning naming the install" "$(doctor | grep -c "^warn fleet guard: not installed (.*): AJ's one root install in docs/fleet-guard.md")" "1"
+install -m 644 "$root/fleet/guard/50-fleet-guard.json" "$FLEET_GUARD_MANAGED/"
+check "#726 review 16: a managed entry with the guard's files missing fails: every call is refused" "$(doctor | grep -c "^FAIL fleet guard: the managed settings entry is installed but .*fleet-guard.sh.* is missing: the hook cannot start")" "1"
+rmdir "$FLEET_GUARD_LIB"; mv "$work/guard-l.away" "$FLEET_GUARD_LIB"
 # #518: the lock folder, from the installed hook's own block.
 lkrun="$KLEPSYDRA_STATE/run-testhost-$(</proc/sys/kernel/random/boot_id)"
 check "#518: a lock folder the hooks can use is ok, and named" "$(doctor | grep 'lock folder')" "ok   lock folder: $(tilde "$lkrun")"

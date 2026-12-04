@@ -29,6 +29,8 @@
 # The lock folder the hooks and launcher share (FAIL with the reason when they
 # cannot lock; a warning when the fleet hook could not in the last hour).
 # Worktrees whose pushes skip the CI gate's pre-push hook (#739) are a warning.
+# The fleet guard (#709): installed root-owned and the same as fleet/guard/
+# (a warning when missing or stale, a FAIL when a session could change it).
 # Briefs whose shared rules
 # are out of date, and a second folder not logged in, are warnings.
 # With `--json FILE` (the fleet-doctor timer) it also writes the checks to FILE
@@ -901,6 +903,101 @@ elif [[ -n $differ ]]; then
 else
   report ok "installed copies" "the hooks, status line, launcher and cast match $root"
 fi
+# The fleet guard (#709): its managed settings entry and its two files, each
+# root-owned and writable by root alone (else a session could rewrite it), and
+# each the same as this checkout's fleet/guard/ (else a merged change awaits
+# AJ's root install, docs/fleet-guard.md).
+acl_writes() { # PATH: whether its ACL lets someone beside the owner write
+  command -v getfacl >/dev/null || return 0
+  getfacl -cp -- "$1" 2>/dev/null | awk -F: '
+    $1 == "mask" { m = $3 }
+    ($1 == "user" && $2 != "") || $1 == "group" { e[NR] = $3 }
+    END { for (i in e) if (e[i] ~ /w/ && (m == "" || m ~ /w/)) { f = 1 }; exit !f }'
+}
+pyc_code() { # PYC SRC: a checked-hash cache whose code object is SRC's, compiled
+  /usr/bin/python3 -I -S -c 'import marshal, sys
+d, src = open(sys.argv[1], "rb").read(), open(sys.argv[2], "rb").read()
+code = compile(src, sys.argv[2], "exec", dont_inherit=True)
+sys.exit(0 if int.from_bytes(d[4:8], "little") == 3 and marshal.loads(d[16:]) == code else 1)' "$1" "$2" 2>/dev/null
+}
+guard_check() {
+  local managed=${FLEET_GUARD_MANAGED:-/etc/claude-code/managed-settings.d} lib=${FLEET_GUARD_LIB:-/usr/local/lib/fleet-guard} top topdir
+  local owner=${FLEET_GUARD_OWNER:-0} above=${FLEET_GUARD_ABOVE_OWNER:-0} f src dst missing="" loose="" linked="" unread="" stale="" st o m want own
+  # The tests' install folders and owners, only beside a state folder of their
+  # own: against the fleet's real state, a session cannot point the line elsewhere.
+  if [[ $(readlink -m -- "$FLEET_STATE") == "$(readlink -m -- "$HOME/.local/state/fleet-orchestrator")" ]]; then
+    managed=/etc/claude-code/managed-settings.d lib=/usr/local/lib/fleet-guard owner=0 above=0
+  fi
+  # The bytecode cache the hook loads is the guard's code too: checked like its files.
+  # Its folder is checked whenever it exists; the cache the hook's interpreter
+  # loads must be checked-hash and hold the installed source's own code (pyc_code).
+  local caches=() c tag unbound=""
+  [[ -e $lib/__pycache__ || -L $lib/__pycache__ ]] && caches+=("cachedir:__pycache__")
+  tag=$(/usr/bin/python3 -I -S -c 'import sys; print(sys.implementation.cache_tag)' 2>/dev/null)
+  c=__pycache__/fleet_guard.$tag.pyc
+  [[ -n $tag && ( -e $lib/$c || -L $lib/$c ) ]] && caches+=("cache:$c")
+  for f in "managed:50-fleet-guard.json" "lib:fleet-guard.sh" "lib:fleet_guard.py" "${caches[@]}"; do
+    src=$root/fleet/guard/${f#*:}
+    if [[ ${f%%:*} == managed ]]; then dst=$managed/${f#*:}; else dst=$lib/${f#*:}; fi
+    if [[ ${f%%:*} == cachedir ]]; then
+      [[ -d $dst || -L $dst ]] || { loose+="$dst "; continue; }
+    elif [[ ${f%%:*} == cache ]]; then
+      [[ -f $dst || -L $dst ]] || { loose+="$dst "; continue; }
+      [[ -L $dst ]] || pyc_code "$dst" "$lib/fleet_guard.py" || unbound+="$dst "
+    elif [[ ! -f $dst ]]; then missing+="$dst "; continue; fi
+    # The file and every folder above it up to /: a writable one anywhere lets a
+    # session rename the guard away and put its own in place.
+    # A link could point outside root's folders: the guard's files are plain files.
+    [[ -L $dst ]] && linked+="$dst "
+    top=$(readlink -f -- "$dst"); topdir=$(readlink -f -- "${dst%/*}")
+    # The folders above the file as installed and above where it resolves: a
+    # link in a writable folder can be swapped though its target is root's.
+    for st in "$top" "$dst"; do
+    while :; do
+      # owner uid, then the mode's group and other digits (padded): neither may write.
+      o="" m=""
+      read -r o m < <(stat -L -c '%u %a' -- "$st" 2>/dev/null)
+      # A folder doctor cannot stat: its owner and mode are unknown, not loose.
+      [[ -n $o ]] || { [[ " $unread " == *" $st "* ]] || unread+="$st "; }
+      # An ACL (ls shows a +) can grant a write the mode bits do not show: an
+      # access entry beyond the owner with w that the mask lets through (a
+      # default entry only shapes new files). No getfacl: any ACL counts.
+      [[ $(ls -ld -- "$st" 2>/dev/null) == ??????????+* ]] && acl_writes "$st" && { [[ " $loose " == *" $st "* ]] || loose+="$st "; }
+      m=000$m
+      own=0; [[ $st == "$top" || $st == "$topdir" || $st == "$dst" || $st == "${dst%/*}" ]] && own=1
+      if (( own )); then want=$owner; else want=$above; fi
+      # Above the guard's own folder, a sticky one (/tmp) lets no one rename
+      # another's entry; the guard's files and folder get no such pass.
+      [[ (-z $o || $o == "$want" || ($o == 0 && own -eq 0)) &&
+        ( (own -eq 0 && ${m: -4:1} == [1357]) || (${m: -2:1} != [2367] && ${m: -1} != [2367]) ) ]] ||
+        [[ " $loose " == *" $st "* ]] || loose+="$st "
+      [[ $st == / || -z $st ]] && break
+      st=${st%/*}; st=${st:-/}
+    done
+    done
+    [[ ${f%%:*} == cache* ]] || cmp -s -- "$src" "$dst" || stale+="${dst##*/} "
+  done
+  if [[ -n $linked ]]; then
+    report FAIL "fleet guard" "a link, not a root-owned plain file: $(tilde "${linked% }"): reinstall with the root install in docs/fleet-guard.md" linked="${linked% }"
+  elif [[ -n $loose ]]; then
+    report FAIL "fleet guard" "not root-owned or writable by others: $(tilde "${loose% }"): a session could change it" loose="${loose% }"
+  elif [[ -n $unbound ]]; then
+    report FAIL "fleet guard" "a bytecode cache that is not the installed source compiled checked-hash: $(tilde "${unbound% }"): rerun the root install in docs/fleet-guard.md" unbound="${unbound% }"
+  elif [[ -n $missing && $missing != *50-fleet-guard.json* ]]; then
+    report FAIL "fleet guard" "the managed settings entry is installed but ${missing% } is missing: the hook cannot start, so every Bash, Write and Edit call is refused: AJ's one root install in docs/fleet-guard.md" missing="${missing% }"
+  elif [[ $missing == *50-fleet-guard.json* && ($missing != *fleet_guard.py* || $missing != *fleet-guard.sh*) ]]; then
+    report FAIL "fleet guard" "the managed settings entry is missing (${missing% }), so no session is guarded: AJ's one root install in docs/fleet-guard.md" missing="${missing% }"
+  elif [[ -n $missing ]]; then
+    report warn "fleet guard" "not installed (${missing% }): AJ's one root install in docs/fleet-guard.md" missing="${missing% }"
+  elif [[ -n $unread ]]; then
+    report warn "fleet guard" "cannot read the owner and mode of $(tilde "${unread% }") to check them" unread="${unread% }"
+  elif [[ -n $stale ]]; then
+    report warn "fleet guard" "the installed copy differs from $(tilde "$root"): ${stale% }: rerun the root install in docs/fleet-guard.md" stale="${stale% }"
+  else
+    report ok "fleet guard" "installed, root-owned, the same as $(tilde "$root")/fleet/guard"
+  fi
+}
+guard_check
 # The lock folder (#517, #518): without one the fleet hook records no session
 # and the launcher refuses every click. The installed hook's own lock_dir block
 # says whether it can lock now and why not; the line the hook leaves when it
