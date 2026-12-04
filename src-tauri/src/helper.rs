@@ -28,7 +28,7 @@ const RETRY: Duration = Duration::from_secs(30);
 /// Calls in a row the helper does not take before it is ended as stuck.
 const STUCK_AFTER: u32 = 3;
 /// Lines a starting helper may print before `PROTOCOL` (a host's start-up
-/// warning) before it is refused.
+/// warnings); one more and it is refused.
 const HELLO_LINES: usize = 5;
 /// Longest line read from the helper; the launcher sends at most about 4000 bytes.
 const MAX_LINE: u64 = 4096;
@@ -190,7 +190,7 @@ fn connect(started: Started, wait: Duration) -> Result<Arc<Conn>, String> {
         let hello = loop {
             match read_line(&mut out) {
                 Some(l) if l == PROTOCOL => break Ok(before),
-                Some(l) if before.len() + 1 < HELLO_LINES => before.push(l),
+                Some(l) if before.len() < HELLO_LINES => before.push(l),
                 Some(l) => {
                     before.push(l);
                     break Err(before);
@@ -644,6 +644,24 @@ mod tests {
             for _ in requests(r) {}
         });
         assert!(connect(warned().unwrap(), 5 * SEC).is_ok());
+        let most = fake(|r, say| {
+            for _ in 0..HELLO_LINES {
+                say.line("a start-up warning");
+            }
+            say.line(PROTOCOL);
+            for _ in requests(r) {}
+        });
+        assert!(connect(most().unwrap(), 5 * SEC).is_ok());
+        let one_more = fake(|_r, say| {
+            for _ in 0..=HELLO_LINES {
+                say.line("a start-up warning");
+            }
+            say.line(PROTOCOL);
+        });
+        assert_eq!(
+            connect(one_more().unwrap(), 5 * SEC).err().as_deref(),
+            Some("said \"a start-up warning\", not \"klepsydra-serve 1\"")
+        );
         let chatty = fake(|_r, say| loop {
             say.line("noise");
             std::thread::sleep(Duration::from_millis(5));

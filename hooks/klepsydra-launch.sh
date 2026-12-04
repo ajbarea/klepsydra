@@ -1016,7 +1016,9 @@ serve_one() { # self out-fd id verb args...
     return
   fi
   # The launcher reads itself anew each call, so an install takes effect at once.
-  said=$(timeout -k 2 "$SERVE_WAIT" bash "$self" "$@" </dev/null 2>"$err"); rc=$?
+  # The call gets no copy of the answer pipe: a child it leaves running (wt.exe)
+  # would keep the app from seeing serve end.
+  said=$(timeout -k 2 "$SERVE_WAIT" bash "$self" "$@" </dev/null 2>"$err" {out}>&-); rc=$?
   printf '%s\t%s\t%s\t%s\n' "$id" "$rc" "$(last_of "$said")" "$(last_of "$(<"$err")")" >&"$out"
   rm -f -- "${err:?}"
 }

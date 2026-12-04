@@ -2467,6 +2467,36 @@ mod tests {
     // Spawns bash, which on Windows could be WSL's System32 launcher.
     #[cfg(unix)]
     #[test]
+    fn a_child_a_jump_leaves_running_does_not_hold_the_helpers_answers_open() {
+        use std::io::{Read, Write};
+        let dir = std::env::temp_dir().join(format!("klepsydra-linger-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let copy = dir.join("klepsydra-launch.sh");
+        let text = std::fs::read_to_string(LAUNCHER).unwrap();
+        let (shebang, rest) = text.split_once('\n').unwrap();
+        // A jump that leaves a child running, as one that opens a wt.exe tab does.
+        let linger =
+            "if [[ ${1:-} == jump ]]; then sleep 20 >/dev/null 2>&1 & echo Selected; exit 0; fi";
+        std::fs::write(&copy, format!("{shebang}\n{linger}\n{rest}")).unwrap();
+        let mut helper = launcher_helper(copy.to_str().unwrap())().unwrap();
+        helper.input.write_all(b"3\tjump\t/s\t%1\t1\t2\n").unwrap();
+        drop(helper.input);
+        let at = Instant::now();
+        let mut out = String::new();
+        helper.output.read_to_string(&mut out).unwrap();
+        (helper.stop)();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(out.contains("3\t0\tSelected\t"), "{out}");
+        assert!(
+            at.elapsed() < Duration::from_secs(5),
+            "answers held open {:?}",
+            at.elapsed()
+        );
+    }
+
+    // Spawns bash, which on Windows could be WSL's System32 launcher.
+    #[cfg(unix)]
+    #[test]
     fn the_launchers_helper_ends_once_the_launcher_is_installed_again() {
         use crate::helper::Outcome;
         let dir = std::env::temp_dir().join(format!("klepsydra-serve-{}", std::process::id()));
