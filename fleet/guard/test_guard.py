@@ -967,7 +967,7 @@ def needs_you_sweeps(g):
         g.choice_ask(line)
         ms = (time.perf_counter() - t0) * 1000
         if ms > max(100, len(line) / 50):
-            return [f"needs-you check took {ms:.0f} ms on a {len(line)}-character punctuation line"]
+            return [f"needs-you check took {ms:.0f} ms on a {len(line)}-character line"]
     leads = ["- Reply to Ben; ", "- 📋 Pay the fee, then ", "- **Ben**: Send Ben the deck; "]
     dets = ["", "the ", "both ", "my ", "the old ", "these two ", "the 3 stale "]
     objs = ["branch", "PR", "pull request", "worktree", "stash", "commit"]
