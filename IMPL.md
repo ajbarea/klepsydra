@@ -21,13 +21,15 @@ No push leaves the machine unless `make pre-push` passed on the exact tree pushe
 - PR1 code, 61 tests (a bash/python ref-parser differential, the repo block byte for byte under
   dash and bash), `--mutate` over the guards (baseline + self-removing canary first);
   /code-review medium (9 fixed), reader r1 (10), r2 (6), r3 (6), r4 (4: doctor judges what git
-  runs: executable, block first; canary; empty stdin; slice runs `env -u BASH_ENV` as CI does). Baseline 7 d (12-04): klepsydra 38% cancelled,
+  runs: executable, block first; canary; empty stdin; slice runs `env -u BASH_ENV` as CI does),
+  r5 (parity sweep: shellcheck follows `source=` to what sources a change, pwsh required,
+  keryx main fetched, BASH_ENV/ENV stripped for every check; doctor judges gate files whole). Baseline 7 d (12-04): klepsydra 38% cancelled,
   0.72 red per merged PR; techne 28%, 1.00.
 - Live: hook installed in ~/ajsoftworks/klepsydra (points at this worktree's gate until merge;
   then `fleet ci-gate ensure` from main); unstamped push refused.
 
 ## Next
-- Reader r5 (fresh) until clean, verify pass, `make pre-push` stamped push, PR, merge, ensure.
+- Reader r6 (fresh) until clean, verify pass, `make pre-push` stamped push, PR, merge, ensure.
 - PR2 (techne): phylax blocks --no-verify / -c core.hooksPath for Claude (12-04: it does not);
   template `pre-push: fleet ci-gate run` + ci-gate.toml for sisters; techne's own manifest
   (mutation changed-lines, CodSpeed smoke).
@@ -36,6 +38,8 @@ No push leaves the machine unless `make pre-push` passed on the exact tree pushe
 
 ## Deferred
 - Windows-only clippy leg: no local counterpart on WSL (2 reds/14 d).
+- Rust toolchain unpinned (#745; local stable updated to CI's 1.100.1 on 12-04).
+- Generated (AST) mutants instead of a hand list (#746).
 - Local shellcheck skips dataflow analysis when memory is short (#503 policy).
 - gh_slug in push-guard.sh and ci_gate.py; stamps are forgeable client-side files.
 - Parity matches CI step names, not commands: a check's run must rebuild CI's environment by

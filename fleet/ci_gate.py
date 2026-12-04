@@ -346,7 +346,10 @@ def run_check(top, check, base, tree, files, changed, logpath):
     fleet = os.environ.get("FLEET_CMD") or shutil.which("fleet")
     if check.get("heavy") and os.environ.get("FLEET_HEAVY_HELD") != "1" and fleet:
         argv = [fleet, "heavy", *argv]
-    env = {**os.environ, "CI_GATE_BASE": base or "", "CI_GATE_TREE": tree, "CI_GATE_FILES": "\n".join(files),
+    # CI's shell has no BASH_ENV or ENV; a fleet worker's (oom-tool.sh) would run in every
+    # shell a check starts. The rank they set is inherited anyway.
+    env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV")}
+    env |= {"CI_GATE_BASE": base or "", "CI_GATE_TREE": tree, "CI_GATE_FILES": "\n".join(files),
            "CI_GATE_CHANGED": "\n".join(changed)}
     with logpath.open("w", encoding="utf-8") as lf:
         p = subprocess.Popen(argv, cwd=top, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -707,8 +710,8 @@ def parse_refs(data):
     return rows
 
 
-def hook_text():
-    gate = shlex.quote(str(stable_gate()))
+def hook_text(gate=None):
+    gate = shlex.quote(str(gate or stable_gate()))
     return f"""#!/usr/bin/env bash
 {MARK}: written by fleet ci-gate install.
 # A branch push of a commit carrying {MANIFEST} passes the CI gate first; any other push never
@@ -876,14 +879,16 @@ def hooks_problem(wt):
         wrapper = wrapper_path(common_dir(wt))
         if not opens_with_block(text):
             return f"{hook} neither is the gate's nor opens with its block (fleet ci-gate install names it)"
-        if not is_ours(wrapper) or not os.access(wrapper, os.X_OK):
+        if not os.access(wrapper, os.X_OK):
             return f"{wrapper}, which the block runs, is missing or not executable: run fleet ci-gate ensure"
         gate_file = wrapper
-    for line in gate_file.read_text(encoding="utf-8").splitlines():
-        if line.startswith("gate="):
-            gate = shlex.split(line[5:])[0] if line[5:].strip() else ""
-            if not Path(gate).is_file():
-                return f"{gate_file} calls {gate}, which is gone, so every push of a gated commit is refused: run fleet ci-gate ensure"
+    text = gate_file.read_text(encoding="utf-8", errors="replace")
+    gate = next((shlex.split(line[5:] or "''")[0] for line in text.splitlines() if line.startswith("gate=")), "")
+    if not gate or not Path(gate).is_file():
+        return f"{gate_file} calls {gate or 'no gate'}, which is gone, so every push of a gated commit is refused: run fleet ci-gate ensure"
+    # The gate's own files are judged whole: what install writes for that gate, and nothing else.
+    if text != hook_text(gate):
+        return f"{gate_file} is not what fleet ci-gate install writes: run fleet ci-gate ensure"
     return None
 
 

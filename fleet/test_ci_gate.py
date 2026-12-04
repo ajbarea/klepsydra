@@ -815,6 +815,44 @@ class Gate(unittest.TestCase):
         self.gate("ensure", str(self.tmp), check=False)
         self.assertTrue(is_gate_hook(good / ".git/hooks/pre-push"))
 
+    def test_doctor_judges_the_gate_files_whole(self):
+        common = Path(self.git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+        f = common / "hooks/pre-push"
+        good = f.read_text()
+        f.write_text(good.replace("\ngate=", "\nexit 0\ngate=", 1))
+        self.assertIn("not what fleet ci-gate install writes", self.doctor_problem(self.repo) or "")
+        f.write_text(good)
+        # the wrapper too, once a repo's own hook runs it
+        (common / "hooks/pre-push").write_text("#!/bin/sh\n" + self.own_hook_block_text() + "\n")
+        w = common / "ci-gate/pre-push"
+        w.write_text(w.read_text().replace("\ngate=", "\nexit 0\ngate=", 1))
+        self.assertIn("not what fleet ci-gate install writes", self.doctor_problem(self.repo) or "")
+
+    def test_husky_hooks_take_the_block_in_husky_pre_push(self):
+        (self.repo / ".husky/_").mkdir(parents=True)
+        stub = self.repo / ".husky/_/pre-push"
+        stub.write_text('#!/bin/sh\n. "$(dirname "$0")/../pre-push"\n')
+        stub.chmod(0o755)
+        self.git("config", "core.hooksPath", ".husky/_")
+        r = self.gate("install", str(self.repo), check=False)
+        self.assertIn(".husky/pre-push (husky's stubs in .husky/_ run it)", r.stderr)
+        block = r.stderr.split("as it is:\n", 1)[1].rstrip("\n")
+        (self.repo / ".husky/pre-push").write_text("echo husky-own >&2\n")
+        self.assertIn("opens with its block", self.doctor_problem(self.repo) or "")
+        (self.repo / ".husky/pre-push").write_text(block + "\necho husky-own >&2\n")
+        self.assertIsNone(self.doctor_problem(self.repo))
+        self.commit()
+        p = self.push()
+        self.assertIn("make pre-push has not run", p.stderr)
+
+    def test_checks_run_without_the_workers_bash_env(self):
+        m = MANIFEST.replace('run = "bash check.sh"', 'run = "bash check.sh && echo \\"[${BASH_ENV:-}]\\" > \\"$HOME/bash_env.out\\""')
+        self.write("ci-gate.toml", m)
+        self.commit()
+        self.env["BASH_ENV"] = str(self.tmp / "nothing.sh")
+        self.gate("run")
+        self.assertEqual((self.tmp / "home/bash_env.out").read_text().strip(), "[]")
+
     def test_install_refuses_a_tracked_hooks_folder(self):
         common = Path(self.git("rev-parse", "--path-format=absolute", "--git-common-dir"))
         shutil.rmtree(common / "hooks")
@@ -926,7 +964,9 @@ MUTANTS = [
     ("untracked", "    if untracked:\n        listed", "    if False:\n        listed"),
     ("tracked hooks", "    if hooks.resolve().is_relative_to(top.resolve())", "    if False and hooks.resolve().is_relative_to(top.resolve())"),
     ("hooksPath", "if hp and not hp.rstrip", "if False and hp and not hp.rstrip"),
-    ("doctor gone gate", "            if not Path(gate).is_file():", "            if False:"),
+    ("doctor gone gate", "    if not gate or not Path(gate).is_file():", "    if not gate:"),
+    ("doctor whole file", "    if text != hook_text(gate):", "    if False:"),
+    ("env strip", 'if k not in ("BASH_ENV", "ENV")}', "if True}"),
     ("cache before verdict", "            passed_keys.append(key)", '            passed_keys.append(key)\n            write_atomic(sd / "checks" / key, tree + "\\n")'),
     ("changed list", '"CI_GATE_CHANGED": "\\n".join(changed)', '"CI_GATE_CHANGED": "\\n".join(files)'),
     ("stale run", "and age_min(r) < STALE_MIN]", "]"),
@@ -947,7 +987,8 @@ MUTANTS = [
     ("doctor block first", 'return (body + "\\n").startswith(REPO_BLOCK + "\\n")', 'return REPO_BLOCK in body'),
     ("doctor block", "        if not opens_with_block(text):", "        if False:"),
     ("doctor hook executable", "    if not os.access(hook, os.X_OK):", "    if False:"),
-    ("doctor wrapper executable", "if not is_ours(wrapper) or not os.access(wrapper, os.X_OK):", "if not is_ours(wrapper):"),
+    ("doctor wrapper executable", "        if not os.access(wrapper, os.X_OK):", "        if False:"),
+    ("doctor husky", 'if hooks.name == "_" and hooks.parent.name == ".husky":', "if False:"),
     ("block empty stdin", '  if [ -n "$ci_gate_refs" ]; then', "  if true; then"),
     ("python unread line", "        if len(parts) != 4:\n            raise GateError", "        if False:\n            raise GateError"),
     ("bash and python agree", "    if want and not any(lsha == want", "    if False and not any(lsha == want"),
