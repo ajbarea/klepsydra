@@ -500,12 +500,81 @@ def needs_you(run: dict) -> bool:
         f"{run.get('workflow', '?')} failed on {run.get('branch', '?')}", 160
     )
     line = f"- 🔴 **CI {one_line(str(run['repo']), 60)}**: {what}: {cause}{where}. {run.get('url', '')}"
-    return add_line(line, mark, repo=run["repo"], run_id=run["run_id"])
+    # A machine-built CI record, not an agent's ask: the choice gate is not its.
+    return add_line(line, mark, gate=False, repo=run["repo"], run_id=run["run_id"])
 
 
-def add_line(line: str, mark: str, **fields: object) -> bool:
+INSTALLED_GUARD = Path("/usr/local/lib/fleet-guard/fleet_guard.py")
+
+
+def _load_guard():
+    import importlib.util
+
+    # The installed copy is the one the hook runs: both routes refuse the same
+    # lines. Before AJ's root install, or with one that will not load or has no
+    # matcher, the checkout's own. (No variable names another: a session could
+    # point it at a matcher that allows every line.)
+    errors = []
+    for p in (INSTALLED_GUARD, Path(__file__).resolve().parent / "guard" / "fleet_guard.py"):
+        if not p.is_file():
+            continue
+        try:
+            spec = importlib.util.spec_from_file_location("fleet_guard", p)
+            if spec is None or spec.loader is None:
+                continue
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+        except Exception as e:  # noqa: BLE001 - any failure to load means: try the next
+            errors.append(f"{p}: {e.__class__.__name__}")
+            continue
+        if hasattr(mod, "choice_ask"):
+            return mod
+    raise ImportError(f"no needs-you matcher ({'; '.join(errors) or 'no choice_ask'})")
+
+
+_GUARD: tuple = (None, None)
+
+
+def _fleet_guard():
+    """The matcher, loaded again when the installed copy changes (a reinstall
+    reaches the long-running watcher as it reaches the hook)."""
+    global _GUARD
+    key = []
+    for p in (INSTALLED_GUARD, Path(__file__).resolve().parent / "guard" / "fleet_guard.py"):
+        try:
+            key.append(p.stat().st_mtime_ns)
+        except OSError:
+            key.append(None)
+    key = tuple(key)  # the install or, before it, the checkout's copy (a pull changes it)
+    if _GUARD[1] is None or _GUARD[0] != key:
+        _GUARD = (key, _load_guard())
+    return _GUARD[1]
+
+
+def choice_ask(line: str) -> str | None:
+    """Why LINE offers AJ a choice the fleet can settle, or None: the fleet
+    guard's own matcher (fleet/guard/fleet_guard.py, #705), loaded by path
+    since `python3 -I` puts no script folder on sys.path."""
+    try:
+        return _fleet_guard().choice_ask(line)
+    except Exception as e:  # a matcher that will not load refuses, never lets through
+        return f"the needs-you check could not load ({e.__class__.__name__})"
+
+
+def add_line(line: str, mark: str, gate: bool = True, **fields: object) -> bool:
     """LINE, then MARK, at the top of AJ's list (needs_you_at), once: True when
-    the file holds it. The one writer for CI's lines and fleet keepalive's."""
+    the file holds it. The one writer for CI's lines and fleet keepalive's. A
+    line offering a choice the fleet can settle is refused (#705): False."""
+    why = choice_ask(line) if gate else None
+    if why:
+        event(
+            logging.WARNING,
+            "needs-you line refused: a choice the fleet can settle",
+            line=one_line(line, 200),
+            matched=why,
+            **fields,
+        )
+        return False
 
     def add(text: str) -> str | None:
         if mark in text:
@@ -1430,11 +1499,16 @@ def main(argv: list[str]) -> int:
     # fleet keepalive's lines (#661): `needs-you add MARK LINE` or `needs-you drop
     # MARK`, through the same writer as CI's. Exit 0 when the file holds the change.
     if argv[1:2] == ["needs-you"]:
-        if argv[2:3] == ["add"] and len(argv) == 5 and argv[3]:
+        # --alert: a fleet alert (keepalive's), which asks AJ nothing, skips the
+        # choice gate; an agent's own Bash command is gated by the fleet guard.
+        if argv[2:4] == ["add", "--alert"]:
+            if len(argv) == 6 and argv[4]:
+                return 0 if add_line(argv[5], argv[4], gate=False, marker=argv[4]) else 1
+        elif argv[2:3] == ["add"] and len(argv) == 5 and argv[3] and not argv[3].startswith("-"):
             return 0 if add_line(argv[4], argv[3], marker=argv[3]) else 1
         if argv[2:3] == ["drop"] and len(argv) == 4 and argv[3]:
             return 0 if drop_line(argv[3], marker=argv[3]) else 1
-        print("usage: ci_watch.py needs-you add MARK LINE | drop MARK", file=sys.stderr)
+        print("usage: ci_watch.py needs-you add [--alert] MARK LINE | drop MARK", file=sys.stderr)
         return 2
     setup_log()
     token = subprocess.run(

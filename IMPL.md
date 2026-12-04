@@ -4,6 +4,13 @@ No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, n
 start from that file in the branch's worktree.
 
 ## Last landed (12-04)
+- #709/#705 (#726): the fleet guard, a PreToolUse hook in root-owned managed settings
+  (`fleet/guard/`: fleet-guard.sh fast path, fleet_guard.py imported so its checked-hash cache is
+  used, 50-fleet-guard.json). Refuses interactive claude launches, tmux sends/kills on the fleet's
+  server, main-checkout and installed-copy writes, needs-you choices (same matcher in `ci_watch.py
+  needs-you add`), and plain WSL routes to root (best-effort; #749 owns WSL interop). Doctor line
+  "fleet guard" checks install, ownership, staleness and the cache's code. AJ's one root install:
+  docs/fleet-guard.md. Tests: `make test-guard` (cases, sweeps, differential, mutants). Gaps: #753.
 - #717 (#736): Open terminal goes through a kept-alive launcher helper per distro (`serve` verb;
   `helper.rs` protocol, `said.rs` card line); no helper or no ack in 2 s falls back to a new
   wsl.exe within the same 15 s. Measured: idle gaps 6/100 wsl.exe timeouts vs 0 helper; live

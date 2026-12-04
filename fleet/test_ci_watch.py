@@ -31,6 +31,9 @@ os.environ |= {
 sys.path.insert(0, str(HERE))
 import ci_watch  # noqa: E402
 
+# This branch's matcher, not the installed one.
+ci_watch.INSTALLED_GUARD = HERE / "guard" / "fleet_guard.py"
+
 
 def run(
     i,
@@ -693,6 +696,26 @@ class Poll(unittest.TestCase):
         self.assertEqual(
             (TMP / "q.md").read_text(), before, "dropped, the file is as it was"
         )
+
+    def test_a_line_offering_a_choice_the_fleet_can_settle_is_refused(self):
+        # #705: the writer route shares the guard's matcher.
+        before = "# Needs you\n\n## Done today\n"
+        (TMP / "q.md").write_text(before)
+        self.assertFalse(
+            ci_watch.add_line("- Keep or delete the engine:* labels?", "m:1")
+        )
+        self.assertEqual((TMP / "q.md").read_text(), before, "nothing written")
+        self.assertTrue(ci_watch.add_line("- Submit the quiz by Friday", "m:2"))
+        self.assertIn("m:2", (TMP / "q.md").read_text())
+        self.assertTrue(
+            ci_watch.add_line("- Send Ben the deck, or wait for his split?", "m:3"),
+            "a choice that names a step only AJ takes stays",
+        )
+        # keepalive's alerts ask nothing: `needs-you add --alert` skips the gate.
+        line = "- Fleet orchestrator down: which engine, agy or Copilot?"
+        self.assertEqual(ci_watch.main(["x", "needs-you", "add", "m:4", line]), 1)
+        self.assertEqual(ci_watch.main(["x", "needs-you", "add", "--alert", "m:4", line]), 0)
+        self.assertIn("m:4", (TMP / "q.md").read_text())
 
     def test_dependabots_reds_wait_for_the_morning(self):
         for pulls, actor in (
@@ -2344,6 +2367,42 @@ class Sisters(unittest.TestCase):
         )
         self.assertEqual(ci_watch.sisters(p), ("aj", ["a"]))
 
+
+
+class GuardMatcherFallback(unittest.TestCase):
+    def test_an_install_without_the_matcher_falls_back_to_the_checkout(self):
+        old = TMP / "old_guard.py"
+        old.write_text("# an older install: no choice_ask\n")
+        with mock.patch.object(ci_watch, "INSTALLED_GUARD", old):
+            mod = ci_watch._load_guard()
+        self.assertTrue(hasattr(mod, "choice_ask"))
+
+    def test_an_install_that_will_not_load_falls_back_to_the_checkout(self):
+        broken = TMP / "broken_guard.py"
+        broken.write_text("raise RuntimeError('another version')\n")
+        with mock.patch.object(ci_watch, "INSTALLED_GUARD", broken):
+            mod = ci_watch._load_guard()
+        self.assertTrue(hasattr(mod, "choice_ask"))
+
+    def test_a_reinstall_is_loaded_again(self):
+        inst = TMP / "inst_guard.py"
+        inst.write_text("def choice_ask(line):\n    return 'v1'\n")
+        with mock.patch.object(ci_watch, "INSTALLED_GUARD", inst), mock.patch.object(ci_watch, "_GUARD", (None, None)):
+            self.assertEqual(ci_watch.choice_ask("x"), "v1")
+            inst.write_text("def choice_ask(line):\n    return 'v2'\n")
+            os.utime(inst, ns=(inst.stat().st_mtime_ns + 10**9,) * 2)
+            self.assertEqual(ci_watch.choice_ask("x"), "v2")
+
+    def test_no_variable_points_it_elsewhere(self):
+        # No install, and a variable naming a matcher that allows every line:
+        # the checkout's own matcher loads, never the variable's.
+        allow_all = TMP / "allow_all.py"
+        allow_all.write_text("def choice_ask(line):\n    return None\n")
+        env = {"FLEET_GUARD_MODULE": str(allow_all), "FLEET_GUARD": str(allow_all)}
+        with mock.patch.object(ci_watch, "INSTALLED_GUARD", TMP / "not-installed.py"), mock.patch.dict(os.environ, env):
+            mod = ci_watch._load_guard()
+        self.assertEqual(Path(mod.__file__).resolve(), (HERE / "guard" / "fleet_guard.py").resolve())
+        self.assertIsNotNone(mod.choice_ask("- Merge #12 or close it?"))
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

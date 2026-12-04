@@ -1,0 +1,101 @@
+# The fleet guard
+
+<!-- budget: 1100 words -->
+
+The fleet's own rules (the worker cap, `fleet send`, PR-only changes to the
+fleet) hold only while sessions use the fleet's scripts. The fleet guard
+refuses the ways around them, in every session
+(#709, #705). Code: `fleet/guard/`; tests: `make test-guard`.
+
+It is a `PreToolUse` hook on Bash, Monitor, Write, Edit, MultiEdit and NotebookEdit,
+registered in a root-owned managed settings file. No user, project or plugin
+setting can remove a managed hook, and its deny holds in every permission mode,
+`--dangerously-skip-permissions` included
+([hooks](https://code.claude.com/docs/en/hooks)). Sessions run as `ajbar`, so
+they cannot change the root-owned files, except as root through WSL
+(`wsl.exe -u root`): the guard refuses that, and #749 closes it below the text check.
+
+## What it refuses
+
+| Kind | Refused | The way that works |
+|---|---|---|
+| launch | an interactive `claude` from a tool call | `bash ~/.local/state/fleet-orchestrator/launch.sh NAME BRIEF` (holds the worker cap); `claude -p`, `--version`, `mcp`, `plugin` and the other subcommands pass |
+| tray | `klepsydra-launch.sh new`, and its `end`, `wrapup` and `interrupt` buttons | the same launcher; `fleet close NAME`, `fleet send PANE TEXT` |
+| send | on the fleet's tmux server (`tmux -L klepsydra`, its socket, or a bare `tmux`, which reaches it from an agent's pane), any command but a read or a window of one's own; `send-keys`, `paste-buffer`, `run-shell`, `#()`, `respawn-*`, `kill-*` and window-killing `-k` on any server not one's own; killing Claude Code or the tmux server (pkill, kill, killall, or a pid list nothing narrows) | `fleet send PANE TEXT`, `fleet close NAME`; a smoke test uses its own server, `tmux -L NAME` |
+| protected | a write to the main checkout (anything outside `.claude/worktrees/`: it only follows main) or to an installed copy (the state folder's links, `~/.local/bin/fleet`, `~/.claude/klepsydra-*`), or a destructive command on a folder holding them; a fleet install from anywhere but the main checkout; in the main checkout, any git or gh command beyond reading, fetching, branches, worktrees and `git pull --ff-only origin main`; git's own config files, and git changes to what every worktree shares | a worktree and a PR; `git pull --ff-only origin main` in the main checkout, then `fleet install` |
+| needs-you | a line added to `needs-you.md` (by any writer, link or option such as `of=`) that offers AJ a choice the fleet can settle; an Edit is judged by the whole lines it leaves; `needs-you add` with `--alert` or a mark the guard cannot read | settle it: search, decide, do the reversible step, record it in queue.md |
+| malformed | a hook input it cannot read; a shell or interpreter reading commands from a pipe or `<(..)` (`printf .. \| sh`) | retry once, then tell Heph. A shell's commands go in a file in a worktree: `bash FILE` |
+
+A needs-you line passes when its step (its first verb) is one only AJ can take:
+sign, pay, log in, submit graded work, send to a person. "Reply:", "Send:" or
+"Email:" alone before a colon is a label, and the step follows it. A fleet step
+named anywhere in the line ("then drop the old branches?") ends the pass. The
+fleet's writer (`ci_watch.py needs-you add`) runs the same check on the same
+LINE, so both routes refuse the same lines.
+
+Each refusal names the way that works and ends "Do not rephrase the command to
+get past this check".
+
+## How it reads a command
+
+It does not model bash. It splits the command wherever bash could start a
+command, and reads every quoted string, heredoc body and comment as code
+unless bash certainly treats it as text: an argument of a program that runs
+nothing, such as `grep`, `git commit -m` or `gh pr create --body`. A command it
+cannot split is read as code throughout. Relative paths follow each `cd` in
+order and the variables the command sets; a folder named at run time may be the
+main checkout. In another language's code (`python3 -c`, `node -e`, a heredoc an
+interpreter reads), the commands a process start runs are read as commands, and
+code that does more than read is checked against the protected paths its
+strings name. The needs-you check runs at every level a shell runs.
+
+`make test-guard` runs generated commands in a sandboxed bash and fails when bash
+ran something the guard let through, and flips each guard condition in turn to
+require a red case.
+
+The guard holds the commands agents write to do a job. A command dressed up to
+get past it (a word spliced from a file's text or an encoding, a script written
+first, a link that renames a program, a shell fed through a redirect chain) is a
+different threat, and a text check cannot hold it: #749 moves that boundary to
+the operating system. It also leaves config the fleet's scripts do not run from alone:
+`~/.claude/settings.json`, the systemd units and the agy and Copilot hook files.
+
+## Speed
+
+A call that names none of the guard's trigger words (`claude`, `tmux`,
+`needs-you`, `install`, a code interpreter, git, a program that deletes, moves,
+copies, links or kills, a `$`, glob, backtick or path) and does not stand in the
+main checkout leaves in bash alone; any other runs the Python check
+(`test_guard.py --latency` measures both).
+
+## Install (AJ, once, as root)
+
+The guard's files are root-owned, so a change to them reaches the machine only
+through this install. From Windows PowerShell:
+
+```powershell
+$env:WSLENV=''; C:\Windows\System32\wsl.exe -u root -e /usr/bin/env -i PATH=/usr/bin:/bin /bin/bash --noprofile --norc -euc 'cd /; umask 022; src=/home/ajbar/ajsoftworks/klepsydra/fleet/guard; t=$(mktemp -d); cp -P $src/fleet-guard.sh $src/fleet_guard.py $src/50-fleet-guard.json $t/; for f in $t/*; do [ -f $f ] && [ ! -L $f ] || { echo not a plain file: $f; exit 1; }; done; install -d -m 0755 -o root -g root /usr/local/lib/fleet-guard /etc/claude-code /etc/claude-code/managed-settings.d; install -m 0644 -o root -g root $t/fleet-guard.sh $t/fleet_guard.py /usr/local/lib/fleet-guard/; install -m 0644 -o root -g root $t/50-fleet-guard.json /etc/claude-code/managed-settings.d/; rm -r $t; /usr/bin/python3 -I -m compileall -f -q --invalidation-mode checked-hash /usr/local/lib/fleet-guard; ls -lR /usr/local/lib/fleet-guard /etc/claude-code/managed-settings.d'
+```
+
+It copies three files from the main checkout, the managed entry into the
+drop-in folder so a later managed file merges beside it, and writes the
+check's bytecode cache, which halves each call. Sessions
+pick the hook up at their next start. The check needs Python 3.11 or newer at
+`/usr/bin/python3`. `fleet doctor` then reads "fleet guard:
+installed, root-owned, the same as ..."; after a merge that changes
+`fleet/guard/`, it warns until the install runs again.
+
+The managed entry runs the guard as `env -i PATH=/usr/bin:/bin /bin/bash
+/usr/local/lib/fleet-guard/fleet-guard.sh` in exec form, so no variable a
+session sets (`BASH_ENV`, `PATH`) reaches it, with `onFailure: "block"`: a
+guard that crashes or times out refuses the call.
+
+To remove it: `$env:WSLENV=''; C:\Windows\System32\wsl.exe -u root -e /usr/bin/rm -r /usr/local/lib/fleet-guard /etc/claude-code/managed-settings.d/50-fleet-guard.json`.
+
+## Why allowManagedHooksOnly stays off
+
+`allowManagedHooksOnly: true` would stop every user, project and plugin hook.
+The fleet's own hooks live in `~/.claude/settings.json` and phylax is a plugin,
+so the flag would switch the fleet's sight off. It adds nothing here: user
+settings cannot remove a managed hook, and a user's `disableAllHooks` does not
+disable one.
