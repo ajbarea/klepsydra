@@ -68,7 +68,7 @@ def main():
     runs.sort(key=lambda r: r[1])
     # Sessions only the day log names (#678): gone from the snapshot, each keeps
     # who it was. Athena held the orchestrator's pane overnight and handed over
-    # to Hephaestus; a headless job ran and finished.
+    # to Hephaestus; a headless job (no pane, no name: a run) ran and finished.
     gone = random.Random(678)
     athena_end = NOW - 3 * 3600 - 1200
     states = [[START + 1800, "working"]]
@@ -85,7 +85,7 @@ def main():
     job_start, job_end = NOW - 9 * 3600, NOW - 8 * 3600 + 600
     sessions["0b5c3d22-7e8f-4a1b-8c2d-3e4f5a6b7c8d"] = {
         "states": [[job_start, "working"], [job_end - 300, "done"], [job_end, "ended"]], "tools": [], "ships": [],
-        "who": {"name": "fix-394r6", "engine": "claude", "repo": "techne", "pane": False, "orch": False},
+        "who": {"engine": "claude", "repo": "techne", "pane": False, "orch": False},
     }
     day = {
         "v": 1,

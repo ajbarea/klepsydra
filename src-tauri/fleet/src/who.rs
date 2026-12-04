@@ -7,7 +7,7 @@
 //! one line when a session first shows or its identity changes, and again on
 //! a new UTC day, so the newest day's file always names a live session.
 
-use crate::history::{utc_day, DIR};
+use crate::history::{utc_day, who_field_ok, DIR};
 use crate::picks::{face_chosen, CAST, ORCHESTRATORS};
 use crate::view::{shown_name, Entry, Status, View};
 use serde_json::{json, Map, Value};
@@ -28,8 +28,13 @@ fn cast(voice: Option<&str>) -> Option<&'static str> {
     CAST.into_iter().find(|k| *k == v)
 }
 
+/// A name as plain text: control characters become spaces, then trimmed and cut.
 fn name(n: Option<&str>) -> Option<String> {
-    let n = n?.trim();
+    let plain: String = n?
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let n = plain.trim();
     (!n.is_empty()).then(|| n.chars().take(NAME_CHARS).collect())
 }
 
@@ -54,6 +59,8 @@ fn fields(
             m.insert(k.into(), v.into());
         }
     }
+    // The reader's own check (history::who_field_ok): a field it would refuse is left out.
+    m.retain(|k, v| who_field_ok(k, v));
     m.insert("pane".into(), pane.into());
     m.insert("orch".into(), orch.into());
     m
@@ -96,61 +103,111 @@ pub fn of_entry(e: &Entry) -> Map<String, Value> {
     )
 }
 
-/// What has been written this run: each session's identity and the day it went to.
+/// What the day log holds: each session's last identity and the day it went to.
 #[derive(Default)]
 pub struct Who {
     written: HashMap<String, (Map<String, Value>, String)>,
+    /// Read from yesterday's and today's files once, so a restart never
+    /// writes over the identity a session had while live.
+    seeded: bool,
 }
 
 impl Who {
     /// Write a line for each shown session whose identity is new, changed or
     /// not yet in today's file, and one for each session file the wall no
-    /// longer shows that this run has not named yet. Returns the lines
-    /// written; a folder or file that is a link, or a full file, takes none.
+    /// longer shows that the log does not name yet. Returns the lines
+    /// written; a folder or file that is a link, or a full file, takes none,
+    /// and what it would have said is tried again on the next step.
     pub fn note(&mut self, data_dir: &Path, shown: &[View], entries: &[Entry], now: i64) -> usize {
         let Some(day) = utc_day(now) else { return 0 };
-        let mut lines = String::new();
-        let mut add = |sid: &str, m: Map<String, Value>, written: &mut HashMap<_, _>| {
-            let mut line = json!({ "v": 1, "t": now, "sid": sid, "k": "who" });
-            line.as_object_mut().unwrap().extend(m.clone());
-            lines.push_str(&line.to_string());
-            lines.push('\n');
-            written.insert(sid.to_string(), (m, day.clone()));
-        };
+        if !self.seeded {
+            self.seeded = true;
+            self.seed(data_dir, now);
+        }
         let files: HashMap<&str, &Entry> = entries
             .iter()
             .map(|e| (e.file.session_id.as_str(), e))
             .collect();
+        let mut fresh: Vec<(String, Map<String, Value>)> = Vec::new();
         for v in shown {
-            let file = files.get(v.session_id.as_str()).copied();
+            let entry = files.get(v.session_id.as_str()).copied();
             // Once it ends the wall may give its face away (an orchestrator's
             // goes back to the pool): it keeps the identity it had while live.
             if v.status == Status::Ended {
                 if !self.written.contains_key(&v.session_id) {
-                    add(
-                        &v.session_id,
-                        file.map_or_else(|| of_view(v, false), of_entry),
-                        &mut self.written,
-                    );
+                    fresh.push((
+                        v.session_id.clone(),
+                        entry.map_or_else(|| of_view(v, false), of_entry),
+                    ));
                 }
                 continue;
             }
-            let m = of_view(v, file.is_some_and(|e| e.file.orchestrator));
+            let mut m = of_view(v, entry.is_some_and(|e| e.file.orchestrator));
+            // A session in the orchestrator's pane wears its chosen face, even
+            // while a newer one on the same face holds the role (the wall then
+            // shows the older one as a worker for the overlap).
+            if let Some(e) = entry.filter(|e| e.file.orchestrator) {
+                m.insert(
+                    "face".into(),
+                    face_chosen(e.file.orchestrator_face.as_deref()).into(),
+                );
+            }
             match self.written.get(&v.session_id) {
                 Some((was, d)) if *was == m && *d == day => {}
-                _ => add(&v.session_id, m, &mut self.written),
+                _ => fresh.push((v.session_id.clone(), m)),
             }
         }
         for e in entries {
             let sid = &e.file.session_id;
-            if !self.written.contains_key(sid) {
-                add(sid, of_entry(e), &mut self.written);
+            if !self.written.contains_key(sid) && !fresh.iter().any(|(s, _)| s == sid) {
+                fresh.push((sid.clone(), of_entry(e)));
             }
         }
-        if lines.is_empty() || !append(data_dir, &day, &lines) {
+        if fresh.is_empty() {
             return 0;
         }
-        lines.lines().count()
+        let mut lines = String::new();
+        for (sid, m) in &fresh {
+            let mut line = json!({ "v": 1, "t": now, "sid": sid, "k": "who" });
+            line.as_object_mut().unwrap().extend(m.clone());
+            lines.push_str(&line.to_string());
+            lines.push('\n');
+        }
+        if !append(data_dir, &day, &lines) {
+            return 0;
+        }
+        let n = fresh.len();
+        for (sid, m) in fresh {
+            self.written.insert(sid, (m, day.clone()));
+        }
+        // Only the two days the view reads are worth remembering.
+        let yesterday = utc_day(now - 86_400).unwrap_or_default();
+        self.written
+            .retain(|_, (_, d)| *d == day || *d == yesterday);
+        n
+    }
+
+    /// What yesterday's and today's files already say, oldest first, so the newest line per session wins.
+    fn seed(&mut self, data_dir: &Path, now: i64) {
+        for day in [utc_day(now - 86_400), utc_day(now)].into_iter().flatten() {
+            let path = data_dir.join(DIR).join(format!("{PREFIX}{day}.jsonl"));
+            let Ok(text) =
+                crate::bounded::read_from(&path, 0, MAX_FILE_BYTES + (1 << 20)).map(|(b, _, _)| b)
+            else {
+                continue;
+            };
+            for line in text.split(|b| *b == b'\n') {
+                let Ok(v) = serde_json::from_slice::<Value>(line) else {
+                    continue;
+                };
+                let (Some(sid), Some("who"), Some(m)) =
+                    (v["sid"].as_str(), v["k"].as_str(), crate::history::who(&v))
+                else {
+                    continue;
+                };
+                self.written.insert(sid.to_string(), (m, day.clone()));
+            }
+        }
     }
 }
 
@@ -341,18 +398,126 @@ mod tests {
         let shown = snapshot(&ended, NOW + 60).sessions;
         assert_eq!(shown.len(), 1);
         assert_eq!(who.note(&d.0, &shown, &ended, NOW + 60), 0);
-        // Seen first already ended (a restart), it is named from its file.
+        // Seen first already ended, with nothing logged yet (a new data
+        // folder), it is named from its file.
+        let blank = Dir::new("ended-blank");
         let mut fresh = Who::default();
-        assert_eq!(fresh.note(&d.0, &shown, &ended, NOW + 60), 1);
-        let last = d.lines(&utc_day(NOW).unwrap()).pop().unwrap();
+        assert_eq!(fresh.note(&blank.0, &shown, &ended, NOW + 60), 1);
+        let last = blank.lines(&utc_day(NOW).unwrap()).pop().unwrap();
         assert_eq!(
             (last["face"].clone(), last["orch"].clone()),
             (json!("bf_emma"), json!(true))
         );
         // Long ended, off the wall but still on disk: named once from its file.
+        let cold_dir = Dir::new("ended-cold");
         let mut cold = Who::default();
-        assert_eq!(cold.note(&d.0, &[], &ended, NOW + 7200), 1);
-        assert_eq!(cold.note(&d.0, &[], &ended, NOW + 7300), 0);
+        assert_eq!(cold.note(&cold_dir.0, &[], &ended, NOW + 7200), 1);
+        assert_eq!(cold.note(&cold_dir.0, &[], &ended, NOW + 7300), 0);
+        // A restart reads what the log already says: nothing written again.
+        assert_eq!(Who::default().note(&d.0, &shown, &ended, NOW + 90), 0);
+    }
+
+    fn heph(sid: &str, started: i64, at: i64, state: &str) -> Entry {
+        let mut e = entry(
+            sid,
+            json!({ "state": state, "voice": "am_michael", "orchestrator": true, "orchestrator_face": "am_michael",
+                    "tmux": { "socket": "/tmp/tmux-1001/klepsydra", "pane": "%9" } }),
+            at,
+        );
+        e.file.started_at = Some(started);
+        e
+    }
+
+    #[test]
+    fn an_orchestrator_handing_over_to_its_own_face_keeps_that_face() {
+        // Two Hephaestus sessions overlap at a handover: the wall shows the
+        // older one as a worker for the overlap; the log keeps his face.
+        let d = Dir::new("same-face");
+        let old = "22222222-3333-4444-8555-666666666666";
+        let new = "33333333-4444-4555-8666-777777777777";
+        let mut who = Who::default();
+        let both = vec![
+            heph(old, NOW - 7200, NOW, "working"),
+            heph(new, NOW - 60, NOW, "working"),
+        ];
+        let mut shown = snapshot(&both, NOW).sessions;
+        let demoted = shown.iter_mut().find(|v| v.session_id == old).unwrap();
+        assert!(!demoted.orchestrator, "the wall demotes the older one");
+        demoted.pick = Some("af_heart".into());
+        who.note(&d.0, &shown, &both, NOW);
+        let ended = vec![
+            heph(old, NOW - 7200, NOW + 60, "ended"),
+            heph(new, NOW - 60, NOW + 60, "working"),
+        ];
+        who.note(&d.0, &snapshot(&ended, NOW + 60).sessions, &ended, NOW + 60);
+        let last = d
+            .lines(&utc_day(NOW).unwrap())
+            .into_iter()
+            .rev()
+            .find(|l| l["sid"] == old)
+            .unwrap();
+        assert_eq!(
+            (last["face"].clone(), last["orch"].clone()),
+            (json!("am_michael"), json!(true))
+        );
+    }
+
+    #[test]
+    fn a_restart_reads_the_log_and_writes_nothing_over_it() {
+        let d = Dir::new("restart");
+        let entries = vec![entry(
+            W,
+            json!({ "voice": "af_sarah", "name": "worker" }),
+            NOW,
+        )];
+        let mut shown = snapshot(&entries, NOW).sessions;
+        // Its own voice went to another card; it wore a pick while live.
+        shown[0].voice = None;
+        shown[0].pick = Some("af_bella".into());
+        assert_eq!(Who::default().note(&d.0, &shown, &entries, NOW), 1);
+        // The app restarts with the session gone from the wall but on disk.
+        let mut again = Who::default();
+        assert_eq!(again.note(&d.0, &[], &entries, NOW + 600), 0);
+        let last = d.lines(&utc_day(NOW).unwrap()).pop().unwrap();
+        assert_eq!(last["face"], "af_bella");
+    }
+
+    #[test]
+    fn a_refused_write_is_tried_again_and_every_field_written_reads_back() {
+        let d = Dir::new("retry");
+        let elsewhere = Dir::new("retry-elsewhere");
+        let entries = vec![entry(
+            W,
+            json!({ "voice": "af_heart", "name": "a\u{7}bell", "where": { "repo": "klepsydra", "branch": "feat/@weird", "at": NOW } }),
+            NOW,
+        )];
+        let shown = snapshot(&entries, NOW).sessions;
+        let mut who = Who::default();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&elsewhere.0, d.0.join(DIR)).unwrap();
+            assert_eq!(who.note(&d.0, &shown, &entries, NOW), 0);
+            std::fs::remove_file(d.0.join(DIR)).unwrap();
+        }
+        assert_eq!(
+            who.note(&d.0, &shown, &entries, NOW + 5),
+            1,
+            "said on the next step"
+        );
+        let line = d.lines(&utc_day(NOW).unwrap()).pop().unwrap();
+        assert_eq!(
+            line["name"], "a bell",
+            "a control character reads as a space"
+        );
+        assert!(
+            line.get("branch").is_none(),
+            "a branch the reader would refuse is left out"
+        );
+        assert_eq!(line["repo"], "klepsydra");
+        assert!(
+            crate::history::who(&line).is_some(),
+            "the reader takes the line whole"
+        );
     }
 
     #[test]

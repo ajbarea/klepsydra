@@ -830,8 +830,10 @@ impl Server {
 
     /// Serve the fleet's day (`history::Follower`) at `/day.json`. It carries
     /// session ids, state names, tool words from a fixed list, commit ids,
-    /// repo and branch names and PR numbers, as the cards already do; never a
-    /// command or a lock target.
+    /// repo and branch names, PR numbers and each session's identity (its
+    /// name, face key, engine, and whether it ran in a pane or as the
+    /// orchestrator, crate::who), as the cards already do; never a command, a
+    /// pane id or a lock target.
     pub fn set_day(&self, view: &Value) {
         let json = serde_json::to_vec(view).ok().map(Bytes::from);
         if let Ok(mut d) = self.day.lock() {

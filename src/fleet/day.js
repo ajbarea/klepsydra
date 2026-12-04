@@ -83,9 +83,12 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
     const s = sessionOf.get(id);
     const lanes = logged[id];
     // Gone from the snapshot, a session is who the day log says it was
-    // (#678): its name, the face it wore, its engine, repo and pane.
-    const who = s ? null : lanes?.who ?? null;
-    const c = cardOf.get(id) ?? (who?.face && faceOf ? { ...faceOf(who.face, id), session: who.name ?? null } : null);
+    // (#678): its name, the face it wore, its engine, repo and pane. Ended
+    // but still on the wall, it is too: the wall may already have handed its
+    // face to another card.
+    const who = !s || s.status === "ended" ? lanes?.who ?? null : null;
+    const fromLog = who?.face && faceOf ? { ...faceOf(who.face, id), session: who.name ?? cardOf.get(id)?.session ?? null } : null;
+    const c = (s ? fromLog ?? cardOf.get(id) : cardOf.get(id) ?? fromLog) ?? null;
     let segs = segmentsOf(lanes, start, end);
     // Before this session's first logged state, the card's own status since status_at (a real time).
     const at = typeof s?.status_at === "number" ? Math.max(s.status_at, start) : null;
@@ -133,7 +136,7 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
       // delegated run.
       role: Boolean(s?.tmux?.pane) || s?.in_pane === true || terminalKnown(s) || who?.pane === true || Boolean(who?.name) ? "agent" : "run",
       // It ran in the orchestrator's pane (the snapshot's flag, else the day log's).
-      orchestrator: Boolean(s ? s.orchestrator : who?.orch),
+      orchestrator: Boolean(who ? who.orch : s?.orchestrator),
       now: nowState,
       status: s?.status ?? null,
       jump: c?.jump ?? null,

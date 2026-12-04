@@ -355,10 +355,13 @@ test("a session gone from the snapshot keeps its river, character and title from
   const shape = (a) => ({ role: a.role, character: a.character, portrait: a.portrait, accent: a.accent, title: a.title, engine: a.engine, repo: a.repo, branch: a.branch, orchestrator: a.orchestrator });
   for (const [hook, card] of [["working", "working"], ["needs_you", "needs_you"], ["done", "done"], ["error", "error"], ["ended", "ended"], ["new", "working"]]) {
     const day = { v: 1, start: NOW - 86400, end: NOW, sessions: { [A]: { states: [[NOW - 7200, "working"], [NOW - 600, hook]], tools: [], ships: [], who } } };
+    // Ended, the real wall has already handed her face back (reserve_heph):
+    // its card is a worker's, no longer flagged orchestrator.
+    const ended = card === "ended";
     const live = fleetDay(
       day,
-      [{ session_id: A, status: card, status_at: NOW - 600, name: who.name, tmux: { pane: "%7" }, orchestrator: true, engine: "claude", where: { repo: "fleet-briefing", branch: "main" } }],
-      [{ id: A, ...faceOf("bf_emma", A), session: who.name, jump: null }],
+      [{ session_id: A, status: card, status_at: NOW - 600, name: who.name, tmux: { pane: "%7" }, orchestrator: !ended, engine: "claude", where: { repo: "fleet-briefing", branch: "main" } }],
+      [{ id: A, ...faceOf(ended ? "af_bella" : "bf_emma", A), session: who.name, jump: null }],
       NOW, TZ, faceOf,
     ).agents.find((x) => x.id === A);
     const gone = fleetDay(day, [], [], NOW, TZ, faceOf).agents.find((x) => x.id === A);

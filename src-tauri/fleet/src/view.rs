@@ -196,7 +196,6 @@ pub struct Snapshot {
     pub wrapup: Option<crate::wrapup::Request>,
 }
 
-/// What to show for one session at `now`, or None once it has ended long enough ago.
 /// The name a session shows: its heartbeat's, else its file's.
 pub fn shown_name(entry: &Entry) -> Option<String> {
     entry
@@ -206,6 +205,7 @@ pub fn shown_name(entry: &Entry) -> Option<String> {
         .or_else(|| entry.file.name.clone())
 }
 
+/// What to show for one session at `now`, or None once it has ended long enough ago.
 pub fn view(entry: &Entry, now: i64) -> Option<View> {
     let f = &entry.file;
     let shift = f.skew(entry.modified);

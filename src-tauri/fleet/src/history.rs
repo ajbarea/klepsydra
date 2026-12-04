@@ -212,29 +212,38 @@ fn parse(line: &[u8]) -> Option<Rec> {
     }
 }
 
-/// A who line's fields, each checked: a name of plain text, a face from the
-/// cast, an engine, repo and branch as words, and two flags. None when the
-/// flags are missing or any field present is malformed.
-fn who(v: &Value) -> Option<Map<String, Value>> {
-    let mut m = Map::new();
-    if let Some(n) = v.get("name") {
-        let n = n.as_str().filter(|n| {
+/// Whether one optional field of a who line reads as its kind: a name of
+/// plain text, a face from the cast, an engine, repo and branch as words. The
+/// app's writer (crate::who) keeps only fields that pass, so no line it writes
+/// is dropped here.
+pub fn who_field_ok(k: &str, v: &Value) -> bool {
+    match k {
+        "name" => v.as_str().is_some_and(|n| {
             !n.is_empty()
                 && n.chars().count() <= crate::who::NAME_CHARS
                 && !n.chars().any(char::is_control)
-        })?;
-        m.insert("name".into(), n.into());
+        }),
+        "face" => known(&crate::picks::CAST, v).is_some(),
+        "engine" => v.as_str().is_some_and(|x| word(x, 20, "._-")),
+        "repo" => v.as_str().is_some_and(|x| word(x, 100, "._-")),
+        "branch" => v.as_str().is_some_and(|x| word(x, 200, "._-/+")),
+        _ => false,
     }
-    if let Some(f) = v.get("face") {
-        m.insert("face".into(), known(&crate::picks::CAST, f)?.into());
-    }
-    for (k, max, extra) in [
-        ("engine", 20, "._-"),
-        ("repo", 100, "._-"),
-        ("branch", 200, "._-/+"),
-    ] {
+}
+
+/// The optional fields a who line may carry.
+pub const WHO_FIELDS: [&str; 5] = ["name", "face", "engine", "repo", "branch"];
+
+/// A who line's fields: each optional one present must pass `who_field_ok`,
+/// and both flags must be there. None for anything else.
+pub fn who(v: &Value) -> Option<Map<String, Value>> {
+    let mut m = Map::new();
+    for k in WHO_FIELDS {
         if let Some(x) = v.get(k) {
-            m.insert(k.into(), x.as_str().filter(|x| word(x, max, extra))?.into());
+            if !who_field_ok(k, x) {
+                return None;
+            }
+            m.insert(k.into(), x.clone());
         }
     }
     for k in ["pane", "orch"] {
