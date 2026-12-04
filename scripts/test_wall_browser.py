@@ -1130,28 +1130,26 @@ def hero_comes_back_from_compact(wall):
 
 
 def hero_survives_rooms(wall):
-    """#388: going to Needs you or Today, which hide the wall, and back never
-    paints the short hero: the hero is decided on the wall's width when shown."""
+    """#388: going to Needs you or Today, which hide the wall, the limits and
+    the queue file, and back paints the wall as it left it, hero and density,
+    whatever the wall decided while hidden (a resize there included). The
+    demo's 4 cards and queue file in layout B, at heights where the hero
+    stands short, where it stands tall, and in between."""
     for view in ("needs", "day"):
-        first4 = {s["session_id"] for s in json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())["sessions"][:4]}
-        page = open_app(wall, 1920, 1080, keep=lambda s: s["session_id"] in first4, init="window.__layout = 'B';")
-        snap = json.loads(json.dumps(page.snapshot))
-        for s in snap["sessions"]:
-            s.update({"status": "working", "reason": None})
-        send(page, snap)
-        painted(page, "document.querySelector('#wall > .card.has-loop')")
-        pick(page, ".density label:has([value=auto])")
-        page.wait_for_timeout(SETTLE_MS)
-        start = page.evaluate("document.getElementById('wall').dataset.hero")
-        page.evaluate(HERO_CHANGES)
-        page.evaluate(f"document.querySelector('#phone-tabs [data-view={view}]').click()")
-        page.wait_for_timeout(SETTLE_MS)
-        page.evaluate("document.querySelector('#phone-tabs [data-view=agents]').click()")
-        page.wait_for_timeout(SETTLE_MS)
-        seen = page.evaluate("window.__heroes")
-        wall.check(start == "tall" and all(h.endswith("/tall") for h in seen),
-                   f"to {view} and back: the hero stays tall throughout", [start, seen])
-        page.close()
+        for height in (1000, 1020, 1040, 1060, 1100):
+            page = wall.open(1920, height, 4, query="&layout=B")
+            pick(page, ".density label:has([value=auto])")
+            page.wait_for_timeout(SETTLE_MS)
+            start = page.evaluate("(() => { const w = document.getElementById('wall'); return `${w.dataset.density}/${w.dataset.hero}`; })()")
+            page.evaluate(HERO_CHANGES)
+            page.evaluate(f"document.querySelector('#phone-tabs [data-view={view}]').click()")
+            page.evaluate("dispatchEvent(new Event('resize'))")  # a decision asked for while hidden
+            page.wait_for_timeout(SETTLE_MS)
+            page.evaluate("document.querySelector('#phone-tabs [data-view=agents]').click()")
+            page.wait_for_timeout(SETTLE_MS)
+            seen = page.evaluate("window.__heroes")
+            wall.check(all(h == start for h in seen), f"to {view} and back at 1920x{height}: the wall stays {start}", [start, seen])
+            page.close()
 
 
 def hero_loop_by_size(wall):

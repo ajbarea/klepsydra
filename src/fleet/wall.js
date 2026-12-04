@@ -619,6 +619,7 @@ const rooms = createRooms({
       if (inTauri) followDay();
       else readDay();
     } else clock.hide();
+    showDensity(); // back on the wall: decided before it paints
   },
 });
 
@@ -1916,14 +1917,17 @@ function comfortableFits(extra, hero) {
   return fits;
 }
 
+// Decided on the Agents wall as drawn, never on a copy of a room that hides it (Needs you,
+// Today and the empty state hide the wall, the limits and the queue file): there the last
+// decision stands, and the way back decides again before it paints (onView).
 function showDensity() {
+  if (!wall.offsetWidth) return;
   const was = shown;
   const want = phoneNarrow() ? "compact" : choice;
   // Density as ever, on the short hero (a figure's height). Then the hero (#388) stands tall
   // when the comfortable wall still fits so; neither reads the hero on screen, so one call
   // decides what the next would. The tall rules apply from a 500 px wall (its content box, as
-  // the container query measures it): no probe below. The width is the probe's, never the live
-  // wall's, which is 0 while Needs you or Today hides it.
+  // the container query measures it): no probe below.
   shown = resolveDensity(want, shown, (extra) => comfortableFits(extra, "short"));
   const style = getComputedStyle(wall);
   const inner = probeWidth() - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
