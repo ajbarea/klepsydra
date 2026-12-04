@@ -612,16 +612,13 @@ def cmd_hook(args):
     raw = raw or git("config", "--get", f"remote.{remote}.url", cwd=top, check=False).stdout.strip() or remote
     slug = gh_slug(raw) or gh_slug(url)
     updates = []
-    for line in sys.stdin.read().splitlines():
-        # <local ref> <local sha> <remote ref> <remote sha>: the local ref is as typed and may
-        # hold spaces (HEAD@{1 hour ago}), so the three fixed fields are read from the right.
-        parts = line.rsplit(" ", 3)
-        if len(parts) != 4:
-            continue
-        _lref, lsha, rref, rsha = parts
+    for _lref, lsha, rref, rsha in parse_refs(sys.stdin.buffer.read()):
         if not rref.startswith("refs/heads/") or lsha == ZERO:
             continue  # a tag or a deletion: no CI tree
         updates.append((rref.removeprefix("refs/heads/"), lsha, rsha))
+    want = os.environ.get("CI_GATE_GATED")
+    if want and not any(lsha == want for _b, lsha, _r in updates):
+        raise GateError(f"refused: the hook found {want[:12]} gated, but its refs did not read the same here")
     gated = []
     for branch, lsha, rsha in updates:
         if git("cat-file", "-e", f"{lsha}:{MANIFEST}", cwd=top, check=False).returncode != 0:
@@ -665,6 +662,47 @@ def stable_gate():
     return installed if fleet.exists() and installed.is_file() else GATE
 
 
+# Each line of git's pre-push stdin as "LSHA RREF". git writes the local ref as typed, so it
+# may hold spaces (HEAD@{1 hour ago}); the three fixed fields are read from the right.
+# parse_refs() is its python twin; a differential test holds them to one answer.
+BASH_REFS = """ci_gate_refs() {
+  local -a f; local n
+  while read -r -a f; do
+    n=${#f[@]}; (( n >= 3 )) || continue  # a local ref of blanks is no field to read
+    printf '%s %s\\n' "${f[n-3]}" "${f[n-2]}"
+  done
+}"""
+
+# The block a repo's own pre-push (or its core.hooksPath folder's) carries at its top, as is:
+# it finds the gate's wrapper through git (so a clone without it pushes as before), quotes
+# it, stops the push when the gate refuses, and hands git's stdin on to the rest of the hook.
+REPO_BLOCK = """# >>> fleet ci-gate (klepsydra#739): the CI gate runs first; keep this block as it is
+ci_gate_w="$(git rev-parse --git-common-dir)/ci-gate/pre-push"
+if [ -x "$ci_gate_w" ]; then
+  ci_gate_refs=$(cat)
+  printf '%s\\n' "$ci_gate_refs" | "$ci_gate_w" "$@" || exit 1
+  exec 0<<CI_GATE_REFS
+$ci_gate_refs
+CI_GATE_REFS
+fi
+# <<< fleet ci-gate"""
+
+
+def parse_refs(data):
+    """git's pre-push stdin (bytes) as (lref, lsha, rref, rsha) rows. Lines end only at a newline,
+    git's own delimiter (str.splitlines would also end one at U+2028, which a branch name may
+    hold). GateError on a line that does not read, so an unknown shape refuses, never passes."""
+    rows = []
+    for raw in data.split(b"\n"):
+        if not raw.strip():
+            continue
+        parts = raw.decode("utf-8", "surrogateescape").rsplit(" ", 3)
+        if len(parts) != 4:
+            raise GateError(f"refused: the push's ref line {raw[:200]!r} does not read as git's pre-push format")
+        rows.append(tuple(parts))
+    return rows
+
+
 def hook_text():
     gate = shlex.quote(str(stable_gate()))
     return f"""#!/usr/bin/env bash
@@ -673,17 +711,16 @@ def hook_text():
 # starts python, so a gate that is gone or broken holds only gated pushes.
 gate={gate}
 refs=$(cat; echo .); refs=${{refs%.}}
+{BASH_REFS}
 gated=""
-while read -r -a f; do
-  # The local ref is as typed and may hold spaces: the fixed fields are the last three.
-  n=${{#f[@]}}; (( n >= 4 )) || continue
-  lsha=${{f[n-3]}} rref=${{f[n-2]}}
+while read -r lsha rref; do
   [[ $rref == refs/heads/* && ! $lsha =~ ^0+$ ]] || continue
   if git cat-file -e "$lsha:{MANIFEST}" 2>/dev/null; then gated=$lsha; break; fi
-done <<<"$refs"
+done < <(ci_gate_refs <<<"$refs")
 if [[ -n $gated ]]; then
   [[ -r $gate ]] || {{ echo "refused: the CI gate $gate is gone, and $gated carries {MANIFEST}; run fleet ci-gate ensure" >&2; exit 1; }}
-  printf '%s' "$refs" | python3 -I "$gate" hook "$@" || exit 1
+  # The commit bash found gated: python refuses unless it reads the same refs.
+  printf '%s' "$refs" | CI_GATE_GATED=$gated python3 -I "$gate" hook "$@" || exit 1
 fi
 exit 0
 """
@@ -728,8 +765,7 @@ def install_one(top):
     text = hook_text()
     wrapper = wrapper_path(common)
     write_hook(wrapper, text)
-    advice = (f'have it run {wrapper} "$@" first, on the stdin git gives it '
-              f'(refs=$(cat); printf "%s" "$refs" | {wrapper} "$@" || exit 1)')
+    advice = f"put this block at its top, under the #! line, as it is:\n{REPO_BLOCK}"
     shared = git("config", "--file", str(common / "config"), "--get", "core.hooksPath", cwd=top, check=False).stdout.strip()
     glob_hp = git("config", "--global", "--get", "core.hooksPath", cwd=top, check=False).stdout.strip()
     for scope, hp in (("this repo's config", shared), ("the global git config", glob_hp)):
@@ -770,7 +806,10 @@ def cmd_install(args):
         raise GateError("usage: ci_gate.py install DIR...")
     rc = 0
     for d in args:
-        why = install_one(toplevel(d))
+        try:
+            why = install_one(toplevel(d))
+        except (GateError, OSError) as e:
+            why = str(e)
         if why:
             print(f"ci-gate: not installed in {d}: {why}", file=sys.stderr)
             rc = 1
@@ -810,10 +849,16 @@ def hooks_problem(wt):
         text = ""
     gate_file = hooks / "pre-push"
     if MARK not in text[:400]:
-        # The repo's own hook (or its hooks path's) passes when it runs the gate's wrapper.
+        # The repo's own hook (or its hooks path's) passes when it carries the block as it is,
+        # each line whole (a commented or edited copy is no copy). husky runs .husky/pre-push.
+        if hooks.name == "_" and hooks.parent.name == ".husky":
+            try:
+                text += "\n" + (hooks.parent / "pre-push").read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                pass
         wrapper = wrapper_path(common_dir(wt))
-        if str(wrapper) not in text or not is_ours(wrapper):
-            return f"{hooks}/pre-push neither is the gate's nor runs {wrapper}"
+        if ("\n" + REPO_BLOCK + "\n") not in ("\n" + text + "\n") or not is_ours(wrapper):
+            return f"{hooks}/pre-push neither is the gate's nor carries its block (fleet ci-gate install names it)"
         gate_file = wrapper
     for line in gate_file.read_text(encoding="utf-8").splitlines():
         if line.startswith("gate="):

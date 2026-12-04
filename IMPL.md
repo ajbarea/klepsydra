@@ -9,7 +9,8 @@ No push leaves the machine unless `make pre-push` passed on the exact tree pushe
   scratch index) taken before and after the run; untracked files stop the run; cached check
   passes are written only once the tree proved unmoved.
 - Hook: `<git-common-dir>/hooks/pre-push` (every worktree; fleet-hooks chains to it) and a copy
-  at `<git-common-dir>/ci-gate/pre-push` that a repo's own hook runs first. Bash decides a push
+  at `<git-common-dir>/ci-gate/pre-push`, which a repo's own hook runs through the canonical
+  block install prints (doctor accepts only that block, whole). Bash decides a push
   is gated (a pushed branch commit carries ci-gate.toml) before python starts. Refuses an
   unstamped tree, and a push that would cancel a queued or running run on the remote head
   (its workflow's concurrency, read from the pushed commit) unless a run on it is red. gh
@@ -17,8 +18,9 @@ No push leaves the machine unless `make pre-push` passed on the exact tree pushe
 - Wiring: `fleet ci-gate`, `fleet ci-stats`; launch.sh + install.sh run `ensure`; doctor warns.
 
 ## Done
-- PR1 code, 55 tests, `--mutate` over every guard; /code-review medium (9 fixed), reader r1
-  (10 fixed), r2 (3 Should-fix + 3 Minor fixed). Baseline 7 d (12-04): klepsydra 38% cancelled,
+- PR1 code, 60 tests (one a bash/python ref-parser differential), `--mutate` over the guards
+  (baseline + no-op canary first); /code-review medium (9 fixed), reader r1 (10 fixed), r2 (6),
+  r3 (4 Should-fix + 2 Minor: one stdin parser, CI_GATE_GATED cross-check, canonical repo block). Baseline 7 d (12-04): klepsydra 38% cancelled,
   0.72 red per merged PR; techne 28%, 1.00.
 - Live: hook installed in ~/ajsoftworks/klepsydra (points at this worktree's gate until merge;
   then `fleet ci-gate ensure` from main); unstamped push refused.

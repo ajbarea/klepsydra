@@ -348,29 +348,81 @@ class Gate(unittest.TestCase):
         p = sh("git", "push", "origin", "HEAD:side", cwd=wt, env=self.env, check=False)
         self.assertEqual(p.returncode, 0, p.stderr)
 
-    def test_repo_own_pre_push_is_never_moved_and_runs_the_wrapper(self):
-        common = Path(self.git("rev-parse", "--path-format=absolute", "--git-common-dir"))
-        hooks, wrapper = common / "hooks", common / "ci-gate/pre-push"
-        own = "#!/bin/sh\necho repo-own >&2\nexit 7\n"
+    def own_hook_block(self, repo=None):
+        """The block install's refusal names for a repo's own hook."""
+        r = self.gate("install", str(repo or self.repo), check=False)
+        self.assertEqual(r.returncode, 1)
+        return r.stderr.split("as it is:\n", 1)[1].rstrip("\n")
+
+    def test_repo_own_pre_push_is_never_moved_and_runs_the_block(self):
+        hooks = Path(self.git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "hooks"
+        own = "#!/bin/sh\nwhile read -r l; do echo seen:$l >&2; done\nexit 7\n"
         (hooks / "pre-push").write_text(own)
         (hooks / "pre-push").chmod(0o755)
-        r = self.gate("install", str(self.repo), check=False)
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("is the repo's own hook", r.stderr)
-        self.assertIn(f'have it run {wrapper} "$@" first', r.stderr)
+        block = self.own_hook_block()
         self.assertEqual((hooks / "pre-push").read_text(), own)
         self.assertIn("neither is the gate's", self.doctor_problem(self.repo) or "")
-        # the repo's hook, as the advice says: the wrapper first, then its own job
-        (hooks / "pre-push").write_text(f'#!/bin/sh\nrefs=$(cat); printf "%s" "$refs" | {wrapper} "$@" || exit 1\necho repo-own >&2\nexit 7\n')
+        for bad in ("\n".join("# " + x for x in block.splitlines()),
+                    block.replace('"$ci_gate_w" "$@" || exit 1', '"$ci_gate_w" "$@" </dev/null || exit 1'),
+                    block.replace(" || exit 1", "")):
+            (hooks / "pre-push").write_text("#!/bin/sh\n" + bad + "\n" + own.split("\n", 1)[1])
+            self.assertIn("neither is the gate's", self.doctor_problem(self.repo) or "", bad)
+        (hooks / "pre-push").write_text("#!/bin/sh\n" + block + "\n" + own.split("\n", 1)[1])
         self.assertIsNone(self.doctor_problem(self.repo))
-        self.commit()
+        sha = self.commit()
         p = self.push()
         self.assertIn("make pre-push has not run", p.stderr)
-        self.assertNotIn("repo-own", p.stderr)
+        self.assertNotIn("seen:", p.stderr)
         self.gate("run")
         p = self.push()
         self.assertNotEqual(p.returncode, 0)
-        self.assertIn("repo-own", p.stderr)
+        self.assertIn(f"seen:HEAD {sha} refs/heads/feat {ZERO}", p.stderr)  # git's stdin, handed on
+
+    def test_the_block_in_a_path_with_spaces_and_a_clone_without_the_gate(self):
+        sp = self.tmp / "my repo"
+        sh("git", "clone", "-q", str(self.remote), str(sp), env=self.env)
+        sh("git", "remote", "set-url", "origin", "https://github.com/acme/widget.git", cwd=sp, env=self.env)
+        sh("git", "config", f"url.{self.remote}.insteadOf", "https://github.com/acme/widget.git", cwd=sp, env=self.env)
+        hook = sp / ".git/hooks/pre-push"
+        hook.write_text("#!/bin/sh\necho own >&2\n")
+        hook.chmod(0o755)
+        block = self.own_hook_block(sp)
+        hook.write_text("#!/bin/sh\n" + block + "\necho own-ran >&2\n")
+        (sp / "src/s.txt").write_text("s\n")
+        sh("git", "add", "-A", cwd=sp, env=self.env)
+        sh("git", "commit", "-qm", "s", cwd=sp, env=self.env)
+        p = sh("git", "push", "origin", "HEAD:spaced", cwd=sp, env=self.env, check=False)
+        self.assertIn("make pre-push has not run", p.stderr)
+        shutil.rmtree(sp / ".git/ci-gate")  # a clone where the gate was never installed
+        p = sh("git", "push", "origin", "HEAD:spaced", cwd=sp, env=self.env, check=False)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("own-ran", p.stderr)
+
+    def test_a_branch_name_with_a_line_separator_is_gated(self):
+        self.commit()
+        for name in ("feat\u2028x", "feat\u2029x", "feat\u0085x"):
+            p = self.push(f"HEAD:refs/heads/{name}")
+            self.assertNotEqual(p.returncode, 0, name)
+            self.assertIn("make pre-push has not run", p.stderr)
+
+    def test_hook_refuses_lines_it_cannot_read_and_a_disagreement(self):
+        r = self.gate("hook", "origin", "u", inp="garbage-line\n", check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("does not read as git's pre-push format", r.stderr)
+        self.env["CI_GATE_GATED"] = "a" * 40
+        r = self.gate("hook", "origin", "u", inp=f"HEAD {'b' * 40} refs/heads/x {ZERO}\n", check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("did not read the same", r.stderr)
+
+    def test_install_reports_an_unwritable_hooks_folder(self):
+        hooks = self.repo / ".git/hooks"
+        (hooks / "pre-push").unlink()
+        hooks.chmod(0o555)
+        self.addCleanup(hooks.chmod, 0o755)
+        r = self.gate("install", str(self.repo), check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("not installed", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
 
     def test_a_ref_typed_with_spaces_is_still_gated(self):
         self.commit()
@@ -495,6 +547,14 @@ class Gate(unittest.TestCase):
         self.gate("run")
         p = self.push()
         self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_cancel_in_progress_true_holds_every_event(self):
+        head = self.published()
+        self.write(".github/workflows/ci.yml", WORKFLOW.replace("${{ github.event_name == 'pull_request' }}", "true"))
+        self.git("commit", "-qam", "always cancel")
+        self.runs({"databaseId": 19, "status": "in_progress", "headSha": head, "event": "push"})
+        self.gate("run")
+        self.assertNotEqual(self.push().returncode, 0)
 
     def test_any_other_concurrency_expression_holds(self):
         head = self.published()
@@ -763,9 +823,37 @@ def is_gate_hook(path):
 
 
 class Harness(unittest.TestCase):
+    def test_bash_and_python_read_refs_alike(self):
+        """Differential: generated pre-push lines in git's format through the hook's bash reader
+        and parse_refs, which must agree on every (local sha, remote ref)."""
+        import importlib.util
+        import random
+
+        spec = importlib.util.spec_from_file_location("ci_gate_under_test", GATE)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        rng = random.Random(739)
+        pool = [chr(c) for c in range(0x20, 0x7F)] + ["\t", "\r", "\u2028", "\u2029", "\x85", "\u00e9", "\U0001F600", "\u3000"]
+        name_pool = [c for c in pool if c not in " \t\r~^:?*[\\" and c.isprintable() or c in "\u2028\u2029\x85\u3000"]
+        hexd = "0123456789abcdef"
+        lines = []
+        for _ in range(3000):
+            lref = "".join(rng.choice(pool) for _ in range(rng.randint(1, 12))) or "HEAD"
+            name = "".join(rng.choice(name_pool) for _ in range(rng.randint(1, 10)))
+            lines.append(f"{lref} {''.join(rng.choice(hexd) for _ in range(40))} refs/heads/{name} {ZERO}")
+        data = "\n".join(lines).encode("utf-8", "surrogateescape") + b"\n"
+        want = [f"{lsha} {rref}" for _l, lsha, rref, _r in mod.parse_refs(data)]
+        p = subprocess.run(["bash", "-c", mod.BASH_REFS + "\nci_gate_refs"], input=data, capture_output=True)
+        got = p.stdout.decode("utf-8", "surrogateescape").split("\n")[:-1]
+        self.assertEqual(len(want), len(lines))
+        for w, g, line in zip(want, got, lines):
+            self.assertEqual(w, g, repr(line))
+        self.assertEqual(len(got), len(want))
+
+    @unittest.skipIf(os.environ.get("CI_GATE_MUTATING"), "a mutant run: its own text is gone by construction")
     def test_every_mutant_still_names_its_guard(self):
         src = GATE.read_text(encoding="utf-8")
-        for name, old, _new in MUTANTS:
+        for name, old, _new in MUTANTS + [CANARY]:
             self.assertEqual(src.count(old), 1, f"mutant {name!r}: its text appears {src.count(old)} times in ci_gate.py")
 
 
@@ -808,16 +896,43 @@ MUTANTS = [
     ("doctor ungated", "        if not repo_gated(top):\n            continue", "        if False:\n            continue"),
     ("ensure ungated", "        if why and repo_gated(top):", "        if why:"),
     ("ensure one repo", "        except (GateError, OSError) as e:  # one repo's", "        except GateError as e:  # one repo's"),
-    ("python refs from the right", 'parts = line.rsplit(" ", 3)', "parts = line.split()"),
-    ("bash refs from the right", "lsha=${{f[n-3]}} rref=${{f[n-2]}}", "lsha=${{f[1]}} rref=${{f[2]}}"),
+    ("python refs from the right", '.rsplit(" ", 3)', ".split()"),
+    ("bash blank local ref", "(( n >= 3 )) || continue", "(( n >= 4 )) || continue"),
+    ("bash refs from the right", '"${f[n-3]}" "${f[n-2]}"', '"${f[1]}" "${f[2]}"'),
     ("canonical expression", 'if " ".join(c.split()) == PR_ONLY:', 'if "pull_request" in c:'),
-    ("doctor wrapper", "if str(wrapper) not in text or not is_ours(wrapper):", "if True:"),
+    ("doctor block", 'if ("\\n" + REPO_BLOCK + "\\n") not in ("\\n" + text + "\\n") or not is_ours(wrapper):', "if True:"),
+    ("python unread line", "        if len(parts) != 4:\n            raise GateError", "        if False:\n            raise GateError"),
+    ("bash and python agree", "    if want and not any(lsha == want", "    if False and not any(lsha == want"),
+    ("lines end at newline only", 'for raw in data.split(b"\\n"):', "for raw in data.splitlines():"),
+    ("install reports", "        except (GateError, OSError) as e:\n            why = str(e)\n        if why:\n            print(f\"ci-gate: not installed", "        except GateError as e:\n            why = str(e)\n        if why:\n            print(f\"ci-gate: not installed"),
     ("worktree gate", 'and in_linked_worktree(gate):', "and False:"),
 ]
 
 
+# A mutant that changes nothing: it must survive, or the harness kills every mutant unseen.
+CANARY = ("canary", 'PR_ONLY = "${{ github.event_name == \'pull_request\' }}"',
+          'PR_ONLY = "${{ github.event_name == \'pull_request\' }}"  # canary')
+
+
+def run_suite(src_path):
+    return subprocess.run([sys.executable, "-I", __file__], env={**os.environ, "CI_GATE_SRC": str(src_path),
+                          "CI_GATE_MUTATING": "1"}, capture_output=True, text=True, timeout=900)
+
+
 def mutate():
     src = GATE.read_text(encoding="utf-8")
+    # The unmutated copy first, then the canary: red there, every mutant would read killed.
+    for name, old, new in [("baseline", "", ""), CANARY]:
+        d = Path(tempfile.mkdtemp(prefix="ci-gate-mut."))
+        try:
+            m = d / "ci_gate.py"
+            m.write_text(src.replace(old, new) if old else src, encoding="utf-8")
+            p = run_suite(m)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+        if p.returncode != 0:
+            print(f"the {name} copy fails the suite, so no mutant result means anything: fix the harness\n{p.stderr[-2000:]}")
+            return 1
     killed = survived = 0
     for name, old, new in MUTANTS:
         if src.count(old) != 1:
@@ -828,8 +943,7 @@ def mutate():
         try:
             m = d / "ci_gate.py"
             m.write_text(src.replace(old, new), encoding="utf-8")
-            p = subprocess.run([sys.executable, "-I", __file__], env={**os.environ, "CI_GATE_SRC": str(m)},
-                               capture_output=True, text=True, timeout=900)
+            p = run_suite(m)
         finally:
             shutil.rmtree(d, ignore_errors=True)
         if p.returncode == 0:
