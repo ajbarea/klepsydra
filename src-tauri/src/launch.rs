@@ -731,7 +731,7 @@ fn helper_distros(snapshot: &Value) -> std::collections::BTreeSet<String> {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|s| s.get("tmux").is_some())
+        .filter(|s| s.get("tmux").is_some_and(|t| !t.is_null()))
         .filter_map(|s| s.get("distro").and_then(Value::as_str))
         .filter(|d| distro_ok(d))
         .map(String::from)
@@ -2298,5 +2298,20 @@ mod tests {
             timed_out(),
             "WSL did not answer within 45 seconds. The session may still be starting; check the terminal before clicking again."
         );
+    }
+
+    #[test]
+    fn helper_distros_are_those_of_sessions_with_a_pane() {
+        let snapshot = serde_json::json!({"sessions": [
+            {"session_id": "a", "tmux": {"socket": "/tmp/s", "pane": "%1"}, "distro": "Ubuntu"},
+            {"session_id": "b", "tmux": {"socket": "/tmp/s", "pane": "%2"}, "distro": "Ubuntu"},
+            {"session_id": "c", "tmux": null, "distro": "Debian"},
+            {"session_id": "d", "tmux": {"socket": "/tmp/s", "pane": "%3"}, "distro": null},
+            {"session_id": "e", "tmux": {"socket": "/tmp/s", "pane": "%4"}, "distro": "bad name"},
+            {"session_id": "f", "tmux": {"socket": "/tmp/s", "pane": "%5"}, "distro": "Arch"}
+        ]});
+        let got: Vec<String> = helper_distros(&snapshot).into_iter().collect();
+        assert_eq!(got, ["Arch", "Ubuntu"]);
+        assert!(helper_distros(&serde_json::json!({})).is_empty());
     }
 }
