@@ -127,6 +127,14 @@ jobs:
         run: python3 -I fleet/test_ci_watch.py
       - name: Screenshot prune tests
         run: python3 -I fleet/test_prune_shots.py
+      # The push gate (#739): make pre-push, its stamp and the pre-push hook; then every
+      # step of every workflow has its counterpart in ci-gate.toml.
+      - name: CI gate tests
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update && sudo apt-get install -y python3-yaml; }
+          python3 -I fleet/test_ci_gate.py
+      - name: CI gate parity
+        run: python3 -I fleet/ci_gate.py parity
       - name: Briefing mirror refusal tests
         run: bash fleet/test_sync_mirror.sh
       - name: Shell lint
@@ -135,29 +143,10 @@ jobs:
         run: make shellcheck FLEET_HEAVY_HELD=1
       - name: Shell lint runner tests
         run: make test-shellcheck
-      # The install dir is writable only because the NSIS mode is currentUser;
-      # a perMachine build puts it under Program Files. Readings and harness
-      # output go to the app data dir and to temp respectively.
+      # The install dir is writable only because the NSIS mode is currentUser
+      # (scripts/check-install-dir.sh says why; make pre-push runs it too).
       - name: Nothing writes into the install dir
-        # Line-granular by nature: it reads one line at a time, and the
-        # exemptions are the app data dir and the harness's temp folder, both of
-        # which legitimately sit under LocalAppData.
-        run: |
-          set +e
-          hits=$(git grep -niE '(AppData[/\\]+Local[/\\]+|LOCALAPPDATA|local_data_dir).{0,40}klepsydra' \
-            -- . ':!*.md' ':!.github/workflows/ci.yml')
-          rc=$?
-          set -e
-          if [ "$rc" -gt 1 ]; then
-            echo "::error::the install-directory guard could not run"
-            exit 1
-          fi
-          hits=$(printf '%s' "$hits" | grep -viE 'dev\.ajsoftworks\.klepsydra|Local[/\\]+Temp[/\\]' || true)
-          if [ -n "$hits" ]; then
-            printf '%s\n' "$hits"
-            echo "::error::write a path under the install directory somewhere else"
-            exit 1
-          fi
+        run: bash scripts/check-install-dir.sh
 
   # The whole fleet engine suite in one run (38 min on 11-19): on main, nightly, by hand and
   # on a pull request labelled ci:full, where one group's leftovers can break a later one.

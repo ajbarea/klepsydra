@@ -1,0 +1,572 @@
+"""Tests for ci_gate.py (#739) on real git repos, a bare remote and a stub gh.
+
+    python3 -I fleet/test_ci_gate.py            the suite
+    python3 -I fleet/test_ci_gate.py --mutate   each guard in ci_gate.py flipped in turn must turn a case red
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+GATE = Path(os.environ.get("CI_GATE_SRC", HERE / "ci_gate.py")).resolve()
+ZERO = "0" * 40
+
+STUB_GH = r'''#!/usr/bin/env python3
+import json, os, sys, time
+d = os.environ["STUB_DIR"]
+with open(os.path.join(d, "calls.log"), "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\n")
+if os.path.exists(os.path.join(d, "sleep")):
+    time.sleep(float(open(os.path.join(d, "sleep")).read()))
+if os.path.exists(os.path.join(d, "fail")):
+    sys.stderr.write(open(os.path.join(d, "fail")).read())
+    sys.exit(1)
+a = sys.argv[1:]
+if a[:2] == ["run", "list"]:
+    p = os.path.join(d, "runs.json")
+    print(open(p).read() if os.path.exists(p) else "[]")
+elif a[:2] == ["run", "view"]:
+    p = os.path.join(d, "jobs-%s.json" % a[2])
+    print(open(p).read() if os.path.exists(p) else '{"jobs": []}')
+elif a[:2] == ["pr", "list"]:
+    p = os.path.join(d, "prs.json")
+    print(open(p).read() if os.path.exists(p) and "--state" in a and "merged" in a else "[]")
+else:
+    sys.stderr.write("stub gh: no answer for %s\n" % a)
+    sys.exit(1)
+'''
+
+WORKFLOW = """\
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests
+        run: bash check.sh
+      - name: Docs lint
+        run: bash docs.sh
+"""
+
+MANIFEST = """\
+setup_uses = ["actions/checkout"]
+
+[[check]]
+id = "unit"
+class = "tests"
+ci = ["ci.yml/test/Unit tests"]
+paths = ["src/**", "check.sh"]
+run = "bash check.sh"
+
+[[check]]
+id = "docs"
+class = "lint"
+ci = ["ci.yml/test/Docs lint"]
+paths = ["docs/**"]
+run = "bash docs.sh"
+"""
+
+
+def sh(*args, cwd=None, env=None, check=True, inp=None):
+    p = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True, input=inp)
+    if check and p.returncode != 0:
+        raise AssertionError(f"{args} failed ({p.returncode}): {p.stdout}{p.stderr}")
+    return p
+
+
+class Gate(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="ci-gate-test."))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.stub = self.tmp / "stub"
+        self.stub.mkdir()
+        bindir = self.tmp / "bin"
+        bindir.mkdir()
+        (bindir / "gh").write_text(STUB_GH)
+        (bindir / "gh").chmod(0o755)
+        home = self.tmp / "home"
+        home.mkdir()
+        self.env = {
+            "PATH": f"{bindir}:{os.environ['PATH']}",
+            "HOME": str(home),
+            "STUB_DIR": str(self.stub),
+            "FLEET_GH": str(bindir / "gh"),
+            "FLEET_STATE": str(self.tmp / "state"),
+            "FLEET_LOG": str(self.tmp / "fleet.log"),
+            "FLEET_CI_GATE_PATH": str(GATE),
+            "FLEET_CI_GATE_TIMEOUT": "5",
+            "FLEET_HEAVY_HELD": "1",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+        }
+        self.remote = self.tmp / "remote.git"
+        sh("git", "init", "-q", "--bare", "-b", "main", str(self.remote), env=self.env)
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.git("remote", "add", "origin", "https://github.com/acme/widget.git")
+        self.git("config", f"url.{self.remote}.insteadOf", "https://github.com/acme/widget.git")
+        self.write(".github/workflows/ci.yml", WORKFLOW)
+        self.write("ci-gate.toml", MANIFEST)
+        self.write("check.sh", 'test "$(cat src/state 2>/dev/null)" != bad\n')
+        self.write("docs.sh", "true\n")
+        self.write("src/state", "good\n")
+        self.write("docs/a.md", "a\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+        self.git("push", "-q", "origin", "main")  # no hook yet
+        self.git("fetch", "-q", "origin")
+        self.gate("install", str(self.repo))
+        self.git("checkout", "-qb", "feat")
+
+    # helpers
+    def git(self, *a, check=True, env=None):
+        return sh("git", *a, cwd=self.repo, env=env or self.env, check=check).stdout.strip()
+
+    def write(self, rel, text):
+        p = self.repo / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+
+    def gate(self, *a, cwd=None, check=True, inp=None):
+        return sh(sys.executable, "-I", str(GATE), *a, cwd=cwd or self.repo, env=self.env, check=check, inp=inp)
+
+    def commit(self, rel="src/x.txt", text="x\n", msg="change"):
+        self.write(rel, text)
+        self.git("add", "-A")
+        self.git("commit", "-qm", msg)
+        return self.git("rev-parse", "HEAD")
+
+    def push(self, *a, env=None):
+        return sh("git", "push", "origin", *(a or ("HEAD:feat",)), cwd=self.repo, env=env or self.env, check=False)
+
+    def remote_sha(self, branch="feat"):
+        p = sh("git", "rev-parse", f"refs/heads/{branch}", cwd=self.remote, env=self.env, check=False)
+        return p.stdout.strip() if p.returncode == 0 else None
+
+    def runs(self, *runs):
+        (self.stub / "runs.json").write_text(json.dumps(list(runs)))
+
+    def calls(self):
+        p = self.stub / "calls.log"
+        return p.read_text() if p.exists() else ""
+
+    def published(self):
+        """Stamp and push feat, so the remote has a head with CI on it."""
+        sha = self.commit()
+        self.gate("run")
+        p = self.push()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return sha
+
+    # --- the stamp ---------------------------------------------------------------------
+    def test_unstamped_push_refused(self):
+        sha = self.commit()
+        p = self.push()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn('refused: push to "feat"', p.stderr)
+        self.assertIn("make pre-push has not run", p.stderr)
+        self.assertIn(sha[:12], p.stderr)
+        self.assertNotIn("--no-verify", p.stderr)
+        self.assertIsNone(self.remote_sha())
+
+    def test_stamped_push_accepted(self):
+        sha = self.commit()
+        out = self.gate("run").stdout
+        self.assertIn("stamped", out)
+        p = self.push()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.remote_sha(), sha)
+
+    def test_amended_commit_with_new_content_refused(self):
+        self.commit()
+        self.gate("run")
+        self.write("src/x.txt", "changed after the gate\n")
+        self.git("commit", "-qa", "--amend", "--no-edit")
+        p = self.push()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("make pre-push has not run", p.stderr)
+        self.assertIsNone(self.remote_sha())
+
+    def test_amended_message_keeps_the_tree_and_its_stamp(self):
+        self.commit()
+        self.gate("run")
+        self.git("commit", "-q", "--amend", "-m", "reworded")
+        p = self.push()
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_agy_style_push_without_claude_hooks_refused(self):
+        self.commit()
+        bare = {k: v for k, v in self.env.items() if k in ("PATH", "HOME", "GIT_CONFIG_NOSYSTEM")}
+        p = self.push(env=bare)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("make pre-push has not run", p.stderr)
+        self.assertIsNone(self.remote_sha())
+
+    def test_failed_check_names_check_and_rerun(self):
+        self.commit("src/state", "bad\n")
+        r = self.gate("run", check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("FAILED", r.stderr)
+        self.assertIn("unit (tests): rerun with: bash check.sh", r.stderr)
+        p = self.push()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("make pre-push failed", p.stderr)
+        self.assertIn("unit (tests), rerun with: bash check.sh", p.stderr)
+
+    def test_one_failure_does_not_hide_the_next(self):
+        self.write("docs.sh", "exit 3\n")
+        self.git("commit", "-qam", "docs gate red")
+        self.commit("src/state", "bad\n")
+        self.commit("docs/b.md", "b\n")
+        r = self.gate("run", check=False)
+        self.assertIn("- unit (tests)", r.stderr)
+        self.assertIn("- docs (lint)", r.stderr)
+
+    def test_worktree_changed_during_run_leaves_no_stamp(self):
+        self.write("check.sh", "echo late >> src/late.txt\n")
+        self.git("commit", "-qam", "a check that writes")
+        r = self.gate("run", check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("changed while the checks ran", r.stderr)
+        (self.repo / "src/late.txt").unlink()
+        p = self.push()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("did not stamp", p.stderr)
+
+    def test_uncommitted_file_is_part_of_the_stamped_tree(self):
+        self.commit()
+        self.write("src/extra.txt", "not committed\n")
+        out = self.gate("run").stdout
+        self.assertIn("not committed yet", out)
+        p = self.push()
+        self.assertNotEqual(p.returncode, 0, "the pushed commit lacks the file the gate saw")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "add the file")
+        p = self.push()
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_unreached_check_skipped_and_reruns_cached(self):
+        self.write("docs.sh", "exit 3\n")  # red, but only docs/ reaches it
+        self.git("commit", "-qam", "docs red")
+        self.git("push", "-q", "--no-verify", "origin", "HEAD:main")  # test setup only: move base
+        self.git("fetch", "-q", "origin")
+        self.commit("src/y.txt", "y\n")
+        out = self.gate("run").stdout
+        self.assertIn("1 run, 0 passed before, 1 not reached", out)
+        self.commit("docs-free.txt", "z\n")
+        out = self.gate("run").stdout
+        self.assertIn("0 run, 1 passed before", out)
+
+    def test_missing_tool_fails_the_check(self):
+        m = MANIFEST.replace('run = "bash check.sh"', 'run = "bash check.sh"\nrequires = ["no-such-tool-739"]')
+        self.write("ci-gate.toml", m)
+        self.commit()
+        r = self.gate("run", check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("needs no-such-tool-739 on PATH", r.stdout)
+
+    def test_deletion_and_tags_need_no_stamp(self):
+        self.published()
+        p = self.push(":feat")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.git("tag", "v1")
+        p = self.push("v1")
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_commit_without_manifest_is_outside_the_gate(self):
+        self.git("rm", "-q", "ci-gate.toml")
+        self.git("commit", "-qm", "no gate")
+        p = self.push()
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_linked_worktree_is_gated(self):
+        wt = self.tmp / "wt"
+        self.git("worktree", "add", "-q", "-b", "side", str(wt))
+        (wt / "src/w.txt").write_text("w\n")
+        sh("git", "add", "-A", cwd=wt, env=self.env)
+        sh("git", "commit", "-qm", "w", cwd=wt, env=self.env)
+        p = sh("git", "push", "origin", "HEAD:side", cwd=wt, env=self.env, check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("make pre-push has not run", p.stderr)
+        self.gate("run", cwd=wt)
+        p = sh("git", "push", "origin", "HEAD:side", cwd=wt, env=self.env, check=False)
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_repo_own_pre_push_kept_and_run(self):
+        hooks = Path(self.git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "hooks"
+        (hooks / "pre-push").write_text("#!/bin/sh\necho repo-own >&2\nexit 7\n")
+        (hooks / "pre-push").chmod(0o755)
+        self.gate("install", str(self.repo))
+        self.assertTrue((hooks / "pre-push.local").exists())
+        self.commit()
+        self.gate("run")
+        p = self.push()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("repo-own", p.stderr)
+
+    # --- the CI run in progress ----------------------------------------------------------
+    def test_new_branch_asks_no_github(self):
+        self.commit()
+        self.gate("run")
+        self.assertEqual(self.push().returncode, 0)
+        self.assertNotIn("run list", self.calls())
+
+    def test_push_during_in_progress_run_refused(self):
+        head = self.published()
+        self.runs({"databaseId": 5, "status": "in_progress", "conclusion": "", "headSha": head,
+                   "workflowName": "CI", "createdAt": "2026-12-04T10:00:00Z", "url": "https://x/5"})
+        self.commit("src/z.txt", "z\n")
+        self.gate("run")
+        p = self.push()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("is still going", p.stderr)
+        self.assertIn("#5", p.stderr)
+        self.assertEqual(self.remote_sha(), head)
+
+    def test_run_on_an_older_head_does_not_hold_the_push(self):
+        head = self.published()
+        self.runs({"databaseId": 4, "status": "in_progress", "conclusion": "", "headSha": "f" * 40})
+        self.commit("src/z.txt", "z\n")
+        self.gate("run")
+        self.assertEqual(self.push().returncode, 0)
+        self.assertNotEqual(self.remote_sha(), head)
+
+    def test_push_after_red_run_allowed(self):
+        head = self.published()
+        self.runs(
+            {"databaseId": 6, "status": "in_progress", "conclusion": "", "headSha": head},
+            {"databaseId": 7, "status": "completed", "conclusion": "failure", "headSha": head},
+        )
+        self.commit("src/z.txt", "z\n")
+        self.gate("run")
+        p = self.push()
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_push_after_a_failed_job_in_a_running_run_allowed(self):
+        head = self.published()
+        self.runs({"databaseId": 8, "status": "in_progress", "conclusion": "", "headSha": head})
+        (self.stub / "jobs-8.json").write_text(json.dumps({"jobs": [{"conclusion": "success"}, {"conclusion": "failure"}]}))
+        self.commit("src/z.txt", "z\n")
+        self.gate("run")
+        p = self.push()
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_cancelled_run_is_not_red(self):
+        head = self.published()
+        self.runs(
+            {"databaseId": 9, "status": "in_progress", "conclusion": "", "headSha": head},
+            {"databaseId": 10, "status": "completed", "conclusion": "cancelled", "headSha": head},
+        )
+        self.commit("src/z.txt", "z\n")
+        self.gate("run")
+        self.assertNotEqual(self.push().returncode, 0)
+
+    # --- GitHub cannot be asked ----------------------------------------------------------
+    def offline(self, how="rate"):
+        if how == "rate":
+            (self.stub / "fail").write_text("HTTP 403: API rate limit exceeded\n")
+        else:
+            (self.stub / "sleep").write_text("3")
+            self.env["FLEET_CI_GATE_TIMEOUT"] = "1"
+
+    def test_gh_failure_inside_window_waits_for_it(self):
+        self.published()  # our push of the head, recorded now
+        self.offline()
+        self.commit("src/z.txt", "z\n")
+        self.gate("run")
+        p = self.push()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("cannot ask GitHub", p.stderr)
+        self.assertIn("rate limit", p.stderr)
+        self.assertIn("push after", p.stderr)
+
+    def test_gh_failure_past_window_goes_with_warning(self):
+        self.published()
+        self.env["FLEET_CI_GATE_WINDOW_MIN"] = "0"
+        self.offline("timeout")
+        self.commit("src/z.txt", "z\n")
+        self.gate("run")
+        p = self.push()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("warning: cannot ask GitHub", p.stderr)
+        self.assertIn("no answer in 1 s", p.stderr)
+        self.assertIn("push let through: GitHub unreachable", (self.tmp / "fleet.log").read_text())
+
+    def test_gh_failure_with_a_head_pushed_elsewhere_goes_with_warning(self):
+        self.published()
+        # someone else moved the remote head: our record no longer names it
+        self.git("push", "-q", "--no-verify", "origin", "main:feat", "--force")  # test setup only
+        self.offline()
+        self.commit("src/z.txt", "z\n")
+        self.gate("run")
+        p = self.push("--force", "HEAD:feat")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("warning: cannot ask GitHub", p.stderr)
+
+    # --- parity --------------------------------------------------------------------------
+    def test_parity_clean(self):
+        self.assertIn("covers every CI step", self.gate("parity").stdout)
+
+    def test_parity_fails_when_ci_gains_a_step(self):
+        self.write(".github/workflows/ci.yml", WORKFLOW + "      - name: Mutation check\n        run: mutmut run\n")
+        r = self.gate("parity", check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("ci.yml/test/Mutation check", r.stdout)
+        self.commit()
+        r = self.gate("run", check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("out of step with CI", r.stderr)
+        self.assertNotEqual(self.push().returncode, 0)
+
+    def test_parity_fails_on_a_stale_entry_and_a_new_workflow(self):
+        self.write(".github/workflows/ci.yml", WORKFLOW.replace("Docs lint", "Docs check"))
+        self.write(".github/workflows/nightly.yml", "on:\n  schedule:\n    - cron: '0 4 * * *'\njobs: {}\n")
+        out = self.gate("parity", check=False).stdout
+        self.assertIn("names 'ci.yml/test/Docs lint', which no workflow", out)
+        self.assertIn("'ci.yml/test/Docs check'", out)
+        self.assertIn("workflow 'nightly.yml' runs on no push", out)
+
+    def test_parity_reads_quoted_on_and_job_level_uses(self):
+        wf = WORKFLOW.replace("on:", "'on':") + "  reuse:\n    uses: acme/w/.github/workflows/x.yml@v1\n"
+        self.write(".github/workflows/ci.yml", wf)
+        out = self.gate("parity", check=False).stdout
+        self.assertIn("ci.yml/reuse/acme/w/.github/workflows/x.yml@v1", out)
+
+    def test_manifest_typos_refused(self):
+        self.write("ci-gate.toml", MANIFEST.replace("paths =", "path =", 1))
+        r = self.gate("parity", check=False)
+        self.assertIn("unknown key(s) ['path']", r.stderr)
+        self.write("ci-gate.toml", MANIFEST.replace('class = "tests"', 'class = "test"'))
+        r = self.gate("parity", check=False)
+        self.assertIn("has class 'test'", r.stderr)
+
+    # --- install and doctor --------------------------------------------------------------
+    def test_doctor_flags_a_repo_without_the_hook_and_a_gone_gate(self):
+        root = self.tmp
+        bare = root / "plain"
+        sh("git", "init", "-q", str(bare), env=self.env)
+        out = self.gate("doctor", str(root), check=False)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn(f"{bare}: ", out.stdout)
+        self.assertIn("is not the gate's", out.stdout)
+        self.gate("ensure", str(root))
+        self.assertEqual(self.gate("doctor", str(root)).returncode, 0)
+        gone = self.tmp / "gone.py"
+        gone.write_text("")
+        self.env["FLEET_CI_GATE_PATH"] = str(gone)
+        self.gate("install", str(bare))
+        gone.unlink()
+        out = self.gate("doctor", str(root), check=False)
+        self.assertIn("which is gone", out.stdout)
+
+    def test_install_refuses_a_repo_hooks_path(self):
+        self.git("config", "core.hooksPath", ".githooks")
+        r = self.gate("install", str(self.repo), check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("core.hooksPath=.githooks", r.stderr)
+
+    def test_review_guard_worktree_still_runs_the_gate(self):
+        guard = HERE / "push-guard.sh"
+        wt = self.tmp / "wt2"
+        self.git("worktree", "add", "-q", "-b", "side2", str(wt))
+        sh("bash", str(guard), "install", str(wt), env=self.env)
+        (wt / "src/w.txt").write_text("w\n")
+        sh("git", "add", "-A", cwd=wt, env=self.env)
+        sh("git", "commit", "-qm", "w", cwd=wt, env=self.env)
+        p = sh("git", "push", "origin", "HEAD:side2", cwd=wt, env=self.env, check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("make pre-push has not run", p.stderr)
+        self.assertIsNone(self.doctor_problem(wt))
+
+    def doctor_problem(self, wt):
+        out = self.gate("doctor", str(self.tmp), check=False).stdout
+        return next((line for line in out.splitlines() if line.startswith(f"{wt}:")), None)
+
+    def test_stats(self):
+        self.runs(*[{"status": "completed", "conclusion": c} for c in
+                    ("success", "failure", "failure", "cancelled", "timed_out", "success")],
+                  {"status": "in_progress", "conclusion": ""})
+        (self.stub / "prs.json").write_text(json.dumps([{"number": 1}, {"number": 2}]))
+        out = self.gate("stats", "7", "acme/widget").stdout
+        row = next(line for line in out.splitlines() if line.startswith("acme/widget"))
+        self.assertEqual(row.split()[1:], ["6", "3", "17%", "2", "1.50"])
+        self.assertIn("--event pull_request", self.calls())
+        self.assertEqual(self.gate("stats", "0", check=False).returncode, 1)
+
+    def test_status(self):
+        self.commit()
+        self.assertEqual(self.gate("status", check=False).returncode, 1)
+        self.gate("run")
+        self.assertIn("stamped:", self.gate("status").stdout)
+
+
+# Each guard in ci_gate.py replaced in turn; the suite must fail on every one.
+MUTANTS = [
+    ("no stamp", "        if not rec:\n            refuse(branch", "        if False:\n            refuse(branch"),
+    ("failed stamp", '        if not rec.get("passed"):\n            bad =', '        if False:\n            bad ='),
+    ("no manifest", '!= 0:\n            continue  # this commit has no CI gate', '!= 0 and False:\n            continue'),
+    ("new branch", "if not slug or rsha == ZERO:", "if not slug:"),
+    ("nothing going", "    if not going:\n        return None", "    if True:\n        return None"),
+    ("red run", 'if any(r.get("conclusion") in RED for r in mine', 'if False and any(r.get("conclusion") in RED for r in mine'),
+    ("red job", 'if any(isinstance(j, dict) and j.get("conclusion") in RED', 'if False and any(isinstance(j, dict) and j.get("conclusion") in RED'),
+    ("cancelled is red", 'RED = {"failure", "timed_out", "startup_failure"}', 'RED = {"failure", "timed_out", "startup_failure", "cancelled"}'),
+    ("window wait", 'if rec.get("sha") == rsha and age_min < WINDOW_MIN:', "if False:"),
+    ("window always", 'if rec.get("sha") == rsha and age_min < WINDOW_MIN:', "if True:"),
+    ("timeout", "timeout=ASK_S, stdin", "stdin"),
+    ("moved tree", "    if after != tree:", "    if False:"),
+    ("failed check", '    rec["passed"] = not failed', '    rec["passed"] = True'),
+    ("parity in run", "    if problems:\n        print(", "    if False:\n        print("),
+    ("parity unnamed", '        out.append(f"CI runs {key!r}', '        pass  # (f"CI runs {key!r}'),
+    ("parity stale", "        if key not in steps:", "        if False:"),
+    ("unreached", '        if not reached or ("{files}"', '        if ("{files}"'),
+    ("cache", "        if use_cache and (sd", "        if False and (sd"),
+    ("requires", "    if missing:\n        msg", "    if False:\n        msg"),
+    ("keep repo hook", "        os.replace(target, local)", "        pass"),
+    ("untracked", 'git("add", "-A", "--", ".", cwd=top, env=env)', 'git("add", "-u", "--", ".", cwd=top, env=env)'),
+    ("hooksPath", "if hp and not hp.rstrip", "if False and hp and not hp.rstrip"),
+    ("doctor gone gate", "            if not Path(gate).is_file():", "            if False:"),
+]
+
+
+def mutate():
+    src = GATE.read_text(encoding="utf-8")
+    killed = survived = 0
+    for name, old, new in MUTANTS:
+        if src.count(old) != 1:
+            print(f"MUTANT {name}: its text appears {src.count(old)} times in ci_gate.py; fix the harness")
+            survived += 1
+            continue
+        d = Path(tempfile.mkdtemp(prefix="ci-gate-mut."))
+        try:
+            m = d / "ci_gate.py"
+            m.write_text(src.replace(old, new), encoding="utf-8")
+            p = subprocess.run([sys.executable, "-I", __file__], env={**os.environ, "CI_GATE_SRC": str(m)},
+                               capture_output=True, text=True, timeout=900)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+        if p.returncode == 0:
+            print(f"SURVIVED {name}")
+            survived += 1
+        else:
+            print(f"killed   {name}")
+            killed += 1
+    print(f"{killed} killed, {survived} survived")
+    return 1 if survived else 0
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--mutate"]:
+        sys.exit(mutate())
+    unittest.main(verbosity=1)

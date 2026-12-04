@@ -28,6 +28,7 @@
 # warning to review routing in docs/engines.md for 3 days (#513).
 # The lock folder the hooks and launcher share (FAIL with the reason when they
 # cannot lock; a warning when the fleet hook could not in the last hour).
+# Worktrees whose pushes skip the CI gate's pre-push hook (#739) are a warning.
 # Briefs whose shared rules
 # are out of date, and a second folder not logged in, are warnings.
 # With `--json FILE` (the fleet-doctor timer) it also writes the checks to FILE
@@ -1083,6 +1084,15 @@ if [[ ${FLEET_PRS:-1} != 0 ]]; then
   else
     report warn "engine labels" "the open PRs could not be read: $(jq -r '.error // "no answer"' <<<"$prs_out" 2>/dev/null)"
   fi
+fi
+# The push gate (#739): every worktree of every repo under FLEET_DIR pushes through the
+# pre-push hook that refuses a tree make pre-push has not stamped (fleet launch and
+# fleet install put it in; fleet ci-gate ensure ROOT does it by hand).
+if gate_out=$(timeout 30 python3 -I "$here/ci_gate.py" doctor "${FLEET_DIR:-$HOME/ajsoftworks}" 2>&1); then
+  report ok "ci gate hook" "$(tail -n 1 <<<"$gate_out")"
+else
+  gate_bad=$(grep -c ': ' <<<"$gate_out")
+  report warn "ci gate hook" "$(tail -n 1 <<<"$gate_out"): $(head -n 3 <<<"$gate_out" | tr '\n' ' ')(run fleet ci-gate ensure, or fleet ci-gate doctor for the full list)" count="$gate_bad"
 fi
 if [[ -n $json ]]; then
   tmp=$json.tmp.$$

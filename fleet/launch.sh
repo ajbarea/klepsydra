@@ -192,6 +192,10 @@ DELIVER_DEADLINE=$((SECONDS + ${FLEET_LAUNCH_DEADLINE:-120}))
 took() { printf '%s' "$((SECONDS - began))"; }
 # The lock covers only the window's creation, so the new pane is the one that
 # appeared; each launch then waits on its own session in parallel.
+# The push gate (#739): every repo under the session's folder pushes through the pre-push
+# hook that refuses a tree make pre-push has not stamped; installed where it is missing.
+timeout 20 python3 -I "$here/ci_gate.py" ensure "$dir" >/dev/null 2>&1 ||
+  flog WARN "ci gate hook not on in every repo; fleet ci-gate doctor lists where" dir="$dir"
 exec 8>>"$FLEET_STATE/.launch.lock"
 flock -w 120 8 || { flog ERROR "launch held: another launch kept the lock for 2 min" name="$name"; exit 1; }
 before=$(fleet_panes | sort)

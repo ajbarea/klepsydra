@@ -1,43 +1,29 @@
-# IMPL: klepsydra main
+# IMPL: feat/ci-gate-739 (klepsydra#739, PR1 of 3)
 
-No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
-start from that file in the branch's worktree.
+## Slice
+No push leaves the machine unless `make pre-push` passed on the exact tree pushed.
+- `fleet/ci_gate.py`: `run` (= `make pre-push`), `hook` (git pre-push), `parity`, `status`,
+  `install`/`ensure`/`doctor`, `stats` (= `fleet ci-stats DAYS`).
+- `ci-gate.toml`: every ci.yml step mapped to a local check (paths, run, class) or a skip with a why.
+- Stamp: `<git-common-dir>/ci-gate/trees/<tree>.json`, the tree being the worktree as
+  `git add -A` would commit it, taken before and after the run (equal, or no stamp).
+- Hook: in `<git-common-dir>/hooks/pre-push` (all worktrees; fleet-hooks chains to it).
+  Refuses an unstamped tree; refuses while the remote head's CI run is in progress unless a
+  run on it is red. gh unreachable: refuse only inside FLEET_CI_GATE_WINDOW_MIN (30) of our
+  own last push of that head, else allow with a logged warning.
+- Wiring: `fleet ci-gate`, `fleet ci-stats`, launch.sh + install.sh run `ensure`, doctor flags.
 
-## Last landed (12-04)
-- #388 third slice (#730): Heph is his card's hero, head to hips (tall 304 px, Split 256, else a
-  figure's 172), the nameplate beside him; his portrait opens as the whole figure moving (VP9 +
-  H.264, sources only when it may play). `showDensity` decides density on the short hero, then
-  tall when it fits, only on the drawn Agents wall (a room keeps the last decision; `onView`
-  decides before the first frame back). `sizeLoops` + `pointLoop`: the 2x copy only past 380
-  device px (`LOOP_1X_STRETCH`). Perf at 1920: CPU 24.0% vs 23.9%, GPU 17.5% vs 16.3%.
-
-## Earlier (12-03)
-- #388 second slice (#729): Heph's smoke rises on behind his nameplate (compose.py no longer
-  clears the clip there; the loop card's band drops its wash; name, epithet and task sit above
-  the loop with a 1 px plate ring). `occlusion.rs` (Chromium's Windows rules, a table of real
-  Windows 11 window styles) tells the wall when it is covered (`CoveredFeed`); `rest.js` rests the
-  idle loops, clock, backdrop and speaking waves while covered or hidden, and the page keeps
-  painting. Final build at 1920: covered 2.3% of a core vs 30.4% shown (main: 17.7% covered).
-  Phone wall: phone.rs serves `.webm` in ranges; Chrome plays the loop, Safari keeps the still.
-  The loop slot test goes through `identity()`.
-- #724 (#727): `transcript()` uses `find -H`, so a session is found through `~/.claude-rit/projects`.
-- #388 first slice (#718, d52971c): Heph's card plays a cut-out idle loop (VP9 alpha) rising out
-  of the card. A loop = `<face>-idle.webm` (480x344), `-idle-1x.webm` (240x172), `-idle.webp` +
-  `"idle": [x, y]` in the theme; made by `scripts/idle/key.py` + `compose.py`.
-- #716 (142fdea): `build-windows.sh` refuses a stage that `rsync --delete` would destroy.
+## Done
+- (in progress)
 
 ## Next
-- #388 next: shared `onRest` helper with a sweep test; other characters' loops; working and
-  needs-you state loops (new clips: hammer strike, turn to you, Athena and the cast); AJ 12-03:
-  cards in motion by state like the Ledger streams. Deferred from #730: one `--hero` width
-  variable for the lane-head paddings; portrait sources kept after reduced motion turns on.
-- Perf/occlusion harness lives only in C:\Users\ajbar\klepsydra-perf\idle388 (measure.ps1,
-  occlusion.ps1, cover.ps1, probe.mjs, live.ps1): worth harvesting into scripts/perf for #700.
-  Never run it, or `build-windows.sh --check` (Split tests focus windows), during AJ's calls.
-- Cap follow-ups: #709, #706, #707, #708, #711. #657 Dial glance mode; #672, #678, #684.
+- PR2 (techne): phylax blocks --no-verify / -c core.hooksPath for Claude (verified 12-04: it
+  does not today; only the free-engine pr-gate does), checks the stamp before push; template
+  `make pre-push` + ci-gate.toml for sisters; techne's mutation (diff-scoped) + CodSpeed smoke.
+- PR3: ci_watch classes each red run, files/bumps one `ci-repeat` issue per class at 2 reds/7 d;
+  parity fails while a skip's class has an open ci-repeat issue.
+- PR4 (issue comment): Stop hook reads the same stamp.
 
 ## Verify
-- `node --test src/*.test.js`, `npm run -s lint`, `uvx ruff check scripts/`
-- `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py idle_loop idle_loop_beside waves_move_again_once_shown`
-- `make test-cap`, `make test-fleet`, `make shellcheck`
-- Full wall suite: 13 known failures on main (empty-state launch notes, stale focus); phone suite 5 (#490, #266, #578)
+- `python3 -I fleet/test_ci_gate.py` and `--mutate`; `python3 -I fleet/ci_gate.py parity`
+- `uvx ruff@0.17.3 check fleet/`; `bash scripts/shellcheck.sh` on changed shell files

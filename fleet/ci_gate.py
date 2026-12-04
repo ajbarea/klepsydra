@@ -1,0 +1,764 @@
+#!/usr/bin/env python3
+"""ci_gate.py: no push leaves the machine unless it passed what CI runs on it (#739).
+
+  ci_gate.py run [--no-cache] [--base REF]  `make pre-push`: the CI checks the change
+                                           reaches (ci-gate.toml), then a stamp on the tree
+  ci_gate.py hook REMOTE URL               git's pre-push hook, the refs on stdin
+  ci_gate.py parity [DIR]                  every CI step has its counterpart in ci-gate.toml
+  ci_gate.py status [DIR]                  whether the worktree's tree carries a passing stamp
+  ci_gate.py install DIR...                put the pre-push hook in each repo (all its worktrees)
+  ci_gate.py ensure ROOT                   install in ROOT and every repo directly under it
+  ci_gate.py doctor ROOT                   worktrees under ROOT whose pushes skip the gate
+  ci_gate.py stats DAYS [OWNER/REPO...]    red runs per merged PR, cancelled share, per repo
+
+The stamp is keyed by the tree the gate saw: the worktree as `git add -A` would commit it,
+taken before and after the checks (a check that changed the worktree leaves no stamp). The
+hook accepts a branch push only when the pushed commit's tree carries a passing stamp, and,
+when GitHub says a CI run on the branch's remote head is still going, only when some run on
+that head is already red (a push would cancel a run that may still pass). A commit without
+ci-gate.toml is outside the gate. When GitHub cannot be asked (gh missing, failing, rate
+limited, past FLEET_CI_GATE_TIMEOUT seconds), the push waits only while our own last push of
+that head is younger than FLEET_CI_GATE_WINDOW_MIN minutes (a CI run's length here), then
+goes with a logged warning: never a silent pass, never a block that outlives the outage.
+"""
+
+import datetime
+import hashlib
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+from pathlib import Path
+
+GATE = Path(__file__).resolve()
+MANIFEST = "ci-gate.toml"
+ZERO = "0" * 40
+GH = os.environ.get("FLEET_GH", "gh")
+ASK_S = float(os.environ.get("FLEET_CI_GATE_TIMEOUT", "15"))
+WINDOW_MIN = float(os.environ.get("FLEET_CI_GATE_WINDOW_MIN", "30"))
+KEEP_DAYS = 14  # stamps, cached check results, logs and push records older than this are pruned
+RED = {"failure", "timed_out", "startup_failure"}
+CLASSES = {"tests", "lint", "format", "types", "shellcheck", "mutation", "bench", "build", "docs", "security"}
+MARK = "# fleet ci-gate (klepsydra#739)"
+TOP_KEYS = {"base", "setup_uses", "skip_workflows", "check", "skip"}
+CHECK_KEYS = {"id", "class", "ci", "paths", "run", "heavy", "requires"}
+SKIP_KEYS = {"ci", "why"}
+
+
+class GateError(Exception):
+    """A refusal or a broken setup, with the line to print."""
+
+
+def log(level, message, **kv):
+    """One JSON line in the fleet log (fleet log reads it); never fails the caller."""
+    state = Path(os.environ.get("FLEET_STATE", Path.home() / ".local/state/fleet-orchestrator"))
+    path = Path(os.environ.get("FLEET_LOG", state / "log/fleet.log"))
+    ts = datetime.datetime.now(datetime.UTC).isoformat(timespec="milliseconds")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": ts, "level": level, "target": "fleet::ci-gate", "message": message, **kv}) + "\n")
+    except OSError:
+        pass
+
+
+def git(*args, cwd=None, env=None, check=True):
+    """git's stdout, stripped; a failure raises GateError with git's first stderr line."""
+    p = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True)
+    if check and p.returncode != 0:
+        first = (p.stderr.strip().splitlines() or ["no output"])[0]
+        raise GateError(f"git {' '.join(args[:3])} failed: {first}")
+    return p.stdout.strip() if check else p
+
+
+def toplevel(cwd="."):
+    p = git("rev-parse", "--show-toplevel", cwd=cwd, check=False)
+    if p.returncode != 0:
+        raise GateError(f"{os.path.abspath(cwd)} is not in a git worktree")
+    return Path(p.stdout.strip())
+
+
+def common_dir(top):
+    return Path(git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=top))
+
+
+def state_dir(top):
+    return common_dir(top) / "ci-gate"
+
+
+def write_atomic(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def read_json(path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+# --- the manifest -------------------------------------------------------------------------
+
+
+def load_manifest(top, text=None):
+    """ci-gate.toml as a dict, validated; GateError names the first problem."""
+    try:
+        m = tomllib.loads(text if text is not None else (top / MANIFEST).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise GateError(f"no {MANIFEST} in {top}: this repo has no CI gate yet") from None
+    except tomllib.TOMLDecodeError as e:
+        raise GateError(f"{MANIFEST} does not parse: {e}") from None
+    bad = set(m) - TOP_KEYS
+    if bad:
+        raise GateError(f"{MANIFEST}: unknown key(s) {sorted(bad)}; known: {sorted(TOP_KEYS)}")
+    ids = set()
+    for c in m.setdefault("check", []):
+        bad = set(c) - CHECK_KEYS
+        if bad:
+            raise GateError(f"{MANIFEST}: check {c.get('id', '?')!r} has unknown key(s) {sorted(bad)}")
+        for k in ("id", "class", "ci", "run"):
+            if not c.get(k):
+                raise GateError(f"{MANIFEST}: check {c.get('id', '?')!r} needs {k!r}")
+        if c["id"] in ids:
+            raise GateError(f"{MANIFEST}: check id {c['id']!r} appears twice")
+        ids.add(c["id"])
+        if c["class"] not in CLASSES:
+            raise GateError(f"{MANIFEST}: check {c['id']!r} has class {c['class']!r}; known: {sorted(CLASSES)}")
+        if "{files}" in c["run"] and not c.get("paths"):
+            raise GateError(f"{MANIFEST}: check {c['id']!r} runs on {{files}} but names no paths")
+        if not all(isinstance(x, str) and x for x in c["ci"] + c.get("paths", []) + c.get("requires", [])):
+            raise GateError(f"{MANIFEST}: check {c['id']!r}: ci, paths and requires are lists of strings")
+    for s in m.setdefault("skip", []):
+        bad = set(s) - SKIP_KEYS
+        if bad:
+            raise GateError(f"{MANIFEST}: a skip has unknown key(s) {sorted(bad)}")
+        if not s.get("ci") or not str(s.get("why", "")).strip():
+            raise GateError(f"{MANIFEST}: every skip names its ci steps and a why: {s}")
+    m.setdefault("setup_uses", [])
+    m.setdefault("skip_workflows", {})
+    m.setdefault("base", "origin/main")
+    return m
+
+
+# --- parity: the workflows against the manifest -------------------------------------------
+
+
+def workflow_events(wf):
+    """The events a parsed workflow runs on; YAML 1.1 reads a bare `on:` key as True."""
+    on = wf.get("on", wf.get(True))
+    if isinstance(on, str):
+        return {on}
+    if isinstance(on, list):
+        return {str(e) for e in on}
+    if isinstance(on, dict):
+        return {str(e) for e in on}
+    return set()
+
+
+def step_label(step):
+    if step.get("name"):
+        return str(step["name"])
+    if step.get("uses"):
+        return str(step["uses"])
+    return (str(step.get("run", "")).strip().splitlines() or ["(empty step)"])[0]
+
+
+def ci_steps(top):
+    """{key: uses-or-None} for every step of every workflow a push or pull request runs, and
+    the set of workflow files that run on neither. Key: FILE/JOB/STEP-LABEL."""
+    try:
+        import yaml
+    except ImportError:
+        raise GateError(
+            "PyYAML is missing, so the workflows cannot be read: install python3-yaml (apt) "
+            "or run with uv run --no-project --with pyyaml"
+        ) from None
+    steps, other = {}, set()
+    wdir = top / ".github/workflows"
+    files = sorted(list(wdir.glob("*.yml")) + list(wdir.glob("*.yaml"))) if wdir.is_dir() else []
+    for f in files:
+        try:
+            wf = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError as e:
+            raise GateError(f"{f.name} does not parse as YAML: {e}") from None
+        if not workflow_events(wf) & {"push", "pull_request", "pull_request_target"}:
+            other.add(f.name)
+            continue
+        for job_id, job in (wf.get("jobs") or {}).items():
+            if not isinstance(job, dict):
+                continue
+            if job.get("uses"):  # a reusable workflow: one step, its own name
+                steps[f"{f.name}/{job_id}/{job['uses']}"] = None
+                continue
+            for step in job.get("steps") or []:
+                steps[f"{f.name}/{job_id}/{step_label(step)}"] = step.get("uses")
+    return steps, other
+
+
+def parity_problems(top, manifest=None):
+    """What keeps the manifest from covering CI, one line each (empty: in parity)."""
+    m = manifest or load_manifest(top)
+    steps, other = ci_steps(top)
+    named = {}
+    for kind, entries in (("check", m["check"]), ("skip", m["skip"])):
+        for e in entries:
+            for key in e["ci"]:
+                if key in named:
+                    named[key].append(kind)
+                else:
+                    named[key] = [kind]
+    gated_files = {k.split("/", 1)[0] for k in steps}
+    out = []
+    for key, uses in steps.items():
+        if key in named:
+            continue
+        if uses and any(uses.split("@")[0] == p or uses.startswith(p + "@") for p in m["setup_uses"]):
+            continue
+        out.append(f"CI runs {key!r}, which {MANIFEST} neither checks nor skips with a why")
+    for key, kinds in named.items():
+        if len(kinds) > 1:
+            out.append(f"{MANIFEST} names {key!r} {len(kinds)} times; name each CI step once")
+        if key not in steps:
+            out.append(f"{MANIFEST} names {key!r}, which no workflow a push or pull request runs has")
+    for wf in m["skip_workflows"]:
+        if wf not in other and wf not in gated_files:
+            out.append(f"{MANIFEST} skips workflow {wf!r}, which does not exist")
+        elif wf in gated_files:
+            out.append(f"{MANIFEST} skips workflow {wf!r}, but it runs on a push or pull request")
+    for wf in sorted(other - set(m["skip_workflows"])):
+        out.append(f"workflow {wf!r} runs on no push or pull request: list it under [skip_workflows] with a why")
+    return out
+
+
+# --- the tree the gate sees -----------------------------------------------------------------
+
+
+def worktree_tree(top):
+    """The tree `git add -A` would commit now, written with a scratch index (the real one
+    is left alone)."""
+    index = Path(git("rev-parse", "--path-format=absolute", "--git-path", "index", cwd=top))
+    fd, tmp = tempfile.mkstemp(prefix="ci-gate-index.", dir=index.parent)
+    os.close(fd)
+    try:
+        if index.exists():
+            shutil.copyfile(index, tmp)
+        else:
+            os.unlink(tmp)
+        env = {**os.environ, "GIT_INDEX_FILE": tmp}
+        git("add", "-A", "--", ".", cwd=top, env=env)
+        return git("write-tree", cwd=top, env=env)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def pathspecs(paths):
+    return [p if p.startswith(":") else f":(glob){p}" for p in paths]
+
+
+def empty_tree(top):
+    return git("hash-object", "-t", "tree", "/dev/null", cwd=top)
+
+
+def changed_files(top, base, tree, paths=None, existing=False):
+    """Files that differ between BASE and TREE (under PATHS, git's own glob matching); with
+    no base, every file of TREE. existing: leave out deletions."""
+    spec = ["--", *pathspecs(paths)] if paths else []
+    flt = ["--diff-filter=d"] if existing else []
+    out = git("diff", "--name-only", "--no-renames", *flt, base or empty_tree(top), tree, *spec, cwd=top)
+    return [f for f in out.splitlines() if f]
+
+
+def resolve_base(top, ref):
+    p = git("merge-base", ref, "HEAD", cwd=top, check=False)
+    return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else None
+
+
+def check_key(top, tree, check, files):
+    """What a cached pass of CHECK is valid for: its definition, the content of every file
+    under its paths in TREE, and the changed files it was given."""
+    listing = tree
+    if check.get("paths"):  # every file under the paths with its blob: the diff from the empty tree
+        listing = git("diff", "--raw", "--no-renames", "--no-abbrev", empty_tree(top), tree, "--", *pathspecs(check["paths"]), cwd=top)
+    h = hashlib.sha256()
+    for part in (json.dumps(check, sort_keys=True), listing, "\n".join(files)):
+        h.update(part.encode())
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def prune(sd):
+    cutoff = time.time() - KEEP_DAYS * 86400
+    for sub in ("trees", "checks", "logs", "pushes"):
+        d = sd / sub
+        if not d.is_dir():
+            continue
+        for f in d.iterdir():
+            try:
+                if f.stat().st_mtime < cutoff:
+                    f.unlink()
+            except OSError:
+                pass
+
+
+# --- run: make pre-push ---------------------------------------------------------------------
+
+
+def run_check(top, check, base, tree, files, logpath):
+    """Run one check, its output to the terminal and to LOGPATH; its exit status."""
+    missing = [r for r in check.get("requires", []) if shutil.which(r) is None]
+    if missing:
+        msg = f"needs {', '.join(missing)} on PATH, as CI has; install it and run make pre-push again\n"
+        sys.stdout.write(msg)
+        logpath.write_text(msg, encoding="utf-8")
+        return 127
+    cmd = check["run"].replace("{files}", " ".join(shlex.quote(f) for f in files))
+    argv = ["bash", "-c", cmd]
+    fleet = os.environ.get("FLEET_CMD") or shutil.which("fleet")
+    if check.get("heavy") and os.environ.get("FLEET_HEAVY_HELD") != "1" and fleet:
+        argv = [fleet, "heavy", *argv]
+    env = {**os.environ, "CI_GATE_BASE": base or "", "CI_GATE_TREE": tree, "CI_GATE_FILES": "\n".join(files)}
+    with logpath.open("w", encoding="utf-8") as lf:
+        p = subprocess.Popen(argv, cwd=top, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        for line in p.stdout:
+            sys.stdout.write(line)
+            lf.write(line)
+        return p.wait()
+
+
+def cmd_run(args):
+    use_cache = "--no-cache" not in args
+    base_ref = args[args.index("--base") + 1] if "--base" in args else None
+    top = toplevel()
+    m = load_manifest(top)
+    sd = state_dir(top)
+    problems = parity_problems(top, m)
+    if problems:
+        print("ci-gate: ci-gate.toml is out of step with CI, so nothing is stamped:", file=sys.stderr)
+        for p in problems:
+            print(f"  - {p}", file=sys.stderr)
+        return 1
+    tree = worktree_tree(top)
+    head = git("rev-parse", "HEAD", cwd=top)
+    base = resolve_base(top, base_ref or m["base"])
+    changed = changed_files(top, base, tree)
+    print(f"ci-gate: tree {tree[:12]}, {len(changed)} file(s) changed since {base[:12] if base else 'the start'}")
+    results = []
+    for n, c in enumerate(m["check"], 1):
+        files = changed_files(top, base, tree, c.get("paths"), existing=True) if c.get("paths") else []
+        reached = bool(changed_files(top, base, tree, c["paths"])) if c.get("paths") else True
+        row = {"id": c["id"], "class": c["class"], "rerun": c["run"]}
+        if not reached or ("{files}" in c["run"] and not files):
+            results.append({**row, "status": "not reached"})
+            continue
+        key = check_key(top, tree, c, files)
+        if use_cache and (sd / "checks" / key).exists():
+            print(f"── [{n}/{len(m['check'])}] {c['id']} ({c['class']}): passed before on these files")
+            results.append({**row, "status": "cached"})
+            continue
+        print(f"── [{n}/{len(m['check'])}] {c['id']} ({c['class']}): {c['run']}", flush=True)
+        logpath = sd / "logs" / f"{tree[:12]}-{c['id']}.log"
+        logpath.parent.mkdir(parents=True, exist_ok=True)
+        t0 = time.monotonic()
+        rc = run_check(top, c, base, tree, files, logpath)
+        row |= {"rc": rc, "secs": round(time.monotonic() - t0, 1), "log": str(logpath)}
+        if rc == 0:
+            write_atomic(sd / "checks" / key, tree + "\n")
+            results.append({**row, "status": "passed"})
+        else:
+            results.append({**row, "status": "failed"})
+    after = worktree_tree(top)
+    failed = [r for r in results if r["status"] == "failed"]
+    rec = {"tree": tree, "head": head, "base": base, "at": time.time(), "results": results}
+    if after != tree:
+        moved = changed_files(top, tree, after)
+        print(f"ci-gate: the worktree changed while the checks ran ({', '.join(moved[:5])}), so nothing is stamped; run make pre-push again", file=sys.stderr)
+        rec["passed"] = False
+        rec["moved"] = moved
+        write_atomic(sd / "trees" / f"{tree}.json", json.dumps(rec, indent=1))
+        return 1
+    rec["passed"] = not failed
+    write_atomic(sd / "trees" / f"{tree}.json", json.dumps(rec, indent=1))
+    prune(sd)
+    ran = sum(r["status"] in ("passed", "failed") for r in results)
+    cached = sum(r["status"] == "cached" for r in results)
+    if failed:
+        print(f"ci-gate: FAILED {len(failed)} of {ran} check(s) run; this tree cannot be pushed:", file=sys.stderr)
+        for r in failed:
+            print(f"  - {r['id']} ({r['class']}): rerun with: {r['rerun']}   log: {r['log']}", file=sys.stderr)
+        log("WARN", "pre-push gate failed", tree=tree, failed=",".join(r["id"] for r in failed))
+        return 1
+    print(f"ci-gate: passed ({ran} run, {cached} passed before, {len(results) - ran - cached} not reached); tree {tree[:12]} stamped")
+    if tree != git("rev-parse", "HEAD^{tree}", cwd=top):
+        print("ci-gate: the stamp is for your working tree, which is not committed yet: commit all of it as it is, and the push is accepted")
+    log("INFO", "pre-push gate passed", tree=tree, ran=ran, cached=cached)
+    return 0
+
+
+def cmd_status(args):
+    top = toplevel(args[0] if args else ".")
+    tree = worktree_tree(top)
+    rec = read_json(state_dir(top) / "trees" / f"{tree}.json")
+    if rec and rec.get("passed"):
+        print(f"stamped: tree {tree[:12]} passed make pre-push")
+        return 0
+    why = "failed" if rec else "has not run"
+    print(f"not stamped: make pre-push {why} on tree {tree[:12]}")
+    return 1
+
+
+# --- hook: git's pre-push -------------------------------------------------------------------
+
+
+def gh_slug(url):
+    """OWNER/REPO of a GitHub remote URL (https, ssh, scp form; any case), else None."""
+    import re
+
+    u = url.lower().rstrip("/")
+    m = re.search(r"github\.com(?::[0-9]+)?[:/]+([^/]+)/([^/]+)$", u)
+    if not m:
+        return None
+    name = m.group(2)
+    return f"{m.group(1)}/{name[:-4] if name.endswith('.git') else name}"
+
+
+def gh_json(*args, timeout=None):
+    """gh's JSON; raises GateError naming why GitHub could not be asked."""
+    if shutil.which(GH) is None:
+        raise GateError(f"no {GH} on PATH")
+    try:
+        p = subprocess.run([GH, *args], capture_output=True, text=True, timeout=timeout or ASK_S, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        raise GateError(f"{GH} gave no answer in {timeout or ASK_S:g} s") from None
+    if p.returncode != 0:
+        first = (p.stderr.strip().splitlines() or [f"exit {p.returncode}"])[0][:200]
+        raise GateError(f"{GH} {args[0]} {args[1]} failed: {first}")
+    try:
+        return json.loads(p.stdout)
+    except ValueError:
+        raise GateError(f"{GH} {args[0]} {args[1]} printed no JSON") from None
+
+
+def ci_verdict(slug, branch, rsha):
+    """None when a push may go, else the refusal: a run on the remote head RSHA is still
+    going and none on it is red. GateError when GitHub cannot be asked."""
+    runs = gh_json(
+        "run", "list", "-R", slug, "--branch", branch, "--limit", "30",
+        "--json", "databaseId,status,conclusion,headSha,workflowName,createdAt,url",
+    )
+    if not isinstance(runs, list):
+        raise GateError(f"{GH} run list printed no list")
+    mine = [r for r in runs if isinstance(r, dict) and r.get("headSha") == rsha]
+    going = [r for r in mine if r.get("status") != "completed"]
+    if not going:
+        return None
+    if any(r.get("conclusion") in RED for r in mine if r.get("status") == "completed"):
+        return None
+    for r in going:
+        view = gh_json("run", "view", str(r.get("databaseId")), "-R", slug, "--json", "jobs")
+        jobs = view.get("jobs") if isinstance(view, dict) else None
+        if not isinstance(jobs, list):
+            raise GateError(f"{GH} run view printed no jobs")
+        if any(isinstance(j, dict) and j.get("conclusion") in RED for j in jobs):
+            return None
+    r = going[0]
+    age = ""
+    try:
+        started = datetime.datetime.fromisoformat(r["createdAt"].replace("Z", "+00:00"))
+        age = f", started {int((datetime.datetime.now(datetime.UTC) - started).total_seconds() // 60)} min ago"
+    except (KeyError, ValueError, AttributeError):
+        pass
+    return (
+        f"CI run {r.get('workflowName', '?')} #{r.get('databaseId')} on {rsha[:12]} is still going{age} "
+        f"({r.get('url', '')}), and a push now cancels it. Put every fix in one commit and push once that run "
+        f"ends or turns red; check it with: {GH} run list -R {slug} --branch {branch}"
+    )
+
+
+def push_record(sd, slug, branch):
+    return sd / "pushes" / (hashlib.sha256(f"{slug}\0{branch}".encode()).hexdigest()[:24] + ".json")
+
+
+def offline_verdict(sd, slug, branch, rsha, why):
+    """GitHub could not be asked: wait only while our own push of RSHA is younger than the
+    window a CI run takes; past it, go with a warning."""
+    rec = read_json(push_record(sd, slug, branch)) or {}
+    age_min = (time.time() - float(rec.get("at", 0))) / 60
+    if rec.get("sha") == rsha and age_min < WINDOW_MIN:
+        until = time.strftime("%H:%M", time.localtime(float(rec["at"]) + WINDOW_MIN * 60))
+        log("WARN", "push held: GitHub unreachable inside the CI window", branch=branch, why=why)
+        return (
+            f"cannot ask GitHub whether CI still runs on {rsha[:12]} ({why}), and this machine pushed it "
+            f"{int(age_min)} min ago, inside the {WINDOW_MIN:g} min a CI run takes here; push after {until}, "
+            "or as soon as gh answers again"
+        )
+    print(
+        f"ci-gate: warning: cannot ask GitHub whether CI runs on {branch} ({why}); "
+        "the push goes on the stamp alone",
+        file=sys.stderr,
+    )
+    log("WARN", "push let through: GitHub unreachable", branch=branch, why=why)
+    return None
+
+
+def refuse(branch, why):
+    log("WARN", "push refused", branch=branch, why=why)
+    raise GateError(f'refused: push to "{branch}": {why}')
+
+
+def cmd_hook(args):
+    remote = args[0] if args else ""
+    url = args[1] if len(args) > 1 else ""
+    top = toplevel()
+    sd = state_dir(top)
+    raw = git("config", "--get", f"remote.{remote}.pushurl", cwd=top, check=False).stdout.strip()
+    raw = raw or git("config", "--get", f"remote.{remote}.url", cwd=top, check=False).stdout.strip() or remote
+    slug = gh_slug(raw) or gh_slug(url)
+    updates = []
+    for line in sys.stdin.read().splitlines():
+        parts = line.split()
+        if len(parts) != 4:
+            continue
+        _lref, lsha, rref, rsha = parts
+        if not rref.startswith("refs/heads/") or lsha == ZERO:
+            continue  # a tag or a deletion: no CI tree
+        updates.append((rref.removeprefix("refs/heads/"), lsha, rsha))
+    gated = []
+    for branch, lsha, rsha in updates:
+        if git("cat-file", "-e", f"{lsha}:{MANIFEST}", cwd=top, check=False).returncode != 0:
+            continue  # this commit has no CI gate
+        tree = git("rev-parse", f"{lsha}^{{tree}}", cwd=top)
+        rec = read_json(sd / "trees" / f"{tree}.json")
+        if not rec:
+            refuse(branch, f"make pre-push has not run on the tree of {lsha[:12]}, so it may fail in CI. Run: make pre-push")
+        if not rec.get("passed"):
+            bad = [r for r in rec.get("results", []) if r.get("status") == "failed"]
+            if bad:
+                lines = "; ".join(f"{r['id']} ({r['class']}), rerun with: {r['rerun']}" for r in bad)
+                refuse(branch, f"make pre-push failed on the tree of {lsha[:12]}: {lines}. Fix it, then run: make pre-push")
+            refuse(branch, f"make pre-push did not stamp the tree of {lsha[:12]} (the worktree changed while it ran). Run: make pre-push")
+        gated.append((branch, lsha, rsha))
+    for branch, _lsha, rsha in gated:
+        if not slug or rsha == ZERO:
+            continue  # not on GitHub, or a new branch: no run to cancel
+        try:
+            why = ci_verdict(slug, branch, rsha)
+        except GateError as e:
+            why = offline_verdict(sd, slug, branch, rsha, str(e))
+        if why:
+            refuse(branch, why)
+    for branch, lsha, _rsha in gated:
+        if slug:
+            write_atomic(push_record(sd, slug, branch), json.dumps({"sha": lsha, "at": time.time()}))
+    return 0
+
+
+# --- install, ensure, doctor ------------------------------------------------------------
+
+
+def stable_gate():
+    """The gate a hook should call: FLEET_CI_GATE_PATH, else the installed fleet's (the main
+    checkout `fleet install` linked), else this file. Never a worktree that may be removed."""
+    if os.environ.get("FLEET_CI_GATE_PATH"):
+        return Path(os.environ["FLEET_CI_GATE_PATH"]).resolve()
+    fleet = Path(os.environ.get("FLEET_BIN", Path.home() / ".local/bin")) / "fleet"
+    installed = fleet.resolve().parent / "ci_gate.py"
+    return installed if fleet.exists() and installed.is_file() else GATE
+
+
+def hook_text():
+    gate = shlex.quote(str(stable_gate()))
+    return f"""#!/usr/bin/env bash
+{MARK}: written by fleet ci-gate install.
+# Every branch push passes the CI gate first; the repo's own pre-push, if any, is pre-push.local.
+gate={gate}
+refs=$(cat; echo .); refs=${{refs%.}}
+[[ -r $gate ]] || {{ echo "refused: the CI gate $gate is gone; run fleet ci-gate install again" >&2; exit 1; }}
+printf '%s' "$refs" | python3 -I "$gate" hook "$@" || exit 1
+h=${{0%/*}}/pre-push.local
+if [[ -x $h ]]; then printf '%s' "$refs" | "$h" "$@" || exit 1; fi
+"""
+
+
+def is_ours(path):
+    try:
+        return MARK in Path(path).read_text(encoding="utf-8", errors="replace")[:400]
+    except OSError:
+        return False
+
+
+def install_one(top):
+    """Put the hook in the repo's shared hooks folder; the problem when it would not run."""
+    common = common_dir(top)
+    shared = git("config", "--file", str(common / "config"), "--get", "core.hooksPath", cwd=top, check=False).stdout.strip()
+    glob_hp = git("config", "--global", "--get", "core.hooksPath", cwd=top, check=False).stdout.strip()
+    for scope, hp in (("this repo's config", shared), ("the global git config", glob_hp)):
+        if hp and not hp.rstrip("/").endswith("fleet-hooks"):
+            return f"{scope} sets core.hooksPath={hp}, so git runs hooks from there: its pre-push must call python3 -I {stable_gate()} hook \"$@\""
+    hooks = common / "hooks"
+    target = hooks / "pre-push"
+    text = hook_text()
+    if target.exists() and not is_ours(target):
+        local = hooks / "pre-push.local"
+        if local.exists():
+            return f"{target} is not the gate's and {local} exists too; merge them by hand"
+        os.replace(target, local)
+    try:
+        if target.read_text(encoding="utf-8") == text and os.access(target, os.X_OK):
+            return None
+    except OSError:
+        pass
+    write_atomic(target, text)
+    target.chmod(0o755)
+    log("INFO", "ci gate hook installed", repo=str(top))
+    return None
+
+
+def repos_under(root):
+    root = Path(root)
+    out = [root] if (root / ".git").exists() else []
+    if root.is_dir():
+        out += sorted(d for d in root.iterdir() if d.is_dir() and (d / ".git").is_dir())
+    return out
+
+
+def cmd_install(args):
+    if not args:
+        raise GateError("usage: ci_gate.py install DIR...")
+    rc = 0
+    for d in args:
+        why = install_one(toplevel(d))
+        if why:
+            print(f"ci-gate: not installed in {d}: {why}", file=sys.stderr)
+            rc = 1
+        else:
+            print(f"ci-gate: hook on in {toplevel(d)}")
+    return rc
+
+
+def cmd_ensure(args):
+    root = args[0] if args else os.environ.get("FLEET_DIR", str(Path.home() / "ajsoftworks"))
+    rc = 0
+    for top in repos_under(root):
+        try:
+            why = install_one(top)
+        except GateError as e:
+            why = str(e)
+        if why:
+            print(f"ci-gate: {top}: {why}", file=sys.stderr)
+            rc = 1
+    return rc
+
+
+def worktrees(top):
+    out = git("worktree", "list", "--porcelain", cwd=top, check=False).stdout
+    return [Path(line[9:]) for line in out.splitlines() if line.startswith("worktree ") and Path(line[9:]).is_dir()]
+
+
+def hooks_problem(wt):
+    """Why a push from worktree WT would skip the gate, or None."""
+    hooks = Path(git("rev-parse", "--path-format=absolute", "--git-path", "hooks", cwd=wt))
+    if hooks.name == "fleet-hooks":  # the review guard (#596), which runs the repo's pre-push after its own
+        hooks = common_dir(wt) / "hooks"
+    if not is_ours(hooks / "pre-push"):
+        return f"{hooks}/pre-push is not the gate's"
+    for line in (hooks / "pre-push").read_text(encoding="utf-8").splitlines():
+        if line.startswith("gate="):
+            gate = shlex.split(line[5:])[0] if line[5:].strip() else ""
+            if not Path(gate).is_file():
+                return f"{hooks}/pre-push calls {gate}, which is gone, so every push is refused: run fleet ci-gate ensure"
+    return None
+
+
+def cmd_doctor(args):
+    root = args[0] if args else os.environ.get("FLEET_DIR", str(Path.home() / "ajsoftworks"))
+    bad = []
+    n = 0
+    for top in repos_under(root):
+        for wt in worktrees(top):
+            n += 1
+            try:
+                why = hooks_problem(wt)
+            except GateError as e:
+                why = str(e)
+            if why:
+                bad.append(f"{wt}: {why}")
+    for b in bad:
+        print(b)
+    print(f"ci-gate hook: {n - len(bad)} of {n} worktree(s) gated")
+    return 1 if bad else 0
+
+
+# --- stats: red runs per merged PR, cancelled share --------------------------------------
+
+
+def repo_slugs(root):
+    out = []
+    for top in repos_under(root):
+        if not (top / ".github/workflows").is_dir():
+            continue
+        url = git("config", "--get", "remote.origin.url", cwd=top, check=False).stdout.strip()
+        s = gh_slug(url)
+        if s:
+            out.append(s)
+    return out
+
+
+def cmd_stats(args):
+    if not args or not args[0].isdigit() or int(args[0]) < 1:
+        raise GateError("usage: ci_gate.py stats DAYS [OWNER/REPO...]")
+    days = int(args[0])
+    since = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=days)).strftime("%Y-%m-%d")
+    slugs = args[1:] or repo_slugs(os.environ.get("FLEET_DIR", str(Path.home() / "ajsoftworks")))
+    w = max([len(x) for x in slugs] + [4])
+    print(f"CI since {since} ({days} days): pull request runs that ran (skipped ones left out)")
+    print(f"{'repo':{w}} {'runs':>5} {'red':>5} {'cancelled':>10} {'merged PRs':>11} {'red/merged':>11}")
+    for slug in slugs:
+        try:
+            runs = gh_json("run", "list", "-R", slug, "--created", f">={since}", "--event", "pull_request",
+                           "--limit", "2000", "--json", "conclusion,status", timeout=120)
+            prs = gh_json("pr", "list", "-R", slug, "--state", "merged", "--search", f"merged:>={since}",
+                          "--limit", "1000", "--json", "number", timeout=120)
+        except GateError as e:
+            print(f"{slug:{w}} cannot read: {e}")
+            continue
+        done = [r for r in runs if r.get("status") == "completed" and r.get("conclusion") != "skipped"]
+        red = sum(r.get("conclusion") in RED for r in done)
+        cancelled = sum(r.get("conclusion") == "cancelled" for r in done)
+        share = f"{100 * cancelled / len(done):.0f}%" if done else "n/a"
+        per = f"{red / len(prs):.2f}" if prs else "n/a"
+        print(f"{slug:{w}} {len(done):>5} {red:>5} {share:>10} {len(prs):>11} {per:>11}")
+    return 0
+
+
+def main(argv):
+    cmds = {"run": cmd_run, "hook": cmd_hook, "parity": None, "status": cmd_status, "install": cmd_install,
+            "ensure": cmd_ensure, "doctor": cmd_doctor, "stats": cmd_stats}
+    if not argv or argv[0] not in cmds:
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 2
+    try:
+        if argv[0] == "parity":
+            top = toplevel(argv[1] if len(argv) > 1 else ".")
+            problems = parity_problems(top)
+            for p in problems:
+                print(p)
+            if not problems:
+                print(f"{MANIFEST} covers every CI step")
+            return 1 if problems else 0
+        return cmds[argv[0]](argv[1:])
+    except GateError as e:
+        print(e, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
