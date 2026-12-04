@@ -254,7 +254,7 @@ class = "tests"
 ci = ["ci.yml/fleet-shard/Run the shard"]
 paths = ["**"]
 run = "bash scripts/ci-gate-shards.sh"
-requires = ["tmux", "jq"]
+requires = ["tmux", "jq", "setfacl"]  # the doctor shard's ACL cases skip without setfacl, and CI runs them
 
 [[check]]
 id = "fleet-guard"

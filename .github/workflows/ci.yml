@@ -284,16 +284,18 @@ jobs:
           fetch-depth: 0
       # The whole suite when the guard or what it gates changed (and on every push
       # to main); the case table alone on any other pull request. make pre-push
-      # reads the same pattern file (scripts/ci-gate-guard.sh).
+      # runs the same script on its own list of changed files.
       - name: Cases, differential, mutants, superset
         env:
           GUARD_MUTANT_JOBS: '4'
+          FLEET_HEAVY_HELD: '1'
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
         run: |
-          if [[ -z $BASE ]] || git diff --name-only "$BASE" HEAD | grep -qE -f fleet/guard/full-suite-paths.re; then
-            make test-guard FLEET_HEAVY_HELD=1
+          if [[ -z $BASE ]]; then
+            make test-guard
           else
-            python3 -I fleet/guard/test_guard.py
+            changed=$(git diff --name-only "$BASE" HEAD)
+            CI_GATE_CHANGED=$changed bash scripts/ci-gate-guard.sh
           fi
 
   # Branch protection requires this check by name: it passes only when every half did.

@@ -990,14 +990,88 @@ class Harness(unittest.TestCase):
         for w in words:
             self.assertIn(w, sc["paths"], f"make shellcheck reads {w}, outside the shellcheck check's paths")
 
-    def test_ci_and_the_gate_pick_the_guard_suite_from_one_pattern(self):
-        """CI's guard step and scripts/ci-gate-guard.sh both read fleet/guard/full-suite-paths.re,
-        so the gate runs the whole guard suite exactly where CI does."""
+    def test_ci_and_the_gate_pick_the_guard_suite_with_one_script(self):
+        """CI's guard step runs scripts/ci-gate-guard.sh on a pull request, as the gate's
+        fleet-guard check does, and the script picks the whole suite exactly for the changed
+        files the pattern matches; a pattern grep cannot read fails rather than passing."""
+        import tomllib
+
         root = HERE.parent
-        flag = "grep -qE -f fleet/guard/full-suite-paths.re"
-        self.assertIn(flag, (root / ".github/workflows/ci.yml").read_text())
-        self.assertIn(flag, (root / "scripts/ci-gate-guard.sh").read_text())
-        self.assertTrue((root / "fleet/guard/full-suite-paths.re").read_text().strip())
+        ci = (root / ".github/workflows/ci.yml").read_text()
+        self.assertIn("CI_GATE_CHANGED=$changed bash scripts/ci-gate-guard.sh", ci)
+        check = next(c for c in tomllib.loads((root / "ci-gate.toml").read_text())["check"] if c["id"] == "fleet-guard")
+        self.assertEqual(check["run"], "bash scripts/ci-gate-guard.sh")
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            (t / "scripts").mkdir()
+            (t / "fleet/guard").mkdir(parents=True)
+            (t / "bin").mkdir()
+            shutil.copy(root / "scripts/ci-gate-guard.sh", t / "scripts")
+            shutil.copy(root / "fleet/guard/full-suite-paths.re", t / "fleet/guard")
+            for name, said in (("make", "whole"), ("python3", "cases")):
+                stub = t / "bin" / name
+                stub.write_text(f"#!/bin/sh\necho {said}\n")
+                stub.chmod(0o755)
+            env = {**os.environ, "PATH": f"{t / 'bin'}:{os.environ['PATH']}"}
+
+            def pick(changed):
+                env["CI_GATE_CHANGED"] = changed
+                return subprocess.run(["bash", str(t / "scripts/ci-gate-guard.sh")], env=env, capture_output=True, text=True)
+
+            whole = ["fleet/guard/x.py", "Makefile", "README.md\nMakefile", "fleet/lib.sh", "fleet/fleet",
+                     "fleet/doctor.sh", "fleet/ci_watch.py", "fleet/keepalive.sh", ".github/workflows/ci.yml",
+                     "\n".join(f"src/f{i}.js" for i in range(8000)) + "\nMakefile",
+                     "Makefile\n" + "\n".join(f"src/f{i}.js" for i in range(8000))]
+            cases = ["", "README.md", "fleet/libXsh", "fleet/doctor.sh.bak", "src/fleet/fleet", "xfleet/guard/a"]
+            for changed in whole:
+                p = pick(changed)
+                self.assertEqual((p.returncode, p.stdout.split()[-1]), (0, "whole"), changed[-60:])
+            for changed in cases:
+                p = pick(changed)
+                self.assertEqual((p.returncode, p.stdout.strip()), (0, "cases"), changed)
+            (t / "fleet/guard/full-suite-paths.re").write_text("^(fleet/guard/|Makefile$\n")
+            p = pick("README.md")
+            self.assertEqual(p.returncode, 2, p.stdout)
+            self.assertIn("could not read", p.stderr)
+
+    def test_each_tool_ci_installs_for_a_job_is_required_by_one_of_its_checks(self):
+        """A tool CI installs with apt for a job is one some check of that job requires, so a
+        machine without it stops the gate instead of skipping the cases that need it (#726's
+        ACL cases skip without setfacl). Each package is mapped to its command or exempted."""
+        import re
+        import tomllib
+
+        import yaml
+
+        root = HERE.parent
+        commands = {"strace": "strace", "mawk": "mawk", "tmux": "tmux", "acl": "setfacl"}
+        exempt = {
+            "python3-yaml": "a module: the gate's own tests import yaml and fail without it",
+            "libwebkit2gtk-4.1-dev": "the app crate's Linux headers; WSL checks the fleet crate (deferred)",
+            "libxdo-dev": "as libwebkit2gtk-4.1-dev",
+            "libssl-dev": "as libwebkit2gtk-4.1-dev",
+            "libayatana-appindicator3-dev": "as libwebkit2gtk-4.1-dev",
+            "librsvg2-dev": "as libwebkit2gtk-4.1-dev",
+        }
+        checks = tomllib.loads((root / "ci-gate.toml").read_text())["check"]
+        jobs = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())["jobs"]
+        seen = set()
+        for job, spec in jobs.items():
+            text = "\n".join(step.get("run", "") for step in spec.get("steps", []))
+            for m in re.finditer(r"apt-get install -y ((?:[\w.+-]+|\\\n|[ \t])+)", text):
+                for pkg in m.group(1).replace("\\\n", " ").split():
+                    seen.add(pkg)
+                    if pkg in exempt:
+                        continue
+                    self.assertIn(pkg, commands, f"ci.yml job {job} installs {pkg}: map it to its command or exempt it")
+                    mine = [c for c in checks if any(e.split("/")[1] == job for e in c["ci"])]
+                    if not mine:  # every step of this job is a skip with a why
+                        continue
+                    self.assertTrue(
+                        any(commands[pkg] in c.get("requires", []) for c in mine),
+                        f"ci.yml job {job} installs {pkg}, and none of its checks requires {commands[pkg]}",
+                    )
+        self.assertTrue({"acl", "tmux", "strace"} <= seen, seen)
 
     def test_what_the_rust_code_compiles_in_reaches_the_cargo_checks(self):
         """Every file a Rust source pulls in at compile time (include_str!, include_bytes!) is under
