@@ -35,6 +35,7 @@ const JUMP_TIMEOUT: Duration = Duration::from_secs(15);
 /// Longest wait for the launcher helper to take a Jump (it says so at once,
 /// before running it) before the Jump starts a wsl.exe of its own (#717). A
 /// Jump it took is waited for until `JUMP_TIMEOUT`, never run twice.
+#[cfg_attr(not(windows), allow(dead_code))]
 const HELPER_TAKE_WAIT: Duration = Duration::from_secs(2);
 /// How long the output is still read once wsl.exe exits; a process it left
 /// behind holding the pipe open cannot keep the call running past this.
@@ -716,24 +717,43 @@ fn jump_through_helper(
 /// `cmd` started as a launcher helper, its pipes handed to `crate::helper`.
 #[cfg(any(windows, test))]
 fn started(mut cmd: std::process::Command) -> Result<crate::helper::Started, String> {
+    use std::io::BufRead;
     use std::process::Stdio;
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("could not start: {e}"))?;
-    let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+    let (Some(input), Some(output), Some(err)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
         let _ = child.kill();
-        let _ = child.wait();
+        std::thread::spawn(move || child.wait());
         return Err("gave no pipes".into());
     };
+    // What the helper says on stderr (a launcher too old to serve, a WSL
+    // error) goes to the log, a few lines of it.
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(err)
+            .lines()
+            .map_while(Result::ok)
+            .take(20)
+        {
+            log::warn!("launcher helper said: {}", crate::said::error_line(&line));
+        }
+    });
+    let mut child = Some(child);
     Ok(crate::helper::Started {
         input: Box::new(input),
         output: Box::new(output),
+        // Killed at once and reaped on a thread of its own, so a wsl.exe slow
+        // to exit holds up no Jump and no snapshot.
         stop: Box::new(move || {
-            let _ = child.kill();
-            let _ = child.wait();
+            if let Some(mut c) = child.take() {
+                let _ = c.kill();
+                std::thread::spawn(move || c.wait());
+            }
         }),
     })
 }

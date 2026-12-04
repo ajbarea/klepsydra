@@ -47,7 +47,8 @@ That blob carries the same rate-limit figures `/usage` displays:
 
 So the status line does double duty: it prints a compact readout to your
 terminal, and publishes the figures to a small JSON file. The overlay polls
-those files. No API calls, no credentials, no second background process.
+those files. No API calls, no credentials, no second background process for
+the readings.
 
 ```
 Claude Code (every session)

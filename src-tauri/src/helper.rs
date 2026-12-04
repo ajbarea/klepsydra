@@ -80,8 +80,12 @@ struct Conn {
 
 impl Conn {
     /// End the helper and release every call waiting on it.
+    /// The first call does it; later ones return at once. `stop` must not
+    /// block: it runs on a Jump's thread or the snapshot's.
     fn end(&self) {
-        self.dead.store(true, Ordering::SeqCst);
+        if self.dead.swap(true, Ordering::SeqCst) {
+            return;
+        }
         self.waiters
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -255,7 +259,8 @@ fn send(conn: &Conn, id: u64, words: &[String], take_wait: Duration, deadline: I
             return Outcome::NotTaken;
         }
     }
-    // Taken: the call runs in the helper now, so it is waited for, never sent again.
+    // Taken: the call runs in the helper now, so it is waited for, not sent
+    // again; only a helper that ends first sends the caller the old way.
     loop {
         match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(Msg::Done(r)) => return Outcome::Answered(r),
@@ -315,19 +320,23 @@ impl Helpers {
         None
     }
 
-    /// End the helpers whose key is not in `keep`: a helper runs only while
-    /// a session it can reach does.
+    /// End the helpers whose key is not in `keep`, on a thread of their own:
+    /// a helper runs only while a session it can reach does.
     pub fn retain(&self, keep: &BTreeSet<String>) {
-        let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
-        slots.retain(|key, slot| {
-            let kept = keep.contains(key);
-            if !kept {
-                if let Slot::Ready(c) = slot {
-                    c.end();
+        let mut ended = Vec::new();
+        self.slots
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|key, slot| {
+                let kept = keep.contains(key);
+                if let (false, Slot::Ready(c)) = (kept, &slot) {
+                    ended.push(Arc::clone(c));
                 }
-            }
-            kept
-        });
+                kept
+            });
+        if !ended.is_empty() {
+            std::thread::spawn(move || ended.iter().for_each(|c| c.end()));
+        }
     }
 
     /// Run launcher call `words` (`jump SOCKET PANE PID START`) through `key`'s
@@ -355,7 +364,8 @@ impl Helpers {
     /// A Jump, launcher call `words`, through `key`'s helper; when the helper
     /// is not running, ends, or does not take the call within `take_wait`,
     /// through `fallback` (a call of its own) in what is left of `wait`. A
-    /// Jump is safe to run twice: it selects a window, and opens a tab only
+    /// Jump the helper took goes the old way only if the helper ends first:
+    /// it is safe to run twice, since it selects a window and opens a tab only
     /// under the launcher's lock after checking again that none is attached.
     /// `said` is the card's line when the call ran out of time.
     pub fn jump_or(
@@ -728,8 +738,60 @@ mod tests {
             _ => unreachable!(),
         };
         h.retain(&BTreeSet::new());
-        assert!(!conn.alive());
         assert!(h.slots.lock().unwrap().is_empty());
+        let until = Instant::now() + 10 * SEC;
+        while conn.alive() {
+            assert!(Instant::now() < until, "a helper not kept was left running");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_helper_slow_to_stop_holds_up_no_other_call() {
+        let h = running(echo());
+        let slow = {
+            let start = echo();
+            move || {
+                let mut st = start()?;
+                let mut stop = st.stop;
+                st.stop = Box::new(move || {
+                    std::thread::sleep(3 * SEC);
+                    stop();
+                });
+                Ok(st)
+            }
+        };
+        let _ = h.call("slow", slow, &s(&["jump", "/s"]), (SEC, SEC));
+        ready(&h, "slow");
+        let at = Instant::now();
+        h.retain(&BTreeSet::from(["d".to_string()]));
+        let o = h.call(
+            "d",
+            never(),
+            &s(&["jump", "/s", "%1", "1", "2"]),
+            (5 * SEC, SEC),
+        );
+        assert!(matches!(o, Outcome::Answered(_)), "{o:?}");
+        assert!(at.elapsed() < SEC, "{:?}", at.elapsed());
+    }
+
+    #[test]
+    fn a_taken_jump_goes_the_old_way_only_when_the_helper_ends() {
+        let h = running(fake(|r, say| {
+            say.line(PROTOCOL);
+            let w = requests(r).next().unwrap();
+            say.line(&format!("{}\tack", w[0]));
+            drop(say.0.lock().unwrap().take());
+        }));
+        let r = h.jump_or(
+            "d",
+            never(),
+            &s(&["jump", "/s"]),
+            (5 * SEC, SEC),
+            said,
+            |_| Ok("again".into()),
+        );
+        assert_eq!(r, Ok("again".into()));
     }
 
     #[test]
