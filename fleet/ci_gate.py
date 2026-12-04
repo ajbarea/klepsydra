@@ -5,6 +5,8 @@
                                            reaches (ci-gate.toml), then a stamp on the tree
   ci_gate.py hook REMOTE URL               git's pre-push hook, the refs on stdin
   ci_gate.py parity [DIR]                  every CI step has its counterpart in ci-gate.toml
+  ci_gate.py changed BASE [HEAD]           the files BASE..HEAD changes, one a line, as the gate
+                                           and CI's change-scoped steps both read them
   ci_gate.py status [DIR]                  whether the worktree's tree carries a passing stamp
   ci_gate.py install DIR...                put the pre-push hook in each repo (all its worktrees)
   ci_gate.py ensure ROOT                   install in ROOT and every repo directly under it
@@ -291,13 +293,13 @@ def changed_files(top, base, tree):
 
 
 def changed_status(top, base, tree, paths):
-    """(reached, files) for one check: whether any file under PATHS differs between BASE
-    and TREE, and those that still exist. One git process."""
+    """(reached, files, gone) for one check: whether any file under PATHS differs between BASE
+    and TREE, those that still exist, and those deleted. One git process."""
     out = git("diff", "--name-status", "-z", "--no-renames", base or empty_tree(top), tree, "--", *pathspecs(paths),
               cwd=top, strip=False)
     parts = out.split("\0")
     rows = list(zip(parts[0::2], parts[1::2]))  # -z --name-status: STATUS NUL PATH NUL ...
-    return bool(rows), [f for st, f in rows if f and st != "D"]
+    return bool(rows), [f for st, f in rows if f and st != "D"], [f for st, f in rows if f and st == "D"]
 
 
 def resolve_base(top, ref):
@@ -305,14 +307,15 @@ def resolve_base(top, ref):
     return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else None
 
 
-def check_key(top, tree, check, files):
+def check_key(top, tree, check, files, gone):
     """What a cached pass of CHECK is valid for: its definition, the content of every file
-    under its paths in TREE, and the changed files it was given."""
+    under its paths in TREE, the changed files it was given, and the ones deleted under its
+    paths (a check may read CI_GATE_CHANGED_FILE, deletions included, to choose what it runs)."""
     listing = tree
     if check.get("paths"):  # every file under the paths with its blob: the diff from the empty tree
         listing = git("diff", "--raw", "--no-renames", "--no-abbrev", empty_tree(top), tree, "--", *pathspecs(check["paths"]), cwd=top)
     h = hashlib.sha256()
-    for part in (json.dumps(check, sort_keys=True), listing, "\n".join(files)):
+    for part in (json.dumps(check, sort_keys=True), listing, "\n".join(files), "\n".join(gone)):
         h.update(part.encode())
         h.update(b"\0")
     return h.hexdigest()
@@ -320,7 +323,7 @@ def check_key(top, tree, check, files):
 
 def prune(sd):
     cutoff = time.time() - KEEP_DAYS * 86400
-    for sub in ("trees", "checks", "logs", "pushes"):
+    for sub in ("trees", "checks", "logs", "pushes", "changed"):
         d = sd / sub
         if not d.is_dir():
             continue
@@ -335,7 +338,7 @@ def prune(sd):
 # --- run: make pre-push ---------------------------------------------------------------------
 
 
-def run_check(top, check, base, tree, files, changed, logpath):
+def run_check(top, check, base, tree, files, changed_file, logpath):
     """Run one check, its output to the terminal and to LOGPATH; its exit status."""
     missing = [r for r in check.get("requires", []) if shutil.which(r) is None]
     if missing:
@@ -351,8 +354,8 @@ def run_check(top, check, base, tree, files, changed, logpath):
     # CI's shell has no BASH_ENV or ENV; a fleet worker's (oom-tool.sh) would run in every
     # shell a check starts. The rank they set is inherited anyway.
     env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV")}
-    env |= {"CI_GATE_BASE": base or "", "CI_GATE_TREE": tree, "CI_GATE_FILES": "\n".join(files),
-           "CI_GATE_CHANGED": "\n".join(changed)}
+    # The changed list goes in a file: one environment string holds at most 128 KiB (#758).
+    env |= {"CI_GATE_BASE": base or "", "CI_GATE_TREE": tree, "CI_GATE_CHANGED_FILE": str(changed_file)}
     with logpath.open("w", encoding="utf-8") as lf:
         p = subprocess.Popen(argv, cwd=top, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         for line in p.stdout:
@@ -387,14 +390,17 @@ def cmd_run(args):
     base = resolve_base(top, m["base"])
     changed = changed_files(top, base, tree)
     print(f"ci-gate: tree {tree[:12]}, {len(changed)} file(s) changed since {base[:12] if base else 'the start'}")
+    changed_file = sd / "changed" / f"{tree[:12]}-{os.getpid()}.txt"
+    changed_file.parent.mkdir(parents=True, exist_ok=True)
+    changed_file.write_text("".join(f + "\n" for f in changed), encoding="utf-8")
     results, passed_keys = [], []
     for n, c in enumerate(m["check"], 1):
-        reached, files = changed_status(top, base, tree, c["paths"]) if c.get("paths") else (True, [])
+        reached, files, gone = changed_status(top, base, tree, c["paths"]) if c.get("paths") else (True, [], [])
         row = {"id": c["id"], "class": c["class"], "rerun": c["run"]}
         if not reached or ("{files}" in c["run"] and not files):
             results.append({**row, "status": "not reached"})
             continue
-        key = check_key(top, tree, c, files)
+        key = check_key(top, tree, c, files, gone)
         # A cache = false check never writes an entry, and its key names that, so none is found.
         if use_cache and (sd / "checks" / key).exists():
             print(f"── [{n}/{len(m['check'])}] {c['id']} ({c['class']}): passed before on these files")
@@ -404,7 +410,7 @@ def cmd_run(args):
         logpath = sd / "logs" / f"{tree[:12]}-{c['id']}.log"
         logpath.parent.mkdir(parents=True, exist_ok=True)
         t0 = time.monotonic()
-        rc = run_check(top, c, base, tree, files, changed, logpath)
+        rc = run_check(top, c, base, tree, files, changed_file, logpath)
         row |= {"rc": rc, "secs": round(time.monotonic() - t0, 1), "log": str(logpath)}
         if rc == 0:
             if c.get("cache", True):
@@ -412,6 +418,7 @@ def cmd_run(args):
             results.append({**row, "status": "passed"})
         else:
             results.append({**row, "status": "failed"})
+    changed_file.unlink(missing_ok=True)
     after = worktree_tree(top)
     failed = [r for r in results if r["status"] == "failed"]
     rec = {"tree": tree, "head": head, "base": base, "at": time.time(), "results": results}
@@ -977,9 +984,20 @@ def cmd_stats(args):
     return 0
 
 
+def cmd_changed(args):
+    """`changed BASE [HEAD]`: one list producer for the gate and CI (renames as both names, no
+    quoting), so a change-scoped CI step and its gate check choose from the same files."""
+    if not args or len(args) > 2:
+        print("usage: ci_gate.py changed BASE [HEAD]", file=sys.stderr)
+        return 2
+    top = toplevel(".")
+    sys.stdout.write("".join(f + "\n" for f in changed_files(top, args[0], args[1] if len(args) > 1 else "HEAD")))
+    return 0
+
+
 def main(argv):
     cmds = {"run": cmd_run, "hook": cmd_hook, "parity": None, "status": cmd_status, "install": cmd_install,
-            "ensure": cmd_ensure, "doctor": cmd_doctor, "stats": cmd_stats}
+            "ensure": cmd_ensure, "doctor": cmd_doctor, "stats": cmd_stats, "changed": cmd_changed}
     if not argv or argv[0] not in cmds:
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2

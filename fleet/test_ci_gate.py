@@ -303,7 +303,7 @@ class Gate(unittest.TestCase):
             class = "tests"
             ci = ["ci.yml/test/All"]
             paths = ["**"]
-            run = 'printf "%s\\n" "$CI_GATE_CHANGED" > "$HOME/changed.out"'
+            run = 'cp "$CI_GATE_CHANGED_FILE" "$HOME/changed.out"'
             """)
         self.write("ci-gate.toml", m)
         self.write(".github/workflows/ci.yml", WORKFLOW + "      - name: All\n        run: true\n")
@@ -313,6 +313,27 @@ class Gate(unittest.TestCase):
         got = (self.tmp / "home/changed.out").read_text().split()
         self.assertIn("docs/a.md", got)
         self.assertIn("src/x.txt", got)
+
+    def test_a_changed_list_past_one_environment_string_reaches_the_checks(self):
+        """The list goes in a file: as one environment string it would stop every check from
+        starting past 128 KiB (#758)."""
+        m = MANIFEST + textwrap.dedent("""
+            [[check]]
+            id = "all"
+            class = "tests"
+            ci = ["ci.yml/test/All"]
+            paths = ["**"]
+            run = 'wc -l < "$CI_GATE_CHANGED_FILE" > "$HOME/count.out"'
+            """)
+        self.write("ci-gate.toml", m)
+        self.write(".github/workflows/ci.yml", WORKFLOW + "      - name: All\n        run: true\n")
+        many = self.tmp / "repo" / "docs" / "many"
+        many.mkdir(parents=True)
+        for i in range(9000):
+            (many / f"a-long-enough-file-name-{i:05}.md").write_text("x\n")
+        self.commit()
+        self.gate("run")
+        self.assertGreaterEqual(int((self.tmp / "home/count.out").read_text()), 9000)
 
     def test_missing_tool_fails_the_check(self):
         m = MANIFEST.replace('run = "bash check.sh"', 'run = "bash check.sh"\nrequires = ["no-such-tool-739"]')
@@ -998,7 +1019,7 @@ class Harness(unittest.TestCase):
 
         root = HERE.parent
         ci = (root / ".github/workflows/ci.yml").read_text()
-        self.assertIn("CI_GATE_CHANGED=$changed bash scripts/ci-gate-guard.sh", ci)
+        self.assertIn("CI_GATE_CHANGED_FILE=$RUNNER_TEMP/changed bash scripts/ci-gate-guard.sh", ci)
         check = next(c for c in tomllib.loads((root / "ci-gate.toml").read_text())["check"] if c["id"] == "fleet-guard")
         self.assertEqual(check["run"], "bash scripts/ci-gate-guard.sh")
         with tempfile.TemporaryDirectory() as tmp:
@@ -1015,13 +1036,14 @@ class Harness(unittest.TestCase):
             env = {**os.environ, "PATH": f"{t / 'bin'}:{os.environ['PATH']}"}
 
             def pick(changed):
-                env["CI_GATE_CHANGED"] = changed
+                (t / "changed").write_text(changed + "\n")
+                env["CI_GATE_CHANGED_FILE"] = str(t / "changed")
                 return subprocess.run(["bash", str(t / "scripts/ci-gate-guard.sh")], env=env, capture_output=True, text=True)
 
             whole = ["fleet/guard/x.py", "Makefile", "README.md\nMakefile", "fleet/lib.sh", "fleet/fleet",
                      "fleet/doctor.sh", "fleet/ci_watch.py", "fleet/keepalive.sh", ".github/workflows/ci.yml",
-                     "\n".join(f"src/f{i}.js" for i in range(8000)) + "\nMakefile",
-                     "Makefile\n" + "\n".join(f"src/f{i}.js" for i in range(8000))]
+                     "\n".join(f"src/f{i}.js" for i in range(20000)) + "\nMakefile",
+                     "Makefile\n" + "\n".join(f"src/f{i}.js" for i in range(20000))]
             cases = ["", "README.md", "fleet/libXsh", "fleet/doctor.sh.bak", "src/fleet/fleet", "xfleet/guard/a"]
             for changed in whole:
                 p = pick(changed)
@@ -1056,22 +1078,68 @@ class Harness(unittest.TestCase):
         checks = tomllib.loads((root / "ci-gate.toml").read_text())["check"]
         jobs = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())["jobs"]
         seen = set()
+        install = re.compile(r"\bapt(?:-get)?((?:\s+-[\w-]+)*)\s+install\b([^;&|}\n]*)")
         for job, spec in jobs.items():
-            text = "\n".join(step.get("run", "") for step in spec.get("steps", []))
-            for m in re.finditer(r"apt-get install -y ((?:[\w.+-]+|\\\n|[ \t])+)", text):
-                for pkg in m.group(1).replace("\\\n", " ").split():
-                    seen.add(pkg)
-                    if pkg in exempt:
-                        continue
-                    self.assertIn(pkg, commands, f"ci.yml job {job} installs {pkg}: map it to its command or exempt it")
-                    mine = [c for c in checks if any(e.split("/")[1] == job for e in c["ci"])]
-                    if not mine:  # every step of this job is a skip with a why
-                        continue
-                    self.assertTrue(
-                        any(commands[pkg] in c.get("requires", []) for c in mine),
-                        f"ci.yml job {job} installs {pkg}, and none of its checks requires {commands[pkg]}",
-                    )
+            for step in spec.get("steps", []):
+                text = step.get("run", "").replace("\\\n", " ")
+                for line in text.split("\n"):
+                    if re.search(r"\bapt(-get)?\b", line) and " install" in line:
+                        self.assertRegex(line, install, f"ci.yml job {job}: an apt install this test cannot read")
+                for m in install.finditer(text):
+                    for pkg in [w for w in m.group(2).split() if not w.startswith("-")]:
+                        seen.add(pkg)
+                        if pkg in exempt:
+                            continue
+                        self.assertIn(pkg, commands, f"ci.yml job {job} installs {pkg}: map it to its command or exempt it")
+                        mine = [c for c in checks if any(e.split("/")[1] == job for e in c["ci"])]
+                        if not mine:  # every step of this job is a skip with a why
+                            continue
+                        self.assertTrue(
+                            any(commands[pkg] in c.get("requires", []) for c in mine),
+                            f"ci.yml job {job} installs {pkg}, and none of its checks requires {commands[pkg]}",
+                        )
         self.assertTrue({"acl", "tmux", "strace"} <= seen, seen)
+
+    def test_ci_and_the_gate_read_one_changed_file_list(self):
+        """CI's change-scoped steps take their list from `ci_gate.py changed`, as the gate does:
+        a rename under both names and a non-ASCII name unquoted, where `git diff --name-only`
+        shows only the new name and quotes the other."""
+        root = HERE.parent
+        ci = (root / ".github/workflows/ci.yml").read_text()
+        self.assertNotIn("git diff --name-only", ci)
+        self.assertEqual(ci.count("python3 -I fleet/ci_gate.py changed"), 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+                   "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+                   "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+
+            def g(*a):
+                return subprocess.run(["git", *a], cwd=tmp, env=env, check=True, capture_output=True, text=True).stdout
+
+            g("init", "-q", "-b", "main")
+            (Path(tmp) / "fleet/guard").mkdir(parents=True)
+            (Path(tmp) / "fleet/guard/a.py").write_text("a body long enough to be found as a rename\n" * 5)
+            g("add", "-A")
+            g("commit", "-q", "-m", "1")
+            g("mv", "fleet/guard/a.py", "fleet/moved.py")
+            (Path(tmp) / "fleet/guard/\u00e9.py").write_text("x\n")
+            g("add", "-A")
+            g("commit", "-q", "-m", "2")
+            out = subprocess.run([sys.executable, "-I", str(GATE), "changed", "HEAD^1", "HEAD"], cwd=tmp, env=env,
+                                 check=True, capture_output=True, text=True).stdout.split("\n")
+            self.assertEqual(sorted(f for f in out if f), ["fleet/guard/a.py", "fleet/guard/\u00e9.py", "fleet/moved.py"])
+
+    def test_the_cache_key_holds_the_deletions_under_its_paths(self):
+        """Two runs on one tree whose changed lists differ only by a deletion never share a
+        cached pass: a check may choose what it runs from the deletions too."""
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("ci_gate_key", GATE)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        check = {"id": "x", "run": "true"}
+        self.assertNotEqual(mod.check_key(None, "t", check, ["a"], ["a"]),
+                            mod.check_key(None, "t", check, ["a"], ["a", "fleet/guard/gone.py"]))
 
     def test_what_the_rust_code_compiles_in_reaches_the_cargo_checks(self):
         """Every file a Rust source pulls in at compile time (include_str!, include_bytes!) is under
@@ -1159,7 +1227,9 @@ MUTANTS = [
     ("doctor whole file", "    if text != hook_text(gate):", "    if False:"),
     ("env strip", 'if k not in ("BASH_ENV", "ENV")}', "if True}"),
     ("cache before verdict", "            passed_keys.append(key)", '            passed_keys.append(key)\n            write_atomic(sd / "checks" / key, tree + "\\n")'),
-    ("changed list", '"CI_GATE_CHANGED": "\\n".join(changed)', '"CI_GATE_CHANGED": "\\n".join(files)'),
+    ("changed list", 'changed_file.write_text("".join(f + "\\n" for f in changed)',
+     'changed_file.write_text("".join(f + "\\n" for f in changed if (top / f).exists())'),
+    ("key deletions", '"\\n".join(files), "\\n".join(gone)):', '"\\n".join(files)):'),
     ("stale run", "and age_min(r) < STALE_MIN]", "]"),
     ("waiting run", 'r.get("status") in ("queued", "in_progress")', 'r.get("status") != "completed"'),
     ("bash gated", "then gated=$lsha; break; fi", "then gated=''; break; fi"),

@@ -3,7 +3,8 @@
 # (run when the change touches its paths, git glob pathspecs) or in a [[skip]] with a why.
 # `python3 -I fleet/ci_gate.py parity` (a CI step, and the gate's first act) fails otherwise.
 # A check's run is bash in the repo's top; {files} is the changed files under its paths that
-# still exist; CI_GATE_CHANGED holds every changed file, deletions included, one a line.
+# still exist; CI_GATE_CHANGED_FILE names a file of every changed file, deletions included,
+# one a line (`ci_gate.py changed`, which CI's change-scoped steps run too).
 # heavy = true runs it through fleet heavy unless the caller holds a slot (FLEET_HEAVY_HELD=1);
 # cache = false reruns it every time (it reads something outside the tree).
 # Checks that take no heavy slot run on any change (paths "**"; test_ci_gate.py holds it): the

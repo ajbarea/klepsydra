@@ -214,8 +214,8 @@ jobs:
           if [[ $read_labels == true ]] && grep -qx 'ci:full' <<<"$labels"; then
             full=true
           elif [[ $read_labels == true ]]; then
-            # --no-renames: a renamed file is listed under its old name too.
-            if changed=$(git diff --name-only --no-renames HEAD^1 HEAD); then
+            # The gate's own list: a renamed file under both names, no quoting.
+            if changed=$(python3 -I fleet/ci_gate.py changed HEAD^1 HEAD); then
               printf 'changed:\n%s\n' "$changed"
               run=$(printf '%s\n' "$changed" | bash scripts/split-fleet-suite.sh --select)
             else
@@ -294,8 +294,8 @@ jobs:
           if [[ -z $BASE ]]; then
             make test-guard
           else
-            changed=$(git diff --name-only "$BASE" HEAD)
-            CI_GATE_CHANGED=$changed bash scripts/ci-gate-guard.sh
+            python3 -I fleet/ci_gate.py changed "$BASE" HEAD > "$RUNNER_TEMP/changed"
+            CI_GATE_CHANGED_FILE=$RUNNER_TEMP/changed bash scripts/ci-gate-guard.sh
           fi
 
   # Branch protection requires this check by name: it passes only when every half did.

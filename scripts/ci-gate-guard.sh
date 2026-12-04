@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # scripts/ci-gate-guard.sh: the fleet guard's tests for a change (#739, #709), as CI's guard job
-# and make pre-push both run them: the whole suite when a changed file (CI_GATE_CHANGED, one a
-# line) matches fleet/guard/full-suite-paths.re, the case table otherwise.
+# and make pre-push both run them: the whole suite when a changed file (CI_GATE_CHANGED_FILE
+# names the list `ci_gate.py changed` prints) matches fleet/guard/full-suite-paths.re, the case
+# table otherwise.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 rc=0
-# a here-string, not a pipe: grep -q leaves at its first match, and a long list's writer would
-# then die of SIGPIPE, which pipefail reports as a failure
-grep -qE -f fleet/guard/full-suite-paths.re <<<"${CI_GATE_CHANGED:-}" || rc=$?
+grep -qE -f fleet/guard/full-suite-paths.re -- "${CI_GATE_CHANGED_FILE:?names the changed-file list}" || rc=$?
 case $rc in
   0)
     echo "the change reaches the guard's whole suite"
