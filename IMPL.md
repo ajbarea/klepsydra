@@ -4,20 +4,25 @@ No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, n
 start from that file in the branch's worktree.
 
 ## In flight: feat/fleet-guard-709 (#709 fleet guard, #705 needs-you gate; PR #726)
-Slice: a root-installed PreToolUse guard (`fleet/guard/`: fleet-guard.sh fast path, fleet_guard.py,
-50-fleet-guard.json managed drop-in) refusing raw claude/tray launches, tmux sends and kills on the
-fleet's server, writes to the main checkout and installed copies, and needs-you choices; the same
-matcher gates `ci_watch.py needs-you add`. Doctor line "fleet guard".
-- Done: review rounds 1-17 fixed (1103 cases, 430 mutants). Athena 12-04: GO on the decided scope
-  (commands agents write to do a job); deliberate disguise goes to the OS-level follow-up issue.
-- Now: main merged in; follow-up issue; PR body (scope, reasoning, GitGuardian false positives);
-  round 18 = one fresh reader judged on the decided scope; fix in-scope Blocking; verify; merge.
-- Next after merge: on main turn this into a Last landed line, `git pull --ff-only origin main`,
-  `fleet install`, live check, root paste command in #709, report to Heph (incl.: bare
-  `tmux send-keys` is refused; the CLAUDE.md smoke recipe should say `tmux -L <name>`).
-- Verify: `make test-guard` (about 30 min), `python3 -I fleet/test_ci_watch.py`, doctor shard
-  (`bash scripts/split-fleet-suite.sh; fleet heavy bash fleet/tests/shards/doctor.sh`). Read the
-  anchor check's whole output, never tail -1: it hides SURVIVED lines.
+Slice: a root-installed PreToolUse guard (`fleet/guard/`), doctor line "fleet guard", same needs-you
+matcher in `ci_watch.py needs-you add`. Athena 12-04: GO on the decided scope (commands agents write
+to do a job); disguise -> #749 (OS layer: sandbox, agent user, WSL interop); small gaps -> #753.
+- Done since the go: round 18 (needs-you ReDoS, ci_watch route, drop rule) and verify rounds 19-24:
+  linear needs-you lead; drop = branch/PR/worktree/stash/commit word or #N; hook imports the check
+  so a checked-hash cache is used (full check 33 vs 64 ms; fast path 4.4 ms); root install hardened
+  (WSLENV cleared, wsl.exe by path, env -i bash --noprofile --norc, cd /, umask 022, cp -P staging,
+  python3 -I compileall -f); doctor checks the cache folder and the cache's code object; check_wsl
+  refuses wsl -u/--user/--system/--set-default-user from raw text (Windows paths, Start-Process).
+- Now (8ed3ddc): verify round 25 on the raw-text check_wsl; mutants for it; doctor mutants
+  (mutdoc3.sh in the session scratchpad). Then PR body (draft: scratchpad pr-body.md; fill cases,
+  mutants, latency 4.4/33.1 ms), push, CI green, merge.
+- Next after merge: Last landed line on main, `git pull --ff-only origin main` in the main checkout,
+  `fleet install`, live check (doctor line warns "not installed"), finish #709's body with the
+  PowerShell line from docs/fleet-guard.md, report to Heph (root line for needs-you; CLAUDE.md
+  smoke recipe should say `tmux -L <name>`, bare tmux send-keys is refused).
+- Verify: `python3 -I fleet/guard/test_guard.py` (cases + sweeps, 2 min), `GUARD_MUTANT_ONLY=...
+  fleet heavy python3 -I fleet/guard/test_guard.py --mutate`, `GUARD_MUTANT_TEXTS_ONLY=1` anchor
+  check, doctor shard (`bash scripts/split-fleet-suite.sh; fleet heavy bash fleet/tests/shards/doctor.sh`).
 
 ## Last landed (12-04)
 - #388 third slice (#730): Heph is his card's hero, head to hips (tall 304 px, Split 256, else a
