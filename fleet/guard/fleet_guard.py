@@ -1166,6 +1166,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         if not free:
             built = [v for k in s.subst_words if k < len(words) for v in fold_word(segs, s, k)]
             check_tray(words + built, ctx)
+            check_wsl(words + built, ctx)
             check_claude(words, ctx, env)
             if built:
                 check_claude(built, ctx, env)
@@ -1723,6 +1724,21 @@ def check_tray(words, ctx):
                 "tray",
                 "`klepsydra-launch.sh new` is the tray's own launcher and starts a session past the worker cap. "
                 "Start a worker with: bash ~/.local/state/fleet-orchestrator/launch.sh NAME BRIEF-FILE.",
+            )
+            return
+
+
+def check_wsl(words, ctx):
+    """wsl -u/--user/--system runs a command as another user, root among them,
+    with no password: past every root-owned file the guard rests on."""
+    for i, w in enumerate(words):
+        if re.search(r"(?:^|[\\/])wsl(?:\.exe)?$", w, re.I) and any(
+            re.fullmatch(r"-u.*|--user(?:=.*)?|--system", x) for x in words[i + 1 :]
+        ):
+            ctx.deny(
+                "protected",
+                "`wsl -u/--user/--system` runs a command as another user, root included, past the guard's "
+                "root-owned files. Work as yourself in a worktree; a step that needs root is AJ's to run.",
             )
             return
 

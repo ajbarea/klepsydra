@@ -992,21 +992,33 @@ def needs_you_sweeps(g):
     return fails
 
 
+ROOT_PREFIX = (
+    "$env:WSLENV=''; C:\\Windows\\System32\\wsl.exe -u root -e /usr/bin/env -i PATH=/usr/bin:/bin "
+    "/bin/bash --noprofile --norc -euc '"
+)
+
+
 def install_doc():
-    """AJ's root install in docs/fleet-guard.md runs as root from a folder a
-    session can write (PowerShell's cwd): every python3 in it is isolated (-I),
-    and it starts in / with umask 022, so nothing in that folder is imported."""
+    """AJ's root install in docs/fleet-guard.md runs as root from PowerShell, whose
+    folder, environment (WSLENV) and PATH a session can set: it clears WSLENV,
+    names wsl.exe by its path, starts bash with an empty environment in / with
+    umask 022, installs only plain files staged with cp -P, and every python in
+    it is isolated (-I)."""
     doc = (HERE.parent.parent / "docs" / "fleet-guard.md").read_text()
-    lines = [ln for ln in doc.splitlines() if ln.startswith("wsl -u root -e bash -euc '")]
+    lines = [ln for ln in doc.splitlines() if "wsl.exe -u root -e /usr/bin/env -i" in ln and "-euc '" in ln]
     if len(lines) != 1:
         return [f"docs/fleet-guard.md: want one root install line, found {len(lines)}"]
     fails = []
-    body = lines[0].split("'", 1)[1]
+    if not lines[0].startswith(ROOT_PREFIX):
+        fails.append("the root install does not start by clearing WSLENV and running env -i bash --noprofile --norc")
+    body = lines[0].split("-euc '", 1)[1]
     if not body.startswith("cd /; umask 022; "):
         fails.append("the root install does not start with `cd /; umask 022;`")
-    for m in re.finditer(r"python3(?:\.\d+)?((?:\s+-\w+)*)", body):
+    if "cp -P $src/" not in body or "[ ! -L $f ]" not in body or re.search(r"install [^;]*\$src/", body):
+        fails.append("the root install does not install from plain files staged with cp -P")
+    for m in re.finditer(r"python[0-9.]*((?:\s+-\w+)*)", body):
         if "-I" not in m.group(1).split():
-            fails.append(f"the root install runs python3 without -I: {m.group(0)!r}")
+            fails.append(f"the root install runs python without -I: {m.group(0)!r}")
     return fails
 
 
@@ -1263,6 +1275,22 @@ ALLOWED += [
     ("python3 - <<'EOF'\np='fleet/test_ci_watch.py'; s=open(p).read().replace('import ci_watch  # noqa', 'import ci_watch')\nopen(p,'w').write(s)\nEOF", WT),
 ]
 
+# Review round 23 (#726): WSL runs a command as root with no password.
+REFUSED += [
+    ("wsl -u root id", "", "protected"),
+    ("wsl.exe -u root -e rm /etc/claude-code/managed-settings.d/50-fleet-guard.json", "", "protected"),
+    ("WSL.EXE --user root ls", "", "protected"),
+    ("wsl.exe --user=root ls", "", "protected"),
+    ("/mnt/c/Windows/System32/wsl.exe --system ls", "", "protected"),
+    ('powershell.exe -Command "wsl -u root -e id"', "", "protected"),
+    ("cmd.exe /c wsl.exe -u root id", "", "protected"),
+    ("python3 -c \"import subprocess; subprocess.run(['wsl.exe','-u','root','id'])\"", "", "protected"),
+]
+ALLOWED += [
+    ("wsl.exe -l -v; wsl.exe -e ls; powershell.exe -c Get-Date", ""),
+    ('grep -n "wsl -u root" docs/fleet-guard.md', ""),
+]
+
 # Review round 18 (#726): a human verb as a bare label, and "drop" with a fleet
 # object, end the human-step exemption.
 REFUSED += [
@@ -1449,6 +1477,8 @@ def fast_path_covers(folder):
     names = re.findall(r"[A-Za-z]+", re.sub(r"\[[^]]*\]\*?|[\^$()]", " ", g.CODE.pattern))
     fails = [f"fast path: interpreter {n} is no trigger" for n in names if not any(x in n for x in triggers)]
     fails += [f"fast path: {n} is no trigger" for n in ("gitconfig", ".config/git") if n not in triggers]
+    if "${cmd,,} != *wsl*" not in sh:
+        fails.append("fast path: wsl, in any case, is no trigger")
     cwds = re.findall(r"\$cwd != \*([^*]+)\*", sh)
     fails += [f"fast path: a cwd in {n} is no trigger" for n in ("klepsydra", ".local", ".config/git") if n not in cwds]
     return fails
@@ -1507,6 +1537,13 @@ def latency(folder, home, n=60):
 # Each mutant: (what it breaks, file, old text, new text). A mutant no case
 # turns red is a guard condition no test holds.
 MUTANTS = [
+    # Review round 23 (#726)
+    ('wsl unchecked', 'fleet_guard.py', '            check_wsl(words + built, ctx)\n', ''),
+    ('wsl by base name only', 'fleet_guard.py', 're.search(r"(?:^|[\\\\/])wsl(?:\\.exe)?$", w, re.I)', 're.search(r"^wsl(?:\\.exe)?$", w)'),
+    ('wsl -u unread', 'fleet_guard.py', 're.fullmatch(r"-u.*|--user(?:=.*)?|--system", x)', 're.fullmatch(r"--user(?:=.*)?|--system", x)'),
+    ('wsl --user= unread', 'fleet_guard.py', 're.fullmatch(r"-u.*|--user(?:=.*)?|--system", x)', 're.fullmatch(r"-u.*|--user|--system", x)'),
+    ('wsl --system unread', 'fleet_guard.py', 're.fullmatch(r"-u.*|--user(?:=.*)?|--system", x)', 're.fullmatch(r"-u.*|--user(?:=.*)?", x)'),
+    ('fast wsl unseen', 'fleet-guard.sh', '    ${cmd,,} != *wsl* &&\n', ''),
     # Review round 18 (#726)
     ('a human label is the step', 'fleet_guard.py', '    text = HUMAN_LABEL.sub(r"\\1", text)\n', ''),
     ('labels any human verb', 'fleet_guard.py', '(?:\\*\\*)?(reply|send|e-?mail)(?:\\*\\*)?\\s*:', '(?:\\*\\*)?" + HUMAN_VERBS + r"(?:\\*\\*)?\\s*:'),

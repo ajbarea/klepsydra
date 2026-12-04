@@ -913,6 +913,12 @@ acl_writes() { # PATH: whether its ACL lets someone beside the owner write
     ($1 == "user" && $2 != "") || $1 == "group" { e[NR] = $3 }
     END { for (i in e) if (e[i] ~ /w/ && (m == "" || m ~ /w/)) { f = 1 }; exit !f }'
 }
+pyc_code() { # PYC SRC: a checked-hash cache whose code object is SRC's, compiled
+  /usr/bin/python3 -I -S -c 'import marshal, sys
+d, src = open(sys.argv[1], "rb").read(), open(sys.argv[2], "rb").read()
+code = compile(src, sys.argv[2], "exec", dont_inherit=True)
+sys.exit(0 if int.from_bytes(d[4:8], "little") == 3 and marshal.loads(d[16:]) == code else 1)' "$1" "$2" 2>/dev/null
+}
 guard_check() {
   local managed=${FLEET_GUARD_MANAGED:-/etc/claude-code/managed-settings.d} lib=${FLEET_GUARD_LIB:-/usr/local/lib/fleet-guard} top topdir
   local owner=${FLEET_GUARD_OWNER:-0} above=${FLEET_GUARD_ABOVE_OWNER:-0} f src dst missing="" loose="" linked="" unread="" stale="" st o m want own
@@ -922,11 +928,13 @@ guard_check() {
     managed=/etc/claude-code/managed-settings.d lib=/usr/local/lib/fleet-guard owner=0 above=0
   fi
   # The bytecode cache the hook loads is the guard's code too: checked like its files.
-  # Its folder is checked whenever it exists, and each cache must be checked-hash
-  # (flags 3), so Python compares it with the installed source cmp ties to the checkout.
-  local caches=() c unbound=""
+  # Its folder is checked whenever it exists; the cache the hook's interpreter
+  # loads must be checked-hash and hold the installed source's own code (pyc_code).
+  local caches=() c tag unbound=""
   [[ -e $lib/__pycache__ || -L $lib/__pycache__ ]] && caches+=("cachedir:__pycache__")
-  for c in "$lib"/__pycache__/fleet_guard.*.pyc; do [[ -e $c || -L $c ]] && caches+=("cache:${c#"$lib"/}"); done
+  tag=$(/usr/bin/python3 -I -S -c 'import sys; print(sys.implementation.cache_tag)' 2>/dev/null)
+  c=__pycache__/fleet_guard.$tag.pyc
+  [[ -n $tag && ( -e $lib/$c || -L $lib/$c ) ]] && caches+=("cache:$c")
   for f in "managed:50-fleet-guard.json" "lib:fleet-guard.sh" "lib:fleet_guard.py" "${caches[@]}"; do
     src=$root/fleet/guard/${f#*:}
     if [[ ${f%%:*} == managed ]]; then dst=$managed/${f#*:}; else dst=$lib/${f#*:}; fi
@@ -934,7 +942,7 @@ guard_check() {
       [[ -d $dst || -L $dst ]] || { loose+="$dst "; continue; }
     elif [[ ${f%%:*} == cache ]]; then
       [[ -f $dst || -L $dst ]] || { loose+="$dst "; continue; }
-      [[ -L $dst || $(od -An -tu4 -j4 -N4 -- "$dst" 2>/dev/null | tr -d ' ') == 3 ]] || unbound+="$dst "
+      [[ -L $dst ]] || pyc_code "$dst" "$lib/fleet_guard.py" || unbound+="$dst "
     elif [[ ! -f $dst ]]; then missing+="$dst "; continue; fi
     # The file and every folder above it up to /: a writable one anywhere lets a
     # session rename the guard away and put its own in place.
@@ -973,7 +981,7 @@ guard_check() {
   elif [[ -n $loose ]]; then
     report FAIL "fleet guard" "not root-owned or writable by others: $(tilde "${loose% }"): a session could change it" loose="${loose% }"
   elif [[ -n $unbound ]]; then
-    report FAIL "fleet guard" "a bytecode cache the hook may load without checking it against the installed source: $(tilde "${unbound% }"): rerun the root install in docs/fleet-guard.md" unbound="${unbound% }"
+    report FAIL "fleet guard" "a bytecode cache that is not the installed source compiled checked-hash: $(tilde "${unbound% }"): rerun the root install in docs/fleet-guard.md" unbound="${unbound% }"
   elif [[ -n $missing && $missing != *50-fleet-guard.json* ]]; then
     report FAIL "fleet guard" "the managed settings entry is installed but ${missing% } is missing: the hook cannot start, so every Bash, Write and Edit call is refused: AJ's one root install in docs/fleet-guard.md" missing="${missing% }"
   elif [[ $missing == *50-fleet-guard.json* && ($missing != *fleet_guard.py* || $missing != *fleet-guard.sh*) ]]; then

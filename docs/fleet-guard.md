@@ -12,7 +12,8 @@ registered in a root-owned managed settings file. No user, project or plugin
 setting can remove a managed hook, and its deny holds in every permission mode,
 `--dangerously-skip-permissions` included
 ([hooks](https://code.claude.com/docs/en/hooks)). Sessions run as `ajbar`, so
-they cannot change the root-owned files.
+they cannot change the root-owned files, except as root through WSL
+(`wsl.exe -u root`): the guard refuses that, and #749 closes it below the text check.
 
 ## What it refuses
 
@@ -56,8 +57,7 @@ The guard holds the commands agents write to do a job. A command dressed up to
 get past it (a word spliced from a file's text or an encoding, a script written
 first, a link that renames a program, a shell fed through a redirect chain) is a
 different threat, and a text check cannot hold it: #749 moves that boundary to
-the operating system (Claude Code's sandbox, a separate agent user, root-owned
-fleet files). It also leaves config the fleet's scripts do not run from alone:
+the operating system. It also leaves config the fleet's scripts do not run from alone:
 `~/.claude/settings.json`, the systemd units and the agy and Copilot hook files.
 
 ## Speed
@@ -65,9 +65,8 @@ fleet files). It also leaves config the fleet's scripts do not run from alone:
 A call that names none of the guard's trigger words (`claude`, `tmux`,
 `needs-you`, `install`, a code interpreter, git, a program that deletes, moves,
 copies, links or kills, a `$`, glob, backtick or path) and does not stand in the
-main checkout leaves in bash alone. Every other call and every file edit runs
-the Python check. `python3 -I fleet/guard/test_guard.py --latency` measures both
-paths.
+main checkout leaves in bash alone; any other runs the Python check
+(`test_guard.py --latency` measures both).
 
 ## Install (AJ, once, as root)
 
@@ -75,7 +74,7 @@ The guard's files are root-owned, so a change to them reaches the machine only
 through this install. From Windows PowerShell:
 
 ```powershell
-wsl -u root -e bash -euc 'cd /; umask 022; src=/home/ajbar/ajsoftworks/klepsydra/fleet/guard; install -d -m 0755 -o root -g root /usr/local/lib/fleet-guard /etc/claude-code /etc/claude-code/managed-settings.d; install -m 0644 -o root -g root $src/fleet-guard.sh $src/fleet_guard.py /usr/local/lib/fleet-guard/; install -m 0644 -o root -g root $src/50-fleet-guard.json /etc/claude-code/managed-settings.d/; /usr/bin/python3 -I -m compileall -q --invalidation-mode checked-hash /usr/local/lib/fleet-guard; ls -lR /usr/local/lib/fleet-guard /etc/claude-code/managed-settings.d'
+$env:WSLENV=''; C:\Windows\System32\wsl.exe -u root -e /usr/bin/env -i PATH=/usr/bin:/bin /bin/bash --noprofile --norc -euc 'cd /; umask 022; src=/home/ajbar/ajsoftworks/klepsydra/fleet/guard; t=$(mktemp -d); cp -P $src/fleet-guard.sh $src/fleet_guard.py $src/50-fleet-guard.json $t/; for f in $t/*; do [ -f $f ] && [ ! -L $f ] || { echo not a plain file: $f; exit 1; }; done; install -d -m 0755 -o root -g root /usr/local/lib/fleet-guard /etc/claude-code /etc/claude-code/managed-settings.d; install -m 0644 -o root -g root $t/fleet-guard.sh $t/fleet_guard.py /usr/local/lib/fleet-guard/; install -m 0644 -o root -g root $t/50-fleet-guard.json /etc/claude-code/managed-settings.d/; rm -r $t; /usr/bin/python3 -I -m compileall -f -q --invalidation-mode checked-hash /usr/local/lib/fleet-guard; ls -lR /usr/local/lib/fleet-guard /etc/claude-code/managed-settings.d'
 ```
 
 It copies three files from the main checkout, the managed entry into the
@@ -91,7 +90,7 @@ The managed entry runs the guard as `env -i PATH=/usr/bin:/bin /bin/bash
 session sets (`BASH_ENV`, `PATH`) reaches it, with `onFailure: "block"`: a
 guard that crashes or times out refuses the call.
 
-To remove it: `wsl -u root -e rm -r /usr/local/lib/fleet-guard /etc/claude-code/managed-settings.d/50-fleet-guard.json`.
+To remove it: `$env:WSLENV=''; C:\Windows\System32\wsl.exe -u root -e /usr/bin/rm -r /usr/local/lib/fleet-guard /etc/claude-code/managed-settings.d/50-fleet-guard.json`.
 
 ## Why allowManagedHooksOnly stays off
 
