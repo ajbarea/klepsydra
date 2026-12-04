@@ -101,8 +101,6 @@ jobs:
         run: make test-keepalive
       - name: Worker cap tests
         run: make test-cap FLEET_HEAVY_HELD=1
-      - name: Fleet guard tests
-        run: make test-guard
       - name: Heavy lock release tests
         run: make test-heavy-lock FLEET_HEAVY_HELD=1
       - name: Memory slice tests
@@ -281,11 +279,29 @@ jobs:
           bash scripts/split-fleet-suite.sh
           bash "fleet/tests/shards/$AREA.sh"
 
+  # The fleet guard (#709): its cases, five differential seeds, every mutant and the
+  # superset sweep, in a job of its own (the mutants alone outgrew the suites' 30 minutes).
+  guard:
+    name: Fleet guard tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Set Git's default branch name
+        run: git config --global init.defaultBranch main
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Cases, differential, mutants, superset
+        env:
+          GUARD_MUTANT_JOBS: '4'
+        run: make test-guard
+
   # Branch protection requires this check by name: it passes only when every half did.
   # always(), not !cancelled(): a skipped job reports success, even as a required check.
   gate:
     name: Gauge logic + statusLine hook
-    needs: [test, fleet, shards, fleet-shard]
+    needs: [test, guard, fleet, shards, fleet-shard]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -293,6 +309,7 @@ jobs:
       - name: Every half passed
         env:
           SUITES: ${{ needs.test.result }}
+          GUARD: ${{ needs.guard.result }}
           FLEET: ${{ needs.fleet.result }}
           PICK: ${{ needs.shards.result }}
           SHARDS: ${{ needs.fleet-shard.result }}
@@ -302,8 +319,8 @@ jobs:
           # A pull request runs the shards instead of the whole suite, so there it is skipped,
           # unless ci:full asked for the whole suite too.
           want_fleet=success; [[ $IS_PR == true && $FULL != true ]] && want_fleet=skipped
-          if [[ $SUITES != success || $FLEET != "$want_fleet" || $PICK != success || $SHARDS != success ]]; then
-            echo "::error::other suites: $SUITES; whole fleet suite: $FLEET (want $want_fleet); shard pick: $PICK; fleet shards: $SHARDS"
+          if [[ $SUITES != success || $GUARD != success || $FLEET != "$want_fleet" || $PICK != success || $SHARDS != success ]]; then
+            echo "::error::other suites: $SUITES; fleet guard: $GUARD; whole fleet suite: $FLEET (want $want_fleet); shard pick: $PICK; fleet shards: $SHARDS"
             exit 1
           fi
 

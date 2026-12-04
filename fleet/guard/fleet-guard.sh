@@ -43,7 +43,9 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
   # expansion, substitution, glob, brace or ~; an escape it must decode (\u, an
   # escaped backslash: cla\<newline>ude is claude); a . or .. path or a bare /
   # or /home; and a call standing where a relative path can name a protected
-  # file (the checkout, the state folder, ~/.local/bin, ~/.claude).
+  # file (the main checkout outside its worktrees, the state folder,
+  # ~/.local/bin, git's config folder); a word that is, or passes through, a
+  # link (a link's text names nothing the check can see).
   words='(^|[^A-Za-z0-9_.-])(rm|rmdir|mv|cp|ln|chmod|chown|chgrp|rsync|tar|unzip|patch|install|find|truncate|shred|unlink|dd|xargs|parallel|cpio|git|t|popd|OLDPWD|kill|pkill|killall|killall5|skill|fuser)([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_])cd[[:space:]]+-([^A-Za-z0-9_]|$)'
   dots='(^|[^A-Za-z0-9_-])\.\.?([^A-Za-z0-9_]|$)'
   wide='(^|[[:space:];&|()<>])/(home(/[^/[:space:];&|()<>]*)?)?/?([[:space:];&|()<>]|$)'
@@ -51,11 +53,20 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
     $cmd != *respawn* && $cmd != *klepsydra* && $cmd != *python* && $cmd != *node* && $cmd != *perl* && $cmd != *ruby* &&
     $cmd != *deno* && $cmd != *bun* && $cmd != *php* && $cmd != *lua* && $cmd != *tclsh* && $cmd != *Rscript* &&
     $cmd != *awk* && $cmd != *gitconfig* && $cmd != *.config/git* &&
-    $cmd != *needs-you* && $cmd != *.local* && $cmd != *[*?[\{~\$\`]* &&
+    $cmd != *needs-you* && $cmd != *.local* && $cmd != *install* && $cmd != *GUARD_MODULE* && $cmd != *[*?[\{~\$\`]* &&
     ! $cmd =~ $words && ! $cmd =~ $dots && ! $cmd =~ $wide &&
     $raw != *'\u'* && $raw != *"\\\\"* &&
-    $cwd != *klepsydra* && $cwd != *.local* && $cwd != *.claude* && $cwd != *.config/git* ]]; then
-    exit 0
+    ($cwd != *klepsydra* || ($cwd == */klepsydra/.claude/worktrees/?* && $cwd != */.. && $cwd != */../*)) &&
+    $cwd != *.local* && $cwd != *.config/git* && $cwd == /* ]]; then
+    set -f
+    for w in ${cmd//[;&|()<>=:,]/ }; do
+      if [[ $w == /* ]]; then p=$w stop=; else p=$cwd/$w stop=$cwd; fi
+      while [[ -n $p && $p != "$stop" ]]; do
+        [[ -L $p ]] && break 2
+        p=${p%/*}
+      done
+    done
+    [[ -n ${p:-} && $p != "${stop:-}" ]] || exit 0
   fi
 fi
 # -W ignore -B: an interpreter warning or a bytecode write never reaches the

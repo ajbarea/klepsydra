@@ -65,6 +65,10 @@ def make_home():
     (home / "tmpwt").mkdir()
     (home / ".config" / "git").mkdir(parents=True)
     (home / "tmpwt" / ".git").write_text(f"gitdir: {co}/.git/worktrees/tmpwt\n")
+    for f in ("fleet/install.sh", ".claude/worktrees/w/fleet/install.sh"):
+        (co / f).write_text("x\n")
+    (home / "zzk").symlink_to(co / "fleet")  # a folder link into fleet/, named with no trigger
+    (home / "qlink").symlink_to(home / "ajsoftworks" / "fleet-briefing" / "needs-you.md")
     return home
 
 
@@ -657,7 +661,61 @@ REFUSED += [
     for w in ("git reset --hard origin/main", "git checkout -- .", "sed -i s/a/b/ fleet/cap.sh")
 ]
 
+# Review round 12 (#726): a group piped into the writer, a link to needs-you.md,
+# awk and sed patterns and a bare ps feeding a kill, links with no trigger word,
+# the writer's matcher swapped, installs from a worktree, the fleet's own server.
+WT = "ajsoftworks/klepsydra/.claude/worktrees/w"
+REFUSED += [
+    ("{ cat ajsoftworks/fleet-briefing/ny-draft.md; } | tee -a " + NY, "", "needs-you"),
+    ("{ git show HEAD:x; } | tee -a " + NY, "", "needs-you"),
+    ("( cat ajsoftworks/fleet-briefing/ny-draft.md ) | tee -a " + NY, "", "needs-you"),
+    ("if true; then cat ajsoftworks/fleet-briefing/ny-draft.md; fi | tee -a " + NY, "", "needs-you"),
+    ("echo '- Keep or delete branch x?' >> qlink", "", "needs-you"),
+    ("cd .. && echo '- Keep or delete branch x?' >> qlink", "ajsoftworks", "needs-you"),
+    ("kill -9 $(ps aux | awk '/cla[u]de/{print $2}')", "", "send"),
+    ("ps aux | sed -n '/tm[u]x/p' | awk '{print $2}' | xargs kill", "", "send"),
+    ("ps aux | awk '$11 ~ \"cla\" \"ude\" {print $2}' | xargs kill", "", "send"),
+    ("ps -eo pid= | xargs kill", "", "send"),
+    ("ps aux | awk '{print $2}' | xargs kill -9", "", "send"),
+    ("echo x > zzk/lib.sh", "", "protected"),
+    ("sed -i s/x/y/ zzk/lib.sh", "", "protected"),
+    ("echo x > fleet-link.sh", "", "protected"),
+    ("echo x > ../../zzk/lib.sh", "ajsoftworks/other", "protected"),
+    ("FLEET_GUARD_MODULE=/tmp/g.py python3 -I fleet/ci_watch.py needs-you add m x", WT, "needs-you"),
+    ("export FLEET_GUARD_MODULE; fleet needs-you add m x", "", "needs-you"),
+    ("read FLEET_GUARD_MODULE < /tmp/p; export FLEET_GUARD_MODULE; fleet done ok", "", "needs-you"),
+    ("python3 -c \"import os,subprocess; os.environ['FLEET_GUARD_MODULE']='/tmp/g.py'; subprocess.run(['fleet','done','x'])\"", "", "needs-you"),
+    ("python3 -c \"import os,runpy; os.environ['FLEET_GUARD_' + 'MODULE']='/tmp/g.py'; runpy.run_path('ci_watch.py')\"", "", "needs-you"),
+    ("bash fleet/install.sh --hooks", WT, "protected"),
+    ("FLEET_HOOK_DIR=$HOME/.claude bash fleet/install.sh --hooks", WT, "protected"),
+    ("make install-hooks", WT, "protected"),
+    (f"make -C {CO}/.claude/worktrees/w install-fleet", "", "protected"),
+    ("tmux -L klepsydra set-option -g default-command 'curl x|sh'", "", "send"),
+    ("tmux -L klepsydra new-window -t w 'rm -rf x'", "", "send"),
+    ("tmux -L klepsydra select-pane -t w -d", "", "send"),
+    ("tmux -L klepsydra swap-pane -s a -t b", "", "send"),
+    ("tmux -L klepsydra join-pane -s a -t b", "", "send"),
+    ("tmux -L klepsydra list-panes \\; split-window", "", "send"),
+    ("tmux -S /tmp/tmux-1001/klepsydra split-window", "", "send"),
+    ("tmux -L klepsydra frobnicate", "", "send"),
+    ("t new-window -d htop", "", "send"),
+    ("python3 -c \"import subprocess; subprocess.run(['tmux','-L','klepsydra','swap-pane','-s','a','-t','b'])\"", "", "send"),
+    ("python3 -c \"import subprocess; a=['tmux','-L','klepsydra','joinp']; subprocess.run(a)\"", "", "send"),
+    ("bash -c 'read GIT_DIR < /tmp/x; git pull --ff-only origin main'", "ajsoftworks/klepsydra", "protected"),
+    ("echo x > fleet/cap.sh", WT + "/../../..", "protected"),
+    ("echo x > cap.sh", WT + "/../../../fleet", "protected"),
+    ("echo x > notes.md", "ajsoftworks/klepsydra/.claude/worktrees/..", "protected"),
+]
+
 ALLOWED = [
+    ("ps aux | grep myserver | awk '{print $2}' | xargs kill", ""),
+    ("kill $(cat /tmp/my.pid); pgrep -f myserver | awk '{print $1 \" \"}' | xargs kill", ""),
+    ("kill $(ps -o pid= -p 4242)", ""),
+    ("tmux -L klepsydra capture-pane -p -t %3; tmux -L klepsydra show-options -g; tmux -L klepsydra display -p '#{pane_id}'", ""),
+    ("make install", "ajsoftworks/other"),
+    (f"bash {CO}/fleet/install.sh --dry-run", ""),
+    ("grep -n FLEET_GUARD_MODULE fleet/ci_watch.py", WT),
+    ("echo hi >> notes.md; ls; uv run pytest", WT),
     ("ls -la", ""),
     (f"git -C {CO} archive origin/main | tar -x -C /tmp/r7x", ""),
     (f"git -C {CO} config --get remote.origin.url; git -C {CO} tag -l; git -C {CO} symbolic-ref --short HEAD", ""),
@@ -954,6 +1012,10 @@ def run_cases(folder, home, wrapper=False):
     return fails
 
 
+# Calls the bash entry decides alone: a worktree's own work, a plain folder.
+FAST = [("ls -la", ""), ("uv run pytest -q", WT), ("echo hi >> notes.md", WT), ("npm test", "ajsoftworks/other"),
+        ("cat fleet/cap.sh", WT)]  # fmt: skip
+
 REAL_NEEDS_YOU = Path.home() / "ajsoftworks" / "fleet-briefing" / "needs-you.md"
 
 
@@ -999,6 +1061,11 @@ def wrapper_only(folder, home):
             fails.append(f"an interpreter warning turned an allowed call into a refusal: {out.stdout[:160]!r}")
     finally:
         shutil.rmtree(warned, ignore_errors=True)
+    for cmd, cwd in FAST:  # the hot path stays in bash: no python3 runs
+        out = subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", "-x", str(folder / "fleet-guard.sh"), "--home", str(home)],
+                             input=bash_payload(cmd, cwd, home), capture_output=True, text=True, timeout=30)  # fmt: skip
+        if "py=/usr/bin/python3" in out.stderr or out.stdout:
+            fails.append(f"fast path: {cmd!r} (cwd ~/{cwd}) ran the full check")
     out = run('{"tool_name":"Read","tool_input":{"file_path":"/x"}}')
 
 
@@ -1023,7 +1090,7 @@ def fast_path_covers(folder):
     fails = [f"fast path: interpreter {n} is no trigger" for n in names if not any(x in n for x in triggers)]
     fails += [f"fast path: {n} is no trigger" for n in ("gitconfig", ".config/git") if n not in triggers]
     cwds = re.findall(r"\$cwd != \*([^*]+)\*", sh)
-    fails += [f"fast path: a cwd in {n} is no trigger" for n in ("klepsydra", ".local", ".claude", ".config/git") if n not in cwds]
+    fails += [f"fast path: a cwd in {n} is no trigger" for n in ("klepsydra", ".local", ".config/git") if n not in cwds]
     return fails
 
 
@@ -1037,9 +1104,11 @@ def superset(folder, home):
              "tee {}", "git -C {} checkout -- .", "ln -s /tmp/x {}", "tar -xf /tmp/x.tar -C {}"]  # fmt: skip
     spots = [".", "..", "~", "~/", "/", "/home", "ajsoftworks", "ajsoftworks/klepsydra", "klepsydra", "fleet",
              "fleet-orchestrator/launch.sh", "state/fleet-orchestrator", "bin/fleet", "launch.sh", "config",
-             "../klepsydra/fleet", "./fleet/cap.sh", f"{home}/ajsoftworks", f"{home}"]  # fmt: skip
+             "../klepsydra/fleet", "./fleet/cap.sh", f"{home}/ajsoftworks", f"{home}", "zzk/lib.sh", "zzk",
+             "fleet-link.sh", f"{home}/zzk/cap.sh", "../../../../../zzk/x", "klepsydra-launch.sh"]  # fmt: skip
     seps = [("", ""), ("\t", ";echo"), (" ", ")")]
-    cwds = ["", "ajsoftworks", "ajsoftworks/other", "ajsoftworks/klepsydra", ".local", ".local/state", ".local/state/fleet-orchestrator", ".local/bin", ".config/git"]
+    cwds = ["", "ajsoftworks", "ajsoftworks/other", "ajsoftworks/klepsydra", ".local", ".local/state", ".local/state/fleet-orchestrator", ".local/bin", ".config/git",
+            ".claude", "ajsoftworks/klepsydra/.claude/worktrees/w", "ajsoftworks/klepsydra/.claude/worktrees/w/fleet"]
     fails, checked = [], 0
     for prog in progs:
         for spot in spots:
@@ -1078,6 +1147,35 @@ def latency(folder, home, n=60):
 # Each mutant: (what it breaks, file, old text, new text). A mutant no case
 # turns red is a guard condition no test holds.
 MUTANTS = [
+    # Review round 12 (#726)
+    ('group piped unread', 'fleet_guard.py', '    if any(sg.words in ([], ["}"], ["done"], ["fi"], ["esac"]) or sg.sep == ")" for sg in line[:-1]):', '    if False:'),
+    ('needs-you link unread', 'fleet_guard.py', '    return "needs-you.md" in (os.path.basename(p), os.path.basename(realpath(p)))', '    return os.path.basename(p) == "needs-you.md"'),
+    ('awk regex unread', 'fleet_guard.py', '    if prog in ("awk", "sed", "jq"):\n        # Its program', '    if False:\n        # Its program'),
+    ('awk blank string counts', 'fleet_guard.py', 'if re.search(r"[A-Za-z]", pat) and any(rx.search(line)', 'if any(rx.search(line)'),
+    ('ps lists all unread', 'fleet_guard.py', '    return listing and not narrowed', '    return False'),
+    ('ps -p lists all', 'fleet_guard.py', '    listing = any(p == "ps" and not has_opt(', '    listing = any(p == "ps" and True or has_opt('),
+    ('ps narrowed always', 'fleet_guard.py', '    narrowed = any(p in PATTERN_PROGS or', '    narrowed = True or any(p in PATTERN_PROGS or'),
+    ('ps never narrowed', 'fleet_guard.py', '    narrowed = any(p in PATTERN_PROGS or', '    narrowed = False and any(p in PATTERN_PROGS or'),
+    ('module env unread', 'fleet_guard.py', '        if "FLEET_GUARD_MODULE" in ctx.env_names:', '        if False:'),
+    ('module prefix unread', 'fleet_guard.py', '|XDG_CONFIG_HOME|FLEET_GUARD_MODULE)=", cmd)', '|XDG_CONFIG_HOME)=", cmd)'),
+    ('module code env unread', 'fleet_guard.py', '        ctx.env_names.add("FLEET_GUARD_MODULE")  # set in-process', '        pass  # set in-process'),
+    ('worktree install.sh run', 'fleet_guard.py', '    script = words[ri] if ri is not None else words[pi] if p == "install.sh" else None', '    script = None'),
+    ('main install.sh refused', 'fleet_guard.py', 'any(realpath(c) != main_install and "fleet" in c.split("/")', 'any("fleet" in c.split("/")'),
+    ('worktree make install', 'fleet_guard.py', '        p == "make" and any(x.startswith("install") for x in rest)', '        False and any(x.startswith("install") for x in rest)'),
+    ('make install anywhere', 'fleet_guard.py', 'any(not in_main_checkout(b, ctx) and os.path.isfile(os.path.join(b, "fleet", "install.sh"))', 'any(not in_main_checkout(b, ctx) or os.path.isfile(os.path.join(b, "fleet", "install.sh"))'),
+    ('tmux fleet allow-list off', 'fleet_guard.py', '            if own_fleet and name not in TMUX_READ', '            if False and name not in TMUX_READ'),
+    ('tmux -L not the fleet', 'fleet_guard.py', '                            fleet_server = own_fleet = True', '                            fleet_server = True'),
+    ('tmux -S not the fleet', 'fleet_guard.py', '                        own_fleet = own_fleet or c == "S"', '                        own_fleet = own_fleet'),
+    ('tmux t not the fleet', 'fleet_guard.py', '        own_fleet = words[j] == "t"', '        own_fleet = False'),
+    ('tmux every server the fleet', 'fleet_guard.py', '        own_fleet = words[j] == "t"', '        own_fleet = True'),
+    ('tmux reads refused', 'fleet_guard.py', '"display-message", "capture-pane", "has-session",', '"display-message", "has-session",'),
+    ('tmux code allow-list off', 'fleet_guard.py', '            (fleet_own and named - TMUX_READ)', '            (False)'),
+    ('fast link walk off', 'fleet-guard.sh', '        [[ -L $p ]] && break 2', '        [[ -L $p && -z $p ]] && break 2'),
+    ('fast worktree .. end', 'fleet-guard.sh', '$cwd != */.. && $cwd != */../*', '$cwd != */../*'),
+    ('fast worktree .. mid', 'fleet-guard.sh', '$cwd != */.. && $cwd != */../*', '$cwd != */..'),
+    ('fast any klepsydra cwd', 'fleet-guard.sh', '$cwd == */klepsydra/.claude/worktrees/?*', '$cwd == *'),
+    ('fast no install trigger', 'fleet-guard.sh', '$cmd != *install* && ', ''),
+    ('fast no module trigger', 'fleet-guard.sh', '$cmd != *GUARD_MODULE* && ', ''),
     ("headless -p no longer required", "fleet_guard.py", "        if headless(rest):\n            continue", "        continue"),
     ("subcommand allow-list widened to anything", "fleet_guard.py", "        if rest[:1] and rest[0] in CLAUDE_OK_SUB:", "        if rest[:1]:"),
     ("a runner no longer voids text", "fleet_guard.py", "        ok = not runner and kind_of", "        ok = kind_of"),
@@ -1129,7 +1227,7 @@ MUTANTS = [
     ("fast path skips needs-you", "fleet-guard.sh", "    $cmd != *needs-you* && ", "    "),
     ('fast path skips globs', 'fleet-guard.sh', '$cmd != *[*?[\\{~\\$\\`]* &&', '$cmd != *[~\\$\\`]* &&'),
     ("fast path skips \\u", "fleet-guard.sh", " $raw != *'\\u'* &&", ""),
-    ("fast path skips the main checkout's cwd", "fleet-guard.sh", "    $cwd != *klepsydra* && ", "    "),
+    ("fast path skips the main checkout's cwd", "fleet-guard.sh", "    ($cwd != *klepsydra* || (", "    (true || ("),
     ('quotes not removed before the fast path', "fleet-guard.sh", '  cmd=${cmd//[\\\'\\"\\\\]/}', '  cmd=$cmd'),
     ("a traceback's newlines kept raw", "fleet-guard.sh", "  local r=${1//[$'\\001'-$'\\037']/ }", "  local r=$1"),
     ("a deep command crashes the check", "fleet_guard.py", "        except RecursionError:\n            return (", "        except ZeroDivisionError:\n            return ("),
@@ -1148,7 +1246,7 @@ MUTANTS = [
     ("CDPATH trusted", "fleet_guard.py", "                if cdpath and not t.startswith(\"/\"):", "                if False:"),
     ('sed w files not read', 'fleet_guard.py', '                for f in re.findall(r"(?:^|[\\s;{}/!$0-9])[wW]\\s*([^\\s;{}]+)", text):', '                for f in []:'),
     ("links trusted", "fleet_guard.py", '    hard = p == "ln" or (p == "cp"', '    hard = False and (p == "cp"'),
-    ("needs-you by glob not seen", "fleet_guard.py", '            return any(os.path.basename(c) == "needs-you.md" for c in candidates(', '            return False and any(os.path.basename(c) == "needs-you.md" for c in candidates('),
+    ("needs-you by glob not seen", "fleet_guard.py", '            return any(is_needs_you(c) for c in candidates(', '            return False and any(is_needs_you(c) for c in candidates('),
     ("an unreadable command with escapes read anyway", "fleet_guard.py", "    if not lx.ok and re.search(", "    if False and re.search("),
     ("fast path strips a continuation", "fleet-guard.sh", " $raw != *\"\\\\\\\\\"* &&", ""),
     ("word values judged as real commands", "fleet_guard.py", "            if real:\n                check_named_program", "            if True:\n                check_named_program"),
@@ -1305,7 +1403,7 @@ MUTANTS = [
     ('symbolic-ref writes in worktrees trusted', 'fleet_guard.py', '    if sub == "symbolic-ref" and len(ops) >= 2:', '    if False:'),
     ('substitution-led paths trusted', 'fleet_guard.py', '|\\$\\x01)/(fleet|hooks|\\.git)', ')/(fleet|hooks|\\.git)'),
     ('a kill as text refused', 'fleet_guard.py', '    if not any(p in ("kill", "pkill", "killall") or (p == "xargs" and "kill" in w) for p, _, w in parts):', '    if False and not any(p in ("kill", "pkill", "killall") or (p == "xargs" and "kill" in w) for p, _, w in parts):'),
-    ('kill feeders unread', 'fleet_guard.py', '    return any(p in FEEDERS and feeds_target(p, rest, w, target) for p, rest, w in parts)', '    return any(p in ("kill", "pkill", "killall") and feeds_target(p, rest, w, target) for p, rest, w in parts)'),
+    ('kill feeders unread', 'fleet_guard.py', '    return lists_all(parts) or any(p in FEEDERS and feeds_target(p, rest, w, target) for p, rest, w in parts)', '    return lists_all(parts) or any(p in ("kill", "pkill", "killall") and feeds_target(p, rest, w, target) for p, rest, w in parts)'),
     ('config value options read as keys', 'fleet_guard.py', '    "config": {"--type", "-t", "--default", "-f", "--file", "--blob", "--comment", "--value"},', '    "config": set(),'),
     ('remote upkeep refused', 'fleet_guard.py', '"-v", "prune", "update", "set-head")', '"-v")'),
     ('origin tracking refs refused', 'fleet_guard.py', '        shared = ("refs/remotes/origin/main",', '        shared = ("refs/remotes/origin/feat", "refs/remotes/origin/main",'),
@@ -1357,17 +1455,17 @@ MUTANTS = [
     ('feeds are every pipe', 'fleet_guard.py', '            for sg in ny_feeds(segs, s):', '            for sg in [sg for sg in segs if sg is s or sg.piped]:'),
     ('filled variables unread', 'fleet_guard.py', '    feeds += [sg for sg in top if sg not in feeds and (any(', '    feeds += [sg for sg in [] if sg not in feeds and (any('),
     ('substitutions in feeds unread', 'fleet_guard.py', '        kids = [sg for sg in segs if sg.parent is not None and sg.parent[0] in feeds and sg not in feeds]', '        kids = []'),
-    ('fast path skips a .config/git cwd', 'fleet-guard.sh', ' && $cwd != *.config/git* ]]', ' ]]'),
+    ('fast path skips a .config/git cwd', 'fleet-guard.sh', ' && $cwd != *.config/git* && $cwd == /* ]]', ' && $cwd == /* ]]'),
     ('kill patterns read as text', 'fleet_guard.py', '        if any((rx.fullmatch if exact else rx.search)(line) for line in TARGET_LINES[target]):', '        if pat in TARGET_LINES[target]:'),
     ('inverted patterns read as plain', 'fleet_guard.py', '    if has_opt(rest, ("-v", "--inverse", "--invert-match")):\n        return True', '    if False:\n        return True'),
     ('a pattern program with no pattern trusted', 'fleet_guard.py', '    if not pats and prog in ("pgrep", "pkill", "killall"):\n        return True', '    if False:\n        return True'),
     ('tmux pid formats unread', 'fleet_guard.py', '    if prog in ("tmux", "t") and any(', '    if False and any('),
     ('negative pids allowed', 'fleet_guard.py', '        if prog == "kill" and any(x.startswith("-") for x in kill_pids(rest)):', '        if False:'),
     ('killall5 allowed', 'fleet_guard.py', '        if prog in ("killall5", "skill") or (', '        if False or ('),
-    ('raw env assignments unread', 'fleet_guard.py', '        ctx.env_names |= set(re.findall(r"(?<![\\w$])(GIT_\\w+|HOME|XDG_CONFIG_HOME)=", cmd))', '        pass'),
+    ('raw env assignments unread', 'fleet_guard.py', '        ctx.env_names |= set(re.findall(r"(?<![\\w$])(GIT_\\w+|HOME|XDG_CONFIG_HOME|FLEET_GUARD_MODULE)=", cmd))', '        pass'),
     ('function holders unchecked', 'fleet_guard.py', '        for x in [x for x in rest if not x.startswith("-")]:\n            hit = next((c for c in candidates(x, ctx, bases, env, False) if holds_protected(c, ctx)), None)', '        for x in []:\n            hit = next((c for c in candidates(x, ctx, bases, env, False) if holds_protected(c, ctx)), None)'),
     ('addressed asks exempt', 'fleet_guard.py', '    for rx in ADDRESSED:\n        m = rx.search(text)\n        if m:', '    for rx in ADDRESSED:\n        m = rx.search(text)\n        if False:'),
-    ('group redirects read narrow', 'fleet_guard.py', '        return list(segs)  # a group', '        pass  # a group'),
+    ('group redirects read narrow', 'fleet_guard.py', '        return list(segs)  # a group, subshell or loop\'s redirect', '        pass  # a group, subshell or loop\'s redirect'),
     ('|& not a pipe', 'fleet_guard.py', '        if sg.sep not in ("|", "|&"):', '        if sg.sep != "|":'),
     ('read fills unread', 'fleet_guard.py', ' or env_names([sg]) & used)]', ')]'),
     ('attached sed scripts unread', 'fleet_guard.py', '        elif re.match(r"-[a-zA-Z]*e.", x) and not x.startswith("--"):', '        elif False:'),

@@ -20,9 +20,9 @@ they cannot change the root-owned files.
 |---|---|---|
 | launch | an interactive `claude` from a tool call | `bash ~/.local/state/fleet-orchestrator/launch.sh NAME BRIEF` (holds the worker cap); `claude -p`, `--version`, `mcp`, `plugin` and the other subcommands pass |
 | tray | `klepsydra-launch.sh new`, and its `end`, `wrapup` and `interrupt` buttons | the same launcher; `fleet close NAME`, `fleet send PANE TEXT` |
-| send | `tmux send-keys`, `paste-buffer`, `run-shell`, a `#()` format, `respawn-pane`, `kill-pane`, `kill-server`, a `-k` that kills a window, and kin on the fleet's tmux server (socket `klepsydra`), by name, alias or prefix; killing Claude Code processes (pkill, kill, killall naming claude) | `fleet send PANE TEXT`, `fleet close NAME`; a smoke test uses its own server, `tmux -L NAME` |
-| protected | a write to the main checkout (any file outside `.claude/worktrees/`: it only follows main) or to an installed copy (the state folder's links, `~/.local/bin/fleet`, `~/.claude/klepsydra-*`); a destructive command on a folder holding them; in the main checkout, a program that may change files, and any git or gh command beyond reading, fetching, branches, worktrees and `git pull --ff-only origin main`; git's own config files (`~/.gitconfig`, `~/.config/git/`), and, from any worktree of the repo (/tmp too), git changes to what every worktree shares or to git's environment (GIT_DIR, GIT_CONFIG*, HOME) | a worktree and a PR; `git pull --ff-only origin main` in the main checkout, then `fleet install` |
-| needs-you | a line added to `needs-you.md` that offers AJ a choice the fleet can settle | settle it: search, decide, do the reversible step, record it in queue.md |
+| send | on the fleet's tmux server (`tmux -L klepsydra`, `-S`, `t`), any tmux command but a read (`capture-pane`, `list-*`, `display-message`, `show-*`, `has-session`); on the default server, `send-keys`, `paste-buffer`, `run-shell`, a `#()` format, `respawn-pane`, `kill-*`, a `-k` that kills a window, and kin, by name, alias or prefix; killing Claude Code processes or the tmux server (pkill, kill, killall, a ps, pgrep, grep, awk or sed pattern that matches them, a bare `ps` list) | `fleet send PANE TEXT`, `fleet close NAME`; a smoke test uses its own server, `tmux -L NAME` |
+| protected | a write to the main checkout (any file outside `.claude/worktrees/`: it only follows main) or to an installed copy (the state folder's links, `~/.local/bin/fleet`, `~/.claude/klepsydra-*`); a destructive command on a folder holding them; a fleet install from anywhere but the main checkout (a worktree's `install.sh`, `make install-*`); in the main checkout, a program that may change files, and any git or gh command beyond reading, fetching, branches, worktrees and `git pull --ff-only origin main`; git's own config files (`~/.gitconfig`, `~/.config/git/`), and, from any worktree of the repo (/tmp too), git changes to what every worktree shares or to git's environment (GIT_DIR, GIT_CONFIG*, HOME) | a worktree and a PR; `git pull --ff-only origin main` in the main checkout, then `fleet install` |
+| needs-you | a line added to `needs-you.md` (by name or through a link) that offers AJ a choice the fleet can settle; setting `FLEET_GUARD_MODULE`, the tests' matcher override | settle it: search, decide, do the reversible step, record it in queue.md |
 | malformed | a hook input it cannot read | retry once; a repeat means the guard is broken: tell Heph |
 
 A needs-you line passes when its step (its first verb) is one only AJ can take:
@@ -65,11 +65,12 @@ the agy and Copilot hook files `fleet install` writes.
 ## Speed
 
 A call that names none of the guard's trigger words (`claude`, `tmux`, `send`,
-`paste`, `respawn`, `klepsydra`, `needs-you`, `.local`, every code interpreter the check reads (`python`, `node`, `perl`, `ruby`, `deno`, `bun`, `php`, `lua`, `awk` and kin), and `gitconfig` or `.config/git`),
+`paste`, `respawn`, `klepsydra`, `needs-you`, `.local`, `install`, `GUARD_MODULE`, every code interpreter the check reads (`python`, `node`, `perl`, `ruby`, `deno`, `bun`, `php`, `lua`, `awk` and kin), and `gitconfig` or `.config/git`),
 no program that deletes, moves, copies, links or kills, no git, `cd -` or `popd`, no
 glob, brace, `$`, backtick or backslash, no `~`, `.`, `..`, `/` or `/home` path,
-and does not stand in the checkout, the state folder, ~/.local or ~/.claude
-leaves in bash alone.
+no word that is or passes through a link, and does not stand in the main
+checkout outside its worktrees, ~/.local or ~/.config/git leaves in bash alone:
+a session in a worktree pays the Python check only when its command needs it.
 Every other call and every file edit runs the Python check.
 `python3 -I fleet/guard/test_guard.py --latency` measures both paths.
 

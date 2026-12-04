@@ -908,7 +908,7 @@ fi
 # AJ's root install, docs/fleet-guard.md).
 guard_check() {
   local managed=${FLEET_GUARD_MANAGED:-/etc/claude-code/managed-settings.d} lib=${FLEET_GUARD_LIB:-/usr/local/lib/fleet-guard} top topdir
-  local owner=${FLEET_GUARD_OWNER:-0} f src dst missing="" loose="" stale="" st o m want own
+  local owner=${FLEET_GUARD_OWNER:-0} f src dst missing="" loose="" linked="" unread="" stale="" st o m want own
   for f in "managed:50-fleet-guard.json" "lib:fleet-guard.sh" "lib:fleet_guard.py"; do
     src=$root/fleet/guard/${f#*:}
     if [[ ${f%%:*} == managed ]]; then dst=$managed/${f#*:}; else dst=$lib/${f#*:}; fi
@@ -916,11 +916,14 @@ guard_check() {
     # The file and every folder above it up to /: a writable one anywhere lets a
     # session rename the guard away and put its own in place.
     # A link could point outside root's folders: the guard's files are plain files.
-    [[ -L $dst ]] && { [[ " $loose " == *" $dst "* ]] || loose+="$dst "; }
+    [[ -L $dst ]] && linked+="$dst "
     st=$(readlink -f -- "$dst"); top=$st; topdir=$(readlink -f -- "${dst%/*}")
     while :; do
       # owner uid, then the mode's group and other digits (padded): neither may write.
+      o="" m=""
       read -r o m < <(stat -L -c '%u %a' -- "$st" 2>/dev/null)
+      # A folder doctor cannot stat: its owner and mode are unknown, not loose.
+      [[ -n $o ]] || { [[ " $unread " == *" $st "* ]] || unread+="$st "; }
       # An ACL (ls shows a +) can grant a write the mode bits do not show.
       [[ $(ls -ld -- "$st" 2>/dev/null) == ??????????+* ]] && { [[ " $loose " == *" $st "* ]] || loose+="$st "; }
       m=000$m
@@ -928,7 +931,7 @@ guard_check() {
       if (( own )); then want=$owner; else want=${FLEET_GUARD_ABOVE_OWNER:-0}; fi
       # Above the guard's own folder, a sticky one (/tmp) lets no one rename
       # another's entry; the guard's files and folder get no such pass.
-      [[ ($o == "$want" || ($o == 0 && own -eq 0)) &&
+      [[ (-z $o || $o == "$want" || ($o == 0 && own -eq 0)) &&
         ( (own -eq 0 && ${m: -4:1} == [1357]) || (${m: -2:1} != [2367] && ${m: -1} != [2367]) ) ]] ||
         [[ " $loose " == *" $st "* ]] || loose+="$st "
       [[ $st == / || -z $st ]] && break
@@ -938,8 +941,12 @@ guard_check() {
   done
   if [[ -n $missing ]]; then
     report warn "fleet guard" "not installed (${missing% }): AJ's one root install in docs/fleet-guard.md" missing="${missing% }"
+  elif [[ -n $linked ]]; then
+    report FAIL "fleet guard" "a link, not a root-owned plain file: $(tilde "${linked% }"): reinstall with the root install in docs/fleet-guard.md" linked="${linked% }"
   elif [[ -n $loose ]]; then
     report FAIL "fleet guard" "not root-owned or writable by others: $(tilde "${loose% }"): a session could change it" loose="${loose% }"
+  elif [[ -n $unread ]]; then
+    report warn "fleet guard" "cannot read the owner and mode of $(tilde "${unread% }") to check them" unread="${unread% }"
   elif [[ -n $stale ]]; then
     report warn "fleet guard" "the installed copy differs from $(tilde "$root"): ${stale% }: rerun the root install in docs/fleet-guard.md" stale="${stale% }"
   else

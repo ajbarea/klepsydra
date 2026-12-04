@@ -1748,7 +1748,8 @@ jq -n --argjson at "$(( $(date +%s) - 30 ))" '{usage: [{observed_at: $at}]}' >"$
 # Both memory slices capped, as fleet install leaves them (#353).
 export DOC_SLICES="$work/slices"
 # The fleet guard installed as AJ's root install leaves it, owned here by this user (#709).
-export FLEET_GUARD_MANAGED="$work/guard-m" FLEET_GUARD_LIB="$work/guard-l" FLEET_GUARD_OWNER="$(id -u)" FLEET_GUARD_ABOVE_OWNER="$(id -u)"
+me=$(id -u)
+export FLEET_GUARD_MANAGED="$work/guard-m" FLEET_GUARD_LIB="$work/guard-l" FLEET_GUARD_OWNER="$me" FLEET_GUARD_ABOVE_OWNER="$me"
 mkdir -p "$FLEET_GUARD_MANAGED" "$FLEET_GUARD_LIB"; chmod 755 "$FLEET_GUARD_MANAGED" "$FLEET_GUARD_LIB"
 install -m 644 "$root/fleet/guard/50-fleet-guard.json" "$FLEET_GUARD_MANAGED/"
 install -m 755 "$root/fleet/guard/fleet-guard.sh" "$root/fleet/guard/fleet_guard.py" "$FLEET_GUARD_LIB/"
@@ -1825,6 +1826,9 @@ else
   echo "SKIP #726 review 7: no setfacl here, so the ACL case runs in CI only"
 fi
 check "#709: a guard owned by another user fails" "$(FLEET_GUARD_OWNER=0 doctor | grep -c '^FAIL fleet guard')" "1"
+mv "$FLEET_GUARD_LIB/fleet_guard.py" "$work/guard-real.py"; ln -s "$work/guard-real.py" "$FLEET_GUARD_LIB/fleet_guard.py"
+check "#726 review 12: a guard file that is a link fails as a link" "$(doctor | grep -c "^FAIL fleet guard: a link, not a root-owned plain file: .*fleet_guard.py")" "1"
+rm -f -- "$FLEET_GUARD_LIB/fleet_guard.py"; mv "$work/guard-real.py" "$FLEET_GUARD_LIB/fleet_guard.py"
 rm -f -- "$FLEET_GUARD_MANAGED/50-fleet-guard.json"
 check "#709: no managed entry is a warning naming the install" "$(doctor | grep -c "^warn fleet guard: not installed (.*50-fleet-guard.json): AJ's one root install in docs/fleet-guard.md")" "1"
 install -m 644 "$root/fleet/guard/50-fleet-guard.json" "$FLEET_GUARD_MANAGED/"

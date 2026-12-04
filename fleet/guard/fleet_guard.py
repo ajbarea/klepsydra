@@ -73,12 +73,21 @@ show-window-options showw;source-file source;split-window splitw;start-server st
 suspend-client suspendc;swap-pane swapp;swap-window swapw;switch-client switchc;
 unbind-key unbind;unlink-window unlinkw;wait-for wait"""
 TMUX_TABLE = [tuple(e.split()) for e in TMUX_COMMANDS.replace("\n", "").split(";")]
+TMUX_NAMES = {n: e[0] for e in TMUX_TABLE for n in e}  # a name or alias: the command
 # Commands that type into a pane, run commands, or restart, kill or replace a
 # pane's program (fleet send and fleet close are the fleet's own ways).
 TMUX_REFUSED = {
     "send-keys", "paste-buffer", "run-shell", "if-shell", "source-file", "command-prompt",
     "confirm-before", "display-popup", "display-menu", "respawn-pane", "respawn-window",
     "set-hook", "bind-key", "pipe-pane", "kill-pane", "kill-window", "kill-session", "kill-server",
+}  # fmt: skip
+# All a session may run on the fleet's own server (tmux -L klepsydra, -S, t):
+# reads. Anything else there makes, moves, types into or reconfigures what the
+# agents run in; the fleet's commands do that.
+TMUX_READ = {
+    "list-buffers", "list-clients", "list-commands", "list-keys", "list-panes", "list-sessions", "list-windows",
+    "display-message", "capture-pane", "has-session", "show-buffer", "show-environment", "show-hooks",
+    "show-messages", "show-options", "show-prompt-history", "show-window-options", "start-server",
 }  # fmt: skip
 # Commands whose -k kills the pane or window already at the target.
 TMUX_K_KILLS = {"new-window", "move-window", "link-window", "unlink-window", "respawn-pane", "respawn-window"}
@@ -1120,7 +1129,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         ctx.all_words = [w for sg in segs for w in sg.words + [t for _, t in sg.redirs] if not w.startswith("-")]
     ctx.env_names |= env_names(segs)  # a nested shell's settings count for the git it runs
     if depth == 0:  # NAME=VALUE anywhere in the text: an outer prefix reaches the git it runs
-        ctx.env_names |= set(re.findall(r"(?<![\w$])(GIT_\w+|HOME|XDG_CONFIG_HOME)=", cmd))
+        ctx.env_names |= set(re.findall(r"(?<![\w$])(GIT_\w+|HOME|XDG_CONFIG_HOME|FLEET_GUARD_MODULE)=", cmd))
     names = protected_names(segs, ctx, where, env)
     if depth == 0:
         check_bash_needs_you(cmd, ctx, segs, where, env, lx.ok)
@@ -1233,13 +1242,19 @@ def check_code(text, ctx, bases, depth=0, env=None):
     text = re.sub(r"""(["'])\s*(?:[+.~&|^]{1,2})?\s*\1(?=\w)""", "", text)  # "cl"+"aude", "cl"."aude", "cl" "aude"
     if SPAWN.search(text) and re.search(r"\benv\s*[=:]|environ|putenv|ENV\[|Deno\.env", text):
         ctx.env_names |= set(re.findall(r"\b(GIT_\w+|HOME|XDG_CONFIG_HOME)\b", text))
+    if "FLEET_GUARD_MODULE" in text and re.search(r"\benv\s*[=:]|environ|putenv|ENV\[|Deno\.env", text):
+        ctx.env_names.add("FLEET_GUARD_MODULE")  # set in-process, then ci_watch imported or run
     if SPAWN.search(text):
         # An argv built before the call (cmd = ["claude", ...]; subprocess.run(cmd)).
         lits = re.findall(r"""["']([^"'\n]*)["']""", text)
         if any(claude_word(x) for x in lits) and not any(is_print(x) or x in CLAUDE_OK_SUB for x in lits):
             check_claude(["claude"], ctx)
-        if "tmux" in lits and any(x in TMUX_REFUSED or tmux_resolve(x) in TMUX_REFUSED for x in lits if x) and not (
-            own_server([lits[k + 1] for k, x in enumerate(lits[:-1]) if x == "-L"]) and "-S" not in lits
+        socks = [lits[k + 1] for k, x in enumerate(lits[:-1]) if x == "-L"]
+        named = {TMUX_NAMES[x] for x in lits if x in TMUX_NAMES}
+        fleet_own = "-S" in lits or (socks and not own_server(socks))
+        if "tmux" in lits and (
+            (fleet_own and named - TMUX_READ)
+            or (any(x in TMUX_REFUSED or tmux_resolve(x) in TMUX_REFUSED for x in lits if x) and not (own_server(socks) and "-S" not in lits))
         ):
             ctx.deny("send", "this code runs a tmux command that types into a pane on the fleet's tmux server. Send to an agent with: fleet send PANE TEXT; for a smoke test use tmux -L NAME.")
     for args in spawn_args(text):
@@ -1396,6 +1411,7 @@ def check_tmux(seg, pi, ctx):
     for j in starts:
         args = words[j + 1 :]
         fleet_server = base(words[j]) != "tmux"
+        own_fleet = words[j] == "t"
         socket_named = control = False
         k = 0
         while k < len(args) and args[k].startswith("-") and args[k] not in ("-", "--"):
@@ -1411,9 +1427,10 @@ def check_tmux(seg, pi, ctx):
                     if c == "L":
                         socket_named = True
                         if not own_server([v]):
-                            fleet_server = True
+                            fleet_server = own_fleet = True
                     elif c in "Sf":
                         fleet_server = True  # a socket path or config file: not one the guard can read
+                        own_fleet = own_fleet or c == "S"
                     break
                 if c == "C":
                     control = True
@@ -1458,6 +1475,14 @@ def check_tmux(seg, pi, ctx):
         for j, piece in enumerate(cmd_words):
             name = tmux_resolve(piece)
             killing = name in TMUX_K_KILLS and has_opt(args[k:], ("-k",))
+            if own_fleet and name not in TMUX_READ and not (name or "").startswith("kill") and not killing:
+                ctx.deny(
+                    "send",
+                    f"this runs `tmux {name or piece}` on the fleet's tmux server, where a session only reads "
+                    "(capture-pane, list-panes, display-message, show-options). Send to an agent with: fleet send PANE "
+                    "TEXT; launch with: fleet launch; close with: fleet close NAME. For a smoke test use tmux -L NAME.",
+                )
+                return
             if name in TMUX_REFUSED or killing:
                 what = "kills or replaces an agent's pane" if killing or (name or "").startswith("kill") else "types into an agent's pane or runs commands there"
                 ctx.deny(
@@ -1964,6 +1989,19 @@ def check_protected(s, pi, ctx, names, bases, env, real=True):
             "`install --force` installs the fleet from a worktree, putting code no PR merged in place of the "
             "installed copies. Merge the change, `git pull --ff-only origin main` in the main checkout, then `fleet install` there.",
         )
+    ri = run_file_index(words, pi)
+    script = words[ri] if ri is not None else words[pi] if p == "install.sh" else None
+    main_install = os.path.join(ctx.checkout, "fleet", "install.sh")
+    if (script and base(script) == "install.sh" and any(realpath(c) != main_install and "fleet" in c.split("/") for c in candidates(script, ctx, bases, env, False))) or (
+        p == "make" and any(x.startswith("install") for x in rest)
+        and any(not in_main_checkout(b, ctx) and os.path.isfile(os.path.join(b, "fleet", "install.sh")) for b in bases)
+    ):
+        return ctx.deny(
+            "protected",
+            "this runs a fleet install outside the main checkout (a worktree's install.sh or make install-*), which "
+            "can put code no PR merged in place of the installed copies. Merge the change, `git pull --ff-only origin "
+            "main` in the main checkout, then `fleet install` there.",
+        )
     if no_write(p, rest):
         return None
     if p in ("git", "gh"):
@@ -2309,6 +2347,11 @@ def added_lines(old, new):
     return [ln for ln in new.splitlines() if ln not in have]
 
 
+def is_needs_you(p):
+    """Whether path P is a needs-you.md by its name or through a link."""
+    return "needs-you.md" in (os.path.basename(p), os.path.basename(realpath(p)))
+
+
 def check_file(tool, ti, ctx):
     path = ti.get("file_path") if tool != "NotebookEdit" else ti.get("notebook_path")
     if not isinstance(path, str) or not path:
@@ -2318,7 +2361,7 @@ def check_file(tool, ti, ctx):
     path = os.path.normpath(path)
     if protected_path(path, ctx):
         return deny_protected(ctx, path)
-    if os.path.basename(os.path.realpath(path)) != "needs-you.md" and os.path.basename(path) != "needs-you.md":
+    if not is_needs_you(path):
         return None
     if tool == "Write":
         try:
@@ -2363,6 +2406,8 @@ def ny_feeds(segs, s):
         line.append(sg)
         if sg is root:
             break
+    if any(sg.words in ([], ["}"], ["done"], ["fi"], ["esac"]) or sg.sep == ")" for sg in line[:-1]):
+        return list(segs)  # a group, subshell or loop piped in: everything inside feeds it
     feeds = list(line)
     used = {v for sg in feeds for w in sg.words for v in re.findall(r"\$\{?([A-Za-z_]\w*)", w)}
     feeds += [sg for sg in top if sg not in feeds and (any(ASSIGN.match(w) and w.split("=", 1)[0] in used for w in sg.words) or env_names([sg]) & used)]
@@ -2395,7 +2440,7 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
         def names_it(i, w):
             if "needs-you" in w:
                 return True
-            return any(os.path.basename(c) == "needs-you.md" for c in candidates(w, ctx, here, env, i in s.glob_words or i >= len(s.words)))
+            return any(is_needs_you(c) for c in candidates(w, ctx, here, env, i in s.glob_words or i >= len(s.words)))
 
         named = [w for i, w in enumerate(targets) if names_it(i, w)]
         writes_target = any(names_it(len(s.words) + k, t) for k, (op, t) in enumerate(s.redirs) if ">" in op)
@@ -2442,7 +2487,7 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
                 names += [t for op, t in sg.redirs if "<" in op and op not in ("<<", "<<-", "<<<")]
                 for f in names:
                     for c in candidates(f, ctx, where.get(id(sg), here), env, False):
-                        if os.path.basename(c) != "needs-you.md" and os.path.isfile(c) and os.path.getsize(c) < 1 << 16:
+                        if not is_needs_you(c) and os.path.isfile(c) and os.path.getsize(c) < 1 << 16:
                             with open(c, encoding="utf-8", errors="replace") as fh:
                                 why = needs_you_refusal(fh.read().splitlines())
                             if why:
@@ -2523,7 +2568,29 @@ def feeds_target(prog, rest, words, target):
     if prog in ("tmux", "t") and any(re.search(r"#\{(pane_pid|pid|client_pid)\}", w) for w in rest):
         named = [rest[k + 1] for k, x in enumerate(rest[:-1]) if x == "-L"]
         return prog == "t" or not own_server(named)
-    return any(target in w for w in rest)  # the program's own name is no target (tmux -L smoke ...)
+    if any(target in w for w in rest):  # the program's own name is no target (tmux -L smoke ...)
+        return True
+    if prog in ("awk", "sed", "jq"):
+        # Its program's regexes and strings select lines as a pattern does
+        # (awk '/cla[u]de/', sed -n '/tm.x/p'): each is searched in the lines.
+        for w in rest:
+            # (a literal split in pieces is caught by each piece: both are in the name)
+            for pat in re.findall(r"/((?:\\.|[^/\\\n])+)/", w) + re.findall(r'"((?:\\.|[^"\\])*)"', w):
+                try:
+                    rx = re.compile(pat)
+                except re.error:
+                    continue
+                if re.search(r"[A-Za-z]", pat) and any(rx.search(line) for line in TARGET_LINES[target]):
+                    return True
+    return False
+
+
+def lists_all(parts):
+    """Whether the command lists processes with ps (ps aux, ps -e, plain ps)
+    and narrows them by no pattern: its pids are every listed process's."""
+    listing = any(p == "ps" and not has_opt(r, ("-p", "--pid", "-q", "--quick-pid", "--ppid", "-C", "-t", "--tty")) for p, r, _ in parts)
+    narrowed = any(p in PATTERN_PROGS or (p in ("awk", "sed", "jq") and re.search(r"/[^/]+/|~|==|match|index|select|test", " ".join(r))) for p, r, _ in parts)
+    return listing and not narrowed
 
 
 def kill_parts(cmd):
@@ -2570,7 +2637,7 @@ def kills(parts, target):
     (pgrep claude | xargs kill, kill $(pidof tmux), tmux's #{pane_pid})."""
     if not any(p in ("kill", "pkill", "killall") or (p == "xargs" and "kill" in w) for p, _, w in parts):
         return False
-    return any(p in FEEDERS and feeds_target(p, rest, w, target) for p, rest, w in parts)
+    return lists_all(parts) or any(p in FEEDERS and feeds_target(p, rest, w, target) for p, rest, w in parts)
 
 
 def check_kills(cmd, ctx):
@@ -2618,6 +2685,12 @@ def decide(payload, ctx_home=None):
             analyze(cmd, ctx)
         except RecursionError:
             return ("malformed", "the command nests substitutions too deeply to read.")
+        if "FLEET_GUARD_MODULE" in ctx.env_names:
+            ctx.deny(
+                "needs-you",
+                "this sets FLEET_GUARD_MODULE, which points the fleet's needs-you writer at another matcher; it is "
+                "for the tests alone. Run `needs-you add` without it.",
+            )
     elif tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
         check_file(tool, ti, ctx)
     else:

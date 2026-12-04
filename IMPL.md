@@ -8,10 +8,12 @@ Slice: a root-installed PreToolUse guard (`fleet/guard/`: fleet-guard.sh fast pa
 50-fleet-guard.json managed drop-in) refusing raw claude/tray launches, tmux sends and kills on the
 fleet's server, writes to the main checkout and installed copies, and needs-you choices; the same
 matcher gates `ci_watch.py needs-you add`. Doctor line "fleet guard".
-- Done: rounds 1-12 fixed: 846 cases, 296 mutants; one git argv parser (git_split), env names read
-  from where bash sets them (env_names, nested shells and code env= too), fast-path triggers tied to
-  CODE by a drift test (fast_path_covers). Latency fast 2.3 ms, full 54 ms median (a8117c9).
-  GitGuardian's 2 hits are `pwd` in a program-name list (false positive on 9ef9ee1; not required).
+- Done: rounds 1-12 fixed, and round 12's /code-review (9 findings): groups piped into the
+  needs-you writer, links to needs-you.md (is_needs_you, both routes), awk/sed patterns and bare
+  ps feeding a kill, a fast-path link walk, FLEET_GUARD_MODULE refused, worktree installs refused,
+  the fleet's tmux server read-only (TMUX_READ), worktree cwds back on the fast path, doctor
+  names a linked guard file. 892 cases, 325 mutants. GitGuardian's 2 hits are `pwd` in a
+  program-name list (false positive on 9ef9ee1; not required).
 - Next: round 13 (reader + /code-review medium) until clean, then one verify pass; PR body
   (results, latency, corpus, #287 reuse, decided scope); merge; on main turn this section into a
   Last landed line, then `git pull --ff-only origin main`, `fleet install`, live check, root
