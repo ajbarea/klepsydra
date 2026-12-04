@@ -1874,7 +1874,7 @@ let cardOf = new Map(); // the last painted card by id, to redraw rings for a ne
  * tallest, fits the window without scrolling. The copy carries the bar too,
  * as comfortable, since the compact bar can be a line shorter.
  */
-function comfortableFits(extra) {
+function comfortableFits(extra, hero = wall.dataset.hero) {
   const probe = document.createElement("div");
   probe.inert = true;
   probe.setAttribute("aria-hidden", "true");
@@ -1890,6 +1890,7 @@ function comfortableFits(extra) {
     return c;
   };
   const grid = copy(wall);
+  grid.dataset.hero = hero ?? "short";
   // Without the id, wall.css's #wall .open-text rules miss the copy: Auto
   // judges every card shut, so opening Full text never turns the wall compact.
   grid.removeAttribute("id");
@@ -1908,7 +1909,10 @@ function comfortableFits(extra) {
 
 function showDensity() {
   const was = shown;
-  shown = resolveDensity(phoneNarrow() ? "compact" : choice, shown, comfortableFits);
+  // The hero (#388) stands tall while the comfortable wall still fits so; else at a figure's height.
+  const hero = wall.querySelector(":scope > .card.has-loop") && comfortableFits(0, "tall") ? "tall" : "short";
+  wall.dataset.hero = hero;
+  shown = resolveDensity(phoneNarrow() ? "compact" : choice, shown, (extra) => comfortableFits(extra, hero));
   if (shown !== was) for (const el of wall.children) if (cardOf.has(el.dataset.key)) paintRing(el, cardOf.get(el.dataset.key));
   wall.dataset.density = shown;
   bar.dataset.density = shown;

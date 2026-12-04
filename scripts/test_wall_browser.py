@@ -975,7 +975,11 @@ def text_reads(wall, page, lane):
       const v = document.querySelector('video.loop'); const card = v.closest('.card'); v.pause();
       const top = card.getBoundingClientRect().top;
       const head = lane ? [...document.querySelectorAll('.lane-head')].find((h) => { const b = h.getBoundingClientRect().bottom; return b <= top + 1 && b > top - 120; }) : null;
-      const boxes = [...card.querySelectorAll('header .pill, header .name, header .epithet, header .task'), ...(head ? head.querySelectorAll('.lane-name, .lane-count') : [])];
+      const boxes = [...card.querySelectorAll('header .pill'), ...(head ? head.querySelectorAll('.lane-name, .lane-count') : [])];
+      // The smoke beside the nameplate: the loop's 48 px left of the name, down the nameplate's lines.
+      const [n, t] = ['header .name', 'header .task'].map((q) => card.querySelector(q).getBoundingClientRect());
+      const beside = { className: 'beside', getBoundingClientRect: () => ({ left: n.left - 48, right: n.left, top: n.top, bottom: t.bottom }) };
+      boxes.push(beside);
       const c = Object.assign(document.createElement('canvas'), { width: v.videoWidth, height: v.videoHeight });
       const g = c.getContext('2d', { willReadFrequently: true });
       const out = Object.fromEntries(boxes.map((b) => [b.className, 0]));
@@ -993,12 +997,12 @@ def text_reads(wall, page, lane):
         }
       }
       return out; }""", lane)
-    plate = {k: got.pop(k, None) for k in ("name", "epithet", "task")}
+    plate = got.pop("beside", None)
     want = 3 if lane else 1
     what = "the lane's name and count or " if lane else ""
     wall.check(len(got) == want and max(got.values()) <= 24, f"nothing of him or his smoke under {what}the pill (alpha under each, of 255)", got)
     # AJ, 12-03: the smoke is not cut off at the nameplate; it rises on behind the name.
-    wall.check(all(v is not None for v in plate.values()) and plate["name"] >= 64, "his smoke rises on behind the nameplate, not cut off at it (alpha under each, of 255)", plate)
+    wall.check(plate is not None and plate >= 64, "his smoke rises beside the nameplate's lines, not cut off at them (alpha, of 255)", plate)
     # The nameplate: where each box's glyphs lie (drawn magenta, with no shadow and no loop), then
     # (in its box and 3 px around it, where a box that clips its own shadow would cut the ring)
     # in each frame the brightest pixel touching their strokes: a neighbour of a pixel the glyph
@@ -1056,6 +1060,25 @@ def waves_move_again_once_shown(wall):
     shown = page.evaluate(waves)
     wall.check([hidden, shown] == ["still", "wave"], "a reply begun while the wall rests moves again once it shows", [hidden, shown])
     page.close()
+
+
+def hero_takes_the_room(wall):
+    """#388 (AJ, 12-03): Heph stands as the card's hero, head to hips, as tall
+    as the wall has room for: tall (304 px) with four cards at 1920x1080, and
+    at a figure's height (172 px) with eight cards all asking (the tallest) at
+    1920x1000, where the wall stays comfortable with no scroll. The nameplate
+    starts past his art."""
+    for height, cards, body, hero, tall in ((1080, 4, None, "tall", 304), (1000, 8, busy(8), "short", 172)):
+        page = wall.open(1920, height, cards, body)
+        pick(page, ".density label:has([value=auto])")
+        page.wait_for_timeout(SETTLE_MS)
+        got = page.evaluate("""() => { const w = document.getElementById('wall'); const c = document.querySelector('.card.has-loop');
+          const v = c.querySelector('video.loop').getBoundingClientRect(); const n = c.querySelector('header .name').getBoundingClientRect();
+          const look = c.querySelector('.look').getBoundingClientRect();
+          return { hero: w.dataset.hero, density: w.dataset.density, h: Math.round(v.height), nameClear: n.left >= look.right, scroll: document.scrollingElement.scrollHeight - innerHeight }; }""")
+        wall.check(got["hero"] == hero and got["density"] == "comfortable" and got["h"] == tall and got["nameClear"] and got["scroll"] <= 0,
+                   f"{cards} {'asking ' if body else ''}cards at 1920x{height}: the hero stands {hero} ({tall} px), the wall comfortable with no scroll, the name past his art", got)
+        page.close()
 
 
 def portrait_moves(wall):
@@ -1160,8 +1183,8 @@ def idle_loop(wall):
     wall.check(others == 7, "every other character keeps its still figure", others)
     wall.check(not h["paused"] and h["muted"] and h["loop"] and h["src"] == "hephaestus-idle-1x.webm" and h["poster"] == "hephaestus-idle.webp"
                and not h["autoplay"] and h["preload"] == "none" and not h["figure"], "it plays muted and looping in the figure's place, started by play(), never autoplay", h)
-    wall.check(h["over"] >= 50 and 10 <= h["past"] <= 16 and abs(h["vid"][0] / h["vid"][1] - 432 / 608) < 0.01 and h["vid"][1] >= 300,
-               "the hero, at least 300 px tall, rises over the card's top edge and leans past its left border within the gap between columns, at the loop's own aspect", [h["over"], h["past"], h["vid"]])
+    wall.check(h["over"] >= 50 and 10 <= h["past"] <= 16 and abs(h["vid"][0] / h["vid"][1] - 432 / 608) < 0.01 and h["vid"][1] >= 172,
+               "the hero rises over the card's top edge and leans past its left border within the gap between columns, at the loop's own aspect", [h["over"], h["past"], h["vid"]])
     cast = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["idle"]
     want = [cast[0] * h["vid"][0], cast[1] * h["vid"][1]]
     # Within the band's 2 px rule, as a still figure's waves are.
@@ -5912,6 +5935,7 @@ def main() -> int:
             idle_loop_beside,
             waves_move_again_once_shown,
             portrait_moves,
+            hero_takes_the_room,
             band_clear,
             comfortable_fits,
             arrival_once,

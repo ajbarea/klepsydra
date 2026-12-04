@@ -30,8 +30,9 @@ X0, Y0, EDGE = 0, 0, 900  # crop left and top; the band's foot (his hand on the 
 W = 640 - X0
 # 2x the hero slot (216 x 304 css px, wall.css --loop-w and --loop-h), at the crop's aspect.
 OUT_W, OUT_H = 432, 608
-# Crop coordinates where the nameplate begins (196 css px into the card, its name 166 px into
-# the 252 px band): the embers fade out past both.
+# Crop coordinates past which the embers fade out: the frame's last 18 px on the right (the
+# nameplate starts past the video, 206 css px into the card) and below the name's top (166 px
+# into the 252 px band).
 TEXT_X, TEXT_Y = 622, 645
 # The tall take's pixels per square-take pixel: ember sizes and speeds follow it.
 K = 2.4

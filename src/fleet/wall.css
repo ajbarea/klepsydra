@@ -744,22 +744,29 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
    the query below, so nothing has to be undone for them. */
 video.loop { display: none; }
 @container wall (min-width: 500px) {
-  /* The hero (AJ, 12-03: "not enough of the card is heph"): head to hips, 304 px tall at the
-     loop's own aspect (432 x 608), rising 52 px over the card's top edge as a figure does; the
-     band grows to hold him and the nameplate stands beside his hips. */
-  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) { --band-h: 252px; }
+  /* The hero (AJ, 12-03: "not enough of the card is heph"): head to hips at the loop's own
+     aspect (432 x 608), rising 52 px over the card's top edge as a figure does, the nameplate
+     beside his hips. As tall as the wall has room for (wall.js showDensity): 304 px, the band
+     grown to hold him, when the comfortable wall still fits so (data-hero="tall"); else the
+     still figure's 172 px, the card its usual height. */
   .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) header {
-    --fig: 304px;
     --fig-w: calc(var(--fig) * 432 / 608);
     --fig-left: 0px;
     --loop-left: -14px;
-    padding-left: 196px;
+    padding-left: calc(var(--fig-w) + var(--loop-left) + 4px); /* 4 px past the button, which covers his art inside the card */
+  }
+  .wall[data-hero="tall"]:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) { --band-h: 252px; }
+  .wall[data-hero="tall"]:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) header { --fig: 304px; }
+  /* A wall under 1200 px (Split's half screen): a tall hero stands 256 px, the same rise. */
+  @container wall (max-width: 1199px) {
+    .wall[data-hero="tall"]:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) { --band-h: 204px; }
+    .wall[data-hero="tall"]:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) header { --fig: 256px; }
   }
   /* The button covers his art inside the card, so it never reaches a neighbouring card; only the
      art leans past the border, 12 px of it visible, within the 16 px between columns. */
   .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .look { width: calc(var(--fig-w) + var(--loop-left)); }
   /* The hero's card is taller than its row: every card keeps its own height, none stretched empty. */
-  .wall:not([data-density="compact"]):has(> .card.has-loop:not(.tone-done, .dim)) { align-items: start; }
+  .wall[data-hero="tall"]:not([data-density="compact"]):has(> .card.has-loop:not(.tone-done, .dim)) { align-items: start; }
   .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .figure { display: none; }
   .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) video.loop {
     display: block;
@@ -789,8 +796,9 @@ video.loop { display: none; }
       1px 0 0 var(--ring), -1px 1px 0 var(--ring), 0 1px 0 var(--ring), 1px 1px 0 var(--ring),
       0 0 4px var(--ring), 0 0 9px var(--ring);
   }
-  /* A lane that starts with a loop card names itself past his art, which ends 202 px into the card. */
-  .wall:not([data-density="compact"]) > .lane-head:has(+ .card.has-loop:not(.tone-done, .dim)) { padding-left: 206px; }
+  /* A lane that starts with a loop card names itself past his art (108 px into the card short, 202 tall). */
+  .wall:not([data-density="compact"]) > .lane-head:has(+ .card.has-loop:not(.tone-done, .dim)) { padding-left: 112px; }
+  .wall[data-hero="tall"]:not([data-density="compact"]) > .lane-head:has(+ .card.has-loop:not(.tone-done, .dim)) { padding-left: 206px; }
 }
 
 /* The ring: the session's background crew, one segment per subagent (solid)

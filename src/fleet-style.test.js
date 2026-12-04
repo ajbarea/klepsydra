@@ -482,13 +482,21 @@ test("#388: an idle loop stands in the figure's place in comfortable density onl
   assert.match(block(`${LOOP} .portrait`), /top: calc\(var\(--loop-head-y\) \* var\(--fig\) - var\(--wall-face\) \/ 2\);/);
   // Every loop rule is for a full card: a slim one keeps its still figure, its waves on the figure's head.
   const card = LOOP.slice(LOOP.indexOf(".card"));
-  const around = [`.wall:not([data-density="compact"]) > .lane-head:has(+ ${card})`, `.wall:not([data-density="compact"]):has(> ${card})`];
-  assert.deepEqual([...loopCss.matchAll(/\n([^\n{]*has-loop[^\n{]*) \{/g)].map((m) => m[1].trim()).filter((sel) => !sel.startsWith(LOOP) && !around.includes(sel)), []);
+  const TALL = LOOP.replace(".wall:", '.wall[data-hero="tall"]:');
+  const around = [`.wall:not([data-density="compact"]) > .lane-head:has(+ ${card})`, `.wall[data-hero="tall"]:not([data-density="compact"]) > .lane-head:has(+ ${card})`, `.wall[data-hero="tall"]:not([data-density="compact"]):has(> ${card})`];
+  assert.deepEqual([...loopCss.matchAll(/\n([^\n{]*has-loop[^\n{]*) \{/g)].map((m) => m[1].trim()).filter((sel) => !sel.startsWith(LOOP) && !sel.startsWith(TALL) && !around.includes(sel)), []);
   // The hero (AJ, 12-03): head to hips, rising over the card's top edge exactly as far as a still figure does.
   const px = (text, name) => Number(text.match(new RegExp(`${name}: (\\d+)px;`))?.[1]);
   const rise = px(block(".card header"), "--fig") - px(css, "--band-h");
-  assert.equal(px(block(`${LOOP} header`), "--fig") - px(block(LOOP), "--band-h"), rise, `the hero rises ${rise} px, as a figure does`);
-  assert.ok(px(block(`${LOOP} header`), "--fig") >= 1.5 * px(block(".card header"), "--fig"), "the hero stands at least half again as tall as a still figure");
+  assert.equal(px(block(`${TALL} header`), "--fig") - px(block(TALL), "--band-h"), rise, `the tall hero rises ${rise} px, as a figure does`);
+  assert.ok(px(block(`${TALL} header`), "--fig") >= 1.5 * px(block(".card header"), "--fig"), "the tall hero stands at least half again as tall as a still figure");
+  assert.ok(!/--fig: \d/.test(block(`${LOOP} header`)) && !/--band-h/.test(block(LOOP)), "short, the hero keeps the still figure's height and the band's");
+  assert.match(block(`${LOOP} header`), /padding-left: calc\(var\(--fig-w\) \+ var\(--loop-left\) \+ 4px\);/, "the nameplate starts 4 px past his button, tall or short");
+  // On a wall under 1200 px (Split) a smaller hero, the same rise.
+  const narrow = css.slice(css.indexOf("@container wall (max-width: 1199px)"));
+  const nb = (sel) => narrow.match(new RegExp(`\\n\\s*${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
+  assert.equal(px(nb(`${TALL} header`), "--fig") - px(nb(TALL), "--band-h"), rise, "Split's tall hero rises as far");
+  assert.ok(px(nb(`${TALL} header`), "--fig") >= 1.4 * px(block(".card header"), "--fig"), "and still stands well above a still figure");
   assert.match(block(`${LOOP} .look`), /width: calc\(var\(--fig-w\) \+ var\(--loop-left\)\);/, "the button covers his art inside the card only");
   // Every loop rule sits in one wide-wall query: under 500 px nothing of the loop applies, so nothing is
   // undone. Comments are blanked (offsets kept), the query's extent is found by its braces, and every
