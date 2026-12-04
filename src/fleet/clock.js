@@ -389,6 +389,7 @@ function layout(trimmed = false, trim = 0) {
     if (over > 0 && VH > pinH + 2 * ROW.river[1]) { layout(true, over); return; }
   }
   S.scroll = scroller.scrollTop;
+  if (perf) window.__clockRunLabels = () => S.headless.runs.map(runLabel);
   if (perf) window.__clockLayout = { pinH, VH, H: y, labelW, plotW, rows: rows.map((r) => ({ kind: r.kind, y: r.y, h: r.h })), xs: () => xOf(S.win.start) };
   buildSide();
   S.dirtyTex = S.dirtyOv = true;
@@ -990,14 +991,17 @@ function render2D() {
   for (const row of L.rows) {
     const s = rowHW.get(row.key);
     if (!s) continue;
-    const cy = vy(row) + row.h / 2;
-    if (!row.pin && cy < L.pinH) continue;
+    const top = vy(row), cy = top + row.h / 2;
+    if (!row.pin && top + row.h <= L.pinH) continue;
+    ctx.save();
+    if (!row.pin) { ctx.beginPath(); ctx.rect(0, L.pinH, L.plotW, L.VH - L.pinH); ctx.clip(); }
     for (let c = 0; c < s.st.length; c++) {
       if (!s.st[c]) continue;
       const h = s.hw[c] * row.h / 2;
       ctx.fillStyle = pal[s.st[c]] || "#555";
       ctx.fillRect(c, cy - h, 1, h * 2);
     }
+    ctx.restore();
   }
 }
 
@@ -1273,10 +1277,13 @@ function drawLane(ctx, row) {
   }
   ctx.globalAlpha = 1;
 }
-const ENDED = { done: "done", error: "error" };
+// How a run ended, from its last state before it ended: day.js draws a turn
+// reported done as idle, so idle there means it finished.
+const ENDED = { idle: "done", done: "done", error: "error" };
 /** A run's lane label: its job's name, then how it ended (or that it still runs). */
 function runLabel(run) {
-  const end = run.span[1] >= S.win.end - 1 && LIVE.has(run.lastState) ? "running" : ENDED[run.endState];
+  const live = run.span[1] >= S.win.end - 1 && LIVE.has(run.lastState);
+  const end = live ? (run.lastState === "error" ? "error" : "running") : ENDED[run.endState];
   return end ? `${run.title} \u00b7 ${end}` : run.title;
 }
 function drawHeadless(ctx, row) {
@@ -1765,7 +1772,11 @@ function update(fd, opts = {}) {
     else setView(prev.view.t0, prev.view.t1, true);
     const keys = new Set(S.rows.map((r) => r.key));
     if (prev.pinned && !keys.has(prev.pinned)) pin(null);
-    else if (prev.pinned) detail();
+    else if (prev.pinned) {
+      detail();
+      // Fitted, a refilled detail of another height changes the rows' room.
+      if (root.classList.contains("is-fit")) layout();
+    }
   }
   S.dirtyTex = S.dirtyOv = true;
   kick();

@@ -339,9 +339,10 @@ body[data-view="day"] :is(#wall, #empty, .limits, #queue-file) { display: none !
 #water-clock.is-fit .pool.is-asking { box-shadow: 0 0 0 1px var(--tone-needs), 0 0 18px color-mix(in oklab, var(--tone-needs) 35%, transparent); }
 #water-clock.is-fit .pool .answer { min-height: 32px; min-width: 72px; padding: 0 12px; font-size: 13px; }
 #water-clock.is-fit .pool .answer-note { grid-column: auto; }
-#water-clock.is-fit .mid { flex: 1 1 520px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 16px; align-items: baseline; }
-#water-clock.is-fit .span-label { grid-column: 1 / -1; font-size: 14px; }
-#water-clock.is-fit .losses, #water-clock.is-fit .shipped { flex-wrap: nowrap; gap: 0 14px; font-size: 12px; white-space: nowrap; overflow: hidden; }
+/* The figures wrap as whole groups when the strip is too narrow for one line: never clipped. */
+#water-clock.is-fit .mid { flex: 1 1 520px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px; min-width: 0; }
+#water-clock.is-fit .span-label { flex-basis: 100%; font-size: 14px; }
+#water-clock.is-fit .losses, #water-clock.is-fit .shipped { flex-wrap: wrap; gap: 0 14px; font-size: 12px; white-space: nowrap; min-width: 0; }
 #water-clock.is-fit .losses div, #water-clock.is-fit .shipped div { gap: 5px; }
 #water-clock.is-fit .losses b { font-size: 13px; }
 #water-clock.is-fit .shipped b { font-size: 14px; }
@@ -361,7 +362,3 @@ body[data-view="day"] :is(#wall, #empty, .limits, #queue-file) { display: none !
 /* One line each, cut with an ellipsis: block, not flex, so text-overflow applies. */
 #water-clock.is-fit .mouth .w, #water-clock.is-fit .mouth .d { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #water-clock.is-fit .mouth .w svg { display: inline-block; vertical-align: -2px; margin-right: 7px; }
-@media (max-width: 1500px) {
-  #water-clock.is-fit .mid { grid-template-columns: minmax(0, 1fr); }
-  #water-clock.is-fit .losses, #water-clock.is-fit .shipped { flex-wrap: wrap; gap: 0 14px; }
-}

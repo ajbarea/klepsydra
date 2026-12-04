@@ -5354,12 +5354,48 @@ def water_clock_fits(wall):
     painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
     page.wait_for_timeout(SETTLE_MS)
     wall.check(not page.evaluate(geo)["legend"], "the legend stays folded after a reload", None)
+    # The strip's figures never clip: at any width they fit or wrap whole.
+    for w in (1500, 1600, 1800, 1920):
+        page.set_viewport_size({"width": w, "height": 1080})
+        page.wait_for_timeout(SETTLE_MS)
+        fit = page.evaluate("""() => { const side = document.querySelector('#water-clock .side-ctl').getBoundingClientRect();
+          const top = document.querySelector('#water-clock .top').getBoundingClientRect();
+          return ['wc-losses', 'wc-shipped'].map((id) => { const e = document.getElementById(id), r = e.getBoundingClientRect();
+            return { id, inside: e.scrollWidth <= e.clientWidth + 1, clear: r.right <= side.left + 1 || r.top >= side.bottom - 1, right: Math.round(r.right), side: Math.round(side.left) }; })
+            .concat([{ id: 'strip', h: Math.round(top.height), page: document.scrollingElement.scrollHeight - innerHeight }]); }""")
+        groups = fit[:2]
+        wall.check(all(g["inside"] and g["clear"] for g in groups) and fit[2]["page"] <= 0, f"{w} wide: every figure in the strip shows, none clipped", fit)
+    page.set_viewport_size({"width": 1920, "height": 1080})
+    page.wait_for_timeout(SETTLE_MS)
     # Pinning a river opens its detail under the rows: the rows give it room.
     page.click("#water-clock .src[data-key^='r:']")
     page.wait_for_timeout(SETTLE_MS)
     pinned = page.evaluate(geo)
     wall.check(pinned["page"] <= 0, "a pinned river's detail still fits: no page scroll", pinned)
     page.keyboard.press("Escape")
+    page.close()
+
+    # Each headless run says how it ended: a turn reported done, an API error, or still running.
+    day = json.loads((ROOT / "scripts/fixtures/day-demo.json").read_text())
+    end = day["end"]
+    runs = {
+        "0c000000-0000-4000-8000-000000000001": [[end - 9000, "working"], [end - 8000, "done"], [end - 7900, "ended"]],
+        "0c000000-0000-4000-8000-000000000002": [[end - 9000, "working"], [end - 8500, "error"], [end - 8400, "ended"]],
+        "0c000000-0000-4000-8000-000000000003": [[end - 3000, "working"]],
+    }
+    for sid, states in runs.items():
+        day["sessions"][sid] = {"states": states, "tools": [], "ships": []}
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
+    watch(page)
+    page.route("**/day-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(day)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&perf")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    labels = page.evaluate("window.__clockRunLabels()")
+    wall.check(any(lb.endswith("\u00b7 done") for lb in labels) and any(lb.endswith("\u00b7 error") for lb in labels) and any(lb.endswith("\u00b7 running") for lb in labels),
+               "a run's lane label says done, error or running", labels)
     page.close()
 
     # A short window: past the minimum only the band scrolls; axis and lock stay put.
