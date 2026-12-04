@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
+import time
 import unittest
 from pathlib import Path
 
@@ -269,6 +271,33 @@ class Gate(unittest.TestCase):
         out = self.gate("run").stdout
         self.assertIn("0 run, 1 passed before", out)
 
+    def test_a_pass_on_a_moving_tree_is_not_cached(self):
+        self.write("check.sh", 'test "$(cat src/state 2>/dev/null)" != bad\n[ -e src/late.txt ] || echo late > src/late.txt\n')
+        self.git("commit", "-qam", "a check that writes once")
+        self.assertEqual(self.gate("run", check=False).returncode, 1)
+        (self.repo / "src/late.txt").unlink()
+        out = self.gate("run", check=False).stdout
+        self.assertIn("unit (tests): bash check.sh", out)
+        self.assertNotIn("passed before", out)
+
+    def test_checks_see_every_changed_file_deletions_included(self):
+        m = MANIFEST + textwrap.dedent("""
+            [[check]]
+            id = "all"
+            class = "tests"
+            ci = ["ci.yml/test/All"]
+            paths = ["**"]
+            run = 'printf "%s\\n" "$CI_GATE_CHANGED" > "$HOME/changed.out"'
+            """)
+        self.write("ci-gate.toml", m)
+        self.write(".github/workflows/ci.yml", WORKFLOW + "      - name: All\n        run: true\n")
+        self.git("rm", "-q", "docs/a.md")
+        self.commit()
+        self.gate("run")
+        got = (self.tmp / "home/changed.out").read_text().split()
+        self.assertIn("docs/a.md", got)
+        self.assertIn("src/x.txt", got)
+
     def test_missing_tool_fails_the_check(self):
         m = MANIFEST.replace('run = "bash check.sh"', 'run = "bash check.sh"\nrequires = ["no-such-tool-739"]')
         self.write("ci-gate.toml", m)
@@ -326,13 +355,14 @@ class Gate(unittest.TestCase):
     def test_push_during_in_progress_run_refused(self):
         head = self.published()
         self.runs({"databaseId": 5, "status": "in_progress", "conclusion": "", "headSha": head,
-                   "workflowName": "CI", "createdAt": "2026-12-04T10:00:00Z", "url": "https://x/5"})
+                   "workflowName": "CI", "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 300)), "url": "https://x/5"})
         self.commit("src/z.txt", "z\n")
         self.gate("run")
         p = self.push()
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("is still going", p.stderr)
         self.assertIn("#5", p.stderr)
+        self.assertIn("started 5 min ago", p.stderr)
         self.assertEqual(self.remote_sha(), head)
 
     def test_run_on_an_older_head_does_not_hold_the_push(self):
@@ -372,6 +402,28 @@ class Gate(unittest.TestCase):
         self.commit("src/z.txt", "z\n")
         self.gate("run")
         self.assertNotEqual(self.push().returncode, 0)
+
+    def test_a_run_waiting_on_approval_or_stuck_does_not_hold(self):
+        head = self.published()
+        old = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3 * 3600))
+        self.runs(
+            {"databaseId": 11, "status": "waiting", "conclusion": "", "headSha": head},
+            {"databaseId": 12, "status": "in_progress", "conclusion": "", "headSha": head, "createdAt": old},
+        )
+        self.commit("src/z.txt", "z\n")
+        self.gate("run")
+        p = self.push()
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_a_queued_run_holds(self):
+        head = self.published()
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        self.runs({"databaseId": 13, "status": "queued", "conclusion": "", "headSha": head, "createdAt": now})
+        self.commit("src/z.txt", "z\n")
+        self.gate("run")
+        p = self.push()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("#13", p.stderr)
 
     # --- GitHub cannot be asked ----------------------------------------------------------
     def offline(self, how="rate"):
@@ -471,6 +523,37 @@ class Gate(unittest.TestCase):
         out = self.gate("doctor", str(root), check=False)
         self.assertIn("which is gone", out.stdout)
 
+    def test_a_gone_gate_holds_only_gated_commits(self):
+        gone = self.tmp / "gone.py"
+        gone.write_text("")
+        self.env["FLEET_CI_GATE_PATH"] = str(gone)
+        self.gate("install", str(self.repo))
+        gone.unlink()
+        self.commit()
+        p = self.push()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("is gone, and", p.stderr)
+        self.git("rm", "-q", "ci-gate.toml")
+        self.git("commit", "-qm", "no gate")
+        p = self.push()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("warning: the CI gate", p.stderr)
+
+    def test_install_refuses_a_gate_inside_a_worktree(self):
+        main = self.tmp / "k"
+        sh("git", "init", "-q", "-b", "main", str(main), env=self.env)
+        sh("git", "commit", "-q", "--allow-empty", "-m", "x", cwd=main, env=self.env)
+        sh("git", "worktree", "add", "-q", "--detach", str(self.tmp / "kwt"), cwd=main, env=self.env)
+        copy = self.tmp / "kwt/ci_gate.py"
+        shutil.copyfile(GATE, copy)
+        env = {k: v for k, v in self.env.items() if k != "FLEET_CI_GATE_PATH"}
+        p = sh(sys.executable, "-I", str(copy), "install", str(self.repo), env=env, check=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("sits in a git worktree", p.stderr)
+        shutil.copyfile(GATE, main / "ci_gate.py")
+        p = sh(sys.executable, "-I", str(main / "ci_gate.py"), "install", str(self.repo), env=env, check=False)
+        self.assertEqual(p.returncode, 0, p.stderr)
+
     def test_install_refuses_a_repo_hooks_path(self):
         self.git("config", "core.hooksPath", ".githooks")
         r = self.gate("install", str(self.repo), check=False)
@@ -537,6 +620,13 @@ MUTANTS = [
     ("untracked", 'git("add", "-A", "--", ".", cwd=top, env=env)', 'git("add", "-u", "--", ".", cwd=top, env=env)'),
     ("hooksPath", "if hp and not hp.rstrip", "if False and hp and not hp.rstrip"),
     ("doctor gone gate", "            if not Path(gate).is_file():", "            if False:"),
+    ("cache before verdict", "            passed_keys.append(key)", '            passed_keys.append(key)\n            write_atomic(sd / "checks" / key, tree + "\\n")'),
+    ("changed list", '"CI_GATE_CHANGED": "\\n".join(changed)', '"CI_GATE_CHANGED": "\\n".join(files)'),
+    ("stale run", "and age_min(r) < STALE_MIN]", "]"),
+    ("waiting run", 'r.get("status") in ("queued", "in_progress")', 'r.get("status") != "completed"'),
+    ("gone gate gated", 'if git cat-file -e "$lsha:{MANIFEST}" 2>/dev/null; then', "if false; then"),
+    ("gone gate open", '  echo "ci-gate: warning: the CI gate $gate is gone', '  exit 1\n  echo "ci-gate: warning: the CI gate $gate is gone'),
+    ("worktree gate", 'and in_linked_worktree(gate):', "and False:"),
 ]
 
 

@@ -6,7 +6,7 @@
 # and the harness's temp folder, both of which legitimately sit under LocalAppData.
 set -uo pipefail
 hits=$(git grep -niE '(AppData[/\\]+Local[/\\]+|LOCALAPPDATA|local_data_dir).{0,40}klepsydra' \
-  -- . ':!*.md' ':!.github/workflows/ci.yml' ':!scripts/check-install-dir.sh')
+  -- . ':!*.md' ':!scripts/check-install-dir.sh')
 rc=$?
 if (( rc > 1 )); then
   echo "::error::the install-directory guard could not run"

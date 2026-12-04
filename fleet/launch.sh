@@ -186,16 +186,16 @@ if [[ ${FLEET_SCOPE:-1} != 0 ]]; then
   (( ${v:-0} >= 254 )) && noexpand="--expand-environment=no "
   cmd="$sdrun --user --scope --collect --unit=fleet-$name-$(date +%s) --description=$(printf '%q' "fleet $name") ${noexpand}$(fleet_slice_opts "$role") -p MemoryMax=${MEM_MAX:-5G} -p MemorySwapMax=${MEM_SWAP:-1G} ${tasks}$cmd"
 fi
+# The push gate (#739): every repo under the session's folder pushes through the pre-push
+# hook that refuses a tree make pre-push has not stamped; installed where it is missing.
+timeout 10 python3 -I "$here/ci_gate.py" ensure "$dir" >/dev/null 2>&1 ||
+  flog WARN "ci gate hook not on in every repo; fleet ci-gate doctor lists where" dir="$dir"
 began=$SECONDS
 DELIVER_DEADLINE=$((SECONDS + ${FLEET_LAUNCH_DEADLINE:-120}))
 # Seconds since the launch began, for each line's timing.
 took() { printf '%s' "$((SECONDS - began))"; }
 # The lock covers only the window's creation, so the new pane is the one that
 # appeared; each launch then waits on its own session in parallel.
-# The push gate (#739): every repo under the session's folder pushes through the pre-push
-# hook that refuses a tree make pre-push has not stamped; installed where it is missing.
-timeout 20 python3 -I "$here/ci_gate.py" ensure "$dir" >/dev/null 2>&1 ||
-  flog WARN "ci gate hook not on in every repo; fleet ci-gate doctor lists where" dir="$dir"
 exec 8>>"$FLEET_STATE/.launch.lock"
 flock -w 120 8 || { flog ERROR "launch held: another launch kept the lock for 2 min" name="$name"; exit 1; }
 before=$(fleet_panes | sort)

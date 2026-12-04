@@ -2,20 +2,14 @@
 # Every step of every workflow a push or pull request runs is named here once: in a [[check]]
 # (run when the change touches its paths, git glob pathspecs) or in a [[skip]] with a why.
 # `python3 -I fleet/ci_gate.py parity` (a CI step, and the gate's first act) fails otherwise.
-# A check's run is bash in the repo's top; {files} is the changed files under its paths.
+# A check's run is bash in the repo's top; {files} is the changed files under its paths that
+# still exist; CI_GATE_CHANGED holds every changed file, deletions included, one a line.
 # heavy = true runs it through fleet heavy unless the caller holds a slot (FLEET_HEAVY_HELD=1).
 # Cheap checks first: every check runs even when one fails, so one run names every failure.
 base = "origin/main"
 setup_uses = ["actions/checkout", "actions/setup-node", "Swatinem/rust-cache", "dependabot/fetch-metadata"]
 
 # --- lint and format ---------------------------------------------------------------------
-
-[[check]]
-id = "parity"
-class = "lint"
-ci = ["ci.yml/test/CI gate parity"]
-paths = [".github/**", "ci-gate.toml", "fleet/ci_gate.py"]
-run = "python3 -I fleet/ci_gate.py parity"
 
 [[check]]
 id = "biome"
@@ -248,7 +242,7 @@ run = "bash scripts/test_shellcheck.sh"
 id = "fleet-shards"
 class = "tests"
 ci = ["ci.yml/fleet-shard/Run the shard"]
-paths = ["fleet/**", "hooks/**", "scripts/**", "statusline/**", "src/**", "Makefile", ".github/workflows/ci.yml"]
+paths = ["**"]
 run = "bash scripts/ci-gate-shards.sh"
 requires = ["tmux", "jq"]
 
@@ -289,6 +283,10 @@ why = "runner setup: configures the CI machine, checks nothing"
 [[skip]]
 ci = ["ci.yml/shards/Pick the shards this change reaches", "ci.yml/fleet-shard/Is this shard needed"]
 why = "CI's shard selection; the fleet-shards check selects the same shards with the same script"
+
+[[skip]]
+ci = ["ci.yml/test/CI gate parity"]
+why = "make pre-push checks parity itself before any check, so every gate run has passed it"
 
 [[skip]]
 ci = ["ci.yml/gate/Every half passed"]

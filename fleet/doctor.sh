@@ -1091,7 +1091,7 @@ fi
 if gate_out=$(timeout 30 python3 -I "$here/ci_gate.py" doctor "${FLEET_DIR:-$HOME/ajsoftworks}" 2>&1); then
   report ok "ci gate hook" "$(tail -n 1 <<<"$gate_out")"
 else
-  gate_bad=$(grep -c ': ' <<<"$gate_out")
+  gate_bad=$(grep -vc '^ci-gate hook:' <<<"$gate_out")
   report warn "ci gate hook" "$(tail -n 1 <<<"$gate_out"): $(head -n 3 <<<"$gate_out" | tr '\n' ' ')(run fleet ci-gate ensure, or fleet ci-gate doctor for the full list)" count="$gate_bad"
 fi
 if [[ -n $json ]]; then

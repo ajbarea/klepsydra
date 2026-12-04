@@ -32,7 +32,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import tomllib
 from pathlib import Path
 
 GATE = Path(__file__).resolve()
@@ -41,6 +40,9 @@ ZERO = "0" * 40
 GH = os.environ.get("FLEET_GH", "gh")
 ASK_S = float(os.environ.get("FLEET_CI_GATE_TIMEOUT", "15"))
 WINDOW_MIN = float(os.environ.get("FLEET_CI_GATE_WINDOW_MIN", "30"))
+# A run queued or in progress longer than this holds no push: stuck, not running (the
+# longest job here, the whole fleet suite, has 75 minutes).
+STALE_MIN = float(os.environ.get("FLEET_CI_GATE_STALE_MIN", "90"))
 KEEP_DAYS = 14  # stamps, cached check results, logs and push records older than this are pruned
 RED = {"failure", "timed_out", "startup_failure"}
 CLASSES = {"tests", "lint", "format", "types", "shellcheck", "mutation", "bench", "build", "docs", "security"}
@@ -58,7 +60,7 @@ def log(level, message, **kv):
     """One JSON line in the fleet log (fleet log reads it); never fails the caller."""
     state = Path(os.environ.get("FLEET_STATE", Path.home() / ".local/state/fleet-orchestrator"))
     path = Path(os.environ.get("FLEET_LOG", state / "log/fleet.log"))
-    ts = datetime.datetime.now(datetime.UTC).isoformat(timespec="milliseconds")
+    ts = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as f:
@@ -111,6 +113,8 @@ def read_json(path):
 
 def load_manifest(top, text=None):
     """ci-gate.toml as a dict, validated; GateError names the first problem."""
+    import tomllib  # here, so the hook runs on a python3 older than 3.11
+
     try:
         m = tomllib.loads(text if text is not None else (top / MANIFEST).read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -221,7 +225,7 @@ def parity_problems(top, manifest=None):
     for key, uses in steps.items():
         if key in named:
             continue
-        if uses and any(uses.split("@")[0] == p or uses.startswith(p + "@") for p in m["setup_uses"]):
+        if uses and uses.split("@")[0] in m["setup_uses"]:
             continue
         out.append(f"CI runs {key!r}, which {MANIFEST} neither checks nor skips with a why")
     for key, kinds in named.items():
@@ -268,13 +272,19 @@ def empty_tree(top):
     return git("hash-object", "-t", "tree", "/dev/null", cwd=top)
 
 
-def changed_files(top, base, tree, paths=None, existing=False):
-    """Files that differ between BASE and TREE (under PATHS, git's own glob matching); with
-    no base, every file of TREE. existing: leave out deletions."""
-    spec = ["--", *pathspecs(paths)] if paths else []
-    flt = ["--diff-filter=d"] if existing else []
-    out = git("diff", "--name-only", "--no-renames", *flt, base or empty_tree(top), tree, *spec, cwd=top)
+def changed_files(top, base, tree):
+    """Files that differ between BASE and TREE, deletions included; with no base, every
+    file of TREE."""
+    out = git("diff", "--name-only", "--no-renames", base or empty_tree(top), tree, cwd=top)
     return [f for f in out.splitlines() if f]
+
+
+def changed_status(top, base, tree, paths):
+    """(reached, files) for one check: whether any file under PATHS differs between BASE
+    and TREE, and those that still exist. One git process."""
+    out = git("diff", "--name-status", "--no-renames", base or empty_tree(top), tree, "--", *pathspecs(paths), cwd=top)
+    rows = [line.split("\t", 1) for line in out.splitlines() if "\t" in line]
+    return bool(rows), [f for st, f in rows if st != "D"]
 
 
 def resolve_base(top, ref):
@@ -312,7 +322,7 @@ def prune(sd):
 # --- run: make pre-push ---------------------------------------------------------------------
 
 
-def run_check(top, check, base, tree, files, logpath):
+def run_check(top, check, base, tree, files, changed, logpath):
     """Run one check, its output to the terminal and to LOGPATH; its exit status."""
     missing = [r for r in check.get("requires", []) if shutil.which(r) is None]
     if missing:
@@ -325,7 +335,8 @@ def run_check(top, check, base, tree, files, logpath):
     fleet = os.environ.get("FLEET_CMD") or shutil.which("fleet")
     if check.get("heavy") and os.environ.get("FLEET_HEAVY_HELD") != "1" and fleet:
         argv = [fleet, "heavy", *argv]
-    env = {**os.environ, "CI_GATE_BASE": base or "", "CI_GATE_TREE": tree, "CI_GATE_FILES": "\n".join(files)}
+    env = {**os.environ, "CI_GATE_BASE": base or "", "CI_GATE_TREE": tree, "CI_GATE_FILES": "\n".join(files),
+           "CI_GATE_CHANGED": "\n".join(changed)}
     with logpath.open("w", encoding="utf-8") as lf:
         p = subprocess.Popen(argv, cwd=top, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         for line in p.stdout:
@@ -351,10 +362,9 @@ def cmd_run(args):
     base = resolve_base(top, base_ref or m["base"])
     changed = changed_files(top, base, tree)
     print(f"ci-gate: tree {tree[:12]}, {len(changed)} file(s) changed since {base[:12] if base else 'the start'}")
-    results = []
+    results, passed_keys = [], []
     for n, c in enumerate(m["check"], 1):
-        files = changed_files(top, base, tree, c.get("paths"), existing=True) if c.get("paths") else []
-        reached = bool(changed_files(top, base, tree, c["paths"])) if c.get("paths") else True
+        reached, files = changed_status(top, base, tree, c["paths"]) if c.get("paths") else (True, [])
         row = {"id": c["id"], "class": c["class"], "rerun": c["run"]}
         if not reached or ("{files}" in c["run"] and not files):
             results.append({**row, "status": "not reached"})
@@ -368,10 +378,10 @@ def cmd_run(args):
         logpath = sd / "logs" / f"{tree[:12]}-{c['id']}.log"
         logpath.parent.mkdir(parents=True, exist_ok=True)
         t0 = time.monotonic()
-        rc = run_check(top, c, base, tree, files, logpath)
+        rc = run_check(top, c, base, tree, files, changed, logpath)
         row |= {"rc": rc, "secs": round(time.monotonic() - t0, 1), "log": str(logpath)}
         if rc == 0:
-            write_atomic(sd / "checks" / key, tree + "\n")
+            passed_keys.append(key)
             results.append({**row, "status": "passed"})
         else:
             results.append({**row, "status": "failed"})
@@ -386,6 +396,9 @@ def cmd_run(args):
         write_atomic(sd / "trees" / f"{tree}.json", json.dumps(rec, indent=1))
         return 1
     rec["passed"] = not failed
+    # Only now, with the tree unmoved, is a pass known to be a pass of these files.
+    for key in passed_keys:
+        write_atomic(sd / "checks" / key, tree + "\n")
     write_atomic(sd / "trees" / f"{tree}.json", json.dumps(rec, indent=1))
     prune(sd)
     ran = sum(r["status"] in ("passed", "failed") for r in results)
@@ -447,6 +460,17 @@ def gh_json(*args, timeout=None):
         raise GateError(f"{GH} {args[0]} {args[1]} printed no JSON") from None
 
 
+def age_min(run):
+    """Minutes since RUN was created; 0 when GitHub gave no readable time."""
+    try:
+        started = datetime.datetime.fromisoformat(str(run["createdAt"]).replace("Z", "+00:00"))
+    except (KeyError, ValueError):
+        return 0.0
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=datetime.timezone.utc)
+    return max(0.0, (datetime.datetime.now(datetime.timezone.utc) - started).total_seconds() / 60)
+
+
 def ci_verdict(slug, branch, rsha):
     """None when a push may go, else the refusal: a run on the remote head RSHA is still
     going and none on it is red. GateError when GitHub cannot be asked."""
@@ -457,7 +481,9 @@ def ci_verdict(slug, branch, rsha):
     if not isinstance(runs, list):
         raise GateError(f"{GH} run list printed no list")
     mine = [r for r in runs if isinstance(r, dict) and r.get("headSha") == rsha]
-    going = [r for r in mine if r.get("status") != "completed"]
+    # Queued or running, and not stuck: a run that waits on an approval (waiting, requested,
+    # pending) or has gone on past STALE_MIN would hold every push until someone acts.
+    going = [r for r in mine if r.get("status") in ("queued", "in_progress") and age_min(r) < STALE_MIN]
     if not going:
         return None
     if any(r.get("conclusion") in RED for r in mine if r.get("status") == "completed"):
@@ -470,12 +496,7 @@ def ci_verdict(slug, branch, rsha):
         if any(isinstance(j, dict) and j.get("conclusion") in RED for j in jobs):
             return None
     r = going[0]
-    age = ""
-    try:
-        started = datetime.datetime.fromisoformat(r["createdAt"].replace("Z", "+00:00"))
-        age = f", started {int((datetime.datetime.now(datetime.UTC) - started).total_seconds() // 60)} min ago"
-    except (KeyError, ValueError, AttributeError):
-        pass
+    age = f", started {int(age_min(r))} min ago" if age_min(r) > 0 else ""
     return (
         f"CI run {r.get('workflowName', '?')} #{r.get('databaseId')} on {rsha[:12]} is still going{age} "
         f"({r.get('url', '')}), and a push now cancels it. Put every fix in one commit and push once that run "
@@ -581,8 +602,19 @@ def hook_text():
 # Every branch push passes the CI gate first; the repo's own pre-push, if any, is pre-push.local.
 gate={gate}
 refs=$(cat; echo .); refs=${{refs%.}}
-[[ -r $gate ]] || {{ echo "refused: the CI gate $gate is gone; run fleet ci-gate install again" >&2; exit 1; }}
-printf '%s' "$refs" | python3 -I "$gate" hook "$@" || exit 1
+if [[ -r $gate ]]; then
+  printf '%s' "$refs" | python3 -I "$gate" hook "$@" || exit 1
+else
+  # No gate to ask: a branch commit that carries ci-gate.toml waits; the rest go, with a warning.
+  while read -r _ lsha rref _; do
+    [[ $rref == refs/heads/* && ! $lsha =~ ^0+$ ]] || continue
+    if git cat-file -e "$lsha:{MANIFEST}" 2>/dev/null; then
+      echo "refused: the CI gate $gate is gone, and $lsha carries {MANIFEST}; run fleet ci-gate ensure" >&2
+      exit 1
+    fi
+  done <<<"$refs"
+  echo "ci-gate: warning: the CI gate $gate is gone; no pushed commit carries {MANIFEST}, so the push goes on (run fleet ci-gate ensure)" >&2
+fi
 h=${{0%/*}}/pre-push.local
 if [[ -x $h ]]; then printf '%s' "$refs" | "$h" "$@" || exit 1; fi
 """
@@ -595,8 +627,18 @@ def is_ours(path):
         return False
 
 
+def in_linked_worktree(path):
+    p = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"],
+                       cwd=Path(path).parent, capture_output=True, text=True)
+    dirs = p.stdout.split()
+    return p.returncode == 0 and len(dirs) == 2 and dirs[0] != dirs[1]
+
+
 def install_one(top):
     """Put the hook in the repo's shared hooks folder; the problem when it would not run."""
+    gate = stable_gate()
+    if not os.environ.get("FLEET_CI_GATE_PATH") and in_linked_worktree(gate):
+        return f"the gate {gate} sits in a git worktree, which goes away; install from the main checkout (fleet install), or name the gate in FLEET_CI_GATE_PATH"
     common = common_dir(top)
     shared = git("config", "--file", str(common / "config"), "--get", "core.hooksPath", cwd=top, check=False).stdout.strip()
     glob_hp = git("config", "--global", "--get", "core.hooksPath", cwd=top, check=False).stdout.strip()
@@ -716,7 +758,7 @@ def cmd_stats(args):
     if not args or not args[0].isdigit() or int(args[0]) < 1:
         raise GateError("usage: ci_gate.py stats DAYS [OWNER/REPO...]")
     days = int(args[0])
-    since = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=days)).strftime("%Y-%m-%d")
+    since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)).strftime("%Y-%m-%d")
     slugs = args[1:] or repo_slugs(os.environ.get("FLEET_DIR", str(Path.home() / "ajsoftworks")))
     w = max([len(x) for x in slugs] + [4])
     print(f"CI since {since} ({days} days): pull request runs that ran (skipped ones left out)")
