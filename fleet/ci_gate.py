@@ -883,7 +883,10 @@ def hooks_problem(wt):
             return f"{wrapper}, which the block runs, is missing or not executable: run fleet ci-gate ensure"
         gate_file = wrapper
     text = gate_file.read_text(encoding="utf-8", errors="replace")
-    gate = next((shlex.split(line[5:] or "''")[0] for line in text.splitlines() if line.startswith("gate=")), "")
+    try:
+        gate = next((shlex.split(line[5:])[0] for line in text.splitlines() if line.startswith("gate=")), "")
+    except (ValueError, IndexError):  # gate= with nothing, or an unclosed quote
+        gate = ""
     if not gate or not Path(gate).is_file():
         return f"{gate_file} calls {gate or 'no gate'}, which is gone, so every push of a gated commit is refused: run fleet ci-gate ensure"
     # The gate's own files are judged whole: what install writes for that gate, and nothing else.
@@ -903,8 +906,8 @@ def cmd_doctor(args):
             n += 1
             try:
                 why = hooks_problem(wt)
-            except (GateError, OSError) as e:
-                why = str(e)
+            except (GateError, OSError, ValueError, IndexError) as e:  # a hand-mangled hook stops no other
+                why = f"{type(e).__name__}: {e}"
             if why:
                 bad.append(f"{wt}: {why}")
     for b in bad:

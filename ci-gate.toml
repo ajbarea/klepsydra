@@ -32,8 +32,9 @@ id = "shellcheck"
 class = "shellcheck"
 ci = ["ci.yml/test/Shell lint"]
 paths = ["hooks/*.sh", "statusline/*.sh", "scripts/*.sh", "fleet/*.sh", "fleet/fleet", ".shellcheckrc"]
-run = "bash scripts/ci-gate-shellcheck.sh {files}"
-heavy = true
+# CI's own command once any shell file changes: a sourced file, a deletion or .shellcheckrc
+# reaches files the change never touched. It takes a heavy slot itself.
+run = "make --no-print-directory shellcheck"
 
 [[check]]
 id = "install-dir"

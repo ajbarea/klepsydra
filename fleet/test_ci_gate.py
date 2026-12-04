@@ -853,6 +853,28 @@ class Gate(unittest.TestCase):
         self.gate("run")
         self.assertEqual((self.tmp / "home/bash_env.out").read_text().strip(), "[]")
 
+    def test_a_mangled_gate_line_is_reported_not_raised(self):
+        hook = self.repo / ".git/hooks/pre-push"
+        for line in ("gate=   ", "gate='unclosed"):
+            hook.write_text(hook.read_text().split("\ngate=", 1)[0] + "\n" + line + "\n")
+            self.assertIn("which is gone", self.doctor_problem(self.repo) or "")
+
+    def test_keryx_check_runs_on_a_fresh_clone_of_main(self):
+        k = self.tmp / "keryx.git"
+        work = self.tmp / "keryx-work"
+        sh("git", "init", "-q", "-b", "main", str(work), env=self.env)
+        (work / "src").mkdir()
+        (work / "src/marker").write_text("main\n")
+        sh("git", "add", "-A", cwd=work, env=self.env)
+        sh("git", "commit", "-qm", "m", cwd=work, env=self.env)
+        sh("git", "clone", "-q", "--bare", str(work), str(k), env=self.env)
+        env = {**self.env, "KERYX_URL": str(k), "KERYX_CHECK": 'test "$(cat "$KERYX_SRC/marker")" = main && echo "$KERYX_SRC" > "$HOME/ksrc"'}
+        p = sh("bash", str(HERE.parent / "scripts/ci-gate-keryx.sh"), env=env, check=False)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertFalse(Path((self.tmp / "home/ksrc").read_text().strip()).exists(), "its temp clone is gone")
+        p = sh("bash", str(HERE.parent / "scripts/ci-gate-keryx.sh"), env={**env, "KERYX_URL": str(self.tmp / "none.git")}, check=False)
+        self.assertNotEqual(p.returncode, 0)
+
     def test_install_refuses_a_tracked_hooks_folder(self):
         common = Path(self.git("rev-parse", "--path-format=absolute", "--git-common-dir"))
         shutil.rmtree(common / "hooks")
