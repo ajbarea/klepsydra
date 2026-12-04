@@ -32,7 +32,7 @@ fn text(v: &Value) -> Value {
 /// word or number ("2 of 14" never shows as "2 of 1"). One word longer than
 /// the cap is cut inside it, still marked.
 fn clip(s: &str, cap: usize) -> String {
-    if s.chars().count() <= cap {
+    if s.chars().nth(cap).is_none() {
         return s.to_string();
     }
     let keep: String = s.chars().take(cap.saturating_sub(1)).collect();
@@ -439,6 +439,10 @@ mod tests {
         // The last whole word fits exactly before the mark.
         assert_eq!(clip("ab cd ef", 6), "ab cd\u{2026}");
         assert_eq!(clip("ab cdef", 6), "ab\u{2026}");
+        // Runs of space before the cut leave none before the mark; a lone
+        // leading space never leaves the mark alone.
+        assert_eq!(clip("ab \ncdef", 6), "ab\u{2026}");
+        assert_eq!(clip(" abcdefgh", 6), " abcd\u{2026}");
         // Multibyte text is counted in characters and never split inside one.
         assert_eq!(
             clip("\u{e9}\u{e9} \u{e9}\u{e9}\u{e9}", 4),

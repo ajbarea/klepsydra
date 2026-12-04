@@ -493,7 +493,7 @@ def one_line(text: str, cap: int = 200) -> str:
         return flat
     keep = flat[: max(cap - 1, 0)]
     cut = keep if flat[len(keep)] == " " else keep.rpartition(" ")[0]
-    return (cut.rstrip() or keep) + "…"
+    return (cut or keep) + "…"
 
 
 def needs_you(run: dict) -> bool:
