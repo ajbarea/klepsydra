@@ -59,6 +59,7 @@ HOOK_COPIES=(
   "hooks/klepsydra-pane-died.sh klepsydra-pane-died.sh"
   "hooks/klepsydra-wrapup.sh klepsydra-wrapup.sh"
   "hooks/klepsydra-browser.sh klepsydra-browser.sh"
+  "hooks/klepsydra-orchestrator.sh klepsydra-orchestrator.sh"
   "hooks/klepsydra-wrapup.md skills/klepsydra-wrapup/SKILL.md"
   "statusline/klepsydra-statusline.sh klepsydra-statusline.sh"
   "src/fleet/themes/kourai.json klepsydra-cast.json"
@@ -72,6 +73,22 @@ fresh_preamble() { # WHY
 t() { tmux -L "$FLEET_SOCK" "$@"; }
 
 err() { printf 'error: %s\n' "$*" >&2; }
+
+# VAR's whole number, or DEFAULT when VAR is unset or empty, from MIN to MAX:
+# decimal digits only (0900 is 900, never octal). Any other value is refused,
+# saying so on stderr and in the fleet log, and fails, so the caller stops
+# instead of running on a number nobody meant (#444: QUIET_S=5m would move the
+# orchestrator 10 s after AJ's last word).
+num_env() { # VAR DEFAULT MIN MAX
+  local v=${!1:-$2}
+  if [[ $v =~ ^[0-9]{1,15}$ ]] && (( 10#$v >= $3 && 10#$v <= $4 )); then
+    printf '%s' "$((10#$v))"
+    return 0
+  fi
+  err "$1=$v refused: it takes a whole number from $3 to $4 (unset, it is $2)"
+  flog ERROR "a numeric setting refused" var="$1" value="$v" min="$3" max="$4" default="$2"
+  return 1
+}
 
 # Refuse an unknown flag with exit 2, naming it (and optional usage).
 fleet_unknown_opt() { # FLAG [USAGE]
@@ -694,6 +711,21 @@ registered() { awk -F'\t' -v p="$1" '$1 == p { f = 1 } END { exit !f }' "$REGIST
 reg_field() { awk -F'\t' -v p="$1" -v n="$2" '$1 == p { print $n; exit }' "$REGISTRY" 2>/dev/null; }
 orchestrator() { cat "$FLEET_STATE/orchestrator.pane" 2>/dev/null; }
 
+# A rotation due for the orchestrator on record (#444): orchestrator.rotate
+# names the session orchestrator.session holds, marked under ROTATE_HOLD_S ago.
+# While it stands, the fleet's own senders (fleet schedule, keepalive) send him
+# nothing, each deciding under .schedule-tick.lock, which a move holds
+# throughout: his last exchange is then someone else's, and the move finds his
+# pane as it left it. The hour bounds a mark no move ever clears; the new
+# session on record ends it the moment a move writes it.
+ROTATE_HOLD_S=3600
+rotation_due() {
+  local sid at osid
+  { IFS=$'\t' read -r sid _ at <"$FLEET_STATE/orchestrator.rotate"; } 2>/dev/null || return 1
+  { read -r osid <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null || return 1
+  [[ -n $sid && $sid == "$osid" && $at =~ ^[0-9]{1,12}$ ]] && (( ${FLEET_NOW:-$(date +%s)} - 10#$at < ROTATE_HOLD_S ))
+}
+
 # Windows interop, which opening a terminal tab needs (fleet recover from a
 # unit): a unit has no WSL_INTEROP, so init's own socket (it lives as long as
 # the distro) is used. Fails with INTEROP_WHY set. tmux-watch and keepalive.
@@ -973,6 +1005,38 @@ in_view() { [[ $(t display-message -p -t "$1" '#{window_active}' 2>/dev/null) ==
 # what a pane shows for a moment while its command starts, so callers confirm
 # that one on a second look.
 SHELLS=" sh bash dash zsh fish ksh "
+# One predicate for whether an agent still runs in a pane, for the orchestrator
+# and the workers alike (a recover must never start a second copy of either;
+# fleet schedule types into no pane but his, #444), on pane_claude below.
+#
+# Whether the agent whose session is OWN runs in PANE, into RUN_SID (the session
+# its command line names, if any): Claude Code there whose session is OWN, none,
+# or no other registered or finished agent's (its launch id after a /clear moved
+# its record to a new one).
+pane_runs_own() { # PANE OWN
+  local fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
+  RUN_SID=$(pane_claude "$1") || { RUN_SID=""; return 1; }
+  [[ -z $RUN_SID || $RUN_SID == "$2" ]] && return 0
+  ! cut -f4 "$REGISTRY" "$fin" 2>/dev/null | grep -vxF -- "$2" | grep -qxF -- "$RUN_SID"
+}
+# Whether the orchestrator still runs though his session file is gone (the wall's
+# Clear drops a silent card's file; /mnt/c can go unreadable): his recorded pane
+# belongs to this tmux server (orchestrator.pane written after the server
+# started, by tmux's own wall clock, so the id was not handed out again since)
+# and runs him (pane_runs_own). A record naming a registered or finished agent is
+# no orchestrator's (fleet recover voids it too).
+RUN_SID=""
+orch_runs() {
+  local pane se at own fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
+  RUN_SID=""
+  pane=$(orchestrator)
+  [[ $pane =~ ^%[0-9]+$ ]] || return 1
+  se=$(t display-message -p '#{start_time}' 2>/dev/null) && [[ $se =~ ^[0-9]+$ ]] || return 1
+  at=$(stat -c %Y -- "$FLEET_STATE/orchestrator.pane" 2>/dev/null) && (( at >= se )) || return 1
+  own=$(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)
+  [[ -n $own ]] && cut -f4 "$REGISTRY" "$fin" 2>/dev/null | grep -qxF -- "$own" && own=""
+  pane_runs_own "$pane" "$own"
+}
 # The fields pane_dead_reason reads, tab-separated (tmux prints other control
 # characters as octal) with "-" for a field that can be empty (tab is IFS
 # whitespace, so an empty field would shift the rest; tmux 3.8 prints no pid
@@ -1879,9 +1943,22 @@ credit_label() { # EPOCH known|unknown
   printf '%s' "$s"
 }
 
+# Claude Code's dialog on /exit while background work runs ("Exit and stop tasks" first), standing
+# where the input box was: a transcript that only quotes its title is no dialog.
+exit_dialog() {
+  local tail
+  has_input_box "$1" && return 1
+  tail=$(plain <<<"$1" | grep -v '^[[:space:]]*$' | tail -12)
+  grep -q '^ *Background work is running' <<<"$tail" && grep -q 'Esc to cancel' <<<"$tail"
+}
+no_exit_dialog() { ! exit_dialog "$1"; }
+
 # /exit the claude in PANE and close the pane once it has gone, or after 30 s.
 # With INTERRUPT (a pane this pass just launched, busy on its brief), its turn
-# is stopped first. A pane it cannot type /exit into is left running.
+# is stopped first. A pane it cannot type /exit into is left running. The
+# dialog /exit opens while background work runs (crons, shells, the pane
+# watcher) is answered with its first option, "Exit and stop tasks": the
+# successor has taken that work over (#444).
 retire() { # PANE [INTERRUPT]
   if [[ ${2:-} == interrupt ]] && busy "$(screen "$1")"; then
     t send-keys -t "$1" Escape
@@ -1916,7 +1993,16 @@ retire() { # PANE [INTERRUPT]
       box="$SCR_BOX" input_chars="${#SCR_INPUT}" above="$above" below="$BELOW"
     return 1
   fi
-  for _ in $(seq 30); do fleet_panes | grep -qx "$1" || return 0; sleep 1; done
+  local i stopped=0
+  for i in $(seq 30); do
+    fleet_panes | grep -qx "$1" || return 0
+    if (( !stopped )) && exit_dialog "$(screen "$1")"; then
+      t send-keys -t "$1" Enter
+      stopped=1
+      flog INFO "retire: answered Exit and stop tasks" pane="$1" after_s="$((i - 1))"
+    fi
+    sleep 1
+  done
   kill_pane_reaped "$1"
 }
 
@@ -2676,6 +2762,51 @@ pane_claude() { # PANE
   done
   return 0
 }
+# The orchestrator's session crons (#444): the move and fleet recover add them to fleet schedule.
+# The session crons the orchestrator hook recorded at SID's last stop, one JSON
+# object a line (id, schedule, recurring, prompt), plus fid, the fleet schedule id
+# it takes (cron-<its id>), and cut, whether Claude Code cut its prompt at 1000
+# characters ("… [+N chars]"); nothing for another session. A self-paced /loop's
+# wakeup (its prompt a loop sentinel) is left out: it meant nothing outside it.
+orch_crons_of() { # SID
+  [[ -n $1 ]] || return 0
+  jq -c --arg s "$1" 'select(.session == $s) | .crons[]? | objects
+    | select(.prompt // "" | tostring | startswith("<<autonomous-loop") | not)
+    | .fid = "cron-" + ((.id // "" | tostring | ascii_downcase | gsub("[^a-z0-9._-]"; "-") | .[0:40]) as $i | if $i == "" then "x" else $i end)
+    | .cut = (.prompt // "" | tostring | test("… \\[\\+[0-9]+ chars\\]$"))' "$FLEET_STATE/orchestrator.crons" 2>/dev/null
+}
+
+# Add the session crons SID held to fleet schedule, once its pane has closed (a
+# one-shot as its next match only), then drop the record. Each id is its fid.
+# One fleet schedule refuses (a schedule it cannot read, its lock held) is kept
+# in orchestrator.crons.refused and sent to the new face in NEW to add by hand.
+orch_crons_import() { # SID NEW
+  local fid sched rec prompt pf n=0 nrefused=0 refused="" got
+  local -a once=()
+  pf=$(mktemp) || return 0
+  while IFS= read -r -d '' fid && IFS= read -r -d '' sched && IFS= read -r -d '' rec && IFS= read -r -d '' prompt; do
+    printf '%s\n' "$prompt" >"$pf"
+    once=()
+    [[ $rec == false ]] && once=(--once)
+    if python3 -I "$(dirname "${BASH_SOURCE[0]}")/schedule.py" add "$fid" --cron "$sched" "${once[@]}" --prompt-file "$pf" >/dev/null 2>&1; then
+      n=$((n + 1))
+    else
+      nrefused=$((nrefused + 1))
+      prompt=$(tr -s '[:space:]' ' ' <<<"$prompt") prompt=${prompt% }
+      refused+="$fid ($sched, $([[ $rec == false ]] && echo once || echo recurring)): $prompt"$'\n'
+    fi
+  done < <(orch_crons_of "$1" | jq -j '.fid, "\u0000", (.schedule | tostring), "\u0000", (.recurring | tostring), "\u0000", (.prompt | tostring), "\u0000"' 2>/dev/null)
+  rm -f -- "$FLEET_STATE/orchestrator.crons"
+  if [[ -n $refused ]]; then
+    printf '%s' "$refused" >"$FLEET_STATE/orchestrator.crons.refused"
+    printf 'fleet schedule could not take these session crons from the last face (klepsydra#444); add each with fleet schedule add (a schedule it reads: numbers, *, ranges, lists, steps), or tell AJ:\n%s' "$refused" >"$pf"
+    got=$(inbox_deliver "$2" "$pf" any)
+  fi
+  rm -f -- "${pf:?}"
+  (( n + nrefused )) && flog "$( ((nrefused)) && echo WARN || echo INFO)" "the orchestrator's session crons joined fleet schedule" event=fleet.orchestrator.crons.imported session="$1" added="$n" refused="$nrefused" told="${got:-}"
+  return 0
+}
+
 # The worker cap (#693): the one place a worker start is decided.
 # shellcheck source=fleet/cap.sh
 . "$(dirname "${BASH_SOURCE[0]}")/cap.sh"

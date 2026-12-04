@@ -24,7 +24,8 @@
 #   - an engine fleet doctor finds dead (signed out, or its model gone with no
 #     fallback): one line under Needs you, its room no room, until it is well
 #   - else a miss: `fleet send` the orchestrator "keepalive: N items open, room on
-#     <engines>, nothing running: pick up next". A nudge is answered by an
+#     <engines>, nothing running: pick up next", under fleet schedule's tick lock
+#     and never while his rotation is due (#444). A nudge is answered by an
 #     outcome: a worker starts (the next idle pass then starts a new cycle), or
 #     queue and review work falls (the next nudge comes FLEET_KEEPALIVE_WAIT_S,
 #     20 min, later). His own work puts the next step back that long; a prompt
@@ -52,13 +53,15 @@ PENDING=$FLEET_STATE/tmux-recover.pending # tmux-watch's recover not yet done
 NEEDS_YOU=${FLEET_NEEDS_YOU:-$FLEET_BRIEFING/needs-you.md}
 GH=${FLEET_GH:-gh}
 LABEL=${FLEET_KEEPALIVE_LABEL:-fleet}
-WAIT_S=${FLEET_KEEPALIVE_WAIT_S:-1200}
-SPAN_S=${FLEET_KEEPALIVE_SPAN_S:-900}
-TROUBLE_GAP_S=${FLEET_KEEPALIVE_TROUBLE_GAP_S:-4200} # passes further apart (the PC off) end a trouble span
-RECOVER_GAP_S=${FLEET_KEEPALIVE_RECOVER_GAP_S:-1800}
-QUIET_UNKNOWN_S=${FLEET_KEEPALIVE_QUIET_UNKNOWN_S:-3600} # all spent with no reset known
-STALE_S=${FLEET_KEEPALIVE_STALE_S:-1500}                 # doctor: a run older than this warns
-BUSY_STALE_S=${FLEET_KEEPALIVE_BUSY_STALE_S:-3600}       # a turn not written for this long is no turn
+# Every numeric setting goes through num_env, which refuses a value it cannot read.
+WAIT_S=$(num_env FLEET_KEEPALIVE_WAIT_S 1200 60 86400) || exit 2
+SPAN_S=$(num_env FLEET_KEEPALIVE_SPAN_S 900 60 86400) || exit 2
+TROUBLE_GAP_S=$(num_env FLEET_KEEPALIVE_TROUBLE_GAP_S 4200 60 604800) || exit 2 # passes further apart (the PC off) end a trouble span
+RECOVER_GAP_S=$(num_env FLEET_KEEPALIVE_RECOVER_GAP_S 1800 60 86400) || exit 2
+QUIET_UNKNOWN_S=$(num_env FLEET_KEEPALIVE_QUIET_UNKNOWN_S 3600 60 86400) || exit 2 # all spent with no reset known
+STALE_S=$(num_env FLEET_KEEPALIVE_STALE_S 1500 60 86400) || exit 2                 # doctor: a run older than this warns
+BUSY_STALE_S=$(num_env FLEET_KEEPALIVE_BUSY_STALE_S 3600 60 86400) || exit 2       # a turn not written for this long is no turn
+LOCK_S=$(num_env FLEET_KEEPALIVE_LOCK_S 60 1 600) || exit 2 # the longest a nudge waits for the tick lock
 HEALTH=${FLEET_HEALTH:-$KLEPSYDRA_DIR/fleet-health.json} # fleet doctor's report, every 5 min
 SYSTEMCTL=${FLEET_SYSTEMCTL:-systemctl}
 MARK="<!-- keepalive -->"
@@ -350,7 +353,7 @@ work_count() {
 # unsure (live sessions that are no agent's and none on record as Heph), dead
 # (recover would start or recover him), unread (no verdict), or none (no
 # orchestrator on record here). Its log is not ours: a dry run every pass.
-OPANE="" OSID="" ORCH="" LIVE=""
+OPANE="" OSID="" ORCH="" LIVE="" OREC=""
 # fleet recover, never as the caller's pane (run by hand inside the fleet's tmux,
 # recover would take the caller for Heph), nor on the lock's fd (a tmux server it
 # starts would hold that for good). The dry run and the real one both.
@@ -359,6 +362,7 @@ orch_state() {
   local line rec
   OPANE=$(orchestrator) OSID="" ORCH=none
   rec=$(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)
+  OREC="$OPANE $rec" # the records as this pass read them, compared again before a nudge
   [[ $OPANE =~ ^%[0-9]+$ || $rec =~ $UUID_RE ]] || return 0
   LIVE=$(live_fleet_sessions) # every live session, read once a pass (workers reads it too)
   line=$(FLEET_LOG=/dev/null recover_run "$here/recover.sh" --dry-run 2>/dev/null |
@@ -402,37 +406,6 @@ orch_other_prompt_at() {
   local at=""
   [[ -n $OSID ]] && at=$(jq -r 'if (.prompt.text // "" | startswith("keepalive")) then 0 else ((.prompt.at // 0) | floor) end' "$KLEPSYDRA_DIR/fleet/$OSID.json" 2>/dev/null)
   [[ $at =~ ^[0-9]+$ ]] && echo "$at" || echo 0
-}
-# One predicate for whether an agent still runs in a pane, for the orchestrator
-# and the workers alike (a recover must never start a second copy of either).
-#
-# Whether the agent whose session is OWN runs in PANE, into RUN_SID (the session
-# its command line names, if any): Claude Code there whose session is OWN, none,
-# or no other registered or finished agent's (its launch id after a /clear moved
-# its record to a new one).
-pane_runs_own() { # PANE OWN
-  local fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
-  RUN_SID=$(pane_claude "$1") || { RUN_SID=""; return 1; }
-  [[ -z $RUN_SID || $RUN_SID == "$2" ]] && return 0
-  ! cut -f4 "$REGISTRY" "$fin" 2>/dev/null | grep -vxF -- "$2" | grep -qxF -- "$RUN_SID"
-}
-# Whether the orchestrator still runs though his session file is gone (the wall's
-# Clear drops a silent card's file; /mnt/c can go unreadable): his recorded pane
-# belongs to this tmux server (orchestrator.pane written after the server
-# started, by tmux's own wall clock, so the id was not handed out again since)
-# and runs him (pane_runs_own). A record naming a registered or finished agent is
-# no orchestrator's (fleet recover voids it too).
-RUN_SID=""
-orch_runs() {
-  local pane se at own fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
-  RUN_SID=""
-  pane=$(orchestrator)
-  [[ $pane =~ ^%[0-9]+$ ]] || return 1
-  se=$(t display-message -p '#{start_time}' 2>/dev/null) && [[ $se =~ ^[0-9]+$ ]] || return 1
-  at=$(stat -c %Y -- "$FLEET_STATE/orchestrator.pane" 2>/dev/null) && (( at >= se )) || return 1
-  own=$(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)
-  [[ -n $own ]] && cut -f4 "$REGISTRY" "$fin" 2>/dev/null | grep -qxF -- "$own" && own=""
-  pane_runs_own "$pane" "$own"
 }
 # Registered workers whose session file is gone (not merely ended: a file that
 # says ended, or from an earlier boot, is no running worker) but who still run in
@@ -681,9 +654,23 @@ fi
 if (( nudges <= 1 && $(num nudged_at) > 0 && since < WAIT_S )); then
   save "miss: $( (( nudges )) && echo nudged || echo "nudge answered") at $(hm "$(num nudged_at)")"; exit 0
 fi
+# Decided and sent under fleet schedule's tick lock (#444), which a move of the
+# orchestrator holds throughout: no nudge lands in his pane mid-move, and none
+# goes while a rotation is due, so the rotation's quiet is never the fleet's.
+# The records are read again under it: a move that just finished wrote new ones.
+exec {tick}>>"$FLEET_STATE/.schedule-tick.lock"
+if ! flock -w "$LOCK_S" "$tick"; then
+  save "miss: held while fleet schedule sends or the orchestrator moves"; exit 0
+fi
+if [[ "$(orchestrator) $(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)" != "$OREC" ]]; then
+  save "miss: the orchestrator moved during this pass; the next one nudges him"; exit 0
+fi
+if rotation_due; then
+  save "miss: held while his rotation is due"; exit 0
+fi
 msg="keepalive: $n items open, room on $room, nothing running: pick up next"
 (( nudges == 1 )) && msg="keepalive (again, $((WAIT_S / 60)) min unanswered): $n items open, room on $room, nothing running: pick up next"
-got=$(printf '%s' "$msg" | bash "$SEND" "$OPANE" - 2>&1 | tail -n 1)
+got=$(printf '%s' "$msg" | bash "$SEND" "$OPANE" - 2>&1 {tick}>&- | tail -n 1)
 case $got in
   limited)
     flog INFO "keepalive nudge held: the orchestrator is at a usage limit" pane="$OPANE"

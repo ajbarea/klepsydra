@@ -24,9 +24,9 @@ M = [
     ("recover: a live orchestrator with no session file recovered", "if [[ $ORCH == dead ]] && orch_runs; then", "if false; then"),
     ("runs: any process in the pane counts", '  [[ ${pc_argv[0]-} == claude || ${pc_argv[0]-} == */claude ]] || return 1\n', "", "lib.sh"),
     ("runs: --resume ignored", '($prev == --session-id || $prev == --resume)', '($prev == --session-id)', "lib.sh"),
-    ("runs: a pane from an earlier server counts", "(( at >= se )) || return 1", "true"),
-    ("runs: another agent's session counts", '  ! cut -f4 "$REGISTRY" "$fin" 2>/dev/null | grep -vxF -- "$2" | grep -qxF -- "$RUN_SID"', "  true"),
-    ("runs: a cleared worker's launch id refused", '  [[ -z $RUN_SID || $RUN_SID == "$2" ]] && return 0\n  ! cut', '  [[ -z $RUN_SID || $RUN_SID == "$2" ]] && return 0\n  return 1\n  ! cut'),
+    ("runs: a pane from an earlier server counts", "(( at >= se )) || return 1", "true", "lib.sh"),
+    ("runs: another agent's session counts", '  ! cut -f4 "$REGISTRY" "$fin" 2>/dev/null | grep -vxF -- "$2" | grep -qxF -- "$RUN_SID"', "  true", "lib.sh"),
+    ("runs: a cleared worker's launch id refused", '  [[ -z $RUN_SID || $RUN_SID == "$2" ]] && return 0\n  ! cut', '  [[ -z $RUN_SID || $RUN_SID == "$2" ]] && return 0\n  return 1\n  ! cut', "lib.sh"),
     ("recover: the hold-off logged every pass", '    [[ ${S[last_result]:-} == "orchestrator gone: held off by worker $w"* ]] ||\n      flog WARN "orchestrator gone, but worker', '    flog WARN "orchestrator gone, but worker'),
     ("runs: not nudged, only held", "  ORCH=alive OPANE=$(orchestrator) OSID=$RUN_SID FILE_GONE=1", "  save x; exit 0"),
     ("recover: a worker running unseen ignored", "  elif w=$(unseen_workers | head -n 1) && [[ -n $w ]]; then", "  elif false; then"),
@@ -58,6 +58,11 @@ M = [
     ("room: Copilot needs both records", "room: (if any(.[]; .room == true) then true", "room: (if all(.[]; .room == true) then true"),
     ("room: unread accounts read as spent", 'if [[ -z $ACC || -z $ENG ]]; then ROOM=unread; return; fi', ":"),
     ("work: labelled issues asked for always", "if (( q + r == 0 )); then", "if true; then"),
+    ("#444: the tick lock never waited for", 'if ! flock -w "$LOCK_S" "$tick"; then', "if false; then"),
+    ("#444: a due rotation holds no nudge", "if rotation_due; then", "if false; then"),
+    ("#444: a move during the pass unseen", '!= "$OREC" ]]; then', '== x ]]; then'),
+    ("#444: a mark for any session holds (lib)", '[[ -n $sid && $sid == "$osid" && $at', '[[ -n $sid && $at', "lib.sh"),
+    ("#444: a mark of any age holds (lib)", '- 10#$at < ROTATE_HOLD_S ))', '- 10#$at < 999999999 ))', "lib.sh"),
     ("no orchestrator: a fleet-less machine is acted on", 'if [[ $ORCH == none ]]; then save "no orchestrator on record"; exit 0; fi', ":"),
     ("lock: two passes at once", 'if [[ ${KEEPALIVE_LOCKED:-} != "$FLEET_STATE" ]]; then', "if false; then"),
     ("postponed: his turn seen after the nudge ignored", '  (( $(num nudges) > 0 )) && postpone "a turn or a subagent of his"\n', ""),
@@ -66,7 +71,7 @@ M = [
     ("postponed: a prompt resets the count", '  postpone "a prompt reached him"', '  answered "a prompt"; nudges=0'),
     ("runs: phylax's shell-parent shape ignored", "  if [[ $SHELLS == *\" $a \"* ]]; then", "  if false; then", "lib.sh"),
     ("runs: a shell with any number of children counts", "    (( ${#pc_kids[@]} == 1 )) && [[", "    (( ${#pc_kids[@]} >= 1 )) && [[", "lib.sh"),
-    ("runs: a record naming an agent kept", '  [[ -n $own ]] && cut -f4 "$REGISTRY" "$fin" 2>/dev/null | grep -qxF -- "$own" && own=""\n', ""),
+    ("runs: a record naming an agent kept", '  [[ -n $own ]] && cut -f4 "$REGISTRY" "$fin" 2>/dev/null | grep -qxF -- "$own" && own=""\n', "", "lib.sh"),
     ("unseen: an ended worker's file ignored", "    [[ -e $KLEPSYDRA_DIR/fleet/$sid.json ]] && continue\n", ""),
     ("trouble: ends the moment he is seen after a recover", "  (( $(num orch_bad_since) && now - $(num recover_at) < 2 * RECOVER_GAP_S )) && { WATCH=1; return 0; }\n", ""),
     ("doctor: warns on any pass while trouble is open", "  S[orch_down]=$TROUBLE #", "  S[orch_down]=1 #"),
@@ -259,6 +264,7 @@ export PATH="$work/bin:$PATH"
 
 T0=1796100000
 ka() { FLEET_NOW=$1 bash "$KA" "${@:2}" 2>&1; } # NOW [ARG...]
+wait_file() { local i; for i in $(seq 50); do [[ -e $1 ]] && return 0; sleep 0.1; done; return 1; } # PATH: up to 5 s
 sent() { [[ -f $work/sent ]] && grep -c . "$work/sent" || echo 0; }
 recovered() { [[ -f $work/recovered ]] && grep -c . "$work/recovered" || echo 0; }
 logged() { jq -r --arg m "$1" 'select(.message == $m) | .reason // .resets // .pane // "-"' "$FLEET_LOG" 2>/dev/null | paste -sd'|'; } # MESSAGE
@@ -350,6 +356,45 @@ pane_runs() {
   printf '%s\0' "$@" >"$FLEET_PROC/$pid/cmdline"
 }
 heph_state() { jq -c --arg s "$1" '.state = $s' "$KLEPSYDRA_DIR/fleet/$HEPH.json" >"$work/h" && mv "$work/h" "$KLEPSYDRA_DIR/fleet/$HEPH.json"; } # STATE
+
+echo "the nudge waits for a move and a due rotation (#444)"
+fresh
+# #444: the nudge is decided under fleet schedule's tick lock, which a move holds throughout.
+( exec 8>>"$FLEET_STATE/.schedule-tick.lock"; flock 8; : >"$work/lock-held"; sleep 4 ) &
+lockp=$!
+wait_file "$work/lock-held"
+FLEET_KEEPALIVE_LOCK_S=1 ka $T0 >/dev/null
+wait "$lockp" 2>/dev/null; rm -f -- "$work/lock-held"
+check "#444 review 4: while a move or a fleet schedule send holds the tick lock, no nudge goes" \
+  "$(sent) $(state last_result)" "0 miss: held while fleet schedule sends or the orchestrator moves"
+rm -f -- "$FLEET_STATE/keepalive.state"
+# A move that finishes while the nudge waits for the lock wrote new records: no nudge to the old pane.
+( exec 8>>"$FLEET_STATE/.schedule-tick.lock"; flock 8; : >"$work/lock-held"; sleep 2
+  echo aaaaaaaa-0000-4000-8000-0000000000ca >"$FLEET_STATE/orchestrator.session" ) &
+lockp=$!
+wait_file "$work/lock-held"
+FLEET_KEEPALIVE_LOCK_S=10 ka $T0 >/dev/null
+wait "$lockp" 2>/dev/null; rm -f -- "$work/lock-held" "$FLEET_STATE/orchestrator.session"
+check "#444 review 4: a move that finished while the nudge waited for the lock: no nudge to the old pane" \
+  "$(sent) $(state last_result)" "0 miss: the orchestrator moved during this pass; the next one nudges him"
+rm -f -- "$FLEET_STATE/keepalive.state"
+# A rotation due for the orchestrator on record holds the nudge, so his quiet is never the fleet's.
+echo "$HEPH" >"$FLEET_STATE/orchestrator.session"
+printf '%s\tcompaction (auto)\t%s\n' "$HEPH" "$((T0 - 60))" >"$FLEET_STATE/orchestrator.rotate"
+ka $T0 >/dev/null
+check "#444 review 4: while his rotation is due, no nudge goes" "$(sent) $(state last_result)" "0 miss: held while his rotation is due"
+rm -f -- "$FLEET_STATE/keepalive.state"
+printf '%s\tcompaction (auto)\t%s\n' "aaaaaaaa-0000-4000-8000-0000000000ee" "$((T0 - 60))" >"$FLEET_STATE/orchestrator.rotate"
+ka $T0 >/dev/null
+check "#444 review 4: a mark for an older session holds nothing" "$(sent)" "1"
+rm -f -- "$work/sent"; rm -f -- "$FLEET_STATE/keepalive.state"
+printf '%s\tcompaction (auto)\t%s\n' "$HEPH" "$((T0 - 3600))" >"$FLEET_STATE/orchestrator.rotate"
+ka $T0 >/dev/null
+check "#444 review 4: nor one an hour old (a move that never cleared it)" "$(sent)" "1"
+rm -f -- "$work/sent" "$FLEET_STATE/keepalive.state" "$FLEET_STATE/orchestrator.rotate" "$FLEET_STATE/orchestrator.session"
+out=$(FLEET_KEEPALIVE_WAIT_S=20m ka $T0); rc=$?
+check "#444 review 4: a setting it cannot read is refused with the reason, nothing sent" "$(head -1 <<<"$out") rc=$rc $(sent)" \
+  "error: FLEET_KEEPALIVE_WAIT_S=20m refused: it takes a whole number from 60 to 86400 (unset, it is 1200) rc=2 0"
 
 echo "nudge, re-nudge, then AJ once"
 fresh; cp "$FLEET_NEEDS_YOU" "$work/needs-before"

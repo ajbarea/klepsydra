@@ -198,6 +198,10 @@ done < <(cap_doctor)
 IFS=$'\t' read -r ka_st ka_d < <(bash "$here/keepalive.sh" --doctor 2>/dev/null)
 report "${ka_st:-FAIL}" "keepalive" "${ka_d:-fleet keepalive --doctor gave no answer}"
 
+# The orchestrator's schedule (#444): its timer, and a job held past 15 min.
+IFS=$'\t' read -r sc_st sc_d < <(python3 -I "$here/schedule.py" --doctor 2>/dev/null)
+report "${sc_st:-FAIL}" "schedule" "${sc_d:-fleet schedule --doctor gave no answer}"
+
 # The newest live session file of tmux pane PANE.
 session_of() {
   local f pane ended at best="" best_at=-1
