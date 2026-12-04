@@ -1880,13 +1880,16 @@ let cardOf = new Map(); // the last painted card by id, to redraw rings for a ne
  * tallest, fits the window without scrolling. The copy carries the bar too,
  * as comfortable, since the compact bar can be a line shorter.
  */
+/** The width the wall has when shown: the window's, less the docked panel (Queue or Ledger). */
+const probeWidth = () => innerWidth - edge.dockedWidth();
+
 function comfortableFits(extra, hero) {
   const probe = document.createElement("div");
   probe.inert = true;
   probe.setAttribute("aria-hidden", "true");
   // The window's whole width: a wall that fits shows no scrollbar to take any of it.
   // Less the docked panel (Queue or Ledger), which the wall gives up its room to.
-  Object.assign(probe.style, { position: "absolute", top: "0", left: "0", width: `${innerWidth - edge.dockedWidth()}px`, visibility: "hidden" });
+  Object.assign(probe.style, { position: "absolute", top: "0", left: "0", width: `${probeWidth()}px`, visibility: "hidden" });
   const copy = (el) => {
     const c = el.cloneNode(true);
     c.dataset.density = "comfortable";
@@ -1919,10 +1922,11 @@ function showDensity() {
   // Density as ever, on the short hero (a figure's height). Then the hero (#388) stands tall
   // when the comfortable wall still fits so; neither reads the hero on screen, so one call
   // decides what the next would. The tall rules apply from a 500 px wall (its content box, as
-  // the container query measures it): no probe below.
+  // the container query measures it): no probe below. The width is the probe's, never the live
+  // wall's, which is 0 while Needs you or Today hides it.
   shown = resolveDensity(want, shown, (extra) => comfortableFits(extra, "short"));
   const style = getComputedStyle(wall);
-  const inner = wall.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const inner = probeWidth() - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
   const tallMayShow = shown !== "compact" && inner >= 500 && wall.querySelector(":scope > .card.has-loop:not(.tone-done, .dim)");
   wall.dataset.hero = tallMayShow && comfortableFits(0, "tall") ? "tall" : "short";
   if (shown !== was) for (const el of wall.children) if (cardOf.has(el.dataset.key)) paintRing(el, cardOf.get(el.dataset.key));

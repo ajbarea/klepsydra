@@ -40,13 +40,12 @@ export const LOOP_1X_STRETCH = 1.25;
  * the 1x copy's height times LOOP_1X_STRETCH, gets the 1x copy: Chromium
  * decodes VP9's alpha in software, so a quarter of the pixels is a quarter of
  * that work. An unknown size (0) gets it too. Unchanged, it is left alone: a
- * repaint must not restart the loop. True when the sources changed (the video
- * loaded again, paused).
+ * repaint must not restart the loop.
  */
 export function setLoop(v, loop, sources, px = 0) {
   const src = px > LOOP_1X_HEIGHT * LOOP_1X_STRETCH ? loop.webm : loop.webm1x;
   const key = `${loop.poster}|${sources ? src : ""}`;
-  if (v.dataset.key === key) return false;
+  if (v.dataset.key === key) return;
   v.dataset.key = key;
   v.poster = loop.poster;
   const doc = v.ownerDocument;
@@ -56,7 +55,6 @@ export function setLoop(v, loop, sources, px = 0) {
       : []),
   );
   v.load(); // new sources: back to the poster, nothing fetched until play()
-  return true;
 }
 
 /**

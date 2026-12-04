@@ -1129,6 +1129,31 @@ def hero_comes_back_from_compact(wall):
     page.close()
 
 
+def hero_survives_rooms(wall):
+    """#388: going to Needs you or Today, which hide the wall, and back never
+    paints the short hero: the hero is decided on the wall's width when shown."""
+    for view in ("needs", "day"):
+        first4 = {s["session_id"] for s in json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())["sessions"][:4]}
+        page = open_app(wall, 1920, 1080, keep=lambda s: s["session_id"] in first4, init="window.__layout = 'B';")
+        snap = json.loads(json.dumps(page.snapshot))
+        for s in snap["sessions"]:
+            s.update({"status": "working", "reason": None})
+        send(page, snap)
+        painted(page, "document.querySelector('#wall > .card.has-loop')")
+        pick(page, ".density label:has([value=auto])")
+        page.wait_for_timeout(SETTLE_MS)
+        start = page.evaluate("document.getElementById('wall').dataset.hero")
+        page.evaluate(HERO_CHANGES)
+        page.evaluate(f"document.querySelector('#phone-tabs [data-view={view}]').click()")
+        page.wait_for_timeout(SETTLE_MS)
+        page.evaluate("document.querySelector('#phone-tabs [data-view=agents]').click()")
+        page.wait_for_timeout(SETTLE_MS)
+        seen = page.evaluate("window.__heroes")
+        wall.check(start == "tall" and all(h.endswith("/tall") for h in seen),
+                   f"to {view} and back: the hero stays tall throughout", [start, seen])
+        page.close()
+
+
 def hero_loop_by_size(wall):
     """#388: the hero's loop is the copy for the size it is drawn at, in device
     pixels: the 1x copy (304 px tall) up to 1.25x its height, the 2x past it.
@@ -1236,7 +1261,7 @@ def portrait_moves(wall):
             wall.check(s["open"] and s["shown"] and not s["img"] and not s["paused"] and s["muted"] and s["loop"] and s["src"] == "hephaestus-idle-full.webm"
                        and s["label"] == "Hephaestus's portrait", "his portrait opens as the whole figure moving, muted and looping", s)
             page.keyboard.press("Escape")
-            # The close event, which rests it, comes a task after .open turns false.
+            # The dialog closed, the loops controller sees it leave the screen and rests it.
             page.wait_for_function("!document.getElementById('portrait').open && document.querySelector('#portrait video.full-loop').paused")
             closed = page.evaluate(state)
             wall.check(closed["paused"] and closed["t"] == 0, "closed, it rests on its first frame", closed)
@@ -6084,6 +6109,7 @@ def main() -> int:
             hero_comes_back_from_compact,
             hero_loop_by_size,
             second_hero_wakes,
+            hero_survives_rooms,
             hero_arrives_scaled,
             portrait_outlives_card,
             hero_takes_the_room,
