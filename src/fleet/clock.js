@@ -227,6 +227,7 @@ function build(d) {
       segs, span: liveSpan(a.segments) || [segs[0]?.start ?? a.segments[0].start, segs[0]?.end ?? a.segments[0].start],
       events: a.events, ship: a.events.filter((e) => SHIPPED.has(e.kind)), act: actIndex([a]),
       lastState: a.segments[a.segments.length - 1].state,
+      endState: a.segments.findLast((x) => x.state !== "ended")?.state ?? null,
     };
   }).sort((a, b) => a.span[0] - b.span[0]);
   for (const r of runs) byId.set(r.id, r);
@@ -1256,14 +1257,27 @@ function drawLane(ctx, row) {
       const x = xOf(s.end);
       if (x > 0 && x < W && x - xOf(s.start) > 3 && x - lastDam > 6) { drawDam(ctx, x, cy, hwAt(row.key, x - 2) * row.h / 2 * 1.1); lastDam = x; }
     }
-    const tw = ctx.measureText(run.title).width;
-    if (xb - Math.max(0, xa) > tw + 10) {
-      const tx = Math.max(2, xa + 3);
-      ctx.lineWidth = 3; ctx.strokeStyle = "#12100e"; ctx.lineJoin = "round"; ctx.strokeText(run.title, tx, row.y + row.h - 3);
-      ctx.fillStyle = "#cfcac4"; ctx.fillText(run.title, tx, row.y + row.h - 3); ctx.lineWidth = 1;
-    }
+  }
+  // Each run's name and how it ended, on top of its marks, inside its own span
+  // and clear of the label before it in the lane.
+  let lastEnd = -1e9;
+  for (const run of row.ref.runs) {
+    const xa = Math.max(0, xOf(run.span[0])), xb = Math.min(W, xOf(run.span[1]));
+    if (xb <= xa) continue;
+    const txt = runLabel(run), tw = ctx.measureText(txt).width;
+    const tx = xa + 3;
+    if (tx + tw + 4 > xb || tx < lastEnd + 8) continue;
+    ctx.fillStyle = "rgba(14,12,10,.78)"; roundRect(ctx, tx - 2, row.y + 1, tw + 4, row.h - 2, 3); ctx.fill();
+    ctx.fillStyle = "#cfcac4"; ctx.fillText(txt, tx, row.y + row.h - 4);
+    lastEnd = tx + tw;
   }
   ctx.globalAlpha = 1;
+}
+const ENDED = { done: "done", error: "error" };
+/** A run's lane label: its job's name, then how it ended (or that it still runs). */
+function runLabel(run) {
+  const end = run.span[1] >= S.win.end - 1 && LIVE.has(run.lastState) ? "running" : ENDED[run.endState];
+  return end ? `${run.title} \u00b7 ${end}` : run.title;
 }
 function drawHeadless(ctx, row) {
   const H = S.headless, cy = row.y + row.h / 2, W = L.plotW;
