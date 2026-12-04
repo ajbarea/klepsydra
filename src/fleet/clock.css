@@ -356,7 +356,8 @@ body[data-view="day"] :is(#wall, #empty, .limits, #queue-file) { display: none !
 #water-clock.is-fit .legend { margin: 8px 24px 10px; gap: 6px 20px; }
 #water-clock.is-fit .detail { margin-top: 6px; padding: 10px 16px; }
 #water-clock.is-fit .still-list { margin-top: 6px; }
-@media (max-width: 700px) { #water-clock .legend-toggle { display: none; } }
+/* Hidden exactly where clock.js lays out for the phone (W < 700), so a folded legend can always reopen. */
+@media (max-width: 699.98px) { #water-clock .legend-toggle { display: none; } }
 #water-clock.is-fit .src .face { width: min(52px, calc(var(--rh, 74px) - 12px)); height: min(52px, calc(var(--rh, 74px) - 12px)); }
 #water-clock.is-fit .src.is-gate .sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 /* One line each, cut with an ellipsis: block, not flex, so text-overflow applies. */

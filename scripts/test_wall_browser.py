@@ -5365,6 +5365,11 @@ def water_clock_fits(wall):
             .concat([{ id: 'strip', h: Math.round(top.height), page: document.scrollingElement.scrollHeight - innerHeight }]); }""")
         groups = fit[:2]
         wall.check(all(g["inside"] and g["clear"] for g in groups) and fit[2]["page"] <= 0, f"{w} wide: every figure in the strip shows, none clipped", fit)
+    # At 700 px the clock is still fitted: a folded legend keeps its toggle.
+    page.set_viewport_size({"width": 700, "height": 1080})
+    page.wait_for_timeout(SETTLE_MS)
+    edge = page.evaluate("[document.getElementById('water-clock').classList.contains('is-fit'), document.getElementById('wc-legend').hidden, document.getElementById('wc-legend-toggle').checkVisibility()]")
+    wall.check(edge == [True, True, True], "at 700 px a folded legend can reopen: its toggle shows", edge)
     page.set_viewport_size({"width": 1920, "height": 1080})
     page.wait_for_timeout(SETTLE_MS)
     # Pinning a river opens its detail under the rows: the rows give it room.
