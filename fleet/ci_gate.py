@@ -395,7 +395,8 @@ def cmd_run(args):
             results.append({**row, "status": "not reached"})
             continue
         key = check_key(top, tree, c, files)
-        if use_cache and c.get("cache", True) and (sd / "checks" / key).exists():
+        # A cache = false check never writes an entry, and its key names that, so none is found.
+        if use_cache and (sd / "checks" / key).exists():
             print(f"── [{n}/{len(m['check'])}] {c['id']} ({c['class']}): passed before on these files")
             results.append({**row, "status": "cached"})
             continue
