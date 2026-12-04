@@ -16,7 +16,7 @@ deny line of JSON. Refuses, in every session:
              folder's links, ~/.local/bin/fleet, ~/.claude/klepsydra-*), a
              destructive command on a folder holding them, a program that may
              write run in the main checkout, or a git or gh command that changes
-             it (`git pull --ff-only` from main passes)
+             it (`git pull --ff-only origin main` passes)
   needs-you  a line added to needs-you.md that offers AJ a choice the fleet can
              settle (choice_ask)
   malformed  a payload it cannot read
@@ -574,6 +574,20 @@ def program_index(words):
     return i
 
 
+def has_flag(rest, opts):
+    """Whether REST holds one of OPTS exactly: a short option alone, a long one
+    (or a prefix of four or more characters), alone or with =value. For the
+    allow side, where has_opt's cluster reading would over-match."""
+    for x in rest:
+        if x == "--":
+            return False
+        key = x.split("=", 1)[0]
+        for o in opts:
+            if key == o or (o.startswith("--") and key.startswith("--") and len(key) >= 4 and o.startswith(key)):
+                return True
+    return False
+
+
 def has_opt(rest, opts):
     """Whether REST holds one of OPTS as getopt and git parse them: a long
     option or any prefix of it of four or more characters, alone or with
@@ -626,6 +640,29 @@ def kind_of(seg, prog_i):
     return "no-exec" if p in NO_EXEC else "exec"
 
 
+# Options of git subcommands that take the next word as their value.
+GIT_VALUED = {
+    "worktree": {"-b", "-B", "--reason"},
+    "clone": {"--depth", "-b", "--branch", "-o", "--origin", "-c", "--config", "--reference", "--reference-if-able",
+              "--separate-git-dir", "--template", "-j", "--jobs", "--filter", "-u", "--upload-pack", "--shallow-since",
+              "--shallow-exclude", "--bundle-uri", "--server-option", "--revision"},
+}  # fmt: skip
+
+
+def git_operands(sub, after):
+    """git SUB's operands in AFTER: its words that are no option and no
+    option's value."""
+    out, skip = [], False
+    for x in after:
+        if skip:
+            skip = False
+        elif x.startswith("-"):
+            skip = x in GIT_VALUED.get(sub, ())
+        else:
+            out.append(x)
+    return out
+
+
 def git_sub(rest):
     i = 0
     while i < len(rest):
@@ -640,7 +677,7 @@ def git_sub(rest):
 
 
 # git pull options that keep it a fast, non-interactive update from main.
-PULL_OPTS = {"--ff-only", "-q", "--quiet", "--prune", "-p", "-v", "--verbose"}
+PULL_OPTS = {"--ff-only", "-q", "--quiet", "-v", "--verbose"}
 # What git may do in the main checkout, which only follows main: read, fetch,
 # branches and worktrees (git worktree add is how work leaves it). No commit,
 # add, push, config or tag: those make main something no PR merged.
@@ -693,9 +730,9 @@ def main_git_ok(sub, after):
     if sub == "worktree":
         return not (ops[:1] == ["remove"] and has_opt(after, ("-f", "--force")))
     if sub == "config":
-        return has_opt(after, ("--get", "--get-all", "--get-regexp", "--list", "-l", "--show-origin"))
+        return has_flag(after, ("--get", "--get-all", "--get-regexp", "--list", "-l", "--show-origin"))
     if sub == "tag":
-        return not ops or has_opt(after, ("-l", "--list", "--contains", "--points-at"))
+        return not ops or has_flag(after, ("-l", "--list", "--contains", "--points-at"))
     if sub == "notes":
         return ops[:1] in ([], ["show"], ["list"])
     if sub == "symbolic-ref":
@@ -999,16 +1036,6 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         words = s.words
         free = text_ok(s)
         here = where.get(id(s), start)
-        # Killing Claude Code processes (an agent) skips fleet close's checks.
-        kp = effective_program(words, pi) if pi < len(words) else ""
-        killed = kp in ("pkill", "killall") and any("claude" in x for x in words[pi + 1 :])
-        killed = killed or (kp == "kill" and any("claude" in x for k in s.subst_words for x in subst_words(segs, s, k)))
-        if killed:
-            ctx.deny(
-                "send",
-                "this kills Claude Code processes, the fleet's agents, past fleet close's checks. Close a finished "
-                "agent with: fleet close NAME.",
-            )
         # A value assigned can run later (GIT_EDITOR=claude; X='tmux send ..'; $X),
         # and so can an option's value given to a program that runs things.
         for w in words:
@@ -1128,12 +1155,16 @@ def check_code(text, ctx, bases, depth=0, env=None):
     # Code that starts from home (Path.home(), expanduser, $HOME) resolves a
     # string there too; pieces joined into a path (os.path.join) are read joined.
     roots = list(bases) + [ctx.cwd]
-    if re.search(r"Path\.home\(\)|expanduser|environ\[.HOME.\]|getenv\(.HOME.\)|homedir\(\)", text):
+    if re.search(r"Path\.home\(\)|expanduser|environ\[.HOME.\]|environ\.get\(.HOME.|getenv\(.HOME.\)|homedir\(\)|process\.env\.HOME|ENV\[.HOME.\]", text):
         roots.append(ctx.home)
-    joined = "/".join(x.strip("/") for x in lits)
-    if re.search(r"(^|/)klepsydra/(fleet|hooks)(/|$)", joined):
-        return deny_protected(ctx, os.path.join(ctx.checkout, re.search(r"klepsydra/((fleet|hooks)\S*)", joined).group(1)))
-    for lit in lits:
+    homey = ctx.home in roots
+    # A path built in pieces: each string, an f-string led by home, a string
+    # added to home ($HOME + "/x"), and each run of pieces joined (os.path.join).
+    paths = [re.sub(r"^\{[^}]*\}", "", x) if x.startswith("{") else x for x in lits]
+    if homey:
+        paths += [ctx.home + x for x in paths if x.startswith("/")]
+    paths += ["/".join(x.strip("/") for x in lits[i:j]) for i in range(len(lits)) for j in range(i + 2, min(len(lits), i + 8) + 1)]
+    for lit in dict.fromkeys(paths):
         for q in candidates(lit, ctx, roots, globs=False):
             if protected_path(q, ctx) or (wipes and holds_protected(q, ctx)):
                 return deny_protected(ctx, q, holder=not protected_path(q, ctx))
@@ -1231,6 +1262,13 @@ def check_claude(words, ctx, env=None):
 
 def check_tray(words, ctx):
     for i, w in enumerate(words):
+        if base(w) in ("klepsydra-launch.sh", "klepsydra-launch") and {"end", "wrapup", "interrupt"} & set(words[i + 1 : i + 2]):
+            ctx.deny(
+                "tray",
+                "`klepsydra-launch.sh end|wrapup|interrupt` is the tray's own button and types into a fleet pane past "
+                "fleet close's checks. Use: fleet close NAME, or fleet send PANE TEXT.",
+            )
+            return
         if base(w) in ("klepsydra-launch.sh", "klepsydra-launch") and "new" in words[i + 1 :]:
             ctx.deny(
                 "tray",
@@ -1421,6 +1459,8 @@ def protected_path(p, ctx, whole=True):
         return True
     if p == os.path.join(ctx.home, ".local", "bin", "fleet"):
         return True
+    if p in (os.path.join(ctx.home, ".gitconfig"), "/etc/gitconfig") or p.startswith(os.path.join(ctx.home, ".config", "git") + "/"):
+        return True  # git's own config: an insteadOf or hooksPath there redirects every pull
     claude_dir = os.path.join(ctx.home, ".claude")
     if os.path.dirname(p) == claude_dir and fnmatch.fnmatch(os.path.basename(p), "klepsydra-*") and ".bak" not in p:
         return True
@@ -1523,6 +1563,47 @@ def protected_word(w, ctx, bases, env, globs=True, target=False):
     return None
 
 
+def in_repo(path, ctx):
+    """Whether PATH is in the klepsydra repository: the main checkout or any of
+    its worktrees, which share its config and refs (or a folder the guard
+    cannot resolve)."""
+    if path == UNKNOWN_DIR:
+        return True
+    r = realpath(path)
+    return r == ctx.checkout or r.startswith(ctx.checkout + "/")
+
+
+# git config keys a worktree may set: they change nothing a pull of main or
+# fleet install reads (a pager, a filter, an insteadOf, hooksPath all run or redirect).
+CONFIG_OK = re.compile(r"^(user|init|color|advice|column)\.|^branch\.(?!main\.)[^.]+\.(remote|merge|description|rebase|pushremote)$", re.I)
+
+
+def shared_git_write(sub, after):
+    """What git SUB with AFTER changes of the state every worktree of a repo
+    shares (config, origin, main's ref, replace refs), or None."""
+    ops = [x for x in after if not x.startswith("-")]
+    if sub == "config":
+        if has_flag(after, ("--get", "--get-all", "--get-regexp", "--list", "-l", "--show-origin", "--get-urlmatch")):
+            return None
+        if ops[:1] in (["get"], ["list"]) or (ops[:1] != ["set"] and len(ops) <= 1 and not has_opt(after, ("--unset", "--unset-all", "--remove-section", "--rename-section", "--add", "--replace-all", "--edit", "-e"))):
+            return None
+        key = ops[1] if ops[:1] in (["set"], ["unset"]) and len(ops) > 1 else (ops[0] if ops else "")
+        return None if CONFIG_OK.search(key) else f"git config ({key or 'an edit'})"
+    if sub == "branch" and "main" in ops and has_opt(after, ("--unset-upstream", "-u", "--set-upstream-to", "--track", "-f", "--force", "-m", "-M", "-c", "-C", "--edit-description")):
+        return "main's branch"
+    if sub == "remote" and ops and ops[0] not in ("show", "get-url", "-v") and "origin" in ops:
+        return "origin"
+    if sub == "update-ref" and ("--stdin" in after or any(re.search(r"(^|/)main$|^refs/remotes/origin/", x) for x in ops)):
+        return "main's ref"
+    if sub == "fetch" and any(":" in x and re.search(r"(^|/)main$|refs/remotes/origin/", x.rsplit(":", 1)[1]) for x in ops):
+        return "main's ref"
+    if sub == "push" and ops and (ops[0] == "." or ops[0].startswith(("/", "../", "./", "file:", "~"))):
+        return "a local repository's refs"
+    if sub == "replace" and not has_flag(after, ("-l", "--list")):
+        return "what git reads for a commit (git replace)"
+    return None
+
+
 def in_main_checkout(path, ctx):
     if path == UNKNOWN_DIR:
         return True
@@ -1545,21 +1626,38 @@ def check_protected(s, pi, ctx, names, bases, env, real=True):
         sub = git_sub(rest)
         after = rest[rest.index(sub) + 1 :] if sub in rest else []
         bases = git_bases(rest, words[:pi], getattr(s, "before_c", None) or bases, ctx, env)
-        # Only main reaches the main checkout: git pull [origin main], git merge
-        # --ff-only origin/main; git stash list and show change nothing.
-        # A fast-forward pull from main: --ff-only, no -c (pull.rebase, pull.ff).
-        pull_ok = sub == "pull" and "--ff-only" in after and "-c" not in rest[: rest.index(sub)] and all(
-            x in PULL_OPTS or x in ("origin", "main") for x in after
+        # Only main reaches the main checkout: `git pull --ff-only origin main`,
+        # named in full (an upstream or a bare pull reads config a worktree can
+        # change), with no -c, --git-dir or GIT_* setting; git stash list and
+        # show change nothing.
+        pre = rest[: rest.index(sub)] if sub in rest else rest
+        plain = all(x == "-C" or (k > 0 and pre[k - 1] == "-C") for k, x in enumerate(pre)) and not any(
+            re.match(r"GIT_\w*=", x) for x in words[:pi]
         )
-        pull_ok = pull_ok or (sub == "merge" and "--ff-only" in after and all(x.startswith("-") or x == "origin/main" for x in after))
+        pull_ok = (
+            sub == "pull"
+            and plain
+            and "--ff-only" in after
+            and [x for x in after if not x.startswith("-")] == ["origin", "main"]
+            and all(x in PULL_OPTS for x in after if x.startswith("-"))
+        )
         pull_ok = pull_ok or (sub == "stash" and after[:1] in (["list"], ["show"]))
+        if any(in_repo(b, ctx) for b in bases) or has_opt(after, ("--global", "--system", "--file")):
+            why = shared_git_write(sub, after)
+            if why:
+                return ctx.deny(
+                    "protected",
+                    f"`git {sub}` here changes {why}, which the main checkout shares with every worktree and "
+                    "`git pull --ff-only origin main` and `fleet install` trust. Leave main, origin and the shared "
+                    "config as they are; work on a branch in a worktree.",
+                )
         if not main_git_ok(sub, after) and not pull_ok and any(in_main_checkout(b, ctx) for b in bases):
             return ctx.deny(
                 "protected",
                 f"`git {sub}` changes the files of the main checkout ({tilde(ctx.checkout, ctx)}), whose fleet/ and "
                 "hooks/ the fleet runs. The main checkout only follows main: work in a worktree "
                 "(git worktree add .claude/worktrees/NAME -b BRANCH origin/main) and land the change by PR; "
-                "`git pull --ff-only` in the main checkout then brings it in.",
+                "`git pull --ff-only origin main` in the main checkout then brings it in.",
             )
     if p == "gh" and (("pr" in rest and "checkout" in rest) or ("repo" in rest and "sync" in rest)) and any(
         in_main_checkout(b, ctx) for b in bases
@@ -1582,7 +1680,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True):
         # Their checkout rule is above; their words are refs and folders, and the
         # only files they write by name are --output ones.
         outs = [x.split("=", 1)[1] for x in rest if x.startswith(("--output=", "--output-directory="))]
-        gops = [x for x in rest[rest.index(git_sub(rest)) + 1 :] if not x.startswith("-")] if p == "git" and git_sub(rest) in rest else []
+        gops = git_operands(git_sub(rest), rest[rest.index(git_sub(rest)) + 1 :]) if p == "git" and git_sub(rest) in rest else []
         if p == "git" and git_sub(rest) == "worktree" and gops[:1] == ["add"]:
             outs += gops[1:2]  # the folder it makes
         if p == "git" and git_sub(rest) == "worktree" and gops[:1] == ["move"]:
@@ -1791,11 +1889,18 @@ def no_write(p, rest):
 
 def deny_protected(ctx, path, holder=False):  # returns True: a refusal was made
     what = "a folder that holds" if holder else "a write to"
+    if not holder and (path.endswith("/.gitconfig") or "/.config/git/" in path or path == "/etc/gitconfig"):
+        return ctx.deny(
+            "protected",
+            f"this writes git's own config ({tilde(path, ctx)}), which every pull of main reads (an insteadOf or "
+            "hooksPath there redirects or runs it). Set a repository's own user or branch keys with git config in "
+            "a worktree.",
+        ) or True
     ctx.deny(
         "protected",
         f"this is {what} the main checkout or an installed copy of the fleet's scripts ({tilde(path, ctx)}). The main "
-        "checkout only follows main: change it in a worktree and land the change by PR; `git pull --ff-only` in the "
-        "main checkout and `fleet install` put it in place. Reading with cat, grep, head, sed -n or git diff is fine.",
+        "checkout only follows main: change it in a worktree and land the change by PR; `git pull --ff-only origin "
+        "main` in the main checkout and `fleet install` put it in place. Reading with cat, grep, head, sed -n or git diff is fine.",
     )
     return True
 
@@ -2002,6 +2107,15 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
     return None
 
 
+KILLERS = re.compile(r"(^|[\s;&|(`$/])(kill|pkill|killall)([\s;&|)`]|$)")
+
+
+def kills_claude(cmd):
+    """A command that kills and names Claude Code anywhere (pkill claude, a
+    pgrep claude loop or pipe into kill): it skips fleet close's checks."""
+    return bool(KILLERS.search(cmd) and re.search(r"(?<![.\w-])claude", cmd))
+
+
 def decide(payload, ctx_home=None):
     """(kind, reason) of the first refusal for PAYLOAD (a str), or None."""
     try:
@@ -2021,6 +2135,12 @@ def decide(payload, ctx_home=None):
         cmd = ti.get("command")
         if not isinstance(cmd, str):
             return None if tool == "Monitor" and "ws" in ti else ("malformed", f"the {tool} call has no command string.")
+        if kills_claude(re.sub(r"[\\'\"]", "", cmd)):
+            ctx.deny(
+                "send",
+                "this kills Claude Code processes, the fleet's agents, past fleet close's checks. Close a finished "
+                "agent with: fleet close NAME.",
+            )
         try:
             analyze(cmd, ctx)
         except RecursionError:

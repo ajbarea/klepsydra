@@ -21,7 +21,7 @@ they cannot change the root-owned files.
 | launch | an interactive `claude` from a tool call | `bash ~/.local/state/fleet-orchestrator/launch.sh NAME BRIEF` (holds the worker cap); `claude -p`, `--version`, `mcp`, `plugin` and the other subcommands pass |
 | tray | `klepsydra-launch.sh new` | the same launcher |
 | send | `tmux send-keys`, `paste-buffer`, `run-shell`, a `#()` format, `respawn-pane`, `kill-pane`, `kill-server`, a `-k` that kills a window, and kin on the fleet's tmux server (socket `klepsydra`), by name, alias or prefix | `fleet send PANE TEXT`, `fleet close NAME`; a smoke test uses its own server, `tmux -L NAME` |
-| protected | a write to the main checkout (any file outside `.claude/worktrees/`: it only follows main) or to an installed copy (the state folder's links, `~/.local/bin/fleet`, `~/.claude/klepsydra-*`); a destructive command on a folder holding them; in the main checkout, a program that may change files, and any git or gh command beyond reading, fetching, branches, worktrees and `git pull --ff-only` | a worktree and a PR; `git pull --ff-only` in the main checkout, then `fleet install` |
+| protected | a write to the main checkout (any file outside `.claude/worktrees/`: it only follows main) or to an installed copy (the state folder's links, `~/.local/bin/fleet`, `~/.claude/klepsydra-*`); a destructive command on a folder holding them; in the main checkout, a program that may change files, and any git or gh command beyond reading, fetching, branches, worktrees and `git pull --ff-only origin main`; from any worktree, git changes to what every worktree shares (config, origin, main's ref) | a worktree and a PR; `git pull --ff-only origin main` in the main checkout, then `fleet install` |
 | needs-you | a line added to `needs-you.md` that offers AJ a choice the fleet can settle | settle it: search, decide, do the reversible step, record it in queue.md |
 | malformed | a hook input it cannot read | retry once; a repeat means the guard is broken: tell Heph |
 
@@ -64,7 +64,7 @@ the agy and Copilot hook files `fleet install` writes.
 ## Speed
 
 A call that names none of the guard's trigger words (`claude`, `tmux`, `send`,
-`paste`, `respawn`, `klepsydra`, `fleet`, `needs-you`, `.local`),
+`paste`, `respawn`, `klepsydra`, `needs-you`, `.local`),
 no program that deletes, moves, copies or links, no git, `cd -` or `popd`, no
 glob, brace, `$` or backslash, no `~`, `.`, `..`, `/` or `/home` path,
 and does not stand in the checkout, the state folder, ~/.local or ~/.claude
