@@ -23,7 +23,18 @@ matcher gates `ci_watch.py needs-you add`. Doctor line "fleet guard".
 - Next (on a go): PR body (results, latency, corpus, #287 reuse, decided scope); merge; on main
   turn this section into a Last landed line, then `git pull --ff-only origin main`, `fleet
   install`, live check, root command to Heph (and: a bare pull is refused; the explicit form).
-- Verify: `make test-guard`, `python3 -I fleet/test_ci_watch.py`, `FLEET_PICK=doctor make test-fleet`.
+- Verify: `make test-guard` (fleet/guard/test_all.sh: cases, 5 differential seeds, mutants,
+  superset; about 30 min), `python3 -I fleet/test_ci_watch.py`, the doctor and brief shards
+  (`bash scripts/split-fleet-suite.sh; fleet heavy bash fleet/tests/shards/doctor.sh`).
+  At ba48cb9 locally: 1103 cases 0 failed, differential and superset 0 let through, 430/430
+  mutants, doctor shard 205 passed. CI on ba48cb9 not yet read. Read the anchor check's whole
+  output (GUARD_MUTANT_TEXTS_ONLY=1 ... --mutate), never tail -1: it hides SURVIVED lines.
+- Review tooling (session scratchpad, gone after it): reader brief = elenchus dispatched-reader
+  prompt + safety rules (snapshot clone in /tmp, probes only in throwaway homes, no glob rm,
+  kill by pid) + decided scope + the round's fixes; corpus = every Bash command in the week's
+  transcripts frozen to one file, both guard versions run on it one after the other.
+- For Heph's report too: AJ's CLAUDE.md smoke recipe uses bare `tmux send-keys`, which the guard
+  refuses (a bare tmux is the fleet's server); it should say `tmux -L <name>`.
 
 ## Last landed (12-03)
 - #388 second slice (#729): Heph's smoke rises on behind his nameplate (compose.py no longer
