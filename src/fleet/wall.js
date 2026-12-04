@@ -1917,11 +1917,12 @@ function comfortableFits(extra, hero) {
   return fits;
 }
 
-// Decided on the Agents wall as drawn, never on a copy of a room that hides it (Needs you,
-// Today and the empty state hide the wall, the limits and the queue file): there the last
-// decision stands, and the way back decides again before it paints (onView).
+// Decided on the Agents wall, never on a copy of a room that hides it (Needs you and Today
+// hide the wall, the limits and the queue file): there the last decision stands, and the way
+// back decides again before it paints (onView). The empty state's wall (hidden, no cards)
+// still decides, so the bar follows it.
 function showDensity() {
-  if (!wall.offsetWidth) return;
+  if (!wall.hidden && !wall.offsetWidth) return;
   const was = shown;
   const want = phoneNarrow() ? "compact" : choice;
   // Density as ever, on the short hero (a figure's height). Then the hero (#388) stands tall
