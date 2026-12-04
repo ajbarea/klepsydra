@@ -5323,6 +5323,100 @@ def theme_retry_waits_before_loading(wall):
         page.close()
 
 
+def water_clock_fits(wall):
+    """Today fits one screen (#699): at 1920x1080 the page never scrolls, the
+    pool, numbers and controls share one strip of at most 56 px, and the rows
+    share the height left; the legend folds behind a toggle that is
+    remembered; on a short window only the river band scrolls, under a pinned
+    axis and lock row; the hatch before the record stays left of its edge."""
+    page = wall.open(1920, 1080, 16, query="&perf")
+    page.evaluate("localStorage.removeItem('klepsydra.clockLegend')")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    geo = """() => { const L = window.__clockLayout, sc = document.getElementById('wc-scroll');
+      return { page: document.scrollingElement.scrollHeight - innerHeight, strip: document.querySelector('#water-clock .top').getBoundingClientRect().height,
+        legend: !document.getElementById('wc-legend').hidden, toggle: document.getElementById('wc-legend-toggle').getAttribute('aria-expanded'),
+        band: sc.scrollHeight - sc.clientHeight, VH: L.VH, H: L.H, pinH: L.pinH,
+        minRiver: Math.min(...L.rows.filter((r) => r.kind === 'river').map((r) => r.h)),
+        stageBottom: document.getElementById('wc-stage').getBoundingClientRect().bottom, inner: innerHeight }; }"""
+    g = page.evaluate(geo)
+    wall.check(g["page"] <= 0 and g["strip"] <= 56, "1920x1080: no page scroll, one strip of at most 56 px", g)
+    wall.check(g["legend"] and g["toggle"] == "true", "the legend is open on a first visit", g)
+    wall.check(g["band"] <= 0 and g["minRiver"] >= 40, "every river shows at a readable height, the band need not scroll", g)
+    page.click("#wc-legend-toggle")
+    page.wait_for_timeout(SETTLE_MS)
+    shut = page.evaluate(geo)
+    wall.check(not shut["legend"] and shut["toggle"] == "false" and shut["page"] <= 0 and shut["VH"] >= g["VH"],
+               "Legend folds it away, and the rows take the room", [g["VH"], shut])
+    page.reload()
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    wall.check(not page.evaluate(geo)["legend"], "the legend stays folded after a reload", None)
+    # Pinning a river opens its detail under the rows: the rows give it room.
+    page.click("#water-clock .src[data-key^='r:']")
+    page.wait_for_timeout(SETTLE_MS)
+    pinned = page.evaluate(geo)
+    wall.check(pinned["page"] <= 0, "a pinned river's detail still fits: no page scroll", pinned)
+    page.keyboard.press("Escape")
+    page.close()
+
+    # A short window: past the minimum only the band scrolls; axis and lock stay put.
+    page = wall.open(1920, 720, 16, query="&perf")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    g = page.evaluate(geo)
+    wall.check(g["page"] <= 0 and g["band"] > 0 and g["stageBottom"] <= g["inner"], "1920x720: the river band scrolls inside the window, the page does not", g)
+    pins = """() => ({ gate: document.querySelector('#water-clock .src.is-gate').getBoundingClientRect().top,
+      first: document.querySelector('#water-clock .src[data-key^="r:"]').getBoundingClientRect().top,
+      scroll: document.getElementById('wc-scroll').scrollTop })"""
+    a = page.evaluate(pins)
+    box = page.locator("#wc-plot").bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] - 40)
+    page.mouse.wheel(0, 200)
+    page.wait_for_function("document.getElementById('wc-scroll').scrollTop > 0", timeout=3000)
+    page.wait_for_timeout(SETTLE_MS)
+    b = page.evaluate(pins)
+    wall.check(b["gate"] == a["gate"] and b["first"] < a["first"] and b["scroll"] > 0,
+               "a wheel over the rows scrolls the band; the lock row stays pinned", [a, b])
+    # Hit testing follows the band: hovering beside a scrolled label names its river.
+    target = page.evaluate("""() => { const pin = document.getElementById('wc-scroll').getBoundingClientRect().top;
+      const s = [...document.querySelectorAll('#water-clock .src[data-key^="r:"]')].find((e) => e.getBoundingClientRect().top >= pin + 4);
+      const r = s.getBoundingClientRect(); return { y: r.top + r.height / 2, name: s.querySelector('.nm').textContent }; }""")
+    page.mouse.move(box["x"] + box["width"] / 2, target["y"])
+    page.wait_for_timeout(SETTLE_MS)
+    tip = page.evaluate("document.querySelector('#wc-tip h4')?.textContent ?? null")
+    wall.check(tip == target["name"], "after the band scrolls, the tooltip names the river under the cursor", [target, tip])
+    page.close()
+
+    # The hatch before the record: none of its lines cross right of the record's start.
+    page = wall.open(1920, 1080, 16, query="&perf")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    box = page.locator("#wc-plot").bounding_box()
+    page.mouse.move(box["x"] + 40, box["y"] + 200)
+    page.keyboard.down("Shift")
+    for _ in range(6):
+        page.mouse.wheel(0, -300)
+    page.keyboard.up("Shift")
+    page.wait_for_timeout(600)
+    leak = page.evaluate("""() => { const L = window.__clockLayout, xs = L.xs(), c = document.getElementById('wc-ov');
+      const dpr = c.width / L.plotW, gap = L.rows.find((r, i) => r.kind === 'gap' && i > 1);
+      if (!(xs > 40 && xs < L.plotW - 200)) return { xs, skipped: true };
+      const ctx = c.getContext('2d'), y = Math.round((gap.y + 2) * dpr), h = Math.max(1, Math.round((gap.h - 4) * dpr));
+      const x0 = Math.round((xs + 3) * dpr), w = Math.round(180 * dpr), d = ctx.getImageData(x0, y, w, h).data;
+      let lit = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) lit++;
+      const before = ctx.getImageData(Math.max(0, Math.round((xs - 120) * dpr)), y, Math.round(100 * dpr), h).data;
+      let hatch = 0; for (let i = 3; i < before.length; i += 4) if (before[i] > 0) hatch++;
+      return { xs, lit, hatch, w, h }; }""")
+    wall.check(not leak.get("skipped") and leak["hatch"] > 0 and leak["lit"] < leak["h"] * 4,
+               "the hatch before the record ends at its edge (#699's wedge)", leak)
+    page.close()
+
+
 def water_clock_wheel(wall):
     """Today's wheel (#699): a plain wheel over the clock scrolls the page and
     leaves the zoom alone, and the first one shows "Ctrl + scroll to zoom" once
@@ -5332,7 +5426,8 @@ def water_clock_wheel(wall):
     page.keyboard.press("t")
     painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
     page.wait_for_timeout(SETTLE_MS)
-    state = """() => ({ y: scrollY, day: document.querySelector('#water-clock .ranges button[data-range="day"]').getAttribute('aria-pressed'),
+    # Fitted (#699 part 2), the page never scrolls; past the rows' minimum the river band does.
+    state = """() => ({ y: scrollY + document.getElementById('wc-scroll').scrollTop, page: scrollY, day: document.querySelector('#water-clock .ranges button[data-range="day"]').getAttribute('aria-pressed'),
       hint: !document.getElementById('wc-zoomhint').hidden, w: innerWidth, dpr: devicePixelRatio,
       scroll: document.scrollingElement.scrollHeight - innerHeight })"""
     box = page.locator("#wc-plot").bounding_box()
@@ -5341,22 +5436,26 @@ def water_clock_wheel(wall):
     page.mouse.wheel(0, 300)
     # Headless Chromium scrolls on its compositor, a beat after the event.
     try:
-        page.wait_for_function("scrollY > 0", timeout=3000)
+        page.wait_for_function("scrollY + document.getElementById('wc-scroll').scrollTop > 0", timeout=3000)
     except PlaywrightTimeout:
         pass
     plain = page.evaluate(state)
-    wall.check(before["scroll"] > 0 and plain["y"] > before["y"], "a plain wheel over the clock scrolls the page", [before, plain])
+    wall.check(plain["y"] > before["y"] and plain["page"] == 0, "a plain wheel over the clock scrolls the river band, and the page stays put", [before, plain])
     wall.check(plain["day"] == "true", "a plain wheel leaves the zoom at the whole day", plain)
     wall.check(plain["hint"] and "Ctrl" in page.locator("#wc-zoomhint").inner_text(), "the first plain wheel shows Ctrl + scroll to zoom", plain)
-    page.wait_for_timeout(2800)
+    # It goes after about 2.5 s; a loaded machine runs timers late, so wait on the state.
+    try:
+        page.wait_for_function("document.getElementById('wc-zoomhint').hidden", timeout=6000)
+    except PlaywrightTimeout:
+        pass
     wall.check(not page.evaluate(state)["hint"], "the hint goes by itself", None)
     page.mouse.wheel(0, -300)
-    page.wait_for_function("scrollY === 0", timeout=3000)
+    page.wait_for_function("scrollY + document.getElementById('wc-scroll').scrollTop === 0", timeout=3000)
     page.wait_for_timeout(SETTLE_MS)
     wall.check(not page.evaluate(state)["hint"], "and does not come back that session", None)
     box = page.locator("#wc-plot").bounding_box()
     page.mouse.move(box["x"] + box["width"] / 2, box["y"] + 200)
-    y0 = page.evaluate("scrollY")
+    y0 = page.evaluate("scrollY + document.getElementById('wc-scroll').scrollTop")
     # What the page itself sees of a Ctrl+wheel: the clock took it (Chromium
     # zooms the page on an unprevented one; headless only skips the zoom).
     page.evaluate("window.__ctrlWheels = []; addEventListener('wheel', (e) => e.ctrlKey && __ctrlWheels.push(e.defaultPrevented))")
@@ -6318,6 +6417,7 @@ def main() -> int:
             amber_door_sidepanel,
             water_clock,
             water_clock_wheel,
+            water_clock_fits,
         )
         for case in cases:
             if not only or case.__name__ in only:

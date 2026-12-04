@@ -146,8 +146,8 @@ test("on the phone only the intended data-phone actions show", () => {
   };
   assert.deepEqual(
     phone.map(label).sort(),
-    ["backlog-open", "ci-open", "close", "health-open", "look", "play", "range:day", "range:recent", "range:rush", "room-pill rp-day", "tab:agents", "tab:day", "unfold"],
-    "only the portrait, close, reply, full-text, CI, backlog, fleet-health and view controls (Today, its ranges, and the phone's Agents tab) act on the phone",
+    ["backlog-open", "ci-open", "close", "health-open", "legend-toggle", "look", "play", "range:day", "range:recent", "range:rush", "room-pill rp-day", "tab:agents", "tab:day", "unfold"],
+    "only the portrait, close, reply, full-text, CI, backlog, fleet-health and view controls (Today, its ranges and legend, and the phone's Agents tab) act on the phone",
   );
   // Needs you's to-do file stays on the PC, and blocked sessions already lead the phone's
   // Agents wall: its pill and tab stay off the phone.

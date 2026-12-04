@@ -1795,6 +1795,8 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
   .served #water-clock .more,
   .served #water-clock .ranges button,
   .served #water-clock .pool .answer,
+  .served #water-clock.is-fit .pool .answer,
+  .served #water-clock .legend-toggle,
   .served #water-clock .replay button,
   .served #water-clock .detail .x { min-height: 44px; }
   .served #water-clock .detail .x { min-width: 44px; }
