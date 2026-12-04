@@ -1,6 +1,11 @@
 //! The one place klepsydra starts a process: wsl.exe, from a click, running
 //! ~/.claude/klepsydra-launch.sh to start a session, bring a session's tmux
-//! window forward, or end or interrupt it. Each call is logged.
+//! window forward, or end or interrupt it. Each call is logged. A Jump goes
+//! through the distro's launcher helper (#717, `crate::helper`), one wsl.exe
+//! running the launcher's `serve`, started by the first Jump and kept while a
+//! session with a tmux pane is listed: a new wsl.exe session can hang for 15 s
+//! or more under load while one already open keeps answering
+//! (microsoft/WSL#40795, #42006).
 
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -27,6 +32,12 @@ const VOICES_TIMEOUT: Duration = Duration::from_secs(300);
 /// Longest wait for a Jump, whose session already runs in a started WSL: long
 /// enough for a refused interop connection to report its own error.
 const JUMP_TIMEOUT: Duration = Duration::from_secs(15);
+/// Longest wait for the launcher helper to take a Jump (it says so at once,
+/// before running it) before the Jump starts a wsl.exe of its own (#717). A
+/// Jump it took is waited for until `JUMP_TIMEOUT`; `Helpers::jump_or` says
+/// when it goes the old way after all.
+#[cfg_attr(not(windows), allow(dead_code))]
+const HELPER_TAKE_WAIT: Duration = Duration::from_secs(2);
 /// How long the output is still read once wsl.exe exits; a process it left
 /// behind holding the pipe open cannot keep the call running past this.
 const DRAIN_GRACE: Duration = Duration::from_secs(2);
@@ -227,31 +238,27 @@ impl PaneVerb {
 /// wsl.exe's arguments to do `verb` to `t`'s tmux pane. Only Jump reaches a
 /// tmux started by hand; klepsydra types into its own server's panes alone.
 pub fn pane_args(t: &Target, verb: PaneVerb) -> Result<Vec<String>, String> {
-    let distro = distro_words(t.distro.as_deref(), NATIVE);
-    let Some(mut args) = distro.filter(|_| socket_ok(&t.socket) && pane_ok(&t.pane) && t.pid != 0)
-    else {
+    if !(socket_ok(&t.socket) && pane_ok(&t.pane) && t.pid != 0) {
+        return Err("This session's tmux pane cannot be named safely.".into());
+    }
+    let (pid, start) = (t.pid.to_string(), t.start.to_string());
+    let words = [verb.word(), &t.socket, &t.pane, &pid, &start];
+    let Some(args) = launcher_call(t.distro.as_deref(), &words) else {
         return Err("This session's tmux pane cannot be named safely.".into());
     };
     if verb != PaneVerb::Jump && !is_fleet(t) {
         return Err(NOT_FLEET.into());
     }
-    let (pid, start) = (t.pid.to_string(), t.start.to_string());
-    args.extend(
-        [
-            "--cd",
-            "~",
-            "-e",
-            "bash",
-            SCRIPT,
-            verb.word(),
-            &t.socket,
-            &t.pane,
-            &pid,
-            &start,
-        ]
-        .map(String::from),
-    );
     Ok(args)
+}
+
+/// wsl.exe's arguments to run the launcher with `words` in `distro`, from
+/// the home folder: a pane verb's call, or the Jump helper's `serve`.
+fn launcher_call(distro: Option<&str>, words: &[&str]) -> Option<Vec<String>> {
+    let mut args = distro_words(distro, NATIVE)?;
+    args.extend(["--cd", "~", "-e", "bash", SCRIPT].map(String::from));
+    args.extend(words.iter().map(|w| w.to_string()));
+    Some(args)
 }
 
 /// Why End and Interrupt refuse a session outside the launcher's tmux; the
@@ -373,20 +380,6 @@ fn decode(b: &[u8]) -> String {
     } else {
         String::from_utf8_lossy(b).into_owned()
     }
-}
-
-/// The last non-blank line of `text`.
-fn last_line(text: &str) -> String {
-    text.lines()
-        .map(str::trim)
-        .rfind(|l| !l.is_empty())
-        .unwrap_or("")
-        .to_string()
-}
-
-/// The last non-blank line, capped at 200 characters for error messages.
-fn error_line(text: &str) -> String {
-    last_line(text).chars().take(200).collect()
 }
 
 /// Most output kept from each stream.
@@ -513,15 +506,22 @@ fn logged<T>(
     r
 }
 
+/// wsl.exe with `args`, without a window: every call klepsydra makes.
+#[cfg(windows)]
+fn wsl_command(args: &[String]) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut c = std::process::Command::new(WSL_EXE);
+    c.args(args)
+        .env("WSL_UTF8", "1")
+        .creation_flags(CREATE_NO_WINDOW);
+    c
+}
+
 #[cfg(windows)]
 fn run(args: &[String], wait: Duration, timed_out: fn() -> String) -> Result<String, String> {
-    use std::os::windows::process::CommandExt;
-    use std::process::{Command, Stdio};
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let child = Command::new(WSL_EXE)
-        .args(args)
-        .env("WSL_UTF8", "1")
-        .creation_flags(CREATE_NO_WINDOW)
+    use std::process::Stdio;
+    let child = wsl_command(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -564,19 +564,9 @@ fn wait_child(
     };
     let until = Instant::now() + DRAIN_GRACE;
     let (stdout_raw, stderr_raw) = (decode(&out.wait(until)), decode(&err.wait(until)));
-    let (stdout, stderr) = (last_line(&stdout_raw), error_line(&stderr_raw));
-    if status.success() {
-        Ok(stdout)
-    } else if stderr.is_empty() {
-        let err = error_line(&stdout_raw);
-        Err(if err.is_empty() {
-            format!("{name} exited with {status}.")
-        } else {
-            err
-        })
-    } else {
-        Err(stderr)
-    }
+    crate::said::card_line(status.success(), &stdout_raw, &stderr_raw, || {
+        format!("{name} exited with {status}.")
+    })
 }
 
 /// The launcher's path on Linux: `$HOME/.claude/klepsydra-launch.sh`. An unset,
@@ -596,10 +586,7 @@ fn linux_script(home: Option<&str>) -> Result<String, String> {
 #[cfg(any(not(windows), test))]
 fn linux_argv(home: Option<&str>, args: &[String]) -> Result<Vec<String>, String> {
     let script = linux_script(home)?;
-    let at = args
-        .iter()
-        .position(|a| a == SCRIPT)
-        .ok_or("That is not a launcher call.")?;
+    let at = script_at(args)?;
     let mut argv: Vec<String> = Vec::new();
     if at > 0 && args[at - 1] == "-l" {
         argv.push("-l".into());
@@ -609,6 +596,14 @@ fn linux_argv(home: Option<&str>, args: &[String]) -> Result<Vec<String>, String
     Ok(argv)
 }
 
+/// Where the launcher's path stands in a launcher call given as wsl.exe's
+/// arguments; the words after it are the launcher's own.
+fn script_at(args: &[String]) -> Result<usize, String> {
+    args.iter()
+        .position(|a| a == SCRIPT)
+        .ok_or_else(|| "That is not a launcher call.".into())
+}
+
 /// bash's arguments on Linux to hand `target` (a folder or a GitHub URL) to
 /// the desktop through the launcher's `folder` or `github` verb.
 #[cfg(any(not(windows), test))]
@@ -616,11 +611,18 @@ fn linux_open_argv(home: Option<&str>, verb: &str, target: &str) -> Result<Vec<S
     Ok(vec![linux_script(home)?, verb.into(), target.into()])
 }
 
+/// bash with `argv`: every call on native Linux.
+#[cfg(not(windows))]
+fn linux_command(argv: &[String]) -> std::process::Command {
+    let mut c = std::process::Command::new(LINUX_EXE);
+    c.args(argv);
+    c
+}
+
 #[cfg(not(windows))]
 fn run_linux(argv: &[String], wait: Duration, timed_out: fn() -> String) -> Result<String, String> {
-    use std::process::{Command, Stdio};
-    let child = Command::new(LINUX_EXE)
-        .args(argv)
+    use std::process::Stdio;
+    let child = linux_command(argv)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -662,8 +664,123 @@ fn run_open(
 pub fn tmux_jump(app: &tauri::AppHandle, id: &str, t: &Target) -> Result<String, String> {
     let args = pane_args(t, PaneVerb::Jump)?;
     jump_with(&app.state::<JumpFlight>(), id, |wait, said| {
-        logged(PaneVerb::Jump.word(), Some(id), || run(&args, wait, said))
+        logged(PaneVerb::Jump.word(), Some(id), || {
+            jump_through_helper(app, t, &args, wait, said)
+        })
     })
+}
+
+/// A Jump through `t`'s distro's launcher helper (#717), or a wsl.exe of its
+/// own when the helper is not running or does not take it.
+#[cfg(windows)]
+fn jump_through_helper(
+    app: &tauri::AppHandle,
+    t: &Target,
+    args: &[String],
+    wait: Duration,
+    said: fn() -> String,
+) -> Result<String, String> {
+    let Some(distro) = t.distro.clone().filter(|d| distro_ok(d)) else {
+        return run(args, wait, said);
+    };
+    let words = &args[script_at(args)? + 1..];
+    let helpers = app.state::<crate::helper::Helpers>();
+    let start = {
+        let distro = distro.clone();
+        move || {
+            let args = launcher_call(Some(&distro), &["serve"])
+                .ok_or("its distro cannot be named safely")?;
+            started(wsl_command(&args))
+        }
+    };
+    helpers.jump_or(
+        &distro,
+        start,
+        words,
+        (wait, HELPER_TAKE_WAIT),
+        said,
+        |left| run(args, left, said),
+    )
+}
+
+/// On native Linux the launcher runs directly, which starts no WSL session.
+#[cfg(not(windows))]
+fn jump_through_helper(
+    _app: &tauri::AppHandle,
+    _t: &Target,
+    args: &[String],
+    wait: Duration,
+    said: fn() -> String,
+) -> Result<String, String> {
+    run(args, wait, said)
+}
+
+/// `cmd` started as a launcher helper, its pipes handed to `crate::helper`.
+#[cfg(any(windows, test))]
+fn started(mut cmd: std::process::Command) -> Result<crate::helper::Started, String> {
+    use std::io::BufRead;
+    use std::process::Stdio;
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("could not start: {e}"))?;
+    let (Some(input), Some(output), Some(err)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        let _ = child.kill();
+        std::thread::spawn(move || child.wait());
+        return Err("gave no pipes".into());
+    };
+    // What the helper says on stderr (a launcher too old to serve, a WSL
+    // error) goes to the log, a few lines of it.
+    std::thread::spawn(move || {
+        let mut err = std::io::BufReader::new(err);
+        for line in (&mut err).lines().map_while(Result::ok).take(20) {
+            log::warn!("launcher helper said: {}", crate::said::error_line(&line));
+        }
+        // The rest is read and dropped: a closed pipe would end the helper.
+        let _ = std::io::copy(&mut err, &mut std::io::sink());
+    });
+    let mut child = Some(child);
+    Ok(crate::helper::Started {
+        input: Box::new(input),
+        output: Box::new(output),
+        // Killed at once and reaped on a thread of its own, so a wsl.exe slow
+        // to exit holds up no Jump and no snapshot.
+        stop: Box::new(move || {
+            if let Some(mut c) = child.take() {
+                let _ = c.kill();
+                std::thread::spawn(move || c.wait());
+            }
+        }),
+    })
+}
+
+/// The distros the sessions in `snapshot` with a tmux pane run in: a helper
+/// runs only for these.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn helper_distros(snapshot: &Value) -> std::collections::BTreeSet<String> {
+    snapshot
+        .get("sessions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|s| s.get("tmux").is_some_and(|t| !t.is_null()))
+        .filter_map(|s| s.get("distro").and_then(Value::as_str))
+        .filter(|d| distro_ok(d))
+        .map(String::from)
+        .collect()
+}
+
+/// End the launcher helper of every distro no session with a tmux pane in
+/// `snapshot` runs in (#717): a helper keeps its distro running, so it lives
+/// only while the fleet there does. A Jump starts one; a snapshot never does.
+#[cfg(windows)]
+pub fn keep_helpers(app: &tauri::AppHandle, snapshot: &Value) {
+    app.state::<crate::helper::Helpers>()
+        .retain(&helper_distros(snapshot));
 }
 
 /// A Jump of session `id`: `call` runs under that card's gate alone, given
@@ -1303,6 +1420,7 @@ pub async fn agy_models(app: tauri::AppHandle) -> Result<Vec<AgyModel>, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::said::{error_line, last_line};
 
     #[test]
     fn a_default_prefs_json_refused_is_an_error_the_wall_shows() {
@@ -2216,5 +2334,189 @@ mod tests {
             timed_out(),
             "WSL did not answer within 45 seconds. The session may still be starting; check the terminal before clicking again."
         );
+    }
+
+    #[test]
+    fn helper_distros_are_those_of_sessions_with_a_pane() {
+        let snapshot = serde_json::json!({"sessions": [
+            {"session_id": "a", "tmux": {"socket": "/tmp/s", "pane": "%1"}, "distro": "Ubuntu"},
+            {"session_id": "b", "tmux": {"socket": "/tmp/s", "pane": "%2"}, "distro": "Ubuntu"},
+            {"session_id": "c", "tmux": null, "distro": "Debian"},
+            {"session_id": "d", "tmux": {"socket": "/tmp/s", "pane": "%3"}, "distro": null},
+            {"session_id": "e", "tmux": {"socket": "/tmp/s", "pane": "%4"}, "distro": "bad name"},
+            {"session_id": "f", "tmux": {"socket": "/tmp/s", "pane": "%5"}, "distro": "Arch"}
+        ]});
+        let got: Vec<String> = helper_distros(&snapshot).into_iter().collect();
+        assert_eq!(got, ["Arch", "Ubuntu"]);
+        assert!(helper_distros(&serde_json::json!({})).is_empty());
+    }
+
+    /// The launcher in this checkout running `serve`, as a helper.
+    #[cfg(unix)]
+    fn launcher_helper(script: &str) -> impl FnOnce() -> Result<crate::helper::Started, String> {
+        let argv = vec![script.to_string(), "serve".to_string()];
+        move || started(linux_command(&argv))
+    }
+
+    #[cfg(unix)]
+    const LAUNCHER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../hooks/klepsydra-launch.sh");
+
+    #[cfg(unix)]
+    fn words(v: &[&str]) -> Vec<String> {
+        v.iter().map(|w| w.to_string()).collect()
+    }
+
+    /// `h` once `start`'s helper runs, after the call that starts it.
+    #[cfg(unix)]
+    fn helper_running(
+        start: impl FnOnce() -> Result<crate::helper::Started, String> + Send + 'static,
+    ) -> crate::helper::Helpers {
+        use crate::helper::Outcome;
+        let h = crate::helper::Helpers::default();
+        let probe = words(&["jump", "rel/sock", "%1", "1", "2"]);
+        let one = Duration::from_secs(10);
+        assert_eq!(
+            h.call("d", start, &probe, (one, one)),
+            Outcome::Unavailable("not ready")
+        );
+        let until = Instant::now() + Duration::from_secs(10);
+        while matches!(
+            h.call("d", || unreachable!(), &probe, (one, one)),
+            Outcome::Unavailable("not ready")
+        ) {
+            assert!(
+                Instant::now() < until,
+                "the launcher's helper never became ready"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        h
+    }
+
+    // Spawns bash, which on Windows could be WSL's System32 launcher.
+    #[cfg(unix)]
+    #[test]
+    fn the_launchers_helper_takes_a_jump_and_answers_in_its_words() {
+        use crate::helper::{Outcome, Reply};
+        let h = helper_running(launcher_helper(LAUNCHER));
+        let ten = Duration::from_secs(10);
+        assert_eq!(
+            h.call(
+                "d",
+                || unreachable!(),
+                &words(&["jump", "rel/sock", "%1", "1", "2"]),
+                (ten, ten)
+            ),
+            Outcome::Answered(Reply {
+                code: 1,
+                out: String::new(),
+                err: "Not a tmux socket path: rel/sock".into()
+            })
+        );
+        for w in [
+            words(&["end", "/s", "%1", "1", "2"]),
+            words(&["new", "/tmp"]),
+            words(&["jump", "/s", "%1", "1"]),
+            words(&["jump", "/s", "%1", "1", "2", "3"]),
+        ] {
+            assert_eq!(
+                h.call("d", || unreachable!(), &w, (ten, ten)),
+                Outcome::Answered(Reply {
+                    code: 2,
+                    out: String::new(),
+                    err: "The helper runs only jump SOCKET PANE PID START.".into()
+                }),
+                "{w:?}"
+            );
+        }
+    }
+
+    // Spawns bash, which on Windows could be WSL's System32 launcher.
+    #[cfg(unix)]
+    #[test]
+    fn the_launchers_helper_skips_a_request_without_a_numeric_id() {
+        use std::io::{Read, Write};
+        let mut helper = launcher_helper(LAUNCHER)().unwrap();
+        helper
+            .input
+            .write_all(b"x\tjump\trel/sock\t%1\t1\t2\n5\tjump\trel/sock\t%1\t1\t2\n7\tend\n")
+            .unwrap();
+        drop(helper.input);
+        let mut out = String::new();
+        helper.output.read_to_string(&mut out).unwrap();
+        (helper.stop)();
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.first(), Some(&"klepsydra-serve 1"), "{out}");
+        // A jump is taken before it runs; the rest may answer in any order.
+        let at = |l: &str| lines.iter().position(|x| *x == l);
+        let (ack, done) = (at("5\tack"), at("5\t1\t\tNot a tmux socket path: rel/sock"));
+        assert!(ack.is_some() && ack < done, "{out}");
+        let mut rest = lines[1..].to_vec();
+        rest.sort_unstable();
+        assert_eq!(
+            rest,
+            [
+                "5\t1\t\tNot a tmux socket path: rel/sock",
+                "5\tack",
+                "7\t2\t\tThe helper runs only jump SOCKET PANE PID START."
+            ],
+            "{out}"
+        );
+    }
+
+    // Spawns bash, which on Windows could be WSL's System32 launcher.
+    #[cfg(unix)]
+    #[test]
+    fn a_child_a_jump_leaves_running_does_not_hold_the_helpers_answers_open() {
+        use std::io::{Read, Write};
+        let dir = std::env::temp_dir().join(format!("klepsydra-linger-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let copy = dir.join("klepsydra-launch.sh");
+        let text = std::fs::read_to_string(LAUNCHER).unwrap();
+        let (shebang, rest) = text.split_once('\n').unwrap();
+        // A jump that leaves a child running, as one that opens a wt.exe tab does.
+        let linger =
+            "if [[ ${1:-} == jump ]]; then sleep 20 >/dev/null 2>&1 & echo Selected; exit 0; fi";
+        std::fs::write(&copy, format!("{shebang}\n{linger}\n{rest}")).unwrap();
+        let mut helper = launcher_helper(copy.to_str().unwrap())().unwrap();
+        helper.input.write_all(b"3\tjump\t/s\t%1\t1\t2\n").unwrap();
+        drop(helper.input);
+        let at = Instant::now();
+        let mut out = String::new();
+        helper.output.read_to_string(&mut out).unwrap();
+        (helper.stop)();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(out.contains("3\t0\tSelected\t"), "{out}");
+        assert!(
+            at.elapsed() < Duration::from_secs(5),
+            "answers held open {:?}",
+            at.elapsed()
+        );
+    }
+
+    // Spawns bash, which on Windows could be WSL's System32 launcher.
+    #[cfg(unix)]
+    #[test]
+    fn the_launchers_helper_ends_once_the_launcher_is_installed_again() {
+        use crate::helper::Outcome;
+        let dir = std::env::temp_dir().join(format!("klepsydra-serve-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let copy = dir.join("klepsydra-launch.sh");
+        std::fs::copy(LAUNCHER, &copy).unwrap();
+        let h = helper_running(launcher_helper(copy.to_str().unwrap()));
+        let mut text = std::fs::read_to_string(&copy).unwrap();
+        text.push_str("# installed again\n");
+        std::fs::write(&copy, text).unwrap();
+        let ten = Duration::from_secs(10);
+        assert_eq!(
+            h.call(
+                "d",
+                || unreachable!(),
+                &words(&["jump", "/s", "%1", "1", "2"]),
+                (ten, ten)
+            ),
+            Outcome::Unavailable("ended")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

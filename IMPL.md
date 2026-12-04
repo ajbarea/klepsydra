@@ -11,6 +11,11 @@ start from that file in the branch's worktree.
   needs-you add`), and plain WSL routes to root (best-effort; #749 owns WSL interop). Doctor line
   "fleet guard" checks install, ownership, staleness and the cache's code. AJ's one root install:
   docs/fleet-guard.md. Tests: `make test-guard` (cases, sweeps, differential, mutants). Gaps: #753.
+- #717 (#736): Open terminal goes through a kept-alive launcher helper per distro (`serve` verb;
+  `helper.rs` protocol, `said.rs` card line); no helper or no ack in 2 s falls back to a new
+  wsl.exe within the same 15 s. Measured: idle gaps 6/100 wsl.exe timeouts vs 0 helper; live
+  clicks 0.04-0.06 s vs 0.21 s. Perf harness: C:\Users\ajbar\klepsydra-perf\j717 (measure.ps1,
+  live.ps1, tab.ps1). Watch klepsydra.log for "wsl jump: failed in 15" over the next days.
 - #388 third slice (#730): Heph is his card's hero, head to hips (tall 304 px, Split 256, else a
   figure's 172), the nameplate beside him; his portrait opens as the whole figure moving (VP9 +
   H.264, sources only when it may play). `showDensity` decides density on the short hero, then

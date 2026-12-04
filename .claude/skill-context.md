@@ -37,7 +37,8 @@ belong here.
 - data flow: Claude Code pipes a JSON blob to the `statusLine` command on every
   render; `statusline/klepsydra-statusline.sh` prints the compact readout and
   publishes the figures to a small JSON file that the overlay polls. There is no
-  second background process and no credential anywhere in the repository.
+  second background process for the readings and no credential anywhere in the
+  repository; the one process the overlay keeps running is the Jump helper (#717).
 
 ## design
 
