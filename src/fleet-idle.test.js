@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { idleLoops, mayPlay, setLoop } from "./fleet/idle.js";
+import { LOOP_1X_HEIGHT, idleLoops, mayPlay, setLoop } from "./fleet/idle.js";
 import { identity } from "./fleet/model.js";
 
 test("#388: a loop plays only on screen, in a shown page, with motion allowed, on an awake card", () => {
@@ -177,6 +177,7 @@ test("#388: each character's loop is a file drop: six files beside its face and 
   const figH = Number(heroCss.match(/--fig: (\d+)px;/)[1]);
   const [, num, den] = heroCss.match(/--fig-w: calc\(var\(--fig\) \* (\d+) \/ (\d+)\);/);
   const hero = [Math.round((figH * Number(num)) / Number(den)), figH];
+  assert.equal(LOOP_1X_HEIGHT, figH, "idle.js picks the 1x copy up to the tall hero's height");
   assert.ok(slots.length >= 1, "Hephaestus's at least");
   for (const { theme, cast, voice, face } of slots) {
     // The loop the wall builds for a card wearing this character (a placed head and idle both needed).
@@ -294,16 +295,17 @@ test("#388: a loop that cannot start is said once and tried no more; a pause tha
   assert.equal(pending.heard.length, 1, "its error is heard once, however often it is watched");
 });
 
-test("#388: a display at 1.25x or less plays the 1x copy, a sharper one the 2x; a repaint keeps it", () => {
+test("#388: a loop drawn no taller than the 1x copy plays it, a taller one the 2x; a repaint keeps it", () => {
   const loop = { webm: "x/h-idle.webm", webm1x: "x/h-idle-1x.webm", poster: "x/h-idle.webp" };
   const doc = { createElement: () => ({}) };
   const video = () => ({ dataset: {}, ownerDocument: doc, loads: 0, children: [], replaceChildren(...c) { this.children = c; }, load() { this.loads++; } });
-  for (const [dpr, want] of [[1, loop.webm1x], [1.25, loop.webm1x], [1.5, loop.webm], [2, loop.webm]]) {
+  // Device px drawn: unknown, the short hero at 1x and 1.5x, the tall hero at 1x, 1.25x and 2x.
+  for (const [px, want] of [[0, loop.webm1x], [172, loop.webm1x], [258, loop.webm1x], [LOOP_1X_HEIGHT, loop.webm1x], [LOOP_1X_HEIGHT + 1, loop.webm], [380, loop.webm], [608, loop.webm]]) {
     const v = video();
-    setLoop(v, loop, true, dpr);
-    assert.deepEqual([v.poster, v.children.map((s) => s.src)], [loop.poster, [want]], `dpr ${dpr}`);
-    setLoop(v, loop, true, dpr);
-    assert.equal(v.loads, 1, `dpr ${dpr}: unchanged, it is left alone`);
+    setLoop(v, loop, true, px);
+    assert.deepEqual([v.poster, v.children.map((s) => s.src)], [loop.poster, [want]], `${px} px`);
+    setLoop(v, loop, true, px);
+    assert.equal(v.loads, 1, `${px} px: unchanged, it is left alone`);
   }
   const phone = video();
   setLoop(phone, loop, false, 1);

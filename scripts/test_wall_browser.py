@@ -107,8 +107,8 @@ class Wall:
     def __init__(self, browser, port):
         self.browser, self.port, self.failed, self.passed = browser, port, 0, 0
 
-    def open(self, width, height, cards, fixture=None, ledger=None, query=""):
-        page = self.browser.new_page(viewport={"width": width, "height": height})
+    def open(self, width, height, cards, fixture=None, ledger=None, query="", scale=1):
+        page = self.browser.new_page(viewport={"width": width, "height": height}, device_scale_factor=scale)
         watch(page)
         self.ledger_requests = 0
 
@@ -1097,20 +1097,52 @@ def hero_takes_the_room(wall):
         page.close()
 
 
+HERO_CHANGES = """() => { const w = document.getElementById('wall'); window.__heroes = [];
+  new MutationObserver(() => { const now = `${w.dataset.density}/${w.dataset.hero}`; if (window.__heroes.at(-1) !== now) window.__heroes.push(now); })
+    .observe(w, { attributes: true, attributeFilter: ['data-density', 'data-hero'] }); }"""
+
+
 def hero_comes_back_from_compact(wall):
     """#388: a wall shown compact (a short window) turns comfortable again once
-    the window grows enough, the hero tall or short as the room allows: Auto's
-    way back from compact is measured with the short hero too, not the tall
-    one alone."""
+    the window grows enough, the hero tall when the room allows, in one
+    step: the hero never paints short and then reflows tall. Choosing
+    Comfortable from Compact is one step too."""
     page = wall.open(1920, 400, 8)
     pick(page, ".density label:has([value=auto])")
     page.wait_for_timeout(SETTLE_MS)
     before = page.evaluate("document.getElementById('wall').dataset.density")
+    page.evaluate(HERO_CHANGES)
     page.set_viewport_size({"width": 1920, "height": 1200})
     page.wait_for_timeout(SETTLE_MS + 300)
-    after = page.evaluate("[document.getElementById('wall').dataset.density, document.getElementById('wall').dataset.hero]")
-    wall.check(before == "compact" and after[0] == "comfortable", "compact at 1920x400, comfortable again at 1920x1200", [before, after])
+    after = page.evaluate("window.__heroes")
+    wall.check(before == "compact" and after == ["comfortable/tall"],
+               "compact at 1920x400, comfortable and tall again at 1920x1200 in one step", [before, after])
     page.close()
+    page = wall.open(1920, 1080, 4)
+    pick(page, ".density label:has([value=compact])")
+    page.wait_for_timeout(SETTLE_MS)
+    page.evaluate(HERO_CHANGES)
+    pick(page, ".density label:has([value=comfortable])")
+    page.wait_for_timeout(SETTLE_MS + 300)
+    after = page.evaluate("window.__heroes")
+    wall.check(after == ["comfortable/tall"], "Compact to Comfortable with 4 cards at 1920x1080: tall in one step", after)
+    page.close()
+
+
+def hero_loop_by_size(wall):
+    """#388: the hero's loop is the copy for the size it is drawn at, in device
+    pixels: the 1x copy (304 px tall) up to its height, the 2x past it. At 1x
+    both heroes play the 1x copy; at 1.5x the short hero (258 px) does too and
+    the tall one (456 px) plays the 2x."""
+    for scale, height, cards, body, want in ((1, 1080, 4, None, "-idle-1x.webm"), (1, 1000, 8, busy(8), "-idle-1x.webm"),
+                                             (1.5, 1080, 4, None, "-idle.webm"), (1.5, 1000, 8, busy(8), "-idle-1x.webm")):
+        page = wall.open(1920, height, cards, body, scale=scale)
+        pick(page, ".density label:has([value=auto])")
+        page.wait_for_timeout(SETTLE_MS)
+        got = page.evaluate("""() => { const v = document.querySelector('.card.has-loop video.loop');
+          return { hero: document.getElementById('wall').dataset.hero, src: v.querySelector('source')?.getAttribute('src') ?? '', px: v.dataset.px }; }""")
+        wall.check(got["src"].endswith(want), f"{cards} cards at 1920x{height}, {scale}x: the {got['hero']} hero plays {want}", got)
+        page.close()
 
 
 def portrait_moves(wall):
@@ -5982,6 +6014,7 @@ def main() -> int:
             waves_move_again_once_shown,
             portrait_moves,
             hero_comes_back_from_compact,
+            hero_loop_by_size,
             hero_takes_the_room,
             band_clear,
             comfortable_fits,

@@ -937,7 +937,8 @@ function paintLoop(el, look, c) {
     return;
   }
   video ??= look.appendChild(loopVideo());
-  setLoop(video, c.loop, drawsAlpha);
+  setLoop(video, c.loop, drawsAlpha, Number(video.dataset.px) || 0); // the size showDensity last measured
+
   ["--loop-head-x", "--loop-head-y"].forEach((prop, i) => el.style.setProperty(prop, c.loop.head[i])); // the waves ride the loop's head
   if (drawsAlpha) loops.watch(video); // after the class: a card that just turned dim rests its loop
 }
@@ -1909,8 +1910,6 @@ function comfortableFits(extra, hero) {
 
 function showDensity() {
   const was = shown;
-  // The hero (#388) stands tall while the comfortable wall still fits so, with Auto's spare card
-  // when it would come back from compact; else at a figure's height. Each probe is made once.
   const want = phoneNarrow() ? "compact" : choice;
   const probes = new Map();
   const fits = (extra, hero) => {
@@ -1918,13 +1917,13 @@ function showDensity() {
     if (!probes.has(key)) probes.set(key, comfortableFits(extra, hero));
     return probes.get(key);
   };
-  // Growing tall takes Auto's spare card too, so a hero never jumps tall with no new room;
-  // staying tall needs only the fit. The short probe first: when even it fails, tall would too.
-  const tallMayShow = want !== "compact" && wall.querySelector(":scope > .card.has-loop:not(.tone-done, .dim)");
-  const spare = shown === "comfortable" && wall.dataset.hero === "tall" ? 0 : RETURN_SPARE_CARDS;
-  const hero = tallMayShow && fits(spare, "short") && fits(spare, "tall") ? "tall" : "short";
-  wall.dataset.hero = hero;
-  shown = resolveDensity(want, shown, (extra) => fits(extra, hero));
+  // Density as ever, on the short hero (a figure's height). Then the hero (#388) stands tall
+  // when the comfortable wall still fits so; neither reads the hero on screen, so one call
+  // decides what the next would. Under 500 px wide the tall rules do not apply: no probe.
+  shown = resolveDensity(want, shown, (extra) => fits(extra, "short"));
+  const tallMayShow =
+    shown !== "compact" && wall.clientWidth >= 500 && wall.querySelector(":scope > .card.has-loop:not(.tone-done, .dim)");
+  wall.dataset.hero = tallMayShow && fits(0, "tall") ? "tall" : "short";
   if (shown !== was) for (const el of wall.children) if (cardOf.has(el.dataset.key)) paintRing(el, cardOf.get(el.dataset.key));
   wall.dataset.density = shown;
   bar.dataset.density = shown;
@@ -1932,6 +1931,19 @@ function showDensity() {
     `Compact while the comfortable cards would scroll; ${shown} now`;
   syncNames();
   syncFullText();
+  sizeLoops();
+}
+
+// Each card loop plays the copy for the size it is drawn at, measured once the hero and
+// density are set. A loop not drawn (a resting card) keeps the copy it has.
+function sizeLoops() {
+  for (const video of wall.querySelectorAll(":scope > .card video.loop")) {
+    const px = Math.round(video.getBoundingClientRect().height * devicePixelRatio);
+    const loop = cardOf.get(video.closest(".card").dataset.key)?.loop;
+    if (!px || !loop) continue;
+    video.dataset.px = px;
+    setLoop(video, loop, drawsAlpha, px);
+  }
 }
 
 // A compact card's name floors its column at its own width, up to 90 px (#535).

@@ -28,16 +28,19 @@ export function loopVideo(doc = document) {
   return v;
 }
 
+/** The 1x loop's height in device pixels: the tall hero's css height (wall.css), which the slot test checks. */
+export const LOOP_1X_HEIGHT = 304;
+
 /**
  * Point `v` at `loop` (model.js idleLoop): its poster always, its source only
  * when `sources`: an engine that may not draw VP9's alpha (WebKit: Safari,
- * WebKitGTK) shows the poster. A display at
- * `dpr` 1.25 or less gets the 1x copy: Chromium decodes VP9's alpha in
- * software, so a quarter of the pixels is a quarter of that work.
- * Unchanged, it is left alone: a repaint must not restart the loop.
+ * WebKitGTK) shows the poster. A loop drawn `px` device pixels tall, or less
+ * than the 1x copy's height, gets the 1x copy: Chromium decodes VP9's alpha in
+ * software, so a quarter of the pixels is a quarter of that work. An unknown
+ * size (0) gets it too. Unchanged, it is left alone: a repaint must not restart the loop.
  */
-export function setLoop(v, loop, sources, dpr = globalThis.devicePixelRatio ?? 1) {
-  const src = dpr > 1.25 ? loop.webm : loop.webm1x;
+export function setLoop(v, loop, sources, px = 0) {
+  const src = px > LOOP_1X_HEIGHT ? loop.webm : loop.webm1x;
   const key = `${loop.poster}|${sources ? src : ""}`;
   if (v.dataset.key === key) return;
   v.dataset.key = key;
