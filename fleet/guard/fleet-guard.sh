@@ -53,20 +53,34 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
     $cmd != *respawn* && $cmd != *klepsydra* && $cmd != *python* && $cmd != *node* && $cmd != *perl* && $cmd != *ruby* &&
     $cmd != *deno* && $cmd != *bun* && $cmd != *php* && $cmd != *lua* && $cmd != *tclsh* && $cmd != *Rscript* &&
     $cmd != *awk* && $cmd != *gitconfig* && $cmd != *.config/git* &&
-    $cmd != *needs-you* && $cmd != *.local* && $cmd != *install* && $cmd != *GUARD_MODULE* && $cmd != *[*?[\{~\$\`]* &&
+    $cmd != *needs-you* && $cmd != *.local* && $cmd != *install* && $cmd != *[*?[\{~\$\`]* &&
     ! $cmd =~ $words && ! $cmd =~ $dots && ! $cmd =~ $wide &&
     $raw != *'\u'* && $raw != *"\\\\"* &&
     ($cwd != *klepsydra* || ($cwd == */klepsydra/.claude/worktrees/?* && $cwd != */.. && $cwd != */../*)) &&
     $cwd != *.local* && $cwd != *.config/git* && $cwd == /* ]]; then
-    set -f
-    for w in ${cmd//[;&|()<>=:,]/ }; do
+    # Each word, each quoted string holding a space (bash keeps it one word),
+    # and the cwd itself: a link in any of them goes to the full check.
+    read -ra words <<<"${cmd//[;&|()<>=:,]/ }"
+    q=$raw
+    while [[ $q =~ (\\\"|\')([^\"\']*[[:space:]][^\"\']*)(\\\"|\') ]]; do
+      words+=("${BASH_REMATCH[2]}")
+      q=${q#*"${BASH_REMATCH[0]}"}
+    done
+    for w in "${words[@]}"; do [[ $w == -[A-Za-z]?* ]] && words+=("${w:2}"); done # -oFILE: FILE too
+    # A long command (a heredoc) or a Windows cwd (/mnt/c: each lookup is slow)
+    # costs the full check less than the walk.
+    link=0 p=$cwd
+    (( ${#words[@]} > 200 )) || [[ $cwd == /mnt/* ]] && link=1
+    while [[ -n $p ]]; do [[ -L $p ]] && link=1; p=${p%/*}; done
+    for w in "${words[@]}"; do
+      (( link )) && break
       if [[ $w == /* ]]; then p=$w stop=; else p=$cwd/$w stop=$cwd; fi
       while [[ -n $p && $p != "$stop" ]]; do
-        [[ -L $p ]] && break 2
+        [[ -L $p ]] && { link=1; break; }
         p=${p%/*}
       done
     done
-    [[ -n ${p:-} && $p != "${stop:-}" ]] || exit 0
+    (( link )) || exit 0
   fi
 fi
 # -W ignore -B: an interpreter warning or a bytecode write never reaches the

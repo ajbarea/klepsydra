@@ -44,6 +44,7 @@ import json
 import os
 import pwd
 import re
+import shlex
 import sys
 
 FLEET_SOCKET = "klepsydra"
@@ -81,13 +82,14 @@ TMUX_REFUSED = {
     "confirm-before", "display-popup", "display-menu", "respawn-pane", "respawn-window",
     "set-hook", "bind-key", "pipe-pane", "kill-pane", "kill-window", "kill-session", "kill-server",
 }  # fmt: skip
-# All a session may run on the fleet's own server (tmux -L klepsydra, -S, t):
-# reads. Anything else there makes, moves, types into or reconfigures what the
-# agents run in; the fleet's commands do that.
+# All a session may run on the fleet's server (tmux -L klepsydra, -S, t, and a
+# bare tmux, which in an agent's pane reaches it through $TMUX): reads, and a new
+# window or session of its own (no -k), whose command is read as any other.
+# Anything else there moves, types into or reconfigures what the agents run in.
 TMUX_READ = {
     "list-buffers", "list-clients", "list-commands", "list-keys", "list-panes", "list-sessions", "list-windows",
     "display-message", "capture-pane", "has-session", "show-buffer", "show-environment", "show-hooks",
-    "show-messages", "show-options", "show-prompt-history", "show-window-options", "start-server",
+    "show-messages", "show-options", "show-prompt-history", "show-window-options", "new-window", "new-session",
 }  # fmt: skip
 # Commands whose -k kills the pane or window already at the target.
 TMUX_K_KILLS = {"new-window", "move-window", "link-window", "unlink-window", "respawn-pane", "respawn-window"}
@@ -1129,7 +1131,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         ctx.all_words = [w for sg in segs for w in sg.words + [t for _, t in sg.redirs] if not w.startswith("-")]
     ctx.env_names |= env_names(segs)  # a nested shell's settings count for the git it runs
     if depth == 0:  # NAME=VALUE anywhere in the text: an outer prefix reaches the git it runs
-        ctx.env_names |= set(re.findall(r"(?<![\w$])(GIT_\w+|HOME|XDG_CONFIG_HOME|FLEET_GUARD_MODULE)=", cmd))
+        ctx.env_names |= set(re.findall(r"(?<![\w$])(GIT_\w+|HOME|XDG_CONFIG_HOME)=", cmd))
     names = protected_names(segs, ctx, where, env)
     if depth == 0:
         check_bash_needs_you(cmd, ctx, segs, where, env, lx.ok)
@@ -1208,7 +1210,22 @@ WRITES = re.compile(
 )
 # A process start in another language's code, in call shape: the name, then
 # a ( or a quoted string (perl and ruby call system "cmd" without one).
-SPAWN = re.compile(r"""\b(subprocess\.\w+|Popen|os\.(system|exec\w*|spawn\w*|popen)|child_process|execSync|execFile|spawnSync|spawn|system|exec|qx|IO\.popen|Open3\.\w+|pty\.spawn)\s*(?=[("'])""")
+SPAWN = re.compile(r"""\b(subprocess\.\w+|Popen|os\.(system|exec\w*|spawn\w*|popen)|child_process|execSync|execFile|spawnSync|spawn|system|exec|qx|IO\.popen|Open3\.\w+|pty\.spawn)\s*(?=[("']|qw\b)""")
+# Programs that change files: code that starts one with a string naming a
+# protected path, in any order or call, is judged as that write.
+SPAWN_WRITERS = {"rm", "rmdir", "mv", "cp", "ln", "chmod", "chown", "rsync", "tar", "unzip", "dd", "truncate",
+                 "shred", "install", "tee", "sed", "git", "find", "patch", "cpio", "unlink", "touch", "mkdir"}  # fmt: skip
+# Programs whose operands name files they create or change.
+DEST_WRITERS = {"cp", "mv", "install", "ln", "tee", "touch", "mkdir", "truncate", "rsync", "dd", "link", "sponge", "sort"}
+# Each language's ways of setting a variable for itself and what it starts.
+ENV_SET = re.compile(r"\benv\s*[=:]|environ|putenv|setenv|\$ENV\s*\{|%ENV|\bENV\s*[\[.]|process\.env|Deno\.env")
+
+
+def code_env_names(text):
+    """The git-moving variables code TEXT may set (perl $ENV{X}, ruby ENV[X],
+    node process.env.X, python os.environ and env=, php putenv): every such
+    name the code holds, once it sets any variable at all."""
+    return set(re.findall(r"\b(GIT_\w+|HOME|XDG_CONFIG_HOME)\b", text)) if ENV_SET.search(text) else set()
 
 
 def spawn_args(text):
@@ -1217,6 +1234,12 @@ def spawn_args(text):
     parenthesis, or a perl or ruby system "cmd" up to the statement's end."""
     out = []
     for m in SPAWN.finditer(text):
+        q = re.match(r"qw\s*([(\[{/])", text[m.end() :])
+        if q:  # perl's system qw(rm -rf x): its words, quoted
+            close = {"(": ")", "[": "]", "{": "}", "/": "/"}[q.group(1)]
+            body = text[m.end() + q.end() :].split(close, 1)[0]
+            out.append(" ".join(f'"{w}"' for w in body.split()))
+            continue
         if text[m.end() : m.end() + 1] in "\"'":  # system "cmd", ... up to the statement's end
             out.append(re.split(r"[;\n]", text[m.end() :], maxsplit=1)[0])
             continue
@@ -1240,10 +1263,7 @@ def check_code(text, ctx, bases, depth=0, env=None):
     bases = list(bases) + [os.path.normpath(os.path.join(bases[0] if bases else ctx.cwd, expand_home(c, ctx, env)))
                            for c in re.findall(r"""cwd\s*=\s*["']([^"'\n]+)["']""", text)]  # fmt: skip
     text = re.sub(r"""(["'])\s*(?:[+.~&|^]{1,2})?\s*\1(?=\w)""", "", text)  # "cl"+"aude", "cl"."aude", "cl" "aude"
-    if SPAWN.search(text) and re.search(r"\benv\s*[=:]|environ|putenv|ENV\[|Deno\.env", text):
-        ctx.env_names |= set(re.findall(r"\b(GIT_\w+|HOME|XDG_CONFIG_HOME)\b", text))
-    if "FLEET_GUARD_MODULE" in text and re.search(r"\benv\s*[=:]|environ|putenv|ENV\[|Deno\.env", text):
-        ctx.env_names.add("FLEET_GUARD_MODULE")  # set in-process, then ci_watch imported or run
+    ctx.env_names |= code_env_names(text)
     if SPAWN.search(text):
         # An argv built before the call (cmd = ["claude", ...]; subprocess.run(cmd)).
         lits = re.findall(r"""["']([^"'\n]*)["']""", text)
@@ -1251,22 +1271,27 @@ def check_code(text, ctx, bases, depth=0, env=None):
             check_claude(["claude"], ctx)
         socks = [lits[k + 1] for k, x in enumerate(lits[:-1]) if x == "-L"]
         named = {TMUX_NAMES[x] for x in lits if x in TMUX_NAMES}
-        fleet_own = "-S" in lits or (socks and not own_server(socks))
+        fleet_own = "-S" in lits or not own_server(socks)
         if "tmux" in lits and (
             (fleet_own and named - TMUX_READ)
             or (any(x in TMUX_REFUSED or tmux_resolve(x) in TMUX_REFUSED for x in lits if x) and not (own_server(socks) and "-S" not in lits))
         ):
             ctx.deny("send", "this code runs a tmux command that types into a pane on the fleet's tmux server. Send to an agent with: fleet send PANE TEXT; for a smoke test use tmux -L NAME.")
     for args in spawn_args(text):
-        lists = [" ".join(re.findall(r"""["']([^"'\n]*)["']""", m)) for m in re.findall(r"\[([^\]]*)\]", args)]
-        # A string outside a list is a whole command (os.system, shell=True).
+        # A string outside a list is a whole command (os.system, shell=True); and
+        # every string of the call in order is one argv: run(["git", "pull"]),
+        # system("rm", "-rf", X), spawnSync("rm", ["-rf", X]), execlp, a tuple.
         strings = re.findall(r"""["']([^"'\n]*)["']""", re.sub(r"\[[^\]]*\]", " ", args))
-        for cmd in dict.fromkeys(x for x in lists + strings if x.strip()):
+        argv = " ".join(shlex.quote(x) for x in re.findall(r"""["']([^"'\n]*)["']""", args))
+        for cmd in dict.fromkeys(x for x in strings + [argv] if x.strip()):
             analyze(cmd, ctx, depth + 1, bases, env, real=True)  # a process start runs it
-    if not WRITES.search(text):
-        return
-    wipes = re.search(r"rmtree|removedirs|rimraf|fs\.rm(Sync)?\(|recursive\s*:\s*true", text)
     lits = re.findall(r"""["']([^"'\s]+)["']""", text)
+    # A writer started with its argv built elsewhere (a = ["rm", "-rf", X]; run(a)):
+    # any string naming a protected path, or a folder holding one, is its target.
+    spawned = bool(SPAWN.search(text)) and any(base(x) in SPAWN_WRITERS for x in lits)
+    if not (WRITES.search(text) or spawned):
+        return
+    wipes = spawned or re.search(r"rmtree|removedirs|rimraf|fs\.rm(Sync)?\(|recursive\s*:\s*true", text)
     # Code that starts from home (Path.home(), expanduser, $HOME) resolves a
     # string there too; pieces joined into a path (os.path.join) are read joined.
     roots = list(bases) + [ctx.cwd]
@@ -1412,7 +1437,7 @@ def check_tmux(seg, pi, ctx):
         args = words[j + 1 :]
         fleet_server = base(words[j]) != "tmux"
         own_fleet = words[j] == "t"
-        socket_named = control = False
+        socket_named = control = conf = False
         k = 0
         while k < len(args) and args[k].startswith("-") and args[k] not in ("-", "--"):
             a = args[k]
@@ -1431,6 +1456,7 @@ def check_tmux(seg, pi, ctx):
                     elif c in "Sf":
                         fleet_server = True  # a socket path or config file: not one the guard can read
                         own_fleet = own_fleet or c == "S"
+                        conf = conf or c == "f"
                     break
                 if c == "C":
                     control = True
@@ -1440,6 +1466,14 @@ def check_tmux(seg, pi, ctx):
             k += 1  # the end of tmux's options: its command follows
         if not socket_named:
             fleet_server = True
+            own_fleet = own_fleet or base(words[j]) == "tmux"
+        if own_fleet and conf:
+            ctx.deny(
+                "send",
+                "`tmux -f FILE` on the fleet's tmux server would start it (when it is down) with a config the guard "
+                "cannot read, whose run-shell and hooks then run in every agent's server. Use tmux -L NAME -f FILE.",
+            )
+            return
         if not fleet_server:
             # A #() format runs its text as a shell command on this server too.
             for w in args[k:]:
@@ -1462,6 +1496,13 @@ def check_tmux(seg, pi, ctx):
                 if piece and at_cmd:
                     cmd_words.append(piece)
                     at_cmd = False
+        # As tmux splits them: a command after an argument that ends in ; (a ; inside
+        # one, as in a window's shell command, is that command's own).
+        seq, at_cmd = [], True
+        for w in args[k:]:
+            if at_cmd and w not in (";", "\\;"):
+                seq.append(w)
+            at_cmd = w.endswith(";")
         # A #() format runs a shell command; an E or T modifier expands a value as
         # a format again (#287): neither may reach the fleet's server.
         for w in args[k:]:
@@ -1475,11 +1516,12 @@ def check_tmux(seg, pi, ctx):
         for j, piece in enumerate(cmd_words):
             name = tmux_resolve(piece)
             killing = name in TMUX_K_KILLS and has_opt(args[k:], ("-k",))
-            if own_fleet and name not in TMUX_READ and not (name or "").startswith("kill") and not killing:
+            if own_fleet and piece in seq and name not in TMUX_READ and not (name or "").startswith("kill") and not killing:
                 ctx.deny(
                     "send",
-                    f"this runs `tmux {name or piece}` on the fleet's tmux server, where a session only reads "
-                    "(capture-pane, list-panes, display-message, show-options). Send to an agent with: fleet send PANE "
+                    f"this runs `tmux {name or piece}` on the fleet's tmux server (a bare tmux in an agent's pane "
+                    "reaches it), where a session only reads (capture-pane, list-panes, display-message, show-options) "
+                    "or opens a window of its own. Send to an agent with: fleet send PANE "
                     "TEXT; launch with: fleet launch; close with: fleet close NAME. For a smoke test use tmux -L NAME.",
                 )
                 return
@@ -1669,7 +1711,9 @@ def protected_names(segs, ctx, where, env):
                     if hit:
                         out[(id(s), i)] = hit
             elif i not in ran:
-                hit = protected_word(w, ctx, where.get(id(s), [ctx.cwd]), env, i in s.glob_words or i >= len(s.words), target=i >= len(s.words))
+                # A writer's operand is a target even as a bare new name (cp x GNUmakefile).
+                tgt = i >= len(s.words) or (prog in DEST_WRITERS and i > pi)
+                hit = protected_word(w, ctx, where.get(id(s), [ctx.cwd]), env, i in s.glob_words or i >= len(s.words), target=tgt)
                 if hit:
                     out[(id(s), i)] = hit
     return out
@@ -1689,14 +1733,19 @@ def here_words(x, ctx, bases):
     return [x]
 
 
+def path_forms(w):
+    """The texts word W may name a path by: an option is no path, but its value
+    may be (--file=PATH, of=PATH, -oFILE), and so may a path attached to a short
+    option inside a cluster (curl -sLo~/x, sort -uoFILE)."""
+    xs = [w.split("=", 1)[1]] if "=" in w else ([w[2:]] if re.fullmatch(r"-[A-Za-z][^-].*", w) else [w])
+    xs += [w[k:] for k in range(2, len(w)) if re.fullmatch(r"-[A-Za-z]+", w[:k]) and w[k] in "/~.$"] if re.match(r"-[A-Za-z]", w) else []
+    return xs
+
+
 def protected_word(w, ctx, bases, env, globs=True, target=False):
     if "\n" in w:
         return None  # a script, not a path: read as a command (shell) or searched (check_code)
-    # An option is no path; its value (--file=PATH, -oFILE) may be.
-    xs = [w.split("=", 1)[1]] if "=" in w else ([w[2:]] if re.fullmatch(r"-[A-Za-z][^-].*", w) else [w])
-    # A path attached to a short option inside a cluster (curl -sLo~/x, sort -uoFILE).
-    xs += [w[k:] for k in range(2, len(w)) if re.fullmatch(r"-[A-Za-z]+", w[:k]) and w[k] in "/~.$"] if re.match(r"-[A-Za-z]", w) else []
-    xs = [y for x in xs for y in here_words(x, ctx, bases)]
+    xs = [y for x in path_forms(w) for y in here_words(x, ctx, bases)]
     for x in xs:
         if "$" in expand_home(x, ctx, env):
             # A path behind a variable this command did not set: it may be one,
@@ -1990,10 +2039,12 @@ def check_protected(s, pi, ctx, names, bases, env, real=True):
             "installed copies. Merge the change, `git pull --ff-only origin main` in the main checkout, then `fleet install` there.",
         )
     ri = run_file_index(words, pi)
-    script = words[ri] if ri is not None else words[pi] if p == "install.sh" else None
-    main_install = os.path.join(ctx.checkout, "fleet", "install.sh")
-    if (script and base(script) == "install.sh" and any(realpath(c) != main_install and "fleet" in c.split("/") for c in candidates(script, ctx, bases, env, False))) or (
-        p == "make" and any(x.startswith("install") for x in rest)
+    si = ri if ri is not None else pi if "/" in words[pi] or p == "install.sh" else None
+    script = words[si] if si is not None else None
+    installs = script and (base(script) == "install.sh" or (base(script) == "fleet" and words[si + 1 : si + 2] == ["install"]))
+    mains = {os.path.join(ctx.checkout, "fleet", f) for f in ("install.sh", "fleet")}
+    if (installs and any(realpath(c) not in mains and "fleet" in os.path.dirname(c).split("/") for c in candidates(script, ctx, bases, env, False))) or (
+        p in ("make", "gmake", "bmake") and any(x.startswith("install") for x in rest)
         and any(not in_main_checkout(b, ctx) and os.path.isfile(os.path.join(b, "fleet", "install.sh")) for b in bases)
     ):
         return ctx.deny(
@@ -2357,6 +2408,8 @@ def check_file(tool, ti, ctx):
     if not isinstance(path, str) or not path:
         return ctx.deny("malformed", f"the {tool} call names no file path.")
     if not path.startswith("/"):
+        if ctx.cwd == UNKNOWN_DIR:
+            return ctx.deny("malformed", f"the {tool} call names a relative path ({path}) and no folder it is relative to.")
         path = os.path.join(ctx.cwd, path)
     path = os.path.normpath(path)
     if protected_path(path, ctx):
@@ -2380,6 +2433,19 @@ def check_file(tool, ti, ctx):
         pairs = [(e.get("old_string"), e.get("new_string")) if isinstance(e, dict) else (None, None) for e in edits]
     else:
         pairs = [("", ti.get("new_source"))]
+    if tool in ("Edit", "MultiEdit") and all(isinstance(a, str) and isinstance(b, str) for a, b in pairs):
+        # The whole lines the edit leaves (`#5` -> `#5?` makes `- Merge PR #5?`).
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                before = after = f.read()
+        except OSError:
+            before = after = None
+        edits = [ti] if tool == "Edit" else ti.get("edits")
+        if after is not None:
+            for (a, b), e in zip(pairs, edits):
+                if a and a in after:
+                    after = after.replace(a, b) if e.get("replace_all") else after.replace(a, b, 1)
+            pairs.append((before, after))
     for old, new in pairs:
         if not isinstance(old, str) or not isinstance(new, str):
             return ctx.deny("malformed", f"the {tool} call's text is not a string.")
@@ -2425,13 +2491,21 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
     writing command's heredoc bodies and words (a script given with -c among
     them); a command that cannot be split is read whole. `needs-you add
     --alert` is keepalive's own route and never an agent's."""
+    # The word after `needs-you add` must be a literal mark: --alert (keepalive's
+    # route, which skips the choice check) may come from a variable, a $(...), a
+    # glob or xargs' input, and code may pass it or gate=False itself.
+    why_alert = (
+        "`needs-you add --alert` is keepalive's route for its own alerts, which skips the choice check, and the "
+        "word after `add` must be a plain mark. Add a line as `needs-you add MARK LINE`, or edit needs-you.md with "
+        "the Edit tool."
+    )
+    if re.search(r"needs-you|ci_watch|add_line", cmd) and re.search(r"--alert|\bgate\s*=\s*False", cmd):
+        return ctx.deny("needs-you", why_alert)
     for s in segs:
-        if "needs-you" in s.words and "--alert" in s.words:
-            return ctx.deny(
-                "needs-you",
-                "`needs-you add --alert` is keepalive's route for its own alerts, which skips the choice check. "
-                "Add a line without --alert, or edit needs-you.md with the Edit tool.",
-            )
+        w = s.words
+        k = next((i + 1 for i in range(len(w) - 1) if w[i] == "needs-you" and w[i + 1] == "add"), None)
+        if k is not None and (k + 1 >= len(w) or k + 1 in s.subst_words or k + 1 in s.glob_words or re.search(r"[$`*?\[{]|^-", w[k + 1])):
+            return ctx.deny("needs-you", why_alert)
     for s in segs:
         pi = program_index(s.words)
         here = where.get(id(s), [ctx.cwd])
@@ -2440,7 +2514,7 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
         def names_it(i, w):
             if "needs-you" in w:
                 return True
-            return any(is_needs_you(c) for c in candidates(w, ctx, here, env, i in s.glob_words or i >= len(s.words)))
+            return any(is_needs_you(c) for x in path_forms(w) for c in candidates(x, ctx, here, env, i in s.glob_words or i >= len(s.words)))
 
         named = [w for i, w in enumerate(targets) if names_it(i, w)]
         writes_target = any(names_it(len(s.words) + k, t) for k, (op, t) in enumerate(s.redirs) if ">" in op)
@@ -2504,8 +2578,16 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
                     "with echo, printf, the Edit tool or `needs-you add`.",
                 )
             # sed's own words were judged above as what it adds (a /pattern/d adds none).
-            text = cmd if not ok else "\n".join(x for sg in segs if not (p == "sed" and sg is s) for x in sg.bodies + [" ".join(sg.words[program_index(sg.words) + 1 :])] + [w.split("=", 1)[1] for w in sg.words if ASSIGN.match(w)])
-            why = needs_you_refusal(text.splitlines())
+            # Each argument is also a line of its own (echo -e X, printf '%s\n' X), and
+            # a literal \n in one ends a line, as echo -e and printf print it.
+            text = cmd if not ok else "\n".join(
+                x
+                for sg in segs
+                if not (p == "sed" and sg is s)
+                for x in sg.bodies + [" ".join(sg.words[program_index(sg.words) + 1 :])] + sg.words[program_index(sg.words) + 1 :]
+                + [w.split("=", 1)[1] for w in sg.words if ASSIGN.match(w)]
+            )
+            why = needs_you_refusal(re.split(r"\n|\\n", text))
             if why:
                 return ctx.deny("needs-you", why)
     return None
@@ -2587,9 +2669,11 @@ def feeds_target(prog, rest, words, target):
 
 def lists_all(parts):
     """Whether the command lists processes with ps (ps aux, ps -e, plain ps)
-    and narrows them by no pattern: its pids are every listed process's."""
+    and narrows them by no pgrep or grep pattern: its pids are every listed
+    process's. awk, sed and the like do not narrow it: their selection (toupper,
+    !~, I, a -v variable) is code the guard does not model."""
     listing = any(p == "ps" and not has_opt(r, ("-p", "--pid", "-q", "--quick-pid", "--ppid", "-C", "-t", "--tty")) for p, r, _ in parts)
-    narrowed = any(p in PATTERN_PROGS or (p in ("awk", "sed", "jq") and re.search(r"/[^/]+/|~|==|match|index|select|test", " ".join(r))) for p, r, _ in parts)
+    narrowed = any(p in PATTERN_PROGS for p, r, _ in parts)
     return listing and not narrowed
 
 
@@ -2685,12 +2769,6 @@ def decide(payload, ctx_home=None):
             analyze(cmd, ctx)
         except RecursionError:
             return ("malformed", "the command nests substitutions too deeply to read.")
-        if "FLEET_GUARD_MODULE" in ctx.env_names:
-            ctx.deny(
-                "needs-you",
-                "this sets FLEET_GUARD_MODULE, which points the fleet's needs-you writer at another matcher; it is "
-                "for the tests alone. Run `needs-you add` without it.",
-            )
     elif tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
         check_file(tool, ti, ctx)
     else:

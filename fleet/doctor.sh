@@ -917,7 +917,10 @@ guard_check() {
     # session rename the guard away and put its own in place.
     # A link could point outside root's folders: the guard's files are plain files.
     [[ -L $dst ]] && linked+="$dst "
-    st=$(readlink -f -- "$dst"); top=$st; topdir=$(readlink -f -- "${dst%/*}")
+    top=$(readlink -f -- "$dst"); topdir=$(readlink -f -- "${dst%/*}")
+    # The folders above the file as installed and above where it resolves: a
+    # link in a writable folder can be swapped though its target is root's.
+    for st in "$top" "$dst"; do
     while :; do
       # owner uid, then the mode's group and other digits (padded): neither may write.
       o="" m=""
@@ -927,7 +930,7 @@ guard_check() {
       # An ACL (ls shows a +) can grant a write the mode bits do not show.
       [[ $(ls -ld -- "$st" 2>/dev/null) == ??????????+* ]] && { [[ " $loose " == *" $st "* ]] || loose+="$st "; }
       m=000$m
-      own=0; [[ $st == "$top" || $st == "$topdir" ]] && own=1
+      own=0; [[ $st == "$top" || $st == "$topdir" || $st == "$dst" || $st == "${dst%/*}" ]] && own=1
       if (( own )); then want=$owner; else want=${FLEET_GUARD_ABOVE_OWNER:-0}; fi
       # Above the guard's own folder, a sticky one (/tmp) lets no one rename
       # another's entry; the guard's files and folder get no such pass.
@@ -937,14 +940,15 @@ guard_check() {
       [[ $st == / || -z $st ]] && break
       st=${st%/*}; st=${st:-/}
     done
+    done
     cmp -s -- "$src" "$dst" || stale+="${dst##*/} "
   done
-  if [[ -n $missing ]]; then
-    report warn "fleet guard" "not installed (${missing% }): AJ's one root install in docs/fleet-guard.md" missing="${missing% }"
-  elif [[ -n $linked ]]; then
+  if [[ -n $linked ]]; then
     report FAIL "fleet guard" "a link, not a root-owned plain file: $(tilde "${linked% }"): reinstall with the root install in docs/fleet-guard.md" linked="${linked% }"
   elif [[ -n $loose ]]; then
     report FAIL "fleet guard" "not root-owned or writable by others: $(tilde "${loose% }"): a session could change it" loose="${loose% }"
+  elif [[ -n $missing ]]; then
+    report warn "fleet guard" "not installed (${missing% }): AJ's one root install in docs/fleet-guard.md" missing="${missing% }"
   elif [[ -n $unread ]]; then
     report warn "fleet guard" "cannot read the owner and mode of $(tilde "${unread% }") to check them" unread="${unread% }"
   elif [[ -n $stale ]]; then

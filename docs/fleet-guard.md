@@ -20,9 +20,9 @@ they cannot change the root-owned files.
 |---|---|---|
 | launch | an interactive `claude` from a tool call | `bash ~/.local/state/fleet-orchestrator/launch.sh NAME BRIEF` (holds the worker cap); `claude -p`, `--version`, `mcp`, `plugin` and the other subcommands pass |
 | tray | `klepsydra-launch.sh new`, and its `end`, `wrapup` and `interrupt` buttons | the same launcher; `fleet close NAME`, `fleet send PANE TEXT` |
-| send | on the fleet's tmux server (`tmux -L klepsydra`, `-S`, `t`), any tmux command but a read (`capture-pane`, `list-*`, `display-message`, `show-*`, `has-session`); on the default server, `send-keys`, `paste-buffer`, `run-shell`, a `#()` format, `respawn-pane`, `kill-*`, a `-k` that kills a window, and kin, by name, alias or prefix; killing Claude Code processes or the tmux server (pkill, kill, killall, a ps, pgrep, grep, awk or sed pattern that matches them, a bare `ps` list) | `fleet send PANE TEXT`, `fleet close NAME`; a smoke test uses its own server, `tmux -L NAME` |
+| send | on the fleet's tmux server (`tmux -L klepsydra`, `-S`, `t`, and a bare `tmux`, which in an agent's pane reaches it through `$TMUX`), any tmux command but a read (`capture-pane`, `list-*`, `display-message`, `show-*`, `has-session`) or a new window or session of its own; `-f` there; `send-keys`, `paste-buffer`, `run-shell`, a `#()` format, `respawn-pane`, `kill-*` and a `-k` that kills a window on any server not your own, by name, alias or prefix; killing Claude Code processes or the tmux server (pkill, kill, killall, a pgrep or grep pattern that matches them, a `ps` list narrowed by no pgrep or grep pattern) | `fleet send PANE TEXT`, `fleet close NAME`; a smoke test uses its own server, `tmux -L NAME` |
 | protected | a write to the main checkout (any file outside `.claude/worktrees/`: it only follows main) or to an installed copy (the state folder's links, `~/.local/bin/fleet`, `~/.claude/klepsydra-*`); a destructive command on a folder holding them; a fleet install from anywhere but the main checkout (a worktree's `install.sh`, `make install-*`); in the main checkout, a program that may change files, and any git or gh command beyond reading, fetching, branches, worktrees and `git pull --ff-only origin main`; git's own config files (`~/.gitconfig`, `~/.config/git/`), and, from any worktree of the repo (/tmp too), git changes to what every worktree shares or to git's environment (GIT_DIR, GIT_CONFIG*, HOME) | a worktree and a PR; `git pull --ff-only origin main` in the main checkout, then `fleet install` |
-| needs-you | a line added to `needs-you.md` (by name or through a link) that offers AJ a choice the fleet can settle; setting `FLEET_GUARD_MODULE`, the tests' matcher override | settle it: search, decide, do the reversible step, record it in queue.md |
+| needs-you | a line added to `needs-you.md` (by name, through a link, or by an option such as `of=` or `-o`) that offers AJ a choice the fleet can settle, each argument and each `\n` read as a line, and an Edit judged by the whole lines it leaves; `needs-you add` with `--alert` or a mark the guard cannot read | settle it: search, decide, do the reversible step, record it in queue.md |
 | malformed | a hook input it cannot read | retry once; a repeat means the guard is broken: tell Heph |
 
 A needs-you line passes when its step (its first verb) is one only AJ can take:
@@ -42,8 +42,11 @@ cannot split (an open quote, a `case` inside `$(...)`) is read as code
 throughout. Relative paths follow each `cd` in order and the variables the
 command sets; a folder named at run time (`cd "$d"`, `$(...)`, xargs's `{}`) may
 be the main checkout. In another language's code (`python3 - <<EOF`), the
-commands a process start runs are read as commands, and a file write is
-checked against the paths the code names.
+commands a process start runs are read as commands (each call's strings in
+order as one argv too), and a file write, or a program that changes files
+started with a string naming a protected path, is checked against the paths
+the code names. Each language's ways of setting a variable (`os.environ`, perl
+`$ENV{}`, ruby `ENV[]`, node `process.env`, `putenv`) count as setting it.
 
 `fleet/guard/test_differential.py` runs generated commands in a sandboxed bash
 whose `claude`, `tmux` and launcher record their calls, and fails when bash ran
@@ -65,7 +68,7 @@ the agy and Copilot hook files `fleet install` writes.
 ## Speed
 
 A call that names none of the guard's trigger words (`claude`, `tmux`, `send`,
-`paste`, `respawn`, `klepsydra`, `needs-you`, `.local`, `install`, `GUARD_MODULE`, every code interpreter the check reads (`python`, `node`, `perl`, `ruby`, `deno`, `bun`, `php`, `lua`, `awk` and kin), and `gitconfig` or `.config/git`),
+`paste`, `respawn`, `klepsydra`, `needs-you`, `.local`, `install`, every code interpreter the check reads (`python`, `node`, `perl`, `ruby`, `deno`, `bun`, `php`, `lua`, `awk` and kin), and `gitconfig` or `.config/git`),
 no program that deletes, moves, copies, links or kills, no git, `cd -` or `popd`, no
 glob, brace, `$`, backtick or backslash, no `~`, `.`, `..`, `/` or `/home` path,
 no word that is or passes through a link, and does not stand in the main

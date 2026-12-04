@@ -1831,6 +1831,9 @@ check "#726 review 12: a guard file that is a link fails as a link" "$(doctor | 
 rm -f -- "$FLEET_GUARD_LIB/fleet_guard.py"; mv "$work/guard-real.py" "$FLEET_GUARD_LIB/fleet_guard.py"
 rm -f -- "$FLEET_GUARD_MANAGED/50-fleet-guard.json"
 check "#709: no managed entry is a warning naming the install" "$(doctor | grep -c "^warn fleet guard: not installed (.*50-fleet-guard.json): AJ's one root install in docs/fleet-guard.md")" "1"
+chmod 666 "$FLEET_GUARD_LIB/fleet_guard.py"
+check "#726 review 13: a writable guard file fails even while another is missing" "$(doctor | grep -c "^FAIL fleet guard: not root-owned or writable by others: .*fleet_guard.py")" "1"
+chmod 755 "$FLEET_GUARD_LIB/fleet_guard.py"
 install -m 644 "$root/fleet/guard/50-fleet-guard.json" "$FLEET_GUARD_MANAGED/"
 # #518: the lock folder, from the installed hook's own block.
 lkrun="$KLEPSYDRA_STATE/run-testhost-$(</proc/sys/kernel/random/boot_id)"

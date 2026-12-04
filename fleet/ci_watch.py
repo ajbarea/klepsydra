@@ -496,14 +496,17 @@ def needs_you(run: dict) -> bool:
     return add_line(line, mark, gate=False, repo=run["repo"], run_id=run["run_id"])
 
 
+INSTALLED_GUARD = Path("/usr/local/lib/fleet-guard/fleet_guard.py")
+
+
 @functools.cache
 def _fleet_guard():  # loaded once per process
     import importlib.util
 
     # The installed copy is the one the hook runs: both routes refuse the same
-    # lines. Before AJ's root install, the checkout's own.
-    # FLEET_GUARD_MODULE names another (the tests: the checkout's own).
-    path = Path(os.environ.get("FLEET_GUARD_MODULE") or "/usr/local/lib/fleet-guard/fleet_guard.py")
+    # lines. Before AJ's root install, the checkout's own. (No variable names
+    # another: a session could point it at a matcher that allows every line.)
+    path = INSTALLED_GUARD
     if not path.is_file():
         path = Path(__file__).resolve().parent / "guard" / "fleet_guard.py"
     for p in dict.fromkeys([path, Path(__file__).resolve().parent / "guard" / "fleet_guard.py"]):

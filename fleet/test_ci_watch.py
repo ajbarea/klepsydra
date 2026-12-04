@@ -25,12 +25,14 @@ os.environ |= {
     "FLEET_QUEUE": str(TMP / "q.md"),
     "FLEET_BRIEFING": str(TMP / "briefing"),
     "FLEET_BOOT_ID": str(TMP / "boot"),
-    "FLEET_GUARD_MODULE": str(HERE / "guard" / "fleet_guard.py"),  # this branch's matcher, not the installed one
 }
 (TMP / "k").mkdir()
 (TMP / "briefing").mkdir()
 sys.path.insert(0, str(HERE))
 import ci_watch  # noqa: E402
+
+# This branch's matcher, not the installed one.
+ci_watch.INSTALLED_GUARD = HERE / "guard" / "fleet_guard.py"
 
 
 def run(
@@ -2068,9 +2070,14 @@ class GuardMatcherFallback(unittest.TestCase):
     def test_an_install_without_the_matcher_falls_back_to_the_checkout(self):
         old = TMP / "old_guard.py"
         old.write_text("# an older install: no choice_ask\n")
-        with mock.patch.dict(os.environ, {"FLEET_GUARD_MODULE": str(old)}):
+        with mock.patch.object(ci_watch, "INSTALLED_GUARD", old):
             mod = ci_watch._fleet_guard.__wrapped__()
         self.assertTrue(hasattr(mod, "choice_ask"))
+
+    def test_no_variable_points_it_elsewhere(self):
+        with mock.patch.dict(os.environ, {"FLEET_GUARD_MODULE": str(TMP / "nowhere.py")}):
+            mod = ci_watch._fleet_guard.__wrapped__()
+        self.assertEqual(Path(mod.__file__).resolve(), (HERE / "guard" / "fleet_guard.py").resolve())
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
