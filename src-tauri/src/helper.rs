@@ -1,15 +1,17 @@
-//! The kept-alive launcher helper (#717): one process per distro running
-//! `klepsydra-launch.sh serve`, started while WSL answers, that a Jump talks
-//! to over its stdin and stdout instead of starting wsl.exe per click. A new
-//! WSL session can hang for 15 s or more while sessions already open keep
-//! working (microsoft/WSL#40795, #42006). The pipes are this process's own:
-//! no port and no token, so nothing else on the machine can reach the helper.
-//! A native Linux build runs the launcher directly and starts no helper.
+//! The kept-alive launcher helper (#717): one per distro, running the
+//! launcher's `serve`, that a Jump talks to over its input and output instead
+//! of starting a session of its own per click, which can hang (launch.rs says
+//! why). This file speaks the protocol only; launch.rs, the one place that
+//! starts a process, starts the helper and hands over its pipes. The pipes are
+//! the app's own, with no port and no token, so nothing else can reach it.
+//!
+//! Requests, one a line: `ID TAB jump SOCKET PANE PID START`. The helper says
+//! `ID TAB ack` once it has the request, then `ID TAB CODE TAB OUT TAB ERR`,
+//! the launcher's exit code and the last line of its stdout and of its stderr.
 #![cfg_attr(not(windows), allow(dead_code))]
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -18,22 +20,38 @@ use std::time::{Duration, Instant};
 /// The helper's first line; the launcher's `SERVE_PROTOCOL` is the same text,
 /// which a guard test asserts.
 pub const PROTOCOL: &str = "klepsydra-serve 1";
-/// Longest wait for a started helper's first line: a cold WSL start alone can
-/// take 20 s.
+/// Longest wait for a started helper's first line: a cold start of the Linux
+/// side alone can take 20 s.
 const START_WAIT: Duration = Duration::from_secs(30);
 /// How soon a helper that could not start is tried again.
 const RETRY: Duration = Duration::from_secs(30);
-/// Calls in a row that get no answer before the helper is taken for stuck,
-/// ended and started again.
+/// Calls in a row the helper does not take before it is ended as stuck.
 const STUCK_AFTER: u32 = 3;
-/// Longest line read from the helper; the launcher caps its own at 200 characters.
+/// Longest line read from the helper; the launcher sends at most about 4000 bytes.
 const MAX_LINE: u64 = 4096;
 
-/// What the helper said about one call: the launcher's exit code and its last line.
+/// A started helper, handed over by its starter: where requests go, where
+/// answers come from, and how to stop it.
+pub struct Started {
+    pub input: Box<dyn Write + Send>,
+    pub output: Box<dyn Read + Send>,
+    pub stop: Box<dyn FnMut() + Send>,
+}
+
+/// What the helper said about one call: the launcher's exit code and the last
+/// line of its stdout and of its stderr.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reply {
     pub code: i32,
-    pub line: String,
+    pub out: String,
+    pub err: String,
+}
+
+/// One line from the helper about a call.
+#[derive(Debug, PartialEq, Eq)]
+enum Msg {
+    Ack,
+    Done(Reply),
 }
 
 /// How a call through the helper went.
@@ -41,22 +59,23 @@ pub struct Reply {
 pub enum Outcome {
     /// The helper ran the call and said how it went.
     Answered(Reply),
-    /// The call was not sent, or the helper ended before answering: the
-    /// caller goes the old way. The text says why, for the log.
+    /// The helper took the call but did not finish it in time; it is still
+    /// running there, so it is not tried again.
+    Late,
+    /// The call was not sent, or the helper ended: the caller goes the old
+    /// way. The text says why, for the log.
     Unavailable(&'static str),
-    /// Sent, but no answer in time.
-    NoAnswer,
+    /// Sent, but the helper did not take it in time.
+    NotTaken,
 }
-
-type Waiters = Mutex<HashMap<u64, mpsc::Sender<Reply>>>;
 
 /// One running helper.
 struct Conn {
-    stdin: Mutex<ChildStdin>,
-    child: Mutex<Child>,
-    waiters: Waiters,
+    input: Mutex<Box<dyn Write + Send>>,
+    stop: Mutex<Box<dyn FnMut() + Send>>,
+    waiters: Mutex<HashMap<u64, mpsc::Sender<Msg>>>,
     dead: AtomicBool,
-    unanswered: AtomicU32,
+    untaken: AtomicU32,
 }
 
 impl Conn {
@@ -67,8 +86,7 @@ impl Conn {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
-        let mut child = self.child.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = child.kill();
+        (self.stop.lock().unwrap_or_else(|e| e.into_inner()))();
     }
 
     fn alive(&self) -> bool {
@@ -94,13 +112,20 @@ fn word_ok(w: &str) -> bool {
     !w.is_empty() && !w.contains(['\t', '\n', '\r'])
 }
 
-/// An answer line, `ID TAB CODE TAB LINE`.
-fn parse(line: &str) -> Option<(u64, Reply)> {
-    let mut f = line.splitn(3, '\t');
+/// A line from the helper: `ID TAB ack`, or `ID TAB CODE TAB OUT TAB ERR`.
+fn parse(line: &str) -> Option<(u64, Msg)> {
+    let mut f = line.split('\t');
     let id = f.next()?.parse().ok()?;
-    let code = f.next()?.parse().ok()?;
-    let line = f.next().unwrap_or("").trim().to_string();
-    Some((id, Reply { code, line }))
+    let second = f.next()?;
+    if second == "ack" {
+        return f.next().is_none().then_some((id, Msg::Ack));
+    }
+    let code = second.parse().ok()?;
+    let out = f.next().unwrap_or("").to_string();
+    let err = f.next().unwrap_or("").to_string();
+    f.next()
+        .is_none()
+        .then_some((id, Msg::Done(Reply { code, out, err })))
 }
 
 /// One line from `r` without its newline, at most `MAX_LINE` bytes of it
@@ -123,93 +148,134 @@ fn read_line(r: &mut impl BufRead) -> Option<String> {
     Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
-/// The card's words for the helper's answer: the launcher's line, or `said`
-/// when the helper's own time limit ended the call (timeout's 124, or 137
-/// once it had to kill).
+/// The card's words for the helper's answer, as a call of its own would give
+/// them, or `said` when the helper's own time limit ended the call
+/// (timeout's 124, or 137 once it had to kill).
 fn answer(r: Reply, said: fn() -> String) -> Result<String, String> {
     match r.code {
-        0 => Ok(r.line),
         124 | 137 => Err(said()),
-        code if r.line.is_empty() => Err(format!("The launcher exited with code {code}.")),
-        _ => Err(r.line),
+        code => crate::said::card_line(code == 0, &r.out, &r.err, || {
+            format!("The launcher exited with code {code}.")
+        }),
     }
 }
 
-/// Start `cmd` as a helper: Ok once its first line is `PROTOCOL`, within `wait`.
-fn spawn(mut cmd: Command, wait: Duration) -> Result<Arc<Conn>, String> {
-    let mut child = cmd
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("could not start: {e}"))?;
-    let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-        let _ = child.kill();
-        return Err("gave no pipes".into());
-    };
+/// Take over a started helper: Ok once its first line is `PROTOCOL`, within `wait`.
+fn connect(started: Started, wait: Duration) -> Result<Arc<Conn>, String> {
+    let Started {
+        input,
+        output,
+        stop,
+    } = started;
     let conn = Arc::new(Conn {
-        stdin: Mutex::new(stdin),
-        child: Mutex::new(child),
+        input: Mutex::new(input),
+        stop: Mutex::new(stop),
         waiters: Mutex::default(),
         dead: AtomicBool::new(false),
-        unanswered: AtomicU32::new(0),
+        untaken: AtomicU32::new(0),
     });
     let (hello_tx, hello) = mpsc::channel();
     let reader = Arc::clone(&conn);
     std::thread::spawn(move || {
-        let mut out = BufReader::new(stdout);
+        let mut out = BufReader::new(output);
         let _ = hello_tx.send(read_line(&mut out));
         while let Some(line) = read_line(&mut out) {
-            if let Some((id, reply)) = parse(&line) {
-                let to = reader
-                    .waiters
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(&id);
-                if let Some(to) = to {
-                    let _ = to.send(reply);
-                }
+            let Some((id, msg)) = parse(&line) else {
+                continue;
+            };
+            let mut waiters = reader.waiters.lock().unwrap_or_else(|e| e.into_inner());
+            let to = match msg {
+                Msg::Ack => waiters.get(&id).cloned(),
+                Msg::Done(_) => waiters.remove(&id),
+            };
+            drop(waiters);
+            if let Some(to) = to {
+                let _ = to.send(msg);
             }
         }
         reader.end();
-        let _ = reader
-            .child
+    });
+    let refused = match hello.recv_timeout(wait) {
+        Ok(Some(l)) if l == PROTOCOL => return Ok(conn),
+        Ok(Some(l)) => format!(
+            "said {:?}, not {PROTOCOL:?}",
+            l.chars().take(80).collect::<String>()
+        ),
+        Ok(None) | Err(mpsc::RecvTimeoutError::Disconnected) => "ended before it was ready".into(),
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            format!("was not ready in {:.1} s", wait.as_secs_f64())
+        }
+    };
+    conn.end();
+    Err(refused)
+}
+
+/// Send `words` to `conn` and wait for the helper to take them within
+/// `take_wait`, then for its answer until `deadline`.
+fn send(conn: &Conn, id: u64, words: &[String], take_wait: Duration, deadline: Instant) -> Outcome {
+    let (tx, rx) = mpsc::channel();
+    {
+        // Checked under the waiters' lock, which `end` takes after marking the
+        // helper dead: a call either sees it dead here or is released by `end`.
+        let mut waiters = conn.waiters.lock().unwrap_or_else(|e| e.into_inner());
+        if !conn.alive() {
+            return Outcome::Unavailable("ended");
+        }
+        waiters.insert(id, tx);
+    }
+    let forget = || {
+        conn.waiters
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .wait();
-    });
-    match hello.recv_timeout(wait) {
-        Ok(Some(l)) if l == PROTOCOL => Ok(conn),
-        Ok(Some(l)) => {
-            conn.end();
-            Err(format!(
-                "said {:?}, not {PROTOCOL:?}",
-                l.chars().take(80).collect::<String>()
-            ))
+            .remove(&id);
+    };
+    let line = format!("{id}\t{}\n", words.join("\t"));
+    let sent = {
+        let mut input = conn.input.lock().unwrap_or_else(|e| e.into_inner());
+        input
+            .write_all(line.as_bytes())
+            .and_then(|()| input.flush())
+    };
+    if sent.is_err() {
+        conn.end();
+        return Outcome::Unavailable("could not be written to");
+    }
+    match rx.recv_timeout(take_wait) {
+        Ok(Msg::Done(r)) => {
+            conn.untaken.store(0, Ordering::SeqCst);
+            return Outcome::Answered(r);
         }
-        Ok(None) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-            conn.end();
-            Err("ended before it was ready".into())
-        }
+        Ok(Msg::Ack) => conn.untaken.store(0, Ordering::SeqCst),
+        Err(mpsc::RecvTimeoutError::Disconnected) => return Outcome::Unavailable("ended"),
         Err(mpsc::RecvTimeoutError::Timeout) => {
-            conn.end();
-            Err(format!("was not ready in {:.1} s", wait.as_secs_f64()))
+            forget();
+            if conn.untaken.fetch_add(1, Ordering::SeqCst) + 1 >= STUCK_AFTER {
+                conn.end();
+            }
+            return Outcome::NotTaken;
+        }
+    }
+    // Taken: the call runs in the helper now, so it is waited for, never sent again.
+    loop {
+        match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(Msg::Done(r)) => return Outcome::Answered(r),
+            Ok(Msg::Ack) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Outcome::Unavailable("ended"),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                forget();
+                return Outcome::Late;
+            }
         }
     }
 }
 
 impl Helpers {
-    /// Start `key`'s helper with `cmd` on a thread of its own unless one runs,
-    /// is starting, or failed to start less than `RETRY` ago.
-    pub fn ensure(&self, key: &str, cmd: impl FnOnce() -> Command) {
-        self.ready_or_start(key, cmd, START_WAIT);
-    }
-
-    /// `key`'s running helper, or None after starting one where `ensure` would.
+    /// `key`'s running helper, or None after starting one with `start` on a
+    /// thread of its own, unless one is starting or failed less than `RETRY` ago.
     fn ready_or_start(
         &self,
         key: &str,
-        cmd: impl FnOnce() -> Command,
+        start: impl FnOnce() -> Result<Started, String> + Send + 'static,
         wait: Duration,
     ) -> Option<Arc<Conn>> {
         let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
@@ -221,9 +287,9 @@ impl Helpers {
         }
         slots.insert(key.to_owned(), Slot::Starting);
         drop(slots);
-        let (slots, key, cmd) = (Arc::clone(&self.slots), key.to_owned(), cmd());
+        let (slots, key) = (Arc::clone(&self.slots), key.to_owned());
         std::thread::spawn(move || {
-            let slot = match spawn(cmd, wait) {
+            let slot = match start().and_then(|s| connect(s, wait)) {
                 Ok(c) => {
                     log::info!(distro = key.as_str(); "launcher helper: ready");
                     Slot::Ready(c)
@@ -233,179 +299,210 @@ impl Helpers {
                     Slot::Down(Instant::now())
                 }
             };
-            slots
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(key, slot);
+            let mut slots = slots.lock().unwrap_or_else(|e| e.into_inner());
+            match slots.get(&key) {
+                // `retain` dropped it while it started: end what started.
+                None => {
+                    if let Slot::Ready(c) = slot {
+                        c.end();
+                    }
+                }
+                _ => {
+                    slots.insert(key, slot);
+                }
+            }
         });
         None
     }
 
-    /// Run launcher call `words` (`jump SOCKET PANE PID START`) through
-    /// `key`'s helper, waiting at most `wait` for its answer. With no helper
-    /// running, one is started with `cmd` for the next call and this one is
+    /// End the helpers whose key is not in `keep`: a helper runs only while
+    /// a session it can reach does.
+    pub fn retain(&self, keep: &BTreeSet<String>) {
+        let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        slots.retain(|key, slot| {
+            let kept = keep.contains(key);
+            if !kept {
+                if let Slot::Ready(c) = slot {
+                    c.end();
+                }
+            }
+            kept
+        });
+    }
+
+    /// Run launcher call `words` (`jump SOCKET PANE PID START`) through `key`'s
+    /// helper: taken within `take_wait`, answered within `wait`. With no helper
+    /// running, one is started with `start` for the next call and this one is
     /// Unavailable at once.
     pub fn call(
         &self,
         key: &str,
-        cmd: impl FnOnce() -> Command,
+        start: impl FnOnce() -> Result<Started, String> + Send + 'static,
         words: &[String],
-        wait: Duration,
+        (wait, take_wait): (Duration, Duration),
     ) -> Outcome {
-        self.call_with(key, cmd, words, wait, START_WAIT)
+        let deadline = Instant::now() + wait;
+        if !words.iter().all(|w| word_ok(w)) {
+            return Outcome::Unavailable("a word cannot be sent");
+        }
+        let Some(conn) = self.ready_or_start(key, start, START_WAIT) else {
+            return Outcome::Unavailable("not ready");
+        };
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        send(&conn, id, words, take_wait.min(wait), deadline)
     }
 
-    /// A Jump, launcher call `words`, through `key`'s helper, waiting for it
-    /// at most `helper_wait`; when the helper is not running or does not
-    /// answer, through `fallback` (a new wsl.exe), given what is left of `wait`.
+    /// A Jump, launcher call `words`, through `key`'s helper; when the helper
+    /// is not running, ends, or does not take the call within `take_wait`,
+    /// through `fallback` (a call of its own) in what is left of `wait`. A
+    /// Jump is safe to run twice: it selects a window, and opens a tab only
+    /// under the launcher's lock after checking again that none is attached.
     /// `said` is the card's line when the call ran out of time.
     pub fn jump_or(
         &self,
         key: &str,
-        cmd: impl FnOnce() -> Command,
+        start: impl FnOnce() -> Result<Started, String> + Send + 'static,
         words: &[String],
-        (wait, helper_wait): (Duration, Duration),
+        (wait, take_wait): (Duration, Duration),
         said: fn() -> String,
         fallback: impl FnOnce(Duration) -> Result<String, String>,
     ) -> Result<String, String> {
         let started = Instant::now();
-        let why = match self.call(key, cmd, words, helper_wait.min(wait)) {
+        let why = match self.call(key, start, words, (wait, take_wait)) {
             Outcome::Answered(r) => return answer(r, said),
+            Outcome::Late => return Err(said()),
             Outcome::Unavailable(why) => why,
-            Outcome::NoAnswer => "gave no answer",
+            Outcome::NotTaken => "did not take the call",
         };
-        log::info!("launcher helper {why}; the jump goes through a new wsl.exe");
+        log::info!(distro = key; "launcher helper {why}; the jump starts a call of its own");
         fallback(wait.saturating_sub(started.elapsed()))
-    }
-
-    fn call_with(
-        &self,
-        key: &str,
-        cmd: impl FnOnce() -> Command,
-        words: &[String],
-        wait: Duration,
-        start_wait: Duration,
-    ) -> Outcome {
-        if !words.iter().all(|w| word_ok(w)) {
-            return Outcome::Unavailable("a word cannot be sent");
-        }
-        let Some(conn) = self.ready_or_start(key, cmd, start_wait) else {
-            return Outcome::Unavailable("not ready");
-        };
-        let id = self.next.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = mpsc::channel();
-        conn.waiters
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id, tx);
-        let line = format!("{id}\t{}\n", words.join("\t"));
-        let sent = {
-            let mut stdin = conn.stdin.lock().unwrap_or_else(|e| e.into_inner());
-            stdin
-                .write_all(line.as_bytes())
-                .and_then(|()| stdin.flush())
-        };
-        if sent.is_err() {
-            conn.end();
-            return Outcome::Unavailable("could not be written to");
-        }
-        match rx.recv_timeout(wait) {
-            Ok(reply) => {
-                conn.unanswered.store(0, Ordering::SeqCst);
-                Outcome::Answered(reply)
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => Outcome::Unavailable("ended"),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                conn.waiters
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(&id);
-                if conn.unanswered.fetch_add(1, Ordering::SeqCst) + 1 >= STUCK_AFTER {
-                    conn.end();
-                }
-                Outcome::NoAnswer
-            }
-        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{PipeReader, PipeWriter};
 
-    #[cfg(unix)]
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
     }
 
-    #[cfg(unix)]
-    /// A helper made of a bash script: `body` reads the requests.
-    fn sh(body: &str) -> impl FnOnce() -> Command {
-        let body = body.to_owned();
+    fn said() -> String {
+        "timed out".into()
+    }
+
+    const SEC: Duration = Duration::from_secs(1);
+
+    /// The fake helper's side of the answer pipe; stopping it closes the pipe.
+    #[derive(Clone)]
+    struct Say(Arc<Mutex<Option<PipeWriter>>>);
+
+    impl Say {
+        fn line(&self, l: &str) {
+            if let Some(w) = self.0.lock().unwrap().as_mut() {
+                let _ = writeln!(w, "{l}");
+            }
+        }
+    }
+
+    /// The fields of each request the fake helper reads.
+    fn requests(r: PipeReader) -> impl Iterator<Item = Vec<String>> {
+        BufReader::new(r)
+            .lines()
+            .map_while(Result::ok)
+            .map(|l| l.split('\t').map(String::from).collect())
+    }
+
+    /// A helper played by a thread running `play`, which reads the requests
+    /// and answers through `Say`. Stopping it closes its output.
+    fn fake(
+        play: impl FnOnce(PipeReader, Say) + Send + 'static,
+    ) -> impl FnOnce() -> Result<Started, String> + Send + 'static {
         move || {
-            let mut c = Command::new("bash");
-            c.args(["-c", &body]);
-            c
+            let (req_r, req_w) = std::io::pipe().unwrap();
+            let (ans_r, ans_w) = std::io::pipe().unwrap();
+            let say = Say(Arc::new(Mutex::new(Some(ans_w))));
+            let stop = say.clone();
+            std::thread::spawn(move || play(req_r, say));
+            Ok(Started {
+                input: Box::new(req_w),
+                output: Box::new(ans_r),
+                stop: Box::new(move || drop(stop.0.lock().unwrap().take())),
+            })
         }
     }
 
-    #[cfg(unix)]
-    /// The launcher's own `serve`.
-    fn launcher_serve() -> impl FnOnce() -> Command {
-        || {
-            let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../hooks/klepsydra-launch.sh");
-            let mut c = Command::new("bash");
-            c.args([script, "serve"]);
-            c
-        }
+    /// Says hello, takes each request at once and answers `0`, `did VERB A`.
+    fn echo() -> impl FnOnce() -> Result<Started, String> + Send + 'static {
+        fake(|r, say| {
+            say.line(PROTOCOL);
+            for w in requests(r) {
+                say.line(&format!("{}\tack", w[0]));
+                say.line(&format!("{}\t0\tdid {} {}\t", w[0], w[1], w[2]));
+            }
+        })
     }
 
-    #[cfg(unix)]
+    fn never() -> impl FnOnce() -> Result<Started, String> + Send + 'static {
+        || panic!("started a helper")
+    }
+
     /// Wait until `key`'s helper is running, or fail after 10 s.
     fn ready(h: &Helpers, key: &str) {
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + 10 * SEC;
         loop {
-            let slots = h.slots.lock().unwrap();
-            if let Some(Slot::Ready(c)) = slots.get(key) {
-                if c.alive() {
-                    return;
-                }
+            if matches!(h.slots.lock().unwrap().get(key), Some(Slot::Ready(c)) if c.alive()) {
+                return;
             }
-            drop(slots);
             assert!(Instant::now() < until, "helper never became ready");
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 
-    #[cfg(unix)]
-    const ECHO: &str = r#"echo 'klepsydra-serve 1'
-while IFS=$'\t' read -r id verb a b c d; do printf '%s\t0\tdid %s %s\n' "$id" "$verb" "$a"; done"#;
+    /// `h` with `key`'s helper started by `start` and running.
+    fn running(start: impl FnOnce() -> Result<Started, String> + Send + 'static) -> Helpers {
+        let h = Helpers::default();
+        assert_eq!(
+            h.call("d", start, &s(&["jump", "/s"]), (SEC, SEC)),
+            Outcome::Unavailable("not ready")
+        );
+        ready(&h, "d");
+        h
+    }
+
+    fn alive(h: &Helpers) -> bool {
+        matches!(h.slots.lock().unwrap().get("d"), Some(Slot::Ready(c)) if c.alive())
+    }
 
     #[test]
-    fn parse_reads_id_code_and_line() {
+    fn parse_reads_acks_and_answers() {
+        assert_eq!(parse("7\tack"), Some((7, Msg::Ack)));
+        let done = |code, out: &str, err: &str| {
+            Msg::Done(Reply {
+                code,
+                out: out.into(),
+                err: err.into(),
+            })
+        };
         assert_eq!(
-            parse("7\t0\tSelected the session's tmux window."),
-            Some((
-                7,
-                Reply {
-                    code: 0,
-                    line: "Selected the session's tmux window.".into()
-                }
-            ))
+            parse("7\t0\tSelected.\t"),
+            Some((7, done(0, "Selected.", "")))
         );
         assert_eq!(
-            parse("8\t1\t"),
-            Some((
-                8,
-                Reply {
-                    code: 1,
-                    line: String::new()
-                }
-            ))
+            parse("8\t1\t\tNo pane."),
+            Some((8, done(1, "", "No pane.")))
         );
-        assert_eq!(parse("x\t0\tno"), None);
-        assert_eq!(parse("9"), None);
-        assert_eq!(parse("9\tno\tline"), None);
+        assert_eq!(parse("8\t1"), Some((8, done(1, "", ""))));
+        for bad in [
+            "x\t0\tno\t",
+            "9",
+            "9\tno\tline\t",
+            "9\tack\textra",
+            "9\t0\ta\tb\tc",
+        ] {
+            assert_eq!(parse(bad), None, "{bad:?}");
+        }
     }
 
     #[test]
@@ -418,382 +515,327 @@ while IFS=$'\t' read -r id verb a b c d; do printf '%s\t0\tdid %s %s\n' "$id" "$
         assert_eq!(read_line(&mut r), None);
     }
 
-    // Spawns bash, which on Windows could be WSL's System32 launcher.
-    #[cfg(unix)]
     #[test]
-    fn first_call_starts_the_helper_and_falls_through() {
-        let h = Helpers::default();
-        let words = s(&["jump", "/s", "%1", "1", "2"]);
-        assert_eq!(
-            h.call("d", sh(ECHO), &words, Duration::from_secs(5)),
-            Outcome::Unavailable("not ready")
-        );
-        ready(&h, "d");
-        assert_eq!(
-            h.call(
-                "d",
-                || panic!("started twice"),
-                &words,
-                Duration::from_secs(5)
-            ),
-            Outcome::Answered(Reply {
-                code: 0,
-                line: "did jump /s".into()
-            })
-        );
-    }
-
-    // Spawns bash, which on Windows could be WSL's System32 launcher.
-    #[cfg(unix)]
-    #[test]
-    fn a_word_with_a_tab_is_never_sent() {
-        let h = Helpers::default();
-        h.ensure("d", sh(ECHO));
-        ready(&h, "d");
-        assert_eq!(
-            h.call(
-                "d",
-                || unreachable!(),
-                &s(&["jump", "a\tb"]),
-                Duration::from_secs(5)
-            ),
-            Outcome::Unavailable("a word cannot be sent")
-        );
-        assert_eq!(
-            h.call(
-                "d",
-                || unreachable!(),
-                &s(&["jump", "a\nb"]),
-                Duration::from_secs(5)
-            ),
-            Outcome::Unavailable("a word cannot be sent")
-        );
-    }
-
-    // Spawns bash, which on Windows could be WSL's System32 launcher.
-    #[cfg(unix)]
-    #[test]
-    fn a_helper_with_another_first_line_is_refused() {
-        let h = Helpers::default();
-        let words = s(&["jump", "/s"]);
-        let _ = h.call(
-            "d",
-            sh("echo 'klepsydra-serve 0'; cat"),
-            &words,
-            Duration::from_secs(1),
-        );
-        let until = Instant::now() + Duration::from_secs(10);
-        loop {
-            if matches!(h.slots.lock().unwrap().get("d"), Some(Slot::Down(_))) {
-                break;
-            }
-            assert!(Instant::now() < until, "a wrong first line was taken");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert_eq!(
-            h.call(
-                "d",
-                || panic!("retried at once"),
-                &words,
-                Duration::from_secs(1)
-            ),
-            Outcome::Unavailable("not ready")
-        );
-    }
-
-    // Spawns bash, which on Windows could be WSL's System32 launcher.
-    #[cfg(unix)]
-    #[test]
-    fn a_helper_that_never_says_hello_is_ended() {
-        let r = spawn(sh("sleep 30")(), Duration::from_millis(300));
-        assert_eq!(r.err().as_deref(), Some("was not ready in 0.3 s"));
-    }
-
-    // Spawns bash, which on Windows could be WSL's System32 launcher.
-    #[cfg(unix)]
-    #[test]
-    fn answers_reach_their_own_callers() {
-        // The helper answers the second request first.
-        let body = r#"echo 'klepsydra-serve 1'
-IFS=$'\t' read -r a _; IFS=$'\t' read -r b _
-printf '%s\t0\tsecond\n%s\t0\tfirst\n' "$b" "$a"; cat >/dev/null"#;
-        let h = Arc::new(Helpers::default());
-        h.ensure("d", sh(body));
-        ready(&h, "d");
-        let first = {
-            let h = Arc::clone(&h);
-            std::thread::spawn(move || {
-                h.call(
-                    "d",
-                    || unreachable!(),
-                    &s(&["jump", "1"]),
-                    Duration::from_secs(5),
-                )
-            })
-        };
-        std::thread::sleep(Duration::from_millis(200));
-        let second = h.call(
-            "d",
-            || unreachable!(),
-            &s(&["jump", "2"]),
-            Duration::from_secs(5),
-        );
-        let line = |o: Outcome| match o {
-            Outcome::Answered(r) => r.line,
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(line(first.join().unwrap()), "first");
-        assert_eq!(line(second), "second");
-    }
-
-    // Spawns bash, which on Windows could be WSL's System32 launcher.
-    #[cfg(unix)]
-    #[test]
-    fn a_helper_that_ends_mid_call_is_unavailable_and_restarted() {
-        let h = Helpers::default();
-        h.ensure("d", sh("echo 'klepsydra-serve 1'; read -r _; exit 0"));
-        ready(&h, "d");
-        assert_eq!(
-            h.call(
-                "d",
-                || unreachable!(),
-                &s(&["jump", "1"]),
-                Duration::from_secs(5)
-            ),
-            Outcome::Unavailable("ended")
-        );
-        // The next call starts a fresh one rather than writing to the dead pipe.
-        let until = Instant::now() + Duration::from_secs(5);
-        while matches!(h.slots.lock().unwrap().get("d"), Some(Slot::Ready(c)) if c.alive()) {
-            assert!(Instant::now() < until);
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert_eq!(
-            h.call("d", sh(ECHO), &s(&["jump", "1"]), Duration::from_secs(5)),
-            Outcome::Unavailable("not ready")
-        );
-        ready(&h, "d");
-    }
-
-    // Spawns bash, which on Windows could be WSL's System32 launcher.
-    #[cfg(unix)]
-    #[test]
-    fn a_silent_helper_is_ended_after_stuck_after_misses() {
-        let h = Helpers::default();
-        h.ensure("d", sh("echo 'klepsydra-serve 1'; cat >/dev/null"));
-        ready(&h, "d");
-        for _ in 0..STUCK_AFTER {
-            assert_eq!(
-                h.call(
-                    "d",
-                    || unreachable!(),
-                    &s(&["jump", "1"]),
-                    Duration::from_millis(100)
-                ),
-                Outcome::NoAnswer
-            );
-        }
-        assert!(
-            !matches!(h.slots.lock().unwrap().get("d"), Some(Slot::Ready(c)) if c.alive()),
-            "a helper that never answers is kept"
-        );
-    }
-
-    // Spawns bash, which on Windows could be WSL's System32 launcher.
-    #[cfg(unix)]
-    #[test]
-    fn the_launcher_serves_only_jump() {
-        let h = Helpers::default();
-        h.ensure("d", launcher_serve());
-        ready(&h, "d");
-        for words in [
-            s(&["end", "/s", "%1", "1", "2"]),
-            s(&["new", "/tmp"]),
-            s(&["jump", "/s", "%1", "1"]),
-            s(&["jump", "/s", "%1", "1", "2", "3"]),
-        ] {
-            assert_eq!(
-                h.call("d", || unreachable!(), &words, Duration::from_secs(10)),
-                Outcome::Answered(Reply {
-                    code: 2,
-                    line: "The helper runs only jump SOCKET PANE PID START.".into()
-                }),
-                "{words:?}"
-            );
-        }
-        // A jump runs the launcher, which checks its words itself.
-        assert_eq!(
-            h.call(
-                "d",
-                || unreachable!(),
-                &s(&["jump", "rel/sock", "%1", "1", "2"]),
-                Duration::from_secs(10)
-            ),
-            Outcome::Answered(Reply {
-                code: 1,
-                line: "Not a tmux socket path: rel/sock".into()
-            })
-        );
-    }
-
-    fn said() -> String {
-        "timed out".into()
-    }
-
-    #[test]
-    fn answer_reads_the_launchers_exit_code() {
-        let r = |code: i32, line: &str| Reply {
+    fn answer_reads_like_a_call_of_its_own() {
+        let r = |code: i32, out: &str, err: &str| Reply {
             code,
-            line: line.into(),
+            out: out.into(),
+            err: err.into(),
         };
-        assert_eq!(answer(r(0, "Selected."), said), Ok("Selected.".into()));
-        assert_eq!(answer(r(124, "x"), said), Err("timed out".into()));
-        assert_eq!(answer(r(137, ""), said), Err("timed out".into()));
-        assert_eq!(answer(r(1, "No pane."), said), Err("No pane.".into()));
         assert_eq!(
-            answer(r(3, ""), said),
+            answer(r(0, "Selected.", "a warning"), said),
+            Ok("Selected.".into())
+        );
+        assert_eq!(answer(r(124, "x", "y"), said), Err("timed out".into()));
+        assert_eq!(answer(r(137, "", ""), said), Err("timed out".into()));
+        assert_eq!(
+            answer(r(1, "out", "No pane."), said),
+            Err("No pane.".into())
+        );
+        assert_eq!(answer(r(1, "out", ""), said), Err("out".into()));
+        assert_eq!(
+            answer(r(3, "", ""), said),
             Err("The launcher exited with code 3.".into())
         );
     }
 
     #[test]
+    fn the_first_call_starts_the_helper_and_the_next_uses_it() {
+        let h = running(echo());
+        assert_eq!(
+            h.call(
+                "d",
+                never(),
+                &s(&["jump", "/s", "%1", "1", "2"]),
+                (5 * SEC, SEC)
+            ),
+            Outcome::Answered(Reply {
+                code: 0,
+                out: "did jump /s".into(),
+                err: String::new()
+            })
+        );
+    }
+
+    #[test]
+    fn a_word_that_cannot_travel_is_never_sent() {
+        let h = running(echo());
+        for w in ["a\tb", "a\nb", "a\rb", ""] {
+            assert_eq!(
+                h.call("d", never(), &s(&["jump", w]), (SEC, SEC)),
+                Outcome::Unavailable("a word cannot be sent"),
+                "{w:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_helper_with_another_first_line_is_refused_and_not_retried_at_once() {
+        let h = Helpers::default();
+        let start = fake(|_r, say| say.line("klepsydra-serve 0"));
+        let _ = h.call("d", start, &s(&["jump", "/s"]), (SEC, SEC));
+        let until = Instant::now() + 10 * SEC;
+        while !matches!(h.slots.lock().unwrap().get("d"), Some(Slot::Down(_))) {
+            assert!(Instant::now() < until, "a wrong first line was taken");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let tried = Arc::new(AtomicBool::new(false));
+        let again = {
+            let tried = Arc::clone(&tried);
+            move || {
+                tried.store(true, Ordering::SeqCst);
+                Err("tried".to_string())
+            }
+        };
+        assert_eq!(
+            h.call("d", again, &s(&["jump", "/s"]), (SEC, SEC)),
+            Outcome::Unavailable("not ready")
+        );
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!tried.load(Ordering::SeqCst), "retried at once");
+    }
+
+    #[test]
+    fn a_helper_that_never_says_hello_is_ended() {
+        let started = fake(|_r, _say| std::thread::sleep(30 * SEC))().unwrap();
+        let r = connect(started, Duration::from_millis(300));
+        assert_eq!(r.err().as_deref(), Some("was not ready in 0.3 s"));
+    }
+
+    #[test]
+    fn answers_reach_their_own_callers() {
+        let h = Arc::new(running(fake(|r, say| {
+            say.line(PROTOCOL);
+            let mut it = requests(r);
+            let (a, b) = (it.next().unwrap(), it.next().unwrap());
+            for id in [&a[0], &b[0]] {
+                say.line(&format!("{id}\tack"));
+            }
+            say.line(&format!("{}\t0\tsecond\t", b[0]));
+            say.line(&format!("{}\t0\tfirst\t", a[0]));
+            for _ in it {}
+        })));
+        let first = {
+            let h = Arc::clone(&h);
+            std::thread::spawn(move || h.call("d", never(), &s(&["jump", "1"]), (5 * SEC, SEC)))
+        };
+        std::thread::sleep(Duration::from_millis(200));
+        let second = h.call("d", never(), &s(&["jump", "2"]), (5 * SEC, SEC));
+        let out = |o: Outcome| match o {
+            Outcome::Answered(r) => r.out,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(out(first.join().unwrap()), "first");
+        assert_eq!(out(second), "second");
+    }
+
+    #[test]
+    fn a_helper_that_ends_mid_call_is_unavailable_and_started_again() {
+        let h = running(fake(|r, say| {
+            say.line(PROTOCOL);
+            let _ = requests(r).next();
+            drop(say.0.lock().unwrap().take());
+        }));
+        assert_eq!(
+            h.call("d", never(), &s(&["jump", "1"]), (5 * SEC, SEC)),
+            Outcome::Unavailable("ended")
+        );
+        assert!(!alive(&h));
+        assert_eq!(
+            h.call("d", echo(), &s(&["jump", "1"]), (5 * SEC, SEC)),
+            Outcome::Unavailable("not ready")
+        );
+        ready(&h, "d");
+    }
+
+    #[test]
+    fn a_call_on_an_ended_helper_returns_at_once() {
+        let started = echo()().unwrap();
+        let conn = connect(started, 5 * SEC).unwrap();
+        conn.end();
+        let at = Instant::now();
+        assert_eq!(
+            send(&conn, 1, &s(&["jump", "1"]), 5 * SEC, at + 10 * SEC),
+            Outcome::Unavailable("ended")
+        );
+        assert!(at.elapsed() < SEC);
+    }
+
+    #[test]
+    fn a_helper_that_takes_nothing_is_ended_after_stuck_after_misses() {
+        let h = running(fake(|r, say| {
+            say.line(PROTOCOL);
+            for _ in requests(r) {}
+        }));
+        let short = Duration::from_millis(100);
+        for _ in 0..STUCK_AFTER {
+            assert_eq!(
+                h.call("d", never(), &s(&["jump", "1"]), (SEC, short)),
+                Outcome::NotTaken
+            );
+        }
+        assert!(!alive(&h), "a helper that takes nothing is kept");
+    }
+
+    #[test]
+    fn a_call_taken_between_misses_keeps_the_helper() {
+        let h = running(fake(|r, say| {
+            say.line(PROTOCOL);
+            for w in requests(r) {
+                if w[2] == "yes" {
+                    say.line(&format!("{}\tack", w[0]));
+                    say.line(&format!("{}\t0\tok\t", w[0]));
+                }
+            }
+        }));
+        let short = Duration::from_millis(200);
+        for a in ["no", "no", "yes", "no", "no", "yes"] {
+            let o = h.call("d", never(), &s(&["jump", a]), (SEC, short));
+            assert_eq!(o == Outcome::NotTaken, a == "no", "after {a}: {o:?}");
+        }
+        assert!(alive(&h));
+    }
+
+    #[test]
+    fn a_slow_call_once_taken_is_late_not_a_miss() {
+        let h = running(fake(|r, say| {
+            say.line(PROTOCOL);
+            for w in requests(r) {
+                say.line(&format!("{}\tack", w[0]));
+            }
+        }));
+        for _ in 0..=STUCK_AFTER {
+            assert_eq!(
+                h.call(
+                    "d",
+                    never(),
+                    &s(&["jump", "1"]),
+                    (Duration::from_millis(300), SEC)
+                ),
+                Outcome::Late
+            );
+        }
+        assert!(alive(&h), "a helper that takes calls is kept");
+    }
+
+    #[test]
+    fn retain_ends_the_helpers_not_kept() {
+        let h = running(echo());
+        h.retain(&BTreeSet::from(["d".to_string()]));
+        assert!(alive(&h));
+        let conn = match h.slots.lock().unwrap().get("d") {
+            Some(Slot::Ready(c)) => Arc::clone(c),
+            _ => unreachable!(),
+        };
+        h.retain(&BTreeSet::new());
+        assert!(!conn.alive());
+        assert!(h.slots.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn jump_or_goes_the_old_way_when_no_helper_runs() {
         let h = Helpers::default();
-        let wait = Duration::from_secs(15);
-        let words = ["jump", "/s", "%1", "1", "2"].map(String::from);
+        let wait = 15 * SEC;
         let mut left = None;
         let r = h.jump_or(
             "d",
-            || Command::new("klepsydra-no-such-helper"),
-            &words,
-            (wait, Duration::from_secs(5)),
+            || Err("could not start".into()),
+            &s(&["jump", "/s", "%1", "1", "2"]),
+            (wait, 2 * SEC),
             said,
             |l| {
                 left = Some(l);
-                Ok("by wsl.exe".into())
+                Ok("by a call of its own".into())
             },
         );
-        assert_eq!(r, Ok("by wsl.exe".into()));
-        let left = left.expect("the old way was not taken");
-        assert!(left > wait - Duration::from_secs(1), "{left:?}");
+        assert_eq!(r, Ok("by a call of its own".into()));
+        assert!(left.expect("the old way was not taken") > wait - SEC);
     }
 
-    // Spawns bash, which on Windows could be WSL's System32 launcher.
-    #[cfg(unix)]
     #[test]
     fn jump_or_takes_the_helpers_answer() {
-        let h = Helpers::default();
-        h.ensure("d", sh(ECHO));
-        ready(&h, "d");
+        let h = running(echo());
         let r = h.jump_or(
             "d",
-            || unreachable!(),
+            never(),
             &s(&["jump", "/s", "%1", "1", "2"]),
-            (Duration::from_secs(15), Duration::from_secs(5)),
+            (15 * SEC, 2 * SEC),
             said,
             |_| panic!("went the old way although the helper answered"),
         );
         assert_eq!(r, Ok("did jump /s".into()));
     }
 
-    // Spawns bash, which on Windows could be WSL's System32 launcher.
-    #[cfg(unix)]
     #[test]
-    fn jump_or_after_a_silent_helper_has_what_is_left_of_the_wait() {
-        let h = Helpers::default();
-        h.ensure("d", sh("echo 'klepsydra-serve 1'; cat >/dev/null"));
-        ready(&h, "d");
+    fn jump_or_after_a_helper_that_does_not_take_it_has_what_is_left() {
+        let h = running(fake(|r, say| {
+            say.line(PROTOCOL);
+            for _ in requests(r) {}
+        }));
         let words = s(&["jump", "/s", "%1", "1", "2"]);
         let mut left = None;
-        let started = Instant::now();
         let r = h.jump_or(
             "d",
-            || unreachable!(),
+            never(),
             &words,
-            (Duration::from_secs(3), Duration::from_millis(300)),
+            (3 * SEC, Duration::from_millis(300)),
             said,
             |l| {
                 left = Some(l);
-                Err("WSL did not answer".into())
+                Err("no answer".into())
             },
         );
-        assert_eq!(r, Err("WSL did not answer".into()));
+        assert_eq!(r, Err("no answer".into()));
         let left = left.expect("the old way was not taken");
         assert!(left <= Duration::from_millis(2700), "{left:?}");
-        assert!(left >= Duration::from_secs(2), "{left:?}");
-        // The helper's wait never runs past the Jump's own.
-        let mut left = None;
+        assert!(left >= 2 * SEC, "{left:?}");
+        // The wait to be taken never runs past the Jump's own.
+        let (mut left, at) = (None, Instant::now());
         let _ = h.jump_or(
             "d",
-            || unreachable!(),
+            never(),
             &words,
-            (Duration::from_millis(200), Duration::from_secs(5)),
+            (Duration::from_millis(200), 5 * SEC),
             said,
             |l| {
                 left = Some(l);
                 Ok(String::new())
             },
         );
-        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(at.elapsed() < 2 * SEC);
         assert_eq!(left, Some(Duration::ZERO));
     }
 
-    // Spawns bash, which on Windows could be WSL's System32 launcher.
-    #[cfg(unix)]
     #[test]
-    fn an_answer_between_misses_keeps_the_helper() {
-        let body = r#"echo 'klepsydra-serve 1'
-while IFS=$'\t' read -r id verb a; do [[ $a == yes ]] && printf '%s\t0\tok\n' "$id"; done"#;
-        let h = Helpers::default();
-        h.ensure("d", sh(body));
-        ready(&h, "d");
-        for a in ["no", "no", "yes", "no", "no", "yes"] {
-            let o = h.call(
-                "d",
-                || unreachable!(),
-                &s(&["jump", a]),
-                Duration::from_millis(300),
-            );
-            let want = if a == "yes" {
-                Outcome::Answered(Reply {
-                    code: 0,
-                    line: "ok".into(),
-                })
-            } else {
-                Outcome::NoAnswer
-            };
-            assert_eq!(o, want, "after {a}");
-        }
-    }
-
-    // Spawns bash, which on Windows could be WSL's System32 launcher.
-    #[cfg(unix)]
-    #[test]
-    fn the_launcher_skips_a_request_without_a_numeric_id() {
-        let mut c = launcher_serve()();
-        let mut child = c
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(b"x\tjump\trel/sock\t%1\t1\t2\n7\tend\n")
-            .unwrap();
-        let mut out = String::new();
-        child
-            .stdout
-            .take()
-            .unwrap()
-            .read_to_string(&mut out)
-            .unwrap();
-        assert!(child.wait().unwrap().success());
-        assert_eq!(
-            out,
-            "klepsydra-serve 1\n7\t2\tThe helper runs only jump SOCKET PANE PID START.\n"
+    fn jump_or_never_runs_a_taken_jump_again() {
+        let h = running(fake(|r, say| {
+            say.line(PROTOCOL);
+            for w in requests(r) {
+                say.line(&format!("{}\tack", w[0]));
+                if w[2] == "slow" {
+                    say.line(&format!("{}\t124\t\t", w[0]));
+                }
+            }
+        }));
+        let again = |_| -> Result<String, String> { panic!("ran a taken jump again") };
+        let late = h.jump_or(
+            "d",
+            never(),
+            &s(&["jump", "late"]),
+            (Duration::from_millis(400), SEC),
+            said,
+            again,
         );
+        assert_eq!(late, Err("timed out".into()));
+        let limited = h.jump_or(
+            "d",
+            never(),
+            &s(&["jump", "slow"]),
+            (5 * SEC, SEC),
+            said,
+            again,
+        );
+        assert_eq!(limited, Err("timed out".into()));
     }
 
     #[test]

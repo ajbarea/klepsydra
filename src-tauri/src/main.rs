@@ -13,6 +13,7 @@ mod opacity;
 mod phone;
 #[cfg(windows)]
 mod ping;
+mod said;
 mod split;
 mod theme;
 mod voices;
