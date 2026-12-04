@@ -1451,6 +1451,12 @@ def wrapper_only(folder, home):
             assert "(malformed)" in reason and "boom" in reason
         except (ValueError, KeyError, AssertionError):
             fails.append(f"a check that fails does not refuse with its error as valid JSON: {out.stdout!r}")
+        # A short error (under the 300 characters kept) is kept whole.
+        (broken / "fleet_guard.py").write_text("import sys\nsys.exit('short-error')\n")
+        out = subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(broken / "fleet-guard.sh")],
+                             input=bash_payload("claude -p x", "", home), capture_output=True, text=True, timeout=30)  # fmt: skip
+        if "short-error" not in out.stdout:
+            fails.append(f"a check that fails with a short error does not name it: {out.stdout!r}")
     finally:
         shutil.rmtree(broken, ignore_errors=True)
     for pad in ("", "x"):  # a cut at 300 bytes lands inside a 2-byte character one way or the other
@@ -1570,6 +1576,8 @@ def latency(folder, home, n=60):
 # turns red is a guard condition no test holds.
 MUTANTS = [
     # Review round 23-24 (#726)
+    ('a failed check names its head', 'fleet-guard.sh', '${out:$((${#out} > 300 ? ${#out} - 300 : 0))}', '${out:0:300}'),
+    ('a failed check drops a short error', 'fleet-guard.sh', '${out:$((${#out} > 300 ? ${#out} - 300 : 0))}', '${out: -300}'),
     ('wsl unchecked', 'fleet_guard.py', '            check_wsl(words + built, ctx)\n', ''),
     ('wsl needs a path boundary', 'fleet_guard.py', 'WSL_WORD = re.compile(r"wsl(?:\\.exe)?(?![\\w.-])", re.I)', 'WSL_WORD = re.compile(r"(?:^|[\\s/])wsl(?:\\.exe)?(?![\\w.-])", re.I)'),
     ('wsl split by spaces only', 'fleet_guard.py', 'WSL_SPLIT = re.compile(r"[\\s,\'\\"@()\\[\\]{}]+")', 'WSL_SPLIT = re.compile(r"\\s+")'),
@@ -2125,6 +2133,8 @@ def main(argv):
         n = len(REFUSED) + len(ALLOWED) + len(SANCTIONED) + len(FILES) + len(MALFORMED)
         for f in fails:
             print("  FAIL", f)
+            if os.environ.get("GITHUB_ACTIONS"):
+                print(f"::error file=fleet/guard/test_guard.py::guard case failed: {f[:300]}")
         print(f"{n} cases, each through the module and the bash entry: {len(fails)} failed")
         return 1 if fails else 0
     finally:

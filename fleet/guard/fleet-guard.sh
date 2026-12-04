@@ -101,7 +101,7 @@ py=/usr/bin/python3
 [[ -x $py ]] || deny "the guard's interpreter $py is missing."
 out=$(printf '%s' "$payload" | "$py" -I -S -B -W ignore -c \
   'import sys; sys.path.append(sys.argv[1]); import fleet_guard; sys.exit(fleet_guard.main(sys.argv[1:]))' \
-  "$here" "$@" 2>&1) || deny "the guard's check failed: ${out:0:300}"
+  "$here" "$@" 2>&1) || deny "the guard's check failed: ${out:$((${#out} > 300 ? ${#out} - 300 : 0))}" # a traceback's tail names its error
 [[ -z $out || $out == '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", '* ]] ||
   deny "the guard's check printed something it never prints: ${out:0:200}"
 [[ -n $out ]] && printf '%s\n' "$out"
