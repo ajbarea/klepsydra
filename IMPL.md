@@ -1,7 +1,17 @@
-# IMPL: klepsydra main
+# IMPL: feat/699-fit-one-screen (PR 2 of #699)
 
-No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
-start from that file in the branch's worktree.
+Slice: Today fits one screen on the desktop. One strip of at most 56 px (pool, numbers, ranges,
+Legend toggle); rows share the window's height (grow to 1.45x, shrink to a readable minimum,
+water-filled so a row at its minimum holds); past the minimum only the river band scrolls
+(`#wc-scroll` native scroller for labels; canvases draw band rows at `row.y - S.scroll`, clipped
+under the pinned axis + lock row; a plain wheel over the plot scrolls the band first). Legend
+remembered in localStorage. Ride-alongs: hatch wedge clipped; lane labels name each run and its
+outcome, on a backdrop, never overlapping. Phone (<700) keeps its page scroll.
+Done: code, tests (water_clock_fits, water_clock_wheel updated), live at 1920 + 958 (page 0,
+119.6 fps p95 8.4 ms vs 119.9/8.5 before). Wall suite: 587 pass, 13 fail = main's #669 Start set.
+Next: PR, review rounds, merge. Then PR3 (#678, worktree who-678), PR4 (#740).
+Verify: uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py
+water_clock_fits water_clock_wheel water_clock
 
 ## Last landed (12-04)
 - #699 part 1 (#756): Today's wheel is cooperative. A plain wheel over the clock scrolls the
