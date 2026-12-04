@@ -65,8 +65,7 @@ fleet files). It also leaves config the fleet's scripts do not run from alone:
 A call that names none of the guard's trigger words (`claude`, `tmux`,
 `needs-you`, `install`, a code interpreter, git, a program that deletes, moves,
 copies, links or kills, a `$`, glob, backtick or path) and does not stand in the
-main checkout leaves in bash alone, so a session in a worktree pays the Python
-check only when its command needs it. Every other call and every file edit runs
+main checkout leaves in bash alone. Every other call and every file edit runs
 the Python check. `python3 -I fleet/guard/test_guard.py --latency` measures both
 paths.
 
@@ -76,12 +75,14 @@ The guard's files are root-owned, so a change to them reaches the machine only
 through this install. From Windows PowerShell:
 
 ```powershell
-wsl -u root -e bash -euc 'src=/home/ajbar/ajsoftworks/klepsydra/fleet/guard; install -d -m 0755 -o root -g root /usr/local/lib/fleet-guard /etc/claude-code /etc/claude-code/managed-settings.d; install -m 0644 -o root -g root $src/fleet-guard.sh $src/fleet_guard.py /usr/local/lib/fleet-guard/; install -m 0644 -o root -g root $src/50-fleet-guard.json /etc/claude-code/managed-settings.d/; ls -l /usr/local/lib/fleet-guard /etc/claude-code/managed-settings.d'
+wsl -u root -e bash -euc 'src=/home/ajbar/ajsoftworks/klepsydra/fleet/guard; install -d -m 0755 -o root -g root /usr/local/lib/fleet-guard /etc/claude-code /etc/claude-code/managed-settings.d; install -m 0644 -o root -g root $src/fleet-guard.sh $src/fleet_guard.py /usr/local/lib/fleet-guard/; install -m 0644 -o root -g root $src/50-fleet-guard.json /etc/claude-code/managed-settings.d/; /usr/bin/python3 -m compileall -q --invalidation-mode checked-hash /usr/local/lib/fleet-guard; ls -lR /usr/local/lib/fleet-guard /etc/claude-code/managed-settings.d'
 ```
 
-It copies three files from the main checkout into the managed drop-in folder,
-so a later managed file merges beside it. Sessions pick the hook up at their
-next start. The check needs Python 3.11 or newer at `/usr/bin/python3`. `fleet doctor` then reads "fleet guard:
+It copies three files from the main checkout, the managed entry into the
+drop-in folder so a later managed file merges beside it, and writes the
+check's bytecode cache, which halves each call. Sessions
+pick the hook up at their next start. The check needs Python 3.11 or newer at
+`/usr/bin/python3`. `fleet doctor` then reads "fleet guard:
 installed, root-owned, the same as ..."; after a merge that changes
 `fleet/guard/`, it warns until the install runs again.
 

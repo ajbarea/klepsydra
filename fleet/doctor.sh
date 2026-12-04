@@ -921,10 +921,15 @@ guard_check() {
   if [[ $(readlink -m -- "$FLEET_STATE") == "$(readlink -m -- "$HOME/.local/state/fleet-orchestrator")" ]]; then
     managed=/etc/claude-code/managed-settings.d lib=/usr/local/lib/fleet-guard owner=0 above=0
   fi
-  for f in "managed:50-fleet-guard.json" "lib:fleet-guard.sh" "lib:fleet_guard.py"; do
+  # The bytecode cache the hook loads is the guard's code too: checked like its files.
+  local caches=() c
+  for c in "$lib"/__pycache__/fleet_guard.*.pyc; do [[ -e $c || -L $c ]] && caches+=("cache:${c#"$lib"/}"); done
+  for f in "managed:50-fleet-guard.json" "lib:fleet-guard.sh" "lib:fleet_guard.py" "${caches[@]}"; do
     src=$root/fleet/guard/${f#*:}
     if [[ ${f%%:*} == managed ]]; then dst=$managed/${f#*:}; else dst=$lib/${f#*:}; fi
-    if [[ ! -f $dst ]]; then missing+="$dst "; continue; fi
+    if [[ ${f%%:*} == cache ]]; then
+      [[ -f $dst || -L $dst ]] || { loose+="$dst "; continue; }
+    elif [[ ! -f $dst ]]; then missing+="$dst "; continue; fi
     # The file and every folder above it up to /: a writable one anywhere lets a
     # session rename the guard away and put its own in place.
     # A link could point outside root's folders: the guard's files are plain files.
@@ -955,7 +960,7 @@ guard_check() {
       st=${st%/*}; st=${st:-/}
     done
     done
-    cmp -s -- "$src" "$dst" || stale+="${dst##*/} "
+    [[ ${f%%:*} == cache ]] || cmp -s -- "$src" "$dst" || stale+="${dst##*/} "
   done
   if [[ -n $linked ]]; then
     report FAIL "fleet guard" "a link, not a root-owned plain file: $(tilde "${linked% }"): reinstall with the root install in docs/fleet-guard.md" linked="${linked% }"

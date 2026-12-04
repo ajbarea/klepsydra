@@ -93,9 +93,14 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
 fi
 # -W ignore -B: an interpreter warning or a bytecode write never reaches the
 # verdict (a printed warning would read as a malformed answer and refuse every call).
+# Imported, not run as a script, so the root install's bytecode cache is used (a
+# script is compiled on every call); appended to the path, so the standard
+# library always comes first.
 py=/usr/bin/python3
 [[ -x $py ]] || deny "the guard's interpreter $py is missing."
-out=$(printf '%s' "$payload" | "$py" -I -S -B -W ignore "$here/fleet_guard.py" "$@" 2>&1) || deny "the guard's check failed: ${out:0:300}"
+out=$(printf '%s' "$payload" | "$py" -I -S -B -W ignore -c \
+  'import sys; sys.path.append(sys.argv[1]); import fleet_guard; sys.exit(fleet_guard.main(sys.argv[1:]))' \
+  "$here" "$@" 2>&1) || deny "the guard's check failed: ${out:0:300}"
 [[ -z $out || $out == '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", '* ]] ||
   deny "the guard's check printed something it never prints: ${out:0:200}"
 [[ -n $out ]] && printf '%s\n' "$out"
