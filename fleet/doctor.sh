@@ -918,7 +918,7 @@ guard_check() {
   local owner=${FLEET_GUARD_OWNER:-0} above=${FLEET_GUARD_ABOVE_OWNER:-0} f src dst missing="" loose="" linked="" unread="" stale="" st o m want own
   # The tests' install folders and owners, only beside a state folder of their
   # own: against the fleet's real state, a session cannot point the line elsewhere.
-  if [[ $FLEET_STATE == "$HOME/.local/state/fleet-orchestrator" ]]; then
+  if [[ $(readlink -m -- "$FLEET_STATE") == "$(readlink -m -- "$HOME/.local/state/fleet-orchestrator")" ]]; then
     managed=/etc/claude-code/managed-settings.d lib=/usr/local/lib/fleet-guard owner=0 above=0
   fi
   for f in "managed:50-fleet-guard.json" "lib:fleet-guard.sh" "lib:fleet_guard.py"; do
@@ -961,6 +961,8 @@ guard_check() {
     report FAIL "fleet guard" "a link, not a root-owned plain file: $(tilde "${linked% }"): reinstall with the root install in docs/fleet-guard.md" linked="${linked% }"
   elif [[ -n $loose ]]; then
     report FAIL "fleet guard" "not root-owned or writable by others: $(tilde "${loose% }"): a session could change it" loose="${loose% }"
+  elif [[ -n $missing && $missing != *50-fleet-guard.json* ]]; then
+    report FAIL "fleet guard" "the managed settings entry is installed but ${missing% } is missing: the hook cannot start, so every Bash, Write and Edit call is refused: AJ's one root install in docs/fleet-guard.md" missing="${missing% }"
   elif [[ $missing == *50-fleet-guard.json* && $missing != *fleet_guard.py* ]]; then
     report FAIL "fleet guard" "the managed settings entry is missing (${missing% }), so no session is guarded: AJ's one root install in docs/fleet-guard.md" missing="${missing% }"
   elif [[ -n $missing ]]; then

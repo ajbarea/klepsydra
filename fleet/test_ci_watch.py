@@ -2071,15 +2071,24 @@ class GuardMatcherFallback(unittest.TestCase):
         old = TMP / "old_guard.py"
         old.write_text("# an older install: no choice_ask\n")
         with mock.patch.object(ci_watch, "INSTALLED_GUARD", old):
-            mod = ci_watch._fleet_guard.__wrapped__()
+            mod = ci_watch._load_guard()
         self.assertTrue(hasattr(mod, "choice_ask"))
 
     def test_an_install_that_will_not_load_falls_back_to_the_checkout(self):
         broken = TMP / "broken_guard.py"
         broken.write_text("raise RuntimeError('another version')\n")
         with mock.patch.object(ci_watch, "INSTALLED_GUARD", broken):
-            mod = ci_watch._fleet_guard.__wrapped__()
+            mod = ci_watch._load_guard()
         self.assertTrue(hasattr(mod, "choice_ask"))
+
+    def test_a_reinstall_is_loaded_again(self):
+        inst = TMP / "inst_guard.py"
+        inst.write_text("def choice_ask(line):\n    return 'v1'\n")
+        with mock.patch.object(ci_watch, "INSTALLED_GUARD", inst), mock.patch.object(ci_watch, "_GUARD", (None, None)):
+            self.assertEqual(ci_watch.choice_ask("x"), "v1")
+            inst.write_text("def choice_ask(line):\n    return 'v2'\n")
+            os.utime(inst, ns=(inst.stat().st_mtime_ns + 10**9,) * 2)
+            self.assertEqual(ci_watch.choice_ask("x"), "v2")
 
     def test_no_variable_points_it_elsewhere(self):
         # No install, and a variable naming a matcher that allows every line:
@@ -2088,7 +2097,7 @@ class GuardMatcherFallback(unittest.TestCase):
         allow_all.write_text("def choice_ask(line):\n    return None\n")
         env = {"FLEET_GUARD_MODULE": str(allow_all), "FLEET_GUARD": str(allow_all)}
         with mock.patch.object(ci_watch, "INSTALLED_GUARD", TMP / "not-installed.py"), mock.patch.dict(os.environ, env):
-            mod = ci_watch._fleet_guard.__wrapped__()
+            mod = ci_watch._load_guard()
         self.assertEqual(Path(mod.__file__).resolve(), (HERE / "guard" / "fleet_guard.py").resolve())
         self.assertIsNotNone(mod.choice_ask("- Merge #12 or close it?"))
 

@@ -29,7 +29,6 @@ red twice.
 """
 
 import datetime as dt
-import functools
 import json
 import logging
 import logging.handlers
@@ -499,20 +498,17 @@ def needs_you(run: dict) -> bool:
 INSTALLED_GUARD = Path("/usr/local/lib/fleet-guard/fleet_guard.py")
 
 
-@functools.cache
-def _fleet_guard():  # loaded once per process
+def _load_guard():
     import importlib.util
 
     # The installed copy is the one the hook runs: both routes refuse the same
-    # lines. Before AJ's root install, the checkout's own. (No variable names
-    # another: a session could point it at a matcher that allows every line.)
-    path = INSTALLED_GUARD
-    if not path.is_file():
-        path = Path(__file__).resolve().parent / "guard" / "fleet_guard.py"
+    # lines. Before AJ's root install, or with one that will not load or has no
+    # matcher, the checkout's own. (No variable names another: a session could
+    # point it at a matcher that allows every line.)
     errors = []
-    for p in dict.fromkeys([path, Path(__file__).resolve().parent / "guard" / "fleet_guard.py"]):
-        # An install that will not load (another version, unreadable) or has no
-        # matcher: the checkout's own.
+    for p in (INSTALLED_GUARD, Path(__file__).resolve().parent / "guard" / "fleet_guard.py"):
+        if not p.is_file():
+            continue
         try:
             spec = importlib.util.spec_from_file_location("fleet_guard", p)
             if spec is None or spec.loader is None:
@@ -524,7 +520,23 @@ def _fleet_guard():  # loaded once per process
             continue
         if hasattr(mod, "choice_ask"):
             return mod
-    raise ImportError(f"no needs-you matcher in {path} ({'; '.join(errors) or 'no choice_ask'})")
+    raise ImportError(f"no needs-you matcher ({'; '.join(errors) or 'no choice_ask'})")
+
+
+_GUARD: tuple = (None, None)
+
+
+def _fleet_guard():
+    """The matcher, loaded again when the installed copy changes (a reinstall
+    reaches the long-running watcher as it reaches the hook)."""
+    global _GUARD
+    try:
+        key = INSTALLED_GUARD.stat().st_mtime_ns
+    except OSError:
+        key = None
+    if _GUARD[1] is None or _GUARD[0] != key:
+        _GUARD = (key, _load_guard())
+    return _GUARD[1]
 
 
 def choice_ask(line: str) -> str | None:

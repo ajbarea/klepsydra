@@ -974,6 +974,12 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     lx = Lexer(cmd)
     segs = [s for s in lx.run() if (s.words or s.redirs or s.bodies) and not s.pattern]
     check_kills(cmd, ctx)  # at every level: bash -c 'pkill claude', os.system("pkill tmux")
+    if real and re.search(r"(^|[\s;&|(])((ba|da|z|k|rba)?sh|source|\.)(\s+[^|;&\n<]*)?\s*<\s*<\(", cmd):
+        ctx.deny(  # bash < <(base64 -d x): the lexer reads < <(..) as no plain redirect
+            "malformed",
+            "this has a shell run commands it reads from a process substitution, text the guard cannot read. Write "
+            "the commands to a file in a worktree and run bash FILE, or run them directly.",
+        )
     if not lx.ok and re.search(r"\$'|\\\n|\$\{|\\x[0-9A-Fa-f]|\\[0-7]{3}", cmd):
         # Unreadable as commands, and holding an expansion or escape that can
         # spell any word: no reading of it is safe.
@@ -1199,18 +1205,31 @@ def check_stdin_shell(s, pi, ctx, segs=()):
     if pi >= len(words):
         return
     ei = effective_index(words, pi)
-    if base(words[ei]) not in ("bash", "sh", "dash", "zsh", "ksh", "source", ".") or any(
+    if CODE.match(base(words[ei])) and s.sep in ("|", "|&"):
+        # An interpreter reading its code from the pipe (cat <<EOF | python3,
+        # echo '..' | node): no script, no -c/-e/-m, nothing but options or -.
+        rest = words[ei + 1 :]
+        if not any(x in ("-c", "-e", "-E", "-r", "-m", "--eval", "-p", "--print", "-n") or not x.startswith("-") for x in rest if x != "-"):
+            ctx.deny(
+                "malformed",
+                f"this has {base(words[ei])} run code it reads from a pipe, text the guard cannot read. Pass the code "
+                "with -c or a heredoc (python3 - <<'EOF'), or write it to a file in a worktree and run that.",
+            )
+        return
+    if base(words[ei]) not in ("bash", "sh", "dash", "zsh", "ksh", "rbash", "source", ".") or any(
         x == "-c" or re.fullmatch(r"-[a-zA-Z]*[cn][a-zA-Z]*", x) for x in words[ei + 1 :]
     ):  # -c: its code is read as a command; -n: it only parses
         return
     ri = run_file_index(words, pi)
     script = words[ri] if ri is not None else None
     piped = s.sep in ("|", "|&") and script is None
-    unread = script is not None and (ri in s.subst_words or SUBST in script or re.match(r"/dev/(stdin|fd/)|/proc/self/fd/", script))
+    # (a script path built by $(..) names a file: bash "$(git rev-parse --show-toplevel)/x.sh")
+    unread = script is not None and bool(re.match(r"/dev/(stdin|fd/)|/proc/self/fd/", script))
     # bash <<< "$X": the here-string is an ordinary word here; bash <(curl ..):
     # a substitution with no script word before it.
-    built = s.herestring >= 0 and s.herestring == ri and ("$" in words[ri] or "`" in words[ri])
-    fed = script is None and any(sg.parent is not None and sg.parent[0] is s for sg in segs)
+    hw = words[s.herestring] if 0 <= s.herestring < len(words) else ""
+    built = (s.herestring == ri or script is None) and ("$" in hw or "`" in hw)
+    fed = script is None and (any(sg.parent is not None and sg.parent[0] is s for sg in segs) or any(op == "<" and t.startswith("(") for op, t in s.redirs))
     if piped or unread or built or fed:
         ctx.deny(
             "malformed",
@@ -1312,6 +1331,9 @@ def code_reads_only(text):
     """Whether code TEXT calls nothing but READ_CALLS, and opens no file for
     writing."""
     calls = {c.rsplit(".", 1)[-1] for c in re.findall(r"([A-Za-z_][\w.]*)\s*\(", text)}
+    # str.replace(old, new) reads; Path.replace(target) renames: one argument.
+    if len(re.findall(r"\.replace\(", text)) == len(re.findall(r"""\.replace\(\s*(["'])(?:(?!\1).)*\1\s*,""", text)):
+        calls.discard("replace")
     # perl and ruby call without parentheses: rename "a", "b"; unlink $f.
     bare = re.search(r"""\b(rename|unlink|rmdir|mkdir|symlink|link|chmod|chown|truncate|utime|move|copy|system|exec|kill)\s+["'$]""", text)
     # A mode held in a name that open then takes: m = "w"; open(p, m).
@@ -1332,7 +1354,7 @@ def code_writes(text):
 PAIRS = {"{": "}", "(": ")", "[": "]", "<": ">"}
 
 
-def code_strings(text, keep=False):
+def code_strings(text, keep=False, langs=()):
     """Every string literal in code TEXT, as its text; KEEP: the code itself
     with each literal emptied instead (what the code does, not what it says)."""
     out, code, i, n = [], [], 0, len(text)
@@ -1346,7 +1368,10 @@ def code_strings(text, keep=False):
             code.append(text[last:i] + '""')
             i = last = j + 3
             continue
-        m = re.match(r"(?<![\w$@%])(qq|qw|qx|q|%[qQwWxi]?)\s*([^\w\s])", text[i:]) if c in "q%" and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")) else None
+        # perl's q qq qw qx and ruby's %q %w %x: only in those languages, and never
+        # with a delimiter other code uses after a name (q = 1, q.put(), q, q))
+        quoting = ("perl" in langs and c == "q") or ("ruby" in langs and c == "%")
+        m = re.match(r"(?<![\w$@%])(qq|qw|qx|q|%[qQwWxi]?)\s*([^\w\s=,;.)>:])", text[i:]) if quoting and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")) else None
         if m and not (m.group(1) == "%" and m.group(2) not in "{([<|!/"):
             op, close = m.group(2), PAIRS.get(m.group(2), m.group(2))
             j, depth = i + m.end(), 1
@@ -1378,6 +1403,11 @@ def code_strings(text, keep=False):
     return "".join(code) + text[last:] if keep else out
 
 
+# A process-start function named anywhere in code, called or not.
+SPAWN_MENTION = re.compile(
+    r"\b(subprocess\.(Popen|run|call|check_call|check_output|getoutput|getstatusoutput)|os\.(system|popen|exec\w*|spawn\w*|posix_spawnp?)"
+    r"|child_process|execSync|execFileSync|spawnSync|pty\.spawn|create_subprocess_\w+|Open3\.\w+|IO\.popen)\b"
+)
 # Code that loads the fleet's needs-you writer as a module.
 # (import forms read in the code without its strings: an edit script holding
 # ci_watch's source names no import; load calls name the module in a string.)
@@ -1430,8 +1460,8 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
     ctx.env_names |= code_env_names(text)
     # The needs-you writer's own functions are no route for an agent's code, and
     # code that names needs-you writes its strings there as lines.
-    strs = code_strings(text)
-    bare_code = code_strings(text, keep=True)
+    strs = code_strings(text, langs=langs)
+    bare_code = code_strings(text, keep=True, langs=langs)
     if (CI_IMPORT.search(bare_code) or CI_LOAD.search(text)) and (
         not code_reads_only(bare_code) or re.search(r"\.\w+\s*=(?!=)", bare_code)
     ):
@@ -1447,7 +1477,10 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
             return ctx.deny("needs-you", why)
     # A kill in code (os.kill, process.kill, perl kill) aimed by a list of
     # processes or by name: the fleet's agents may be in it.
-    if re.search(r"\b(os\.kill|killpg|process\.kill|Process\.kill)\b|\bkill\s*\(|\bkill\s+['\"]?-?\w+['\"]?\s*,", bare_code) and re.search(
+    kill_call = re.search(
+        r"""\b(os\.kill|killpg|process\.kill|Process\.kill|terminate|send_signal)\b|\bkill\s*\(|\bkill\s+(""|''|['"]?-?\w+['"]?)\s*,""", bare_code
+    )
+    if kill_call and re.search(
         r"claude|tmux|pgrep|pidof|/proc|\bps\b|psutil", text
     ):
         ctx.deny(
@@ -1455,8 +1488,13 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
             "this code kills processes found by name or from the process list, the fleet's agents among them. Close "
             "an agent with: fleet close NAME; kill a process of your own by its pid.",
         )
-    # As kill 0 and kill $PPID in bash: a process group, or the agent's own claude.
-    if re.search(r"""\bos\.kill\s*\(\s*(0\b|-|os\.getppid)|\bkillpg\b|\bgetpgid\b|process\.kill\s*\(\s*(0\b|-|process\.ppid)|\bkill\s+['"]?-?\w+['"]?\s*,\s*(0\b|-|getppid)""", bare_code):
+    # As kill 0 and kill $PPID in bash: a kill call in code that names the parent
+    # or a process group anywhere (p = os.getppid(); os.kill(p, 9); psutil's
+    # parent()), or passes pid 0 or a negative one.
+    if kill_call and (
+        re.search(r"\b(getppid|ppid|getpgid|getpgrp|killpg)\b|\bparent\s*\(", text)
+        or re.search(r"""\b(os\.kill|process\.kill|kill)\s*\(\s*(0\b|-)|\bkill\s+(""|''|['"]?-?\w+['"]?)\s*,\s*(0\b|-)""", bare_code)
+    ):
         ctx.deny(
             "send",
             "this code kills a process group (pid 0 or a negative pid) or its own parent, the agent's claude. Close an "
@@ -1486,11 +1524,20 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
         # system("rm", "-rf", X), spawnSync("rm", ["-rf", X]), execlp, a tuple.
         # A keyword's value (cwd="...", input="...") is no command, nor part of one.
         args = re.sub(r"""\b\w+\s*=\s*(["'])[^"'\n]*\1""", " ", args)
-        strings = code_strings(re.sub(r"\[[^\]]*\]", " ", args))
-        argv = " ".join(shlex.quote(x) for x in code_strings(args))
+        strings = code_strings(re.sub(r"\[[^\]]*\]", " ", args), langs=langs)
+        argv = " ".join(shlex.quote(x) for x in code_strings(args, langs=langs))
         for cmd in dict.fromkeys(x for x in strings + [argv] if x.strip()):
             analyze(cmd, ctx, depth + 1, bases, env, real=True)  # a process start runs it
-    lits = [x for x in strs if x and not re.search(r"\s", x)]
+    # perl's two-argument open glues its mode to the path (">>path", "+<path").
+    if SPAWN_MENTION.search(bare_code) and not spawn_args(text):
+        # A process start named but called some other way (x = (subprocess.Popen),
+        # {"go": subprocess.Popen}, functools.partial): each string with a space,
+        # and each list of strings joined, is read as a command.
+        lists = [" ".join(shlex.quote(x) for x in code_strings(m, langs=langs)) for m in re.findall(r"\[([^\]]*)\]", text)]
+        # (a command is short: an edit script's long texts are what it writes)
+        for cmd in list(dict.fromkeys(x for x in [y for y in strs if re.search(r"\s", y.strip()) and len(y) < 400] + lists if x.strip()))[:200]:
+            analyze(cmd, ctx, depth + 1, bases, env, real=True)
+    lits = [re.sub(r"^[+<>|]+\s*", "", x) for x in strs if x and not re.search(r"\s", x)]
     # A writer started with its argv built elsewhere (a = ["rm", "-rf", X]; run(a)):
     # any string naming a protected path, or a folder holding one, is its target.
     spawned = procs and any(base(x) in SPAWN_WRITERS for x in lits)
@@ -1513,13 +1560,17 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
         paths += [ctx.home + x for x in paths if x.startswith("/")]
     paths += ["/".join(x.strip("/") for x in lits[i:j]) for i in range(len(lits)) for j in range(i + 2, min(len(lits), i + 8) + 1)]
     for lit in dict.fromkeys(paths):
-        if strict and not lit.startswith(("/", "~")):
-            continue  # off the read list only: a path the code names outright
+        outright = lit.startswith(("/", "~"))
+        if strict and not outright and not ("/" in lit or "." in lit.rsplit("/", 1)[-1]):
+            continue  # off the read list only: a bare word is no path
         for q in candidates(lit, ctx, roots, globs=False):
             # Any file of the main checkout only when the string names a path (a /
             # or ., a file that exists): a bare word such as "a" is no file there.
             named = ("/" in lit and (lit in lits or lit[len(ctx.home) :] in lits)) or "." in lit.rsplit("/", 1)[-1] or os.path.lexists(q)
-            named = named and not (strict and q == ctx.checkout)  # the folder itself is no file of it
+            # Off the read list only: any file of the main checkout only for a path
+            # named outright (a relative one is judged against fleet/, hooks/ and
+            # the installed copies), and never the folder itself.
+            named = named and not (strict and (q == ctx.checkout or not outright))
             hit = protected_path(q, ctx, whole=named)
             if hit or (wipes and holds_protected(q, ctx)):
                 return deny_protected(ctx, q, holder=not hit)
@@ -2556,7 +2607,7 @@ ADDRESSED = [
     re.compile(p, re.I)
     for p in (
         r"\b(which|what)\s+(one|option|approach|way|do you|would you|should)\b",
-        r"\b(should|shall)\s+(i|we|the fleet|heph|athena)\b",
+        r"\b(should|shall)\s+(i|we|it|this|that|tonight|today|tomorrow|the fleet|heph|athena)\b",
         r"\b(do|would)\s+you\s+(want|like|prefer)\b",
         r"\bwant\s+(me|us|the fleet)\s+to\b",
         r"\b(your call|up to you|your choice|let me know)\b",
@@ -2581,7 +2632,8 @@ CHOICE = [
         r"\?\s*or\b",  # "Keep the branch? Or delete it"
         r"\(y/n\)|\[y/n\]|\by/n\b",
         # Any clause that names one of the fleet's steps and ends in a "?".
-        r"\b(merg|clos|delet|remov|revert|rebas|archiv|drop|prun|clean|ship|land|approv|reject|retr|keep)\w*\b[^?.!\n]{0,80}\?",
+        r"\b(merg|clos|delet|remov|revert|rebas|archiv|drop|prun|clean|ship|land|approv|reject|retr|keep|push|renam|bump|tag|releas|deploy|publish|rerun|restart|cancel)\w*\b[^?.!\n]{0,80}\?",
+        r",\s*(yes|ok|okay|right|alright|correct|fine)\s*\?",  # "Rename the repo to x, yes?"
         r"(?<!whether)(,\s*|\s+)or\s+not\b",  # "Merge #12, or not" (not "whether or not")
         r"\b(okay|ok|approve|confirm|go ahead)\b[^.!\n]{0,40}\?",
         r"\boption\s+[a-d1-4]\b",
@@ -2592,12 +2644,12 @@ CHOICE = [
 # and bold): one only AJ can take. Or a step on someone else's data.
 HUMAN_STEP = re.compile(
     r"^[\s\-*>#0-9.)]*(?:[^\w\s]+\s*)*(?:\*\*)?\s*(sign|pay|log ?in|sign ?in|submit|send|reply|email|e-mail|register|"
-    r"book|press|buy|purchase|renew|present|attend|meet|rehearse|travel|drive|fly)\b",
+    r"book|press(?!\s+on\b)|buy|purchase|renew|present|attend|meet|rehearse|travel|drive|fly)\b",
     re.I,
 )
 NY_TEXT = {"echo", "printf", "cat", "tee", "sed", "sort", "uniq", "head", "tail", "cp", "mv", "install", "dd", "grep", "cut", "paste", "true", ":"}  # fmt: skip
 NY_COPIERS = {"tee", "cp", "mv", "install", "dd", "sort", "sed"}
-FLEET_STEPS = r"(merge|merging|close|delete|keep|revert|rebase|remove|archive|ship|land|prune|clean|approve|reject|retry)"
+FLEET_STEPS = r"(merge|merging|close|delete|keep|revert|rebase|remove|archive|ship|land|prune|clean|approve|reject|retry|push|rename|bump|tag|release|deploy|publish|rerun|restart|cancel|agy|copilot|opus|sonnet|haiku|fable|engine|plan [a-z0-9])"
 OTHERS_DATA = re.compile(r"\b(someone else's|teammate's|their (data|repo|files))\b", re.I)
 
 
@@ -2941,6 +2993,8 @@ def kill_parts(cmd):
         if pi < len(sg.words):
             ei = effective_index(sg.words, pi)
             out.append((base(sg.words[ei]), sg.words[ei + 1 :], sg.words))
+        elif sg.words:
+            out.append(("", [], sg.words))  # assignments alone: the values a later kill may use
     return lx.ok, out
 
 
@@ -2961,10 +3015,33 @@ def kills_broad(parts):
     """A kill of a whole set: a negative pid (-1 is every process), killall5,
     skill, fuser -k. (pkill or killall by user alone has no pattern: kills()
     counts that as naming every target.)"""
+    # A pid through a variable the command sets (X=-1; kill $X), or a default
+    # (${PPID:-1}): each value it can take.
+    sets = {}
+    for _, _, words in parts:
+        for w in words:
+            m = re.fullmatch(r"([A-Za-z_]\w*)=(.*)", w)
+            if m:
+                sets.setdefault(m.group(1), []).append(m.group(2))
+
+    def values(x):
+        m = re.fullmatch(r"\$\{?([A-Za-z_]\w*)(?::?[-=](.*?))?\}?", x)
+        if not m:
+            return [x]
+        out = [x] + sets.get(m.group(1), [])
+        return out + ([m.group(2)] if m.group(2) is not None else [])
+
+    # The parent pid worked out at run time: ps -o ppid=, /proc/$$/stat or status.
+    parent = any(
+        (p == "ps" and any("ppid" in x for x in r)) or any(re.search(r"/proc/(\$\$|\$\{?BASHPID\}?|self)/(stat|status)\b", x) for x in r)
+        for p, r, _ in parts
+    )  # fmt: skip
     for prog, rest, _ in parts:
         if prog in ("killall5", "skill") or (prog == "fuser" and has_opt(rest, ("-k", "--kill"))):
             return True
-        if prog == "kill" and any(x.startswith("-") or x == "0" or re.fullmatch(r"\$\{?PPID\}?", x) for x in kill_pids(rest)):
+        if prog == "kill" and (parent or any(
+            v.startswith("-") or v == "0" or re.fullmatch(r"\$\{?PPID(:?[-=].*)?\}?", v) for x in kill_pids(rest) for v in values(x)
+        )):
             return True  # -N and 0: a process group (the caller's own for 0); $PPID: the agent's own claude
     return False
 

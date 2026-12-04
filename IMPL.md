@@ -8,17 +8,18 @@ Slice: a root-installed PreToolUse guard (`fleet/guard/`: fleet-guard.sh fast pa
 50-fleet-guard.json managed drop-in) refusing raw claude/tray launches, tmux sends and kills on the
 fleet's server, writes to the main checkout and installed copies, and needs-you choices; the same
 matcher gates `ci_watch.py needs-you add`. Doctor line "fleet guard".
-- Done: rounds 1-15 fixed. Round 15: a shell reading a pipe, a built here-string, /dev/stdin or
-  <(..) refused (check_stdin_shell, real text only; fast-path trigger); code_strings reads every
-  string form (triple quotes, templates, perl q{}, ruby %q{}); spawns() follows names bound to
-  subprocess; ci_watch loaded any way and doing more than read refused (CI_IMPORT on the code
-  without its strings, CI_LOAD); write modes by pattern (WRITE_MODE, a mode held in a name);
-  code kills of a group or the parent; test-guard = $(HEAVY) bash fleet/guard/test_all.sh (CI
-  runs the full suite only when the guard's files change); ci_watch falls back when the install
-  will not load; doctor ignores override variables against the real state folder and FAILs a
-  missing managed entry. Corpus vs 1145ab9 (30,037 commands): 88 fewer refused, 52 more.
-  1044 cases, 392 mutants. GitGuardian's 2 hits are a false positive on 9ef9ee1.
-- Next: round 16 (reader + /code-review medium) until clean, then one verify pass; PR body
+- Done: rounds 1-16 fixed. Round 16: kill pids through variables, defaults and the parent pid at
+  run time; asks behind a human step (should tonight, press on, an engine or plan named) and more
+  fleet verbs (push, rename, bump, ", yes?"); perl q-forms only in perl and ruby %-forms only in
+  ruby (q = 1 was a quote); strict code judges relative path-like strings against fleet/, hooks/
+  and the copies; str.replace(old, new) reads; perl's two-argument open; kill calls in code that
+  name the parent or a group; any mention of a process-start function makes the code's strings
+  argv (short ones); pipe-fed interpreters and shells reading < <(..), -s <<< "$X", rbash; a
+  script path built by $(..) runs as a file; ci_watch reloads a reinstalled matcher; doctor FAILs
+  a managed entry without the guard files and compares state folders by realpath; deny reasons
+  ASCII. Frozen corpus vs 1145ab9 (30,941 commands): 88 fewer refused, 40 more (guard probes,
+  inline ci_watch tests). 1082 cases, 408 mutants.
+- Next: round 17 (reader + /code-review medium) until clean, then one verify pass; PR body
   (results, latency, corpus, #287 reuse, decided scope); merge; on main turn this section into a
   Last landed line, then `git pull --ff-only origin main`, `fleet install`, live check, root
   command to Heph (Heph must also learn the explicit pull form: a bare pull is refused).

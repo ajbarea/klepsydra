@@ -13,7 +13,9 @@
 here=${BASH_SOURCE[0]%/*}
 [[ $here == "${BASH_SOURCE[0]}" ]] && here=.
 deny() { # REASON: a deny the hook output schema accepts, built without jq
-  local r=${1//[$'\001'-$'\037']/ } # a traceback's newlines and tabs: JSON allows none raw
+  # Printable ASCII only: a traceback's newlines and tabs (JSON allows none raw)
+  # and bytes past ASCII (a cut may split a UTF-8 character) become ?.
+  local r=${1//[^ -~]/?}
   r=${r//\\/\\\\}
   r=${r//\"/\\\"}
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"fleet-guard (malformed): %s Do not rephrase the command to get past this check."}}\n' "$r"

@@ -300,7 +300,7 @@ jobs:
           GUARD_MUTANT_JOBS: '4'
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
         run: |
-          if [[ -z $BASE ]] || git diff --name-only "$BASE" HEAD | grep -qE '^(fleet/guard/|fleet/ci_watch\.py$|fleet/doctor\.sh$|Makefile$|\.github/workflows/ci\.yml$)'; then
+          if [[ -z $BASE ]] || git diff --name-only "$BASE" HEAD | grep -qE '^(fleet/guard/|fleet/ci_watch\.py$|fleet/keepalive\.sh$|fleet/doctor\.sh$|Makefile$|\.github/workflows/ci\.yml$)'; then
             make test-guard FLEET_HEAVY_HELD=1
           else
             python3 -I fleet/guard/test_guard.py

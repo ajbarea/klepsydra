@@ -1839,8 +1839,9 @@ check "#726 review 13: a writable guard file fails even while another is missing
 chmod 755 "$FLEET_GUARD_LIB/fleet_guard.py"
 mv "$FLEET_GUARD_LIB" "$work/guard-l.away"; mkdir -m 755 "$FLEET_GUARD_LIB"
 check "#709: nothing installed is a warning naming the install" "$(doctor | grep -c "^warn fleet guard: not installed (.*): AJ's one root install in docs/fleet-guard.md")" "1"
-rmdir "$FLEET_GUARD_LIB"; mv "$work/guard-l.away" "$FLEET_GUARD_LIB"
 install -m 644 "$root/fleet/guard/50-fleet-guard.json" "$FLEET_GUARD_MANAGED/"
+check "#726 review 16: a managed entry with the guard's files missing fails: every call is refused" "$(doctor | grep -c "^FAIL fleet guard: the managed settings entry is installed but .*fleet-guard.sh.* is missing: the hook cannot start")" "1"
+rmdir "$FLEET_GUARD_LIB"; mv "$work/guard-l.away" "$FLEET_GUARD_LIB"
 # #518: the lock folder, from the installed hook's own block.
 lkrun="$KLEPSYDRA_STATE/run-testhost-$(</proc/sys/kernel/random/boot_id)"
 check "#518: a lock folder the hooks can use is ok, and named" "$(doctor | grep 'lock folder')" "ok   lock folder: $(tilde "$lkrun")"
