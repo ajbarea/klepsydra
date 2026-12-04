@@ -907,7 +907,7 @@ fi
 # each the same as this checkout's fleet/guard/ (else a merged change awaits
 # AJ's root install, docs/fleet-guard.md).
 guard_check() {
-  local managed=${FLEET_GUARD_MANAGED:-/etc/claude-code/managed-settings.d} lib=${FLEET_GUARD_LIB:-/usr/local/lib/fleet-guard}
+  local managed=${FLEET_GUARD_MANAGED:-/etc/claude-code/managed-settings.d} lib=${FLEET_GUARD_LIB:-/usr/local/lib/fleet-guard} top topdir
   local owner=${FLEET_GUARD_OWNER:-0} f src dst missing="" loose="" stale="" st o m want own
   for f in "managed:50-fleet-guard.json" "lib:fleet-guard.sh" "lib:fleet_guard.py"; do
     src=$root/fleet/guard/${f#*:}

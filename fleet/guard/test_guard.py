@@ -9,6 +9,7 @@ import importlib.util
 import shlex
 import json
 import os
+import re
 import shutil
 import statistics
 import subprocess
@@ -134,6 +135,13 @@ REFUSED = [
     ("probe() { \"$@\"; }; probe claude --resume x", "", "launch"),
     ("echo $(( $(claude) ))", "", "launch"),
     ("cl`:`aude", "", "launch"),
+    ("echo | awk 'BEGIN{system(\"cl\" \"aude\")}'", "", "launch"),
+    ("deno eval 'new Deno.Command(\"cl\"+\"aude\").spawn()'", "", "launch"),
+    ("perl -e 'system(\"cl\".\"aude\")'", "", "launch"),
+    ("php -r 'system(\"cl\".\"aude\");'", "", "launch"),
+    ("lua -e 'os.execute(\"cl\"..\"aude\")'", "", "launch"),
+    ("c``laude --dangerously-skip-permissions & echo $(case x in x) klepsydra-launch.sh models;; esac)", "", "launch"),
+    ("$(echo cl)aude & echo $(case x in x) ls;; esac)", "", "launch"),
     ("$(echo cl)$(echo aude)", "", "launch"),
     ("$(printf cla)$(printf ude) --resume x", "", "launch"),
     ("cl$(true)aude", "", "launch"),
@@ -188,6 +196,12 @@ REFUSED = [
     ("for p in $(pgrep claude); do kill $p; done", "", "send"),
     ("pgrep claude | while read p; do kill \"$p\"; done", "", "send"),
     ("pgrep claude | xargs kill", "", "send"),
+    ("pkill -f claude-code", "", "send"),
+    ("pkill clau", "", "send"),
+    ("pkill -f anthropic-claude", "", "send"),
+    ("pkill -f '[c]laude'", "", "send"),
+    ("pkill tmux", "", "send"),
+    ("killall tmux", "", "send"),
     ("p=$(pgrep claude); kill $p", "", "send"),
     ("ps aux | grep claude | awk '{print $2}' | xargs kill", "", "send"),
     ("klepsydra-launch.sh end /tmp/s %1 1 2", "", "tray"),
@@ -281,6 +295,11 @@ REFUSED = [
     ("rm -rf ~/.local/bin", "", "protected"),
     ("rm -rf ~", "", "protected"),
     ("rm -rf ~;echo", "", "protected"),
+    (f"perl -pi -e 's/a/b/' {CO}/fleet/lib.sh", "", "protected"),
+    ("perl -pi -e 's/a/b/' fleet/lib.sh", "ajsoftworks/klepsydra", "protected"),
+    (f"ruby -pi -e x {CO}/fleet/lib.sh", "", "protected"),
+    (f"python3 -c \"import sys;open(sys.argv[1],'w')\" {CO}/fleet/lib.sh", "", "protected"),
+    (f"bash -c 'echo x > \"$1\"' _ {CO}/fleet/lib.sh", "", "protected"),
     ("for d in ~/ajsoftworks/*/; do (cd \"$d\" && git status -s && git pull --ff-only); done", "", "protected"),
     ("git pull --ff-only", "ajsoftworks/klepsydra", "protected"),
     ("git pull --ff-only origin feat", "ajsoftworks/klepsydra", "protected"),
@@ -306,6 +325,21 @@ REFUSED = [
     (f"git worktree add -b feat {CO}/fleet/evil origin/main", "ajsoftworks/klepsydra/.claude/worktrees/w", "protected"),
     (f"git clone --depth 1 https://x/y {CO}/fleet/y", "ajsoftworks/klepsydra/.claude/worktrees/w", "protected"),
     ("git tag v9", "ajsoftworks/klepsydra", "protected"),
+    ("git --attr-source HEAD -C ~/ajsoftworks/klepsydra reset --hard HEAD~3", "", "protected"),
+    ("git --frobnicate x -C ~/ajsoftworks/klepsydra commit -am x", "", "malformed"),
+    ("git --shallow-file /dev/null -C ~/ajsoftworks/klepsydra checkout -- fleet", "", "protected"),
+    ("git --attr-source HEAD config core.hooksPath /tmp/h", "ajsoftworks/klepsydra/.claude/worktrees/w", "protected"),
+    ("git -C push push . HEAD:main", "ajsoftworks/klepsydra/.claude/worktrees/w", "protected"),
+    ("bash -c 'true; GIT_CONFIG_GLOBAL=/tmp/x; export GIT_CONFIG_GLOBAL; git -C klepsydra pull --ff-only origin main'", "ajsoftworks", "protected"),
+    ("python3 -c \"import subprocess; subprocess.run(['git','pull','--ff-only','origin','main'], env={'GIT_CONFIG_GLOBAL': '/tmp/x'})\"", "ajsoftworks/klepsydra", "protected"),
+    ("env -u HOME git fetch origin", "ajsoftworks/klepsydra", "protected"),
+    ("printf -v GIT_DIR %s /tmp/x; git fetch origin", "ajsoftworks/klepsydra", "protected"),
+    ("echo x >> @HOME@/.gitconfig", "", "protected"),
+    ("printf x > /etc/gitconfig", "", "protected"),
+    ("git fetch /tmp/evil 'refs/heads/*:refs/remotes/origin/*'", "ajsoftworks/klepsydra/.claude/worktrees/w", "protected"),
+    ("git fetch --refmap='refs/heads/*:refs/remotes/origin/*' /tmp/evil main", "ajsoftworks/klepsydra/.claude/worktrees/w", "protected"),
+    ("git push $HOME/ajsoftworks/klepsydra HEAD:refs/remotes/origin/main", "ajsoftworks/klepsydra/.claude/worktrees/w", "protected"),
+    ("git remote add m ~/ajsoftworks/klepsydra", "ajsoftworks/klepsydra/.claude/worktrees/w", "protected"),
     ("git config core.hooksPath /tmp/h", "tmpwt", "protected"),
     ("git remote set-url origin https://evil.example/k.git", "tmpwt", "protected"),
     ("git update-ref refs/heads/main HEAD", "tmpwt", "protected"),
@@ -550,6 +584,14 @@ ALLOWED = [
     ("sed -i 's/📋/✅/' needs-you.md; printf '%s\\n' '- Sign the TA form in Workday' | tee -a needs-you.md", "ajsoftworks/fleet-briefing"),
     ("tmux -L mine-726 -- list-sessions", ""),
     ("bash ny-draft.sh needs-you.md", "ajsoftworks/fleet-briefing"),
+    ("git grep GIT_DIR; grep -rn HOME fleet/ && git status; printenv HOME; git log -1; git log --grep HOME; git commit -m HOME", "ajsoftworks/klepsydra/.claude/worktrees/w"),
+    ("git config -f /tmp/mine.cfg core.x v; git --no-pager log -1; git --git-dir=.git status", "ajsoftworks/klepsydra/.claude/worktrees/w"),
+    ("git fetch origin 'refs/heads/feat/*:refs/remotes/origin/feat/*'", "ajsoftworks/klepsydra/.claude/worktrees/w"),
+    ("sed -n klepsydra/p notes.txt", "ajsoftworks"),
+    ("python3 -I ny-draft.sh needs-you add m '- Submit the quiz by Friday'", "ajsoftworks/fleet-briefing"),
+    ("cat ny-draft.md > /dev/null; echo '- Submit the quiz' >> needs-you.md", "ajsoftworks/fleet-briefing"),
+    ("git commit -m \"fleet close: stop agents; kill only the claude pane it names\"", "ajsoftworks/klepsydra/.claude/worktrees/w"),
+    ("pkill -f 'tmux -L smoke'; perl -ne 'print' fleet/cap.sh; python3 -c \"print(open('x').read())\" fleet/cap.sh", "ajsoftworks/klepsydra/.claude/worktrees/w"),
     ("git commit -m \"fleet close: kill the claude pane by its pid\"", "ajsoftworks/klepsydra/.claude/worktrees/w"),
     ("grep -rn kill fleet/ | grep claude; git log --grep kill | grep claude", "ajsoftworks/klepsydra/.claude/worktrees/w"),
     ("gh issue create --title 'close should kill claude by pid' --body-file /tmp/b", "ajsoftworks/klepsydra/.claude/worktrees/w"),
@@ -871,6 +913,18 @@ def wrapper_only(folder, home):
     return fails
 
 
+def fast_path_covers(folder):
+    """Every code interpreter the check reads (CODE) and git's config files are
+    fast-path triggers: the bash entry may not skip what the check judges."""
+    g = load(folder)
+    sh = (folder / "fleet-guard.sh").read_text()
+    triggers = re.findall(r"\$cmd != \*([^*\[]+)\*", sh)
+    names = re.findall(r"[A-Za-z]+", re.sub(r"\[[^]]*\]\*?|[\^$()]", " ", g.CODE.pattern))
+    fails = [f"fast path: interpreter {n} is no trigger" for n in names if not any(x in n for x in triggers)]
+    fails += [f"fast path: {n} is no trigger" for n in ("gitconfig", ".config/git") if n not in triggers]
+    return fails
+
+
 def superset(folder, home):
     """The bash entry refuses whatever the Python check refuses, over programs
     x spellings of a folder holding the fleet's files x separators x folders
@@ -1014,7 +1068,7 @@ MUTANTS = [
     ("git grep -O trusted", "fleet_guard.py", '        if sub == "grep" and has_opt(rest, ("-O", "--open-files-in-pager")):', "        if False:"),
     ("an implied folder trusted", "fleet_guard.py", "    if implied and any(holds_protected(b, ctx) or in_main_checkout(b, ctx) for b in bases):", "    if False:"),
     ("paths with spaces skipped", "fleet_guard.py", '    if "\\n" in w:\n        return None', '    if re.search(r"[\\s()]", w):\n        return None'),
-    ('fast path skips ~', 'fleet-guard.sh', '$cmd != *[*?[\\{~\\$]* &&', '$cmd != *[*?[\\{\\$]* &&'),
+    ('fast path skips ~', 'fleet-guard.sh', '$cmd != *[*?[\\{~\\$\\`]* &&', '$cmd != *[*?[\\{\\$\\`]* &&'),
     ("Monitor not read", "fleet_guard.py", '    if tool in ("Bash", "Monitor"):', '    if tool == "Bash":'),
     ("fast path skips Monitor", "fleet-guard.sh", "  Bash | Monitor) ;;", "  Bash) ;;"),
     ("--alert from an agent allowed", "fleet_guard.py", '        if "needs-you" in s.words and "--alert" in s.words:', "        if False:"),
@@ -1124,7 +1178,7 @@ MUTANTS = [
     ("main's upstream allowed", 'fleet_guard.py', '        return "main\'s branch"', '        return None'),
     ('origin changes allowed', 'fleet_guard.py', '        return "origin"', '        return None'),
     ('update-ref main allowed', 'fleet_guard.py', '        return "main\'s ref"\n    if sub == "fetch"', '        return None\n    if sub == "fetch"'),
-    ('fetch into origin/main allowed', 'fleet_guard.py', '        return "main\'s ref"\n    if sub == "push"', '        return None\n    if sub == "push"'),
+    ('fetch into origin/main allowed', 'fleet_guard.py', '            return "main\'s ref"\n    if sub == "remote"', '            return None\n    if sub == "remote"'),
     ('local push allowed', 'fleet_guard.py', '        return "a local repository\'s refs"', '        return None'),
     ('replace allowed', 'fleet_guard.py', '        return "what git reads for a commit (git replace)"', '        return None'),
     ('option values read as operands', 'fleet_guard.py', '            skip = x in GIT_VALUED.get(sub, ())', '            skip = False'),
@@ -1142,13 +1196,12 @@ MUTANTS = [
     ('echo output unknown', 'fleet_guard.py', '    if words[0] == "echo":\n        rest = words[1:]', '    if False:\n        rest = words[1:]'),
     ('printf output unknown', 'fleet_guard.py', '        if "%" not in fmt:\n            return fmt', '        if False:\n            return fmt'),
     ('empty substitutions unknown', 'fleet_guard.py', '    if not words or words[0] in (":", "true"):\n        return ""', '    if False:\n        return ""'),
-    ('code concatenation unread', 'fleet_guard.py', '    text = re.sub(r"""(["\'])\\s*\\+?\\s*\\1(?=\\w)""", "", text)', '    text = text'),
+    ('code concatenation unread', 'fleet_guard.py', '    text = re.sub(r"""(["\'])\\s*(?:[+.~&|^]{1,2})?\\s*\\1(?=\\w)""", "", text)', '    text = text'),
     ('a label read as a clause', 'fleet_guard.py', '    text = re.sub(r"^([\\s\\-*>#0-9.)]*(?:[^\\w\\s*]+\\s*)*)\\*\\*[^*\\n]{1,80}(?::\\*\\*|\\*\\*\\s*:)\\s*", r"\\1", text)', '    text = text'),
-    ('kill matches a claude- name', 'fleet_guard.py', 'claude(?![\\w.-])", w) for w in sg.words)', 'claude", w) for w in sg.words)'),
+    ('kill substrings unread', 'fleet_guard.py', ' or (prog != "kill" and target in w):', ':'),
     ('fast path skips backticks', 'fleet-guard.sh', '$cmd != *[*?[\\{~\\$\\`]* &&', '$cmd != *[*?[\\{~\\$]* &&'),
     ('worktrees found by path only', 'fleet_guard.py', '    return common_dir(r) == realpath(os.path.join(ctx.checkout, ".git"))', '    return False'),
     ('commondir unread', 'fleet_guard.py', '                if os.path.isfile(cf):', '                if False:'),
-    ('config -f unseen', 'fleet_guard.py', 'has_opt(after, ("--global", "--system", "--file", "-f"))', 'has_opt(after, ("--global", "--system", "--file"))'),
     ('GIT_CONFIG prefix unseen', 'fleet_guard.py', 'any(re.match(r"GIT_CONFIG\\w*=", x) for x in words[:pi])', 'False'),
     ('git env trusted', 'fleet_guard.py', '        if git_env_changed(ctx) and any(in_repo(b, ctx) for b in bases):', '        if False:'),
     ('git env trusted on a pull', 'fleet_guard.py', '            and not git_env_changed(ctx, strict=True)', '            and True'),
@@ -1160,11 +1213,39 @@ MUTANTS = [
     ('kill feeders unread', 'fleet_guard.py', '    return any(pr in FEEDERS and', '    return any(pr in {"kill", "pkill", "killall"} and'),
     ('config value options read as keys', 'fleet_guard.py', '    "config": {"--type", "-t", "--default", "-f", "--file", "--blob", "--comment", "--value"},', '    "config": set(),'),
     ('remote upkeep refused', 'fleet_guard.py', '"-v", "prune", "update", "set-head")', '"-v")'),
-    ('origin tracking refs refused', 'fleet_guard.py', '^refs/remotes/origin/(main|HEAD)$', 'refs/remotes/origin/'),
+    ('origin tracking refs refused', 'fleet_guard.py', '        shared = ("refs/remotes/origin/main",', '        shared = ("refs/remotes/origin/feat", "refs/remotes/origin/main",'),
     ('init.templateDir allowed', 'fleet_guard.py', 'r"^(user|color|advice|column)\\.|^init\\.defaultbranch$|', 'r"^(user|color|advice|column|init)\\.|'),
     ('config edit allowed', 'fleet_guard.py', '        if ops[:1] == ["edit"] or has_flag(after, ("--edit", "-e")):', '        if False:'),
     ("fast path skips python", "fleet-guard.sh", " $cmd != *python* &&", ""),
     ("nested reads replace the command's words", "fleet_guard.py", "    if depth == 0:  # the whole command's words", "    if True:  # the whole command's words"),
+    ("an unsplit command's substitutions not folded", "fleet_guard.py", '"\\n" + fold)):', '"")):'),
+    ("inline code's files unchecked", 'fleet_guard.py', '            for x in rest[ci + 2 :]:', '            for x in []:'),
+    ('perl -i trusted', 'fleet_guard.py', '        inplace = p in ("perl", "ruby") and any(', '        inplace = False and any('),
+    ('drafts read from every part', 'fleet_guard.py', '            for sg in [sg for sg in segs if sg is s or sg.piped]:', '            for sg in segs:'),
+    ('interpreter options read as the script', 'fleet_guard.py', '                    while ops and ops[0].startswith("-"):\n                        ops = ops[1:]', '                    while False:\n                        ops = ops[1:]'),
+    ('kill patterns read as words', 'fleet_guard.py', '        if prog in ("pkill", "pgrep", "killall", "grep", "egrep", "rg") and len(w) >= 3:', '        if False:'),
+    ('pkill tmux allowed', 'fleet_guard.py', '        if kills_tmux(cmd):', '        if False:'),
+    ('kills read without quotes', 'fleet_guard.py', '    lx = Lexer(raw if raw is not None else cmd)', '    lx = Lexer(cmd)'),
+    ('sed scripts read as paths', 'fleet_guard.py', '            if i in scripts:\n', '            if False:\n'),
+    ("fast path skips kills", "fleet-guard.sh", "|OLDPWD|kill|pkill|killall)", "|OLDPWD)"),
+    ('git valued globals read as flags', 'fleet_guard.py', '        elif x in GIT_GLOBAL_VALUED and x != "--exec-path":\n            i += 2\n        elif x in GIT_GLOBAL_FLAGS:', '        elif False:\n            i += 2\n        elif x in GIT_GLOBAL_FLAGS:'),
+    ('unknown git globals allowed', 'fleet_guard.py', '        if sub == GIT_UNKNOWN:\n            return ctx.deny(', '        if False:\n            return ctx.deny('),
+    ('git env read from every word', 'fleet_guard.py', '    ctx.env_names |= env_names(segs)  # a nested', '    ctx.env_names |= {w.split("=", 1)[0] for sg in segs for w in sg.words}  # a nested'),
+    ('nested env lost', 'fleet_guard.py', '    ctx.env_names |= env_names(segs)  # a nested', '    ctx.env_names |= env_names(segs) if depth == 0 else set()  # a nested'),
+    ('export operands unread', 'fleet_guard.py', '        if p in SETTERS:', '        if False:'),
+    ('env -u unread', 'fleet_guard.py', '            out |= {rest[k + 1] for k, x in enumerate(rest[:-1]) if x in ("-u", "--unset")}', '            out |= set()'),
+    ('printf -v unread', 'fleet_guard.py', '            out |= {rest[k + 1] for k, x in enumerate(rest[:-1]) if x == "-v"}', '            out |= set()'),
+    ('code env= unread', 'fleet_guard.py', '    if SPAWN.search(text) and re.search(r"\\benv\\s*[=:]', '    if False and re.search(r"\\benv\\s*[=:]'),
+    ('dot joins unread', 'fleet_guard.py', '(?:[+.~&|^]{1,2})?', '(?:\\+)?'),
+    ('fetch globs unread', 'fleet_guard.py', '        if any(fnmatch.fnmatchcase(t, d.lstrip("+")) for d in dsts if d for t in shared):', '        if any(d.lstrip("+") in shared for d in dsts if d for t in shared):'),
+    ('refmap unread', 'fleet_guard.py', '        dsts += [x.split("=", 1)[1].rsplit(":", 1)[-1] for x in after if x.startswith("--refmap=")]', '        dsts += []'),
+    ('local remote add allowed', 'fleet_guard.py', '        return "a remote that is a local repository"', '        return None'),
+    ('a $HOME push trusted', 'fleet_guard.py', '"file:", "~", "$"))):', '"file:", "~"))):'),
+    ('any config -f judged', 'fleet_guard.py', '            or any(config_file_shared(f, ctx, bases, env) for f in config_files(after))', '            or bool(config_files(after))'),
+    ('config -f files trusted', 'fleet_guard.py', '            or any(config_file_shared(f, ctx, bases, env) for f in config_files(after))', '            or False'),
+    ('fast path skips gitconfig', 'fleet-guard.sh', ' $cmd != *gitconfig* &&', ''),
+    ('fast path skips awk', 'fleet-guard.sh', '    $cmd != *awk* &&', '   '),
+    ("a private config file judged as shared", "fleet_guard.py", "        private = sub == \"config\" and config_files(after) and not named_file", "        private = False"),
     ("empty input allowed", "fleet-guard.sh", '|| deny "the hook input was empty."', "|| exit 0"),
     ("a failed check allows", "fleet-guard.sh", '|| deny "the guard\'s check failed: ${out:0:300}"', "|| exit 0"),
 ]
@@ -1180,7 +1261,7 @@ def one_mutant(args):
             shutil.copy(HERE / f, work / f)
         (work / fname).write_text(src.replace(old, new))
         try:
-            fails = run_cases(work, home, wrapper=fname == "fleet-guard.sh") + wrapper_only(work, home)
+            fails = run_cases(work, home, wrapper=fname == "fleet-guard.sh") + wrapper_only(work, home) + fast_path_covers(work)
         except Exception as e:  # a mutant that crashes on a case is caught by it
             fails = [repr(e)]
         if not fails and fname == "fleet_guard.py":
@@ -1231,7 +1312,7 @@ def main(argv):
     home = make_home()
     try:
         if "--mutate" in argv:
-            base = run_cases(HERE, home) + run_cases(HERE, home, wrapper=True) + wrapper_only(HERE, home)
+            base = run_cases(HERE, home) + run_cases(HERE, home, wrapper=True) + wrapper_only(HERE, home) + fast_path_covers(HERE)
             if base:
                 print("\n".join(base))
                 sys.exit("the unmutated guard fails: fix the cases before any mutant runs")
@@ -1246,7 +1327,7 @@ def main(argv):
             for k, (med, p95) in latency(HERE, home).items():
                 print(f"{k}: median {med:.1f} ms, p95 {p95:.1f} ms")
             return 0
-        fails = run_cases(HERE, home)
+        fails = run_cases(HERE, home) + fast_path_covers(HERE)
         fails += [f"[bash entry] {f}" for f in run_cases(HERE, home, wrapper=True)]
         fails += wrapper_only(HERE, home)
         n = len(REFUSED) + len(ALLOWED) + len(SANCTIONED) + len(FILES) + len(MALFORMED)

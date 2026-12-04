@@ -558,6 +558,7 @@ class Ctx:
         self.findings = []
         self.seen = [self.cwd]  # every folder a command has been in (for $OLDPWD, ~-)
         self.all_words = []  # every word of the command being read (xargs's input may be any)
+        self.env_names = set()  # every variable the command sets or unsets, nested shells too
         self.filled = {}  # NAME -> the words of the $(...) that filled it
         self.functions = set()  # functions the command defines
 
@@ -665,17 +666,42 @@ def git_operands(sub, after):
     return out
 
 
-def git_sub(rest):
+# git's global options (git.c): those that take the next word as their value,
+# and those that take none. Any other before the subcommand is unknown.
+GIT_GLOBAL_VALUED = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source",
+                     "--shallow-file", "--super-prefix", "--exec-path", "--list-cmds"}  # fmt: skip
+GIT_GLOBAL_FLAGS = {"-v", "--version", "-h", "--help", "--html-path", "--man-path", "--info-path", "-p",
+                    "--paginate", "-P", "--no-pager", "--no-replace-objects", "--no-lazy-fetch",
+                    "--no-optional-locks", "--no-advice", "--bare", "--literal-pathspecs", "--glob-pathspecs",
+                    "--noglob-pathspecs", "--icase-pathspecs", "--exec-path"}  # fmt: skip
+GIT_UNKNOWN = "?unknown-global-option"
+
+
+def git_split(rest):
+    """The index of git's subcommand in REST (len(REST) when there is none),
+    reading git's global options as git.c does; None when one is unknown."""
     i = 0
     while i < len(rest):
         x = rest[i]
-        if x in ("-C", "-c", "--git-dir", "--work-tree", "--namespace"):
+        if not x.startswith("-"):
+            return i
+        key = x.split("=", 1)[0]
+        if "=" in x and key in GIT_GLOBAL_VALUED:
+            i += 1
+        elif x in GIT_GLOBAL_VALUED and x != "--exec-path":
             i += 2
-        elif x.startswith("-"):
+        elif x in GIT_GLOBAL_FLAGS:
             i += 1
         else:
-            return x
-    return ""
+            return None
+    return len(rest)
+
+
+def git_sub(rest):
+    i = git_split(rest)
+    if i is None:
+        return GIT_UNKNOWN
+    return rest[i] if i < len(rest) else ""
 
 
 # git pull options that keep it a fast, non-interactive update from main.
@@ -828,18 +854,19 @@ def git_bases(rest, prefix, bases, ctx, env):
     add theirs. A folder named by an expansion the command does not fix ($d
     from a loop, xargs's {}) is unknown, and counts as the main checkout."""
     cur, extra, i = list(bases), [], 0
-    while i < len(rest):
+    end = git_split(rest)
+    if end is None:
+        return [UNKNOWN_DIR]  # an option the guard does not know may hide a -C
+    while i < end:
         x = rest[i]
         if x == "-C" and i + 1 < len(rest):
             v = expand_home(rest[i + 1], ctx, env)
             cur = [resolve_dir(b, v) for b in cur]  # an unknown one stays UNKNOWN_DIR
             i += 2
-        elif x in ("-c", "--git-dir", "--work-tree", "--namespace"):
+        elif x in GIT_GLOBAL_VALUED and x != "--exec-path":
             i += 2
-        elif x.startswith("-"):
-            i += 1
         else:
-            break  # the subcommand: what follows is its own
+            i += 1
     for d in git_dirs(rest, prefix, env):
         d = expand_home(d, ctx, env)
         if not re.fullmatch(r"[^${}*?\[]+", d):
@@ -934,7 +961,11 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         segs = []
         norm = re.sub(r"\\\n", "", cmd)
         norm = re.sub(r"\$'((?:[^'\\]|\\.)*)'?", lambda m: decode_ansi(m.group(1)) or m.group(1), norm)
-        for piece in re.split(r"[;&|()\n`]+|\$\(", re.sub(r"['\"\\]", "", norm)):
+        # Substitutions that print their own words are folded in, as where the
+        # command splits (c``laude, $(echo cl)aude), beside the text as written.
+        fold = re.sub(r"`\s*(?::|true)?\s*`|\$\(\s*(?::|true)?\s*\)", "", norm)
+        fold = re.sub(r"`\s*(?:echo|printf)\s+([^`;|&()]*?)\s*`|\$\(\s*(?:echo|printf)\s+([^`;|&()]*?)\s*\)", lambda m: m.group(1) or m.group(2) or "", fold)
+        for piece in re.split(r"[;&|()\n`]+|\$\(", re.sub(r"['\"\\]", "", norm + "\n" + fold)):
             sg = Seg()
             sg.words = piece.split()
             segs.append(sg)
@@ -1071,6 +1102,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     ctx.functions |= set(re.findall(r"(?:^|[;&|\n{(]|\bfunction)\s*([A-Za-z_][\w.-]*)\s*\(\s*\)", cmd))
     if depth == 0:  # the whole command's words: a nested read (a value, a substitution) keeps them
         ctx.all_words = [w for sg in segs for w in sg.words + [t for _, t in sg.redirs] if not w.startswith("-")]
+    ctx.env_names |= env_names(segs)  # a nested shell's settings count for the git it runs
     names = protected_names(segs, ctx, where, env)
     if depth == 0:
         check_bash_needs_you(cmd, ctx, segs, where, env, lx.ok)
@@ -1180,7 +1212,9 @@ def check_code(text, ctx, bases, depth=0, env=None):
     # A cwd= the code passes is where its commands stand.
     bases = list(bases) + [os.path.normpath(os.path.join(bases[0] if bases else ctx.cwd, expand_home(c, ctx, env)))
                            for c in re.findall(r"""cwd\s*=\s*["']([^"'\n]+)["']""", text)]  # fmt: skip
-    text = re.sub(r"""(["'])\s*\+?\s*\1(?=\w)""", "", text)  # "cl"+"aude", "cl" "aude": one string
+    text = re.sub(r"""(["'])\s*(?:[+.~&|^]{1,2})?\s*\1(?=\w)""", "", text)  # "cl"+"aude", "cl"."aude", "cl" "aude"
+    if SPAWN.search(text) and re.search(r"\benv\s*[=:]|environ|putenv|ENV\[|Deno\.env", text):
+        ctx.env_names |= set(re.findall(r"\b(GIT_\w+|HOME|XDG_CONFIG_HOME)\b", text))
     if SPAWN.search(text):
         # An argv built before the call (cmd = ["claude", ...]; subprocess.run(cmd)).
         lits = re.findall(r"""["']([^"'\n]*)["']""", text)
@@ -1220,7 +1254,7 @@ def check_code(text, ctx, bases, depth=0, env=None):
 
 # claude options that take the next word as their value (claude --model -p is no -p).
 CLAUDE_VALUED = {
-    "--agent", "--agents", "--append-system-prompt", "--autocompact", "--debug-file", "--effort",
+    "--agent", "--agents", "--append-system-prompt", "--append-system-prompt-file", "--system-prompt-file", "--autocompact", "--debug-file", "--effort",
     "--environment", "--fallback-model", "--input-format", "--json-schema", "--max-budget-usd",
     "--model", "-n", "--name", "--output-format", "--permission-mode", "--permission-prompts",
     "--permission-prompt-tool", "--plugin-dir", "--plugin-url", "--remote-control-session-name-prefix",
@@ -1559,8 +1593,18 @@ def protected_names(segs, ctx, where, env):
         prog = effective_program(s.words, pi) if pi < len(s.words) else ""
         if prog in RUNNERS or CODE.match(prog):
             ran |= {i + 1 for i, x in enumerate(s.words[pi + 1 :], pi + 1) if x in ("-c", "-e", "--eval")}
+        scripts = set()
+        if prog == "sed":
+            scripts = {i + 1 for i, x in enumerate(s.words[pi + 1 :], pi + 1) if x in ("-e", "--expression")}
+            if not scripts and not has_opt(s.words[pi + 1 :], ("-f", "--file")):
+                scripts = {next((i for i, x in enumerate(s.words[pi + 1 :], pi + 1) if not x.startswith("-")), -1)}
         for i, w in enumerate(s.words + [t for _, t in s.redirs]):
-            if i not in ran:
+            if i in scripts:
+                for f in re.findall(r"(?:^|[\s;{}/!$0-9])[wW]\s*([^\s;{}]+)", w):
+                    hit = protected_word(f, ctx, where.get(id(s), [ctx.cwd]), env, False)
+                    if hit:
+                        out[(id(s), i)] = hit
+            elif i not in ran:
                 hit = protected_word(w, ctx, where.get(id(s), [ctx.cwd]), env, i in s.glob_words or i >= len(s.words), target=i >= len(s.words))
                 if not hit and pi < len(s.words) and base(s.words[pi]) == "sed" and i > pi:
                     # A sed script's w command writes the file named after it (1wFILE, s/a/b/w FILE).
@@ -1620,10 +1664,37 @@ GIT_ENV = re.compile(
 
 def git_env_changed(ctx, strict=False):
     """Whether the command sets or unsets a variable that moves git's repo,
-    config, refs or hooks, in any form (a prefix, env, export, declare, read,
-    printf -v, unset): STRICT, any GIT_* at all (the sanctioned pull)."""
-    rx = re.compile(r"^GIT_\w*(=|$)|^(HOME|XDG_CONFIG_HOME)(=|$)") if strict else GIT_ENV
-    return any(rx.match(w.split(" ", 1)[0]) for w in ctx.all_words)
+    config, refs or hooks (ctx.env_names: a prefix, env, export, declare,
+    read, printf -v, unset, code's env=): STRICT, any GIT_* at all (the
+    sanctioned pull)."""
+    rx = re.compile(r"^GIT_\w*$|^(HOME|XDG_CONFIG_HOME)$") if strict else GIT_ENV
+    return any(rx.match(n) for n in ctx.env_names)
+
+
+SETTERS = {"export", "declare", "typeset", "local", "readonly", "unset", "read"}
+
+
+def env_names(segs):
+    """The variable names SEGS set or unset where bash does: an assignment
+    before a program, env's NAME=VALUE and -u NAME, the operands of export,
+    declare, local, readonly, unset and read, and printf -v NAME."""
+    out = set()
+    for sg in segs:
+        w = sg.words
+        pi = program_index(w)
+        out |= {x.split("=", 1)[0] for x in w[:pi] if ASSIGN.match(x)}
+        if pi >= len(w):
+            continue
+        p, rest = base(w[pi]), w[pi + 1 :]
+        if p in SETTERS:
+            out |= {x.split("=", 1)[0] for x in rest if re.match(r"[A-Za-z_]\w*(=|$)", x)}
+        elif p == "env":
+            out |= {x.split("=", 1)[0] for x in rest if ASSIGN.match(x)}
+            out |= {rest[k + 1] for k, x in enumerate(rest[:-1]) if x in ("-u", "--unset")}
+            out |= {x.split("=", 1)[1] for x in rest if x.startswith("--unset=")}
+        elif p == "printf":
+            out |= {rest[k + 1] for k, x in enumerate(rest[:-1]) if x == "-v"}
+    return out
 
 
 def common_dir(folder):
@@ -1673,6 +1744,24 @@ CONFIG_OK = re.compile(
 )
 
 
+def config_files(after):
+    """The files git config -f / --file names (any form)."""
+    out = [after[k + 1] for k, x in enumerate(after[:-1]) if x in ("-f", "--file")]
+    out += [x.split("=", 1)[1] for x in after if x.startswith("--file=")]
+    out += [x[2:] for x in after if x.startswith("-f") and len(x) > 2 and not x.startswith("--")]
+    return out
+
+
+def config_file_shared(f, ctx, bases, env):
+    """Whether config file F may be one git reads for the klepsydra repository
+    or for every repository: its own config, git's own config files, or a
+    path the guard cannot resolve."""
+    for c in candidates(f, ctx, bases, env, False) or [f]:
+        if "$" in c or protected_path(c, ctx) or re.search(r"(^|/)\.git(/worktrees/[^/]+)?/config(\.worktree)?$|/\.?gitconfig$|/\.config/git/", c):
+            return True
+    return False
+
+
 def shared_git_write(sub, after):
     """What git SUB with AFTER changes of the state every worktree of a repo
     shares (config, origin, main's ref, replace refs), or None."""
@@ -1693,9 +1782,16 @@ def shared_git_write(sub, after):
         return "origin"
     if sub == "update-ref" and ("--stdin" in after or any(re.search(r"(^|/)main$|^refs/remotes/origin/", x) for x in ops)):
         return "main's ref"
-    if sub == "fetch" and any(":" in x and re.search(r"(^|/)main$|^refs/remotes/origin/(main|HEAD)$", x.rsplit(":", 1)[1]) for x in ops):
-        return "main's ref"
-    if sub == "push" and ops and (ops[0] == "." or ops[0].startswith(("/", "../", "./", "file:", "~"))):
+    if sub == "fetch":
+        dsts = [x.rsplit(":", 1)[1] for x in ops if ":" in x]
+        dsts += [x.split("=", 1)[1].rsplit(":", 1)[-1] for x in after if x.startswith("--refmap=")]
+        dsts += [after[k + 1].rsplit(":", 1)[-1] for k, x in enumerate(after[:-1]) if x == "--refmap"]
+        shared = ("refs/remotes/origin/main", "refs/remotes/origin/HEAD", "refs/heads/main", "main")
+        if any(fnmatch.fnmatchcase(t, d.lstrip("+")) for d in dsts if d for t in shared):
+            return "main's ref"
+    if sub == "remote" and ops[:1] == ["add"] and len(ops) >= 3 and ops[2].startswith(("/", "../", "./", "file:", "~", "$", ".")):
+        return "a remote that is a local repository"
+    if sub == "push" and ops and (ops[0] == "." or ops[0].startswith(("/", "../", "./", "file:", "~", "$"))):
         return "a local repository's refs"
     # git refuses to move a branch another worktree has checked out, for every
     # ref writer; only its overrides of that check reach main.
@@ -1730,13 +1826,20 @@ def check_protected(s, pi, ctx, names, bases, env, real=True):
     rest = words[pi + 1 :]
     if p == "git":
         sub = git_sub(rest)
-        after = rest[rest.index(sub) + 1 :] if sub in rest else []
+        if sub == GIT_UNKNOWN:
+            return ctx.deny(
+                "malformed",
+                "this git command has a global option before its subcommand that the guard does not know, which "
+                "may hide a -C or the subcommand. Write the option with = (--opt=value) or leave it out.",
+            )
+        gi = git_split(rest)
+        after = rest[gi + 1 :]
         bases = git_bases(rest, words[:pi], getattr(s, "before_c", None) or bases, ctx, env)
         # Only main reaches the main checkout: `git pull --ff-only origin main`,
         # named in full (an upstream or a bare pull reads config a worktree can
         # change), with no -c, --git-dir or GIT_* setting; git stash list and
         # show change nothing.
-        pre = rest[: rest.index(sub)] if sub in rest else rest
+        pre = rest[:gi]
         plain = all(x == "-C" or (k > 0 and pre[k - 1] == "-C") for k, x in enumerate(pre)) and not any(
             re.match(r"GIT_\w*=", x) for x in words[:pi]
         )
@@ -1756,8 +1859,15 @@ def check_protected(s, pi, ctx, names, bases, env, real=True):
                 "XDG_CONFIG_HOME and the like), which can point the klepsydra repository's git at other config, "
                 "refs or hooks. Run git without them.",
             )
-        named_file = sub == "config" and (has_opt(after, ("--global", "--system", "--file", "-f")) or any(re.match(r"GIT_CONFIG\w*=", x) for x in words[:pi]))
-        if any(in_repo(b, ctx) for b in bases) or named_file:
+        named_file = sub == "config" and (
+            has_opt(after, ("--global", "--system"))
+            or any(re.match(r"GIT_CONFIG\w*=", x) for x in words[:pi])
+            or any(config_file_shared(f, ctx, bases, env) for f in config_files(after))
+        )
+        # git config -f FILE writes FILE alone: a file git does not read for
+        # this repository is no shared state.
+        private = sub == "config" and config_files(after) and not named_file
+        if (any(in_repo(b, ctx) for b in bases) and not private) or named_file:
             why = shared_git_write(sub, after)
             if why:
                 return ctx.deny(
@@ -1795,7 +1905,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True):
         # Their checkout rule is above; their words are refs and folders, and the
         # only files they write by name are --output ones.
         outs = [x.split("=", 1)[1] for x in rest if x.startswith(("--output=", "--output-directory="))]
-        gops = git_operands(git_sub(rest), rest[rest.index(git_sub(rest)) + 1 :]) if p == "git" and git_sub(rest) in rest else []
+        gops = git_operands(git_sub(rest), rest[git_split(rest) + 1 :]) if p == "git" and git_split(rest) is not None else []
         if p == "git" and git_sub(rest) == "worktree" and gops[:1] == ["add"]:
             outs += gops[1:2]  # the folder it makes
         if p == "git" and git_sub(rest) == "worktree" and gops[:1] == ["move"]:
@@ -1810,6 +1920,17 @@ def check_protected(s, pi, ctx, names, bases, env, real=True):
             if hit:
                 return deny_protected(ctx, hit)
         return None
+    if (p in RUNNERS or CODE.match(p)) and any(x in ("-c", "-e", "--eval") or re.fullmatch(r"-[a-zA-Z]*[ce]", x) for x in rest):
+        # Code given inline may write the files named after it: in place (perl
+        # and ruby -i), or by code that writes (open(..., 'w'), > "$1").
+        ci = next(k for k, x in enumerate(rest) if x in ("-c", "-e", "--eval") or re.fullmatch(r"-[a-zA-Z]*[ce]", x))
+        code = rest[ci + 1] if ci + 1 < len(rest) else ""
+        inplace = p in ("perl", "ruby") and any(re.fullmatch(r"-[a-zA-Z]*i\S*", x) for x in rest)
+        if inplace or WRITES.search(code) or re.search(r">|\b(sed\s+-i|tee|cp|mv|rm|install|truncate|dd)\b", code):
+            for x in rest[ci + 2 :]:
+                hit = None if x.startswith("-") else protected_word(x, ctx, bases, env, False, target=True)
+                if hit:
+                    return deny_protected(ctx, hit)
     if sanctioned(p, rest, words, pi, ctx, bases, env):
         return None  # the fleet's own commands, a script run, a shell or interpreter given code
     if UNKNOWN_DIR in bases and real:
@@ -2191,11 +2312,13 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
                 continue
             # A draft the command copies in (cat, cp, mv, install, sort -o, a <
             # redirect): the lines of every text file it names, programs apart.
-            for sg in segs:
+            for sg in [sg for sg in segs if sg is s or sg.piped]:
                 gi = program_index(sg.words)
                 ops = sg.words[gi + 1 :]
                 gp = base(sg.words[gi]) if gi < len(sg.words) else ""
-                if (CODE.match(gp) or gp in ("bash", "sh", "dash", "zsh", "ksh", "fish", "source", ".")) and ops and not ops[0].startswith("-"):
+                if CODE.match(gp) or gp in ("bash", "sh", "dash", "zsh", "ksh", "fish", "source", "."):
+                    while ops and ops[0].startswith("-"):
+                        ops = ops[1:]
                     ops = ops[1:]  # the script it runs is no draft
                 names = ops + [x.split("=", 1)[1] for x in ops if "=" in x]
                 names += [t for op, t in sg.redirs if "<" in op and op not in ("<<", "<<-", "<<<")]
@@ -2231,14 +2354,32 @@ FEEDERS = {"pgrep", "pidof", "ps", "pkill", "killall", "kill", "xargs", "grep", 
            "tail", "sed", "fuser", "lsof", "tr", "sort"}  # fmt: skip
 
 
-def kills_claude(cmd):
+def names_target(prog, words, target):
+    """Whether a kill-side program's words name TARGET: the word itself, or a
+    pkill/pgrep/killall/grep pattern that matches four or more of its letters."""
+    for w in words:
+        if w.startswith("-"):
+            continue
+        if re.search(r"(?<![.\w-])" + target + r"(?![.\w])", w) or (prog != "kill" and target in w):
+            return True
+        if prog in ("pkill", "pgrep", "killall", "grep", "egrep", "rg") and len(w) >= 3:
+            try:
+                m = re.search(w, target)
+            except re.error:
+                m = None
+            if m and len(m.group(0)) >= min(4, len(target)):
+                return True
+    return False
+
+
+def kills_claude(cmd, raw=None):
     """A command that runs kill, pkill or killall (itself or through xargs)
     with Claude Code named by it or by what feeds it (pgrep claude | xargs
     kill, kill $(pgrep claude), a loop over them): it skips fleet close's
     checks. A kill written as text (a commit message, a grep) is none."""
     if not KILLERS.search(cmd):
         return False
-    lx = Lexer(cmd)
+    lx = Lexer(raw if raw is not None else cmd)
     lx.run()
     if not lx.ok:
         return bool(re.search(r"(?<![.\w-])claude(?![\w.-])", cmd))
@@ -2248,7 +2389,22 @@ def kills_claude(cmd):
         progs.append(base(sg.words[effective_index(sg.words, pi)]) if pi < len(sg.words) else "")
     if not any(pr in ("kill", "pkill", "killall") or (pr == "xargs" and "kill" in sg.words) for pr, sg in zip(progs, lx.segs)):
         return False
-    return any(pr in FEEDERS and any(re.search(r"(?<![.\w-])claude(?![\w.-])", w) for w in sg.words) for pr, sg in zip(progs, lx.segs))
+    return any(pr in FEEDERS and names_target(pr, sg.words, "claude") for pr, sg in zip(progs, lx.segs))
+
+
+def kills_tmux(cmd):
+    """A kill, pkill or killall run on tmux itself: it ends the fleet's tmux
+    server and every agent pane in it (as tmux kill-server would)."""
+    if not KILLERS.search(cmd):
+        return False
+    lx = Lexer(cmd)
+    lx.run()
+    for sg in lx.segs:
+        pi = program_index(sg.words)
+        pr = base(sg.words[effective_index(sg.words, pi)]) if pi < len(sg.words) else ""
+        if pr in ("pkill", "killall") and names_target(pr, sg.words[pi + 1 :], "tmux") and not re.search(r"-L\s+\S", " ".join(sg.words)):
+            return True
+    return False
 
 
 def decide(payload, ctx_home=None):
@@ -2270,7 +2426,9 @@ def decide(payload, ctx_home=None):
         cmd = ti.get("command")
         if not isinstance(cmd, str):
             return None if tool == "Monitor" and "ws" in ti else ("malformed", f"the {tool} call has no command string.")
-        if kills_claude(re.sub(r"[\\'\"]", "", cmd)):
+        if kills_tmux(cmd):
+            ctx.deny("send", "this kills the tmux server the fleet's agents run in. Close one agent with: fleet close NAME.")
+        if kills_claude(re.sub(r"[\\'\"]", "", cmd), raw=cmd):
             ctx.deny(
                 "send",
                 "this kills Claude Code processes, the fleet's agents, past fleet close's checks. Close a finished "

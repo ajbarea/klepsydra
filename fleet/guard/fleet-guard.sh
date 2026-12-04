@@ -22,7 +22,7 @@ deny() { # REASON: a deny the hook output schema accepts, built without jq
 IFS= read -r -d '' payload || [[ -n $payload ]] || deny "the hook input was empty."
 # The tool and, for Bash, the command as JSON text. A value with an escape the
 # check below cannot see through (\u....) goes to the full check.
-[[ $payload =~ \"tool_name\":[[:space:]]*\"([A-Za-z]+)\" ]] || deny "the hook input names no tool."
+[[ $payload =~ \"tool_name\":[[:space:]]*\"([^\"\\]+)\" ]] || deny "the hook input names no tool."
 tool=${BASH_REMATCH[1]}
 case $tool in
   Bash | Monitor) ;; # Monitor runs a shell command too
@@ -44,11 +44,13 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
   # escaped backslash: cla\<newline>ude is claude); a . or .. path or a bare /
   # or /home; and a call standing where a relative path can name a protected
   # file (the checkout, the state folder, ~/.local/bin, ~/.claude).
-  words='(^|[^A-Za-z0-9_.-])(rm|rmdir|mv|cp|ln|chmod|chown|chgrp|rsync|tar|unzip|patch|install|find|truncate|shred|unlink|dd|xargs|parallel|cpio|git|t|popd|OLDPWD)([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_])cd[[:space:]]+-([^A-Za-z0-9_]|$)'
+  words='(^|[^A-Za-z0-9_.-])(rm|rmdir|mv|cp|ln|chmod|chown|chgrp|rsync|tar|unzip|patch|install|find|truncate|shred|unlink|dd|xargs|parallel|cpio|git|t|popd|OLDPWD|kill|pkill|killall)([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_])cd[[:space:]]+-([^A-Za-z0-9_]|$)'
   dots='(^|[^A-Za-z0-9_-])\.\.?([^A-Za-z0-9_]|$)'
   wide='(^|[[:space:];&|()<>])/(home(/[^/[:space:];&|()<>]*)?)?/?([[:space:];&|()<>]|$)'
   if [[ $cmd != *claude* && $cmd != *tmux* && $cmd != *send* && $cmd != *paste* &&
     $cmd != *respawn* && $cmd != *klepsydra* && $cmd != *python* && $cmd != *node* && $cmd != *perl* && $cmd != *ruby* &&
+    $cmd != *deno* && $cmd != *bun* && $cmd != *php* && $cmd != *lua* && $cmd != *tclsh* && $cmd != *Rscript* &&
+    $cmd != *awk* && $cmd != *gitconfig* && $cmd != *.config/git* &&
     $cmd != *needs-you* && $cmd != *.local* && $cmd != *[*?[\{~\$\`]* &&
     ! $cmd =~ $words && ! $cmd =~ $dots && ! $cmd =~ $wide &&
     $raw != *'\u'* && $raw != *"\\\\"* &&
