@@ -1728,11 +1728,18 @@ def check_tray(words, ctx):
             return
 
 
-WSL_WORD = re.compile(r"wsl(?:\.exe)?(?![\w.-])", re.I)
+# wsl.exe anywhere, bare wsl unless a Linux path names a folder of that name (/mnt/wsl).
+WSL_WORD = re.compile(r"(?<![\w.-])(?:(?<!/)wsl|wsl\.exe)(?![\w.\-/:\\])", re.I)
 WSL_SPLIT = re.compile(r"[\s,'\"@()\[\]{}]+")
 WSL_AS = re.compile(r"-u.*|--user(?:=.*)?|--system|--set-default-user(?:=.*)?")
 WSL_STOP = re.compile(r"-e|--exec|--|.*[;&|].*")
-DEFAULT_USER = re.compile(r"\bubuntu[\w.-]*\s+config\b[^;&|]*--default-user", re.I)
+DEFAULT_USER = re.compile(r"\bconfig\b[^;&|]*--default-user", re.I)
+# WSL's default user lives in HKCU\...\Lxss\{distro}\DefaultUid, writable without elevation.
+LXSS_WRITE = re.compile(
+    r"lxss.*?(\breg(?:\.exe)?\b|\b(?:set|new|remove|rename|move|copy|clear)-item(?:property)?\b|\b(?:sp|ni|ri|rp|rni|mi|cpi|clp)\b)"
+    r"|(\breg(?:\.exe)?\s+(?:add|delete|import|restore|load|copy)\b|-item(?:property)?\b).*?lxss",
+    re.I,
+)
 
 
 def check_wsl(words, ctx):
@@ -1742,7 +1749,15 @@ def check_wsl(words, ctx):
     Windows shells split it (a C:\\ path, %SystemRoot%, Start-Process
     -ArgumentList '...', an @(...) array), up to the command wsl runs."""
     text = " ".join(words)
-    hit = DEFAULT_USER.search(text)
+    hit = DEFAULT_USER.search(text) or (LXSS_WRITE.search(text) and not re.search(r"\breg(?:\.exe)?\s+query\b", text, re.I))
+    # Its own words (an argument may hold ; or |), then the raw text.
+    for i, w in enumerate(words):
+        if WSL_WORD.search(w) and WSL_WORD.search(w).end() == len(w):
+            for x in words[i + 1 :]:
+                if x in ("-e", "--exec", "--"):
+                    break
+                if WSL_AS.fullmatch(x):
+                    hit = True
     for m in WSL_WORD.finditer(text):
         for tok in WSL_SPLIT.split(text[m.end() :]):
             if WSL_STOP.fullmatch(tok):

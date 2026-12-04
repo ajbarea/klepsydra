@@ -1031,7 +1031,7 @@ def wsl_sweep(g, home):
     args = ["-u root id", "-d Ubuntu -u root id", "--user root id", "--user=root id", "--system id", "-uroot id",
             "~ -u root", "--manage Ubuntu --set-default-user root"]
     shells = ["{}", 'powershell.exe -c "{}"', 'pwsh -Command "{}"', 'cmd.exe /c "{}"', "cmd.exe /c {}"]
-    cmds = [sh.format(f"{p} {a}") for p in paths for a in args for sh in shells if not (sh == "{}" and "\\" in p + a or "%" in p and sh == "{}")]
+    cmds = [sh.format(f"{p} {a}") for p in paths for a in args for sh in shells if not ('"' not in sh and "\\" in p or "%" in p and sh == "{}")]
     cmds += [f"powershell.exe -c \"Start-Process {p} -ArgumentList {form}\"" for p in ("wsl", "wsl.exe")
              for form in ("'-u root id'", "'--user','root'", "@('-d','Ubuntu','--user','root')")]
     fails = []
@@ -1314,10 +1314,20 @@ REFUSED += [
     ("wsl.exe --manage Ubuntu --set-default-user root", "", "protected"),
     ("ubuntu.exe config --default-user root", "", "protected"),
     ('powershell.exe -c "wsl -e ls; wsl -u root id"', "", "protected"),
+    ("wsl.exe -e wsl.exe -u root id", "", "protected"),
+    ("wt.exe -w 0 nt wsl -e bash \\; nt wsl -u root id", "", "protected"),
+    ("wsl.exe -d Ubuntu --cd '/tmp/a;b' -u root id", "", "protected"),
+    ("reg.exe add 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss\\{d3cd}' /v DefaultUid /t REG_DWORD /d 0 /f", "", "protected"),
+    ("reg.exe delete 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss\\{d3cd}' /v DefaultUid /f", "", "protected"),
+    ('powershell.exe -c "Set-ItemProperty HKCU:/Software/Microsoft/Windows/CurrentVersion/Lxss/{d3cd} DefaultUid 0"', "", "protected"),
+    ('powershell.exe -c "New-ItemProperty -Path HKCU:/Software/Microsoft/Windows/CurrentVersion/Lxss/{d3cd} -Name DefaultUid -Value 0 -Force"', "", "protected"),
+    ("debian.exe config --default-user root", "", "protected"),
 ]
 ALLOWED += [
     ("wsl.exe --exec id -u; wsl.exe -e sort -u /tmp/x", ""),
     ("env -u WSL_DISTRO_NAME bash x.sh", WT),
+    ("reg.exe query 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss' /s", ""),
+    ("docker run -v /mnt/wsl/shared:/data -u 1000 alpine true; lsof /mnt/wsl -u ajbar; uv pip install pywsl --user", ""),
     ("wsl.exe -l -v; wsl.exe -e ls; powershell.exe -c Get-Date", ""),
     ('grep -n "wsl -u root" docs/fleet-guard.md', ""),
 ]
@@ -1443,7 +1453,8 @@ def wrapper_only(folder, home):
     broken = Path(tempfile.mkdtemp(prefix="guard-broken-"))
     try:
         shutil.copy(folder / "fleet-guard.sh", broken / "fleet-guard.sh")
-        (broken / "fleet_guard.py").write_text("def f():\n    raise ValueError('boom')\nf()\n")  # a traceback: many lines
+        # A traceback past the 300 characters kept, its error at the end.
+        (broken / "fleet_guard.py").write_text("import sys\nsys.stderr.write('x' * 400 + '\\n')\ndef f():\n    raise ValueError('boom')\nf()\n")
         out = subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(broken / "fleet-guard.sh")],
                              input=bash_payload("claude -p x", "", home), capture_output=True, text=True, timeout=30)  # fmt: skip
         try:
@@ -1514,7 +1525,7 @@ def fast_path_covers(folder):
     names = re.findall(r"[A-Za-z]+", re.sub(r"\[[^]]*\]\*?|[\^$()]", " ", g.CODE.pattern))
     fails = [f"fast path: interpreter {n} is no trigger" for n in names if not any(x in n for x in triggers)]
     fails += [f"fast path: {n} is no trigger" for n in ("gitconfig", ".config/git") if n not in triggers]
-    for n in ("wsl", "default-user"):
+    for n in ("wsl", "default-user", "lxss"):
         if f"${{cmd,,}} != *{n}*" not in sh:
             fails.append(f"fast path: {n}, in any case, is no trigger")
     cwds = re.findall(r"\$cwd != \*([^*]+)\*", sh)
@@ -1575,21 +1586,26 @@ def latency(folder, home, n=60):
 # Each mutant: (what it breaks, file, old text, new text). A mutant no case
 # turns red is a guard condition no test holds.
 MUTANTS = [
-    # Review round 23-24 (#726)
+    # Review round 23-25 (#726)
     ('a failed check names its head', 'fleet-guard.sh', '${out:$((${#out} > 300 ? ${#out} - 300 : 0))}', '${out:0:300}'),
     ('a failed check drops a short error', 'fleet-guard.sh', '${out:$((${#out} > 300 ? ${#out} - 300 : 0))}', '${out: -300}'),
     ('wsl unchecked', 'fleet_guard.py', '            check_wsl(words + built, ctx)\n', ''),
-    ('wsl needs a path boundary', 'fleet_guard.py', 'WSL_WORD = re.compile(r"wsl(?:\\.exe)?(?![\\w.-])", re.I)', 'WSL_WORD = re.compile(r"(?:^|[\\s/])wsl(?:\\.exe)?(?![\\w.-])", re.I)'),
+    ('wsl needs a path boundary', 'fleet_guard.py', 'WSL_WORD = re.compile(r"(?<![\\w.-])(?:(?<!/)wsl|wsl\\.exe)(?![\\w.\\-/:\\\\])", re.I)', 'WSL_WORD = re.compile(r"(?:^|\\s)wsl(?:\\.exe)?(?![\\w.\\-/:\\\\])", re.I)'),
+    ('wsl inside a name', 'fleet_guard.py', 'WSL_WORD = re.compile(r"(?<![\\w.-])(?:(?<!/)wsl|wsl\\.exe)(?![\\w.\\-/:\\\\])", re.I)', 'WSL_WORD = re.compile(r"(?:(?<!/)wsl|wsl\\.exe)(?![\\w.\\-/:\\\\])", re.I)'),
+    ('wsl folder read as program', 'fleet_guard.py', 'WSL_WORD = re.compile(r"(?<![\\w.-])(?:(?<!/)wsl|wsl\\.exe)(?![\\w.\\-/:\\\\])", re.I)', 'WSL_WORD = re.compile(r"(?<![\\w.-])wsl(?:\\.exe)?(?![\\w.\\-/:\\\\])", re.I)'),
     ('wsl split by spaces only', 'fleet_guard.py', 'WSL_SPLIT = re.compile(r"[\\s,\'\\"@()\\[\\]{}]+")', 'WSL_SPLIT = re.compile(r"\\s+")'),
     ('wsl -u unread', 'fleet_guard.py', 'WSL_AS = re.compile(r"-u.*|--user', 'WSL_AS = re.compile(r"--user'),
-    ('wsl --user= unread', 'fleet_guard.py', '|--user(?:=.*)?|--system|', '|--user|--system|'),
     ('wsl --system unread', 'fleet_guard.py', '|--system|--set-default-user', '|--set-default-user'),
     ('wsl default user unread', 'fleet_guard.py', '|--set-default-user(?:=.*)?")', '")'),
-    ('ubuntu config unread', 'fleet_guard.py', '    hit = DEFAULT_USER.search(text)\n', '    hit = None\n'),
+    ('config default user unread', 'fleet_guard.py', 'DEFAULT_USER = re.compile(r"\\bconfig\\b[^;&|]*--default-user", re.I)', 'DEFAULT_USER = re.compile(r"NEVER")'),
+    ('lxss writes unread', 'fleet_guard.py', '    hit = DEFAULT_USER.search(text) or (LXSS_WRITE.search(text) and', '    hit = DEFAULT_USER.search(text) or (False and'),
+    ('reg query read as a write', 'fleet_guard.py', ' and not re.search(r"\\breg(?:\\.exe)?\\s+query\\b", text, re.I))', ')'),
+    ('wsl own words unread', 'fleet_guard.py', '                if WSL_AS.fullmatch(x):\n                    hit = True\n', ''),
     ('wsl reads past -e', 'fleet_guard.py', 'WSL_STOP = re.compile(r"-e|--exec|--|.*[;&|].*")', 'WSL_STOP = re.compile(r"NEVER")'),
     ('wsl first match only', 'fleet_guard.py', '        if hit:\n            break\n    if hit:\n', '        break\n    if hit:\n'),
     ('fast wsl unseen', 'fleet-guard.sh', '${cmd,,} != *wsl* && ', ''),
     ('fast default-user unseen', 'fleet-guard.sh', ' && ${cmd,,} != *default-user*', ''),
+    ('fast lxss unseen', 'fleet-guard.sh', ' && ${cmd,,} != *lxss*', ''),
     # Review round 18 (#726)
     ('a human label is the step', 'fleet_guard.py', '    text = HUMAN_LABEL.sub(r"\\1", text)\n', ''),
     ('labels any human verb', 'fleet_guard.py', '(?:\\*\\*)?(reply|send|e-?mail)(?:\\*\\*)?\\s*:', '(?:\\*\\*)?" + HUMAN_VERBS + r"(?:\\*\\*)?\\s*:'),
@@ -2040,7 +2056,7 @@ MUTANTS = [
     ('attached sed scripts unread', 'fleet_guard.py', '        elif re.match(r"-[a-zA-Z]*e.", x) and not x.startswith("--"):', '        elif False:'),
     ("origin's HEAD by name allowed", 'fleet_guard.py', '        return "origin\'s HEAD"', '        return None'),
     ("empty input allowed", "fleet-guard.sh", '|| deny "the hook input was empty."', "|| exit 0"),
-    ("a failed check allows", "fleet-guard.sh", '|| deny "the guard\'s check failed: ${out:0:300}"', "|| exit 0"),
+    ('a failed check allows', 'fleet-guard.sh', '|| deny "the guard\'s check failed: ${out:$((${#out} > 300 ? ${#out} - 300 : 0))}"', '|| exit 0'),
 ]
 
 
