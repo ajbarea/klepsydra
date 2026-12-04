@@ -1,7 +1,11 @@
-# IMPL: klepsydra main
+# IMPL: fix/752-ci-cause-ellipsis
 
-No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
-start from that file in the branch's worktree.
+Slice (#752): a clipped CI cause is cut at the last word before the cap and marked "…".
+Done: `clip()` in src-tauri/fleet/src/ci.rs (every capped text field of ci.json's view);
+`one_line()` in fleet/ci_watch.py (queue-file line) the same way; tests with the real
+319-char techne#304 cause; mutants (no word cut, no ellipsis, whole-word shortcut) red.
+Next: review round, CI, merge, rebuild the app with the next wall build.
+Verify: cd src-tauri && cargo test -q -p klepsydra-fleet ci::; cd fleet && python3 -m unittest test_ci_watch.OneLine
 
 ## Last landed (12-04)
 - #709/#705 (#726): the fleet guard, a PreToolUse hook in root-owned managed settings

@@ -484,9 +484,16 @@ def triage(user: str, repo: str, run_id: int) -> dict:
 
 
 def one_line(text: str, cap: int = 200) -> str:
-    """TEXT as one plain line for the queue file: no newline, control character or leading #."""
+    """TEXT as one plain line for the queue file: no newline, control character
+    or leading #, in at most CAP characters. A longer line is cut at the last
+    space before the cap with "…" after it, so a cut never reads as a shorter
+    word or number; one word longer than the cap is cut inside it, still marked."""
     flat = re.sub(r"[\s\x00-\x1f\x7f]+", " ", text).strip().lstrip("#").strip()
-    return flat[:cap]
+    if len(flat) <= cap:
+        return flat
+    keep = flat[: max(cap - 1, 0)]
+    cut = keep if flat[len(keep)] == " " else keep.rpartition(" ")[0]
+    return (cut.rstrip() or keep) + "…"
 
 
 def needs_you(run: dict) -> bool:

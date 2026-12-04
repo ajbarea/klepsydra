@@ -22,9 +22,34 @@ pub const STALE_S: i64 = 15 * 60;
 
 fn text(v: &Value) -> Value {
     match v.as_str() {
-        Some(s) => Value::from(s.chars().take(MAX_CHARS).collect::<String>()),
+        Some(s) => Value::from(clip(s, MAX_CHARS)),
         None => Value::Null,
     }
+}
+
+/// `s` in at most `cap` characters: whole when it fits, else cut at the last
+/// space before the cap with "…" after it, so a cut never reads as a shorter
+/// word or number ("2 of 14" never shows as "2 of 1"). One word longer than
+/// the cap is cut inside it, still marked.
+fn clip(s: &str, cap: usize) -> String {
+    if s.chars().count() <= cap {
+        return s.to_string();
+    }
+    let keep: String = s.chars().take(cap.saturating_sub(1)).collect();
+    // A space right after the kept part means it already ends on a whole word.
+    let whole = s
+        .chars()
+        .nth(keep.chars().count())
+        .is_some_and(char::is_whitespace);
+    let cut = if whole {
+        keep.as_str()
+    } else {
+        keep.rfind(char::is_whitespace)
+            .map_or(keep.as_str(), |i| &keep[..i])
+    };
+    let cut = cut.trim_end();
+    let cut = if cut.is_empty() { keep.as_str() } else { cut };
+    format!("{cut}\u{2026}")
 }
 
 /// Whether `url` is a run page on github.com.
@@ -373,9 +398,51 @@ mod tests {
         s["red"] = Value::Array(vec![one; 50]);
         let v = view(&s.to_string(), 1000).unwrap();
         assert_eq!(v["red"].as_array().unwrap().len(), MAX_RED);
+        let cause = v["red"][0]["triage"]["cause"].as_str().unwrap();
+        assert_eq!(cause.chars().count(), MAX_CHARS);
+        assert!(cause.ends_with('\u{2026}'), "a cut is marked");
+    }
+
+    #[test]
+    fn a_long_cause_is_cut_at_a_word_and_marked() {
+        // techne#304's CodSpeed cause (319 chars): the old cut read "2 of 1".
+        let cause = r#"The hook git-command parser under benchmark (`parse`) splits commands wrongly: on TYPICAL_COMMANDS the 5th group's head is '\x00(' instead of 'uv' (looks like an internal NUL placeholder for a `$(`/subshell token leaking into the output), and on LONG_LINE it returns 799 groups instead of 400. 2 of 14 bench tests fail."#;
+        let mut s = sample();
+        s["red"][0]["triage"]["cause"] = Value::from(cause);
+        let v = view(&s.to_string(), 1000).unwrap();
+        let got = v["red"][0]["triage"]["cause"].as_str().unwrap();
+        assert!(cause.chars().count() > MAX_CHARS);
+        assert!(got.chars().count() <= MAX_CHARS, "{}", got.chars().count());
+        assert!(got.ends_with('\u{2026}'));
+        let body = got.trim_end_matches('\u{2026}');
+        assert!(cause.starts_with(body), "a prefix of the cause");
+        let next = cause[body.len()..].chars().next();
+        assert!(
+            next.is_some_and(char::is_whitespace),
+            "cut at a word: {got}"
+        );
+        assert!(
+            !got.contains("2 of 1\u{2026}") && !got.contains("2 of 1 "),
+            "{got}"
+        );
+    }
+
+    #[test]
+    fn clip_keeps_short_text_and_cuts_one_long_word_inside_it() {
+        assert_eq!(clip("all green", 300), "all green");
+        assert_eq!(clip(&"a".repeat(300), 300), "a".repeat(300));
+        assert_eq!(clip("", 300), "");
         assert_eq!(
-            v["red"][0]["triage"]["cause"].as_str().unwrap().len(),
-            MAX_CHARS
+            clip(&"x".repeat(301), 300),
+            format!("{}\u{2026}", "x".repeat(299))
+        );
+        // The last whole word fits exactly before the mark.
+        assert_eq!(clip("ab cd ef", 6), "ab cd\u{2026}");
+        assert_eq!(clip("ab cdef", 6), "ab\u{2026}");
+        // Multibyte text is counted in characters and never split inside one.
+        assert_eq!(
+            clip("\u{e9}\u{e9} \u{e9}\u{e9}\u{e9}", 4),
+            "\u{e9}\u{e9}\u{2026}"
         );
     }
 
