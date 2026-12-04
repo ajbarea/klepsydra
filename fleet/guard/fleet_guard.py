@@ -2641,10 +2641,11 @@ def tilde(p, ctx):
 # The fleet's steps as stems, each word form (closing, merged, dropped): one list
 # for the human-step exemption and the yes-or-no clause.
 FLEET_STEMS = r"(merg|clos|delet|keep|revert|rebas|remov|archiv|ship|land|prun|clean|approv|reject|retr|push|renam|bump|tag|releas|deploy|publish|rerun|restart|cancel|agy|copilot|opus|sonnet|haiku|fable|engine|plan [a-z0-9])"
-# A needs-you line's lead (bullet, number, emoji): one possessive run of
-# punctuation, so a long rule or table row costs linear time, not exponential.
-LEAD = r"[\s\-*>#0-9.)]*(?:[^\w\s][^\w]*+)?"
-LEAD_NOSTAR = r"[\s\-*>#0-9.)]*(?:[^\w\s*][^\w*]*+)?"
+# A needs-you line's lead (bullet, number, emoji): a capped prefix, then one
+# possessive run of punctuation, so a long rule or table row costs linear time.
+# Possessive quantifiers need Python 3.11.
+LEAD = r"[\s\-*>#0-9.)]{0,64}(?:[^\w\s][^\w]*+)?"
+LEAD_NOSTAR = r"[\s\-*>#0-9.)]{0,64}(?:[^\w\s*][^\w*]*+)?"
 # Asks addressed to the fleet itself: they hold whatever step leads the line.
 ADDRESSED = [
     re.compile(p, re.I)
@@ -2694,11 +2695,13 @@ HUMAN_STEP = re.compile(r"^" + LEAD + r"(?:\*\*)?\s*" + HUMAN_VERBS + r"\b", re.
 # drop branch x?"); "Book: Tuesday or Wednesday?" keeps its step.
 HUMAN_LABEL = re.compile(r"^(" + LEAD_NOSTAR + r")(?:\*\*)?(reply|send|e-?mail)(?:\*\*)?\s*:\s*", re.I)
 # A fleet step anywhere in the line ends the human-step exemption. "drop" counts
-# only with a fleet object ("drop the course" is AJ's).
-FLEET_STEP = re.compile(
-    r"\b" + FLEET_STEMS + r"\w*|\bdrop\w*\s+(?:[\w'-]+\s+){0,2}(?:(?:branch|pr|pull|worktree|stash|commit|patch|slice|lane|pane|session|job|issue|label)(?:e?s)?\b|#\d)",
-    re.I,
+# when its clause names a fleet object: a branch, PR, worktree, stash or commit,
+# a #N, an owner/name or branch/name ref, or a `name` ("drop the course" is AJ's).
+FLEET_OBJECT = (
+    r"(?:\b(?:branch|pr|pull request|worktree|stash|commit)(?:e?s)?\b|#\d"
+    r"|(?<![\w/])(?!(?:and|or)/)[a-z][\w.-]*/[\w.-]*[a-z0-9]|`[^`\n]+`)"
 )
+FLEET_STEP = re.compile(r"\b" + FLEET_STEMS + r"\w*|\bdrop\w*\b[^?!;\n]{0,80}?" + FLEET_OBJECT, re.I)
 NY_TEXT = {"echo", "printf", "cat", "tee", "sed", "sort", "uniq", "head", "tail", "cp", "mv", "install", "dd", "grep", "cut", "paste", "true", ":"}  # fmt: skip
 NY_COPIERS = {"tee", "cp", "mv", "install", "dd", "sort", "sed"}
 OTHERS_DATA = re.compile(r"\b(someone else's|teammate's|their (data|repo|files))\b", re.I)

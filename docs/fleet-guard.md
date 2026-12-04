@@ -33,7 +33,7 @@ fleet's writer (`ci_watch.py needs-you add`) runs the same check on the same
 LINE, so both routes refuse the same lines.
 
 Each refusal names the way that works and ends "Do not rephrase the command to
-get past this check", so an agent does not spend turns retrying.
+get past this check".
 
 ## How it reads a command
 
@@ -81,7 +81,7 @@ wsl -u root -e bash -euc 'src=/home/ajbar/ajsoftworks/klepsydra/fleet/guard; ins
 
 It copies three files from the main checkout into the managed drop-in folder,
 so a later managed file merges beside it. Sessions pick the hook up at their
-next start. `fleet doctor` then reads "fleet guard:
+next start. The check needs Python 3.11 or newer at `/usr/bin/python3`. `fleet doctor` then reads "fleet guard:
 installed, root-owned, the same as ..."; after a merge that changes
 `fleet/guard/`, it warns until the install runs again.
 

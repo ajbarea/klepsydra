@@ -962,15 +962,16 @@ def needs_you_sweeps(g):
     budget (the shortest first, so a slow matcher fails before it hangs), and
     every way to name dropping a fleet object behind a human step."""
     fails = []
-    for line in ["-" * 22, "- " + "-*" * 11, "|---" * 10 + "|", "- 📋 " + "**" * 60 + "x?", "-" * 200, "> " + "#.)" * 70]:
+    for line in ["-" * 22, "- " + "-*" * 11, "|---" * 10 + "|", "- 📋 " + "**" * 60 + "x?", "-" * 200, "> " + "#.)" * 70, "-" * 2000, "-" * 20000, "|---" * 5000]:
         t0 = time.perf_counter()
         g.choice_ask(line)
         ms = (time.perf_counter() - t0) * 1000
-        if ms > 100:
+        if ms > max(100, len(line) / 50):
             return [f"needs-you check took {ms:.0f} ms on a {len(line)}-character punctuation line"]
     leads = ["- Reply to Ben; ", "- 📋 Pay the fee, then ", "- **Ben**: Send Ben the deck; "]
-    dets = ["", "the ", "both ", "my ", "the old ", "these two "]
-    objs = ["branch", "PR", "worktree", "stash", "commit", "job", "pane", "session", "issue"]
+    dets = ["", "the ", "both ", "my ", "the old ", "these two ", "the 3 stale "]
+    objs = ["branch", "PR", "pull request", "worktree", "stash", "commit"]
+    refs = ["#12", "PRs #12 and #13", "klepsydra#726", "ajbarea/klepsydra#726", "feat/x", "the claude/guard-709 branch", "`feat-x`", "the `wt-9` one"]
     for lead in leads:
         for d in dets:
             for o in objs:
@@ -978,10 +979,11 @@ def needs_you_sweeps(g):
                     line = f"{lead}drop {d}{o}{plural}?"
                     if not g.choice_ask(line):
                         fails.append(f"needs-you sweep let through: {line!r}")
-        for n in ("#12", "PRs #12 and #13"):
+        for n in refs:
             if not g.choice_ask(f"{lead}drop {n}?"):
                 fails.append(f"needs-you sweep let through: {lead}drop {n}?")
-        for human in ("the course", "the class", "the subscription", "my gym plan"):
+        for human in ("the course", "the class", "the subscription", "my gym plan", "my TA job", "the lab session",
+                      "the issue", "the special issue", "the HOV lane pass", "the storage label", "off the forms by 12/10"):
             line = f"{lead}drop {human}?"
             if g.choice_ask(line):
                 fails.append(f"needs-you sweep refused AJ's own step: {line!r}")
@@ -1246,12 +1248,15 @@ REFUSED += [
     ("echo '- Reply: drop branch x?' >> " + NY, "", "needs-you"),
     ("echo '- Reply: option A or option B?' >> " + NY, "", "needs-you"),
     ("python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add m1 '- Delete branch foo?'", "", "needs-you"),
-    ("echo '- Pay the fee, then drop the old jobs?' >> " + NY, "", "needs-you"),
+    ("echo '- Pay the fee, then drop the old branches?' >> " + NY, "", "needs-you"),
+    ("echo '- Reply to Ben; drop the claude/guard-709 branch?' >> " + NY, "", "needs-you"),
     ("echo '- Reply to Ben; drop the worktree?' >> " + NY, "", "needs-you"),
 ]
 ALLOWED += [
     ("python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add m1 '- 📋 Book the flight: Tuesday or Wednesday?'", ""),
-    ("fleet needs-you add m1 '- Pay the fee or drop the course?'", ""),
+    ("python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add m1 '- Pay the fee or drop the course?'", ""),
+    ("echo '- Book: Tuesday or Wednesday?' >> " + NY, ""),
+    ("echo '- Email Lange: drop my TA job?' >> " + NY, ""),
     ("echo -e '- 📋 Book the flight: Tuesday or Wednesday?' >> " + NY, ""),
     ("echo '- Reply to Ben by Friday' >> " + NY, ""),
     ("echo '- Sign: the RPA form in Workday' >> " + NY, ""),
@@ -1483,12 +1488,16 @@ MUTANTS = [
     # Review round 18 (#726)
     ('a human label is the step', 'fleet_guard.py', '    text = HUMAN_LABEL.sub(r"\\1", text)\n', ''),
     ('labels any human verb', 'fleet_guard.py', '(?:\\*\\*)?(reply|send|e-?mail)(?:\\*\\*)?\\s*:', '(?:\\*\\*)?" + HUMAN_VERBS + r"(?:\\*\\*)?\\s*:'),
-    ('drop a fleet object exempt', 'fleet_guard.py', "|\\bdrop\\w*\\s+(?:[\\w'-]+\\s+){0,2}", "|\\bNEVERdrop\\w*\\s+(?:[\\w'-]+\\s+){0,2}"),
-    ('drop: no words between', 'fleet_guard.py', "(?:[\\w'-]+\\s+){0,2}(?:(?:branch", '(?:(?:branch'),
-    ('drop: singular only', 'fleet_guard.py', '|issue|label)(?:e?s)?\\b|#\\d)', '|issue|label)\\b|#\\d)'),
-    ('drop: #N no object', 'fleet_guard.py', '|issue|label)(?:e?s)?\\b|#\\d)', '|issue|label)(?:e?s)?\\b)'),
-    ('lead nested repeat (slow)', 'fleet_guard.py', 'LEAD = r"[\\s\\-*>#0-9.)]*(?:[^\\w\\s][^\\w]*+)?"', 'LEAD = r"[\\s\\-*>#0-9.)]*(?:[^\\w\\s]+\\s*)*"'),
-    ('lead-nostar nested repeat (slow)', 'fleet_guard.py', 'LEAD_NOSTAR = r"[\\s\\-*>#0-9.)]*(?:[^\\w\\s*][^\\w*]*+)?"', 'LEAD_NOSTAR = r"[\\s\\-*>#0-9.)]*(?:[^\\w\\s*]+\\s*)*"'),
+    ('drop a fleet object exempt', 'fleet_guard.py', '|\\bdrop\\w*\\b[^?!;\\n]{0,80}?" + FLEET_OBJECT', '|\\bNEVERdrop\\w*\\b[^?!;\\n]{0,80}?" + FLEET_OBJECT'),
+    ('drop: object words unread', 'fleet_guard.py', '    r"(?:\\b(?:branch|pr|pull request|worktree|stash|commit)(?:e?s)?\\b|#\\d"', '    r"(?:#\\d"'),
+    ('drop: plurals unread', 'fleet_guard.py', '|stash|commit)(?:e?s)?\\b|#\\d"', '|stash|commit)\\b|#\\d"'),
+    ('drop: #N unread', 'fleet_guard.py', '(?:e?s)?\\b|#\\d"', '(?:e?s)?\\b|#XX\\d"'),
+    ('drop: refs unread', 'fleet_guard.py', '    r"|(?<![\\w/])(?!(?:and|or)/)[a-z][\\w.-]*/[\\w.-]*[a-z0-9]|`[^`\\n]+`)"', '    r"|`[^`\\n]+`)"'),
+    ('drop: backtick names unread', 'fleet_guard.py', '[a-z0-9]|`[^`\\n]+`)"', '[a-z0-9])"'),
+    ('drop: object next word only', 'fleet_guard.py', '\\bdrop\\w*\\b[^?!;\\n]{0,80}?', '\\bdrop\\w*\\b\\s+'),
+    ('lead nested repeat (slow)', 'fleet_guard.py', 'LEAD = r"[\\s\\-*>#0-9.)]{0,64}(?:[^\\w\\s][^\\w]*+)?"', 'LEAD = r"[\\s\\-*>#0-9.)]*(?:[^\\w\\s]+\\s*)*"'),
+    ('lead-nostar nested repeat (slow)', 'fleet_guard.py', 'LEAD_NOSTAR = r"[\\s\\-*>#0-9.)]{0,64}(?:[^\\w\\s*][^\\w*]*+)?"', 'LEAD_NOSTAR = r"[\\s\\-*>#0-9.)]*(?:[^\\w\\s*]+\\s*)*"'),
+    ('lead uncapped (quadratic)', 'fleet_guard.py', 'LEAD = r"[\\s\\-*>#0-9.)]{0,64}(?:', 'LEAD = r"[\\s\\-*>#0-9.)]*(?:'),
     ('needs-you add judged joined', 'fleet_guard.py', '        return w[k + 3 :]\n', '        return w[program_index(w) + 1 :]\n'),
     ('echo options read as text', 'fleet_guard.py', '    while args and re.fullmatch(r"-[A-Za-z]+", args[0]):\n        args = args[1:]\n', ''),
     # Review round 17 (#726)
