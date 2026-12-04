@@ -47,6 +47,7 @@ ASK_S = float(os.environ.get("FLEET_CI_GATE_TIMEOUT", "15"))
 WINDOW_MIN = float(os.environ.get("FLEET_CI_GATE_WINDOW_MIN", "30"))
 # A run queued or in progress longer than this holds no push: stuck, not running (the
 # longest job here, the whole fleet suite, has 75 minutes).
+PR_ONLY = "${{ github.event_name == 'pull_request' }}"
 STALE_MIN = float(os.environ.get("FLEET_CI_GATE_STALE_MIN", "90"))
 KEEP_DAYS = 14  # stamps, cached check results, logs and push records older than this are pruned
 RED = {"failure", "timed_out", "startup_failure"}
@@ -524,8 +525,9 @@ def cancels(run, workflows):
         if c is True:
             return True
         if isinstance(c, str):
-            # ci.yml's own shape: ${{ github.event_name == 'pull_request' }}
-            if "event_name" in c and "pull_request" in c and "!=" not in c:
+            # One expression is read, whitespace aside: ci.yml's own. Any other may hold for
+            # the run, so it counts as cancelling.
+            if " ".join(c.split()) == PR_ONLY:
                 if run.get("event") == "pull_request":
                     return True
                 continue
@@ -611,7 +613,9 @@ def cmd_hook(args):
     slug = gh_slug(raw) or gh_slug(url)
     updates = []
     for line in sys.stdin.read().splitlines():
-        parts = line.split()
+        # <local ref> <local sha> <remote ref> <remote sha>: the local ref is as typed and may
+        # hold spaces (HEAD@{1 hour ago}), so the three fixed fields are read from the right.
+        parts = line.rsplit(" ", 3)
         if len(parts) != 4:
             continue
         _lref, lsha, rref, rsha = parts
@@ -666,12 +670,14 @@ def hook_text():
     return f"""#!/usr/bin/env bash
 {MARK}: written by fleet ci-gate install.
 # A branch push of a commit carrying {MANIFEST} passes the CI gate first; any other push never
-# starts python, so a gate that is gone or broken holds only gated pushes. The repo's own
-# pre-push, moved here by hand, is pre-push.local.
+# starts python, so a gate that is gone or broken holds only gated pushes.
 gate={gate}
 refs=$(cat; echo .); refs=${{refs%.}}
 gated=""
-while read -r _ lsha rref _; do
+while read -r -a f; do
+  # The local ref is as typed and may hold spaces: the fixed fields are the last three.
+  n=${{#f[@]}}; (( n >= 4 )) || continue
+  lsha=${{f[n-3]}} rref=${{f[n-2]}}
   [[ $rref == refs/heads/* && ! $lsha =~ ^0+$ ]] || continue
   if git cat-file -e "$lsha:{MANIFEST}" 2>/dev/null; then gated=$lsha; break; fi
 done <<<"$refs"
@@ -679,8 +685,7 @@ if [[ -n $gated ]]; then
   [[ -r $gate ]] || {{ echo "refused: the CI gate $gate is gone, and $gated carries {MANIFEST}; run fleet ci-gate ensure" >&2; exit 1; }}
   printf '%s' "$refs" | python3 -I "$gate" hook "$@" || exit 1
 fi
-h=${{0%/*}}/pre-push.local
-if [[ -x $h ]]; then printf '%s' "$refs" | "$h" "$@" || exit 1; fi
+exit 0
 """
 
 
@@ -698,32 +703,46 @@ def in_linked_worktree(path):
     return p.returncode == 0 and len(dirs) == 2 and dirs[0] != dirs[1]
 
 
+def wrapper_path(common):
+    """The gate's own copy of the hook, which a repo's own pre-push (or its core.hooksPath
+    folder's) runs first."""
+    return common / "ci-gate" / "pre-push"
+
+
+def write_hook(path, text):
+    try:
+        if path.read_text(encoding="utf-8") == text and os.access(path, os.X_OK):
+            return
+    except OSError:
+        pass
+    write_atomic(path, text)
+    path.chmod(0o755)
+
+
 def install_one(top):
     """Put the hook in the repo's shared hooks folder; the problem when it would not run."""
     gate = stable_gate()
     if not os.environ.get("FLEET_CI_GATE_PATH") and in_linked_worktree(gate):
         return f"the gate {gate} sits in a git worktree, which goes away; install from the main checkout (fleet install), or name the gate in FLEET_CI_GATE_PATH"
     common = common_dir(top)
+    text = hook_text()
+    wrapper = wrapper_path(common)
+    write_hook(wrapper, text)
+    advice = (f'have it run {wrapper} "$@" first, on the stdin git gives it '
+              f'(refs=$(cat); printf "%s" "$refs" | {wrapper} "$@" || exit 1)')
     shared = git("config", "--file", str(common / "config"), "--get", "core.hooksPath", cwd=top, check=False).stdout.strip()
     glob_hp = git("config", "--global", "--get", "core.hooksPath", cwd=top, check=False).stdout.strip()
     for scope, hp in (("this repo's config", shared), ("the global git config", glob_hp)):
         if hp and not hp.rstrip("/").endswith("fleet-hooks"):
-            return f"{scope} sets core.hooksPath={hp}, so git runs hooks from there: its pre-push must call python3 -I {stable_gate()} hook \"$@\""
+            return f"{scope} sets core.hooksPath={hp}, so git runs hooks from there: {advice}"
     hooks = common / "hooks"
     target = hooks / "pre-push"
-    text = hook_text()
     if hooks.resolve().is_relative_to(top.resolve()) and not hooks.resolve().is_relative_to(common.resolve()):
         return f"{hooks} resolves inside the worktree (a tracked hooks folder), so the gate's hook would be a change to the repo"
     if (target.exists() or target.is_symlink()) and not is_ours(target):
         # Never moved aside: a hook that finds its job through its own name ($0, as husky's do) would stop working.
-        return f"{target} is the repo's own hook: rename it to pre-push.local (the gate runs it after itself) or have it call python3 -I {stable_gate()} hook \"$@\" first"
-    try:
-        if target.read_text(encoding="utf-8") == text and os.access(target, os.X_OK):
-            return None
-    except OSError:
-        pass
-    write_atomic(target, text)
-    target.chmod(0o755)
+        return f"{target} is the repo's own hook: {advice}"
+    write_hook(target, text)
     log("INFO", "ci gate hook installed", repo=str(top))
     return None
 
@@ -766,7 +785,7 @@ def cmd_ensure(args):
     for top in repos_under(root):
         try:
             why = install_one(top)
-        except GateError as e:
+        except (GateError, OSError) as e:  # one repo's unwritable hooks folder stops no other
             why = str(e)
         # A repo with no gate yet is installed where it can be, and is no problem where it cannot.
         if why and repo_gated(top):
@@ -785,13 +804,22 @@ def hooks_problem(wt):
     hooks = Path(git("rev-parse", "--path-format=absolute", "--git-path", "hooks", cwd=wt))
     if hooks.name == "fleet-hooks":  # the review guard (#596), which runs the repo's pre-push after its own
         hooks = common_dir(wt) / "hooks"
-    if not is_ours(hooks / "pre-push"):
-        return f"{hooks}/pre-push is not the gate's"
-    for line in (hooks / "pre-push").read_text(encoding="utf-8").splitlines():
+    try:
+        text = (hooks / "pre-push").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    gate_file = hooks / "pre-push"
+    if MARK not in text[:400]:
+        # The repo's own hook (or its hooks path's) passes when it runs the gate's wrapper.
+        wrapper = wrapper_path(common_dir(wt))
+        if str(wrapper) not in text or not is_ours(wrapper):
+            return f"{hooks}/pre-push neither is the gate's nor runs {wrapper}"
+        gate_file = wrapper
+    for line in gate_file.read_text(encoding="utf-8").splitlines():
         if line.startswith("gate="):
             gate = shlex.split(line[5:])[0] if line[5:].strip() else ""
             if not Path(gate).is_file():
-                return f"{hooks}/pre-push calls {gate}, which is gone, so every push of a gated commit is refused: run fleet ci-gate ensure"
+                return f"{gate_file} calls {gate}, which is gone, so every push of a gated commit is refused: run fleet ci-gate ensure"
     return None
 
 
@@ -806,7 +834,7 @@ def cmd_doctor(args):
             n += 1
             try:
                 why = hooks_problem(wt)
-            except GateError as e:
+            except (GateError, OSError) as e:
                 why = str(e)
             if why:
                 bad.append(f"{wt}: {why}")

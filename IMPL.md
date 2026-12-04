@@ -4,25 +4,37 @@
 No push leaves the machine unless `make pre-push` passed on the exact tree pushed.
 - `fleet/ci_gate.py`: `run` (= `make pre-push`), `hook` (git pre-push), `parity`, `status`,
   `install`/`ensure`/`doctor`, `stats` (= `fleet ci-stats DAYS`).
-- `ci-gate.toml`: every ci.yml step mapped to a local check (paths, run, class) or a skip with a why.
-- Stamp: `<git-common-dir>/ci-gate/trees/<tree>.json`, the tree being the worktree as
-  `git add -A` would commit it, taken before and after the run (equal, or no stamp).
-- Hook: in `<git-common-dir>/hooks/pre-push` (all worktrees; fleet-hooks chains to it).
-  Refuses an unstamped tree; refuses while the remote head's CI run is in progress unless a
-  run on it is red. gh unreachable: refuse only inside FLEET_CI_GATE_WINDOW_MIN (30) of our
-  own last push of that head, else allow with a logged warning.
-- Wiring: `fleet ci-gate`, `fleet ci-stats`, launch.sh + install.sh run `ensure`, doctor flags.
+- `ci-gate.toml`: every ci.yml step named once, in a check (paths, run, class) or a skip with a why.
+- Stamp: `<git-common-dir>/ci-gate/trees/<tree>.json`, the worktree's tree (`git add -A`,
+  scratch index) taken before and after the run; untracked files stop the run; cached check
+  passes are written only once the tree proved unmoved.
+- Hook: `<git-common-dir>/hooks/pre-push` (every worktree; fleet-hooks chains to it) and a copy
+  at `<git-common-dir>/ci-gate/pre-push` that a repo's own hook runs first. Bash decides a push
+  is gated (a pushed branch commit carries ci-gate.toml) before python starts. Refuses an
+  unstamped tree, and a push that would cancel a queued or running run on the remote head
+  (its workflow's concurrency, read from the pushed commit) unless a run on it is red. gh
+  unreachable: refuse only inside FLEET_CI_GATE_WINDOW_MIN (30) of our own push of that head.
+- Wiring: `fleet ci-gate`, `fleet ci-stats`; launch.sh + install.sh run `ensure`; doctor warns.
 
 ## Done
-- (in progress)
+- PR1 code, 55 tests, `--mutate` over every guard; /code-review medium (9 fixed), reader r1
+  (10 fixed), r2 (3 Should-fix + 3 Minor fixed). Baseline 7 d (12-04): klepsydra 38% cancelled,
+  0.72 red per merged PR; techne 28%, 1.00.
+- Live: hook installed in ~/ajsoftworks/klepsydra (points at this worktree's gate until merge;
+  then `fleet ci-gate ensure` from main); unstamped push refused.
 
 ## Next
-- PR2 (techne): phylax blocks --no-verify / -c core.hooksPath for Claude (verified 12-04: it
-  does not today; only the free-engine pr-gate does), checks the stamp before push; template
-  `make pre-push` + ci-gate.toml for sisters; techne's mutation (diff-scoped) + CodSpeed smoke.
+- Reader r3 (fresh) until clean, verify pass, `make pre-push` stamped push, PR, merge, ensure.
+- PR2 (techne): phylax blocks --no-verify / -c core.hooksPath for Claude (12-04: it does not);
+  template `pre-push: fleet ci-gate run` + ci-gate.toml for sisters; techne's own manifest
+  (mutation changed-lines, CodSpeed smoke).
 - PR3: ci_watch classes each red run, files/bumps one `ci-repeat` issue per class at 2 reds/7 d;
   parity fails while a skip's class has an open ci-repeat issue.
-- PR4 (issue comment): Stop hook reads the same stamp.
+
+## Deferred
+- Windows-only clippy leg: no local counterpart on WSL (2 reds/14 d).
+- Local shellcheck skips dataflow analysis when memory is short (#503 policy).
+- gh_slug in push-guard.sh and ci_gate.py; stamps are forgeable client-side files.
 
 ## Verify
 - `python3 -I fleet/test_ci_gate.py` and `--mutate`; `python3 -I fleet/ci_gate.py parity`
