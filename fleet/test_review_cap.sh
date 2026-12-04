@@ -202,9 +202,12 @@ free 10
 : >"$work/hook-calls"
 # The push in it turns the push guard on where the hook runs: a scratch repo, never the caller's checkout.
 git -C "$work/repo" worktree add -q "$work/pushwt" 2>/dev/null
+# This checkout's own hooks path before the push: a worktree made from a checkout carrying
+# the guard inherits it (git copies config.worktree), so the check is that it did not change.
+here_hooks=$(git -C "$here" config --get core.hooksPath)
 out=$(cd "$work/pushwt" && hk agy 'git push -u origin b && gh pr create --fill --label "bug,engine:agy" --assignee aj')
 check "at the cap it is denied: one JSON decision, the count and what to do" "$(jq -c '[.decision, (.reason | startswith("refused: 10 free-engine PRs wait for review")), (.reason | test("Stop here: push the branch, leave the PR unopened"))]' <<<"$out")" '["deny",true,true]'
-check "  its push guard went to the scratch repo, not this checkout" "$(git -C "$work/pushwt" config --get core.hooksPath | grep -c fleet-hooks) $(git -C "$here" config --get core.hooksPath | grep -c fleet-hooks) $(git -C "$work/repo" config --worktree --get core.hooksPath | grep -c fleet-hooks)" "1 0 0"
+check "  its push guard went to the scratch repo, not this checkout" "$(git -C "$work/pushwt" config --get core.hooksPath | grep -c fleet-hooks) $([[ $(git -C "$here" config --get core.hooksPath) == "$here_hooks" ]] && echo 0 || echo 1) $(git -C "$work/repo" config --worktree --get core.hooksPath | grep -c fleet-hooks)" "1 0 0"
 # The card's update runs after the decision, in the background: up to 5 s for it.
 for (( i = 0; i < 50; i++ )); do [[ -s $work/hook-calls ]] && break; sleep 0.1; done
 check "and the card still sees the call" "$(jq -r '.tool_input.command' "$work/hook-calls" 2>/dev/null | grep -c 'gh pr create')" 1

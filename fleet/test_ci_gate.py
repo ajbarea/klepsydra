@@ -18,6 +18,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 GATE = Path(os.environ.get("CI_GATE_SRC", HERE / "ci_gate.py")).resolve()
 ZERO = "0" * 40
+MANIFEST_NAME = "ci-gate.toml"
 
 STUB_GH = r'''#!/usr/bin/env python3
 import json, os, sys, time
@@ -50,6 +51,9 @@ on:
   pull_request:
   push:
     branches: [main]
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -158,7 +162,8 @@ class Gate(unittest.TestCase):
         return p.stdout.strip() if p.returncode == 0 else None
 
     def runs(self, *runs):
-        (self.stub / "runs.json").write_text(json.dumps(list(runs)))
+        """Runs gh lists; each is a pull request run of workflow CI unless it says otherwise."""
+        (self.stub / "runs.json").write_text(json.dumps([{"event": "pull_request", "workflowName": "CI", **r} for r in runs]))
 
     def calls(self):
         p = self.stub / "calls.log"
@@ -247,9 +252,19 @@ class Gate(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("did not stamp", p.stderr)
 
-    def test_uncommitted_file_is_part_of_the_stamped_tree(self):
+    def test_untracked_files_stop_the_run(self):
+        self.commit()
+        self.write("src/extra.txt", "untracked\n")
+        r = self.gate("run", check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("untracked files (src/extra.txt)", r.stderr)
+        self.assertIn("git add them", r.stderr)
+        self.assertFalse((self.repo / ".git/ci-gate/trees").exists())
+
+    def test_staged_file_is_part_of_the_stamped_tree(self):
         self.commit()
         self.write("src/extra.txt", "not committed\n")
+        self.git("add", "src/extra.txt")
         out = self.gate("run").stdout
         self.assertIn("not committed yet", out)
         p = self.push()
@@ -333,12 +348,18 @@ class Gate(unittest.TestCase):
         p = sh("git", "push", "origin", "HEAD:side", cwd=wt, env=self.env, check=False)
         self.assertEqual(p.returncode, 0, p.stderr)
 
-    def test_repo_own_pre_push_kept_and_run(self):
+    def test_repo_own_pre_push_is_never_moved_and_runs_as_local(self):
         hooks = Path(self.git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "hooks"
-        (hooks / "pre-push").write_text("#!/bin/sh\necho repo-own >&2\nexit 7\n")
+        own = "#!/bin/sh\necho repo-own >&2\nexit 7\n"
+        (hooks / "pre-push").write_text(own)
         (hooks / "pre-push").chmod(0o755)
+        r = self.gate("install", str(self.repo), check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("is the repo's own hook", r.stderr)
+        self.assertEqual((hooks / "pre-push").read_text(), own)
+        self.assertFalse((hooks / "pre-push.local").exists())
+        os.replace(hooks / "pre-push", hooks / "pre-push.local")
         self.gate("install", str(self.repo))
-        self.assertTrue((hooks / "pre-push.local").exists())
         self.commit()
         self.gate("run")
         p = self.push()
@@ -425,6 +446,38 @@ class Gate(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("#13", p.stderr)
 
+    def test_a_rerun_counts_from_its_start(self):
+        head = self.published()
+        old = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3 * 3600))
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        self.runs({"databaseId": 14, "status": "in_progress", "headSha": head, "createdAt": old, "startedAt": now})
+        self.commit("src/z.txt", "z\n")
+        self.gate("run")
+        self.assertNotEqual(self.push().returncode, 0)
+
+    def test_only_runs_a_push_cancels_hold(self):
+        head = self.published()
+        # a push-event run of the same workflow: its concurrency cancels pull request runs only
+        self.runs({"databaseId": 15, "status": "in_progress", "headSha": head, "event": "push"})
+        self.commit("src/z.txt", "z\n")
+        self.gate("run")
+        p = self.push()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        # a workflow with no concurrency at all is never cancelled
+        self.write(".github/workflows/ci.yml", WORKFLOW.replace("concurrency:", "x-concurrency:"))
+        self.git("commit", "-qam", "no concurrency")
+        self.runs({"databaseId": 16, "status": "in_progress", "headSha": self.remote_sha()})
+        self.gate("run")
+        p = self.push()
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_a_run_of_an_unknown_workflow_holds(self):
+        head = self.published()
+        self.runs({"databaseId": 17, "status": "in_progress", "headSha": head, "workflowName": "Elsewhere"})
+        self.commit("src/z.txt", "z\n")
+        self.gate("run")
+        self.assertNotEqual(self.push().returncode, 0)
+
     # --- GitHub cannot be asked ----------------------------------------------------------
     def offline(self, how="rate"):
         if how == "rate":
@@ -509,10 +562,16 @@ class Gate(unittest.TestCase):
         root = self.tmp
         bare = root / "plain"
         sh("git", "init", "-q", str(bare), env=self.env)
+        ungated = root / "ungated"
+        sh("git", "init", "-q", str(ungated), env=self.env)
+        (bare / MANIFEST_NAME).write_text(MANIFEST)
+        sh("git", "add", "-A", cwd=bare, env=self.env)
+        sh("git", "commit", "-qm", "gated", cwd=bare, env=self.env)
         out = self.gate("doctor", str(root), check=False)
         self.assertEqual(out.returncode, 1)
         self.assertIn(f"{bare}: ", out.stdout)
         self.assertIn("is not the gate's", out.stdout)
+        self.assertNotIn(str(ungated), out.stdout)
         self.gate("ensure", str(root))
         self.assertEqual(self.gate("doctor", str(root)).returncode, 0)
         gone = self.tmp / "gone.py"
@@ -537,7 +596,48 @@ class Gate(unittest.TestCase):
         self.git("commit", "-qm", "no gate")
         p = self.push()
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("warning: the CI gate", p.stderr)
+
+    def test_a_broken_gate_holds_only_gated_commits(self):
+        broken = self.tmp / "broken.py"
+        broken.write_text("<<<<<<< HEAD\nx = 1\n=======\n")
+        self.env["FLEET_CI_GATE_PATH"] = str(broken)
+        self.gate("install", str(self.repo))
+        self.commit()
+        self.assertNotEqual(self.push().returncode, 0)
+        self.git("rm", "-q", "ci-gate.toml")
+        self.git("commit", "-qm", "no gate")
+        p = self.push()
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_a_push_from_a_bare_repo(self):
+        self.git("checkout", "-qb", "plain")
+        self.git("rm", "-q", "ci-gate.toml")
+        self.git("commit", "-qm", "no gate")
+        self.git("checkout", "-q", "feat")
+        self.commit()
+        bare = self.tmp / "b.git"
+        sh("git", "clone", "-q", "--bare", str(self.repo), str(bare), env=self.env)
+        hooks = Path(self.git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "hooks"
+        shutil.copy2(hooks / "pre-push", bare / "hooks/pre-push")
+        sh("git", "config", "remote.up.url", "https://github.com/acme/widget.git", cwd=bare, env=self.env)
+        sh("git", "config", f"url.{self.remote}.insteadOf", "https://github.com/acme/widget.git", cwd=bare, env=self.env)
+        p = sh("git", "push", "up", "feat:feat", cwd=bare, env=self.env, check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("make pre-push has not run", p.stderr)
+        p = sh("git", "push", "up", "plain:plain", cwd=bare, env=self.env, check=False)
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_non_ascii_names_reach_checks_whole(self):
+        m = MANIFEST.replace('run = "bash check.sh"', 'run = "bash check.sh && for f in {files}; do test -e \\"$f\\" || exit 9; done"')
+        self.write("ci-gate.toml", m)
+        self.commit("src/café\tx.txt", "x\n")
+        out = self.gate("run").stdout
+        self.assertIn("stamped", out)
+
+    def test_run_takes_no_base(self):
+        r = self.gate("run", "--base", "HEAD", check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("usage: ci_gate.py run [--no-cache]", r.stderr)
 
     def test_install_refuses_a_gate_inside_a_worktree(self):
         main = self.tmp / "k"
@@ -559,6 +659,22 @@ class Gate(unittest.TestCase):
         r = self.gate("install", str(self.repo), check=False)
         self.assertEqual(r.returncode, 1)
         self.assertIn("core.hooksPath=.githooks", r.stderr)
+        # under ensure, a repo with its own hooks path is a problem only once it is gated
+        other = self.tmp / "own-hooks"
+        sh("git", "init", "-q", str(other), env=self.env)
+        sh("git", "config", "core.hooksPath", ".husky/_", cwd=other, env=self.env)
+        r = self.gate("ensure", str(self.tmp), check=False)
+        self.assertNotIn(str(other), r.stderr)
+        self.assertIn(str(self.repo), r.stderr)
+
+    def test_install_refuses_a_tracked_hooks_folder(self):
+        common = Path(self.git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+        shutil.rmtree(common / "hooks")
+        (self.repo / "hooks").mkdir()
+        (common / "hooks").symlink_to(self.repo / "hooks")
+        r = self.gate("install", str(self.repo), check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("resolves inside the worktree", r.stderr)
 
     def test_review_guard_worktree_still_runs_the_gate(self):
         guard = HERE / "push-guard.sh"
@@ -607,7 +723,7 @@ MUTANTS = [
     ("cancelled is red", 'RED = {"failure", "timed_out", "startup_failure"}', 'RED = {"failure", "timed_out", "startup_failure", "cancelled"}'),
     ("window wait", 'if rec.get("sha") == rsha and age_min < WINDOW_MIN:', "if False:"),
     ("window always", 'if rec.get("sha") == rsha and age_min < WINDOW_MIN:', "if True:"),
-    ("timeout", "timeout=ASK_S, stdin", "stdin"),
+    ("timeout", "timeout=timeout or ASK_S, stdin", "stdin"),
     ("moved tree", "    if after != tree:", "    if False:"),
     ("failed check", '    rec["passed"] = not failed', '    rec["passed"] = True'),
     ("parity in run", "    if problems:\n        print(", "    if False:\n        print("),
@@ -616,16 +732,23 @@ MUTANTS = [
     ("unreached", '        if not reached or ("{files}"', '        if ("{files}"'),
     ("cache", "        if use_cache and (sd", "        if False and (sd"),
     ("requires", "    if missing:\n        msg", "    if False:\n        msg"),
-    ("keep repo hook", "        os.replace(target, local)", "        pass"),
-    ("untracked", 'git("add", "-A", "--", ".", cwd=top, env=env)', 'git("add", "-u", "--", ".", cwd=top, env=env)'),
+    ("keep repo hook", "and not is_ours(target):\n        # Never moved", "and False:\n        # Never moved"),
+    ("untracked", "    if untracked:\n        listed", "    if False:\n        listed"),
+    ("tracked hooks", "    if hooks.resolve().is_relative_to(top.resolve())", "    if False and hooks.resolve().is_relative_to(top.resolve())"),
     ("hooksPath", "if hp and not hp.rstrip", "if False and hp and not hp.rstrip"),
     ("doctor gone gate", "            if not Path(gate).is_file():", "            if False:"),
     ("cache before verdict", "            passed_keys.append(key)", '            passed_keys.append(key)\n            write_atomic(sd / "checks" / key, tree + "\\n")'),
     ("changed list", '"CI_GATE_CHANGED": "\\n".join(changed)', '"CI_GATE_CHANGED": "\\n".join(files)'),
     ("stale run", "and age_min(r) < STALE_MIN]", "]"),
     ("waiting run", 'r.get("status") in ("queued", "in_progress")', 'r.get("status") != "completed"'),
-    ("gone gate gated", 'if git cat-file -e "$lsha:{MANIFEST}" 2>/dev/null; then', "if false; then"),
-    ("gone gate open", '  echo "ci-gate: warning: the CI gate $gate is gone', '  exit 1\n  echo "ci-gate: warning: the CI gate $gate is gone'),
+    ("bash gated", "then gated=$lsha; break; fi", "then gated=''; break; fi"),
+    ("bash ungated", "if [[ -n $gated ]]; then", "if true; then"),
+    ("cancel true", "        if c is True:\n            return True", "        if c is True:\n            return False"),
+    ("cancel event", 'if run.get("event") == "pull_request":', "if True:"),
+    ("unknown workflow", 'not in workflows:\n        return True', 'not in workflows:\n        return False'),
+    ("startedAt", 'str(run.get("startedAt") or run["createdAt"])', 'str(run["createdAt"])'),
+    ("doctor ungated", "        if not repo_gated(top):\n            continue", "        if False:\n            continue"),
+    ("ensure ungated", "        if why and repo_gated(top):", "        if why:"),
     ("worktree gate", 'and in_linked_worktree(gate):', "and False:"),
 ]
 

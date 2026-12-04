@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ci_gate.py: no push leaves the machine unless it passed what CI runs on it (#739).
 
-  ci_gate.py run [--no-cache] [--base REF]  `make pre-push`: the CI checks the change
+  ci_gate.py run [--no-cache]              `make pre-push`: the CI checks the change
                                            reaches (ci-gate.toml), then a stamp on the tree
   ci_gate.py hook REMOTE URL               git's pre-push hook, the refs on stdin
   ci_gate.py parity [DIR]                  every CI step has its counterpart in ci-gate.toml
@@ -12,14 +12,19 @@
   ci_gate.py stats DAYS [OWNER/REPO...]    red runs per merged PR, cancelled share, per repo
 
 The stamp is keyed by the tree the gate saw: the worktree as `git add -A` would commit it,
-taken before and after the checks (a check that changed the worktree leaves no stamp). The
-hook accepts a branch push only when the pushed commit's tree carries a passing stamp, and,
-when GitHub says a CI run on the branch's remote head is still going, only when some run on
-that head is already red (a push would cancel a run that may still pass). A commit without
-ci-gate.toml is outside the gate. When GitHub cannot be asked (gh missing, failing, rate
-limited, past FLEET_CI_GATE_TIMEOUT seconds), the push waits only while our own last push of
-that head is younger than FLEET_CI_GATE_WINDOW_MIN minutes (a CI run's length here), then
-goes with a logged warning: never a silent pass, never a block that outlives the outage.
+taken before and after the checks (a check that changed the worktree leaves no stamp); with
+untracked files about, which checks reading git's own file list cannot see, it does not run.
+It measures the branch's tree, not the merge commit CI builds, and only the checks whose
+paths the change reaches since the merge base with origin/main.
+
+The hook accepts a branch push only when the pushed commit's tree carries a passing stamp,
+and, when GitHub says a run on the branch's remote head that the push would cancel (its
+workflow's concurrency) is still going, only when some run on that head is already red. A
+commit without ci-gate.toml is outside the gate: the hook decides that in bash, before
+python. When GitHub cannot be asked (gh missing, failing, rate limited, past
+FLEET_CI_GATE_TIMEOUT seconds), the push waits only while our own last push of that head is
+younger than FLEET_CI_GATE_WINDOW_MIN minutes (a CI run's length here), then goes with a
+logged warning: never a silent pass, never a block that outlives the outage.
 """
 
 import datetime
@@ -69,13 +74,16 @@ def log(level, message, **kv):
         pass
 
 
-def git(*args, cwd=None, env=None, check=True):
-    """git's stdout, stripped; a failure raises GateError with git's first stderr line."""
+def git(*args, cwd=None, env=None, check=True, strip=True):
+    """git's stdout (stripped unless strip=False); a failure raises GateError with git's
+    first stderr line."""
     p = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True)
     if check and p.returncode != 0:
         first = (p.stderr.strip().splitlines() or ["no output"])[0]
         raise GateError(f"git {' '.join(args[:3])} failed: {first}")
-    return p.stdout.strip() if check else p
+    if not check:
+        return p
+    return p.stdout.strip() if strip else p.stdout
 
 
 def toplevel(cwd="."):
@@ -274,17 +282,19 @@ def empty_tree(top):
 
 def changed_files(top, base, tree):
     """Files that differ between BASE and TREE, deletions included; with no base, every
-    file of TREE."""
-    out = git("diff", "--name-only", "--no-renames", base or empty_tree(top), tree, cwd=top)
-    return [f for f in out.splitlines() if f]
+    file of TREE. NUL-separated, so a name git would quote (non-ASCII, a tab) comes whole."""
+    out = git("diff", "--name-only", "-z", "--no-renames", base or empty_tree(top), tree, cwd=top, strip=False)
+    return [f for f in out.split("\0") if f]
 
 
 def changed_status(top, base, tree, paths):
     """(reached, files) for one check: whether any file under PATHS differs between BASE
     and TREE, and those that still exist. One git process."""
-    out = git("diff", "--name-status", "--no-renames", base or empty_tree(top), tree, "--", *pathspecs(paths), cwd=top)
-    rows = [line.split("\t", 1) for line in out.splitlines() if "\t" in line]
-    return bool(rows), [f for st, f in rows if st != "D"]
+    out = git("diff", "--name-status", "-z", "--no-renames", base or empty_tree(top), tree, "--", *pathspecs(paths),
+              cwd=top, strip=False)
+    parts = out.split("\0")
+    rows = list(zip(parts[0::2], parts[1::2]))  # -z --name-status: STATUS NUL PATH NUL ...
+    return bool(rows), [f for st, f in rows if f and st != "D"]
 
 
 def resolve_base(top, ref):
@@ -346,8 +356,10 @@ def run_check(top, check, base, tree, files, changed, logpath):
 
 
 def cmd_run(args):
-    use_cache = "--no-cache" not in args
-    base_ref = args[args.index("--base") + 1] if "--base" in args else None
+    bad = [a for a in args if a != "--no-cache"]
+    if bad:
+        raise GateError(f"usage: ci_gate.py run [--no-cache] (not {' '.join(bad)})")
+    use_cache = not args
     top = toplevel()
     m = load_manifest(top)
     sd = state_dir(top)
@@ -357,9 +369,16 @@ def cmd_run(args):
         for p in problems:
             print(f"  - {p}", file=sys.stderr)
         return 1
+    untracked = [f for f in git("ls-files", "--others", "--exclude-standard", "-z", cwd=top, strip=False).split("\0") if f]
+    if untracked:
+        listed = ", ".join(untracked[:5]) + (f" and {len(untracked) - 5} more" if len(untracked) > 5 else "")
+        print(f"ci-gate: untracked files ({listed}) would be in the stamped tree, but checks that read git's files "
+              "(git grep, git ls-files) cannot see them; git add them, or ignore them, then run make pre-push again",
+              file=sys.stderr)
+        return 1
     tree = worktree_tree(top)
     head = git("rev-parse", "HEAD", cwd=top)
-    base = resolve_base(top, base_ref or m["base"])
+    base = resolve_base(top, m["base"])
     changed = changed_files(top, base, tree)
     print(f"ci-gate: tree {tree[:12]}, {len(changed)} file(s) changed since {base[:12] if base else 'the start'}")
     results, passed_keys = [], []
@@ -461,9 +480,10 @@ def gh_json(*args, timeout=None):
 
 
 def age_min(run):
-    """Minutes since RUN was created; 0 when GitHub gave no readable time."""
+    """Minutes since RUN started (a re-run starts afresh), else since it was created; 0 when
+    GitHub gave no readable time."""
     try:
-        started = datetime.datetime.fromisoformat(str(run["createdAt"]).replace("Z", "+00:00"))
+        started = datetime.datetime.fromisoformat(str(run.get("startedAt") or run["createdAt"]).replace("Z", "+00:00"))
     except (KeyError, ValueError):
         return 0.0
     if started.tzinfo is None:
@@ -471,12 +491,55 @@ def age_min(run):
     return max(0.0, (datetime.datetime.now(datetime.timezone.utc) - started).total_seconds() / 60)
 
 
-def ci_verdict(slug, branch, rsha):
-    """None when a push may go, else the refusal: a run on the remote head RSHA is still
-    going and none on it is red. GateError when GitHub cannot be asked."""
+def workflow_concurrency(lsha):
+    """{workflow name: [concurrency blocks]} for the workflows in commit LSHA (the workflow's
+    own and each job's), or None when they cannot be read (then every run counts as one a
+    push cancels)."""
+    try:
+        import yaml
+    except ImportError:
+        return None
+    names = git("ls-tree", "--name-only", "-z", f"{lsha}:.github/workflows", check=False)
+    if names.returncode != 0:
+        return None
+    out = {}
+    for f in [n for n in names.stdout.split("\0") if n.endswith((".yml", ".yaml"))]:
+        try:
+            wf = yaml.safe_load(git("show", f"{lsha}:.github/workflows/{f}", strip=False)) or {}
+        except (GateError, yaml.YAMLError):
+            return None
+        blocks = [wf.get("concurrency")] + [j.get("concurrency") for j in (wf.get("jobs") or {}).values() if isinstance(j, dict)]
+        out[str(wf.get("name") or f)] = [b for b in blocks if b is not None]
+    return out
+
+
+def cancels(run, workflows):
+    """Whether a push to the branch cancels RUN: some concurrency block of its workflow sets
+    cancel-in-progress true, or to an expression that holds for the run's event. Unknown
+    workflows count as cancelled, so the push waits rather than guesses."""
+    if workflows is None or run.get("workflowName") not in workflows:
+        return True
+    for block in workflows[run["workflowName"]]:
+        c = block.get("cancel-in-progress", False) if isinstance(block, dict) else False
+        if c is True:
+            return True
+        if isinstance(c, str):
+            # ci.yml's own shape: ${{ github.event_name == 'pull_request' }}
+            if "event_name" in c and "pull_request" in c and "!=" not in c:
+                if run.get("event") == "pull_request":
+                    return True
+                continue
+            return True
+    return False
+
+
+def ci_verdict(slug, branch, rsha, lsha):
+    """None when a push may go, else the refusal: a run on the remote head RSHA that the push
+    of LSHA would cancel is still going, and none on RSHA is red. GateError when GitHub
+    cannot be asked."""
     runs = gh_json(
         "run", "list", "-R", slug, "--branch", branch, "--limit", "30",
-        "--json", "databaseId,status,conclusion,headSha,workflowName,createdAt,url",
+        "--json", "databaseId,status,conclusion,headSha,workflowName,event,createdAt,startedAt,url",
     )
     if not isinstance(runs, list):
         raise GateError(f"{GH} run list printed no list")
@@ -484,6 +547,9 @@ def ci_verdict(slug, branch, rsha):
     # Queued or running, and not stuck: a run that waits on an approval (waiting, requested,
     # pending) or has gone on past STALE_MIN would hold every push until someone acts.
     going = [r for r in mine if r.get("status") in ("queued", "in_progress") and age_min(r) < STALE_MIN]
+    if going:
+        workflows = workflow_concurrency(lsha)
+        going = [r for r in going if cancels(r, workflows)]
     if not going:
         return None
     if any(r.get("conclusion") in RED for r in mine if r.get("status") == "completed"):
@@ -512,13 +578,13 @@ def offline_verdict(sd, slug, branch, rsha, why):
     """GitHub could not be asked: wait only while our own push of RSHA is younger than the
     window a CI run takes; past it, go with a warning."""
     rec = read_json(push_record(sd, slug, branch)) or {}
-    age_min = (time.time() - float(rec.get("at", 0))) / 60
-    if rec.get("sha") == rsha and age_min < WINDOW_MIN:
+    since = (time.time() - float(rec.get("at", 0))) / 60
+    if rec.get("sha") == rsha and since < WINDOW_MIN:
         until = time.strftime("%H:%M", time.localtime(float(rec["at"]) + WINDOW_MIN * 60))
         log("WARN", "push held: GitHub unreachable inside the CI window", branch=branch, why=why)
         return (
             f"cannot ask GitHub whether CI still runs on {rsha[:12]} ({why}), and this machine pushed it "
-            f"{int(age_min)} min ago, inside the {WINDOW_MIN:g} min a CI run takes here; push after {until}, "
+            f"{int(since)} min ago, inside the {WINDOW_MIN:g} min a CI run takes here; push after {until}, "
             "or as soon as gh answers again"
         )
     print(
@@ -538,7 +604,7 @@ def refuse(branch, why):
 def cmd_hook(args):
     remote = args[0] if args else ""
     url = args[1] if len(args) > 1 else ""
-    top = toplevel()
+    top = Path.cwd()  # git runs the hook in the worktree's top, or a bare repo's folder
     sd = state_dir(top)
     raw = git("config", "--get", f"remote.{remote}.pushurl", cwd=top, check=False).stdout.strip()
     raw = raw or git("config", "--get", f"remote.{remote}.url", cwd=top, check=False).stdout.strip() or remote
@@ -567,11 +633,11 @@ def cmd_hook(args):
                 refuse(branch, f"make pre-push failed on the tree of {lsha[:12]}: {lines}. Fix it, then run: make pre-push")
             refuse(branch, f"make pre-push did not stamp the tree of {lsha[:12]} (the worktree changed while it ran). Run: make pre-push")
         gated.append((branch, lsha, rsha))
-    for branch, _lsha, rsha in gated:
+    for branch, lsha, rsha in gated:
         if not slug or rsha == ZERO:
             continue  # not on GitHub, or a new branch: no run to cancel
         try:
-            why = ci_verdict(slug, branch, rsha)
+            why = ci_verdict(slug, branch, rsha, lsha)
         except GateError as e:
             why = offline_verdict(sd, slug, branch, rsha, str(e))
         if why:
@@ -599,21 +665,19 @@ def hook_text():
     gate = shlex.quote(str(stable_gate()))
     return f"""#!/usr/bin/env bash
 {MARK}: written by fleet ci-gate install.
-# Every branch push passes the CI gate first; the repo's own pre-push, if any, is pre-push.local.
+# A branch push of a commit carrying {MANIFEST} passes the CI gate first; any other push never
+# starts python, so a gate that is gone or broken holds only gated pushes. The repo's own
+# pre-push, moved here by hand, is pre-push.local.
 gate={gate}
 refs=$(cat; echo .); refs=${{refs%.}}
-if [[ -r $gate ]]; then
+gated=""
+while read -r _ lsha rref _; do
+  [[ $rref == refs/heads/* && ! $lsha =~ ^0+$ ]] || continue
+  if git cat-file -e "$lsha:{MANIFEST}" 2>/dev/null; then gated=$lsha; break; fi
+done <<<"$refs"
+if [[ -n $gated ]]; then
+  [[ -r $gate ]] || {{ echo "refused: the CI gate $gate is gone, and $gated carries {MANIFEST}; run fleet ci-gate ensure" >&2; exit 1; }}
   printf '%s' "$refs" | python3 -I "$gate" hook "$@" || exit 1
-else
-  # No gate to ask: a branch commit that carries ci-gate.toml waits; the rest go, with a warning.
-  while read -r _ lsha rref _; do
-    [[ $rref == refs/heads/* && ! $lsha =~ ^0+$ ]] || continue
-    if git cat-file -e "$lsha:{MANIFEST}" 2>/dev/null; then
-      echo "refused: the CI gate $gate is gone, and $lsha carries {MANIFEST}; run fleet ci-gate ensure" >&2
-      exit 1
-    fi
-  done <<<"$refs"
-  echo "ci-gate: warning: the CI gate $gate is gone; no pushed commit carries {MANIFEST}, so the push goes on (run fleet ci-gate ensure)" >&2
 fi
 h=${{0%/*}}/pre-push.local
 if [[ -x $h ]]; then printf '%s' "$refs" | "$h" "$@" || exit 1; fi
@@ -648,11 +712,11 @@ def install_one(top):
     hooks = common / "hooks"
     target = hooks / "pre-push"
     text = hook_text()
-    if target.exists() and not is_ours(target):
-        local = hooks / "pre-push.local"
-        if local.exists():
-            return f"{target} is not the gate's and {local} exists too; merge them by hand"
-        os.replace(target, local)
+    if hooks.resolve().is_relative_to(top.resolve()) and not hooks.resolve().is_relative_to(common.resolve()):
+        return f"{hooks} resolves inside the worktree (a tracked hooks folder), so the gate's hook would be a change to the repo"
+    if (target.exists() or target.is_symlink()) and not is_ours(target):
+        # Never moved aside: a hook that finds its job through its own name ($0, as husky's do) would stop working.
+        return f"{target} is the repo's own hook: rename it to pre-push.local (the gate runs it after itself) or have it call python3 -I {stable_gate()} hook \"$@\" first"
     try:
         if target.read_text(encoding="utf-8") == text and os.access(target, os.X_OK):
             return None
@@ -662,6 +726,16 @@ def install_one(top):
     target.chmod(0o755)
     log("INFO", "ci gate hook installed", repo=str(top))
     return None
+
+
+def repo_gated(top):
+    """Whether any worktree's HEAD or the remote's main carries the manifest."""
+    heads = [line[5:] for line in git("worktree", "list", "--porcelain", cwd=top, check=False).stdout.splitlines()
+             if line.startswith("HEAD ")]
+    for ref in [*heads, "refs/remotes/origin/main", "refs/remotes/origin/master"]:
+        if git("cat-file", "-e", f"{ref}:{MANIFEST}", cwd=top, check=False).returncode == 0:
+            return True
+    return False
 
 
 def repos_under(root):
@@ -694,7 +768,8 @@ def cmd_ensure(args):
             why = install_one(top)
         except GateError as e:
             why = str(e)
-        if why:
+        # A repo with no gate yet is installed where it can be, and is no problem where it cannot.
+        if why and repo_gated(top):
             print(f"ci-gate: {top}: {why}", file=sys.stderr)
             rc = 1
     return rc
@@ -716,7 +791,7 @@ def hooks_problem(wt):
         if line.startswith("gate="):
             gate = shlex.split(line[5:])[0] if line[5:].strip() else ""
             if not Path(gate).is_file():
-                return f"{hooks}/pre-push calls {gate}, which is gone, so every push is refused: run fleet ci-gate ensure"
+                return f"{hooks}/pre-push calls {gate}, which is gone, so every push of a gated commit is refused: run fleet ci-gate ensure"
     return None
 
 
@@ -725,6 +800,8 @@ def cmd_doctor(args):
     bad = []
     n = 0
     for top in repos_under(root):
+        if not repo_gated(top):
+            continue  # nothing there is gated yet
         for wt in worktrees(top):
             n += 1
             try:
@@ -735,7 +812,7 @@ def cmd_doctor(args):
                 bad.append(f"{wt}: {why}")
     for b in bad:
         print(b)
-    print(f"ci-gate hook: {n - len(bad)} of {n} worktree(s) gated")
+    print(f"ci-gate hook: {n - len(bad)} of {n} worktree(s) of gated repos push through it")
     return 1 if bad else 0
 
 
