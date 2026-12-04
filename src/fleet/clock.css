@@ -358,8 +358,9 @@ body[data-view="day"] :is(#wall, #empty, .limits, #queue-file) { display: none !
 @media (max-width: 700px) { #water-clock .legend-toggle { display: none; } }
 #water-clock.is-fit .src .face { width: min(52px, calc(var(--rh, 74px) - 12px)); height: min(52px, calc(var(--rh, 74px) - 12px)); }
 #water-clock.is-fit .src.is-gate .sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-#water-clock.is-fit .mouth .w { white-space: nowrap; }
-#water-clock.is-fit .mouth .w, #water-clock.is-fit .mouth .d { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* One line each, cut with an ellipsis: block, not flex, so text-overflow applies. */
+#water-clock.is-fit .mouth .w, #water-clock.is-fit .mouth .d { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#water-clock.is-fit .mouth .w svg { display: inline-block; vertical-align: -2px; margin-right: 7px; }
 @media (max-width: 1500px) {
   #water-clock.is-fit .mid { grid-template-columns: minmax(0, 1fr); }
   #water-clock.is-fit .losses, #water-clock.is-fit .shipped { flex-wrap: wrap; gap: 0 14px; }
