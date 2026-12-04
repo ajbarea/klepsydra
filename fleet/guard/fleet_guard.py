@@ -2681,9 +2681,17 @@ CHOICE = [
 ]
 # The step a needs-you line names, as its first verb (after the bullet, emoji
 # and bold): one only AJ can take. Or a step on someone else's data.
-HUMAN_STEP = re.compile(
-    r"^[\s\-*>#0-9.)]*(?:[^\w\s]+\s*)*(?:\*\*)?\s*(sign|pay|log ?in|sign ?in|submit|send|reply|email|e-mail|register|"
-    r"book|press(?!\s+on\b)|buy|purchase|renew|present|attend|meet|rehearse|travel|drive|fly)\b",
+HUMAN_VERBS = (
+    r"(sign|pay|log ?in|sign ?in|submit|send|reply|email|e-mail|register|"
+    r"book|press(?!\s+on\b)|buy|purchase|renew|present|attend|meet|rehearse|travel|drive|fly)"
+)
+HUMAN_STEP = re.compile(r"^[\s\-*>#0-9.)]*(?:[^\w\s]+\s*)*(?:\*\*)?\s*" + HUMAN_VERBS + r"\b", re.I)
+# A human verb alone before a colon is a label, not the step ("Reply: drop branch x?").
+HUMAN_LABEL = re.compile(r"^([\s\-*>#0-9.)]*(?:[^\w\s*]+\s*)*)(?:\*\*)?" + HUMAN_VERBS + r"(?:\*\*)?\s*:\s*", re.I)
+# A fleet step anywhere in the line ends the human-step exemption. "drop" counts
+# only with a fleet object ("drop the course" is AJ's).
+FLEET_STEP = re.compile(
+    r"\b" + FLEET_STEMS + r"\w*|\bdrop\w*\s+(?:the\s+|this\s+|that\s+)?(?:branch|pr|pull|worktree|stash|commit|patch|slice|lane|pane|session|job)\b",
     re.I,
 )
 NY_TEXT = {"echo", "printf", "cat", "tee", "sed", "sort", "uniq", "head", "tail", "cp", "mv", "install", "dd", "grep", "cut", "paste", "true", ":"}  # fmt: skip
@@ -2698,6 +2706,7 @@ def choice_ask(line):
     text = re.sub(r"<!--.*?-->|\(?https?://\S+", " ", line)
     # The house format's label ("- 📋 **Ben**: ...") is no clause: the step follows it.
     text = re.sub(r"^([\s\-*>#0-9.)]*(?:[^\w\s*]+\s*)*)\*\*[^*\n]{1,80}(?::\*\*|\*\*\s*:)\s*", r"\1", text)
+    text = HUMAN_LABEL.sub(r"\1", text)
     if OTHERS_DATA.search(text):
         return None
     # A line led by a step only AJ can take carries the choice about that step
@@ -2708,7 +2717,7 @@ def choice_ask(line):
         m = rx.search(text)
         if m:
             return m.group(0)
-    if HUMAN_STEP.search(text) and not re.search(r"\b" + FLEET_STEMS + r"\w*", text, re.I):
+    if HUMAN_STEP.search(text) and not FLEET_STEP.search(text):
         return None
     for rx in CHOICE:
         m = rx.search(text)

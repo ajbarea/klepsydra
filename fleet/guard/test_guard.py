@@ -1208,6 +1208,18 @@ ALLOWED += [
     ("python3 - <<'EOF'\np='fleet/test_ci_watch.py'; s=open(p).read().replace('import ci_watch  # noqa', 'import ci_watch')\nopen(p,'w').write(s)\nEOF", WT),
 ]
 
+# Review round 18 (#726): a human verb as a bare label, and "drop" with a fleet
+# object, end the human-step exemption.
+REFUSED += [
+    ("echo '- Reply: drop branch x?' >> " + NY, "", "needs-you"),
+    ("echo '- Reply: option A or option B?' >> " + NY, "", "needs-you"),
+    ("echo '- Reply to Ben; drop the worktree?' >> " + NY, "", "needs-you"),
+]
+ALLOWED += [
+    ("echo '- Reply to Ben by Friday' >> " + NY, ""),
+    ("echo '- Sign: the RPA form in Workday' >> " + NY, ""),
+]
+
 # Review round 16 (#726): kill pids through variables and defaults, the parent
 # pid worked out at run time, asks behind a human step, more fleet verbs.
 REFUSED += [
@@ -1431,12 +1443,15 @@ def latency(folder, home, n=60):
 # Each mutant: (what it breaks, file, old text, new text). A mutant no case
 # turns red is a guard condition no test holds.
 MUTANTS = [
+    # Review round 18 (#726)
+    ('a human label is the step', 'fleet_guard.py', '    text = HUMAN_LABEL.sub(r"\\1", text)\n', ''),
+    ('drop a fleet object exempt', 'fleet_guard.py', r'|\bdrop\w*\s+(?:the', r'|\bNEVERdrop\w*\s+(?:the'),
     # Review round 17 (#726)
     ('kill args past the first unread', 'fleet_guard.py', 'for a in kill_args[1:] + kill_args[:1] if a)', 'for a in kill_args[:1] if a)'),
     ('kill name set low unread', 'fleet_guard.py', ' or a.lstrip("$") in low for a in', ' for a in'),
     ('perl => kill unread', 'fleet_guard.py', "['\"]?-?\\w+['\"]?)\\s*(,|=>)\"\"\", bare_code", "['\"]?-?\\w+['\"]?)\\s*,\"\"\", bare_code"),
     ('versioned interpreters unread', 'fleet_guard.py', '|ruby[0-9.]*|irb|', '|ruby|irb|'),
-    ('stems as exact words', 'fleet_guard.py', 'not re.search(r"\\b" + FLEET_STEMS + r"\\w*", text, re.I)', 'not re.search(r"\\b" + FLEET_STEMS + r"\\b", text, re.I)'),
+    ('stems as exact words', 'fleet_guard.py', '    r"\\b" + FLEET_STEMS + r"\\w*|\\bdrop', '    r"\\b" + FLEET_STEMS + r"\\b|\\bdrop'),
     ('piped group shell allowed', 'fleet_guard.py', '        or re.search(r"\\|&?\\s*[({][({\\s]*" + stdin_progs', '        or False and re.search(r"\\|&?\\s*[({][({\\s]*" + stdin_progs'),
     ('output subst shell allowed', 'fleet_guard.py', '        or re.search(r">\\s*>\\(\\s*" + stdin_progs', '        or False and re.search(r">\\s*>\\(\\s*" + stdin_progs'),
     ('sed e allowed', 'fleet_guard.py', '            if re.search(r"(^|[;\\s0-9$}{])e(\\s|;|$)", bare) or re.search(', '            if re.search('),
@@ -1834,8 +1849,8 @@ MUTANTS = [
     ('fast path skips gitconfig', 'fleet-guard.sh', ' $cmd != *gitconfig* &&', ''),
     ('fast path skips awk', 'fleet-guard.sh', '    $cmd != *awk* &&', '   '),
     ("a private config file judged as shared", "fleet_guard.py", "        private = sub == \"config\" and config_files(after) and not named_file", "        private = False"),
-    ('human steps ignored', 'fleet_guard.py', '    if HUMAN_STEP.search(text) and not re.search(r"\\b" + FLEET_STEMS + r"\\w*", text, re.I):\n        return None', '    if False:\n        return None'),
-    ('a human step exempts fleet steps', 'fleet_guard.py', ' and not re.search(r"\\b" + FLEET_STEMS + r"\\w*", text, re.I):', ':'),
+    ('human steps ignored', 'fleet_guard.py', '    if HUMAN_STEP.search(text) and not FLEET_STEP.search(text):\n        return None', '    if False:\n        return None'),
+    ('a human step exempts fleet steps', 'fleet_guard.py', ' and not FLEET_STEP.search(text):', ':'),
     ('split choices missed', 'fleet_guard.py', 'r"\\?\\s*or\\b",', 'r"(?!)",'),
     ('y/n missed', 'fleet_guard.py', 'r"\\(y/n\\)|\\[y/n\\]|\\by/n\\b",', 'r"(?!)",'),
     ('sed r unreadable trusted', 'fleet_guard.py', '                    if not found:\n                        return ctx.deny(', '                    if False:\n                        return ctx.deny('),
