@@ -1034,6 +1034,12 @@ def wsl_sweep(g, home):
     cmds = [sh.format(f"{p} {a}") for p in paths for a in args for sh in shells if not ('"' not in sh and "\\" in p or "%" in p and sh == "{}")]
     cmds += [f"powershell.exe -c \"Start-Process {p} -ArgumentList {form}\"" for p in ("wsl", "wsl.exe")
              for form in ("'-u root id'", "'--user','root'", "@('-d','Ubuntu','--user','root')")]
+    # A launcher's config --default-user, in the same shells and argument forms.
+    cfg = ["config --default-user root", "config --default-user=root"]
+    cmds += [sh.format(f"{p} {a}") for p in ("ubuntu.exe", "debian.exe", r"C:\\Users\\aj\\ubuntu.exe", "ubuntu2204.exe") for a in cfg
+             for sh in shells if not ('"' not in sh and "\\" in p)]
+    cmds += [f"powershell.exe -c \"{launch} ubuntu.exe {form}\"" for launch in ("Start-Process", "saps", "&")
+             for form in ("-ArgumentList 'config','--default-user','root'", "'config --default-user root'", "@('config','--default-user','root')")]
     fails = []
     for c in cmds:
         v = g.decide(json.dumps({"tool_name": "Bash", "cwd": "/tmp", "tool_input": {"command": c}}), str(home))
@@ -1333,6 +1339,10 @@ REFUSED += [
     ('powershell.exe -c "C:/Windows/System32/wsl -u root id"', "", "protected"),
     ('cmd.exe /c "C:/Windows/System32/wsl -u root id"', "", "protected"),
     ("cmd.exe /c C:/Windows/System32/wsl -u root id", "", "protected"),
+    ('powershell.exe -c "rnp HKCU:/Software/Microsoft/Windows/CurrentVersion/Lxss/{d3cd} DefaultUid Old"', "", "protected"),
+    ('powershell.exe -c "mp HKCU:/Software/Microsoft/Windows/CurrentVersion/Lxss/{d3cd} DefaultUid HKCU:/x"', "", "protected"),
+    ('powershell.exe -c "md HKCU:/Software/Microsoft/Windows/CurrentVersion/Lxss/{d3cd} -Force"', "", "protected"),
+    ('powershell.exe -c "cpp HKCU:/x DefaultUid HKCU:/Software/Microsoft/Windows/CurrentVersion/Lxss/{d3cd}"', "", "protected"),
 ]
 ALLOWED += [
     ("wsl.exe --exec id -u; wsl.exe -e sort -u /tmp/x", ""),
@@ -1341,6 +1351,8 @@ ALLOWED += [
     ('powershell.exe -c "Get-ItemProperty HKCU:/Software/Microsoft/Windows/CurrentVersion/Lxss/*"', ""),
     ('powershell.exe -c "(Get-ItemProperty HKCU:/Software/Microsoft/Windows/CurrentVersion/Lxss/{d3cdb38d-4a35-beef-cafe-0123}).DefaultDistribution; Get-Item HKCU:/Software/Microsoft/Windows/CurrentVersion/Lxss/{d3cdb38d-4a35-beef-cafe-0123} | Select-Object Name"', ""),
     ("python3 tools/serve.py --config a.toml --default-user bob; sed -i 's/ubuntu config --default-user/x/' notes.md", WT),
+    ('powershell.exe -c "Get-ItemProperty HKCU:/Software/Microsoft/Windows/CurrentVersion/Lxss/{d3cd} | Out-String; Get-ChildItem HKCU:/Software/Microsoft/Windows/CurrentVersion/Lxss/{d3cd} | Export-Csv lxss.csv"', ""),
+    ("powershell.exe -c \"[Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER/Software/Microsoft/Windows/CurrentVersion/Lxss', 'DefaultDistribution', '')\"", ""),
     ("docker run -v /mnt/wsl/shared:/data -u 1000 alpine true; lsof /mnt/wsl -u ajbar; uv pip install pywsl --user", ""),
     ("wsl.exe -l -v; wsl.exe -e ls; powershell.exe -c Get-Date", ""),
     ('grep -n "wsl -u root" docs/fleet-guard.md', ""),
@@ -1600,7 +1612,15 @@ def latency(folder, home, n=60):
 # Each mutant: (what it breaks, file, old text, new text). A mutant no case
 # turns red is a guard condition no test holds.
 MUTANTS = [
-    # Review round 23-26 (#726)
+    # Review round 23-27 (#726)
+    ('config default user unread', 'fleet_guard.py', '        if launcher and any(x.startswith("--default-user") for x in after):\n            hit = True\n', ''),
+    ('config after a launcher word only', 'fleet_guard.py', '            or any(re.search(r"\\.exe$", x, re.I) for x in before)\n', ''),
+    ('config via Start-Process unread', 'fleet_guard.py', '            or any(x.lower() in ("start-process", "saps", "start", "&", "-filepath") for x in before)\n', ''),
+    ('config after any word', 'fleet_guard.py', '            re.fullmatch(r"[A-Za-z][\\w.-]*", toks[j - 1])\n', '            True\n'),
+    ('lxss write aliases read', 'fleet_guard.py', '        or PS_WRITE_ALIAS.search(text)\n', ''),
+    ('lxss property aliases read', 'fleet_guard.py', '|mi|move|mv|mp|ni|md|mkdir|ren|rni|rnp|si|sp|sc', '|mi|move|mv|ni|ren|rni|sp|sc'),
+    ('lxss .NET writes read', 'fleet_guard.py', '        or re.search(r"(?:::|\\.)\\s*(?:set|delete|create)\\w*\\s*\\(", text, re.I)\n', ''),
+    ('lxss out is a write', 'fleet_guard.py', '"split", "join", "out", "export"}', '"split", "join"}'),
     ('a failed check names its head', 'fleet-guard.sh', '${out:$((${#out} > 300 ? ${#out} - 300 : 0))}', '${out:0:300}'),
     ('a failed check drops a short error', 'fleet-guard.sh', '${out:$((${#out} > 300 ? ${#out} - 300 : 0))}', '${out: -300}'),
     ('wsl unchecked', 'fleet_guard.py', '            check_wsl(words + built, ctx)\n', ''),
@@ -1617,11 +1637,7 @@ MUTANTS = [
     ('lxss writes unread', 'fleet_guard.py', '    hit = lxss_write(text)\n', '    hit = False\n'),
     ('lxss write verbs read', 'fleet_guard.py', '        {v for v in verbs if v in PS_VERBS} - PS_READ\n', '        False\n'),
     ('lxss set is a read', 'fleet_guard.py', 'PS_READ = {"get", ', 'PS_READ = {"set", "get", '),
-    ('lxss write aliases read', 'fleet_guard.py', '        or PS_WRITE_ALIAS.search(text)\n', ''),
     ('lxss reg beyond query read', 'fleet_guard.py', '        or re.search(r"(?<![\\w.-])reg(?:\\.exe)?(?![\\w.-])(?!\\s+query\\b)", text, re.I)\n', ''),
-    ('lxss .NET writes read', 'fleet_guard.py', '        or re.search(r"::\\s*(?!get)\\w+\\s*\\(|\\.(?:set|delete|create)\\w*\\s*\\(", text, re.I)\n', ''),
-    ('config default user unread', 'fleet_guard.py', '        if w.lower() == "config" and launcher and', '        if False and'),
-    ('config after any word', 'fleet_guard.py', '        if w.lower() == "config" and launcher and', '        if w.lower() == "config" and'),
     ('fast wsl unseen', 'fleet-guard.sh', '${cmd,,} != *wsl* && ', ''),
     ('fast default-user unseen', 'fleet-guard.sh', ' && ${cmd,,} != *default-user*', ''),
     ('fast lxss unseen', 'fleet-guard.sh', ' && ${cmd,,} != *lxss*', ''),

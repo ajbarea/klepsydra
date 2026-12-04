@@ -1745,8 +1745,14 @@ PS_VERBS = (
     "switch sync test trace unblock undo uninstall unlock unprotect unpublish unregister update use wait watch write"
 ).split()
 PS_READ = {"get", "find", "search", "select", "format", "measure", "compare", "resolve", "test", "show", "watch",
-           "wait", "read", "trace", "group", "write", "convertto", "convertfrom", "split", "join"}  # fmt: skip
-PS_WRITE_ALIAS = re.compile(r"(?<![\w.-])(?:sp|ni|ri|rp|rni|mi|cpi|clp|del|erase|rd|ren|iex|saps|start|regedit(?:\.exe)?)(?![\w.-])", re.I)
+           "wait", "read", "trace", "group", "write", "convertto", "convertfrom", "split", "join", "out", "export"}  # fmt: skip
+# Windows PowerShell 5.1's built-in aliases (Get-Alias) for cmdlets that change an
+# item, a property or a drive, or run something: each alias refuses like its cmdlet.
+PS_WRITE_ALIAS = re.compile(
+    r"(?<![\w.-])(?:ac|clc|cli|clp|copy|cp|cpi|cpp|del|erase|rd|ri|rm|rmdir|rp|mi|move|mv|mp|ni|md|mkdir|ren|rni|rnp|si|sp|sc"
+    r"|iex|icm|ii|saps|start|ndr|rdr|regedit(?:\.exe)?)(?![\w.-])",
+    re.I,
+)
 
 
 def lxss_write(text):
@@ -1758,7 +1764,7 @@ def lxss_write(text):
         {v for v in verbs if v in PS_VERBS} - PS_READ
         or PS_WRITE_ALIAS.search(text)
         or re.search(r"(?<![\w.-])reg(?:\.exe)?(?![\w.-])(?!\s+query\b)", text, re.I)
-        or re.search(r"::\s*(?!get)\w+\s*\(|\.(?:set|delete|create)\w*\s*\(", text, re.I)
+        or re.search(r"(?:::|\.)\s*(?:set|delete|create)\w*\s*\(", text, re.I)
     )
 
 
@@ -1770,10 +1776,24 @@ def check_wsl(words, ctx):
     -ArgumentList '...', an @(...) array), up to the command wsl runs."""
     text = " ".join(words)
     hit = lxss_write(text)
-    # A launcher's own config subcommand (ubuntu.exe config --default-user root).
-    for i, w in enumerate(words[1:], 1):
-        launcher = re.fullmatch(r"(?:.*[\\/])?[\w.-]+\.exe|[\w][\w.-]*", words[i - 1], re.I)
-        if w.lower() == "config" and launcher and any(x.startswith("--default-user") for x in words[i + 1 :]):
+    # A launcher's own config subcommand (ubuntu.exe config --default-user root),
+    # read from the same tokens as wsl's (Start-Process argument lists, @() arrays).
+    toks = WSL_SPLIT.split(text)
+    for j, tok in enumerate(toks):
+        if tok.lower() != "config" or not j:
+            continue
+        before = toks[:j]
+        launcher = (
+            re.fullmatch(r"[A-Za-z][\w.-]*", toks[j - 1])
+            or any(re.search(r"\.exe$", x, re.I) for x in before)
+            or any(x.lower() in ("start-process", "saps", "start", "&", "-filepath") for x in before)
+        )
+        after = []
+        for x in toks[j + 1 :]:
+            if WSL_STOP.fullmatch(x):
+                break
+            after.append(x)
+        if launcher and any(x.startswith("--default-user") for x in after):
             hit = True
     # Its own words (an argument may hold ; or |), then the raw text.
     for i, w in enumerate(words):
