@@ -1,4 +1,4 @@
-# IMPL: feat/heph-hero-388 (#388, third slice; no PR yet)
+# IMPL: feat/heph-hero-388 (#388, third slice, PR #730)
 
 ## Slice (AJ 12-03 evening, via Athena)
 1. Heph is the card's hero: the tall take (head to hips, hand on the hammer), 216x304 css px
@@ -16,33 +16,23 @@
 3. A loop slot is six files; the slot test (fleet-idle.test.js) reads the hero size from
    wall.css. phone.rs serves `.mp4` as `video/mp4` (ranges, like webm). LICENSES.json entries added.
 
-## Done (5cef634 and after)
-- JS 666/666, lint, ruff, fleet clippy clean. Browser: idle_loop, idle_loop_beside,
-  waves_move_again_once_shown, portrait_moves (new), narrow_window_keeps_cards_inside green.
-- Mutation-checked: slot size vs CSS, missing full poster, the close rest in wall.js.
-
-## Open: full suites here 22 wall / 9 phone failures vs main 13 / 5. New from this slice:
-- `band_clear` x2: `.look` (202 px wide) overlaps the nameplate (padding-left 196). Fix: hero
-  header `padding-left: 206px` (4 px past the button); keep lane-head 206; update compose.py's
-  TEXT_X comment (the nameplate now starts past the video's right edge).
-- `4 asking cards fit comfortable at 945x1000`, `comfortable_fits` TypeError: a taller hero card;
-  read both tests, then decide (the fit measure may need the hero's band, or the case's numbers).
-- `a click inside the dialog keeps it open`; `each cast card opens its full picture` x2;
-  `portrait ... show only kourai`: tests read `#portrait .full` (now two: img and video) or the
-  img's src; point them at the visible one or `img.full` + the loop's poster for Heph.
-- `the link clears each ended session...` x2: the invoke list now starts with `covered_subscribe`;
-  add it to the expected list or filter it.
-- Phone: `kourai: the open portrait shows the theme's Hephaestus` x2 (same img-vs-video cause);
-  `at 700 px the cards are full` x2 (700 px wall goes compact: taller hero card).
-- Re-run each failing case on main first (13 wall / 5 phone known there) before fixing.
+## Done (14bbdd7)
+- Hero size by room: `showDensity` decides hero and density from one memoized `fits(extra, hero)`:
+  tall (304, Split 256) when the comfortable wall fits so (with Auto's spare card when coming back
+  from compact), else short (a figure's 172, the card its usual height), else compact.
+- The nameplate stands beside him (padding = his art + 4 px), so #729's smoke-behind-the-name is
+  replaced by smoke beside it; `text_reads` checks the loop right beside the nameplate.
+- The portrait video is watched by the card loops' `idleLoops` (IntersectionObserver sees the
+  dialog open/close): errors said once, reduced motion and rest handled there.
+- Round 1 (code-review medium + Opus reader) fixed: dead align rule, Auto hysteresis (Blocking),
+  probe cost, portrait error handling, broken-loop re-seek, Split lane label, comment drift.
+- JS 666/666, phone suite at main's 5, targeted wall cases green; phone + wall full runs pending.
 
 ## Next
-- Fix the above; full suites back to main's counts; PR (label enhancement, assignee ajbarea,
-  short top, links #388, do not close it); review rounds (fresh Opus reader + /code-review medium
-  each round, until clean, cap 5); merge; build + install; installed before/after at 1920 (card,
-  opened portrait) into fleet-briefing/shots/2026-12-03 + README line; report to the orchestrator.
-- Never run occlusion.ps1 or `build-windows.sh --check` while AJ is in a call (Split tests and
-  the harness focus windows); check for ConfMultiTabContentWndClass read-only first.
+- Full wall suite back to main's 13; round 2 (fresh reader + /code-review medium); merge; build +
+  install; installed before/after at 1920 (card, opened portrait) into
+  fleet-briefing/shots/2026-12-03 + README line; perf A/B (the hero decodes ~60% more alpha
+  pixels) on the idle388 harness, after AJ's calls; report to the orchestrator.
 
 ## Verify
 - `node --test src/*.test.js`, `npm run -s lint`, `uvx ruff check scripts/`
