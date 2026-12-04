@@ -966,7 +966,61 @@ link() { # url: an https link from the Needs you file, checked by the app first
   open_on_desktop "$1"
 }
 
+# The overlay's kept-alive helper (#717). A new wsl.exe session can hang for
+# 15 s or more while sessions already open keep working (microsoft/WSL#40795),
+# so the overlay starts one wsl.exe running `serve` while WSL answers and sends
+# each Jump down its stdin instead of starting wsl.exe per click. The pipe is
+# the overlay's own: no port and no token, so nothing else can reach it.
+# First line out: SERVE_PROTOCOL. Then one request a line in,
+#   ID TAB jump TAB SOCKET TAB PANE TAB PID TAB START
+# and one answer a line out, in any order, ID TAB EXIT-CODE TAB LINE, where
+# LINE is the call's last line (stdout on success, stderr on failure). It ends
+# at the end of its input, once the calls still running have answered.
+SERVE_PROTOCOL="klepsydra-serve 1" # also helper::PROTOCOL in src-tauri/src/helper.rs
+SERVE_WAIT=${KLEPSYDRA_SERVE_WAIT:-12}
+serve() {
+  local self line out
+  local -a w
+  self=$(readlink -f -- "$0") || fail "The launcher cannot find itself."
+  [[ $SERVE_WAIT =~ ^[0-9]{1,3}$ ]] || SERVE_WAIT=12
+  # Answers reach stdout through one cat: each is one write of under 4096
+  # bytes to its pipe, so answers written at once never interleave.
+  exec {out}> >(exec cat)
+  printf '%s\n' "$SERVE_PROTOCOL" >&"$out"
+  while IFS= read -r line; do
+    IFS=$'\t' read -r -a w <<<"$line"
+    [[ ${w[0]:-} =~ ^[0-9]{1,18}$ ]] || continue
+    if [[ ${w[1]:-} != jump ]] || (( ${#w[@]} != 6 )); then
+      printf '%s\t2\t%s\n' "${w[0]}" "The helper runs only jump SOCKET PANE PID START." >&"$out"
+      continue
+    fi
+    serve_one "$self" "$out" "${w[@]}" &
+  done
+  # The calls still running, not the cat: a bare wait would wait for it too.
+  local running
+  running=$(jobs -p)
+  # shellcheck disable=SC2086 # one pid a word
+  [[ -z $running ]] || wait $running
+}
+
+serve_one() { # self out-fd id verb args...
+  local self=$1 out=$2 id=$3 said rc l last="" i
+  local -a lines
+  shift 3
+  # The launcher reads itself anew each call, so an install takes effect at once.
+  said=$(timeout -k 2 "$SERVE_WAIT" bash "$self" "$@" </dev/null 2>&1); rc=$?
+  mapfile -t lines <<<"$said"
+  for (( i = ${#lines[@]} - 1; i >= 0; i-- )); do
+    l=${lines[i]//[$'\t\r']/ }
+    l=${l#"${l%%[![:space:]]*}"}; l=${l%"${l##*[![:space:]]}"}
+    [[ -n $l ]] && { last=${l:0:200}; break; }
+  done
+  printf '%s\t%s\t%s\n' "$id" "$rc" "$last" >&"$out"
+}
+
 case ${1:-} in
+  # exit before bash reads past this case: an install may have replaced the file.
+  serve) (( $# == 1 )) || fail "usage: klepsydra-launch.sh serve"; serve; exit ;;
   new)
     if (( $# == 4 )) && [[ $3 == agy ]]; then new "$2" agy "$4"
     elif (( $# == 4 || $# == 5 )) && [[ $3 == claude ]]; then new "$2" claude "$4" "${5:-}"

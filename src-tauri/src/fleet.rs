@@ -456,6 +456,8 @@ pub fn start(app: &AppHandle, dir: Option<PathBuf>) {
                     crate::ping::cue(c);
                 }
                 if let Ok(v) = serde_json::to_value(snapshot) {
+                    #[cfg(windows)]
+                    crate::launch::warm_helpers(&app, &v);
                     hand_out(app.state::<Fleet>().inner(), v, |v| {
                         crate::phone::publish(&app, v)
                     });

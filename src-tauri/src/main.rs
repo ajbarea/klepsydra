@@ -4,6 +4,7 @@ mod choice;
 mod fleet;
 mod folder;
 mod geometry;
+mod helper;
 mod jump;
 mod launch;
 mod logging;
@@ -833,6 +834,7 @@ fn with_state<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         .manage(launch::AgyModels::default())
         .manage(launch::PaneFlight::default())
         .manage(launch::JumpFlight::default())
+        .manage(helper::Helpers::default())
         .manage(phone::Phone::default())
         .manage(theme::Themes::default())
         .manage(opacity::Opacities::default())

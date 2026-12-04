@@ -27,6 +27,10 @@ const VOICES_TIMEOUT: Duration = Duration::from_secs(300);
 /// Longest wait for a Jump, whose session already runs in a started WSL: long
 /// enough for a refused interop connection to report its own error.
 const JUMP_TIMEOUT: Duration = Duration::from_secs(15);
+/// Longest wait for the launcher helper's answer to a Jump before the Jump
+/// goes through a new wsl.exe instead (#717); the helper answers in well
+/// under a second, and the Jump as a whole still ends within `JUMP_TIMEOUT`.
+const HELPER_WAIT: Duration = Duration::from_secs(5);
 /// How long the output is still read once wsl.exe exits; a process it left
 /// behind holding the pipe open cannot keep the call running past this.
 const DRAIN_GRACE: Duration = Duration::from_secs(2);
@@ -596,10 +600,7 @@ fn linux_script(home: Option<&str>) -> Result<String, String> {
 #[cfg(any(not(windows), test))]
 fn linux_argv(home: Option<&str>, args: &[String]) -> Result<Vec<String>, String> {
     let script = linux_script(home)?;
-    let at = args
-        .iter()
-        .position(|a| a == SCRIPT)
-        .ok_or("That is not a launcher call.")?;
+    let at = script_at(args)?;
     let mut argv: Vec<String> = Vec::new();
     if at > 0 && args[at - 1] == "-l" {
         argv.push("-l".into());
@@ -607,6 +608,14 @@ fn linux_argv(home: Option<&str>, args: &[String]) -> Result<Vec<String>, String
     argv.push(script);
     argv.extend(args[at + 1..].iter().cloned());
     Ok(argv)
+}
+
+/// Where the launcher's path stands in a launcher call given as wsl.exe's
+/// arguments; the words after it are the launcher's own.
+fn script_at(args: &[String]) -> Result<usize, String> {
+    args.iter()
+        .position(|a| a == SCRIPT)
+        .ok_or_else(|| "That is not a launcher call.".into())
 }
 
 /// bash's arguments on Linux to hand `target` (a folder or a GitHub URL) to
@@ -662,8 +671,81 @@ fn run_open(
 pub fn tmux_jump(app: &tauri::AppHandle, id: &str, t: &Target) -> Result<String, String> {
     let args = pane_args(t, PaneVerb::Jump)?;
     jump_with(&app.state::<JumpFlight>(), id, |wait, said| {
-        logged(PaneVerb::Jump.word(), Some(id), || run(&args, wait, said))
+        logged(PaneVerb::Jump.word(), Some(id), || {
+            jump_through_helper(app, t, &args, wait, said)
+        })
     })
+}
+
+/// A Jump through `t`'s distro's launcher helper (#717), or a new wsl.exe
+/// when that does not answer.
+#[cfg(windows)]
+fn jump_through_helper(
+    app: &tauri::AppHandle,
+    t: &Target,
+    args: &[String],
+    wait: Duration,
+    said: fn() -> String,
+) -> Result<String, String> {
+    let Some(distro) = t.distro.as_deref().filter(|d| distro_ok(d)) else {
+        return run(args, wait, said);
+    };
+    let words = &args[script_at(args)? + 1..];
+    let helpers = app.state::<crate::helper::Helpers>();
+    let start = || helper_command(distro);
+    helpers.jump_or(distro, start, words, (wait, HELPER_WAIT), said, |left| {
+        run(args, left, said)
+    })
+}
+
+/// On native Linux the launcher runs directly, which starts no WSL session.
+#[cfg(not(windows))]
+fn jump_through_helper(
+    _app: &tauri::AppHandle,
+    _t: &Target,
+    args: &[String],
+    wait: Duration,
+    said: fn() -> String,
+) -> Result<String, String> {
+    run(args, wait, said)
+}
+
+/// The helper for `distro`: the launcher's `serve`, kept running (#717).
+#[cfg(windows)]
+fn helper_command(distro: &str) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut c = std::process::Command::new(WSL_EXE);
+    c.args(["-d", distro, "--cd", "~", "-e", "bash", SCRIPT, "serve"])
+        .env("WSL_UTF8", "1")
+        .creation_flags(CREATE_NO_WINDOW);
+    c
+}
+
+/// The distros the sessions in `snapshot` with a tmux pane run in: each gets
+/// a helper before its first Jump.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn helper_distros(snapshot: &Value) -> std::collections::BTreeSet<String> {
+    snapshot
+        .get("sessions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|s| s.get("tmux").is_some())
+        .filter_map(|s| s.get("distro").and_then(Value::as_str))
+        .filter(|d| distro_ok(d))
+        .map(String::from)
+        .collect()
+}
+
+/// Start the launcher helper of every distro in `snapshot` not yet running one
+/// (#717), while WSL answers, so a Jump later finds it running.
+#[cfg(windows)]
+pub fn warm_helpers(app: &tauri::AppHandle, snapshot: &Value) {
+    let helpers = app.state::<crate::helper::Helpers>();
+    for d in helper_distros(snapshot) {
+        helpers.ensure(&d, || helper_command(&d));
+    }
 }
 
 /// A Jump of session `id`: `call` runs under that card's gate alone, given
