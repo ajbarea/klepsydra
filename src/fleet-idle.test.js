@@ -302,9 +302,9 @@ test("#388: a loop drawn no taller than the 1x copy plays it, a taller one the 2
   // Device px drawn: unknown, the short hero at 1x and 1.5x, the tall hero at 1x, 1.25x and 2x.
   for (const [px, want] of [[0, loop.webm1x], [172, loop.webm1x], [258, loop.webm1x], [LOOP_1X_HEIGHT, loop.webm1x], [LOOP_1X_HEIGHT + 1, loop.webm], [380, loop.webm], [608, loop.webm]]) {
     const v = video();
-    setLoop(v, loop, true, px);
+    assert.equal(setLoop(v, loop, true, px), true, `${px} px: new sources say so (the video paused)`);
     assert.deepEqual([v.poster, v.children.map((s) => s.src)], [loop.poster, [want]], `${px} px`);
-    setLoop(v, loop, true, px);
+    assert.equal(setLoop(v, loop, true, px), false);
     assert.equal(v.loads, 1, `${px} px: unchanged, it is left alone`);
   }
   const phone = video();

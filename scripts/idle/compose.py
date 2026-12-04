@@ -127,7 +127,7 @@ xx = np.arange(W, dtype=np.float32)[None, :]
 # The card's body shades him where he passes behind it.
 shade = 1 - 0.42 * np.clip((yy - (h - 30)) / 30, 0, 1) ** 1.5
 # No ember over the nameplate: a guard for a framing whose nameplate overlaps the frame. Here the
-# nameplate stands past the video, so it only trims the last 17 px, already fading.
+# nameplate stands past the video, so it only trims the last 18 px, already fading.
 off_text = 1 - np.clip((xx - TEXT_X) / 12, 0, 1) * np.clip((yy - TEXT_Y) / 20, 0, 1)
 # Every edge but the foot (where the card's body covers him) fades to nothing, so no straight
 # cut ever shows: his arm past the card's left border, the smoke at the right, his hair at the top.

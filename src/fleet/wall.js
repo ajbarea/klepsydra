@@ -17,7 +17,7 @@ import { showFace } from "./face.js";
 import { MAKER_ICONS } from "./icons.js";
 import { GOLD, SPEAK_FADE_MS, STILL, Speaker, WAVE, waves } from "./speaking.js";
 import { idleLoops, loopVideo, setFullLoop, setLoop } from "./idle.js";
-import { RETURN_SPARE_CARDS, parseDensity, resolveDensity } from "./density.js";
+import { parseDensity, resolveDensity } from "./density.js";
 import { clearAll, clearLabel, endedIds, igniteNote, wallState } from "./empty.js";
 import { wireSplit } from "./split.js";
 import { follow } from "../ipc.js";
@@ -1104,9 +1104,10 @@ function render(snapshot) {
     syncNames();
     loops.prune(); // the loops of cards that left
     syncFullText();
-    // Auto looks again when a card arrives or leaves, or a hero wakes or rests (#388), not when
+    // Auto looks again when a card arrives or leaves, or any hero wakes or rests (#388), not when
     // one's text changes.
-    const ids = `${visible.map((c) => c.id).join(" ")}|${Boolean(wall.querySelector(":scope > .card.has-loop:not(.tone-done, .dim)"))}`;
+    const heroes = [...wall.querySelectorAll(":scope > .card.has-loop:not(.tone-done, .dim)")].map((el) => el.dataset.key);
+    const ids = `${visible.map((c) => c.id).join(" ")}|${heroes.join(" ")}`;
     if (ids !== lastIds) {
       lastIds = ids;
       showDensity();
@@ -1911,19 +1912,15 @@ function comfortableFits(extra, hero) {
 function showDensity() {
   const was = shown;
   const want = phoneNarrow() ? "compact" : choice;
-  const probes = new Map();
-  const fits = (extra, hero) => {
-    const key = `${extra}|${hero}`;
-    if (!probes.has(key)) probes.set(key, comfortableFits(extra, hero));
-    return probes.get(key);
-  };
   // Density as ever, on the short hero (a figure's height). Then the hero (#388) stands tall
   // when the comfortable wall still fits so; neither reads the hero on screen, so one call
-  // decides what the next would. Under 500 px wide the tall rules do not apply: no probe.
-  shown = resolveDensity(want, shown, (extra) => fits(extra, "short"));
-  const tallMayShow =
-    shown !== "compact" && wall.clientWidth >= 500 && wall.querySelector(":scope > .card.has-loop:not(.tone-done, .dim)");
-  wall.dataset.hero = tallMayShow && fits(0, "tall") ? "tall" : "short";
+  // decides what the next would. The tall rules apply from a 500 px wall (its content box, as
+  // the container query measures it): no probe below.
+  shown = resolveDensity(want, shown, (extra) => comfortableFits(extra, "short"));
+  const style = getComputedStyle(wall);
+  const inner = wall.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const tallMayShow = shown !== "compact" && inner >= 500 && wall.querySelector(":scope > .card.has-loop:not(.tone-done, .dim)");
+  wall.dataset.hero = tallMayShow && comfortableFits(0, "tall") ? "tall" : "short";
   if (shown !== was) for (const el of wall.children) if (cardOf.has(el.dataset.key)) paintRing(el, cardOf.get(el.dataset.key));
   wall.dataset.density = shown;
   bar.dataset.density = shown;
@@ -1942,7 +1939,8 @@ function sizeLoops() {
     const loop = cardOf.get(video.closest(".card").dataset.key)?.loop;
     if (!px || !loop) continue;
     video.dataset.px = px;
-    setLoop(video, loop, drawsAlpha, px);
+    // A new source loads, which pauses the video: the controller plays it again when it may.
+    if (setLoop(video, loop, drawsAlpha, px) && drawsAlpha) loops.watch(video);
   }
 }
 

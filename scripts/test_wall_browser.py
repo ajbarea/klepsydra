@@ -1140,9 +1140,32 @@ def hero_loop_by_size(wall):
         pick(page, ".density label:has([value=auto])")
         page.wait_for_timeout(SETTLE_MS)
         got = page.evaluate("""() => { const v = document.querySelector('.card.has-loop video.loop');
-          return { hero: document.getElementById('wall').dataset.hero, src: v.querySelector('source')?.getAttribute('src') ?? '', px: v.dataset.px }; }""")
-        wall.check(got["src"].endswith(want), f"{cards} cards at 1920x{height}, {scale}x: the {got['hero']} hero plays {want}", got)
+          return { hero: document.getElementById('wall').dataset.hero, src: v.querySelector('source')?.getAttribute('src') ?? '', px: v.dataset.px, paused: v.paused }; }""")
+        # A new source loads and pauses the video: it plays again.
+        wall.check(got["src"].endswith(want) and not got["paused"], f"{cards} cards at 1920x{height}, {scale}x: the {got['hero']} hero plays {want}", got)
         page.close()
+
+
+def second_hero_wakes(wall):
+    """#388: a second card wearing a loop character that wakes while the first
+    already stands re-runs Auto: its loop is measured for its drawn size."""
+    first4 = {s["session_id"] for s in json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())["sessions"][:4]}
+    page = open_app(wall, 1920, 1080, keep=lambda s: s["session_id"] in first4)
+    painted(page, "document.querySelectorAll('#wall > .card').length === 4")
+    pick(page, ".density label:has([value=auto])")
+    page.wait_for_timeout(SETTLE_MS)
+    snap = json.loads(json.dumps(page.snapshot))
+    voice = next(s["voice"] for s in snap["sessions"] if s["session_id"] == page.evaluate("document.querySelector('.card.has-loop').dataset.key"))
+    second = snap["sessions"][3]
+    second.update({"voice": voice, "status": "silent"})
+    send(page, snap)
+    before = page.evaluate("[...document.querySelectorAll('.card.has-loop')].map((c) => [c.classList.contains('dim'), c.querySelector('video.loop')?.dataset.px ?? null])")
+    second["status"] = "working"
+    send(page, snap)
+    after = page.evaluate("[...document.querySelectorAll('.card.has-loop')].map((c) => [c.classList.contains('dim'), c.querySelector('video.loop')?.dataset.px ?? null])")
+    wall.check(len(after) == 2 and any(d for d, _ in before) and all(not d and px for d, px in after),
+               "a second hero waking is measured for its size", [before, after])
+    page.close()
 
 
 def portrait_moves(wall):
@@ -6015,6 +6038,7 @@ def main() -> int:
             portrait_moves,
             hero_comes_back_from_compact,
             hero_loop_by_size,
+            second_hero_wakes,
             hero_takes_the_room,
             band_clear,
             comfortable_fits,
