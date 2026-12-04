@@ -28,11 +28,26 @@
   probe cost, portrait error handling, broken-loop re-seek, Split lane label, comment drift.
 - JS 666/666, phone suite at main's 5, targeted wall cases green; phone + wall full runs pending.
 
-## Next
-- Full wall suite back to main's 13; round 2 (fresh reader + /code-review medium); merge; build +
-  install; installed before/after at 1920 (card, opened portrait) into
-  fleet-briefing/shots/2026-12-03 + README line; perf A/B (the hero decodes ~60% more alpha
-  pixels) on the idle388 harness, after AJ's calls; report to the orchestrator.
+## Next (round 2 reader, 1af3ec1; the code-review r2 fixes are committed after it)
+1. Should-fix, make the hero/density decision idempotent (wall.js showDensity): density on the
+   short hero alone (from compact: `fits(RETURN_SPARE_CARDS, "short")`; else `fits(0, "short")`),
+   then, only when not compact, `hero = tallMayShow && fits(0, "tall") ? "tall" : "short"`. Drop the
+   `spare` hysteresis on the hero. Test: record every data-hero/density change across 1920x400 ->
+   1920x1200 and across Compact -> Comfortable; require exactly one change. Skip the tall probe
+   when the wall is under 500 px (the hero CSS doesn't apply there).
+2. Should-fix, the loop file by drawn size (idle.js setLoop, via wall.js paintLoop): pick by the
+   hero's drawn height x devicePixelRatio (> 304 -> `-idle.webm`, else `-idle-1x.webm`), re-set when
+   data-hero changes. Run the perf A/B first (idle388 harness, measure.ps1 with the branch build vs
+   installed main, wall shown, 4 cards; then 8 cards for the short hero), and add a short-size copy
+   (122x172 / 244x344) only if the numbers show the cost. Only after AJ's calls.
+3. Minor: idleLoops could attach a portrait's sources the first time play is allowed (one path).
+   `portraitMoves` now re-fills on restchange / reduced-motion change, but verify a theme switch
+   that brings a loop in while the portrait is open (round 2 reader says it stays still).
+4. Deferred (PR body): lane-head padding literals 112/206/172 -> one `--hero` variable on
+   `.wall[data-hero]` feeding header and lane padding; 112 and 206 untested.
+5. Then: clean full wall run (13 known on main; the last two runs mixed code), round 3 (fresh
+   reader + /code-review medium), merge, build + install, installed before/after at 1920 (card,
+   opened portrait) into fleet-briefing/shots/2026-12-03 + README line, report to the orchestrator.
 
 ## Verify
 - `node --test src/*.test.js`, `npm run -s lint`, `uvx ruff check scripts/`

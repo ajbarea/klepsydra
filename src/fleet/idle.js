@@ -76,6 +76,7 @@ export function playOrRest(v, play, failed) {
  */
 export function setFullLoop(v, full, play) {
   const key = `${full.webm}|${play ? "src" : ""}`;
+  // Sources once attached stay: a rest later is the controller's to keep.
   if (v.dataset.key === key || (!play && v.dataset.key === `${full.webm}|src`)) return;
   v.dataset.key = key;
   v.poster = full.poster;

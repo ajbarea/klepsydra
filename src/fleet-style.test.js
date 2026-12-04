@@ -478,7 +478,8 @@ test("#388: an idle loop stands in the figure's place in comfortable density onl
   assert.match(block(`${LOOP} .figure`), /display: none;/, "the still figure gives way, on a full card only");
   assert.doesNotMatch(loopCss.replace(/\/\*[\s\S]*?\*\//g, ""), /mask|clip-path|filter: drop-shadow/, "alpha in the frames, not a mask or a per-frame filter");
   // The waves and the plaque follow the head across the wider box.
-  assert.match(block(`${LOOP} .portrait`), /left: calc\(var\(--loop-left\) \+ var\(--loop-head-x\) \* var\(--fig-w\) - var\(--wall-face\) \/ 2\);/);
+  assert.match(block(`${LOOP} .portrait`), /left: calc\(var\(--loop-head-x\) \* var\(--fig-w\) - var\(--wall-face\) \/ 2\);/);
+  assert.match(block(`${LOOP} .aura`), /left: var\(--loop-left\);/, "the waves' box starts where his art does, so they lean into the gutter with it");
   assert.match(block(`${LOOP} .portrait`), /top: calc\(var\(--loop-head-y\) \* var\(--fig\) - var\(--wall-face\) \/ 2\);/);
   // Every loop rule is for a full card: a slim one keeps its still figure, its waves on the figure's head.
   const card = LOOP.slice(LOOP.indexOf(".card"));

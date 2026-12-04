@@ -1103,8 +1103,9 @@ function render(snapshot) {
     syncNames();
     loops.prune(); // the loops of cards that left
     syncFullText();
-    // Auto looks again when a card arrives or leaves, not when one's text changes.
-    const ids = visible.map((c) => c.id).join(" ");
+    // Auto looks again when a card arrives or leaves, or a hero wakes or rests (#388), not when
+    // one's text changes.
+    const ids = `${visible.map((c) => c.id).join(" ")}|${Boolean(wall.querySelector(":scope > .card.has-loop:not(.tone-done, .dim)"))}`;
     if (ids !== lastIds) {
       lastIds = ids;
       showDensity();
@@ -1156,18 +1157,20 @@ portraitLoop.removeAttribute("aria-hidden");
 portraitLoop.setAttribute("role", "img");
 portrait.querySelector("img.full").after(portraitLoop);
 // The card loops' controller plays it while it shows (the portrait open), at rest otherwise,
-// and says once of a loop that cannot play. Its sources attach only for a portrait that may move.
-const motionQuery = matchMedia("(prefers-reduced-motion: reduce)");
+// and says once of a loop that cannot play. Its sources attach only for a portrait that may
+// move, also once motion is allowed or the wall uncovered while it is open.
+const mayMove = () => !reducedMotion() && !resting();
+const portraitMoves = () => {
+  if (portrait.open && !portraitLoop.hidden && openedFrom) fillPortrait(cardOf.get(openedFrom));
+};
+matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", portraitMoves);
+document.addEventListener("restchange", portraitMoves);
 function showPortrait(id) {
   const c = cardOf.get(id);
   if (!c?.full) return;
   openedFrom = id;
-  fillPortrait(c);
   portrait.showModal();
-  if (c.loop?.full) {
-    setFullLoop(portraitLoop, c.loop.full, !motionQuery.matches && !resting());
-    loops.watch(portraitLoop);
-  }
+  fillPortrait(c);
 }
 function fillPortrait(c) {
   const img = portrait.querySelector("img.full");
@@ -1175,9 +1178,13 @@ function fillPortrait(c) {
   img.hidden = Boolean(full);
   portraitLoop.hidden = !full;
   if (full) {
-    setFullLoop(portraitLoop, full, false);
+    setFullLoop(portraitLoop, full, portrait.open && mayMove());
+    if (portrait.open) loops.watch(portraitLoop);
     portraitLoop.setAttribute("aria-label", `${c.name}'s portrait`);
-  } else if (img.getAttribute("src") !== c.full) {
+  } else {
+    loops.drop(portraitLoop); // a theme with no loop for them rests it
+  }
+  if (!full && img.getAttribute("src") !== c.full) {
     img.removeAttribute("src"); // never the last portrait under this name while the new one loads
     img.src = c.full;
   }
@@ -1193,7 +1200,7 @@ function fillPortrait(c) {
 function refillPortrait() {
   if (!portrait.open || !cardOf.get(openedFrom)?.full) return;
   fillPortrait(cardOf.get(openedFrom));
-  if (portraitLoop.hidden) loops.drop(portraitLoop); // a theme with no loop for them rests it
+
 }
 portrait.addEventListener("close", () => {
   const card = [...wall.children].find((el) => el.dataset.key === openedFrom);
@@ -1867,7 +1874,7 @@ let cardOf = new Map(); // the last painted card by id, to redraw rings for a ne
  * tallest, fits the window without scrolling. The copy carries the bar too,
  * as comfortable, since the compact bar can be a line shorter.
  */
-function comfortableFits(extra, hero = wall.dataset.hero) {
+function comfortableFits(extra, hero) {
   const probe = document.createElement("div");
   probe.inert = true;
   probe.setAttribute("aria-hidden", "true");
@@ -1883,7 +1890,7 @@ function comfortableFits(extra, hero = wall.dataset.hero) {
     return c;
   };
   const grid = copy(wall);
-  grid.dataset.hero = hero ?? "short";
+  grid.dataset.hero = hero;
   // Without the id, wall.css's #wall .open-text rules miss the copy: Auto
   // judges every card shut, so opening Full text never turns the wall compact.
   grid.removeAttribute("id");
@@ -1911,8 +1918,11 @@ function showDensity() {
     if (!probes.has(key)) probes.set(key, comfortableFits(extra, hero));
     return probes.get(key);
   };
+  // Growing tall takes Auto's spare card too, so a hero never jumps tall with no new room;
+  // staying tall needs only the fit. The short probe first: when even it fails, tall would too.
   const tallMayShow = want !== "compact" && wall.querySelector(":scope > .card.has-loop:not(.tone-done, .dim)");
-  const hero = tallMayShow && fits(shown === "compact" ? RETURN_SPARE_CARDS : 0, "tall") ? "tall" : "short";
+  const spare = shown === "comfortable" && wall.dataset.hero === "tall" ? 0 : RETURN_SPARE_CARDS;
+  const hero = tallMayShow && fits(spare, "short") && fits(spare, "tall") ? "tall" : "short";
   wall.dataset.hero = hero;
   shown = resolveDensity(want, shown, (extra) => fits(extra, hero));
   if (shown !== was) for (const el of wall.children) if (cardOf.has(el.dataset.key)) paintRing(el, cardOf.get(el.dataset.key));

@@ -778,10 +778,12 @@ video.loop { display: none; }
     pointer-events: none;
   }
   .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .portrait {
-    left: calc(var(--loop-left) + var(--loop-head-x) * var(--fig-w) - var(--wall-face) / 2);
+    left: calc(var(--loop-head-x) * var(--fig-w) - var(--wall-face) / 2); /* in the aura, which starts where his art does */
     top: calc(var(--loop-head-y) * var(--fig) - var(--wall-face) / 2);
   }
-  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .marks:not(:empty) { left: calc(var(--loop-left) + var(--loop-head-x) * var(--fig-w)); }
+  /* The crew plaque at his feet's middle; the waves may lean into the gutter, as his art does. */
+  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .marks:not(:empty) { left: calc(var(--loop-left) + var(--fig-w) / 2); }
+  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .aura { left: var(--loop-left); }
   /* The band drops its colour wash (AJ, 12-03), open air his smoke rises through beside the
      nameplate. The nameplate stands past his art; each glyph still keeps a 1 px plate ring and
      a soft halo above the loop, so a wider loop's smoke could never take the letters' contrast
