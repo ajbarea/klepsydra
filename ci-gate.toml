@@ -166,7 +166,8 @@ id = "slice"
 class = "tests"
 ci = ["ci.yml/test/Memory slice tests"]
 paths = ["fleet/lib.sh", "fleet/oom-tool.sh", "fleet/test_slice.sh", "fleet/heavy.sh", "Makefile"]
-run = "make --no-print-directory test-slice"
+# As CI runs it: a fleet worker's BASH_ENV (oom-tool.sh) would rank every shell the test starts.
+run = "env -u BASH_ENV make --no-print-directory test-slice"
 
 [[check]]
 id = "measure-memory"

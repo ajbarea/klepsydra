@@ -680,10 +680,14 @@ REPO_BLOCK = """# >>> fleet ci-gate (klepsydra#739): the CI gate runs first; kee
 ci_gate_w="$(git rev-parse --git-common-dir)/ci-gate/pre-push"
 if [ -x "$ci_gate_w" ]; then
   ci_gate_refs=$(cat)
-  printf '%s\\n' "$ci_gate_refs" | "$ci_gate_w" "$@" || exit 1
-  exec 0<<CI_GATE_REFS
+  if [ -n "$ci_gate_refs" ]; then
+    printf '%s\\n' "$ci_gate_refs" | "$ci_gate_w" "$@" || exit 1
+    exec 0<<CI_GATE_REFS
 $ci_gate_refs
 CI_GATE_REFS
+  else
+    exec 0</dev/null
+  fi
 fi
 # <<< fleet ci-gate"""
 
@@ -765,12 +769,13 @@ def install_one(top):
     text = hook_text()
     wrapper = wrapper_path(common)
     write_hook(wrapper, text)
-    advice = f"put this block at its top, under the #! line, as it is:\n{REPO_BLOCK}"
+    advice = f"open it with this block, right under its #! line, as it is:\n{REPO_BLOCK}"
     shared = git("config", "--file", str(common / "config"), "--get", "core.hooksPath", cwd=top, check=False).stdout.strip()
     glob_hp = git("config", "--global", "--get", "core.hooksPath", cwd=top, check=False).stdout.strip()
     for scope, hp in (("this repo's config", shared), ("the global git config", glob_hp)):
         if hp and not hp.rstrip("/").endswith("fleet-hooks"):
-            return f"{scope} sets core.hooksPath={hp}, so git runs hooks from there: {advice}"
+            where = ".husky/pre-push (husky's stubs in .husky/_ run it)" if hp.rstrip("/").endswith(".husky/_") else f"{hp}/pre-push"
+            return f"{scope} sets core.hooksPath={hp}, so git runs hooks from there; {where}: {advice}"
     hooks = common / "hooks"
     target = hooks / "pre-push"
     if hooks.resolve().is_relative_to(top.resolve()) and not hooks.resolve().is_relative_to(common.resolve()):
@@ -838,27 +843,41 @@ def worktrees(top):
     return [Path(line[9:]) for line in out.splitlines() if line.startswith("worktree ") and Path(line[9:]).is_dir()]
 
 
+def opens_with_block(text):
+    """Whether a hook runs the block before anything else: its first lines, under at most a
+    #! line, are the block whole (after an exit, a stdin reader or an `if`, it may never run)."""
+    body = text.split("\n", 1)[1] if text.startswith("#!") else text
+    return (body + "\n").startswith(REPO_BLOCK + "\n")
+
+
 def hooks_problem(wt):
-    """Why a push from worktree WT would skip the gate, or None."""
+    """Why a push from worktree WT would skip the gate, or None: judged by what git runs
+    (the hook file, executable) and where the gate sits in it, never by text alone."""
     hooks = Path(git("rev-parse", "--path-format=absolute", "--git-path", "hooks", cwd=wt))
     if hooks.name == "fleet-hooks":  # the review guard (#596), which runs the repo's pre-push after its own
         hooks = common_dir(wt) / "hooks"
+    hook = hooks / "pre-push"
     try:
-        text = (hooks / "pre-push").read_text(encoding="utf-8", errors="replace")
+        text = hook.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        text = ""
-    gate_file = hooks / "pre-push"
+        return f"{hook} is missing"
+    if not os.access(hook, os.X_OK):
+        return f"{hook} is not executable, so git skips it"
+    gate_file = hook
     if MARK not in text[:400]:
-        # The repo's own hook (or its hooks path's) passes when it carries the block as it is,
-        # each line whole (a commented or edited copy is no copy). husky runs .husky/pre-push.
+        # The repo's own hook passes when it opens with the block as it is. husky's hooks
+        # folder (.husky/_) holds stubs that run .husky/pre-push, where the block goes.
         if hooks.name == "_" and hooks.parent.name == ".husky":
+            hook = hooks.parent / "pre-push"
             try:
-                text += "\n" + (hooks.parent / "pre-push").read_text(encoding="utf-8", errors="replace")
+                text = hook.read_text(encoding="utf-8", errors="replace")
             except OSError:
-                pass
+                text = ""
         wrapper = wrapper_path(common_dir(wt))
-        if ("\n" + REPO_BLOCK + "\n") not in ("\n" + text + "\n") or not is_ours(wrapper):
-            return f"{hooks}/pre-push neither is the gate's nor carries its block (fleet ci-gate install names it)"
+        if not opens_with_block(text):
+            return f"{hook} neither is the gate's nor opens with its block (fleet ci-gate install names it)"
+        if not is_ours(wrapper) or not os.access(wrapper, os.X_OK):
+            return f"{wrapper}, which the block runs, is missing or not executable: run fleet ci-gate ensure"
         gate_file = wrapper
     for line in gate_file.read_text(encoding="utf-8").splitlines():
         if line.startswith("gate="):

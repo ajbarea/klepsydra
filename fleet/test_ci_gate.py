@@ -6,6 +6,7 @@
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -367,8 +368,22 @@ class Gate(unittest.TestCase):
                     block.replace(" || exit 1", "")):
             (hooks / "pre-push").write_text("#!/bin/sh\n" + bad + "\n" + own.split("\n", 1)[1])
             self.assertIn("neither is the gate's", self.doctor_problem(self.repo) or "", bad)
-        (hooks / "pre-push").write_text("#!/bin/sh\n" + block + "\n" + own.split("\n", 1)[1])
+        rest = own.split("\n", 1)[1]
+        # where git would never reach it, or would skip it, the block counts for nothing
+        for bad in (rest + block + "\n",                       # after a stdin reader and an exit
+                    "exit 0\n" + block + "\n",                 # after an exit
+                    "if false; then\n" + block + "\nfi\n"):  # inside a branch never taken
+            (hooks / "pre-push").write_text("#!/bin/sh\n" + bad)
+            self.assertIn("opens with its block", self.doctor_problem(self.repo) or "", bad)
+        (hooks / "pre-push").write_text("#!/bin/sh\n" + block + "\n" + rest)
         self.assertIsNone(self.doctor_problem(self.repo))
+        (hooks / "pre-push").chmod(0o644)
+        self.assertIn("not executable", self.doctor_problem(self.repo) or "")
+        (hooks / "pre-push").chmod(0o755)
+        wrapper = Path(self.git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "ci-gate/pre-push"
+        wrapper.chmod(0o644)
+        self.assertIn("missing or not executable", self.doctor_problem(self.repo) or "")
+        wrapper.chmod(0o755)
         sha = self.commit()
         p = self.push()
         self.assertIn("make pre-push has not run", p.stderr)
@@ -397,6 +412,35 @@ class Gate(unittest.TestCase):
         p = sh("git", "push", "origin", "HEAD:spaced", cwd=sp, env=self.env, check=False)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("own-ran", p.stderr)
+
+    def test_the_block_hands_on_stdin_byte_for_byte_under_dash_and_bash(self):
+        block = self.own_hook_block_text()
+        wrapper = Path(self.git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "ci-gate/pre-push"
+        real = wrapper.read_text()
+        self.addCleanup(wrapper.write_text, real)
+        out = self.tmp / "seen"
+        wrapper.write_text(f"#!/bin/sh\ncat > {shlex.quote(str(out))}.wrapper\n")
+        hook = self.tmp / "h.sh"
+        hook.write_text(block + f"\ncat > {shlex.quote(str(out))}\n")
+        z = "0" * 40
+        cases = ["", f"HEAD {z} refs/heads/a {z}\n",
+                 f"$(id) `id` \\x {z} refs/heads/a {z}\nCI_GATE_REFS {z} refs/heads/b {z}\n",
+                 f"x\t\u2028 {z} refs/heads/c {z}\n" * 3]
+        for sh_ in ("sh", "bash"):
+            for c in cases:
+                out.unlink(missing_ok=True)
+                p = subprocess.run([sh_, str(hook)], cwd=self.repo, input=c.encode(), capture_output=True)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertEqual(out.read_bytes(), c.encode(), (sh_, c))
+
+    def own_hook_block_text(self):
+        hooks = Path(self.git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "hooks"
+        mine = (hooks / "pre-push").read_text()
+        (hooks / "pre-push").write_text("#!/bin/sh\nexit 0\n")
+        try:
+            return self.own_hook_block()
+        finally:
+            (hooks / "pre-push").write_text(mine)
 
     def test_a_branch_name_with_a_line_separator_is_gated(self):
         self.commit()
@@ -665,7 +709,7 @@ class Gate(unittest.TestCase):
         out = self.gate("doctor", str(root), check=False)
         self.assertEqual(out.returncode, 1)
         self.assertIn(f"{bare}: ", out.stdout)
-        self.assertIn("neither is the gate's", out.stdout)
+        self.assertIn("pre-push is missing", out.stdout)
         self.assertNotIn(str(ungated), out.stdout)
         self.gate("ensure", str(root))
         self.assertEqual(self.gate("doctor", str(root)).returncode, 0)
@@ -900,7 +944,11 @@ MUTANTS = [
     ("bash blank local ref", "(( n >= 3 )) || continue", "(( n >= 4 )) || continue"),
     ("bash refs from the right", '"${f[n-3]}" "${f[n-2]}"', '"${f[1]}" "${f[2]}"'),
     ("canonical expression", 'if " ".join(c.split()) == PR_ONLY:', 'if "pull_request" in c:'),
-    ("doctor block", 'if ("\\n" + REPO_BLOCK + "\\n") not in ("\\n" + text + "\\n") or not is_ours(wrapper):', "if True:"),
+    ("doctor block first", 'return (body + "\\n").startswith(REPO_BLOCK + "\\n")', 'return REPO_BLOCK in body'),
+    ("doctor block", "        if not opens_with_block(text):", "        if False:"),
+    ("doctor hook executable", "    if not os.access(hook, os.X_OK):", "    if False:"),
+    ("doctor wrapper executable", "if not is_ours(wrapper) or not os.access(wrapper, os.X_OK):", "if not is_ours(wrapper):"),
+    ("block empty stdin", '  if [ -n "$ci_gate_refs" ]; then', "  if true; then"),
     ("python unread line", "        if len(parts) != 4:\n            raise GateError", "        if False:\n            raise GateError"),
     ("bash and python agree", "    if want and not any(lsha == want", "    if False and not any(lsha == want"),
     ("lines end at newline only", 'for raw in data.split(b"\\n"):', "for raw in data.splitlines():"),
@@ -910,8 +958,10 @@ MUTANTS = [
 
 
 # A mutant that changes nothing: it must survive, or the harness kills every mutant unseen.
+# Like a real mutant it removes its own text, so a mutant run that checked mutant texts would
+# turn red here and stop the harness.
 CANARY = ("canary", 'PR_ONLY = "${{ github.event_name == \'pull_request\' }}"',
-          'PR_ONLY = "${{ github.event_name == \'pull_request\' }}"  # canary')
+          'PR_ONLY = "${{ github.event_name " "== \'pull_request\' }}"')
 
 
 def run_suite(src_path):

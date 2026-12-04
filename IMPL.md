@@ -18,15 +18,16 @@ No push leaves the machine unless `make pre-push` passed on the exact tree pushe
 - Wiring: `fleet ci-gate`, `fleet ci-stats`; launch.sh + install.sh run `ensure`; doctor warns.
 
 ## Done
-- PR1 code, 60 tests (one a bash/python ref-parser differential), `--mutate` over the guards
-  (baseline + no-op canary first); /code-review medium (9 fixed), reader r1 (10 fixed), r2 (6),
-  r3 (4 Should-fix + 2 Minor: one stdin parser, CI_GATE_GATED cross-check, canonical repo block). Baseline 7 d (12-04): klepsydra 38% cancelled,
+- PR1 code, 61 tests (a bash/python ref-parser differential, the repo block byte for byte under
+  dash and bash), `--mutate` over the guards (baseline + self-removing canary first);
+  /code-review medium (9 fixed), reader r1 (10), r2 (6), r3 (6), r4 (4: doctor judges what git
+  runs: executable, block first; canary; empty stdin; slice runs `env -u BASH_ENV` as CI does). Baseline 7 d (12-04): klepsydra 38% cancelled,
   0.72 red per merged PR; techne 28%, 1.00.
 - Live: hook installed in ~/ajsoftworks/klepsydra (points at this worktree's gate until merge;
   then `fleet ci-gate ensure` from main); unstamped push refused.
 
 ## Next
-- Reader r3 (fresh) until clean, verify pass, `make pre-push` stamped push, PR, merge, ensure.
+- Reader r5 (fresh) until clean, verify pass, `make pre-push` stamped push, PR, merge, ensure.
 - PR2 (techne): phylax blocks --no-verify / -c core.hooksPath for Claude (12-04: it does not);
   template `pre-push: fleet ci-gate run` + ci-gate.toml for sisters; techne's own manifest
   (mutation changed-lines, CodSpeed smoke).
@@ -37,6 +38,9 @@ No push leaves the machine unless `make pre-push` passed on the exact tree pushe
 - Windows-only clippy leg: no local counterpart on WSL (2 reds/14 d).
 - Local shellcheck skips dataflow analysis when memory is short (#503 policy).
 - gh_slug in push-guard.sh and ci_gate.py; stamps are forgeable client-side files.
+- Parity matches CI step names, not commands: a check's run must rebuild CI's environment by
+  hand (slice: `env -u BASH_ENV`, found by a live run).
+- HUSKY=0 skips husky's hooks like --no-verify: for PR2's phylax list.
 
 ## Verify
 - `python3 -I fleet/test_ci_gate.py` and `--mutate`; `python3 -I fleet/ci_gate.py parity`
