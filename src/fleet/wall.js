@@ -16,7 +16,7 @@ import { createEdge } from "./sidepanel.js";
 import { showFace } from "./face.js";
 import { MAKER_ICONS } from "./icons.js";
 import { GOLD, SPEAK_FADE_MS, STILL, Speaker, WAVE, waves } from "./speaking.js";
-import { idleLoops, loopVideo, setLoop } from "./idle.js";
+import { idleLoops, loopVideo, mayPlay, playOrRest, setFullLoop, setLoop } from "./idle.js";
 import { parseDensity, resolveDensity } from "./density.js";
 import { clearAll, clearLabel, endedIds, igniteNote, wallState } from "./empty.js";
 import { wireSplit } from "./split.js";
@@ -1149,16 +1149,41 @@ wall.addEventListener("animationcancel", arrived);
 // wall when that card has left.
 const portrait = document.getElementById("portrait");
 let openedFrom = null;
+// A character with an idle loop opens as its whole figure moving (AJ, 12-03), muted and
+// looping while the portrait is open and motion is allowed; else its first frame stands.
+const portraitLoop = Object.assign(loopVideo(), { className: "full full-loop", hidden: true });
+portraitLoop.removeAttribute("aria-hidden");
+portraitLoop.setAttribute("role", "img");
+portrait.querySelector("img.full").after(portraitLoop);
+const motionQuery = matchMedia("(prefers-reduced-motion: reduce)");
+let portraitFull = null; // the open character's whole-figure loop
+function playPortraitLoop() {
+  const v = portraitLoop;
+  const play = !v.hidden && mayPlay({ onScreen: portrait.open, hidden: resting(), reduced: motionQuery.matches, resting: false });
+  if (portraitFull) setFullLoop(v, portraitFull, play); // its sources once it may play
+  playOrRest(v, play, (e) => log.warnRepeat("portrait_loop", `the portrait's loop did not play: ${v.currentSrc || "no source"}`, e));
+}
+motionQuery.addEventListener("change", playPortraitLoop);
+document.addEventListener("restchange", playPortraitLoop);
+document.addEventListener("visibilitychange", playPortraitLoop);
 function showPortrait(id) {
   const c = cardOf.get(id);
   if (!c?.full) return;
   openedFrom = id;
   fillPortrait(c);
   portrait.showModal();
+  playPortraitLoop();
 }
 function fillPortrait(c) {
-  const img = portrait.querySelector(".full");
-  if (img.getAttribute("src") !== c.full) {
+  const img = portrait.querySelector("img.full");
+  const full = c.loop?.full ?? null;
+  img.hidden = Boolean(full);
+  portraitLoop.hidden = !full;
+  portraitFull = full;
+  if (full) {
+    setFullLoop(portraitLoop, full, false);
+    portraitLoop.setAttribute("aria-label", `${c.name}'s portrait`);
+  } else if (img.getAttribute("src") !== c.full) {
     img.removeAttribute("src"); // never the last portrait under this name while the new one loads
     img.src = c.full;
   }
@@ -1172,9 +1197,12 @@ function fillPortrait(c) {
 }
 /** An open portrait shows its card as now painted: a theme switch renames and redraws it. */
 function refillPortrait() {
-  if (portrait.open && cardOf.get(openedFrom)?.full) fillPortrait(cardOf.get(openedFrom));
+  if (!portrait.open || !cardOf.get(openedFrom)?.full) return;
+  fillPortrait(cardOf.get(openedFrom));
+  playPortraitLoop(); // a theme with no loop for them rests it
 }
 portrait.addEventListener("close", () => {
+  playPortraitLoop(); // closed: it rests on its first frame
   const card = [...wall.children].find((el) => el.dataset.key === openedFrom);
   openedFrom = null;
   [card?.querySelector(".look"), wall, emptyTitle].find(usable)?.focus();

@@ -731,22 +731,35 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 .marks path.shell { stroke-width: 2.2px; }
 .marks b { margin-left: 2px; font: 700 11px/1 var(--font); font-variant-numeric: tabular-nums; color: var(--text); }
 
-/* An idle loop (#388): on a full comfortable card the character stands where
-   their figure does, on the band's foot and over the card's top edge, the
-   card's body covering them below, and breathes. The video is a cut-out with
-   alpha, as tall as the figure and wider on the right, where the forge's smoke
-   and embers rise over the band and past the card's edge. Its frames fade out
-   at every edge but the foot, keep the embers off the nameplate, and hold the
-   body's shadow and the embers, so no effect runs beside the video.
+/* An idle loop (#388): on a full comfortable card the character is the card's
+   hero, head to hips, standing on the band's foot and rising over the card's
+   top edge as a figure does, the card's body covering them below, and
+   breathes. The band grows to hold them and the nameplate stands beside them.
+   The video is a cut-out with alpha; its frames fade out at every edge but
+   the foot, keep the embers off the nameplate, and hold the body's shadow and
+   the embers, so no effect runs beside the video.
    A slim (done or dim) card, Compact, and a wall under 500 px (one column,
    where the pill comes left over the art) keep their still portrait, and the
    loop rests (idle.js plays only a loop on screen): every loop rule sits in
    the query below, so nothing has to be undone for them. */
 video.loop { display: none; }
 @container wall (min-width: 500px) {
-  /* The button keeps the still figure's box, so it never reaches a neighbouring card; only the
+  /* The hero (AJ, 12-03: "not enough of the card is heph"): head to hips, 304 px tall at the
+     loop's own aspect (432 x 608), rising 52 px over the card's top edge as a figure does; the
+     band grows to hold him and the nameplate stands beside his hips. */
+  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) { --band-h: 252px; }
+  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) header {
+    --fig: 304px;
+    --fig-w: calc(var(--fig) * 432 / 608);
+    --fig-left: 0px;
+    --loop-left: -14px;
+    padding-left: 196px;
+  }
+  /* The button covers his art inside the card, so it never reaches a neighbouring card; only the
      art leans past the border, 12 px of it visible, within the 16 px between columns. */
-  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) header { --loop-left: -14px; --fig-w: calc(var(--fig) * 480 / 344); }
+  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .look { width: calc(var(--fig-w) + var(--loop-left)); }
+  /* The hero's card is taller than its row: every card keeps its own height, none stretched empty. */
+  .wall:not([data-density="compact"]):has(> .card.has-loop:not(.tone-done, .dim)) { align-items: start; }
   .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .figure { display: none; }
   .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) video.loop {
     display: block;
@@ -776,8 +789,8 @@ video.loop { display: none; }
       1px 0 0 var(--ring), -1px 1px 0 var(--ring), 0 1px 0 var(--ring), 1px 1px 0 var(--ring),
       0 0 4px var(--ring), 0 0 9px var(--ring);
   }
-  /* A lane that starts with a loop card names itself past his art, which ends 228 px into the card. */
-  .wall:not([data-density="compact"]) > .lane-head:has(+ .card.has-loop:not(.tone-done, .dim)) { padding-left: 232px; }
+  /* A lane that starts with a loop card names itself past his art, which ends 202 px into the card. */
+  .wall:not([data-density="compact"]) > .lane-head:has(+ .card.has-loop:not(.tone-done, .dim)) { padding-left: 206px; }
 }
 
 /* The ring: the session's background crew, one segment per subagent (solid)
@@ -1038,6 +1051,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
   border-radius: 14px;
 }
 #portrait::backdrop { background: rgb(12 11 10 / 0.8); }
+#portrait .full[hidden] { display: none; }
 #portrait .full {
   display: block;
   width: 100%;

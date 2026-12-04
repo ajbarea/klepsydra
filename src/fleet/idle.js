@@ -52,6 +52,46 @@ export function setLoop(v, loop, sources, dpr = globalThis.devicePixelRatio ?? 1
 }
 
 /**
+ * Play muted loop `v` when `play`, else rest it on its first frame, its
+ * poster: a rest, never a frozen blink. A play() cut short by a pause rejects
+ * with AbortError, which is no matter; any other rejection goes to `failed`.
+ * The one place a loop is played.
+ */
+export function playOrRest(v, play, failed) {
+  if (play) {
+    if (v.paused && v.querySelector("source")) v.play().catch((e) => e?.name === "AbortError" || failed(e));
+    return;
+  }
+  if (!v.paused) v.pause();
+  if (v.currentTime !== 0 && v.readyState > 0) v.currentTime = 0;
+}
+
+/**
+ * Point the portrait's video `v` at a character's whole-figure loop (model.js
+ * idleLoop's `full`): its poster, the loop's first frame and the still that
+ * reduced motion keeps, at once; its sources only when `play` is true, so a
+ * portrait that never moves fetches no video (Chromium may load a video
+ * whatever its preload says). Opaque, so every engine plays one source: VP9
+ * first, H.264 for Safari. Unchanged, it is left alone.
+ */
+export function setFullLoop(v, full, play) {
+  const key = `${full.webm}|${play ? "src" : ""}`;
+  if (v.dataset.key === key || (!play && v.dataset.key === `${full.webm}|src`)) return;
+  v.dataset.key = key;
+  v.poster = full.poster;
+  const doc = v.ownerDocument;
+  v.replaceChildren(
+    ...(play
+      ? [
+          Object.assign(doc.createElement("source"), { src: full.webm, type: 'video/webm; codecs="vp9"' }),
+          Object.assign(doc.createElement("source"), { src: full.mp4, type: "video/mp4" }),
+        ]
+      : []),
+  );
+  v.load();
+}
+
+/**
  * Plays and pauses every watched loop as its card, the page and the reader's
  * motion setting change. `watch` a loop after each repaint of its card (a
  * card that turns dim rests); `prune` drops loops whose cards have left the
@@ -82,14 +122,7 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
     const play =
       v.isConnected &&
       mayPlay({ onScreen: onScreen.has(v), hidden: resting(doc), reduced: reduce.matches, resting: Boolean(v.closest(".card.dim")) });
-    if (play) {
-      // A pause before it started rejects with AbortError: no matter. Any other rejection is a failure.
-      if (v.paused && v.querySelector("source") && !broken(v)) v.play().catch((e) => e?.name === "AbortError" || fail(v, e));
-      return;
-    }
-    if (!v.paused) v.pause();
-    // Still, it shows the first frame, which is the poster: a rest, never a frozen blink.
-    if (v.currentTime !== 0 && v.readyState > 0) v.currentTime = 0;
+    playOrRest(v, play && !broken(v), (e) => fail(v, e));
   };
   const seen = new IntersectionObserver((entries) => {
     for (const e of entries) {

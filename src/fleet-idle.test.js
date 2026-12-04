@@ -169,16 +169,22 @@ const loopSlots = () => readdirSync(new URL("./fleet/themes/", import.meta.url))
     return Object.entries(theme.characters ?? {}).filter(([, c]) => "idle" in c).map(([voice, c]) => ({ theme: f, cast: theme, voice, folder: theme.faces, face: c.face }));
   });
 
-test("#388: each character's loop is a file drop: three files beside its face and one idle key, checked here", () => {
+test("#388: each character's loop is a file drop: six files beside its face and one idle key, checked here", () => {
   const slots = loopSlots();
+  // The hero's size in css px, as wall.css lays it out: --fig tall, --fig-w = --fig * W / H wide.
+  const css = readFileSync(new URL("./fleet/wall.css", import.meta.url), "utf8");
+  const heroCss = css.slice(css.indexOf("@container wall (min-width: 500px)"));
+  const figH = Number(heroCss.match(/--fig: (\d+)px;/)[1]);
+  const [, num, den] = heroCss.match(/--fig-w: calc\(var\(--fig\) \* (\d+) \/ (\d+)\);/);
+  const hero = [Math.round((figH * Number(num)) / Number(den)), figH];
   assert.ok(slots.length >= 1, "Hephaestus's at least");
   for (const { theme, cast, voice, face } of slots) {
     // The loop the wall builds for a card wearing this character (a placed head and idle both needed).
     const { loop } = identity({ session_id: `slot-${voice}`, voice }, cast);
     assert.ok(loop, `${theme} ${face}: a card of theirs gets a loop (head [x, y, r] and idle [x, y], each a fraction)`);
     const at = (path) => new URL(`./${path}`, import.meta.url);
-    // The CSS lays every loop out at 480 x 344 (wall.css --fig-w), and the 1x copy at half that.
-    for (const [file, size] of [[loop.webm, [480, 344]], [loop.webm1x, [240, 172]]]) {
+    // The CSS lays every loop out as the hero (wall.css --fig, --fig-w): the loop at twice that, its 1x copy at it.
+    for (const [file, size] of [[loop.webm, hero.map((n) => 2 * n)], [loop.webm1x, hero]]) {
       assert.ok(existsSync(at(file)), `${file} is there`);
       const webm = readFileSync(at(file));
       // A WebM audio track has an "A_" codec id (Matroska); VP9's alpha rides in BlockAdditions, flagged ALPHA_MODE (0x53C0) = 1.
@@ -191,11 +197,21 @@ test("#388: each character's loop is a file drop: three files beside its face an
     const webp = readFileSync(at(loop.poster));
     const kind = webp.toString("latin1", 12, 16);
     assert.ok((kind === "VP8X" && (webp[20] & 0x10) !== 0) || kind === "VP8L", `${face}: poster with alpha (${kind})`);
+    // The whole figure the portrait opens to: square as the portrait's box, VP9 and H.264 (its index first, so it
+    // plays as it arrives), no sound, and its first frame as the still.
+    const full = readFileSync(at(loop.full.webm));
+    assert.ok(full.includes("V_VP9") && !/A_(OPUS|VORBIS|AAC|MPEG)/.test(full.toString("latin1")), `${loop.full.webm}: VP9 only`);
+    const [fw, fh] = webmSize(full);
+    assert.ok(fw >= 640 && fw === fh, `${loop.full.webm}: square, at least 640 (${fw} x ${fh})`);
+    const mp4 = readFileSync(at(loop.full.mp4));
+    assert.ok(mp4.includes("ftyp") && mp4.includes("avc1") && !mp4.includes("mp4a"), `${loop.full.mp4}: H.264, no sound`);
+    assert.ok(mp4.indexOf("moov") < mp4.indexOf("mdat"), `${loop.full.mp4}: its index before its frames`);
+    assert.ok(existsSync(at(loop.full.poster)), `${loop.full.poster} is there`);
   }
   // And no loop file sits in a faces folder without its theme's key: it would never play.
   for (const folder of readdirSync(new URL("./fleet/faces/", import.meta.url), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name)) {
-    for (const file of readdirSync(new URL(`./fleet/faces/${folder}/`, import.meta.url)).filter((f) => /-idle(-1x)?\.(webm|webp)$/.test(f))) {
-      const face = file.replace(/-idle(-1x)?\.(webm|webp)$/, "");
+    for (const file of readdirSync(new URL(`./fleet/faces/${folder}/`, import.meta.url)).filter((f) => /-idle(-1x|-full)?\.(webm|webp|mp4)$/.test(f))) {
+      const face = file.replace(/-idle(-1x|-full)?\.(webm|webp|mp4)$/, "");
       assert.ok(slots.some((s) => s.folder === folder && s.face === face), `${folder}/${file} has an idle key in its theme`);
     }
   }
@@ -203,7 +219,7 @@ test("#388: each character's loop is a file drop: three files beside its face an
 
 test("#388: the loop-size reader reads a real WebM, and a file of another size fails the slot", () => {
   const webm = readFileSync(new URL("./fleet/faces/kourai/hephaestus-idle-1x.webm", import.meta.url));
-  assert.deepEqual(webmSize(webm), [240, 172]);
+  assert.deepEqual(webmSize(webm), [216, 304]);
   // Video (0xE0) of 8 bytes: PixelWidth 480, PixelHeight 344; a stray B0 82 outside it is not read.
   assert.deepEqual(webmSize(Buffer.from([0xec, 0x84, 0xb0, 0x82, 0x00, 0x10, 0xe0, 0x88, 0xb0, 0x82, 0x01, 0xe0, 0xba, 0x82, 0x01, 0x58])), [480, 344]);
   assert.deepEqual(webmSize(Buffer.alloc(8)), [null, null], "no size elements");

@@ -1,35 +1,35 @@
-# IMPL: klepsydra main
+# IMPL: feat/heph-hero-388 (#388, third slice)
 
-No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
-start from that file in the branch's worktree.
+## Slice (AJ 12-03 evening)
+1. Heph is the card's hero: the tall take (head to hips, hand on the hammer), 216x304 css px,
+   rising 52 px over the card as a figure does; the loop card's band is 252 px and the nameplate
+   stands beside his hips (padding-left 196). `compose.py` reframed for the tall take; embers
+   rise from the anvil, a spark burst off the hammer, both off the nameplate.
+2. Clicking him opens the whole figure moving: the lit square take (VP9 + H.264), muted and
+   looping while the portrait is open and motion is allowed; reduced motion shows its first
+   frame and fetches no video (sources attach only when it may play). `playOrRest` in idle.js
+   is the one place a loop plays.
+3. A loop slot is six files (`-idle`, `-idle-1x`, `-idle.webp`, `-idle-full.webm/.mp4/.webp`);
+   the slot test reads the hero size from wall.css. phone.rs serves `.mp4` as video.
 
-## Last landed (12-03)
-- #388 second slice (#729): Heph's smoke rises on behind his nameplate (compose.py no longer
-  clears the clip there; the loop card's band drops its wash; name, epithet and task sit above
-  the loop with a 1 px plate ring). `occlusion.rs` (Chromium's Windows rules, a table of real
-  Windows 11 window styles) tells the wall when it is covered (`CoveredFeed`); `rest.js` rests the
-  idle loops, clock, backdrop and speaking waves while covered or hidden, and the page keeps
-  painting. Final build at 1920: covered 2.3% of a core vs 30.4% shown (main: 17.7% covered).
-  Phone wall: phone.rs serves `.webm` in ranges; Chrome plays the loop, Safari keeps the still.
-  The loop slot test goes through `identity()`.
-- #724 (#727): `transcript()` uses `find -H`, so a session is found through `~/.claude-rit/projects`.
-- #388 first slice (#718, d52971c): Heph's card plays a cut-out idle loop (VP9 alpha) rising out
-  of the card. A loop = `<face>-idle.webm` (480x344), `-idle-1x.webm` (240x172), `-idle.webp` +
-  `"idle": [x, y]` in the theme; made by `scripts/idle/key.py` + `compose.py`.
-- #716 (142fdea): `build-windows.sh` refuses a stage that `rsync --delete` would destroy.
+## Done
+- Coded; JS 666/666; wall loop cases + `portrait_moves` green; mutation checks on the slot
+  test, the close rest and the CSS rise.
+
+## Open (full suites on this branch: wall 22 failed vs 13 on main, phone 9 vs 5)
+- New from this slice, to fix first: `band clear` (.look now covers name/epithet/task: shrink the
+  button or lift it under the text), 945x1000 comfortable fit (taller hero card), `comfortable_fits`
+  error, "a click inside the dialog keeps it open" and "each cast card opens its full picture" /
+  "portrait shows only kourai" (the dialog's img vs video), phone: "open portrait shows the theme's
+  Hephaestus" and 700 px going compact. The covered_subscribe invoke shows in two empty-state
+  invoke lists: add it to those expected lists. Compare each against main before fixing.
+- Logs: scratchpad wall-hero.log / phone-hero.log (session 8ab94cb2).
 
 ## Next
-- #388 next slice (AJ 12-03 evening): Heph bigger, head to hips, the card's hero, text beside or
-  over his lower part; clicking him opens the full idle animation playing (reduced motion: the
-  still). Then: shared `onRest` helper with a sweep test; other characters' loops; working and
-  needs-you state loops (new clips: hammer strike, turn to you, Athena and the cast).
-- Perf/occlusion harness lives only in C:\Users\ajbar\klepsydra-perf\idle388 (measure.ps1,
-  occlusion.ps1, cover.ps1, probe.mjs, live.ps1): worth harvesting into scripts/perf for #700.
-  Never run it, or `build-windows.sh --check` (Split tests focus windows), during AJ's calls.
-- Cap follow-ups: #709, #706, #707, #708, #711. #657 Dial glance mode; #672, #678, #684.
+- Fix the above; PR; review rounds; merge; install; installed before/after at
+  1920 (card and opened portrait) into fleet-briefing/shots/2026-12-03 with a README line.
 
 ## Verify
 - `node --test src/*.test.js`, `npm run -s lint`, `uvx ruff check scripts/`
-- `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py idle_loop idle_loop_beside waves_move_again_once_shown`
-- `make test-cap`, `make test-fleet`, `make shellcheck`
-- Full wall suite: 13 known failures on main (empty-state launch notes, stale focus); phone suite 5 (#490, #266, #578)
+- `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py idle_loop idle_loop_beside waves_move_again_once_shown portrait_moves`
+- `uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py` (5 known failures on main)

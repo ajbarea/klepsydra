@@ -1058,6 +1058,44 @@ def waves_move_again_once_shown(wall):
     page.close()
 
 
+def portrait_moves(wall):
+    """#388 (AJ, 12-03): his portrait opens as the whole figure moving, muted
+    and looping, and rests on its first frame once closed; under reduced
+    motion it is that still, and no video is fetched; a character with no
+    loop opens to its still portrait as before."""
+    state = """() => { const v = document.querySelector('#portrait video.full-loop'); const i = document.querySelector('#portrait img.full');
+      return { open: document.getElementById('portrait').open, shown: !v.hidden && v.checkVisibility(), img: !i.hidden, paused: v.paused, t: v.currentTime,
+               muted: v.muted, loop: v.loop, src: v.currentSrc.split('/').pop(), poster: v.poster.split('/').pop(), label: v.getAttribute('aria-label') }; }"""
+    for motion in ("no-preference", "reduce"):
+        page = wall.browser.new_page(viewport={"width": 1920, "height": 1080}, reduced_motion=motion)
+        watch(page)
+        page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=4")
+        page.wait_for_function("document.querySelector('.card.has-loop .look') && !document.querySelector('.card.arriving')")
+        page.click(".card.has-loop .look")
+        if motion == "reduce":
+            page.wait_for_timeout(SETTLE_MS + 800)
+            s = page.evaluate(state)
+            fetched = [u for u in page.seen["asked"] if u.endswith((".webm", ".mp4")) and "idle-full" in u]
+            wall.check(s["open"] and s["shown"] and not s["img"] and s["paused"] and s["t"] == 0 and s["poster"] == "hephaestus-idle-full.webp" and not fetched,
+                       "reduced motion: his portrait is the loop's still, and no video is fetched", [s, fetched])
+        else:
+            page.wait_for_function("document.querySelector('#portrait video.full-loop').currentTime > 0.5")
+            s = page.evaluate(state)
+            wall.check(s["open"] and s["shown"] and not s["img"] and not s["paused"] and s["muted"] and s["loop"] and s["src"] == "hephaestus-idle-full.webm"
+                       and s["label"] == "Hephaestus's portrait", "his portrait opens as the whole figure moving, muted and looping", s)
+            page.keyboard.press("Escape")
+            # The close event, which rests it, comes a task after .open turns false.
+            page.wait_for_function("!document.getElementById('portrait').open && document.querySelector('#portrait video.full-loop').paused")
+            closed = page.evaluate(state)
+            wall.check(closed["paused"] and closed["t"] == 0, "closed, it rests on its first frame", closed)
+            other = page.locator(".card:not(.has-loop).has-figure .look").first
+            other.click()
+            page.wait_for_timeout(SETTLE_MS)
+            o = page.evaluate(state)
+            wall.check(o["open"] and o["img"] and not o["shown"] and o["paused"], "a character with no loop opens to its still portrait", o)
+        page.close()
+
+
 def idle_loop_beside(wall):
     """#388: with Hephaestus beside another card (second in his row), his loop
     leans only into the gap between them: every press on the neighbour's
@@ -1122,8 +1160,8 @@ def idle_loop(wall):
     wall.check(others == 7, "every other character keeps its still figure", others)
     wall.check(not h["paused"] and h["muted"] and h["loop"] and h["src"] == "hephaestus-idle-1x.webm" and h["poster"] == "hephaestus-idle.webp"
                and not h["autoplay"] and h["preload"] == "none" and not h["figure"], "it plays muted and looping in the figure's place, started by play(), never autoplay", h)
-    wall.check(h["over"] >= 50 and 10 <= h["past"] <= 16 and abs(h["vid"][0] / h["vid"][1] - 480 / 344) < 0.01,
-               "it rises over the card's top edge and leans past its left border within the gap between columns, at the loop's own aspect", [h["over"], h["past"], h["vid"]])
+    wall.check(h["over"] >= 50 and 10 <= h["past"] <= 16 and abs(h["vid"][0] / h["vid"][1] - 432 / 608) < 0.01 and h["vid"][1] >= 300,
+               "the hero, at least 300 px tall, rises over the card's top edge and leans past its left border within the gap between columns, at the loop's own aspect", [h["over"], h["past"], h["vid"]])
     cast = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["idle"]
     want = [cast[0] * h["vid"][0], cast[1] * h["vid"][1]]
     # Within the band's 2 px rule, as a still figure's waves are.
@@ -1158,7 +1196,7 @@ def idle_loop(wall):
     open_gear(page)
     page.select_option("#theme", "professions")
     page.wait_for_timeout(SETTLE_MS)
-    gone = page.evaluate("[document.querySelectorAll('video').length, document.querySelectorAll('.card.has-loop').length]")
+    gone = page.evaluate("[document.querySelectorAll('.card video').length, document.querySelectorAll('.card.has-loop').length]")
     wall.check(gone == [0, 0], "another theme has no loop", gone)
     page.close()
     # A slim card (done or dim) keeps its still figure, the loop at rest.
@@ -1237,7 +1275,7 @@ def idle_loop(wall):
           const f = card.querySelector('.look').getBoundingClientRect(); const p = card.querySelector('.portrait').getBoundingClientRect();
           return { pad: head && getComputedStyle(head).paddingLeft, face: [p.left + p.width / 2 - f.left, p.top + p.height / 2 - f.top], fig: f.width }; }""")
         if loop:
-            wall.check(n["shown"] and not n["figure"] and not n["paused"] and geo["pad"] == "232px", f"{width} px: the loop plays, the lane's name past it", [n, geo])
+            wall.check(n["shown"] and not n["figure"] and not n["paused"] and geo["pad"] == "206px", f"{width} px: the loop plays, the lane's name past it", [n, geo])
             page.wait_for_function("document.querySelector('video.loop').readyState >= 2")
             text_reads(wall, page, lane=True)
         else:
@@ -5873,6 +5911,7 @@ def main() -> int:
             idle_loop,
             idle_loop_beside,
             waves_move_again_once_shown,
+            portrait_moves,
             band_clear,
             comfortable_fits,
             arrival_once,
