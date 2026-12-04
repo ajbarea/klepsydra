@@ -929,8 +929,17 @@ class Gate(unittest.TestCase):
         self.assertEqual(row.split()[1:], ["18", "9", "17%", "2", "4.50"])
         self.assertIn("--event pull_request", self.calls())
         self.assertEqual(self.calls().count("run list"), 3)
+        import datetime as dt
+        today = dt.datetime.now(dt.timezone.utc).date()
+        spans = [line.split("--created ")[1].split()[0] for line in self.calls().splitlines() if "run list" in line]
+        days = [today - dt.timedelta(days=7 - i) for i in range(8)]
+        want = [f"{days[i]}..{days[min(i + 2, 7)]}" for i in range(0, 8, 3)]
+        self.assertEqual(spans, want)  # contiguous, from `since` to today, no overlap
         self.assertEqual(self.gate("stats", "0", check=False).returncode, 1)
         self.runs(*[{"status": "completed", "conclusion": "success"}] * 1000)
+        self.assertIn("truncated", self.gate("stats", "1", "acme/widget").stdout)
+        self.runs()
+        (self.stub / "prs.json").write_text(json.dumps([{"number": i} for i in range(1000)]))
         self.assertIn("truncated", self.gate("stats", "1", "acme/widget").stdout)
         self.runs()
         (self.stub / "prs.json").write_text("[]")
