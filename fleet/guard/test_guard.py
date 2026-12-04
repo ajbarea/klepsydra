@@ -1505,7 +1505,7 @@ MUTANTS = [
     ('kill name set low unread', 'fleet_guard.py', ' or a.lstrip("$") in low for a in', ' for a in'),
     ('perl => kill unread', 'fleet_guard.py', "['\"]?-?\\w+['\"]?)\\s*(,|=>)\"\"\", bare_code", "['\"]?-?\\w+['\"]?)\\s*,\"\"\", bare_code"),
     ('versioned interpreters unread', 'fleet_guard.py', '|ruby[0-9.]*|irb|', '|ruby|irb|'),
-    ('stems as exact words', 'fleet_guard.py', '    r"\\b" + FLEET_STEMS + r"\\w*|\\bdrop', '    r"\\b" + FLEET_STEMS + r"\\b|\\bdrop'),
+    ('stems as exact words', 'fleet_guard.py', 're.compile(r"\\b" + FLEET_STEMS + r"\\w*|\\bdrop', 're.compile(r"\\b" + FLEET_STEMS + r"\\b|\\bdrop'),
     ('piped group shell allowed', 'fleet_guard.py', '        or re.search(r"\\|&?\\s*[({][({\\s]*" + stdin_progs', '        or False and re.search(r"\\|&?\\s*[({][({\\s]*" + stdin_progs'),
     ('output subst shell allowed', 'fleet_guard.py', '        or re.search(r">\\s*>\\(\\s*" + stdin_progs', '        or False and re.search(r">\\s*>\\(\\s*" + stdin_progs'),
     ('sed e allowed', 'fleet_guard.py', '            if re.search(r"(^|[;\\s0-9$}{])e(\\s|;|$)", bare) or re.search(', '            if re.search('),
