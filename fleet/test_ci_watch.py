@@ -592,6 +592,25 @@ class OneLine(unittest.TestCase):
         # The pane shows it as a space, so the alert's text must match what the box shows.
         self.assertEqual(ci_watch.one_line("a\u00a0b\u2009c\u3000d\ne"), "a b c d e")
 
+    def test_a_long_line_is_cut_at_a_word_and_marked(self):
+        # techne#304's CodSpeed cause (319 chars, #752): a cut at 300 read "2 of 1".
+        cause = "The hook git-command parser under benchmark (`parse`) splits commands wrongly: on TYPICAL_COMMANDS the 5th group's head is '\\x00(' instead of 'uv' (looks like an internal NUL placeholder for a `$(`/subshell token leaking into the output), and on LONG_LINE it returns 799 groups instead of 400. 2 of 14 bench tests fail."
+        for cap in (200, 300, len(cause) - 3):
+            got = ci_watch.one_line(cause, cap)
+            self.assertLessEqual(len(got), cap)
+            self.assertTrue(got.endswith("…"), got)
+            body = got[:-1]
+            self.assertTrue(cause.startswith(body))
+            self.assertEqual(cause[len(body)], " ", f"cut at a word: {got!r}")
+        self.assertNotIn("2 of 1…", ci_watch.one_line(cause, 300))
+
+    def test_short_text_is_whole_and_one_long_word_is_cut_inside_it(self):
+        self.assertEqual(ci_watch.one_line("all green", 200), "all green")
+        self.assertEqual(ci_watch.one_line("a" * 200, 200), "a" * 200)
+        self.assertEqual(ci_watch.one_line("x" * 201, 200), "x" * 199 + "…")
+        self.assertEqual(ci_watch.one_line("ab cd ef", 6), "ab cd…")
+        self.assertEqual(ci_watch.one_line("ab cdef", 6), "ab…")
+
 
 class Poll(unittest.TestCase):
     def setUp(self):

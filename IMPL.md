@@ -4,6 +4,9 @@ No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, n
 start from that file in the branch's worktree.
 
 ## Last landed (12-04)
+- #752 (#757): a clipped CI cause ends at the last word before the cap with "…" (`clip()` in
+  src-tauri/fleet/src/ci.rs for the wall and phone; `one_line()` in fleet/ci_watch.py for the
+  queue file), so "2 of 14" never reads "2 of 1".
 - #709/#705 (#726): the fleet guard, a PreToolUse hook in root-owned managed settings
   (`fleet/guard/`: fleet-guard.sh fast path, fleet_guard.py imported so its checked-hash cache is
   used, 50-fleet-guard.json). Refuses interactive claude launches, tmux sends/kills on the fleet's

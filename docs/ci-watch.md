@@ -46,8 +46,8 @@ has not reported for 15 minutes. It opens a list of the red runs: repo,
 workflow, branch or PR, the failing step, the triaged cause with its
 file:line, and the run on GitHub: a link on the phone, its address as a
 tooltip on the desktop until the app can open links (#149). On the phone the
-button is a full 44 px touch target. The app reads the file capped, cuts each text to 300
-characters and keeps a link only when it is a GitHub Actions run, so a
+button is a full 44 px touch target. The app reads the file capped, cuts a longer text at its last
+word before 300 characters, ending it in "…", and keeps a link only when it is a GitHub Actions run, so a
 local path never reaches the phone.
 
 Beside it, the **Open** line counts the fleet's open work (#642): open issues
