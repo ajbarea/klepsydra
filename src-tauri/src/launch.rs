@@ -34,7 +34,8 @@ const VOICES_TIMEOUT: Duration = Duration::from_secs(300);
 const JUMP_TIMEOUT: Duration = Duration::from_secs(15);
 /// Longest wait for the launcher helper to take a Jump (it says so at once,
 /// before running it) before the Jump starts a wsl.exe of its own (#717). A
-/// Jump it took is waited for until `JUMP_TIMEOUT`, never run twice.
+/// Jump it took is waited for until `JUMP_TIMEOUT`; `Helpers::jump_or` says
+/// when it goes the old way after all.
 #[cfg_attr(not(windows), allow(dead_code))]
 const HELPER_TAKE_WAIT: Duration = Duration::from_secs(2);
 /// How long the output is still read once wsl.exe exits; a process it left
@@ -735,13 +736,12 @@ fn started(mut cmd: std::process::Command) -> Result<crate::helper::Started, Str
     // What the helper says on stderr (a launcher too old to serve, a WSL
     // error) goes to the log, a few lines of it.
     std::thread::spawn(move || {
-        for line in std::io::BufReader::new(err)
-            .lines()
-            .map_while(Result::ok)
-            .take(20)
-        {
+        let mut err = std::io::BufReader::new(err);
+        for line in (&mut err).lines().map_while(Result::ok).take(20) {
             log::warn!("launcher helper said: {}", crate::said::error_line(&line));
         }
+        // The rest is read and dropped: a closed pipe would end the helper.
+        let _ = std::io::copy(&mut err, &mut std::io::sink());
     });
     let mut child = Some(child);
     Ok(crate::helper::Started {

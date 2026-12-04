@@ -27,6 +27,9 @@ const START_WAIT: Duration = Duration::from_secs(30);
 const RETRY: Duration = Duration::from_secs(30);
 /// Calls in a row the helper does not take before it is ended as stuck.
 const STUCK_AFTER: u32 = 3;
+/// Lines a starting helper may print before `PROTOCOL` (a host's start-up
+/// warning) before it is refused.
+const HELLO_LINES: usize = 5;
 /// Longest line read from the helper; the launcher sends at most about 4000 bytes.
 const MAX_LINE: u64 = 4096;
 
@@ -99,7 +102,8 @@ impl Conn {
 }
 
 enum Slot {
-    Starting,
+    /// A start under way, by its generation: only that start may fill the slot.
+    Starting(u64),
     Ready(Arc<Conn>),
     Down(Instant),
 }
@@ -182,7 +186,23 @@ fn connect(started: Started, wait: Duration) -> Result<Arc<Conn>, String> {
     let reader = Arc::clone(&conn);
     std::thread::spawn(move || {
         let mut out = BufReader::new(output);
-        let _ = hello_tx.send(read_line(&mut out));
+        let mut before = Vec::new();
+        let hello = loop {
+            match read_line(&mut out) {
+                Some(l) if l == PROTOCOL => break Ok(before),
+                Some(l) if before.len() + 1 < HELLO_LINES => before.push(l),
+                Some(l) => {
+                    before.push(l);
+                    break Err(before);
+                }
+                None => break Err(before),
+            }
+        };
+        let ready = hello.is_ok();
+        let _ = hello_tx.send(hello);
+        if !ready {
+            return reader.end();
+        }
         while let Some(line) = read_line(&mut out) {
             let Some((id, msg)) = parse(&line) else {
                 continue;
@@ -200,18 +220,28 @@ fn connect(started: Started, wait: Duration) -> Result<Arc<Conn>, String> {
         reader.end();
     });
     let refused = match hello.recv_timeout(wait) {
-        Ok(Some(l)) if l == PROTOCOL => return Ok(conn),
-        Ok(Some(l)) => format!(
-            "said {:?}, not {PROTOCOL:?}",
-            l.chars().take(80).collect::<String>()
-        ),
-        Ok(None) | Err(mpsc::RecvTimeoutError::Disconnected) => "ended before it was ready".into(),
+        Ok(Ok(before)) => {
+            if let Some(l) = before.first() {
+                log::info!("launcher helper said {:?} before it was ready", cut(l));
+            }
+            return Ok(conn);
+        }
+        Ok(Err(before)) => match before.first() {
+            Some(l) => format!("said {:?}, not {PROTOCOL:?}", cut(l)),
+            None => "ended before it was ready".into(),
+        },
+        Err(mpsc::RecvTimeoutError::Disconnected) => "ended before it was ready".into(),
         Err(mpsc::RecvTimeoutError::Timeout) => {
             format!("was not ready in {:.1} s", wait.as_secs_f64())
         }
     };
     conn.end();
     Err(refused)
+}
+
+/// At most 80 characters of `l`, for the log.
+fn cut(l: &str) -> String {
+    l.chars().take(80).collect()
 }
 
 /// Send `words` to `conn` and wait for the helper to take them within
@@ -286,11 +316,12 @@ impl Helpers {
         let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
         match slots.get(key) {
             Some(Slot::Ready(c)) if c.alive() => return Some(Arc::clone(c)),
-            Some(Slot::Starting) => return None,
+            Some(Slot::Starting(_)) => return None,
             Some(Slot::Down(at)) if at.elapsed() < RETRY => return None,
             _ => {}
         }
-        slots.insert(key.to_owned(), Slot::Starting);
+        let generation = self.next.fetch_add(1, Ordering::Relaxed);
+        slots.insert(key.to_owned(), Slot::Starting(generation));
         drop(slots);
         let (slots, key) = (Arc::clone(&self.slots), key.to_owned());
         std::thread::spawn(move || {
@@ -305,16 +336,13 @@ impl Helpers {
                 }
             };
             let mut slots = slots.lock().unwrap_or_else(|e| e.into_inner());
-            match slots.get(&key) {
-                // `retain` dropped it while it started: end what started.
-                None => {
-                    if let Slot::Ready(c) = slot {
-                        c.end();
-                    }
-                }
-                _ => {
-                    slots.insert(key, slot);
-                }
+            // `retain` dropped this start, and maybe a later Jump began
+            // another: only the start the slot still names fills it.
+            if matches!(slots.get(&key), Some(Slot::Starting(g)) if *g == generation) {
+                slots.insert(key, slot);
+            } else if let Slot::Ready(c) = slot {
+                drop(slots);
+                c.end();
             }
         });
         None
@@ -582,7 +610,10 @@ mod tests {
     #[test]
     fn a_helper_with_another_first_line_is_refused_and_not_retried_at_once() {
         let h = Helpers::default();
-        let start = fake(|_r, say| say.line("klepsydra-serve 0"));
+        let start = fake(|_r, say| {
+            say.line("klepsydra-serve 0");
+            drop(say.0.lock().unwrap().take());
+        });
         let _ = h.call("d", start, &s(&["jump", "/s"]), (SEC, SEC));
         let until = Instant::now() + 10 * SEC;
         while !matches!(h.slots.lock().unwrap().get("d"), Some(Slot::Down(_))) {
@@ -603,6 +634,92 @@ mod tests {
         );
         std::thread::sleep(Duration::from_millis(200));
         assert!(!tried.load(Ordering::SeqCst), "retried at once");
+    }
+
+    #[test]
+    fn a_warning_before_the_first_line_is_let_through_but_not_endless_ones() {
+        let warned = fake(|r, say| {
+            say.line("a start-up warning");
+            say.line(PROTOCOL);
+            for _ in requests(r) {}
+        });
+        assert!(connect(warned().unwrap(), 5 * SEC).is_ok());
+        let chatty = fake(|_r, say| loop {
+            say.line("noise");
+            std::thread::sleep(Duration::from_millis(5));
+        });
+        let at = Instant::now();
+        let r = connect(chatty().unwrap(), 5 * SEC);
+        assert_eq!(
+            r.err().as_deref(),
+            Some("said \"noise\", not \"klepsydra-serve 1\"")
+        );
+        assert!(at.elapsed() < SEC);
+    }
+
+    #[test]
+    fn a_helper_is_stopped_once_however_often_it_is_ended() {
+        let stops = Arc::new(AtomicU32::new(0));
+        let mut started = echo()().unwrap();
+        let mut stop = started.stop;
+        let counted = Arc::clone(&stops);
+        started.stop = Box::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            stop();
+        });
+        let conn = connect(started, 5 * SEC).unwrap();
+        conn.end();
+        conn.end();
+        assert_eq!(stops.load(Ordering::SeqCst), 1);
+    }
+
+    /// A helper that starts once `go` says so, and records being stopped.
+    fn gated(
+        go: mpsc::Receiver<()>,
+        stopped: Arc<AtomicBool>,
+    ) -> impl FnOnce() -> Result<Started, String> + Send + 'static {
+        move || {
+            go.recv().unwrap();
+            let mut st = echo()()?;
+            let mut stop = st.stop;
+            st.stop = Box::new(move || {
+                stopped.store(true, Ordering::SeqCst);
+                stop();
+            });
+            Ok(st)
+        }
+    }
+
+    #[test]
+    fn a_start_dropped_by_retain_never_fills_a_later_starts_slot() {
+        let h = Helpers::default();
+        let (go1, rx1) = mpsc::channel();
+        let (go2, rx2) = mpsc::channel();
+        let stopped1 = Arc::new(AtomicBool::new(false));
+        let w = s(&["jump", "/s"]);
+        let first = gated(rx1, Arc::clone(&stopped1));
+        assert_eq!(
+            h.call("d", first, &w, (SEC, SEC)),
+            Outcome::Unavailable("not ready")
+        );
+        h.retain(&BTreeSet::new());
+        let second = gated(rx2, Arc::new(AtomicBool::new(false)));
+        assert_eq!(
+            h.call("d", second, &w, (SEC, SEC)),
+            Outcome::Unavailable("not ready")
+        );
+        go1.send(()).unwrap();
+        let until = Instant::now() + 10 * SEC;
+        while !stopped1.load(Ordering::SeqCst) {
+            assert!(Instant::now() < until, "a dropped start was kept running");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(
+            h.slots.lock().unwrap().get("d"),
+            Some(Slot::Starting(_))
+        ));
+        go2.send(()).unwrap();
+        ready(&h, "d");
     }
 
     #[test]
