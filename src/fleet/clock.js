@@ -1453,6 +1453,7 @@ function setView(t0, t1, keepRange) {
   if (t0 < lo) { t0 = lo; t1 = lo + span; }
   if (t1 > hi) { t1 = hi; t0 = hi - span; }
   S.view = { t0, t1 };
+  if (perf) window.__clockView = S.view;
   if (!keepRange) markRange(null);
   S.dirtyTex = S.dirtyOv = true; kick();
 }

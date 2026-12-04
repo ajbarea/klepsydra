@@ -5326,8 +5326,9 @@ def theme_retry_waits_before_loading(wall):
 def water_clock_wheel(wall):
     """Today's wheel (#699): a plain wheel over the clock scrolls the page and
     leaves the zoom alone, and the first one shows "Ctrl + scroll to zoom" once
-    a session; Ctrl+wheel zooms the clock and not the page."""
-    page = wall.open(1920, 800, 16)
+    a session; Ctrl+wheel zooms the clock and not the page; Shift+wheel and a
+    sideways wheel pan it and leave the page where it is."""
+    page = wall.open(1920, 800, 16, query="&perf")
     page.keyboard.press("t")
     painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
     page.wait_for_timeout(SETTLE_MS)
@@ -5367,6 +5368,19 @@ def water_clock_wheel(wall):
     wall.check(ctrl["day"] == "false" and ctrl["y"] == y0, "Ctrl+wheel zooms the clock and the page stays put", [y0, ctrl])
     taken = page.evaluate("__ctrlWheels")
     wall.check(taken and all(taken) and ctrl["w"] == before["w"] and ctrl["dpr"] == before["dpr"], "Ctrl+wheel over the clock is the clock's: the page never gets it to zoom", [taken, ctrl])
+    view = "[window.__clockView.t0, window.__clockView.t1, scrollY]"
+    for how, dx, dy, shift in (("Shift+wheel", 0, 200, True), ("a sideways wheel", 200, 0, False)):
+        a = page.evaluate(view)
+        if shift:
+            page.keyboard.down("Shift")
+        page.mouse.wheel(dx, dy)
+        if shift:
+            page.keyboard.up("Shift")
+        page.wait_for_timeout(1000)
+        b = page.evaluate(view)
+        span_a, span_b = a[1] - a[0], b[1] - b[0]
+        wall.check(b[0] > a[0] and abs(span_b - span_a) < 1e-6 * span_a and b[2] == a[2],
+                   f"{how} over the clock pans it later, keeps its span and leaves the page put", [a, b])
     page.reload()
     page.keyboard.press("t")
     painted(page, "document.querySelectorAll('#water-clock .src').length > 3")

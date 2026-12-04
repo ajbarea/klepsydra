@@ -10,7 +10,7 @@ export const ZOOM_MAX_LEVEL = 9; // 235.8%
 export const NOTCH_PX = 100;
 // An event this large is a notch however the engine scales it; touchpads send
 // many smaller ones, which accumulate instead.
-export const MIN_NOTCH_PX = 40;
+const MIN_NOTCH_PX = 40;
 
 export function scaleAt(level) {
   return Math.round(ZOOM_STEP ** level * 1000) / 1000;

@@ -2,7 +2,7 @@
 // them: a plain wheel scrolls the page and never zooms; Ctrl (or Cmd) with the
 // wheel zooms, and so does a touchpad pinch, which Chromium sends as a wheel
 // event with ctrlKey set. A sideways wheel, or Shift with the wheel, pans.
-import { MIN_NOTCH_PX, wheelPixels } from "../zoom.js";
+import { wheelPixels } from "../zoom.js";
 
 /**
  * What one wheel event over the clock does: "zoom", "pan", or "scroll" (the
@@ -16,12 +16,16 @@ export function wheelIntent({ ctrlKey = false, metaKey = false, shiftKey = false
 
 // A notch keeps the clock's rate. A pinch arrives as many small deltas of
 // 100 * ln(scale) (Chromium's touchpad_pinch_event_queue.cc), so exp(d / 100)
-// follows the fingers one to one. Smaller than a notch reads as a touchpad,
-// as the gauge's own wheel zoom reads it (zoom.js).
+// follows the fingers one to one, up to one notch's zoom per event; between
+// that and a notch an event zooms one notch. The factor never falls as the
+// delta grows, whatever mix of sizes a mouse or touchpad sends.
 const NOTCH_RATE = 0.0016;
+const NOTCH_LOG = 100 * NOTCH_RATE;
 
 /** The span factor for a zoom wheel event: above 1 widens (zooms out). */
 export function zoomFactor(deltaY, deltaMode = 0) {
   const d = wheelPixels(deltaY, deltaMode);
-  return Math.exp(Math.abs(d) >= MIN_NOTCH_PX ? d * NOTCH_RATE : d / 100);
+  const a = Math.abs(d);
+  const log = a < NOTCH_LOG * 100 ? a / 100 : Math.max(NOTCH_LOG, a * NOTCH_RATE);
+  return Math.exp(Math.sign(d) * log);
 }
