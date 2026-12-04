@@ -1728,18 +1728,38 @@ def check_tray(words, ctx):
             return
 
 
-# wsl.exe anywhere, bare wsl unless a Linux path names a folder of that name (/mnt/wsl).
-WSL_WORD = re.compile(r"(?<![\w.-])(?:(?<!/)wsl|wsl\.exe)(?![\w.\-/:\\])", re.I)
+# wsl.exe anywhere, bare wsl unless it is the /mnt/wsl folder or inside a name (pywsl).
+WSL_WORD = re.compile(r"(?<![\w.-])(?:(?<!/mnt/)wsl|wsl\.exe)(?![\w.\-/:\\])", re.I)
 WSL_SPLIT = re.compile(r"[\s,'\"@()\[\]{}]+")
 WSL_AS = re.compile(r"-u.*|--user(?:=.*)?|--system|--set-default-user(?:=.*)?")
 WSL_STOP = re.compile(r"-e|--exec|--|.*[;&|].*")
-DEFAULT_USER = re.compile(r"\bconfig\b[^;&|]*--default-user", re.I)
-# WSL's default user lives in HKCU\...\Lxss\{distro}\DefaultUid, writable without elevation.
-LXSS_WRITE = re.compile(
-    r"lxss.*?(\breg(?:\.exe)?\b|\b(?:set|new|remove|rename|move|copy|clear)-item(?:property)?\b|\b(?:sp|ni|ri|rp|rni|mi|cpi|clp)\b)"
-    r"|(\breg(?:\.exe)?\s+(?:add|delete|import|restore|load|copy)\b|-item(?:property)?\b).*?lxss",
-    re.I,
-)
+# WSL's default user lives in HKCU\...\Lxss\{distro}\DefaultUid, writable without
+# elevation: a command naming Lxss may only read (PowerShell's approved verbs
+# that read, reg query, a .NET Get).
+PS_VERBS = (
+    "add approve assert backup block build checkpoint clear close compare complete compress confirm connect convert "
+    "convertfrom convertto copy debug deny deploy disable disconnect dismount edit enable enter exit expand export find "
+    "format get grant group hide import initialize install invoke join limit lock measure merge mount move new open "
+    "optimize out ping pop protect publish push read receive redo register remove rename repair request reset resize "
+    "resolve restart restore resume revoke save search select send set show skip split start step stop submit suspend "
+    "switch sync test trace unblock undo uninstall unlock unprotect unpublish unregister update use wait watch write"
+).split()
+PS_READ = {"get", "find", "search", "select", "format", "measure", "compare", "resolve", "test", "show", "watch",
+           "wait", "read", "trace", "group", "write", "convertto", "convertfrom", "split", "join"}  # fmt: skip
+PS_WRITE_ALIAS = re.compile(r"(?<![\w.-])(?:sp|ni|ri|rp|rni|mi|cpi|clp|del|erase|rd|ren|iex|saps|start|regedit(?:\.exe)?)(?![\w.-])", re.I)
+
+
+def lxss_write(text):
+    """Whether TEXT names the Lxss key and does anything there but read."""
+    if "lxss" not in text.lower():
+        return False
+    verbs = {m.group(1).lower() for m in re.finditer(r"(?<![\w-])([A-Za-z]+)-[A-Za-z]+", text)}
+    return bool(
+        {v for v in verbs if v in PS_VERBS} - PS_READ
+        or PS_WRITE_ALIAS.search(text)
+        or re.search(r"(?<![\w.-])reg(?:\.exe)?(?![\w.-])(?!\s+query\b)", text, re.I)
+        or re.search(r"::\s*(?!get)\w+\s*\(|\.(?:set|delete|create)\w*\s*\(", text, re.I)
+    )
 
 
 def check_wsl(words, ctx):
@@ -1749,7 +1769,12 @@ def check_wsl(words, ctx):
     Windows shells split it (a C:\\ path, %SystemRoot%, Start-Process
     -ArgumentList '...', an @(...) array), up to the command wsl runs."""
     text = " ".join(words)
-    hit = DEFAULT_USER.search(text) or (LXSS_WRITE.search(text) and not re.search(r"\breg(?:\.exe)?\s+query\b", text, re.I))
+    hit = lxss_write(text)
+    # A launcher's own config subcommand (ubuntu.exe config --default-user root).
+    for i, w in enumerate(words[1:], 1):
+        launcher = re.fullmatch(r"(?:.*[\\/])?[\w.-]+\.exe|[\w][\w.-]*", words[i - 1], re.I)
+        if w.lower() == "config" and launcher and any(x.startswith("--default-user") for x in words[i + 1 :]):
+            hit = True
     # Its own words (an argument may hold ; or |), then the raw text.
     for i, w in enumerate(words):
         if WSL_WORD.search(w) and WSL_WORD.search(w).end() == len(w):
