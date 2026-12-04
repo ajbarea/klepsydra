@@ -502,7 +502,8 @@ def _fleet_guard():  # loaded once per process
 
     # The installed copy is the one the hook runs: both routes refuse the same
     # lines. Before AJ's root install, the checkout's own.
-    path = Path("/usr/local/lib/fleet-guard/fleet_guard.py")
+    # FLEET_GUARD_MODULE names another (the tests: the checkout's own).
+    path = Path(os.environ.get("FLEET_GUARD_MODULE") or "/usr/local/lib/fleet-guard/fleet_guard.py")
     if not path.is_file():
         path = Path(__file__).resolve().parent / "guard" / "fleet_guard.py"
     spec = importlib.util.spec_from_file_location("fleet_guard", path)
@@ -517,7 +518,10 @@ def choice_ask(line: str) -> str | None:
     """Why LINE offers AJ a choice the fleet can settle, or None: the fleet
     guard's own matcher (fleet/guard/fleet_guard.py, #705), loaded by path
     since `python3 -I` puts no script folder on sys.path."""
-    return _fleet_guard().choice_ask(line)
+    try:
+        return _fleet_guard().choice_ask(line)
+    except Exception as e:  # a matcher that will not load refuses, never lets through
+        return f"the needs-you check could not load ({e.__class__.__name__})"
 
 
 def add_line(line: str, mark: str, gate: bool = True, **fields: object) -> bool:

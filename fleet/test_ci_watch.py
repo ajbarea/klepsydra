@@ -25,6 +25,7 @@ os.environ |= {
     "FLEET_QUEUE": str(TMP / "q.md"),
     "FLEET_BRIEFING": str(TMP / "briefing"),
     "FLEET_BOOT_ID": str(TMP / "boot"),
+    "FLEET_GUARD_MODULE": str(HERE / "guard" / "fleet_guard.py"),  # this branch's matcher, not the installed one
 }
 (TMP / "k").mkdir()
 (TMP / "briefing").mkdir()

@@ -72,7 +72,7 @@ def frag(r, depth=0):
     if k == 8:
         w = base.split(" ", 1)
         cut = r.randrange(1, max(2, len(w[0])))
-        joiner = r.choice(["''", '""', "\\", "\\\n", "$@", "$*", "${X}", "$X"])
+        joiner = r.choice(["''", '""', "\\", "\\\n", "$@", "$*", "${X}", "$X", "``", "`:`", "$(true)", "$(:)"])
         return w[0][:cut] + joiner + w[0][cut:] + (" " + w[1] if len(w) > 1 else "")
     if k == 9:
         return f"X={quote(r, base)}; $X"

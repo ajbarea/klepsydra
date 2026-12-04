@@ -48,8 +48,8 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
   dots='(^|[^A-Za-z0-9_-])\.\.?([^A-Za-z0-9_]|$)'
   wide='(^|[[:space:];&|()<>])/(home(/[^/[:space:];&|()<>]*)?)?/?([[:space:];&|()<>]|$)'
   if [[ $cmd != *claude* && $cmd != *tmux* && $cmd != *send* && $cmd != *paste* &&
-    $cmd != *respawn* && $cmd != *klepsydra* &&
-    $cmd != *needs-you* && $cmd != *.local* && $cmd != *[*?[\{~\$]* &&
+    $cmd != *respawn* && $cmd != *klepsydra* && $cmd != *python* && $cmd != *node* && $cmd != *perl* && $cmd != *ruby* &&
+    $cmd != *needs-you* && $cmd != *.local* && $cmd != *[*?[\{~\$\`]* &&
     ! $cmd =~ $words && ! $cmd =~ $dots && ! $cmd =~ $wide &&
     $raw != *'\u'* && $raw != *"\\\\"* &&
     $cwd != *klepsydra* && $cwd != *.local* && $cwd != *.claude* ]]; then
