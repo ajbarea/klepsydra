@@ -1,17 +1,15 @@
-# IMPL: fix/699-cooperative-wheel (PR 1 of #699)
+# IMPL: klepsydra main
 
-Slice: Today's wheel never zooms by surprise. Plain wheel over the clock scrolls the page;
-Ctrl+wheel and a touchpad pinch zoom (src/fleet/gesture.js, wired in clock.js); a "Ctrl + scroll
-to zoom" note shows on the first plain wheel, once per session (sessionStorage); legend and
-aria-label say so. Tauri 2 leaves WebView2's IsZoomControlEnabled off (zoom_hotkeys_enabled
-defaults false), and the clock's handler preventDefaults Ctrl+wheel for browsers.
-Done: code, unit tests (src/fleet-gesture.test.js), browser case water_clock_wheel, mutants
-(plain-zooms, ctrl-dropped, pinch rate, no preventDefault, hint every time: all red).
-Next: live check in the built app at 1920 + two-column; review rounds; merge; then PR 2 (fit).
-Verify: node --test src/fleet-gesture.test.js; uv run -q --no-project --with playwright python -I
-scripts/test_wall_browser.py water_clock_wheel water_clock
+No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
+start from that file in the branch's worktree.
 
 ## Last landed (12-04)
+- #699 part 1 (#756): Today's wheel is cooperative. A plain wheel over the clock scrolls the
+  page; Ctrl+wheel and a touchpad pinch zoom (`src/fleet/gesture.js`: `wheelIntent`,
+  `zoomFactor`, monotonic, a pinch 1:1 from Chromium's 100*ln(scale) deltas); "Ctrl + scroll to
+  zoom" once a session. Live check harness: C:\Users\ajbar\klepsydra-perf\w699 (live.ps1: a
+  second copy on a copy of the real data, SendInput wheels, probe.mjs over CDP). Part 2 (fit
+  one screen) is feat/699-fit-one-screen.
 - #752 (#757): a clipped CI cause ends at the last word before the cap with "…" (`clip()` in
   src-tauri/fleet/src/ci.rs for the wall and phone; `one_line()` in fleet/ci_watch.py for the
   queue file), so "2 of 14" never reads "2 of 1".
