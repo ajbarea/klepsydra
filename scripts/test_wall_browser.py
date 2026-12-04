@@ -42,7 +42,7 @@ import threading
 import time
 import traceback
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SETTLE_MS = 350  # past the wall's resize settle and a frame
@@ -107,8 +107,8 @@ class Wall:
     def __init__(self, browser, port):
         self.browser, self.port, self.failed, self.passed = browser, port, 0, 0
 
-    def open(self, width, height, cards, fixture=None, ledger=None, query=""):
-        page = self.browser.new_page(viewport={"width": width, "height": height})
+    def open(self, width, height, cards, fixture=None, ledger=None, query="", scale=1):
+        page = self.browser.new_page(viewport={"width": width, "height": height}, device_scale_factor=scale)
         watch(page)
         self.ledger_requests = 0
 
@@ -898,6 +898,17 @@ def portrait_dialog(wall):
     page.close()
 
 
+# What the open portrait shows (#388): a loop character's moving portrait (its still, the poster),
+# else the still portrait; as [file, width, name].
+PORTRAIT_SHOWN = """(() => { const v = document.querySelector('#portrait video.full-loop'); const i = document.querySelector('#portrait img.full');
+  const moving = v && !v.hidden; return [moving ? v.getAttribute('poster') : i.getAttribute('src'), moving ? v.videoWidth : i.naturalWidth, document.getElementById('portrait-name').textContent]; })()"""
+
+
+def portrait_file(theme, ch):
+    """The file a cast character's open portrait shows: its loop's still when it has a loop."""
+    return f"fleet/faces/{theme}/{ch['face']}-idle-full.webp" if "idle" in ch else f"fleet/faces/{theme}/{ch['face']}-full.webp"
+
+
 # Each idle loop on the wall (#388): its state, its card, and where it and the speaking waves sit.
 LOOPS = """() => [...document.querySelectorAll('.card')].filter((c) => c.querySelector('video.loop')).map((c) => {
   const v = c.querySelector('video.loop');
@@ -975,7 +986,11 @@ def text_reads(wall, page, lane):
       const v = document.querySelector('video.loop'); const card = v.closest('.card'); v.pause();
       const top = card.getBoundingClientRect().top;
       const head = lane ? [...document.querySelectorAll('.lane-head')].find((h) => { const b = h.getBoundingClientRect().bottom; return b <= top + 1 && b > top - 120; }) : null;
-      const boxes = [...card.querySelectorAll('header .pill, header .name, header .epithet, header .task'), ...(head ? head.querySelectorAll('.lane-name, .lane-count') : [])];
+      const boxes = [...card.querySelectorAll('header .pill'), ...(head ? head.querySelectorAll('.lane-name, .lane-count') : [])];
+      // The smoke beside the nameplate: the loop's 48 px left of the name, down the nameplate's lines.
+      const [n, t] = ['header .name', 'header .task'].map((q) => card.querySelector(q).getBoundingClientRect());
+      const beside = { className: 'beside', getBoundingClientRect: () => ({ left: n.left - 48, right: n.left, top: n.top, bottom: t.bottom }) };
+      boxes.push(beside);
       const c = Object.assign(document.createElement('canvas'), { width: v.videoWidth, height: v.videoHeight });
       const g = c.getContext('2d', { willReadFrequently: true });
       const out = Object.fromEntries(boxes.map((b) => [b.className, 0]));
@@ -993,12 +1008,12 @@ def text_reads(wall, page, lane):
         }
       }
       return out; }""", lane)
-    plate = {k: got.pop(k, None) for k in ("name", "epithet", "task")}
+    plate = got.pop("beside", None)
     want = 3 if lane else 1
     what = "the lane's name and count or " if lane else ""
     wall.check(len(got) == want and max(got.values()) <= 24, f"nothing of him or his smoke under {what}the pill (alpha under each, of 255)", got)
     # AJ, 12-03: the smoke is not cut off at the nameplate; it rises on behind the name.
-    wall.check(all(v is not None for v in plate.values()) and plate["name"] >= 64, "his smoke rises on behind the nameplate, not cut off at it (alpha under each, of 255)", plate)
+    wall.check(plate is not None and plate >= 64, "his smoke rises beside the nameplate's lines, not cut off at them (alpha, of 255)", plate)
     # The nameplate: where each box's glyphs lie (drawn magenta, with no shadow and no loop), then
     # (in its box and 3 px around it, where a box that clips its own shadow would cut the ring)
     # in each frame the brightest pixel touching their strokes: a neighbour of a pixel the glyph
@@ -1055,6 +1070,268 @@ def waves_move_again_once_shown(wall):
     page.wait_for_function(f"{waves} === 'wave'", timeout=3000)
     shown = page.evaluate(waves)
     wall.check([hidden, shown] == ["still", "wave"], "a reply begun while the wall rests moves again once it shows", [hidden, shown])
+    page.close()
+
+
+def hero_takes_the_room(wall):
+    """#388 (AJ, 12-03): Heph stands as the card's hero, head to hips, as tall
+    as the wall has room for: tall (304 px) with four cards at 1920x1080, and
+    at a figure's height (172 px) with eight cards all asking (the tallest) at
+    1920x1000, where the wall stays comfortable with no scroll. The nameplate
+    starts past his art."""
+    for height, cards, body, hero, tall in ((1080, 4, None, "tall", 304), (1000, 8, busy(8), "short", 172)):
+        page = wall.open(1920, height, cards, body)
+        pick(page, ".density label:has([value=auto])")
+        page.wait_for_timeout(SETTLE_MS)
+        got = page.evaluate("""() => { const w = document.getElementById('wall'); const c = document.querySelector('.card.has-loop');
+          const v = c.querySelector('video.loop').getBoundingClientRect(); const n = c.querySelector('header .name').getBoundingClientRect();
+          const look = c.querySelector('.look').getBoundingClientRect();
+          // Its row-mates keep their own height: none stretched to his, empty below.
+          const top = Math.round(c.getBoundingClientRect().top);
+          const mates = [...w.querySelectorAll(':scope > .card')].filter((o) => o !== c && Math.round(o.getBoundingClientRect().top) === top);
+          const stretched = mates.filter((o) => Math.abs(o.getBoundingClientRect().height - c.getBoundingClientRect().height) < 1).length;
+          return { hero: w.dataset.hero, density: w.dataset.density, h: Math.round(v.height), nameClear: n.left >= look.right, scroll: document.scrollingElement.scrollHeight - innerHeight, mates: mates.length, stretched }; }""")
+        wall.check(got["hero"] == hero and got["density"] == "comfortable" and got["h"] == tall and got["nameClear"] and got["scroll"] <= 0
+                   and (hero == "short" or (got["mates"] > 0 and got["stretched"] == 0)),
+                   f"{cards} {'asking ' if body else ''}cards at 1920x{height}: the hero stands {hero} ({tall} px), the wall comfortable with no scroll, the name past his art", got)
+        page.close()
+
+
+HERO_CHANGES = """() => { const w = document.getElementById('wall'); window.__heroes = [];
+  new MutationObserver(() => { const now = `${w.dataset.density}/${w.dataset.hero}`; if (window.__heroes.at(-1) !== now) window.__heroes.push(now); })
+    .observe(w, { attributes: true, attributeFilter: ['data-density', 'data-hero'] }); }"""
+
+
+def hero_comes_back_from_compact(wall):
+    """#388: a wall shown compact (a short window) turns comfortable again once
+    the window grows enough, the hero tall when the room allows, in one
+    step: the hero never paints short and then reflows tall. Choosing
+    Comfortable from Compact is one step too."""
+    page = wall.open(1920, 400, 8)
+    pick(page, ".density label:has([value=auto])")
+    page.wait_for_timeout(SETTLE_MS)
+    before = page.evaluate("document.getElementById('wall').dataset.density")
+    page.evaluate(HERO_CHANGES)
+    page.set_viewport_size({"width": 1920, "height": 1200})
+    page.wait_for_timeout(SETTLE_MS + 300)
+    after = page.evaluate("window.__heroes")
+    wall.check(before == "compact" and after == ["comfortable/tall"],
+               "compact at 1920x400, comfortable and tall again at 1920x1200 in one step", [before, after])
+    page.close()
+    page = wall.open(1920, 1080, 4)
+    pick(page, ".density label:has([value=compact])")
+    page.wait_for_timeout(SETTLE_MS)
+    page.evaluate(HERO_CHANGES)
+    pick(page, ".density label:has([value=comfortable])")
+    page.wait_for_timeout(SETTLE_MS + 300)
+    after = page.evaluate("window.__heroes")
+    wall.check(after == ["comfortable/tall"], "Compact to Comfortable with 4 cards at 1920x1080: tall in one step", after)
+    page.close()
+
+
+def hero_survives_rooms(wall):
+    """#388: going to Needs you or Today, which hide the wall, the limits and
+    the queue file, and back paints the wall as it left it, hero and density,
+    whatever the wall decided while hidden (a resize there included). The
+    demo's 4 cards and queue file in layout B, at heights where the hero
+    stands short, where it stands tall, and in between."""
+    for view in ("needs", "day"):
+        for height in (1000, 1020, 1040, 1060, 1100):
+            page = wall.open(1920, height, 4, query="&layout=B")
+            pick(page, ".density label:has([value=auto])")
+            page.wait_for_timeout(SETTLE_MS)
+            start = page.evaluate("(() => { const w = document.getElementById('wall'); return `${w.dataset.density}/${w.dataset.hero}`; })()")
+            page.evaluate(HERO_CHANGES)
+            page.evaluate(f"document.querySelector('#phone-tabs [data-view={view}]').click()")
+            page.evaluate("dispatchEvent(new Event('resize'))")  # a decision asked for while hidden
+            page.wait_for_timeout(SETTLE_MS)
+            page.evaluate("document.querySelector('#phone-tabs [data-view=agents]').click()")
+            page.wait_for_timeout(SETTLE_MS)
+            seen = page.evaluate("window.__heroes")
+            wall.check(all(h == start for h in seen), f"to {view} and back at 1920x{height}: the wall stays {start}", [start, seen])
+            page.close()
+
+
+FRAMES = """() => { const w = document.getElementById('wall'); window.__frames = [];
+  let n = 0; const tick = () => { window.__frames.push(`${w.dataset.density}/${w.dataset.hero}`); if (++n < 8) requestAnimationFrame(tick); };
+  requestAnimationFrame(tick); document.querySelector('#phone-tabs [data-view=agents]').click(); }"""
+WALL_STATE = "(() => { const w = document.getElementById('wall'); return `${w.dataset.density}/${w.dataset.hero}`; })()"
+
+
+def resized_away(wall):
+    """#388: a window resized while Needs you or Today hides the wall comes
+    back deciding before its first frame: every frame after the click is what
+    a fresh load at the new size shows, hero and density."""
+    for view, frm, to in (("needs", 1000, 1100), ("needs", 1100, 1000), ("needs", 1100, 600), ("needs", 600, 1100), ("day", 1000, 1100)):
+        fresh = wall.open(1920, to, 4, query="&layout=B")
+        pick(fresh, ".density label:has([value=auto])")
+        fresh.wait_for_timeout(SETTLE_MS)
+        want = fresh.evaluate(WALL_STATE)
+        fresh.close()
+        page = wall.open(1920, frm, 4, query="&layout=B")
+        pick(page, ".density label:has([value=auto])")
+        page.wait_for_timeout(SETTLE_MS)
+        start = page.evaluate(WALL_STATE)
+        page.evaluate(f"document.querySelector('#phone-tabs [data-view={view}]').click()")
+        page.wait_for_timeout(100)
+        page.set_viewport_size({"width": 1920, "height": to})
+        page.wait_for_timeout(SETTLE_MS * 2)
+        page.evaluate(FRAMES)  # the sampler and the click in one task: its first frame is the first paint back
+        page.wait_for_timeout(SETTLE_MS * 2)
+        frames = page.evaluate("window.__frames")
+        wall.check(start != want and frames and all(f == want for f in frames),
+                   f"{view}, 1920x{frm} to {to} while away: every frame back is {want}", [start, frames])
+        page.close()
+
+
+def density_picked_in_room(wall):
+    """#388: Compact picked from the gear while Needs you hides the wall turns
+    the bar compact there and then, and the wall is compact back on Agents."""
+    page = wall.open(1920, 1080, 4, query="&layout=B")
+    pick(page, ".density label:has([value=auto])")
+    page.wait_for_timeout(SETTLE_MS)
+    page.evaluate("document.querySelector('#phone-tabs [data-view=needs]').click()")
+    page.wait_for_timeout(100)
+    pick(page, ".density label:has([value=compact])")
+    page.wait_for_timeout(SETTLE_MS)
+    there = page.evaluate("document.querySelector('.bar').dataset.density")
+    page.evaluate("document.querySelector('#phone-tabs [data-view=agents]').click()")
+    page.wait_for_timeout(SETTLE_MS)
+    back = page.evaluate(WALL_STATE)
+    wall.check(there == "compact" and back.startswith("compact/"), "Compact picked in Needs you: the bar turns compact there, the wall back on Agents", [there, back])
+    page.close()
+
+
+def hero_loop_by_size(wall):
+    """#388: the hero's loop is the copy for the size it is drawn at, in device
+    pixels: the 1x copy (304 px tall) up to 1.25x its height, the 2x past it.
+    At 1x and 1.25x both heroes play the 1x copy; at 1.5x the short hero
+    (258 px) does too and the tall one (456 px) plays the 2x."""
+    for scale, height, cards, body, want in ((1, 1080, 4, None, "-idle-1x.webm"), (1, 1000, 8, busy(8), "-idle-1x.webm"),
+                                             (1.25, 1080, 4, None, "-idle-1x.webm"),
+                                             (1.5, 1080, 4, None, "-idle.webm"), (1.5, 1000, 8, busy(8), "-idle-1x.webm")):
+        page = wall.open(1920, height, cards, body, scale=scale)
+        pick(page, ".density label:has([value=auto])")
+        page.wait_for_timeout(SETTLE_MS)
+        try:  # the observer starts it in its own time; the check says if it never does
+            page.wait_for_function("!document.querySelector('.card.has-loop video.loop').paused", timeout=3000)
+        except PlaywrightTimeout:
+            pass
+        got = page.evaluate("""() => { const v = document.querySelector('.card.has-loop video.loop');
+          return { hero: document.getElementById('wall').dataset.hero, src: v.querySelector('source')?.getAttribute('src') ?? '', px: v.dataset.px, paused: v.paused }; }""")
+        # A new source loads and pauses the video: it plays again.
+        wall.check(got["src"].endswith(want) and not got["paused"], f"{cards} cards at 1920x{height}, {scale}x: the {got['hero']} hero plays {want}", got)
+        page.close()
+
+
+def hero_arrives_scaled(wall):
+    """#388: Heph arriving at 1.5x is measured by his layout box, not mid
+    arrival (its scale runs 0.55 to 1.16): the tall hero plays the 2x copy."""
+    page = open_app(wall, 1920, 1080, keep=lambda s: s["status"] == "working" and s["voice"] != "am_michael", scale=1.5)
+    pick(page, ".density label:has([value=auto])")
+    page.wait_for_timeout(SETTLE_MS)
+    heph = next(s for s in page.snapshot_all if s["voice"] == "am_michael")
+    others = page.snapshot["sessions"][:3]
+    send(page, {"sessions": [heph] + others, "speaking": None})
+    try:  # the observer starts it in its own time; the check says if it never does
+        page.wait_for_function("!document.querySelector('.card.has-loop video.loop').paused", timeout=3000)
+    except PlaywrightTimeout:
+        pass
+    got = page.evaluate("""() => { const v = document.querySelector('.card.has-loop video.loop');
+      return { hero: document.getElementById('wall').dataset.hero, src: v.querySelector('source')?.getAttribute('src') ?? '', px: v.dataset.px, paused: v.paused }; }""")
+    wall.check(got["hero"] == "tall" and got["src"].endswith("-idle.webm") and got["px"] == "456" and not got["paused"],
+               "Heph arriving at 1.5x as the tall hero plays the 2x copy", got)
+    page.close()
+
+
+def portrait_outlives_card(wall):
+    """#388: his portrait open when his card leaves, then the wall covered or
+    uncovered, or reduced motion changed: nothing throws."""
+    errors = []
+    page = open_app(wall, 1920, 1080)
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.wait_for_function("document.querySelector('.card.has-loop .look') && !document.querySelector('.card.arriving')")
+    page.click(".card.has-loop .look")
+    page.wait_for_function("document.getElementById('portrait').open")
+    send(page, {"sessions": [s for s in page.snapshot["sessions"] if s["voice"] != "am_michael"], "speaking": None})
+    page.evaluate("document.dispatchEvent(new Event('restchange'))")
+    page.emulate_media(reduced_motion="reduce")
+    page.wait_for_timeout(300)
+    wall.check(errors == [], "his card gone under an open portrait, a rest change and reduced motion throw nothing", errors)
+    page.close()
+
+
+def second_hero_wakes(wall):
+    """#388: a second card wearing a loop character that wakes while the first
+    already stands re-runs Auto: its loop is measured for its drawn size."""
+    first4 = {s["session_id"] for s in json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())["sessions"][:4]}
+    page = open_app(wall, 1920, 1080, keep=lambda s: s["session_id"] in first4)
+    painted(page, "document.querySelectorAll('#wall > .card').length === 4")
+    pick(page, ".density label:has([value=auto])")
+    page.wait_for_timeout(SETTLE_MS)
+    snap = json.loads(json.dumps(page.snapshot))
+    voice = next(s["voice"] for s in snap["sessions"] if s["session_id"] == page.evaluate("document.querySelector('.card.has-loop').dataset.key"))
+    second = snap["sessions"][3]
+    second.update({"voice": voice, "status": "silent"})
+    send(page, snap)
+    before = page.evaluate("[...document.querySelectorAll('.card.has-loop')].map((c) => [c.classList.contains('dim'), c.querySelector('video.loop')?.dataset.px ?? null])")
+    second["status"] = "working"
+    send(page, snap)
+    after = page.evaluate("[...document.querySelectorAll('.card.has-loop')].map((c) => [c.classList.contains('dim'), c.querySelector('video.loop')?.dataset.px ?? null])")
+    wall.check(len(after) == 2 and any(d for d, _ in before) and all(not d and px for d, px in after),
+               "a second hero waking is measured for its size", [before, after])
+    page.close()
+
+
+def portrait_moves(wall):
+    """#388 (AJ, 12-03): his portrait opens as the whole figure moving, muted
+    and looping, and rests on its first frame once closed; under reduced
+    motion it is that still, and no video is fetched; a character with no
+    loop opens to its still portrait as before."""
+    state = """() => { const v = document.querySelector('#portrait video.full-loop'); const i = document.querySelector('#portrait img.full');
+      return { open: document.getElementById('portrait').open, shown: !v.hidden && v.checkVisibility(), img: !i.hidden, paused: v.paused, t: v.currentTime,
+               muted: v.muted, loop: v.loop, src: v.currentSrc.split('/').pop(), poster: v.poster.split('/').pop(), label: v.getAttribute('aria-label') }; }"""
+    for motion in ("no-preference", "reduce"):
+        page = wall.browser.new_page(viewport={"width": 1920, "height": 1080}, reduced_motion=motion)
+        watch(page)
+        page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=4")
+        page.wait_for_function("document.querySelector('.card.has-loop .look') && !document.querySelector('.card.arriving')")
+        page.click(".card.has-loop .look")
+        if motion == "reduce":
+            page.wait_for_timeout(SETTLE_MS + 800)
+            s = page.evaluate(state)
+            fetched = [u for u in page.seen["asked"] if u.endswith((".webm", ".mp4")) and "idle-full" in u]
+            wall.check(s["open"] and s["shown"] and not s["img"] and s["paused"] and s["t"] == 0 and s["poster"] == "hephaestus-idle-full.webp" and not fetched,
+                       "reduced motion: his portrait is the loop's still, and no video is fetched", [s, fetched])
+        else:
+            page.wait_for_function("document.querySelector('#portrait video.full-loop').currentTime > 0.5")
+            s = page.evaluate(state)
+            wall.check(s["open"] and s["shown"] and not s["img"] and not s["paused"] and s["muted"] and s["loop"] and s["src"] == "hephaestus-idle-full.webm"
+                       and s["label"] == "Hephaestus's portrait", "his portrait opens as the whole figure moving, muted and looping", s)
+            page.keyboard.press("Escape")
+            # The dialog closed, the loops controller sees it leave the screen and rests it.
+            page.wait_for_function("!document.getElementById('portrait').open && document.querySelector('#portrait video.full-loop').paused")
+            closed = page.evaluate(state)
+            wall.check(closed["paused"] and closed["t"] == 0, "closed, it rests on its first frame", closed)
+            other = page.locator(".card:not(.has-loop).has-figure .look").first
+            other.click()
+            page.wait_for_timeout(SETTLE_MS)
+            o = page.evaluate(state)
+            wall.check(o["open"] and o["img"] and not o["shown"] and o["paused"], "a character with no loop opens to its still portrait", o)
+        page.close()
+    # Neither source playable: the still stays and it is said once, as for a card's loop.
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
+    watch(page)
+    page.route("**/*-idle-full.*", lambda r: r.abort() if r.request.url.endswith((".webm", ".mp4")) else r.continue_())
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=4")
+    page.wait_for_function("document.querySelector('.card.has-loop .look') && !document.querySelector('.card.arriving')")
+    page.click(".card.has-loop .look")
+    page.wait_for_function("document.querySelector('#portrait video.full-loop').dataset.broken !== undefined")
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_timeout(300)
+    said = [x for x in page.seen["said"] if "idle loop did not play" in x and "idle-full" in x]
+    v = page.evaluate(state)
+    wall.check(len(said) == 1 and v["poster"] == "hephaestus-idle-full.webp", "no playable portrait source: its still, said once", [said, v])
     page.close()
 
 
@@ -1122,8 +1399,8 @@ def idle_loop(wall):
     wall.check(others == 7, "every other character keeps its still figure", others)
     wall.check(not h["paused"] and h["muted"] and h["loop"] and h["src"] == "hephaestus-idle-1x.webm" and h["poster"] == "hephaestus-idle.webp"
                and not h["autoplay"] and h["preload"] == "none" and not h["figure"], "it plays muted and looping in the figure's place, started by play(), never autoplay", h)
-    wall.check(h["over"] >= 50 and 10 <= h["past"] <= 16 and abs(h["vid"][0] / h["vid"][1] - 480 / 344) < 0.01,
-               "it rises over the card's top edge and leans past its left border within the gap between columns, at the loop's own aspect", [h["over"], h["past"], h["vid"]])
+    wall.check(h["over"] >= 50 and 10 <= h["past"] <= 16 and abs(h["vid"][0] / h["vid"][1] - 432 / 608) < 0.01 and h["vid"][1] >= 172,
+               "the hero rises over the card's top edge and leans past its left border within the gap between columns, at the loop's own aspect", [h["over"], h["past"], h["vid"]])
     cast = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["idle"]
     want = [cast[0] * h["vid"][0], cast[1] * h["vid"][1]]
     # Within the band's 2 px rule, as a still figure's waves are.
@@ -1148,7 +1425,10 @@ def idle_loop(wall):
     # Scrolled off screen, it rests.
     page.set_viewport_size({"width": 1920, "height": 300})  # two rows of cards: the first scrolls out
     page.evaluate("[...document.querySelectorAll('.card')].at(-1).scrollIntoView({ block: 'end' })")
-    page.wait_for_timeout(SETTLE_MS)
+    try:  # the observer hears of it in its own time; the check below says if it never does
+        page.wait_for_function("document.querySelector('.card.has-loop video.loop').paused", timeout=3000)
+    except PlaywrightTimeout:
+        pass
     off = page.evaluate(LOOPS)[0]
     bottom = page.evaluate("document.querySelector('.card.has-loop video.loop').getBoundingClientRect().bottom")
     wall.check(bottom < 0 and off["paused"], "off screen it rests", [bottom, off])
@@ -1158,7 +1438,7 @@ def idle_loop(wall):
     open_gear(page)
     page.select_option("#theme", "professions")
     page.wait_for_timeout(SETTLE_MS)
-    gone = page.evaluate("[document.querySelectorAll('video').length, document.querySelectorAll('.card.has-loop').length]")
+    gone = page.evaluate("[document.querySelectorAll('.card video').length, document.querySelectorAll('.card.has-loop').length]")
     wall.check(gone == [0, 0], "another theme has no loop", gone)
     page.close()
     # A slim card (done or dim) keeps its still figure, the loop at rest.
@@ -1237,7 +1517,7 @@ def idle_loop(wall):
           const f = card.querySelector('.look').getBoundingClientRect(); const p = card.querySelector('.portrait').getBoundingClientRect();
           return { pad: head && getComputedStyle(head).paddingLeft, face: [p.left + p.width / 2 - f.left, p.top + p.height / 2 - f.top], fig: f.width }; }""")
         if loop:
-            wall.check(n["shown"] and not n["figure"] and not n["paused"] and geo["pad"] == "232px", f"{width} px: the loop plays, the lane's name past it", [n, geo])
+            wall.check(n["shown"] and not n["figure"] and not n["paused"] and geo["pad"] == "172px", f"{width} px: the loop plays, the lane's name past it", [n, geo])
             page.wait_for_function("document.querySelector('video.loop').readyState >= 2")
             text_reads(wall, page, lane=True)
         else:
@@ -1318,7 +1598,7 @@ def dialog_backdrop_only(wall):
     page.wait_for_timeout(SETTLE_MS)
     page.locator(OPENER).first.click()
     box = page.evaluate(
-        "(() => { const d = document.getElementById('portrait').getBoundingClientRect(); const i = document.querySelector('#portrait .full').getBoundingClientRect(); return [d.left, d.top, d.right, i.right, i.bottom]; })()"
+        "(() => { const d = document.getElementById('portrait').getBoundingClientRect(); const i = document.querySelector('#portrait .full:not([hidden])').getBoundingClientRect(); return [d.left, d.top, d.right, i.right, i.bottom]; })()"
     )
     inside = [(box[3] + box[2]) / 2, (box[1] + box[4]) / 2] if box[2] - box[3] > 4 else [box[0] + 4, box[1] + 4]
     page.mouse.click(*inside)
@@ -1630,11 +1910,11 @@ window.__TAURI__ = { core: {
 """
 ENDS = "window.__calls.filter(([c]) => c === 'end_session')"
 # The wall's read-only queries on load; any other recorded call is an action.
-READS = ["get_launch_dir", "get_split_mode", "agy_models", "read_usage", "engines_status", "new_session_prefs"]
+READS = ["get_launch_dir", "get_split_mode", "agy_models", "read_usage", "engines_status", "new_session_prefs", "covered_subscribe"]
 WORKING_CARD = ".card:has(.pill .label:text-is('working')):has(.menu:not([hidden]))"
 
 
-def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", launch_dir="/home/aj/ajsoftworks", theme=None, init=None, before=None):
+def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", launch_dir="/home/aj/ajsoftworks", theme=None, init=None, before=None, scale=1):
     """The demo wall as the app would feed it, with invokes recorded; `keep`
     picks which demo sessions the snapshot carries, `theme` the saved theme."""
     import time
@@ -1646,7 +1926,7 @@ def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", l
         snapshot["sessions"] = [s for s in snapshot["sessions"] if keep(s)]
         snapshot["speaking"] = None
     page = wall.browser.new_page(
-        viewport={"width": width, "height": height}, reduced_motion=motion
+        viewport={"width": width, "height": height}, reduced_motion=motion, device_scale_factor=scale
     )
     page.snapshot = snapshot
     page.snapshot_all = shifted(json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text()), int(time.time()) - at)["sessions"]
@@ -4528,10 +4808,10 @@ def themes_keeper_and_portrait(wall):
             keys = [k for k in page.evaluate("[...document.querySelectorAll('#wall .card')].map((c) => c.dataset.key)") if voices.get(k) in cast]
             for key in keys:
                 page.locator(f'.card[data-key="{key}"] .look:visible').click()
-                page.wait_for_function("document.getElementById('portrait').open && document.querySelector('#portrait .full').complete")
-                got = page.evaluate("(() => { const i = document.querySelector('#portrait .full'); return [i.getAttribute('src'), i.naturalWidth, document.getElementById('portrait-name').textContent]; })()")
+                page.wait_for_function("document.getElementById('portrait').open && (document.querySelector('#portrait img.full').hidden ? document.querySelector('#portrait video.full-loop').readyState >= 1 : document.querySelector('#portrait img.full').complete)")
+                got = page.evaluate(PORTRAIT_SHOWN)
                 ch = cast[voices[key]]
-                if got != [f"fleet/faces/{theme}/{ch['face']}-full.webp", got[1], ch["name"]] or got[1] < 512:
+                if got != [portrait_file(theme, ch), got[1], ch["name"]] or got[1] < 512:
                     bad.append(got)
                 page.keyboard.press("Escape")
                 page.wait_for_function("!document.getElementById('portrait').open")
@@ -4565,7 +4845,7 @@ EVERYWHERE = """(voices) => {
       face: c.querySelector('.face').getAttribute('src'), accent: c.style.getPropertyValue('--accent'),
       epithet: c.querySelector('.epithet').hidden ? null : c.querySelector('.epithet').textContent,
     })),
-    portrait: portrait.open ? [text('#portrait-name'), portrait.querySelector('.full').getAttribute('src'), text('#portrait .epithet')] : null,
+    portrait: portrait.open ? [text('#portrait-name'), (() => { const v = portrait.querySelector('video.full-loop'); return v && !v.hidden ? v.getAttribute('poster') : portrait.querySelector('img.full').getAttribute('src'); })(), text('#portrait .epithet')] : null,
     ledger: document.getElementById('ledger').open ? text('#ledger section[aria-labelledby=ledger-characters]') : null,
     docked: document.getElementById('ledger').dataset.mode,
     keeper: document.querySelector('.keeper').getAttribute('src'),
@@ -4610,7 +4890,7 @@ def theme_everywhere(wall):
                     bad.append(c)
             ledger_names = [cast[v]["name"] for v in ledger_voices if v in cast]
             stale = [n for n in others if n in (got["ledger"] or "")]
-            portrait_ok = got["portrait"] is None if density == "compact" else got["portrait"] == [cast["am_michael"]["name"], f"fleet/faces/{theme}/{cast['am_michael']['face']}-full.webp", cast["am_michael"].get("epithet", "")]
+            portrait_ok = got["portrait"] is None if density == "compact" else got["portrait"] == [cast["am_michael"]["name"], portrait_file(theme, cast["am_michael"]), cast["am_michael"].get("epithet", "")]
             ok = (got["theme"] == theme and got["density"] == density and not bad and portrait_ok
                   and got["ledger"] and all(n in got["ledger"] for n in ledger_names) and not stale and got["docked"] == "docked"
                   and got["keeper"] == f"fleet/faces/{theme}/{cast['af_nicole']['face']}-full.webp")
@@ -5873,6 +6153,16 @@ def main() -> int:
             idle_loop,
             idle_loop_beside,
             waves_move_again_once_shown,
+            portrait_moves,
+            hero_comes_back_from_compact,
+            hero_loop_by_size,
+            second_hero_wakes,
+            hero_survives_rooms,
+            resized_away,
+            density_picked_in_room,
+            hero_arrives_scaled,
+            portrait_outlives_card,
+            hero_takes_the_room,
             band_clear,
             comfortable_fits,
             arrival_once,

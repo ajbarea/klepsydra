@@ -283,6 +283,7 @@ pub fn asset_type(path: &str) -> Option<&'static str> {
         "png" => "image/png",
         "webp" => "image/webp",
         "webm" => "video/webm",
+        "mp4" => "video/mp4",
         "woff2" => "font/woff2",
         _ => return None,
     })
@@ -1098,6 +1099,12 @@ mod tests {
                 "/fleet/faces/kourai/hephaestus-idle.webm",
                 Some(Route::Asset(
                     "fleet/faces/kourai/hephaestus-idle.webm".into(),
+                )),
+            ),
+            (
+                "/fleet/faces/kourai/hephaestus-idle-full.mp4",
+                Some(Route::Asset(
+                    "fleet/faces/kourai/hephaestus-idle-full.mp4".into(),
                 )),
             ),
             (

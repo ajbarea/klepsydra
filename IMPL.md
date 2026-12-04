@@ -3,7 +3,15 @@
 No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
 start from that file in the branch's worktree.
 
-## Last landed (12-03)
+## Last landed (12-04)
+- #388 third slice (#730): Heph is his card's hero, head to hips (tall 304 px, Split 256, else a
+  figure's 172), the nameplate beside him; his portrait opens as the whole figure moving (VP9 +
+  H.264, sources only when it may play). `showDensity` decides density on the short hero, then
+  tall when it fits, only on the drawn Agents wall (a room keeps the last decision; `onView`
+  decides before the first frame back). `sizeLoops` + `pointLoop`: the 2x copy only past 380
+  device px (`LOOP_1X_STRETCH`). Perf at 1920: CPU 24.0% vs 23.9%, GPU 17.5% vs 16.3%.
+
+## Earlier (12-03)
 - #388 second slice (#729): Heph's smoke rises on behind his nameplate (compose.py no longer
   clears the clip there; the loop card's band drops its wash; name, epithet and task sit above
   the loop with a 1 px plate ring). `occlusion.rs` (Chromium's Windows rules, a table of real
@@ -19,10 +27,10 @@ start from that file in the branch's worktree.
 - #716 (142fdea): `build-windows.sh` refuses a stage that `rsync --delete` would destroy.
 
 ## Next
-- #388 next slice (AJ 12-03 evening): Heph bigger, head to hips, the card's hero, text beside or
-  over his lower part; clicking him opens the full idle animation playing (reduced motion: the
-  still). Then: shared `onRest` helper with a sweep test; other characters' loops; working and
-  needs-you state loops (new clips: hammer strike, turn to you, Athena and the cast).
+- #388 next: shared `onRest` helper with a sweep test; other characters' loops; working and
+  needs-you state loops (new clips: hammer strike, turn to you, Athena and the cast); AJ 12-03:
+  cards in motion by state like the Ledger streams. Deferred from #730: one `--hero` width
+  variable for the lane-head paddings; portrait sources kept after reduced motion turns on.
 - Perf/occlusion harness lives only in C:\Users\ajbar\klepsydra-perf\idle388 (measure.ps1,
   occlusion.ps1, cover.ps1, probe.mjs, live.ps1): worth harvesting into scripts/perf for #700.
   Never run it, or `build-windows.sh --check` (Split tests focus windows), during AJ's calls.

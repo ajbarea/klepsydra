@@ -478,10 +478,27 @@ test("#388: an idle loop stands in the figure's place in comfortable density onl
   assert.match(block(`${LOOP} .figure`), /display: none;/, "the still figure gives way, on a full card only");
   assert.doesNotMatch(loopCss.replace(/\/\*[\s\S]*?\*\//g, ""), /mask|clip-path|filter: drop-shadow/, "alpha in the frames, not a mask or a per-frame filter");
   // The waves and the plaque follow the head across the wider box.
-  assert.match(block(`${LOOP} .portrait`), /left: calc\(var\(--loop-left\) \+ var\(--loop-head-x\) \* var\(--fig-w\) - var\(--wall-face\) \/ 2\);/);
+  assert.match(block(`${LOOP} .portrait`), /left: calc\(var\(--loop-head-x\) \* var\(--fig-w\) - var\(--wall-face\) \/ 2\);/);
+  assert.match(block(`${LOOP} .aura`), /left: var\(--loop-left\);/, "the waves' box starts where his art does, so they lean into the gutter with it");
   assert.match(block(`${LOOP} .portrait`), /top: calc\(var\(--loop-head-y\) \* var\(--fig\) - var\(--wall-face\) \/ 2\);/);
   // Every loop rule is for a full card: a slim one keeps its still figure, its waves on the figure's head.
-  assert.deepEqual([...loopCss.matchAll(/\n([^\n{]*has-loop[^\n{]*) \{/g)].map((m) => m[1].trim()).filter((sel) => !sel.startsWith(LOOP) && sel !== `.wall:not([data-density="compact"]) > .lane-head:has(+ ${LOOP.slice(LOOP.indexOf(".card"))})`), []);
+  const card = LOOP.slice(LOOP.indexOf(".card"));
+  const TALL = LOOP.replace(".wall:", '.wall[data-hero="tall"]:');
+  const around = [`.wall:not([data-density="compact"]) > .lane-head:has(+ ${card})`, `.wall[data-hero="tall"]:not([data-density="compact"]) > .lane-head:has(+ ${card})`, `.wall[data-hero="tall"]:not([data-density="compact"]):has(> ${card}) > .card`];
+  assert.deepEqual([...loopCss.matchAll(/\n([^\n{]*has-loop[^\n{]*) \{/g)].map((m) => m[1].trim()).filter((sel) => !sel.startsWith(LOOP) && !sel.startsWith(TALL) && !around.includes(sel)), []);
+  // The hero (AJ, 12-03): head to hips, rising over the card's top edge exactly as far as a still figure does.
+  const px = (text, name) => Number(text.match(new RegExp(`${name}: (\\d+)px;`))?.[1]);
+  const rise = px(block(".card header"), "--fig") - px(css, "--band-h");
+  assert.equal(px(block(`${TALL} header`), "--fig") - px(block(TALL), "--band-h"), rise, `the tall hero rises ${rise} px, as a figure does`);
+  assert.ok(px(block(`${TALL} header`), "--fig") >= 1.5 * px(block(".card header"), "--fig"), "the tall hero stands at least half again as tall as a still figure");
+  assert.ok(!/--fig: \d/.test(block(`${LOOP} header`)) && !/--band-h/.test(block(LOOP)), "short, the hero keeps the still figure's height and the band's");
+  assert.match(block(`${LOOP} header`), /padding-left: calc\(var\(--fig-w\) \+ var\(--loop-left\) \+ 4px\);/, "the nameplate starts 4 px past his button, tall or short");
+  // On a wall under 1200 px (Split) a smaller hero, the same rise.
+  const narrow = css.slice(css.indexOf("@container wall (max-width: 1199px)"));
+  const nb = (sel) => narrow.match(new RegExp(`\\n\\s*${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
+  assert.equal(px(nb(`${TALL} header`), "--fig") - px(nb(TALL), "--band-h"), rise, "Split's tall hero rises as far");
+  assert.ok(px(nb(`${TALL} header`), "--fig") >= 1.4 * px(block(".card header"), "--fig"), "and still stands well above a still figure");
+  assert.match(block(`${LOOP} .look`), /width: calc\(var\(--fig-w\) \+ var\(--loop-left\)\);/, "the button covers his art inside the card only");
   // Every loop rule sits in one wide-wall query: under 500 px nothing of the loop applies, so nothing is
   // undone. Comments are blanked (offsets kept), the query's extent is found by its braces, and every
   // has-loop in the wall's style sheets lies in it.
@@ -504,8 +521,9 @@ test("#388: an idle loop stands in the figure's place in comfortable density onl
   const others = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map((m) => m[1]).filter((href) => href !== "fleet/wall.css");
   assert.ok(others.includes("fleet/rooms.css"), `the wall's other sheets: ${others}`);
   for (const href of others) assert.doesNotMatch(strip(read(`./${href}`)), /has-loop/, `nor in ${href}`);
-  // The button keeps the still figure's box: no --fig-left of its own, so it never reaches a neighbour.
-  assert.doesNotMatch(block(`${LOOP} header`), /--fig-left/);
+  // The button starts inside the card (a --fig-left of 0 or more), so it never reaches a neighbour.
+  const figLeft = block(`${LOOP} header`).match(/--fig-left: (-?\d+)px;/);
+  assert.ok(!figLeft || Number(figLeft[1]) >= 0, `the hero's button starts inside the card: ${figLeft?.[0]}`);
   assert.match(block(`${LOOP} header`), /--loop-left: -(\d+)px;/);
   assert.ok(Number(block(`${LOOP} header`).match(/--loop-left: -(\d+)px;/)[1]) <= 16, "the art leans no further than the 16 px between columns");
   // play() alone starts a loop, so reduced motion never does (idle.js).

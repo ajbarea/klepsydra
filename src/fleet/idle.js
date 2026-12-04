@@ -28,16 +28,22 @@ export function loopVideo(doc = document) {
   return v;
 }
 
+/** The 1x loop's height in device pixels: the tall hero's css height (wall.css), which the slot test checks. */
+export const LOOP_1X_HEIGHT = 304;
+/** How far the 1x copy may be drawn past its size before the 2x plays: a 125% display keeps it. */
+export const LOOP_1X_STRETCH = 1.25;
+
 /**
  * Point `v` at `loop` (model.js idleLoop): its poster always, its source only
  * when `sources`: an engine that may not draw VP9's alpha (WebKit: Safari,
- * WebKitGTK) shows the poster. A display at
- * `dpr` 1.25 or less gets the 1x copy: Chromium decodes VP9's alpha in
- * software, so a quarter of the pixels is a quarter of that work.
- * Unchanged, it is left alone: a repaint must not restart the loop.
+ * WebKitGTK) shows the poster. A loop drawn `px` device pixels tall, up to
+ * the 1x copy's height times LOOP_1X_STRETCH, gets the 1x copy: Chromium
+ * decodes VP9's alpha in software, so a quarter of the pixels is a quarter of
+ * that work. An unknown size (0) gets it too. Unchanged, it is left alone: a
+ * repaint must not restart the loop.
  */
-export function setLoop(v, loop, sources, dpr = globalThis.devicePixelRatio ?? 1) {
-  const src = dpr > 1.25 ? loop.webm : loop.webm1x;
+export function setLoop(v, loop, sources, px = 0) {
+  const src = px > LOOP_1X_HEIGHT * LOOP_1X_STRETCH ? loop.webm : loop.webm1x;
   const key = `${loop.poster}|${sources ? src : ""}`;
   if (v.dataset.key === key) return;
   v.dataset.key = key;
@@ -49,6 +55,47 @@ export function setLoop(v, loop, sources, dpr = globalThis.devicePixelRatio ?? 1
       : []),
   );
   v.load(); // new sources: back to the poster, nothing fetched until play()
+}
+
+/**
+ * Play muted loop `v` when `play`, else rest it on its first frame, its
+ * poster: a rest, never a frozen blink. A play() cut short by a pause rejects
+ * with AbortError, which is no matter; any other rejection goes to `failed`.
+ * The one place a loop is played.
+ */
+export function playOrRest(v, play, failed) {
+  if (play) {
+    if (v.paused && v.querySelector("source")) v.play().catch((e) => e?.name === "AbortError" || failed(e));
+    return;
+  }
+  if (!v.paused) v.pause();
+  if (v.currentTime !== 0 && v.readyState > 0) v.currentTime = 0;
+}
+
+/**
+ * Point the portrait's video `v` at a character's whole-figure loop (model.js
+ * idleLoop's `full`): its poster, the loop's first frame and the still that
+ * reduced motion keeps, at once; its sources only when `play` is true, so a
+ * portrait that never moves fetches no video (Chromium may load a video
+ * whatever its preload says). Opaque, so every engine plays one source: VP9
+ * first, H.264 for Safari. Unchanged, it is left alone.
+ */
+export function setFullLoop(v, full, play) {
+  const key = `${full.webm}|${play ? "src" : ""}`;
+  // Sources once attached stay: a rest later is the controller's to keep.
+  if (v.dataset.key === key || (!play && v.dataset.key === `${full.webm}|src`)) return;
+  v.dataset.key = key;
+  v.poster = full.poster;
+  const doc = v.ownerDocument;
+  v.replaceChildren(
+    ...(play
+      ? [
+          Object.assign(doc.createElement("source"), { src: full.webm, type: 'video/webm; codecs="vp9"' }),
+          Object.assign(doc.createElement("source"), { src: full.mp4, type: "video/mp4" }),
+        ]
+      : []),
+  );
+  v.load();
 }
 
 /**
@@ -82,14 +129,8 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
     const play =
       v.isConnected &&
       mayPlay({ onScreen: onScreen.has(v), hidden: resting(doc), reduced: reduce.matches, resting: Boolean(v.closest(".card.dim")) });
-    if (play) {
-      // A pause before it started rejects with AbortError: no matter. Any other rejection is a failure.
-      if (v.paused && v.querySelector("source") && !broken(v)) v.play().catch((e) => e?.name === "AbortError" || fail(v, e));
-      return;
-    }
-    if (!v.paused) v.pause();
-    // Still, it shows the first frame, which is the poster: a rest, never a frozen blink.
-    if (v.currentTime !== 0 && v.readyState > 0) v.currentTime = 0;
+    if (play && broken(v)) return; // said once; left as it stopped
+    playOrRest(v, play, (e) => fail(v, e));
   };
   const seen = new IntersectionObserver((entries) => {
     for (const e of entries) {
