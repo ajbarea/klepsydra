@@ -35,15 +35,15 @@ start from that file in the branch's worktree.
   `pre-push: fleet ci-gate run` + ci-gate.toml example; techne's own manifest (mutation, bench).
 - #739 PR3 (klepsydra, fresh session): ci_watch classes each red run (tests, mutation,
   shellcheck, bench, lint, infra, windows), files or bumps one `ci-repeat` issue per class at 2
-  reds in 7 d; parity fails while a skip's class has an open ci-repeat issue.
-- #739 follow-ups: #745 Rust toolchain pin, #746 AST mutants, #747 shard selector precision.
+  reds in 7 d; parity fails while a skip's class has an open ci-repeat issue. Follow-ups: #745
+  Rust toolchain pin, #746 AST mutants, #747 shard selector.
 - #388 next: shared `onRest` helper with a sweep test; other characters' loops; working and
   needs-you state loops (new clips: hammer strike, turn to you, Athena and the cast); AJ 12-03:
   cards in motion by state like the Ledger streams. Deferred from #730: one `--hero` width
   variable for the lane-head paddings; portrait sources kept after reduced motion turns on.
 - Perf/occlusion harness lives only in C:\Users\ajbar\klepsydra-perf\idle388 (measure.ps1,
   occlusion.ps1, cover.ps1, probe.mjs, live.ps1): worth harvesting into scripts/perf for #700.
-  Never run it, or `build-windows.sh --check` (Split tests focus windows), during AJ's calls.
+  Never run it, or `build-windows.sh --check`, during AJ's calls.
 - Cap follow-ups: #709, #706, #707, #708, #711. #657 Dial glance mode; #672, #678, #684.
 
 ## Verify
