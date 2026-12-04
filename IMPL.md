@@ -1,7 +1,15 @@
-# IMPL: klepsydra main
+# IMPL: fix/699-cooperative-wheel (PR 1 of #699)
 
-No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
-start from that file in the branch's worktree.
+Slice: Today's wheel never zooms by surprise. Plain wheel over the clock scrolls the page;
+Ctrl+wheel and a touchpad pinch zoom (src/fleet/gesture.js, wired in clock.js); a "Ctrl + scroll
+to zoom" note shows on the first plain wheel, once per session (sessionStorage); legend and
+aria-label say so. Tauri 2 leaves WebView2's IsZoomControlEnabled off (zoom_hotkeys_enabled
+defaults false), and the clock's handler preventDefaults Ctrl+wheel for browsers.
+Done: code, unit tests (src/fleet-gesture.test.js), browser case water_clock_wheel, mutants
+(plain-zooms, ctrl-dropped, pinch rate, no preventDefault, hint every time: all red).
+Next: live check in the built app at 1920 + two-column; review rounds; merge; then PR 2 (fit).
+Verify: node --test src/fleet-gesture.test.js; uv run -q --no-project --with playwright python -I
+scripts/test_wall_browser.py water_clock_wheel water_clock
 
 ## Last landed (12-04)
 - #752 (#757): a clipped CI cause ends at the last word before the cap with "…" (`clip()` in

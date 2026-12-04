@@ -111,6 +111,16 @@
   box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
   font-size: 12.5px; line-height: 1.4; color: var(--text-dim);
 }
+#water-clock .zoomhint {
+  position: absolute; z-index: 6; pointer-events: none;
+  transform: translate(-50%, -50%); padding: 8px 14px; border-radius: 8px;
+  background: color-mix(in oklab, var(--card-bg) 92%, transparent);
+  border: 1px solid var(--button-line); box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
+  font: 600 13px/1.2 var(--font); color: var(--ivory); white-space: nowrap;
+  opacity: 0; transition: opacity .2s ease-out;
+}
+#water-clock .zoomhint.is-on { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { #water-clock .zoomhint { transition: none; } }
 #water-clock .tip h4 { font: 600 14px/1.2 var(--title); color: var(--ivory); margin-bottom: 4px; }
 #water-clock .tip .st { color: var(--text); font-weight: 600; }
 #water-clock .tip .st.needs { color: var(--tone-needs); }
@@ -190,7 +200,7 @@
 #water-clock .legend svg { width: 44px; height: 18px; flex: none; }
 #water-clock .legend svg.sm { width: 16px; }
 #water-clock .legend .how { flex-basis: 100%; color: var(--text-faint); }
-#water-clock .legend .how kbd { font: 600 11.5px/1 var(--font); padding: 2px 5px; border-radius: 4px; border: 1px solid var(--button-line); color: var(--text-dim); }
+#water-clock .legend .how kbd, #water-clock .zoomhint kbd { font: 600 11.5px/1 var(--font); padding: 2px 5px; border-radius: 4px; border: 1px solid var(--button-line); color: var(--text-dim); }
 #water-clock .msg { padding: 60px 24px; color: var(--text-dim); max-width: 640px; }
 @media (max-width: 1100px) {
 #water-clock .top { grid-template-columns: 1fr auto; }
