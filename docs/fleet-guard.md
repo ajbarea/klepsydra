@@ -75,7 +75,7 @@ The guard's files are root-owned, so a change to them reaches the machine only
 through this install. From Windows PowerShell:
 
 ```powershell
-wsl -u root -e bash -euc 'src=/home/ajbar/ajsoftworks/klepsydra/fleet/guard; install -d -m 0755 -o root -g root /usr/local/lib/fleet-guard /etc/claude-code /etc/claude-code/managed-settings.d; install -m 0644 -o root -g root $src/fleet-guard.sh $src/fleet_guard.py /usr/local/lib/fleet-guard/; install -m 0644 -o root -g root $src/50-fleet-guard.json /etc/claude-code/managed-settings.d/; /usr/bin/python3 -m compileall -q --invalidation-mode checked-hash /usr/local/lib/fleet-guard; ls -lR /usr/local/lib/fleet-guard /etc/claude-code/managed-settings.d'
+wsl -u root -e bash -euc 'cd /; umask 022; src=/home/ajbar/ajsoftworks/klepsydra/fleet/guard; install -d -m 0755 -o root -g root /usr/local/lib/fleet-guard /etc/claude-code /etc/claude-code/managed-settings.d; install -m 0644 -o root -g root $src/fleet-guard.sh $src/fleet_guard.py /usr/local/lib/fleet-guard/; install -m 0644 -o root -g root $src/50-fleet-guard.json /etc/claude-code/managed-settings.d/; /usr/bin/python3 -I -m compileall -q --invalidation-mode checked-hash /usr/local/lib/fleet-guard; ls -lR /usr/local/lib/fleet-guard /etc/claude-code/managed-settings.d'
 ```
 
 It copies three files from the main checkout, the managed entry into the

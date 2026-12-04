@@ -1816,17 +1816,25 @@ check "#244: a hook copy older than the checkout fails, and only it is named" \
   "$(doctor | grep '^FAIL installed copies')" "FAIL installed copies: make install-fleet: differ from $(tilde "$root"): klepsydra-fleet.sh"
 cp "$root/hooks/klepsydra-fleet.sh" "$FLEET_HOOK_DIR/klepsydra-fleet.sh"
 check "#709: the fleet guard installed, owned and current is ok" "$(doctor | grep -c '^ok   fleet guard: installed, root-owned')" "1"
-# The bytecode cache the root install writes (#726 review 21): the hook loads it.
-mkdir -p "$FLEET_GUARD_LIB/__pycache__"; : >"$FLEET_GUARD_LIB/__pycache__/fleet_guard.cpython-312.pyc"
-chmod 755 "$FLEET_GUARD_LIB/__pycache__"; chmod 644 "$FLEET_GUARD_LIB/__pycache__/fleet_guard.cpython-312.pyc"
-check "#726 review 21: an owned bytecode cache is ok" "$(doctor | grep -c '^ok   fleet guard: installed, root-owned')" "1"
+# The bytecode cache the root install writes (#726 review 21, 22): the hook loads it.
+gcache() { rm -rf -- "${FLEET_GUARD_LIB:?}/__pycache__"; (umask 022; /usr/bin/python3 -I -m compileall -q --invalidation-mode "$1" "$FLEET_GUARD_LIB"); mv -- "$FLEET_GUARD_LIB"/__pycache__/fleet_guard.*.pyc "$FLEET_GUARD_LIB/__pycache__/fleet_guard.cpython-312.pyc"; }
+gcache checked-hash
+check "#726 review 21: an owned checked-hash bytecode cache is ok" "$(doctor | grep -c '^ok   fleet guard: installed, root-owned')" "1"
 chmod 666 "$FLEET_GUARD_LIB/__pycache__/fleet_guard.cpython-312.pyc"
 check "#726 review 21: a cache others can write fails" "$(doctor | grep -c "^FAIL fleet guard: not root-owned or writable by others: .*fleet_guard.cpython-312.pyc")" "1"
 chmod 644 "$FLEET_GUARD_LIB/__pycache__/fleet_guard.cpython-312.pyc"; chmod 777 "$FLEET_GUARD_LIB/__pycache__"
 check "#726 review 21: so does the cache's folder" "$(doctor | grep -c "^FAIL fleet guard: not root-owned or writable by others: .*__pycache__[ :]")" "1"
-chmod 755 "$FLEET_GUARD_LIB/__pycache__"
-rm -- "$FLEET_GUARD_LIB/__pycache__/fleet_guard.cpython-312.pyc"; ln -s /tmp/elsewhere.pyc "$FLEET_GUARD_LIB/__pycache__/fleet_guard.cpython-312.pyc"
+rm -- "$FLEET_GUARD_LIB/__pycache__/fleet_guard.cpython-312.pyc"
+check "#726 review 22: so does an empty cache folder others can write" "$(doctor | grep -c "^FAIL fleet guard: not root-owned or writable by others: .*__pycache__")" "1"
+rm -r -- "${FLEET_GUARD_LIB:?}/__pycache__"; mkdir -m 755 "$work/pyc-elsewhere"; ln -s "$work/pyc-elsewhere" "$FLEET_GUARD_LIB/__pycache__"
+check "#726 review 22: a cache folder that is a link fails" "$(doctor | grep -c "^FAIL fleet guard: a link, not a root-owned plain file: .*__pycache__")" "1"
+rm -- "$FLEET_GUARD_LIB/__pycache__"; rmdir -- "$work/pyc-elsewhere"
+gcache checked-hash; rm -- "$FLEET_GUARD_LIB/__pycache__/fleet_guard.cpython-312.pyc"; ln -s /tmp/elsewhere.pyc "$FLEET_GUARD_LIB/__pycache__/fleet_guard.cpython-312.pyc"
 check "#726 review 21: a cache that is a link fails" "$(doctor | grep -c "^FAIL fleet guard: a link, not a root-owned plain file: .*fleet_guard.cpython-312.pyc")" "1"
+for mode in timestamp unchecked-hash; do
+  gcache "$mode"
+  check "#726 review 22: a $mode cache fails: Python would not check it against the installed source" "$(doctor | grep -c "^FAIL fleet guard: a bytecode cache the hook may load without checking it against the installed source: .*fleet_guard.cpython-312.pyc")" "1"
+done
 rm -r -- "${FLEET_GUARD_LIB:?}/__pycache__"
 printf '#\n' >>"$FLEET_GUARD_LIB/fleet_guard.py"
 check "#709: a guard older than the checkout is a warning naming the file" "$(doctor | grep '^warn fleet guard')" \

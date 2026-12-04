@@ -922,13 +922,19 @@ guard_check() {
     managed=/etc/claude-code/managed-settings.d lib=/usr/local/lib/fleet-guard owner=0 above=0
   fi
   # The bytecode cache the hook loads is the guard's code too: checked like its files.
-  local caches=() c
+  # Its folder is checked whenever it exists, and each cache must be checked-hash
+  # (flags 3), so Python compares it with the installed source cmp ties to the checkout.
+  local caches=() c unbound=""
+  [[ -e $lib/__pycache__ || -L $lib/__pycache__ ]] && caches+=("cachedir:__pycache__")
   for c in "$lib"/__pycache__/fleet_guard.*.pyc; do [[ -e $c || -L $c ]] && caches+=("cache:${c#"$lib"/}"); done
   for f in "managed:50-fleet-guard.json" "lib:fleet-guard.sh" "lib:fleet_guard.py" "${caches[@]}"; do
     src=$root/fleet/guard/${f#*:}
     if [[ ${f%%:*} == managed ]]; then dst=$managed/${f#*:}; else dst=$lib/${f#*:}; fi
-    if [[ ${f%%:*} == cache ]]; then
+    if [[ ${f%%:*} == cachedir ]]; then
+      [[ -d $dst || -L $dst ]] || { loose+="$dst "; continue; }
+    elif [[ ${f%%:*} == cache ]]; then
       [[ -f $dst || -L $dst ]] || { loose+="$dst "; continue; }
+      [[ -L $dst || $(od -An -tu4 -j4 -N4 -- "$dst" 2>/dev/null | tr -d ' ') == 3 ]] || unbound+="$dst "
     elif [[ ! -f $dst ]]; then missing+="$dst "; continue; fi
     # The file and every folder above it up to /: a writable one anywhere lets a
     # session rename the guard away and put its own in place.
@@ -960,12 +966,14 @@ guard_check() {
       st=${st%/*}; st=${st:-/}
     done
     done
-    [[ ${f%%:*} == cache ]] || cmp -s -- "$src" "$dst" || stale+="${dst##*/} "
+    [[ ${f%%:*} == cache* ]] || cmp -s -- "$src" "$dst" || stale+="${dst##*/} "
   done
   if [[ -n $linked ]]; then
     report FAIL "fleet guard" "a link, not a root-owned plain file: $(tilde "${linked% }"): reinstall with the root install in docs/fleet-guard.md" linked="${linked% }"
   elif [[ -n $loose ]]; then
     report FAIL "fleet guard" "not root-owned or writable by others: $(tilde "${loose% }"): a session could change it" loose="${loose% }"
+  elif [[ -n $unbound ]]; then
+    report FAIL "fleet guard" "a bytecode cache the hook may load without checking it against the installed source: $(tilde "${unbound% }"): rerun the root install in docs/fleet-guard.md" unbound="${unbound% }"
   elif [[ -n $missing && $missing != *50-fleet-guard.json* ]]; then
     report FAIL "fleet guard" "the managed settings entry is installed but ${missing% } is missing: the hook cannot start, so every Bash, Write and Edit call is refused: AJ's one root install in docs/fleet-guard.md" missing="${missing% }"
   elif [[ $missing == *50-fleet-guard.json* && ($missing != *fleet_guard.py* || $missing != *fleet-guard.sh*) ]]; then

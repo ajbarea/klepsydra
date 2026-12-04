@@ -992,6 +992,24 @@ def needs_you_sweeps(g):
     return fails
 
 
+def install_doc():
+    """AJ's root install in docs/fleet-guard.md runs as root from a folder a
+    session can write (PowerShell's cwd): every python3 in it is isolated (-I),
+    and it starts in / with umask 022, so nothing in that folder is imported."""
+    doc = (HERE.parent.parent / "docs" / "fleet-guard.md").read_text()
+    lines = [ln for ln in doc.splitlines() if ln.startswith("wsl -u root -e bash -euc '")]
+    if len(lines) != 1:
+        return [f"docs/fleet-guard.md: want one root install line, found {len(lines)}"]
+    fails = []
+    body = lines[0].split("'", 1)[1]
+    if not body.startswith("cd /; umask 022; "):
+        fails.append("the root install does not start with `cd /; umask 022;`")
+    for m in re.finditer(r"python3(?:\.\d+)?((?:\s+-\w+)*)", body):
+        if "-I" not in m.group(1).split():
+            fails.append(f"the root install runs python3 without -I: {m.group(0)!r}")
+    return fails
+
+
 def run_cases(folder, home, wrapper=False):
     """Every table case; returns the failures."""
     g = load(folder)
@@ -1044,6 +1062,7 @@ def run_cases(folder, home, wrapper=False):
         if flagged:
             fails.append(f"lines of AJ's current needs-you.md read as choices: {flagged[:3]}")
         fails += needs_you_sweeps(g)
+        fails += install_doc()
     return fails
 
 
@@ -1249,6 +1268,7 @@ ALLOWED += [
 REFUSED += [
     ("echo '- Reply: drop branch x?' >> " + NY, "", "needs-you"),
     ("echo '- Reply: option A or option B?' >> " + NY, "", "needs-you"),
+    ("echo '- Reply to Ben, then run tonight on agy or Copilot?' >> " + NY, "", "needs-you"),
     ("python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add m1 '- Delete branch foo?'", "", "needs-you"),
     ("echo '- Pay the fee, then drop the old branches?' >> " + NY, "", "needs-you"),
     ("echo '- Reply to Ben; drop the claude/guard-709 branch?' >> " + NY, "", "needs-you"),
@@ -1969,13 +1989,17 @@ def mutate(home):
     # GUARD_MUTANT_ONLY="name,name": just those mutants, to check a fix.
     only = [x for x in os.environ.get("GUARD_MUTANT_ONLY", "").split(",") if x]
     picked = [m for m in MUTANTS if not only or m[0] in only]
-    survived, jobs = [], []
+    survived, jobs, where = [], [], {}
     for what, fname, old, new in picked:
-        n = (HERE / fname).read_text().count(old)
+        text = (HERE / fname).read_text()
+        n = text.count(old)
         if n != 1:
             survived.append(f"{what}: its text is in {fname} {n} times, not once")
-        elif not texts_only:
-            jobs.append((what, fname, old, new, home))
+            where[survived[-1]] = (fname, 1)
+        else:
+            where[what] = (fname, text[: text.index(old)].count("\n") + 1)
+            if not texts_only:
+                jobs.append((what, fname, old, new, home))
     killed = 0
     if jobs:
         with ProcessPoolExecutor(max_workers=int(os.environ.get("GUARD_MUTANT_JOBS", "4"))) as pool:
@@ -1985,6 +2009,9 @@ def mutate(home):
                     survived.append(what)
     for s in survived:
         print(f"  SURVIVED {s}")
+        if os.environ.get("GITHUB_ACTIONS"):
+            fname, line = where[s]
+            print(f"::error file=fleet/guard/{fname},line={line}::guard mutant survived: {s}")
     if texts_only:
         print(f"{len(picked) - len(survived)} mutant texts current")
     else:
