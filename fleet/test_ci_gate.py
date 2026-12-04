@@ -920,14 +920,22 @@ class Gate(unittest.TestCase):
 
     def test_stats(self):
         self.runs(*[{"status": "completed", "conclusion": c} for c in
-                    ("success", "failure", "failure", "cancelled", "timed_out", "success")],
+                    ("success", "failure", "failure", "cancelled", "timed_out", "success", "skipped")],
                   {"status": "in_progress", "conclusion": ""})
         (self.stub / "prs.json").write_text(json.dumps([{"number": 1}, {"number": 2}]))
         out = self.gate("stats", "7", "acme/widget").stdout
         row = next(line for line in out.splitlines() if line.startswith("acme/widget"))
-        self.assertEqual(row.split()[1:], ["6", "3", "17%", "2", "1.50"])
+        # each 3-day slice of the 7 days lists the same stub runs: 3 slices
+        self.assertEqual(row.split()[1:], ["18", "9", "17%", "2", "4.50"])
         self.assertIn("--event pull_request", self.calls())
+        self.assertEqual(self.calls().count("run list"), 3)
         self.assertEqual(self.gate("stats", "0", check=False).returncode, 1)
+        self.runs(*[{"status": "completed", "conclusion": "success"}] * 1000)
+        self.assertIn("truncated", self.gate("stats", "1", "acme/widget").stdout)
+        self.runs()
+        (self.stub / "prs.json").write_text("[]")
+        row = next(x for x in self.gate("stats", "1", "acme/widget").stdout.splitlines() if x.startswith("acme/"))
+        self.assertEqual(row.split()[1:], ["0", "0", "n/a", "0", "n/a"])
 
     def test_status(self):
         self.commit()
@@ -944,6 +952,22 @@ def is_gate_hook(path):
 
 
 class Harness(unittest.TestCase):
+    def test_every_check_without_a_heavy_slot_runs_on_any_change(self):
+        """A check scoped by paths misses what its tests read elsewhere (seven rounds found such
+        files), so only a check that takes a heavy slot (heavy = true, or a Makefile target that
+        takes one) may be scoped."""
+        import re
+        import tomllib
+
+        root = HERE.parent
+        heavy_targets = set(re.findall(r"^([A-Za-z][\w-]*):.*\n\t@?\$\(HEAVY\)", (root / "Makefile").read_text(), re.M))
+        self.assertIn("test-fleet", heavy_targets)
+        for c in tomllib.loads((root / "ci-gate.toml").read_text())["check"]:
+            takes_slot = c.get("heavy") or any(f"make --no-print-directory {t}" in c["run"] for t in heavy_targets) \
+                or "ci-gate-shards.sh" in c["run"]
+            if not takes_slot:
+                self.assertEqual(c.get("paths"), ["**"], f"check {c['id']} takes no heavy slot, so it runs on any change")
+
     def test_what_the_rust_code_compiles_in_reaches_the_cargo_checks(self):
         """Every file a Rust source pulls in at compile time (include_str!, include_bytes!) is under
         the paths of each cargo check, so a change to it runs clippy and the tests."""

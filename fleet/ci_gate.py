@@ -934,21 +934,35 @@ def repo_slugs(root):
     return out
 
 
+STATS_SLICE_DAYS = 3  # GitHub returns at most 1,000 runs per filtered listing: ask in slices
+LIST_CAP = 1000
+
+
 def cmd_stats(args):
     if not args or not args[0].isdigit() or int(args[0]) < 1:
         raise GateError("usage: ci_gate.py stats DAYS [OWNER/REPO...]")
     days = int(args[0])
-    since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)).strftime("%Y-%m-%d")
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    start = today - datetime.timedelta(days=days)
+    since = start.isoformat()
     slugs = args[1:] or repo_slugs(os.environ.get("FLEET_DIR", str(Path.home() / "ajsoftworks")))
     w = max([len(x) for x in slugs] + [4])
-    print(f"CI since {since} ({days} days): pull request runs that ran (skipped ones left out)")
+    print(f"CI since {since} ({days} days): pull request runs that finished (skipped and running ones left out)")
     print(f"{'repo':{w}} {'runs':>5} {'red':>5} {'cancelled':>10} {'merged PRs':>11} {'red/merged':>11}")
     for slug in slugs:
         try:
-            runs = gh_json("run", "list", "-R", slug, "--created", f">={since}", "--event", "pull_request",
-                           "--limit", "2000", "--json", "conclusion,status", timeout=120)
+            runs, cut = [], False
+            day = start
+            while day <= today:
+                end = min(day + datetime.timedelta(days=STATS_SLICE_DAYS - 1), today)
+                part = gh_json("run", "list", "-R", slug, "--created", f"{day.isoformat()}..{end.isoformat()}",
+                               "--event", "pull_request", "--limit", str(LIST_CAP), "--json", "conclusion,status",
+                               timeout=120)
+                cut = cut or len(part) >= LIST_CAP
+                runs += part
+                day = end + datetime.timedelta(days=1)
             prs = gh_json("pr", "list", "-R", slug, "--state", "merged", "--search", f"merged:>={since}",
-                          "--limit", "1000", "--json", "number", timeout=120)
+                          "--limit", str(LIST_CAP), "--json", "number", timeout=120)
         except GateError as e:
             print(f"{slug:{w}} cannot read: {e}")
             continue
@@ -957,7 +971,8 @@ def cmd_stats(args):
         cancelled = sum(r.get("conclusion") == "cancelled" for r in done)
         share = f"{100 * cancelled / len(done):.0f}%" if done else "n/a"
         per = f"{red / len(prs):.2f}" if prs else "n/a"
-        print(f"{slug:{w}} {len(done):>5} {red:>5} {share:>10} {len(prs):>11} {per:>11}")
+        mark = "  (truncated: a slice reached GitHub's 1,000-run cap)" if cut or len(prs) >= LIST_CAP else ""
+        print(f"{slug:{w}} {len(done):>5} {red:>5} {share:>10} {len(prs):>11} {per:>11}{mark}")
     return 0
 
 

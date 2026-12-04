@@ -13,6 +13,7 @@ work=$(mktemp -d)
 export TZ=America/New_York # the fixtures' times are AJ's
 export FLEET_SOCK="fleet-test-$$" FLEET_STATE="$work/state" FLEET_SESSION=fleet
 export FLEET_HOOK_DIR="$work/claude" # never the real ~/.claude
+export FLEET_DIR="$work/fleet-dir" # doctor's CI gate sweep: never the real repos
 # Nor the host's engine configs, where install.sh writes agy's and Copilot's
 # hooks (#618): folders of the suite's that do not exist.
 export GEMINI_CONFIG_DIR="$work/no-gemini/config" FLEET_COPILOT_HOOKS="$work/no-copilot/hooks"
@@ -6170,71 +6171,76 @@ check "past its cap the log is renamed, and only the newest four are kept" \
   "$(find "${FLEET_LOG%/*}" -name 'fleet_*.log' | wc -l)" "4"
 
 echo "wait_runtime_dir: recover's wait for the boot's runtime folder (#517)"
-# wr VAR=value...: "rc|stderr lines joined by ;|now (under 0.9 s), 1-3s or slow"
+# wr VAR=value...: "rc|stderr lines joined by ;|the ticks it slept". No wall clock (a loaded
+# machine is slow to source lib.sh, which is no wait): sleep is a shim that records each tick
+# and, with WR_AT=N, runs WR_DO during the Nth (the folder, link or socket coming). The ticks
+# read "none", "Nxtick" when all alike, or "<=CAPxtick" with WR_CAP=CAP set on the call and
+# at most CAP of them (a wait timed by the real uptime).
 wr() {
-  local s e rc
-  s=$EPOCHREALTIME
-  # shellcheck disable=SC2016 # the inner shell expands its own $1
-  env "$@" bash -c '. "$1"; wait_runtime_dir' _ "$here/lib.sh" 2>"$work/wr.err"; rc=$?
-  e=$EPOCHREALTIME
-  local us=$(( ${e/./} - ${s/./} )) took=slow
-  if (( us < 900000 )); then took=now; elif (( us >= 1000000 && us < 3000000 )); then took=1-3s; fi
-  printf '%s|%s|%s' "$rc" "$(sed -E 's/^[^ ]+ [^ ]+ //' "$work/wr.err" | paste -sd';')" "$took"
+  local rc t uniq
+  local -a a
+  : >"$work/wr.ticks"
+  # shellcheck disable=SC2016 # the inner shell expands its own variables
+  env "$@" WR_TICKS="$work/wr.ticks" bash -c '. "$1"
+    n=0
+    sleep() { n=$((n + 1)); printf "%s " "$1" >>"$WR_TICKS"; if [[ $n == "${WR_AT:-0}" ]]; then eval "$WR_DO"; fi; command sleep "$1"; }
+    wait_runtime_dir' _ "$here/lib.sh" 2>"$work/wr.err"; rc=$?
+  read -r -a a <"$work/wr.ticks"
+  if (( ${#a[@]} == 0 )); then t=none
+  else
+    uniq=$(printf '%s\n' "${a[@]}" | sort -u)
+    if [[ $uniq == *$'\n'* ]]; then t="${a[*]}"
+    elif [[ -n ${WR_CAP:-} ]] && (( ${#a[@]} <= WR_CAP )); then t="<=${WR_CAP}x$uniq"
+    else t="${#a[@]}x$uniq"
+    fi
+  fi
+  printf '%s|%s|%s' "$rc" "$(sed -E 's/^[^ ]+ [^ ]+ //' "$work/wr.err" | paste -sd';')" "$t"
 }
 mkdir -m 700 "$work/wr-own"
-check "#517: unset XDG_RUNTIME_DIR: nothing to wait for" "$(wr -u XDG_RUNTIME_DIR)" "0||now"
-check "#517: a folder of ours: no wait, no line" "$(wr XDG_RUNTIME_DIR="$work/wr-own/")" "0||now"
-( sleep 0.4; mkdir -m 700 "$work/wr-late"; printf '%s' "$EPOCHREALTIME" >"$work/wr-late.at" ) &
-out=$(wr XDG_RUNTIME_DIR="$work/wr-late" FLEET_RUNTIME_WAIT=5 FLEET_RUNTIME_TICK=0.1)
-wr_end=$EPOCHREALTIME
-wait
+check "#517: unset XDG_RUNTIME_DIR: nothing to wait for" "$(wr -u XDG_RUNTIME_DIR)" "0||none"
+check "#517: a folder of ours: no wait, no line" "$(wr XDG_RUNTIME_DIR="$work/wr-own/")" "0||none"
+out=$(wr XDG_RUNTIME_DIR="$work/wr-late" FLEET_RUNTIME_WAIT=5 FLEET_RUNTIME_TICK=0.1 WR_AT=3 WR_DO="mkdir -m 700 '$work/wr-late'")
 check "#517: a folder made while it waits: one line, then on" "${out%|*}" "0|INFO waiting for the runtime folder before launching dir=$work/wr-late timeout_s=5"
-# From the folder's making to the wait's end, not from bash's start: a loaded machine takes
-# longer to source lib.sh, which is no wait at all.
-wr_at=$(cat "$work/wr-late.at")
-check "#517: as soon as it comes" "$(( ${wr_end/./} - ${wr_at/./} < 700000 ? 1 : 0 ))" "1"
-out=$(wr XDG_RUNTIME_DIR="$work/wr-never" FLEET_RUNTIME_WAIT=1 FLEET_RUNTIME_TICK=0.1)
-check "#517: never made: gives up at its timeout with a warning" "$out" \
-  "1|INFO waiting for the runtime folder before launching dir=$work/wr-never timeout_s=1;WARN the runtime folder did not appear; launching anyway dir=$work/wr-never timeout_s=1|1-3s"
+# As soon as it comes: the tick it was made in is the last, and each is the one asked for.
+check "#517: as soon as it comes" "${out##*|}" "3x0.1"
+check "#517: never made: gives up at its timeout with a warning" \
+  "$(WR_CAP=10 wr XDG_RUNTIME_DIR="$work/wr-never" FLEET_RUNTIME_WAIT=1 FLEET_RUNTIME_TICK=0.1)" \
+  "1|INFO waiting for the runtime folder before launching dir=$work/wr-never timeout_s=1;WARN the runtime folder did not appear; launching anyway dir=$work/wr-never timeout_s=1|<=10x0.1"
 check "#517: FLEET_RUNTIME_WAIT=0 gives up at once" "$(wr XDG_RUNTIME_DIR="$work/wr-never" FLEET_RUNTIME_WAIT=0)" \
-  "1|WARN the runtime folder did not appear; launching anyway dir=$work/wr-never timeout_s=0|now"
+  "1|WARN the runtime folder did not appear; launching anyway dir=$work/wr-never timeout_s=0|none"
 # Waiting cannot make a folder ours: warned at once, whatever the timeout.
 check "#517 N4: a foreign folder is no runtime folder, and no wait" "$(wr XDG_RUNTIME_DIR=/usr FLEET_RUNTIME_WAIT=5)" \
-  "1|WARN the runtime folder is not this user's own; launching anyway dir=/usr|now"
-( sleep 0.3; ln -s "$work/wr-own" "$work/wr-late-link" ) &
-out=$(wr XDG_RUNTIME_DIR="$work/wr-late-link" FLEET_RUNTIME_WAIT=5 FLEET_RUNTIME_TICK=0.1)
-wait
+  "1|WARN the runtime folder is not this user's own; launching anyway dir=/usr|none"
+out=$(wr XDG_RUNTIME_DIR="$work/wr-late-link" FLEET_RUNTIME_WAIT=5 FLEET_RUNTIME_TICK=0.1 WR_AT=3 WR_DO="ln -s '$work/wr-own' '$work/wr-late-link'")
 check "#517 N4: one that comes as a symlink ends the wait at once, warned" "${out#*;}" \
-  "WARN the runtime folder is not this user's own; launching anyway dir=$work/wr-late-link|now"
+  "WARN the runtime folder is not this user's own; launching anyway dir=$work/wr-late-link|3x0.1"
 ln -s "$work/wr-own" "$work/wr-link"
 # Where systemd booted, the user manager's socket ends the wait, not the folder.
 mkdir -p "$work/wr-sd" "$work/wr-own/systemd"
-( sleep 0.4; python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$work/wr-own/systemd/private" ) &
-out=$(wr XDG_RUNTIME_DIR="$work/wr-own" FLEET_SYSTEMD_BOOTED="$work/wr-sd" FLEET_RUNTIME_WAIT=5 FLEET_RUNTIME_TICK=0.1)
-wait
+out=$(wr XDG_RUNTIME_DIR="$work/wr-own" FLEET_SYSTEMD_BOOTED="$work/wr-sd" FLEET_RUNTIME_WAIT=5 FLEET_RUNTIME_TICK=0.1 WR_AT=3 \
+  WR_DO="python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' '$work/wr-own/systemd/private'")
 check "#517 review: with systemd, the folder alone is not enough: waits for the user manager" "$out" \
-  "0|INFO waiting for the runtime folder before launching dir=$work/wr-own timeout_s=5 user_manager=$work/wr-own/systemd/private|now"
+  "0|INFO waiting for the runtime folder before launching dir=$work/wr-own timeout_s=5 user_manager=$work/wr-own/systemd/private|3x0.1"
 rm -f -- "$work/wr-own/systemd/private"
 check "#517 review: and a user manager that never starts is warned about at the timeout" \
-  "$(wr XDG_RUNTIME_DIR="$work/wr-own" FLEET_SYSTEMD_BOOTED="$work/wr-sd" FLEET_RUNTIME_WAIT=1 FLEET_RUNTIME_TICK=0.1)" \
-  "1|INFO waiting for the runtime folder before launching dir=$work/wr-own timeout_s=1 user_manager=$work/wr-own/systemd/private;WARN the user manager did not start; launching anyway dir=$work/wr-own timeout_s=1|1-3s"
+  "$(WR_CAP=10 wr XDG_RUNTIME_DIR="$work/wr-own" FLEET_SYSTEMD_BOOTED="$work/wr-sd" FLEET_RUNTIME_WAIT=1 FLEET_RUNTIME_TICK=0.1)" \
+  "1|INFO waiting for the runtime folder before launching dir=$work/wr-own timeout_s=1 user_manager=$work/wr-own/systemd/private;WARN the user manager did not start; launching anyway dir=$work/wr-own timeout_s=1|<=10x0.1"
 rm -rf -- "${work:?}/wr-own/systemd" "${work:?}/wr-sd"
 check "#517 N4: nor a symlink, even to a folder of ours" "$(wr XDG_RUNTIME_DIR="$work/wr-link" FLEET_RUNTIME_WAIT=5)" \
-  "1|WARN the runtime folder is not this user's own; launching anyway dir=$work/wr-link|now"
+  "1|WARN the runtime folder is not this user's own; launching anyway dir=$work/wr-link|none"
 for v in abc 1.5 -3 1234567; do
   check "#517 N1: FLEET_RUNTIME_WAIT=$v is warned about and taken as 180" "$(wr XDG_RUNTIME_DIR="$work/wr-own" FLEET_RUNTIME_WAIT="$v")" \
-    "0|WARN FLEET_RUNTIME_WAIT is not a whole number of seconds; waiting 180 value=$v|now"
+    "0|WARN FLEET_RUNTIME_WAIT is not a whole number of seconds; waiting 180 value=$v|none"
 done
-check "#517 N1: a leading zero is still seconds" "$(wr XDG_RUNTIME_DIR="$work/wr-own" FLEET_RUNTIME_WAIT=08)" "0||now"
+check "#517 N1: a leading zero is still seconds" "$(wr XDG_RUNTIME_DIR="$work/wr-own" FLEET_RUNTIME_WAIT=08)" "0||none"
 # #518 N2: the wait runs on the time since boot (/proc/uptime), which a WSL
 # clock step does not move: uptime jumping 200 s ends a 5 s wait at once.
 printf '1000.00 5.00\n' >"$work/wr-uptime"
-( sleep 0.3; printf '1200.00 5.00\n' >"$work/wr-uptime" ) &
-out=$(wr XDG_RUNTIME_DIR="$work/wr-never" FLEET_RUNTIME_WAIT=5 FLEET_RUNTIME_TICK=0.1 FLEET_UPTIME="$work/wr-uptime")
-wait
-check "#518 N2: the deadline is uptime's, not the wall clock's" "${out%%|*}|${out##*|}" "1|now"
+out=$(wr XDG_RUNTIME_DIR="$work/wr-never" FLEET_RUNTIME_WAIT=5 FLEET_RUNTIME_TICK=0.1 FLEET_UPTIME="$work/wr-uptime" \
+  WR_AT=3 WR_DO="printf '1200.00 5.00\n' >'$work/wr-uptime'")
+check "#518 N2: the deadline is uptime's, not the wall clock's" "${out%%|*}|${out##*|}" "1|3x0.1"
 check "#518 N2: without /proc/uptime it counts its ticks, still to the timeout" \
-  "$(wr XDG_RUNTIME_DIR="$work/wr-never" FLEET_RUNTIME_WAIT=1 FLEET_RUNTIME_TICK=0.1 FLEET_UPTIME="$work/no-uptime" | sed 's/.*|//')" "1-3s"
+  "$(wr XDG_RUNTIME_DIR="$work/wr-never" FLEET_RUNTIME_WAIT=1 FLEET_RUNTIME_TICK=0.1 FLEET_UPTIME="$work/no-uptime" | sed 's/.*|//')" "10x0.1"
 rm -rf -- "${work:?}/wr-own" "${work:?}/wr-late" "${work:?}/wr-link" "${work:?}/wr-late-link"
 
 echo "fleet subcommand flags"

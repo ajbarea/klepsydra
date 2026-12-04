@@ -6,8 +6,9 @@
 # still exist; CI_GATE_CHANGED holds every changed file, deletions included, one a line.
 # heavy = true runs it through fleet heavy unless the caller holds a slot (FLEET_HEAVY_HELD=1);
 # cache = false reruns it every time (it reads something outside the tree).
-# Checks that start no tmux server and take no slot run on any change (paths "**"): the tests
-# read files all over the repo (README's settings blocks, tauri.conf.json, the Rust sources).
+# Checks that take no heavy slot run on any change (paths "**"; test_ci_gate.py holds it): the
+# tests read files all over the repo (README's settings blocks, tauri.conf.json, the Rust
+# sources), and the linters read .gitignore and Cargo.toml.
 # The heavy ones are scoped to the fleet's folders; test_ci_gate.py sweeps what the Rust code
 # compiles in (include_str!).
 # Cheap checks first: every check runs even when one fails, so one run names every failure.
@@ -20,7 +21,7 @@ setup_uses = ["actions/checkout", "actions/setup-node", "Swatinem/rust-cache", "
 id = "biome"
 class = "lint"
 ci = ["ci.yml/test/JS lint (Biome noConsole)"]
-paths = ["**/*.js", "**/*.mjs", "**/*.cjs", "**/*.ts", "biome.json", "package.json"]
+paths = ["**"]
 run = "npx --yes @biomejs/biome@2.6.3 lint"
 requires = ["npx"]
 
@@ -28,7 +29,7 @@ requires = ["npx"]
 id = "ruff"
 class = "lint"
 ci = ["ci.yml/test/Python lint (ruff, logging rules)"]
-paths = ["**/*.py", "pyproject.toml", "ruff.toml"]
+paths = ["**"]
 run = "uvx ruff@0.17.3 check"
 requires = ["uvx"]
 
@@ -52,7 +53,7 @@ run = "bash scripts/check-install-dir.sh"
 id = "cargo-fmt"
 class = "format"
 ci = ["ci.yml/rust/cargo fmt"]
-paths = ["src-tauri/**/*.rs", "src-tauri/rustfmt.toml"]
+paths = ["**"]
 run = "cd src-tauri && cargo fmt --all --check"
 requires = ["cargo"]
 

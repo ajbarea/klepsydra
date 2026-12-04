@@ -18,7 +18,7 @@ No push leaves the machine unless `make pre-push` passed on the exact tree pushe
 - Wiring: `fleet ci-gate`, `fleet ci-stats`; launch.sh + install.sh run `ensure`; doctor warns.
 
 ## Done
-- PR1 code, 68 tests (a bash/python ref-parser differential, the repo block byte for byte under
+- PR1 code, 69 tests (a bash/python ref-parser differential, the repo block byte for byte under
   dash and bash), `--mutate` over the guards (baseline + self-removing canary first);
   /code-review medium (9 fixed), reader r1 (10), r2 (6), r3 (6), r4 (4: doctor judges what git
   runs: executable, block first; canary; empty stdin; slice runs `env -u BASH_ENV` as CI does),
@@ -26,13 +26,16 @@ No push leaves the machine unless `make pre-push` passed on the exact tree pushe
   files whole), r6 (shell lint runs CI's `make shellcheck` once any shell file changes; keryx
   from a temp shallow clone of main; a mangled gate line is reported), r7 (light checks run on any
   change, heavy ones scoped to the fleet's folders, include_str! sweep test, cache = false for
-  keryx, the #517 timing test measures from the folder's making; selector precision #747). Baseline 7 d (12-04): klepsydra 38% cancelled,
+  keryx; selector precision #747), r8 (a test holds "no heavy slot => paths **" (biome, ruff,
+  cargo-fmt joined); the #517 tests count shimmed sleep ticks, no wall clock; stats asks in
+  3-day slices under GitHub's 1,000-run cap and says when one is cut; suites keep doctor off
+  the real repos). Baseline 7 d (12-04): klepsydra 38% cancelled,
   0.72 red per merged PR; techne 28%, 1.00.
 - Live: hook installed in ~/ajsoftworks/klepsydra (points at this worktree's gate until merge;
   then `fleet ci-gate ensure` from main); unstamped push refused.
 
 ## Next
-- Reader r8 (fresh) until clean, verify pass, `make pre-push` stamped push, PR, merge, ensure.
+- Reader r9 (fresh) until clean, verify pass, `make pre-push` stamped push, PR, merge, ensure.
 - PR2 (techne): phylax blocks --no-verify / -c core.hooksPath for Claude (12-04: it does not);
   template `pre-push: fleet ci-gate run` + ci-gate.toml for sisters; techne's own manifest
   (mutation changed-lines, CodSpeed smoke).
