@@ -39,6 +39,10 @@ belong here.
   publishes the figures to a small JSON file that the overlay polls. There is no
   second background process and no credential anywhere in the repository.
 
+## design
+
+- **Character art overwhelms its card.** A portrait on a wall card (Heph's hero, the cast) shows the whole figure and overflows the card past its top and side edges at every size, short and tall, including two-column widths. Never crop it to fit inside the frame: AJ, 12-04, would rather Heph overwhelm the card than look trapped or pinned in it like a prisoner.
+
 ## audit
 
 ### Phase 1: Setup
