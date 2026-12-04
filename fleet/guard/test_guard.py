@@ -1339,6 +1339,7 @@ REFUSED += [
     ('powershell.exe -c "C:/Windows/System32/wsl -u root id"', "", "protected"),
     ('cmd.exe /c "C:/Windows/System32/wsl -u root id"', "", "protected"),
     ("cmd.exe /c C:/Windows/System32/wsl -u root id", "", "protected"),
+    ("pwsh -Command \"Start-Process ubuntu -ArgumentList 'config','--default-user','root'\"", "", "protected"),
     ('powershell.exe -c "rnp HKCU:/Software/Microsoft/Windows/CurrentVersion/Lxss/{d3cd} DefaultUid Old"', "", "protected"),
     ('powershell.exe -c "mp HKCU:/Software/Microsoft/Windows/CurrentVersion/Lxss/{d3cd} DefaultUid HKCU:/x"', "", "protected"),
     ('powershell.exe -c "md HKCU:/Software/Microsoft/Windows/CurrentVersion/Lxss/{d3cd} -Force"', "", "protected"),
