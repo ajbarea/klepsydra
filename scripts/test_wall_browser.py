@@ -1152,6 +1152,56 @@ def hero_survives_rooms(wall):
             page.close()
 
 
+FRAMES = """() => { const w = document.getElementById('wall'); window.__frames = [];
+  let n = 0; const tick = () => { window.__frames.push(`${w.dataset.density}/${w.dataset.hero}`); if (++n < 8) requestAnimationFrame(tick); };
+  requestAnimationFrame(tick); document.querySelector('#phone-tabs [data-view=agents]').click(); }"""
+WALL_STATE = "(() => { const w = document.getElementById('wall'); return `${w.dataset.density}/${w.dataset.hero}`; })()"
+
+
+def resized_away(wall):
+    """#388: a window resized while Needs you or Today hides the wall comes
+    back deciding before its first frame: every frame after the click is what
+    a fresh load at the new size shows, hero and density."""
+    for view, frm, to in (("needs", 1000, 1100), ("needs", 1100, 1000), ("needs", 1100, 600), ("needs", 600, 1100), ("day", 1000, 1100)):
+        fresh = wall.open(1920, to, 4, query="&layout=B")
+        pick(fresh, ".density label:has([value=auto])")
+        fresh.wait_for_timeout(SETTLE_MS)
+        want = fresh.evaluate(WALL_STATE)
+        fresh.close()
+        page = wall.open(1920, frm, 4, query="&layout=B")
+        pick(page, ".density label:has([value=auto])")
+        page.wait_for_timeout(SETTLE_MS)
+        start = page.evaluate(WALL_STATE)
+        page.evaluate(f"document.querySelector('#phone-tabs [data-view={view}]').click()")
+        page.wait_for_timeout(100)
+        page.set_viewport_size({"width": 1920, "height": to})
+        page.wait_for_timeout(SETTLE_MS * 2)
+        page.evaluate(FRAMES)  # the sampler and the click in one task: its first frame is the first paint back
+        page.wait_for_timeout(SETTLE_MS * 2)
+        frames = page.evaluate("window.__frames")
+        wall.check(start != want and frames and all(f == want for f in frames),
+                   f"{view}, 1920x{frm} to {to} while away: every frame back is {want}", [start, frames])
+        page.close()
+
+
+def density_picked_in_room(wall):
+    """#388: Compact picked from the gear while Needs you hides the wall turns
+    the bar compact there and then, and the wall is compact back on Agents."""
+    page = wall.open(1920, 1080, 4, query="&layout=B")
+    pick(page, ".density label:has([value=auto])")
+    page.wait_for_timeout(SETTLE_MS)
+    page.evaluate("document.querySelector('#phone-tabs [data-view=needs]').click()")
+    page.wait_for_timeout(100)
+    pick(page, ".density label:has([value=compact])")
+    page.wait_for_timeout(SETTLE_MS)
+    there = page.evaluate("document.querySelector('.bar').dataset.density")
+    page.evaluate("document.querySelector('#phone-tabs [data-view=agents]').click()")
+    page.wait_for_timeout(SETTLE_MS)
+    back = page.evaluate(WALL_STATE)
+    wall.check(there == "compact" and back.startswith("compact/"), "Compact picked in Needs you: the bar turns compact there, the wall back on Agents", [there, back])
+    page.close()
+
+
 def hero_loop_by_size(wall):
     """#388: the hero's loop is the copy for the size it is drawn at, in device
     pixels: the 1x copy (304 px tall) up to 1.25x its height, the 2x past it.
@@ -6108,6 +6158,8 @@ def main() -> int:
             hero_loop_by_size,
             second_hero_wakes,
             hero_survives_rooms,
+            resized_away,
+            density_picked_in_room,
             hero_arrives_scaled,
             portrait_outlives_card,
             hero_takes_the_room,

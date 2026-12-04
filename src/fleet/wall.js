@@ -1918,22 +1918,27 @@ function comfortableFits(extra, hero) {
 }
 
 // Decided on the Agents wall, never on a copy of a room that hides it (Needs you and Today
-// hide the wall, the limits and the queue file): there the last decision stands, and the way
-// back decides again before it paints (onView). The empty state's wall (hidden, no cards)
-// still decides, so the bar follows it.
+// hide the wall, the limits and the queue file): there Auto's measure and the hero wait, the
+// last decision standing, and the way back decides again before it paints (onView). A chosen
+// density shows at once, the bar's included. The empty state's wall (hidden, no cards) still
+// decides, so the bar follows it.
 function showDensity() {
-  if (!wall.hidden && !wall.offsetWidth) return;
   const was = shown;
   const want = phoneNarrow() ? "compact" : choice;
-  // Density as ever, on the short hero (a figure's height). Then the hero (#388) stands tall
-  // when the comfortable wall still fits so; neither reads the hero on screen, so one call
-  // decides what the next would. The tall rules apply from a 500 px wall (its content box, as
-  // the container query measures it): no probe below.
-  shown = resolveDensity(want, shown, (extra) => comfortableFits(extra, "short"));
-  const style = getComputedStyle(wall);
-  const inner = probeWidth() - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-  const tallMayShow = shown !== "compact" && inner >= 500 && wall.querySelector(":scope > .card.has-loop:not(.tone-done, .dim)");
-  wall.dataset.hero = tallMayShow && comfortableFits(0, "tall") ? "tall" : "short";
+  const away = !wall.hidden && !wall.offsetWidth;
+  if (away && want === "auto") return;
+  if (away) shown = want;
+  else {
+    // Density as ever, on the short hero (a figure's height). Then the hero (#388) stands tall
+    // when the comfortable wall still fits so; neither reads the hero on screen, so one call
+    // decides what the next would. The tall rules apply from a 500 px wall (its content box, as
+    // the container query measures it): no probe below.
+    shown = resolveDensity(want, shown, (extra) => comfortableFits(extra, "short"));
+    const style = getComputedStyle(wall);
+    const inner = probeWidth() - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const tallMayShow = shown !== "compact" && inner >= 500 && wall.querySelector(":scope > .card.has-loop:not(.tone-done, .dim)");
+    wall.dataset.hero = tallMayShow && comfortableFits(0, "tall") ? "tall" : "short";
+  }
   if (shown !== was) for (const el of wall.children) if (cardOf.has(el.dataset.key)) paintRing(el, cardOf.get(el.dataset.key));
   wall.dataset.density = shown;
   bar.dataset.density = shown;
