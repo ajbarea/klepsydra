@@ -509,15 +509,22 @@ def _fleet_guard():  # loaded once per process
     path = INSTALLED_GUARD
     if not path.is_file():
         path = Path(__file__).resolve().parent / "guard" / "fleet_guard.py"
+    errors = []
     for p in dict.fromkeys([path, Path(__file__).resolve().parent / "guard" / "fleet_guard.py"]):
-        spec = importlib.util.spec_from_file_location("fleet_guard", p)
-        if spec is None or spec.loader is None:
+        # An install that will not load (another version, unreadable) or has no
+        # matcher: the checkout's own.
+        try:
+            spec = importlib.util.spec_from_file_location("fleet_guard", p)
+            if spec is None or spec.loader is None:
+                continue
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+        except Exception as e:  # noqa: BLE001 - any failure to load means: try the next
+            errors.append(f"{p}: {e.__class__.__name__}")
             continue
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        if hasattr(mod, "choice_ask"):  # an older install without the matcher: the checkout's
+        if hasattr(mod, "choice_ask"):
             return mod
-    raise ImportError(f"no needs-you matcher in {path}")
+    raise ImportError(f"no needs-you matcher in {path} ({'; '.join(errors) or 'no choice_ask'})")
 
 
 def choice_ask(line: str) -> str | None:

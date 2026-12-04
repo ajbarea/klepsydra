@@ -200,6 +200,7 @@ class Seg:
         self.before_c = None  # the folders before a git -C
         self.pattern = False  # a case pattern
         self.piped = False  # in a pipeline or backgrounded: a subshell too
+        self.herestring = -1  # the index of a <<< word: the command reads it on stdin
 
 
 class Lexer:
@@ -316,6 +317,7 @@ class Lexer:
                 op = m.group(0)
                 i += len(op)
                 if op == "<<<":
+                    st["seg"].herestring = len(st["seg"].words)
                     continue  # the next word is a here-string: an ordinary word
                 st["redir"] = op
             elif c in ";|&":
@@ -1184,6 +1186,38 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         # check_claude scans every word: a wrapper the guard does not list
         # (xargs, flock, sudo) cannot hide the program it runs.
         check_protected(s, pi, ctx, names, here, env, real)
+        if real:  # a command that runs, not a word read as one to over-approximate
+            check_stdin_shell(s, pi, ctx, segs)
+
+
+def check_stdin_shell(s, pi, ctx, segs=()):
+    """A shell that reads its commands from a pipe, a here-string built at run
+    time, /dev/stdin or a process substitution (printf .. | sh, base64 -d | sh,
+    bash <(curl ..)): text the guard cannot read, so refused. A heredoc's body
+    and a literal here-string are read as the code they are."""
+    words = s.words
+    if pi >= len(words):
+        return
+    ei = effective_index(words, pi)
+    if base(words[ei]) not in ("bash", "sh", "dash", "zsh", "ksh", "source", ".") or any(
+        x == "-c" or re.fullmatch(r"-[a-zA-Z]*[cn][a-zA-Z]*", x) for x in words[ei + 1 :]
+    ):  # -c: its code is read as a command; -n: it only parses
+        return
+    ri = run_file_index(words, pi)
+    script = words[ri] if ri is not None else None
+    piped = s.sep in ("|", "|&") and script is None
+    unread = script is not None and (ri in s.subst_words or SUBST in script or re.match(r"/dev/(stdin|fd/)|/proc/self/fd/", script))
+    # bash <<< "$X": the here-string is an ordinary word here; bash <(curl ..):
+    # a substitution with no script word before it.
+    built = s.herestring >= 0 and s.herestring == ri and ("$" in words[ri] or "`" in words[ri])
+    fed = script is None and any(sg.parent is not None and sg.parent[0] is s for sg in segs)
+    if piped or unread or built or fed:
+        ctx.deny(
+            "malformed",
+            "this has a shell run commands it reads from a pipe, a here-string built at run time, /dev/stdin or a "
+            "process substitution, text the guard cannot read. Write the commands to a file in a worktree and run "
+            "bash FILE, or run them directly.",
+        )
 
 
 def own_server(sockets):
@@ -1220,11 +1254,22 @@ SPAWN_ALIAS = re.compile(r"""\b(\w+\.)?(run|call|check_call|check_output|getoutp
 
 
 def spawns(text):
-    """The process starts in code TEXT, as matches: SPAWN's, and subprocess's
-    functions under an alias when the code imports subprocess."""
+    """The process starts in code TEXT, as matches: SPAWN's; subprocess's
+    functions under an alias when the code imports subprocess; and any name
+    the code binds to a process start (import subprocess as s, from subprocess
+    import run as r, f = subprocess.run, asyncio's create_subprocess_*, sh)."""
     out = list(SPAWN.finditer(text))
     if re.search(r"\bsubprocess\b", text):
         out += list(SPAWN_ALIAS.finditer(text))
+    names = re.findall(r"\bimport\s+(?:subprocess|sh|pty)\s+as\s+(\w+)", text)
+    for imp in re.findall(r"\bfrom\s+(?:subprocess|os|asyncio|pty|sh)\s+import\s+([^\n;]+)", text):
+        names += [p.split(" as ")[-1].strip(" ()") for p in imp.split(",")]
+    names += re.findall(r"\b(\w+)\s*=\s*(?:subprocess|os|asyncio|pty)\.\w+\s*(?:$|[\n;])", text)
+    pat = r"\b(create_subprocess_exec|create_subprocess_shell|posix_spawnp?|sh\.\w+"
+    pat += "".join("|" + re.escape(n) for n in names if re.fullmatch(r"\w+", n)) + r")\s*(?=\()"
+    for m in re.finditer(pat, text):
+        if not re.match(r"\s*import\b", text[max(0, m.start() - 40) : m.start()][-8:]):
+            out.append(m)
     return sorted(out, key=lambda m: m.start())
 
 
@@ -1252,18 +1297,92 @@ substring trim includes indexOf forEach push entries sha256 md5 sha1 hexdigest d
 time strftime perf_counter date datetime timedelta Counter defaultdict OrderedDict deque reader DictReader next
 iter chain product groupby Decimal sqrt floor ceil mean median stdev chomp die warn defined scalar sprintf substr
 lc uc reverse opendir readdir closedir close fromisoformat isoformat total_seconds most_common setdefault
+safe_load getsize getmtime getctime isfile isdir islink samefile fspath as_posix relative_to with_suffix with_name
 """.split())
-READ_MODES = {"w", "a", "x", "wb", "ab", "xb", "w+", "a+", "r+", "rb+", "wt", "at", ">", ">>", "+<", "+>"}
+# A file opened to write: a mode with w, a, x or + where open takes its mode
+# (open(p, "at+"), open(p, mode="w"), Path.open("a")), or perl's open(F, ">..").
+WRITE_MODE = re.compile(
+    r"""\bopen\s*\((?:[^()]|\([^()]*\))*?,\s*(?:mode\s*=\s*)?["'][rbtU]*[wax+][rwaxbtU+]*["']"""
+    r"""|\.open\(\s*(?:mode\s*=\s*)?["'][rbtU]*[wax+][rwaxbtU+]*["']|\bmode\s*=\s*["'][rbtU]*[wax+][rwaxbtU+]*["']"""
+    r"""|\bopen\s*\(\s*(my\s+)?\$?\w+\s*,\s*["']?[>+]"""
+)
 
 
 def code_reads_only(text):
     """Whether code TEXT calls nothing but READ_CALLS, and opens no file for
     writing."""
     calls = {c.rsplit(".", 1)[-1] for c in re.findall(r"([A-Za-z_][\w.]*)\s*\(", text)}
-    modes = set(re.findall(r"""["']([^"'\n]*)["']""", text)) & READ_MODES
     # perl and ruby call without parentheses: rename "a", "b"; unlink $f.
     bare = re.search(r"""\b(rename|unlink|rmdir|mkdir|symlink|link|chmod|chown|truncate|utime|move|copy|system|exec|kill)\s+["'$]""", text)
-    return calls <= READ_CALLS and not modes and not bare and not re.search(r"""\bopen\s*\(\s*(my\s+)?\$?\w+\s*,\s*["']?[>+]""", text)
+    # A mode held in a name that open then takes: m = "w"; open(p, m).
+    held = any(re.search(r"\bopen\s*\((?:[^()]|\([^()]*\))*,\s*(mode\s*=\s*)?" + re.escape(v) + r"\b", text)
+               for v in re.findall(r"""\b(\w+)\s*=\s*["'][rbtU]*[wax+][rwaxbtU+]*["']""", text))  # fmt: skip
+    return calls <= READ_CALLS and not WRITE_MODE.search(text) and not bare and not held
+
+
+def code_writes(text):
+    """Whether code TEXT may write: a write call, a write mode, or any call off
+    READ_CALLS (one test for every check that asks)."""
+    return bool(WRITES.search(text)) or not code_reads_only(text)
+
+
+# Strings in code, every way the languages spell them: python's triple quotes
+# (across lines), JS templates (${..} unknown), perl q qq qw qx and ruby %q %Q
+# %w %W %x %i with any delimiter, and single-line '..' and "..".
+PAIRS = {"{": "}", "(": ")", "[": "]", "<": ">"}
+
+
+def code_strings(text, keep=False):
+    """Every string literal in code TEXT, as its text; KEEP: the code itself
+    with each literal emptied instead (what the code does, not what it says)."""
+    out, code, i, n = [], [], 0, len(text)
+    last = 0
+    while i < n:
+        c = text[i]
+        if text.startswith(('"""', "'''"), i):
+            j = text.find(text[i : i + 3], i + 3)
+            j = n if j < 0 else j
+            out.append(text[i + 3 : j])
+            code.append(text[last:i] + '""')
+            i = last = j + 3
+            continue
+        m = re.match(r"(?<![\w$@%])(qq|qw|qx|q|%[qQwWxi]?)\s*([^\w\s])", text[i:]) if c in "q%" and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")) else None
+        if m and not (m.group(1) == "%" and m.group(2) not in "{([<|!/"):
+            op, close = m.group(2), PAIRS.get(m.group(2), m.group(2))
+            j, depth = i + m.end(), 1
+            start = j
+            while j < n and depth:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == close:
+                    depth -= 1
+                elif text[j] == op and op != close:
+                    depth += 1
+                j += 1
+            out.append(text[start : j - 1] if depth == 0 else text[start:])
+            code.append(text[last:i] + '""')
+            i = last = j
+            continue
+        if c in "`\"'":
+            j = i + 1
+            while j < n and text[j] != c and (c == "`" or text[j] != "\n"):
+                j += 2 if text[j] == "\\" else 1
+            if j < n and text[j] == c:
+                body = text[i + 1 : j]
+                out.append(re.sub(r"\$\{[^}]*\}", SUBST, body) if c == "`" else body)
+                code.append(text[last:i] + '""')
+                i = last = j + 1
+                continue
+        i += 1
+    return "".join(code) + text[last:] if keep else out
+
+
+# Code that loads the fleet's needs-you writer as a module.
+# (import forms read in the code without its strings: an edit script holding
+# ci_watch's source names no import; load calls name the module in a string.)
+CI_IMPORT = re.compile(r"\bimport\s+ci_watch|\bfrom\s+ci_watch\b")
+CI_LOAD = re.compile(r"""(import_module|__import__)\(\s*["']ci_watch|(run_path|spec_from_file_location|SourceFileLoader|exec\(open)\([^)]*ci_watch""")
 
 
 def code_env_names(text):
@@ -1311,21 +1430,24 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
     ctx.env_names |= code_env_names(text)
     # The needs-you writer's own functions are no route for an agent's code, and
     # code that names needs-you writes its strings there as lines.
-    if re.search(r"^\s*(import\s+ci_watch|from\s+ci_watch\b)|run_path\([^)]*ci_watch", text, re.M) and re.search(
-        r"\bgate\s*=\s*(False|0)\b|choice_ask\s*=|_fleet_guard|INSTALLED_GUARD|--alert|add_line\((?:[^(),]|\([^()]*\))*,(?:[^(),]|\([^()]*\))*,\s*(False|0)\b", text
+    strs = code_strings(text)
+    bare_code = code_strings(text, keep=True)
+    if (CI_IMPORT.search(bare_code) or CI_LOAD.search(text)) and (
+        not code_reads_only(bare_code) or re.search(r"\.\w+\s*=(?!=)", bare_code)
     ):
         return ctx.deny(
             "needs-you",
             "this code calls the fleet's needs-you writer (ci_watch, add_line) itself, past its choice check. Add a "
             "line with `needs-you add MARK LINE`, or edit needs-you.md with the Edit tool.",
         )
-    if "needs-you.md" in text and not code_reads_only(text):
-        why = needs_you_refusal([ln for x in re.findall(r"""["']([^"'\n]*)["']""", text) for ln in re.split(r"\\n", x)])
+    # (a string that is a needs-you.md path, not an edit script's text that names one)
+    if any(re.fullmatch(r"\S*needs-you\.md", x) for x in strs) and code_writes(text):
+        why = needs_you_refusal([ln for x in strs for ln in re.split(r"\\n|\n", x)])
         if why:
             return ctx.deny("needs-you", why)
     # A kill in code (os.kill, process.kill, perl kill) aimed by a list of
     # processes or by name: the fleet's agents may be in it.
-    if re.search(r"\b(os\.kill|killpg|process\.kill|Process\.kill)\b|\bkill\s*\(|\bkill\s+['\"]?-?\w+['\"]?\s*,", text) and re.search(
+    if re.search(r"\b(os\.kill|killpg|process\.kill|Process\.kill)\b|\bkill\s*\(|\bkill\s+['\"]?-?\w+['\"]?\s*,", bare_code) and re.search(
         r"claude|tmux|pgrep|pidof|/proc|\bps\b|psutil", text
     ):
         ctx.deny(
@@ -1333,13 +1455,21 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
             "this code kills processes found by name or from the process list, the fleet's agents among them. Close "
             "an agent with: fleet close NAME; kill a process of your own by its pid.",
         )
+    # As kill 0 and kill $PPID in bash: a process group, or the agent's own claude.
+    if re.search(r"""\bos\.kill\s*\(\s*(0\b|-|os\.getppid)|\bkillpg\b|\bgetpgid\b|process\.kill\s*\(\s*(0\b|-|process\.ppid)|\bkill\s+['"]?-?\w+['"]?\s*,\s*(0\b|-|getppid)""", bare_code):
+        ctx.deny(
+            "send",
+            "this code kills a process group (pid 0 or a negative pid) or its own parent, the agent's claude. Close an "
+            "agent with: fleet close NAME; kill a process of your own by its pid.",
+        )
     # perl, ruby and php backticks run their text as a shell command (in python
     # and node they are text: a markdown span, a template literal).
     for inner in re.findall(r"`([^`\n]+)`", text) if langs & {"perl", "ruby", "php"} else []:
         analyze(inner, ctx, depth + 1, bases, env, real=True)
-    if spawns(text):
+    procs = bool(spawns(text))
+    if procs:
         # An argv built before the call (cmd = ["claude", ...]; subprocess.run(cmd)).
-        lits = re.findall(r"""["']([^"'\n]*)["']""", text)
+        lits = strs
         if any(claude_word(x) for x in lits) and not any(is_print(x) or x in CLAUDE_OK_SUB for x in lits):
             check_claude(["claude"], ctx)
         socks = [lits[k + 1] for k, x in enumerate(lits[:-1]) if x == "-L"]
@@ -1356,17 +1486,17 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
         # system("rm", "-rf", X), spawnSync("rm", ["-rf", X]), execlp, a tuple.
         # A keyword's value (cwd="...", input="...") is no command, nor part of one.
         args = re.sub(r"""\b\w+\s*=\s*(["'])[^"'\n]*\1""", " ", args)
-        strings = re.findall(r"""["']([^"'\n]*)["']""", re.sub(r"\[[^\]]*\]", " ", args))
-        argv = " ".join(shlex.quote(x) for x in re.findall(r"""["']([^"'\n]*)["']""", args))
+        strings = code_strings(re.sub(r"\[[^\]]*\]", " ", args))
+        argv = " ".join(shlex.quote(x) for x in code_strings(args))
         for cmd in dict.fromkeys(x for x in strings + [argv] if x.strip()):
             analyze(cmd, ctx, depth + 1, bases, env, real=True)  # a process start runs it
-    lits = re.findall(r"""["']([^"'\s]+)["']""", text)
+    lits = [x for x in strs if x and not re.search(r"\s", x)]
     # A writer started with its argv built elsewhere (a = ["rm", "-rf", X]; run(a)):
     # any string naming a protected path, or a folder holding one, is its target.
-    spawned = bool(spawns(text)) and any(base(x) in SPAWN_WRITERS for x in lits)
+    spawned = procs and any(base(x) in SPAWN_WRITERS for x in lits)
     # Refused by default: code naming a protected path does anything but read
     # it (rmSync, renameSync, Path.rename, copy, File::Copy: no list of writes).
-    if not (WRITES.search(text) or spawned or not code_reads_only(text)):
+    if not (spawned or code_writes(text)):
         return
     strict = not (WRITES.search(text) or spawned)
     wipes = spawned or re.search(r"rmtree|removedirs|rimraf|fs\.rm(Sync)?\(|recursive\s*:\s*true", text)
@@ -1383,12 +1513,13 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
         paths += [ctx.home + x for x in paths if x.startswith("/")]
     paths += ["/".join(x.strip("/") for x in lits[i:j]) for i in range(len(lits)) for j in range(i + 2, min(len(lits), i + 8) + 1)]
     for lit in dict.fromkeys(paths):
+        if strict and not lit.startswith(("/", "~")):
+            continue  # off the read list only: a path the code names outright
         for q in candidates(lit, ctx, roots, globs=False):
             # Any file of the main checkout only when the string names a path (a /
             # or ., a file that exists): a bare word such as "a" is no file there.
             named = ("/" in lit and (lit in lits or lit[len(ctx.home) :] in lits)) or "." in lit.rsplit("/", 1)[-1] or os.path.lexists(q)
-            if strict:  # judged only for calls off the read list: a path it names outright
-                named = named and lit.startswith(("/", "~")) and q != ctx.checkout
+            named = named and not (strict and q == ctx.checkout)  # the folder itself is no file of it
             hit = protected_path(q, ctx, whole=named)
             if hit or (wipes and holds_protected(q, ctx)):
                 return deny_protected(ctx, q, holder=not hit)

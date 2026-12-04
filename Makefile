@@ -1,4 +1,4 @@
-.PHONY: install-hooks install-fleet test-fleet test-launch test-delegate test-engine test-headless test-accounts test-review-cap test-push-guard test-keepalive test-cap test-guard test-guard-run test-heavy-lock test-slice test-forks shellcheck test-shellcheck
+.PHONY: install-hooks install-fleet test-fleet test-launch test-delegate test-engine test-headless test-accounts test-review-cap test-push-guard test-keepalive test-cap test-guard test-heavy-lock test-slice test-forks shellcheck test-shellcheck
 
 # Copy the hooks, status line, launcher and cast into ~/.claude (fleet/install.sh --hooks).
 install-hooks:
@@ -68,15 +68,10 @@ test-cap:
 
 # The fleet guard (#709, #705): its case table through the module and the bash
 # entry, a differential against bash, and each guard condition mutated in turn.
-# Its mutants run four checks at a time for most of half an hour: one heavy slot.
+# The guard's whole suite (fleet/guard/test_all.sh): its mutants run four checks
+# at a time for most of half an hour, so it takes one heavy slot.
 test-guard:
-	$(HEAVY) $(MAKE) --no-print-directory test-guard-run FLEET_HEAVY_HELD=1
-
-test-guard-run:
-	python3 -I fleet/guard/test_guard.py
-	for seed in 709 2 3 4242 90517; do python3 -I fleet/guard/test_differential.py 1500 $$seed || exit 1; done
-	python3 -I fleet/guard/test_guard.py --mutate
-	python3 -I fleet/guard/test_guard.py --superset
+	$(HEAVY) bash fleet/guard/test_all.sh
 
 test-heavy-lock:
 	$(HEAVY) bash fleet/test_heavy_lock.sh

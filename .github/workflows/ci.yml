@@ -292,10 +292,19 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      # The whole suite when the guard or what it gates changed (and on every push
+      # to main); the case table alone on any other pull request.
       - name: Cases, differential, mutants, superset
         env:
           GUARD_MUTANT_JOBS: '4'
-        run: make test-guard
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+        run: |
+          if [[ -z $BASE ]] || git diff --name-only "$BASE" HEAD | grep -qE '^(fleet/guard/|fleet/ci_watch\.py$|fleet/doctor\.sh$|Makefile$|\.github/workflows/ci\.yml$)'; then
+            make test-guard FLEET_HEAVY_HELD=1
+          else
+            python3 -I fleet/guard/test_guard.py
+          fi
 
   # Branch protection requires this check by name: it passes only when every half did.
   # always(), not !cancelled(): a skipped job reports success, even as a required check.

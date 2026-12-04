@@ -915,7 +915,12 @@ acl_writes() { # PATH: whether its ACL lets someone beside the owner write
 }
 guard_check() {
   local managed=${FLEET_GUARD_MANAGED:-/etc/claude-code/managed-settings.d} lib=${FLEET_GUARD_LIB:-/usr/local/lib/fleet-guard} top topdir
-  local owner=${FLEET_GUARD_OWNER:-0} f src dst missing="" loose="" linked="" unread="" stale="" st o m want own
+  local owner=${FLEET_GUARD_OWNER:-0} above=${FLEET_GUARD_ABOVE_OWNER:-0} f src dst missing="" loose="" linked="" unread="" stale="" st o m want own
+  # The tests' install folders and owners, only beside a state folder of their
+  # own: against the fleet's real state, a session cannot point the line elsewhere.
+  if [[ $FLEET_STATE == "$HOME/.local/state/fleet-orchestrator" ]]; then
+    managed=/etc/claude-code/managed-settings.d lib=/usr/local/lib/fleet-guard owner=0 above=0
+  fi
   for f in "managed:50-fleet-guard.json" "lib:fleet-guard.sh" "lib:fleet_guard.py"; do
     src=$root/fleet/guard/${f#*:}
     if [[ ${f%%:*} == managed ]]; then dst=$managed/${f#*:}; else dst=$lib/${f#*:}; fi
@@ -940,7 +945,7 @@ guard_check() {
       [[ $(ls -ld -- "$st" 2>/dev/null) == ??????????+* ]] && acl_writes "$st" && { [[ " $loose " == *" $st "* ]] || loose+="$st "; }
       m=000$m
       own=0; [[ $st == "$top" || $st == "$topdir" || $st == "$dst" || $st == "${dst%/*}" ]] && own=1
-      if (( own )); then want=$owner; else want=${FLEET_GUARD_ABOVE_OWNER:-0}; fi
+      if (( own )); then want=$owner; else want=$above; fi
       # Above the guard's own folder, a sticky one (/tmp) lets no one rename
       # another's entry; the guard's files and folder get no such pass.
       [[ (-z $o || $o == "$want" || ($o == 0 && own -eq 0)) &&
@@ -956,6 +961,8 @@ guard_check() {
     report FAIL "fleet guard" "a link, not a root-owned plain file: $(tilde "${linked% }"): reinstall with the root install in docs/fleet-guard.md" linked="${linked% }"
   elif [[ -n $loose ]]; then
     report FAIL "fleet guard" "not root-owned or writable by others: $(tilde "${loose% }"): a session could change it" loose="${loose% }"
+  elif [[ $missing == *50-fleet-guard.json* && $missing != *fleet_guard.py* ]]; then
+    report FAIL "fleet guard" "the managed settings entry is missing (${missing% }), so no session is guarded: AJ's one root install in docs/fleet-guard.md" missing="${missing% }"
   elif [[ -n $missing ]]; then
     report warn "fleet guard" "not installed (${missing% }): AJ's one root install in docs/fleet-guard.md" missing="${missing% }"
   elif [[ -n $unread ]]; then

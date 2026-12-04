@@ -8,16 +8,17 @@ Slice: a root-installed PreToolUse guard (`fleet/guard/`: fleet-guard.sh fast pa
 50-fleet-guard.json managed drop-in) refusing raw claude/tray launches, tmux sends and kills on the
 fleet's server, writes to the main checkout and installed copies, and needs-you choices; the same
 matcher gates `ci_watch.py needs-you add`. Doctor line "fleet guard".
-- Done: rounds 1-14 fixed. Round 14: interpreter code read at any word position (langs); the
-  needs-you check at every real level and on code writing needs-you.md; code refused by default
-  when it names a protected path and calls anything off READ_CALLS (strict: outright paths only);
-  tar's mode in any order; bash options and stdin before an install; fetch --set-upstream and
-  --unshallow; kill 0 and $PPID; claude's optional-valued options; more asks (can I, OK to, or
-  not, needs your OK, a fleet step ending in ?); grep -f and pidof by name; kills in code; perl
-  backticks; doctor reads ACL entries; test-guard in the heavy pool. Corpus (28,347 commands of
-  the week): 50 fewer refused, 29 more (mostly guard-dev probes). 1003 cases, 376 mutants.
-  GitGuardian's 2 hits are `pwd` in a program-name list (false positive on 9ef9ee1).
-- Next: round 15 (reader + /code-review medium) until clean, then one verify pass; PR body
+- Done: rounds 1-15 fixed. Round 15: a shell reading a pipe, a built here-string, /dev/stdin or
+  <(..) refused (check_stdin_shell, real text only; fast-path trigger); code_strings reads every
+  string form (triple quotes, templates, perl q{}, ruby %q{}); spawns() follows names bound to
+  subprocess; ci_watch loaded any way and doing more than read refused (CI_IMPORT on the code
+  without its strings, CI_LOAD); write modes by pattern (WRITE_MODE, a mode held in a name);
+  code kills of a group or the parent; test-guard = $(HEAVY) bash fleet/guard/test_all.sh (CI
+  runs the full suite only when the guard's files change); ci_watch falls back when the install
+  will not load; doctor ignores override variables against the real state folder and FAILs a
+  missing managed entry. Corpus vs 1145ab9 (30,037 commands): 88 fewer refused, 52 more.
+  1044 cases, 392 mutants. GitGuardian's 2 hits are a false positive on 9ef9ee1.
+- Next: round 16 (reader + /code-review medium) until clean, then one verify pass; PR body
   (results, latency, corpus, #287 reuse, decided scope); merge; on main turn this section into a
   Last landed line, then `git pull --ff-only origin main`, `fleet install`, live check, root
   command to Heph (Heph must also learn the explicit pull form: a bare pull is refused).

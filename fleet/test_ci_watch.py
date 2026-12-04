@@ -2074,6 +2074,13 @@ class GuardMatcherFallback(unittest.TestCase):
             mod = ci_watch._fleet_guard.__wrapped__()
         self.assertTrue(hasattr(mod, "choice_ask"))
 
+    def test_an_install_that_will_not_load_falls_back_to_the_checkout(self):
+        broken = TMP / "broken_guard.py"
+        broken.write_text("raise RuntimeError('another version')\n")
+        with mock.patch.object(ci_watch, "INSTALLED_GUARD", broken):
+            mod = ci_watch._fleet_guard.__wrapped__()
+        self.assertTrue(hasattr(mod, "choice_ask"))
+
     def test_no_variable_points_it_elsewhere(self):
         # No install, and a variable naming a matcher that allows every line:
         # the checkout's own matcher loads, never the variable's.

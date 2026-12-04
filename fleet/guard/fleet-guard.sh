@@ -47,6 +47,8 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
   # ~/.local/bin, git's config folder); a word that is, or passes through, a
   # link (a link's text names nothing the check can see).
   words='(^|[^A-Za-z0-9_.-])(rm|rmdir|mv|cp|ln|chmod|chown|chgrp|rsync|tar|unzip|patch|install|find|truncate|shred|unlink|dd|xargs|parallel|cpio|git|t|popd|OLDPWD|kill|pkill|killall|killall5|skill|fuser)([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_])cd[[:space:]]+-([^A-Za-z0-9_]|$)'
+  # A shell reading commands from a pipe, a here-string, /dev/stdin or <(..).
+  stdinsh='\|&?[[:space:]]*([^|;&]*[[:space:]/])?(ba|da|z|k)?sh([[:space:]]|$)|<<<|/dev/stdin|/dev/fd/|<\('
   dots='(^|[^A-Za-z0-9_-])\.\.?([^A-Za-z0-9_]|$)'
   wide='(^|[[:space:];&|()<>])/(home(/[^/[:space:];&|()<>]*)?)?/?([[:space:];&|()<>]|$)'
   if [[ $cmd != *claude* && $cmd != *tmux* && $cmd != *send* && $cmd != *paste* &&
@@ -54,7 +56,7 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
     $cmd != *deno* && $cmd != *bun* && $cmd != *php* && $cmd != *lua* && $cmd != *tclsh* && $cmd != *Rscript* &&
     $cmd != *awk* && $cmd != *gitconfig* && $cmd != *.config/git* &&
     $cmd != *needs-you* && $cmd != *.local* && $cmd != *install* && $cmd != *[*?[\{~\$\`]* &&
-    ! $cmd =~ $words && ! $cmd =~ $dots && ! $cmd =~ $wide &&
+    ! $cmd =~ $words && ! $cmd =~ $dots && ! $cmd =~ $wide && ! $cmd =~ $stdinsh &&
     $raw != *'\u'* && $raw != *"\\\\"* &&
     ($cwd != *klepsydra* || ($cwd == */klepsydra/.claude/worktrees/?* && $cwd != */.. && $cwd != */../*)) &&
     $cwd != *.local* && $cwd != *.config/git* && $cwd == /* ]]; then
