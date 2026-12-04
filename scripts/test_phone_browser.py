@@ -610,8 +610,10 @@ def main() -> int:
                     run.check(got["keeper"] == f"fleet/faces/{want}/{cast['af_nicole']['face']}-full.webp", f"{want}: the keeper is the theme's", got["keeper"])
                     looks[theme] = got
                     michael = THEMES[want]["characters"]["am_michael"]
-                    want_full = f"fleet/faces/{want}/{michael['face']}-full.webp"
-                    shown = wait_until(page, f"document.querySelector('#portrait .full').getAttribute('src') === '{want_full}' && document.getElementById('portrait-name').textContent", 5)
+                    # A loop character (#388) opens moving, its still the poster; others their still portrait.
+                    want_full = f"fleet/faces/{want}/{michael['face']}-idle-full.webp" if "idle" in michael else f"fleet/faces/{want}/{michael['face']}-full.webp"
+                    shown_file = "(() => { const v = document.querySelector('#portrait video.full-loop'); return v && !v.hidden ? v.getAttribute('poster') : document.querySelector('#portrait img.full').getAttribute('src'); })()"
+                    shown = wait_until(page, f"{shown_file} === '{want_full}' && document.getElementById('portrait-name').textContent", 5)
                     run.check(shown == michael["name"] and page.evaluate("document.getElementById('portrait').open"),
                               f"{want}: the open portrait shows the theme's {michael['name']}", shown)
                 page.keyboard.press("Escape")

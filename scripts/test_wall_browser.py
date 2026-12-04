@@ -898,6 +898,17 @@ def portrait_dialog(wall):
     page.close()
 
 
+# What the open portrait shows (#388): a loop character's moving portrait (its still, the poster),
+# else the still portrait; as [file, width, name].
+PORTRAIT_SHOWN = """(() => { const v = document.querySelector('#portrait video.full-loop'); const i = document.querySelector('#portrait img.full');
+  const moving = v && !v.hidden; return [moving ? v.getAttribute('poster') : i.getAttribute('src'), moving ? 640 : i.naturalWidth, document.getElementById('portrait-name').textContent]; })()"""
+
+
+def portrait_file(theme, ch):
+    """The file a cast character's open portrait shows: its loop's still when it has a loop."""
+    return f"fleet/faces/{theme}/{ch['face']}-idle-full.webp" if "idle" in ch else f"fleet/faces/{theme}/{ch['face']}-full.webp"
+
+
 # Each idle loop on the wall (#388): its state, its card, and where it and the speaking waves sit.
 LOOPS = """() => [...document.querySelectorAll('.card')].filter((c) => c.querySelector('video.loop')).map((c) => {
   const v = c.querySelector('video.loop');
@@ -1379,7 +1390,7 @@ def dialog_backdrop_only(wall):
     page.wait_for_timeout(SETTLE_MS)
     page.locator(OPENER).first.click()
     box = page.evaluate(
-        "(() => { const d = document.getElementById('portrait').getBoundingClientRect(); const i = document.querySelector('#portrait .full').getBoundingClientRect(); return [d.left, d.top, d.right, i.right, i.bottom]; })()"
+        "(() => { const d = document.getElementById('portrait').getBoundingClientRect(); const i = document.querySelector('#portrait .full:not([hidden])').getBoundingClientRect(); return [d.left, d.top, d.right, i.right, i.bottom]; })()"
     )
     inside = [(box[3] + box[2]) / 2, (box[1] + box[4]) / 2] if box[2] - box[3] > 4 else [box[0] + 4, box[1] + 4]
     page.mouse.click(*inside)
@@ -1691,7 +1702,7 @@ window.__TAURI__ = { core: {
 """
 ENDS = "window.__calls.filter(([c]) => c === 'end_session')"
 # The wall's read-only queries on load; any other recorded call is an action.
-READS = ["get_launch_dir", "get_split_mode", "agy_models", "read_usage", "engines_status", "new_session_prefs"]
+READS = ["get_launch_dir", "get_split_mode", "agy_models", "read_usage", "engines_status", "new_session_prefs", "covered_subscribe"]
 WORKING_CARD = ".card:has(.pill .label:text-is('working')):has(.menu:not([hidden]))"
 
 
@@ -4589,10 +4600,10 @@ def themes_keeper_and_portrait(wall):
             keys = [k for k in page.evaluate("[...document.querySelectorAll('#wall .card')].map((c) => c.dataset.key)") if voices.get(k) in cast]
             for key in keys:
                 page.locator(f'.card[data-key="{key}"] .look:visible').click()
-                page.wait_for_function("document.getElementById('portrait').open && document.querySelector('#portrait .full').complete")
-                got = page.evaluate("(() => { const i = document.querySelector('#portrait .full'); return [i.getAttribute('src'), i.naturalWidth, document.getElementById('portrait-name').textContent]; })()")
+                page.wait_for_function("document.getElementById('portrait').open && (document.querySelector('#portrait img.full').hidden || document.querySelector('#portrait img.full').complete)")
+                got = page.evaluate(PORTRAIT_SHOWN)
                 ch = cast[voices[key]]
-                if got != [f"fleet/faces/{theme}/{ch['face']}-full.webp", got[1], ch["name"]] or got[1] < 512:
+                if got != [portrait_file(theme, ch), got[1], ch["name"]] or got[1] < 512:
                     bad.append(got)
                 page.keyboard.press("Escape")
                 page.wait_for_function("!document.getElementById('portrait').open")
@@ -4626,7 +4637,7 @@ EVERYWHERE = """(voices) => {
       face: c.querySelector('.face').getAttribute('src'), accent: c.style.getPropertyValue('--accent'),
       epithet: c.querySelector('.epithet').hidden ? null : c.querySelector('.epithet').textContent,
     })),
-    portrait: portrait.open ? [text('#portrait-name'), portrait.querySelector('.full').getAttribute('src'), text('#portrait .epithet')] : null,
+    portrait: portrait.open ? [text('#portrait-name'), (() => { const v = portrait.querySelector('video.full-loop'); return v && !v.hidden ? v.getAttribute('poster') : portrait.querySelector('img.full').getAttribute('src'); })(), text('#portrait .epithet')] : null,
     ledger: document.getElementById('ledger').open ? text('#ledger section[aria-labelledby=ledger-characters]') : null,
     docked: document.getElementById('ledger').dataset.mode,
     keeper: document.querySelector('.keeper').getAttribute('src'),
@@ -4671,7 +4682,7 @@ def theme_everywhere(wall):
                     bad.append(c)
             ledger_names = [cast[v]["name"] for v in ledger_voices if v in cast]
             stale = [n for n in others if n in (got["ledger"] or "")]
-            portrait_ok = got["portrait"] is None if density == "compact" else got["portrait"] == [cast["am_michael"]["name"], f"fleet/faces/{theme}/{cast['am_michael']['face']}-full.webp", cast["am_michael"].get("epithet", "")]
+            portrait_ok = got["portrait"] is None if density == "compact" else got["portrait"] == [cast["am_michael"]["name"], portrait_file(theme, cast["am_michael"]), cast["am_michael"].get("epithet", "")]
             ok = (got["theme"] == theme and got["density"] == density and not bad and portrait_ok
                   and got["ledger"] and all(n in got["ledger"] for n in ledger_names) and not stale and got["docked"] == "docked"
                   and got["keeper"] == f"fleet/faces/{theme}/{cast['af_nicole']['face']}-full.webp")
