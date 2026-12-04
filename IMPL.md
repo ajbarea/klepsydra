@@ -4,6 +4,12 @@ No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, n
 start from that file in the branch's worktree.
 
 ## Last landed (12-04)
+- #699 part 1 (#756): Today's wheel is cooperative. A plain wheel over the clock scrolls the
+  page; Ctrl+wheel and a touchpad pinch zoom (`src/fleet/gesture.js`: `wheelIntent`,
+  `zoomFactor`, monotonic, a pinch 1:1 from Chromium's 100*ln(scale) deltas); "Ctrl + scroll to
+  zoom" once a session. Live check harness: C:\Users\ajbar\klepsydra-perf\w699 (live.ps1: a
+  second copy on a copy of the real data, SendInput wheels, probe.mjs over CDP). Part 2 (fit
+  one screen) is feat/699-fit-one-screen.
 - #752 (#757): a clipped CI cause ends at the last word before the cap with "…" (`clip()` in
   src-tauri/fleet/src/ci.rs for the wall and phone; `one_line()` in fleet/ci_watch.py for the
   queue file), so "2 of 14" never reads "2 of 1".

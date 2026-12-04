@@ -7,6 +7,8 @@
 import { OVERLAYS } from "./dom.js";
 import { resting } from "./rest.js";
 import { fold, goneStill, needsYou, shipped, spanLabel } from "./day.js";
+import { wheelIntent, zoomFactor } from "./gesture.js";
+import { wheelPixels } from "../zoom.js";
 
 const MARK = {
   commit: '<svg viewBox="0 0 16 18" aria-hidden="true"><circle cx="8" cy="9" r="3.2" fill="#f3ead7" stroke="#0e0c0a"/></svg>',
@@ -1451,6 +1453,7 @@ function setView(t0, t1, keepRange) {
   if (t0 < lo) { t0 = lo; t1 = lo + span; }
   if (t1 > hi) { t1 = hi; t0 = hi - span; }
   S.view = { t0, t1 };
+  if (perf) window.__clockView = S.view;
   if (!keepRange) markRange(null);
   S.dirtyTex = S.dirtyOv = true; kick();
 }
@@ -1471,16 +1474,38 @@ function range(r) {
 }
 for (const b of root.querySelectorAll(".ranges button")) b.addEventListener("click", () => range(b.dataset.range));
 
+// Cooperative gestures (gesture.js): a plain wheel scrolls the page, so the
+// clock never zooms by surprise; Ctrl+wheel and a touchpad pinch zoom.
 plot.addEventListener("wheel", (e) => {
+  const intent = wheelIntent(e);
+  if (intent === "scroll") { zoomHint(e.offsetY); return; }
   e.preventDefault();
-  const x = e.offsetX;
-  const px = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
-  if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-    const d = (e.shiftKey ? e.deltaY || e.deltaX : e.deltaX) * px;
-    const k = (S.view.t1 - S.view.t0) / L.plotW;
-    setView(S.view.t0 + d * k, S.view.t1 + d * k);
-  } else zoomAt(Math.exp(e.deltaY * px * .0016), x);
+  if (intent === "zoom") { zoomAt(zoomFactor(e.deltaY, e.deltaMode), e.offsetX); return; }
+  const d = wheelPixels(e.shiftKey ? e.deltaY || e.deltaX : e.deltaX, e.deltaMode);
+  const k = (S.view.t1 - S.view.t0) / L.plotW;
+  setView(S.view.t0 + d * k, S.view.t1 + d * k);
 }, { passive: false });
+
+// "Ctrl + scroll to zoom", the first time a plain wheel crosses the clock in
+// this session: a passing note, never a modal, and still under reduced motion.
+const HINT_KEY = "klepsydra.clockZoomHint";
+const HINT_MS = 2200;
+const zhint = $("#wc-zoomhint");
+let hinted = false;
+try { hinted = sessionStorage.getItem(HINT_KEY) === "1"; } catch { /* storage blocked: once per page */ }
+function zoomHint(y) {
+  if (hinted || !zhint) return;
+  hinted = true;
+  try { sessionStorage.setItem(HINT_KEY, "1"); } catch { /* once per page */ }
+  zhint.style.left = L.labelW + L.plotW / 2 + "px";
+  zhint.style.top = clamp(y, 24, Math.max(24, L.H - 24)) + "px";
+  zhint.hidden = false;
+  requestAnimationFrame(() => zhint.classList.add("is-on"));
+  setTimeout(() => {
+    zhint.classList.remove("is-on");
+    setTimeout(() => { zhint.hidden = true; }, reduceMQ.matches ? 0 : 300);
+  }, HINT_MS);
+}
 
 const pointers = new Map();
 let drag = null;

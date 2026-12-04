@@ -5323,6 +5323,76 @@ def theme_retry_waits_before_loading(wall):
         page.close()
 
 
+def water_clock_wheel(wall):
+    """Today's wheel (#699): a plain wheel over the clock scrolls the page and
+    leaves the zoom alone, and the first one shows "Ctrl + scroll to zoom" once
+    a session; Ctrl+wheel zooms the clock and not the page; Shift+wheel and a
+    sideways wheel pan it and leave the page where it is."""
+    page = wall.open(1920, 800, 16, query="&perf")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    state = """() => ({ y: scrollY, day: document.querySelector('#water-clock .ranges button[data-range="day"]').getAttribute('aria-pressed'),
+      hint: !document.getElementById('wc-zoomhint').hidden, w: innerWidth, dpr: devicePixelRatio,
+      scroll: document.scrollingElement.scrollHeight - innerHeight })"""
+    box = page.locator("#wc-plot").bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, 300)
+    before = page.evaluate(state)
+    page.mouse.wheel(0, 300)
+    # Headless Chromium scrolls on its compositor, a beat after the event.
+    try:
+        page.wait_for_function("scrollY > 0", timeout=3000)
+    except PlaywrightTimeout:
+        pass
+    plain = page.evaluate(state)
+    wall.check(before["scroll"] > 0 and plain["y"] > before["y"], "a plain wheel over the clock scrolls the page", [before, plain])
+    wall.check(plain["day"] == "true", "a plain wheel leaves the zoom at the whole day", plain)
+    wall.check(plain["hint"] and "Ctrl" in page.locator("#wc-zoomhint").inner_text(), "the first plain wheel shows Ctrl + scroll to zoom", plain)
+    page.wait_for_timeout(2800)
+    wall.check(not page.evaluate(state)["hint"], "the hint goes by itself", None)
+    page.mouse.wheel(0, -300)
+    page.wait_for_function("scrollY === 0", timeout=3000)
+    page.wait_for_timeout(SETTLE_MS)
+    wall.check(not page.evaluate(state)["hint"], "and does not come back that session", None)
+    box = page.locator("#wc-plot").bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + 200)
+    y0 = page.evaluate("scrollY")
+    # What the page itself sees of a Ctrl+wheel: the clock took it (Chromium
+    # zooms the page on an unprevented one; headless only skips the zoom).
+    page.evaluate("window.__ctrlWheels = []; addEventListener('wheel', (e) => e.ctrlKey && __ctrlWheels.push(e.defaultPrevented))")
+    page.keyboard.down("Control")
+    page.mouse.wheel(0, -300)
+    page.keyboard.up("Control")
+    page.wait_for_timeout(1000)  # long enough for a scroll the clock failed to stop
+    ctrl = page.evaluate(state)
+    wall.check(ctrl["day"] == "false" and ctrl["y"] == y0, "Ctrl+wheel zooms the clock and the page stays put", [y0, ctrl])
+    taken = page.evaluate("__ctrlWheels")
+    wall.check(taken and all(taken) and ctrl["w"] == before["w"] and ctrl["dpr"] == before["dpr"], "Ctrl+wheel over the clock is the clock's: the page never gets it to zoom", [taken, ctrl])
+    view = "[window.__clockView.t0, window.__clockView.t1, scrollY]"
+    for how, dx, dy, shift in (("Shift+wheel", 0, 200, True), ("a sideways wheel", 200, 0, False)):
+        a = page.evaluate(view)
+        if shift:
+            page.keyboard.down("Shift")
+        page.mouse.wheel(dx, dy)
+        if shift:
+            page.keyboard.up("Shift")
+        page.wait_for_timeout(1000)
+        b = page.evaluate(view)
+        span_a, span_b = a[1] - a[0], b[1] - b[0]
+        wall.check(b[0] > a[0] and abs(span_b - span_a) < 1e-6 * span_a and b[2] == a[2],
+                   f"{how} over the clock pans it later, keeps its span and leaves the page put", [a, b])
+    page.reload()
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    box = page.locator("#wc-plot").bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + 200)
+    page.mouse.wheel(0, 300)
+    page.wait_for_timeout(SETTLE_MS)
+    wall.check(not page.evaluate(state)["hint"], "once a session: a reload in the same tab shows no hint", None)
+    page.close()
+
+
 def water_clock(wall):
     """Today (#656): T opens the water clock and Esc leaves it; the canvas, the
     sources and the pool paint from the demo day; the pool is amber with the
@@ -6247,6 +6317,7 @@ def main() -> int:
             living_backdrop_and_arrival_motifs,
             amber_door_sidepanel,
             water_clock,
+            water_clock_wheel,
         )
         for case in cases:
             if not only or case.__name__ in only:
