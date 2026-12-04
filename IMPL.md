@@ -38,14 +38,22 @@
   against wall.css's tall --fig in the slot test), else `-idle-1x.webm`; a hidden loop keeps its
   copy. Case `hero_loop_by_size` (1x: both 1x; 1.5x: tall 2x, short 1x).
 
+## Done (26e7cc5, round 3)
+- /code-review medium + fresh Opus reader. Fixed: a copy swap paused the loop (pointLoop: setLoop
+  then watch, the one path for paint and size); any hero waking re-runs Auto (key = awake loop
+  card ids); size from offsetHeight (no arrival scale); portraitMoves -> refillPortrait's guard
+  (a gone card threw); 500 px on the content box; a display-scale change re-sizes loops; dead
+  import and probe memo gone; off-screen check waits. Each new browser case mutation-checked.
+- Full suites on 70ecb2b: wall 547/13, phone 101/5; all 18 also fail on main (run 12-04).
+- CI green on 26e7cc5.
+
 ## Next
-1. Round 3 (fresh Opus reader, dispatched on 70ecb2b) + /code-review medium; fix to clean (cap 5).
-2. Full wall + phone suites (running on 70ecb2b; logs in the session scratchpad).
-3. Perf A/B: `KLEPSYDRA_STAGE=klepsydra-build-hero388` build vs installed main, measure.ps1
-   (refresh run-4 first: fixture.py 4 + Heph `orchestrator: true`); numbers into the PR body.
-4. Deferred (PR body): lane-head padding literals 112/206/172 -> one `--hero` variable.
-5. Push, CI green, merge, build + install, live shot + recording at 1920 into
-   fleet-briefing/shots/2026-12-03 + README line, report to the orchestrator.
+1. Perf A/B (ab.sh in the session scratchpad; per-run timeout; keep runs whose state shows the
+   loop playing). 12-03 21:46 run hung: probe.mjs `video` waits on a paused loop (window covered).
+2. PR body from scratchpad pr730.md with the numbers; round 4 fresh reader; merge on clean.
+3. Build + install main, live shot + recording at 1920 into fleet-briefing/shots/2026-12-04,
+   README line, report to the orchestrator.
+4. Deferred (PR body): lane-head padding variable; portrait sources kept after reduced motion.
 
 ## Verify
 - `node --test src/*.test.js`, `npm run -s lint`, `uvx ruff check scripts/`
