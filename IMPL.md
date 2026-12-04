@@ -1,7 +1,16 @@
-# IMPL: klepsydra main
+# IMPL: feat/678-day-identity (PR 3 of the #699 worker)
 
-No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
-start from that file in the branch's worktree.
+Slice (#678): every session keeps who it was all day. The app's watcher writes
+`history/wall-<UTC date>.jsonl` (src-tauri/fleet/src/who.rs): name (heartbeat's, else file's),
+face (shown cast voice, else pick; an orchestrator its chosen face), engine, repo, branch, pane,
+orch. A line when a session first shows or changes, again each UTC day; an ended session keeps
+its live identity; a file the wall no longer shows is named once from file + heartbeat.
+history.rs reads the newest per session into `sessions[sid].who`; day.js fleetDay uses it for a
+session gone from the snapshot (wall.js `wornFace` resolves the face in the worn theme).
+Done: code, Rust tests (who::, history::), JS sweep, demo day gains two log-only sessions, live
+on the real 12-04 day (31 nameless runs -> each session's river; Athena 8b2694c3 named).
+Next: PR, review, merge. Then PR4 (#740) on top of PR2 + PR3.
+Verify: cd src-tauri && cargo test -q -p klepsydra-fleet who:: history::; node --test src/fleet-day.test.js
 
 ## Last landed (12-04)
 - #699 part 2 (#760): Today fits one screen on the desktop: one 56 px strip (pool, figures that
