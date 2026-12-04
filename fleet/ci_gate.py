@@ -54,7 +54,7 @@ RED = {"failure", "timed_out", "startup_failure"}
 CLASSES = {"tests", "lint", "format", "types", "shellcheck", "mutation", "bench", "build", "docs", "security"}
 MARK = "# fleet ci-gate (klepsydra#739)"
 TOP_KEYS = {"base", "setup_uses", "skip_workflows", "check", "skip"}
-CHECK_KEYS = {"id", "class", "ci", "paths", "run", "heavy", "requires"}
+CHECK_KEYS = {"id", "class", "ci", "paths", "run", "heavy", "requires", "cache"}
 SKIP_KEYS = {"ci", "why"}
 
 
@@ -146,6 +146,8 @@ def load_manifest(top, text=None):
         ids.add(c["id"])
         if c["class"] not in CLASSES:
             raise GateError(f"{MANIFEST}: check {c['id']!r} has class {c['class']!r}; known: {sorted(CLASSES)}")
+        if not isinstance(c.get("cache", True), bool) or not isinstance(c.get("heavy", False), bool):
+            raise GateError(f"{MANIFEST}: check {c['id']!r}: cache and heavy are true or false")
         if "{files}" in c["run"] and not c.get("paths"):
             raise GateError(f"{MANIFEST}: check {c['id']!r} runs on {{files}} but names no paths")
         if not all(isinstance(x, str) and x for x in c["ci"] + c.get("paths", []) + c.get("requires", [])):
@@ -393,7 +395,7 @@ def cmd_run(args):
             results.append({**row, "status": "not reached"})
             continue
         key = check_key(top, tree, c, files)
-        if use_cache and (sd / "checks" / key).exists():
+        if use_cache and c.get("cache", True) and (sd / "checks" / key).exists():
             print(f"── [{n}/{len(m['check'])}] {c['id']} ({c['class']}): passed before on these files")
             results.append({**row, "status": "cached"})
             continue
@@ -404,7 +406,8 @@ def cmd_run(args):
         rc = run_check(top, c, base, tree, files, changed, logpath)
         row |= {"rc": rc, "secs": round(time.monotonic() - t0, 1), "log": str(logpath)}
         if rc == 0:
-            passed_keys.append(key)
+            if c.get("cache", True):
+                passed_keys.append(key)
             results.append({**row, "status": "passed"})
         else:
             results.append({**row, "status": "failed"})

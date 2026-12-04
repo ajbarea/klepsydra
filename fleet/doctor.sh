@@ -1090,6 +1090,8 @@ fi
 # fleet install put it in; fleet ci-gate ensure ROOT does it by hand).
 if gate_out=$(timeout 30 python3 -I "$here/ci_gate.py" doctor "${FLEET_DIR:-$HOME/ajsoftworks}" 2>&1); then
   report ok "ci gate hook" "$(tail -n 1 <<<"$gate_out")"
+elif (( $? == 124 )); then
+  report warn "ci gate hook" "the sweep of the repos under ${FLEET_DIR:-$HOME/ajsoftworks} took over 30 s and was stopped; run fleet ci-gate doctor"
 else
   gate_bad=$(grep -vc '^ci-gate hook:' <<<"$gate_out")
   report warn "ci gate hook" "$(tail -n 1 <<<"$gate_out"): $(head -n 3 <<<"$gate_out" | tr '\n' ' ')(run fleet ci-gate ensure, or fleet ci-gate doctor for the full list)" count="$gate_bad"

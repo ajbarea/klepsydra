@@ -294,7 +294,7 @@ class Gate(unittest.TestCase):
         (self.repo / "src/late.txt").unlink()
         out = self.gate("run", check=False).stdout
         self.assertIn("unit (tests): bash check.sh", out)
-        self.assertNotIn("passed before", out)
+        self.assertNotIn("passed before on these files", out)
 
     def test_checks_see_every_changed_file_deletions_included(self):
         m = MANIFEST + textwrap.dedent("""
@@ -859,21 +859,38 @@ class Gate(unittest.TestCase):
             hook.write_text(hook.read_text().split("\ngate=", 1)[0] + "\n" + line + "\n")
             self.assertIn("which is gone", self.doctor_problem(self.repo) or "")
 
-    def test_keryx_check_runs_on_a_fresh_clone_of_main(self):
-        k = self.tmp / "keryx.git"
+    def test_keryx_check_runs_on_a_fresh_clone_of_the_default_branch(self):
         work = self.tmp / "keryx-work"
-        sh("git", "init", "-q", "-b", "main", str(work), env=self.env)
+        sh("git", "init", "-q", "-b", "trunk", str(work), env=self.env)
         (work / "src").mkdir()
-        (work / "src/marker").write_text("main\n")
-        sh("git", "add", "-A", cwd=work, env=self.env)
-        sh("git", "commit", "-qm", "m", cwd=work, env=self.env)
+        for branch, mark in (("trunk", "default"), ("other", "other")):
+            sh("git", "checkout", "-q", "-B", branch, cwd=work, env=self.env)
+            (work / "src/marker").write_text(mark + "\n")
+            sh("git", "add", "-A", cwd=work, env=self.env)
+            sh("git", "commit", "-qm", mark, cwd=work, env=self.env)
+        sh("git", "checkout", "-q", "trunk", cwd=work, env=self.env)
+        k = self.tmp / "keryx.git"
         sh("git", "clone", "-q", "--bare", str(work), str(k), env=self.env)
-        env = {**self.env, "KERYX_URL": str(k), "KERYX_CHECK": 'test "$(cat "$KERYX_SRC/marker")" = main && echo "$KERYX_SRC" > "$HOME/ksrc"'}
-        p = sh("bash", str(HERE.parent / "scripts/ci-gate-keryx.sh"), env=env, check=False)
+        tree = self.tmp / "ktree"
+        (tree / "scripts").mkdir(parents=True)
+        (tree / "hooks").mkdir()
+        shutil.copy2(HERE.parent / "scripts/ci-gate-keryx.sh", tree / "scripts/")
+        (tree / "hooks/test_fleet.sh").write_text('cat "$KERYX_SRC/marker"; echo "$KERYX_SRC" > "$HOME/ksrc"\n')
+        p = sh("bash", str(tree / "scripts/ci-gate-keryx.sh"), env={**self.env, "KERYX_URL": str(k)}, check=False)
         self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout.strip(), "default")
         self.assertFalse(Path((self.tmp / "home/ksrc").read_text().strip()).exists(), "its temp clone is gone")
-        p = sh("bash", str(HERE.parent / "scripts/ci-gate-keryx.sh"), env={**env, "KERYX_URL": str(self.tmp / "none.git")}, check=False)
+        p = sh("bash", str(tree / "scripts/ci-gate-keryx.sh"), env={**self.env, "KERYX_URL": str(self.tmp / "none.git")}, check=False)
         self.assertNotEqual(p.returncode, 0)
+
+    def test_a_check_without_cache_reruns(self):
+        self.write("ci-gate.toml", MANIFEST.replace('run = "bash check.sh"', 'run = "bash check.sh"\ncache = false'))
+        self.commit()
+        self.gate("run")
+        self.commit("other.txt", "o\n")
+        out = self.gate("run").stdout
+        self.assertIn("unit (tests): bash check.sh", out)
+        self.assertNotIn("passed before on these files", out)
 
     def test_install_refuses_a_tracked_hooks_folder(self):
         common = Path(self.git("rev-parse", "--path-format=absolute", "--git-common-dir"))
@@ -927,6 +944,28 @@ def is_gate_hook(path):
 
 
 class Harness(unittest.TestCase):
+    def test_what_the_rust_code_compiles_in_reaches_the_cargo_checks(self):
+        """Every file a Rust source pulls in at compile time (include_str!, include_bytes!) is under
+        the paths of each cargo check, so a change to it runs clippy and the tests."""
+        import fnmatch
+        import re
+        import tomllib
+
+        root = HERE.parent
+        m = tomllib.loads((root / "ci-gate.toml").read_text())
+        cargo = [c for c in m["check"] if c["id"].startswith("cargo-") and c["id"] != "cargo-fmt"]
+        self.assertTrue(cargo)
+        tracked = subprocess.run(["git", "ls-files"], cwd=root, capture_output=True, text=True).stdout.split()
+        found = 0
+        for rs in [t for t in tracked if t.startswith("src-tauri/") and t.endswith(".rs")]:
+            for rel in re.findall(r'include_(?:str|bytes)!\(\s*"([^"]+)"', (root / rs).read_text()):
+                target = os.path.relpath(os.path.normpath(os.path.join(root, os.path.dirname(rs), rel)), root)
+                found += 1
+                for c in cargo:
+                    hit = any(fnmatch.fnmatch(target, p.replace("**", "*")) for p in c["paths"])
+                    self.assertTrue(hit, f"{rs} compiles in {target}, outside {c['id']}'s paths")
+        self.assertGreater(found, 0)
+
     def test_bash_and_python_read_refs_alike(self):
         """Differential: generated pre-push lines in git's format through the hook's bash reader
         and parse_refs, which must agree on every (local sha, remote ref)."""
@@ -980,7 +1019,7 @@ MUTANTS = [
     ("parity unnamed", '        out.append(f"CI runs {key!r}', '        pass  # (f"CI runs {key!r}'),
     ("parity stale", "        if key not in steps:", "        if False:"),
     ("unreached", '        if not reached or ("{files}"', '        if ("{files}"'),
-    ("cache", "        if use_cache and (sd", "        if False and (sd"),
+    ("cache", 'if use_cache and c.get("cache", True) and (sd', "if False and (sd"),
     ("requires", "    if missing:\n        msg", "    if False:\n        msg"),
     ("keep repo hook", "and not is_ours(target):\n        # Never moved", "and False:\n        # Never moved"),
     ("untracked", "    if untracked:\n        listed", "    if False:\n        listed"),
@@ -989,6 +1028,7 @@ MUTANTS = [
     ("doctor gone gate", "    if not gate or not Path(gate).is_file():", "    if not gate:"),
     ("doctor whole file", "    if text != hook_text(gate):", "    if False:"),
     ("env strip", 'if k not in ("BASH_ENV", "ENV")}', "if True}"),
+    ("no cache", 'if use_cache and c.get("cache", True) and (sd', "if use_cache and (sd"),
     ("cache before verdict", "            passed_keys.append(key)", '            passed_keys.append(key)\n            write_atomic(sd / "checks" / key, tree + "\\n")'),
     ("changed list", '"CI_GATE_CHANGED": "\\n".join(changed)', '"CI_GATE_CHANGED": "\\n".join(files)'),
     ("stale run", "and age_min(r) < STALE_MIN]", "]"),

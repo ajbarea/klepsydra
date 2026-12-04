@@ -6184,11 +6184,15 @@ wr() {
 mkdir -m 700 "$work/wr-own"
 check "#517: unset XDG_RUNTIME_DIR: nothing to wait for" "$(wr -u XDG_RUNTIME_DIR)" "0||now"
 check "#517: a folder of ours: no wait, no line" "$(wr XDG_RUNTIME_DIR="$work/wr-own/")" "0||now"
-( sleep 0.4; mkdir -m 700 "$work/wr-late" ) &
+( sleep 0.4; mkdir -m 700 "$work/wr-late"; printf '%s' "$EPOCHREALTIME" >"$work/wr-late.at" ) &
 out=$(wr XDG_RUNTIME_DIR="$work/wr-late" FLEET_RUNTIME_WAIT=5 FLEET_RUNTIME_TICK=0.1)
+wr_end=$EPOCHREALTIME
 wait
 check "#517: a folder made while it waits: one line, then on" "${out%|*}" "0|INFO waiting for the runtime folder before launching dir=$work/wr-late timeout_s=5"
-check "#517: as soon as it comes" "${out##*|}" "now"
+# From the folder's making to the wait's end, not from bash's start: a loaded machine takes
+# longer to source lib.sh, which is no wait at all.
+wr_at=$(cat "$work/wr-late.at")
+check "#517: as soon as it comes" "$(( ${wr_end/./} - ${wr_at/./} < 700000 ? 1 : 0 ))" "1"
 out=$(wr XDG_RUNTIME_DIR="$work/wr-never" FLEET_RUNTIME_WAIT=1 FLEET_RUNTIME_TICK=0.1)
 check "#517: never made: gives up at its timeout with a warning" "$out" \
   "1|INFO waiting for the runtime folder before launching dir=$work/wr-never timeout_s=1;WARN the runtime folder did not appear; launching anyway dir=$work/wr-never timeout_s=1|1-3s"

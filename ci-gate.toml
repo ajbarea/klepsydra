@@ -4,7 +4,12 @@
 # `python3 -I fleet/ci_gate.py parity` (a CI step, and the gate's first act) fails otherwise.
 # A check's run is bash in the repo's top; {files} is the changed files under its paths that
 # still exist; CI_GATE_CHANGED holds every changed file, deletions included, one a line.
-# heavy = true runs it through fleet heavy unless the caller holds a slot (FLEET_HEAVY_HELD=1).
+# heavy = true runs it through fleet heavy unless the caller holds a slot (FLEET_HEAVY_HELD=1);
+# cache = false reruns it every time (it reads something outside the tree).
+# Checks that start no tmux server and take no slot run on any change (paths "**"): the tests
+# read files all over the repo (README's settings blocks, tauri.conf.json, the Rust sources).
+# The heavy ones are scoped to the fleet's folders; test_ci_gate.py sweeps what the Rust code
+# compiles in (include_str!).
 # Cheap checks first: every check runs even when one fails, so one run names every failure.
 base = "origin/main"
 setup_uses = ["actions/checkout", "actions/setup-node", "Swatinem/rust-cache", "dependabot/fetch-metadata"]
@@ -31,7 +36,7 @@ requires = ["uvx"]
 id = "shellcheck"
 class = "shellcheck"
 ci = ["ci.yml/test/Shell lint"]
-paths = ["hooks/*.sh", "statusline/*.sh", "scripts/*.sh", "fleet/*.sh", "fleet/fleet", ".shellcheckrc"]
+paths = ["hooks/*.sh", "statusline/*.sh", "scripts/*.sh", "fleet/*.sh", "fleet/fleet", "**/.shellcheckrc", "Makefile"]
 # CI's own command once any shell file changes: a sourced file, a deletion or .shellcheckrc
 # reaches files the change never touched. It takes a heavy slot itself.
 run = "make --no-print-directory shellcheck"
@@ -57,7 +62,7 @@ requires = ["cargo"]
 id = "node-unit"
 class = "tests"
 ci = ["ci.yml/test/Unit tests (ramp, countdown, reading age, multi-account rows)"]
-paths = ["src/**", "package.json"]
+paths = ["**"]
 run = "node --test src/*.test.js"
 requires = ["node"]
 
@@ -65,21 +70,22 @@ requires = ["node"]
 id = "statusline"
 class = "tests"
 ci = ["ci.yml/test/statusLine hook tests"]
-paths = ["statusline/**", "hooks/klepsydra-fleet.sh", "src/gauge.js"]
+paths = ["**"]
 run = "bash statusline/test_statusline.sh"
 
 [[check]]
 id = "hook-fleet"
 class = "tests"
 ci = ["ci.yml/test/Fleet hook tests"]
-paths = ["hooks/klepsydra-fleet.sh", "hooks/klepsydra-launch.sh", "hooks/test_fleet.sh", "hooks/fixtures/**", "fleet/lib.sh", "src/fleet/**", "src/keryx/**", "statusline/klepsydra-statusline.sh"]
+paths = ["**"]
 run = "bash scripts/ci-gate-keryx.sh"
+cache = false  # it reads keryx main, which changes outside this tree
 
 [[check]]
 id = "forks"
 class = "tests"
 ci = ["ci.yml/test/Fork budget tests"]
-paths = ["fleet/test_forks_*.sh", "fleet/lib.sh", "fleet/resume-at-reset.sh", "fleet/watch-panes.sh", "fleet/close.sh", "fleet/fixtures/**", "hooks/klepsydra-fleet.sh", "Makefile"]
+paths = ["**"]
 run = "make --no-print-directory test-forks"
 requires = ["strace", "mawk"]
 
@@ -87,21 +93,21 @@ requires = ["strace", "mawk"]
 id = "wrapup"
 class = "tests"
 ci = ["ci.yml/test/Wrap-up hook tests"]
-paths = ["hooks/klepsydra-wrapup.*", "hooks/test_wrapup.sh", "hooks/klepsydra-fleet.sh", "fleet/lib.sh", "src/fleet/wrapup.js"]
+paths = ["**"]
 run = "bash hooks/test_wrapup.sh"
 
 [[check]]
 id = "browser"
 class = "tests"
 ci = ["ci.yml/test/Browser closer tests"]
-paths = ["hooks/klepsydra-browser.sh", "hooks/test_browser.sh", "hooks/klepsydra-fleet.sh", "fleet/lib.sh"]
+paths = ["**"]
 run = "bash hooks/test_browser.sh"
 
 [[check]]
 id = "launch"
 class = "tests"
 ci = ["ci.yml/test/Launcher tests"]
-paths = ["hooks/klepsydra-launch.sh", "hooks/klepsydra-pane-died.sh", "hooks/klepsydra-tmux.conf", "hooks/klepsydra-agy*.json", "hooks/klepsydra-engine-rules.md", "hooks/test_launch.sh", "hooks/fixtures/**", "fleet/heavy.sh", "Makefile"]
+paths = ["fleet/**", "hooks/**", "scripts/**", "statusline/**", "src/fleet/**", "Makefile", "*.md", ".claude/**"]
 run = "make --no-print-directory test-launch"
 requires = ["tmux"]
 
@@ -109,49 +115,49 @@ requires = ["tmux"]
 id = "delegate"
 class = "tests"
 ci = ["ci.yml/test/Delegate lane tests"]
-paths = ["fleet/delegate.sh", "fleet/engines.sh", "fleet/oom-tool.sh", "fleet/attack_live.sh", "fleet/lib.sh", "fleet/test_delegate.sh", "fleet/fixtures/**", "hooks/klepsydra-agy*.json", "hooks/klepsydra-engine*", "hooks/klepsydra-pr-gate.sh", "fleet/heavy.sh", "Makefile"]
+paths = ["fleet/**", "hooks/**", "scripts/**", "statusline/**", "src/fleet/**", "Makefile", "*.md", ".claude/**"]
 run = "make --no-print-directory test-delegate"
 
 [[check]]
 id = "headless"
 class = "tests"
 ci = ["ci.yml/test/Headless runner tests"]
-paths = ["fleet/headless*", "fleet/doctor.sh", "fleet/fleet", "fleet/heavy.sh", "fleet/launch.sh", "fleet/lib.sh", "fleet/test_headless.sh", "fleet/fixtures/**", "hooks/klepsydra-launch.sh", "Makefile"]
+paths = ["**"]
 run = "make --no-print-directory test-headless"
 
 [[check]]
 id = "accounts"
 class = "tests"
 ci = ["ci.yml/test/Allowance tests"]
-paths = ["fleet/accounts*.sh", "fleet/fleet", "fleet/lib.sh", "fleet/test_accounts.sh", "fleet/fixtures/**", "Makefile"]
+paths = ["**"]
 run = "make --no-print-directory test-accounts"
 
 [[check]]
 id = "review-cap"
 class = "tests"
 ci = ["ci.yml/test/Review cap tests"]
-paths = ["fleet/review-cap.sh", "fleet/review_queue.py", "fleet/prs.sh", "fleet/delegate.sh", "fleet/doctor.sh", "fleet/install.sh", "fleet/fleet", "fleet/lib.sh", "fleet/test_review_cap.sh", "fleet/fixtures/**", "hooks/klepsydra-engine.sh", "hooks/klepsydra-pr-gate.sh", "hooks/klepsydra-review-cap.json", "Makefile"]
+paths = ["**"]
 run = "make --no-print-directory test-review-cap"
 
 [[check]]
 id = "push-guard"
 class = "tests"
 ci = ["ci.yml/test/Push guard tests"]
-paths = ["fleet/push-guard.sh", "fleet/brief-tail.md", "fleet/lib.sh", "fleet/test_push_guard.sh", "hooks/klepsydra-pr-gate.sh", "Makefile"]
+paths = ["**"]
 run = "make --no-print-directory test-push-guard"
 
 [[check]]
 id = "keepalive"
 class = "tests"
 ci = ["ci.yml/test/Keepalive tests"]
-paths = ["fleet/keepalive.sh", "fleet/doctor.sh", "fleet/delegate.sh", "fleet/engines.sh", "fleet/cap.sh", "fleet/recover.sh", "fleet/ci_watch.py", "fleet/lib.sh", "fleet/test_keepalive.sh", "Makefile"]
+paths = ["**"]
 run = "make --no-print-directory test-keepalive"
 
 [[check]]
 id = "cap"
 class = "tests"
 ci = ["ci.yml/test/Worker cap tests"]
-paths = ["fleet/cap.sh", "fleet/doctor.sh", "fleet/fleet", "fleet/fresh-now.sh", "fleet/keepalive.sh", "fleet/launch.sh", "fleet/recover.sh", "fleet/resume-at-reset.sh", "fleet/send.sh", "fleet/lib.sh", "fleet/test_cap.sh", "fleet/tests/**", "fleet/heavy.sh", "Makefile"]
+paths = ["fleet/**", "hooks/**", "scripts/**", "statusline/**", "src/fleet/**", "Makefile", "*.md", ".claude/**"]
 run = "make --no-print-directory test-cap"
 requires = ["tmux"]
 
@@ -159,14 +165,14 @@ requires = ["tmux"]
 id = "heavy-lock"
 class = "tests"
 ci = ["ci.yml/test/Heavy lock release tests"]
-paths = ["fleet/heavy.sh", "fleet/test_heavy_lock.sh", "hooks/klepsydra-fleet.sh", "Makefile"]
+paths = ["fleet/**", "hooks/**", "scripts/**", "statusline/**", "src/fleet/**", "Makefile", "*.md", ".claude/**"]
 run = "make --no-print-directory test-heavy-lock"
 
 [[check]]
 id = "slice"
 class = "tests"
 ci = ["ci.yml/test/Memory slice tests"]
-paths = ["fleet/lib.sh", "fleet/oom-tool.sh", "fleet/test_slice.sh", "fleet/heavy.sh", "Makefile"]
+paths = ["fleet/**", "hooks/**", "scripts/**", "statusline/**", "src/fleet/**", "Makefile", "*.md", ".claude/**"]
 # As CI runs it: a fleet worker's BASH_ENV (oom-tool.sh) would rank every shell the test starts.
 run = "env -u BASH_ENV make --no-print-directory test-slice"
 
@@ -174,14 +180,14 @@ run = "env -u BASH_ENV make --no-print-directory test-slice"
 id = "measure-memory"
 class = "tests"
 ci = ["ci.yml/test/Release memory check tests"]
-paths = ["scripts/measure-memory.sh", "scripts/test_measure_memory.sh"]
+paths = ["**"]
 run = "bash scripts/test_measure_memory.sh"
 
 [[check]]
 id = "build-windows"
 class = "tests"
 ci = ["ci.yml/test/Windows build stage check tests"]
-paths = ["scripts/build-windows.sh", "scripts/test_build_windows.sh"]
+paths = ["**"]
 run = "bash scripts/test_build_windows.sh"
 requires = ["pwsh"]  # its PowerShell cases skip without it, and CI runs them
 
@@ -189,56 +195,56 @@ requires = ["pwsh"]  # its PowerShell cases skip without it, and CI runs them
 id = "split-suite"
 class = "tests"
 ci = ["ci.yml/test/Fleet suite split tests"]
-paths = ["scripts/split*", "scripts/test_split_fleet_suite.py", "fleet/test_fleet.sh", "fleet/tests/**", "fleet/lib.sh", "fleet/launch.sh", "fleet/headless-rules.md"]
+paths = ["**"]
 run = "python3 -I scripts/test_split_fleet_suite.py"
 
 [[check]]
 id = "needs-scrub"
 class = "tests"
 ci = ["ci.yml/test/Needs you scrub tests"]
-paths = ["scripts/needs_scrub.py", "scripts/test_needs_scrub.py"]
+paths = ["**"]
 run = "python3 -I scripts/test_needs_scrub.py"
 
 [[check]]
 id = "perf-fixture"
 class = "tests"
 ci = ["ci.yml/test/Perf fixture tests"]
-paths = ["scripts/perf/**"]
+paths = ["**"]
 run = "python3 -I scripts/perf/test_fixture.py"
 
 [[check]]
 id = "ci-watch"
 class = "tests"
 ci = ["ci.yml/test/CI watch tests"]
-paths = ["fleet/ci_watch.py", "fleet/test_ci_watch.py"]
+paths = ["**"]
 run = "python3 -I fleet/test_ci_watch.py"
 
 [[check]]
 id = "prune-shots"
 class = "tests"
 ci = ["ci.yml/test/Screenshot prune tests"]
-paths = ["fleet/prune_shots.py", "fleet/test_prune_shots.py"]
+paths = ["**"]
 run = "python3 -I fleet/test_prune_shots.py"
 
 [[check]]
 id = "ci-gate"
 class = "tests"
 ci = ["ci.yml/test/CI gate tests"]
-paths = ["fleet/ci_gate.py", "fleet/test_ci_gate.py", "ci-gate.toml"]
+paths = ["**"]
 run = "python3 -I fleet/test_ci_gate.py"
 
 [[check]]
 id = "sync-mirror"
 class = "tests"
 ci = ["ci.yml/test/Briefing mirror refusal tests"]
-paths = ["fleet/sync-briefing.sh", "fleet/test_sync_mirror.sh", "fleet/lib.sh"]
+paths = ["**"]
 run = "bash fleet/test_sync_mirror.sh"
 
 [[check]]
 id = "shellcheck-runner"
 class = "tests"
 ci = ["ci.yml/test/Shell lint runner tests"]
-paths = ["scripts/shellcheck.sh", "scripts/test_shellcheck.sh"]
+paths = ["**"]
 run = "bash scripts/test_shellcheck.sh"
 
 [[check]]
@@ -255,7 +261,7 @@ requires = ["tmux", "jq"]
 id = "cargo-clippy"
 class = "lint"
 ci = ["ci.yml/rust/cargo clippy"]
-paths = ["src-tauri/**"]
+paths = ["src-tauri/**", "src/**", "fleet/voices.sh", "hooks/klepsydra-launch.sh"]
 run = "cd src-tauri && cargo clippy --workspace --all-targets -- -D warnings"
 heavy = true
 requires = ["cargo"]
@@ -264,7 +270,7 @@ requires = ["cargo"]
 id = "cargo-test"
 class = "tests"
 ci = ["ci.yml/rust/cargo test"]
-paths = ["src-tauri/**"]
+paths = ["src-tauri/**", "src/**", "fleet/voices.sh", "hooks/klepsydra-launch.sh"]
 run = "cd src-tauri && cargo test --workspace"
 heavy = true
 requires = ["cargo"]
