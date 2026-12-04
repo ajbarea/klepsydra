@@ -1,43 +1,48 @@
-# IMPL: fix/717-jump-helper (#717)
+# IMPL: klepsydra main
 
-Open terminal hung 15 s ("WSL did not answer") on 11% of clicks (96 of 872): each Jump started a new
-wsl.exe session, which stalls under load (microsoft/WSL#40795, #42006).
+No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
+start from that file in the branch's worktree.
 
-## Slice
-A kept-alive launcher helper per distro: the first Jump starts `wsl.exe ... klepsydra-launch.sh
-serve`; later Jumps go down its stdin (`ID TAB jump SOCKET PANE PID START`). The helper says
-`ID TAB ack` at once, then `ID TAB CODE TAB OUT TAB ERR`. No helper, or no ack in 2 s
-(`HELPER_TAKE_WAIT`): the Jump starts its own wsl.exe in what is left of the 15 s. When a taken
-Jump runs again: see `Helpers::jump_or`. `serve` ends before taking a request once its file changed.
-`keep_helpers` (each snapshot) ends helpers whose distro lists no session with a pane; only a Jump
-starts one, and only the start a slot names (`Slot::Starting(generation)`) may fill it.
-`helper.rs` = protocol over handed pipes (no process code: guards.test.js); `launch.rs` starts it
-via the shared `wsl_command`; `said.rs` = the card-line rule both paths share.
+## Last landed (12-04)
+- #717 (#736): Open terminal goes through a kept-alive launcher helper per distro (`serve` verb;
+  `helper.rs` protocol, `said.rs` card line); no helper or no ack in 2 s falls back to a new
+  wsl.exe within the same 15 s. Measured: idle gaps 6/100 wsl.exe timeouts vs 0 helper; live
+  clicks 0.04-0.06 s vs 0.21 s. Perf harness: C:\Users\ajbar\klepsydra-perf\j717 (measure.ps1,
+  live.ps1, tab.ps1). Watch klepsydra.log for "wsl jump: failed in 15" over the next days.
+- #388 third slice (#730): Heph is his card's hero, head to hips (tall 304 px, Split 256, else a
+  figure's 172), the nameplate beside him; his portrait opens as the whole figure moving (VP9 +
+  H.264, sources only when it may play). `showDensity` decides density on the short hero, then
+  tall when it fits, only on the drawn Agents wall (a room keeps the last decision; `onView`
+  decides before the first frame back). `sizeLoops` + `pointLoop`: the 2x copy only past 380
+  device px (`LOOP_1X_STRETCH`). Perf at 1920: CPU 24.0% vs 23.9%, GPU 17.5% vs 16.3%.
 
-## Done
-- Review rounds 1-3 (code-review medium + Opus readers): guard kept (spec row reversed with
-  evidence), ack, lazy start + retain, stdout/stderr apart, waiter race, reinstall restart, shared
-  wsl_command / launcher_call, non-blocking teardown, generation-tagged starts, stderr drained,
-  start-up warnings let through (5 lines).
-- Tests: 24 helper + 1 said + 3 launch.rs serve tests vs the real launcher (+ helper_distros).
-  25 guard mutants killed across rounds. guards.test.js 51/51. CI windows-latest clippy + tests green on 505280f.
-- Measured (C:\Users\ajbar\klepsydra-perf\j717, measure.ps1, 100 pairs each, pane %999999):
-  load4-head (HEAD protocol, CPU pressure 69%): helper p50 41 / p95 59 ms, ack p95 11 ms;
-  wsl.exe p50 174 / p95 200 ms. load2 (round-1 protocol, Windows cargo build): helper p95 119 ms,
-  wsl.exe p95 1505 ms, 17/100 >1 s. 0 timeouts on either path in every run. sparse3 (round-1
-  protocol, 30-90 s gaps) still running.
-- Live baseline klepsydra.log 10-29..12-04: 872 jumps, 96 timeouts (11.0%), p95 15.05 s.
+## Earlier (12-03)
+- #388 second slice (#729): Heph's smoke rises on behind his nameplate (compose.py no longer
+  clears the clip there; the loop card's band drops its wash; name, epithet and task sit above
+  the loop with a 1 px plate ring). `occlusion.rs` (Chromium's Windows rules, a table of real
+  Windows 11 window styles) tells the wall when it is covered (`CoveredFeed`); `rest.js` rests the
+  idle loops, clock, backdrop and speaking waves while covered or hidden, and the page keeps
+  painting. Final build at 1920: covered 2.3% of a core vs 30.4% shown (main: 17.7% covered).
+  Phone wall: phone.rs serves `.webm` in ranges; Chrome plays the loop, Safari keeps the still.
+  The loop slot test goes through `identity()`.
+- #724 (#727): `transcript()` uses `find -H`, so a session is found through `~/.claude-rit/projects`.
+- #388 first slice (#718, d52971c): Heph's card plays a cut-out idle loop (VP9 alpha) rising out
+  of the card. A loop = `<face>-idle.webm` (480x344), `-idle-1x.webm` (240x172), `-idle.webp` +
+  `"idle": [x, y]` in the theme; made by `scripts/idle/key.py` + `compose.py`.
+- #716 (142fdea): `build-windows.sh` refuses a stage that `rsync --delete` would destroy.
 
 ## Next
-1. Round 4 (fresh Opus reader): no code bugs; minors fixed (5 start-up lines exactly, with a
-   boundary test; a Jump's children get no copy of the answer pipe, with a test that fails on
-   the old launcher in 20 s). Hold: a successful Jump through the helper, live, before merge.
-2. Build the branch (KLEPSYDRA_STAGE=klepsydra-build-k717), install exe + hooks, Open terminal
-   on cards with and without a tab; klepsydra.log must show the helper answered. Then merge,
-   comment on #717. sparse3 (idle 30-90 s gaps): wsl.exe 6/100 timeouts, helper 0.
+- #388 next: shared `onRest` helper with a sweep test; other characters' loops; working and
+  needs-you state loops (new clips: hammer strike, turn to you, Athena and the cast); AJ 12-03:
+  cards in motion by state like the Ledger streams. Deferred from #730: one `--hero` width
+  variable for the lane-head paddings; portrait sources kept after reduced motion turns on.
+- Perf/occlusion harness lives only in C:\Users\ajbar\klepsydra-perf\idle388 (measure.ps1,
+  occlusion.ps1, cover.ps1, probe.mjs, live.ps1): worth harvesting into scripts/perf for #700.
+  Never run it, or `build-windows.sh --check` (Split tests focus windows), during AJ's calls.
+- Cap follow-ups: #709, #706, #707, #708, #711. #657 Dial glance mode; #672, #678, #684.
 
 ## Verify
-- scratch crate (scratchpad ht/crate): lib.rs `#[path]` said.rs + helper.rs, `gen.py` copies the
-  launch.rs serve tests; `cargo test`, `cargo clippy --all-targets -- -D warnings`
-- `node --test src/*.test.js`, `make shellcheck`, `make test-launch` (two one-off load flakes seen:
-  #290 viewer killed, linux Iconic raise), `cd src-tauri && cargo fmt --all --check`
+- `node --test src/*.test.js`, `npm run -s lint`, `uvx ruff check scripts/`
+- `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py idle_loop idle_loop_beside waves_move_again_once_shown`
+- `make test-cap`, `make test-fleet`, `make shellcheck`
+- Full wall suite: 13 known failures on main (empty-state launch notes, stale focus); phone suite 5 (#490, #266, #578)
