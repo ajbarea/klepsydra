@@ -512,13 +512,18 @@ const clock = createClock({
     drawClock(true);
   },
 });
+/** The character a face (a cast voice key from the day log, #678) is in the theme worn now. */
+function wornFace(face, id) {
+  const w = identity({ session_id: id, voice: face }, cast);
+  return { name: w.name, face: w.face, accent: w.accent };
+}
 /** Redraw the clock while it shows: at once when forced, else at most every CLOCK_EVERY_MS. */
 const CLOCK_EVERY_MS = 5000;
 function drawClock(force = false) {
   if (!clock.shown || (!force && Date.now() - clockDrawn < CLOCK_EVERY_MS)) return;
   clockDrawn = Date.now();
   const nowS = Math.floor(clockDrawn / 1000);
-  const fd = fleetDay(dayView, sessions, latest.cards, nowS, null);
+  const fd = fleetDay(dayView, sessions, latest.cards, nowS, null, wornFace);
   // ?at= names a time of the day shown: resolved once that day has arrived.
   if (askedAt !== null && dayView) {
     replay = replayAt(askedAt, fd.window, undefined);

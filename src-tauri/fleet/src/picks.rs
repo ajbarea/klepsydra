@@ -52,7 +52,13 @@ pub const ATHENA_BEFORE: &str = "bf_alice";
 /// The face orchestrator session `v` wears: the one its session chose
 /// (`orchestrator_face`, Athena's old key read as hers), else Hephaestus.
 pub fn orchestrator_face(v: &View) -> &'static str {
-    match v.orchestrator_face.as_deref() {
+    face_chosen(v.orchestrator_face.as_deref())
+}
+
+/// The orchestrator face a session chose (`orchestrator_face`, Athena's old
+/// key read as hers), else Hephaestus.
+pub fn face_chosen(chosen: Option<&str>) -> &'static str {
+    match chosen {
         Some(ATHENA_BEFORE) => ATHENA,
         chosen => ORCHESTRATORS
             .into_iter()

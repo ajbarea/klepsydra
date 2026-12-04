@@ -80,6 +80,7 @@ pub struct Reader {
     last: Option<Snapshot>,
     ledger: Option<Shared>,
     picks: crate::picks::Picks,
+    who: crate::who::Who,
 }
 
 impl Reader {
@@ -101,6 +102,7 @@ impl Reader {
             last: None,
             ledger: None,
             picks: crate::picks::Picks::load(klepsydra_dir),
+            who: crate::who::Who::default(),
         }
     }
 
@@ -205,6 +207,8 @@ impl Reader {
                 });
             }
         }
+        // Who each session is, into the day log, so the water clock keeps it after it leaves the wall.
+        self.who.note(&self.dir, &snap.sessions, &listing.entries, t);
         let started: HashMap<&str, Option<i64>> = listing
             .entries
             .iter()

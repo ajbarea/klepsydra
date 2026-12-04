@@ -21,8 +21,9 @@ pub const DIR: &str = "history";
 pub const WINDOW_S: i64 = 24 * 3600;
 /// The most of one file ever held: the hook stops appending past 16 MiB.
 const MAX_FILE_BYTES: u64 = 24 << 20;
-/// Writers' file name prefixes: the hook's, heavy.sh's (none) and the CI watch's.
-const PREFIXES: [&str; 3] = ["hook-", "", "ci-"];
+/// Writers' file name prefixes: the hook's, heavy.sh's (none), the CI watch's
+/// and the app's own (who each session is, crate::who).
+const PREFIXES: [&str; 4] = ["hook-", "", "ci-", crate::who::PREFIX];
 /// A queued run with no end this old has stopped without a word.
 const QUEUED_MAX_S: i64 = 2 * 3600;
 /// Unchanged files still rebuild the view this often, so old lines fall off.
@@ -77,6 +78,12 @@ enum Rec {
         t: i64,
         id: String,
     },
+    /// Who a session is (crate::who): the latest line for it wins.
+    Who {
+        t: i64,
+        sid: String,
+        who: Map<String, Value>,
+    },
     BranchShip {
         t: i64,
         e: &'static str,
@@ -95,6 +102,7 @@ impl Rec {
             | Rec::Queued { t, .. }
             | Rec::Ran { t, .. }
             | Rec::Left { t, .. }
+            | Rec::Who { t, .. }
             | Rec::BranchShip { t, .. } => *t,
         }
     }
@@ -170,6 +178,11 @@ fn parse(line: &[u8]) -> Option<Rec> {
                 .filter(|r| word(r, 100, "._-"))
                 .map(String::from),
         }),
+        "who" if sid_ok => Some(Rec::Who {
+            t,
+            sid: sid.into(),
+            who: who(&v)?,
+        }),
         "lock" => {
             let id = v["id"].as_str().filter(|i| word(i, 40, "."))?;
             let sid = if sid_ok { sid } else { "" };
@@ -199,6 +212,31 @@ fn parse(line: &[u8]) -> Option<Rec> {
     }
 }
 
+/// A who line's fields, each checked: a name of plain text, a face from the
+/// cast, an engine, repo and branch as words, and two flags. None when the
+/// flags are missing or any field present is malformed.
+fn who(v: &Value) -> Option<Map<String, Value>> {
+    let mut m = Map::new();
+    if let Some(n) = v.get("name") {
+        let n = n.as_str().filter(|n| {
+            !n.is_empty() && n.chars().count() <= crate::who::NAME_CHARS && !n.chars().any(char::is_control)
+        })?;
+        m.insert("name".into(), n.into());
+    }
+    if let Some(f) = v.get("face") {
+        m.insert("face".into(), known(&crate::picks::CAST, f)?.into());
+    }
+    for (k, max, extra) in [("engine", 20, "._-"), ("repo", 100, "._-"), ("branch", 200, "._-/+")] {
+        if let Some(x) = v.get(k) {
+            m.insert(k.into(), x.as_str().filter(|x| word(x, max, extra))?.into());
+        }
+    }
+    for k in ["pane", "orch"] {
+        m.insert(k.into(), v[k].as_bool()?.into());
+    }
+    Some(m)
+}
+
 /// One session's day: its states, long tool calls and changes shipped.
 type Lanes = (Vec<Value>, Vec<Value>, Vec<Value>);
 
@@ -212,7 +250,7 @@ struct Read {
 
 /// The UTC date of `t`, as the writers name their files (`date -u +%F`):
 /// days since the epoch to a civil date, by Howard Hinnant's algorithm.
-fn utc_day(t: i64) -> Option<String> {
+pub fn utc_day(t: i64) -> Option<String> {
     if t < 0 {
         return None;
     }
@@ -324,6 +362,7 @@ impl Follower {
         let mut shipped: HashSet<(&str, &str, &str)> = HashSet::new();
         // A PR opens and merges once; a red run may recur on one PR.
         let mut moved: HashSet<(&str, &str, u64)> = HashSet::new();
+        let mut whos: HashMap<&str, &Map<String, Value>> = HashMap::new();
         for r in &all {
             match r {
                 Rec::State { t, sid, s } => {
@@ -361,6 +400,10 @@ impl Follower {
                         .2
                         .push(json!([t, e, sha, repo]));
                     last_seen.insert(sid, *t);
+                }
+                // Sorted by time, so the newest line names it.
+                Rec::Who { sid, who, .. } => {
+                    whos.insert(sid, who);
                 }
                 // A run that left the line is no longer queued.
                 Rec::Left { id, .. } => {
@@ -433,10 +476,11 @@ impl Follower {
                     v.drain(..v.len() - MAX_PER_SESSION);
                 }
             }
-            out.insert(
-                sid.into(),
-                json!({ "states": states, "tools": tools, "ships": ships }),
-            );
+            let mut lane = json!({ "states": states, "tools": tools, "ships": ships });
+            if let Some(w) = whos.get(sid) {
+                lane["who"] = Value::Object((*w).clone());
+            }
+            out.insert(sid.into(), lane);
         }
         for v in [&mut runs, &mut branch_ships] {
             if v.len() > MAX_RUNS {
@@ -511,6 +555,40 @@ mod tests {
 
     fn state(t: i64, sid: &str, s: &str) -> String {
         format!("{{\"v\":1,\"t\":{t},\"sid\":\"{sid}\",\"k\":\"state\",\"s\":\"{s}\"}}\n")
+    }
+
+    #[test]
+    fn the_apps_who_lines_name_each_session_and_the_newest_wins() {
+        let (d, h) = folder();
+        let hook = h.join("hook-2026-12-01.jsonl");
+        append(&hook, &state(NOW - 7200, A, "working"));
+        append(&hook, &state(NOW - 3600, A, "ended"));
+        append(&hook, &state(NOW - 600, B, "working"));
+        let wall = h.join("wall-2026-12-01.jsonl");
+        let who = |t: i64, sid: &str, rest: &str| format!("{{\"v\":1,\"t\":{t},\"sid\":\"{sid}\",\"k\":\"who\",{rest}}}\n");
+        append(&wall, &who(NOW - 7200, A, r#""name":"old","face":"af_heart","pane":true,"orch":false"#));
+        append(&wall, &who(NOW - 7100, A, r#""name":"Athena shift","face":"bf_emma","engine":"claude","repo":"fleet-briefing","branch":"main","pane":true,"orch":true"#));
+        // Malformed lines are dropped whole: a face outside the cast, a control
+        // character in a name, a missing flag, a repo that is not a word.
+        append(&wall, &who(NOW - 7000, A, r#""face":"zz_nobody","pane":true,"orch":true"#));
+        append(&wall, &who(NOW - 7000, A, r#""name":"a\u0007b","pane":true,"orch":true"#));
+        append(&wall, &who(NOW - 7000, A, r#""name":"no flags""#));
+        append(&wall, &who(NOW - 7000, A, r#""repo":"../etc","pane":true,"orch":true"#));
+        // A who line alone opens no river.
+        let c = "33333333-4444-4555-8666-777777777777";
+        append(&wall, &who(NOW - 500, c, r#""name":"never ran","pane":true,"orch":false"#));
+        let mut f = Follower::default();
+        let v = f.step(d.path(), NOW).unwrap();
+        assert_eq!(
+            v["sessions"][A]["who"],
+            json!({ "name": "Athena shift", "face": "bf_emma", "engine": "claude", "repo": "fleet-briefing", "branch": "main", "pane": true, "orch": true })
+        );
+        assert!(v["sessions"][B].get("who").is_none(), "no line, no identity");
+        assert!(v["sessions"].get(c).is_none());
+        // A newer line, read on the next step, wins.
+        append(&wall, &who(NOW - 300, A, r#""name":"renamed","face":"bf_emma","pane":true,"orch":true"#));
+        let v = f.step(d.path(), NOW + 1).unwrap();
+        assert_eq!(v["sessions"][A]["who"]["name"], "renamed");
     }
 
     #[test]

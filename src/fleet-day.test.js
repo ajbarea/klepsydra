@@ -345,3 +345,47 @@ test("the sample day moves up to now with every time in it, as the sample fleet 
   const b = fleetDay(s, [], [], NOW + by, TZ);
   assert.deepEqual(b.agents.map((x) => x.segments.map((g) => g.start - by)), a.agents.map((x) => x.segments.map((g) => g.start)));
 });
+
+test("a session gone from the snapshot keeps its river, character and title from the day log (#678)", () => {
+  // The same session, in the snapshot and then known only by the day log's who line.
+  const faceOf = (face, id) => ({ name: face === "bf_emma" ? "Athena" : "Other", face: `fleet/faces/kourai/${face}-96.webp`, accent: "#7A8B3C", id });
+  const who = { name: "Orchestrator: overnight queue", face: "bf_emma", engine: "claude", repo: "fleet-briefing", branch: "main", pane: true, orch: true };
+  const shape = (a) => ({ role: a.role, character: a.character, portrait: a.portrait, accent: a.accent, title: a.title, engine: a.engine, repo: a.repo, branch: a.branch, orchestrator: a.orchestrator });
+  for (const [hook, card] of [["working", "working"], ["needs_you", "needs_you"], ["done", "done"], ["error", "error"], ["ended", "ended"], ["new", "working"]]) {
+    const day = { v: 1, start: NOW - 86400, end: NOW, sessions: { [A]: { states: [[NOW - 7200, "working"], [NOW - 600, hook]], tools: [], ships: [], who } } };
+    const live = fleetDay(
+      day,
+      [{ session_id: A, status: card, status_at: NOW - 600, name: who.name, tmux: { pane: "%7" }, orchestrator: true, engine: "claude", where: { repo: "fleet-briefing", branch: "main" } }],
+      [{ id: A, ...faceOf("bf_emma", A), session: who.name, jump: null }],
+      NOW, TZ, faceOf,
+    ).agents.find((x) => x.id === A);
+    const gone = fleetDay(day, [], [], NOW, TZ, faceOf).agents.find((x) => x.id === A);
+    assert.deepEqual(shape(gone), shape(live), `${hook}: the same river either way`);
+    assert.equal(gone.role, "agent");
+    assert.equal(gone.character, "Athena", "the face it wore then, from the day log");
+    assert.equal(gone.orchestrator, true);
+  }
+});
+
+test("a day-log identity: a headless job stays a run, a face it never had stays unknown, and the snapshot wins", () => {
+  const faceOf = (face) => ({ name: face, face: `${face}.webp`, accent: "#000000" });
+  const day = {
+    v: 1, start: NOW - 86400, end: NOW,
+    sessions: {
+      [A]: { states: [[NOW - 7200, "working"], [NOW - 3600, "ended"]], tools: [], ships: [], who: { engine: "claude", repo: "techne", pane: false, orch: false } },
+      [B]: { states: [[NOW - 7200, "working"]], tools: [], ships: [], who: { name: "logged name", face: "bf_emma", pane: true, orch: true } },
+    },
+  };
+  const fd = fleetDay(day, [{ session_id: B, status: "working", status_at: NOW - 7200, name: "live name", tmux: { pane: "%1" } }], [{ id: B, name: "Argos", session: "live name", face: "argos.webp", accent: "#CC79A7" }], NOW, TZ, faceOf);
+  const job = fd.agents.find((x) => x.id === A), b = fd.agents.find((x) => x.id === B);
+  assert.equal(job.role, "run");
+  assert.equal(job.character, null);
+  assert.equal(job.repo, "techne");
+  assert.equal(b.character, "Argos", "a session still on the wall is the wall's card");
+  assert.equal(b.title, "live name");
+  assert.equal(b.orchestrator, false, "the snapshot's flag, not the log's");
+  // Without a resolver (an older caller), the day log still names the river.
+  const bare = fleetDay(day, [], [], NOW, TZ).agents.find((x) => x.id === B);
+  assert.equal(bare.title, "logged name");
+  assert.equal(bare.role, "agent");
+});

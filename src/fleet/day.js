@@ -62,7 +62,7 @@ function segmentsOf(lanes, start, end) {
  * keyed by id). Every session the window reaches becomes an agent in the
  * fleet-day schema the mockups were drawn from (docs/mockups/2026-12-01-water-clock/data/README.md).
  */
-export function fleetDay(day, sessions, cards, now, tz) {
+export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
   const end = now;
   const start = end - 24 * 3600;
   const cardOf = new Map(cards.map((c) => [c.id, c]));
@@ -81,8 +81,11 @@ export function fleetDay(day, sessions, cards, now, tz) {
   const queuedOf = new Map((day?.lock?.queued ?? []).map(([sid, t]) => [sid, t]));
   for (const id of ids) {
     const s = sessionOf.get(id);
-    const c = cardOf.get(id);
     const lanes = logged[id];
+    // Gone from the snapshot, a session is who the day log says it was
+    // (#678): its name, the face it wore, its engine, repo and pane.
+    const who = s ? null : lanes?.who ?? null;
+    const c = cardOf.get(id) ?? (who?.face && faceOf ? { ...faceOf(who.face, id), session: who.name ?? null } : null);
     let segs = segmentsOf(lanes, start, end);
     // Before this session's first logged state, the card's own status since status_at (a real time).
     const at = typeof s?.status_at === "number" ? Math.max(s.status_at, start) : null;
@@ -118,17 +121,19 @@ export function fleetDay(day, sessions, cards, now, tz) {
     (segs.length ? agents : pending).push({
       id,
       character: c?.name ?? null,
-      title: c?.session ?? s?.name ?? null,
-      engine: s?.engine ?? (c ? "claude" : null),
+      title: c?.session ?? s?.name ?? who?.name ?? null,
+      engine: s?.engine ?? who?.engine ?? (c ? "claude" : null),
       account: s?.account?.label ?? null,
-      repo: s?.where?.repo ?? null,
-      branch: s?.where?.branch ?? null,
+      repo: s?.where?.repo ?? who?.repo ?? null,
+      branch: s?.where?.branch ?? who?.branch ?? null,
       portrait: c?.face ?? null,
       accent: c?.accent ?? null,
       // A terminal of its own (a pane, or a name Jump finds its tab by), for
       // every status alike: an agent of its own river; else a headless or
       // delegated run.
-      role: Boolean(s?.tmux?.pane) || s?.in_pane === true || terminalKnown(s) ? "agent" : "run",
+      role: Boolean(s?.tmux?.pane) || s?.in_pane === true || terminalKnown(s) || who?.pane === true || Boolean(who?.name) ? "agent" : "run",
+      // It ran in the orchestrator's pane (the snapshot's flag, else the day log's).
+      orchestrator: Boolean(s ? s.orchestrator : who?.orch),
       now: nowState,
       status: s?.status ?? null,
       jump: c?.jump ?? null,
