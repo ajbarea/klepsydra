@@ -157,7 +157,13 @@ check "a script under it keeps its own arguments" "$(BASH_ENV=$FLEET_OOM_TOOL ba
 check "run as a wrapper, it ranks the command it execs" "$(bash "$FLEET_OOM_TOOL" bash -c 'cat /proc/self/oom_score_adj')" "1000"
 # The floor's shell drops a rank it inherited back to 0 (a tmux server started from a ranked shell).
 floor_cmd="$(fleet_oom_floor)bash -c 'cat /proc/self/oom_score_adj'"
-check "the floor takes claude back to 0 from an inherited 1000" "$(bash -c "echo 1000 >/proc/self/oom_score_adj; $floor_cmd")" "0"
+# Lowering a rank needs CAP_SYS_RESOURCE below the floor the shell inherited: a fleet worker's
+# shell ranks 1000 for good, so there this case cannot run (CI runs it).
+if bash -c 'echo 0 >/proc/self/oom_score_adj' 2>/dev/null; then
+  check "the floor takes claude back to 0 from an inherited 1000" "$(bash -c "echo 1000 >/proc/self/oom_score_adj; $floor_cmd")" "0"
+else
+  echo "  skip the floor takes claude back to 0: this shell cannot lower its own rank (a fleet worker's); CI runs it"
+fi
 fi
 
 echo "live: two scopes in a capped slice"
