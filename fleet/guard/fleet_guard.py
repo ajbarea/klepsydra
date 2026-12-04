@@ -1728,19 +1728,36 @@ def check_tray(words, ctx):
             return
 
 
+WSL_WORD = re.compile(r"wsl(?:\.exe)?(?![\w.-])", re.I)
+WSL_SPLIT = re.compile(r"[\s,'\"@()\[\]{}]+")
+WSL_AS = re.compile(r"-u.*|--user(?:=.*)?|--system|--set-default-user(?:=.*)?")
+WSL_STOP = re.compile(r"-e|--exec|--|.*[;&|].*")
+DEFAULT_USER = re.compile(r"\bubuntu[\w.-]*\s+config\b[^;&|]*--default-user", re.I)
+
+
 def check_wsl(words, ctx):
     """wsl -u/--user/--system runs a command as another user, root among them,
-    with no password: past every root-owned file the guard rests on."""
-    for i, w in enumerate(words):
-        if re.search(r"(?:^|[\\/])wsl(?:\.exe)?$", w, re.I) and any(
-            re.fullmatch(r"-u.*|--user(?:=.*)?|--system", x) for x in words[i + 1 :]
-        ):
-            ctx.deny(
-                "protected",
-                "`wsl -u/--user/--system` runs a command as another user, root included, past the guard's "
-                "root-owned files. Work as yourself in a worktree; a step that needs root is AJ's to run.",
-            )
-            return
+    with no password, past every root-owned file the guard rests on; so does
+    making root the default user. Read from the raw text, split the way the
+    Windows shells split it (a C:\\ path, %SystemRoot%, Start-Process
+    -ArgumentList '...', an @(...) array), up to the command wsl runs."""
+    text = " ".join(words)
+    hit = DEFAULT_USER.search(text)
+    for m in WSL_WORD.finditer(text):
+        for tok in WSL_SPLIT.split(text[m.end() :]):
+            if WSL_STOP.fullmatch(tok):
+                break
+            if WSL_AS.fullmatch(tok):
+                hit = True
+                break
+        if hit:
+            break
+    if hit:
+        ctx.deny(
+            "protected",
+            "`wsl -u/--user/--system` (or a root default user) runs a command as another user, root included, "
+            "past the guard's root-owned files. Work as yourself in a worktree; a step that needs root is AJ's to run.",
+        )
 
 
 def tmux_resolve(word):

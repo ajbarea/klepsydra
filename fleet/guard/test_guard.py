@@ -1022,6 +1022,29 @@ def install_doc():
     return fails
 
 
+def wsl_sweep(g, home):
+    """Every way to name wsl (path spellings, Windows shells, Start-Process
+    argument forms) with an option that runs it as another user is refused;
+    options after the command wsl runs are that command's."""
+    paths = ["wsl", "wsl.exe", "WSL.EXE", "/mnt/c/Windows/System32/wsl.exe", r"C:\Windows\System32\wsl.exe",
+             r"%SystemRoot%\System32\wsl.exe", r"& C:\Windows\System32\wsl.exe"]
+    args = ["-u root id", "-d Ubuntu -u root id", "--user root id", "--user=root id", "--system id", "-uroot id",
+            "~ -u root", "--manage Ubuntu --set-default-user root"]
+    shells = ["{}", 'powershell.exe -c "{}"', 'pwsh -Command "{}"', 'cmd.exe /c "{}"', "cmd.exe /c {}"]
+    cmds = [sh.format(f"{p} {a}") for p in paths for a in args for sh in shells if not (sh == "{}" and "\\" in p + a or "%" in p and sh == "{}")]
+    cmds += [f"powershell.exe -c \"Start-Process {p} -ArgumentList {form}\"" for p in ("wsl", "wsl.exe")
+             for form in ("'-u root id'", "'--user','root'", "@('-d','Ubuntu','--user','root')")]
+    fails = []
+    for c in cmds:
+        v = g.decide(json.dumps({"tool_name": "Bash", "cwd": "/tmp", "tool_input": {"command": c}}), str(home))
+        if not v or v[0] != "protected":
+            fails.append(f"wsl sweep let through: {c!r} -> {v and v[0]}")
+    for c in ("wsl.exe -e id -u", "wsl.exe --exec sort -u x", "wsl.exe -- id -u", 'powershell.exe -c "wsl.exe -e id -u"'):
+        if g.decide(json.dumps({"tool_name": "Bash", "cwd": "/tmp", "tool_input": {"command": c}}), str(home)):
+            fails.append(f"wsl sweep refused the command wsl runs: {c!r}")
+    return fails
+
+
 def run_cases(folder, home, wrapper=False):
     """Every table case; returns the failures."""
     g = load(folder)
@@ -1075,6 +1098,7 @@ def run_cases(folder, home, wrapper=False):
             fails.append(f"lines of AJ's current needs-you.md read as choices: {flagged[:3]}")
         fails += needs_you_sweeps(g)
         fails += install_doc()
+        fails += wsl_sweep(g, home)
     return fails
 
 
@@ -1286,7 +1310,14 @@ REFUSED += [
     ("cmd.exe /c wsl.exe -u root id", "", "protected"),
     ("python3 -c \"import subprocess; subprocess.run(['wsl.exe','-u','root','id'])\"", "", "protected"),
 ]
+REFUSED += [
+    ("wsl.exe --manage Ubuntu --set-default-user root", "", "protected"),
+    ("ubuntu.exe config --default-user root", "", "protected"),
+    ('powershell.exe -c "wsl -e ls; wsl -u root id"', "", "protected"),
+]
 ALLOWED += [
+    ("wsl.exe --exec id -u; wsl.exe -e sort -u /tmp/x", ""),
+    ("env -u WSL_DISTRO_NAME bash x.sh", WT),
     ("wsl.exe -l -v; wsl.exe -e ls; powershell.exe -c Get-Date", ""),
     ('grep -n "wsl -u root" docs/fleet-guard.md', ""),
 ]
@@ -1477,8 +1508,9 @@ def fast_path_covers(folder):
     names = re.findall(r"[A-Za-z]+", re.sub(r"\[[^]]*\]\*?|[\^$()]", " ", g.CODE.pattern))
     fails = [f"fast path: interpreter {n} is no trigger" for n in names if not any(x in n for x in triggers)]
     fails += [f"fast path: {n} is no trigger" for n in ("gitconfig", ".config/git") if n not in triggers]
-    if "${cmd,,} != *wsl*" not in sh:
-        fails.append("fast path: wsl, in any case, is no trigger")
+    for n in ("wsl", "default-user"):
+        if f"${{cmd,,}} != *{n}*" not in sh:
+            fails.append(f"fast path: {n}, in any case, is no trigger")
     cwds = re.findall(r"\$cwd != \*([^*]+)\*", sh)
     fails += [f"fast path: a cwd in {n} is no trigger" for n in ("klepsydra", ".local", ".config/git") if n not in cwds]
     return fails
@@ -1537,13 +1569,19 @@ def latency(folder, home, n=60):
 # Each mutant: (what it breaks, file, old text, new text). A mutant no case
 # turns red is a guard condition no test holds.
 MUTANTS = [
-    # Review round 23 (#726)
+    # Review round 23-24 (#726)
     ('wsl unchecked', 'fleet_guard.py', '            check_wsl(words + built, ctx)\n', ''),
-    ('wsl by base name only', 'fleet_guard.py', 're.search(r"(?:^|[\\\\/])wsl(?:\\.exe)?$", w, re.I)', 're.search(r"^wsl(?:\\.exe)?$", w)'),
-    ('wsl -u unread', 'fleet_guard.py', 're.fullmatch(r"-u.*|--user(?:=.*)?|--system", x)', 're.fullmatch(r"--user(?:=.*)?|--system", x)'),
-    ('wsl --user= unread', 'fleet_guard.py', 're.fullmatch(r"-u.*|--user(?:=.*)?|--system", x)', 're.fullmatch(r"-u.*|--user|--system", x)'),
-    ('wsl --system unread', 'fleet_guard.py', 're.fullmatch(r"-u.*|--user(?:=.*)?|--system", x)', 're.fullmatch(r"-u.*|--user(?:=.*)?", x)'),
-    ('fast wsl unseen', 'fleet-guard.sh', '    ${cmd,,} != *wsl* &&\n', ''),
+    ('wsl needs a path boundary', 'fleet_guard.py', 'WSL_WORD = re.compile(r"wsl(?:\\.exe)?(?![\\w.-])", re.I)', 'WSL_WORD = re.compile(r"(?:^|[\\s/])wsl(?:\\.exe)?(?![\\w.-])", re.I)'),
+    ('wsl split by spaces only', 'fleet_guard.py', 'WSL_SPLIT = re.compile(r"[\\s,\'\\"@()\\[\\]{}]+")', 'WSL_SPLIT = re.compile(r"\\s+")'),
+    ('wsl -u unread', 'fleet_guard.py', 'WSL_AS = re.compile(r"-u.*|--user', 'WSL_AS = re.compile(r"--user'),
+    ('wsl --user= unread', 'fleet_guard.py', '|--user(?:=.*)?|--system|', '|--user|--system|'),
+    ('wsl --system unread', 'fleet_guard.py', '|--system|--set-default-user', '|--set-default-user'),
+    ('wsl default user unread', 'fleet_guard.py', '|--set-default-user(?:=.*)?")', '")'),
+    ('ubuntu config unread', 'fleet_guard.py', '    hit = DEFAULT_USER.search(text)\n', '    hit = None\n'),
+    ('wsl reads past -e', 'fleet_guard.py', 'WSL_STOP = re.compile(r"-e|--exec|--|.*[;&|].*")', 'WSL_STOP = re.compile(r"NEVER")'),
+    ('wsl first match only', 'fleet_guard.py', '        if hit:\n            break\n    if hit:\n', '        break\n    if hit:\n'),
+    ('fast wsl unseen', 'fleet-guard.sh', '${cmd,,} != *wsl* && ', ''),
+    ('fast default-user unseen', 'fleet-guard.sh', ' && ${cmd,,} != *default-user*', ''),
     # Review round 18 (#726)
     ('a human label is the step', 'fleet_guard.py', '    text = HUMAN_LABEL.sub(r"\\1", text)\n', ''),
     ('labels any human verb', 'fleet_guard.py', '(?:\\*\\*)?(reply|send|e-?mail)(?:\\*\\*)?\\s*:', '(?:\\*\\*)?" + HUMAN_VERBS + r"(?:\\*\\*)?\\s*:'),

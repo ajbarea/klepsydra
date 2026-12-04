@@ -61,7 +61,7 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
     $cmd != *pypy* && $cmd != *irb* && $cmd != *wish* && $cmd != *expect* &&
     $cmd != *awk* && $cmd != *gitconfig* && $cmd != *.config/git* &&
     $cmd != *needs-you* && $cmd != *.local* && $cmd != *install* && $cmd != *[*?[\{~\$\`]* &&
-    ${cmd,,} != *wsl* &&
+    ${cmd,,} != *wsl* && ${cmd,,} != *default-user* &&
     ! $cmd =~ $words && ! $cmd =~ $dots && ! $cmd =~ $wide && ! $cmd =~ $stdinsh && ! $cmd =~ $sede &&
     $raw != *'\u'* && $raw != *"\\\\"* &&
     ($cwd != *klepsydra* || ($cwd == */klepsydra/.claude/worktrees/?* && $cwd != */.. && $cwd != */../*)) &&
