@@ -41,7 +41,8 @@ test("the toggle is a labelled toggle button, off and hidden until the saved cho
   assert.ok(split, "a toggle button, off and hidden in the markup");
   assert.equal(split[1].replace(/<[^>]+>/g, ""), SPLIT_LABEL, "its name, part of it visually hidden");
   assert.match(split[1], /^Split<span class="visually-hidden">/, "the visible word starts the name (WCAG 2.5.3)");
-  assert.match(html, /<span id="split-note" role="status"><\/span>/);
+  assert.match(html, /<div id="room-toast" class="room-toast" role="status" aria-live="polite"><\/div>/);
+  assert.doesNotMatch(html, /id="split-note"/);
   assert.equal(SPLIT_LABEL, "Split with terminal");
 
   const button = control();
@@ -138,7 +139,7 @@ test("off Windows, and outside the app, the toggle stays hidden", async () => {
 
 test("the wall wires the toggle, and the app registers both commands", () => {
   const wall = read("./fleet/wall.js");
-  assert.match(wall, /wireSplit\(\{ button: document\.getElementById\("split"\), note: document\.getElementById\("split-note"\), invoke: tauri, app: inTauri, follow \}\)/);
+  assert.match(wall, /wireSplit\(\{ button: document\.getElementById\("split"\), note: toast\.sink\("split"\), invoke: tauri, app: inTauri, follow \}\)/);
   assert.match(wall, /import \{ follow \} from "\.\.\/ipc\.js";/);
   const main = read("../src-tauri/src/main.rs");
   assert.match(main, /split::get_split_mode,\s*split::set_split_mode,\s*split::split_subscribe,/);

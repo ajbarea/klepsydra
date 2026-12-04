@@ -5,6 +5,7 @@
 // day by day.js. One rAF loop, only while the clock shows, the page is
 // visible and motion is allowed; reduced motion gets one still frame.
 import { OVERLAYS } from "./dom.js";
+import { resting } from "./rest.js";
 import { fold, goneStill, needsYou, shipped, spanLabel } from "./day.js";
 
 const MARK = {
@@ -1554,7 +1555,7 @@ function keys(dt) {
 
 // ---------------------------------------------------------------- the one loop
 let raf = 0, lastT = 0, clock = 7.3;
-function kick() { if (!raf && !document.hidden && !root.hidden && S.win) raf = requestAnimationFrame(frame); }
+function kick() { if (!raf && !resting() && !root.hidden && S.win) raf = requestAnimationFrame(frame); }
 const perf = new URLSearchParams(location.search).has("perf") ? (window.__frames = []) : null;
 // The frame probe: frame intervals and work per frame over the first PROBE_FRAMES after each opening.
 const PROBE_FRAMES = 600;
@@ -1575,11 +1576,13 @@ function frame(ts) {
   if (probe) sample(ts, performance.now() - tw);
   // A kick() during this frame (a held key moves the view) already asked for
   // the next one: never a second loop, and none once Today or the page hides.
-  if ((moving || held.size) && !root.hidden && !document.hidden) {
+  if ((moving || held.size) && !root.hidden && !resting()) {
     if (!raf) raf = requestAnimationFrame(frame);
   } else lastT = 0;
 }
-document.addEventListener("visibilitychange", () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; lastT = 0; } else kick(); });
+const rest = () => { if (resting()) { cancelAnimationFrame(raf); raf = 0; lastT = 0; } else kick(); };
+document.addEventListener("visibilitychange", rest);
+document.addEventListener("restchange", rest);
 reduceMQ.addEventListener("change", kick);
 // Today's controls are taller under touchMQ: a pointer or width change across it lays the rows out again.
 touchMQ.addEventListener("change", () => { if (S.win && !root.hidden) { layout(); kick(); } });

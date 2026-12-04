@@ -204,16 +204,17 @@ test("the day at a moment cuts every span there and drops what came after", () =
   assert.deepEqual(needsYou(at(fd, NOW - 300), NOW - 300).map((x) => x.wait), [300]);
 });
 
-test("the clock runs one frame loop, only while it shows on a visible page, and reduced motion gets a still frame", async () => {
+test("the clock runs one frame loop, only while it shows on a visible, uncovered page, and reduced motion gets a still frame", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("./fleet/clock.js", import.meta.url), "utf8");
   assert.equal((src.match(/requestAnimationFrame\(frame\)/g) ?? []).length, 2, "the loop is kicked and continued, nowhere else");
-  assert.match(src, /function kick\(\) \{ if \(!raf && !document\.hidden && !root\.hidden && S\.win\) raf = requestAnimationFrame\(frame\); \}/);
+  assert.match(src, /function kick\(\) \{ if \(!raf && !resting\(\) && !root\.hidden && S\.win\) raf = requestAnimationFrame\(frame\); \}/);
   assert.match(src, /const moving = !reduceMQ\.matches;/);
-  assert.match(src, /if \(\(moving \|\| held\.size\) && !root\.hidden && !document\.hidden\) \{\n\s+if \(!raf\) raf = requestAnimationFrame\(frame\);/, "with reduced motion, a frame only while a key is held; never a second loop (the browser case holds D)");
+  assert.match(src, /if \(\(moving \|\| held\.size\) && !root\.hidden && !resting\(\)\) \{\n\s+if \(!raf\) raf = requestAnimationFrame\(frame\);/, "with reduced motion, a frame only while a key is held; never a second loop (the browser case holds D)");
   const hide = src.slice(src.indexOf("function hide()"), src.indexOf("return { update"));
   assert.match(hide, /cancelAnimationFrame\(raf\)/);
-  assert.match(src, /visibilitychange", \(\) => \{ if \(document\.hidden\) \{ cancelAnimationFrame\(raf\)/);
+  assert.match(src, /const rest = \(\) => \{ if \(resting\(\)\) \{ cancelAnimationFrame\(raf\)/);
+  assert.match(src, /addEventListener\("visibilitychange", rest\);\s*document\.addEventListener\("restchange", rest\);/, "a hidden page and a covered wall (rest.js) both stop the loop");
   assert.doesNotMatch(src, /console\./, "the pages log through log.js");
 });
 

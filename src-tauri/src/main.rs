@@ -7,6 +7,7 @@ mod geometry;
 mod jump;
 mod launch;
 mod logging;
+mod occlusion;
 mod opacity;
 mod phone;
 #[cfg(windows)]
@@ -822,6 +823,7 @@ fn with_state<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         .manage(fleet::NeedsFeed::default())
         .manage(fleet::CiFeed::default())
         .manage(fleet::HealthFeed::default())
+        .manage(fleet::CoveredFeed::default())
         .manage(fleet::DayFeed::default())
         .manage(Moved::default())
         .manage(Sized::default())
@@ -875,6 +877,7 @@ fn main() {
             fleet::needs_subscribe,
             fleet::ci_subscribe,
             fleet::health_subscribe,
+            fleet::covered_subscribe,
             fleet::day_subscribe,
             fleet::open_wall,
             launch::open_folder,

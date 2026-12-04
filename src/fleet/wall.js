@@ -1,7 +1,7 @@
 // The card wall: a card per Claude Code session, in the reader's order, with
 // a way back to its terminal.
 import { RINGS, accountsDiffer, arrivalLine, arrivals, branchPage, announcements, card, castPicks, identity, needsFirst, shouldSlide, startedNeeding, transitionName, statuses, tally } from "./model.js";
-import { announcer, press, say, setOff, setWaiting, syncChildren } from "./dom.js";
+import { NOTE_MS, announcer, createToast, press, say, setOff, setWaiting, syncChildren } from "./dom.js";
 import { ARM_MS, confirmCopy, createEnder, endAllCopy, endingAnnouncement, endingText, withdrawnText } from "./end.js";
 import { askedNote, asking, isReady, readiness, wrapupAnnouncements, wrapupCopy, wrapupLines } from "./wrapup.js";
 import { demoDayUrl, inTauri, served, subscribe, subscribeTheme, todayLedger } from "./feed.js";
@@ -16,11 +16,12 @@ import { createEdge } from "./sidepanel.js";
 import { showFace } from "./face.js";
 import { MAKER_ICONS } from "./icons.js";
 import { GOLD, SPEAK_FADE_MS, STILL, Speaker, WAVE, waves } from "./speaking.js";
-import { idleLoops, loopVideo, setLoop } from "./idle.js";
+import { idleLoops, loopVideo, setFullLoop, setLoop } from "./idle.js";
 import { parseDensity, resolveDensity } from "./density.js";
 import { clearAll, clearLabel, endedIds, igniteNote, wallState } from "./empty.js";
 import { wireSplit } from "./split.js";
 import { follow } from "../ipc.js";
+import { resting, setCovered } from "./rest.js";
 import { backlogView, ciView } from "./ci.js";
 import { healthView } from "./health.js";
 import { createReplayer } from "./replay.js";
@@ -72,8 +73,9 @@ const live = document.getElementById("live");
 const announce = announcer(live);
 const tpl = document.getElementById("card-tpl");
 const counts = document.querySelector(".tally");
+const toast = createToast(document.getElementById("room-toast"));
 const newButton = document.getElementById("new-session");
-const newNote = document.getElementById("new-note");
+const newNote = toast.sink("new");
 const bar = document.querySelector(".bar");
 const densityPicker = document.querySelector(".density");
 const startButton = document.getElementById("start-session");
@@ -389,7 +391,7 @@ async function saveDefault(id) {
     await window.__TAURI__.core.invoke("set_new_session_default", { id });
     ns.prefs = { ...ns.prefs, default: id };
   } catch (err) {
-    say(newNote, String(err));
+    say(newNote, String(err), NOTE_MS, { error: true });
   }
   // The new default leaves the menu: focus goes to the caret, not the page.
   paintNewSession();
@@ -564,9 +566,9 @@ const rooms = createRooms({
     tabs: document.getElementById("phone-tabs"),
     room: document.getElementById("needs-room"),
     tab: document.getElementById("needs-tab"),
-    toast: document.getElementById("room-toast"),
+    toast,
     picker: document.getElementById("needs-layout"),
-    note: document.getElementById("layout-note"),
+    note: toast.sink("layout"),
     dayPill: document.getElementById("day-pill"),
   },
   edge,
@@ -617,6 +619,7 @@ const rooms = createRooms({
       if (inTauri) followDay();
       else readDay();
     } else clock.hide();
+    showDensity(); // back on the wall: decided before it paints
   },
 });
 
@@ -629,6 +632,8 @@ let wasSafe = false;
 let pending = null; // a card to show once it exists
 const speaker = new Speaker();
 const loops = idleLoops(document, undefined, (err, v) => log.warnRepeat("idle_loop", `an idle loop did not play: ${v.currentSrc || "no source"}`, err));
+// The app says when other windows cover the wall: its motion rests, its page keeps painting.
+if (inTauri) follow("covered_subscribe", (m) => setCovered(m?.covered === true)).catch(() => {});
 let speakingEl = null; // the card whose portrait shows the waves
 let frameId = 0;
 let stillTimer = 0;
@@ -918,8 +923,9 @@ function paintBand(el, c) {
 }
 
 // A character with an idle loop (#388) rises from behind its card in the
-// figure's place: a cut-out on a VP9 video with alpha, which Chromium (WebView2)
-// draws. Elsewhere, and on the phone wall, the loop's first frame stands still.
+// figure's place: a cut-out on a VP9 video with alpha, which Chromium draws, in
+// the app (WebView2) and on a phone wall opened in Chrome. WebKit (Safari, so the
+// iPhone's phone wall) draws no VP9 alpha: the loop's first frame stands still.
 const drawsAlpha = typeof navigator.userAgentData === "object" && navigator.userAgentData !== null;
 function paintLoop(el, look, c) {
   let video = look.querySelector("video.loop");
@@ -932,9 +938,15 @@ function paintLoop(el, look, c) {
     return;
   }
   video ??= look.appendChild(loopVideo());
-  setLoop(video, c.loop, !served && drawsAlpha);
   ["--loop-head-x", "--loop-head-y"].forEach((prop, i) => el.style.setProperty(prop, c.loop.head[i])); // the waves ride the loop's head
-  if (!served && drawsAlpha) loops.watch(video); // after the class: a card that just turned dim rests its loop
+  pointLoop(video, c.loop, Number(video.dataset.px) || 0); // the size showDensity last measured
+}
+
+// The one way a card loop gets its copy: then the controller plays it or rests it (after the
+// card's class: a card that just turned dim rests). A new copy loads, which pauses the video.
+function pointLoop(video, loop, px) {
+  setLoop(video, loop, drawsAlpha, px);
+  if (drawsAlpha) loops.watch(video);
 }
 
 // One arc per piece of background work, drawn for the density on screen.
@@ -1098,8 +1110,10 @@ function render(snapshot) {
     syncNames();
     loops.prune(); // the loops of cards that left
     syncFullText();
-    // Auto looks again when a card arrives or leaves, not when one's text changes.
-    const ids = visible.map((c) => c.id).join(" ");
+    // Auto looks again when a card arrives or leaves, or any hero wakes or rests (#388), not when
+    // one's text changes.
+    const heroes = [...wall.querySelectorAll(":scope > .card.has-loop:not(.tone-done, .dim)")].map((el) => el.dataset.key);
+    const ids = `${visible.map((c) => c.id).join(" ")}|${heroes.join(" ")}`;
     if (ids !== lastIds) {
       lastIds = ids;
       showDensity();
@@ -1120,8 +1134,15 @@ const arrived = (e) => {
   el?.classList.remove("arriving");
   el?.style.removeProperty("--arrive-at");
 };
+// The wall's motion rests or moves again, one rule for both events: the page
+// hidden or shown, the wall covered or uncovered (rest.js).
+const rest = () => {
+  wallBackdrop?.classList.toggle("paused", resting());
+  if (!resting() && !frameId) drawSpeaking(); // a reply still speaking moves again
+};
+document.addEventListener("restchange", rest);
 document.addEventListener("visibilitychange", () => {
-  wallBackdrop?.classList.toggle("paused", document.hidden);
+  rest();
   if (document.hidden || !heldArrivals.size) return;
   for (const el of wall.children) if (heldArrivals.has(el.dataset.key)) el.classList.add("arriving");
   heldArrivals.clear();
@@ -1137,16 +1158,41 @@ wall.addEventListener("animationcancel", arrived);
 // wall when that card has left.
 const portrait = document.getElementById("portrait");
 let openedFrom = null;
+// A character with an idle loop opens as its whole figure moving (AJ, 12-03), muted and
+// looping while the portrait is open and motion is allowed; else its first frame stands.
+const portraitLoop = Object.assign(loopVideo(), { className: "full full-loop", hidden: true });
+portraitLoop.removeAttribute("aria-hidden");
+portraitLoop.setAttribute("role", "img");
+portrait.querySelector("img.full").after(portraitLoop);
+// The card loops' controller plays it while it shows (the portrait open), at rest otherwise,
+// and says once of a loop that cannot play. Its sources attach only for a portrait that may
+// move, also once motion is allowed or the wall uncovered while it is open.
+const mayMove = () => !reducedMotion() && !resting();
+const portraitMoves = () => {
+  if (!portraitLoop.hidden) refillPortrait();
+};
+matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", portraitMoves);
+document.addEventListener("restchange", portraitMoves);
 function showPortrait(id) {
   const c = cardOf.get(id);
   if (!c?.full) return;
   openedFrom = id;
-  fillPortrait(c);
   portrait.showModal();
+  fillPortrait(c);
 }
 function fillPortrait(c) {
-  const img = portrait.querySelector(".full");
-  if (img.getAttribute("src") !== c.full) {
+  const img = portrait.querySelector("img.full");
+  const full = c.loop?.full ?? null;
+  img.hidden = Boolean(full);
+  portraitLoop.hidden = !full;
+  if (full) {
+    setFullLoop(portraitLoop, full, portrait.open && mayMove());
+    if (portrait.open) loops.watch(portraitLoop);
+    portraitLoop.setAttribute("aria-label", `${c.name}'s portrait`);
+  } else {
+    loops.drop(portraitLoop); // a theme with no loop for them rests it
+  }
+  if (!full && img.getAttribute("src") !== c.full) {
     img.removeAttribute("src"); // never the last portrait under this name while the new one loads
     img.src = c.full;
   }
@@ -1160,7 +1206,8 @@ function fillPortrait(c) {
 }
 /** An open portrait shows its card as now painted: a theme switch renames and redraws it. */
 function refillPortrait() {
-  if (portrait.open && cardOf.get(openedFrom)?.full) fillPortrait(cardOf.get(openedFrom));
+  if (!portrait.open || !cardOf.get(openedFrom)?.full) return;
+  fillPortrait(cardOf.get(openedFrom));
 }
 portrait.addEventListener("close", () => {
   const card = [...wall.children].find((el) => el.dataset.key === openedFrom);
@@ -1203,8 +1250,9 @@ const circles = (svg, cls, n) => {
 };
 
 // Gold waves outside the crew ring of the card that is speaking, paced by the
-// line's loudness. Frames run only while someone speaks; under reduced motion
-// a still ring shows instead, and a timer takes it down.
+// line's loudness. Frames run only while someone speaks; under reduced motion,
+// or while the wall rests (rest.js), a still ring shows instead, and a timer
+// takes it down.
 function drawSpeaking() {
   frameId = 0;
   clearTimeout(stillTimer);
@@ -1217,7 +1265,7 @@ function drawSpeaking() {
   }
   if (!f) return;
   const svg = el?.querySelector(".waves");
-  if (svg && reducedMotion()) {
+  if (svg && (reducedMotion() || resting())) {
     const [ring] = circles(svg, "still", 1);
     ring.setAttribute("r", STILL.r);
     ring.setAttribute("stroke", GOLD);
@@ -1463,7 +1511,7 @@ const tauri = (command, args) =>
   inTauri && window.__TAURI__?.core ? window.__TAURI__.core.invoke(command, args) : Promise.reject("Needs the klepsydra app");
 const ender = createEnder({ invoke: tauri });
 // Split mode: the wall left, the fleet terminal right (Windows only; split.js).
-wireSplit({ button: document.getElementById("split"), note: document.getElementById("split-note"), invoke: tauri, app: inTauri, follow });
+wireSplit({ button: document.getElementById("split"), note: toast.sink("split"), invoke: tauri, app: inTauri, follow });
 const menu = document.getElementById("session-menu");
 const dialog = document.getElementById("end-dialog");
 const endCancel = dialog.querySelector(".end-cancel");
@@ -1773,7 +1821,7 @@ function reconcileActions() {
 // Wrapping up: the bar's Wrap up…, and while a request is shown its count,
 // Stop wrap-up, Safe to restart and End all ready sessions….
 const wrapButton = document.getElementById("wrapup-open");
-const wrapNote = document.getElementById("wrapup-note");
+const wrapNote = toast.sink("wrapup");
 const wrapBar = document.querySelector(".wrapup-bar");
 const stopButton = document.getElementById("wrapup-stop");
 const endReadyButton = document.getElementById("end-ready");
@@ -1833,13 +1881,16 @@ let cardOf = new Map(); // the last painted card by id, to redraw rings for a ne
  * tallest, fits the window without scrolling. The copy carries the bar too,
  * as comfortable, since the compact bar can be a line shorter.
  */
-function comfortableFits(extra) {
+/** The width the wall has when shown: the window's, less the docked panel (Queue or Ledger). */
+const probeWidth = () => innerWidth - edge.dockedWidth();
+
+function comfortableFits(extra, hero) {
   const probe = document.createElement("div");
   probe.inert = true;
   probe.setAttribute("aria-hidden", "true");
   // The window's whole width: a wall that fits shows no scrollbar to take any of it.
   // Less the docked panel (Queue or Ledger), which the wall gives up its room to.
-  Object.assign(probe.style, { position: "absolute", top: "0", left: "0", width: `${innerWidth - edge.dockedWidth()}px`, visibility: "hidden" });
+  Object.assign(probe.style, { position: "absolute", top: "0", left: "0", width: `${probeWidth()}px`, visibility: "hidden" });
   const copy = (el) => {
     const c = el.cloneNode(true);
     c.dataset.density = "comfortable";
@@ -1849,6 +1900,7 @@ function comfortableFits(extra) {
     return c;
   };
   const grid = copy(wall);
+  grid.dataset.hero = hero;
   // Without the id, wall.css's #wall .open-text rules miss the copy: Auto
   // judges every card shut, so opening Full text never turns the wall compact.
   grid.removeAttribute("id");
@@ -1865,9 +1917,28 @@ function comfortableFits(extra) {
   return fits;
 }
 
+// Decided on the Agents wall, never on a copy of a room that hides it (Needs you and Today
+// hide the wall, the limits and the queue file): there Auto's measure and the hero wait, the
+// last decision standing, and the way back decides again before it paints (onView). A chosen
+// density shows at once, the bar's included. The empty state's wall (hidden, no cards) still
+// decides, so the bar follows it.
 function showDensity() {
   const was = shown;
-  shown = resolveDensity(phoneNarrow() ? "compact" : choice, shown, comfortableFits);
+  const want = phoneNarrow() ? "compact" : choice;
+  const away = !wall.hidden && !wall.offsetWidth;
+  if (away && want === "auto") return;
+  if (away) shown = want;
+  else {
+    // Density as ever, on the short hero (a figure's height). Then the hero (#388) stands tall
+    // when the comfortable wall still fits so; neither reads the hero on screen, so one call
+    // decides what the next would. The tall rules apply from a 500 px wall (its content box, as
+    // the container query measures it): no probe below.
+    shown = resolveDensity(want, shown, (extra) => comfortableFits(extra, "short"));
+    const style = getComputedStyle(wall);
+    const inner = probeWidth() - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const tallMayShow = shown !== "compact" && inner >= 500 && wall.querySelector(":scope > .card.has-loop:not(.tone-done, .dim)");
+    wall.dataset.hero = tallMayShow && comfortableFits(0, "tall") ? "tall" : "short";
+  }
   if (shown !== was) for (const el of wall.children) if (cardOf.has(el.dataset.key)) paintRing(el, cardOf.get(el.dataset.key));
   wall.dataset.density = shown;
   bar.dataset.density = shown;
@@ -1875,7 +1946,28 @@ function showDensity() {
     `Compact while the comfortable cards would scroll; ${shown} now`;
   syncNames();
   syncFullText();
+  sizeLoops();
 }
+
+// Each card loop plays the copy for the size it is drawn at, measured once the hero and
+// density are set. A loop not drawn (a resting card) keeps the copy it has.
+function sizeLoops() {
+  for (const video of wall.querySelectorAll(":scope > .card video.loop")) {
+    const px = Math.round(video.offsetHeight * devicePixelRatio); // its layout box: no arrival scale
+    const loop = cardOf.get(video.closest(".card").dataset.key)?.loop;
+    if (!px || !loop) continue;
+    video.dataset.px = px;
+    pointLoop(video, loop, px);
+  }
+}
+// A window moved to a display of another scale, at the same size, fires no resize.
+(function onScaleChange() {
+  const rescale = () => {
+    sizeLoops();
+    onScaleChange();
+  };
+  matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener("change", rescale, { once: true });
+})();
 
 // A compact card's name floors its column at its own width, up to 90 px (#535).
 function syncNames() {

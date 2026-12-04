@@ -380,7 +380,7 @@ check "settings: the browser script, not async, a timeout that covers its wait" 
 check "make install-hooks installs it" "$(grep -c '"hooks/klepsydra-browser.sh klepsydra-browser.sh"' "$here/../fleet/lib.sh")" "1"
 pblock() { sed -n '/^# --- proc stat/,/^# --- end proc stat ---$/p' "$1"; }
 check "proc stat block identical in the fleet hook" "$(pblock "$script")" "$(pblock "$here/klepsydra-fleet.sh")"
-for b in "klepsydra dir" "lock dir" "session rows" "host facts"; do
+for b in "klepsydra dir" "lock dir" "session rows" "host facts" "engine process"; do
   blk() { sed -n "/^# --- $b/,/^# --- end $b ---\$/p" "$1"; }
   check "$b block identical in the fleet hook" "$( [[ -n $(blk "$script") ]] && blk "$script")" "$(blk "$here/klepsydra-fleet.sh")"
 done

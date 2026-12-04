@@ -296,7 +296,8 @@ test("only Ping and a card's reply button make a sound", () => {
   // A card's idle loop (#388) plays a video it made muted, and nothing else in its module sounds.
   const idle = read(IDLE);
   assert.equal(idle.match(/\.play\(/g).length, 1, "one play call, the loop's");
-  assert.equal(idle.match(/createElement\(/g).length, 2, "the loop's video and its source");
+  assert.deepEqual([...new Set([...idle.matchAll(/createElement\(\s*"([^"]+)"/g)].map((m) => m[1]))].sort(), ["source", "video"], "only loop videos and their sources");
+  assert.equal(idle.match(/createElement\(/g).length, [...idle.matchAll(/createElement\(\s*"(?:video|source)"/g)].length, "no element of another kind");
   assert.match(idle, /const v = doc\.createElement\("video"\);\n.*\n\s*v\.muted = true;\n\s*v\.defaultMuted = true;/);
   assert.deepEqual(makesSound(idle.replace(/\.play\(/, "")), [], `${IDLE}, its play call aside`);
   assert.doesNotMatch(read("src/fleet/wall.js"), /createElement\(\s*["']video["']/, "the wall's videos are idle.js's loopVideo");
@@ -562,7 +563,7 @@ test("the wall's Jump passes the session id along with its name", () => {
 
 test("the wall has a New session button that calls the launcher", () => {
   assert.match(read("src/wall.html"), /<button type="button" id="new-session" class="primary"><span class="ico" aria-hidden="true"><\/span><span class="new-label">\+ New session<\/span>/);
-  assert.match(read("src/wall.html"), /<span id="new-note" role="status"><\/span>/);
+  assert.match(read("src/wall.html"), /<div id="room-toast" class="room-toast" role="status" aria-live="polite"><\/div>/);
   assert.match(read("src/fleet/wall.js"), /invoke\("launch_session"/);
   assert.match(read("src/fleet/wall.js"), /newButton\.hidden = !inTauri/);
   const html = read("src/wall.html");
@@ -835,7 +836,7 @@ test("the wrap-up line and the confirm's lists go in as text", () => {
   assert.doesNotMatch(read("src/fleet/wrapup.js"), /innerHTML|insertAdjacentHTML/);
   const open = wall.slice(wall.indexOf("function openConfirm("), wall.indexOf("const endable"));
   assert.doesNotMatch(open, /innerHTML|insertAdjacentHTML/);
-  assert.match(read("src/wall.html"), /<span id="wrapup-note" role="status"><\/span>/);
+  assert.match(read("src/wall.html"), /<div id="room-toast" class="room-toast" role="status" aria-live="polite"><\/div>/);
   assert.match(wall, /wrapButton\.hidden = !inTauri/);
 });
 

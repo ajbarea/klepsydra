@@ -210,6 +210,11 @@ test("identity: a character with an idle loop brings its files and where its hea
     webm1x: "fleet/faces/kourai/hephaestus-idle-1x.webm",
     poster: "fleet/faces/kourai/hephaestus-idle.webp",
     head: cast.characters.am_michael.idle,
+    full: {
+      webm: "fleet/faces/kourai/hephaestus-idle-full.webm",
+      mp4: "fleet/faces/kourai/hephaestus-idle-full.mp4",
+      poster: "fleet/faces/kourai/hephaestus-idle-full.webp",
+    },
   });
   assert.equal(card(session(), cast, NOW).loop.webm, "fleet/faces/kourai/hephaestus-idle.webm", "the card carries it");
   const heph = cast.characters.am_michael;

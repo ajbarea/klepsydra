@@ -1,15 +1,18 @@
-"""Heph rising from the card's band (klepsydra#388), from the keyed square loop (key.py).
+"""Heph standing in the card's band (klepsydra#388), from the keyed tall loop (key.py).
 
-Its start moves to an eyes-open frame; the crop runs from his hair to the band's foot, where the
-card's body covers him, and wide enough on the right for the forge's smoke. Embers and one spark
-burst rise past the card's top edge, all periodic in the loop's 62 frames so the loop stays
-seamless; smoke and embers fade out above the nameplate. Then encode, as in the PR:
+The tall take (kourai-khryseai heph-idle-take1-tall.mp4, 640x1066) frames him head to hips at
+twice the square take's detail. Its start moves to an eyes-open frame; the crop runs from his
+hair to his hand on the hammer, the band's foot, where the card's body covers him. Embers rise
+from the anvil and one spark burst leaps off the hammer, all periodic in the loop's 62 frames so
+the loop stays seamless. The nameplate stands beside him; the embers, bright points that would
+break up its letters, fade out before it. Then encode:
 
     uv run --no-project --with numpy --with pillow python -I compose.py KEYED/ OUT/
     ffmpeg -framerate 24 -i OUT/%03d.png -c:v libvpx-vp9 -pix_fmt yuva420p -b:v 0 -crf 30 \
       -auto-alt-ref 0 -g 62 -row-mt 1 -an hephaestus-idle.webm
-    ffmpeg -framerate 24 -i OUT/%03d.png -vf scale=240:172:flags=lanczos -c:v libvpx-vp9 \
+    ffmpeg -framerate 24 -i OUT/%03d.png -vf scale=216:304:flags=lanczos -c:v libvpx-vp9 \
       -pix_fmt yuva420p -b:v 0 -crf 30 -auto-alt-ref 0 -g 62 -row-mt 1 -an hephaestus-idle-1x.webm
+    python -I -c "from PIL import Image; Image.open('OUT/000.png').save('hephaestus-idle.webp', quality=90, alpha_quality=100, method=6)"
 
 The 1x copy is for a display at 1x: Chromium decodes VP9's alpha in software, so a quarter of
 the pixels is a quarter of that work.
@@ -23,13 +26,17 @@ from PIL import Image, ImageFilter
 
 SRC, DST = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 N, START = 62, 32  # loop length; eyes-open first frame
-X0, Y0, EDGE = 120, 0, 373  # crop left and top; the band's foot in the source frame
+X0, Y0, EDGE = 0, 0, 900  # crop left and top; the band's foot (his hand on the hammer)
 W = 640 - X0
-# 2x the figure slot (172 css px tall), at the crop's own aspect (520 x 373): his hair starts
-# 14 px below the slot's top, clear of whatever sits above the card, as a still figure's does.
-OUT_W, OUT_H = 480, 344
-# Crop coordinates where the nameplate begins: smoke and embers fade out past both.
-TEXT_X, TEXT_Y = 394, 168
+# 2x the tall hero (216 x 304 css px: wall.css's hero --fig and --fig-w), at the crop's aspect; the
+# short and Split heroes show the same frames smaller.
+OUT_W, OUT_H = 432, 608
+# Crop coordinates past which the embers fade out: the frame's last 18 px on the right (the
+# nameplate starts past the video) and below the name's top in the tall band (166 of 252 px);
+# the fraction holds as the hero scales.
+TEXT_X, TEXT_Y = 622, 645
+# The tall take's pixels per square-take pixel: ember sizes and speeds follow it.
+K = 2.4
 rng = np.random.default_rng(388)
 
 
@@ -56,10 +63,10 @@ def ember_layer(f):
             continue
         t = age / s["life"]
         x = s["x0"] + s["vx"] * age
-        y = BY + s["vy"] * age + 0.5 * 0.8 * age * age
+        y = BY + s["y0"] + s["vy"] * age + 0.5 * 0.8 * K * age * age
         px, py = (
             s["x0"] + s["vx"] * max(age - 1.6, 0),
-            BY + s["vy"] * max(age - 1.6, 0) + 0.4 * max(age - 1.6, 0) ** 2,
+            BY + s["y0"] + s["vy"] * max(age - 1.6, 0) + 0.4 * K * max(age - 1.6, 0) ** 2,
         )
         pts.append((x, y, s["r"], (1 - t) ** 1.5, 1.0, (px, py)))
     img = Image.new("RGBA", (W, h))
@@ -76,7 +83,7 @@ def ember_layer(f):
         dc.ellipse([x - r, y - r, x + r, y + r], fill=col + (int(255 * a),))
         g = r * 4
         dg.ellipse([x - g, y - g, x + g, y + g], fill=(255, 130, 30, int(170 * a)))
-    glow = glow.filter(ImageFilter.GaussianBlur(6))
+    glow = glow.filter(ImageFilter.GaussianBlur(6 * K))
     out = Image.alpha_composite(glow, img)
     return out
 
@@ -85,30 +92,31 @@ EMBERS = [
     dict(
         born=int(rng.integers(0, N)),
         life=int(rng.integers(34, 56)),
-        x=float(rng.uniform(280, 430)),
-        y0=float(rng.uniform(205, 250)),
-        v=float(rng.uniform(3.4, 5.4)),
-        drift=float(rng.uniform(-0.6, 0.3)),
-        sway=float(rng.uniform(4, 12)),
+        x=float(rng.uniform(380, 600)),
+        y0=float(rng.uniform(800, 890)),
+        v=float(rng.uniform(3.4, 5.4)) * K,
+        drift=float(rng.uniform(-0.6, 0.3)) * K,
+        sway=float(rng.uniform(4, 12)) * K,
         ph=float(rng.uniform(0, 6.28)),
-        r=float(rng.uniform(2.4, 4.0)),
+        r=float(rng.uniform(2.4, 4.0)) * K,
         a=float(rng.uniform(0.75, 1.0)),
         hot=float(rng.uniform(0.2, 1.0)),
     )
     for _ in range(20)
 ]
-BURST, BY = 18, 230
+BURST, BY = 18, 690  # the hammer's head
 SPARKS = []
 for _ in range(22):
     ang = math.radians(rng.uniform(-135, -45))
-    sp = rng.uniform(11, 21)
+    sp = rng.uniform(11, 21) * K
     SPARKS.append(
         dict(
-            x0=float(rng.uniform(360, 420)),
+            x0=float(rng.uniform(566, 596)),
+            y0=float(rng.uniform(-14, 14)),
             vx=float(sp * math.cos(ang)),
             vy=float(sp * math.sin(ang)),
             life=int(rng.integers(12, 20)),
-            r=float(rng.uniform(2.2, 3.4)),
+            r=float(rng.uniform(2.2, 3.4)) * K,
         )
     )
 assert all(BURST + s["life"] < N for s in SPARKS)
@@ -118,12 +126,13 @@ yy = np.arange(h, dtype=np.float32)[:, None]
 xx = np.arange(W, dtype=np.float32)[None, :]
 # The card's body shades him where he passes behind it.
 shade = 1 - 0.42 * np.clip((yy - (h - 30)) / 30, 0, 1) ** 1.5
-# Nothing over the nameplate.
-clear = 1 - np.clip((xx - TEXT_X) / 12, 0, 1) * np.clip((yy - TEXT_Y) / 20, 0, 1)
+# No ember over the nameplate: a guard for a framing whose nameplate overlaps the frame. Here the
+# nameplate stands past the video, so it only trims the last 18 px, already fading.
+off_text = 1 - np.clip((xx - TEXT_X) / 12, 0, 1) * np.clip((yy - TEXT_Y) / 20, 0, 1)
 # Every edge but the foot (where the card's body covers him) fades to nothing, so no straight
 # cut ever shows: his arm past the card's left border, the smoke at the right, his hair at the top.
 EDGE_FADE = {"top": 10, "left": 48, "right": 24}
-clear *= np.clip(yy / EDGE_FADE["top"], 0, 1)
+clear = np.clip(yy / EDGE_FADE["top"], 0, 1) * np.ones_like(xx)
 clear *= np.clip(xx / EDGE_FADE["left"], 0, 1) ** 1.3
 clear *= np.clip((W - 1 - xx) / EDGE_FADE["right"], 0, 1)
 DST.mkdir(exist_ok=True)
@@ -133,7 +142,10 @@ for i in range(N):
     )[Y0:EDGE, X0:]
     src[..., :3] *= shade[..., None]
     fig = Image.fromarray(src.round().clip(0, 255).astype(np.uint8), "RGBA")
-    frame = np.asarray(Image.alpha_composite(fig, ember_layer(i))).astype(np.float32)
+    embers = np.asarray(ember_layer(i)).astype(np.float32)
+    embers[..., 3] *= off_text
+    embers = Image.fromarray(embers.round().astype(np.uint8), "RGBA")
+    frame = np.asarray(Image.alpha_composite(fig, embers)).astype(np.float32)
     frame[..., 3] *= clear
     frame = Image.fromarray(frame.round().astype(np.uint8), "RGBA")
     frame.resize((OUT_W, OUT_H), Image.LANCZOS).save(DST / f"{i:03d}.png")

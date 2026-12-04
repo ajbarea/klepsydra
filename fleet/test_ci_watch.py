@@ -43,6 +43,7 @@ def run(
     conclusion="failure",
     at="2026-10-28T10:00:00Z",
     actor="ajbarea",
+    status="completed",
 ):
     return {
         "id": i,
@@ -50,7 +51,7 @@ def run(
         "workflow_id": workflow,
         "head_branch": branch,
         "head_sha": sha,
-        "status": "completed",
+        "status": status,
         "conclusion": conclusion,
         "created_at": at,
         "updated_at": at,
@@ -86,10 +87,12 @@ class Fake:
         full_name=None,
         workflows=(1, 2, 3),
         open_issues_count=5,
+        comments=None,
     ):
         self.runs, self.pulls = list(runs), list(pulls)
         self.full_name, self.workflows = full_name, workflows
         self.open_issues_count = open_issues_count
+        self.comments = comments or {}
         self.jobs = jobs or {
             "jobs": [
                 {
@@ -115,6 +118,8 @@ class Fake:
         q = dict(urllib.parse.parse_qsl(url.query))
         if url.path.endswith("/jobs"):
             body = self.jobs
+        elif m := re.search(r"/issues/(\d+)/comments$", url.path):
+            body = self.comments.get(int(m.group(1)), [])
         elif re.search(r"/pulls/\d+$", url.path):
             n = int(url.path.rsplit("/", 1)[1])
             body = pr(n, "x", fork=n in getattr(self, "forks", ())) | {
@@ -252,9 +257,7 @@ class Counts(unittest.TestCase):
         backlog = ci_watch.runs_that_count("o", "r", gh)[3]
 
         self.assertEqual(backlog, {"issues": 30, "prs": 120})
-        self.assertIn(
-            "/repos/o/r/pulls?state=open&per_page=100&page=2", gh.calls
-        )
+        self.assertIn("/repos/o/r/pulls?state=open&per_page=100&page=2", gh.calls)
 
     def test_old_repo_metadata_cache_is_refetched_for_the_issue_count(self):
         gh = Fake([], open_issues_count=7)
@@ -292,7 +295,9 @@ class Backlog(unittest.TestCase):
             count = ci_watch.count_briefing_items(path)
 
         self.assertIsNone(count)
-        self.assertIn("backlog file not read", [record.getMessage() for record in logs.records])
+        self.assertIn(
+            "backlog file not read", [record.getMessage() for record in logs.records]
+        )
 
     def test_invalid_history_encoding_is_logged_and_rebuilt_without_a_trend(self):
         now = 1_800_000_000
@@ -304,13 +309,16 @@ class Backlog(unittest.TestCase):
             changes = ci_watch.record_backlog_history(path, current, now)
 
         self.assertIn(
-            "backlog history line skipped", [record.getMessage() for record in logs.records]
+            "backlog history line skipped",
+            [record.getMessage() for record in logs.records],
         )
         self.assertEqual(
             changes,
             {key: None for key in ("issues", "prs", "queue", "yours", "window_s")},
         )
-        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        rows = [
+            json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+        ]
         self.assertEqual(rows, [{"ts": now} | current])
 
         changes = ci_watch.record_backlog_history(
@@ -324,7 +332,13 @@ class Backlog(unittest.TestCase):
     def test_history_computes_24h_change_and_keeps_older_samples_under_the_cap(self):
         now = 1_800_000_000
         path = TMP / "backlog.jsonl"
-        old = {"ts": now - 91 * 86400, "issues": 99, "prs": 99, "queue": 99, "yours": 99}
+        old = {
+            "ts": now - 91 * 86400,
+            "issues": 99,
+            "prs": 99,
+            "queue": 99,
+            "yours": 99,
+        }
         before = {"ts": now - 86400 - 60, "issues": 5, "prs": 2, "queue": 4, "yours": 3}
         path.write_text(f"{json.dumps(old)}\n{json.dumps(before)}\n")
         current = {"issues": 7, "prs": 4, "queue": 3, "yours": 1}
@@ -347,7 +361,13 @@ class Backlog(unittest.TestCase):
         # the repos' read time), so the one nearest a day ago can be over 25 h old.
         now = 1_800_000_000
         path = TMP / "backlog-late-sample.jsonl"
-        before = {"ts": now - 86400 - 3650, "issues": 5, "prs": 2, "queue": 4, "yours": 3}
+        before = {
+            "ts": now - 86400 - 3650,
+            "issues": 5,
+            "prs": 2,
+            "queue": 4,
+            "yours": 3,
+        }
         path.write_text(json.dumps(before) + "\n")
 
         changes = ci_watch.record_backlog_history(
@@ -483,7 +503,9 @@ class Backlog(unittest.TestCase):
             path, {"issues": 2, "prs": 3, "queue": 4, "yours": 5}, now
         )
         rows = [json.loads(line) for line in path.read_text().splitlines()]
-        self.assertEqual(sorted(row["ts"] for row in rows), [now - 3600, now, now + 300])
+        self.assertEqual(
+            sorted(row["ts"] for row in rows), [now - 3600, now, now + 300]
+        )
 
     def test_a_clock_stepped_far_forward_keeps_the_history(self):
         now = 1_800_000_000
@@ -494,7 +516,11 @@ class Backlog(unittest.TestCase):
         ]
         path.write_text("".join(json.dumps(r) + "\n" for r in rows))
         jumped = now + 100 * 86400
-        for t in (jumped, jumped + 120, jumped + 3700):  # passes while the clock is ahead
+        for t in (
+            jumped,
+            jumped + 120,
+            jumped + 3700,
+        ):  # passes while the clock is ahead
             ci_watch.record_backlog_history(
                 path, {"issues": 2, "prs": 2, "queue": 2, "yours": 2}, t
             )
@@ -510,27 +536,46 @@ class Backlog(unittest.TestCase):
         now = 1_800_000_000
         path = TMP / "backlog-cap.jsonl"
         cap = ci_watch.BACKLOG_KEEP_S // ci_watch.BACKLOG_SAMPLE_S
-        path.write_text("".join(
-            json.dumps({"ts": now - h * 3600, "issues": 1, "prs": 1, "queue": 1, "yours": 1}) + "\n"
-            for h in range(cap + 5, 0, -1)
-        ))
-        ci_watch.record_backlog_history(path, {"issues": 2, "prs": 2, "queue": 2, "yours": 2}, now)
+        path.write_text(
+            "".join(
+                json.dumps(
+                    {
+                        "ts": now - h * 3600,
+                        "issues": 1,
+                        "prs": 1,
+                        "queue": 1,
+                        "yours": 1,
+                    }
+                )
+                + "\n"
+                for h in range(cap + 5, 0, -1)
+            )
+        )
+        ci_watch.record_backlog_history(
+            path, {"issues": 2, "prs": 2, "queue": 2, "yours": 2}, now
+        )
         kept = [json.loads(line)["ts"] for line in path.read_text().splitlines()]
-        self.assertEqual((len(kept), kept[0], kept[-1]), (cap, now - (cap - 1) * 3600, now))
+        self.assertEqual(
+            (len(kept), kept[0], kept[-1]), (cap, now - (cap - 1) * 3600, now)
+        )
 
     def test_a_line_nested_past_the_parser_costs_only_itself(self):
         now = 1_800_000_000
         path = TMP / "backlog-deep.jsonl"
         path.write_text("[" * 200_000 + "\n")
         with self.assertLogs(ci_watch.log, "WARNING"):
-            ci_watch.record_backlog_history(path, {"issues": 2, "prs": 2, "queue": 2, "yours": 2}, now)
+            ci_watch.record_backlog_history(
+                path, {"issues": 2, "prs": 2, "queue": 2, "yours": 2}, now
+            )
         self.assertEqual(len(path.read_text().splitlines()), 1)
 
     def test_one_damaged_line_costs_only_itself(self):
         now = 1_800_000_000
         path = TMP / "backlog-one-bad.jsonl"
         good = [
-            json.dumps({"ts": now - h * 3600, "issues": 1, "prs": 1, "queue": 1, "yours": 1}).encode()
+            json.dumps(
+                {"ts": now - h * 3600, "issues": 1, "prs": 1, "queue": 1, "yours": 1}
+            ).encode()
             for h in (3, 2)
         ]
         path.write_bytes(good[0] + b"\n" + b'{"ts":\xff}\n' + good[1] + b"\n")
@@ -1704,7 +1749,9 @@ class Held(unittest.TestCase):
     def test_a_pass_with_no_backlog_still_writes_ci_json_marked_incomplete(self):
         with (
             mock.patch.object(
-                ci_watch, "poll", return_value={"red": [], "dependabot": [], "errors": []}
+                ci_watch,
+                "poll",
+                return_value={"red": [], "dependabot": [], "errors": []},
             ),
             mock.patch.object(
                 ci_watch.subprocess, "run", return_value=mock.Mock(stdout="t0ken")
@@ -2053,6 +2100,262 @@ class Conditional(unittest.TestCase):
         kept = (TMP / "etags.json").read_text()
         self.assertNotIn("t0ken", kept, "the token is never written")
         self.assertNotIn("xxxx", kept, "only the cut is kept, not the whole body")
+
+
+class RoutedAndInFlight(unittest.TestCase):
+    def setUp(self):
+        self.q_backup = (TMP / "q.md").read_text() if (TMP / "q.md").exists() else ""
+        (TMP / "q.md").write_text("# Needs you\n\n## Later\n")
+        self.bq = TMP / "briefing" / "queue.md"
+        self.bq.unlink(missing_ok=True)
+        self.alerts = TMP / "state" / "ci" / "alerts.jsonl"
+        self.alerts.unlink(missing_ok=True)
+
+    def tearDown(self):
+        (TMP / "q.md").write_text(self.q_backup)
+        self.bq.unlink(missing_ok=True)
+
+    def _alerts(self):
+        if not self.alerts.exists():
+            return []
+        return [json.loads(ln) for ln in self.alerts.read_text().splitlines() if ln]
+
+    def test_routed_by_owner_comment_newer_than_run_skips_escalation_and_needs_you(
+        self,
+    ):
+        known = {}
+        gh = Fake(
+            [run(5, branch="fix/one", sha="p1", at="2026-11-24T19:00:00Z")],
+            pulls=[pr(4, "p1", branch="fix/one")],
+            comments={
+                4: [
+                    {
+                        "user": {"login": "o"},
+                        "author_association": "OWNER",
+                        "created_at": "2026-11-24T19:05:00Z",
+                        "body": "run 5: mine, fixing the test now",
+                    }
+                ]
+            },
+        )
+        with mock.patch.object(ci_watch, "ESCALATE_S", 1800):
+            ci_watch.poll("o", ["r"], gh, known)
+            known["r:5"]["routed"]["at"] -= 1801
+            ci_watch.poll("o", ["r"], gh, known)
+        self.assertNotIn("escalated", known["r:5"])
+        self.assertFalse(known["r:5"]["queued"])
+        self.assertNotIn("ci:r:5", (TMP / "q.md").read_text())
+        self.assertFalse(any(a["kind"] == "escalate" for a in self._alerts()))
+
+    def test_routed_by_queue_line_skips_escalation_and_needs_you(self):
+        self.bq.write_text("- 📋 **r#4 fix**: routed to worker\n")
+        known = {}
+        gh = Fake(
+            [run(5, branch="fix/one", sha="p1", at="2026-11-24T19:00:00Z")],
+            pulls=[pr(4, "p1", branch="fix/one")],
+        )
+        with mock.patch.object(ci_watch, "ESCALATE_S", 1800):
+            ci_watch.poll("o", ["r"], gh, known)
+            known["r:5"]["routed"]["at"] -= 1801
+            ci_watch.poll("o", ["r"], gh, known)
+        self.assertNotIn("escalated", known["r:5"])
+        self.assertFalse(known["r:5"]["queued"])
+        self.assertNotIn("ci:r:5", (TMP / "q.md").read_text())
+        self.assertFalse(any(a["kind"] == "escalate" for a in self._alerts()))
+
+    def test_a_done_queue_line_is_not_routing(self):
+        self.bq.write_text("- ✅ **r#4 fix**: merged yesterday\n")
+        known = {}
+        gh = Fake(
+            [run(5, branch="fix/one", sha="p1", at="2026-11-24T19:00:00Z")],
+            pulls=[pr(4, "p1", branch="fix/one")],
+        )
+        with mock.patch.object(ci_watch, "ESCALATE_S", 1800):
+            ci_watch.poll("o", ["r"], gh, known)
+            known["r:5"]["routed"]["at"] -= 1801
+            ci_watch.poll("o", ["r"], gh, known)
+        self.assertIn("escalated", known["r:5"])
+        self.assertIn("ci:r:5", (TMP / "q.md").read_text())
+
+    def test_a_routed_red_asks_for_its_comments_once_since_the_run(self):
+        known = {}
+        gh = Fake(
+            [run(5, branch="fix/one", sha="p1", at="2026-11-24T19:00:00Z")],
+            pulls=[pr(4, "p1", branch="fix/one")],
+            comments={
+                4: [
+                    {
+                        "user": {"login": "o"},
+                        "author_association": "OWNER",
+                        "created_at": "2026-11-24T19:05:00Z",
+                        "body": "run 5: mine, fixing the test now",
+                    }
+                ]
+            },
+        )
+        with mock.patch.object(ci_watch, "ESCALATE_S", 1800):
+            ci_watch.poll("o", ["r"], gh, known)
+            known["r:5"]["routed"]["at"] -= 1801
+            for _ in range(3):
+                ci_watch.poll("o", ["r"], gh, known)
+        asked = [c for c in gh.calls if "/issues/4/comments" in c]
+        self.assertEqual(len(asked), 1, asked)
+        self.assertIn("since=2026-11-24T19%3A00%3A00Z", asked[0])
+        self.assertNotIn("escalated", known["r:5"])
+
+    def test_queued_run_on_main_marks_fix_in_flight_not_red(self):
+        known = {}
+        gh = Fake(
+            [
+                run(5, branch="main", sha="m1", at="2026-11-24T19:00:00Z"),
+                run(
+                    6,
+                    branch="main",
+                    sha="m2",
+                    conclusion=None,
+                    status="queued",
+                    at="2026-11-24T19:05:00Z",
+                ),
+            ]
+        )
+        with mock.patch.object(ci_watch, "FLIGHT_S", 10**10):
+            got = ci_watch.poll("o", ["r"], gh, known)
+        self.assertEqual(got["red"], [])
+        self.assertEqual(len(got["fix_in_flight"]), 1)
+        self.assertEqual(got["fix_in_flight"][0]["run_id"], 6)
+        self.assertEqual(got["fix_in_flight"][0]["status"], "queued")
+        self.assertNotIn("ci:r:5", (TMP / "q.md").read_text())
+
+    def test_unrouted_red_still_escalates_after_30_minutes(self):
+        self.bq.write_text("- 📋 **other#4**: unrelated repo\n")
+        known = {}
+        gh = Fake(
+            [run(5, branch="fix/unrouted", sha="p1", at="2026-11-24T19:00:00Z")],
+            pulls=[pr(4, "p1", branch="fix/unrouted")],
+            comments={
+                4: [
+                    {
+                        "user": {"login": "o"},
+                        "author_association": "OWNER",
+                        "created_at": "2026-11-24T18:50:00Z",
+                    }
+                ]
+            },
+        )
+        with mock.patch.object(ci_watch, "ESCALATE_S", 1800):
+            ci_watch.poll("o", ["r"], gh, known)
+            known["r:5"]["routed"]["at"] -= 1801
+            ci_watch.poll("o", ["r"], gh, known)
+        self.assertIn("escalated", known["r:5"])
+        self.assertTrue(known["r:5"]["queued"])
+        self.assertIn("ci:r:5", (TMP / "q.md").read_text())
+        self.assertTrue(any(a["kind"] == "escalate" for a in self._alerts()))
+
+    def _main_red_and_fix(self, fix_status="queued", fix_repo="o/r"):
+        fix = run(6, branch="main", sha="m2", conclusion=None, status=fix_status)
+        fix |= {
+            "created_at": "2026-11-24T19:05:00Z",
+            "head_repository": {"full_name": fix_repo},
+        }
+        return [run(5, branch="main", sha="m1", at="2026-11-24T19:00:00Z"), fix]
+
+    def test_a_fork_main_run_is_no_fix_in_flight(self):
+        gh = Fake(self._main_red_and_fix(fix_repo="someone/r"))
+        with mock.patch.object(ci_watch, "FLIGHT_S", 10**10):
+            got = ci_watch.poll("o", ["r"], gh, {})
+        self.assertEqual(got["fix_in_flight"], [])
+        self.assertEqual([r["run_id"] for r in got["red"]], [5])
+
+    def test_a_moved_repo_still_sees_its_own_fix_in_flight(self):
+        runs = self._main_red_and_fix(fix_repo="new/r")
+        runs[0]["head_repository"] = {"full_name": "new/r"}
+        gh = Fake(runs, full_name="new/r")
+        with mock.patch.object(ci_watch, "FLIGHT_S", 10**10):
+            got = ci_watch.poll("o", ["r"], gh, {})
+        self.assertEqual(len(got["fix_in_flight"]), 1)
+        self.assertEqual(got["red"], [])
+
+    def test_a_fix_queued_past_its_window_hides_nothing(self):
+        gh = Fake(self._main_red_and_fix(fix_status="waiting"))
+        with mock.patch.object(ci_watch, "FLIGHT_S", 60):
+            got = ci_watch.poll("o", ["r"], gh, {})
+        self.assertEqual(got["fix_in_flight"], [])
+        self.assertEqual([r["run_id"] for r in got["red"]], [5])
+
+    def test_an_escalated_red_keeps_its_line_while_a_fix_runs_and_after_it_is_cancelled(
+        self,
+    ):
+        known = {}
+        with mock.patch.object(ci_watch, "ESCALATE_S", 1800):
+            ci_watch.poll(
+                "o", ["r"], Fake([run(5, sha="m1", at="2026-11-24T19:00:00Z")]), known
+            )
+            known["r:5"]["routed"]["at"] -= 1801
+            ci_watch.poll(
+                "o", ["r"], Fake([run(5, sha="m1", at="2026-11-24T19:00:00Z")]), known
+            )
+            self.assertIn("ci:r:5", (TMP / "q.md").read_text())
+            with mock.patch.object(ci_watch, "FLIGHT_S", 10**10):
+                got = ci_watch.poll("o", ["r"], Fake(self._main_red_and_fix()), known)
+            self.assertEqual(len(got["fix_in_flight"]), 1)
+            self.assertIn("ci:r:5", (TMP / "q.md").read_text())
+            cancelled = self._main_red_and_fix(fix_status="completed")
+            cancelled[1]["conclusion"] = "cancelled"
+            got = ci_watch.poll("o", ["r"], Fake(cancelled), known)
+        self.assertEqual([r["run_id"] for r in got["red"]], [5])
+        self.assertIn("ci:r:5", (TMP / "q.md").read_text())
+
+    def _escalates(self, queue: str, branch="fix/one", comment_body=None) -> bool:
+        self.bq.write_text(queue)
+        comments = {}
+        if comment_body is not None:
+            comments = {
+                4: [
+                    {
+                        "user": {"login": "o"},
+                        "author_association": "OWNER",
+                        "created_at": "2026-11-24T19:05:00Z",
+                        "body": comment_body,
+                    }
+                ]
+            }
+        gh = Fake(
+            [run(5, branch=branch, sha="p1", at="2026-11-24T19:00:00Z")],
+            pulls=[pr(4, "p1", branch=branch)],
+            comments=comments,
+        )
+        known = {}
+        with mock.patch.object(ci_watch, "ESCALATE_S", 1800):
+            ci_watch.poll("o", ["r"], gh, known)
+            known["r:5"]["routed"]["at"] -= 1801
+            ci_watch.poll("o", ["r"], gh, known)
+        return "escalated" in known["r:5"]
+
+    def test_each_item_of_a_mixed_queue_line_is_judged_by_its_own_mark(self):
+        self.assertFalse(self._escalates("- 🔄 **x:** ✅ r#9 merged · 📋 r#4 fix it\n"))
+        self.assertTrue(self._escalates("- 🔄 **x:** 📋 other#2 · ✅ r#4 merged\n"))
+
+    def test_an_owner_comment_about_something_else_is_no_routing(self):
+        self.assertTrue(self._escalates("", comment_body="review round 2 clean"))
+
+    def test_a_branch_named_like_a_word_does_not_match_prose(self):
+        self.assertTrue(self._escalates("- 📋 Refresh the docs site\n", branch="docs"))
+
+    def test_a_queue_item_marked_done_later_lets_the_red_escalate(self):
+        self.bq.write_text("- 📋 r#4 fix\n")
+        gh = Fake(
+            [run(5, branch="fix/one", sha="p1", at="2026-11-24T19:00:00Z")],
+            pulls=[pr(4, "p1", branch="fix/one")],
+        )
+        known = {}
+        with mock.patch.object(ci_watch, "ESCALATE_S", 1800):
+            ci_watch.poll("o", ["r"], gh, known)
+            known["r:5"]["routed"]["at"] -= 1801
+            ci_watch.poll("o", ["r"], gh, known)
+            self.assertNotIn("escalated", known["r:5"])
+            self.bq.write_text("- ✅ r#4 fixed\n")
+            ci_watch.poll("o", ["r"], gh, known)
+        self.assertIn("escalated", known["r:5"])
 
 
 class Sisters(unittest.TestCase):

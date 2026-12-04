@@ -218,6 +218,24 @@ def write_day(klepsydra):
     )
     klepsydra.mkdir(exist_ok=True)
     (klepsydra / "day.json").write_text(json.dumps(day))
+    return day["end"]
+
+
+def served_day(addr, end, timeout_s=10):
+    """Wait until the server serves the day that ends at `end`: it reads
+    day.json again on its own loop, a moment after the file changes."""
+    import urllib.request
+
+    stop = time.time() + timeout_s
+    while time.time() < stop:
+        try:
+            with urllib.request.urlopen(f"http://{addr}/day.json", timeout=2) as r:
+                if json.loads(r.read()).get("end") == end:
+                    return True
+        except OSError:
+            pass
+        time.sleep(0.1)
+    return False
 
 
 # Today on the phone: its rivers and every visible control in it.
@@ -592,8 +610,10 @@ def main() -> int:
                     run.check(got["keeper"] == f"fleet/faces/{want}/{cast['af_nicole']['face']}-full.webp", f"{want}: the keeper is the theme's", got["keeper"])
                     looks[theme] = got
                     michael = THEMES[want]["characters"]["am_michael"]
-                    want_full = f"fleet/faces/{want}/{michael['face']}-full.webp"
-                    shown = wait_until(page, f"document.querySelector('#portrait .full').getAttribute('src') === '{want_full}' && document.getElementById('portrait-name').textContent", 5)
+                    # A loop character (#388) opens moving, its still the poster; others their still portrait.
+                    want_full = f"fleet/faces/{want}/{michael['face']}-idle-full.webp" if "idle" in michael else f"fleet/faces/{want}/{michael['face']}-full.webp"
+                    shown_file = "(() => { const v = document.querySelector('#portrait video.full-loop'); return v && !v.hidden ? v.getAttribute('poster') : document.querySelector('#portrait img.full').getAttribute('src'); })()"
+                    shown = wait_until(page, f"{shown_file} === '{want_full}' && document.getElementById('portrait-name').textContent", 5)
                     run.check(shown == michael["name"] and page.evaluate("document.getElementById('portrait').open"),
                               f"{want}: the open portrait shows the theme's {michael['name']}", shown)
                 page.keyboard.press("Escape")
@@ -763,13 +783,16 @@ def main() -> int:
                 # by name, its view controls show at 44 px and Answer, which opens
                 # a terminal, does not.
                 snapshot_file(snapshot)
-                write_day(pathlib.Path(tmp) / "klepsydra")
+                end = write_day(pathlib.Path(tmp) / "klepsydra")
+                run.check(served_day(addr, end), "the server serves the new day.json", end)
                 page.goto(f"http://{addr}/")
                 wait_until(page, "document.querySelectorAll('#wall > .card').length === 16", 15)
                 tab = page.locator('#phone-tabs [data-view="day"]')
                 run.check(tab.is_visible(), "the Today tab shows on the phone", tab.is_visible())
                 tab.tap()
                 wait_until(page, "document.querySelectorAll('#water-clock .src[data-key]').length > 3", 15)
+                # The rivers come with the snapshot; the day's tallies once /day.json has painted.
+                wait_until(page, "/[1-9][0-9]* commits/.test(document.getElementById('wc-shipped').innerText)", 15)
                 page.wait_for_timeout(400)
                 t = page.evaluate(TODAY)
                 run.check(t["open"] and t["pressed"] == "true", "a tap on Today opens it, its tab pressed", t)
@@ -790,6 +813,24 @@ def main() -> int:
                 page.locator('#phone-tabs [data-view="agents"]').tap()
                 back = wait_until(page, "document.getElementById('wall').checkVisibility()", 5)
                 run.check(back, "the Agents tab brings the wall back", back)
+
+                # Opened in Chrome on a wide screen, Hephaestus's card plays his idle loop (#388): the
+                # server sends the video in the ranges Chromium asks for, past the service worker.
+                desk = browser.new_context(viewport={"width": 1920, "height": 2400})
+                big = desk.new_page()
+                ranges = []
+                big.on("response", lambda r: r.url.endswith(".webm") and ranges.append([r.status, r.headers.get("content-type")]))
+                big.goto(f"http://{addr}/")
+                playing = wait_until(big, "document.querySelector('.card.has-loop video.loop')?.currentTime > 0.3", 20)
+                loop = big.evaluate("""() => { const v = document.querySelector('video.loop');
+                  return v && { src: v.currentSrc.split('/').pop(), paused: v.paused, shown: v.checkVisibility(), density: document.getElementById('wall').dataset.density }; }""")
+                run.check(playing and loop["shown"] and not loop["paused"] and loop["src"] == "hephaestus-idle-1x.webm"
+                          and ranges and all(r == [206, "video/webm"] for r in ranges),
+                          "on a wide screen in Chrome his loop plays from the server, sent in ranges as video/webm", [loop, ranges])
+                desk.close()
+                # On the phone (390 px, one column) his card keeps the still figure.
+                still = page.evaluate("(() => { const v = document.querySelector('.card.has-loop video.loop'); return v && [v.checkVisibility(), v.paused]; })()")
+                run.check(still == [False, True], "on the phone his card keeps the still figure, the loop at rest", still)
 
                 # A touch screen above 600 px: full cards, each with Full text at 44 px;
                 # open, the MCP tool, the error, the prompt and every repo read whole,
