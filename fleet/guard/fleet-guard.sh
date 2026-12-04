@@ -54,7 +54,7 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
     $cmd != *needs-you* && $cmd != *.local* && $cmd != *[*?[\{~\$\`]* &&
     ! $cmd =~ $words && ! $cmd =~ $dots && ! $cmd =~ $wide &&
     $raw != *'\u'* && $raw != *"\\\\"* &&
-    $cwd != *klepsydra* && $cwd != *.local* && $cwd != *.claude* ]]; then
+    $cwd != *klepsydra* && $cwd != *.local* && $cwd != *.claude* && $cwd != *.config/git* ]]; then
     exit 0
   fi
 fi

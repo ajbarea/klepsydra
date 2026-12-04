@@ -2063,5 +2063,14 @@ class Sisters(unittest.TestCase):
         self.assertEqual(ci_watch.sisters(p), ("aj", ["a"]))
 
 
+
+class GuardMatcherFallback(unittest.TestCase):
+    def test_an_install_without_the_matcher_falls_back_to_the_checkout(self):
+        old = TMP / "old_guard.py"
+        old.write_text("# an older install: no choice_ask\n")
+        with mock.patch.dict(os.environ, {"FLEET_GUARD_MODULE": str(old)}):
+            mod = ci_watch._fleet_guard.__wrapped__()
+        self.assertTrue(hasattr(mod, "choice_ask"))
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

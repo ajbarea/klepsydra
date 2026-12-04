@@ -506,12 +506,15 @@ def _fleet_guard():  # loaded once per process
     path = Path(os.environ.get("FLEET_GUARD_MODULE") or "/usr/local/lib/fleet-guard/fleet_guard.py")
     if not path.is_file():
         path = Path(__file__).resolve().parent / "guard" / "fleet_guard.py"
-    spec = importlib.util.spec_from_file_location("fleet_guard", path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"cannot load {path}")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    for p in dict.fromkeys([path, Path(__file__).resolve().parent / "guard" / "fleet_guard.py"]):
+        spec = importlib.util.spec_from_file_location("fleet_guard", p)
+        if spec is None or spec.loader is None:
+            continue
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        if hasattr(mod, "choice_ask"):  # an older install without the matcher: the checkout's
+            return mod
+    raise ImportError(f"no needs-you matcher in {path}")
 
 
 def choice_ask(line: str) -> str | None:

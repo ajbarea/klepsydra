@@ -673,7 +673,7 @@ GIT_GLOBAL_VALUED = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--c
 GIT_GLOBAL_FLAGS = {"-v", "--version", "-h", "--help", "--html-path", "--man-path", "--info-path", "-p",
                     "--paginate", "-P", "--no-pager", "--no-replace-objects", "--no-lazy-fetch",
                     "--no-optional-locks", "--no-advice", "--bare", "--literal-pathspecs", "--glob-pathspecs",
-                    "--noglob-pathspecs", "--icase-pathspecs", "--exec-path"}  # fmt: skip
+                    "--noglob-pathspecs", "--icase-pathspecs", "--exec-path", "--no-literal-pathspecs"}  # fmt: skip
 GIT_UNKNOWN = "?unknown-global-option"
 
 
@@ -793,7 +793,7 @@ def main_git_ok(sub, after):
     if sub == "reflog":
         return not ops or ops[0] not in ("expire", "delete")
     if sub == "remote":
-        return not ops or ops[0] in ("show", "get-url", "-v")
+        return not ops or ops[0] in ("show", "get-url", "-v", "prune", "update")
     if sub == "branch":
         return not has_opt(after, ("--unset-upstream", "--edit-description", "-u", "--set-upstream-to", "--track", "-f", "--force", "-m", "-M", "-c", "-C"))
     if sub == "worktree":
@@ -931,6 +931,20 @@ def effective_program(words, pi):
     return base(words[i]) if i < len(words) else ""
 
 
+def defined_functions(segs):
+    """The functions SEGS define, as bash parses them: `NAME() {` (a word
+    alone, then an empty pair of parentheses) or `function NAME`, at the top
+    level of the command; text inside a quoted word defines none."""
+    top = [sg for sg in segs if sg.parent is None]
+    out = set()
+    for k, sg in enumerate(top):
+        if sg.words[:1] == ["function"] and len(sg.words) > 1:
+            out.add(sg.words[1])
+        elif len(sg.words) == 1 and k + 2 < len(top) and top[k + 1].sep == "(" and not top[k + 1].words and top[k + 2].sep == ")":
+            out.add(sg.words[0])
+    return {f for f in out if re.fullmatch(r"[A-Za-z_][\w.-]*", f)}
+
+
 def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     """Every finding for Bash command CMD, into ctx.findings. START: the folders
     it may stand in (the call's cwd at the top); ENV: the variables an outer
@@ -946,6 +960,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         return
     lx = Lexer(cmd)
     segs = [s for s in lx.run() if (s.words or s.redirs or s.bodies) and not s.pattern]
+    check_kills(cmd, ctx)  # at every level: bash -c 'pkill claude', os.system("pkill tmux")
     if not lx.ok and re.search(r"\$'|\\\n|\$\{|\\x[0-9A-Fa-f]|\\[0-7]{3}", cmd):
         # Unreadable as commands, and holding an expansion or escape that can
         # spell any word: no reading of it is safe.
@@ -1099,7 +1114,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
             else:
                 pass  # make -C is in CHDIR_OPTS
     ctx.seen = list(dict.fromkeys(ctx.seen + seen))
-    ctx.functions |= set(re.findall(r"(?:^|[;&|\n{(]|\bfunction)\s*([A-Za-z_][\w.-]*)\s*\(\s*\)", cmd))
+    ctx.functions |= defined_functions(lx.segs)
     if depth == 0:  # the whole command's words: a nested read (a value, a substitution) keeps them
         ctx.all_words = [w for sg in segs for w in sg.words + [t for _, t in sg.redirs] if not w.startswith("-")]
     ctx.env_names |= env_names(segs)  # a nested shell's settings count for the git it runs
@@ -1596,7 +1611,7 @@ def protected_names(segs, ctx, where, env):
         scripts = set()
         if prog == "sed":
             scripts = {i + 1 for i, x in enumerate(s.words[pi + 1 :], pi + 1) if x in ("-e", "--expression")}
-            if not scripts and not has_opt(s.words[pi + 1 :], ("-f", "--file")):
+            if not has_opt(s.words[pi + 1 :], ("-e", "--expression", "-f", "--file")):
                 scripts = {next((i for i, x in enumerate(s.words[pi + 1 :], pi + 1) if not x.startswith("-")), -1)}
         for i, w in enumerate(s.words + [t for _, t in s.redirs]):
             if i in scripts:
@@ -1606,10 +1621,6 @@ def protected_names(segs, ctx, where, env):
                         out[(id(s), i)] = hit
             elif i not in ran:
                 hit = protected_word(w, ctx, where.get(id(s), [ctx.cwd]), env, i in s.glob_words or i >= len(s.words), target=i >= len(s.words))
-                if not hit and pi < len(s.words) and base(s.words[pi]) == "sed" and i > pi:
-                    # A sed script's w command writes the file named after it (1wFILE, s/a/b/w FILE).
-                    for f in re.findall(r"(?:^|[\s;{}/!$0-9])[wW]\s*([^\s;{}]+)", w):
-                        hit = hit or protected_word(f, ctx, where.get(id(s), [ctx.cwd]), env, False)
                 if hit:
                     out[(id(s), i)] = hit
     return out
@@ -1662,13 +1673,22 @@ GIT_ENV = re.compile(
 )
 
 
-def git_env_changed(ctx, strict=False):
+def own_env(words, pi):
+    """The names a command sets for itself alone: its NAME=VALUE prefixes and
+    env's NAME=VALUE and -u NAME, up to its program at PI."""
+    out = {x.split("=", 1)[0] for x in words[:pi] if ASSIGN.match(x)}
+    out |= {words[k + 1] for k in range(pi - 1) if words[k] in ("-u", "--unset")}
+    out |= {x.split("=", 1)[1] for x in words[:pi] if x.startswith("--unset=")}
+    return out
+
+
+def git_env_changed(ctx, strict=False, own=()):
     """Whether the command sets or unsets a variable that moves git's repo,
     config, refs or hooks (ctx.env_names: a prefix, env, export, declare,
     read, printf -v, unset, code's env=): STRICT, any GIT_* at all (the
     sanctioned pull)."""
     rx = re.compile(r"^GIT_\w*$|^(HOME|XDG_CONFIG_HOME)$") if strict else GIT_ENV
-    return any(rx.match(n) for n in ctx.env_names)
+    return any(rx.match(n) for n in ctx.env_names | set(own))
 
 
 SETTERS = {"export", "declare", "typeset", "local", "readonly", "unset", "read"}
@@ -1682,16 +1702,23 @@ def env_names(segs):
     for sg in segs:
         w = sg.words
         pi = program_index(w)
-        out |= {x.split("=", 1)[0] for x in w[:pi] if ASSIGN.match(x)}
+        if w[:1] in (["for"], ["select"]) and len(w) > 1:
+            out.add(w[1])  # the loop variable
         if pi >= len(w):
+            out |= {x.split("=", 1)[0] for x in w if ASSIGN.match(x)}  # NAME=V alone: the shell's own
             continue
-        p, rest = base(w[pi]), w[pi + 1 :]
+        ei = effective_index(w, pi)
+        p, rest = base(w[ei]), w[ei + 1 :]
+        if p in ("command", "builtin") and rest:
+            p, rest = base(rest[0]), rest[1:]
+        if p == "getopts" and len(rest) > 1:
+            out.add(rest[1])
+        if p in ("mapfile", "readarray"):
+            out |= {x for x in rest[-1:] if re.fullmatch(r"[A-Za-z_]\w*", x)}
+        if p in ("declare", "typeset", "local") and has_flag(rest, ("-n",)):
+            out |= {x.split("=", 1)[1] for x in rest if "=" in x}  # a nameref: its target is set through it
         if p in SETTERS:
             out |= {x.split("=", 1)[0] for x in rest if re.match(r"[A-Za-z_]\w*(=|$)", x)}
-        elif p == "env":
-            out |= {x.split("=", 1)[0] for x in rest if ASSIGN.match(x)}
-            out |= {rest[k + 1] for k, x in enumerate(rest[:-1]) if x in ("-u", "--unset")}
-            out |= {x.split("=", 1)[1] for x in rest if x.startswith("--unset=")}
         elif p == "printf":
             out |= {rest[k + 1] for k, x in enumerate(rest[:-1]) if x == "-v"}
     return out
@@ -1744,6 +1771,12 @@ CONFIG_OK = re.compile(
 )
 
 
+# Keys a one-off -c may not set in the klepsydra repo: they name remotes and
+# refspecs, redirect URLs, or run programs.
+C_DANGER = re.compile(r"^(remote|url|branch\.main|include|includeif|filter|fetch|protocol|http|credential)\.|"
+                      r"^core\.(hookspath|fsmonitor|sshcommand|worktree|bare|gitproxy|askpass)$", re.I)  # fmt: skip
+
+
 def config_files(after):
     """The files git config -f / --file names (any form)."""
     out = [after[k + 1] for k, x in enumerate(after[:-1]) if x in ("-f", "--file")]
@@ -1789,6 +1822,8 @@ def shared_git_write(sub, after):
         shared = ("refs/remotes/origin/main", "refs/remotes/origin/HEAD", "refs/heads/main", "main")
         if any(fnmatch.fnmatchcase(t, d.lstrip("+")) for d in dsts if d for t in shared):
             return "main's ref"
+    if sub == "remote" and ops[:1] == ["add"] and has_opt(after, ("--mirror",)):
+        return "a mirror remote (its refspec writes every ref)"
     if sub == "remote" and ops[:1] == ["add"] and len(ops) >= 3 and ops[2].startswith(("/", "../", "./", "file:", "~", "$", ".")):
         return "a remote that is a local repository"
     if sub == "push" and ops and (ops[0] == "." or ops[0].startswith(("/", "../", "./", "file:", "~", "$"))):
@@ -1840,24 +1875,32 @@ def check_protected(s, pi, ctx, names, bases, env, real=True):
         # change), with no -c, --git-dir or GIT_* setting; git stash list and
         # show change nothing.
         pre = rest[:gi]
-        plain = all(x == "-C" or (k > 0 and pre[k - 1] == "-C") for k, x in enumerate(pre)) and not any(
-            re.match(r"GIT_\w*=", x) for x in words[:pi]
-        )
+        plain = all(x == "-C" or (k > 0 and pre[k - 1] == "-C") for k, x in enumerate(pre))
+        mine = own_env(words, pi)
         pull_ok = (
             sub == "pull"
             and plain
-            and not git_env_changed(ctx, strict=True)
+            and not git_env_changed(ctx, strict=True, own=mine)
             and "--ff-only" in after
             and [x for x in after if not x.startswith("-")] == ["origin", "main"]
             and all(x in PULL_OPTS for x in after if x.startswith("-"))
         )
         pull_ok = pull_ok or (sub == "stash" and after[:1] in (["list"], ["show"]))
-        if git_env_changed(ctx) and any(in_repo(b, ctx) for b in bases):
+        if git_env_changed(ctx, own=mine) and any(in_repo(b, ctx) for b in bases):
             return ctx.deny(
                 "protected",
                 f"`git {sub}` runs here with git's environment changed (GIT_DIR, GIT_CONFIG*, HOME, "
                 "XDG_CONFIG_HOME and the like), which can point the klepsydra repository's git at other config, "
                 "refs or hooks. Run git without them.",
+            )
+        ckeys = [pre[k + 1].split("=", 1)[0] for k, x in enumerate(pre[:-1]) if x in ("-c", "--config-env")]
+        ckeys += [x.split("=", 2)[1] for x in pre if x.startswith("--config-env=")]
+        if any(in_repo(b, ctx) for b in bases) and any(C_DANGER.search(k) for k in ckeys):
+            return ctx.deny(
+                "protected",
+                f"`git -c` here sets {', '.join(k for k in ckeys if C_DANGER.search(k))} for this command, which can "
+                "write the refs or run the hooks every worktree shares (a remote's fetch refspec, a hooksPath). "
+                "Leave them unset; work on a branch in a worktree.",
             )
         named_file = sub == "config" and (
             has_opt(after, ("--global", "--system"))
@@ -1931,6 +1974,11 @@ def check_protected(s, pi, ctx, names, bases, env, real=True):
                 hit = None if x.startswith("-") else protected_word(x, ctx, bases, env, False, target=True)
                 if hit:
                     return deny_protected(ctx, hit)
+    if p in ctx.functions:
+        # A function's body is read where it is defined; the paths its call
+        # names are still judged.
+        own = [x for (sid, i), x in names.items() if sid == id(s) and i < nw]
+        return deny_protected(ctx, own[0]) if own else None
     if sanctioned(p, rest, words, pi, ctx, bases, env):
         return None  # the fleet's own commands, a script run, a shell or interpreter given code
     if UNKNOWN_DIR in bases and real:
@@ -2080,8 +2128,8 @@ def sanctioned(p, rest, words, pi, ctx, bases, env):
         return rest[:1] != ["heavy"]
     if p == "make":
         return bool(set(rest) & {"install-fleet", "install-hooks"}) and set(x for x in rest if not x.startswith("-")) <= {"install-fleet", "install-hooks", "-C"} | set(rest[i + 1] for i, x in enumerate(rest[:-1]) if x == "-C")
-    if p == "gh" or p in ctx.functions:
-        return True  # gh's checkout rule is above; a function's body is read where it is defined
+    if p == "gh":
+        return True  # gh's checkout rule is above
     if run_file_index(words, pi) is not None:
         # A script run: what a script file does is out of this check's reach (see
         # the docstring), and the file itself is read, not written. A module
@@ -2151,12 +2199,14 @@ CHOICE = [
     for p in (
         r"\b(keep|leave)\b[^.?!\n]{0,60}\bor\b[^.?!\n]{0,40}\b(delete|remove|drop|close|archive|revert)",
         # A yes-or-no ask about one of the fleet's steps ("Delete branch x?").
-        r"^[\s\-*>#0-9.)]*(?:[^\w\s]+\s*)*(?:\*\*)?\s*(merge|close|delete|remove|revert|rebase|archive|drop|prune|clean|ship|land)\b[^?]*\?",
+        r"(?:^[\s\-*>#0-9.)]*(?:[^\w\s]+\s*)*(?:\*\*)?|[:;]\s*)\s*(merge|close|delete|remove|revert|rebase|archive|drop|prune|clean|ship|land)\b[^?]*\?",
         # An either-or between the fleet's own steps, with or without a "?".
         r"\b(merge|close|keep|delete|approve|reject|rebase|revert|ship|hold|drop|land|skip|retry|wait)\w*\b[^.?!\n]{0,60}\bor\s+"
         r"(merg|clos|keep|delet|approv|reject|rebas|revert|ship|hold|drop|land|skip|retr|wait|leav)\w*\b",
         r"\b(delete|remove|drop|close|archive|revert)\b[^.?!\n]{0,60}\bor\b[^.?!\n]{0,40}\b(keep|leave)\b",
         r"\bor\b[^.!\n]{0,80}\?",
+        r"\?\s*or\b",  # "Keep the branch? Or delete it"
+        r"\(y/n\)|\[y/n\]|\by/n\b",
         r"\b(which|what)\s+(one|option|approach|way|do you|would you|should)\b",
         r"\b(should|shall)\s+(i|we|the fleet|heph|athena)\b",
         r"\b(do|would)\s+you\s+(want|like|prefer)\b",
@@ -2177,8 +2227,7 @@ HUMAN_STEP = re.compile(
 )
 NY_TEXT = {"echo", "printf", "cat", "tee", "sed", "sort", "uniq", "head", "tail", "cp", "mv", "install", "dd", "grep", "cut", "paste", "true", ":"}  # fmt: skip
 NY_COPIERS = {"tee", "cp", "mv", "install", "dd", "sort", "sed"}
-FLEET_STEPS = r"(merge|close|delete|keep|revert|rebase|remove|drop|archive|ship|land|prune|clean)"
-FLEET_OR = r"\bor\b[^?]{0,40}?\b" + FLEET_STEPS + r"\b"
+FLEET_STEPS = r"(merge|merging|close|delete|keep|revert|rebase|remove|archive|ship|land|prune|clean|approve|reject|retry)"
 OTHERS_DATA = re.compile(r"\b(someone else's|teammate's|their (data|repo|files))\b", re.I)
 
 
@@ -2191,18 +2240,16 @@ def choice_ask(line):
     text = re.sub(r"^([\s\-*>#0-9.)]*(?:[^\w\s*]+\s*)*)\*\*[^*\n]{1,80}(?::\*\*|\*\*\s*:)\s*", r"\1", text)
     if OTHERS_DATA.search(text):
         return None
-    # A human step exempts its own clause: "Sign in; then keep or delete X?" asks
-    # a choice in its second clause.
-    clauses = re.split(r";|:|(?<!\bDr)(?<!\bMr)(?<!\bMs)(?<!\bMrs)(?<!\bProf)(?<!\bvs)\.\s|\bthen\b|\band\b", text)
-    for k, clause in enumerate(clauses):
-        # A human step exempts its clause, unless the clause pairs it with a
-        # fleet step ("Submit or close PR #12?").
-        if k == 0 and HUMAN_STEP.search(clause) and not re.search(FLEET_OR, clause, re.I):
-            continue
-        for rx in CHOICE:
-            m = rx.search(clause)
-            if m:
-                return m.group(0)
+    # A line led by a step only AJ can take carries the choice about that step
+    # ("Book the flight: Tuesday or Wednesday?"), unless it names one of the
+    # fleet's own steps anywhere ("Submit or close PR #12?", "Sign in; then keep
+    # or delete X?", "Press merge on #5 or wait").
+    if HUMAN_STEP.search(text) and not re.search(r"\b" + FLEET_STEPS + r"\b", text, re.I):
+        return None
+    for rx in CHOICE:
+        m = rx.search(text)
+        if m:
+            return m.group(0)
     return None
 
 
@@ -2261,6 +2308,32 @@ def check_file(tool, ti, ctx):
     return None
 
 
+def ny_feeds(segs, s):
+    """The parts whose output can reach writer S: the parts of its pipeline up
+    to it, every substitution inside those, and the commands that filled a
+    variable they use (L=$(cat d); echo "$L" >> needs-you.md)."""
+    top = [sg for sg in segs if sg.parent is None]
+    root = s
+    while root.parent is not None:
+        root = root.parent[0]
+    line = []
+    for sg in top:
+        if sg.sep != "|":
+            line = []
+        line.append(sg)
+        if sg is root:
+            break
+    feeds = list(line)
+    used = {v for sg in feeds for w in sg.words for v in re.findall(r"\$\{?([A-Za-z_]\w*)", w)}
+    feeds += [sg for sg in top if sg not in feeds and any(ASSIGN.match(w) and w.split("=", 1)[0] in used for w in sg.words)]
+    grew = True
+    while grew:
+        kids = [sg for sg in segs if sg.parent is not None and sg.parent[0] in feeds and sg not in feeds]
+        feeds += kids
+        grew = bool(kids)
+    return feeds
+
+
 def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
     """A Bash command that writes a needs-you.md (by name, glob or folder): the
     text it writes there may hold no settleable choice. That text is the
@@ -2302,17 +2375,22 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
                         "line with the Edit tool or `needs-you add`.",
                     )
                 for f in re.findall(r"(?:^|[\s;/0-9$}])[rR]\s*(\S+)", scripts):
-                    for c in candidates(f, ctx, here, env, False):
-                        if os.path.isfile(c) and os.path.getsize(c) < 1 << 16:
-                            with open(c, encoding="utf-8", errors="replace") as fh:
-                                added += fh.read().splitlines()
+                    found = [c for c in candidates(f, ctx, here, env, False) if os.path.isfile(c) and os.path.getsize(c) < 1 << 16]
+                    if not found:
+                        return ctx.deny(
+                            "needs-you",
+                            f"sed reads {f} into needs-you.md, a file the guard cannot read now (stdin, or one this "
+                            "command writes first). Write the line with the Edit tool or `needs-you add`.",
+                        )
+                    for c in found:
+                        with open(c, encoding="utf-8", errors="replace") as fh:
+                            added += fh.read().splitlines()
                 why = needs_you_refusal(added)
                 if why:
                     return ctx.deny("needs-you", why)
-                continue
             # A draft the command copies in (cat, cp, mv, install, sort -o, a <
             # redirect): the lines of every text file it names, programs apart.
-            for sg in [sg for sg in segs if sg is s or sg.piped]:
+            for sg in ny_feeds(segs, s):
                 gi = program_index(sg.words)
                 ops = sg.words[gi + 1 :]
                 gp = base(sg.words[gi]) if gi < len(sg.words) else ""
@@ -2331,7 +2409,7 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
                                 return ctx.deny("needs-you", why)
             # Text from a program the guard cannot read (git show, curl) has no
             # words to check: only text programs may feed a written needs-you.
-            feeds = [sg for sg in segs if sg is s or sg.piped]
+            feeds = ny_feeds(segs, s)
             if (writes_target or p in NY_COPIERS) and any(
                 program_index(sg.words) < len(sg.words) and base(sg.words[program_index(sg.words)]) not in NY_TEXT for sg in feeds
             ):
@@ -2340,7 +2418,8 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
                     "this writes needs-you.md from a program whose output the guard cannot read. Write the line "
                     "with echo, printf, the Edit tool or `needs-you add`.",
                 )
-            text = cmd if not ok else "\n".join(x for sg in segs for x in sg.bodies + [" ".join(sg.words[program_index(sg.words) + 1 :])] + [w.split("=", 1)[1] for w in sg.words if ASSIGN.match(w)])
+            # sed's own words were judged above as what it adds (a /pattern/d adds none).
+            text = cmd if not ok else "\n".join(x for sg in segs if not (p == "sed" and sg is s) for x in sg.bodies + [" ".join(sg.words[program_index(sg.words) + 1 :])] + [w.split("=", 1)[1] for w in sg.words if ASSIGN.match(w)])
             why = needs_you_refusal(text.splitlines())
             if why:
                 return ctx.deny("needs-you", why)
@@ -2372,39 +2451,80 @@ def names_target(prog, words, target):
     return False
 
 
-def kills_claude(cmd, raw=None):
-    """A command that runs kill, pkill or killall (itself or through xargs)
-    with Claude Code named by it or by what feeds it (pgrep claude | xargs
-    kill, kill $(pgrep claude), a loop over them): it skips fleet close's
-    checks. A kill written as text (a commit message, a grep) is none."""
-    if not KILLERS.search(cmd):
-        return False
-    lx = Lexer(raw if raw is not None else cmd)
-    lx.run()
-    if not lx.ok:
-        return bool(re.search(r"(?<![.\w-])claude(?![\w.-])", cmd))
-    progs = []
-    for sg in lx.segs:
-        pi = program_index(sg.words)
-        progs.append(base(sg.words[effective_index(sg.words, pi)]) if pi < len(sg.words) else "")
-    if not any(pr in ("kill", "pkill", "killall") or (pr == "xargs" and "kill" in sg.words) for pr, sg in zip(progs, lx.segs)):
-        return False
-    return any(pr in FEEDERS and names_target(pr, sg.words, "claude") for pr, sg in zip(progs, lx.segs))
+def check_kills(cmd, ctx):
+    if kills_broad(cmd):
+        ctx.deny(
+            "send",
+            "this kills every process of a user, group or session (or every process, with pid -1), the fleet's "
+            "agents among them. Close one agent with: fleet close NAME.",
+        )
+    if kills(cmd, "tmux"):
+        ctx.deny("send", "this kills the tmux server the fleet's agents run in. Close one agent with: fleet close NAME.")
+    if kills(re.sub(r"[\\'\"]", "", cmd), "claude", raw=cmd):
+        ctx.deny(
+            "send",
+            "this kills Claude Code processes, the fleet's agents, past fleet close's checks. Close a finished "
+            "agent with: fleet close NAME.",
+        )
 
 
-def kills_tmux(cmd):
-    """A kill, pkill or killall run on tmux itself: it ends the fleet's tmux
-    server and every agent pane in it (as tmux kill-server would)."""
+KILL_SELECTORS = ("-u", "-U", "-g", "-G", "-P", "-s", "-t", "--uid", "--euid", "--group", "--pgroup", "--session",
+                  "--parent", "--terminal", "--user")  # fmt: skip
+
+
+def kills_broad(cmd):
+    """A kill of a whole set: kill with a negative pid (-1 is every process),
+    pkill or killall choosing by user, group, session or parent alone."""
     if not KILLERS.search(cmd):
         return False
     lx = Lexer(cmd)
     lx.run()
     for sg in lx.segs:
         pi = program_index(sg.words)
-        pr = base(sg.words[effective_index(sg.words, pi)]) if pi < len(sg.words) else ""
-        if pr in ("pkill", "killall") and names_target(pr, sg.words[pi + 1 :], "tmux") and not re.search(r"-L\s+\S", " ".join(sg.words)):
+        if pi >= len(sg.words):
+            continue
+        ei = effective_index(sg.words, pi)
+        pr, rest = base(sg.words[ei]), sg.words[ei + 1 :]
+        if pr == "kill":
+            if "--" in rest and any(x.startswith("-") for x in rest[rest.index("--") + 1 :]):
+                return True
+            neg = [x for x in rest if re.fullmatch(r"-\d+", x)]
+            if len(neg) >= 2 or (neg and any(re.fullmatch(r"-[A-Z]+\d*|-s|-n|-SIG\w+", x) for x in rest)):
+                return True
+        elif pr in ("pkill", "killall") and has_flag(rest, KILL_SELECTORS):
+            valued = {k + 1 for k, x in enumerate(rest) if x in KILL_SELECTORS}
+            if not [x for k, x in enumerate(rest) if not x.startswith("-") and k not in valued]:
+                return True
+    return False
+
+
+def kills(cmd, target, raw=None):
+    """Whether CMD runs kill, pkill or killall (itself or through xargs) with
+    TARGET (claude, tmux) named by it or by what feeds it (pgrep claude | xargs
+    kill, kill $(pidof tmux), a loop over them). A kill written as text (a
+    commit message, a grep) is none; for tmux, a `tmux -L NAME` server of
+    one's own (not the fleet's) is apart."""
+    if not KILLERS.search(cmd):
+        return False
+    lx = Lexer(raw if raw is not None else cmd)
+    lx.run()
+    if not lx.ok:
+        return bool(re.search(r"(?<![.\w-])" + target + r"(?![\w.-])", cmd))
+    progs = []
+    for sg in lx.segs:
+        pi = program_index(sg.words)
+        progs.append(base(sg.words[effective_index(sg.words, pi)]) if pi < len(sg.words) else "")
+    if not any(pr in ("kill", "pkill", "killall") or (pr == "xargs" and "kill" in sg.words) for pr, sg in zip(progs, lx.segs)):
+        return False
+    for pr, sg in zip(progs, lx.segs):
+        if pr in FEEDERS and names_target(pr, sg.words, target):
+            if target == "tmux":
+                named = [m.group(1) for w in sg.words for m in [re.match(r"^\S*tmux\s+(?:\S+\s+)*?-L\s*(\S+)", w)] if m]
+                if named and own_server(named):
+                    continue
             return True
     return False
+
 
 
 def decide(payload, ctx_home=None):
@@ -2426,14 +2546,6 @@ def decide(payload, ctx_home=None):
         cmd = ti.get("command")
         if not isinstance(cmd, str):
             return None if tool == "Monitor" and "ws" in ti else ("malformed", f"the {tool} call has no command string.")
-        if kills_tmux(cmd):
-            ctx.deny("send", "this kills the tmux server the fleet's agents run in. Close one agent with: fleet close NAME.")
-        if kills_claude(re.sub(r"[\\'\"]", "", cmd), raw=cmd):
-            ctx.deny(
-                "send",
-                "this kills Claude Code processes, the fleet's agents, past fleet close's checks. Close a finished "
-                "agent with: fleet close NAME.",
-            )
         try:
             analyze(cmd, ctx)
         except RecursionError:
