@@ -9,8 +9,7 @@
 
 use crate::history::{utc_day, DIR};
 use crate::picks::{face_chosen, CAST, ORCHESTRATORS};
-use crate::session::SessionFile;
-use crate::view::{Entry, Status, View};
+use crate::view::{shown_name, Entry, Status, View};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::io::Write;
@@ -76,17 +75,18 @@ pub fn of_view(v: &View, orch: bool) -> Map<String, Value> {
     )
 }
 
-/// The identity a session file alone gives, for one the wall no longer shows:
+/// The identity a session's file and heartbeat alone give, for one the wall no longer shows:
 /// an orchestrator wears the face it chose; a worker its own cast voice unless
 /// that is an orchestrator's face (which it gave up), else none known.
-pub fn of_file(f: &SessionFile) -> Map<String, Value> {
+pub fn of_entry(e: &Entry) -> Map<String, Value> {
+    let f = &e.file;
     let face = if f.orchestrator {
         Some(face_chosen(f.orchestrator_face.as_deref()))
     } else {
         cast(f.voice.as_deref()).filter(|v| !ORCHESTRATORS.contains(v))
     };
     fields(
-        name(f.name.as_deref()),
+        name(shown_name(e).as_deref()),
         face,
         f.engine.as_deref(),
         f.place.as_ref().map(|p| p.repo.as_str()),
@@ -117,9 +117,9 @@ impl Who {
             lines.push('\n');
             written.insert(sid.to_string(), (m, day.clone()));
         };
-        let files: HashMap<&str, &SessionFile> = entries
+        let files: HashMap<&str, &Entry> = entries
             .iter()
-            .map(|e| (e.file.session_id.as_str(), &e.file))
+            .map(|e| (e.file.session_id.as_str(), e))
             .collect();
         for v in shown {
             let file = files.get(v.session_id.as_str()).copied();
@@ -129,13 +129,13 @@ impl Who {
                 if !self.written.contains_key(&v.session_id) {
                     add(
                         &v.session_id,
-                        file.map_or_else(|| of_view(v, false), of_file),
+                        file.map_or_else(|| of_view(v, false), of_entry),
                         &mut self.written,
                     );
                 }
                 continue;
             }
-            let m = of_view(v, file.is_some_and(|f| f.orchestrator));
+            let m = of_view(v, file.is_some_and(|e| e.file.orchestrator));
             match self.written.get(&v.session_id) {
                 Some((was, d)) if *was == m && *d == day => {}
                 _ => add(&v.session_id, m, &mut self.written),
@@ -144,7 +144,7 @@ impl Who {
         for e in entries {
             let sid = &e.file.session_id;
             if !self.written.contains_key(sid) {
-                add(sid, of_file(&e.file), &mut self.written);
+                add(sid, of_entry(e), &mut self.written);
             }
         }
         if lines.is_empty() || !append(data_dir, &day, &lines) {
@@ -241,7 +241,7 @@ mod tests {
 
     #[test]
     fn a_file_alone_gives_the_face_its_session_wore() {
-        let f = |extra: Value| of_file(&entry(W, extra, NOW).file);
+        let f = |extra: Value| of_entry(&entry(W, extra, NOW));
         assert_eq!(
             f(json!({ "orchestrator": true, "orchestrator_face": "bf_emma" }))["face"],
             "bf_emma"
@@ -269,6 +269,13 @@ mod tests {
             (json!(true), json!(false))
         );
         assert!(f(json!({ "name": "   " })).get("name").is_none());
+        // The heartbeat's name wins, as on the wall's card.
+        let mut beat = entry(W, json!({ "name": "file name" }), NOW);
+        beat.beat = Some((NOW, Some("Athena orchestrator handoff from Heph".into())));
+        assert_eq!(
+            of_entry(&beat)["name"],
+            "Athena orchestrator handoff from Heph"
+        );
     }
 
     #[test]

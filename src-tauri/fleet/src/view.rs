@@ -197,6 +197,15 @@ pub struct Snapshot {
 }
 
 /// What to show for one session at `now`, or None once it has ended long enough ago.
+/// The name a session shows: its heartbeat's, else its file's.
+pub fn shown_name(entry: &Entry) -> Option<String> {
+    entry
+        .beat
+        .as_ref()
+        .and_then(|b| b.1.clone())
+        .or_else(|| entry.file.name.clone())
+}
+
 pub fn view(entry: &Entry, now: i64) -> Option<View> {
     let f = &entry.file;
     let shift = f.skew(entry.modified);
@@ -312,10 +321,10 @@ pub fn view(entry: &Entry, now: i64) -> Option<View> {
         }
         _ => None,
     };
-    let beat_name = entry.beat.as_ref().and_then(|b| b.1.clone());
+    let beat_name = shown_name(entry);
     Some(View {
         session_id: f.session_id.clone(),
-        name: beat_name.or_else(|| f.name.clone()),
+        name: beat_name,
         launch_dir: f.launch_dir.clone(),
         voice: f.voice.clone(),
         status,
