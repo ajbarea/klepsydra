@@ -1497,11 +1497,11 @@ def wrapper_only(folder, home):
             fails.append(f"a check that fails with a short error does not name it: {out.stdout!r}")
     finally:
         shutil.rmtree(broken, ignore_errors=True)
-    for pad in ("", "x"):  # a cut at 300 bytes lands inside a 2-byte character one way or the other
+    for pad in ("", "x"):  # a 300-byte cut, from either end, lands inside a 2-byte character one way or the other
         uni = Path(tempfile.mkdtemp(prefix="guard-uni-"))
         try:
             shutil.copy(folder / "fleet-guard.sh", uni / "fleet-guard.sh")
-            (uni / "fleet_guard.py").write_text(f"raise ValueError({pad + 'é' * 400!r})\n", encoding="utf-8")
+            (uni / "fleet_guard.py").write_text(f"raise ValueError({pad + 'é' * 400 + pad!r})\n", encoding="utf-8")
             out = subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(uni / "fleet-guard.sh")],
                                  input=bash_payload("claude -p x", "", home).encode(), capture_output=True, timeout=30)  # fmt: skip
             try:
