@@ -323,7 +323,8 @@ export function shiftDay(day, by) {
   if (!day || typeof day !== "object") return day;
   const at = (xs, ...cols) => (xs ?? []).map((row) => row.map((v, i) => (cols.includes(i) && typeof v === "number" ? v + by : v)));
   const sessions = Object.fromEntries(
-    Object.entries(day.sessions ?? {}).map(([id, l]) => [id, { states: at(l.states, 0), tools: at(l.tools, 0, 1), ships: at(l.ships, 0) }]),
+    // Times move; who the session was (#678) does not.
+    Object.entries(day.sessions ?? {}).map(([id, l]) => [id, { ...l, states: at(l.states, 0), tools: at(l.tools, 0, 1), ships: at(l.ships, 0) }]),
   );
   return {
     ...day,

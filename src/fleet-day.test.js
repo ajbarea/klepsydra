@@ -331,8 +331,10 @@ test("the sample day moves up to now with every time in it, as the sample fleet 
   const { shiftDay } = await import("./fleet/day.js");
   const { day } = sample();
   day.sessions[A].tools.push([NOW - 300, NOW - 200, "make"]);
+  day.sessions[A].who = { name: "logged", face: "bf_emma", pane: true, orch: true };
   const by = 1000;
   const s = shiftDay(day, by);
+  assert.deepEqual(s.sessions[A].who, day.sessions[A].who, "who a session was moves with it (#678)");
   assert.deepEqual([s.start, s.end], [day.start + by, day.end + by]);
   assert.deepEqual(s.sessions[A].states.map((x) => x[0]), day.sessions[A].states.map((x) => x[0] + by));
   assert.deepEqual(s.sessions[A].tools.at(-1), [NOW - 300 + by, NOW - 200 + by, "make"]);
