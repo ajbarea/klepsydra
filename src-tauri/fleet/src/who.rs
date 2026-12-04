@@ -128,39 +128,22 @@ impl Who {
             .iter()
             .map(|e| (e.file.session_id.as_str(), e))
             .collect();
+        let cards: HashMap<&str, &View> =
+            shown.iter().map(|v| (v.session_id.as_str(), v)).collect();
+        // Every session with a card or a file, each once.
+        let mut sids: Vec<&str> = shown.iter().map(|v| v.session_id.as_str()).collect();
+        sids.extend(
+            entries
+                .iter()
+                .map(|e| e.file.session_id.as_str())
+                .filter(|s| !cards.contains_key(s)),
+        );
         let mut fresh: Vec<(String, Map<String, Value>)> = Vec::new();
-        for v in shown {
-            let entry = files.get(v.session_id.as_str()).copied();
-            // Once it ends the wall may give its face away (an orchestrator's
-            // goes back to the pool): it keeps the identity it had while live.
-            if v.status == Status::Ended {
-                if !self.written.contains_key(&v.session_id) {
-                    fresh.push((
-                        v.session_id.clone(),
-                        entry.map_or_else(|| of_view(v, false), of_entry),
-                    ));
-                }
-                continue;
-            }
-            let mut m = of_view(v, entry.is_some_and(|e| e.file.orchestrator));
-            // A session in the orchestrator's pane wears its chosen face, even
-            // while a newer one on the same face holds the role (the wall then
-            // shows the older one as a worker for the overlap).
-            if let Some(e) = entry.filter(|e| e.file.orchestrator) {
-                m.insert(
-                    "face".into(),
-                    face_chosen(e.file.orchestrator_face.as_deref()).into(),
-                );
-            }
-            match self.written.get(&v.session_id) {
+        for sid in sids {
+            let m = self.identity(cards.get(sid).copied(), files.get(sid).copied());
+            match self.written.get(sid) {
                 Some((was, d)) if *was == m && *d == day => {}
-                _ => fresh.push((v.session_id.clone(), m)),
-            }
-        }
-        for e in entries {
-            let sid = &e.file.session_id;
-            if !self.written.contains_key(sid) && !fresh.iter().any(|(s, _)| s == sid) {
-                fresh.push((sid.clone(), of_entry(e)));
+                _ => fresh.push((sid.to_string(), m)),
             }
         }
         if fresh.is_empty() {
@@ -185,6 +168,40 @@ impl Who {
         self.written
             .retain(|_, (_, d)| *d == day || *d == yesterday);
         n
+    }
+
+    /// One rule for every session with a card or a file: live, its card's
+    /// identity now; ended (on the wall or off it), the identity it last had
+    /// in the log, unchanged, since the wall may have handed its face away;
+    /// never logged, the best its card or file says. The caller writes it to
+    /// today's file whenever today's file lacks it, so the log names every
+    /// such session for both days the view reads.
+    fn identity(&self, card: Option<&View>, entry: Option<&Entry>) -> Map<String, Value> {
+        let sid = card
+            .map(|v| v.session_id.as_str())
+            .or(entry.map(|e| e.file.session_id.as_str()))
+            .unwrap_or("");
+        let live = card.is_some_and(|v| v.status != Status::Ended);
+        if !live {
+            if let Some((m, _)) = self.written.get(sid) {
+                return m.clone();
+            }
+        }
+        let orch = entry.is_some_and(|e| e.file.orchestrator);
+        let mut m = match card {
+            Some(v) => of_view(v, orch),
+            None => entry.map(of_entry).unwrap_or_default(),
+        };
+        // A session in the orchestrator's pane wears its chosen face, even
+        // while a newer one on the same face holds the role (the wall then
+        // shows the older one as a worker for the overlap) or after it ends.
+        if let Some(e) = entry.filter(|e| e.file.orchestrator) {
+            m.insert(
+                "face".into(),
+                face_chosen(e.file.orchestrator_face.as_deref()).into(),
+            );
+        }
+        m
     }
 
     /// What yesterday's and today's files already say, oldest first, so the newest line per session wins.
@@ -518,6 +535,72 @@ mod tests {
             crate::history::who(&line).is_some(),
             "the reader takes the line whole"
         );
+    }
+
+    #[test]
+    fn every_session_with_a_card_or_a_file_is_named_in_todays_file_whatever_its_path() {
+        // Path (live / ended on the wall / off the wall) x what the log held
+        // (nothing / yesterday / today) x a restart in between: today's file
+        // ends up naming the session, with its live identity when live, the
+        // logged one unchanged when not, and a derived one only when nothing
+        // was logged.
+        let logged =
+            json!({ "face": "bf_isabella", "name": "as logged", "pane": true, "orch": false });
+        for path in ["live", "ended", "gone"] {
+            for held in ["none", "yesterday", "today"] {
+                for restart in [false, true] {
+                    let d = Dir::new(&format!("matrix-{path}-{held}-{restart}"));
+                    let today = NOW + 86_400;
+                    let mut who = Who::default();
+                    let at = match held {
+                        "yesterday" => Some(NOW),
+                        "today" => Some(today - 60),
+                        _ => None,
+                    };
+                    if let Some(t) = at {
+                        let line = json!({ "v": 1, "t": t, "sid": W, "k": "who", "face": "bf_isabella", "name": "as logged", "pane": true, "orch": false });
+                        append(&d.0, &utc_day(t).unwrap(), &format!("{line}\n"));
+                        if !restart {
+                            who.seed(&d.0, today);
+                            who.seeded = true;
+                        }
+                    }
+                    let state = if path == "live" { "working" } else { "ended" };
+                    let e = entry(
+                        W,
+                        json!({ "state": state, "voice": "af_heart", "name": "on file" }),
+                        today - 30,
+                    );
+                    let entries = vec![e];
+                    let shown = match path {
+                        "gone" => vec![],
+                        _ => snapshot(&entries, today).sessions,
+                    };
+                    let mut w = if restart { Who::default() } else { who };
+                    w.note(&d.0, &shown, &entries, today);
+                    let lines = d.lines(&utc_day(today).unwrap());
+                    let last = lines.iter().rev().find(|l| l["sid"] == W);
+                    let case = format!("{path} / {held} / restart {restart}");
+                    let last = last.unwrap_or_else(|| panic!("{case}: today's file names it"));
+                    let want_logged = path != "live" && held != "none";
+                    if want_logged {
+                        assert_eq!(
+                            last["face"], logged["face"],
+                            "{case}: the logged face, unchanged"
+                        );
+                        assert_eq!(last["name"], logged["name"], "{case}");
+                    } else {
+                        assert_eq!(last["face"], "af_heart", "{case}: its own identity");
+                    }
+                    // A second step the same day writes nothing more.
+                    assert_eq!(
+                        w.note(&d.0, &shown, &entries, today + 5),
+                        0,
+                        "{case}: once a day"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
