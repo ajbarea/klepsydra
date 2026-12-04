@@ -16,7 +16,7 @@ No push leaves the machine unless `make pre-push` passed on the exact tree pushe
 - Wiring: `fleet ci-gate`, `fleet ci-stats`; launch.sh + install.sh run `ensure`; doctor warns.
 
 ## Done
-- 70 tests (bash/python ref-parser differential; the repo block byte for byte under dash and
+- 69 tests (bash/python ref-parser differential; the repo block byte for byte under dash and
   bash), `--mutate` with baseline + self-removing canary. /code-review medium + readers r1-r9.
 - Live `make pre-push` found local-only failures, fixed: test_review_cap's inherited hooks path,
   slice needs `env -u BASH_ENV` (as CI), the #517 tests now count shimmed ticks on a fake uptime.
