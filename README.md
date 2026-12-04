@@ -1474,7 +1474,8 @@ phone shows its river). Beside it: time lost to the lock, to long tool calls
 and to waiting on you, and what shipped. **Gone still** lists the agents on
 the wall quiet for an hour or more.
 
-Wheel or **W** / **S** zoom, drag or **A** / **D** pan, a click pins a river,
+**Ctrl** + wheel, a touchpad pinch or **W** / **S** zoom (a plain wheel
+scrolls the page), drag or **A** / **D** pan, a click pins a river,
 **0** shows the whole day. At whole-day zoom, spans shorter than a few minutes
 fold into 5-minute strata (an ask always shows). A click on the hours, or
 `?at=HH:MM` in a browser, replays the day as it stood then. With reduced
