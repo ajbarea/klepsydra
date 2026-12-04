@@ -39,6 +39,11 @@ belong here.
   publishes the figures to a small JSON file that the overlay polls. There is no
   second background process and no credential anywhere in the repository.
 
+## design
+
+- **Character art overwhelms its card.** A portrait on a wall card (Heph's hero, the cast) shows the whole figure and overflows the card past its top and side edges at every size, short and tall, including two-column widths. Never crop it to fit inside the frame: AJ, 12-04, would rather Heph overwhelm the card than look trapped or pinned in it like a prisoner.
+- **The orchestrator always moves.** Whichever face and voice the orchestrator wears, its card is animated, so the user always knows who is orchestrating. Other cards are animated only when measured cost leaves the fleet's workflows unaffected (#734): performance comes before motion.
+
 ## audit
 
 ### Phase 1: Setup
