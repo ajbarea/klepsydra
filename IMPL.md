@@ -13,13 +13,17 @@ start from that file in the branch's worktree.
   only inside 30 min of our own push of that head. `fleet ci-gate ensure` (launch, install),
   doctor warns, `fleet ci-stats DAYS`. Baseline 12-04 (7 d): klepsydra 38% cancelled, 0.72 red
   per merged PR; techne 28%, 0.96. Re-measure 12-11: red/merged halved, cancelled under 10%.
+- #717 (#736): Open terminal goes through a kept-alive launcher helper per distro (`serve` verb;
+  `helper.rs` protocol, `said.rs` card line); no helper or no ack in 2 s falls back to a new
+  wsl.exe within the same 15 s. Measured: idle gaps 6/100 wsl.exe timeouts vs 0 helper; live
+  clicks 0.04-0.06 s vs 0.21 s. Perf harness: C:\Users\ajbar\klepsydra-perf\j717 (measure.ps1,
+  live.ps1, tab.ps1). Watch klepsydra.log for "wsl jump: failed in 15" over the next days.
 
 ## Earlier (12-03, 12-04)
 - #388 slices (#718, #729, #730): Heph's card plays a cut-out idle loop (`<face>-idle.webm`,
   `-idle-1x.webm`, `-idle.webp` + `"idle"` in the theme; `scripts/idle/`); `occlusion.rs` +
   `rest.js` rest the wall while covered (2.3% of a core covered vs 30.4% shown); Heph is his
   card's hero (`showDensity`, `sizeLoops`). #724 (#727) `transcript()` uses `find -H`.
-  #716 `build-windows.sh` refuses a stage `rsync --delete` would destroy.
 
 ## Next
 - #739 PR2 (techne, fresh session): phylax option `block_hook_bypass` (12-04: phylax blocks no
