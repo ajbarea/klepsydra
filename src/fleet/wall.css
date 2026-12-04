@@ -766,7 +766,7 @@ video.loop { display: none; }
      art leans past the border, 12 px of it visible, within the 16 px between columns. */
   .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .look { width: calc(var(--fig-w) + var(--loop-left)); }
   /* The hero's card is taller than its row: every card keeps its own height, none stretched empty. */
-  .wall[data-hero="tall"]:not([data-density="compact"]):has(> .card.has-loop:not(.tone-done, .dim)) { align-items: start; }
+  .wall[data-hero="tall"]:not([data-density="compact"]):has(> .card.has-loop:not(.tone-done, .dim)) > .card { align-self: start; }
   .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .figure { display: none; }
   .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) video.loop {
     display: block;
@@ -782,10 +782,10 @@ video.loop { display: none; }
     top: calc(var(--loop-head-y) * var(--fig) - var(--wall-face) / 2);
   }
   .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .marks:not(:empty) { left: calc(var(--loop-left) + var(--loop-head-x) * var(--fig-w)); }
-  /* His smoke rises on behind the nameplate (AJ, 12-03): the band drops its colour wash, so it
-     reads as open air the smoke drifts through, and the name, epithet and task sit over the
-     smoke, each glyph ringed by 1 px of the plate and a soft halo, so what touches the letters
-     keeps them at contrast (idle_loop's text_reads). */
+  /* The band drops its colour wash (AJ, 12-03), open air his smoke rises through beside the
+     nameplate. The nameplate stands past his art; each glyph still keeps a 1 px plate ring and
+     a soft halo above the loop, so a wider loop's smoke could never take the letters' contrast
+     (idle_loop's text_reads measures what touches them). */
   .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) header { background: var(--plate-bg); }
   .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) header :is(.name, .epithet, .task) {
     --ring: var(--plate-bg);
@@ -799,6 +799,9 @@ video.loop { display: none; }
   /* A lane that starts with a loop card names itself past his art (108 px into the card short, 202 tall). */
   .wall:not([data-density="compact"]) > .lane-head:has(+ .card.has-loop:not(.tone-done, .dim)) { padding-left: 112px; }
   .wall[data-hero="tall"]:not([data-density="compact"]) > .lane-head:has(+ .card.has-loop:not(.tone-done, .dim)) { padding-left: 206px; }
+  @container wall (max-width: 1199px) {
+    .wall[data-hero="tall"]:not([data-density="compact"]) > .lane-head:has(+ .card.has-loop:not(.tone-done, .dim)) { padding-left: 172px; } /* Split: his art ends 168 px in */
+  }
 }
 
 /* The ring: the session's background crew, one segment per subagent (solid)

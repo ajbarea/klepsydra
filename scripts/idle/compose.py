@@ -4,8 +4,8 @@ The tall take (kourai-khryseai heph-idle-take1-tall.mp4, 640x1066) frames him he
 twice the square take's detail. Its start moves to an eyes-open frame; the crop runs from his
 hair to his hand on the hammer, the band's foot, where the card's body covers him. Embers rise
 from the anvil and one spark burst leaps off the hammer, all periodic in the loop's 62 frames so
-the loop stays seamless. The smoke drifts on behind the nameplate, which the card draws over it;
-the embers, bright points that would break up the letters, fade out before it. Then encode:
+the loop stays seamless. The nameplate stands beside him; the embers, bright points that would
+break up its letters, fade out before it. Then encode:
 
     uv run --no-project --with numpy --with pillow python -I compose.py KEYED/ OUT/
     ffmpeg -framerate 24 -i OUT/%03d.png -c:v libvpx-vp9 -pix_fmt yuva420p -b:v 0 -crf 30 \
@@ -28,11 +28,12 @@ SRC, DST = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 N, START = 62, 32  # loop length; eyes-open first frame
 X0, Y0, EDGE = 0, 0, 900  # crop left and top; the band's foot (his hand on the hammer)
 W = 640 - X0
-# 2x the hero slot (216 x 304 css px, wall.css --loop-w and --loop-h), at the crop's aspect.
+# 2x the tall hero (216 x 304 css px: wall.css's hero --fig and --fig-w), at the crop's aspect; the
+# short and Split heroes show the same frames smaller.
 OUT_W, OUT_H = 432, 608
 # Crop coordinates past which the embers fade out: the frame's last 18 px on the right (the
-# nameplate starts past the video, 206 css px into the card) and below the name's top (166 px
-# into the 252 px band).
+# nameplate starts past the video) and below the name's top in the tall band (166 of 252 px);
+# the fraction holds as the hero scales.
 TEXT_X, TEXT_Y = 622, 645
 # The tall take's pixels per square-take pixel: ember sizes and speeds follow it.
 K = 2.4

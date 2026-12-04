@@ -901,7 +901,7 @@ def portrait_dialog(wall):
 # What the open portrait shows (#388): a loop character's moving portrait (its still, the poster),
 # else the still portrait; as [file, width, name].
 PORTRAIT_SHOWN = """(() => { const v = document.querySelector('#portrait video.full-loop'); const i = document.querySelector('#portrait img.full');
-  const moving = v && !v.hidden; return [moving ? v.getAttribute('poster') : i.getAttribute('src'), moving ? 640 : i.naturalWidth, document.getElementById('portrait-name').textContent]; })()"""
+  const moving = v && !v.hidden; return [moving ? v.getAttribute('poster') : i.getAttribute('src'), moving ? v.videoWidth : i.naturalWidth, document.getElementById('portrait-name').textContent]; })()"""
 
 
 def portrait_file(theme, ch):
@@ -1086,10 +1086,31 @@ def hero_takes_the_room(wall):
         got = page.evaluate("""() => { const w = document.getElementById('wall'); const c = document.querySelector('.card.has-loop');
           const v = c.querySelector('video.loop').getBoundingClientRect(); const n = c.querySelector('header .name').getBoundingClientRect();
           const look = c.querySelector('.look').getBoundingClientRect();
-          return { hero: w.dataset.hero, density: w.dataset.density, h: Math.round(v.height), nameClear: n.left >= look.right, scroll: document.scrollingElement.scrollHeight - innerHeight }; }""")
-        wall.check(got["hero"] == hero and got["density"] == "comfortable" and got["h"] == tall and got["nameClear"] and got["scroll"] <= 0,
+          // Its row-mates keep their own height: none stretched to his, empty below.
+          const top = Math.round(c.getBoundingClientRect().top);
+          const mates = [...w.querySelectorAll(':scope > .card')].filter((o) => o !== c && Math.round(o.getBoundingClientRect().top) === top);
+          const stretched = mates.filter((o) => Math.abs(o.getBoundingClientRect().height - c.getBoundingClientRect().height) < 1).length;
+          return { hero: w.dataset.hero, density: w.dataset.density, h: Math.round(v.height), nameClear: n.left >= look.right, scroll: document.scrollingElement.scrollHeight - innerHeight, mates: mates.length, stretched }; }""")
+        wall.check(got["hero"] == hero and got["density"] == "comfortable" and got["h"] == tall and got["nameClear"] and got["scroll"] <= 0
+                   and (hero == "short" or (got["mates"] > 0 and got["stretched"] == 0)),
                    f"{cards} {'asking ' if body else ''}cards at 1920x{height}: the hero stands {hero} ({tall} px), the wall comfortable with no scroll, the name past his art", got)
         page.close()
+
+
+def hero_comes_back_from_compact(wall):
+    """#388: a wall shown compact (a short window) turns comfortable again once
+    the window grows enough, the hero tall or short as the room allows: Auto's
+    way back from compact is measured with the short hero too, not the tall
+    one alone."""
+    page = wall.open(1920, 400, 8)
+    pick(page, ".density label:has([value=auto])")
+    page.wait_for_timeout(SETTLE_MS)
+    before = page.evaluate("document.getElementById('wall').dataset.density")
+    page.set_viewport_size({"width": 1920, "height": 1200})
+    page.wait_for_timeout(SETTLE_MS + 300)
+    after = page.evaluate("[document.getElementById('wall').dataset.density, document.getElementById('wall').dataset.hero]")
+    wall.check(before == "compact" and after[0] == "comfortable", "compact at 1920x400, comfortable again at 1920x1200", [before, after])
+    page.close()
 
 
 def portrait_moves(wall):
@@ -1128,6 +1149,20 @@ def portrait_moves(wall):
             o = page.evaluate(state)
             wall.check(o["open"] and o["img"] and not o["shown"] and o["paused"], "a character with no loop opens to its still portrait", o)
         page.close()
+    # Neither source playable: the still stays and it is said once, as for a card's loop.
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
+    watch(page)
+    page.route("**/*-idle-full.*", lambda r: r.abort() if r.request.url.endswith((".webm", ".mp4")) else r.continue_())
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=4")
+    page.wait_for_function("document.querySelector('.card.has-loop .look') && !document.querySelector('.card.arriving')")
+    page.click(".card.has-loop .look")
+    page.wait_for_function("document.querySelector('#portrait video.full-loop').dataset.broken !== undefined")
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_timeout(300)
+    said = [x for x in page.seen["said"] if "idle loop did not play" in x and "idle-full" in x]
+    v = page.evaluate(state)
+    wall.check(len(said) == 1 and v["poster"] == "hephaestus-idle-full.webp", "no playable portrait source: its still, said once", [said, v])
+    page.close()
 
 
 def idle_loop_beside(wall):
@@ -1309,7 +1344,7 @@ def idle_loop(wall):
           const f = card.querySelector('.look').getBoundingClientRect(); const p = card.querySelector('.portrait').getBoundingClientRect();
           return { pad: head && getComputedStyle(head).paddingLeft, face: [p.left + p.width / 2 - f.left, p.top + p.height / 2 - f.top], fig: f.width }; }""")
         if loop:
-            wall.check(n["shown"] and not n["figure"] and not n["paused"] and geo["pad"] == "206px", f"{width} px: the loop plays, the lane's name past it", [n, geo])
+            wall.check(n["shown"] and not n["figure"] and not n["paused"] and geo["pad"] == "172px", f"{width} px: the loop plays, the lane's name past it", [n, geo])
             page.wait_for_function("document.querySelector('video.loop').readyState >= 2")
             text_reads(wall, page, lane=True)
         else:
@@ -4600,7 +4635,7 @@ def themes_keeper_and_portrait(wall):
             keys = [k for k in page.evaluate("[...document.querySelectorAll('#wall .card')].map((c) => c.dataset.key)") if voices.get(k) in cast]
             for key in keys:
                 page.locator(f'.card[data-key="{key}"] .look:visible').click()
-                page.wait_for_function("document.getElementById('portrait').open && (document.querySelector('#portrait img.full').hidden || document.querySelector('#portrait img.full').complete)")
+                page.wait_for_function("document.getElementById('portrait').open && (document.querySelector('#portrait img.full').hidden ? document.querySelector('#portrait video.full-loop').readyState >= 1 : document.querySelector('#portrait img.full').complete)")
                 got = page.evaluate(PORTRAIT_SHOWN)
                 ch = cast[voices[key]]
                 if got != [portrait_file(theme, ch), got[1], ch["name"]] or got[1] < 512:
@@ -5946,6 +5981,7 @@ def main() -> int:
             idle_loop_beside,
             waves_move_again_once_shown,
             portrait_moves,
+            hero_comes_back_from_compact,
             hero_takes_the_room,
             band_clear,
             comfortable_fits,

@@ -122,7 +122,8 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
     const play =
       v.isConnected &&
       mayPlay({ onScreen: onScreen.has(v), hidden: resting(doc), reduced: reduce.matches, resting: Boolean(v.closest(".card.dim")) });
-    playOrRest(v, play && !broken(v), (e) => fail(v, e));
+    if (play && broken(v)) return; // said once; left as it stopped
+    playOrRest(v, play, (e) => fail(v, e));
   };
   const seen = new IntersectionObserver((entries) => {
     for (const e of entries) {

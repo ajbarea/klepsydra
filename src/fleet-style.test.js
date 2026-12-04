@@ -483,7 +483,7 @@ test("#388: an idle loop stands in the figure's place in comfortable density onl
   // Every loop rule is for a full card: a slim one keeps its still figure, its waves on the figure's head.
   const card = LOOP.slice(LOOP.indexOf(".card"));
   const TALL = LOOP.replace(".wall:", '.wall[data-hero="tall"]:');
-  const around = [`.wall:not([data-density="compact"]) > .lane-head:has(+ ${card})`, `.wall[data-hero="tall"]:not([data-density="compact"]) > .lane-head:has(+ ${card})`, `.wall[data-hero="tall"]:not([data-density="compact"]):has(> ${card})`];
+  const around = [`.wall:not([data-density="compact"]) > .lane-head:has(+ ${card})`, `.wall[data-hero="tall"]:not([data-density="compact"]) > .lane-head:has(+ ${card})`, `.wall[data-hero="tall"]:not([data-density="compact"]):has(> ${card}) > .card`];
   assert.deepEqual([...loopCss.matchAll(/\n([^\n{]*has-loop[^\n{]*) \{/g)].map((m) => m[1].trim()).filter((sel) => !sel.startsWith(LOOP) && !sel.startsWith(TALL) && !around.includes(sel)), []);
   // The hero (AJ, 12-03): head to hips, rising over the card's top edge exactly as far as a still figure does.
   const px = (text, name) => Number(text.match(new RegExp(`${name}: (\\d+)px;`))?.[1]);

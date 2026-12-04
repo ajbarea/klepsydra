@@ -16,8 +16,8 @@ import { createEdge } from "./sidepanel.js";
 import { showFace } from "./face.js";
 import { MAKER_ICONS } from "./icons.js";
 import { GOLD, SPEAK_FADE_MS, STILL, Speaker, WAVE, waves } from "./speaking.js";
-import { idleLoops, loopVideo, mayPlay, playOrRest, setFullLoop, setLoop } from "./idle.js";
-import { parseDensity, resolveDensity } from "./density.js";
+import { idleLoops, loopVideo, setFullLoop, setLoop } from "./idle.js";
+import { RETURN_SPARE_CARDS, parseDensity, resolveDensity } from "./density.js";
 import { clearAll, clearLabel, endedIds, igniteNote, wallState } from "./empty.js";
 import { wireSplit } from "./split.js";
 import { follow } from "../ipc.js";
@@ -1155,31 +1155,25 @@ const portraitLoop = Object.assign(loopVideo(), { className: "full full-loop", h
 portraitLoop.removeAttribute("aria-hidden");
 portraitLoop.setAttribute("role", "img");
 portrait.querySelector("img.full").after(portraitLoop);
+// The card loops' controller plays it while it shows (the portrait open), at rest otherwise,
+// and says once of a loop that cannot play. Its sources attach only for a portrait that may move.
 const motionQuery = matchMedia("(prefers-reduced-motion: reduce)");
-let portraitFull = null; // the open character's whole-figure loop
-function playPortraitLoop() {
-  const v = portraitLoop;
-  const play = !v.hidden && mayPlay({ onScreen: portrait.open, hidden: resting(), reduced: motionQuery.matches, resting: false });
-  if (portraitFull) setFullLoop(v, portraitFull, play); // its sources once it may play
-  playOrRest(v, play, (e) => log.warnRepeat("portrait_loop", `the portrait's loop did not play: ${v.currentSrc || "no source"}`, e));
-}
-motionQuery.addEventListener("change", playPortraitLoop);
-document.addEventListener("restchange", playPortraitLoop);
-document.addEventListener("visibilitychange", playPortraitLoop);
 function showPortrait(id) {
   const c = cardOf.get(id);
   if (!c?.full) return;
   openedFrom = id;
   fillPortrait(c);
   portrait.showModal();
-  playPortraitLoop();
+  if (c.loop?.full) {
+    setFullLoop(portraitLoop, c.loop.full, !motionQuery.matches && !resting());
+    loops.watch(portraitLoop);
+  }
 }
 function fillPortrait(c) {
   const img = portrait.querySelector("img.full");
   const full = c.loop?.full ?? null;
   img.hidden = Boolean(full);
   portraitLoop.hidden = !full;
-  portraitFull = full;
   if (full) {
     setFullLoop(portraitLoop, full, false);
     portraitLoop.setAttribute("aria-label", `${c.name}'s portrait`);
@@ -1199,10 +1193,9 @@ function fillPortrait(c) {
 function refillPortrait() {
   if (!portrait.open || !cardOf.get(openedFrom)?.full) return;
   fillPortrait(cardOf.get(openedFrom));
-  playPortraitLoop(); // a theme with no loop for them rests it
+  if (portraitLoop.hidden) loops.drop(portraitLoop); // a theme with no loop for them rests it
 }
 portrait.addEventListener("close", () => {
-  playPortraitLoop(); // closed: it rests on its first frame
   const card = [...wall.children].find((el) => el.dataset.key === openedFrom);
   openedFrom = null;
   [card?.querySelector(".look"), wall, emptyTitle].find(usable)?.focus();
@@ -1909,10 +1902,19 @@ function comfortableFits(extra, hero = wall.dataset.hero) {
 
 function showDensity() {
   const was = shown;
-  // The hero (#388) stands tall while the comfortable wall still fits so; else at a figure's height.
-  const hero = wall.querySelector(":scope > .card.has-loop") && comfortableFits(0, "tall") ? "tall" : "short";
+  // The hero (#388) stands tall while the comfortable wall still fits so, with Auto's spare card
+  // when it would come back from compact; else at a figure's height. Each probe is made once.
+  const want = phoneNarrow() ? "compact" : choice;
+  const probes = new Map();
+  const fits = (extra, hero) => {
+    const key = `${extra}|${hero}`;
+    if (!probes.has(key)) probes.set(key, comfortableFits(extra, hero));
+    return probes.get(key);
+  };
+  const tallMayShow = want !== "compact" && wall.querySelector(":scope > .card.has-loop:not(.tone-done, .dim)");
+  const hero = tallMayShow && fits(shown === "compact" ? RETURN_SPARE_CARDS : 0, "tall") ? "tall" : "short";
   wall.dataset.hero = hero;
-  shown = resolveDensity(phoneNarrow() ? "compact" : choice, shown, (extra) => comfortableFits(extra, hero));
+  shown = resolveDensity(want, shown, (extra) => fits(extra, hero));
   if (shown !== was) for (const el of wall.children) if (cardOf.has(el.dataset.key)) paintRing(el, cardOf.get(el.dataset.key));
   wall.dataset.density = shown;
   bar.dataset.density = shown;
