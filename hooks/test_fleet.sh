@@ -242,6 +242,8 @@ check "prompt: working" "$(field '[.state, .state_at]')" "[\"working\",$now]"
 check "prompt: stored" "$(field .prompt)" \
   "{\"text\":\"i just want to be able to VIZ them, one glance at the screen\",\"at\":$now}"
 check "prompt: a turn begins" "$(field .turn_at)" "$now"
+check "#444 review 5: the card keeps where Claude Code writes the transcript (the rotation's quiet reads it)" \
+  "$(field .transcript_path)" "\"$(jq -r .transcript_path "$here/fixtures/user-prompt.json")\""
 
 now=1792353020
 fire task-notification.json

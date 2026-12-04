@@ -256,7 +256,7 @@ class Cli(unittest.TestCase):
         (self.state / "orchestrator.session").write_text(sid + "\n")
         rotate = self.state / "orchestrator.rotate"
         # #444 review 4: a rotation due for the orchestrator on record holds every send until
-        # the move, so his quiet is never the fleet's.
+        # the move, so it never keeps his quiet from elapsing.
         rotate.write_text(f"{sid}\tcompaction (auto)\t{int(at('2026-12-02 13:15'))}\n")
         self.run_("tick", now="2026-12-02 13:18")
         self.assertEqual(self.sent(), "")
@@ -287,6 +287,31 @@ class Cli(unittest.TestCase):
         self.assertEqual((self.dir / "sent.panes").read_text(), "%30\n")
         self.assertNotIn("once", self.jobs())
 
+    def test_a_one_shot_whose_time_passed_is_refused(self):
+        # #444 review 5: a cron has no year; a one-shot whose date passed would match a year on.
+        r = self.run_("add", "q1", "--cron", "5 12 2 12 *", "--once", "--prompt", "x")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("a one-shot whose time has passed", r.stderr)
+        self.assertEqual(
+            self.run_(
+                "add", "q2", "--cron", "5 14 2 12 *", "--once", "--prompt", "x"
+            ).returncode,
+            0,
+        )
+        self.assertEqual(self.jobs()["q2"]["next"], at("2026-12-02 14:05"))
+
+    def test_a_job_that_does_not_read_is_kept_never_dropped(self):
+        # #444 review 5: a hand edit that breaks a job leaves it in the file, and list says so.
+        bad = {"id": "Bad Id", "prompt": "x", "next": 1.5}
+        (self.state / "schedule.json").write_text(
+            json.dumps({"version": 1, "jobs": [bad]})
+        )
+        self.run_("add", "good", "--in", "20m", "--prompt", "x")
+        self.run_("tick", now="2026-12-02 13:30")
+        kept = json.loads((self.state / "schedule.json").read_text())["jobs"]
+        self.assertIn(bad, kept)
+        self.assertIn("1 job(s)", self.run_("list").stderr)
+
     def test_cron_once_is_its_next_match_only(self):
         r = self.run_(
             "add", "quiz", "--cron", "27 16 3 12 *", "--once", "--prompt", "q"
@@ -301,8 +326,8 @@ class Cli(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
 
     def test_hand_edited_jobs_never_loop(self):
-        # One with no prompt is skipped; one whose cron never matches again is dropped
-        # once sent, not resent every minute.
+        # One with no prompt is skipped and kept as it is (never dropped unread); one whose
+        # cron never matches again is dropped once sent, not resent every minute.
         jobs = [
             {"id": "noprompt", "next": int(at("2026-12-02 13:00"))},
             {
@@ -318,7 +343,7 @@ class Cli(unittest.TestCase):
         self.run_("tick", now="2026-12-02 13:01")
         self.assertIn("[fleet schedule: never]", self.sent())
         self.assertNotIn("noprompt", self.sent())
-        self.assertEqual(self.jobs(), {})
+        self.assertEqual(list(self.jobs()), ["noprompt"])
 
     def test_a_job_replaced_during_the_send_is_kept(self):
         self.run_("add", "vip", "--cron", "18 13,16 * * *", "--prompt", "old")

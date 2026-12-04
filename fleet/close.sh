@@ -7,9 +7,9 @@
 # /exit once it is confirmed at rest (close_now), and is never killed. The
 # agent's record in done-reports.tsv is dropped, which also clears the doctor's
 # flag. NAME may instead be a former orchestrator's pane id (%N, #444): after a
-# handover the outgoing face's pane stays open until this closes it, its
-# background work (the pane watcher, crons: his successor's now) stopped with
-# it. Exits 1 when NAME has not finished, the pane is the orchestrator's, is
+# handover by hand the outgoing face's pane stays open until this closes it, his
+# pane watcher (his successor watches the panes now) stopped with it; other
+# background work (a subagent, a shell of his) refuses the close. Exits 1 when NAME has not finished, the pane is the orchestrator's, is
 # not confirmed at rest, or is still there after /exit; 2 on bad usage. Each
 # refusal is logged with the check that failed and what differed;
 # `close.sh --why NAME` prints NAME's last close record from the fleet log.
@@ -117,7 +117,9 @@ at_rest() { # PANE SID
   fi
   if w=$(wrapup_pending "$2"); then echo "wrapup $w"; return 1; fi
   r=$(jq -r --argjson stop "$FORMER_ORCH" 'if .state == "working" and .reason != "background" then "working"
-    elif ((.background // []) | type) != "array" or ($stop == 0 and ((.background // []) | length) > 0) then "background"
+    elif ((.background // []) | type) != "array" then "background"
+    elif $stop == 0 and ((.background // []) | length) > 0 then "background"
+    elif $stop == 1 and any((.background // [])[]; .kind != "shell" or .watcher != true) then "background (other than his pane watcher)"
     elif .state == "done" or (.state == "working" and .reason == "background") then "ok"
     else "unconfirmed its state is " + ((.state // "unknown") | tostring) end' "$f" 2>/dev/null) || r=""
   [[ -n $r ]] || { echo "unreadable its session file cannot be read"; return 1; }
@@ -295,7 +297,7 @@ close_now() { # PANE NAME SID
 # After /exit: 0 once PANE has gone; 14 when Claude Code asked to stop background work (cancelled
 # with Esc, its default being "Exit and stop tasks"); 15 when it is still there after
 # FLEET_CLOSE_EXIT_WAIT s. A former orchestrator's dialog is answered with that default instead:
-# his successor runs that work now.
+# at_rest let through only his pane watcher, which his successor runs now.
 exit_wait() { # PANE
   local end=$((SECONDS + ${FLEET_CLOSE_EXIT_WAIT:-30})) s stopped=0
   while :; do

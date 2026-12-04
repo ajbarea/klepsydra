@@ -2940,7 +2940,7 @@ check "#496 review: a name with no finished row logs check finished and names it
 OLD444=aaaaaaaa-0000-4000-8000-000000000444 NEW444=aaaaaaaa-0000-4000-8000-000000000445
 fo=$(pane fo444 '{"above":["⏺ Done."],"exit_dialog":true,"on_submit":"none"}'); settle
 jq -cn --arg p "$fo" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: "working", reason: "background",
-  background: [{id: "w1", kind: "shell"}], orchestrator: true}' >"$KLEPSYDRA_DIR/fleet/$OLD444.json"
+  background: [{id: "w1", kind: "shell", watcher: true}, {id: "a1", kind: "agent"}], orchestrator: true}' >"$KLEPSYDRA_DIR/fleet/$OLD444.json"
 printf '%s\n' "$h" >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' "$NEW444" >"$FLEET_STATE/orchestrator.session"
 check "#444: a former orchestrator's pane is not closed while his successor on record is not running (1, nothing typed)" \
   "$(bash "$here/fleet" close "$fo" 2>&1 | grep -c "nor a former orchestrator's pane: the orchestrator on record ($h) is not running") $(grep -c '^SUBMIT' "$work/fo444.log") $(fleet_panes | grep -cx -- "$fo")" "1 0 1"
@@ -2953,8 +2953,11 @@ out=$(bash "$here/fleet" close "$fo" 2>&1)
 check "#444: nor a pane whose session was never the orchestrator's (1)" \
   "$(grep -o "nor a former orchestrator's pane: [^[]*" <<<"$out") $(grep -c '^SUBMIT' "$work/fo444.log")" "nor a former orchestrator's pane: its session was never the orchestrator's  0"
 jq -c '.orchestrator = true' "$KLEPSYDRA_DIR/fleet/$OLD444.json" >"$work/fo.t" && mv -f "$work/fo.t" "$KLEPSYDRA_DIR/fleet/$OLD444.json"
+check "#444 review 5: a subagent of his still running refuses the close: only his pane watcher stops with the pane (1, nothing typed)" \
+  "$(bash "$here/fleet" close "$fo" 2>&1 | grep -c 'still has background work running') $(grep -c '^SUBMIT' "$work/fo444.log") $(fleet_panes | grep -cx -- "$fo")" "1 0 1"
+jq -c '.background = [{id: "w1", kind: "shell", watcher: true}]' "$KLEPSYDRA_DIR/fleet/$OLD444.json" >"$work/fo.t" && mv -f "$work/fo.t" "$KLEPSYDRA_DIR/fleet/$OLD444.json"
 out=$(bash "$here/fleet" close "$fo" 2>/dev/null)
-check "#444: with his successor running, fleet close %N retires it: /exit, Exit and stop tasks, the pane gone" \
+check "#444: with his successor running and only his pane watcher left, fleet close %N retires it: /exit, Exit and stop tasks, the pane gone" \
   "$out $(grep -c '^SUBMIT /exit' "$work/fo444.log") $(grep -c '^EXIT AND STOP TASKS' "$work/fo444.log") $(fleet_panes | grep -cx -- "$fo")" \
   "closed: $fo ($fo) 1 1 0"
 t kill-window -t "$fo" 2>/dev/null
@@ -4349,11 +4352,14 @@ t kill-window -t "$p" 2>/dev/null; rm -f -- "$KLEPSYDRA_DIR/fleet/$SID.json"
 
 echo "the orchestrator's rotation to his other face (#444)"
 login a; login b; reading a Personal 10 5000; reading b RIT 10 4000; printf 'handoff\n' >"$work/HEPH.md"
-# His card as the hook writes it: a finished turn, TOKENS a request, a reply REPLY at AT.
+# His card as the hook writes it: a finished turn, TOKENS a request, a reply REPLY at AT,
+# and where Claude Code writes his transcript (last written at AT; outside FLEET_ACCOUNTS).
+tpath=$work/tp/$SID.jsonl
 orch_card() { # PANE TOKENS REPLY AT
-  jq -cn --arg p "$1" --argjson t "$2" --arg r "$3" --argjson at "$4" \
+  mkdir -p "$work/tp"; : >"$tpath"; touch -d "@$4" "$tpath"
+  jq -cn --arg p "$1" --argjson t "$2" --arg r "$3" --argjson at "$4" --arg tp "$tpath" \
     '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: "done", reason: null, background: [],
-      call_tokens: $t, reply: {text: $r, at: $at}, prompt: {at: ($at - 10)}, turn_at: ($at - 5)}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
+      call_tokens: $t, reply: {text: $r, at: $at}, prompt: {at: ($at - 10)}, turn_at: ($at - 5), transcript_path: $tp}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
 }
 cat >"$work/launch-rot.sh" <<EOF
 #!/usr/bin/env bash
@@ -4462,16 +4468,27 @@ t kill-window -t "$h" 2>/dev/null; rm -f -- "$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-
 h=$(rot_fresh rotesc); settle
 orch_card "$h" 200000 "ok" "$((noon - 4000))"
 rot "$((noon - 60))"
-mkdir -p "$work/cfg-a/projects/-w"; tpath=$work/cfg-a/projects/-w/$SID.jsonl
 printf '{"type":"user","message":{"content":"[Request interrupted by user]"}}\n' >"$tpath"; touch -d "@$((noon - 60))" "$tpath"
-printf '%s\t%s\t%s\n' "$SID" "asked for with fleet rotate --now" "$noon" >"$FLEET_STATE/orchestrator.rotate"
+printf '%s\t%s\t%s\n' "$SID" "asked for with fleet rotate --now" "$((noon - 2000))" >"$FLEET_STATE/orchestrator.rotate"
 rot "$noon"
 check "#444 review 4: a turn AJ ended with Esc a minute ago (no Stop, his card an hour old) holds the quiet" \
   "$(wc -c <"$work/moved") $(jq -r 'select(.event == "fleet.orchestrator.rotate.failed" or .event == "fleet.orchestrator.rotate.due") | .event' "$FLEET_LOG" | grep -c .)" "0 0"
+check "#444 review 5: a mark half an hour old is renewed while the rotation stays due, so the senders keep holding" \
+  "$(cut -f1,3 "$FLEET_STATE/orchestrator.rotate" | tr '\t' ' ')" "$SID $noon"
 rot "$((noon + 240))"
 check "#444 review 4: and moves him once that interrupt is 5 min old" "$(sed -n 2p "$work/moved")" "heph"
-rm -f -- "$tpath"
 t kill-window -t "$h" 2>/dev/null; rm -f -- "$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000ca.json"
+# With no transcript to read (none where his card says, none in any config folder), an Esc
+# would not show: an unasked move holds, said once an hour, and moves nothing.
+h=$(rot_fresh rotnotp); settle
+orch_card "$h" 200000 "ok" "$((noon - 4000))"
+rot "$((noon - 60))"
+rm -f -- "$tpath"
+printf '%s\t%s\t%s\n' "$SID" "asked for with fleet rotate --now" "$noon" >"$FLEET_STATE/orchestrator.rotate"
+rot "$noon"
+check "#444 review 5: with his transcript nowhere to be found, an unasked move holds, logged" \
+  "$(wc -c <"$work/moved") $(jq -r 'select(.event == "fleet.orchestrator.rotate.held") | .why' "$FLEET_LOG" | grep -c 'his transcript is not found')" "0 1"
+t kill-window -t "$h" 2>/dev/null
 
 # A fleet schedule send under way when a move starts: the move waits for it, then decides again.
 h=$(rot_fresh rotlock); settle
@@ -4499,8 +4516,7 @@ jq -c '.prompt = {text: "Rotation (klepsydra#444): your last request carried 600
   "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st.json" && mv -- "$work/st.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
 rot "$((noon + 600))"
 check "#444 review: the ask unanswered under its 30 min, he stays" "$(wc -c <"$work/moved")" "0"
-mkdir -p "$work/cfg-a/projects/-w"; tpath=$work/cfg-a/projects/-w/$SID.jsonl
-: >"$tpath"; touch -d "@$((noon + 1700))" "$tpath"
+touch -d "@$((noon + 1700))" "$tpath"
 rot "$((noon + 1860))"
 check "#444 review 4: due at twice his budget, it is marked for his session while it waits for quiet" \
   "$(wc -c <"$work/moved") $(cut -f1 "$FLEET_STATE/orchestrator.rotate") $(jq -r 'select(.event == "fleet.orchestrator.rotate.marked") | .session' "$FLEET_LOG")" "0 $SID $SID"
@@ -4513,7 +4529,6 @@ check "#444 review 4: and fleet schedule holds its sends on that mark until the 
   "$(jq -r '.jobs[] | select(.id == "vip") | .held' "$FLEET_STATE/schedule.json")" "rotating"
 rot "$((noon + 2010))"
 check "#444: at twice his budget, the ask unanswered 30 min, he is moved unasked once 5 min are quiet" "$(sed -n 2p "$work/moved") $(grep -c '^SUBMIT Rotation' "$work/rotcap.log")" "heph 1"
-rm -f -- "$tpath"
 t kill-window -t "$h" 2>/dev/null; rm -f -- "$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000ca.json"
 
 # AJ typing in his box holds every rotation.
@@ -4551,6 +4566,14 @@ for bad in 5m abc 0+300 '-5' 59 3541 99999999999999999999 'a[$(touch '"$work"'/p
   check "#444 review 4: num_env refuses '$bad' with the reason" "$(nenv "$bad")" \
     "error: X=$bad refused: it takes a whole number from 60 to 3540 (unset, it is 1800) rc=1"
 done
+printf '{"session": "x", "crons": [{"id"\n' >"$FLEET_STATE/orchestrator.crons"
+check "#444 review 5: a session crons record that does not read is kept and said so, never dropped unread" \
+  "$(bash -c '. "$1/lib.sh"; orch_crons_import x %1' _ "$here" 2>&1 | grep -c 'WARN .*crons record does not read; kept'; [[ -s $FLEET_STATE/orchestrator.crons ]] && echo kept)" "1
+kept"
+rm -f -- "$FLEET_STATE/orchestrator.crons"
+# shellcheck disable=SC2016 # the pattern names a variable literally
+check "#444 review 5: no numeric setting in the resume service, fleet rotate or keepalive is read outside num_env (0/1 switches aside)" \
+  "$(grep -nE '\$\{[A-Z_][A-Z0-9_]*:-[0-9]' "$here/resume-at-reset.sh" "$here/keepalive.sh" "$here/rotate.sh" | grep -v num_env | grep -vE '\$\{FLEET_(BROWSERS|VOICES):-1\} == 0' | sed "s|$here/||")" ""
 check "#444 review 4: a refused value is never evaluated" "$([[ -e $work/pwned ]] && echo ran || echo never)" "never"
 check "#444 review 4: the resume service stops on a quiet it cannot read, saying why, and moves nothing" \
   "$(out=$(FLEET_ROTATE_QUIET_S=5m bash "$here/resume-at-reset.sh" --once 2>&1 >/dev/null); rc=$?; printf '%s rc=%s' "$(head -1 <<<"$out")" "$rc")" \

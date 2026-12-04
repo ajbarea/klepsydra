@@ -1157,6 +1157,10 @@ def assistant_text($line):
     elif $event == "SessionStart" and $ev.source != "compact" then .ended = null | .error = null
     else . end
 
+  # Where Claude Code writes the session's transcript, as it says on every event:
+  # the rotation's quiet (#444) reads its last write, which an Esc makes too.
+  | if ($ev.transcript_path | type) == "string" and $ev.transcript_path != "" then .transcript_path = $ev.transcript_path else . end
+
   | if ($call_tokens | test("^[0-9]+$")) then .call_tokens = ($call_tokens | tonumber)
     elif $event == "SessionStart" then del(.call_tokens)
     elif ($was | type) == "object" and $was.call_tokens != null then .call_tokens = $was.call_tokens

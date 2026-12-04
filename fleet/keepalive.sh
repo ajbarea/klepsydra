@@ -53,15 +53,28 @@ PENDING=$FLEET_STATE/tmux-recover.pending # tmux-watch's recover not yet done
 NEEDS_YOU=${FLEET_NEEDS_YOU:-$FLEET_BRIEFING/needs-you.md}
 GH=${FLEET_GH:-gh}
 LABEL=${FLEET_KEEPALIVE_LABEL:-fleet}
-# Every numeric setting goes through num_env, which refuses a value it cannot read.
-WAIT_S=$(num_env FLEET_KEEPALIVE_WAIT_S 1200 60 86400) || exit 2
-SPAN_S=$(num_env FLEET_KEEPALIVE_SPAN_S 900 60 86400) || exit 2
-TROUBLE_GAP_S=$(num_env FLEET_KEEPALIVE_TROUBLE_GAP_S 4200 60 604800) || exit 2 # passes further apart (the PC off) end a trouble span
-RECOVER_GAP_S=$(num_env FLEET_KEEPALIVE_RECOVER_GAP_S 1800 60 86400) || exit 2
-QUIET_UNKNOWN_S=$(num_env FLEET_KEEPALIVE_QUIET_UNKNOWN_S 3600 60 86400) || exit 2 # all spent with no reset known
-STALE_S=$(num_env FLEET_KEEPALIVE_STALE_S 1500 60 86400) || exit 2                 # doctor: a run older than this warns
-BUSY_STALE_S=$(num_env FLEET_KEEPALIVE_BUSY_STALE_S 3600 60 86400) || exit 2       # a turn not written for this long is no turn
-LOCK_S=$(num_env FLEET_KEEPALIVE_LOCK_S 60 1 600) || exit 2 # the longest a nudge waits for the tick lock
+# Every numeric setting goes through num_env. A refused one is kept in KA_BAD
+# (its default used meanwhile): a pass then stops, and fleet doctor's line
+# names it, while on, off and status still work.
+KA_BAD=""
+knob() { # NAME VAR DEFAULT MIN MAX
+  local out
+  if out=$(num_env "${@:2}" 2>&1); then printf -v "$1" '%s' "$out"
+  else printf -v "$1" '%s' "$3"; out=${out%%$'\n'*}; KA_BAD+="${out#error: }; "; fi
+}
+knob WAIT_S FLEET_KEEPALIVE_WAIT_S 1200 60 86400
+knob SPAN_S FLEET_KEEPALIVE_SPAN_S 900 60 86400
+knob TROUBLE_GAP_S FLEET_KEEPALIVE_TROUBLE_GAP_S 4200 60 604800 # passes further apart (the PC off) end a trouble span
+knob RECOVER_GAP_S FLEET_KEEPALIVE_RECOVER_GAP_S 1800 60 86400
+knob QUIET_UNKNOWN_S FLEET_KEEPALIVE_QUIET_UNKNOWN_S 3600 60 86400 # all spent with no reset known
+knob STALE_S FLEET_KEEPALIVE_STALE_S 1500 60 86400                 # doctor: a run older than this warns
+knob BUSY_STALE_S FLEET_KEEPALIVE_BUSY_STALE_S 3600 60 86400       # a turn not written for this long is no turn
+knob LOCK_S FLEET_KEEPALIVE_LOCK_S 60 1 600                        # the longest a nudge waits for the tick lock
+# lib.sh's shared room settings, which keepalive computes with.
+knob FLEET_ROOM_PCT FLEET_ROOM_PCT 90 1 100
+# Checked as set (lib.sh already put 5 in place of one it cannot read).
+FLEET_WEEK_RESERVE_PCT=$FLEET_WEEK_RESERVE_RAW knob FLEET_WEEK_RESERVE_PCT FLEET_WEEK_RESERVE_PCT 5 0 99
+KA_BAD=${KA_BAD%; }
 HEALTH=${FLEET_HEALTH:-$KLEPSYDRA_DIR/fleet-health.json} # fleet doctor's report, every 5 min
 SYSTEMCTL=${FLEET_SYSTEMCTL:-systemctl}
 MARK="<!-- keepalive -->"
@@ -141,6 +154,13 @@ for a in "$@"; do
   esac
 done
 (( $# <= 1 )) || { err "$USAGE"; exit 2; }
+if [[ -n $KA_BAD ]]; then
+  case ${1:-} in
+    --doctor) printf 'FAIL\tkeepalive: %s\n' "$KA_BAD"; exit 0 ;;
+    '') err "$KA_BAD"; exit 2 ;;
+    *) err "$KA_BAD (on, off and status work meanwhile)" ;;
+  esac
+fi
 case ${1:-} in
   --doctor) doctor_line; exit 0 ;;
   off | on) # Under the pass lock, so a pass running now finishes first.
@@ -358,6 +378,19 @@ OPANE="" OSID="" ORCH="" LIVE="" OREC=""
 # recover would take the caller for Heph), nor on the lock's fd (a tmux server it
 # starts would hold that for good). The dry run and the real one both.
 recover_run() { env -u CLAUDECODE -u TMUX -u TMUX_PANE -u KEEPALIVE_LOCKED bash "$@" </dev/null; } # SCRIPT [ARG...]
+# fleet schedule's tick lock (#444), which a move of the orchestrator holds from
+# before his old pane closes until his new records are written: a nudge, and a
+# recover, are decided under it, so neither acts on a half-done move. Taken
+# once a pass; fails when not had in LOCK_S. What runs under it gets the fd
+# closed ({TICK_FD}>&-), so nothing it leaves running holds the lock.
+TICK_FD=""
+tick_lock() {
+  local fd
+  [[ -n $TICK_FD ]] && return 0
+  exec {fd}>>"$FLEET_STATE/.schedule-tick.lock"
+  flock -w "$LOCK_S" "$fd" || { exec {fd}>&-; return 1; }
+  TICK_FD=$fd
+}
 orch_state() {
   local line rec
   OPANE=$(orchestrator) OSID="" ORCH=none
@@ -534,11 +567,21 @@ if [[ $ORCH == dead ]]; then
       flog ERROR "orchestrator gone; fleet recover needs Windows interop" pane="$OPANE" why="$INTEROP_WHY"
       orch_trouble "orchestrator gone: recover not run, $INTEROP_WHY"; exit 1
     fi
+    # Decided again under the tick lock: a move that held it has written the new
+    # orchestrator's records, and he is not gone.
+    if ! tick_lock; then
+      orch_trouble "orchestrator gone: a move or a fleet schedule send held the tick lock; tried next pass"; exit 0
+    fi
+    orch_state
+    if [[ $ORCH != dead ]]; then
+      flog INFO "orchestrator back on record under the tick lock (a move finished); no recover" pane="$OPANE" state="$ORCH"
+      save "orchestrator on record again after a move: no recover"; exit 0
+    fi
     prev_recover=$(num recover_at)
     S[recover_at]=$now
     save "recovering"
     flog WARN "orchestrator gone; running fleet recover" pane="$OPANE" room="$ROOM"
-    out=$(recover_run "$RECOVER" 2>&1); rc=$?
+    out=$(recover_run "$RECOVER" 2>&1 {TICK_FD}>&-); rc=$?
     # The recovered orchestrator starts a nudge cycle of its own.
     reset_cycle
     if (( rc != 0 )) && grep -q 'another fleet recover is running' <<<"$out"; then
@@ -654,12 +697,11 @@ fi
 if (( nudges <= 1 && $(num nudged_at) > 0 && since < WAIT_S )); then
   save "miss: $( (( nudges )) && echo nudged || echo "nudge answered") at $(hm "$(num nudged_at)")"; exit 0
 fi
-# Decided and sent under fleet schedule's tick lock (#444), which a move of the
-# orchestrator holds throughout: no nudge lands in his pane mid-move, and none
-# goes while a rotation is due, so the rotation's quiet is never the fleet's.
+# Decided and sent under fleet schedule's tick lock (#444, tick_lock): no nudge
+# lands in his pane mid-move, and none goes while a rotation is due, so the
+# fleet's periodic sends never keep its quiet from elapsing.
 # The records are read again under it: a move that just finished wrote new ones.
-exec {tick}>>"$FLEET_STATE/.schedule-tick.lock"
-if ! flock -w "$LOCK_S" "$tick"; then
+if ! tick_lock; then
   save "miss: held while fleet schedule sends or the orchestrator moves"; exit 0
 fi
 if [[ "$(orchestrator) $(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)" != "$OREC" ]]; then
@@ -670,7 +712,7 @@ if rotation_due; then
 fi
 msg="keepalive: $n items open, room on $room, nothing running: pick up next"
 (( nudges == 1 )) && msg="keepalive (again, $((WAIT_S / 60)) min unanswered): $n items open, room on $room, nothing running: pick up next"
-got=$(printf '%s' "$msg" | bash "$SEND" "$OPANE" - 2>&1 {tick}>&- | tail -n 1)
+got=$(printf '%s' "$msg" | bash "$SEND" "$OPANE" - 2>&1 {TICK_FD}>&- | tail -n 1)
 case $got in
   limited)
     flog INFO "keepalive nudge held: the orchestrator is at a usage limit" pane="$OPANE"

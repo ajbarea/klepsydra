@@ -715,15 +715,20 @@ orchestrator() { cat "$FLEET_STATE/orchestrator.pane" 2>/dev/null; }
 # names the session orchestrator.session holds, marked under ROTATE_HOLD_S ago.
 # While it stands, the fleet's own senders (fleet schedule, keepalive) send him
 # nothing, each deciding under .schedule-tick.lock, which a move holds
-# throughout: his last exchange is then someone else's, and the move finds his
-# pane as it left it. The hour bounds a mark no move ever clears; the new
-# session on record ends it the moment a move writes it.
+# throughout: their periodic sends never keep his quiet from elapsing (AJ's
+# words, a worker's report or a CI alert still count, each once), and the move
+# finds his pane as it left it. The resume service renews the mark while the
+# rotation stays due; the hour ends one nothing renews, and the new session on
+# record ends it the moment a move writes it.
 ROTATE_HOLD_S=3600
 rotation_due() {
-  local sid at osid
+  local sid at osid d
   { IFS=$'\t' read -r sid _ at <"$FLEET_STATE/orchestrator.rotate"; } 2>/dev/null || return 1
   { read -r osid <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null || return 1
-  [[ -n $sid && $sid == "$osid" && $at =~ ^[0-9]{1,12}$ ]] && (( ${FLEET_NOW:-$(date +%s)} - 10#$at < ROTATE_HOLD_S ))
+  [[ -n $sid && $sid == "$osid" && $at =~ ^[0-9]{1,12}$ ]] || return 1
+  # A mark dated ahead (a clock stepped back) holds nothing.
+  d=$(( ${FLEET_NOW:-$(date +%s)} - 10#$at ))
+  (( d >= -60 && d < ROTATE_HOLD_S ))
 }
 
 # Windows interop, which opening a terminal tab needs (fleet recover from a
@@ -1205,6 +1210,8 @@ FLEET_ROOM_PCT=${FLEET_ROOM_PCT:-90} # a five-hour window used past this has no 
 # The last FLEET_WEEK_RESERVE_PCT of each account's week is Heph's: workers see
 # no room in it, so they cannot spend what the orchestrator needs to steer.
 FLEET_WEEK_RESERVE_PCT=${FLEET_WEEK_RESERVE_PCT:-5}
+# shellcheck disable=SC2034 # read by the resume service and keepalive (num_env, #444)
+FLEET_WEEK_RESERVE_RAW=$FLEET_WEEK_RESERVE_PCT # as set, before the fallback below
 [[ $FLEET_WEEK_RESERVE_PCT =~ ^(0|[1-9][0-9]?)$ ]] || FLEET_WEEK_RESERVE_PCT=5
 # FLEET_ACCOUNTS is also the workers' preference order (#175): the first folder
 # with room is used, whatever the others' room, so the RIT Team seat (no weekly
@@ -2768,8 +2775,8 @@ pane_claude() { # PANE
 # it takes (cron-<its id>), and cut, whether Claude Code cut its prompt at 1000
 # characters ("… [+N chars]"); nothing for another session. A self-paced /loop's
 # wakeup (its prompt a loop sentinel) is left out: it meant nothing outside it.
-orch_crons_of() { # SID
-  [[ -n $1 ]] || return 0
+orch_crons_of() { # SID: fails only when the record is there and does not read
+  [[ -n $1 && -e $FLEET_STATE/orchestrator.crons ]] || return 0
   jq -c --arg s "$1" 'select(.session == $s) | .crons[]? | objects
     | select(.prompt // "" | tostring | startswith("<<autonomous-loop") | not)
     | .fid = "cron-" + ((.id // "" | tostring | ascii_downcase | gsub("[^a-z0-9._-]"; "-") | .[0:40]) as $i | if $i == "" then "x" else $i end)
@@ -2781,9 +2788,18 @@ orch_crons_of() { # SID
 # One fleet schedule refuses (a schedule it cannot read, its lock held) is kept
 # in orchestrator.crons.refused and sent to the new face in NEW to add by hand.
 orch_crons_import() { # SID NEW
-  local fid sched rec prompt pf n=0 nrefused=0 refused="" got
-  local -a once=()
+  local fid sched rec prompt pf lst n=0 nrefused=0 refused="" got
+  local -a once=() rcs=()
   pf=$(mktemp) || return 0
+  lst=$(mktemp) || { rm -f -- "${pf:?}"; return 0; }
+  # A record jq cannot read is kept, and said so: never dropped unread.
+  orch_crons_of "$1" | jq -j '.fid, "\u0000", (.schedule | tostring), "\u0000", (.recurring | tostring), "\u0000", (.prompt | tostring), "\u0000"' >"$lst" 2>/dev/null
+  rcs=("${PIPESTATUS[@]}")
+  if (( rcs[0] || rcs[1] )); then
+    flog WARN "the orchestrator's session crons record does not read; kept for a hand look" event=fleet.orchestrator.crons.unread session="$1" file="$FLEET_STATE/orchestrator.crons"
+    rm -f -- "${pf:?}" "${lst:?}"
+    return 0
+  fi
   while IFS= read -r -d '' fid && IFS= read -r -d '' sched && IFS= read -r -d '' rec && IFS= read -r -d '' prompt; do
     printf '%s\n' "$prompt" >"$pf"
     once=()
@@ -2795,8 +2811,8 @@ orch_crons_import() { # SID NEW
       prompt=$(tr -s '[:space:]' ' ' <<<"$prompt") prompt=${prompt% }
       refused+="$fid ($sched, $([[ $rec == false ]] && echo once || echo recurring)): $prompt"$'\n'
     fi
-  done < <(orch_crons_of "$1" | jq -j '.fid, "\u0000", (.schedule | tostring), "\u0000", (.recurring | tostring), "\u0000", (.prompt | tostring), "\u0000"' 2>/dev/null)
-  rm -f -- "$FLEET_STATE/orchestrator.crons"
+  done <"$lst"
+  rm -f -- "$FLEET_STATE/orchestrator.crons" "${lst:?}"
   if [[ -n $refused ]]; then
     printf '%s' "$refused" >"$FLEET_STATE/orchestrator.crons.refused"
     printf 'fleet schedule could not take these session crons from the last face (klepsydra#444); add each with fleet schedule add (a schedule it reads: numbers, *, ranges, lists, steps), or tell AJ:\n%s' "$refused" >"$pf"

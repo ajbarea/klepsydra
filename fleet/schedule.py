@@ -40,6 +40,7 @@ STATE = Path(
 FILE = STATE / "schedule.json"
 LOCK = STATE / ".schedule.lock"
 OVERDUE_S = 900  # the doctor warns on a job this late
+ONCE_MAX_AHEAD_S = 300 * 86400  # a one-shot cron further off than this is a passed date
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
 FIELDS = (
     ("minute", 0, 59),
@@ -202,20 +203,30 @@ def load() -> list[dict]:
     jobs = data.get("jobs") if isinstance(data, dict) else None
     if not isinstance(jobs, list):
         sys.exit(f"fleet schedule: {FILE} has no jobs list; fix or remove it")
-    # A job a hand edit left without its prompt or due time is skipped, never sent.
-    return [
-        j
-        for j in jobs
-        if isinstance(j, dict)
-        and ID_RE.match(str(j.get("id", "")))
+    # A job a hand edit left without its prompt or due time is skipped, never sent,
+    # and kept as it is by save: nothing is dropped unread.
+    good = [j for j in jobs if readable(j)]
+    UNREADABLE[:] = [j for j in jobs if not readable(j)]
+    return good
+
+
+def readable(j: object) -> bool:
+    return (
+        isinstance(j, dict)
+        and bool(ID_RE.match(str(j.get("id", ""))))
         and isinstance(j.get("prompt"), str)
         and isinstance(j.get("next"), int)
-    ]
+    )
+
+
+UNREADABLE: list = []  # the jobs the last load() skipped, written back by save()
 
 
 def save(jobs: list[dict]) -> None:
     tmp = FILE.with_name(f"{FILE.name}.{os.getpid()}")
-    tmp.write_text(json.dumps({"version": 1, "jobs": jobs}, indent=1) + "\n")
+    tmp.write_text(
+        json.dumps({"version": 1, "jobs": jobs + UNREADABLE}, indent=1) + "\n"
+    )
     tmp.replace(FILE)
 
 
@@ -251,6 +262,15 @@ def cmd_add(a: argparse.Namespace) -> int:
             parse_cron(a.cron)
             first = int(next_cron(a.cron, t0))
             if a.once:  # its next match only: a session cron that was a one-shot
+                # A cron has no year: a one-shot whose date passed (it fired in the
+                # last session, or its time fell inside the move) would next match a
+                # year on. Refused, so the move hands it to the new face to judge.
+                if first - t0 > ONCE_MAX_AHEAD_S:
+                    print(
+                        f"fleet schedule: a one-shot whose time has passed (its next match is {when(first)})",
+                        file=sys.stderr,
+                    )
+                    return 2
                 job |= {"at": first, "next": first}
             else:
                 job |= {"cron": " ".join(a.cron.split()), "next": first}
@@ -300,6 +320,12 @@ def cmd_rm(a: argparse.Namespace) -> int:
 
 def cmd_list(a: argparse.Namespace) -> int:
     jobs = sorted(load(), key=lambda j: j.get("next", 0))
+    if UNREADABLE:
+        print(
+            f"fleet schedule: {len(UNREADABLE)} job(s) in {FILE} do not read (an id, prompt or next "
+            "a hand edit broke); kept, never sent: fix or remove them",
+            file=sys.stderr,
+        )
     if a.json:
         json.dump(jobs, sys.stdout, indent=1)
         print()
@@ -418,6 +444,7 @@ def cmd_tick(_: argparse.Namespace) -> int:
         else:
             result = send(pane, message(due, t))
         sent_next = {j["id"]: j["next"] for j in due}
+        newly_held: list[str] = []
         with locked():
             jobs = load()
             kept = []
@@ -446,17 +473,20 @@ def cmd_tick(_: argparse.Namespace) -> int:
                         kept.append(j)
                 else:
                     if j.get("held") != result:
-                        flog(
-                            "WARN",
-                            "schedule job held",
-                            event="fleet.schedule.held",
-                            job=j["id"],
-                            due=when(j["next"]),
-                            result=result,
-                        )
+                        newly_held.append(j["id"])
                     j["held"] = result
                     kept.append(j)
             save(kept)
+        # One log line a tick, outside the job file's lock (each flog starts a bash).
+        if newly_held:
+            flog(
+                "WARN",
+                "schedule jobs held",
+                event="fleet.schedule.held",
+                jobs=" ".join(sorted(newly_held)),
+                due=when(min(sent_next[i] for i in newly_held)),
+                result=result,
+            )
     if result in SEND_OK:
         flog(
             "INFO",
