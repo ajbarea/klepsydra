@@ -42,7 +42,7 @@ import threading
 import time
 import traceback
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SETTLE_MS = 350  # past the wall's resize settle and a frame
@@ -1146,6 +1146,39 @@ def hero_loop_by_size(wall):
         page.close()
 
 
+def hero_arrives_scaled(wall):
+    """#388: Heph arriving at 1.5x is measured by his layout box, not mid
+    arrival (its scale runs 0.55 to 1.16): the tall hero plays the 2x copy."""
+    page = open_app(wall, 1920, 1080, keep=lambda s: s["status"] == "working" and s["voice"] != "am_michael", scale=1.5)
+    pick(page, ".density label:has([value=auto])")
+    page.wait_for_timeout(SETTLE_MS)
+    heph = next(s for s in page.snapshot_all if s["voice"] == "am_michael")
+    others = page.snapshot["sessions"][:3]
+    send(page, {"sessions": [heph] + others, "speaking": None})
+    got = page.evaluate("""() => { const v = document.querySelector('.card.has-loop video.loop');
+      return { hero: document.getElementById('wall').dataset.hero, src: v.querySelector('source')?.getAttribute('src') ?? '', px: v.dataset.px, paused: v.paused }; }""")
+    wall.check(got["hero"] == "tall" and got["src"].endswith("-idle.webm") and got["px"] == "456" and not got["paused"],
+               "Heph arriving at 1.5x as the tall hero plays the 2x copy", got)
+    page.close()
+
+
+def portrait_outlives_card(wall):
+    """#388: his portrait open when his card leaves, then the wall covered or
+    uncovered, or reduced motion changed: nothing throws."""
+    errors = []
+    page = open_app(wall, 1920, 1080)
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.wait_for_function("document.querySelector('.card.has-loop .look') && !document.querySelector('.card.arriving')")
+    page.click(".card.has-loop .look")
+    page.wait_for_function("document.getElementById('portrait').open")
+    send(page, {"sessions": [s for s in page.snapshot["sessions"] if s["voice"] != "am_michael"], "speaking": None})
+    page.evaluate("document.dispatchEvent(new Event('restchange'))")
+    page.emulate_media(reduced_motion="reduce")
+    page.wait_for_timeout(300)
+    wall.check(errors == [], "his card gone under an open portrait, a rest change and reduced motion throw nothing", errors)
+    page.close()
+
+
 def second_hero_wakes(wall):
     """#388: a second card wearing a loop character that wakes while the first
     already stands re-runs Auto: its loop is measured for its drawn size."""
@@ -1310,7 +1343,10 @@ def idle_loop(wall):
     # Scrolled off screen, it rests.
     page.set_viewport_size({"width": 1920, "height": 300})  # two rows of cards: the first scrolls out
     page.evaluate("[...document.querySelectorAll('.card')].at(-1).scrollIntoView({ block: 'end' })")
-    page.wait_for_timeout(SETTLE_MS)
+    try:  # the observer hears of it in its own time; the check below says if it never does
+        page.wait_for_function("document.querySelector('.card.has-loop video.loop').paused", timeout=3000)
+    except PlaywrightTimeout:
+        pass
     off = page.evaluate(LOOPS)[0]
     bottom = page.evaluate("document.querySelector('.card.has-loop video.loop').getBoundingClientRect().bottom")
     wall.check(bottom < 0 and off["paused"], "off screen it rests", [bottom, off])
@@ -1796,7 +1832,7 @@ READS = ["get_launch_dir", "get_split_mode", "agy_models", "read_usage", "engine
 WORKING_CARD = ".card:has(.pill .label:text-is('working')):has(.menu:not([hidden]))"
 
 
-def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", launch_dir="/home/aj/ajsoftworks", theme=None, init=None, before=None):
+def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", launch_dir="/home/aj/ajsoftworks", theme=None, init=None, before=None, scale=1):
     """The demo wall as the app would feed it, with invokes recorded; `keep`
     picks which demo sessions the snapshot carries, `theme` the saved theme."""
     import time
@@ -1808,7 +1844,7 @@ def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", l
         snapshot["sessions"] = [s for s in snapshot["sessions"] if keep(s)]
         snapshot["speaking"] = None
     page = wall.browser.new_page(
-        viewport={"width": width, "height": height}, reduced_motion=motion
+        viewport={"width": width, "height": height}, reduced_motion=motion, device_scale_factor=scale
     )
     page.snapshot = snapshot
     page.snapshot_all = shifted(json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text()), int(time.time()) - at)["sessions"]
@@ -6039,6 +6075,8 @@ def main() -> int:
             hero_comes_back_from_compact,
             hero_loop_by_size,
             second_hero_wakes,
+            hero_arrives_scaled,
+            portrait_outlives_card,
             hero_takes_the_room,
             band_clear,
             comfortable_fits,

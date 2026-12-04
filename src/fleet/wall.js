@@ -937,10 +937,15 @@ function paintLoop(el, look, c) {
     return;
   }
   video ??= look.appendChild(loopVideo());
-  setLoop(video, c.loop, drawsAlpha, Number(video.dataset.px) || 0); // the size showDensity last measured
-
   ["--loop-head-x", "--loop-head-y"].forEach((prop, i) => el.style.setProperty(prop, c.loop.head[i])); // the waves ride the loop's head
-  if (drawsAlpha) loops.watch(video); // after the class: a card that just turned dim rests its loop
+  pointLoop(video, c.loop, Number(video.dataset.px) || 0); // the size showDensity last measured
+}
+
+// The one way a card loop gets its copy: then the controller plays it or rests it (after the
+// card's class: a card that just turned dim rests). A new copy loads, which pauses the video.
+function pointLoop(video, loop, px) {
+  setLoop(video, loop, drawsAlpha, px);
+  if (drawsAlpha) loops.watch(video);
 }
 
 // One arc per piece of background work, drawn for the density on screen.
@@ -1163,7 +1168,7 @@ portrait.querySelector("img.full").after(portraitLoop);
 // move, also once motion is allowed or the wall uncovered while it is open.
 const mayMove = () => !reducedMotion() && !resting();
 const portraitMoves = () => {
-  if (portrait.open && !portraitLoop.hidden && openedFrom) fillPortrait(cardOf.get(openedFrom));
+  if (!portraitLoop.hidden) refillPortrait();
 };
 matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", portraitMoves);
 document.addEventListener("restchange", portraitMoves);
@@ -1202,7 +1207,6 @@ function fillPortrait(c) {
 function refillPortrait() {
   if (!portrait.open || !cardOf.get(openedFrom)?.full) return;
   fillPortrait(cardOf.get(openedFrom));
-
 }
 portrait.addEventListener("close", () => {
   const card = [...wall.children].find((el) => el.dataset.key === openedFrom);
@@ -1935,14 +1939,21 @@ function showDensity() {
 // density are set. A loop not drawn (a resting card) keeps the copy it has.
 function sizeLoops() {
   for (const video of wall.querySelectorAll(":scope > .card video.loop")) {
-    const px = Math.round(video.getBoundingClientRect().height * devicePixelRatio);
+    const px = Math.round(video.offsetHeight * devicePixelRatio); // its layout box: no arrival scale
     const loop = cardOf.get(video.closest(".card").dataset.key)?.loop;
     if (!px || !loop) continue;
     video.dataset.px = px;
-    // A new source loads, which pauses the video: the controller plays it again when it may.
-    if (setLoop(video, loop, drawsAlpha, px) && drawsAlpha) loops.watch(video);
+    pointLoop(video, loop, px);
   }
 }
+// A window moved to a display of another scale, at the same size, fires no resize.
+(function onScaleChange() {
+  const rescale = () => {
+    sizeLoops();
+    onScaleChange();
+  };
+  matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener("change", rescale, { once: true });
+})();
 
 // A compact card's name floors its column at its own width, up to 90 px (#535).
 function syncNames() {
