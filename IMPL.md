@@ -59,8 +59,16 @@
   less padding; case `hero_survives_rooms` (Needs case fails on the old code). setLoop's unused
   return dropped; PR body corrected (380 px, 551/13 on 6e92ddb).
 
+## Done (verify passes, b42648d)
+- Round 6 verify: hidden by a room, the probe lacked the queue file and set tall; back on Agents
+  tall then short. Now showDensity decides only on the drawn wall (`!wall.hidden &&
+  !wall.offsetWidth` returns for Auto; a chosen density still shows), onView decides before the
+  first frame back; the empty state still decides (bar_follows_empty_state). Cases
+  hero_survives_rooms (demo + queue, layout B), resized_away (rAF frames from the click),
+  density_picked_in_room; each mutation-checked.
+
 ## Next
-1. Verify pass (fresh reader, dispatched on aafdd6c); then merge when CI is green.
+1. Narrow verify on b42648d (fresh reader) + full wall run on 5d33c13; CI green; merge.
 2. Build + install main, live shot + recording at 1920 into fleet-briefing/shots/2026-12-04,
    README line, report to the orchestrator.
 
