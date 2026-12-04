@@ -294,6 +294,12 @@ REFUSED = [
     (f"git worktree add -b feat {CO}/fleet/evil origin/main", "ajsoftworks/klepsydra/.claude/worktrees/w", "protected"),
     (f"git clone --depth 1 https://x/y {CO}/fleet/y", "ajsoftworks/klepsydra/.claude/worktrees/w", "protected"),
     ("git tag v9", "ajsoftworks/klepsydra", "protected"),
+    ("git remote set-url fork /tmp/x", "ajsoftworks/klepsydra", "protected"),
+    ("git fetch origin feat:feat", "ajsoftworks/klepsydra", "protected"),
+    ("git branch -u origin/feat feat", "ajsoftworks/klepsydra", "protected"),
+    ("git config user.email a@b", "ajsoftworks/klepsydra", "protected"),
+    ("git branch --edit-description feat", "ajsoftworks/klepsydra", "protected"),
+    ("git pull --ff-only --rebase origin main", "ajsoftworks/klepsydra", "protected"),
     ("git tag -a v9 -mrelease", "ajsoftworks/klepsydra", "protected"),
     ("git notes add -m x", "ajsoftworks/klepsydra", "protected"),
     ("git symbolic-ref HEAD refs/heads/x", "ajsoftworks/klepsydra", "protected"),
@@ -1116,8 +1122,11 @@ def mutate(home):
     from concurrent.futures import ProcessPoolExecutor
 
     texts_only = os.environ.get("GUARD_MUTANT_TEXTS_ONLY")
+    # GUARD_MUTANT_ONLY="name,name": just those mutants, to check a fix.
+    only = [x for x in os.environ.get("GUARD_MUTANT_ONLY", "").split(",") if x]
+    picked = [m for m in MUTANTS if not only or m[0] in only]
     survived, jobs = [], []
-    for what, fname, old, new in MUTANTS:
+    for what, fname, old, new in picked:
         n = (HERE / fname).read_text().count(old)
         if n != 1:
             survived.append(f"{what}: its text is in {fname} {n} times, not once")
@@ -1133,9 +1142,9 @@ def mutate(home):
     for s in survived:
         print(f"  SURVIVED {s}")
     if texts_only:
-        print(f"{len(MUTANTS) - len(survived)} mutant texts current")
+        print(f"{len(picked) - len(survived)} mutant texts current")
     else:
-        print(f"{killed} of {len(MUTANTS)} mutants killed")
+        print(f"{killed} of {len(picked)} mutants killed")
     return not survived
 
 
