@@ -8,21 +8,21 @@ Slice: a root-installed PreToolUse guard (`fleet/guard/`: fleet-guard.sh fast pa
 50-fleet-guard.json managed drop-in) refusing raw claude/tray launches, tmux sends and kills on the
 fleet's server, writes to the main checkout and installed copies, and needs-you choices; the same
 matcher gates `ci_watch.py needs-you add`. Doctor line "fleet guard".
-- Done: rounds 1-16 fixed. Round 16: kill pids through variables, defaults and the parent pid at
-  run time; asks behind a human step (should tonight, press on, an engine or plan named) and more
-  fleet verbs (push, rename, bump, ", yes?"); perl q-forms only in perl and ruby %-forms only in
-  ruby (q = 1 was a quote); strict code judges relative path-like strings against fleet/, hooks/
-  and the copies; str.replace(old, new) reads; perl's two-argument open; kill calls in code that
-  name the parent or a group; any mention of a process-start function makes the code's strings
-  argv (short ones); pipe-fed interpreters and shells reading < <(..), -s <<< "$X", rbash; a
-  script path built by $(..) runs as a file; ci_watch reloads a reinstalled matcher; doctor FAILs
-  a managed entry without the guard files and compares state folders by realpath; deny reasons
-  ASCII. Frozen corpus vs 1145ab9 (30,941 commands): 88 fewer refused, 40 more (guard probes,
-  inline ci_watch tests). 1082 cases, 408 mutants.
-- Next: round 17 (reader + /code-review medium) until clean, then one verify pass; PR body
-  (results, latency, corpus, #287 reuse, decided scope); merge; on main turn this section into a
-  Last landed line, then `git pull --ff-only origin main`, `fleet install`, live check, root
-  command to Heph (Heph must also learn the explicit pull form: a bare pull is refused).
+- Done: rounds 1-16 fixed, round 17's code-review fixed (| (sh), > >(sh), sed e, ed, make -f -,
+  rbash on the fast path, real command names in messages, ci_watch reload key, doctor grading)
+  and three of round 17's reader findings (kill arguments in any position incl. perl =>,
+  versioned interpreter names, one stem list for the human-step exemption). 1103 cases, 430
+  mutants. Frozen corpus vs 1145ab9: 88 fewer refused, 40 more.
+- PAUSED after round 17 (12-04): 17 rounds, every one with new Blocking shapes in recurring
+  classes (stdin-fed programs, process starts per language, kill pid spellings, env hops). Open
+  from round 17's reader: compound redirects feeding a shell ({ bash; } <<<), Tcl/awk/perl-qx
+  process starts, per-interpreter option tables (python3 -E, perl -n), multi-hop kill pids
+  (A=-1; B=$A), "Reply: drop branch x?". Decision for AJ (via Heph, needs-you): scope the guard
+  to the commands agents write to do a job (decided-scope list in the PR) and merge, with OS-level
+  enforcement (agent user / root-owned fleet files) as the follow-up for disguise; or keep going.
+- Next (on a go): PR body (results, latency, corpus, #287 reuse, decided scope); merge; on main
+  turn this section into a Last landed line, then `git pull --ff-only origin main`, `fleet
+  install`, live check, root command to Heph (and: a bare pull is refused; the explicit form).
 - Verify: `make test-guard`, `python3 -I fleet/test_ci_watch.py`, `FLEET_PICK=doctor make test-fleet`.
 
 ## Last landed (12-03)

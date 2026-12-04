@@ -963,7 +963,7 @@ guard_check() {
     report FAIL "fleet guard" "not root-owned or writable by others: $(tilde "${loose% }"): a session could change it" loose="${loose% }"
   elif [[ -n $missing && $missing != *50-fleet-guard.json* ]]; then
     report FAIL "fleet guard" "the managed settings entry is installed but ${missing% } is missing: the hook cannot start, so every Bash, Write and Edit call is refused: AJ's one root install in docs/fleet-guard.md" missing="${missing% }"
-  elif [[ $missing == *50-fleet-guard.json* && $missing != *fleet_guard.py* ]]; then
+  elif [[ $missing == *50-fleet-guard.json* && ($missing != *fleet_guard.py* || $missing != *fleet-guard.sh*) ]]; then
     report FAIL "fleet guard" "the managed settings entry is missing (${missing% }), so no session is guarded: AJ's one root install in docs/fleet-guard.md" missing="${missing% }"
   elif [[ -n $missing ]]; then
     report warn "fleet guard" "not installed (${missing% }): AJ's one root install in docs/fleet-guard.md" missing="${missing% }"

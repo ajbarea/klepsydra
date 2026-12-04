@@ -530,10 +530,13 @@ def _fleet_guard():
     """The matcher, loaded again when the installed copy changes (a reinstall
     reaches the long-running watcher as it reaches the hook)."""
     global _GUARD
-    try:
-        key = INSTALLED_GUARD.stat().st_mtime_ns
-    except OSError:
-        key = None
+    key = []
+    for p in (INSTALLED_GUARD, Path(__file__).resolve().parent / "guard" / "fleet_guard.py"):
+        try:
+            key.append(p.stat().st_mtime_ns)
+        except OSError:
+            key.append(None)
+    key = tuple(key)  # the install or, before it, the checkout's copy (a pull changes it)
     if _GUARD[1] is None or _GUARD[0] != key:
         _GUARD = (key, _load_guard())
     return _GUARD[1]

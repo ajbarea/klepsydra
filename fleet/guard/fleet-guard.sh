@@ -50,15 +50,18 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
   # link (a link's text names nothing the check can see).
   words='(^|[^A-Za-z0-9_.-])(rm|rmdir|mv|cp|ln|chmod|chown|chgrp|rsync|tar|unzip|patch|install|find|truncate|shred|unlink|dd|xargs|parallel|cpio|git|t|popd|OLDPWD|kill|pkill|killall|killall5|skill|fuser)([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_])cd[[:space:]]+-([^A-Za-z0-9_]|$)'
   # A shell reading commands from a pipe, a here-string, /dev/stdin or <(..).
-  stdinsh='\|&?[[:space:]]*([^|;&]*[[:space:]/])?(ba|da|z|k)?sh([[:space:]]|$)|<<<|/dev/stdin|/dev/fd/|<\('
+  stdinsh='\|&?[[:space:]]*([^|;&]*[[:space:]/({])?(ba|da|z|k|rba)?sh([[:space:]]|$|[;)}])|<<<|/dev/stdin|/dev/fd/|[<>]\(|\|&?[[:space:]]*(ed|ex)([[:space:]]|$)|-f[[:space:]]*-([[:space:]]|$)|--file=-'
+  # sed's e command or s///e flag runs text as a shell command.
+  sede='(^|[^A-Za-z0-9_])sed([[:space:]][^|;&]*)?[[:space:]/;0-9}]e([[:space:];]|$)'
   dots='(^|[^A-Za-z0-9_-])\.\.?([^A-Za-z0-9_]|$)'
   wide='(^|[[:space:];&|()<>])/(home(/[^/[:space:];&|()<>]*)?)?/?([[:space:];&|()<>]|$)'
   if [[ $cmd != *claude* && $cmd != *tmux* && $cmd != *send* && $cmd != *paste* &&
     $cmd != *respawn* && $cmd != *klepsydra* && $cmd != *python* && $cmd != *node* && $cmd != *perl* && $cmd != *ruby* &&
     $cmd != *deno* && $cmd != *bun* && $cmd != *php* && $cmd != *lua* && $cmd != *tclsh* && $cmd != *Rscript* &&
+    $cmd != *pypy* && $cmd != *irb* && $cmd != *wish* && $cmd != *expect* &&
     $cmd != *awk* && $cmd != *gitconfig* && $cmd != *.config/git* &&
     $cmd != *needs-you* && $cmd != *.local* && $cmd != *install* && $cmd != *[*?[\{~\$\`]* &&
-    ! $cmd =~ $words && ! $cmd =~ $dots && ! $cmd =~ $wide && ! $cmd =~ $stdinsh &&
+    ! $cmd =~ $words && ! $cmd =~ $dots && ! $cmd =~ $wide && ! $cmd =~ $stdinsh && ! $cmd =~ $sede &&
     $raw != *'\u'* && $raw != *"\\\\"* &&
     ($cwd != *klepsydra* || ($cwd == */klepsydra/.claude/worktrees/?* && $cwd != */.. && $cwd != */../*)) &&
     $cwd != *.local* && $cwd != *.config/git* && $cwd == /* ]]; then
@@ -66,18 +69,18 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
     # and the cwd itself: a link in any of them goes to the full check.
     # Over 4 KB (a heredoc), the full check costs less than the walk below.
     (( ${#raw} > 4096 )) && q= || q=$raw
-    read -ra words <<<"${cmd//[;&|()<>=:,]/ }"
+    read -ra cmd_words <<<"${cmd//[;&|()<>=:,]/ }"
     while [[ $q =~ (\\\"|\')([^\"\']*[[:space:]][^\"\']*)(\\\"|\') ]]; do
-      words+=("${BASH_REMATCH[2]}")
+      cmd_words+=("${BASH_REMATCH[2]}")
       q=${q#*"${BASH_REMATCH[0]}"}
     done
-    for w in "${words[@]}"; do [[ $w == -[A-Za-z]?* ]] && words+=("${w:2}"); done # -oFILE: FILE too
+    for w in "${cmd_words[@]}"; do [[ $w == -[A-Za-z]?* ]] && cmd_words+=("${w:2}"); done # -oFILE: FILE too
     # A long command (a heredoc) or a Windows cwd (/mnt/c: each lookup is slow)
     # costs the full check less than the walk.
     link=0 p=$cwd
-    (( ${#words[@]} > 200 || ${#raw} > 4096 )) || [[ $cwd == /mnt/* ]] && link=1
+    (( ${#cmd_words[@]} > 200 || ${#raw} > 4096 )) || [[ $cwd == /mnt/* ]] && link=1
     while [[ -n $p ]]; do [[ -L $p ]] && link=1; p=${p%/*}; done
-    for w in "${words[@]}"; do
+    for w in "${cmd_words[@]}"; do
       (( link )) && break
       if [[ $w == /* ]]; then p=$w stop=; else p=$cwd/$w stop=$cwd; fi
       while [[ -n $p && $p != "$stop" ]]; do

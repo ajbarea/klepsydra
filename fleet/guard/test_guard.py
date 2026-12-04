@@ -1260,6 +1260,29 @@ ALLOWED += [
     ("python3 -c \"print('fleet'.title())\"", "ajsoftworks/klepsydra"),
 ]
 
+# Review round 17 (#726): a shell in a piped group or an output process
+# substitution, rbash on the fast path, sed's e, ed, make -f -.
+REFUSED += [
+    ("echo Y2xhdWRl | base64 -d | (sh)", "", "malformed"),
+    ("echo Y2xhdWRl | base64 -d > >(sh)", "", "malformed"),
+    ("base64 -d /tmp/x > >(sh)", "", "malformed"),
+    ("echo Y2xhdWRl | base64 -d | rbash", "", "malformed"),
+    ("echo Y2xhdWRl | base64 -d | sed e", "", "malformed"),
+    ("echo x | sed 's/x/claude/e'", "", "malformed"),
+    ("printf 'all:\\n\\tclaude\\n' | make -f -", "", "malformed"),
+    ("echo '!claude' | ed", "", "malformed"),
+    ("ruby -e 'Process.kill(\"KILL\", -1)'", "", "send"),
+    ("perl -e 'kill KILL => -1'", "", "send"),
+    ("python3 -c 'import os; p = -1; os.kill(p, 9)'", "", "send"),
+    ("ruby3.2 -e 'system(\"tmux\", \"-L\", \"klepsydra\", \"send-keys\", \"x\")'", "", "send"),
+    ("echo '- Reply to Ben: closing PR #12 or keeping it?' >> " + NY, "", "needs-you"),
+]
+ALLOWED += [
+    ("sed -i 's/ e / f /' notes.md; sed -n '/ e /p' notes.md; sed -e '$a e' notes.md", WT),
+    ("echo x | (cd /tmp && cat); diff <(ls) <(ls b) > >(tee /tmp/log)", ""),
+    ("python3 -c 'import os; os.kill(1234, 15)'", ""),
+]
+
 # Calls the bash entry decides alone: a worktree's own work, a plain folder.
 FAST = [("ls -la", ""), ("uv run pytest -q", WT), ("echo hi >> notes.md", WT), ("npm test", "ajsoftworks/other"),
         ("cat fleet/cap.sh", WT)]  # fmt: skip
@@ -1408,6 +1431,24 @@ def latency(folder, home, n=60):
 # Each mutant: (what it breaks, file, old text, new text). A mutant no case
 # turns red is a guard condition no test holds.
 MUTANTS = [
+    # Review round 17 (#726)
+    ('kill args past the first unread', 'fleet_guard.py', 'for a in kill_args[1:] + kill_args[:1] if a)', 'for a in kill_args[:1] if a)'),
+    ('kill name set low unread', 'fleet_guard.py', ' or a.lstrip("$") in low for a in', ' for a in'),
+    ('perl => kill unread', 'fleet_guard.py', "['\"]?-?\\w+['\"]?)\\s*(,|=>)\"\"\", bare_code", "['\"]?-?\\w+['\"]?)\\s*,\"\"\", bare_code"),
+    ('versioned interpreters unread', 'fleet_guard.py', '|ruby[0-9.]*|irb|', '|ruby|irb|'),
+    ('stems as exact words', 'fleet_guard.py', 'not re.search(r"\\b" + FLEET_STEMS + r"\\w*", text, re.I)', 'not re.search(r"\\b" + FLEET_STEMS + r"\\b", text, re.I)'),
+    ('piped group shell allowed', 'fleet_guard.py', '        or re.search(r"\\|&?\\s*[({][({\\s]*" + stdin_progs', '        or False and re.search(r"\\|&?\\s*[({][({\\s]*" + stdin_progs'),
+    ('output subst shell allowed', 'fleet_guard.py', '        or re.search(r">\\s*>\\(\\s*" + stdin_progs', '        or False and re.search(r">\\s*>\\(\\s*" + stdin_progs'),
+    ('sed e allowed', 'fleet_guard.py', '            if re.search(r"(^|[;\\s0-9$}{])e(\\s|;|$)", bare) or re.search(', '            if re.search('),
+    ('sed s///e allowed', 'fleet_guard.py', '[gpiImMw0-9]*e", sc):', '[gpiImMw0-9]*XX", sc):'),
+    ('sed substitution read as e', 'fleet_guard.py', '            bare = re.sub(r"s(.)(?:(?!\\1).)*\\1(?:(?!\\1).)*\\1[gpiImMw0-9e]*", " ", sc)', '            bare = sc'),
+    ('sed address read as e', 'fleet_guard.py', '            bare = re.sub(r"(?<![\\w\\\\])/(?:[^/\\\\\\n]|\\\\.)*/", " ", bare)', '            pass'),
+    ('sed text read as e', 'fleet_guard.py', '            bare = re.sub(r"(^|[;\\s0-9$}])[aic]\\\\?\\s*[^;\\n]*", " ", bare)', '            pass'),
+    ('ed and make -f - allowed', 'fleet_guard.py', '    if (prog in ("ed", "ex") or (prog in ("make", "gmake")', '    if False and (prog in ("ed", "ex") or (prog in ("make", "gmake")'),
+    ('fast rbash unseen', 'fleet-guard.sh', '?(ba|da|z|k|rba)?sh([[:space:]]|$|[;)}])', '?(ba|da|z|k)?sh([[:space:]]|$)'),
+    ('fast group shell unseen', 'fleet-guard.sh', "([^|;&]*[[:space:]/({])?(ba|da|z|k|rba)", "([^|;&]*[[:space:]/])?(ba|da|z|k|rba)"),
+    ('fast sed e unseen', 'fleet-guard.sh', ' && ! $cmd =~ $sede &&', ' &&'),
+    ('fast output subst unseen', 'fleet-guard.sh', '/dev/fd/|[<>]\\(|', '/dev/fd/|<\\(|'),
     # Review round 16 reader (#726)
     ('q forms in every language', 'fleet_guard.py', '        quoting = ("perl" in langs and c == "q") or ("ruby" in langs and c == "%")', '        quoting = c in "q%"'),
     ('strict relative paths skipped', 'fleet_guard.py', '        if strict and not outright and not ("/" in lit or "." in lit.rsplit("/", 1)[-1]):', '        if strict and not outright:'),
@@ -1415,8 +1456,8 @@ MUTANTS = [
     ('perl quoted signal unread', 'fleet_guard.py', 'kill_call = re.search(\n        r"""\\b(os\\.kill|killpg|process\\.kill|Process\\.kill|terminate|send_signal)\\b|\\bkill\\s*\\(|\\bkill\\s+(""|\'\'|', 'kill_call = re.search(\n        r"""\\b(os\\.kill|killpg|process\\.kill|Process\\.kill|terminate|send_signal)\\b|\\bkill\\s*\\(|\\bkill\\s+('),
     ('code parent kill unread', 'fleet_guard.py', '        re.search(r"\\b(getppid|ppid|getpgid|getpgrp|killpg)\\b|\\bparent\\s*\\(", text)', '        False'),
     ('spawn mention strings unread', 'fleet_guard.py', '    if SPAWN_MENTION.search(bare_code) and not spawn_args(text):', '    if False:'),
-    ('pipe-fed interpreter allowed', 'fleet_guard.py', '    if CODE.match(base(words[ei])) and s.sep in ("|", "|&"):', '    if False:'),
-    ('process-subst redirect allowed', 'fleet_guard.py', '    if real and re.search(r"(^|[\\s;&|(])((ba|da|z|k|rba)?sh|source', '    if False and re.search(r"(^|[\\s;&|(])((ba|da|z|k|rba)?sh|source'),
+    ('pipe-fed interpreter allowed', 'fleet_guard.py', '    if CODE.match(prog) and s.sep in ("|", "|&"):', '    if False:'),
+    ('process-subst redirect allowed', 'fleet_guard.py', '        re.search(r"(^|[\\s;&|(])" + stdin_progs + r"(\\s+[^|;&\\n<]*)?\\s*<\\s*<\\(", cmd)', '        False'),
     ('rbash not a shell', 'fleet_guard.py', '"ksh", "rbash", "source", ".") or any(', '"ksh", "source", ".") or any('),
     ('herestring without script allowed', 'fleet_guard.py', '    built = (s.herestring == ri or script is None) and', '    built = (s.herestring == ri) and'),
     ('script path by subst unread', 'fleet_guard.py', '    unread = script is not None and bool(re.match(r"/dev/(stdin|fd/)|/proc/self/fd/", script))', '    unread = script is not None and (SUBST in script or bool(re.match(r"/dev/(stdin|fd/)|/proc/self/fd/", script)))'),
@@ -1429,7 +1470,7 @@ MUTANTS = [
     ('should-it ask unseen', 'fleet_guard.py', '(i|we|it|this|that|tonight|today|tomorrow|the fleet|heph|athena)', '(i|we|the fleet|heph|athena)'),
     ('press on read as human', 'fleet_guard.py', 'press(?!\\s+on\\b)', 'press'),
     ('engine names keep exemption', 'fleet_guard.py', '|agy|copilot|opus|sonnet|haiku|fable|engine|plan [a-z0-9])"', ')"'),
-    ('more fleet verbs unseen', 'fleet_guard.py', '|push|renam|bump|tag|releas|deploy|publish|rerun|restart|cancel)\\w*', ')\\w*'),
+    ('more fleet verbs unseen', 'fleet_guard.py', '|push|renam|bump|tag|releas|deploy|publish|rerun|restart|cancel|agy', '|agy'),
     ('yes tag unseen', 'fleet_guard.py', '        r",\\s*(yes|ok|okay|right|alright|correct|fine)\\s*\\?",', '        r"NEVERMATCH",'),
     ('deny keeps non-ASCII', 'fleet-guard.sh', '  local r=${1//[^ -~]/?}', '  local r=${1//[$\'\\001\'-$\'\\037\']/ }'),
     # Review round 15 (#726)
@@ -1443,7 +1484,7 @@ MUTANTS = [
     ('ci_watch module read-only rule off', 'fleet_guard.py', '    if (CI_IMPORT.search(bare_code) or CI_LOAD.search(text)) and (', '    if False and ('),
     ('ci_watch load calls unread', 'fleet_guard.py', '    if (CI_IMPORT.search(bare_code) or CI_LOAD.search(text)) and (', '    if CI_IMPORT.search(bare_code) and ('),
     ('stdin shell on any text', 'fleet_guard.py', '        if real:  # a command that runs, not a word read as one to over-approximate', '        if True:'),
-    ('code kill group allowed', 'fleet_guard.py', '        or re.search(r"""\\b(os\\.kill|process\\.kill|kill)\\s*\\(\\s*(0\\b|-)', '        or False and re.search(r"""\\b(os\\.kill|process\\.kill|kill)\\s*\\(\\s*(0\\b|-)'),
+    ('code kill group allowed', 'fleet_guard.py', '        or any(re.fullmatch(r"-\\s*[\\w$].*|0|\\$\\$", a)', '        or any(False'),
     ('stdin shell allowed', 'fleet_guard.py', '    if piped or unread or built or fed:', '    if False:'),
     ('built here-string allowed', 'fleet_guard.py', '    built = (s.herestring == ri or script is None) and', '    built = False and'),
     ('strict code names any string', 'fleet_guard.py', '        if strict and not outright and not ("/" in lit', '        if False and not ("/" in lit'),
@@ -1469,7 +1510,7 @@ MUTANTS = [
     ('stdin install unread', 'fleet_guard.py', '    if script is None and p in ("bash", "sh", "dash", "zsh", "ksh") and not any(', '    if False and not any('),
     ('can-I ask unseen', 'fleet_guard.py', '        r"\\b(can|could|may|mind if)\\s+(i|we|the fleet)\\b",', '        r"NEVERMATCH",'),
     ('needs-your-OK unseen', 'fleet_guard.py', '        r"\\b(needs?|awaiting|waiting (on|for)|with|pending)\\s+(your|aj', '        r"NEVERMATCH\\b(needs?|awaiting|waiting (on|for)|with|pending)\\s+(your|aj'),
-    ('fleet step ? clause unseen', 'fleet_guard.py', '        r"\\b(merg|clos|delet|remov|revert|rebas|archiv|drop|prun|clean|ship|land|approv|reject|retr|keep|push|renam', '        r"\\bNEVERMATCH(merg|clos|delet|remov|revert|rebas|archiv|drop|prun|clean|ship|land|approv|reject|retr|keep|push|renam'),
+    ('fleet step ? clause unseen', 'fleet_guard.py', '        r"\\b(" + FLEET_STEMS[1:-1] + r"|drop)\\w*\\b[^?.!\\n]{0,80}\\?",', '        r"NEVERMATCH",'),
     ('grep -f readable', 'fleet_guard.py', '    if prog in ("grep", "egrep", "fgrep", "rg") and has_opt(rest, ("-f", "--file")):', '    if False:'),
     ('pidof by name unread', 'fleet_guard.py', '    if prog == "pidof" and any(', '    if False and any('),
     # Review round 14 (#726)
@@ -1495,8 +1536,8 @@ MUTANTS = [
     ('tmux new-window refused', 'fleet_guard.py', '"show-window-options", "new-window", "new-session",', '"show-window-options", "new-session",'),
     ('tmux -f fleet allowed', 'fleet_guard.py', '        if own_fleet and conf:', '        if False:'),
     ('fast cwd link unread', 'fleet-guard.sh', 'while [[ -n $p ]]; do [[ -L $p ]] && link=1; p=${p%/*}; done', 'while [[ -n $p ]]; do p=${p%/*}; done'),
-    ('fast quoted space unread', 'fleet-guard.sh', '      words+=("${BASH_REMATCH[2]}")', '      :'),
-    ('fast option value unread', 'fleet-guard.sh', '[[ $w == -[A-Za-z]?* ]] && words+=("${w:2}")', ':'),
+    ('fast quoted space unread', 'fleet-guard.sh', '      cmd_words+=("${BASH_REMATCH[2]}")', '      :'),
+    ('fast option value unread', 'fleet-guard.sh', '[[ $w == -[A-Za-z]?* ]] && cmd_words+=("${w:2}")', ':'),
     ('spawn argv unjoined', 'fleet_guard.py', 'for cmd in dict.fromkeys(x for x in strings + [argv] if x.strip()):', 'for cmd in dict.fromkeys(x for x in strings if x.strip()):'),
     ('spawn writer fallback off', 'fleet_guard.py', '    spawned = procs and any(', '    spawned = False and any('),
     ('qw unread', 'fleet_guard.py', "        if q:  # perl's system qw", "        if False:  # perl's system qw"),
@@ -1793,8 +1834,8 @@ MUTANTS = [
     ('fast path skips gitconfig', 'fleet-guard.sh', ' $cmd != *gitconfig* &&', ''),
     ('fast path skips awk', 'fleet-guard.sh', '    $cmd != *awk* &&', '   '),
     ("a private config file judged as shared", "fleet_guard.py", "        private = sub == \"config\" and config_files(after) and not named_file", "        private = False"),
-    ('human steps ignored', 'fleet_guard.py', '    if HUMAN_STEP.search(text) and not re.search(r"\\b" + FLEET_STEPS + r"\\b", text, re.I):\n        return None', '    if False:\n        return None'),
-    ('a human step exempts fleet steps', 'fleet_guard.py', ' and not re.search(r"\\b" + FLEET_STEPS + r"\\b", text, re.I):', ':'),
+    ('human steps ignored', 'fleet_guard.py', '    if HUMAN_STEP.search(text) and not re.search(r"\\b" + FLEET_STEMS + r"\\w*", text, re.I):\n        return None', '    if False:\n        return None'),
+    ('a human step exempts fleet steps', 'fleet_guard.py', ' and not re.search(r"\\b" + FLEET_STEMS + r"\\w*", text, re.I):', ':'),
     ('split choices missed', 'fleet_guard.py', 'r"\\?\\s*or\\b",', 'r"(?!)",'),
     ('y/n missed', 'fleet_guard.py', 'r"\\(y/n\\)|\\[y/n\\]|\\by/n\\b",', 'r"(?!)",'),
     ('sed r unreadable trusted', 'fleet_guard.py', '                    if not found:\n                        return ctx.deny(', '                    if False:\n                        return ctx.deny('),

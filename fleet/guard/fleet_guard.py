@@ -136,7 +136,7 @@ RUNNERS = {
 }  # fmt: skip
 # Interpreters of another language: their code is searched as text, not read
 # as shell (python3 - <<EOF holds Python).
-CODE = re.compile(r"^(python[0-9.]*|node|nodejs|deno|bun|perl|ruby|php|lua[0-9.]*|tclsh|Rscript|awk|gawk|mawk)$")
+CODE = re.compile(r"^(python[0-9.]*|pypy[0-9.]*|node|nodejs|deno|bun|perl[0-9.]*|ruby[0-9.]*|irb|jruby|php[0-9.]*|lua[0-9.]*|tclsh[0-9.]*|wish[0-9.]*|expect|Rscript|awk|gawk|mawk|nawk)$")
 # Wrapper options that take the next word as their value (env -u NAME).
 WRAPPER_VALUED = {"-u", "--unset", "-C", "--chdir", "-s", "--signal", "-k", "--kill-after", "-n", "--adjustment", "--with", "-p", "--python", "-f", "--format", "-o", "--output"}
 # Words that run the next word as the program (timeout 5 python3 ...).
@@ -974,10 +974,16 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     lx = Lexer(cmd)
     segs = [s for s in lx.run() if (s.words or s.redirs or s.bodies) and not s.pattern]
     check_kills(cmd, ctx)  # at every level: bash -c 'pkill claude', os.system("pkill tmux")
-    if real and re.search(r"(^|[\s;&|(])((ba|da|z|k|rba)?sh|source|\.)(\s+[^|;&\n<]*)?\s*<\s*<\(", cmd):
+    stdin_progs = r"((ba|da|z|k|rba)?sh|source|\.|python[0-9.]*|node|perl|ruby|ed|ex)"
+    if real and (
+        re.search(r"(^|[\s;&|(])" + stdin_progs + r"(\s+[^|;&\n<]*)?\s*<\s*<\(", cmd)
+        or re.search(r"\|&?\s*[({][({\s]*" + stdin_progs + r"(\s+-[a-zA-Z]+)*\s*[;)}]", cmd)  # | (sh), | { bash; }
+        or re.search(r">\s*>\(\s*" + stdin_progs + r"(\s+-[a-zA-Z]+)*\s*\)", cmd)  # > >(sh)
+    ):
         ctx.deny(  # bash < <(base64 -d x): the lexer reads < <(..) as no plain redirect
             "malformed",
-            "this has a shell run commands it reads from a process substitution, text the guard cannot read. Write "
+            "this has a shell or interpreter run commands it reads from a pipe or a process substitution, text the "
+            "guard cannot read. Write "
             "the commands to a file in a worktree and run bash FILE, or run them directly.",
         )
     if not lx.ok and re.search(r"\$'|\\\n|\$\{|\\x[0-9A-Fa-f]|\\[0-7]{3}", cmd):
@@ -1205,7 +1211,30 @@ def check_stdin_shell(s, pi, ctx, segs=()):
     if pi >= len(words):
         return
     ei = effective_index(words, pi)
-    if CODE.match(base(words[ei])) and s.sep in ("|", "|&"):
+    prog = base(words[ei])
+    if prog == "sed":
+        # sed's e command and s///e flag run text as a shell command.
+        for sc in sed_scripts(words, ei).values():
+            bare = re.sub(r"s(.)(?:(?!\1).)*\1(?:(?!\1).)*\1[gpiImMw0-9e]*", " ", sc)  # s/a/b/: no command in it
+            bare = re.sub(r"(?<![\w\\])/(?:[^/\\\n]|\\.)*/", " ", bare)  # /regex/ addresses
+            bare = re.sub(r"(^|[;\s0-9$}])[aic]\\?\s*[^;\n]*", " ", bare)  # a, i, c: their text
+            if re.search(r"(^|[;\s0-9$}{])e(\s|;|$)", bare) or re.search(r"(?:^|[;\s{])s(.)(?:(?!\1).)*\1(?:(?!\1).)*\1[gpiImMw0-9]*e", sc):
+                ctx.deny(
+                    "malformed",
+                    "this sed script runs text as a shell command (its e command or s///e flag), text the guard cannot "
+                    "read. Write the commands to a file in a worktree and run bash FILE.",
+                )
+                return
+    if (prog in ("ed", "ex") or (prog in ("make", "gmake") and any(x in ("-f-", "--file=-") or (x in ("-f", "--file") and words[k + 1 : k + 2] == ["-"]) for k, x in enumerate(words)))) and (
+        s.sep in ("|", "|&") or any(op == "<<<" for op, _ in s.redirs) or s.herestring >= 0 or prog in ("make", "gmake")
+    ):
+        ctx.deny(
+            "malformed",
+            f"this has {prog} run commands it reads from stdin (ed's !, a makefile's recipes), text the guard cannot "
+            "read. Write the commands to a file in a worktree and run bash FILE.",
+        )
+        return
+    if CODE.match(prog) and s.sep in ("|", "|&"):
         # An interpreter reading its code from the pipe (cat <<EOF | python3,
         # echo '..' | node): no script, no -c/-e/-m, nothing but options or -.
         rest = words[ei + 1 :]
@@ -1468,7 +1497,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
         return ctx.deny(
             "needs-you",
             "this code calls the fleet's needs-you writer (ci_watch, add_line) itself, past its choice check. Add a "
-            "line with `needs-you add MARK LINE`, or edit needs-you.md with the Edit tool.",
+            "line with `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`, or edit needs-you.md with the Edit tool.",
         )
     # (a string that is a needs-you.md path, not an edit script's text that names one)
     if any(re.fullmatch(r"\S*needs-you\.md", x) for x in strs) and code_writes(text):
@@ -1478,7 +1507,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
     # A kill in code (os.kill, process.kill, perl kill) aimed by a list of
     # processes or by name: the fleet's agents may be in it.
     kill_call = re.search(
-        r"""\b(os\.kill|killpg|process\.kill|Process\.kill|terminate|send_signal)\b|\bkill\s*\(|\bkill\s+(""|''|['"]?-?\w+['"]?)\s*,""", bare_code
+        r"""\b(os\.kill|killpg|process\.kill|Process\.kill|terminate|send_signal)\b|\bkill\s*\(|\bkill\s+(""|''|['"]?-?\w+['"]?)\s*(,|=>)""", bare_code
     )
     if kill_call and re.search(
         r"claude|tmux|pgrep|pidof|/proc|\bps\b|psutil", text
@@ -1491,9 +1520,16 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
     # As kill 0 and kill $PPID in bash: a kill call in code that names the parent
     # or a process group anywhere (p = os.getppid(); os.kill(p, 9); psutil's
     # parent()), or passes pid 0 or a negative one.
+    # Every argument of a kill call, the signal first or last (ruby
+    # Process.kill("KILL", -1), perl kill KILL => -1): 0, a negative pid, or a
+    # name the code set to one.
+    low = set(re.findall(r"\b([A-Za-z_]\w*)\s*=\s*(?:-\s*\d+|0)\b", bare_code))
+    kill_args = [a.strip() for m in re.findall(r"\b(?:os\.kill|process\.kill|Process\.kill|kill)\s*\(((?:[^()]|\([^()]*\))*)\)", bare_code)
+                 for a in re.split(r",|=>", m)]  # fmt: skip
+    kill_args += [a.strip() for m in re.findall(r"\bkill\s+([^;(\n][^;\n]*)", bare_code) for a in re.split(r",|=>", m)]
     if kill_call and (
         re.search(r"\b(getppid|ppid|getpgid|getpgrp|killpg)\b|\bparent\s*\(", text)
-        or re.search(r"""\b(os\.kill|process\.kill|kill)\s*\(\s*(0\b|-)|\bkill\s+(""|''|['"]?-?\w+['"]?)\s*,\s*(0\b|-)""", bare_code)
+        or any(re.fullmatch(r"-\s*[\w$].*|0|\$\$", a) or a.lstrip("$") in low for a in kill_args[1:] + kill_args[:1] if a)
     ):
         ctx.deny(
             "send",
@@ -2602,6 +2638,9 @@ def tilde(p, ctx):
 
 
 # --- needs-you (#705): a choice the fleet can settle has no place there ---
+# The fleet's steps as stems, each word form (closing, merged, dropped): one list
+# for the human-step exemption and the yes-or-no clause.
+FLEET_STEMS = r"(merg|clos|delet|keep|revert|rebas|remov|archiv|ship|land|prun|clean|approv|reject|retr|push|renam|bump|tag|releas|deploy|publish|rerun|restart|cancel|agy|copilot|opus|sonnet|haiku|fable|engine|plan [a-z0-9])"
 # Asks addressed to the fleet itself: they hold whatever step leads the line.
 ADDRESSED = [
     re.compile(p, re.I)
@@ -2632,7 +2671,7 @@ CHOICE = [
         r"\?\s*or\b",  # "Keep the branch? Or delete it"
         r"\(y/n\)|\[y/n\]|\by/n\b",
         # Any clause that names one of the fleet's steps and ends in a "?".
-        r"\b(merg|clos|delet|remov|revert|rebas|archiv|drop|prun|clean|ship|land|approv|reject|retr|keep|push|renam|bump|tag|releas|deploy|publish|rerun|restart|cancel)\w*\b[^?.!\n]{0,80}\?",
+        r"\b(" + FLEET_STEMS[1:-1] + r"|drop)\w*\b[^?.!\n]{0,80}\?",  # (drop: not for AJ's own steps, "drop the course")
         r",\s*(yes|ok|okay|right|alright|correct|fine)\s*\?",  # "Rename the repo to x, yes?"
         r"(?<!whether)(,\s*|\s+)or\s+not\b",  # "Merge #12, or not" (not "whether or not")
         r"\b(okay|ok|approve|confirm|go ahead)\b[^.!\n]{0,40}\?",
@@ -2649,7 +2688,6 @@ HUMAN_STEP = re.compile(
 )
 NY_TEXT = {"echo", "printf", "cat", "tee", "sed", "sort", "uniq", "head", "tail", "cp", "mv", "install", "dd", "grep", "cut", "paste", "true", ":"}  # fmt: skip
 NY_COPIERS = {"tee", "cp", "mv", "install", "dd", "sort", "sed"}
-FLEET_STEPS = r"(merge|merging|close|delete|keep|revert|rebase|remove|archive|ship|land|prune|clean|approve|reject|retry|push|rename|bump|tag|release|deploy|publish|rerun|restart|cancel|agy|copilot|opus|sonnet|haiku|fable|engine|plan [a-z0-9])"
 OTHERS_DATA = re.compile(r"\b(someone else's|teammate's|their (data|repo|files))\b", re.I)
 
 
@@ -2670,7 +2708,7 @@ def choice_ask(line):
         m = rx.search(text)
         if m:
             return m.group(0)
-    if HUMAN_STEP.search(text) and not re.search(r"\b" + FLEET_STEPS + r"\b", text, re.I):
+    if HUMAN_STEP.search(text) and not re.search(r"\b" + FLEET_STEMS + r"\w*", text, re.I):
         return None
     for rx in CHOICE:
         m = rx.search(text)
@@ -2795,7 +2833,7 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
     # glob or xargs' input, and code may pass it or gate=False itself.
     why_alert = (
         "`needs-you add --alert` is keepalive's route for its own alerts, which skips the choice check, and the "
-        "word after `add` must be a plain mark. Add a line as `needs-you add MARK LINE`, or edit needs-you.md with "
+        "word after `add` must be a plain mark. Add a line as `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`, or edit needs-you.md with "
         "the Edit tool."
     )
     # Code (python3 -c, a shell's -c) may pass --alert or gate=False itself; a
@@ -2833,7 +2871,7 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
                     return ctx.deny(
                         "needs-you",
                         "sed's e command or -f script adds lines to needs-you.md the guard cannot read. Write the "
-                        "line with the Edit tool or `needs-you add`.",
+                        "line with the Edit tool or `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`.",
                     )
                 for f in re.findall(r"(?:^|[\s;/0-9$}])[rR]\s*(\S+)", scripts):
                     found = [c for c in candidates(f, ctx, here, env, False) if os.path.isfile(c) and os.path.getsize(c) < 1 << 16]
@@ -2841,7 +2879,7 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
                         return ctx.deny(
                             "needs-you",
                             f"sed reads {f} into needs-you.md, a file the guard cannot read now (stdin, or one this "
-                            "command writes first). Write the line with the Edit tool or `needs-you add`.",
+                            "command writes first). Write the line with the Edit tool or `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`.",
                         )
                     for c in found:
                         with open(c, encoding="utf-8", errors="replace") as fh:
@@ -2877,7 +2915,7 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
                 return ctx.deny(
                     "needs-you",
                     "this writes needs-you.md from a program whose output the guard cannot read. Write the line "
-                    "with echo, printf, the Edit tool or `needs-you add`.",
+                    "with echo, printf, the Edit tool or `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`.",
                 )
             # sed's own words were judged above as what it adds (a /pattern/d adds none).
             # Each argument is also a line of its own (echo -e X, printf '%s\n' X), and
