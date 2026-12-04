@@ -2695,12 +2695,9 @@ HUMAN_STEP = re.compile(r"^" + LEAD + r"(?:\*\*)?\s*" + HUMAN_VERBS + r"\b", re.
 # drop branch x?"); "Book: Tuesday or Wednesday?" keeps its step.
 HUMAN_LABEL = re.compile(r"^(" + LEAD_NOSTAR + r")(?:\*\*)?(reply|send|e-?mail)(?:\*\*)?\s*:\s*", re.I)
 # A fleet step anywhere in the line ends the human-step exemption. "drop" counts
-# when its clause names a fleet object: a branch, PR, worktree, stash or commit,
-# a #N, an owner/name or branch/name ref, or a `name` ("drop the course" is AJ's).
-FLEET_OBJECT = (
-    r"(?:\b(?:branch|pr|pull request|worktree|stash|commit)(?:e?s)?\b|#\d"
-    r"|(?<![\w/])(?!(?:and|or)/)[a-z][\w.-]*/[\w.-]*[a-z0-9]|`[^`\n]+`)"
-)
+# when its clause names a branch, PR, worktree, stash or commit, or a #N ("drop
+# the course" and "drop my TA/RA hours" are AJ's).
+FLEET_OBJECT = r"(?:\b(?:branch|pr|pull request|worktree|stash|commit)(?:e?s)?\b|#\d)"
 FLEET_STEP = re.compile(r"\b" + FLEET_STEMS + r"\w*|\bdrop\w*\b[^?!;\n]{0,80}?" + FLEET_OBJECT, re.I)
 NY_TEXT = {"echo", "printf", "cat", "tee", "sed", "sort", "uniq", "head", "tail", "cp", "mv", "install", "dd", "grep", "cut", "paste", "true", ":"}  # fmt: skip
 NY_COPIERS = {"tee", "cp", "mv", "install", "dd", "sort", "sed"}

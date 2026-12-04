@@ -962,7 +962,7 @@ def needs_you_sweeps(g):
     budget (the shortest first, so a slow matcher fails before it hangs), and
     every way to name dropping a fleet object behind a human step."""
     fails = []
-    for line in ["-" * 22, "- " + "-*" * 11, "|---" * 10 + "|", "- 📋 " + "**" * 60 + "x?", "-" * 200, "> " + "#.)" * 70, "-" * 2000, "-" * 20000, "|---" * 5000]:
+    for line in ["-" * 22, "- " + "-*" * 11, "|---" * 10 + "|", "- 📋 " + "**" * 60 + "x?", "-" * 200, "> " + "#.)" * 70, "-" * 2000, "-" * 20000, "|---" * 5000, "- Sign the form " + "drop-a." * 3000]:
         t0 = time.perf_counter()
         g.choice_ask(line)
         ms = (time.perf_counter() - t0) * 1000
@@ -971,7 +971,7 @@ def needs_you_sweeps(g):
     leads = ["- Reply to Ben; ", "- 📋 Pay the fee, then ", "- **Ben**: Send Ben the deck; "]
     dets = ["", "the ", "both ", "my ", "the old ", "these two ", "the 3 stale "]
     objs = ["branch", "PR", "pull request", "worktree", "stash", "commit"]
-    refs = ["#12", "PRs #12 and #13", "klepsydra#726", "ajbarea/klepsydra#726", "feat/x", "the claude/guard-709 branch", "`feat-x`", "the `wt-9` one"]
+    refs = ["#12", "PRs #12 and #13", "klepsydra#726", "ajbarea/klepsydra#726", "the claude/guard-709 branch", "the `feat-x` branch"]
     for lead in leads:
         for d in dets:
             for o in objs:
@@ -983,7 +983,9 @@ def needs_you_sweeps(g):
             if not g.choice_ask(f"{lead}drop {n}?"):
                 fails.append(f"needs-you sweep let through: {lead}drop {n}?")
         for human in ("the course", "the class", "the subscription", "my gym plan", "my TA job", "the lab session",
-                      "the issue", "the special issue", "the HOV lane pass", "the storage label", "off the forms by 12/10"):
+                      "the issue", "the special issue", "the HOV lane pass", "the storage label", "off the forms by 12/10",
+                      "my TA/RA hours", "to pass/fail", "CSCI-739 w/Ben's sign-off", "the class on mycourses.rit.edu/d2l",
+                      "`SWEN-610`", "the Mon/Wed section", "S/U grading"):
             line = f"{lead}drop {human}?"
             if g.choice_ask(line):
                 fails.append(f"needs-you sweep refused AJ's own step: {line!r}")
@@ -1489,11 +1491,9 @@ MUTANTS = [
     ('a human label is the step', 'fleet_guard.py', '    text = HUMAN_LABEL.sub(r"\\1", text)\n', ''),
     ('labels any human verb', 'fleet_guard.py', '(?:\\*\\*)?(reply|send|e-?mail)(?:\\*\\*)?\\s*:', '(?:\\*\\*)?" + HUMAN_VERBS + r"(?:\\*\\*)?\\s*:'),
     ('drop a fleet object exempt', 'fleet_guard.py', '|\\bdrop\\w*\\b[^?!;\\n]{0,80}?" + FLEET_OBJECT', '|\\bNEVERdrop\\w*\\b[^?!;\\n]{0,80}?" + FLEET_OBJECT'),
-    ('drop: object words unread', 'fleet_guard.py', '    r"(?:\\b(?:branch|pr|pull request|worktree|stash|commit)(?:e?s)?\\b|#\\d"', '    r"(?:#\\d"'),
-    ('drop: plurals unread', 'fleet_guard.py', '|stash|commit)(?:e?s)?\\b|#\\d"', '|stash|commit)\\b|#\\d"'),
-    ('drop: #N unread', 'fleet_guard.py', '(?:e?s)?\\b|#\\d"', '(?:e?s)?\\b|#XX\\d"'),
-    ('drop: refs unread', 'fleet_guard.py', '    r"|(?<![\\w/])(?!(?:and|or)/)[a-z][\\w.-]*/[\\w.-]*[a-z0-9]|`[^`\\n]+`)"', '    r"|`[^`\\n]+`)"'),
-    ('drop: backtick names unread', 'fleet_guard.py', '[a-z0-9]|`[^`\\n]+`)"', '[a-z0-9])"'),
+    ('drop: object words unread', 'fleet_guard.py', 'FLEET_OBJECT = r"(?:\\b(?:branch|pr|pull request|worktree|stash|commit)(?:e?s)?\\b|#\\d)"', 'FLEET_OBJECT = r"(?:#\\d)"'),
+    ('drop: plurals unread', 'fleet_guard.py', '|stash|commit)(?:e?s)?\\b|#\\d)"', '|stash|commit)\\b|#\\d)"'),
+    ('drop: #N unread', 'fleet_guard.py', '(?:e?s)?\\b|#\\d)"', '(?:e?s)?\\b)"'),
     ('drop: object next word only', 'fleet_guard.py', '\\bdrop\\w*\\b[^?!;\\n]{0,80}?', '\\bdrop\\w*\\b\\s+'),
     ('lead nested repeat (slow)', 'fleet_guard.py', 'LEAD = r"[\\s\\-*>#0-9.)]{0,64}(?:[^\\w\\s][^\\w]*+)?"', 'LEAD = r"[\\s\\-*>#0-9.)]*(?:[^\\w\\s]+\\s*)*"'),
     ('lead-nostar nested repeat (slow)', 'fleet_guard.py', 'LEAD_NOSTAR = r"[\\s\\-*>#0-9.)]{0,64}(?:[^\\w\\s*][^\\w*]*+)?"', 'LEAD_NOSTAR = r"[\\s\\-*>#0-9.)]*(?:[^\\w\\s*]+\\s*)*"'),
