@@ -2641,6 +2641,10 @@ def tilde(p, ctx):
 # The fleet's steps as stems, each word form (closing, merged, dropped): one list
 # for the human-step exemption and the yes-or-no clause.
 FLEET_STEMS = r"(merg|clos|delet|keep|revert|rebas|remov|archiv|ship|land|prun|clean|approv|reject|retr|push|renam|bump|tag|releas|deploy|publish|rerun|restart|cancel|agy|copilot|opus|sonnet|haiku|fable|engine|plan [a-z0-9])"
+# A needs-you line's lead (bullet, number, emoji): one possessive run of
+# punctuation, so a long rule or table row costs linear time, not exponential.
+LEAD = r"[\s\-*>#0-9.)]*(?:[^\w\s][^\w]*+)?"
+LEAD_NOSTAR = r"[\s\-*>#0-9.)]*(?:[^\w\s*][^\w*]*+)?"
 # Asks addressed to the fleet itself: they hold whatever step leads the line.
 ADDRESSED = [
     re.compile(p, re.I)
@@ -2662,7 +2666,7 @@ CHOICE = [
     for p in (
         r"\b(keep|leave)\b[^.?!\n]{0,60}\bor\b[^.?!\n]{0,40}\b(delete|remove|drop|close|archive|revert)",
         # A yes-or-no ask about one of the fleet's steps ("Delete branch x?").
-        r"(?:^[\s\-*>#0-9.)]*(?:[^\w\s]+\s*)*(?:\*\*)?|[:;]\s*)\s*(merge|close|delete|remove|revert|rebase|archive|drop|prune|clean|ship|land)\b[^?]*\?",
+        r"(?:^" + LEAD + r"(?:\*\*)?|[:;]\s*)\s*(merge|close|delete|remove|revert|rebase|archive|drop|prune|clean|ship|land)\b[^?]*\?",
         # An either-or between the fleet's own steps, with or without a "?".
         r"\b(merge|close|keep|delete|approve|reject|rebase|revert|ship|hold|drop|land|skip|retry|wait)\w*\b[^.?!\n]{0,60}\bor\s+"
         r"(merg|clos|keep|delet|approv|reject|rebas|revert|ship|hold|drop|land|skip|retr|wait|leav)\w*\b",
@@ -2685,13 +2689,14 @@ HUMAN_VERBS = (
     r"(sign|pay|log ?in|sign ?in|submit|send|reply|email|e-mail|register|"
     r"book|press(?!\s+on\b)|buy|purchase|renew|present|attend|meet|rehearse|travel|drive|fly)"
 )
-HUMAN_STEP = re.compile(r"^[\s\-*>#0-9.)]*(?:[^\w\s]+\s*)*(?:\*\*)?\s*" + HUMAN_VERBS + r"\b", re.I)
-# A human verb alone before a colon is a label, not the step ("Reply: drop branch x?").
-HUMAN_LABEL = re.compile(r"^([\s\-*>#0-9.)]*(?:[^\w\s*]+\s*)*)(?:\*\*)?" + HUMAN_VERBS + r"(?:\*\*)?\s*:\s*", re.I)
+HUMAN_STEP = re.compile(r"^" + LEAD + r"(?:\*\*)?\s*" + HUMAN_VERBS + r"\b", re.I)
+# A reply, send or email alone before a colon is a label, not the step ("Reply:
+# drop branch x?"); "Book: Tuesday or Wednesday?" keeps its step.
+HUMAN_LABEL = re.compile(r"^(" + LEAD_NOSTAR + r")(?:\*\*)?(reply|send|e-?mail)(?:\*\*)?\s*:\s*", re.I)
 # A fleet step anywhere in the line ends the human-step exemption. "drop" counts
 # only with a fleet object ("drop the course" is AJ's).
 FLEET_STEP = re.compile(
-    r"\b" + FLEET_STEMS + r"\w*|\bdrop\w*\s+(?:the\s+|this\s+|that\s+)?(?:branch|pr|pull|worktree|stash|commit|patch|slice|lane|pane|session|job)\b",
+    r"\b" + FLEET_STEMS + r"\w*|\bdrop\w*\s+(?:[\w'-]+\s+){0,2}(?:(?:branch|pr|pull|worktree|stash|commit|patch|slice|lane|pane|session|job|issue|label)(?:e?s)?\b|#\d)",
     re.I,
 )
 NY_TEXT = {"echo", "printf", "cat", "tee", "sed", "sort", "uniq", "head", "tail", "cp", "mv", "install", "dd", "grep", "cut", "paste", "true", ":"}  # fmt: skip
@@ -2705,7 +2710,7 @@ def choice_ask(line):
     someone else's data; a word elsewhere in the line ("reply here") is."""
     text = re.sub(r"<!--.*?-->|\(?https?://\S+", " ", line)
     # The house format's label ("- 📋 **Ben**: ...") is no clause: the step follows it.
-    text = re.sub(r"^([\s\-*>#0-9.)]*(?:[^\w\s*]+\s*)*)\*\*[^*\n]{1,80}(?::\*\*|\*\*\s*:)\s*", r"\1", text)
+    text = re.sub(r"^(" + LEAD_NOSTAR + r")\*\*[^*\n]{1,80}(?::\*\*|\*\*\s*:)\s*", r"\1", text)
     text = HUMAN_LABEL.sub(r"\1", text)
     if OTHERS_DATA.search(text):
         return None
@@ -2831,6 +2836,19 @@ def ny_feeds(segs, s):
     return feeds
 
 
+def ny_text_args(sg):
+    """The words part SG writes as one line: LINE alone for `needs-you add MARK
+    LINE` (all ci_watch writes), else its arguments after leading options (echo -e)."""
+    w = sg.words
+    k = next((i for i in range(len(w) - 1) if w[i] == "needs-you" and w[i + 1] == "add"), None)
+    if k is not None:
+        return w[k + 3 :]
+    args = w[program_index(w) + 1 :]
+    while args and re.fullmatch(r"-[A-Za-z]+", args[0]):
+        args = args[1:]
+    return args
+
+
 def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
     """A Bash command that writes a needs-you.md (by name, glob or folder): the
     text it writes there may hold no settleable choice. That text is the
@@ -2933,7 +2951,7 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok):
                 x
                 for sg in segs
                 if not (p == "sed" and sg is s)
-                for x in sg.bodies + [" ".join(sg.words[program_index(sg.words) + 1 :])] + sg.words[program_index(sg.words) + 1 :]
+                for x in sg.bodies + [" ".join(ny_text_args(sg))] + sg.words[program_index(sg.words) + 1 :]
                 + [w.split("=", 1)[1] for w in sg.words if ASSIGN.match(w)]
             )
             why = needs_you_refusal(re.split(r"\n|\\n", text))

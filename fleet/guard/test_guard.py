@@ -957,6 +957,37 @@ def file_payload(tool, ti, home):
     return json.dumps({"cwd": str(home), "tool_name": tool, "tool_input": ti})
 
 
+def needs_you_sweeps(g):
+    """Generated needs-you lines: punctuation runs and table rows within a time
+    budget (the shortest first, so a slow matcher fails before it hangs), and
+    every way to name dropping a fleet object behind a human step."""
+    fails = []
+    for line in ["-" * 22, "- " + "-*" * 11, "|---" * 10 + "|", "- 📋 " + "**" * 60 + "x?", "-" * 200, "> " + "#.)" * 70]:
+        t0 = time.perf_counter()
+        g.choice_ask(line)
+        ms = (time.perf_counter() - t0) * 1000
+        if ms > 100:
+            return [f"needs-you check took {ms:.0f} ms on a {len(line)}-character punctuation line"]
+    leads = ["- Reply to Ben; ", "- 📋 Pay the fee, then ", "- **Ben**: Send Ben the deck; "]
+    dets = ["", "the ", "both ", "my ", "the old ", "these two "]
+    objs = ["branch", "PR", "worktree", "stash", "commit", "job", "pane", "session", "issue"]
+    for lead in leads:
+        for d in dets:
+            for o in objs:
+                for plural in ("", "es" if o.endswith("h") else "s"):
+                    line = f"{lead}drop {d}{o}{plural}?"
+                    if not g.choice_ask(line):
+                        fails.append(f"needs-you sweep let through: {line!r}")
+        for n in ("#12", "PRs #12 and #13"):
+            if not g.choice_ask(f"{lead}drop {n}?"):
+                fails.append(f"needs-you sweep let through: {lead}drop {n}?")
+        for human in ("the course", "the class", "the subscription", "my gym plan"):
+            line = f"{lead}drop {human}?"
+            if g.choice_ask(line):
+                fails.append(f"needs-you sweep refused AJ's own step: {line!r}")
+    return fails
+
+
 def run_cases(folder, home, wrapper=False):
     """Every table case; returns the failures."""
     g = load(folder)
@@ -1008,6 +1039,7 @@ def run_cases(folder, home, wrapper=False):
         flagged = [ln for ln in lines if g.choice_ask(ln)]
         if flagged:
             fails.append(f"lines of AJ's current needs-you.md read as choices: {flagged[:3]}")
+        fails += needs_you_sweeps(g)
     return fails
 
 
@@ -1213,9 +1245,14 @@ ALLOWED += [
 REFUSED += [
     ("echo '- Reply: drop branch x?' >> " + NY, "", "needs-you"),
     ("echo '- Reply: option A or option B?' >> " + NY, "", "needs-you"),
+    ("python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add m1 '- Delete branch foo?'", "", "needs-you"),
+    ("echo '- Pay the fee, then drop the old jobs?' >> " + NY, "", "needs-you"),
     ("echo '- Reply to Ben; drop the worktree?' >> " + NY, "", "needs-you"),
 ]
 ALLOWED += [
+    ("python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add m1 '- 📋 Book the flight: Tuesday or Wednesday?'", ""),
+    ("fleet needs-you add m1 '- Pay the fee or drop the course?'", ""),
+    ("echo -e '- 📋 Book the flight: Tuesday or Wednesday?' >> " + NY, ""),
     ("echo '- Reply to Ben by Friday' >> " + NY, ""),
     ("echo '- Sign: the RPA form in Workday' >> " + NY, ""),
 ]
@@ -1445,7 +1482,15 @@ def latency(folder, home, n=60):
 MUTANTS = [
     # Review round 18 (#726)
     ('a human label is the step', 'fleet_guard.py', '    text = HUMAN_LABEL.sub(r"\\1", text)\n', ''),
-    ('drop a fleet object exempt', 'fleet_guard.py', r'|\bdrop\w*\s+(?:the', r'|\bNEVERdrop\w*\s+(?:the'),
+    ('labels any human verb', 'fleet_guard.py', '(?:\\*\\*)?(reply|send|e-?mail)(?:\\*\\*)?\\s*:', '(?:\\*\\*)?" + HUMAN_VERBS + r"(?:\\*\\*)?\\s*:'),
+    ('drop a fleet object exempt', 'fleet_guard.py', "|\\bdrop\\w*\\s+(?:[\\w'-]+\\s+){0,2}", "|\\bNEVERdrop\\w*\\s+(?:[\\w'-]+\\s+){0,2}"),
+    ('drop: no words between', 'fleet_guard.py', "(?:[\\w'-]+\\s+){0,2}(?:(?:branch", '(?:(?:branch'),
+    ('drop: singular only', 'fleet_guard.py', '|issue|label)(?:e?s)?\\b|#\\d)', '|issue|label)\\b|#\\d)'),
+    ('drop: #N no object', 'fleet_guard.py', '|issue|label)(?:e?s)?\\b|#\\d)', '|issue|label)(?:e?s)?\\b)'),
+    ('lead nested repeat (slow)', 'fleet_guard.py', 'LEAD = r"[\\s\\-*>#0-9.)]*(?:[^\\w\\s][^\\w]*+)?"', 'LEAD = r"[\\s\\-*>#0-9.)]*(?:[^\\w\\s]+\\s*)*"'),
+    ('lead-nostar nested repeat (slow)', 'fleet_guard.py', 'LEAD_NOSTAR = r"[\\s\\-*>#0-9.)]*(?:[^\\w\\s*][^\\w*]*+)?"', 'LEAD_NOSTAR = r"[\\s\\-*>#0-9.)]*(?:[^\\w\\s*]+\\s*)*"'),
+    ('needs-you add judged joined', 'fleet_guard.py', '        return w[k + 3 :]\n', '        return w[program_index(w) + 1 :]\n'),
+    ('echo options read as text', 'fleet_guard.py', '    while args and re.fullmatch(r"-[A-Za-z]+", args[0]):\n        args = args[1:]\n', ''),
     # Review round 17 (#726)
     ('kill args past the first unread', 'fleet_guard.py', 'for a in kill_args[1:] + kill_args[:1] if a)', 'for a in kill_args[:1] if a)'),
     ('kill name set low unread', 'fleet_guard.py', ' or a.lstrip("$") in low for a in', ' for a in'),
@@ -1541,7 +1586,7 @@ MUTANTS = [
     ('whether or not refused', 'fleet_guard.py', '        r"(?<!whether)(,\\s*|\\s+)or\\s+not\\b",', '        r"(,\\s*|\\s+)or\\s+not\\b",'),
     # Review round 13 (#726)
     ('alert slot unread', 'fleet_guard.py', '        if k is not None and (k + 1 >= len(w)', '        if False and (k + 1 >= len(w)'),
-    ('echo args one line', 'fleet_guard.py', '[" ".join(sg.words[program_index(sg.words) + 1 :])] + sg.words[program_index(sg.words) + 1 :]', '[" ".join(sg.words[program_index(sg.words) + 1 :])]'),
+    ('echo args one line', 'fleet_guard.py', '[" ".join(ny_text_args(sg))] + sg.words[program_index(sg.words) + 1 :]', '[" ".join(ny_text_args(sg))]'),
     ('literal \\n unsplit', 'fleet_guard.py', '            why = needs_you_refusal(re.split(r"\\n|\\\\n", text))', '            why = needs_you_refusal(text.splitlines())'),
     ('edit fragment only', 'fleet_guard.py', '            pairs.append((before, after))', '            pass'),
     ('edit replaces nothing', 'fleet_guard.py', '                if a and a in after:', '                if False:'),
@@ -1695,7 +1740,7 @@ MUTANTS = [
     ("tar's read operands count as written", "fleet_guard.py", "        own = {i: x for i, x in own.items() if i in arch}", "        pass"),
     ('git -C applied twice', "fleet_guard.py", '        bases = git_bases(rest, words[:pi], getattr(s, "before_c", None) or bases, ctx, env)', '        bases = git_bases(rest, words[:pi], bases, ctx, env)'),
     ("-c skipped for every program", "fleet_guard.py", "        if prog in RUNNERS or CODE.match(prog):\n            ran |=", "        if True:\n            ran |="),
-    ("a human word anywhere passes", "fleet_guard.py", '    r"^[\\s\\-*>#0-9.)]*(?:[^\\w\\s]+\\s*)*(?:\\*\\*)?\\s*(sign|', '    r"(sign|'),
+    ('a human word anywhere passes', 'fleet_guard.py', 'HUMAN_STEP = re.compile(r"^" + LEAD + r"(?:\\*\\*)?\\s*" + HUMAN_VERBS', 'HUMAN_STEP = re.compile(r"" + HUMAN_VERBS'),
     ('npm install refused as a launch', "fleet_guard.py", '"claude" if "@anthropic-ai/claude-code" in w and runner_before(i) else w', '"claude" if "@anthropic-ai/claude-code" in w else w'),
     ("warnings reach the verdict", "fleet-guard.sh", " -B -W ignore ", " "),
     ("an unquoted heredoc read raw", "fleet_guard.py", "                text = unescape_dq(text)  # what a shell reading the body gets", "                pass"),
@@ -1803,7 +1848,7 @@ MUTANTS = [
     ('printf output unknown', 'fleet_guard.py', '        if "%" not in fmt:\n            return fmt', '        if False:\n            return fmt'),
     ('empty substitutions unknown', 'fleet_guard.py', '    if not words or words[0] in (":", "true"):\n        return ""', '    if False:\n        return ""'),
     ('code concatenation unread', 'fleet_guard.py', '    text = re.sub(r"""(["\'])\\s*(?:[+.~&|^]{1,2})?\\s*\\1(?=\\w)""", "", text)', '    text = text'),
-    ('a label read as a clause', 'fleet_guard.py', '    text = re.sub(r"^([\\s\\-*>#0-9.)]*(?:[^\\w\\s*]+\\s*)*)\\*\\*[^*\\n]{1,80}(?::\\*\\*|\\*\\*\\s*:)\\s*", r"\\1", text)', '    text = text'),
+    ('a label read as a clause', 'fleet_guard.py', '    text = re.sub(r"^(" + LEAD_NOSTAR + r")\\*\\*[^*\\n]{1,80}(?::\\*\\*|\\*\\*\\s*:)\\s*", r"\\1", text)', '    text = text'),
     ('fast path skips backticks', 'fleet-guard.sh', '$cmd != *[*?[\\{~\\$\\`]* &&', '$cmd != *[*?[\\{~\\$]* &&'),
     ('worktrees found by path only', 'fleet_guard.py', '    return common_dir(r) == realpath(os.path.join(ctx.checkout, ".git"))', '    return False'),
     ('commondir unread', 'fleet_guard.py', '                if os.path.isfile(cf):', '                if False:'),
