@@ -47,7 +47,8 @@ That blob carries the same rate-limit figures `/usage` displays:
 
 So the status line does double duty: it prints a compact readout to your
 terminal, and publishes the figures to a small JSON file. The overlay polls
-those files. No API calls, no credentials, no second background process.
+those files. No API calls, no credentials, no second background process for
+the readings.
 
 ```
 Claude Code (every session)
@@ -897,7 +898,13 @@ which WSL names before logind makes them, timed by `/proc/uptime`, which a WSL
 clock step does not move.
 The overlay itself starts a process only as `wsl.exe`: one launch at a time,
 and one Jump, End or Interrupt per card at a time. Each comes from a click,
-except one call that lists agy's models when the wall first opens. Those locks,
+except one call that lists agy's models when the wall first opens. A Jump goes
+through a helper (#717): the first Jump starts one `wsl.exe` per distro running
+the launcher's `serve`, and later Jumps go down its stdin, since a new
+`wsl.exe` session can hang for 15 s under load while one already open keeps
+answering. The helper takes a Jump at once or the Jump starts its own
+`wsl.exe`; it ends when no listed session in its distro has a tmux pane, and
+while it runs it keeps that distro running. Those locks,
 and the hooks' and status line's, live in `~/.local/state/klepsydra/run-<host>-<boot id>`
 (mode 0700), a folder no caller waits for. When it cannot be used (a symlink,
 another user's, writable by others, a read-only or full disk), the launcher says
