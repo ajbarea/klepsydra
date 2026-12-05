@@ -4,6 +4,13 @@ No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, n
 start from that file in the branch's worktree.
 
 ## Last landed (12-04)
+- #740 (#764): one Orchestrator row on Today, pinned under the heavy lock. `src/fleet/orch.js`
+  `orchestratorDay()` (node matrix in src/fleet-orch.test.js): at each moment the role is the live
+  session's that most recently started or resumed; water = holder's states plus every member's
+  ask; holders by face, handovers where the face changes, one `current` session that face,
+  account, repo, branch and Gone still read. Per-column holder accent via the mix texture;
+  handover marks with the incoming face; `calmStub()` evens a river under 28 px. Phone
+  SESSION_FIELDS: orchestrator, engine. Live: 6 Heph/Athena handovers in the window, 119.9 fps.
 - #678 (#761): every session keeps who it was all day. The watcher writes
   `history/wall-<UTC date>.jsonl` (src-tauri/fleet/src/who.rs): name, face, engine, repo,
   branch, pane, orch. One rule (`Who::identity`): live, the card's identity; ended or off the

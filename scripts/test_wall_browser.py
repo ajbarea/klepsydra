@@ -5323,6 +5323,134 @@ def theme_retry_waits_before_loading(wall):
         page.close()
 
 
+def water_clock_orchestrator(wall):
+    """The orchestrator's row (#740): one row pinned under the lock for the
+    whole day, each holder's stretch named, a handover mark where Athena gave
+    the pane to Hephaestus, the current holder's face framed in the label;
+    neither face has a worker river of its own; a river minutes old draws as
+    a clean short river."""
+    page = wall.open(1920, 1080, 16, query="&perf")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    # The first draw comes from the cards alone; the day log's holders follow.
+    painted(page, "(window.__clockOrch?.holders?.length ?? 0) >= 2")
+    page.wait_for_timeout(SETTLE_MS)
+    o = page.evaluate("""() => { const s = document.querySelector('#water-clock .src[data-key="r:orchestrator"]');
+      const i = s?.querySelector('img.face');
+      return { label: s?.querySelector('.nm')?.textContent, sub: s?.querySelector('.sub')?.textContent ?? '', framed: s?.classList.contains('is-orch'),
+        pinned: s?.parentElement?.id === 'wc-stage', face: i ? i.complete && i.naturalWidth > 0 && i.src.split('/').pop() : null,
+        order: [...document.querySelectorAll('#wc-stage > .src')].map((e) => e.dataset.key ?? e.className),
+        workers: [...document.querySelectorAll('#water-clock .src[data-key^="r:Hephaestus"], #water-clock .src[data-key^="r:Athena"]')].length,
+        orch: window.__clockOrch }; }""")
+    wall.check(o["label"] == "Orchestrator" and o["framed"] and o["pinned"] and "Hephaestus" in o["sub"] and o["face"] and "hephaestus" in o["face"],
+               "one Orchestrator row, pinned, the current holder's face framed in its label", o)
+    wall.check(o["order"][:2] == ["src is-gate", "r:orchestrator"], "it sits under the heavy lock, above every worker", o["order"][:3])
+    wall.check(o["workers"] == 0, "neither orchestrator face has a worker river too", o["workers"])
+    names = [h[0] for h in o["orch"]["holders"]]
+    wall.check(names == ["Athena", "Hephaestus"] and [h[:2] for h in o["orch"]["handovers"]] == [["Athena", "Hephaestus"]],
+               "the day's holders in order, and one handover between them", o["orch"])
+    # The tooltip over each stretch names who held it.
+    box = page.locator("#wc-plot").bounding_box()
+    row = page.evaluate("(() => { const L = window.__clockLayout; const r = L.rows.find((x) => x.kind === 'river'); return [r.y, r.h]; })()")
+    t_athena = (o["orch"]["holders"][0][1] + o["orch"]["holders"][0][2]) / 2
+    x = page.evaluate(f"(() => {{ const v = window.__clockView; return ({t_athena} - v.t0) / (v.t1 - v.t0) * window.__clockLayout.plotW; }})()")
+    page.mouse.move(box["x"] + x, box["y"] + row[0] + row[1] / 2)
+    page.wait_for_timeout(SETTLE_MS)
+    tip = page.locator("#wc-tip").inner_text()
+    wall.check("Orchestrator" in tip and "Held by Athena" in tip, "hovering Athena's stretch says she held it", tip)
+    page.close()
+
+    # A river minutes old: one even width, not a wedge from its source to now.
+    day = json.loads((ROOT / "scripts/fixtures/day-demo.json").read_text())
+    end = day["end"]
+    day["sessions"]["demo-3-af_sarah"] = {"states": [[end - 840, "working"]], "tools": [], "ships": []}
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
+    watch(page)
+    page.route("**/day-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(day)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&perf")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    hw = page.evaluate("""() => { const key = [...document.querySelectorAll('#water-clock .src')].find((e) => e.dataset.key?.startsWith('r:') && e.querySelector('.nm')?.textContent === 'Metis')?.dataset.key;
+      const w = window.__clockHW(key); return w ? w.filter((v) => v > 0.12) : null; }""")
+    wall.check(hw and len(hw) >= 3 and max(hw) - min(hw) < 1e-6, "a river 14 minutes old draws one even width", hw)
+    page.close()
+
+
+def water_clock_orchestrator_handovers(wall):
+    """The Orchestrator row's one rule (#740): at each moment the role is the
+    live session's that most recently started or resumed. An ask by the newer
+    holder inside a handover overlap shows on the row; a resumed pane holds
+    again and the label says it holds it; an older session that never logged
+    an end takes the role back once the newer one ends."""
+    fleet = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    fleet["sessions"] = [x for x in fleet["sessions"] if x["session_id"] != "demo-1-am_michael"]
+    base = json.loads((ROOT / "scripts/fixtures/day-demo.json").read_text())
+    end = base["end"]
+    base["sessions"] = {k: v for k, v in base["sessions"].items() if k not in ("demo-1-am_michael", "0a7e1a00-6b2d-4c3e-9f10-1d2e3f4a5b6c")}
+    heph = {"face": "am_michael", "name": "Heph shift", "pane": True, "orch": True}
+    athena = {"face": "bf_emma", "name": "Athena shift", "pane": True, "orch": True}
+    H, A = "0d000000-0000-4000-8000-00000000000a", "0d000000-0000-4000-8000-00000000000b"
+    cases = {
+        # Heph works on past Athena's start; she asks at once.
+        "overlap": {H: [[end - 9000, "working"], [end - 3000, "ended"]], A: [[end - 4800, "needs_you"], [end - 4080, "working"]]},
+        # Heph's pane resumed (same id) after Athena's stretch.
+        "resumed": {H: [[end - 9000, "working"], [end - 7000, "ended"], [end - 3000, "working"]], A: [[end - 6400, "working"], [end - 3600, "ended"]]},
+        # An older Heph never logged an end; Athena came and went.
+        "unended": {H: [[end - 9000, "working"]], A: [[end - 6000, "working"], [end - 4000, "ended"]]},
+    }
+    # Every restore on a 2D canvas must pop a save of its own: one too many
+    # leaves a clip that freezes the overlay (#764 review).
+    balance = """(() => { const depth = new WeakMap(); window.__badRestores = 0; const P = CanvasRenderingContext2D.prototype;
+      const save = P.save, restore = P.restore;
+      P.save = function () { depth.set(this, (depth.get(this) ?? 0) + 1); this.__depth = depth.get(this); return save.call(this); };
+      P.restore = function () { const d = depth.get(this) ?? 0; if (d <= 0) window.__badRestores += 1; else depth.set(this, d - 1); this.__depth = depth.get(this) ?? 0; return restore.call(this); }; })();"""
+    got = {}
+    bad = {}
+    still = {}
+    for name, states in cases.items():
+        day = json.loads(json.dumps(base))
+        day["sessions"][H] = {"states": states[H], "tools": [], "ships": [], "who": heph}
+        day["sessions"][A] = {"states": states[A], "tools": [], "ships": [], "who": athena}
+        page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
+        watch(page)
+        page.add_init_script(balance)
+        page.route("**/fleet-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(fleet)))
+        page.route("**/day-demo.json", (lambda body: lambda r: r.fulfill(status=200, content_type="application/json", body=body))(json.dumps(day)))
+        page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=15&perf")
+        painted(page, "document.querySelectorAll('#wall > .card').length === 15")
+        page.keyboard.press("t")
+        painted(page, "(window.__clockOrch?.holders?.length ?? 0) >= 2")
+        got[name] = page.evaluate("window.__clockOrch")
+        # Faces load, the overlay redraws with them, and a zoom redraws it again.
+        page.wait_for_timeout(600)
+        page.click('#water-clock .ranges button[data-range="recent"]')
+        page.wait_for_timeout(SETTLE_MS)
+        # A save never restored would clip every later frame as surely: the overlay ends each draw at depth 0.
+        bad[name] = page.evaluate("[window.__badRestores, document.getElementById('wc-ov').getContext('2d').__depth ?? 0]")
+        page.click('#water-clock .ranges button[data-range="day"]')
+        page.wait_for_timeout(SETTLE_MS)
+        still[name] = page.evaluate("document.getElementById('wc-still').hidden ? '' : document.getElementById('wc-still').textContent")
+        page.close()
+    wall.check(all(v == [0, 0] for v in bad.values()), "every canvas save and restore pair up, with two handovers drawn and a zoom", bad)
+    # Gone still asks after the session the row stands for now: the holder, not the newest session.
+    wall.check(all("Orchestrator" not in still[k] for k in ("resumed", "unended")),
+               "a working holder that started earlier is never listed as gone still", still)
+    o = got["overlap"]
+    asks = [x for x in o["segs"] if x[2] == "waiting_you"]
+    # The demo day moves up to page load, so times compare to the first holder's start.
+    t0 = o["holders"][0][1]
+    wall.check([h[0] for h in o["holders"]] == ["Hephaestus", "Athena"] and asks and asks[0][0] - t0 == 9000 - 4800 and o["holders"][1][1] == asks[0][0],
+               "an ask by the newer holder inside a handover overlap shows on the row", o)
+    r = got["resumed"]
+    wall.check([h[0] for h in r["holders"]] == ["Hephaestus", "Athena", "Hephaestus"] and r["holders"][-1][1] - r["holders"][0][1] == 9000 - 3000 and r["title"] == "Hephaestus holds it",
+               "a resumed pane holds again, and the label says it holds it", r)
+    u = got["unended"]
+    wall.check([h[0] for h in u["holders"]] == ["Hephaestus", "Athena", "Hephaestus"] and u["title"] == "Hephaestus holds it" and u["holders"][-1][2] == u["segs"][-1][1],
+               "an older session with no end takes the role back once the newer one ends", u)
+
+
 def water_clock_fits(wall):
     """Today fits one screen (#699): at 1920x1080 the page never scrolls, the
     pool, numbers and controls share one strip of at most 56 px, and the rows
@@ -5349,6 +5477,8 @@ def water_clock_fits(wall):
     shut = page.evaluate(geo)
     wall.check(not shut["legend"] and shut["toggle"] == "false" and shut["page"] <= 0 and shut["VH"] >= g["VH"],
                "Legend folds it away, and the rows take the room", [g["VH"], shut])
+    # The demo's 14 workers, the orchestrator, the lock and the headless river all show at once with the legend folded.
+    wall.check(shut["band"] <= 0, "folded legend: every row fits, the band need not scroll", shut)
     page.reload()
     page.keyboard.press("t")
     painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
@@ -5398,6 +5528,8 @@ def water_clock_fits(wall):
     page.keyboard.press("t")
     painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
     page.wait_for_timeout(SETTLE_MS)
+    # The first draw comes from the cards alone; wait for the day log's runs.
+    painted(page, "window.__clockRunLabels().length >= 4")
     labels = page.evaluate("window.__clockRunLabels()")
     wall.check(any(lb.endswith("\u00b7 done") for lb in labels) and any(lb.endswith("\u00b7 error") for lb in labels) and any(lb.endswith("\u00b7 running") for lb in labels),
                "a run's lane label says done, error or running", labels)
@@ -5453,7 +5585,9 @@ def water_clock_fits(wall):
       const before = ctx.getImageData(Math.max(0, Math.round((xs - 120) * dpr)), y, Math.round(100 * dpr), h).data;
       let hatch = 0; for (let i = 3; i < before.length; i += 4) if (before[i] > 0) hatch++;
       return { xs, lit, hatch, w, h }; }""")
-    wall.check(not leak.get("skipped") and leak["hatch"] > 0 and leak["lit"] < leak["h"] * 4,
+    # A wedge lights hundreds of pixels here (446 measured without the clip); the
+    # tick lines and the Orchestrator row's marks above the gap light a few dozen.
+    wall.check(not leak.get("skipped") and leak["hatch"] > 0 and leak["lit"] < leak["h"] * 12,
                "the hatch before the record ends at its edge (#699's wedge)", leak)
     page.close()
 
@@ -5568,11 +5702,11 @@ def water_clock(wall):
     wall.check(s["canvas"] > 0 and s["tallies"] == 4, "the rivers' canvas and the four shipped tallies paint", s)
     wall.check(s["asking"] and s["face"], "the pool is amber with the waiting agent's face", s)
     wall.check(s["sideways"] <= 0, "no sideways scroll at 1920", s["sideways"])
-    # A session only the day log names (#678) draws with the face it wore, through the worn theme.
-    painted(page, "[...document.querySelectorAll('#water-clock .src .sub')].some((e) => e.textContent.includes('overnight queue'))")
-    gone = page.evaluate("""() => { const s = [...document.querySelectorAll('#water-clock .src')].find((e) => e.querySelector('.sub')?.textContent.includes('overnight queue'));
-      const i = s?.querySelector('img.face'); return { name: s?.querySelector('.nm')?.textContent, face: i ? i.complete && i.naturalWidth > 0 && i.src.split('/').pop() : null }; }""")
-    wall.check(gone["name"] == "Athena" and gone["face"] and "athena" in gone["face"], "a session gone from the wall keeps its character and portrait from the day log", gone)
+    # A session only the day log names (#678) keeps the face it wore, through the worn theme:
+    # the demo's overnight Athena, an orchestrator, holds her stretch of the Orchestrator row (#740).
+    painted(page, "(window.__clockOrch?.holders ?? []).some((h) => h[0] === 'Athena')")
+    gone = page.evaluate("window.__clockOrch.holders.find((h) => h[0] === 'Athena')")
+    wall.check(gone[3] and "athena" in gone[3], "a session gone from the wall keeps its character and portrait from the day log", gone)
     base = page.evaluate(
         """() => ({ rivers: document.querySelectorAll('#water-clock .src[data-key^="r:"]').length,
           more: document.querySelector('#wc-needs .more-ask')?.textContent ?? '' })"""
@@ -5684,7 +5818,7 @@ def water_clock(wall):
     fleet = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
     for x in fleet["sessions"]:
         if x["session_id"] == "demo-2-af_bella":
-            x["voice"] = "am_michael"
+            x["voice"] = "af_sarah"  # demo-3's: two workers on one face (the orchestrator has its own row, #740)
     page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
     watch(page)
     page.route("**/fleet-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(fleet)))
@@ -5694,7 +5828,7 @@ def water_clock(wall):
     painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
     page.wait_for_timeout(SETTLE_MS)
     shared = page.evaluate(
-        """() => ({ heph: document.querySelectorAll('#water-clock .src[data-key^="r:Hephaestus"]').length,
+        """() => ({ heph: document.querySelectorAll('#water-clock .src[data-key^="r:Metis"]').length,
           more: document.querySelector('#wc-needs .more-ask')?.textContent ?? '' })"""
     )
     wall.check(shared["heph"] == 2 and shared["more"] == base["more"], "two sessions on one voice: a river each, and the pool counts every ask", {"shared": shared, "base": base["more"]})
@@ -6465,6 +6599,8 @@ def main() -> int:
             water_clock,
             water_clock_wheel,
             water_clock_fits,
+            water_clock_orchestrator,
+            water_clock_orchestrator_handovers,
         )
         for case in cases:
             if not only or case.__name__ in only:

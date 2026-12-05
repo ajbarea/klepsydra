@@ -363,3 +363,8 @@ body[data-view="day"] :is(#wall, #empty, .limits, #queue-file) { display: none !
 /* One line each, cut with an ellipsis: block, not flex, so text-overflow applies. */
 #water-clock.is-fit .mouth .w, #water-clock.is-fit .mouth .d { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #water-clock.is-fit .mouth .w svg { display: inline-block; vertical-align: -2px; margin-right: 7px; }
+/* The orchestrator's row (#740): its current holder in a gold orchestrator frame. */
+#water-clock .src.is-orch .face {
+  box-shadow: 0 0 0 2px var(--plinth-bg), 0 0 0 4px var(--band-gold), 0 0 0 6px var(--plinth-bg), 0 0 0 7px var(--acc, var(--band-gold));
+}
+#water-clock.is-fit .src.is-orch .nm { letter-spacing: .06em; }
