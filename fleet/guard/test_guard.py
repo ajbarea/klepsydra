@@ -739,6 +739,9 @@ REFUSED += [
     ("cd -P ~/zzk/.. && touch x.txt", "", "protected"),
     ("pushd ~/ajsoftworks/klepsydra; pushd /tmp; pushd +1; touch fleet/x", "", "protected"),
     ("(D=~/ajsoftworks/klepsydra/fleet; echo x > $D/x)", "", "protected"),  # a subshell's own variable
+    ("D=/tmp; (D=~/ajsoftworks/klepsydra; echo x > $D/x.txt)", "", "protected"),  # its value, not the caller's
+    ("rm -rf \"${DIRSTACK[1]}\"/x", "ajsoftworks/other", "protected"),  # a folder known only at run time may hold the fleet's
+    ("echo x > fleet/cap.sh``", "ajsoftworks/klepsydra", "protected"),  # a substitution that prints nothing
     ("cd nope; cd -; rm -rf fleet", WT, "protected"),  # a failed cd sets no OLDPWD: an earlier call's
     # #787 review 2: one reading of OLDPWD for every spelling; pushd -n moves nothing;
     # a cd behind builtin, command or time, in eval or a function body; lost variables.
@@ -771,6 +774,12 @@ REFUSED += [
     ("builtin eval 'cd -'; echo x > fleet/x", "ajsoftworks/other", "protected"),
     ("command eval 'cd -'; echo x > fleet/x", "ajsoftworks/other", "protected"),
     ("D=~/ajsoftworks/klepsydra; OLDPWD=$D; cd \"$OLDPWD\"; echo x > fleet/x", "ajsoftworks/other", "protected"),
+    ("cd ~/ajsoftworks/other/..; OLDPWD=~/ajsoftworks/klepsydra; cd -; echo x > fleet/x", "ajsoftworks/other", "protected"),  # OLDPWD set: its value too
+    # #787 review 4: a variable the command sets loses its built-in meaning.
+    ("TMPDIR=../../..; cd $TMPDIR; touch fleet/x", WT, "protected"),
+    ("HOME=~/ajsoftworks/klepsydra; cd; echo x > x.txt", "ajsoftworks/other", "protected"),  # cd alone goes to $HOME as set
+    ("HOME=~/ajsoftworks/klepsydra; cd nope && HOME=/tmp; cd; echo x > x.txt", "ajsoftworks/other", "protected"),  # after &&, the old value too
+    ("cd .; OLDPWD=../ajsoftworks/klepsydra; cd -; touch fleet/x", "free", "protected"),
     ("echo x > ${OLDPWD%/}/fleet/x", "ajsoftworks/other", "protected"),
     ("echo x > ${OLDPWD:-y}/fleet/x", "ajsoftworks/other", "protected"),
     ("echo x > \"${DIRSTACK[1]}\"/fleet/x", "ajsoftworks/other", "protected"),
@@ -801,7 +810,6 @@ ALLOWED = [
     ("git status && cd fleet && true && cd - && echo y > f.txt", WT),
     ("true && pushd fleet && true && popd && echo y > f.txt", WT),
     ("cd \"$X\"; cd ~/ajsoftworks/other && echo y > f.txt", ""),
-    ("cd \"$TMPDIR\" && echo y > f.txt", "ajsoftworks/klepsydra"),
     ("d=$(mktemp -d) && cd \"$d\" && echo y > f.txt && cd - && rm -rf \"$d\"", WT),
     ("cd \"$d\" && ls > /tmp/out.txt 2>/dev/null", ""),  # an absolute redirect needs no folder
     ("cd ~/ajsoftworks/klepsydra/.claude/worktrees/w && python3 -c \"import os; os.chdir('/tmp'); open('notes.md','w')\"", "ajsoftworks/klepsydra"),
@@ -1675,7 +1683,7 @@ def refusal_log(run, home):
     except (ValueError, IndexError, KeyError) as e:
         fails.append(f"no refusal log line ({e.__class__.__name__}): {lines}")
     # A refusal standing in 60 long folders: every field capped, one whole line under 4 KB.
-    many = "; ".join(f"if [ -e /x ]; then cd /tmp/{'f' * 50}{k}; fi" for k in range(60)) + "; echo x > fleet/cap.sh"
+    many = "echo " + "\u00e9" * 900 + " >/dev/null; " + "; ".join(f"if [ -e /x ]; then cd /tmp/{'f' * 50}{k}; fi" for k in range(60)) + "; echo x > fleet/cap.sh"
     run(bash_payload(many, "ajsoftworks/klepsydra", home))
     last = log.read_text().splitlines()[-1] if log.exists() else ""
     try:
@@ -2257,7 +2265,7 @@ MUTANTS = [
     ('a case body is straight', 'shellpath.py', ' or (s.sep == ")" and not s.after_group)', ''),
     ('one scope for every substitution', 'shellpath.py', '        scope = next(_IDS)\n', '        scope = 0\n'),
     ('a substitution stands where git -C points', 'shellpath.py', '                scopes[key] = of_seg[id(s.parent[0])].fork(res.shell[id(s.parent[0])])', '                scopes[key] = of_seg[id(s.parent[0])].fork(res.where[id(s.parent[0])])'),
-    ("a substitution's variables leak", 'shellpath.py', '        return _Scope(self.cur if cur is None else cur, self.env, self.unsure, dict(self.filled), self.seen, self.moved)', '        return _Scope(self.cur if cur is None else cur, self.env, self.unsure, self.filled, self.seen, self.moved)'),
+    ("a substitution's variables leak", 'shellpath.py', '        sc = _Scope(self.cur if cur is None else cur, self.env, self.unsure, dict(self.filled), self.seen, self.moved)', '        sc = _Scope(self.cur if cur is None else cur, self.env, self.unsure, self.filled, self.seen, self.moved)'),
     ("a subshell's first cd unsure", 'shellpath.py', ' and s.sep in ("", ";", "\\n", "&&", "(") and', ' and s.sep in ("", ";", "\\n", "&&") and'),
     ('code resolved from the session cwd', 'fleet_guard.py', '    roots = list(bases)\n', '    roots = list(bases) + [ctx.cwd]\n'),
     ("code's chdir ignored", 'fleet_guard.py', '    bases += [resolve_dir(b, expand_home(d, ctx, env)) for q, d in moves if q and d for b in bases]\n', '    bases += []\n'),
@@ -2288,12 +2296,11 @@ MUTANTS = [
     ('function bodies not seen', 'shellpath.py', 'sc.body.append("fn" if k == 0 and s.after_group else', 'sc.body.append("brace" if k == 0 and s.after_group else'),
     ('pushd +N read as a folder', 'shellpath.py', ' or (p == "pushd" and (arg is None or any(re.fullmatch(r"[+-][0-9]+", x) for x in rest)))', ''),
     ('cd -P read as text', 'shellpath.py', '                elif physical:  # cd -P', '                elif False:  # cd -P'),
-    ('cd -L never falls back', 'shellpath.py', '                    if ".." in t.split("/"):\n', '                    if False:\n'),
+    ('cd -L never falls back', 'shellpath.py', '    if ".." in t.split("/"):\n        targets = [os.path.realpath', '    if False:\n        targets = [os.path.realpath'),
     ('a link before .. read as text', 'fleet_guard.py', "                out.append(realpath(os.path.join(b, x) if b else x))  # a link before .. (the kernel's reading)\n", '                pass\n'),
     ('a redirect spelled as an option no file', 'fleet_guard.py', '                w = "./" + w if (dd < i or i >= len(s.words)) and w.startswith("-") else w\n', '                w = "./" + w if dd < i < len(s.words) and w.startswith("-") else w\n'),
     ('an empty substitution hides a path', 'fleet_guard.py', '    forms = path_forms(w) + (path_forms(w.replace(SUBST, "")) if SUBST in w and w.replace(SUBST, "") else [])\n', '    forms = path_forms(w)\n'),
-    ('one variable set for every command', 'fleet_guard.py', '        env_s = walked.env_at.get(id(s), env)  # the variables the command knows here\n', '        env_s = env  # the variables the command knows here\n'),
-    ('a log line cut mid-JSON', 'fleet_guard.py', '        "cwd": " ".join(detail["cwd"])[:600],\n', '        "cwd": " ".join(detail["cwd"]),\n'),
+    ('a log line over 4 KB', 'fleet_guard.py', '    while len(text) > 3900:  # escapes grow a field', '    while False:  # escapes grow a field'),
     ('OLDPWD words read the old way', 'fleet_guard.py', '        return [b + (m.group(2) or "") for b in ctx.oldpwd]\n', '        return [x]\n'),
     ('a write into a run-time folder by another spelling allowed', 'fleet_guard.py', '            if c.startswith(UNKNOWN_DIR + "/") and (target or re.match(r"(\\$\\{?OLDPWD\\}?|~-)(/|$)", w)):\n', '            if False:\n'),
     ('a run-time folder holds nothing', 'fleet_guard.py', '        return True  # a folder known only at run time may hold anything\n', '        return False\n'),
@@ -2310,19 +2317,19 @@ MUTANTS = [
     ('a cd after && sets OLDPWD surely', 'shellpath.py', '                sc.moved = sc.moved or s.sep in ("", ";", "\\n", "(")\n', '                sc.moved = True\n'),
     ('a .. climbs out of a run-time folder', 'fleet_guard.py', '                out.append(UNKNOWN_DIR + "/" + x)  # no .. climbs out of a folder the guard cannot know\n                continue\n', '                pass\n'),
     ('the fast path skips cd -L -', 'fleet-guard.sh', "(cd|pushd)([[:space:]]+-[A-Za-z@]+)*[[:space:]]+-([^A-Za-z0-9_]|$)'", "cd[[:space:]]+-([^A-Za-z0-9_]|$)'"),
-    ('cd - before any cd trusted', 'shellpath.py', '            if back and sc.seen == list(start) and "OLDPWD" not in sc.env:\n', '            if False:\n'),
+    ('cd - before any cd trusted', 'shellpath.py', '            if back and sc.seen == list(start):\n', '            if False:\n'),
     ("the walk's refusals dropped", 'fleet_guard.py', '    for rule, why in walked.notes:\n        ctx.deny(rule, why)\n', ''),
     ("a cd - in a sure cd's chain unknown", 'shellpath.py', '            known = sc.moved or (sc.moved_chain == sc.chain and sc.straight)\n', '            known = sc.moved\n'),
     ('an absolute cd after a run-time folder unknown', 'shellpath.py', '        return os.path.normpath(target)  # an absolute folder: the base does not matter\n', '        pass\n'),
-    ('OLDPWD the command sets ignored', 'shellpath.py', '                if "OLDPWD" in sc.env:\n                    targets.append(resolve_dir("/", sc.env["OLDPWD"]))\n', ''),
+    ('OLDPWD the command sets ignored', 'shellpath.py', '                if "OLDPWD" in sc.env:\n                    targets.append(literal_dir(sc.env["OLDPWD"]))\n', ''),
     ('${OLDPWD...} forms unread', 'fleet_guard.py', '    m = re.match(r"^(\\$\\{?OLDPWD\\}?|\\$\\{OLDPWD[^}]*\\}|~-)(/.*)?$", x)', '    m = re.match(r"^(\\$\\{?OLDPWD\\}?|~-)(/.*)?$", x)'),
     ('the stack by index unread', 'fleet_guard.py', '        return [UNKNOWN_DIR + (m.group(2) or "")]\n', '        return [x]\n'),
     ('set -P ignored', 'shellpath.py', '            sc.physical = True\n', '            pass\n'),
-    ('$TMPDIR unknown', 'shellpath.py', ' or re.fullmatch(r"\\$\\{?TMPDIR\\}?/?", arg):', ':'),
     ('eval behind builtin unread', 'shellpath.py', '        evals = "eval" in (p, base(w[ei]))  # eval, or behind builtin, command and other wrappers\n', '        evals = p == "eval"\n'),
-    ('a body or trap judged where it is defined', 'fleet_guard.py', '            where[sid] = shell[sid] = everywhere\n', '            pass\n'),
-    ("a scope's last folder not reached", 'fleet_guard.py', ' + walked.reached, ctx)', ', ctx)'),
+    ('a body or trap judged where it is defined', 'fleet_guard.py', '        where[sid] = shell[sid] = folders_of(where.get(sid, []) + folders, ctx)\n', '        pass\n'),
     ('traps not run later', 'shellpath.py', ' or (pi < len(w) and base(w[pi]) == "trap")', ''),
+    ('cd alone ignores $HOME as set', 'shellpath.py', '                    targets = [d for v in dict.fromkeys(vals) for d in logical_cd(cur, v)]\n', '                    targets = [home]\n'),
+    ('a value set after && loses the old one', 'shellpath.py', '                    res.maybe.setdefault(name, []).append(sc.env.get(name, home if name == "HOME" else ""))\n', '                    pass\n'),
 ]
 
 

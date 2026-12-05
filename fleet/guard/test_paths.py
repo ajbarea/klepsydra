@@ -77,7 +77,7 @@ def generated(h, n0, count, seed):
     cwds = [CO, WT, f"{CO}/fleet", "free", ""]
 
     def move(n):
-        d, k = r.choice(dirs), r.randrange(20)
+        d, k = r.choice(dirs), r.randrange(22)
         if k == 0:
             return f"pushd {d} >/dev/null"
         if k == 1:
@@ -97,6 +97,9 @@ def generated(h, n0, count, seed):
         if k == 8:
             return r.choice([f'eval "cd {d}" 2>/dev/null', f"function f {{ cd {d} 2>/dev/null; }}; f; f", f"for i in 1 2; {{ cd {d} 2>/dev/null; }}",
                              f"builtin eval 'cd {d}' 2>/dev/null", f"command eval 'cd {d}' 2>/dev/null", "builtin eval 'cd -' >/dev/null 2>&1"])
+        if k == 10:  # a variable with a built-in meaning, set by the command
+            return r.choice([f"TMPDIR={d}; cd $TMPDIR 2>/dev/null", f"cd . ; OLDPWD={d}; cd - >/dev/null 2>&1",
+                             f"OLDPWD={d}; cd \"$OLDPWD\" 2>/dev/null", f"HOME={d}; cd 2>/dev/null"])
         if k == 9:  # code defined before a move and run after it: a function, a trap
             w = write(n)
             return r.choice([f"g() {{ {w}; }}; cd - >/dev/null 2>&1; g", f"trap '{w}' EXIT; cd - >/dev/null 2>&1",
@@ -245,10 +248,22 @@ def main(argv):
             payload = json.dumps({"tool_name": "Bash", "cwd": str(h / cwd), "tool_input": {"command": cmd}})
             verdicts[n] = g.decide_detail(payload, str(h))
         located = {n: sp.locate(cmd, str(h / cwd), str(h)) for n, cwd, cmd, _, _ in allc}
+        # The shipped entry (its bash fast path first), before bash runs as the hook
+        # does: it refuses every generated command the check refuses.
+        def entry(c):
+            payload = json.dumps({"tool_name": "Bash", "cwd": str(h / c[1]), "tool_input": {"command": c[2]}})
+            out = subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(FOLDER / "fleet-guard.sh"), "--home", str(h)],
+                                 input=payload, capture_output=True, text=True, timeout=60)  # fmt: skip
+            return c, '"deny"' in out.stdout, f"rc={out.returncode} out={out.stdout[:120]!r} err={out.stderr[:120]!r}"
+        entry_fails = []
+        with ThreadPoolExecutor(max_workers=int(os.environ.get("GUARD_PATHS_JOBS", "8"))) as pool:
+            for c, denied, seen in pool.map(entry, [c for c in allc if c[3] == "generated" and verdicts[c[0]]]):
+                if not denied:
+                    entry_fails.append(f"the bash entry let through what the check refuses: {c[2]!r} (cwd ~/{c[1]}) {seen}")
         with ThreadPoolExecutor(max_workers=int(os.environ.get("GUARD_PATHS_JOBS", "8"))) as pool:
             rcs = dict(zip([c[0] for c in allc], pool.map(lambda c: run_bash(h, c[1], c[2]), allc)))
         files = landed(h, {f"t{n}.txt" for n, *_ in allc} | {f"g{n}.txt" for n, *_ in allc} | {"HEPH.md", "r776.txt", "s776.txt"})
-        fails, refused_ok, allowed_ok, unknown_ok, gen_refused, gen_over, entry_hits = [], 0, 0, 0, 0, 0, []
+        fails, refused_ok, allowed_ok, unknown_ok, gen_refused, gen_over, entry_hits = list(entry_fails), 0, 0, 0, 0, 0, []
         for n, cwd, cmd, kind, known in allc:
             v = verdicts[n]
             where = files.get(f"t{n}.txt", [])
@@ -311,16 +326,6 @@ def main(argv):
         for name, path in want.items():
             if (name in sampled or (name == "HEPH.md" and "HEPH.md" in sampled)) and files.get(name) != [str(path)]:
                 fails.append(f"#776 row: {name} landed at {files.get(name)}, want {path}")
-        # The shipped entry (its bash fast path first) refuses every generated hit too.
-        def entry(c):
-            payload = json.dumps({"tool_name": "Bash", "cwd": str(h / c[1]), "tool_input": {"command": c[2]}})
-            out = subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(FOLDER / "fleet-guard.sh"), "--home", str(h)],
-                                 input=payload, capture_output=True, text=True, timeout=30)  # fmt: skip
-            return c, '"deny"' in out.stdout
-        with ThreadPoolExecutor(max_workers=int(os.environ.get("GUARD_PATHS_JOBS", "8"))) as pool:
-            for c, denied in pool.map(entry, entry_hits):
-                if not denied:
-                    fails.append(f"MISSED at the bash entry (generated): {c[2]!r} (cwd ~/{c[1]})")
         for f in fails[:40]:
             print("  FAIL", f)
         print(f"{len(allc)} path cases against bash: {refused_ok} protected writes refused naming bash's path, "

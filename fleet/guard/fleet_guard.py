@@ -638,10 +638,8 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         ctx.deny(rule, why)
     # A function body or a trap runs when it is called or fires, after any move
     # later in the command: judged from every folder the command may stand in.
-    if walked.anywhere:
-        everywhere = folders_of([f for v in list(where.values()) + list(shell.values()) for f in v] + walked.reached, ctx)
-        for sid in walked.anywhere:
-            where[sid] = shell[sid] = everywhere
+    for sid, folders in walked.anywhere.items():
+        where[sid] = shell[sid] = folders_of(where.get(sid, []) + folders, ctx)
     ctx.oldpwd = list(dict.fromkeys((ctx.oldpwd if depth else []) + walked.oldpwd))
     for k, v in walked.maybe.items():
         ctx.maybe[k] = list(dict.fromkeys(ctx.maybe.get(k, []) + v))[:16]
@@ -1699,6 +1697,11 @@ def protected_word(w, ctx, bases, env, globs=True, target=False, depth=0):
                     hit = protected_word(x.replace("${" + name + "}", v).replace("$" + name, v), ctx, bases, env, globs, target, depth + 1)
                     if hit:
                         return hit
+        if x[:1] == "~" and (x == "~" or x.startswith("~/")) and depth < 2:
+            for v in ctx.maybe.get("HOME", [])[:8]:  # ~ is $HOME, which the command may have set on a branch
+                hit = protected_word(v + x[1:], ctx, bases, env, globs, target, depth + 1)
+                if hit:
+                    return hit
         if "$" in expand_home(x, ctx, env):
             # A path behind a variable this command did not set: it may be one,
             # when it says so ($K/fleet/x, $X/klepsydra/hooks, $S/fleet-orchestrator/x.sh).
@@ -2895,7 +2898,7 @@ def log_refusal(home, data, kind, reason, detail):
         "run_id": os.urandom(6).hex(),
         "event": "fleet.guard.refused",
         "rule": kind,
-        "tool": str(data.get("tool_name", "")) if isinstance(data, dict) else "",
+        "tool": str(data.get("tool_name", ""))[:40] if isinstance(data, dict) else "",
         "command": redact(str(cmd))[:1000],
         "cwd": " ".join(detail["cwd"])[:600],
         "path": detail["path"][:400],
@@ -2904,7 +2907,9 @@ def log_refusal(home, data, kind, reason, detail):
     }
     text = json.dumps(line)
     while len(text) > 3900:  # escapes grow a field: halve the longest until one line is under 4 KB
-        k = max(("command", "reason", "cwd", "path"), key=lambda f: len(json.dumps(line[f])))
+        k = max(("command", "reason", "cwd", "path", "session_id"), key=lambda f: len(json.dumps(line[f])))
+        if not line[k]:
+            break
         line[k] = line[k][: len(line[k]) // 2]
         text = json.dumps(line)
     try:

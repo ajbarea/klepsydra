@@ -508,9 +508,10 @@ def effective_index(words, pi):
 
 
 def expand_home(w, home, env=None):
-    """W with ~, ~user, $HOME and the variables ENV knows expanded."""
+    """W with ~, ~user, $HOME and the variables ENV knows expanded (~ is $HOME,
+    as the command may have set it)."""
     if w == "~" or w.startswith("~/"):
-        w = home + w[1:]
+        w = (env or {}).get("HOME", home) + w[1:]
     else:
         m = re.match(r"^~([a-z_][a-z0-9_-]*)(/.*)?$", w)
         if m:
@@ -595,8 +596,8 @@ class Walk:
 
     def __init__(self):
         self.where, self.shell, self.env_at, self.seen, self.notes, self.too_many = {}, {}, {}, [], [], False
-        self.anywhere = set()  # ids of commands that may run later, wherever the shell then stands: function bodies, traps
-        self.reached = []  # every folder any shell of the command may reach, at any point
+        self.anywhere = {}  # id -> folders, for commands that may run later wherever their shell then stands: function bodies, traps
+
         self.env, self.oldpwd, self.maybe = {}, [], {}
 
     def cap(self, folders):
@@ -680,7 +681,7 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                 sc.body.append("fn" if k == 0 and s.after_group else "loop" if k == 0 and sc.head in ("for", "select") else "brace")
             elif x in ("done", "}") and sc.body:
                 sc.body.pop()
-        if w[:1] == ["function"] and "{" in w:
+        if "function" in w[:pi] and "{" in w:
             sc.body.append("fn")  # function NAME { ...: its body runs whenever it is called
         if w[:1] in (["for"], ["select"]) and len(w) > 2 and w[2] == "in":
             vals = w[3:]
@@ -688,7 +689,7 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                 res.maybe.setdefault(w[1], []).extend(expand_home(v, home, sc.env) for v in vals)
         sc.head = w[0] if w else ""
         if "fn" in sc.body or (pi < len(w) and base(w[pi]) == "trap"):
-            res.anywhere.add(id(s))
+            res.anywhere[id(s)] = sc
         cur = sc.cur
         res.where[id(s)] = res.shell[id(s)] = cur
         s.before_c = cur  # before a git -C: the caller applies -C itself
@@ -699,6 +700,8 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                 continue
             name = m.group(1)
             if sc.straight and name not in sc.unsure and SUBST not in x and "+=" not in x[: m.end(1) + 2]:
+                if s.sep == "&&":  # an earlier step may fail and leave the old value: it is possible too
+                    res.maybe.setdefault(name, []).append(sc.env.get(name, home if name == "HOME" else ""))
                 sc.env[name] = expand_home(m.group(2), home, sc.env)
             elif SUBST in x and name not in sc.unsure and "+=" not in x[: m.end(1) + 2]:
                 # NAME=$(...): its value is that command's output; keep the
@@ -737,7 +740,7 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                 break
         cd_word = re.compile(r"(^|[\s;&|(`])(cd|pushd|popd)(\s|$|;)")
         evals = "eval" in (p, base(w[ei]))  # eval, or behind builtin, command and other wrappers
-        if p not in CDS and any(cd_word.search(unescape_dq(x).replace("\\", "")) for x in w[pi + 1 :]) and (evals or w[:1] == ["function"]):
+        if p not in CDS and any(cd_word.search(unescape_dq(x).replace("\\", "")) for x in w[pi + 1 :]) and (evals or "function" in w[:pi]):
             sc.cur = res.cap(cur + [UNKNOWN_DIR])  # a cd the walk cannot place: eval's text, a body
             sc.seen = res.cap(sc.seen + [UNKNOWN_DIR])
         if p == "set" and any(x == "-P" or x == "physical" or re.fullmatch(r"-[a-zA-Z]*P[a-zA-Z]*", x) for x in w[pi + 1 :]):
@@ -752,7 +755,7 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
             stack_only = p == "pushd" and "-n" in rest[: rest.index(arg) if arg in rest else len(rest)]
             cdpath = None
             known = sc.moved or (sc.moved_chain == sc.chain and sc.straight)
-            if back and sc.seen == list(start) and "OLDPWD" not in sc.env:
+            if back and sc.seen == list(start):
                 # No cd yet in this shell: it returns to a folder an earlier call
                 # left, whatever runs after it (a function, a trap). Refused, as before.
                 res.notes.append((
@@ -765,16 +768,26 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                 # command set, or, before a cd surely ran, the one an earlier call left.
                 targets = list(sc.seen) + ([] if known else [UNKNOWN_DIR])
                 if "OLDPWD" in sc.env:
-                    targets.append(resolve_dir("/", sc.env["OLDPWD"]))
+                    targets.append(literal_dir(sc.env["OLDPWD"]))
                 if "OLDPWD" in sc.unsure:
                     targets.append(UNKNOWN_DIR)
             elif arg is None:
-                targets = [home]
+                # cd alone goes to $HOME as the command set it (relative too), or,
+                # set on a branch, to a folder the reader cannot know.
+                vals = ([sc.env["HOME"]] if "HOME" in sc.env else []) + [v for v in res.maybe.get("HOME", []) if v]
+                if "HOME" in sc.unsure and not vals:
+                    targets = [UNKNOWN_DIR]
+                elif vals:
+                    targets = [d for v in dict.fromkeys(vals) for d in logical_cd(cur, v)]
+                    if any(not v.startswith("/") for v in vals) and any(k in ("loop", "fn") for k in sc.body):
+                        targets.append(UNKNOWN_DIR)  # a relative $HOME, again and again
+                else:
+                    targets = [home]
             else:
                 t = expand_home(arg, home, sc.env)
                 inner = subst_words(segs, s, w.index(arg)) if SUBST in arg else sc.filled.get((re.fullmatch(r"\$\{?(\w+)\}?", t) or [None, None])[1], None)
-                if (inner is not None and inner[:1] == ["mktemp"]) or re.fullmatch(r"\$\{?TMPDIR\}?/?", arg):
-                    targets = [TEMP_DIR]  # a new temp folder, or $TMPDIR: no checkout's
+                if inner is not None and inner[:1] == ["mktemp"]:
+                    targets = [TEMP_DIR]  # a new temp folder: no checkout's
                 elif inner is not None and inner[:3] == ["git", "rev-parse", "--show-toplevel"]:
                     targets = [toplevel(b) for b in cur]
                 elif physical:  # cd -P: links resolved before .. (the kernel's reading)
@@ -782,9 +795,7 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                 else:
                     # cd -L reads .. as text; when that folder does not exist,
                     # bash tries the physical path (a link resolved before ..).
-                    targets = [resolve_dir(b, t) for b in cur]
-                    if ".." in t.split("/"):
-                        targets = [os.path.realpath(os.path.join(b, t)) if d != UNKNOWN_DIR and not os.path.isdir(d) else d for b, d in zip(cur, targets)]
+                    targets = logical_cd(cur, t)
                 cdpath = [x.split("=", 1)[1] for x in w[:pi] if x.startswith("CDPATH=")] + ([sc.env["CDPATH"]] if "CDPATH" in sc.env else [])
                 if cdpath and not t.startswith("/"):
                     # cd searches CDPATH first: any of its folders may hold the target.
@@ -826,11 +837,30 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                 res.where[id(s)] = got
     res.seen, res.env = top.seen, top.env
     scs = [top, *scopes.values()]
-    res.reached = res.cap([d for x in scs for d in x.seen + x.cur])  # every folder any shell here reached
+    for sid, sc in list(res.anywhere.items()):
+        res.anywhere[sid] = res.cap(sc.seen + sc.cur)  # every folder its own shell reached
     res.oldpwd = res.cap([d for x in scs for d in x.seen] + ([] if top.moved else [UNKNOWN_DIR])
-                         + [resolve_dir("/", x.env["OLDPWD"]) for x in scs if "OLDPWD" in x.env]
+                         + [literal_dir(x.env["OLDPWD"]) for x in scs if "OLDPWD" in x.env]
                          + ([UNKNOWN_DIR] if any("OLDPWD" in x.unsure for x in scs) or "OLDPWD" in res.maybe else []))
     return res
+
+
+def logical_cd(cur, t):
+    """Where cd T goes from each of CUR: .. read as text (cd -L), or, when that
+    folder does not exist, the physical path (a link resolved before ..), as
+    bash falls back."""
+    targets = [resolve_dir(b, t) for b in cur]
+    if ".." in t.split("/"):
+        targets = [os.path.realpath(os.path.join(b, t)) if d != UNKNOWN_DIR and not os.path.isdir(d) else d for b, d in zip(cur, targets)]
+    return targets
+
+
+def literal_dir(v):
+    """A folder a command set by value (OLDPWD=...): a literal absolute path as
+    written, anything else a folder the reader cannot know."""
+    if v.startswith("/") and re.fullmatch(r"[^${}*?\[`]+", v) and SUBST not in v:
+        return logical_cd(["/"], v)[0]  # with bash's physical fallback through a link
+    return UNKNOWN_DIR
 
 
 def git_sub_simple(rest):
