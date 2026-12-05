@@ -143,8 +143,10 @@ resume() {
     err "the session in $me is no orchestrator (its card says so): a worker never takes the orchestrator's records"; return 1
   fi
   old_pane=$(orchestrator) old_sid=$(tr -d '\r\n ' <"$FLEET_STATE/orchestrator.session" 2>/dev/null)
+  PREV=$FLEET_STATE/orchestrator.previous # the orchestrator these records named before, until its pane is closed and its crons added
   # 1. The records name this session (a move has written them already; a handover by hand has not).
   if [[ $old_pane != "$me" || $old_sid != "$sid" ]]; then
+    printf '%s\t%s\n' "$old_pane" "$old_sid" >"$PREV"
     printf '%s\n' "$me" >"$FLEET_STATE/orchestrator.pane"
     printf '%s\n' "$sid" >"$FLEET_STATE/orchestrator.session"
     case $(jq -r '.orchestrator_face // empty' "$card" 2>/dev/null) in
@@ -156,23 +158,31 @@ resume() {
   else
     echo "ok: records already name this session ($me, ${sid:0:8})"
   fi
+  # The last orchestrator: the one just replaced, else one a run before left unfinished.
+  old_pane="" old_sid=""
+  { IFS=$'\t' read -r old_pane old_sid; } <"$PREV" 2>/dev/null
+  [[ $old_sid == "$sid" ]] && old_sid=""
+  [[ $old_pane == "$me" ]] && old_pane=""
   # 2. The last orchestrator's pane closes (fleet close %N, #444), so two never run.
-  if [[ $old_pane =~ ^%[0-9]+$ && $old_pane != "$me" ]] && fleet_panes | grep -qx -- "$old_pane"; then
+  if [[ $old_pane =~ ^%[0-9]+$ ]] && fleet_panes | grep -qx -- "$old_pane"; then
     if got=$(bash "$here/close.sh" "$old_pane" 2>&1); then echo "ok: closed the last orchestrator's pane $old_pane"
     else rc=1; echo "failed: the last orchestrator's pane $old_pane did not close: ${got##*$'\n'} (fleet close --why $old_pane)"; fi
   else
     echo "ok: no other orchestrator pane open"
   fi
   # 3. His session crons join fleet schedule once his pane has closed (a move did it already).
-  if [[ -z $old_sid || $old_sid == "$sid" ]]; then
+  if [[ -z $old_sid ]]; then
     echo "ok: no session crons left to add"
-  elif [[ $old_pane =~ ^%[0-9]+$ && $old_pane != "$me" ]] && fleet_panes | grep -qx -- "$old_pane"; then
+  elif [[ $old_pane =~ ^%[0-9]+$ ]] && fleet_panes | grep -qx -- "$old_pane"; then
     rc=1; echo "failed: the last session's crons wait until its pane $old_pane closes (run fleet handoff --resume again then)"
-  elif orch_crons_of "$old_sid" | grep -q .; then
-    orch_crons_import "$old_sid" "$me"
-    echo "ok: the last session's crons joined fleet schedule (fleet schedule list; a refusal is sent to you)"
   else
-    echo "ok: no session crons left to add"
+    if orch_crons_of "$old_sid" | grep -q .; then
+      orch_crons_import "$old_sid" "$me"
+      echo "ok: the last session's crons joined fleet schedule (fleet schedule list; a refusal is sent to you)"
+    else
+      echo "ok: no session crons left to add"
+    fi
+    rm -f -- "$PREV"
   fi
   # 4. A cron-prompts file (the orchestrator's own list, before fleet schedule) not yet added.
   newest=$(ls -1t -- "$FLEET_STATE"/cron-prompts-*.json 2>/dev/null | head -1)

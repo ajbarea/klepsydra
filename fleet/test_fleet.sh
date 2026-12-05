@@ -4710,7 +4710,7 @@ case "\$*" in
 esac
 EOF
 chmod +x "$work/bin/sc-handoff"
-ho() { FLEET_SYSTEMCTL="$work/bin/sc-handoff" FLEET_PS="$work/bin/ps" FLEET_NEEDS_YOU="$work/ho-needs.md" bash "$here/handoff.sh" "$@"; } # ARGS
+ho() { FLEET_SYSTEMCTL="$work/bin/sc-handoff" FLEET_PS="$work/bin/ps" FLEET_NEEDS_YOU="$work/ho-needs.md" FLEET_CAP_CONF="$FLEET_STATE/cap.conf" bash "$here/handoff.sh" "$@"; } # ARGS
 hj() { jq -r "$1" "$FLEET_STATE/handoff.json"; } # JQ
 printf '# Needs you\n\n## Needs you\n\n- 🔴 IAAI registration Tue 12-15\n\n## Waiting\n\n- not an ask\n' >"$work/ho-needs.md"
 printf 'order kv-larger\norder heph-388b\norder mermaid-ssr\n' >"$FLEET_STATE/cap.conf"
@@ -4803,7 +4803,7 @@ printf '%s\n' '{"wake": true, "kind": "red", "repo": "klepsydra", "branch": "mai
 until_in "$work/wlorch.log" "SUBMIT fleet-watch: CI RED klepsydra main" 30
 check "#558: a CI alert wakes the orchestrator by fleet send" "$(grep -c '^SUBMIT fleet-watch: CI RED klepsydra main: CI Pipeline failed' "$work/wlorch.log")" "1"
 state wlorch "$rot_idle"; sleep 3
-check "#558: after that wake the watch is still live" "$(kill -0 "$wl" 2>/dev/null && echo live || echo ended) $(jq -r 'select(.event == "fleet.watch.wake")' "$FLEET_LOG" | grep -c .)" "live 1"
+check "#558: after that wake the watch is still live" "$(kill -0 "$wl" 2>/dev/null && echo live || echo ended) $(jq -c 'select(.event == "fleet.watch.wake")' "$FLEET_LOG" | grep -c .)" "live 1"
 printf '%s\n' '{"wake": true, "kind": "red", "repo": "techne", "branch": "main", "text": "bench red", "run_id": 2}' >>"$FLEET_STATE/ci/alerts.jsonl"
 until_in "$work/wlorch.log" "SUBMIT fleet-watch: CI RED techne main" 30
 check "#558: and the next alert wakes him too, with no re-arm" "$(grep -c '^SUBMIT fleet-watch: CI RED techne main' "$work/wlorch.log")" "1"
@@ -6598,8 +6598,8 @@ crash; WSOCK=gone-$$ WPROC="$tw/proc" FLEET_STATE=$FLEET_STATE FLEET_SOCK=gone-$
 check "#292 review: a unit with no WSL_DISTRO_NAME says so and launches nothing" \
   "$(cat "$tw/recover.calls" 2>/dev/null || echo none) $(jq -r '.why // empty' "$FLEET_LOG" | grep -c 'no WSL_DISTRO_NAME')" "none 1"
 rm -f -- "$FLEET_STATE/tmux-server" "$FLEET_STATE/tmux-recover.pending"
-check "#292 review / #533 / #661 / #444: install passes WSL_DISTRO_NAME into the watchdog's, the doctor's, the resume pass's, the keepalive's and the schedule's units, the two that recover with an hour to run" \
-  "$(grep -cF 'WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=' "$here/install.sh") $(grep -c '^TimeoutStartSec=3600$' "$here/install.sh")" "5 2"
+check "#292 review / #533 / #661 / #444: install passes WSL_DISTRO_NAME into the watchdog's, the doctor's, the resume pass's, the keepalive's, the schedule's and the pane watcher's (#558) units, the two that recover with an hour to run" \
+  "$(grep -cF 'WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=' "$here/install.sh") $(grep -c '^TimeoutStartSec=3600$' "$here/install.sh")" "6 2"
 
 echo "the running server reads the installed conf (#292 review)"
 cs="kl-conf-$$" cdir="$work/confdir"; mkdir -p "$cdir"
