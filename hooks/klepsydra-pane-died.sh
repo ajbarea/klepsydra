@@ -53,7 +53,7 @@ flog WARN "pane died" event=fleet.pane.died pane="$pane" status="${st:-}" signal
 drop=0 former=0
 # Only on the fleet's own server: orchestrator.pane names a pane there, and the
 # conf goes on every server the launcher starts.
-if declare -F view_follow >/dev/null && declare -F orchestrator >/dev/null && [[ ${sock##*/} == "${FLEET_SOCK:-}" ]]; then
+if declare -F view_follow >/dev/null && declare -F orchestrator >/dev/null && fleet_socket "$sock"; then
   grep -q "^$pane"$'\t' "${FLEET_STATE:-}/orchestrator.previous" 2>/dev/null && former=1 drop=1
   orch=$(orchestrator)
   # A former orchestrator's pane gives up its session's view too, watched or not.

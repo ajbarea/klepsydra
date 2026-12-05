@@ -5050,7 +5050,18 @@ KLEPSYDRA_FLEET_LIB="$here/lib.sh" KLEPSYDRA_DEAD_DIR="$work/dead773" \
   bash "$here/../hooks/klepsydra-pane-died.sh" "$(t display -p '#{socket_path}')" "$vd3" 2>/dev/null
 check "#773: a former orchestrator's dead pane is closed though no one watched it, the view untouched" \
   "$(t list-panes -a -F '#{pane_id}' | grep -cx -- "$vd3") $(client_pane)" "0 $vorch"
-t kill-window -t "$vd3" 2>/dev/null; rm -f -- "$FLEET_STATE/orchestrator.previous"
+t kill-window -t "$vd3" 2>/dev/null
+# On another server than the fleet's (the conf goes on every one the launcher starts),
+# the records name nothing: a watched dead pane, listed as a former orchestrator too, is kept.
+vd4=$(t new-window -d -P -F '#{pane_id}' -t fleet: 'sleep 1; exit 143')
+printf '%s\t%s\n' "$vd4" aaaaaaaa-0000-4000-8000-0000000007f8 >"$FLEET_STATE/orchestrator.previous"
+t select-window -t "$vd4"
+for _ in $(seq 50); do [[ $(t display -p -t "$vd4" '#{pane_dead}' 2>/dev/null) == 1 ]] && break; sleep 0.1; done
+FLEET_SOCK=not-the-fleet KLEPSYDRA_FLEET_LIB="$here/lib.sh" KLEPSYDRA_DEAD_DIR="$work/dead773" \
+  bash "$here/../hooks/klepsydra-pane-died.sh" "$(t display -p '#{socket_path}')" "$vd4" 2>/dev/null
+check "#773 review 3: on a server not the fleet's, a watched dead pane stays with its viewer" \
+  "$(t list-panes -a -F '#{pane_id}' | grep -cx -- "$vd4") $(client_pane)" "1 $vd4"
+t select-window -t "$vorch"; t kill-window -t "$vd4" 2>/dev/null; rm -f -- "$FLEET_STATE/orchestrator.previous"
 t set -gu remain-on-exit
 t kill-window -t "$vorch" 2>/dev/null; t kill-window -t "$vo" 2>/dev/null; t kill-window -t "$vn" 2>/dev/null
 kill "$vcl" 2>/dev/null; wait "$vcl" 2>/dev/null

@@ -3,25 +3,26 @@
 No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
 start from that file in the branch's worktree.
 
-## In flight: #773 + #775 view events (branch feat/view-773, PR open, in review)
-- Slice: one helper `view_follow OLD NEW WHY` (fleet/lib.sh, above retire_into's comment):
-  selects NEW's window when OLD's is its session's view (counted only when NEW is in OLD's
-  session), then `switch-client -c C -t NEW` for every client on OLD's pane or window; logs
-  fleet.view.moved / fleet.view.stuck per client (#775). Callers: retire_into (and back when the
-  old pane stays), launch.sh when FLEET_SUCCEEDS names orchestrator.session (the move passes
-  FLEET_VIEW_FOLLOW=0), handoff.sh resume_previous before close.sh, the pane-died hook
-  (fleet.pane.died with status, signal, viewers; viewers to orchestrator.pane; a pane in view or
-  a former orchestrator's closed after its screen is saved, fleet.pane.dropped).
-  heph_move_body passes `kill "$carried" "$stamp"` to retire_into. `fleet recover` only
-  launches when his session is gone, so a dead pane there goes through the hook.
-- Done: rebased on main (#788); brief shard 264/264, accounts-move 63/63, test-launch 342/342,
-  test-cap 121/121 (pane-typer inventory unchanged: view_follow types nothing); mutants (no
-  switch-client; no select-window) each killed by one view test; shellcheck, ruff 0.17.3,
-  npm lint clean.
-- Found while testing: a client on a killed session detaches, and `display-message -c` on a
-  missing client falls back to another view, so the test reads client panes from list-clients.
+## In flight: #773 + #775 view events (branch feat/view-773, PR #789 open, NOT merged)
+- Slice: `view_follow OLD NEW WHY` (fleet/lib.sh) moves every client off OLD onto NEW; select-window
+  only in OLD's session; logs fleet.view.moved / fleet.view.stuck (#775). Callers: retire_into
+  (move; `kill CARRIED STAMP` from heph_move_body), launch.sh (FLEET_SUCCEEDS = orchestrator.session
+  and brief started; FLEET_VIEW_FOLLOW=0 from the move, stripped from the launcher env), handoff.sh
+  resume_previous (before close.sh), recover.sh (not cold, $orch no registry row and no live
+  session), pane-died hook (fleet.pane.died; on the fleet socket only via fleet_socket; viewers to
+  orchestrator.pane; a pane in view or in orchestrator.previous closed after its screen is saved).
+- Done: brief 266/266, recover 227/227, accounts-move 63/63, test-launch 342/342, test-cap 121/121;
+  mutants killed: no switch-client, no select-window, no recover registry guard. Lints clean
+  (shellcheck partial locally; CI runs the full one).
+- Review: r1 2 Should-fix (recover; launch brief) fixed; r2 1 Should-fix (recover stale id) fixed;
+  r3 1 Should-fix (socket guard untested) fixed in the last commit, test "#773 review 3".
+- Next: (1) mutant: drop `fleet_socket "$sock"` in the hook; the "#773 review 3" check must fail
+  (the last run hit a busy lock and never ran). (2) A fresh Opus review round 4 on the final diff.
+  (3) CI green, then merge. The orchestrator installs it after the merge.
+- Deferred nits: stale orchestrator.previous after a server restart could close a crashed worker's
+  reused pane (screen saved); retire_into's revert moves every client on NEW back; recover's
+  live-session condition has no killing test (registry check covers it).
 - Not in this slice (#775 stays open): guard refusal logging, `fleet log --around`.
-- Next: Opus review rounds until clean, CI green, merge; the orchestrator installs it.
 
 ## Last landed (12-05)
 - #786: `fleet handoff` reads the live fleet as it is. Next slots are a guess from cap.conf's
