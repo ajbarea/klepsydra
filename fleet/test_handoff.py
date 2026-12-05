@@ -588,22 +588,35 @@ class Cli(unittest.TestCase):
         a, b = self.dir / "cron-prompts-1204.json", self.dir / "cron-prompts-1205.json"
         d = dt.date.fromtimestamp(time.time() + 3 * 86400)
         at = f"19 19 {d.day} {d.month} *"
-        a.write_text(json.dumps([{"cron": at, "prompt": "cap (Athena)"}]))
+        a.write_text(
+            json.dumps(
+                [
+                    {"cron": at, "prompt": "cap (Athena)"},
+                    {"cron": "0 9 * * *", "prompt": "sweep A"},
+                ]
+            )
+        )
         self.assertEqual(
             self.run_faulty("import-crons", str(a), str(ids)).returncode, 0
         )
         b.write_text(
             json.dumps(
-                [{"cron": at, "prompt": "cap (Heph)"}, {"cron": at, "prompt": "other"}]
+                [
+                    {"cron": at, "prompt": "cap (Heph)"},
+                    {"cron": at, "prompt": "other"},
+                    {"cron": "0 9 * * *", "prompt": "sweep B"},
+                ]
             )
         )
         r = self.run_faulty(
             "import-crons", str(b), str(ids), FAIL_ADD=handoff.cron_id(at, "cap (Heph)")
         )
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertNotIn("replaced:", r.stdout)
+        # The recurring twin is no one-shot: its replace goes ahead.
+        self.assertEqual(r.stdout.count("replaced: "), 1, r.stdout)
         self.assertEqual(
-            sorted(j["prompt"] for j in self.jobs()), ["cap (Athena)", "other"]
+            sorted(j["prompt"] for j in self.jobs()),
+            ["cap (Athena)", "other", "sweep B"],
         )
 
     def test_an_entry_listed_twice_still_replaces_its_old_twin(self):
@@ -619,6 +632,19 @@ class Cli(unittest.TestCase):
         self.assertEqual(r.stdout.count("added: "), 0, r.stdout)
         self.assertIn("replaced: ", r.stdout)
         self.assertEqual([j["prompt"] for j in self.jobs()], ["sweep B"])
+        # Both copies already there (an rm that failed), rerun: still one replace.
+        c = self.dir / "cron-prompts-1206.json"
+        c.write_text(json.dumps([{"cron": "5 8 * * *", "prompt": "arXiv"}]))
+        self.run_faulty("import-crons", str(c), str(ids))
+        c.write_text(json.dumps([{"cron": "5 8 * * *", "prompt": "arXiv (Heph)"}] * 2))
+        self.assertEqual(
+            self.run_faulty("import-crons", str(c), str(ids), FAIL_RM="1").returncode, 1
+        )
+        r = self.run_faulty("import-crons", str(c), str(ids))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(
+            sorted(j["prompt"] for j in self.jobs()), ["arXiv (Heph)", "sweep B"]
+        )
 
     def test_more_than_one_earlier_twin_is_named_for_a_hand_look(self):
         ids = self.dir / ".cron-prompts-ids"
@@ -651,16 +677,32 @@ class Cli(unittest.TestCase):
     def test_a_failed_second_list_prints_its_adds_and_keeps_them_as_the_lists(self):
         ids = self.dir / ".cron-prompts-ids"
         a, b = self.dir / "cron-prompts-1204.json", self.dir / "cron-prompts-1205.json"
+        z = self.dir / "cron-prompts-1203.json"
+        z.write_text(json.dumps([{"cron": "5 8 * * *", "prompt": "arXiv"}]))
+        self.assertEqual(
+            self.run_faulty("import-crons", str(z), str(ids)).returncode, 0
+        )
         a.write_text(json.dumps([{"cron": "0 9 * * *", "prompt": "sweep A"}]))
         r = self.run_faulty(
             "import-crons", str(a), str(ids), FAIL_LIST2=str(self.dir / "n")
         )
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn(f"added: {handoff.cron_id('0 9 * * *', 'sweep A')}", r.stdout)
-        b.write_text(json.dumps([{"cron": "0 9 * * *", "prompt": "sweep B"}]))
+        # The newer list replaces both: this list's adds and the earlier list's arXiv
+        # were saved to the ids though the second list failed.
+        b.write_text(
+            json.dumps(
+                [
+                    {"cron": "0 9 * * *", "prompt": "sweep B"},
+                    {"cron": "5 8 * * *", "prompt": "arXiv (Heph)"},
+                ]
+            )
+        )
         r = self.run_faulty("import-crons", str(b), str(ids))
-        self.assertIn("replaced: ", r.stdout)
-        self.assertEqual([j["prompt"] for j in self.jobs()], ["sweep B"])
+        self.assertEqual(r.stdout.count("replaced: "), 2, r.stdout)
+        self.assertEqual(
+            sorted(j["prompt"] for j in self.jobs()), ["arXiv (Heph)", "sweep B"]
+        )
 
     def test_an_ids_file_that_does_not_read_stops_the_import(self):
         ids = self.dir / ".cron-prompts-ids"
@@ -818,8 +860,8 @@ MUTANTS = [
     ),
     (
         "the adds before a failed list go unsaid",
-        "        save_ids()  # the adds are this list's",
-        "        return 1\n        save_ids()  # the adds are this list's",
+        "    if now is None:\n        for e in placed:",
+        "    if now is None:\n        for e in []:",
     ),
     (
         "a failed second list saves no ids",
@@ -830,6 +872,21 @@ MUTANTS = [
         "the kept line fires on a one-to-one replace",
         "if len(entries) == 1 and len(olds) > 1 and not held:",
         "if len(entries) == 1 and len(olds) >= 1 and not held:",
+    ),
+    (
+        "a failed one-shot add holds recurring keys too",
+        'held = k in failed or (k.startswith("at ") and "at" in failed)',
+        'held = k in failed or "at" in failed',
+    ),
+    (
+        "a duplicate is told by this run's adds",
+        "            if all(e[0] != fid for e in placed):",
+        "            if fid not in added_now:",
+    ),
+    (
+        "a failed second list keeps only its adds",
+        "        save_ids()  # the adds are this list's",
+        "        ours.intersection_update(added_now)\n        save_ids()  # the adds are this list's",
     ),
     (
         "a failed add holds nothing",

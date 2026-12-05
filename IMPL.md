@@ -3,40 +3,19 @@
 No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
 start from that file in the branch's worktree.
 
-## In flight: #582 + #558 (feat/handoff-582, worktree .claude/worktrees/handoff-582)
-- Slice: `fleet handoff` writes `$FLEET_STATE/handoff.json` (fleet/handoff.py validates; stale
-  sections render "unverified since"); the orchestrator hook's SessionStart (startup|clear|compact)
-  injects it; `fleet handoff --resume` closes the old pane, imports crons, starts
-  fleet-watch.service (fleet/watch-loop.sh, Restart=always), rewrites the state.
-- Done: PR #772; review 1 (2 Blocking, 5 Should-fix) fixed: crons snapshot before the records
-  move (orchestrator.crons.prev-SID, orchestrator.previous a list), pane_runs before close,
-  cron-prompts replace by schedule (.cron-prompts-ids) and skip a passed one-shot, sections fall
-  back alone (checked 0 = not read), nested claude -p gets no state, --resume and the watcher's
-  wakes wait on the tick lock, GONE for a crash, a reported pane re-watched once busy.
-  Tests: brief 234, watcher 84, test_handoff.py 20 + 15/15 mutants, hook 23, ruff, shellcheck.
-- Review 2 (1 Blocking, 2 Should-fix) fixed: cron lists replace one-to-one only (two jobs on a
-  schedule stay two), the former pane counts as his only while live_session is his, gatherers
-  fail on a source that does not read; --resume writes orchestrator.config; GONE after an IDLE
-  report. Tests: brief 236, watcher 85, test_handoff.py 21 + 16/16 mutants.
-- Review 3 (2 Should-fix) fixed: one-shots replaced one-to-one by their time, an unreadable
-  crons record snapshotted on a hand handover (moved aside, new face told), the hook's empty
-  cmdline, a failed rm retried; next_slots guard; .voice face fallback. Tests: brief 237,
-  test_handoff.py 22 + 17/17 mutants.
-- Review 4 (1 Should-fix: the retry path untested) fixed: tests with a faulty schedule.py
-  (rm fails then rerun, a bad entry rerun, a failed add, a job removed by hand, a job already
-  there), 23/23 mutants; a failed add holds its key, an unreadable ids file stops the import,
-  a failed second list still prints its adds. test_handoff.py 28 OK, brief 237.
-- Review 5 (the ceiling; 1 Should-fix, test-only) fixed: tests pin the one-shot hold, a
-  duplicate entry, the kept: line, a failed second list (its adds printed and saved to the ids,
-  the M1 fix); test_handoff.py 32 OK, 28/28 mutants, brief 237.
-- Next: one verify pass on that last fix, merge when clean; then in the main checkout pull, `fleet
-  install --hooks`, `fleet cutover`, `fleet handoff`, doctor; tell Heph to use it, stop his own
-  watch-panes.sh and drop HEPH.md's "One watcher" step.
-- Deferred (minor): the move's handoff write (0.8 s, 60 s cap) sits inside the move's window;
-  ONCE_RE reads a yearly cron with no `recurring` as a one-shot.
-- Before merge: turn this section into a Last-landed line.
+## Last landed (12-05)
+- #582 + #558 (#772): `fleet handoff` writes `handoff.json` (fleet/handoff.py validates; each
+  section stamped, stale reads "unverified since", an unread source "not read"); the
+  orchestrator hook's SessionStart (startup|clear|compact, not a nested `claude -p`) injects it.
+  `fleet handoff --resume` waits for the tick lock, snapshots the last session's crons record,
+  lists former orchestrators in orchestrator.previous, closes each pane while his session is
+  live in it, imports his crons and the newest cron-prompts file (one-to-one replace of an
+  earlier list's job, ids in .cron-prompts-ids), starts fleet-watch.service, writes the state.
+  `fleet/watch-loop.sh` (fleet-watch.service, Restart=always): wakes by `fleet send`, GONE for
+  a crash, a reported pane re-watched once busy, wakes held while the tick lock is. Deferred:
+  the move's handoff write inside its window; ONCE_RE reads a yearly cron as a one-shot.
 
-## Last landed (12-04)
+## Earlier (12-04)
 - #444 (#703): the resume service rotates the orchestrator to his other face (ask at 300k tokens,
   READY-TO-MOVE moves him; a compaction, `fleet rotate --now` or 600k unasked after 5 quiet min).
   fleet schedule (`fleet/schedule.py`, fleet-schedule.timer) keeps his crons; CronCreate refused in

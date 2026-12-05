@@ -383,8 +383,6 @@ def import_crons(path: Path, ids_path: Path | None = None) -> int:
         added_now.add(fid)
         placed.append((fid, cron, kind, prompt))
 
-    # Each schedule (a one-shot: its time) where this list has one entry and an
-    # earlier list left exactly one other job: that job is this entry's, and goes.
     def save_ids() -> None:
         if ids_path is not None:
             tmp = ids_path.with_name(f".{ids_path.name}.{os.getpid()}")
@@ -404,6 +402,8 @@ def import_crons(path: Path, ids_path: Path | None = None) -> int:
     for e in placed:
         if e[0] in by_id:
             mine.setdefault(key(by_id[e[0]]), []).append(e)
+    # Each schedule (a one-shot: its time) where this list has one entry and an
+    # earlier list left exactly one other job: that job is this entry's, and goes.
     for k, entries in mine.items():
         fid, cron, kind, prompt = entries[0]
         olds = [o for o in earlier.get(k, []) if o != fid and o in by_id]
