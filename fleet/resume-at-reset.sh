@@ -972,7 +972,8 @@ rotate_read() { # sets M_SID M_WHY M_AT M_HOLD M_HOLD_AT M_FAILS from orchestrat
 
 # The move of SID's rotation gave up: the senders' hold ends for this rotation,
 # never to be taken again by it (a fresh mark, `fleet rotate --now`, starts
-# another), and he is told why (the first two times). The rotation stays due: a
+# another), and he is told why (on the hour's give-up and the first two failed
+# moves). The rotation stays due: a
 # move still goes at a quiet moment, held by nothing. FAILED (1: a move failed)
 # counts in the mark; its second failure also goes on AJ's needs-you list,
 # dropped once the rotation ends. A mark for another session is left alone, and
@@ -1025,6 +1026,8 @@ rotate_orch() { # PANE CFG
     fi
     [[ -n $dhat ]] && (( NOW - 10#$dhat < -60 )) && dhat=""
     want=""
+    # Each stint of waiting for quiet gets its own ROTATE_HOLD_S: a release
+    # (other work holds the move, the senders send) ends the stint's clock.
     if [[ $dhold == gave-up ]]; then
       want=gave-up
     elif (( RP_WAIT )) || [[ $RP_ACT == move ]]; then
@@ -1034,6 +1037,8 @@ rotate_orch() { # PANE CFG
         rotate_give_up "$p" "$RP_SID" "no ${ROTATE_QUIET_S} s of quiet came in the $((ROTATE_HOLD_S / 60)) min fleet schedule and keepalive held for it" 0
         return 1
       fi
+    else
+      dhat=""
     fi
     if [[ $dsid != "$RP_SID" || $want != "$dhold" || $dhat != "$M_HOLD_AT" ]]; then
       rotate_mark "$RP_SID" "$dwhy" "$((10#$dat))" "$want" "$dhat" "$M_FAILS"

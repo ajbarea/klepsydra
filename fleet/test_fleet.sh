@@ -4578,6 +4578,21 @@ check "#444 review 7: a give-up never takes the hold again: a gave-up mark 100 s
 rm -f -- "$FLEET_STATE/orchestrator.rotate" "$FLEET_STATE/orchestrator.session"
 printf '%s\tw\t900\tgave-up\t-\t1\n' "x" >"$FLEET_STATE/orchestrator.rotate"
 check "#444 review 7: a give-up for a session the mark does not name leaves that mark alone" "$(gup 1)" "gave-up 1 0"
+# rotate_orch's mark across passes, rotate_plan stood in for (review 8): PASS is NOW:WAIT:ACT.
+orch_marks() { # PASS...: the mark after each pass, then the give-ups logged
+  bash -c 'declare -A move_tries move_failed last asked held_said; ROTATE_F=$FLEET_STATE/orchestrator.rotate ROTATE_HOLD_S=3600 ROTATE_QUIET_S=300
+    eval "$(sed -n "/^rotate_mark() {/,/^}/p;/^rotate_read() {/,/^}/p;/^ROTATE_NY_MARK=/p;/^ROTATE_NY_FLAG=/p;/^rotate_give_up() {/,/^}/p;/^rotate_ny_drop() {/,/^}/p;/^rotate_orch() {/,/^}/p" "$1")"
+    flog() { [[ $* == *rotate.gave_up* ]] && echo G >>"$FLEET_STATE/gave"; :; }; inbox_deliver() { echo sent; }; needs_you_line() { :; }; spawn() { :; }
+    shift; for pass; do IFS=: read -r NOW w a <<<"$pass"
+      eval "rotate_plan() { RP_DUE=1 RP_WAIT=$w RP_ACT=$a RP_SID=sid1 RP_DUE_WHY=x RP_WHY=y; }"
+      rotate_orch %5 cfg >/dev/null; printf "%s " "$(cut -f3- "$ROTATE_F" | tr "\t" "|")"; done
+    printf "gave=%s" "$(cat "$FLEET_STATE/gave" 2>/dev/null | grep -c G)"' _ "$here/resume-at-reset.sh" "$@"
+  rm -f -- "$FLEET_STATE/orchestrator.rotate" "$FLEET_STATE/gave"
+}
+printf 'sid1\tnow\t1000\n' >"$FLEET_STATE/orchestrator.rotate"
+check "#444 review 8: a hold released by other work for over an hour starts a new stint when it waits again (no give-up at once)" \
+  "$(orch_marks 1000:1:none 1300:0:held 5000:1:none 8599:1:none 8600:1:none)" \
+  "1000|hold|1000|0 1000|-|-|0 1000|hold|5000|0 1000|hold|5000|0 1000|gave-up|5000|0 gave=1"
 
 # A fleet schedule send under way when a move starts: the move waits for it, then decides again.
 h=$(rot_fresh rotlock); settle
