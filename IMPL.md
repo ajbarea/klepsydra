@@ -1,16 +1,22 @@
 # IMPL: klepsydra main
 
-## In flight: fix/guard-paths-776 (#776; links #765 case 1, #775 guard part)
-Slice: the guard resolves every path where bash would.
-Done: fleet/guard/shellpath.py (self-contained lexer + cd walk + locate(); subshell and $(...)
-scopes; >&N, >&-, <&N never files). Guard: code resolves from its shell's folder, never the
-session cwd (+ literal chdir); options are no paths, dash words past -- are; redirects open in the
-shell's folder (not git/env -C); a relative write after an unknown cd says so with an absolute
-path; every refusal names cwd assumed + path resolved and logs fleet.guard.refused (redacted) to
-fleet.log. delegate.sh rewrites ~/, $HOME, ${HOME} and link spellings of the root. Root install
-copies shellpath.py (docs, doctor, tests). test_paths.py: 4481 cases vs bash; 27 new mutants.
-Next: PR, review rounds to clean, merge, needs-you install line (fleet-briefing recipe + shellpath).
-Verify: python3 -I fleet/guard/test_paths.py; test_guard.py; GUARD_MUTANT_ONLY=... --mutate.
+## In flight: fix/guard-paths-776 (#776; PR #787; links #765 case 1, #775 guard part)
+Slice: the guard resolves every path where bash would. NOT merged: review rounds 1-4 each found
+misses (r2-r4 partly from the previous round's fix); r4's are fixed in 16716e3, which awaits a
+fresh verify round (elenchus pause rule: the next reader decides; if it finds a regression from
+r4's fixes, narrow the change rather than patch again).
+Done: shellpath.py (lexer, keep(), walk with per-scope OLDPWD/stack/env, && chain memory, loop and
+function bodies, links, HOME/OLDPWD the command sets, oldpwd/maybe/anywhere exports, locate());
+main's outright refusal of a return before any cd restored; guard: inline code from its shell's
+folder, options no paths, redirects in the shell's folder, writes under an unknown folder refused
+however spelled, refusal cwd/path + fleet.guard.refused log; fast path widened; delegate root
+spellings incl. the caller's --dir; install copies shellpath.py (docs, doctor). Tests:
+test_paths.py (table 4481 + generated, entry superset), ~70 new mutants.
+Next: one fresh Opus verify round on 16716e3; fix or narrow; merge; needs-you install line (the
+fleet-briefing recipe must copy shellpath.py: review/fleet-guard-root-install.md); delete
+friction.md's 12-05 athena HEPH line.
+Verify: python3 -I fleet/guard/test_paths.py 99999 SEED (GUARD_PATHS_GENERATED=3000);
+test_guard.py; make test-guard.
 
 ## Last landed (12-04)
 - #444 (#703): the resume service rotates the orchestrator to his other face (ask at 300k tokens,
