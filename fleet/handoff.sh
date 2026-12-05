@@ -26,6 +26,9 @@ SC=${FLEET_SYSTEMCTL:-systemctl}
 NOW=${FLEET_NOW:-$(date +%s)}
 WATCH_UNIT=fleet-watch.service
 
+# One record file of the state folder, blanks stripped; nothing (and no error) when it is not there.
+rec() { [[ -r $FLEET_STATE/$1 ]] && tr -d '\r\n\t ' <"$FLEET_STATE/$1"; return 0; } # FILE
+
 # --- gathering: each prints one JSON value -------------------------------------------
 
 # Every registered agent with its state: gone (no pane), dead (open, nothing in
@@ -88,7 +91,8 @@ next_slots_json() {
   local k a
   local -A taken=()
   while IFS=$'\t' read -r _ a _; do [[ -n $a ]] && taken[$a]=1; done <"$REGISTRY"
-  while IFS=$'\t' read -r _ a _; do [[ -n $a ]] && taken[$a]=1; done <"${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}" 2>/dev/null
+  [[ -r ${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} ]] &&
+    while IFS=$'\t' read -r _ a _; do [[ -n $a ]] && taken[$a]=1; done <"${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}"
   cap_conf | while IFS=$'\t' read -r k a _; do
     [[ $k == order && -z ${taken[$a]:-} ]] && printf '%s\n' "$a"
   done | jq -Rsc 'split("\n") | map(select(. != ""))'
@@ -108,8 +112,7 @@ capacity_json() {
 
 write_state() { # NOTES
   local osid opane oface ocfg by_sid by_pane by_face sid
-  opane=$(orchestrator) osid=$(tr -d '\r\n ' <"$FLEET_STATE/orchestrator.session" 2>/dev/null)
-  oface=$(tr -d '\r\n ' <"$FLEET_STATE/orchestrator.face" 2>/dev/null) ocfg=$(tr -d '\r\n' <"$FLEET_STATE/orchestrator.config" 2>/dev/null)
+  opane=$(orchestrator) osid=$(rec orchestrator.session) oface=$(rec orchestrator.face) ocfg=$(rec orchestrator.config)
   by_pane=${TMUX_PANE:-} by_sid="" by_face=""
   if [[ $by_pane =~ ^%[0-9]+$ ]] && sid=$(live_session "$by_pane" 2>/dev/null); then by_sid=$sid; fi
   [[ $by_sid == "$osid" ]] && by_face=$oface
@@ -142,7 +145,7 @@ resume() {
   if [[ $(jq -r '.orchestrator // false' "$card" 2>/dev/null) != true ]]; then
     err "the session in $me is no orchestrator (its card says so): a worker never takes the orchestrator's records"; return 1
   fi
-  old_pane=$(orchestrator) old_sid=$(tr -d '\r\n ' <"$FLEET_STATE/orchestrator.session" 2>/dev/null)
+  old_pane=$(orchestrator) old_sid=$(rec orchestrator.session)
   PREV=$FLEET_STATE/orchestrator.previous # the orchestrator these records named before, until its pane is closed and its crons added
   # 1. The records name this session (a move has written them already; a handover by hand has not).
   if [[ $old_pane != "$me" || $old_sid != "$sid" ]]; then

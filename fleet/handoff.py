@@ -133,7 +133,8 @@ def render(d: dict, now: float) -> str:
     o, by = d["orchestrator"], d["written_by"]
     out = [
         f"Fleet handoff state (klepsydra#582), written {hm(d['written_at'])} by "
-        f"{by.get('face') or 'the orchestrator'} {str(by.get('session'))[:8]} in pane {by.get('pane')}.",
+        + " ".join(x for x in (by.get("face") or "the orchestrator", str(by.get("session") or "")[:8]) if x)
+        + (f" in pane {by['pane']}." if by.get("pane") else "."),
         f"On record: orchestrator pane {o.get('pane') or 'none'}, session {str(o.get('session'))[:8]}, "
         f"face {o.get('face') or 'unknown'}, config {o.get('config') or 'unknown'}.",
         "`fleet handoff --resume` is a new orchestrator session's first step: it records this session "
