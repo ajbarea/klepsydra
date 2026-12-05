@@ -256,6 +256,31 @@ class Render(unittest.TestCase):
             "- agy: 5-hour room 100%, week room unknown", handoff.render(d, NOW)
         )
 
+    def test_a_line_with_no_section_reads_top_and_a_far_reset_never_crashes(self):
+        d = good()
+        d["asks"] = [{"section": "", "text": "x"}]
+        d["capacity"] = [
+            {
+                "label": "P",
+                "five_hour_room": 1,
+                "weekly_room": 2,
+                "weekly_resets_at": 1e20,
+            }
+        ]
+        text = handoff.render(d, NOW)
+        self.assertIn("- Top: x", text)
+        self.assertIn("- P: 5-hour room 1%, week room 2%\n", text + "\n")
+
+    def test_the_new_fields_are_checked(self):
+        d = good()
+        d["asks"] = [{"section": 1, "text": "x"}]
+        self.assertTrue(handoff.validate(d))
+        d = good()
+        d["paused"] = [1]
+        self.assertTrue(handoff.validate(d))
+        d["paused"] = [{"name": "kv-larger", "note": "TIGRIS"}]
+        self.assertEqual(handoff.validate(d), [])
+
     def test_notes_are_marked_unchecked(self):
         self.assertIn(
             "(judgment calls, not checked):\nAJ asleep", handoff.render(good(), NOW)
@@ -826,6 +851,22 @@ class Cli(unittest.TestCase):
 
 
 MUTANTS = [
+    ("a missing section prints None", "a.get('section') or 'Top'", "a.get('section')"),
+    (
+        "the section's type is unchecked",
+        ' and isinstance(x.get("section", ""), str)',
+        "",
+    ),
+    (
+        "paused is unchecked",
+        "    if not isinstance(paused, list) or not all(",
+        "    if False and not all(",
+    ),
+    (
+        "a far week reset is printed",
+        'and EPOCH_MIN <= a["weekly_resets_at"] <= EPOCH_MAX',
+        "",
+    ),
     (
         "any writer is the orchestrator",
         '    if sid and sid == o.get("session"):',

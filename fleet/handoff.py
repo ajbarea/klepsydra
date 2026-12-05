@@ -277,7 +277,7 @@ def render(d: dict, now: float, cap: int | None = RENDER_MAX) -> str:
         )
     out += [
         "",
-        f"Next slots, cap.conf order ({stamp(d, 'next_slots', now)}): "
+        f"Next slots, cap.conf order, a guess from finish times ({stamp(d, 'next_slots', now)}): "
         + (", ".join(d["next_slots"][:12]) or "none"),
     ]
     paused = [x for x in d.get("paused") or [] if isinstance(x, dict)]

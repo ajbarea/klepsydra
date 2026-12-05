@@ -4714,7 +4714,8 @@ chmod +x "$work/bin/sc-handoff"
 ho() { FLEET_SYSTEMCTL="$work/bin/sc-handoff" FLEET_PS="$work/bin/ps" FLEET_NEEDS_YOU="$work/ho-needs.md" FLEET_CAP_CONF="$FLEET_STATE/cap.conf" FLEET_ACCOUNTS_JSON="$work/ho-accounts.json" FLEET_FINISHED="$work/ho-finished.tsv" FLEET_PAUSED="$work/ho-paused.tsv" bash "$here/handoff.sh" "$@"; } # ARGS
 hj() { jq -r "$1" "$FLEET_STATE/handoff.json"; } # JQ
 # needs-you.md as it is (12-05): bullets under the H1, then dated ## sections; a done line is no ask.
-printf '<!-- budget: 900 words -->\n# Needs you\n\nSoonest first.\n\n- 🔴 IAAI registration Tue 12-15\n\n## Today, Fri 12-04\n\n- 📋 SMORES Doodle\n\n## Coming up\n\n- ✅ Spring enrollment checked\n- 📋 Wed 12-09: tell Reznik\n\n## Waiting on others\n\n- **Dima:** picks the CEDAR topic\n' >"$work/ho-needs.md"
+# shellcheck disable=SC2016 # the backticks are a code fence in the fixture's text
+printf '<!-- budget: 900 words -->\n# Needs you\n\nSoonest first.\n\n- 🔴 IAAI registration Tue 12-15\n\n## Today, Fri 12-04\n\n- 📋 SMORES Doodle\n\n## Coming up\n\n- ✅ Spring enrollment checked\n- 📋 Wed 12-09: tell Reznik\n\n## Waiting on others\n\n- **Dima:** picks the CEDAR topic\n- 📋 ✅ done too\n* 📋 a star bullet <!-- schole:1:dropbox:2 -->\n  - 📋 an indented one\r\n\n```\n- not an ask: code\n```\n<!-- a comment\n- not an ask: commented out\n-->\n### Later\n\n- 📋 under a third-level heading\n' >"$work/ho-needs.md"
 # fleet accounts --json as it reads (12-05): every source's shape.
 cat >"$work/ho-accounts.json" <<'JSON'
 [{"source":"claude","dir":"/c","label":"Personal","five_hour_room":55,"weekly_room":19,"five_hour_resets_at":1796473200,"weekly_resets_at":1796666400},
@@ -4739,7 +4740,7 @@ check "#582: each worker's state: running, at a limit (its reset), gone" \
   "$(hj '[.workers[] | "\(.name)=\(.state)"] | join(" ")') | $(hj '.workers[1].note')" "kv-larger=running fix-304=limited gone-one=gone | resets 1:10pm"
 check "#582: next slots are cap.conf's order names after the last one running" "$(hj '.next_slots | join(" ")')" "heph-388b mermaid-ssr"
 check "#786: every needs-you line not done, with its heading (the real file's shape)" \
-  "$(hj '[.asks[] | "\(.section)=\(.text)"] | join("|")')" "Needs you=🔴 IAAI registration Tue 12-15|Today, Fri 12-04=📋 SMORES Doodle|Coming up=📋 Wed 12-09: tell Reznik|Waiting on others=**Dima:** picks the CEDAR topic"
+  "$(hj '[.asks[] | "\(.section)=\(.text)"] | join("|")')" "Needs you=🔴 IAAI registration Tue 12-15|Today, Fri 12-04=📋 SMORES Doodle|Coming up=📋 Wed 12-09: tell Reznik|Waiting on others=**Dima:** picks the CEDAR topic|Waiting on others=📋 a star bullet|Waiting on others=📋 an indented one|Later=📋 under a third-level heading"
 check "#786: capacity reads each source's own fields; unknown says so; the review cap is no capacity" \
   "$(FLEET_NOW=$noon ho --show | sed -n '/^Capacity/,/^$/p' | grep -c . ) $(FLEET_NOW=$noon ho --show | grep -c 'Google AI Pro: 5-hour room 100%, week room 4%') $(FLEET_NOW=$noon ho --show | grep -c '^- GitHub Copilot use (ajbarea): 200 AI credits used in 2026-12, allowance unknown$') $(FLEET_NOW=$noon ho --show | grep -c '^- /r: signed out: claude /login$') $(FLEET_NOW=$noon ho --show | grep -c 'None%\|review')" "7 1 1 1 0"
 check "#786: a state written outside any session says so, never \"the orchestrator\"" \
@@ -4760,6 +4761,23 @@ check "#788 review 1: with nothing running, the agent finished last marks the po
 printf 'kv-larger\tPAUSED 12-05 05:06: TIGRIS\t-\n' >>"$work/ho-paused.tsv"
 FLEET_NOW=$noon ho >/dev/null 2>&1
 check "#788 review 1: an agent paused and running again is running, not listed paused" "$(hj '[.paused[].name] | join(" ")')" "paused-one"
+: >"$work/ho-paused.tsv"
+# Parallel agents finish out of priority order: none of those finishes is a task queued again.
+printf 'order na\norder nb\norder kv-larger\norder nd\norder ne\n' >"$FLEET_STATE/cap.conf"
+printf '%%1\tna\t/x\ta\t/w\t/c\t2026-12-03T10:00:00-05:00\n%%2\tnb\t/x\tb\t/w\t/c\t2026-12-01T10:00:00-05:00\n%%3\tnd\t/x\td\t/w\t/c\t2026-12-02T10:00:00-05:00\n' >"$work/ho-finished.tsv"
+FLEET_NOW=$noon ho >/dev/null 2>&1
+check "#788 review 2: finishes out of priority order are all done; only the name never run is next" "$(hj '.next_slots | join(" ")')" "ne"
+# Two ordered agents run: the cut is the lower one, so a name finished between them is done.
+printf 'order na\norder kv-larger\norder nc\norder fix-304\norder ne\norder na\n' >"$FLEET_STATE/cap.conf"
+printf '%%1\tna\t/x\ta\t/w\t/c\t2026-12-03T10:00:00-05:00\n%%2\tnc\t/x\tc\t/w\t/c\t2026-11-27T10:00:00-05:00\n' >"$work/ho-finished.tsv"
+FLEET_NOW=$noon ho >/dev/null 2>&1
+check "#788 review 2: the cut is the last running agent; a name listed twice ranks by its first line" "$(hj '.next_slots | join(" ")')" "ne"
+printf 'order heph-388b\n' >"$FLEET_STATE/cap.conf"
+cp -- "$work/ho-needs.md" "$work/ho-needs-real.md"
+printf -- '- 📋 before any heading\n' >"$work/ho-needs.md"
+FLEET_NOW=$noon ho >/dev/null 2>&1
+check "#788 review 2: a line above every heading is filed under Top" "$(hj '[.asks[] | "\(.section)=\(.text)"] | join("|")')" "Top=📋 before any heading"
+cp -- "$work/ho-needs-real.md" "$work/ho-needs.md"
 printf 'order kv-larger\norder heph-388b\norder mermaid-ssr\n' >"$FLEET_STATE/cap.conf"
 : >"$work/ho-finished.tsv"; : >"$work/ho-paused.tsv"
 FLEET_NOW=$noon ho --note "AJ asleep." >/dev/null 2>&1

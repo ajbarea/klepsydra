@@ -91,15 +91,15 @@ watch_args() {
 }
 
 # The agents cap.conf's order (priority, highest first; a name listed twice
-# counts where it is listed last) would launch next: not running, not paused,
-# and not finished, where a finish counts only once no agent ordered above the
-# one running last (or, none running, the one finished last) has finished
-# later. So an old finish of a name queued again (cp42's of 11-27, behind
-# agents finished 12-04) reads as a task still to run, and a name added above
-# the running ones shows too. `fleet brief --refresh` rewrites every brief, so
-# a brief's time tells nothing.
+# ranks by its first line, as cap_ranks reads it) would launch next, a guess
+# from finish times: each not running, not paused and not finished. Up to the
+# cut (the last ordered agent running, or with none running the one finished
+# last) a finish means done. Below it, a finish older than every finish ordered
+# above it is an earlier task under a name queued again (cp42's of 11-27 under
+# agents finished from 12-01 on), so that name reads as still to run. A brief's
+# time tells nothing: `fleet brief --refresh` rewrites every brief.
 next_slots_json() {
-  local k a at t cut=-1 n=0 ref=0 last_t=0 last_name="" fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} pz=${FLEET_PAUSED:-$FLEET_STATE/paused.tsv}
+  local k a at t cut=-1 n=0 low=0 last_t=0 last_name="" fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} pz=${FLEET_PAUSED:-$FLEET_STATE/paused.tsv}
   local -A running=() paused=() pos=() done_at=()
   local -a order=()
   [[ ! -e $CAP_CONF || -r $CAP_CONF ]] && [[ ! -e $REGISTRY || -r $REGISTRY ]] || return 1
@@ -107,7 +107,7 @@ next_slots_json() {
   [[ -e $REGISTRY ]] && while IFS=$'\t' read -r _ a _; do [[ -n $a ]] && running[$a]=1; done <"$REGISTRY"
   [[ -e $pz ]] && while IFS=$'\t' read -r a _; do [[ -n $a ]] && paused[$a]=1; done <"$pz"
   while IFS=$'\t' read -r k a _; do
-    [[ $k == order && -n $a ]] || continue
+    [[ $k == order && -n $a && -z ${pos[$a]:-} ]] || continue
     pos[$a]=$n order+=("$a") n=$((n + 1))
   done < <(cap_conf)
   if [[ -e $fin ]]; then
@@ -118,20 +118,17 @@ next_slots_json() {
       (( t >= last_t )) && last_t=$t last_name=$a
     done <"$fin"
   fi
-  for ((k = 0; k < n; k++)); do
-    a=${order[k]}
-    [[ ${pos[$a]} == "$k" && -n ${running[$a]:-} ]] && cut=$k
-  done
+  for ((k = 0; k < n; k++)); do [[ -n ${running[${order[k]}]:-} ]] && cut=$k; done
   (( cut < 0 )) && [[ -n $last_name ]] && cut=${pos[$last_name]}
-  for ((k = 0; k <= cut; k++)); do
-    a=${order[k]}
-    [[ ${pos[$a]} == "$k" ]] && (( ${done_at[$a]:-0} > ref )) && ref=${done_at[$a]}
-  done
   for ((k = 0; k < n; k++)); do
     a=${order[k]}
-    [[ ${pos[$a]} == "$k" && -z ${running[$a]:-} && -z ${paused[$a]:-} ]] || continue
-    [[ -z ${done_at[$a]:-} ]] || (( k > cut && done_at[$a] < ref )) || continue
-    printf '%s\n' "$a"
+    t=${done_at[$a]:-}
+    # low: the oldest finish ordered above this name.
+    if [[ -z ${running[$a]:-} && -z ${paused[$a]:-} ]] &&
+      { [[ -z $t ]] || (( k > cut && low > 0 && t < low )); }; then
+      printf '%s\n' "$a"
+    fi
+    [[ -n $t ]] && (( low == 0 || t < low )) && low=$t
   done | jq -Rsc 'split("\n") | map(select(. != ""))'
 }
 
@@ -155,8 +152,10 @@ asks_json() {
   local f=${FLEET_NEEDS_YOU:-$FLEET_BRIEFING/needs-you.md}
   [[ -r $f ]] || return 1
   awk '{ sub(/\r$/, "") }
-    /^```/ { code = !code; next } code { next }
+    /^[[:space:]]*(```|~~~)/ { code = !code; next } code { next }
     { gsub(/<!--[^>]*-->/, "") }
+    cm { if (sub(/^.*-->/, "")) cm = 0; else next }
+    /<!--/ { sub(/<!--.*$/, ""); cm = 1 }
     /^#+ / { h = $0; sub(/^#+ +/, "", h); gsub(/\t/, " ", h); next }
     /^[[:space:]]*[-*] / { l = $0; sub(/^[[:space:]]*[-*] +/, "", l); gsub(/\t/, " ", l)
       if (l !~ /^(📋 )?✅/ && l ~ /[^[:space:]]/) print (h == "" ? "Top" : h) "\t" l }' "$f" |
@@ -179,7 +178,7 @@ capacity_json() {
     elif .source == "api" then {label: "API credit (\(.org // "?"))", five_hour_room: null, weekly_room: null,
       note: "unknown: the Console Billing page shows it"}
     else {label: (.label // .source // "?"), five_hour_room: null, weekly_room: null} end
-    | with_entries(select(.value != null and .value != "")) | .five_hour_room //= null | .weekly_room //= null]'
+    | with_entries(select(.value != null and .value != "")) | .label //= "?" | .five_hour_room //= null | .weekly_room //= null]'
 }
 
 # The newest cron-prompts-*.json and whether --resume added it (its sha in .cron-prompts-added).
