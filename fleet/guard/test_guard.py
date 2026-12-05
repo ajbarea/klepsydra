@@ -751,6 +751,7 @@ REFUSED += [
     ("pushd -n /tmp >/dev/null; echo x > f.txt", "ajsoftworks/klepsydra", "protected"),
     ("pushd -n ~/ajsoftworks/other >/dev/null; python3 -c \"open('../../../x.txt','w')\"", WT + "/fleet", "protected"),
     ("function f { cd ..; }; f; f; f; echo x > p.txt", WT, "protected"),
+    ("function f {\ncd ..\n}\nf; f; f; echo x > p.txt", WT, "protected"),  # the body's cd on its own line
     ("for i in 1 2 3; { cd ..; }; echo x > p.txt", WT, "protected"),
     ("time -p cd ../../..; echo x > p.txt", WT, "protected"),
     ("command cd ../../..; echo x > p.txt", WT, "protected"),
