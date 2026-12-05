@@ -4926,13 +4926,24 @@ rm -f -- "$FLEET_STATE/handoff.json" "$FLEET_STATE/orchestrator."* "$FLEET_STATE
 
 echo "the view follows the orchestrator (#773, #775)"
 : >"$FLEET_LOG"
+vo=$(pane vold "$rot_idle"); vn=$(pane vnew "$rot_idle"); settle
+t select-window -t "$vo"
+check "#773: with no client attached, the session's own view moves to the new pane, counted as one" \
+  "$(t list-clients -F x | grep -c .) $(view_follow "$vo" "$vn" test) $(t display -p -t fleet: '#{pane_id}') $(jq -r 'select(.event == "fleet.view.moved") | .client' "$FLEET_LOG")" "0 1 $vn none"
+t select-window -t "$vo"; : >"$FLEET_LOG"
+vx=$(t new-session -d -P -F '#{pane_id}' -s v773 'sleep 600')
+check "#773: with no client, a successor in another session is no move: the old session still shows the old pane" \
+  "$(view_follow "$vo" "$vx" test) $(t display -p -t fleet: '#{pane_id}') $(jq -c 'select(.event == "fleet.view.moved")' "$FLEET_LOG" | grep -c .)" "0 $vo 0"
+t kill-session -t v773
+: >"$FLEET_LOG"
 # A client attached to the fleet's session, as AJ's terminal is (read-only, as he attaches).
 script -qfc "tmux -L $FLEET_SOCK attach -r -t fleet" /dev/null >/dev/null 2>&1 &
 vcl=$!
 for _ in $(seq 50); do [[ -n $(t list-clients -F '#{client_name}') ]] && break; sleep 0.1; done
 vc=$(t list-clients -F '#{client_name}' | head -n 1)
-client_pane() { t display-message -p -c "$vc" '#{pane_id}'; }
-vo=$(pane vold "$rot_idle"); vn=$(pane vnew "$rot_idle"); settle
+# The pane that client shows, read from list-clients: display-message -c falls back to
+# another client's view when the client is gone, which would pass every check vacuously.
+client_pane() { t list-clients -F '#{client_name} #{pane_id}' | awk -v c="$vc" '$1 == c { print $2 }'; }
 t select-window -t "$vo"
 check "#773: the client shows the old orchestrator before the move" "$(client_pane)" "$vo"
 moved=$(view_follow "$vo" "$vn" test)
@@ -4943,6 +4954,11 @@ vw=$(pane vwork "$rot_idle"); settle
 t select-window -t "$vw"
 check "#773: a client watching another pane is left where it is" "$(view_follow "$vo" "$vn" test) $(client_pane) $(jq -c 'select(.event == "fleet.view.moved")' "$FLEET_LOG" | grep -c .)" "0 $vw 0"
 t kill-window -t "$vw"
+t select-window -t "$vo"
+vx=$(t new-session -d -P -F '#{pane_id}' -s v773 'sleep 600')
+check "#773: a successor in another session takes the client there (switch-client)" "$(view_follow "$vo" "$vx" test) $(client_pane)" "1 $vx"
+# Back to the fleet session first: a session killed under its client detaches it.
+t switch-client -c "$vc" -t "$vo"; t kill-session -t v773
 # The resume service's move, with the client on the old orchestrator: it watches the new one after.
 cat >"$work/launch-v773.sh" <<EOF
 #!/usr/bin/env bash

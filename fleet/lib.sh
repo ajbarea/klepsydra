@@ -2046,7 +2046,12 @@ view_follow() { # OLD NEW WHY
   local old=$1 new=$2 why=${3:-} ow c cp cw now n=0 session=0
   [[ $old =~ ^%[0-9]+$ && $new =~ ^%[0-9]+$ && $old != "$new" ]] || { echo 0; return 0; }
   ow=$(t display-message -p -t "$old" '#{window_id}' 2>/dev/null)
-  if in_view "$old" && t select-window -t "$new" 2>/dev/null; then session=1; fi
+  # The session's own view counts only when NEW is in OLD's session: selected in
+  # another session, OLD's still shows OLD.
+  if in_view "$old" && t select-window -t "$new" 2>/dev/null &&
+    [[ $(t display-message -p -t "$old" '#{session_id}' 2>/dev/null) == "$(t display-message -p -t "$new" '#{session_id}' 2>/dev/null)" ]]; then
+    session=1
+  fi
   while IFS=$'\t' read -r c cp cw; do
     [[ -n $c ]] || continue
     [[ $cp == "$old" || ( -n $ow && $cw == "$ow" ) || ( $session == 1 && $cp == "$new" ) ]] || continue
