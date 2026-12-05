@@ -1769,7 +1769,7 @@ me=$(id -u)
 export FLEET_GUARD_MANAGED="$work/guard-m" FLEET_GUARD_LIB="$work/guard-l" FLEET_GUARD_OWNER="$me" FLEET_GUARD_ABOVE_OWNER="$me"
 mkdir -p "$FLEET_GUARD_MANAGED" "$FLEET_GUARD_LIB"; chmod 755 "$FLEET_GUARD_MANAGED" "$FLEET_GUARD_LIB"
 install -m 644 "$root/fleet/guard/50-fleet-guard.json" "$FLEET_GUARD_MANAGED/"
-install -m 755 "$root/fleet/guard/fleet-guard.sh" "$root/fleet/guard/fleet_guard.py" "$FLEET_GUARD_LIB/"
+install -m 755 "$root/fleet/guard/fleet-guard.sh" "$root/fleet/guard/fleet_guard.py" "$root/fleet/guard/shellpath.py" "$FLEET_GUARD_LIB/"
 out=$(DOC_UP=http DOC_SERVE="https://desk.tail1.ts.net (tailnet only)" doctor); code=$?
 # Which rows are not ok, not how many are: a new check that passes here breaks no case.
 notok() { grep -v '^ok ' | cut -d: -f1 | paste -sd'|'; }
@@ -1825,6 +1825,12 @@ check "#244: a hook copy older than the checkout fails, and only it is named" \
   "$(doctor | grep '^FAIL installed copies')" "FAIL installed copies: make install-fleet: differ from $(tilde "$root"): klepsydra-fleet.sh"
 cp "$root/hooks/klepsydra-fleet.sh" "$FLEET_HOOK_DIR/klepsydra-fleet.sh"
 check "#709: the fleet guard installed, owned and current is ok" "$(doctor | grep -c '^ok   fleet guard: installed, root-owned')" "1"
+mv "$FLEET_GUARD_LIB/shellpath.py" "$work/shellpath.away"
+check "#776: a guard that imports shellpath.py, installed without it, fails: the hook cannot start" "$(doctor | grep -c "^FAIL fleet guard: the managed settings entry is installed but .*shellpath.py is missing: the hook cannot start")" "1"
+cp "$FLEET_GUARD_LIB/fleet_guard.py" "$work/guard-new.py"; printf 'x = 1\n' >"$FLEET_GUARD_LIB/fleet_guard.py"
+check "#776: an install from before the module (its guard imports none) is stale, not broken" "$(doctor | grep '^warn fleet guard')" \
+  "warn fleet guard: the installed copy differs from $(tilde "$root"): fleet_guard.py shellpath.py: rerun the root install in docs/fleet-guard.md"
+mv "$work/guard-new.py" "$FLEET_GUARD_LIB/fleet_guard.py"; mv "$work/shellpath.away" "$FLEET_GUARD_LIB/shellpath.py"
 # The bytecode cache the root install writes (#726 review 21-23): the hook loads it.
 gpyc="$FLEET_GUARD_LIB/__pycache__/fleet_guard.$(/usr/bin/python3 -I -S -c 'import sys; print(sys.implementation.cache_tag)').pyc"
 gcache() { rm -rf -- "${FLEET_GUARD_LIB:?}/__pycache__"; (umask 022; /usr/bin/python3 -I -m compileall -f -q --invalidation-mode "$1" "$FLEET_GUARD_LIB"); }

@@ -943,16 +943,20 @@ guard_check() {
   local caches=() c tag unbound=""
   [[ -e $lib/__pycache__ || -L $lib/__pycache__ ]] && caches+=("cachedir:__pycache__")
   tag=$(/usr/bin/python3 -I -S -c 'import sys; print(sys.implementation.cache_tag)' 2>/dev/null)
-  c=__pycache__/fleet_guard.$tag.pyc
-  [[ -n $tag && ( -e $lib/$c || -L $lib/$c ) ]] && caches+=("cache:$c")
-  for f in "managed:50-fleet-guard.json" "lib:fleet-guard.sh" "lib:fleet_guard.py" "${caches[@]}"; do
+  for c in fleet_guard shellpath; do # each module the hook imports
+    [[ -n $tag && ( -e $lib/__pycache__/$c.$tag.pyc || -L $lib/__pycache__/$c.$tag.pyc ) ]] && caches+=("cache:__pycache__/$c.$tag.pyc")
+  done
+  for f in "managed:50-fleet-guard.json" "lib:fleet-guard.sh" "lib:fleet_guard.py" "lib:shellpath.py" "${caches[@]}"; do
     src=$root/fleet/guard/${f#*:}
     if [[ ${f%%:*} == managed ]]; then dst=$managed/${f#*:}; else dst=$lib/${f#*:}; fi
     if [[ ${f%%:*} == cachedir ]]; then
       [[ -d $dst || -L $dst ]] || { loose+="$dst "; continue; }
     elif [[ ${f%%:*} == cache ]]; then
       [[ -f $dst || -L $dst ]] || { loose+="$dst "; continue; }
-      [[ -L $dst ]] || pyc_code "$dst" "$lib/fleet_guard.py" || unbound+="$dst "
+      c=${dst##*/}
+      [[ -L $dst ]] || pyc_code "$dst" "$lib/${c%%.*}.py" || unbound+="$dst "
+    elif [[ ! -f $dst && $f == lib:shellpath.py ]] && ! grep -qs shellpath -- "$lib/fleet_guard.py"; then
+      stale+="${dst##*/} "; continue # an install from before #776: its guard imports none, so it runs
     elif [[ ! -f $dst ]]; then missing+="$dst "; continue; fi
     # The file and every folder above it up to /: a writable one anywhere lets a
     # session rename the guard away and put its own in place.

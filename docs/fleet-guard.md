@@ -38,20 +38,25 @@ get past this check".
 
 ## How it reads a command
 
-It does not model bash. It splits the command wherever bash could start a
-command, and reads every quoted string, heredoc body and comment as code
+It reads the command as text and runs nothing. It splits it wherever bash could
+start a command, and reads every quoted string, heredoc body and comment as code
 unless bash certainly treats it as text: an argument of a program that runs
 nothing, such as `grep`, `git commit -m` or `gh pr create --body`. A command it
-cannot split is read as code throughout. Relative paths follow each `cd` in
-order and the variables the command sets; a folder named at run time may be the
-main checkout. In another language's code (`python3 -c`, `node -e`, a heredoc an
-interpreter reads), the commands a process start runs are read as commands, and
+cannot split is read as code throughout. A path resolves where bash stands at
+that point (`shellpath.py`): after each earlier `cd`, inside a `( )` or `$(...)`
+only until it closes, and for inline interpreter code, from its shell's folder.
+`2>&1`, `>&-` and `<&3` name no file. A write in a folder known only at run time
+is refused with the absolute path to use. Each refusal names the cwd it assumed
+and the path it resolved, and is logged as `fleet.guard.refused` in `fleet.log`.
+In another language's code (`python3 -c`, `node -e`, a heredoc an interpreter
+reads), the commands a process start runs are read as commands, and
 code that does more than read is checked against the protected paths its
 strings name. The needs-you check runs at every level a shell runs.
 
 `make test-guard` runs generated commands in a sandboxed bash and fails when bash
-ran something the guard let through, and flips each guard condition in turn to
-require a red case.
+ran something the guard let through, checks each write's path against the file
+bash wrote (`test_paths.py`), and flips each guard condition in turn to require
+a red case.
 
 The guard holds the commands agents write to do a job. A command dressed up to
 get past it (a word spliced from a file's text or an encoding, a script written
@@ -74,10 +79,10 @@ The guard's files are root-owned, so a change to them reaches the machine only
 through this install. From Windows PowerShell:
 
 ```powershell
-$env:WSLENV=''; C:\Windows\System32\wsl.exe -u root -e /usr/bin/env -i PATH=/usr/bin:/bin /bin/bash --noprofile --norc -euc 'cd /; umask 022; src=/home/ajbar/ajsoftworks/klepsydra/fleet/guard; t=$(mktemp -d); cp -P $src/fleet-guard.sh $src/fleet_guard.py $src/50-fleet-guard.json $t/; for f in $t/*; do [ -f $f ] && [ ! -L $f ] || { echo not a plain file: $f; exit 1; }; done; install -d -m 0755 -o root -g root /usr/local/lib/fleet-guard /etc/claude-code /etc/claude-code/managed-settings.d; install -m 0644 -o root -g root $t/fleet-guard.sh $t/fleet_guard.py /usr/local/lib/fleet-guard/; install -m 0644 -o root -g root $t/50-fleet-guard.json /etc/claude-code/managed-settings.d/; rm -r $t; /usr/bin/python3 -I -m compileall -f -q --invalidation-mode checked-hash /usr/local/lib/fleet-guard; ls -lR /usr/local/lib/fleet-guard /etc/claude-code/managed-settings.d'
+$env:WSLENV=''; C:\Windows\System32\wsl.exe -u root -e /usr/bin/env -i PATH=/usr/bin:/bin /bin/bash --noprofile --norc -euc 'cd /; umask 022; src=/home/ajbar/ajsoftworks/klepsydra/fleet/guard; t=$(mktemp -d); cp -P $src/fleet-guard.sh $src/fleet_guard.py $src/shellpath.py $src/50-fleet-guard.json $t/; for f in $t/*; do [ -f $f ] && [ ! -L $f ] || { echo not a plain file: $f; exit 1; }; done; install -d -m 0755 -o root -g root /usr/local/lib/fleet-guard /etc/claude-code /etc/claude-code/managed-settings.d; install -m 0644 -o root -g root $t/fleet-guard.sh $t/fleet_guard.py $t/shellpath.py /usr/local/lib/fleet-guard/; install -m 0644 -o root -g root $t/50-fleet-guard.json /etc/claude-code/managed-settings.d/; rm -r $t; /usr/bin/python3 -I -m compileall -f -q --invalidation-mode checked-hash /usr/local/lib/fleet-guard; ls -lR /usr/local/lib/fleet-guard /etc/claude-code/managed-settings.d'
 ```
 
-It copies three files from the main checkout, the managed entry into the
+It copies four files from the main checkout, the managed entry into the
 drop-in folder so a later managed file merges beside it, and writes the
 check's bytecode cache, which halves each call. Sessions
 pick the hook up at their next start. The check needs Python 3.11 or newer at

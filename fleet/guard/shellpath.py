@@ -1,0 +1,908 @@
+"""shellpath.py: where the paths in a bash command land (#776).
+
+One rule: a path resolves against the folder bash stands in at that point of
+the command: after each earlier cd, pushd or popd in the same command list,
+inside a ( ) subshell or a $(...) from the folder its shell stood in, and never
+past the subshell's close. `[n]>&digit`, `>&-` and `<&digit` copy or close a
+descriptor and name no file (POSIX Shell Command Language 2.7.5, 2.7.6).
+
+Self-contained (the standard library only), so every guard can share it: the
+fleet guard imports it, and techne#520 moves it into phylax. It reads a command
+as text and runs nothing. Where it cannot know a folder (a cd to $(...), to a
+variable set outside the command, inside a loop), it says UNKNOWN_DIR, and the
+caller decides; where bash may stand in one of several folders (a cd after an
+if or a ||), it lists each.
+
+    segs, ok = lex(cmd)
+    w = walk(segs, [cwd], home)
+    w.where[id(seg)]          # the folders SEG may run in
+    locate(cmd, cwd, home)    # each command's folders and the files its redirects write
+
+fleet/guard/test_differential.py runs generated commands in bash and checks
+every write path this resolves against the file bash wrote.
+"""
+
+import itertools
+import os
+import pwd
+import re
+
+_IDS = itertools.count(1)  # scope and group ids: unique across every Lexer
+FD_WORD = re.compile(r"[0-9]+-?|-")  # after >& or <&: a descriptor (2, 2-) or a close (-)
+CDS = ("cd", "pushd", "popd")
+UNKNOWN_DIR = "/:unknown-folder:"  # a folder named by something the reader cannot resolve
+TEMP_DIR = "/tmp/:new-temp-folder:"  # what $(mktemp -d) makes
+MAX_DIRS = 64  # folders a command may stand in before the walk gives up (too_many)
+
+KEYWORDS = {
+    "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "in", "case",
+    "esac", "function", "select", "time", "!", "{", "}", "]]", "coproc",
+}  # fmt: skip
+# Wrapper options that take the next word as their value (env -u NAME).
+WRAPPER_VALUED = {"-u", "--unset", "-C", "--chdir", "-s", "--signal", "-k", "--kill-after", "-n", "--adjustment", "--with", "-p", "--python", "-f", "--format", "-o", "--output"}
+# Words that run the next word as the program (timeout 5 python3 ...).
+WRAPPERS = {"builtin", "flock", "sudo", "doas", "unbuffer", "xvfb-run", "timeout", "env", "nice", "ionice", "nohup", "setsid", "stdbuf", "command", "exec", "time", "chrt", "taskset", "uv", "uvx"}
+# Options that run a program in another folder, per program.
+CHDIR_OPTS = {
+    "env": ("-C", "--chdir"), "make": ("-C", "--directory"), "uv": ("--directory", "--project"),
+    "uvx": ("--directory",), "npm": ("--prefix", "-C"), "pnpm": ("-C", "--dir"), "yarn": ("--cwd",),
+    "cargo": ("-C",), "just": ("-d", "--working-directory"),
+}  # fmt: skip
+
+SUBST = "$\x01"
+ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=")
+
+
+class Seg:
+    """One simple command: its words (quotes removed), the inner text of its
+    quoted parts, its heredoc bodies, its redirect targets, and where a
+    command substitution that made it sits (parent segment, word index)."""
+
+    def __init__(self, parent=None, scope=0, groups=()):
+        self.words, self.strings, self.bodies, self.redirs = [], [], [], []
+        self.dups = []  # [n]>&digit, >&-, <&digit: a descriptor copied or closed, never a file
+        self.subst_words = set()  # indexes of words holding a substitution
+        self.glob_words = set()  # indexes of words with an unquoted * ? [ or {
+        self.parent = parent
+        self.paren = 0  # inside ( ): its cd moves no later command
+        self.scope = scope  # the command list it is in: the whole command, a $(...), a <(...)
+        self.groups = groups  # the ( ) subshells it is inside, outermost first
+        self.after_group = False  # it starts where a ( ) subshell closes (not a case pattern's ))
+        self.sep = ""  # the operator before it: "", ";", "\n", "&&", "||", "|", "&", "(", ")"
+        self.before_c = None  # the folders before a git -C
+        self.pattern = False  # a case pattern
+        self.piped = False  # in a pipeline or backgrounded: a subshell too
+        self.herestring = -1  # the index of a <<< word: the command reads it on stdin
+
+
+class Lexer:
+    """Splits a command into Segs wherever bash could start a command. ok is
+    False when the text ends inside a quote, substitution or heredoc."""
+
+    def __init__(self, s):
+        self.s, self.segs, self.ok = s, [], True
+
+    def run(self):
+        i = self.parse(0, None, None)
+        while i < len(self.s):  # a stray ")" at the top: go on after it
+            i = self.parse(i + 1, None, None)
+        return self.segs
+
+    def parse(self, i, close, parent):
+        s, n = self.s, len(self.s)
+        scope = next(_IDS)
+        st = {"seg": Seg(parent, scope), "word": [], "has": False, "redir": None, "groups": []}
+        self.segs.append(st["seg"])
+        pending = []  # heredocs: [delim, strip_tabs, quoted, seg]
+        st["depth"] = 0
+
+        def endword():
+            if st["has"]:
+                w = "".join(st["word"])
+                if st["redir"] is not None:
+                    op = st["redir"]
+                    if op in ("<<", "<<-"):
+                        pending.append([w, op == "<<-", st["quoted"], st["seg"]])
+                    elif op in (">&", "<&") and FD_WORD.fullmatch(w):
+                        st["seg"].dups.append((op, w))  # POSIX 2.7.5, 2.7.6: no file
+                    else:
+                        st["seg"].redirs.append((op, w))
+                    st["redir"] = None
+                else:
+                    if not st["quoted"] and st["seg"].words[:1] == ["case"] and len(st["seg"].words) == 2 and w == "in":
+                        st["case"] = "pattern"  # case WORD in: patterns until a )
+                    if not st["quoted"] and w == "esac":
+                        st["case"] = None
+                    if st.get("subst"):
+                        st["seg"].subst_words.add(len(st["seg"].words))
+                    if st.get("glob"):
+                        st["seg"].glob_words.add(len(st["seg"].words))
+                    st["seg"].words.append(w)
+            st["word"], st["has"], st["quoted"], st["subst"], st["glob"] = [], False, False, False, False
+
+        def endseg(op):
+            endword()
+            st["seg"] = Seg(parent, scope, tuple(st["groups"]))
+            st["seg"].paren, st["seg"].sep = st["depth"], op
+            self.segs.append(st["seg"])
+
+        def here():  # (segment, index) of the word being built
+            return (st["seg"], -1 if st["redir"] is not None else len(st["seg"].words))
+
+        st["quoted"] = st["subst"] = False
+        while i < n:
+            c = s[i]
+            if c in " \t":
+                endword()
+                i += 1
+            elif c == "\n":
+                endseg("\n")
+                i = self.heredocs(i + 1, pending)
+                pending = []
+            elif c == "#" and not st["has"]:
+                while i < n and s[i] != "\n":
+                    i += 1
+            elif c == "\\":
+                if i + 1 < n and s[i + 1] == "\n":
+                    i += 2
+                else:
+                    st["word"].append(s[i + 1] if i + 1 < n else "")
+                    st["has"] = st["quoted"] = True
+                    i += 2
+            elif c == "'":
+                j = s.find("'", i + 1)
+                if j < 0:
+                    self.ok = False
+                    j = n
+                st["word"].append(s[i + 1 : j])
+                st["seg"].strings.append(s[i + 1 : j])
+                st["has"] = st["quoted"] = True
+                i = j + 1
+            elif c == '"':
+                i = self.dquote(i + 1, st, here)
+            elif c == "`":
+                i = self.backtick(i + 1, here())
+                st["word"].append(SUBST)
+                st["has"] = st["subst"] = True
+            elif c == "$" and s.startswith("$((", i) and self.arith_end(i + 3) is not None:
+                j = self.arith_end(i + 3)
+                self.expansions(s[i + 3 : j], here())
+                st["word"].append("0")  # a number
+                st["has"] = True
+                i = j + 2
+            elif c == "$" and i + 1 < n and s[i + 1] == "(":
+                i = self.parse(i + 2, ")", here())
+                st["word"].append(SUBST)
+                st["has"] = st["subst"] = True
+            elif c == "$" and i + 1 < n and s[i + 1] == "{":
+                i = self.brace(i + 2, st, here)
+            elif c == "$" and i + 1 < n and s[i + 1] == "'":
+                i = self.ansi(i + 2, st)
+            elif c == "$" and i + 1 < n and s[i + 1] == '"':
+                i = self.dquote(i + 2, st, here)
+            elif c in "<>" and i + 1 < n and s[i + 1] == "(":
+                endword()
+                i = self.parse(i + 2, ")", (st["seg"], -1))
+            elif c in "<>" or (c == "&" and i + 1 < n and s[i + 1] == ">"):
+                w = "".join(st["word"])
+                if st["has"] and not (w.isdigit() and not st["quoted"]) and not re.fullmatch(r"\{[A-Za-z_]\w*\}", w):
+                    endword()
+                st["word"], st["has"] = [], False
+                m = re.match(r"<<<|<<-|<<|<>|<&|>>|>&|>\||&>>|&>|<|>", s[i:])
+                op = m.group(0)
+                i += len(op)
+                if op == "<<<":
+                    st["seg"].herestring = len(st["seg"].words)
+                    continue  # the next word is a here-string: an ordinary word
+                st["redir"] = op
+            elif c in ";|&":
+                op = s[i : i + 2] if s[i : i + 2] in ("&&", "||", ";;", "|&") else c
+                if op == "|" and st.get("case") == "pattern":
+                    endword()  # a | between case patterns is no pipe
+                    i += 1
+                    continue
+                if op == ";;" and st.get("case"):
+                    st["case"] = "pattern"  # the next case pattern
+                prev = st["seg"]
+                endseg(op)
+                if op in ("|", "|&", "&"):
+                    prev.piped = True
+                    st["seg"].piped = op != "&"
+                i += len(op)
+            elif c == "(":
+                st["depth"] += 1
+                st["groups"].append(next(_IDS))
+                endseg("(")
+                i += 1
+            elif c == ")" and st.get("case") == "pattern":
+                st["seg"].pattern = True  # a case pattern, not a command
+                st["case"] = "body"
+                endseg(")")
+                i += 1
+            elif c == ")":
+                if close == ")" and st["depth"] == 0:
+                    endseg(")")
+                    self.heredocs_unclosed(pending)
+                    return i + 1
+                st["depth"] -= 1 if st["depth"] else 0
+                if st["groups"]:
+                    st["groups"].pop()
+                endseg(")")
+                st["seg"].after_group = True
+                i += 1
+            else:
+                st["word"].append(c)
+                st["has"] = True
+                st["glob"] = st.get("glob") or c in "*?[{"
+                i += 1
+        endword()
+        if close is not None or st["redir"] is not None:
+            self.ok = False
+        self.heredocs_unclosed(pending)
+        return i
+
+    def arith_end(self, i):
+        """Where the $(( )) opened before I closes (the index of its "))"), or
+        None when the text is a $( ( ) ) subshell instead."""
+        s, depth = self.s, 0
+        while i < len(s):
+            c = s[i]
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                if depth == 0:
+                    return i if s.startswith("))", i) else None
+                depth -= 1
+            elif c in "'\"`;&|\n":
+                return None  # quotes or a command separator: not arithmetic
+            i += 1
+        return None
+
+    def heredocs_unclosed(self, pending):
+        if pending:  # a heredoc whose body never started: bash reads it from what follows
+            self.ok = False
+
+    def heredocs(self, i, pending):
+        s, n = self.s, len(self.s)
+        for delim, strip, quoted, seg in pending:
+            body = []
+            while True:
+                if i >= n:
+                    break  # bash takes the rest as the body, with a warning
+                j = s.find("\n", i)
+                j = n if j < 0 else j
+                line = s[i:j]
+                i = j + 1
+                if (line.lstrip("\t") if strip else line) == delim:
+                    break
+                body.append(line)
+            text = "\n".join(body)
+            if not quoted:
+                self.expansions(text, (seg, -1))
+                text = unescape_dq(text)  # what a shell reading the body gets
+            seg.bodies.append(text)
+        return min(i, n)
+
+    def expansions(self, text, where):
+        """The command substitutions in TEXT, which bash expands (an unquoted
+        heredoc's body, a ${...} word): each becomes segments."""
+        sub = Lexer(text)
+        k, m = 0, len(text)
+        while k < m:
+            c = text[k]
+            if c == "\\":
+                k += 2
+            elif c == "$" and k + 1 < m and text[k + 1] == "(":
+                k = sub.parse(k + 2, ")", where)
+            elif c == "`":
+                k = sub.backtick(k + 1, where)
+            else:
+                k += 1
+        self.segs.extend(sub.segs)
+        self.ok = self.ok and sub.ok
+
+    def dquote(self, i, st, here):
+        s, n = self.s, len(self.s)
+        k0 = len(st["word"])
+        while i < n and s[i] != '"':
+            c = s[i]
+            if c == "\\" and i + 1 < n:
+                if s[i + 1] != "\n":
+                    st["word"].append(s[i + 1] if s[i + 1] in '$`"\\' else s[i : i + 2])
+                i += 2
+            elif c == "$" and i + 1 < n and s[i + 1] == "(":
+                i = self.parse(i + 2, ")", here())
+                st["word"].append(SUBST)
+                st["subst"] = True
+            elif c == "$" and i + 1 < n and s[i + 1] == "{":
+                i = self.brace(i + 2, st, here)
+            elif c == "`":
+                i = self.backtick(i + 1, here())
+                st["word"].append(SUBST)
+                st["subst"] = True
+            else:
+                st["word"].append(c)
+                i += 1
+        if i >= n:
+            self.ok = False
+        # The string's value, as a command reading it would get it.
+        st["seg"].strings.append("".join(st["word"][k0:]))
+        st["has"] = st["quoted"] = True
+        return i + 1
+
+    def brace(self, i, st, here):
+        """${...}: kept in the word as written; substitutions inside it run."""
+        s, n = self.s, len(self.s)
+        depth, j = 1, i
+        while j < n and depth:
+            if s[j] == "\\":
+                j += 2
+                continue
+            if s[j] == "{":
+                depth += 1
+            elif s[j] == "}":
+                depth -= 1
+            j += 1
+        if depth:
+            self.ok = False
+        inner = s[i : j - 1] if not depth else s[i:]
+        st["word"].append("${" + inner + "}")
+        st["has"] = True
+        self.expansions(inner, here())
+        # A default value can be text that becomes a word: read it as a command too.
+        m = re.match(r"^[A-Za-z_0-9#!@*?$-]+(?::?[-=+?])(.*)$", inner, re.S)
+        if m:
+            sub = Lexer(m.group(1))
+            sub.run()
+            for seg in sub.segs:
+                seg.parent = seg.parent or here()
+            self.segs.extend(sub.segs)
+        return j
+
+    def ansi(self, i, st):
+        s, n = self.s, len(self.s)
+        j = i
+        while j < n and s[j] != "'":
+            j += 2 if s[j] == "\\" else 1
+        if j >= n:
+            self.ok = False
+        raw = s[i:j]
+        text = decode_ansi(raw)
+        if text is None:
+            text, self.ok = raw, False
+        st["word"].append(text)
+        st["seg"].strings.append(text)
+        st["has"] = st["quoted"] = True
+        return j + 1
+
+    def backtick(self, i, where):
+        s, n = self.s, len(self.s)
+        j, inner = i, []
+        while j < n and s[j] != "`":
+            if s[j] == "\\" and j + 1 < n and s[j + 1] in "`$\\":
+                inner.append(s[j + 1])
+                j += 2
+            else:
+                inner.append(s[j])
+                j += 1
+        if j >= n:
+            self.ok = False
+        sub = Lexer("".join(inner))
+        sub.parse(0, None, where)
+        self.segs.extend(sub.segs)
+        self.ok = self.ok and sub.ok
+        return j + 1
+
+
+def unescape_dq(text):
+    r"""TEXT as bash passes on a double-quoted string or an unquoted heredoc's
+    body: \` \$ \\ (and \" in quotes) lose the backslash, \<newline> joins."""
+    return re.sub(r'\\([$`"\\\n])', lambda m: "" if m.group(1) == "\n" else m.group(1), text)
+
+
+def decode_ansi(raw):
+    """The text of a $'...' body, or None when an escape cannot be decoded."""
+    try:
+        return re.sub(r"\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c.|.)", _ansi_escape, raw, flags=re.S)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _ansi_escape(m):
+    e = m.group(1)
+    simple = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b",
+              "f": "\f", "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}  # fmt: skip
+    if e[0] in "xuU" and len(e) > 1:
+        return chr(int(e[1:], 16))
+    if e[0] in "01234567":
+        return chr(int(e, 8) & 0xFF)
+    if e[0] == "c" and len(e) == 2:
+        return chr(ord(e[1]) & 0x1F)
+    return simple.get(e, "\\" + e)
+
+
+def base(w):
+    return os.path.basename(w.rstrip("/")) if "/" in w else w
+
+
+
+
+def program_index(words):
+    """The index of a segment's program: past keywords and assignments."""
+    if words[:1] and words[0] in ("for", "select", "case"):
+        return len(words)  # a word list or a case word: no program
+    i = 0
+    while i < len(words) and (words[i] in KEYWORDS or ASSIGN.match(words[i])):
+        i += 1
+    return i
+
+
+def subst_words(segs, seg, idx):
+    """The words of the $(...) at word IDX of SEG."""
+    return [w for sg in segs if sg.parent is not None and sg.parent[0] is seg and sg.parent[1] == idx for w in sg.words]
+
+
+def toplevel(folder):
+    """The top of the git checkout or worktree FOLDER stands in."""
+    d = folder
+    while d not in ("/", "") and d != UNKNOWN_DIR:
+        if os.path.lexists(os.path.join(d, ".git")):
+            return d
+        d = os.path.dirname(d)
+    return UNKNOWN_DIR
+
+
+def chdir_targets(words, pi, ei):
+    """The folders the options of a segment's programs move it to, in order:
+    each wrapper's (env -C) and the program's own (make -C, uv --directory)."""
+    out = []
+    owner = None
+    for i in range(pi, len(words)):
+        w = words[i]
+        if base(w) in CHDIR_OPTS and (i == pi or i == ei or (i < ei and base(words[i]) in WRAPPERS)):
+            owner = base(w)
+            continue
+        if owner is None:
+            continue
+        opts = CHDIR_OPTS[owner]
+        if w in opts and i + 1 < len(words):
+            out.append(words[i + 1])
+        else:
+            for o in opts:
+                if w.startswith(o + "=") or (len(o) == 2 and w.startswith(o) and len(w) > 2 and not w.startswith("--")):
+                    out.append(w.split("=", 1)[1] if "=" in w else w[2:])
+    return out
+
+
+def resolve_dir(base_dir, target):
+    """The folder TARGET names from BASE_DIR, or UNKNOWN_DIR when it is built at
+    run time ($d from a loop, $(...), xargs's {}, a glob): one resolver for cd,
+    pushd, env -C, make -C and git -C."""
+    if target.startswith("/") and re.fullmatch(r"[^${}*?\[`]+", target) and SUBST not in target:
+        return os.path.normpath(target)  # an absolute folder: the base does not matter
+    if base_dir == UNKNOWN_DIR or not re.fullmatch(r"[^${}*?\[`]+", target) or SUBST in target:
+        return UNKNOWN_DIR
+    return os.path.normpath(os.path.join(base_dir, target))
+
+
+def effective_index(words, pi):
+    """The index of the program a wrapper runs (timeout 5 python3 x -> 2), or
+    the segment's own."""
+    i = pi
+    while i < len(words) and (
+        base(words[i]) in WRAPPERS
+        or words[i].startswith("-")
+        or re.fullmatch(r"[0-9]+(\.[0-9]+)?[smhd]?", words[i])
+        or ASSIGN.match(words[i])
+        or (words[i] == "run" and i > pi and base(words[i - 1]) in ("uv", "poetry", "pipenv", "pdm", "hatch", "rye"))
+    ):
+        flock = base(words[i]) == "flock"
+        i += 2 if words[i] in WRAPPER_VALUED else 1
+        if flock:  # flock [OPTIONS] LOCKFILE COMMAND: skip to the lock file, past it
+            while i < len(words) and words[i].startswith("-"):
+                i += 1
+            i += 1
+    return i if i < len(words) else pi
+
+
+
+
+def expand_home(w, home, env=None):
+    """W with ~, ~user, $HOME and the variables ENV knows expanded. ~ stays the
+    real home even after a HOME= in the command: unset, local, readonly, read
+    and printf -v can each leave or restore it unseen (verify round of #787)."""
+    if w == "~" or w.startswith("~/"):
+        w = home + w[1:]
+    else:
+        m = re.match(r"^~([a-z_][a-z0-9_-]*)(/.*)?$", w)
+        if m:
+            try:
+                w = pwd.getpwnam(m.group(1)).pw_dir + (m.group(2) or "")
+            except KeyError:
+                pass
+    known = {"HOME": home, **(env or {})}
+
+    def sub(m):
+        name = m.group(1) or m.group(2)
+        return known[name] if name in known else m.group(0)
+
+    return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::[?][^}]*)?\}|\$([A-Za-z_][A-Za-z0-9_]*)", sub, w)
+
+
+def lex(cmd):
+    """(the simple commands of CMD that do something, whether it lexed whole)."""
+    lx = Lexer(cmd)
+    return keep(lx.run()), lx.ok
+
+
+def keep(segs):
+    """SEGS without case patterns and empty commands. A command left out may
+    carry the operator that ends an && chain or bends the line (the ; before
+    a ( ), the newline before a case): each kept one holds, per level it
+    stands in, the operators of the commands left out there since the last
+    kept one (dropped: {groups prefix: (operator, ...)}), which walk reads."""
+    out, pend = [], {}
+    for s in segs:
+        top = s.scope if s.parent is not None else None
+        if (s.words or s.redirs or s.bodies) and not s.pattern:
+            s.dropped = {}
+            for k in range(len(s.groups) + 1):
+                seps = pend.pop((top, s.groups[:k]), ())
+                if seps:
+                    s.dropped[s.groups[:k]] = seps
+            out.append(s)
+        else:
+            pend[(top, s.groups)] = pend.get((top, s.groups), ()) + (s.sep,)
+    return out
+
+
+class _Scope:
+    """Where one command list stands: the whole command, a ( ) subshell, a
+    $(...). A subshell starts from a copy of its parent's state (its folders,
+    variables, OLDPWD and directory stack) and hands nothing back: its cd and
+    its variables end at its close."""
+
+    __slots__ = ("cur", "env", "unsure", "filled", "seen", "moved", "moved_chain", "physical", "straight", "chain_from", "chain_via", "chained", "chain", "body", "head")
+
+    def __init__(self, cur, env, unsure, filled, seen, moved=False):
+        self.cur, self.env, self.unsure = list(cur), dict(env), set(unsure)
+        self.filled = filled  # NAME -> the words of the $(...) that filled it
+        self.seen = list(seen)  # every folder this shell has stood in: OLDPWD and the pushd stack
+        self.moved = moved  # a cd surely ran here: OLDPWD is one of seen (a failed cd sets none)
+        self.moved_chain = None  # the && chain of a sure cd: a cd - later in it ran after that cd
+        self.physical = False  # set -P / set -o physical: every cd resolves links
+        self.straight = True  # no if, loop, ||, pipeline or function yet: a cd surely moves what follows
+        self.chain_from, self.chained = self.cur, False  # the folders before this && chain; a cd in it
+        self.chain_via = []  # the folders a cd in the chain left: where the chain stops if a later cd fails
+        self.chain = next(_IDS)  # this && chain: a folder made in it is sure only in it
+        self.body = []  # the loop and brace bodies open here: "loop", "fn", "brace"
+        self.head = ""  # the last command's first word: for/select before a { body
+
+    def fork(self, cur=None):
+        sc = _Scope(self.cur if cur is None else cur, self.env, self.unsure, dict(self.filled), self.seen, self.moved)
+        sc.physical = self.physical
+        return sc
+
+
+class Walk:
+    """What walk() found. where: id(seg) -> the folders it may run in (after
+    its own env -C or make -C); shell: id(seg) -> the folders its shell stands
+    in; env_at: id(seg) -> the variables the command knows there; anywhere: the
+    commands that may run after any later move (function bodies, trap); notes: (rule,
+    reason) for the caller to refuse (a return to an earlier call's folder); seen: every
+    folder the top-level shell may have been in; oldpwd: every folder $OLDPWD
+    or ~- may name (UNKNOWN_DIR while an earlier call's may still be it);
+    maybe: NAME -> the literal values a variable the walk lost track of may
+    hold (set after a bend, a for loop's words); too_many: past MAX_DIRS."""
+
+    def __init__(self):
+        self.where, self.shell, self.env_at, self.seen, self.notes, self.too_many = {}, {}, {}, [], [], False
+        self.anywhere = {}  # id -> folders, for commands that may run later wherever their shell then stands: function bodies, traps
+        self.trail = []  # the folders each command, in order, starts in
+
+        self.env, self.oldpwd, self.maybe = {}, [], {}
+
+    def cap(self, folders):
+        out = list(dict.fromkeys(folders))
+        if len(out) > MAX_DIRS:
+            self.too_many = True
+        return out[:MAX_DIRS]
+
+
+def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
+    """The folders each of SEGS may stand in, following cd, pushd and popd in
+    order. START: where the command starts; ENV: variables an outer command
+    set; FILLED: NAME -> the words of the $(...) that filled it (read and
+    added to; a subshell's own end at its close). HOOK(seg, pi, folders,
+    env), when given, may return the folders a program acts on instead (git
+    -C). GIT_SUB(rest): git's subcommand (by default the first word).
+
+    While a command list is a straight line (commands joined by ; or a
+    newline, or an && chain), a cd to a folder that exists moves what
+    follows, and NAME=value sets NAME; a folder the command makes counts only
+    in the && chain that made it (mkdir X && cd X: a failed mkdir stops the
+    chain). After the first bend (an if, loop, function, ||, pipeline or
+    background) nothing is sure: a cd adds its target to the folders
+    possible, and a variable set there is unknown from then on. A relative cd
+    in a loop or a function body may run any number of times: the folder is
+    unknown. A ( ) subshell or a $(...) starts straight from where its shell
+    stood and changes nothing after its close."""
+    res = Walk()
+    filled = {} if filled is None else filled
+    git_sub = git_sub or git_sub_simple
+    top = _Scope(start, env or {}, (), filled, start)
+    scopes, of_seg = {}, {}
+    made = {}  # folder this command makes -> (scope, && chain) that made it
+
+    def scope_of(s, groups):
+        key = (s.scope if s.parent is not None else None, groups)
+        if key == (None, ()):
+            return top
+        if key not in scopes:
+            if groups:
+                scopes[key] = scope_of(s, groups[:-1]).fork()
+            elif id(s.parent[0]) in res.shell:
+                scopes[key] = of_seg[id(s.parent[0])].fork(res.shell[id(s.parent[0])])
+            else:  # its command was dropped (a case word): from that command's own shell, past its operator
+                psc = scope_of(s.parent[0], s.parent[0].groups)
+                ends(psc, (s.parent[0].sep,))
+                scopes[key] = psc.fork()
+        return scopes[key]
+
+    def ends(sc, seps):
+        """The operators SEPS before a command in SC: one that ends the line
+        ends the && chain (after a cd in it, either folder); one that forks or
+        branches bends it."""
+        if any(x in ("", ";", "\n", "(") for x in seps):
+            if sc.chained:
+                sc.cur = res.cap(sc.chain_from + sc.chain_via + sc.cur)
+            sc.chain_from, sc.chain_via, sc.chained, sc.chain = sc.cur, [], False, next(_IDS)
+        if any(x in ("||", "|", "|&", "&") for x in seps):
+            sc.straight = False
+
+    for s in segs:
+        # Operators of commands left out (lex): at each level, before its scope
+        # forks a subshell or goes on.
+        for level, seps in sorted(getattr(s, "dropped", {}).items(), key=lambda kv: len(kv[0])):
+            ends(scope_of(s, level), seps)
+        sc = scope_of(s, s.groups)
+        of_seg[id(s)] = sc
+        w, pi = s.words, program_index(s.words)
+        ends(sc, (s.sep,) if s.sep in ("", ";", "\n", "(") else ())
+        res.trail.append(list(sc.cur))
+        # A case body follows a pattern's ); the redirect of a ( ) group stands
+        # where the group does, as one command of its list.
+        bent = s.piped or s.sep in ("||", "|", "&") or (s.sep == ")" and not s.after_group)
+        bent = bent or (w[:1] and (w[0] in KEYWORDS or w[0].endswith("()")))
+        sc.straight = sc.straight and not bent
+        # Loop and function bodies by their leading keywords: do ... done,
+        # NAME() { ... } (the { just after the empty ( )), { ... }.
+        for k, x in enumerate(w[:pi]):
+            if x == "do":
+                sc.body.append("loop")
+            elif x == "{":
+                sc.body.append("fn" if k == 0 and s.after_group else "loop" if k == 0 and sc.head in ("for", "select") else "brace")
+            elif x in ("done", "}") and sc.body:
+                sc.body.pop()
+        if "function" in w[:pi] and "{" in w:
+            sc.body.append("fn")  # function NAME { ...: its body runs whenever it is called
+        if w[:1] in (["for"], ["select"]) and len(w) > 2 and w[2] == "in":
+            vals = w[3:]
+            if vals and not any(SUBST in v or re.search(r"[$*?\[{`]", v) for v in vals):
+                res.maybe.setdefault(w[1], []).extend(expand_home(v, home, sc.env) for v in vals)
+        sc.head = w[0] if w else ""
+        if "fn" in sc.body or (pi < len(w) and base(w[pi]) == "trap"):
+            # from its definition on (a loop runs it again from its top: all of it)
+            res.anywhere[id(s)] = 0 if "loop" in sc.body else len(res.trail) - 1
+        cur = sc.cur
+        res.where[id(s)] = res.shell[id(s)] = cur
+        s.before_c = cur  # before a git -C: the caller applies -C itself
+        assigns = [x for x in w if ASSIGN.match(x)] if pi >= len(w) or (pi < len(w) and base(w[pi]) in ("export", "declare", "local", "readonly", "typeset")) else []
+        for x in assigns:
+            m = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\+?=(.*)", x, re.S)
+            if not m:
+                continue
+            name = m.group(1)
+            if sc.straight and name not in sc.unsure and SUBST not in x and "+=" not in x[: m.end(1) + 2]:
+                if s.sep == "&&":  # an earlier step may fail and leave the old value: it is possible too
+                    res.maybe.setdefault(name, []).append(sc.env.get(name, home if name == "HOME" else ""))
+                sc.env[name] = expand_home(m.group(2), home, sc.env)
+            elif SUBST in x and name not in sc.unsure and "+=" not in x[: m.end(1) + 2]:
+                # NAME=$(...): its value is that command's output; keep the
+                # substitution's words to judge NAME by where it is run.
+                idx = w.index(x)
+                inner = [sg for sg in segs if sg.parent is not None and sg.parent[0] is s and sg.parent[1] == idx]
+                sc.filled[name] = [wd for sg in inner for wd in sg.words]
+                if sc.filled[name][:1] == ["mktemp"]:
+                    sc.env[name] = TEMP_DIR  # a new temp folder: no checkout's
+                sc.env.pop(name, None)
+            else:
+                if SUBST not in x and "+=" not in x[: m.end(1) + 2]:
+                    res.maybe.setdefault(name, []).append(expand_home(m.group(2), home, sc.env))
+                if name in sc.env:
+                    res.maybe.setdefault(name, []).append(sc.env[name])
+                sc.env.pop(name, None)
+                sc.unsure.add(name)
+        res.env_at[id(s)] = dict(sc.env)
+        if pi >= len(w):
+            continue
+        p = base(w[pi])
+        ei = effective_index(w, pi)
+        # A folder-changing option (env -C, make -C, uv --directory, npm --prefix)
+        # runs the program in that folder: each replaces the last.
+        here_cur = cur
+        for d in chdir_targets(w, pi, ei):
+            here_cur = res.cap([resolve_dir(b, expand_home(d, home, sc.env)) for b in here_cur])
+        if here_cur is not cur:
+            res.where[id(s)] = s.before_c = here_cur
+        ci = pi  # where the cd stands: its own program, or behind wrappers, options or builtin
+        for j in range(pi, len(w)):
+            if w[j] in CDS:
+                ci, p = j, w[j]
+                break
+            if not (w[j].startswith("-") or base(w[j]) in WRAPPERS or w[j] == "builtin" or ASSIGN.match(w[j]) or re.fullmatch(r"[0-9.]+[smhd]?", w[j])):
+                break
+        cd_word = re.compile(r"(^|[\s;&|(`])(cd|pushd|popd)(\s|$|;)")
+        evals = "eval" in (p, base(w[ei]))  # eval, or behind builtin, command and other wrappers
+        if p not in CDS and any(cd_word.search(unescape_dq(x).replace("\\", "")) for x in w[pi + 1 :]) and (evals or "function" in w[:pi]):
+            sc.cur = res.cap(cur + [UNKNOWN_DIR])  # a cd the walk cannot place: eval's text, a body
+            sc.seen = res.cap(sc.seen + [UNKNOWN_DIR])
+        if p == "set" and any(x == "-P" or x == "physical" or re.fullmatch(r"-[a-zA-Z]*P[a-zA-Z]*", x) for x in w[pi + 1 :]):
+            sc.physical = True
+        if p in CDS:
+            rest = w[ci + 1 :]
+            arg = next((x for x in rest if not x.startswith("-") or x == "-"), None)
+            physical = sc.physical or p == "cd" and any(re.fullmatch(r"-[LPe@]*P[LPe@]*", x) for x in rest[: rest.index(arg) if arg in rest else len(rest)])
+            # popd, cd -, pushd alone (a swap) and pushd/popd +N or -N return
+            # to a folder from OLDPWD or the stack.
+            back = p == "popd" or arg in ("-", "~-", "$OLDPWD", "${OLDPWD}") or (p == "pushd" and (arg is None or any(re.fullmatch(r"[+-][0-9]+", x) for x in rest)))
+            stack_only = p == "pushd" and "-n" in rest[: rest.index(arg) if arg in rest else len(rest)]
+            cdpath = None
+            known = sc.moved or (sc.moved_chain == sc.chain and sc.straight)
+            if back and sc.seen == list(start):
+                # No cd yet in this shell: it returns to a folder an earlier call
+                # left, whatever runs after it (a function, a trap). Refused, as before.
+                res.notes.append((
+                    "protected",
+                    f"`{' '.join([p] + rest[:1])}` returns to a folder an earlier call left, which the guard cannot "
+                    "see. cd to the folder by its absolute path.",
+                ))
+            if back:
+                # OLDPWD or the stack: any folder this shell was in, a value the
+                # command set, or, before a cd surely ran, the one an earlier call left.
+                targets = list(sc.seen) + ([] if known else [UNKNOWN_DIR])
+                if "OLDPWD" in sc.env:
+                    targets.append(literal_dir(sc.env["OLDPWD"]))
+                if "OLDPWD" in sc.unsure:
+                    targets.append(UNKNOWN_DIR)
+            elif arg is None:
+                # cd alone goes to $HOME as the command set it (relative too), or,
+                # set on a branch, to a folder the reader cannot know.
+                vals = ([sc.env["HOME"]] if "HOME" in sc.env else []) + [v for v in res.maybe.get("HOME", []) if v]
+                # The real home stays possible too: unset, local, readonly, read
+                # and printf -v can each leave or restore it unseen.
+                targets = [home]
+                if "HOME" in sc.unsure and not vals:
+                    targets.append(UNKNOWN_DIR)
+                elif vals:
+                    targets += [d for v in dict.fromkeys(vals) for d in logical_cd(cur, v)]
+                    if any(not v.startswith("/") for v in vals) and any(k in ("loop", "fn") for k in sc.body):
+                        targets.append(UNKNOWN_DIR)  # a relative $HOME, again and again
+            else:
+                t = expand_home(arg, home, sc.env)
+                inner = subst_words(segs, s, w.index(arg)) if SUBST in arg else sc.filled.get((re.fullmatch(r"\$\{?(\w+)\}?", t) or [None, None])[1], None)
+                if inner is not None and inner[:1] == ["mktemp"]:
+                    targets = [TEMP_DIR]  # a new temp folder: no checkout's
+                elif inner is not None and inner[:3] == ["git", "rev-parse", "--show-toplevel"]:
+                    targets = [toplevel(b) for b in cur]
+                elif physical:  # cd -P: links resolved before .. (the kernel's reading)
+                    targets = [UNKNOWN_DIR if b == UNKNOWN_DIR or not re.fullmatch(r"[^${}*?\[`]+", t) or SUBST in t else os.path.realpath(os.path.join(b, t)) for b in cur]
+                else:
+                    # cd -L reads .. as text; when that folder does not exist,
+                    # bash tries the physical path (a link resolved before ..).
+                    targets = logical_cd(cur, t)
+                cdpath = [x.split("=", 1)[1] for x in w[:pi] if x.startswith("CDPATH=")] + ([sc.env["CDPATH"]] if "CDPATH" in sc.env else [])
+                if cdpath and not t.startswith("/"):
+                    # cd searches CDPATH first: any of its folders may hold the target.
+                    targets += [os.path.normpath(os.path.join(expand_home(d, home, sc.env), t)) for c in cdpath for d in c.split(":") if d]
+                    cdpath = True
+                if not t.startswith("/") and any(k in ("loop", "fn") for k in sc.body):
+                    targets.append(UNKNOWN_DIR)  # run again and again, a relative cd goes on moving
+            if back and any(k in ("loop", "fn") for k in sc.body):
+                targets.append(UNKNOWN_DIR)
+            sure = sc.straight and not (arg not in (None, "-") and cdpath is True) and s.sep in ("", ";", "\n", "&&", "(") and not back
+            mine = (id(sc), sc.chain)
+            if stack_only:  # pushd -n: the stack changes, the folder does not
+                sc.seen = res.cap(sc.seen + targets)
+            elif sure and "$" not in "".join(targets) and all(os.path.isdir(t) or made.get(t) == mine and s.sep == "&&" or t == TEMP_DIR for t in targets):
+                if s.sep == "&&":
+                    sc.chain_via = res.cap(sc.chain_via + cur)
+                sc.cur = targets
+                sc.chained = sc.chained or s.sep == "&&"
+                # OLDPWD is surely this shell's own only after a cd that surely
+                # ran: one that starts its line (after &&, an earlier step may fail).
+                sc.moved = sc.moved or s.sep in ("", ";", "\n", "(")
+                sc.moved_chain = sc.chain
+            else:
+                sc.cur = cur + targets
+            sc.cur = res.cap(sc.cur)
+            sc.seen = res.cap(sc.seen + sc.cur)
+        elif p == "mkdir" or (p == "git" and git_sub(w[pi + 1 :]) in ("worktree", "clone")):
+            # Folders this command makes: a later cd into one, in the same &&
+            # chain, moves what follows.
+            ops = [x for x in w[pi + 1 :] if not x.startswith("-") and x not in ("worktree", "add", "clone")]
+            if p == "git" and ops:
+                ops = ops[-1:] if git_sub(w[pi + 1 :]) == "clone" else ops[:1]
+            for x in ops:
+                for b in cur:
+                    made[os.path.normpath(os.path.join(b, expand_home(x, home, sc.env)))] = (id(sc), sc.chain)
+        if hook is not None:
+            got = hook(s, pi, here_cur, sc.env)
+            if got is not None:
+                res.where[id(s)] = got
+    res.seen, res.env = top.seen, top.env
+    scs = [top, *scopes.values()]
+    ends_at = [d for x in scs for d in x.cur]
+    for sid, start in list(res.anywhere.items()):
+        # every folder any shell here may stand in from the definition on, and
+        # where each shell ends (a trap on EXIT): a function is inherited by
+        # subshells and runs where it is called, never before it is defined
+        res.anywhere[sid] = res.cap([d for t in res.trail[start:] for d in t] + ends_at)
+    res.oldpwd = res.cap([d for x in scs for d in x.seen] + ([] if top.moved else [UNKNOWN_DIR])
+                         + [literal_dir(x.env["OLDPWD"]) for x in scs if "OLDPWD" in x.env]
+                         + ([UNKNOWN_DIR] if any("OLDPWD" in x.unsure for x in scs) or "OLDPWD" in res.maybe else []))
+    return res
+
+
+def logical_cd(cur, t):
+    """Where cd T goes from each of CUR: .. read as text (cd -L), or, when that
+    folder does not exist, the physical path (a link resolved before ..), as
+    bash falls back."""
+    targets = [resolve_dir(b, t) for b in cur]
+    if ".." in t.split("/"):
+        targets = [os.path.realpath(os.path.join(b, t)) if d != UNKNOWN_DIR and not os.path.isdir(d) else d for b, d in zip(cur, targets)]
+    return targets
+
+
+def literal_dir(v):
+    """A folder a command set by value (OLDPWD=...): a literal absolute path as
+    written, anything else a folder the reader cannot know."""
+    if v.startswith("/") and re.fullmatch(r"[^${}*?\[`]+", v) and SUBST not in v:
+        return logical_cd(["/"], v)[0]  # with bash's physical fallback through a link
+    return UNKNOWN_DIR
+
+
+def git_sub_simple(rest):
+    """git's subcommand when no global option comes first (the walk's mkdir
+    rule only), else None."""
+    return rest[0] if rest and not rest[0].startswith("-") else None
+
+
+def resolve(word, folders, home, env=None):
+    """The absolute paths WORD names from each of FOLDERS (~, $HOME, $PWD and
+    ENV's variables expanded; no glob). A folder the walk could not know
+    gives a path under UNKNOWN_DIR."""
+    x = expand_home(word, home, env)
+    m = re.match(r"^(\$\{?PWD\}?|~\+)(/.*)?$", x)
+    if m:
+        return [os.path.normpath(b + (m.group(2) or "")) for b in folders]
+    if x.startswith("/"):
+        return [os.path.normpath(x)]
+    return [UNKNOWN_DIR + "/" + x if b == UNKNOWN_DIR else os.path.normpath(os.path.join(b, x)) for b in folders]
+
+
+def locate(cmd, cwd, home, env=None):
+    """Each simple command of CMD that runs (substitutions included), as
+    {"words", "folders", "writes", "dups"}: the folders it may run in, the
+    absolute paths its > and >> redirects write, and the descriptors it copies
+    or closes. None when CMD does not lex whole."""
+    segs, ok = lex(cmd)
+    if not ok:
+        return None
+    w = walk(segs, [cwd], home, env)
+    out = []
+    for s in segs:
+        folders = w.shell[id(s)]
+        writes = [p for op, t in s.redirs if ">" in op for p in resolve(t, folders, home, w.env_at.get(id(s), w.env))]
+        out.append({"words": s.words, "folders": w.where[id(s)], "writes": writes, "dups": list(s.dups)})
+    return out

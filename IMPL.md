@@ -1,7 +1,35 @@
 # IMPL: klepsydra main
 
-No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
-start from that file in the branch's worktree.
+## In flight: fix/guard-paths-776 (#776; PR #787; links #765 case 1, #775 guard part)
+Slice: the guard resolves every path where bash would. NOT merged: review rounds 1-4 each found
+misses (r2-r4 partly from the previous round's fix); r4's are fixed in 16716e3. Verify round 1
+(headless, 12-05) found r4 regressions: ~ followed a HOME= the command set, so unset/local/
+readonly/read/printf -v let writes through (main refused), and bodies were judged only from their
+own shell's folders (r3 had every folder). Narrowed, not patched: ~ is always the real home again
+(as main), cd alone keeps the real home as a candidate, bodies/traps use own + every folder reached;
+9 rows red on 5a2af11, 4 mutants. Deferred (main misses too): HOME=X; ... ~/path follows the real
+home only; HOME=$PWD. Verify round 2: safety clean; one over-refusal from r4 (a body/trap
+after the checkout was left still refused): bodies now judged from their definition on (trail)
+plus where shells end; loop defs from the start. Verify round 3 on ed05725: CLEAN.
+CI fix (no guard logic): shellcheck SC1087/SC2088/SC2016 in delegate.sh and test_delegate.sh (braces;
+literal ~/$HOME spellings get targeted disables); two mutants that only random cases killed got rows
+(a cd after && may not run; inline code's .. from a run-time folder).
+Parallel mutants share one home (a per-mutant home, tried in 7a20fcd and reverted, let 5 mutants
+survive: their cases lean on state the base run leaves); the 4 KB log check finds its own line by a
+random marker instead of reading fleet.log's last line (another worker's refusal; it survived at random).
+Done: shellpath.py (lexer, keep(), walk with per-scope OLDPWD/stack/env, && chain memory, loop and
+function bodies, links, HOME/OLDPWD the command sets, oldpwd/maybe/anywhere exports, locate());
+main's outright refusal of a return before any cd restored; guard: inline code from its shell's
+folder, options no paths, redirects in the shell's folder, writes under an unknown folder refused
+however spelled, refusal cwd/path + fleet.guard.refused log; fast path widened; delegate root
+spellings incl. the caller's --dir; install copies shellpath.py (docs, doctor). Tests:
+test_paths.py (table 4481 + generated, entry superset), ~70 new mutants.
+Next: green CI, merge; needs-you install line (the
+fleet-briefing recipe must copy shellpath.py: review/fleet-guard-root-install.md); delete
+friction.md's 12-05 athena HEPH line.
+Verify: python3 -I fleet/guard/test_paths.py 99999 SEED (GUARD_PATHS_GENERATED=3000);
+test_guard.py; make test-guard (over 8 min: run test_all.sh's lines one per call; --mutate
+needs GUARD_MUTANT_ONLY or CI).
 
 ## In flight: #773 + #775 view events (branch feat/view-773, PR #789 open, NOT merged)
 - Slice: `view_follow OLD NEW WHY` (fleet/lib.sh) moves every client off OLD onto NEW; select-window
