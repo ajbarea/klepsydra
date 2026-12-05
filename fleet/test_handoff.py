@@ -248,8 +248,12 @@ class Render(unittest.TestCase):
             }
         ]
         self.assertIn(
-            "- Copilot: 5-hour room unknown, week room unknown; 200 used",
+            "- Copilot: 200 used",
             handoff.render(d, NOW),
+        )
+        d["capacity"] = [{"label": "agy", "five_hour_room": 100, "weekly_room": None}]
+        self.assertIn(
+            "- agy: 5-hour room 100%, week room unknown", handoff.render(d, NOW)
         )
 
     def test_notes_are_marked_unchecked(self):
@@ -294,19 +298,11 @@ class Cli(unittest.TestCase):
 
     def test_check_refuses_what_render_cannot_print(self):
         f = self.dir / "handoff.json"
-        far = [
-            {
-                "label": "x",
-                "five_hour_room": 1,
-                "weekly_room": 1,
-                "weekly_resets_at": 1e20,
-            }
-        ]
         for bad in (
             {"next_slots": [1]},
             {"written_at": 10**15},
             {"asks": [None]},
-            {"capacity": far},
+            {"watcher": {"unit": "active", "panes": [1]}},
         ):
             f.write_text(json.dumps({**good(), **bad}))
             self.assertEqual(self.run_("check", str(f)).returncode, 1, bad)

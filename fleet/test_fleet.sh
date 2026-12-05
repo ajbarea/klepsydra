@@ -4722,6 +4722,7 @@ cat >"$work/ho-accounts.json" <<'JSON'
  {"source":"reading","account":"copilot-primary","label":"GitHub Copilot (ajbarea)","windows":{"ai_credits":80},"resets_at":{"ai_credits":1798761600}},
  {"source":"copilot","user":"ajbarea","month":"2026-12","unit":"AI credits","used":200,"in_plan":200,"room_pct":null},
  {"source":"api","org":"LDQIS","credit":{"unknown":"x"},"spend":{"unknown":"y"}},
+ {"source":"claude","dir":"/r","logged_in":false,"hint":"claude /login"},
  {"source":"review","count":1,"cap":10,"refuse":false}]
 JSON
 : >"$work/ho-finished.tsv"; : >"$work/ho-paused.tsv"
@@ -4740,17 +4741,25 @@ check "#582: next slots are cap.conf's order names after the last one running" "
 check "#786: every needs-you line not done, with its heading (the real file's shape)" \
   "$(hj '[.asks[] | "\(.section)=\(.text)"] | join("|")')" "Needs you=🔴 IAAI registration Tue 12-15|Today, Fri 12-04=📋 SMORES Doodle|Coming up=📋 Wed 12-09: tell Reznik|Waiting on others=**Dima:** picks the CEDAR topic"
 check "#786: capacity reads each source's own fields; unknown says so; the review cap is no capacity" \
-  "$(FLEET_NOW=$noon ho --show | sed -n '/^Capacity/,/^$/p' | grep -c . ) $(FLEET_NOW=$noon ho --show | grep -c 'Google AI Pro: 5-hour room 100%, week room 4%') $(FLEET_NOW=$noon ho --show | grep -c '200 AI credits used in 2026-12, allowance unknown') $(FLEET_NOW=$noon ho --show | grep -c 'None%\|review')" "6 1 1 0"
-check "#786: a state a worker wrote says so, never \"the orchestrator\"" \
+  "$(FLEET_NOW=$noon ho --show | sed -n '/^Capacity/,/^$/p' | grep -c . ) $(FLEET_NOW=$noon ho --show | grep -c 'Google AI Pro: 5-hour room 100%, week room 4%') $(FLEET_NOW=$noon ho --show | grep -c '^- GitHub Copilot use (ajbarea): 200 AI credits used in 2026-12, allowance unknown$') $(FLEET_NOW=$noon ho --show | grep -c '^- /r: signed out: claude /login$') $(FLEET_NOW=$noon ho --show | grep -c 'None%\|review')" "7 1 1 1 0"
+check "#786: a state written outside any session says so, never \"the orchestrator\"" \
   "$(FLEET_NOW=$noon ho --show | head -n 1 | grep -c 'by a command outside any session\( in pane %[0-9]*\)\?\.$')" "1"
 # The queue as it was 12-05: done names, the one running, one finished long ago with its brief refreshed, one paused.
 printf 'order done-a\norder kv-larger\norder cp42\norder paused-one\norder heph-388b\n' >"$FLEET_STATE/cap.conf"
 printf '%%0\tcp42\t/x\tcp\t/w\t/c\t2026-11-27T17:21:47-05:00\n%%1\tdone-a\t/x\tda\t/w\t/c\t2026-12-04T01:34:27-05:00\n' >"$work/ho-finished.tsv"
 printf 'paused-one\tPAUSED 12-05 05:06: TIGRIS jobs until 18:10\t-\n' >"$work/ho-paused.tsv"
-touch "$FLEET_STATE/task-cp42.src" "$FLEET_STATE/task-done-a.src"
 FLEET_NOW=$noon ho >/dev/null 2>&1
-check "#786: next slots follow the queue past the agent running now; a paused one is listed apart" \
+check "#786: next slots: an old finish behind newer ones is a task still to run; a paused one is listed apart" \
   "$(hj '.next_slots | join(" ")') | $(hj '[.paused[].name] | join(" ")') | $(FLEET_NOW=$noon ho --show | grep -c '^- paused: paused-one (PAUSED 12-05 05:06: TIGRIS jobs until 18:10)')" "cp42 heph-388b | paused-one | 1"
+printf 'order urgent-new\norder done-a\norder kv-larger\norder cp42\norder paused-one\norder heph-388b\n' >"$FLEET_STATE/cap.conf"
+FLEET_NOW=$noon ho >/dev/null 2>&1
+check "#788 review 1: cap.conf is a priority list: a name added above the running agent shows first" "$(hj '.next_slots | join(" ")')" "urgent-new cp42 heph-388b"
+: >"$work/ho-noreg.tsv"
+REGISTRY="$work/ho-noreg.tsv" FLEET_NOW=$noon ho >/dev/null 2>&1
+check "#788 review 1: with nothing running, the agent finished last marks the point; one not run since shows" "$(hj '.next_slots | join(" ")')" "urgent-new kv-larger cp42 heph-388b"
+printf 'kv-larger\tPAUSED 12-05 05:06: TIGRIS\t-\n' >>"$work/ho-paused.tsv"
+FLEET_NOW=$noon ho >/dev/null 2>&1
+check "#788 review 1: an agent paused and running again is running, not listed paused" "$(hj '[.paused[].name] | join(" ")')" "paused-one"
 printf 'order kv-larger\norder heph-388b\norder mermaid-ssr\n' >"$FLEET_STATE/cap.conf"
 : >"$work/ho-finished.tsv"; : >"$work/ho-paused.tsv"
 FLEET_NOW=$noon ho --note "AJ asleep." >/dev/null 2>&1

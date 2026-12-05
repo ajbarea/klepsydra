@@ -131,9 +131,18 @@ def validate(d: object) -> list[str]:
         for i, x in enumerate(d["asks"])
         if not (
             isinstance(x, str)
-            or (isinstance(x, dict) and isinstance(x.get("text"), str))
+            or (
+                isinstance(x, dict)
+                and isinstance(x.get("text"), str)
+                and isinstance(x.get("section", ""), str)
+            )
         )
     ]
+    paused = d.get("paused", [])
+    if not isinstance(paused, list) or not all(
+        isinstance(x, dict) and isinstance(x.get("name"), str) for x in paused
+    ):
+        errs.append("field paused is not a list of {name, note}")
     if not isinstance(d["watcher"].get("panes", []), list):
         errs.append("field watcher.panes is not a list")
     if len(d["notes"]) > NOTES_MAX:
@@ -190,6 +199,21 @@ def writer(by: dict, o: dict) -> str:
         if sid
         else "a command outside any session"
     )
+
+
+def room_line(a: dict) -> str:
+    """One account's room: its windows when it has any, else only what is known."""
+    note = f"{one_line(a['note'], 100)}" if a.get("note") else ""
+    five, week = a.get("five_hour_room"), a.get("weekly_room")
+    if five is None and week is None and note:
+        return f"- {a.get('label')}: {note}"
+    line = f"- {a.get('label')}: 5-hour room {pct(five)}, week room {pct(week)}"
+    if (
+        isinstance(a.get("weekly_resets_at"), (int, float))
+        and EPOCH_MIN <= a["weekly_resets_at"] <= EPOCH_MAX
+    ):
+        line += f", week resets {dt.datetime.fromtimestamp(a['weekly_resets_at']).strftime('%a %m-%d %H:%M')}"
+    return line + (f"; {note}" if note else "")
 
 
 def render(d: dict, now: float, cap: int | None = RENDER_MAX) -> str:
@@ -262,32 +286,25 @@ def render(d: dict, now: float, cap: int | None = RENDER_MAX) -> str:
         for x in paused[:8]
     ]
     out += ["", f"Capacity ({stamp(d, 'capacity', now)}):"]
-    out += [
-        f"- {a.get('label')}: 5-hour room {pct(a.get('five_hour_room'))}, week room {pct(a.get('weekly_room'))}"
-        + (
-            f", week resets {dt.datetime.fromtimestamp(a['weekly_resets_at']).strftime('%a %m-%d %H:%M')}"
-            if isinstance(a.get("weekly_resets_at"), (int, float))
-            else ""
-        )
-        + (f"; {one_line(a['note'], 100)}" if a.get("note") else "")
-        for a in d["capacity"][:8]
-    ] or ["- unread"]
-    asks = d["asks"]
-    out += ["", f"AJ's needs-you lines, {len(asks)} ({stamp(d, 'asks', now)}):"]
-    out += [
-        f"- {a.get('section')}: {one_line(a.get('text'), 140)}"
-        if isinstance(a, dict)
-        else f"- {one_line(a, 140)}"
-        for a in (asks if cap is None else asks[:ASKS_SHOWN])
-    ] or ["- none"]
-    if cap is not None and len(asks) > ASKS_SHOWN:
-        out.append(f"- … {len(asks) - ASKS_SHOWN} more in needs-you.md")
+    out += [room_line(a) for a in d["capacity"][:8]] or ["- unread"]
+    # Notes before the asks: past the cap the cut takes the end, and an ask
+    # dropped there is still in needs-you.md, a judgment call is nowhere else.
     if d["notes"].strip():
         out += [
             "",
             f"Notes from {by.get('face') or 'the last orchestrator'} (judgment calls, not checked):",
             d["notes"].strip(),
         ]
+    asks = d["asks"]
+    out += ["", f"AJ's needs-you lines, {len(asks)} ({stamp(d, 'asks', now)}):"]
+    out += [
+        f"- {a.get('section') or 'Top'}: {one_line(a.get('text'), 140)}"
+        if isinstance(a, dict)
+        else f"- {one_line(a, 140)}"
+        for a in (asks if cap is None else asks[:ASKS_SHOWN])
+    ] or ["- none"]
+    if cap is not None and len(asks) > ASKS_SHOWN:
+        out.append(f"- … {len(asks) - ASKS_SHOWN} more in needs-you.md")
     text = "\n".join(out)
     if cap is not None and units(text) > cap:
         tail = "\n… (cut: fleet handoff --show prints it all)"

@@ -90,35 +90,48 @@ watch_args() {
     grep -E '^%[0-9]+$' | sort -u | tr '\n' ' '
 }
 
-# cap.conf's order is the launch queue: the names after the last one running now
-# (with none running, the one that finished last) are next, less any running or
-# paused. A name before that point ran already, or was passed over by hand; a
-# finish on record says nothing about a name's brief, which `fleet brief
-# --refresh` rewrites for every agent alike.
+# The agents cap.conf's order (priority, highest first; a name listed twice
+# counts where it is listed last) would launch next: not running, not paused,
+# and not finished, where a finish counts only once no agent ordered above the
+# one running last (or, none running, the one finished last) has finished
+# later. So an old finish of a name queued again (cp42's of 11-27, behind
+# agents finished 12-04) reads as a task still to run, and a name added above
+# the running ones shows too. `fleet brief --refresh` rewrites every brief, so
+# a brief's time tells nothing.
 next_slots_json() {
-  local k a at t cut=-1 n=0 last_t=0 last_name="" fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} pz=${FLEET_PAUSED:-$FLEET_STATE/paused.tsv}
-  local -A running=() paused=() pos=()
+  local k a at t cut=-1 n=0 ref=0 last_t=0 last_name="" fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} pz=${FLEET_PAUSED:-$FLEET_STATE/paused.tsv}
+  local -A running=() paused=() pos=() done_at=()
   local -a order=()
   [[ ! -e $CAP_CONF || -r $CAP_CONF ]] && [[ ! -e $REGISTRY || -r $REGISTRY ]] || return 1
   [[ ! -e $fin || -r $fin ]] && [[ ! -e $pz || -r $pz ]] || return 1
   [[ -e $REGISTRY ]] && while IFS=$'\t' read -r _ a _; do [[ -n $a ]] && running[$a]=1; done <"$REGISTRY"
   [[ -e $pz ]] && while IFS=$'\t' read -r a _; do [[ -n $a ]] && paused[$a]=1; done <"$pz"
   while IFS=$'\t' read -r k a _; do
-    [[ $k == order && -n $a && -z ${pos[$a]:-} ]] || continue
+    [[ $k == order && -n $a ]] || continue
     pos[$a]=$n order+=("$a") n=$((n + 1))
-    [[ -n ${running[$a]:-} ]] && cut=$((n - 1))
   done < <(cap_conf)
-  if (( cut < 0 )) && [[ -e $fin ]]; then
+  if [[ -e $fin ]]; then
     while IFS=$'\t' read -r _ a _ _ _ _ at _; do
-      [[ -n ${pos[$a]:-} ]] || continue
+      [[ -n $a && -n ${pos[$a]:-} ]] || continue
       t=$(date -d "$at" +%s 2>/dev/null) || continue
+      (( t > ${done_at[$a]:-0} )) && done_at[$a]=$t
       (( t >= last_t )) && last_t=$t last_name=$a
     done <"$fin"
-    [[ -n $last_name ]] && cut=${pos[$last_name]}
   fi
-  for ((k = cut + 1; k < n; k++)); do
+  for ((k = 0; k < n; k++)); do
     a=${order[k]}
-    [[ -z ${running[$a]:-} && -z ${paused[$a]:-} ]] && printf '%s\n' "$a"
+    [[ ${pos[$a]} == "$k" && -n ${running[$a]:-} ]] && cut=$k
+  done
+  (( cut < 0 )) && [[ -n $last_name ]] && cut=${pos[$last_name]}
+  for ((k = 0; k <= cut; k++)); do
+    a=${order[k]}
+    [[ ${pos[$a]} == "$k" ]] && (( ${done_at[$a]:-0} > ref )) && ref=${done_at[$a]}
+  done
+  for ((k = 0; k < n; k++)); do
+    a=${order[k]}
+    [[ ${pos[$a]} == "$k" && -z ${running[$a]:-} && -z ${paused[$a]:-} ]] || continue
+    [[ -z ${done_at[$a]:-} ]] || (( k > cut && done_at[$a] < ref )) || continue
+    printf '%s\n' "$a"
   done | jq -Rsc 'split("\n") | map(select(. != ""))'
 }
 
@@ -129,8 +142,10 @@ paused_json() {
   [[ -e $pz ]] || { echo '[]'; return 0; }
   [[ -r $pz ]] || return 1
   while IFS=$'\t' read -r k a _; do [[ $k == order ]] && ordered[$a]=1; done < <(cap_conf)
+  local -A running=()
+  [[ -r $REGISTRY ]] && while IFS=$'\t' read -r _ a _; do [[ -n $a ]] && running[$a]=1; done <"$REGISTRY"
   while IFS=$'\t' read -r a note _; do
-    [[ -n $a && -n ${ordered[$a]:-} ]] && jq -cn --arg n "$a" --arg w "$note" '{name: $n, note: ($w | .[0:200])}'
+    [[ -n $a && -n ${ordered[$a]:-} && -z ${running[$a]:-} ]] && jq -cn --arg n "$a" --arg w "$note" '{name: $n, note: ($w | .[0:200])}'
   done <"$pz" | jq -sc '.'
 }
 
@@ -139,9 +154,13 @@ paused_json() {
 asks_json() {
   local f=${FLEET_NEEDS_YOU:-$FLEET_BRIEFING/needs-you.md}
   [[ -r $f ]] || return 1
-  awk '/^##? / { h = $0; sub(/^##? +/, "", h); next }
-    /^- / { l = substr($0, 3); if (l !~ /^✅/) print h "\t" l }' "$f" |
-    jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {section: .[0], text: (.[1:] | join(" ") | .[0:300])})'
+  awk '{ sub(/\r$/, "") }
+    /^```/ { code = !code; next } code { next }
+    { gsub(/<!--[^>]*-->/, "") }
+    /^#+ / { h = $0; sub(/^#+ +/, "", h); gsub(/\t/, " ", h); next }
+    /^[[:space:]]*[-*] / { l = $0; sub(/^[[:space:]]*[-*] +/, "", l); gsub(/\t/, " ", l)
+      if (l !~ /^(📋 )?✅/ && l ~ /[^[:space:]]/) print (h == "" ? "Top" : h) "\t" l }' "$f" |
+    jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {section: .[0], text: (.[1:] | join(" ") | sub("\\s+$"; "") | .[0:300])})'
 }
 
 # Each account's room as fleet accounts reads it (FLEET_ACCOUNTS_JSON: a saved
@@ -149,8 +168,10 @@ asks_json() {
 # cap is no capacity and is left out.
 capacity_json() {
   { if [[ -n ${FLEET_ACCOUNTS_JSON:-} ]]; then cat -- "$FLEET_ACCOUNTS_JSON"; else bash "$here/accounts.sh" --json; fi; } 2>/dev/null | jq -c '[.[] | select(.source != "review") |
-    if .source == "claude" then {label, five_hour_room, weekly_room, five_hour_resets_at, weekly_resets_at}
-    elif .source == "reading" then {label, five_hour_room: .windows.five_hour, weekly_room: .windows.seven_day,
+    if .source == "claude" and .logged_in == false then {label: (.label // .dir // "Claude"), five_hour_room: null, weekly_room: null,
+      note: ("signed out" + (if .hint then ": \(.hint)" else "" end))}
+    elif .source == "claude" then {label: (.label // .dir // "Claude"), five_hour_room, weekly_room, five_hour_resets_at, weekly_resets_at}
+    elif .source == "reading" then {label: (.label // .account // "reading"), five_hour_room: .windows.five_hour, weekly_room: .windows.seven_day,
       five_hour_resets_at: .resets_at.five_hour, weekly_resets_at: .resets_at.seven_day,
       note: ([.windows | to_entries[] | select(.key != "five_hour" and .key != "seven_day") | "\(.key) room \(.value)% (a reading)"] | join(", "))}
     elif .source == "copilot" then {label: "GitHub Copilot use (\(.user // "?"))", five_hour_room: null, weekly_room: null,
@@ -202,7 +223,7 @@ write_state() { # NOTES
   cap=$(section capacity array '[]' capacity_json)
   paused=$(section next_slots array '[]' paused_json)
   cprompts=$(cron_prompts_json 2>/dev/null) || cprompts='{}'
-  jq -e 'type == "object"' <<<"$cprompts" >/dev/null 2>&1 || cprompts='{}' 
+  jq -e 'type == "object"' <<<"$cprompts" >/dev/null 2>&1 || cprompts='{}'
   unread=$(jq -Rsc 'split("\n") | map(select(. != ""))' <"$UNREAD")
   rm -f -- "${UNREAD:?}"
   jq -n --argjson now "$NOW" --arg bs "$by_sid" --arg bp "$by_pane" --arg bf "$by_face" \
