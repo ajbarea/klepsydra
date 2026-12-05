@@ -780,6 +780,18 @@ REFUSED += [
     ("TMPDIR=../../..; cd $TMPDIR; touch fleet/x", WT, "protected"),
     ("HOME=~/ajsoftworks/klepsydra; cd; echo x > x.txt", "ajsoftworks/other", "protected"),  # cd alone goes to $HOME as set
     ("HOME=~/ajsoftworks/klepsydra; cd nope && HOME=/tmp; cd; echo x > x.txt", "ajsoftworks/other", "protected"),  # after &&, the old value too
+    # #787 verify round: ~ and cd alone keep the real home, whatever HOME= the
+    # command set (unset, local, readonly, read, printf -v restore it unseen).
+    ("HOME=/tmp; unset HOME; rm -rf ~/ajsoftworks/klepsydra/fleet", "ajsoftworks/other", "protected"),
+    ("HOME=/tmp && unset HOME && echo x > ~/ajsoftworks/klepsydra/fleet/x", "ajsoftworks/other", "protected"),
+    ("local HOME=/tmp 2>/dev/null; echo x > ~/ajsoftworks/klepsydra/fleet/x", "ajsoftworks/other", "protected"),
+    ("readonly HOME; HOME=/tmp\necho x > ~/ajsoftworks/klepsydra/fleet/x", "ajsoftworks/other", "protected"),
+    ("HOME=/tmp; read HOME <<< x; echo x > ~/ajsoftworks/klepsydra/fleet/x", "ajsoftworks/other", "protected"),
+    ("HOME=$Q; rm -rf ~/ajsoftworks/klepsydra", "ajsoftworks/other", "protected"),
+    ("HOME=/tmp; local HOME=/x 2>/dev/null; cd; echo x > ajsoftworks/klepsydra/fleet/x", "ajsoftworks/other", "protected"),
+    # a function is inherited by a subshell and runs where it is called
+    ("f(){ echo x > fleet/x; }; (cd ~/ajsoftworks/klepsydra; f)", "ajsoftworks/other", "protected"),
+    ("f(){ echo x > fleet/x; }; echo $(cd ~/ajsoftworks/klepsydra && f)", "ajsoftworks/other", "protected"),
     ("cd .; OLDPWD=../ajsoftworks/klepsydra; cd -; touch fleet/x", "free", "protected"),
     ("echo x > ${OLDPWD%/}/fleet/x", "ajsoftworks/other", "protected"),
     ("echo x > ${OLDPWD:-y}/fleet/x", "ajsoftworks/other", "protected"),
@@ -2329,7 +2341,11 @@ MUTANTS = [
     ('eval behind builtin unread', 'shellpath.py', '        evals = "eval" in (p, base(w[ei]))  # eval, or behind builtin, command and other wrappers\n', '        evals = p == "eval"\n'),
     ('a body or trap judged where it is defined', 'fleet_guard.py', '        where[sid] = shell[sid] = folders_of(where.get(sid, []) + folders, ctx)\n', '        pass\n'),
     ('traps not run later', 'shellpath.py', ' or (pi < len(w) and base(w[pi]) == "trap")', ''),
-    ('cd alone ignores $HOME as set', 'shellpath.py', '                    targets = [d for v in dict.fromkeys(vals) for d in logical_cd(cur, v)]\n', '                    targets = [home]\n'),
+    ('cd alone ignores $HOME as set', 'shellpath.py', '                    targets += [d for v in dict.fromkeys(vals) for d in logical_cd(cur, v)]\n', '                    pass\n'),
+    # #787 verify round: ~ and cd alone keep the real home; bodies run where they are called.
+    ('~ follows a HOME= the command set', 'shellpath.py', '        w = home + w[1:]', '        w = (env or {}).get("HOME", home) + w[1:]'),
+    ('cd alone drops the real home', 'shellpath.py', '                targets = [home]\n                if "HOME" in sc.unsure', '                targets = []\n                if "HOME" in sc.unsure'),
+    ('a body only from its own shell', 'shellpath.py', 'res.cap(sc.seen + sc.cur + reached)', 'res.cap(sc.seen + sc.cur)'),
     ('a value set after && loses the old one', 'shellpath.py', '                    res.maybe.setdefault(name, []).append(sc.env.get(name, home if name == "HOME" else ""))\n', '                    pass\n'),
 ]
 

@@ -2,9 +2,13 @@
 
 ## In flight: fix/guard-paths-776 (#776; PR #787; links #765 case 1, #775 guard part)
 Slice: the guard resolves every path where bash would. NOT merged: review rounds 1-4 each found
-misses (r2-r4 partly from the previous round's fix); r4's are fixed in 16716e3, which awaits a
-fresh verify round (elenchus pause rule: the next reader decides; if it finds a regression from
-r4's fixes, narrow the change rather than patch again).
+misses (r2-r4 partly from the previous round's fix); r4's are fixed in 16716e3. Verify round 1
+(headless, 12-05) found r4 regressions: ~ followed a HOME= the command set, so unset/local/
+readonly/read/printf -v let writes through (main refused), and bodies were judged only from their
+own shell's folders (r3 had every folder). Narrowed, not patched: ~ is always the real home again
+(as main), cd alone keeps the real home as a candidate, bodies/traps use own + every folder reached;
+9 rows red on 5a2af11, 4 mutants. Deferred (main misses too): HOME=X; ... ~/path follows the real
+home only; HOME=$PWD. Awaits verify round 2.
 Done: shellpath.py (lexer, keep(), walk with per-scope OLDPWD/stack/env, && chain memory, loop and
 function bodies, links, HOME/OLDPWD the command sets, oldpwd/maybe/anywhere exports, locate());
 main's outright refusal of a return before any cd restored; guard: inline code from its shell's
@@ -12,11 +16,12 @@ folder, options no paths, redirects in the shell's folder, writes under an unkno
 however spelled, refusal cwd/path + fleet.guard.refused log; fast path widened; delegate root
 spellings incl. the caller's --dir; install copies shellpath.py (docs, doctor). Tests:
 test_paths.py (table 4481 + generated, entry superset), ~70 new mutants.
-Next: one fresh Opus verify round on 16716e3; fix or narrow; merge; needs-you install line (the
+Next: verify round 2 on the narrowing commit; merge if clean; needs-you install line (the
 fleet-briefing recipe must copy shellpath.py: review/fleet-guard-root-install.md); delete
 friction.md's 12-05 athena HEPH line.
 Verify: python3 -I fleet/guard/test_paths.py 99999 SEED (GUARD_PATHS_GENERATED=3000);
-test_guard.py; make test-guard.
+test_guard.py; make test-guard (over 8 min: run test_all.sh's lines one per call; --mutate
+needs GUARD_MUTANT_ONLY or CI).
 
 ## Last landed (12-04)
 - #444 (#703): the resume service rotates the orchestrator to his other face (ask at 300k tokens,

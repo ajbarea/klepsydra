@@ -508,10 +508,11 @@ def effective_index(words, pi):
 
 
 def expand_home(w, home, env=None):
-    """W with ~, ~user, $HOME and the variables ENV knows expanded (~ is $HOME,
-    as the command may have set it)."""
+    """W with ~, ~user, $HOME and the variables ENV knows expanded. ~ stays the
+    real home even after a HOME= in the command: unset, local, readonly, read
+    and printf -v can each leave or restore it unseen (verify round of #787)."""
     if w == "~" or w.startswith("~/"):
-        w = (env or {}).get("HOME", home) + w[1:]
+        w = home + w[1:]
     else:
         m = re.match(r"^~([a-z_][a-z0-9_-]*)(/.*)?$", w)
         if m:
@@ -775,14 +776,15 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                 # cd alone goes to $HOME as the command set it (relative too), or,
                 # set on a branch, to a folder the reader cannot know.
                 vals = ([sc.env["HOME"]] if "HOME" in sc.env else []) + [v for v in res.maybe.get("HOME", []) if v]
+                # The real home stays possible too: unset, local, readonly, read
+                # and printf -v can each leave or restore it unseen.
+                targets = [home]
                 if "HOME" in sc.unsure and not vals:
-                    targets = [UNKNOWN_DIR]
+                    targets.append(UNKNOWN_DIR)
                 elif vals:
-                    targets = [d for v in dict.fromkeys(vals) for d in logical_cd(cur, v)]
+                    targets += [d for v in dict.fromkeys(vals) for d in logical_cd(cur, v)]
                     if any(not v.startswith("/") for v in vals) and any(k in ("loop", "fn") for k in sc.body):
                         targets.append(UNKNOWN_DIR)  # a relative $HOME, again and again
-                else:
-                    targets = [home]
             else:
                 t = expand_home(arg, home, sc.env)
                 inner = subst_words(segs, s, w.index(arg)) if SUBST in arg else sc.filled.get((re.fullmatch(r"\$\{?(\w+)\}?", t) or [None, None])[1], None)
@@ -837,8 +839,11 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                 res.where[id(s)] = got
     res.seen, res.env = top.seen, top.env
     scs = [top, *scopes.values()]
+    reached = [d for x in scs for d in x.seen + x.cur]
     for sid, sc in list(res.anywhere.items()):
-        res.anywhere[sid] = res.cap(sc.seen + sc.cur)  # every folder its own shell reached
+        # every folder its own shell reached, and every folder any shell here
+        # reached: a function is inherited by subshells and runs where it is called
+        res.anywhere[sid] = res.cap(sc.seen + sc.cur + reached)
     res.oldpwd = res.cap([d for x in scs for d in x.seen] + ([] if top.moved else [UNKNOWN_DIR])
                          + [literal_dir(x.env["OLDPWD"]) for x in scs if "OLDPWD" in x.env]
                          + ([UNKNOWN_DIR] if any("OLDPWD" in x.unsure for x in scs) or "OLDPWD" in res.maybe else []))
