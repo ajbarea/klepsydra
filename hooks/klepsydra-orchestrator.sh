@@ -30,7 +30,7 @@ input=$(cat)
 # SessionStart (#582): the handoff state for the orchestrator on record (after a
 # /clear or a compaction), or a session launched as one (a face's name or heph:
 # the move's new face, not yet on record). Any other session, nothing.
-if [[ $input == *'"SessionStart"'* ]]; then
+if [[ $input == *'"SessionStart"'* ]] && [[ $(jq -r '.hook_event_name // empty' <<<"$input" 2>/dev/null) == SessionStart ]]; then
   case ${KLEPSYDRA_AGENT:-} in heph | athena | hephaestus | Athena | Hephaestus) launched=1 ;; *) launched=0 ;; esac
   sid=$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null)
   (( launched )) || [[ -n $sid && $sid == "$orch" ]] || exit 0

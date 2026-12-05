@@ -9,7 +9,8 @@
 # leaves it running (systemd restarts it if it dies).
 # A pane it reported is left out until its last "done HH:MM" line changes (it
 # finished another turn), so one finished agent wakes him once; a gone one leaves
-# panes.tsv. A launch or close restarts the watch on the new set. A wake not yet
+# panes.tsv. A launch or close restarts the watch on the new set, each pane's idle
+# time carried over (watch-since). A wake not yet
 # delivered (held, mixed, limited, no orchestrator on record) is kept in
 # watch-pending and sent again each tick, oldest first.
 #   FLEET_WATCH_IDLE_S (1800): an agent idle this long after its done line wakes him.
@@ -24,6 +25,7 @@ TICK_S=$(num_env FLEET_WATCH_TICK_S 30 1 3600) || exit 2
 REPORTED=$FLEET_STATE/watch-reported # PANE<TAB>last done line when reported
 PENDING=$FLEET_STATE/watch-pending   # wakes not yet delivered, one a line
 OUT=$FLEET_STATE/.watch-loop.out
+SINCE=$FLEET_STATE/watch-since       # each pane's idle start, kept across restarts of the watch
 DONE_RE='done [0-9]{1,2}:[0-9][0-9] [AP]M'
 wpid=""
 trap '[[ -n $wpid ]] && kill "$wpid" 2>/dev/null; exit 143' TERM
@@ -66,23 +68,24 @@ reported() { # PANE
 LAST_HELD=""
 deliver_pending() {
   local orch line got rest
-  [[ -s $PENDING ]] || return 0
   orch=$(orchestrator)
-  if [[ ! $orch =~ ^%[0-9]+$ ]] || ! fleet_panes | grep -qx -- "$orch"; then
-    [[ $LAST_HELD == none ]] || flog WARN "watch: a wake waits: no live orchestrator pane on record" pane="${orch:-none}"
-    LAST_HELD=none
-    return 1
-  fi
-  while IFS= read -r line; do
-    [[ -n $line ]] || continue
+  while [[ -s $PENDING ]]; do
+    line=$(head -n 1 "$PENDING")
+    if [[ -z $line ]]; then
+      tail -n +2 "$PENDING" >"$PENDING.$$" && mv -f -- "$PENDING.$$" "$PENDING"
+      continue
+    fi
+    if [[ ! $orch =~ ^%[0-9]+$ ]] || ! fleet_panes | grep -qx -- "$orch"; then
+      [[ $LAST_HELD == none ]] || flog WARN "watch: a wake waits: no live orchestrator pane on record" pane="${orch:-none}"
+      LAST_HELD=none
+      return 1
+    fi
     got=$(bash "$here/send.sh" "$orch" - <<<"$line" 2>/dev/null) || true
     got=${got##*$'\n'}
     case $got in
       sent | queued)
         flog INFO "watch: woke the orchestrator" event=fleet.watch.wake pane="$orch" result="$got" line="$line"
-        rest=$(tail -n +2 "$PENDING")
-        if [[ -n $rest ]]; then printf '%s\n' "$rest" >"$PENDING.$$"; else : >"$PENDING.$$"; fi
-        mv -f -- "$PENDING.$$" "$PENDING"
+        tail -n +2 "$PENDING" >"$PENDING.$$" && mv -f -- "$PENDING.$$" "$PENDING"
         LAST_HELD=""
         ;;
       *)
@@ -91,7 +94,7 @@ deliver_pending() {
         return 1
         ;;
     esac
-  done <"$PENDING"
+  done
   return 0
 }
 name_of() { awk -F'\t' -v p="$1" '$1 == p { print $2; exit }' "$REGISTRY" 2>/dev/null; } # PANE
@@ -102,7 +105,7 @@ while :; do
   forget_reported
   set=$(watched)
   # shellcheck disable=SC2086 # the set is pane ids, split on purpose
-  IDLE_S=$IDLE_S WATCH_TICK=$TICK_S bash "$here/watch-panes.sh" $set >"$OUT" 2>/dev/null &
+  IDLE_S=$IDLE_S WATCH_TICK=$TICK_S WATCH_SINCE_FILE=$SINCE bash "$here/watch-panes.sh" $set >"$OUT" 2>/dev/null &
   wpid=$!
   changed=0
   while kill -0 "$wpid" 2>/dev/null; do

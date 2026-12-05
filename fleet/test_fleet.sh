@@ -4822,6 +4822,13 @@ check "#558: after a handover the next finish wakes the new orchestrator, nothin
 kill "$wl" 2>/dev/null; wait "$wl" 2>/dev/null
 check "#558: a TERM (systemd's stop) leaves no watch-panes behind" \
   "$(sleep 1; pgrep -f "watch-panes.sh $wl_w" | grep -c .)" "0"
+wl_s=$(pane wlsince '{"above":["⏺ Done. done 11:50 AM"]}'); settle
+printf '%s %s\n' "$wl_s" "$(( $(date +%s) - 100 ))" >"$work/wsince"
+check "#558: the idle time carried over a restart of the watch counts (no fresh 30 min wait)" \
+  "$(IDLE_S=50 WATCH_TICK=0.1 WATCH_SINCE_FILE=$work/wsince timeout 5 bash "$here/watch-panes.sh" "$wl_s" 2>/dev/null | cut -d' ' -f1)" "IDLE"
+check "#558: and without it the same pane waits its full idle time" \
+  "$(IDLE_S=50 WATCH_TICK=0.1 timeout 3 bash "$here/watch-panes.sh" "$wl_s" 2>/dev/null | cut -d' ' -f1)" ""
+t kill-window -t "$wl_s"
 t kill-window -t "$wl_o"; t kill-window -t "$wl_o2"; t kill-window -t "$wl_w"
 rm -f -- "$FLEET_STATE/orchestrator.pane" "$FLEET_STATE/watch-reported" "$FLEET_STATE/watch-pending" "$FLEET_STATE/ci/alerts.jsonl" "$FLEET_STATE/ci/alerts.seen"; : >"$REGISTRY"
 
