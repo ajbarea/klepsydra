@@ -787,7 +787,12 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   border-bottom: 1px solid var(--band-line);
   border-radius: 6px;
 }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .marks svg { width: 15px; flex: none; }
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .marks:not(:empty) { height: 15px; } /* the epithet's line: the nameplate keeps its height */
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .marks svg { width: 15px; height: 9px; flex: none; }
+/* The pill keeps to the text's column, its label giving way first: it never reaches the figure. */
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .pill { max-width: calc(100% - var(--text-from) - var(--space-6)); }
+.wall:not([data-density="compact"]) .card.has-stand.has-menu:not(.tone-done, .dim) .pill { max-width: calc(100% - var(--text-from) - var(--space-3) - 24px - var(--space-2)); }
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .pill .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .herald { left: calc(var(--stand-in) + var(--space-3)); }
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .burst { left: calc(var(--stand-in) / 2 - 190px); bottom: auto; top: calc(var(--stand-h) * 0.4 - var(--stand-over) - 190px); }
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .look {

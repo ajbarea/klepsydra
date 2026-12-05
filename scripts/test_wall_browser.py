@@ -1074,12 +1074,12 @@ def waves_move_again_once_shown(wall):
 
 
 def hero_takes_the_room(wall):
-    """#388 (AJ, 12-03): Heph stands as the card's hero, head to hips, as tall
-    as the wall has room for: tall (304 px) with four cards at 1920x1080, and
-    at a figure's height (172 px) with eight cards all asking (the tallest) at
-    1920x1000, where the wall stays comfortable with no scroll. The nameplate
-    starts past his art."""
-    for height, cards, body, hero, tall in ((1080, 4, None, "tall", 304), (1000, 8, busy(8), "short", 172)):
+    """#388 (AJ, 12-04): Heph stands whole, as big as the wall has room for:
+    tall (350 px wide, 362 tall, his card across two columns) with four cards at
+    1920x1080, and in the cast's 236 px column (244 tall) with eight cards all
+    asking (the tallest) at 1920x1000, where the wall stays comfortable with no
+    scroll. The nameplate starts past his art."""
+    for height, cards, body, hero, tall in ((1080, 4, None, "tall", 362), (1000, 8, busy(8), "short", 244)):
         page = wall.open(1920, height, cards, body)
         pick(page, ".density label:has([value=auto])")
         page.wait_for_timeout(SETTLE_MS)
@@ -1158,11 +1158,28 @@ FRAMES = """() => { const w = document.getElementById('wall'); window.__frames =
 WALL_STATE = "(() => { const w = document.getElementById('wall'); return `${w.dataset.density}/${w.dataset.hero}`; })()"
 
 
+def short_height(wall):
+    """The first 1920-wide height, in 10 px steps from 900, where the demo's 4 cards in layout B
+    stand comfortable with the hero short (wider, he stands tall)."""
+    page = wall.open(1920, 900, 4, query="&layout=B")
+    pick(page, ".density label:has([value=auto])")
+    try:
+        for height in range(900, 1100, 10):
+            if wall.resize(page, 1920, height) and page.evaluate(WALL_STATE) == "comfortable/short":
+                return height
+        raise AssertionError("no height from 900 to 1100 stands the hero short and the wall comfortable")
+    finally:
+        page.close()
+
+
 def resized_away(wall):
     """#388: a window resized while Needs you or Today hides the wall comes
     back deciding before its first frame: every frame after the click is what
-    a fresh load at the new size shows, hero and density."""
-    for view, frm, to in (("needs", 1000, 1100), ("needs", 1100, 1000), ("needs", 1100, 600), ("needs", 600, 1100), ("day", 1000, 1100)):
+    a fresh load at the new size shows, hero and density. The hero's two
+    columns cost little height, so the comfortable short wall holds in a band
+    a few rows of pixels tall: found here, not typed."""
+    short = short_height(wall)
+    for view, frm, to in (("needs", short, 1100), ("needs", 1100, short), ("needs", 1100, 600), ("needs", 600, 1100), ("day", short, 1100)):
         fresh = wall.open(1920, to, 4, query="&layout=B")
         pick(fresh, ".density label:has([value=auto])")
         fresh.wait_for_timeout(SETTLE_MS)
@@ -1204,12 +1221,13 @@ def density_picked_in_room(wall):
 
 def hero_loop_by_size(wall):
     """#388: the hero's loop is the copy for the size it is drawn at, in device
-    pixels: the 1x copy (304 px tall) up to 1.25x its height, the 2x past it.
-    At 1x and 1.25x both heroes play the 1x copy; at 1.5x the short hero
-    (258 px) does too and the tall one (456 px) plays the 2x."""
+    pixels: the 1x copy (292 px tall) up to 1.25x its height, the 2x past it.
+    At 1x both stands play the 1x copy (the tall one, 362 px, stretched to its
+    edge); at 1.25x the short stand (305 px) does too and the tall one (453 px)
+    plays the 2x; at 1.5x both play the 2x (the short one is 366 px)."""
     for scale, height, cards, body, want in ((1, 1080, 4, None, "-idle-1x.webm"), (1, 1000, 8, busy(8), "-idle-1x.webm"),
-                                             (1.25, 1080, 4, None, "-idle-1x.webm"),
-                                             (1.5, 1080, 4, None, "-idle.webm"), (1.5, 1000, 8, busy(8), "-idle-1x.webm")):
+                                             (1.25, 1080, 4, None, "-idle.webm"), (1.25, 1000, 8, busy(8), "-idle-1x.webm"),
+                                             (1.5, 1080, 4, None, "-idle.webm"), (1.5, 1000, 8, busy(8), "-idle.webm")):
         page = wall.open(1920, height, cards, body, scale=scale)
         pick(page, ".density label:has([value=auto])")
         page.wait_for_timeout(SETTLE_MS)
@@ -1239,7 +1257,7 @@ def hero_arrives_scaled(wall):
         pass
     got = page.evaluate("""() => { const v = document.querySelector('.card.has-loop video.loop');
       return { hero: document.getElementById('wall').dataset.hero, src: v.querySelector('source')?.getAttribute('src') ?? '', px: v.dataset.px, paused: v.paused }; }""")
-    wall.check(got["hero"] == "tall" and got["src"].endswith("-idle.webm") and got["px"] == "456" and not got["paused"],
+    wall.check(got["hero"] == "tall" and got["src"].endswith("-idle.webm") and got["px"] == "543" and not got["paused"],
                "Heph arriving at 1.5x as the tall hero plays the 2x copy", got)
     page.close()
 
@@ -1348,7 +1366,7 @@ def idle_loop_beside(wall):
     sessions.remove(heph)
     sessions.insert(3, heph)
     for layout in ("E", "D"):
-        page = wall.browser.new_page(viewport={"width": 1920, "height": 2400})
+        page = wall.browser.new_page(viewport={"width": 1920, "height": 1000})  # short: eight cards leave no room for two columns
         watch(page)
         page.add_init_script(f"try {{ localStorage.setItem('klepsydra.needs.layout', '{layout}'); }} catch {{}}")
         page.route("**/fleet-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(demo)))
@@ -1399,8 +1417,9 @@ def idle_loop(wall):
     wall.check(others == 7, "every other character keeps its still figure", others)
     wall.check(not h["paused"] and h["muted"] and h["loop"] and h["src"] == "hephaestus-idle-1x.webm" and h["poster"] == "hephaestus-idle.webp"
                and not h["autoplay"] and h["preload"] == "none" and not h["figure"], "it plays muted and looping in the figure's place, started by play(), never autoplay", h)
-    wall.check(h["over"] >= 50 and 10 <= h["past"] <= 16 and abs(h["vid"][0] / h["vid"][1] - 432 / 608) < 0.01 and h["vid"][1] >= 172,
-               "the hero rises over the card's top edge and leans past its left border within the gap between columns, at the loop's own aspect", [h["over"], h["past"], h["vid"]])
+    stand = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["stand"]
+    wall.check(h["over"] >= 50 and 10 <= h["past"] <= 16 and abs(h["vid"][0] / h["vid"][1] - stand[0]) < 0.01 and h["vid"][1] >= 172,
+               "he stands over the card's top edge and past its left border within the gap between columns, at his stand's aspect", [h["over"], h["past"], h["vid"]])
     cast = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["idle"]
     want = [cast[0] * h["vid"][0], cast[1] * h["vid"][1]]
     # Within the band's 2 px rule, as a still figure's waves are.
@@ -1501,10 +1520,10 @@ def idle_loop(wall):
     src2x = page.evaluate(LOOPS)[0]["src"]
     wall.check(src2x == "hephaestus-idle.webm", "a 2x display plays the 2x copy, a 1x one the 1x copy", src2x)
     page.close()
-    # A wall under 500 px (one column): the pill would come over the art, so the still figure stands, its
-    # waves on the figure's head and the lane's name in its place; wider, the loop, the nameplate reading over it.
-    figure_head = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["head"]
-    for width, loop in ((440, False), (600, True)):
+    # One column, under 500 px and wider: he stands whole there too, the lane's name past him, the
+    # waves on his head, the nameplate reading over his smoke and the pill clear of him.
+    stand = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["stand"]
+    for width in (440, 600):
         page = wall.browser.new_page(viewport={"width": width, "height": 2400})  # his card wholly on screen
         page.add_init_script("try { localStorage.setItem('klepsydra.needs.layout', 'D'); } catch {}")
         page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=4")
@@ -1514,17 +1533,15 @@ def idle_loop(wall):
         n = page.evaluate(LOOPS)[0]
         geo = page.evaluate("""() => { const card = document.querySelector('.card.has-loop'); const top = card.getBoundingClientRect().top;
           const head = [...document.querySelectorAll('.lane-head')].find((h) => { const b = h.getBoundingClientRect().bottom; return b <= top + 1 && b > top - 120; });
-          const f = card.querySelector('.look').getBoundingClientRect(); const p = card.querySelector('.portrait').getBoundingClientRect();
-          return { pad: head && getComputedStyle(head).paddingLeft, face: [p.left + p.width / 2 - f.left, p.top + p.height / 2 - f.top], fig: f.width }; }""")
-        if loop:
-            wall.check(n["shown"] and not n["figure"] and not n["paused"] and geo["pad"] == "172px", f"{width} px: the loop plays, the lane's name past it", [n, geo])
-            page.wait_for_function("document.querySelector('video.loop').readyState >= 2")
-            text_reads(wall, page, lane=True)
-        else:
-            want = [figure_head[0] * geo["fig"], figure_head[1] * geo["fig"]]
-            wall.check(not n["shown"] and n["figure"] and n["paused"] and n["t"] == 0 and geo["pad"] == "0px"
-                       and all(abs(a - b) <= 2.5 for a, b in zip(geo["face"], want)),
-                       f"{width} px: the still figure, the loop at rest, the waves on the figure's head, the lane's name in its place", [n, geo, want])
+          const look = card.querySelector('.look').getBoundingClientRect(); const v = card.querySelector('video.loop').getBoundingClientRect();
+          const p = card.querySelector('.portrait').getBoundingClientRect();
+          return { pad: head && parseFloat(getComputedStyle(head).paddingLeft), inCard: look.width, face: [p.left + p.width / 2 - v.left, p.top + p.height / 2 - v.top], vid: [v.width, v.height] }; }""")
+        want = [stand[1] * geo["vid"][0], stand[2] * geo["vid"][1]]
+        wall.check(n["shown"] and not n["figure"] and not n["paused"] and abs(geo["pad"] - geo["inCard"] - 8) < 0.5
+                   and all(abs(a - b) <= 2.5 for a, b in zip(geo["face"], want)),
+                   f"{width} px: the loop plays whole, the lane's name past it, the waves on his head", [n, geo, want])
+        page.wait_for_function("document.querySelector('video.loop').readyState >= 2")
+        text_reads(wall, page, lane=True)
         page.close()
     # Compact: the round portrait, the loop at rest.
     page = wall.open(1920, 1000, 16)
