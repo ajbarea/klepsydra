@@ -596,9 +596,6 @@ launching() { # PANE: launch.sh is starting it (a marker under 15 min old)
 }
 
 # Apply the result RC (and NEW pane) of PANE's move of KIND, CTX as spawn got it.
-# A move that did not happen (RC from fresh or heph_move), one rule for every
-# kind: AJ typed before it started (1) costs nothing; a launch AJ undid (4) cost
-# a session, so it waits as after a second failure; anything else is a failure.
 # What a move's exit code means, for a message (heph_move, fresh).
 move_rc_why() { # RC
   case $1 in
@@ -609,6 +606,9 @@ move_rc_why() { # RC
     *) echo "code $1: see the resume service log" ;;
   esac
 }
+# A move that did not happen (RC from fresh or heph_move), one rule for every
+# kind: AJ typed before it started (1) costs nothing; a launch AJ undid (4) cost
+# a session, so it waits as after a second failure; anything else is a failure.
 move_refused() { # PANE RC
   (( $2 == 1 || $2 == 6 )) && return 0
   moved "$1"
@@ -698,12 +698,13 @@ done_move() { # PANE KIND RC NEW CTX
         flog INFO "orchestrator rotated" event=fleet.orchestrator.rotate.moved pane="$p" new_pane="${new:-none}" from_session="$a" tokens="$b" why="$c"
         moved "$p" "$new"
         [[ $(cut -f1 "$ROTATE_F" 2>/dev/null) == "$a" ]] && rm -f -- "$ROTATE_F"
-        needs_you_line drop "$ROTATE_NY_MARK" >/dev/null 2>&1
+        rotate_ny_drop
       else
         move_refused "$p" "$rc"
         flog WARN "orchestrator rotation did not happen; he stays" event=fleet.orchestrator.rotate.failed pane="$p" from_session="$a" why="$rc" tries="${move_tries[$p]:-0}"
         # rc 1 and 6 launched nothing (his pane changed, a slot or lock not had): still waiting.
-        (( rc == 1 || rc == 6 )) || rotate_give_up "$p" "$a" "the move failed ($(move_rc_why "$rc"))" "${move_tries[$p]:-0}"
+        # rc 2: his pane no longer runs that session, so nobody there is told.
+        (( rc == 1 || rc == 6 )) || rotate_give_up "$p" "$a" "the move failed ($(move_rc_why "$rc"))" 1 "$(( rc == 2 ))"
       fi
       ;;
     context) # a=name b=tokens
@@ -949,62 +950,92 @@ rotate_ask_text() { # TOKENS
 
 # orchestrator.rotate: SID, WHY, AT (when this rotation became due), HOLD
 # ("hold" while the move waits for quiet, "gave-up" once it gave up, else
-# empty). The hook and `fleet rotate --now` write the first three.
-rotate_mark() { # SID WHY AT HOLD
+# empty), HOLD_AT (when the senders' hold was first taken, else empty) and FAILS
+# (the moves of this rotation that failed). The hook and `fleet rotate --now`
+# write the first three: a fresh rotation.
+rotate_mark() { # SID WHY AT HOLD HOLD_AT FAILS
   local why=${2//$'\t'/ }
-  printf '%s\t%s\t%s\t%s\n' "$1" "${why//$'\n'/ }" "$3" "$4" >"$ROTATE_F.$$" && mv -f -- "$ROTATE_F.$$" "$ROTATE_F"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "${why//$'\n'/ }" "$3" "$4" "${5:-}" "${6:-0}" >"$ROTATE_F.$$" && mv -f -- "$ROTATE_F.$$" "$ROTATE_F"
+}
+rotate_read() { # sets M_SID M_WHY M_AT M_HOLD M_HOLD_AT M_FAILS from orchestrator.rotate
+  M_SID="" M_WHY="" M_AT="" M_HOLD="" M_HOLD_AT="" M_FAILS=0
+  { IFS=$'\t' read -r M_SID M_WHY M_AT M_HOLD M_HOLD_AT M_FAILS <"$ROTATE_F"; } 2>/dev/null
+  [[ $M_AT =~ ^[0-9]{1,12}$ ]] || M_AT=""
+  [[ $M_HOLD_AT =~ ^[0-9]{1,12}$ ]] || M_HOLD_AT=""
+  [[ $M_FAILS =~ ^[0-9]{1,3}$ ]] || M_FAILS=0
+  M_FAILS=$((10#$M_FAILS))
 }
 
-# The move gave up (it failed, or the quiet never came in ROTATE_HOLD_S): the
-# senders' hold ends for this rotation, never to be taken again by it (a fresh
-# mark, `fleet rotate --now`, starts another), and he is told why. The rotation
-# stays due: a move still goes at a quiet moment, held by nothing. The second
-# failure in a row also goes on AJ's needs-you list, dropped when a move lands.
+# The move of SID's rotation gave up: the senders' hold ends for this rotation,
+# never to be taken again by it (a fresh mark, `fleet rotate --now`, starts
+# another), and he is told why (the first two times). The rotation stays due: a
+# move still goes at a quiet moment, held by nothing. FAILED (1: a move failed)
+# counts in the mark; its second failure also goes on AJ's needs-you list,
+# dropped once the rotation ends. A mark for another session is left alone, and
+# a pane that no longer runs SID (QUIET=1) is not told.
 ROTATE_NY_MARK="<!-- orchestrator-rotation -->"
-rotate_give_up() { # PANE SID WHY TRIES
-  local p=$1 sid=$2 why=$3 tries=${4:-0} dsid="" dwhy="" dat="" msg
-  { IFS=$'\t' read -r dsid dwhy dat _ <"$ROTATE_F"; } 2>/dev/null
-  [[ $dsid == "$sid" && $dat =~ ^[0-9]{1,12}$ ]] || dwhy=${RP_DUE_WHY:-a rotation was due} dat=$NOW
-  rotate_mark "$sid" "$dwhy" "$dat" gave-up
-  flog WARN "orchestrator rotation gave up; fleet schedule and keepalive send again" event=fleet.orchestrator.rotate.gave_up pane="$p" session="$sid" why="$why" tries="$tries"
-  (( tries <= 2 )) || return 0
-  msg=$(mktemp) || return 0
-  printf '%s\n' "Rotation (klepsydra#444) gave up: $why. You stay, and fleet schedule and keepalive send to you again. It is still due ($dwhy): a later pass moves you at a quiet moment, or run fleet rotate --now once START HERE is current to start it over." >"$msg"
-  inbox_deliver "$p" "$msg" any >/dev/null
-  rm -f -- "${msg:?}"
-  (( tries == 2 )) && needs_you_line add "$ROTATE_NY_MARK" "- 🔴 **Orchestrator rotation failed twice** ($why): he stays on a full context; fleet rotate status, the resume service log."
+ROTATE_NY_FLAG=$FLEET_STATE/.rotate-needs-you
+rotate_give_up() { # PANE SID WHY FAILED [QUIET]
+  local p=$1 sid=$2 why=$3 failed=${4:-0} quiet=${5:-0} msg told=no fails
+  rotate_read
+  if [[ -n $M_SID && $M_SID != "$sid" ]]; then
+    flog WARN "orchestrator rotation gave up; the mark names another session and stays" event=fleet.orchestrator.rotate.gave_up pane="$p" session="$sid" why="$why" mark_session="$M_SID"
+    return 0
+  fi
+  [[ -n $M_SID && -n $M_AT ]] || M_WHY=${RP_DUE_WHY:-a rotation was due} M_AT=$NOW
+  fails=$((M_FAILS + failed))
+  rotate_mark "$sid" "$M_WHY" "$M_AT" gave-up "$M_HOLD_AT" "$fails"
+  if (( ! quiet )) && (( fails <= 2 )) && msg=$(mktemp); then
+    printf '%s\n' "Rotation (klepsydra#444) gave up: $why. You stay, and fleet schedule and keepalive send to you again. It is still due ($M_WHY): a later pass moves you at a quiet moment, or run fleet rotate --now once START HERE is current to start it over." >"$msg"
+    told=$(inbox_deliver "$p" "$msg" any)
+    rm -f -- "${msg:?}"
+  fi
+  flog WARN "orchestrator rotation gave up; fleet schedule and keepalive send again" event=fleet.orchestrator.rotate.gave_up pane="$p" session="$sid" why="$why" fails="$fails" told="$told"
+  if (( failed && fails == 2 )) && needs_you_line add "$ROTATE_NY_MARK" "- 🔴 **Orchestrator rotation failed twice** ($why): he stays on a full context; fleet rotate status, the resume service log."; then
+    : >"$ROTATE_NY_FLAG"
+  fi
   return 0
+}
+# The needs-you line of a rotation that has ended (moved, or another session on record) goes.
+rotate_ny_drop() {
+  [[ -e $ROTATE_NY_FLAG ]] || return 0
+  needs_you_line drop "$ROTATE_NY_MARK" && rm -f -- "$ROTATE_NY_FLAG"
 }
 
 # Act on rotate_plan for the orchestrator in PANE, on config folder CFG. Fails
 # when it did nothing, so the pass goes on to its other checks.
 rotate_orch() { # PANE CFG
-  local p=$1 cfg=$2 ask got dsid="" dwhy="" dat="" dst="" want
+  local p=$1 cfg=$2 ask got want dsid dwhy dat dhold dhat
   rotate_plan "$p"
+  rotate_read
+  # A failed-twice line whose rotation is over (no mark for the session he runs) goes.
+  [[ $M_SID == "$RP_SID" ]] || rotate_ny_drop
   # A due rotation goes on record (orchestrator.rotate) with when it became due.
   # The senders hold only while the move waits for quiet (or runs): not while
   # other work holds it, never again once it gave up, and never past
-  # ROTATE_HOLD_S from when it became due, where it gives up.
+  # ROTATE_HOLD_S from when the hold was first taken, where it gives up.
   if (( RP_DUE )); then
-    { IFS=$'\t' read -r dsid dwhy dat dst <"$ROTATE_F"; } 2>/dev/null
-    if [[ $dsid != "$RP_SID" || ! $dat =~ ^[0-9]{1,12}$ ]] || (( NOW - 10#$dat < -60 )); then
-      dsid="" dwhy=$RP_DUE_WHY dat=$NOW dst="" # due from now (a mark dated ahead: a clock stepped back)
+    dsid=$M_SID dwhy=$M_WHY dat=$M_AT dhold=$M_HOLD dhat=$M_HOLD_AT
+    if [[ $dsid != "$RP_SID" || -z $dat ]] || (( NOW - 10#$dat < -60 )); then
+      dsid="" dwhy=$RP_DUE_WHY dat=$NOW dhold="" dhat="" M_FAILS=0 # due from now (a mark dated ahead: a clock stepped back)
     fi
+    [[ -n $dhat ]] && (( NOW - 10#$dhat < -60 )) && dhat=""
     want=""
-    if [[ $dst == gave-up ]]; then
+    if [[ $dhold == gave-up ]]; then
       want=gave-up
     elif (( RP_WAIT )) || [[ $RP_ACT == move ]]; then
       want=hold
-      if [[ $RP_ACT != move ]] && (( NOW - 10#$dat >= ROTATE_HOLD_S )); then
-        rotate_give_up "$p" "$RP_SID" "no ${ROTATE_QUIET_S} s of quiet came in $((ROTATE_HOLD_S / 60)) min" 1
+      [[ -n $dhat ]] || dhat=$NOW
+      if [[ $RP_ACT != move ]] && (( NOW - 10#$dhat >= ROTATE_HOLD_S )); then
+        rotate_give_up "$p" "$RP_SID" "no ${ROTATE_QUIET_S} s of quiet came in the $((ROTATE_HOLD_S / 60)) min fleet schedule and keepalive held for it" 0
         return 1
       fi
     fi
-    if [[ $dsid != "$RP_SID" || $want != "$dst" ]]; then
-      rotate_mark "$RP_SID" "$dwhy" "$((10#$dat))" "$want"
-      if [[ $want == hold ]]; then
+    if [[ $dsid != "$RP_SID" || $want != "$dhold" || $dhat != "$M_HOLD_AT" ]]; then
+      rotate_mark "$RP_SID" "$dwhy" "$((10#$dat))" "$want" "$dhat" "$M_FAILS"
+      if [[ $want == hold && $dhold != hold ]]; then
         flog INFO "orchestrator rotation waits for quiet; fleet schedule and keepalive hold until the move" event=fleet.orchestrator.rotate.marked session="$RP_SID" why="$dwhy"
-      elif [[ $dst == hold ]]; then
+      elif [[ $dhold == hold && $want != hold ]]; then
         flog INFO "orchestrator rotation no longer waits for quiet alone; fleet schedule and keepalive send again" event=fleet.orchestrator.rotate.released session="$RP_SID" why="$RP_WHY"
       fi
     fi

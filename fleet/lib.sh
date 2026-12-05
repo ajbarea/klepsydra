@@ -714,20 +714,21 @@ orchestrator() { cat "$FLEET_STATE/orchestrator.pane" 2>/dev/null; }
 # The fleet's own senders (fleet schedule, keepalive) hold for a rotation of
 # the orchestrator on record (#444) while its move waits for quiet:
 # orchestrator.rotate names the session orchestrator.session holds, with HOLD
-# "hold" (its fourth field, which only the resume service writes), dated under
-# ROTATE_HOLD_S ago. Each sender decides under .schedule-tick.lock, which a
+# "hold" (its fourth field, which only the resume service writes), taken
+# (HOLD_AT, the fifth) under ROTATE_HOLD_S ago. Each sender decides under .schedule-tick.lock, which a
 # move holds throughout: their periodic sends never keep his quiet from
 # elapsing (AJ's words, a worker's report or a CI alert still count, each
 # once), and the move finds his pane as it left it. The hold ends when the move
 # lands (a new session on record), when it gives up (HOLD "gave-up"), when work
-# other than quiet holds it, and at the latest ROTATE_HOLD_S after the
-# rotation became due, even with the service stopped.
+# other than quiet holds it, and at the latest ROTATE_HOLD_S after it was
+# first taken, even with the service stopped.
 ROTATE_HOLD_S=3600
 rotation_hold() {
-  local sid at hold osid d
-  { IFS=$'\t' read -r sid _ at hold <"$FLEET_STATE/orchestrator.rotate"; } 2>/dev/null || return 1
+  local sid at hold hat osid d
+  { IFS=$'\t' read -r sid _ at hold hat _ <"$FLEET_STATE/orchestrator.rotate"; } 2>/dev/null || return 1
   [[ $hold == hold ]] || return 1
   { read -r osid <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null || return 1
+  [[ $hat =~ ^[0-9]{1,12}$ ]] && at=$hat # timed from when the hold was taken
   [[ -n $sid && $sid == "$osid" && $at =~ ^[0-9]{1,12}$ ]] || return 1
   # A mark dated ahead (a clock stepped back) holds nothing.
   d=$(( ${FLEET_NOW:-$(date +%s)} - 10#$at ))
@@ -2816,21 +2817,24 @@ orch_crons_of() { # SID: fails only when the record is there and does not read
 # One fleet schedule refuses (a schedule it cannot read, a one-shot whose time
 # passed, its lock held) is kept in orchestrator.crons.refused
 # with schedule.py's reason and sent to the new face in NEW to add by hand. A
-# record that does not read is moved aside to orchestrator.crons.unread (the
-# new face's first stop would write over it) and he is told.
+# record that does not read is moved aside to orchestrator.crons.unread-<time>
+# (the new face's first stop would write over it) and he is told.
 orch_crons_import() { # SID NEW
-  local fid sched rec prompt pf lst n=0 nrefused=0 refused="" got err reason
+  local fid sched rec prompt pf lst n=0 nrefused=0 refused="" got err reason aside
   local -a once=() rcs=()
   pf=$(mktemp) || return 0
   lst=$(mktemp) || { rm -f -- "${pf:?}"; return 0; }
   orch_crons_of "$1" | jq -j '.fid, "\u0000", (.schedule | tostring), "\u0000", (.recurring | tostring), "\u0000", (.prompt | tostring), "\u0000"' >"$lst" 2>/dev/null
   rcs=("${PIPESTATUS[@]}")
   if (( rcs[0] || rcs[1] )); then
-    if mv -f -- "$FLEET_STATE/orchestrator.crons" "$FLEET_STATE/orchestrator.crons.unread" 2>/dev/null; then
-      printf 'The last face'"'"'s session crons record did not read, so none of its crons joined fleet schedule (klepsydra#444). It is kept in %s: read it and add each with fleet schedule add, or tell AJ.\n' "$FLEET_STATE/orchestrator.crons.unread" >"$pf"
+    aside=$FLEET_STATE/orchestrator.crons.unread-$(date +%Y%m%d-%H%M%S)
+    if mv -- "$FLEET_STATE/orchestrator.crons" "$aside" 2>/dev/null; then
+      printf 'The last face'"'"'s session crons record did not read, so none of its crons joined fleet schedule (klepsydra#444). It is kept in %s: read it and add each with fleet schedule add, or tell AJ.\n' "$aside" >"$pf"
       got=$(inbox_deliver "$2" "$pf" any)
+      flog WARN "the orchestrator's session crons record does not read; moved aside for a hand look" event=fleet.orchestrator.crons.unread session="$1" file="$aside" told="${got:-}"
+    else
+      flog ERROR "the orchestrator's session crons record does not read and could not be moved aside; kept where it is" event=fleet.orchestrator.crons.unread session="$1" file="$FLEET_STATE/orchestrator.crons"
     fi
-    flog WARN "the orchestrator's session crons record does not read; moved aside for a hand look" event=fleet.orchestrator.crons.unread session="$1" file="$FLEET_STATE/orchestrator.crons.unread" told="${got:-}"
     rm -f -- "${pf:?}" "${lst:?}"
     return 0
   fi
@@ -2838,7 +2842,7 @@ orch_crons_import() { # SID NEW
     printf '%s\n' "$prompt" >"$pf"
     once=()
     [[ $rec == false ]] && once=(--once)
-    if err=$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/schedule.py" add "$fid" --cron "$sched" "${once[@]}" --prompt-file "$pf" 2>&1 >/dev/null); then
+    if err=$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/schedule.py" add "$fid" --cron="$sched" "${once[@]}" --prompt-file "$pf" 2>&1 >/dev/null); then
       n=$((n + 1))
     else
       nrefused=$((nrefused + 1))

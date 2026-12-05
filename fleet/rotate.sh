@@ -53,7 +53,7 @@ rotate_plan "$ORCH"
 printf 'context: %s tokens a request; budget %s (unasked at %s)\n' "$RP_TOKS" "$FLEET_ORCH_CONTEXT_BUDGET" "$((2 * FLEET_ORCH_CONTEXT_BUDGET))"
 if [[ ${asked[$ORCH]:-} =~ ^[0-9]+$ ]]; then echo "asked to hand over: $(hm "${asked[$ORCH]}")"; else echo "asked to hand over: not yet"; fi
 dsid="" dwhy="" dat="" dst=""
-{ IFS=$'\t' read -r dsid dwhy dat dst <"$ROTATE_F"; } 2>/dev/null
+{ IFS=$'\t' read -r dsid dwhy dat dst _ <"$ROTATE_F"; } 2>/dev/null
 if [[ -n $dsid && $dsid == "$OSID" ]]; then
   echo "due: $dwhy (marked $(hm "$dat"))"
   [[ $dst == gave-up ]] && echo "the move gave up once (resume service log); fleet schedule and keepalive send; fleet rotate --now starts it over"
