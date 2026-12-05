@@ -382,6 +382,52 @@ class Cli(unittest.TestCase):
             ["Duet sync", "arXiv watch", "arXiv watch (Athena)"],
         )
 
+    def test_a_one_shot_carried_to_the_next_list_is_replaced_on_its_time(self):
+        ids = self.dir / ".cron-prompts-ids"
+        a, b = self.dir / "cron-prompts-1204.json", self.dir / "cron-prompts-1205.json"
+        d1 = dt.date.fromtimestamp(time.time() + 3 * 86400)
+        d2 = dt.date.fromtimestamp(time.time() + 4 * 86400)
+        a.write_text(
+            json.dumps(
+                [
+                    {
+                        "cron": f"19 19 {d1.day} {d1.month} *",
+                        "prompt": "LDQIS cap (Athena)",
+                    }
+                ]
+            )
+        )
+        self.assertEqual(self.run_("import-crons", str(a), str(ids)).returncode, 0)
+        b.write_text(
+            json.dumps(
+                [
+                    {
+                        "cron": f"19 19 {d1.day} {d1.month} *",
+                        "prompt": "LDQIS cap (Heph)",
+                    },
+                    {
+                        "cron": f"30 9 {d2.day} {d2.month} *",
+                        "prompt": "IAAI registration",
+                    },
+                ]
+            )
+        )
+        r = self.run_("import-crons", str(b), str(ids))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.count("replaced: "), 1, r.stdout)
+        jobs = json.loads(
+            subprocess.run(
+                [sys.executable, "-I", str(HERE / "schedule.py"), "list", "--json"],
+                capture_output=True,
+                text=True,
+                env=self.env,
+                check=True,
+            ).stdout
+        )
+        self.assertEqual(
+            sorted(j["prompt"] for j in jobs), ["IAAI registration", "LDQIS cap (Heph)"]
+        )
+
     def test_check_and_render_on_a_file_that_does_not_read(self):
         f = self.dir / "handoff.json"
         f.write_text("{")
@@ -481,18 +527,23 @@ MUTANTS = [
     ),
     (
         "a new list adds a second job a schedule",
-        "one_to_one = not once and len(olds) == 1 and in_list.get(key(cron)) == 1",
-        "one_to_one = False",
+        "        if len(entries) == 1 and len(olds) == 1:",
+        "        if False:",
     ),
     (
         "two entries on a schedule merge",
-        "and len(olds) == 1 and in_list.get(key(cron)) == 1",
-        "and len(olds) == 1",
+        "        if len(entries) == 1 and len(olds) == 1:",
+        "        if len(olds) == 1:",
     ),
     (
         "a job no list added is replaced",
-        '        if j.get("id") in ours and j.get("cron"):',
-        '        if j.get("cron"):',
+        '        if job.get("id") in ours:',
+        "        if True:",
+    ),
+    (
+        "every one-shot is one schedule",
+        "else f\"at {j.get('at') or j.get('next')}\"",
+        'else "at"',
     ),
     (
         "a passed one-shot fails the import",

@@ -262,10 +262,10 @@ def import_crons(path: Path, ids_path: Path | None = None) -> int:
     """Add each {cron, prompt} of PATH to fleet schedule; a fixed day and month is a one-shot.
 
     Each face writes its own list, mostly the same jobs under its own name. An entry
-    that is the only one on its schedule, where exactly one job an earlier list added
-    (its id in IDS_PATH) runs, replaces that job; every other entry is added beside
-    what runs, so two jobs on one schedule stay two. A one-shot whose time has
-    passed is skipped, not refused."""
+    that is the only one on its schedule (a one-shot: on its time), where exactly one
+    job an earlier list added (its id in IDS_PATH) runs, replaces that job; every
+    other entry is added beside what runs, so two jobs on one schedule stay two. A
+    one-shot whose time has passed is skipped, not refused."""
     try:
         items = json.loads(path.read_text())
     except (OSError, ValueError) as e:
@@ -275,43 +275,54 @@ def import_crons(path: Path, ids_path: Path | None = None) -> int:
         print(f"handoff: {path} is not a list of {{cron, prompt}}", file=sys.stderr)
         return 1
     sched = [sys.executable, "-I", str(HERE / "schedule.py")]
-    try:
-        jobs = json.loads(
-            subprocess.run(
-                sched + ["list", "--json"],
-                capture_output=True,
-                text=True,
-                check=True,
-                timeout=60,
-            ).stdout
-            or "[]"
+
+    def run(args: list[str]) -> subprocess.CompletedProcess[str] | None:
+        # schedule.py waits up to 120 s for its lock.
+        try:
+            return subprocess.run(
+                sched + args, capture_output=True, text=True, timeout=150, check=False
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+    def listed() -> list[dict] | None:
+        r = run(["list", "--json"])
+        try:
+            return (
+                [j for j in json.loads(r.stdout or "[]") if isinstance(j, dict)]
+                if r and r.returncode == 0
+                else None
+            )
+        except ValueError:
+            return None
+
+    def key(j: dict) -> str:
+        # A recurring job by its cron fields, a one-shot by the time it fires.
+        return (
+            f"cron {' '.join(str(j['cron']).split())}"
+            if j.get("cron")
+            else f"at {j.get('at') or j.get('next')}"
         )
-    except (OSError, ValueError, subprocess.SubprocessError) as e:
-        print(f"handoff: fleet schedule list failed: {e}", file=sys.stderr)
+
+    jobs = listed()
+    if jobs is None:
+        print("handoff: fleet schedule list failed", file=sys.stderr)
         return 1
-    jobs = [j for j in jobs if isinstance(j, dict)]
-    have = {j.get("id") for j in jobs}
     ours: set[str] = set()
     if ids_path is not None:
         try:
             ours = set(ids_path.read_text().split())
         except OSError:
             pass
-
-    def key(cron: str) -> str:
-        return " ".join(cron.split())
-
-    entries = [
-        it for it in items if isinstance(it, dict) and isinstance(it.get("cron"), str)
-    ]
-    in_list: dict[str, int] = {}
-    for it in entries:
-        in_list[key(it["cron"])] = in_list.get(key(it["cron"]), 0) + 1
     earlier: dict[str, list[str]] = {}
-    for j in jobs:
-        if j.get("id") in ours and j.get("cron"):
-            earlier.setdefault(key(str(j["cron"])), []).append(j["id"])
+    for job in jobs:
+        if job.get("id") in ours:
+            earlier.setdefault(key(job), []).append(job["id"])
+    have = {job.get("id") for job in jobs}
     rc = 0
+    # (fid, cron, kind, prompt) of each entry now in fleet schedule, and those added now.
+    placed: list[tuple[str, str, str, str]] = []
+    added_now: set[str] = set()
     for i, it in enumerate(items):
         cron = it.get("cron") if isinstance(it, dict) else None
         prompt = it.get("prompt") if isinstance(it, dict) else None
@@ -324,19 +335,17 @@ def import_crons(path: Path, ids_path: Path | None = None) -> int:
             rc = 1
             continue
         fid = cron_id(cron, prompt)
-        if fid in have:
-            print(f"there: {fid} ({cron})")
-            ours.add(fid)
-            continue
         once = it.get("recurring") is False or (
             it.get("recurring") is None and bool(ONCE_RE.match(cron))
         )
-        olds = earlier.get(key(cron), [])
-        one_to_one = not once and len(olds) == 1 and in_list.get(key(cron)) == 1
-        old = olds[0] if one_to_one else None
-        r = subprocess.run(
-            sched
-            + [
+        kind = "once" if once else "recurring"
+        if fid in have:
+            print(f"there: {fid} ({cron})")
+            ours.add(fid)
+            placed.append((fid, cron, kind, prompt))
+            continue
+        r = run(
+            [
                 "add",
                 fid,
                 "--cron",
@@ -344,16 +353,13 @@ def import_crons(path: Path, ids_path: Path | None = None) -> int:
                 *(["--once"] if once else []),
                 "--prompt",
                 prompt,
-            ],
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
+            ]
         )
-        if r.returncode != 0:
-            why = (r.stderr.strip().splitlines() or ["no reason given"])[
+        if r is None or r.returncode != 0:
+            why = ((r.stderr.strip().splitlines() if r else []) or ["no reason given"])[
                 -1
-            ].removeprefix("fleet schedule: ")
+            ]
+            why = why.removeprefix("fleet schedule: ")
             if once and "has passed" in why:
                 print(
                     f"skipped: {fid} ({cron}): its time has passed: {one_line(prompt, 60)}"
@@ -364,19 +370,38 @@ def import_crons(path: Path, ids_path: Path | None = None) -> int:
             continue
         have.add(fid)
         ours.add(fid)
-        kind = "once" if once else "recurring"
-        if (
-            old
-            and subprocess.run(
-                sched + ["rm", old], capture_output=True, timeout=60, check=False
-            ).returncode
-            == 0
-        ):
-            ours.discard(old)
-            have.discard(old)
-            print(f"replaced: {old} by {fid} ({cron}, {kind}): {one_line(prompt, 60)}")
-        else:
-            print(f"added: {fid} ({cron}, {kind}): {one_line(prompt, 60)}")
+        added_now.add(fid)
+        placed.append((fid, cron, kind, prompt))
+    # Each schedule (a one-shot: its time) where this list has one entry and an
+    # earlier list left exactly one other job: that job is this entry's, and goes.
+    now = listed()
+    if now is None:
+        print("handoff: fleet schedule list failed; nothing replaced", file=sys.stderr)
+        return 1
+    by_id = {job.get("id"): job for job in now}
+    mine: dict[str, list[tuple[str, str, str, str]]] = {}
+    for e in placed:
+        if e[0] in by_id:
+            mine.setdefault(key(by_id[e[0]]), []).append(e)
+    for k, entries in mine.items():
+        fid, cron, kind, prompt = entries[0]
+        olds = [o for o in earlier.get(k, []) if o != fid and o in by_id]
+        if len(entries) == 1 and len(olds) == 1:
+            r = run(["rm", olds[0]])
+            if r is not None and r.returncode == 0:
+                ours.discard(olds[0])
+                print(
+                    f"replaced: {olds[0]} by {fid} ({cron}, {kind}): {one_line(prompt, 60)}"
+                )
+                continue
+            # Kept in IDS, so the next run tries again.
+            print(
+                f"refused: {olds[0]} ({cron}) runs beside {fid} and would not go; the next run tries again"
+            )
+            rc = 1
+        for e in entries:
+            if e[0] in added_now:
+                print(f"added: {e[0]} ({e[1]}, {e[2]}): {one_line(e[3], 60)}")
     if ids_path is not None:
         tmp = ids_path.with_name(f".{ids_path.name}.{os.getpid()}")
         tmp.write_text("".join(f"{x}\n" for x in sorted(ours)))

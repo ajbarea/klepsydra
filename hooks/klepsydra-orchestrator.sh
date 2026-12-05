@@ -46,7 +46,8 @@ if [[ $input == *'"SessionStart"'* ]] && [[ $(jq -r '.hook_event_name // empty' 
     { IFS= read -r comm <"$proc/$pid/comm"; } 2>/dev/null
     { mapfile -d '' -t -n 2 argv <"$proc/$pid/cmdline"; } 2>/dev/null
     # The native binary, or node running the npm package's bin (argv[1] .../claude).
-    if [[ $comm == claude || ${argv[0]##*/} == claude || ${argv[1]:-} == */claude ]]; then
+    a0=${argv[0]:-}
+    if [[ $comm == claude || ${a0##*/} == claude || ${argv[1]:-} == */claude ]]; then
       engines=$((engines + 1))
       (( engines > 1 )) && exit 0
     fi

@@ -94,7 +94,7 @@ watch_args() {
 next_slots_json() {
   local k a
   local -A taken=()
-  [[ ! -e $CAP_CONF || -r $CAP_CONF ]] || return 1
+  [[ ! -e $CAP_CONF || -r $CAP_CONF ]] && [[ ! -e $REGISTRY || -r $REGISTRY ]] || return 1
   while IFS=$'\t' read -r _ a _; do [[ -n $a ]] && taken[$a]=1; done <"$REGISTRY"
   [[ -r ${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} ]] &&
     while IFS=$'\t' read -r _ a _; do [[ -n $a ]] && taken[$a]=1; done <"${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}"
@@ -206,14 +206,16 @@ resume_previous() { # PANE SID ME
 
 # Steps 1 to 3 of --resume, under the tick lock. Sets RC.
 resume_records() { # ME SID CARD
-  local me=$1 sid=$2 card=$3 old_pane old_sid face cfg pane psid keep="" prev_n=0
+  local me=$1 sid=$2 card=$3 old_pane old_sid face cfg got pane psid keep="" prev_n=0
   local prev=$FLEET_STATE/orchestrator.previous # former orchestrators, "PANE<TAB>SID" a line, each until its pane closed and its crons added
   old_pane=$(orchestrator) old_sid=$(rec orchestrator.session)
   # 1. The records name this session (a move has written them already; a handover by hand has not).
   if [[ $old_pane != "$me" || $old_sid != "$sid" ]]; then
     # His crons as his last stop left them, before the records leave him: from
     # now on this session's stops write orchestrator.crons, with its own list.
-    if [[ -n $old_sid ]] && orch_crons_of "$old_sid" | grep -q .; then
+    # A record that does not read is kept too: its import moves it aside and tells you.
+    if [[ -n $old_sid && -e $FLEET_STATE/orchestrator.crons ]] &&
+      { ! got=$(orch_crons_of "$old_sid") || [[ -n $got ]]; }; then
       cp -- "$FLEET_STATE/orchestrator.crons" "$FLEET_STATE/.crons-prev.$$" &&
         mv -f -- "$FLEET_STATE/.crons-prev.$$" "$FLEET_STATE/orchestrator.crons.prev-$old_sid"
     fi
@@ -222,7 +224,7 @@ resume_records() { # ME SID CARD
     fi
     printf '%s\n' "$me" >"$FLEET_STATE/orchestrator.pane"
     printf '%s\n' "$sid" >"$FLEET_STATE/orchestrator.session"
-    case $(jq -r '.orchestrator_face // empty' "$card" 2>/dev/null) in
+    case $(jq -r '.orchestrator_face // .voice // empty' "$card" 2>/dev/null) in
       bf_emma | bf_alice) face=athena ;; am_michael) face=heph ;; *) face="" ;;
     esac
     [[ -n $face ]] && printf '%s\n' "$face" >"$FLEET_STATE/orchestrator.face"

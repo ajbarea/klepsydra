@@ -4822,6 +4822,13 @@ out=$(hres "$op_new"); rc=$?
 check "#582 (review 2): his stale card naming that pane changes nothing: the live session there is the worker's" \
   "$(grep -c "^ok: pane $hw_run no longer runs the last orchestrator's session bbbbbbbb: left alone" <<<"$out") $([[ -e $FLEET_STATE/orchestrator.previous ]] && echo kept || echo gone)" "1 gone"
 rm -f -- "$KLEPSYDRA_DIR/fleet/bbbbbbbb-0000-4000-8000-0000000005c1.json"
+# Round 3: a hand handover from a session whose crons record does not read.
+printf '%s\n' "%9998" >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' cccccccc-0000-4000-8000-0000000005d1 >"$FLEET_STATE/orchestrator.session"
+printf '{"session": "cccccccc-0000-4000-8000-0000000005d1", "crons": [' >"$FLEET_STATE/orchestrator.crons"
+out=$(hres "$op_new")
+check "#582 (review 3): a crons record that does not read is kept aside on a hand handover, never dropped" \
+  "$(grep -c "^ok: the last session's crons, as his last stop left them, went to fleet schedule" <<<"$out") $(ls "$FLEET_STATE"/orchestrator.crons.prev-cccccccc-0000-4000-8000-0000000005d1.unread-* 2>/dev/null | grep -c .)" "1 1"
+rm -f -- "$FLEET_STATE"/orchestrator.crons.prev-cccccccc-0000-4000-8000-0000000005d1.unread-* "$FLEET_STATE/orchestrator.crons"
 printf '%s\n' "%9999" >"$FLEET_STATE/orchestrator.pane"
 rm -f -- "$work/ho-lock-held"
 ( exec 8>>"$FLEET_STATE/.schedule-tick.lock"; flock 8; : >"$work/ho-lock-held"; sleep 3 ) &

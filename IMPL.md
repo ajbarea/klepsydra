@@ -18,7 +18,11 @@ start from that file in the branch's worktree.
   schedule stay two), the former pane counts as his only while live_session is his, gatherers
   fail on a source that does not read; --resume writes orchestrator.config; GONE after an IDLE
   report. Tests: brief 236, watcher 85, test_handoff.py 21 + 16/16 mutants.
-- Next: review round 3 (fresh Opus, verify pass), merge when clean; then in the main checkout pull, `fleet
+- Review 3 (2 Should-fix) fixed: one-shots replaced one-to-one by their time, an unreadable
+  crons record snapshotted on a hand handover (moved aside, new face told), the hook's empty
+  cmdline, a failed rm retried; next_slots guard; .voice face fallback. Tests: brief 237,
+  test_handoff.py 22 + 17/17 mutants.
+- Next: review round 4 (fresh Opus verify pass), merge when clean; then in the main checkout pull, `fleet
   install --hooks`, `fleet cutover`, `fleet handoff`, doctor; tell Heph to use it, stop his own
   watch-panes.sh and drop HEPH.md's "One watcher" step.
 - Deferred (minor): the move's handoff write (0.8 s, 60 s cap) sits inside the move's window;
