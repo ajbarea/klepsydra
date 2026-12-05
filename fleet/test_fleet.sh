@@ -4715,7 +4715,7 @@ ho() { FLEET_SYSTEMCTL="$work/bin/sc-handoff" FLEET_PS="$work/bin/ps" FLEET_NEED
 hj() { jq -r "$1" "$FLEET_STATE/handoff.json"; } # JQ
 # needs-you.md as it is (12-05): bullets under the H1, then dated ## sections; a done line is no ask.
 # shellcheck disable=SC2016 # the backticks are a code fence in the fixture's text
-printf '<!-- budget: 900 words -->\n# Needs you\n\nSoonest first.\n\n- 🔴 IAAI registration Tue 12-15\n\n## Today, Fri 12-04\n\n- 📋 SMORES Doodle\n\n## Coming up\n\n- ✅ Spring enrollment checked\n- 📋 Wed 12-09: tell Reznik\n\n## Waiting on others\n\n- **Dima:** picks the CEDAR topic\n- 📋 ✅ done too\n* 📋 a star bullet <!-- schole:1:dropbox:2 -->\n  - 📋 an indented one\r\n\n```\n- not an ask: code\n```\n<!-- a comment\n- not an ask: commented out\n-->\n### Later\n\n- 📋 under a third-level heading <!-- see a -> b -->\n- 📋 after an arrow comment\n~~~\n- not an ask: tilde fence\n~~~\n  ```\n- not an ask: indented fence\n  ```\n' >"$work/ho-needs.md"
+printf '<!-- budget: 900 words -->\n# Needs you\n\nSoonest first.\n\n- 🔴 IAAI registration Tue 12-15\n\n## Today, Fri 12-04\n\n- 📋 SMORES Doodle\n\n## Coming up\n\n- ✅ Spring enrollment checked\n- 📋 Wed 12-09: tell Reznik\n\n## Waiting on others\n\n- **Dima:** picks the CEDAR topic\n- 📋 ✅ done too\n* 📋 a star bullet <!-- schole:1:dropbox:2 -->\n  - 📋 an indented one\r\n\n```\n- not an ask: code\n```\n<!-- a comment\n- not an ask: commented out\n-->\n### Later\n\n- 📋 under a third-level heading <!-- see a -> b -->\n- 📋 after an arrow comment\n~~~\n- not an ask: tilde fence\n~~~\n<!-- a fence inside a comment:\n```\n-->\n- 📋 after a fenced comment\n  ```\n- not an ask: indented fence\n  ```\n' >"$work/ho-needs.md"
 # fleet accounts --json as it reads (12-05): every source's shape.
 cat >"$work/ho-accounts.json" <<'JSON'
 [{"source":"claude","dir":"/c","label":"Personal","five_hour_room":55,"weekly_room":19,"five_hour_resets_at":1796473200,"weekly_resets_at":1796666400},
@@ -4724,6 +4724,7 @@ cat >"$work/ho-accounts.json" <<'JSON'
  {"source":"copilot","user":"ajbarea","month":"2026-12","unit":"AI credits","used":200,"in_plan":200,"room_pct":null},
  {"source":"api","org":"LDQIS","credit":{"unknown":"x"},"spend":{"unknown":"y"}},
  {"source":"claude","dir":"/r","logged_in":false,"hint":"claude /login"},
+ {"source":"reading","account":"x","label":"No windows"},
  {"source":"review","count":1,"cap":10,"refuse":false}]
 JSON
 : >"$work/ho-finished.tsv"; : >"$work/ho-paused.tsv"
@@ -4740,9 +4741,9 @@ check "#582: each worker's state: running, at a limit (its reset), gone" \
   "$(hj '[.workers[] | "\(.name)=\(.state)"] | join(" ")') | $(hj '.workers[1].note')" "kv-larger=running fix-304=limited gone-one=gone | resets 1:10pm"
 check "#582: next slots are cap.conf's order names after the last one running" "$(hj '.next_slots | join(" ")')" "heph-388b mermaid-ssr"
 check "#786: every needs-you line not done, with its heading (the real file's shape)" \
-  "$(hj '[.asks[] | "\(.section)=\(.text)"] | join("|")')" "Needs you=🔴 IAAI registration Tue 12-15|Today, Fri 12-04=📋 SMORES Doodle|Coming up=📋 Wed 12-09: tell Reznik|Waiting on others=**Dima:** picks the CEDAR topic|Waiting on others=📋 a star bullet|Waiting on others=📋 an indented one|Later=📋 under a third-level heading|Later=📋 after an arrow comment"
+  "$(hj '[.asks[] | "\(.section)=\(.text)"] | join("|")')" "Needs you=🔴 IAAI registration Tue 12-15|Today, Fri 12-04=📋 SMORES Doodle|Coming up=📋 Wed 12-09: tell Reznik|Waiting on others=**Dima:** picks the CEDAR topic|Waiting on others=📋 a star bullet|Waiting on others=📋 an indented one|Later=📋 under a third-level heading|Later=📋 after an arrow comment|Later=📋 after a fenced comment"
 check "#786: capacity reads each source's own fields; unknown says so; the review cap is no capacity" \
-  "$(FLEET_NOW=$noon ho --show | sed -n '/^Capacity/,/^$/p' | grep -c . ) $(FLEET_NOW=$noon ho --show | grep -c 'Google AI Pro: 5-hour room 100%, week room 4%') $(FLEET_NOW=$noon ho --show | grep -c '^- GitHub Copilot use (ajbarea): 200 AI credits used in 2026-12, allowance unknown$') $(FLEET_NOW=$noon ho --show | grep -c '^- /r: signed out: claude /login$') $(FLEET_NOW=$noon ho --show | grep -c 'None%\|review')" "7 1 1 1 0"
+  "$(FLEET_NOW=$noon ho --show | sed -n '/^Capacity/,/^$/p' | grep -c . ) $(FLEET_NOW=$noon ho --show | grep -c 'Google AI Pro: 5-hour room 100%, week room 4%') $(FLEET_NOW=$noon ho --show | grep -c '^- GitHub Copilot use (ajbarea): 200 AI credits used in 2026-12, allowance unknown$') $(FLEET_NOW=$noon ho --show | grep -c '^- /r: signed out: claude /login$') $(FLEET_NOW=$noon ho --show | grep -c 'None%\|review')" "8 1 1 1 0"
 check "#786: a state written outside any session says so, never \"the orchestrator\"" \
   "$(FLEET_NOW=$noon ho --show | head -n 1 | grep -c 'by a command outside any session\( in pane %[0-9]*\)\?\.$')" "1"
 # The queue as it was 12-05: done names, the one running, one finished long ago with its brief refreshed, one paused.
@@ -4784,6 +4785,13 @@ printf 'order done-a\norder kv-larger\norder cp42\norder heph-388b\n' >"$FLEET_S
 printf '%%0\tcp42\t/x\tcp\t/w\t/c\t2026-11-27T17:21:47-05:00\n%%1\tdone-a\t/x\tda\t/w\t/c\t2026-12-04T01:34:27-05:00\n%%2\theph-388b\t/x\th\t/w\t/c\t2026-11-28T10:00:00-05:00\n%%3\tkv-larger\t/x\tk\t/w\t/c\t2026-11-20T10:00:00-05:00\n' >"$work/ho-finished.tsv"
 FLEET_NOW=$noon ho >/dev/null 2>&1
 check "#788 review 3: an old finish under a name queued again, or a running agent's, hides no next slot" "$(hj '.next_slots | join(" ")')" "cp42 heph-388b"
+# A pause writes a finish: a long-paused agent above lends no floor either.
+printf 'order done-a\norder paused-one\norder kv-larger\norder cp42\norder heph-388b\n' >"$FLEET_STATE/cap.conf"
+printf '%%9\tpaused-one\t/x\tp\t/w\t/c\t2026-11-25T10:00:00-05:00\n' >>"$work/ho-finished.tsv"
+printf 'paused-one\tPAUSED 11-25\t-\n' >"$work/ho-paused.tsv"
+FLEET_NOW=$noon ho >/dev/null 2>&1
+check "#788 review 4: a paused agent's finish hides no next slot" "$(hj '.next_slots | join(" ")')" "cp42 heph-388b"
+: >"$work/ho-paused.tsv"
 printf 'order heph-388b\n' >"$FLEET_STATE/cap.conf"; : >"$work/ho-finished.tsv"
 check "#788 review 2: a line above every heading is filed under Top" "$(hj '[.asks[] | "\(.section)=\(.text)"] | join("|")')" "Top=📋 before any heading"
 cp -- "$work/ho-needs-real.md" "$work/ho-needs.md"

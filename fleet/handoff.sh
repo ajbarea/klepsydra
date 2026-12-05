@@ -94,9 +94,11 @@ watch_args() {
 # ranks by its first line, as cap_ranks reads it) would launch next, a guess
 # from finish times: each not running, not paused and not finished. Up to the
 # cut (the last ordered agent running, or with none running the one finished
-# last) a finish means done. Below it, a finish older than every finish ordered
-# above it is an earlier task under a name queued again (cp42's of 11-27 under
-# agents finished from 12-01 on), so that name reads as still to run. A brief's
+# last) a finish means done. Below it, a finish older than every finish of a
+# done agent ordered above it (not running, paused or itself queued again) is an
+# earlier task under a name queued again (cp42's of 11-27 under agents finished
+# from 12-01 on), so that name reads as still to run; with no such finish above,
+# it reads as done. A brief's
 # time tells nothing: `fleet brief --refresh` rewrites every brief.
 next_slots_json() {
   local k a at t cut=-1 n=0 low=0 last_t=0 last_name="" fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} pz=${FLEET_PAUSED:-$FLEET_STATE/paused.tsv}
@@ -129,8 +131,8 @@ next_slots_json() {
       printf '%s\n' "$a"
       continue # its finish was an earlier task: no evidence for the names below
     fi
-    # A running agent's finish was an earlier task too.
-    [[ -n $t && -z ${running[$a]:-} ]] && (( low == 0 || t < low )) && low=$t
+    # A running or paused agent's finish was an earlier task too (a pause writes one).
+    [[ -n $t && -z ${running[$a]:-} && -z ${paused[$a]:-} ]] && (( low == 0 || t < low )) && low=$t
   done | jq -Rsc 'split("\n") | map(select(. != ""))'
 }
 
