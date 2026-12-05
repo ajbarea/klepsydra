@@ -663,6 +663,14 @@ function paintEmpty(quiet) {
 const setText = (el, text) => {
   el.textContent = text ?? "";
 };
+// A tool's name may break only after its own "_", "-" or "." (a <wbr>, no text of its own), never
+// mid-word: one line keeps it whole or cut, and beside a figure it wraps there (wall.css).
+const setBreakable = (el, text) => {
+  const value = text ?? "";
+  if (el.dataset.text === value) return;
+  el.dataset.text = value;
+  el.replaceChildren(...value.split(/(?<=[_.-])/).flatMap((part, i) => (i ? [document.createElement("wbr"), part] : [part])));
+};
 const show = (el, text) => {
   el.hidden = !text;
   setText(el, text);
@@ -705,7 +713,7 @@ function paint(el, c) {
   ask.hidden = !c.ask;
   // Cut short, the line loses its middle: the tool's own name stays in view (wall.css).
   setText(ask.querySelector(".ask-lead"), c.askParts?.[0]);
-  setText(ask.querySelector(".ask-keep"), c.askParts?.[1]);
+  setBreakable(ask.querySelector(".ask-keep"), c.askParts?.[1]);
   ask.title = c.ask ?? "";
   // Inbox and Floor (#386): a blocked card links to its row in Needs you.
   const toNeeds = ask.querySelector(".to-needs");

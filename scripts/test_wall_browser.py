@@ -1721,13 +1721,12 @@ def ask_keeps_the_tool_name(wall):
     and 945, in either density, each asking card's lead takes the ellipsis and
     browser_run_code_unsafe shows whole after it, inside the card; the title
     and the line's text hold all of it. The desktop wall has no Full text.
-    Comfortable, beside a figure, the name holds at the narrowest card of every
-    column count too: one column at 420 and 470, and the windows where a second,
-    third and fourth column start (912, 1348, 1784), each card 420 px."""
-    widths = [(1920, 8, ("comfortable", "compact")), (945, 4, ("comfortable", "compact"))]
-    widths += [(w, n, ("comfortable",)) for w, n in ((420, 4), (470, 4), (912, 4), (1348, 6), (1784, 8))]
-    for width, cards, densities in widths:
-        for density in densities:
+    Comfortable, beside a figure, real tools' names of 23 to 31 characters stay
+    whole (wrapping after their own "_", "-" or ".") at the narrowest card of
+    every column count too: one column at 420 and 470, and the windows where a
+    second, third and fourth column start (912, 1348, 1784)."""
+    for width, cards in ((1920, 8), (945, 4)):
+        for density in ("comfortable", "compact"):
             page = wall.open(width, 1000, cards, busy(cards))
             pick(page, f".density label:has([value={density}])")
             page.wait_for_timeout(SETTLE_MS)
@@ -1738,19 +1737,39 @@ def ask_keeps_the_tool_name(wall):
             )
             wall.check(ok, f"an MCP ask keeps its tool's name, {density} at {width}", asks)
             page.close()
+    names = {
+        "browser_run_code_unsafe": "mcp__plugin_playwright_playwright__browser_run_code_unsafe",
+        "browser_console_messages": "mcp__plugin_playwright_playwright__browser_console_messages",
+        "apply_sensitive_thread_label": "mcp__claude_ai_Gmail__apply_sensitive_thread_label",
+        "get-create-design-async-job": "mcp__claude_ai_Canva__get-create-design-async-job",
+        "weave_get_model_run_output.v2": "mcp__claude_ai_Figma__weave_get_model_run_output.v2",
+    }
+    bad = []
+    for width, cards in ((420, 4), (470, 4), (912, 4), (945, 4), (1348, 6), (1784, 8), (1920, 8)):
+        for keep, tool in names.items():
+            page = wall.open(width, 1000, cards, busy(cards, reason=f"approve {tool}"))
+            pick(page, ".density label:has([value=comfortable])")
+            page.wait_for_timeout(SETTLE_MS)
+            asks = page.evaluate(ASKS)
+            if len(asks) != cards or not all(a["keep"] == keep and a["keepWhole"] and a["inside"] and a["whole"] and a["leadCut"] for a in asks):
+                bad.append((width, keep, [a for a in asks if not (a["keepWhole"] and a["inside"])][:1]))
+            page.close()
+    wall.check(not bad, "beside a figure, each real tool's name stays whole at the narrowest card of every column count", bad)
 
 
 def long_tool_stays_in_card(wall):
     """A needs-you line whose tool name alone is wider than the card stays
-    inside it at either density: the name is cut too, and the lead keeps four
-    characters before its ellipsis."""
+    inside it at either density. Compact, the name is cut too, and the lead
+    keeps four characters before its ellipsis; comfortable, beside a figure, the
+    name wraps whole after its own underscores, inside the card."""
     reason = "approve mcp__claude_ai_Gmail__apply_sensitive_message_label_and_then_some_more_words_without_breaks"
     for density in ("comfortable", "compact"):
         page = wall.open(945, 1000, 4, busy(4, reason=reason))
         pick(page, f".density label:has([value={density}])")
         page.wait_for_timeout(SETTLE_MS)
         asks = page.evaluate(ASKS)
-        ok = len(asks) == 4 and all(a["inside"] and not a["keepWhole"] and a["leadCut"] and a["ellipsis"] and a["leadWidth"] >= 20 for a in asks)
+        name = (lambda a: a["keepWhole"]) if density == "comfortable" else (lambda a: not a["keepWhole"] and a["leadWidth"] >= 20)
+        ok = len(asks) == 4 and all(a["inside"] and name(a) and a["leadCut"] and a["ellipsis"] for a in asks)
         wall.check(ok, f"a long tool name stays in its {density} card", asks)
         page.close()
 
