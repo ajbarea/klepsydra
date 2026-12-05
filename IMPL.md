@@ -1,24 +1,16 @@
-# IMPL: feat/740-orchestrator-row-v2 (PR 4 of the #699 worker, #764)
+# IMPL: klepsydra main
 
-Slice (#740): one pinned "Orchestrator" row under the heavy lock for the whole 24 h.
-`src/fleet/orch.js` `orchestratorDay()`: one sweep; at each moment the role is the live session's
-that most recently started or resumed (ties: first start, then id). Water = the holder's states
-over its stretch, every member's ask painted on top. `holders` by face (same-face restart is no
-handover), `handovers` where the face changes, `now` = the stretch reaching now, `current` = the
-one session the row stands for (holder, else last holder). clock.js
-`orchRiver()` wraps it: per-column holder accent via the mix texture, `drawHolders()` names and
-handover faces clear of the row's own tags, framed face in the label; face, account, repo, branch
-and `current` all come from orch.js `current` (Gone still reads it; worker rivers: last member).
-`calmStub()`: a river under 28 px long draws one width. Phone SESSION_FIELDS: orchestrator, engine.
-Done: code; node matrix (src/fleet-orch.test.js, incl. `current`); browser water_clock_orchestrator
-(+_handovers: overlap/resumed/unended, canvas save/restore balance, Gone still); live on real data
-at 3026178 (6 handovers, Hephaestus holds it, 119.9 fps, 0 bad restores after a zoom); the later
-commits change Gone still, Last ask, the label's account and tests only.
-Next: merge on a clean round; rebuild + install the app from main.
-Verify: node --test src/fleet-orch.test.js; uv run -q --no-project --with playwright python -I
-scripts/test_wall_browser.py water_clock_orchestrator water_clock_orchestrator_handovers water_clock
+No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
+start from that file in the branch's worktree.
 
 ## Last landed (12-04)
+- #740 (#764): one Orchestrator row on Today, pinned under the heavy lock. `src/fleet/orch.js`
+  `orchestratorDay()` (node matrix in src/fleet-orch.test.js): at each moment the role is the live
+  session's that most recently started or resumed; water = holder's states plus every member's
+  ask; holders by face, handovers where the face changes, one `current` session that face,
+  account, repo, branch and Gone still read. Per-column holder accent via the mix texture;
+  handover marks with the incoming face; `calmStub()` evens a river under 28 px. Phone
+  SESSION_FIELDS: orchestrator, engine. Live: 6 Heph/Athena handovers in the window, 119.9 fps.
 - #678 (#761): every session keeps who it was all day. The watcher writes
   `history/wall-<UTC date>.jsonl` (src-tauri/fleet/src/who.rs): name, face, engine, repo,
   branch, pane, orch. One rule (`Who::identity`): live, the card's identity; ended or off the

@@ -67,7 +67,7 @@ export function orchestratorDay(members, end, faceOf) {
     .filter((ho) => ho.from !== ho.to);
   const now = holders.at(-1)?.to >= end ? holders.at(-1) : null;
   // The one session the row stands for now: the holder, else the last one that held it, else the newest.
-  const current = (now ? held.at(-1)[2] : null) ?? held.at(-1)?.[2] ?? sorted.at(-1) ?? null;
+  const current = held.at(-1)?.[2] ?? sorted.at(-1) ?? null;
   return { held, holders, handovers, segs, now, current, members: sorted };
 }
 
