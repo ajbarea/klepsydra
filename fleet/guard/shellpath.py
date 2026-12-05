@@ -578,11 +578,10 @@ class Walk:
     """What walk() found. where: id(seg) -> the folders it may run in (after
     its own env -C or make -C); shell: id(seg) -> the folders its shell stands
     in; env_at: id(seg) -> the variables the command knows there; seen: every
-    folder the top-level shell may have been in; notes: (rule, reason) for
-    what the caller should refuse; too_many: past MAX_DIRS."""
+    folder the top-level shell may have been in; too_many: past MAX_DIRS."""
 
     def __init__(self):
-        self.where, self.shell, self.env_at, self.seen, self.notes, self.too_many = {}, {}, {}, [], [], False
+        self.where, self.shell, self.env_at, self.seen, self.too_many = {}, {}, {}, [], False
         self.env = {}
 
     def cap(self, folders):
@@ -709,14 +708,7 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
             # to a folder from OLDPWD or the stack.
             back = p == "popd" or arg == "-" or (p == "pushd" and (arg is None or any(re.fullmatch(r"[+-][0-9]+", x) for x in rest)))
             cdpath = None
-            if back and sc.seen == list(start):
-                res.notes.append((
-                    "protected",
-                    f"`{' '.join([p] + rest[:1])}` returns to a folder an earlier call left, which the guard cannot "
-                    "see. cd to the folder by name.",
-                ))
-                targets = [UNKNOWN_DIR]
-            elif back:
+            if back:
                 # OLDPWD or the stack: any folder this shell was in, or, before a
                 # cd surely ran, the one an earlier call left.
                 targets = list(sc.seen) + ([] if sc.moved else [UNKNOWN_DIR])

@@ -739,6 +739,9 @@ REFUSED += [
     ("cd -P ~/zzk/.. && touch x.txt", "", "protected"),
     ("pushd ~/ajsoftworks/klepsydra; pushd /tmp; pushd +1; touch fleet/x", "", "protected"),
     ("(D=~/ajsoftworks/klepsydra/fleet; echo x > $D/x)", "", "protected"),  # a subshell's own variable
+    ("cd nope; cd -; rm -rf fleet", WT, "protected"),  # a failed cd sets no OLDPWD: an earlier call's
+    ("cd ~/zzk; cd nope && cd /tmp\n( cp /etc/hostname g.txt )", "ajsoftworks/other", "protected"),  # the newline ends the chain before ( )
+    ("cd nope && cd ~/ajsoftworks/klepsydra; case z in $( touch ../g.txt )) ;; esac", "ajsoftworks/klepsydra/fleet", "protected"),  # a case word's $(...) after the ;
 ]
 
 ALLOWED = [
@@ -1628,6 +1631,15 @@ def refusal_log(run, home):
             fails.append(f"refusal log: no run id, UTC time or reason naming the path: {ev}")
     except (ValueError, IndexError, KeyError) as e:
         fails.append(f"no refusal log line ({e.__class__.__name__}): {lines}")
+    # A refusal standing in 60 long folders: every field capped, one whole line under 4 KB.
+    many = "; ".join(f"if [ -e /x ]; then cd /tmp/{'f' * 50}{k}; fi" for k in range(60)) + "; echo x > fleet/cap.sh"
+    run(bash_payload(many, "ajsoftworks/klepsydra", home))
+    last = log.read_text().splitlines()[-1] if log.exists() else ""
+    try:
+        if json.loads(last).get("event") != "fleet.guard.refused" or len(last.encode()) >= 4096:
+            fails.append(f"refusal log: a long refusal's line is {len(last.encode())} bytes")
+    except ValueError:
+        fails.append("refusal log: a long refusal's line is not whole JSON")
     n = len(log.read_text().splitlines()) if log.exists() else 0
     run(bash_payload("ls -la", "ajsoftworks/klepsydra", home))
     if log.exists() and len(log.read_text().splitlines()) != n:
@@ -2014,7 +2026,6 @@ MUTANTS = [
     ("a contents copy trusted", "fleet_guard.py", "        if contents:\n            for d in candidates(dest, ctx, bases, env):", "        if False:\n            for d in candidates(dest, ctx, bases, env):"),
     ("unlisted programs in the main checkout allowed", "fleet_guard.py", "        if any(in_main_checkout(b, ctx) for b in bases):\n            return ctx.deny(\n                \"protected\",\n                f\"`{p}` may change files", "        if False:\n            return ctx.deny(\n                \"protected\",\n                f\"`{p}` may change files"),
     ('unlisted programs on a holder allowed', 'fleet_guard.py', '                hit = next((c for c in candidates(w, ctx, bases, env, False) if holds_protected(c, ctx)), None)\n                if hit:\n                    return deny_protected(ctx, hit, holder=True)\n    # Operands', '                hit = None\n                if hit:\n                    return deny_protected(ctx, hit, holder=True)\n    # Operands'),
-    ('cd - trusted', 'shellpath.py', '            if back and sc.seen == list(start):', '            if False:'),
     ("deep nesting allowed", "fleet_guard.py", '        ctx.deny("malformed", "the command nests shells more than six deep, too deep to read. Split it up.")', "        pass"),
     ('needs-you text from the writer only', 'fleet_guard.py', '                for sg in segs\n                if not (p == "sed" and sg is s)', '                for sg in [s]\n                if not (p == "sed" and sg is s)'),
     ('computed writes in main allowed', 'fleet_guard.py', '    if computed and real and any(in_main_checkout(b, ctx) for b in bases):', '    if False:'),
@@ -2222,7 +2233,6 @@ MUTANTS = [
     ('a logged command not redacted', 'fleet_guard.py', '    for k, rx in enumerate(SECRETS):\n', '    for k, rx in enumerate([]):\n'),
     ('a module name before the file written', 'fleet_guard.py', '    for lit in sorted(dict.fromkeys(paths), key=lambda x: not ("/" in x or "." in x.rsplit("/", 1)[-1])):\n', '    for lit in dict.fromkeys(paths):\n'),
     ('the unknown hint gives no path', 'fleet_guard.py', '        hint = f" From the folder this call starts in, that is {full}."\n', '        hint = ""\n'),
-    ('OLDPWD shared by every scope', 'shellpath.py', '            sc.seen = res.cap(sc.seen + sc.cur)\n', '            sc.seen = top.seen = res.cap(sc.seen + sc.cur)\n'),
     ('a failed cd sets OLDPWD', 'shellpath.py', '                targets = list(sc.seen) + ([] if sc.moved else [UNKNOWN_DIR])\n', '                targets = list(sc.seen)\n'),
     ("a dropped command's operator lost", 'shellpath.py', '        for level, seps in sorted(getattr(s, "dropped", {}).items(), key=lambda kv: len(kv[0])):\n            ends(scope_of(s, level), seps)\n', ''),
     ('the guard drops commands its own way', 'fleet_guard.py', '    segs = shellpath.keep(lx.run())  # the walk reads what the dropped commands carried\n', '    segs = [s for s in lx.run() if (s.words or s.redirs or s.bodies) and not s.pattern]\n'),

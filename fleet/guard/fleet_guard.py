@@ -632,8 +632,6 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
 
     walked = shellpath.walk(segs, start, ctx.home, env, ctx.filled, hook=git_where, git_sub=git_sub)
     where, shell, env, seen = walked.where, walked.shell, walked.env, walked.seen
-    for rule, why in walked.notes:
-        ctx.deny(rule, why)
     if walked.too_many:
         ctx.deny("malformed", f"this command can stand in more than {MAX_DIRS} folders, too many to check. Split it up.")
     ctx.seen = list(dict.fromkeys(ctx.seen + seen))
