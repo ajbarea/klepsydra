@@ -922,7 +922,7 @@ function paintBand(el, c) {
   ];
   for (const [prop, value] of heads) {
     if (value === undefined) el.style.removeProperty(prop);
-    else el.style.setProperty(prop, value);
+    else if (el.style.getPropertyValue(prop) !== String(value)) el.style.setProperty(prop, value); // a repaint writes nothing unchanged
   }
   paintLoop(el, look, c);
   const marks = el.querySelector(".marks");
