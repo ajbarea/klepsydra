@@ -31,9 +31,27 @@ input=$(cat)
 # /clear or a compaction), or a session launched as one (a face's name or heph:
 # the move's new face, not yet on record). Any other session, nothing.
 if [[ $input == *'"SessionStart"'* ]] && [[ $(jq -r '.hook_event_name // empty' <<<"$input" 2>/dev/null) == SessionStart ]]; then
-  case ${KLEPSYDRA_AGENT:-} in heph | athena | hephaestus | Athena | Hephaestus) launched=1 ;; *) launched=0 ;; esac
+  agent=${KLEPSYDRA_AGENT:-}
+  case ${agent,,} in heph | athena | hephaestus) launched=1 ;; *) launched=0 ;; esac
   sid=$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null)
   (( launched )) || [[ -n $sid && $sid == "$orch" ]] || exit 0
+  # A `claude -p` the orchestrator starts from Bash inherits his KLEPSYDRA_AGENT
+  # but is no orchestrator (#333): a second Claude Code process above this
+  # hook's own means a nested session, which gets nothing.
+  proc=${KLEPSYDRA_PROC:-/proc} pid=$PPID engines=0
+  for ((i = 0; i < 32 && pid > 1; i++)); do
+    raw="" comm="" argv0=""
+    { IFS= read -r raw <"$proc/$pid/stat"; } 2>/dev/null
+    [[ $raw == *") "* ]] || break
+    { IFS= read -r comm <"$proc/$pid/comm"; } 2>/dev/null
+    { IFS= read -r -d '' argv0 <"$proc/$pid/cmdline"; } 2>/dev/null
+    if [[ $comm == claude || ${argv0##*/} == claude ]]; then
+      engines=$((engines + 1))
+      (( engines > 1 )) && exit 0
+    fi
+    read -r -a st <<<"${raw##*") "}"
+    pid=${st[1]:-0}
+  done
   py=${FLEET_HANDOFF_PY:-$FLEET_STATE/handoff.py}
   state=${FLEET_HANDOFF:-$FLEET_STATE/handoff.json}
   if ! text=$(timeout 8 python3 -I "$py" render "$state" 2>&1); then

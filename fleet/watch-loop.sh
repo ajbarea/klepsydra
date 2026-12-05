@@ -7,11 +7,12 @@
 # no longer ends the watch, a handover needs no re-arm (the next send reads the
 # new record), and memory pressure that stops an orchestrator's background shells
 # leaves it running (systemd restarts it if it dies).
-# A pane it reported is left out until its last "done HH:MM" line changes (it
-# finished another turn), so one finished agent wakes him once; a gone one leaves
-# panes.tsv. A launch or close restarts the watch on the new set, each pane's idle
-# time carried over (watch-since). A wake not yet
-# delivered (held, mixed, limited, no orchestrator on record) is kept in
+# A pane it reported is left out until it works again or its last "done HH:MM"
+# line changes, so one finished agent wakes him once. A registered pane that
+# leaves tmux (a crash, a kill) is reported GONE; one fleet close took out of
+# panes.tsv is not. A launch or close restarts the watch on the new set, each
+# pane's idle time carried over (watch-since). A wake not yet delivered (held,
+# mixed, limited, no orchestrator on record, a move under way) is kept in
 # watch-pending and sent again each tick, oldest first.
 #   FLEET_WATCH_IDLE_S (1800): an agent idle this long after its done line wakes him.
 #   FLEET_WATCH_TICK_S (30): how often the set and the pending wakes are looked at.
@@ -36,28 +37,49 @@ last_done() { # PANE: its last done line, what another finished turn changes
   grep -oE "$DONE_RE" <<<"$SCR_PLAIN" | tail -1
 }
 # The panes to watch now: registered, live, not the orchestrator's, and not one
-# reported whose last done line is still the one it was reported with.
+# reported (forget_reported drops a pane from that list once it works again).
 watched() {
-  local live orch p key rep
+  local live orch p key
   live=" $(fleet_panes | tr '\n' ' ') " orch=$(orchestrator)
   declare -A was=()
-  while IFS=$'\t' read -r p key; do [[ -n $p ]] && was[$p]=$key; done <"$REPORTED" 2>/dev/null
+  while IFS=$'\t' read -r p key; do [[ -n $p ]] && was[$p]=1; done <"$REPORTED" 2>/dev/null
   awk -F'\t' '$1 ~ /^%[0-9]+$/ { print $1 }' "$REGISTRY" 2>/dev/null | while IFS= read -r p; do
-    [[ $live == *" $p "* && $p != "$orch" ]] || continue
-    if [[ -n ${was[$p]+set} ]]; then
-      rep=$(last_done "$p")
-      [[ $rep == "${was[$p]}" ]] && continue
-    fi
-    printf '%s ' "$p"
+    [[ $live == *" $p "* && $p != "$orch" && -z ${was[$p]:-} ]] && printf '%s ' "$p"
   done
 }
-# Keep only the reported panes still registered, minus PANE (watched again).
+# Keep only the reported panes still registered, minus PANE and each one that
+# works again (busy, or another done line), which is watched again: a limit or
+# a death in its next turn still wakes him.
 forget_reported() { # [PANE]
-  local tmp
-  [[ -e $REPORTED ]] || return 0
+  local tmp p key s keep=""
+  [[ -s $REPORTED ]] || return 0
+  while IFS=$'\t' read -r p key; do
+    [[ $p =~ ^%[0-9]+$ && $p != "${1:-}" ]] || continue
+    grep -q "^$p"$'\t' "$REGISTRY" 2>/dev/null || continue
+    s=$(screen "$p" 2>/dev/null)
+    busy "$s" && continue
+    screen_parse "$s"
+    [[ $(grep -oE "$DONE_RE" <<<"$SCR_PLAIN" | tail -1) == "$key" ]] || continue
+    keep+="$p"$'\t'"$key"$'\n'
+  done <"$REPORTED"
   tmp=$REPORTED.$$
-  awk -F'\t' -v drop="${1:-}" 'NR == FNR { if ($1 ~ /^%/) reg[$1] = 1; next } ($1 in reg) && $1 != drop' "$REGISTRY" "$REPORTED" >"$tmp" 2>/dev/null &&
-    mv -f -- "$tmp" "$REPORTED"
+  printf '%s' "$keep" >"$tmp" && mv -f -- "$tmp" "$REPORTED"
+}
+# A pane of SET that left tmux while its session never ended (a crash, a kill):
+# GONE, as watch-panes would say had it seen it go.
+queue_gone() { # SET [SAID]: SAID, a pane already reported GONE
+  local live p n sid
+  live=" $(fleet_panes | tr '\n' ' ') "
+  for p in $1; do
+    [[ $live == *" $p "* || $p == "${2:-}" ]] && continue
+    sid=$(awk -F'\t' -v p="$p" '$1 == p { print $4; exit }' "$REGISTRY" 2>/dev/null)
+    [[ -n $sid ]] || continue
+    # A session that ended (its SessionEnd stamped the card: fleet close, /exit) left as asked.
+    jq -e '.ended == null' "$KLEPSYDRA_DIR/fleet/$sid.json" >/dev/null 2>&1 || continue
+    n=$(name_of "$p")
+    printf '%s\n' "fleet-watch: GONE $p${n:+ ($n)}" >>"$PENDING"
+    flog INFO "watch: reported" event=fleet.watch.report kind=GONE line="GONE $p"
+  done
 }
 reported() { # PANE
   forget_reported "$1"
@@ -67,7 +89,25 @@ reported() { # PANE
 # first not delivered (kept for the next tick). Fails while any is left.
 LAST_HELD=""
 deliver_pending() {
-  local orch line got rest
+  local orch line got rest tl rc=0
+  [[ -s $PENDING ]] || return 0
+  # A move of the orchestrator holds fleet schedule's tick lock from before his
+  # old pane closes until the new records are written (#444): a wake then waits,
+  # as fleet schedule's sends do, so it never lands in a pane the move checks.
+  exec {tl}>>"$FLEET_STATE/.schedule-tick.lock"
+  if ! flock -n "$tl"; then
+    exec {tl}>&-
+    [[ $LAST_HELD == moving ]] || flog INFO "watch: a wake waits while the orchestrator moves" event=fleet.watch.held
+    LAST_HELD=moving
+    return 1
+  fi
+  deliver_locked {tl}>&-
+  rc=$?
+  exec {tl}>&-
+  return "$rc"
+}
+deliver_locked() {
+  local orch line got
   orch=$(orchestrator)
   while [[ -s $PENDING ]]; do
     line=$(head -n 1 "$PENDING")
@@ -113,6 +153,7 @@ while :; do
     wait $! 2>/dev/null
     kill -0 "$wpid" 2>/dev/null || break
     deliver_pending
+    forget_reported
     if [[ $(watched) != "$set" ]]; then
       kill "$wpid" 2>/dev/null
       changed=1
@@ -121,13 +162,17 @@ while :; do
   done
   wait "$wpid" 2>/dev/null
   wpid=""
-  if (( changed )); then
-    flog INFO "watch: the agents changed; watching the new set" event=fleet.watch.set panes="$(watched)"
-    continue
-  fi
+  # What it said before it ended or was stopped is reported either way.
   line=$(head -1 "$OUT" 2>/dev/null)
+  : >"$OUT"
+  if (( changed )); then
+    gone_said=""
+    [[ $line == GONE* ]] && read -r _ gone_said _ <<<"$line"
+    queue_gone "$set" "$gone_said"
+    flog INFO "watch: the agents changed; watching the new set" event=fleet.watch.set
+  fi
   if [[ -z $line ]]; then
-    sleep "$TICK_S" # watch-panes ended with nothing to say (killed, a bad pane): look again
+    (( changed )) || sleep "$TICK_S" # watch-panes ended with nothing to say (a bad pane): look again
     continue
   fi
   read -r kind pane _ <<<"$line"
@@ -138,7 +183,7 @@ while :; do
       n=$(name_of "$pane")
       [[ -n $n ]] && msg="fleet-watch: $kind $pane ($n)${line#"$kind $pane"}"
       ;;
-    GONE) forget_reported "$pane" ;;
+    GONE) forget_reported "$pane"; queue_gone "$pane"; continue ;;
   esac
   printf '%s\n' "$msg" >>"$PENDING"
   flog INFO "watch: reported" event=fleet.watch.report kind="$kind" line="$line"

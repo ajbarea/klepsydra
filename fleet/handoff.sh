@@ -25,7 +25,10 @@ PY=(python3 -I "$here/handoff.py")
 SC=${FLEET_SYSTEMCTL:-systemctl}
 NOW=${FLEET_NOW:-$(date +%s)}
 WATCH_UNIT=fleet-watch.service
+LOCK_WAIT_S=$(num_env FLEET_HANDOFF_LOCK_WAIT 90 0 600) || exit 2
+TL=""
 
+indent() { local l; while IFS= read -r l; do printf '  %s\n' "$l"; done <<<"$1"; } # TEXT
 # One record file of the state folder, blanks stripped; nothing (and no error) when it is not there.
 rec() { [[ -r $FLEET_STATE/$1 ]] && tr -d '\r\n\t ' <"$FLEET_STATE/$1"; return 0; } # FILE
 
@@ -69,7 +72,7 @@ workers_json() {
 schedule_json() {
   python3 -I "$here/schedule.py" list --json 2>/dev/null | jq -c '[.[] | {id, when: (if .cron then "cron " + .cron
     else "once " + (.at | tostring) end), prompt: (.prompt | tostring | gsub("\\s+"; " ") | .[0:200])}
-    + (if .held then {held} else {} end)]' 2>/dev/null || echo '[]'
+    + (if .held then {held} else {} end)]'
 }
 
 # The pane watcher: its unit's state (active, inactive, failed, missing) and the panes it watches.
@@ -107,49 +110,117 @@ asks_json() {
 
 capacity_json() {
   bash "$here/accounts.sh" --json 2>/dev/null | jq -c '[.[] | {label: (.label // .source // "?"), five_hour_room, weekly_room,
-    five_hour_resets_at, weekly_resets_at}]' 2>/dev/null || echo '[]'
+    five_hour_resets_at, weekly_resets_at}]'
 }
 
+# One section: GATHERER's output when it is one JSON value of KIND (array or
+# object), else DEFAULT and the section is named in $UNREAD (its check time 0:
+# the state still reads, and says that section was not read).
+section() { # NAME KIND DEFAULT GATHERER...
+  local out
+  out=$("${@:4}" 2>/dev/null)
+  if jq -se --arg k "$2" 'length == 1 and (.[0] | type) == $k' <<<"$out" >/dev/null 2>&1; then
+    jq -c . <<<"$out"
+  else
+    printf '%s\n' "$1" >>"$UNREAD"
+    printf '%s\n' "$3"
+  fi
+}
+session_crons_json() { orch_crons_of "$1" | jq -sc '.'; } # SID
+
 write_state() { # NOTES
-  local osid opane oface ocfg by_sid by_pane by_face sid
+  local osid opane oface ocfg by_sid by_pane by_face sid workers schedule crons watcher next asks cap unread rc
   opane=$(orchestrator) osid=$(rec orchestrator.session) oface=$(rec orchestrator.face) ocfg=$(rec orchestrator.config)
   by_pane=${TMUX_PANE:-} by_sid="" by_face=""
   if [[ $by_pane =~ ^%[0-9]+$ ]] && sid=$(live_session "$by_pane" 2>/dev/null); then by_sid=$sid; fi
   [[ $by_sid == "$osid" ]] && by_face=$oface
+  UNREAD=$(mktemp) || return 1
+  workers=$(section workers array '[]' workers_json)
+  schedule=$(section schedule array '[]' schedule_json)
+  crons=$(section session_crons array '[]' session_crons_json "$osid")
+  watcher=$(section watcher object '{"unit":"unknown","panes":[]}' watcher_json)
+  next=$(section next_slots array '[]' next_slots_json)
+  asks=$(section asks array '[]' asks_json)
+  cap=$(section capacity array '[]' capacity_json)
+  unread=$(jq -Rsc 'split("\n") | map(select(. != ""))' <"$UNREAD")
+  rm -f -- "${UNREAD:?}"
   jq -n --argjson now "$NOW" --arg bs "$by_sid" --arg bp "$by_pane" --arg bf "$by_face" \
     --arg op "$opane" --arg os "$osid" --arg of "$oface" --arg oc "$ocfg" \
-    --argjson workers "$(workers_json)" --argjson schedule "$(schedule_json)" \
-    --argjson crons "$(orch_crons_of "$osid" | jq -sc '.' 2>/dev/null || echo '[]')" \
-    --argjson watcher "$(watcher_json)" --argjson next "$(next_slots_json)" \
-    --argjson asks "$(asks_json)" --argjson cap "$(capacity_json)" --arg notes "$1" '
+    --argjson workers "$workers" --argjson schedule "$schedule" --argjson crons "$crons" \
+    --argjson watcher "$watcher" --argjson next "$next" --argjson asks "$asks" --argjson cap "$cap" \
+    --argjson unread "$unread" --arg notes "$1" '
     {v: 1, written_at: $now, written_by: {session: $bs, pane: $bp, face: $bf},
      orchestrator: {pane: $op, session: $os, face: $of, config: $oc},
      workers: $workers, schedule: $schedule,
      session_crons: ($crons | map({fid, schedule: (.schedule | tostring), recurring: (.recurring != false), prompt: (.prompt | tostring)})),
      watcher: $watcher, next_slots: $next, asks: $asks, capacity: $cap,
-     checked: ({} | .workers = $now | .watcher = $now | .capacity = $now | .schedule = $now
-       | .session_crons = $now | .next_slots = $now | .asks = $now),
+     checked: (reduce ("workers", "watcher", "capacity", "schedule", "session_crons", "next_slots", "asks") as $s
+       ({}; .[$s] = (if ($unread | index($s)) then 0 else $now end))),
      notes: $notes}' | "${PY[@]}" write "$HANDOFF"
+  rc=$?
+  [[ $unread == '[]' ]] || flog WARN "handoff: sections not read; written as unread" event=fleet.handoff.unread sections="$(jq -r 'join(" ")' <<<"$unread")"
+  return "$rc"
 }
 
 # --- --resume -----------------------------------------------------------------------
 
-resume() {
-  local me sid card face old_pane old_sid got rc=0 newest mark
-  me=${TMUX_PANE:-}
-  if [[ ! $me =~ ^%[0-9]+$ || ${TMUX:-} != *"/$FLEET_SOCK,"* ]]; then
-    err "fleet handoff --resume runs in the new orchestrator's own pane on the fleet's tmux server"; return 2
+# One former orchestrator (PANE SID, from orchestrator.previous): its pane closes
+# (fleet close %N, #444) while it still runs that session, then its session crons
+# join fleet schedule from the snapshot taken when the records left it. Prints
+# what it did; fails while it must be tried again (its pane would not close).
+resume_previous() { # PANE SID ME
+  local pane=$1 psid=$2 me=$3 got snap
+  [[ $pane == "$me" ]] && pane=""
+  if [[ $pane =~ ^%[0-9]+$ ]] && fleet_panes | grep -qx -- "$pane"; then
+    # After a tmux restart pane ids start over: a pane that no longer runs his
+    # session is someone else's, never closed and never waited on.
+    if [[ -n $psid ]] && ! pane_runs "$pane" "$psid"; then
+      echo "ok: pane $pane no longer runs the last orchestrator's session ${psid:0:8}: left alone"
+    elif got=$(bash "$here/close.sh" "$pane" 2>&1 {TL}>&-); then
+      echo "ok: closed the last orchestrator's pane $pane"
+    else
+      echo "failed: the last orchestrator's pane $pane did not close: ${got##*$'\n'} (fleet close --why $pane)"
+      [[ -n $psid ]] && { echo "failed: its session crons wait until the pane closes (run fleet handoff --resume again then)"; return 1; }
+      return 0
+    fi
+  else
+    echo "ok: the last orchestrator's pane ${pane:-(none)} is closed"
   fi
-  sid=$(live_session "$me") || { err "no live Claude Code session in $me"; return 1; }
-  card=$KLEPSYDRA_DIR/fleet/$sid.json
-  if [[ $(jq -r '.orchestrator // false' "$card" 2>/dev/null) != true ]]; then
-    err "the session in $me is no orchestrator (its card says so): a worker never takes the orchestrator's records"; return 1
+  [[ -n $psid ]] || return 0
+  snap=$FLEET_STATE/orchestrator.crons.prev-$psid
+  if [[ -e $snap ]]; then
+    if orch_crons_of "$psid" "$snap" | grep -q .; then
+      orch_crons_import "$psid" "$me" "$snap" {TL}>&-
+      echo "ok: the last session's crons joined fleet schedule (fleet schedule list; a refusal is sent to you)"
+    else
+      echo "ok: no session crons left to add"
+    fi
+    rm -f -- "$snap"
+  elif orch_crons_of "$psid" | grep -q .; then
+    orch_crons_import "$psid" "$me" {TL}>&-
+    echo "ok: the last session's crons joined fleet schedule (fleet schedule list; a refusal is sent to you)"
+  else
+    echo "ok: no session crons left to add"
   fi
+  return 0
+}
+
+# Steps 1 to 3 of --resume, under the tick lock. Sets RC.
+resume_records() { # ME SID CARD
+  local me=$1 sid=$2 card=$3 old_pane old_sid face pane psid keep="" prev_n=0
+  local prev=$FLEET_STATE/orchestrator.previous # former orchestrators, "PANE<TAB>SID" a line, each until its pane closed and its crons added
   old_pane=$(orchestrator) old_sid=$(rec orchestrator.session)
-  PREV=$FLEET_STATE/orchestrator.previous # the orchestrator these records named before, until its pane is closed and its crons added
   # 1. The records name this session (a move has written them already; a handover by hand has not).
   if [[ $old_pane != "$me" || $old_sid != "$sid" ]]; then
-    printf '%s\t%s\n' "$old_pane" "$old_sid" >"$PREV"
+    # His crons as his last stop left them, before the records leave him: from
+    # now on this session's stops write orchestrator.crons, with its own list.
+    if [[ -n $old_sid ]] && orch_crons_of "$old_sid" | grep -q .; then
+      cp -- "$FLEET_STATE/orchestrator.crons" "$FLEET_STATE/.crons-prev.$$" &&
+        mv -f -- "$FLEET_STATE/.crons-prev.$$" "$FLEET_STATE/orchestrator.crons.prev-$old_sid"
+    fi
+    if [[ -n $old_pane$old_sid ]] && ! grep -qxF -- "$old_pane"$'\t'"$old_sid" "$prev" 2>/dev/null; then
+      printf '%s\t%s\n' "$old_pane" "$old_sid" >>"$prev"
+    fi
     printf '%s\n' "$me" >"$FLEET_STATE/orchestrator.pane"
     printf '%s\n' "$sid" >"$FLEET_STATE/orchestrator.session"
     case $(jq -r '.orchestrator_face // empty' "$card" 2>/dev/null) in
@@ -161,60 +232,70 @@ resume() {
   else
     echo "ok: records already name this session ($me, ${sid:0:8})"
   fi
-  # The last orchestrator: the one just replaced, else one a run before left unfinished.
-  old_pane="" old_sid=""
-  { IFS=$'\t' read -r old_pane old_sid; } <"$PREV" 2>/dev/null
-  [[ $old_sid == "$sid" ]] && old_sid=""
-  [[ $old_pane == "$me" ]] && old_pane=""
-  # 2. The last orchestrator's pane closes (fleet close %N, #444), so two never run.
-  if [[ $old_pane =~ ^%[0-9]+$ ]] && fleet_panes | grep -qx -- "$old_pane"; then
-    if got=$(bash "$here/close.sh" "$old_pane" 2>&1); then echo "ok: closed the last orchestrator's pane $old_pane"
-    else rc=1; echo "failed: the last orchestrator's pane $old_pane did not close: ${got##*$'\n'} (fleet close --why $old_pane)"; fi
-  else
-    echo "ok: no other orchestrator pane open"
+  # 2, 3. Each former orchestrator: its pane closes, then its crons join fleet schedule.
+  while IFS=$'\t' read -r pane psid; do
+    [[ -n $pane$psid && $psid != "$sid" ]] || continue
+    prev_n=$((prev_n + 1))
+    resume_previous "$pane" "$psid" "$me" || { RC=1; keep+="$pane"$'\t'"$psid"$'\n'; }
+  done < <(cat -- "$prev" 2>/dev/null)
+  (( prev_n )) || echo "ok: no other orchestrator pane open, no session crons left to add"
+  if [[ -n $keep ]]; then printf '%s' "$keep" >"$prev"; else rm -f -- "$prev"; fi
+}
+
+resume() {
+  local me sid card got newest mark ids
+  RC=0
+  me=${TMUX_PANE:-}
+  if [[ ! $me =~ ^%[0-9]+$ || ${TMUX:-} != *"/$FLEET_SOCK,"* ]]; then
+    err "fleet handoff --resume runs in the new orchestrator's own pane on the fleet's tmux server"; return 2
   fi
-  # 3. His session crons join fleet schedule once his pane has closed (a move did it already).
-  if [[ -z $old_sid ]]; then
-    echo "ok: no session crons left to add"
-  elif [[ $old_pane =~ ^%[0-9]+$ ]] && fleet_panes | grep -qx -- "$old_pane"; then
-    rc=1; echo "failed: the last session's crons wait until its pane $old_pane closes (run fleet handoff --resume again then)"
-  else
-    if orch_crons_of "$old_sid" | grep -q .; then
-      orch_crons_import "$old_sid" "$me"
-      echo "ok: the last session's crons joined fleet schedule (fleet schedule list; a refusal is sent to you)"
-    else
-      echo "ok: no session crons left to add"
-    fi
-    rm -f -- "$PREV"
+  sid=$(live_session "$me") || { err "no live Claude Code session in $me"; return 1; }
+  card=$KLEPSYDRA_DIR/fleet/$sid.json
+  if [[ $(jq -r '.orchestrator // false' "$card" 2>/dev/null) != true ]]; then
+    err "the session in $me is no orchestrator (its card says so): a worker never takes the orchestrator's records"; return 1
   fi
+  # A move of the orchestrator holds fleet schedule's tick lock until its records
+  # are written (#444); the records, the close and the crons wait for it, so a
+  # resume never acts on a half-done move.
+  exec {TL}>>"$FLEET_STATE/.schedule-tick.lock"
+  if ! flock -w "$LOCK_WAIT_S" "$TL"; then
+    exec {TL}>&-
+    echo "failed: a move of the orchestrator is under way (fleet schedule's tick lock held ${LOCK_WAIT_S} s); run fleet handoff --resume again in a minute"
+    return 1
+  fi
+  resume_records "$me" "$sid" "$card"
+  exec {TL}>&-
   # 4. A cron-prompts file (the orchestrator's own list, before fleet schedule) not yet added.
-  newest=$(ls -1t -- "$FLEET_STATE"/cron-prompts-*.json 2>/dev/null | head -1)
+  newest=""
+  for got in "$FLEET_STATE"/cron-prompts-*.json; do
+    [[ -f $got && ( -z $newest || $got -nt $newest ) ]] && newest=$got
+  done
   if [[ -n $newest ]]; then
-    mark=$FLEET_STATE/.cron-prompts-added
+    mark=$FLEET_STATE/.cron-prompts-added ids=$FLEET_STATE/.cron-prompts-ids
     if [[ $(cat "$mark" 2>/dev/null) == "$(sha256sum <"$newest" | cut -c1-64)" ]]; then
       echo "ok: ${newest##*/} already added to fleet schedule"
-    elif got=$("${PY[@]}" import-crons "$newest" 2>&1); then
+    elif got=$("${PY[@]}" import-crons "$newest" "$ids" 2>&1); then
       sha256sum <"$newest" | cut -c1-64 >"$mark"
-      echo "ok: ${newest##*/} added to fleet schedule:"; sed 's/^/  /' <<<"$got"
+      echo "ok: ${newest##*/} added to fleet schedule:"; indent "$got"
     else
-      rc=1; echo "failed: ${newest##*/} not all added (each refusal below; add it by hand with fleet schedule add):"; sed 's/^/  /' <<<"$got"
+      RC=1; echo "failed: ${newest##*/} not all added (each refusal below; add it by hand with fleet schedule add):"; indent "$got"
     fi
   fi
   # 5. The pane watcher unit runs (klepsydra#558): it reads panes.tsv and wakes whoever is on record.
   if ! "$SC" --user cat "$WATCH_UNIT" >/dev/null 2>&1; then
-    rc=1; echo "failed: no $WATCH_UNIT unit: run fleet install, then fleet handoff --resume again"
+    RC=1; echo "failed: no $WATCH_UNIT unit: run fleet install, then fleet handoff --resume again"
   elif "$SC" --user is-active --quiet "$WATCH_UNIT" 2>/dev/null; then
     echo "ok: the pane watcher unit runs"
   elif "$SC" --user enable --now "$WATCH_UNIT" >/dev/null 2>&1 && "$SC" --user is-active --quiet "$WATCH_UNIT" 2>/dev/null; then
     flog INFO "handoff: pane watcher unit started" event=fleet.handoff.watcher unit="$WATCH_UNIT"
     echo "ok: started the pane watcher unit"
   else
-    rc=1; echo "failed: the pane watcher unit did not start: systemctl --user status $WATCH_UNIT"
+    RC=1; echo "failed: the pane watcher unit did not start: systemctl --user status $WATCH_UNIT"
   fi
   # 6. The state, written from what is live now.
-  if write_state ""; then echo "ok: wrote $HANDOFF"; else rc=1; echo "failed: the handoff state was refused (above)"; fi
-  flog "$( ((rc)) && echo WARN || echo INFO)" "handoff: resume ran" event=fleet.handoff.resume pane="$me" session="$sid" rc="$rc"
-  return "$rc"
+  if write_state ""; then echo "ok: wrote $HANDOFF"; else RC=1; echo "failed: the handoff state was refused (above)"; fi
+  flog "$( ((RC)) && echo WARN || echo INFO)" "handoff: resume ran" event=fleet.handoff.resume pane="$me" session="$sid" rc="$RC"
+  return "$RC"
 }
 
 case ${1:-} in
@@ -234,7 +315,7 @@ case ${1:-} in
     "${PY[@]}" check "${2:-$HANDOFF}" && echo "valid: ${2:-$HANDOFF}" ;;
   --show)
     (( $# == 1 )) || { err "$USAGE"; exit 2; }
-    FLEET_NOW=$NOW "${PY[@]}" render "$HANDOFF" ;;
+    FLEET_NOW=$NOW "${PY[@]}" show "$HANDOFF" ;;
   -h | --help) printf '%s\n' "$USAGE" ;;
   -*) fleet_unknown_opt "$1" "$USAGE" ;;
   *) err "$USAGE"; exit 2 ;;

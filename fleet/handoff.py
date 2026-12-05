@@ -5,10 +5,12 @@ session is given at its start, so a handover needs no hand steps and no long rea
     handoff.py write OUT        validate the state on stdin, then write it to OUT whole
     handoff.py check FILE       exit 1, naming each missing or mistyped field, unless valid
     handoff.py render FILE      the state as the text a SessionStart hook adds to context
-    handoff.py import-crons FILE
+    handoff.py show FILE        the same, never cut
+    handoff.py import-crons FILE [IDS]
                                 add a cron-prompts JSON list ([{cron, prompt}]) to fleet
-                                schedule, each under an id from its content (cron-<sha8>),
-                                skipping ids already there
+                                schedule, each under an id from its content (cron-<sha8>);
+                                a job already on the same schedule is that job (one an
+                                earlier list added, named in IDS, takes the new prompt)
 
 fleet/handoff.sh gathers the state from the live fleet; this file holds the rules for
 what a valid state is and how it reads. Every status section carries the time it was
@@ -66,7 +68,13 @@ LIST_ITEM_KEYS = {
 }
 WORKER_STATES = {"running", "limited", "parked", "dead", "gone"}
 NOTES_MAX = 1500
-RENDER_MAX = 9500  # under Claude Code's 10,000-character cap on hook context
+RENDER_MAX = (
+    9500  # under Claude Code's 10,000-character cap on hook context, in UTF-16 units
+)
+EPOCH_MIN, EPOCH_MAX = (
+    1_000_000_000,
+    4_102_444_800,
+)  # 2001 to 2100: a time render can print
 
 
 def _is(v: object, t: type | tuple[type, ...]) -> bool:
@@ -100,15 +108,31 @@ def validate(d: object) -> list[str]:
             errs += [f"missing field: {k}[{i}].{f}" for f in keys if f not in item]
     for i, w in enumerate(d["workers"]):
         if isinstance(w, dict) and w.get("state") not in WORKER_STATES:
-            errs.append(f"workers[{i}].state is {w.get('state')!r}, not one of {sorted(WORKER_STATES)}")
+            errs.append(
+                f"workers[{i}].state is {w.get('state')!r}, not one of {sorted(WORKER_STATES)}"
+            )
     for s in WINDOWS:
         t = d["checked"].get(s)
         if s not in d["checked"]:
-            errs.append(f"missing field: checked.{s} (when the {s} section was checked)")
-        elif not _is(t, int):
-            errs.append(f"field checked.{s} is not an int (epoch seconds)")
+            errs.append(
+                f"missing field: checked.{s} (when the {s} section was checked)"
+            )
+        elif not _is(t, int) or not (t == 0 or EPOCH_MIN <= t <= EPOCH_MAX):
+            errs.append(f"field checked.{s} is not epoch seconds (0: not read)")
+    if not EPOCH_MIN <= d["written_at"] <= EPOCH_MAX:
+        errs.append("field written_at is not epoch seconds")
+    for k in ("next_slots", "asks"):
+        errs += [
+            f"{k}[{i}] is not a string"
+            for i, x in enumerate(d[k])
+            if not isinstance(x, str)
+        ]
+    if not isinstance(d["watcher"].get("panes", []), list):
+        errs.append("field watcher.panes is not a list")
     if len(d["notes"]) > NOTES_MAX:
-        errs.append(f"notes are {len(d['notes'])} characters, over {NOTES_MAX}: prose is for judgment calls only")
+        errs.append(
+            f"notes are {len(d['notes'])} characters, over {NOTES_MAX}: prose is for judgment calls only"
+        )
     return errs
 
 
@@ -118,6 +142,8 @@ def hm(t: float) -> str:
 
 def stamp(d: dict, section: str, now: float) -> str:
     t = d["checked"][section]
+    if t == 0:
+        return "not read when the state was written: check it live"
     if now - t > WINDOWS[section] or t - now > 60:
         return f"unverified since {hm(t)}: check it live before repeating it"
     return f"checked {hm(t)}"
@@ -128,12 +154,24 @@ def one_line(s: object, n: int) -> str:
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
-def render(d: dict, now: float) -> str:
-    """The state as plain statements, under the hook context cap."""
+def units(s: str) -> int:
+    """Length in UTF-16 code units, as JavaScript counts it."""
+    return len(s.encode("utf-16-le")) // 2
+
+
+def render(d: dict, now: float, cap: int | None = RENDER_MAX) -> str:
+    """The state as plain statements, under the hook context cap unless CAP is None."""
     o, by = d["orchestrator"], d["written_by"]
     out = [
         f"Fleet handoff state (klepsydra#582), written {hm(d['written_at'])} by "
-        + " ".join(x for x in (by.get("face") or "the orchestrator", str(by.get("session") or "")[:8]) if x)
+        + " ".join(
+            x
+            for x in (
+                by.get("face") or "the orchestrator",
+                str(by.get("session") or "")[:8],
+            )
+            if x
+        )
         + (f" in pane {by['pane']}." if by.get("pane") else "."),
         f"On record: orchestrator pane {o.get('pane') or 'none'}, session {str(o.get('session'))[:8]}, "
         f"face {o.get('face') or 'unknown'}, config {o.get('config') or 'unknown'}.",
@@ -154,34 +192,57 @@ def render(d: dict, now: float) -> str:
     out += [
         "",
         f"Pane watcher ({stamp(d, 'watcher', now)}): unit {wt.get('unit')}"
-        + (f", watching {' '.join(wt['panes'])}" if wt.get("panes") else ", watching no panes"),
+        + (
+            f", watching {' '.join(wt['panes'])}"
+            if wt.get("panes")
+            else ", watching no panes"
+        ),
         "",
         f"fleet schedule ({stamp(d, 'schedule', now)}):",
     ]
-    out += [f"- {j.get('id')}: {j.get('when')}: {one_line(j.get('prompt'), 90)}" for j in d["schedule"][:20]] or [
-        "- no jobs"
+    out += [
+        f"- {j.get('id')}: {j.get('when')}: {one_line(j.get('prompt'), 90)}"
+        for j in d["schedule"][:20]
+    ] or ["- no jobs"]
+    out += [
+        "",
+        f"Session crons still to add to fleet schedule ({stamp(d, 'session_crons', now)}):",
     ]
-    out += ["", f"Session crons still to add to fleet schedule ({stamp(d, 'session_crons', now)}):"]
     out += [
         f"- {c.get('fid')} ({c.get('schedule')}, {'recurring' if c.get('recurring') else 'once'}): "
         f"{one_line(c.get('prompt'), 90)}"
         for c in d["session_crons"][:20]
     ] or ["- none"]
-    out += ["", f"Next slots, cap.conf order ({stamp(d, 'next_slots', now)}): " + (", ".join(d["next_slots"][:12]) or "none")]
+    out += [
+        "",
+        f"Next slots, cap.conf order ({stamp(d, 'next_slots', now)}): "
+        + (", ".join(d["next_slots"][:12]) or "none"),
+    ]
     out += ["", f"Capacity ({stamp(d, 'capacity', now)}):"]
     out += [
         f"- {a.get('label')}: 5-hour room {a.get('five_hour_room')}%, week room {a.get('weekly_room')}%"
-        + (f", week resets {dt.datetime.fromtimestamp(a['weekly_resets_at']).strftime('%a %m-%d %H:%M')}"
-           if isinstance(a.get("weekly_resets_at"), (int, float)) else "")
+        + (
+            f", week resets {dt.datetime.fromtimestamp(a['weekly_resets_at']).strftime('%a %m-%d %H:%M')}"
+            if isinstance(a.get("weekly_resets_at"), (int, float))
+            else ""
+        )
         for a in d["capacity"][:8]
     ] or ["- unread"]
     out += ["", f"AJ's needs-you lines ({stamp(d, 'asks', now)}):"]
     out += [f"- {one_line(a, 160)}" for a in d["asks"][:15]] or ["- none"]
     if d["notes"].strip():
-        out += ["", f"Notes from {by.get('face') or 'the last orchestrator'} (judgment calls, not checked):", d["notes"].strip()]
+        out += [
+            "",
+            f"Notes from {by.get('face') or 'the last orchestrator'} (judgment calls, not checked):",
+            d["notes"].strip(),
+        ]
     text = "\n".join(out)
-    if len(text) > RENDER_MAX:
-        text = text[: RENDER_MAX - 80].rsplit("\n", 1)[0] + "\n… (cut: fleet handoff --show prints it all)"
+    if cap is not None and units(text) > cap:
+        tail = "\n… (cut: fleet handoff --show prints it all)"
+        lines = text.split("\n")
+        while lines and units("\n".join(lines)) + units(tail) > cap:
+            lines.pop()
+        text = "\n".join(lines) + tail
     return text
 
 
@@ -191,12 +252,19 @@ ONCE_RE = re.compile(r"^\s*\S+\s+\S+\s+\d{1,2}\s+\d{1,2}\s+\S+\s*$")
 
 
 def cron_id(cron: str, prompt: str) -> str:
-    h = hashlib.sha256(f"{' '.join(cron.split())}\n{prompt.strip()}".encode()).hexdigest()[:8]
+    h = hashlib.sha256(
+        f"{' '.join(cron.split())}\n{prompt.strip()}".encode()
+    ).hexdigest()[:8]
     return f"cron-{h}"
 
 
-def import_crons(path: Path) -> int:
-    """Add each {cron, prompt} of PATH to fleet schedule; a fixed day and month is a one-shot."""
+def import_crons(path: Path, ids_path: Path | None = None) -> int:
+    """Add each {cron, prompt} of PATH to fleet schedule; a fixed day and month is a one-shot.
+
+    Each face writes its own list, mostly the same jobs under its own name, so a job
+    already on an entry's schedule is that entry: one an earlier list added (its id in
+    IDS_PATH) takes the new prompt, any other stays as it is. A one-shot whose time
+    has passed is skipped, not refused."""
     try:
         items = json.loads(path.read_text())
     except (OSError, ValueError) as e:
@@ -207,34 +275,94 @@ def import_crons(path: Path) -> int:
         return 1
     sched = [sys.executable, "-I", str(HERE / "schedule.py")]
     try:
-        have = {j.get("id") for j in json.loads(subprocess.run(
-            sched + ["list", "--json"], capture_output=True, text=True, check=True, timeout=60).stdout or "[]")}
+        jobs = json.loads(
+            subprocess.run(
+                sched + ["list", "--json"],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=60,
+            ).stdout
+            or "[]"
+        )
     except (OSError, ValueError, subprocess.SubprocessError) as e:
         print(f"handoff: fleet schedule list failed: {e}", file=sys.stderr)
         return 1
+    have = {j.get("id") for j in jobs if isinstance(j, dict)}
+    by_cron = {
+        " ".join(str(j["cron"]).split()): j.get("id")
+        for j in jobs
+        if isinstance(j, dict) and j.get("cron")
+    }
+    ours: set[str] = set()
+    if ids_path is not None:
+        try:
+            ours = set(ids_path.read_text().split())
+        except OSError:
+            pass
     rc = 0
     for i, it in enumerate(items):
         cron = it.get("cron") if isinstance(it, dict) else None
         prompt = it.get("prompt") if isinstance(it, dict) else None
-        if not isinstance(cron, str) or not isinstance(prompt, str) or not prompt.strip():
+        if (
+            not isinstance(cron, str)
+            or not isinstance(prompt, str)
+            or not prompt.strip()
+        ):
             print(f"refused: entry {i}: no cron or prompt")
             rc = 1
             continue
         fid = cron_id(cron, prompt)
         if fid in have:
             print(f"there: {fid} ({cron})")
+            ours.add(fid)
             continue
-        once = it.get("recurring") is False or (it.get("recurring") is None and bool(ONCE_RE.match(cron)))
+        once = it.get("recurring") is False or (
+            it.get("recurring") is None and bool(ONCE_RE.match(cron))
+        )
+        same = by_cron.get(" ".join(cron.split())) if not once else None
+        if same and same not in ours:
+            print(f"there: {same} runs on {cron} already: {one_line(prompt, 60)}")
+            continue
+        jid = same or fid
         r = subprocess.run(
-            sched + ["add", fid, "--cron", cron, *(["--once"] if once else []), "--prompt", prompt],
-            capture_output=True, text=True, timeout=60, check=False)
+            sched
+            + [
+                "add",
+                jid,
+                "--cron",
+                cron,
+                *(["--once"] if once else []),
+                "--prompt",
+                prompt,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
         if r.returncode == 0:
-            print(f"added: {fid} ({cron}, {'once' if once else 'recurring'}): {one_line(prompt, 60)}")
-            have.add(fid)
+            print(
+                f"{'replaced' if same else 'added'}: {jid} ({cron}, {'once' if once else 'recurring'}): {one_line(prompt, 60)}"
+            )
+            have.add(jid)
+            ours.add(jid)
+            by_cron.setdefault(" ".join(cron.split()), jid)
         else:
-            why = (r.stderr.strip().splitlines() or ["no reason given"])[-1].removeprefix("fleet schedule: ")
+            why = (r.stderr.strip().splitlines() or ["no reason given"])[
+                -1
+            ].removeprefix("fleet schedule: ")
+            if once and "has passed" in why:
+                print(
+                    f"skipped: {fid} ({cron}): its time has passed: {one_line(prompt, 60)}"
+                )
+                continue
             print(f"refused: {fid} ({cron}): {why}: {one_line(prompt, 60)}")
             rc = 1
+    if ids_path is not None:
+        tmp = ids_path.with_name(f".{ids_path.name}.{os.getpid()}")
+        tmp.write_text("".join(f"{x}\n" for x in sorted(ours)))
+        os.replace(tmp, ids_path)
     return rc
 
 
@@ -243,12 +371,17 @@ def load(path: Path) -> object:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3 or argv[1] not in ("write", "check", "render", "import-crons"):
+    cmds = ("write", "check", "render", "show", "import-crons")
+    if (
+        len(argv) not in (3, 4)
+        or argv[1] not in cmds
+        or (len(argv) == 4 and argv[1] != "import-crons")
+    ):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
     cmd, arg = argv[1], Path(argv[2])
     if cmd == "import-crons":
-        return import_crons(arg)
+        return import_crons(arg, Path(argv[3]) if len(argv) == 4 else None)
     if cmd == "write":
         try:
             d = json.loads(sys.stdin.read())
@@ -261,7 +394,21 @@ def main(argv: list[str]) -> int:
         except (OSError, ValueError) as e:
             print(f"handoff: {arg} does not read: {e}", file=sys.stderr)
             return 1
+    now = float(os.environ.get("FLEET_NOW") or dt.datetime.now().timestamp())
     errs = validate(d)
+    if not errs:
+        # Valid means it renders: what check accepts the hook can give.
+        try:
+            text = render(d, now, None if cmd == "show" else RENDER_MAX)
+        except (
+            TypeError,
+            ValueError,
+            KeyError,
+            AttributeError,
+            OverflowError,
+            OSError,
+        ) as e:
+            errs = [f"the state does not render: {type(e).__name__}: {e}"]
     if errs:
         print(f"handoff: refused ({len(errs)}): " + "; ".join(errs), file=sys.stderr)
         return 1
@@ -269,8 +416,8 @@ def main(argv: list[str]) -> int:
         tmp = arg.with_name(f".{arg.name}.{os.getpid()}")
         tmp.write_text(json.dumps(d, indent=1) + "\n")
         os.replace(tmp, arg)
-    elif cmd == "render":
-        print(render(d, float(os.environ.get("FLEET_NOW") or dt.datetime.now().timestamp())))
+    elif cmd in ("render", "show"):
+        print(text)
     return 0
 
 

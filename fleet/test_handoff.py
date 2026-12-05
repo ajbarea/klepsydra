@@ -5,7 +5,7 @@ handoff.py's guards against these tests and fails if any survives."""
 
 from __future__ import annotations
 
-import copy
+import datetime as dt
 import importlib.util
 import json
 import os
@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -29,14 +30,37 @@ def good() -> dict:
     return {
         "v": 1,
         "written_at": NOW,
-        "written_by": {"session": "aaaaaaaa-0000-4000-8000-000000000001", "pane": "%5", "face": "athena"},
-        "orchestrator": {"pane": "%5", "session": "aaaaaaaa-0000-4000-8000-000000000001", "face": "athena", "config": "/c"},
+        "written_by": {
+            "session": "aaaaaaaa-0000-4000-8000-000000000001",
+            "pane": "%5",
+            "face": "athena",
+        },
+        "orchestrator": {
+            "pane": "%5",
+            "session": "aaaaaaaa-0000-4000-8000-000000000001",
+            "face": "athena",
+            "config": "/c",
+        },
         "workers": [
             {"pane": "%7", "name": "kv-larger", "state": "running"},
-            {"pane": "%8", "name": "fix-304", "state": "limited", "note": "resets Wed 13:00"},
+            {
+                "pane": "%8",
+                "name": "fix-304",
+                "state": "limited",
+                "note": "resets Wed 13:00",
+            },
         ],
-        "schedule": [{"id": "vip", "when": "cron 18 7 * * *", "prompt": "VIP mail watch"}],
-        "session_crons": [{"fid": "cron-q2", "schedule": "27 16 3 12 *", "recurring": False, "prompt": "quiz"}],
+        "schedule": [
+            {"id": "vip", "when": "cron 18 7 * * *", "prompt": "VIP mail watch"}
+        ],
+        "session_crons": [
+            {
+                "fid": "cron-q2",
+                "schedule": "27 16 3 12 *",
+                "recurring": False,
+                "prompt": "quiz",
+            }
+        ],
         "watcher": {"unit": "active", "panes": ["%7", "%8"]},
         "next_slots": ["heph-388b", "mermaid-ssr"],
         "asks": ["🔴 IAAI registration Tue 12-15"],
@@ -80,7 +104,12 @@ class Validate(unittest.TestCase):
             with self.subTest(section=s):
                 d = good()
                 del d["checked"][s]
-                self.assertTrue(any(e.startswith(f"missing field: checked.{s}") for e in handoff.validate(d)))
+                self.assertTrue(
+                    any(
+                        e.startswith(f"missing field: checked.{s}")
+                        for e in handoff.validate(d)
+                    )
+                )
 
     def test_worker_state_and_version_and_notes(self):
         d = good()
@@ -110,7 +139,9 @@ class Render(unittest.TestCase):
 
     def test_a_section_past_its_window_reads_unverified_since(self):
         d = good()
-        text = handoff.render(d, NOW + 601)  # workers and watcher: 10 min; capacity 15; the rest an hour
+        text = handoff.render(
+            d, NOW + 601
+        )  # workers and watcher: 10 min; capacity 15; the rest an hour
         self.assertIn(f"Workers (unverified since {handoff.hm(NOW)}", text)
         self.assertIn(f"Pane watcher (unverified since {handoff.hm(NOW)}", text)
         self.assertIn(f"Capacity (checked {handoff.hm(NOW)})", text)
@@ -125,28 +156,83 @@ class Render(unittest.TestCase):
     def test_it_stays_under_the_hook_cap(self):
         d = good()
         d["asks"] = ["a" * 300] * 15
-        d["workers"] = [{"pane": f"%{i}", "name": "w" * 60, "state": "running", "note": "n" * 80} for i in range(30)]
-        d["schedule"] = [{"id": "j" * 40, "when": "cron * * * * *", "prompt": "p" * 200}] * 20
+        d["workers"] = [
+            {"pane": f"%{i}", "name": "w" * 60, "state": "running", "note": "n" * 80}
+            for i in range(30)
+        ]
+        d["schedule"] = [
+            {"id": "j" * 40, "when": "cron * * * * *", "prompt": "p" * 200}
+        ] * 20
         d["notes"] = "x" * handoff.NOTES_MAX
         self.assertLessEqual(len(handoff.render(d, NOW)), handoff.RENDER_MAX)
 
+    def test_the_cap_counts_utf16_units_as_claude_code_does(self):
+        d = good()
+        d["asks"] = ["🔴" * 150] * 15
+        d["notes"] = "🟢" * handoff.NOTES_MAX
+        d["workers"] = [
+            {"pane": f"%{i}", "name": "🔵" * 40, "state": "running"} for i in range(30)
+        ]
+        self.assertLessEqual(
+            len(handoff.render(d, NOW, None)), handoff.RENDER_MAX
+        )  # under the cap in code points
+        text = handoff.render(d, NOW)
+        self.assertLessEqual(handoff.units(text), handoff.RENDER_MAX)
+        self.assertTrue(text.endswith("(cut: fleet handoff --show prints it all)"))
+
+    def test_show_never_cuts(self):
+        d = good()
+        d["asks"] = ["a" * 300] * 15
+        d["notes"] = "x" * handoff.NOTES_MAX
+        d["workers"] = [
+            {"pane": f"%{i}", "name": "w" * 60, "state": "running", "note": "n" * 80}
+            for i in range(30)
+        ]
+        full = handoff.render(d, NOW, None)
+        self.assertNotIn("(cut:", full)
+        self.assertGreater(len(full), handoff.RENDER_MAX)
+
+    def test_a_section_not_read_says_so(self):
+        d = good()
+        d["checked"]["capacity"] = 0
+        self.assertEqual(handoff.validate(d), [])
+        self.assertIn(
+            "Capacity (not read when the state was written: check it live):",
+            handoff.render(d, NOW),
+        )
+
     def test_notes_are_marked_unchecked(self):
-        self.assertIn("(judgment calls, not checked):\nAJ asleep", handoff.render(good(), NOW))
+        self.assertIn(
+            "(judgment calls, not checked):\nAJ asleep", handoff.render(good(), NOW)
+        )
 
 
 class Cli(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir, True)
-        self.env = {**os.environ, "FLEET_STATE": str(self.dir), "FLEET_LOG": str(self.dir / "log")}
+        self.env = {
+            **os.environ,
+            "FLEET_STATE": str(self.dir),
+            "FLEET_LOG": str(self.dir / "log"),
+        }
 
     def run_(self, *args, stdin=None):
-        return subprocess.run([sys.executable, "-I", str(SRC), *args], input=stdin, capture_output=True,
-                              text=True, env=self.env, timeout=120, check=False)
+        return subprocess.run(
+            [sys.executable, "-I", str(SRC), *args],
+            input=stdin,
+            capture_output=True,
+            text=True,
+            env=self.env,
+            timeout=120,
+            check=False,
+        )
 
     def test_write_refuses_a_missing_field_and_keeps_the_last_good_one(self):
         out = self.dir / "handoff.json"
-        self.assertEqual(self.run_("write", str(out), stdin=json.dumps(good())).returncode, 0)
+        self.assertEqual(
+            self.run_("write", str(out), stdin=json.dumps(good())).returncode, 0
+        )
         bad = good()
         del bad["capacity"]
         r = self.run_("write", str(out), stdin=json.dumps(bad))
@@ -154,6 +240,76 @@ class Cli(unittest.TestCase):
         self.assertIn("missing field: capacity", r.stderr)
         self.assertEqual(json.loads(out.read_text())["capacity"], good()["capacity"])
         self.assertEqual(self.run_("check", str(out)).returncode, 0)
+
+    def test_check_refuses_what_render_cannot_print(self):
+        f = self.dir / "handoff.json"
+        far = [
+            {
+                "label": "x",
+                "five_hour_room": 1,
+                "weekly_room": 1,
+                "weekly_resets_at": 1e20,
+            }
+        ]
+        for bad in (
+            {"next_slots": [1]},
+            {"written_at": 10**15},
+            {"asks": [None]},
+            {"capacity": far},
+        ):
+            f.write_text(json.dumps({**good(), **bad}))
+            self.assertEqual(self.run_("check", str(f)).returncode, 1, bad)
+
+    def test_a_new_list_replaces_the_last_lists_jobs_and_skips_a_passed_one_shot(self):
+        ids = self.dir / ".cron-prompts-ids"
+        a, b = self.dir / "cron-prompts-1204.json", self.dir / "cron-prompts-1205.json"
+        a.write_text(
+            json.dumps([{"cron": "18 7,10 * * *", "prompt": "VIP mail watch (Athena)"}])
+        )
+        self.assertEqual(self.run_("import-crons", str(a), str(ids)).returncode, 0)
+        sched = [sys.executable, "-I", str(HERE / "schedule.py")]
+        subprocess.run(
+            sched
+            + ["add", "own-job", "--cron", "41 9,13 * * *", "--prompt", "SOCIAL pass"],
+            capture_output=True,
+            env=self.env,
+            check=True,
+        )
+        yday = dt.date.fromtimestamp(time.time() - 86400)
+        b.write_text(
+            json.dumps(
+                [
+                    {"cron": "18 7,10 * * *", "prompt": "VIP mail watch (Heph)"},
+                    {"cron": "41 9,13 * * *", "prompt": "SOCIAL pass (Heph)"},
+                    {
+                        "cron": f"20 17 {yday.day} {yday.month} *",
+                        "prompt": "IAAI reminder",
+                    },
+                ]
+            )
+        )
+        r = self.run_("import-crons", str(b), str(ids))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        first = handoff.cron_id("18 7,10 * * *", "VIP mail watch (Athena)")
+        self.assertIn(f"replaced: {first} (18 7,10 * * *, recurring)", r.stdout)
+        self.assertIn("there: own-job runs on 41 9,13 * * * already", r.stdout)
+        self.assertIn("skipped: ", r.stdout)
+        jobs = json.loads(
+            subprocess.run(
+                sched + ["list", "--json"],
+                capture_output=True,
+                text=True,
+                env=self.env,
+                check=True,
+            ).stdout
+        )
+        self.assertEqual(
+            [j["prompt"] for j in jobs if j["cron"] == "18 7,10 * * *"],
+            ["VIP mail watch (Heph)"],
+        )
+        self.assertEqual(
+            [j["prompt"] for j in jobs if j["cron"] == "41 9,13 * * *"], ["SOCIAL pass"]
+        )
 
     def test_check_and_render_on_a_file_that_does_not_read(self):
         f = self.dir / "handoff.json"
@@ -163,38 +319,116 @@ class Cli(unittest.TestCase):
 
     def test_import_crons_adds_once_per_content_and_names_refusals(self):
         f = self.dir / "cron-prompts-1205.json"
-        f.write_text(json.dumps([
-            {"cron": "18 7,10 * * *", "prompt": "VIP mail watch"},
-            {"cron": "19 19 6 12 *", "prompt": "One-shot: LDQIS cap"},
-            {"cron": "@hourly", "prompt": "mail"},
-        ]))
+        f.write_text(
+            json.dumps(
+                [
+                    {"cron": "18 7,10 * * *", "prompt": "VIP mail watch"},
+                    {"cron": "19 19 6 12 *", "prompt": "One-shot: LDQIS cap"},
+                    {"cron": "@hourly", "prompt": "mail"},
+                ]
+            )
+        )
         r = self.run_("import-crons", str(f))
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         vip = handoff.cron_id("18 7,10 * * *", "VIP mail watch")
         self.assertIn(f"added: {vip} (18 7,10 * * *, recurring)", r.stdout)
-        self.assertRegex(r.stdout, r"(added: cron-\w+ \(19 19 6 12 \*, once\)|refused: cron-\w+ \(19 19 6 12 \*\): a one-shot)")
+        self.assertRegex(
+            r.stdout,
+            r"(added: cron-\w+ \(19 19 6 12 \*, once\)|refused: cron-\w+ \(19 19 6 12 \*\): a one-shot)",
+        )
         self.assertIn("refused: ", r.stdout)
         self.assertIn("a cron expression has 5 fields", r.stdout)
-        jobs = json.loads(subprocess.run([sys.executable, "-I", str(HERE / "schedule.py"), "list", "--json"],
-                                         capture_output=True, text=True, env=self.env, check=True).stdout)
+        jobs = json.loads(
+            subprocess.run(
+                [sys.executable, "-I", str(HERE / "schedule.py"), "list", "--json"],
+                capture_output=True,
+                text=True,
+                env=self.env,
+                check=True,
+            ).stdout
+        )
         self.assertIn(vip, {j["id"] for j in jobs})
         again = self.run_("import-crons", str(f))
-        self.assertIn(f"there: {vip}", again.stdout)
-        self.assertEqual(sum(j["id"] == vip for j in json.loads(subprocess.run(
-            [sys.executable, "-I", str(HERE / "schedule.py"), "list", "--json"],
-            capture_output=True, text=True, env=self.env, check=True).stdout)), 1)
+        self.assertIn(f"there: {vip} (18 7,10 * * *)\n", again.stdout)
+        self.assertEqual(
+            sum(
+                j["id"] == vip
+                for j in json.loads(
+                    subprocess.run(
+                        [
+                            sys.executable,
+                            "-I",
+                            str(HERE / "schedule.py"),
+                            "list",
+                            "--json",
+                        ],
+                        capture_output=True,
+                        text=True,
+                        env=self.env,
+                        check=True,
+                    ).stdout
+                )
+            ),
+            1,
+        )
 
 
 MUTANTS = [
-    ("a missing top field passes", 'if k not in d:\n            errs.append(f"missing field: {k}")', "if False:\n            pass"),
+    (
+        "a missing top field passes",
+        'if k not in d:\n            errs.append(f"missing field: {k}")',
+        "if False:\n            pass",
+    ),
     ("a wrong type passes", "elif not _is(d[k], t):", "elif False:"),
-    ("a bool passes as a number", "if isinstance(v, bool) and t is int:\n        return False", "if False:\n        return False"),
-    ("nested fields unchecked", 'errs += [f"missing field: {k}.{f}" for f in keys if f not in d[k]]', "pass"),
+    (
+        "a bool passes as a number",
+        "if isinstance(v, bool) and t is int:\n        return False",
+        "if False:\n        return False",
+    ),
+    (
+        "nested fields unchecked",
+        'errs += [f"missing field: {k}.{f}" for f in keys if f not in d[k]]',
+        "pass",
+    ),
     ("a missing check time passes", 'if s not in d["checked"]:', "if False:"),
-    ("stale reads as checked", 'if now - t > WINDOWS[section] or t - now > 60:', "if t - now > 60:"),
+    (
+        "stale reads as checked",
+        "if now - t > WINDOWS[section] or t - now > 60:",
+        "if t - now > 60:",
+    ),
     ("a time ahead reads as checked", " or t - now > 60:", ":"),
-    ("write ignores the validator", "    if errs:\n        print(f\"handoff: refused", "    if False:\n        print(f\"handoff: refused"),
+    (
+        "write ignores the validator",
+        '    if errs:\n        print(f"handoff: refused',
+        '    if False:\n        print(f"handoff: refused',
+    ),
     ("import adds a duplicate", "        if fid in have:", "        if False:"),
+    (
+        "the cap counts code points",
+        'return len(s.encode("utf-16-le")) // 2',
+        "return len(s)",
+    ),
+    (
+        "a new list adds a second job a schedule",
+        'same = by_cron.get(" ".join(cron.split())) if not once else None',
+        "same = None",
+    ),
+    (
+        "a new list rewrites a job it did not add",
+        "        if same and same not in ours:",
+        "        if False:",
+    ),
+    (
+        "a passed one-shot fails the import",
+        'if once and "has passed" in why:',
+        "if False:",
+    ),
+    (
+        "check accepts what does not render",
+        "    if not errs:\n        # Valid means it renders",
+        "    if False:\n        # Valid means it renders",
+    ),
+    ("a section not read reads as checked", "    if t == 0:\n", "    if False:\n"),
 ]
 
 
@@ -211,8 +445,14 @@ def mutate() -> int:
             m = Path(d) / "handoff.py"
             m.write_text(text.replace(old, new))
             shutil.copy(HERE / "schedule.py", Path(d) / "schedule.py")
-            r = subprocess.run([sys.executable, "-I", __file__], env={**os.environ, "HANDOFF_PY": str(m)},
-                               capture_output=True, text=True, timeout=600, check=False)
+            r = subprocess.run(
+                [sys.executable, "-I", __file__],
+                env={**os.environ, "HANDOFF_PY": str(m)},
+                capture_output=True,
+                text=True,
+                timeout=600,
+                check=False,
+            )
             killed = r.returncode != 0
             survived += not killed
             print(f"  {'killed  ' if killed else 'SURVIVED'}  {name}")

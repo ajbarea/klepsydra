@@ -80,7 +80,7 @@ python3 -I "$WT/fleet/schedule.py" list
 systemctl --user is-active handoff-demo-watch.service
 
 step "a CI alert: the watcher wakes the orchestrator pane by fleet send, and keeps watching"
-O=$(cat "$FLEET_STATE/orchestrator.pane")
+echo "orchestrator on record: $(cat "$FLEET_STATE/orchestrator.pane")"
 sleep 4
 printf '%s\n' '{"wake": true, "kind": "red", "repo": "klepsydra", "branch": "main", "text": "demo red", "run_id": 1}' >>"$FLEET_STATE/ci/alerts.jsonl"
 for _ in $(seq 60); do grep -q 'SUBMIT fleet-watch: CI RED' "$D/orch.log" 2>/dev/null && break; sleep 1; done

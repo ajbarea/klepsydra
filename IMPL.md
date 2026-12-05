@@ -8,10 +8,17 @@ start from that file in the branch's worktree.
   sections render "unverified since"); the orchestrator hook's SessionStart (startup|clear|compact)
   injects it; `fleet handoff --resume` closes the old pane, imports crons, starts
   fleet-watch.service (fleet/watch-loop.sh, Restart=always), rewrites the state.
-- Done: code, tests (brief 226, watcher 81, accounts 105, doctor 222; test_handoff.py 15 + 9
-  mutants), live demo `DEMO_DIR=<scratch> fleet heavy bash scripts/handoff-demo.sh` all ok.
-- Next: PR, fresh Opus review rounds to clean, merge; then in the main checkout pull, `fleet
-  install --hooks`, `fleet cutover`, `fleet handoff`, doctor; tell Heph to use it.
+- Done: PR #772; review 1 (2 Blocking, 5 Should-fix) fixed: crons snapshot before the records
+  move (orchestrator.crons.prev-SID, orchestrator.previous a list), pane_runs before close,
+  cron-prompts replace by schedule (.cron-prompts-ids) and skip a passed one-shot, sections fall
+  back alone (checked 0 = not read), nested claude -p gets no state, --resume and the watcher's
+  wakes wait on the tick lock, GONE for a crash, a reported pane re-watched once busy.
+  Tests: brief 234, watcher 84, test_handoff.py 20 + 15/15 mutants, hook 23, ruff, shellcheck.
+- Next: review round 2 (fresh Opus), merge when clean; then in the main checkout pull, `fleet
+  install --hooks`, `fleet cutover`, `fleet handoff`, doctor; tell Heph to use it, stop his own
+  watch-panes.sh and drop HEPH.md's "One watcher" step.
+- Deferred (minor): the move's handoff write (0.8 s, 60 s cap) sits inside the move's window;
+  ONCE_RE reads a yearly cron with no `recurring` as a one-shot.
 - Before merge: turn this section into a Last-landed line.
 
 ## Last landed (12-04)
