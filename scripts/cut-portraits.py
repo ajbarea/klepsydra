@@ -47,8 +47,8 @@ FIGURE = {
     "techne": (110, 0, 558, 448),
 } | {name: (0, 0, 1024, 1024) for name in NEW}
 FIGURE_PX = 384
-# The stand's width at 2x the card's 236 px column (wall.css --stand-w); the 1x copy is half.
-STAND_PX = 472
+# The stand's width at 2x the card's 220 px column (wall.css --stand-w); the 1x copy is half.
+STAND_PX = 440
 LOOPS = ("hephaestus",)
 FULL_MAX = 768
 SOURCE = (

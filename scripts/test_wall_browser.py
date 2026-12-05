@@ -1076,10 +1076,10 @@ def waves_move_again_once_shown(wall):
 def hero_takes_the_room(wall):
     """#388 (AJ, 12-04): Heph stands whole, as big as the wall has room for:
     tall (350 px wide, 362 tall, his card across two columns) with four cards at
-    1920x1080, and in the cast's 236 px column (244 tall) with eight cards all
+    1920x1080, and in the cast's 220 px column (228 tall) with eight cards all
     asking (the tallest) at 1920x1000, where the wall stays comfortable with no
     scroll. The nameplate starts past his art."""
-    for height, cards, body, hero, tall in ((1080, 4, None, "tall", 362), (1000, 8, busy(8), "short", 244)):
+    for height, cards, body, hero, tall in ((1080, 4, None, "tall", 362), (1000, 8, busy(8), "short", 228)):
         page = wall.open(1920, height, cards, body)
         pick(page, ".density label:has([value=auto])")
         page.wait_for_timeout(SETTLE_MS)
@@ -1223,11 +1223,11 @@ def hero_loop_by_size(wall):
     """#388: the hero's loop is the copy for the size it is drawn at, in device
     pixels: the 1x copy (292 px tall) up to 1.25x its height, the 2x past it.
     At 1x both stands play the 1x copy (the tall one, 362 px, stretched to its
-    edge); at 1.25x the short stand (305 px) does too and the tall one (453 px)
-    plays the 2x; at 1.5x both play the 2x (the short one is 366 px)."""
+    edge); at 1.25x (285 px) and 1.5x (342 px) the short stand does too, and the
+    tall one (453 and 543 px) plays the 2x."""
     for scale, height, cards, body, want in ((1, 1080, 4, None, "-idle-1x.webm"), (1, 1000, 8, busy(8), "-idle-1x.webm"),
                                              (1.25, 1080, 4, None, "-idle.webm"), (1.25, 1000, 8, busy(8), "-idle-1x.webm"),
-                                             (1.5, 1080, 4, None, "-idle.webm"), (1.5, 1000, 8, busy(8), "-idle.webm")):
+                                             (1.5, 1080, 4, None, "-idle.webm"), (1.5, 1000, 8, busy(8), "-idle-1x.webm")):
         page = wall.open(1920, height, cards, body, scale=scale)
         pick(page, ".density label:has([value=auto])")
         page.wait_for_timeout(SETTLE_MS)

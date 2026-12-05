@@ -301,12 +301,12 @@ test("#388: a loop drawn up to 1.25x the 1x copy plays it, a taller one the 2x; 
   const loop = { webm: "x/h-idle.webm", webm1x: "x/h-idle-1x.webm", poster: "x/h-idle.webp" };
   const doc = { createElement: () => ({}) };
   const video = () => ({ dataset: {}, ownerDocument: doc, loads: 0, children: [], replaceChildren(...c) { this.children = c; }, load() { this.loads++; } });
-  // Device px drawn: unknown, the short stand (Heph's, 244 css px tall) at 1x and 1.25x, the tall one
-  // (362) at 1x, the 1x copy stretched as far as it may go, just past that (the short stand at
-  // 1.5x), the tall one at 1.25x, and the 2x copy's own height.
+  // Device px drawn: unknown, the short stand (Heph's, 228 css px tall) at 1x, 1.25x and 1.5x, the
+  // tall one (362) at 1x, the 1x copy stretched as far as it may go, just past that, the tall one at
+  // 1.25x, and the 2x copy's own height.
   const edge = LOOP_1X_HEIGHT * LOOP_1X_STRETCH;
   assert.equal(edge, 365, "the 1x copy at 125%");
-  for (const [px, want] of [[0, loop.webm1x], [244, loop.webm1x], [305, loop.webm1x], [LOOP_1X_HEIGHT, loop.webm1x], [362, loop.webm1x], [edge, loop.webm1x], [edge + 1, loop.webm], [453, loop.webm], [584, loop.webm]]) {
+  for (const [px, want] of [[0, loop.webm1x], [228, loop.webm1x], [285, loop.webm1x], [LOOP_1X_HEIGHT, loop.webm1x], [342, loop.webm1x], [362, loop.webm1x], [edge, loop.webm1x], [edge + 1, loop.webm], [453, loop.webm], [584, loop.webm]]) {
     const v = video();
     setLoop(v, loop, true, px);
     assert.deepEqual([v.poster, v.children.map((s) => s.src)], [loop.poster, [want]], `${px} px`);
