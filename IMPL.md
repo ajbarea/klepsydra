@@ -3,6 +3,29 @@
 No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
 start from that file in the branch's worktree.
 
+## In flight: #773 + #775 view events (branch feat/view-773, WIP, NOT tested, no PR)
+Stopped 12-05 06:0x by Athena (Personal kept for reviews); moves to the API credit.
+- Slice: one helper `view_follow OLD NEW WHY` (fleet/lib.sh, above retire_into): selects NEW's
+  window when OLD's is its session's view, then `switch-client -c C -t NEW` for every client on
+  OLD's pane or window; logs fleet.view.moved / fleet.view.stuck per client (#775).
+- Written, untested: retire_into uses it (and moves back if the old pane stays); heph_move_body
+  passes `kill "$carried" "$stamp"` to retire_into and FLEET_VIEW_FOLLOW=0 to launch;
+  launch.sh moves the view when FLEET_SUCCEEDS names orchestrator.session; handoff.sh
+  resume_previous moves it before close.sh; the pane-died hook logs fleet.pane.died (status,
+  signal, viewers), moves viewers (and a former orchestrator's session view) to
+  orchestrator.pane and closes such a pane after saving its screen.
+- Tests written, never run: group "the view follows the orchestrator (#773, #775)" in
+  fleet/test_fleet.sh (brief shard; mapped in scripts/split_fleet_suite.py): a real client via
+  `script -qfc "tmux -L $FLEET_SOCK attach -r -t fleet"`; view_follow, the move, --resume, a dead
+  pane in view, an unwatched dead pane kept.
+- Probe facts (tmux 3.4, scratch server): list-clients `#{pane_id}` is each client's pane;
+  clients on one session share the view; switch-client -c -t %N moves one client's session;
+  remain-on-exit failed keeps an exit-143 pane dead (the 12-05 stuck view).
+- Next: rebase on main after #788 merges (handoff.sh); `make test-fleet FLEET_SHARD=brief`;
+  `make test-launch` (launch.sh change); test_cap.sh pane-typer inventory (retire_into now
+  calls view_follow); a mutation check (drop the switch-client and the select-window: the
+  view tests must fail); every CI lint (make shellcheck, ruff 0.17.3); then PR + Opus review.
+
 ## Last landed (12-05)
 - #786: `fleet handoff` reads the live fleet as it is. Next slots are a guess from cap.conf's
   priority order and finish times (an old finish below the running cut, older than every finish

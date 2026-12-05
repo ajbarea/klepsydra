@@ -266,7 +266,9 @@ resume_previous() { # PANE SID ME
     # session is someone else's, never closed and never waited on.
     if [[ -n $psid ]] && [[ $(live_session "$pane" 2>/dev/null) != "$psid" ]]; then
       echo "ok: pane $pane no longer runs the last orchestrator's session ${psid:0:8}: left alone"
-    elif got=$(bash "$here/close.sh" "$pane" 2>&1 {TL}>&-); then
+    # The view first (#773): a client on the old pane is moved to this one before it closes.
+    elif view_follow "$pane" "$me" "fleet handoff --resume" >/dev/null
+      got=$(bash "$here/close.sh" "$pane" 2>&1 {TL}>&-); then
       echo "ok: closed the last orchestrator's pane $pane"
     else
       echo "failed: the last orchestrator's pane $pane did not close: ${got##*$'\n'} (fleet close --why $pane)"

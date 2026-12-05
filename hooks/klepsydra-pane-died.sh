@@ -3,7 +3,9 @@
 # server (klepsydra-tmux.conf, #290). tmux 3.4 crashes when a focus event
 # reaches a pane whose process has ended (fixed in 3.5a), and remain-on-exit
 # failed keeps such a pane, so it is started again at once: its last screen is
-# saved to a file and shown again, with the reason, until Enter closes it. The
+# saved to a file and shown again, with the reason, until Enter closes it. A
+# pane a viewer was on (the viewer goes to the orchestrator's pane) or a former
+# orchestrator's is closed instead, its screen still saved (#773). The
 # pane option @klepsydra_dead holds the viewer's pid and the reason: the hook
 # closes a killed viewer, and only that one (a program started there since is
 # a new death). Saved screens older than a week are removed. Logged to the
@@ -42,6 +44,22 @@ if [[ -n $mark ]]; then
   t set -pu -t "$pane" @klepsydra_dead 2>/dev/null
 fi
 if [[ -n ${sig:-} ]]; then why="its process ended on signal $sig"; else why="its process exited with status ${st:-unknown}"; fi
+# Who saw it die (#775), then where they go (#773): a dead pane never holds the
+# view. Its viewers are switched to the orchestrator's pane, and a pane they
+# were moved off, or a former orchestrator's (orchestrator.previous), is closed
+# once its screen is saved rather than started again.
+viewers=$(t list-clients -F '#{client_name} #{pane_id}' 2>/dev/null | awk -v p="$pane" '$2 == p { printf "%s%s", s, $1; s = "," }')
+flog WARN "pane died" event=fleet.pane.died pane="$pane" status="${st:-}" signal="${sig:-}" viewers="${viewers:-none}" command="${cmd:-}"
+drop=0 former=0
+if declare -F view_follow >/dev/null && declare -F orchestrator >/dev/null; then
+  grep -q "^$pane"$'\t' "${FLEET_STATE:-}/orchestrator.previous" 2>/dev/null && former=1 drop=1
+  orch=$(orchestrator)
+  # A former orchestrator's pane gives up its session's view too, watched or not.
+  if [[ -n $viewers || $former == 1 ]] && [[ $orch =~ ^%[0-9]+$ && $orch != "$pane" ]] &&
+    [[ $(t display-message -p -t "$orch" '#{pane_dead}' 2>/dev/null) == 0 ]]; then
+    (( $(view_follow "$pane" "$orch" "pane died") > 0 )) && drop=1
+  fi
+fi
 dir=${KLEPSYDRA_DEAD_DIR:-${FLEET_STATE:-$HOME/.local/state/fleet-orchestrator}/dead-panes}
 saved=$dir/$(date +%Y%m%d-%H%M%S)-${pane#%}.txt
 if mkdir -p -- "$dir" && { printf 'Pane %s: %s at %s.\nCommand: %s\n\n' "$pane" "$why" "$(date '+%F %T')" "${cmd:-}"; t capture-pane -p -J -S -500 -t "$pane"; } >"$saved" 2>/dev/null; then
@@ -50,6 +68,11 @@ else
   saved="" show=":"
 fi
 find "${dir:?}" -maxdepth 1 -name '*.txt' -mtime +7 -delete 2>/dev/null
+if (( drop )); then
+  t kill-pane -t "$pane" 2>/dev/null
+  flog INFO "a dead pane no one watches is closed; its screen is saved" event=fleet.pane.dropped pane="$pane" reason="$why" saved="$saved"
+  exit 0
+fi
 note="[klepsydra] This pane's process ${why#its process }.${saved:+ Its last screen is saved in $saved.} Press Enter to close."
 if t respawn-pane -t "$pane" "$show; printf '\\n%s\\n' $(printf '%q' "$note"); read -r _"; then
   t set -p -t "$pane" @klepsydra_dead "$(t display-message -p -t "$pane" '#{pane_pid}' 2>/dev/null) $why"

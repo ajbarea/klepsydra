@@ -284,5 +284,12 @@ if [[ -n $row_brief ]]; then
     $2 "" == n "" { if (!done) print row; done = 1; next } { print } END { if (!done) print row }' "$REGISTRY" 2>/dev/null >"$tmp"
   mv -- "$tmp" "$REGISTRY"
 fi
+# A successor launched by hand (FLEET_SUCCEEDS naming the orchestrator on
+# record) takes the view at once (#773); a move sets FLEET_VIEW_FOLLOW=0 and
+# hands the view over itself once it has checked the old pane.
+if [[ ${FLEET_VIEW_FOLLOW:-1} != 0 && ${FLEET_SUCCEEDS:-} =~ ^[0-9a-f-]{36}$ ]] &&
+  [[ $FLEET_SUCCEEDS == "$(tr -d '[:space:]' <"$FLEET_STATE/orchestrator.session" 2>/dev/null)" ]]; then
+  view_follow "$(orchestrator)" "$pane" "launch succeeds the orchestrator" >/dev/null
+fi
 echo "pane=$pane session=$sid account=$account avail=${avail}MiB brief=$brief"
 screen "$pane" | plain | grep -v '^[[:space:]]*$' | tail -6
