@@ -82,6 +82,12 @@ def main():
         "who": {"name": "Orchestrator: overnight queue", "face": "bf_emma", "engine": "claude", "repo": "fleet-briefing",
                 "branch": "main", "pane": True, "orch": True},
     }
+    # Hephaestus took the pane from her (#740): his day starts at the handover.
+    handover = athena_end - 900
+    heph = sessions["demo-1-am_michael"]
+    heph["states"] = [[handover, "working"]] + [x for x in heph["states"] if x[0] > handover]
+    heph["tools"] = [x for x in heph["tools"] if x[0] > handover]
+    heph["ships"] = [x for x in heph["ships"] if x[0] > handover]
     job_start, job_end = NOW - 9 * 3600, NOW - 8 * 3600 + 600
     sessions["0b5c3d22-7e8f-4a1b-8c2d-3e4f5a6b7c8d"] = {
         "states": [[job_start, "working"], [job_end - 300, "done"], [job_end, "ended"]], "tools": [], "ships": [],

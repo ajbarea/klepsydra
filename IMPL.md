@@ -1,7 +1,20 @@
-# IMPL: klepsydra main
+# IMPL: feat/740-orchestrator-row-v2 (PR 4 of the #699 worker, #764)
 
-No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
-start from that file in the branch's worktree.
+Slice (#740): one pinned "Orchestrator" row under the heavy lock for the whole 24 h.
+`src/fleet/orch.js` `orchestratorDay()`: one sweep; at each moment the role is the live session's
+that most recently started or resumed (ties: first start, then id). Water = the holder's states
+over its stretch, every member's ask painted on top. `holders` by face (same-face restart is no
+handover), `handovers` where the face changes, `now` = the stretch reaching now. clock.js
+`orchRiver()` wraps it: per-column holder accent via the mix texture, `drawHolders()` names and
+handover faces clear of the row's own tags, framed face in the label, `current` = the session the
+row stands for now (Gone still and the label read it; worker rivers set it to their last member).
+`calmStub()`: a river under 28 px long draws one width. Phone SESSION_FIELDS: orchestrator, engine.
+Done: code; node matrix (src/fleet-orch.test.js); browser water_clock_orchestrator(+_handovers:
+overlap/resumed/unended, canvas save/restore balance, Gone still); live on real data at this head's
+predecessor 3026178 (6 handovers, Hephaestus holds it, 119.9 fps, 0 bad restores after a zoom).
+Next: retarget #764 to main once #761 merges; merge on a clean round; rebuild + install from main.
+Verify: node --test src/fleet-orch.test.js; uv run -q --no-project --with playwright python -I
+scripts/test_wall_browser.py water_clock_orchestrator water_clock_orchestrator_handovers water_clock
 
 ## Last landed (12-04)
 - #678 (#761): every session keeps who it was all day. The watcher writes

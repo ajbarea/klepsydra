@@ -8,6 +8,7 @@ import { OVERLAYS } from "./dom.js";
 import { resting } from "./rest.js";
 import { fold, goneStill, needsYou, shipped, spanLabel } from "./day.js";
 import { wheelIntent, zoomFactor } from "./gesture.js";
+import { holderAt, orchestratorDay } from "./orch.js";
 import { wheelPixels } from "../zoom.js";
 
 const MARK = {
@@ -148,6 +149,33 @@ function mergeSegments(agents, end) {
   return out.filter((s) => s.end > s.start);
 }
 
+/**
+ * The orchestrator's row (#740): every session that ran in the orchestrator's
+ * pane, whoever wore the role, as one river; orch.js decides its holders and
+ * water.
+ */
+function orchRiver(members, end) {
+  if (!members.length) return null;
+  const faceOf = (m) => ({ name: m.character || "Orchestrator", accent: m.accent || GOLD, portrait: portraitOf(m), id: m.id });
+  const day = orchestratorDay(members, end, faceOf);
+  if (!day.segs.length) return null;
+  const { segs, holders, handovers, now, holding } = day;
+  const shown = now ?? holders.at(-1) ?? faceOf(day.members.at(-1));
+  const events = members.flatMap((m) => m.events).sort((a, b) => a.at - b.at);
+  return {
+    key: "r:orchestrator", kind: "river", orch: true,
+    name: "Orchestrator",
+    title: now ? `${now.name} holds it` : `${shown.name} held it last`,
+    repo: holding?.repo ?? null, branch: holding?.branch ?? null, engine: "claude", account: (holding ?? day.members.at(-1)).account,
+    portrait: shown.portrait, accent: shown.accent, holder: shown.name,
+    coarse: segs.some((x) => x.source === "coarse"),
+    segs, folded: fold(segs), events, ship: events.filter((e) => SHIPPED.has(e.kind)),
+    act: actIndex(members), members: day.members, holders, handovers,
+    // The session the row stands for now: its holder, else the last one that held it.
+    current: (holding ?? day.held.at(-1)?.[2] ?? day.members.at(-1)).id,
+  };
+}
+
 function build(d) {
   S.rivers = []; S.headless = null; S.gate = null; S.maxTok = 1; S.maxTools = 1;
   S.win = d.window; S.fd = d;
@@ -161,8 +189,11 @@ function build(d) {
   S.byId = byId;
   const groups = new Map();
   const tribs = [];
+  // The orchestrator's sessions, whoever held the role, share one row (#740).
+  const orchs = [];
   for (const a of d.agents) {
     if (isTributary(a)) { tribs.push(a); continue; }
+    if (a.orchestrator) { orchs.push(a); continue; }
     const key = a.character || a.title || a.id;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(a);
@@ -186,7 +217,7 @@ function build(d) {
     subs.forEach((g, i) => lanesOf.set(i ? `${key}#${g.members[0].id}` : key, g.members));
   }
   for (const [key, members] of lanesOf) {
-    const lead = members.find((m) => m.role === "orchestrator") || members[members.length - 1];
+    const lead = members[members.length - 1];
     const segs = mergeSegments(members, end);
     if (!segs.length) continue;
     const folded = fold(segs);
@@ -200,18 +231,30 @@ function build(d) {
       coarse: segs.some((s) => s.source === "coarse"),
       segs, folded, events: members.flatMap((m) => m.events).sort((a, b) => a.at - b.at),
       act: actIndex(members), members,
+      // The session the river stands for now (every reader of "its current session" uses this).
+      current: lead.id,
     };
     r.ship = r.events.filter((e) => SHIPPED.has(e.kind));
     for (const m of members) byId.set(m.id, r);
     S.rivers.push(r);
   }
-  // order: asking you now, then live, then done, then ended most recent first; orchestrator leads its tier
+  // order: asking you now, then live, then done, then ended most recent first
   const tier = (r) => {
     const s = r.segs[r.segs.length - 1].state;
     return s === "waiting_you" ? 0 : LIVE.has(s) ? 1 : s === "done" ? 2 : 3;
   };
-  S.rivers.sort((a, b) => tier(a) - tier(b) || (b.role === "orchestrator") - (a.role === "orchestrator")
-    || b.segs[b.segs.length - 1].start - a.segs[a.segs.length - 1].start);
+  S.rivers.sort((a, b) => tier(a) - tier(b) || b.segs[b.segs.length - 1].start - a.segs[a.segs.length - 1].start);
+  // Pinned above every tier: one orchestrator at a time, so one row (none on a day without one).
+  const orch = orchRiver(orchs, end);
+  if (orch) {
+    for (const m of orch.members) byId.set(m.id, orch);
+    S.rivers.unshift(orch);
+  }
+  if (perf) {
+    window.__clockOrch = orch && { holders: orch.holders.map((h) => [h.name, h.from, h.to, h.portrait]), handovers: orch.handovers.map((h) => [h.from, h.to, h.at]),
+      segs: orch.segs.map((x) => [x.start, x.end, x.state]), title: orch.title };
+    window.__clockHW = (key) => { const x = rowHW.get(key); return x ? [...x.hw] : null; };
+  }
 
   // headless tributaries
   const runs = tribs.map((a) => {
@@ -257,7 +300,12 @@ function build(d) {
   };
 
   // the heavy lock
-  const holds = d.lock.holds.map((h) => ({ ...h, owner: byId.get(h.agent_id) }));
+  // A hold by one of the orchestrator's sessions keeps that session's name and colour.
+  const asMember = (o, id) => {
+    const m = o?.orch ? o.members.find((x) => x.id === id) : null;
+    return m ? { ...o, name: m.character || o.name, accent: m.accent || o.accent } : o;
+  };
+  const holds = d.lock.holds.map((h) => ({ ...h, owner: asMember(byId.get(h.agent_id), h.agent_id) }));
   const waits = d.lock.waits.map((w) => ({ ...w, owner: byId.get(w.agent_id) }));
   const dpts = [];
   for (const w of waits) dpts.push([w.start, 1], [w.end, -1]);
@@ -325,12 +373,17 @@ function layout(trimmed = false, trim = 0) {
   const add = (r) => { rows.push(r); return r; };
   add({ kind: "axis", h: 34, pin: true });
   add({ kind: "gate", ref: S.gate, key: "g", h: S.phone ? 84 : ROW.gate[0], min: ROW.gate[1], mode: 2, pin: true });
+  const orch = S.rivers.find((r) => r.orch);
+  if (orch) {
+    const [base, min] = ROW.orchestrator;
+    add({ kind: "river", ref: orch, key: orch.key, h: S.phone ? 72 : base, min: Math.max(min, touchSized() ? TOUCH + 4 : 0), mode: 0, pin: true });
+  }
   add({ kind: "gap", h: S.phone ? 10 : 14, pin: true });
   for (const r of S.rivers) {
-    const big = r.role === "orchestrator";
-    const [base, min] = ROW[big ? "orchestrator" : "river"];
+    if (r.orch) continue;
+    const [base, min] = ROW.river;
     // On touch a label is a 44 px target, so its row never goes under that.
-    add({ kind: "river", ref: r, key: r.key, h: S.phone ? (big ? 72 : 58) : base, min: Math.max(min, touchSized() ? TOUCH + 4 : 0), mode: 0 });
+    add({ kind: "river", ref: r, key: r.key, h: S.phone ? 58 : base, min: Math.max(min, touchSized() ? TOUCH + 4 : 0), mode: 0 });
   }
   if (S.expanded) {
     add({ kind: "gap", h: 6 });
@@ -482,6 +535,7 @@ function fillSide() {
       s.style.setProperty("--acc", r.accent);
       s.setAttribute("aria-pressed", String(S.pinned === r.key));
       s.dataset.key = r.key;
+      if (r.orch) { s.classList.add("is-orch"); s.setAttribute("aria-label", `Orchestrator, ${r.title}`); }
       s.dataset.focus = "src:" + r.key;
       if (r.portrait) {
         const img = el("img", "face"); img.src = r.portrait; img.alt = ""; img.width = 52; img.height = 52; s.append(img);
@@ -489,7 +543,7 @@ function fillSide() {
         const g = el("span", "glyph face"); g.innerHTML = row.kind === "headless" ? ICON.spring : ICON.copilot; s.append(g);
       }
       const t = el("span", "txt");
-      t.append(el("span", "nm", r.name));
+      t.append(el("span", "nm", S.phone && r.orch ? "Orch." : r.name));
       if (row.kind === "headless") {
         const fc = r.famCount;
         t.append(el("span", "sub", `${r.runs.length} runs: ${fc.api} API jobs, ${fc.agy} agy, ${fc.copilot} Copilot`));
@@ -628,6 +682,23 @@ function smooth(a, st, r) {
     a[i] = s / k;
   }
 }
+// A river whose live span is only minutes long at this zoom is too short for
+// its width to say anything (a minutes-old river at whole-day zoom): its
+// widths and pools averaged out, so it draws as a clean short river (#740)
+// instead of a wedge where the smoothing and a rising pool meet its source.
+const STUB_COLS = 28;
+function calmStub(s, segs) {
+  // Its whole live length at this zoom, not just the part in view.
+  const live = segs.filter((x) => x.state !== "ended");
+  if (!live.length || xOf(live.at(-1).end) - xOf(live[0].start) >= STUB_COLS) return;
+  let a = -1, b = -1;
+  for (let c = 0; c < s.st.length; c++) if (s.st[c] && s.st[c] !== ST.ended) { if (a < 0) a = c; b = c; }
+  if (a < 0) return;
+  let sum = 0, n = 0;
+  for (let c = a; c <= b; c++) if (s.st[c] && s.st[c] !== ST.ended) { sum += s.hw[c]; n++; }
+  const mean = sum / n;
+  for (let c = a; c <= b; c++) if (s.st[c] && s.st[c] !== ST.ended) s.hw[c] = mean;
+}
 function eventDist(events, cols) {
   const d = new Float32Array(cols).fill(255);
   for (const e of events) {
@@ -653,8 +724,15 @@ function buildTextures() {
       const r = row.ref;
       const s = sampleSegs(S.view.t1 - S.view.t0 > FOLD_SPAN_S ? r.folded : r.segs, cols, r.act);
       const ed = eventDist(r.ship.filter((e) => e.kind !== "commit"), cols);
+      calmStub(s, r.segs);
       rowHW.set(row.key, s);
       for (let c = 0; c < cols; c++) put(T, c, s.st[c] | (r.coarse && (s.st[c] === ST.working || s.st[c] === ST.idle) ? 16 : 0), Math.round(clamp(s.hw[c], 0, 1) * 255), Math.round(ed[c]), Math.round(s.sp[c] * 255));
+      // The orchestrator's row wears each holder's accent where it held the role.
+      for (const h of r.holders ?? []) {
+        const acc = hex(h.accent);
+        const a = Math.max(0, Math.floor(xOf(h.from))), b = Math.min(cols - 1, Math.ceil(xOf(h.to)));
+        for (let c = a; c <= b; c++) put(T, c, acc[0] * 255, acc[1] * 255, acc[2] * 255, 255, mixBuf);
+      }
     } else if (row.kind === "lane") {
       const segs = [], ships = [];
       const owner = new Float32Array(cols * 3);
@@ -893,7 +971,7 @@ void main(){
     }
   } else {
     float yc = (lp.y - hpx*.5) / (hpx*.5);
-    vec3 acc = uMode == 3 ? mx.rgb : uAccent;
+    vec3 acc = uMode == 3 || (uMode == 0 && mx.a > .5) ? mx.rgb : uAccent;
     float hw = d.g;
     if (st != 0) {
       float wob = vn(vec2(lp.x*.045, uRow*3.1 + (yc < 0. ? 5. : 0.)));
@@ -1058,7 +1136,10 @@ function drawOverlay() {
   }
   ctx.strokeStyle = "#343230"; ctx.beginPath(); ctx.moveTo(0, axis.h - .5); ctx.lineTo(W, axis.h - .5); ctx.stroke();
 
-  for (const row of L.rows) if (row.kind === "gate") drawGate(ctx, row);
+  for (const row of L.rows) {
+    if (row.kind === "gate") drawGate(ctx, row);
+    else if (row.pin && row.kind === "river") drawHolders(ctx, row, drawRiver(ctx, row, row.ref, true));
+  }
   // The band, drawn where it has scrolled to and cut at the lock row's foot.
   ctx.save();
   ctx.beginPath(); ctx.rect(0, L.pinH, W, L.VH - L.pinH); ctx.clip();
@@ -1129,6 +1210,53 @@ function drawGate(ctx, row) {
     ctx.fillText(txt, px + (left ? 10 : -10), Math.max(row.y + 13, y + 4));
     ctx.strokeStyle = "#edeae7"; ctx.beginPath(); ctx.moveTo(px + .5, Math.max(row.y + 4, y - 2)); ctx.lineTo(px + .5, Math.max(row.y + 4, y + 8)); ctx.stroke();
   }
+}
+
+// Portraits drawn on the canvas (the orchestrator's handovers): loaded once,
+// and the overlay redrawn when one arrives.
+const IMGS = new Map();
+function loaded(src) {
+  if (!src) return null;
+  let i = IMGS.get(src);
+  if (!i) { i = new Image(); i.onload = () => { S.dirtyOv = true; kick(); }; i.src = src; IMGS.set(src, i); }
+  return i.complete && i.naturalWidth ? i : null;
+}
+/** The orchestrator's row: each holder's name on its stretch, and at each handover a mark with the incoming face. */
+function drawHolders(ctx, row, drawn) {
+  const r = row.ref, W = L.plotW, top = row.y;
+  if (!r.holders) return;
+  const { tagLimit = W, tags = [] } = drawn ?? {};
+  const clear = (a, b) => b <= tagLimit && !tags.some(([x0, x1]) => a < x1 + 6 && b > x0 - 6);
+  ctx.save();
+  ctx.globalAlpha = S.pinned && S.pinned !== r.key ? .45 : 1;
+  ctx.font = `600 11.5px ${FONT}`; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+  let lastEnd = -1e9;
+  for (const h of r.holders) {
+    const xa = Math.max(0, xOf(h.from)), xb = Math.min(W, xOf(h.to));
+    if (xb <= xa) continue;
+    const tw = ctx.measureText(h.name).width, tx = xa + 16;
+    if (tx + tw + 6 > xb || tx < lastEnd + 10 || !clear(tx - 5, tx + tw + 5)) continue;
+    ctx.fillStyle = "rgba(14,12,10,.8)"; roundRect(ctx, tx - 5, top + 3, tw + 10, 17, 4); ctx.fill();
+    ctx.fillStyle = h.accent; ctx.fillRect(tx - 5, top + 18, tw + 10, 2);
+    ctx.fillStyle = "#f3ead7"; ctx.fillText(h.name, tx, top + 15);
+    lastEnd = tx + tw;
+  }
+  for (const ho of r.handovers) {
+    const x = xOf(ho.at);
+    if (x < -12 || x > W + 12) continue;
+    ctx.strokeStyle = ho.accent; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x, top + 22); ctx.lineTo(x, top + row.h - 4); ctx.stroke();
+    const R = 9, cy = top + 12, face = loaded(ho.portrait);
+    if (!clear(x - R, x + R)) continue; // the tick stays; the face would cover a tag
+    ctx.save();
+    ctx.beginPath(); ctx.arc(x, cy, R, 0, 7); ctx.closePath();
+    if (face) { ctx.clip(); ctx.drawImage(face, x - R, cy - R, R * 2, R * 2); }
+    else { ctx.fillStyle = ho.accent; ctx.fill(); }
+    ctx.restore();
+    ctx.lineWidth = 2; ctx.strokeStyle = ho.accent;
+    ctx.beginPath(); ctx.arc(x, cy, R, 0, 7); ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function drawDam(ctx, x, cy, half) {
@@ -1226,6 +1354,7 @@ function drawRiver(ctx, row, r) {
   // asks: tag each pool that waited on AJ
   ctx.font = `600 11.5px ${FONT}`; ctx.textAlign = "left";
   let lastTag = -1e9;
+  const tags = [];
   for (const s of r.segs) {
     if (s.state !== "waiting_you") continue;
     const xa = xOf(s.start), xb = xOf(s.end);
@@ -1236,6 +1365,7 @@ function drawRiver(ctx, row, r) {
     const x = clamp(xa, 2, W - tw - 4);
     if (x < lastTag + 8 || x + tw > tagLimit) continue;
     lastTag = x + tw;
+    tags.push([x, x + tw]);
     ctx.lineWidth = 4; ctx.strokeStyle = "#12100e"; ctx.lineJoin = "round";
     ctx.strokeText(txt, x, row.y + 12);
     ctx.fillStyle = "#e69f00";
@@ -1243,6 +1373,8 @@ function drawRiver(ctx, row, r) {
     ctx.lineWidth = 1;
   }
   ctx.globalAlpha = 1;
+  // What it wrote along its top, for marks drawn after it to keep clear of.
+  return { tagLimit, tags };
 }
 function drawLane(ctx, row) {
   const cy = row.y + row.h / 2, W = L.plotW;
@@ -1317,9 +1449,10 @@ function fillHeader() {
   // headless river for a run).
   const asking = needsYou(S.fd, now).map((a) => {
     const r = S.byId.get(a.id);
-    const river = r?.kind === "river" ? r : null;
+    // The orchestrator's row stands for many faces: an ask there keeps the asker's own.
+    const river = r?.kind === "river" && !r.orch ? r : null;
     // A run's ask shows on the headless river; one with no row yet (its first second) pins nothing.
-    const rowKey = river?.key ?? (r?.kind === "run" ? S.headless?.key : null) ?? null;
+    const rowKey = (r?.kind === "river" ? r.key : null) ?? (r?.kind === "run" ? S.headless?.key : null) ?? null;
     return { ...a, name: river?.name ?? a.name, portrait: river?.portrait ?? a.portrait, rowKey };
   });
   // Not a live region: the page's own announcer (#live) already says each ask.
@@ -1356,11 +1489,20 @@ function fillHeader() {
     }
   } else {
     let last = null, lastR = null;
-    for (const r of S.rivers) for (const s of r.segs) if (s.state === "waiting_you" && (!last || s.start > last.start)) { last = s; lastR = r; }
+    // By the asker's own name: the Orchestrator row stands for several faces.
+    let lastName = null;
+    for (const r of S.rivers) {
+      for (const m of r.orch ? r.members : [null]) {
+        for (const s of m ? m.segments : r.segs) {
+          if (s.state !== "waiting_you" || (last && s.start <= last.start)) continue;
+          last = s; lastR = r; lastName = m?.character || r.name;
+        }
+      }
+    }
     const say = el("div", "say");
     say.append(el("b", "who", "Still water"));
     say.append(el("span", "wait", "nobody is waiting on you"));
-    if (last) say.append(el("span", "what", `Last ask: ${lastR.name} at ${hm(last.start)}, answered in ${dur(last.end - last.start)}`));
+    if (last) say.append(el("span", "what", `Last ask: ${lastName ?? lastR.name} at ${hm(last.start)}, answered in ${dur(last.end - last.start)}`));
     box.append(say);
   }
 
@@ -1403,7 +1545,7 @@ function fillHeader() {
   const still = [];
   for (const g of goneStill(S.fd, now)) {
     const r = S.byId.get(g.id);
-    if (r?.kind !== "river" || r.members.at(-1)?.id !== g.id || still.some((x) => x.r === r)) continue;
+    if (r?.kind !== "river" || r.current !== g.id || still.some((x) => x.r === r)) continue;
     still.push({ r, st: { state: g.state, since: g.since } });
   }
   const gs = $("#wc-still"); gs.replaceChildren();
@@ -1512,6 +1654,12 @@ function hover(x, y) {
   if (row && row.kind === "river") {
     const r = row.ref, s = segAt(r.segs, t);
     tip.append(el("h4", null, r.name));
+    if (r.orch) {
+      const h = holderAt(r, t);
+      tip.append(el("div", "st", h ? `Held by ${h.name}` : "Nobody held it"));
+      const near = r.handovers.find((ho) => Math.abs(xOf(ho.at) - xOf(t)) < 10);
+      if (near) tip.append(el("div", null, `Handed over at ${hm(near.at)}: ${near.from} to ${near.to}`));
+    }
     if (s) {
       const cls = s.state === "waiting_you" ? "needs" : s.state === "error" ? "err" : s.state === "done" ? "done" : "";
       tip.append(el("div", "st " + cls, WORD[s.state]));
