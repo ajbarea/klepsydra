@@ -323,7 +323,10 @@ heph_move_note() { # PANE TO WHY NOTE OSID
   {
     heph_note "$why" "$osid" "$HEPH" "the resume service started you on $to and the agents run on meanwhile."
     [[ -n $face ]] && printf '\nYou wear %s'"'"'s face. The fleet writes orchestrator.pane, .session, .face and .config for you once you have started, and closes the last pane itself.\n' "$face"
-    if [[ -n ${live_panes// /} ]]; then
+    printf '\nYour first step: fleet handoff --resume (klepsydra#582). It checks the records, closes the last pane, adds the last session'"'"'s crons to fleet schedule, starts the pane watcher unit and writes handoff.json; it is safe to run again.\n'
+    if "${FLEET_SYSTEMCTL:-systemctl}" --user is-active --quiet fleet-watch.service 2>/dev/null; then
+      printf '\nThe fleet-watch unit watches every agent pane and wakes you by fleet send (klepsydra#558): no pane watcher to start, and none to re-arm after a wake.\n'
+    elif [[ -n ${live_panes// /} ]]; then
       if (( watchers > 0 )); then
         printf '\nThe last orchestrator'"'"'s pane watcher stopped with its session. Start it again in the background now: bash %s/watch-panes.sh %s\n' "$FLEET_STATE" "${live_panes% }"
       else
@@ -379,6 +382,9 @@ heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
   txt="$FLEET_STATE/heph-move-$(date +%Y%m%d-%H%M).md"
   local watchers live_panes note_voice=""
   heph_move_note "$p" "$to" "$why" "$carried" "$osid" >"$txt"
+  # The state the new face's SessionStart hook gives it (#582), written live now.
+  timeout 60 bash "$here/handoff.sh" --note "The last orchestrator $why." >/dev/null 2>&1 ||
+    flog WARN "orchestrator move: the handoff state was not written; the new face rebuilds it with fleet handoff --resume" pane="$p"
   case $note_voice in bf_emma) face=Athena ;; am_michael) face=Heph ;; esac
   flog INFO "orchestrator move note written" pane="$p" to="$to" watchers="$watchers" watch_panes="${live_panes% }" panes_from="watched+registered" face="${face:-unknown}" carried_chars="${#carried}"
   mkdir -p -- "$FLEET_STATE/log"
