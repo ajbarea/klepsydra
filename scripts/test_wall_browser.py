@@ -5877,8 +5877,9 @@ def water_clock(wall):
         page.wait_for_timeout(SETTLE_MS)
         got = {
             "tabs": tabs,
-            "rivers": page.evaluate(shown, '#water-clock .src[data-key^="r:"]'),
-            "all rivers": page.evaluate("document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]').length"),
+            # Both counts in one read: the day log can add a river between two.
+            **page.evaluate("""() => { const all = [...document.querySelectorAll('#water-clock .src[data-key^="r:"]')];
+              return { rivers: all.filter((b) => getComputedStyle(b).display !== 'none').length, 'all rivers': all.length }; }"""),
             "ranges": page.evaluate(shown, "#water-clock .ranges button:not([hidden])"),
         }
         # Wide, Today's pill alone (it toggles back): one pill fits the tally's row.
