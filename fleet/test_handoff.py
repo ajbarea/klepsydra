@@ -151,7 +151,9 @@ class Render(unittest.TestCase):
     def test_a_check_time_ahead_of_now_is_unverified(self):
         d = good()
         d["checked"]["asks"] = NOW + 3600
-        self.assertIn("AJ's needs-you lines (unverified since", handoff.render(d, NOW))
+        self.assertIn(
+            "AJ's needs-you lines, 1 (unverified since", handoff.render(d, NOW)
+        )
 
     def test_it_stays_under_the_hook_cap(self):
         d = good()
@@ -182,7 +184,7 @@ class Render(unittest.TestCase):
 
     def test_show_never_cuts(self):
         d = good()
-        d["asks"] = ["a" * 300] * 15
+        d["asks"] = ["a" * 300] * 40
         d["notes"] = "x" * handoff.NOTES_MAX
         d["workers"] = [
             {"pane": f"%{i}", "name": "w" * 60, "state": "running", "note": "n" * 80}
@@ -198,6 +200,55 @@ class Render(unittest.TestCase):
         self.assertEqual(handoff.validate(d), [])
         self.assertIn(
             "Capacity (not read when the state was written: check it live):",
+            handoff.render(d, NOW),
+        )
+
+    def test_who_wrote_it_is_never_guessed(self):
+        o = {"session": "aaaaaaaa-1"}
+        self.assertEqual(
+            handoff.writer({"face": "athena", "session": "aaaaaaaa-1"}, o),
+            "athena aaaaaaaa",
+        )
+        self.assertEqual(
+            handoff.writer({"session": "aaaaaaaa-1"}, o), "the orchestrator aaaaaaaa"
+        )
+        self.assertEqual(
+            handoff.writer({"session": "bbbbbbbb-2"}, o),
+            "session bbbbbbbb (not the orchestrator)",
+        )
+        self.assertEqual(
+            handoff.writer({"session": ""}, o), "a command outside any session"
+        )
+
+    def test_needs_you_lines_carry_their_heading_and_a_count(self):
+        d = good()
+        d["asks"] = [
+            {"section": "Coming up", "text": f"ask {i}"}
+            for i in range(handoff.ASKS_SHOWN + 3)
+        ]
+        self.assertEqual(handoff.validate(d), [])
+        text = handoff.render(d, NOW)
+        self.assertIn(f"AJ's needs-you lines, {handoff.ASKS_SHOWN + 3} (checked", text)
+        self.assertIn("- Coming up: ask 0", text)
+        self.assertIn("- … 3 more in needs-you.md", text)
+        self.assertIn(
+            f"- Coming up: ask {handoff.ASKS_SHOWN + 2}", handoff.render(d, NOW, None)
+        )
+        d["asks"] = [{"section": "x"}]
+        self.assertTrue(handoff.validate(d))
+
+    def test_an_unknown_room_reads_unknown(self):
+        d = good()
+        d["capacity"] = [
+            {
+                "label": "Copilot",
+                "five_hour_room": None,
+                "weekly_room": None,
+                "note": "200 used",
+            }
+        ]
+        self.assertIn(
+            "- Copilot: 5-hour room unknown, week room unknown; 200 used",
             handoff.render(d, NOW),
         )
 
@@ -779,6 +830,17 @@ class Cli(unittest.TestCase):
 
 
 MUTANTS = [
+    (
+        "any writer is the orchestrator",
+        '    if sid and sid == o.get("session"):',
+        "    if True:",
+    ),
+    ("an unknown room prints its None", 'else "unknown"', 'else f"{v}%"'),
+    (
+        "only the first needs-you lines render, uncut too",
+        "for a in (asks if cap is None else asks[:ASKS_SHOWN])",
+        "for a in asks[:ASKS_SHOWN]",
+    ),
     (
         "a missing top field passes",
         'if k not in d:\n            errs.append(f"missing field: {k}")',

@@ -121,12 +121,19 @@ def validate(d: object) -> list[str]:
             errs.append(f"field checked.{s} is not epoch seconds (0: not read)")
     if not EPOCH_MIN <= d["written_at"] <= EPOCH_MAX:
         errs.append("field written_at is not epoch seconds")
-    for k in ("next_slots", "asks"):
-        errs += [
-            f"{k}[{i}] is not a string"
-            for i, x in enumerate(d[k])
-            if not isinstance(x, str)
-        ]
+    errs += [
+        f"next_slots[{i}] is not a string"
+        for i, x in enumerate(d["next_slots"])
+        if not isinstance(x, str)
+    ]
+    errs += [
+        f"asks[{i}] is neither a string nor {{section, text}}"
+        for i, x in enumerate(d["asks"])
+        if not (
+            isinstance(x, str)
+            or (isinstance(x, dict) and isinstance(x.get("text"), str))
+        )
+    ]
     if not isinstance(d["watcher"].get("panes", []), list):
         errs.append("field watcher.panes is not a list")
     if len(d["notes"]) > NOTES_MAX:
@@ -154,24 +161,42 @@ def one_line(s: object, n: int) -> str:
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
+ASKS_SHOWN = 25
+
+
+def pct(v: object) -> str:
+    """A room as a percent, or unknown."""
+    return (
+        f"{v}%"
+        if isinstance(v, (int, float)) and not isinstance(v, bool)
+        else "unknown"
+    )
+
+
 def units(s: str) -> int:
     """Length in UTF-16 code units, as JavaScript counts it."""
     return len(s.encode("utf-16-le")) // 2
+
+
+def writer(by: dict, o: dict) -> str:
+    """Who wrote the state: his face, the orchestrator, another session, or no session."""
+    sid = str(by.get("session") or "")
+    if by.get("face"):
+        return f"{by['face']} {sid[:8]}".strip()
+    if sid and sid == o.get("session"):
+        return f"the orchestrator {sid[:8]}"
+    return (
+        f"session {sid[:8]} (not the orchestrator)"
+        if sid
+        else "a command outside any session"
+    )
 
 
 def render(d: dict, now: float, cap: int | None = RENDER_MAX) -> str:
     """The state as plain statements, under the hook context cap unless CAP is None."""
     o, by = d["orchestrator"], d["written_by"]
     out = [
-        f"Fleet handoff state (klepsydra#582), written {hm(d['written_at'])} by "
-        + " ".join(
-            x
-            for x in (
-                by.get("face") or "the orchestrator",
-                str(by.get("session") or "")[:8],
-            )
-            if x
-        )
+        f"Fleet handoff state (klepsydra#582), written {hm(d['written_at'])} by {writer(by, o)}"
         + (f" in pane {by['pane']}." if by.get("pane") else "."),
         f"On record: orchestrator pane {o.get('pane') or 'none'}, session {str(o.get('session'))[:8]}, "
         f"face {o.get('face') or 'unknown'}, config {o.get('config') or 'unknown'}.",
@@ -212,24 +237,51 @@ def render(d: dict, now: float, cap: int | None = RENDER_MAX) -> str:
         f"- {c.get('fid')} ({c.get('schedule')}, {'recurring' if c.get('recurring') else 'once'}): "
         f"{one_line(c.get('prompt'), 90)}"
         for c in d["session_crons"][:20]
-    ] or ["- none"]
+    ] or [
+        "- none recorded: the orchestrator hook records his session crons at each stop, and "
+        "`fleet handoff --resume` adds them to fleet schedule once his pane is gone"
+    ]
+    cp = d.get("cron_prompts") if isinstance(d.get("cron_prompts"), dict) else {}
+    if cp.get("file"):
+        out.append(
+            f"- cron-prompts: {cp['file']} (the newest), "
+            + (
+                "added to fleet schedule"
+                if cp.get("added")
+                else "not added yet: `fleet handoff --resume` adds it"
+            )
+        )
     out += [
         "",
         f"Next slots, cap.conf order ({stamp(d, 'next_slots', now)}): "
         + (", ".join(d["next_slots"][:12]) or "none"),
     ]
+    paused = [x for x in d.get("paused") or [] if isinstance(x, dict)]
+    out += [
+        f"- paused: {x.get('name')} ({one_line(x.get('note'), 120)})"
+        for x in paused[:8]
+    ]
     out += ["", f"Capacity ({stamp(d, 'capacity', now)}):"]
     out += [
-        f"- {a.get('label')}: 5-hour room {a.get('five_hour_room')}%, week room {a.get('weekly_room')}%"
+        f"- {a.get('label')}: 5-hour room {pct(a.get('five_hour_room'))}, week room {pct(a.get('weekly_room'))}"
         + (
             f", week resets {dt.datetime.fromtimestamp(a['weekly_resets_at']).strftime('%a %m-%d %H:%M')}"
             if isinstance(a.get("weekly_resets_at"), (int, float))
             else ""
         )
+        + (f"; {one_line(a['note'], 100)}" if a.get("note") else "")
         for a in d["capacity"][:8]
     ] or ["- unread"]
-    out += ["", f"AJ's needs-you lines ({stamp(d, 'asks', now)}):"]
-    out += [f"- {one_line(a, 160)}" for a in d["asks"][:15]] or ["- none"]
+    asks = d["asks"]
+    out += ["", f"AJ's needs-you lines, {len(asks)} ({stamp(d, 'asks', now)}):"]
+    out += [
+        f"- {a.get('section')}: {one_line(a.get('text'), 140)}"
+        if isinstance(a, dict)
+        else f"- {one_line(a, 140)}"
+        for a in (asks if cap is None else asks[:ASKS_SHOWN])
+    ] or ["- none"]
+    if cap is not None and len(asks) > ASKS_SHOWN:
+        out.append(f"- … {len(asks) - ASKS_SHOWN} more in needs-you.md")
     if d["notes"].strip():
         out += [
             "",

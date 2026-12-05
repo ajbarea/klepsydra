@@ -4711,9 +4711,20 @@ case "\$*" in
 esac
 EOF
 chmod +x "$work/bin/sc-handoff"
-ho() { FLEET_SYSTEMCTL="$work/bin/sc-handoff" FLEET_PS="$work/bin/ps" FLEET_NEEDS_YOU="$work/ho-needs.md" FLEET_CAP_CONF="$FLEET_STATE/cap.conf" bash "$here/handoff.sh" "$@"; } # ARGS
+ho() { FLEET_SYSTEMCTL="$work/bin/sc-handoff" FLEET_PS="$work/bin/ps" FLEET_NEEDS_YOU="$work/ho-needs.md" FLEET_CAP_CONF="$FLEET_STATE/cap.conf" FLEET_ACCOUNTS_JSON="$work/ho-accounts.json" FLEET_FINISHED="$work/ho-finished.tsv" FLEET_PAUSED="$work/ho-paused.tsv" bash "$here/handoff.sh" "$@"; } # ARGS
 hj() { jq -r "$1" "$FLEET_STATE/handoff.json"; } # JQ
-printf '# Needs you\n\n## Needs you\n\n- 🔴 IAAI registration Tue 12-15\n\n## Waiting\n\n- not an ask\n' >"$work/ho-needs.md"
+# needs-you.md as it is (12-05): bullets under the H1, then dated ## sections; a done line is no ask.
+printf '<!-- budget: 900 words -->\n# Needs you\n\nSoonest first.\n\n- 🔴 IAAI registration Tue 12-15\n\n## Today, Fri 12-04\n\n- 📋 SMORES Doodle\n\n## Coming up\n\n- ✅ Spring enrollment checked\n- 📋 Wed 12-09: tell Reznik\n\n## Waiting on others\n\n- **Dima:** picks the CEDAR topic\n' >"$work/ho-needs.md"
+# fleet accounts --json as it reads (12-05): every source's shape.
+cat >"$work/ho-accounts.json" <<'JSON'
+[{"source":"claude","dir":"/c","label":"Personal","five_hour_room":55,"weekly_room":19,"five_hour_resets_at":1796473200,"weekly_resets_at":1796666400},
+ {"source":"reading","account":"agy-primary","label":"Google AI Pro","windows":{"five_hour":100,"seven_day":4},"resets_at":{"five_hour":1796470153,"seven_day":1796718740}},
+ {"source":"reading","account":"copilot-primary","label":"GitHub Copilot (ajbarea)","windows":{"ai_credits":80},"resets_at":{"ai_credits":1798761600}},
+ {"source":"copilot","user":"ajbarea","month":"2026-12","unit":"AI credits","used":200,"in_plan":200,"room_pct":null},
+ {"source":"api","org":"LDQIS","credit":{"unknown":"x"},"spend":{"unknown":"y"}},
+ {"source":"review","count":1,"cap":10,"refuse":false}]
+JSON
+: >"$work/ho-finished.tsv"; : >"$work/ho-paused.tsv"
 printf 'order kv-larger\norder heph-388b\norder mermaid-ssr\n' >"$FLEET_STATE/cap.conf"
 rm -f -- "$FLEET_STATE/handoff.json" "$FLEET_STATE/orchestrator.pane" "$FLEET_STATE/orchestrator.session"
 check "#582: with no workers the state is written, valid, and says none" \
@@ -4725,8 +4736,24 @@ printf '%s\tkv-larger\t/b.src\t%s\t/w\t/cfg-a\n%s\tfix-304\t/c.src\t%s\t/w\t/cfg
 FLEET_NOW=$noon ho --note "AJ asleep." >/dev/null 2>&1
 check "#582: each worker's state: running, at a limit (its reset), gone" \
   "$(hj '[.workers[] | "\(.name)=\(.state)"] | join(" ")') | $(hj '.workers[1].note')" "kv-larger=running fix-304=limited gone-one=gone | resets 1:10pm"
-check "#582: next slots are cap.conf's order names with no registered pane" "$(hj '.next_slots | join(" ")')" "heph-388b mermaid-ssr"
-check "#582: AJ's needs-you lines, only those under Needs you" "$(hj '.asks | join("|")')" "🔴 IAAI registration Tue 12-15"
+check "#582: next slots are cap.conf's order names after the last one running" "$(hj '.next_slots | join(" ")')" "heph-388b mermaid-ssr"
+check "#786: every needs-you line not done, with its heading (the real file's shape)" \
+  "$(hj '[.asks[] | "\(.section)=\(.text)"] | join("|")')" "Needs you=🔴 IAAI registration Tue 12-15|Today, Fri 12-04=📋 SMORES Doodle|Coming up=📋 Wed 12-09: tell Reznik|Waiting on others=**Dima:** picks the CEDAR topic"
+check "#786: capacity reads each source's own fields; unknown says so; the review cap is no capacity" \
+  "$(FLEET_NOW=$noon ho --show | sed -n '/^Capacity/,/^$/p' | grep -c . ) $(FLEET_NOW=$noon ho --show | grep -c 'Google AI Pro: 5-hour room 100%, week room 4%') $(FLEET_NOW=$noon ho --show | grep -c '200 AI credits used in 2026-12, allowance unknown') $(FLEET_NOW=$noon ho --show | grep -c 'None%\|review')" "6 1 1 0"
+check "#786: a state a worker wrote says so, never \"the orchestrator\"" \
+  "$(FLEET_NOW=$noon ho --show | head -n 1 | grep -c 'by a command outside any session\( in pane %[0-9]*\)\?\.$')" "1"
+# The queue as it was 12-05: done names, the one running, one finished long ago with its brief refreshed, one paused.
+printf 'order done-a\norder kv-larger\norder cp42\norder paused-one\norder heph-388b\n' >"$FLEET_STATE/cap.conf"
+printf '%%0\tcp42\t/x\tcp\t/w\t/c\t2026-11-27T17:21:47-05:00\n%%1\tdone-a\t/x\tda\t/w\t/c\t2026-12-04T01:34:27-05:00\n' >"$work/ho-finished.tsv"
+printf 'paused-one\tPAUSED 12-05 05:06: TIGRIS jobs until 18:10\t-\n' >"$work/ho-paused.tsv"
+touch "$FLEET_STATE/task-cp42.src" "$FLEET_STATE/task-done-a.src"
+FLEET_NOW=$noon ho >/dev/null 2>&1
+check "#786: next slots follow the queue past the agent running now; a paused one is listed apart" \
+  "$(hj '.next_slots | join(" ")') | $(hj '[.paused[].name] | join(" ")') | $(FLEET_NOW=$noon ho --show | grep -c '^- paused: paused-one (PAUSED 12-05 05:06: TIGRIS jobs until 18:10)')" "cp42 heph-388b | paused-one | 1"
+printf 'order kv-larger\norder heph-388b\norder mermaid-ssr\n' >"$FLEET_STATE/cap.conf"
+: >"$work/ho-finished.tsv"; : >"$work/ho-paused.tsv"
+FLEET_NOW=$noon ho --note "AJ asleep." >/dev/null 2>&1
 check "#582: the watcher unit's state is recorded" "$(hj '.watcher.unit')" "missing"
 check "#582: notes carried as given" "$(hj '.notes')" "AJ asleep."
 check "#582: fresh, every section reads checked" "$(FLEET_NOW=$((noon + 60)) ho --show | grep -c 'unverified since') $(FLEET_NOW=$((noon + 60)) ho --show | grep -c '^Workers (checked ')" "0 1"
@@ -4844,13 +4871,13 @@ check "#582 (review 1): a section that does not read is written as not read; the
 cp -- "$work/ho-sched.json" "$FLEET_STATE/schedule.json"
 printf '{not json' >"$FLEET_STATE/orchestrator.crons"
 check "#582 (review 2): needs-you.md and the crons record that do not read are not read, never \"none\"" \
-  "$(FLEET_NOW=$noon FLEET_NEEDS_YOU=$work/no-such-needs.md bash -c 'FLEET_SYSTEMCTL="$1" FLEET_PS="$2" FLEET_CAP_CONF="$3" bash "$4/handoff.sh"' _ "$work/bin/sc-handoff" "$work/bin/ps" "$FLEET_STATE/cap.conf" "$here" >/dev/null 2>&1; echo $?) $(hj '.checked.asks') $(hj '.checked.session_crons') $(FLEET_NOW=$noon ho --show | grep -c "^AJ's needs-you lines (not read")" "0 0 0 1"
+  "$(FLEET_NOW=$noon FLEET_NEEDS_YOU=$work/no-such-needs.md bash -c 'FLEET_SYSTEMCTL="$1" FLEET_PS="$2" FLEET_CAP_CONF="$3" FLEET_ACCOUNTS_JSON="$5" bash "$4/handoff.sh"' _ "$work/bin/sc-handoff" "$work/bin/ps" "$FLEET_STATE/cap.conf" "$here" "$work/ho-accounts.json" >/dev/null 2>&1; echo $?) $(hj '.checked.asks') $(hj '.checked.session_crons') $(FLEET_NOW=$noon ho --show | grep -c "^AJ's needs-you lines, 0 (not read")" "0 0 0 1"
 rm -f -- "$FLEET_STATE/orchestrator.crons"
 rm -f -- "$FLEET_STATE/cron-prompts-1205.json" "$FLEET_STATE/.cron-prompts-added" "$work/sc-unit"
 check "#582: with no cron file and no watcher unit, the run names the fix (fleet install)" \
   "$(hres "$op_new" | grep -c '^failed: no fleet-watch.service unit: run fleet install') $(hres "$op_new" | grep -c cron-prompts)" "1 0"
 t kill-window -t "$op_new"; t kill-window -t "$hw_run"; t kill-window -t "$hw_lim"
-rm -f -- "$FLEET_STATE/handoff.json" "$FLEET_STATE/orchestrator."* "$FLEET_STATE/cap.conf" "$FLEET_STATE/schedule.json" "$FLEET_STATE/.cron-prompts-ids" "$KLEPSYDRA_DIR/fleet/$NS.json" "$KLEPSYDRA_DIR/fleet/$OS.json" "$KLEPSYDRA_DIR/fleet/33333333-2222-4333-8444-000000000001.json"
+rm -f -- "$FLEET_STATE/handoff.json" "$FLEET_STATE/orchestrator."* "$FLEET_STATE/cap.conf" "$FLEET_STATE/schedule.json" "$FLEET_STATE/.cron-prompts-ids" "$FLEET_STATE/task-cp42.src" "$FLEET_STATE/task-done-a.src" "$KLEPSYDRA_DIR/fleet/$NS.json" "$KLEPSYDRA_DIR/fleet/$OS.json" "$KLEPSYDRA_DIR/fleet/33333333-2222-4333-8444-000000000001.json"
 : >"$REGISTRY"
 
 echo "the watcher as a service: a wake never ends the watch (#558)"

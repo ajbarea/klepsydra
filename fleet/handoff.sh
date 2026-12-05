@@ -90,30 +90,86 @@ watch_args() {
     grep -E '^%[0-9]+$' | sort -u | tr '\n' ' '
 }
 
-# cap.conf's order names with no registered pane and no finish on record.
+# cap.conf's order is the launch queue: the names after the last one running now
+# (with none running, the one that finished last) are next, less any running or
+# paused. A name before that point ran already, or was passed over by hand; a
+# finish on record says nothing about a name's brief, which `fleet brief
+# --refresh` rewrites for every agent alike.
 next_slots_json() {
-  local k a
-  local -A taken=()
+  local k a at t cut=-1 n=0 last_t=0 last_name="" fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} pz=${FLEET_PAUSED:-$FLEET_STATE/paused.tsv}
+  local -A running=() paused=() pos=()
+  local -a order=()
   [[ ! -e $CAP_CONF || -r $CAP_CONF ]] && [[ ! -e $REGISTRY || -r $REGISTRY ]] || return 1
-  while IFS=$'\t' read -r _ a _; do [[ -n $a ]] && taken[$a]=1; done <"$REGISTRY"
-  [[ -r ${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} ]] &&
-    while IFS=$'\t' read -r _ a _; do [[ -n $a ]] && taken[$a]=1; done <"${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}"
-  cap_conf | while IFS=$'\t' read -r k a _; do
-    [[ $k == order && -z ${taken[$a]:-} ]] && printf '%s\n' "$a"
+  [[ ! -e $fin || -r $fin ]] && [[ ! -e $pz || -r $pz ]] || return 1
+  [[ -e $REGISTRY ]] && while IFS=$'\t' read -r _ a _; do [[ -n $a ]] && running[$a]=1; done <"$REGISTRY"
+  [[ -e $pz ]] && while IFS=$'\t' read -r a _; do [[ -n $a ]] && paused[$a]=1; done <"$pz"
+  while IFS=$'\t' read -r k a _; do
+    [[ $k == order && -n $a && -z ${pos[$a]:-} ]] || continue
+    pos[$a]=$n order+=("$a") n=$((n + 1))
+    [[ -n ${running[$a]:-} ]] && cut=$((n - 1))
+  done < <(cap_conf)
+  if (( cut < 0 )) && [[ -e $fin ]]; then
+    while IFS=$'\t' read -r _ a _ _ _ _ at _; do
+      [[ -n ${pos[$a]:-} ]] || continue
+      t=$(date -d "$at" +%s 2>/dev/null) || continue
+      (( t >= last_t )) && last_t=$t last_name=$a
+    done <"$fin"
+    [[ -n $last_name ]] && cut=${pos[$last_name]}
+  fi
+  for ((k = cut + 1; k < n; k++)); do
+    a=${order[k]}
+    [[ -z ${running[$a]:-} && -z ${paused[$a]:-} ]] && printf '%s\n' "$a"
   done | jq -Rsc 'split("\n") | map(select(. != ""))'
 }
 
-# The lines under "## Needs you" in AJ's needs-you.md, one each.
+# paused.tsv's agents that cap.conf still orders: NAME and the note it was paused with.
+paused_json() {
+  local pz=${FLEET_PAUSED:-$FLEET_STATE/paused.tsv} k a note
+  local -A ordered=()
+  [[ -e $pz ]] || { echo '[]'; return 0; }
+  [[ -r $pz ]] || return 1
+  while IFS=$'\t' read -r k a _; do [[ $k == order ]] && ordered[$a]=1; done < <(cap_conf)
+  while IFS=$'\t' read -r a note _; do
+    [[ -n $a && -n ${ordered[$a]:-} ]] && jq -cn --arg n "$a" --arg w "$note" '{name: $n, note: ($w | .[0:200])}'
+  done <"$pz" | jq -sc '.'
+}
+
+# Every "- " line of AJ's needs-you.md with the heading it sits under (# or ##),
+# a done one (✅) left out.
 asks_json() {
   local f=${FLEET_NEEDS_YOU:-$FLEET_BRIEFING/needs-you.md}
   [[ -r $f ]] || return 1
-  awk '/^## /{ on = ($0 ~ /^## Needs you/) ; next } on && /^- / { print }' "$f" 2>/dev/null |
-    jq -Rsc 'split("\n") | map(select(. != "") | sub("^- "; "") | .[0:300])'
+  awk '/^##? / { h = $0; sub(/^##? +/, "", h); next }
+    /^- / { l = substr($0, 3); if (l !~ /^✅/) print h "\t" l }' "$f" |
+    jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {section: .[0], text: (.[1:] | join(" ") | .[0:300])})'
 }
 
+# Each account's room as fleet accounts reads it (FLEET_ACCOUNTS_JSON: a saved
+# copy instead), unknown as null with a note saying what is known; the review
+# cap is no capacity and is left out.
 capacity_json() {
-  bash "$here/accounts.sh" --json 2>/dev/null | jq -c '[.[] | {label: (.label // .source // "?"), five_hour_room, weekly_room,
-    five_hour_resets_at, weekly_resets_at}]'
+  { if [[ -n ${FLEET_ACCOUNTS_JSON:-} ]]; then cat -- "$FLEET_ACCOUNTS_JSON"; else bash "$here/accounts.sh" --json; fi; } 2>/dev/null | jq -c '[.[] | select(.source != "review") |
+    if .source == "claude" then {label, five_hour_room, weekly_room, five_hour_resets_at, weekly_resets_at}
+    elif .source == "reading" then {label, five_hour_room: .windows.five_hour, weekly_room: .windows.seven_day,
+      five_hour_resets_at: .resets_at.five_hour, weekly_resets_at: .resets_at.seven_day,
+      note: ([.windows | to_entries[] | select(.key != "five_hour" and .key != "seven_day") | "\(.key) room \(.value)% (a reading)"] | join(", "))}
+    elif .source == "copilot" then {label: "GitHub Copilot use (\(.user // "?"))", five_hour_room: null, weekly_room: null,
+      note: ("\(.used // "?") \(.unit // "") used in \(.month // "this month")" + (if .room_pct != null then ", \(.room_pct)% room" else ", allowance unknown" end))}
+    elif .source == "api" then {label: "API credit (\(.org // "?"))", five_hour_room: null, weekly_room: null,
+      note: "unknown: the Console Billing page shows it"}
+    else {label: (.label // .source // "?"), five_hour_room: null, weekly_room: null} end
+    | with_entries(select(.value != null and .value != "")) | .five_hour_room //= null | .weekly_room //= null]'
+}
+
+# The newest cron-prompts-*.json and whether --resume added it (its sha in .cron-prompts-added).
+cron_prompts_json() {
+  local newest="" f
+  for f in "$FLEET_STATE"/cron-prompts-*.json; do
+    [[ -f $f && ( -z $newest || $f -nt $newest ) ]] && newest=$f
+  done
+  [[ -n $newest ]] || { echo '{}'; return 0; }
+  jq -cn --arg f "${newest##*/}" --argjson a "$([[ $(cat "$FLEET_STATE/.cron-prompts-added" 2>/dev/null) == "$(sha256sum <"$newest" | cut -c1-64)" ]] && echo true || echo false)" \
+    '{file: $f, added: $a}'
 }
 
 # One section: GATHERER's output when it is one JSON value of KIND (array or
@@ -131,7 +187,7 @@ section() { # NAME KIND DEFAULT GATHERER...
 session_crons_json() { local o; o=$(orch_crons_of "$1") || return 1; jq -sc '.' <<<"$o"; } # SID
 
 write_state() { # NOTES
-  local osid opane oface ocfg by_sid by_pane by_face sid workers schedule crons watcher next asks cap unread rc
+  local osid opane oface ocfg by_sid by_pane by_face sid workers schedule crons watcher next asks cap paused cprompts unread rc
   opane=$(orchestrator) osid=$(rec orchestrator.session) oface=$(rec orchestrator.face) ocfg=$(rec orchestrator.config)
   by_pane=${TMUX_PANE:-} by_sid="" by_face=""
   if [[ $by_pane =~ ^%[0-9]+$ ]] && sid=$(live_session "$by_pane" 2>/dev/null); then by_sid=$sid; fi
@@ -144,18 +200,21 @@ write_state() { # NOTES
   next=$(section next_slots array '[]' next_slots_json)
   asks=$(section asks array '[]' asks_json)
   cap=$(section capacity array '[]' capacity_json)
+  paused=$(section next_slots array '[]' paused_json)
+  cprompts=$(cron_prompts_json 2>/dev/null) || cprompts='{}'
+  jq -e 'type == "object"' <<<"$cprompts" >/dev/null 2>&1 || cprompts='{}' 
   unread=$(jq -Rsc 'split("\n") | map(select(. != ""))' <"$UNREAD")
   rm -f -- "${UNREAD:?}"
   jq -n --argjson now "$NOW" --arg bs "$by_sid" --arg bp "$by_pane" --arg bf "$by_face" \
     --arg op "$opane" --arg os "$osid" --arg of "$oface" --arg oc "$ocfg" \
     --argjson workers "$workers" --argjson schedule "$schedule" --argjson crons "$crons" \
     --argjson watcher "$watcher" --argjson next "$next" --argjson asks "$asks" --argjson cap "$cap" \
-    --argjson unread "$unread" --arg notes "$1" '
+    --argjson unread "$unread" --argjson paused "$paused" --argjson cprompts "$cprompts" --arg notes "$1" '
     {v: 1, written_at: $now, written_by: {session: $bs, pane: $bp, face: $bf},
      orchestrator: {pane: $op, session: $os, face: $of, config: $oc},
      workers: $workers, schedule: $schedule,
      session_crons: ($crons | map({fid, schedule: (.schedule | tostring), recurring: (.recurring != false), prompt: (.prompt | tostring)})),
-     watcher: $watcher, next_slots: $next, asks: $asks, capacity: $cap,
+     watcher: $watcher, next_slots: $next, paused: $paused, cron_prompts: $cprompts, asks: $asks, capacity: $cap,
      checked: (reduce ("workers", "watcher", "capacity", "schedule", "session_crons", "next_slots", "asks") as $s
        ({}; .[$s] = (if ($unread | index($s)) then 0 else $now end))),
      notes: $notes}' | "${PY[@]}" write "$HANDOFF"
