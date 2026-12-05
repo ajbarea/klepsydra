@@ -848,6 +848,7 @@ def main() -> int:
                           "at 700 px the cards are full, each with Full text at 44 px", [density, cards])
                 run.check(cards[0]["ask"] and cards[0]["ask"].endswith("browser_run_code_unsafe") and "\u2026" not in cards[0]["ask"],
                           "the ask's text holds the whole tool", cards[0]["ask"])
+                before = tablet.evaluate("(() => { const w = document.getElementById('wall'); return [w.dataset.density, w.dataset.hero]; })()")
                 for i in range(2):
                     tablet.locator(".card .unfold").nth(i).tap()
                 tablet.wait_for_timeout(400)
@@ -856,8 +857,10 @@ def main() -> int:
                 ok = all(c["open"] and c["cut"] == [] and c["chips"] == [] and len(c["repos"]) == 6 for c in cards)
                 run.check(ok, "open, every line on both cards reads whole and each names its six other repos", cards)
                 s = tablet.evaluate(LAYOUT)
-                density = tablet.evaluate("document.getElementById('wall').dataset.density")
-                run.check(density == "comfortable" and s["hscroll"] <= 0, "opening Full text leaves the wall comfortable, with no sideways scroll", [density, s["hscroll"]])
+                after = tablet.evaluate("(() => { const w = document.getElementById('wall'); return [w.dataset.density, w.dataset.hero]; })()")
+                # Auto judges every card shut (wall.js comfortableFits): Full text changes neither density nor hero.
+                run.check(after == before and after[0] == "comfortable" and s["hscroll"] <= 0,
+                          "opening Full text leaves the wall comfortable, its hero as it was, with no sideways scroll", [before, after, s["hscroll"]])
                 wide_shot = shot.with_name(f"{shot.stem}-700-full-text{shot.suffix}")
                 # A full-page capture drops the touch emulation (pointer: fine), so grow the viewport instead.
                 tablet.set_viewport_size({"width": 700, "height": tablet.evaluate("document.documentElement.scrollHeight")})
