@@ -3,6 +3,17 @@
 No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
 start from that file in the branch's worktree.
 
+## In flight: #582 + #558 (feat/handoff-582, worktree .claude/worktrees/handoff-582)
+- Slice: `fleet handoff` writes `$FLEET_STATE/handoff.json` (fleet/handoff.py validates; stale
+  sections render "unverified since"); the orchestrator hook's SessionStart (startup|clear|compact)
+  injects it; `fleet handoff --resume` closes the old pane, imports crons, starts
+  fleet-watch.service (fleet/watch-loop.sh, Restart=always), rewrites the state.
+- Done: code, tests (brief 226, watcher 81, accounts 105, doctor 222; test_handoff.py 15 + 9
+  mutants), live demo `DEMO_DIR=<scratch> fleet heavy bash scripts/handoff-demo.sh` all ok.
+- Next: PR, fresh Opus review rounds to clean, merge; then in the main checkout pull, `fleet
+  install --hooks`, `fleet cutover`, `fleet handoff`, doctor; tell Heph to use it.
+- Before merge: turn this section into a Last-landed line.
+
 ## Last landed (12-04)
 - #444 (#703): the resume service rotates the orchestrator to his other face (ask at 300k tokens,
   READY-TO-MOVE moves him; a compaction, `fleet rotate --now` or 600k unasked after 5 quiet min).

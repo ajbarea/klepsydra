@@ -644,7 +644,8 @@ check "and no script but launch.sh and headless (claude -p) starts a claude" "$s
 # or Copilot), an /exit or a usage string; the limit menu's Enter is #711.
 # retire_into's pane_locked holds the lock for a kill, which types nothing (#715).
 # The rotation (#444) types only to the orchestrator: rotate_orch's ask,
-# rotate_give_up's word to him when a move gives up (twice a rotation at most),
+# rotate_give_up's word to him when the move gives up (after the hour, and
+# for the first two failed moves),
 # the one message orch_crons_import sends the new face, and retire's Enter on the
 # exit dialog of a pane already leaving; close's exit_wait gives the same Enter
 # to a former orchestrator's pane (fleet close %N), already leaving after /exit.
