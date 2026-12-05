@@ -4,6 +4,12 @@ No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, n
 start from that file in the branch's worktree.
 
 ## Last landed (12-05)
+- #786: `fleet handoff` reads the live fleet as it is. Next slots are a guess from cap.conf's
+  priority order and finish times (an old finish below the running cut, older than every finish
+  above it, reads as queued again; paused.tsv's listed apart; a brief's time tells nothing); every open needs-you line with its heading; capacity per source (`reading` windows,
+  Copilot use, API credit unknown; the review cap left out; unknown never "None%"); the writer
+  named as it is; the session-crons line says where crons come from and which cron-prompts file
+  was added. watch-loop.sh no longer logs a missing watch-reported each tick.
 - #582 + #558 (#772): `fleet handoff` writes `handoff.json` (fleet/handoff.py validates; each
   section stamped, stale reads "unverified since", an unread source "not read"); the
   orchestrator hook's SessionStart (startup|clear|compact, not a nested `claude -p`) injects it.

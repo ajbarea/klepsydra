@@ -42,7 +42,7 @@ watched() {
   local live orch p key
   live=" $(fleet_panes | tr '\n' ' ') " orch=$(orchestrator)
   declare -A was=()
-  while IFS=$'\t' read -r p key; do [[ -n $p ]] && was[$p]=1; done <"$REPORTED" 2>/dev/null
+  while IFS=$'\t' read -r p key; do [[ -n $p ]] && was[$p]=1; done 2>/dev/null <"$REPORTED"
   awk -F'\t' '$1 ~ /^%[0-9]+$/ { print $1 }' "$REGISTRY" 2>/dev/null | while IFS= read -r p; do
     [[ $live == *" $p "* && $p != "$orch" && -z ${was[$p]:-} ]] && printf '%s ' "$p"
   done
