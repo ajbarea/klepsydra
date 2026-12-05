@@ -159,20 +159,20 @@ function orchRiver(members, end) {
   const faceOf = (m) => ({ name: m.character || "Orchestrator", accent: m.accent || GOLD, portrait: portraitOf(m), id: m.id });
   const day = orchestratorDay(members, end, faceOf);
   if (!day.segs.length) return null;
-  const { segs, holders, handovers, now, holding } = day;
-  const shown = now ?? holders.at(-1) ?? faceOf(day.members.at(-1));
+  const { segs, holders, handovers, now, current } = day;
+  // Everything the row says of "its session" comes from `current` alone.
+  const face = faceOf(current);
   const events = members.flatMap((m) => m.events).sort((a, b) => a.at - b.at);
   return {
     key: "r:orchestrator", kind: "river", orch: true,
     name: "Orchestrator",
-    title: now ? `${now.name} holds it` : `${shown.name} held it last`,
-    repo: holding?.repo ?? null, branch: holding?.branch ?? null, engine: "claude", account: (holding ?? day.members.at(-1)).account,
-    portrait: shown.portrait, accent: shown.accent, holder: shown.name,
+    title: now ? `${face.name} holds it` : `${face.name} held it last`,
+    repo: current.repo ?? null, branch: current.branch ?? null, engine: "claude", account: current.account ?? null,
+    portrait: face.portrait, accent: face.accent, holder: face.name,
     coarse: segs.some((x) => x.source === "coarse"),
     segs, folded: fold(segs), events, ship: events.filter((e) => SHIPPED.has(e.kind)),
     act: actIndex(members), members: day.members, holders, handovers,
-    // The session the row stands for now: its holder, else the last one that held it.
-    current: (holding ?? day.held.at(-1)?.[2] ?? day.members.at(-1)).id,
+    current: current.id,
   };
 }
 
@@ -1611,7 +1611,7 @@ function fillDetail() {
   mid.append(el("h2", null, r.kind === "headless" ? `Headless runs, ${r.runs.length} today` : r.name));
   mid.append(el("div", "meta", r.kind === "headless"
     ? `${r.famCount.api} API jobs, ${r.famCount.agy} agy runs, ${r.famCount.copilot} Copilot runs; up to ${r.maxN} at once`
-    : [r.title, r.repo, r.branch, `${r.engine}, ${r.account}`].filter(Boolean).join("  /  ")));
+    : [r.title, r.repo, r.branch, [r.engine, r.account].filter(Boolean).join(", ")].filter(Boolean).join("  /  ")));
   const bar = el("div", "spent");
   const keys = el("div", "keys");
   for (const k of ["working", "tool_wait", "lock_wait", "waiting_you", "error", "idle", "done"]) {

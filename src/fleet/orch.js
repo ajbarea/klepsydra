@@ -23,7 +23,9 @@ export function liveSpans(a, end) {
  * states over each stretch, with every member's ask painted on top, so an
  * ask on the role always shows, whoever made it. `holders` are the stretches
  * by face (a restart under the same face is no handover), `handovers` where
- * the face changes, `now` the stretch that reaches `end`, if any. `faceOf`
+ * the face changes, `now` the stretch that reaches `end`, if any, and
+ * `current` the one session the row stands for now (its holder, else the
+ * last that held it; every reader of the row's session uses it). `faceOf`
  * turns a session into { name, accent, portrait, id }.
  */
 export function orchestratorDay(members, end, faceOf) {
@@ -64,7 +66,9 @@ export function orchestratorDay(members, end, faceOf) {
     .map((h, i) => ({ at: h.from, from: holders[i].name, to: h.name, portrait: h.portrait, accent: h.accent }))
     .filter((ho) => ho.from !== ho.to);
   const now = holders.at(-1)?.to >= end ? holders.at(-1) : null;
-  return { held, holders, handovers, segs, now, holding: now ? held.at(-1)[2] : null, members: sorted };
+  // The one session the row stands for now: the holder, else the last one that held it, else the newest.
+  const current = (now ? held.at(-1)[2] : null) ?? held.at(-1)?.[2] ?? sorted.at(-1) ?? null;
+  return { held, holders, handovers, segs, now, current, members: sorted };
 }
 
 /** Who held the role at `t`, or null. */

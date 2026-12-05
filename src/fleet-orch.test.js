@@ -58,6 +58,9 @@ for (const [older, olderShape] of Object.entries(shapes)) {
       // The label's holder is the stretch that reaches now, and only that.
       const nowHolder = holderAt(day, END - 1)?.name ?? null;
       assert.equal(day.now?.name ?? null, nowHolder);
+      // The one session the row stands for now: the holder at the end, else the last that held it.
+      const lastHeld = (() => { for (let t = END - 1; t >= 0; t -= 60) { const h = holderAt(day, t); if (h) return h.id; } return null; })();
+      assert.equal(day.current?.id ?? null, lastHeld, "current is the holder now, else the last holder");
       // The water covers each holder's stretch, and nothing it shows lies outside the window.
       for (const s of day.segs) assert.ok(s.start >= 0 && s.end <= END && s.end > s.start);
     });
