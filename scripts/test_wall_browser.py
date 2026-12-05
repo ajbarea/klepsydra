@@ -1934,8 +1934,8 @@ def comfortable_fits(wall):
         page = wall.open(width, height, cards, busy(cards, reason=long))
         pick(page, ".density label:has([value=auto])")
         page.wait_for_timeout(SETTLE_MS)
-        got = page.evaluate(FITS)
-        wall.check(got["density"] == "compact" or got["scrollHeight"] <= got["clientHeight"],
+        got = page.evaluate(STATE)
+        wall.check(got["density"] == "compact" or not got["scrolls"],
                    f"{cards} cards asking for a long tool at {width}x{height}: Auto never leaves comfortable scrolling", got)
         page.close()
     for width, height, cards, columns in COMFORTABLE_FIT:
