@@ -2820,45 +2820,52 @@ orch_crons_of() { # SID: fails only when the record is there and does not read
 # record that does not read is moved aside to orchestrator.crons.unread-<time>
 # (the new face's first stop would write over it) and he is told.
 orch_crons_import() { # SID NEW
-  local fid sched rec prompt pf lst n=0 nrefused=0 refused="" got err reason aside
+  local fid sched rec prompt pf lst n=0 nrefused=0 refused="" got="" err reason aside="" unread=0 tell=0
   local -a once=() rcs=()
   pf=$(mktemp) || return 0
   lst=$(mktemp) || { rm -f -- "${pf:?}"; return 0; }
   orch_crons_of "$1" | jq -j '.fid, "\u0000", (.schedule | tostring), "\u0000", (.recurring | tostring), "\u0000", (.prompt | tostring), "\u0000"' >"$lst" 2>/dev/null
   rcs=("${PIPESTATUS[@]}")
   if (( rcs[0] || rcs[1] )); then
+    unread=1
     aside=$FLEET_STATE/orchestrator.crons.unread-$(date +%Y%m%d-%H%M%S)
     if mv -- "$FLEET_STATE/orchestrator.crons" "$aside" 2>/dev/null; then
       printf 'The last face'"'"'s session crons record did not read, so none of its crons joined fleet schedule (klepsydra#444). It is kept in %s: read it and add each with fleet schedule add, or tell AJ.\n' "$aside" >"$pf"
-      got=$(inbox_deliver "$2" "$pf" any)
-      flog WARN "the orchestrator's session crons record does not read; moved aside for a hand look" event=fleet.orchestrator.crons.unread session="$1" file="$aside" told="${got:-}"
+      tell=1
     else
-      flog ERROR "the orchestrator's session crons record does not read and could not be moved aside; kept where it is" event=fleet.orchestrator.crons.unread session="$1" file="$FLEET_STATE/orchestrator.crons"
+      aside=""
     fi
-    rm -f -- "${pf:?}" "${lst:?}"
-    return 0
-  fi
-  while IFS= read -r -d '' fid && IFS= read -r -d '' sched && IFS= read -r -d '' rec && IFS= read -r -d '' prompt; do
-    printf '%s\n' "$prompt" >"$pf"
-    once=()
-    [[ $rec == false ]] && once=(--once)
-    if err=$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/schedule.py" add "$fid" --cron="$sched" "${once[@]}" --prompt-file "$pf" 2>&1 >/dev/null); then
-      n=$((n + 1))
-    else
-      nrefused=$((nrefused + 1))
-      reason=${err##*$'\n'} reason=${reason#fleet schedule: }
-      prompt=$(tr -s '[:space:]' ' ' <<<"$prompt") prompt=${prompt% }
-      refused+="$fid ($sched, $([[ $rec == false ]] && echo once || echo recurring); refused: ${reason:-no reason given}): $prompt"$'\n'
+  else
+    while IFS= read -r -d '' fid && IFS= read -r -d '' sched && IFS= read -r -d '' rec && IFS= read -r -d '' prompt; do
+      printf '%s\n' "$prompt" >"$pf"
+      once=()
+      [[ $rec == false ]] && once=(--once)
+      if err=$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/schedule.py" add "$fid" --cron="$sched" "${once[@]}" --prompt-file "$pf" 2>&1 >/dev/null); then
+        n=$((n + 1))
+      else
+        nrefused=$((nrefused + 1))
+        reason=${err##*$'\n'} reason=${reason#fleet schedule: }
+        prompt=$(tr -s '[:space:]' ' ' <<<"$prompt") prompt=${prompt% }
+        refused+="$fid ($sched, $([[ $rec == false ]] && echo once || echo recurring); refused: ${reason:-no reason given}): $prompt"$'\n'
+      fi
+    done <"$lst"
+    rm -f -- "$FLEET_STATE/orchestrator.crons"
+    if [[ -n $refused ]]; then
+      printf '%s' "$refused" >"$FLEET_STATE/orchestrator.crons.refused"
+      printf 'fleet schedule could not take these session crons from the last face (klepsydra#444), each with its reason; add each with fleet schedule add (a schedule it reads: numbers, *, ranges, lists, steps), or tell AJ:\n%s' "$refused" >"$pf"
+      tell=1
     fi
-  done <"$lst"
-  rm -f -- "$FLEET_STATE/orchestrator.crons" "${lst:?}"
-  if [[ -n $refused ]]; then
-    printf '%s' "$refused" >"$FLEET_STATE/orchestrator.crons.refused"
-    printf 'fleet schedule could not take these session crons from the last face (klepsydra#444), each with its reason; add each with fleet schedule add (a schedule it reads: numbers, *, ranges, lists, steps), or tell AJ:\n%s' "$refused" >"$pf"
-    got=$(inbox_deliver "$2" "$pf" any)
   fi
-  rm -f -- "${pf:?}"
-  (( n + nrefused )) && flog "$( ((nrefused)) && echo WARN || echo INFO)" "the orchestrator's session crons joined fleet schedule" event=fleet.orchestrator.crons.imported session="$1" added="$n" refused="$nrefused" told="${got:-}"
+  # One message to the new face, whichever path wrote it.
+  (( tell )) && got=$(inbox_deliver "$2" "$pf" any)
+  rm -f -- "${pf:?}" "${lst:?}"
+  if (( unread )) && [[ -n $aside ]]; then
+    flog WARN "the orchestrator's session crons record does not read; moved aside for a hand look" event=fleet.orchestrator.crons.unread session="$1" file="$aside" told="$got"
+  elif (( unread )); then
+    flog ERROR "the orchestrator's session crons record does not read and could not be moved aside; kept where it is" event=fleet.orchestrator.crons.unread session="$1" file="$FLEET_STATE/orchestrator.crons"
+  elif (( n + nrefused )); then
+    flog "$( ((nrefused)) && echo WARN || echo INFO)" "the orchestrator's session crons joined fleet schedule" event=fleet.orchestrator.crons.imported session="$1" added="$n" refused="$nrefused" told="$got"
+  fi
   return 0
 }
 
