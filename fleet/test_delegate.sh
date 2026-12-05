@@ -320,7 +320,8 @@ for spelled in "~/r" "\$HOME/r" "\${HOME}/r" "$HOME/r" "$repo"; do
   echo "Read $spelled/src/a.py and summarise." >"$work/task_spell.md"
   out=$(dl --engine agy --kind research --dir "$HOME/r" "$work/task_spell.md")
   check "#776: $spelled is the repo root to bash too" "$(cd "$(HOME=$HOME bash -c "printf %s $spelled")" && pwd -P)" "$(cd "$repo" && pwd -P)"
-  check "#776: $spelled/src/a.py is rewritten to src/a.py" "$(cat "$STUB_DIR/$(last)/task")" "Read src/a.py and summarise."
+  # The call's own status first: a refused call leaves the last run's task in the stub.
+  check "#776: $spelled/src/a.py is rewritten to src/a.py" "$(field "$out" status) $(cat "$STUB_DIR/$(last)/task")" "ok Read src/a.py and summarise."
 done
 for spelled in "~/elsewhere" "\$HOME/elsewhere" "\${HOME}/elsewhere"; do
   echo "Read $spelled/x.md" >"$work/task_spell.md"
