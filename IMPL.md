@@ -12,7 +12,8 @@ start from that file in the branch's worktree.
   session), pane-died hook (fleet.pane.died; on the fleet socket only via fleet_socket; viewers to
   orchestrator.pane; a pane in view or in orchestrator.previous closed after its screen is saved).
 - Done: brief 267/267 (run with no TERM and no tty, as CI), recover 227/227, accounts-move 63/63,
-  test-launch 342/342, test-cap 121/121, shellcheck clean on test_fleet.sh. Mutants killed: no
+  test-launch 342/342, test-cap 121/121. Local shellcheck on test_fleet.sh is OOM-killed (137);
+  CI's lint caught SC2015 on the first precondition form (A && B || C), now an if/else. Mutants killed: no
   switch-client, no select-window, no recover registry guard, no `fleet_socket "$sock"` in the hook
   (review-3 check fails), attach under TERM=dumb (the precondition fails with tmux's own message).
 - CI red (runs 47527374037, 47530400103, 47535962988) was the fixture: runners set no TERM, so tmux

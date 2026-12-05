@@ -4946,8 +4946,8 @@ for _ in $(seq 50); do [[ -n $(t list-clients -F '#{client_name}') ]] && break; 
 vc=$(t list-clients -F '#{client_name}' | head -n 1)
 # Every view check below needs that client, so a refused attach stops the run here with
 # tmux's own words rather than failing each check on an empty pane id.
-check "#773: the test client attached (else: what tmux said)" \
-  "$([[ -n $vc ]] && echo attached || tr -d '\r' <"$vclog" 2>/dev/null | grep -v '^Script ' | tail -n 3)" attached
+if [[ -n $vc ]]; then vattached=attached; else vattached=$(tr -d '\r' <"$vclog" 2>/dev/null | grep -v '^Script ' | tail -n 3); fi
+check "#773: the test client attached (else: what tmux said)" "$vattached" attached
 [[ -n $vc ]] || exit 1
 # The pane that client shows, read from list-clients: display-message -c falls back to
 # another client's view when the client is gone, which would pass every check vacuously.
