@@ -764,6 +764,7 @@ REFUSED += [
     # #787 review 3: a return to an earlier call's folder before any cd is refused
     # outright, whatever runs after it; OLDPWD the command sets; every stack spelling.
     ("trap 'echo x > fleet/x' EXIT; cd -", "ajsoftworks/other", "protected"),
+    ("trap 'echo x > x.txt' EXIT; cd ~/ajsoftworks/klepsydra", "ajsoftworks/other", "protected"),  # the trap fires after the cd
     ("f() { echo x > fleet/x; }; cd -; f", "ajsoftworks/other", "protected"),
     ("f() { touch x; }; cd - && f", WT, "protected"),
     ("eval 'c\\d -'; echo x > fleet/x", "ajsoftworks/other", "protected"),
