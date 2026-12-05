@@ -14,8 +14,6 @@ plus where shells end; loop defs from the start. Verify round 3 on ed05725: CLEA
 CI fix (no guard logic): shellcheck SC1087/SC2088/SC2016 in delegate.sh and test_delegate.sh (braces;
 literal ~/$HOME spellings get targeted disables); two mutants that only random cases killed got rows
 (a cd after && may not run; inline code's .. from a run-time folder).
-Each parallel mutant now has its own home: four sharing one fleet.log read each other's last line
-(the 4 KB log mutant survived once on CI).
 Done: shellpath.py (lexer, keep(), walk with per-scope OLDPWD/stack/env, && chain memory, loop and
 function bodies, links, HOME/OLDPWD the command sets, oldpwd/maybe/anywhere exports, locate());
 main's outright refusal of a return before any cd restored; guard: inline code from its shell's

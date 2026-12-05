@@ -2365,10 +2365,9 @@ MUTANTS = [
 
 def one_mutant(args):
     """Whether one mutant is killed: (what, killed, note)."""
-    what, fname, old, new = args
+    what, fname, old, new, home = args
     src = (HERE / fname).read_text()
     work = Path(tempfile.mkdtemp(prefix="guard-mut-"))
-    home = make_home()  # its own: parallel mutants sharing one fleet.log read each other's lines
     try:
         for f in GUARD_FILES:
             shutil.copy(HERE / f, work / f)
@@ -2384,10 +2383,9 @@ def one_mutant(args):
         return what, bool(fails), ""
     finally:
         shutil.rmtree(work, ignore_errors=True)
-        shutil.rmtree(home, ignore_errors=True)
 
 
-def mutate():
+def mutate(home):
     """Each mutant in turn (four at a time) must turn a case red."""
     from concurrent.futures import ProcessPoolExecutor
 
@@ -2405,7 +2403,7 @@ def mutate():
         else:
             where[what] = (fname, text[: text.index(old)].count("\n") + 1)
             if not texts_only:
-                jobs.append((what, fname, old, new))
+                jobs.append((what, fname, old, new, home))
     killed = 0
     if jobs:
         with ProcessPoolExecutor(max_workers=int(os.environ.get("GUARD_MUTANT_JOBS", "4"))) as pool:
@@ -2445,7 +2443,7 @@ def main(argv):
             if base:
                 print("\n".join(base))
                 sys.exit("the unmutated guard fails: fix the cases before any mutant runs")
-            return 0 if mutate() else 1
+            return 0 if mutate(home) else 1
         if "--superset" in argv:
             fails, checked = superset(HERE, home)
             for f in fails[:20]:
