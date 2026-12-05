@@ -1,7 +1,16 @@
 # IMPL: klepsydra main
 
-No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
-start from that file in the branch's worktree.
+## In flight: fix/guard-paths-776 (#776; links #765 case 1, #775 guard part)
+Slice: the guard resolves every path where bash would.
+Done: fleet/guard/shellpath.py (self-contained lexer + cd walk + locate(); subshell and $(...)
+scopes; >&N, >&-, <&N never files). Guard: code resolves from its shell's folder, never the
+session cwd (+ literal chdir); options are no paths, dash words past -- are; redirects open in the
+shell's folder (not git/env -C); a relative write after an unknown cd says so with an absolute
+path; every refusal names cwd assumed + path resolved and logs fleet.guard.refused (redacted) to
+fleet.log. delegate.sh rewrites ~/, $HOME, ${HOME} and link spellings of the root. Root install
+copies shellpath.py (docs, doctor, tests). test_paths.py: 4481 cases vs bash; 27 new mutants.
+Next: PR, review rounds to clean, merge, needs-you install line (fleet-briefing recipe + shellpath).
+Verify: python3 -I fleet/guard/test_paths.py; test_guard.py; GUARD_MUTANT_ONLY=... --mutate.
 
 ## Last landed (12-04)
 - #444 (#703): the resume service rotates the orchestrator to his other face (ask at 300k tokens,

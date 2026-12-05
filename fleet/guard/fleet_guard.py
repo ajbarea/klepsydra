@@ -27,7 +27,10 @@ counts as text only where bash certainly reads it as text (an argument of a
 program that runs nothing, NO_EXEC); everywhere else its content is read as a
 command too. A command it cannot split is read as code throughout.
 fleet/guard/test_differential.py checks this against bash running generated
-commands, through this check and through fleet-guard.sh.
+commands, through this check and through fleet-guard.sh. Paths resolve where
+bash would (shellpath.py, #776); test_paths.py checks each write against the
+file bash wrote. Every refusal names the cwd it assumed and the path it
+resolved, and is logged as fleet.guard.refused in the fleet log.
 Out of reach of a text check, and so out of scope: a word spliced together
 at run time from output the command does not hold (a file's text, a command's
 output, a $@; echo, printf and : output is folded in), a variable filled outside the

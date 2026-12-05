@@ -57,9 +57,9 @@ SECRET_RE='(AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{
 # grep's 1 is "no match"; its 2 (an error) counts as a match: fail closed.
 looks_secret() { grep -Eq -- "$SECRET_RE"; (( $? != 1 )); }
 
-# An absolute path outside every snapshot: /home, /mnt, /tmp, /root, ~.
+# An absolute path outside every snapshot: /home, /mnt, /tmp, /root, ~, $HOME.
 # A path under the repo root is rewritten before this runs, so it never matches.
-OUTSIDE_PATH_RE='(^|[[:space:]"'\''`])(/home/|/mnt/|/tmp/|/root/|~/)'
+OUTSIDE_PATH_RE='(^|[[:space:]"'\''`])(/home/|/mnt/|/tmp/|/root/|~/|\$HOME/|\$\{HOME\}/)'
 
 usage() { sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 die() { err "$*"; exit 2; }
@@ -166,12 +166,24 @@ snapshot() { # REPO TASK SNAP (sets SNAP_DROPPED)
   # The engine is told, so a review does not read a missing file as an absent one.
   if (( SNAP_DROPPED )); then printf '\n\n%s file(s) were withheld from this copy because they looked like they hold a credential.\n' "$SNAP_DROPPED" >>"$snap/AGENTS.md"; fi
   if (( SNAP_BINARY )); then printf '\n\n%s binary or very large file(s) were left out of this copy.\n' "$SNAP_BINARY" >>"$snap/AGENTS.md"; fi
-  # The repo root as a literal: a dot or bar in a folder name is no pattern.
-  TOP="$top/" awk '{ out = ""; while ((i = index($0, ENVIRON["TOP"])) > 0) { out = out substr($0, 1, i - 1); $0 = substr($0, i + length(ENVIRON["TOP"])) } print out $0 }' "$task" >"$snap/TASK.md" || return 1
-  local outside
-  outside=$(grep -Eom1 -- "$OUTSIDE_PATH_RE" "$snap/TASK.md" 2>/dev/null || true)
+  # The repo root, each way bash would spell it (#776): as git names it, as the
+  # caller's folder does through a link, and from ~, $HOME or ${HOME}; each a
+  # literal (a dot or bar in a folder name is no pattern), the longest first.
+  local roots=("$top") logical cdup r outside
+  cdup=$(git -C "$repo" rev-parse --show-cdup 2>/dev/null) && logical=$(cd -- "$repo/${cdup:-.}" 2>/dev/null && pwd -L) &&
+    [[ $logical != "$top" ]] && roots+=("$logical")
+  for r in "${roots[@]}"; do
+    [[ $r == "$HOME"/* ]] && roots+=("~/${r#"$HOME"/}" "\$HOME/${r#"$HOME"/}" "\${HOME}/${r#"$HOME"/}")
+  done
+  awk 'NR == FNR { tops[++n] = $0; next }
+    { for (k = 1; k <= n; k++) { out = ""; while ((i = index($0, tops[k])) > 0) { out = out substr($0, 1, i - 1); $0 = substr($0, i + length(tops[k])) } $0 = out $0 } print }' \
+    <(printf '%s/\n' "${roots[@]}" | awk '{ print length($0) "\t" $0 }' | sort -rn | cut -f2-) "$task" >"$snap/TASK.md" || return 1
+  outside=$(grep -Eom1 -- "$OUTSIDE_PATH_RE[^[:space:]\"'\`]*" "$snap/TASK.md" 2>/dev/null || true)
   if [[ -n $outside ]]; then
-    err "TASK.md names an absolute path outside the snapshot (${outside//[[:space:]\"\'\`]/}): inline the file or use a repo-relative path"
+    outside=${outside#[[:space:]\"\'\`]}
+    r=$outside
+    case $r in "~/"*) r=$HOME/${r#"~/"} ;; "\$HOME/"*) r=$HOME/${r#"\$HOME/"} ;; "\${HOME}/"*) r=$HOME/${r#"\${HOME}/"} ;; esac
+    err "TASK.md names $outside ($r), outside the snapshot of $top: inline the file or use a path relative to $top"
     return 1
   fi
   chmod -R a-w -- "$snap"
