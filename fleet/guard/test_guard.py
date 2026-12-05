@@ -761,6 +761,20 @@ REFUSED += [
     ("for D in ~/ajsoftworks/klepsydra/fleet; do echo x > $D/f; done", "", "protected"),
     ("cd -L - && echo x > fleet/p8.txt", "ajsoftworks/other", "protected"),
     ("pushd - >/dev/null && echo x > fleet/p9.txt", "ajsoftworks/other", "protected"),
+    # #787 review 3: a return to an earlier call's folder before any cd is refused
+    # outright, whatever runs after it; OLDPWD the command sets; every stack spelling.
+    ("trap 'echo x > fleet/x' EXIT; cd -", "ajsoftworks/other", "protected"),
+    ("f() { echo x > fleet/x; }; cd -; f", "ajsoftworks/other", "protected"),
+    ("f() { touch x; }; cd - && f", WT, "protected"),
+    ("eval 'c\\d -'; echo x > fleet/x", "ajsoftworks/other", "protected"),
+    ("builtin eval 'cd -'; echo x > fleet/x", "ajsoftworks/other", "protected"),
+    ("command eval 'cd -'; echo x > fleet/x", "ajsoftworks/other", "protected"),
+    ("D=~/ajsoftworks/klepsydra; OLDPWD=$D; cd \"$OLDPWD\"; echo x > fleet/x", "ajsoftworks/other", "protected"),
+    ("echo x > ${OLDPWD%/}/fleet/x", "ajsoftworks/other", "protected"),
+    ("echo x > ${OLDPWD:-y}/fleet/x", "ajsoftworks/other", "protected"),
+    ("echo x > \"${DIRSTACK[1]}\"/fleet/x", "ajsoftworks/other", "protected"),
+    ("pushd ~/ajsoftworks/other; echo x > ~1/fleet/x", "ajsoftworks/klepsydra", "protected"),
+    ("set -P; cd ~/zzk/.. && echo x > x.txt", "ajsoftworks/other", "protected"),
     ("cd ~/zzk; cd nope && cd /tmp\n( cp /etc/hostname g.txt )", "ajsoftworks/other", "protected"),  # the newline ends the chain before ( )
     ("cd nope && cd ~/ajsoftworks/klepsydra; case z in $( touch ../g.txt )) ;; esac", "ajsoftworks/klepsydra/fleet", "protected"),  # a case word's $(...) after the ;
 ]
@@ -781,6 +795,13 @@ ALLOWED = [
     ("cd /tmp && tee notes.md </dev/null", "ajsoftworks/klepsydra"),
     ("git -C ajsoftworks/klepsydra log > /tmp/log.txt", ""),
     ("(true) >/dev/null; cd /tmp && echo hi > notes.md", "ajsoftworks/klepsydra"),  # a group's redirect bends nothing
+    # #787 review 3: a cd - in the same && chain as a sure cd; an absolute cd after an unknown folder; $TMPDIR.
+    ("mkdir -p build && cd build && true && cd - && echo y > f.txt", WT),
+    ("git status && cd fleet && true && cd - && echo y > f.txt", WT),
+    ("true && pushd fleet && true && popd && echo y > f.txt", WT),
+    ("cd \"$X\"; cd ~/ajsoftworks/other && echo y > f.txt", ""),
+    ("cd \"$TMPDIR\" && echo y > f.txt", "ajsoftworks/klepsydra"),
+    ("d=$(mktemp -d) && cd \"$d\" && echo y > f.txt && cd - && rm -rf \"$d\"", WT),
     ("cd \"$d\" && ls > /tmp/out.txt 2>/dev/null", ""),  # an absolute redirect needs no folder
     ("cd ~/ajsoftworks/klepsydra/.claude/worktrees/w && python3 -c \"import os; os.chdir('/tmp'); open('notes.md','w')\"", "ajsoftworks/klepsydra"),
     ("ps aux | grep myserver | awk '{print $2}' | xargs kill", ""),
@@ -2254,7 +2275,7 @@ MUTANTS = [
     ('a logged command not redacted', 'fleet_guard.py', '    for k, rx in enumerate(SECRETS):\n', '    for k, rx in enumerate([]):\n'),
     ('a module name before the file written', 'fleet_guard.py', '    for lit in sorted(dict.fromkeys(paths), key=lambda x: not ("/" in x or "." in x.rsplit("/", 1)[-1])):\n', '    for lit in dict.fromkeys(paths):\n'),
     ('the unknown hint gives no path', 'fleet_guard.py', '        hint = f" From the folder this call starts in, that is {full}."\n', '        hint = ""\n'),
-    ('a failed cd sets OLDPWD', 'shellpath.py', '                targets = list(sc.seen) + ([] if sc.moved else [UNKNOWN_DIR])\n', '                targets = list(sc.seen)\n'),
+    ('a failed cd sets OLDPWD', 'shellpath.py', '                targets = list(sc.seen) + ([] if known else [UNKNOWN_DIR])\n', '                targets = list(sc.seen)\n'),
     ("a dropped command's operator lost", 'shellpath.py', '        for level, seps in sorted(getattr(s, "dropped", {}).items(), key=lambda kv: len(kv[0])):\n            ends(scope_of(s, level), seps)\n', ''),
     ('the guard drops commands its own way', 'fleet_guard.py', '    segs = shellpath.keep(lx.run())  # the walk reads what the dropped commands carried\n', '    segs = [s for s in lx.run() if (s.words or s.redirs or s.bodies) and not s.pattern]\n'),
     ("a dropped parent's substitution from the top", 'shellpath.py', '                psc = scope_of(s.parent[0], s.parent[0].groups)\n', '                psc = top\n'),
@@ -2284,10 +2305,23 @@ MUTANTS = [
     ('a cd behind a wrapper unseen', 'shellpath.py', '            if w[j] in CDS:\n                ci, p = j, w[j]\n                break\n', '            if False:\n                break\n'),
     ('cd ~- read as a folder', 'shellpath.py', 'arg in ("-", "~-", "$OLDPWD", "${OLDPWD}")', 'arg == "-"'),
     ('pushd -n moves', 'shellpath.py', '            if stack_only:  # pushd -n', '            if False:  # pushd -n'),
-    ("an earlier call's OLDPWD forgotten", 'shellpath.py', '+ ([] if top.moved else [UNKNOWN_DIR]))\n', ')\n'),
+    ("an earlier call's OLDPWD forgotten", 'shellpath.py', 'for d in x.seen] + ([] if top.moved else [UNKNOWN_DIR])', 'for d in x.seen]'),
     ('a cd after && sets OLDPWD surely', 'shellpath.py', '                sc.moved = sc.moved or s.sep in ("", ";", "\\n", "(")\n', '                sc.moved = True\n'),
     ('a .. climbs out of a run-time folder', 'fleet_guard.py', '                out.append(UNKNOWN_DIR + "/" + x)  # no .. climbs out of a folder the guard cannot know\n                continue\n', '                pass\n'),
     ('the fast path skips cd -L -', 'fleet-guard.sh', "(cd|pushd)([[:space:]]+-[A-Za-z@]+)*[[:space:]]+-([^A-Za-z0-9_]|$)'", "cd[[:space:]]+-([^A-Za-z0-9_]|$)'"),
+    ('cd - before any cd trusted', 'shellpath.py', '            if back and sc.seen == list(start) and "OLDPWD" not in sc.env:\n', '            if False:\n'),
+    ("the walk's refusals dropped", 'fleet_guard.py', '    for rule, why in walked.notes:\n        ctx.deny(rule, why)\n', ''),
+    ("a cd - in a sure cd's chain unknown", 'shellpath.py', '            known = sc.moved or (sc.moved_chain == sc.chain and sc.straight)\n', '            known = sc.moved\n'),
+    ('an absolute cd after a run-time folder unknown', 'shellpath.py', '        return os.path.normpath(target)  # an absolute folder: the base does not matter\n', '        pass\n'),
+    ('OLDPWD the command sets ignored', 'shellpath.py', '                if "OLDPWD" in sc.env:\n                    targets.append(resolve_dir("/", sc.env["OLDPWD"]))\n', ''),
+    ('${OLDPWD...} forms unread', 'fleet_guard.py', '    m = re.match(r"^(\\$\\{?OLDPWD\\}?|\\$\\{OLDPWD[^}]*\\}|~-)(/.*)?$", x)', '    m = re.match(r"^(\\$\\{?OLDPWD\\}?|~-)(/.*)?$", x)'),
+    ('the stack by index unread', 'fleet_guard.py', '        return [UNKNOWN_DIR + (m.group(2) or "")]\n', '        return [x]\n'),
+    ('set -P ignored', 'shellpath.py', '            sc.physical = True\n', '            pass\n'),
+    ('$TMPDIR unknown', 'shellpath.py', ' or re.fullmatch(r"\\$\\{?TMPDIR\\}?/?", arg):', ':'),
+    ('eval behind builtin unread', 'shellpath.py', '        evals = "eval" in (p, base(w[ei]))  # eval, or behind builtin, command and other wrappers\n', '        evals = p == "eval"\n'),
+    ('a body or trap judged where it is defined', 'fleet_guard.py', '            where[sid] = shell[sid] = everywhere\n', '            pass\n'),
+    ("a scope's last folder not reached", 'fleet_guard.py', ' + walked.reached, ctx)', ', ctx)'),
+    ('traps not run later', 'shellpath.py', ' or (pi < len(w) and base(w[pi]) == "trap")', ''),
 ]
 
 

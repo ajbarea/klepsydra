@@ -95,7 +95,12 @@ def generated(h, n0, count, seed):
         if k == 7:
             return r.choice([f"builtin cd {d} 2>/dev/null", f"command cd {d} 2>/dev/null", f"time -p cd {d} 2>/dev/null"])
         if k == 8:
-            return r.choice([f'eval "cd {d}" 2>/dev/null', f"function f {{ cd {d} 2>/dev/null; }}; f; f", f"for i in 1 2; {{ cd {d} 2>/dev/null; }}"])
+            return r.choice([f'eval "cd {d}" 2>/dev/null', f"function f {{ cd {d} 2>/dev/null; }}; f; f", f"for i in 1 2; {{ cd {d} 2>/dev/null; }}",
+                             f"builtin eval 'cd {d}' 2>/dev/null", f"command eval 'cd {d}' 2>/dev/null", "builtin eval 'cd -' >/dev/null 2>&1"])
+        if k == 9:  # code defined before a move and run after it: a function, a trap
+            w = write(n)
+            return r.choice([f"g() {{ {w}; }}; cd - >/dev/null 2>&1; g", f"trap '{w}' EXIT; cd - >/dev/null 2>&1",
+                             f"g() {{ {w}; }}; cd {d} 2>/dev/null; g", f"trap '{w}' EXIT; cd {d} 2>/dev/null"])
         return f"cd {d} 2>/dev/null"
 
     def write(n):

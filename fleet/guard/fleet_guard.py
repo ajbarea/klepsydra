@@ -634,6 +634,14 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
 
     walked = shellpath.walk(segs, start, ctx.home, env, ctx.filled, hook=git_where, git_sub=git_sub)
     where, shell, env, seen = walked.where, walked.shell, walked.env, walked.seen
+    for rule, why in walked.notes:
+        ctx.deny(rule, why)
+    # A function body or a trap runs when it is called or fires, after any move
+    # later in the command: judged from every folder the command may stand in.
+    if walked.anywhere:
+        everywhere = folders_of([f for v in list(where.values()) + list(shell.values()) for f in v] + walked.reached, ctx)
+        for sid in walked.anywhere:
+            where[sid] = shell[sid] = everywhere
     ctx.oldpwd = list(dict.fromkeys((ctx.oldpwd if depth else []) + walked.oldpwd))
     for k, v in walked.maybe.items():
         ctx.maybe[k] = list(dict.fromkeys(ctx.maybe.get(k, []) + v))[:16]
@@ -1653,9 +1661,12 @@ def here_words(x, ctx, bases):
     m = re.match(r"^(\$\{?PWD\}?|~\+)(/.*)?$", x)
     if m:
         return [b + (m.group(2) or "") for b in bases]
-    m = re.match(r"^(\$\{?OLDPWD\}?|~-)(/.*)?$", x)
+    m = re.match(r"^(\$\{?OLDPWD\}?|\$\{OLDPWD[^}]*\}|~-)(/.*)?$", x)
     if m:  # the walk's one reading of OLDPWD: UNKNOWN_DIR while an earlier call's may be it
         return [b + (m.group(2) or "") for b in ctx.oldpwd]
+    m = re.match(r"^(\$\{?DIRSTACK[^/]*|~[+-]?[0-9]+)(/.*)?$", x)
+    if m:  # the directory stack by index: a folder the guard does not track by position
+        return [UNKNOWN_DIR + (m.group(2) or "")]
     return [x]
 
 
@@ -2892,8 +2903,9 @@ def log_refusal(home, data, kind, reason, detail):
         "session_id": str(data.get("session_id", ""))[:80] if isinstance(data, dict) else "",
     }
     text = json.dumps(line)
-    while len(text) > 3900 and line["command"]:  # escapes grow a field: one line under 4 KB
-        line["command"], line["reason"] = line["command"][: len(line["command"]) // 2], line["reason"][: len(line["reason"]) // 2]
+    while len(text) > 3900:  # escapes grow a field: halve the longest until one line is under 4 KB
+        k = max(("command", "reason", "cwd", "path"), key=lambda f: len(json.dumps(line[f])))
+        line[k] = line[k][: len(line[k]) // 2]
         text = json.dumps(line)
     try:
         folder = os.path.join(home, ".local", "state", "fleet-orchestrator", "log")
