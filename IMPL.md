@@ -4,6 +4,13 @@ No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, n
 start from that file in the branch's worktree.
 
 ## Last landed (12-04)
+- #678 (#761): every session keeps who it was all day. The watcher writes
+  `history/wall-<UTC date>.jsonl` (src-tauri/fleet/src/who.rs): name, face, engine, repo,
+  branch, pane, orch. One rule (`Who::identity`): live, the card's identity; ended or off the
+  wall, the last logged one, unchanged; never logged, its card's or file's; an orchestrator its
+  chosen face. Every session with a card or a file gets a line in today's file; the log is read
+  on the first step after a start, so a restart never writes over it. history.rs reads the
+  newest per session; day.js uses it for a session gone from the snapshot or ended on the wall.
 - #699 part 2 (#760): Today fits one screen on the desktop: one 56 px strip (pool, figures that
   wrap whole, ranges, Legend toggle remembered in localStorage); rows share the window's height
   (grow to 1.45x, water-filled down to a readable minimum); past it only the river band scrolls

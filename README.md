@@ -261,7 +261,12 @@ read). The CI
 watch adds each red run it routes and each PR opened or merged, from GitHub's
 open-PR list, by repo and branch, to `history/ci-<UTC date>.jsonl`; the heavy
 lock's runs and waits go to `history/<UTC date>.jsonl` (`fleet/heavy.sh`,
-#423). agy and Copilot report no tool durations, so their long calls are not
+#423). The app itself writes who each session is to
+`history/wall-<UTC date>.jsonl`: its name, the face it wore, its engine, repo
+and branch, whether it ran in a pane and whether it was the orchestrator, when
+it first shows or that changes, and again each UTC day. So a session keeps its
+river, character and portrait on Today all day after it leaves the wall (#678).
+agy and Copilot report no tool durations, so their long calls are not
 logged. The hook's hourly prune keeps today and the two days before, and a file
 past 16 MiB takes no more lines.
 

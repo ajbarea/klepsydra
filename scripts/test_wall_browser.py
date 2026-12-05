@@ -5568,6 +5568,11 @@ def water_clock(wall):
     wall.check(s["canvas"] > 0 and s["tallies"] == 4, "the rivers' canvas and the four shipped tallies paint", s)
     wall.check(s["asking"] and s["face"], "the pool is amber with the waiting agent's face", s)
     wall.check(s["sideways"] <= 0, "no sideways scroll at 1920", s["sideways"])
+    # A session only the day log names (#678) draws with the face it wore, through the worn theme.
+    painted(page, "[...document.querySelectorAll('#water-clock .src .sub')].some((e) => e.textContent.includes('overnight queue'))")
+    gone = page.evaluate("""() => { const s = [...document.querySelectorAll('#water-clock .src')].find((e) => e.querySelector('.sub')?.textContent.includes('overnight queue'));
+      const i = s?.querySelector('img.face'); return { name: s?.querySelector('.nm')?.textContent, face: i ? i.complete && i.naturalWidth > 0 && i.src.split('/').pop() : null }; }""")
+    wall.check(gone["name"] == "Athena" and gone["face"] and "athena" in gone["face"], "a session gone from the wall keeps its character and portrait from the day log", gone)
     base = page.evaluate(
         """() => ({ rivers: document.querySelectorAll('#water-clock .src[data-key^="r:"]').length,
           more: document.querySelector('#wc-needs .more-ask')?.textContent ?? '' })"""
@@ -5872,8 +5877,9 @@ def water_clock(wall):
         page.wait_for_timeout(SETTLE_MS)
         got = {
             "tabs": tabs,
-            "rivers": page.evaluate(shown, '#water-clock .src[data-key^="r:"]'),
-            "all rivers": page.evaluate("document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]').length"),
+            # Both counts in one read: the day log can add a river between two.
+            **page.evaluate("""() => { const all = [...document.querySelectorAll('#water-clock .src[data-key^="r:"]')];
+              return { rivers: all.filter((b) => getComputedStyle(b).display !== 'none').length, 'all rivers': all.length }; }"""),
             "ranges": page.evaluate(shown, "#water-clock .ranges button:not([hidden])"),
         }
         # Wide, Today's pill alone (it toggles back): one pill fits the tally's row.

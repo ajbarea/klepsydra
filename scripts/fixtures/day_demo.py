@@ -66,6 +66,27 @@ def main():
         runs.append([sid, wait, hold, end, 1])
         free = end
     runs.sort(key=lambda r: r[1])
+    # Sessions only the day log names (#678): gone from the snapshot, each keeps
+    # who it was. Athena held the orchestrator's pane overnight and handed over
+    # to Hephaestus; a headless job (no pane, no name: a run) ran and finished.
+    gone = random.Random(678)
+    athena_end = NOW - 3 * 3600 - 1200
+    states = [[START + 1800, "working"]]
+    t = START + 1800
+    while t < athena_end - 1800:
+        t += gone.choice((600, 1200, 2400))
+        states.append([t, gone.choice(("done", "working", "working"))])
+    states.append([athena_end, "ended"])
+    sessions["0a7e1a00-6b2d-4c3e-9f10-1d2e3f4a5b6c"] = {
+        "states": states, "tools": [], "ships": [[athena_end - 3600, "commit", "4f1c2a9d7e01", "fleet-briefing"]],
+        "who": {"name": "Orchestrator: overnight queue", "face": "bf_emma", "engine": "claude", "repo": "fleet-briefing",
+                "branch": "main", "pane": True, "orch": True},
+    }
+    job_start, job_end = NOW - 9 * 3600, NOW - 8 * 3600 + 600
+    sessions["0b5c3d22-7e8f-4a1b-8c2d-3e4f5a6b7c8d"] = {
+        "states": [[job_start, "working"], [job_end - 300, "done"], [job_end, "ended"]], "tools": [], "ships": [],
+        "who": {"engine": "claude", "repo": "techne", "pane": False, "orch": False},
+    }
     day = {
         "v": 1,
         "start": START,
