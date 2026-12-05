@@ -51,7 +51,9 @@ if [[ -n ${sig:-} ]]; then why="its process ended on signal $sig"; else why="its
 viewers=$(t list-clients -F '#{client_name} #{pane_id}' 2>/dev/null | awk -v p="$pane" '$2 == p { printf "%s%s", s, $1; s = "," }')
 flog WARN "pane died" event=fleet.pane.died pane="$pane" status="${st:-}" signal="${sig:-}" viewers="${viewers:-none}" command="${cmd:-}"
 drop=0 former=0
-if declare -F view_follow >/dev/null && declare -F orchestrator >/dev/null; then
+# Only on the fleet's own server: orchestrator.pane names a pane there, and the
+# conf goes on every server the launcher starts.
+if declare -F view_follow >/dev/null && declare -F orchestrator >/dev/null && [[ ${sock##*/} == "${FLEET_SOCK:-}" ]]; then
   grep -q "^$pane"$'\t' "${FLEET_STATE:-}/orchestrator.previous" 2>/dev/null && former=1 drop=1
   orch=$(orchestrator)
   # A former orchestrator's pane gives up its session's view too, watched or not.
