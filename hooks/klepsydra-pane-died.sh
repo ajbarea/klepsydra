@@ -70,7 +70,7 @@ fi
 find "${dir:?}" -maxdepth 1 -name '*.txt' -mtime +7 -delete 2>/dev/null
 if (( drop )); then
   t kill-pane -t "$pane" 2>/dev/null
-  flog INFO "a dead pane no one watches is closed; its screen is saved" event=fleet.pane.dropped pane="$pane" reason="$why" saved="$saved"
+  flog INFO "a dead pane in view or a former orchestrator's is closed; its screen is saved" event=fleet.pane.dropped pane="$pane" reason="$why" saved="$saved"
   exit 0
 fi
 note="[klepsydra] This pane's process ${why#its process }.${saved:+ Its last screen is saved in $saved.} Press Enter to close."

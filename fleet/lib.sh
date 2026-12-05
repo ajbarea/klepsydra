@@ -2035,16 +2035,6 @@ leave_modes() { # PANE: fails while it stays in one (tree-mode takes no key with
   return 1
 }
 
-# Retire OLD for its successor NEW, which opened behind (#216): when AJ is
-# watching OLD, NEW comes into view first, before OLD closes, since tmux then
-# makes another window active, and a sibling replacement would read that one
-# as watched (#229 review). An OLD that will not exit is put back in view, only
-# while NEW still is: AJ may have moved on during retire's wait. Fails only when
-# OLD still runs; one that exited as retire gave up is gone all the same.
-# With "kill", an OLD that refused /exit is killed instead when its box shows
-# only what the fleet put there (killable): its work went to NEW, and left
-# running it would hold a worker-cap slot beside it (#715). A pane another
-# script was typing into (the lock not had) or one holding AJ's text stays.
 # Move the view from pane OLD to pane NEW (#773): when OLD's window is the one
 # its session shows, NEW's window is selected (a client that attaches later
 # lands there), and every attached client showing OLD's pane or window is
@@ -2076,6 +2066,16 @@ view_follow() { # OLD NEW WHY
   echo "$n"
 }
 
+# Retire OLD for its successor NEW, which opened behind (#216): when AJ is
+# watching OLD, NEW comes into view first, before OLD closes, since tmux then
+# makes another window active, and a sibling replacement would read that one
+# as watched (#229 review). An OLD that will not exit is put back in view, only
+# while NEW still is: AJ may have moved on during retire's wait. Fails only when
+# OLD still runs; one that exited as retire gave up is gone all the same.
+# With "kill", an OLD that refused /exit is killed instead when its box shows
+# only what the fleet put there (killable): its work went to NEW, and left
+# running it would hold a worker-cap slot beside it (#715). A pane another
+# script was typing into (the lock not had) or one holding AJ's text stays.
 retire_into() { # OLD NEW [kill CARRIED STAMP]
   local viewed=0 rc=0
   viewed=$(view_follow "$1" "$2" retire)
