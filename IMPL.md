@@ -3,28 +3,25 @@
 No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
 start from that file in the branch's worktree.
 
-## In flight: #773 + #775 view events (branch feat/view-773, WIP, NOT tested, no PR)
-Stopped 12-05 06:0x by Athena (Personal kept for reviews); moves to the API credit.
-- Slice: one helper `view_follow OLD NEW WHY` (fleet/lib.sh, above retire_into): selects NEW's
-  window when OLD's is its session's view, then `switch-client -c C -t NEW` for every client on
-  OLD's pane or window; logs fleet.view.moved / fleet.view.stuck per client (#775).
-- Written, untested: retire_into uses it (and moves back if the old pane stays); heph_move_body
-  passes `kill "$carried" "$stamp"` to retire_into and FLEET_VIEW_FOLLOW=0 to launch;
-  launch.sh moves the view when FLEET_SUCCEEDS names orchestrator.session; handoff.sh
-  resume_previous moves it before close.sh; the pane-died hook logs fleet.pane.died (status,
-  signal, viewers), moves viewers (and a former orchestrator's session view) to
-  orchestrator.pane and closes such a pane after saving its screen.
-- Tests written, never run: group "the view follows the orchestrator (#773, #775)" in
-  fleet/test_fleet.sh (brief shard; mapped in scripts/split_fleet_suite.py): a real client via
-  `script -qfc "tmux -L $FLEET_SOCK attach -r -t fleet"`; view_follow, the move, --resume, a dead
-  pane in view, an unwatched dead pane kept.
-- Probe facts (tmux 3.4, scratch server): list-clients `#{pane_id}` is each client's pane;
-  clients on one session share the view; switch-client -c -t %N moves one client's session;
-  remain-on-exit failed keeps an exit-143 pane dead (the 12-05 stuck view).
-- Next: rebase on main after #788 merges (handoff.sh); `make test-fleet FLEET_SHARD=brief`;
-  `make test-launch` (launch.sh change); test_cap.sh pane-typer inventory (retire_into now
-  calls view_follow); a mutation check (drop the switch-client and the select-window: the
-  view tests must fail); every CI lint (make shellcheck, ruff 0.17.3); then PR + Opus review.
+## In flight: #773 + #775 view events (branch feat/view-773, PR open, in review)
+- Slice: one helper `view_follow OLD NEW WHY` (fleet/lib.sh, above retire_into's comment):
+  selects NEW's window when OLD's is its session's view (counted only when NEW is in OLD's
+  session), then `switch-client -c C -t NEW` for every client on OLD's pane or window; logs
+  fleet.view.moved / fleet.view.stuck per client (#775). Callers: retire_into (and back when the
+  old pane stays), launch.sh when FLEET_SUCCEEDS names orchestrator.session (the move passes
+  FLEET_VIEW_FOLLOW=0), handoff.sh resume_previous before close.sh, the pane-died hook
+  (fleet.pane.died with status, signal, viewers; viewers to orchestrator.pane; a pane in view or
+  a former orchestrator's closed after its screen is saved, fleet.pane.dropped).
+  heph_move_body passes `kill "$carried" "$stamp"` to retire_into. `fleet recover` only
+  launches when his session is gone, so a dead pane there goes through the hook.
+- Done: rebased on main (#788); brief shard 264/264, accounts-move 63/63, test-launch 342/342,
+  test-cap 121/121 (pane-typer inventory unchanged: view_follow types nothing); mutants (no
+  switch-client; no select-window) each killed by one view test; shellcheck, ruff 0.17.3,
+  npm lint clean.
+- Found while testing: a client on a killed session detaches, and `display-message -c` on a
+  missing client falls back to another view, so the test reads client panes from list-clients.
+- Not in this slice (#775 stays open): guard refusal logging, `fleet log --around`.
+- Next: Opus review rounds until clean, CI green, merge; the orchestrator installs it.
 
 ## Last landed (12-05)
 - #786: `fleet handoff` reads the live fleet as it is. Next slots are a guess from cap.conf's

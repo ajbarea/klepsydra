@@ -5025,7 +5025,7 @@ for _ in $(seq 50); do [[ $(t display -p -t "$vd" '#{pane_dead}' 2>/dev/null) ==
 KLEPSYDRA_FLEET_LIB="$here/lib.sh" KLEPSYDRA_DEAD_DIR="$work/dead773" \
   bash "$here/../hooks/klepsydra-pane-died.sh" "$(t display -p '#{socket_path}')" "$vd" 2>/dev/null
 check "#773: a dead pane in view hands its viewer to the orchestrator and closes, its screen saved" \
-  "$(client_pane) $(t list-panes -a -F '#{pane_id}' | grep -cx -- "$vd") $(ls "$work/dead773" | grep -c .)" "$vorch 0 1"
+  "$(client_pane) $(t list-panes -a -F '#{pane_id}' | grep -cx -- "$vd") $(find "$work/dead773" -maxdepth 1 -name "*.txt" | grep -c .)" "$vorch 0 1"
 check "#775: its death is logged with the status and who watched it" \
   "$(jq -r 'select(.event == "fleet.pane.died") | "\(.pane) \(.status) \(.viewers)"' "$FLEET_LOG")" "$vd 143 $vc"
 # A dead pane no one watches, not a former orchestrator: started again on its saved screen, as before.
