@@ -40,6 +40,16 @@ fleet_guard_positional "$usage" 0 "${@:1:2}"
 refuse() { err "$1"; flog ERROR "launch refused: $1" name="$name"; exit 2; }
 name=$1 txt=$2
 shift 2
+# A face's name launches the orchestrator wearing that face (#577): under any
+# other name he would run as a worker (worker slice, settings and a worker face).
+case ${name,,} in
+  athena | hephaestus)
+    [[ ${name,,} == athena ]] && FLEET_VOICE=${FLEET_VOICE:-bf_emma} || FLEET_VOICE=${FLEET_VOICE:-am_michael}
+    FLEET_SETTINGS=${FLEET_SETTINGS-}
+    flog INFO "launch: a face's name starts the orchestrator" asked="$name" name="$FLEET_ORCH_NAME" voice="$FLEET_VOICE"
+    name=$FLEET_ORCH_NAME
+    ;;
+esac
 # The pane's shell reads the brief from the session's folder, not this one.
 src=$txt
 txt=$(readlink -f -- "$src") || refuse "no brief at $src"

@@ -242,6 +242,8 @@ check "prompt: working" "$(field '[.state, .state_at]')" "[\"working\",$now]"
 check "prompt: stored" "$(field .prompt)" \
   "{\"text\":\"i just want to be able to VIZ them, one glance at the screen\",\"at\":$now}"
 check "prompt: a turn begins" "$(field .turn_at)" "$now"
+check "#444 review 5: the card keeps where Claude Code writes the transcript (the rotation's quiet reads it)" \
+  "$(field .transcript_path)" "\"$(jq -r .transcript_path "$here/fixtures/user-prompt.json")\""
 
 now=1792353020
 fire task-notification.json
@@ -2182,6 +2184,18 @@ check "#417 review: with Athena's card shown, a new Heph would wear Hephaestus" 
 rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KLEPSYDRA_AGENT=heph KERYX_VOICE=bf_emma
 check "#417 review: launched with Athena's voice, Heph wears Athena" "$(jq -r .orchestrator_face "$hfile")" "bf_emma"
 rm -f "$hfile" "$dir/fleet/$A.json"
+# #577: the handover launches the other face by her name; Hephaestus's card is still shown.
+printf '%s\n' "{\"v\":1,\"session_id\":\"$A\",\"orchestrator\":true,\"orchestrator_face\":\"am_michael\",\"ended\":{\"at\":1},\"last_active\":5}" >"$dir/fleet/$A.json"
+rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KLEPSYDRA_AGENT=athena KLEPSYDRA_WORKER=1
+check "#577: a session launched as athena is the orchestrator wearing Athena, never a worker face" \
+  "$(jq -c '[.orchestrator, .orchestrator_face]' "$hfile")" '[true,"bf_emma"]'
+rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KLEPSYDRA_AGENT=athena KERYX_VOICE=am_michael
+check "#577: her name outranks a voice the launcher leaked" "$(jq -r .orchestrator_face "$hfile")" "bf_emma"
+rm -f "$hfile" "$dir/fleet/$A.json"
+printf '%s\n' "$H" >"$work/fleet-state/orchestrator.session"
+rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%9 KLEPSYDRA_AGENT=sphragis
+check "#577: the session orchestrator.session names is the orchestrator whatever its launch name" "$(jq -c .orchestrator "$hfile")" "true"
+rm -f "$hfile" "$work/fleet-state/orchestrator.session"
 printf 'athena\n' >"$work/fleet-state/orchestrator.face"
 rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7
 jq -c 'del(.orchestrator_face)' "$hfile" >"$work/n" && mv "$work/n" "$hfile"

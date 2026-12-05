@@ -279,6 +279,8 @@ elif (( orch_too )); then
       new=$(launch "$FLEET_ORCH_NAME" "$txt" FLEET_SETTINGS= FLEET_ACCOUNT="${heph_on:-$FLEET_DEFAULT_CONFIG}")
       if [[ -n $new ]]; then
         printf '%s\n' "${new%% *}" >"$FLEET_STATE/orchestrator.pane"
+        # The session crons the lost one held join fleet schedule (#444) before his records move on.
+        [[ -n $osid ]] && orch_crons_import "$osid" "${new%% *}"
         [[ $new == *" "?* ]] && printf '%s\n' "${new#* }" >"$FLEET_STATE/orchestrator.session"
         printf '%s\n' "${heph_on:-$FLEET_DEFAULT_CONFIG}" >"$FLEET_STATE/orchestrator.config"
         if (( cold )) && [[ -n $first_view && $(in_view_pane) == "$first_view" ]]; then

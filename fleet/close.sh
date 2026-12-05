@@ -6,7 +6,10 @@
 # finished there: panes ids are reused by a restarted tmux server. The pane gets
 # /exit once it is confirmed at rest (close_now), and is never killed. The
 # agent's record in done-reports.tsv is dropped, which also clears the doctor's
-# flag. Exits 1 when NAME has not finished, the pane is the orchestrator's, is
+# flag. NAME may instead be a former orchestrator's pane id (%N, #444): after a
+# handover by hand the outgoing face's pane stays open until this closes it, his
+# pane watcher (his successor watches the panes now) stopped with it; other
+# background work (a subagent, a shell of his) refuses the close. Exits 1 when NAME has not finished, the pane is the orchestrator's, is
 # not confirmed at rest, or is still there after /exit; 2 on bad usage. Each
 # refusal is logged with the check that failed and what differed;
 # `close.sh --why NAME` prints NAME's last close record from the fleet log.
@@ -16,7 +19,7 @@ here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
 FINISHED=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
-usage="usage: fleet close NAME | fleet close --why NAME"
+usage="usage: fleet close NAME | fleet close %PANE (a former orchestrator's) | fleet close --why NAME"
 # NAME's last close record in the fleet log (the current one, then the renamed ones, newest first):
 # its time and message, then each field (the check that failed, why, what differed) on its own line.
 why_report() { # NAME
@@ -47,9 +50,32 @@ name=$1
 # The newest finished row of that name (names compare as text).
 mapfile -t row < <(awk -F'\t' -v n="$name" '$2 "" == n "" { p = $1; s = $4 } END { if (p != "") { print p; print s } }' "$FINISHED" 2>/dev/null)
 pane=${row[0]:-} sid=${row[1]:-}
-if [[ -z ${pane:-} ]]; then
-  flog WARN "close: no finished agent of that name" name="$name" check=finished
-  err "no finished agent named $name (fleet done marks one finished first) [check: finished]"
+# A former orchestrator's pane (#444): it runs a session its file marks the orchestrator's,
+# which neither orchestrator.pane nor orchestrator.session names any more, while the one they
+# name runs (his successor took over). Sets FORMER_SID, or FORMER_WHY when PANE is not one.
+FORMER_ORCH=0 FORMER_SID="" FORMER_WHY=""
+former_orch() { # PANE
+  local osid opane
+  opane=$(orchestrator)
+  { read -r osid <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null
+  if [[ -z $opane || -z ${osid:-} ]]; then FORMER_WHY="no orchestrator is on record"
+  elif [[ $1 == "$opane" ]]; then FORMER_WHY="it is the orchestrator's pane on record"
+  elif ! FORMER_SID=$(live_session "$1"); then FORMER_WHY="it runs no one live session"
+  elif [[ $FORMER_SID == "$osid" ]]; then FORMER_WHY="it runs the orchestrator session on record"
+  elif ! jq -e '.orchestrator == true' -- "$KLEPSYDRA_DIR/fleet/$FORMER_SID.json" >/dev/null 2>&1; then FORMER_WHY="its session was never the orchestrator's"
+  elif ! pane_runs "$opane" "$osid"; then FORMER_WHY="the orchestrator on record ($opane) is not running, so this may be the only one"
+  else return 0
+  fi
+  return 1
+}
+if [[ -z ${pane:-} && $name =~ ^%[0-9]+$ ]] && former_orch "$name"; then
+  FORMER_ORCH=1 pane=$name sid=$FORMER_SID
+  flog INFO "close: a former orchestrator's pane" name="$name" pane="$pane" session="$sid"
+elif [[ -z ${pane:-} ]]; then
+  nor=""
+  [[ -n $FORMER_WHY ]] && nor=", nor a former orchestrator's pane: $FORMER_WHY"
+  flog WARN "close: no finished agent of that name" name="$name" check=finished former_orchestrator="${FORMER_WHY:-}"
+  err "no finished agent named $name (fleet done marks one finished first)$nor [check: finished]"
   exit 1
 fi
 # The ids of the live sessions that name PANE on the fleet's tmux server (a file with no socket counts,
@@ -90,8 +116,10 @@ at_rest() { # PANE SID
     echo "unconfirmed its session file was last written before $1's process started (a reused pane)"; return 1
   fi
   if w=$(wrapup_pending "$2"); then echo "wrapup $w"; return 1; fi
-  r=$(jq -r 'if .state == "working" and .reason != "background" then "working"
-    elif ((.background // []) | type) != "array" or ((.background // []) | length) > 0 then "background"
+  r=$(jq -r --argjson stop "$FORMER_ORCH" 'if .state == "working" and .reason != "background" then "working"
+    elif ((.background // []) | type) != "array" then "background"
+    elif $stop == 0 and ((.background // []) | length) > 0 then "background"
+    elif $stop == 1 and any((.background // [])[]; .kind != "shell" or .watcher != true) then "background (other than his pane watcher)"
     elif .state == "done" or (.state == "working" and .reason == "background") then "ok"
     else "unconfirmed its state is " + ((.state // "unknown") | tostring) end' "$f" 2>/dev/null) || r=""
   [[ -n $r ]] || { echo "unreadable its session file cannot be read"; return 1; }
@@ -154,15 +182,6 @@ steady() { # PANE SECONDS REF
     ! busy "$s" && [[ $(above_raw "$s") == "$3" ]] || { STEADY_SCREEN=$s; return 1; }
   done
 }
-# Claude Code's dialog on /exit while background work runs ("Exit and stop tasks" first), standing
-# where the input box was: a transcript that only quotes its title is no dialog.
-exit_dialog() {
-  local tail
-  has_input_box "$1" && return 1
-  tail=$(plain <<<"$1" | grep -v '^[[:space:]]*$' | tail -12)
-  grep -q '^ *Background work is running' <<<"$tail" && grep -q 'Esc to cancel' <<<"$tail"
-}
-no_exit_dialog() { ! exit_dialog "$1"; }
 # Refuse the close for WHY (at_rest's or the screen's), found by CHECK (busy, input_box,
 # session_file, quiet_screen, fingerprint, menu, transcript, input_text), saying so in one line that names
 # the check; the log line adds what differed (KEY=VALUE...). Returns 10 to 12.
@@ -277,13 +296,18 @@ close_now() { # PANE NAME SID
 }
 # After /exit: 0 once PANE has gone; 14 when Claude Code asked to stop background work (cancelled
 # with Esc, its default being "Exit and stop tasks"); 15 when it is still there after
-# FLEET_CLOSE_EXIT_WAIT s.
+# FLEET_CLOSE_EXIT_WAIT s. A former orchestrator's dialog is answered with that default instead:
+# at_rest let through only his pane watcher, which his successor runs now.
 exit_wait() { # PANE
-  local end=$((SECONDS + ${FLEET_CLOSE_EXIT_WAIT:-30})) s
+  local end=$((SECONDS + ${FLEET_CLOSE_EXIT_WAIT:-30})) s stopped=0
   while :; do
     fleet_panes | grep -qx -- "$1" || return 0
     s=$(screen "$1")
-    if exit_dialog "$s"; then
+    if (( FORMER_ORCH && !stopped )) && exit_dialog "$s"; then
+      t send-keys -t "$1" Enter
+      stopped=1
+      flog INFO "close: answered Exit and stop tasks for a former orchestrator" pane="$1"
+    elif (( !FORMER_ORCH )) && exit_dialog "$s"; then
       t send-keys -t "$1" Escape
       wait_for "$1" 5 no_exit_dialog || return 16
       return 14
@@ -308,7 +332,7 @@ elif ! pane_runs "$pane" "$sid"; then
     err "left open: $pane no longer runs $name's session (or its fleet file is gone) [check: pane_session; fleet close --why $name]"
     exit 1
   fi
-elif [[ $pane == "$(orchestrator)" ]] || jq -e '.orchestrator == true' -- "$KLEPSYDRA_DIR/fleet/$sid.json" >/dev/null 2>&1; then
+elif (( !FORMER_ORCH )) && { [[ $pane == "$(orchestrator)" ]] || jq -e '.orchestrator == true' -- "$KLEPSYDRA_DIR/fleet/$sid.json" >/dev/null 2>&1; }; then
   # Two signals, either enough: orchestrator.pane, and the session file's own flag.
   flog WARN "close: the orchestrator's pane; left open" name="$name" pane="$pane" check=orchestrator \
     by="$([[ $pane == "$(orchestrator)" ]] && echo orchestrator.pane || echo session_file)"

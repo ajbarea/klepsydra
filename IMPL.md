@@ -4,6 +4,14 @@ No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, n
 start from that file in the branch's worktree.
 
 ## Last landed (12-04)
+- #444 (#703): the resume service rotates the orchestrator to his other face (ask at 300k tokens,
+  READY-TO-MOVE moves him; a compaction, `fleet rotate --now` or 600k unasked after 5 quiet min).
+  fleet schedule (`fleet/schedule.py`, fleet-schedule.timer) keeps his crons; CronCreate refused in
+  his session; session crons imported on the move. The senders' hold lives only while the move waits
+  for quiet (orchestrator.rotate: SID WHY AT HOLD HOLD_AT FAILS, "-" for empty; `rotation_hold`); a
+  give-up (failed move, or an hour held) tells him, never re-holds, second failure -> needs-you.
+  `fleet close %N` closes a former orchestrator's pane; `num_env` checks every numeric knob.
+  Follow-ups: #770 (pre-existing items), #763 (small-window compaction threshold).
 - #740 (#764): one Orchestrator row on Today, pinned under the heavy lock. `src/fleet/orch.js`
   `orchestratorDay()` (node matrix in src/fleet-orch.test.js): at each moment the role is the live
   session's that most recently started or resumed; water = holder's states plus every member's

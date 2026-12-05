@@ -78,6 +78,7 @@ TABLE = [
         [
             r"^briefs$",
             r"^#515: the context budget",
+            r"^the orchestrator's rotation to his other face",
             r"^briefing sync",
             r"^briefing mirror to Drive",
             r"^fleet send:",

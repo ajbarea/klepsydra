@@ -33,7 +33,7 @@ fi
 do_() { if (( dry )); then printf 'would: %s\n' "$*"; else "$@"; fi; }
 # A dry run writes nothing, its log included: its events go to stderr only.
 ilog() { if (( dry )); then printf '%s %s %s\n' "$(date '+%F %T')" "$1" "${*:2}" >&2; else flog "$@"; fi; }
-SCRIPTS=(launch.sh delegate.sh headless.sh engines.sh fresh-now.sh resume-at-reset.sh watch-panes.sh tmux-watch.sh keepalive.sh memfrag-log.sh relaunch-fresh.sh done.sh close.sh send.sh inbox.sh voices.sh brief.sh doctor.sh cutover.sh accounts-sync.sh recover.sh pause.sh registry-event.sh sync-briefing.sh push-guard.sh ci_watch.py prune_shots.py worker-settings.json)
+SCRIPTS=(launch.sh delegate.sh headless.sh engines.sh fresh-now.sh resume-at-reset.sh watch-panes.sh tmux-watch.sh keepalive.sh memfrag-log.sh relaunch-fresh.sh done.sh close.sh send.sh inbox.sh voices.sh brief.sh doctor.sh cutover.sh accounts-sync.sh recover.sh pause.sh registry-event.sh sync-briefing.sh push-guard.sh ci_watch.py prune_shots.py schedule.py rotate.sh worker-settings.json)
 # Scripts the checkout no longer has: their links in the state folder go (#326).
 RETIRED=(agora.py digest.py)
 UNITS=$FLEET_UNIT_DIR
@@ -124,41 +124,57 @@ if (( hooks_only )); then
   exit 0
 fi
 
-# The browser hook (#533) in ~/.claude's settings, once this checkout's copy of
-# the script is the one installed: any older entry for it is replaced by
-# README's, whose `|| true` keeps every browser call going whatever the script
-# does. The file is rewritten whole (a temp file renamed) at the path it
-# resolves to, with its own mode, so a symlink stays a link and 0600 stays
-# 0600; `fleet accounts sync` carries it to the second folder.
-BROWSER_HOOK='{"matcher": "mcp__.*playwright.*__browser_.*", "hooks": [{"type": "command", "command": "~/.claude/klepsydra-browser.sh --pre-tool || true", "timeout": 10}]}'
-register_browser_hook() { # settings.json
-  local cfg=$1 real want tmp
-  [[ -f $cfg ]] || { ilog INFO "no Claude Code settings; the browser hook is not registered" file="$cfg"; return 0; }
+# A hook entry in ~/.claude's settings, once this checkout's copy of its script
+# is the one installed: the first older entry for that script in EVENT's list
+# is replaced by ENTRY where it stands (any other is dropped), so a second
+# install finds nothing to change; with none, ENTRY goes last. The file is rewritten whole (a temp file renamed) at the
+# path it resolves to, with its own mode, so a symlink stays a link and 0600
+# stays 0600; `fleet accounts sync` carries it to the second folder.
+register_hook() { # NAME SCRIPT EVENT ENTRY WHICH settings.json (WHICH: a jq regex on the entry's command)
+  local name=$1 script=$2 event=$3 entry=$4 which=$5 cfg=$6 real want tmp
+  [[ -f $cfg ]] || { ilog INFO "no Claude Code settings; the $name hook is not registered" file="$cfg"; return 0; }
   # A dry run installed no copy: it says what a real run would register.
-  if (( !dry )) && ! cmp -s -- "$root/hooks/klepsydra-browser.sh" "$FLEET_HOOK_DIR/klepsydra-browser.sh"; then
-    ilog ERROR "the browser script's copy is not this checkout's; its hook is not registered" file="$FLEET_HOOK_DIR/klepsydra-browser.sh"
+  if (( !dry )) && ! cmp -s -- "$root/hooks/$script" "$FLEET_HOOK_DIR/$script"; then
+    ilog ERROR "the $name script's copy is not this checkout's; its hook is not registered" file="$FLEET_HOOK_DIR/$script"
     return 1
   fi
-  want=$(jq --argjson e "$BROWSER_HOOK" '
-    def browser: (.command // "") | strings | test("klepsydra-browser\\.sh --pre-tool");
-    .hooks.PreToolUse = ([(.hooks.PreToolUse // [])[]
-      | if any(.hooks[]?; browser) then (.hooks |= map(select(browser | not))) | select(.hooks | length > 0) else . end] + [$e])' "$cfg") ||
-    { ilog ERROR "settings did not parse; the browser hook is not registered" file="$cfg"; return 1; }
-  [[ -n $want ]] || { ilog ERROR "settings are empty; the browser hook is not registered" file="$cfg"; return 1; }
+  want=$(jq --arg ev "$event" --argjson e "$entry" --arg re "$which" '
+    def ours: (.command // "") | strings | test($re);
+    def has_ours: any(.hooks[]?; ours);
+    (.hooks[$ev] // []) as $l
+    | ([$l | to_entries[] | select(.value | has_ours) | .key] | first) as $at
+    | .hooks[$ev] = if $at == null then $l + [$e] else [$l | to_entries[]
+        | if (.value | has_ours) | not then .value
+          else (if .key == $at then $e else empty end),
+               (.value | .hooks |= map(select(ours | not)) | select(.hooks | length > 0)) end] end' "$cfg") ||
+    { ilog ERROR "settings did not parse; the $name hook is not registered" file="$cfg"; return 1; }
+  [[ -n $want ]] || { ilog ERROR "settings are empty; the $name hook is not registered" file="$cfg"; return 1; }
   [[ $want == "$(jq . "$cfg")" ]] && return 0
-  if (( dry )); then printf 'would: register the browser hook in %s\n' "$cfg"; return 0; fi
+  if (( dry )); then printf 'would: register the %s hook in %s\n' "$name" "$cfg"; return 0; fi
   if ! real=$(readlink -f -- "$cfg") || ! tmp=$(mktemp -- "$real.XXXXXX"); then
-    ilog ERROR "the browser hook was not registered" file="$cfg"; return 1
+    ilog ERROR "the $name hook was not registered" file="$cfg"; return 1
   fi
   if chmod --reference="$real" -- "$tmp" && printf '%s\n' "$want" >"$tmp" && mv -f -- "$tmp" "$real"; then
-    ilog INFO "registered the browser hook" file="$real"
+    ilog INFO "registered the $name hook" file="$real"
   else
     rm -f -- "${tmp:?}"
-    ilog ERROR "the browser hook was not registered; the settings stay as they were" file="$real"
+    ilog ERROR "the $name hook was not registered; the settings stay as they were" file="$real"
     return 1
   fi
 }
-register_browser_hook "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
+# The orchestrator's hook (#444): CronCreate refused in his session, a
+# compaction there turned into a rotation, and his session crons recorded at
+# each stop for his successor. It acts on his session alone.
+ORCH_RE='klepsydra-orchestrator\.sh'
+ORCH_CRON_HOOK='{"matcher": "CronCreate", "hooks": [{"type": "command", "command": "~/.claude/klepsydra-orchestrator.sh", "timeout": 10}]}'
+ORCH_HOOK='{"hooks": [{"type": "command", "command": "~/.claude/klepsydra-orchestrator.sh", "timeout": 10}]}'
+register_hook orchestrator klepsydra-orchestrator.sh PreToolUse "$ORCH_CRON_HOOK" "$ORCH_RE" "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
+register_hook orchestrator klepsydra-orchestrator.sh PreCompact "$ORCH_HOOK" "$ORCH_RE" "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
+register_hook orchestrator klepsydra-orchestrator.sh Stop "$ORCH_HOOK" "$ORCH_RE" "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
+# The browser hook (#533): README's entry, whose `|| true`
+# keeps every browser call going whatever the script does.
+BROWSER_HOOK='{"matcher": "mcp__.*playwright.*__browser_.*", "hooks": [{"type": "command", "command": "~/.claude/klepsydra-browser.sh --pre-tool || true", "timeout": 10}]}'
+register_hook browser klepsydra-browser.sh PreToolUse "$BROWSER_HOOK" 'klepsydra-browser\.sh --pre-tool' "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
 
 do_ mkdir -p -- "$FLEET_STATE" "$UNITS" "$BIN"
 for f in "${SCRIPTS[@]}"; do
@@ -319,6 +335,26 @@ Description=klepsydra fleet: fleet keepalive every 10 min
 
 [Timer]
 OnCalendar=*:02/10
+Persistent=true
+
+[Install]
+WantedBy=timers.target"
+# The orchestrator's schedule (#444): each minute, the jobs due go to whichever
+# pane orchestrator.pane names, so no job lives in (and dies with) a session.
+unit fleet-schedule.service "[Unit]
+Description=klepsydra fleet: send the orchestrator's scheduled jobs
+
+[Service]
+Type=oneshot
+TimeoutStartSec=600
+Environment=\"PATH=$PATH\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+ExecStart=/usr/bin/python3 -I $FLEET_STATE/schedule.py tick"
+unit fleet-schedule.timer "[Unit]
+Description=klepsydra fleet: fleet schedule every minute
+
+[Timer]
+OnCalendar=*:*:05
+AccuracySec=1s
 Persistent=true
 
 [Install]
