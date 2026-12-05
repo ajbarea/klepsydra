@@ -33,7 +33,7 @@ fi
 do_() { if (( dry )); then printf 'would: %s\n' "$*"; else "$@"; fi; }
 # A dry run writes nothing, its log included: its events go to stderr only.
 ilog() { if (( dry )); then printf '%s %s %s\n' "$(date '+%F %T')" "$1" "${*:2}" >&2; else flog "$@"; fi; }
-SCRIPTS=(launch.sh delegate.sh headless.sh engines.sh fresh-now.sh resume-at-reset.sh watch-panes.sh tmux-watch.sh keepalive.sh memfrag-log.sh relaunch-fresh.sh done.sh close.sh send.sh inbox.sh voices.sh brief.sh doctor.sh cutover.sh accounts-sync.sh recover.sh pause.sh registry-event.sh sync-briefing.sh push-guard.sh ci_watch.py prune_shots.py schedule.py rotate.sh worker-settings.json)
+SCRIPTS=(launch.sh delegate.sh headless.sh engines.sh fresh-now.sh resume-at-reset.sh watch-panes.sh tmux-watch.sh keepalive.sh memfrag-log.sh relaunch-fresh.sh done.sh close.sh send.sh inbox.sh voices.sh brief.sh doctor.sh cutover.sh accounts-sync.sh recover.sh pause.sh registry-event.sh sync-briefing.sh push-guard.sh ci_watch.py prune_shots.py schedule.py rotate.sh handoff.sh handoff.py watch-loop.sh worker-settings.json)
 # Scripts the checkout no longer has: their links in the state folder go (#326).
 RETIRED=(agora.py digest.py)
 UNITS=$FLEET_UNIT_DIR
@@ -171,6 +171,9 @@ ORCH_HOOK='{"hooks": [{"type": "command", "command": "~/.claude/klepsydra-orches
 register_hook orchestrator klepsydra-orchestrator.sh PreToolUse "$ORCH_CRON_HOOK" "$ORCH_RE" "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
 register_hook orchestrator klepsydra-orchestrator.sh PreCompact "$ORCH_HOOK" "$ORCH_RE" "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
 register_hook orchestrator klepsydra-orchestrator.sh Stop "$ORCH_HOOK" "$ORCH_RE" "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
+# The handoff state (#582) given to each new orchestrator session: a new one, after /clear, after a compaction.
+ORCH_START_HOOK='{"matcher": "startup|clear|compact", "hooks": [{"type": "command", "command": "~/.claude/klepsydra-orchestrator.sh", "timeout": 10}]}'
+register_hook orchestrator klepsydra-orchestrator.sh SessionStart "$ORCH_START_HOOK" "$ORCH_RE" "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
 # The browser hook (#533): README's entry, whose `|| true`
 # keeps every browser call going whatever the script does.
 BROWSER_HOOK='{"matcher": "mcp__.*playwright.*__browser_.*", "hooks": [{"type": "command", "command": "~/.claude/klepsydra-browser.sh --pre-tool || true", "timeout": 10}]}'
@@ -359,6 +362,19 @@ Persistent=true
 
 [Install]
 WantedBy=timers.target"
+# The pane watcher (#558): it wakes whoever orchestrator.pane names by fleet send
+# and keeps watching, so neither a wake nor a handover ends it.
+unit fleet-watch.service "[Unit]
+Description=klepsydra fleet: watch the agents' panes and wake the orchestrator
+
+[Service]
+Environment=\"PATH=$PATH\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+ExecStart=/usr/bin/bash $FLEET_STATE/watch-loop.sh
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target"
 # The CI watch (#162), with the ci-audit report script from techne's main checkout.
 unit fleet-ci-watch.service "[Unit]
 Description=klepsydra fleet: watch the sisters' CI for red runs

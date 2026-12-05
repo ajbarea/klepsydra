@@ -64,6 +64,7 @@ case $cmd in
   pause | unpause) exec bash "$here/pause.sh" "$cmd" "$@" ;;
   push-guard) exec bash "$here/push-guard.sh" "$@" ;;
   rotate) exec bash "$here/rotate.sh" "$@" ;;
+  handoff) exec bash "$here/handoff.sh" "$@" ;;
   schedule) exec python3 -I "$here/schedule.py" "$@" ;;
   shots)
     # shellcheck source=fleet/lib.sh

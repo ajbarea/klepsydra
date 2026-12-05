@@ -483,6 +483,12 @@ else
   report ok "CI inbox" "nothing waiting over an hour"
 fi
 
+# The pane watcher unit (#558): once installed it should always run.
+if $SYSTEMCTL --user cat fleet-watch.service >/dev/null 2>&1; then
+  wstate=$($SYSTEMCTL --user is-active fleet-watch.service 2>/dev/null)
+  if [[ $wstate == active ]]; then report ok "pane watcher unit" "fleet-watch.service runs"
+  else report FAIL "pane watcher unit" "fleet-watch.service is ${wstate:-unknown}: systemctl --user enable --now fleet-watch.service (fleet handoff --resume does it)" state="$wstate"; fi
+fi
 # Processes running watch-panes.sh itself (bash, then the script), not a shell that names it.
 watchers=$($PS -eo args= 2>/dev/null | awk '$1 ~ /(^|\/)bash$/ && $2 ~ /(^|\/)watch-panes\.sh$/ { $1 = $2 = ""; sub(/^ +/, ""); printf "%s;", $0 }')
 # None running is expected while no agent runs, and while every live agent waits out a usage limit
@@ -511,7 +517,7 @@ else
   elif [[ -n $limited && -z $free ]]; then
     report warn "pane watcher" "none running while every agent waits out a usage limit (resets ${resets:-at an unknown time}): start one after the reset" limited="$limited" resets="$resets"
   else
-    report FAIL "pane watcher" "none running: the orchestrator is not woken when an agent finishes" limited="$limited" not_limited="$free"
+    report FAIL "pane watcher" "none running: the orchestrator is not woken when an agent finishes; start the watcher unit: systemctl --user restart fleet-watch.service (fleet handoff --resume does it)" limited="$limited" not_limited="$free"
   fi
 fi
 # Registered agents, one verdict per row (#220): a session gone without an end

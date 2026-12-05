@@ -2804,12 +2804,13 @@ pane_claude() { # PANE
 # it takes (cron-<its id>), and cut, whether Claude Code cut its prompt at 1000
 # characters ("… [+N chars]"); nothing for another session. A self-paced /loop's
 # wakeup (its prompt a loop sentinel) is left out: it meant nothing outside it.
-orch_crons_of() { # SID: fails only when the record is there and does not read
-  [[ -n $1 && -e $FLEET_STATE/orchestrator.crons ]] || return 0
+orch_crons_of() { # SID [FILE]: fails only when the record is there and does not read
+  local f=${2:-$FLEET_STATE/orchestrator.crons}
+  [[ -n $1 && -e $f ]] || return 0
   jq -c --arg s "$1" 'select(.session == $s) | .crons[]? | objects
     | select(.prompt // "" | tostring | startswith("<<autonomous-loop") | not)
     | .fid = "cron-" + ((.id // "" | tostring | ascii_downcase | gsub("[^a-z0-9._-]"; "-") | .[0:40]) as $i | if $i == "" then "x" else $i end)
-    | .cut = (.prompt // "" | tostring | test("… \\[\\+[0-9]+ chars\\]$"))' "$FLEET_STATE/orchestrator.crons" 2>/dev/null
+    | .cut = (.prompt // "" | tostring | test("… \\[\\+[0-9]+ chars\\]$"))' "$f" 2>/dev/null
 }
 
 # Add the session crons SID held to fleet schedule, once its pane has closed (a
@@ -2819,17 +2820,17 @@ orch_crons_of() { # SID: fails only when the record is there and does not read
 # with schedule.py's reason and sent to the new face in NEW to add by hand. A
 # record that does not read is moved aside to orchestrator.crons.unread-<time>
 # (the new face's first stop would write over it) and he is told.
-orch_crons_import() { # SID NEW
-  local fid sched rec prompt pf lst n=0 nrefused=0 refused="" got="" err reason aside="" unread=0 tell=0
+orch_crons_import() { # SID NEW [FILE]: FILE (orchestrator.crons by default) is the record read
+  local cf=${3:-$FLEET_STATE/orchestrator.crons} fid sched rec prompt pf lst n=0 nrefused=0 refused="" got="" err reason aside="" unread=0 tell=0
   local -a once=() rcs=()
   pf=$(mktemp) || return 0
   lst=$(mktemp) || { rm -f -- "${pf:?}"; return 0; }
-  orch_crons_of "$1" | jq -j '.fid, "\u0000", (.schedule | tostring), "\u0000", (.recurring | tostring), "\u0000", (.prompt | tostring), "\u0000"' >"$lst" 2>/dev/null
+  orch_crons_of "$1" "$cf" | jq -j '.fid, "\u0000", (.schedule | tostring), "\u0000", (.recurring | tostring), "\u0000", (.prompt | tostring), "\u0000"' >"$lst" 2>/dev/null
   rcs=("${PIPESTATUS[@]}")
   if (( rcs[0] || rcs[1] )); then
     unread=1
-    aside=$FLEET_STATE/orchestrator.crons.unread-$(date +%Y%m%d-%H%M%S)
-    if mv -- "$FLEET_STATE/orchestrator.crons" "$aside" 2>/dev/null; then
+    aside=$cf.unread-$(date +%Y%m%d-%H%M%S)
+    if mv -- "$cf" "$aside" 2>/dev/null; then
       printf 'The last face'"'"'s session crons record did not read, so none of its crons joined fleet schedule (klepsydra#444). It is kept in %s: read it and add each with fleet schedule add, or tell AJ.\n' "$aside" >"$pf"
       tell=1
     else
@@ -2849,7 +2850,7 @@ orch_crons_import() { # SID NEW
         refused+="$fid ($sched, $([[ $rec == false ]] && echo once || echo recurring); refused: ${reason:-no reason given}): $prompt"$'\n'
       fi
     done <"$lst"
-    rm -f -- "$FLEET_STATE/orchestrator.crons"
+    rm -f -- "$cf"
     if [[ -n $refused ]]; then
       printf '%s' "$refused" >"$FLEET_STATE/orchestrator.crons.refused"
       printf 'fleet schedule could not take these session crons from the last face (klepsydra#444), each with its reason; add each with fleet schedule add (a schedule it reads: numbers, *, ranges, lists, steps), or tell AJ:\n%s' "$refused" >"$pf"
@@ -2862,7 +2863,7 @@ orch_crons_import() { # SID NEW
   if (( unread )) && [[ -n $aside ]]; then
     flog WARN "the orchestrator's session crons record does not read; moved aside for a hand look" event=fleet.orchestrator.crons.unread session="$1" file="$aside" told="$got"
   elif (( unread )); then
-    flog ERROR "the orchestrator's session crons record does not read and could not be moved aside; kept where it is" event=fleet.orchestrator.crons.unread session="$1" file="$FLEET_STATE/orchestrator.crons"
+    flog ERROR "the orchestrator's session crons record does not read and could not be moved aside; kept where it is" event=fleet.orchestrator.crons.unread session="$1" file="$cf"
   elif (( n + nrefused )); then
     flog "$( ((nrefused)) && echo WARN || echo INFO)" "the orchestrator's session crons joined fleet schedule" event=fleet.orchestrator.crons.imported session="$1" added="$n" refused="$nrefused" told="$got"
   fi

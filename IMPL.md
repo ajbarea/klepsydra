@@ -3,7 +3,19 @@
 No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
 start from that file in the branch's worktree.
 
-## Last landed (12-04)
+## Last landed (12-05)
+- #582 + #558 (#772): `fleet handoff` writes `handoff.json` (fleet/handoff.py validates; each
+  section stamped, stale reads "unverified since", an unread source "not read"); the
+  orchestrator hook's SessionStart (startup|clear|compact, not a nested `claude -p`) injects it.
+  `fleet handoff --resume` waits for the tick lock, snapshots the last session's crons record,
+  lists former orchestrators in orchestrator.previous, closes each pane while his session is
+  live in it, imports his crons and the newest cron-prompts file (one-to-one replace of an
+  earlier list's job, ids in .cron-prompts-ids), starts fleet-watch.service, writes the state.
+  `fleet/watch-loop.sh` (fleet-watch.service, Restart=always): wakes by `fleet send`, GONE for
+  a crash, a reported pane re-watched once busy, wakes held while the tick lock is. Deferred:
+  the move's handoff write inside its window; ONCE_RE reads a yearly cron as a one-shot.
+
+## Earlier (12-04)
 - #444 (#703): the resume service rotates the orchestrator to his other face (ask at 300k tokens,
   READY-TO-MOVE moves him; a compaction, `fleet rotate --now` or 600k unasked after 5 quiet min).
   fleet schedule (`fleet/schedule.py`, fleet-schedule.timer) keeps his crons; CronCreate refused in
