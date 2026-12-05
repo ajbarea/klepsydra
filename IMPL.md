@@ -1,5 +1,24 @@
 # IMPL: klepsydra main
 
+## In flight: feat/388-card-overflow (#388 fourth slice + cast; PR #790)
+Slice: every Kourai character stands whole on a full comfortable card (theme key `stand`
+[aspect, hx, hy]; <face>-stand.webp 440 w / -stand-1x.webp 220 w from cut-portraits.py), over the
+card's top (52 px) and left (10 px past the padding edge) edges, text past it (--stand-w 220; one column
+min(220px, 100cqi - 200px)). Heph's loop at AJ's 350 framing (key.py LIT arg, compose.py; copies
+564x584 / 282x292). Tall = his card spans two columns at 350 px, refused where it leaves a hole
+(wall.js leavesHole). Crew marks moved to the epithet's end; needs-you line wraps the tool name.
+Done: code, JS 703, browser cases green; review rounds 1-5 (cap) each found something, all fixed:
+r1 tall hole, r2 two-hero hole + body drift, r3 needs-you fit + D-only sweep, r4/r5 needs-you fit at
+the narrowest card -> structural: a tool name wraps whole after its _ - . beside a figure (wbr,
+display:none elsewhere so compact keeps one line). Next: one fresh verify pass on the r5 fixes.
+Done too: A/B in the PR body, shots in fleet-briefing/shots/2026-12-04. Next: review to clean, merge, install, final live shot from the installed exe. Harness: (C:\Users\ajbar\klepsydra-perf\idle388-overflow: all.sh,
+ab.sh, live.ps1, beat.py; the test copy's wall must be topmost or AJ's wall covers it and the loop
+rests), shots into fleet-briefing/shots/2026-12-05 + README lines, PR body perf table, review to
+clean, merge, install (KLEPSYDRA_STAGE=klepsydra-build-idle388 bash scripts/build-windows.sh,
+then run the NSIS setup), fleet done.
+Verify: node --test src/*.test.js; fleet heavy uv run -q --no-project --with playwright python -I
+scripts/test_wall_browser.py <cases>.
+
 ## In flight: fix/guard-paths-776 (#776; PR #787; links #765 case 1, #775 guard part)
 Slice: the guard resolves every path where bash would. NOT merged: review rounds 1-4 each found
 misses (r2-r4 partly from the previous round's fix); r4's are fixed in 16716e3. Verify round 1

@@ -663,6 +663,14 @@ function paintEmpty(quiet) {
 const setText = (el, text) => {
   el.textContent = text ?? "";
 };
+// A tool's name may break only after its own "_", "-" or "." (a <wbr>, no text of its own), never
+// mid-word: one line keeps it whole or cut, and beside a figure it wraps there (wall.css).
+const setBreakable = (el, text) => {
+  const value = text ?? "";
+  if (el.dataset.text === value) return;
+  el.dataset.text = value;
+  el.replaceChildren(...value.split(/(?<=[_.-])/).flatMap((part, i) => (i ? [document.createElement("wbr"), part] : [part])));
+};
 const show = (el, text) => {
   el.hidden = !text;
   setText(el, text);
@@ -671,7 +679,7 @@ const show = (el, text) => {
 function paint(el, c) {
   // A repaint must not cut the pulse or the arrival short.
   const playing = ["pulse", "arriving"].filter((cls) => el.classList.contains(cls)).map((cls) => ` ${cls}`).join("");
-  el.className = `card ${c.dim ? "dim" : ""} tone-${c.tone}${c.ask ? " asking" : ""}${c.figure ? " has-figure" : ""}${c.loop ? " has-loop" : ""}${c.actions.menu ? " has-menu" : ""}${openText.has(c.id) ? " open-text" : ""}${playing}`;
+  el.className = `card ${c.dim ? "dim" : ""} tone-${c.tone}${c.ask ? " asking" : ""}${c.figure ? " has-figure" : ""}${c.figure?.stand ? " has-stand" : ""}${c.loop ? " has-loop" : ""}${c.actions.menu ? " has-menu" : ""}${openText.has(c.id) ? " open-text" : ""}${playing}`;
   el.dataset.motif = c.motif || "burst";
   el.style.viewTransitionName = transitionName(c.id);
   el.setAttribute("aria-label", c.label);
@@ -705,7 +713,7 @@ function paint(el, c) {
   ask.hidden = !c.ask;
   // Cut short, the line loses its middle: the tool's own name stays in view (wall.css).
   setText(ask.querySelector(".ask-lead"), c.askParts?.[0]);
-  setText(ask.querySelector(".ask-keep"), c.askParts?.[1]);
+  setBreakable(ask.querySelector(".ask-keep"), c.askParts?.[1]);
   ask.title = c.ask ?? "";
   // Inbox and Floor (#386): a blocked card links to its row in Needs you.
   const toNeeds = ask.querySelector(".to-needs");
@@ -885,7 +893,8 @@ function paintLedger(el, c) {
 }
 
 // The header band: the character's light and figure, epithet, and the crew
-// marks on the figure's plinth. Colours ride on the card as custom properties.
+// marks (beside a full card's epithet, on a slim card's plinth). Colours ride on
+// the card as custom properties.
 function paintBand(el, c) {
   for (const [prop, value] of [["--accent", c.accent], ["--accent-ink", c.accentInk], ["--accent-light", c.accentLight]]) {
     if (value) el.style.setProperty(prop, value);
@@ -901,12 +910,27 @@ function paintBand(el, c) {
   look.dataset.id = c.id;
   look.setAttribute("aria-label", `View ${c.name}'s portrait`);
   const figure = look.querySelector(".figure");
-  if (c.figure) {
-    if (figure.getAttribute("src") !== c.figure.src) figure.src = c.figure.src;
-    ["--head-x", "--head-y"].forEach((prop, i) => el.style.setProperty(prop, c.figure.head[i]));
-  } else {
-    figure.removeAttribute("src");
-    for (const prop of ["--head-x", "--head-y"]) el.style.removeProperty(prop);
+  // A full card shows the whole figure (its stand, by the display's scale); a slim one the half figure.
+  const stand = c.figure?.stand ?? null;
+  const whole = stand && !c.dim && c.tone !== "done";
+  const srcset = whole ? `${stand.src1x} 1x, ${stand.src} 2x` : null;
+  if (figure.getAttribute("srcset") !== srcset) {
+    if (srcset) figure.srcset = srcset;
+    else figure.removeAttribute("srcset");
+  }
+  const src = c.figure ? (whole ? stand.src : c.figure.src) : null;
+  if (src && figure.getAttribute("src") !== src) figure.src = src;
+  else if (!src) figure.removeAttribute("src");
+  const heads = [
+    ["--head-x", c.figure?.head[0]],
+    ["--head-y", c.figure?.head[1]],
+    ["--stand-a", stand?.aspect],
+    ["--stand-hx", stand?.head[0]],
+    ["--stand-hy", stand?.head[1]],
+  ];
+  for (const [prop, value] of heads) {
+    if (value === undefined) el.style.removeProperty(prop);
+    else if (el.style.getPropertyValue(prop) !== String(value)) el.style.setProperty(prop, value); // a repaint writes nothing unchanged
   }
   paintLoop(el, look, c);
   const marks = el.querySelector(".marks");
@@ -927,8 +951,8 @@ function paintBand(el, c) {
   else marks.style.removeProperty("--crew");
 }
 
-// A character with an idle loop (#388) rises from behind its card in the
-// figure's place: a cut-out on a VP9 video with alpha, which Chromium draws, in
+// A character with an idle loop (#388) stands in its figure's place, at the
+// same framing (its stand): a cut-out on a VP9 video with alpha, which Chromium draws, in
 // the app (WebView2) and on a phone wall opened in Chrome. WebKit (Safari, so the
 // iPhone's phone wall) draws no VP9 alpha: the loop's first frame stands still.
 const drawsAlpha = typeof navigator.userAgentData === "object" && navigator.userAgentData !== null;
@@ -939,11 +963,9 @@ function paintLoop(el, look, c) {
       loops.drop(video);
       video.remove();
     }
-    for (const prop of ["--loop-head-x", "--loop-head-y"]) el.style.removeProperty(prop);
     return;
   }
   video ??= look.appendChild(loopVideo());
-  ["--loop-head-x", "--loop-head-y"].forEach((prop, i) => el.style.setProperty(prop, c.loop.head[i])); // the waves ride the loop's head
   pointLoop(video, c.loop, Number(video.dataset.px) || 0); // the size showDensity last measured
 }
 
@@ -1889,6 +1911,31 @@ let cardOf = new Map(); // the last painted card by id, to redraw rings for a ne
 /** The width the wall has when shown: the window's, less the docked panel (Queue or Ledger). */
 const probeWidth = () => innerWidth - edge.dockedWidth();
 
+// A tall hero spans two columns: landing in his row's last column, he wraps to the next row and
+// leaves that cell empty, mid-lane. Counted, not foreseen: in each lane (the cards between two
+// other children), every row but the last must take every column, whichever cards span.
+function leavesHole(grid) {
+  const cols = getComputedStyle(grid).gridTemplateColumns.split(" ").length;
+  let lane = [];
+  const holed = () => {
+    const rows = new Map();
+    for (const card of lane) {
+      const top = Math.round(card.getBoundingClientRect().top);
+      rows.set(top, (rows.get(top) ?? 0) + (getComputedStyle(card).gridColumnStart === "span 2" ? Math.min(2, cols) : 1));
+    }
+    const taken = [...rows.entries()].sort((x, y) => x[0] - y[0]).map(([, n]) => n);
+    return taken.slice(0, -1).some((n) => n < cols);
+  };
+  for (const el of grid.children) {
+    if (el.classList.contains("card")) lane.push(el);
+    else if (lane.length) {
+      if (holed()) return true;
+      lane = [];
+    }
+  }
+  return lane.length > 0 && holed();
+}
+
 function comfortableFits(extra, hero) {
   const probe = document.createElement("div");
   probe.inert = true;
@@ -1901,7 +1948,11 @@ function comfortableFits(extra, hero) {
     c.dataset.density = "comfortable";
     // A copied radio would join the real control's group and take its check.
     for (const input of c.querySelectorAll("input[name]")) input.removeAttribute("name");
-    for (const card of c.querySelectorAll(".card")) card.style.viewTransitionName = "";
+    // Auto judges every card shut: a card's open Full text never turns the wall compact.
+    for (const card of c.querySelectorAll(".card")) {
+      card.style.viewTransitionName = "";
+      card.classList.remove("open-text");
+    }
     return c;
   };
   const grid = copy(wall);
@@ -1917,7 +1968,7 @@ function comfortableFits(extra, hero) {
   const tallest = cards.reduce((a, b) => (b.offsetHeight > (a?.offsetHeight ?? -1) ? b : a), null);
   for (let i = 0; i < extra && tallest; i++) grid.append(tallest.cloneNode(true));
   // Fractional heights round up: a wall 0.4 px over still scrolls.
-  const fits = Math.ceil(probe.getBoundingClientRect().height) <= innerHeight;
+  const fits = Math.ceil(probe.getBoundingClientRect().height) <= innerHeight && !(hero === "tall" && leavesHole(grid));
   probe.remove();
   return fits;
 }
@@ -1934,10 +1985,10 @@ function showDensity() {
   if (away && want === "auto") return;
   if (away) shown = want;
   else {
-    // Density as ever, on the short hero (a figure's height). Then the hero (#388) stands tall
-    // when the comfortable wall still fits so; neither reads the hero on screen, so one call
-    // decides what the next would. The tall rules apply from a 500 px wall (its content box, as
-    // the container query measures it): no probe below.
+    // Density as ever, on the short hero. Then the hero (#388) stands tall (wall.css: 350 px
+    // wide, across two columns where there are two) when the comfortable wall still fits so and
+    // his two columns leave no cell empty; neither reads the hero on screen, so one call decides
+    // what the next would. Under a 500 px wall (its content box) he stays short: no probe.
     shown = resolveDensity(want, shown, (extra) => comfortableFits(extra, "short"));
     const style = getComputedStyle(wall);
     const inner = probeWidth() - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);

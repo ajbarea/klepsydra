@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { contrast, inkOn, markerWidth, mix, readableOn, MARKER_PX, MARKER_WIDE_PX } from "./fleet/contrast.js";
-import { BAND, BUTTON_BGS } from "./fleet/model.js";
+import { BAND, BUTTON_BGS, identity } from "./fleet/model.js";
 const PLATE_BG = BAND.plate;
 
 const cast = JSON.parse(readFileSync(new URL("./fleet/themes/kourai.json", import.meta.url), "utf8"));
@@ -66,7 +66,7 @@ test("every character has its accent, and nothing else is in an entry", () => {
   for (const c of Object.values(cast.characters)) {
     assert.match(c.accent, /^#[0-9A-Fa-f]{6}$/, `${c.name} accent`);
     assert.equal(c.accent, CANON[c.face] ?? ADDED[c.face], `${c.name} accent`);
-    assert.deepEqual(Object.keys(c).filter((k) => k !== "idle").sort(), ["accent", "epithet", "face", "gender", "head", "motif", "name"]);
+    assert.deepEqual(Object.keys(c).filter((k) => k !== "idle").sort(), ["accent", "epithet", "face", "gender", "head", "motif", "name", "stand"]);
   }
 });
 
@@ -182,4 +182,32 @@ test("every character has its figure and full portrait, and every face file has 
     }
   }
   for (const file of readdirSync(new URL("kourai/", faces))) assert.ok(licenses[`kourai/${file}`], `kourai/${file} licence`);
+});
+
+test("#388: every character stands whole on a full card: its stand's two files, at the column's 2x and 1x width and its stand's aspect", () => {
+  const css = readFileSync(new URL("./fleet/wall.css", import.meta.url), "utf8");
+  const column = Number(css.match(/\n {2}--stand-w: (\d+)px;/)[1]);
+  const canvas = (path) => {
+    const webp = readFileSync(new URL(`./${path}`, import.meta.url));
+    assert.ok(webp.toString("latin1", 12, 16) === "VP8X" && (webp[20] & 0x10) !== 0, `${path}: with alpha`);
+    return [24, 27].map((at) => 1 + webp.readUIntLE(at, 3));
+  };
+  for (const [voice, c] of Object.entries(cast.characters)) {
+    const { figure, loop } = identity({ session_id: `stand-${voice}`, voice }, cast);
+    assert.ok(figure?.stand, `${c.name}: a stand [aspect, head x, head y]`);
+    if (loop) {
+      assert.equal(figure.stand.src, loop.poster, `${c.name}: a loop character stands as its loop's first frame`);
+      continue;
+    }
+    for (const [file, scale] of [[figure.stand.src, 2], [figure.stand.src1x, 1]]) {
+      const [w, h] = canvas(file);
+      assert.equal(w, column * scale, `${file}: ${scale}x the ${column} px column`);
+      assert.ok(Math.abs(w / h - figure.stand.aspect) < 0.005, `${file}: ${w} x ${h} is the stand's aspect ${figure.stand.aspect}`);
+    }
+  }
+  // And no stand file without its character: it would never show.
+  const named = new Set(Object.values(cast.characters).map((c) => c.face));
+  for (const file of readdirSync(new URL("./fleet/faces/kourai/", import.meta.url)).filter((f) => /-stand(-1x)?\.webp$/.test(f))) {
+    assert.ok(named.has(file.replace(/-stand(-1x)?\.webp$/, "")), `${file} has a character`);
+  }
 });

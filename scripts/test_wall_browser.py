@@ -1074,12 +1074,12 @@ def waves_move_again_once_shown(wall):
 
 
 def hero_takes_the_room(wall):
-    """#388 (AJ, 12-03): Heph stands as the card's hero, head to hips, as tall
-    as the wall has room for: tall (304 px) with four cards at 1920x1080, and
-    at a figure's height (172 px) with eight cards all asking (the tallest) at
-    1920x1000, where the wall stays comfortable with no scroll. The nameplate
-    starts past his art."""
-    for height, cards, body, hero, tall in ((1080, 4, None, "tall", 304), (1000, 8, busy(8), "short", 172)):
+    """#388 (AJ, 12-04): Heph stands whole, as big as the wall has room for:
+    tall (350 px wide, 362 tall, his card across two columns) with four cards at
+    1920x1080, and in the cast's 220 px column (228 tall) with eight cards all
+    asking (the tallest) at 1920x1000, where the wall stays comfortable with no
+    scroll. The nameplate starts past his art."""
+    for height, cards, body, hero, tall in ((1080, 4, None, "tall", 362), (1000, 8, busy(8), "short", 228)):
         page = wall.open(1920, height, cards, body)
         pick(page, ".density label:has([value=auto])")
         page.wait_for_timeout(SETTLE_MS)
@@ -1158,11 +1158,28 @@ FRAMES = """() => { const w = document.getElementById('wall'); window.__frames =
 WALL_STATE = "(() => { const w = document.getElementById('wall'); return `${w.dataset.density}/${w.dataset.hero}`; })()"
 
 
+def short_height(wall):
+    """The first 1920-wide height, in 10 px steps from 900, where the demo's 4 cards in layout B
+    stand comfortable with the hero short (wider, he stands tall)."""
+    page = wall.open(1920, 900, 4, query="&layout=B")
+    pick(page, ".density label:has([value=auto])")
+    try:
+        for height in range(900, 1100, 10):
+            if wall.resize(page, 1920, height) and page.evaluate(WALL_STATE) == "comfortable/short":
+                return height
+        raise AssertionError("no height from 900 to 1100 stands the hero short and the wall comfortable")
+    finally:
+        page.close()
+
+
 def resized_away(wall):
     """#388: a window resized while Needs you or Today hides the wall comes
     back deciding before its first frame: every frame after the click is what
-    a fresh load at the new size shows, hero and density."""
-    for view, frm, to in (("needs", 1000, 1100), ("needs", 1100, 1000), ("needs", 1100, 600), ("needs", 600, 1100), ("day", 1000, 1100)):
+    a fresh load at the new size shows, hero and density. The hero's two
+    columns cost little height, so the comfortable short wall holds in a band
+    a few rows of pixels tall: found here, not typed."""
+    short = short_height(wall)
+    for view, frm, to in (("needs", short, 1100), ("needs", 1100, short), ("needs", 1100, 600), ("needs", 600, 1100), ("day", short, 1100)):
         fresh = wall.open(1920, to, 4, query="&layout=B")
         pick(fresh, ".density label:has([value=auto])")
         fresh.wait_for_timeout(SETTLE_MS)
@@ -1204,11 +1221,12 @@ def density_picked_in_room(wall):
 
 def hero_loop_by_size(wall):
     """#388: the hero's loop is the copy for the size it is drawn at, in device
-    pixels: the 1x copy (304 px tall) up to 1.25x its height, the 2x past it.
-    At 1x and 1.25x both heroes play the 1x copy; at 1.5x the short hero
-    (258 px) does too and the tall one (456 px) plays the 2x."""
+    pixels: the 1x copy (292 px tall) up to 1.25x its height, the 2x past it.
+    At 1x both stands play the 1x copy (the tall one, 362 px, stretched to its
+    edge); at 1.25x (285 px) and 1.5x (342 px) the short stand does too, and the
+    tall one (453 and 543 px) plays the 2x."""
     for scale, height, cards, body, want in ((1, 1080, 4, None, "-idle-1x.webm"), (1, 1000, 8, busy(8), "-idle-1x.webm"),
-                                             (1.25, 1080, 4, None, "-idle-1x.webm"),
+                                             (1.25, 1080, 4, None, "-idle.webm"), (1.25, 1000, 8, busy(8), "-idle-1x.webm"),
                                              (1.5, 1080, 4, None, "-idle.webm"), (1.5, 1000, 8, busy(8), "-idle-1x.webm")):
         page = wall.open(1920, height, cards, body, scale=scale)
         pick(page, ".density label:has([value=auto])")
@@ -1239,7 +1257,7 @@ def hero_arrives_scaled(wall):
         pass
     got = page.evaluate("""() => { const v = document.querySelector('.card.has-loop video.loop');
       return { hero: document.getElementById('wall').dataset.hero, src: v.querySelector('source')?.getAttribute('src') ?? '', px: v.dataset.px, paused: v.paused }; }""")
-    wall.check(got["hero"] == "tall" and got["src"].endswith("-idle.webm") and got["px"] == "456" and not got["paused"],
+    wall.check(got["hero"] == "tall" and got["src"].endswith("-idle.webm") and got["px"] == "543" and not got["paused"],
                "Heph arriving at 1.5x as the tall hero plays the 2x copy", got)
     page.close()
 
@@ -1382,6 +1400,68 @@ def idle_loop_beside(wall):
         page.close()
 
 
+HOLES = """() => { const w = document.getElementById('wall'); const cols = getComputedStyle(w).gridTemplateColumns.split(' ').length;
+  // Empty cells before each lane's last row: every row but the last takes every column.
+  const lanes = [[]]; for (const el of w.children) { if (el.classList.contains('card')) lanes.at(-1).push(el); else if (lanes.at(-1).length) lanes.push([]); }
+  let holes = 0;
+  for (const lane of lanes) { const rows = new Map();
+    for (const e of lane) { const t = Math.round(e.getBoundingClientRect().top); rows.set(t, (rows.get(t) ?? 0) + (getComputedStyle(e).gridColumnStart === 'span 2' ? 2 : 1)); }
+    holes += [...rows.entries()].sort((x, y) => x[0] - y[0]).slice(0, -1).reduce((n, [, k]) => n + cols - k, 0); }
+  const heroes = [...w.querySelectorAll(':scope > .card.has-loop')];
+  return { hero: w.dataset.hero, cols, holes, heroes: heroes.length, index: heroes.map((c) => { let i = 0; for (let e = c.previousElementSibling; e && e.classList.contains('card'); e = e.previousElementSibling) i++; return i; }), spans: heroes.map((c) => getComputedStyle(c).gridColumnStart) }; }"""
+
+
+def hero_fixture(at, heroes=1):
+    """The demo with Heph working at `at` in the working lane, and with heroes=2 a second
+    working Heph (an orchestrator on another account) right after him."""
+    demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    sessions = [dict(s) for s in demo["sessions"]]
+    heph = next(s for s in sessions if s["voice"] == "am_michael")
+    heph.update(status="working", reason=None)
+    for key in ("ask", "tool"):
+        heph.pop(key, None)
+    sessions.remove(heph)
+    working = [i for i, s in enumerate(sessions) if s["status"] == "working"]
+    where = working[at] if at < len(working) else len(sessions)
+    sessions.insert(where, heph)
+    if heroes == 2:
+        sessions.insert(where + 1, {**heph, "session_id": heph["session_id"] + "-2"})
+    return json.dumps({**demo, "sessions": sessions})
+
+
+def hero_leaves_no_hole(wall):
+    """#388: the tall hero spans two columns, so he stands tall only where that
+    leaves no cell empty. Fourth in a lane of four columns he would wrap to the
+    next row and leave the fourth cell bare: he stays short, beside the third
+    card. Second in it, he stands tall across the second and third columns. And
+    over two, three and four columns, Heph first to fourth in his lane, alone or
+    with a second Heph after him, no lane is ever left with an empty cell."""
+    for at, want in ((3, "short"), (1, "tall")):
+        page = wall.open(1920, 2400, 8, hero_fixture(at), query="&layout=D")
+        pick(page, ".density label:has([value=auto])")
+        page.wait_for_timeout(SETTLE_MS)
+        got = page.evaluate(HOLES)
+        wall.check(got["hero"] == want and got["cols"] == 4 and got["holes"] == 0 and got["index"] == [at],
+                   f"Heph {'fourth' if at == 3 else 'second'} in a lane of four columns stands {want}, no cell left empty", got)
+        page.close()
+    # Layout D puts Working first, layout B (the default) after Blocked and Errors: a check that
+    # looked at the first lane only would pass D and fail B.
+    bad, tall = [], 0
+    for layout in ("D", "B"):
+        for width, cols in ((1000, 2), (1400, 3), (1920, 4)):
+            for heroes in (1, 2):
+                for at in range(4):
+                    page = wall.open(width, 2400, 9, hero_fixture(at, heroes), query=f"&layout={layout}")
+                    pick(page, ".density label:has([value=auto])")
+                    page.wait_for_timeout(SETTLE_MS)
+                    got = page.evaluate(HOLES)
+                    tall += got["hero"] == "tall"
+                    if got["holes"] or got["cols"] != cols or got["heroes"] != heroes:
+                        bad.append((layout, width, heroes, at, got))
+                    page.close()
+    wall.check(not bad and tall > 0, f"no empty cell in layouts D and B over 2 to 4 columns, Heph at each place, one or two of him ({tall} of 48 tall)", bad)
+
+
 def idle_loop(wall):
     """#388: Hephaestus's card plays his idle loop, muted, a cut-out standing
     where his figure does: over the card's top edge and past its left
@@ -1399,10 +1479,10 @@ def idle_loop(wall):
     wall.check(others == 7, "every other character keeps its still figure", others)
     wall.check(not h["paused"] and h["muted"] and h["loop"] and h["src"] == "hephaestus-idle-1x.webm" and h["poster"] == "hephaestus-idle.webp"
                and not h["autoplay"] and h["preload"] == "none" and not h["figure"], "it plays muted and looping in the figure's place, started by play(), never autoplay", h)
-    wall.check(h["over"] >= 50 and 10 <= h["past"] <= 16 and abs(h["vid"][0] / h["vid"][1] - 432 / 608) < 0.01 and h["vid"][1] >= 172,
-               "the hero rises over the card's top edge and leans past its left border within the gap between columns, at the loop's own aspect", [h["over"], h["past"], h["vid"]])
-    cast = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["idle"]
-    want = [cast[0] * h["vid"][0], cast[1] * h["vid"][1]]
+    stand = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["stand"]
+    wall.check(h["over"] >= 50 and 8 <= h["past"] <= 16 and abs(h["vid"][0] / h["vid"][1] - stand[0]) < 0.01 and h["vid"][1] >= 172,
+               "he stands over the card's top edge and past its left border within the gap between columns, at his stand's aspect", [h["over"], h["past"], h["vid"]])
+    want = [stand[1] * h["vid"][0], stand[2] * h["vid"][1]]  # the waves ride the stand's head
     # Within the band's 2 px rule, as a still figure's waves are.
     wall.check(all(abs(a - b) <= 2.5 for a, b in zip(h["head"], want)), "the speaking waves sit on his head in the loop", [h["head"], want])
     # No box: a clear corner of the loop, over the wall above the card, is the wall's own colour.
@@ -1501,10 +1581,10 @@ def idle_loop(wall):
     src2x = page.evaluate(LOOPS)[0]["src"]
     wall.check(src2x == "hephaestus-idle.webm", "a 2x display plays the 2x copy, a 1x one the 1x copy", src2x)
     page.close()
-    # A wall under 500 px (one column): the pill would come over the art, so the still figure stands, its
-    # waves on the figure's head and the lane's name in its place; wider, the loop, the nameplate reading over it.
-    figure_head = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["head"]
-    for width, loop in ((440, False), (600, True)):
+    # One column, under 500 px and wider: he stands whole there too, the lane's name past him, the
+    # waves on his head, the nameplate reading over his smoke and the pill clear of him.
+    stand = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["stand"]
+    for width in (440, 600):
         page = wall.browser.new_page(viewport={"width": width, "height": 2400})  # his card wholly on screen
         page.add_init_script("try { localStorage.setItem('klepsydra.needs.layout', 'D'); } catch {}")
         page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=4")
@@ -1514,17 +1594,15 @@ def idle_loop(wall):
         n = page.evaluate(LOOPS)[0]
         geo = page.evaluate("""() => { const card = document.querySelector('.card.has-loop'); const top = card.getBoundingClientRect().top;
           const head = [...document.querySelectorAll('.lane-head')].find((h) => { const b = h.getBoundingClientRect().bottom; return b <= top + 1 && b > top - 120; });
-          const f = card.querySelector('.look').getBoundingClientRect(); const p = card.querySelector('.portrait').getBoundingClientRect();
-          return { pad: head && getComputedStyle(head).paddingLeft, face: [p.left + p.width / 2 - f.left, p.top + p.height / 2 - f.top], fig: f.width }; }""")
-        if loop:
-            wall.check(n["shown"] and not n["figure"] and not n["paused"] and geo["pad"] == "172px", f"{width} px: the loop plays, the lane's name past it", [n, geo])
-            page.wait_for_function("document.querySelector('video.loop').readyState >= 2")
-            text_reads(wall, page, lane=True)
-        else:
-            want = [figure_head[0] * geo["fig"], figure_head[1] * geo["fig"]]
-            wall.check(not n["shown"] and n["figure"] and n["paused"] and n["t"] == 0 and geo["pad"] == "0px"
-                       and all(abs(a - b) <= 2.5 for a, b in zip(geo["face"], want)),
-                       f"{width} px: the still figure, the loop at rest, the waves on the figure's head, the lane's name in its place", [n, geo, want])
+          const look = card.querySelector('.look').getBoundingClientRect(); const v = card.querySelector('video.loop').getBoundingClientRect();
+          const p = card.querySelector('.portrait').getBoundingClientRect();
+          return { pad: head && parseFloat(getComputedStyle(head).paddingLeft), inCard: look.width, face: [p.left + p.width / 2 - v.left, p.top + p.height / 2 - v.top], vid: [v.width, v.height] }; }""")
+        want = [stand[1] * geo["vid"][0], stand[2] * geo["vid"][1]]
+        wall.check(n["shown"] and not n["figure"] and not n["paused"] and abs(geo["pad"] - geo["inCard"] - 8) < 0.5
+                   and all(abs(a - b) <= 2.5 for a, b in zip(geo["face"], want)),
+                   f"{width} px: the loop plays whole, the lane's name past it, the waves on his head", [n, geo, want])
+        page.wait_for_function("document.querySelector('video.loop').readyState >= 2")
+        text_reads(wall, page, lane=True)
         page.close()
     # Compact: the round portrait, the loop at rest.
     page = wall.open(1920, 1000, 16)
@@ -1627,6 +1705,8 @@ ASKS = """() => [...document.querySelectorAll('.card .ask')].filter((a) => !a.hi
   return {
     keep: keep.textContent,
     keepWhole: keep.scrollWidth <= keep.clientWidth,
+    // Wrapped, the name breaks only after its own "_", "-" or ".": each piece between them on one line.
+    piecesWhole: [...keep.childNodes].filter((n) => n.nodeType === 3).every((t) => { const r = document.createRange(); r.selectNodeContents(t); return new Set([...r.getClientRects()].map((q) => Math.round(q.top))).size <= 1; }),
     leadCut: lead.scrollWidth > lead.clientWidth,
     // An ellipsis draws only on a block box: a flex or inline lead clips mid-letter instead.
     ellipsis: [lead, keep].every((e) => getComputedStyle(e).textOverflow === 'ellipsis' && getComputedStyle(e).display === 'block'),
@@ -1642,7 +1722,11 @@ def ask_keeps_the_tool_name(wall):
     """An MCP ask cut short loses its middle, not the tool's own name: at 1920
     and 945, in either density, each asking card's lead takes the ellipsis and
     browser_run_code_unsafe shows whole after it, inside the card; the title
-    and the line's text hold all of it. The desktop wall has no Full text."""
+    and the line's text hold all of it. The desktop wall has no Full text.
+    Comfortable, beside a figure, real tools' names of 23 to 31 characters stay
+    whole (wrapping after their own "_", "-" or ".") at the narrowest card of
+    every column count too: one column at 420 and 470, and the windows where a
+    second, third and fourth column start (912, 1348, 1784)."""
     for width, cards in ((1920, 8), (945, 4)):
         for density in ("comfortable", "compact"):
             page = wall.open(width, 1000, cards, busy(cards))
@@ -1655,19 +1739,39 @@ def ask_keeps_the_tool_name(wall):
             )
             wall.check(ok, f"an MCP ask keeps its tool's name, {density} at {width}", asks)
             page.close()
+    names = {
+        "browser_run_code_unsafe": "mcp__plugin_playwright_playwright__browser_run_code_unsafe",
+        "browser_console_messages": "mcp__plugin_playwright_playwright__browser_console_messages",
+        "apply_sensitive_thread_label": "mcp__claude_ai_Gmail__apply_sensitive_thread_label",
+        "get-create-design-async-job": "mcp__claude_ai_Canva__get-create-design-async-job",
+        "weave_get_model_run_output.v2": "mcp__claude_ai_Figma__weave_get_model_run_output.v2",
+    }
+    bad = []
+    for width, cards in ((420, 4), (470, 4), (912, 4), (945, 4), (1348, 6), (1784, 8), (1920, 8)):
+        for keep, tool in names.items():
+            page = wall.open(width, 1000, cards, busy(cards, reason=f"approve {tool}"))
+            pick(page, ".density label:has([value=comfortable])")
+            page.wait_for_timeout(SETTLE_MS)
+            asks = page.evaluate(ASKS)
+            if len(asks) != cards or not all(a["keep"] == keep and a["keepWhole"] and a["piecesWhole"] and a["inside"] and a["whole"] and a["leadCut"] for a in asks):
+                bad.append((width, keep, [a for a in asks if not (a["keepWhole"] and a["piecesWhole"] and a["inside"])][:1]))
+            page.close()
+    wall.check(not bad, "beside a figure, each real tool's name stays whole at the narrowest card of every column count", bad)
 
 
 def long_tool_stays_in_card(wall):
     """A needs-you line whose tool name alone is wider than the card stays
-    inside it at either density: the name is cut too, and the lead keeps four
-    characters before its ellipsis."""
+    inside it at either density. Compact, the name is cut too, and the lead
+    keeps four characters before its ellipsis; comfortable, beside a figure, the
+    name wraps whole after its own underscores, inside the card."""
     reason = "approve mcp__claude_ai_Gmail__apply_sensitive_message_label_and_then_some_more_words_without_breaks"
     for density in ("comfortable", "compact"):
         page = wall.open(945, 1000, 4, busy(4, reason=reason))
         pick(page, f".density label:has([value={density}])")
         page.wait_for_timeout(SETTLE_MS)
         asks = page.evaluate(ASKS)
-        ok = len(asks) == 4 and all(a["inside"] and not a["keepWhole"] and a["leadCut"] and a["ellipsis"] and a["leadWidth"] >= 20 for a in asks)
+        name = (lambda a: a["keepWhole"]) if density == "comfortable" else (lambda a: not a["keepWhole"] and a["leadWidth"] >= 20)
+        ok = len(asks) == 4 and all(a["inside"] and name(a) and a["leadCut"] and a["ellipsis"] for a in asks)
         wall.check(ok, f"a long tool name stays in its {density} card", asks)
         page.close()
 
@@ -1821,7 +1925,19 @@ def comfortable_fits(wall):
     (4x2) with no vertical scrollbar, the demo as it is and with every card
     full, all asking or all in error; Auto stays comfortable there. Each figure breaks
     the card's top edge cleanly: above it, yet clear of the bar and the row
-    above. Open terminal is 24 to 28 px tall."""
+    above. Open terminal is 24 to 28 px tall. Beside a figure a real tool's
+    name too long for one line wraps whole (#388), a line taller: four such asks
+    in split mode may not fit comfortable, and then Auto goes compact rather
+    than leave the comfortable wall scrolling."""
+    long = "approve mcp__claude_ai_Gmail__apply_sensitive_message_label"
+    for width, height, cards in ((945, 1000, 4), (958, 1000, 4)):
+        page = wall.open(width, height, cards, busy(cards, reason=long))
+        pick(page, ".density label:has([value=auto])")
+        page.wait_for_timeout(SETTLE_MS)
+        got = page.evaluate(STATE)
+        wall.check(got["density"] == "compact" or not got["scrolls"],
+                   f"{cards} cards asking for a long tool at {width}x{height}: Auto never leaves comfortable scrolling", got)
+        page.close()
     for width, height, cards, columns in COMFORTABLE_FIT:
         for fleet, body in (("demo", None), ("asking", busy(cards)), ("error", busy(cards, "error"))):
             for density in ("comfortable", "auto"):
@@ -6502,6 +6618,7 @@ def main() -> int:
             portrait_dialog,
             idle_loop,
             idle_loop_beside,
+            hero_leaves_no_hole,
             waves_move_again_once_shown,
             portrait_moves,
             hero_comes_back_from_compact,
