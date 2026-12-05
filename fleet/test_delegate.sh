@@ -316,6 +316,7 @@ check "snapshot: repo absolute path is rewritten to repo-relative" "$(cat "$STUB
 # #776: every spelling bash expands to the repo root is rewritten (through a
 # link, from ~, $HOME, ${HOME}); bash's own expansion of each is the oracle.
 ln -s "$repo" "$HOME/r"
+# shellcheck disable=SC2088 # literal ~ spellings: bash expands each below as the oracle
 for spelled in "~/r" "\$HOME/r" "\${HOME}/r" "$HOME/r" "$repo"; do
   echo "Read $spelled/src/a.py and summarise." >"$work/task_spell.md"
   out=$(dl --engine agy --kind research --dir "$HOME/r" "$work/task_spell.md")
@@ -323,6 +324,7 @@ for spelled in "~/r" "\$HOME/r" "\${HOME}/r" "$HOME/r" "$repo"; do
   # The call's own status first: a refused call leaves the last run's task in the stub.
   check "#776: $spelled/src/a.py is rewritten to src/a.py" "$(field "$out" status) $(cat "$STUB_DIR/$(last)/task")" "ok Read src/a.py and summarise."
 done
+# shellcheck disable=SC2088 # literal ~ spellings: bash expands each below as the oracle
 for spelled in "~/elsewhere" "\$HOME/elsewhere" "\${HOME}/elsewhere"; do
   echo "Read $spelled/x.md" >"$work/task_spell.md"
   msg=$(bash "$delegate" --engine agy --kind research --dir "$HOME/r" "$work/task_spell.md" 2>&1 >/dev/null)

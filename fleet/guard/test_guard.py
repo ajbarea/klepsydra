@@ -744,6 +744,8 @@ REFUSED += [
     ("echo x > fleet/cap.sh``", "ajsoftworks/klepsydra", "protected"),  # a substitution that prints nothing
     ("cd nope; cd -; rm -rf fleet", WT, "protected"),  # a failed cd sets no OLDPWD: an earlier call's
     ("cd ~/zzk && cd nope && cd /tmp\necho x > ../fleet/x.txt", "ajsoftworks/other", "protected"),  # the chain may stop at ~/zzk
+    ("false && cd /tmp; cd -; rm -rf fleet", WT, "protected"),  # a cd after && may not run: OLDPWD may be an earlier call's
+    ("cd \"$X\" && python3 -c \"open('../x.txt','w')\"", "ajsoftworks/other", "protected"),  # no .. climbs out of a run-time folder
     # #787 review 2: one reading of OLDPWD for every spelling; pushd -n moves nothing;
     # a cd behind builtin, command or time, in eval or a function body; lost variables.
     ("popd 2>/dev/null; echo x > ~-/fleet/a1.txt", WT, "protected"),

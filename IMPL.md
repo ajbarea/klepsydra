@@ -10,7 +10,10 @@ own shell's folders (r3 had every folder). Narrowed, not patched: ~ is always th
 9 rows red on 5a2af11, 4 mutants. Deferred (main misses too): HOME=X; ... ~/path follows the real
 home only; HOME=$PWD. Verify round 2: safety clean; one over-refusal from r4 (a body/trap
 after the checkout was left still refused): bodies now judged from their definition on (trail)
-plus where shells end; loop defs from the start. Awaits verify round 3 (last allowed).
+plus where shells end; loop defs from the start. Verify round 3 on ed05725: CLEAN.
+CI fix (no guard logic): shellcheck SC1087/SC2088/SC2016 in delegate.sh and test_delegate.sh (braces;
+literal ~/$HOME spellings get targeted disables); two mutants that only random cases killed got rows
+(a cd after && may not run; inline code's .. from a run-time folder).
 Done: shellpath.py (lexer, keep(), walk with per-scope OLDPWD/stack/env, && chain memory, loop and
 function bodies, links, HOME/OLDPWD the command sets, oldpwd/maybe/anywhere exports, locate());
 main's outright refusal of a return before any cd restored; guard: inline code from its shell's
@@ -18,7 +21,7 @@ folder, options no paths, redirects in the shell's folder, writes under an unkno
 however spelled, refusal cwd/path + fleet.guard.refused log; fast path widened; delegate root
 spellings incl. the caller's --dir; install copies shellpath.py (docs, doctor). Tests:
 test_paths.py (table 4481 + generated, entry superset), ~70 new mutants.
-Next: verify round 3; merge if clean, else stop and report; needs-you install line (the
+Next: green CI, merge; needs-you install line (the
 fleet-briefing recipe must copy shellpath.py: review/fleet-guard-root-install.md); delete
 friction.md's 12-05 athena HEPH line.
 Verify: python3 -I fleet/guard/test_paths.py 99999 SEED (GUARD_PATHS_GENERATED=3000);
