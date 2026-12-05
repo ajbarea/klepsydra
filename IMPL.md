@@ -3,14 +3,14 @@
 ## In flight: feat/388-card-overflow (#388 fourth slice + cast; PR #790)
 Slice: every Kourai character stands whole on a full comfortable card (theme key `stand`
 [aspect, hx, hy]; <face>-stand.webp 440 w / -stand-1x.webp 220 w from cut-portraits.py), over the
-card's top (52 px) and left (12 px) edges, text past it (--stand-w 220; one column
+card's top (52 px) and left (10 px past the padding edge) edges, text past it (--stand-w 220; one column
 min(220px, 100cqi - 200px)). Heph's loop at AJ's 350 framing (key.py LIT arg, compose.py; copies
 564x584 / 282x292). Tall = his card spans two columns at 350 px, refused where it leaves a hole
 (wall.js leavesHole). Crew marks moved to the epithet's end; needs-you line wraps the tool name.
 Done: code, JS 703, browser cases (hero_*, idle_loop*, band_clear, fit, narrow, ask) green;
-review r1 (1 Should-fix fixed), r2 running; live check in the built app OK (loop plays at 1920
+review r1-r3 findings fixed (hole check counts every lane's cells; needs-you padding 8 px; sweep in layouts B and D), r4 next; live check in the built app OK (loop plays at 1920
 tall 350x362, 944 short 220x228, 404 min 133x138).
-Next: A/B numbers + 16-character shots (C:\Users\ajbar\klepsydra-perf\idle388-overflow: all.sh,
+Done too: A/B in the PR body, shots in fleet-briefing/shots/2026-12-04. Next: review to clean, merge, install, final live shot from the installed exe. Harness: (C:\Users\ajbar\klepsydra-perf\idle388-overflow: all.sh,
 ab.sh, live.ps1, beat.py; the test copy's wall must be topmost or AJ's wall covers it and the loop
 rests), shots into fleet-briefing/shots/2026-12-05 + README lines, PR body perf table, review to
 clean, merge, install (KLEPSYDRA_STAGE=klepsydra-build-idle388 bash scripts/build-windows.sh,
