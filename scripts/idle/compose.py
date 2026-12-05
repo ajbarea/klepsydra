@@ -67,7 +67,10 @@ def ember_layer(f):
         x = s["x0"] + s["vx"] * age
         y = BY + s["y0"] + s["vy"] * age + 0.5 * 0.8 * K * age * age
         back = max(age - 1.6, 0)
-        tail = (s["x0"] + s["vx"] * back, BY + s["y0"] + s["vy"] * back + 0.4 * K * back**2)
+        tail = (
+            s["x0"] + s["vx"] * back,
+            BY + s["y0"] + s["vy"] * back + 0.4 * K * back**2,
+        )
         pts.append((x, y, s["r"], (1 - t) ** 1.5, 1.0, tail))
     img = Image.new("RGBA", (W, H))
     glow = Image.new("RGBA", (W, H))
@@ -128,12 +131,18 @@ xx = np.arange(W, dtype=np.float32)[None, :]
 # The frame's cut edges fade to nothing: the anvil at the right, his knees and the forge at the
 # foot (the card's foot may fall below it), and a sliver at the left. The top is open backdrop.
 EDGE_FADE = {"left": 8, "right": 28, "foot": 72}
-clear = np.clip(xx / EDGE_FADE["left"], 0, 1) * np.clip((W - 1 - xx) / EDGE_FADE["right"], 0, 1)
+clear = np.clip(xx / EDGE_FADE["left"], 0, 1) * np.clip(
+    (W - 1 - xx) / EDGE_FADE["right"], 0, 1
+)
 clear = clear * np.clip((H - 1 - yy) / EDGE_FADE["foot"], 0, 1) ** 1.4
 for name in SIZES:
     (DST / name).mkdir(parents=True, exist_ok=True)
 for i in range(N):
-    src = Image.open(SRC / f"{(START + i) % N + 1:03d}.png").convert("RGBA").crop((X0, Y0, X1, Y1))
+    src = (
+        Image.open(SRC / f"{(START + i) % N + 1:03d}.png")
+        .convert("RGBA")
+        .crop((X0, Y0, X1, Y1))
+    )
     frame = np.asarray(Image.alpha_composite(src, ember_layer(i))).astype(np.float32)
     frame[..., 3] *= clear
     frame = Image.fromarray(frame.round().astype(np.uint8), "RGBA")

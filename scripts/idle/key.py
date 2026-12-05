@@ -68,6 +68,8 @@ lit = pathlib.Path(sys.argv[3]) if len(sys.argv) > 3 else None
 for f in sorted(src.glob("*.png")):
     out = key(np.asarray(Image.open(f).convert("RGB")).astype(np.float32))
     if lit:
-        out = relight(out, np.asarray(Image.open(lit / f.name).convert("RGB")).astype(np.float32))
+        out = relight(
+            out, np.asarray(Image.open(lit / f.name).convert("RGB")).astype(np.float32)
+        )
     Image.fromarray(out, "RGBA").save(dst / f.name)
 print("ok")
