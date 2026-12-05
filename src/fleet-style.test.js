@@ -474,7 +474,7 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   const vars = block('.wall:not([data-density="compact"]) > *');
   // Over the top edge 8 px short of the row gap above, past the left border 4 px short of the gap between columns.
   assert.equal(px(vars, "--stand-over") + 8, px(css, "--fig-over"), "8 px clear of the row above");
-  assert.equal(px(vars, "--stand-out") + 4, px(css, "--space-7"), "4 px clear of the next card (--card-gap is --space-7)");
+  assert.equal(px(vars, "--stand-out") + 2 + 4, px(css, "--space-7"), "past a 2 px border, 4 px clear of the next card (--card-gap is --space-7)");
   assert.match(css, /--card-gap: var\(--space-7\);/);
   // The art: the figure or the loop, in the stand's box, a target for nothing.
   const art = block(`${FULL} :is(.figure, video.loop)`);

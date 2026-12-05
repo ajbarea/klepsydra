@@ -745,7 +745,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
    (idle.js plays only a loop on screen). */
 .wall:not([data-density="compact"]) > * {
   --stand-w: 220px; /* the column: a 437 px card (two columns at 946) keeps 203 px for its text */
-  --stand-out: 12px; /* 4 px clear of the next card */
+  --stand-out: 10px; /* past a 2 px border, 4 px clear of the next card (and of its needs-you ring) */
   --stand-over: 52px; /* 8 px clear of the row above */
   --stand-in: calc(var(--stand-w) - var(--stand-out));
   --stand-h: calc(var(--stand-w) / var(--stand-a, 1));

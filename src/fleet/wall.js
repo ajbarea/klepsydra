@@ -1904,14 +1904,28 @@ let cardOf = new Map(); // the last painted card by id, to redraw rings for a ne
 const probeWidth = () => innerWidth - edge.dockedWidth();
 
 // A tall hero spans two columns: landing in his row's last column, he wraps to the next row and
-// leaves that cell empty, mid-lane. The card before him then ends a row with room for another.
+// leaves that cell empty, mid-lane. Counted, not foreseen: in each lane (the cards between two
+// other children), every row but the last must take every column, whichever cards span.
 function leavesHole(grid) {
-  const hero = grid.querySelector(":scope > .card.has-loop.has-stand:not(.tone-done, .dim)");
-  const before = hero?.previousElementSibling;
-  if (!before?.classList.contains("card")) return false;
-  const [h, b, g] = [hero, before, grid].map((el) => el.getBoundingClientRect());
-  const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
-  return h.top > b.top + 1 && b.right + gap + b.width <= g.right - parseFloat(getComputedStyle(grid).paddingRight) + 1;
+  const cols = getComputedStyle(grid).gridTemplateColumns.split(" ").length;
+  let lane = [];
+  const holed = () => {
+    const rows = new Map();
+    for (const card of lane) {
+      const top = Math.round(card.getBoundingClientRect().top);
+      rows.set(top, (rows.get(top) ?? 0) + (getComputedStyle(card).gridColumnStart === "span 2" ? Math.min(2, cols) : 1));
+    }
+    const taken = [...rows.entries()].sort((x, y) => x[0] - y[0]).map(([, n]) => n);
+    return taken.slice(0, -1).some((n) => n < cols);
+  };
+  for (const el of grid.children) {
+    if (el.classList.contains("card")) lane.push(el);
+    else if (lane.length) {
+      if (holed()) return true;
+      lane = [];
+    }
+  }
+  return lane.length > 0 && holed();
 }
 
 function comfortableFits(extra, hero) {

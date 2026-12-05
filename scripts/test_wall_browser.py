@@ -1400,37 +1400,63 @@ def idle_loop_beside(wall):
         page.close()
 
 
+HOLES = """() => { const w = document.getElementById('wall'); const cols = getComputedStyle(w).gridTemplateColumns.split(' ').length;
+  // Empty cells before each lane's last row: every row but the last takes every column.
+  const lanes = [[]]; for (const el of w.children) { if (el.classList.contains('card')) lanes.at(-1).push(el); else if (lanes.at(-1).length) lanes.push([]); }
+  let holes = 0;
+  for (const lane of lanes) { const rows = new Map();
+    for (const e of lane) { const t = Math.round(e.getBoundingClientRect().top); rows.set(t, (rows.get(t) ?? 0) + (getComputedStyle(e).gridColumnStart === 'span 2' ? 2 : 1)); }
+    holes += [...rows.entries()].sort((x, y) => x[0] - y[0]).slice(0, -1).reduce((n, [, k]) => n + cols - k, 0); }
+  const heroes = [...w.querySelectorAll(':scope > .card.has-loop')];
+  return { hero: w.dataset.hero, cols, holes, heroes: heroes.length, index: heroes.map((c) => { let i = 0; for (let e = c.previousElementSibling; e && e.classList.contains('card'); e = e.previousElementSibling) i++; return i; }), spans: heroes.map((c) => getComputedStyle(c).gridColumnStart) }; }"""
+
+
+def hero_fixture(at, heroes=1):
+    """The demo with Heph working at `at` in the working lane, and with heroes=2 a second
+    working Heph (an orchestrator on another account) right after him."""
+    demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    sessions = [dict(s) for s in demo["sessions"]]
+    heph = next(s for s in sessions if s["voice"] == "am_michael")
+    heph.update(status="working", reason=None)
+    for key in ("ask", "tool"):
+        heph.pop(key, None)
+    sessions.remove(heph)
+    working = [i for i, s in enumerate(sessions) if s["status"] == "working"]
+    where = working[at] if at < len(working) else len(sessions)
+    sessions.insert(where, heph)
+    if heroes == 2:
+        sessions.insert(where + 1, {**heph, "session_id": heph["session_id"] + "-2"})
+    return json.dumps({**demo, "sessions": sessions})
+
+
 def hero_leaves_no_hole(wall):
     """#388: the tall hero spans two columns, so he stands tall only where that
     leaves no cell empty. Fourth in a lane of four columns he would wrap to the
     next row and leave the fourth cell bare: he stays short, beside the third
-    card. Second in it, he stands tall across the second and third columns."""
-    demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    card. Second in it, he stands tall across the second and third columns. And
+    over two, three and four columns, Heph first to fourth in his lane, alone or
+    with a second Heph after him, no lane is ever left with an empty cell."""
     for at, want in ((3, "short"), (1, "tall")):
-        sessions = [dict(s) for s in demo["sessions"]]
-        heph = next(s for s in sessions if s["voice"] == "am_michael")
-        heph.update(status="working", reason=None)
-        for key in ("ask", "tool"):
-            heph.pop(key, None)
-        sessions.remove(heph)
-        working = [i for i, s in enumerate(sessions) if s["status"] == "working"]
-        sessions.insert(working[at] if at < len(working) else len(sessions), heph)
-        page = wall.open(1920, 2400, 8, json.dumps({**demo, "sessions": sessions}), query="&layout=D")
+        page = wall.open(1920, 2400, 8, hero_fixture(at), query="&layout=D")
         pick(page, ".density label:has([value=auto])")
         page.wait_for_timeout(SETTLE_MS)
-        got = page.evaluate("""() => { const w = document.getElementById('wall'); const c = w.querySelector(':scope > .card.has-loop');
-          const cols = getComputedStyle(w).gridTemplateColumns.split(' ').length;
-          const lane = []; for (let el = c; el && el.classList.contains('card'); el = el.previousElementSibling) lane.unshift(el);
-          for (let el = c.nextElementSibling; el && el.classList.contains('card'); el = el.nextElementSibling) lane.push(el);
-          // Cells left empty before the lane's last card: rows times columns less the cells its cards take.
-          const rows = new Set(lane.map((e) => Math.round(e.getBoundingClientRect().top))).size;
-          const taken = lane.reduce((n, e) => n + (getComputedStyle(e).gridColumnStart === 'span 2' ? 2 : 1), 0);
-          const lastRow = lane.filter((e) => Math.round(e.getBoundingClientRect().top) === Math.max(...lane.map((x) => Math.round(x.getBoundingClientRect().top))));
-          const lastTaken = lastRow.reduce((n, e) => n + (getComputedStyle(e).gridColumnStart === 'span 2' ? 2 : 1), 0);
-          return { hero: w.dataset.hero, cols, index: lane.indexOf(c), holes: (rows - 1) * cols + lastTaken - taken, width: Math.round(c.getBoundingClientRect().width) }; }""")
-        wall.check(got["hero"] == want and got["cols"] == 4 and got["holes"] == 0 and got["index"] == at,
+        got = page.evaluate(HOLES)
+        wall.check(got["hero"] == want and got["cols"] == 4 and got["holes"] == 0 and got["index"] == [at],
                    f"Heph {'fourth' if at == 3 else 'second'} in a lane of four columns stands {want}, no cell left empty", got)
         page.close()
+    bad, tall = [], 0
+    for width, cols in ((1000, 2), (1400, 3), (1920, 4)):
+        for heroes in (1, 2):
+            for at in range(4):
+                page = wall.open(width, 2400, 9, hero_fixture(at, heroes), query="&layout=D")
+                pick(page, ".density label:has([value=auto])")
+                page.wait_for_timeout(SETTLE_MS)
+                got = page.evaluate(HOLES)
+                tall += got["hero"] == "tall"
+                if got["holes"] or got["cols"] != cols or got["heroes"] != heroes:
+                    bad.append((width, heroes, at, got))
+                page.close()
+    wall.check(not bad and tall > 0, f"no empty cell over 2 to 4 columns, Heph at each place, one or two of him ({tall} of 24 tall)", bad)
 
 
 def idle_loop(wall):
@@ -1451,7 +1477,7 @@ def idle_loop(wall):
     wall.check(not h["paused"] and h["muted"] and h["loop"] and h["src"] == "hephaestus-idle-1x.webm" and h["poster"] == "hephaestus-idle.webp"
                and not h["autoplay"] and h["preload"] == "none" and not h["figure"], "it plays muted and looping in the figure's place, started by play(), never autoplay", h)
     stand = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["stand"]
-    wall.check(h["over"] >= 50 and 10 <= h["past"] <= 16 and abs(h["vid"][0] / h["vid"][1] - stand[0]) < 0.01 and h["vid"][1] >= 172,
+    wall.check(h["over"] >= 50 and 8 <= h["past"] <= 16 and abs(h["vid"][0] / h["vid"][1] - stand[0]) < 0.01 and h["vid"][1] >= 172,
                "he stands over the card's top edge and past its left border within the gap between columns, at his stand's aspect", [h["over"], h["past"], h["vid"]])
     cast = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["idle"]
     want = [cast[0] * h["vid"][0], cast[1] * h["vid"][1]]
