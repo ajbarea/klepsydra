@@ -1,16 +1,20 @@
 # IMPL: klepsydra main
 
-## In flight: feat/388-card-overflow (#388 fourth slice + cast; no PR yet)
-Slice: every Kourai character stands whole on a full comfortable card (a "stand"), over the card's
-top (52 px) and left (12 px) edges, nameplate and text moved right; Heph's loop reframed to AJ's 350
-framing (whole square take, keyed from the flat take, coloured from the lit one: key.py LIT arg,
-compose.py rewritten). Tall = Heph's card spans two columns, stand 350 px; short = 236 px column.
-Crew marks moved off the portrait to the epithet's end. Theme key `stand` [aspect, hx, hy];
-files <face>-stand.webp (472 w) / -stand-1x.webp (236 w) from cut-portraits.py; loop copies 564x584
-and 282x292 (LOOP_1X_HEIGHT 292).
-Done: assets, model standOf, wall.js paintBand/srcset, wall.css stand block, JS tests (703 pass).
-Next: browser cases (hero_*, idle_loop*, band_clear, slim, fit), PR, review rounds, build+install,
-perf A/B at 1920 (#730 method: scripts/perf/run.ps1), live shots into fleet-briefing/shots/2026-12-05.
+## In flight: feat/388-card-overflow (#388 fourth slice + cast; PR #790)
+Slice: every Kourai character stands whole on a full comfortable card (theme key `stand`
+[aspect, hx, hy]; <face>-stand.webp 440 w / -stand-1x.webp 220 w from cut-portraits.py), over the
+card's top (52 px) and left (12 px) edges, text past it (--stand-w 220; one column
+min(220px, 100cqi - 200px)). Heph's loop at AJ's 350 framing (key.py LIT arg, compose.py; copies
+564x584 / 282x292). Tall = his card spans two columns at 350 px, refused where it leaves a hole
+(wall.js leavesHole). Crew marks moved to the epithet's end; needs-you line wraps the tool name.
+Done: code, JS 703, browser cases (hero_*, idle_loop*, band_clear, fit, narrow, ask) green;
+review r1 (1 Should-fix fixed), r2 running; live check in the built app OK (loop plays at 1920
+tall 350x362, 944 short 220x228, 404 min 133x138).
+Next: A/B numbers + 16-character shots (C:\Users\ajbar\klepsydra-perf\idle388-overflow: all.sh,
+ab.sh, live.ps1, beat.py; the test copy's wall must be topmost or AJ's wall covers it and the loop
+rests), shots into fleet-briefing/shots/2026-12-05 + README lines, PR body perf table, review to
+clean, merge, install (KLEPSYDRA_STAGE=klepsydra-build-idle388 bash scripts/build-windows.sh,
+then run the NSIS setup), fleet done.
 Verify: node --test src/*.test.js; fleet heavy uv run -q --no-project --with playwright python -I
 scripts/test_wall_browser.py <cases>.
 
