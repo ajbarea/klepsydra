@@ -5012,6 +5012,11 @@ check "#773: with FLEET_VIEW_FOLLOW=0 (the move's launch) the view stays for ret
 t kill-window -t "$vl_new" 2>/dev/null
 vl_new=$(vl_launch aaaaaaaa-0000-4000-8000-0000000007f6)
 check "#773: a launch succeeding a session that is not the orchestrator on record leaves the view" "$([[ -n $vl_new ]] && echo launched) $(client_pane)" "launched $vl_old"
+t kill-window -t "$vl_new" 2>/dev/null
+t select-window -t "$vl_old"
+vl_out=$(FLEET_SUCCEEDS=$VLS LAUNCHER="$work/launcher-v773.sh" BRIEF="$work/v773.src" launch vlnew '{"above":["Claude Code"],"on_submit":"limit"}')
+vl_new=$(grep -o 'pane=%[0-9]*' <<<"$vl_out" | cut -d= -f2)
+check "#773: a successor whose brief did not start (at a limit) leaves AJ on the live one" "$([[ -n $vl_new ]] && echo launched) ${vl_out##* } $(client_pane)" "launched brief=blocked-by-limit $vl_old"
 t kill-window -t "$vl_new" 2>/dev/null; t kill-window -t "$vl_old" 2>/dev/null
 : >"$REGISTRY"; rm -f -- "$FLEET_STATE/orchestrator.session" "$FLEET_STATE/orchestrator.pane"
 # A dead pane never holds the view: its viewer goes to the orchestrator and it closes.
@@ -6006,11 +6011,20 @@ echo "pane=\$np session=x account=x avail=1MiB brief=started"
 EOF
 chmod +x "$work/launch-recfwd.sh"
 printf '%%0\n' >"$FLEET_STATE/orchestrator.pane"; rm -f "$FLEET_STATE/orchestrator.session"
-seen=$(t display -p -t fleet: '#{pane_id}')
+# AJ on another window than the lost orchestrator's pane (a viewer of that one follows him, #773).
+seen=$(t new-window -P -F '#{pane_id}' -t fleet: 'sleep 600')
 LAUNCH="$work/launch-recfwd.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" >/dev/null 2>&1
 nh=$(cat "$FLEET_STATE/orchestrator.pane")
 check "#229 review: a recover into a running session leaves AJ's window in view" "$(t display -p -t fleet: '#{pane_id}')" "$seen"
-t kill-window -t "$nh" 2>/dev/null
+t kill-window -t "$nh" 2>/dev/null; t kill-window -t "$seen" 2>/dev/null
+# #773: AJ watching the lost orchestrator's pane follows the relaunched one.
+vdo=$(t new-window -P -F '#{pane_id}' -t fleet: 'sleep 600')
+printf '%s\n' "$vdo" >"$FLEET_STATE/orchestrator.pane"
+LAUNCH="$work/launch-recfwd.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" >/dev/null 2>&1
+nh=$(cat "$FLEET_STATE/orchestrator.pane")
+check "#773: a recover while AJ watches the lost orchestrator's pane brings the new one into view" "$([[ $nh != "$vdo" ]] && echo relaunched) $(t display -p -t fleet: '#{pane_id}')" "relaunched $nh"
+t kill-window -t "$nh" 2>/dev/null; t kill-window -t "$vdo" 2>/dev/null
+printf '%%0\n' >"$FLEET_STATE/orchestrator.pane"
 # From a cold start (no fleet session) Heph comes forward, unless AJ moved meanwhile.
 cat >"$work/launch-cold.sh" <<EOF
 #!/usr/bin/env bash

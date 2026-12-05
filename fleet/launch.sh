@@ -212,7 +212,7 @@ before=$(fleet_panes | sort)
 # Nor this launch's own FLEET_* settings: a tmux server the launcher starts copies
 # its environment into every later pane, so Heph's FLEET_SETTINGS='' would start
 # each worker after him unmarked, on his account (#310 review 1).
-if ! out=$(cd ~ && env -u FLEET_SETTINGS -u FLEET_ACCOUNT -u FLEET_SUCCEEDS -u FLEET_REPLACES -u KERYX_VOICE KLEPSYDRA_CLAUDE="$cmd" KLEPSYDRA_TMUX_SOCKET="$FLEET_SOCK" KLEPSYDRA_BACKGROUND=1 bash "${FLEET_LAUNCHER:-$HOME/.claude/klepsydra-launch.sh}" new "$dir" </dev/null 2>&1 7>&- 8>&-); then
+if ! out=$(cd ~ && env -u FLEET_SETTINGS -u FLEET_ACCOUNT -u FLEET_SUCCEEDS -u FLEET_VIEW_FOLLOW -u FLEET_REPLACES -u KERYX_VOICE KLEPSYDRA_CLAUDE="$cmd" KLEPSYDRA_TMUX_SOCKET="$FLEET_SOCK" KLEPSYDRA_BACKGROUND=1 bash "${FLEET_LAUNCHER:-$HOME/.claude/klepsydra-launch.sh}" new "$dir" </dev/null 2>&1 7>&- 8>&-); then
   flog ERROR "launch failed: the launcher refused" name="$name" said="$out"
   echo "launch failed: $out" # logcheck: ignore[stderr-for-errors] # the result line
   exit 1
@@ -285,9 +285,10 @@ if [[ -n $row_brief ]]; then
   mv -- "$tmp" "$REGISTRY"
 fi
 # A successor launched by hand (FLEET_SUCCEEDS naming the orchestrator on
-# record) takes the view at once (#773); a move sets FLEET_VIEW_FOLLOW=0 and
-# hands the view over itself once it has checked the old pane.
-if [[ ${FLEET_VIEW_FOLLOW:-1} != 0 && ${FLEET_SUCCEEDS:-} =~ ^[0-9a-f-]{36}$ ]] &&
+# record) takes the view at once (#773), once its brief started (one at a limit
+# or not delivered leaves AJ on the live one); a move sets FLEET_VIEW_FOLLOW=0
+# and hands the view over itself once it has checked the old pane.
+if [[ $brief == started && ${FLEET_VIEW_FOLLOW:-1} != 0 && ${FLEET_SUCCEEDS:-} =~ ^[0-9a-f-]{36}$ ]] &&
   [[ $FLEET_SUCCEEDS == "$(tr -d '[:space:]' <"$FLEET_STATE/orchestrator.session" 2>/dev/null)" ]]; then
   view_follow "$(orchestrator)" "$pane" "launch succeeds the orchestrator" >/dev/null
 fi
