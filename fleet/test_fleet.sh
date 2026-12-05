@@ -4827,7 +4827,7 @@ printf '%s\n' "%9998" >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' cccccccc-
 printf '{"session": "cccccccc-0000-4000-8000-0000000005d1", "crons": [' >"$FLEET_STATE/orchestrator.crons"
 out=$(hres "$op_new")
 check "#582 (review 3): a crons record that does not read is kept aside on a hand handover, never dropped" \
-  "$(grep -c "^ok: the last session's crons, as his last stop left them, went to fleet schedule" <<<"$out") $(ls "$FLEET_STATE"/orchestrator.crons.prev-cccccccc-0000-4000-8000-0000000005d1.unread-* 2>/dev/null | grep -c .)" "1 1"
+  "$(grep -c "^ok: the last session's crons, as his last stop left them, went to fleet schedule" <<<"$out") $(compgen -G "$FLEET_STATE/orchestrator.crons.prev-cccccccc-0000-4000-8000-0000000005d1.unread-*" | grep -c .)" "1 1"
 rm -f -- "$FLEET_STATE"/orchestrator.crons.prev-cccccccc-0000-4000-8000-0000000005d1.unread-* "$FLEET_STATE/orchestrator.crons"
 printf '%s\n' "%9999" >"$FLEET_STATE/orchestrator.pane"
 rm -f -- "$work/ho-lock-held"
