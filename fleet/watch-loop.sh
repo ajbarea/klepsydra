@@ -51,11 +51,14 @@ watched() {
 # works again (busy, or another done line), which is watched again: a limit or
 # a death in its next turn still wakes him.
 forget_reported() { # [PANE]
-  local tmp p key s keep=""
+  local tmp p key s keep="" live
   [[ -s $REPORTED ]] || return 0
+  live=" $(fleet_panes | tr '\n' ' ') "
   while IFS=$'\t' read -r p key; do
     [[ $p =~ ^%[0-9]+$ && $p != "${1:-}" ]] || continue
     grep -q "^$p"$'\t' "$REGISTRY" 2>/dev/null || continue
+    # Reported, then gone with its session still open (a crash after its turn): GONE too.
+    if [[ $live != *" $p "* ]]; then queue_gone "$p"; continue; fi
     s=$(screen "$p" 2>/dev/null)
     busy "$s" && continue
     screen_parse "$s"
@@ -97,7 +100,7 @@ deliver_pending() {
   exec {tl}>>"$FLEET_STATE/.schedule-tick.lock"
   if ! flock -n "$tl"; then
     exec {tl}>&-
-    [[ $LAST_HELD == moving ]] || flog INFO "watch: a wake waits while the orchestrator moves" event=fleet.watch.held
+    [[ $LAST_HELD == moving ]] || flog INFO "watch: a wake waits for fleet schedule's tick lock (a move, a schedule send or a keepalive pass)" event=fleet.watch.held
     LAST_HELD=moving
     return 1
   fi

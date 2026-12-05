@@ -40,12 +40,13 @@ if [[ $input == *'"SessionStart"'* ]] && [[ $(jq -r '.hook_event_name // empty' 
   # hook's own means a nested session, which gets nothing.
   proc=${KLEPSYDRA_PROC:-/proc} pid=$PPID engines=0
   for ((i = 0; i < 32 && pid > 1; i++)); do
-    raw="" comm="" argv0=""
+    raw="" comm="" argv=()
     { IFS= read -r raw <"$proc/$pid/stat"; } 2>/dev/null
     [[ $raw == *") "* ]] || break
     { IFS= read -r comm <"$proc/$pid/comm"; } 2>/dev/null
-    { IFS= read -r -d '' argv0 <"$proc/$pid/cmdline"; } 2>/dev/null
-    if [[ $comm == claude || ${argv0##*/} == claude ]]; then
+    { mapfile -d '' -t -n 2 argv <"$proc/$pid/cmdline"; } 2>/dev/null
+    # The native binary, or node running the npm package's bin (argv[1] .../claude).
+    if [[ $comm == claude || ${argv[0]##*/} == claude || ${argv[1]:-} == */claude ]]; then
       engines=$((engines + 1))
       (( engines > 1 )) && exit 0
     fi

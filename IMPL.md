@@ -14,7 +14,11 @@ start from that file in the branch's worktree.
   back alone (checked 0 = not read), nested claude -p gets no state, --resume and the watcher's
   wakes wait on the tick lock, GONE for a crash, a reported pane re-watched once busy.
   Tests: brief 234, watcher 84, test_handoff.py 20 + 15/15 mutants, hook 23, ruff, shellcheck.
-- Next: review round 2 (fresh Opus), merge when clean; then in the main checkout pull, `fleet
+- Review 2 (1 Blocking, 2 Should-fix) fixed: cron lists replace one-to-one only (two jobs on a
+  schedule stay two), the former pane counts as his only while live_session is his, gatherers
+  fail on a source that does not read; --resume writes orchestrator.config; GONE after an IDLE
+  report. Tests: brief 236, watcher 85, test_handoff.py 21 + 16/16 mutants.
+- Next: review round 3 (fresh Opus, verify pass), merge when clean; then in the main checkout pull, `fleet
   install --hooks`, `fleet cutover`, `fleet handoff`, doctor; tell Heph to use it, stop his own
   watch-panes.sh and drop HEPH.md's "One watcher" step.
 - Deferred (minor): the move's handoff write (0.8 s, 60 s cap) sits inside the move's window;

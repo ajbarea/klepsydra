@@ -291,8 +291,13 @@ class Cli(unittest.TestCase):
         r = self.run_("import-crons", str(b), str(ids))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         first = handoff.cron_id("18 7,10 * * *", "VIP mail watch (Athena)")
-        self.assertIn(f"replaced: {first} (18 7,10 * * *, recurring)", r.stdout)
-        self.assertIn("there: own-job runs on 41 9,13 * * * already", r.stdout)
+        second = handoff.cron_id("18 7,10 * * *", "VIP mail watch (Heph)")
+        self.assertIn(
+            f"replaced: {first} by {second} (18 7,10 * * *, recurring)", r.stdout
+        )
+        self.assertIn(
+            "added: cron-", r.stdout
+        )  # beside own-job, which an earlier list never added
         self.assertIn("skipped: ", r.stdout)
         jobs = json.loads(
             subprocess.run(
@@ -308,7 +313,73 @@ class Cli(unittest.TestCase):
             ["VIP mail watch (Heph)"],
         )
         self.assertEqual(
-            [j["prompt"] for j in jobs if j["cron"] == "41 9,13 * * *"], ["SOCIAL pass"]
+            sorted(j["prompt"] for j in jobs if j["cron"] == "41 9,13 * * *"),
+            ["SOCIAL pass", "SOCIAL pass (Heph)"],
+        )
+
+    def test_two_jobs_on_one_schedule_stay_two(self):
+        ids = self.dir / ".cron-prompts-ids"
+        a, b = self.dir / "cron-prompts-1204.json", self.dir / "cron-prompts-1205.json"
+        a.write_text(
+            json.dumps(
+                [
+                    {"cron": "0 9 * * *", "prompt": "mail sweep"},
+                    {"cron": "0 9 * * *", "prompt": "standup reminder"},
+                ]
+            )
+        )
+        self.assertEqual(self.run_("import-crons", str(a), str(ids)).returncode, 0)
+        b.write_text(
+            json.dumps(
+                [
+                    {"cron": "0 9 * * *", "prompt": "mail sweep (Athena)"},
+                    {"cron": "0 9 * * *", "prompt": "IAAI prep"},
+                ]
+            )
+        )
+        r = self.run_("import-crons", str(b), str(ids))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("replaced:", r.stdout)
+        jobs = json.loads(
+            subprocess.run(
+                [sys.executable, "-I", str(HERE / "schedule.py"), "list", "--json"],
+                capture_output=True,
+                text=True,
+                env=self.env,
+                check=True,
+            ).stdout
+        )
+        self.assertEqual(
+            sorted(j["prompt"] for j in jobs if j["cron"] == "0 9 * * *"),
+            ["IAAI prep", "mail sweep", "mail sweep (Athena)", "standup reminder"],
+        )
+        # One job an earlier list added, two entries now on its schedule: none is
+        # that job, so all three run.
+        c = self.dir / "cron-prompts-1206.json"
+        c.write_text(json.dumps([{"cron": "5 8 * * *", "prompt": "arXiv watch"}]))
+        self.assertEqual(self.run_("import-crons", str(c), str(ids)).returncode, 0)
+        c.write_text(
+            json.dumps(
+                [
+                    {"cron": "5 8 * * *", "prompt": "arXiv watch (Athena)"},
+                    {"cron": "5 8 * * *", "prompt": "Duet sync"},
+                ]
+            )
+        )
+        r = self.run_("import-crons", str(c), str(ids))
+        self.assertNotIn("replaced:", r.stdout)
+        jobs = json.loads(
+            subprocess.run(
+                [sys.executable, "-I", str(HERE / "schedule.py"), "list", "--json"],
+                capture_output=True,
+                text=True,
+                env=self.env,
+                check=True,
+            ).stdout
+        )
+        self.assertEqual(
+            sorted(j["prompt"] for j in jobs if j["cron"] == "5 8 * * *"),
+            ["Duet sync", "arXiv watch", "arXiv watch (Athena)"],
         )
 
     def test_check_and_render_on_a_file_that_does_not_read(self):
@@ -410,13 +481,18 @@ MUTANTS = [
     ),
     (
         "a new list adds a second job a schedule",
-        'same = by_cron.get(" ".join(cron.split())) if not once else None',
-        "same = None",
+        "one_to_one = not once and len(olds) == 1 and in_list.get(key(cron)) == 1",
+        "one_to_one = False",
     ),
     (
-        "a new list rewrites a job it did not add",
-        "        if same and same not in ours:",
-        "        if False:",
+        "two entries on a schedule merge",
+        "and len(olds) == 1 and in_list.get(key(cron)) == 1",
+        "and len(olds) == 1",
+    ),
+    (
+        "a job no list added is replaced",
+        '        if j.get("id") in ours and j.get("cron"):',
+        '        if j.get("cron"):',
     ),
     (
         "a passed one-shot fails the import",

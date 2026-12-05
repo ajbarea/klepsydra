@@ -38,6 +38,7 @@ rec() { [[ -r $FLEET_STATE/$1 ]] && tr -d '\r\n\t ' <"$FLEET_STATE/$1"; return 0
 # it), parked (under the worker cap), limited (at a usage limit, its reset), running.
 workers_json() {
   local p name brief sid cwd cfg live st note s l rows=""
+  [[ ! -e $REGISTRY || -r $REGISTRY ]] || return 1
   live=" $(fleet_panes | tr '\n' ' ') "
   local pinfo
   pinfo=$(t list-panes -s -t "$FLEET_SESSION" -F "#{pane_id}"$'\t'"$PANE_DEAD_FMT" 2>/dev/null)
@@ -93,6 +94,7 @@ watch_args() {
 next_slots_json() {
   local k a
   local -A taken=()
+  [[ ! -e $CAP_CONF || -r $CAP_CONF ]] || return 1
   while IFS=$'\t' read -r _ a _; do [[ -n $a ]] && taken[$a]=1; done <"$REGISTRY"
   [[ -r ${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} ]] &&
     while IFS=$'\t' read -r _ a _; do [[ -n $a ]] && taken[$a]=1; done <"${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}"
@@ -104,6 +106,7 @@ next_slots_json() {
 # The lines under "## Needs you" in AJ's needs-you.md, one each.
 asks_json() {
   local f=${FLEET_NEEDS_YOU:-$FLEET_BRIEFING/needs-you.md}
+  [[ -r $f ]] || return 1
   awk '/^## /{ on = ($0 ~ /^## Needs you/) ; next } on && /^- / { print }' "$f" 2>/dev/null |
     jq -Rsc 'split("\n") | map(select(. != "") | sub("^- "; "") | .[0:300])'
 }
@@ -118,15 +121,14 @@ capacity_json() {
 # the state still reads, and says that section was not read).
 section() { # NAME KIND DEFAULT GATHERER...
   local out
-  out=$("${@:4}" 2>/dev/null)
-  if jq -se --arg k "$2" 'length == 1 and (.[0] | type) == $k' <<<"$out" >/dev/null 2>&1; then
+  if out=$("${@:4}" 2>/dev/null) && jq -se --arg k "$2" 'length == 1 and (.[0] | type) == $k' <<<"$out" >/dev/null 2>&1; then
     jq -c . <<<"$out"
   else
     printf '%s\n' "$1" >>"$UNREAD"
     printf '%s\n' "$3"
   fi
 }
-session_crons_json() { orch_crons_of "$1" | jq -sc '.'; } # SID
+session_crons_json() { local o; o=$(orch_crons_of "$1") || return 1; jq -sc '.' <<<"$o"; } # SID
 
 write_state() { # NOTES
   local osid opane oface ocfg by_sid by_pane by_face sid workers schedule crons watcher next asks cap unread rc
@@ -174,7 +176,7 @@ resume_previous() { # PANE SID ME
   if [[ $pane =~ ^%[0-9]+$ ]] && fleet_panes | grep -qx -- "$pane"; then
     # After a tmux restart pane ids start over: a pane that no longer runs his
     # session is someone else's, never closed and never waited on.
-    if [[ -n $psid ]] && ! pane_runs "$pane" "$psid"; then
+    if [[ -n $psid ]] && [[ $(live_session "$pane" 2>/dev/null) != "$psid" ]]; then
       echo "ok: pane $pane no longer runs the last orchestrator's session ${psid:0:8}: left alone"
     elif got=$(bash "$here/close.sh" "$pane" 2>&1 {TL}>&-); then
       echo "ok: closed the last orchestrator's pane $pane"
@@ -189,13 +191,10 @@ resume_previous() { # PANE SID ME
   [[ -n $psid ]] || return 0
   snap=$FLEET_STATE/orchestrator.crons.prev-$psid
   if [[ -e $snap ]]; then
-    if orch_crons_of "$psid" "$snap" | grep -q .; then
-      orch_crons_import "$psid" "$me" "$snap" {TL}>&-
-      echo "ok: the last session's crons joined fleet schedule (fleet schedule list; a refusal is sent to you)"
-    else
-      echo "ok: no session crons left to add"
-    fi
+    # Whatever it holds: a record that does not read is moved aside and you are told.
+    orch_crons_import "$psid" "$me" "$snap" {TL}>&-
     rm -f -- "$snap"
+    echo "ok: the last session's crons, as his last stop left them, went to fleet schedule (fleet schedule list; a refusal or a record that did not read is sent to you)"
   elif orch_crons_of "$psid" | grep -q .; then
     orch_crons_import "$psid" "$me" {TL}>&-
     echo "ok: the last session's crons joined fleet schedule (fleet schedule list; a refusal is sent to you)"
@@ -207,7 +206,7 @@ resume_previous() { # PANE SID ME
 
 # Steps 1 to 3 of --resume, under the tick lock. Sets RC.
 resume_records() { # ME SID CARD
-  local me=$1 sid=$2 card=$3 old_pane old_sid face pane psid keep="" prev_n=0
+  local me=$1 sid=$2 card=$3 old_pane old_sid face cfg pane psid keep="" prev_n=0
   local prev=$FLEET_STATE/orchestrator.previous # former orchestrators, "PANE<TAB>SID" a line, each until its pane closed and its crons added
   old_pane=$(orchestrator) old_sid=$(rec orchestrator.session)
   # 1. The records name this session (a move has written them already; a handover by hand has not).
@@ -227,6 +226,8 @@ resume_records() { # ME SID CARD
       bf_emma | bf_alice) face=athena ;; am_michael) face=heph ;; *) face="" ;;
     esac
     [[ -n $face ]] && printf '%s\n' "$face" >"$FLEET_STATE/orchestrator.face"
+    # The account his process runs on (CLAUDE_CONFIG_DIR), as a move and recover write it.
+    cfg=$(heph_config 2>/dev/null) && [[ -n $cfg ]] && printf '%s\n' "$cfg" >"$FLEET_STATE/orchestrator.config"
     flog INFO "handoff: the records name the new orchestrator" event=fleet.handoff.records pane="$me" session="$sid" from_pane="$old_pane" from_session="$old_sid"
     echo "ok: records: orchestrator.pane $me, .session ${sid:0:8}${face:+, .face $face}"
   else
@@ -260,7 +261,7 @@ resume() {
   exec {TL}>>"$FLEET_STATE/.schedule-tick.lock"
   if ! flock -w "$LOCK_WAIT_S" "$TL"; then
     exec {TL}>&-
-    echo "failed: a move of the orchestrator is under way (fleet schedule's tick lock held ${LOCK_WAIT_S} s); run fleet handoff --resume again in a minute"
+    echo "failed: fleet schedule's tick lock stayed held ${LOCK_WAIT_S} s (a move of the orchestrator, a schedule send or a keepalive pass); run fleet handoff --resume again in a minute"
     return 1
   fi
   resume_records "$me" "$sid" "$card"

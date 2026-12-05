@@ -9,8 +9,8 @@ session is given at its start, so a handover needs no hand steps and no long rea
     handoff.py import-crons FILE [IDS]
                                 add a cron-prompts JSON list ([{cron, prompt}]) to fleet
                                 schedule, each under an id from its content (cron-<sha8>);
-                                a job already on the same schedule is that job (one an
-                                earlier list added, named in IDS, takes the new prompt)
+                                the one entry on a schedule replaces the one job an earlier
+                                list (its ids in IDS) added on it
 
 fleet/handoff.sh gathers the state from the live fleet; this file holds the rules for
 what a valid state is and how it reads. Every status section carries the time it was
@@ -261,10 +261,11 @@ def cron_id(cron: str, prompt: str) -> str:
 def import_crons(path: Path, ids_path: Path | None = None) -> int:
     """Add each {cron, prompt} of PATH to fleet schedule; a fixed day and month is a one-shot.
 
-    Each face writes its own list, mostly the same jobs under its own name, so a job
-    already on an entry's schedule is that entry: one an earlier list added (its id in
-    IDS_PATH) takes the new prompt, any other stays as it is. A one-shot whose time
-    has passed is skipped, not refused."""
+    Each face writes its own list, mostly the same jobs under its own name. An entry
+    that is the only one on its schedule, where exactly one job an earlier list added
+    (its id in IDS_PATH) runs, replaces that job; every other entry is added beside
+    what runs, so two jobs on one schedule stay two. A one-shot whose time has
+    passed is skipped, not refused."""
     try:
         items = json.loads(path.read_text())
     except (OSError, ValueError) as e:
@@ -288,18 +289,28 @@ def import_crons(path: Path, ids_path: Path | None = None) -> int:
     except (OSError, ValueError, subprocess.SubprocessError) as e:
         print(f"handoff: fleet schedule list failed: {e}", file=sys.stderr)
         return 1
-    have = {j.get("id") for j in jobs if isinstance(j, dict)}
-    by_cron = {
-        " ".join(str(j["cron"]).split()): j.get("id")
-        for j in jobs
-        if isinstance(j, dict) and j.get("cron")
-    }
+    jobs = [j for j in jobs if isinstance(j, dict)]
+    have = {j.get("id") for j in jobs}
     ours: set[str] = set()
     if ids_path is not None:
         try:
             ours = set(ids_path.read_text().split())
         except OSError:
             pass
+
+    def key(cron: str) -> str:
+        return " ".join(cron.split())
+
+    entries = [
+        it for it in items if isinstance(it, dict) and isinstance(it.get("cron"), str)
+    ]
+    in_list: dict[str, int] = {}
+    for it in entries:
+        in_list[key(it["cron"])] = in_list.get(key(it["cron"]), 0) + 1
+    earlier: dict[str, list[str]] = {}
+    for j in jobs:
+        if j.get("id") in ours and j.get("cron"):
+            earlier.setdefault(key(str(j["cron"])), []).append(j["id"])
     rc = 0
     for i, it in enumerate(items):
         cron = it.get("cron") if isinstance(it, dict) else None
@@ -320,16 +331,14 @@ def import_crons(path: Path, ids_path: Path | None = None) -> int:
         once = it.get("recurring") is False or (
             it.get("recurring") is None and bool(ONCE_RE.match(cron))
         )
-        same = by_cron.get(" ".join(cron.split())) if not once else None
-        if same and same not in ours:
-            print(f"there: {same} runs on {cron} already: {one_line(prompt, 60)}")
-            continue
-        jid = same or fid
+        olds = earlier.get(key(cron), [])
+        one_to_one = not once and len(olds) == 1 and in_list.get(key(cron)) == 1
+        old = olds[0] if one_to_one else None
         r = subprocess.run(
             sched
             + [
                 "add",
-                jid,
+                fid,
                 "--cron",
                 cron,
                 *(["--once"] if once else []),
@@ -341,14 +350,7 @@ def import_crons(path: Path, ids_path: Path | None = None) -> int:
             timeout=60,
             check=False,
         )
-        if r.returncode == 0:
-            print(
-                f"{'replaced' if same else 'added'}: {jid} ({cron}, {'once' if once else 'recurring'}): {one_line(prompt, 60)}"
-            )
-            have.add(jid)
-            ours.add(jid)
-            by_cron.setdefault(" ".join(cron.split()), jid)
-        else:
+        if r.returncode != 0:
             why = (r.stderr.strip().splitlines() or ["no reason given"])[
                 -1
             ].removeprefix("fleet schedule: ")
@@ -359,6 +361,22 @@ def import_crons(path: Path, ids_path: Path | None = None) -> int:
                 continue
             print(f"refused: {fid} ({cron}): {why}: {one_line(prompt, 60)}")
             rc = 1
+            continue
+        have.add(fid)
+        ours.add(fid)
+        kind = "once" if once else "recurring"
+        if (
+            old
+            and subprocess.run(
+                sched + ["rm", old], capture_output=True, timeout=60, check=False
+            ).returncode
+            == 0
+        ):
+            ours.discard(old)
+            have.discard(old)
+            print(f"replaced: {old} by {fid} ({cron}, {kind}): {one_line(prompt, 60)}")
+        else:
+            print(f"added: {fid} ({cron}, {kind}): {one_line(prompt, 60)}")
     if ids_path is not None:
         tmp = ids_path.with_name(f".{ids_path.name}.{os.getpid()}")
         tmp.write_text("".join(f"{x}\n" for x in sorted(ours)))
