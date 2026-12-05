@@ -75,7 +75,7 @@ function dur(s) {
 // ---------------------------------------------------------------- model
 const S = {
   win: null, rivers: [], headless: null, gate: null, rows: [], view: { t0: 0, t1: 1 },
-  pinned: null, hover: null, expanded: false, phone: false,
+  pinned: null, hover: null, expanded: false, phone: false, scroll: 0,
   dirtyTex: true, dirtyOv: true, maxTok: 1, maxTools: 1, range: "day",
 };
 
@@ -227,6 +227,7 @@ function build(d) {
       segs, span: liveSpan(a.segments) || [segs[0]?.start ?? a.segments[0].start, segs[0]?.end ?? a.segments[0].start],
       events: a.events, ship: a.events.filter((e) => SHIPPED.has(e.kind)), act: actIndex([a]),
       lastState: a.segments[a.segments.length - 1].state,
+      endState: a.segments.findLast((x) => x.state !== "ended")?.state ?? null,
     };
   }).sort((a, b) => a.span[0] - b.span[0]);
   for (const r of runs) byId.set(r.id, r);
@@ -288,55 +289,137 @@ function build(d) {
 
 // ---------------------------------------------------------------- layout
 const stage = $("#wc-stage"), plot = $("#wc-plot"), glc = $("#wc-gl"), ovc = $("#wc-ov"), unc = $("#wc-un");
+// The river band (#699): every row under the lock. Past the rows' readable minimum
+// it scrolls on its own, under the pinned axis and lock row; its labels scroll natively.
+const scroller = $("#wc-scroll"), band = $("#wc-band");
 let L = {};
-function layout() {
+// A row's base height, and the least it shrinks to so its label still reads.
+const ROW = {
+  gate: [112, 72], river: [74, 40], orchestrator: [96, 50], headless: [116, 88],
+};
+/** Where `row` is drawn now: band rows move with the band's scroll. */
+function vy(row) { return row.pin ? row.y : row.y - S.scroll; }
+/** The height the rows may share: the window under the stage, less what sits under it. */
+function roomFor() {
+  const top = stage.getBoundingClientRect().top + scrollY;
+  const after = root.getBoundingClientRect().bottom - stage.getBoundingClientRect().bottom;
+  // Under the clock: its own margin and each ancestor's bottom padding, border and margin.
+  let tail = 0;
+  for (let e = root; e && e !== document.documentElement; e = e.parentElement) {
+    const cs = getComputedStyle(e);
+    tail += parseFloat(cs.marginBottom) || 0;
+    if (e !== root) tail += (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+  }
+  return Math.floor(innerHeight - top - after - tail);
+}
+function layout(trimmed = false, trim = 0) {
   const W = root.clientWidth || document.documentElement.clientWidth;
   S.phone = W < 700;
+  // Fit the window on the desktop; the phone keeps its page scroll.
+  const fit = !S.phone;
+  root.classList.toggle("is-fit", fit);
+  showLegend();
   const labelW = S.phone ? 68 : 236, mouthW = S.phone ? 0 : 200;
   const plotW = Math.max(120, W - labelW - mouthW);
   const rows = [];
-  let y = 0;
-  const add = (r) => { r.y = y; y += r.h; rows.push(r); return r; };
-  add({ kind: "axis", h: 34 });
-  add({ kind: "gate", ref: S.gate, key: "g", h: S.phone ? 84 : 112, mode: 2 });
-  add({ kind: "gap", h: S.phone ? 10 : 14 });
+  const add = (r) => { rows.push(r); return r; };
+  add({ kind: "axis", h: 34, pin: true });
+  add({ kind: "gate", ref: S.gate, key: "g", h: S.phone ? 84 : ROW.gate[0], min: ROW.gate[1], mode: 2, pin: true });
+  add({ kind: "gap", h: S.phone ? 10 : 14, pin: true });
   for (const r of S.rivers) {
     const big = r.role === "orchestrator";
-    add({ kind: "river", ref: r, key: r.key, h: S.phone ? (big ? 72 : 58) : (big ? 96 : 74), mode: 0 });
+    const [base, min] = ROW[big ? "orchestrator" : "river"];
+    // On touch a label is a 44 px target, so its row never goes under that.
+    add({ kind: "river", ref: r, key: r.key, h: S.phone ? (big ? 72 : 58) : base, min: Math.max(min, touchSized() ? TOUCH + 4 : 0), mode: 0 });
   }
   if (S.expanded) {
     add({ kind: "gap", h: 6 });
     for (const l of S.headless.lanes) add({ kind: "lane", ref: l, key: l.key, h: S.phone ? 13 : 15, mode: 3 });
   }
   // Room under the label for its Show runs button: TOUCH less its usual 26 px where it is that tall.
-  add({ kind: "headless", ref: S.headless, key: "h", h: (S.phone ? 86 : 116) + (touchSized() ? TOUCH - 26 : 0), mode: 1 });
+  const tall = touchSized() ? TOUCH - 26 : 0;
+  add({ kind: "headless", ref: S.headless, key: "h", h: (S.phone ? 86 : ROW.headless[0]) + tall, min: ROW.headless[1] + tall, mode: 1 });
   add({ kind: "gap", h: 8 });
-  if (!S.phone) {
-    // grow the rivers to fill the screen, so the day reads from across the room
-    const room = innerHeight - Math.max(0, root.getBoundingClientRect().top) - $(".top").offsetHeight - ($(".still-list")?.offsetHeight ?? 0) - $("#wc-legend").offsetHeight - 30 - ($("#wc-detail").hidden ? 0 : $("#wc-detail").offsetHeight + 10);
-    const flex = rows.filter((r) => r.kind === "river" || r.kind === "headless" || r.kind === "gate");
-    const fixed = y - flex.reduce((a, r) => a + r.h, 0);
-    const k = clamp((room - fixed) / (y - fixed), 1, 1.45);
-    if (k > 1.01) { y = 0; for (const r of rows) { if (flex.includes(r)) r.h = Math.round(r.h * k); r.y = y; y += r.h; } }
+  let room = Infinity;
+  if (fit) {
+    // Share the room: rows grow up to 1.45x to read from across the room, or
+    // shrink to their minimum; past that the band scrolls.
+    room = roomFor() - trim;
+    // One scale for every row that can take it; a row that reaches its
+    // minimum holds there and the rest share what is left.
+    let free = rows.filter((r) => r.min);
+    const base = new Map(free.map((r) => [r, r.h]));
+    let left = room - rows.filter((r) => !r.min).reduce((a, r) => a + r.h, 0);
+    for (let pass = 0; pass < 4 && free.length; pass++) {
+      const k = clamp(left / free.reduce((a, r) => a + base.get(r), 0), 0, 1.45);
+      const held = free.filter((r) => base.get(r) * k < r.min);
+      for (const r of free) r.h = Math.max(r.min, Math.floor(base.get(r) * k));
+      if (!held.length) break;
+      left -= held.reduce((a, r) => a + r.min, 0);
+      free = free.filter((r) => !held.includes(r));
+    }
   }
+  let y = 0;
+  for (const r of rows) { r.y = y; y += r.h; }
   rows.forEach((r, i) => { r.idx = i; });
   let tex = 0;
   for (const r of rows) if (r.mode != null) r.tex = tex++;
-  L = { W, labelW, mouthW, plotW, H: y, rows, texRows: tex };
+  const pinH = rows.filter((r) => r.pin).reduce((a, r) => a + r.h, 0);
+  // What shows: all of it, or the window's share with at least a river's room for the band.
+  const VH = fit ? Math.min(y, Math.max(room, pinH + 2 * ROW.river[1])) : y;
+  L = { W, labelW, mouthW, plotW, H: y, VH, pinH, rows, texRows: tex };
   S.rows = rows;
 
-  stage.style.height = y + "px";
+  stage.style.height = VH + "px";
   const dpr = Math.min(2, devicePixelRatio || 1);
   L.dpr = dpr;
   for (const c of [unc, glc, ovc]) {
-    c.style.left = labelW + "px"; c.style.width = plotW + "px"; c.style.height = y + "px";
-    c.width = Math.round(plotW * dpr); c.height = Math.round(y * dpr);
+    c.style.left = labelW + "px"; c.style.width = plotW + "px"; c.style.height = VH + "px";
+    c.width = Math.round(plotW * dpr); c.height = Math.round(VH * dpr);
   }
-  plot.style.left = labelW + "px"; plot.style.width = plotW + "px"; plot.style.height = y + "px";
-  $("#wc-cross").style.height = y + "px";
+  plot.style.left = labelW + "px"; plot.style.width = plotW + "px"; plot.style.height = VH + "px";
+  $("#wc-cross").style.height = VH + "px";
+  scroller.style.top = pinH + "px"; scroller.style.height = (VH - pinH) + "px";
+  scroller.classList.toggle("is-scrolling", y > VH);
+  band.style.height = (y - pinH) + "px";
+  // Anything the measure missed (a sibling under the clock) shows as page scroll: take it
+  // from the rows once.
+  if (fit && !trimmed) {
+    const over = document.scrollingElement.scrollHeight - innerHeight;
+    if (over > 0 && VH > pinH + 2 * ROW.river[1]) { layout(true, over); return; }
+  }
+  S.scroll = scroller.scrollTop;
+  if (perf) window.__clockRunLabels = () => S.headless.runs.map(runLabel);
+  if (perf) window.__clockLayout = { pinH, VH, H: y, labelW, plotW, rows: rows.map((r) => ({ kind: r.kind, y: r.y, h: r.h })), xs: () => xOf(S.win.start) };
   buildSide();
   S.dirtyTex = S.dirtyOv = true;
 }
+// The legend folds behind a toggle in the strip: open on a first visit, then as left.
+const LEGEND_KEY = "klepsydra.clockLegend";
+const legendBtn = $("#wc-legend-toggle"), legend = $("#wc-legend");
+let legendOpen = true;
+try { legendOpen = localStorage.getItem(LEGEND_KEY) !== "shut"; } catch { /* open */ }
+// The phone has no toggle and keeps its legend under the rows.
+function showLegend() {
+  legend.hidden = !S.phone && !legendOpen;
+  legendBtn.setAttribute("aria-expanded", String(legendOpen));
+}
+showLegend();
+legendBtn.addEventListener("click", () => {
+  const open = !legendOpen;
+  legendOpen = open;
+  showLegend();
+  try { localStorage.setItem(LEGEND_KEY, open ? "open" : "shut"); } catch { /* this page only */ }
+  if (S.win && !root.hidden) { layout(); kick(); }
+});
+
+// The band's own scroll: the labels move natively, the canvases follow.
+scroller.addEventListener("scroll", () => {
+  S.scroll = scroller.scrollTop;
+  S.dirtyOv = true;
+  if (S.hover) hover(S.hover.x, S.hover.y);
+  kick();
+}, { passive: true });
 
 // ---------------------------------------------------------------- side columns (DOM)
 const ICON = {
@@ -383,6 +466,7 @@ function fillSide() {
       t.append(el("span", "nm", S.phone ? "Lock" : "Heavy test lock"));
       t.append(el("span", "sub", "Heavy runs share a few slots. Each line in the flood is one run queued."));
       t.querySelector(".sub").style.whiteSpace = "normal";
+      s.title = "Heavy runs share a few slots. Each line in the flood is one run queued.";
       s.append(t);
       place(s, row);
       if (!S.phone) {
@@ -415,11 +499,12 @@ function fillSide() {
         more.setAttribute("aria-label", S.expanded ? "Fold the headless runs into one river" : `Show all ${r.runs.length} headless runs`);
         more.addEventListener("click", () => { S.expanded = !S.expanded; layout(); kick(); queueMicrotask(() => $("button.more")?.focus()); });
         // Just under the label; at 44 px on touch, held inside the row.
-        const under = row.y + row.h / 2 + (S.phone ? 26 : 22);
-        more.style.top = (touchSized() ? Math.min(under, row.y + row.h - TOUCH - 6) : under) + "px";
+        const y0 = row.y - L.pinH;
+        const under = y0 + row.h / 2 + (S.phone ? 26 : 22);
+        more.style.top = Math.min(under, y0 + row.h - (touchSized() ? TOUCH + 6 : 30)) + "px";
         s.style.paddingBottom = (touchSized() ? TOUCH + 4 : S.phone ? 26 : 30) + "px";
         more.dataset.focus = "more";
-        queueMicrotask(() => { stage.append(more); sideEls.push(more); });
+        queueMicrotask(() => { band.append(more); sideEls.push(more); });
       } else {
         t.append(el("span", "sub", [r.title, r.engine !== "claude" ? r.engine : r.account].filter(Boolean).join(", ")));
       }
@@ -434,10 +519,12 @@ function fillSide() {
     }
   }
 }
+// A pinned row's label sits on the stage; a band row's in the band, which scrolls.
 function place(e, row) {
-  e.style.top = row.y + "px"; e.style.height = row.h + "px";
+  e.style.top = (row.pin ? row.y : row.y - L.pinH) + "px"; e.style.height = row.h + "px";
+  e.style.setProperty("--rh", row.h + "px");
   if (e.classList.contains("src")) e.style.width = L.labelW + "px";
-  stage.append(e); sideEls.push(e);
+  (row.pin ? stage : band).append(e); sideEls.push(e);
 }
 function mouth(row, word, detail, cls, strong) {
   const m = el("div", "mouth " + (cls || ""));
@@ -876,10 +963,14 @@ function renderGL(time) {
   gl.uniform2f(U.uRes, glc.width, glc.height);
   gl.uniform1f(U.uDpr, L.dpr); gl.uniform1f(U.uTime, time);
   gl.uniform1f(U.uNowX, xOf(S.win.end)); gl.uniform1f(U.uMaxD, S.gate.maxD);
+  // Band rows are cut at the pinned lock row's foot (GL's scissor counts from the bottom).
+  gl.scissor(0, 0, glc.width, Math.round((L.VH - L.pinH) * L.dpr));
   for (const row of L.rows) {
     if (row.mode == null) continue;
-    const y = row.y * L.dpr;
-    gl.uniform4f(U.uRect, 0, y, glc.width, row.h * L.dpr);
+    const y = vy(row);
+    if (!row.pin && (y + row.h <= L.pinH || y >= L.VH)) continue;
+    if (row.pin) gl.disable(gl.SCISSOR_TEST); else gl.enable(gl.SCISSOR_TEST);
+    gl.uniform4f(U.uRect, 0, y * L.dpr, glc.width, row.h * L.dpr);
     gl.uniform1i(U.uMode, row.mode); gl.uniform1f(U.uTex, row.tex); gl.uniform1f(U.uRow, row.idx);
     const acc = row.ref && row.ref.accent ? hex(row.ref.accent) : [.8, .75, .65];
     gl.uniform3f(U.uAccent, acc[0], acc[1], acc[2]);
@@ -887,6 +978,7 @@ function renderGL(time) {
     gl.uniform1f(U.uDim, dim);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
+  gl.disable(gl.SCISSOR_TEST);
 }
 
 // a plain, still fallback when WebGL2 is missing
@@ -894,18 +986,22 @@ function render2D() {
   const ctx = glc.getContext("2d");
   if (!ctx) return;
   ctx.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
-  ctx.clearRect(0, 0, L.plotW, L.H);
+  ctx.clearRect(0, 0, L.plotW, L.VH);
   const pal = ["", "#8a7a5c", "#5d5444", "#2a2620", "#e69f00", "#3b3326", "#d55e00", "#0d4a38", "#33302c", "#7a6c52"];
   for (const row of L.rows) {
     const s = rowHW.get(row.key);
     if (!s) continue;
-    const cy = row.y + row.h / 2;
+    const top = vy(row), cy = top + row.h / 2;
+    if (!row.pin && top + row.h <= L.pinH) continue;
+    ctx.save();
+    if (!row.pin) { ctx.beginPath(); ctx.rect(0, L.pinH, L.plotW, L.VH - L.pinH); ctx.clip(); }
     for (let c = 0; c < s.st.length; c++) {
       if (!s.st[c]) continue;
       const h = s.hw[c] * row.h / 2;
       ctx.fillStyle = pal[s.st[c]] || "#555";
       ctx.fillRect(c, cy - h, 1, h * 2);
     }
+    ctx.restore();
   }
 }
 
@@ -927,16 +1023,18 @@ function tzOffset(t) {
 function drawOverlay() {
   const ctx = ov, W = L.plotW;
   ctx.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
-  ctx.clearRect(0, 0, W, L.H);
+  ctx.clearRect(0, 0, W, L.VH);
   const { t0, t1 } = S.view, span = t1 - t0;
   const axis = L.rows[0];
   // outside the record: before the window
   const xs = xOf(S.win.start);
   if (xs > 0) {
     ctx.save();
-    ctx.fillStyle = "rgba(14,12,10,.7)"; ctx.fillRect(0, axis.h, xs, L.H - axis.h);
+    ctx.fillStyle = "rgba(14,12,10,.7)"; ctx.fillRect(0, axis.h, xs, L.VH - axis.h);
+    // The hatch's diagonals run a plot height to the right: kept inside the strip they shade.
+    ctx.beginPath(); ctx.rect(0, axis.h, xs, L.VH - axis.h); ctx.clip();
     ctx.strokeStyle = "rgba(155,152,149,.22)"; ctx.lineWidth = 1;
-    for (let x = -L.H; x < xs; x += 9) { ctx.beginPath(); ctx.moveTo(x, L.H); ctx.lineTo(x + L.H, axis.h); ctx.stroke(); }
+    for (let x = -L.VH; x < xs; x += 9) { ctx.beginPath(); ctx.moveTo(x, L.VH); ctx.lineTo(x + L.VH, axis.h); ctx.stroke(); }
     ctx.restore();
     ctx.fillStyle = "rgba(14,12,10,1)"; ctx.fillRect(0, axis.h, Math.min(xs, 0), 0);
     if (xs > 90) { ctx.fillStyle = "#9b9895"; ctx.font = `500 12px ${FONT}`; ctx.textAlign = "right"; ctx.fillText("before the record", xs - 8, axis.h + 18); }
@@ -952,7 +1050,7 @@ function drawOverlay() {
     const local = (tk + off) % 86400;
     const midnight = local === 0;
     ctx.strokeStyle = midnight ? "rgba(201,162,74,.35)" : "rgba(237,234,231,.07)";
-    ctx.beginPath(); ctx.moveTo(x, axis.h - 6); ctx.lineTo(x, L.H); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x, axis.h - 6); ctx.lineTo(x, L.VH); ctx.stroke();
     ctx.fillStyle = midnight ? GOLD : "#a7a4a1";
     const lbl = midnight ? fmtDay.format(new Date(tk * 1000)) : hm(tk);
     if (x > 24 && x < W - 60) ctx.fillText(lbl, x, 21);
@@ -960,18 +1058,24 @@ function drawOverlay() {
   }
   ctx.strokeStyle = "#343230"; ctx.beginPath(); ctx.moveTo(0, axis.h - .5); ctx.lineTo(W, axis.h - .5); ctx.stroke();
 
+  for (const row of L.rows) if (row.kind === "gate") drawGate(ctx, row);
+  // The band, drawn where it has scrolled to and cut at the lock row's foot.
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, L.pinH, W, L.VH - L.pinH); ctx.clip();
+  ctx.translate(0, -S.scroll);
   for (const row of L.rows) {
-    if (row.kind === "gate") drawGate(ctx, row);
-    else if (row.kind === "river") drawRiver(ctx, row, row.ref, true);
+    if (row.pin || row.y + row.h <= L.pinH + S.scroll || row.y >= L.VH + S.scroll) continue;
+    if (row.kind === "river") drawRiver(ctx, row, row.ref, true);
     else if (row.kind === "lane") drawLane(ctx, row);
     else if (row.kind === "headless") drawHeadless(ctx, row);
   }
+  ctx.restore();
   // now line
   const nx = xOf(S.win.end);
   if (nx >= -2 && nx <= W + 2) {
     const x = Math.min(W - 1, Math.round(nx)) + .5;
     ctx.strokeStyle = GOLD; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(x, axis.h - 2); ctx.lineTo(x, L.H); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x, axis.h - 2); ctx.lineTo(x, L.VH); ctx.stroke();
     ctx.lineWidth = 1;
     const label = "now " + hm(S.win.end);
     ctx.font = `600 12px ${FONT}`;
@@ -987,11 +1091,11 @@ function drawOverlay() {
 const un = unc.getContext("2d");
 function drawFlood() {
   un.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
-  un.clearRect(0, 0, L.plotW, L.H);
+  un.clearRect(0, 0, L.plotW, L.VH);
   const gr = gateRow(), hr = L.rows.find((r) => r.kind === "headless");
   const depth = S.gate.depth;
   if (!depth || !gr || !hr) return;
-  const top = gr.y + gr.h - 8, bot = hr.y + hr.h / 2;
+  const top = gr.y + gr.h - 8, bot = clamp(vy(hr) + hr.h / 2, top, L.VH);
   const grad = un.createLinearGradient(0, top, 0, bot);
   grad.addColorStop(0, "rgba(140,108,52,.55)");
   grad.addColorStop(.55, "rgba(110,84,40,.30)");
@@ -1157,14 +1261,30 @@ function drawLane(ctx, row) {
       const x = xOf(s.end);
       if (x > 0 && x < W && x - xOf(s.start) > 3 && x - lastDam > 6) { drawDam(ctx, x, cy, hwAt(row.key, x - 2) * row.h / 2 * 1.1); lastDam = x; }
     }
-    const tw = ctx.measureText(run.title).width;
-    if (xb - Math.max(0, xa) > tw + 10) {
-      const tx = Math.max(2, xa + 3);
-      ctx.lineWidth = 3; ctx.strokeStyle = "#12100e"; ctx.lineJoin = "round"; ctx.strokeText(run.title, tx, row.y + row.h - 3);
-      ctx.fillStyle = "#cfcac4"; ctx.fillText(run.title, tx, row.y + row.h - 3); ctx.lineWidth = 1;
-    }
+  }
+  // Each run's name and how it ended, on top of its marks, inside its own span
+  // and clear of the label before it in the lane.
+  let lastEnd = -1e9;
+  for (const run of row.ref.runs) {
+    const xa = Math.max(0, xOf(run.span[0])), xb = Math.min(W, xOf(run.span[1]));
+    if (xb <= xa) continue;
+    const txt = runLabel(run), tw = ctx.measureText(txt).width;
+    const tx = xa + 3;
+    if (tx + tw + 4 > xb || tx < lastEnd + 8) continue;
+    ctx.fillStyle = "rgba(14,12,10,.78)"; roundRect(ctx, tx - 2, row.y + 1, tw + 4, row.h - 2, 3); ctx.fill();
+    ctx.fillStyle = "#cfcac4"; ctx.fillText(txt, tx, row.y + row.h - 4);
+    lastEnd = tx + tw;
   }
   ctx.globalAlpha = 1;
+}
+// How a run ended, from its last state before it ended: day.js draws a turn
+// reported done as idle, so idle there means it finished.
+const ENDED = { idle: "done", done: "done", error: "error" };
+/** A run's lane label: its job's name, then how it ended (or that it still runs). */
+function runLabel(run) {
+  const live = run.span[1] >= S.win.end - 1 && LIVE.has(run.lastState);
+  const end = live ? (run.lastState === "error" ? "error" : "running") : ENDED[run.endState];
+  return end ? `${run.title} \u00b7 ${end}` : run.title;
 }
 function drawHeadless(ctx, row) {
   const H = S.headless, cy = row.y + row.h / 2, W = L.plotW;
@@ -1247,9 +1367,12 @@ function fillHeader() {
   const ls = $("#wc-losses"); ls.replaceChildren();
   const fig = (cls, b, k) => { const d = el("div", cls); d.append(el("b", null, b), el("span", "k", k)); ls.append(d); };
   const lo = S.loss;
-  fig("lock", dur(lo.lock.t), `queued for the heavy lock, across ${lo.lock.who} ${lo.lock.who === 1 ? "agent" : "agents"}`);
+  // The fitted strip has one line for them all: the same figures, fewer words.
+  const short = (root.clientWidth || innerWidth) >= 700;
+  const agents = `${lo.lock.who} ${lo.lock.who === 1 ? "agent" : "agents"}`, asks = `${lo.you.n} ${lo.you.n === 1 ? "ask" : "asks"}`;
+  fig("lock", dur(lo.lock.t), short ? `queued for the lock, ${agents}` : `queued for the heavy lock, across ${agents}`);
   fig("tool", dur(lo.tool.t), "in long tool calls");
-  fig("you", dur(lo.you.t), `waiting on your answer, ${lo.you.n} ${lo.you.n === 1 ? "ask" : "asks"}`);
+  fig("you", dur(lo.you.t), short ? `waiting on you, ${asks}` : `waiting on your answer, ${asks}`);
 
   const n = shipped(S.fd, S.win.start, now);
   const sh = $("#wc-shipped"); sh.replaceChildren();
@@ -1260,7 +1383,7 @@ function fillHeader() {
     sh.append(d);
   };
   tally(n.commit, "commit", "commits", MARK.commit);
-  tally(n.pr_open, "PR opened", "PRs opened", MARK.pr_open);
+  tally(n.pr_open, short ? "PR" : "PR opened", short ? "PRs" : "PRs opened", MARK.pr_open);
   tally(n.pr_merge, "merged", "merged", MARK.pr_merge);
   tally(n.ci_red, "CI red", "CI red", MARK.ci_red);
 
@@ -1324,6 +1447,8 @@ function pin(key) {
   S.pinned = key;
   for (const b of root.querySelectorAll(".src[data-key]")) b.setAttribute("aria-pressed", String(b.dataset.key === key));
   detail();
+  // Fitted, the detail's height comes out of the rows.
+  if (root.classList.contains("is-fit")) layout();
   S.dirtyOv = true; kick();
 }
 function detail() { keepFocus(fillDetail); }
@@ -1371,7 +1496,10 @@ function fillDetail() {
 
 // ---------------------------------------------------------------- hover
 const tip = $("#wc-tip"), cross = $("#wc-cross");
-function rowAt(y) { return L.rows.find((r) => y >= r.y && y < r.y + r.h); }
+/** The row drawn at stage height `y`: a band row only below the pinned rows. */
+function rowAt(y) {
+  return L.rows.find((r) => { const top = vy(r); return y >= top && y < top + r.h && (r.pin || y >= L.pinH); });
+}
 function segAt(segs, t) { for (const s of segs) if (t >= s.start && t < s.end) return s; return null; }
 function hover(x, y) {
   if (x == null) { tip.hidden = true; cross.hidden = true; return; }
@@ -1431,7 +1559,7 @@ function hover(x, y) {
   tip.hidden = false;
   const tw = tip.offsetWidth, th = tip.offsetHeight;
   let lx = L.labelW + x + 16; if (lx + tw > L.W - 8) lx = L.labelW + x - tw - 16;
-  let ly = y + 14; if (ly + th > L.H) ly = Math.max(0, y - th - 10);
+  let ly = y + 14; if (ly + th > L.VH) ly = Math.max(0, y - th - 10);
   tip.style.left = Math.max(4, lx) + "px"; tip.style.top = ly + "px";
 }
 function addEvents(events, t) {
@@ -1478,7 +1606,18 @@ for (const b of root.querySelectorAll(".ranges button")) b.addEventListener("cli
 // clock never zooms by surprise; Ctrl+wheel and a touchpad pinch zoom.
 plot.addEventListener("wheel", (e) => {
   const intent = wheelIntent(e);
-  if (intent === "scroll") { zoomHint(e.offsetY); return; }
+  if (intent === "scroll") {
+    zoomHint(e.offsetY);
+    // The plot lies over the band's scroller, not in it: a plain wheel scrolls
+    // the band while it can move that way, then the page as before.
+    const dy = wheelPixels(e.deltaY, e.deltaMode), top = scroller.scrollTop;
+    const room = scroller.scrollHeight - scroller.clientHeight;
+    if (room > 0 && ((dy > 0 && top < room) || (dy < 0 && top > 0))) {
+      e.preventDefault();
+      scroller.scrollTop = clamp(top + dy, 0, room);
+    }
+    return;
+  }
   e.preventDefault();
   if (intent === "zoom") { zoomAt(zoomFactor(e.deltaY, e.deltaMode), e.offsetX); return; }
   const d = wheelPixels(e.shiftKey ? e.deltaY || e.deltaX : e.deltaX, e.deltaMode);
@@ -1498,7 +1637,7 @@ function zoomHint(y) {
   hinted = true;
   try { sessionStorage.setItem(HINT_KEY, "1"); } catch { /* once per page */ }
   zhint.style.left = L.labelW + L.plotW / 2 + "px";
-  zhint.style.top = clamp(y, 24, Math.max(24, L.H - 24)) + "px";
+  zhint.style.top = clamp(y, 24, Math.max(24, L.VH - 24)) + "px";
   zhint.hidden = false;
   requestAnimationFrame(() => zhint.classList.add("is-on"));
   setTimeout(() => {
@@ -1633,7 +1772,11 @@ function update(fd, opts = {}) {
     else setView(prev.view.t0, prev.view.t1, true);
     const keys = new Set(S.rows.map((r) => r.key));
     if (prev.pinned && !keys.has(prev.pinned)) pin(null);
-    else if (prev.pinned) detail();
+    else if (prev.pinned) {
+      detail();
+      // Fitted, a refilled detail of another height changes the rows' room.
+      if (root.classList.contains("is-fit")) layout();
+    }
   }
   S.dirtyTex = S.dirtyOv = true;
   kick();

@@ -4,6 +4,13 @@ No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, n
 start from that file in the branch's worktree.
 
 ## Last landed (12-04)
+- #699 part 2 (#760): Today fits one screen on the desktop: one 56 px strip (pool, figures that
+  wrap whole, ranges, Legend toggle remembered in localStorage); rows share the window's height
+  (grow to 1.45x, water-filled down to a readable minimum); past it only the river band scrolls
+  (`#wc-scroll` native scroller for labels, canvases draw band rows at `row.y - S.scroll` under a
+  scissor/clip, `vy()`/`rowAt()` for hit tests). Hatch wedge clipped; lane labels name each run
+  and how it ended ("· done" reads the day's idle-before-ended). Live: page 0 at 1920 and 958,
+  119.6 fps. Headless job names: #762.
 - #699 part 1 (#756): Today's wheel is cooperative. A plain wheel over the clock scrolls the
   page; Ctrl+wheel and a touchpad pinch zoom (`src/fleet/gesture.js`: `wheelIntent`,
   `zoomFactor`, monotonic, a pinch 1:1 from Chromium's 100*ln(scale) deltas); "Ctrl + scroll to

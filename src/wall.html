@@ -93,6 +93,7 @@
           <button type="button" data-phone data-range="rush">Lock rush</button>
           <button type="button" data-phone data-range="recent">Last 2 hours</button>
         </nav>
+        <button type="button" class="legend-toggle" id="wc-legend-toggle" data-phone aria-controls="wc-legend" aria-expanded="true">Legend</button>
         <p class="replay" id="wc-replay" role="status" hidden></p>
       </div>
     </header>
@@ -100,6 +101,7 @@
       <canvas id="wc-un" aria-hidden="true"></canvas>
       <canvas id="wc-gl" aria-hidden="true"></canvas>
       <canvas id="wc-ov" aria-hidden="true"></canvas>
+      <div class="band-scroll" id="wc-scroll"><div class="band" id="wc-band"></div></div>
       <div id="wc-plot" tabindex="0" role="application" data-focus="plot"
            aria-label="Timeline. W and S zoom, as do Ctrl with the wheel and a pinch; A and D pan, drag to pan, click a river to pin it, Escape unpins, 0 shows the whole day.">
         <div class="cross" id="wc-cross" hidden><span></span></div>

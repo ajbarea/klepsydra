@@ -93,6 +93,9 @@
   cursor: grab; touch-action: pan-y;
 }
 #water-clock #wc-plot.is-dragging { cursor: grabbing; }
+#water-clock .band-scroll { position: absolute; left: 0; right: 0; overflow: hidden; scrollbar-width: thin; scrollbar-color: var(--button-line) transparent; }
+#water-clock .band-scroll.is-scrolling { overflow-y: auto; overscroll-behavior: contain; }
+#water-clock .band { position: relative; }
 #water-clock #wc-plot:focus-visible { outline: 2px solid var(--band-gold); outline-offset: -2px; }
 #water-clock .cross {
   position: absolute; top: 0; width: 1px; pointer-events: none;
@@ -314,3 +317,49 @@ body[data-view="day"] :is(#wall, #empty, .limits, #queue-file) { display: none !
 }
 #water-clock .pool .answer-note { grid-column: 2 / -1; font-size: 12px; color: var(--text-error); }
 #water-clock .pool .answer-note:empty { display: none; }
+
+/* Fitted to the window (#699, desktop): one strip of at most 56 px for the pool,
+   the day's numbers and the controls; the rows share the height left. */
+#water-clock.is-fit { min-height: 0; }
+#water-clock.is-fit #wc-stage { overflow: hidden; }
+#water-clock.is-fit .top {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px;
+  min-height: 56px; padding: 5px 16px;
+}
+#water-clock.is-fit .pool {
+  grid-template-columns: 40px minmax(0, auto) auto auto; gap: 0 10px;
+  min-height: 0; height: 44px; padding: 2px 10px 2px 2px; border-radius: 22px 10px 10px 22px;
+}
+#water-clock.is-fit .pool .water { width: 40px; height: 40px; }
+#water-clock.is-fit .pool .face { width: 34px; height: 34px; box-shadow: 0 0 0 2px #000; }
+#water-clock.is-fit .pool .say { grid-template-columns: auto auto; align-items: baseline; gap: 0 8px; line-height: 1.2; }
+#water-clock.is-fit .pool .who { font-size: 15px; }
+#water-clock.is-fit .pool .wait, #water-clock.is-fit .pool.is-asking .wait { font-size: 12.5px; }
+#water-clock.is-fit .pool .what, #water-clock.is-fit .pool .more-ask { font-size: 11.5px; max-width: 220px; }
+#water-clock.is-fit .pool.is-asking { box-shadow: 0 0 0 1px var(--tone-needs), 0 0 18px color-mix(in oklab, var(--tone-needs) 35%, transparent); }
+#water-clock.is-fit .pool .answer { min-height: 32px; min-width: 72px; padding: 0 12px; font-size: 13px; }
+#water-clock.is-fit .pool .answer-note { grid-column: auto; }
+/* The figures wrap as whole groups when the strip is too narrow for one line: never clipped. */
+#water-clock.is-fit .mid { flex: 1 1 520px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px; min-width: 0; }
+#water-clock.is-fit .span-label { flex-basis: 100%; font-size: 14px; }
+#water-clock.is-fit .losses, #water-clock.is-fit .shipped { flex-wrap: wrap; gap: 0 14px; font-size: 12px; white-space: nowrap; min-width: 0; }
+#water-clock.is-fit .losses div, #water-clock.is-fit .shipped div { gap: 5px; }
+#water-clock.is-fit .losses b { font-size: 13px; }
+#water-clock.is-fit .shipped b { font-size: 14px; }
+#water-clock.is-fit .side-ctl { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+#water-clock .legend-toggle {
+  min-height: 32px; padding: 0 12px; border-radius: 7px; cursor: pointer; font-size: 13px;
+  border: 1px solid var(--button-line); background: var(--button-bg); color: var(--text-dim);
+}
+#water-clock .legend-toggle:hover { background: var(--button-hover); color: var(--text); }
+#water-clock .legend-toggle[aria-expanded="true"] { border-color: var(--band-gold); color: var(--ivory); }
+#water-clock.is-fit .legend { margin: 8px 24px 10px; gap: 6px 20px; }
+#water-clock.is-fit .detail { margin-top: 6px; padding: 10px 16px; }
+#water-clock.is-fit .still-list { margin-top: 6px; }
+/* Hidden exactly where clock.js lays out for the phone (no .is-fit), whatever a scrollbar takes, so a folded legend can always reopen. */
+#water-clock:not(.is-fit) .legend-toggle { display: none; }
+#water-clock.is-fit .src .face { width: min(52px, calc(var(--rh, 74px) - 12px)); height: min(52px, calc(var(--rh, 74px) - 12px)); }
+#water-clock.is-fit .src.is-gate .sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+/* One line each, cut with an ellipsis: block, not flex, so text-overflow applies. */
+#water-clock.is-fit .mouth .w, #water-clock.is-fit .mouth .d { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#water-clock.is-fit .mouth .w svg { display: inline-block; vertical-align: -2px; margin-right: 7px; }
