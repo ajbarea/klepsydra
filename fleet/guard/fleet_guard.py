@@ -560,7 +560,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         scan_flat(cmd, ctx)  # a word read as a command only to over-approximate
         return
     lx = Lexer(cmd)
-    segs = [s for s in lx.run() if (s.words or s.redirs or s.bodies) and not s.pattern]
+    segs = shellpath.keep(lx.run())  # the walk reads what the dropped commands carried
     check_kills(cmd, ctx)  # at every level: bash -c 'pkill claude', os.system("pkill tmux")
     stdin_progs = r"((ba|da|z|k|rba)?sh|source|\.|python[0-9.]*|node|perl|ruby|ed|ex)"
     if real and (
@@ -644,7 +644,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     ctx.env_names |= env_names(segs)  # a nested shell's settings count for the git it runs
     if depth == 0:  # NAME=VALUE anywhere in the text: an outer prefix reaches the git it runs
         ctx.env_names |= set(re.findall(r"(?<![\w$])(GIT_\w+|HOME|XDG_CONFIG_HOME)=", cmd))
-    names = protected_names(segs, ctx, where, env, shell)
+    names = protected_names(segs, ctx, where, env, shell, walked.env_at)
     if depth == 0 or real:  # at every level a shell runs (bash -c, a heredoc bash reads)
         check_bash_needs_you(cmd, ctx, segs, where, env, lx.ok, shell)
 
@@ -654,6 +654,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         free = text_ok(s)
         here = where.get(id(s), start)
         ctx.at = here
+        env_s = walked.env_at.get(id(s), env)  # the variables the command knows here
         # A value assigned can run later (GIT_EDITOR=claude; X='tmux send ..'; $X),
         # and so can an option's value given to a program that runs things.
         for w in words:
@@ -661,20 +662,20 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 val = w.split("=", 1)[1]
                 val = val[1:] if val.startswith("!") else val  # git -c alias.x='!cmd' runs cmd
                 if val.strip():
-                    analyze(val, ctx, depth + 1, here, env, real=False)
+                    analyze(val, ctx, depth + 1, here, env_s, real=False)
                     ctx.at = here
         if not free:
             built = [v for k in s.subst_words if k < len(words) for v in fold_word(segs, s, k)]
             check_tray(words + built, ctx)
             check_wsl(words + built, ctx)
-            check_claude(words, ctx, env)
+            check_claude(words, ctx, env_s)
             if built:
-                check_claude(built, ctx, env)
+                check_claude(built, ctx, env_s)
             # An option's attached value can name the program it runs (git grep -Oclaude).
-            check_claude([w[k:] for w in words[pi + 1 :] if re.fullmatch(r"-[A-Za-z].+", w) for k in range(2, len(w))], ctx, env)
+            check_claude([w[k:] for w in words[pi + 1 :] if re.fullmatch(r"-[A-Za-z].+", w) for k in range(2, len(w))], ctx, env_s)
             check_tmux(s, pi, ctx)
             if real:
-                check_named_program(words, pi, ctx, env)
+                check_named_program(words, pi, ctx, env_s)
             texts = [w for w in words[pi + 1 :] + [t for _, t in s.redirs] if re.search(r"[\s;&|()<>$`'\"\\]", w)]
             texts = [t for t in dict.fromkeys(texts + s.bodies) if t.strip() and t.strip() != cmd.strip()]
             # Code an interpreter runs, wherever the interpreter stands (behind
@@ -682,7 +683,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
             langs = {base(x) for x in words if CODE.match(base(x))}
             if langs:
                 for text in texts:
-                    check_code(text, ctx, here, depth, env, langs)
+                    check_code(text, ctx, here, depth, env_s, langs)
                     ctx.at = here
             if not CODE.match(effective_program(words, pi)):
                 # Each word's value may itself be a command (bash -c 'cl'\''aude'),
@@ -695,12 +696,12 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 whole = ep in ("eval", "ssh", "su", "wsl", "wsl.exe", "at", "batch")
                 for text in texts:
                     real_text = text in code or whole or (text in s.bodies and ep in RUNNERS)
-                    analyze(text, ctx, depth + 1, here, env, real=real_text, rdepth=rdepth + 1 if real_text else rdepth)
+                    analyze(text, ctx, depth + 1, here, env_s, real=real_text, rdepth=rdepth + 1 if real_text else rdepth)
                     ctx.at = here
         # Every position that names git or a program that writes is checked, as
         # check_claude scans every word: a wrapper the guard does not list
         # (xargs, flock, sudo) cannot hide the program it runs.
-        check_protected(s, pi, ctx, names, here, env, real, shell.get(id(s), here))
+        check_protected(s, pi, ctx, names, here, env_s, real, shell.get(id(s), here))
         if real:  # a command that runs, not a word read as one to over-approximate
             check_stdin_shell(s, pi, ctx, segs)
 
@@ -1495,6 +1496,8 @@ def _candidates(w, ctx, bases, globs):
         for b in bases if not x.startswith("/") else [""]:
             p = os.path.normpath(os.path.join(b, x)) if b else os.path.normpath(x)
             out.append(p)
+            if ".." in x.split("/") and not p.startswith(UNKNOWN_DIR):
+                out.append(realpath(os.path.join(b, x) if b else x))  # a link before .. (the kernel's reading)
             if globs and re.search(r"[*?[]", x):
                 out += [os.path.normpath(g) for g in glob.glob(p)[:256]]
     return out
@@ -1595,7 +1598,7 @@ def sed_scripts(words, pi):
     return out
 
 
-def protected_names(segs, ctx, where, env, shell=None):
+def protected_names(segs, ctx, where, env, shell=None, env_at=None):
     """(segment id, word index) -> path for each word naming a protected path;
     a redirect target's index follows the words. A script a segment runs
     (run_file_index) is left out. A word that is code, not a path (python3 -c
@@ -1605,6 +1608,7 @@ def protected_names(segs, ctx, where, env, shell=None):
         pi = program_index(s.words)
         here = where.get(id(s), [ctx.cwd])
         opened = (shell or {}).get(id(s), here)  # a redirect: the shell's folder, not a -C's
+        env_s = (env_at or {}).get(id(s), env)
         # After --, a word with a leading dash is an operand: a file name.
         dd = s.words.index("--", pi) if "--" in s.words[pi:] else len(s.words)
         ran = {run_file_index(s.words, pi), effective_index(s.words, pi) if pi < len(s.words) else None}
@@ -1620,15 +1624,16 @@ def protected_names(segs, ctx, where, env, shell=None):
             if i in scripts:
                 text = sed_scripts(s.words, pi)[i]
                 for f in re.findall(r"(?:^|[\s;{}/!$0-9])[wW]\s*([^\s;{}]+)", text):
-                    hit = protected_word(f, ctx, here, env, False)
+                    hit = protected_word(f, ctx, here, env_s, False)
                     if hit:
                         out[(id(s), i)] = hit
             elif i not in ran:
                 # A writer's operand is a target even as a bare new name (cp x GNUmakefile).
                 tgt = i >= len(s.words) or (prog in DEST_WRITERS and i > pi)
                 at = opened if i >= len(s.words) else here
-                w = "./" + w if dd < i < len(s.words) and w.startswith("-") else w
-                hit = protected_word(w, ctx, at, env, i in s.glob_words or i >= len(s.words), target=tgt)
+                # A dash word is a file past --, and always as a redirect target (> -p).
+                w = "./" + w if (dd < i or i >= len(s.words)) and w.startswith("-") else w
+                hit = protected_word(w, ctx, at, env_s, i in s.glob_words or i >= len(s.words), target=tgt)
                 if hit:
                     out[(id(s), i)] = hit
     return out
@@ -1665,7 +1670,9 @@ def path_forms(w):
 def protected_word(w, ctx, bases, env, globs=True, target=False):
     if "\n" in w:
         return None  # a script, not a path: read as a command (shell) or searched (check_code)
-    xs = [y for x in path_forms(w) for y in here_words(x, ctx, bases)]
+    # A substitution may print nothing (``, $(true)): the path without it too.
+    forms = path_forms(w) + (path_forms(w.replace(SUBST, "")) if SUBST in w and w.replace(SUBST, "") else [])
+    xs = [y for x in forms for y in here_words(x, ctx, bases)]
     for x in xs:
         if "$" in expand_home(x, ctx, env):
             # A path behind a variable this command did not set: it may be one,
@@ -2518,6 +2525,7 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
             if "needs-you" in w:
                 return True
             at = opened if i >= len(s.words) else here
+            w = "./" + w if i >= len(s.words) and w.startswith("-") else w
             return any(is_needs_you(c) for x in path_forms(w) for c in candidates(x, ctx, at, env, i in s.glob_words or i >= len(s.words)))
 
         named = [w for i, w in enumerate(targets) if names_it(i, w)]
@@ -2858,17 +2866,17 @@ def log_refusal(home, data, kind, reason, detail):
         "rule": kind,
         "tool": str(data.get("tool_name", "")) if isinstance(data, dict) else "",
         "command": redact(str(cmd))[:1000],
-        "cwd": " ".join(detail["cwd"]),
-        "path": detail["path"],
+        "cwd": " ".join(detail["cwd"])[:600],
+        "path": detail["path"][:400],
         "reason": redact(reason)[:600],
-        "session_id": str(data.get("session_id", "")) if isinstance(data, dict) else "",
+        "session_id": str(data.get("session_id", ""))[:80] if isinstance(data, dict) else "",
     }
     try:
         folder = os.path.join(home, ".local", "state", "fleet-orchestrator", "log")
         os.makedirs(folder, exist_ok=True)
         fd = os.open(os.path.join(folder, "fleet.log"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
         try:  # one write under PIPE_BUF: whole beside lib.sh's appends
-            os.write(fd, (json.dumps(line, ensure_ascii=False)[:4000] + "\n").encode())
+            os.write(fd, (json.dumps(line) + "\n").encode())  # every field capped: one whole JSON line
         finally:
             os.close(fd)
     except (OSError, ValueError):

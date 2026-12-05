@@ -525,34 +525,64 @@ def expand_home(w, home, env=None):
 
 
 def lex(cmd):
-    """(the simple commands of CMD that do something, whether it lexed whole):
-    case patterns and empty commands left out."""
+    """(the simple commands of CMD that do something, whether it lexed whole)."""
     lx = Lexer(cmd)
-    return [s for s in lx.run() if (s.words or s.redirs or s.bodies) and not s.pattern], lx.ok
+    return keep(lx.run()), lx.ok
+
+
+def keep(segs):
+    """SEGS without case patterns and empty commands. A command left out may
+    carry the operator that ends an && chain or bends the line (the ; before
+    a ( ), the newline before a case): each kept one holds, per level it
+    stands in, the operators of the commands left out there since the last
+    kept one (dropped: {groups prefix: (operator, ...)}), which walk reads."""
+    out, pend = [], {}
+    for s in segs:
+        top = s.scope if s.parent is not None else None
+        if (s.words or s.redirs or s.bodies) and not s.pattern:
+            s.dropped = {}
+            for k in range(len(s.groups) + 1):
+                seps = pend.pop((top, s.groups[:k]), ())
+                if seps:
+                    s.dropped[s.groups[:k]] = seps
+            out.append(s)
+        else:
+            pend[(top, s.groups)] = pend.get((top, s.groups), ()) + (s.sep,)
+    return out
 
 
 class _Scope:
     """Where one command list stands: the whole command, a ( ) subshell, a
-    $(...). A subshell starts from a copy of its parent's state and hands
-    nothing back: its cd and its variables end at its close."""
+    $(...). A subshell starts from a copy of its parent's state (its folders,
+    variables, OLDPWD and directory stack) and hands nothing back: its cd and
+    its variables end at its close."""
 
-    __slots__ = ("cur", "env", "unsure", "filled", "straight", "chain_from", "chained")
+    __slots__ = ("cur", "env", "unsure", "filled", "seen", "moved", "straight", "chain_from", "chain_via", "chained", "chain", "body")
 
-    def __init__(self, cur, env, unsure, filled):
+    def __init__(self, cur, env, unsure, filled, seen, moved=False):
         self.cur, self.env, self.unsure = list(cur), dict(env), set(unsure)
         self.filled = filled  # NAME -> the words of the $(...) that filled it
+        self.seen = list(seen)  # every folder this shell has stood in: OLDPWD and the pushd stack
+        self.moved = moved  # a cd surely ran here: OLDPWD is one of seen (a failed cd sets none)
         self.straight = True  # no if, loop, ||, pipeline or function yet: a cd surely moves what follows
         self.chain_from, self.chained = self.cur, False  # the folders before this && chain; a cd in it
+        self.chain_via = []  # the folders a cd in the chain left: where the chain stops if a later cd fails
+        self.chain = next(_IDS)  # this && chain: a folder made in it is sure only in it
+        self.body = []  # the loop and brace bodies open here: "loop", "fn", "brace"
+
+    def fork(self, cur=None):
+        return _Scope(self.cur if cur is None else cur, self.env, self.unsure, dict(self.filled), self.seen, self.moved)
 
 
 class Walk:
     """What walk() found. where: id(seg) -> the folders it may run in (after
     its own env -C or make -C); shell: id(seg) -> the folders its shell stands
-    in; seen: every folder the command may have been in; notes: (rule,
-    reason) for what the caller should refuse; too_many: past MAX_DIRS."""
+    in; env_at: id(seg) -> the variables the command knows there; seen: every
+    folder the top-level shell may have been in; notes: (rule, reason) for
+    what the caller should refuse; too_many: past MAX_DIRS."""
 
     def __init__(self):
-        self.where, self.shell, self.seen, self.notes, self.too_many = {}, {}, [], [], False
+        self.where, self.shell, self.env_at, self.seen, self.notes, self.too_many = {}, {}, {}, [], [], False
         self.env = {}
 
     def cap(self, folders):
@@ -571,18 +601,21 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
     -C). GIT_SUB(rest): git's subcommand (by default the first word).
 
     While a command list is a straight line (commands joined by ; or a
-    newline, or an && chain), a cd to a folder that exists, or one this
-    command makes, moves what follows, and NAME=value sets NAME. After the
-    first bend (an if, loop, function, ||, pipeline or background) nothing is
-    sure: a cd adds its target to the folders possible, and a variable set
-    there is unknown from then on. A ( ) subshell or a $(...) starts straight
-    from where its shell stood and changes nothing after its close."""
+    newline, or an && chain), a cd to a folder that exists moves what
+    follows, and NAME=value sets NAME; a folder the command makes counts only
+    in the && chain that made it (mkdir X && cd X: a failed mkdir stops the
+    chain). After the first bend (an if, loop, function, ||, pipeline or
+    background) nothing is sure: a cd adds its target to the folders
+    possible, and a variable set there is unknown from then on. A relative cd
+    in a loop or a function body may run any number of times: the folder is
+    unknown. A ( ) subshell or a $(...) starts straight from where its shell
+    stood and changes nothing after its close."""
     res = Walk()
     filled = {} if filled is None else filled
     git_sub = git_sub or git_sub_simple
-    top = _Scope(start, env or {}, (), filled)
+    top = _Scope(start, env or {}, (), filled, start)
     scopes, of_seg = {}, {}
-    made, seen = set(), list(start)
+    made = {}  # folder this command makes -> (scope, && chain) that made it
 
     def scope_of(s, groups):
         key = (s.scope if s.parent is not None else None, groups)
@@ -590,29 +623,49 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
             return top
         if key not in scopes:
             if groups:
-                outer = scope_of(s, groups[:-1])
-                scopes[key] = _Scope(outer.cur, outer.env, outer.unsure, dict(outer.filled))
+                scopes[key] = scope_of(s, groups[:-1]).fork()
             elif id(s.parent[0]) in res.shell:
-                psc = of_seg[id(s.parent[0])]
-                scopes[key] = _Scope(res.shell[id(s.parent[0])], psc.env, psc.unsure, dict(psc.filled))
-            else:  # its command was dropped (a case word): from the top's folders
-                scopes[key] = _Scope(top.cur, top.env, top.unsure, dict(top.filled))
+                scopes[key] = of_seg[id(s.parent[0])].fork(res.shell[id(s.parent[0])])
+            else:  # its command was dropped (a case word): from that command's own shell, past its operator
+                psc = scope_of(s.parent[0], s.parent[0].groups)
+                ends(psc, (s.parent[0].sep,))
+                scopes[key] = psc.fork()
         return scopes[key]
 
+    def ends(sc, seps):
+        """The operators SEPS before a command in SC: one that ends the line
+        ends the && chain (after a cd in it, either folder); one that forks or
+        branches bends it."""
+        if any(x in ("", ";", "\n", "(") for x in seps):
+            if sc.chained:
+                sc.cur = res.cap(sc.chain_from + sc.chain_via + sc.cur)
+            sc.chain_from, sc.chain_via, sc.chained, sc.chain = sc.cur, [], False, next(_IDS)
+        if any(x in ("||", "|", "|&", "&") for x in seps):
+            sc.straight = False
+
     for s in segs:
+        # Operators of commands left out (lex): at each level, before its scope
+        # forks a subshell or goes on.
+        for level, seps in sorted(getattr(s, "dropped", {}).items(), key=lambda kv: len(kv[0])):
+            ends(scope_of(s, level), seps)
         sc = scope_of(s, s.groups)
         of_seg[id(s)] = sc
         w, pi = s.words, program_index(s.words)
-        if s.sep in ("", ";", "\n", "("):
-            # A new && chain: after a cd inside the last one, either folder.
-            if sc.chained:
-                sc.cur = res.cap(sc.chain_from + sc.cur)
-            sc.chain_from, sc.chained = sc.cur, False
+        ends(sc, (s.sep,) if s.sep in ("", ";", "\n", "(") else ())
         # A case body follows a pattern's ); the redirect of a ( ) group stands
         # where the group does, as one command of its list.
         bent = s.piped or s.sep in ("||", "|", "&") or (s.sep == ")" and not s.after_group)
         bent = bent or (w[:1] and (w[0] in KEYWORDS or w[0].endswith("()")))
         sc.straight = sc.straight and not bent
+        # Loop and function bodies by their leading keywords: do ... done,
+        # NAME() { ... } (the { just after the empty ( )), { ... }.
+        for k, x in enumerate(w[:pi]):
+            if x == "do":
+                sc.body.append("loop")
+            elif x == "{":
+                sc.body.append("fn" if k == 0 and s.after_group else "brace")
+            elif x in ("done", "}") and sc.body:
+                sc.body.pop()
         cur = sc.cur
         res.where[id(s)] = res.shell[id(s)] = cur
         s.before_c = cur  # before a git -C: the caller applies -C itself
@@ -636,6 +689,7 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
             else:
                 sc.env.pop(name, None)
                 sc.unsure.add(name)
+        res.env_at[id(s)] = dict(sc.env)
         if pi >= len(w):
             continue
         p = base(w[pi])
@@ -648,17 +702,24 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
         if here_cur is not cur:
             res.where[id(s)] = s.before_c = here_cur
         if p in ("cd", "pushd", "popd"):
-            arg = next((x for x in w[pi + 1 :] if not x.startswith("-") or x == "-"), None)
+            rest = w[pi + 1 :]
+            arg = next((x for x in rest if not x.startswith("-") or x == "-"), None)
+            physical = p == "cd" and any(re.fullmatch(r"-[LPe@]*P[LPe@]*", x) for x in rest[: rest.index(arg) if arg in rest else len(rest)])
+            # popd, cd -, pushd alone (a swap) and pushd/popd +N or -N return
+            # to a folder from OLDPWD or the stack.
+            back = p == "popd" or arg == "-" or (p == "pushd" and (arg is None or any(re.fullmatch(r"[+-][0-9]+", x) for x in rest)))
             cdpath = None
-            if (p == "popd" or arg == "-") and seen == list(start):
+            if back and sc.seen == list(start):
                 res.notes.append((
                     "protected",
-                    f"`{p}{' -' if arg == '-' else ''}` returns to a folder an earlier call left, which the guard cannot "
+                    f"`{' '.join([p] + rest[:1])}` returns to a folder an earlier call left, which the guard cannot "
                     "see. cd to the folder by name.",
                 ))
                 targets = [UNKNOWN_DIR]
-            elif p == "popd" or arg == "-":
-                targets = list(seen)  # OLDPWD or the stack: any folder this command was in
+            elif back:
+                # OLDPWD or the stack: any folder this shell was in, or, before a
+                # cd surely ran, the one an earlier call left.
+                targets = list(sc.seen) + ([] if sc.moved else [UNKNOWN_DIR])
             elif arg is None:
                 targets = [home]
             else:
@@ -668,32 +729,49 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                     targets = [TEMP_DIR]
                 elif inner is not None and inner[:3] == ["git", "rev-parse", "--show-toplevel"]:
                     targets = [toplevel(b) for b in cur]
+                elif physical:  # cd -P: links resolved before .. (the kernel's reading)
+                    targets = [UNKNOWN_DIR if b == UNKNOWN_DIR or not re.fullmatch(r"[^${}*?\[`]+", t) or SUBST in t else os.path.realpath(os.path.join(b, t)) for b in cur]
                 else:
+                    # cd -L reads .. as text; when that folder does not exist,
+                    # bash tries the physical path (a link resolved before ..).
                     targets = [resolve_dir(b, t) for b in cur]
+                    if ".." in t.split("/"):
+                        targets = [os.path.realpath(os.path.join(b, t)) if d != UNKNOWN_DIR and not os.path.isdir(d) else d for b, d in zip(cur, targets)]
                 cdpath = [x.split("=", 1)[1] for x in w[:pi] if x.startswith("CDPATH=")] + ([sc.env["CDPATH"]] if "CDPATH" in sc.env else [])
                 if cdpath and not t.startswith("/"):
                     # cd searches CDPATH first: any of its folders may hold the target.
                     targets += [os.path.normpath(os.path.join(expand_home(d, home, sc.env), t)) for c in cdpath for d in c.split(":") if d]
                     cdpath = True
-            sure = sc.straight and not (arg not in (None, "-") and cdpath is True) and s.sep in ("", ";", "\n", "&&", "(") and p != "popd" and arg != "-"
-            if sure and "$" not in "".join(targets) and all(os.path.isdir(t) or t in made or t == TEMP_DIR for t in targets):
+                if not t.startswith("/") and any(k in ("loop", "fn") for k in sc.body):
+                    targets.append(UNKNOWN_DIR)  # run again and again, a relative cd goes on moving
+            if back and any(k in ("loop", "fn") for k in sc.body):
+                targets.append(UNKNOWN_DIR)
+            sure = sc.straight and not (arg not in (None, "-") and cdpath is True) and s.sep in ("", ";", "\n", "&&", "(") and not back
+            mine = (id(sc), sc.chain)
+            if sure and "$" not in "".join(targets) and all(os.path.isdir(t) or made.get(t) == mine and s.sep == "&&" or t == TEMP_DIR for t in targets):
+                if s.sep == "&&":
+                    sc.chain_via = res.cap(sc.chain_via + cur)
                 sc.cur = targets
                 sc.chained = sc.chained or s.sep == "&&"
+                sc.moved = True
             else:
                 sc.cur = cur + targets
             sc.cur = res.cap(sc.cur)
-            seen = res.cap(seen + sc.cur)
+            sc.seen = res.cap(sc.seen + sc.cur)
         elif p == "mkdir" or (p == "git" and git_sub(w[pi + 1 :]) in ("worktree", "clone")):
-            # Folders this command makes: a later cd into one moves what follows.
+            # Folders this command makes: a later cd into one, in the same &&
+            # chain, moves what follows.
             ops = [x for x in w[pi + 1 :] if not x.startswith("-") and x not in ("worktree", "add", "clone")]
             if p == "git" and ops:
                 ops = ops[-1:] if git_sub(w[pi + 1 :]) == "clone" else ops[:1]
-            made |= {os.path.normpath(os.path.join(b, expand_home(x, home, sc.env))) for x in ops for b in cur}
+            for x in ops:
+                for b in cur:
+                    made[os.path.normpath(os.path.join(b, expand_home(x, home, sc.env)))] = (id(sc), sc.chain)
         if hook is not None:
             got = hook(s, pi, here_cur, sc.env)
             if got is not None:
                 res.where[id(s)] = got
-    res.seen, res.env = seen, top.env
+    res.seen, res.env = top.seen, top.env
     return res
 
 
@@ -728,6 +806,6 @@ def locate(cmd, cwd, home, env=None):
     out = []
     for s in segs:
         folders = w.shell[id(s)]
-        writes = [p for op, t in s.redirs if ">" in op for p in resolve(t, folders, home, w.env)]
+        writes = [p for op, t in s.redirs if ">" in op for p in resolve(t, folders, home, w.env_at.get(id(s), w.env))]
         out.append({"words": s.words, "folders": w.where[id(s)], "writes": writes, "dups": list(s.dups)})
     return out

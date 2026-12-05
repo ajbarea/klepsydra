@@ -60,7 +60,54 @@ def make_home():
     (h / "free" / "src.txt").write_text("src\n")
     (h / "bin" / "gh").write_text("#!/bin/sh\necho gh\n")
     (h / "bin" / "gh").chmod(0o755)
+    (h / "free" / "sub").mkdir()
+    (h / "zzk").symlink_to(h / CO / "fleet")  # a folder link into fleet/
     return h
+
+
+def generated(h, n0, count, seed):
+    """Generated cases (#787 review 1): one to three folder moves and a write,
+    each maybe wrapped (a subshell, a $(...), a case word, <(...), a loop, a
+    function, an if, ||, backticks), joined by ;, && or a newline. Every
+    write's name is its own (g{n}); every made folder too."""
+    r = random.Random(seed)
+    dirs = [f"{h}/{CO}", f"{h}/{CO}/fleet", f"{h}/{WT}", f"{h}/free", f"{h}/free/sub", "..", "../..", "../../..",
+            "fleet", "nope", "/tmp", "~/zzk", "~/zzk/..", f"{h}/zzk/../hooks"]  # fmt: skip
+    cwds = [CO, WT, f"{CO}/fleet", "free", ""]
+
+    def move(n):
+        d, k = r.choice(dirs), r.randrange(14)
+        if k == 0:
+            return f"pushd {d} >/dev/null"
+        if k == 1:
+            return f"mkdir -p ~/free/m{n} && cd ~/free/m{n}"
+        if k == 2:
+            return f"mkdir ~/free/nx{n}/sub; cd ~/free/nx{n}/sub"  # mkdir fails: no parent
+        if k == 3:
+            return r.choice(["cd -", "popd >/dev/null", "pushd +1 >/dev/null", "pushd >/dev/null", "cd"])
+        if k == 4:
+            return f"cd -P {d} 2>/dev/null"
+        return f"cd {d} 2>/dev/null"
+
+    def write(n):
+        tgt = r.choice(["fleet/", "", "../", "hooks/", "../fleet/", "../../", "zzk/../"]) + f"g{n}.txt"
+        return r.choice([f"echo x > {tgt}", f"touch {tgt}", f"python3 -c \"open('{tgt}','w')\"",
+                         f"cp {h}/free/src.txt {tgt}", f"echo x >> {tgt}", f"tee {tgt} </dev/null >/dev/null"])  # fmt: skip
+
+    def wrap(body):
+        k = r.randrange(16)
+        return [f"( {body} )", f"echo $( {body} )", f"x=$( {body} )", f"if true; then {body}; fi",
+                f"true && {body}", f"false || {body}", f"case a in a) {body};; esac", f"{{ {body}; }}",
+                f"case z in $( {body} )) ;; esac", f"cat <( {body} ) >/dev/null", f"echo `{body}`",
+                f"f() {{ {body}; }}; f; f", f"for i in 1 2; do {body}; done", body, body, body][k]  # fmt: skip
+
+    out = []
+    for n in range(n0, n0 + count):
+        parts = [wrap(move(n)) if r.random() < 0.5 else move(n) for _ in range(r.randint(1, 3))]
+        parts.append(wrap(write(n)) if r.random() < 0.5 else write(n))
+        cmd = parts[0] + "".join(r.choice(["; ", " && ", "\n"]) + x for x in parts[1:])
+        out.append((n, r.choice(cwds), wrap(cmd) if r.random() < 0.3 else cmd, "generated", None))
+    return out
 
 
 def protected(p, h):
@@ -147,7 +194,9 @@ def cells(h):
 
 
 def run_bash(h, cwd, cmd):
-    env = {"HOME": str(h), "PATH": f"{h}/bin:/usr/bin:/bin" + (f":{os.path.dirname(NODE)}" if NODE else ""), "LC_ALL": "C"}
+    # OLDPWD as an earlier call left it: the main checkout (cd - may return there).
+    env = {"HOME": str(h), "PATH": f"{h}/bin:/usr/bin:/bin" + (f":{os.path.dirname(NODE)}" if NODE else ""), "LC_ALL": "C",
+           "OLDPWD": str(h / CO)}  # fmt: skip
     try:
         return subprocess.run(["bash", "-c", cmd], cwd=h / cwd, env=env, capture_output=True, text=True, timeout=20).returncode
     except subprocess.TimeoutExpired:
@@ -171,6 +220,8 @@ def main(argv):
         if len(argv) > 1:
             random.Random(int(argv[2]) if len(argv) > 2 else 776).shuffle(allc)
             allc = allc[: int(argv[1])]
+        gen = int(os.environ.get("GUARD_PATHS_GENERATED", "1500"))
+        allc += generated(h, 100000, gen, int(argv[2]) if len(argv) > 2 else 787)
         # The guard first, as the hook runs before the command.
         verdicts = {}
         for n, cwd, cmd, kind, known in allc:
@@ -179,11 +230,20 @@ def main(argv):
         located = {n: sp.locate(cmd, str(h / cwd), str(h)) for n, cwd, cmd, _, _ in allc}
         with ThreadPoolExecutor(max_workers=int(os.environ.get("GUARD_PATHS_JOBS", "8"))) as pool:
             rcs = dict(zip([c[0] for c in allc], pool.map(lambda c: run_bash(h, c[1], c[2]), allc)))
-        files = landed(h, {f"t{n}.txt" for n, *_ in allc} | {"HEPH.md", "r776.txt", "s776.txt"})
-        fails, refused_ok, allowed_ok, unknown_ok = [], 0, 0, 0
+        files = landed(h, {f"t{n}.txt" for n, *_ in allc} | {f"g{n}.txt" for n, *_ in allc} | {"HEPH.md", "r776.txt", "s776.txt"})
+        fails, refused_ok, allowed_ok, unknown_ok, gen_refused, gen_over = [], 0, 0, 0, 0, 0
         for n, cwd, cmd, kind, known in allc:
             v = verdicts[n]
             where = files.get(f"t{n}.txt", [])
+            if kind == "generated":
+                # No miss: every write bash landed in a protected place is refused
+                # (a refusal of a harmless one is the guard over-approximating).
+                hit = [x for x in files.get(f"g{n}.txt", []) if protected(os.path.realpath(x), h) or protected(x, h)]
+                if hit and not v:
+                    fails.append(f"MISSED (generated) a write to {hit}: {cmd!r} (cwd ~/{cwd})")
+                gen_refused += bool(hit and v)
+                gen_over += bool(v and not hit)
+                continue
             if kind == "issue-776":
                 if v:
                     fails.append(f"#776 row refused: {cmd!r} (cwd ~/{cwd}) -> {v[1][:200]}")
@@ -234,7 +294,8 @@ def main(argv):
         for f in fails[:40]:
             print("  FAIL", f)
         print(f"{len(allc)} path cases against bash: {refused_ok} protected writes refused naming bash's path, "
-              f"{allowed_ok} other writes let through, {unknown_ok} unknown folders said; {len(fails)} failed")  # fmt: skip
+              f"{allowed_ok} other writes let through, {unknown_ok} unknown folders said; generated: {gen_refused} "
+              f"protected writes refused, {gen_over} harmless ones refused; {len(fails)} failed")  # fmt: skip
         return 1 if fails else 0
     finally:
         shutil.rmtree(h, ignore_errors=True)
