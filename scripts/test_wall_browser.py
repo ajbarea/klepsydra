@@ -1925,7 +1925,19 @@ def comfortable_fits(wall):
     (4x2) with no vertical scrollbar, the demo as it is and with every card
     full, all asking or all in error; Auto stays comfortable there. Each figure breaks
     the card's top edge cleanly: above it, yet clear of the bar and the row
-    above. Open terminal is 24 to 28 px tall."""
+    above. Open terminal is 24 to 28 px tall. Beside a figure a real tool's
+    name too long for one line wraps whole (#388), a line taller: four such asks
+    in split mode may not fit comfortable, and then Auto goes compact rather
+    than leave the comfortable wall scrolling."""
+    long = "approve mcp__claude_ai_Gmail__apply_sensitive_message_label"
+    for width, height, cards in ((945, 1000, 4), (958, 1000, 4)):
+        page = wall.open(width, height, cards, busy(cards, reason=long))
+        pick(page, ".density label:has([value=auto])")
+        page.wait_for_timeout(SETTLE_MS)
+        got = page.evaluate(FITS)
+        wall.check(got["density"] == "compact" or got["scrollHeight"] <= got["clientHeight"],
+                   f"{cards} cards asking for a long tool at {width}x{height}: Auto never leaves comfortable scrolling", got)
+        page.close()
     for width, height, cards, columns in COMFORTABLE_FIT:
         for fleet, body in (("demo", None), ("asking", busy(cards)), ("error", busy(cards, "error"))):
             for density in ("comfortable", "auto"):

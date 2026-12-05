@@ -1948,7 +1948,11 @@ function comfortableFits(extra, hero) {
     c.dataset.density = "comfortable";
     // A copied radio would join the real control's group and take its check.
     for (const input of c.querySelectorAll("input[name]")) input.removeAttribute("name");
-    for (const card of c.querySelectorAll(".card")) card.style.viewTransitionName = "";
+    // Auto judges every card shut: a card's open Full text never turns the wall compact.
+    for (const card of c.querySelectorAll(".card")) {
+      card.style.viewTransitionName = "";
+      card.classList.remove("open-text");
+    }
     return c;
   };
   const grid = copy(wall);
