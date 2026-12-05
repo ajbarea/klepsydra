@@ -1,83 +1,23 @@
 # IMPL: klepsydra main
 
-## In flight: feat/388-card-overflow (#388 fourth slice + cast; PR #790)
-Slice: every Kourai character stands whole on a full comfortable card (theme key `stand`
-[aspect, hx, hy]; <face>-stand.webp 440 w / -stand-1x.webp 220 w from cut-portraits.py), over the
-card's top (52 px) and left (10 px past the padding edge) edges, text past it (--stand-w 220; one column
-min(220px, 100cqi - 200px)). Heph's loop at AJ's 350 framing (key.py LIT arg, compose.py; copies
-564x584 / 282x292). Tall = his card spans two columns at 350 px, refused where it leaves a hole
-(wall.js leavesHole). Crew marks moved to the epithet's end; needs-you line wraps the tool name.
-Done: code, JS 703, browser cases green; review rounds 1-5 (cap) each found something, all fixed:
-r1 tall hole, r2 two-hero hole + body drift, r3 needs-you fit + D-only sweep, r4/r5 needs-you fit at
-the narrowest card -> structural: a tool name wraps whole after its _ - . beside a figure (wbr,
-display:none elsewhere so compact keeps one line). Next: one fresh verify pass on the r5 fixes.
-Done too: A/B in the PR body, shots in fleet-briefing/shots/2026-12-04. Next: review to clean, merge, install, final live shot from the installed exe. Harness: (C:\Users\ajbar\klepsydra-perf\idle388-overflow: all.sh,
-ab.sh, live.ps1, beat.py; the test copy's wall must be topmost or AJ's wall covers it and the loop
-rests), shots into fleet-briefing/shots/2026-12-05 + README lines, PR body perf table, review to
-clean, merge, install (KLEPSYDRA_STAGE=klepsydra-build-idle388 bash scripts/build-windows.sh,
-then run the NSIS setup), fleet done.
-Verify: node --test src/*.test.js; fleet heavy uv run -q --no-project --with playwright python -I
-scripts/test_wall_browser.py <cases>.
-
-## In flight: fix/guard-paths-776 (#776; PR #787; links #765 case 1, #775 guard part)
-Slice: the guard resolves every path where bash would. NOT merged: review rounds 1-4 each found
-misses (r2-r4 partly from the previous round's fix); r4's are fixed in 16716e3. Verify round 1
-(headless, 12-05) found r4 regressions: ~ followed a HOME= the command set, so unset/local/
-readonly/read/printf -v let writes through (main refused), and bodies were judged only from their
-own shell's folders (r3 had every folder). Narrowed, not patched: ~ is always the real home again
-(as main), cd alone keeps the real home as a candidate, bodies/traps use own + every folder reached;
-9 rows red on 5a2af11, 4 mutants. Deferred (main misses too): HOME=X; ... ~/path follows the real
-home only; HOME=$PWD. Verify round 2: safety clean; one over-refusal from r4 (a body/trap
-after the checkout was left still refused): bodies now judged from their definition on (trail)
-plus where shells end; loop defs from the start. Verify round 3 on ed05725: CLEAN.
-CI fix (no guard logic): shellcheck SC1087/SC2088/SC2016 in delegate.sh and test_delegate.sh (braces;
-literal ~/$HOME spellings get targeted disables); two mutants that only random cases killed got rows
-(a cd after && may not run; inline code's .. from a run-time folder).
-Parallel mutants share one home (a per-mutant home, tried in 7a20fcd and reverted, let 5 mutants
-survive: their cases lean on state the base run leaves); the 4 KB log check finds its own line by a
-random marker instead of reading fleet.log's last line (another worker's refusal; it survived at random).
-Done: shellpath.py (lexer, keep(), walk with per-scope OLDPWD/stack/env, && chain memory, loop and
-function bodies, links, HOME/OLDPWD the command sets, oldpwd/maybe/anywhere exports, locate());
-main's outright refusal of a return before any cd restored; guard: inline code from its shell's
-folder, options no paths, redirects in the shell's folder, writes under an unknown folder refused
-however spelled, refusal cwd/path + fleet.guard.refused log; fast path widened; delegate root
-spellings incl. the caller's --dir; install copies shellpath.py (docs, doctor). Tests:
-test_paths.py (table 4481 + generated, entry superset), ~70 new mutants.
-Next: green CI, merge; needs-you install line (the
-fleet-briefing recipe must copy shellpath.py: review/fleet-guard-root-install.md); delete
-friction.md's 12-05 athena HEPH line.
-Verify: python3 -I fleet/guard/test_paths.py 99999 SEED (GUARD_PATHS_GENERATED=3000);
-test_guard.py; make test-guard (over 8 min: run test_all.sh's lines one per call; --mutate
-needs GUARD_MUTANT_ONLY or CI).
-
-## In flight: #773 + #775 view events (branch feat/view-773, PR #789 open, NOT merged)
-- Slice: `view_follow OLD NEW WHY` (fleet/lib.sh) moves every client off OLD onto NEW; select-window
-  only in OLD's session; logs fleet.view.moved / fleet.view.stuck (#775). Callers: retire_into
-  (move; `kill CARRIED STAMP` from heph_move_body), launch.sh (FLEET_SUCCEEDS = orchestrator.session
-  and brief started; FLEET_VIEW_FOLLOW=0 from the move, stripped from the launcher env), handoff.sh
-  resume_previous (before close.sh), recover.sh (not cold, $orch no registry row and no live
-  session), pane-died hook (fleet.pane.died; on the fleet socket only via fleet_socket; viewers to
-  orchestrator.pane; a pane in view or in orchestrator.previous closed after its screen is saved).
-- Done: brief 267/267 (run with no TERM and no tty, as CI), recover 227/227, accounts-move 63/63,
-  test-launch 342/342, test-cap 121/121. Local shellcheck on test_fleet.sh is OOM-killed (137);
-  CI's lint caught SC2015 on the first precondition form (A && B || C), now an if/else. Mutants killed: no
-  switch-client, no select-window, no recover registry guard, no `fleet_socket "$sock"` in the hook
-  (review-3 check fails), attach under TERM=dumb (the precondition fails with tmux's own message).
-- CI red (runs 47527374037, 47530400103, 47535962988) was the fixture: runners set no TERM, so tmux
-  refused the test client ("open terminal failed: terminal does not support clear") and every view
-  check read ''. Fixed: TERM=xterm-256color on the attach (as hooks/test_launch.sh does), its output
-  logged, and a precondition check that stops the shard with tmux's words.
-- Review: r1 2 Should-fix (recover; launch brief) fixed; r2 1 Should-fix (recover stale id) fixed;
-  r3 1 Should-fix (socket guard untested) fixed in 05addcb; r4 (verify, fresh Opus) CLEAN.
-- Next: CI green on the pushed head, then squash-merge. The orchestrator installs it after the merge.
-- Deferred nits: stale orchestrator.previous after a server restart could close a crashed worker's
-  reused pane (screen saved); retire_into's revert moves every client on NEW back; recover's
-  live-session condition has no killing test (registry check covers it); r4: the hook's close path
-  kills the pane without re-checking it is still dead (the fallback path does re-check); a refused
-  test attach ends the brief shard before its summary line.
-- Not in this slice (#775 stays open): guard refusal logging, `fleet log --around`.
-
 ## Last landed (12-05)
+- #388 fourth slice + cast (#790, 65031ec): every Kourai character stands whole over its card
+  (theme key `stand` [aspect, hx, hy]; `<face>-stand.webp` 440 w / `-stand-1x.webp` 220 w from
+  cut-portraits.py), over the card's top and left edges, text beside it (`--stand-w`). Heph's
+  loop at AJ's 350 framing (key.py LIT arg); his card spans two columns at 350 px unless that
+  leaves a hole (wall.js `leavesHole`). Crew marks moved to the epithet's end; a needs-you tool
+  name wraps whole after `_ - .` beside a figure. A/B at 1920: CPU within noise, GPU ~+1.5 pts,
+  0 dropped. Harness: C:\Users\ajbar\klepsydra-perf\idle388-overflow (all.sh, ab.sh, live.ps1).
+- #776 (#787): the fleet guard resolves every path where bash would (`fleet/guard/shellpath.py`:
+  lexer, per-scope cwd/OLDPWD/env, && chains, loop and function bodies, links); writes under an
+  unknown folder refused however spelled; refusals logged as `fleet.guard.refused`; install copies
+  shellpath.py. Tests: `python3 -I fleet/guard/test_paths.py` (table + generated), ~70 mutants.
+  Deferred (main misses too): `HOME=X; ... ~/path`, `HOME=$PWD`. AJ's root install pending.
+- #773 + #775 view part (#789): `view_follow OLD NEW WHY` (fleet/lib.sh) moves every tmux client
+  to the new orchestrator on retire, launch, handoff resume, recover and pane death; logs
+  `fleet.view.moved` / `fleet.view.stuck`. Live 12-05 16:20: moved %106 -> %108 on rotation.
+  CI fixture needs TERM=xterm-256color on the test attach (runners set none). #775 stays open
+  (guard refusal log landed in #787; `fleet log --around` left).
 - #786: `fleet handoff` reads the live fleet as it is. Next slots are a guess from cap.conf's
   priority order and finish times (an old finish below the running cut, older than every finish
   above it, reads as queued again; paused.tsv's listed apart; a brief's time tells nothing); every open needs-you line with its heading; capacity per source (`reading` windows,
@@ -169,7 +109,8 @@ needs GUARD_MUTANT_ONLY or CI).
 - #716 (142fdea): `build-windows.sh` refuses a stage that `rsync --delete` would destroy.
 
 ## Next
-- #388 next: shared `onRest` helper with a sweep test; other characters' loops; working and
+- #388 next: slim done/dim cards still show the half figure (stand only on full cards);
+  shared `onRest` helper with a sweep test; other characters' loops; working and
   needs-you state loops (new clips: hammer strike, turn to you, Athena and the cast); AJ 12-03:
   cards in motion by state like the Ledger streams. Deferred from #730: one `--hero` width
   variable for the lane-head paddings; portrait sources kept after reduced motion turns on.
