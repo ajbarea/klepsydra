@@ -11,17 +11,22 @@ start from that file in the branch's worktree.
   resume_previous (before close.sh), recover.sh (not cold, $orch no registry row and no live
   session), pane-died hook (fleet.pane.died; on the fleet socket only via fleet_socket; viewers to
   orchestrator.pane; a pane in view or in orchestrator.previous closed after its screen is saved).
-- Done: brief 266/266, recover 227/227, accounts-move 63/63, test-launch 342/342, test-cap 121/121;
-  mutants killed: no switch-client, no select-window, no recover registry guard. Lints clean
-  (shellcheck partial locally; CI runs the full one).
+- Done: brief 267/267 (run with no TERM and no tty, as CI), recover 227/227, accounts-move 63/63,
+  test-launch 342/342, test-cap 121/121, shellcheck clean on test_fleet.sh. Mutants killed: no
+  switch-client, no select-window, no recover registry guard, no `fleet_socket "$sock"` in the hook
+  (review-3 check fails), attach under TERM=dumb (the precondition fails with tmux's own message).
+- CI red (runs 47527374037, 47530400103, 47535962988) was the fixture: runners set no TERM, so tmux
+  refused the test client ("open terminal failed: terminal does not support clear") and every view
+  check read ''. Fixed: TERM=xterm-256color on the attach (as hooks/test_launch.sh does), its output
+  logged, and a precondition check that stops the shard with tmux's words.
 - Review: r1 2 Should-fix (recover; launch brief) fixed; r2 1 Should-fix (recover stale id) fixed;
-  r3 1 Should-fix (socket guard untested) fixed in the last commit, test "#773 review 3".
-- Next: (1) mutant: drop `fleet_socket "$sock"` in the hook; the "#773 review 3" check must fail
-  (the last run hit a busy lock and never ran). (2) A fresh Opus review round 4 on the final diff.
-  (3) CI green, then merge. The orchestrator installs it after the merge.
+  r3 1 Should-fix (socket guard untested) fixed in 05addcb; r4 (verify, fresh Opus) CLEAN.
+- Next: CI green on the pushed head, then squash-merge. The orchestrator installs it after the merge.
 - Deferred nits: stale orchestrator.previous after a server restart could close a crashed worker's
   reused pane (screen saved); retire_into's revert moves every client on NEW back; recover's
-  live-session condition has no killing test (registry check covers it).
+  live-session condition has no killing test (registry check covers it); r4: the hook's close path
+  kills the pane without re-checking it is still dead (the fallback path does re-check); a refused
+  test attach ends the brief shard before its summary line.
 - Not in this slice (#775 stays open): guard refusal logging, `fleet log --around`.
 
 ## Last landed (12-05)

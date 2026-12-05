@@ -4937,10 +4937,18 @@ check "#773: with no client, a successor in another session is no move: the old 
 t kill-session -t v773
 : >"$FLEET_LOG"
 # A client attached to the fleet's session, as AJ's terminal is (read-only, as he attaches).
-script -qfc "tmux -L $FLEET_SOCK attach -r -t fleet" /dev/null >/dev/null 2>&1 &
+# TERM is set because a CI runner sets none: tmux then refuses the client ("open terminal
+# failed: terminal does not support clear") and every view check would read an empty pane.
+vclog="$work/attach773.log"
+TERM=xterm-256color script -qfc "tmux -L $FLEET_SOCK attach -r -t fleet" "$vclog" >/dev/null 2>&1 </dev/null &
 vcl=$!
 for _ in $(seq 50); do [[ -n $(t list-clients -F '#{client_name}') ]] && break; sleep 0.1; done
 vc=$(t list-clients -F '#{client_name}' | head -n 1)
+# Every view check below needs that client, so a refused attach stops the run here with
+# tmux's own words rather than failing each check on an empty pane id.
+check "#773: the test client attached (else: what tmux said)" \
+  "$([[ -n $vc ]] && echo attached || tr -d '\r' <"$vclog" 2>/dev/null | grep -v '^Script ' | tail -n 3)" attached
+[[ -n $vc ]] || exit 1
 # The pane that client shows, read from list-clients: display-message -c falls back to
 # another client's view when the client is gone, which would pass every check vacuously.
 client_pane() { t list-clients -F '#{client_name} #{pane_id}' | awk -v c="$vc" '$1 == c { print $2 }'; }
