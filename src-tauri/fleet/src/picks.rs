@@ -76,8 +76,10 @@ fn key(v: &View) -> String {
     }
 }
 
-fn cast(voice: Option<&str>) -> Option<&str> {
-    voice.filter(|v| CAST.contains(v))
+/// `voice` when it is a key every theme casts, as the static key.
+pub fn cast(voice: Option<&str>) -> Option<&'static str> {
+    let v = voice?;
+    CAST.into_iter().find(|k| *k == v)
 }
 
 /// FNV-1a, as the wall's medallion hash.

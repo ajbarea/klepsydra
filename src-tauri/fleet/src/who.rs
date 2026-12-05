@@ -3,12 +3,13 @@
 //! the orchestrator. The wall's snapshot drops a session ten minutes after it
 //! ends and the session file may go later still, so the water clock reads
 //! these lines to keep every session's river, character and portrait for the
-//! whole 24 hours. The app writes them to `history/wall-<UTC date>.jsonl`,
-//! one line when a session first shows or its identity changes, and again on
-//! a new UTC day, so the newest day's file always names a live session.
+//! whole 24 hours. The app writes them to `history/wall-<UTC date>.jsonl`:
+//! a line for every session with a card or a file whenever today's file does
+//! not name it yet or its identity changed, so both days the view reads name
+//! every such session.
 
 use crate::history::{utc_day, who_field_ok, DIR};
-use crate::picks::{face_chosen, CAST, ORCHESTRATORS};
+use crate::picks::{cast, face_chosen, ORCHESTRATORS};
 use crate::view::{shown_name, Entry, Status, View};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -21,12 +22,6 @@ pub const PREFIX: &str = "wall-";
 pub const NAME_CHARS: usize = 120;
 /// Past this size a day's file takes no more lines (the hook's own cap is 16 MiB).
 const MAX_FILE_BYTES: u64 = 4 << 20;
-
-/// A cast voice key as written, or None.
-fn cast(voice: Option<&str>) -> Option<&'static str> {
-    let v = voice?;
-    CAST.into_iter().find(|k| *k == v)
-}
 
 /// A name as plain text: control characters become spaces, then trimmed and cut.
 fn name(n: Option<&str>) -> Option<String> {
@@ -113,16 +108,20 @@ pub struct Who {
 }
 
 impl Who {
-    /// Write a line for each shown session whose identity is new, changed or
-    /// not yet in today's file, and one for each session file the wall no
-    /// longer shows that the log does not name yet. Returns the lines
+    /// Write a line for each session with a card or a file (`identity`) whose
+    /// identity is new or changed, or that today's file does not name yet.
+    /// Nothing is written until the log on disk has been read. Returns the lines
     /// written; a folder or file that is a link, or a full file, takes none,
     /// and what it would have said is tried again on the next step.
     pub fn note(&mut self, data_dir: &Path, shown: &[View], entries: &[Entry], now: i64) -> usize {
         let Some(day) = utc_day(now) else { return 0 };
         if !self.seeded {
+            // A log that is there but cannot be read is never written over:
+            // nothing is written until a step reads it.
+            if !self.seed(data_dir, now) {
+                return 0;
+            }
             self.seeded = true;
-            self.seed(data_dir, now);
         }
         let files: HashMap<&str, &Entry> = entries
             .iter()
@@ -205,13 +204,14 @@ impl Who {
     }
 
     /// What yesterday's and today's files already say, oldest first, so the newest line per session wins.
-    fn seed(&mut self, data_dir: &Path, now: i64) {
+    /// False when a file is there but cannot be read.
+    fn seed(&mut self, data_dir: &Path, now: i64) -> bool {
         for day in [utc_day(now - 86_400), utc_day(now)].into_iter().flatten() {
             let path = data_dir.join(DIR).join(format!("{PREFIX}{day}.jsonl"));
-            let Ok(text) =
-                crate::bounded::read_from(&path, 0, MAX_FILE_BYTES + (1 << 20)).map(|(b, _, _)| b)
-            else {
-                continue;
+            let text = match crate::bounded::read_from(&path, 0, MAX_FILE_BYTES + (1 << 20)) {
+                Ok((b, _, _)) => b,
+                Err(crate::bounded::Refused::Missing) => continue,
+                Err(_) => return false,
             };
             for line in text.split(|b| *b == b'\n') {
                 let Ok(v) = serde_json::from_slice::<Value>(line) else {
@@ -225,6 +225,7 @@ impl Who {
                 self.written.insert(sid.to_string(), (m, day.clone()));
             }
         }
+        true
     }
 }
 
@@ -244,6 +245,24 @@ fn append(data_dir: &Path, day: &str, text: &str) -> bool {
         Ok(m) if m.file_type().is_symlink() || m.len() > MAX_FILE_BYTES => return false,
         _ => {}
     }
+    // A write cut short left a part line: start on a fresh one, so the next line reads whole.
+    let torn = (|| -> std::io::Result<bool> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut f = std::fs::File::open(&path)?;
+        if f.metadata()?.len() == 0 {
+            return Ok(false);
+        }
+        f.seek(SeekFrom::End(-1))?;
+        let mut last = [0u8];
+        f.read_exact(&mut last)?;
+        Ok(last[0] != b'\n')
+    })()
+    .unwrap_or(false);
+    let text = if torn {
+        format!("\n{text}")
+    } else {
+        text.to_string()
+    };
     std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -298,6 +317,13 @@ mod tests {
             let _ = std::fs::remove_dir_all(&p);
             std::fs::create_dir_all(&p).unwrap();
             Dir(p)
+        }
+        fn lines_lossy(&self, day: &str) -> Vec<Value> {
+            std::fs::read_to_string(self.0.join(DIR).join(format!("{PREFIX}{day}.jsonl")))
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|l| serde_json::from_str(l).ok())
+                .collect()
         }
         fn lines(&self, day: &str) -> Vec<Value> {
             std::fs::read_to_string(self.0.join(DIR).join(format!("{PREFIX}{day}.jsonl")))
@@ -601,6 +627,40 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn an_unreadable_log_is_never_written_over_and_a_torn_line_stays_apart() {
+        let d = Dir::new("unreadable");
+        let entries = vec![entry(W, json!({ "voice": "af_heart" }), NOW)];
+        let shown = snapshot(&entries, NOW).sessions;
+        // Today's file is there but cannot be read (write-only): nothing is
+        // written over the identities it holds.
+        let path =
+            d.0.join(DIR)
+                .join(format!("{PREFIX}{}.jsonl", utc_day(NOW).unwrap()));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut who = Who::default();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&path, "").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o200)).unwrap();
+            assert_eq!(who.note(&d.0, &shown, &entries, NOW), 0);
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().len(),
+                0,
+                "nothing appended"
+            );
+            std::fs::remove_file(&path).unwrap();
+        }
+        // A write cut short earlier left half a line: the next line starts fresh.
+        std::fs::write(&path, r#"{"v":1,"t":1,"sid":"x","k":"wh"#).unwrap();
+        assert_eq!(who.note(&d.0, &shown, &entries, NOW + 5), 1);
+        assert_eq!(
+            d.lines_lossy(&utc_day(NOW).unwrap()).last().unwrap()["face"],
+            "af_heart"
+        );
     }
 
     #[test]
