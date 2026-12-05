@@ -210,7 +210,10 @@ impl Who {
             let path = data_dir.join(DIR).join(format!("{PREFIX}{day}.jsonl"));
             let text = match crate::bounded::read_from(&path, 0, MAX_FILE_BYTES + (1 << 20)) {
                 Ok((b, _, _)) => b,
-                Err(crate::bounded::Refused::Missing) => continue,
+                // Missing, or a link or folder that append refuses anyway: nothing to keep.
+                Err(crate::bounded::Refused::Missing | crate::bounded::Refused::NotFile) => {
+                    continue
+                }
                 Err(_) => return false,
             };
             for line in text.split(|b| *b == b'\n') {
