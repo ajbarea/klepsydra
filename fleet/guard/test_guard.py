@@ -1708,12 +1708,15 @@ def refusal_log(run, home):
     except (ValueError, IndexError, KeyError) as e:
         fails.append(f"no refusal log line ({e.__class__.__name__}): {lines}")
     # A refusal standing in 60 long folders: every field capped, one whole line under 4 KB.
-    many = "echo " + "\u00e9" * 900 + " >/dev/null; " + "; ".join(f"if [ -e /x ]; then cd /tmp/{'f' * 50}{k}; fi" for k in range(60)) + "; echo x > fleet/cap.sh"
+    # Its line is found by a marker of its own: parallel mutant runs share this
+    # fleet.log, so the last line can be another run's short refusal.
+    mark = "m4k" + os.urandom(6).hex()
+    many = f"echo {mark}" + "\u00e9" * 900 + " >/dev/null; " + "; ".join(f"if [ -e /x ]; then cd /tmp/{'f' * 50}{k}; fi" for k in range(60)) + "; echo x > fleet/cap.sh"
     run(bash_payload(many, "ajsoftworks/klepsydra", home))
-    last = log.read_text().splitlines()[-1] if log.exists() else ""
+    mine = [ln for ln in (log.read_text().splitlines() if log.exists() else []) if mark in ln]
     try:
-        if json.loads(last).get("event") != "fleet.guard.refused" or len(last.encode()) >= 4096:
-            fails.append(f"refusal log: a long refusal's line is {len(last.encode())} bytes")
+        if len(mine) != 1 or json.loads(mine[0]).get("event") != "fleet.guard.refused" or len(mine[0].encode()) >= 4096:
+            fails.append(f"refusal log: a long refusal's lines are {[len(ln.encode()) for ln in mine]} bytes")
     except ValueError:
         fails.append("refusal log: a long refusal's line is not whole JSON")
     n = len(log.read_text().splitlines()) if log.exists() else 0
