@@ -170,7 +170,8 @@ snapshot() { # REPO TASK SNAP (sets SNAP_DROPPED)
   # caller's folder does through a link, and from ~, $HOME or ${HOME}; each a
   # literal (a dot or bar in a folder name is no pattern), the longest first.
   local roots=("$top") logical cdup r outside
-  cdup=$(git -C "$repo" rev-parse --show-cdup 2>/dev/null) && logical=$(cd -- "$repo/${cdup:-.}" 2>/dev/null && pwd -L) &&
+  r=${REPO_SPELLED:-$repo}
+  cdup=$(git -C "$r" rev-parse --show-cdup 2>/dev/null) && logical=$(cd -- "$r/${cdup:-.}" 2>/dev/null && pwd -L) &&
     [[ $logical != "$top" ]] && roots+=("$logical")
   for r in "${roots[@]}"; do
     [[ $r == "$HOME"/* ]] && roots+=("~/${r#"$HOME"/}" "\$HOME/${r#"$HOME"/}" "\${HOME}/${r#"$HOME"/}")
@@ -573,6 +574,7 @@ done
 [[ -f $TASK && -r $TASK ]] || die "no task file $TASK"
 (( $(stat -c %s -- "$TASK") <= TASK_MAX )) || die "the task file is over $TASK_MAX bytes"
 [[ -d $REPO ]] || die "no folder $REPO"
+REPO_SPELLED=$(cd "$REPO" && pwd -L) # as the caller spells it (a link): its TASK.md paths may too
 REPO=$(cd "$REPO" && pwd -P)
 # The task goes to another vendor's service: a file that looks like a secret is refused.
 if looks_secret <"$TASK"; then
