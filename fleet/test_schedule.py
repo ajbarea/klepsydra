@@ -250,21 +250,24 @@ class Cli(unittest.TestCase):
                 self.run_("tick", now="2026-12-02 13:18", SEND_RESULT=result)
                 self.assertNotIn("once", self.jobs())
 
-    def test_no_send_while_a_rotation_is_due_or_without_orchestrator(self):
+    def test_no_send_while_a_rotation_waits_for_quiet_or_without_orchestrator(self):
         self.run_("add", "once", "--at", "2026-12-02 13:18", "--prompt", "x")
         sid = "aaaaaaaa-0000-4000-8000-000000000001"
         (self.state / "orchestrator.session").write_text(sid + "\n")
         rotate = self.state / "orchestrator.rotate"
-        # #444 review 4: a rotation due for the orchestrator on record holds every send until
-        # the move, so it never keeps his quiet from elapsing.
-        rotate.write_text(f"{sid}\tcompaction (auto)\t{int(at('2026-12-02 13:15'))}\n")
+        # #444: a rotation whose move waits for quiet holds every send, so the fleet's
+        # own sends never keep that quiet from elapsing.
+        rotate.write_text(f"{sid}\tcompaction (auto)\t{int(at('2026-12-02 13:15'))}\thold\n")
         self.run_("tick", now="2026-12-02 13:18")
         self.assertEqual(self.sent(), "")
         self.assertEqual(self.jobs()["once"]["held"], "rotating")
-        # A mark for an older session, or one an hour old (a move that never cleared it), holds nothing.
+        # A mark for an older session, one an hour old (a service that stopped mid-hold),
+        # one merely due (the hook's), and one whose move gave up hold nothing (Athena 12-04).
         for line in (
-            f"aaaaaaaa-0000-4000-8000-0000000000ee\tx\t{int(at('2026-12-02 13:15'))}\n",
-            f"{sid}\tx\t{int(at('2026-12-02 12:18'))}\n",
+            f"aaaaaaaa-0000-4000-8000-0000000000ee\tx\t{int(at('2026-12-02 13:15'))}\thold\n",
+            f"{sid}\tx\t{int(at('2026-12-02 12:18'))}\thold\n",
+            f"{sid}\tx\t{int(at('2026-12-02 13:15'))}\n",
+            f"{sid}\tx\t{int(at('2026-12-02 13:15'))}\tgave-up\n",
         ):
             with self.subTest(mark=line):
                 rotate.write_text(line)

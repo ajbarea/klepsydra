@@ -4417,8 +4417,8 @@ check "#444: his note says why, and that his schedule needs no recreating" \
 check "#444: logged as a rotation" "$(jq -r 'select(.event == "fleet.orchestrator.rotate.moved") | [.pane, .new_pane, .tokens] | join(" ")' "$FLEET_LOG")" "$h %994 310000"
 check "#444 review: the launch pins the voice the note named, so his face is the note's" \
   "$(cat "$work/moved-voice") $(grep -c "^You wear Athena's face" "$work/moved-brief")" "bf_emma 1"
-check "#444 review: a session cron fleet schedule refuses is kept, logged and handed on, never dropped" \
-  "$(grep -c '^cron-h4 (@hourly, recurring): mail sweep$' "$FLEET_STATE/orchestrator.crons.refused") $(jq -r 'select(.event == "fleet.orchestrator.crons.imported") | "\(.added) \(.refused) \(.level)"' "$FLEET_LOG")" "1 3 1 WARN"
+check "#444 review: a session cron fleet schedule refuses is kept with schedule.py's reason, logged and handed on, never dropped" \
+  "$(grep -c '^cron-h4 (@hourly, recurring; refused: a cron expression has 5 fields: minute hour day-of-month month day-of-week): mail sweep$' "$FLEET_STATE/orchestrator.crons.refused") $(jq -r 'select(.event == "fleet.orchestrator.crons.imported") | "\(.added) \(.refused) \(.level)"' "$FLEET_LOG")" "1 3 1 WARN"
 check "#444: the note lists the session crons he still held, under the ids they take, a cut prompt flagged" \
   "$(grep -c '^The last face still held these session crons' "$work/moved-brief") $(grep -c $'^cron-dx1\t47 6 \\* \\* \\*\trecurring\tDuet sync$' "$work/moved-brief") $(grep -c $'^cron-l-3\t.*\t(Claude Code cut its prompt at 1000 characters: fleet schedule add cron-l-3 again' "$work/moved-brief")" "1 1 1"
 check "#444: and once his pane closed they joined fleet schedule (a one-shot as its next match), the record gone" \
@@ -4451,10 +4451,12 @@ bg_card() { # REPLY AT: his card at a finished turn with a shell of his own stil
     | .reply = {text: $r, at: $at} | .turn_at = ($at - 5)' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st.json" && mv -- "$work/st.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
 }
 bg_card "ok" "$((noon - 4000))"
-printf '%s\t%s\t%s\n' "$SID" "asked for with fleet rotate --now" "$noon" >"$FLEET_STATE/orchestrator.rotate"
+printf '%s\t%s\t%s\thold\n' "$SID" "asked for with fleet rotate --now" "$noon" >"$FLEET_STATE/orchestrator.rotate"
 rot "$noon"; rot "$((noon + 60))"
 check "#444: a due rotation waits on a shell of his own, logged once, never silent" \
   "$(wc -c <"$work/moved") $(jq -r 'select(.event == "fleet.orchestrator.rotate.held") | .why' "$FLEET_LOG" | grep -c 'background work other than his pane watcher')" "0 1"
+check "#444 hold lifetime: work other than quiet holding the move releases the senders' hold, logged" \
+  "$(cut -f3,4 "$FLEET_STATE/orchestrator.rotate" | tr '\t' '|') $(jq -r 'select(.event == "fleet.orchestrator.rotate.released") | .session' "$FLEET_LOG" | grep -c .)" "$noon| 1"
 rm -f -- "$FLEET_STATE/orchestrator.rotate"
 rot "$((noon + 120))"
 check "#444: past his budget the ask still goes while that shell runs" "$(grep -c '^SUBMIT Rotation' "$work/rotbg.log") $(wc -c <"$work/moved")" "1 0"
@@ -4473,8 +4475,8 @@ printf '%s\t%s\t%s\n' "$SID" "asked for with fleet rotate --now" "$((noon - 2000
 rot "$noon"
 check "#444 review 4: a turn AJ ended with Esc a minute ago (no Stop, his card an hour old) holds the quiet" \
   "$(wc -c <"$work/moved") $(jq -r 'select(.event == "fleet.orchestrator.rotate.failed" or .event == "fleet.orchestrator.rotate.due") | .event' "$FLEET_LOG" | grep -c .)" "0 0"
-check "#444 review 5: a mark half an hour old is renewed while the rotation stays due, so the senders keep holding" \
-  "$(cut -f1,3 "$FLEET_STATE/orchestrator.rotate" | tr '\t' ' ')" "$SID $noon"
+check "#444 hold lifetime: while the move waits for quiet the senders hold, the mark keeps when the rotation became due (never renewed)" \
+  "$(cut -f1,3,4 "$FLEET_STATE/orchestrator.rotate" | tr '\t' ' ')" "$SID $((noon - 2000)) hold"
 rot "$((noon + 240))"
 check "#444 review 4: and moves him once that interrupt is 5 min old" "$(sed -n 2p "$work/moved")" "heph"
 t kill-window -t "$h" 2>/dev/null; rm -f -- "$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000ca.json"
@@ -4489,6 +4491,70 @@ rot "$noon"
 check "#444 review 5: with his transcript nowhere to be found, an unasked move holds, logged" \
   "$(wc -c <"$work/moved") $(jq -r 'select(.event == "fleet.orchestrator.rotate.held") | .why' "$FLEET_LOG" | grep -c 'his transcript is not found')" "0 1"
 t kill-window -t "$h" 2>/dev/null
+# Nor with a card that carries no times at all (round 6: last_at 0 once read as "he answered").
+h=$(rot_fresh rotnotimes); settle
+orch_card "$h" 200000 "ok" "$((noon - 4000))"
+rot "$((noon - 60))"
+rm -f -- "$tpath"
+jq -c 'del(.reply.at, .turn_at, .prompt.at)' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st.json" && mv -- "$work/st.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
+printf '%s\t%s\t%s\n' "$SID" "asked for with fleet rotate --now" "$noon" >"$FLEET_STATE/orchestrator.rotate"
+rot "$noon"
+check "#444 review 6: a card with no times and no transcript holds an unasked move too (only his answer skips the quiet)" \
+  "$(wc -c <"$work/moved") $(jq -r 'select(.event == "fleet.orchestrator.rotate.held") | .why' "$FLEET_LOG" | grep -c 'his transcript is not found')" "0 1"
+t kill-window -t "$h" 2>/dev/null
+
+# Athena 12-04: the hold lives only while the move waits for quiet. No quiet in
+# ROTATE_HOLD_S from when it became due: the move gives up, says so, and never holds again.
+h=$(rot_fresh rotgive); settle
+orch_card "$h" 200000 "ok" "$((noon - 4000))"
+rot "$((noon - 60))"
+touch -d "@$((noon - 30))" "$tpath"
+printf '%s\t%s\t%s\thold\n' "$SID" "asked for with fleet rotate --now" "$((noon - 3600))" >"$FLEET_STATE/orchestrator.rotate"
+rot "$noon"
+check "#444 hold lifetime: an hour due with no quiet, the move gives up: logged, he is told, the hold ends" \
+  "$(cut -f4 "$FLEET_STATE/orchestrator.rotate") $(jq -r 'select(.event == "fleet.orchestrator.rotate.gave_up") | .why' "$FLEET_LOG" | grep -c 'no 300 s of quiet came in 60 min') $(grep -c '^SUBMIT Rotation (klepsydra#444) gave up: no 300 s of quiet' "$work/rotgive.log") $(wc -c <"$work/moved")" "gave-up 1 1 0"
+state rotgive "$rot_idle"; touch -d "@$((noon + 30))" "$tpath"
+rot "$((noon + 60))"
+check "#444 hold lifetime: once given up, a pass still waiting for quiet takes no hold again" "$(cut -f4 "$FLEET_STATE/orchestrator.rotate")" "gave-up"
+check "#444 hold lifetime: and the senders send (rotation_hold says no)" \
+  "$(printf '%s\n' "$SID" >"$FLEET_STATE/orchestrator.session"; FLEET_NOW=$((noon + 60)) bash -c '. "$1/lib.sh"; rotation_hold && echo hold || echo send' _ "$here"; rm -f -- "$FLEET_STATE/orchestrator.session")" "send"
+rot "$((noon + 400))"
+check "#444 hold lifetime: still due, a quiet moment later moves him, held by nothing" "$(sed -n 2p "$work/moved")" "heph"
+t kill-window -t "$h" 2>/dev/null; rm -f -- "$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000ca.json"
+
+# A failing move never renews the hold: each failure gives up (logged, he is told),
+# the second in a row also goes on needs-you.md, and a move that lands drops it.
+cat >"$work/launch-fail.sh" <<'EOF2'
+#!/usr/bin/env bash
+echo "no pane"
+EOF2
+chmod +x "$work/launch-fail.sh"
+mkdir -p "$FLEET_BRIEFING"; printf '# Needs you\n\n## Needs you\n\n' >"$FLEET_BRIEFING/needs-you.md"
+h=$(rot_fresh rotfail); settle
+orch_card "$h" 200000 "ok" "$((noon - 4000))"
+rot "$((noon - 60))"
+printf '%s\t%s\t%s\n' "$SID" "asked for with fleet rotate --now" "$noon" >"$FLEET_STATE/orchestrator.rotate"
+LAUNCH="$work/launch-fail.sh" FLEET_HEPH="$work/HEPH.md" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
+check "#444 hold lifetime: a failed move gives up: the hold never renewed, logged with why, he is told, no needs-you line yet" \
+  "$(cut -f4 "$FLEET_STATE/orchestrator.rotate") $(jq -r 'select(.event == "fleet.orchestrator.rotate.gave_up") | "\(.tries) \(.why)"' "$FLEET_LOG") $(grep -c '^SUBMIT Rotation (klepsydra#444) gave up: the move failed' "$work/rotfail.log") $(grep -c 'rotation failed twice' "$FLEET_BRIEFING/needs-you.md")" \
+  "gave-up 1 the move failed (code 3: the new session did not start, or the old pane would not exit) 1 0"
+state rotfail "$rot_idle"
+LAUNCH="$work/launch-fail.sh" FLEET_HEPH="$work/HEPH.md" FLEET_NOW=$((noon + 60)) bash "$here/resume-at-reset.sh" --once 2>/dev/null
+check "#444 hold lifetime: the retry fails too: still no hold, and the second failure in a row goes on needs-you.md" \
+  "$(cut -f4 "$FLEET_STATE/orchestrator.rotate") $(jq -r 'select(.event == "fleet.orchestrator.rotate.gave_up") | .tries' "$FLEET_LOG" | paste -sd, -) $(grep -c 'Orchestrator rotation failed twice' "$FLEET_BRIEFING/needs-you.md")" "gave-up 1,2 1"
+state rotfail "$rot_idle"
+rot "$((noon + 1000))"
+check "#444 hold lifetime: a move that lands later drops the needs-you line and the mark" \
+  "$(sed -n 2p "$work/moved") $(grep -c 'Orchestrator rotation failed twice' "$FLEET_BRIEFING/needs-you.md") $([[ -e $FLEET_STATE/orchestrator.rotate ]] && echo kept || echo gone)" "heph 0 gone"
+t kill-window -t "$h" 2>/dev/null; rm -f -- "$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000ca.json"
+
+# heph_asks reads the transcript where his card says, as rotate_plan does (round 6), not only the config folders.
+mkdir -p "$work/elsewhere"
+printf '{"type":"user","timestamp":"2099-01-01T00:00:00Z","message":{"content":"AJ: keep the VIP watch"}}\n' >"$work/elsewhere/t.jsonl"
+jq -cn --arg tp "$work/elsewhere/t.jsonl" '{v: 1, transcript_path: $tp}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
+check "#444 review 6: heph_asks finds his transcript where his card says" \
+  "$(FLEET_ACCOUNTS="" FLEET_HEPH_ACCOUNTS="" bash -c '. "$1/lib.sh"; heph_config() { :; }; heph_asks "$2" /nonexistent' _ "$here" "$SID")" "- AJ: keep the VIP watch"
+rm -rf -- "${work:?}/elsewhere"; rm -f -- "$KLEPSYDRA_DIR/fleet/$SID.json"
 
 # A fleet schedule send under way when a move starts: the move waits for it, then decides again.
 h=$(rot_fresh rotlock); settle
@@ -4552,6 +4618,9 @@ refused() { # RC: move_tries and move_failed set after a move refused with RC, f
 check "#515 review: a move AJ refused before it started costs nothing; a launch he undid waits as a second failure; any other failure counts once" \
   "$(refused 1) | $(refused 4) | $(refused 3)" "0 none | 2 100 | 1 100"
 # shellcheck disable=SC2016 # literal text to find in the service
+check "#444 review 6: the service's launch wait has its own name, so lib.sh's deliver_now keeps its 10 s" \
+  "$(grep -c '^FLEET_START_WAIT=' "$here/resume-at-reset.sh")" "0"
+# shellcheck disable=SC2016 # literal text to find in the service
 check "#515 review: every kind of move (a rotation too, #444) hands its refusals to that one rule" \
   "$(grep -c 'move_refused "$p" "$rc"' "$here/resume-at-reset.sh")" "4"
 # One helper reads every numeric setting (#444 review 4): decimal digits only, in range, else refused.
@@ -4562,15 +4631,18 @@ nenv() { # VALUE: num_env's first line (its value, or the refusal on stderr) and
 }
 check "#444 review 4: num_env reads 0900 as 900, never octal, and an unset or empty one as its default" \
   "$(nenv 0900) | $(nenv '') | $(nenv 60) | $(nenv 3540)" "900 rc=0 | 1800 rc=0 | 60 rc=0 | 3540 rc=0"
+# shellcheck disable=SC2016 # a command substitution num_env must never run
 for bad in 5m abc 0+300 '-5' 59 3541 99999999999999999999 'a[$(touch '"$work"'/pwned)]' ' 300' '300 '; do
   check "#444 review 4: num_env refuses '$bad' with the reason" "$(nenv "$bad")" \
     "error: X=$bad refused: it takes a whole number from 60 to 3540 (unset, it is 1800) rc=1"
 done
 printf '{"session": "x", "crons": [{"id"\n' >"$FLEET_STATE/orchestrator.crons"
-check "#444 review 5: a session crons record that does not read is kept and said so, never dropped unread" \
-  "$(bash -c '. "$1/lib.sh"; orch_crons_import x %1' _ "$here" 2>&1 | grep -c 'WARN .*crons record does not read; kept'; [[ -s $FLEET_STATE/orchestrator.crons ]] && echo kept)" "1
-kept"
-rm -f -- "$FLEET_STATE/orchestrator.crons"
+check "#444 review 6: a session crons record that does not read is moved aside (the new face's first stop would write over it) and said so" \
+  "$(bash -c '. "$1/lib.sh"; inbox_deliver() { cp -- "$2" "$FLEET_STATE/told"; echo sent; }; orch_crons_import x %1' _ "$here" 2>&1 | grep -c 'WARN .*crons record does not read; moved aside'; [[ -e $FLEET_STATE/orchestrator.crons ]] && echo kept || echo moved; head -c 12 "$FLEET_STATE/orchestrator.crons.unread"; echo; grep -c "did not read.*orchestrator.crons.unread" "$FLEET_STATE/told")" '1
+moved
+{"session": 
+1'
+rm -f -- "$FLEET_STATE/orchestrator.crons" "$FLEET_STATE/orchestrator.crons.unread" "$FLEET_STATE/told"
 # shellcheck disable=SC2016 # the pattern names a variable literally
 check "#444 review 5: no numeric setting in the resume service, fleet rotate or keepalive is read outside num_env (0/1 switches aside)" \
   "$(grep -nE '\$\{[A-Z_][A-Z0-9_]*:-[0-9]' "$here/resume-at-reset.sh" "$here/keepalive.sh" "$here/rotate.sh" | grep -v num_env | grep -vE '\$\{FLEET_(BROWSERS|VOICES):-1\} == 0' | sed "s|$here/||")" ""

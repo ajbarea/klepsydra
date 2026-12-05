@@ -52,12 +52,14 @@ fi
 rotate_plan "$ORCH"
 printf 'context: %s tokens a request; budget %s (unasked at %s)\n' "$RP_TOKS" "$FLEET_ORCH_CONTEXT_BUDGET" "$((2 * FLEET_ORCH_CONTEXT_BUDGET))"
 if [[ ${asked[$ORCH]:-} =~ ^[0-9]+$ ]]; then echo "asked to hand over: $(hm "${asked[$ORCH]}")"; else echo "asked to hand over: not yet"; fi
-dsid="" dwhy="" dat=""
-{ IFS=$'\t' read -r dsid dwhy dat <"$ROTATE_F"; } 2>/dev/null
-if [[ -n $dsid && $dsid == "$OSID" ]]; then echo "due: $dwhy (marked $(hm "$dat"))"
+dsid="" dwhy="" dat="" dst=""
+{ IFS=$'\t' read -r dsid dwhy dat dst <"$ROTATE_F"; } 2>/dev/null
+if [[ -n $dsid && $dsid == "$OSID" ]]; then
+  echo "due: $dwhy (marked $(hm "$dat"))"
+  [[ $dst == gave-up ]] && echo "the move gave up once (resume service log); fleet schedule and keepalive send; fleet rotate --now starts it over"
 elif [[ -n $dsid ]]; then echo "due: none (a mark for an older session, ${dsid:0:8}, is ignored)"
 else echo "due: none"; fi
-FLEET_NOW=$NOW rotation_due && echo "fleet schedule and keepalive: holding their sends until the move"
+FLEET_NOW=$NOW rotation_hold && echo "fleet schedule and keepalive: holding their sends while the move waits for quiet"
 [[ $mode == --dry-run ]] || exit 0
 
 held=""

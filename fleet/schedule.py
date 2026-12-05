@@ -373,13 +373,13 @@ def orchestrator_pane() -> str | None:
     return p if r.returncode == 0 and re.fullmatch(r"%\d+", p) else None
 
 
-def rotation_due(t: float) -> bool:
-    """lib.sh's rotation_due (#444): a rotation is due for the orchestrator on record, so
-    the fleet's own senders hold until the move. Asked of lib.sh itself, the one copy of
-    the rule keepalive also calls; an unreadable answer holds nothing."""
+def rotation_hold(t: float) -> bool:
+    """lib.sh's rotation_hold (#444): the orchestrator's rotation waits for quiet, so the
+    fleet's own senders hold. Asked of lib.sh itself, the one copy of the rule keepalive
+    also calls; an unreadable answer holds nothing."""
     try:
         r = subprocess.run(
-            ["bash", "-c", '. "$1/lib.sh" && rotation_due', "due", str(HERE)],
+            ["bash", "-c", '. "$1/lib.sh" && rotation_hold', "hold", str(HERE)],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             env={**os.environ, "FLEET_NOW": str(int(t))},
@@ -435,7 +435,7 @@ def cmd_tick(_: argparse.Namespace) -> int:
             return 0
         # Decided under the tick lock, which a move of the orchestrator holds throughout:
         # the pane read here is the one on record once any move has finished.
-        due_rotation = rotation_due(t)
+        due_rotation = rotation_hold(t)
         pane = None if due_rotation else orchestrator_pane()
         if due_rotation:
             result = "rotating"

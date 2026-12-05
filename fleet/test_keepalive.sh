@@ -60,9 +60,10 @@ M = [
     ("work: labelled issues asked for always", "if (( q + r == 0 )); then", "if true; then"),
     ("#444: the nudge never waits for the tick lock", 'if ! tick_lock; then\n  save "miss: held while', 'if false; then\n  save "miss: held while'),
     ("#444: a recover never waits for the tick lock", '    if ! tick_lock; then\n      orch_trouble', '    if false; then\n      orch_trouble'),
-    ("#444: a due rotation holds no nudge", "if rotation_due; then", "if false; then"),
+    ("#444: a rotation waiting for quiet holds no nudge", "if rotation_hold; then", "if false; then"),
     ("#444: a move during the pass unseen", '!= "$OREC" ]]; then', '== x ]]; then'),
     ("#444: a mark for any session holds (lib)", '[[ -n $sid && $sid == "$osid" && $at', '[[ -n $sid && $at', "lib.sh"),
+    ("#444 hold lifetime: a mark merely due, or given up, holds (lib)", '  [[ $hold == hold ]] || return 1\n', "", "lib.sh"),
     ("#444: a mark of any age holds (lib)", '(( d >= -60 && d < ROTATE_HOLD_S ))', '(( d < 999999999 ))', "lib.sh"),
     ("no orchestrator: a fleet-less machine is acted on", 'if [[ $ORCH == none ]]; then save "no orchestrator on record"; exit 0; fi', ":"),
     ("lock: two passes at once", 'if [[ ${KEEPALIVE_LOCKED:-} != "$FLEET_STATE" ]]; then', "if false; then"),
@@ -379,21 +380,33 @@ wait "$lockp" 2>/dev/null; rm -f -- "$work/lock-held" "$FLEET_STATE/orchestrator
 check "#444 review 4: a move that finished while the nudge waited for the lock: no nudge to the old pane" \
   "$(sent) $(state last_result)" "0 miss: the orchestrator moved during this pass; the next one nudges him"
 rm -f -- "$FLEET_STATE/keepalive.state"
-# A rotation due for the orchestrator on record holds the nudge, so it never keeps his quiet from elapsing.
+# A rotation waiting for quiet holds the nudge, so it never keeps his quiet from elapsing.
 echo "$HEPH" >"$FLEET_STATE/orchestrator.session"
+printf '%s\tcompaction (auto)\t%s\thold\n' "$HEPH" "$((T0 - 60))" >"$FLEET_STATE/orchestrator.rotate"
+ka $T0 >/dev/null
+check "#444 review 4: while his rotation waits for quiet, no nudge goes" "$(sent) $(state last_result)" "0 miss: held while his rotation waits for quiet"
+rm -f -- "$FLEET_STATE/keepalive.state"
+# Athena 12-04: the hold lives only while the move waits for quiet. A rotation
+# merely due (the hook's mark), or one whose move gave up, holds nothing.
+for st in "" gave-up; do
+  printf '%s\tcompaction (auto)\t%s\t%s\n' "$HEPH" "$((T0 - 60))" "$st" >"$FLEET_STATE/orchestrator.rotate"
+  ka $T0 >/dev/null
+  check "#444 hold lifetime: a rotation with hold '${st:-none}' holds no nudge" "$(sent)" "1"
+  rm -f -- "$work/sent" "$FLEET_STATE/keepalive.state"
+done
 printf '%s\tcompaction (auto)\t%s\n' "$HEPH" "$((T0 - 60))" >"$FLEET_STATE/orchestrator.rotate"
 ka $T0 >/dev/null
-check "#444 review 4: while his rotation is due, no nudge goes" "$(sent) $(state last_result)" "0 miss: held while his rotation is due"
-rm -f -- "$FLEET_STATE/keepalive.state"
-printf '%s\tcompaction (auto)\t%s\n' "aaaaaaaa-0000-4000-8000-0000000000ee" "$((T0 - 60))" >"$FLEET_STATE/orchestrator.rotate"
+check "#444 hold lifetime: nor the hook's three-field mark" "$(sent)" "1"
+rm -f -- "$work/sent" "$FLEET_STATE/keepalive.state"
+printf '%s\tcompaction (auto)\t%s\thold\n' "aaaaaaaa-0000-4000-8000-0000000000ee" "$((T0 - 60))" >"$FLEET_STATE/orchestrator.rotate"
 ka $T0 >/dev/null
 check "#444 review 4: a mark for an older session holds nothing" "$(sent)" "1"
 rm -f -- "$work/sent"; rm -f -- "$FLEET_STATE/keepalive.state"
-printf '%s\tcompaction (auto)\t%s\n' "$HEPH" "$((T0 - 3600))" >"$FLEET_STATE/orchestrator.rotate"
+printf '%s\tcompaction (auto)\t%s\thold\n' "$HEPH" "$((T0 - 3600))" >"$FLEET_STATE/orchestrator.rotate"
 ka $T0 >/dev/null
-check "#444 review 4: nor one an hour old (a move that never cleared it)" "$(sent)" "1"
+check "#444 review 4: nor one an hour old (a service that stopped mid-hold)" "$(sent)" "1"
 rm -f -- "$work/sent" "$FLEET_STATE/keepalive.state"
-printf '%s\tcompaction (auto)\t%s\n' "$HEPH" "$((T0 + 3600))" >"$FLEET_STATE/orchestrator.rotate"
+printf '%s\tcompaction (auto)\t%s\thold\n' "$HEPH" "$((T0 + 3600))" >"$FLEET_STATE/orchestrator.rotate"
 ka $T0 >/dev/null
 check "#444 review 5: nor one dated an hour ahead (a clock stepped back)" "$(sent)" "1"
 rm -f -- "$work/sent" "$FLEET_STATE/keepalive.state" "$FLEET_STATE/orchestrator.rotate" "$FLEET_STATE/orchestrator.session"

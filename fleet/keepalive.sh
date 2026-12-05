@@ -73,7 +73,8 @@ knob LOCK_S FLEET_KEEPALIVE_LOCK_S 60 1 600                        # the longest
 # lib.sh's shared room settings, which keepalive computes with.
 knob FLEET_ROOM_PCT FLEET_ROOM_PCT 90 1 100
 # Checked as set (lib.sh already put 5 in place of one it cannot read).
-FLEET_WEEK_RESERVE_PCT=$FLEET_WEEK_RESERVE_RAW knob FLEET_WEEK_RESERVE_PCT FLEET_WEEK_RESERVE_PCT 5 0 99
+FLEET_WEEK_RESERVE_PCT=$FLEET_WEEK_RESERVE_RAW
+knob FLEET_WEEK_RESERVE_PCT FLEET_WEEK_RESERVE_PCT 5 0 99
 KA_BAD=${KA_BAD%; }
 HEALTH=${FLEET_HEALTH:-$KLEPSYDRA_DIR/fleet-health.json} # fleet doctor's report, every 5 min
 SYSTEMCTL=${FLEET_SYSTEMCTL:-systemctl}
@@ -377,7 +378,10 @@ OPANE="" OSID="" ORCH="" LIVE="" OREC=""
 # fleet recover, never as the caller's pane (run by hand inside the fleet's tmux,
 # recover would take the caller for Heph), nor on the lock's fd (a tmux server it
 # starts would hold that for good). The dry run and the real one both.
-recover_run() { env -u CLAUDECODE -u TMUX -u TMUX_PANE -u KEEPALIVE_LOCKED bash "$@" </dev/null; } # SCRIPT [ARG...]
+recover_run() { # SCRIPT [ARG...]
+  local -a c=(env -u CLAUDECODE -u TMUX -u TMUX_PANE -u KEEPALIVE_LOCKED bash "$@")
+  if [[ -n $TICK_FD ]]; then "${c[@]}" </dev/null {TICK_FD}>&-; else "${c[@]}" </dev/null; fi
+}
 # fleet schedule's tick lock (#444), which a move of the orchestrator holds from
 # before his old pane closes until his new records are written: a nudge, and a
 # recover, are decided under it, so neither acts on a half-done move. Taken
@@ -500,21 +504,9 @@ answered() { # WHY
   (( $(num pushed) )) && needs_you drop && S[pushed]=""
 }
 
-# --- AJ's needs-you line (ci_watch's notify path): add or drop it ---
-# Through ci_watch.py's own writer, so CI's lines and these share one rule for
-# where a line goes and how it leaves (a temp file beside it, read again when
-# someone saved the file meanwhile). Fails when the file does not hold the change.
+# --- AJ's needs-you line (lib.sh needs_you_line, ci_watch's notify path) ---
 needs_you() { # add TEXT [MARK] | drop [MARK]: MARK names the line (MARK, the idle fleet's, by default)
-  local mark
-  if [[ $1 == add ]]; then
-    mark=${3:-$MARK}
-    FLEET_QUEUE=$NEEDS_YOU python3 -I "$here/ci_watch.py" needs-you add --alert "$mark" "$2" 2>/dev/null ||
-      { flog WARN "needs-you line not written" path="$NEEDS_YOU" mark="$mark"; return 1; }
-  else
-    mark=${2:-$MARK}
-    FLEET_QUEUE=$NEEDS_YOU python3 -I "$here/ci_watch.py" needs-you drop "$mark" 2>/dev/null ||
-      { flog WARN "needs-you line not dropped" path="$NEEDS_YOU" mark="$mark"; return 1; }
-  fi
+  if [[ $1 == add ]]; then needs_you_line add "${3:-$MARK}" "$2"; else needs_you_line drop "${2:-$MARK}"; fi
 }
 
 # --- the pass ---
@@ -581,7 +573,7 @@ if [[ $ORCH == dead ]]; then
     S[recover_at]=$now
     save "recovering"
     flog WARN "orchestrator gone; running fleet recover" pane="$OPANE" room="$ROOM"
-    out=$(recover_run "$RECOVER" 2>&1 {TICK_FD}>&-); rc=$?
+    out=$(recover_run "$RECOVER" 2>&1); rc=$?
     # The recovered orchestrator starts a nudge cycle of its own.
     reset_cycle
     if (( rc != 0 )) && grep -q 'another fleet recover is running' <<<"$out"; then
@@ -707,8 +699,8 @@ fi
 if [[ "$(orchestrator) $(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)" != "$OREC" ]]; then
   save "miss: the orchestrator moved during this pass; the next one nudges him"; exit 0
 fi
-if rotation_due; then
-  save "miss: held while his rotation is due"; exit 0
+if rotation_hold; then
+  save "miss: held while his rotation waits for quiet"; exit 0
 fi
 msg="keepalive: $n items open, room on $room, nothing running: pick up next"
 (( nudges == 1 )) && msg="keepalive (again, $((WAIT_S / 60)) min unanswered): $n items open, room on $room, nothing running: pick up next"

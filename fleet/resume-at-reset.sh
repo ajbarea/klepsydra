@@ -56,7 +56,7 @@ FLEET_CONTEXT_BUDGET=$(num_env FLEET_CONTEXT_BUDGET 300000 10000 10000000) || ex
 FLEET_ROOM_PCT=$(num_env FLEET_ROOM_PCT 90 1 100) || exit 2
 FLEET_BACK_ROOM_PCT=$(num_env FLEET_BACK_ROOM_PCT 50 0 100) || exit 2
 FLEET_WEEK_RESERVE_PCT=$(FLEET_WEEK_RESERVE_PCT=$FLEET_WEEK_RESERVE_RAW num_env FLEET_WEEK_RESERVE_PCT 5 0 99) || exit 2
-FLEET_START_WAIT=$(num_env FLEET_START_WAIT 30 1 600) || exit 2 # a launch's wait for its brief's turn
+START_WAIT_S=$(num_env FLEET_START_WAIT 30 1 600) || exit 2 # a launch's wait for its brief's turn (lib.sh's deliver_now keeps its own)
 DOCTOR_AFTER_S=$(num_env DOCTOR_AFTER_S 300 0 86400) || exit 2
 FLEET_BROWSER_GRACE_S=$(num_env FLEET_BROWSER_GRACE_S 10 0 3600) || exit 2
 # The orchestrator's rotation (#444): his context budget, the worker budget's
@@ -153,7 +153,7 @@ exhausted() {
 # reads as started before the Enter lands (#573).
 submit() { # PANE
   t send-keys -t "$1" Enter
-  if wait_for "$1" "$FLEET_START_WAIT" sent_or_started; then echo yes; else echo no; fi
+  if wait_for "$1" "$START_WAIT_S" sent_or_started; then echo yes; else echo no; fi
 }
 # Type the continue message into PANE's empty box and submit it. Run it under
 # pane_locked, as every typer is.
@@ -341,7 +341,7 @@ heph_move() { # PANE TO WHY [NOTE] [STAMP]
   # The fleet's own senders (fleet schedule, keepalive) decide under the tick
   # lock, held here for the whole move: a send already under way finishes first,
   # none starts meanwhile, and the next one reads the new orchestrator's records.
-  # A tick holds it 330 s at the most (its pane lookup 60, rotation_due 30, the
+  # A tick holds it 330 s at the most (its pane lookup 60, rotation_hold 30, the
   # send 180, two log lines 30 each). Not had in 360 s, nothing moves: a later
   # pass decides again.
   local rc tl
@@ -599,6 +599,16 @@ launching() { # PANE: launch.sh is starting it (a marker under 15 min old)
 # A move that did not happen (RC from fresh or heph_move), one rule for every
 # kind: AJ typed before it started (1) costs nothing; a launch AJ undid (4) cost
 # a session, so it waits as after a second failure; anything else is a failure.
+# What a move's exit code means, for a message (heph_move, fresh).
+move_rc_why() { # RC
+  case $1 in
+    2) echo "code 2: his pane does not run the session on record" ;;
+    3) echo "code 3: the new session did not start, or the old pane would not exit" ;;
+    4) echo "code 4: his pane changed while the new session launched" ;;
+    5) echo "code 5: the new account answered with a usage limit" ;;
+    *) echo "code $1: see the resume service log" ;;
+  esac
+}
 move_refused() { # PANE RC
   (( $2 == 1 || $2 == 6 )) && return 0
   moved "$1"
@@ -688,9 +698,12 @@ done_move() { # PANE KIND RC NEW CTX
         flog INFO "orchestrator rotated" event=fleet.orchestrator.rotate.moved pane="$p" new_pane="${new:-none}" from_session="$a" tokens="$b" why="$c"
         moved "$p" "$new"
         [[ $(cut -f1 "$ROTATE_F" 2>/dev/null) == "$a" ]] && rm -f -- "$ROTATE_F"
+        needs_you_line drop "$ROTATE_NY_MARK" >/dev/null 2>&1
       else
         move_refused "$p" "$rc"
-        flog WARN "orchestrator rotation did not happen; he stays, and a later pass tries again" event=fleet.orchestrator.rotate.failed pane="$p" from_session="$a" why="$rc" tries="${move_tries[$p]:-0}"
+        flog WARN "orchestrator rotation did not happen; he stays" event=fleet.orchestrator.rotate.failed pane="$p" from_session="$a" why="$rc" tries="${move_tries[$p]:-0}"
+        # rc 1 and 6 launched nothing (his pane changed, a slot or lock not had): still waiting.
+        (( rc == 1 || rc == 6 )) || rotate_give_up "$p" "$a" "the move failed ($(move_rc_why "$rc"))" "${move_tries[$p]:-0}"
       fi
       ;;
     context) # a=name b=tokens
@@ -868,13 +881,13 @@ write_beat() { # PANE SID
 # account. That answer moves him. A rotation marked due for his session
 # (orchestrator.rotate: the hook saw a compaction, or `fleet rotate --now`), or
 # one still unanswered at twice the budget, moves him without asking, once his
-# last exchange of any kind is ROTATE_QUIET_S old. Once one is due, rotate_orch
-# marks it, and the fleet's own senders hold until the move (rotation_due), so
-# their periodic sends never keep the quiet from elapsing. The move is
-# heph_move's: the other face, the old pane retired. Fails when it did nothing.
-rotate_plan() { # PANE: sets RP_ACT (ask, move, held or none), RP_DUE (1: a rotation is due, for RP_DUE_WHY), RP_WHY, RP_SID, RP_TOKS, RP_STAMP
-  local p=$1 card last_at tp tp_at dsid="" dwhy="" ready
-  RP_ACT=none RP_DUE=0 RP_DUE_WHY="" RP_WHY="" RP_SID="" RP_TOKS=0 RP_STAMP=""
+# last exchange of any kind is ROTATE_QUIET_S old. While the move waits for
+# that quiet, rotate_orch holds the fleet's own senders (rotation_hold), so their
+# periodic sends never keep it from elapsing. The move is heph_move's: the other
+# face, the old pane retired. Fails when it did nothing.
+rotate_plan() { # PANE: sets RP_ACT (ask, move, held or none), RP_DUE (1: a rotation is due, for RP_DUE_WHY), RP_WAIT (1: due, waiting only for quiet), RP_WHY, RP_SID, RP_TOKS, RP_STAMP
+  local p=$1 card last_at tp tp_at dsid="" dwhy="" ready answered=0
+  RP_ACT=none RP_DUE=0 RP_WAIT=0 RP_DUE_WHY="" RP_WHY="" RP_SID="" RP_TOKS=0 RP_STAMP=""
   RP_SID=$(live_session "$p") || { RP_WHY="no live session in $p"; return 0; }
   card=$KLEPSYDRA_DIR/fleet/$RP_SID.json
   RP_TOKS=$(jq -er '.call_tokens | numbers | floor' "$card" 2>/dev/null) || RP_TOKS=0
@@ -883,26 +896,20 @@ rotate_plan() { # PANE: sets RP_ACT (ask, move, held or none), RP_DUE (1: a rota
   # His last exchange of any kind: the card's prompt, turn and reply, or the
   # last write to his transcript, whichever is later. The transcript has what
   # no hook reports: a turn AJ ended with Esc fires no Stop, yet Claude Code
-  # writes the interrupt there. The fleet's own senders hold while a rotation
-  # is due (rotation_due); what still moves it (AJ, a worker's report, a CI
-  # alert) comes once each, so the quiet elapses.
+  # writes the interrupt there. The fleet's own senders hold while the move
+  # waits for quiet (rotation_hold); what still moves it (AJ, a worker's report,
+  # a CI alert) comes once each, so the quiet elapses.
   last_at=$(jq -er '[.reply.at, .turn_at, .prompt.at] | map(numbers) | max // 0 | floor' "$card" 2>/dev/null) || last_at=0
-  # His transcript: where the hook's card says Claude Code writes it, else
-  # found once a session in every config folder, his own among them.
-  tp=$(jq -r '.transcript_path // empty | strings' "$card" 2>/dev/null)
-  if [[ -z $tp || ! -f $tp ]]; then
-    [[ $TP_SID == "$RP_SID" && -f $TP_PATH ]] ||
-      TP_PATH=$(FLEET_ACCOUNTS="$FLEET_ACCOUNTS $FLEET_HEPH_ACCOUNTS $(heph_config)" transcript "$RP_SID") TP_SID=$RP_SID
-    tp=$TP_PATH
-  fi
-  tp_at=""
+  # His transcript (orch_transcript: the card's path, else found once a session).
+  [[ $TP_SID == "$RP_SID" && -n $TP_PATH && -f $TP_PATH ]] || TP_PATH=$(orch_transcript "$RP_SID") TP_SID=$RP_SID
+  tp=$TP_PATH tp_at=""
   [[ -n $tp ]] && tp_at=$(stat -c %Y -- "$tp" 2>/dev/null) && (( tp_at > last_at )) && last_at=$tp_at
   { IFS=$'\t' read -r dsid dwhy _ <"$ROTATE_F"; } 2>/dev/null
   if [[ ${asked[$p]:-} =~ ^[0-9]+$ ]] && ready=$(ready_to_move "$p" "${asked[$p]}"); then
     # His answer, even with shells of his own left running: closing his pane stops them.
     RP_STAMP=$ready
     RP_WHY="his context passed the budget ($RP_TOKS of $FLEET_ORCH_CONTEXT_BUDGET tokens a request) and he brought START HERE up to date"
-    last_at=0 # he chose the moment
+    answered=1 # he chose the moment: no quiet to wait for
   elif [[ -n $dsid && $dsid == "$RP_SID" ]]; then
     RP_WHY=${dwhy:-a rotation was marked due}
   elif (( RP_TOKS >= 2 * FLEET_ORCH_CONTEXT_BUDGET )) && [[ ${asked[$p]:-} =~ ^[0-9]+$ ]] && (( NOW - asked[$p] >= ROTATE_GRACE_S )); then
@@ -912,11 +919,13 @@ rotate_plan() { # PANE: sets RP_ACT (ask, move, held or none), RP_DUE (1: a rota
     RP_DUE=1 RP_DUE_WHY=$RP_WHY
     if [[ -z $RP_STAMP ]]; then
       RP_ACT=held RP_WHY="due ($RP_WHY), but background work other than his pane watcher runs"
-    elif [[ -z $tp_at ]] && (( last_at != 0 )); then
-      # Without it an Esc would not show: an unasked move waits (his answer does not).
+    elif (( answered )); then
+      move_hold_ok "$p" && RP_ACT=move || RP_WHY="due ($RP_WHY), but a move failed $((NOW - ${move_failed[$p]:-0})) s ago; held 15 min"
+    elif [[ -z $tp_at ]]; then
+      # Without it an Esc would not show: an unasked move waits.
       RP_ACT=held RP_WHY="due ($RP_WHY), but his transcript is not found, so a turn AJ ended with Esc would not show"
     elif (( NOW - last_at < ROTATE_QUIET_S )); then
-      RP_WHY="due ($RP_WHY), but his last exchange was $((NOW - last_at)) s ago; waiting for ${ROTATE_QUIET_S} s of quiet"
+      RP_WAIT=1 RP_WHY="due ($RP_WHY), but his last exchange was $((NOW - last_at)) s ago; waiting for ${ROTATE_QUIET_S} s of quiet"
     elif ! move_hold_ok "$p"; then
       RP_WHY="due ($RP_WHY), but a move failed $((NOW - ${move_failed[$p]:-0})) s ago; held 15 min"
     else
@@ -938,23 +947,66 @@ rotate_ask_text() { # TOKENS
   printf '%s\n' "Rotation (klepsydra#444): your last request carried $1 tokens, past the orchestrator's budget of $FLEET_ORCH_CONTEXT_BUDGET (every call re-reads it all). At a quiet moment, with nothing mid-way with AJ, bring HEPH.md's START HERE up to date: what is in flight and AJ's open threads. The fleet carries the rest itself (fleet schedule and the session crons you still hold, the live worker panes, AJ's messages since HEPH.md, the records, closing this pane; background shells other than the pane watcher stop with it). Then end your turn with READY-TO-MOVE alone on the first line of your last message, and the other face takes over. Not yet? Carry on: you are asked again in an hour, and rotated without asking at $((2 * FLEET_ORCH_CONTEXT_BUDGET)) tokens once an ask has stood $((ROTATE_GRACE_S / 60)) min."
 }
 
+# orchestrator.rotate: SID, WHY, AT (when this rotation became due), HOLD
+# ("hold" while the move waits for quiet, "gave-up" once it gave up, else
+# empty). The hook and `fleet rotate --now` write the first three.
+rotate_mark() { # SID WHY AT HOLD
+  local why=${2//$'\t'/ }
+  printf '%s\t%s\t%s\t%s\n' "$1" "${why//$'\n'/ }" "$3" "$4" >"$ROTATE_F.$$" && mv -f -- "$ROTATE_F.$$" "$ROTATE_F"
+}
+
+# The move gave up (it failed, or the quiet never came in ROTATE_HOLD_S): the
+# senders' hold ends for this rotation, never to be taken again by it (a fresh
+# mark, `fleet rotate --now`, starts another), and he is told why. The rotation
+# stays due: a move still goes at a quiet moment, held by nothing. The second
+# failure in a row also goes on AJ's needs-you list, dropped when a move lands.
+ROTATE_NY_MARK="<!-- orchestrator-rotation -->"
+rotate_give_up() { # PANE SID WHY TRIES
+  local p=$1 sid=$2 why=$3 tries=${4:-0} dsid="" dwhy="" dat="" msg
+  { IFS=$'\t' read -r dsid dwhy dat _ <"$ROTATE_F"; } 2>/dev/null
+  [[ $dsid == "$sid" && $dat =~ ^[0-9]{1,12}$ ]] || dwhy=${RP_DUE_WHY:-a rotation was due} dat=$NOW
+  rotate_mark "$sid" "$dwhy" "$dat" gave-up
+  flog WARN "orchestrator rotation gave up; fleet schedule and keepalive send again" event=fleet.orchestrator.rotate.gave_up pane="$p" session="$sid" why="$why" tries="$tries"
+  (( tries <= 2 )) || return 0
+  msg=$(mktemp) || return 0
+  printf '%s\n' "Rotation (klepsydra#444) gave up: $why. You stay, and fleet schedule and keepalive send to you again. It is still due ($dwhy): a later pass moves you at a quiet moment, or run fleet rotate --now once START HERE is current to start it over." >"$msg"
+  inbox_deliver "$p" "$msg" any >/dev/null
+  rm -f -- "${msg:?}"
+  (( tries == 2 )) && needs_you_line add "$ROTATE_NY_MARK" "- 🔴 **Orchestrator rotation failed twice** ($why): he stays on a full context; fleet rotate status, the resume service log."
+  return 0
+}
+
 # Act on rotate_plan for the orchestrator in PANE, on config folder CFG. Fails
 # when it did nothing, so the pass goes on to its other checks.
 rotate_orch() { # PANE CFG
-  local p=$1 cfg=$2 ask got dsid="" dat=""
+  local p=$1 cfg=$2 ask got dsid="" dwhy="" dat="" dst="" want
   rotate_plan "$p"
-  # Due by any path (his READY-TO-MOVE, twice the budget, a mark): on record,
-  # so fleet schedule and keepalive hold from now until the move (rotation_due).
-  # Renewed each half hour it stays due and waits only for quiet, so
-  # ROTATE_HOLD_S ends a mark nothing renews (this service stopped, his session
-  # gone) and bounds a hold on work of his own (held) to the hour.
+  # A due rotation goes on record (orchestrator.rotate) with when it became due.
+  # The senders hold only while the move waits for quiet (or runs): not while
+  # other work holds it, never again once it gave up, and never past
+  # ROTATE_HOLD_S from when it became due, where it gives up.
   if (( RP_DUE )); then
-    { IFS=$'\t' read -r dsid _ dat <"$ROTATE_F"; } 2>/dev/null
-    [[ $dat =~ ^[0-9]{1,12}$ ]] || dat=0
-    if [[ $dsid != "$RP_SID" ]] || { [[ $RP_ACT != held ]] && (( NOW - 10#$dat >= ROTATE_HOLD_S / 2 || NOW - 10#$dat < -60 )); }; then
-      printf '%s\t%s\t%s\n' "$RP_SID" "${RP_DUE_WHY//$'\t'/ }" "$NOW" >"$ROTATE_F.$$" && mv -f -- "$ROTATE_F.$$" "$ROTATE_F"
-      [[ $dsid == "$RP_SID" ]] ||
-        flog INFO "orchestrator rotation marked due; fleet schedule and keepalive hold until the move" event=fleet.orchestrator.rotate.marked session="$RP_SID" why="$RP_DUE_WHY"
+    { IFS=$'\t' read -r dsid dwhy dat dst <"$ROTATE_F"; } 2>/dev/null
+    if [[ $dsid != "$RP_SID" || ! $dat =~ ^[0-9]{1,12}$ ]] || (( NOW - 10#$dat < -60 )); then
+      dsid="" dwhy=$RP_DUE_WHY dat=$NOW dst="" # due from now (a mark dated ahead: a clock stepped back)
+    fi
+    want=""
+    if [[ $dst == gave-up ]]; then
+      want=gave-up
+    elif (( RP_WAIT )) || [[ $RP_ACT == move ]]; then
+      want=hold
+      if [[ $RP_ACT != move ]] && (( NOW - 10#$dat >= ROTATE_HOLD_S )); then
+        rotate_give_up "$p" "$RP_SID" "no ${ROTATE_QUIET_S} s of quiet came in $((ROTATE_HOLD_S / 60)) min" 1
+        return 1
+      fi
+    fi
+    if [[ $dsid != "$RP_SID" || $want != "$dst" ]]; then
+      rotate_mark "$RP_SID" "$dwhy" "$((10#$dat))" "$want"
+      if [[ $want == hold ]]; then
+        flog INFO "orchestrator rotation waits for quiet; fleet schedule and keepalive hold until the move" event=fleet.orchestrator.rotate.marked session="$RP_SID" why="$dwhy"
+      elif [[ $dst == hold ]]; then
+        flog INFO "orchestrator rotation no longer waits for quiet alone; fleet schedule and keepalive send again" event=fleet.orchestrator.rotate.released session="$RP_SID" why="$RP_WHY"
+      fi
     fi
   fi
   case $RP_ACT in

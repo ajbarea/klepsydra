@@ -9,8 +9,8 @@
 #     window smaller than 1M, or a request already failed on the limit, would
 #     fail without it); any later one, and a manual /compact, goes on. Either
 #     way a rotation is marked due in
-#     orchestrator.rotate ("SID<TAB>WHY<TAB>EPOCH"), which the resume service
-#     acts on at his next idle moment.
+#     orchestrator.rotate ("SID<TAB>WHY<TAB>EPOCH"; the resume service adds a
+#     fourth field, the senders' hold), which it acts on at his next idle moment.
 #   Stop: the session crons he still holds (the input's session_crons) go to
 #     orchestrator.crons, which his move adds to fleet schedule once this session
 #     has closed, so none dies with it.
