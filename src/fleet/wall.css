@@ -803,6 +803,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 /* A name wider than its own line wraps after its "_", "-" or "." (wall.js setBreakable), whole
    at any width: the narrowest card holds a line of about 164 px, less than many tools' names. */
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .ask .ask-keep { max-width: 100%; white-space: normal; overflow-wrap: break-word; }
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .ask .ask-keep wbr { display: inline; }
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .herald { left: calc(var(--stand-in) + var(--space-3)); }
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .burst { left: calc(var(--stand-in) / 2 - 190px); bottom: auto; top: calc(var(--stand-h) * 0.4 - var(--stand-over) - 190px); }
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .look {
@@ -999,6 +1000,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 .ask .text > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ask .ask-keep { flex: none; max-width: calc(100% - 4ch); }
 .ask .ask-keep:empty { display: none; }
+.ask .ask-keep wbr { display: none; } /* a break point only beside a figure (below): Chromium breaks at a <wbr> even in white-space: pre */
 .ask .badge { width: 18px; height: 18px; }
 
 .error { color: var(--text-error); overflow-wrap: anywhere; }
