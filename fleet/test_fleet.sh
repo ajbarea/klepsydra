@@ -2360,6 +2360,7 @@ ok   fleet-accounts-sync.path: enabled and active
 ok   fleet-accounts-sync.timer: enabled and active
 ok   fleet-sync-briefing.timer: enabled and active
 ok   fleet-ci-watch.service: enabled and active
+ok   fleet-watch.service: enabled and active
 ok   fleet-doctor.timer: enabled and active
 ok   fleet-tmux-watch.timer: enabled and active
 ok   fleet-keepalive.timer: enabled and active
@@ -2370,7 +2371,7 @@ check "no transient unit is left" "$(find "$SC" -name '*.transient' | wc -l)" "0
 check "a first cut-over restarts nothing it just started" "$(find "$SC" -name '*.restarted' | wc -l)" "0"
 out=$(SC_SILENT=1 cutover); code=$?
 check "10-29: a second cut-over (after a pull) restarts the running installed services, and the resume service logs its start" \
-  "$code $(find "$SC" -name '*.restarted' -printf '%f\n' | sort | tr '\n' ' ')" "0 fleet-ci-watch.service.restarted fleet-resume-at-reset.service.restarted "
+  "$code $(find "$SC" -name '*.restarted' -printf '%f\n' | sort | tr '\n' ' ')" "0 fleet-ci-watch.service.restarted fleet-resume-at-reset.service.restarted fleet-watch.service.restarted "
 check "each stop is logged" "$(jq -r 'select(.message | startswith("transient unit stopped")) | .unit' "$FLEET_LOG" | sort | tr '\n' ' ')" \
   "fleet-memfrag-log.service fleet-memfrag-log.timer fleet-resume-at-reset.service "
 rm -f -- "${SC:?}"/*
