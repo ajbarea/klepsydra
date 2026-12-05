@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+GUARD_FILES = ("fleet-guard.sh", "fleet_guard.py", "shellpath.py")  # what the root install copies
 
 
 def load(folder):
@@ -1016,6 +1017,9 @@ def install_doc():
         fails.append("the root install does not start with `cd /; umask 022;`")
     if "cp -P $src/" not in body or "[ ! -L $f ]" not in body or re.search(r"install [^;]*\$src/", body):
         fails.append("the root install does not install from plain files staged with cp -P")
+    for f in GUARD_FILES:  # every file the guard loads is staged and installed
+        if f"$src/{f}" not in body or f"$t/{f}" not in body.split("install -m 0644", 1)[-1]:
+            fails.append(f"the root install does not copy and install {f}")
     for m in re.finditer(r"python[0-9.]*((?:\s+-\w+)*)", body):
         if "-I" not in m.group(1).split():
             fails.append(f"the root install runs python without -I: {m.group(0)!r}")
@@ -1515,7 +1519,8 @@ def wrapper_only(folder, home):
         fails.append(f"a deeply nested command is not refused: {out.stdout[:200]!r}")
     warned = Path(tempfile.mkdtemp(prefix="guard-warn-"))
     try:
-        shutil.copy(folder / "fleet-guard.sh", warned / "fleet-guard.sh")
+        for f in GUARD_FILES:
+            shutil.copy(folder / f, warned / f)
         src = (folder / "fleet_guard.py").read_text()
         (warned / "fleet_guard.py").write_text('import warnings\nwarnings.warn("a deprecation")\nx = "\\`"\n' + src)
         out = subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(warned / "fleet-guard.sh"), "--home", str(home)],
@@ -2102,7 +2107,7 @@ def one_mutant(args):
     src = (HERE / fname).read_text()
     work = Path(tempfile.mkdtemp(prefix="guard-mut-"))
     try:
-        for f in ("fleet_guard.py", "fleet-guard.sh"):
+        for f in GUARD_FILES:
             shutil.copy(HERE / f, work / f)
         (work / fname).write_text(src.replace(old, new))
         try:

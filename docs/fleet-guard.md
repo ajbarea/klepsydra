@@ -74,10 +74,10 @@ The guard's files are root-owned, so a change to them reaches the machine only
 through this install. From Windows PowerShell:
 
 ```powershell
-$env:WSLENV=''; C:\Windows\System32\wsl.exe -u root -e /usr/bin/env -i PATH=/usr/bin:/bin /bin/bash --noprofile --norc -euc 'cd /; umask 022; src=/home/ajbar/ajsoftworks/klepsydra/fleet/guard; t=$(mktemp -d); cp -P $src/fleet-guard.sh $src/fleet_guard.py $src/50-fleet-guard.json $t/; for f in $t/*; do [ -f $f ] && [ ! -L $f ] || { echo not a plain file: $f; exit 1; }; done; install -d -m 0755 -o root -g root /usr/local/lib/fleet-guard /etc/claude-code /etc/claude-code/managed-settings.d; install -m 0644 -o root -g root $t/fleet-guard.sh $t/fleet_guard.py /usr/local/lib/fleet-guard/; install -m 0644 -o root -g root $t/50-fleet-guard.json /etc/claude-code/managed-settings.d/; rm -r $t; /usr/bin/python3 -I -m compileall -f -q --invalidation-mode checked-hash /usr/local/lib/fleet-guard; ls -lR /usr/local/lib/fleet-guard /etc/claude-code/managed-settings.d'
+$env:WSLENV=''; C:\Windows\System32\wsl.exe -u root -e /usr/bin/env -i PATH=/usr/bin:/bin /bin/bash --noprofile --norc -euc 'cd /; umask 022; src=/home/ajbar/ajsoftworks/klepsydra/fleet/guard; t=$(mktemp -d); cp -P $src/fleet-guard.sh $src/fleet_guard.py $src/shellpath.py $src/50-fleet-guard.json $t/; for f in $t/*; do [ -f $f ] && [ ! -L $f ] || { echo not a plain file: $f; exit 1; }; done; install -d -m 0755 -o root -g root /usr/local/lib/fleet-guard /etc/claude-code /etc/claude-code/managed-settings.d; install -m 0644 -o root -g root $t/fleet-guard.sh $t/fleet_guard.py $t/shellpath.py /usr/local/lib/fleet-guard/; install -m 0644 -o root -g root $t/50-fleet-guard.json /etc/claude-code/managed-settings.d/; rm -r $t; /usr/bin/python3 -I -m compileall -f -q --invalidation-mode checked-hash /usr/local/lib/fleet-guard; ls -lR /usr/local/lib/fleet-guard /etc/claude-code/managed-settings.d'
 ```
 
-It copies three files from the main checkout, the managed entry into the
+It copies four files from the main checkout, the managed entry into the
 drop-in folder so a later managed file merges beside it, and writes the
 check's bytecode cache, which halves each call. Sessions
 pick the hook up at their next start. The check needs Python 3.11 or newer at
