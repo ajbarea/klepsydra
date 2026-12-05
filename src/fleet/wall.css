@@ -744,8 +744,8 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
    dim) card and Compact keep the half figure or the round portrait, and the loop rests there
    (idle.js plays only a loop on screen). */
 .wall:not([data-density="compact"]) > * {
-  --stand-w: 220px; /* the column: a 437 px card (two columns at 946) keeps 203 px for its text */
-  --stand-out: 10px; /* past a 2 px border, 4 px clear of the next card (and of its needs-you ring) */
+  --stand-w: 220px; /* the column: a 437 px card (two columns at 946) keeps about 200 px for its text */
+  --stand-out: 10px; /* past the padding edge: clear of the next card, its focus outline and its needs-you ring */
   --stand-over: 52px; /* 8 px clear of the row above */
   --stand-in: calc(var(--stand-w) - var(--stand-out));
   --stand-h: calc(var(--stand-w) / var(--stand-a, 1));
@@ -797,7 +797,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 /* A needs-you line beside the figure wraps when it must: the tool's own name takes a line of its
    own, the line's whole width, once it and eight characters of lead no longer fit beside the mark;
    so it stays whole where one line could not hold it. The lead keeps the ellipsis. */
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .ask { flex-wrap: wrap; row-gap: 2px; }
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .ask { flex-wrap: wrap; row-gap: 2px; padding-inline: 8px; } /* 181 px of line at a 437 px card: browser_run_code_unsafe needs 178 */
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .ask .text { display: contents; } /* lead and name inherit its white-space: pre */
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .ask .ask-lead { flex: 1 1 8ch; }
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .ask .ask-keep { max-width: 100%; }

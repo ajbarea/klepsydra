@@ -1444,19 +1444,22 @@ def hero_leaves_no_hole(wall):
         wall.check(got["hero"] == want and got["cols"] == 4 and got["holes"] == 0 and got["index"] == [at],
                    f"Heph {'fourth' if at == 3 else 'second'} in a lane of four columns stands {want}, no cell left empty", got)
         page.close()
+    # Layout D puts Working first, layout B (the default) after Blocked and Errors: a check that
+    # looked at the first lane only would pass D and fail B.
     bad, tall = [], 0
-    for width, cols in ((1000, 2), (1400, 3), (1920, 4)):
-        for heroes in (1, 2):
-            for at in range(4):
-                page = wall.open(width, 2400, 9, hero_fixture(at, heroes), query="&layout=D")
-                pick(page, ".density label:has([value=auto])")
-                page.wait_for_timeout(SETTLE_MS)
-                got = page.evaluate(HOLES)
-                tall += got["hero"] == "tall"
-                if got["holes"] or got["cols"] != cols or got["heroes"] != heroes:
-                    bad.append((width, heroes, at, got))
-                page.close()
-    wall.check(not bad and tall > 0, f"no empty cell over 2 to 4 columns, Heph at each place, one or two of him ({tall} of 24 tall)", bad)
+    for layout in ("D", "B"):
+        for width, cols in ((1000, 2), (1400, 3), (1920, 4)):
+            for heroes in (1, 2):
+                for at in range(4):
+                    page = wall.open(width, 2400, 9, hero_fixture(at, heroes), query=f"&layout={layout}")
+                    pick(page, ".density label:has([value=auto])")
+                    page.wait_for_timeout(SETTLE_MS)
+                    got = page.evaluate(HOLES)
+                    tall += got["hero"] == "tall"
+                    if got["holes"] or got["cols"] != cols or got["heroes"] != heroes:
+                        bad.append((layout, width, heroes, at, got))
+                    page.close()
+    wall.check(not bad and tall > 0, f"no empty cell in layouts D and B over 2 to 4 columns, Heph at each place, one or two of him ({tall} of 48 tall)", bad)
 
 
 def idle_loop(wall):
@@ -1479,8 +1482,7 @@ def idle_loop(wall):
     stand = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["stand"]
     wall.check(h["over"] >= 50 and 8 <= h["past"] <= 16 and abs(h["vid"][0] / h["vid"][1] - stand[0]) < 0.01 and h["vid"][1] >= 172,
                "he stands over the card's top edge and past its left border within the gap between columns, at his stand's aspect", [h["over"], h["past"], h["vid"]])
-    cast = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["idle"]
-    want = [cast[0] * h["vid"][0], cast[1] * h["vid"][1]]
+    want = [stand[1] * h["vid"][0], stand[2] * h["vid"][1]]  # the waves ride the stand's head
     # Within the band's 2 px rule, as a still figure's waves are.
     wall.check(all(abs(a - b) <= 2.5 for a, b in zip(h["head"], want)), "the speaking waves sit on his head in the loop", [h["head"], want])
     # No box: a clear corner of the loop, over the wall above the card, is the wall's own colour.
