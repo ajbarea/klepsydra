@@ -33,13 +33,22 @@ go 7412296184, close gap 7424688612). Also folds in #577; closes #738 (moot, see
   remaining knobs through num_env (+ sweep), keepalive doctor names a refused knob,
   future-dated mark holds nothing, tick log once, move waits 360 s. Deferred: #763.
 
-## Next
-- Targeted tests green (below), make lint, then the failing-first proof on 9aa1ab4,
-  mutation checks (keepalive --mutate entries + by hand for num_env, schedule hold).
-- Round 6: fresh reviewers on the round-5 fixes; stop if its findings come from those
-  fixes (report instead). Then verify pass, CI green, merge.
-- After merge: fleet install (+ --hooks), a real rotation on a scratch orchestrator pane
-  (never %97), show the move and the hold in the log.
+## Next (review loop stopped at round 6: its code findings came from round 5's fixes)
+- Open design question, written on #444 (comment 7428037184): how long the senders' hold
+  lives. Renewed (now), it silences fleet schedule and keepalive while moves keep failing
+  (rc 3/4, move_hold_ok); unrenewed, they starve the quiet after an hour. Proposed: hold
+  only while the move waits for quiet (an RP_QUIET_WAIT state from rotate_plan); any other
+  due state lets the mark lapse at ROTATE_HOLD_S.
+- Then the round-6 rest: orch_crons_import passes schedule.py's refusal reason (a passed
+  one-shot: "its time passed during the move, due HH:MM"); recover_run closes TICK_FD for
+  every call; keepalive's week-reserve knob without the temporary assignment; the service's
+  FLEET_START_WAIT renamed (it now also sets lib.sh's deliver_now wait); an explicit
+  `answered` flag instead of last_at=0; the unreadable crons record moved aside and told;
+  heph_asks through the same transcript lookup as rotate_plan (card path first).
+- Fresh reviewers again until a clean round, a verify pass, CI green, merge; then fleet
+  install (+ --hooks), a real rotation on a scratch orchestrator pane (never %97), the
+  move and the hold shown in the log.
+- Pre-existing items round 6 raised on earlier-reviewed code: see #444 comment details.
 
 ## Verify
 - `python3 -I fleet/test_schedule.py`, `bash fleet/test_keepalive.sh` (and `--mutate`),
