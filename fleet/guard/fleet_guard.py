@@ -1092,11 +1092,18 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
     if homey:
         paths += [ctx.home + x for x in paths if x.startswith("/")]
     paths += ["/".join(x.strip("/") for x in lits[i:j]) for i in range(len(lits)) for j in range(i + 2, min(len(lits), i + 8) + 1)]
-    for lit in dict.fromkeys(paths):
+    # Strings that look like paths (a / or .) first, so a refusal names the file
+    # written, not a module name (require('fs')).
+    for lit in sorted(dict.fromkeys(paths), key=lambda x: not ("/" in x or "." in x.rsplit("/", 1)[-1])):
         outright = lit.startswith(("/", "~"))
         if strict and not outright and not ("/" in lit or "." in lit.rsplit("/", 1)[-1]):
             continue  # off the read list only: a bare word is no path
-        for q in candidates(lit, ctx, roots, globs=False):
+        qs = candidates(lit, ctx, roots, globs=False)
+        # A relative path from a folder known only at run time: where it lands
+        # is unknown, whatever the other folders would make of it.
+        if not outright and ("/" in lit or "." in lit.rsplit("/", 1)[-1]) and any(q.startswith(UNKNOWN_DIR + "/") for q in qs):
+            return deny_unknown(ctx, lit, env)
+        for q in qs:
             # Any file of the main checkout only when the string names a path (a /
             # or ., a file that exists): a bare word such as "a" is no file there.
             named = ("/" in lit and (lit in lits or lit[len(ctx.home) :] in lits)) or "." in lit.rsplit("/", 1)[-1] or os.path.lexists(q)
@@ -1104,8 +1111,6 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
             # named outright (a relative one is judged against fleet/, hooks/ and
             # the installed copies), and never the folder itself.
             named = named and not (strict and (q == ctx.checkout or not outright))
-            if q.startswith(UNKNOWN_DIR + "/") and named:
-                return deny_unknown(ctx, lit, env)
             hit = protected_path(q, ctx, whole=named)
             if hit or (wipes and holds_protected(q, ctx)):
                 return deny_protected(ctx, q, holder=not hit)
@@ -1850,12 +1855,12 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
     words = s.words
     nw = len(words)
     for k, (op, t) in enumerate(s.redirs):
-        if ">" in op and (id(s), nw + k) in names:
-            return deny_protected(ctx, names[(id(s), nw + k)])
         # A redirect opens its file in the shell's folder; one known only at
-        # run time may be the main checkout.
+        # run time may be the main checkout, whatever the others would be.
         if ">" in op and real and UNKNOWN_DIR in (opened or bases) and relative_target(t, ctx, env):
             return deny_unknown(ctx, t, env)
+        if ">" in op and (id(s), nw + k) in names:
+            return deny_protected(ctx, names[(id(s), nw + k)])
     if pi >= nw:
         return None
     pi = effective_index(words, pi)  # the program a wrapper runs: nice rm, timeout 9 git
@@ -2012,7 +2017,8 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
     if sanctioned(p, rest, words, pi, ctx, bases, env):
         return None  # the fleet's own commands, a script run, a shell or interpreter given code
     if UNKNOWN_DIR in bases and real:
-        return deny_unknown(ctx, None, env, p)
+        ops = [x for x in rest if not x.startswith("-") and relative_target(x, ctx, env)]
+        return deny_unknown(ctx, ops[-1] if ops else None, env, p)
     if real and p not in KNOWN_WRITERS:
         # An unlisted program (ruff format, pre-commit, gzip -r, 7z x) may write
         # wherever it stands or whatever it is given: not in the main checkout,
@@ -2028,7 +2034,9 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                 hit = next((c for c in candidates(w, ctx, bases, env, False) if holds_protected(c, ctx)), None)
                 if hit:
                     return deny_protected(ctx, hit, holder=True)
-    ops = [i for i in range(pi + 1, nw) if not words[i].startswith("-")]
+    # Operands: every word but an option, and past --, every word.
+    dd = words.index("--", pi + 1) if "--" in words[pi + 1 :] else nw
+    ops = [i for i in range(pi + 1, nw) if not words[i].startswith("-") or i > dd]
     # A destructive program on a folder holding protected files: every operand
     # of rm and kin, mv's sources, rsync's destination with --delete.
     held = ops if p in DESTRUCTIVE - {"mv", "rsync", "cp", "install", "ln", "tar", "unzip", "cpio", "patch"} else []
@@ -2214,8 +2222,9 @@ def deny_unknown(ctx, target, env, prog=None):  # returns True: a refusal was ma
     give the absolute path the write has from the folder the call starts in."""
     what = f"`{prog}` may change files" if prog else f"this writes `{target}`"
     hint = ""
-    if target and ctx.cwd != UNKNOWN_DIR:
-        hint = f" From the folder this call starts in, that is {os.path.normpath(os.path.join(ctx.cwd, expand_home(target, ctx, env)))}."
+    if ctx.cwd != UNKNOWN_DIR:
+        full = os.path.normpath(os.path.join(ctx.cwd, expand_home(target, ctx, env))) if target else ctx.cwd
+        hint = f" From the folder this call starts in, that is {full}."
     ctx.deny(
         "protected",
         f"{what} in a folder this command reaches only at run time (a cd to $(...), to a variable set outside this "

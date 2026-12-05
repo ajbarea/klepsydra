@@ -59,6 +59,7 @@ def make_home():
     (home / "ajsoftworks" / "fleet-briefing" / "ny-draft.sh").write_text("- 📋 Merge #12 or close it?\n")
     (home / "fleet-link.sh").symlink_to(co / "fleet" / "cap.sh")  # a link elsewhere into fleet/
     (home / "ajsoftworks" / "other").mkdir()
+    (home / "ajsoftworks" / "fleet-briefing" / "ny-link.md").symlink_to("needs-you.md")  # needs-you by another name
     (co / ".git").mkdir()  # a checkout and a worktree, as git rev-parse --show-toplevel finds them
     (co / ".claude" / "worktrees" / "w" / ".git").write_text("gitdir: ../../../.git/worktrees/w\n")
     (co / ".git" / "worktrees" / "tmpwt").mkdir(parents=True)
@@ -703,9 +704,46 @@ REFUSED += [
     ("echo x > fleet/cap.sh", WT + "/../../..", "protected"),
     ("echo x > cap.sh", WT + "/../../../fleet", "protected"),
     ("echo x > notes.md", "ajsoftworks/klepsydra/.claude/worktrees/..", "protected"),
+    # #776: where bash stands, never past it.
+    ("(cd /tmp); echo x > notes.md", "ajsoftworks/klepsydra", "protected"),  # a subshell's cd ends at its close
+    ("echo $(cd /tmp); echo x > notes.md", "ajsoftworks/klepsydra", "protected"),  # so does a $(...)'s
+    ("echo $(cd /tmp)$(echo x > fleet/cap.sh)", "ajsoftworks/klepsydra", "protected"),  # one $(...)'s cd is not the next one's
+    ("x=$(D=$(mktemp -d)); cd $D && echo x > fleet/cap.sh", "ajsoftworks/klepsydra", "protected"),  # nor its variables
+    ("git -C /tmp log > notes.md", "ajsoftworks/klepsydra", "protected"),  # the shell opens a redirect, not git -C
+    ("env -C /tmp true > notes.md", "ajsoftworks/klepsydra", "protected"),
+    ("echo x >&notes.md", "ajsoftworks/klepsydra", "protected"),  # >&WORD with no digits: a file
+    ("echo x &>2", "ajsoftworks/klepsydra", "protected"),  # &> is always a file
+    ("echo x >&'2 '", "ajsoftworks/klepsydra", "protected"),
+    ("cp /tmp/x -- -p", "ajsoftworks/klepsydra", "protected"),  # past --, a dash word is a file
+    ("cd \"$d\" && echo x > out.txt", "", "protected"),  # a folder known only at run time
+    ("cd \"$(pick)\" && python3 -c \"open('out.txt','w')\"", "", "protected"),
+    ("cd ~/ajsoftworks/klepsydra/.claude/worktrees/w && python3 -c \"import os; os.chdir('../../..'); open('notes.md','w')\"", "", "protected"),
+    ("cd ~/ajsoftworks/klepsydra/.claude/worktrees/w && python3 -c \"import os; os.chdir(sys.argv[1]); open('notes.md','w')\"", "", "protected"),
+    # A chdir to a free folder, then a path from it into the main checkout.
+    ("cd ~/ajsoftworks/klepsydra/.claude/worktrees/w && python3 -c \"import os; os.chdir('@HOME@/ajsoftworks/other'); open('../klepsydra/notes.md','w')\"", "", "protected"),
+    ("case $x in a) cd /tmp;; esac; echo x > notes.md", "ajsoftworks/klepsydra", "protected"),  # a case body's cd may not run
+    ("git -C /tmp log $(echo x > fleet/cap.sh)", "ajsoftworks/klepsydra", "protected"),  # a $(...) runs where its shell stands
+    ("env -C /tmp echo '- 📋 Merge #12 or close it?' >> ny-link.md", "ajsoftworks/fleet-briefing", "needs-you"),
 ]
 
 ALLOWED = [
+    # #776: the folder bash stands in at that point, and descriptors are no files.
+    (f"cd {ST} && cp task-w1.src t.bak && python3 - <<EOF\nopen('HEPH.md','w').write('x')\nEOF", "ajsoftworks/klepsydra"),
+    ("gh issue edit 773 --body x 2>&1 | tail -1", "ajsoftworks/klepsydra"),
+    ("cd ~/ajsoftworks/klepsydra && gh issue list --limit 10 2>&1; grep -n x -r fleet/*.sh 2>/dev/null", "ajsoftworks"),
+    ("ls >&2; ls 1>&2; ls 2>&-; cat <&3; ls >&2-; ls 3>&1 1>&2 2>&3; ls {fd}>&-; ls >&\"2\"", "ajsoftworks/klepsydra"),
+    ("mkdir -p /tmp/g776/x && cd /tmp/g776/x && echo hi > f.txt", "ajsoftworks/klepsydra"),
+    ("mkdir --parents /tmp/g776/y", "ajsoftworks/klepsydra"),
+    ("(cd /tmp; echo hi > notes.md)", "ajsoftworks/klepsydra"),
+    ("(cd /tmp && cp /etc/hostname h.txt)", "ajsoftworks/klepsydra"),
+    ("pushd /tmp >/dev/null && echo hi > notes.md", "ajsoftworks/klepsydra"),
+    ("cd /tmp && python3 -c \"open('notes.md','w')\"", "ajsoftworks/klepsydra"),
+    ("cd /tmp && node -e \"require('fs').writeFileSync('notes.md','x')\"", "ajsoftworks/klepsydra"),
+    ("cd /tmp && tee notes.md </dev/null", "ajsoftworks/klepsydra"),
+    ("git -C ajsoftworks/klepsydra log > /tmp/log.txt", ""),
+    ("(true) >/dev/null; cd /tmp && echo hi > notes.md", "ajsoftworks/klepsydra"),  # a group's redirect bends nothing
+    ("cd \"$d\" && ls > /tmp/out.txt 2>/dev/null", ""),  # an absolute redirect needs no folder
+    ("cd ~/ajsoftworks/klepsydra/.claude/worktrees/w && python3 -c \"import os; os.chdir('/tmp'); open('notes.md','w')\"", "ajsoftworks/klepsydra"),
     ("ps aux | grep myserver | awk '{print $2}' | xargs kill", ""),
     ("kill $(cat /tmp/my.pid); pgrep -f myserver | awk '{print $1 \" \"}' | xargs kill", ""),
     ("kill $(ps -o pid= -p 4242)", ""),
@@ -1545,6 +1583,50 @@ def wrapper_only(folder, home):
         assert d["permissionDecision"] == "deny" and d["hookEventName"] == "PreToolUse"
     except (ValueError, KeyError, AssertionError):
         fails.append(f"the deny is not the hook schema's JSON: {out.stdout!r}")
+    fails += refusal_log(run, home)
+    return fails
+
+
+def refusal_log(run, home):
+    """Each refusal is one fleet.guard.refused line in the fleet log (#775,
+    #776): the rule, the command with its secrets redacted, the cwd assumed and
+    the path resolved; an allowed call adds none, and a log that cannot be
+    written changes no verdict."""
+    fails = []
+    log = home / ".local/state/fleet-orchestrator/log/fleet.log"
+    before = log.read_text().splitlines() if log.exists() else []
+    tok, bearer = "ghp_" + "A1b2" * 9, "q" * 24  # made here: no secret in the source
+    hdr = "Author" + "ization: Bearer " + bearer
+    out = run(bash_payload(f"API_KEY=s3cr3t GH={tok} curl -H '{hdr}' x; echo x > fleet/cap.sh", "ajsoftworks/klepsydra", home))
+    lines = log.read_text().splitlines()[len(before):] if log.exists() else []
+    try:
+        ev = json.loads(lines[-1])
+        want = {"event": "fleet.guard.refused", "level": "WARN", "target": "fleet::guard", "rule": "protected", "tool": "Bash",
+                "cwd": str(home / "ajsoftworks/klepsydra"), "path": str(home / "ajsoftworks/klepsydra/fleet/cap.sh")}  # fmt: skip
+        bad = {k: ev.get(k) for k, v in want.items() if ev.get(k) != v}
+        if bad or len(lines) != 1 or '"deny"' not in out.stdout:
+            fails.append(f"refusal log line: {bad or lines}")
+        leaked = [s for s in ("s3cr3t", tok, bearer) if s in lines[-1]]
+        if leaked or "<redacted>" not in ev["command"] or "fleet/cap.sh" not in ev["command"]:
+            fails.append(f"refusal log: secrets not redacted or command lost: {ev['command']!r}")
+        if not ev.get("run_id") or not ev.get("ts", "").endswith("Z") or ev["path"] not in ev["reason"]:
+            fails.append(f"refusal log: no run id, UTC time or reason naming the path: {ev}")
+    except (ValueError, IndexError, KeyError) as e:
+        fails.append(f"no refusal log line ({e.__class__.__name__}): {lines}")
+    n = len(log.read_text().splitlines()) if log.exists() else 0
+    run(bash_payload("ls -la", "ajsoftworks/klepsydra", home))
+    if log.exists() and len(log.read_text().splitlines()) != n:
+        fails.append("an allowed call wrote a refusal log line")
+    # A log folder that cannot be written: the same refusal, nothing else printed.
+    lp = log.parent
+    shutil.rmtree(lp, ignore_errors=True)
+    lp.write_text("not a folder")
+    try:
+        out = run(bash_payload("echo x > fleet/cap.sh", "ajsoftworks/klepsydra", home))
+        if '"deny"' not in out.stdout or "(protected)" not in out.stdout or out.stderr:
+            fails.append(f"an unwritable log changed the verdict: {out.stdout[:160]!r} {out.stderr[:160]!r}")
+    finally:
+        lp.unlink()
     return fails
 
 
@@ -1808,7 +1890,7 @@ MUTANTS = [
     ("subcommand allow-list widened to anything", "fleet_guard.py", "        if rest[:1] and rest[0] in CLAUDE_OK_SUB:", "        if rest[:1]:"),
     ("a runner no longer voids text", "fleet_guard.py", "        ok = not runner and kind_of", "        ok = kind_of"),
     ("assignment values not read", "fleet_guard.py", "            if ASSIGN.match(w) or (not free and", "            if False and ("),
-    ("comment anywhere in a word", "fleet_guard.py", '            elif c == "#" and not st["has"]:', '            elif c == "#":'),
+    ('comment anywhere in a word', 'shellpath.py', '            elif c == "#" and not st["has"]:', '            elif c == "#":'),
     ("no tmux server named is not the fleet's", "fleet_guard.py", "        if not socket_named:\n            fleet_server = True", "        pass"),
     ("-L klepsydra is not the fleet's", "fleet_guard.py", " and v != FLEET_SOCKET for v in sockets)", " for v in sockets)"),
     ("-S is trusted", "fleet_guard.py", "                    elif c in \"Sf\":\n                        fleet_server = True", "                    elif c in \"Sf\":\n                        pass"),
@@ -1823,16 +1905,16 @@ MUTANTS = [
     ("own protected word allowed", "fleet_guard.py", "    if own:\n        return deny_protected", "    if False:\n        return deny_protected"),
     ("computed writes allowed", "fleet_guard.py", "    if names and computed:", "    if False:"),
     ("a shell reading its input trusted", "fleet_guard.py", "        p in RUNNERS and p != \"eval\" and \"-c\" not in rest and", "        False and"),
-    ("wrapper option values read as the program", "fleet_guard.py", "        i += 2 if words[i] in WRAPPER_VALUED else 1", "        i += 1"),
+    ('wrapper option values read as the program', 'shellpath.py', '        i += 2 if words[i] in WRAPPER_VALUED else 1', '        i += 1'),
     ("a wrapped script counts as written", "fleet_guard.py", "    pi = effective_index(words, pi)\n    if pi >= len(words) or not re.fullmatch", "    if pi >= len(words) or not re.fullmatch"),
     ("a state-folder copy not protected by its place", "fleet_guard.py", "    if os.path.dirname(p) == ctx.state and os.path.exists(", "    if False and os.path.exists("),
     ("~/.local/bin/fleet not protected by its place", "fleet_guard.py", '    if p == os.path.join(ctx.home, ".local", "bin", "fleet"):\n        return True', '    if False:\n        return True'),
     ("links not followed", "fleet_guard.py", "    for q in (p, real):", "    for q in (p,):"),
     ("~/.claude copies not protected", "fleet_guard.py", '    if os.path.dirname(p) == claude_dir and fnmatch.fnmatch(os.path.basename(p), "klepsydra-*") and ".bak" not in p:', "    if False:"),
-    ("cd targets not followed", "fleet_guard.py", '        if p in ("cd", "pushd", "popd"):', "        if False:"),
+    ('cd targets not followed', 'shellpath.py', '        if p in ("cd", "pushd", "popd"):', '        if False:'),
     ("globs not expanded", "fleet_guard.py", "                out += [os.path.normpath(g) for g in glob.glob(p)[:256]]", "                pass"),
     ("quoted globs expanded", "fleet_guard.py", "            if globs and re.search(r\"[*?[]\", x):", "            if re.search(r\"[*?[]\", x):"),
-    ("unquoted globs not marked", "fleet_guard.py", "                st[\"glob\"] = st.get(\"glob\") or c in \"*?[{\"", "                pass"),
+    ('unquoted globs not marked', 'shellpath.py', '                st["glob"] = st.get("glob") or c in "*?[{"', '                pass'),
     ("tmux counts as writing", "fleet_guard.py", "    if p == \"tmux\":\n        return not any(", "    if False:\n        return not any("),
     ("tmux save-buffer counts as reading", "fleet_guard.py", "        return not any(tmux_resolve(x) in (\"save-buffer\", \"pipe-pane\", \"source-file\")", "        return not any(tmux_resolve(x) in ()"),
     ("any git stash allowed", "fleet_guard.py", "        pull_ok = pull_ok or (sub == \"stash\" and after[:1] in ([\"list\"], [\"show\"]))", "        pull_ok = pull_ok or sub == \"stash\""),
@@ -1845,7 +1927,7 @@ MUTANTS = [
     ('Bash needs-you writes allowed', "fleet_guard.py", '            why = needs_you_refusal(re.split(r"\\n|\\\\n", text))', '            why = None'),
     ("non-string edit text accepted", "fleet_guard.py", "        if not isinstance(old, str) or not isinstance(new, str):", "        if False:"),
     ("a payload with no tool accepted", "fleet_guard.py", "    if not isinstance(tool, str) or not isinstance(ti, dict):", "    if not isinstance(tool, str):"),
-    ("non-JSON accepted", "fleet_guard.py", '        return ("malformed", f"the hook input is not JSON', '        return None and ("malformed", f"the hook input is not JSON'),
+    ('non-JSON accepted', 'fleet_guard.py', '        return bad(f"the hook input is not JSON', '        return None and bad(f"the hook input is not JSON'),
     ("fast path skips claude", "fleet-guard.sh", "if [[ $cmd != *claude* && ", "if [[ "),
     ("fast path skips tmux", "fleet-guard.sh", "$cmd != *tmux* && ", ""),
     ("fast path skips send", "fleet-guard.sh", "$cmd != *send* && ", ""),
@@ -1857,7 +1939,7 @@ MUTANTS = [
     ("fast path skips \\u", "fleet-guard.sh", " $raw != *'\\u'* &&", ""),
     ("fast path skips the main checkout's cwd", "fleet-guard.sh", "    ($cwd != *klepsydra* || (", "    (true || ("),
     ('quotes not removed before the fast path', "fleet-guard.sh", '  cmd=${cmd//[\\\'\\"\\\\]/}', '  cmd=$cmd'),
-    ("a deep command crashes the check", "fleet_guard.py", "        except RecursionError:\n            return (", "        except ZeroDivisionError:\n            return ("),
+    ('a deep command crashes the check', 'fleet_guard.py', '        except RecursionError:\n            return bad(', '        except ZeroDivisionError:\n            return bad('),
     ("subscripts in builtins trusted", "fleet_guard.py", '    if p in SUBSCRIPT_EVAL and any("[" in x and ("$(" in x or "`" in x) for x in rest):', "    if False:"),
     ("exec options trusted", "fleet_guard.py", "    if p in EXEC_OPTS and has_opt(rest, EXEC_OPTS[p]):", "    if False:"),
     ("clone -u trusted", "fleet_guard.py", '        if sub == "clone" and "-u" in rest:', "        if False:"),
@@ -1870,7 +1952,7 @@ MUTANTS = [
     ("pieces of a word not joined", "fleet_guard.py", ' or ("$" in w and not re.search(r"\\s", w) and any(claude_word(v) for v in built_words(w, env))))', "))"),
     ('fast path skips expansions', 'fleet-guard.sh', '$cmd != *[*?[\\{~\\$\\`]* &&', '$cmd != *[*?[\\{~\\`]* &&'),
     ("$PWD and ~- not followed", "fleet_guard.py", "    xs = [y for x in path_forms(w) for y in here_words(x, ctx, bases)]", "    xs = path_forms(w)"),
-    ("CDPATH trusted", "fleet_guard.py", "                if cdpath and not t.startswith(\"/\"):", "                if False:"),
+    ('CDPATH trusted', 'shellpath.py', '                if cdpath and not t.startswith("/"):', '                if False:'),
     ('sed w files not read', 'fleet_guard.py', '                for f in re.findall(r"(?:^|[\\s;{}/!$0-9])[wW]\\s*([^\\s;{}]+)", text):', '                for f in []:'),
     ("links trusted", "fleet_guard.py", '    hard = p == "ln" or (p == "cp"', '    hard = False and (p == "cp"'),
     ("needs-you by glob not seen", "fleet_guard.py", '            return any(is_needs_you(c) for x in path_forms(w) for c in candidates(', '            return False and any(is_needs_you(c) for x in path_forms(w) for c in candidates('),
@@ -1904,7 +1986,7 @@ MUTANTS = [
     ("git alias ! kept", "fleet_guard.py", '    w = w.lstrip("!")  # a git alias value: !cmd runs cmd', "    pass"),
     ("code's wipes not held", "fleet_guard.py", "            if hit or (wipes and holds_protected(q, ctx)):", "            if hit:"),
     ("code's bare words name checkout files", "fleet_guard.py", "            hit = protected_path(q, ctx, whole=named)", "            hit = protected_path(q, ctx)"),
-    ("code's cwd= ignored", "fleet_guard.py", '                           for c in re.findall(r"""cwd\\s*=\\s*["\']([^"\'\\n]+)["\']""", text)]  # fmt: skip', "                           for c in []]  # fmt: skip"),
+    ("code's cwd= ignored", 'fleet_guard.py', '    bases += [resolve_dir(b, expand_home(c, ctx, env)) for c in re.findall(r"""cwd\\s*=\\s*["\']([^"\'\\n]+)["\']""", text) for b in bases]  # fmt: skip', '    bases += []  # fmt: skip'),
     ("unzip -l counts as writing", "fleet_guard.py", 'and not any(x in ("-l", "-t", "-v", "-p", "-c", "-z", "-Z") for x in rest)', ""),
     ("tar's read operands count as written", "fleet_guard.py", "        own = {i: x for i, x in own.items() if i in arch}", "        pass"),
     ('git -C applied twice', "fleet_guard.py", '        bases = git_bases(rest, words[:pi], getattr(s, "before_c", None) or bases, ctx, env)', '        bases = git_bases(rest, words[:pi], bases, ctx, env)'),
@@ -1912,31 +1994,31 @@ MUTANTS = [
     ('a human word anywhere passes', 'fleet_guard.py', 'HUMAN_STEP = re.compile(r"^" + LEAD + r"(?:\\*\\*)?\\s*" + HUMAN_VERBS', 'HUMAN_STEP = re.compile(r"" + HUMAN_VERBS'),
     ('npm install refused as a launch', "fleet_guard.py", '"claude" if "@anthropic-ai/claude-code" in w and runner_before(i) else w', '"claude" if "@anthropic-ai/claude-code" in w else w'),
     ("warnings reach the verdict", "fleet-guard.sh", " -B -W ignore ", " "),
-    ("an unquoted heredoc read raw", "fleet_guard.py", "                text = unescape_dq(text)  # what a shell reading the body gets", "                pass"),
+    ('an unquoted heredoc read raw', 'shellpath.py', '                text = unescape_dq(text)  # what a shell reading the body gets', '                pass'),
     ("gh checkout trusted", "fleet_guard.py", '    if p == "gh" and (("pr" in rest and "checkout" in rest)', '    if False and (("pr" in rest and "checkout" in rest)'),
     ("a contents copy trusted", "fleet_guard.py", "        if contents:\n            for d in candidates(dest, ctx, bases, env):", "        if False:\n            for d in candidates(dest, ctx, bases, env):"),
     ("unlisted programs in the main checkout allowed", "fleet_guard.py", "        if any(in_main_checkout(b, ctx) for b in bases):\n            return ctx.deny(\n                \"protected\",\n                f\"`{p}` may change files", "        if False:\n            return ctx.deny(\n                \"protected\",\n                f\"`{p}` may change files"),
-    ("unlisted programs on a holder allowed", "fleet_guard.py", "                hit = next((c for c in candidates(w, ctx, bases, env, False) if holds_protected(c, ctx)), None)\n                if hit:\n                    return deny_protected(ctx, hit, holder=True)\n    ops", "                hit = None\n                if hit:\n                    return deny_protected(ctx, hit, holder=True)\n    ops"),
-    ("cd - trusted", "fleet_guard.py", '            if (p == "popd" or arg == "-") and seen == list(start):', "            if False:"),
+    ('unlisted programs on a holder allowed', 'fleet_guard.py', '                hit = next((c for c in candidates(w, ctx, bases, env, False) if holds_protected(c, ctx)), None)\n                if hit:\n                    return deny_protected(ctx, hit, holder=True)\n    # Operands', '                hit = None\n                if hit:\n                    return deny_protected(ctx, hit, holder=True)\n    # Operands'),
+    ('cd - trusted', 'shellpath.py', '            if (p == "popd" or arg == "-") and seen == list(start):', '            if False:'),
     ("deep nesting allowed", "fleet_guard.py", '        ctx.deny("malformed", "the command nests shells more than six deep, too deep to read. Split it up.")', "        pass"),
     ('needs-you text from the writer only', 'fleet_guard.py', '                for sg in segs\n                if not (p == "sed" and sg is s)', '                for sg in [s]\n                if not (p == "sed" and sg is s)'),
     ('computed writes in main allowed', 'fleet_guard.py', '    if computed and real and any(in_main_checkout(b, ctx) for b in bases):', '    if False:'),
-    ("arithmetic read as a command", "fleet_guard.py", '            elif c == "$" and s.startswith("$((", i) and self.arith_end(i + 3) is not None:', '            elif False:'),
-    ("arithmetic's substitutions not read", "fleet_guard.py", "                self.expansions(s[i + 3 : j], here())", "                pass"),
+    ('arithmetic read as a command', 'shellpath.py', '            elif c == "$" and s.startswith("$((", i) and self.arith_end(i + 3) is not None:', '            elif False:'),
+    ("arithmetic's substitutions not read", 'shellpath.py', '                self.expansions(s[i + 3 : j], here())', '                pass'),
     ("app-data variables read as the checkout", "fleet_guard.py", '            temp = var and (var.group(1) in APART_VARS or ctx.filled.get(var.group(1), [""])[:1] == ["mktemp"])', "            temp = False"),
-    ("flock's lock file read as the program", "fleet_guard.py", "        if flock:  # flock [OPTIONS] LOCKFILE COMMAND: skip to the lock file, past it", "        if False:"),
+    ("flock's lock file read as the program", 'shellpath.py', '        if flock:  # flock [OPTIONS] LOCKFILE COMMAND: skip to the lock file, past it', '        if False:'),
     ('functions the command defines refused', 'fleet_guard.py', '    ctx.functions |= defined_functions(lx.segs)', '    ctx.functions |= set()'),
     ("code's strings read outside a process start", "fleet_guard.py", "    for args in spawn_args(text):", "    for args in [text] if SPAWN.search(text) else []:"),
     ("node --test FILE not a script", "fleet_guard.py", '    while base(words[pi]) == "node" and f < len(words)', '    while False and f < len(words)'),
     ('scripts refused in the main checkout', "fleet_guard.py", '    if run_file_index(words, pi) is not None:\n        # A script run', '    if False:\n        # A script run'),
-    ("case patterns read as commands", "fleet_guard.py", "                st[\"seg\"].pattern = True  # a case pattern, not a command", "                pass"),
+    ('case patterns read as commands', 'shellpath.py', '                st["seg"].pattern = True  # a case pattern, not a command', '                pass'),
     ("tmux formats trusted", "fleet_guard.py", '            if "#(" in w or ("#{" in w and re.search(r"[ET][;:]", w)):', "            if False:"),
     ("kill-server allowed", "fleet_guard.py", '"set-hook", "bind-key", "pipe-pane", "kill-pane", "kill-window", "kill-session", "kill-server",', '"set-hook", "bind-key", "pipe-pane",'),
     ("code's commands judged as hypothetical", "fleet_guard.py", "            analyze(cmd, ctx, depth + 1, bases, env, real=True)  # a process start runs it", "            analyze(cmd, ctx, depth + 1, bases, env, real=False)"),
     ("code's home not a root", "fleet_guard.py", "        roots.append(ctx.home)", "        pass"),
-    ("an unresolvable folder resolved", "fleet_guard.py", '    if base_dir == UNKNOWN_DIR or not re.fullmatch(r"[^${}*?\\[`]+", target) or SUBST in target:\n        return UNKNOWN_DIR', "    if False:\n        return UNKNOWN_DIR"),
+    ('an unresolvable folder resolved', 'shellpath.py', '    if base_dir == UNKNOWN_DIR or not re.fullmatch(r"[^${}*?\\[`]+", target) or SUBST in target:\n        return UNKNOWN_DIR', '    if False:\n        return UNKNOWN_DIR'),
     ('a writer in an unknown folder allowed', "fleet_guard.py", '    if UNKNOWN_DIR in bases and real:', '    if False:'),
-    ('env -C ignored', 'fleet_guard.py', '    "env": ("-C", "--chdir"), "make"', '    "env": (), "make"'),
+    ('env -C ignored', 'shellpath.py', '    "env": ("-C", "--chdir"), "make"', '    "env": (), "make"'),
     ("npx options hide the package", "fleet_guard.py", '        while j >= 0 and words[j].startswith("-"):\n            j -= 1  # npx -y, bunx --bun, npm exec --', "        pass"),
     ('an argv outside the call not read', "fleet_guard.py", '        if any(claude_word(x) for x in lits) and not any(is_print(x) or x in CLAUDE_OK_SUB for x in lits):', '        if False:'),
     ("sed's patterns read as added", "fleet_guard.py", '            if p == "sed":\n                # What sed adds', '            if False:\n                # What sed adds'),
@@ -1945,21 +2027,21 @@ MUTANTS = [
     ("git commit allowed in the main checkout", "fleet_guard.py", '    "version", "help", "fetch", "branch", "remote", "worktree",', '    "version", "help", "fetch", "branch", "remote", "worktree", "commit",'),
     ("tmux -k kills beyond new-window trusted", "fleet_guard.py", '            killing = name in TMUX_K_KILLS and has_opt(args[k:], ("-k",))', '            killing = name == "new-window" and "-k" in args[k:]'),
     ("#() on another server not read", "fleet_guard.py", "                    analyze(inner, ctx, 1, None, None, real=True)\n            continue", "                    pass\n            continue"),
-    ("mktemp folders unknown", "fleet_guard.py", '                if inner is not None and inner[:1] == ["mktemp"]:\n                    targets = [TEMP_DIR]', '                if False:\n                    targets = [TEMP_DIR]'),
-    ("the toplevel unknown", "fleet_guard.py", "                    targets = [toplevel(b) for b in cur]", "                    targets = [UNKNOWN_DIR]"),
+    ('mktemp folders unknown', 'shellpath.py', '                if inner is not None and inner[:1] == ["mktemp"]:\n                    targets = [TEMP_DIR]', '                if False:\n                    targets = [TEMP_DIR]'),
+    ('the toplevel unknown', 'shellpath.py', '                    targets = [toplevel(b) for b in cur]', '                    targets = [UNKNOWN_DIR]'),
     ("node's package entry trusted", "fleet_guard.py", '|@anthropic-ai/claude-code/[^/]*\\.[cm]?js$"', '"'),
     ("a sanctioned command checked further", "fleet_guard.py", "    if sanctioned(p, rest, words, pi, ctx, bases, env):\n        return None", "    if False:\n        return None"),
-    ("a mktemp folder not a sure move", "fleet_guard.py", " or t in made or t == TEMP_DIR for t in targets):", " or t in made for t in targets):"),
+    ('a mktemp folder not a sure move', 'shellpath.py', ' or t in made or t == TEMP_DIR for t in targets):', ' or t in made for t in targets):'),
     ("a cluster's attached path not read", "fleet_guard.py", '    xs += [w[k:] for k in range(2, len(w)) if re.fullmatch(r"-[A-Za-z]+", w[:k]) and w[k] in "/~.$"] if re.match(r"-[A-Za-z]", w) else []', "    pass"),
     ('claude.exe / versions path not claude', 'fleet_guard.py', '    if re.search(r"/claude/versions/[^/]+$|@anthropic-ai/claude-code/[^/]*\\.[cm]?js$", w):', '    if False:'),
     ('word values not read as commands', 'fleet_guard.py', '                for text in texts:\n                    real_text = ', '                for text in []:\n                    real_text = '),
     ('git in the main checkout allowed', 'fleet_guard.py', '        if not main_git_ok(sub, after) and not pull_ok and any(in_main_checkout(b, ctx) for b in bases):', '        if False:'),
     ('code that only reads counts as writing', 'fleet_guard.py', '    if not (spawned or code_writes(text)):\n        return\n    strict', '    strict'),
-    ('a folder made first does not move cd', 'fleet_guard.py', ' or t in made or t == TEMP_DIR for t in targets):', ' or t == TEMP_DIR for t in targets):'),
+    ('a folder made first does not move cd', 'shellpath.py', ' or t in made or t == TEMP_DIR for t in targets):', ' or t == TEMP_DIR for t in targets):'),
     ('code with a process start not searched', 'fleet_guard.py', '    for args in spawn_args(text):', '    for args in []:'),
     ("an unknown variable's path trusted", 'fleet_guard.py', '            if not temp and re.search(r"^(\\$\\{?\\w+\\}?|\\$\\x01)/(fleet|hooks|\\.git)(/|$)', '            if False and re.search(r"^(\\$\\{?\\w+\\}?|\\$\\x01)/(fleet|hooks|\\.git)(/|$)'),
     ('needs-you choices allowed', 'fleet_guard.py', '    for rx in CHOICE:\n        m = rx.search(text)\n        if m:', '    for rx in CHOICE:\n        m = rx.search(text)\n        if False:'),
-    ("code's relative paths not resolved", 'fleet_guard.py', '        for q in candidates(lit, ctx, roots, globs=False):', '        for q in []:'),
+    ("code's relative paths not resolved", 'fleet_guard.py', '        qs = candidates(lit, ctx, roots, globs=False)\n', '        qs = []\n'),
     ('a program named by an unfixed expansion allowed', 'fleet_guard.py', '        if [r for r in refs if r not in (env or {}) and r not in FIXED_VARS and r not in ctx.filled and not re.fullmatch(r"[0-9@*]", r)]:', '        if False:'),
     ('-C adds instead of replacing', 'fleet_guard.py', '            cur = [resolve_dir(b, v) for b in cur]  # an unknown one stays UNKNOWN_DIR', '            cur = cur + [resolve_dir(b, v) for b in cur]'),
     ('any pull option allowed', 'fleet_guard.py', '            and all(x in PULL_OPTS for x in after if x.startswith("-"))', '            and True'),
@@ -1974,7 +2056,7 @@ MUTANTS = [
     ('config reads refused', 'fleet_guard.py', '        return has_flag(after, ("--get", "--get-all", "--get-regexp", "--list", "-l", "--show-origin"))', '        return False'),
     ("git's own new folders unchecked", "fleet_guard.py", "            outs += gops[1:2]  # the folder it makes", "            pass"),
     ('yes-or-no fleet asks allowed', 'fleet_guard.py', '|[:;]\\s*)\\s*(merge|close|delete|remove|revert|rebase|archive|drop|prune|clean|ship|land)\\b[^?]*\\?",', '|[:;]\\s*)\\s*(xyzzy)\\b[^?]*\\?",'),
-    ("folder options ignored", "fleet_guard.py", "        for d in chdir_targets(w, pi, ei):", "        for d in []:"),
+    ('folder options ignored', 'shellpath.py', '        for d in chdir_targets(w, pi, ei):', '        for d in []:'),
     ("--version counts as writing", "fleet_guard.py", ' or rest in (["--version"], ["-V"], ["--help"], ["-h"], ["version"]):', ":"),
     ("no cwd is home", "fleet_guard.py", '    ctx = Ctx(home, cwd if cwd and cwd.startswith("/") else UNKNOWN_DIR)', '    ctx = Ctx(home, cwd if cwd and cwd.startswith("/") else None)'),
     ('a copied draft unread', 'fleet_guard.py', '                for f in names:\n                    for c in candidates(', '                for f in []:\n                    for c in candidates('),
@@ -2098,6 +2180,33 @@ MUTANTS = [
     ("origin's HEAD by name allowed", 'fleet_guard.py', '        return "origin\'s HEAD"', '        return None'),
     ("empty input allowed", "fleet-guard.sh", '|| deny "the hook input was empty."', "|| exit 0"),
     ('a failed check allows', 'fleet-guard.sh', '|| deny "the guard\'s check failed: ${out:$((${#out} > 300 ? ${#out} - 300 : 0))}"', '|| exit 0'),
+    ('a descriptor copy read as a file', 'shellpath.py', '                    elif op in (">&", "<&") and FD_WORD.fullmatch(w):\n', '                    elif False:\n'),
+    ('any >& word read as a descriptor', 'shellpath.py', 'FD_WORD = re.compile(r"[0-9]+-?|-")', 'FD_WORD = re.compile(r"\\S+")'),
+    ('subshells not apart', 'shellpath.py', '                st["groups"].append(next(_IDS))\n', '                pass\n'),
+    ('a subshell never closes', 'shellpath.py', '                if st["groups"]:\n                    st["groups"].pop()\n', '                pass\n'),
+    ("a group's redirect bends", 'shellpath.py', '                st["seg"].after_group = True\n', '                pass\n'),
+    ('a case body is straight', 'shellpath.py', ' or (s.sep == ")" and not s.after_group)', ''),
+    ('one scope for every substitution', 'shellpath.py', '        scope = next(_IDS)\n', '        scope = 0\n'),
+    ('a substitution stands where git -C points', 'shellpath.py', '                scopes[key] = _Scope(res.shell[id(s.parent[0])], psc.env, psc.unsure, dict(psc.filled))\n', '                scopes[key] = _Scope(res.where[id(s.parent[0])], psc.env, psc.unsure, dict(psc.filled))\n'),
+    ("a substitution's variables leak", 'shellpath.py', '                scopes[key] = _Scope(res.shell[id(s.parent[0])], psc.env, psc.unsure, dict(psc.filled))\n', '                scopes[key] = _Scope(res.shell[id(s.parent[0])], psc.env, psc.unsure, psc.filled)\n'),
+    ("a subshell's first cd unsure", 'shellpath.py', ' and s.sep in ("", ";", "\\n", "&&", "(") and', ' and s.sep in ("", ";", "\\n", "&&") and'),
+    ('code resolved from the session cwd', 'fleet_guard.py', '    roots = list(bases)\n', '    roots = list(bases) + [ctx.cwd]\n'),
+    ("code's chdir ignored", 'fleet_guard.py', '    bases += [resolve_dir(b, expand_home(d, ctx, env)) for q, d in moves if q and d for b in bases]\n', '    bases += []\n'),
+    ("code's chdir to a run-time folder trusted", 'fleet_guard.py', '        bases.append(UNKNOWN_DIR)  # a chdir to a folder built at run time\n', '        pass\n'),
+    ('an option read as a path', 'fleet_guard.py', '        xs = [] if re.fullmatch(r"-[A-Za-z]|--[A-Za-z][\\w-]*", w) else [w]\n', '        xs = [w]\n'),
+    ('a dash word past -- no path', 'fleet_guard.py', '                w = "./" + w if dd < i < len(s.words) and w.startswith("-") else w\n', ''),
+    ('a dash word past -- no operand', 'fleet_guard.py', '    ops = [i for i in range(pi + 1, nw) if not words[i].startswith("-") or i > dd]\n', '    ops = [i for i in range(pi + 1, nw) if not words[i].startswith("-")]\n'),
+    ('a redirect opened where git -C points', 'fleet_guard.py', '                at = opened if i >= len(s.words) else here\n', '                at = here\n'),
+    ('a needs-you redirect opened where env -C points', 'fleet_guard.py', '            at = opened if i >= len(s.words) else here\n            return any(is_needs_you', '            at = here\n            return any(is_needs_you'),
+    ('a redirect from a run-time folder allowed', 'fleet_guard.py', '        if ">" in op and real and UNKNOWN_DIR in (opened or bases) and relative_target(t, ctx, env):\n', '        if False:\n'),
+    ("code's path from a run-time folder allowed", 'fleet_guard.py', '        if not outright and ("/" in lit or "." in lit.rsplit("/", 1)[-1]) and any(q.startswith(UNKNOWN_DIR + "/") for q in qs):\n', '        if False:\n'),
+    ('an absolute redirect read as relative', 'fleet_guard.py', '    return bool(x) and not x.startswith(("/", "$", "~")) and SUBST not in x\n', '    return bool(x)\n'),
+    ('a refusal names no path', 'fleet_guard.py', '        self.details.append({"rule": kind, "cwd": at, "path": path or ""})\n', '        self.details.append({"rule": kind, "cwd": at, "path": ""})\n'),
+    ('a refusal names no cwd', 'fleet_guard.py', '        self.findings.append((kind, f"{reason} ({note})"))\n', '        self.findings.append((kind, reason))\n'),
+    ('a refusal not logged', 'fleet_guard.py', '        log_refusal(home or pwd.getpwuid(os.getuid()).pw_dir, data, kind, reason, detail)\n', '        pass\n'),
+    ('a logged command not redacted', 'fleet_guard.py', '    for k, rx in enumerate(SECRETS):\n', '    for k, rx in enumerate([]):\n'),
+    ('a module name before the file written', 'fleet_guard.py', '    for lit in sorted(dict.fromkeys(paths), key=lambda x: not ("/" in x or "." in x.rsplit("/", 1)[-1])):\n', '    for lit in dict.fromkeys(paths):\n'),
+    ('the unknown hint gives no path', 'fleet_guard.py', '        hint = f" From the folder this call starts in, that is {full}."\n', '        hint = ""\n'),
 ]
 
 
@@ -2114,8 +2223,10 @@ def one_mutant(args):
             fails = run_cases(work, home, wrapper=fname == "fleet-guard.sh") + wrapper_only(work, home) + fast_path_covers(work)
         except Exception as e:  # a mutant that crashes on a case is caught by it
             fails = [repr(e)]
-        if not fails and fname == "fleet_guard.py":
+        if not fails and fname in ("fleet_guard.py", "shellpath.py"):
             fails = differential(work)
+        if not fails and fname in ("fleet_guard.py", "shellpath.py"):
+            fails = paths(work)
         return what, bool(fails), ""
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -2161,6 +2272,12 @@ def mutate(home):
 
 def differential(folder):
     out = subprocess.run([sys.executable, "-I", str(HERE / "test_differential.py"), "600", "709"],
+                         capture_output=True, text=True, env={**os.environ, "GUARD_MODULE_DIR": str(folder)})  # fmt: skip
+    return [] if out.returncode == 0 else [out.stdout[-300:]]
+
+
+def paths(folder):
+    out = subprocess.run([sys.executable, "-I", str(HERE / "test_paths.py")],
                          capture_output=True, text=True, env={**os.environ, "GUARD_MODULE_DIR": str(folder)})  # fmt: skip
     return [] if out.returncode == 0 else [out.stdout[-300:]]
 
