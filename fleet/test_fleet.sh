@@ -6024,7 +6024,15 @@ LAUNCH="$work/launch-recfwd.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bas
 nh=$(cat "$FLEET_STATE/orchestrator.pane")
 check "#773: a recover while AJ watches the lost orchestrator's pane brings the new one into view" "$([[ $nh != "$vdo" ]] && echo relaunched) $(t display -p -t fleet: '#{pane_id}')" "relaunched $nh"
 t kill-window -t "$nh" 2>/dev/null; t kill-window -t "$vdo" 2>/dev/null
-printf '%%0\n' >"$FLEET_STATE/orchestrator.pane"
+# Review 2: a stale record naming a worker's pane (ids reused after a restart) never takes AJ off it.
+vbefore=$(t list-panes -s -t fleet -F '#{pane_id}' | sort)
+vwk=$(t new-window -P -F '#{pane_id}' -t fleet: 'sleep 600')
+printf '%s\tvwk\t%s\t%s\t/w\n' "$vwk" "$work/ba.src" "$SB" >"$REGISTRY"
+printf '%s\n' "$vwk" >"$FLEET_STATE/orchestrator.pane"
+LAUNCH="$work/launch-recfwd.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" >/dev/null 2>&1
+check "#773 review 2: a recover whose stale record names the worker AJ watches leaves him on it" "$(t display -p -t fleet: '#{pane_id}')" "$vwk"
+comm -13 <(printf '%s\n' "$vbefore") <(t list-panes -s -t fleet -F '#{pane_id}' | sort) | while read -r vp; do t kill-pane -t "$vp" 2>/dev/null; done
+: >"$REGISTRY"; printf '%%0\n' >"$FLEET_STATE/orchestrator.pane"
 # From a cold start (no fleet session) Heph comes forward, unless AJ moved meanwhile.
 cat >"$work/launch-cold.sh" <<EOF
 #!/usr/bin/env bash
