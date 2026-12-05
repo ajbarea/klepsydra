@@ -231,7 +231,9 @@ class Ctx:
         self.worktrees = os.path.join(self.checkout, ".claude", "worktrees")
         self.state = os.path.join(home, ".local", "state", "fleet-orchestrator")
         self.findings = []
-        self.seen = [self.cwd]  # every folder a command has been in (for $OLDPWD, ~-)
+        self.seen = [self.cwd]  # every folder a command has been in
+        self.oldpwd = [UNKNOWN_DIR]  # what $OLDPWD and ~- may name (shellpath.walk's oldpwd)
+        self.maybe = {}  # NAME -> literal values a variable the walk lost may hold
         self.all_words = []  # every word of the command being read (xargs's input may be any)
         self.env_names = set()  # every variable the command sets or unsets, nested shells too
         self.filled = {}  # NAME -> the words of the $(...) that filled it
@@ -632,6 +634,9 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
 
     walked = shellpath.walk(segs, start, ctx.home, env, ctx.filled, hook=git_where, git_sub=git_sub)
     where, shell, env, seen = walked.where, walked.shell, walked.env, walked.seen
+    ctx.oldpwd = list(dict.fromkeys((ctx.oldpwd if depth else []) + walked.oldpwd))
+    for k, v in walked.maybe.items():
+        ctx.maybe[k] = list(dict.fromkeys(ctx.maybe.get(k, []) + v))[:16]
     if walked.too_many:
         ctx.deny("malformed", f"this command can stand in more than {MAX_DIRS} folders, too many to check. Split it up.")
     ctx.seen = list(dict.fromkeys(ctx.seen + seen))
@@ -1492,6 +1497,9 @@ def _candidates(w, ctx, bases, globs):
     out = []
     for x in braces(w) if globs else [w]:
         for b in bases if not x.startswith("/") else [""]:
+            if b == UNKNOWN_DIR:
+                out.append(UNKNOWN_DIR + "/" + x)  # no .. climbs out of a folder the guard cannot know
+                continue
             p = os.path.normpath(os.path.join(b, x)) if b else os.path.normpath(x)
             out.append(p)
             if ".." in x.split("/") and not p.startswith(UNKNOWN_DIR):
@@ -1542,6 +1550,8 @@ def holds_protected(p, ctx):
     """Whether P (absolute) is a folder that holds a protected path: the main
     checkout's fleet/ and hooks/ or the installed copies (the state folder,
     ~/.local/bin, ~/.claude)."""
+    if p == UNKNOWN_DIR or p.startswith(UNKNOWN_DIR + "/"):
+        return True  # a folder known only at run time may hold anything
     held = ctx.protected + [ctx.checkout, ctx.state, os.path.join(ctx.home, ".local", "bin"), os.path.join(ctx.home, ".claude")]
     for q in {p.rstrip("/") or "/", realpath(p).rstrip("/") or "/"}:
         for d in held:
@@ -1644,10 +1654,8 @@ def here_words(x, ctx, bases):
     if m:
         return [b + (m.group(2) or "") for b in bases]
     m = re.match(r"^(\$\{?OLDPWD\}?|~-)(/.*)?$", x)
-    if m and ctx.seen == [ctx.cwd]:
-        return ["/"]  # an earlier call's folder, unknown: a folder holding everything
-    if m:
-        return [b + (m.group(2) or "") for b in ctx.seen + list(bases)]
+    if m:  # the walk's one reading of OLDPWD: UNKNOWN_DIR while an earlier call's may be it
+        return [b + (m.group(2) or "") for b in ctx.oldpwd]
     return [x]
 
 
@@ -1665,13 +1673,21 @@ def path_forms(w):
     return xs
 
 
-def protected_word(w, ctx, bases, env, globs=True, target=False):
+def protected_word(w, ctx, bases, env, globs=True, target=False, depth=0):
     if "\n" in w:
         return None  # a script, not a path: read as a command (shell) or searched (check_code)
     # A substitution may print nothing (``, $(true)): the path without it too.
     forms = path_forms(w) + (path_forms(w.replace(SUBST, "")) if SUBST in w and w.replace(SUBST, "") else [])
     xs = [y for x in forms for y in here_words(x, ctx, bases)]
     for x in xs:
+        if "$" in expand_home(x, ctx, env) and depth < 2:
+            # A variable the walk lost track of (set after a bend, a for loop's
+            # word): each literal value it may hold.
+            for name in re.findall(r"\$\{?(\w+)\}?", x):
+                for v in ctx.maybe.get(name, [])[:8]:
+                    hit = protected_word(x.replace("${" + name + "}", v).replace("$" + name, v), ctx, bases, env, globs, target, depth + 1)
+                    if hit:
+                        return hit
         if "$" in expand_home(x, ctx, env):
             # A path behind a variable this command did not set: it may be one,
             # when it says so ($K/fleet/x, $X/klepsydra/hooks, $S/fleet-orchestrator/x.sh).
@@ -1684,6 +1700,10 @@ def protected_word(w, ctx, bases, env, globs=True, target=False):
         # path (a / or ., a file that exists, a redirect target): a bare word
         # such as `stash` or `w1` is an argument, not checkout/stash.
         for c in candidates(x, ctx, bases, env, globs):
+            # A write into a folder known only at run time, however it is spelled
+            # ($OLDPWD/x, ~-/x, x after cd "$d"): the caller says so.
+            if c.startswith(UNKNOWN_DIR + "/") and (target or re.match(r"(\$\{?OLDPWD\}?|~-)(/|$)", w)):
+                return c
             if protected_path(c, ctx, whole=target or "/" in x or "." in x or os.path.lexists(c)):
                 return c
     return None
@@ -2254,6 +2274,8 @@ def deny_unknown(ctx, target, env, prog=None):  # returns True: a refusal was ma
 
 
 def deny_protected(ctx, path, holder=False):  # returns True: a refusal was made
+    if path == UNKNOWN_DIR or path.startswith(UNKNOWN_DIR + "/"):
+        return deny_unknown(ctx, path[len(UNKNOWN_DIR) + 1 :] or None, None)
     what = "a folder that holds" if holder else "a write to"
     if not holder and (path.endswith("/.gitconfig") or "/.config/git/" in path or path == "/etc/gitconfig"):
         return ctx.deny(
@@ -2869,12 +2891,16 @@ def log_refusal(home, data, kind, reason, detail):
         "reason": redact(reason)[:600],
         "session_id": str(data.get("session_id", ""))[:80] if isinstance(data, dict) else "",
     }
+    text = json.dumps(line)
+    while len(text) > 3900 and line["command"]:  # escapes grow a field: one line under 4 KB
+        line["command"], line["reason"] = line["command"][: len(line["command"]) // 2], line["reason"][: len(line["reason"]) // 2]
+        text = json.dumps(line)
     try:
         folder = os.path.join(home, ".local", "state", "fleet-orchestrator", "log")
         os.makedirs(folder, exist_ok=True)
         fd = os.open(os.path.join(folder, "fleet.log"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
         try:  # one write under PIPE_BUF: whole beside lib.sh's appends
-            os.write(fd, (json.dumps(line) + "\n").encode())  # every field capped: one whole JSON line
+            os.write(fd, (text + "\n").encode())  # one whole JSON line
         finally:
             os.close(fd)
     except (OSError, ValueError):

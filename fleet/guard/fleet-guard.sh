@@ -39,7 +39,7 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
   cmd=${cmd//[\'\"\\]/}
   cwd=klepsydra # no plain cwd string: the full check reads the input
   [[ $payload =~ \"cwd\":[[:space:]]*\"([^\"\\]*)\" ]] && cwd=${BASH_REMATCH[1]}
-  # The full check runs on: a word it acts on; cd -, popd or OLDPWD (a folder
+  # The full check runs on: a word it acts on; cd -, cd -L -, pushd -, popd or OLDPWD (a folder
   # an earlier call left); a program that deletes, moves, copies or links (a folder holding the fleet's files may be its target,
   # however it is spelled: ., .., ~user, /home); git, and fleet/lib.sh's t; an
   # expansion, substitution, glob, brace or ~; an escape it must decode (\u, an
@@ -48,7 +48,7 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
   # file (the main checkout outside its worktrees, the state folder,
   # ~/.local/bin, git's config folder); a word that is, or passes through, a
   # link (a link's text names nothing the check can see).
-  words='(^|[^A-Za-z0-9_.-])(rm|rmdir|mv|cp|ln|chmod|chown|chgrp|rsync|tar|unzip|patch|install|find|truncate|shred|unlink|dd|xargs|parallel|cpio|git|t|popd|OLDPWD|kill|pkill|killall|killall5|skill|fuser)([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_])cd[[:space:]]+-([^A-Za-z0-9_]|$)'
+  words='(^|[^A-Za-z0-9_.-])(rm|rmdir|mv|cp|ln|chmod|chown|chgrp|rsync|tar|unzip|patch|install|find|truncate|shred|unlink|dd|xargs|parallel|cpio|git|t|popd|OLDPWD|kill|pkill|killall|killall5|skill|fuser)([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_])(cd|pushd)([[:space:]]+-[A-Za-z@]+)*[[:space:]]+-([^A-Za-z0-9_]|$)'
   # A shell reading commands from a pipe, a here-string, /dev/stdin or <(..).
   stdinsh='\|&?[[:space:]]*([^|;&]*[[:space:]/({])?(ba|da|z|k|rba)?sh([[:space:]]|$|[;)}])|<<<|/dev/stdin|/dev/fd/|[<>]\(|\|&?[[:space:]]*(ed|ex)([[:space:]]|$)|-f[[:space:]]*-([[:space:]]|$)|--file=-'
   # sed's e command or s///e flag runs text as a shell command.

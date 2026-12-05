@@ -29,6 +29,7 @@ import re
 
 _IDS = itertools.count(1)  # scope and group ids: unique across every Lexer
 FD_WORD = re.compile(r"[0-9]+-?|-")  # after >& or <&: a descriptor (2, 2-) or a close (-)
+CDS = ("cd", "pushd", "popd")
 UNKNOWN_DIR = "/:unknown-folder:"  # a folder named by something the reader cannot resolve
 TEMP_DIR = "/tmp/:new-temp-folder:"  # what $(mktemp -d) makes
 MAX_DIRS = 64  # folders a command may stand in before the walk gives up (too_many)
@@ -557,7 +558,7 @@ class _Scope:
     variables, OLDPWD and directory stack) and hands nothing back: its cd and
     its variables end at its close."""
 
-    __slots__ = ("cur", "env", "unsure", "filled", "seen", "moved", "straight", "chain_from", "chain_via", "chained", "chain", "body")
+    __slots__ = ("cur", "env", "unsure", "filled", "seen", "moved", "straight", "chain_from", "chain_via", "chained", "chain", "body", "head")
 
     def __init__(self, cur, env, unsure, filled, seen, moved=False):
         self.cur, self.env, self.unsure = list(cur), dict(env), set(unsure)
@@ -569,6 +570,7 @@ class _Scope:
         self.chain_via = []  # the folders a cd in the chain left: where the chain stops if a later cd fails
         self.chain = next(_IDS)  # this && chain: a folder made in it is sure only in it
         self.body = []  # the loop and brace bodies open here: "loop", "fn", "brace"
+        self.head = ""  # the last command's first word: for/select before a { body
 
     def fork(self, cur=None):
         return _Scope(self.cur if cur is None else cur, self.env, self.unsure, dict(self.filled), self.seen, self.moved)
@@ -578,11 +580,14 @@ class Walk:
     """What walk() found. where: id(seg) -> the folders it may run in (after
     its own env -C or make -C); shell: id(seg) -> the folders its shell stands
     in; env_at: id(seg) -> the variables the command knows there; seen: every
-    folder the top-level shell may have been in; too_many: past MAX_DIRS."""
+    folder the top-level shell may have been in; oldpwd: every folder $OLDPWD
+    or ~- may name (UNKNOWN_DIR while an earlier call's may still be it);
+    maybe: NAME -> the literal values a variable the walk lost track of may
+    hold (set after a bend, a for loop's words); too_many: past MAX_DIRS."""
 
     def __init__(self):
         self.where, self.shell, self.env_at, self.seen, self.too_many = {}, {}, {}, [], False
-        self.env = {}
+        self.env, self.oldpwd, self.maybe = {}, [], {}
 
     def cap(self, folders):
         out = list(dict.fromkeys(folders))
@@ -662,9 +667,16 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
             if x == "do":
                 sc.body.append("loop")
             elif x == "{":
-                sc.body.append("fn" if k == 0 and s.after_group else "brace")
+                sc.body.append("fn" if k == 0 and s.after_group else "loop" if k == 0 and sc.head in ("for", "select") else "brace")
             elif x in ("done", "}") and sc.body:
                 sc.body.pop()
+        if w[:1] == ["function"] and "{" in w:
+            sc.body.append("fn")  # function NAME { ...: its body runs whenever it is called
+        if w[:1] in (["for"], ["select"]) and len(w) > 2 and w[2] == "in":
+            vals = w[3:]
+            if vals and not any(SUBST in v or re.search(r"[$*?\[{`]", v) for v in vals):
+                res.maybe.setdefault(w[1], []).extend(expand_home(v, home, sc.env) for v in vals)
+        sc.head = w[0] if w else ""
         cur = sc.cur
         res.where[id(s)] = res.shell[id(s)] = cur
         s.before_c = cur  # before a git -C: the caller applies -C itself
@@ -686,6 +698,10 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                     sc.env[name] = TEMP_DIR  # a new temp folder: no checkout's
                 sc.env.pop(name, None)
             else:
+                if SUBST not in x and "+=" not in x[: m.end(1) + 2]:
+                    res.maybe.setdefault(name, []).append(expand_home(m.group(2), home, sc.env))
+                if name in sc.env:
+                    res.maybe.setdefault(name, []).append(sc.env[name])
                 sc.env.pop(name, None)
                 sc.unsure.add(name)
         res.env_at[id(s)] = dict(sc.env)
@@ -700,13 +716,25 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
             here_cur = res.cap([resolve_dir(b, expand_home(d, home, sc.env)) for b in here_cur])
         if here_cur is not cur:
             res.where[id(s)] = s.before_c = here_cur
-        if p in ("cd", "pushd", "popd"):
-            rest = w[pi + 1 :]
+        ci = pi  # where the cd stands: its own program, or behind wrappers, options or builtin
+        for j in range(pi, len(w)):
+            if w[j] in CDS:
+                ci, p = j, w[j]
+                break
+            if not (w[j].startswith("-") or base(w[j]) in WRAPPERS or w[j] == "builtin" or ASSIGN.match(w[j]) or re.fullmatch(r"[0-9.]+[smhd]?", w[j])):
+                break
+        cd_word = re.compile(r"(^|[\s;&|(`])(cd|pushd|popd)(\s|$|;)")
+        if p not in CDS and any(cd_word.search(x) for x in w[pi + 1 :]) and (p == "eval" or w[:1] == ["function"]):
+            sc.cur = res.cap(cur + [UNKNOWN_DIR])  # a cd the walk cannot place: eval's text, a body
+            sc.seen = res.cap(sc.seen + [UNKNOWN_DIR])
+        if p in CDS:
+            rest = w[ci + 1 :]
             arg = next((x for x in rest if not x.startswith("-") or x == "-"), None)
             physical = p == "cd" and any(re.fullmatch(r"-[LPe@]*P[LPe@]*", x) for x in rest[: rest.index(arg) if arg in rest else len(rest)])
             # popd, cd -, pushd alone (a swap) and pushd/popd +N or -N return
             # to a folder from OLDPWD or the stack.
-            back = p == "popd" or arg == "-" or (p == "pushd" and (arg is None or any(re.fullmatch(r"[+-][0-9]+", x) for x in rest)))
+            back = p == "popd" or arg in ("-", "~-", "$OLDPWD", "${OLDPWD}") or (p == "pushd" and (arg is None or any(re.fullmatch(r"[+-][0-9]+", x) for x in rest)))
+            stack_only = p == "pushd" and "-n" in rest[: rest.index(arg) if arg in rest else len(rest)]
             cdpath = None
             if back:
                 # OLDPWD or the stack: any folder this shell was in, or, before a
@@ -740,12 +768,16 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                 targets.append(UNKNOWN_DIR)
             sure = sc.straight and not (arg not in (None, "-") and cdpath is True) and s.sep in ("", ";", "\n", "&&", "(") and not back
             mine = (id(sc), sc.chain)
-            if sure and "$" not in "".join(targets) and all(os.path.isdir(t) or made.get(t) == mine and s.sep == "&&" or t == TEMP_DIR for t in targets):
+            if stack_only:  # pushd -n: the stack changes, the folder does not
+                sc.seen = res.cap(sc.seen + targets)
+            elif sure and "$" not in "".join(targets) and all(os.path.isdir(t) or made.get(t) == mine and s.sep == "&&" or t == TEMP_DIR for t in targets):
                 if s.sep == "&&":
                     sc.chain_via = res.cap(sc.chain_via + cur)
                 sc.cur = targets
                 sc.chained = sc.chained or s.sep == "&&"
-                sc.moved = True
+                # OLDPWD is surely this shell's own only after a cd that surely
+                # ran: one that starts its line (after &&, an earlier step may fail).
+                sc.moved = sc.moved or s.sep in ("", ";", "\n", "(")
             else:
                 sc.cur = cur + targets
             sc.cur = res.cap(sc.cur)
@@ -764,6 +796,7 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
             if got is not None:
                 res.where[id(s)] = got
     res.seen, res.env = top.seen, top.env
+    res.oldpwd = res.cap([d for x in [top, *scopes.values()] for d in x.seen] + ([] if top.moved else [UNKNOWN_DIR]))
     return res
 
 
@@ -783,7 +816,7 @@ def resolve(word, folders, home, env=None):
         return [os.path.normpath(b + (m.group(2) or "")) for b in folders]
     if x.startswith("/"):
         return [os.path.normpath(x)]
-    return [os.path.normpath(os.path.join(b, x)) for b in folders]
+    return [UNKNOWN_DIR + "/" + x if b == UNKNOWN_DIR else os.path.normpath(os.path.join(b, x)) for b in folders]
 
 
 def locate(cmd, cwd, home, env=None):

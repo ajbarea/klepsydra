@@ -62,6 +62,7 @@ def make_home():
     (h / "bin" / "gh").chmod(0o755)
     (h / "free" / "sub").mkdir()
     (h / "zzk").symlink_to(h / CO / "fleet")  # a folder link into fleet/
+    (h / "outside").mkdir()  # a folder outside every checkout (not the real /tmp)
     return h
 
 
@@ -72,11 +73,11 @@ def generated(h, n0, count, seed):
     write's name is its own (g{n}); every made folder too."""
     r = random.Random(seed)
     dirs = [f"{h}/{CO}", f"{h}/{CO}/fleet", f"{h}/{WT}", f"{h}/free", f"{h}/free/sub", "..", "../..", "../../..",
-            "fleet", "nope", "/tmp", "~/zzk", "~/zzk/..", f"{h}/zzk/../hooks"]  # fmt: skip
+            "fleet", "nope", f"{h}/outside", "~/zzk", "~/zzk/..", f"{h}/zzk/../hooks"]  # fmt: skip
     cwds = [CO, WT, f"{CO}/fleet", "free", ""]
 
     def move(n):
-        d, k = r.choice(dirs), r.randrange(14)
+        d, k = r.choice(dirs), r.randrange(20)
         if k == 0:
             return f"pushd {d} >/dev/null"
         if k == 1:
@@ -87,10 +88,21 @@ def generated(h, n0, count, seed):
             return r.choice(["cd -", "popd >/dev/null", "pushd +1 >/dev/null", "pushd >/dev/null", "cd"])
         if k == 4:
             return f"cd -P {d} 2>/dev/null"
+        if k == 5:
+            return r.choice(["cd ~- 2>/dev/null", "cd -L - >/dev/null 2>&1", "pushd - >/dev/null 2>&1", 'cd "$OLDPWD" 2>/dev/null'])
+        if k == 6:
+            return f"pushd -n {d} >/dev/null 2>&1"
+        if k == 7:
+            return r.choice([f"builtin cd {d} 2>/dev/null", f"command cd {d} 2>/dev/null", f"time -p cd {d} 2>/dev/null"])
+        if k == 8:
+            return r.choice([f'eval "cd {d}" 2>/dev/null', f"function f {{ cd {d} 2>/dev/null; }}; f; f", f"for i in 1 2; {{ cd {d} 2>/dev/null; }}"])
         return f"cd {d} 2>/dev/null"
 
     def write(n):
-        tgt = r.choice(["fleet/", "", "../", "hooks/", "../fleet/", "../../", "zzk/../"]) + f"g{n}.txt"
+        tgt = r.choice(["fleet/", "", "../", "hooks/", "../fleet/", "../../", "zzk/../", "~-/", "~-/fleet/", '"$OLDPWD"/fleet/']) + f"g{n}.txt"
+        if r.random() < 0.1:  # a variable the walk may lose: set after a bend, or a for loop's word
+            v = r.choice(dirs[:5])
+            return r.choice([f"ls | head -1 >/dev/null; D={v}; echo x > $D/g{n}.txt", f"for D in {v}; do echo x > $D/g{n}.txt; done"])
         return r.choice([f"echo x > {tgt}", f"touch {tgt}", f"python3 -c \"open('{tgt}','w')\"",
                          f"cp {h}/free/src.txt {tgt}", f"echo x >> {tgt}", f"tee {tgt} </dev/null >/dev/null"])  # fmt: skip
 
@@ -231,7 +243,7 @@ def main(argv):
         with ThreadPoolExecutor(max_workers=int(os.environ.get("GUARD_PATHS_JOBS", "8"))) as pool:
             rcs = dict(zip([c[0] for c in allc], pool.map(lambda c: run_bash(h, c[1], c[2]), allc)))
         files = landed(h, {f"t{n}.txt" for n, *_ in allc} | {f"g{n}.txt" for n, *_ in allc} | {"HEPH.md", "r776.txt", "s776.txt"})
-        fails, refused_ok, allowed_ok, unknown_ok, gen_refused, gen_over = [], 0, 0, 0, 0, 0
+        fails, refused_ok, allowed_ok, unknown_ok, gen_refused, gen_over, entry_hits = [], 0, 0, 0, 0, 0, []
         for n, cwd, cmd, kind, known in allc:
             v = verdicts[n]
             where = files.get(f"t{n}.txt", [])
@@ -243,6 +255,8 @@ def main(argv):
                     fails.append(f"MISSED (generated) a write to {hit}: {cmd!r} (cwd ~/{cwd})")
                 gen_refused += bool(hit and v)
                 gen_over += bool(v and not hit)
+                if hit:
+                    entry_hits.append((n, cwd, cmd))
                 continue
             if kind == "issue-776":
                 if v:
@@ -288,9 +302,20 @@ def main(argv):
                     fails.append(f"shellpath.locate put {kind} (cwd ~/{cwd}) at {sorted(got)}, bash wrote {p}")
         # The rows wrote where bash stood: the state folder, the new folder, $S.
         want = {"HEPH.md": h / STATE / "HEPH.md", "r776.txt": h / "free" / "x776" / "r776.txt", "s776.txt": h / "free" / "s776.txt"}
+        sampled = " ".join(c[2] for c in allc if c[3] == "issue-776")
         for name, path in want.items():
-            if any(c[3] == "issue-776" for c in allc) and files.get(name) != [str(path)]:
+            if (name in sampled or (name == "HEPH.md" and "HEPH.md" in sampled)) and files.get(name) != [str(path)]:
                 fails.append(f"#776 row: {name} landed at {files.get(name)}, want {path}")
+        # The shipped entry (its bash fast path first) refuses every generated hit too.
+        def entry(c):
+            payload = json.dumps({"tool_name": "Bash", "cwd": str(h / c[1]), "tool_input": {"command": c[2]}})
+            out = subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(FOLDER / "fleet-guard.sh"), "--home", str(h)],
+                                 input=payload, capture_output=True, text=True, timeout=30)  # fmt: skip
+            return c, '"deny"' in out.stdout
+        with ThreadPoolExecutor(max_workers=int(os.environ.get("GUARD_PATHS_JOBS", "8"))) as pool:
+            for c, denied in pool.map(entry, entry_hits):
+                if not denied:
+                    fails.append(f"MISSED at the bash entry (generated): {c[2]!r} (cwd ~/{c[1]})")
         for f in fails[:40]:
             print("  FAIL", f)
         print(f"{len(allc)} path cases against bash: {refused_ok} protected writes refused naming bash's path, "
