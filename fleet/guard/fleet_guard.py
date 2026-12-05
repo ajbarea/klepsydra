@@ -2827,22 +2827,22 @@ def decide_detail(payload, ctx_home=None):
 
 # What a refusal's logged command never shows: credentials, as fleet/delegate.sh
 # withholds them, and any NAME=value, --flag value or bearer token of a secret.
-SECRETS = [
-    re.compile(
+SECRETS = [  # patterns, compiled on the first refusal (an allowed call never needs them)
+    (
         r"AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_-]{20,}|"
         r"xox[abpr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}|"
         r"GOCSPX-[A-Za-z0-9_-]{20,}|ya29\.[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*|"
         r"sk-[A-Za-z0-9_-]{0,12}[0-9][A-Za-z0-9_-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----"
     ),
-    re.compile(r"(?i)(\b\w*(?:token|secret|passw(?:or)?d|api_?key|auth|credential)\w*=)\S+"),
-    re.compile(r"(?i)(--(?:token|password|passwd|secret|api-key|auth)[= ])\S+"),
-    re.compile(r"(?i)(\b(?:bearer|basic|token)\s+)[A-Za-z0-9._~+/=-]{12,}"),
+    r"(?i)(\b\w*(?:token|secret|passw(?:or)?d|api_?key|auth|credential)\w*=)\S+",
+    r"(?i)(--(?:token|password|passwd|secret|api-key|auth)[= ])\S+",
+    r"(?i)(\b(?:bearer|basic|token)\s+)[A-Za-z0-9._~+/=-]{12,}",
 ]
 
 
 def redact(text):
     for k, rx in enumerate(SECRETS):
-        text = rx.sub("<redacted>" if k == 0 else lambda m: m.group(1) + "<redacted>", text)
+        text = re.sub(rx, "<redacted>" if k == 0 else lambda m: m.group(1) + "<redacted>", text)  # re caches the compile
     return text
 
 
