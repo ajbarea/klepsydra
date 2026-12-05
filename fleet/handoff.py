@@ -382,14 +382,22 @@ def import_crons(path: Path, ids_path: Path | None = None) -> int:
         ours.add(fid)
         added_now.add(fid)
         placed.append((fid, cron, kind, prompt))
+
     # Each schedule (a one-shot: its time) where this list has one entry and an
     # earlier list left exactly one other job: that job is this entry's, and goes.
+    def save_ids() -> None:
+        if ids_path is not None:
+            tmp = ids_path.with_name(f".{ids_path.name}.{os.getpid()}")
+            tmp.write_text("".join(f"{x}\n" for x in sorted(ours)))
+            os.replace(tmp, ids_path)
+
     now = listed()
     if now is None:
         for e in placed:
             if e[0] in added_now:
                 print(f"added: {e[0]} ({e[1]}, {e[2]}): {one_line(e[3], 60)}")
         print("handoff: fleet schedule list failed; nothing replaced", file=sys.stderr)
+        save_ids()  # the adds are this list's, so a newer list replaces them
         return 1
     by_id = {job.get("id"): job for job in now}
     mine: dict[str, list[tuple[str, str, str, str]]] = {}
@@ -420,10 +428,7 @@ def import_crons(path: Path, ids_path: Path | None = None) -> int:
         for e in entries:
             if e[0] in added_now:
                 print(f"added: {e[0]} ({e[1]}, {e[2]}): {one_line(e[3], 60)}")
-    if ids_path is not None:
-        tmp = ids_path.with_name(f".{ids_path.name}.{os.getpid()}")
-        tmp.write_text("".join(f"{x}\n" for x in sorted(ours)))
-        os.replace(tmp, ids_path)
+    save_ids()
     return rc
 
 

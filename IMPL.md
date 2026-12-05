@@ -26,7 +26,10 @@ start from that file in the branch's worktree.
   (rm fails then rerun, a bad entry rerun, a failed add, a job removed by hand, a job already
   there), 23/23 mutants; a failed add holds its key, an unreadable ids file stops the import,
   a failed second list still prints its adds. test_handoff.py 28 OK, brief 237.
-- Next: review round 5 (fresh Opus verify pass, the ceiling), merge when clean; then in the main checkout pull, `fleet
+- Review 5 (the ceiling; 1 Should-fix, test-only) fixed: tests pin the one-shot hold, a
+  duplicate entry, the kept: line, a failed second list (its adds printed and saved to the ids,
+  the M1 fix); test_handoff.py 32 OK, 28/28 mutants, brief 237.
+- Next: one verify pass on that last fix, merge when clean; then in the main checkout pull, `fleet
   install --hooks`, `fleet cutover`, `fleet handoff`, doctor; tell Heph to use it, stop his own
   watch-panes.sh and drop HEPH.md's "One watcher" step.
 - Deferred (minor): the move's handoff write (0.8 s, 60 s cap) sits inside the move's window;

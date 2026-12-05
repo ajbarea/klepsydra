@@ -438,6 +438,12 @@ class Cli(unittest.TestCase):
             "a = sys.argv[1:]\n"
             "if a[:1] == ['rm'] and os.environ.get('FAIL_RM'):\n"
             "    sys.exit('fleet schedule: rm failed (test)')\n"
+            "if a[:1] == ['list'] and os.environ.get('FAIL_LIST2'):\n"
+            "    n = os.environ['FAIL_LIST2']\n"
+            "    k = int(open(n).read() or 0) + 1 if os.path.exists(n) else 1\n"
+            "    open(n, 'w').write(str(k))\n"
+            "    if k == 2:\n"
+            "        sys.exit('fleet schedule: list failed (test)')\n"
             "if a[:1] == ['add'] and a[1:2] == [os.environ.get('FAIL_ADD')]:\n"
             "    sys.exit('fleet schedule: its lock was busy (test)')\n"
             f"os.execv(sys.executable, [sys.executable, '-I', {str(HERE / 'schedule.py')!r}, *a])\n"
@@ -576,6 +582,85 @@ class Cli(unittest.TestCase):
         r = self.run_faulty("import-crons", str(b), str(ids))
         self.assertIn("replaced: ", r.stdout)
         self.assertEqual([j["prompt"] for j in self.jobs()], ["VIP mail watch (Heph)"])
+
+    def test_a_failed_one_shot_add_holds_every_one_shot_time(self):
+        ids = self.dir / ".cron-prompts-ids"
+        a, b = self.dir / "cron-prompts-1204.json", self.dir / "cron-prompts-1205.json"
+        d = dt.date.fromtimestamp(time.time() + 3 * 86400)
+        at = f"19 19 {d.day} {d.month} *"
+        a.write_text(json.dumps([{"cron": at, "prompt": "cap (Athena)"}]))
+        self.assertEqual(
+            self.run_faulty("import-crons", str(a), str(ids)).returncode, 0
+        )
+        b.write_text(
+            json.dumps(
+                [{"cron": at, "prompt": "cap (Heph)"}, {"cron": at, "prompt": "other"}]
+            )
+        )
+        r = self.run_faulty(
+            "import-crons", str(b), str(ids), FAIL_ADD=handoff.cron_id(at, "cap (Heph)")
+        )
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertNotIn("replaced:", r.stdout)
+        self.assertEqual(
+            sorted(j["prompt"] for j in self.jobs()), ["cap (Athena)", "other"]
+        )
+
+    def test_an_entry_listed_twice_still_replaces_its_old_twin(self):
+        ids = self.dir / ".cron-prompts-ids"
+        a, b = self.dir / "cron-prompts-1204.json", self.dir / "cron-prompts-1205.json"
+        a.write_text(json.dumps([{"cron": "0 9 * * *", "prompt": "sweep A"}]))
+        self.assertEqual(
+            self.run_faulty("import-crons", str(a), str(ids)).returncode, 0
+        )
+        b.write_text(json.dumps([{"cron": "0 9 * * *", "prompt": "sweep B"}] * 2))
+        r = self.run_faulty("import-crons", str(b), str(ids))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.count("added: "), 0, r.stdout)
+        self.assertIn("replaced: ", r.stdout)
+        self.assertEqual([j["prompt"] for j in self.jobs()], ["sweep B"])
+
+    def test_more_than_one_earlier_twin_is_named_for_a_hand_look(self):
+        ids = self.dir / ".cron-prompts-ids"
+        a, b = self.dir / "cron-prompts-1204.json", self.dir / "cron-prompts-1205.json"
+        a.write_text(
+            json.dumps(
+                [
+                    {"cron": "0 9 * * *", "prompt": "sweep A"},
+                    {"cron": "0 9 * * *", "prompt": "sweep A2"},
+                ]
+            )
+        )
+        self.assertEqual(
+            self.run_faulty("import-crons", str(a), str(ids)).returncode, 0
+        )
+        b.write_text(json.dumps([{"cron": "0 9 * * *", "prompt": "sweep B"}]))
+        r = self.run_faulty("import-crons", str(b), str(ids))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.count("kept: "), 1, r.stdout)
+        self.assertNotIn("replaced:", r.stdout)
+        # A one-to-one replace names nothing for a hand look.
+        c = self.dir / "cron-prompts-1206.json"
+        c.write_text(json.dumps([{"cron": "5 8 * * *", "prompt": "arXiv"}]))
+        self.run_faulty("import-crons", str(c), str(ids))
+        c.write_text(json.dumps([{"cron": "5 8 * * *", "prompt": "arXiv (Heph)"}]))
+        r = self.run_faulty("import-crons", str(c), str(ids))
+        self.assertNotIn("kept: ", r.stdout)
+        self.assertIn("replaced: ", r.stdout)
+
+    def test_a_failed_second_list_prints_its_adds_and_keeps_them_as_the_lists(self):
+        ids = self.dir / ".cron-prompts-ids"
+        a, b = self.dir / "cron-prompts-1204.json", self.dir / "cron-prompts-1205.json"
+        a.write_text(json.dumps([{"cron": "0 9 * * *", "prompt": "sweep A"}]))
+        r = self.run_faulty(
+            "import-crons", str(a), str(ids), FAIL_LIST2=str(self.dir / "n")
+        )
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(f"added: {handoff.cron_id('0 9 * * *', 'sweep A')}", r.stdout)
+        b.write_text(json.dumps([{"cron": "0 9 * * *", "prompt": "sweep B"}]))
+        r = self.run_faulty("import-crons", str(b), str(ids))
+        self.assertIn("replaced: ", r.stdout)
+        self.assertEqual([j["prompt"] for j in self.jobs()], ["sweep B"])
 
     def test_an_ids_file_that_does_not_read_stops_the_import(self):
         ids = self.dir / ".cron-prompts-ids"
@@ -720,6 +805,31 @@ MUTANTS = [
         "an entry there is not counted as ours",
         '                print(f"there: {fid} ({cron})")\n            ours.add(fid)\n',
         '                print(f"there: {fid} ({cron})")\n',
+    ),
+    (
+        "a failed one-shot add holds no one-shot time",
+        ' or (k.startswith("at ") and "at" in failed)',
+        "",
+    ),
+    (
+        "an entry listed twice is placed twice",
+        "            if all(e[0] != fid for e in placed):",
+        "            if True:",
+    ),
+    (
+        "the adds before a failed list go unsaid",
+        "        save_ids()  # the adds are this list's",
+        "        return 1\n        save_ids()  # the adds are this list's",
+    ),
+    (
+        "a failed second list saves no ids",
+        "        save_ids()  # the adds are this list's, so a newer list replaces them\n",
+        "",
+    ),
+    (
+        "the kept line fires on a one-to-one replace",
+        "if len(entries) == 1 and len(olds) > 1 and not held:",
+        "if len(entries) == 1 and len(olds) >= 1 and not held:",
     ),
     (
         "a failed add holds nothing",
