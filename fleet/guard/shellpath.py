@@ -598,6 +598,7 @@ class Walk:
     def __init__(self):
         self.where, self.shell, self.env_at, self.seen, self.notes, self.too_many = {}, {}, {}, [], [], False
         self.anywhere = {}  # id -> folders, for commands that may run later wherever their shell then stands: function bodies, traps
+        self.trail = []  # the folders each command, in order, starts in
 
         self.env, self.oldpwd, self.maybe = {}, [], {}
 
@@ -668,6 +669,7 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
         of_seg[id(s)] = sc
         w, pi = s.words, program_index(s.words)
         ends(sc, (s.sep,) if s.sep in ("", ";", "\n", "(") else ())
+        res.trail.append(list(sc.cur))
         # A case body follows a pattern's ); the redirect of a ( ) group stands
         # where the group does, as one command of its list.
         bent = s.piped or s.sep in ("||", "|", "&") or (s.sep == ")" and not s.after_group)
@@ -690,7 +692,8 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                 res.maybe.setdefault(w[1], []).extend(expand_home(v, home, sc.env) for v in vals)
         sc.head = w[0] if w else ""
         if "fn" in sc.body or (pi < len(w) and base(w[pi]) == "trap"):
-            res.anywhere[id(s)] = sc
+            # from its definition on (a loop runs it again from its top: all of it)
+            res.anywhere[id(s)] = 0 if "loop" in sc.body else len(res.trail) - 1
         cur = sc.cur
         res.where[id(s)] = res.shell[id(s)] = cur
         s.before_c = cur  # before a git -C: the caller applies -C itself
@@ -839,11 +842,12 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                 res.where[id(s)] = got
     res.seen, res.env = top.seen, top.env
     scs = [top, *scopes.values()]
-    reached = [d for x in scs for d in x.seen + x.cur]
-    for sid, sc in list(res.anywhere.items()):
-        # every folder its own shell reached, and every folder any shell here
-        # reached: a function is inherited by subshells and runs where it is called
-        res.anywhere[sid] = res.cap(sc.seen + sc.cur + reached)
+    ends_at = [d for x in scs for d in x.cur]
+    for sid, start in list(res.anywhere.items()):
+        # every folder any shell here may stand in from the definition on, and
+        # where each shell ends (a trap on EXIT): a function is inherited by
+        # subshells and runs where it is called, never before it is defined
+        res.anywhere[sid] = res.cap([d for t in res.trail[start:] for d in t] + ends_at)
     res.oldpwd = res.cap([d for x in scs for d in x.seen] + ([] if top.moved else [UNKNOWN_DIR])
                          + [literal_dir(x.env["OLDPWD"]) for x in scs if "OLDPWD" in x.env]
                          + ([UNKNOWN_DIR] if any("OLDPWD" in x.unsure for x in scs) or "OLDPWD" in res.maybe else []))

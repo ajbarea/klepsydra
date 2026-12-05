@@ -792,6 +792,11 @@ REFUSED += [
     # a function is inherited by a subshell and runs where it is called
     ("f(){ echo x > fleet/x; }; (cd ~/ajsoftworks/klepsydra; f)", "ajsoftworks/other", "protected"),
     ("f(){ echo x > fleet/x; }; echo $(cd ~/ajsoftworks/klepsydra && f)", "ajsoftworks/other", "protected"),
+    ("f(){ echo x > fleet/x; }; cd ~/ajsoftworks/other; cd ~/ajsoftworks/klepsydra; cd /tmp; f", "ajsoftworks/other", "protected"),  # moved through after the definition
+    ("f(){ echo x > fleet/x; }; for i in 1 2; do f; cd ~/ajsoftworks/klepsydra; done; cd /tmp", "ajsoftworks/other", "protected"),  # a loop's next turn
+    ("for i in 1 2; do f(){ echo x > fleet/x; }; f; cd ~/ajsoftworks/klepsydra; done; cd /tmp", "ajsoftworks/other", "protected"),  # defined in a loop
+    ("for i in 1 2; do cd ~/ajsoftworks/klepsydra; f 2>/dev/null; cd /tmp; f(){ echo x > fleet/x; }; done; cd /tmp", "ajsoftworks/other", "protected"),  # the next turn calls it before its definition
+    ("cd ~/ajsoftworks/klepsydra; cd /tmp; trap 'echo x > fleet/x' EXIT; cd -", "ajsoftworks/other", "protected"),  # the trap fires after cd -
     ("cd .; OLDPWD=../ajsoftworks/klepsydra; cd -; touch fleet/x", "free", "protected"),
     ("echo x > ${OLDPWD%/}/fleet/x", "ajsoftworks/other", "protected"),
     ("echo x > ${OLDPWD:-y}/fleet/x", "ajsoftworks/other", "protected"),
@@ -1577,6 +1582,11 @@ ALLOWED += [
     ("sed -i 's/ e / f /' notes.md; sed -n '/ e /p' notes.md; sed -e '$a e' notes.md", WT),
     ("echo x | (cd /tmp && cat); diff <(ls) <(ls b) > >(tee /tmp/log)", ""),
     ("python3 -c 'import os; os.kill(1234, 15)'", ""),
+    # #787 verify round: a body or trap runs only after its definition, so a
+    # checkout left before it is not where it runs.
+    ("cd ~/ajsoftworks/klepsydra && git fetch; cd ~/ajsoftworks/klepsydra/.claude/worktrees/w; trap 'rm -f t' EXIT; echo > t", ""),
+    ("cd ~/ajsoftworks/klepsydra && git fetch; cd ~/ajsoftworks/klepsydra/.claude/worktrees/w && run(){ python3 x.py > out.log; }; run", ""),
+    ("cd ~/ajsoftworks/klepsydra; git status; cd ~/ajsoftworks/other; cleanup(){ rm -rf build; }; trap cleanup EXIT; make", ""),
 ]
 
 # Calls the bash entry decides alone: a worktree's own work, a plain folder.
@@ -2345,7 +2355,8 @@ MUTANTS = [
     # #787 verify round: ~ and cd alone keep the real home; bodies run where they are called.
     ('~ follows a HOME= the command set', 'shellpath.py', '        w = home + w[1:]', '        w = (env or {}).get("HOME", home) + w[1:]'),
     ('cd alone drops the real home', 'shellpath.py', '                targets = [home]\n                if "HOME" in sc.unsure', '                targets = []\n                if "HOME" in sc.unsure'),
-    ('a body only from its own shell', 'shellpath.py', 'res.cap(sc.seen + sc.cur + reached)', 'res.cap(sc.seen + sc.cur)'),
+    ('a body not from moves after it', 'shellpath.py', 'res.cap([d for t in res.trail[start:] for d in t] + ends_at)', 'res.cap([d for t in res.trail[start:start + 1] for d in t] + ends_at)'),
+    ('a body not from where shells end', 'shellpath.py', 'res.cap([d for t in res.trail[start:] for d in t] + ends_at)', 'res.cap([d for t in res.trail[start:] for d in t])'),
     ('a value set after && loses the old one', 'shellpath.py', '                    res.maybe.setdefault(name, []).append(sc.env.get(name, home if name == "HOME" else ""))\n', '                    pass\n'),
 ]
 
