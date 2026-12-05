@@ -2035,6 +2035,43 @@ leave_modes() { # PANE: fails while it stays in one (tree-mode takes no key with
   return 1
 }
 
+# Move the view from pane OLD to pane NEW (#773): when OLD's window is the one
+# its session shows, NEW's window is selected (a client that attaches later
+# lands there), and every attached client showing OLD's pane or window is
+# switched to NEW (switch-client -c, so a client on another session follows
+# too). Each client moved is logged as fleet.view.moved, each still showing OLD
+# after its switch as fleet.view.stuck (#775). Prints how many moved, the
+# session's own view counted as one when no client is attached.
+view_follow() { # OLD NEW WHY
+  local old=$1 new=$2 why=${3:-} ow c cp cw now n=0 session=0
+  [[ $old =~ ^%[0-9]+$ && $new =~ ^%[0-9]+$ && $old != "$new" ]] || { echo 0; return 0; }
+  ow=$(t display-message -p -t "$old" '#{window_id}' 2>/dev/null)
+  # Only in OLD's own session: selected in another, it would move a client
+  # watching that session while OLD's still shows OLD.
+  if in_view "$old" &&
+    [[ $(t display-message -p -t "$old" '#{session_id}' 2>/dev/null) == "$(t display-message -p -t "$new" '#{session_id}' 2>/dev/null)" ]] &&
+    t select-window -t "$new" 2>/dev/null; then
+    session=1
+  fi
+  while IFS=$'\t' read -r c cp cw; do
+    [[ -n $c ]] || continue
+    [[ $cp == "$old" || ( -n $ow && $cw == "$ow" ) || ( $session == 1 && $cp == "$new" ) ]] || continue
+    [[ $cp == "$new" ]] || t switch-client -c "$c" -t "$new" 2>/dev/null
+    now=$(t display-message -p -c "$c" '#{pane_id}' 2>/dev/null)
+    if [[ $now == "$new" ]]; then
+      n=$((n + 1))
+      flog INFO "view: the client now shows the successor" event=fleet.view.moved client="$c" from="$old" to="$new" why="$why"
+    else
+      flog WARN "view: the client still shows the old pane" event=fleet.view.stuck client="$c" from="$old" to="$new" now="${now:-none}" why="$why"
+    fi
+  done < <(t list-clients -F "#{client_name}"$'\t'"#{pane_id}"$'\t'"#{window_id}" 2>/dev/null)
+  if (( session && n == 0 )); then
+    n=1
+    flog INFO "view: the session shows the successor (no client attached)" event=fleet.view.moved client=none from="$old" to="$new" why="$why"
+  fi
+  echo "$n"
+}
+
 # Retire OLD for its successor NEW, which opened behind (#216): when AJ is
 # watching OLD, NEW comes into view first, before OLD closes, since tmux then
 # makes another window active, and a sibling replacement would read that one
@@ -2047,8 +2084,7 @@ leave_modes() { # PANE: fails while it stays in one (tree-mode takes no key with
 # script was typing into (the lock not had) or one holding AJ's text stays.
 retire_into() { # OLD NEW [kill CARRIED STAMP]
   local viewed=0 rc=0
-  in_view "$1" && viewed=1
-  (( viewed )) && t select-window -t "$2" 2>/dev/null
+  viewed=$(view_follow "$1" "$2" retire)
   retire "$1" || rc=$?
   (( rc == 0 )) && return 0
   fleet_panes | grep -qx -- "$1" || return 0
@@ -2060,7 +2096,8 @@ retire_into() { # OLD NEW [kill CARRIED STAMP]
     fi
     fleet_panes | grep -qx -- "$1" || return 0
   fi
-  (( viewed )) && in_view "$2" && t select-window -t "$1" 2>/dev/null
+  # The old pane stays: the view goes back to it.
+  (( viewed )) && view_follow "$2" "$1" "the old pane stayed" >/dev/null
   return 1
 }
 

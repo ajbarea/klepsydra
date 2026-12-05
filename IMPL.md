@@ -3,6 +3,33 @@
 No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
 start from that file in the branch's worktree.
 
+## In flight: #773 + #775 view events (branch feat/view-773, PR #789 open, NOT merged)
+- Slice: `view_follow OLD NEW WHY` (fleet/lib.sh) moves every client off OLD onto NEW; select-window
+  only in OLD's session; logs fleet.view.moved / fleet.view.stuck (#775). Callers: retire_into
+  (move; `kill CARRIED STAMP` from heph_move_body), launch.sh (FLEET_SUCCEEDS = orchestrator.session
+  and brief started; FLEET_VIEW_FOLLOW=0 from the move, stripped from the launcher env), handoff.sh
+  resume_previous (before close.sh), recover.sh (not cold, $orch no registry row and no live
+  session), pane-died hook (fleet.pane.died; on the fleet socket only via fleet_socket; viewers to
+  orchestrator.pane; a pane in view or in orchestrator.previous closed after its screen is saved).
+- Done: brief 267/267 (run with no TERM and no tty, as CI), recover 227/227, accounts-move 63/63,
+  test-launch 342/342, test-cap 121/121. Local shellcheck on test_fleet.sh is OOM-killed (137);
+  CI's lint caught SC2015 on the first precondition form (A && B || C), now an if/else. Mutants killed: no
+  switch-client, no select-window, no recover registry guard, no `fleet_socket "$sock"` in the hook
+  (review-3 check fails), attach under TERM=dumb (the precondition fails with tmux's own message).
+- CI red (runs 47527374037, 47530400103, 47535962988) was the fixture: runners set no TERM, so tmux
+  refused the test client ("open terminal failed: terminal does not support clear") and every view
+  check read ''. Fixed: TERM=xterm-256color on the attach (as hooks/test_launch.sh does), its output
+  logged, and a precondition check that stops the shard with tmux's words.
+- Review: r1 2 Should-fix (recover; launch brief) fixed; r2 1 Should-fix (recover stale id) fixed;
+  r3 1 Should-fix (socket guard untested) fixed in 05addcb; r4 (verify, fresh Opus) CLEAN.
+- Next: CI green on the pushed head, then squash-merge. The orchestrator installs it after the merge.
+- Deferred nits: stale orchestrator.previous after a server restart could close a crashed worker's
+  reused pane (screen saved); retire_into's revert moves every client on NEW back; recover's
+  live-session condition has no killing test (registry check covers it); r4: the hook's close path
+  kills the pane without re-checking it is still dead (the fallback path does re-check); a refused
+  test attach ends the brief shard before its summary line.
+- Not in this slice (#775 stays open): guard refusal logging, `fleet log --around`.
+
 ## Last landed (12-05)
 - #786: `fleet handoff` reads the live fleet as it is. Next slots are a guess from cap.conf's
   priority order and finish times (an old finish below the running cut, older than every finish

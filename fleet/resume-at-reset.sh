@@ -391,7 +391,8 @@ heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
   # The new session succeeds the one live in this pane: it takes that one's
   # face, never the warm backup's (#226).
   # The voice the note named is pinned, so the face his card wears is the note's (#417).
-  out=$(FLEET_SETTINGS='' FLEET_ACCOUNT=$to FLEET_SUCCEEDS=$(live_session "$p") FLEET_VOICE=$note_voice bash "$LAUNCH" "$FLEET_ORCH_NAME" "$txt" 2>>"$FLEET_STATE/log/launch.err" | head -1)
+  # FLEET_VIEW_FOLLOW=0: retire_into moves the view below, once the old pane is checked.
+  out=$(FLEET_SETTINGS='' FLEET_ACCOUNT=$to FLEET_SUCCEEDS=$(live_session "$p") FLEET_VIEW_FOLLOW=0 FLEET_VOICE=$note_voice bash "$LAUNCH" "$FLEET_ORCH_NAME" "$txt" 2>>"$FLEET_STATE/log/launch.err" | head -1)
   new=$(grep -o 'pane=%[0-9]*' <<<"$out" | cut -d= -f2) got=$(grep -o 'brief=[A-Za-z-]*' <<<"$out" | cut -d= -f2)
   nsid=$(grep -o 'session=[0-9a-f-]*' <<<"$out" | cut -d= -f2)
   [[ -n $new && -n ${MOVE_NEW:-} ]] && printf '%s\n' "$new" >"$MOVE_NEW"
@@ -419,7 +420,8 @@ heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
   fi
   # Two Hephs never run: the old one goes first, or the new one does. He
   # takes the old pane's place in view when AJ was looking at it (#216).
-  if ! retire_into "$p" "$new"; then
+  # Ended by the fleet (#773): /exit, else killed when idle at its box with no prompt since the stamp.
+  if ! retire_into "$p" "$new" kill "$carried" "$stamp"; then
     flog ERROR "the old orchestrator pane would not exit; it stays and its successor goes" pane="$p" new_pane="$new"
     drop "$new"
     return 3

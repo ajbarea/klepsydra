@@ -4924,6 +4924,157 @@ t kill-window -t "$op_new"; t kill-window -t "$hw_run"; t kill-window -t "$hw_li
 rm -f -- "$FLEET_STATE/handoff.json" "$FLEET_STATE/orchestrator."* "$FLEET_STATE/cap.conf" "$FLEET_STATE/schedule.json" "$FLEET_STATE/.cron-prompts-ids" "$FLEET_STATE/task-cp42.src" "$FLEET_STATE/task-done-a.src" "$KLEPSYDRA_DIR/fleet/$NS.json" "$KLEPSYDRA_DIR/fleet/$OS.json" "$KLEPSYDRA_DIR/fleet/33333333-2222-4333-8444-000000000001.json"
 : >"$REGISTRY"
 
+echo "the view follows the orchestrator (#773, #775)"
+: >"$FLEET_LOG"
+vo=$(pane vold "$rot_idle"); vn=$(pane vnew "$rot_idle"); settle
+t select-window -t "$vo"
+check "#773: with no client attached, the session's own view moves to the new pane, counted as one" \
+  "$(t list-clients -F x | grep -c .) $(view_follow "$vo" "$vn" test) $(t display -p -t fleet: '#{pane_id}') $(jq -r 'select(.event == "fleet.view.moved") | .client' "$FLEET_LOG")" "0 1 $vn none"
+t select-window -t "$vo"; : >"$FLEET_LOG"
+vx=$(t new-session -d -P -F '#{pane_id}' -s v773 'sleep 600')
+check "#773: with no client, a successor in another session is no move: the old session still shows the old pane" \
+  "$(view_follow "$vo" "$vx" test) $(t display -p -t fleet: '#{pane_id}') $(jq -c 'select(.event == "fleet.view.moved")' "$FLEET_LOG" | grep -c .)" "0 $vo 0"
+t kill-session -t v773
+: >"$FLEET_LOG"
+# A client attached to the fleet's session, as AJ's terminal is (read-only, as he attaches).
+# TERM is set because a CI runner sets none: tmux then refuses the client ("open terminal
+# failed: terminal does not support clear") and every view check would read an empty pane.
+vclog="$work/attach773.log"
+TERM=xterm-256color script -qfc "tmux -L $FLEET_SOCK attach -r -t fleet" "$vclog" >/dev/null 2>&1 </dev/null &
+vcl=$!
+for _ in $(seq 50); do [[ -n $(t list-clients -F '#{client_name}') ]] && break; sleep 0.1; done
+vc=$(t list-clients -F '#{client_name}' | head -n 1)
+# Every view check below needs that client, so a refused attach stops the run here with
+# tmux's own words rather than failing each check on an empty pane id.
+if [[ -n $vc ]]; then vattached=attached; else vattached=$(tr -d '\r' <"$vclog" 2>/dev/null | grep -v '^Script ' | tail -n 3); fi
+check "#773: the test client attached (else: what tmux said)" "$vattached" attached
+[[ -n $vc ]] || exit 1
+# The pane that client shows, read from list-clients: display-message -c falls back to
+# another client's view when the client is gone, which would pass every check vacuously.
+client_pane() { t list-clients -F '#{client_name} #{pane_id}' | awk -v c="$vc" '$1 == c { print $2 }'; }
+t select-window -t "$vo"
+check "#773: the client shows the old orchestrator before the move" "$(client_pane)" "$vo"
+moved=$(view_follow "$vo" "$vn" test)
+check "#773: view_follow switches every client showing the old pane to the new one, and logs it (#775)" \
+  "$moved $(client_pane) $(jq -r 'select(.event == "fleet.view.moved") | "\(.client)>\(.from)>\(.to)>\(.why)"' "$FLEET_LOG")" "1 $vn $vc>$vo>$vn>test"
+t select-window -t "$vo"; : >"$FLEET_LOG"
+vw=$(pane vwork "$rot_idle"); settle
+t select-window -t "$vw"
+check "#773: a client watching another pane is left where it is" "$(view_follow "$vo" "$vn" test) $(client_pane) $(jq -c 'select(.event == "fleet.view.moved")' "$FLEET_LOG" | grep -c .)" "0 $vw 0"
+t kill-window -t "$vw"
+t select-window -t "$vo"
+vx=$(t new-session -d -P -F '#{pane_id}' -s v773 'sleep 600')
+check "#773: a successor in another session takes the client there (switch-client)" "$(view_follow "$vo" "$vx" test) $(client_pane)" "1 $vx"
+# Back to the fleet session first: a session killed under its client detaches it.
+t switch-client -c "$vc" -t "$vo"; t kill-session -t v773
+# The resume service's move, with the client on the old orchestrator: it watches the new one after.
+cat >"$work/launch-v773.sh" <<EOF
+#!/usr/bin/env bash
+np=\$(tmux -L "$FLEET_SOCK" new-window -d -P -F '#{pane_id}' -t fleet: 'sleep 600')
+echo "pane=\$np session=aaaaaaaa-0000-4000-8000-0000000007f3 account=\$FLEET_ACCOUNT avail=1MiB brief=started"
+EOF
+chmod +x "$work/launch-v773.sh"
+# Heph at a limit on account a, with room on b, as in the #216 case.
+login a; login b; reading a Personal 100 5000; reading b RIT 10 4000; printf 'handoff\n' >"$work/HEPH.md"
+: >"$work/moved"; rm -f "$FLEET_STATE/orchestrator.config" "$FLEET_STATE/orchestrator.session" "$FLEET_STATE/resume-state"
+vh=$(pane vheph "{\"above\":[\"⏺ ok\",\"$LIMIT\"]}"); settle
+printf '%s\n' "$vh" >"$FLEET_STATE/orchestrator.pane"
+t select-window -t "$vh"
+LAUNCH="$work/launch-v773.sh" FLEET_HEPH="$work/HEPH.md" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
+vnh=$(cat "$FLEET_STATE/orchestrator.pane")
+check "#773: after the resume service's move the client shows the new orchestrator" "$([[ $vnh != "$vh" ]] && echo moved) $(client_pane)" "moved $vnh"
+t kill-window -t "$vnh" 2>/dev/null; t kill-window -t "$vh" 2>/dev/null
+logout a; logout b; reading a Personal 40 1000; rm -f "$KLEPSYDRA_DIR/accounts/b/s.json" "$FLEET_STATE/orchestrator.config" "$FLEET_STATE/resume-state"
+# fleet handoff --resume, the new face's first step after a hand launch: the view moves before the close.
+vr_old=$(pane vrold "$rot_idle"); vr_new=$(pane vrnew "$rot_idle"); settle
+VRS=aaaaaaaa-0000-4000-8000-0000000007f4
+jq -cn --arg p "$vr_new" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, orchestrator: true}' >"$KLEPSYDRA_DIR/fleet/$VRS.json"
+printf '%s\n' "$vr_old" >"$FLEET_STATE/orchestrator.pane"; rm -f -- "$FLEET_STATE/orchestrator.session"
+t select-window -t "$vr_old"
+: >"$work/sc-unit"
+hres "$vr_new" >/dev/null
+check "#773: fleet handoff --resume shows the new orchestrator before it closes the old pane" "$(client_pane)" "$vr_new"
+t kill-window -t "$vr_old" 2>/dev/null; t kill-window -t "$vr_new" 2>/dev/null
+rm -f -- "$KLEPSYDRA_DIR/fleet/$VRS.json" "$FLEET_STATE/orchestrator.session" "$FLEET_STATE/orchestrator.previous" "$FLEET_STATE/orchestrator.face" "$FLEET_STATE/handoff.json" "$work/sc-unit"
+# A successor launched by hand (FLEET_SUCCEEDS naming orchestrator.session) takes the view at once;
+# the move's own launch (FLEET_VIEW_FOLLOW=0) leaves it to retire_into.
+cat >"$work/launcher-v773.sh" <<'EOF'
+#!/usr/bin/env bash
+tmux -L "$KLEPSYDRA_TMUX_SOCKET" new-window -d -t fleet: -c "$3" "$KLEPSYDRA_CLAUDE"
+EOF
+printf 'Take over.\n' >"$work/v773.src"
+vl_old=$(pane vlold "$rot_idle"); settle
+VLS=aaaaaaaa-0000-4000-8000-0000000007f5
+printf '%s\n' "$vl_old" >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' "$VLS" >"$FLEET_STATE/orchestrator.session"
+vl_launch() { # SUCCEEDS [FOLLOW]: launch.sh succeeding SUCCEEDS, the client on the old pane; prints the new pane
+  t select-window -t "$vl_old"
+  FLEET_SUCCEEDS=$1 FLEET_VIEW_FOLLOW=${2:-1} LAUNCHER="$work/launcher-v773.sh" BRIEF="$work/v773.src" launch vlnew '{"above":["Claude Code"]}' | grep -o 'pane=%[0-9]*' | cut -d= -f2
+}
+: >"$FLEET_LOG"
+vl_new=$(vl_launch "$VLS")
+check "#773: a successor launched by hand takes the client's view at once, logged as moved" \
+  "$([[ -n $vl_new ]] && echo launched) $(client_pane) $(jq -r 'select(.event == "fleet.view.moved") | .why' "$FLEET_LOG")" "launched $vl_new launch succeeds the orchestrator"
+t kill-window -t "$vl_new" 2>/dev/null
+vl_new=$(vl_launch "$VLS" 0)
+check "#773: with FLEET_VIEW_FOLLOW=0 (the move's launch) the view stays for retire_into" "$([[ -n $vl_new ]] && echo launched) $(client_pane)" "launched $vl_old"
+t kill-window -t "$vl_new" 2>/dev/null
+vl_new=$(vl_launch aaaaaaaa-0000-4000-8000-0000000007f6)
+check "#773: a launch succeeding a session that is not the orchestrator on record leaves the view" "$([[ -n $vl_new ]] && echo launched) $(client_pane)" "launched $vl_old"
+t kill-window -t "$vl_new" 2>/dev/null
+t select-window -t "$vl_old"
+vl_out=$(FLEET_SUCCEEDS=$VLS LAUNCHER="$work/launcher-v773.sh" BRIEF="$work/v773.src" launch vlnew '{"above":["Claude Code"],"on_submit":"limit"}')
+vl_new=$(grep -o 'pane=%[0-9]*' <<<"$vl_out" | cut -d= -f2)
+check "#773: a successor whose brief did not start (at a limit) leaves AJ on the live one" "$([[ -n $vl_new ]] && echo launched) ${vl_out##* } $(client_pane)" "launched brief=blocked-by-limit $vl_old"
+t kill-window -t "$vl_new" 2>/dev/null; t kill-window -t "$vl_old" 2>/dev/null
+: >"$REGISTRY"; rm -f -- "$FLEET_STATE/orchestrator.session" "$FLEET_STATE/orchestrator.pane"
+# A dead pane never holds the view: its viewer goes to the orchestrator and it closes.
+t set -g remain-on-exit failed
+vorch=$(pane vorch "$rot_idle"); settle
+printf '%s\n' "$vorch" >"$FLEET_STATE/orchestrator.pane"
+vd=$(t new-window -d -P -F '#{pane_id}' -t fleet: 'sleep 1; exit 143')
+t select-window -t "$vd"
+for _ in $(seq 50); do [[ $(t display -p -t "$vd" '#{pane_dead}' 2>/dev/null) == 1 ]] && break; sleep 0.1; done
+: >"$FLEET_LOG"
+KLEPSYDRA_FLEET_LIB="$here/lib.sh" KLEPSYDRA_DEAD_DIR="$work/dead773" \
+  bash "$here/../hooks/klepsydra-pane-died.sh" "$(t display -p '#{socket_path}')" "$vd" 2>/dev/null
+check "#773: a dead pane in view hands its viewer to the orchestrator and closes, its screen saved" \
+  "$(client_pane) $(t list-panes -a -F '#{pane_id}' | grep -cx -- "$vd") $(find "$work/dead773" -maxdepth 1 -name "*.txt" | grep -c .)" "$vorch 0 1"
+check "#775: its death is logged with the status and who watched it" \
+  "$(jq -r 'select(.event == "fleet.pane.died") | "\(.pane) \(.status) \(.viewers)"' "$FLEET_LOG")" "$vd 143 $vc"
+# A dead pane no one watches, not a former orchestrator: started again on its saved screen, as before.
+t select-window -t "$vorch"
+vd2=$(t new-window -d -P -F '#{pane_id}' -t fleet: 'sleep 1; exit 3')
+for _ in $(seq 50); do [[ $(t display -p -t "$vd2" '#{pane_dead}' 2>/dev/null) == 1 ]] && break; sleep 0.1; done
+KLEPSYDRA_FLEET_LIB="$here/lib.sh" KLEPSYDRA_DEAD_DIR="$work/dead773" \
+  bash "$here/../hooks/klepsydra-pane-died.sh" "$(t display -p '#{socket_path}')" "$vd2" 2>/dev/null
+check "#773: one no one watched is kept on its saved screen (tmux 3.4), the view untouched" \
+  "$(t list-panes -a -F '#{pane_id}' | grep -cx -- "$vd2") $(client_pane)" "1 $vorch"
+t kill-window -t "$vd2" 2>/dev/null
+# A former orchestrator's dead pane (orchestrator.previous) is closed though no one watched it.
+vd3=$(t new-window -d -P -F '#{pane_id}' -t fleet: 'sleep 1; exit 143')
+printf '%s\t%s\n' "$vd3" aaaaaaaa-0000-4000-8000-0000000007f7 >"$FLEET_STATE/orchestrator.previous"
+for _ in $(seq 50); do [[ $(t display -p -t "$vd3" '#{pane_dead}' 2>/dev/null) == 1 ]] && break; sleep 0.1; done
+KLEPSYDRA_FLEET_LIB="$here/lib.sh" KLEPSYDRA_DEAD_DIR="$work/dead773" \
+  bash "$here/../hooks/klepsydra-pane-died.sh" "$(t display -p '#{socket_path}')" "$vd3" 2>/dev/null
+check "#773: a former orchestrator's dead pane is closed though no one watched it, the view untouched" \
+  "$(t list-panes -a -F '#{pane_id}' | grep -cx -- "$vd3") $(client_pane)" "0 $vorch"
+t kill-window -t "$vd3" 2>/dev/null
+# On another server than the fleet's (the conf goes on every one the launcher starts),
+# the records name nothing: a watched dead pane, listed as a former orchestrator too, is kept.
+vd4=$(t new-window -d -P -F '#{pane_id}' -t fleet: 'sleep 1; exit 143')
+printf '%s\t%s\n' "$vd4" aaaaaaaa-0000-4000-8000-0000000007f8 >"$FLEET_STATE/orchestrator.previous"
+t select-window -t "$vd4"
+for _ in $(seq 50); do [[ $(t display -p -t "$vd4" '#{pane_dead}' 2>/dev/null) == 1 ]] && break; sleep 0.1; done
+FLEET_SOCK=not-the-fleet KLEPSYDRA_FLEET_LIB="$here/lib.sh" KLEPSYDRA_DEAD_DIR="$work/dead773" \
+  bash "$here/../hooks/klepsydra-pane-died.sh" "$(t display -p '#{socket_path}')" "$vd4" 2>/dev/null
+check "#773 review 3: on a server not the fleet's, a watched dead pane stays with its viewer" \
+  "$(t list-panes -a -F '#{pane_id}' | grep -cx -- "$vd4") $(client_pane)" "1 $vd4"
+t select-window -t "$vorch"; t kill-window -t "$vd4" 2>/dev/null; rm -f -- "$FLEET_STATE/orchestrator.previous"
+t set -gu remain-on-exit
+t kill-window -t "$vorch" 2>/dev/null; t kill-window -t "$vo" 2>/dev/null; t kill-window -t "$vn" 2>/dev/null
+kill "$vcl" 2>/dev/null; wait "$vcl" 2>/dev/null
+rm -f -- "$FLEET_STATE/orchestrator.pane"
+
 echo "the watcher as a service: a wake never ends the watch (#558)"
 : >"$FLEET_LOG"; rm -f -- "$FLEET_STATE/watch-reported" "$FLEET_STATE/watch-pending"
 until_in() { local i; for i in $(seq "$((${3:-20} * 10))"); do grep -q -- "$2" "$1" 2>/dev/null && return 0; sleep 0.1; done; return 1; } # FILE TEXT [SECS]
@@ -5879,11 +6030,28 @@ echo "pane=\$np session=x account=x avail=1MiB brief=started"
 EOF
 chmod +x "$work/launch-recfwd.sh"
 printf '%%0\n' >"$FLEET_STATE/orchestrator.pane"; rm -f "$FLEET_STATE/orchestrator.session"
-seen=$(t display -p -t fleet: '#{pane_id}')
+# AJ on another window than the lost orchestrator's pane (a viewer of that one follows him, #773).
+seen=$(t new-window -P -F '#{pane_id}' -t fleet: 'sleep 600')
 LAUNCH="$work/launch-recfwd.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" >/dev/null 2>&1
 nh=$(cat "$FLEET_STATE/orchestrator.pane")
 check "#229 review: a recover into a running session leaves AJ's window in view" "$(t display -p -t fleet: '#{pane_id}')" "$seen"
-t kill-window -t "$nh" 2>/dev/null
+t kill-window -t "$nh" 2>/dev/null; t kill-window -t "$seen" 2>/dev/null
+# #773: AJ watching the lost orchestrator's pane follows the relaunched one.
+vdo=$(t new-window -P -F '#{pane_id}' -t fleet: 'sleep 600')
+printf '%s\n' "$vdo" >"$FLEET_STATE/orchestrator.pane"
+LAUNCH="$work/launch-recfwd.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" >/dev/null 2>&1
+nh=$(cat "$FLEET_STATE/orchestrator.pane")
+check "#773: a recover while AJ watches the lost orchestrator's pane brings the new one into view" "$([[ $nh != "$vdo" ]] && echo relaunched) $(t display -p -t fleet: '#{pane_id}')" "relaunched $nh"
+t kill-window -t "$nh" 2>/dev/null; t kill-window -t "$vdo" 2>/dev/null
+# Review 2: a stale record naming a worker's pane (ids reused after a restart) never takes AJ off it.
+vbefore=$(t list-panes -s -t fleet -F '#{pane_id}' | sort)
+vwk=$(t new-window -P -F '#{pane_id}' -t fleet: 'sleep 600')
+printf '%s\tvwk\t%s\t%s\t/w\n' "$vwk" "$work/ba.src" "$SB" >"$REGISTRY"
+printf '%s\n' "$vwk" >"$FLEET_STATE/orchestrator.pane"
+LAUNCH="$work/launch-recfwd.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" >/dev/null 2>&1
+check "#773 review 2: a recover whose stale record names the worker AJ watches leaves him on it" "$(t display -p -t fleet: '#{pane_id}')" "$vwk"
+comm -13 <(printf '%s\n' "$vbefore") <(t list-panes -s -t fleet -F '#{pane_id}' | sort) | while read -r vp; do t kill-pane -t "$vp" 2>/dev/null; done
+: >"$REGISTRY"; printf '%%0\n' >"$FLEET_STATE/orchestrator.pane"
 # From a cold start (no fleet session) Heph comes forward, unless AJ moved meanwhile.
 cat >"$work/launch-cold.sh" <<EOF
 #!/usr/bin/env bash
