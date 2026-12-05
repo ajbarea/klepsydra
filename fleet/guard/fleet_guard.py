@@ -53,12 +53,22 @@ import time
 
 
 def _sibling(name):
-    """NAME.py from this file's own folder, never from sys.path: a test's or a
+    """NAME.py from this file's own folder, never from elsewhere: a test's or a
     mutant's copy loads its own, and nothing on the path can stand in for it.
-    Its bytecode cache is used, as the root install compiles it."""
+    The hook puts this folder on sys.path, so a plain import finds it (no
+    importlib.util to load: 1.4 ms of each call); a loader by path (ci_watch,
+    the tests) gets it by path. Its bytecode cache is used either way."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    mod = sys.modules.get(name)
+    if mod is not None and os.path.dirname(os.path.abspath(getattr(mod, "__file__", "") or "/")) == here:
+        return mod
+    if mod is None and any(os.path.abspath(x or ".") == here for x in sys.path):
+        mod = __import__(name)
+        if os.path.dirname(os.path.abspath(getattr(mod, "__file__", "") or "/")) == here:
+            return mod
     import importlib.util
 
-    spec = importlib.util.spec_from_file_location(name, os.path.join(os.path.dirname(os.path.abspath(__file__)), name + ".py"))
+    spec = importlib.util.spec_from_file_location(name, os.path.join(here, name + ".py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
