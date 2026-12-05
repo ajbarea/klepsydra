@@ -428,6 +428,167 @@ class Cli(unittest.TestCase):
             sorted(j["prompt"] for j in jobs), ["IAAI registration", "LDQIS cap (Heph)"]
         )
 
+    # The import beside a schedule.py that fails what FAIL_RM / FAIL_ADD name, else runs the real one.
+    def faulty(self) -> Path:
+        d = self.dir / "faulty"
+        d.mkdir(exist_ok=True)
+        shutil.copy(SRC, d / "handoff.py")
+        (d / "schedule.py").write_text(
+            "import os, sys\n"
+            "a = sys.argv[1:]\n"
+            "if a[:1] == ['rm'] and os.environ.get('FAIL_RM'):\n"
+            "    sys.exit('fleet schedule: rm failed (test)')\n"
+            "if a[:1] == ['add'] and a[1:2] == [os.environ.get('FAIL_ADD')]:\n"
+            "    sys.exit('fleet schedule: its lock was busy (test)')\n"
+            f"os.execv(sys.executable, [sys.executable, '-I', {str(HERE / 'schedule.py')!r}, *a])\n"
+        )
+        return d / "handoff.py"
+
+    def run_faulty(self, *args, **env):
+        return subprocess.run(
+            [sys.executable, "-I", str(self.faulty()), *args],
+            capture_output=True,
+            text=True,
+            env={**self.env, **env},
+            timeout=300,
+            check=False,
+        )
+
+    def jobs(self) -> list[dict]:
+        return json.loads(
+            subprocess.run(
+                [sys.executable, "-I", str(HERE / "schedule.py"), "list", "--json"],
+                capture_output=True,
+                text=True,
+                env=self.env,
+                check=True,
+            ).stdout
+        )
+
+    def test_a_replace_whose_rm_fails_is_tried_again_by_a_rerun(self):
+        ids = self.dir / ".cron-prompts-ids"
+        a, b = self.dir / "cron-prompts-1204.json", self.dir / "cron-prompts-1205.json"
+        a.write_text(
+            json.dumps([{"cron": "18 7,10 * * *", "prompt": "VIP mail watch (Athena)"}])
+        )
+        self.assertEqual(
+            self.run_faulty("import-crons", str(a), str(ids)).returncode, 0
+        )
+        old = handoff.cron_id("18 7,10 * * *", "VIP mail watch (Athena)")
+        new = handoff.cron_id("18 7,10 * * *", "VIP mail watch (Heph)")
+        b.write_text(
+            json.dumps([{"cron": "18 7,10 * * *", "prompt": "VIP mail watch (Heph)"}])
+        )
+        r = self.run_faulty("import-crons", str(b), str(ids), FAIL_RM="1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(f"refused: {old} (18 7,10 * * *) runs beside {new}", r.stdout)
+        self.assertIn(old, ids.read_text().split())
+        self.assertEqual(sorted(j["id"] for j in self.jobs()), sorted([old, new]))
+        r = self.run_faulty("import-crons", str(b), str(ids))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"there: {new}", r.stdout)
+        self.assertIn(f"replaced: {old} by {new}", r.stdout)
+        self.assertEqual([j["id"] for j in self.jobs()], [new])
+        self.assertNotIn(old, ids.read_text().split())
+
+    def test_a_rerun_after_a_bad_entry_removes_nothing(self):
+        ids = self.dir / ".cron-prompts-ids"
+        a = self.dir / "cron-prompts-1205.json"
+        a.write_text(
+            json.dumps(
+                [
+                    {"cron": "18 7,10 * * *", "prompt": "VIP mail watch"},
+                    {"cron": "@hourly", "prompt": "mail"},
+                ]
+            )
+        )
+        vip = handoff.cron_id("18 7,10 * * *", "VIP mail watch")
+        for _ in range(2):
+            r = self.run_faulty("import-crons", str(a), str(ids))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertNotIn("replaced:", r.stdout)
+            self.assertEqual([j["id"] for j in self.jobs()], [vip])
+
+    def test_a_failed_add_lets_no_other_entry_take_its_twins_place(self):
+        ids = self.dir / ".cron-prompts-ids"
+        a, b = self.dir / "cron-prompts-1204.json", self.dir / "cron-prompts-1205.json"
+        a.write_text(
+            json.dumps([{"cron": "0 9 * * *", "prompt": "mail sweep (Athena)"}])
+        )
+        self.assertEqual(
+            self.run_faulty("import-crons", str(a), str(ids)).returncode, 0
+        )
+        b.write_text(
+            json.dumps(
+                [
+                    {"cron": "0 9 * * *", "prompt": "mail sweep (Heph)"},
+                    {"cron": "0 9 * * *", "prompt": "IAAI prep"},
+                ]
+            )
+        )
+        twin = handoff.cron_id("0 9 * * *", "mail sweep (Heph)")
+        r = self.run_faulty("import-crons", str(b), str(ids), FAIL_ADD=twin)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertNotIn("replaced:", r.stdout)
+        self.assertEqual(
+            sorted(j["prompt"] for j in self.jobs()),
+            ["IAAI prep", "mail sweep (Athena)"],
+        )
+
+    def test_an_earlier_job_removed_by_hand_is_not_waited_on(self):
+        ids = self.dir / ".cron-prompts-ids"
+        a, b = self.dir / "cron-prompts-1204.json", self.dir / "cron-prompts-1205.json"
+        a.write_text(
+            json.dumps([{"cron": "18 7,10 * * *", "prompt": "VIP mail watch (Athena)"}])
+        )
+        self.assertEqual(
+            self.run_faulty("import-crons", str(a), str(ids)).returncode, 0
+        )
+        old = handoff.cron_id("18 7,10 * * *", "VIP mail watch (Athena)")
+        subprocess.run(
+            [sys.executable, "-I", str(HERE / "schedule.py"), "rm", old],
+            capture_output=True,
+            env=self.env,
+            check=True,
+        )
+        b.write_text(
+            json.dumps([{"cron": "18 7,10 * * *", "prompt": "VIP mail watch (Heph)"}])
+        )
+        r = self.run_faulty("import-crons", str(b), str(ids))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("added: ", r.stdout)
+
+    def test_a_job_already_there_is_counted_as_the_lists(self):
+        ids = self.dir / ".cron-prompts-ids"
+        a, b = self.dir / "cron-prompts-1204.json", self.dir / "cron-prompts-1205.json"
+        a.write_text(
+            json.dumps([{"cron": "18 7,10 * * *", "prompt": "VIP mail watch (Athena)"}])
+        )
+        self.assertEqual(
+            self.run_faulty("import-crons", str(a)).returncode, 0
+        )  # no ids yet
+        self.assertEqual(
+            self.run_faulty("import-crons", str(a), str(ids)).returncode, 0
+        )
+        b.write_text(
+            json.dumps([{"cron": "18 7,10 * * *", "prompt": "VIP mail watch (Heph)"}])
+        )
+        r = self.run_faulty("import-crons", str(b), str(ids))
+        self.assertIn("replaced: ", r.stdout)
+        self.assertEqual([j["prompt"] for j in self.jobs()], ["VIP mail watch (Heph)"])
+
+    def test_an_ids_file_that_does_not_read_stops_the_import(self):
+        ids = self.dir / ".cron-prompts-ids"
+        ids.mkdir()
+        a = self.dir / "cron-prompts-1205.json"
+        a.write_text(
+            json.dumps([{"cron": "18 7,10 * * *", "prompt": "VIP mail watch"}])
+        )
+        r = self.run_faulty("import-crons", str(a), str(ids))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("does not read", r.stderr)
+        self.assertEqual(self.jobs(), [])
+
     def test_check_and_render_on_a_file_that_does_not_read(self):
         f = self.dir / "handoff.json"
         f.write_text("{")
@@ -527,18 +688,48 @@ MUTANTS = [
     ),
     (
         "a new list adds a second job a schedule",
-        "        if len(entries) == 1 and len(olds) == 1:",
+        "        if len(entries) == 1 and len(olds) == 1 and not held:",
         "        if False:",
     ),
     (
         "two entries on a schedule merge",
-        "        if len(entries) == 1 and len(olds) == 1:",
-        "        if len(olds) == 1:",
+        "        if len(entries) == 1 and len(olds) == 1 and not held:",
+        "        if len(olds) == 1 and not held:",
     ),
     (
         "a job no list added is replaced",
         '        if job.get("id") in ours:',
         "        if True:",
+    ),
+    (
+        "a replace removes the entry's own job",
+        "if o != fid and o in by_id]",
+        "if o in by_id]",
+    ),
+    (
+        "a failed rm passes",
+        'a rerun of this list tries again"\n            )\n            rc = 1',
+        'a rerun of this list tries again"\n            )\n            pass',
+    ),
+    (
+        "a failed rm forgets the old id",
+        '        if len(entries) == 1 and len(olds) == 1 and not held:\n            r = run(["rm", olds[0]])\n',
+        '        if len(entries) == 1 and len(olds) == 1 and not held:\n            r = run(["rm", olds[0]])\n            ours.discard(olds[0])\n',
+    ),
+    (
+        "an entry there is not counted as ours",
+        '                print(f"there: {fid} ({cron})")\n            ours.add(fid)\n',
+        '                print(f"there: {fid} ({cron})")\n',
+    ),
+    (
+        "a failed add holds nothing",
+        'held = k in failed or (k.startswith("at ") and "at" in failed)',
+        "held = False",
+    ),
+    (
+        "an unreadable ids file reads as none",
+        "            return 1\n    earlier",
+        "            pass\n    earlier",
     ),
     (
         "every one-shot is one schedule",

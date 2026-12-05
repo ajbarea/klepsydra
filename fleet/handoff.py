@@ -309,11 +309,15 @@ def import_crons(path: Path, ids_path: Path | None = None) -> int:
         print("handoff: fleet schedule list failed", file=sys.stderr)
         return 1
     ours: set[str] = set()
-    if ids_path is not None:
+    if ids_path is not None and (ids_path.exists() or ids_path.is_symlink()):
         try:
             ours = set(ids_path.read_text().split())
-        except OSError:
-            pass
+        except OSError as e:
+            print(
+                f"handoff: {ids_path} does not read ({e}); nothing added",
+                file=sys.stderr,
+            )
+            return 1
     earlier: dict[str, list[str]] = {}
     for job in jobs:
         if job.get("id") in ours:
@@ -323,6 +327,9 @@ def import_crons(path: Path, ids_path: Path | None = None) -> int:
     # (fid, cron, kind, prompt) of each entry now in fleet schedule, and those added now.
     placed: list[tuple[str, str, str, str]] = []
     added_now: set[str] = set()
+    # Keys an entry's add failed on (any one-shot: "at"): nothing is replaced there,
+    # since the failed entry may be the old job's twin.
+    failed: set[str] = set()
     for i, it in enumerate(items):
         cron = it.get("cron") if isinstance(it, dict) else None
         prompt = it.get("prompt") if isinstance(it, dict) else None
@@ -340,9 +347,11 @@ def import_crons(path: Path, ids_path: Path | None = None) -> int:
         )
         kind = "once" if once else "recurring"
         if fid in have:
-            print(f"there: {fid} ({cron})")
+            if fid not in added_now:
+                print(f"there: {fid} ({cron})")
             ours.add(fid)
-            placed.append((fid, cron, kind, prompt))
+            if all(e[0] != fid for e in placed):
+                placed.append((fid, cron, kind, prompt))
             continue
         r = run(
             [
@@ -367,6 +376,7 @@ def import_crons(path: Path, ids_path: Path | None = None) -> int:
                 continue
             print(f"refused: {fid} ({cron}): {why}: {one_line(prompt, 60)}")
             rc = 1
+            failed.add("at" if once else f"cron {' '.join(cron.split())}")
             continue
         have.add(fid)
         ours.add(fid)
@@ -376,6 +386,9 @@ def import_crons(path: Path, ids_path: Path | None = None) -> int:
     # earlier list left exactly one other job: that job is this entry's, and goes.
     now = listed()
     if now is None:
+        for e in placed:
+            if e[0] in added_now:
+                print(f"added: {e[0]} ({e[1]}, {e[2]}): {one_line(e[3], 60)}")
         print("handoff: fleet schedule list failed; nothing replaced", file=sys.stderr)
         return 1
     by_id = {job.get("id"): job for job in now}
@@ -386,7 +399,12 @@ def import_crons(path: Path, ids_path: Path | None = None) -> int:
     for k, entries in mine.items():
         fid, cron, kind, prompt = entries[0]
         olds = [o for o in earlier.get(k, []) if o != fid and o in by_id]
-        if len(entries) == 1 and len(olds) == 1:
+        held = k in failed or (k.startswith("at ") and "at" in failed)
+        if len(entries) == 1 and len(olds) > 1 and not held:
+            print(
+                f"kept: {' '.join(olds)} ({cron}) run beside {fid}, all added by earlier lists; this list has one job there: fleet schedule rm the ones it replaces"
+            )
+        if len(entries) == 1 and len(olds) == 1 and not held:
             r = run(["rm", olds[0]])
             if r is not None and r.returncode == 0:
                 ours.discard(olds[0])
@@ -396,7 +414,7 @@ def import_crons(path: Path, ids_path: Path | None = None) -> int:
                 continue
             # Kept in IDS, so the next run tries again.
             print(
-                f"refused: {olds[0]} ({cron}) runs beside {fid} and would not go; the next run tries again"
+                f"refused: {olds[0]} ({cron}) runs beside {fid} and would not go; kept in the ids, so a rerun of this list tries again"
             )
             rc = 1
         for e in entries:

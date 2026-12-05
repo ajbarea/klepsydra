@@ -22,7 +22,11 @@ start from that file in the branch's worktree.
   crons record snapshotted on a hand handover (moved aside, new face told), the hook's empty
   cmdline, a failed rm retried; next_slots guard; .voice face fallback. Tests: brief 237,
   test_handoff.py 22 + 17/17 mutants.
-- Next: review round 4 (fresh Opus verify pass), merge when clean; then in the main checkout pull, `fleet
+- Review 4 (1 Should-fix: the retry path untested) fixed: tests with a faulty schedule.py
+  (rm fails then rerun, a bad entry rerun, a failed add, a job removed by hand, a job already
+  there), 23/23 mutants; a failed add holds its key, an unreadable ids file stops the import,
+  a failed second list still prints its adds. test_handoff.py 28 OK, brief 237.
+- Next: review round 5 (fresh Opus verify pass, the ceiling), merge when clean; then in the main checkout pull, `fleet
   install --hooks`, `fleet cutover`, `fleet handoff`, doctor; tell Heph to use it, stop his own
   watch-panes.sh and drop HEPH.md's "One watcher" step.
 - Deferred (minor): the move's handoff write (0.8 s, 60 s cap) sits inside the move's window;
