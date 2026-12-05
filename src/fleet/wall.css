@@ -794,13 +794,13 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 .wall:not([data-density="compact"]) .card.has-stand.has-menu:not(.tone-done, .dim) .pill { max-width: calc(100% - var(--text-from) - var(--space-3) - 24px - var(--space-2)); }
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .pill :is(.label, .age) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .pill .age { flex-shrink: 100000; } /* the time gives way before the label */
-/* A needs-you line beside the figure runs two lines: the mark and the lead, then the tool's own
-   name across the line's whole width, so it stays whole where one line could not hold it. */
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .ask { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; row-gap: 2px; }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .ask .text { display: contents; }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .ask :is(.ask-lead, .ask-keep) { white-space: pre; }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .ask .ask-keep { grid-column: 1 / -1; max-width: 100%; }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .ask .to-needs { grid-column: 1 / -1; justify-self: start; }
+/* A needs-you line beside the figure wraps when it must: the tool's own name takes a line of its
+   own, the line's whole width, once it and eight characters of lead no longer fit beside the mark;
+   so it stays whole where one line could not hold it. The lead keeps the ellipsis. */
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .ask { flex-wrap: wrap; row-gap: 2px; }
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .ask .text { display: contents; } /* lead and name inherit its white-space: pre */
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .ask .ask-lead { flex: 1 1 8ch; }
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .ask .ask-keep { max-width: 100%; }
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .herald { left: calc(var(--stand-in) + var(--space-3)); }
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .burst { left: calc(var(--stand-in) / 2 - 190px); bottom: auto; top: calc(var(--stand-h) * 0.4 - var(--stand-over) - 190px); }
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .look {
