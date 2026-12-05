@@ -4456,7 +4456,7 @@ rot "$noon"; rot "$((noon + 60))"
 check "#444: a due rotation waits on a shell of his own, logged once, never silent" \
   "$(wc -c <"$work/moved") $(jq -r 'select(.event == "fleet.orchestrator.rotate.held") | .why' "$FLEET_LOG" | grep -c 'background work other than his pane watcher')" "0 1"
 check "#444 hold lifetime: work other than quiet holding the move releases the senders' hold, logged" \
-  "$(cut -f3,4 "$FLEET_STATE/orchestrator.rotate" | tr '\t' '|') $(jq -r 'select(.event == "fleet.orchestrator.rotate.released") | .session' "$FLEET_LOG" | grep -c .)" "$noon| 1"
+  "$(cut -f3,4 "$FLEET_STATE/orchestrator.rotate" | tr '\t' '|') $(jq -r 'select(.event == "fleet.orchestrator.rotate.released") | .session' "$FLEET_LOG" | grep -c .)" "$noon|- 1"
 rm -f -- "$FLEET_STATE/orchestrator.rotate"
 rot "$((noon + 120))"
 check "#444: past his budget the ask still goes while that shell runs" "$(grep -c '^SUBMIT Rotation' "$work/rotbg.log") $(wc -c <"$work/moved")" "1 0"
@@ -4509,7 +4509,7 @@ h=$(rot_fresh rotgive); settle
 orch_card "$h" 200000 "ok" "$((noon - 4000))"
 rot "$((noon - 3700))"
 touch -d "@$((noon - 30))" "$tpath"
-printf '%s\t%s\t%s\t\t\t0\n' "$SID" "asked for with fleet rotate --now" "$((noon - 4000))" >"$FLEET_STATE/orchestrator.rotate"
+printf '%s\t%s\t%s\t-\t-\t0\n' "$SID" "asked for with fleet rotate --now" "$((noon - 4000))" >"$FLEET_STATE/orchestrator.rotate"
 rot "$((noon - 3600))"
 check "#444 review 7: due long before, the first pass that waits for quiet takes the hold, timed from then (no give-up yet)" \
   "$(cut -f3,4,5 "$FLEET_STATE/orchestrator.rotate" | tr '\t' ' ') $(jq -r 'select(.event == "fleet.orchestrator.rotate.gave_up")' "$FLEET_LOG" | grep -c .)" "$((noon - 4000)) hold $((noon - 3600)) 0"
@@ -4518,9 +4518,9 @@ check "#444 hold lifetime: an hour held with no quiet, the move gives up: logged
   "$(cut -f4 "$FLEET_STATE/orchestrator.rotate") $(jq -r 'select(.event == "fleet.orchestrator.rotate.gave_up") | .why' "$FLEET_LOG" | grep -c 'no 300 s of quiet came in the 60 min fleet schedule and keepalive held for it') $(grep -c '^SUBMIT Rotation (klepsydra#444) gave up: no 300 s of quiet' "$work/rotgive.log") $(wc -c <"$work/moved")" "gave-up 1 1 0"
 state rotgive "$rot_idle"; touch -d "@$((noon + 30))" "$tpath"
 # Its hold time cleared, so only the give-up itself can keep a fresh hold off (review 7: vacuous before).
-awk -F'\t' -v OFS='\t' '{ $5 = ""; print }' "$FLEET_STATE/orchestrator.rotate" >"$work/rot.tmp" && mv -- "$work/rot.tmp" "$FLEET_STATE/orchestrator.rotate"
+awk -F'\t' -v OFS='\t' '{ $5 = "-"; print }' "$FLEET_STATE/orchestrator.rotate" >"$work/rot.tmp" && mv -- "$work/rot.tmp" "$FLEET_STATE/orchestrator.rotate"
 rot "$((noon + 60))"
-check "#444 hold lifetime: once given up, a pass still waiting for quiet takes no hold again" "$(cut -f4,5 "$FLEET_STATE/orchestrator.rotate" | tr '\t' '|')" "gave-up|"
+check "#444 hold lifetime: once given up, a pass still waiting for quiet takes no hold again" "$(cut -f4,5 "$FLEET_STATE/orchestrator.rotate" | tr '\t' '|')" "gave-up|-"
 check "#444 hold lifetime: and the senders send (rotation_hold says no)" \
   "$(printf '%s\n' "$SID" >"$FLEET_STATE/orchestrator.session"; FLEET_NOW=$((noon + 60)) bash -c '. "$1/lib.sh"; rotation_hold && echo hold || echo send' _ "$here"; rm -f -- "$FLEET_STATE/orchestrator.session")" "send"
 rot "$((noon + 400))"
@@ -4567,16 +4567,16 @@ gup() { # CALLS: rotate_give_up's mark and the needs-you lines after each "faile
     eval "$(sed -n "/^rotate_mark() {/,/^}/p;/^rotate_read() {/,/^}/p;/^ROTATE_NY_MARK=/p;/^ROTATE_NY_FLAG=/p;/^rotate_give_up() {/,/^}/p" "$1")"
     needs_you_line() { echo "NY $1" >>"$FLEET_STATE/ny"; }; inbox_deliver() { echo sent; }; flog() { :; }
     for f in $2; do rotate_give_up %7 S "x" "$f"; done
-    printf "%s %s" "$(cut -f4,6 "$ROTATE_F" | tr "\t" " ")" "$(grep -c "NY add" "$FLEET_STATE/ny" 2>/dev/null)"' _ "$here/resume-at-reset.sh" "$1"
+    printf "%s %s" "$(cut -f4,6 "$ROTATE_F" | tr "\t" " ")" "$(cat "$FLEET_STATE/ny" 2>/dev/null | grep -c "NY add")"' _ "$here/resume-at-reset.sh" "$1"
   rm -f -- "$FLEET_STATE/orchestrator.rotate" "$FLEET_STATE/ny" "$FLEET_STATE/.rotate-needs-you"
 }
 check "#444 review 7: one failed move (an rc 4 too, which move_tries counts as two) never reads as failed twice" "$(gup 1)" "gave-up 1 0"
 check "#444 review 7: the second failure of the rotation goes on needs-you once; a quiet give-up adds no failure" "$(gup '1 0 1 1')" "gave-up 3 1"
-printf 'S\tw\t900\tgave-up\t\t0\n' >"$FLEET_STATE/orchestrator.rotate"
+printf 'S\tw\t900\tgave-up\t-\t0\n' >"$FLEET_STATE/orchestrator.rotate"
 check "#444 review 7: a give-up never takes the hold again: a gave-up mark 100 s old holds nothing" \
   "$(printf 'S\n' >"$FLEET_STATE/orchestrator.session"; FLEET_NOW=1000 bash -c '. "$1/lib.sh"; rotation_hold && echo hold || echo send' _ "$here")" "send"
 rm -f -- "$FLEET_STATE/orchestrator.rotate" "$FLEET_STATE/orchestrator.session"
-printf '%s\tw\t900\tgave-up\t\t1\n' "x" >"$FLEET_STATE/orchestrator.rotate"
+printf '%s\tw\t900\tgave-up\t-\t1\n' "x" >"$FLEET_STATE/orchestrator.rotate"
 check "#444 review 7: a give-up for a session the mark does not name leaves that mark alone" "$(gup 1)" "gave-up 1 0"
 
 # A fleet schedule send under way when a move starts: the move waits for it, then decides again.

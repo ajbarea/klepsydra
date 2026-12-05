@@ -951,15 +951,19 @@ rotate_ask_text() { # TOKENS
 # orchestrator.rotate: SID, WHY, AT (when this rotation became due), HOLD
 # ("hold" while the move waits for quiet, "gave-up" once it gave up, else
 # empty), HOLD_AT (when the senders' hold was first taken, else empty) and FAILS
-# (the moves of this rotation that failed). The hook and `fleet rotate --now`
-# write the first three: a fresh rotation.
+# (the moves of this rotation that failed). An empty field is written "-": read
+# splits on tabs as whitespace, so two tabs in a row would fold into one. The
+# hook and `fleet rotate --now` write the first three: a fresh rotation.
 rotate_mark() { # SID WHY AT HOLD HOLD_AT FAILS
   local why=${2//$'\t'/ }
-  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "${why//$'\n'/ }" "$3" "$4" "${5:-}" "${6:-0}" >"$ROTATE_F.$$" && mv -f -- "$ROTATE_F.$$" "$ROTATE_F"
+  why=${why//$'\n'/ }
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "${why:--}" "$3" "${4:--}" "${5:--}" "${6:-0}" >"$ROTATE_F.$$" && mv -f -- "$ROTATE_F.$$" "$ROTATE_F"
 }
 rotate_read() { # sets M_SID M_WHY M_AT M_HOLD M_HOLD_AT M_FAILS from orchestrator.rotate
   M_SID="" M_WHY="" M_AT="" M_HOLD="" M_HOLD_AT="" M_FAILS=0
-  { IFS=$'\t' read -r M_SID M_WHY M_AT M_HOLD M_HOLD_AT M_FAILS <"$ROTATE_F"; } 2>/dev/null
+  { IFS=$'\t' read -r M_SID M_WHY M_AT M_HOLD M_HOLD_AT M_FAILS _ <"$ROTATE_F"; } 2>/dev/null
+  [[ $M_WHY == - ]] && M_WHY=""
+  [[ $M_HOLD == - ]] && M_HOLD=""
   [[ $M_AT =~ ^[0-9]{1,12}$ ]] || M_AT=""
   [[ $M_HOLD_AT =~ ^[0-9]{1,12}$ ]] || M_HOLD_AT=""
   [[ $M_FAILS =~ ^[0-9]{1,3}$ ]] || M_FAILS=0
