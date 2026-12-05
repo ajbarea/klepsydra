@@ -1705,6 +1705,8 @@ ASKS = """() => [...document.querySelectorAll('.card .ask')].filter((a) => !a.hi
   return {
     keep: keep.textContent,
     keepWhole: keep.scrollWidth <= keep.clientWidth,
+    // Wrapped, the name breaks only after its own "_", "-" or ".": each piece between them on one line.
+    piecesWhole: [...keep.childNodes].filter((n) => n.nodeType === 3).every((t) => { const r = document.createRange(); r.selectNodeContents(t); return new Set([...r.getClientRects()].map((q) => Math.round(q.top))).size <= 1; }),
     leadCut: lead.scrollWidth > lead.clientWidth,
     // An ellipsis draws only on a block box: a flex or inline lead clips mid-letter instead.
     ellipsis: [lead, keep].every((e) => getComputedStyle(e).textOverflow === 'ellipsis' && getComputedStyle(e).display === 'block'),
@@ -1751,8 +1753,8 @@ def ask_keeps_the_tool_name(wall):
             pick(page, ".density label:has([value=comfortable])")
             page.wait_for_timeout(SETTLE_MS)
             asks = page.evaluate(ASKS)
-            if len(asks) != cards or not all(a["keep"] == keep and a["keepWhole"] and a["inside"] and a["whole"] and a["leadCut"] for a in asks):
-                bad.append((width, keep, [a for a in asks if not (a["keepWhole"] and a["inside"])][:1]))
+            if len(asks) != cards or not all(a["keep"] == keep and a["keepWhole"] and a["piecesWhole"] and a["inside"] and a["whole"] and a["leadCut"] for a in asks):
+                bad.append((width, keep, [a for a in asks if not (a["keepWhole"] and a["piecesWhole"] and a["inside"])][:1]))
             page.close()
     wall.check(not bad, "beside a figure, each real tool's name stays whole at the narrowest card of every column count", bad)
 
