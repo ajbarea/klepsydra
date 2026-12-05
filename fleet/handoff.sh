@@ -127,8 +127,10 @@ next_slots_json() {
     if [[ -z ${running[$a]:-} && -z ${paused[$a]:-} ]] &&
       { [[ -z $t ]] || (( k > cut && low > 0 && t < low )); }; then
       printf '%s\n' "$a"
+      continue # its finish was an earlier task: no evidence for the names below
     fi
-    [[ -n $t ]] && (( low == 0 || t < low )) && low=$t
+    # A running agent's finish was an earlier task too.
+    [[ -n $t && -z ${running[$a]:-} ]] && (( low == 0 || t < low )) && low=$t
   done | jq -Rsc 'split("\n") | map(select(. != ""))'
 }
 
@@ -152,10 +154,15 @@ asks_json() {
   local f=${FLEET_NEEDS_YOU:-$FLEET_BRIEFING/needs-you.md}
   [[ -r $f ]] || return 1
   awk '{ sub(/\r$/, "") }
-    /^[[:space:]]*(```|~~~)/ { code = !code; next } code { next }
-    { gsub(/<!--[^>]*-->/, "") }
-    cm { if (sub(/^.*-->/, "")) cm = 0; else next }
-    /<!--/ { sub(/<!--.*$/, ""); cm = 1 }
+    !cm && /^[[:space:]]*(```|~~~)/ { code = !code; next } code { next }
+    { # HTML comments, on one line or several, found by position ("a -> b" inside one too)
+      line = $0; out = ""
+      while (1) {
+        if (cm) { e = index(line, "-->"); if (!e) { line = ""; break }; line = substr(line, e + 3); cm = 0 }
+        st = index(line, "<!--"); if (!st) { out = out line; break }
+        out = out substr(line, 1, st - 1); line = substr(line, st + 4); cm = 1
+      }
+      $0 = out }
     /^#+ / { h = $0; sub(/^#+ +/, "", h); gsub(/\t/, " ", h); next }
     /^[[:space:]]*[-*] / { l = $0; sub(/^[[:space:]]*[-*] +/, "", l); gsub(/\t/, " ", l)
       if (l !~ /^(📋 )?✅/ && l ~ /[^[:space:]]/) print (h == "" ? "Top" : h) "\t" l }' "$f" |
@@ -170,9 +177,9 @@ capacity_json() {
     if .source == "claude" and .logged_in == false then {label: (.label // .dir // "Claude"), five_hour_room: null, weekly_room: null,
       note: ("signed out" + (if .hint then ": \(.hint)" else "" end))}
     elif .source == "claude" then {label: (.label // .dir // "Claude"), five_hour_room, weekly_room, five_hour_resets_at, weekly_resets_at}
-    elif .source == "reading" then {label: (.label // .account // "reading"), five_hour_room: .windows.five_hour, weekly_room: .windows.seven_day,
+    elif .source == "reading" then {label: (.label // .account // "reading"), five_hour_room: .windows.five_hour?, weekly_room: .windows.seven_day?,
       five_hour_resets_at: .resets_at.five_hour, weekly_resets_at: .resets_at.seven_day,
-      note: ([.windows | to_entries[] | select(.key != "five_hour" and .key != "seven_day") | "\(.key) room \(.value)% (a reading)"] | join(", "))}
+      note: ([(.windows // {}) | to_entries[] | select(.key != "five_hour" and .key != "seven_day") | "\(.key) room \(.value)% (a reading)"] | join(", "))}
     elif .source == "copilot" then {label: "GitHub Copilot use (\(.user // "?"))", five_hour_room: null, weekly_room: null,
       note: ("\(.used // "?") \(.unit // "") used in \(.month // "this month")" + (if .room_pct != null then ", \(.room_pct)% room" else ", allowance unknown" end))}
     elif .source == "api" then {label: "API credit (\(.org // "?"))", five_hour_room: null, weekly_room: null,
