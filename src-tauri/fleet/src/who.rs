@@ -531,7 +531,6 @@ mod tests {
     #[test]
     fn a_refused_write_is_tried_again_and_every_field_written_reads_back() {
         let d = Dir::new("retry");
-        let elsewhere = Dir::new("retry-elsewhere");
         let entries = vec![entry(
             W,
             json!({ "voice": "af_heart", "name": "a\u{7}bell", "where": { "repo": "klepsydra", "branch": "feat/@weird", "at": NOW } }),
@@ -541,6 +540,7 @@ mod tests {
         let mut who = Who::default();
         #[cfg(unix)]
         {
+            let elsewhere = Dir::new("retry-elsewhere");
             std::os::unix::fs::symlink(&elsewhere.0, d.0.join(DIR)).unwrap();
             assert_eq!(who.note(&d.0, &shown, &entries, NOW), 0);
             std::fs::remove_file(d.0.join(DIR)).unwrap();
@@ -666,6 +666,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_linked_history_folder_or_file_takes_nothing() {
         let d = Dir::new("link");
