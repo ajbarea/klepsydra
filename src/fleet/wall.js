@@ -1903,6 +1903,17 @@ let cardOf = new Map(); // the last painted card by id, to redraw rings for a ne
 /** The width the wall has when shown: the window's, less the docked panel (Queue or Ledger). */
 const probeWidth = () => innerWidth - edge.dockedWidth();
 
+// A tall hero spans two columns: landing in his row's last column, he wraps to the next row and
+// leaves that cell empty, mid-lane. The card before him then ends a row with room for another.
+function leavesHole(grid) {
+  const hero = grid.querySelector(":scope > .card.has-loop.has-stand:not(.tone-done, .dim)");
+  const before = hero?.previousElementSibling;
+  if (!before?.classList.contains("card")) return false;
+  const [h, b, g] = [hero, before, grid].map((el) => el.getBoundingClientRect());
+  const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
+  return h.top > b.top + 1 && b.right + gap + b.width <= g.right - parseFloat(getComputedStyle(grid).paddingRight) + 1;
+}
+
 function comfortableFits(extra, hero) {
   const probe = document.createElement("div");
   probe.inert = true;
@@ -1931,7 +1942,7 @@ function comfortableFits(extra, hero) {
   const tallest = cards.reduce((a, b) => (b.offsetHeight > (a?.offsetHeight ?? -1) ? b : a), null);
   for (let i = 0; i < extra && tallest; i++) grid.append(tallest.cloneNode(true));
   // Fractional heights round up: a wall 0.4 px over still scrolls.
-  const fits = Math.ceil(probe.getBoundingClientRect().height) <= innerHeight;
+  const fits = Math.ceil(probe.getBoundingClientRect().height) <= innerHeight && !(hero === "tall" && leavesHole(grid));
   probe.remove();
   return fits;
 }
@@ -1948,10 +1959,10 @@ function showDensity() {
   if (away && want === "auto") return;
   if (away) shown = want;
   else {
-    // Density as ever, on the short hero (a figure's height). Then the hero (#388) stands tall
-    // when the comfortable wall still fits so; neither reads the hero on screen, so one call
-    // decides what the next would. The tall rules apply from a 500 px wall (its content box, as
-    // the container query measures it): no probe below.
+    // Density as ever, on the short hero. Then the hero (#388) stands tall (wall.css: 350 px
+    // wide, across two columns where there are two) when the comfortable wall still fits so and
+    // his two columns leave no cell empty; neither reads the hero on screen, so one call decides
+    // what the next would. Under a 500 px wall (its content box) he stays short: no probe.
     shown = resolveDensity(want, shown, (extra) => comfortableFits(extra, "short"));
     const style = getComputedStyle(wall);
     const inner = probeWidth() - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);

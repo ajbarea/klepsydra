@@ -738,8 +738,8 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
    gap between columns, never cut by the card. The nameplate and the card's text start past
    what it takes. Its art draws over the cards and lane names before it (a later card paints
    later) and takes no clicks: the button that opens the portrait covers only its part inside
-   the card. The card is at least as tall as that part, so the figure never hangs into the row
-   below; a taller card leaves the figure's faded foot above its own. Every stand fades at its
+   the card. The card is at least as tall as that part, borders included, so the figure never
+   hangs into the row below; a taller card leaves the figure's faded foot above its own. Every stand fades at its
    cut edges in its own pixels, so no mask or filter runs on a loop's frames. A slim (done or
    dim) card and Compact keep the half figure or the round portrait, and the loop rests there
    (idle.js plays only a loop on screen). */
@@ -767,7 +767,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 /* The card's text starts past the figure; the band still spans the card. */
 .wall:not([data-density="compact"]) > .card.has-stand:not(.tone-done, .dim) {
   --text-from: calc(var(--stand-in) + var(--space-3));
-  min-height: calc(var(--stand-h) - var(--stand-over));
+  min-height: calc(var(--stand-h) - var(--stand-over) + 4px); /* border-box: and the widest borders, 2 px */
   padding-left: var(--text-from);
 }
 /* The nameplate past the figure; the crew marks step off the portrait to the epithet's end. */

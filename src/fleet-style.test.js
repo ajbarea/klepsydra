@@ -485,7 +485,7 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   for (const decl of ["left: 0;", "top: 0;", "width: var(--stand-in);", "height: calc(var(--stand-h) - var(--stand-over));"]) assert.ok(look.includes(decl), decl);
   // The card holds the figure's part inside it, and its text starts past it.
   const card = block('.wall:not([data-density="compact"]) > .card.has-stand:not(.tone-done, .dim)');
-  assert.match(card, /min-height: calc\(var\(--stand-h\) - var\(--stand-over\)\);/);
+  assert.match(card, /min-height: calc\(var\(--stand-h\) - var\(--stand-over\) \+ 4px\);/, "and its widest borders: min-height is the border box");
   assert.match(card, /padding-left: var\(--text-from\);/);
   assert.match(block(`${FULL} header`), /margin-left: calc\(-1 \* var\(--text-from\)\);\s*padding-left: var\(--text-from\);/, "the band spans the card, its nameplate past the figure");
   assert.match(block(`${FULL} .marks:not(:empty)`), /position: static;[\s\S]*grid-area: marks;/, "the crew marks off the portrait, at the epithet's end");
