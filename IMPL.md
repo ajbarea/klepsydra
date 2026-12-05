@@ -1,38 +1,93 @@
-# IMPL: #444 rotation (PR #703, branch feat/orchestrator-rotate-444), then #582
+# IMPL: klepsydra main
 
-Issue: https://github.com/ajbarea/klepsydra/issues/444 (hold decision: Athena comment 7428072427;
-round-6 list: 7428037184). #582 (handoff state file + SessionStart inject + `fleet handoff
---resume` + #558 always-on watcher) builds on this once merged.
+No slice is in flight on main. Each branch keeps its own IMPL.md (slice, done, next, verify);
+start from that file in the branch's worktree.
 
-## Done (12-04 night, handoff-582 worker, new author after the cap)
-- Hold lifetime (Athena): orchestrator.rotate gains a 4th field HOLD (hold | gave-up | "").
-  lib.sh `rotation_hold` (renamed from rotation_due; schedule.py, keepalive, rotate.sh) holds
-  only on HOLD=hold. rotate_orch sets hold only while the move waits for quiet (RP_WAIT) or
-  runs; releases it when other work holds the move; never renews `at` (when it became due);
-  gives up at ROTATE_HOLD_S (rotate_give_up: mark gave-up, log, tell him; never holds again;
-  `fleet rotate --now` starts over). A failed move (rc 2-5, not 1/6) gives up too; 2nd failure
-  in a row adds a needs-you line (lib.sh needs_you_line, keepalive's needs_you now wraps it),
-  dropped when a move lands. move_rc_why names each code.
-- Round 6: orch_crons_import passes schedule.py's reason; unread crons record moved to
-  orchestrator.crons.unread and the new face told; recover_run closes TICK_FD on every call;
-  week-reserve knob without temp assignment; service's START_WAIT_S (lib.sh's FLEET_START_WAIT
-  untouched); explicit `answered` flag (a card with no times + no transcript now holds);
-  heph_asks + rotate_plan share lib.sh orch_transcript (card path first). SC2016 CI red fixed.
-- Local: brief shard 197/197 (11 new cases), keepalive 241/241, schedule 21/21,
-  test_orchestrator 23/23, orch_cost OK. Keepalive --mutate (new mutant: hold field) was
-  running at stop: re-run `fleet heavy bash fleet/test_keepalive.sh --mutate`.
+## Last landed (12-04)
+- #444 (#703): the resume service rotates the orchestrator to his other face (ask at 300k tokens,
+  READY-TO-MOVE moves him; a compaction, `fleet rotate --now` or 600k unasked after 5 quiet min).
+  fleet schedule (`fleet/schedule.py`, fleet-schedule.timer) keeps his crons; CronCreate refused in
+  his session; session crons imported on the move. The senders' hold lives only while the move waits
+  for quiet (orchestrator.rotate: SID WHY AT HOLD HOLD_AT FAILS, "-" for empty; `rotation_hold`); a
+  give-up (failed move, or an hour held) tells him, never re-holds, second failure -> needs-you.
+  `fleet close %N` closes a former orchestrator's pane; `num_env` checks every numeric knob.
+  Follow-ups: #770 (pre-existing items), #763 (small-window compaction threshold).
+- #740 (#764): one Orchestrator row on Today, pinned under the heavy lock. `src/fleet/orch.js`
+  `orchestratorDay()` (node matrix in src/fleet-orch.test.js): at each moment the role is the live
+  session's that most recently started or resumed; water = holder's states plus every member's
+  ask; holders by face, handovers where the face changes, one `current` session that face,
+  account, repo, branch and Gone still read. Per-column holder accent via the mix texture;
+  handover marks with the incoming face; `calmStub()` evens a river under 28 px. Phone
+  SESSION_FIELDS: orchestrator, engine. Live: 6 Heph/Athena handovers in the window, 119.9 fps.
+- #678 (#761): every session keeps who it was all day. The watcher writes
+  `history/wall-<UTC date>.jsonl` (src-tauri/fleet/src/who.rs): name, face, engine, repo,
+  branch, pane, orch. One rule (`Who::identity`): live, the card's identity; ended or off the
+  wall, the last logged one, unchanged; never logged, its card's or file's; an orchestrator its
+  chosen face. Every session with a card or a file gets a line in today's file; the log is read
+  on the first step after a start, so a restart never writes over it. history.rs reads the
+  newest per session; day.js uses it for a session gone from the snapshot or ended on the wall.
+- #699 part 2 (#760): Today fits one screen on the desktop: one 56 px strip (pool, figures that
+  wrap whole, ranges, Legend toggle remembered in localStorage); rows share the window's height
+  (grow to 1.45x, water-filled down to a readable minimum); past it only the river band scrolls
+  (`#wc-scroll` native scroller for labels, canvases draw band rows at `row.y - S.scroll` under a
+  scissor/clip, `vy()`/`rowAt()` for hit tests). Hatch wedge clipped; lane labels name each run
+  and how it ended ("· done" reads the day's idle-before-ended). Live: page 0 at 1920 and 958,
+  119.6 fps. Headless job names: #762.
+- #699 part 1 (#756): Today's wheel is cooperative. A plain wheel over the clock scrolls the
+  page; Ctrl+wheel and a touchpad pinch zoom (`src/fleet/gesture.js`: `wheelIntent`,
+  `zoomFactor`, monotonic, a pinch 1:1 from Chromium's 100*ln(scale) deltas); "Ctrl + scroll to
+  zoom" once a session. Live check harness: C:\Users\ajbar\klepsydra-perf\w699 (live.ps1: a
+  second copy on a copy of the real data, SendInput wheels, probe.mjs over CDP). Part 2 (fit
+  one screen) is feat/699-fit-one-screen.
+- #752 (#757): a clipped CI cause ends at the last word before the cap with "…" (`clip()` in
+  src-tauri/fleet/src/ci.rs for the wall and phone; `one_line()` in fleet/ci_watch.py for the
+  queue file), so "2 of 14" never reads "2 of 1".
+- #709/#705 (#726): the fleet guard, a PreToolUse hook in root-owned managed settings
+  (`fleet/guard/`: fleet-guard.sh fast path, fleet_guard.py imported so its checked-hash cache is
+  used, 50-fleet-guard.json). Refuses interactive claude launches, tmux sends/kills on the fleet's
+  server, main-checkout and installed-copy writes, needs-you choices (same matcher in `ci_watch.py
+  needs-you add`), and plain WSL routes to root (best-effort; #749 owns WSL interop). Doctor line
+  "fleet guard" checks install, ownership, staleness and the cache's code. AJ's one root install:
+  docs/fleet-guard.md. Tests: `make test-guard` (cases, sweeps, differential, mutants). Gaps: #753.
+- #717 (#736): Open terminal goes through a kept-alive launcher helper per distro (`serve` verb;
+  `helper.rs` protocol, `said.rs` card line); no helper or no ack in 2 s falls back to a new
+  wsl.exe within the same 15 s. Measured: idle gaps 6/100 wsl.exe timeouts vs 0 helper; live
+  clicks 0.04-0.06 s vs 0.21 s. Perf harness: C:\Users\ajbar\klepsydra-perf\j717 (measure.ps1,
+  live.ps1, tab.ps1). Watch klepsydra.log for "wsl jump: failed in 15" over the next days.
+- #388 third slice (#730): Heph is his card's hero, head to hips (tall 304 px, Split 256, else a
+  figure's 172), the nameplate beside him; his portrait opens as the whole figure moving (VP9 +
+  H.264, sources only when it may play). `showDensity` decides density on the short hero, then
+  tall when it fits, only on the drawn Agents wall (a room keeps the last decision; `onView`
+  decides before the first frame back). `sizeLoops` + `pointLoop`: the 2x copy only past 380
+  device px (`LOOP_1X_STRETCH`). Perf at 1920: CPU 24.0% vs 23.9%, GPU 17.5% vs 16.3%.
+
+## Earlier (12-03)
+- #388 second slice (#729): Heph's smoke rises on behind his nameplate (compose.py no longer
+  clears the clip there; the loop card's band drops its wash; name, epithet and task sit above
+  the loop with a 1 px plate ring). `occlusion.rs` (Chromium's Windows rules, a table of real
+  Windows 11 window styles) tells the wall when it is covered (`CoveredFeed`); `rest.js` rests the
+  idle loops, clock, backdrop and speaking waves while covered or hidden, and the page keeps
+  painting. Final build at 1920: covered 2.3% of a core vs 30.4% shown (main: 17.7% covered).
+  Phone wall: phone.rs serves `.webm` in ranges; Chrome plays the loop, Safari keeps the still.
+  The loop slot test goes through `identity()`.
+- #724 (#727): `transcript()` uses `find -H`, so a session is found through `~/.claude-rit/projects`.
+- #388 first slice (#718, d52971c): Heph's card plays a cut-out idle loop (VP9 alpha) rising out
+  of the card. A loop = `<face>-idle.webm` (480x344), `-idle-1x.webm` (240x172), `-idle.webp` +
+  `"idle": [x, y]` in the theme; made by `scripts/idle/key.py` + `compose.py`.
+- #716 (142fdea): `build-windows.sh` refuses a stage that `rsync --delete` would destroy.
 
 ## Next
-- Re-run keepalive --mutate; mutants in the service by hand (gave-up -> hold; drop the
-  `(( rc == 1 || rc == 6 ))` gate) against `make test-fleet FLEET_SHARD=brief`.
-- Fresh Opus reviewer (not resumed), first clean round, ceiling 3; CI green; merge; reply
-  on #444. Pre-existing round-6 items not fixed: see #444 comment 7428037184 (file an issue).
-- Then #582 per the worker brief: `fleet handoff` JSON state + validator, SessionStart hook
-  (startup/clear/compact, additionalContext under 10k chars, factual statements: Claude Code
-  hooks docs), `fleet handoff --resume` (fleet schedule import of cron-prompts-*.json +
-  orchestrator.crons, watcher re-arm), #558 watcher unit, `fleet close` of the old pane.
-  Real handoff today: HEPH.md START HERE "Resume steps" (1)-(4).
+- #388 next: shared `onRest` helper with a sweep test; other characters' loops; working and
+  needs-you state loops (new clips: hammer strike, turn to you, Athena and the cast); AJ 12-03:
+  cards in motion by state like the Ledger streams. Deferred from #730: one `--hero` width
+  variable for the lane-head paddings; portrait sources kept after reduced motion turns on.
+- Perf/occlusion harness lives only in C:\Users\ajbar\klepsydra-perf\idle388 (measure.ps1,
+  occlusion.ps1, cover.ps1, probe.mjs, live.ps1): worth harvesting into scripts/perf for #700.
+  Never run it, or `build-windows.sh --check` (Split tests focus windows), during AJ's calls.
+- Cap follow-ups: #709, #706, #707, #708, #711. #657 Dial glance mode; #672, #678, #684.
 
 ## Verify
-- `python3 -I fleet/test_schedule.py`, `bash fleet/test_keepalive.sh`,
-  `bash hooks/test_orchestrator.sh`, `make test-fleet FLEET_SHARD=brief`.
+- `node --test src/*.test.js`, `npm run -s lint`, `uvx ruff check scripts/`
+- `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py idle_loop idle_loop_beside waves_move_again_once_shown`
+- `make test-cap`, `make test-fleet`, `make shellcheck`
+- Full wall suite: 13 known failures on main (empty-state launch notes, stale focus); phone suite 5 (#490, #266, #578)
