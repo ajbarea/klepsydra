@@ -1720,9 +1720,14 @@ def ask_keeps_the_tool_name(wall):
     """An MCP ask cut short loses its middle, not the tool's own name: at 1920
     and 945, in either density, each asking card's lead takes the ellipsis and
     browser_run_code_unsafe shows whole after it, inside the card; the title
-    and the line's text hold all of it. The desktop wall has no Full text."""
-    for width, cards in ((1920, 8), (945, 4)):
-        for density in ("comfortable", "compact"):
+    and the line's text hold all of it. The desktop wall has no Full text.
+    Comfortable, beside a figure, the name holds at the narrowest card of every
+    column count too: one column at 420 and 470, and the windows where a second,
+    third and fourth column start (912, 1348, 1784), each card 420 px."""
+    widths = [(1920, 8, ("comfortable", "compact")), (945, 4, ("comfortable", "compact"))]
+    widths += [(w, n, ("comfortable",)) for w, n in ((420, 4), (470, 4), (912, 4), (1348, 6), (1784, 8))]
+    for width, cards, densities in widths:
+        for density in densities:
             page = wall.open(width, 1000, cards, busy(cards))
             pick(page, f".density label:has([value={density}])")
             page.wait_for_timeout(SETTLE_MS)
