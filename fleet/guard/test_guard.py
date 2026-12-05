@@ -743,6 +743,7 @@ REFUSED += [
     ("rm -rf \"${DIRSTACK[1]}\"/x", "ajsoftworks/other", "protected"),  # a folder known only at run time may hold the fleet's
     ("echo x > fleet/cap.sh``", "ajsoftworks/klepsydra", "protected"),  # a substitution that prints nothing
     ("cd nope; cd -; rm -rf fleet", WT, "protected"),  # a failed cd sets no OLDPWD: an earlier call's
+    ("cd ~/zzk && cd nope && cd /tmp\necho x > ../fleet/x.txt", "ajsoftworks/other", "protected"),  # the chain may stop at ~/zzk
     # #787 review 2: one reading of OLDPWD for every spelling; pushd -n moves nothing;
     # a cd behind builtin, command or time, in eval or a function body; lost variables.
     ("popd 2>/dev/null; echo x > ~-/fleet/a1.txt", WT, "protected"),
