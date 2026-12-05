@@ -122,6 +122,7 @@ export function identity(s, cast) {
     const accent = castAccent(character);
     const head = character.head;
     const placed = Array.isArray(head) && head.length === 3 && head.every((v) => typeof v === "number" && v > 0 && v < 1);
+    const loop = placed ? idleLoop(base, character.idle) : null; // the figure stands in for it in compact density
     return {
       name: character.name,
       voice: voiceName(voice),
@@ -131,8 +132,8 @@ export function identity(s, cast) {
       full: `${base}-full.webp`,
       accent,
       epithet: typeof character.epithet === "string" ? character.epithet : null,
-      figure: placed ? { src: `${base}-figure.webp`, head } : null,
-      loop: placed ? idleLoop(base, character.idle) : null, // the figure stands in for it in compact density
+      figure: placed ? { src: `${base}-figure.webp`, head, stand: standOf(base, character.stand, loop) } : null,
+      loop,
       motif: typeof character.motif === "string" ? character.motif : (ORCHESTRATOR_VOICES.includes(voice) ? "burst" : "fade"),
     };
   }
@@ -142,14 +143,36 @@ export function identity(s, cast) {
 }
 
 /**
- * A character's idle loop (#388), from its theme entry's `idle`: where its
- * head sits in the loop's frame, [x, y] as fractions. The files sit beside its
- * face files: "-idle.webm" (VP9 with alpha: the character cut out, head to
- * hips, standing in the card's band) at twice the hero's size,
- * "-idle-1x.webm" at its size, and "-idle.webp", the loop's first frame; and
- * the whole figure that opens from it, "-idle-full.webm" (VP9) with
- * "-idle-full.mp4" (H.264, for Safari) and "-idle-full.webp", its first
- * frame. Null without a well-formed `idle`.
+ * A character's whole figure on a full card (#388), from its theme entry's
+ * `stand`: [aspect (width / height), head x, head y], the head as fractions of
+ * the frame. The files sit beside its face files: "-stand.webp" at twice the
+ * card's column and "-stand-1x.webp" at it; a character with an idle loop
+ * stands as the loop's first frame, the same framing. Null without a
+ * well-formed `stand`.
+ */
+export function standOf(base, stand, loop = null) {
+  const ok =
+    Array.isArray(stand) &&
+    stand.length === 3 &&
+    stand.every((v) => typeof v === "number" && Number.isFinite(v)) &&
+    stand[0] >= 0.25 &&
+    stand[0] <= 4 &&
+    stand.slice(1).every((v) => v > 0 && v < 1);
+  if (!ok) return null;
+  const [aspect, ...head] = stand;
+  return loop
+    ? { src: loop.poster, src1x: loop.poster, aspect, head }
+    : { src: `${base}-stand.webp`, src1x: `${base}-stand-1x.webp`, aspect, head };
+}
+
+/**
+ * A character's idle loop (#388), from its theme entry's `idle` ([x, y], each a
+ * fraction: a well-formed one marks the loop). The files sit beside its face
+ * files: "-idle.webm" (VP9 with alpha: the character cut out whole, at its
+ * `stand` framing) at twice the card's column, "-idle-1x.webm" for a 1x display,
+ * and "-idle.webp", the loop's first frame; and the whole figure that opens from
+ * it, "-idle-full.webm" (VP9) with "-idle-full.mp4" (H.264, for Safari) and
+ * "-idle-full.webp", its first frame. Null without a well-formed `idle`.
  */
 export function idleLoop(base, idle) {
   const placed = Array.isArray(idle) && idle.length === 2 && idle.every((v) => typeof v === "number" && v > 0 && v < 1);
@@ -158,7 +181,6 @@ export function idleLoop(base, idle) {
         webm: `${base}-idle.webm`,
         webm1x: `${base}-idle-1x.webm`,
         poster: `${base}-idle.webp`,
-        head: idle,
         full: { webm: `${base}-idle-full.webm`, mp4: `${base}-idle-full.mp4`, poster: `${base}-idle-full.webp` },
       }
     : null;

@@ -731,80 +731,111 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 .marks path.shell { stroke-width: 2.2px; }
 .marks b { margin-left: 2px; font: 700 11px/1 var(--font); font-variant-numeric: tabular-nums; color: var(--text); }
 
-/* An idle loop (#388): on a full comfortable card the character is the card's
-   hero, head to hips, standing on the band's foot and rising over the card's
-   top edge as a figure does, the card's body covering them below, and
-   breathes. The band grows to hold them and the nameplate stands beside them.
-   The video is a cut-out with alpha; its frames fade out at every edge but
-   the foot, keep the embers off the nameplate, and hold the body's shadow and
-   the embers, so no effect runs beside the video.
-   A slim (done or dim) card, Compact, and a wall under 500 px (one column,
-   where the pill comes left over the art) keep their still portrait, and the
-   loop rests (idle.js plays only a loop on screen): every loop rule sits in
-   the query below, so nothing has to be undone for them. */
-video.loop { display: none; }
-@container wall (min-width: 500px) {
-  /* The hero (AJ, 12-03: "not enough of the card is heph"): head to hips at the loop's own
-     aspect (432 x 608), rising 52 px over the card's top edge as a figure does, the nameplate
-     beside his hips. As tall as the wall has room for (wall.js showDensity): 304 px, the band
-     grown to hold him, when the comfortable wall still fits so (data-hero="tall"); else the
-     still figure's 172 px, the card its usual height. */
-  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) header {
-    --fig-w: calc(var(--fig) * 432 / 608);
-    --fig-left: 0px;
-    --loop-left: -14px;
-    padding-left: calc(var(--fig-w) + var(--loop-left) + 4px); /* 4 px past the button, which covers his art inside the card */
-  }
-  .wall[data-hero="tall"]:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) { --band-h: 252px; }
-  .wall[data-hero="tall"]:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) header { --fig: 304px; }
-  /* A wall under 1200 px (Split's half screen): a tall hero stands 256 px, the same rise. */
-  @container wall (max-width: 1199px) {
-    .wall[data-hero="tall"]:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) { --band-h: 204px; }
-    .wall[data-hero="tall"]:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) header { --fig: 256px; }
-  }
-  /* The button covers his art inside the card, so it never reaches a neighbouring card; only the
-     art leans past the border, 12 px of it visible, within the 16 px between columns. */
-  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .look { width: calc(var(--fig-w) + var(--loop-left)); }
-  /* The hero's card is taller than its row: every card keeps its own height, none stretched empty. */
-  .wall[data-hero="tall"]:not([data-density="compact"]):has(> .card.has-loop:not(.tone-done, .dim)) > .card { align-self: start; }
-  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .figure { display: none; }
-  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) video.loop {
-    display: block;
-    position: absolute;
-    left: calc(var(--loop-left) - var(--fig-left)); /* in the button's box */
-    bottom: 0;
-    width: var(--fig-w); /* past the button on both sides: art, not a target */
-    height: var(--fig);
-    pointer-events: none;
-  }
-  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .portrait {
-    left: calc(var(--loop-head-x) * var(--fig-w) - var(--wall-face) / 2); /* in the aura, which starts where his art does */
-    top: calc(var(--loop-head-y) * var(--fig) - var(--wall-face) / 2);
-  }
-  /* The crew plaque at his feet's middle; the waves may lean into the gutter, as his art does. */
-  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .marks:not(:empty) { left: calc(var(--loop-left) + var(--fig-w) / 2); }
-  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) .aura { left: var(--loop-left); }
-  /* The band drops its colour wash (AJ, 12-03), open air his smoke rises through beside the
-     nameplate. The nameplate stands past his art; each glyph still keeps a 1 px plate ring and
-     a soft halo above the loop, so a wider loop's smoke could never take the letters' contrast
-     (idle_loop's text_reads measures what touches them). */
-  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) header { background: var(--plate-bg); }
-  .wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) header :is(.name, .epithet, .task) {
-    --ring: var(--plate-bg);
-    position: relative;
-    z-index: 2;
-    text-shadow:
-      -1px -1px 0 var(--ring), 0 -1px 0 var(--ring), 1px -1px 0 var(--ring), -1px 0 0 var(--ring),
-      1px 0 0 var(--ring), -1px 1px 0 var(--ring), 0 1px 0 var(--ring), 1px 1px 0 var(--ring),
-      0 0 4px var(--ring), 0 0 9px var(--ring);
-  }
-  /* A lane that starts with a loop card names itself past his art (108 px into the card short, 202 tall). */
-  .wall:not([data-density="compact"]) > .lane-head:has(+ .card.has-loop:not(.tone-done, .dim)) { padding-left: 112px; }
-  .wall[data-hero="tall"]:not([data-density="compact"]) > .lane-head:has(+ .card.has-loop:not(.tone-done, .dim)) { padding-left: 206px; }
-  @container wall (max-width: 1199px) {
-    .wall[data-hero="tall"]:not([data-density="compact"]) > .lane-head:has(+ .card.has-loop:not(.tone-done, .dim)) { padding-left: 172px; } /* Split: his art ends 168 px in */
-  }
+/* Character art overwhelms its card (#388; .claude/skill-context.md, ## design). On a full
+   comfortable card the character stands whole down the card's left side (its stand: the
+   portrait's whole figure, cut-portraits.py, or an idle loop's frames, idle/compose.py):
+   over the card's top edge by --stand-over and past its left border by --stand-out, into the
+   gap between columns, never cut by the card. The nameplate and the card's text start past
+   what it takes. Its art draws over the cards and lane names before it (a later card paints
+   later) and takes no clicks: the button that opens the portrait covers only its part inside
+   the card. The card is at least as tall as that part, so the figure never hangs into the row
+   below; a taller card leaves the figure's faded foot above its own. Every stand fades at its
+   cut edges in its own pixels, so no mask or filter runs on a loop's frames. A slim (done or
+   dim) card and Compact keep the half figure or the round portrait, and the loop rests there
+   (idle.js plays only a loop on screen). */
+.wall:not([data-density="compact"]) > * {
+  --stand-w: 236px; /* the column: a 437 px card (two columns at 946) keeps 187 px for its text */
+  --stand-out: 12px; /* 4 px clear of the next card */
+  --stand-over: 52px; /* 8 px clear of the row above */
+  --stand-in: calc(var(--stand-w) - var(--stand-out));
+  --stand-h: calc(var(--stand-w) / var(--stand-a, 1));
 }
+/* The hero (AJ, 12-04: "id rather have heph overwhelm the card"): when the comfortable wall has
+   room (wall.js showDensity), a loop card stands 350 px wide, the framing AJ picked, across two
+   columns so the nameplate keeps its room. */
+.wall[data-hero="tall"]:not([data-density="compact"]) > :is(.card.has-loop.has-stand:not(.tone-done, .dim), .lane-head:has(+ .card.has-loop.has-stand:not(.tone-done, .dim))) { --stand-w: 350px; }
+@container wall (min-width: 856px) {
+  .wall[data-hero="tall"]:not([data-density="compact"]) > .card.has-loop.has-stand:not(.tone-done, .dim) { grid-column: span 2; }
+  /* The hero's card is taller than its row: every card keeps its own height, none stretched empty. */
+  .wall[data-hero="tall"]:not([data-density="compact"]):has(> .card.has-loop.has-stand:not(.tone-done, .dim)) > .card { align-self: start; }
+}
+/* One column: the card is the wall's width, and the figure leaves its text 200 px of it. */
+@container wall (max-width: 855.98px) {
+  .wall:not([data-density="compact"]) > * { --stand-w: min(236px, 100cqi - 200px); }
+  .wall[data-hero="tall"]:not([data-density="compact"]) > :is(.card.has-loop.has-stand:not(.tone-done, .dim), .lane-head:has(+ .card.has-loop.has-stand:not(.tone-done, .dim))) { --stand-w: min(350px, 100cqi - 200px); }
+}
+/* The card's text starts past the figure; the band still spans the card. */
+.wall:not([data-density="compact"]) > .card.has-stand:not(.tone-done, .dim) {
+  --text-from: calc(var(--stand-in) + var(--space-3));
+  min-height: calc(var(--stand-h) - var(--stand-over));
+  padding-left: var(--text-from);
+}
+/* The nameplate past the figure; the crew marks step off the portrait to the epithet's end. */
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) header {
+  grid-template-columns: minmax(50%, 1fr) minmax(0, auto); /* the epithet keeps half its row from a long crew */
+  grid-template-areas: "name name" "epithet marks" "task task";
+  margin-left: calc(-1 * var(--text-from));
+  padding-left: var(--text-from);
+}
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .marks:not(:empty) {
+  position: static;
+  grid-area: marks;
+  align-self: center;
+  translate: none;
+  margin-left: var(--space-3);
+  overflow: hidden;
+  border-bottom: 1px solid var(--band-line);
+  border-radius: 6px;
+}
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .marks svg { width: 15px; flex: none; }
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .herald { left: calc(var(--stand-in) + var(--space-3)); }
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .burst { left: calc(var(--stand-in) / 2 - 190px); bottom: auto; top: calc(var(--stand-h) * 0.4 - var(--stand-over) - 190px); }
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .look {
+  left: 0;
+  top: 0;
+  bottom: auto;
+  width: var(--stand-in);
+  height: calc(var(--stand-h) - var(--stand-over));
+}
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) :is(.figure, video.loop) {
+  position: absolute;
+  left: calc(-1 * var(--stand-out));
+  top: calc(-1 * var(--stand-over));
+  width: var(--stand-w);
+  height: var(--stand-h);
+  pointer-events: none; /* art, not a target: the button beneath takes the click */
+}
+.wall:not([data-density="compact"]) .card.has-stand.has-loop:not(.tone-done, .dim) .figure { display: none; }
+.wall:not([data-density="compact"]) .card.has-stand.has-loop:not(.tone-done, .dim) video.loop { display: block; }
+/* The waves rise behind the head, in a box that is the figure's. */
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .aura {
+  inset: auto;
+  left: calc(-1 * var(--stand-out));
+  top: calc(-1 * var(--stand-over));
+  width: var(--stand-w);
+  height: var(--stand-h);
+}
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .portrait {
+  left: calc(var(--stand-hx) * var(--stand-w) - var(--wall-face) / 2);
+  top: calc(var(--stand-hy) * var(--stand-h) - var(--wall-face) / 2);
+}
+/* A lane that starts with such a card names itself past the figure, which rises beside it. */
+.wall:not([data-density="compact"]) > .lane-head:has(+ .card.has-stand:not(.tone-done, .dim)) { padding-left: calc(var(--stand-in) + var(--space-3)); }
+/* A loop card's band drops its colour wash (AJ, 12-03), open air his smoke rises through
+   beside the nameplate. Each glyph of the nameplate keeps a 1 px plate ring and a soft halo,
+   so smoke could never take the letters' contrast (idle_loop's text_reads measures what
+   touches them). */
+.wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) header { background: var(--plate-bg); }
+.wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) header :is(.name, .epithet, .task) {
+  --ring: var(--plate-bg);
+  position: relative;
+  z-index: 2;
+  text-shadow:
+    -1px -1px 0 var(--ring), 0 -1px 0 var(--ring), 1px -1px 0 var(--ring), -1px 0 0 var(--ring),
+    1px 0 0 var(--ring), -1px 1px 0 var(--ring), 0 1px 0 var(--ring), 1px 1px 0 var(--ring),
+    0 0 4px var(--ring), 0 0 9px var(--ring);
+}
+video.loop { display: none; }
 
 /* The ring: the session's background crew, one segment per subagent (solid)
    or background shell (thinner, dashed), so the kind never rests on colour. */

@@ -1,5 +1,19 @@
 # IMPL: klepsydra main
 
+## In flight: feat/388-card-overflow (#388 fourth slice + cast; no PR yet)
+Slice: every Kourai character stands whole on a full comfortable card (a "stand"), over the card's
+top (52 px) and left (12 px) edges, nameplate and text moved right; Heph's loop reframed to AJ's 350
+framing (whole square take, keyed from the flat take, coloured from the lit one: key.py LIT arg,
+compose.py rewritten). Tall = Heph's card spans two columns, stand 350 px; short = 236 px column.
+Crew marks moved off the portrait to the epithet's end. Theme key `stand` [aspect, hx, hy];
+files <face>-stand.webp (472 w) / -stand-1x.webp (236 w) from cut-portraits.py; loop copies 564x584
+and 282x292 (LOOP_1X_HEIGHT 292).
+Done: assets, model standOf, wall.js paintBand/srcset, wall.css stand block, JS tests (703 pass).
+Next: browser cases (hero_*, idle_loop*, band_clear, slim, fit), PR, review rounds, build+install,
+perf A/B at 1920 (#730 method: scripts/perf/run.ps1), live shots into fleet-briefing/shots/2026-12-05.
+Verify: node --test src/*.test.js; fleet heavy uv run -q --no-project --with playwright python -I
+scripts/test_wall_browser.py <cases>.
+
 ## In flight: fix/guard-paths-776 (#776; PR #787; links #765 case 1, #775 guard part)
 Slice: the guard resolves every path where bash would. NOT merged: review rounds 1-4 each found
 misses (r2-r4 partly from the previous round's fix); r4's are fixed in 16716e3. Verify round 1

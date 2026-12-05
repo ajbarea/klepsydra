@@ -171,21 +171,23 @@ const loopSlots = () => readdirSync(new URL("./fleet/themes/", import.meta.url))
 
 test("#388: each character's loop is a file drop: six files beside its face and one idle key, checked here", () => {
   const slots = loopSlots();
-  // The hero's size in css px, as wall.css lays it out: --fig tall, --fig-w = --fig * W / H wide.
+  // The stand's widths in css px, as wall.css lays them out: the short column, and the tall hero's.
   const css = readFileSync(new URL("./fleet/wall.css", import.meta.url), "utf8");
-  const heroCss = css.slice(css.indexOf("@container wall (min-width: 500px)"));
-  const figH = Number(heroCss.match(/--fig: (\d+)px;/)[1]);
-  const [, num, den] = heroCss.match(/--fig-w: calc\(var\(--fig\) \* (\d+) \/ (\d+)\);/);
-  const hero = [Math.round((figH * Number(num)) / Number(den)), figH];
-  assert.equal(LOOP_1X_HEIGHT, figH, "idle.js picks the 1x copy up to the tall hero's height");
+  const short = Number(css.match(/\n {2}--stand-w: (\d+)px;/)[1]);
+  const tall = Number(css.match(/\.wall\[data-hero="tall"\][^{]*\{ --stand-w: (\d+)px; \}/)[1]);
   assert.ok(slots.length >= 1, "Hephaestus's at least");
   for (const { theme, cast, voice, face } of slots) {
-    // The loop the wall builds for a card wearing this character (a placed head and idle both needed).
-    const { loop } = identity({ session_id: `slot-${voice}`, voice }, cast);
-    assert.ok(loop, `${theme} ${face}: a card of theirs gets a loop (head [x, y, r] and idle [x, y], each a fraction)`);
+    // The loop the wall builds for a card wearing this character (a placed head, a stand and idle all needed).
+    const { loop, figure } = identity({ session_id: `slot-${voice}`, voice }, cast);
+    assert.ok(loop && figure?.stand, `${theme} ${face}: a card of theirs gets a loop (head [x, y, r], stand [aspect, x, y] and idle [x, y])`);
     const at = (path) => new URL(`./${path}`, import.meta.url);
-    // The CSS lays every loop out as the hero (wall.css --fig, --fig-w): the loop at twice that, its 1x copy at it.
-    for (const [file, size] of [[loop.webm, hero.map((n) => 2 * n)], [loop.webm1x, hero]]) {
+    // The copies keep the stand's aspect: the 1x copy is LOOP_1X_HEIGHT tall, the 2x twice it. The short
+    // stand draws the 1x copy smaller, the tall one at most LOOP_1X_STRETCH its size, at a 1x display.
+    const h1 = LOOP_1X_HEIGHT;
+    const w1 = Math.round((h1 * figure.stand.aspect) / 2) * 2;
+    assert.ok(short / figure.stand.aspect <= h1, `${face}: the short stand (${short} px wide) is drawn within the 1x copy`);
+    assert.ok(tall / figure.stand.aspect <= h1 * LOOP_1X_STRETCH, `${face}: the tall stand (${tall} px wide) within its stretch`);
+    for (const [file, size] of [[loop.webm, [2 * w1, 2 * h1]], [loop.webm1x, [w1, h1]]]) {
       assert.ok(existsSync(at(file)), `${file} is there`);
       const webm = readFileSync(at(file));
       // A WebM audio track has an "A_" codec id (Matroska); VP9's alpha rides in BlockAdditions, flagged ALPHA_MODE (0x53C0) = 1.
@@ -220,7 +222,7 @@ test("#388: each character's loop is a file drop: six files beside its face and 
 
 test("#388: the loop-size reader reads a real WebM, and a file of another size fails the slot", () => {
   const webm = readFileSync(new URL("./fleet/faces/kourai/hephaestus-idle-1x.webm", import.meta.url));
-  assert.deepEqual(webmSize(webm), [216, 304]);
+  assert.deepEqual(webmSize(webm), [282, 292]);
   // Video (0xE0) of 8 bytes: PixelWidth 480, PixelHeight 344; a stray B0 82 outside it is not read.
   assert.deepEqual(webmSize(Buffer.from([0xec, 0x84, 0xb0, 0x82, 0x00, 0x10, 0xe0, 0x88, 0xb0, 0x82, 0x01, 0xe0, 0xba, 0x82, 0x01, 0x58])), [480, 344]);
   assert.deepEqual(webmSize(Buffer.alloc(8)), [null, null], "no size elements");
@@ -299,11 +301,12 @@ test("#388: a loop drawn up to 1.25x the 1x copy plays it, a taller one the 2x; 
   const loop = { webm: "x/h-idle.webm", webm1x: "x/h-idle-1x.webm", poster: "x/h-idle.webp" };
   const doc = { createElement: () => ({}) };
   const video = () => ({ dataset: {}, ownerDocument: doc, loads: 0, children: [], replaceChildren(...c) { this.children = c; }, load() { this.loads++; } });
-  // Device px drawn: unknown, the short hero at 1x and 1.5x, the tall hero at 1x, 1.25x (the
-  // 1x copy stretched as far as it may go), just past that, 1.5x and 2x.
+  // Device px drawn: unknown, the short stand (Heph's, 244 css px tall) at 1x and 1.25x, the tall one
+  // (362) at 1x, the 1x copy stretched as far as it may go, just past that (the short stand at
+  // 1.5x), the tall one at 1.25x, and the 2x copy's own height.
   const edge = LOOP_1X_HEIGHT * LOOP_1X_STRETCH;
-  assert.equal(edge, 380, "the tall hero at 125%");
-  for (const [px, want] of [[0, loop.webm1x], [172, loop.webm1x], [258, loop.webm1x], [LOOP_1X_HEIGHT, loop.webm1x], [edge, loop.webm1x], [edge + 1, loop.webm], [456, loop.webm], [608, loop.webm]]) {
+  assert.equal(edge, 365, "the 1x copy at 125%");
+  for (const [px, want] of [[0, loop.webm1x], [244, loop.webm1x], [305, loop.webm1x], [LOOP_1X_HEIGHT, loop.webm1x], [362, loop.webm1x], [edge, loop.webm1x], [edge + 1, loop.webm], [453, loop.webm], [584, loop.webm]]) {
     const v = video();
     setLoop(v, loop, true, px);
     assert.deepEqual([v.poster, v.children.map((s) => s.src)], [loop.poster, [want]], `${px} px`);

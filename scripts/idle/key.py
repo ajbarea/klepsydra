@@ -4,8 +4,13 @@ kourai-khryseai's stage.py key (assets/avatars/anime/idle/hephaestus/tools), plu
 enclosed pockets in the upper body: its grey-likeness g is 1 - alpha, and the colour is un-mixed
 from the grey, so hair and smoke keep no grey fringe.
 
+Given the lit take too (the same frames after stage.py lit them: a slate backdrop and a cool rim
+along the silhouette), the colour inside the figure comes from it, so the rim light stays; the
+alpha, and the colour of the anti-aliased edge, still come from the flat grey take.
+
     ffmpeg -i heph-idle-take1-square.mp4 RAW/%03d.png
-    uv run --no-project --with numpy --with pillow --with scipy python -I key.py RAW/ KEYED/
+    ffmpeg -i heph-idle-take1-lit-square.mp4 LIT/%03d.png
+    uv run --no-project --with numpy --with pillow --with scipy python -I key.py RAW/ KEYED/ [LIT/]
 """
 
 import sys
@@ -50,9 +55,19 @@ def key(im):
     return np.dstack([np.clip(fg, 0, 255), a * 255]).round().astype(np.uint8)
 
 
+def relight(keyed, lit):
+    """The lit frame's colour where the figure is opaque, the keyed colour along its edge."""
+    out = keyed.astype(np.float32)
+    w = np.clip((out[..., 3:] / 255 - 0.9) / 0.08, 0, 1)
+    out[..., :3] = w * lit + (1 - w) * out[..., :3]
+    return out.round().astype(np.uint8)
+
+
 src, dst = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+lit = pathlib.Path(sys.argv[3]) if len(sys.argv) > 3 else None
 for f in sorted(src.glob("*.png")):
-    Image.fromarray(
-        key(np.asarray(Image.open(f).convert("RGB")).astype(np.float32)), "RGBA"
-    ).save(dst / f.name)
+    out = key(np.asarray(Image.open(f).convert("RGB")).astype(np.float32))
+    if lit:
+        out = relight(out, np.asarray(Image.open(lit / f.name).convert("RGB")).astype(np.float32))
+    Image.fromarray(out, "RGBA").save(dst / f.name)
 print("ok")

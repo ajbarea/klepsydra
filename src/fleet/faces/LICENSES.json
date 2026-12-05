@@ -207,6 +207,14 @@
     "source": "kourai-khryseai assets/avatars/vn/aidos_neutral.png (https://github.com/ajbarea/kourai-khryseai), whole, 640 px",
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
   },
+  "kourai/aidos-stand-1x.webp": {
+    "source": "kourai-khryseai assets/avatars/vn/aidos_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 236 px wide",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/aidos-stand.webp": {
+    "source": "kourai-khryseai assets/avatars/vn/aidos_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 472 px wide",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
   "kourai/aletheia-192.webp": {
     "source": "kourai-khryseai assets/avatars/vn/aletheia_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 192 px",
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
@@ -221,6 +229,14 @@
   },
   "kourai/aletheia-full.webp": {
     "source": "kourai-khryseai assets/avatars/vn/aletheia_neutral.png (https://github.com/ajbarea/kourai-khryseai), whole, 640 px",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/aletheia-stand-1x.webp": {
+    "source": "kourai-khryseai assets/avatars/vn/aletheia_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 236 px wide",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/aletheia-stand.webp": {
+    "source": "kourai-khryseai assets/avatars/vn/aletheia_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 472 px wide",
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
   },
   "kourai/argos-192.webp": {
@@ -239,6 +255,14 @@
     "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/argos.jpg), whole, 768 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
+  "kourai/argos-stand-1x.webp": {
+    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/argos-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 236 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/argos-stand.webp": {
+    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/argos-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 472 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
+  },
   "kourai/athena-192.webp": {
     "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/athena.jpg), head cropped and scaled to 192 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
@@ -253,6 +277,14 @@
   },
   "kourai/athena-full.webp": {
     "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/athena.jpg), whole, 768 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/athena-stand-1x.webp": {
+    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/athena-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 236 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/athena-stand.webp": {
+    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/athena-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 472 px wide",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/chronos-192.webp": {
@@ -271,6 +303,14 @@
     "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/chronos.jpg), whole, 768 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
+  "kourai/chronos-stand-1x.webp": {
+    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/chronos-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 236 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/chronos-stand.webp": {
+    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/chronos-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 472 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
+  },
   "kourai/cupid-192.webp": {
     "source": "kourai-khryseai assets/avatars/vn/cupid_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 192 px",
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
@@ -285,6 +325,14 @@
   },
   "kourai/cupid-full.webp": {
     "source": "kourai-khryseai assets/avatars/vn/cupid_neutral.png (https://github.com/ajbarea/kourai-khryseai), whole, 640 px",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/cupid-stand-1x.webp": {
+    "source": "kourai-khryseai assets/avatars/vn/cupid_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 236 px wide",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/cupid-stand.webp": {
+    "source": "kourai-khryseai assets/avatars/vn/cupid_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 472 px wide",
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
   },
   "kourai/dokimasia-192.webp": {
@@ -303,6 +351,14 @@
     "source": "kourai-khryseai assets/avatars/vn/dokimasia_neutral.png (https://github.com/ajbarea/kourai-khryseai), whole, 640 px",
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
   },
+  "kourai/dokimasia-stand-1x.webp": {
+    "source": "kourai-khryseai assets/avatars/vn/dokimasia_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 236 px wide",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/dokimasia-stand.webp": {
+    "source": "kourai-khryseai assets/avatars/vn/dokimasia_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 472 px wide",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
   "kourai/elpis-192.webp": {
     "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/elpis.jpg), head cropped and scaled to 192 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
@@ -317,6 +373,14 @@
   },
   "kourai/elpis-full.webp": {
     "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/elpis.jpg), whole, 768 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/elpis-stand-1x.webp": {
+    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/elpis-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 236 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/elpis-stand.webp": {
+    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/elpis-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 472 px wide",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/hephaestus-192.webp": {
@@ -375,6 +439,14 @@
     "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/hermes.jpg), whole, 768 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
+  "kourai/hermes-stand-1x.webp": {
+    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/hermes-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 236 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/hermes-stand.webp": {
+    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/hermes-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 472 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
+  },
   "kourai/hesychia-192.webp": {
     "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/hesychia.jpg), head cropped and scaled to 192 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
@@ -389,6 +461,14 @@
   },
   "kourai/hesychia-full.webp": {
     "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/hesychia.jpg), whole, 768 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/hesychia-stand-1x.webp": {
+    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/hesychia-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 236 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/hesychia-stand.webp": {
+    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/hesychia-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 472 px wide",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/kallos-192.webp": {
@@ -407,6 +487,14 @@
     "source": "kourai-khryseai assets/avatars/vn/kallos_neutral.png (https://github.com/ajbarea/kourai-khryseai), whole, 640 px",
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
   },
+  "kourai/kallos-stand-1x.webp": {
+    "source": "kourai-khryseai assets/avatars/vn/kallos_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 236 px wide",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/kallos-stand.webp": {
+    "source": "kourai-khryseai assets/avatars/vn/kallos_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 472 px wide",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
   "kourai/metis-192.webp": {
     "source": "kourai-khryseai assets/avatars/vn/metis_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 192 px",
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
@@ -421,6 +509,14 @@
   },
   "kourai/metis-full.webp": {
     "source": "kourai-khryseai assets/avatars/vn/metis_neutral.png (https://github.com/ajbarea/kourai-khryseai), whole, 640 px",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/metis-stand-1x.webp": {
+    "source": "kourai-khryseai assets/avatars/vn/metis_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 236 px wide",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/metis-stand.webp": {
+    "source": "kourai-khryseai assets/avatars/vn/metis_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 472 px wide",
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
   },
   "kourai/mneme-192.webp": {
@@ -439,6 +535,14 @@
     "source": "kourai-khryseai assets/avatars/vn/mneme_neutral.png (https://github.com/ajbarea/kourai-khryseai), whole, 640 px",
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
   },
+  "kourai/mneme-stand-1x.webp": {
+    "source": "kourai-khryseai assets/avatars/vn/mneme_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 236 px wide",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/mneme-stand.webp": {
+    "source": "kourai-khryseai assets/avatars/vn/mneme_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 472 px wide",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
   "kourai/puck-192.webp": {
     "source": "kourai-khryseai assets/avatars/vn/puck_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 192 px",
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
@@ -455,6 +559,14 @@
     "source": "kourai-khryseai assets/avatars/vn/puck_neutral.png (https://github.com/ajbarea/kourai-khryseai), whole, 640 px",
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
   },
+  "kourai/puck-stand-1x.webp": {
+    "source": "kourai-khryseai assets/avatars/vn/puck_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 236 px wide",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/puck-stand.webp": {
+    "source": "kourai-khryseai assets/avatars/vn/puck_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 472 px wide",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
   "kourai/techne-192.webp": {
     "source": "kourai-khryseai assets/avatars/vn/techne_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 192 px",
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
@@ -469,6 +581,14 @@
   },
   "kourai/techne-full.webp": {
     "source": "kourai-khryseai assets/avatars/vn/techne_neutral.png (https://github.com/ajbarea/kourai-khryseai), whole, 640 px",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/techne-stand-1x.webp": {
+    "source": "kourai-khryseai assets/avatars/vn/techne_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 236 px wide",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/techne-stand.webp": {
+    "source": "kourai-khryseai assets/avatars/vn/techne_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 472 px wide",
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
   },
   "professions/LICENSE-lucide.txt": {
