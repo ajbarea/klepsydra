@@ -1,4 +1,4 @@
-.PHONY: install-hooks install-fleet test-fleet test-launch test-delegate test-engine test-headless test-accounts test-review-cap test-push-guard test-keepalive test-cap test-guard test-heavy-lock test-slice test-forks shellcheck test-shellcheck
+.PHONY: install-hooks install-fleet test-fleet test-launch test-delegate test-engine test-engine-contract engines-table test-headless test-accounts test-review-cap test-push-guard test-keepalive test-cap test-guard test-heavy-lock test-slice test-forks shellcheck test-shellcheck
 
 # Copy the hooks, status line, launcher and cast into ~/.claude (fleet/install.sh --hooks).
 install-hooks:
@@ -41,6 +41,13 @@ test-delegate:
 
 test-engine:
 	bash hooks/test_engine.sh
+
+# Offline engine parity contract (#449): fixtures only, no tmux, so no lock.
+test-engine-contract:
+	bash fleet/test_engine_contract.sh
+
+engines-table:
+	bash fleet/test_engine_contract.sh --table
 
 # fleet headless (#260): starts no tmux server, so it runs without the lock.
 test-headless:

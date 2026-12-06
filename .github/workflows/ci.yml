@@ -91,6 +91,8 @@ jobs:
           make test-launch FLEET_HEAVY_HELD=1
       - name: Delegate lane tests
         run: make test-delegate FLEET_HEAVY_HELD=1
+      - name: Engine contract tests
+        run: make test-engine-contract
       - name: Headless runner tests
         run: make test-headless
       - name: Allowance tests
