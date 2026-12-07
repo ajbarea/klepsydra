@@ -60,8 +60,16 @@ EMBERS = [(255, 150, 40, 200), (255, 240, 160, 230), (255, 130, 30, 60), (34, 15
 
 def salt(f):
     """Encoder outliers: single pixels 40 off in single frames, never two side by side."""
-    for t, (y, x) in enumerate([(8, 8), (12, 30), (20, 15), (30, 40), (25, 6), (16, 22)]):
+    for t, (y, x) in enumerate(
+        [(8, 8), (12, 30), (20, 15), (30, 40), (25, 6), (16, 22)]
+    ):
         f[t, y, x, :3] += 40
+    return f
+
+
+def corner(f):
+    """A 3 px grey flash in the region's corner, where the 5 px square is mostly outside it."""
+    f[3, 4:7, 4:7] = GREY
     return f
 
 
@@ -107,6 +115,11 @@ cases = [
         paint(card(), (BG, BG, BG, cb.ALPHA_MAX - 1), ALL), True), passes),
     ("card just past clear", lambda: errs(
         paint(card(), (BG, BG, BG, cb.ALPHA_MAX + 1), ALL), True), fails_with("not clear")),
+    ("card past clear in all frames but one", lambda: errs(
+        paint(card(), (BG, BG, BG, cb.ALPHA_MAX + 1), slice(1, None)), True),
+     fails_with("not clear")),
+    ("grey in one frame in a corner of the region", lambda: errs(
+        corner(portrait()), False), fails_with("stray")),
     ("card: a purple flash is not an ember", lambda: errs(
         paint(card(), (150, 60, 120, 255)), True), fails_with("stray")),
     ("card: a green flash is not an ember", lambda: errs(
@@ -139,6 +152,21 @@ def lanczos_reach():
     return [not reg[cy, near], bool(reg[cy, far])]
 
 
+def wholly_still():
+    """A card pixel whose box straddles the eroded edge of a moving area is left out."""
+    still = np.ones((640, 640), bool)
+    still[:, :330] = False
+    size = compose.SIZES["1x"]
+    reg = cb.region(still, size)
+    sx = size[0] / (compose.X1 - compose.X0)
+    reach = int(np.ceil(cb.LANCZOS_A / sx))
+    cols = np.nonzero(reg[100])[0]
+    return [compose.X0 + cols.min() / sx >= 330 + reach - 1e-6]
+
+
+cases.append(
+    ("card region keeps only wholly still boxes", wholly_still, lambda e: e == [True])
+)
 cases.append(("card region keeps clear of the resize's reach", lanczos_reach,
               lambda e: e == [True, True]))  # fmt: skip
 
