@@ -1006,8 +1006,9 @@ motion, where it never loads. A slim (done or dim) card and a wall under 500 px
 VP9's alpha (WebKit) show the first frame. A loop
 is three files beside the character's faces (`-idle.webm` at twice the
 figure's size, `-idle-1x.webm` at its size for a 1x display, and `-idle.webp`,
-its first frame), made by `scripts/idle/key.py` and `scripts/idle/compose.py`,
-and an `"idle": [x, y]` in its theme entry, where its head sits in the loop's
+its first frame), rebuilt with the portrait's `-idle-full` copies by
+`scripts/idle/build.sh` from the take (it keys the backdrop once for the whole
+loop and runs `scripts/idle/check_backdrop.py`, which CI runs too), and an `"idle": [x, y]` in its theme entry, where its head sits in the loop's
 frame, for the speaking waves.
 
 Click a character's figure (in Compact, their face), or press Enter or Space

@@ -1,21 +1,14 @@
-"""Heph's whole figure for his card (klepsydra#388), from the keyed lit square loop (key.py).
+"""Heph's whole figure for his card (klepsydra#388), from key.py's KEYED frames.
 
-The square take (kourai-khryseai heph-idle-take1-square.mp4, keyed, coloured from
-heph-idle-take1-lit-square.mp4) frames him whole: the arm he leans on the oar with, the hammer
-on the anvil, down to his knees. AJ picked this framing (12-04, "full width: arm on the oar"),
+The square take (kourai-khryseai heph-idle-take1-square.mp4) frames him whole: the arm he
+leans on the oar with, the hammer on the anvil, down to his knees. AJ picked this framing (12-04, "full width: arm on the oar"),
 cropped only to the figure's own width, and the card shows all of it: he stands over the card's
 top and left edges, never cut by them (.claude/skill-context.md, ## design). Its start moves to
 an eyes-open frame. Embers rise from the anvil and one spark burst leaps off the hammer, all
 periodic in the loop's 62 frames so the loop stays seamless. The frame's right edge (the anvil)
 and its foot (his knees and the forge) fade out, so no straight cut shows wherever the card's
-foot falls; the nameplate stands past the frame. Then encode both copies and the poster:
-
-    uv run --no-project --with numpy --with pillow python -I compose.py KEYED/ OUT/
-    ffmpeg -framerate 24 -i OUT/2x/%03d.png -c:v libvpx-vp9 -pix_fmt yuva420p -b:v 0 -crf 30 \
-      -auto-alt-ref 0 -g 62 -row-mt 1 -an hephaestus-idle.webm
-    ffmpeg -framerate 24 -i OUT/1x/%03d.png -c:v libvpx-vp9 -pix_fmt yuva420p -b:v 0 -crf 30 \
-      -auto-alt-ref 0 -g 62 -row-mt 1 -an hephaestus-idle-1x.webm
-    python -I -c "from PIL import Image; Image.open('OUT/2x/000.png').save('hephaestus-idle.webp', quality=90, alpha_quality=100, method=6)"
+foot falls; the nameplate stands past the frame. build.sh runs it, with its pinned numpy
+and Pillow, and encodes the copies: compose.py KEYED/ OUT/
 
 The 1x copy is for a display at 1x, up to 125% of its size (idle.js): Chromium decodes VP9's
 alpha in software, so a quarter of the pixels is a quarter of that work.
@@ -28,13 +21,14 @@ import sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-SRC, DST = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 N, START = 62, 32  # loop length; eyes-open first frame
 # The crop in the square take: the arm on the oar at the left to the anvil's edge at the right,
 # the top of the frame to its foot. Its aspect is every copy's (and kourai.json's "stand").
 X0, X1, Y0, Y1 = 20, 638, 0, 640
 W, H = X1 - X0, Y1 - Y0
 SIZES = {"2x": (564, 584), "1x": (282, 292)}
+# check_backdrop.py keeps its region clear of this filter's reach
+RESIZE = Image.LANCZOS
 # The ember and spark constants below are in the tall take's pixels (#730's framing); the square
 # take holds it at (236, 1) and 1 / 1.67 the scale (matched by template, score 0.97).
 OX, OY, TALL = 236 - X0, 1 - Y0, 1.67
@@ -135,17 +129,28 @@ clear = np.clip(xx / EDGE_FADE["left"], 0, 1) * np.clip(
     (W - 1 - xx) / EDGE_FADE["right"], 0, 1
 )
 clear = clear * np.clip((H - 1 - yy) / EDGE_FADE["foot"], 0, 1) ** 1.4
-for name in SIZES:
-    (DST / name).mkdir(parents=True, exist_ok=True)
-for i in range(N):
-    src = (
-        Image.open(SRC / f"{(START + i) % N + 1:03d}.png")
-        .convert("RGBA")
-        .crop((X0, Y0, X1, Y1))
-    )
-    frame = np.asarray(Image.alpha_composite(src, ember_layer(i))).astype(np.float32)
-    frame[..., 3] *= clear
-    frame = Image.fromarray(frame.round().astype(np.uint8), "RGBA")
-    for name, size in SIZES.items():
-        frame.resize(size, Image.LANCZOS).save(DST / name / f"{i:03d}.png")
-print("ok", N, "frames", SIZES)
+
+
+def main(src_dir, dst):
+    if (n := len(list(src_dir.glob("*.png")))) != N:
+        raise SystemExit(f"{src_dir}: {n} frames, the loop is {N}")
+    for name in SIZES:
+        (dst / name).mkdir(parents=True, exist_ok=True)
+    for i in range(N):
+        src = (
+            Image.open(src_dir / f"{(START + i) % N + 1:03d}.png")
+            .convert("RGBA")
+            .crop((X0, Y0, X1, Y1))
+        )
+        frame = np.asarray(Image.alpha_composite(src, ember_layer(i))).astype(
+            np.float32
+        )
+        frame[..., 3] *= clear
+        frame = Image.fromarray(frame.round().astype(np.uint8), "RGBA")
+        for name, size in SIZES.items():
+            frame.resize(size, RESIZE).save(dst / name / f"{i:03d}.png")
+    print("ok", N, "frames", SIZES)
+
+
+if __name__ == "__main__":
+    main(pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]))
