@@ -24,7 +24,7 @@ socket2 = "0.6"
 jiff = "1.0"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }
+windows-sys = { version = "0.101", features = ["Win32_Networking_WinSock"] }
 
 # The bounded read opens with O_NOFOLLOW | O_NONBLOCK.
 [target.'cfg(unix)'.dependencies]
