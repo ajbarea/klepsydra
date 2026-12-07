@@ -38,12 +38,12 @@ from key import backdrop  # noqa: E402
 FACES = HERE.parents[1] / "src/fleet/faces/kourai"
 STILL = HERE / "backdrop-still.png"
 WALL_CSS = HERE.parents[1] / "src/fleet/wall.css"
-# Levels of 255. Encoding noise and the take's own grain (within key.NEAR) move a backdrop
-# pixel's 5 px average by up to about 12 and offset its median from the glow by up to about 13;
-# a dropped key shows the grey, 45 to 60 off the glow.
+# Levels of 255. Encoding noise moves a backdrop pixel's 5 px average by up to about 10; its
+# median keeps the take's own grain (up to key.NEAR, 10) plus encoding noise, up to about 16
+# off the glow. A dropped key shows the grey, 45 to 60 off it.
 FLASH = 20.0  # the most a backdrop patch may stray from its own median in any frame
 PATCH = 5  # px: the square that averages encoder noise away
-PLATE_OFF = 18.0  # the portrait's backdrop stays this close to the slate glow
+PLATE_OFF = 22.0  # the portrait's backdrop stays this close to the slate glow
 ALPHA_MAX = 12.0  # the card's backdrop stays this close to clear
 SHOWS = 4.0  # alpha: fainter shows nothing, whatever colour the encoder left under it
 EMBER_BLEED = 2  # px: how far VP9's chroma smears an ember past where compose drew it
@@ -61,36 +61,47 @@ LOOPS = {
 }
 
 
+# each loop's first frame, shown before it plays and instead of it (WebKit, slim cards)
+POSTERS = {
+    "hephaestus-idle-full.webp": None,
+    "hephaestus-idle.webp": compose.SIZES["2x"],
+}
+
+
 def card_backgrounds(css=WALL_CSS):
     """Every colour a card's figure can stand over (card, quiet card, wall; dark and light)."""
     found = re.findall(
         r"--(?:card-bg|card-quiet|wall-bg):\s*#([0-9a-fA-F]{6})", css.read_text()
     )
-    if len(found) < 2:
-        raise SystemExit(
-            f"{css}: found {len(found)} card backgrounds, want both themes"
-        )
-    return np.array(
+    rgb = np.array(
         [[int(h[i : i + 2], 16) for i in (0, 2, 4)] for h in found], np.float32
     )
+    dark = found and (rgb.max(-1) < 64).any()
+    light = found and (rgb.min(-1) > 192).any()
+    if not (dark and light):
+        raise SystemExit(
+            f"{css}: want a dark and a light card background, found {found}"
+        )
+    return rgb
+
+
+def ffmpeg(cmd, **kw):
+    """Run ffprobe or ffmpeg; on failure, stop with its own message."""
+    try:
+        return subprocess.run(cmd, capture_output=True, check=True, **kw).stdout
+    except subprocess.CalledProcessError as e:
+        err = e.stderr.decode() if isinstance(e.stderr, bytes) else e.stderr
+        raise SystemExit(f"{cmd[0]} failed: {err.strip()}") from None
 
 
 def decode(path):
     """All frames as float RGBA (N, H, W, 4); VP9's alpha needs the libvpx decoder."""
-    w, h = (
-        int(v)
-        for v in subprocess.run(
-            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-             "stream=width,height", "-of", "csv=p=0", str(path)],
-            capture_output=True, text=True, check=True,
-        ).stdout.strip().split(",")
-    )  # fmt: skip
+    probe = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+             "stream=width,height", "-of", "csv=p=0", str(path)]  # fmt: skip
+    w, h = (int(v) for v in ffmpeg(probe, text=True).strip().split(","))
     dec = ["-c:v", "libvpx-vp9"] if path.suffix == ".webm" else []
-    raw = subprocess.run(
-        ["ffmpeg", "-v", "error", *dec, "-i", str(path), "-f", "rawvideo",
-         "-pix_fmt", "rgba", "-"],
-        capture_output=True, check=True,
-    ).stdout  # fmt: skip
+    raw = ffmpeg(["ffmpeg", "-v", "error", *dec, "-i", str(path), "-f", "rawvideo",
+                  "-pix_fmt", "rgba", "-"])  # fmt: skip
     return np.frombuffer(raw, np.uint8).reshape(-1, h, w, 4).astype(np.float32)
 
 
@@ -154,10 +165,13 @@ def floors(name, reg, size, least, least_forearm):
     return errs
 
 
-def measure(name, frames, reg, backs=None, embers=None):
+def measure(name, frames, reg, backs=None, embers=None, n=None):
     """The failures for frames (N, H, W, 4) over the backdrop region reg (H, W). A cut-out copy
     (backs: the colours it may stand over) is judged over each of them, leaving out the visible
-    pixels inside embers (N, H, W), where compose drew one in that frame."""
+    pixels inside embers (N, H, W), where compose drew one in that frame. n: the frames the loop
+    must have."""
+    if n is not None and len(frames) != n:
+        return [f"{name}: {len(frames)} frames, compose.py's loop is {n}"]
     if frames.shape[1:3] != reg.shape:
         h, w = reg.shape
         return [f"{name}: {frames.shape[2]}x{frames.shape[1]}, want {w}x{h}"]
@@ -212,6 +226,23 @@ def measure(name, frames, reg, backs=None, embers=None):
     return errs
 
 
+def poster(name, img, reg, embers=None):
+    """The failures for a poster (H, W, 4): the portrait's backdrop on the slate glow, the
+    card's clear outside compose's first-frame embers."""
+    if img.shape[:2] != reg.shape:
+        h, w = reg.shape
+        return [f"{name}: {img.shape[1]}x{img.shape[0]}, want {w}x{h}"]
+    if embers is not None:
+        off, what, lim = np.where(embers, 0, img[..., 3]), "not clear (alpha", ALPHA_MAX
+    else:
+        off = np.abs(img[..., :3] - backdrop(*reg.shape)).max(-1)
+        what, lim = "off the slate (by", PLATE_OFF
+    off = np.where(reg, off, 0)
+    bad = int((off > lim).sum())
+    print(f"{'FAIL' if bad else 'ok  '} {name}: offset max {off.max():.1f}")
+    return [f"{name}: {bad} backdrop px {what} up to {off.max():.0f})"] if bad else []
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument(
@@ -226,13 +257,14 @@ def main(argv=None):
         reg = region(still, size)
         errs += floors(name, reg, size, least, least_forearm)
         frames = decode(args.faces / name)
-        if len(frames) != compose.N:
-            errs.append(
-                f"{name}: {len(frames)} frames, compose.py's loop is {compose.N}"
-            )
-            continue
-        embers = ember_masks(size, len(frames)) if size else None
-        errs += measure(name, frames, reg, backs if size else None, embers)
+        embers = ember_masks(size, compose.N) if size else None
+        errs += measure(name, frames, reg, backs if size else None, embers, compose.N)
+    for name, size in POSTERS.items():
+        img = np.asarray(Image.open(args.faces / name).convert("RGBA")).astype(
+            np.float32
+        )
+        embers = ember_masks(size, compose.N)[0] if size else None
+        errs += poster(name, img, region(still, size), embers)
     for e in errs:
         print("  ", e)
     return 1 if errs else 0

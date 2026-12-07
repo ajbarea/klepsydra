@@ -103,10 +103,10 @@ def passes(e):
     return not e
 
 
-def one_background():
-    """card_backgrounds refuses a wall.css that gives only one theme's card colour."""
+def refused_css(text):
+    """card_backgrounds refuses this wall.css."""
     with tempfile.NamedTemporaryFile("w", suffix=".css", delete=False) as f:
-        f.write(":root { --card-bg: #1c1a18; }")
+        f.write(text)
     try:
         cb.card_backgrounds(pathlib.Path(f.name))
         return False
@@ -150,11 +150,12 @@ cases = [
         shift(portrait(0), cb.FLASH - 1, ONE), False), passes),
     ("flash just over the limit", lambda: errs(
         shift(portrait(0), cb.FLASH + 1, ONE), False), fails_with("stray")),
-    # the patch sits off the glow in all frames but one: the median, not the darkest frame
-    ("portrait just inside the glow", lambda: errs(
-        shift(portrait(0), cb.PLATE_OFF - 1, slice(1, None)), False), passes),
-    ("portrait just off the glow", lambda: errs(
-        shift(portrait(0), cb.PLATE_OFF + 1, slice(1, None)), False),
+    # the patch sits off the glow, one frame 15 nearer it (under the flash limit): judged by
+    # the median, not the nearest frame
+    ("portrait just inside the glow", lambda: errs(shift(
+        shift(portrait(0), cb.PLATE_OFF - 1, ALL), -15, ONE), False), passes),
+    ("portrait just off the glow", lambda: errs(shift(
+        shift(portrait(0), cb.PLATE_OFF + 1, ALL), -15, ONE), False),
      fails_with("off the slate")),
     ("card just inside clear", lambda: errs(
         paint(card(), (BG, BG, BG, cb.ALPHA_MAX - 1), ALL), True), passes),
@@ -184,7 +185,12 @@ cases = [
      fails_with("no backdrop")),
     ("wall.css gives dark and light card backgrounds",
      lambda: [BACKS.min() < 40, BACKS.max() > 230, len(BACKS) >= 2], all),
-    ("a wall.css with one card background is refused", one_background, bool),
+    ("a wall.css with one card background is refused",
+     lambda: refused_css(":root { --card-bg: #1c1a18; }"), bool),
+    ("a wall.css with only dark card backgrounds is refused", lambda: refused_css(
+        ":root { --card-bg: #1c1a18; --wall-bg: #12100e; --card-quiet: #161412; }"), bool),
+    ("a loop with a frame too few", lambda: cb.measure("t", portrait(), REG, n=N + 1),
+     fails_with("frames")),
 ]  # fmt: skip
 for rgba in EMBERS:
     for frames, when in ((HALF, "half"), (ALL, "every"), (ONE, "one")):
@@ -259,7 +265,78 @@ def compose_embers():
     ]
 
 
+def compose_short_take():
+    """compose.py refuses a take that is not its loop's length."""
+    from PIL import Image
+
+    with tempfile.TemporaryDirectory() as d:
+        src = pathlib.Path(d) / "keyed"
+        src.mkdir()
+        for i in range(3):
+            Image.new("RGBA", (640, 640)).save(src / f"{i + 1:03d}.png")
+        try:
+            compose.main(src, pathlib.Path(d) / "card")
+            return False
+        except SystemExit:
+            return True
+
+
+REAL = {}  # compose's real ember masks on the 1x card, made once
+BLEED = 2  # px: VP9's chroma smear past a drawn ember, measured on the 2x and 1x cards
+
+
+def real_embers(paint_ring):
+    """compose's own layer through ember_masks, on the 1x card in the burst's frame: its embers
+    painted where it drew them pass; a faint ghost ring just past the encoder's bleed fails.
+    Measured around the burst only, which keeps the case quick."""
+    from scipy import ndimage
+
+    size, t = compose.SIZES["1x"], compose.BURST + 2
+    if not REAL:
+        REAL["masks"] = cb.ember_masks(size, compose.N)
+    drawn_t = (
+        cb.to_card(np.asarray(compose.ember_layer(t).getchannel("A")) > 0, size) > 0
+    )
+    away = ndimage.distance_transform_cdt(~drawn_t, metric="chessboard")
+    f = np.zeros((compose.N, size[1], size[0], 4), np.float32)
+    f[t][drawn_t] = EMBER
+    if paint_ring:  # BLEED, not cb.EMBER_BLEED: a wider excusal must fail this case
+        f[t][(away > BLEED) & (away <= BLEED + 4)] = GHOST
+    reg = away <= BLEED + 12
+    return cb.measure("t", f, reg, BACKS, REAL["masks"], compose.N)
+
+
+def poster_case(card, patch):
+    """A poster with `patch` painted in its backdrop."""
+    reg = np.zeros((H, W), bool)
+    reg[4:36, 4:44] = True
+    if card:
+        img = np.zeros((H, W, 4), np.float32)
+    else:
+        img = np.concatenate([backdrop(H, W), np.full((H, W, 1), 255.0)], -1)
+    if patch:
+        img[PATCH] = patch
+    embers = np.zeros((H, W), bool)
+    if card and patch == EMBER:
+        embers[PATCH] = True
+    return cb.poster("t", img, reg, embers if card else None)
+
+
 cases += [
+    ("compose refuses a take of the wrong length", compose_short_take, bool),
+    ("compose's own embers, painted where it drew them, pass", lambda: real_embers(False),
+     passes),
+    ("a faint ghost just past the embers' bleed fails", lambda: real_embers(True),
+     fails_with("stray")),
+    ("a clean portrait poster", lambda: poster_case(False, None), passes),
+    ("a portrait poster with a grey patch", lambda: poster_case(False, GREY),
+     fails_with("off the slate")),
+    ("a clean card poster", lambda: poster_case(True, None), passes),
+    ("a card poster with a faint grey patch", lambda: poster_case(True, GHOST),
+     fails_with("not clear")),
+    ("a card poster's ember where compose drew one", lambda: poster_case(True, EMBER), passes),
+    ("a poster of the wrong size", lambda: cb.poster("t", np.zeros((H, W + 1, 4)), REG),
+     fails_with("want")),
     ("a region one under its floor", lambda: floor_case(5000, 100), fails_with("backdrop px")),
     ("a region one under its forearm floor", lambda: floor_case(5000, 100),
      fails_with("forearm")),

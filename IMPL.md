@@ -1,17 +1,16 @@
 # IMPL: klepsydra main
 
 ## In flight: #783 Heph's backdrop keyed once (branch fix/heph-backdrop-783, PR #800)
-- Done: key.py keys the grey backdrop once from all 62 frames and exits 1 when a frame step
-  moves a pixel's key past 0.15 x the take's change + 0.5. `scripts/idle/build.sh TAKE.mp4`
-  builds in a temp dir, must reproduce backdrop-take.sha256, backdrop-still.png and
-  backdrop-keyed.png exactly (IDLE_RATCHET=reset to move them), runs check_backdrop.py, then
-  copies. The check: 5 px flash vs each pixel's median, offset, card over every wall.css
-  background, embers excused only where compose drew one, per-copy floors. CI job
-  `idle-loops`: test_key.py, test_check_backdrop.py (64 cases), test_mutants.py (32 mutants
-  of the check and key, each must turn a test red), then the check.
-- Reviews r1-r3 fixed. Next: review r4, merge, Windows rebuild + live AFTER (BEFORE in
-  fleet-briefing shots/2026-12-07/klepsydra-783-heph-backdrop/; scratch live.py + phonewall.sh
-  flip prefs.json phone_wall for the 8318 server, then restore).
+- Done: key.py keys the grey backdrop once from all 62 frames, exits 1 when a frame step moves
+  a pixel's key past 0.15 x the take's change + 0.1; the rim lights only the figure.
+  `scripts/idle/build.sh TAKE.mp4`: one bit-exact decode, key, ratchet.py (take hash, still
+  mask, keyed counts must match the backdrop-* baselines; IDLE_RATCHET=take|reset), compose,
+  encode in a temp dir, check_backdrop.py (loops + posters), then copy.
+- CI job `idle-loops`: test_key, test_check_backdrop, test_ratchet, test_mutants (every guard
+  found in the scripts' syntax tree needs a mutant; ~50 mutants), then the check.
+- Reviews r1-r4 fixed. Next: review r5 (last within the ceiling), merge, Windows rebuild +
+  live AFTER (BEFORE in fleet-briefing shots/2026-12-07/klepsydra-783-heph-backdrop/; scratch
+  live.py + phonewall.sh flip prefs.json phone_wall for the 8318 server, then restore).
 - Source: heph-idle-take1-square.mp4 (fleet-briefing review/heph-idle-vids/loops, sha 05875c7c).
 
 ## Last landed (12-05)

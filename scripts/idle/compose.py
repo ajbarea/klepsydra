@@ -7,9 +7,8 @@ top and left edges, never cut by them (.claude/skill-context.md, ## design). Its
 an eyes-open frame. Embers rise from the anvil and one spark burst leaps off the hammer, all
 periodic in the loop's 62 frames so the loop stays seamless. The frame's right edge (the anvil)
 and its foot (his knees and the forge) fade out, so no straight cut shows wherever the card's
-foot falls; the nameplate stands past the frame. build.sh runs it and encodes the copies:
-
-    uv run --no-project --with numpy --with pillow python -I compose.py KEYED/ OUT/
+foot falls; the nameplate stands past the frame. build.sh runs it, with its pinned numpy
+and Pillow, and encodes the copies: compose.py KEYED/ OUT/
 
 The 1x copy is for a display at 1x, up to 125% of its size (idle.js): Chromium decodes VP9's
 alpha in software, so a quarter of the pixels is a quarter of that work.

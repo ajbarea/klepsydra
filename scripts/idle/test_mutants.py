@@ -2,14 +2,19 @@
 # requires-python = ">=3.10"
 # dependencies = ["numpy==2.5.5", "pillow==13.0.0", "scipy==1.18.1"]
 # ///
-"""Every guard in check_backdrop.py and key.py can fail: each mutant below breaks one guard in a
-copy of the scripts, and the test that covers it must then go red (klepsydra#783). A guard added
-without a mutant here, or a mutant its test lets through, fails this file.
+"""Every guard in the idle-loop scripts can fail (klepsydra#783). Each mutant below breaks one
+thing in a copy of the scripts, and the test that covers it must then report a failed case (a
+crash counts only for a guard whose job is to turn one into a named refusal). Every guard,
+found in the scripts' syntax tree (an if that leads to an error, a returned list or an exit,
+or a returned ternary that gives a list of failures), must be named by a mutant here, so a guard added without one fails
+this file.
 
     uv run scripts/idle/test_mutants.py
 """
 
+import ast
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -17,46 +22,65 @@ import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 CSS = HERE.parents[1] / "src/fleet/wall.css"
-CHECK, KEY = "test_check_backdrop.py", "test_key.py"
+SCRIPTS = ("check_backdrop.py", "key.py", "compose.py", "ratchet.py")
+CHECK, KEY, RATCHET = "test_check_backdrop.py", "test_key.py", "test_ratchet.py"
 
-# (file, original text, mutant text, the test that must go red)
+# A guard that turns a crash into a named refusal fails, when broken, by the crash itself.
+CRASH_OK = True
+# (file, original text, mutant text, the test that must report a failed case[, CRASH_OK])
 MUTANTS = [
+    # check_backdrop.py: the measure
     ("check_backdrop.py", "over = flash > FLASH", "over = flash > FLASH * 3", CHECK),
     ("check_backdrop.py", "    if over.any():", "    if False:", CHECK),
     ("check_backdrop.py", "    if (off > lim).any():", "    if False:", CHECK),
-    ("check_backdrop.py", '"not clear (alpha", ALPHA_MAX', '"not clear (alpha", 999', CHECK),
-    ("check_backdrop.py", '"off the slate (by", PLATE_OFF', '"off the slate (by", 999', CHECK),
+    ("check_backdrop.py", "ALPHA_MAX = 12.0", "ALPHA_MAX = 999.0", CHECK),
+    ("check_backdrop.py", "PLATE_OFF = 22.0", "PLATE_OFF = 999.0", CHECK),
     ("check_backdrop.py", "med = np.nanmedian(shown, axis=0)", "med = np.nanmin(shown, axis=0)",
      CHECK),
     ("check_backdrop.py", "np.nanmedian(np.where(ember, np.nan, alpha), axis=0)",
      "np.nanmin(np.where(ember, np.nan, alpha), axis=0)", CHECK),
     ("check_backdrop.py", "np.abs(shown - med).max(-1)", "np.abs(shown - med).mean(-1)", CHECK),
-    ("check_backdrop.py", "ember = embers[:, reg] & (alpha >= SHOWS)", "ember = embers[:, reg]",
-     CHECK),
-    ("check_backdrop.py", "ember = embers[:, reg] & (alpha >= SHOWS)",
-     "ember = np.ones_like(embers[:, reg])", CHECK),
     ("check_backdrop.py", "valid[:, reg] = ~ember", "valid[:, reg] = True", CHECK),
     ("check_backdrop.py", "for back in backs if card else", "for back in backs[:1] if card else",
      CHECK),
-    ("check_backdrop.py", "    if frames.shape[1:3] != reg.shape:", "    if False:", CHECK),
-    ("check_backdrop.py", "    if not reg.any():", "    if False:", CHECK),
+    ("check_backdrop.py", "flash = np.where(valid > 0, box / np.maximum(share, 1e-9), 0)",
+     "flash = np.where(valid > 0, box, 0)", CHECK),
+    ("check_backdrop.py", 'box = ndimage.uniform_filter(grid, size=(1, PATCH, PATCH), mode="constant")',
+     "box = grid", CHECK),
+    # check_backdrop.py: its guards
+    ("check_backdrop.py", "    if n is not None and len(frames) != n:", "    if False:", CHECK),
+    ("check_backdrop.py", "    if frames.shape[1:3] != reg.shape:", "    if False:", CHECK, CRASH_OK),
+    ("check_backdrop.py", "    if not reg.any():", "    if False:", CHECK, CRASH_OK),
     ("check_backdrop.py", "    if total < least:", "    if False:", CHECK),
     ("check_backdrop.py", "    if by_arm < least_forearm:", "    if False:", CHECK),
-    ("check_backdrop.py", "    if len(found) < 2:", "    if False:", CHECK),
+    ("check_backdrop.py", "    if not (dark and light):", "    if False:", CHECK),
+    ("check_backdrop.py", "light = found and (rgb.min(-1) > 192).any()", "light = True", CHECK),
+    ("check_backdrop.py", "    if img.shape[:2] != reg.shape:", "    if False:", CHECK, CRASH_OK),
+    ("check_backdrop.py", "bad = int((off > lim).sum())", "bad = 0", CHECK),
+    ("check_backdrop.py", "np.where(embers, 0, img[..., 3])", "np.zeros_like(img[..., 3])",
+     CHECK),
+    # check_backdrop.py: the regions and embers
     ("check_backdrop.py", "reach = math.ceil(LANCZOS_A * max(w / size[0], h / size[1]))",
      "reach = 1", CHECK),
     ("check_backdrop.py", "np.ones((3, 3)), iterations=reach", "None, iterations=reach", CHECK),
     ("check_backdrop.py", "return to_card(crop, size) >= 1 - 1e-6",
      "return to_card(crop, size) > 0", CHECK),
-    ("check_backdrop.py", "flash = np.where(valid > 0, box / np.maximum(share, 1e-9), 0)",
-     "flash = np.where(valid > 0, box, 0)", CHECK),
-    ("check_backdrop.py", 'box = ndimage.uniform_filter(grid, size=(1, PATCH, PATCH), mode="constant")',
-     "box = grid * share", CHECK),
+    ("check_backdrop.py", "ember = embers[:, reg] & (alpha >= SHOWS)", "ember = embers[:, reg]",
+     CHECK),
+    ("check_backdrop.py", "ember = embers[:, reg] & (alpha >= SHOWS)",
+     "ember = np.ones_like(embers[:, reg])", CHECK),
+    ("check_backdrop.py", "EMBER_BLEED = 2", "EMBER_BLEED = 40", CHECK),
+    ("check_backdrop.py", "grow = np.ones((1, 3, 3), bool)", "grow = np.ones((1, 15, 15), bool)",
+     CHECK),
     ("check_backdrop.py", "for i in range(n)", "for i in range(1)", CHECK),
+    # compose.py
+    ("compose.py", "    if (n := len(list(src_dir.glob(\"*.png\")))) != N:", "    if False:", CHECK, CRASH_OK),
+    # key.py
     ("key.py", "return np.abs(g1 - g0) > STEP * d_raw + SLACK",
      "return np.abs(g1 - g0) < STEP * d_raw + SLACK", KEY),
-    ("key.py", "STEP, SLACK = 0.15, 0.5", "STEP, SLACK = 0.15, 2", KEY),
-    ("key.py", "STEP, SLACK = 0.15, 0.5", "STEP, SLACK = 0.1, 0.5", KEY),
+    ("key.py", "STEP, SLACK = 0.15, 0.1", "STEP, SLACK = 0.15, 2", KEY),
+    ("key.py", "STEP, SLACK = 0.15, 0.1", "STEP, SLACK = 0.15, 0.25", KEY),
+    ("key.py", "STEP, SLACK = 0.15, 0.1", "STEP, SLACK = 0.1, 0.1", KEY),
     ("key.py", "    jumps |= amplified(prev[0], first[0], prev[1], first[1])", "    pass", KEY),
     ("key.py", "            jumps |= amplified(prev[0], im8, prev[1], g)", "            pass", KEY),
     ("key.py", "    return steps", "    return 0", KEY),
@@ -65,7 +89,56 @@ MUTANTS = [
     ("key.py", "gz = near * ramp(30 - sat, 0, 20)", "gz = near * (sat < 20)", KEY),
     ("key.py", "mix = ramp(90 - sat, 0, 90) * ramp(70 - diff, 0, 60) * purp",
      "mix = ramp(90 - sat, 0, 90) * (diff < 40) * purp", KEY),
+    ("key.py", "(rimw * (1 - g))[..., None]", "rimw[..., None]", KEY),
+    # ratchet.py
+    ("ratchet.py", "    if mode == \"reset\":", "    if mode == \"never\":", RATCHET),
+    ("ratchet.py", "    if mode != \"take\":", "    if False:", RATCHET),
+    ("ratchet.py", "        if not old_take.exists():", "        if False:", RATCHET, CRASH_OK),
+    ("ratchet.py", "        elif old_take.read_text().split() != [digest]:", "        elif False:",
+     RATCHET),
+    ("ratchet.py", "        if not path.exists():", "        if False:", RATCHET, CRASH_OK),
+    ("ratchet.py", "        if old.shape != new.shape:", "        if False:", RATCHET, CRASH_OK),
+    ("ratchet.py", "        elif (new != old).any():", "        elif (new < old).any():", RATCHET),
+    ("ratchet.py", "        h.update(a.tobytes())", "        pass", RATCHET),
 ]  # fmt: skip
+CRASH = re.compile(r"\b\w+(Error|Exception|Exit)\(")
+
+
+def sinks(body):
+    """Whether a branch reports a failure: an error appended, a list returned, a raise, an exit."""
+    for node in body:
+        if isinstance(node, ast.Raise):
+            return True
+        if isinstance(node, ast.Return) and isinstance(
+            node.value, (ast.List, ast.ListComp)
+        ):
+            return True
+        for call in ast.walk(node):
+            if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute):
+                if (
+                    call.func.attr == "append"
+                    and getattr(call.func.value, "id", "") == "errs"
+                ):
+                    return True
+    return False
+
+
+def guards(path):
+    """Each guard's condition, as written."""
+    src = path.read_text()
+    found = []
+    for node in ast.walk(ast.parse(src)):
+        test = None
+        if isinstance(node, ast.If) and sinks(node.body):
+            test = node.test
+        elif isinstance(node, ast.Return) and isinstance(node.value, ast.IfExp):
+            if isinstance(
+                node.value.body, (ast.List, ast.ListComp)
+            ):  # a list of failures
+                test = node.value.test
+        if test is not None and "__name__" not in ast.unparse(test):
+            found.append(ast.get_source_segment(src, test))
+    return found
 
 
 def tree(tmp):
@@ -79,21 +152,33 @@ def tree(tmp):
     return idle
 
 
-def red(idle, test):
-    run = [sys.executable, "-I", str(idle / test)]
-    return (
-        subprocess.run(run, capture_output=True, text=True, timeout=300).returncode != 0
-    )
+def failed_cases(idle, test, crashes=False):
+    """The test's failed cases, other than crashes (the check's own 'FAIL t:' lines aside)."""
+    out = subprocess.run([sys.executable, "-I", str(idle / test)], capture_output=True,
+                         text=True, timeout=300)  # fmt: skip
+    lines = [
+        x
+        for x in out.stdout.splitlines()
+        if x.startswith("FAIL ") and " t:" not in x[:8]
+    ]
+    return out.returncode, [x for x in lines if crashes or not CRASH.search(x)]
 
 
 bad = 0
+for script in SCRIPTS:
+    named = [m[1] for m in MUTANTS if m[0] == script]
+    for cond in guards(HERE / script):
+        if not any(cond in old or old.strip() in cond for old in named):
+            bad += 1
+            print(f"FAIL {script}: no mutant for the guard `{cond}`")
 with tempfile.TemporaryDirectory() as d:
     idle = tree(pathlib.Path(d))
-    for test in (CHECK, KEY):
-        if red(idle, test):
+    for test in (CHECK, KEY, RATCHET):
+        code, failed = failed_cases(idle, test)
+        if code or failed:
             bad += 1
-            print("FAIL unmutated:", test, "is red")
-    for path, old, new, test in MUTANTS:
+            print("FAIL unmutated:", test, "is red", failed[:3])
+    for path, old, new, test, *crash_ok in MUTANTS:
         src = (idle / path).read_text()
         if src.count(old) != 1:
             bad += 1
@@ -101,9 +186,10 @@ with tempfile.TemporaryDirectory() as d:
             continue
         (idle / path).write_text(src.replace(old, new))
         try:
-            killed = red(idle, test)
+            code, failed = failed_cases(idle, test, crashes=bool(crash_ok))
         finally:
             (idle / path).write_text(src)
+        killed = code != 0 and bool(failed)
         bad += not killed
         print(
             "ok  " if killed else "FAIL survived:",

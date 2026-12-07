@@ -14,7 +14,8 @@ purple unmixes the grey it lets through. Two outputs per frame:
 
 Written once: STILL, white where the backdrop shows bare in every frame, eroded off the figure
 (check_backdrop.py measures the shipped loops there), and COUNT, how many frames each pixel is
-keyed whole (build.sh refuses a key that keys any pixel in fewer frames than the last build).
+keyed whole. build.sh refuses a rebuild whose STILL or COUNT differs at all from the last one
+(ratchet.py).
 
 Exits 1 on #783's flicker, a hard per-frame decision: a step between frames that moves a
 pixel's key far more than it moves the take.
@@ -40,8 +41,8 @@ STILL_ERODE = 3  # the check's region keeps this far off the figure and the smok
 ROW = 0.7  # enclosed pockets lie above this share of the height; below, the anvil's flat greys
 KEYED = 0.9  # a pixel keyed at least this much is keyed whole
 # a step may move a pixel's key by at most STEP per level the take moves, plus SLACK; the
-# matte moves at most about 0.13 per level, a hard decision by 1 for a level or two
-STEP, SLACK = 0.15, 0.5
+# matte moves at most about 0.13 per level (0 left over on the take), a hard decision by 1
+STEP, SLACK = 0.15, 0.1
 
 
 def ramp(x, lo, hi):
@@ -132,8 +133,10 @@ def rim(back):
 
 
 def light(im, g, plate, rimw):
+    """The slate glow where the key shows the backdrop, the cool rim only on the figure itself:
+    a band pixel bare in a frame takes no rim there."""
     out = im + g[..., None] * (plate - BG)
-    return out + rimw[..., None] * (RIM - out) * 0.6
+    return out + (rimw * (1 - g))[..., None] * (RIM - out) * 0.6
 
 
 def cut(im, g, lit):

@@ -61,13 +61,23 @@ def amplified_cases():
     g_ok, g_jump, g_far = g0.copy(), g0.copy(), g0.copy()
     g_ok[0, 0] = 0.25  # within 0.15 x 2 + 0.5
     g_jump[0, 0] = 1.0  # a hard flip
-    g_far[1, 1] = 0.6  # a flip where the take did not move at all
+    g_far[1, 1] = 0.2  # a fifth of a flip where the take did not move at all
     return [
         not key.amplified(a, b, g0, g_ok).any(),
         bool(key.amplified(a, b, g0, g_jump)[0, 0]),
         int(key.amplified(a, b, g0, g_jump).sum()) == 1,
         bool(key.amplified(a, b, g0, g_far)[1, 1]),
     ]
+
+
+def rim_on_figure_only():
+    """light() gives the cool rim to the figure, none to a pixel the key shows as backdrop."""
+    im = np.full((1, 2, 3), key.BG, np.float32)
+    g = np.array([[1.0, 0.0]], np.float32)
+    plate = np.full((1, 2, 3), 100, np.float32)
+    rimw = np.ones((1, 2), np.float32)
+    out = key.light(im, g, plate, rimw)
+    return [np.allclose(out[0, 0], plate[0, 0]), not np.allclose(out[0, 1], im[0, 1])]
 
 
 def loop(tmp, strips, hard):
@@ -110,6 +120,7 @@ def run_all(tmp):
         ("the fringe samples reach the smoke's unmixing", fringe_reached, all),
         ("amplified() passes what the take explains, flags what it does not",
          amplified_cases, all),
+        ("the rim lights the figure, not the backdrop", rim_on_figure_only, all),
         ("smooth matte, drifting strip: no jump",
          lambda: loop(tmp / "a", DRIFT, False), lambda n: n == 0),
         ("hard matte, drifting strip: jumps", lambda: loop(tmp / "b", DRIFT, True),
