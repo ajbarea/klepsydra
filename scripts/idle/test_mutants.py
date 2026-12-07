@@ -119,6 +119,7 @@ MUTANTS = [
     ("ratchet.py", "    return 1 if errs else 0", "    return 0", RATCHET),
 ]  # fmt: skip
 CRASH = re.compile(r"\b\w+(Error|Exception|Exit)\(")
+OWN = re.compile(r"FAIL (t: |\d+ frames; )")
 
 
 def sinks(body):
@@ -173,13 +174,12 @@ def tree(tmp):
 
 
 def failed_cases(idle, test, crashes=False):
-    """The test's failed cases, other than crashes (the check's own 'FAIL t:' lines aside)."""
+    """The test's failed cases, crashes left out unless counted; the scripts' own report lines
+    (the check's 'FAIL t: ...', key.py's 'FAIL 8 frames; ...') are not cases."""
     out = subprocess.run([sys.executable, "-I", str(idle / test)], capture_output=True,
                          text=True, timeout=300)  # fmt: skip
     lines = [
-        x
-        for x in out.stdout.splitlines()
-        if x.startswith("FAIL ") and " t:" not in x[:8]
+        x for x in out.stdout.splitlines() if x.startswith("FAIL ") and not OWN.match(x)
     ]
     return out.returncode, [x for x in lines if crashes or not CRASH.search(x)]
 

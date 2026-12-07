@@ -190,7 +190,7 @@ def main(src, lit_dir, keyed_dir, still_png, count_png):
     Image.fromarray(keyed, "L").save(count_png, optimize=True)
     steps = int(jumps.sum())
     print(
-        f"ok {len(files)} frames; backdrop {back.mean():.1%}, still {still.mean():.1%};"
+        f"{'FAIL' if steps else 'ok'} {len(files)} frames; backdrop {back.mean():.1%}, still {still.mean():.1%};"
         f" {steps} px whose key jumps past the take"
     )
     return steps
