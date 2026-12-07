@@ -42,6 +42,7 @@ PATCH = 5  # px: the square that averages encoder noise away
 PLATE_OFF = 18.0  # the portrait's backdrop stays this close to the slate glow
 ALPHA_MAX = 12.0  # the card's backdrop stays this close to clear
 WARM = 12.0  # red over blue past this, with green between, is an ember or a spark
+SHOWS = 4.0  # alpha: fainter shows nothing, whatever colour the encoder left under it
 # x0, y0, x1, y1 in the square take: the patch #783 names
 FOREARM = (340, 220, 640, 480)
 FOREARM_MIN = 2000  # backdrop pixels the region must hold there
@@ -110,7 +111,7 @@ def measure(name, frames, reg, card):
     alpha = frames[..., 3]
     if card:
         r, g, b = frames[..., 0], frames[..., 1], frames[..., 2]
-        ember = (r >= g) & (g >= b) & (r - b > WARM)
+        ember = (alpha >= SHOWS) & (r >= g) & (g >= b) & (r - b > WARM)
         shown = np.where(ember[..., None], np.nan, shown)
         alpha = np.where(ember, np.nan, alpha)
     with warnings.catch_warnings():
