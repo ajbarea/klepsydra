@@ -1,14 +1,17 @@
 # IMPL: klepsydra main
 
-## In flight: #783 Heph's backdrop keyed once (branch fix/heph-backdrop-783)
-- Done: key.py keys the grey backdrop once from all 62 frames (static region by majority +
-  enclosed pockets, median flatness), continuous difference matte inside; writes LIT, KEYED and
-  `backdrop-still.png`. `scripts/idle/build.sh TAKE.mp4` rebuilds all six files and runs
-  `check_backdrop.py` (CI job `idle-loops`, in the gate). Main's portrait fails it (927 px, up
-  to 44 levels); the rebuild passes (max 7.4 portrait, 3.0 card).
+## In flight: #783 Heph's backdrop keyed once (branch fix/heph-backdrop-783, PR #800)
+- Done: key.py keys the grey backdrop once from all 62 frames (majority-near region, enclosed
+  flat pockets, continuous matte inside) and exits 1 if a pixel bare in two frames is slate in
+  one and grey in the other. `scripts/idle/build.sh TAKE.mp4` rebuilds all six files, refuses a
+  still mask that shrinks, runs `check_backdrop.py` (5 px flash + offset vs median, warm embers
+  excused; CI job `idle-loops` in the gate, with `test_check_backdrop.py`, 23 mutants killed).
+  Main fails it on every copy; the rebuild passes (flash max 9.0 portrait, 5.0 card).
+- Review round 1 fixed (CI red in fleet brief shard, pocket at 0.63h, short flashes, hot
+  embers, Lanczos reach, mutants, crf 30 portrait, compose main(), pins, memory 1 GB -> 216 MB).
 - Source: heph-idle-take1-square.mp4 (fleet-briefing review/heph-idle-vids/loops, sha 05875c7c).
-- Next: elenchus review, merge, Windows rebuild + live check at 1920, BEFORE|AFTER in
-  fleet-briefing shots/2026-12-07/.
+- Next: review round 2, merge, Windows rebuild + live AFTER at 1920 (BEFORE is in
+  fleet-briefing shots/2026-12-07/klepsydra-783-heph-backdrop/; scratch live.py + phonewall.sh).
 
 ## Last landed (12-05)
 - #388 fourth slice + cast (#790, 65031ec): every Kourai character stands whole over its card
