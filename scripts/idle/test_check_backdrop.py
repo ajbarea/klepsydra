@@ -53,9 +53,9 @@ def shift(f, by, frames):
 
 GREY = (BG, BG, BG, 255)
 # compose.py's ember core (255, 150 + 90 hot, 40 + 120 hot^2) at hot 0 and 1, its glow, one
-# dimmed by low alpha, and a spark core after VP9's chroma loss
+# dimmed by low alpha, and spark cores after VP9's chroma loss (measured in the 2x card)
 EMBERS = [(255, 150, 40, 200), (255, 240, 160, 230), (255, 130, 30, 60), (34, 15, 3, 11),
-          (244, 230, 201, 94), (180, 95, 25, 60)]  # fmt: skip
+          (244, 230, 201, 94), (228, 232, 134, 216), (180, 95, 25, 60)]  # fmt: skip
 
 
 def salt(f):

@@ -9,10 +9,10 @@ key.py), each shipped copy must hold one colour for the whole loop: the slate gl
 portrait, nothing (alpha 0) in the card's cut-out copies. Per frame, each pixel's distance from
 its own median over the loop is averaged over a 5 px square, so a patch that flashes the wrong
 colour in even one frame stands out while encoder noise, scattered pixel by pixel, averages
-away. The card's embers and sparks are warm (red over green over blue) and rise across the
-backdrop on purpose, so a warm pixel is left out of that frame's measure; the grey and the
-slate never are. Also fails when the region misses the patch by the hammer forearm, so it
-cannot pass by measuring nothing.
+away. The card's embers and sparks are warm (red to yellow, blue the least) and rise across the
+backdrop on purpose, so a warm pixel is left out of that frame's measure; the grey and the slate
+never are. Also fails when the region misses the patch by the hammer forearm, so it cannot pass
+by measuring nothing.
 
     uv run scripts/idle/check_backdrop.py          (CI: pipx run uv run ...)
 """
@@ -41,7 +41,10 @@ FLASH = 20.0  # the most a backdrop patch may stray from its own median in any f
 PATCH = 5  # px: the square that averages encoder noise away
 PLATE_OFF = 18.0  # the portrait's backdrop stays this close to the slate glow
 ALPHA_MAX = 12.0  # the card's backdrop stays this close to clear
-WARM = 12.0  # red over blue past this, with green between, is an ember or a spark
+# An ember or a spark runs red to yellow: blue the least, red past blue by WARM, and red at
+# least YELLOW of green (VP9's chroma lifts a spark's green a little over its red).
+WARM = 12.0
+YELLOW = 0.85
 SHOWS = 4.0  # alpha: fainter shows nothing, whatever colour the encoder left under it
 # x0, y0, x1, y1 in the square take: the patch #783 names
 FOREARM = (340, 220, 640, 480)
@@ -111,7 +114,7 @@ def measure(name, frames, reg, card):
     alpha = frames[..., 3]
     if card:
         r, g, b = frames[..., 0], frames[..., 1], frames[..., 2]
-        ember = (alpha >= SHOWS) & (r >= g) & (g >= b) & (r - b > WARM)
+        ember = (alpha >= SHOWS) & (r >= YELLOW * g) & (g >= b) & (r - b > WARM)
         shown = np.where(ember[..., None], np.nan, shown)
         alpha = np.where(ember, np.nan, alpha)
     with warnings.catch_warnings():
