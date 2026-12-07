@@ -2,7 +2,7 @@
 
 The backdrop is static, so which pixels belong to it is decided once, from every frame
 (klepsydra#783): a pixel is backdrop when it is near the grey in most frames and joins the
-border, or fills an enclosed flat pocket (between arm, smoke and torso). Inside that
+border, or fills an enclosed flat pocket above the anvil (between arm, smoke and torso). Inside that
 one region, and in a thin band around it, each frame's alpha is a continuous difference matte
 against the known grey, so a pixel changes only as much as its own colour does; the smoke's
 purple unmixes the grey it lets through. Two outputs per frame:
@@ -12,12 +12,14 @@ purple unmixes the grey it lets through. Two outputs per frame:
 - KEYED: the figure cut out (RGBA), its colour from LIT where opaque and un-mixed from the grey
   along the edge, so hair and smoke keep no grey fringe; compose.py builds the card from it.
 
-STILL (written once): white where the backdrop shows bare in every frame, eroded off the
-figure; check_backdrop.py measures the shipped loops there. Exits 1 when a pixel bare in two
-frames is keyed whole in one and left mostly grey in the other: #783's flicker.
+Written once: STILL, white where the backdrop shows bare in every frame, eroded off the figure
+(check_backdrop.py measures the shipped loops there), and COUNT, how many frames each pixel is
+keyed whole (build.sh refuses a key that keys any pixel in fewer frames than the last build).
 
-    ffmpeg -i heph-idle-take1-square.mp4 RAW/%03d.png
-    uv run --no-project --with numpy --with pillow --with scipy python -I key.py RAW/ LIT/ KEYED/ STILL.png
+Exits 1 on #783's flicker, a hard per-frame decision: a step between frames that changes LIT
+far more than it changes the take.
+
+    build.sh runs it: key.py RAW/ LIT/ KEYED/ STILL.png COUNT.png
 """
 
 import pathlib
@@ -35,6 +37,12 @@ RIM_AMT = 0.22
 NEAR = 10  # a pixel this close to the grey (max over channels) reads as bare backdrop
 MOST = 0.5  # the share of frames it must read so to join the backdrop
 STILL_ERODE = 3  # the check's region keeps this far off the figure and the smoke
+ROW = 0.7  # enclosed pockets lie above this share of the height; below, the anvil's flat greys
+KEYED = 0.9  # a pixel keyed at least this much is keyed whole
+AMP, SLACK = (
+    4,
+    20,
+)  # a step may change LIT by at most AMP times the take's change plus SLACK
 
 
 def ramp(x, lo, hi):
@@ -76,8 +84,9 @@ def regions(frames):
     # an enclosed piece is backdrop when it is flat (the median skips the frames the smoke
     # crosses) and not a speck
     flat = ndimage.mean(np.median(sats, 0), lab, idx)
-    for i, sz, s in zip(idx, ndimage.sum(near, lab, idx), flat):
-        if sz >= 120 and s < 8:
+    sizes, centres = ndimage.sum(near, lab, idx), ndimage.center_of_mass(near, lab, idx)
+    for i, sz, (y, _x), s in zip(idx, sizes, centres, flat):
+        if sz >= 120 and y < ROW * h and s < 8:
             back |= lab == i
     band = ndimage.binary_dilation(back, iterations=3)
     zone = ndimage.binary_dilation(purple, iterations=10)
@@ -92,7 +101,7 @@ def greyness(im, band, zone):
     g = near * band
     gz = near * ramp(30 - sat, 0, 20)  # grey holes the smoke encloses
     mix = ramp(90 - sat, 0, 90) * ramp(70 - diff, 0, 60) * purp  # grey seen through it
-    return np.where(zone, np.maximum(g, np.maximum(gz, mix)), g), diff
+    return np.where(zone, np.maximum(g, np.maximum(gz, mix)), g)
 
 
 def backdrop(h, w):
@@ -141,7 +150,14 @@ def u8(x):
     return np.clip(x, 0, 255).round().astype(np.uint8)
 
 
-def main(src, lit_dir, keyed_dir, still_png):
+def amplified(raw0, raw1, lit0, lit1):
+    """Pixels whose LIT changes between two frames by far more than the take does."""
+    d_raw = np.abs(raw1.astype(np.float32) - raw0).max(-1)
+    d_lit = np.abs(lit1.astype(np.float32) - lit0).max(-1)
+    return d_lit > AMP * d_raw + SLACK
+
+
+def main(src, lit_dir, keyed_dir, still_png, count_png):
     files = sorted(src.glob("*.png"))
     frames = np.stack([np.asarray(Image.open(f).convert("RGB")) for f in files])
     back, band, zone, still = regions(frames)
@@ -149,28 +165,32 @@ def main(src, lit_dir, keyed_dir, still_png):
     plate, rimw = backdrop(h, w), rim(back)
     lit_dir.mkdir(parents=True, exist_ok=True)
     keyed_dir.mkdir(parents=True, exist_ok=True)
-    slate = np.zeros((h, w), bool)  # bare in some frame and keyed whole there
-    grey = np.zeros((h, w), bool)  # bare in some frame and left mostly grey there
+    keyed = np.zeros((h, w), np.uint8)
+    jumps = np.zeros((h, w), bool)
+    first = prev = None
     for f, im8 in zip(files, frames):
         im = im8.astype(np.float32)
-        g, diff = greyness(im, band, zone)
-        bare = diff <= NEAR
-        slate |= bare & (g >= 0.9)
-        grey |= bare & (g < 0.5)
-        lit = light(im, g, plate, rimw)
-        Image.fromarray(u8(lit), "RGB").save(lit_dir / f.name)
-        Image.fromarray(u8(cut(im, g, np.clip(lit, 0, 255))), "RGBA").save(
+        g = greyness(im, band, zone)
+        keyed += g >= KEYED
+        lit = u8(light(im, g, plate, rimw))
+        if prev is not None:
+            jumps |= amplified(prev[0], im8, prev[1], lit)
+        first = first or (im8, lit)
+        prev = (im8, lit)
+        Image.fromarray(lit, "RGB").save(lit_dir / f.name)
+        Image.fromarray(u8(cut(im, g, lit.astype(np.float32))), "RGBA").save(
             keyed_dir / f.name
         )
+    jumps |= amplified(prev[0], first[0], prev[1], first[1])  # the loop wraps
     Image.fromarray((still * 255).astype(np.uint8), "L").save(still_png, optimize=True)
-    flips = int((slate & grey).sum())
+    Image.fromarray(keyed, "L").save(count_png, optimize=True)
+    steps = int(jumps.sum())
     print(
-        f"ok {len(files)} frames; backdrop {back.mean():.1%}, still {still.mean():.1%},"
-        f" {flips} px slate in some bare frames and grey in others"
+        f"ok {len(files)} frames; backdrop {back.mean():.1%}, still {still.mean():.1%};"
+        f" {steps} px jump past the take"
     )
-    return flips
+    return steps
 
 
 if __name__ == "__main__":
-    # a pixel the key shows slate in one bare frame and grey in another is #783's flicker
-    sys.exit(1 if main(*(pathlib.Path(a) for a in sys.argv[1:5])) else 0)
+    sys.exit(1 if main(*(pathlib.Path(a) for a in sys.argv[1:6])) else 0)

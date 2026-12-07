@@ -17,7 +17,7 @@
 - #388 fourth slice + cast (#790, 65031ec): every Kourai character stands whole over its card
   (theme key `stand` [aspect, hx, hy]; `<face>-stand.webp` 440 w / `-stand-1x.webp` 220 w from
   cut-portraits.py), over the card's top and left edges, text beside it (`--stand-w`). Heph's
-  loop at AJ's 350 framing (key.py LIT arg); his card spans two columns at 350 px unless that
+  loop at AJ's 350 framing (since #783 built by scripts/idle/build.sh); his card spans two columns at 350 px unless that
   leaves a hole (wall.js `leavesHole`). Crew marks moved to the epithet's end; a needs-you tool
   name wraps whole after `_ - .` beside a figure. A/B at 1920: CPU within noise, GPU ~+1.5 pts,
   0 dropped. Harness: C:\Users\ajbar\klepsydra-perf\idle388-overflow (all.sh, ab.sh, live.ps1).
@@ -118,7 +118,7 @@
 - #724 (#727): `transcript()` uses `find -H`, so a session is found through `~/.claude-rit/projects`.
 - #388 first slice (#718, d52971c): Heph's card plays a cut-out idle loop (VP9 alpha) rising out
   of the card. A loop = `<face>-idle.webm` (480x344), `-idle-1x.webm` (240x172), `-idle.webp` +
-  `"idle": [x, y]` in the theme; made by `scripts/idle/key.py` + `compose.py`.
+  `"idle": [x, y]` in the theme; made by `scripts/idle/build.sh` (key.py + compose.py).
 - #716 (142fdea): `build-windows.sh` refuses a stage that `rsync --delete` would destroy.
 
 ## Next
