@@ -1,5 +1,15 @@
 # IMPL: klepsydra main
 
+## In flight: #783 Heph's backdrop keyed once (branch fix/heph-backdrop-783)
+- Done: key.py keys the grey backdrop once from all 62 frames (static region by majority +
+  enclosed pockets, median flatness), continuous difference matte inside; writes LIT, KEYED and
+  `backdrop-still.png`. `scripts/idle/build.sh TAKE.mp4` rebuilds all six files and runs
+  `check_backdrop.py` (CI job `idle-loops`, in the gate). Main's portrait fails it (927 px, up
+  to 44 levels); the rebuild passes (max 7.4 portrait, 3.0 card).
+- Source: heph-idle-take1-square.mp4 (fleet-briefing review/heph-idle-vids/loops, sha 05875c7c).
+- Next: elenchus review, merge, Windows rebuild + live check at 1920, BEFORE|AFTER in
+  fleet-briefing shots/2026-12-07/.
+
 ## Last landed (12-05)
 - #388 fourth slice + cast (#790, 65031ec): every Kourai character stands whole over its card
   (theme key `stand` [aspect, hx, hy]; `<face>-stand.webp` 440 w / `-stand-1x.webp` 220 w from

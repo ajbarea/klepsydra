@@ -19,7 +19,7 @@ HEAVY = $(if $(filter 1,$(FLEET_HEAVY_HELD)),,FLEET_HEAVY_HELD=1 bash fleet/heav
 # The files and flags CI's shell lint uses. The runner checks a file too big for
 # the room left without dataflow analysis, rather than be killed (#503).
 SHELLCHECK ?= bash scripts/shellcheck.sh
-SHELL_FILES = hooks/*.sh statusline/*.sh scripts/*.sh fleet/*.sh fleet/guard/*.sh fleet/fleet
+SHELL_FILES = hooks/*.sh statusline/*.sh scripts/*.sh scripts/idle/*.sh fleet/*.sh fleet/guard/*.sh fleet/fleet
 
 # make test-fleet FLEET_SHARD=<area> runs one shard of it, as CI runs a pull request (#547);
 # a FLEET_SHARD exported in the shell runs the whole suite. The shards a change reaches:
