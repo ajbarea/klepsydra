@@ -73,6 +73,13 @@ def corner(f):
     return f
 
 
+def outside(f):
+    """Grey, flashing and steady, everywhere the region leaves out."""
+    f[:, ~REG, :3] = BG
+    f[::2, ~REG, :3] = 0
+    return f
+
+
 def errs(frames, card):
     return cb.measure("t", frames, REG, card=card)
 
@@ -120,6 +127,10 @@ cases = [
      fails_with("not clear")),
     ("grey in one frame in a corner of the region", lambda: errs(
         corner(portrait()), False), fails_with("stray")),
+    # half clear, half faint: the median reads clear, and no clear frame is ever excused
+    ("card faint in half the frames", lambda: errs(
+        paint(card(), (BG, BG, BG, cb.ALPHA_MAX + 1)), True), passes),
+    ("grey outside the region", lambda: errs(outside(portrait()), False), passes),
     ("card: a purple flash is not an ember", lambda: errs(
         paint(card(), (150, 60, 120, 255)), True), fails_with("stray")),
     ("card: a green flash is not an ember", lambda: errs(
