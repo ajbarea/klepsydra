@@ -1,17 +1,16 @@
 # IMPL: klepsydra main
 
-## In flight: #783 Heph's backdrop keyed once (branch fix/heph-backdrop-783, PR #800)
-- Done: key.py keys the grey backdrop once from all 62 frames, exits 1 when a frame step moves
-  a pixel's key past 0.15 x the take's change + 0.1; the rim lights only the figure.
-  `scripts/idle/build.sh TAKE.mp4`: one bit-exact decode, key, ratchet.py (take hash, still
-  mask, keyed counts must match the backdrop-* baselines; IDLE_RATCHET=take|reset), compose,
-  encode in a temp dir, check_backdrop.py (loops + posters), then copy.
-- CI job `idle-loops`: test_key, test_check_backdrop, test_ratchet, test_mutants (every guard
-  found in the scripts' syntax tree needs a mutant; ~50 mutants), then the check.
-- Reviews r1-r4 fixed. Next: review r5 (last within the ceiling), merge, Windows rebuild +
-  live AFTER (BEFORE in fleet-briefing shots/2026-12-07/klepsydra-783-heph-backdrop/; scratch
-  live.py + phonewall.sh flip prefs.json phone_wall for the 8318 server, then restore).
-- Source: heph-idle-take1-square.mp4 (fleet-briefing review/heph-idle-vids/loops, sha 05875c7c).
+## Landed 12-07: #783 Heph's backdrop keyed once (PR #800)
+- key.py keys the grey backdrop once from all 62 frames (continuous matte; exits 1 when a
+  frame step moves a key past 0.15 x the take's change + 0.1). Rebuild: `scripts/idle/build.sh
+  TAKE.mp4` (take = fleet-briefing review/heph-idle-vids/loops/heph-idle-take1-square.mp4,
+  sha 05875c7c): one bit-exact decode, key, compose, ratchet.py (backdrop-take.sha256,
+  backdrop-still.png, backdrop-keyed.png must match; IDLE_RATCHET=take|reset), encode, check.
+- CI job `idle-loops` (in the gate): test_key, test_check_backdrop, test_ratchet,
+  test_check_main, test_mutants (60 mutants; every guard in the scripts' syntax tree needs
+  one), then check_backdrop.py on the shipped loops and posters.
+- Live AFTER check at 1920: fleet-briefing shots/2026-12-07/klepsydra-783-heph-backdrop/
+  (scratch live.py flips prefs.json phone_wall for the 8318 server, then restores it).
 
 ## Last landed (12-05)
 - #388 fourth slice + cast (#790, 65031ec): every Kourai character stands whole over its card
