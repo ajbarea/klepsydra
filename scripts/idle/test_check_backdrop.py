@@ -31,8 +31,11 @@ def portrait():
 
 
 def card():
-    """A cut-out loop: clear everywhere (its colour is whatever the encoder left)."""
-    return np.zeros((N, H, W, 4))
+    """A cut-out loop: clear everywhere, its colour whatever the encoder left there."""
+    rng = np.random.default_rng(800)
+    f = rng.uniform(0, 255, (N, H, W, 4))
+    f[..., 3] = 0
+    return f
 
 
 def grey(f, frames=HALF):
@@ -83,7 +86,7 @@ bad = 0
 for name, case in cases.items():
     try:
         ok = case()
-    except AssertionError as e:
+    except Exception as e:  # noqa: BLE001 - a crash is a failed case
         ok, name = False, f"{name}: {e}"
     if ok is False or (isinstance(ok, list) and not ok):
         bad += 1

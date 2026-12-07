@@ -331,6 +331,7 @@ jobs:
             echo "no idle-loop change"; exit 0
           fi
           command -v ffmpeg >/dev/null || { sudo apt-get update && sudo apt-get install -y ffmpeg; }
+          pipx run uv==0.13.6 run scripts/idle/test_check_backdrop.py
           pipx run uv==0.13.6 run scripts/idle/check_backdrop.py
 
   # Branch protection requires this check by name: it passes only when every half did.
