@@ -8,12 +8,12 @@ Where the backdrop shows bare in every frame of the source take (backdrop-still.
 key.py), each shipped copy must hold one colour for the whole loop: the slate glow in the opaque
 portrait, nothing (alpha 0) in the card's cut-out copies, judged over every background wall.css
 gives a card, dark and light. Per frame, each pixel's distance from its own median over the loop
-is averaged over a 5 px square, so a patch that flashes the wrong colour in even one frame
-stands out while encoder noise, scattered pixel by pixel, averages away. The card's embers and
-sparks are warm (red to yellow, blue the least) and rise across the backdrop on purpose, so a
-visible warm pixel is left out of that frame's measure; the grey and the slate never are. Each
-copy must also measure at least its floor of pixels, overall and by the hammer forearm, so it
-cannot pass by measuring nothing.
+(the largest over its channels) is averaged over a 5 px square, so a patch that flashes the
+wrong colour in even one frame stands out while encoder noise, scattered pixel by pixel,
+averages away. The card's embers and sparks rise across the backdrop on purpose: a pixel is left
+out of a frame's measure only where compose.py drew one in that frame. Each copy must also
+measure at least its floor of pixels, overall and by the hammer forearm, so it cannot pass by
+measuring nothing.
 
     uv run scripts/idle/check_backdrop.py          (CI: pipx run uv run ...)
 """
@@ -45,12 +45,8 @@ FLASH = 20.0  # the most a backdrop patch may stray from its own median in any f
 PATCH = 5  # px: the square that averages encoder noise away
 PLATE_OFF = 18.0  # the portrait's backdrop stays this close to the slate glow
 ALPHA_MAX = 12.0  # the card's backdrop stays this close to clear
-# An ember or a spark runs red to yellow: blue the least, red at least YELLOW of green (VP9's
-# chroma lifts a spark's green a little over its red), and red past blue by WARM, or by half
-# its own value where the encoder crushes a faint halo to deep red.
-WARM = 12.0
-YELLOW = 0.85
 SHOWS = 4.0  # alpha: fainter shows nothing, whatever colour the encoder left under it
+EMBER_BLEED = 2  # px: how far VP9's chroma smears an ember past where compose drew it
 # x0, y0, x1, y1 in the square take: the patch #783 names
 FOREARM = (340, 220, 640, 480)
 LANCZOS_A = 3  # compose's RESIZE reaches this many output pixels each side
@@ -58,10 +54,10 @@ LANCZOS_A = 3  # compose's RESIZE reaches this many output pixels each side
 # The floors are 95% of what the 12-07 build measures; a key or crop that measures less must
 # lower them here, in the diff, rather than pass on a smaller region.
 LOOPS = {
-    "hephaestus-idle-full.webm": (None, 127000, 5600),
-    "hephaestus-idle-full.mp4": (None, 127000, 5600),
-    "hephaestus-idle.webm": (compose.SIZES["2x"], 86000, 2900),
-    "hephaestus-idle-1x.webm": (compose.SIZES["1x"], 19400, 500),
+    "hephaestus-idle-full.webm": (None, 127600, 5670),
+    "hephaestus-idle-full.mp4": (None, 127600, 5670),
+    "hephaestus-idle.webm": (compose.SIZES["2x"], 82500, 2415),
+    "hephaestus-idle-1x.webm": (compose.SIZES["1x"], 18200, 365),
 }
 
 
@@ -98,17 +94,39 @@ def decode(path):
     return np.frombuffer(raw, np.uint8).reshape(-1, h, w, 4).astype(np.float32)
 
 
+def to_card(mask, size):
+    """A crop-sized mask (compose.H x compose.W) in a card copy's pixels, by area."""
+    m = Image.fromarray(mask.astype(np.float32), "F").resize(size, Image.BOX)
+    return np.asarray(m)
+
+
 def region(still, size):
     """The still backdrop in a copy's pixels. A card pixel counts only when every source pixel
-    its resize reads is still: the mask is first eroded by the filter's reach, then shrunk with
-    a box and kept where the box is wholly still."""
+    its resize reads is still: the mask is first eroded by the filter's reach (a square, the
+    larger of the two axes' reach), then shrunk with a box and kept where the box is wholly
+    still."""
     if not size:
         return still
     crop = still[compose.Y0 : compose.Y1, compose.X0 : compose.X1]
-    reach = math.ceil(LANCZOS_A * crop.shape[1] / size[0])
-    crop = ndimage.binary_erosion(crop, iterations=reach, border_value=1)
-    m = Image.fromarray(crop.astype(np.float32), "F").resize(size, Image.BOX)
-    return np.asarray(m) >= 1 - 1e-6
+    h, w = crop.shape
+    reach = math.ceil(LANCZOS_A * max(w / size[0], h / size[1]))
+    crop = ndimage.binary_erosion(
+        crop, np.ones((3, 3)), iterations=reach, border_value=1
+    )
+    return to_card(crop, size) >= 1 - 1e-6
+
+
+def ember_masks(size, n):
+    """Per card frame: where compose.py drew an ember, spark or their glow, widened by the
+    encoder's bleed."""
+    grow = np.ones((1, 3, 3), bool)
+    drawn = np.stack(
+        [
+            to_card(np.asarray(compose.ember_layer(i).getchannel("A")) > 0, size) > 0
+            for i in range(n)
+        ]
+    )
+    return ndimage.binary_dilation(drawn, grow, iterations=EMBER_BLEED)
 
 
 def forearm(size):
@@ -136,21 +154,22 @@ def floors(name, reg, size, least, least_forearm):
     return errs
 
 
-def measure(name, frames, reg, backs=None):
+def measure(name, frames, reg, backs=None, embers=None):
     """The failures for frames (N, H, W, 4) over the backdrop region reg (H, W). A cut-out copy
-    (backs: the colours it may stand over) is judged over each of them."""
+    (backs: the colours it may stand over) is judged over each of them, leaving out the visible
+    pixels inside embers (N, H, W), where compose drew one in that frame."""
     if frames.shape[1:3] != reg.shape:
         h, w = reg.shape
         return [f"{name}: {frames.shape[2]}x{frames.shape[1]}, want {w}x{h}"]
+    if not reg.any():
+        return [f"{name}: no backdrop px to measure"]
     card = backs is not None
     px = frames[:, reg]  # (N, P, 4): the region's pixels only
     a = px[..., 3:] / 255
     alpha = px[..., 3]
     ember = np.zeros(alpha.shape, bool)
-    if card:
-        r, g, b = px[..., 0], px[..., 1], px[..., 2]
-        warm = (r - b > WARM) | (r - b > r / 2)
-        ember = (alpha >= SHOWS) & (r >= YELLOW * g) & (g >= b) & warm
+    if card and embers is not None:
+        ember = embers[:, reg] & (alpha >= SHOWS)
     dev = np.zeros(alpha.shape, np.float32)
     meds = []
     with warnings.catch_warnings():
@@ -206,7 +225,14 @@ def main(argv=None):
     for name, (size, least, least_forearm) in LOOPS.items():
         reg = region(still, size)
         errs += floors(name, reg, size, least, least_forearm)
-        errs += measure(name, decode(args.faces / name), reg, backs if size else None)
+        frames = decode(args.faces / name)
+        if len(frames) != compose.N:
+            errs.append(
+                f"{name}: {len(frames)} frames, compose.py's loop is {compose.N}"
+            )
+            continue
+        embers = ember_masks(size, len(frames)) if size else None
+        errs += measure(name, frames, reg, backs if size else None, embers)
     for e in errs:
         print("  ", e)
     return 1 if errs else 0

@@ -16,8 +16,8 @@ Written once: STILL, white where the backdrop shows bare in every frame, eroded 
 (check_backdrop.py measures the shipped loops there), and COUNT, how many frames each pixel is
 keyed whole (build.sh refuses a key that keys any pixel in fewer frames than the last build).
 
-Exits 1 on #783's flicker, a hard per-frame decision: a step between frames that changes LIT
-far more than it changes the take.
+Exits 1 on #783's flicker, a hard per-frame decision: a step between frames that moves a
+pixel's key far more than it moves the take.
 
     build.sh runs it: key.py RAW/ LIT/ KEYED/ STILL.png COUNT.png
 """
@@ -39,10 +39,9 @@ MOST = 0.5  # the share of frames it must read so to join the backdrop
 STILL_ERODE = 3  # the check's region keeps this far off the figure and the smoke
 ROW = 0.7  # enclosed pockets lie above this share of the height; below, the anvil's flat greys
 KEYED = 0.9  # a pixel keyed at least this much is keyed whole
-AMP, SLACK = (
-    4,
-    20,
-)  # a step may change LIT by at most AMP times the take's change plus SLACK
+# a step may move a pixel's key by at most STEP per level the take moves, plus SLACK; the
+# matte moves at most about 0.13 per level, a hard decision by 1 for a level or two
+STEP, SLACK = 0.15, 0.5
 
 
 def ramp(x, lo, hi):
@@ -150,11 +149,11 @@ def u8(x):
     return np.clip(x, 0, 255).round().astype(np.uint8)
 
 
-def amplified(raw0, raw1, lit0, lit1):
-    """Pixels whose LIT changes between two frames by far more than the take does."""
+def amplified(raw0, raw1, g0, g1):
+    """Pixels whose key moves between two frames by far more than the take does: a hard
+    per-frame decision, in the portrait's colour and the card's alpha alike."""
     d_raw = np.abs(raw1.astype(np.float32) - raw0).max(-1)
-    d_lit = np.abs(lit1.astype(np.float32) - lit0).max(-1)
-    return d_lit > AMP * d_raw + SLACK
+    return np.abs(g1 - g0) > STEP * d_raw + SLACK
 
 
 def main(src, lit_dir, keyed_dir, still_png, count_png):
@@ -174,9 +173,9 @@ def main(src, lit_dir, keyed_dir, still_png, count_png):
         keyed += g >= KEYED
         lit = u8(light(im, g, plate, rimw))
         if prev is not None:
-            jumps |= amplified(prev[0], im8, prev[1], lit)
-        first = first or (im8, lit)
-        prev = (im8, lit)
+            jumps |= amplified(prev[0], im8, prev[1], g)
+        first = first or (im8, g)
+        prev = (im8, g)
         Image.fromarray(lit, "RGB").save(lit_dir / f.name)
         Image.fromarray(u8(cut(im, g, lit.astype(np.float32))), "RGBA").save(
             keyed_dir / f.name
@@ -187,7 +186,7 @@ def main(src, lit_dir, keyed_dir, still_png, count_png):
     steps = int(jumps.sum())
     print(
         f"ok {len(files)} frames; backdrop {back.mean():.1%}, still {still.mean():.1%};"
-        f" {steps} px jump past the take"
+        f" {steps} px whose key jumps past the take"
     )
     return steps
 

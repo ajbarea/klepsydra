@@ -3,13 +3,14 @@
 # dependencies = ["numpy==2.5.5", "pillow==13.0.0", "scipy==1.18.1"]
 # ///
 """check_backdrop on made-up loops: each guard fires on either side of its limit, short
-flashes and faint ghosts fail, and every ember and spark colour compose.py draws passes.
+flashes and faint ghosts fail, and an ember passes only where compose.py drew one.
 
     uv run scripts/idle/test_check_backdrop.py
 """
 
 import pathlib
 import sys
+import tempfile
 
 import numpy as np
 
@@ -26,6 +27,20 @@ HALF = slice(0, N // 2)
 ALL = slice(None)
 ONE = slice(3, 4)
 BACKS = cb.card_backgrounds()
+GREY = (BG, BG, BG, 255)
+GHOST = (
+    BG,
+    BG,
+    BG,
+    70,
+)  # faint grey: barely there on the dark card, plain on the light one
+SKIN = (200, 150, 120, 40)  # a faint warm ghost, the colour of his arm
+# compose.py's ember core (255, 150 + 90 hot, 40 + 120 hot^2) at hot 0 and 1, its glow, one
+# dimmed by low alpha, spark cores after VP9's chroma loss and a spark's halo it crushed to
+# deep red (all measured in the 2x card)
+EMBERS = [(255, 150, 40, 200), (255, 240, 160, 230), (255, 130, 30, 60), (34, 15, 3, 11),
+          (244, 230, 201, 94), (228, 232, 134, 216), (180, 95, 25, 60), (12, 0, 0, 25),
+          (22, 0, 0, 22)]  # fmt: skip
 
 
 def portrait(noise=1.5):
@@ -43,13 +58,20 @@ def card():
     return f
 
 
-def paint(f, rgba, frames=HALF):
-    f[frames, PATCH[0], PATCH[1]] = rgba
+def drawn(frames=ALL, where=PATCH):
+    """Where compose drew an ember: (N, H, W)."""
+    m = np.zeros((N, H, W), bool)
+    m[frames, where[0], where[1]] = True
+    return m
+
+
+def paint(f, rgba, frames=HALF, where=PATCH):
+    f[frames, where[0], where[1]] = rgba
     return f
 
 
-def shift(f, by, frames):
-    f[frames, PATCH[0], PATCH[1], :3] += by
+def shift(f, by, frames, channels=slice(0, 3)):
+    f[frames, PATCH[0], PATCH[1], channels] += by
     return f
 
 
@@ -62,12 +84,6 @@ def salt(f):
     return f
 
 
-def corner(f):
-    """A 3 px grey flash in the region's corner, where the 5 px square is mostly outside it."""
-    f[3, 4:7, 4:7] = GREY
-    return f
-
-
 def outside(f):
     """Grey, flashing and steady, everywhere the region leaves out."""
     f[:, ~REG, :3] = BG
@@ -75,26 +91,20 @@ def outside(f):
     return f
 
 
-def half_ember(f):
-    """One frame: a grey flash whose left half sits under an ember."""
-    f[3, 10:20, 10:20] = GREY
-    f[3, 10:20, 10:15] = (255, 150, 40, 200)
-    return f
+def errs(frames, is_card, embers=None):
+    return cb.measure("t", frames, REG, BACKS if is_card else None, embers)
 
 
-def ghost_line(f):
-    """One frame: a 1 px faint ghost line with embers on both sides, so the 5 px square holds
-    one measured pixel in five."""
-    f[3, 10:20, 10:15] = (255, 150, 40, 200)
-    f[3, 10:20, 15] = GHOST
-    f[3, 10:20, 16:21] = (255, 150, 40, 200)
-    return f
+def fails_with(word):
+    return lambda e: any(word in (x or "") for x in e)
+
+
+def passes(e):
+    return not e
 
 
 def one_background():
     """card_backgrounds refuses a wall.css that gives only one theme's card colour."""
-    import tempfile
-
     with tempfile.NamedTemporaryFile("w", suffix=".css", delete=False) as f:
         f.write(":root { --card-bg: #1c1a18; }")
     try:
@@ -106,32 +116,9 @@ def one_background():
         pathlib.Path(f.name).unlink()
 
 
-GREY = (BG, BG, BG, 255)
-GHOST = (
-    BG,
-    BG,
-    BG,
-    70,
-)  # faint grey: barely there on the dark card, plain on the light one
-# compose.py's ember core (255, 150 + 90 hot, 40 + 120 hot^2) at hot 0 and 1, its glow, one
-# dimmed by low alpha, spark cores after VP9's chroma loss and a spark's halo it crushed to
-# deep red (all measured in the 2x card)
-EMBERS = [(255, 150, 40, 200), (255, 240, 160, 230), (255, 130, 30, 60), (34, 15, 3, 11),
-          (244, 230, 201, 94), (228, 232, 134, 216), (180, 95, 25, 60), (12, 0, 0, 25),
-          (22, 0, 0, 22)]  # fmt: skip
-
-
-def errs(frames, is_card):
-    return cb.measure("t", frames, REG, BACKS if is_card else None)
-
-
-def fails_with(word):
-    return lambda e: any(word in (x or "") for x in e)
-
-
-def passes(e):
-    return not e
-
+LEFT, LINE, RIGHT = (slice(10, 20), slice(10, 15)), (slice(10, 20), slice(15, 16)), (
+    slice(10, 20), slice(16, 21))  # fmt: skip
+EMBER = (255, 150, 40, 200)
 
 cases = [
     ("clean portrait", lambda: errs(portrait(), False), passes),
@@ -141,6 +128,8 @@ cases = [
      fails_with("stray")),
     ("portrait: grey in one frame", lambda: errs(paint(portrait(), GREY, ONE), False),
      fails_with("stray")),
+    ("portrait: blue alone shifts 25 in one frame", lambda: errs(
+        shift(portrait(0), 25, ONE, slice(2, 3)), False), fails_with("stray")),
     ("card: grey in one frame", lambda: errs(paint(card(), GREY, ONE), True),
      fails_with("stray")),
     ("card: grey in 5 of 24 frames", lambda: errs(paint(card(), GREY, slice(0, 5)), True),
@@ -149,6 +138,10 @@ cases = [
      fails_with("stray")),
     ("card: a faint ghost in 11 of 24 frames", lambda: errs(
         paint(card(), GHOST, slice(0, 11)), True), fails_with("stray")),
+    ("card: a warm ghost where compose drew no ember", lambda: errs(
+        paint(card(), SKIN, ONE), True, drawn(slice(10, 12))), fails_with("stray")),
+    ("card: a dark warm-grey flash", lambda: errs(paint(card(), (24, 20, 16, 255), ONE), True),
+     fails_with("stray")),
     ("portrait: grey in every frame", lambda: errs(paint(portrait(), GREY, ALL), False),
      fails_with("off the slate")),
     ("card: grey in every frame", lambda: errs(paint(card(), GREY, ALL), True),
@@ -170,33 +163,34 @@ cases = [
     ("card past clear in all frames but one", lambda: errs(
         paint(card(), (BG, BG, BG, cb.ALPHA_MAX + 1), slice(1, None)), True),
      fails_with("not clear")),
-    # half clear, half faint: the median reads clear, and no clear frame is ever excused
-    ("card faint in half the frames", lambda: errs(
+    ("card faint in half the frames: the median reads clear", lambda: errs(
         paint(card(), (BG, BG, BG, cb.ALPHA_MAX + 1)), True), passes),
-    ("grey in one frame in a corner of the region", lambda: errs(corner(portrait()), False),
+    # faint in one half; clear under an ember's glow in the other, which still counts
+    ("clear frames under an ember's glow still count", lambda: errs(
+        paint(card(), (BG, BG, BG, cb.ALPHA_MAX + 1), slice(N // 2, None)), True,
+        drawn(HALF)), passes),
+    ("grey in one frame in a corner of the region", lambda: errs(
+        paint(portrait(), GREY, ONE, (slice(4, 7), slice(4, 7))), False),
      fails_with("stray")),
     ("an ember over half a grey flash leaves the other half measured", lambda: errs(
-        half_ember(card()), True), fails_with("stray")),
-    ("grey outside the region", lambda: errs(outside(portrait()), False), passes),
-    ("a 1 px ghost line between embers", lambda: errs(ghost_line(card()), True),
+        paint(paint(card(), GREY, ONE), EMBER, ONE, LEFT), True, drawn(ONE, LEFT)),
      fails_with("stray")),
-    ("a wall.css with one card background is refused", one_background, bool),
-    ("card: a purple flash is not an ember", lambda: errs(
-        paint(card(), (150, 60, 120, 255)), True), fails_with("stray")),
-    ("card: a noisy grey flash is not an ember", lambda: errs(
-        paint(card(), (60, 55, 49, 255)), True), fails_with("stray")),
-    ("card: a dark noisy grey flash is not an ember", lambda: errs(
-        paint(card(), (20, 18, 15, 255)), True), fails_with("stray")),
-    ("card: a green flash is not an ember", lambda: errs(
-        paint(card(), (100, 150, 60, 255)), True), fails_with("stray")),
+    ("a 1 px ghost line between embers", lambda: errs(
+        paint(paint(paint(card(), EMBER, ONE, LEFT), GHOST, ONE, LINE), EMBER, ONE, RIGHT),
+        True, drawn(ONE, LEFT) | drawn(ONE, RIGHT)), fails_with("stray")),
+    ("grey outside the region", lambda: errs(outside(portrait()), False), passes),
     ("a copy of the wrong size", lambda: errs(portrait()[:, :-1], False), fails_with("want")),
+    ("an empty region", lambda: cb.measure("t", portrait(), np.zeros((H, W), bool)),
+     fails_with("no backdrop")),
     ("wall.css gives dark and light card backgrounds",
      lambda: [BACKS.min() < 40, BACKS.max() > 230, len(BACKS) >= 2], all),
+    ("a wall.css with one card background is refused", one_background, bool),
 ]  # fmt: skip
 for rgba in EMBERS:
     for frames, when in ((HALF, "half"), (ALL, "every"), (ONE, "one")):
-        cases.append((f"card: ember {rgba} in {when} frame(s) passes",
-                      lambda rgba=rgba, frames=frames: errs(paint(card(), rgba, frames), True),
+        cases.append((f"card: ember {rgba} where compose drew it, in {when} frame(s)",
+                      lambda rgba=rgba, frames=frames: errs(
+                          paint(card(), rgba, frames), True, drawn(frames)),
                       passes))  # fmt: skip
 
 
@@ -216,27 +210,28 @@ def at_floors():
     return cb.floors("t", reg, None, reg.size, (x1 - x0) * (y1 - y0))
 
 
-cases += [
-    ("a region one under its floor", lambda: floor_case(5000, 100), fails_with("backdrop px")),
-    ("a region one under its forearm floor", lambda: floor_case(5000, 100),
-     fails_with("forearm")),
-    ("a region at its floors", at_floors, passes),
-]  # fmt: skip
-
-
 def lanczos_reach():
-    """A card pixel reading within the filter's reach of a moving source pixel is left out."""
+    """A card pixel reading within the filter's reach of a moving source pixel is left out,
+    across and along, and corner-wise (the filter's footprint is a square)."""
     still = np.ones((640, 640), bool)
     still[320, 320] = False
     size = compose.SIZES["1x"]
     reg = cb.region(still, size)
     sx = size[0] / (compose.X1 - compose.X0)
+    sy = size[1] / (compose.Y1 - compose.Y0)
+    cx, cy = int((320 - compose.X0) * sx), int((320 - compose.Y0) * sy)
     near = int(
         (320 + 6 - compose.X0) * sx
     )  # 6 source px off: inside 3 output px of reach
     far = int((320 + 40 - compose.X0) * sx)
-    cy = int((320 - compose.Y0) * size[1] / (compose.Y1 - compose.Y0))
-    return [not reg[cy, near], bool(reg[cy, far])]
+    diag_y = int((320 + 5 - compose.Y0) * sy)  # 5 px off on both axes
+    diag_x = int((320 + 5 - compose.X0) * sx)
+    return [
+        not reg[cy, near],
+        bool(reg[cy, far]),
+        not reg[diag_y, diag_x],
+        not reg[cy, cx],
+    ]
 
 
 def wholly_still():
@@ -251,10 +246,27 @@ def wholly_still():
     return [compose.X0 + cols.min() / sx >= 330 + reach - 1e-6]
 
 
+def compose_embers():
+    """ember_masks follows compose's own layer: something drawn in the burst's frames, the mask
+    grows by the bleed, and frames line up with the card's."""
+    size = compose.SIZES["1x"]
+    m = cb.ember_masks(size, compose.N)
+    burst = m[compose.BURST + 2].sum()
+    return [
+        m.shape == (compose.N, size[1], size[0]),
+        burst > 0,
+        m.any(axis=(1, 2)).all(),
+    ]
+
+
 cases += [
-    ("card region keeps clear of the resize's reach", lanczos_reach,
-     lambda e: e == [True, True]),
-    ("card region keeps only wholly still boxes", wholly_still, lambda e: e == [True]),
+    ("a region one under its floor", lambda: floor_case(5000, 100), fails_with("backdrop px")),
+    ("a region one under its forearm floor", lambda: floor_case(5000, 100),
+     fails_with("forearm")),
+    ("a region at its floors", at_floors, passes),
+    ("card region keeps clear of the resize's reach", lanczos_reach, all),
+    ("card region keeps only wholly still boxes", wholly_still, all),
+    ("ember masks come from compose's own layer", compose_embers, all),
 ]  # fmt: skip
 
 bad = 0

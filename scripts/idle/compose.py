@@ -28,9 +28,8 @@ N, START = 62, 32  # loop length; eyes-open first frame
 X0, X1, Y0, Y1 = 20, 638, 0, 640
 W, H = X1 - X0, Y1 - Y0
 SIZES = {"2x": (564, 584), "1x": (282, 292)}
-RESIZE = (
-    Image.LANCZOS
-)  # check_backdrop.py keeps its region clear of this filter's reach
+# check_backdrop.py keeps its region clear of this filter's reach
+RESIZE = Image.LANCZOS
 # The ember and spark constants below are in the tall take's pixels (#730's framing); the square
 # take holds it at (236, 1) and 1 / 1.67 the scale (matched by template, score 0.97).
 OX, OY, TALL = 236 - X0, 1 - Y0, 1.67
@@ -134,6 +133,8 @@ clear = clear * np.clip((H - 1 - yy) / EDGE_FADE["foot"], 0, 1) ** 1.4
 
 
 def main(src_dir, dst):
+    if (n := len(list(src_dir.glob("*.png")))) != N:
+        raise SystemExit(f"{src_dir}: {n} frames, the loop is {N}")
     for name in SIZES:
         (dst / name).mkdir(parents=True, exist_ok=True)
     for i in range(N):
