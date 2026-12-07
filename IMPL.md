@@ -1,17 +1,18 @@
 # IMPL: klepsydra main
 
 ## In flight: #783 Heph's backdrop keyed once (branch fix/heph-backdrop-783, PR #800)
-- Done: key.py keys the grey backdrop once from all 62 frames (majority-near region, enclosed
-  flat pockets, continuous matte inside) and exits 1 if a pixel bare in two frames is slate in
-  one and grey in the other. `scripts/idle/build.sh TAKE.mp4` rebuilds all six files, refuses a
-  still mask that shrinks, runs `check_backdrop.py` (5 px flash + offset vs median, warm embers
-  excused; CI job `idle-loops` in the gate, with `test_check_backdrop.py`, 23 mutants killed).
-  Main fails it on every copy; the rebuild passes (flash max 9.0 portrait, 5.0 card).
-- Review round 1 fixed (CI red in fleet brief shard, pocket at 0.63h, short flashes, hot
-  embers, Lanczos reach, mutants, crf 30 portrait, compose main(), pins, memory 1 GB -> 216 MB).
+- Done: key.py keys the grey backdrop once from all 62 frames (majority-near region, flat
+  pockets above 0.7h, continuous matte) and exits 1 when a frame step changes LIT past
+  4 x the take's change + 20. `scripts/idle/build.sh TAKE.mp4` builds in a temp dir, refuses a
+  still mask or keyed-count map (`backdrop-keyed.png`) that falls (IDLE_RATCHET=reset for a new
+  take), runs `check_backdrop.py`, then copies. The check: 5 px flash vs each pixel's median,
+  offset, card over every wall.css background, warm embers excused, per-copy floors. CI job
+  `idle-loops` runs test_key.py, test_check_backdrop.py (62 cases) and the check.
+- Reviews: r1 (1 blocking, 6 should-fix) and r2 (3 should-fix + 9 code-review) fixed; every
+  hand mutant of the check and 6 of the key killed. Next: review r3, merge, Windows rebuild +
+  live AFTER (BEFORE in fleet-briefing shots/2026-12-07/klepsydra-783-heph-backdrop/; scratch
+  live.py + phonewall.sh flip prefs.json phone_wall for the 8318 server, then restore).
 - Source: heph-idle-take1-square.mp4 (fleet-briefing review/heph-idle-vids/loops, sha 05875c7c).
-- Next: review round 2, merge, Windows rebuild + live AFTER at 1920 (BEFORE is in
-  fleet-briefing shots/2026-12-07/klepsydra-783-heph-backdrop/; scratch live.py + phonewall.sh).
 
 ## Last landed (12-05)
 - #388 fourth slice + cast (#790, 65031ec): every Kourai character stands whole over its card

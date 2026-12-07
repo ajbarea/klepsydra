@@ -91,7 +91,7 @@ def ghost_line(f):
     return f
 
 
-def one_background(tmp=pathlib.Path(__file__).parent):
+def one_background():
     """card_backgrounds refuses a wall.css that gives only one theme's card colour."""
     import tempfile
 
