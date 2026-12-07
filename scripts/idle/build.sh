@@ -6,10 +6,10 @@
 # then encodes the portrait (LIT, 640 square) and the card copies with their posters, and runs
 # check_backdrop.py on them. Nothing reaches the repo until every step passed.
 #
-# The still mask and the keyed counts may only grow from one build to the next: a key that
-# keys a pixel in fewer frames, or drops one the check measured, is refused. For a new take,
-# or a change that means to key less, run it with IDLE_RATCHET=reset and review the two PNGs'
-# diff in the pull request.
+# A rebuild must reproduce the last one: the decoded take's hash (backdrop-take.sha256), the
+# still mask and how many frames each pixel is keyed (backdrop-keyed.png), exactly, so a key
+# that keys less or more than before is refused. For a new take, a new decoder or a key change
+# meant to move them, run it with IDLE_RATCHET=reset and review the diff in the pull request.
 #
 #   scripts/idle/build.sh heph-idle-take1-square.mp4
 #
@@ -28,20 +28,32 @@ out=$work/out
 mkdir -p "$work/raw" "$out"
 
 ffmpeg -v error -i "$src" "$work/raw/%03d.png"
+ffmpeg -v error -i "$src" -f rawvideo -pix_fmt rgb24 - | sha256sum | cut -d' ' -f1 >"$work/take.sha256"
 "${py[@]}" "$here/key.py" "$work/raw" "$work/lit" "$work/keyed" "$work/still.png" "$work/count.png"
 if [[ ${IDLE_RATCHET:-} != reset ]]; then
   "${py[@]}" -c "
 import pathlib, sys
 import numpy as np
 from PIL import Image
-lost = []
-for old, new in zip(sys.argv[1::2], sys.argv[2::2]):
-    if pathlib.Path(old).exists():
-        o, n = (np.asarray(Image.open(p).convert('L')).astype(int) for p in (old, new))
-        if (n < o).any():
-            lost.append(f'{pathlib.Path(old).name}: {int((n < o).sum())} px fell')
-sys.exit('; '.join(lost) + ' (IDLE_RATCHET=reset to accept)' if lost else 0)
-" "$here/backdrop-still.png" "$work/still.png" "$here/backdrop-keyed.png" "$work/count.png"
+take, here, work = sys.argv[1:4]
+reset = ' (IDLE_RATCHET=reset to accept)'
+old_take = pathlib.Path(here, 'backdrop-take.sha256')
+if not old_take.exists():
+    sys.exit(f'no {old_take.name} from the last build' + reset)
+if old_take.read_text().split() != pathlib.Path(take).read_text().split():
+    sys.exit('the decoded take differs from the last build (another take or decoder)' + reset)
+moved = []
+for old, new in (('backdrop-still.png', 'still.png'), ('backdrop-keyed.png', 'count.png')):
+    o_path = pathlib.Path(here, old)
+    if not o_path.exists():
+        sys.exit(f'no {old} from the last build' + reset)
+    o, n = (np.asarray(Image.open(p).convert('L')).astype(int) for p in (o_path, pathlib.Path(work, new)))
+    if o.shape != n.shape:
+        sys.exit(f'{old}: {o.shape} last build, {n.shape} now' + reset)
+    if (n != o).any():
+        moved.append(f'{old}: {int((n < o).sum())} px fell, {int((n > o).sum())} rose')
+sys.exit('; '.join(moved) + reset if moved else 0)
+" "$work/take.sha256" "$here" "$work"
 fi
 "${py[@]}" "$here/compose.py" "$work/keyed" "$work/card"
 
@@ -67,4 +79,5 @@ uv run -q "$here/check_backdrop.py" --faces "$out" --still "$work/still.png"
 cp "$out"/hephaestus-idle* "$faces/"
 cp "$work/still.png" "$here/backdrop-still.png"
 cp "$work/count.png" "$here/backdrop-keyed.png"
+cp "$work/take.sha256" "$here/backdrop-take.sha256"
 echo "built: $(cd "$faces" && echo hephaestus-idle*)"

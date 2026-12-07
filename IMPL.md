@@ -1,17 +1,17 @@
 # IMPL: klepsydra main
 
 ## In flight: #783 Heph's backdrop keyed once (branch fix/heph-backdrop-783, PR #800)
-- Done: key.py keys the grey backdrop once from all 62 frames (majority-near region, flat
-  pockets above 0.7h, continuous matte) and exits 1 when a frame step changes LIT past
-  4 x the take's change + 20. `scripts/idle/build.sh TAKE.mp4` builds in a temp dir, refuses a
-  still mask or keyed-count map (`backdrop-keyed.png`) that falls (IDLE_RATCHET=reset for a new
-  take), runs `check_backdrop.py`, then copies. The check: 5 px flash vs each pixel's median,
-  offset, card over every wall.css background, warm embers excused, per-copy floors. CI job
-  `idle-loops` runs test_key.py, test_check_backdrop.py (62 cases) and the check.
-- Reviews: r1 (1 blocking, 6 should-fix) and r2 (3 should-fix + 9 code-review) fixed; every
-  hand mutant of the check and 6 of the key killed. Next: review r3, merge, Windows rebuild +
-  live AFTER (BEFORE in fleet-briefing shots/2026-12-07/klepsydra-783-heph-backdrop/; scratch
-  live.py + phonewall.sh flip prefs.json phone_wall for the 8318 server, then restore).
+- Done: key.py keys the grey backdrop once from all 62 frames and exits 1 when a frame step
+  moves a pixel's key past 0.15 x the take's change + 0.5. `scripts/idle/build.sh TAKE.mp4`
+  builds in a temp dir, must reproduce backdrop-take.sha256, backdrop-still.png and
+  backdrop-keyed.png exactly (IDLE_RATCHET=reset to move them), runs check_backdrop.py, then
+  copies. The check: 5 px flash vs each pixel's median, offset, card over every wall.css
+  background, embers excused only where compose drew one, per-copy floors. CI job
+  `idle-loops`: test_key.py, test_check_backdrop.py (64 cases), test_mutants.py (32 mutants
+  of the check and key, each must turn a test red), then the check.
+- Reviews r1-r3 fixed. Next: review r4, merge, Windows rebuild + live AFTER (BEFORE in
+  fleet-briefing shots/2026-12-07/klepsydra-783-heph-backdrop/; scratch live.py + phonewall.sh
+  flip prefs.json phone_wall for the 8318 server, then restore).
 - Source: heph-idle-take1-square.mp4 (fleet-briefing review/heph-idle-vids/loops, sha 05875c7c).
 
 ## Last landed (12-05)

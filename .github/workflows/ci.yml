@@ -315,7 +315,7 @@ jobs:
   idle-loops:
     name: Heph's idle loops hold their backdrop
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -334,6 +334,7 @@ jobs:
           command -v ffmpeg >/dev/null || { sudo apt-get update && sudo apt-get install -y ffmpeg; }
           pipx run uv==0.13.6 run scripts/idle/test_key.py
           pipx run uv==0.13.6 run scripts/idle/test_check_backdrop.py
+          pipx run uv==0.13.6 run scripts/idle/test_mutants.py
           pipx run uv==0.13.6 run scripts/idle/check_backdrop.py
 
   # Branch protection requires this check by name: it passes only when every half did.
