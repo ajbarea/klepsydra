@@ -19,12 +19,12 @@ measuring nothing.
 """
 
 import argparse
+import functools
 import math
 import pathlib
 import re
 import subprocess
 import sys
-import warnings
 
 import numpy as np
 from PIL import Image
@@ -54,10 +54,10 @@ LANCZOS_A = 3  # compose's RESIZE reaches this many output pixels each side
 # The floors are 95% of what the 12-07 build measures; a key or crop that measures less must
 # lower them here, in the diff, rather than pass on a smaller region.
 LOOPS = {
-    "hephaestus-idle-full.webm": (None, 127600, 5670),
-    "hephaestus-idle-full.mp4": (None, 127600, 5670),
-    "hephaestus-idle.webm": (compose.SIZES["2x"], 82500, 2415),
-    "hephaestus-idle-1x.webm": (compose.SIZES["1x"], 18200, 365),
+    "hephaestus-idle-full.webm": (None, 129400, 6005),
+    "hephaestus-idle-full.mp4": (None, 129400, 6005),
+    "hephaestus-idle.webm": (compose.SIZES["2x"], 84000, 2510),
+    "hephaestus-idle-1x.webm": (compose.SIZES["1x"], 18600, 375),
 }
 
 
@@ -94,15 +94,19 @@ def ffmpeg(cmd, **kw):
         raise SystemExit(f"{cmd[0]} failed: {err.strip()}") from None
 
 
+# the colour conversion build.sh decodes the take with, so another host's ffmpeg agrees
+SWS = ["-sws_flags", "+accurate_rnd+bitexact+full_chroma_int"]
+
+
 def decode(path):
-    """All frames as float RGBA (N, H, W, 4); VP9's alpha needs the libvpx decoder."""
+    """All frames as RGBA bytes (N, H, W, 4); VP9's alpha needs the libvpx decoder."""
     probe = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
              "stream=width,height", "-of", "csv=p=0", str(path)]  # fmt: skip
     w, h = (int(v) for v in ffmpeg(probe, text=True).strip().split(","))
     dec = ["-c:v", "libvpx-vp9"] if path.suffix == ".webm" else []
-    raw = ffmpeg(["ffmpeg", "-v", "error", *dec, "-i", str(path), "-f", "rawvideo",
+    raw = ffmpeg(["ffmpeg", "-v", "error", *dec, "-i", str(path), *SWS, "-f", "rawvideo",
                   "-pix_fmt", "rgba", "-"])  # fmt: skip
-    return np.frombuffer(raw, np.uint8).reshape(-1, h, w, 4).astype(np.float32)
+    return np.frombuffer(raw, np.uint8).reshape(-1, h, w, 4)
 
 
 def to_card(mask, size):
@@ -127,6 +131,7 @@ def region(still, size):
     return to_card(crop, size) >= 1 - 1e-6
 
 
+@functools.lru_cache(maxsize=4)
 def ember_masks(size, n):
     """Per card frame: where compose.py drew an ember, spark or their glow, widened by the
     encoder's bleed."""
@@ -165,6 +170,16 @@ def floors(name, reg, size, least, least_forearm):
     return errs
 
 
+def median0(x):
+    """The median over axis 0, NaN left out (np.nanmedian's answer, ten times quicker); NaN
+    where every frame is: a pixel under an ember in every frame has no measure."""
+    s = np.sort(x, axis=0)  # NaN sorts last
+    k = (~np.isnan(x)).sum(0)
+    lo = np.take_along_axis(s, np.maximum((k - 1) // 2, 0)[None], 0)[0]
+    hi = np.take_along_axis(s, np.maximum(k // 2, 0)[None], 0)[0]
+    return np.where(k > 0, (lo + hi) / 2, np.nan)
+
+
 def measure(name, frames, reg, backs=None, embers=None, n=None):
     """The failures for frames (N, H, W, 4) over the backdrop region reg (H, W). A cut-out copy
     (backs: the colours it may stand over) is judged over each of them, leaving out the visible
@@ -178,7 +193,7 @@ def measure(name, frames, reg, backs=None, embers=None, n=None):
     if not reg.any():
         return [f"{name}: no backdrop px to measure"]
     card = backs is not None
-    px = frames[:, reg]  # (N, P, 4): the region's pixels only
+    px = frames[:, reg].astype(np.float32)  # (N, P, 4): the region's pixels only
     a = px[..., 3:] / 255
     alpha = px[..., 3]
     ember = np.zeros(alpha.shape, bool)
@@ -186,15 +201,12 @@ def measure(name, frames, reg, backs=None, embers=None, n=None):
         ember = embers[:, reg] & (alpha >= SHOWS)
     dev = np.zeros(alpha.shape, np.float32)
     meds = []
-    with warnings.catch_warnings():
-        # a pixel under an ember in every frame has no measure: all-NaN, read as still
-        warnings.filterwarnings("ignore", "All-NaN slice", RuntimeWarning)
-        for back in backs if card else [np.zeros(3, np.float32)]:
-            shown = np.where(ember[..., None], np.nan, a * px[..., :3] + (1 - a) * back)
-            med = np.nanmedian(shown, axis=0)
-            dev = np.maximum(dev, np.nan_to_num(np.abs(shown - med).max(-1)))
-            meds.append(med)
-        med_alpha = np.nan_to_num(np.nanmedian(np.where(ember, np.nan, alpha), axis=0))
+    for back in backs if card else [np.zeros(3, np.float32)]:
+        shown = np.where(ember[..., None], np.nan, a * px[..., :3] + (1 - a) * back)
+        med = median0(shown)
+        dev = np.maximum(dev, np.nan_to_num(np.abs(shown - med).max(-1)))
+        meds.append(med)
+    med_alpha = np.nan_to_num(median0(np.where(ember, np.nan, alpha)))
     # each frame's deviation, averaged over the 5 px square among the pixels it measures
     valid = np.zeros(frames.shape[:3], np.float32)
     valid[:, reg] = ~ember

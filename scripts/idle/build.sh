@@ -29,9 +29,10 @@ mkdir -p "$work/raw" "$out"
 # one decode, its colour conversion pinned so another host's ffmpeg gives the same pixels
 ffmpeg -v error -i "$src" -sws_flags +accurate_rnd+bitexact+full_chroma_int "$work/raw/%03d.png"
 "${py[@]}" "$here/key.py" "$work/raw" "$work/lit" "$work/keyed" "$work/still.png" "$work/count.png"
+# compose first: it refuses a take that is not the loop's length before the ratchet reads it
+"${py[@]}" "$here/compose.py" "$work/keyed" "$work/card"
 "${py[@]}" "$here/ratchet.py" "$work/raw" "$work/still.png" "$work/count.png" "$here" \
   "$work/take.sha256" "${IDLE_RATCHET:-}"
-"${py[@]}" "$here/compose.py" "$work/keyed" "$work/card"
 
 vp9=(-c:v libvpx-vp9 -b:v 0 -row-mt 1 -an)
 ffmpeg -v error -y -framerate 24 -i "$work/lit/%03d.png" "${vp9[@]}" -crf 30 -pix_fmt yuv420p \

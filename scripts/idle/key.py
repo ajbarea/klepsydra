@@ -161,6 +161,8 @@ def amplified(raw0, raw1, g0, g1):
 
 def main(src, lit_dir, keyed_dir, still_png, count_png):
     files = sorted(src.glob("*.png"))
+    if not files:
+        raise SystemExit(f"{src}: no frames to key")
     frames = np.stack([np.asarray(Image.open(f).convert("RGB")) for f in files])
     back, band, zone, still = regions(frames)
     _, h, w, _ = frames.shape
@@ -194,5 +196,10 @@ def main(src, lit_dir, keyed_dir, still_png, count_png):
     return steps
 
 
+def cli(argv):
+    """The exit code: 1 when a pixel's key jumps past the take (#783's flicker), else 0."""
+    return 1 if main(*(pathlib.Path(a) for a in argv[:5])) else 0
+
+
 if __name__ == "__main__":
-    sys.exit(1 if main(*(pathlib.Path(a) for a in sys.argv[1:6])) else 0)
+    sys.exit(cli(sys.argv[1:]))

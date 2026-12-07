@@ -60,6 +60,22 @@ def hashes(tmp):
     return [first == again, ratchet.take_hash(raw) != first, len(first) == 64]
 
 
+def entry(tmp, match):
+    """ratchet.main, build.sh's entry: it writes the take's hash and exits 0 or 1."""
+    raw = tmp / f"raw-{match}"
+    raw.mkdir()
+    Image.fromarray(np.zeros((4, 4, 3), np.uint8)).save(raw / "001.png")
+    work = tmp / f"work-{match}"
+    work.mkdir()
+    Image.fromarray(STILL).save(work / "still.png")
+    Image.fromarray(COUNT if match else COUNT[::-1]).save(work / "count.png")
+    base = baselines(tmp / f"base-{match}", digest=ratchet.take_hash(raw))
+    code = ratchet.main(
+        raw, work / "still.png", work / "count.png", base, work / "t.sha256"
+    )
+    return [code, (work / "t.sha256").read_text().strip() == ratchet.take_hash(raw)]
+
+
 def cases(tmp):
     fell, rose = COUNT.copy(), COUNT.copy()
     fell[5, 5] -= 1
@@ -88,6 +104,10 @@ def cases(tmp):
          lambda: run(tmp, "reset", digest="b" * 64, count=rose, drop="backdrop-keyed.png"),
          lambda e: e == []),
         ("the take hash follows every pixel", lambda: hashes(tmp), all),
+        ("main exits 0 on a matching rebuild and writes the hash", lambda: entry(tmp, True),
+         lambda r: r == [0, True]),
+        ("main exits 1 on a rebuild that moved", lambda: entry(tmp, False),
+         lambda r: r == [1, True]),
     ]  # fmt: skip
 
 

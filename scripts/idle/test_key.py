@@ -80,7 +80,7 @@ def rim_on_figure_only():
     return [np.allclose(out[0, 0], plate[0, 0]), not np.allclose(out[0, 1], im[0, 1])]
 
 
-def loop(tmp, strips, hard):
+def loop(tmp, strips, hard, entry=None):
     """key.py on a made-up loop: the grey backdrop, a figure, and a strip beside it whose
     distance from the grey follows `strips`; hard=True swaps the matte for a hard threshold."""
     raw = tmp / "raw"
@@ -95,11 +95,21 @@ def loop(tmp, strips, hard):
         key.ramp = lambda x, lo, hi: (x >= (lo + hi) / 2).astype(np.float32)
     try:
         out = tmp / "out"
-        return key.main(
-            raw, out / "lit", out / "keyed", out / "still.png", out / "count.png"
-        )
+        args = [raw, out / "lit", out / "keyed", out / "still.png", out / "count.png"]
+        if entry == "cli":
+            return key.cli([str(a) for a in args])
+        return key.main(*args)
     finally:
         key.ramp = ramp
+
+
+def empty(tmp):
+    (tmp / "raw").mkdir(parents=True)
+    try:
+        key.main(tmp / "raw", tmp / "lit", tmp / "keyed", tmp / "s.png", tmp / "c.png")
+        return ""
+    except SystemExit as e:
+        return str(e)
 
 
 DRIFT = [
@@ -121,6 +131,12 @@ def run_all(tmp):
         ("amplified() passes what the take explains, flags what it does not",
          amplified_cases, all),
         ("the rim lights the figure, not the backdrop", rim_on_figure_only, all),
+        ("cli exits 0 on a smooth matte", lambda: loop(tmp / "f", DRIFT, False, "cli"),
+         lambda code: code == 0),
+        ("cli exits 1 when a key jumps", lambda: loop(tmp / "g", DRIFT, True, "cli"),
+         lambda code: code == 1),
+        ("an empty frame folder is refused by name", lambda: empty(tmp / "h"),
+         lambda e: "no frames" in e),
         ("smooth matte, drifting strip: no jump",
          lambda: loop(tmp / "a", DRIFT, False), lambda n: n == 0),
         ("hard matte, drifting strip: jumps", lambda: loop(tmp / "b", DRIFT, True),

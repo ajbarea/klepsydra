@@ -335,6 +335,7 @@ jobs:
           pipx run uv==0.13.6 run scripts/idle/test_key.py
           pipx run uv==0.13.6 run scripts/idle/test_check_backdrop.py
           pipx run uv==0.13.6 run scripts/idle/test_ratchet.py
+          pipx run uv==0.13.6 run scripts/idle/test_check_main.py
           pipx run uv==0.13.6 run scripts/idle/test_mutants.py
           pipx run uv==0.13.6 run scripts/idle/check_backdrop.py
 

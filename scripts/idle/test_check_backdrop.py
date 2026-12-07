@@ -11,6 +11,7 @@ flashes and faint ghosts fail, and an ember passes only where compose.py drew on
 import pathlib
 import sys
 import tempfile
+import warnings
 
 import numpy as np
 
@@ -89,6 +90,20 @@ def outside(f):
     f[:, ~REG, :3] = BG
     f[::2, ~REG, :3] = 0
     return f
+
+
+def median_agrees():
+    rng = np.random.default_rng(7)
+    out = []
+    for n in (1, 2, 5, 24):  # odd and even counts
+        x = rng.uniform(0, 255, (n, 300, 3)).astype(np.float32)
+        x[rng.random(x.shape) < 0.3] = np.nan
+        x[:, :5] = np.nan  # pixels with no frame left
+        with warnings.catch_warnings():  # numpy warns on the all-NaN pixels
+            warnings.simplefilter("ignore")
+            want = np.nanmedian(x, axis=0)
+        out.append(np.allclose(cb.median0(x), want, equal_nan=True))
+    return out
 
 
 def errs(frames, is_card, embers=None):
@@ -181,12 +196,15 @@ cases = [
         True, drawn(ONE, LEFT) | drawn(ONE, RIGHT)), fails_with("stray")),
     ("grey outside the region", lambda: errs(outside(portrait()), False), passes),
     ("a copy of the wrong size", lambda: errs(portrait()[:, :-1], False), fails_with("want")),
+    ("median0 agrees with numpy's nanmedian, NaN and all", median_agrees, all),
     ("an empty region", lambda: cb.measure("t", portrait(), np.zeros((H, W), bool)),
      fails_with("no backdrop")),
     ("wall.css gives dark and light card backgrounds",
      lambda: [BACKS.min() < 40, BACKS.max() > 230, len(BACKS) >= 2], all),
     ("a wall.css with one card background is refused",
      lambda: refused_css(":root { --card-bg: #1c1a18; }"), bool),
+    ("a wall.css with only light card backgrounds is refused", lambda: refused_css(
+        ":root { --card-bg: #f9f6f3; --wall-bg: #eae7e4; --card-quiet: #f1eeeb; }"), bool),
     ("a wall.css with only dark card backgrounds is refused", lambda: refused_css(
         ":root { --card-bg: #1c1a18; --wall-bg: #12100e; --card-quiet: #161412; }"), bool),
     ("a loop with a frame too few", lambda: cb.measure("t", portrait(), REG, n=N + 1),
@@ -300,8 +318,10 @@ def real_embers(paint_ring):
     away = ndimage.distance_transform_cdt(~drawn_t, metric="chessboard")
     f = np.zeros((compose.N, size[1], size[0], 4), np.float32)
     f[t][drawn_t] = EMBER
-    if paint_ring:  # BLEED, not cb.EMBER_BLEED: a wider excusal must fail this case
-        f[t][(away > BLEED) & (away <= BLEED + 4)] = GHOST
+    if (
+        paint_ring
+    ):  # 1 px past BLEED, not cb.EMBER_BLEED: one px more excusal fails this
+        f[t][away == BLEED + 1] = GHOST
     reg = away <= BLEED + 12
     return cb.measure("t", f, reg, BACKS, REAL["masks"], compose.N)
 
