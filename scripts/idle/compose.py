@@ -22,13 +22,15 @@ import sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-SRC, DST = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 N, START = 62, 32  # loop length; eyes-open first frame
 # The crop in the square take: the arm on the oar at the left to the anvil's edge at the right,
 # the top of the frame to its foot. Its aspect is every copy's (and kourai.json's "stand").
 X0, X1, Y0, Y1 = 20, 638, 0, 640
 W, H = X1 - X0, Y1 - Y0
 SIZES = {"2x": (564, 584), "1x": (282, 292)}
+RESIZE = (
+    Image.LANCZOS
+)  # check_backdrop.py keeps its region clear of this filter's reach
 # The ember and spark constants below are in the tall take's pixels (#730's framing); the square
 # take holds it at (236, 1) and 1 / 1.67 the scale (matched by template, score 0.97).
 OX, OY, TALL = 236 - X0, 1 - Y0, 1.67
@@ -129,17 +131,26 @@ clear = np.clip(xx / EDGE_FADE["left"], 0, 1) * np.clip(
     (W - 1 - xx) / EDGE_FADE["right"], 0, 1
 )
 clear = clear * np.clip((H - 1 - yy) / EDGE_FADE["foot"], 0, 1) ** 1.4
-for name in SIZES:
-    (DST / name).mkdir(parents=True, exist_ok=True)
-for i in range(N):
-    src = (
-        Image.open(SRC / f"{(START + i) % N + 1:03d}.png")
-        .convert("RGBA")
-        .crop((X0, Y0, X1, Y1))
-    )
-    frame = np.asarray(Image.alpha_composite(src, ember_layer(i))).astype(np.float32)
-    frame[..., 3] *= clear
-    frame = Image.fromarray(frame.round().astype(np.uint8), "RGBA")
-    for name, size in SIZES.items():
-        frame.resize(size, Image.LANCZOS).save(DST / name / f"{i:03d}.png")
-print("ok", N, "frames", SIZES)
+
+
+def main(src_dir, dst):
+    for name in SIZES:
+        (dst / name).mkdir(parents=True, exist_ok=True)
+    for i in range(N):
+        src = (
+            Image.open(src_dir / f"{(START + i) % N + 1:03d}.png")
+            .convert("RGBA")
+            .crop((X0, Y0, X1, Y1))
+        )
+        frame = np.asarray(Image.alpha_composite(src, ember_layer(i))).astype(
+            np.float32
+        )
+        frame[..., 3] *= clear
+        frame = Image.fromarray(frame.round().astype(np.uint8), "RGBA")
+        for name, size in SIZES.items():
+            frame.resize(size, RESIZE).save(dst / name / f"{i:03d}.png")
+    print("ok", N, "frames", SIZES)
+
+
+if __name__ == "__main__":
+    main(pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]))
