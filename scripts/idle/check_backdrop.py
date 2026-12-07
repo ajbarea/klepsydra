@@ -166,7 +166,7 @@ def measure(name, frames, reg, backs=None):
     valid = np.zeros(frames.shape[:3], np.float32)
     valid[:, reg] = ~ember
     grid = np.zeros(frames.shape[:3], np.float32)
-    grid[:, reg] = dev * ~ember
+    grid[:, reg] = dev  # 0 under an ember
     box = ndimage.uniform_filter(grid, size=(1, PATCH, PATCH), mode="constant")
     share = ndimage.uniform_filter(valid, size=(1, PATCH, PATCH), mode="constant")
     flash = np.where(valid > 0, box / np.maximum(share, 1e-9), 0)

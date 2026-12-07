@@ -82,6 +82,30 @@ def half_ember(f):
     return f
 
 
+def ghost_line(f):
+    """One frame: a 1 px faint ghost line with embers on both sides, so the 5 px square holds
+    one measured pixel in five."""
+    f[3, 10:20, 10:15] = (255, 150, 40, 200)
+    f[3, 10:20, 15] = GHOST
+    f[3, 10:20, 16:21] = (255, 150, 40, 200)
+    return f
+
+
+def one_background(tmp=pathlib.Path(__file__).parent):
+    """card_backgrounds refuses a wall.css that gives only one theme's card colour."""
+    import tempfile
+
+    with tempfile.NamedTemporaryFile("w", suffix=".css", delete=False) as f:
+        f.write(":root { --card-bg: #1c1a18; }")
+    try:
+        cb.card_backgrounds(pathlib.Path(f.name))
+        return False
+    except SystemExit:
+        return True
+    finally:
+        pathlib.Path(f.name).unlink()
+
+
 GREY = (BG, BG, BG, 255)
 GHOST = (
     BG,
@@ -154,6 +178,9 @@ cases = [
     ("an ember over half a grey flash leaves the other half measured", lambda: errs(
         half_ember(card()), True), fails_with("stray")),
     ("grey outside the region", lambda: errs(outside(portrait()), False), passes),
+    ("a 1 px ghost line between embers", lambda: errs(ghost_line(card()), True),
+     fails_with("stray")),
+    ("a wall.css with one card background is refused", one_background, bool),
     ("card: a purple flash is not an ember", lambda: errs(
         paint(card(), (150, 60, 120, 255)), True), fails_with("stray")),
     ("card: a noisy grey flash is not an ember", lambda: errs(
