@@ -19,6 +19,7 @@ measuring nothing.
 import pathlib
 import subprocess
 import sys
+import warnings
 
 import numpy as np
 from PIL import Image
@@ -102,8 +103,11 @@ def region(size):
 
 def check(name, size):
     """The failures for one shipped loop, after printing its measure."""
-    frames = decode(FACES / name)
-    reg = region(size)
+    return measure(name, decode(FACES / name), region(size), card=bool(size))
+
+
+def measure(name, frames, reg, card):
+    """The failures for frames (N, H, W, 4) over the backdrop region reg (H, W)."""
     if frames.shape[1:3] != reg.shape:
         return [
             f"{name}: {frames.shape[2]}x{frames.shape[1]}, want {reg.shape[1]}x{reg.shape[0]}"
@@ -111,11 +115,13 @@ def check(name, size):
     px = frames[:, reg]  # (N, P, 4)
     a = px[..., 3:] / 255
     shown = a * px[..., :3] + (1 - a) * CENTER  # the cut-out copies over the slate
-    if size:
+    if card:
         # an ember's orange at any brightness: blue under half the red (the grey and slate never)
         ember = (px[..., 3] > ALPHA_MAX) & (px[..., 2] < px[..., 0] / 2)
         shown = np.where(ember[..., None], np.nan, shown)
         alpha = np.where(ember, np.nan, px[..., 3])
+    # a pixel under an ember in every frame has no measure: all-NaN, read as still
+    warnings.filterwarnings("ignore", "All-NaN slice", RuntimeWarning)
     q1, q3 = np.nanpercentile(shown, [25, 75], axis=0)
     spread = np.nan_to_num((q3 - q1) / 1.349).max(-1)
     over = int((spread > SPREAD).sum())
@@ -126,7 +132,7 @@ def check(name, size):
         if over
         else []
     )
-    if size:
+    if card:
         off = np.nan_to_num(np.nanmedian(alpha, axis=0))
         what, lim = "not clear (alpha", ALPHA_MAX
     else:
