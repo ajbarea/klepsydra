@@ -41,8 +41,12 @@ KDIR = env_path(
 PHYLAX = env_path("PHYLAX_STATE_DIR", HOME / ".local/state/phylax")
 KERYX_LOG = env_path("KERYX_LOG", HOME / ".local/state/keryx/log/daemon.log")
 AM_AUTH_LOG = env_path("AM_AUTH_LOG", HOME / ".local/state/am-auth/log/am-auth.jsonl")
+# The prefs hooks write under $XDG_STATE_HOME when it is absolute (the XDG spec), as here.
+XDG_STATE = Path(os.environ.get("XDG_STATE_HOME", ""))
 HOOK_LOG = env_path(
-    "CLAUDE_PREFS_HOOK_LOG", HOME / ".local/state/claude-prefs/log/hooks.jsonl"
+    "CLAUDE_PREFS_HOOK_LOG",
+    (XDG_STATE if XDG_STATE.is_absolute() else HOME / ".local/state")
+    / "claude-prefs/log/hooks.jsonl",
 )
 CLAUDE_DIRS = [
     Path(p)
