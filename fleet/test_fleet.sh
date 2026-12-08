@@ -4690,6 +4690,15 @@ moved
 {"session": 
 1'
 rm -f -- "$FLEET_STATE/orchestrator.crons" "$FLEET_STATE"/orchestrator.crons.unread-* "$FLEET_STATE/told"
+# #770: ids that clean up to one fleet schedule id each still join, none replacing another.
+cp -- "$FLEET_STATE/schedule.json" "$work/sched-770" 2>/dev/null; rm -f -- "$FLEET_STATE/schedule.json"
+jq -cn '{session: "x", crons: [{id: "Ab", schedule: "1 * * * *", recurring: true, prompt: "one"}, {id: "ab", schedule: "2 * * * *", recurring: true, prompt: "two"},
+  {id: "a b", schedule: "3 * * * *", recurring: true, prompt: "three"}, {id: "a-b", schedule: "4 * * * *", recurring: true, prompt: "four"}]}' >"$FLEET_STATE/orchestrator.crons"
+check "#770: session crons whose ids clean up alike each keep their own fleet schedule job" \
+  "$(bash -c '. "$1/lib.sh"; inbox_deliver() { echo sent; }; orch_crons_import x %1' _ "$here" 2>/dev/null; python3 -I "$here/schedule.py" list --json | jq -c 'sort_by(.id) | map([.id, .prompt])')" \
+  '[["cron-a-b","three"],["cron-a-b-2","four"],["cron-ab","one"],["cron-ab-2","two"]]'
+rm -f -- "$FLEET_STATE/schedule.json" "$FLEET_STATE/orchestrator.crons"
+[[ -e $work/sched-770 ]] && mv -- "$work/sched-770" "$FLEET_STATE/schedule.json"
 # shellcheck disable=SC2016 # the pattern names a variable literally
 check "#444 review 5: no numeric setting in the resume service, fleet rotate or keepalive is read outside num_env (0/1 switches aside)" \
   "$(grep -nE '\$\{[A-Z_][A-Z0-9_]*:-[0-9]' "$here/resume-at-reset.sh" "$here/keepalive.sh" "$here/rotate.sh" | grep -v num_env | grep -vE '\$\{FLEET_(BROWSERS|VOICES):-1\} == 0' | sed "s|$here/||")" ""

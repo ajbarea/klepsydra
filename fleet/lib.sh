@@ -2838,16 +2838,23 @@ pane_claude() { # PANE
 # The orchestrator's session crons (#444): the move and fleet recover add them to fleet schedule.
 # The session crons the orchestrator hook recorded at SID's last stop, one JSON
 # object a line (id, schedule, recurring, prompt), plus fid, the fleet schedule id
-# it takes (cron-<its id>), and cut, whether Claude Code cut its prompt at 1000
-# characters ("… [+N chars]"); nothing for another session. A self-paced /loop's
+# it takes (cron-<its id>, lowercased, other characters as -, cut at 40), and cut,
+# whether Claude Code cut its prompt at 1000 characters ("… [+N chars]"); nothing
+# for another session. Two ids that clean up alike get -2, -3... on the later
+# one, so no cron replaces another in fleet schedule (#770). A self-paced /loop's
 # wakeup (its prompt a loop sentinel) is left out: it meant nothing outside it.
 orch_crons_of() { # SID [FILE]: fails only when the record is there and does not read
   local f=${2:-$FLEET_STATE/orchestrator.crons}
   [[ -n $1 && -e $f ]] || return 0
-  jq -c --arg s "$1" 'select(.session == $s) | .crons[]? | objects
-    | select(.prompt // "" | tostring | startswith("<<autonomous-loop") | not)
-    | .fid = "cron-" + ((.id // "" | tostring | ascii_downcase | gsub("[^a-z0-9._-]"; "-") | .[0:40]) as $i | if $i == "" then "x" else $i end)
-    | .cut = (.prompt // "" | tostring | test("… \\[\\+[0-9]+ chars\\]$"))' "$f" 2>/dev/null
+  jq -c --arg s "$1" 'select(.session == $s) | [.crons[]? | objects
+    | select(.prompt // "" | tostring | startswith("<<autonomous-loop") | not)]
+    | reduce .[] as $c ({seen: {}, out: []};
+        ("cron-" + ($c.id // "" | tostring | ascii_downcase | gsub("[^a-z0-9._-]"; "-") | .[0:40] | if . == "" then "x" else . end)) as $b
+        | . as $st
+        | (if $st.seen[$b] then first(range(2; 1000) | "\($b[0:44])-\(.)" | select($st.seen[.] | not)) else $b end) as $fid
+        | .seen[$fid] = true
+        | .out += [$c + {fid: $fid, cut: ($c.prompt // "" | tostring | test("… \\[\\+[0-9]+ chars\\]$"))}])
+    | .out[]' "$f" 2>/dev/null
 }
 
 # Add the session crons SID held to fleet schedule, once its pane has closed (a
