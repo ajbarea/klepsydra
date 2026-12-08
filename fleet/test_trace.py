@@ -504,6 +504,9 @@ class Readers(unittest.TestCase):
             self.assertNotIn("Zq9leak", out, c)
             self.assertNotIn("opaque", out, c)
         self.assertEqual(fleet_trace.scrub("Bearer <token>"), "Bearer <token>")
+        # every pass reads the text as written: a scheme run never hides the next key's name
+        out = fleet_trace.scrub("(/Basic GH_TOKEN>BearerPWDaws_secret_access_key://Zq9leak")
+        self.assertNotIn("Zq9leak", out)
         start = _t.perf_counter()
         got = fleet_trace.scrub({f"password={i:06d}": 1 for i in range(10000)})
         self.assertEqual(len(got), 10000)

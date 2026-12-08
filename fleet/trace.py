@@ -142,7 +142,7 @@ SECRET_VALUE = re.compile(
     r"|ya29\.[A-Za-z0-9_-]{20,}"
     r"|(?<![\w-])sk-[A-Za-z0-9_-]{0,12}[0-9][A-Za-z0-9_-]{12,}"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
-    r"|(?i:\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=<>-]{16,}+"  # <> lets a JWT already hidden join
+    r"|(?i:\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{16,}+"
     r"|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"
 )
 
@@ -151,8 +151,8 @@ SECRET_VALUE = re.compile(
 _JWT_RUN = re.compile(r"[A-Za-z0-9_.-]+")
 
 
-def scrub_jwts(text: str) -> str:
-    out, pos = [], 0
+def jwt_spans(text: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
     for m in _JWT_RUN.finditer(text):
         run = m.group(0)
         if ".eyJ" not in run:
@@ -167,14 +167,11 @@ def scrub_jwts(text: str) -> str:
             a, b = segs[i], segs[i + 1]
             k = a.find("eyJ")
             if k >= 0 and len(a) - k - 3 >= 10 and b.startswith("eyJ") and len(b) >= 13:
-                start, end = offs[i] + k, offs[i + 2] + len(segs[i + 2])
-                if start >= pos:
-                    out += [text[pos:start], "<redacted>"]
-                    pos = end
+                spans.append((offs[i] + k, offs[i + 2] + len(segs[i + 2])))
                 i += 3
             else:
                 i += 1
-    return "".join(out) + text[pos:] if out else text
+    return spans
 
 
 # A KEY=value or KEY: value anywhere in free text, judged by the same secret_key() as a
@@ -322,7 +319,7 @@ def _value_span(
     return (vs, word_end)
 
 
-def scrub_pairs(text: str) -> str:
+def pair_spans(text: str) -> list[tuple[int, int]]:
     marks: _Marks | None = None
     spans: list[tuple[int, int]] = []
     floor = covered = 0
@@ -343,6 +340,11 @@ def scrub_pairs(text: str) -> str:
             if span := _value_span(text, m.end(), marks, m.start(), covered):
                 spans.append(span)
                 covered = max(covered, span[1])
+    return spans
+
+
+def apply_spans(text: str, spans: list[tuple[int, int]]) -> str:
+    """TEXT with each span, merged where they touch, replaced by <redacted>."""
     if not spans:
         return text
     out, pos = [], 0
@@ -355,14 +357,19 @@ def scrub_pairs(text: str) -> str:
     return "".join(out) + text[pos:]
 
 
+
 def scrub(v: object, depth: int = 0) -> object:
     """V with every secret hidden: a value under a credential key, and any string holding a
     secret's shape, through nested dicts and lists."""
     if isinstance(v, str):
-        if ".eyJ" in v:  # first: a token shape inside a JWT must not cut its run
-            v = scrub_jwts(v)
-        v = SECRET_VALUE.sub("<redacted>", v)
-        return scrub_pairs(v) if ("=" in v or ":" in v or "-" in v or "%3" in v) else v
+        # every pass reads the text as written; their spans are merged and hidden once, so
+        # no pass can hide what another needs to see (a key, a JWT's run, a scheme word)
+        spans = [(m.start(), m.end()) for m in SECRET_VALUE.finditer(v)]
+        if ".eyJ" in v:
+            spans += jwt_spans(v)
+        if "=" in v or ":" in v or "-" in v or "%3" in v:
+            spans += pair_spans(v)
+        return apply_spans(v, spans)
     if isinstance(v, (bytes, bytearray, memoryview)):
         try:
             return scrub(bytes(v).decode("utf-8", "replace"), depth)
