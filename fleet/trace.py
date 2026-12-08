@@ -81,6 +81,7 @@ SECRET_WORDS = re.compile(
     r"|(?:api|private|access|secret|signing|session|ssh)_?key|apikey|bearer)$"
 )
 SECRET_LAST = {"token", "jwt", "pat", "pem"}
+JOINED_SECRET = ("password", "passwd", "passphrase")
 TOKEN_KINDS = {
     "access",
     "refresh",
@@ -105,6 +106,8 @@ def secret_key(key: str) -> bool:
     if not words:
         return False
     if words[-1] in SECRET_LAST or SECRET_WORDS.search("_".join(words)):
+        return True
+    if words[-1].endswith(JOINED_SECRET):  # PGPASSWORD, GITPASSWD
         return True
     # a plural of a credential word (secrets, passwords, cookies); "tokens" is a count unless
     # a credential word names it (access_tokens, gh_tokens)
@@ -131,20 +134,29 @@ SECRET_VALUE = re.compile(
 )
 
 
-# A KEY=value or KEY: value in free text, judged by the same secret_key() as a field's key,
-# so a message and a field can never disagree (db_password=..., MYSQL_PWD=..., ?token=...).
-SECRET_KV = re.compile(
-    r"""(?<![\w.-])([A-Za-z_][\w.-]{0,63})(["']?\s*[=:]\s*["']?)([^\s"',;&)\]}]+)"""
+# A KEY=value or KEY: value anywhere in free text, judged by the same secret_key() as a
+# field's key, so a message and a field can never disagree. Only the key and its separator
+# are matched, never the value, so a pair inside another's value (error: password=..., a URL's
+# ?token=...) is still found; a key may follow -, --, ?, & or : (--password=..., env:PWD=...).
+SECRET_KEY_AT = re.compile(
+    r"""(?<![A-Za-z0-9_])([A-Za-z_][\w.-]{0,63})(["']?\s*[=:]\s*["']?)"""
 )
+SECRET_KV_VALUE = re.compile(r"""[^\s"',;&)\]}<>]+""")
 
 
-def _kv(m: re.Match) -> str:
-    key, val = m.group(1), m.group(3)
-    if key.lower() == "pwd" and val.startswith(
-        ("/", "~")
-    ):  # a working folder, not MYSQL_PWD
-        return m.group(0)
-    return f"{key}{m.group(2)}<redacted>" if secret_key(key) else m.group(0)
+def scrub_pairs(text: str) -> str:
+    out, pos = [], 0
+    for m in SECRET_KEY_AT.finditer(text):
+        if m.start() < pos or not secret_key(m.group(1)):
+            continue
+        v = SECRET_KV_VALUE.match(text, m.end())
+        if not v:
+            continue
+        if m.group(1).lower() == "pwd" and v.group(0).startswith(("/", "~")):
+            continue  # a working folder, not MYSQL_PWD
+        out += [text[pos : m.end()], "<redacted>"]
+        pos = v.end()
+    return "".join(out) + text[pos:] if out else text
 
 
 def scrub(v: object, depth: int = 0) -> object:
@@ -152,7 +164,7 @@ def scrub(v: object, depth: int = 0) -> object:
     secret's shape, through nested dicts and lists."""
     if isinstance(v, str):
         v = SECRET_VALUE.sub("<redacted>", v)
-        return SECRET_KV.sub(_kv, v) if ("=" in v or ":" in v) else v
+        return scrub_pairs(v) if ("=" in v or ":" in v) else v
     if isinstance(v, bytes):
         return scrub(v.decode("utf-8", "replace"), depth)
     if depth > 8:

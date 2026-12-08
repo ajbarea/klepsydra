@@ -203,6 +203,11 @@ class Readers(unittest.TestCase):
             "cookie",
             "refresh_token",
             "url",
+            "PGPASSWORD",
+            "error",
+            "https",
+            "env",
+            "api-key",
         ]
         for key in keys:
             hidden = fleet_trace.secret_key(key)
@@ -214,6 +219,12 @@ class Readers(unittest.TestCase):
                 f"run with {key}: s3cr3tVal",
                 f"?{key}=s3cr3tVal&a=1",
                 f'"{key}": "s3cr3tVal"',
+                f"error: {key}=s3cr3tVal",
+                f"mysql --{key}=s3cr3tVal -u root",
+                f"url=https://h/p?{key}=s3cr3tVal",
+                f"env:{key}=s3cr3tVal",
+                f"auth: {key}: s3cr3tVal",
+                f"stderr: {key}=s3cr3tVal not set",
             ):
                 self.assertEqual(
                     "s3cr3tVal" not in fleet_trace.scrub(text), hidden, text
@@ -584,8 +595,21 @@ class Readers(unittest.TestCase):
         os.environ["PATH"] = f"{bindir}:{old}"
         try:
             ev = list(fleet_trace.src_github_run("k", 99))
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                shown = run(
+                    "--failures",
+                    "--run",
+                    "99",
+                    "--repo",
+                    "k",
+                    "--gh",
+                    "--since",
+                    "2026-12-01T00:00:00Z",
+                )
         finally:
             os.environ["PATH"] = old
+        self.assertIn("cause: HTTP 502", shown)
         self.assertEqual([e["event"] for e in ev], ["ci.attempt.unread"])
         self.assertIn("HTTP 502", ev[0]["attrs"]["why"])
         self.assertNotIn("reason", ev[0], "the tool's gap is no cause of the red")
