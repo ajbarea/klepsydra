@@ -344,6 +344,35 @@ class Readers(unittest.TestCase):
             fleet_trace.scrub(line)
             self.assertLess(_t.perf_counter() - start, 1.5, line[:20])
 
+    def test_mixed_case_glued_and_aligned_keys_and_yaml_blocks(self) -> None:
+        import time as _t
+
+        for text in (
+            "passWord=Zq9leak",
+            "user.passWord=Zq9leak",
+            "pAsSwOrD=Zq9leak",
+            "aPI_KEY=Zq9leak",
+            "XAPI_KEY=Zq9leak",
+            "OPENAIAPI_KEY=Zq9leak",
+            "aws_secret_access_key     = Zq9leak",
+            "AWS_SECRET_ACCESS_KEY\t\t\t\t\t: Zq9leak",
+            "AWS_SECRET_ACCESS_KEY  \n  = Zq9leak",
+            "password=\xa0Zq9leak",
+        ):
+            self.assertNotIn("Zq9leak", fleet_trace.scrub(text), text)
+        self.assertEqual(
+            fleet_trace.scrub(("password=Zq9leak",)), ["password=<redacted>"]
+        )
+        for key in ("compat", "tokens", "input_tokens", "max_tokens", "keyboard"):
+            self.assertFalse(fleet_trace.secret_key(key), key)
+        yaml = "db:\n  password: |\n    Zq9leak\n    more Zq9leak\n  host: example.com\n  port: 5432"
+        out = fleet_trace.scrub(yaml)
+        self.assertNotIn("Zq9leak", out)
+        self.assertIn("host: example.com", out)
+        start = _t.perf_counter()
+        fleet_trace.scrub("  pwd: |\n" * 20000)
+        self.assertLess(_t.perf_counter() - start, 1.5)
+
     def test_a_generated_sweep_of_secret_pairs_leaks_nothing(self) -> None:
         import itertools
 

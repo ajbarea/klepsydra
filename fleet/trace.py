@@ -74,23 +74,31 @@ LEVELS = {
 DELEGATE_ID = re.compile(r"\d{4}-\d{6}-[0-9a-f]{4}")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 # Keys that hold a secret are never shown, whatever the source wrote (the logging standard).
-# A key is split into words (snake, dotted, kebab or camel case); "token" counts only as its
-# last word, so a credential (gh_token, accessToken) hides and a usage count (tokens,
-# input_tokens, token_count) stays readable.
-SECRET_WORDS = re.compile(
-    r"(?:^|_)(?:secret|passw(?:or)?d|passphrase|pwd|credentials?|authorization|cookie"
-    r"|(?:api|private|access|secret|signing|session|ssh)_?key|apikey|bearer)$"
-)
-SECRET_LAST = {"token", "jwt", "pat", "pem"}
-JOINED_SECRET = (
+# A key is read lowercased with its separators dropped, so passWord, user.pass_word, PGPASSWORD
+# and XAPI_KEY all read alike, and is secret when it ends in a credential word (or its plural).
+# "tokens" is a count unless a credential word names it (access_tokens), and "jwt" and "pat"
+# count only as the key's own last word (compat is no token).
+SECRET_ENDS = (
     "password",
     "passwd",
     "passphrase",
-    "token",
+    "pwd",
     "secret",
+    "credential",
+    "authorization",
+    "cookie",
+    "bearer",
     "apikey",
     "accesskey",
+    "privatekey",
+    "secretkey",
+    "signingkey",
+    "sessionkey",
+    "sshkey",
+    "token",
+    "pem",
 )
+SECRET_LAST = {"jwt", "pat"}
 TOKEN_KINDS = {
     "access",
     "refresh",
@@ -109,23 +117,19 @@ TOKEN_KINDS = {
     maxsize=4096
 )  # a week of logs asks about a few hundred keys 90k times
 def secret_key(key: str) -> bool:
+    norm = re.sub(r"[^a-z0-9]", "", key.lower())
+    if not norm:
+        return False
     words = re.findall(
         r"[a-z0-9]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key).lower()
     )
-    if not words:
-        return False
-    if words[-1] in SECRET_LAST or SECRET_WORDS.search("_".join(words)):
+    if norm.endswith("tokens"):  # a count, unless a credential word names it
+        return len(words) > 1 and words[-1] == "tokens" and words[-2] in TOKEN_KINDS
+    if norm.endswith(SECRET_ENDS) or (
+        norm.endswith("s") and norm[:-1].endswith(SECRET_ENDS)
+    ):
         return True
-    if words[-1].endswith(JOINED_SECRET):  # PGPASSWORD, AUTHTOKEN, CLIENTSECRET
-        return True
-    # a plural of a credential word (secrets, passwords, cookies); "tokens" is a count unless
-    # a credential word names it (access_tokens, gh_tokens)
-    last = words[-1]
-    if last == "tokens":
-        return len(words) > 1 and words[-2] in TOKEN_KINDS
-    return last.endswith("s") and bool(
-        SECRET_WORDS.search("_".join([*words[:-1], last[:-1]]))
-    )
+    return words[-1] in SECRET_LAST
 
 
 # Secrets by their shape, wherever a source put them (a message, a cause, a nested value):
@@ -184,7 +188,7 @@ class _Marks:
 
 def _key_before(text: str, sep: int) -> str:
     j = sep
-    while j > 0 and sep - j < 4 and text[j - 1] in " \t\r\n\"'\\":
+    while j > 0 and sep - j < 128 and (text[j - 1].isspace() or text[j - 1] in "\"'\\"):
         j -= 1
     k = j
     while k > 0 and j - k < 128 and text[k - 1] in _KEY_CHARS:
@@ -198,10 +202,19 @@ def _key_before(text: str, sep: int) -> str:
     return key if any(c.isalpha() for c in key) else ""
 
 
-def _value_span(text: str, vs: int, marks: _Marks) -> tuple[int, int] | None:
-    """The span of a secret's value starting at VS (after its separator), or None."""
+def _indent(text: str, i: int) -> int:
+    j = i
+    while j < len(text) and text[j] in " \t":
+        j += 1
+    return j - i
+
+
+def _value_span(text: str, vs: int, marks: _Marks, sep: int) -> tuple[int, int] | None:
+    """The span of a secret's value starting at VS (after its separator at SEP), or None."""
     n = marks.n
-    while vs < n and text[vs] in " \t\r\n":
+    while (
+        vs < n and text[vs].isspace()
+    ):  # an empty value takes the next line's word: safe side
         vs += 1
     escaped = vs < n and text[vs] == "\\" and text[vs + 1 : vs + 2] in ('"', "'")
     if escaped:  # double-encoded JSON: its closing quote is escaped too
@@ -241,10 +254,18 @@ def _value_span(text: str, vs: int, marks: _Marks) -> tuple[int, int] | None:
         return (
             (rest, eol) if rest < eol else (vs, word_end)
         )  # a scheme word alone: hide it
-    if word in YAML_BLOCK:  # password: >\n  the value on indented lines
+    if (
+        word in YAML_BLOCK
+    ):  # password: >\n  the value: the lines indented deeper than its key
+        k = bisect.bisect_left(marks.eol, sep)
+        key_indent = _indent(text, marks.eol[k - 1] + 1 if k else 0)
         end = eol
-        while end < n and text[end + 1 : end + 2] in (" ", "\t"):
-            end = marks.line_end(end + 1)
+        while end < n:
+            nxt = end + 1
+            line_end = marks.line_end(nxt)
+            if text[nxt:line_end].strip() and _indent(text, nxt) <= key_indent:
+                break
+            end = line_end
         return (word_end, end)
     if word.startswith(("!!", "&")):  # a YAML tag or anchor: the rest of the line
         return (vs, eol)
@@ -261,7 +282,7 @@ def scrub_pairs(text: str) -> str:
         if key == "PWD" and text[m.end() : m.end() + 1] in ("/", "~"):
             continue  # the shell's working folder, not MYSQL_PWD
         marks = marks or _Marks(text)
-        if span := _value_span(text, m.end(), marks):
+        if span := _value_span(text, m.end(), marks, m.start()):
             spans.append(span)
     for m in SECRET_FLAG.finditer(text):  # --password value
         if secret_key(m.group(1)):
@@ -294,7 +315,7 @@ def scrub(v: object, depth: int = 0) -> object:
             k: "<redacted>" if secret_key(str(k)) else scrub(x, depth + 1)
             for k, x in v.items()
         }
-    if isinstance(v, list):
+    if isinstance(v, (list, tuple)):
         return [scrub(x, depth + 1) for x in v]
     return v
 
