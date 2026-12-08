@@ -343,7 +343,8 @@ class Readers(unittest.TestCase):
             e["msg"] for e in events("--session", SID_H[:8], "--since", iso(T0 - 60))
         }
         self.assertTrue(
-            {"window opened", "message not sent", "LANE LINE"} <= heph, heph
+            {"window opened", "message not sent", "LANE LINE", "LANE WATCH"} <= heph,
+            heph,
         )
         worker = {e["msg"] for e in events("--name", "k656", "--since", iso(T0 - 60))}
         self.assertTrue(
