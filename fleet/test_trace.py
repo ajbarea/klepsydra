@@ -130,6 +130,39 @@ class Readers(unittest.TestCase):
         for k in secrets:
             self.assertEqual(e["attrs"][k], "<redacted>", k)
 
+    def test_a_secret_in_a_message_a_cause_or_a_nested_key_is_never_shown(
+        self,
+    ) -> None:
+        tok = "ghp_" + "A1b2C3d4" * 5
+        write_jsonl(
+            STATE / "log" / "fleet.log",
+            [
+                {
+                    "ts": iso(T0),
+                    "level": "ERROR",
+                    "target": "fleet::launch",
+                    "message": f"launch failed: git push https://x:{tok}@github.com",
+                    "said": f"GH_TOKEN={tok} claude --print",
+                    "headers": {"Authorization": f"Bearer {tok}", "Accept": "json"},
+                    "args": [f"Bearer {tok}", "ok"],
+                }
+            ],
+        )
+        for argv in (
+            ("--failures", "--since", iso(T0 - 60)),
+            ("--since", iso(T0 - 60), "--json"),
+            ("--since", iso(T0 - 60), "--all"),
+        ):
+            out = run(*argv)
+            self.assertNotIn(tok, out, argv)
+            self.assertNotIn("A1b2C3d4", out, argv)
+        [e] = events("--since", iso(T0 - 60))
+        self.assertEqual(e["attrs"]["headers"]["Accept"], "json")
+        self.assertEqual(e["attrs"]["headers"]["Authorization"], "<redacted>")
+        self.assertIn(
+            "claude --print", e["reason"] if "reason" in e else e["attrs"]["said"]
+        )
+
     def test_rotated_fleet_logs_are_read_too(self) -> None:
         write_jsonl(
             STATE / "log" / "fleet.log",

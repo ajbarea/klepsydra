@@ -84,6 +84,40 @@ def secret_key(key: str) -> bool:
     )
 
 
+# Secrets by their shape, wherever a source put them (a message, a cause, a nested value):
+# the token shapes fleet/delegate.sh refuses to send, credentials after Bearer or Basic, a
+# URL's user:password, and NAME_TOKEN=value style assignments.
+SECRET_VALUE = re.compile(
+    r"AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}"
+    r"|glpat-[A-Za-z0-9_-]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
+    r"|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}|GOCSPX-[A-Za-z0-9_-]{20,}"
+    r"|ya29\.[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*"
+    r"|(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{0,12}[0-9][A-Za-z0-9_-]{12,}"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
+    r"|(?i:\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{16,}"
+    r"|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"
+    r"|\b[A-Z][A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY)=[^\s'\"]+"
+    r"|(?i:aws_secret_access_key\s*[=:]\s*)\S+"
+)
+
+
+def scrub(v: object, depth: int = 0) -> object:
+    """V with every secret hidden: a value under a credential key, and any string holding a
+    secret's shape, through nested dicts and lists."""
+    if isinstance(v, str):
+        return SECRET_VALUE.sub("<redacted>", v)
+    if depth > 8:
+        return "<nested>"
+    if isinstance(v, dict):
+        return {
+            k: "<redacted>" if secret_key(str(k)) else scrub(x, depth + 1)
+            for k, x in v.items()
+        }
+    if isinstance(v, list):
+        return [scrub(x, depth + 1) for x in v]
+    return v
+
+
 # Speech runs at about 15 characters a second; a stop sooner than a clip's length cut it.
 KERYX_CHARS_PER_SEC = 15.0
 # A transcript entry this close before a keryx stop is what stopped it.
@@ -103,10 +137,10 @@ def event(
 ) -> dict:
     """One event. ids: sid, trace, unit, agent, pane, repo, pr, branch, run, reason, approx,
     attrs (a dict of anything else worth showing)."""
-    e = {"t": t, "src": src, "event": name, "level": level.upper(), "msg": msg}
-    for k, v in ids.items():
+    e = {"t": t, "src": src, "event": name, "level": level.upper(), "msg": scrub(msg)}
+    for k, v in ids.items():  # every source passes here: one place hides secrets
         if v not in (None, "", {}):
-            e[k] = v
+            e[k] = scrub(v)
     if e["level"] == "WARNING":
         e["level"] = "WARN"
     return e
@@ -224,7 +258,6 @@ def from_structured(d: dict, src_default: str, gh_run: bool = False) -> dict | N
         and k not in NAME_KEYS
         and k not in ("pane", "repo", "pr", "branch")
     }
-    attrs = {k: ("<redacted>" if secret_key(k) else v) for k, v in attrs.items()}
     trace = d.get("trace_id")
     run = d.get("run_id") if gh_run else None
     return event(

@@ -63,13 +63,14 @@ looks_secret() { grep -Eq -- "$SECRET_RE"; (( $? != 1 )); }
 OUTSIDE_PATH_RE='(^|[[:space:]"'\''`])(/home/|/mnt/|/tmp/|/root/|~/|\$HOME/|\$\{HOME\}/)'
 
 usage() { sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
-# A refusal before any engine starts: on stderr for the caller, and in the
-# fleet log with the test that failed and what it compared.
-die() { # MESSAGE [KEY=VALUE...]
+# A refusal before any engine starts, on stderr for the caller. One that names
+# its test (test=..., after the options parsed) also goes in the fleet log with
+# what it compared; a usage error stays on stderr and leaves no trace behind.
+die() { # MESSAGE [test=NAME KEY=VALUE...]
   local msg=$1
   shift
   err "$msg"
-  flog WARN "delegate refused: $msg" event=fleet.delegate.refused kind="${KIND:-}" engine="${ENGINE:-}" task="${TASK:-}" "$@" 2>/dev/null # err said it once
+  (( $# )) && flog WARN "delegate refused: $msg" event=fleet.delegate.refused kind="${KIND:-}" engine="${ENGINE:-}" task="${TASK:-}" "$@" 2>/dev/null # err said it once
   exit 2
 }
 # snapshot's refusals: SNAP_TEST names the check, SNAP_INPUT what it read.
