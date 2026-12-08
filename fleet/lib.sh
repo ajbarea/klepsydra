@@ -19,6 +19,10 @@ export FLEET_RUN_ID
 # a unit of work (a worker, a headless job, a delegate) gets one trace id, its
 # processes inherit it, and each process logs a span id of its own under its
 # parent's, so `fleet trace` follows a unit through every script it starts.
+# research(2026-12): env carrier, https://opentelemetry.io/docs/specs/otel/context/env-carriers/
+# (TRACEPARENT/TRACESTATE, POSIX names; release candidate per
+# https://opentelemetry.io/blog/2026/environment-variable-context-propagation/);
+# value format, https://www.w3.org/TR/trace-context/ (all-zero ids are invalid).
 # $SRANDOM, not od: the hot paths have fork budgets (#492).
 fleet_hex() { # N32: N random 32-bit words as hex
   local i out=""

@@ -595,6 +595,43 @@ class Failures(unittest.TestCase):
         self.assertIn("1 incidents", out)
         self.assertIn("×4", out)
 
+    def test_local_shorthand_times_parse_and_a_bad_one_is_a_usage_error(self) -> None:
+        import datetime as dt
+
+        now = dt.datetime(2026, 12, 7, 22, 0).timestamp()
+        pw = fleet_trace.parse_when
+        self.assertEqual(
+            pw("12-01 19:00", now), dt.datetime(2026, 12, 1, 19, 0).timestamp()
+        )
+        self.assertEqual(
+            pw("2026-12-02 07:05", now), dt.datetime(2026, 12, 2, 7, 5).timestamp()
+        )
+        self.assertEqual(pw("08:30", now), dt.datetime(2026, 12, 7, 8, 30).timestamp())
+        self.assertEqual(pw("2h", now), now - 7200)
+        with self.assertRaises(ValueError):
+            pw("13-40 10:00", now)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+            fleet_trace.main(["--since", "bogus"])
+        self.assertEqual(cm.exception.code, 2)
+        self.assertIn("not a time: 'bogus'", err.getvalue())
+
+    def test_a_derived_event_name_ends_at_a_word(self) -> None:
+        write_jsonl(
+            STATE / "log" / "fleet.log",
+            [
+                {
+                    "ts": iso(T0),
+                    "level": "WARN",
+                    "target": "fleet::ci",
+                    "message": "queue line not written: no Needs you heading",
+                }
+            ],
+        )
+        [e] = events("--since", iso(T0 - 60))
+        self.assertEqual(e["event"], "ci.queue_line_not_written_no_needs_you_heading")
+        self.assertEqual(fleet_trace.slug("x" * 70), "x" * 60)
+
     def test_info_and_a_withdrawn_alert_are_no_failure(self) -> None:
         write_jsonl(
             STATE / "log" / "fleet.log",

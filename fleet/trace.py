@@ -17,6 +17,7 @@ Run: python3 -I fleet/trace.py --help
 from __future__ import annotations
 
 import argparse
+import bisect
 import datetime as dt
 import json
 import os
@@ -92,6 +93,11 @@ CAUSE_WINDOW = 2.0
 # --- the event ---------------------------------------------------------------------------
 
 
+# research(2026-12): one record shape joined by trace id and session, after the OTel logs
+# data model (TraceId/SpanId on every record, https://opentelemetry.io/docs/specs/otel/logs/data-model/)
+# and the GenAI conventions, where a session id plays gen_ai.conversation.id and a tool call
+# is an execute_tool span (https://opentelemetry.io/docs/specs/semconv/gen-ai/gen-ai-spans/,
+# status Development). Files are read in place: no collector or daemon for one machine.
 def event(
     t: float, src: str, name: str, msg: str = "", level: str = "INFO", **ids
 ) -> dict:
@@ -160,9 +166,17 @@ def clip(s: object, n: int = 240) -> str:
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
-def slug(*parts: str) -> str:
+def slug(*parts: str, limit: int = 60) -> str:
+    """An event name from free text, cut at a word, never inside one."""
     s = ".".join(re.sub(r"[^a-z0-9]+", "_", p.lower()).strip("_") for p in parts if p)
-    return s[:60]
+    if len(s) <= limit:
+        return s
+    cut = s[: limit + 1]
+    return (
+        cut[: max(cut.rfind("_"), cut.rfind("."))]
+        if re.search(r"[_.]", cut)
+        else s[:limit]
+    )
 
 
 def is_sid(v: object) -> bool:
@@ -198,7 +212,7 @@ def from_structured(d: dict, src_default: str, gh_run: bool = False) -> dict | N
         return None
     src = str(d.get("target") or d.get("logger") or src_default)
     msg = str(d.get("message") or d.get("msg") or "")
-    name = d.get("event") or slug(src.split("::")[-1], msg[:40])
+    name = d.get("event") or slug(src.split("::")[-1], msg, limit=48)
     sid = next((d[k] for k in SID_KEYS if is_sid(d.get(k))), None)
     agent = next((str(d[k]) for k in NAME_KEYS if d.get(k)), None)
     reason = next((clip(d[k]) for k in REASON_KEYS if d.get(k)), None)
@@ -1057,10 +1071,27 @@ def parse_when(s: str, now: float) -> float:
             now
             - float(m.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
         )
+    # Local wall-clock shorthands: HH:MM (today), MM-DD HH:MM (this year), or a date.
+    today = dt.datetime.fromtimestamp(now)
+    m = re.fullmatch(
+        r"(?:(?:(\d{4})-)?(\d{1,2})-(\d{1,2})[ T])?(\d{1,2}):(\d\d)", s.strip()
+    )
+    if m:
+        y, mo, d, hh, mm = m.groups()
+        try:
+            return dt.datetime(
+                int(y or today.year),
+                int(mo or today.month),
+                int(d or today.day),
+                int(hh),
+                int(mm),
+            ).timestamp()
+        except ValueError:
+            pass
     t = parse_ts(s)
     if t is None:
-        raise argparse.ArgumentTypeError(
-            f"not a time: {s!r} (use 12h, 30m, 2d or an ISO time)"
+        raise ValueError(
+            f"not a time: {s!r} (use 12h, 30m, 2d, HH:MM, MM-DD HH:MM or an ISO time)"
         )
     return t
 
@@ -1238,6 +1269,7 @@ def keryx_cuts(events: list[dict]) -> list[dict]:
         ),
         key=lambda e: e["t"],
     )
+    cause_ts = [c["t"] for c in causes]
     out = []
     for e in sorted(events, key=lambda e: e["t"]):
         if e["src"] != "keryx" or not e.get("sid"):
@@ -1249,14 +1281,14 @@ def keryx_cuts(events: list[dict]) -> list[dict]:
             needed = s["attrs"]["chars"] / KERYX_CHARS_PER_SEC
             if spoke >= needed:
                 continue
-            cause = next(
-                (
-                    c
-                    for c in reversed(causes)
-                    if c["sid"] == e["sid"] and 0 <= e["t"] - c["t"] <= CAUSE_WINDOW
-                ),
-                None,
-            )
+            # the latest same-session turn within the window: walk back from e's time
+            i = bisect.bisect_right(cause_ts, e["t"])
+            cause = None
+            while i and e["t"] - cause_ts[i - 1] <= CAUSE_WINDOW:
+                i -= 1
+                if causes[i]["sid"] == e["sid"]:
+                    cause = causes[i]
+                    break
             why = (
                 f"a {(cause.get('attrs') or {}).get('origin', cause['event']).replace('_', ' ')} turn "
                 f"{e['t'] - cause['t']:.2f} s before"
@@ -1428,7 +1460,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--since",
         metavar="T",
-        help="12h, 30m, 2d or an ISO time (default: 24h without a subject)",
+        help="12h, 30m, 2d, HH:MM, MM-DD HH:MM (local) or an ISO time (default: 24h without a subject)",
     )
     p.add_argument("--until", metavar="T")
     p.add_argument(
@@ -1472,6 +1504,11 @@ def main(argv: list[str] | None = None) -> int:
             )
 
     now = dt.datetime.now().timestamp()
+    try:  # before any log is read, so a typo fails at once
+        since = parse_when(a.since, now) if a.since else None
+        until = parse_when(a.until, now) if a.until else None
+    except ValueError as e:
+        p.error(str(e))
     counts: dict[str, int] = {}
     names = a.source or list(SOURCES)
     events = collect(names, counts)
@@ -1481,8 +1518,6 @@ def main(argv: list[str] | None = None) -> int:
             idx.setdefault(e["agent"], set()).add(e["sid"])
     SESSION_NAMES.update({sid: n for n, sids in idx.items() for sid in sids})
     subj = Subject(a, idx)
-    since = parse_when(a.since, now) if a.since else None
-    until = parse_when(a.until, now) if a.until else None
     if a.failures and since is None:
         since = now - a.hours * 3600
     if subj.empty and since is None and not a.sources:
