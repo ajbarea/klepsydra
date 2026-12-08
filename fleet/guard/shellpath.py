@@ -65,7 +65,8 @@ class Seg:
         self.subst_words = set()  # indexes of words holding a substitution
         self.glob_words = set()  # indexes of words with an unquoted * ? [ or {
         self.var_words = set()  # indexes of words holding a $NAME, ${...} or $(...) bash expands
-        self.procsub = False  # it holds a <(...) or >(...): a /dev/fd path where it stands
+        self.procsub = []  # the word indexes where a <(...) or >(...) stands (a /dev/fd path there)
+        self.split_words = set()  # indexes of words with an unquoted expansion (bash splits its value)
         self.parent = parent
         self.paren = 0  # inside ( ): its cd moves no later command
         self.scope = scope  # the command list it is in: the whole command, a $(...), a <(...)
@@ -122,9 +123,11 @@ class Lexer:
                         st["seg"].glob_words.add(len(st["seg"].words))
                     if st.get("var") or st.get("subst"):
                         st["seg"].var_words.add(len(st["seg"].words))
+                    if st.get("split"):
+                        st["seg"].split_words.add(len(st["seg"].words))
                     st["seg"].words.append(w)
             st["word"], st["has"], st["quoted"], st["subst"], st["glob"] = [], False, False, False, False
-            st["var"] = False
+            st["var"] = st["split"] = False
 
         def endseg(op):
             endword()
@@ -169,7 +172,7 @@ class Lexer:
             elif c == "`":
                 i = self.backtick(i + 1, here())
                 st["word"].append(SUBST)
-                st["has"] = st["subst"] = True
+                st["has"] = st["subst"] = st["split"] = True
             elif c == "$" and s.startswith("$((", i) and self.arith_end(i + 3) is not None:
                 j = self.arith_end(i + 3)
                 self.expansions(s[i + 3 : j], here())
@@ -179,8 +182,9 @@ class Lexer:
             elif c == "$" and i + 1 < n and s[i + 1] == "(":
                 i = self.parse(i + 2, ")", here())
                 st["word"].append(SUBST)
-                st["has"] = st["subst"] = True
+                st["has"] = st["subst"] = st["split"] = True
             elif c == "$" and i + 1 < n and s[i + 1] == "{":
+                st["split"] = True
                 i = self.brace(i + 2, st, here)
             elif c == "$" and i + 1 < n and s[i + 1] == "'":
                 i = self.ansi(i + 2, st)
@@ -188,11 +192,11 @@ class Lexer:
                 i = self.dquote(i + 2, st, here)
             elif c == "$" and i + 1 < n and VAR_START.match(s[i + 1]):
                 st["word"].append(c)  # $NAME, $1, $@: kept as written
-                st["has"] = st["var"] = True
+                st["has"] = st["var"] = st["split"] = True
                 i += 1
             elif c in "<>" and i + 1 < n and s[i + 1] == "(":
                 endword()
-                st["seg"].procsub = True
+                st["seg"].procsub.append(len(st["seg"].words))
                 i = self.parse(i + 2, ")", (st["seg"], -1))
             elif c in "<>" or (c == "&" and i + 1 < n and s[i + 1] == ">"):
                 w = "".join(st["word"])
