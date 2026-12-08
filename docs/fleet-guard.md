@@ -49,10 +49,9 @@ only until it closes, and for inline interpreter code, from its shell's folder.
 options as getopt takes them (`-iSUFFIX`, `--expr=`, `-l N`), and its script as
 sed compiles it, so a `;` or an `e` in an `s` replacement or an `a` text is text,
 and an `e` command or `s///e` flag is found wherever sed finds one, also under
-`xargs`, `parallel` and `find -exec`. A script word may hold a plain `$NAME`: its
-value where the command sets it, each of a loop's words, or a value from outside
-the command. Any other expansion in a script (`$(...)`, `${NAME...}`, `$1`, a
-value bash splits) is a script the guard cannot read, and is refused. A write in a folder known only at run time
+`xargs` and `find -exec`. A script built from an expansion (`"s/x/$v/"`, `$(...)`)
+is one the guard cannot read, and is refused: write the value into the script. A
+`$` inside quotes is text (`'$p'`, `':a;N;$!ba'`), as sed reads it. A write in a folder known only at run time
 is refused with the absolute path to use. Each refusal names the cwd it assumed
 and the path it resolved, and is logged as `fleet.guard.refused` in `fleet.log`.
 In another language's code (`python3 -c`, `node -e`, a heredoc an interpreter
