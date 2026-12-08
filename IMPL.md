@@ -13,9 +13,13 @@
   rejoin it), the headless runner its job's; PR/run/commit grow by own ids; one CI red = one
   incident; launch + lib.sh trace tests; guard case kills "the walk's refusals dropped".
   Local: test_trace 39 OK, misc 147/0, launch 69/0, delegate 190/0, headless 187/0, shellcheck.
-- Next: round 2 (code-review medium + fresh Opus reader with the round-1 classes), merge,
-  `fleet install`. Verify: `python3 -I fleet/test_trace.py`; live
-  `fleet trace --failures --since '12-01 19:00' --until '12-02 07:00'`.
+- 12-08 round 2 (3 Should-fix) fixed: a unit links by its own trace, never a parent's; each
+  command a worker runs is its own run (#627); headless/delegate wiring tested (4 mutants killed).
+- 12-08 round 3 (join-wider-than-unit x3) structural fix: Subject.how() classifies each line
+  (own / caller / mention); only own lines contribute ids, a caller line only a unit it started;
+  sweep test over every subject kind. Green heads join a PR (tested). test_trace 43 OK.
+- Next: round 4 reader; clean -> merge, `fleet install`, live check of a phylax denial's
+  trace_id against a new worker's worker_trace (techne#539), `fleet done`.
 
 ## Landed 12-07: #783 Heph's backdrop keyed once (PR #800)
 - key.py keys the grey backdrop once from all 62 frames (continuous matte; exits 1 when a
