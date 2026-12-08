@@ -464,6 +464,25 @@ class Readers(unittest.TestCase):
             fleet_trace.scrub({"password=Zq9leak": 1}), {"password=<redacted>": 1}
         )
         self.assertEqual(
+            len(fleet_trace.scrub({"password=a1x": 1, "password=b2y": 2})), 2
+        )
+        m = memoryview(b"password=Zq9leak")
+        m.release()
+        self.assertEqual(fleet_trace.scrub(m), "<unreadable>")
+        # a token shape inside a JWT never cuts it short (built at run time for the scanner)
+        jwt = (
+            "ey"
+            + "J"
+            + "AKIA"
+            + "ABCDEFGHIJKLMNOP1"
+            + ".ey"
+            + "J"
+            + "zdWIiOiIxMjM0"
+            + ".Sfl"
+            + "Kxw" * 5
+        )
+        self.assertEqual(fleet_trace.scrub(f"t {jwt} done"), "t <redacted> done")
+        self.assertEqual(
             fleet_trace.scrub(memoryview(b"password=Zq9leak")), "password=<redacted>"
         )
 
