@@ -18,8 +18,11 @@
 - 12-08 round 3 (join-wider-than-unit x3) structural fix: Subject.how() classifies each line
   (own / caller / mention); only own lines contribute ids, a caller line only a unit it started;
   sweep test over every subject kind. Green heads join a PR (tested). test_trace 43 OK.
-- Next: round 4 reader; clean -> merge, `fleet install`, live check of a phylax denial's
-  trace_id against a new worker's worker_trace (techne#539), `fleet done`.
+- 12-08 round 4 (2 Should-fix) fixed: units matched whole, never by prefix (headless:review-1
+  vs review-12, run 4683); an unread GitHub attempt is said and the run stops there; the job's
+  own session joins by its unit record (tested); more credential keys. test_trace 46 OK.
+- Next: round 5 reader (ceiling); clean -> merge, `fleet install`, live check of a phylax
+  denial's trace_id against a new worker's worker_trace (techne#539), `fleet done`.
 
 ## Landed 12-07: #783 Heph's backdrop keyed once (PR #800)
 - key.py keys the grey backdrop once from all 62 frames (continuous matte; exits 1 when a
