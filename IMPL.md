@@ -25,8 +25,13 @@
   session (sweep); one gh() helper for all five calls prints gh's reason; an unread attempt is
   its own incident at the run's start; one KEY=value rule for text and fields (differential
   test). test_trace 49 OK; --failures over 168 h ~5.0 s.
-- Next: one fresh verify of the round-5 fixes; clean -> merge, `fleet install`, live check of
-  a phylax denial's trace_id against a new worker's worker_trace (techne#539), `fleet done`.
+- 12-08 redaction loop (rounds 6-13, a fresh adversarial Opus verify each): scrub() rebuilt as
+  span collection on the original text (token shapes, dotted-run JWTs, KEY=value pairs from
+  every separator, flags) merged once; keys judged normalized; linear on any 200 KB input;
+  0 regressions vs the round-4 head on 338k generated + 60k JWT cases; v9 verify clean.
+  Open (round 4 leaked them too) are on #702. test_trace 57 OK.
+- Next: CI green -> merge, `fleet install`, live check of a phylax denial's trace_id against
+  a new worker's worker_trace (techne#539), `fleet done`.
 
 ## Landed 12-07: #783 Heph's backdrop keyed once (PR #800)
 - key.py keys the grey backdrop once from all 62 frames (continuous matte; exits 1 when a
