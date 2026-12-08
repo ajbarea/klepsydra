@@ -913,6 +913,11 @@ class TraceContext(unittest.TestCase):
         self.assertEqual(
             (again["trace_id"], again["parent_trace"]), ("c" * 32, "a" * 32)
         )
+        reset()
+        self.sh("fleet_start_unit " + "a" * 32 + "; flog INFO same", TRACEPARENT=tp)
+        [same] = self.lines()
+        self.assertEqual(same["trace_id"], "a" * 32)
+        self.assertNotIn("parent_trace", same, "rejoining its own unit names no caller")
 
     def test_no_tmux_server_the_fleet_starts_holds_a_trace(self) -> None:
         sock = f"trace-test-{os.getpid()}"
