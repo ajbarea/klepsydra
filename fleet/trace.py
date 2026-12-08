@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import bisect
 import datetime as dt
+import functools
 import json
 import os
 import re
@@ -75,11 +76,14 @@ UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 # input_tokens, token_count) stays readable.
 SECRET_WORDS = re.compile(
     r"(?:^|_)(?:secret|passw(?:or)?d|passphrase|pwd|credentials?|authorization|cookie"
-    r"|(?:api|private|access|secret|signing)_?key|apikey|bearer)(?:_|$)"
+    r"|(?:api|private|access|secret|signing)_?key|apikey|bearer)$"
 )
 SECRET_LAST = {"token", "jwt", "pat"}
 
 
+@functools.lru_cache(
+    maxsize=4096
+)  # a week of logs asks about a few hundred keys 90k times
 def secret_key(key: str) -> bool:
     words = re.findall(
         r"[a-z0-9]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key).lower()
@@ -97,7 +101,7 @@ SECRET_VALUE = re.compile(
     r"|glpat-[A-Za-z0-9_-]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
     r"|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}|GOCSPX-[A-Za-z0-9_-]{20,}"
     r"|ya29\.[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*"
-    r"|(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{0,12}[0-9][A-Za-z0-9_-]{12,}"
+    r"|(?<![\w-])sk-[A-Za-z0-9_-]{0,12}[0-9][A-Za-z0-9_-]{12,}"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
     r"|(?i:\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{16,}"
     r"|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"
@@ -1270,6 +1274,17 @@ class Subject:
                 )  # a worker's launch line names its trace
             if e.get("sid") and (self.agents or self.units or self.traces):
                 self.sids.add(e["sid"])
+        # Every head the PR's branch was tested at, green runs too, so each push joins.
+        if self.prs and self.branches:
+            for e in events:
+                sha = str((e.get("attrs") or {}).get("sha") or "")
+                if (
+                    e.get("src") == "github"
+                    and e.get("branch") in self.branches
+                    and len(sha) >= 7
+                    and (not self.repo or e.get("repo") in (None, self.repo))
+                ):
+                    self.shas.add(sha.lower())
 
     def match(self, e: dict) -> bool:
         if self.direct(e):

@@ -413,6 +413,12 @@ check "an answer that says it was blocked keeps status ok and is marked blocked,
 mode agy ok
 out=$(dl --engine agy --kind research --dir "$repo" "$work/task.md"); idb=$(field "$out" id)
 check "an ordinary answer is not marked blocked" "$(jq -r '.outcome // "none"' "$FLEET_STATE/delegate/$idb/meta.json")" "none"
+caller_tr=$(printf 'a%.0s' {1..32})
+out=$(TRACEPARENT="00-$caller_tr-$(printf 'b%.0s' {1..16})-01" dl --engine agy --kind research --dir "$repo" "$work/task.md"); idc=$(field "$out" id)
+lane_tr=$(jq -r .trace_id "$FLEET_STATE/delegate/$idc/meta.json")
+check "#702: a delegate is a unit of its own: a new trace in its record, its caller's as parent_trace, its log lines under it" \
+  "$([[ $lane_tr =~ ^[0-9a-f]{32}$ && $lane_tr != "$caller_tr" ]] && echo own) $(jq -r .parent_trace "$FLEET_STATE/delegate/$idc/meta.json") $(jq -r --arg id "$idc" 'select(.id == $id) | .trace_id' "$FLEET_STATE/log/fleet.log" | sort -u)" \
+  "own $caller_tr $lane_tr"
 mkdir -p "$work/plain"
 mkdir -p "$work/empty" && git -C "$work/empty" init -q .
 out=$(dl --dir "$work/empty" "$work/task.md"); rc=$?
@@ -650,7 +656,10 @@ wait_sent 'turn=1'; sleep 3; : >"$work/sent.log"
 bash "$delegate" msg "$idn" 'second prompt' >/dev/null 2>&1
 wait_sent 'turn=2'
 check "a second turn whose echo shows late is not answered with the first turn's text" "$(has "$(cat "$work/state/delegate/$idn/answer-2.md")" 'second prompt')$(has "$(cat "$work/state/delegate/$idn/answer-2.md")" 'to: Read TASK')" "yesno"
-sleep 2; bash "$delegate" stop "$idn" >/dev/null 2>&1
+sleep 2; TRACEPARENT="00-$(printf 'd%.0s' {1..32})-$(printf 'e%.0s' {1..16})-01" bash "$delegate" stop "$idn" >/dev/null 2>&1
+check "#702: a stop from another session is logged under the lane's own trace" \
+  "$(jq -r --arg id "$idn" 'select(.id == $id and .message == "delegate lane stopped by request") | .trace_id' "$FLEET_STATE/log/fleet.log")" \
+  "$(jq -r .trace_id "$work/state/delegate/$idn/meta.json")"
 
 echo "review round 5: unique turn tags, short follow-ups, a timeout read"
 knobs_off; knob noecho 1.5; knob busy 0.3; : >"$work/sent.log"

@@ -467,7 +467,7 @@ cmd_watch() { # ID
 cmd_msg() { # ID TEXT
   local id=$1 text engine pane got
   shift
-  valid_id "$id" || die "no lane $id" test=lane_exists id="$id"
+  valid_id "$id" || die "no lane $id" test=lane_exists asked="$id" # not id=: no such lane, no unit
   fleet_start_unit "$(meta_get "$id" trace_id)" # a follow-up is part of its lane's unit
   if [[ ${1:-} == - && $# -eq 1 ]]; then text=$(cat); else text="$*"; fi
   [[ -n ${text//[[:space:]]/} ]] || die "nothing to send" test=msg_nonempty id="$id"

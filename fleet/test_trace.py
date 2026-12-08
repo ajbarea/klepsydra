@@ -108,6 +108,10 @@ class Readers(unittest.TestCase):
             "max_tokens": "8000",
             "keyboard": "us",
             "nonsecret": "x",
+            "authorization_url": "https://example.org/auth",
+            "cookie_jar_path": "/tmp/jar",
+            "secret_files": "2",
+            "worktree": "/w/worktree-sk-1234567890abcdef",
         }
         secrets = {
             "token": "a",
