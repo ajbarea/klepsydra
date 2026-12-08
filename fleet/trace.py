@@ -81,7 +81,15 @@ SECRET_WORDS = re.compile(
     r"|(?:api|private|access|secret|signing|session|ssh)_?key|apikey|bearer)$"
 )
 SECRET_LAST = {"token", "jwt", "pat", "pem"}
-JOINED_SECRET = ("password", "passwd", "passphrase")
+JOINED_SECRET = (
+    "password",
+    "passwd",
+    "passphrase",
+    "token",
+    "secret",
+    "apikey",
+    "accesskey",
+)
 TOKEN_KINDS = {
     "access",
     "refresh",
@@ -107,7 +115,7 @@ def secret_key(key: str) -> bool:
         return False
     if words[-1] in SECRET_LAST or SECRET_WORDS.search("_".join(words)):
         return True
-    if words[-1].endswith(JOINED_SECRET):  # PGPASSWORD, GITPASSWD
+    if words[-1].endswith(JOINED_SECRET):  # PGPASSWORD, AUTHTOKEN, CLIENTSECRET
         return True
     # a plural of a credential word (secrets, passwords, cookies); "tokens" is a count unless
     # a credential word names it (access_tokens, gh_tokens)
@@ -139,23 +147,61 @@ SECRET_VALUE = re.compile(
 # are matched, never the value, so a pair inside another's value (error: password=..., a URL's
 # ?token=...) is still found; a key may follow -, --, ?, & or : (--password=..., env:PWD=...).
 SECRET_KEY_AT = re.compile(
-    r"""(?<![A-Za-z0-9_])([A-Za-z_][\w.-]{0,63})(["']?\s*[=:]\s*["']?)"""
+    r"""(?<![A-Za-z0-9_])(-{0,2})([A-Za-z_][\w.-]*)"""
+    r"""(\\?["']?\s*(?:=>|[=:])\s*\\?["']?|[ \t]+(?=\S))"""
 )
-SECRET_KV_VALUE = re.compile(r"""[^\s"',;&)\]}<>]+""")
+AUTH_SCHEMES = {"bearer", "basic", "token", "digest", "negotiate"}
+
+
+def _secret_value_end(text: str, start: int, sep: str) -> int:
+    """Where a secret key's value ends: at its closing quote when the separator opened one,
+    else at the next whitespace; an auth scheme word (Bearer, Basic) takes the credential
+    after it too. Generous on purpose: a value's tail is never shown."""
+    q = sep[-1] if sep and sep[-1] in "\"'" else ""
+    run = re.compile(r"\S+")
+    if q:
+        end = text.find(q, start)
+        eol = text.find("\n", start)
+        eol = len(text) if eol < 0 else eol
+        # never closed, or "closed" by the next key's quote (k='v k2='w): to the end of the line
+        if end < 0 or end > eol or re.compile(r"\s*(?:=>|[=:])").match(text, end + 1):
+            return eol
+        nxt = text[end + 1 : end + 2]
+        if nxt and not nxt.isspace() and nxt not in ",;}])\\":
+            # the quote sits inside the value (ab"cd) or opens the next one: keep going
+            m = run.match(text, end + 1)
+            return m.end() if m else end + 1
+        return end - 1 if end > start and text[end - 1] == "\\" else end
+    m = run.match(text, start)
+    if not m:
+        return start
+    end = m.end()
+    if m.group(0).lower() in AUTH_SCHEMES and (
+        n := re.compile(r"[ \t]+\S+").match(text, end)
+    ):
+        return n.end()
+    return end
 
 
 def scrub_pairs(text: str) -> str:
     out, pos = [], 0
     for m in SECRET_KEY_AT.finditer(text):
-        if m.start() < pos or not secret_key(m.group(1)):
+        dashes, key, sep = m.groups()
+        if m.start() < pos or not secret_key(key):
             continue
-        v = SECRET_KV_VALUE.match(text, m.end())
-        if not v:
+        if not sep.strip(" \t\\\"'") and not dashes:
+            continue  # KEY VALUE with a space means a pair only on a --flag
+        end = _secret_value_end(text, m.end(), sep)
+        if end <= m.end():
             continue
-        if m.group(1).lower() == "pwd" and v.group(0).startswith(("/", "~")):
-            continue  # a working folder, not MYSQL_PWD
-        out += [text[pos : m.end()], "<redacted>"]
-        pos = v.end()
+        val = text[m.end() : end]
+        if key == "PWD" and val.startswith(("/", "~")):
+            continue  # the shell's working folder, not MYSQL_PWD
+        keep = ""
+        if val.split(None, 1)[0].lower() in AUTH_SCHEMES and " " in val:
+            keep = val.split(None, 1)[0] + " "  # Authorization: Bearer <redacted>
+        out += [text[pos : m.end()], keep, "<redacted>"]
+        pos = end
     return "".join(out) + text[pos:] if out else text
 
 
@@ -164,7 +210,7 @@ def scrub(v: object, depth: int = 0) -> object:
     secret's shape, through nested dicts and lists."""
     if isinstance(v, str):
         v = SECRET_VALUE.sub("<redacted>", v)
-        return scrub_pairs(v) if ("=" in v or ":" in v) else v
+        return scrub_pairs(v) if ("=" in v or ":" in v or "-" in v) else v
     if isinstance(v, bytes):
         return scrub(v.decode("utf-8", "replace"), depth)
     if depth > 8:

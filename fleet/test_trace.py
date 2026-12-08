@@ -107,7 +107,6 @@ class Readers(unittest.TestCase):
             "token_count": "5",
             "max_tokens": "8000",
             "keyboard": "us",
-            "nonsecret": "x",
             "authorization_url": "https://example.org/auth",
             "cookie_jar_path": "/tmp/jar",
             "secret_files": "2",
@@ -251,8 +250,93 @@ class Readers(unittest.TestCase):
                 self.assertEqual(
                     "s3cr3tVal" not in fleet_trace.scrub(text), hidden, text
                 )
-        self.assertEqual(fleet_trace.scrub("pwd=/home/ajbar"), "pwd=/home/ajbar")
+        self.assertEqual(fleet_trace.scrub("PWD=/home/ajbar"), "PWD=/home/ajbar")
+        self.assertNotIn("/x9", fleet_trace.scrub("pwd=/x9"))
         self.assertNotIn("s3cr3t", fleet_trace.scrub(b"password=s3cr3t"))
+
+    def test_a_secret_value_never_shows_its_tail_whatever_it_holds(self) -> None:
+        tail = "Zq9tail"
+        for key in (
+            "password",
+            "PGPASSWORD",
+            "AUTHTOKEN",
+            "clientsecret",
+            "aws_secret_access_key",
+            "A" * 70 + "_PASSWORD",
+            "GITHUBTOKEN",
+            "accesstoken",
+        ):
+            for p in ")]}<>&;,'\"|`$":
+                for shape in (
+                    f"{key}=ab{p}{tail}",
+                    f"error: {key}=ab{p}{tail} x",
+                    f"{key}=<ab{p}{tail}>",
+                ):
+                    self.assertNotIn(tail, fleet_trace.scrub(shape), shape)
+        for shape, want in (
+            ("Authorization: Bearer hunter2xyz", "Authorization: Bearer <redacted>"),
+            ("Authorization: Basic aHVudGVyMg==", "Authorization: Basic <redacted>"),
+            (
+                '{\\"password\\": \\"hunter2xyz\\"}',
+                '{\\"password\\": \\"<redacted>\\"}',
+            ),
+            (
+                "mysql --password hunter2xyz -u root",
+                "mysql --password <redacted> -u root",
+            ),
+            ("password => xyz9", "password => <redacted>"),
+            ('"password": "hunter 2"', '"password": "<redacted>"'),
+            (
+                "run --name foo; see the token-file docs",
+                "run --name foo; see the token-file docs",
+            ),
+            (
+                "repo: klepsydra at 12:34 session_id: " + SID_A,
+                "repo: klepsydra at 12:34 session_id: " + SID_A,
+            ),
+        ):
+            self.assertEqual(fleet_trace.scrub(shape), want, shape)
+
+    def test_a_generated_sweep_of_secret_pairs_leaks_nothing(self) -> None:
+        import itertools
+
+        keys = [
+            "password",
+            "PGPASSWORD",
+            "db_password",
+            "MYSQL_PWD",
+            "GH_TOKEN",
+            "AUTHTOKEN",
+            "client_secret",
+            "clientsecret",
+            "api-key",
+            "accessToken",
+            "aws_secret_access_key",
+        ]
+        seps = ["=", ":", ": ", " = ", "=>", '="', "='", '": "', "\n=\n"]
+        vals = ["Zq9ab" + p + "cdQ7" for p in ")]}<>&;,'\"|`$#%/+\\:="] + [
+            "Zq9\u00fcn\u00efQ7"
+        ]
+        ctxs = [
+            "{p}",
+            "error: {p} x",
+            "mysql --{p} -u root",
+            "url=https://h/p?{p}&x=1",
+            "env:{p}",
+            "auth: {p}",
+            "{p} {p}",
+            '{{\\"{k}\\": \\"{v}\\"}}',
+        ]
+        leaks = []
+        for k, sep, v, c in itertools.product(keys, seps, vals, ctxs):
+            pair = f"{k}{sep}{v}" + (
+                '"' if sep.endswith('"') else "'" if sep.endswith("'") else ""
+            )
+            text = c.format(p=pair, k=k, v=v)
+            out = fleet_trace.scrub(text)
+            if "cdQ7" in out or "Zq9" in out:
+                leaks.append((text, out))
+        self.assertEqual(leaks[:5], [])
 
     def test_rotated_fleet_logs_are_read_too(self) -> None:
         write_jsonl(
