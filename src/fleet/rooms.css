@@ -126,8 +126,7 @@ body[data-layout="E"] .needs-body {
 }
 body[data-layout="E"] .ny-head { align-items: center; }
 body[data-layout="E"] .ny-row { grid-template-columns: auto minmax(0, 1fr) auto; padding-block: var(--space-3); align-items: center; }
-body[data-layout="E"] .ny-item :is(.ny-detail, .ny-more, .ny-links) { display: none; }
-body[data-layout="E"] .ny-item.is-focused :is(.ny-detail, .ny-more, .ny-links) { display: revert; }
+body[data-layout="E"] .ny-item:not(.is-focused) :is(.ny-detail, .ny-more, .ny-links) { display: none; }
 body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
 /* An item's title wraps in full; its chip and Done hold their columns on the title's first line (#809).
    Opened, its detail, lines and links run the row's whole width under that line. The phone keeps one column. */
@@ -142,7 +141,8 @@ body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
   body[data-layout="E"] .ny-item.is-focused .ny-main > :not(.ny-title) { grid-column: 1 / -1; }
   /* With no chip, the text starts at the row's edge, where the chips start. */
   body[data-layout="E"] .ny-item:has(> .ny-lead:empty) :is(.ny-main, .ny-main > .ny-title) { grid-column: 1 / 3; }
-  /* A narrow panel: the chip and Done share the top line and the text takes the row's width under them. */
+  /* A narrow panel: the chip and Done share the top line and the text takes the row's width under them.
+     The default panel (sidepanel.js WIDTH.initial, less .needs-body's padding) stays above it: fleet-sidepanel.test.js. */
   @container needs (max-width: 399.98px) {
     body[data-layout="E"] .ny-item { grid-template-columns: minmax(0, 1fr) auto; }
     body[data-layout="E"] .ny-item .ny-acts { grid-area: 1 / 2; }

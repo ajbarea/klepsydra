@@ -315,9 +315,11 @@ export function createRooms({
     const acts = el(doc, "div", "ny-acts");
     if (links) {
       // Amber Door keeps Copy beside the links, so Done's column stays one width as a row opens (#809).
-      const c = button(doc, layout === "E" ? "ny-link ny-link-copy ny-copy" : "ny-copy", "Copy link", `Copy link: ${item.title}`);
+      const inLinks = layout === "E";
+      const c = button(doc, inLinks ? "ny-link ny-link-copy ny-copy" : "ny-copy", "Copy link", `Copy link: ${item.title}`);
       c.dataset.url = item.links[0].url;
-      (layout === "E" ? links : acts).append(c);
+      c.title = item.links[0].url;
+      (inLinks ? links : acts).append(c);
     }
     const done = button(doc, "ny-done", "Done", `Done: ${item.title}`);
     done.title = writer ? "Remove this item from the Needs you file (E)" : "Marking done writes the file in the app only";

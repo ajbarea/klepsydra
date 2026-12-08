@@ -726,6 +726,8 @@ def flow_e_expansion(run, browser, port, needs):
     key = item.get_attribute("data-key")
     top = item.evaluate("(row) => row.getBoundingClientRect().top")
     run.check(title.count() == 1 and not detail.is_visible(), "E: item titles are disclosure buttons and details start collapsed", [title.count(), detail.is_visible()])
+    closed_copy = page.evaluate("[...document.querySelectorAll('#needs-room .ny-item .ny-copy')].filter((c) => c.checkVisibility()).length")
+    run.check(closed_copy == 0, "E: no closed row shows Copy link", closed_copy)
 
     title.click()
     opened = page.evaluate(
@@ -757,6 +759,20 @@ def flow_e_expansion(run, browser, port, needs):
         opened,
     )
 
+    chips = item.evaluate(
+        """(row) => {
+          const kids = [...row.querySelectorAll('.ny-links > *')];
+          return {
+            copyInLinks: Boolean(row.querySelector('.ny-links > .ny-copy')) && !row.querySelector('.ny-acts .ny-copy'),
+            gaps: kids.slice(1).map((k, i) => k.getBoundingClientRect().left - kids[i].getBoundingClientRect().right),
+          };
+        }"""
+    )
+    run.check(
+        chips["copyInLinks"] and chips["gaps"] and min(chips["gaps"]) >= 1,
+        "E: an open row's Copy link sits with its links, a gap between each",
+        chips,
+    )
     title.click()
     run.check(not detail.is_visible() and title.get_attribute("aria-expanded") == "false", "E: clicking the open title collapses its details", [detail.is_visible(), title.get_attribute("aria-expanded")])
     page.keyboard.press("Enter")
@@ -855,8 +871,8 @@ ROW_GEOMETRY = """(key) => {
     const cs = getComputedStyle(t);
     const line = parseFloat(cs.lineHeight);
     const r = row.getBoundingClientRect();
-    const spill = [...row.querySelectorAll('*')].filter((e) => e.checkVisibility() && e.getBoundingClientRect().width > 0)
-      .filter((e) => e.getBoundingClientRect().right > r.right + 0.5 || e.getBoundingClientRect().left < r.left - 0.5).map((e) => e.className);
+    const spill = [...row.querySelectorAll('*')].filter((e) => e.checkVisibility())
+      .map((e) => [e, e.getBoundingClientRect()]).filter(([, b]) => b.width > 0 && (b.right > r.right + 0.5 || b.left < r.left - 0.5)).map(([e]) => e.className);
     return {
       key: row.dataset.key, open: row.classList.contains('is-focused'),
       nowrap: cs.whiteSpace === 'nowrap' || cs.textOverflow === 'ellipsis',
@@ -874,8 +890,9 @@ ROW_GEOMETRY = """(key) => {
 def flow_e_wrap(run, browser, port, needs, width, height):
     """#809: Amber Door's titles wrap in full, long tokens break, and the chip and Done hold the first line."""
     long_needs = needs.replace("## Coming up\n\n", "## Coming up\n\n" + LONG, 1)
-    cases = [("docked", {}), ("narrow", {"needs": 320})] if width > 640 else [("phone", {})]
-    for name, panel_widths in cases:
+    # The overlay is Amber Door between the phone and the docking width (sidepanel.js DOCK_MIN_PX).
+    cases = [("docked", width, {}), ("narrow", width, {"needs": 320}), ("overlay", 1024, {})] if width > 640 else [("phone", width, {})]
+    for name, width, panel_widths in cases:
         tag = f"E {width} {name}"
         page = open_wall(browser, port, "E", width, height, long_needs, panel_widths=panel_widths)
         if width > 640:
@@ -888,7 +905,7 @@ def flow_e_wrap(run, browser, port, needs, width, height):
         run.check(not any(r["spill"] for r in rows), f"{tag}: nothing in a row runs past its edge, the unbroken token included", [r["spill"] for r in rows if r["spill"]])
         long_rows = [r for r in rows if "Out-of-Class" in r["key"] or "bench-compare" in r["key"]]
         run.check(len(long_rows) == 2 and all(r["lines"] >= 2 for r in long_rows), f"{tag}: the long titles run to more lines", [r["lines"] for r in long_rows])
-        if name == "docked":
+        if name in ("docked", "overlay"):
             # Done and the chip sit on the title's first line, however many lines follow.
             off = [r["key"][:30] for r in rows if abs(r["done"]["mid"] - r["firstLine"]["mid"]) > 5 or (r["chip"] and abs(r["chip"]["mid"] - r["firstLine"]["mid"]) > 5)]
             run.check(not off, f"{tag}: the chip and Done sit on the first line of every title", off)
