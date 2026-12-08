@@ -2852,7 +2852,8 @@ pane_claude() { # PANE
 # for another session. Ids that clean up alike get -2, -3... in the order of
 # their raw ids, so no cron of the record replaces another, and the move's note
 # and the import name each the same way whatever order the record lists them in
-# (#770). A self-paced /loop's
+# (two crons with one raw id, which Claude Code never writes, keep record order;
+# #770). A self-paced /loop's
 # wakeup (its prompt a loop sentinel) is left out: it meant nothing outside it.
 orch_crons_of() { # SID [FILE]: fails only when the record is there and does not read
   local f=${2:-$FLEET_STATE/orchestrator.crons}
