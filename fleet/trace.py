@@ -164,7 +164,14 @@ def _secret_value_end(text: str, start: int, sep: str) -> int:
         eol = text.find("\n", start)
         eol = len(text) if eol < 0 else eol
         # never closed, or "closed" by the next key's quote (k='v k2='w): to the end of the line
-        if end < 0 or end > eol or re.compile(r"\s*(?:=>|[=:])").match(text, end + 1):
+        if (
+            end < 0
+            or end > eol
+            or re.compile(r"\s*(?:=>|[=:])").match(
+                text, end + 1
+            )  # the next key's quote
+            or (end > start and text[end - 1] in "=:")  # the next value's opening quote
+        ):
             return eol
         nxt = text[end + 1 : end + 2]
         if nxt and not nxt.isspace() and nxt not in ",;}])\\":

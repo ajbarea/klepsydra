@@ -285,6 +285,7 @@ class Readers(unittest.TestCase):
                 "mysql --password <redacted> -u root",
             ),
             ("password => xyz9", "password => <redacted>"),
+            ("password='Qzq7ab cdZx9 then password='x2 y2", "password='<redacted>"),
             ('"password": "hunter 2"', '"password": "<redacted>"'),
             (
                 "run --name foo; see the token-file docs",
