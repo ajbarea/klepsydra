@@ -30,8 +30,11 @@
   every separator, flags) merged once; keys judged normalized; linear on any 200 KB input;
   0 regressions vs the round-4 head on 338k generated + 60k JWT cases; v9 verify clean.
   Open (round 4 leaked them too) are on #702. test_trace 57 OK.
-- Next: CI green -> merge, `fleet install`, live check of a phylax denial's trace_id against
-  a new worker's worker_trace (techne#539), `fleet done`.
+- 12-08: squash auto-merge set on #804 (merges when the required checks pass). GitGuardian's
+  non-required check is red on the PR's earlier commits (synthetic test passwords; the final
+  file builds them at run time); triage asked in needs-you.
+- Next (after the merge): `fleet install` from main, then launch one worker and check a phylax
+  denial's trace_id equals its launch line's worker_trace (techne#539's live check).
 
 ## Landed 12-07: #783 Heph's backdrop keyed once (PR #800)
 - key.py keys the grey backdrop once from all 62 frames (continuous matte; exits 1 when a
