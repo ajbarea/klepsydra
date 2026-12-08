@@ -27,6 +27,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.parse
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
@@ -143,73 +144,139 @@ SECRET_VALUE = re.compile(
 
 
 # A KEY=value or KEY: value anywhere in free text, judged by the same secret_key() as a
-# field's key, so a message and a field can never disagree. Only the key and its separator
-# are matched, never the value, so a pair inside another's value (error: password=..., a URL's
-# ?token=...) is still found; a key may follow -, --, ?, & or : (--password=..., env:PWD=...).
-SECRET_KEY_AT = re.compile(
-    r"""(?<![A-Za-z0-9_])(-{0,2})([A-Za-z_][\w.-]*)"""
-    r"""(\\?["']?\s*(?:=>|[=:])\s*\\?["']?|[ \t]+(?=\S))"""
-)
+# field's key, so a message and a field can never disagree. One pass finds every separator;
+# the key is read backwards from it (at most 128 characters), so a key glued to a digit, a
+# key inside another secret's value, or one after a literal \n is still found; each secret's
+# value is a span of its own and the spans are merged. Every position a value can end at is
+# found once up front, so a line of any length is read in linear time.
+SECRET_SEP = re.compile(r"=>|%3[Dd]|[=:]")
+SECRET_FLAG = re.compile(r"(?<![\w-])--?([A-Za-z_][\w-]{0,63})[ \t]+(?=[^\s-])")
 AUTH_SCHEMES = {"bearer", "basic", "token", "digest", "negotiate"}
+YAML_BLOCK = {">", "|", ">-", "|-", ">+", "|+"}
+_KEY_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.%-"
+)
+_NEXT_KEY = re.compile(r"\s*(?:=>|[=:])")
 
 
-def _secret_value_end(text: str, start: int, sep: str) -> int:
-    """Where a secret key's value ends: at its closing quote when the separator opened one,
-    else at the next whitespace; an auth scheme word (Bearer, Basic) takes the credential
-    after it too. Generous on purpose: a value's tail is never shown."""
-    q = sep[-1] if sep and sep[-1] in "\"'" else ""
-    run = re.compile(r"\S+")
-    if q:
-        end = text.find(q, start)
-        eol = text.find("\n", start)
-        eol = len(text) if eol < 0 else eol
-        # never closed, or "closed" by the next key's quote (k='v k2='w): to the end of the line
+def _after(marks: list[int], i: int) -> int | None:
+    k = bisect.bisect_left(marks, i)
+    return marks[k] if k < len(marks) else None
+
+
+class _Marks:
+    """Where values can end, found once per text: line ends, whitespace, each quote."""
+
+    def __init__(self, text: str):
+        self.n = len(text)
+        self.eol = [i for i, c in enumerate(text) if c == "\n"]
+        self.ws = [m.start() for m in re.finditer(r"\s", text)]
+        self.q = {c: [i for i, x in enumerate(text) if x == c] for c in "\"'"}
+
+    def line_end(self, i: int) -> int:
+        e = _after(self.eol, i)
+        return self.n if e is None else e
+
+    def word_end(self, i: int) -> int:
+        e = _after(self.ws, i)
+        return self.n if e is None else e
+
+
+def _key_before(text: str, sep: int) -> str:
+    j = sep
+    while j > 0 and sep - j < 4 and text[j - 1] in " \t\r\n\"'\\":
+        j -= 1
+    k = j
+    while k > 0 and j - k < 128 and text[k - 1] in _KEY_CHARS:
+        k -= 1
+    key = text[k:j]
+    if k >= 1 and text[k - 1] == "\\" and key[:1] in ("n", "t", "r"):
+        key = key[1:]  # a literal \n before the key, as a repr writes it
+    key = key.strip(".-")
+    if "%" in key:
+        key = urllib.parse.unquote(key)
+    return key if any(c.isalpha() for c in key) else ""
+
+
+def _value_span(text: str, vs: int, marks: _Marks) -> tuple[int, int] | None:
+    """The span of a secret's value starting at VS (after its separator), or None."""
+    n = marks.n
+    while vs < n and text[vs] in " \t\r\n":
+        vs += 1
+    escaped = vs < n and text[vs] == "\\" and text[vs + 1 : vs + 2] in ('"', "'")
+    if escaped:  # double-encoded JSON: its closing quote is escaped too
+        vs += 1
+    if vs >= n:
+        return None
+    eol = marks.line_end(vs)
+    if text[vs] in "\"'":
+        q, start = text[vs], vs + 1
+        k = bisect.bisect_left(marks.q[q], start)
+        while k < len(marks.q[q]) and (text[marks.q[q][k] - 1] == "\\") != escaped:
+            k += 1  # a quote escaped unlike the opening one is part of the value
+        end = marks.q[q][k] if k < len(marks.q[q]) else None
+        # never closed, or "closed" by the next key's or the next value's quote: to the line's end
         if (
-            end < 0
+            end is None
             or end > eol
-            or re.compile(r"\s*(?:=>|[=:])").match(
-                text, end + 1
-            )  # the next key's quote
-            or (end > start and text[end - 1] in "=:")  # the next value's opening quote
+            or _NEXT_KEY.match(text, end + 1)
+            or text[end - 1] in "=:"
         ):
-            return eol
+            return (start, eol)
         nxt = text[end + 1 : end + 2]
         if nxt and not nxt.isspace() and nxt not in ",;}])\\":
-            # the quote sits inside the value (ab"cd) or opens the next one: keep going
-            m = run.match(text, end + 1)
-            return m.end() if m else end + 1
-        return end - 1 if end > start and text[end - 1] == "\\" else end
-    m = run.match(text, start)
-    if not m:
-        return start
-    end = m.end()
-    if m.group(0).lower() in AUTH_SCHEMES and (
-        n := re.compile(r"[ \t]+\S+").match(text, end)
-    ):
-        return n.end()
-    return end
+            return (start, marks.word_end(end + 1))  # ab"cd: the quote sits inside it
+        if end > start and text[end - 1] == "\\":
+            end -= 1
+        return (start, end) if end > start else None
+    word_end = marks.word_end(vs)
+    # only a short word can be a scheme, a YAML indicator or a tag: never copy a long tail
+    word = text[vs:word_end] if word_end - vs <= 16 else text[vs : vs + 3]
+    if (
+        word.lower() in AUTH_SCHEMES
+    ):  # Authorization: Bearer <redacted>: the rest of the line
+        rest = word_end
+        while rest < eol and text[rest] in " \t":
+            rest += 1
+        return (
+            (rest, eol) if rest < eol else (vs, word_end)
+        )  # a scheme word alone: hide it
+    if word in YAML_BLOCK:  # password: >\n  the value on indented lines
+        end = eol
+        while end < n and text[end + 1 : end + 2] in (" ", "\t"):
+            end = marks.line_end(end + 1)
+        return (word_end, end)
+    if word.startswith(("!!", "&")):  # a YAML tag or anchor: the rest of the line
+        return (vs, eol)
+    return (vs, word_end)
 
 
 def scrub_pairs(text: str) -> str:
-    out, pos = [], 0
-    for m in SECRET_KEY_AT.finditer(text):
-        dashes, key, sep = m.groups()
-        if m.start() < pos or not secret_key(key):
+    marks: _Marks | None = None
+    spans: list[tuple[int, int]] = []
+    for m in SECRET_SEP.finditer(text):
+        key = _key_before(text, m.start())
+        if not key or not secret_key(key):
             continue
-        if not sep.strip(" \t\\\"'") and not dashes:
-            continue  # KEY VALUE with a space means a pair only on a --flag
-        end = _secret_value_end(text, m.end(), sep)
-        if end <= m.end():
-            continue
-        val = text[m.end() : end]
-        if key == "PWD" and val.startswith(("/", "~")):
+        if key == "PWD" and text[m.end() : m.end() + 1] in ("/", "~"):
             continue  # the shell's working folder, not MYSQL_PWD
-        keep = ""
-        if val.split(None, 1)[0].lower() in AUTH_SCHEMES and " " in val:
-            keep = val.split(None, 1)[0] + " "  # Authorization: Bearer <redacted>
-        out += [text[pos : m.end()], keep, "<redacted>"]
-        pos = end
-    return "".join(out) + text[pos:] if out else text
+        marks = marks or _Marks(text)
+        if span := _value_span(text, m.end(), marks):
+            spans.append(span)
+    for m in SECRET_FLAG.finditer(text):  # --password value
+        if secret_key(m.group(1)):
+            marks = marks or _Marks(text)
+            spans.append((m.end(), marks.word_end(m.end())))
+    if not spans:
+        return text
+    out, pos = [], 0
+    for a, b in sorted(spans):
+        if b <= pos:
+            continue
+        a = max(a, pos)
+        out += [text[pos:a], "<redacted>"]
+        pos = b
+    return "".join(out) + text[pos:]
 
 
 def scrub(v: object, depth: int = 0) -> object:
@@ -217,7 +284,7 @@ def scrub(v: object, depth: int = 0) -> object:
     secret's shape, through nested dicts and lists."""
     if isinstance(v, str):
         v = SECRET_VALUE.sub("<redacted>", v)
-        return scrub_pairs(v) if ("=" in v or ":" in v or "-" in v) else v
+        return scrub_pairs(v) if ("=" in v or ":" in v or "-" in v or "%3" in v) else v
     if isinstance(v, bytes):
         return scrub(v.decode("utf-8", "replace"), depth)
     if depth > 8:
