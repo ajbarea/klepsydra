@@ -99,6 +99,36 @@ class Readers(unittest.TestCase):
         self.assertEqual(e["attrs"]["api_token"], "<redacted>")
         self.assertNotIn("s3cr3t", run("--since", iso(T0 - 60), "--all"))
 
+    def test_a_usage_count_stays_while_a_credential_is_redacted(self) -> None:
+        counts = {
+            "tokens": "1200",
+            "gen_ai.usage.input_tokens": "900",
+            "output_tokens": "300",
+            "token_count": "5",
+            "max_tokens": "8000",
+            "keyboard": "us",
+        }
+        secrets = {
+            "token": "a",
+            "gh_token": "b",
+            "accessToken": "c",
+            "api_key": "d",
+            "Authorization": "e",
+            "password": "f",
+            "client_secret": "g",
+            "set-cookie": "h",
+            "id.token": "i",
+        }
+        write_jsonl(
+            STATE / "log" / "fleet.log",
+            [{"ts": iso(T0), "level": "INFO", "message": "m", **counts, **secrets}],
+        )
+        [e] = events("--since", iso(T0 - 60))
+        for k, v in counts.items():
+            self.assertEqual(e["attrs"][k], v, k)
+        for k in secrets:
+            self.assertEqual(e["attrs"][k], "<redacted>", k)
+
     def test_rotated_fleet_logs_are_read_too(self) -> None:
         write_jsonl(
             STATE / "log" / "fleet.log",

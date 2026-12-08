@@ -64,9 +64,25 @@ LEVELS = {
 }
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 # Keys that hold a secret are never shown, whatever the source wrote (the logging standard).
-SECRET_KEY = re.compile(
-    r"token|secret|passw|api_?key|authorization|cookie|credential", re.I
+# A key is split into words (snake, dotted, kebab or camel case); "token" counts only as its
+# last word, so a credential (gh_token, accessToken) hides and a usage count (tokens,
+# input_tokens, token_count) stays readable.
+SECRET_WORDS = re.compile(
+    r"(?:^|_)(?:secret|passw(?:or)?d|passphrase|pwd|credentials?|authorization|cookie"
+    r"|(?:api|private|access|secret|signing)_?key|apikey|bearer)(?:_|$)"
 )
+SECRET_LAST = {"token", "jwt", "pat"}
+
+
+def secret_key(key: str) -> bool:
+    words = re.findall(
+        r"[a-z0-9]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key).lower()
+    )
+    return bool(words) and (
+        words[-1] in SECRET_LAST or bool(SECRET_WORDS.search("_".join(words)))
+    )
+
+
 # Speech runs at about 15 characters a second; a stop sooner than a clip's length cut it.
 KERYX_CHARS_PER_SEC = 15.0
 # A transcript entry this close before a keryx stop is what stopped it.
@@ -194,7 +210,7 @@ def from_structured(d: dict, src_default: str, gh_run: bool = False) -> dict | N
         and k not in NAME_KEYS
         and k not in ("pane", "repo", "pr", "branch")
     }
-    attrs = {k: ("<redacted>" if SECRET_KEY.search(k) else v) for k, v in attrs.items()}
+    attrs = {k: ("<redacted>" if secret_key(k) else v) for k, v in attrs.items()}
     trace = d.get("trace_id")
     run = d.get("run_id") if gh_run else None
     return event(
