@@ -1067,6 +1067,23 @@ LAUNCH="$work/launch-stub.sh" FLEET_NOW=$(( noon + 4330 )) bash "$here/resume-at
 check "a done time later in the day than now is the night before: idle since then, it starts fresh" \
   "$(grep -c 'SUBMIT /exit' "$work/late.log") $(head -1 "$work/launched")" "1 idler"
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
+# #770 review: the idle move takes its stamp as decided too, so a prompt that
+# reaches the pane while the move waits for a cut-over's lock keeps it.
+: >"$FLEET_LOG"
+p=$(pane latelock "{\"above\":[\"⏺ Done. done 11:50 PM\",\"$LIMIT\"]}"); settle
+live "$p"
+printf '%s\tidler\t%s\t%s\t/w\n' "$p" "$work/brief.src" "$SID" >"$REGISTRY"
+: >"$work/launched"
+resume "$morning"
+( exec 8>>"$FLEET_STATE/.fresh.lock"; flock -x 8; : >"$work/il7-held"; sleep 3
+  jq -c --argjson at "$((noon + 4331))" '.prompt = {at: $at}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/il7.json" && mv -- "$work/il7.json" "$KLEPSYDRA_DIR/fleet/$SID.json" ) &
+lockp=$!
+for _ in $(seq 50); do [[ -e $work/il7-held ]] && break; sleep 0.1; done
+LAUNCH="$work/launch-stub.sh" FLEET_NOW=$(( noon + 4330 )) bash "$here/resume-at-reset.sh" --once 2>/dev/null
+wait "$lockp" 2>/dev/null; rm -f -- "$work/il7-held"
+check "#770 review: a prompt that reaches an idle pane while its fresh start waits for a cut-over's lock keeps the old pane" \
+  "$(grep -c 'SUBMIT /exit' "$work/latelock.log") $(logged 'the old pane changed while its fresh session launched')" "0 $p "
+t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
 
 # 55 min 10 s from the start of its minute, 54 min 11 s from the end: past an
 # hour by the cache's measure, so it starts fresh (12:17 PM, below, does not).
@@ -2549,6 +2566,21 @@ check "the fresh brief says why, then carries the brief" "$(grep -c 'continue on
 check "logged with both folders and the new pane" \
   "$(jq -r 'select(.message == "moved to the other account at a limit") | [.from, .to, .new_pane] | join(" ")' "$FLEET_LOG")" "$work/cfg-a $work/cfg-b %997"
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
+# #770: a worker's limit move takes its prompt stamp as it is decided too, so a
+# prompt that reaches it while the move waits for a cut-over's lock keeps it.
+rm -f -- "$FLEET_STATE/resume-state"; rm -rf -- "${FLEET_STATE:?}/limited"; : >"$FLEET_LOG"; : >"$work/moved"
+p=$(pane wlock "{\"above\":[\"⏺ Done. done 11:50 AM\",\"$LIMIT\"]}"); settle
+live "$p"
+printf '%s\twlock\t%s\t%s\t/w\t%s\n' "$p" "$work/brief.src" "$SID" "$work/cfg-a" >"$REGISTRY"
+( exec 8>>"$FLEET_STATE/.fresh.lock"; flock -x 8; : >"$work/wl7-held"; sleep 3
+  jq -c --argjson at "$((noon + 1))" '.prompt = {at: $at}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/wl7.json" && mv -- "$work/wl7.json" "$KLEPSYDRA_DIR/fleet/$SID.json" ) &
+lockp=$!
+for _ in $(seq 50); do [[ -e $work/wl7-held ]] && break; sleep 0.1; done
+mover "$noon"
+wait "$lockp" 2>/dev/null; rm -f -- "$work/wl7-held"
+check "#770: a prompt that reaches a worker while its limit move waits for a cut-over's lock keeps the old pane" \
+  "$(grep -c '^SUBMIT /exit' "$work/wlock.log") $(logged 'the old pane changed while its fresh session launched')" "0 $p "
+t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"; rm -rf -- "${FLEET_STATE:?}/limited"; rm -f -- "$FLEET_STATE/resume-state"
 # #322 review 2: a weekly limit marks the weekly window; a move at a limit
 # whose brief meets the limit on the other account marks that one too.
 rm -f -- "$FLEET_STATE/resume-state"; rm -rf -- "${FLEET_STATE:?}/limited"
@@ -2641,9 +2673,10 @@ t kill-window -t "$h" 2>/dev/null
 : >"$FLEET_LOG"; : >"$work/moved"; rm -f "$FLEET_STATE/orchestrator.config" "$FLEET_STATE/orchestrator.session" "$FLEET_STATE/resume-state"
 h=$(pane hlock "{\"above\":[\"⏺ ok\",\"$LIMIT\"]}"); settle
 printf '%s\n' "$h" >"$FLEET_STATE/orchestrator.pane"
-jq -cn --arg p "$h" --argjson at "$((noon - 600))" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, prompt: {at: $at}}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
+# No prompt on his card yet: an empty stamp is checked again under the lock too.
+live "$h"
 ( exec 8>>"$FLEET_STATE/.schedule-tick.lock"; flock 8; : >"$work/hl-held"; sleep 3
-  jq -c --argjson at "$((noon + 1))" '.prompt.at = $at' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/hl.json" && mv -- "$work/hl.json" "$KLEPSYDRA_DIR/fleet/$SID.json" ) &
+  jq -c --argjson at "$((noon + 1))" '.prompt = {at: $at}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/hl.json" && mv -- "$work/hl.json" "$KLEPSYDRA_DIR/fleet/$SID.json" ) &
 lockp=$!
 for _ in $(seq 50); do [[ -e $work/hl-held ]] && break; sleep 0.1; done
 hmove "$noon"
@@ -4867,8 +4900,8 @@ hook_nested() { # AGENT: the hook run under a fake /proc where a claude -p runs 
       KLEPSYDRA_PROC=$fp KLEPSYDRA_AGENT=$1 FLEET_HANDOFF_PY="$here/handoff.py" bash "$here/../hooks/klepsydra-orchestrator.sh" )
 }
 check "#582 (review 1): a claude -p the orchestrator starts (his name inherited) gets nothing" "$(hook_nested heph | wc -c)" "0"
-check "#582 (review 1): a face's name in any case is the orchestrator's" \
-  "$(hook_ss aaaaaaaa-0000-4000-8000-0000000005a7 HEPH | jq -r '.hookSpecificOutput.hookEventName')" "SessionStart"
+check "#770: only heph as launch.sh writes it is the orchestrator's; HEPH, which launch.sh starts as a worker, gets nothing" \
+  "$(hook_ss aaaaaaaa-0000-4000-8000-0000000005a7 HEPH | wc -c)" "0"
 jq '.next_slots = [1]' "$work/ho-good.json" >"$work/ho-bad2.json"
 check "#582 (review 1): what --check calls valid renders (a slot that is no name is refused)" \
   "$(ho --check "$work/ho-bad2.json" >/dev/null 2>&1; echo $?)" "1"
@@ -6731,6 +6764,14 @@ state snd '{"above":["idle"],"input":"AJ is typing","on_submit":"none"}'; settle
 check "#320: text already in the box is never touched" \
   "$(fsend "$p" "x"; echo "rc=$?") $(grep -c . "$work/snd.log") $(input_text "$(screen "$p")")" $'not-pasted\nrc=1 0 AJ is typing'
 check "#320: stdin as the message" "$(state snd '{"above":["idle"],"clear":true,"on_submit":"none"}'; settle; printf 'from stdin\n' | fsend "$p" -)" "sent"
+# #770 review: fleet schedule's mark is written once a paste begins, never for a send that typed nothing.
+state snd '{"above":["idle"],"input":"AJ is typing","on_submit":"none"}'; settle
+FLEET_SEND_MARK=$work/snd.mark fsend "$p" "x" >/dev/null
+m1=$([[ -e $work/snd.mark ]] && echo marked || echo unmarked)
+state snd '{"above":["idle"],"clear":true,"on_submit":"none"}'; settle
+FLEET_SEND_MARK=$work/snd.mark fsend "$p" "y" >/dev/null
+check "#770 review: FLEET_SEND_MARK is written when a paste begins, not for a send that typed nothing" \
+  "$m1 $([[ -e $work/snd.mark ]] && echo marked)" "unmarked marked"
 check "#320: a pane the server does not have, or no text, is refused (2)" \
   "$(fsend %99999 "x"; echo -n "$? "; fsend "$p" "   "; echo -n "$? "; fsend "$p"; echo $?)" "2 2 2"
 check "#325 review 1: a target that is not a pane id (a window) is refused (2)" "$(fsend fleet:1 "x"; echo $?)" "2"

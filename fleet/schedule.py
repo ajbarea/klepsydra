@@ -12,8 +12,8 @@ A job lives in $FLEET_STATE/schedule.json, not in a session, so it outlives ever
 orchestrator: each pass sends the jobs that are due, as one message, to the pane
 orchestrator.pane names, through `fleet send`. One that cannot go (AJ typing in
 that pane, a usage limit, an orchestrator move under way or a rotation of his due, no
-orchestrator) waits for the next pass and says when it was due. One whose send times out
-is not sent again, since it may have reached the pane. A cron job is then due at its next time after
+orchestrator) waits for the next pass and says when it was due. One whose send timed out
+after its paste began is not sent again, since it may have reached the pane. A cron job is then due at its next time after
 the send, so missed times collapse into one late send; a one-shot is dropped once
 sent. Cron fields are numbers, `*`, ranges, lists and steps, in local time; day of
 month and day of week match either one when both are set, as cron does.
@@ -55,9 +55,11 @@ FIELDS = (
 # its box (held: Enter did not take; mixed: beside text typed meanwhile), where it is
 # seen and a second send would only duplicate it (the resume service's inbox rule).
 SEND_OK = {"sent", "queued", "held", "mixed"}
-# A send still running at SEND_TIMEOUT_S is stopped with everything it started and
-# counts as possibly delivered (timeout): it may have typed the text already, and a
-# second send would then deliver it twice. heph_move's 360 s tick-lock wait counts on 180.
+# A send still running at SEND_TIMEOUT_S is stopped with everything it started. Once
+# its paste began (lib.sh's deliver_now marks FLEET_SEND_MARK first) it counts as
+# possibly delivered (timeout): a second send could deliver it twice. Stopped before
+# that (timeout-unpasted), nothing was typed, so it waits for the next pass like any
+# other send that did not go. heph_move's 360 s tick-lock wait counts on 180.
 SEND_TIMEOUT_S = 180
 TICK_LOCK = STATE / ".schedule-tick.lock"
 
@@ -400,6 +402,8 @@ def rotation_hold(t: float) -> bool:
 def send(pane: str, text: str) -> str:
     cmd = os.environ.get("FLEET_SEND_CMD")
     argv = [cmd] if cmd else ["bash", str(HERE / "send.sh")]
+    mark = STATE / f".send-mark-{os.getpid()}"
+    mark.unlink(missing_ok=True)
     try:
         # Its own process group: a timeout then stops the subshell that types, which
         # outlives the bash that started it.
@@ -410,6 +414,7 @@ def send(pane: str, text: str) -> str:
             stderr=subprocess.DEVNULL,
             text=True,
             start_new_session=True,
+            env={**os.environ, "FLEET_SEND_MARK": str(mark)},
         )
     except OSError as e:
         return f"error: {e}"
@@ -420,7 +425,10 @@ def send(pane: str, text: str) -> str:
             os.killpg(proc.pid, signal.SIGKILL)
         with contextlib.suppress(subprocess.SubprocessError):
             proc.communicate(timeout=10)
-        return "timeout"
+        pasted = mark.exists()
+        mark.unlink(missing_ok=True)
+        return "timeout" if pasted else "timeout-unpasted"
+    mark.unlink(missing_ok=True)
     lines = out.strip().splitlines()
     return lines[-1].strip() if lines else f"exit {proc.returncode}"
 

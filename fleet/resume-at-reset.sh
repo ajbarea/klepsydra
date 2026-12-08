@@ -1419,9 +1419,11 @@ one() { # PANE
     # that no longer runs its registered session (2) is resumed in place instead.
     if [[ -n $reg && -z ${fresh_failed[$p]:-} ]] && idle=$((NOW - $(stopped_at "$p" "$ps"))) && (( idle >= FRESH_AFTER_S )); then
       # The folder the slot is reserved on is the one the launch lands on.
-      local to
+      local to istamp
       to=$(cap_best_account "$NOW" "$name" "$p")
-      cap_spawn "$to" "$p" idle "$name$US$((idle / 60))$US$to$US" fresh "$p" "$name" "$brief" "" "$to"
+      # Its stamp as the move is decided, as the limit move's (#770).
+      istamp=$(prompt_stamp "$p")
+      cap_spawn "$to" "$p" idle "$name$US$((idle / 60))$US$to$US" fresh "$p" "$name" "$brief" "" "$to" "" "$istamp"
       return
     fi
     # The worker cap (#693): a parked worker resumes only into a free slot, and

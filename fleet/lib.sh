@@ -666,6 +666,8 @@ deliver_now() { # PANE FILE [any]
   else
     idle_empty "$(screen "$p")" || { echo not-pasted; return; }
   fi
+  # fleet schedule's send (#770): from here a timeout may leave the text typed.
+  [[ -n ${FLEET_SEND_MARK:-} ]] && : >"$FLEET_SEND_MARK"
   t load-buffer -b "fleet-$$" "$file" && t paste-buffer -p -d -b "fleet-$$" -t "$p"
   wait_for "$p" 5 holds_input || { echo not-pasted; return; }
   text=$(<"$file")
@@ -720,19 +722,21 @@ orchestrator() { cat "$FLEET_STATE/orchestrator.pane" 2>/dev/null; }
 # elapsing (AJ's words, a worker's report or a CI alert still count, each
 # once), and the move finds his pane as it left it. The hold ends when the move
 # lands (a new session on record), when it gives up (HOLD "gave-up"), when work
-# other than quiet holds it, and at the latest ROTATE_HOLD_S after it was
-# first taken, even with the service stopped.
+# other than quiet holds it, and at the latest once this stint and the
+# rotation's earlier ones (HELD, the seventh field, #770) add up to
+# ROTATE_HOLD_S, even with the service stopped.
 ROTATE_HOLD_S=3600
 rotation_hold() {
-  local sid at hold hat osid d
-  { IFS=$'\t' read -r sid _ at hold hat _ <"$FLEET_STATE/orchestrator.rotate"; } 2>/dev/null || return 1
+  local sid at hold hat held osid d
+  { IFS=$'\t' read -r sid _ at hold hat _ held _ <"$FLEET_STATE/orchestrator.rotate"; } 2>/dev/null || return 1
   [[ $hold == hold ]] || return 1
   { read -r osid <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null || return 1
   [[ $hat =~ ^[0-9]{1,12}$ ]] && at=$hat # timed from when the hold was taken
   [[ -n $sid && $sid == "$osid" && $at =~ ^[0-9]{1,12}$ ]] || return 1
   # A mark dated ahead (a clock stepped back) holds nothing.
   d=$(( ${FLEET_NOW:-$(date +%s)} - 10#$at ))
-  (( d >= -60 && d < ROTATE_HOLD_S ))
+  [[ $held =~ ^[0-9]{1,6}$ ]] || held=0
+  (( d >= -60 && d + 10#$held < ROTATE_HOLD_S ))
 }
 
 # Windows interop, which opening a terminal tab needs (fleet recover from a

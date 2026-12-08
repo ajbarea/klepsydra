@@ -33,7 +33,8 @@ input=$(cat)
 # session, nothing: a headless job named athena is no orchestrator (#770).
 if [[ $input == *'"SessionStart"'* ]] && [[ $(jq -r '.hook_event_name // empty' <<<"$input" 2>/dev/null) == SessionStart ]]; then
   agent=${KLEPSYDRA_AGENT:-}
-  case ${agent,,} in heph) launched=1 ;; *) launched=0 ;; esac
+  # Exactly heph, as launch.sh and the fleet hook read it: Heph or HEPH starts a worker.
+  case $agent in heph) launched=1 ;; *) launched=0 ;; esac
   sid=$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null)
   (( launched )) || [[ -n $sid && $sid == "$orch" ]] || exit 0
   # A `claude -p` the orchestrator starts from Bash inherits his KLEPSYDRA_AGENT
