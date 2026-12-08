@@ -447,7 +447,9 @@ def src_headless() -> Iterator[dict]:
             "unit": unit,
             "agent": name,
             "trace": j.get("trace_id"),
-            "link_trace": j.get("parent_trace"),
+            # A job's own trace joins its session's view; the trace that started it is
+            # shown (attrs) but never followed: it is the caller's whole life.
+            "link_trace": j.get("trace_id"),
             "sid": j.get("session_id") if is_sid(j.get("session_id")) else None,
             "caller": j.get("caller_session")
             if is_sid(j.get("caller_session"))
@@ -462,7 +464,10 @@ def src_headless() -> Iterator[dict]:
                 "fleet::headless",
                 "headless.started",
                 f"job {name} on {j.get('model')}",
-                attrs={"budget_usd": j.get("budget_usd")},
+                attrs={
+                    "budget_usd": j.get("budget_usd"),
+                    "parent_trace": j.get("parent_trace"),
+                },
                 **ids,
             )
         t1 = parse_ts(j.get("ended_at"))
@@ -532,7 +537,9 @@ def src_delegates() -> Iterator[dict]:
         unit = f"delegate:{d.name}"
         ids = {
             "unit": unit,
-            "trace": meta.get("trace_id"),
+            # The lane's own trace only since it started one (parent_trace beside it); an
+            # older record's trace_id is its caller's, the caller's whole life.
+            "trace": meta.get("trace_id") if "parent_trace" in meta else None,
             "repo": Path(str(meta.get("dir") or "")).name or None,
             "caller": meta.get("caller_session")
             if is_sid(meta.get("caller_session"))

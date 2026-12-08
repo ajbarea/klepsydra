@@ -224,6 +224,81 @@ class Readers(unittest.TestCase):
             ["INFO", "INFO"],
         )
 
+    def test_no_subject_follows_a_units_parent_trace(self) -> None:
+        caller, job_tr, lane_tr = "a" * 32, "b" * 32, "c" * 32
+        d = STATE / "headless" / "job1"
+        d.mkdir(parents=True)
+        (d / "job.json").write_text(
+            json.dumps(
+                {
+                    "name": "job1",
+                    "model": "m",
+                    "started_at": iso(T0),
+                    "session_id": SID_A,
+                    "trace_id": job_tr,
+                    "parent_trace": caller,
+                }
+            )
+        )
+        lane = STATE / "delegate" / "1207-101010-abcd"
+        lane.mkdir(parents=True)
+        (lane / "meta.json").write_text(
+            json.dumps(
+                {
+                    "kind": "research",
+                    "engine": "agy",
+                    "status": "ok",
+                    "trace_id": lane_tr,
+                    "parent_trace": caller,
+                }
+            )
+        )
+        old = STATE / "delegate" / "1207-101011-beef"
+        old.mkdir(parents=True)
+        (old / "meta.json").write_text(
+            json.dumps(
+                {  # before lanes had a trace of their own
+                    "kind": "research",
+                    "engine": "agy",
+                    "status": "ok",
+                    "trace_id": caller,
+                }
+            )
+        )
+        write_jsonl(
+            STATE / "log" / "fleet.log",
+            [
+                {
+                    "ts": iso(T0 + 5),
+                    "level": "WARN",
+                    "target": "fleet::send",
+                    "message": "UNRELATED caller line",
+                    "trace_id": caller,
+                },
+                {
+                    "ts": iso(T0 + 6),
+                    "level": "INFO",
+                    "target": "fleet::headless",
+                    "message": "job runner line",
+                    "trace_id": job_tr,
+                    "parent_trace": caller,
+                },
+            ],
+        )
+        for argv in (
+            ("--name", "job1"),
+            ("--run", "headless:job1"),
+            ("--session", SID_A[:8]),
+            ("--run", "delegate:1207-101010-abcd"),
+            ("--run", "delegate:1207-101011-beef"),
+        ):
+            msgs = [e["msg"] for e in events(*argv, "--since", iso(T0 - 60))]
+            self.assertNotIn("UNRELATED caller line", msgs, argv)
+        self.assertIn(
+            "job runner line",
+            [e["msg"] for e in events("--name", "job1", "--since", iso(T0 - 60))],
+        )
+
     def test_a_stalled_headless_job_names_its_last_words(self) -> None:
         d = STATE / "headless" / "logging-sota"
         d.mkdir(parents=True)
