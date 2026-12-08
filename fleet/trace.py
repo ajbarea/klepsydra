@@ -137,9 +137,10 @@ def secret_key(key: str) -> bool:
 # URL's user:password; KEY=value pairs are judged by SECRET_KV below.
 SECRET_VALUE = re.compile(
     r"AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}"
-    r"|glpat-[A-Za-z0-9_-]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
-    r"|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}|GOCSPX-[A-Za-z0-9_-]{20,}"
-    r"|ya29\.[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*"
+    r"|(?<![\w-])glpat-[A-Za-z0-9_-]{20,}|(?<![\w-])xox[abpr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
+    r"|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}|(?<![\w-])GOCSPX-[A-Za-z0-9_-]{20,}"
+    r"|(?<![\w-])ya29\.[A-Za-z0-9_-]{20,}"
+    r"|(?<![\w-])eyJ[A-Za-z0-9_-]{10,}+\.eyJ[A-Za-z0-9_-]{10,}+\.[A-Za-z0-9_-]*+"
     r"|(?<![\w-])sk-[A-Za-z0-9_-]{0,12}[0-9][A-Za-z0-9_-]{12,}"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
     r"|(?i:\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{16,}"
@@ -153,12 +154,12 @@ SECRET_VALUE = re.compile(
 # key inside another secret's value, or one after a literal \n is still found; each secret's
 # value is a span of its own and the spans are merged. Every position a value can end at is
 # found once up front, so a line of any length is read in linear time.
-SECRET_SEP = re.compile(r"=>|%3[Dd]|[=:]")
+SECRET_SEP = re.compile(r"=>|:=|\?=|\+=|%3[DdAa]|[=:]")
 SECRET_FLAG = re.compile(r"(?<![\w-])--?([A-Za-z_][\w-]{0,63})[ \t]+(?=[^\s-])")
 AUTH_SCHEMES = {"bearer", "basic", "token", "digest", "negotiate"}
-YAML_BLOCK = {">", "|", ">-", "|-", ">+", "|+"}
+YAML_BLOCK = re.compile(r"[|>][0-9+-]{0,3}")  # |, >-, |2, >+1
 _KEY_CHARS = frozenset(
-    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.%-"
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.%-[]'\""
 )
 _NEXT_KEY = re.compile(r"\s*(?:=>|[=:])")
 
@@ -186,20 +187,25 @@ class _Marks:
         return self.n if e is None else e
 
 
-def _key_before(text: str, sep: int) -> str:
+def _key_before(text: str, sep: int, floor: int = 0) -> str:
+    """The key before the separator at SEP, read no further back than FLOOR (the previous
+    separator's end), so every character is walked over once per text."""
     j = sep
-    while j > 0 and sep - j < 128 and (text[j - 1].isspace() or text[j - 1] in "\"'\\"):
+    while j > floor and (text[j - 1].isspace() or text[j - 1] in "\"'\\"):
         j -= 1
     k = j
-    while k > 0 and j - k < 128 and text[k - 1] in _KEY_CHARS:
+    while k > floor and j - k < 128 and text[k - 1] in _KEY_CHARS:
         k -= 1
     key = text[k:j]
     if k >= 1 and text[k - 1] == "\\" and key[:1] in ("n", "t", "r"):
         key = key[1:]  # a literal \n before the key, as a repr writes it
-    key = key.strip(".-")
-    if "%" in key:
-        key = urllib.parse.unquote(key)
+    key = key.strip(".-'\"[]")
     return key if any(c.isalpha() for c in key) else ""
+
+
+def _secret_key_any(key: str) -> bool:
+    """secret_key on the key as written and percent-decoded (%5Fpassword; x%bearer stays)."""
+    return secret_key(key) or ("%" in key and secret_key(urllib.parse.unquote(key)))
 
 
 def _indent(text: str, i: int) -> int:
@@ -209,7 +215,9 @@ def _indent(text: str, i: int) -> int:
     return j - i
 
 
-def _value_span(text: str, vs: int, marks: _Marks, sep: int) -> tuple[int, int] | None:
+def _value_span(
+    text: str, vs: int, marks: _Marks, sep: int, covered: int = 0
+) -> tuple[int, int] | None:
     """The span of a secret's value starting at VS (after its separator at SEP), or None."""
     n = marks.n
     while (
@@ -254,9 +262,22 @@ def _value_span(text: str, vs: int, marks: _Marks, sep: int) -> tuple[int, int] 
         return (
             (rest, eol) if rest < eol else (vs, word_end)
         )  # a scheme word alone: hide it
-    if (
-        word in YAML_BLOCK
-    ):  # password: >\n  the value: the lines indented deeper than its key
+    # a YAML block header: |, >-, |2, or a tag or anchor before one (!!binary |, &a >)
+    head = text[
+        vs : min(eol, vs + 64)
+    ].split()  # a header is short: never copy a long tail
+    if head and (
+        YAML_BLOCK.fullmatch(head[0])
+        or (
+            head[0].startswith(("!", "&"))
+            and len(head) > 1
+            and YAML_BLOCK.fullmatch(head[-1])
+        )
+    ):
+        if sep < covered:
+            return (
+                None  # a block inside a block already hidden: its lines are hidden too
+            )
         k = bisect.bisect_left(marks.eol, sep)
         key_indent = _indent(text, marks.eol[k - 1] + 1 if k else 0)
         end = eol
@@ -266,7 +287,7 @@ def _value_span(text: str, vs: int, marks: _Marks, sep: int) -> tuple[int, int] 
             if text[nxt:line_end].strip() and _indent(text, nxt) <= key_indent:
                 break
             end = line_end
-        return (word_end, end)
+        return (vs, end)
     if word.startswith(("!!", "&")):  # a YAML tag or anchor: the rest of the line
         return (vs, eol)
     return (vs, word_end)
@@ -275,19 +296,23 @@ def _value_span(text: str, vs: int, marks: _Marks, sep: int) -> tuple[int, int] 
 def scrub_pairs(text: str) -> str:
     marks: _Marks | None = None
     spans: list[tuple[int, int]] = []
+    floor = covered = 0
     for m in SECRET_SEP.finditer(text):
-        key = _key_before(text, m.start())
-        if not key or not secret_key(key):
+        key = _key_before(text, m.start(), floor)
+        floor = m.end()
+        if not key or not _secret_key_any(key):
             continue
         if key == "PWD" and text[m.end() : m.end() + 1] in ("/", "~"):
             continue  # the shell's working folder, not MYSQL_PWD
         marks = marks or _Marks(text)
-        if span := _value_span(text, m.end(), marks, m.start()):
+        if span := _value_span(text, m.end(), marks, m.start(), covered):
             spans.append(span)
-    for m in SECRET_FLAG.finditer(text):  # --password value
+            covered = max(covered, span[1])
+    for m in SECRET_FLAG.finditer(text):  # --password value, "quoted" too
         if secret_key(m.group(1)):
             marks = marks or _Marks(text)
-            spans.append((m.end(), marks.word_end(m.end())))
+            if span := _value_span(text, m.end(), marks, m.start()):
+                spans.append(span)
     if not spans:
         return text
     out, pos = [], 0
@@ -306,8 +331,8 @@ def scrub(v: object, depth: int = 0) -> object:
     if isinstance(v, str):
         v = SECRET_VALUE.sub("<redacted>", v)
         return scrub_pairs(v) if ("=" in v or ":" in v or "-" in v or "%3" in v) else v
-    if isinstance(v, bytes):
-        return scrub(v.decode("utf-8", "replace"), depth)
+    if isinstance(v, (bytes, bytearray)):
+        return scrub(bytes(v).decode("utf-8", "replace"), depth)
     if depth > 8:
         return "<nested>"
     if isinstance(v, dict):

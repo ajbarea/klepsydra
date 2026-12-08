@@ -375,6 +375,39 @@ class Readers(unittest.TestCase):
         fleet_trace.scrub("  pwd: |\n" * 20000)
         self.assertLess(_t.perf_counter() - start, 1.5)
 
+    def test_compound_separators_flags_yaml_headers_brackets_and_adversarial_runs(
+        self,
+    ) -> None:
+        import time as _t
+
+        for text in (
+            "aws_secret_access_key" + " " * 129 + "= Zq9leak",
+            '--password "two Zq9leak"',
+            'password := "Zq9leak"',
+            "DB_PASSWORD ?= Zq9leak",
+            "DB_PASSWORD += Zq9leak",
+            "password: |2\n  Zq9leak",
+            "password: !!binary |\n  Zq9leak",
+            "password: &a |\n  Zq9leak",
+            "user[password]=Zq9leak",
+            "env['PASSWORD']='Zq9leak'",
+            "password%3AZq9leak",
+            "%accesskey=Zq9leak",
+            "eyJabcdefghijk.eyJabcdefghijk.Zq9leak",
+        ):
+            self.assertNotIn("Zq9leak", fleet_trace.scrub(text), text)
+        self.assertNotIn("Zq9leak", fleet_trace.scrub(bytearray(b"password=Zq9leak")))
+        for line in (
+            ("%3D" * 66667)[:200000],
+            "".join(" " * i + "pwd: |\n" for i in range(600)),
+            "eyJ" * 66667,
+            "eyJaaaaaaaaaaa" * 14000,
+            "glpat-" * 33000,
+        ):
+            start = _t.perf_counter()
+            fleet_trace.scrub(line)
+            self.assertLess(_t.perf_counter() - start, 1.0, line[:12])
+
     def test_a_generated_sweep_of_secret_pairs_leaks_nothing(self) -> None:
         import itertools
 
