@@ -107,6 +107,7 @@ class Readers(unittest.TestCase):
             "token_count": "5",
             "max_tokens": "8000",
             "keyboard": "us",
+            "nonsecret": "x",
         }
         secrets = {
             "token": "a",
