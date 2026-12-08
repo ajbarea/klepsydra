@@ -463,7 +463,9 @@ class Readers(unittest.TestCase):
         self.assertEqual(
             fleet_trace.scrub({"password=Zq9leak": 1}), {"password=<redacted>": 1}
         )
-        self.assertNotIn("Zq9leak", fleet_trace.scrub(memoryview(b"password=Zq9leak")))
+        self.assertEqual(
+            fleet_trace.scrub(memoryview(b"password=Zq9leak")), "password=<redacted>"
+        )
 
     def test_a_generated_sweep_of_secret_pairs_leaks_nothing(self) -> None:
         import itertools
