@@ -127,6 +127,10 @@ class Readers(unittest.TestCase):
             "passwords": "k",
             "cookies": "l",
             "privateKeyPem": "m",
+            "access_tokens": "n",
+            "gh_tokens": "o",
+            "session_key": "p",
+            "ssh_key": "q",
         }
         write_jsonl(
             STATE / "log" / "fleet.log",
@@ -154,6 +158,7 @@ class Readers(unittest.TestCase):
                     "headers": {"Authorization": f"Bearer {tok}", "Accept": "json"},
                     "args": [f"Bearer {tok}", "ok"],
                     "remote": "https://bot:Hunter2plain@git.example.org/r.git",
+                    "cmd": "mysql -u bot password=Hunter2plain",
                 }
             ],
         )

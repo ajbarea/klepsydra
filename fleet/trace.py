@@ -5,7 +5,8 @@ Reads (never writes) the fleet log and its rotations, the CI watcher's log and a
 day logs the wall reads, headless jobs, delegates, phylax denials, the hook log, am-auth,
 keryx, the done and finished records, HEPH.md, and Claude Code transcripts for the sessions
 in view. Each source becomes events with one shape; a subject (a session, an agent or job
-name, a PR, a run id) pulls in every event that shares an id with it, one hop out.
+name, a PR, a run id) pulls in the events about it and the units it started, never a
+launched worker's or a caller's whole life.
 
   fleet trace [SUBJECT FILTERS] [--since T] [--until T] [--json]
   fleet trace --failures [--hours N]   what went wrong, one incident per cause, repeats folded
@@ -77,9 +78,21 @@ UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 # input_tokens, token_count) stays readable.
 SECRET_WORDS = re.compile(
     r"(?:^|_)(?:secret|passw(?:or)?d|passphrase|pwd|credentials?|authorization|cookie"
-    r"|(?:api|private|access|secret|signing)_?key|apikey|bearer)$"
+    r"|(?:api|private|access|secret|signing|session|ssh)_?key|apikey|bearer)$"
 )
 SECRET_LAST = {"token", "jwt", "pat", "pem"}
+TOKEN_KINDS = {
+    "access",
+    "refresh",
+    "id",
+    "gh",
+    "github",
+    "auth",
+    "api",
+    "bearer",
+    "oauth",
+    "session",
+}
 
 
 @functools.lru_cache(
@@ -93,8 +106,11 @@ def secret_key(key: str) -> bool:
         return False
     if words[-1] in SECRET_LAST or SECRET_WORDS.search("_".join(words)):
         return True
-    # a plural of a credential word (secrets, passwords, cookies), but "tokens" is a count
+    # a plural of a credential word (secrets, passwords, cookies); "tokens" is a count unless
+    # a credential word names it (access_tokens, gh_tokens)
     last = words[-1]
+    if last == "tokens":
+        return len(words) > 1 and words[-2] in TOKEN_KINDS
     return last.endswith("s") and bool(
         SECRET_WORDS.search("_".join([*words[:-1], last[:-1]]))
     )
@@ -114,6 +130,7 @@ SECRET_VALUE = re.compile(
     r"|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"
     r"|\b[A-Z][A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY)=[^\s'\"]+"
     r"|(?i:aws_secret_access_key\s*[=:]\s*)\S+"
+    r"|(?i:\b(?:password|passwd|pwd|passphrase|api_?key|access_token|refresh_token)=)[^\s'\",;&]+"
 )
 
 
