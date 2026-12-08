@@ -111,6 +111,50 @@ class Cron(unittest.TestCase):
             schedule.parse_at("tomorrow", base)
 
 
+class SendTimeout(unittest.TestCase):
+    """#770: a send past SEND_TIMEOUT_S says timeout, and nothing it started types later."""
+
+    def test_timeout_stops_the_typing_subshell(self):
+        with tempfile.TemporaryDirectory() as d:
+            send = Path(d) / "send"
+            mark = Path(d) / "typed"
+            # Like send.sh: the typing runs in a subshell under the bash that was started.
+            send.write_text(
+                f"#!/usr/bin/env bash\ngot=$( (sleep 1.5; : >'{mark}'; echo sent) )\necho \"$got\"\n"
+            )
+            send.chmod(0o755)
+            old_cmd, old_t = os.environ.get("FLEET_SEND_CMD"), schedule.SEND_TIMEOUT_S
+            os.environ["FLEET_SEND_CMD"] = str(send)
+            schedule.SEND_TIMEOUT_S = 0.3
+            try:
+                t0 = time.monotonic()
+                self.assertEqual(schedule.send("%1", "x"), "timeout")
+                self.assertLess(time.monotonic() - t0, 1.2)
+                time.sleep(2)
+                self.assertFalse(mark.exists(), "the subshell typed after the timeout")
+            finally:
+                schedule.SEND_TIMEOUT_S = old_t
+                if old_cmd is None:
+                    os.environ.pop("FLEET_SEND_CMD", None)
+                else:
+                    os.environ["FLEET_SEND_CMD"] = old_cmd
+
+    def test_a_send_that_finishes_says_what_it_printed(self):
+        with tempfile.TemporaryDirectory() as d:
+            send = Path(d) / "send"
+            send.write_text("#!/usr/bin/env bash\ncat >/dev/null\necho queued\n")
+            send.chmod(0o755)
+            old_cmd = os.environ.get("FLEET_SEND_CMD")
+            os.environ["FLEET_SEND_CMD"] = str(send)
+            try:
+                self.assertEqual(schedule.send("%1", "x"), "queued")
+            finally:
+                if old_cmd is None:
+                    os.environ.pop("FLEET_SEND_CMD", None)
+                else:
+                    os.environ["FLEET_SEND_CMD"] = old_cmd
+
+
 class Cli(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -249,6 +293,26 @@ class Cli(unittest.TestCase):
                 self.run_("add", "once", "--at", "2026-12-02 13:18", "--prompt", "x")
                 self.run_("tick", now="2026-12-02 13:18", SEND_RESULT=result)
                 self.assertNotIn("once", self.jobs())
+
+    def test_a_send_that_timed_out_is_not_sent_again(self):
+        # #770: it may have typed the text before the timeout; a resend would deliver it twice.
+        self.run_("add", "once", "--at", "2026-12-02 13:18", "--prompt", "x")
+        self.run_(
+            "add", "vip", "--cron", "18 13,16 * * *", "--prompt", "check VIP mail"
+        )
+        self.run_("tick", now="2026-12-02 13:18", SEND_RESULT="timeout")
+        jobs = self.jobs()
+        self.assertNotIn("once", jobs)
+        self.assertNotIn("held", jobs["vip"])
+        self.assertEqual(jobs["vip"]["next"], at("2026-12-02 16:18"))
+        self.run_("tick", now="2026-12-02 13:19")
+        self.assertEqual(self.sent().count("check VIP mail"), 1)
+        events = [
+            json.loads(line).get("event")
+            for line in (self.state / "log/fleet.log").read_text().splitlines()
+        ]
+        self.assertIn("fleet.schedule.timeout", events)
+        self.assertNotIn("fleet.schedule.fired", events)
 
     def test_no_send_while_a_rotation_waits_for_quiet_or_without_orchestrator(self):
         self.run_("add", "once", "--at", "2026-12-02 13:18", "--prompt", "x")
