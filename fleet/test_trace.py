@@ -209,6 +209,28 @@ class Readers(unittest.TestCase):
             "env",
             "api-key",
         ]
+        secret = {
+            "db_password",
+            "MYSQL_PWD",
+            "token",
+            "client_secret",
+            "secret",
+            "password",
+            "aws_session_token",
+            "GH_TOKEN",
+            "api_key",
+            "access_tokens",
+            "sessionKey",
+            "ssh_key",
+            "passphrase",
+            "cookie",
+            "refresh_token",
+            "PGPASSWORD",
+            "api-key",
+        }
+        self.assertEqual({k for k in keys if fleet_trace.secret_key(k)}, secret)
+        self.assertNotIn("bbb2", fleet_trace.scrub("user=x password=aaa1 token=bbb2"))
+        self.assertNotIn("aaa1", fleet_trace.scrub("user=x password=aaa1 token=bbb2"))
         for key in keys:
             hidden = fleet_trace.secret_key(key)
             self.assertEqual(
