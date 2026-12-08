@@ -44,7 +44,8 @@ shift 2
 # other name he would run as a worker (worker slice, settings and a worker face).
 case ${name,,} in
   athena | hephaestus)
-    [[ ${name,,} == athena ]] && FLEET_VOICE=${FLEET_VOICE:-bf_emma} || FLEET_VOICE=${FLEET_VOICE:-am_michael}
+    # The name decides the face, over a FLEET_VOICE the launcher left set (#577, #770).
+    [[ ${name,,} == athena ]] && FLEET_VOICE=bf_emma || FLEET_VOICE=am_michael
     FLEET_SETTINGS=${FLEET_SETTINGS-}
     flog INFO "launch: a face's name starts the orchestrator" asked="$name" name="$FLEET_ORCH_NAME" voice="$FLEET_VOICE"
     name=$FLEET_ORCH_NAME

@@ -12,7 +12,8 @@ A job lives in $FLEET_STATE/schedule.json, not in a session, so it outlives ever
 orchestrator: each pass sends the jobs that are due, as one message, to the pane
 orchestrator.pane names, through `fleet send`. One that cannot go (AJ typing in
 that pane, a usage limit, an orchestrator move under way or a rotation of his due, no
-orchestrator) waits for the next pass and says when it was due. A cron job is then due at its next time after
+orchestrator) waits for the next pass and says when it was due. One whose send timed out
+after its paste began is not sent again, since it may have reached the pane. A cron job is then due at its next time after
 the send, so missed times collapse into one late send; a one-shot is dropped once
 sent. Cron fields are numbers, `*`, ranges, lists and steps, in local time; day of
 month and day of week match either one when both are set, as cron does.
@@ -27,6 +28,7 @@ import fcntl
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -53,6 +55,12 @@ FIELDS = (
 # its box (held: Enter did not take; mixed: beside text typed meanwhile), where it is
 # seen and a second send would only duplicate it (the resume service's inbox rule).
 SEND_OK = {"sent", "queued", "held", "mixed"}
+# A send still running at SEND_TIMEOUT_S is stopped with everything it started. Once
+# its paste began (lib.sh's deliver_now marks FLEET_SEND_MARK first) it counts as
+# possibly delivered (timeout): a second send could deliver it twice. Stopped before
+# that (timeout-unpasted), nothing was typed, so it waits for the next pass like any
+# other send that did not go. heph_move's 360 s tick-lock wait counts on 180.
+SEND_TIMEOUT_S = 180
 TICK_LOCK = STATE / ".schedule-tick.lock"
 
 
@@ -394,19 +402,35 @@ def rotation_hold(t: float) -> bool:
 def send(pane: str, text: str) -> str:
     cmd = os.environ.get("FLEET_SEND_CMD")
     argv = [cmd] if cmd else ["bash", str(HERE / "send.sh")]
+    mark = STATE / f".send-mark-{os.getpid()}"
+    mark.unlink(missing_ok=True)
     try:
-        r = subprocess.run(
+        # Its own process group: a timeout then stops the subshell that types, which
+        # outlives the bash that started it.
+        proc = subprocess.Popen(
             [*argv, pane, "-"],
-            input=text,
-            capture_output=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             text=True,
-            timeout=180,
-            check=False,
+            start_new_session=True,
+            env={**os.environ, "FLEET_SEND_MARK": str(mark)},
         )
-    except (OSError, subprocess.SubprocessError) as e:
+    except OSError as e:
         return f"error: {e}"
-    lines = r.stdout.strip().splitlines()
-    return lines[-1].strip() if lines else f"exit {r.returncode}"
+    try:
+        out, _ = proc.communicate(text, timeout=SEND_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        with contextlib.suppress(subprocess.SubprocessError):
+            proc.communicate(timeout=10)
+        pasted = mark.exists()
+        mark.unlink(missing_ok=True)
+        return "timeout" if pasted else "timeout-unpasted"
+    mark.unlink(missing_ok=True)
+    lines = out.strip().splitlines()
+    return lines[-1].strip() if lines else f"exit {proc.returncode}"
 
 
 def message(due: list[dict], t: float) -> str:
@@ -453,7 +477,7 @@ def cmd_tick(_: argparse.Namespace) -> int:
                 if sent_next.get(j["id"]) != j.get("next"):
                     kept.append(j)
                     continue
-                if result in SEND_OK:
+                if result in SEND_OK or result == "timeout":
                     j.pop("held", None)
                     j["fired"] = int(t)
                     if "cron" in j:
@@ -487,7 +511,16 @@ def cmd_tick(_: argparse.Namespace) -> int:
                 due=when(min(sent_next[i] for i in newly_held)),
                 result=result,
             )
-    if result in SEND_OK:
+    if result == "timeout":
+        flog(
+            "WARN",
+            "schedule send timed out; its jobs may have reached the pane, so none is sent again",
+            event="fleet.schedule.timeout",
+            jobs=" ".join(sorted(sent_next)),
+            pane=pane or "",
+            timeout_s=SEND_TIMEOUT_S,
+        )
+    elif result in SEND_OK:
         flog(
             "INFO",
             "schedule jobs sent",

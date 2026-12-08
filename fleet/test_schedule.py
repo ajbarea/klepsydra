@@ -111,6 +111,59 @@ class Cron(unittest.TestCase):
             schedule.parse_at("tomorrow", base)
 
 
+class SendTimeout(unittest.TestCase):
+    """#770: a send past SEND_TIMEOUT_S is stopped whole; it says timeout once its paste
+    began (FLEET_SEND_MARK written), else timeout-unpasted."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.typed = self.dir / "typed"
+        self.saved = (os.environ.get("FLEET_SEND_CMD"), schedule.SEND_TIMEOUT_S, schedule.STATE)
+        schedule.STATE = self.dir  # the mark goes here, never in the live state folder
+        schedule.SEND_TIMEOUT_S = 0.3
+
+    def tearDown(self):
+        cmd, schedule.SEND_TIMEOUT_S, schedule.STATE = self.saved
+        if cmd is None:
+            os.environ.pop("FLEET_SEND_CMD", None)
+        else:
+            os.environ["FLEET_SEND_CMD"] = cmd
+        self.tmp.cleanup()
+
+    def send_with(self, body: str) -> str:
+        send = self.dir / "send"
+        send.write_text("#!/usr/bin/env bash\n" + body)
+        send.chmod(0o755)
+        os.environ["FLEET_SEND_CMD"] = str(send)
+        return schedule.send("%1", "x")
+
+    def test_timeout_after_the_paste_began_stops_the_typing_subshell(self):
+        # Like send.sh: the typing runs in a subshell under the bash that was started,
+        # and deliver_now marks FLEET_SEND_MARK before its paste.
+        t0 = time.monotonic()
+        got = self.send_with(
+            f'got=$( (: >"$FLEET_SEND_MARK"; sleep 1.5; : >\'{self.typed}\'; echo sent) )\necho "$got"\n'
+        )
+        self.assertEqual(got, "timeout")
+        self.assertLess(time.monotonic() - t0, 1.2)
+        time.sleep(2)
+        self.assertFalse(self.typed.exists(), "the subshell typed after the timeout")
+        self.assertEqual(list(self.dir.glob(".send-mark-*")), [])
+
+    def test_timeout_before_the_paste_says_unpasted(self):
+        got = self.send_with(
+            f'got=$( (sleep 1.5; : >"$FLEET_SEND_MARK"; : >\'{self.typed}\'; echo sent) )\necho "$got"\n'
+        )
+        self.assertEqual(got, "timeout-unpasted")
+        time.sleep(2)
+        self.assertFalse(self.typed.exists(), "the subshell typed after the timeout")
+
+    def test_a_send_that_finishes_says_what_it_printed(self):
+        self.assertEqual(self.send_with("cat >/dev/null\necho queued\n"), "queued")
+        self.assertEqual(list(self.dir.glob(".send-mark-*")), [])
+
+
 class Cli(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -250,6 +303,35 @@ class Cli(unittest.TestCase):
                 self.run_("tick", now="2026-12-02 13:18", SEND_RESULT=result)
                 self.assertNotIn("once", self.jobs())
 
+    def test_a_send_that_timed_out_is_not_sent_again(self):
+        # #770: it may have typed the text before the timeout; a resend would deliver it twice.
+        self.run_("add", "once", "--at", "2026-12-02 13:18", "--prompt", "x")
+        self.run_(
+            "add", "vip", "--cron", "18 13,16 * * *", "--prompt", "check VIP mail"
+        )
+        self.run_("tick", now="2026-12-02 13:18", SEND_RESULT="timeout")
+        jobs = self.jobs()
+        self.assertNotIn("once", jobs)
+        self.assertNotIn("held", jobs["vip"])
+        self.assertEqual(jobs["vip"]["next"], at("2026-12-02 16:18"))
+        self.run_("tick", now="2026-12-02 13:19")
+        self.assertEqual(self.sent().count("check VIP mail"), 1)
+        events = [
+            json.loads(line).get("event")
+            for line in (self.state / "log/fleet.log").read_text().splitlines()
+        ]
+        self.assertIn("fleet.schedule.timeout", events)
+        self.assertNotIn("fleet.schedule.fired", events)
+
+    def test_a_send_stopped_before_its_paste_is_held_and_sent_again(self):
+        # #770 review: nothing was typed (a tmux call hung before the paste).
+        self.run_("add", "once", "--at", "2026-12-02 13:18", "--prompt", "quiz watch")
+        self.run_("tick", now="2026-12-02 13:18", SEND_RESULT="timeout-unpasted")
+        self.assertEqual(self.jobs()["once"]["held"], "timeout-unpasted")
+        self.run_("tick", now="2026-12-02 13:19")
+        self.assertNotIn("once", self.jobs())
+        self.assertEqual(self.sent().count("quiz watch"), 2)
+
     def test_no_send_while_a_rotation_waits_for_quiet_or_without_orchestrator(self):
         self.run_("add", "once", "--at", "2026-12-02 13:18", "--prompt", "x")
         sid = "aaaaaaaa-0000-4000-8000-000000000001"
@@ -288,6 +370,21 @@ class Cli(unittest.TestCase):
         (self.state / "not-running").unlink()
         self.run_("tick", now="2026-12-02 13:20")
         self.assertEqual((self.dir / "sent.panes").read_text(), "%30\n")
+        self.assertNotIn("once", self.jobs())
+
+    def test_the_hold_counts_the_rotations_earlier_stints(self):
+        # #770 review: the senders' own cap (the service stopped mid-hold) adds HELD,
+        # the rotation's earlier stints, to this stint, as the service's give-up does.
+        self.run_("add", "once", "--at", "2026-12-02 13:18", "--prompt", "x")
+        sid = "aaaaaaaa-0000-4000-8000-000000000001"
+        (self.state / "orchestrator.session").write_text(sid + "\n")
+        rotate = self.state / "orchestrator.rotate"
+        hat = int(at("2026-12-02 13:15"))  # 180 s before the tick
+        rotate.write_text(f"{sid}\tx\t{hat - 9000}\thold\t{hat}\t0\t3419\n")
+        self.run_("tick", now="2026-12-02 13:18")
+        self.assertEqual(self.jobs()["once"]["held"], "rotating")
+        rotate.write_text(f"{sid}\tx\t{hat - 9000}\thold\t{hat}\t0\t3420\n")
+        self.run_("tick", now="2026-12-02 13:18")
         self.assertNotIn("once", self.jobs())
 
     def test_a_one_shot_whose_time_passed_is_refused(self):

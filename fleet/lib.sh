@@ -666,7 +666,10 @@ deliver_now() { # PANE FILE [any]
   else
     idle_empty "$(screen "$p")" || { echo not-pasted; return; }
   fi
-  t load-buffer -b "fleet-$$" "$file" && t paste-buffer -p -d -b "fleet-$$" -t "$p"
+  # fleet schedule's send (#770): from the paste on, a timeout may leave the text typed.
+  # A mark that cannot be written never stops the paste.
+  t load-buffer -b "fleet-$$" "$file" && { [[ -z ${FLEET_SEND_MARK:-} ]] || : 2>/dev/null >"$FLEET_SEND_MARK" || :; } &&
+    t paste-buffer -p -d -b "fleet-$$" -t "$p"
   wait_for "$p" 5 holds_input || { echo not-pasted; return; }
   text=$(<"$file")
   want=${text//[[:space:]]/}
@@ -710,29 +713,35 @@ REGISTRY=${REGISTRY:-$FLEET_STATE/panes.tsv}
 registered() { awk -F'\t' -v p="$1" '$1 == p { f = 1 } END { exit !f }' "$REGISTRY" 2>/dev/null; }
 reg_field() { awk -F'\t' -v p="$1" -v n="$2" '$1 == p { print $n; exit }' "$REGISTRY" 2>/dev/null; }
 orchestrator() { cat "$FLEET_STATE/orchestrator.pane" 2>/dev/null; }
+# NAME is one of the orchestrator's, any case: heph, the name the hooks take for
+# him, or a face's name, which launch.sh starts as heph (#577, #770).
+orch_name() { case ${1,,} in "$FLEET_ORCH_NAME" | athena | hephaestus) return 0 ;; esac; return 1; } # NAME
 
 # The fleet's own senders (fleet schedule, keepalive) hold for a rotation of
 # the orchestrator on record (#444) while its move waits for quiet:
 # orchestrator.rotate names the session orchestrator.session holds, with HOLD
-# "hold" (its fourth field, which only the resume service writes), taken
-# (HOLD_AT, the fifth) under ROTATE_HOLD_S ago. Each sender decides under .schedule-tick.lock, which a
+# "hold" (its fourth field, which only the resume service writes), while this
+# stint (from HOLD_AT, the fifth) and the rotation's earlier ones (HELD, the
+# seventh) add up to under ROTATE_HOLD_S. Each sender decides under .schedule-tick.lock, which a
 # move holds throughout: their periodic sends never keep his quiet from
 # elapsing (AJ's words, a worker's report or a CI alert still count, each
 # once), and the move finds his pane as it left it. The hold ends when the move
 # lands (a new session on record), when it gives up (HOLD "gave-up"), when work
-# other than quiet holds it, and at the latest ROTATE_HOLD_S after it was
-# first taken, even with the service stopped.
+# other than quiet holds it, and at the latest once this stint and the
+# rotation's earlier ones (HELD, the seventh field, #770) add up to
+# ROTATE_HOLD_S, even with the service stopped.
 ROTATE_HOLD_S=3600
 rotation_hold() {
-  local sid at hold hat osid d
-  { IFS=$'\t' read -r sid _ at hold hat _ <"$FLEET_STATE/orchestrator.rotate"; } 2>/dev/null || return 1
+  local sid at hold hat held osid d
+  { IFS=$'\t' read -r sid _ at hold hat _ held _ <"$FLEET_STATE/orchestrator.rotate"; } 2>/dev/null || return 1
   [[ $hold == hold ]] || return 1
   { read -r osid <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null || return 1
   [[ $hat =~ ^[0-9]{1,12}$ ]] && at=$hat # timed from when the hold was taken
   [[ -n $sid && $sid == "$osid" && $at =~ ^[0-9]{1,12}$ ]] || return 1
   # A mark dated ahead (a clock stepped back) holds nothing.
   d=$(( ${FLEET_NOW:-$(date +%s)} - 10#$at ))
-  (( d >= -60 && d < ROTATE_HOLD_S ))
+  [[ $held =~ ^[0-9]{1,12}$ ]] || held=0
+  (( d >= -60 && d + 10#$held < ROTATE_HOLD_S ))
 }
 
 # Windows interop, which opening a terminal tab needs (fleet recover from a
@@ -2177,7 +2186,10 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
   local account=${5:-} carried=${6:-} box
   box=$(input_text "$(screen "$p")")
   [[ -z $box || ( -n $carried && $box == "$carried" ) ]] || return 1
-  local sid cfg out got
+  local sid cfg out got stamp
+  # STAMP, else the stamp now, before the wait for the lock (#770): read after
+  # a cut-over's wait, it would take in a prompt that reached the pane meanwhile.
+  if (( $# >= 7 )); then stamp=$7; else stamp=$(prompt_stamp "$p"); fi
   # Shared: moves of different panes run side by side; a cut-over takes it alone.
   exec 7>>"$FLEET_STATE/.fresh.lock"
   flock -s 7
@@ -2186,8 +2198,6 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
     flog WARN "fresh session refused: the pane no longer runs its registered session" pane="$p" name="$name" session_id="$sid"
     return 2
   fi
-  local stamp
-  if (( $# >= 7 )); then stamp=$7; else stamp=$(prompt_stamp "$p"); fi
   txt="$FLEET_STATE/fresh-$name-$(date +%Y%m%d-%H%M).src"
   {
     fresh_preamble "$why"
@@ -2838,16 +2848,31 @@ pane_claude() { # PANE
 # The orchestrator's session crons (#444): the move and fleet recover add them to fleet schedule.
 # The session crons the orchestrator hook recorded at SID's last stop, one JSON
 # object a line (id, schedule, recurring, prompt), plus fid, the fleet schedule id
-# it takes (cron-<its id>), and cut, whether Claude Code cut its prompt at 1000
-# characters ("… [+N chars]"); nothing for another session. A self-paced /loop's
+# it takes (cron-<its id>, lowercased, other characters as -, cut at 40), and cut,
+# whether Claude Code cut its prompt at 1000 characters ("… [+N chars]"); nothing
+# for another session. Ids that clean up alike get -2, -3... in the order of
+# their raw ids, never a name another cron cleans up to (each such name is kept
+# for it first), so no cron of the record replaces another, and the move's note
+# and the import name each the same way whatever order the record lists them in
+# (crons whose raw ids tie, one id twice or several null or empty ones, which
+# Claude Code never writes, keep record order;
+# #770). A self-paced /loop's
 # wakeup (its prompt a loop sentinel) is left out: it meant nothing outside it.
 orch_crons_of() { # SID [FILE]: fails only when the record is there and does not read
   local f=${2:-$FLEET_STATE/orchestrator.crons}
   [[ -n $1 && -e $f ]] || return 0
-  jq -c --arg s "$1" 'select(.session == $s) | .crons[]? | objects
-    | select(.prompt // "" | tostring | startswith("<<autonomous-loop") | not)
-    | .fid = "cron-" + ((.id // "" | tostring | ascii_downcase | gsub("[^a-z0-9._-]"; "-") | .[0:40]) as $i | if $i == "" then "x" else $i end)
-    | .cut = (.prompt // "" | tostring | test("… \\[\\+[0-9]+ chars\\]$"))' "$f" 2>/dev/null
+  jq -c --arg s "$1" 'select(.session == $s) | [.crons[]? | objects
+    | select(.prompt // "" | tostring | startswith("<<autonomous-loop") | not)]
+    | to_entries
+    | map(.base = "cron-" + (.value.id // "" | tostring | ascii_downcase | gsub("[^a-z0-9._-]"; "-") | .[0:40] | if . == "" then "x" else . end))
+    | . as $es
+    # taken: each base held for the first cron (by raw id) that cleans up to it;
+    # the rest take the first base-N no cron cleans up to and none took.
+    | (reduce (sort_by(.value.id // "" | tostring) | .[]) as $e ({taken: ($es | map({(.base): false}) | add // {}), fid: {}};
+        . as $st
+        | (if $st.taken[$e.base] then first(range(2; 1000) | "\($e.base[0:44])-\(.)" | select(. as $c | $st.taken | has($c) | not)) else $e.base end) as $fid
+        | .taken[$fid] = true | .fid[$e.key | tostring] = $fid) | .fid) as $fids
+    | .[] | .value + {fid: $fids[.key | tostring], cut: (.value.prompt // "" | tostring | test("… \\[\\+[0-9]+ chars\\]$"))}' "$f" 2>/dev/null
 }
 
 # Add the session crons SID held to fleet schedule, once its pane has closed (a

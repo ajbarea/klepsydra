@@ -54,6 +54,14 @@ IFS=$'\t' read -r msid mwhy mat <"$FLEET_STATE/orchestrator.rotate"
 check "and a rotation is marked due for him, with the context it came at" "$msid|$mwhy|${mat//[0-9]/}" "$ORCH|compaction (auto) at 300000 tokens|"
 out=$(run --arg s "$ORCH" --arg t "$t" '{session_id: $s, hook_event_name: "PreCompact", trigger: "auto", transcript_path: $t}')
 check "a second one in his session goes on (once only: a window under 1M would overflow)" "$out" ""
+# #770: a mark the resume service carried on (a hold, the hour used, a give-up) stays as it is.
+printf '%s\tcompaction (auto) at 300000 tokens\t1000\tgave-up\t-\t1\t3000\n' "$ORCH" >"$FLEET_STATE/orchestrator.rotate"
+run --arg s "$ORCH" --arg t "$t" '{session_id: $s, hook_event_name: "PreCompact", trigger: "manual", transcript_path: $t}' >/dev/null
+check "#770: a compaction leaves his rotation's standing mark as it is, its give-up and its hour" \
+  "$(cut -f3- "$FLEET_STATE/orchestrator.rotate" | tr '\t' '|')" "1000|gave-up|-|1|3000"
+printf 'aaaaaaaa-0000-4000-8000-0000000000ee\told\t900\tgave-up\t-\t1\t3000\n' >"$FLEET_STATE/orchestrator.rotate"
+run --arg s "$ORCH" --arg t "$t" '{session_id: $s, hook_event_name: "PreCompact", trigger: "manual", transcript_path: $t}' >/dev/null
+check "#770: a mark for an earlier session is replaced by his" "$(cut -f1,2 "$FLEET_STATE/orchestrator.rotate" | tr '\t' '|')" "$ORCH|compaction (manual) at 300000 tokens"
 rm -f "$FLEET_STATE/orchestrator.rotate"
 out=$(run --arg s "$ORCH" --arg t "$t" '{session_id: $s, hook_event_name: "PreCompact", trigger: "manual", transcript_path: $t}')
 check "a manual /compact goes on" "$out" ""

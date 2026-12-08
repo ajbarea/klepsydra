@@ -1067,6 +1067,23 @@ LAUNCH="$work/launch-stub.sh" FLEET_NOW=$(( noon + 4330 )) bash "$here/resume-at
 check "a done time later in the day than now is the night before: idle since then, it starts fresh" \
   "$(grep -c 'SUBMIT /exit' "$work/late.log") $(head -1 "$work/launched")" "1 idler"
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
+# #770 review: the idle move takes its stamp as decided too, so a prompt that
+# reaches the pane while the move waits for a cut-over's lock keeps it.
+: >"$FLEET_LOG"
+p=$(pane latelock "{\"above\":[\"⏺ Done. done 11:50 PM\",\"$LIMIT\"]}"); settle
+live "$p"
+printf '%s\tidler\t%s\t%s\t/w\n' "$p" "$work/brief.src" "$SID" >"$REGISTRY"
+: >"$work/launched"
+resume "$morning"
+( exec 8>>"$FLEET_STATE/.fresh.lock"; flock -x 8; : >"$work/il7-held"; sleep 3
+  jq -c --argjson at "$((noon + 4331))" '.prompt = {at: $at}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/il7.json" && mv -- "$work/il7.json" "$KLEPSYDRA_DIR/fleet/$SID.json" ) &
+lockp=$!
+for _ in $(seq 50); do [[ -e $work/il7-held ]] && break; sleep 0.1; done
+LAUNCH="$work/launch-stub.sh" FLEET_NOW=$(( noon + 4330 )) bash "$here/resume-at-reset.sh" --once 2>/dev/null
+wait "$lockp" 2>/dev/null; rm -f -- "$work/il7-held"
+check "#770 review: a prompt that reaches an idle pane while its fresh start waits for a cut-over's lock keeps the old pane" \
+  "$(grep -c 'SUBMIT /exit' "$work/latelock.log") $(logged 'the old pane changed while its fresh session launched')" "0 $p "
+t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
 
 # 55 min 10 s from the start of its minute, 54 min 11 s from the end: past an
 # hour by the cache's measure, so it starts fresh (12:17 PM, below, does not).
@@ -1215,9 +1232,10 @@ out=$(FLEET_SETTINGS='' FLEET_SCOPE=1 FLEET_SYSTEMD_RUN="$work/systemd-run" FLEE
 check "#389: launch.sh launches the orchestrator with KERYX_VOICE=am_michael" \
   "$(grep -o 'KERYX_VOICE=[^ ]*' "$work/sdrun.calls")" "KERYX_VOICE=am_michael"
 t kill-pane -t "$(sed -E 's/^pane=([^ ]+).*/\1/' <<<"$out")" 2>/dev/null
-# #577: launched by her face's name (no FLEET_SETTINGS), Athena is the orchestrator.
+# #577: launched by her face's name (no FLEET_SETTINGS), Athena is the orchestrator,
+# in her voice even with Hephaestus's left in FLEET_VOICE (#770 review).
 : >"$work/sdrun.calls"
-out=$(env -u FLEET_SETTINGS FLEET_SCOPE=1 FLEET_SYSTEMD_RUN="$work/systemd-run" FLEET_CGROUP_ROOT="$cgr" FLEET_CGROUP=$leaf FLEET_MIN_AVAIL_MB=0 \
+out=$(env -u FLEET_SETTINGS FLEET_VOICE=am_michael FLEET_SCOPE=1 FLEET_SYSTEMD_RUN="$work/systemd-run" FLEET_CGROUP_ROOT="$cgr" FLEET_CGROUP=$leaf FLEET_MIN_AVAIL_MB=0 \
   FLEET_LAUNCHER="$work/launcher.sh" FLEET_DIR="$work" FLEET_CLAUDE="python3 -I $fake $work/voice-ath.json $work/voice-ath.log" \
   bash "$here/launch.sh" athena "$work/task.src" 2>/dev/null | head -1)
 check "#577: launch.sh athena starts the orchestrator in his slice, as heph, in Athena's voice, without worker settings" \
@@ -2549,6 +2567,21 @@ check "the fresh brief says why, then carries the brief" "$(grep -c 'continue on
 check "logged with both folders and the new pane" \
   "$(jq -r 'select(.message == "moved to the other account at a limit") | [.from, .to, .new_pane] | join(" ")' "$FLEET_LOG")" "$work/cfg-a $work/cfg-b %997"
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
+# #770: a worker's limit move takes its prompt stamp as it is decided too, so a
+# prompt that reaches it while the move waits for a cut-over's lock keeps it.
+rm -f -- "$FLEET_STATE/resume-state"; rm -rf -- "${FLEET_STATE:?}/limited"; : >"$FLEET_LOG"; : >"$work/moved"
+p=$(pane wlock "{\"above\":[\"⏺ Done. done 11:50 AM\",\"$LIMIT\"]}"); settle
+live "$p"
+printf '%s\twlock\t%s\t%s\t/w\t%s\n' "$p" "$work/brief.src" "$SID" "$work/cfg-a" >"$REGISTRY"
+( exec 8>>"$FLEET_STATE/.fresh.lock"; flock -x 8; : >"$work/wl7-held"; sleep 3
+  jq -c --argjson at "$((noon + 1))" '.prompt = {at: $at}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/wl7.json" && mv -- "$work/wl7.json" "$KLEPSYDRA_DIR/fleet/$SID.json" ) &
+lockp=$!
+for _ in $(seq 50); do [[ -e $work/wl7-held ]] && break; sleep 0.1; done
+mover "$noon"
+wait "$lockp" 2>/dev/null; rm -f -- "$work/wl7-held"
+check "#770: a prompt that reaches a worker while its limit move waits for a cut-over's lock keeps the old pane" \
+  "$(grep -c '^SUBMIT /exit' "$work/wlock.log") $(logged 'the old pane changed while its fresh session launched')" "0 $p "
+t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"; rm -rf -- "${FLEET_STATE:?}/limited"; rm -f -- "$FLEET_STATE/resume-state"
 # #322 review 2: a weekly limit marks the weekly window; a move at a limit
 # whose brief meets the limit on the other account marks that one too.
 rm -f -- "$FLEET_STATE/resume-state"; rm -rf -- "${FLEET_STATE:?}/limited"
@@ -2636,6 +2669,22 @@ check "the records follow him: pane, session and folder" \
 check "the old pane exits" "$(events heph)" "SUBMIT /exit"
 check "logged as the orchestrator's move" "$(jq -r 'select(.message == "moved to the other account at a limit") | [.orchestrator, .from, .to] | join(" ")' "$FLEET_LOG")" "1 $work/cfg-a $work/cfg-b"
 t kill-window -t "$h" 2>/dev/null
+# #770: the limit move's prompt stamp is taken as the move is decided, so a phone
+# prompt that reaches him while the move waits for the tick lock keeps him.
+: >"$FLEET_LOG"; : >"$work/moved"; rm -f "$FLEET_STATE/orchestrator.config" "$FLEET_STATE/orchestrator.session" "$FLEET_STATE/resume-state"
+h=$(pane hlock "{\"above\":[\"⏺ ok\",\"$LIMIT\"]}"); settle
+printf '%s\n' "$h" >"$FLEET_STATE/orchestrator.pane"
+# No prompt on his card yet: an empty stamp is checked again under the lock too.
+live "$h"
+( exec 8>>"$FLEET_STATE/.schedule-tick.lock"; flock 8; : >"$work/hl-held"; sleep 3
+  jq -c --argjson at "$((noon + 1))" '.prompt = {at: $at}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/hl.json" && mv -- "$work/hl.json" "$KLEPSYDRA_DIR/fleet/$SID.json" ) &
+lockp=$!
+for _ in $(seq 50); do [[ -e $work/hl-held ]] && break; sleep 0.1; done
+hmove "$noon"
+wait "$lockp" 2>/dev/null; rm -f -- "$work/hl-held"
+check "#770: a prompt that reaches Heph while his limit move waits for the tick lock keeps him: nothing launched" \
+  "$(wc -c <"$work/moved") $(logged 'his pane changed while it waited for the tick lock')" "0 $h "
+t kill-window -t "$h" 2>/dev/null; rm -f -- "$KLEPSYDRA_DIR/fleet/$SID.json"
 
 # #216: the new Heph opens behind, and comes forward once the old one has gone.
 cat >"$work/launch-hfwd.sh" <<EOF
@@ -4597,9 +4646,15 @@ orch_marks() { # PASS...: the mark after each pass, then the give-ups logged
   rm -f -- "$FLEET_STATE/orchestrator.rotate" "$FLEET_STATE/gave"
 }
 printf 'sid1\tnow\t1000\n' >"$FLEET_STATE/orchestrator.rotate"
-check "#444 review 8: a hold released by other work for over an hour starts a new stint when it waits again (no give-up at once)" \
-  "$(orch_marks 1000:1:none 1300:0:held 5000:1:none 8599:1:none 8600:1:none)" \
-  "1000|hold|1000|0 1000|-|-|0 1000|hold|5000|0 1000|hold|5000|0 1000|gave-up|5000|0 gave=1"
+check "#444 review 8, #770: a release banks its stint, so a hold taken again after an hour starts at once and gives up when the stints add up to an hour" \
+  "$(orch_marks 1000:1:none 1300:0:held 5000:1:none 8299:1:none 8300:1:none 8301:1:none)" \
+  "1000|hold|1000|0|0 1000|-|-|0|300 1000|hold|5000|0|300 1000|hold|5000|0|300 1000|gave-up|5000|0|3600 1000|gave-up|5000|0|3600 gave=1"
+printf 'sid1\tnow\t1000\n' >"$FLEET_STATE/orchestrator.rotate"
+# #770: his shells start and stop every 100 s, so the hold flips each pass; each
+# stint no longer gets its own hour: 36 stints of 100 s add up to the hour.
+flips=(); for ((i = 0; i <= 72; i++)); do (( i % 2 )) && flips+=("$((1000 + i * 100)):0:held") || flips+=("$((1000 + i * 100)):1:none"); done
+check "#770: a hold that flips every 100 s gives up once its stints add up to an hour, not never" \
+  "$(orch_marks "${flips[@]}" | awk '{ print $(NF - 2), $(NF - 1), $NF }')" "1000|-|-|0|3600 1000|gave-up|-|0|3600 gave=1"
 
 # A fleet schedule send under way when a move starts: the move waits for it, then decides again.
 h=$(rot_fresh rotlock); settle
@@ -4690,6 +4745,25 @@ moved
 {"session": 
 1'
 rm -f -- "$FLEET_STATE/orchestrator.crons" "$FLEET_STATE"/orchestrator.crons.unread-* "$FLEET_STATE/told"
+# #770: ids that clean up to one fleet schedule id each still join, none replacing another.
+cp -- "$FLEET_STATE/schedule.json" "$work/sched-770" 2>/dev/null; rm -f -- "$FLEET_STATE/schedule.json"
+jq -cn '{session: "x", crons: [{id: "Ab", schedule: "1 * * * *", recurring: true, prompt: "one"}, {id: "ab", schedule: "2 * * * *", recurring: true, prompt: "two"},
+  {id: "a b", schedule: "3 * * * *", recurring: true, prompt: "three"}, {id: "a-b", schedule: "4 * * * *", recurring: true, prompt: "four"}]}' >"$FLEET_STATE/orchestrator.crons"
+check "#770: session crons whose ids clean up alike each keep their own fleet schedule job" \
+  "$(bash -c '. "$1/lib.sh"; inbox_deliver() { echo sent; }; orch_crons_import x %1' _ "$here" 2>/dev/null; python3 -I "$here/schedule.py" list --json | jq -c 'sort_by(.id) | map([.id, .prompt])')" \
+  '[["cron-a-b","three"],["cron-a-b-2","four"],["cron-ab","one"],["cron-ab-2","two"]]'
+jq -cn '{session: "x", crons: [{id: "ab", prompt: "two"}, {id: "zz", prompt: "z"}, {id: "Ab", prompt: "one"}]}' >"$FLEET_STATE/orchestrator.crons"
+f1=$(bash -c '. "$1/lib.sh"; orch_crons_of x' _ "$here" | jq -sc 'map([.prompt, .fid]) | sort')
+jq -cn '{session: "x", crons: [{id: "Ab", prompt: "one"}, {id: "ab", prompt: "two"}, {id: "zz", prompt: "z"}]}' >"$FLEET_STATE/orchestrator.crons"
+jq -cn '{session: "x", crons: [{id: "A", prompt: "upper"}, {id: "a", prompt: "lower"}, {id: "a-2", prompt: "own"}]}' >"$work/fid-res.json"
+check "#770 review 4: a suffix never takes a name another cron cleans up to" \
+  "$(bash -c '. "$1/lib.sh"; orch_crons_of x "$2"' _ "$here" "$work/fid-res.json" | jq -sc 'map([.prompt, .fid]) | sort')" \
+  '[["lower","cron-a-3"],["own","cron-a-2"],["upper","cron-a"]]'
+check "#770 review: each cron's fleet schedule id follows its own id, whatever order the record lists them in" \
+  "$f1 $(bash -c '. "$1/lib.sh"; orch_crons_of x' _ "$here" | jq -sc 'map([.prompt, .fid]) | sort')" \
+  '[["one","cron-ab"],["two","cron-ab-2"],["z","cron-zz"]] [["one","cron-ab"],["two","cron-ab-2"],["z","cron-zz"]]'
+rm -f -- "$FLEET_STATE/schedule.json" "$FLEET_STATE/orchestrator.crons"
+[[ -e $work/sched-770 ]] && mv -- "$work/sched-770" "$FLEET_STATE/schedule.json"
 # shellcheck disable=SC2016 # the pattern names a variable literally
 check "#444 review 5: no numeric setting in the resume service, fleet rotate or keepalive is read outside num_env (0/1 switches aside)" \
   "$(grep -nE '\$\{[A-Z_][A-Z0-9_]*:-[0-9]' "$here/resume-at-reset.sh" "$here/keepalive.sh" "$here/rotate.sh" | grep -v num_env | grep -vE '\$\{FLEET_(BROWSERS|VOICES):-1\} == 0' | sed "s|$here/||")" ""
@@ -4825,6 +4899,7 @@ check "#582: the hook gives the orchestrator on record the state, stale sections
 check "#582: and a session launched as the orchestrator, not yet on record" \
   "$(hook_ss aaaaaaaa-0000-4000-8000-0000000005a3 heph | jq -r '.hookSpecificOutput.hookEventName')" "SessionStart"
 check "#582: a worker's session start gets nothing" "$(hook_ss aaaaaaaa-0000-4000-8000-0000000005a4 kv-larger | wc -c)" "0"
+check "#770: nor does a headless job named after a face (launch.sh starts a face's name as heph)" "$(hook_ss aaaaaaaa-0000-4000-8000-0000000005a5 athena | wc -c)" "0"
 hook_nested() { # AGENT: the hook run under a fake /proc where a claude -p runs under the orchestrator's claude
   ( fp=$work/fakeproc me=$BASHPID
     for row in "$me bash 9001" "9001 claude 9002" "9002 bash 9003" "9003 claude 1"; do
@@ -4836,8 +4911,8 @@ hook_nested() { # AGENT: the hook run under a fake /proc where a claude -p runs 
       KLEPSYDRA_PROC=$fp KLEPSYDRA_AGENT=$1 FLEET_HANDOFF_PY="$here/handoff.py" bash "$here/../hooks/klepsydra-orchestrator.sh" )
 }
 check "#582 (review 1): a claude -p the orchestrator starts (his name inherited) gets nothing" "$(hook_nested heph | wc -c)" "0"
-check "#582 (review 1): a face's name in any case is the orchestrator's" \
-  "$(hook_ss aaaaaaaa-0000-4000-8000-0000000005a7 HEPH | jq -r '.hookSpecificOutput.hookEventName')" "SessionStart"
+check "#770: only heph as launch.sh writes it is the orchestrator's; HEPH, which launch.sh starts as a worker, gets nothing" \
+  "$(hook_ss aaaaaaaa-0000-4000-8000-0000000005a7 HEPH | wc -c)" "0"
 jq '.next_slots = [1]' "$work/ho-good.json" >"$work/ho-bad2.json"
 check "#582 (review 1): what --check calls valid renders (a slot that is no name is refused)" \
   "$(ho --check "$work/ho-bad2.json" >/dev/null 2>&1; echo $?)" "1"
@@ -6700,6 +6775,17 @@ state snd '{"above":["idle"],"input":"AJ is typing","on_submit":"none"}'; settle
 check "#320: text already in the box is never touched" \
   "$(fsend "$p" "x"; echo "rc=$?") $(grep -c . "$work/snd.log") $(input_text "$(screen "$p")")" $'not-pasted\nrc=1 0 AJ is typing'
 check "#320: stdin as the message" "$(state snd '{"above":["idle"],"clear":true,"on_submit":"none"}'; settle; printf 'from stdin\n' | fsend "$p" -)" "sent"
+# #770 review: fleet schedule's mark is written once a paste begins, never for a send that typed nothing.
+state snd '{"above":["idle"],"input":"AJ is typing","on_submit":"none"}'; settle
+FLEET_SEND_MARK=$work/snd.mark fsend "$p" "x" >/dev/null
+m1=$([[ -e $work/snd.mark ]] && echo marked || echo unmarked)
+state snd '{"above":["idle"],"clear":true,"on_submit":"none"}'; settle
+FLEET_SEND_MARK=$work/snd.mark fsend "$p" "y" >/dev/null
+check "#770 review: FLEET_SEND_MARK is written when a paste begins, not for a send that typed nothing" \
+  "$m1 $([[ -e $work/snd.mark ]] && echo marked)" "unmarked marked"
+state snd '{"above":["idle"],"clear":true,"on_submit":"none"}'; settle
+check "#770 review 4: a mark that cannot be written never stops the send" \
+  "$(FLEET_SEND_MARK=$work/no-such-dir/snd.mark fsend "$p" "z")" "sent"
 check "#320: a pane the server does not have, or no text, is refused (2)" \
   "$(fsend %99999 "x"; echo -n "$? "; fsend "$p" "   "; echo -n "$? "; fsend "$p"; echo $?)" "2 2 2"
 check "#325 review 1: a target that is not a pane id (a window) is refused (2)" "$(fsend fleet:1 "x"; echo $?)" "2"

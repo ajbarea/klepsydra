@@ -28,11 +28,13 @@ orch=""
 orch=${orch//[$'\r\t ']/}
 input=$(cat)
 # SessionStart (#582): the handoff state for the orchestrator on record (after a
-# /clear or a compaction), or a session launched as one (a face's name or heph:
-# the move's new face, not yet on record). Any other session, nothing.
+# /clear or a compaction), or a session launched as one (heph, as launch.sh
+# starts a face's name too: the move's new face, not yet on record). Any other
+# session, nothing: a headless job named athena is no orchestrator (#770).
 if [[ $input == *'"SessionStart"'* ]] && [[ $(jq -r '.hook_event_name // empty' <<<"$input" 2>/dev/null) == SessionStart ]]; then
   agent=${KLEPSYDRA_AGENT:-}
-  case ${agent,,} in heph | athena | hephaestus) launched=1 ;; *) launched=0 ;; esac
+  # Exactly heph, as launch.sh and the fleet hook read it: Heph or HEPH starts a worker.
+  case $agent in heph) launched=1 ;; *) launched=0 ;; esac
   sid=$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null)
   (( launched )) || [[ -n $sid && $sid == "$orch" ]] || exit 0
   # A `claude -p` the orchestrator starts from Bash inherits his KLEPSYDRA_AGENT
@@ -91,10 +93,12 @@ case $event in
     fi
     why="compaction (${trigger:-unknown}) at $tokens tokens"
     # Blocked once per session: a mark already standing for it (a compaction
-    # before, or fleet rotate --now) means a rotation is under way, so it goes on.
+    # before, or fleet rotate --now) means a rotation is under way, so it goes on,
+    # and that mark stays as it is: its hold, the hour it has used and a give-up
+    # belong to the rotation, which this compaction does not start over (#770).
     marked=""
     { IFS=$'\t' read -r marked _ <"$FLEET_STATE/orchestrator.rotate"; } 2>/dev/null
-    printf '%s\t%s\t%s\n' "$sid" "$why" "$(date +%s)" | put "$FLEET_STATE/orchestrator.rotate"
+    [[ $marked == "$sid" ]] || printf '%s\t%s\t%s\n' "$sid" "$why" "$(date +%s)" | put "$FLEET_STATE/orchestrator.rotate"
     if [[ $trigger == auto && $marked != "$sid" ]] && (( tokens > 0 && tokens < LET )); then
       jq -cn --arg r "The fleet rotates the orchestrator instead of compacting him: a fresh face takes over from HEPH.md at the next idle moment (fleet rotate status)." \
         '{decision: "block", reason: $r}'
