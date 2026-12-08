@@ -299,6 +299,50 @@ class Readers(unittest.TestCase):
         ):
             self.assertEqual(fleet_trace.scrub(shape), want, shape)
 
+    def test_every_shape_the_redaction_reviews_found_is_hidden_in_linear_time(
+        self,
+    ) -> None:
+        import time as _t
+
+        hidden = [
+            "1aws_secret_access_key=Zq9leak",
+            "2AWS_SECRET_ACCESS_KEY: Zq9leak",
+            "token=abc,aws_secret_access_key= Zq9leak",
+            "token=abc,password: Zq9leak",
+            "Cookie: a=b;token= Zq9leak",
+            "?token=a&password=\nZq9leak",
+            "x\\napi_key=Zq9leak",
+            "\\ncookie: Zq9leak",
+            "?password%3DZq9leak",
+            "db%5Fpassword=Zq9leak",
+            "password: >\n  Zq9leak\n  more Zq9leak",
+            "password: !!str Zq9leak",
+            'Authorization: Digest username="a", response="Zq9leak"',
+            '{"password":"a\\"b Zq9leak"}',
+            "GH_TOKEN=bearer",
+            "password:\r\nZq9leak",
+        ]
+        for text in hidden:
+            out = fleet_trace.scrub(text)
+            self.assertNotIn("Zq9leak", out, text)
+            self.assertNotIn("bearer", out if text == "GH_TOKEN=bearer" else "", text)
+        for text in (
+            'password=" "',
+            '{"password": " "}',
+            "token='\t'",
+            "PASSWORD='\r\n",
+        ):
+            fleet_trace.scrub(text)  # a blank value never raises
+        for line in (
+            "a.-" * 70000,
+            "-".join(f"w{i}" for i in range(30000)),
+            "token=a,password:" * 12000,
+            "a:" * 100000,
+        ):
+            start = _t.perf_counter()
+            fleet_trace.scrub(line)
+            self.assertLess(_t.perf_counter() - start, 1.5, line[:20])
+
     def test_a_generated_sweep_of_secret_pairs_leaks_nothing(self) -> None:
         import itertools
 
