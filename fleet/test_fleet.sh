@@ -1232,9 +1232,10 @@ out=$(FLEET_SETTINGS='' FLEET_SCOPE=1 FLEET_SYSTEMD_RUN="$work/systemd-run" FLEE
 check "#389: launch.sh launches the orchestrator with KERYX_VOICE=am_michael" \
   "$(grep -o 'KERYX_VOICE=[^ ]*' "$work/sdrun.calls")" "KERYX_VOICE=am_michael"
 t kill-pane -t "$(sed -E 's/^pane=([^ ]+).*/\1/' <<<"$out")" 2>/dev/null
-# #577: launched by her face's name (no FLEET_SETTINGS), Athena is the orchestrator.
+# #577: launched by her face's name (no FLEET_SETTINGS), Athena is the orchestrator,
+# in her voice even with Hephaestus's left in FLEET_VOICE (#770 review).
 : >"$work/sdrun.calls"
-out=$(env -u FLEET_SETTINGS FLEET_SCOPE=1 FLEET_SYSTEMD_RUN="$work/systemd-run" FLEET_CGROUP_ROOT="$cgr" FLEET_CGROUP=$leaf FLEET_MIN_AVAIL_MB=0 \
+out=$(env -u FLEET_SETTINGS FLEET_VOICE=am_michael FLEET_SCOPE=1 FLEET_SYSTEMD_RUN="$work/systemd-run" FLEET_CGROUP_ROOT="$cgr" FLEET_CGROUP=$leaf FLEET_MIN_AVAIL_MB=0 \
   FLEET_LAUNCHER="$work/launcher.sh" FLEET_DIR="$work" FLEET_CLAUDE="python3 -I $fake $work/voice-ath.json $work/voice-ath.log" \
   bash "$here/launch.sh" athena "$work/task.src" 2>/dev/null | head -1)
 check "#577: launch.sh athena starts the orchestrator in his slice, as heph, in Athena's voice, without worker settings" \
@@ -4751,6 +4752,12 @@ jq -cn '{session: "x", crons: [{id: "Ab", schedule: "1 * * * *", recurring: true
 check "#770: session crons whose ids clean up alike each keep their own fleet schedule job" \
   "$(bash -c '. "$1/lib.sh"; inbox_deliver() { echo sent; }; orch_crons_import x %1' _ "$here" 2>/dev/null; python3 -I "$here/schedule.py" list --json | jq -c 'sort_by(.id) | map([.id, .prompt])')" \
   '[["cron-a-b","three"],["cron-a-b-2","four"],["cron-ab","one"],["cron-ab-2","two"]]'
+jq -cn '{session: "x", crons: [{id: "ab", prompt: "two"}, {id: "zz", prompt: "z"}, {id: "Ab", prompt: "one"}]}' >"$FLEET_STATE/orchestrator.crons"
+f1=$(bash -c '. "$1/lib.sh"; orch_crons_of x' _ "$here" | jq -sc 'map([.prompt, .fid]) | sort')
+jq -cn '{session: "x", crons: [{id: "Ab", prompt: "one"}, {id: "ab", prompt: "two"}, {id: "zz", prompt: "z"}]}' >"$FLEET_STATE/orchestrator.crons"
+check "#770 review: each cron's fleet schedule id follows its own id, whatever order the record lists them in" \
+  "$f1 $(bash -c '. "$1/lib.sh"; orch_crons_of x' _ "$here" | jq -sc 'map([.prompt, .fid]) | sort')" \
+  '[["one","cron-ab"],["two","cron-ab-2"],["z","cron-zz"]] [["one","cron-ab"],["two","cron-ab-2"],["z","cron-zz"]]'
 rm -f -- "$FLEET_STATE/schedule.json" "$FLEET_STATE/orchestrator.crons"
 [[ -e $work/sched-770 ]] && mv -- "$work/sched-770" "$FLEET_STATE/schedule.json"
 # shellcheck disable=SC2016 # the pattern names a variable literally

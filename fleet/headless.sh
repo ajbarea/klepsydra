@@ -384,6 +384,9 @@ while (( $# )); do
   esac
 done
 [[ $name =~ $NAME_RE ]] || { err "NAME takes letters, digits, . _ and - (at most 64)"; exit 2; }
+# The hooks take a session named heph for the orchestrator (#770), as launch.sh
+# starts athena and hephaestus: a headless job under one of them would be taken for him.
+case ${name,,} in heph | athena | hephaestus) err "NAME $name is the orchestrator's; give the job another"; exit 2 ;; esac
 # Every job runs under a hard cap (default 10): a positive amount in dollars, at
 # most MAX_USD, so a typo cannot lift it. A MAX_USD that is no amount refuses
 # every job rather than comparing as text.

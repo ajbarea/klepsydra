@@ -666,9 +666,9 @@ deliver_now() { # PANE FILE [any]
   else
     idle_empty "$(screen "$p")" || { echo not-pasted; return; }
   fi
-  # fleet schedule's send (#770): from here a timeout may leave the text typed.
-  [[ -n ${FLEET_SEND_MARK:-} ]] && : >"$FLEET_SEND_MARK"
-  t load-buffer -b "fleet-$$" "$file" && t paste-buffer -p -d -b "fleet-$$" -t "$p"
+  # fleet schedule's send (#770): from the paste on, a timeout may leave the text typed.
+  t load-buffer -b "fleet-$$" "$file" && { [[ -z ${FLEET_SEND_MARK:-} ]] || : >"$FLEET_SEND_MARK"; } &&
+    t paste-buffer -p -d -b "fleet-$$" -t "$p"
   wait_for "$p" 5 holds_input || { echo not-pasted; return; }
   text=$(<"$file")
   want=${text//[[:space:]]/}
@@ -2844,21 +2844,23 @@ pane_claude() { # PANE
 # object a line (id, schedule, recurring, prompt), plus fid, the fleet schedule id
 # it takes (cron-<its id>, lowercased, other characters as -, cut at 40), and cut,
 # whether Claude Code cut its prompt at 1000 characters ("… [+N chars]"); nothing
-# for another session. Two ids that clean up alike get -2, -3... on the later
-# one, so no cron replaces another in fleet schedule (#770). A self-paced /loop's
+# for another session. Ids that clean up alike get -2, -3... in the order of
+# their raw ids, so no cron of the record replaces another, and the move's note
+# and the import name each the same way whatever order the record lists them in
+# (#770). A self-paced /loop's
 # wakeup (its prompt a loop sentinel) is left out: it meant nothing outside it.
 orch_crons_of() { # SID [FILE]: fails only when the record is there and does not read
   local f=${2:-$FLEET_STATE/orchestrator.crons}
   [[ -n $1 && -e $f ]] || return 0
   jq -c --arg s "$1" 'select(.session == $s) | [.crons[]? | objects
     | select(.prompt // "" | tostring | startswith("<<autonomous-loop") | not)]
-    | reduce .[] as $c ({seen: {}, out: []};
-        ("cron-" + ($c.id // "" | tostring | ascii_downcase | gsub("[^a-z0-9._-]"; "-") | .[0:40] | if . == "" then "x" else . end)) as $b
+    | to_entries
+    | (reduce (sort_by(.value.id // "" | tostring) | .[]) as $e ({seen: {}, fid: {}};
+        ("cron-" + ($e.value.id // "" | tostring | ascii_downcase | gsub("[^a-z0-9._-]"; "-") | .[0:40] | if . == "" then "x" else . end)) as $b
         | . as $st
         | (if $st.seen[$b] then first(range(2; 1000) | "\($b[0:44])-\(.)" | select($st.seen[.] | not)) else $b end) as $fid
-        | .seen[$fid] = true
-        | .out += [$c + {fid: $fid, cut: ($c.prompt // "" | tostring | test("… \\[\\+[0-9]+ chars\\]$"))}])
-    | .out[]' "$f" 2>/dev/null
+        | .seen[$fid] = true | .fid[$e.key | tostring] = $fid) | .fid) as $fids
+    | .[] | .value + {fid: $fids[.key | tostring], cut: (.value.prompt // "" | tostring | test("… \\[\\+[0-9]+ chars\\]$"))}' "$f" 2>/dev/null
 }
 
 # Add the session crons SID held to fleet schedule, once its pane has closed (a

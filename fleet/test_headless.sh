@@ -137,6 +137,11 @@ done
 check "a ceiling that is no amount refuses every job" "$(FLEET_HEADLESS_MAX_USD=abc hl m1 "$work/brief.md" --repo "$repo" --budget 999999.99 >/dev/null 2>&1; echo $?)" "2"
 check "no job was claimed by a refused budget" "$(find "$work/state" -name job.json | wc -l)" "0"
 check "a bad name is refused" "$(hl '../x' "$work/brief.md" --repo "$repo" >/dev/null 2>&1; echo $?)" "2"
+for n in heph Athena hephaestus; do
+  check "#770: the orchestrator's name $n is refused, so the hooks never take the job for him" \
+    "$(hl "$n" "$work/brief.md" --repo "$repo" 2>&1 >/dev/null | grep -c "is the orchestrator's"; hl "$n" "$work/brief.md" --repo "$repo" >/dev/null 2>&1; echo $?)" "1
+2"
+done
 check "an empty brief is refused" "$(: >"$work/empty"; hl e1 "$work/empty" --repo "$repo" >/dev/null 2>&1; echo $?)" "2"
 check "a folder outside git is refused" "$(hl g1 "$work/brief.md" --repo "$work/home" >/dev/null 2>&1; echo $?)" "2"
 touch "$work/rec/ant-out"
