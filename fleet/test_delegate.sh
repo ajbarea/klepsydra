@@ -185,6 +185,12 @@ echo "the engine adapters"
 . "$here/engines.sh"
 check "research and drafts go to agy first, review and CI triage to copilot" "$(eng_order research)|$(eng_order draft)|$(eng_order review)|$(eng_order ci)" "agy copilot|agy copilot|copilot agy|copilot agy"
 check "agy and copilot each have a print and an interactive lane" "$(eng_can copilot print && echo p)$(eng_can copilot interactive && echo i)$(eng_can agy print && echo p)$(eng_can agy interactive && echo i)" "pipi"
+has_bins=""
+for e in "${ENGINES[@]}"; do
+  v=FLEET_${e^^}
+  has_bins+="$e:$(export "$v=/bin/true"; eng_has "$e" && echo y || echo n)$(export "$v=$work/no-such-bin"; eng_has "$e" && echo y || echo n) "
+done
+check "every engine in ENGINES is found through its FLEET_<ENGINE> binary, and missing when that binary is absent" "${has_bins% }" "$(printf '%s:yn ' "${ENGINES[@]}" | sed 's/ $//')"
 check "a failure that names a quota is a limit" "$(eng_classify 1 '' 'Error: quota exceeded')" "limit"
 check "so is a 429" "$(eng_classify 1 'HTTP 429' '')" "limit"
 check "a login failure is auth" "$(eng_classify 1 '' 'please log in first')" "auth"
