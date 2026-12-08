@@ -21,8 +21,12 @@
 - 12-08 round 4 (2 Should-fix) fixed: units matched whole, never by prefix (headless:review-1
   vs review-12, run 4683); an unread GitHub attempt is said and the run stops there; the job's
   own session joins by its unit record (tested); more credential keys. test_trace 46 OK.
-- Next: round 5 reader (ceiling); clean -> merge, `fleet install`, live check of a phylax
-  denial's trace_id against a new worker's worker_trace (techne#539), `fleet done`.
+- 12-08 round 5 (ceiling; 4 Should-fix) fixed structurally: a line with no caller adds no
+  session (sweep); one gh() helper for all five calls prints gh's reason; an unread attempt is
+  its own incident at the run's start; one KEY=value rule for text and fields (differential
+  test). test_trace 49 OK; --failures over 168 h ~5.0 s.
+- Next: one fresh verify of the round-5 fixes; clean -> merge, `fleet install`, live check of
+  a phylax denial's trace_id against a new worker's worker_trace (techne#539), `fleet done`.
 
 ## Landed 12-07: #783 Heph's backdrop keyed once (PR #800)
 - key.py keys the grey backdrop once from all 62 frames (continuous matte; exits 1 when a
