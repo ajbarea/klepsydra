@@ -36,6 +36,17 @@
 - Next (after the merge): `fleet install` from main, then launch one worker and check a phylax
   denial's trace_id equals its launch line's worker_trace (techne#539's live check).
 
+## Landed 12-08: #770 rotation follow-ups (PR #805)
+- fleet schedule: a send runs in its own session; on timeout the group is killed. Past
+  deliver_now's `FLEET_SEND_MARK` (written once tmux has the text) it is `timeout`, not resent;
+  before it `timeout-unpasted`, held and resent.
+- `orch_crons_of`: fids reserve every clean base first, then `-2`, `-3`... by raw-id order.
+- `heph_move` and `fresh` read their stamp before any lock wait; heph_move re-checks with `killable`.
+- Hooks take exactly `heph`; `fleet headless` refuses `orch_name` names; a face's name sets the voice.
+- Rotation mark field 7 HELD: stints add up to `ROTATE_HOLD_S` in all (service and `rotation_hold`);
+  a compaction keeps a standing mark for the session. Follow-up: #803 (keepalive send timeout).
+- Verify: `python3 -I fleet/test_schedule.py`; shards resume, brief, accounts, launch; hooks suites.
+
 ## Landed 12-07: #783 Heph's backdrop keyed once (PR #800)
 - key.py keys the grey backdrop once from all 62 frames (continuous matte; exits 1 when a
   frame step moves a key past 0.15 x the take's change + 0.1). Rebuild: `scripts/idle/build.sh
