@@ -897,7 +897,7 @@ class TraceContext(unittest.TestCase):
         e = {
             k: v
             for k, v in os.environ.items()
-            if k not in ("TRACEPARENT", "CLAUDE_CODE_SESSION_ID")
+            if k not in ("TRACEPARENT", "FLEET_RUN_ID", "CLAUDE_CODE_SESSION_ID")
         }
         e |= {
             "FLEET_STATE": str(STATE),
@@ -972,8 +972,24 @@ class TraceContext(unittest.TestCase):
         tp = "00-" + "a" * 32 + "-" + "b" * 16 + "-01"
         self.sh("flog INFO y", FLEET_RUN_ID="deadbeef0000", TRACEPARENT=tp)
         x, y = self.lines()
-        self.assertEqual(x["run_id"], x["trace_id"][:12])
+        self.assertEqual(x["run_id"], x["span_id"][:12])
         self.assertEqual(y["run_id"], "deadbeef0000")
+
+    def test_each_command_a_worker_runs_is_its_own_run_and_a_child_keeps_its_parents(
+        self,
+    ) -> None:
+        tp = (
+            "00-" + "a" * 32 + "-" + "b" * 16 + "-01"
+        )  # a worker's shell: a trace, no run id
+        self.sh("flog INFO one", TRACEPARENT=tp)
+        self.sh(
+            f"flog INFO two; bash -c \". '{HERE}/lib.sh'; flog INFO child\"",
+            TRACEPARENT=tp,
+        )
+        one, two, child = self.lines()
+        self.assertEqual({one["trace_id"], two["trace_id"]}, {"a" * 32})
+        self.assertNotEqual(one["run_id"], two["run_id"])
+        self.assertEqual(child["run_id"], two["run_id"])
 
     def test_a_new_unit_names_its_caller_and_a_follow_up_rejoins_it(self) -> None:
         tp = "00-" + "a" * 32 + "-" + "b" * 16 + "-01"
@@ -982,7 +998,7 @@ class TraceContext(unittest.TestCase):
         new, again = self.lines()
         self.assertNotEqual(new["trace_id"], "a" * 32)
         self.assertEqual(
-            (new["parent_trace"], new["run_id"]), ("a" * 32, new["trace_id"][:12])
+            (new["parent_trace"], new["run_id"]), ("a" * 32, new["span_id"][:12])
         )
         self.assertNotIn("parent_span_id", new)
         self.assertEqual(

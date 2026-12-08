@@ -172,7 +172,7 @@ run_job() { # NAME
   local tp
   tp=$(jq -r '.traceparent // ""' <<<"$job")
   [[ $tp =~ ^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$ ]] || tp=$TRACEPARENT
-  local -a envargs=(-u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_PROFILE -u CLAUDE_CODE_OAUTH_TOKEN
+  local -a envargs=(-u FLEET_RUN_ID -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_PROFILE -u CLAUDE_CODE_OAUTH_TOKEN
     -u CLAUDECODE -u KERYX_ENABLED -u KLEPSYDRA_WORKER -u BASH_DEFAULT_TIMEOUT_MS -u BASH_MAX_TIMEOUT_MS -u FLEET_HEADLESS_IGNORE_CREDIT)
   local v
   credential_unsets envargs
@@ -185,7 +185,7 @@ run_job() { # NAME
   # which still runs in the background, and wakeups are not offered. The tool
   # timeout is 16 minutes, so a 7-minute wait on the heavy lock and an 8-minute
   # run fit in one call (headless-rules.md); Claude Code's own default is 2.
-  envargs+=("TRACEPARENT=$tp" "FLEET_RUN_ID=${tp:3:12}")
+  envargs+=("TRACEPARENT=$tp")
   envargs+=("CLAUDE_CONFIG_DIR=$FLEET_HEADLESS_CONFIG" "BASH_ENV=$FLEET_OOM_TOOL" "KLEPSYDRA_AGENT=$name"
     KLEPSYDRA_HEADLESS=1 CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=2 CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1
     CLAUDE_CODE_DISABLE_AGENT_VIEW=1 BASH_DEFAULT_TIMEOUT_MS=960000 BASH_MAX_TIMEOUT_MS=960000)
@@ -488,7 +488,7 @@ jq -nc --arg name "$name" --arg model "$model" --argjson budget "$budget" --arg 
     + (if $unit == "" then {} else {unit: $unit} end)' >"$dir/job.json"
 
 # The runner logs under the job's own trace, not its starter's.
-runner=(env "TRACEPARENT=$job_tp" "FLEET_RUN_ID=${job_tp:3:12}" bash "$here/headless.sh" --run "$name")
+runner=(env -u FLEET_RUN_ID "TRACEPARENT=$job_tp" bash "$here/headless.sh" --run "$name")
 if [[ ${FLEET_SCOPE:-1} != 0 ]]; then
   tasks=""
   tmax=$(fleet_tasks_max) && tasks="-p TasksMax=$tmax"

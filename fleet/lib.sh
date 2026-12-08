@@ -46,13 +46,13 @@ fleet_start_unit() {
     printf -v id '%08x%08x%08x%08x' "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM"
   [[ $id == "$FLEET_TRACE_ID" ]] && return 0
   FLEET_CALLER_TRACE=$FLEET_TRACE_ID FLEET_TRACE_ID=$id FLEET_PARENT_SPAN=""
-  TRACEPARENT=00-$FLEET_TRACE_ID-$FLEET_SPAN_ID-01 FLEET_RUN_ID=${FLEET_TRACE_ID:0:12}
+  TRACEPARENT=00-$FLEET_TRACE_ID-$FLEET_SPAN_ID-01 FLEET_RUN_ID=${FLEET_SPAN_ID:0:12}
   export TRACEPARENT FLEET_RUN_ID
 }
-# A fleet-wide id for the lines of one run (a launch, one resume pass): kept from the
-# caller only beside a valid trace, so a stale one a tmux server copied into every pane
-# (#627) starts over with the new trace.
-if [[ -z $FLEET_PARENT_SPAN || ! ${FLEET_RUN_ID:-} =~ ^[0-9a-f]{12}$ ]]; then FLEET_RUN_ID=${FLEET_TRACE_ID:0:12}; fi
+# A fleet-wide id for the lines of one run (a launch, one resume pass): a fleet script
+# hands its run id to the fleet scripts it starts; anything else (a worker's shell, a
+# timer, a stale tmux server's copy, #627) starts a run of its own, named by its span.
+if [[ -z $FLEET_PARENT_SPAN || ! ${FLEET_RUN_ID:-} =~ ^[0-9a-f]{12}$ ]]; then FLEET_RUN_ID=${FLEET_SPAN_ID:0:12}; fi
 export FLEET_RUN_ID
 
 # prefs.json's KEY as compact JSON (null when absent), read as the tray reads
