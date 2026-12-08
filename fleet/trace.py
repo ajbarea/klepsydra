@@ -366,7 +366,7 @@ def scrub(v: object, depth: int = 0) -> object:
     if isinstance(v, (bytes, bytearray, memoryview)):
         try:
             return scrub(bytes(v).decode("utf-8", "replace"), depth)
-        except (ValueError, TypeError):  # a released memoryview: nothing left to show
+        except Exception:  # a released memoryview, a broken __bytes__: nothing safe to show
             return "<unreadable>"
     if depth > 8:
         return "<nested>"
