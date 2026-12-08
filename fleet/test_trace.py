@@ -228,6 +228,121 @@ class Readers(unittest.TestCase):
             ["INFO", "INFO"],
         )
 
+    def test_no_subject_takes_in_a_unit_it_only_launched_or_named(self) -> None:
+        """Every subject kind against every line that names a foreign unit: the foreign
+        unit's own later lines never join (join-wider-than-unit, #804 rounds 1-3)."""
+        sid_b = "bbbbbbbb-2222-4222-8222-222222222222"
+        heph_tr, worker_tr, lane_tr = "1" * 32, "2" * 32, "4" * 32
+        (STATE / "orchestrator.session").write_text(SID_H + "\n")
+        lane = STATE / "delegate" / "1207-121212-cafe"
+        lane.mkdir(parents=True)
+        (lane / "meta.json").write_text(
+            json.dumps(
+                {
+                    "kind": "research",
+                    "engine": "agy",
+                    "status": "ok",
+                    "trace_id": lane_tr,
+                    "parent_trace": heph_tr,
+                    "caller_session": SID_H,
+                }
+            )
+        )
+        write_jsonl(
+            STATE / "log" / "fleet.log",
+            [
+                # what Heph's own commands wrote, under his trace
+                {
+                    "ts": iso(T0),
+                    "level": "INFO",
+                    "target": "fleet::launch",
+                    "message": "window opened",
+                    "event": "fleet.worker.launched",
+                    "name": "k656",
+                    "session_id": SID_A,
+                    "worker_trace": worker_tr,
+                    "trace_id": heph_tr,
+                    "caller_session": SID_H,
+                    "pr": 999,
+                    "repo": "k",
+                },
+                {
+                    "ts": iso(T0 + 1),
+                    "level": "WARN",
+                    "target": "fleet::send",
+                    "message": "message not sent",
+                    "session_id": sid_b,
+                    "trace_id": heph_tr,
+                    "caller_session": SID_H,
+                },
+                {
+                    "ts": iso(T0 + 2),
+                    "level": "INFO",
+                    "target": "fleet::close",
+                    "message": "closed",
+                    "name": "k656",
+                    "session_id": SID_A,
+                    "trace_id": heph_tr,
+                    "caller_session": SID_H,
+                },
+                {
+                    "ts": iso(T0 + 3),
+                    "level": "WARN",
+                    "target": "fleet::delegate",
+                    "message": "LANE LINE",
+                    "id": "1207-121212-cafe",
+                    "trace_id": lane_tr,
+                    "caller_session": SID_H,
+                },
+                # the foreign units' own lives, an hour later
+                {
+                    "ts": iso(T0 + 3600),
+                    "level": "WARN",
+                    "target": "fleet::done",
+                    "message": "WORKER TRACE PRIVATE",
+                    "trace_id": worker_tr,
+                    "caller_session": SID_A,
+                },
+                {
+                    "ts": iso(T0 + 3601),
+                    "level": "WARN",
+                    "target": "fleet::done",
+                    "message": "WORKER A PRIVATE",
+                    "trace_id": "5" * 32,
+                    "caller_session": SID_A,
+                },
+                {
+                    "ts": iso(T0 + 3602),
+                    "level": "WARN",
+                    "target": "fleet::done",
+                    "message": "WORKER B PRIVATE",
+                    "trace_id": "6" * 32,
+                    "session_id": sid_b,
+                },
+            ],
+        )
+        private = {"WORKER TRACE PRIVATE", "WORKER A PRIVATE", "WORKER B PRIVATE"}
+        for argv in (
+            ("--session", SID_H[:8]),
+            ("--name", "heph"),
+            ("--pr", "999", "--repo", "k"),
+            ("--run", heph_tr),
+            ("--run", "delegate:1207-121212-cafe"),
+        ):
+            msgs = {e["msg"] for e in events(*argv, "--since", iso(T0 - 60))}
+            self.assertFalse(msgs & private, (argv, msgs & private))
+        heph = {
+            e["msg"] for e in events("--session", SID_H[:8], "--since", iso(T0 - 60))
+        }
+        self.assertTrue(
+            {"window opened", "message not sent", "LANE LINE"} <= heph, heph
+        )
+        worker = {e["msg"] for e in events("--name", "k656", "--since", iso(T0 - 60))}
+        self.assertTrue(
+            {"window opened", "WORKER TRACE PRIVATE", "WORKER A PRIVATE"} <= worker,
+            worker,
+        )
+
     def test_no_subject_follows_a_units_parent_trace(self) -> None:
         caller, job_tr, lane_tr = "a" * 32, "b" * 32, "c" * 32
         d = STATE / "headless" / "job1"

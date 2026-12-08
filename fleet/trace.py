@@ -1210,51 +1210,67 @@ class Subject:
         parts += sorted(self.ids) + [f"commit {c[:7]}" for c in sorted(self.commits)]
         return ", ".join(parts) or "everything"
 
-    def _sid_match(self, e: dict) -> bool:
-        return any(
-            v and any(v.startswith(s) for s in self.sids)
-            for v in (e.get("sid"), e.get("caller"))
-        )
+    def _own_sid(self, e: dict) -> bool:
+        v = e.get("sid")
+        return bool(v) and any(v.startswith(s) for s in self.sids)
 
-    def direct(self, e: dict) -> bool:
+    def _caller_sid(self, e: dict) -> bool:
+        v = e.get("caller")
+        return bool(v) and any(v.startswith(s) for s in self.sids)
+
+    def how(self, e: dict) -> str | None:
+        """How event E belongs to the subject: "own" when it is about the subject (its own
+        session, name, unit, PR, commit, run or trace), "caller" when only the session that
+        ran it is the subject's (a line Heph's command wrote about a worker), "mention" when
+        a note only names it; None when it does not belong."""
         if (
-            self._sid_match(e)
+            self._own_sid(e)
             or (e.get("agent") in self.agents)
             or (e.get("unit") in self.units)
+            or e.get("unit", "").split(":", 1)[-1] in self.agents
         ):
-            return True
-        if e.get("unit", "").split(":", 1)[-1] in self.agents:
-            return True
+            return "own"
         if e.get("pr") in self.prs and (
             not self.repo or e.get("repo") in (None, self.repo)
         ):
-            return True
+            return "own"
         sha = str((e.get("attrs") or {}).get("sha") or "").lower()
         if len(sha) >= 7 and any(sha[:7] == c[:7] for c in self.commits | self.shas):
-            return True
+            return "own"
         if (
             e.get("run") in self.runs
             or e.get("legacy_run") in self.traces
             or (self.traces & {e.get("trace"), e.get("link_trace")} - {None})
         ):
-            return True
+            return "own"
         if any(i and (i in str(e.get("unit", ""))) for i in self.ids):
-            return True
+            return "own"
+        if self._caller_sid(e):
+            return "caller"
         if e.get("src") == "heph":
             if self.prs and set((e.get("attrs") or {}).get("mentions", [])) & self.prs:
-                return True
+                return "mention"
             words = (
                 [str(r) for r in self.runs]
                 + [c[:7] for c in self.commits]
                 + [s[:8] for s in self.sids]
             )
-            return any(w in e["msg"] for w in words)
-        return False
+            return "mention" if any(w in e["msg"] for w in words) else None
+        return None
 
     def grow(self, events: list[dict]) -> None:
         """One hop: the branches, runs, traces and sessions the direct events name."""
         for e in events:
-            if not self.direct(e):
+            kind = self.how(e)
+            if kind == "caller":
+                # A line the subject's session ran about another unit: shown, and a delegate
+                # or job it started joins the view, but never that line's other ids (a
+                # launched worker's session or trace is the worker's own life).
+                unit = str(e.get("unit") or "")
+                if unit.startswith(("delegate:", "headless:")):
+                    self.units.add(unit)
+                continue
+            if kind != "own":
                 continue
             if e.get("branch") and self.prs:
                 self.branches.add(e["branch"])
@@ -1272,7 +1288,15 @@ class Subject:
                 self.traces.add(
                     e["link_trace"]
                 )  # a worker's launch line names its trace
-            if e.get("sid") and (self.agents or self.units or self.traces):
+            # A session joins only from a line about itself or a unit's own record, never
+            # from a line one session's command wrote about another (a launch line).
+            about_itself = not e.get("caller") or e.get("caller") == e.get("sid")
+            unit_record = str(e.get("unit") or "").startswith(("headless:", "delegate:"))
+            if (
+                e.get("sid")
+                and (self.agents or self.units or self.traces)
+                and (about_itself or unit_record)
+            ):
                 self.sids.add(e["sid"])
         # Every head the PR's branch was tested at, green runs too, so each push joins.
         if self.prs and self.branches:
@@ -1287,7 +1311,7 @@ class Subject:
                     self.shas.add(sha.lower())
 
     def match(self, e: dict) -> bool:
-        if self.direct(e):
+        if self.how(e):
             return True
         if e.get("branch") in self.branches and (
             not self.repo or e.get("repo") in (None, self.repo)
