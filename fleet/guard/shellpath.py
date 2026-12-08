@@ -174,11 +174,8 @@ class Lexer:
                 st["word"].append(SUBST)
                 st["has"] = st["subst"] = st["split"] = True
             elif c == "$" and s.startswith("$((", i) and self.arith_end(i + 3) is not None:
-                j = self.arith_end(i + 3)
-                self.expansions(s[i + 3 : j], here())
-                st["word"].append("0")  # a number
+                i = self.arith(i, st, here)
                 st["has"] = True
-                i = j + 2
             elif c == "$" and i + 1 < n and s[i + 1] == "(":
                 i = self.parse(i + 2, ")", here())
                 st["word"].append(SUBST)
@@ -256,6 +253,14 @@ class Lexer:
         self.heredocs_unclosed(pending)
         return i
 
+    def arith(self, i, st, here):
+        """$((...)) at I: a number in the word, its substitutions run; the
+        index after it."""
+        j = self.arith_end(i + 3)
+        self.expansions(self.s[i + 3 : j], here())
+        st["word"].append("0")  # a number
+        return j + 2
+
     def arith_end(self, i):
         """Where the $(( )) opened before I closes (the index of its "))"), or
         None when the text is a $( ( ) ) subshell instead."""
@@ -325,6 +330,8 @@ class Lexer:
                 if s[i + 1] != "\n":
                     st["word"].append(s[i + 1] if s[i + 1] in '$`"\\' else s[i : i + 2])
                 i += 2
+            elif c == "$" and self.arith_end(i + 3) is not None and s.startswith("$((", i):
+                i = self.arith(i, st, here)  # in quotes too
             elif c == "$" and i + 1 < n and s[i + 1] == "(":
                 i = self.parse(i + 2, ")", here())
                 st["word"].append(SUBST)
