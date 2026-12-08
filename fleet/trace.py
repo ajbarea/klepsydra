@@ -142,7 +142,7 @@ SECRET_VALUE = re.compile(
     r"|ya29\.[A-Za-z0-9_-]{20,}"
     r"|(?<![\w-])sk-[A-Za-z0-9_-]{0,12}[0-9][A-Za-z0-9_-]{12,}"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
-    r"|(?i:\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{16,}"
+    r"|(?i:\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=<>-]{16,}+"  # <> lets a JWT already hidden join
     r"|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"
 )
 
@@ -366,16 +366,23 @@ def scrub(v: object, depth: int = 0) -> object:
     if isinstance(v, (bytes, bytearray, memoryview)):
         try:
             return scrub(bytes(v).decode("utf-8", "replace"), depth)
-        except Exception:  # a released memoryview, a broken __bytes__: nothing safe to show
+        except (
+            Exception
+        ):  # a released memoryview, a broken __bytes__: nothing safe to show
             return "<unreadable>"
     if depth > 8:
         return "<nested>"
     if isinstance(v, dict):
         out: dict = {}
+        dup: dict = {}
         for k, x in v.items():
             nk = scrub(k) if isinstance(k, str) else k
-            while nk in out:  # two keys scrubbed alike stay two entries
-                nk = f"{nk}~"
+            if nk in out:  # two keys scrubbed alike stay two entries, numbered
+                n = dup.get(nk, 1)
+                while f"{nk}~{n}" in out:
+                    n += 1
+                dup[nk] = n + 1
+                nk = f"{nk}~{n}"
             out[nk] = "<redacted>" if secret_key(str(k)) else scrub(x, depth + 1)
         return out
     if isinstance(v, (list, tuple, set, frozenset)):

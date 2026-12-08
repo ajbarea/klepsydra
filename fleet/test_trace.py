@@ -486,6 +486,29 @@ class Readers(unittest.TestCase):
             fleet_trace.scrub(memoryview(b"password=Zq9leak")), "password=<redacted>"
         )
 
+    def test_a_scheme_credential_holding_a_jwt_is_hidden_whole_and_key_dups_stay_linear(
+        self,
+    ) -> None:
+        import time as _t
+
+        jwt = ".".join(
+            ["ey" + "JhbGciOiJIUzI1NiJ9", "ey" + "JzdWIiOiIxMjM0NTY3ODkwIn0", "c2ln"]
+        )
+        for c in (
+            f"Bearer {jwt}+Zq9leak",
+            f"bearer {jwt}~Zq9leak",
+            f"Bearer opaque.{jwt}",
+            f"Basic abc.{jwt}=Zq9leak",
+        ):
+            out = fleet_trace.scrub(c)
+            self.assertNotIn("Zq9leak", out, c)
+            self.assertNotIn("opaque", out, c)
+        self.assertEqual(fleet_trace.scrub("Bearer <token>"), "Bearer <token>")
+        start = _t.perf_counter()
+        got = fleet_trace.scrub({f"password={i:06d}": 1 for i in range(10000)})
+        self.assertEqual(len(got), 10000)
+        self.assertLess(_t.perf_counter() - start, 1.0)
+
     def test_a_generated_sweep_of_secret_pairs_leaks_nothing(self) -> None:
         import itertools
 
