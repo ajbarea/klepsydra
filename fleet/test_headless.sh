@@ -199,8 +199,8 @@ check "the fleet log has the end line" "$(jq -r 'select(.message == "headless jo
 jtr=$(jq -r .trace_id "$job")
 check "#702: the record names the job's own trace and the one that started it" \
   "$([[ $jtr =~ ^[0-9a-f]{32}$ ]] && echo valid) $(jq -r '.traceparent[3:35] == .trace_id and (.parent_trace | test("^[0-9a-f]{32}$")) and .parent_trace != .trace_id' "$job")" "valid true"
-check "#702: claude runs under the job's trace, and no run id is handed down" \
-  "$(grep '^TRACEPARENT=' <<<"$env" | cut -c16-47) $(grep -c '^FLEET_RUN_ID=' <<<"$env")" "$jtr 0"
+check "#702: claude runs under the job's recorded trace context, and no run id is handed down" \
+  "$(grep '^TRACEPARENT=' <<<"$env" | cut -d= -f2) $(grep -c '^FLEET_RUN_ID=' <<<"$env")" "$(jq -r .traceparent "$job") 0"
 check "#702: the runner's own lines are in the job's trace" \
   "$(jq -r 'select(.message == "headless job ended") | .trace_id' "$work/state/log/fleet.log")" "$jtr"
 check "a finished runner keeps its claim on the start" "$(grep -cE '^[0-9]+$' "$work/state/headless/job1/pid")" "1"
