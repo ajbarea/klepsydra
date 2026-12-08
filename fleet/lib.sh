@@ -2854,7 +2854,8 @@ pane_claude() { # PANE
 # their raw ids, never a name another cron cleans up to (each such name is kept
 # for it first), so no cron of the record replaces another, and the move's note
 # and the import name each the same way whatever order the record lists them in
-# (two crons with one raw id, which Claude Code never writes, keep record order;
+# (crons whose raw ids tie, one id twice or several null or empty ones, which
+# Claude Code never writes, keep record order;
 # #770). A self-paced /loop's
 # wakeup (its prompt a loop sentinel) is left out: it meant nothing outside it.
 orch_crons_of() { # SID [FILE]: fails only when the record is there and does not read
