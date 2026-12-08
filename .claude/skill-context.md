@@ -250,3 +250,7 @@ files belong to: the JS guards scan hooks and scripts too.
   plus `docs/` (`engines.md`, `headless.md`, `fleet.md`, `ci-watch.md`,
   `characters/`, `perf/`, `superpowers/`). There is no Zensical site, no
   `zensical.toml` and no Pages deploy, so the docs-site dimension of any audit is N/A here.
+
+## sisters
+
+- regenerable: fleet/tests/shards
