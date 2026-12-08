@@ -1283,9 +1283,16 @@ class Subject:
             # A unit's trace is the unit (a delegate's or a job's lines), but a worker's
             # trace is its whole life: a PR, run or commit grows by its own ids only, and
             # a session's own lines carry many callers' traces.
-            if e.get("trace") and self.units and not self.sids and not self.agents:
-                self.traces.add(e["trace"])
-            if e.get("link_trace") and (self.sids or self.agents) and e.get("sid"):
+            unit = str(e.get("unit") or "")
+            if (
+                e.get("trace")
+                and unit in self.units
+                and unit.startswith(("delegate:", "headless:"))
+            ):
+                self.traces.add(e["trace"])  # a unit's own lines carry its own trace
+            if e.get("link_trace") and (
+                self._own_sid(e) or e.get("agent") in self.agents
+            ):
                 self.traces.add(
                     e["link_trace"]
                 )  # a worker's launch line names its trace

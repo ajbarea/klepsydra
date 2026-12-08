@@ -251,6 +251,14 @@ class Readers(unittest.TestCase):
         write_jsonl(
             STATE / "log" / "fleet.log",
             [
+                {
+                    "ts": iso(T0 - 5),
+                    "level": "INFO",
+                    "target": "fleet::x",
+                    "message": "heph's own line",
+                    "session_id": SID_H,
+                    "trace_id": heph_tr,
+                },
                 # what Heph's own commands wrote, under his trace
                 {
                     "ts": iso(T0),
