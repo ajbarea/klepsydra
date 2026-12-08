@@ -232,7 +232,7 @@ class Readers(unittest.TestCase):
         """Every subject kind against every line that names a foreign unit: the foreign
         unit's own later lines never join (join-wider-than-unit, #804 rounds 1-3)."""
         sid_b = "bbbbbbbb-2222-4222-8222-222222222222"
-        heph_tr, worker_tr, lane_tr = "1" * 32, "2" * 32, "4" * 32
+        heph_tr, worker_tr, lane_tr = "1a" * 16, "2b" * 16, "4d" * 16
         (STATE / "orchestrator.session").write_text(SID_H + "\n")
         lane = STATE / "delegate" / "1207-121212-cafe"
         lane.mkdir(parents=True)
@@ -294,6 +294,14 @@ class Readers(unittest.TestCase):
                     "trace_id": lane_tr,
                     "caller_session": SID_H,
                 },
+                {
+                    "ts": iso(T0 + 4),
+                    "level": "INFO",
+                    "target": "fleet::delegate",
+                    "message": "LANE WATCH",
+                    "id": "1207-121212-cafe",
+                    "trace_id": lane_tr,
+                },  # the lane's watcher: no caller
                 # the foreign units' own lives, an hour later
                 {
                     "ts": iso(T0 + 3600),
@@ -736,6 +744,21 @@ class Subjects(unittest.TestCase):
         )
         msgs = [e["msg"] for e in events("--run", "delegate:1207-000000-abcd")]
         self.assertIn("delegate refused", msgs)
+
+    def test_an_all_digit_fleet_run_id_still_finds_its_lines(self) -> None:
+        write_jsonl(
+            STATE / "log" / "fleet.log",
+            [
+                {
+                    "ts": iso(T0 + 3),
+                    "level": "INFO",
+                    "target": "fleet::x",
+                    "message": "digits",
+                    "run_id": "123456789012",
+                }
+            ],
+        )
+        self.assertIn("digits", [e["msg"] for e in events("--run", "123456789012")])
 
     def test_a_run_id_never_grows_to_its_whole_branch(self) -> None:
         write_jsonl(

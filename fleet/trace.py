@@ -1192,11 +1192,12 @@ class Subject:
         for n in self.agents:
             self.sids |= idx.get(n, set())
         for i in self.ids:
-            if i.isdigit():
-                self.runs.add(int(i))
-            elif ":" in i:
+            if ":" in i:
                 self.units.add(i)
-            else:
+                continue
+            if i.isdigit():  # a GitHub run id; a fleet id may be all digits too
+                self.runs.add(int(i))
+            if not i.isdigit() or re.fullmatch(r"[0-9a-f]{12}|[0-9a-f]{32}", i):
                 self.traces.add(i)
 
     @property
@@ -1291,7 +1292,9 @@ class Subject:
             # A session joins only from a line about itself or a unit's own record, never
             # from a line one session's command wrote about another (a launch line).
             about_itself = not e.get("caller") or e.get("caller") == e.get("sid")
-            unit_record = str(e.get("unit") or "").startswith(("headless:", "delegate:"))
+            unit_record = str(e.get("unit") or "").startswith(
+                ("headless:", "delegate:")
+            )
             if (
                 e.get("sid")
                 and (self.agents or self.units or self.traces)
