@@ -91,7 +91,7 @@ def check_scripts(g, rng, n, fails):
                 _, err = gnu(["--sandbox", "-n", "-e", text], work, locale)
                 e = "disabled in sandbox mode" in err
                 p = g.sed_program(text)
-                if p is None:
+                if not p.ok:
                     fails.append(f"sed accepts {text!r} ({locale}); the guard cannot read it")
                 elif p.e != e:
                     fails.append(f"sed reads {text!r} ({locale}) {'with' if e else 'without'} an e; the guard {'does not' if e else 'does'}")
@@ -108,15 +108,19 @@ def check_writes(g, rng, n, fails):
         work = tempfile.mkdtemp(prefix="guard-sedw-")
         try:
             rc, _ = gnu(["-n", "-e", text], work)
-            if rc:
-                continue
-            accepted += 1
             made = sorted(os.listdir(work))
             p = g.sed_program(text)
-            if p is None:
+            named = sorted({f for f in p.w if f not in ("/dev/stdout", "/dev/stderr")})
+            if rc:
+                # A script sed refuses still makes the w files it compiled
+                # before the error: each must be one the guard names.
+                if set(made) - set(named):
+                    fails.append(f"sed refuses {text!r} but makes {made}; the guard names {named}")
+                continue
+            accepted += 1
+            if not p.ok:
                 fails.append(f"sed accepts {text!r}; the guard cannot read it")
                 continue
-            named = sorted({f for f in p.w if f not in ("/dev/stdout", "/dev/stderr")})
             if named != made:
                 fails.append(f"sed {text!r} writes {made}; the guard reads {named}")
         finally:
