@@ -123,6 +123,10 @@ class Readers(unittest.TestCase):
             "client_secret": "g",
             "set-cookie": "h",
             "id.token": "i",
+            "secrets": "j",
+            "passwords": "k",
+            "cookies": "l",
+            "privateKeyPem": "m",
         }
         write_jsonl(
             STATE / "log" / "fleet.log",
@@ -338,6 +342,14 @@ class Readers(unittest.TestCase):
             ],
         )
         private = {"WORKER TRACE PRIVATE", "WORKER A PRIVATE", "WORKER B PRIVATE"}
+        for argv in (
+            ("--pr", "999", "--repo", "k"),
+            ("--run", "delegate:1207-121212-cafe"),
+        ):
+            msgs = {e["msg"] for e in events(*argv, "--since", iso(T0 - 60))}
+            self.assertNotIn(
+                "heph's own line", msgs, argv
+            )  # nor the orchestrator's life
         for argv in (
             ("--session", SID_H[:8]),
             ("--name", "heph"),
@@ -768,6 +780,52 @@ class Subjects(unittest.TestCase):
             ],
         )
         self.assertIn("digits", [e["msg"] for e in events("--run", "123456789012")])
+
+    def test_every_head_a_prs_branch_was_tested_at_joins_its_view(self) -> None:
+        import argparse
+
+        a = argparse.Namespace(
+            session=None, name=None, pr=[804], repo="k", run=None, commit=None
+        )
+        subj = fleet_trace.Subject(a, {})
+        ev = fleet_trace.event
+        red = ev(
+            T0,
+            "fleet::ci",
+            "ci.red_run",
+            "red run",
+            "WARN",
+            repo="k",
+            pr=804,
+            branch="feat/x",
+        )
+        green = ev(
+            T0 + 60,
+            "github",
+            "ci.run.success",
+            "green",
+            repo="k",
+            branch="feat/x",
+            attrs={"sha": "abcdef1234567"},
+        )
+        push = ev(
+            T0 + 30,
+            "klepsydra::hook",
+            "ship.push",
+            "push k abcdef1",
+            repo="k",
+            attrs={"sha": "abcdef1234567"},
+        )
+        other = ev(
+            T0 + 40,
+            "klepsydra::hook",
+            "ship.push",
+            "push k 9999999",
+            repo="k",
+            attrs={"sha": "9999999000000"},
+        )
+        subj.grow([red, green, push, other])
+        self.assertEqual([subj.match(e) for e in (push, other)], [True, False])
 
     def test_a_run_id_never_grows_to_its_whole_branch(self) -> None:
         write_jsonl(

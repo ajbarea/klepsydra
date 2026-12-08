@@ -78,7 +78,7 @@ SECRET_WORDS = re.compile(
     r"(?:^|_)(?:secret|passw(?:or)?d|passphrase|pwd|credentials?|authorization|cookie"
     r"|(?:api|private|access|secret|signing)_?key|apikey|bearer)$"
 )
-SECRET_LAST = {"token", "jwt", "pat"}
+SECRET_LAST = {"token", "jwt", "pat", "pem"}
 
 
 @functools.lru_cache(
@@ -88,8 +88,14 @@ def secret_key(key: str) -> bool:
     words = re.findall(
         r"[a-z0-9]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key).lower()
     )
-    return bool(words) and (
-        words[-1] in SECRET_LAST or bool(SECRET_WORDS.search("_".join(words)))
+    if not words:
+        return False
+    if words[-1] in SECRET_LAST or SECRET_WORDS.search("_".join(words)):
+        return True
+    # a plural of a credential word (secrets, passwords, cookies), but "tokens" is a count
+    last = words[-1]
+    return last.endswith("s") and bool(
+        SECRET_WORDS.search("_".join([*words[:-1], last[:-1]]))
     )
 
 
@@ -1284,11 +1290,7 @@ class Subject:
             # trace is its whole life: a PR, run or commit grows by its own ids only, and
             # a session's own lines carry many callers' traces.
             unit = str(e.get("unit") or "")
-            if (
-                e.get("trace")
-                and unit in self.units
-                and unit.startswith(("delegate:", "headless:"))
-            ):
+            if e.get("trace") and unit.startswith(("delegate:", "headless:")):
                 self.traces.add(e["trace"])  # a unit's own lines carry its own trace
             if e.get("link_trace") and (
                 self._own_sid(e) or e.get("agent") in self.agents
