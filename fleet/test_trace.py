@@ -890,6 +890,50 @@ class TraceContext(unittest.TestCase):
         self.assertNotIn("caller_session", line)
         self.assertEqual(line["said"], "", "an event's own empty field is kept")
 
+    def test_a_stale_run_id_without_a_trace_starts_over_and_one_with_it_is_kept(
+        self,
+    ) -> None:
+        self.sh("flog INFO x", FLEET_RUN_ID="480c1fa7dc90")
+        tp = "00-" + "a" * 32 + "-" + "b" * 16 + "-01"
+        self.sh("flog INFO y", FLEET_RUN_ID="deadbeef0000", TRACEPARENT=tp)
+        x, y = self.lines()
+        self.assertEqual(x["run_id"], x["trace_id"][:12])
+        self.assertEqual(y["run_id"], "deadbeef0000")
+
+    def test_a_new_unit_names_its_caller_and_a_follow_up_rejoins_it(self) -> None:
+        tp = "00-" + "a" * 32 + "-" + "b" * 16 + "-01"
+        self.sh("fleet_start_unit; flog INFO new", TRACEPARENT=tp)
+        self.sh("fleet_start_unit " + "c" * 32 + "; flog INFO again", TRACEPARENT=tp)
+        new, again = self.lines()
+        self.assertNotEqual(new["trace_id"], "a" * 32)
+        self.assertEqual(
+            (new["parent_trace"], new["run_id"]), ("a" * 32, new["trace_id"][:12])
+        )
+        self.assertNotIn("parent_span_id", new)
+        self.assertEqual(
+            (again["trace_id"], again["parent_trace"]), ("c" * 32, "a" * 32)
+        )
+
+    def test_no_tmux_server_the_fleet_starts_holds_a_trace(self) -> None:
+        sock = f"trace-test-{os.getpid()}"
+        tp = "00-" + "a" * 32 + "-" + "b" * 16 + "-01"
+        try:
+            self.sh(
+                "t -f /dev/null new-session -d -s x 'sleep 30'",
+                FLEET_SOCK=sock,
+                TRACEPARENT=tp,
+                FLEET_RUN_ID="deadbeef0000",
+            )
+            got = subprocess.run(
+                ["tmux", "-L", sock, "show-environment", "-g"],
+                capture_output=True,
+                text=True,
+            ).stdout
+        finally:
+            subprocess.run(["tmux", "-L", sock, "kill-server"], capture_output=True)
+        self.assertNotIn("TRACEPARENT=", got)
+        self.assertNotIn("FLEET_RUN_ID=", got)
+
     def test_a_new_traceparent_is_valid_and_new_each_time(self) -> None:
         a, b = self.sh("fleet_new_traceparent; echo; fleet_new_traceparent").split()
         for tp in (a, b):
