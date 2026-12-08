@@ -6,13 +6,16 @@
   Writers carry the joins: TRACEPARENT per unit of work (lib.sh), flog stamps trace/span/
   parent span and caller_session; launch.sh drops TRACEPARENT/FLEET_RUN_ID before the
   launcher (#627); delegate refusals log their test and inputs; headless job trace ids.
-- 12-07: rebased on main 422bdfd; secret keys narrowed (token counts stay, credentials hide);
-  local shorthand times (`12-01 19:00`), word-cut event names, bisected keryx causes; a
-  delegate refusal says itself once on stderr. test_trace 32 OK, test-delegate 190/0,
-  test-headless 187/0, shellcheck OK.
-- Next: PR, elenchus (code-review medium + fresh Opus reader) until clean, merge,
-  `fleet install`. Verify: `python3 -I fleet/test_trace.py`; `make test-delegate`;
-  live `fleet trace --failures --since '12-01 19:00' --until '12-02 07:00'`.
+- 12-07: rebased on main 422bdfd; narrowed secret keys; local shorthand times; word-cut names.
+- 12-08 round 1 (Opus reader: 2 Blocking, 5 Should-fix) all fixed: delegate usage errors log
+  nothing (misc shard); one scrub hides secrets by key and shape everywhere; t() and install
+  close #627 on every server start; fleet_start_unit gives a delegate its own trace (msg/stop
+  rejoin it), the headless runner its job's; PR/run/commit grow by own ids; one CI red = one
+  incident; launch + lib.sh trace tests; guard case kills "the walk's refusals dropped".
+  Local: test_trace 39 OK, misc 147/0, launch 69/0, delegate 190/0, headless 187/0, shellcheck.
+- Next: round 2 (code-review medium + fresh Opus reader with the round-1 classes), merge,
+  `fleet install`. Verify: `python3 -I fleet/test_trace.py`; live
+  `fleet trace --failures --since '12-01 19:00' --until '12-02 07:00'`.
 
 ## Landed 12-07: #783 Heph's backdrop keyed once (PR #800)
 - key.py keys the grey backdrop once from all 62 frames (continuous matte; exits 1 when a
