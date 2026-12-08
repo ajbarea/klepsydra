@@ -145,6 +145,7 @@ class Readers(unittest.TestCase):
                     "said": f"GH_TOKEN={tok} claude --print",
                     "headers": {"Authorization": f"Bearer {tok}", "Accept": "json"},
                     "args": [f"Bearer {tok}", "ok"],
+                    "remote": "https://bot:Hunter2plain@git.example.org/r.git",
                 }
             ],
         )
@@ -156,6 +157,7 @@ class Readers(unittest.TestCase):
             out = run(*argv)
             self.assertNotIn(tok, out, argv)
             self.assertNotIn("A1b2C3d4", out, argv)
+            self.assertNotIn("Hunter2plain", out, argv)
         [e] = events("--since", iso(T0 - 60))
         self.assertEqual(e["attrs"]["headers"]["Accept"], "json")
         self.assertEqual(e["attrs"]["headers"]["Authorization"], "<redacted>")
