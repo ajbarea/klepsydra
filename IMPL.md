@@ -1,5 +1,20 @@
 # IMPL: klepsydra main
 
+## Branch fix/guard-false-positives-808 (#808, sed rows of #765): the guard reads sed as GNU sed
+- Done: fleet_guard.py's sed section (sed_program = compile.c's grammar, sed_argv =
+  getopt_long, SedRead = every reading x every value of an expanded word); callers
+  (check_stdin_shell, kind_of: a sed with no e is no-exec, protected_names w files and
+  operands, no_write, needs-you) use it. shellpath Seg.var_words marks words bash expands.
+  fleet-guard.sh's fast path sends any sed with a later e (or /proc, a lone -) to the full check.
+- Closes 4 bypasses found on main: `sed -iefoo SCRIPT`, `--e=`, `-l 5`, `--line-len 5`.
+- #808 cases 3 (heredoc text) and 4 (`2>&1`) were already fixed on main by #787: rows added;
+  they take effect only after AJ's root install (docs/fleet-guard.md).
+- Verify: `python3 -I fleet/guard/test_guard.py` (1345 cases), `python3 -I fleet/guard/test_sed.py
+  2500 SEED` (differential vs installed sed; seeds 808 1 2 3 4242 11-14 clean),
+  `GUARD_MUTANT_ONLY=<the 40 #808 names> fleet heavy python3 -I fleet/guard/test_guard.py --mutate`.
+- Next: review rounds (code-review medium + fresh Opus reader) until clean; merge; needs-you
+  root-install line.
+
 ## Branch feat/fleet-trace (#702, fixes #627): `fleet trace`, resumed 12-07
 - fleet/trace.py (stdlib, read-only) merges every fleet log into one timeline for a session,
   name, PR, run id, unit or commit; `--failures` folds repeats into one incident per cause.

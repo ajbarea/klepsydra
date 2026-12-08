@@ -50,6 +50,7 @@ CHDIR_OPTS = {
 }  # fmt: skip
 
 SUBST = "$\x01"
+VAR_START = re.compile(r"[A-Za-z0-9_@*#?$!-]")  # what may follow $ in an expansion of a name or a special parameter
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=")
 
 
@@ -63,6 +64,7 @@ class Seg:
         self.dups = []  # [n]>&digit, >&-, <&digit: a descriptor copied or closed, never a file
         self.subst_words = set()  # indexes of words holding a substitution
         self.glob_words = set()  # indexes of words with an unquoted * ? [ or {
+        self.var_words = set()  # indexes of words holding a $NAME, ${...} or $(...) bash expands
         self.parent = parent
         self.paren = 0  # inside ( ): its cd moves no later command
         self.scope = scope  # the command list it is in: the whole command, a $(...), a <(...)
@@ -117,8 +119,11 @@ class Lexer:
                         st["seg"].subst_words.add(len(st["seg"].words))
                     if st.get("glob"):
                         st["seg"].glob_words.add(len(st["seg"].words))
+                    if st.get("var") or st.get("subst"):
+                        st["seg"].var_words.add(len(st["seg"].words))
                     st["seg"].words.append(w)
             st["word"], st["has"], st["quoted"], st["subst"], st["glob"] = [], False, False, False, False
+            st["var"] = False
 
         def endseg(op):
             endword()
@@ -180,6 +185,10 @@ class Lexer:
                 i = self.ansi(i + 2, st)
             elif c == "$" and i + 1 < n and s[i + 1] == '"':
                 i = self.dquote(i + 2, st, here)
+            elif c == "$" and i + 1 < n and VAR_START.match(s[i + 1]):
+                st["word"].append(c)  # $NAME, $1, $@: kept as written
+                st["has"] = st["var"] = True
+                i += 1
             elif c in "<>" and i + 1 < n and s[i + 1] == "(":
                 endword()
                 i = self.parse(i + 2, ")", (st["seg"], -1))
@@ -321,6 +330,7 @@ class Lexer:
                 st["word"].append(SUBST)
                 st["subst"] = True
             else:
+                st["var"] = st.get("var") or (c == "$" and i + 1 < n and bool(VAR_START.match(s[i + 1])))
                 st["word"].append(c)
                 i += 1
         if i >= n:
@@ -347,7 +357,7 @@ class Lexer:
             self.ok = False
         inner = s[i : j - 1] if not depth else s[i:]
         st["word"].append("${" + inner + "}")
-        st["has"] = True
+        st["has"] = st["var"] = True
         self.expansions(inner, here())
         # A default value can be text that becomes a word: read it as a command too.
         m = re.match(r"^[A-Za-z_0-9#!@*?$-]+(?::?[-=+?])(.*)$", inner, re.S)

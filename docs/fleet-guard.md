@@ -24,7 +24,7 @@ they cannot change the root-owned files, except as root through WSL
 | send | on the fleet's tmux server (`tmux -L klepsydra`, its socket, or a bare `tmux`, which reaches it from an agent's pane), any command but a read or a window of one's own; `send-keys`, `paste-buffer`, `run-shell`, `#()`, `respawn-*`, `kill-*` and window-killing `-k` on any server not one's own; killing Claude Code or the tmux server (pkill, kill, killall, or a pid list nothing narrows) | `fleet send PANE TEXT`, `fleet close NAME`; a smoke test uses its own server, `tmux -L NAME` |
 | protected | a write to the main checkout (anything outside `.claude/worktrees/`: it only follows main) or to an installed copy (the state folder's links, `~/.local/bin/fleet`, `~/.claude/klepsydra-*`), or a destructive command on a folder holding them; a fleet install from anywhere but the main checkout; in the main checkout, any git or gh command beyond reading, fetching, branches, worktrees and `git pull --ff-only origin main`; git's own config files, and git changes to what every worktree shares | a worktree and a PR; `git pull --ff-only origin main` in the main checkout, then `fleet install` |
 | needs-you | a line added to `needs-you.md` (by any writer, link or option such as `of=`) that offers AJ a choice the fleet can settle; an Edit is judged by the whole lines it leaves; `needs-you add` with `--alert` or a mark the guard cannot read | settle it: search, decide, do the reversible step, record it in queue.md |
-| malformed | a hook input it cannot read; a shell or interpreter reading commands from a pipe or `<(..)` (`printf .. \| sh`) | retry once, then tell Heph. A shell's commands go in a file in a worktree: `bash FILE` |
+| malformed | a hook input it cannot read; a shell or interpreter reading commands from a pipe or `<(..)` (`printf .. \| sh`); sed's `e` command or `s///e` flag, a sed script read from stdin, and one sed would refuse | retry once, then tell Heph. A shell's commands go in a file in a worktree: `bash FILE` |
 
 A needs-you line passes when its step (its first verb) is one only AJ can take:
 sign, pay, log in, submit graded work, send to a person. "Reply:", "Send:" or
@@ -45,7 +45,10 @@ nothing, such as `grep`, `git commit -m` or `gh pr create --body`. A command it
 cannot split is read as code throughout. A path resolves where bash stands at
 that point (`shellpath.py`): after each earlier `cd`, inside a `( )` or `$(...)`
 only until it closes, and for inline interpreter code, from its shell's folder.
-`2>&1`, `>&-` and `<&3` name no file. A write in a folder known only at run time
+`2>&1`, `>&-` and `<&3` name no file. sed is read as GNU sed reads it: its
+options as getopt takes them (`-iSUFFIX`, `--expr=`, `-l N`), and its script as
+sed compiles it, so a `;` or an `e` in an `s` replacement or an `a` text is text,
+and an `e` command or `s///e` flag is found wherever sed finds one. A write in a folder known only at run time
 is refused with the absolute path to use. Each refusal names the cwd it assumed
 and the path it resolved, and is logged as `fleet.guard.refused` in `fleet.log`.
 In another language's code (`python3 -c`, `node -e`, a heredoc an interpreter
@@ -55,8 +58,9 @@ strings name. The needs-you check runs at every level a shell runs.
 
 `make test-guard` runs generated commands in a sandboxed bash and fails when bash
 ran something the guard let through, checks each write's path against the file
-bash wrote (`test_paths.py`), and flips each guard condition in turn to require
-a red case.
+bash wrote (`test_paths.py`), checks its reading of sed against the sed installed
+(`test_sed.py`: the scripts sed accepts, the `e` and the files written), and flips
+each guard condition in turn to require a red case.
 
 The guard holds the commands agents write to do a job. A command dressed up to
 get past it (a word spliced from a file's text or an encoding, a script written
