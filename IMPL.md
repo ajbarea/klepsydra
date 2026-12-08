@@ -1,5 +1,41 @@
 # IMPL: klepsydra main
 
+## Branch feat/fleet-trace (#702, fixes #627): `fleet trace`, resumed 12-07
+- fleet/trace.py (stdlib, read-only) merges every fleet log into one timeline for a session,
+  name, PR, run id, unit or commit; `--failures` folds repeats into one incident per cause.
+  Writers carry the joins: TRACEPARENT per unit of work (lib.sh), flog stamps trace/span/
+  parent span and caller_session; launch.sh drops TRACEPARENT/FLEET_RUN_ID before the
+  launcher (#627); delegate refusals log their test and inputs; headless job trace ids.
+- 12-07: rebased on main 422bdfd; narrowed secret keys; local shorthand times; word-cut names.
+- 12-08 round 1 (Opus reader: 2 Blocking, 5 Should-fix) all fixed: delegate usage errors log
+  nothing (misc shard); one scrub hides secrets by key and shape everywhere; t() and install
+  close #627 on every server start; fleet_start_unit gives a delegate its own trace (msg/stop
+  rejoin it), the headless runner its job's; PR/run/commit grow by own ids; one CI red = one
+  incident; launch + lib.sh trace tests; guard case kills "the walk's refusals dropped".
+  Local: test_trace 39 OK, misc 147/0, launch 69/0, delegate 190/0, headless 187/0, shellcheck.
+- 12-08 round 2 (3 Should-fix) fixed: a unit links by its own trace, never a parent's; each
+  command a worker runs is its own run (#627); headless/delegate wiring tested (4 mutants killed).
+- 12-08 round 3 (join-wider-than-unit x3) structural fix: Subject.how() classifies each line
+  (own / caller / mention); only own lines contribute ids, a caller line only a unit it started;
+  sweep test over every subject kind. Green heads join a PR (tested). test_trace 43 OK.
+- 12-08 round 4 (2 Should-fix) fixed: units matched whole, never by prefix (headless:review-1
+  vs review-12, run 4683); an unread GitHub attempt is said and the run stops there; the job's
+  own session joins by its unit record (tested); more credential keys. test_trace 46 OK.
+- 12-08 round 5 (ceiling; 4 Should-fix) fixed structurally: a line with no caller adds no
+  session (sweep); one gh() helper for all five calls prints gh's reason; an unread attempt is
+  its own incident at the run's start; one KEY=value rule for text and fields (differential
+  test). test_trace 49 OK; --failures over 168 h ~5.0 s.
+- 12-08 redaction loop (rounds 6-13, a fresh adversarial Opus verify each): scrub() rebuilt as
+  span collection on the original text (token shapes, dotted-run JWTs, KEY=value pairs from
+  every separator, flags) merged once; keys judged normalized; linear on any 200 KB input;
+  0 regressions vs the round-4 head on 338k generated + 60k JWT cases; v9 verify clean.
+  Open (round 4 leaked them too) are on #702. test_trace 57 OK.
+- 12-08: squash auto-merge set on #804 (merges when the required checks pass). GitGuardian's
+  non-required check is red on the PR's earlier commits (synthetic test passwords; the final
+  file builds them at run time); triage asked in needs-you.
+- Next (after the merge): `fleet install` from main, then launch one worker and check a phylax
+  denial's trace_id equals its launch line's worker_trace (techne#539's live check).
+
 ## Landed 12-08: #770 rotation follow-ups (PR #805)
 - fleet schedule: a send runs in its own session; on timeout the group is killed. Past
   deliver_now's `FLEET_SEND_MARK` (written once tmux has the text) it is `timeout`, not resent;

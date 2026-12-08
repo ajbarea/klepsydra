@@ -31,7 +31,7 @@ why_report() { # NAME
   done < <(printf '%s\n' "$FLEET_LOG"; find "${FLEET_LOG%/*}" -maxdepth 1 -name "$(basename "${FLEET_LOG%.log}")_*.log" -printf '%T@ %p\n' 2>/dev/null | sort -rn | cut -d' ' -f2-)
   [[ -n $rec ]] || { err "no close of $1 in the fleet log"; return 1; }
   jq -r '"\(.ts) \(.level) \(.message)",
-    (to_entries[] | select(.key | IN("ts", "level", "target", "message", "run_id", "name") | not) | "  \(.key): \(.value)")' <<<"$rec"
+    (to_entries[] | select(.key | IN("ts", "level", "target", "message", "run_id", "name", "trace_id", "span_id", "parent_span_id", "parent_trace", "caller_session") | not) | "  \(.key): \(.value)")' <<<"$rec"
 }
 case ${1:-} in
   -h | --help) echo "$usage"; exit 0 ;;

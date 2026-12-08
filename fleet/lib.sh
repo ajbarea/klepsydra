@@ -10,9 +10,49 @@ FLEET_LOG=${FLEET_LOG:-$FLEET_STATE/log/fleet.log}
 FLEET_LOG_MAX=${FLEET_LOG_MAX:-1048576} # bytes before the log is renamed and a new one starts
 FLEET_LOG_KEEP=4                        # renamed logs kept
 FLEET_TARGET=${FLEET_TARGET:-fleet::$(basename "${0%.sh}")}
-# A fleet-wide id for the lines of one run (a launch, one resume pass).
-FLEET_RUN_ID=${FLEET_RUN_ID:-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')}
 
+# The W3C trace context in TRACEPARENT (OpenTelemetry's environment carrier):
+# a unit of work (a worker, a headless job, a delegate) gets one trace id, its
+# processes inherit it, and each process logs a span id of its own under its
+# parent's, so `fleet trace` follows a unit through every script it starts.
+# research(2026-12): env carrier, https://opentelemetry.io/docs/specs/otel/context/env-carriers/
+# (TRACEPARENT/TRACESTATE, POSIX names; release candidate per
+# https://opentelemetry.io/blog/2026/environment-variable-context-propagation/);
+# value format, https://www.w3.org/TR/trace-context/ (all-zero ids are invalid).
+# $SRANDOM, not od: the hot paths have fork budgets (#492).
+fleet_hex() { # N32: N random 32-bit words as hex
+  local i out=""
+  for ((i = 0; i < $1; i++)); do printf -v out '%s%08x' "$out" "$SRANDOM"; done
+  printf '%s' "$out"
+}
+# A new trace for a unit of work, as a TRACEPARENT value.
+fleet_new_traceparent() { printf '00-%s-%s-01' "$(fleet_hex 4)" "$(fleet_hex 2)"; }
+if [[ ${TRACEPARENT:-} =~ ^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$ \
+  && ${BASH_REMATCH[1]} != 00000000000000000000000000000000 && ${BASH_REMATCH[2]} != 0000000000000000 ]]; then
+  FLEET_TRACE_ID=${BASH_REMATCH[1]} FLEET_PARENT_SPAN=${BASH_REMATCH[2]}
+else
+  printf -v FLEET_TRACE_ID '%08x%08x%08x%08x' "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM"
+  FLEET_PARENT_SPAN=""
+fi
+printf -v FLEET_SPAN_ID '%08x%08x' "$SRANDOM" "$SRANDOM"
+TRACEPARENT=00-$FLEET_TRACE_ID-$FLEET_SPAN_ID-01
+export TRACEPARENT
+# fleet_start_unit [TRACE_ID]: this process begins a unit of work of its own (a new trace),
+# or with an id rejoins that unit (a follow-up to a delegate); its lines name the trace
+# that called it as parent_trace.
+fleet_start_unit() {
+  local id=${1:-}
+  [[ $id =~ ^[0-9a-f]{32}$ && $id != 00000000000000000000000000000000 ]] ||
+    printf -v id '%08x%08x%08x%08x' "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM"
+  [[ $id == "$FLEET_TRACE_ID" ]] && return 0
+  FLEET_CALLER_TRACE=$FLEET_TRACE_ID FLEET_TRACE_ID=$id FLEET_PARENT_SPAN=""
+  TRACEPARENT=00-$FLEET_TRACE_ID-$FLEET_SPAN_ID-01 FLEET_RUN_ID=${FLEET_SPAN_ID:0:12}
+  export TRACEPARENT FLEET_RUN_ID
+}
+# A fleet-wide id for the lines of one run (a launch, one resume pass): a fleet script
+# hands its run id to the fleet scripts it starts; anything else (a worker's shell, a
+# timer, a stale tmux server's copy, #627) starts a run of its own, named by its span.
+if [[ -z $FLEET_PARENT_SPAN || ! ${FLEET_RUN_ID:-} =~ ^[0-9a-f]{12}$ ]]; then FLEET_RUN_ID=${FLEET_SPAN_ID:0:12}; fi
 export FLEET_RUN_ID
 
 # prefs.json's KEY as compact JSON (null when absent), read as the tray reads
@@ -70,7 +110,10 @@ fresh_preamble() { # WHY
   printf 'Fresh start: a previous agent with the brief below %s; you replace it. Before acting, rebuild state from disk and GitHub: IMPL.md in the repo and in each worktree, git log and git status per worktree, open PRs with their comments and reviews, and your repo'"'"'s lines under "Running now" in %s/queue.md. Where those are newer than the brief, they win; never redo merged work. No /code-review high (nor xhigh or max); low or medium is fine.' "$1" "$FLEET_BRIEFING"
 }
 
-t() { tmux -L "$FLEET_SOCK" "$@"; }
+# tmux on the fleet's socket. The client drops this process's trace and run id: a
+# command that starts the server would copy them into every later pane (#627). The
+# subshell's fork is the one the command made anyway (exec).
+t() { (unset TRACEPARENT FLEET_RUN_ID; exec tmux -L "$FLEET_SOCK" "$@"); }
 
 err() { printf 'error: %s\n' "$*" >&2; }
 
@@ -117,7 +160,9 @@ fleet_guard_positional() { # USAGE ALLOW_DASH [ARG...]
 tilde() { local s=${1//"$HOME/"/\~/}; [[ $s == "$HOME" ]] && s="~"; printf '%s' "$s"; }
 # flog LEVEL MESSAGE [KEY=VALUE...]: one JSON line in the fleet log (the
 # klepsydra log's fields: ts, level, target, message, then the event's own),
-# and the same as a plain line on stderr.
+# and the same as a plain line on stderr. Each line carries this process's
+# trace and span ids and, run from a Claude Code session, that session's id
+# as caller_session (the session a line is about stays session_id).
 flog() {
   local level=$1 message=$2 kv
   shift 2
@@ -125,9 +170,12 @@ flog() {
   for kv in "$@"; do named+=(--arg "${kv%%=*}" "${kv#*=}"); done
   local line
   line=$(jq -nc --arg ts "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" --arg level "$level" \
-    --arg target "$FLEET_TARGET" --arg message "$message" --arg run_id "$FLEET_RUN_ID" "${named[@]}" \
+    --arg target "$FLEET_TARGET" --arg message "$message" --arg run_id "$FLEET_RUN_ID" \
+    --arg trace_id "$FLEET_TRACE_ID" --arg span_id "$FLEET_SPAN_ID" --arg parent_span_id "$FLEET_PARENT_SPAN" \
+    --arg caller_session "${CLAUDE_CODE_SESSION_ID:-}" --arg parent_trace "${FLEET_CALLER_TRACE:-}" "${named[@]}" \
     '{ts: $ts, level: $level, target: $target, message: $message}
-     + ($ARGS.named | del(.ts, .level, .target, .message))') || return 0
+     + ($ARGS.named | del(.ts, .level, .target, .message)
+        | with_entries(select(.value != "" or (.key | IN("parent_span_id", "caller_session", "parent_trace") | not))))') || return 0
   printf '%s %s %s %s\n' "$(date '+%F %T')" "$level" "$message" "$*" >&2
   mkdir -p -- "${FLEET_LOG%/*}" 2>/dev/null
   (
@@ -1004,10 +1052,19 @@ fleet_sessions_tsv() {
     for f in "${names[@]}"; do
       grep -qxF -- "$f" <<<"$parsed_names" || bad+=("$f")
     done
-    flog WARN "session file parse mismatch" named="$n_files" returned="$n_rows" bad="${bad[*]}"
+    # Once per change of the unreadable set: every reader runs this, and one
+    # stale card logged each minute was most of the fleet log (12-02).
+    local -a was_bad=()
+    [[ -n ${FLEET_STATE:-} && -f $FLEET_STATE/bad-sessions ]] && mapfile -t was_bad <"$FLEET_STATE/bad-sessions"
+    if [[ ${was_bad[*]} != "${bad[*]}" ]]; then
+      flog WARN "session file parse mismatch" event=fleet.session_file.unreadable named="$n_files" returned="$n_rows" bad="${bad[*]}" before="${was_bad[*]}"
+    fi
     [[ -n ${FLEET_STATE:-} && -d $FLEET_STATE ]] && printf '%s\n' "${bad[@]}" >"$FLEET_STATE/bad-sessions" 2>/dev/null || true
   else
-    [[ -n ${FLEET_STATE:-} && -f $FLEET_STATE/bad-sessions ]] && rm -f -- "$FLEET_STATE/bad-sessions" 2>/dev/null || true
+    if [[ -n ${FLEET_STATE:-} && -f $FLEET_STATE/bad-sessions ]]; then
+      flog INFO "session files all parse again" event=fleet.session_file.readable
+      rm -f -- "$FLEET_STATE/bad-sessions" 2>/dev/null || true
+    fi
   fi
   [[ -z $rows ]] || printf '%s\n' "$rows"
 }
