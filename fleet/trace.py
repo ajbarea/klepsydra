@@ -140,12 +140,41 @@ SECRET_VALUE = re.compile(
     r"|glpat-[A-Za-z0-9_-]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
     r"|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}|GOCSPX-[A-Za-z0-9_-]{20,}"
     r"|ya29\.[A-Za-z0-9_-]{20,}"
-    r"|eyJ[A-Za-z0-9_-]{10,1000}+\.eyJ[A-Za-z0-9_-]{10,8000}+\.[A-Za-z0-9_-]*+"
     r"|(?<![\w-])sk-[A-Za-z0-9_-]{0,12}[0-9][A-Za-z0-9_-]{12,}"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
     r"|(?i:\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{16,}"
     r"|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"
 )
+
+# A JWT (eyJ<header>.eyJ<payload>.<signature>), found by splitting each run of its alphabet
+# on its dots once: no segment length cap (an x5c header runs to kilobytes) and no backtracking.
+_JWT_RUN = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def scrub_jwts(text: str) -> str:
+    out, pos = [], 0
+    for m in _JWT_RUN.finditer(text):
+        run = m.group(0)
+        if ".eyJ" not in run:
+            continue
+        segs = run.split(".")
+        offs, o = [], m.start()
+        for seg in segs:
+            offs.append(o)
+            o += len(seg) + 1
+        i = 0
+        while i + 2 < len(segs):
+            a, b = segs[i], segs[i + 1]
+            k = a.find("eyJ")
+            if k >= 0 and len(a) - k - 3 >= 10 and b.startswith("eyJ") and len(b) >= 13:
+                start, end = offs[i] + k, offs[i + 2] + len(segs[i + 2])
+                if start >= pos:
+                    out += [text[pos:start], "<redacted>"]
+                    pos = end
+                i += 3
+            else:
+                i += 1
+    return "".join(out) + text[pos:] if out else text
 
 
 # A KEY=value or KEY: value anywhere in free text, judged by the same secret_key() as a
@@ -331,14 +360,18 @@ def scrub(v: object, depth: int = 0) -> object:
     secret's shape, through nested dicts and lists."""
     if isinstance(v, str):
         v = SECRET_VALUE.sub("<redacted>", v)
+        if ".eyJ" in v:
+            v = scrub_jwts(v)
         return scrub_pairs(v) if ("=" in v or ":" in v or "-" in v or "%3" in v) else v
-    if isinstance(v, (bytes, bytearray)):
+    if isinstance(v, (bytes, bytearray, memoryview)):
         return scrub(bytes(v).decode("utf-8", "replace"), depth)
     if depth > 8:
         return "<nested>"
     if isinstance(v, dict):
         return {
-            k: "<redacted>" if secret_key(str(k)) else scrub(x, depth + 1)
+            (scrub(k) if isinstance(k, str) else k): "<redacted>"
+            if secret_key(str(k))
+            else scrub(x, depth + 1)
             for k, x in v.items()
         }
     if isinstance(v, (list, tuple, set, frozenset)):

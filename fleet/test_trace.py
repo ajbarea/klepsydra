@@ -447,6 +447,24 @@ class Readers(unittest.TestCase):
             fleet_trace.scrub(line)
             self.assertLess(_t.perf_counter() - start, 1.0, line[:12])
 
+    def test_a_jwt_of_any_length_is_hidden_and_dict_keys_are_scrubbed(self) -> None:
+        h = (
+            "ey" + "J" + "A" * 2200
+        )  # built at run time: an x5c header runs to kilobytes
+        for text in (
+            h + ".ey" + "J" + "B" * 50 + ".c",
+            '{"signedPayload": "' + h + ".ey" + "J" + "B" * 9000 + '.s"}',
+            "X-Goog-IAP-JWT-Assertion: " + h + ".ey" + "J" + "C" * 30 + ".s",
+        ):
+            out = fleet_trace.scrub(text)
+            self.assertNotIn("AAAAAAAA", out)
+            self.assertNotIn("BBBBBBBB", out)
+            self.assertNotIn("CCCCCCCC", out)
+        self.assertEqual(
+            fleet_trace.scrub({"password=Zq9leak": 1}), {"password=<redacted>": 1}
+        )
+        self.assertNotIn("Zq9leak", fleet_trace.scrub(memoryview(b"password=Zq9leak")))
+
     def test_a_generated_sweep_of_secret_pairs_leaks_nothing(self) -> None:
         import itertools
 
