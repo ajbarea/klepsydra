@@ -372,6 +372,98 @@ class Readers(unittest.TestCase):
             worker,
         )
 
+    def test_a_unit_is_matched_whole_never_by_a_prefix(self) -> None:
+        sid_c = "dddddddd-4444-4444-8444-444444444444"
+        for name, tr, sid in (
+            ("review-1", "7a" * 16, sid_c),
+            ("review-12", "7b" * 16, None),
+        ):
+            d = STATE / "headless" / name
+            d.mkdir(parents=True)
+            rec = {
+                "name": name,
+                "model": "m",
+                "started_at": iso(T0),
+                "trace_id": tr,
+                "parent_trace": "1a" * 16,
+                "caller_session": SID_H,
+            }
+            if sid:
+                rec["session_id"] = sid
+            (d / "job.json").write_text(json.dumps(rec))
+        write_jsonl(
+            STATE / "log" / "fleet.log",
+            [
+                {
+                    "ts": iso(T0 + 5),
+                    "level": "WARN",
+                    "target": "fleet::headless",
+                    "message": "review-12 runner line",
+                    "trace_id": "7b" * 16,
+                },
+                {
+                    "ts": iso(T0 + 6),
+                    "level": "WARN",
+                    "target": "fleet::ci",
+                    "message": "red run",
+                    "run_id": 46832423457,
+                    "repo": "k",
+                },
+            ],
+        )
+        write_jsonl(
+            TMP / "hooks.jsonl",
+            [
+                {
+                    "ts": iso(T0 + 7),
+                    "level": "WARN",
+                    "target": "claude-prefs::poll-loop",
+                    "message": "JOB HOOK REFUSAL",
+                    "event": "claude_prefs.hook.refused",
+                    "session_id": sid_c,
+                },
+            ],
+        )
+        one = {
+            e["msg"]
+            for e in events("--run", "headless:review-1", "--since", iso(T0 - 60))
+        }
+        self.assertNotIn("review-12 runner line", one)
+        self.assertNotIn("job review-12 on m", one)
+        self.assertIn("job review-1 on m", one)
+        self.assertIn("JOB HOOK REFUSAL", one, "a job's own session joins its view")
+        self.assertEqual(events("--run", "4683", "--since", iso(T0 - 60)), [])
+
+    def test_an_unread_attempt_is_said_and_the_run_stops_there(self) -> None:
+        bindir = TMP / "bin"
+        bindir.mkdir(exist_ok=True)
+        gh = bindir / "gh"
+        gh.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            "a = sys.argv[1:]\n"
+            "if '--attempt' in a:\n"
+            "    n = a[a.index('--attempt') + 1]\n"
+            "    if n == '1':\n"
+            "        sys.exit('HTTP 502')\n"
+            "    print(json.dumps({'jobs': [{'name': 'j', 'conclusion': 'success',"
+            " 'startedAt': '2026-12-02T08:00:00Z', 'completedAt': '2026-12-02T08:05:00Z'}]}))\n"
+            "elif a[:2] == ['run', 'view']:\n"
+            "    print(json.dumps({'attempt': 2, 'headSha': 'c02dbdc0000', 'headBranch': 'main',"
+            " 'workflowName': 'CI'}))\n"
+            "else:\n"
+            "    print('[]')\n"
+        )
+        gh.chmod(0o755)
+        old = os.environ["PATH"]
+        os.environ["PATH"] = f"{bindir}:{old}"
+        try:
+            ev = list(fleet_trace.src_github_run("k", 99))
+        finally:
+            os.environ["PATH"] = old
+        self.assertEqual([e["event"] for e in ev], ["ci.attempt.unread"])
+        self.assertIn("HTTP 502", ev[0]["reason"])
+
     def test_no_subject_follows_a_units_parent_trace(self) -> None:
         caller, job_tr, lane_tr = "a" * 32, "b" * 32, "c" * 32
         d = STATE / "headless" / "job1"

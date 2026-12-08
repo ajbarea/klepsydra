@@ -25,6 +25,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
@@ -1048,8 +1049,27 @@ def src_github_run(repo: str, run: int) -> Iterator[dict]:
                     check=True,
                 ).stdout
             ).get("jobs", [])
-        except (OSError, subprocess.SubprocessError, ValueError):
-            continue
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            # Said, and the run's story stops here: a later attempt read without this one's
+            # end time would be told with the wrong start and the red left out.
+            why = (getattr(exc, "stderr", None) or str(exc)).strip()
+            print(
+                f"fleet trace: GitHub run {run} attempt {attempt} not read: {why}",
+                file=sys.stderr,
+            )
+            yield event(
+                prev_end or time.time(),
+                "github",
+                "ci.attempt.unread",
+                f"attempt {attempt} and later not read from GitHub",
+                "WARN",
+                repo=repo,
+                branch=top.get("headBranch"),
+                run=run,
+                unit=f"ci:{run}",
+                reason=why[:200],
+            )
+            return
         ids = {
             "repo": repo,
             "branch": top.get("headBranch"),
@@ -1250,8 +1270,9 @@ class Subject:
             or (self.traces & {e.get("trace"), e.get("link_trace")} - {None})
         ):
             return "own"
-        if any(i and (i in str(e.get("unit", ""))) for i in self.ids):
-            return "own"
+        unit = str(e.get("unit") or "")
+        if unit and any(i and i in (unit, unit.split(":", 1)[-1]) for i in self.ids):
+            return "own"  # the unit itself, with or without its kind: never a prefix
         if self._caller_sid(e):
             return "caller"
         if e.get("src") == "heph":
