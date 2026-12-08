@@ -137,10 +137,10 @@ def secret_key(key: str) -> bool:
 # URL's user:password; KEY=value pairs are judged by SECRET_KV below.
 SECRET_VALUE = re.compile(
     r"AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}"
-    r"|(?<![\w-])glpat-[A-Za-z0-9_-]{20,}|(?<![\w-])xox[abpr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
-    r"|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}|(?<![\w-])GOCSPX-[A-Za-z0-9_-]{20,}"
-    r"|(?<![\w-])ya29\.[A-Za-z0-9_-]{20,}"
-    r"|(?<![\w-])eyJ[A-Za-z0-9_-]{10,}+\.eyJ[A-Za-z0-9_-]{10,}+\.[A-Za-z0-9_-]*+"
+    r"|glpat-[A-Za-z0-9_-]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
+    r"|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}|GOCSPX-[A-Za-z0-9_-]{20,}"
+    r"|ya29\.[A-Za-z0-9_-]{20,}"
+    r"|eyJ[A-Za-z0-9_-]{10,1000}+\.eyJ[A-Za-z0-9_-]{10,8000}+\.[A-Za-z0-9_-]*+"
     r"|(?<![\w-])sk-[A-Za-z0-9_-]{0,12}[0-9][A-Za-z0-9_-]{12,}"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
     r"|(?i:\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{16,}"
@@ -311,8 +311,9 @@ def scrub_pairs(text: str) -> str:
     for m in SECRET_FLAG.finditer(text):  # --password value, "quoted" too
         if secret_key(m.group(1)):
             marks = marks or _Marks(text)
-            if span := _value_span(text, m.end(), marks, m.start()):
+            if span := _value_span(text, m.end(), marks, m.start(), covered):
                 spans.append(span)
+                covered = max(covered, span[1])
     if not spans:
         return text
     out, pos = [], 0
@@ -340,7 +341,7 @@ def scrub(v: object, depth: int = 0) -> object:
             k: "<redacted>" if secret_key(str(k)) else scrub(x, depth + 1)
             for k, x in v.items()
         }
-    if isinstance(v, (list, tuple)):
+    if isinstance(v, (list, tuple, set, frozenset)):
         return [scrub(x, depth + 1) for x in v]
     return v
 

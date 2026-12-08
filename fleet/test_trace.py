@@ -408,6 +408,45 @@ class Readers(unittest.TestCase):
             fleet_trace.scrub(line)
             self.assertLess(_t.perf_counter() - start, 1.0, line[:12])
 
+    def test_a_token_after_any_prefix_and_flag_yaml_stairs_stay_linear(self) -> None:
+        import time as _t
+
+        # token shapes built at run time, so no secret scanner reads the fixture as one
+        jwt = ".".join(
+            ["eyJ" + "hbGciOiJIUzI1NiJ9", "eyJ" + "zdWIiOiIxMjM0NTY3ODkwIn0", "c2ln"]
+        )
+        for pre in (
+            "line1\\n",
+            "state%3D",
+            "x%22",
+            "x_",
+            "\\u0022",
+            "-",
+            "x",
+            "1",
+            "\u00e9",
+            " ",
+        ):
+            for tok in (
+                jwt,
+                "glpat" + "-" + "ABCDEFGHIJKLMNOPQRSTUV",
+                "xox" + "b-1234567890ab",
+            ):
+                self.assertNotIn(
+                    tok[6:16], fleet_trace.scrub(f"output: {pre}{tok} done"), (pre, tok)
+                )
+        self.assertEqual(
+            fleet_trace.scrub({"password=Zq9leak"}), ["password=<redacted>"]
+        )
+        for line in (
+            "eyJa_" * 40000,
+            "eyJ_" * 50000,
+            "".join(" " * i + "--password |\n" for i in range(600)),
+        ):
+            start = _t.perf_counter()
+            fleet_trace.scrub(line)
+            self.assertLess(_t.perf_counter() - start, 1.0, line[:12])
+
     def test_a_generated_sweep_of_secret_pairs_leaks_nothing(self) -> None:
         import itertools
 
