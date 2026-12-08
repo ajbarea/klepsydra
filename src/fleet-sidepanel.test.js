@@ -309,3 +309,15 @@ test("a non-dialog sidepanel supports active(), push vs overlay, dblclick reset,
     h.restore();
   }
 });
+
+test("#809: the drawer's default width keeps chip, title and Done in one row; its minimum stacks them", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const rooms = await readFile(new URL("./fleet/rooms.css", import.meta.url), "utf8");
+  const wall = await readFile(new URL("./fleet/wall.css", import.meta.url), "utf8");
+  const narrow = Number(rooms.match(/@container needs \(max-width: ([\d.]+)px\)/)?.[1]);
+  const pad = Number(wall.match(/--space-8: (\d+)px/)?.[1]);
+  assert.match(rooms, /\.needs-body \{[^}]*padding: var\(--space-6\) var\(--space-8\) 96px;[^}]*container: needs \/ inline-size;/, "the container is the padded body");
+  assert.ok(narrow > 0 && pad > 0, `${narrow} ${pad}`);
+  assert.ok(side.WIDTH.initial - 2 * pad > narrow, `default content ${side.WIDTH.initial - 2 * pad}px stays one row above ${narrow}px`);
+  assert.ok(side.WIDTH.min - 2 * pad <= narrow, `the ${side.WIDTH.min}px minimum stacks`);
+});
