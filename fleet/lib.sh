@@ -667,7 +667,8 @@ deliver_now() { # PANE FILE [any]
     idle_empty "$(screen "$p")" || { echo not-pasted; return; }
   fi
   # fleet schedule's send (#770): from the paste on, a timeout may leave the text typed.
-  t load-buffer -b "fleet-$$" "$file" && { [[ -z ${FLEET_SEND_MARK:-} ]] || : >"$FLEET_SEND_MARK"; } &&
+  # A mark that cannot be written never stops the paste.
+  t load-buffer -b "fleet-$$" "$file" && { [[ -z ${FLEET_SEND_MARK:-} ]] || : 2>/dev/null >"$FLEET_SEND_MARK" || :; } &&
     t paste-buffer -p -d -b "fleet-$$" -t "$p"
   wait_for "$p" 5 holds_input || { echo not-pasted; return; }
   text=$(<"$file")
@@ -2850,7 +2851,8 @@ pane_claude() { # PANE
 # it takes (cron-<its id>, lowercased, other characters as -, cut at 40), and cut,
 # whether Claude Code cut its prompt at 1000 characters ("… [+N chars]"); nothing
 # for another session. Ids that clean up alike get -2, -3... in the order of
-# their raw ids, so no cron of the record replaces another, and the move's note
+# their raw ids, never a name another cron cleans up to (each such name is kept
+# for it first), so no cron of the record replaces another, and the move's note
 # and the import name each the same way whatever order the record lists them in
 # (two crons with one raw id, which Claude Code never writes, keep record order;
 # #770). A self-paced /loop's
@@ -2861,11 +2863,14 @@ orch_crons_of() { # SID [FILE]: fails only when the record is there and does not
   jq -c --arg s "$1" 'select(.session == $s) | [.crons[]? | objects
     | select(.prompt // "" | tostring | startswith("<<autonomous-loop") | not)]
     | to_entries
-    | (reduce (sort_by(.value.id // "" | tostring) | .[]) as $e ({seen: {}, fid: {}};
-        ("cron-" + ($e.value.id // "" | tostring | ascii_downcase | gsub("[^a-z0-9._-]"; "-") | .[0:40] | if . == "" then "x" else . end)) as $b
-        | . as $st
-        | (if $st.seen[$b] then first(range(2; 1000) | "\($b[0:44])-\(.)" | select($st.seen[.] | not)) else $b end) as $fid
-        | .seen[$fid] = true | .fid[$e.key | tostring] = $fid) | .fid) as $fids
+    | map(.base = "cron-" + (.value.id // "" | tostring | ascii_downcase | gsub("[^a-z0-9._-]"; "-") | .[0:40] | if . == "" then "x" else . end))
+    | . as $es
+    # taken: each base held for the first cron (by raw id) that cleans up to it;
+    # the rest take the first base-N no cron cleans up to and none took.
+    | (reduce (sort_by(.value.id // "" | tostring) | .[]) as $e ({taken: ($es | map({(.base): false}) | add // {}), fid: {}};
+        . as $st
+        | (if $st.taken[$e.base] then first(range(2; 1000) | "\($e.base[0:44])-\(.)" | select(. as $c | $st.taken | has($c) | not)) else $e.base end) as $fid
+        | .taken[$fid] = true | .fid[$e.key | tostring] = $fid) | .fid) as $fids
     | .[] | .value + {fid: $fids[.key | tostring], cut: (.value.prompt // "" | tostring | test("… \\[\\+[0-9]+ chars\\]$"))}' "$f" 2>/dev/null
 }
 

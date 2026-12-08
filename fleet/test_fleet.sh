@@ -4648,7 +4648,7 @@ orch_marks() { # PASS...: the mark after each pass, then the give-ups logged
 printf 'sid1\tnow\t1000\n' >"$FLEET_STATE/orchestrator.rotate"
 check "#444 review 8, #770: a release banks its stint, so a hold taken again after an hour starts at once and gives up when the stints add up to an hour" \
   "$(orch_marks 1000:1:none 1300:0:held 5000:1:none 8299:1:none 8300:1:none 8301:1:none)" \
-  "1000|hold|1000|0|0 1000|-|-|0|300 1000|hold|5000|0|300 1000|hold|5000|0|300 1000|gave-up|5000|0|300 1000|gave-up|5000|0|300 gave=1"
+  "1000|hold|1000|0|0 1000|-|-|0|300 1000|hold|5000|0|300 1000|hold|5000|0|300 1000|gave-up|5000|0|3600 1000|gave-up|5000|0|3600 gave=1"
 printf 'sid1\tnow\t1000\n' >"$FLEET_STATE/orchestrator.rotate"
 # #770: his shells start and stop every 100 s, so the hold flips each pass; each
 # stint no longer gets its own hour: 36 stints of 100 s add up to the hour.
@@ -4755,6 +4755,10 @@ check "#770: session crons whose ids clean up alike each keep their own fleet sc
 jq -cn '{session: "x", crons: [{id: "ab", prompt: "two"}, {id: "zz", prompt: "z"}, {id: "Ab", prompt: "one"}]}' >"$FLEET_STATE/orchestrator.crons"
 f1=$(bash -c '. "$1/lib.sh"; orch_crons_of x' _ "$here" | jq -sc 'map([.prompt, .fid]) | sort')
 jq -cn '{session: "x", crons: [{id: "Ab", prompt: "one"}, {id: "ab", prompt: "two"}, {id: "zz", prompt: "z"}]}' >"$FLEET_STATE/orchestrator.crons"
+jq -cn '{session: "x", crons: [{id: "A", prompt: "upper"}, {id: "a", prompt: "lower"}, {id: "a-2", prompt: "own"}]}' >"$work/fid-res.json"
+check "#770 review 4: a suffix never takes a name another cron cleans up to" \
+  "$(bash -c '. "$1/lib.sh"; orch_crons_of x "$2"' _ "$here" "$work/fid-res.json" | jq -sc 'map([.prompt, .fid]) | sort')" \
+  '[["lower","cron-a-3"],["own","cron-a-2"],["upper","cron-a"]]'
 check "#770 review: each cron's fleet schedule id follows its own id, whatever order the record lists them in" \
   "$f1 $(bash -c '. "$1/lib.sh"; orch_crons_of x' _ "$here" | jq -sc 'map([.prompt, .fid]) | sort')" \
   '[["one","cron-ab"],["two","cron-ab-2"],["z","cron-zz"]] [["one","cron-ab"],["two","cron-ab-2"],["z","cron-zz"]]'
@@ -6779,6 +6783,9 @@ state snd '{"above":["idle"],"clear":true,"on_submit":"none"}'; settle
 FLEET_SEND_MARK=$work/snd.mark fsend "$p" "y" >/dev/null
 check "#770 review: FLEET_SEND_MARK is written when a paste begins, not for a send that typed nothing" \
   "$m1 $([[ -e $work/snd.mark ]] && echo marked)" "unmarked marked"
+state snd '{"above":["idle"],"clear":true,"on_submit":"none"}'; settle
+check "#770 review 4: a mark that cannot be written never stops the send" \
+  "$(FLEET_SEND_MARK=$work/no-such-dir/snd.mark fsend "$p" "z")" "sent"
 check "#320: a pane the server does not have, or no text, is refused (2)" \
   "$(fsend %99999 "x"; echo -n "$? "; fsend "$p" "   "; echo -n "$? "; fsend "$p"; echo $?)" "2 2 2"
 check "#325 review 1: a target that is not a pane id (a window) is refused (2)" "$(fsend fleet:1 "x"; echo $?)" "2"

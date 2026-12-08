@@ -1008,7 +1008,9 @@ rotate_give_up() { # PANE SID WHY FAILED [QUIET]
   fi
   [[ -n $M_SID && -n $M_AT ]] || M_WHY=${RP_DUE_WHY:-a rotation was due} M_AT=$NOW
   fails=$((M_FAILS + failed))
-  rotate_mark "$sid" "$M_WHY" "$M_AT" gave-up "$M_HOLD_AT" "$fails" "$M_HELD"
+  local held=$M_HELD
+  [[ $M_HOLD == hold && -n $M_HOLD_AT ]] && (( NOW > 10#$M_HOLD_AT )) && held=$((held + NOW - 10#$M_HOLD_AT))
+  rotate_mark "$sid" "$M_WHY" "$M_AT" gave-up "$M_HOLD_AT" "$fails" "$held"
   if (( ! quiet )) && (( fails <= 2 )) && msg=$(mktemp); then
     printf '%s\n' "Rotation (klepsydra#444) gave up: $why. You stay, and fleet schedule and keepalive send to you again. It is still due ($M_WHY): a later pass moves you at a quiet moment, or run fleet rotate --now once START HERE is current to start it over." >"$msg"
     told=$(inbox_deliver "$p" "$msg" any)
