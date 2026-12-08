@@ -956,11 +956,34 @@ def _transcript_event(d: dict, t: float, sid: str, turns: bool) -> Iterator[dict
 # --- GitHub (only with --gh) -----------------------------------------------------------
 
 
+class GhUnread(Exception):
+    """A gh call that failed; its message is gh's own reason (stderr), already printed."""
+
+
+def gh(args: list[str], what: str, parse: bool = True) -> object:
+    """gh ARGS, its stdout parsed as JSON (or the stripped text). On any failure the reason gh
+    gave (a 404, auth, a rate limit, a timeout) is printed as "WHAT not read: ..." and
+    GhUnread is raised: no call fails silently."""
+    try:
+        out = subprocess.run(
+            ["gh", *args], capture_output=True, text=True, timeout=60, check=True
+        ).stdout
+        return json.loads(out) if parse else out.strip()
+    except subprocess.CalledProcessError as exc:
+        why = (exc.stderr or "").strip() or f"gh exited {exc.returncode}"
+    except subprocess.TimeoutExpired as exc:
+        why = f"gh timed out after {exc.timeout:.0f} s"
+    except (OSError, ValueError) as exc:
+        why = str(exc)
+    why = str(scrub(why.splitlines()[-1] if why else "?"))[:200]
+    print(f"fleet trace: {what} not read: {why}", file=sys.stderr)
+    raise GhUnread(why)
+
+
 def src_github(repo: str, branch: str | None, sha: str | None) -> Iterator[dict]:
     """Every workflow run on a branch or commit, cancelled ones and reruns included: the CI
     watcher logs only the red ones it acts on."""
-    cmd = [
-        "gh",
+    args = [
         "run",
         "list",
         "-R",
@@ -971,35 +994,19 @@ def src_github(repo: str, branch: str | None, sha: str | None) -> Iterator[dict]
         "databaseId,headSha,status,conclusion,createdAt,updatedAt,event,attempt,workflowName,headBranch",
     ]
     if branch:
-        cmd += ["--branch", branch]
-    if sha:
-        try:  # gh run list matches a full SHA only
-            sha = (
-                subprocess.run(
-                    [
-                        "gh",
-                        "api",
-                        f"repos/{GH_OWNER}/{repo}/commits/{sha}",
-                        "--jq",
-                        ".sha",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=60,
-                    check=True,
-                ).stdout.strip()
-                or sha
-            )
-        except (OSError, subprocess.SubprocessError):
-            pass
-        cmd += ["--commit", sha]
+        args += ["--branch", branch]
     try:
-        out = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=60, check=True
-        ).stdout
-        runs = json.loads(out)
-    except (OSError, subprocess.SubprocessError, ValueError) as exc:
-        print(f"fleet trace: GitHub not read for {repo}: {exc}", file=sys.stderr)
+        if sha:  # gh run list matches a full SHA only
+            full = gh(
+                ["api", f"repos/{GH_OWNER}/{repo}/commits/{sha}", "--jq", ".sha"],
+                f"GitHub commit {sha} in {repo}",
+                parse=False,
+            )
+            args += ["--commit", str(full or sha)]
+        runs = gh(args, f"GitHub runs for {repo}")
+    except GhUnread:
+        return
+    if not isinstance(runs, list):
         return
     for r in runs:
         if r.get("conclusion") == "skipped":  # a workflow whose condition did not hold
@@ -1040,42 +1047,28 @@ def src_github(repo: str, branch: str | None, sha: str | None) -> Iterator[dict]
 def src_github_run(repo: str, run: int) -> Iterator[dict]:
     """One run's failed and rerun jobs, attempt by attempt: when each failed job ended, which
     step failed, and when a rerun went green. The watcher sees a run only once it completes."""
-    base = ["gh", "run", "view", str(run), "-R", f"{GH_OWNER}/{repo}", "--json"]
+    base = ["run", "view", str(run), "-R", f"{GH_OWNER}/{repo}", "--json"]
     try:
-        top = json.loads(
-            subprocess.run(
-                base + ["attempt,headSha,headBranch,workflowName"],
-                capture_output=True,
-                text=True,
-                timeout=60,
-                check=True,
-            ).stdout
+        top = gh(
+            base + ["attempt,headSha,headBranch,workflowName,createdAt"],
+            f"GitHub run {run}",
         )
-    except (OSError, subprocess.SubprocessError, ValueError) as exc:
-        print(f"fleet trace: GitHub run {run} not read: {exc}", file=sys.stderr)
+    except GhUnread:
+        return
+    if not isinstance(top, dict):
         return
     prev_end = 0.0
     for attempt in range(1, int(top.get("attempt") or 1) + 1):
         try:
-            jobs = json.loads(
-                subprocess.run(
-                    base + ["jobs", "--attempt", str(attempt)],
-                    capture_output=True,
-                    text=True,
-                    timeout=60,
-                    check=True,
-                ).stdout
-            ).get("jobs", [])
-        except (OSError, subprocess.SubprocessError, ValueError) as exc:
-            # Said, and the run's story stops here: a later attempt read without this one's
-            # end time would be told with the wrong start and the red left out.
-            why = (getattr(exc, "stderr", None) or str(exc)).strip()
-            print(
-                f"fleet trace: GitHub run {run} attempt {attempt} not read: {why}",
-                file=sys.stderr,
+            got = gh(
+                base + ["jobs", "--attempt", str(attempt)],
+                f"GitHub run {run} attempt {attempt}",
             )
+        except GhUnread as exc:
+            # The run's story stops here: a later attempt read without this one's end time
+            # would be told with the wrong start and the red left out.
             yield event(
-                prev_end or time.time(),
+                prev_end or parse_ts(top.get("createdAt")) or time.time(),
                 "github",
                 "ci.attempt.unread",
                 f"attempt {attempt} and later not read from GitHub",
@@ -1084,9 +1077,10 @@ def src_github_run(repo: str, run: int) -> Iterator[dict]:
                 branch=top.get("headBranch"),
                 run=run,
                 unit=f"ci:{run}",
-                reason=why[:200],
+                attrs={"why": str(exc)},
             )
             return
+        jobs = got.get("jobs", []) if isinstance(got, dict) else []
         ids = {
             "repo": repo,
             "branch": top.get("headBranch"),
@@ -1103,20 +1097,17 @@ def src_github_run(repo: str, run: int) -> Iterator[dict]:
             actor = None
             if attempt > 1:
                 try:
-                    actor = subprocess.run(
+                    actor = gh(
                         [
-                            "gh",
                             "api",
                             f"repos/{GH_OWNER}/{repo}/actions/runs/{run}/attempts/{attempt}",
                             "--jq",
                             ".triggering_actor.login",
                         ],
-                        capture_output=True,
-                        text=True,
-                        timeout=60,
-                        check=True,
-                    ).stdout.strip()
-                except (OSError, subprocess.SubprocessError):
+                        f"GitHub run {run} attempt {attempt}'s actor",
+                        parse=False,
+                    )
+                except GhUnread:
                     pass
             yield event(
                 min(starts),
@@ -1469,6 +1460,8 @@ SHIP_RED_WINDOW = 1800.0
 
 
 def incident_key(e: dict, ship_run: dict[int, str] | None = None) -> tuple:
+    if e["event"] == "ci.attempt.unread":
+        return ("unread", e.get("unit"))  # the tool's gap, never the run's cause
     if str(e.get("unit", "")).startswith("ci:"):
         return ("ci", e["unit"])  # one red run, whatever wrote about it
     if ship_run and id(e) in ship_run:
@@ -1806,7 +1799,12 @@ def main(argv: list[str] | None = None) -> int:
                 f"\n{i:>3}. {times}  {e['level']}  {e['src']}  {e['event']}  {who(e)}"
             )
             print(f"     {e['msg']}")
-            cause = g["reason"] or last.get("reason") or e.get("reason")
+            cause = (
+                g["reason"]
+                or last.get("reason")
+                or e.get("reason")
+                or (e.get("attrs") or {}).get("why")
+            )
             if cause and cause != e["msg"]:
                 print(f"     cause: {cause}")
             follow = (

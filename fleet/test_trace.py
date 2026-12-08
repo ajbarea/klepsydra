@@ -439,6 +439,47 @@ class Readers(unittest.TestCase):
         self.assertIn("JOB HOOK REFUSAL", one, "a job's own session joins its view")
         self.assertEqual(events("--run", "4683", "--since", iso(T0 - 60)), [])
 
+    def test_every_github_call_that_fails_says_gh_s_own_reason(self) -> None:
+        bindir = TMP / "bin"
+        bindir.mkdir(exist_ok=True)
+        gh = bindir / "gh"
+        gh.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "a = ' '.join(sys.argv[1:])\n"
+            "if os.environ['GH_FAIL'] in a:\n"
+            "    sys.exit('HTTP 404: Not Found (' + os.environ['GH_FAIL'] + ')')\n"
+            "if 'commits/' in a:\n"
+            "    print('c02dbdc' + '0' * 33)\n"
+            "elif a.startswith('run list'):\n"
+            "    print('[]')\n"
+            "elif '--attempt' in a:\n"
+            "    print(json.dumps({'jobs': []}))\n"
+            "else:\n"
+            "    print(json.dumps({'attempt': 1, 'headBranch': 'main', 'workflowName': 'CI'}))\n"
+        )
+        gh.chmod(0o755)
+        old = os.environ["PATH"]
+        os.environ["PATH"] = f"{bindir}:{old}"
+        try:
+            for point, call in (
+                (
+                    "commits/",
+                    lambda: list(fleet_trace.src_github("k", None, "c02dbdc")),
+                ),
+                ("run list", lambda: list(fleet_trace.src_github("k", "main", None))),
+                ("attempt,headSha", lambda: list(fleet_trace.src_github_run("k", 5))),
+                ("--attempt 1", lambda: list(fleet_trace.src_github_run("k", 5))),
+            ):
+                os.environ["GH_FAIL"] = point
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    call()
+                self.assertIn(f"HTTP 404: Not Found ({point})", err.getvalue(), point)
+        finally:
+            os.environ["PATH"] = old
+            os.environ.pop("GH_FAIL", None)
+
     def test_an_unread_attempt_is_said_and_the_run_stops_there(self) -> None:
         bindir = TMP / "bin"
         bindir.mkdir(exist_ok=True)
@@ -454,7 +495,7 @@ class Readers(unittest.TestCase):
             "    print(json.dumps({'jobs': [{'name': 'j', 'conclusion': 'success',"
             " 'startedAt': '2026-12-02T08:00:00Z', 'completedAt': '2026-12-02T08:05:00Z'}]}))\n"
             "elif a[:2] == ['run', 'view']:\n"
-            "    print(json.dumps({'attempt': 2, 'headSha': 'c02dbdc0000', 'headBranch': 'main',"
+            "    print(json.dumps({'attempt': 2, 'headSha': 'c02dbdc0000', 'headBranch': 'main', 'createdAt': '2026-12-02T07:30:00Z',"
             " 'workflowName': 'CI'}))\n"
             "else:\n"
             "    print('[]')\n"
@@ -467,7 +508,23 @@ class Readers(unittest.TestCase):
         finally:
             os.environ["PATH"] = old
         self.assertEqual([e["event"] for e in ev], ["ci.attempt.unread"])
-        self.assertIn("HTTP 502", ev[0]["reason"])
+        self.assertIn("HTTP 502", ev[0]["attrs"]["why"])
+        self.assertNotIn("reason", ev[0], "the tool's gap is no cause of the red")
+        self.assertEqual(ev[0]["t"], fleet_trace.parse_ts("2026-12-02T07:30:00Z"))
+        red = fleet_trace.event(
+            ev[0]["t"] - 60,
+            "fleet::ci",
+            "ci.red_run",
+            "red run",
+            "WARN",
+            unit="ci:99",
+            reason="failed step: test",
+        )
+        inc = fleet_trace.incidents([red, ev[0]])
+        self.assertEqual(
+            [(g["first"]["event"], g["reason"]) for g in inc],
+            [("ci.red_run", "failed step: test"), ("ci.attempt.unread", None)],
+        )
 
     def test_no_subject_follows_a_units_parent_trace(self) -> None:
         caller, job_tr, lane_tr = "a" * 32, "b" * 32, "c" * 32
