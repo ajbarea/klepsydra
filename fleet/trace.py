@@ -1327,9 +1327,10 @@ class Subject:
                 self.traces.add(
                     e["link_trace"]
                 )  # a worker's launch line names its trace
-            # A session joins only from a line about itself or a unit's own record, never
-            # from a line one session's command wrote about another (a launch line).
-            about_itself = not e.get("caller") or e.get("caller") == e.get("sid")
+            # A session joins only from a line its own session wrote about itself, or from a
+            # unit's own record; a line with no caller (a timer, the watcher, recover, every
+            # older line) says nothing about whose it is, so it adds no session.
+            about_itself = bool(e.get("caller")) and e.get("caller") == e.get("sid")
             unit_record = str(e.get("unit") or "").startswith(
                 ("headless:", "delegate:")
             )

@@ -377,6 +377,42 @@ class Readers(unittest.TestCase):
             worker,
         )
 
+    def test_a_run_or_trace_takes_in_no_session_its_lines_only_name(self) -> None:
+        w = "eeeeeeee-5555-4555-8555-555555555555"
+        run, tr = "a1b2c3d4e5f6", "9c" * 16
+        for caller, joins in ((None, False), (SID_H, False), (w, True)):
+            reset()
+            line = {
+                "ts": iso(T0),
+                "level": "INFO",
+                "target": "fleet::watch",
+                "message": "watched",
+                "run_id": run,
+                "trace_id": tr,
+                "session_id": w,
+            }
+            if caller:
+                line["caller_session"] = caller
+            write_jsonl(
+                STATE / "log" / "fleet.log",
+                [
+                    line,
+                    {
+                        "ts": iso(T0 + 600),
+                        "level": "WARN",
+                        "target": "fleet::done",
+                        "message": "W PRIVATE",
+                        "run_id": "ffffffffffff",
+                        "trace_id": "8d" * 16,
+                        "session_id": w,
+                    },
+                ],
+            )
+            for argv in (("--run", run), ("--run", tr)):
+                msgs = {e["msg"] for e in events(*argv, "--since", iso(T0 - 60))}
+                self.assertIn("watched", msgs, (caller, argv))
+                self.assertEqual("W PRIVATE" in msgs, joins, (caller, argv))
+
     def test_a_unit_is_matched_whole_never_by_a_prefix(self) -> None:
         sid_c = "dddddddd-4444-4444-8444-444444444444"
         for name, tr, sid in (
