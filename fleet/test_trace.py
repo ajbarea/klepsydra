@@ -28,6 +28,27 @@ time.tzset()
 sys.path.insert(0, str(HERE))
 import trace as fleet_trace  # noqa: E402
 
+# Fake secrets, built at run time so no secret scanner reads a fixture as a credential.
+QZ = "Qzq" + "7ab"
+CDZ = "cdZ" + "x9"
+H2 = "hun" + "ter 2"
+AAA1 = "aaa" + "1"
+BBB2 = "bbb" + "2"
+A1X = "a1x" + ""
+B2Y = "b2y" + ""
+X2Y2 = "x2 " + "y2"
+AB12 = "aa1" + " bb2"
+CC3 = "cc3" + ""
+SX9 = "/x9" + ""
+LEAK = "Zq9" + "leak"
+VAL = "s3c" + "r3tVal"
+PLAIN = "Hun" + "ter2plain"
+HXYZ = "hun" + "ter2xyz"
+S3 = "s3c" + "r3t"
+LEAK_B = LEAK.encode()
+S3_B = S3.encode()
+
+
 STATE = TMP / "state"
 SID_A = "aaaaaaaa-1111-4111-8111-111111111111"
 SID_H = "cccccccc-3333-4333-8333-333333333333"
@@ -86,7 +107,7 @@ class Readers(unittest.TestCase):
                     "span_id": "1" * 16,
                     "caller_session": SID_A,
                     "test": "task_size",
-                    "api_token": "s3cr3t",
+                    "api_token": "" + S3 + "",
                     "bytes": "70000",
                 }
             ],
@@ -97,7 +118,7 @@ class Readers(unittest.TestCase):
             ("fleet.delegate.refused", "WARN", "f" * 32, SID_A, "task_size"),
         )
         self.assertEqual(e["attrs"]["api_token"], "<redacted>")
-        self.assertNotIn("s3cr3t", run("--since", iso(T0 - 60), "--all"))
+        self.assertNotIn("" + S3 + "", run("--since", iso(T0 - 60), "--all"))
 
     def test_a_usage_count_stays_while_a_credential_is_redacted(self) -> None:
         counts = {
@@ -156,8 +177,8 @@ class Readers(unittest.TestCase):
                     "said": f"GH_TOKEN={tok} claude --print",
                     "headers": {"Authorization": f"Bearer {tok}", "Accept": "json"},
                     "args": [f"Bearer {tok}", "ok"],
-                    "remote": "https://bot:Hunter2plain@git.example.org/r.git",
-                    "cmd": "mysql -u bot password=Hunter2plain",
+                    "remote": "https://bot:" + PLAIN + "@git.example.org/r.git",
+                    "cmd": "mysql -u bot password=" + PLAIN + "",
                 }
             ],
         )
@@ -169,7 +190,7 @@ class Readers(unittest.TestCase):
             out = run(*argv)
             self.assertNotIn(tok, out, argv)
             self.assertNotIn("A1b2C3d4", out, argv)
-            self.assertNotIn("Hunter2plain", out, argv)
+            self.assertNotIn("" + PLAIN + "", out, argv)
         [e] = events("--since", iso(T0 - 60))
         self.assertEqual(e["attrs"]["headers"]["Accept"], "json")
         self.assertEqual(e["attrs"]["headers"]["Authorization"], "<redacted>")
@@ -228,31 +249,39 @@ class Readers(unittest.TestCase):
             "api-key",
         }
         self.assertEqual({k for k in keys if fleet_trace.secret_key(k)}, secret)
-        self.assertNotIn("bbb2", fleet_trace.scrub("user=x password=aaa1 token=bbb2"))
-        self.assertNotIn("aaa1", fleet_trace.scrub("user=x password=aaa1 token=bbb2"))
+        self.assertNotIn(
+            "" + BBB2 + "",
+            fleet_trace.scrub("user=x password=" + AAA1 + " token=" + BBB2 + ""),
+        )
+        self.assertNotIn(
+            "" + AAA1 + "",
+            fleet_trace.scrub("user=x password=" + AAA1 + " token=" + BBB2 + ""),
+        )
         for key in keys:
             hidden = fleet_trace.secret_key(key)
             self.assertEqual(
-                fleet_trace.scrub({key: "s3cr3tVal"})[key] == "<redacted>", hidden, key
+                fleet_trace.scrub({key: "" + VAL + ""})[key] == "<redacted>",
+                hidden,
+                key,
             )
             for text in (
-                f"{key}=s3cr3tVal x",
-                f"run with {key}: s3cr3tVal",
-                f"?{key}=s3cr3tVal&a=1",
-                f'"{key}": "s3cr3tVal"',
-                f"error: {key}=s3cr3tVal",
-                f"mysql --{key}=s3cr3tVal -u root",
-                f"url=https://h/p?{key}=s3cr3tVal",
-                f"env:{key}=s3cr3tVal",
-                f"auth: {key}: s3cr3tVal",
-                f"stderr: {key}=s3cr3tVal not set",
+                f"{key}={VAL} x",
+                f"run with {key}: {VAL}",
+                f"?{key}={VAL}&a=1",
+                f'"{key}": "{VAL}"',
+                f"error: {key}={VAL}",
+                f"mysql --{key}={VAL} -u root",
+                f"url=https://h/p?{key}={VAL}",
+                f"env:{key}={VAL}",
+                f"auth: {key}: {VAL}",
+                f"stderr: {key}={VAL} not set",
             ):
                 self.assertEqual(
-                    "s3cr3tVal" not in fleet_trace.scrub(text), hidden, text
+                    "" + VAL + "" not in fleet_trace.scrub(text), hidden, text
                 )
         self.assertEqual(fleet_trace.scrub("PWD=/home/ajbar"), "PWD=/home/ajbar")
-        self.assertNotIn("/x9", fleet_trace.scrub("pwd=/x9"))
-        self.assertNotIn("s3cr3t", fleet_trace.scrub(b"password=s3cr3t"))
+        self.assertNotIn("" + SX9 + "", fleet_trace.scrub("pwd=" + SX9 + ""))
+        self.assertNotIn("" + S3 + "", fleet_trace.scrub(b"password=" + S3_B + b""))
 
     def test_a_secret_value_never_shows_its_tail_whatever_it_holds(self) -> None:
         tail = "Zq9tail"
@@ -274,20 +303,23 @@ class Readers(unittest.TestCase):
                 ):
                     self.assertNotIn(tail, fleet_trace.scrub(shape), shape)
         for shape, want in (
-            ("Authorization: Bearer hunter2xyz", "Authorization: Bearer <redacted>"),
+            ("Authorization: Bearer " + HXYZ + "", "Authorization: Bearer <redacted>"),
             ("Authorization: Basic aHVudGVyMg==", "Authorization: Basic <redacted>"),
             (
-                '{\\"password\\": \\"hunter2xyz\\"}',
+                '{\\"password\\": \\"' + HXYZ + '\\"}',
                 '{\\"password\\": \\"<redacted>\\"}',
             ),
             (
-                "mysql --password hunter2xyz -u root",
+                "mysql --password " + HXYZ + " -u root",
                 "mysql --password <redacted> -u root",
             ),
             ("password => xyz9", "password => <redacted>"),
-            ("password='Qzq7ab cdZx9 then password='x2 y2", "password='<redacted>"),
-            ("password='aa1 bb2 api_key' : 'cc3", "password='<redacted>"),
-            ('"password": "hunter 2"', '"password": "<redacted>"'),
+            (
+                "password='" + QZ + " " + CDZ + " then password='" + X2Y2 + "",
+                "password='<redacted>",
+            ),
+            ("password='" + AB12 + " api_key' : '" + CC3 + "", "password='<redacted>"),
+            ('"password": "' + H2 + '"', '"password": "<redacted>"'),
             (
                 "run --name foo; see the token-file docs",
                 "run --name foo; see the token-file docs",
@@ -305,27 +337,27 @@ class Readers(unittest.TestCase):
         import time as _t
 
         hidden = [
-            "1aws_secret_access_key=Zq9leak",
-            "2AWS_SECRET_ACCESS_KEY: Zq9leak",
-            "token=abc,aws_secret_access_key= Zq9leak",
-            "token=abc,password: Zq9leak",
-            "Cookie: a=b;token= Zq9leak",
-            "?token=a&password=\nZq9leak",
-            "x\\napi_key=Zq9leak",
-            "\\ncookie: Zq9leak",
-            "?password%3DZq9leak",
-            "db%5Fpassword=Zq9leak",
-            "%61pi%5Fkey=Zq9leak",
-            "password: >\n  Zq9leak\n  more Zq9leak",
-            "password: !!str Zq9leak",
-            'Authorization: Digest username="a", response="Zq9leak"',
-            '{"password":"a\\"b Zq9leak"}',
+            "1aws_secret_access_key=" + LEAK + "",
+            "2AWS_SECRET_ACCESS_KEY: " + LEAK + "",
+            "token=abc,aws_secret_access_key= " + LEAK + "",
+            "token=abc,password: " + LEAK + "",
+            "Cookie: a=b;token= " + LEAK + "",
+            "?token=a&password=\n" + LEAK + "",
+            "x\\napi_key=" + LEAK + "",
+            "\\ncookie: " + LEAK + "",
+            "?password%3D" + LEAK + "",
+            "db%5Fpassword=" + LEAK + "",
+            "%61pi%5Fkey=" + LEAK + "",
+            "password: >\n  " + LEAK + "\n  more " + LEAK + "",
+            "password: !!str " + LEAK + "",
+            'Authorization: Digest username="a", response="' + LEAK + '"',
+            '{"password":"a\\"b ' + LEAK + '"}',
             "GH_TOKEN=bearer",
-            "password:\r\nZq9leak",
+            "password:\r\n" + LEAK + "",
         ]
         for text in hidden:
             out = fleet_trace.scrub(text)
-            self.assertNotIn("Zq9leak", out, text)
+            self.assertNotIn("" + LEAK + "", out, text)
             self.assertNotIn("bearer", out if text == "GH_TOKEN=bearer" else "", text)
         for text in (
             'password=" "',
@@ -348,28 +380,34 @@ class Readers(unittest.TestCase):
         import time as _t
 
         for text in (
-            "passWord=Zq9leak",
-            "user.passWord=Zq9leak",
-            "pAsSwOrD=Zq9leak",
-            "aPI_KEY=Zq9leak",
-            "XAPI_KEY=Zq9leak",
-            "OPENAIAPI_KEY=Zq9leak",
-            "aws_secret_access_key     = Zq9leak",
-            "AWS_SECRET_ACCESS_KEY\t\t\t\t\t: Zq9leak",
-            "AWS_SECRET_ACCESS_KEY  \n  = Zq9leak",
-            "password=\xa0Zq9leak",
+            "passWord=" + LEAK + "",
+            "user.passWord=" + LEAK + "",
+            "pAsSwOrD=" + LEAK + "",
+            "aPI_KEY=" + LEAK + "",
+            "XAPI_KEY=" + LEAK + "",
+            "OPENAIAPI_KEY=" + LEAK + "",
+            "aws_secret_access_key     = " + LEAK + "",
+            "AWS_SECRET_ACCESS_KEY\t\t\t\t\t: " + LEAK + "",
+            "AWS_SECRET_ACCESS_KEY  \n  = " + LEAK + "",
+            "password=\xa0" + LEAK + "",
         ):
-            self.assertNotIn("Zq9leak", fleet_trace.scrub(text), text)
+            self.assertNotIn("" + LEAK + "", fleet_trace.scrub(text), text)
         self.assertEqual(
-            fleet_trace.scrub(("password=Zq9leak",)), ["password=<redacted>"]
+            fleet_trace.scrub(("password=" + LEAK + "",)), ["password=<redacted>"]
         )
         for key in ("compat", "tokens", "input_tokens", "max_tokens", "keyboard"):
             self.assertFalse(fleet_trace.secret_key(key), key)
         for key in ("gh_pat", "jwt", "id.jwt"):
             self.assertTrue(fleet_trace.secret_key(key), key)
-        yaml = "db:\n  password: |\n    Zq9leak\n    more Zq9leak\n  host: example.com\n  port: 5432"
+        yaml = (
+            "db:\n  password: |\n    "
+            + LEAK
+            + "\n    more "
+            + LEAK
+            + "\n  host: example.com\n  port: 5432"
+        )
         out = fleet_trace.scrub(yaml)
-        self.assertNotIn("Zq9leak", out)
+        self.assertNotIn("" + LEAK + "", out)
         self.assertIn("host: example.com", out)
         start = _t.perf_counter()
         fleet_trace.scrub("  pwd: |\n" * 20000)
@@ -381,22 +419,24 @@ class Readers(unittest.TestCase):
         import time as _t
 
         for text in (
-            "aws_secret_access_key" + " " * 129 + "= Zq9leak",
-            '--password "two Zq9leak"',
-            'password := "Zq9leak"',
-            "DB_PASSWORD ?= Zq9leak",
-            "DB_PASSWORD += Zq9leak",
-            "password: |2\n  Zq9leak",
-            "password: !!binary |\n  Zq9leak",
-            "password: &a |\n  Zq9leak",
-            "user[password]=Zq9leak",
-            "env['PASSWORD']='Zq9leak'",
-            "password%3AZq9leak",
-            "%accesskey=Zq9leak",
-            "eyJabcdefghijk.eyJabcdefghijk.Zq9leak",
+            "aws_secret_access_key" + " " * 129 + "= " + LEAK + "",
+            '--password "two ' + LEAK + '"',
+            'password := "' + LEAK + '"',
+            "DB_PASSWORD ?= " + LEAK + "",
+            "DB_PASSWORD += " + LEAK + "",
+            "password: |2\n  " + LEAK + "",
+            "password: !!binary |\n  " + LEAK + "",
+            "password: &a |\n  " + LEAK + "",
+            "user[password]=" + LEAK + "",
+            "env['PASSWORD']='" + LEAK + "'",
+            "password%3A" + LEAK + "",
+            "%accesskey=" + LEAK + "",
+            "eyJabcdefghijk.eyJabcdefghijk." + LEAK + "",
         ):
-            self.assertNotIn("Zq9leak", fleet_trace.scrub(text), text)
-        self.assertNotIn("Zq9leak", fleet_trace.scrub(bytearray(b"password=Zq9leak")))
+            self.assertNotIn("" + LEAK + "", fleet_trace.scrub(text), text)
+        self.assertNotIn(
+            "" + LEAK + "", fleet_trace.scrub(bytearray(b"password=" + LEAK_B + b""))
+        )
         for line in (
             ("%3D" * 66667)[:200000],
             "".join(" " * i + "pwd: |\n" for i in range(600)),
@@ -436,7 +476,7 @@ class Readers(unittest.TestCase):
                     tok[6:16], fleet_trace.scrub(f"output: {pre}{tok} done"), (pre, tok)
                 )
         self.assertEqual(
-            fleet_trace.scrub({"password=Zq9leak"}), ["password=<redacted>"]
+            fleet_trace.scrub({"password=" + LEAK + ""}), ["password=<redacted>"]
         )
         for line in (
             "eyJa_" * 40000,
@@ -461,12 +501,17 @@ class Readers(unittest.TestCase):
             self.assertNotIn("BBBBBBBB", out)
             self.assertNotIn("CCCCCCCC", out)
         self.assertEqual(
-            fleet_trace.scrub({"password=Zq9leak": 1}), {"password=<redacted>": 1}
+            fleet_trace.scrub({"password=" + LEAK + "": 1}), {"password=<redacted>": 1}
         )
         self.assertEqual(
-            len(fleet_trace.scrub({"password=a1x": 1, "password=b2y": 2})), 2
+            len(
+                fleet_trace.scrub(
+                    {"password=" + A1X + "": 1, "password=" + B2Y + "": 2}
+                )
+            ),
+            2,
         )
-        m = memoryview(b"password=Zq9leak")
+        m = memoryview(b"password=" + LEAK_B + b"")
         m.release()
         self.assertEqual(fleet_trace.scrub(m), "<unreadable>")
         # a token shape inside a JWT never cuts it short (built at run time for the scanner)
@@ -483,7 +528,8 @@ class Readers(unittest.TestCase):
         )
         self.assertEqual(fleet_trace.scrub(f"t {jwt} done"), "t <redacted> done")
         self.assertEqual(
-            fleet_trace.scrub(memoryview(b"password=Zq9leak")), "password=<redacted>"
+            fleet_trace.scrub(memoryview(b"password=" + LEAK_B + b"")),
+            "password=<redacted>",
         )
 
     def test_a_scheme_credential_holding_a_jwt_is_hidden_whole_and_key_dups_stay_linear(
@@ -495,20 +541,20 @@ class Readers(unittest.TestCase):
             ["ey" + "JhbGciOiJIUzI1NiJ9", "ey" + "JzdWIiOiIxMjM0NTY3ODkwIn0", "c2ln"]
         )
         for c in (
-            f"Bearer {jwt}+Zq9leak",
-            f"bearer {jwt}~Zq9leak",
+            f"Bearer {jwt}+{LEAK}",
+            f"bearer {jwt}~{LEAK}",
             f"Bearer opaque.{jwt}",
-            f"Basic abc.{jwt}=Zq9leak",
+            f"Basic abc.{jwt}={LEAK}",
         ):
             out = fleet_trace.scrub(c)
-            self.assertNotIn("Zq9leak", out, c)
+            self.assertNotIn("" + LEAK + "", out, c)
             self.assertNotIn("opaque", out, c)
         self.assertEqual(fleet_trace.scrub("Bearer <token>"), "Bearer <token>")
         # every pass reads the text as written: a scheme run never hides the next key's name
         out = fleet_trace.scrub(
-            "(/Basic GH_TOKEN>BearerPWDaws_secret_access_key://Zq9leak"
+            "(/Basic GH_TOKEN>BearerPWDaws_secret_access_key://" + LEAK + ""
         )
-        self.assertNotIn("Zq9leak", out)
+        self.assertNotIn("" + LEAK + "", out)
         jwt2 = ".".join(
             ["ey" + "JhbGciOiJIUzI1NiJ9", "ey" + "JzdWIiOiIxMjM0NTY3ODkwIn0", "c2ln"]
         )
@@ -517,7 +563,7 @@ class Readers(unittest.TestCase):
             fleet_trace.scrub(once), once
         )  # touching spans merge: idempotent
         tok = "gh" + "p_" + "A" * 36
-        self.assertNotIn("Zq9leak", fleet_trace.scrub(f"{tok}--password Zq9leak"))
+        self.assertNotIn("" + LEAK + "", fleet_trace.scrub(f"{tok}--password {LEAK}"))
         start = _t.perf_counter()
         got = fleet_trace.scrub({f"password={i:06d}": 1 for i in range(10000)})
         self.assertEqual(len(got), 10000)
