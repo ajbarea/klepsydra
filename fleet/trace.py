@@ -181,7 +181,9 @@ def jwt_spans(text: str) -> list[tuple[int, int]]:
 # value is a span of its own and the spans are merged. Every position a value can end at is
 # found once up front, so a line of any length is read in linear time.
 SECRET_SEP = re.compile(r"=>|:=|\?=|\+=|%3[DdAa]|[=:]")
-SECRET_FLAG = re.compile(r"(?<![\w-])--?([A-Za-z_][\w-]{0,63})[ \t]+(?=[^\s-])")
+SECRET_FLAG = re.compile(
+    r"(?:(?<![\w-])--?|(?<=\w)--)([A-Za-z_][\w-]{0,63})[ \t]+(?=[^\s-])"
+)
 AUTH_SCHEMES = {"bearer", "basic", "token", "digest", "negotiate"}
 YAML_BLOCK = re.compile(r"[|>][0-9+-]{0,3}")  # |, >-, |2, >+1
 _KEY_CHARS = frozenset(
@@ -347,15 +349,17 @@ def apply_spans(text: str, spans: list[tuple[int, int]]) -> str:
     """TEXT with each span, merged where they touch, replaced by <redacted>."""
     if not spans:
         return text
-    out, pos = [], 0
+    merged: list[list[int]] = []
     for a, b in sorted(spans):
-        if b <= pos:
-            continue
-        a = max(a, pos)
+        if merged and a <= merged[-1][1]:  # overlapping or touching: one span
+            merged[-1][1] = max(merged[-1][1], b)
+        elif b > a:
+            merged.append([a, b])
+    out, pos = [], 0
+    for a, b in merged:
         out += [text[pos:a], "<redacted>"]
         pos = b
     return "".join(out) + text[pos:]
-
 
 
 def scrub(v: object, depth: int = 0) -> object:

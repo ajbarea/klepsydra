@@ -505,8 +505,19 @@ class Readers(unittest.TestCase):
             self.assertNotIn("opaque", out, c)
         self.assertEqual(fleet_trace.scrub("Bearer <token>"), "Bearer <token>")
         # every pass reads the text as written: a scheme run never hides the next key's name
-        out = fleet_trace.scrub("(/Basic GH_TOKEN>BearerPWDaws_secret_access_key://Zq9leak")
+        out = fleet_trace.scrub(
+            "(/Basic GH_TOKEN>BearerPWDaws_secret_access_key://Zq9leak"
+        )
         self.assertNotIn("Zq9leak", out)
+        jwt2 = ".".join(
+            ["ey" + "JhbGciOiJIUzI1NiJ9", "ey" + "JzdWIiOiIxMjM0NTY3ODkwIn0", "c2ln"]
+        )
+        once = fleet_trace.scrub(f"Authorization: Bearer {jwt2} ok")
+        self.assertEqual(
+            fleet_trace.scrub(once), once
+        )  # touching spans merge: idempotent
+        tok = "gh" + "p_" + "A" * 36
+        self.assertNotIn("Zq9leak", fleet_trace.scrub(f"{tok}--password Zq9leak"))
         start = _t.perf_counter()
         got = fleet_trace.scrub({f"password={i:06d}": 1 for i in range(10000)})
         self.assertEqual(len(got), 10000)
