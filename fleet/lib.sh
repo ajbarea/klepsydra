@@ -712,12 +712,16 @@ REGISTRY=${REGISTRY:-$FLEET_STATE/panes.tsv}
 registered() { awk -F'\t' -v p="$1" '$1 == p { f = 1 } END { exit !f }' "$REGISTRY" 2>/dev/null; }
 reg_field() { awk -F'\t' -v p="$1" -v n="$2" '$1 == p { print $n; exit }' "$REGISTRY" 2>/dev/null; }
 orchestrator() { cat "$FLEET_STATE/orchestrator.pane" 2>/dev/null; }
+# NAME is one of the orchestrator's, any case: heph, the name the hooks take for
+# him, or a face's name, which launch.sh starts as heph (#577, #770).
+orch_name() { case ${1,,} in "$FLEET_ORCH_NAME" | athena | hephaestus) return 0 ;; esac; return 1; } # NAME
 
 # The fleet's own senders (fleet schedule, keepalive) hold for a rotation of
 # the orchestrator on record (#444) while its move waits for quiet:
 # orchestrator.rotate names the session orchestrator.session holds, with HOLD
-# "hold" (its fourth field, which only the resume service writes), taken
-# (HOLD_AT, the fifth) under ROTATE_HOLD_S ago. Each sender decides under .schedule-tick.lock, which a
+# "hold" (its fourth field, which only the resume service writes), while this
+# stint (from HOLD_AT, the fifth) and the rotation's earlier ones (HELD, the
+# seventh) add up to under ROTATE_HOLD_S. Each sender decides under .schedule-tick.lock, which a
 # move holds throughout: their periodic sends never keep his quiet from
 # elapsing (AJ's words, a worker's report or a CI alert still count, each
 # once), and the move finds his pane as it left it. The hold ends when the move
@@ -735,7 +739,7 @@ rotation_hold() {
   [[ -n $sid && $sid == "$osid" && $at =~ ^[0-9]{1,12}$ ]] || return 1
   # A mark dated ahead (a clock stepped back) holds nothing.
   d=$(( ${FLEET_NOW:-$(date +%s)} - 10#$at ))
-  [[ $held =~ ^[0-9]{1,6}$ ]] || held=0
+  [[ $held =~ ^[0-9]{1,12}$ ]] || held=0
   (( d >= -60 && d + 10#$held < ROTATE_HOLD_S ))
 }
 
@@ -2181,7 +2185,10 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
   local account=${5:-} carried=${6:-} box
   box=$(input_text "$(screen "$p")")
   [[ -z $box || ( -n $carried && $box == "$carried" ) ]] || return 1
-  local sid cfg out got
+  local sid cfg out got stamp
+  # STAMP, else the stamp now, before the wait for the lock (#770): read after
+  # a cut-over's wait, it would take in a prompt that reached the pane meanwhile.
+  if (( $# >= 7 )); then stamp=$7; else stamp=$(prompt_stamp "$p"); fi
   # Shared: moves of different panes run side by side; a cut-over takes it alone.
   exec 7>>"$FLEET_STATE/.fresh.lock"
   flock -s 7
@@ -2190,8 +2197,6 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
     flog WARN "fresh session refused: the pane no longer runs its registered session" pane="$p" name="$name" session_id="$sid"
     return 2
   fi
-  local stamp
-  if (( $# >= 7 )); then stamp=$7; else stamp=$(prompt_stamp "$p"); fi
   txt="$FLEET_STATE/fresh-$name-$(date +%Y%m%d-%H%M).src"
   {
     fresh_preamble "$why"

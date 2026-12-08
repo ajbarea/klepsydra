@@ -347,7 +347,10 @@ heph_move() { # PANE TO WHY [NOTE] [STAMP]
   # A tick holds it 340 s at the most (its pane lookup 60, rotation_hold 30, the
   # send 180 and 10 to reap one that timed out, two log lines 30 each). Not had in 360 s, nothing moves: a later
   # pass decides again.
-  local rc tl
+  local rc tl stamp
+  # STAMP, else the stamp now, before the wait (#770): read after it, the stamp
+  # would take in a prompt that reached him meanwhile.
+  if (( $# >= 5 )); then stamp=$5; else stamp=$(prompt_stamp "$1"); fi
   exec {tl}>>"$FLEET_STATE/.schedule-tick.lock"
   if ! flock -w 360 "$tl"; then
     flog WARN "orchestrator move: a send held the tick lock for 360 s; a later pass decides again" pane="$1"
@@ -356,11 +359,11 @@ heph_move() { # PANE TO WHY [NOTE] [STAMP]
   # decided (killable: idle, the box empty or holding NOTE, no prompt since): a
   # send that finished while it waited changed his pane, and the move then waits
   # for a later pass, nothing launched.
-  elif (( $# >= 5 )) && ! killable "$1" "${4:-}" "$5"; then
+  elif ! killable "$1" "${4:-}" "$stamp"; then
     flog INFO "orchestrator move: his pane changed while it waited for the tick lock; a later pass decides again" pane="$1"
     rc=1
   else
-    heph_move_body "$@" {tl}>&-
+    heph_move_body "$1" "$2" "$3" "${4:-}" "$stamp" {tl}>&-
     rc=$?
   fi
   exec {tl}>&-
@@ -369,7 +372,10 @@ heph_move() { # PANE TO WHY [NOTE] [STAMP]
 heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
   local p=$1 to=$2 why=$3 carried=${4:-} box osid txt out new nsid got now_s stamp face="" old_sid
   box=$(input_text "$(screen "$p")")
-  [[ -z $box || ( -n $carried && $box == "$carried" ) ]] || return 1
+  if ! [[ -z $box || ( -n $carried && $box == "$carried" ) ]]; then
+    flog INFO "orchestrator move: his box holds text other than the carried note; a later pass decides again" pane="$p" box_chars="${#box}"
+    return 1
+  fi
   exec 7>>"$FLEET_STATE/.fresh.lock"
   flock -s 7
   # Only Heph himself: a tmux restart reuses pane ids, so a registered agent or
@@ -979,7 +985,7 @@ rotate_read() { # sets M_SID M_WHY M_AT M_HOLD M_HOLD_AT M_FAILS M_HELD from orc
   [[ $M_HOLD_AT =~ ^[0-9]{1,12}$ ]] || M_HOLD_AT=""
   [[ $M_FAILS =~ ^[0-9]{1,3}$ ]] || M_FAILS=0
   M_FAILS=$((10#$M_FAILS))
-  [[ $M_HELD =~ ^[0-9]{1,6}$ ]] || M_HELD=0
+  [[ $M_HELD =~ ^[0-9]{1,12}$ ]] || M_HELD=0
   M_HELD=$((10#$M_HELD))
 }
 
@@ -1002,7 +1008,7 @@ rotate_give_up() { # PANE SID WHY FAILED [QUIET]
   fi
   [[ -n $M_SID && -n $M_AT ]] || M_WHY=${RP_DUE_WHY:-a rotation was due} M_AT=$NOW
   fails=$((M_FAILS + failed))
-  rotate_mark "$sid" "$M_WHY" "$M_AT" gave-up "$M_HOLD_AT" "$fails"
+  rotate_mark "$sid" "$M_WHY" "$M_AT" gave-up "$M_HOLD_AT" "$fails" "$M_HELD"
   if (( ! quiet )) && (( fails <= 2 )) && msg=$(mktemp); then
     printf '%s\n' "Rotation (klepsydra#444) gave up: $why. You stay, and fleet schedule and keepalive send to you again. It is still due ($M_WHY): a later pass moves you at a quiet moment, or run fleet rotate --now once START HERE is current to start it over." >"$msg"
     told=$(inbox_deliver "$p" "$msg" any)
@@ -1376,16 +1382,12 @@ one() { # PANE
     if [[ $carry == *"[Pasted text #"* || $carry == *"[Image #"* ]]; then
       flog WARN "a pasted block cannot be carried to the other account; the pane waits for its reset" pane="$p" text="$carry"
     elif [[ -z $typed || -n $carry ]]; then
-      # Its prompt stamp now, as the move is decided: read after a wait for a
-      # lock, it would take in a prompt that came meanwhile (#770).
-      local lstamp
-      lstamp=$(STAMP_KIND=prompt prompt_stamp "$p")
       if (( orch )); then
-        STAMP_KIND=prompt spawn "$p" limit "$name$US$orch$US$cfg$US$other" heph_move "$p" "$other" "stopped at a usage limit on one account, and moves to the other, which has room" "$carry" "$lstamp"
+        STAMP_KIND=prompt spawn "$p" limit "$name$US$orch$US$cfg$US$other" heph_move "$p" "$other" "stopped at a usage limit on one account, and moves to the other, which has room" "$carry"
         return
       fi
       # No slot on the other account (cap_spawn logs it): the pane waits for its own reset.
-      STAMP_KIND=prompt cap_spawn "$other" "$p" limit "$name$US$orch$US$cfg$US$other" fresh "$p" "$name" "$brief" "stopped at a usage limit on one account, and you continue on the other, which has room" "$other" "$carry" "$lstamp"
+      STAMP_KIND=prompt cap_spawn "$other" "$p" limit "$name$US$orch$US$cfg$US$other" fresh "$p" "$name" "$brief" "stopped at a usage limit on one account, and you continue on the other, which has room" "$other" "$carry"
       return
     fi
   fi
@@ -1419,11 +1421,9 @@ one() { # PANE
     # that no longer runs its registered session (2) is resumed in place instead.
     if [[ -n $reg && -z ${fresh_failed[$p]:-} ]] && idle=$((NOW - $(stopped_at "$p" "$ps"))) && (( idle >= FRESH_AFTER_S )); then
       # The folder the slot is reserved on is the one the launch lands on.
-      local to istamp
+      local to
       to=$(cap_best_account "$NOW" "$name" "$p")
-      # Its stamp as the move is decided, as the limit move's (#770).
-      istamp=$(prompt_stamp "$p")
-      cap_spawn "$to" "$p" idle "$name$US$((idle / 60))$US$to$US" fresh "$p" "$name" "$brief" "" "$to" "" "$istamp"
+      cap_spawn "$to" "$p" idle "$name$US$((idle / 60))$US$to$US" fresh "$p" "$name" "$brief" "" "$to"
       return
     fi
     # The worker cap (#693): a parked worker resumes only into a free slot, and

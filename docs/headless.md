@@ -58,8 +58,8 @@ fleet headless --status
 - **NAME** is used once. The job gets the worktree
   `<repo>/.claude/worktrees/headless-NAME` on a new branch `headless-NAME`,
   made from the repo's default branch. The orchestrator's names (`heph`,
-  `athena`, `hephaestus`, any case) are refused: the hooks would take the job
-  for him.
+  `athena`, `hephaestus`, any case) are refused: the hooks take a session
+  named heph for him, and a face's name starts him.
 - **BRIEF** is a file, or `-` for stdin. Its text is the whole prompt, so
   write it as a full brief (`fleet brief` adds the shared rules).
 - **`--budget`** is the hard cap in dollars: default 10, at most 50

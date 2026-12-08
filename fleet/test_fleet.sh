@@ -4648,13 +4648,13 @@ orch_marks() { # PASS...: the mark after each pass, then the give-ups logged
 printf 'sid1\tnow\t1000\n' >"$FLEET_STATE/orchestrator.rotate"
 check "#444 review 8, #770: a release banks its stint, so a hold taken again after an hour starts at once and gives up when the stints add up to an hour" \
   "$(orch_marks 1000:1:none 1300:0:held 5000:1:none 8299:1:none 8300:1:none 8301:1:none)" \
-  "1000|hold|1000|0|0 1000|-|-|0|300 1000|hold|5000|0|300 1000|hold|5000|0|300 1000|gave-up|5000|0|0 1000|gave-up|5000|0|0 gave=1"
+  "1000|hold|1000|0|0 1000|-|-|0|300 1000|hold|5000|0|300 1000|hold|5000|0|300 1000|gave-up|5000|0|300 1000|gave-up|5000|0|300 gave=1"
 printf 'sid1\tnow\t1000\n' >"$FLEET_STATE/orchestrator.rotate"
 # #770: his shells start and stop every 100 s, so the hold flips each pass; each
 # stint no longer gets its own hour: 36 stints of 100 s add up to the hour.
 flips=(); for ((i = 0; i <= 72; i++)); do (( i % 2 )) && flips+=("$((1000 + i * 100)):0:held") || flips+=("$((1000 + i * 100)):1:none"); done
 check "#770: a hold that flips every 100 s gives up once its stints add up to an hour, not never" \
-  "$(orch_marks "${flips[@]}" | awk '{ print $(NF - 2), $(NF - 1), $NF }')" "1000|-|-|0|3600 1000|gave-up|-|0|0 gave=1"
+  "$(orch_marks "${flips[@]}" | awk '{ print $(NF - 2), $(NF - 1), $NF }')" "1000|-|-|0|3600 1000|gave-up|-|0|3600 gave=1"
 
 # A fleet schedule send under way when a move starts: the move waits for it, then decides again.
 h=$(rot_fresh rotlock); settle
