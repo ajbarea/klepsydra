@@ -1,15 +1,18 @@
 # IMPL: klepsydra main
 
-## Landed 12-08: #770 rotation follow-ups (PR #805)
-- fleet schedule: a send runs in its own session; on timeout the group is killed. Past
-  deliver_now's `FLEET_SEND_MARK` (written once tmux has the text) it is `timeout`, not resent;
-  before it `timeout-unpasted`, held and resent.
-- `orch_crons_of`: fids reserve every clean base first, then `-2`, `-3`... by raw-id order.
-- `heph_move` and `fresh` read their stamp before any lock wait; heph_move re-checks with `killable`.
-- Hooks take exactly `heph`; `fleet headless` refuses `orch_name` names; a face's name sets the voice.
-- Rotation mark field 7 HELD: stints add up to `ROTATE_HOLD_S` in all (service and `rotation_hold`);
-  a compaction keeps a standing mark for the session. Follow-up: #803 (keepalive send timeout).
-- Verify: `python3 -I fleet/test_schedule.py`; shards resume, brief, accounts, launch; hooks suites.
+## Branch feat/fleet-trace (#702, fixes #627): `fleet trace`, resumed 12-07
+- fleet/trace.py (stdlib, read-only) merges every fleet log into one timeline for a session,
+  name, PR, run id, unit or commit; `--failures` folds repeats into one incident per cause.
+  Writers carry the joins: TRACEPARENT per unit of work (lib.sh), flog stamps trace/span/
+  parent span and caller_session; launch.sh drops TRACEPARENT/FLEET_RUN_ID before the
+  launcher (#627); delegate refusals log their test and inputs; headless job trace ids.
+- 12-07: rebased on main 422bdfd; secret keys narrowed (token counts stay, credentials hide);
+  local shorthand times (`12-01 19:00`), word-cut event names, bisected keryx causes; a
+  delegate refusal says itself once on stderr. test_trace 32 OK, test-delegate 190/0,
+  test-headless 187/0, shellcheck OK.
+- Next: PR, elenchus (code-review medium + fresh Opus reader) until clean, merge,
+  `fleet install`. Verify: `python3 -I fleet/test_trace.py`; `make test-delegate`;
+  live `fleet trace --failures --since '12-01 19:00' --until '12-02 07:00'`.
 
 ## Landed 12-07: #783 Heph's backdrop keyed once (PR #800)
 - key.py keys the grey backdrop once from all 62 frames (continuous matte; exits 1 when a
