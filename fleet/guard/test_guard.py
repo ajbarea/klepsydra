@@ -776,6 +776,10 @@ REFUSED += [
     ("eval 'c\\d -'; echo x > fleet/x", "ajsoftworks/other", "protected"),
     ("builtin eval 'cd -'; echo x > fleet/x", "ajsoftworks/other", "protected"),
     ("command eval 'cd -'; echo x > fleet/x", "ajsoftworks/other", "protected"),
+    # The walk's own refusal: cd - before any cd returns to a folder an earlier call left,
+    # refused even when the write after it names an absolute path anywhere.
+    ("cd -; echo x > /tmp/guard-cd-back.txt", "ajsoftworks/other", "protected"),
+    ("popd; echo x > /tmp/guard-cd-back.txt", "ajsoftworks/other", "protected"),
     ("D=~/ajsoftworks/klepsydra; OLDPWD=$D; cd \"$OLDPWD\"; echo x > fleet/x", "ajsoftworks/other", "protected"),
     ("cd ~/ajsoftworks/other/..; OLDPWD=~/ajsoftworks/klepsydra; cd -; echo x > fleet/x", "ajsoftworks/other", "protected"),  # OLDPWD set: its value too
     # #787 review 4: a variable the command sets loses its built-in meaning.
