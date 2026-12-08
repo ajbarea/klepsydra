@@ -140,6 +140,8 @@ body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
   body[data-layout="E"] .ny-item.is-focused .ny-main { display: contents; }
   body[data-layout="E"] .ny-item.is-focused .ny-title { grid-area: 1 / 2; }
   body[data-layout="E"] .ny-item.is-focused .ny-main > :not(.ny-title) { grid-column: 1 / -1; }
+  /* With no chip, the text starts at the row's edge, where the chips start. */
+  body[data-layout="E"] .ny-item:has(> .ny-lead:empty) :is(.ny-main, .ny-main > .ny-title) { grid-column: 1 / 3; }
   /* A narrow panel: the chip and Done share the top line and the text takes the row's width under them. */
   @container needs (max-width: 399.98px) {
     body[data-layout="E"] .ny-item { grid-template-columns: minmax(0, 1fr) auto; }
