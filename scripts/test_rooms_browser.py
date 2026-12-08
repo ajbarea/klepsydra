@@ -241,6 +241,8 @@ def checks(run, browser, port, needs, shots):
                 flow_e_expansion(run, browser, port, needs)
             if layout == "E" and width <= 640:
                 flow_e_expansion_phone(run, browser, port, needs, width, height)
+            if layout == "E":
+                flow_e_wrap(run, browser, port, needs, width, height)
             run.check(page.errors == [], f"{tag}: no page error", page.errors)
             page.close()
     return blocks
@@ -738,7 +740,7 @@ def flow_e_expansion(run, browser, port, needs):
             transition: getComputedStyle(row).transitionDuration,
             animation: getComputedStyle(row).animationDuration,
             reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
-            textShare: row.querySelector('.ny-main').getBoundingClientRect().width / row.getBoundingClientRect().width,
+            textShare: row.querySelector('.ny-detail').getBoundingClientRect().width / row.getBoundingClientRect().width,
           };
         }""",
         key,
@@ -821,19 +823,95 @@ def flow_e_expansion_phone(run, browser, port, needs, width, height):
           const others = [...document.querySelectorAll('#needs-room .ny-item:not(.is-focused) .ny-title')];
           return {
             wraps: getComputedStyle(row.querySelector('.ny-title')).whiteSpace !== 'nowrap',
-            othersClip: others.length > 0 && others.every((t) => getComputedStyle(t).whiteSpace === 'nowrap'),
+            othersWrap: others.length > 0 && others.every((t) => getComputedStyle(t).whiteSpace !== 'nowrap'),
             doneIn: done.width > 0 && done.left >= 0 && done.right <= innerWidth,
             scroll: document.documentElement.scrollWidth - innerWidth,
           };
         }"""
     )
     run.check(
-        item.locator(".ny-detail").is_visible() and got["wraps"] and got["othersClip"]
+        item.locator(".ny-detail").is_visible() and got["wraps"] and got["othersWrap"]
         and got["doneIn"] and got["scroll"] <= 0,
-        f"E {width}: the expanded row wraps its whole title and keeps Done on screen, with no sideways scroll",
+        f"E {width}: every title wraps, open or not, and Done stays on screen, with no sideways scroll",
         got,
     )
     page.close()
+
+
+# Long titles as the real file writes them (#809): a dated one, and an undated one with an unbroken token and a link.
+LONG = (
+    "- 📋 **Tue 12-15 1:30 PM: CISC-820 Project 4 -- Out-of-Class Presentation: rehearse the whole talk twice and send the slides on.**\n"
+    "- 📋 **CI techne: bench failed on fix/phylax-fork-guard: make bench-compare against "
+    "bench/klepsydra-fleet-drawer-row-wrap-regression-0123456789abcdef0123456789abcdef** [run](https://example.com/run/1)\n"
+)
+
+ROW_GEOMETRY = """(key) => {
+  const rows = [...document.querySelectorAll('#needs-room .ny-item')].filter((r) => r.checkVisibility());
+  const box = (e) => { if (!e || !e.checkVisibility()) return null; const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, mid: (r.top + r.bottom) / 2 }; };
+  // Places inside the row, so a scroll of the panel does not read as a move.
+  const within = (e, row) => { const b = box(e); if (!b) return null; const r = row.getBoundingClientRect(); return { top: b.top - r.top, left: b.left - r.left }; };
+  return rows.map((row) => {
+    const t = row.querySelector('.ny-title');
+    const cs = getComputedStyle(t);
+    const line = parseFloat(cs.lineHeight);
+    const r = row.getBoundingClientRect();
+    const spill = [...row.querySelectorAll('*')].filter((e) => e.checkVisibility() && e.getBoundingClientRect().width > 0)
+      .filter((e) => e.getBoundingClientRect().right > r.right + 0.5 || e.getBoundingClientRect().left < r.left - 0.5).map((e) => e.className);
+    return {
+      key: row.dataset.key, open: row.classList.contains('is-focused'),
+      nowrap: cs.whiteSpace === 'nowrap' || cs.textOverflow === 'ellipsis',
+      clipped: t.scrollWidth > t.clientWidth + 1,
+      lines: Math.round(t.getBoundingClientRect().height / line),
+      firstLine: { top: t.getBoundingClientRect().top, mid: t.getBoundingClientRect().top + line / 2 },
+      title: box(t), chip: box(row.querySelector('.ny-due')), done: box(row.querySelector('.ny-done')),
+      at: { title: within(t, row), chip: within(row.querySelector('.ny-due'), row), done: within(row.querySelector('.ny-done'), row) },
+      spill,
+    };
+  });
+}"""
+
+
+def flow_e_wrap(run, browser, port, needs, width, height):
+    """#809: Amber Door's titles wrap in full, long tokens break, and the chip and Done hold the first line."""
+    long_needs = needs.replace("## Coming up\n\n", "## Coming up\n\n" + LONG, 1)
+    cases = [("docked", {}), ("narrow", {"needs": 320})] if width > 640 else [("phone", {})]
+    for name, panel_widths in cases:
+        tag = f"E {width} {name}"
+        page = open_wall(browser, port, "E", width, height, long_needs, panel_widths=panel_widths)
+        if width > 640:
+            page.click("#needs-pill")
+        else:
+            page.click("#phone-tabs [data-view=needs]")
+        page.wait_for_timeout(200)
+        rows = page.evaluate(ROW_GEOMETRY)
+        run.check(rows and not any(r["nowrap"] or r["clipped"] for r in rows), f"{tag}: no title is clipped or cut to one line", [r["key"][:40] for r in rows if r["nowrap"] or r["clipped"]])
+        run.check(not any(r["spill"] for r in rows), f"{tag}: nothing in a row runs past its edge, the unbroken token included", [r["spill"] for r in rows if r["spill"]])
+        long_rows = [r for r in rows if "Out-of-Class" in r["key"] or "bench-compare" in r["key"]]
+        run.check(len(long_rows) == 2 and all(r["lines"] >= 2 for r in long_rows), f"{tag}: the long titles run to more lines", [r["lines"] for r in long_rows])
+        if name == "docked":
+            # Done and the chip sit on the title's first line, however many lines follow.
+            off = [r["key"][:30] for r in rows if abs(r["done"]["mid"] - r["firstLine"]["mid"]) > 5 or (r["chip"] and abs(r["chip"]["mid"] - r["firstLine"]["mid"]) > 5)]
+            run.check(not off, f"{tag}: the chip and Done sit on the first line of every title", off)
+        if name == "narrow":
+            dated = [r for r in rows if r["chip"]]
+            off = [r["key"][:30] for r in dated if not (abs(r["chip"]["mid"] - r["done"]["mid"]) < 5 and r["title"]["top"] >= r["done"]["bottom"] - 1)]
+            run.check(dated and not off, f"{tag}: a dated row puts its chip and Done on one top line, the title under them", off)
+            bare = [r for r in rows if not r["chip"]]
+            off = [r["key"][:30] for r in bare if abs(r["done"]["mid"] - r["firstLine"]["mid"]) > 5]
+            run.check(bare and not off, f"{tag}: an undated row keeps Done on its title's first line", off)
+        if width > 640:
+            # Opening a row leaves its chip and Done where they were; the detail takes the row's width.
+            for words in ("bench-compare", "Out-of-Class"):
+                item = page.locator("#needs-room .ny-item").filter(has_text=words).first
+                key = item.get_attribute("data-key")
+                before = next(r for r in page.evaluate(ROW_GEOMETRY) if r["key"] == key)
+                item.locator(".ny-title-toggle").click()
+                page.wait_for_timeout(100)
+                after = next(r for r in page.evaluate(ROW_GEOMETRY) if r["key"] == key)
+                moved = [k for k in ("done", "chip", "title") if before["at"][k] and (abs(before["at"][k]["top"] - after["at"][k]["top"]) > 0.5 or abs(before["at"][k]["left"] - after["at"][k]["left"]) > 0.5)]
+                run.check(after["open"] and not moved and not after["spill"], f"{tag}: opening the {words} row keeps its chip, title and Done in place", [moved, after["spill"]])
+        run.check(not state(page)["hscroll"] and page.errors == [], f"{tag}: no sideways scroll and no page error", page.errors)
+        page.close()
 
 
 def capture_amber_shots(browser, port, needs, out_dir):

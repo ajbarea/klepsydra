@@ -62,7 +62,7 @@ body:not([data-layout="E"]) .needs-full { display: none; }
 .ny-face { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 2px var(--tone-needs); }
 .ny-main { min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); }
 .ny-title { font: 650 15.5px/1.35 var(--display); color: var(--text); overflow-wrap: anywhere; }
-.ny-title-toggle { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ny-title-toggle { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; white-space: inherit; cursor: pointer; display: block; }
 .ny-title-toggle:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px; }
 .ny-task { font-weight: 500; color: var(--text-dim); }
 .ny-detail, .ny-more { color: var(--text-dim); font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
@@ -122,17 +122,36 @@ body[data-layout="E"] .needs-room[data-snap="shut"] .needs-body { visibility: hi
 body[data-layout="E"] .needs-body {
   height: 100%; overflow-y: auto; overscroll-behavior: contain;
   padding: var(--space-6) var(--space-8) 96px;
+  container: needs / inline-size;
 }
 body[data-layout="E"] .ny-head { align-items: center; }
 body[data-layout="E"] .ny-row { grid-template-columns: auto minmax(0, 1fr) auto; padding-block: var(--space-3); align-items: center; }
-body[data-layout="E"] .ny-item :is(.ny-detail, .ny-more, .ny-links, .ny-copy) { display: none; }
-body[data-layout="E"] .ny-item.is-focused :is(.ny-detail, .ny-more, .ny-links, .ny-copy) { display: revert; }
+body[data-layout="E"] .ny-item :is(.ny-detail, .ny-more, .ny-links) { display: none; }
+body[data-layout="E"] .ny-item.is-focused :is(.ny-detail, .ny-more, .ny-links) { display: revert; }
 body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
-body[data-layout="E"] .ny-item:not(.is-focused) .ny-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* An open row stacks its chip, text and buttons, so the text takes the row's whole width. */
-body[data-layout="E"] .ny-item.is-focused { grid-template-columns: minmax(0, 1fr); align-items: start; }
-body[data-layout="E"] .ny-item.is-focused .ny-lead:empty { display: none; }
-body[data-layout="E"] .ny-item.is-focused .ny-acts { justify-content: flex-start; }
+/* An item's title wraps in full; its chip and Done hold their columns on the title's first line (#809).
+   Opened, its detail, lines and links run the row's whole width under that line. The phone keeps one column. */
+@media (min-width: 641px) {
+  body[data-layout="E"] .ny-item { align-items: baseline; }
+  body[data-layout="E"] .ny-item .ny-lead { grid-area: 1 / 1; }
+  body[data-layout="E"] .ny-item .ny-lead:empty { display: none; }
+  body[data-layout="E"] .ny-item .ny-main { grid-area: 1 / 2; }
+  body[data-layout="E"] .ny-item .ny-acts { grid-area: 1 / 3; }
+  body[data-layout="E"] .ny-item.is-focused .ny-main { display: contents; }
+  body[data-layout="E"] .ny-item.is-focused .ny-title { grid-area: 1 / 2; }
+  body[data-layout="E"] .ny-item.is-focused .ny-main > :not(.ny-title) { grid-column: 1 / -1; }
+  /* A narrow panel: the chip and Done share the top line and the text takes the row's width under them. */
+  @container needs (max-width: 399.98px) {
+    body[data-layout="E"] .ny-item { grid-template-columns: minmax(0, 1fr) auto; }
+    body[data-layout="E"] .ny-item .ny-acts { grid-area: 1 / 2; }
+    body[data-layout="E"] .ny-item :is(.ny-main, .ny-main > .ny-title) { grid-area: auto / 1 / auto / -1; }
+    body[data-layout="E"] .ny-item:has(> .ny-lead:empty) :is(.ny-main, .ny-main > .ny-title) { grid-area: 1 / 1; }
+    /* A blocked agent: its face and words on top, Answer and Show card under the words. */
+    body[data-layout="E"] .ny-blocked { grid-template-columns: auto minmax(0, 1fr); }
+    body[data-layout="E"] .ny-blocked .ny-acts { grid-column: 2; justify-content: flex-start; }
+    body[data-layout="E"] .ny-blocked .ny-said { text-align: left; }
+  }
+}
 
 /* The wall's status lanes. */
 .wall > .lane-head {
