@@ -2636,6 +2636,21 @@ check "the records follow him: pane, session and folder" \
 check "the old pane exits" "$(events heph)" "SUBMIT /exit"
 check "logged as the orchestrator's move" "$(jq -r 'select(.message == "moved to the other account at a limit") | [.orchestrator, .from, .to] | join(" ")' "$FLEET_LOG")" "1 $work/cfg-a $work/cfg-b"
 t kill-window -t "$h" 2>/dev/null
+# #770: the limit move's prompt stamp is taken as the move is decided, so a phone
+# prompt that reaches him while the move waits for the tick lock keeps him.
+: >"$FLEET_LOG"; : >"$work/moved"; rm -f "$FLEET_STATE/orchestrator.config" "$FLEET_STATE/orchestrator.session" "$FLEET_STATE/resume-state"
+h=$(pane hlock "{\"above\":[\"⏺ ok\",\"$LIMIT\"]}"); settle
+printf '%s\n' "$h" >"$FLEET_STATE/orchestrator.pane"
+jq -cn --arg p "$h" --argjson at "$((noon - 600))" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, prompt: {at: $at}}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
+( exec 8>>"$FLEET_STATE/.schedule-tick.lock"; flock 8; : >"$work/hl-held"; sleep 3
+  jq -c --argjson at "$((noon + 1))" '.prompt.at = $at' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/hl.json" && mv -- "$work/hl.json" "$KLEPSYDRA_DIR/fleet/$SID.json" ) &
+lockp=$!
+for _ in $(seq 50); do [[ -e $work/hl-held ]] && break; sleep 0.1; done
+hmove "$noon"
+wait "$lockp" 2>/dev/null; rm -f -- "$work/hl-held"
+check "#770: a prompt that reaches Heph while his limit move waits for the tick lock keeps him: nothing launched" \
+  "$(wc -c <"$work/moved") $(logged 'his pane changed while it waited for the tick lock')" "0 $h "
+t kill-window -t "$h" 2>/dev/null; rm -f -- "$KLEPSYDRA_DIR/fleet/$SID.json"
 
 # #216: the new Heph opens behind, and comes forward once the old one has gone.
 cat >"$work/launch-hfwd.sh" <<EOF
@@ -4597,9 +4612,15 @@ orch_marks() { # PASS...: the mark after each pass, then the give-ups logged
   rm -f -- "$FLEET_STATE/orchestrator.rotate" "$FLEET_STATE/gave"
 }
 printf 'sid1\tnow\t1000\n' >"$FLEET_STATE/orchestrator.rotate"
-check "#444 review 8: a hold released by other work for over an hour starts a new stint when it waits again (no give-up at once)" \
-  "$(orch_marks 1000:1:none 1300:0:held 5000:1:none 8599:1:none 8600:1:none)" \
-  "1000|hold|1000|0 1000|-|-|0 1000|hold|5000|0 1000|hold|5000|0 1000|gave-up|5000|0 gave=1"
+check "#444 review 8, #770: a release banks its stint, so a hold taken again after an hour starts at once and gives up when the stints add up to an hour" \
+  "$(orch_marks 1000:1:none 1300:0:held 5000:1:none 8299:1:none 8300:1:none 8301:1:none)" \
+  "1000|hold|1000|0|0 1000|-|-|0|300 1000|hold|5000|0|300 1000|hold|5000|0|300 1000|gave-up|5000|0|0 1000|gave-up|5000|0|0 gave=1"
+printf 'sid1\tnow\t1000\n' >"$FLEET_STATE/orchestrator.rotate"
+# #770: his shells start and stop every 100 s, so the hold flips each pass; each
+# stint no longer gets its own hour: 36 stints of 100 s add up to the hour.
+flips=(); for ((i = 0; i <= 72; i++)); do (( i % 2 )) && flips+=("$((1000 + i * 100)):0:held") || flips+=("$((1000 + i * 100)):1:none"); done
+check "#770: a hold that flips every 100 s gives up once its stints add up to an hour, not never" \
+  "$(orch_marks "${flips[@]}" | awk '{ print $(NF - 2), $(NF - 1), $NF }')" "1000|-|-|0|3600 1000|gave-up|-|0|0 gave=1"
 
 # A fleet schedule send under way when a move starts: the move waits for it, then decides again.
 h=$(rot_fresh rotlock); settle
@@ -4834,6 +4855,7 @@ check "#582: the hook gives the orchestrator on record the state, stale sections
 check "#582: and a session launched as the orchestrator, not yet on record" \
   "$(hook_ss aaaaaaaa-0000-4000-8000-0000000005a3 heph | jq -r '.hookSpecificOutput.hookEventName')" "SessionStart"
 check "#582: a worker's session start gets nothing" "$(hook_ss aaaaaaaa-0000-4000-8000-0000000005a4 kv-larger | wc -c)" "0"
+check "#770: nor does a headless job named after a face (launch.sh starts a face's name as heph)" "$(hook_ss aaaaaaaa-0000-4000-8000-0000000005a5 athena | wc -c)" "0"
 hook_nested() { # AGENT: the hook run under a fake /proc where a claude -p runs under the orchestrator's claude
   ( fp=$work/fakeproc me=$BASHPID
     for row in "$me bash 9001" "9001 claude 9002" "9002 bash 9003" "9003 claude 1"; do

@@ -1590,9 +1590,10 @@ main() {
   (( is_nested )) && tmux_socket="" tmux_pane=""
   # Who the session is in the fleet (#172): the agent name launch.sh starts it
   # with, and whether it is Heph, whom only Heph's face is ever given. Started
-  # as "heph" (a move, a recovery) or a face's name it is, as is the session
-  # on record in orchestrator.session whatever its name; started as any other
-  # agent it is not. Otherwise a /clear in the orchestrator's pane; a tmux restart reuses pane ids, so the
+  # as "heph" (a move, a recovery; launch.sh starts a face's name as heph,
+  # wearing that face, #577) it is, as is the session on record in
+  # orchestrator.session whatever its name; started as any other agent (a
+  # headless job named athena too, #770) it is not. Otherwise a /clear in the orchestrator's pane; a tmux restart reuses pane ids, so the
   # pane alone says so only while no session is on record.
   local agent=${KLEPSYDRA_AGENT:-} orchestrator=false orch_pane="" orch_sid="" orch_name=""
   local orch_state=${FLEET_STATE:-${HOME:-}/.local/state/fleet-orchestrator}
@@ -1606,14 +1607,11 @@ main() {
   # A launch names the face it asked free_face for (face_now): on a tie it wins.
   case ${KERYX_VOICE:-} in "$HEPH_VOICE" | "$ATHENA_VOICE") orch_face=$KERYX_VOICE ;; esac
   [[ $agent =~ ^[A-Za-z0-9._-]{1,64}$ ]] || agent=""
-  # A face's name launches the orchestrator wearing that face (#577).
-  local orch_named=""
-  case ${agent,,} in athena) orch_named=$ATHENA_VOICE ;; hephaestus) orch_named=$HEPH_VOICE ;; esac
   { read -r orch_sid <"$orch_state/orchestrator.session"; } 2>/dev/null
   { read -r orch_pane <"$orch_state/orchestrator.pane"; } 2>/dev/null
   if (( is_nested )); then
     orchestrator=false
-  elif [[ $agent == heph || -n $orch_named ]]; then
+  elif [[ $agent == heph ]]; then
     orchestrator=true
   elif [[ -n $orch_sid && $orch_sid == "$session" ]]; then
     # On record as the orchestrator: that wins over a worker's launch name (#577).
@@ -1674,10 +1672,8 @@ main() {
     local clear_pane=""
     [[ $event == SessionStart && $source == clear && -z $cleared_face ]] && clear_pane=$tmux_pane
     local succeeds=""
-    [[ ($agent == heph || -n $orch_named) && ${KLEPSYDRA_SUCCEEDS:-} =~ ^[0-9a-f-]{36}$ ]] && succeeds=$KLEPSYDRA_SUCCEEDS
-    if [[ -n $orch_named && -z $cleared_face ]]; then
-      orch_face=$orch_named
-    elif [[ $agent == heph && -z $cleared_face && ( ${KERYX_VOICE:-} == "$HEPH_VOICE" || ${KERYX_VOICE:-} == "$ATHENA_VOICE" ) ]]; then
+    [[ $agent == heph && ${KLEPSYDRA_SUCCEEDS:-} =~ ^[0-9a-f-]{36}$ ]] && succeeds=$KLEPSYDRA_SUCCEEDS
+    if [[ $agent == heph && -z $cleared_face && ( ${KERYX_VOICE:-} == "$HEPH_VOICE" || ${KERYX_VOICE:-} == "$ATHENA_VOICE" ) ]]; then
       orch_face=$KERYX_VOICE
     else
       orch_face=$(free_face "$fleet" "$session" "$cleared_face" "$orch_face" "$clear_pane" "$succeeds")

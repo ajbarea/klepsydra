@@ -2184,13 +2184,14 @@ check "#417 review: with Athena's card shown, a new Heph would wear Hephaestus" 
 rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KLEPSYDRA_AGENT=heph KERYX_VOICE=bf_emma
 check "#417 review: launched with Athena's voice, Heph wears Athena" "$(jq -r .orchestrator_face "$hfile")" "bf_emma"
 rm -f "$hfile" "$dir/fleet/$A.json"
-# #577: the handover launches the other face by her name; Hephaestus's card is still shown.
+# #577: the handover launches the other face by her name, which launch.sh starts as
+# heph in her voice; Hephaestus's card is still shown.
 printf '%s\n' "{\"v\":1,\"session_id\":\"$A\",\"orchestrator\":true,\"orchestrator_face\":\"am_michael\",\"ended\":{\"at\":1},\"last_active\":5}" >"$dir/fleet/$A.json"
-rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KLEPSYDRA_AGENT=athena KLEPSYDRA_WORKER=1
-check "#577: a session launched as athena is the orchestrator wearing Athena, never a worker face" \
+rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KLEPSYDRA_AGENT=heph KERYX_VOICE=bf_emma
+check "#577: launched as athena (heph in her voice), he is the orchestrator wearing Athena" \
   "$(jq -c '[.orchestrator, .orchestrator_face]' "$hfile")" '[true,"bf_emma"]'
-rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KLEPSYDRA_AGENT=athena KERYX_VOICE=am_michael
-check "#577: her name outranks a voice the launcher leaked" "$(jq -r .orchestrator_face "$hfile")" "bf_emma"
+rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KLEPSYDRA_AGENT=athena KLEPSYDRA_WORKER=1
+check "#770: an agent named athena (a headless job) is no orchestrator" "$(jq -c .orchestrator "$hfile")" "false"
 rm -f "$hfile" "$dir/fleet/$A.json"
 printf '%s\n' "$H" >"$work/fleet-state/orchestrator.session"
 rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%9 KLEPSYDRA_AGENT=sphragis

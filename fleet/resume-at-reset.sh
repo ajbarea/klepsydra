@@ -344,17 +344,19 @@ heph_move() { # PANE TO WHY [NOTE] [STAMP]
   # The fleet's own senders (fleet schedule, keepalive) decide under the tick
   # lock, held here for the whole move: a send already under way finishes first,
   # none starts meanwhile, and the next one reads the new orchestrator's records.
-  # A tick holds it 330 s at the most (its pane lookup 60, rotation_hold 30, the
-  # send 180, two log lines 30 each). Not had in 360 s, nothing moves: a later
+  # A tick holds it 340 s at the most (its pane lookup 60, rotation_hold 30, the
+  # send 180 and 10 to reap one that timed out, two log lines 30 each). Not had in 360 s, nothing moves: a later
   # pass decides again.
   local rc tl
   exec {tl}>>"$FLEET_STATE/.schedule-tick.lock"
   if ! flock -w 360 "$tl"; then
     flog WARN "orchestrator move: a send held the tick lock for 360 s; a later pass decides again" pane="$1"
     rc=1
-  # Decided again under the lock: a send that finished while it waited changed
-  # his pane, and the move then waits for a later pass, nothing launched.
-  elif (( $# >= 5 )) && [[ -n $5 ]] && { [[ $(prompt_stamp "$1") != "$5" ]] || ! idle_empty "$(screen "$1")"; }; then
+  # Decided again under the lock, against the stamp taken when the move was
+  # decided (killable: idle, the box empty or holding NOTE, no prompt since): a
+  # send that finished while it waited changed his pane, and the move then waits
+  # for a later pass, nothing launched.
+  elif (( $# >= 5 )) && ! killable "$1" "${4:-}" "$5"; then
     flog INFO "orchestrator move: his pane changed while it waited for the tick lock; a later pass decides again" pane="$1"
     rc=1
   else
@@ -958,24 +960,27 @@ rotate_ask_text() { # TOKENS
 
 # orchestrator.rotate: SID, WHY, AT (when this rotation became due), HOLD
 # ("hold" while the move waits for quiet, "gave-up" once it gave up, else
-# empty), HOLD_AT (when the senders' hold was first taken, else empty) and FAILS
-# (the moves of this rotation that failed). An empty field is written "-": read
+# empty), HOLD_AT (when the senders' current hold was taken, else empty), FAILS
+# (the moves of this rotation that failed) and HELD (the seconds its earlier
+# holds lasted, #770). An empty field is written "-": read
 # splits on tabs as whitespace, so two tabs in a row would fold into one. The
 # hook and `fleet rotate --now` write the first three: a fresh rotation.
-rotate_mark() { # SID WHY AT HOLD HOLD_AT FAILS
+rotate_mark() { # SID WHY AT HOLD HOLD_AT FAILS [HELD]
   local why=${2//$'\t'/ }
   why=${why//$'\n'/ }
-  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "${why:--}" "$3" "${4:--}" "${5:--}" "${6:-0}" >"$ROTATE_F.$$" && mv -f -- "$ROTATE_F.$$" "$ROTATE_F"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "${why:--}" "$3" "${4:--}" "${5:--}" "${6:-0}" "${7:-0}" >"$ROTATE_F.$$" && mv -f -- "$ROTATE_F.$$" "$ROTATE_F"
 }
-rotate_read() { # sets M_SID M_WHY M_AT M_HOLD M_HOLD_AT M_FAILS from orchestrator.rotate
-  M_SID="" M_WHY="" M_AT="" M_HOLD="" M_HOLD_AT="" M_FAILS=0
-  { IFS=$'\t' read -r M_SID M_WHY M_AT M_HOLD M_HOLD_AT M_FAILS _ <"$ROTATE_F"; } 2>/dev/null
+rotate_read() { # sets M_SID M_WHY M_AT M_HOLD M_HOLD_AT M_FAILS M_HELD from orchestrator.rotate
+  M_SID="" M_WHY="" M_AT="" M_HOLD="" M_HOLD_AT="" M_FAILS=0 M_HELD=0
+  { IFS=$'\t' read -r M_SID M_WHY M_AT M_HOLD M_HOLD_AT M_FAILS M_HELD _ <"$ROTATE_F"; } 2>/dev/null
   [[ $M_WHY == - ]] && M_WHY=""
   [[ $M_HOLD == - ]] && M_HOLD=""
   [[ $M_AT =~ ^[0-9]{1,12}$ ]] || M_AT=""
   [[ $M_HOLD_AT =~ ^[0-9]{1,12}$ ]] || M_HOLD_AT=""
   [[ $M_FAILS =~ ^[0-9]{1,3}$ ]] || M_FAILS=0
   M_FAILS=$((10#$M_FAILS))
+  [[ $M_HELD =~ ^[0-9]{1,6}$ ]] || M_HELD=0
+  M_HELD=$((10#$M_HELD))
 }
 
 # The move of SID's rotation gave up: the senders' hold ends for this rotation,
@@ -1018,7 +1023,7 @@ rotate_ny_drop() {
 # Act on rotate_plan for the orchestrator in PANE, on config folder CFG. Fails
 # when it did nothing, so the pass goes on to its other checks.
 rotate_orch() { # PANE CFG
-  local p=$1 cfg=$2 ask got want dsid dwhy dat dhold dhat
+  local p=$1 cfg=$2 ask got want dsid dwhy dat dhold dhat dheld
   rotate_plan "$p"
   rotate_read
   # A failed-twice line whose rotation is over (no mark for the session he runs) goes.
@@ -1026,34 +1031,36 @@ rotate_orch() { # PANE CFG
   # A due rotation goes on record (orchestrator.rotate) with when it became due.
   # The senders hold only while the move waits for quiet (or runs): not while
   # other work holds it, never again once it gave up, and never past
-  # ROTATE_HOLD_S from when the hold was first taken, where it gives up.
+  # ROTATE_HOLD_S in all for one rotation, where it gives up (#770).
   if (( RP_DUE )); then
-    dsid=$M_SID dwhy=$M_WHY dat=$M_AT dhold=$M_HOLD dhat=$M_HOLD_AT
+    dsid=$M_SID dwhy=$M_WHY dat=$M_AT dhold=$M_HOLD dhat=$M_HOLD_AT dheld=$M_HELD
     if [[ $dsid != "$RP_SID" || -z $dat ]] || (( NOW - 10#$dat < -60 )); then
-      dsid="" dwhy=$RP_DUE_WHY dat=$NOW dhold="" dhat="" M_FAILS=0 # due from now (a mark dated ahead: a clock stepped back)
+      dsid="" dwhy=$RP_DUE_WHY dat=$NOW dhold="" dhat="" dheld=0 M_FAILS=0 # due from now (a mark dated ahead: a clock stepped back)
     fi
     [[ -n $dhat ]] && (( NOW - 10#$dhat < -60 )) && dhat=""
     want=""
-    # Each stint of waiting for quiet gets its own ROTATE_HOLD_S: a release
-    # (other work holds the move, the senders send) ends the stint's clock.
+    # A release (other work holds the move, the senders send) adds the stint
+    # to HELD, so stints that start and stop all evening still give up once
+    # they add up to ROTATE_HOLD_S (#770).
     if [[ $dhold == gave-up ]]; then
       want=gave-up
     elif (( RP_WAIT )) || [[ $RP_ACT == move ]]; then
       want=hold
       [[ -n $dhat ]] || dhat=$NOW
-      if [[ $RP_ACT != move ]] && (( NOW - 10#$dhat >= ROTATE_HOLD_S )); then
+      if [[ $RP_ACT != move ]] && (( dheld + NOW - 10#$dhat >= ROTATE_HOLD_S )); then
         rotate_give_up "$p" "$RP_SID" "no ${ROTATE_QUIET_S} s of quiet came in the $((ROTATE_HOLD_S / 60)) min fleet schedule and keepalive held for it" 0
         return 1
       fi
     else
+      [[ -n $dhat ]] && (( NOW > 10#$dhat )) && dheld=$((dheld + NOW - 10#$dhat))
       dhat=""
     fi
     if [[ $dsid != "$RP_SID" || $want != "$dhold" || $dhat != "$M_HOLD_AT" ]]; then
-      rotate_mark "$RP_SID" "$dwhy" "$((10#$dat))" "$want" "$dhat" "$M_FAILS"
+      rotate_mark "$RP_SID" "$dwhy" "$((10#$dat))" "$want" "$dhat" "$M_FAILS" "$dheld"
       if [[ $want == hold && $dhold != hold ]]; then
-        flog INFO "orchestrator rotation waits for quiet; fleet schedule and keepalive hold until the move" event=fleet.orchestrator.rotate.marked session="$RP_SID" why="$dwhy"
+        flog INFO "orchestrator rotation waits for quiet; fleet schedule and keepalive hold until the move" event=fleet.orchestrator.rotate.marked session="$RP_SID" why="$dwhy" held_s="$dheld"
       elif [[ $dhold == hold && $want != hold ]]; then
-        flog INFO "orchestrator rotation no longer waits for quiet alone; fleet schedule and keepalive send again" event=fleet.orchestrator.rotate.released session="$RP_SID" why="$RP_WHY"
+        flog INFO "orchestrator rotation no longer waits for quiet alone; fleet schedule and keepalive send again" event=fleet.orchestrator.rotate.released session="$RP_SID" why="$RP_WHY" held_s="$dheld"
       fi
     fi
   fi
@@ -1369,12 +1376,16 @@ one() { # PANE
     if [[ $carry == *"[Pasted text #"* || $carry == *"[Image #"* ]]; then
       flog WARN "a pasted block cannot be carried to the other account; the pane waits for its reset" pane="$p" text="$carry"
     elif [[ -z $typed || -n $carry ]]; then
+      # Its prompt stamp now, as the move is decided: read after a wait for a
+      # lock, it would take in a prompt that came meanwhile (#770).
+      local lstamp
+      lstamp=$(STAMP_KIND=prompt prompt_stamp "$p")
       if (( orch )); then
-        STAMP_KIND=prompt spawn "$p" limit "$name$US$orch$US$cfg$US$other" heph_move "$p" "$other" "stopped at a usage limit on one account, and moves to the other, which has room" "$carry"
+        STAMP_KIND=prompt spawn "$p" limit "$name$US$orch$US$cfg$US$other" heph_move "$p" "$other" "stopped at a usage limit on one account, and moves to the other, which has room" "$carry" "$lstamp"
         return
       fi
       # No slot on the other account (cap_spawn logs it): the pane waits for its own reset.
-      STAMP_KIND=prompt cap_spawn "$other" "$p" limit "$name$US$orch$US$cfg$US$other" fresh "$p" "$name" "$brief" "stopped at a usage limit on one account, and you continue on the other, which has room" "$other" "$carry"
+      STAMP_KIND=prompt cap_spawn "$other" "$p" limit "$name$US$orch$US$cfg$US$other" fresh "$p" "$name" "$brief" "stopped at a usage limit on one account, and you continue on the other, which has room" "$other" "$carry" "$lstamp"
       return
     fi
   fi
