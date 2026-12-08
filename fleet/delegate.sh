@@ -69,7 +69,7 @@ die() { # MESSAGE [KEY=VALUE...]
   local msg=$1
   shift
   err "$msg"
-  flog WARN "delegate refused: $msg" event=fleet.delegate.refused kind="${KIND:-}" engine="${ENGINE:-}" task="${TASK:-}" "$@"
+  flog WARN "delegate refused: $msg" event=fleet.delegate.refused kind="${KIND:-}" engine="${ENGINE:-}" task="${TASK:-}" "$@" 2>/dev/null # err said it once
   exit 2
 }
 # snapshot's refusals: SNAP_TEST names the check, SNAP_INPUT what it read.
@@ -257,7 +257,7 @@ cmd_print() { # args after option parsing
   dir=$DEL_ROOT/$id snap=$DEL_ROOT/$id/work
   mkdir -p -- "$dir" || die "cannot write in $DEL_ROOT"
   meta_set "$id" kind="$kind" mode=print dir="$REPO" notify="$NOTIFY" caller_session="${CLAUDE_CODE_SESSION_ID:-}" trace_id="$FLEET_TRACE_ID"
-  snapshot "$REPO" "$TASK" "$snap" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="snapshot" test="${SNAP_TEST:-snapshot}" input="${SNAP_INPUT:-}"; drop_snapshot "$snap"; report "$id" - - refused "$dir" "snapshot"; return 1; }
+  snapshot "$REPO" "$TASK" "$snap" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="snapshot" test="${SNAP_TEST:-snapshot}" input="${SNAP_INPUT:-}" 2>/dev/null; drop_snapshot "$snap"; report "$id" - - refused "$dir" "snapshot"; return 1; }
   if [[ $ENGINE == auto ]]; then order=$(eng_order "$kind"); else order=$ENGINE; fi
   t0=$SECONDS
   for e in $order; do
@@ -358,7 +358,7 @@ cmd_interactive() {
   [[ -n $engine ]] || { report "$id" - - unavailable "$dir" "no interactive lane for: $order"; return 3; }
   model=${MODEL:-$(eng_model "$engine" "$kind")}
   meta_set "$id" kind="$kind" mode=interactive dir="$REPO" engine="$engine" model="$model" status=starting notify="$(notify_target "$NOTIFY")" caller_session="${CLAUDE_CODE_SESSION_ID:-}" trace_id="$FLEET_TRACE_ID"
-  snapshot "$REPO" "$TASK" "$snap" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="snapshot" test="${SNAP_TEST:-snapshot}" input="${SNAP_INPUT:-}"; drop_snapshot "$snap"; report "$id" - - refused "$dir" snapshot; return 1; }
+  snapshot "$REPO" "$TASK" "$snap" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="snapshot" test="${SNAP_TEST:-snapshot}" input="${SNAP_INPUT:-}" 2>/dev/null; drop_snapshot "$snap"; report "$id" - - refused "$dir" snapshot; return 1; }
   settings=$dir/agy-settings.json
   eng_settings "$kind" "$snap" "$settings" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="lock policy unreadable" engine="$engine"; drop_snapshot "$snap"; report "$id" "$engine" "$model" refused "$dir" "lock policy unreadable"; return 1; }
   eng_argv "$engine" interactive "$model" "$kind" "$settings" "" || { drop_snapshot "$snap"; return 1; }
