@@ -359,21 +359,25 @@ def scrub(v: object, depth: int = 0) -> object:
     """V with every secret hidden: a value under a credential key, and any string holding a
     secret's shape, through nested dicts and lists."""
     if isinstance(v, str):
-        v = SECRET_VALUE.sub("<redacted>", v)
-        if ".eyJ" in v:
+        if ".eyJ" in v:  # first: a token shape inside a JWT must not cut its run
             v = scrub_jwts(v)
+        v = SECRET_VALUE.sub("<redacted>", v)
         return scrub_pairs(v) if ("=" in v or ":" in v or "-" in v or "%3" in v) else v
     if isinstance(v, (bytes, bytearray, memoryview)):
-        return scrub(bytes(v).decode("utf-8", "replace"), depth)
+        try:
+            return scrub(bytes(v).decode("utf-8", "replace"), depth)
+        except (ValueError, TypeError):  # a released memoryview: nothing left to show
+            return "<unreadable>"
     if depth > 8:
         return "<nested>"
     if isinstance(v, dict):
-        return {
-            (scrub(k) if isinstance(k, str) else k): "<redacted>"
-            if secret_key(str(k))
-            else scrub(x, depth + 1)
-            for k, x in v.items()
-        }
+        out: dict = {}
+        for k, x in v.items():
+            nk = scrub(k) if isinstance(k, str) else k
+            while nk in out:  # two keys scrubbed alike stay two entries
+                nk = f"{nk}~"
+            out[nk] = "<redacted>" if secret_key(str(k)) else scrub(x, depth + 1)
+        return out
     if isinstance(v, (list, tuple, set, frozenset)):
         return [scrub(x, depth + 1) for x in v]
     return v
