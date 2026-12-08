@@ -744,6 +744,7 @@ def check_sed(s, k, ctx, env, end=None, strict=True, fed=None, sure=False):
     elif token:
         # (SURE: find's paths, never an option; a script {} still is input.)
         from_input = any(token in words[i] for i in r.scripts | (set() if sure else set(range(k + 1, dd))))
+        from_input = from_input or any(token in f for f in r.files)  # -f {}: a found /dev/stdin
     else:
         from_input = dd == len(words)
     why = (
@@ -772,7 +773,7 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
         return
     ei = effective_index(words, pi)
     prog = base(words[ei])
-    if prog == "parallel" and any(re.search(r"(^|[\s/;&|(])sed(\s|$)", w) for w in words[ei + 1 :]):
+    if prog == "parallel" and any(re.search(r"(^|[^A-Za-z0-9_])sed([^A-Za-z0-9_]|$)", re.sub(r"[\"'\\]", "", w)) for w in words[ei + 1 :]):
         # parallel runs its command string with its input as words: refused.
         ctx.deny(
             "malformed",
@@ -1997,39 +1998,24 @@ def sed_argv(words, pi, permute=True, skip=()):
 
 
 class SedEnv:
-    """What the guard knows of the variables where a sed runs, for the words
-    bash splits: ENV (the values the command sets there), MAYBE ({NAME: the
-    values a variable the walk lost may hold}), ASSIGNED (every name the
-    command sets or unsets)."""
+    """What the guard knows of the variables where a sed runs: ASSIGNED,
+    every name the command sets or unsets (for IFS and HOME)."""
 
-    def __init__(self, env=None, maybe=None, assigned=()):
-        self.env, self.maybe, self.assigned = dict(env or {}), maybe or {}, set(assigned)
+    def __init__(self, assigned=()):
+        self.assigned = set(assigned)
 
 
-def sed_env(ctx, env):
+def sed_env(ctx, env=None):
     """The SedEnv of the command being read: ASSIGNED holds env_names and
-    each NAME= word anywhere in the command."""
-    assigned = ctx.env_names | {re.match(r"\w+", w).group(0) for w in ctx.all_words if ASSIGN.match(w)}
-    # A value set some way the walk does not follow (a loop, read, printf -v,
-    # mapfile, declare -n, export and the like: env_names) or given more than
-    # one value anywhere in the command (let, ((X=..)) and a subshell's X=..
-    # among them) may differ from the one it keeps: not known. (The walk drops
-    # one ${X:=..} sets; A=(..) reaches it as A=, and an empty value is never known.)
-    given = {}
-    for w in ctx.all_words:
-        m = re.match(r"([A-Za-z_]\w*)(?:\[[^]]*\])?\+?=(.*)", w, re.S)
-        if m:
-            given.setdefault(m.group(1), set()).add(m.group(2))
-    lost = set(ctx.env_names) | {k for k, v in given.items() if len(v) > 1}
-    known = {k: v for k, v in (env or {}).items() if k not in lost and v}
-    return SedEnv({"HOME": ctx.home, **known}, ctx.maybe, assigned)
+    each name the walk keeps a value for."""
+    return SedEnv(ctx.env_names | set(env or {}))
 
 
 def sed_read(ctx, s, k, env, here, end=None):
     """SedRead of the sed at word K of segment S (its words up to END), once
     per call: kind_of, check_sed, protected_names and the needs-you check
     each ask."""
-    marks = (frozenset(s.var_words), frozenset(s.split_words), frozenset(s.glob_words), tuple(s.procsub))
+    marks = (frozenset(s.var_words), frozenset(s.split_words), frozenset(s.glob_words), tuple(s.procsub), s.herestring, frozenset(s.arith_words))
     key = (tuple(s.words[:end]), k, marks, tuple(sorted((env or {}).items())), tuple(here))
     if key not in ctx.sed_reads:
         ctx.sed_reads[key] = SedRead(s.words[:end], k, sed_env(ctx, env), s, here, ctx.home)
@@ -2074,34 +2060,24 @@ class SedRead:
         own = {i for i, _ in reads[0][0]} | {i for i, _ in reads[0][1]}  # script and -f words: their own rules
         for k in sorted((var | glob) & set(range(pi + 1, dd)) - own - skip):
             w = words[k]
-            # Its value up to the first piece the guard cannot know (a value
-            # from outside, a substitution, a glob byte): fixed when that is
-            # text, and not a -.
-            head, known, pos = [], True, 0
-            for m in SED_VAR.finditer(w):
-                head.append(w[pos : m.start()])
-                name = m.group(1) or m.group(2)
-                if name not in senv.env:
-                    known = False
-                    break
-                head.append(senv.env[name])
-                pos = m.end()
-            else:
-                head.append(w[pos:])
-            head = "".join(head)
+            # Its literal head: the text before its first expansion (or glob
+            # byte, or digit of a $((...)), which stands as 0). Fixed when that
+            # is text and not a -, or when it starts with a $HOME the command
+            # never sets (the real home starts with /). Unquoted, bash splits
+            # it: fixed only when HOME is its one expansion and IFS is kept.
+            marks = [m.start() for m in SED_VAR.finditer(w)]
             if k in glob:
-                cut = re.search(r"[*?[]", head)
-                head, known = (head[: cut.start()], False) if cut else (head, known)
-            if k in seg.arith_words:  # a 0 in it may be any number (-1 too), and joins a name before it ($f0)
-                head = w[: w.find("$")] if "$" in w else head
-                head = head if head[:1] not in "-0123456789" else ""
-                known = False
-            fixed = not head.startswith("-") and (bool(head) or known)
-            vals = [senv.env.get(m.group(1) or m.group(2)) for m in SED_VAR.finditer(w)]
-            if k in split and ("IFS" in senv.assigned or None in vals or any(re.search(r"\s", x) for x in vals if x)):
+                marks += [g.start() for g in re.finditer(r"[*?[]", w)][:1]
+            if k in seg.arith_words:
+                marks += [g.start() for g in re.finditer(r"[0-9$]", w)][:1]
+            head = w[: min(marks + [len(w)])]
+            names = [m.group(1) or m.group(2) for m in SED_VAR.finditer(w)]
+            home = "HOME" not in senv.assigned and re.match(r"\$(HOME|\{HOME\})", w) is not None
+            fixed = (bool(head) and not head.startswith("-")) or (home and not head)
+            if k in split and ("IFS" in senv.assigned or any(n != "HOME" for n in names) or (names and not home)):
                 fixed = False  # bash splits it: any piece may start with -
             if not fixed:
-                self.built = f"{w} is built at run time and may be a sed option: put -- before it (sed -i 's/a/b/' -- \"$f\")"
+                self.built = f"{w.replace(SUBST, '$(...)')} is built at run time and may be a sed option: put -- before it (sed -i 's/a/b/' -- \"$f\")"
                 break
         for n, got in enumerate(reads):
             if got is None:
@@ -2155,7 +2131,7 @@ def sed_values(words):
     from an expansion ($NAME, ${...}, $(...), `...`) is one the guard cannot
     read, whatever the value: bash sets some itself ($_, $REPLY, ${X:=..}),
     and the guard would have to model every way a value is made. A $ in
-    quotes is text, read as sed reads it; $((...)) is a number."""
+    quotes is text, read as sed reads it."""
     if any(v for _, v in words):
         return [], "it is built from an expansion ($NAME, ${...}, $(...)), text the guard cannot read: write the value into the script"
     return [t for t, _ in words], ""
