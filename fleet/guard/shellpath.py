@@ -65,6 +65,7 @@ class Seg:
         self.subst_words = set()  # indexes of words holding a substitution
         self.glob_words = set()  # indexes of words with an unquoted * ? [ or {
         self.var_words = set()  # indexes of words holding a $NAME, ${...} or $(...) bash expands
+        self.procsub = False  # it holds a <(...) or >(...): a /dev/fd path where it stands
         self.parent = parent
         self.paren = 0  # inside ( ): its cd moves no later command
         self.scope = scope  # the command list it is in: the whole command, a $(...), a <(...)
@@ -191,6 +192,7 @@ class Lexer:
                 i += 1
             elif c in "<>" and i + 1 < n and s[i + 1] == "(":
                 endword()
+                st["seg"].procsub = True
                 i = self.parse(i + 2, ")", (st["seg"], -1))
             elif c in "<>" or (c == "&" and i + 1 < n and s[i + 1] == ">"):
                 w = "".join(st["word"])
