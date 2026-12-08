@@ -67,6 +67,7 @@ class Seg:
         self.var_words = set()  # indexes of words holding a $NAME, ${...} or $(...) bash expands
         self.procsub = []  # the word indexes where a <(...) or >(...) stands (a /dev/fd path there)
         self.split_words = set()  # indexes of words with an unquoted expansion (bash splits its value)
+        self.arith_words = set()  # indexes of words holding a $((...)): its digits stand as 0
         self.parent = parent
         self.paren = 0  # inside ( ): its cd moves no later command
         self.scope = scope  # the command list it is in: the whole command, a $(...), a <(...)
@@ -125,9 +126,11 @@ class Lexer:
                         st["seg"].var_words.add(len(st["seg"].words))
                     if st.get("split"):
                         st["seg"].split_words.add(len(st["seg"].words))
+                    if st.get("arith"):
+                        st["seg"].arith_words.add(len(st["seg"].words))
                     st["seg"].words.append(w)
             st["word"], st["has"], st["quoted"], st["subst"], st["glob"] = [], False, False, False, False
-            st["var"] = st["split"] = False
+            st["var"] = st["split"] = st["arith"] = False
 
         def endseg(op):
             endword()
@@ -258,7 +261,8 @@ class Lexer:
         index after it."""
         j = self.arith_end(i + 3)
         self.expansions(self.s[i + 3 : j], here())
-        st["word"].append("0")  # a number
+        st["word"].append("0")  # a number (its digits come at run time)
+        st["var"] = st["arith"] = True
         return j + 2
 
     def arith_end(self, i):
@@ -330,7 +334,7 @@ class Lexer:
                 if s[i + 1] != "\n":
                     st["word"].append(s[i + 1] if s[i + 1] in '$`"\\' else s[i : i + 2])
                 i += 2
-            elif c == "$" and self.arith_end(i + 3) is not None and s.startswith("$((", i):
+            elif s.startswith("$((", i) and self.arith_end(i + 3) is not None:
                 i = self.arith(i, st, here)  # in quotes too
             elif c == "$" and i + 1 < n and s[i + 1] == "(":
                 i = self.parse(i + 2, ")", here())
