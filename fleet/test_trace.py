@@ -365,6 +365,8 @@ class Readers(unittest.TestCase):
         )
         for key in ("compat", "tokens", "input_tokens", "max_tokens", "keyboard"):
             self.assertFalse(fleet_trace.secret_key(key), key)
+        for key in ("gh_pat", "jwt", "id.jwt"):
+            self.assertTrue(fleet_trace.secret_key(key), key)
         yaml = "db:\n  password: |\n    Zq9leak\n    more Zq9leak\n  host: example.com\n  port: 5432"
         out = fleet_trace.scrub(yaml)
         self.assertNotIn("Zq9leak", out)
