@@ -257,7 +257,7 @@ cmd_print() { # args after option parsing
   id=$(new_id) kind=$KIND
   dir=$DEL_ROOT/$id snap=$DEL_ROOT/$id/work
   mkdir -p -- "$dir" || die "cannot write in $DEL_ROOT"
-  meta_set "$id" kind="$kind" mode=print dir="$REPO" notify="$NOTIFY" caller_session="${CLAUDE_CODE_SESSION_ID:-}" trace_id="$FLEET_TRACE_ID"
+  meta_set "$id" kind="$kind" mode=print dir="$REPO" notify="$NOTIFY" caller_session="${CLAUDE_CODE_SESSION_ID:-}" trace_id="$FLEET_TRACE_ID" parent_trace="${FLEET_CALLER_TRACE:-}"
   snapshot "$REPO" "$TASK" "$snap" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="snapshot" test="${SNAP_TEST:-snapshot}" input="${SNAP_INPUT:-}" 2>/dev/null; drop_snapshot "$snap"; report "$id" - - refused "$dir" "snapshot"; return 1; }
   if [[ $ENGINE == auto ]]; then order=$(eng_order "$kind"); else order=$ENGINE; fi
   t0=$SECONDS
@@ -358,7 +358,7 @@ cmd_interactive() {
   for e in $order; do eng_can "$e" interactive && eng_has "$e" && { engine=$e; break; }; done
   [[ -n $engine ]] || { report "$id" - - unavailable "$dir" "no interactive lane for: $order"; return 3; }
   model=${MODEL:-$(eng_model "$engine" "$kind")}
-  meta_set "$id" kind="$kind" mode=interactive dir="$REPO" engine="$engine" model="$model" status=starting notify="$(notify_target "$NOTIFY")" caller_session="${CLAUDE_CODE_SESSION_ID:-}" trace_id="$FLEET_TRACE_ID"
+  meta_set "$id" kind="$kind" mode=interactive dir="$REPO" engine="$engine" model="$model" status=starting notify="$(notify_target "$NOTIFY")" caller_session="${CLAUDE_CODE_SESSION_ID:-}" trace_id="$FLEET_TRACE_ID" parent_trace="${FLEET_CALLER_TRACE:-}"
   snapshot "$REPO" "$TASK" "$snap" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="snapshot" test="${SNAP_TEST:-snapshot}" input="${SNAP_INPUT:-}" 2>/dev/null; drop_snapshot "$snap"; report "$id" - - refused "$dir" snapshot; return 1; }
   settings=$dir/agy-settings.json
   eng_settings "$kind" "$snap" "$settings" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="lock policy unreadable" engine="$engine"; drop_snapshot "$snap"; report "$id" "$engine" "$model" refused "$dir" "lock policy unreadable"; return 1; }
@@ -467,13 +467,16 @@ cmd_watch() { # ID
 cmd_msg() { # ID TEXT
   local id=$1 text engine pane got
   shift
-  valid_id "$id" || die "no lane $id"
+  valid_id "$id" || die "no lane $id" test=lane_exists id="$id"
+  fleet_start_unit "$(meta_get "$id" trace_id)" # a follow-up is part of its lane's unit
   if [[ ${1:-} == - && $# -eq 1 ]]; then text=$(cat); else text="$*"; fi
-  [[ -n ${text//[[:space:]]/} ]] || die "nothing to send"
+  [[ -n ${text//[[:space:]]/} ]] || die "nothing to send" test=msg_nonempty id="$id"
   # One short line: both engines fold a long or multi-line paste into a placeholder, and the turn end is read from the echo.
   text=$(tr -s '[:space:]' ' ' <<<"$text" | sed 's/^ //; s/ $//')
-  (( $(printf '%s' "$text" | wc -c) <= ${FLEET_DELEGATE_MSG_MAX:-700} )) || die "the message is over ${FLEET_DELEGATE_MSG_MAX:-700} bytes: its echo would fold into a paste marker and the turn could not be read; put long text in a task file and start a lane on it"
-  if looks_secret <<<"$text"; then die "the message holds what looks like a secret; nothing was sent"; fi
+  local bytes
+  bytes=$(printf '%s' "$text" | wc -c)
+  (( bytes <= ${FLEET_DELEGATE_MSG_MAX:-700} )) || die "the message is over ${FLEET_DELEGATE_MSG_MAX:-700} bytes: its echo would fold into a paste marker and the turn could not be read; put long text in a task file and start a lane on it" test=msg_size id="$id" bytes="$bytes" max="${FLEET_DELEGATE_MSG_MAX:-700}"
+  if looks_secret <<<"$text"; then die "the message holds what looks like a secret; nothing was sent" test=no_secret id="$id"; fi
   # Two follow-ups at once would start two watchers: one holds the lane's lock (the watcher it starts keeps it until it ends).
   local lfd
   exec {lfd}>"$DEL_ROOT/$id/msg.lock"
@@ -507,6 +510,7 @@ cmd_read() { # ID
 cmd_stop() { # ID
   local id=$1 pane wpid
   valid_id "$id" || die "no lane $id"
+  fleet_start_unit "$(meta_get "$id" trace_id)"
   wpid=$(watcher_pid "$id") && kill "$wpid" 2>/dev/null
   rm -f -- "${DEL_ROOT:?}/${id:?}/watch.pid"
   if pane=$(lane_pane "$id"); then t kill-window -t "$pane" 2>/dev/null; fi
@@ -572,6 +576,7 @@ case $sub in
   -h | --help | help) usage; exit 0 ;;
 esac
 
+fleet_start_unit # a new delegate is a unit of work: its own trace, its caller's as parent_trace
 ENGINE=auto KIND=research MODEL="" REPO=$PWD TIMEOUT=$PRINT_TIMEOUT NOTIFY="" INTERACTIVE=0 TASK=""
 while (( $# )); do
   case $1 in

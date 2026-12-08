@@ -418,6 +418,11 @@ fi
 if (( ! dry )) && command -v "${FLEET_SYSTEMCTL:-systemctl}" >/dev/null; then
   "${FLEET_SYSTEMCTL:-systemctl}" --user daemon-reload
 fi
+# A server started before #627 holds one trace and run id it hands every new pane.
+if (( ! dry )) && t has-session 2>/dev/null; then
+  t set-environment -gu TRACEPARENT 2>/dev/null
+  t set-environment -gu FLEET_RUN_ID 2>/dev/null
+fi
 (( dry )) || flog INFO "fleet installed" from="$here" state="$FLEET_STATE" archive="$archive"
 (( failed )) && exit 1
 (( dry )) && exit 0

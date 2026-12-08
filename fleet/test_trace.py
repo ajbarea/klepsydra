@@ -491,6 +491,58 @@ class Subjects(unittest.TestCase):
             [e.get("run") for e in events("--pr", "611", "--repo", "k")], [11, 11]
         )
 
+    def test_a_pr_does_not_pull_in_a_workers_whole_trace(self) -> None:
+        tr = "c" * 32
+        write_jsonl(
+            STATE / "log" / "fleet.log",
+            [
+                {
+                    "ts": iso(T0 + 3),
+                    "level": "WARN",
+                    "target": "fleet::ship",
+                    "message": "ci red",
+                    "repo": "k",
+                    "pr": 611,
+                    "trace_id": tr,
+                },
+                {
+                    "ts": iso(T0 + 4),
+                    "level": "WARN",
+                    "target": "fleet::send",
+                    "message": "message not sent",
+                    "trace_id": tr,
+                },
+            ],
+        )
+        msgs = [e["msg"] for e in events("--pr", "611", "--repo", "k")]
+        self.assertIn("ci red", msgs)
+        self.assertNotIn("message not sent", msgs)
+
+    def test_a_unit_pulls_in_the_lines_of_its_own_trace(self) -> None:
+        tr = "d" * 32
+        write_jsonl(
+            STATE / "log" / "fleet.log",
+            [
+                {
+                    "ts": iso(T0 + 3),
+                    "level": "INFO",
+                    "target": "fleet::delegate",
+                    "message": "delegate started",
+                    "id": "1207-000000-abcd",
+                    "trace_id": tr,
+                },
+                {
+                    "ts": iso(T0 + 4),
+                    "level": "WARN",
+                    "target": "fleet::delegate",
+                    "message": "delegate refused",
+                    "trace_id": tr,
+                },
+            ],
+        )
+        msgs = [e["msg"] for e in events("--run", "delegate:1207-000000-abcd")]
+        self.assertIn("delegate refused", msgs)
+
     def test_a_run_id_never_grows_to_its_whole_branch(self) -> None:
         write_jsonl(
             STATE / "log" / "ci.log",
@@ -666,6 +718,64 @@ class Failures(unittest.TestCase):
         [e] = events("--since", iso(T0 - 60))
         self.assertEqual(e["event"], "ci.queue_line_not_written_no_needs_you_heading")
         self.assertEqual(fleet_trace.slug("x" * 70), "x" * 60)
+
+    def test_one_red_run_is_one_incident_with_the_alerts_cause(self) -> None:
+        ev = fleet_trace.event
+        red = ev(
+            T0,
+            "fleet::ci",
+            "ci.red_run",
+            "red run",
+            "WARN",
+            unit="ci:7",
+            repo="t",
+            branch="b",
+        )
+        alert = ev(
+            T0 + 30,
+            "fleet::ci",
+            "ci.alert.heph",
+            "CI red",
+            "WARN",
+            unit="ci:7",
+            repo="t",
+            branch="b",
+            reason="ty reports 5 errors",
+        )
+        ship = ev(
+            T0 + 30,
+            "klepsydra::ci",
+            "ship.ci_red",
+            "ci_red t #5",
+            "WARN",
+            repo="t",
+            branch="b",
+            pr=5,
+        )
+        late = ev(
+            T0 + 4000,
+            "klepsydra::ci",
+            "ship.ci_red",
+            "ci_red t #5",
+            "WARN",
+            repo="t",
+            branch="b",
+            pr=5,
+        )
+        other = ev(
+            T0 + 40,
+            "klepsydra::ci",
+            "ship.ci_red",
+            "ci_red t #6",
+            "WARN",
+            repo="t",
+            branch="c",
+            pr=6,
+        )
+        inc = fleet_trace.incidents([late, other, ship, alert, red])
+        self.assertEqual([g["count"] for g in inc], [3, 1, 1])
+        self.assertEqual(inc[0]["first"]["event"], "ci.red_run")
+        self.assertEqual(inc[0]["reason"], "ty reports 5 errors")
 
     def test_info_and_a_withdrawn_alert_are_no_failure(self) -> None:
         write_jsonl(

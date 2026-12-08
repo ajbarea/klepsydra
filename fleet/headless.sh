@@ -487,7 +487,8 @@ jq -nc --arg name "$name" --arg model "$model" --argjson budget "$budget" --arg 
     parent_trace: $parent} + (if $caller == "" then {} else {caller_session: $caller} end)
     + (if $unit == "" then {} else {unit: $unit} end)' >"$dir/job.json"
 
-runner=(bash "$here/headless.sh" --run "$name")
+# The runner logs under the job's own trace, not its starter's.
+runner=(env "TRACEPARENT=$job_tp" "FLEET_RUN_ID=${job_tp:3:12}" bash "$here/headless.sh" --run "$name")
 if [[ ${FLEET_SCOPE:-1} != 0 ]]; then
   tasks=""
   tmax=$(fleet_tasks_max) && tasks="-p TasksMax=$tmax"

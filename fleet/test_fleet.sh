@@ -1133,6 +1133,8 @@ cat >"$work/launcher.sh" <<EOF
 #!/usr/bin/env bash
 # The launcher's "new": one more fleet window running KLEPSYDRA_CLAUDE.
 printf '%s\n' "\${KLEPSYDRA_BACKGROUND-unset}" >>"$work/launcher-bg"
+printf '%s %s\n' "\${TRACEPARENT-unset}" "\${FLEET_RUN_ID-unset}" >>"$work/launcher-env"
+grep -o 'TRACEPARENT=[^ ]*' <<<"\$KLEPSYDRA_CLAUDE" >>"$work/launcher-tp"
 tmux -L "\$KLEPSYDRA_TMUX_SOCKET" new-window -d -t fleet: -c "\$3" "\$KLEPSYDRA_CLAUDE"
 EOF
 : >"$work/launcher-bg"
@@ -1143,7 +1145,13 @@ launch() { # NAME STATE-JSON: launch.sh with a fake claude starting from STATE
     FLEET_CLAUDE="python3 -I $fake $work/$1.json $work/$1.log" bash "$here/launch.sh" "$1" "${BRIEF:-$work/task.src}" 2>/dev/null | head -1
 }
 cp "$work/task.src" "$FLEET_STATE/task-agent1.src"
-out=$(launch agent1 '{"above":["Claude Code"]}')
+: >"$work/launcher-env"; : >"$work/launcher-tp"
+caller_tp=00-$(printf 'a%.0s' {1..32})-$(printf 'b%.0s' {1..16})-01
+out=$(TRACEPARENT=$caller_tp FLEET_RUN_ID=deadbeef0000 launch agent1 '{"above":["Claude Code"]}')
+check "#627: the launcher (and the tmux server it may start) gets neither the caller's trace nor its run id" "$(cat "$work/launcher-env")" "unset unset"
+wtp=$(sed 's/^TRACEPARENT=//' "$work/launcher-tp")
+check "#702: the worker runs under a new trace of its own, logged with its launch" \
+  "$([[ $wtp =~ ^00-[0-9a-f]{32}-[0-9a-f]{16}-01$ && $wtp != "$caller_tp" ]] && echo valid-new) $(jq -r 'select(.target == "fleet::launch" and .name == "agent1" and .event == "fleet.worker.launched") | .worker_trace' "$FLEET_LOG" | tail -1 | grep -cx "${wtp:3:32}")" "valid-new 1"
 check "#315: Remote Control and the whole brief come on claude's command line; nothing is typed or pasted" \
   "$(events agent1)" $'RC ARG agent1\nRC ON\nSUBMIT Do the thing.\\nThen the other thing.'
 check "reported started" "${out##* }" "brief=started"

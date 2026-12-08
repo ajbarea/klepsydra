@@ -10,10 +10,6 @@ FLEET_LOG=${FLEET_LOG:-$FLEET_STATE/log/fleet.log}
 FLEET_LOG_MAX=${FLEET_LOG_MAX:-1048576} # bytes before the log is renamed and a new one starts
 FLEET_LOG_KEEP=4                        # renamed logs kept
 FLEET_TARGET=${FLEET_TARGET:-fleet::$(basename "${0%.sh}")}
-# A fleet-wide id for the lines of one run (a launch, one resume pass).
-FLEET_RUN_ID=${FLEET_RUN_ID:-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')}
-
-export FLEET_RUN_ID
 
 # The W3C trace context in TRACEPARENT (OpenTelemetry's environment carrier):
 # a unit of work (a worker, a headless job, a delegate) gets one trace id, its
@@ -41,6 +37,23 @@ fi
 printf -v FLEET_SPAN_ID '%08x%08x' "$SRANDOM" "$SRANDOM"
 TRACEPARENT=00-$FLEET_TRACE_ID-$FLEET_SPAN_ID-01
 export TRACEPARENT
+# fleet_start_unit [TRACE_ID]: this process begins a unit of work of its own (a new trace),
+# or with an id rejoins that unit (a follow-up to a delegate); its lines name the trace
+# that called it as parent_trace.
+fleet_start_unit() {
+  local id=${1:-}
+  [[ $id =~ ^[0-9a-f]{32}$ && $id != 00000000000000000000000000000000 ]] ||
+    printf -v id '%08x%08x%08x%08x' "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM"
+  [[ $id == "$FLEET_TRACE_ID" ]] && return 0
+  FLEET_CALLER_TRACE=$FLEET_TRACE_ID FLEET_TRACE_ID=$id FLEET_PARENT_SPAN=""
+  TRACEPARENT=00-$FLEET_TRACE_ID-$FLEET_SPAN_ID-01 FLEET_RUN_ID=${FLEET_TRACE_ID:0:12}
+  export TRACEPARENT FLEET_RUN_ID
+}
+# A fleet-wide id for the lines of one run (a launch, one resume pass): kept from the
+# caller only beside a valid trace, so a stale one a tmux server copied into every pane
+# (#627) starts over with the new trace.
+if [[ -z $FLEET_PARENT_SPAN || ! ${FLEET_RUN_ID:-} =~ ^[0-9a-f]{12}$ ]]; then FLEET_RUN_ID=${FLEET_TRACE_ID:0:12}; fi
+export FLEET_RUN_ID
 
 # prefs.json's KEY as compact JSON (null when absent), read as the tray reads
 # the file: one JSON object and nothing after it. Fails 1 when the file is
@@ -97,7 +110,10 @@ fresh_preamble() { # WHY
   printf 'Fresh start: a previous agent with the brief below %s; you replace it. Before acting, rebuild state from disk and GitHub: IMPL.md in the repo and in each worktree, git log and git status per worktree, open PRs with their comments and reviews, and your repo'"'"'s lines under "Running now" in %s/queue.md. Where those are newer than the brief, they win; never redo merged work. No /code-review high (nor xhigh or max); low or medium is fine.' "$1" "$FLEET_BRIEFING"
 }
 
-t() { tmux -L "$FLEET_SOCK" "$@"; }
+# tmux on the fleet's socket. The client drops this process's trace and run id: a
+# command that starts the server would copy them into every later pane (#627). The
+# subshell's fork is the one the command made anyway (exec).
+t() { (unset TRACEPARENT FLEET_RUN_ID; exec tmux -L "$FLEET_SOCK" "$@"); }
 
 err() { printf 'error: %s\n' "$*" >&2; }
 
@@ -156,10 +172,10 @@ flog() {
   line=$(jq -nc --arg ts "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" --arg level "$level" \
     --arg target "$FLEET_TARGET" --arg message "$message" --arg run_id "$FLEET_RUN_ID" \
     --arg trace_id "$FLEET_TRACE_ID" --arg span_id "$FLEET_SPAN_ID" --arg parent_span_id "$FLEET_PARENT_SPAN" \
-    --arg caller_session "${CLAUDE_CODE_SESSION_ID:-}" "${named[@]}" \
+    --arg caller_session "${CLAUDE_CODE_SESSION_ID:-}" --arg parent_trace "${FLEET_CALLER_TRACE:-}" "${named[@]}" \
     '{ts: $ts, level: $level, target: $target, message: $message}
      + ($ARGS.named | del(.ts, .level, .target, .message)
-        | with_entries(select(.value != "" or (.key | IN("parent_span_id", "caller_session") | not))))') || return 0
+        | with_entries(select(.value != "" or (.key | IN("parent_span_id", "caller_session", "parent_trace") | not))))') || return 0
   printf '%s %s %s %s\n' "$(date '+%F %T')" "$level" "$message" "$*" >&2
   mkdir -p -- "${FLEET_LOG%/*}" 2>/dev/null
   (

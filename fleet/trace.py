@@ -63,6 +63,7 @@ LEVELS = {
     "ERROR": 5,
     "CRITICAL": 6,
 }
+DELEGATE_ID = re.compile(r"\d{4}-\d{6}-[0-9a-f]{4}")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 # Keys that hold a secret are never shown, whatever the source wrote (the logging standard).
 # A key is split into words (snake, dotted, kebab or camel case); "token" counts only as its
@@ -296,6 +297,11 @@ def src_fleet_log() -> Iterator[dict]:
         for d in read_jsonl(p):
             e = from_structured(d, "fleet")
             if e:
+                # a delegate's lines name their lane: they join its unit
+                if d.get("target") == "fleet::delegate" and DELEGATE_ID.fullmatch(
+                    str(d.get("id") or "")
+                ):
+                    e.setdefault("unit", f"delegate:{d['id']}")
                 yield e
 
 
@@ -1242,10 +1248,11 @@ class Subject:
             sha = str((e.get("attrs") or {}).get("sha") or "")
             if self.prs and e.get("src") == "github" and len(sha) >= 7:
                 self.shas.add(sha.lower())
-            if e.get("trace") and not self.sids and not self.agents:
-                self.traces.add(
-                    e["trace"]
-                )  # a session's own lines carry many callers' traces
+            # A unit's trace is the unit (a delegate's or a job's lines), but a worker's
+            # trace is its whole life: a PR, run or commit grows by its own ids only, and
+            # a session's own lines carry many callers' traces.
+            if e.get("trace") and self.units and not self.sids and not self.agents:
+                self.traces.add(e["trace"])
             if e.get("link_trace") and (self.sids or self.agents) and e.get("sid"):
                 self.traces.add(
                     e["link_trace"]
@@ -1349,7 +1356,16 @@ def is_failure(e: dict) -> bool:
     return LEVELS.get(e["level"], 3) >= LEVELS["WARN"]
 
 
-def incident_key(e: dict) -> tuple:
+# The wall's own "ci_red" record of a red names the PR and branch, not the run: it joins the
+# run whose lines on that branch came this close before it.
+SHIP_RED_WINDOW = 1800.0
+
+
+def incident_key(e: dict, ship_run: dict[int, str] | None = None) -> tuple:
+    if str(e.get("unit", "")).startswith("ci:"):
+        return ("ci", e["unit"])  # one red run, whatever wrote about it
+    if ship_run and id(e) in ship_run:
+        return ("ci", ship_run[id(e)])
     subject = (
         e.get("unit")
         or e.get("sid")
@@ -1358,27 +1374,41 @@ def incident_key(e: dict) -> tuple:
         or e.get("repo")
         or ""
     )
-    if e["event"] in ("ci.alert.agent", "ci.alert.heph", "ci.alert.escalate"):
-        subject = e.get("unit") or subject
-        return ("ci.alert", subject)
     if e.get("unit"):
         return (e["event"], subject)
     return (e["msg"], subject)  # one message from several scripts is one incident
 
 
+def ship_runs(failures: list[dict]) -> dict[int, str]:
+    """Each ship.ci_red (by id()) -> the ci unit of the latest red run on its repo and
+    branch at most SHIP_RED_WINDOW before it (failures sorted by time)."""
+    last: dict[tuple, tuple[float, str]] = {}
+    out: dict[int, str] = {}
+    for e in failures:
+        where = (e.get("repo"), e.get("branch"))
+        if str(e.get("unit", "")).startswith("ci:") and all(where):
+            last[where] = (e["t"], e["unit"])
+        elif e["event"] == "ship.ci_red" and where in last:
+            t, unit = last[where]
+            if 0 <= e["t"] - t <= SHIP_RED_WINDOW:
+                out[id(e)] = unit
+    return out
+
+
 def incidents(events: list[dict]) -> list[dict]:
     groups: dict[tuple, dict] = {}
-    for e in sorted(events, key=lambda e: e["t"]):
-        if not is_failure(e):
-            continue
-        k = incident_key(e)
+    failures = sorted((e for e in events if is_failure(e)), key=lambda e: e["t"])
+    ship_run = ship_runs(failures)
+    for e in failures:
+        k = incident_key(e, ship_run)
         g = groups.get(k)
         if g is None:
-            groups[k] = {"first": e, "last": e, "count": 1}
+            groups[k] = g = {"first": e, "last": e, "count": 1, "reason": None}
         else:
             g["last"], g["count"] = e, g["count"] + 1
             if LEVELS.get(e["level"], 3) > LEVELS.get(g["first"]["level"], 3):
                 g["first"] = {**e, "t": g["first"]["t"]}
+        g["reason"] = e.get("reason") or g["reason"]  # the latest cause any member gave
     return sorted(groups.values(), key=lambda g: g["first"]["t"])
 
 
@@ -1669,7 +1699,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"\n{i:>3}. {times}  {e['level']}  {e['src']}  {e['event']}  {who(e)}"
             )
             print(f"     {e['msg']}")
-            cause = last.get("reason") or e.get("reason")
+            cause = g["reason"] or last.get("reason") or e.get("reason")
             if cause and cause != e["msg"]:
                 print(f"     cause: {cause}")
             follow = (
