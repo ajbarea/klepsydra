@@ -118,7 +118,7 @@ def secret_key(key: str) -> bool:
 
 # Secrets by their shape, wherever a source put them (a message, a cause, a nested value):
 # the token shapes fleet/delegate.sh refuses to send, credentials after Bearer or Basic, a
-# URL's user:password, and NAME_TOKEN=value style assignments.
+# URL's user:password; KEY=value pairs are judged by SECRET_KV below.
 SECRET_VALUE = re.compile(
     r"AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}"
     r"|glpat-[A-Za-z0-9_-]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
@@ -128,17 +128,33 @@ SECRET_VALUE = re.compile(
     r"|-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
     r"|(?i:\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{16,}"
     r"|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"
-    r"|\b[A-Z][A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY)=[^\s'\"]+"
-    r"|(?i:aws_secret_access_key\s*[=:]\s*)\S+"
-    r"|(?i:\b(?:password|passwd|pwd|passphrase|api_?key|access_token|refresh_token)=)[^\s'\",;&]+"
 )
+
+
+# A KEY=value or KEY: value in free text, judged by the same secret_key() as a field's key,
+# so a message and a field can never disagree (db_password=..., MYSQL_PWD=..., ?token=...).
+SECRET_KV = re.compile(
+    r"""(?<![\w.-])([A-Za-z_][\w.-]{0,63})(["']?\s*[=:]\s*["']?)([^\s"',;&)\]}]+)"""
+)
+
+
+def _kv(m: re.Match) -> str:
+    key, val = m.group(1), m.group(3)
+    if key.lower() == "pwd" and val.startswith(
+        ("/", "~")
+    ):  # a working folder, not MYSQL_PWD
+        return m.group(0)
+    return f"{key}{m.group(2)}<redacted>" if secret_key(key) else m.group(0)
 
 
 def scrub(v: object, depth: int = 0) -> object:
     """V with every secret hidden: a value under a credential key, and any string holding a
     secret's shape, through nested dicts and lists."""
     if isinstance(v, str):
-        return SECRET_VALUE.sub("<redacted>", v)
+        v = SECRET_VALUE.sub("<redacted>", v)
+        return SECRET_KV.sub(_kv, v) if ("=" in v or ":" in v) else v
+    if isinstance(v, bytes):
+        return scrub(v.decode("utf-8", "replace"), depth)
     if depth > 8:
         return "<nested>"
     if isinstance(v, dict):

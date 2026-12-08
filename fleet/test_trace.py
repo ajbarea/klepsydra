@@ -178,6 +178,49 @@ class Readers(unittest.TestCase):
             "claude --print", e["reason"] if "reason" in e else e["attrs"]["said"]
         )
 
+    def test_a_secret_in_text_is_hidden_exactly_when_its_key_would_be(self) -> None:
+        keys = [
+            "db_password",
+            "MYSQL_PWD",
+            "token",
+            "client_secret",
+            "secret",
+            "password",
+            "aws_session_token",
+            "GH_TOKEN",
+            "api_key",
+            "access_tokens",
+            "tokens",
+            "input_tokens",
+            "max_tokens",
+            "name",
+            "repo",
+            "authorization_url",
+            "pid",
+            "sessionKey",
+            "ssh_key",
+            "passphrase",
+            "cookie",
+            "refresh_token",
+            "url",
+        ]
+        for key in keys:
+            hidden = fleet_trace.secret_key(key)
+            self.assertEqual(
+                fleet_trace.scrub({key: "s3cr3tVal"})[key] == "<redacted>", hidden, key
+            )
+            for text in (
+                f"{key}=s3cr3tVal x",
+                f"run with {key}: s3cr3tVal",
+                f"?{key}=s3cr3tVal&a=1",
+                f'"{key}": "s3cr3tVal"',
+            ):
+                self.assertEqual(
+                    "s3cr3tVal" not in fleet_trace.scrub(text), hidden, text
+                )
+        self.assertEqual(fleet_trace.scrub("pwd=/home/ajbar"), "pwd=/home/ajbar")
+        self.assertNotIn("s3cr3t", fleet_trace.scrub(b"password=s3cr3t"))
+
     def test_rotated_fleet_logs_are_read_too(self) -> None:
         write_jsonl(
             STATE / "log" / "fleet.log",
