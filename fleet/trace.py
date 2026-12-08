@@ -1283,7 +1283,14 @@ def dedupe(events: list[dict]) -> list[dict]:
     """The same line logged twice (runner.log and the fleet log both carry a headless line)."""
     seen, out = set(), []
     for e in events:
-        k = (int(e["t"]), e["src"], e["msg"][:80], e.get("agent"), e.get("sid"))
+        k = (
+            int(e["t"]),
+            e["src"],
+            e["msg"][:80],
+            e.get("agent"),
+            e.get("sid"),
+            e.get("pane"),
+        )
         if k in seen:
             continue
         seen.add(k)
