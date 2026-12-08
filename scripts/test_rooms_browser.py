@@ -909,6 +909,14 @@ def flow_e_wrap(run, browser, port, needs, width, height):
             # Done and the chip sit on the title's first line, however many lines follow.
             off = [r["key"][:30] for r in rows if abs(r["done"]["mid"] - r["firstLine"]["mid"]) > 5 or (r["chip"] and abs(r["chip"]["mid"] - r["firstLine"]["mid"]) > 5)]
             run.check(not off, f"{tag}: the chip and Done sit on the first line of every title", off)
+            # With no chip, the title starts where the chips start.
+            chip_left = {round(r["chip"]["left"]) for r in rows if r["chip"]}
+            bare_left = [r["title"]["left"] for r in rows if not r["chip"]]
+            run.check(
+                len(chip_left) == 1 and bare_left and all(abs(x - next(iter(chip_left))) <= 1 for x in bare_left),
+                f"{tag}: an undated title lines up with the chips",
+                [sorted(chip_left), bare_left],
+            )
         if name == "narrow":
             dated = [r for r in rows if r["chip"]]
             off = [r["key"][:30] for r in dated if not (abs(r["chip"]["mid"] - r["done"]["mid"]) < 5 and r["title"]["top"] >= r["done"]["bottom"] - 1)]
