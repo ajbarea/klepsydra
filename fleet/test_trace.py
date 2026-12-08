@@ -315,6 +315,7 @@ class Readers(unittest.TestCase):
             "\\ncookie: Zq9leak",
             "?password%3DZq9leak",
             "db%5Fpassword=Zq9leak",
+            "%61pi%5Fkey=Zq9leak",
             "password: >\n  Zq9leak\n  more Zq9leak",
             "password: !!str Zq9leak",
             'Authorization: Digest username="a", response="Zq9leak"',
