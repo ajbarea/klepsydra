@@ -41,9 +41,11 @@ different threat, met by running it as another user.
 Run: python3 -I -S fleet_guard.py [--home DIR] < payload
 """
 
+import copy
 import fnmatch
 import functools
 import glob
+import itertools
 import json
 import os
 import pwd
@@ -79,7 +81,7 @@ def _sibling(name):
 sys.modules["shellpath"] = _sibling("shellpath")
 import shellpath  # noqa: E402
 from shellpath import (  # noqa: E402  the shared shell reader's names this check uses as its own
-    ASSIGN, MAX_DIRS, SUBST, TEMP_DIR, UNKNOWN_DIR, Lexer, Seg, base, decode_ansi, effective_index, loop_vars, program_index,
+    ASSIGN, MAX_DIRS, SUBST, TEMP_DIR, UNKNOWN_DIR, Lexer, Seg, base, decode_ansi, effective_index, long_prefix, loop_vars, option_width, program_index,
     resolve_dir,
 )  # fmt: skip
 
@@ -851,14 +853,26 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
         return
     ei = effective_index(words, pi)
     prog = base(words[ei])
+    if prog == "find":
+        # A shell, xargs or parallel find -exec runs reads find's stdin and its
+        # own words as one the shell runs would: the same rules, over its words.
+        for k in (k for k in launch_starts(words, ei) if k is not None):
+            if base(words[effective_index(words, k)]) in SHELLS | {"xargs", "parallel"}:
+                sub = copy.copy(s)
+                sub.words = words[: find_exec_end(words, k)]
+                check_stdin_shell(sub, k, ctx, segs, env)
     data = prog == "parallel" and parallel_inputs_data(words, ei)
-    if prog == "parallel" and any(
-        "{=" in w or long_prefix(w, ("rpl", "parens"))
-        for w in words[ei + 1 : next((k for k in range(ei + 1, len(words)) if words[k].startswith(":::")), len(words))]
+    if prog == "parallel" and (
+        any(
+            "{=" in w or long_prefix(w, ("rpl", "parens", "plus"))
+            for w in words[ei + 1 : next((k for k in range(ei + 1, len(words)) if words[k].startswith(":::")), len(words))]
+        )
+        or any(re.match(r"(\w+=)*PARALLEL=", w) for w in ctx.all_words)
     ):  # fmt: skip
         ctx.deny(
             "malformed",
-            "this has parallel run Perl from a {= =} replacement string (or --rpl, --parens), code the guard cannot read. "
+            "this has parallel run Perl from a {= =} replacement string (or --rpl, --parens, --plus, or options set "
+            "in PARALLEL), code the guard cannot read. "
             "Use {}, {.} or {/}, or write the commands to a file in a worktree and run bash FILE.",
         )
         return
@@ -1387,39 +1401,93 @@ CMD_STRING = {
 }  # fmt: skip
 # Of those, the ones that run a program after their own words (flock LOCK CMD, env CMD):
 # the scan stops there, at that program's own options.
-CMD_STRING_STOP = {"flock": ("wE", ("wait", "timeout", "conflict-exit-code")), "env": ("uC", ("unset", "chdir"))}  # (valued: short letters, long names)
+CMD_STRING_STOP = {p: shellpath.WRAPPER_GETOPT[p][:2] for p in ("flock", "env")}  # (valued: short letters, long names)
 SHELLS = RUNNERS - {"eval", "xargs", "parallel", "ssh", "at", "batch", "crontab", "wsl", "wsl.exe", "su"}  # what takes -c CODE
 # Programs that run a word they are given as a program or as code: an input
 # xargs or parallel hands one (xargs nice, parallel eval) is code, not data.
 RUNS_ARGS = shellpath.WRAPPERS | RUNNERS | set(CMD_STRING) | {"find", "watch", "strace", "ltrace", "unshare", "chroot", "sg", "newgrp"}
 
 
-def long_prefix(w, names):
-    """Whether W is a long option getopt_long may read as one of NAMES: --NAME
-    or --NAME=VALUE where NAME is a prefix of one (abbreviated, as getopt and
-    Getopt::Long take them; an ambiguous one errors, so any match counts)."""
-    name = w[2:].split("=", 1)[0] if w.startswith("--") else ""
-    return bool(name) and any(x.startswith(name) for x in names)
-
-
-def option_width(w, short, long):
-    """How many words the option W takes, read as getopt_long reads it: 2 when
-    a valued letter ends a bundle (-nw 5) or a long name or a prefix of one
-    (--timeo 5) has no =VALUE; else 1. SHORT: the valued letters; LONG: the
-    valued long names."""
-    if w.startswith("--"):
-        return 2 if "=" not in w and long_prefix(w, long) else 1
-    for j, c in enumerate(w[1:], 1):
-        if c in short:
-            return 1 if w[j + 1 :] else 2
-    return 1
-
-
 def cmd_string(prog, v):
-    """A CMD_STRING value as the shell text it runs: env -S also splits at
-    its own \\_ escape (GNU env). Its \\c, which ends the string only outside
-    env's quotes, is read past: the rest may run."""
-    return re.sub(r"\\_", " ", v) if prog == "env" else v
+    """A CMD_STRING value as the shell text it runs. env -S's is split as GNU
+    env's splitbuf splits it (env_split) and quoted back for bash."""
+    if prog != "env":
+        return v
+    words = env_split(v)
+    if words is None:
+        return v  # (env refuses it: nothing runs)
+    # (a ${NAME} env expands stays one bash reads as an expansion)
+    out = []
+    for w in words:  # (adjacent text joined, then quoted; a ${NAME} stays one bash reads as an expansion)
+        parts = [(k, "".join(t for _, t in g)) for k, g in itertools.groupby(w, key=lambda x: x[0])]
+        out.append("".join(f'"${{{t}}}"' if k == "var" else shlex.quote(t) for k, t in parts))
+    return " ".join(out)
+
+
+def env_split(v):
+    """GNU env -S's words from V, each a list of (kind, text) parts, kind
+    "text" or "var" (a ${NAME}), or None where env refuses V. Outside quotes
+    whitespace and \\_ split, \\c ends V, # starts a comment at a word's start;
+    in '..' only \\\\ and \\' are escapes; in ".." and outside, \\" \\' \\\\ \\$ \\#
+    \\t \\n \\v \\f \\r (and \\_ as a space in "..") are, and ${NAME} expands."""
+    esc = {"t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r", '"': '"', "'": "'", "\\": "\\", "$": "$", "#": "#"}
+    words, cur, quote, i, n = [], None, "", 0, len(v)
+
+    def add(kind, t):
+        nonlocal cur
+        cur = cur if cur is not None else []
+        cur.append((kind, t))
+
+    while i < n:
+        c = v[i]
+        if not quote and c in " \t\n\v\f\r":
+            if cur is not None:
+                words.append(cur)
+                cur = None
+        elif not quote and c == "#" and cur is None:
+            break
+        elif c == "'" and quote != '"':
+            quote = "" if quote == "'" else "'"
+            add("text", "")
+        elif c == '"' and quote != "'":
+            quote = "" if quote == '"' else '"'
+            add("text", "")
+        elif c == "\\":
+            nxt = v[i + 1 : i + 2]
+            if quote == "'":
+                if nxt in ("\\", "'"):
+                    add("text", nxt)
+                    i += 1
+                else:
+                    add("text", c)
+            elif nxt == "_":
+                if quote:
+                    add("text", " ")
+                elif cur is not None:
+                    words.append(cur)
+                    cur = None
+                i += 1
+            elif nxt == "c" and not quote:
+                break
+            elif nxt in esc:
+                add("text", esc[nxt])
+                i += 1
+            else:
+                return None  # (env: invalid backslash)
+        elif c == "$" and quote != "'":
+            m = re.match(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", v[i:])
+            if not m:
+                return None  # (env: only ${NAME} expands; a bare $ is refused)
+            add("var", m.group(1))
+            i += len(m.group(0)) - 1
+        else:
+            add("text", c)
+        i += 1
+    if quote:
+        return None  # (env: no terminating quote)
+    if cur is not None:
+        words.append(cur)
+    return words
 
 
 def shell_code(words, pi):
@@ -2588,6 +2656,8 @@ def xargs_runs_input(words, ei):
     if token and any(token in c for c in shell_code(words, runs)):
         return True  # (xargs -I{} env -S {}, flock L -c {}: the input is a command string)
     k = effective_index(words, runs)  # (xargs nice: nice itself, a runner)
+    if any(re.search(r"[$`*?[]", w) or SUBST in w for w in words[runs : k + 1]):
+        return True  # (xargs $SHELL -c, xargs "$(command -v sh)": a program the guard cannot name)
     if base(words[k]) not in SHELLS:
         return base(words[k]) in RUNS_ARGS
     code = shell_code(words, k)

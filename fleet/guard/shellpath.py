@@ -42,11 +42,53 @@ KEYWORDS = {
 WRAPPER_VALUED = {"-u", "--unset", "-C", "--chdir", "-s", "--signal", "-k", "--kill-after", "-n", "--adjustment", "--with", "-p", "--python", "-f", "--format", "-o", "--output"}
 # Words that run the next word as the program (timeout 5 python3 ...).
 WRAPPERS = {"builtin", "flock", "sudo", "doas", "unbuffer", "xvfb-run", "timeout", "env", "nice", "ionice", "nohup", "setsid", "stdbuf", "command", "exec", "time", "chrt", "taskset", "uv", "uvx", "runuser", "setpriv", "nsenter"}
-# Options that take the next word as their value for one wrapper only (sudo -p PROMPT; uv -p VERSION).
-WRAPPER_OWN_VALUED = {
-    "sudo": {"-p", "-g", "-C", "-D", "-h", "-r", "-t", "-U", "-u"}, "uv": {"-p"}, "uvx": {"-p"},
-    "xvfb-run": {"-e", "-f", "-n", "-p", "-s", "-w", "--error-file", "--auth-file", "--server-num", "--xauth-protocol", "--server-args", "--wait"},
+# Each wrapper's options as its getopt reads them (from its --help): the short
+# letters that take a value, the long names that do, and the operands before
+# its program (flock LOCK, timeout DURATION, taskset MASK, chrt PRIORITY).
+# A command-string option (env -S, flock -c, runuser -c) is read by the
+# fleet guard's shell_code, so it stands here as a flag.
+WRAPPER_GETOPT = {
+    "env": ("uC", ("unset", "chdir"), 0),
+    "flock": ("wE", ("timeout", "wait", "conflict-exit-code"), 1),
+    "timeout": ("ks", ("kill-after", "signal"), 1),
+    "nice": ("n", ("adjustment",), 0),
+    "ionice": ("cnpPu", ("class", "classdata", "pid", "pgid", "uid"), 0),
+    "stdbuf": ("ioe", ("input", "output", "error"), 0),
+    "chrt": ("TPD", ("sched-runtime", "sched-period", "sched-deadline"), 1),
+    "taskset": ("", (), 1),
+    "setpriv": ("", ("ambient-caps", "inh-caps", "bounding-set", "ruid", "euid", "rgid", "egid", "reuid", "regid", "groups", "securebits", "pdeathsig", "selinux-label", "apparmor-profile"), 0),
+    "nsenter": ("tW", ("target", "wdns"), 0),
+    "runuser": ("uwgGs", ("user", "whitelist-environment", "group", "supp-group", "shell"), 0),
+    "sudo": ("pgCDhrtUuT", ("prompt", "group", "close-from", "chdir", "host", "role", "type", "other-user", "user", "command-timeout"), 0),
+    "doas": ("uC", (), 0),
+    "xvfb-run": ("efnpsw", ("error-file", "auth-file", "server-num", "xauth-protocol", "server-args", "wait"), 0),
+    "uv": ("p", ("python", "with", "directory", "project", "env-file", "extra", "group", "package", "index", "from", "with-requirements", "with-editable", "only-group", "config-file", "cache-dir"), 0),
+    "uvx": ("p", ("python", "with", "from", "with-requirements", "with-editable", "index", "config-file", "cache-dir"), 0),
+    "time": ("fo", ("format", "output"), 0),
+    "exec": ("a", (), 0),
+    "command": ("", (), 0), "builtin": ("", (), 0), "nohup": ("", (), 0), "setsid": ("", (), 0), "unbuffer": ("", (), 0),
 }  # fmt: skip
+
+
+def long_prefix(w, names):
+    """Whether W is a long option getopt_long may read as one of NAMES: --NAME
+    or --NAME=VALUE where NAME is a prefix of one (abbreviated, as getopt and
+    Getopt::Long take them; an ambiguous one errors, so any match counts)."""
+    name = w[2:].split("=", 1)[0] if w.startswith("--") else ""
+    return bool(name) and any(x.startswith(name) for x in names)
+
+
+def option_width(w, short, long):
+    """How many words the option W takes, read as getopt_long reads it: 2 when
+    a valued letter ends a bundle (-nw 5) or a long name or a prefix of one
+    (--timeo 5) has no =VALUE; else 1. SHORT: the valued letters; LONG: the
+    valued long names."""
+    if w.startswith("--"):
+        return 2 if "=" not in w and long_prefix(w, long) else 1
+    for j, c in enumerate(w[1:], 1):
+        if c in short:
+            return 1 if w[j + 1 :] else 2
+    return 1
 # Options that run a program in another folder, per program.
 CHDIR_OPTS = {
     "env": ("-C", "--chdir"), "make": ("-C", "--directory"), "uv": ("--directory", "--project"),
@@ -684,30 +726,33 @@ def resolve_dir(base_dir, target):
 
 def effective_index(words, pi):
     """The index of the program a wrapper runs (timeout 5 python3 x -> 2), or
-    the segment's own."""
-    i = pi
-    last = ""
-    while i < len(words) and (
-        base(words[i]) in WRAPPERS
-        or words[i].startswith("-")
-        or re.fullmatch(r"[0-9]+(\.[0-9]+)?[smhd]?", words[i])
-        or ASSIGN.match(words[i])
-        or (words[i] == "run" and i > pi and base(words[i - 1]) in ("uv", "poetry", "pipenv", "pdm", "hatch", "rye"))
-    ):
-        flock = base(words[i]) == "flock"
-        exec_a = words[i] == "-a" and i > pi and base(words[i - 1]) == "exec"  # exec -a NAME X
-        if base(words[i]) in WRAPPERS:
-            last = base(words[i])
-        # (-p takes a value only where a wrapper's own table says so: command -p and time -p are flags)
-        valued = (words[i] in WRAPPER_VALUED and words[i] != "-p") or words[i] in WRAPPER_OWN_VALUED.get(last, ())
-        i += 2 if valued or exec_a else 1
-        if flock:  # flock [OPTIONS] LOCKFILE COMMAND: skip to the lock file, past it
-            while i < len(words) and words[i].startswith("-"):
-                i += 2 if words[i] in ("-w", "--wait", "--timeout", "-E", "--conflict-exit-code") else 1
+    the segment's own. Each wrapper's options and operands are read as its
+    getopt reads them (WRAPPER_GETOPT: env -iu X, flock -nw 5 LOCK, taskset
+    0x1); an option before any wrapper, by the shared WRAPPER_VALUED."""
+    i, last, operands = pi, "", 0
+    while i < len(words):
+        w = words[i]
+        if operands and not w.startswith("-"):
+            operands -= 1  # flock's LOCK, timeout's DURATION, taskset's MASK
             i += 1
+        elif base(w) in WRAPPERS:
+            last = base(w)
+            operands = WRAPPER_GETOPT.get(last, ("", (), 0))[2]
+            i += 1
+        elif w.startswith("-"):
+            if last in WRAPPER_GETOPT:
+                i += option_width(w, *WRAPPER_GETOPT[last][:2])
+            else:
+                i += 2 if w in WRAPPER_VALUED and w != "-p" else 1
+        elif (
+            re.fullmatch(r"[0-9]+(\.[0-9]+)?[smhd]?", w)
+            or ASSIGN.match(w)
+            or (w == "run" and i > pi and base(words[i - 1]) in ("uv", "poetry", "pipenv", "pdm", "hatch", "rye"))
+        ):
+            i += 1
+        else:
+            break
     return i if i < len(words) else pi
-
-
 
 
 def expand_home(w, home, env=None):

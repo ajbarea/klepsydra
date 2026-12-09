@@ -54,11 +54,17 @@
   & or |); flock's lock path never read as an option; {= =} checked before ::: only; one
   long_prefix() for getopt's prefix rule, one launch_starts() for xargs/find. Kept: xargs -a FILE
   and < FILE are data by policy (a file of commands is the sanctioned route). Opus half pending.
-- Next: round 29 Opus report (.scratch808/review-r29-opus.md), then round 30 if not clean.
+- Round 29 Opus half: B1 = the code-review's fast-path bug (fuzz 2809: 179 holes -> 0). One getopt
+  reader per wrapper (shellpath WRAPPER_GETOPT: valued letters, long names, operands; long_prefix
+  and option_width moved there) for effective_index and shell_code; env -S split as GNU splitbuf
+  (env_split); an xargs program from an expansion is code; --plus and PARALLEL= refused; a shell,
+  xargs or parallel under find -exec gets the stdin/pipe/parallel rules. Nit left: nested
+  find -exec chains of 2500 run 3-6 s (main 0.5-1.6 s), under the 15 s timeout.
+- Next round: 30 (code-review medium + a fresh Opus reader with bx_safe.py; reports in .scratch808/).
 - Verify: `python3 -I fleet/guard/test_guard.py` (1903 cases), `python3 -I fleet/guard/test_sed.py
   2500 SEED`; mutants: .scratch808/genmut.py (local, untracked; run from fleet/guard with
   `python3 -I ../../.scratch808/genmut.py ../../.scratch808/mutants.txt`) writes the #808 block,
-  345 names run via GUARD_MUTANT_ONLY under `fleet heavy` (12-09 full run 789 mutants, survivors fixed;
+  357 names run via GUARD_MUTANT_ONLY under `fleet heavy` (12-09 full run 789 mutants, survivors fixed;
   differential seed 709 and superset clean).
   Round reports and the PR draft: .scratch808/review-r*-opus.md, pr-body.md.
 - Next: rounds until one comes back clean (code-review medium + fresh Opus); then the PR
