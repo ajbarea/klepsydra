@@ -100,6 +100,12 @@
   (engine:opus, assignee ajbarea, links #808 and #765, draft in .scratch808/pr-body.md);
   merge on green; needs-you line for AJ's root install (docs/fleet-guard.md, one paste:
   #787's and every #808 change need it); friction.md cleanup; queue.md line; `fleet done`.
+## Landed 12-09: #817 the band's light from behind every figure (PR #818)
+- One `--rays-x` on `.card header` places the rays, the glow and the fade mask: 82 px seated,
+  `--stand-w / 2 - --stand-out` on a full stand card (cast 100, Heph's hero 165); the fade
+  reaches --under-text 21 px before the text at any width. Test: fleet-style #817.
+- Installed 12-09 11:03 from 38c34eb; live wall at 1920 measured rays = figure middle.
+- Left by design: the arrival burst sits 5 px right of the figure's middle (animation unchanged).
 
 ## Branch feat/fleet-trace (#702, fixes #627): `fleet trace`, resumed 12-07
 - fleet/trace.py (stdlib, read-only) merges every fleet log into one timeline for a session,
