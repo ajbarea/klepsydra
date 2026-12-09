@@ -514,3 +514,71 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   assert.doesNotMatch(`${html}${read("./fleet/idle.js")}${read("./fleet/wall.js")}`, /autoplay\s*=|["']autoplay["']|<video[^>]*\bautoplay/);
   assert.match(css, /\n {2}\.card\.arriving video\.loop \{ transform-origin: 50% 100%; animation: figure-arrive/, "the loop arrives as a figure does, in the motion-allowed block");
 });
+
+test("#817: the light comes from behind every figure's middle, and is down to --under-text before the text", () => {
+  const css = read("./fleet/wall.css");
+  const block = (sel, text = css) => text.match(new RegExp(`\\n\\s*${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
+  const decls = (body) => Object.fromEntries([...body.matchAll(/(--[\w-]+|(?<![\w-])left|width|padding-left):\s*([^;]+);/g)].map(([, k, v]) => [k, v.trim()]));
+  /** A declared length in px: var()s from `env`, calc() and min() evaluated, cqi against a wall `cqi` px wide. */
+  const px = (expr, env, cqi = 1920) => {
+    const js = expr
+      .replace(/var\((--[\w-]+)\)/g, (_, n) => `(${px(env[n] ?? token(css, n) ?? assert.fail(`${n} is not declared`), env, cqi)})`)
+      .replace(/calc\(/g, "(")
+      .replace(/(min|max)\(/g, "Math.$1(")
+      .replace(/(-?[\d.]+)px/g, "$1")
+      .replace(/([\d.]+)cqi/g, `($1 * ${cqi} / 100)`);
+    assert.match(js.replace(/Math\.(min|max)/g, ""), /^[\d\s.+\-*/(),]*$/, `${expr}: only px, cqi, calc(), min() and max() are evaluated`);
+    return Function(`return ${js}`)();
+  };
+  const FULL = '.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim)';
+  const stage = block(".stage");
+  // The rays, the glow and both masks hang off --rays-x and the fade tokens; nothing else places the light.
+  assert.match(stage, /repeating-conic-gradient\(from 180deg at var\(--rays-x\) 120%,/);
+  assert.doesNotMatch(stage, /\d+px 120%/, "no fixed ray origin");
+  const [, glowAt, glowW] = stage.match(/transparent\) (calc\(var\(--rays-x\) [^)]*\)) 0 \/ (\d+px) \d+px no-repeat,/) ?? assert.fail("the glow is placed from --rays-x");
+  for (const prop of ["-webkit-mask-image", "mask-image"]) {
+    assert.match(stage, new RegExp(`\\n\\s*${prop}: linear-gradient\\(90deg, #000 var\\(--fade-from\\), rgb\\(0 0 0 \\/ var\\(--under-text\\)\\) var\\(--fade-to\\)\\);`), `${prop} fades on the tokens`);
+  }
+  const seatedBody = block(".card header");
+  const seated = decls(seatedBody);
+  const header = { ...seated, "padding-left": seatedBody.match(/\n\s*padding: \S+ \S+ \S+ ([^;]+);/)[1] };
+  const glowMiddle = (env, cqi) => px(glowAt, env, cqi) + px(glowW, env, cqi) / 2;
+  // The seated figure: the rays 2 px right of its middle, as before; the glow's middle 18 px right of the rays.
+  assert.equal(px("var(--rays-x)", header), 82);
+  assert.ok(Math.abs(px("var(--rays-x)", header) - px("calc(var(--fig-left) + var(--fig) / 2)", header)) <= 2, "seated: rays behind the figure");
+  assert.equal(glowMiddle(header), 100, "the glow's middle where it always was");
+  assert.equal(px("var(--fade-from)", header), 115);
+  assert.equal(px("var(--fade-to)", header), 155);
+  assert.equal(px(header["padding-left"], header) - px("var(--fade-to)", header), 21, "seated: light down 21 px before the text");
+  // A standing figure, in each width it takes: the cast, Heph's tall hero, and both in a one-column wall.
+  const vars = decls(block('.wall:not([data-density="compact"]) > *'));
+  const card = decls(block('.wall:not([data-density="compact"]) > .card.has-stand:not(.tone-done, .dim)'));
+  const stand = decls(block(`${FULL} header`));
+  const art = decls(block(`${FULL} :is(.figure, video.loop)`));
+  const narrow = css.slice(css.indexOf("@container wall (max-width: 855.98px)"));
+  const hero = css.match(/\.wall\[data-hero="tall"\][^{]*\{ --stand-w: (\d+px); \}/)[1];
+  const narrowCast = narrow.match(/> \* \{ --stand-w: ([^;]+); \}/)[1];
+  const narrowHero = narrow.match(/\.dim\)\)\) \{ --stand-w: ([^;]+); \}/)[1];
+  const cases = [
+    ["cast", vars["--stand-w"], 1920, 100],
+    ["Heph, the tall hero", hero, 1920, 165],
+    ["cast, one column at 600", narrowCast, 600, 100],
+    ["hero, one column at 500", narrowHero, 500, 140],
+    ["cast, a 360 px wall", narrowCast, 360, 70],
+    ["cast, a 320 px phone (its wall 264 px)", narrowCast, 264, 22],
+  ];
+  for (const [what, w, cqi, middle] of cases) {
+    const env = { ...vars, ...card, ...seated, ...stand, "--stand-w": w }; // inherited first, the header's own rules last
+    const figMiddle = px(art.left, env, cqi) + px(art.width, env, cqi) / 2;
+    const rays = px("var(--rays-x)", env, cqi);
+    assert.equal(figMiddle, middle, `${what}: the figure's middle`);
+    assert.equal(rays, figMiddle, `${what}: rays from the figure's middle (${rays} px)`);
+    assert.equal(glowMiddle(env, cqi) - rays, 18, `${what}: the glow keeps its place beside the rays`);
+    const from = px("var(--fade-from)", env, cqi), to = px("var(--fade-to)", env, cqi), text = px(card["padding-left"], env, cqi);
+    assert.ok(from >= rays, `${what}: full light at the rays' origin (fade from ${from} px)`);
+    assert.ok(text - Math.max(from, to) >= 21, `${what}: light down to --under-text ${text - Math.max(from, to)} px before the text at ${text} px`);
+  }
+  // Done and dim cards draw no light, and Compact no stage: neither needs an anchor.
+  assert.match(css, /\.card:is\(\.tone-done, \.dim\) \.stage \{ background: var\(--grain\); \}/);
+  assert.match(css, /\[data-density="compact"\] \.stage,[^{]*\{[^}]*display: none/);
+});
