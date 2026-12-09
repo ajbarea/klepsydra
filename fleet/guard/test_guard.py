@@ -981,6 +981,22 @@ REFUSED = [
     ("function g+() { cd; cd ajsoftworks/klepsydra; }; g+; rm -rf src", "ajsoftworks/other", "protected"),
     ("cd ~/.local/bin && cp f @(x) @(fleet)", "ajsoftworks/other", "protected"),  # a second pattern in its own word
     ("time -p -- cd ~/ajsoftworks/klepsydra; rm -rf src", "ajsoftworks/other", "protected"),
+    # #808 review round 21: a wrapped sed under find (env -i sed); a -f or r
+    # edit under find or xargs, whatever folder it starts from.
+    ("find . -name x -exec stdbuf -oL sed -n \"w ../ajsoftworks/fleet-briefing/needs-you.md\" {} +", "notes", "needs-you"),
+    ("find . -exec env -i sed -i \"s/x/- Merge or close?/\" {} +", "ajsoftworks/fleet-briefing", "needs-you"),
+    ("find -L notes -exec sed -i -f fix.sed {} +", "", "needs-you"),
+    ("ls | xargs sed -i --follow-symlinks \"1r ../fix.sed\" --", "ajsoftworks/other", "needs-you"),
+    ("if { :; } then !(rm -rf ~/ajsoftworks/klepsydra/fleet); fi", "ajsoftworks/other", "protected"),  # ! after then negates
+    ("while { :; } do !(tmux kill-server); break; done", "ajsoftworks/other", "send"),
+    ("if [[ -d . ]] then !(claude); fi", "ajsoftworks/other", "launch"),
+    ("while [[ 1 ]] do !(echo x > ~/.gitconfig); break; done", "ajsoftworks/other", "protected"),
+    ("set -- 1; for x do !(rm -rf ~/ajsoftworks/klepsydra/fleet); done", "ajsoftworks/other", "protected"),
+    ("cd ~/ajsoftworks/klepsydra && rm -rf -- !(keep)", "ajsoftworks/other", "protected"),  # a glob operand, not negation
+    ("echo if !(x) && cd ~/ajsoftworks/klepsydra && rm -rf if !(keep)", "ajsoftworks/other", "protected"),
+    ("!(rm -rf ~/ajsoftworks/klepsydra/fleet)", "ajsoftworks/other", "protected"),  # ! at a command's start negates
+    ("cd ~/.local/bin && rm -f -- !(keep)", "ajsoftworks/other", "protected"),  # a glob operand: fleet among its files
+    ("cd ~/.local/bin && rm -f if !(keep)", "ajsoftworks/other", "protected"),
     ("[[ x == @(\"\\\\\") ]]; echo pwned > ~/.gitconfig; echo \")'\"' #'", "", "malformed"),
     ("echo @($'\\'')> ~/.gitconfig; echo ')' #'", "", "malformed"),
     ("parallel -j 2 ::: 'sed 1e f'", "ajsoftworks/other", "malformed"),
@@ -1491,6 +1507,8 @@ ALLOWED = [
     ("node -e 'f=a+(\"x\")'; git commit -m 'call f+(\"y\")'", "ajsoftworks/other"),  # quoted code: no pattern bash expands
     ("[[ $v =~ ^[0-9]+(\".\"[0-9]+)?$ ]] && echo ok; [[ b == @(a|\"b\") ]] && echo y; ls @('a b')", "ajsoftworks/other"),
     ("node -e 'x=a+(`b`)'", "ajsoftworks/other"),  # quoted code: an unreadable pattern no shell expands
+    ("ls @(a|(b);claude)", "ajsoftworks/other"),  # a nested ( ) and a ; inside one pattern
+    ("find ~/ajsoftworks/fleet-briefing -name needs-you.md -o -name sed", ""),  # -name sed names a file
     ("parallel -j2 ::: 'echo a' 'echo b'", "ajsoftworks/other"),
     ("python3 -c \"x=1; y=x*(2+3); print(y)\"; perl -e '$x=2*(3)'; awk '{s+=$2*($3)} END {print s}' f", "ajsoftworks/other"),
     ("docker run -e \"RE=a+(b)\" img; xargs sed -n -e 's/x+(y)/z/' --; find . -exec sed -n 's/a*(b)/c/p' {} +", "ajsoftworks/other"),
@@ -2503,14 +2521,9 @@ MUTANTS = [
     ('an unreadable extglob refused in text read only to over-approximate', 'fleet_guard.py', '    if lx.extglob and real:', '    if lx.extglob:'),
     ('a backslash in a pattern unreadable', 'shellpath.py', '            if c == "\\\\":  # an escaped character: text in the pattern\n                j += 2\n                continue', '            if c == "\\\\":  # an escaped character: text in the pattern\n                return None'),
     ('a nested ( ends a pattern', 'shellpath.py', '            if c == "(":\n                depth += 1\n            elif c == ")":\n                if depth == 0:\n                    return j', '            if c == ")":\n                if depth == 0:\n                    return j'),
-    ("a function's body after f@() read as a pattern", 'shellpath.py', '                or st.get("pattern_end") == len(st["word"])  # f@()(body): a function\'s body, no second pattern', "                or False  # f@()(body): a function's body, no second pattern"),
-    ('pattern ends kept across words', 'shellpath.py', '            st["pattern_end"] = None\n', ''),
     ("a heredoc delimiter's pattern read as a glob", 'shellpath.py', '                elif st["redir"] in ("<<", "<<-"):', '                elif False:'),
     ('time -p !(..) read as a pattern', 'shellpath.py', 'NEGATE_AFTER = {"if", "then", "elif", "else", "while", "until", "do", "time", "-p", "--", "{", "!"}', 'NEGATE_AFTER = {"if", "then", "elif", "else", "while", "until", "do", "time", "{", "!"}'),
     ("a wrapped sed's pattern read as added", 'fleet_guard.py', '                if not (pg == "sed" and sg is s)\n', '                if not (p == "sed" and sg is s)\n'),
-    ("a command's !(..) read as a pattern", 'shellpath.py', '                (st["word"] == ["!"] and all(w in NEGATE_AFTER for w in st["seg"].words))', '                False'),
-    ('!(..) after a keyword read as a pattern', 'shellpath.py', '                (st["word"] == ["!"] and all(w in NEGATE_AFTER for w in st["seg"].words))', '                (st["word"] == ["!"] and not st["seg"].words)'),
-    ("an argument's !(..) read as negation", 'shellpath.py', '                (st["word"] == ["!"] and all(w in NEGATE_AFTER for w in st["seg"].words))', '                st["word"] == ["!"]'),
     ('a quoted part in a pattern unreadable', 'shellpath.py', '            if c in "\'\\"":  # a quoted part: text; one with a backslash, or a substitution in "..", is unreadable', '            if c in "\'\\"":\n                return None\n            if False:'),
     ("a substitution in a pattern's quotes read", 'shellpath.py', '                if k < 0 or (c == \'"\' and re.search(r"\\$[({\\[]|[`\\\\]", s[j + 1 : k])):', '                if k < 0 or (c == \'"\' and re.search(r"[`\\\\]", s[j + 1 : k])):'),
     ("a backslash in a pattern's quotes read", 'shellpath.py', '                if k < 0 or (c == \'"\' and re.search(r"\\$[({\\[]|[`\\\\]", s[j + 1 : k])):', '                if k < 0 or (c == \'"\' and re.search(r"\\$[({\\[]|[`]", s[j + 1 : k])):'),
@@ -2518,9 +2531,19 @@ MUTANTS = [
     ("$'..' in a pattern read", 'shellpath.py', '            if c in "`\\n" or s.startswith(("$(", "${", "$[", "<(", ">(", "$\'", \'$"\'), j):', '            if c in "`\\n" or s.startswith(("$(", "${", "$[", "<(", ">("), j):'),
     ("time's -p read as its program", 'shellpath.py', '            while words[i : i + 1] in (["-p"], ["--"]):', '            while False:'),
     ("time's -p -- read as one option", 'shellpath.py', '            while words[i : i + 1] in (["-p"], ["--"]):\n                i += 1  # the time keyword\'s own -p and --', '            if words[i : i + 1] in (["-p"], ["--"]):\n                i += 1  # the time keyword\'s own -p and --'),
-    ("a function's f@() read as a pattern", 'shellpath.py', '                or (re.match(r"\\(\\s*\\)", s[i:]) and st["redir"] is None and st["seg"].words in ([], ["function"]))  # f@() { ..; }: a function', '                or False  # f@() { ..; }: a function'),
-    ('function f@() read as a pattern', 'shellpath.py', '                or (re.match(r"\\(\\s*\\)", s[i:]) and st["redir"] is None and st["seg"].words in ([], ["function"]))  # f@() { ..; }: a function', '                or (re.match(r"\\(\\s*\\)", s[i:]) and st["redir"] is None and st["seg"].words in ([],))  # f@() { ..; }: a function'),
-    ('f@( ) read as a pattern', 'shellpath.py', '                or (re.match(r"\\(\\s*\\)", s[i:]) and st["redir"] is None and st["seg"].words in ([], ["function"]))  # f@() { ..; }: a function', '                or (re.match(r"\\(\\)", s[i:]) and st["redir"] is None and st["seg"].words in ([], ["function"]))  # f@() { ..; }: a function'),
+    ("a function's f@() read as a pattern", 'shellpath.py', '                or (re.match(r"\\(\\s*\\)", s[i:]) and st["redir"] is None and not st["seg"].words)  # f@() { ..; }: a function', '                or False  # f@() { ..; }: a function'),
+    ('f@( ) read as a pattern', 'shellpath.py', '                or (re.match(r"\\(\\s*\\)", s[i:]) and st["redir"] is None and not st["seg"].words)  # f@() { ..; }: a function', '                or (re.match(r"\\(\\)", s[i:]) and st["redir"] is None and not st["seg"].words)  # f@() { ..; }: a function'),
+    ('needs-you: a -f or r edit under find unread', 'fleet_guard.py', '            if any(fr.inplace and (fr.files or fr.r) for _, fr in reads):', '            if False:'),
+    ('needs-you: an r file under find read as judged', 'fleet_guard.py', '            if any(fr.inplace and (fr.files or fr.r) for _, fr in reads):', '            if any(fr.inplace and fr.files for _, fr in reads):'),
+    ("needs-you: a find predicate's value read as a sed", 'fleet_guard.py', 'if base(s.words[k]) == "sed" and not (pg == "find" and s.words[k - 1] in FIND_VALUED)]', 'if base(s.words[k]) == "sed"]'),
+    ('needs-you: a wrapped sed under find dropped', 'fleet_guard.py', 'if base(s.words[k]) == "sed" and not (pg == "find" and s.words[k - 1] in FIND_VALUED)]', 'if base(s.words[k]) == "sed" and not (pg == "find" and s.words[k - 1].startswith("-") and s.words[k - 1] not in FIND_EXEC)]'),
+    ("a command's !(..) read as a pattern", 'shellpath.py', '                (st["word"] == ["!"] and negates(st["seg"].words))', '                False'),
+    ("an argument's !(..) read as negation", 'shellpath.py', '                (st["word"] == ["!"] and negates(st["seg"].words))', '                st["word"] == ["!"]'),
+    ('!(..) after a keyword read as a pattern', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (pi == len(words) or closed)', '    return False'),
+    ("!(..) after a program's word read as negation", 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (pi == len(words) or closed)', '    return words[-1] in NEGATE_AFTER'),
+    ('!(..) after [[ .. ]] do read as a pattern', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (pi == len(words) or closed)', '    return words[-1] in NEGATE_AFTER and pi == len(words)'),
+    ('!(..) after any word with no program read as negation', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (pi == len(words) or closed)', '    return pi == len(words) or closed'),
+    ("!(..) at a command's start read as a pattern", 'shellpath.py', '    if not words:\n        return True\n    pi = program_index(words)', '    if not words:\n        return False\n    pi = program_index(words)'),
     ('sed r files unread', 'fleet_guard.py', '                for f in r.r:', '                for f in []:'),
     ('expansions unseen in a word', 'shellpath.py', '                    if st.get("var") or st.get("subst"):', '                    if st.get("subst"):'),
     ('$NAME unseen', 'shellpath.py', '            elif c == "$" and i + 1 < n and VAR_START.match(s[i + 1]):', '            elif False:'),

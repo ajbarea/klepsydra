@@ -52,7 +52,7 @@ CHDIR_OPTS = {
 SUBST = "$\x01"
 PROCSUB = "/dev/fd/63"  # what bash passes for a <(...) or >(...)
 ARITH_PLAIN = re.compile(r"[A-Za-z0-9_ \t+*/%<>=!~^&|?:,.()#-]*\]")  # a $[...] with no escape, quote or expansion
-NEGATE_AFTER = {"if", "then", "elif", "else", "while", "until", "do", "time", "-p", "--", "{", "!"}  # !(cmd) there negates a subshell
+NEGATE_AFTER = {"if", "then", "elif", "else", "while", "until", "do", "time", "-p", "--", "{", "!"}  # !(cmd) after these negates a subshell
 ASSIGN_TILDE = re.compile(r"[A-Za-z_]\w*\+?=(.*:)?", re.S)  # the text before a ~ bash expands in NAME=.. or NAME+=..
 VAR_START = re.compile(r"[A-Za-z0-9_@*#?$!-]")  # what may follow $ in an expansion of a name or a special parameter
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=")
@@ -143,7 +143,6 @@ class Lexer:
                     st["seg"].words.append(w)
             st["word"], st["has"], st["quoted"], st["subst"], st["glob"] = [], False, False, False, False
             st["var"] = st["split"] = st["arith"] = st["tilde"] = False
-            st["pattern_end"] = None
 
         def endseg(op):
             endword()
@@ -243,9 +242,8 @@ class Lexer:
                     st["seg"].piped = op != "&"
                 i += len(op)
             elif c == "(" and st["has"] and st["word"][-1:] in (["?"], ["*"], ["+"], ["@"], ["!"]) and not (
-                (st["word"] == ["!"] and all(w in NEGATE_AFTER for w in st["seg"].words))
-                or st.get("pattern_end") == len(st["word"])  # f@()(body): a function's body, no second pattern
-                or (re.match(r"\(\s*\)", s[i:]) and st["redir"] is None and st["seg"].words in ([], ["function"]))  # f@() { ..; }: a function
+                (st["word"] == ["!"] and negates(st["seg"].words))
+                or (re.match(r"\(\s*\)", s[i:]) and st["redir"] is None and not st["seg"].words)  # f@() { ..; }: a function
             ):  # fmt: skip
                 # x@(a|b): an extglob pattern (without extglob, a syntax
                 # error), read as the glob * it may stand for (klep!(x) as
@@ -262,7 +260,6 @@ class Lexer:
                 else:
                     st["word"][-1] = "*"
                     st["glob"] = True
-                    st["pattern_end"] = len(st["word"])
                     i = j + 1
             elif c == "(":
                 st["depth"] += 1
@@ -538,6 +535,18 @@ def base(w):
     return os.path.basename(w.rstrip("/")) if "/" in w else w
 
 
+
+
+def negates(words):
+    """Whether a lone ! next in a segment of WORDS is bash's negation (so
+    !(cmd) runs cmd): at a command's start, or after a reserved word that
+    opens a command list (if { :; } then, for x do, time -p --), with no
+    program word before it (rm -- !(keep) is a glob)."""
+    if not words:
+        return True
+    pi = program_index(words)
+    closed = words[pi : pi + 1] == ["[["] and words[-2:-1] == ["]]"]  # while [[ 1 ]] do
+    return words[-1] in NEGATE_AFTER and (pi == len(words) or closed)
 
 
 def program_index(words):

@@ -170,6 +170,13 @@ RUNNERS = {
     "bash", "sh", "dash", "zsh", "ksh", "fish", "busybox", "eval", "source", ".", "xargs",
     "parallel", "ssh", "at", "batch", "crontab", "wsl", "wsl.exe", "su",
 }  # fmt: skip
+# find's primaries that take a value (-name sed names a file, runs no sed).
+FIND_VALUED = {
+    "-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-lname", "-ilname", "-regex", "-iregex",
+    "-type", "-xtype", "-user", "-group", "-newer", "-anewer", "-cnewer", "-samefile", "-perm", "-size", "-fstype",
+    "-links", "-inum", "-uid", "-gid", "-mtime", "-atime", "-ctime", "-mmin", "-amin", "-cmin", "-used",
+    "-maxdepth", "-mindepth", "-printf", "-fprint", "-fprint0", "-fprintf", "-fls", "-context", "-regextype",
+}  # fmt: skip
 FIND_EXEC = ("-exec", "-execdir", "-ok", "-okdir")  # find's predicates that run a command
 STDIN_NAMES = ("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0")  # a file operand that is stdin
 # Interpreters of another language: their code is searched as text, not read
@@ -3289,7 +3296,7 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
             # A sed find or xargs runs: needs-you.md named in its words, or by a
             # w of its script (through a link too), is a write the guard cannot judge.
             # (a find predicate's value, -name sed, is no sed it runs)
-            ks = [k for k in range(si + 1, len(s.words)) if base(s.words[k]) == "sed" and not (pg == "find" and s.words[k - 1].startswith("-") and s.words[k - 1] not in FIND_EXEC)]
+            ks = [k for k in range(si + 1, len(s.words)) if base(s.words[k]) == "sed" and not (pg == "find" and s.words[k - 1] in FIND_VALUED)]
             ends = {k: find_exec_end(s.words, k) if pg == "find" else len(s.words) for k in ks}
             reads = [(k, sed_read(ctx, s, k, env, here, ends[k])) for k in ends]
             if any((named and not no_write("sed", s.words[k + 1 : ends[k]], fr)) or any(names_it(-1, f) for f in fr.w) for k, fr in reads):
@@ -3304,18 +3311,14 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
                 why = fr.inplace and needs_you_refusal(fr.added + [ln for x in fr.added for ln in re.split(r"\\n|\n", x)])
                 if why:
                     return ctx.deny("needs-you", why)
-            # Where its files may be needs-you.md (the command names it or its
-            # folder, or one is in the folder it starts from), a -f script or
-            # an r file adds lines the guard cannot judge, as for sed itself.
-            starts = s.words[si + 1 : next((j for j in range(si + 1, len(s.words)) if s.words[j][:1] in "-(!"), len(s.words))] if pg == "find" else []
-            near = "needs-you" in cmd or "fleet-briefing" in cmd or any(
-                os.path.isfile(os.path.join(c, "needs-you.md")) for d in starts for c in candidates(d, ctx, here, env, False)
-            ) or any(os.path.isfile(os.path.join(h, "needs-you.md")) for h in here)  # fmt: skip
-            if near and any(fr.inplace and (fr.files or fr.r) for _, fr in reads):
+            # Its files are any find or xargs reaches (needs-you.md among them,
+            # through links too): a -f script or an r file edits them with lines
+            # the guard cannot judge, as it refuses for sed itself.
+            if any(fr.inplace and (fr.files or fr.r) for _, fr in reads):
                 return ctx.deny(
                     "needs-you",
-                    f"this has a sed {pg} runs edit files that may be needs-you.md with a -f script or an r file, lines "
-                    "the guard cannot judge. Write the line with the Edit tool or `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`.",
+                    f"this has a sed {pg} runs edit the files it finds with a -f script or an r file, lines the guard "
+                    "cannot judge (needs-you.md may be one). Put the edit in the script inline, or use the Edit tool.",
                 )
         if pg == "sed":  # the files sed's w commands write, and -i's backups
             named += [f for f in rd.w if names_it(-1, f)]
