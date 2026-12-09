@@ -295,7 +295,7 @@ def has_opt(rest, opts):
     return False
 
 
-def kind_of(seg, prog_i):
+def kind_of(seg, prog_i, ctx=None):
     """'no-exec' when the program runs none of its arguments, else 'exec'.
     A program counts as no-exec only with none of the options that make it run
     a command (EXEC_OPTS); a builtin that evaluates an array subscript runs a
@@ -330,7 +330,7 @@ def kind_of(seg, prog_i):
         # A script that reads, with no e and none from stdin: its words are
         # text (a -f file is out of the guard's reach, as bash FILE is). A
         # script built from an expansion is unreadable (bad), so read as code.
-        r = SedRead(w, prog_i, seg=seg)
+        r = sed_read(ctx, seg, prog_i, None, ctx.at or [ctx.cwd]) if ctx is not None else SedRead(w, prog_i, seg=seg)
         return "exec" if r.bad or r.built or r.e or r.stdin else "no-exec"
     return "no-exec" if p in NO_EXEC else "exec"
 
@@ -621,7 +621,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         if id(seg) in texty:
             return texty[id(seg)]
         pi = program_index(seg.words)
-        ok = not runner and kind_of(seg, pi) == "no-exec"  # a confused lexer set runner
+        ok = not runner and kind_of(seg, pi, ctx) == "no-exec"  # a confused lexer set runner
         if ok and seg.parent is not None:
             psg, idx = seg.parent
             if idx == -1:  # in a redirect target or a heredoc body: text if its owner's are
@@ -812,7 +812,10 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
         heads = starts if prog == "find" else [runs if runs is not None else ei + 1]
         for k0 in heads:
             stop = next((j for j in range(k0, len(words)) if prog == "find" and words[j] in (";", "+")), len(words))
-            hidden = (prog == "xargs" and runs is None) or any(i in s.var_words or i in s.glob_words for i in range(k0, effective_index(words, k0) + 1))
+            eff = effective_index(words, k0)
+            hidden = (prog == "xargs" and runs is None) or base(words[eff]) == "parallel" or any(
+                i in s.var_words or i in s.glob_words or base(words[i]) in shellpath.WRAPPERS for i in range(k0, eff + 1)
+            )  # fmt: skip
             for k in range(k0, stop):
                 if hidden and base(words[k]) == "sed" and k not in judged:
                     check_sed(s, k, ctx, env, stop, fed=(prog, token))
@@ -2161,7 +2164,7 @@ class SedRead:
                 self.stdin |= x == "-" or any(re.search(r"(^|/)(dev|proc)/", y) for y in paths)
             if any(i in glob and re.search(r"[*?[]", t) for i, t in scripts):
                 self.bad, self.why = True, "a script word bash may expand as a glob"
-            texts, why = sed_values([(t, i in var) for i, t in scripts])
+            texts, why = sed_values([(t, i in var or (i in tilde and t == words[i])) for i, t in scripts])  # (~root/e.. is /root/e..)
             if why:
                 self.bad, self.why = True, why
                 continue
@@ -3226,9 +3229,8 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
         if pg in ("find", "xargs") and any(base(x) == "sed" for x in s.words[si + 1 :]):
             # A sed find or xargs runs: needs-you.md named in its words, or by a
             # w of its script (through a link too), is a write the guard cannot judge.
-            k = next(i for i in range(si + 1, len(s.words)) if base(s.words[i]) == "sed")
-            fr = sed_read(ctx, s, k, env, here)
-            if (named and not no_write("sed", s.words[k + 1 :], fr)) or any(names_it(-1, f) for f in fr.w):
+            reads = [(k, sed_read(ctx, s, k, env, here)) for k in range(si + 1, len(s.words)) if base(s.words[k]) == "sed"]
+            if any((named and not no_write("sed", s.words[k + 1 :], fr)) or any(names_it(-1, f) for f in fr.w) for k, fr in reads):
                 return ctx.deny(
                     "needs-you",
                     f"this has a sed {pg} runs write needs-you.md, lines the guard cannot judge. Write the line with the "
@@ -3252,7 +3254,9 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
                 # What sed adds: its a, i and c text and its s replacements, as
                 # written and split where a \n breaks the line.
                 r = rd
-                added = r.added + [ln for x in r.added for ln in re.split(r"\\n|\n", x)]
+                # (and what it reads on stdin: a here-string's word, a heredoc's lines)
+                fed = [s.words[i] for i in s.herestrings if i < len(s.words)] + [ln for b in s.bodies for ln in b.split("\n")]
+                added = r.added + [ln for x in r.added for ln in re.split(r"\\n|\n", x)] + fed
                 if r.e or r.files or r.bad:
                     return ctx.deny(
                         "needs-you",

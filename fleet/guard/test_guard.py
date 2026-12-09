@@ -77,6 +77,7 @@ def make_home():
     (home / "~").mkdir()  # a folder named ~ (sed -f~/x opens ./~/x: bash expands no ~ there)
     (home / "~" / "x").symlink_to("/dev/stdin")
     (home / "pfd").symlink_to("/proc/self/fd")  # a link to a folder: pfd/0 is stdin
+    (home / "devl").symlink_to("/dev")  # devl/tty is /dev/tty, itself no link
     return home
 
 
@@ -888,11 +889,22 @@ REFUSED = [
     ("echo '1e ls' | sed --file=~/x f", "", "malformed"),
     ("echo '1e ls' | sed -f~/x f", "", "malformed"),
     ("echo '1e ls' | sed -f pfd/0 f", "", "malformed"),
+    ("sed -f devl/tty f", "", "malformed"),
     # #808 review round 11 (Opus): behind a known wrapper, a built script or a
     # built option word; a w attached to its command through a link.
     ("flock -w 3 l sed \"$(printf '1e id')\" f", "", "malformed"),
     ("X=-e; flock -w 3 l sed -e p \"$X\" '1e id' f", "", "malformed"),
     ("Y=-n5; nice \"$Y\" sed 'k' f", "", "malformed"),  # behind a built word, a script sed refuses is refused
+    # #808 review round 12: sed's stdin into needs-you; a wrapper or parallel
+    # under xargs and find; a second sed under find; a ~ script word.
+    ("sed -n p <<< '- Delete branch foo?' >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
+    ("sed -n 'w needs-you.md' <<< '- Delete branch foo?'", "ajsoftworks/fleet-briefing", "needs-you"),
+    ("echo f | xargs flock -w 5 /tmp/l sed '1e date'", "", "malformed"),
+    ("find . -exec flock -w 5 /tmp/l sed '1e date' f \\;", "ajsoftworks/other", "malformed"),
+    ("echo f | xargs parallel sed '1e touch y' :::", "", "malformed"),
+    ("find . -exec sed -n p -- {} + -exec sed -n 'w needs-you.md' -- {} +", "ajsoftworks/fleet-briefing", "needs-you"),
+    ("sed ~root/'e>PWNED' x", "", "malformed"),
+    ("sed -e ~bin/'e>P2' x", "", "malformed"),
     ("sed -n 'wzzk/cap.sh' f", "", "protected"),
     ("sed 's/a/b/wzzk/cap.sh' f", "", "protected"),
     ("watch 'sed $O \"/tmux kill-server/p\" f'", "", "send"),
@@ -2281,7 +2293,7 @@ MUTANTS = [
     ('sed scripts it cannot read run', 'fleet_guard.py', '        else f"is one the guard cannot read: {r.why}" if r.bad and (strict or any(i in s.var_words for i in r.scripts))', '        else f"is one the guard cannot read: {r.why}" if False'),
     ('sed: a built word refused unread', 'fleet_guard.py', '        else f"has a word the guard cannot read: {r.built}" if r.built\n', '        else f"has a word the guard cannot read: {r.built}" if False\n'),
     ("sed: input rules where the word may be another program's", 'fleet_guard.py', '    if not prog or not strict:', '    if not prog:'),
-    ("xargs: a wrapper's built word hides nothing", 'fleet_guard.py', '            hidden = (prog == "xargs" and runs is None) or any(', '            hidden = (prog == "xargs" and runs is None) or False and any('),
+    ("xargs: a wrapper's built word hides nothing", 'fleet_guard.py', '                i in s.var_words or i in s.glob_words or base(words[i]) in shellpath.WRAPPERS for i in range(k0, eff + 1)', '                i in s.glob_words or base(words[i]) in shellpath.WRAPPERS for i in range(k0, eff + 1)'),
     ('find: every sed word judged', 'fleet_guard.py', '                if hidden and base(words[k]) == "sed" and k not in judged:', '                if base(words[k]) == "sed" and k not in judged:'),
     ('sed: only the last here-string skipped', 'fleet_guard.py', '        skip = set(seg.herestrings) if seg is not None else set()', '        skip = {seg.herestring} if seg is not None and seg.herestring >= 0 else set()'),
     ("sed: a here-string word taken as an option's value", 'fleet_guard.py', "                i = next((j for j in range(i + 1, nw) if j not in skip), nw)  # (a here-string's word is no value)\n                if i >= nw:\n                    return None\n                opts.add(i)\n                val = words[i]\n            if letter", "                i = i + 1  # (a here-string's word is no value)\n                if i >= nw:\n                    return None\n                opts.add(i)\n                val = words[i]\n            if letter"),
@@ -2300,13 +2312,18 @@ MUTANTS = [
     ('sed: a -f ~user or ~N trusted', 'fleet_guard.py', '                if i in var or i in glob or (f == words[i] and i in tilde and not re.match(r"~(/|$)", f)):', '                if i in var or i in glob:'),
     ("sed behind a wrapper's built word unread", 'fleet_guard.py', '    built = any(i in s.var_words or i in s.glob_words for i in range(pi, min(ei + 1, len(words))))', '    built = False'),
     ('needs-you: a sed find or xargs runs unread', 'fleet_guard.py', '        if pg in ("find", "xargs") and any(base(x) == "sed" for x in s.words[si + 1 :]):', '        if False:'),
-    ('needs-you: a reading sed under find refused', 'fleet_guard.py', '            if (named and not no_write("sed", s.words[k + 1 :], fr)) or any(names_it(-1, f) for f in fr.w):', '            if named or any(names_it(-1, f) for f in fr.w):'),
-    ("needs-you: a w from find's sed unread", 'fleet_guard.py', '            if (named and not no_write("sed", s.words[k + 1 :], fr)) or any(names_it(-1, f) for f in fr.w):', '            if (named and not no_write("sed", s.words[k + 1 :], fr)):'),
     ('sed: a built script behind a wrapper passes', 'fleet_guard.py', 'if r.bad and (strict or any(i in s.var_words for i in r.scripts))', 'if r.bad and strict'),
     ('sed: a built option word behind a wrapper passes', 'fleet_guard.py', '        else f"has a word the guard cannot read: {r.built}" if r.built\n', '        else f"has a word the guard cannot read: {r.built}" if r.built and strict\n'),
     ('command -v sed judged as sed', 'fleet_guard.py', '    if prog == "sed" and base(words[pi]) == "command" and words[pi + 1 : pi + 2] in (["-v"], ["-V"]):', '    if False:'),
     ("the bash entry skips sed's w", 'fleet-guard.sh', '(e|w|W|/proc/|', '(e|/proc/|'),
     ('sed -f ~ unexpanded', 'fleet_guard.py', '                x = home + f[1:] if home and whole and (f == "~" or f.startswith("~/")) else f', '                x = f'),
+    ("needs-you: sed's stdin unread", 'fleet_guard.py', '                added = r.added + [ln for x in r.added for ln in re.split(r"\\\\n|\\n", x)] + fed', '                added = r.added + [ln for x in r.added for ln in re.split(r"\\\\n|\\n", x)]'),
+    ('xargs/find: a known wrapper hides nothing', 'fleet_guard.py', '                i in s.var_words or i in s.glob_words or base(words[i]) in shellpath.WRAPPERS for i in range(k0, eff + 1)', '                i in s.var_words or i in s.glob_words for i in range(k0, eff + 1)'),
+    ("xargs/find: parallel's sed unread", 'fleet_guard.py', 'hidden = (prog == "xargs" and runs is None) or base(words[eff]) == "parallel" or any(', 'hidden = (prog == "xargs" and runs is None) or any('),
+    ("needs-you: only find's first sed read", 'fleet_guard.py', '            reads = [(k, sed_read(ctx, s, k, env, here)) for k in range(si + 1, len(s.words)) if base(s.words[k]) == "sed"]', '            reads = [(k, sed_read(ctx, s, k, env, here)) for k in range(si + 1, len(s.words)) if base(s.words[k]) == "sed"][:1]'),
+    ('needs-you: a reading sed under find refused', 'fleet_guard.py', '            if any((named and not no_write("sed", s.words[k + 1 :], fr)) or any(names_it(-1, f) for f in fr.w) for k, fr in reads):', '            if any(named or any(names_it(-1, f) for f in fr.w) for k, fr in reads):'),
+    ("needs-you: a w from find's sed unread", 'fleet_guard.py', '            if any((named and not no_write("sed", s.words[k + 1 :], fr)) or any(names_it(-1, f) for f in fr.w) for k, fr in reads):', '            if any((named and not no_write("sed", s.words[k + 1 :], fr)) for k, fr in reads):'),
+    ('sed: a ~ script word read as text', 'fleet_guard.py', '(t, i in var or (i in tilde and t == words[i])) for i, t in scripts]', '(t, i in var) for i, t in scripts]'),
     ('sed r files unread', 'fleet_guard.py', '                for f in r.r:', '                for f in []:'),
     ('expansions unseen in a word', 'shellpath.py', '                    if st.get("var") or st.get("subst"):', '                    if st.get("subst"):'),
     ('$NAME unseen', 'shellpath.py', '            elif c == "$" and i + 1 < n and VAR_START.match(s[i + 1]):', '            elif False:'),
