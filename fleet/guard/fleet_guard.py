@@ -852,6 +852,16 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
     ei = effective_index(words, pi)
     prog = base(words[ei])
     data = prog == "parallel" and parallel_inputs_data(words, ei)
+    if prog == "parallel" and any(
+        "{=" in w or (w.startswith("--") and len(w.split("=", 1)[0]) > 3 and any(x.startswith(w[2:].split("=", 1)[0]) for x in ("rpl", "parens")))
+        for w in words[ei + 1 :]
+    ):  # fmt: skip
+        ctx.deny(
+            "malformed",
+            "this has parallel run Perl from a {= =} replacement string (or --rpl, --parens), code the guard cannot read. "
+            "Use {}, {.} or {/}, or write the commands to a file in a worktree and run bash FILE.",
+        )
+        return
     if prog == "parallel":
         # Each word may be code unless parallel hands its inputs over as data.
         end = next((k for k in range(ei + 1, len(words)) if words[k].startswith(":::")), len(words))
@@ -894,14 +904,20 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
         for k0 in heads:
             stop = find_exec_end(words, k0) if prog == "find" else len(words)
             eff = effective_index(words[:stop], k0)
-            loose = (prog == "xargs" and runs is None) or (eff < stop and base(words[eff]) == "parallel") or any(
-                i in s.var_words or i in s.glob_words for i in range(k0, min(eff + 1, stop))
+            # Another launcher (find -exec xargs sed, xargs find -exec sed): the
+            # sed it runs, with xargs's rule (-- first) where either appends input.
+            inner = base(words[eff]) if eff < stop else ""
+            nested = launched(words[:stop], eff) if inner in ("xargs", "find") else []
+            last = max([k for k in nested if k is not None], default=eff)  # (through the inner program)
+            loose = (prog == "xargs" and runs is None) or inner == "parallel" or None in nested or any(
+                i in s.var_words or i in s.glob_words for i in range(k0, min(last + 1, stop))
             )  # fmt: skip
+            fed = ("xargs", None) if "xargs" in (prog, inner) and inner in ("xargs", "find") else (prog, token)
             wrapper = any(base(words[i]) in shellpath.WRAPPERS for i in range(k0, min(eff + 1, stop)))
-            ks = range(k0, stop) if loose else wrapped_seds(words, k0, eff, stop) if wrapper else ()
+            ks = range(k0, stop) if loose else nested or (wrapped_seds(words, k0, eff, stop) if wrapper else ())
             for k in ks:
                 if base(words[k]) == "sed" and k not in judged:
-                    check_sed(s, k, ctx, env, stop, fed=(prog, token))
+                    check_sed(s, k, ctx, env, stop, fed=fed)
     if prog == "sed" and base(words[pi]) == "command" and words[pi + 1 : pi + 2] in (["-v"], ["-V"]):
         return  # command -v sed: it names sed, runs nothing
     if prog == "sed":
@@ -1373,11 +1389,32 @@ CMD_STRING = {
 }  # fmt: skip
 # Of those, the ones that run a program after their own words (flock LOCK CMD, env CMD):
 # the scan stops there, at that program's own options.
-CMD_STRING_STOP = {"flock": ("-w", "--wait", "--timeout", "-E", "--conflict-exit-code"), "env": ("-u", "--unset", "-C", "--chdir")}
+CMD_STRING_STOP = {"flock": ("wE", ("wait", "timeout", "conflict-exit-code")), "env": ("uC", ("unset", "chdir"))}  # (valued: short letters, long names)
 SHELLS = RUNNERS - {"eval", "xargs", "parallel", "ssh", "at", "batch", "crontab", "wsl", "wsl.exe", "su"}  # what takes -c CODE
 # Programs that run a word they are given as a program or as code: an input
 # xargs or parallel hands one (xargs nice, parallel eval) is code, not data.
 RUNS_ARGS = shellpath.WRAPPERS | RUNNERS | set(CMD_STRING) | {"find", "watch", "strace", "ltrace", "unshare", "chroot", "sg", "newgrp"}
+
+
+def option_width(w, short, long):
+    """How many words the option W takes, read as getopt_long reads it: 2 when
+    a valued letter ends a bundle (-nw 5) or a long name or a prefix of one
+    (--timeo 5) has no =VALUE; else 1. SHORT: the valued letters; LONG: the
+    valued long names."""
+    if w.startswith("--"):
+        name = w[2:].split("=", 1)[0]
+        return 2 if "=" not in w and name and any(x.startswith(name) for x in long) else 1
+    for j, c in enumerate(w[1:], 1):
+        if c in short:
+            return 1 if w[j + 1 :] else 2
+    return 1
+
+
+def cmd_string(prog, v):
+    """A CMD_STRING value as the shell text it runs: env -S also splits at
+    its own \\_ escape (GNU env). Its \\c, which ends the string only outside
+    env's quotes, is read past: the rest may run."""
+    return re.sub(r"\\_", " ", v) if prog == "env" else v
 
 
 def shell_code(words, pi):
@@ -1406,6 +1443,9 @@ def shell_code(words, pi):
         prog, i, operands = base(words[k]), k + 1, 0
         while i < min(len(words), k + 17):  # (a later word: su's USER and script's FILE may stand between)
             w = words[i]
+            if w == "--" and prog == "flock":
+                i += 1  # (flock -- LOCK -c CMD: its -c still follows the lock)
+                continue
             if w == "--" or (prog in CMD_STRING_STOP and not w.startswith("-")):
                 operands += 1  # flock's LOCK, then the program it runs; env's NAME=VALUE or program
                 if w == "--" or operands > (1 if prog == "flock" else 0):
@@ -1413,10 +1453,10 @@ def shell_code(words, pi):
             for o in CMD_STRING[prog]:
                 m = re.fullmatch(r"-[a-zA-Z]*?" + o[1] + r"(.*)", w, re.S) if len(o) == 2 else None
                 if m:  # -c CMD, -qc CMD, -cCMD, -iSCMD
-                    out.add(m.group(1) if m.group(1) else words[i + 1] if i + 1 < len(words) else "")
+                    out.add(cmd_string(prog, m.group(1) if m.group(1) else words[i + 1] if i + 1 < len(words) else ""))
                 elif len(o) > 2 and w.startswith("--") and len(w.split("=", 1)[0]) > 2 and o.startswith(w.split("=", 1)[0]):
-                    out.add(w.split("=", 1)[1] if "=" in w else words[i + 1] if i + 1 < len(words) else "")  # --comm=CMD, --split CMD
-            i += 2 if w in CMD_STRING_STOP.get(prog, ()) else 1
+                    out.add(cmd_string(prog, w.split("=", 1)[1] if "=" in w else words[i + 1] if i + 1 < len(words) else ""))  # --comm=CMD, --split CMD
+            i += option_width(w, *CMD_STRING_STOP[prog]) if prog in CMD_STRING_STOP else 1
     out.discard("")
     return out
 
@@ -1520,8 +1560,22 @@ def parallel_command(words, ei, stop):
         w = words[k]
         if w in PARALLEL_VALUED:
             k += 2
+        elif re.fullmatch(r"-[^-]\S+", w):
+            # A bundle (Getopt::Long bundling: -kd z is -k -d z): the first
+            # valued letter takes the rest, or the next word; an unknown letter
+            # leaves the command's place open.
+            for j, c in enumerate(w[1:], 1):
+                if "-" + c in PARALLEL_VALUED:
+                    k += 1 if w[j + 1 :] else 2
+                    break
+                if "-" + c not in PARALLEL_FLAGS:
+                    out |= {k + 1, k + 2}
+                    k += 1
+                    break
+            else:
+                k += 1
         elif w in PARALLEL_FLAGS or (w.startswith("-") and not BARE_OPTION.fullmatch(w)):
-            k += 1  # a flag, or an option with its value attached (-j4, --jobs=4)
+            k += 1  # a flag, or a long option with its value attached (--jobs=4)
         elif w.startswith("-"):
             out |= {k + 1, k + 2}  # an unknown option: its value, or the command
             k += 1
@@ -2502,14 +2556,29 @@ def sed_values(words):
     return [t for t, _ in words], ""
 
 
+def launched(words, ei):
+    """The word indexes of the programs the xargs or find at EI runs (past
+    their wrappers), None among them where the guard cannot tell, or where
+    one is itself a launcher (xargs, find, parallel): every sed there counts."""
+    if base(words[ei]) == "xargs":
+        runs, _ = xargs_program(words, ei)
+        starts = [runs] if runs is not None else [None]
+    else:
+        starts = [k + 1 for k in range(ei + 1, len(words) - 1) if words[k] in FIND_EXEC]
+    out = [None if k is None else effective_index(words, k) for k in starts]
+    return [None if k is None or base(words[k]) in ("xargs", "find", "parallel") else k for k in out]
+
+
 def xargs_runs_input(words, ei):
-    """Whether the xargs at EI runs its input as code: the program (past its
-    wrappers; a bare one, xargs nice, is its own) is one that runs a word it is given (xargs env -S, find -exec), a shell
-    with no script or code (the input is it) or whose code holds the replace
-    string, or one the guard cannot place."""
+    """Whether the xargs at EI runs its input as code: its program (past its
+    wrappers; a bare one, xargs nice, is its own) runs a word it is given
+    (xargs env -S, find -exec), is a shell with no script or code (the input
+    is it) or whose code holds the replace string, or cannot be placed."""
     runs, token = xargs_program(words, ei)
-    if runs is None:
-        return True
+    if runs is None:  # (no command at all: xargs runs echo, its input is data)
+        return xargs_program(words + ["echo"], ei)[0] is None
+    if token and any(token in c for c in shell_code(words, runs)):
+        return True  # (xargs -I{} env -S {}, flock L -c {}: the input is a command string)
     k = effective_index(words, runs)  # (xargs nice: nice itself, a runner)
     if base(words[k]) not in SHELLS:
         return base(words[k]) in RUNS_ARGS

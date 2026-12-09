@@ -63,7 +63,9 @@ or `find -exec` runs (a `"$X"` among its words), each `sed` word there is judged
 as one it runs. An input `parallel` or a piped `xargs` hands over is data only
 when the program it goes to runs no word it is given (`parallel echo ::: ..`,
 `xargs rm`); handed to `eval`, a wrapper, `find -exec` or a shell, or left
-unquoted by `{}` first or `-I`, it is code. An extglob pattern (`@(a|b)`, `!(x)`, `+(x)`) is read as the
+unquoted by `{}` first or `-I`, it is code. parallel's Perl replacement strings
+(`{= =}`, `--rpl`) are refused. A launcher under another (`find -exec xargs sed`)
+is read the same way. An extglob pattern (`@(a|b)`, `!(x)`, `+(x)`) is read as the
 glob it may stand for (`klep!(x)` as `klep*`); one holding a quote or a
 substitution, and a `$[...]` holding more than plain arithmetic, are refused:
 name the files, or use `$((...))`.

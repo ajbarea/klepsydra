@@ -43,7 +43,10 @@ WRAPPER_VALUED = {"-u", "--unset", "-C", "--chdir", "-s", "--signal", "-k", "--k
 # Words that run the next word as the program (timeout 5 python3 ...).
 WRAPPERS = {"builtin", "flock", "sudo", "doas", "unbuffer", "xvfb-run", "timeout", "env", "nice", "ionice", "nohup", "setsid", "stdbuf", "command", "exec", "time", "chrt", "taskset", "uv", "uvx", "runuser", "setpriv", "nsenter"}
 # Options that take the next word as their value for one wrapper only (sudo -p PROMPT; uv -p VERSION).
-WRAPPER_OWN_VALUED = {"sudo": {"-p", "-g", "-C", "-D", "-h", "-r", "-t", "-U", "-u"}, "uv": {"-p"}, "uvx": {"-p"}}
+WRAPPER_OWN_VALUED = {
+    "sudo": {"-p", "-g", "-C", "-D", "-h", "-r", "-t", "-U", "-u"}, "uv": {"-p"}, "uvx": {"-p"},
+    "xvfb-run": {"-e", "-f", "-n", "-p", "-s", "-w", "--error-file", "--auth-file", "--server-num", "--xauth-protocol", "--server-args", "--wait"},
+}  # fmt: skip
 # Options that run a program in another folder, per program.
 CHDIR_OPTS = {
     "env": ("-C", "--chdir"), "make": ("-C", "--directory"), "uv": ("--directory", "--project"),

@@ -59,8 +59,11 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
   # sed's e command or s///e flag runs text as a shell command: an e may follow
   # any delimiter, so any e after a sed is read in full, as is a w (a file it
   # writes, through a link too), any script file (-f, --file: stdin, /dev or
-  # /proc however spelled) and a lone -.
-  sede='(^|[^A-Za-z0-9_]|[[:space:]]-[A-Za-z]+)sed([[:space:]].*)?(e|w|W|/proc/|[[:space:]=f]-([[:space:]]|$)|[[:space:]]-[A-Za-z]*f|--f)'
+  # /proc however spelled) and a lone -. With no quote or backslash in the
+  # raw command, ; | & end sed's words, so the scan stops there (sed -n 1p f | wc).
+  sedx='(e|w|W|/proc/|[[:space:]=f]-([[:space:]]|$)|[[:space:]]-[A-Za-z]*f|--f)'
+  sede='(^|[^A-Za-z0-9_]|[[:space:]]-[A-Za-z]+)sed([^A-Za-z0-9_].*)?'$sedx
+  [[ $raw == *[\'\"\\]* ]] || sede='(^|[^A-Za-z0-9_]|[[:space:]]-[A-Za-z]+)sed([^A-Za-z0-9_|;&][^|;&]*)?'$sedx
   dots='(^|[^A-Za-z0-9_-])\.\.?([^A-Za-z0-9_]|$)'
   wide='(^|[[:space:];&|()<>])/(home(/[^/[:space:];&|()<>]*)?)?/?([[:space:];&|()<>]|$)'
   if [[ $cmd != *claude* && $cmd != *tmux* && $cmd != *send* && $cmd != *paste* &&

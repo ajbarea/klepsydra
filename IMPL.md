@@ -42,11 +42,19 @@
   parallel/xargs inputs checked against real GNU parallel 20261122: data only when the command
   is one simple command whose program runs no word it is given (RUNS_ARGS) and no -I/-i/--replace/
   --rpl/uq/{} first (parallel_inputs_data); a pipe into any other parallel or xargs runner refused.
-- Next round: 28 (code-review medium + a fresh Opus reader; reports in .scratch808/).
+- Round 28 (code-review medium + Opus; reader ran probes via scratchpad r28/bx_safe.py, temp HOME):
+  fast path catches sed before a redirect and stops at ; | & when the raw command has no quote
+  (sed .. && echo: 86 ms -> 3 ms); env -S's \_ splits; launched() reads find -exec xargs sed and
+  xargs find -exec sed; xvfb-run's valued options; bare | xargs is data; flock/env options read as
+  getopt (option_width: bundles, abbreviations, flock --); xargs -I{} into a command string is
+  code; parallel bundles letter by letter; {= =}/--rpl/--parens refused. Kept on purpose: a
+  $((..)) in a sed script stays unreadable (a digit after s is the delimiter). Pre-existing routes
+  from the code review commented on #812.
+- Next round: 29 (code-review medium + a fresh Opus reader with bx_safe.py; reports in .scratch808/).
 - Verify: `python3 -I fleet/guard/test_guard.py` (1903 cases), `python3 -I fleet/guard/test_sed.py
   2500 SEED`; mutants: .scratch808/genmut.py (local, untracked; run from fleet/guard with
   `python3 -I ../../.scratch808/genmut.py ../../.scratch808/mutants.txt`) writes the #808 block,
-  316 names run via GUARD_MUTANT_ONLY under `fleet heavy` (12-09 full run 789 mutants, survivors fixed;
+  338 names run via GUARD_MUTANT_ONLY under `fleet heavy` (12-09 full run 789 mutants, survivors fixed;
   differential seed 709 and superset clean).
   Round reports and the PR draft: .scratch808/review-r*-opus.md, pr-body.md.
 - Next: rounds until one comes back clean (code-review medium + fresh Opus); then the PR
