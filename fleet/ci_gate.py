@@ -393,7 +393,7 @@ def cmd_run(args):
     changed_file = sd / "changed" / f"{tree[:12]}-{os.getpid()}.txt"
     changed_file.parent.mkdir(parents=True, exist_ok=True)
     changed_file.write_text("".join(f + "\n" for f in changed), encoding="utf-8")
-    results, passed_keys = [], []
+    results = []
     for n, c in enumerate(m["check"], 1):
         reached, files, gone = changed_status(top, base, tree, c["paths"]) if c.get("paths") else (True, [], [])
         row = {"id": c["id"], "class": c["class"], "rerun": c["run"]}
@@ -413,8 +413,10 @@ def cmd_run(args):
         rc = run_check(top, c, base, tree, files, changed_file, logpath)
         row |= {"rc": rc, "secs": round(time.monotonic() - t0, 1), "log": str(logpath)}
         if rc == 0:
-            if c.get("cache", True):
-                passed_keys.append(key)
+            # Cached at once while the tree is unmoved, so a run stopped midway (a timeout, ^C)
+            # resumes past the checks it already passed.
+            if c.get("cache", True) and worktree_tree(top) == tree:
+                write_atomic(sd / "checks" / key, tree + "\n")
             results.append({**row, "status": "passed"})
         else:
             results.append({**row, "status": "failed"})
@@ -430,9 +432,6 @@ def cmd_run(args):
         write_atomic(sd / "trees" / f"{tree}.json", json.dumps(rec, indent=1))
         return 1
     rec["passed"] = not failed
-    # Only now, with the tree unmoved, is a pass known to be a pass of these files.
-    for key in passed_keys:
-        write_atomic(sd / "checks" / key, tree + "\n")
     write_atomic(sd / "trees" / f"{tree}.json", json.dumps(rec, indent=1))
     prune(sd)
     ran = sum(r["status"] in ("passed", "failed") for r in results)

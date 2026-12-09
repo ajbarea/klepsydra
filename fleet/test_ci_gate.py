@@ -296,6 +296,25 @@ class Gate(unittest.TestCase):
         self.assertIn("unit (tests): bash check.sh", out)
         self.assertNotIn("passed before on these files", out)
 
+    def test_a_run_stopped_midway_resumes_past_its_passes(self):
+        m = MANIFEST + textwrap.dedent("""
+            [[check]]
+            id = "stop"
+            class = "tests"
+            ci = ["ci.yml/test/Stop"]
+            paths = ["**"]
+            run = 'if [ ! -e "$HOME/stopped" ]; then touch "$HOME/stopped"; kill -KILL $PPID; fi'
+            """)
+        self.write("ci-gate.toml", m)
+        self.write(".github/workflows/ci.yml", WORKFLOW + "      - name: Stop\n        run: true\n")
+        self.write("src/z.txt", "z\n")  # reaches unit, which runs before stop
+        self.git("add", "-A")
+        self.git("commit", "-qm", "a check that stops the gate once")
+        self.assertNotEqual(self.gate("run", check=False).returncode, 0)
+        out = self.gate("run").stdout
+        self.assertIn("unit (tests): passed before on these files", out)
+        self.assertIn("1 run, 1 passed before", out)
+
     def test_checks_see_every_changed_file_deletions_included(self):
         m = MANIFEST + textwrap.dedent("""
             [[check]]
@@ -1218,7 +1237,7 @@ MUTANTS = [
     ("parity stale", "        if key not in steps:", "        if False:"),
     ("unreached", '        if not reached or ("{files}"', '        if ("{files}"'),
     ("cache", "        if use_cache and (sd", "        if False and (sd"),
-    ("no cache write", "            if c.get(\"cache\", True):\n                passed_keys.append(key)", "            if True:\n                passed_keys.append(key)"),
+    ("no cache write", 'if c.get("cache", True) and worktree_tree(top) == tree:', "if worktree_tree(top) == tree:"),
     ("requires", "    if missing:\n        msg", "    if False:\n        msg"),
     ("keep repo hook", "and not is_ours(target):\n        # Never moved", "and False:\n        # Never moved"),
     ("untracked", "    if untracked:\n        listed", "    if False:\n        listed"),
@@ -1227,7 +1246,7 @@ MUTANTS = [
     ("doctor gone gate", "    if not gate or not Path(gate).is_file():", "    if not gate:"),
     ("doctor whole file", "    if text != hook_text(gate):", "    if False:"),
     ("env strip", 'if k not in ("BASH_ENV", "ENV")}', "if True}"),
-    ("cache before verdict", "            passed_keys.append(key)", '            passed_keys.append(key)\n            write_atomic(sd / "checks" / key, tree + "\\n")'),
+    ("cache on a moved tree", 'if c.get("cache", True) and worktree_tree(top) == tree:', 'if c.get("cache", True):'),
     ("changed list", 'changed_file.write_text("".join(f + "\\n" for f in changed)',
      'changed_file.write_text("".join(f + "\\n" for f in changed if (top / f).exists())'),
     ("key deletions", '"\\n".join(files), "\\n".join(gone)):', '"\\n".join(files)):'),
