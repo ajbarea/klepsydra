@@ -1032,6 +1032,27 @@ REFUSED = [
     ("{a..z}laude", "ajsoftworks/other", "launch"),
     ("{a,b,c,d,e,f,g,h,i,j,k,l,claude}", "ajsoftworks/other", "launch"),  # past 12 commas, any text
     ("xargs -Q [c]laude < l", "ajsoftworks/other", "launch"),  # an xargs option the guard cannot read
+    ("bash -c 'cl?ude'", "ajsoftworks/other", "launch"),
+    ("eval 't?ux' kill-server", "ajsoftworks/other", "send"),
+    ("command -p cl?ude", "ajsoftworks/other", "launch"),  # -p read as taking a value
+    ("f() { for x in done; do :; done; cd ajsoftworks/klepsydra; }; cd; f; rm -rf src", "ajsoftworks/other", "protected"),  # a list's done ends no body
+    ("shopt -s nocaseglob; CL?UDE", "ajsoftworks/other", "launch"),
+    ("sed{,'xexe;1e claude'} in.txt", "ajsoftworks/other", "malformed"),
+    # for NAME do, select NAME { and case read past leading keywords: the
+    # command after them is a program; !(..) there negates.
+    ("set -- 1; { for x do !(tmux kill-server); done; }", "ajsoftworks/other", "send"),
+    ("if :; then for x do !(rm -rf ~/ajsoftworks/klepsydra/fleet); done; fi", "ajsoftworks/other", "protected"),
+    ("time for x do !(claude); done", "ajsoftworks/other", "launch"),
+    ("set -- 1; for x do claude; done", "ajsoftworks/other", "launch"),
+    ("set -- 1; for x { tmux kill-server; }", "ajsoftworks/other", "send"),
+    ("set -- 1; for x do rm -rf ~/ajsoftworks/klepsydra/fleet; done", "ajsoftworks/other", "protected"),
+    ("set -- 1; select x { claude; }", "ajsoftworks/other", "launch"),
+    ("cd ~/ajsoftworks/klepsydra && { for x do rm -rf -- !(keep); done; }", "ajsoftworks/other", "protected"),  # a glob operand
+    ("set -- ~/ajsoftworks/klepsydra/fleet; for D do echo x > $D/g.txt; done", "ajsoftworks/other", "protected"),
+    ("function f { sed -f /<(printf '1e touch PWN') in.txt; }; f", "ajsoftworks/other", "malformed"),
+    ("coproc X { sed '1e id' f; }", "ajsoftworks/other", "malformed"),
+    ("for f in a b; do case \"$f\" in a) \"$f\" go;; esac; done", "ajsoftworks/other", "launch"),  # an arm's command is read
+    ("for x in a; do case $x in a) rm -rf ~/ajsoftworks/klepsydra/fleet;; esac; done", "ajsoftworks/other", "protected"),
     ("X=$(printf '\\n- Keep or del%s\\n' 'ete the old labels?') sed -i '$r //proc/self/environ' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("sed -i '1r //dev/stdin' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("sed -i '1r ../../env-link' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),  # a link into /proc
@@ -1565,6 +1586,11 @@ ALLOWED = [
     ("[ -f x ] && echo ok; ./scripts/*.sh; ls *.py; bash scripts/{a,b}.sh", "ajsoftworks/other"),
     ("function f { ! (true); }; f; coproc X { sleep 1; }; function g@ { echo y; }", "ajsoftworks/other"),
     ("cat list | xargs -I{} -n 2 sed -n p -- x.txt", "ajsoftworks/other"),
+    ("bash -c 'ls *.py'; eval 'echo [ab]'; command -p ls *.md; ssh host 'rm -f *.tmp'", "ajsoftworks/other"),
+    ("case D in ~/ajsoftworks/klepsydra/fleet) echo x > $D/g.txt;; esac", "ajsoftworks/other"),  # a case pattern sets no variable
+    # 12-09 friction: case arms after a leading keyword (do case "$f" in) are patterns, not programs.
+    ("for f in $(find . -name '*.log' -o -name '*.yml'); do case \"$f\" in console-*.log|page-*.yml) rm -f \"$f\";; *) if grep -rqlF \"$f\" ~/notes; then echo used \"$f\"; fi;; esac; done", "ajsoftworks/other"),
+    ("while read f; do case \"$f\" in *.md) grep -l x \"$f\";; esac; done < l; { for D in ~/ajsoftworks/klepsydra/fleet; do echo x > g.txt; done; }", "ajsoftworks/other"),
     ("ls [abc]* | xargs grep -l x; find . -name '*.py' -exec wc -l {} +; parallel gzip ::: t* s*; echo {a,b} [x]", "ajsoftworks/other"),
     ("./{build,test}.sh; {x}y; bash scripts/[a-c]*.sh; find . -exec ls {} \\; ; xargs -I{} cp {} /tmp/t < l", "ajsoftworks/other"),
     ("shopt -s extglob\nfor f in !(claude); do echo $f; done; coproc echo then !(claude)", "ajsoftworks/other"),  # globs, not negation (coproc echo { names it echo)
@@ -2603,7 +2629,7 @@ MUTANTS = [
     ("!(..) after a program's word read as negation", 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (i == len(words) or closed)', '    return words[-1] in NEGATE_AFTER'),
     ('!(..) after [[ .. ]] do read as a pattern', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (i == len(words) or closed)', '    return words[-1] in NEGATE_AFTER and i == len(words)'),
     ('!(..) after any word with no program read as negation', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (i == len(words) or closed)', '    return i == len(words) or closed'),
-    ("!(..) at a command's start read as a pattern", 'shellpath.py', '    if not words:\n        return True\n    i = program_index(words, names=True)', '    if not words:\n        return False\n    i = program_index(words, names=True)'),
+    ("!(..) at a command's start read as a pattern", 'shellpath.py', '    if not words:\n        return True\n    i = program_index(words)', '    if not words:\n        return False\n    i = program_index(words)'),
     ('!(..) after function NAME read as a pattern', 'shellpath.py', '        elif prev == "function" and i < len(words):\n            i += 1  # function NAME: never a program', '        elif False:\n            i += 1  # function NAME: never a program'),
     ('!(..) after coproc NAME read as a pattern', 'shellpath.py', '        elif prev == "coproc" and words[i + 1 : i + 2] and words[i] not in KEYWORDS and words[i + 1] in COMPOUND_OPEN:', '        elif False:'),
     ("coproc's program read as its name", 'shellpath.py', '        elif prev == "coproc" and words[i + 1 : i + 2] and words[i] not in KEYWORDS and words[i + 1] in COMPOUND_OPEN:', '        elif prev == "coproc" and words[i + 1 : i + 2] and words[i] not in KEYWORDS:'),
@@ -2613,8 +2639,8 @@ MUTANTS = [
     ('xargs: -n +1 drops -I', 'fleet_guard.py', '    m = re.fullmatch(r"[ \\t\\n\\v\\f\\r]*\\+?([0-9]+)", val)', '    m = re.fullmatch(r"[ \\t\\n\\v\\f\\r]*\\+?([0-9]+)", val.strip(" +"))'),
     ('xargs: an unknown -n drops -I', 'fleet_guard.py', '    return bool(m) and int(m.group(1)) != 1', '    return not m or int(m.group(1)) != 1'),
     ('a pattern program unread', 'fleet_guard.py', '                check_pattern_program(s, pi, ctx)', '                pass'),
-    ("bash's [^x] read as fnmatch's", 'fleet_guard.py', '        pats = [BRACKET.sub("?", w) for w in brace_words(words[i])]', '        pats = brace_words(words[i])'),
-    ('a brace list program read as text', 'fleet_guard.py', '        pats = [BRACKET.sub("?", w) for w in brace_words(words[i])]', '        pats = [BRACKET.sub("?", w) for w in [words[i]]]'),
+    ("bash's [^x] read as fnmatch's", 'fleet_guard.py', '        pats = [BRACKET.sub("?", w).lower() for w in brace_words(words[i])]  # (shopt -s nocaseglob: CL?UDE)', '        pats = [w.lower() for w in brace_words(words[i])]  # (shopt -s nocaseglob: CL?UDE)'),
+    ('a brace list program read as text', 'fleet_guard.py', '        pats = [BRACKET.sub("?", w).lower() for w in brace_words(words[i])]  # (shopt -s nocaseglob: CL?UDE)', '        pats = [BRACKET.sub("?", w).lower() for w in [words[i]]]  # (shopt -s nocaseglob: CL?UDE)'),
     ('a brace sequence read as text', 'fleet_guard.py', '                    head = "*" if ".." in inner else w[start : k + 1]', '                    head = w[start : k + 1]'),
     ('a long brace list read as text', 'fleet_guard.py', '    if w.count(",") > 12 or w.count("{") > 64:\n        return [flat_braces(w)]', '    if w.count(",") > 12 or w.count("{") > 64:\n        return [w]'),
     ('a flattened brace kept as text', 'fleet_guard.py', '            if depth == 0:\n                out.append("*")', '            if depth == 0:\n                pass'),
@@ -2622,11 +2648,25 @@ MUTANTS = [
     ('a pattern program under xargs unread', 'fleet_guard.py', '        out |= {runs} if runs is not None else set(range(ei + 1, stop))', '        out |= set()'),
     ('a pattern program under an unread xargs unread', 'fleet_guard.py', '        out |= {runs} if runs is not None else set(range(ei + 1, stop))', '        out |= {runs} if runs is not None else set()'),
     ('a pattern program under parallel unread', 'fleet_guard.py', '        out |= set(range(ei + 1, next((j for j in range(ei + 1, stop) if words[j].startswith(":::")), stop)))', '        pass'),
-    ("a pattern program behind a wrapper's value unread", 'fleet_guard.py', '    out = {pi, ei} | set(range(pi + 1, wrapper_reach(words, pi, ei, stop) + 1))', '    out = {pi, ei}'),
+    ("a pattern program behind a wrapper's value unread", 'fleet_guard.py', '    out = {pi, ei, loose} | set(range(pi + 1, wrapper_reach(words, pi, ei, stop) + 1))', '    out = {pi, ei, loose}'),
     ('a pattern program of tmux unread', 'fleet_guard.py', 'GUARDED_PROGRAMS = ("claude", "claude.exe", "tmux", "sed")', 'GUARDED_PROGRAMS = ("claude", "claude.exe", "sed")'),
     ('a pattern program of sed unread', 'fleet_guard.py', 'GUARDED_PROGRAMS = ("claude", "claude.exe", "tmux", "sed")', 'GUARDED_PROGRAMS = ("claude", "claude.exe", "tmux")'),
     ("a pattern program's kind always launch", 'fleet_guard.py', '            kind = "launch" if "claude" in names else "send" if "tmux" in names else "malformed"', '            kind = "launch"'),
     ("a pattern program's path matched whole", 'fleet_guard.py', 'if any(fnmatch.fnmatchcase(n, base(x)) or fnmatch.fnmatchcase(n, x) for x in pats)]', 'if any(fnmatch.fnmatchcase(n, x) for x in pats)]'),
+    ('for NAME do read as a word list', 'shellpath.py', '        if words[i] in ("for", "select") and words[i + 2 : i + 3] in (["do"], ["{"]):\n            loops.append(words[i + 1])', '        if False:\n            loops.append(words[i + 1])'),
+    ('for NAME { read as a word list', 'shellpath.py', 'words[i + 2 : i + 3] in (["do"], ["{"]):', 'words[i + 2 : i + 3] in (["do"],):'),
+    ('a mid-prefix for read as a program', 'shellpath.py', '        if words[i] in ("for", "select", "case"):\n            return i, i, loops', '        if i == 0 and words[i] in ("for", "select", "case"):\n            return i, i, loops'),
+    ('for NAME do sets no variable', 'shellpath.py', '    out = [(v, None) for v in loops]', '    out = []'),
+    ('a for head sets no variable', 'shellpath.py', '        out.append((words[h + 1], words[h + 3 :] if words[h + 2 : h + 3] == ["in"] else None))', '        pass'),
+    ('a for after keywords keeps no list', 'shellpath.py', '                res.maybe.setdefault(name, []).extend(expand_home(v, home, sc.env) for v in vals)', '                pass'),
+    ('env_names misses loop variables', 'fleet_guard.py', '        out |= {v for v, _ in loop_vars(w)}  # the loop variables', '        pass  # the loop variables'),
+    ('a case after keywords opens no patterns', 'shellpath.py', '    return h is not None and words[h] == "case" and len(words) == h + 2', '    return words[:1] == ["case"] and len(words) == 2'),
+    ('body markers read in a for list', 'shellpath.py', '        for k, x in enumerate(w[: pi if head is None else head]):', '        for k, x in enumerate(w[:pi]):'),
+    ('the head after keywords unread', 'shellpath.py', '        sc.head = w[head] if head is not None else w[0] if w else ""', '        sc.head = w[0] if w else ""'),
+    ("a pattern program's case kept", 'fleet_guard.py', '        pats = [BRACKET.sub("?", w).lower() for w in brace_words(words[i])]  # (shopt -s nocaseglob: CL?UDE)', '        pats = [BRACKET.sub("?", w) for w in brace_words(words[i])]  # (shopt -s nocaseglob: CL?UDE)'),
+    ('a pattern behind command -p unread', 'fleet_guard.py', '    out = {pi, ei, loose} | set(', '    out = {pi, ei} | set('),
+    ("a pattern a shell's -c runs unread", 'fleet_guard.py', '                texts += [w for w in dict.fromkeys(words[pi + 1 :]) if w not in texts and re.search(r"[*?[{]", w) and (w in code or ep == "eval")]', '                pass'),
+    ('a pattern eval runs unread', 'fleet_guard.py', 'and (w in code or ep == "eval")]', 'and w in code]'),
     ('needs-you: r of stdin read', 'fleet_guard.py', '                    found = [] if f == "-" or DEVICE_PATH.match(f) else [', '                    found = [] if False else ['),
     ('needs-you: r through a link to stdin read', 'fleet_guard.py', '                        if os.path.isfile(c) and os.path.getsize(c) < 1 << 16 and not any(DEVICE_PATH.match(x) for x in link_chain(c))', '                        if os.path.isfile(c) and os.path.getsize(c) < 1 << 16'),
     ('sed r files unread', 'fleet_guard.py', '                for f in r.r:', '                for f in []:'),

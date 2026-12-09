@@ -12,8 +12,13 @@
   program that may name claude or tmux refused (cl?ude, {claude,x}, @(claude)), //proc in
   needs-you r, xargs -n read as strtol reads it. Pre-existing, left: under extglob a
   command-position !(x) is a pattern program (main misses it too).
-- Next round: 23 (code-review medium + a fresh Opus reader; reports in .scratch808/).
-- Verify: `python3 -I fleet/guard/test_guard.py` (1776 cases), `python3 -I fleet/guard/test_sed.py
+- Round 23 (code-review medium + Opus): pattern programs read as bash reads them (brackets,
+  braces, nocaseglob) wherever a program may stand (wrappers, find -exec, xargs, parallel, -c,
+  eval); lead() reads for NAME do / select NAME { / case past leading keywords for every check
+  (closes a hole on main: `for x do CMD` hid CMD), loop_vars() and case_word_done() share it
+  (fixes 12-09 friction: `do case "$f" in` arms read as programs). Left: watch (#812).
+- Next round: 24 (code-review medium + a fresh Opus reader; reports in .scratch808/).
+- Verify: `python3 -I fleet/guard/test_guard.py` (1815 cases), `python3 -I fleet/guard/test_sed.py
   2500 SEED`; mutants: .scratch808/genmut.py (local, untracked; run from fleet/guard with
   `python3 -I ../../.scratch808/genmut.py ../../.scratch808/mutants.txt`) writes the #808 block,
   204 names run via GUARD_MUTANT_ONLY under `fleet heavy` (last: 208 of 208 killed, sweeps clean).

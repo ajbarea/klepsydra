@@ -79,7 +79,7 @@ def _sibling(name):
 sys.modules["shellpath"] = _sibling("shellpath")
 import shellpath  # noqa: E402
 from shellpath import (  # noqa: E402  the shared shell reader's names this check uses as its own
-    ASSIGN, MAX_DIRS, SUBST, TEMP_DIR, UNKNOWN_DIR, Lexer, Seg, base, decode_ansi, effective_index, program_index,
+    ASSIGN, MAX_DIRS, SUBST, TEMP_DIR, UNKNOWN_DIR, Lexer, Seg, base, decode_ansi, effective_index, loop_vars, program_index,
     resolve_dir,
 )  # fmt: skip
 
@@ -733,6 +733,8 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 ep = effective_program(words, pi)
                 code = {words[i + 1] for i in range(pi, len(words) - 1) if words[i] == "-c" and ep in RUNNERS}
                 whole = ep in ("eval", "ssh", "su", "wsl", "wsl.exe", "at", "batch")
+                # (a pattern a shell's -c or eval runs as its program: bash -c 'cl?ude')
+                texts += [w for w in dict.fromkeys(words[pi + 1 :]) if w not in texts and re.search(r"[*?[{]", w) and (w in code or ep == "eval")]
                 for text in texts:
                     real_text = text in code or whole or (text in s.bodies and ep in RUNNERS)
                     analyze(text, ctx, depth + 1, here, env_s, real=real_text, rdepth=rdepth + 1 if real_text else rdepth)
@@ -1415,7 +1417,10 @@ def program_positions(words, pi, ei, stop=None):
     a value a wrapper's options may hide it behind (exec -a NAME), what find
     -exec, xargs and parallel run."""
     stop = len(words) if stop is None else stop
-    out = {pi, ei} | set(range(pi + 1, wrapper_reach(words, pi, ei, stop) + 1))
+    loose = pi
+    while loose < stop - 1 and (base(words[loose]) in shellpath.WRAPPERS or words[loose].startswith("-")):
+        loose += 1  # every option read as a flag (command -p X: -p taken as valued)
+    out = {pi, ei, loose} | set(range(pi + 1, wrapper_reach(words, pi, ei, stop) + 1))
     out |= {j + 1 for j in range(pi, stop - 1) if words[j] in FIND_EXEC}
     prog = base(words[ei]) if ei < stop else ""
     if prog == "xargs":
@@ -1432,7 +1437,7 @@ def check_pattern_program(seg, pi, ctx):
     runs, so a pattern that may name claude, tmux or sed is refused."""
     words = seg.words
     for i in sorted(program_positions(words, pi, effective_index(words, pi)) & seg.glob_words):
-        pats = [BRACKET.sub("?", w) for w in brace_words(words[i])]
+        pats = [BRACKET.sub("?", w).lower() for w in brace_words(words[i])]  # (shopt -s nocaseglob: CL?UDE)
         names = [n for n in GUARDED_PROGRAMS if any(fnmatch.fnmatchcase(n, base(x)) or fnmatch.fnmatchcase(n, x) for x in pats)]
         if names:
             kind = "launch" if "claude" in names else "send" if "tmux" in names else "malformed"
@@ -2584,8 +2589,7 @@ def env_names(segs):
     for sg in segs:
         w = sg.words
         pi = program_index(w)
-        if w[:1] in (["for"], ["select"]) and len(w) > 1:
-            out.add(w[1])  # the loop variable
+        out |= {v for v, _ in loop_vars(w)}  # the loop variables
         if pi >= len(w):
             continue
         ei = effective_index(w, pi)

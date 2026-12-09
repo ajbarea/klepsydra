@@ -125,8 +125,8 @@ class Lexer:
                         st["seg"].redirs.append((op, w))
                     st["redir"] = None
                 else:
-                    if not st["quoted"] and st["seg"].words[:1] == ["case"] and len(st["seg"].words) == 2 and w == "in":
-                        st["case"] = "pattern"  # case WORD in: patterns until a )
+                    if not st["quoted"] and w == "in" and case_word_done(st["seg"].words):
+                        st["case"] = "pattern"  # case WORD in: patterns until a ) (do case ..: lead)
                     if not st["quoted"] and w == "esac":
                         st["case"] = None
                     if st.get("subst"):
@@ -541,12 +541,12 @@ def base(w):
 def command_position(words):
     """Whether the next word of a segment holding WORDS stands where bash reads
     a command: at the segment's start, or after a reserved word that opens a
-    command list (if { :; } then, for x do, time -p --, function f {,
+    command list (if { :; } then, { for x do, time -p --, function f {,
     coproc X {), with no program word before it (rm -- !(keep) is a glob).
     Bash reads !(cmd) there as negation and f@() as a function's name."""
     if not words:
         return True
-    i = program_index(words, names=True)
+    i = program_index(words)
     closed = words[i : i + 1] == ["[["] and words[-2:-1] == ["]]"]  # while [[ 1 ]] do
     return words[-1] in NEGATE_AFTER and (i == len(words) or closed)
 
@@ -557,25 +557,54 @@ def names_function(words):
     return command_position(words) or (words[-1:] == ["function"] and command_position(words[:-1]))
 
 
-def program_index(words, names=False):
-    """The index of a segment's program: past keywords and assignments (and,
-    with NAMES, past the NAME of function NAME and coproc NAME {)."""
-    if words[:1] and words[0] in ("for", "select", "case"):
-        return len(words)  # a word list or a case word: no program
-    i = 0
+def lead(words):
+    """(the index past a segment's leading keywords, assignments and the NAME
+    of function NAME and coproc NAME {; the index of the for, select or case
+    that heads a word list or a case word there, or None; the loop variables
+    its for NAME do and select NAME { set, before the commands after them)."""
+    i, loops = 0, []
     while i < len(words) and (words[i] in KEYWORDS or ASSIGN.match(words[i])):
+        if words[i] in ("for", "select") and words[i + 2 : i + 3] in (["do"], ["{"]):
+            loops.append(words[i + 1])
+            i += 3  # for x do CMD, select x { CMD: "$@" and a command list
+            continue
+        if words[i] in ("for", "select", "case"):
+            return i, i, loops
         i += 1
         prev = words[i - 1]
         if prev == "time":
             while words[i : i + 1] in (["-p"], ["--"]):
                 i += 1  # the time keyword's own -p and --
-        elif not names:
-            continue
         elif prev == "function" and i < len(words):
             i += 1  # function NAME: never a program
         elif prev == "coproc" and words[i + 1 : i + 2] and words[i] not in KEYWORDS and words[i + 1] in COMPOUND_OPEN:
             i += 1  # coproc NAME { ..; }: NAME names it (coproc claude runs claude)
-    return i
+    return i, None, loops
+
+
+def case_word_done(words):
+    """Whether WORDS end a case head's word (case WORD, after any leading
+    keywords: do case "$f"), so an in next opens its patterns."""
+    h = lead(words)[1]
+    return h is not None and words[h] == "case" and len(words) == h + 2
+
+
+def program_index(words):
+    """The index of a segment's program (len(words) for none: a for, select
+    or case head has none)."""
+    i, head, _ = lead(words)
+    return len(words) if head is not None else i
+
+
+def loop_vars(words):
+    """[(each loop variable WORDS's segment sets, its word list or None when
+    it has no in)]: for NAME do and select NAME { before its commands, and a
+    for or select head."""
+    _, h, loops = lead(words)
+    out = [(v, None) for v in loops]
+    if h is not None and words[h] != "case" and len(words) > h + 1:
+        out.append((words[h + 1], words[h + 3 :] if words[h + 2 : h + 3] == ["in"] else None))
+    return out
 
 
 def subst_words(segs, seg, idx):
@@ -818,7 +847,8 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
         sc.straight = sc.straight and not bent
         # Loop and function bodies by their leading keywords: do ... done,
         # NAME() { ... } (the { just after the empty ( )), { ... }.
-        for k, x in enumerate(w[:pi]):
+        head = lead(w)[1]
+        for k, x in enumerate(w[: pi if head is None else head]):
             if x == "do":
                 sc.body.append("loop")
             elif x == "{":
@@ -827,11 +857,10 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                 sc.body.pop()
         if "function" in w[:pi] and "{" in w:
             sc.body.append("fn")  # function NAME { ...: its body runs whenever it is called
-        if w[:1] in (["for"], ["select"]) and len(w) > 2 and w[2] == "in":
-            vals = w[3:]
+        for name, vals in loop_vars(w):
             if vals and not any(SUBST in v or re.search(r"[$*?\[{`]", v) for v in vals):
-                res.maybe.setdefault(w[1], []).extend(expand_home(v, home, sc.env) for v in vals)
-        sc.head = w[0] if w else ""
+                res.maybe.setdefault(name, []).extend(expand_home(v, home, sc.env) for v in vals)
+        sc.head = w[head] if head is not None else w[0] if w else ""
         if "fn" in sc.body or (pi < len(w) and base(w[pi]) == "trap"):
             # from its definition on (a loop runs it again from its top: all of it)
             res.anywhere[id(s)] = 0 if "loop" in sc.body else len(res.trail) - 1
