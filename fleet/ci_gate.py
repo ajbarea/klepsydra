@@ -323,7 +323,7 @@ def check_key(top, tree, check, files, gone):
 
 def prune(sd):
     cutoff = time.time() - KEEP_DAYS * 86400
-    for sub in ("trees", "checks", "logs", "pushes", "changed"):
+    for sub in ("trees", "checks", "logs", "pushes", "changed", "shards"):
         d = sd / sub
         if not d.is_dir():
             continue

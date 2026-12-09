@@ -11,9 +11,35 @@ if (( ${#list[@]} == 0 )); then
   exit 0
 fi
 echo "fleet shards this change reaches: ${list[*]}"
+# A shard that passed on this exact tree (CI_GATE_TREE) is not run again, so a gate run
+# stopped midway (a command time limit) resumes at the next shard; ci_gate.py prunes these.
+done_dir=
+if [[ -n ${CI_GATE_TREE:-} ]]; then
+  done_dir="$(git rev-parse --path-format=absolute --git-common-dir)/ci-gate/shards"
+  mkdir -p "$done_dir"
+fi
+# The tree `git add -A` would commit now, through a scratch index, as ci_gate.py reads it.
+tree_now() {
+  local idx
+  idx=$(mktemp) || return 1
+  cp -- "$(git rev-parse --path-format=absolute --git-path index)" "$idx" 2>/dev/null || : >"$idx"
+  GIT_INDEX_FILE=$idx git add -A -- . && GIT_INDEX_FILE=$idx git write-tree
+  local rc=$?
+  rm -f -- "${idx:?}"
+  return "$rc"
+}
 rc=0
 for s in "${list[@]}"; do
+  if [[ -n $done_dir && -e $done_dir/$CI_GATE_TREE-$s ]]; then
+    echo "== shard $s: passed before on this tree"
+    continue
+  fi
   echo "== shard $s"
-  make --no-print-directory test-fleet FLEET_SHARD="$s" || rc=1
+  if make --no-print-directory test-fleet FLEET_SHARD="$s"; then
+    # Recorded only while the tree is the one the gate measured.
+    if [[ -n $done_dir && $(tree_now) == "$CI_GATE_TREE" ]]; then : >"$done_dir/$CI_GATE_TREE-$s"; fi
+  else
+    rc=1
+  fi
 done
 exit "$rc"

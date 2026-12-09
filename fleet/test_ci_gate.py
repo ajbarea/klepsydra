@@ -1000,6 +1000,66 @@ def is_gate_hook(path):
         return False
 
 
+class Shards(unittest.TestCase):
+    """scripts/ci-gate-shards.sh resumes at the first shard that has not passed on this tree."""
+
+    def test_a_shard_passed_on_this_tree_is_not_run_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = Path(tmp)
+            (r / "scripts").mkdir()
+            shutil.copy(HERE.parent / "scripts/ci-gate-shards.sh", r / "scripts")
+            (r / "scripts/split-fleet-suite.sh").write_text('cat >/dev/null; echo \'["a", "b"]\'\n')
+            # Shard b fails once (its marker sits outside the tree), then passes.
+            (r / "Makefile").write_text(
+                "test-fleet:\n\techo ran $(FLEET_SHARD) >> ../ran-$(notdir $(CURDIR))\n"
+                "\t@if [ $(FLEET_SHARD) = b ] && [ ! -e ../b-once-$(notdir $(CURDIR)) ]; then "
+                "touch ../b-once-$(notdir $(CURDIR)); exit 1; fi\n")
+            env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+            env.pop("FLEET_SHARD", None)
+            for a in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]):
+                sh("git", *a, cwd=r, env=env)
+            tree = sh("git", "rev-parse", "HEAD^{tree}", cwd=r, env=env).stdout.strip()
+            (Path(tmp).parent / f"ran-{r.name}").unlink(missing_ok=True)
+            changed = r / ".git/changed"
+            changed.write_text("x\n")
+            run_env = {**env, "CI_GATE_TREE": tree, "CI_GATE_CHANGED_FILE": str(changed)}
+            ran = Path(tmp).parent / f"ran-{r.name}"
+            try:
+                first = sh("bash", "scripts/ci-gate-shards.sh", cwd=r, env=run_env, check=False)
+                self.assertEqual(first.returncode, 1, first.stdout + first.stderr)
+                second = sh("bash", "scripts/ci-gate-shards.sh", cwd=r, env=run_env, check=False)
+                self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+                self.assertIn("shard a: passed before on this tree", second.stdout)
+                self.assertEqual(ran.read_text().split("\n"), ["ran a", "ran b", "ran b", ""])
+                # Another tree runs every shard again.
+                third = sh("bash", "scripts/ci-gate-shards.sh", cwd=r, env={**run_env, "CI_GATE_TREE": "0" * 40}, check=False)
+                self.assertNotIn("passed before", third.stdout)
+            finally:
+                ran.unlink(missing_ok=True)
+                (Path(tmp).parent / f"b-once-{r.name}").unlink(missing_ok=True)
+
+
+    def test_a_shard_that_moved_the_tree_is_not_recorded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = Path(tmp)
+            (r / "scripts").mkdir()
+            shutil.copy(HERE.parent / "scripts/ci-gate-shards.sh", r / "scripts")
+            (r / "scripts/split-fleet-suite.sh").write_text('cat >/dev/null; echo \'["a"]\'\n')
+            (r / "Makefile").write_text("test-fleet:\n\tdate +%N >> left-behind\n")
+            env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+            env.pop("FLEET_SHARD", None)
+            for a in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]):
+                sh("git", *a, cwd=r, env=env)
+            tree = sh("git", "rev-parse", "HEAD^{tree}", cwd=r, env=env).stdout.strip()
+            changed = r / ".git/changed"
+            changed.write_text("x\n")
+            run_env = {**env, "CI_GATE_TREE": tree, "CI_GATE_CHANGED_FILE": str(changed)}
+            sh("bash", "scripts/ci-gate-shards.sh", cwd=r, env=run_env)
+            (r / "left-behind").unlink()
+            again = sh("bash", "scripts/ci-gate-shards.sh", cwd=r, env=run_env)
+            self.assertNotIn("passed before", again.stdout)
+
+
 class Harness(unittest.TestCase):
     def test_every_check_without_a_heavy_slot_runs_on_any_change(self):
         """A check scoped by paths misses what its tests read elsewhere (seven rounds found such
