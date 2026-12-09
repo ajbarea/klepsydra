@@ -751,6 +751,13 @@ def find_exec_end(words, k):
     return next((j for j in range(k + 1, len(words)) if words[j] == ";" or (words[j] == "+" and words[j - 1] == "{}")), len(words))
 
 
+def wrapper_reach(words, pi, ei, stop):
+    """The last word a program behind wrappers at PI (EI the program the guard
+    found) may stand at: past EI by at most one word per option or wrapper
+    word, each a value the guard may have read as a flag (exec -a NAME)."""
+    return min(stop - 1, ei + sum(1 for i in range(pi, min(ei, stop)) if words[i].startswith("-") or base(words[i]) in shellpath.WRAPPERS))
+
+
 def wrapped_seds(words, pi, ei, stop):
     """The sed words where a program behind wrappers at PI (EI the program
     the guard found, STOP the end) may stand: before EI (command -p sed:
@@ -758,7 +765,7 @@ def wrapped_seds(words, pi, ei, stop):
     or wrapper word, each a value the guard may have read as a flag or
     missed (exec -a NAME, flock -w N, taskset MASK), through a further
     wrapper there too."""
-    reach = min(stop - 1, ei + sum(1 for i in range(pi, min(ei, stop)) if words[i].startswith("-") or base(words[i]) in shellpath.WRAPPERS))
+    reach = wrapper_reach(words, pi, ei, stop)
     ks = {k for k in range(pi + 1, reach + 1) if base(words[k]) == "sed"}
     for j in (j for j in range(ei + 1, reach + 1) if base(words[j]) in shellpath.WRAPPERS):
         e = effective_index(words[:stop], j)
@@ -1351,23 +1358,88 @@ def check_named_program(words, pi, ctx, env):
             )
 
 
+GUARDED_PROGRAMS = ("claude", "claude.exe", "tmux", "sed")  # what a pattern program may not stand for
+# One bracket expression as bash reads it: [!x], [^x], []x], [[:alpha:]], [[.a.]], [[=a=]].
+BRACKET = re.compile(r"\[[!^]?\]?(?:\[:[a-z]+:\]|\[\.[^]]*\.\]|\[=[^]]*=\]|[^]])*\]")
+
+
+def flat_braces(w):
+    """W with each outermost {..} read as * (any text), in one pass; an
+    unclosed { stays text."""
+    out, depth, start = [], 0, 0
+    for k, c in enumerate(w):
+        if c == "{":
+            if depth == 0:
+                start = k
+            depth += 1
+        elif c == "}" and depth:
+            depth -= 1
+            if depth == 0:
+                out.append("*")
+        elif depth == 0:
+            out.append(c)
+    return "".join(out) + (w[start:] if depth else "")
+
+
+def brace_words(w):
+    """The words bash's brace expansion makes of W ({a,b}x -> ax bx); a
+    sequence ({a..z}) is read as * (any text), and so is every brace when W
+    holds more than 12 commas or 64 braces (at most 2**12 words)."""
+    if w.count(",") > 12 or w.count("{") > 64:
+        return [flat_braces(w)]
+    depth, start = 0, 0
+    for k, c in enumerate(w):
+        if c == "{":
+            if depth == 0:
+                start = k
+            depth += 1
+        elif c == "}" and depth:
+            depth -= 1
+            if depth == 0:
+                inner, parts, d, last = w[start + 1 : k], [], 0, 0
+                for m, x in enumerate(inner):
+                    d += (x == "{") - (x == "}")
+                    if x == "," and d == 0:
+                        parts.append(inner[last:m])
+                        last = m + 1
+                if not parts:  # {x} is no list; {a..z} a sequence
+                    head = "*" if ".." in inner else w[start : k + 1]
+                    return [w[:start] + head + t for t in brace_words(w[k + 1 :])]
+                parts.append(inner[last:])
+                return [y for x in parts for y in brace_words(w[:start] + x + w[k + 1 :])]
+    return [w]
+
+
+def program_positions(words, pi, ei, stop=None):
+    """The word indexes where a segment's program may stand: its own (PI, EI),
+    a value a wrapper's options may hide it behind (exec -a NAME), what find
+    -exec, xargs and parallel run."""
+    stop = len(words) if stop is None else stop
+    out = {pi, ei} | set(range(pi + 1, wrapper_reach(words, pi, ei, stop) + 1))
+    out |= {j + 1 for j in range(pi, stop - 1) if words[j] in FIND_EXEC}
+    prog = base(words[ei]) if ei < stop else ""
+    if prog == "xargs":
+        runs, _ = xargs_program(words, ei)
+        out |= {runs} if runs is not None else set(range(ei + 1, stop))
+    elif prog == "parallel":
+        out |= set(range(ei + 1, next((j for j in range(ei + 1, stop) if words[j].startswith(":::")), stop)))
+    return {i for i in out if i < stop}
+
+
 def check_pattern_program(seg, pi, ctx):
-    """A program word that is a pattern bash expands (cl?ude, [c]laude,
+    """A program word that is a pattern bash expands (cl?ude, [^x]laude,
     {claude,x}, @(claude) read as *): the file it names is unknown until it
-    runs, so a pattern that may name claude or tmux is refused."""
+    runs, so a pattern that may name claude, tmux or sed is refused."""
     words = seg.words
-    for i in {pi, effective_index(words, pi)}:
-        if i not in seg.glob_words or i >= len(words):
-            continue
-        pat = words[i]
-        while re.search(r"\{[^{}]*\}", pat):
-            pat = re.sub(r"\{[^{}]*\}", "*", pat)  # a brace list or sequence may hold any name
-        names = [n for n in ("claude", "claude.exe", "tmux") if fnmatch.fnmatchcase(n, base(pat)) or fnmatch.fnmatchcase(n, pat)]
+    for i in sorted(program_positions(words, pi, effective_index(words, pi)) & seg.glob_words):
+        pats = [BRACKET.sub("?", w) for w in brace_words(words[i])]
+        names = [n for n in GUARDED_PROGRAMS if any(fnmatch.fnmatchcase(n, base(x)) or fnmatch.fnmatchcase(n, x) for x in pats)]
         if names:
+            kind = "launch" if "claude" in names else "send" if "tmux" in names else "malformed"
             return ctx.deny(
-                "launch" if names[0] != "tmux" else "send",
-                f"this runs a program named by a pattern ({words[i][:60]}) that may name {names[0]}, so the guard "
-                "cannot see what runs. Name the program.",
+                kind,
+                f"this runs a program named by a pattern ({words[i][:60]}) that may name {' or '.join(n for n in names if n != 'claude.exe')}, "
+                "so the guard cannot see what runs. Name the program.",
             )
 
 
