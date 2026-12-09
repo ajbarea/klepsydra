@@ -1,5 +1,14 @@
 # IMPL: klepsydra main
 
+## Branch fix/rays-817 (#817): the band's light from behind every figure, 12-09
+- wall.css: one `--rays-x` on `.card header` (82 px, the seated figure) places the rays, the
+  glow and the fade mask; a full stand card sets it to `--stand-w / 2 - --stand-out` (cast 100,
+  Heph's hero 165) and keeps the mask down to --under-text 21 px before its text (min()).
+- fleet-style.test.js #817 evaluates the anchor per case (seated, cast, hero, one column,
+  phone 360); 5 mutants killed (old 82 px, fixed glow, fixed conic, no clamp, mask not moved).
+- Live at 1920 (demo): rays 165/100 = figure middles; shots Desktop\rays-817-review.
+- Next: PR, elenchus medium review to clean, merge, build + install, live check on the wall.
+
 ## Branch feat/fleet-trace (#702, fixes #627): `fleet trace`, resumed 12-07
 - fleet/trace.py (stdlib, read-only) merges every fleet log into one timeline for a session,
   name, PR, run id, unit or commit; `--failures` folds repeats into one incident per cause.

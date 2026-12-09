@@ -571,8 +571,9 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 .card header {
   --fig: 172px; /* breaks the frame: 52 px over the card's top edge, 8 px clear of the row above (#247) */
   --fig-left: -6px;
-  --fade-from: 115px;
-  --fade-to: 155px;
+  --rays-x: 82px; /* where the light comes from: behind the figure's middle (a stand sets its own) */
+  --fade-from: calc(var(--rays-x) + 33px);
+  --fade-to: calc(var(--rays-x) + 73px);
   position: relative;
   isolation: isolate;
   display: grid;
@@ -603,8 +604,8 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   inset: 0;
   border-radius: inherit;
   background:
-    radial-gradient(closest-side, color-mix(in oklab, var(--light) var(--glow-alpha), transparent), transparent) -30px 0 / 260px 200px no-repeat,
-    repeating-conic-gradient(from 180deg at 82px 120%, color-mix(in oklab, var(--light) var(--rays-alpha), transparent) 0deg 3deg, transparent 3deg 10deg),
+    radial-gradient(closest-side, color-mix(in oklab, var(--light) var(--glow-alpha), transparent), transparent) calc(var(--rays-x) - 112px) 0 / 260px 200px no-repeat,
+    repeating-conic-gradient(from 180deg at var(--rays-x) 120%, color-mix(in oklab, var(--light) var(--rays-alpha), transparent) 0deg 3deg, transparent 3deg 10deg),
     var(--grain);
   -webkit-mask-image: linear-gradient(90deg, #000 var(--fade-from), rgb(0 0 0 / var(--under-text)) var(--fade-to));
   mask-image: linear-gradient(90deg, #000 var(--fade-from), rgb(0 0 0 / var(--under-text)) var(--fade-to));
@@ -776,6 +777,10 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   grid-template-areas: "name name" "epithet marks" "task task";
   margin-left: calc(-1 * var(--text-from));
   padding-left: var(--text-from);
+  /* The light comes from behind the stand's middle, and is down to --under-text 21 px before the text, as on a seated card. */
+  --rays-x: calc(var(--stand-w) / 2 - var(--stand-out));
+  --fade-to: min(calc(var(--rays-x) + 73px), calc(var(--text-from) - 21px));
+  --fade-from: calc(var(--fade-to) - 40px);
 }
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .marks:not(:empty) {
   position: static;
