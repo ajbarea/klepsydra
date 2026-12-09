@@ -54,7 +54,9 @@ is one the guard cannot read, and is refused: write the value into the script. A
 `$` inside quotes is text (`'$p'`, `':a;N;$!ba'`), as sed reads it. A word bash
 builds at run time (`"$f"`, `*.md`, `$(git ls-files)`) or xargs's input may be a
 sed option, so it goes after a `--`: `sed -i 's/a/b/' -- "$f"`,
-`git ls-files | xargs sed -i 's/a/b/' --`. A write in a folder known only at run time
+`git ls-files | xargs sed -i 's/a/b/' --`. Where the guard cannot tell which program `xargs`
+or `find -exec` runs (a `"$X"` among its words), each `sed` word there is judged
+as one it runs. A write in a folder known only at run time
 is refused with the absolute path to use. Each refusal names the cwd it assumed
 and the path it resolved, and is logged as `fleet.guard.refused` in `fleet.log`.
 In another language's code (`python3 -c`, `node -e`, a heredoc an interpreter

@@ -68,6 +68,7 @@ class Seg:
         self.procsub = []  # the word indexes where a <(...) or >(...) stands (a /dev/fd path there)
         self.split_words = set()  # indexes of words with an unquoted expansion (bash splits its value)
         self.arith_words = set()  # indexes of words holding a $((...)): its digits stand as 0
+        self.tilde_words = set()  # indexes of words starting with an unquoted ~ (bash expands it)
         self.parent = parent
         self.paren = 0  # inside ( ): its cd moves no later command
         self.scope = scope  # the command list it is in: the whole command, a $(...), a <(...)
@@ -128,9 +129,11 @@ class Lexer:
                         st["seg"].split_words.add(len(st["seg"].words))
                     if st.get("arith"):
                         st["seg"].arith_words.add(len(st["seg"].words))
+                    if st.get("tilde"):
+                        st["seg"].tilde_words.add(len(st["seg"].words))
                     st["seg"].words.append(w)
             st["word"], st["has"], st["quoted"], st["subst"], st["glob"] = [], False, False, False, False
-            st["var"] = st["split"] = st["arith"] = False
+            st["var"] = st["split"] = st["arith"] = st["tilde"] = False
 
         def endseg(op):
             endword()
@@ -246,6 +249,7 @@ class Lexer:
                 st["seg"].after_group = True
                 i += 1
             else:
+                st["tilde"] = st.get("tilde") or (c == "~" and not st["has"])
                 st["word"].append(c)
                 st["has"] = True
                 st["glob"] = st.get("glob") or c in "*?[{"
