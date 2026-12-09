@@ -676,7 +676,7 @@ def effective_index(words, pi):
         i += 2 if words[i] in WRAPPER_VALUED else 1
         if flock:  # flock [OPTIONS] LOCKFILE COMMAND: skip to the lock file, past it
             while i < len(words) and words[i].startswith("-"):
-                i += 1
+                i += 2 if words[i] in ("-w", "--wait", "--timeout", "-E", "--conflict-exit-code") else 1
             i += 1
     return i if i < len(words) else pi
 

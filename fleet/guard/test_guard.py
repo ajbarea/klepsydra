@@ -1040,6 +1040,26 @@ REFUSED = [
     # parallel past an option's value.
     ("find . -name x -exec sed -i'{}' s/a/b/ {} \\;", "ajsoftworks/other", "malformed"),
     ("parallel -j 4 [c]laude ::: a", "ajsoftworks/other", "launch"),
+    # #808 review round 25: a shell's code given by -lc, -ec or -c --, under
+    # find -exec too; eval's words joined; a literal here-string to a shell;
+    # flock's -w value; parallel's options read by what takes a value.
+    ("bash -lc 'sed 1e f'", "ajsoftworks/other", "malformed"),
+    ("bash -lc 'cl?ude'", "ajsoftworks/other", "launch"),
+    ("sh -ec 'sed 1e f'", "ajsoftworks/other", "malformed"),
+    ("bash -c -- 'sed 1e f'", "ajsoftworks/other", "malformed"),
+    ("bash -O extglob -xc 'sed 1e f'", "ajsoftworks/other", "malformed"),
+    ("find . -exec sh -c 'sed 1e f' \\;", "ajsoftworks/other", "malformed"),
+    ("find . -exec sh -c 'cl?ude' \\;", "ajsoftworks/other", "launch"),
+    ("eval sed 1e f", "ajsoftworks/other", "malformed"),
+    ("eval sed -n \"'w ~/ajsoftworks/klepsydra/fleet/cap.sh'\" x", "ajsoftworks/other", "protected"),
+    ("eval -- cl?ude", "ajsoftworks/other", "launch"),
+    ("eval : \\; cl?ude", "ajsoftworks/other", "launch"),
+    ("bash <<< 'sed 1e f'", "ajsoftworks/other", "malformed"),
+    ("flock -w 5 /tmp/l cl?ude", "ajsoftworks/other", "launch"),
+    ("flock -E 3 /tmp/l sed 1e f", "ajsoftworks/other", "malformed"),
+    ("parallel -j 4 -k cl?ude ::: a", "ajsoftworks/other", "launch"),
+    ("parallel -j 4 --tag cl?ude ::: a", "ajsoftworks/other", "launch"),
+    ("parallel --frob x cl?ude ::: a", "ajsoftworks/other", "launch"),  # an option it does not know
     # a reserved word after an assignment or a redirect is a command name
     # (X=1 case a in: no case, so the | after it is a pipe).
     ("X=1 case a in; echo | tmux kill-server", "ajsoftworks/other", "send"),
@@ -1605,6 +1625,9 @@ ALLOWED = [
     # HOME or IFS inside a word sets nothing; -f /dev/null is an empty script.
     ("nice ls *; sudo cp * /tmp/x; env FOO=1 cat *; command ls *; flock /tmp/l make *; uv run pytest tests/*", "ajsoftworks/other"),
     ("parallel -j4 gzip * ::: a; nice cat [a-z]*; eval ls *; eval echo [st]*; eval ls -d */", "ajsoftworks/other"),
+    ("eval echo '*'; bash -lc 'ls *.py'; bash script.sh -c x; parallel --tag gzip * ::: a; bash <<< 'ls *'", "ajsoftworks/other"),
+    ("grep -c x <<< 'sed 1e f'; mytool --in <<< 'sed 1e f'; mytool <<< 'cl?ude'", "ajsoftworks/other"),  # a here-string to a non-shell is data
+    ("sed -i 's/a/b/' -- *.md; sed -i 's/a/b/' ./*.md docs/*.md; for f in *.md; do sed -i 's/a/b/' -- \"$f\"; done", "ajsoftworks/other"),
     ("sed -i s/a/b/ $HOME/GIFS/x; sed -i s/a/b/ $HOME/HOMEPAGE/x; sed -n -f /dev/null -e 1p x", "ajsoftworks/other"),
     ("case D in ~/ajsoftworks/klepsydra/fleet) echo x > $D/g.txt;; esac", "ajsoftworks/other"),  # a case pattern sets no variable
     # 12-09 friction: case arms after a leading keyword (do case "$f" in) are patterns, not programs.
@@ -2681,15 +2704,9 @@ MUTANTS = [
     ('a case after keywords opens no patterns', 'shellpath.py', '    return h is not None and words[h] == "case" and len(words) == h + 2', '    return words[:1] == ["case"] and len(words) == 2'),
     ('body markers read in a for list', 'shellpath.py', '        for k, x in enumerate(w[: pi if head is None else head]):', '        for k, x in enumerate(w[:pi]):'),
     ("a pattern program's case kept", 'fleet_guard.py', '        pats = [BRACKET.sub("?", w).lower() for w in pats] if len(pats) * len(words[i]) <= 1 << 12 else ["*"]  # (nocaseglob: CL?UDE)', '        pats = [BRACKET.sub("?", w) for w in pats] if len(pats) * len(words[i]) <= 1 << 12 else ["*"]  # (nocaseglob: CL?UDE)'),
-    ("a pattern a shell's -c runs unread", 'fleet_guard.py', '                texts += [w for w in dict.fromkeys(words[pi + 1 :]) if w not in texts and re.search(r"[*?[{]", w) and (w in code or w in first)]', '                pass'),
     ("a pattern program behind a wrapper's value unread", 'fleet_guard.py', "        out.add(ei + 1)  # an option's value read as the program (exec -a NAME X)", "        pass  # an option's value read as the program (exec -a NAME X)"),
     ('a pattern behind command -p unread', 'fleet_guard.py', '    out = {pi, ei, loose}\n', '    out = {pi, ei}\n'),
     ('a glob argument behind a wrapper read as a program', 'fleet_guard.py', '    if pi < ei < stop - 1 and BARE_OPTION.fullmatch(words[ei - 1]):', '    if pi < ei < stop - 1:'),
-    ('a pattern program under parallel unread', 'fleet_guard.py', "        out |= {j, j + 1} if BARE_OPTION.fullmatch(words[j - 1]) else {j}  # (or past an option's value: -j 4 X)", "        pass  # (or past an option's value: -j 4 X)"),
-    ("parallel's -j4 X read as a value", 'fleet_guard.py', "        out |= {j, j + 1} if BARE_OPTION.fullmatch(words[j - 1]) else {j}  # (or past an option's value: -j 4 X)", '        out |= {j, j + 1} if words[j - 1].startswith("-") else {j}  # (or past an option\'s value: -j 4 X)'),
-    ('parallel past -j 4 unread', 'fleet_guard.py', "        out |= {j, j + 1} if BARE_OPTION.fullmatch(words[j - 1]) else {j}  # (or past an option's value: -j 4 X)", "        out |= {j}  # (or past an option's value: -j 4 X)"),
-    ('a pattern eval runs unread', 'fleet_guard.py', '                first = words[effective_index(words, pi) + 1 : effective_index(words, pi) + 2] if ep == "eval" else []', '                first = []'),
-    ('every eval word read as a program', 'fleet_guard.py', 'and (w in code or w in first)]', 'and (w in code or ep == "eval")]'),
     ("find's {} in a backup suffix judged", 'fleet_guard.py', 'or (prog == "find" and "{}" in x) for x in r.suffixes)', 'for x in r.suffixes)'),
     ('HOME inside a word read as set', 'fleet_guard.py', 're.search(r"(?:(?<![\\w$])|(?<=-v))" + n + r"(?!\\w)",', 're.search(n,'),
     ('printf -vHOME read as unset', 'fleet_guard.py', 're.search(r"(?:(?<![\\w$])|(?<=-v))" + n + r"(?!\\w)",', 're.search(r"(?<![\\w$])" + n + r"(?!\\w)",'),
@@ -2699,6 +2716,23 @@ MUTANTS = [
     ('a case after a redirect opens patterns', 'shellpath.py', 'and not (st["seg"].redirs or st["seg"].dups) and case_word_done(st["seg"].words):', 'and case_word_done(st["seg"].words):'),
     ('a case after a descriptor copy opens patterns', 'shellpath.py', 'and not (st["seg"].redirs or st["seg"].dups) and case_word_done(st["seg"].words):', 'and not st["seg"].redirs and case_word_done(st["seg"].words):'),
     ('a short pattern program read as any name', 'fleet_guard.py', 'if len(pats) * len(words[i]) <= 1 << 12 else ["*"]', 'if False else ["*"]'),
+    ("a shell's -lc read as no -c", 'fleet_guard.py', '        if not re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", words[i]):', '        if words[i] != "-c":'),
+    ("a shell's -c -- read as its code", 'fleet_guard.py', '            j = i + 2 if words[i + 1] == "--" else i + 1', '            j = i + 1'),
+    ("a shell's -c read past its other flags", 'fleet_guard.py', '        while k >= pi and base(words[k]) not in SHELLS and (words[k].startswith("-") or (k > pi and words[k - 1].startswith("-"))):', '        while False:'),
+    ("a shell's flag values read as the shell", 'fleet_guard.py', '        while k >= pi and base(words[k]) not in SHELLS and (words[k].startswith("-") or (k > pi and words[k - 1].startswith("-"))):', '        while k >= pi and base(words[k]) not in SHELLS and words[k].startswith("-"):'),
+    ("any -c read as a shell's", 'fleet_guard.py', '        if k >= pi and base(words[k]) in SHELLS:', '        if True:'),
+    ("a shell's code unread", 'fleet_guard.py', '                code = shell_code(words, pi)', '                code = set()'),
+    ("eval's words not joined", 'fleet_guard.py', '                    code.add(" ".join(ev[1:] if ev[:1] == ["--"] else ev))', '                    pass'),
+    ('a here-string to a shell read as text', 'fleet_guard.py', '                fed = {words[i] for i in s.herestrings if i < len(words) and not re.search(r"[$`]", words[i])} if ep in RUNNERS else set()', '                fed = set()'),
+    ('a built here-string read as code', 'fleet_guard.py', '                fed = {words[i] for i in s.herestrings if i < len(words) and not re.search(r"[$`]", words[i])} if ep in RUNNERS else set()', '                fed = {words[i] for i in s.herestrings if i < len(words)} if ep in RUNNERS else set()'),
+    ('a here-string to any program read as code', 'fleet_guard.py', '                fed = {words[i] for i in s.herestrings if i < len(words) and not re.search(r"[$`]", words[i])} if ep in RUNNERS else set()', '                fed = {words[i] for i in s.herestrings if i < len(words) and not re.search(r"[$`]", words[i])}'),
+    ('a plain code word read again', 'fleet_guard.py', 'if w not in texts and re.search(r"[\\s;&|()<>$`\'\\"\\\\*?[{]", w)]', 'if w not in texts]'),
+    ("flock's -w value read as its lock file", 'shellpath.py', '                i += 2 if words[i] in ("-w", "--wait", "--timeout", "-E", "--conflict-exit-code") else 1', '                i += 1'),
+    ("parallel's valued options read as flags", 'fleet_guard.py', '        if w in PARALLEL_VALUED:\n            k += 2', '        if w in PARALLEL_VALUED:\n            k += 1'),
+    ("parallel's flags read as unknown", 'fleet_guard.py', '        elif w in PARALLEL_FLAGS or (w.startswith("-") and not BARE_OPTION.fullmatch(w)):', '        elif w.startswith("-") and not BARE_OPTION.fullmatch(w):'),
+    ("parallel's unknown options read as flags", 'fleet_guard.py', '            out |= {k + 1, k + 2}  # an unknown option: its value, or the command', '            pass  # an unknown option: its value, or the command'),
+    ("parallel's command unread", 'fleet_guard.py', '            return out | {k}', '            return out'),
+    ('a pattern program under parallel unread', 'fleet_guard.py', '        out |= parallel_command(words, ei, stop)', '        pass'),
     ('needs-you: r through a link to stdin read', 'fleet_guard.py', '                        if os.path.isfile(c) and os.path.getsize(c) < 1 << 16 and not any(DEVICE_PATH.match(x) for x in link_chain(c))', '                        if os.path.isfile(c) and os.path.getsize(c) < 1 << 16'),
     ('sed r files unread', 'fleet_guard.py', '                for f in r.r:', '                for f in []:'),
     ('expansions unseen in a word', 'shellpath.py', '                    if st.get("var") or st.get("subst"):', '                    if st.get("subst"):'),

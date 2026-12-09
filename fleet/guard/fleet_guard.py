@@ -731,13 +731,16 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 # words, a heredoc a shell reads. Any other word is read as a
                 # command only to over-approximate (real=False).
                 ep = effective_program(words, pi)
-                code = {words[i + 1] for i in range(pi, len(words) - 1) if words[i] == "-c" and ep in RUNNERS}
-                whole = ep in ("eval", "ssh", "su", "wsl", "wsl.exe", "at", "batch")
-                # (a pattern a shell's -c or eval runs as its program: bash -c 'cl?ude')
-                first = words[effective_index(words, pi) + 1 : effective_index(words, pi) + 2] if ep == "eval" else []
-                texts += [w for w in dict.fromkeys(words[pi + 1 :]) if w not in texts and re.search(r"[*?[{]", w) and (w in code or w in first)]
+                code = shell_code(words, pi)
+                whole = ep in ("ssh", "su", "wsl", "wsl.exe", "at", "batch")
+                # bash <<< 'cmd' (a built one, bash <<< "$X", is check_stdin_shell's)
+                fed = {words[i] for i in s.herestrings if i < len(words) and not re.search(r"[$`]", words[i])} if ep in RUNNERS else set()
+                if ep == "eval":  # eval runs its words joined by spaces, read again
+                    ev = words[effective_index(words, pi) + 1 :]
+                    code.add(" ".join(ev[1:] if ev[:1] == ["--"] else ev))
+                texts += [w for w in dict.fromkeys([*code, *fed]) if w not in texts and re.search(r"[\s;&|()<>$`'\"\\*?[{]", w)]
                 for text in texts:
-                    real_text = text in code or whole or (text in s.bodies and ep in RUNNERS)
+                    real_text = text in code or text in fed or whole or (text in s.bodies and ep in RUNNERS)
                     analyze(text, ctx, depth + 1, here, env_s, real=real_text, rdepth=rdepth + 1 if real_text else rdepth)
                     ctx.at = here
         # Every position that names git or a program that writes is checked, as
@@ -1340,6 +1343,27 @@ FIXED_VARS = {"HOME", "PWD", "OLDPWD", "USER", "TMPDIR"}
 APART_VARS = {"KLEPSYDRA_DIR", "KLEPSYDRA_STATE", "TMPDIR"}
 
 
+SHELLS = RUNNERS - {"eval", "xargs", "parallel", "ssh", "at", "batch", "crontab", "wsl", "wsl.exe", "su"}  # what takes -c CODE
+
+
+def shell_code(words, pi):
+    """The words a shell among WORDS runs as code: the value of its -c, given
+    alone or among other flags (-lc, -ec) and past a --, wherever the shell
+    stands (bash -c, env bash -lc, find -exec sh -c, xargs sh -c)."""
+    out = set()
+    for i in range(pi, len(words) - 1):
+        if not re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", words[i]):
+            continue
+        k = i - 1  # back to the shell, past its other flags and their values (bash -O extglob -c)
+        while k >= pi and base(words[k]) not in SHELLS and (words[k].startswith("-") or (k > pi and words[k - 1].startswith("-"))):
+            k -= 1
+        if k >= pi and base(words[k]) in SHELLS:
+            j = i + 2 if words[i + 1] == "--" else i + 1
+            if j < len(words):
+                out.add(words[j])
+    return out
+
+
 def check_named_program(words, pi, ctx, env):
     """A program word built from a variable or expansion this command does not
     fix ($x after a loop, printf -v or read; ${EDITOR:-vi}; $X"aude"): the guard
@@ -1416,6 +1440,39 @@ def brace_words(w):
 BARE_OPTION = re.compile(r"-[A-Za-z]|--[\w-]+")  # an option with no value attached: the next word may be its value
 
 
+# GNU parallel's options that take the next word as their value, and those that take none.
+PARALLEL_VALUED = {
+    "-j", "--jobs", "-P", "--max-procs", "-S", "--sshlogin", "--joblog", "-a", "--arg-file", "-d", "--delimiter",
+    "-E", "--eof", "-I", "--colsep", "-C", "--results", "--res", "--tmpdir", "--workdir", "--wd", "-n", "--max-args",
+    "-N", "-L", "--max-lines", "-s", "--max-chars", "--timeout", "--delay", "--memfree", "--load", "--env",
+    "--halt", "--retries", "--basefile", "--bf", "--tagstring", "--rpl", "--sshloginfile", "--slf", "--nice",
+}  # fmt: skip
+PARALLEL_FLAGS = {
+    "-k", "--keep-order", "--tag", "-v", "--verbose", "--dry-run", "--dryrun", "-u", "--ungroup", "--line-buffer",
+    "--lb", "-q", "--quote", "--bar", "--progress", "--eta", "--no-notice", "--will-cite", "-0", "--null", "-r",
+    "--no-run-if-empty", "--group", "--pipe", "--shuf", "--resume", "--resume-failed", "-X", "-m", "--xargs",
+}  # fmt: skip
+
+
+def parallel_command(words, ei, stop):
+    """The indexes where the command of the GNU parallel at EI may stand:
+    past its flags and each valued option's value; after an option the
+    guard does not know, both the next word and the one after it."""
+    out, k = set(), ei + 1
+    while k < stop and not words[k].startswith(":::"):
+        w = words[k]
+        if w in PARALLEL_VALUED:
+            k += 2
+        elif w in PARALLEL_FLAGS or (w.startswith("-") and not BARE_OPTION.fullmatch(w)):
+            k += 1  # a flag, or an option with its value attached (-j4, --jobs=4)
+        elif w.startswith("-"):
+            out |= {k + 1, k + 2}  # an unknown option: its value, or the command
+            k += 1
+        else:
+            return out | {k}
+    return out
+
+
 def program_positions(words, pi, ei, stop=None):
     """The word indexes where a segment's program may stand: its own (PI, EI),
     a value a wrapper's options may hide it behind (exec -a NAME), what find
@@ -1433,8 +1490,7 @@ def program_positions(words, pi, ei, stop=None):
         runs, _ = xargs_program(words, ei)
         out |= {runs} if runs is not None else set(range(ei + 1, stop))
     elif prog == "parallel":
-        j = next((j for j in range(ei + 1, stop) if not words[j].startswith("-")), stop)  # its command
-        out |= {j, j + 1} if BARE_OPTION.fullmatch(words[j - 1]) else {j}  # (or past an option's value: -j 4 X)
+        out |= parallel_command(words, ei, stop)
     return {i for i in out if i < stop}
 
 
