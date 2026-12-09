@@ -50,7 +50,8 @@ CHDIR_OPTS = {
 }  # fmt: skip
 
 SUBST = "$\x01"
-PROCSUB = "/dev/fd/63"  # what bash passes for a <(...) or >(...)
+PROCSUB = "/dev/fd/63"
+ARITH_PLAIN = re.compile(r"[A-Za-z0-9_ \t+*/%<>=!~^&|?:,.()#-]*\]")  # a $[...] with no escape, quote or expansion  # what bash passes for a <(...) or >(...)
 VAR_START = re.compile(r"[A-Za-z0-9_@*#?$!-]")  # what may follow $ in an expansion of a name or a special parameter
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=")
 
@@ -280,18 +281,16 @@ class Lexer:
         return j + 2
 
     def arith_bracket(self, i, st, here):
-        """$[...] at I, bash's old arithmetic: a number, as $((...)). One
-        not closed before a quote or separator stands as an expansion too,
-        and what follows is read on."""
-        s, depth, j = self.s, 0, i + 2
-        while j < len(s) and not (s[j] == "]" and depth == 0) and s[j] not in "'\"`;&|\n":
-            depth += {"[": 1, "]": -1}.get(s[j], 0)
-            j += 1
+        """$[...] at I, bash's old arithmetic: a number, as $((...)), where
+        it holds plain arithmetic (bash ends it at the first ]). Any other
+        $[ (an escape, a quote, an expansion, a nested [) leaves the command
+        unreadable: where bash ends it is not modelled."""
         st["var"] = st["arith"] = True
-        if j < len(s) and s[j] == "]":
-            self.expansions(s[i + 2 : j], here())
+        m = ARITH_PLAIN.match(self.s, i + 2)
+        if m:
             st["word"].append("0")
-            return j + 1
+            return m.end()
+        self.ok = False
         st["word"].append("$[")
         return i + 2
 

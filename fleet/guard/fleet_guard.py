@@ -236,7 +236,7 @@ class Ctx:
         self.maybe = {}  # NAME -> literal values a variable the walk lost may hold
         self.sed_reads = {}  # sed_read's: one SedRead per sed and its variables
         self.all_words = []  # every word of the command being read (xargs's input may be any)
-        self.raw_words = []  # the same, options too
+        self.extglob = False  # the command turns bash's extglob on, or may
         self.env_names = set()  # every variable the command sets or unsets, nested shells too
         self.filled = {}  # NAME -> the words of the $(...) that filled it
         self.functions = set()  # functions the command defines
@@ -296,7 +296,7 @@ def has_opt(rest, opts):
     return False
 
 
-def kind_of(seg, prog_i, ctx=None):
+def kind_of(seg, prog_i, ctx):
     """'no-exec' when the program runs none of its arguments, else 'exec'.
     A program counts as no-exec only with none of the options that make it run
     a command (EXEC_OPTS); a builtin that evaluates an array subscript runs a
@@ -331,7 +331,7 @@ def kind_of(seg, prog_i, ctx=None):
         # A script that reads, with no e and none from stdin: its words are
         # text (a -f file is out of the guard's reach, as bash FILE is). A
         # script built from an expansion is unreadable (bad), so read as code.
-        r = sed_read(ctx, seg, prog_i, None, ctx.at or [ctx.cwd]) if ctx is not None else SedRead(w, prog_i, seg=seg)
+        r = sed_read(ctx, seg, prog_i, None, ctx.at or [ctx.cwd])
         return "exec" if r.bad or r.built or r.e or r.stdin else "no-exec"
     return "no-exec" if p in NO_EXEC else "exec"
 
@@ -587,13 +587,13 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
             "guard cannot read. Write "
             "the commands to a file in a worktree and run bash FILE, or run them directly.",
         )
-    if not lx.ok and re.search(r"\$'|\\\n|\$\{|\\x[0-9A-Fa-f]|\\[0-7]{3}", cmd):
+    if not lx.ok and re.search(r"\$'|\\\n|\$\{|\$\[|\\x[0-9A-Fa-f]|\\[0-7]{3}", cmd):
         # Unreadable as commands, and holding an expansion or escape that can
         # spell any word: no reading of it is safe.
         ctx.deny(
             "malformed",
-            "this command cannot be split into commands (an open quote, or a case inside $(...)), and it holds a "
-            "$'...', ${...}, escape or line continuation that could spell any word. Split it into simpler commands "
+            "this command cannot be split into commands (an open quote, a case inside $(...), a $[...] holding more "
+            "than plain arithmetic), and it holds a $'...', ${...}, $[, escape or line continuation that could spell any word. Split it into simpler commands "
             "or write it to a script file in a worktree.",
         )
         return
@@ -660,8 +660,8 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     if depth == 0:  # the command's own shell: a quoted value or a child shell defines none here
         ctx.functions |= defined_functions(lx.segs)
     if depth == 0:  # the whole command's words: a nested read (a value, a substitution) keeps them
-        ctx.raw_words = [w for sg in segs for w in sg.words + [t for _, t in sg.redirs]]
-        ctx.all_words = [w for w in ctx.raw_words if not w.startswith("-")]
+        ctx.all_words = [w for sg in segs for w in sg.words + [t for _, t in sg.redirs] if not w.startswith("-")]
+    ctx.extglob = ctx.extglob or extglob_on(segs)  # (a bash -c string's own segments too)
     ctx.env_names |= env_names(segs)  # a nested shell's settings count for the git it runs
     if depth == 0:  # NAME=VALUE anywhere in the text: an outer prefix reaches the git it runs
         ctx.env_names |= set(re.findall(r"(?<![\w$])(GIT_\w+|HOME|XDG_CONFIG_HOME)=", cmd))
@@ -2053,16 +2053,30 @@ def sed_argv(words, pi, permute=True, skip=()):
     return scripts, files, opts, operands, suffixes, ended
 
 
+def extglob_on(segs):
+    """Whether these commands turn bash's extglob on (shopt, -O, +O,
+    BASHOPTS), or may, through a word bash builds at run time."""
+    for sg in segs:
+        ws, var = sg.words, sg.var_words
+        for k, w in enumerate(ws):
+            # shopt -s (its own program), naming extglob or a built word
+            lead = all(re.fullmatch(r"\w+=.*|builtin|command", x) for x in ws[:k])
+            rest = [(j, x) for j, x in enumerate(ws) if j > k]
+            sets = any(re.fullmatch(r"-[a-z]*s[a-z]*", x) or j in var for j, x in rest)
+            if w == "shopt" and lead and sets and any(x == "extglob" or j in var for j, x in rest):
+                return True
+            if re.fullmatch(r"[-+][A-Za-z]*O", w) and (ws[k + 1 : k + 2] == ["extglob"] or k + 1 in var):
+                return True
+            if re.fullmatch(r"[-+][A-Za-z]*O.+|BASHOPTS=.*", w) and ("extglob" in w or k in var):
+                return True
+    return False
+
+
 def sed_assigned(ctx, env=None):
     """The names the command being read sets or unsets (for IFS and HOME):
     env_names and each name the walk keeps a value for; +extglob where the
     command turns extglob on (@(..), +(..) patterns the guard does not read)."""
-    raw = ctx.raw_words
-    on = ("extglob" in raw and "shopt" in raw) or any(
-        w in ("-Oextglob", "+Oextglob") or (w in ("-O", "+O") and raw[i + 1 : i + 2] == ["extglob"]) or (w.startswith("BASHOPTS=") and "extglob" in w)
-        for i, w in enumerate(raw)
-    )  # fmt: skip
-    extglob = {"+extglob"} if on else set()
+    extglob = {"+extglob"} if ctx.extglob else set()
     return frozenset(ctx.env_names | set(env or {}) | extglob)
 
 
@@ -2250,6 +2264,9 @@ def xargs_program(words, ei):
                 return None, None
             if hits[0] in req and not eq:
                 i += 1
+                val = words[i] if i < len(words) else ""
+            if hits[0] == "max-args" and not (val.isdigit() and int(val) == 1):
+                replace = None  # -n N drops -I unless N is 1
             if hits[0] == "replace":
                 replace = val if eq else "{}"
             if hits[0] == "max-lines":
@@ -2264,7 +2281,7 @@ def xargs_program(words, ei):
                 if not val:
                     i += 1
                     val = words[i] if i < len(words) else ""
-                replace = val if c == "I" else None if c == "L" else replace
+                replace = val if c == "I" else None if c == "L" or (c == "n" and not (val.isdigit() and int(val) == 1)) else replace
                 break
             if c in "eil":
                 replace = (w[j + 1 :] or "{}") if c == "i" else None if c == "l" else replace
@@ -3245,6 +3262,12 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
                     f"this has a sed {pg} runs write needs-you.md, lines the guard cannot judge. Write the line with the "
                     "Edit tool or `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`.",
                 )
+            # Its files may come from find's or xargs's input (needs-you.md
+            # among them): a choice its in-place edit adds is judged anyway.
+            for _, fr in reads:
+                why = fr.inplace and needs_you_refusal(fr.added + [ln for x in fr.added for ln in re.split(r"\\n|\n", x)])
+                if why:
+                    return ctx.deny("needs-you", why)
         if pg == "sed":  # the files sed's w commands write, and -i's backups
             named += [f for f in rd.w if names_it(-1, f)]
             if any(names_it(-1, b) for _, b in sed_backups(rd, s.words)):
