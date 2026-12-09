@@ -78,8 +78,12 @@ class Seg:
         self.before_c = None  # the folders before a git -C
         self.pattern = False  # a case pattern
         self.piped = False  # in a pipeline or backgrounded: a subshell too
-        self.herestring = -1  # the index of a <<< word: the command reads it on stdin
-        self.herestrings = set()  # the index of each <<< word (a command may have more than one)
+        self.herestrings = set()  # the index of each <<< word: the command reads it on stdin
+
+    @property
+    def herestring(self):
+        """The index of the last <<< word, or -1."""
+        return max(self.herestrings, default=-1)
 
 
 class Lexer:
@@ -183,6 +187,9 @@ class Lexer:
             elif c == "$" and s.startswith("$((", i) and self.arith_end(i + 3) is not None:
                 i = self.arith(i, st, here)
                 st["has"] = True
+            elif c == "$" and s.startswith("$[", i):
+                i = self.arith_bracket(i, st, here)
+                st["has"] = True
             elif c == "$" and i + 1 < n and s[i + 1] == "(":
                 i = self.parse(i + 2, ")", here())
                 st["word"].append(SUBST)
@@ -205,14 +212,14 @@ class Lexer:
                 st["has"] = st["var"] = True
             elif c in "<>" or (c == "&" and i + 1 < n and s[i + 1] == ">"):
                 w = "".join(st["word"])
-                if st["has"] and not (w.isdigit() and not st["quoted"]) and not re.fullmatch(r"\{[A-Za-z_]\w*\}", w):
+                fd = w.isdigit() and not st["quoted"] and not st.get("arith")  # 2>f; a $((..)) or $[..] is a word
+                if st["has"] and not fd and not re.fullmatch(r"\{[A-Za-z_]\w*\}", w):
                     endword()
                 st["word"], st["has"] = [], False
                 m = re.match(r"<<<|<<-|<<|<>|<&|>>|>&|>\||&>>|&>|<|>", s[i:])
                 op = m.group(0)
                 i += len(op)
                 if op == "<<<":
-                    st["seg"].herestring = len(st["seg"].words)
                     st["seg"].herestrings.add(len(st["seg"].words))
                     continue  # the next word is a here-string: an ordinary word
                 st["redir"] = op
@@ -271,6 +278,22 @@ class Lexer:
         st["word"].append("0")  # a number (its digits come at run time)
         st["var"] = st["arith"] = True
         return j + 2
+
+    def arith_bracket(self, i, st, here):
+        """$[...] at I, bash's old arithmetic: a number, as $((...)). One
+        not closed before a quote or separator stands as an expansion too,
+        and what follows is read on."""
+        s, depth, j = self.s, 0, i + 2
+        while j < len(s) and not (s[j] == "]" and depth == 0) and s[j] not in "'\"`;&|\n":
+            depth += {"[": 1, "]": -1}.get(s[j], 0)
+            j += 1
+        st["var"] = st["arith"] = True
+        if j < len(s) and s[j] == "]":
+            self.expansions(s[i + 2 : j], here())
+            st["word"].append("0")
+            return j + 1
+        st["word"].append("$[")
+        return i + 2
 
     def arith_end(self, i):
         """Where the $(( )) opened before I closes (the index of its "))"), or
@@ -343,6 +366,8 @@ class Lexer:
                 i += 2
             elif s.startswith("$((", i) and self.arith_end(i + 3) is not None:
                 i = self.arith(i, st, here)  # in quotes too
+            elif s.startswith("$[", i):
+                i = self.arith_bracket(i, st, here)
             elif c == "$" and i + 1 < n and s[i + 1] == "(":
                 i = self.parse(i + 2, ")", here())
                 st["word"].append(SUBST)

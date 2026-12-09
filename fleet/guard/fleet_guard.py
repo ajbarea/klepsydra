@@ -236,6 +236,7 @@ class Ctx:
         self.maybe = {}  # NAME -> literal values a variable the walk lost may hold
         self.sed_reads = {}  # sed_read's: one SedRead per sed and its variables
         self.all_words = []  # every word of the command being read (xargs's input may be any)
+        self.raw_words = []  # the same, options too
         self.env_names = set()  # every variable the command sets or unsets, nested shells too
         self.filled = {}  # NAME -> the words of the $(...) that filled it
         self.functions = set()  # functions the command defines
@@ -659,7 +660,8 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     if depth == 0:  # the command's own shell: a quoted value or a child shell defines none here
         ctx.functions |= defined_functions(lx.segs)
     if depth == 0:  # the whole command's words: a nested read (a value, a substitution) keeps them
-        ctx.all_words = [w for sg in segs for w in sg.words + [t for _, t in sg.redirs] if not w.startswith("-")]
+        ctx.raw_words = [w for sg in segs for w in sg.words + [t for _, t in sg.redirs]]
+        ctx.all_words = [w for w in ctx.raw_words if not w.startswith("-")]
     ctx.env_names |= env_names(segs)  # a nested shell's settings count for the git it runs
     if depth == 0:  # NAME=VALUE anywhere in the text: an outer prefix reaches the git it runs
         ctx.env_names |= set(re.findall(r"(?<![\w$])(GIT_\w+|HOME|XDG_CONFIG_HOME)=", cmd))
@@ -740,7 +742,7 @@ def check_sed(s, k, ctx, env, end=None, fed=None, sure=False, strict=True):
     # options unless they come after a --: xargs appends them at the end;
     # with -I, and for find, they go where the token is.
     dd = r.ended
-    if not prog or not strict:
+    if not prog:
         from_input = False
     elif token:
         # (SURE: find's paths, never an option; a script {} still is input.)
@@ -776,18 +778,18 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
         return
     ei = effective_index(words, pi)
     prog = base(words[ei])
-    inputs = next((i for i in range(ei + 1, len(words)) if words[i] in (":::", "::::", ":::+", "::::+")), len(words))
-    # Any word sed before its ::: inputs, or sed in a command string: the
-    # guard does not read parallel's options well enough to know its program.
-    plain = [re.sub(r"[\"'\\]", "", w) for w in words[ei + 1 : inputs]]
-    if prog == "parallel" and any(re.search(r"(^|[\s;&|(=`/])sed($|[\s;&|)`])", w) for w in plain):
-        # parallel runs its command string with its input as words: refused.
-        ctx.deny(
-            "malformed",
-            "this has parallel run sed with words from its input (:::, {}), text the guard cannot read. Make the "
-            "edit with the Edit tool, or write the commands to a file in a worktree and run bash FILE.",
-        )
-        return
+    if prog == "parallel":
+        # Any word sed before its ::: inputs, or sed in a command string: the
+        # guard does not read parallel's options well enough to know its program.
+        inputs = next((i for i in range(ei + 1, len(words)) if words[i] in (":::", "::::", ":::+", "::::+")), len(words))
+        if any(re.search(r"(^|[\s;&|(=`/])sed($|[\s;&|)`])", re.sub(r"[\"'\\]", "", w)) for w in words[ei + 1 : inputs]):
+            # parallel runs its command string with its input as words: refused.
+            ctx.deny(
+                "malformed",
+                "this has parallel run sed with words from its input (:::, {}), text the guard cannot read. Make the "
+                "edit with the Edit tool, or write the commands to a file in a worktree and run bash FILE.",
+            )
+            return
     if prog in ("xargs", "find"):
         # The sed xargs or find -exec runs (behind a wrapper too), judged as
         # one the shell runs, with the input rules (check_sed's FED).
@@ -1701,7 +1703,7 @@ SED_SPACE = " \t\n\v\f\r"  # isspace in the C locale
 SED_DIGITS = "0123456789"
 SED_PLAIN = "=dDFgGhHnNpPzx"  # commands that take nothing
 # An expansion in a word: the guard knows its value only when the command sets it.
-SED_VAR = re.compile(re.escape(SUBST) + r"|\$\{([A-Za-z_]\w*)\}|\$\{[^}]*\}?|\$([A-Za-z_]\w*)|\$[0-9@*#?$!-]")
+SED_VAR = re.compile(re.escape(SUBST) + r"|\$\{([A-Za-z_]\w*)\}|\$\{[^}]*\}?|\$([A-Za-z_]\w*)|\$[0-9@*#?$!-]|\$\[")
 
 
 class SedProgram:
@@ -2055,7 +2057,11 @@ def sed_assigned(ctx, env=None):
     """The names the command being read sets or unsets (for IFS and HOME):
     env_names and each name the walk keeps a value for; +extglob where the
     command turns extglob on (@(..), +(..) patterns the guard does not read)."""
-    on = "extglob" in ctx.all_words and ("shopt" in ctx.all_words or "-O" in ctx.all_words)
+    raw = ctx.raw_words
+    on = ("extglob" in raw and "shopt" in raw) or any(
+        w in ("-Oextglob", "+Oextglob") or (w in ("-O", "+O") and raw[i + 1 : i + 2] == ["extglob"]) or (w.startswith("BASHOPTS=") and "extglob" in w)
+        for i, w in enumerate(raw)
+    )  # fmt: skip
     extglob = {"+extglob"} if on else set()
     return frozenset(ctx.env_names | set(env or {}) | extglob)
 
@@ -2065,9 +2071,10 @@ def sed_read(ctx, s, k, env, here, end=None):
     per call: kind_of, check_sed, protected_names and the needs-you check
     each ask."""
     marks = (frozenset(s.var_words), frozenset(s.split_words), frozenset(s.glob_words), frozenset(s.herestrings), frozenset(s.arith_words), frozenset(s.tilde_words))
-    key = (tuple(s.words[:end]), k, marks, tuple(sorted((env or {}).items())), tuple(here))
+    assigned = sed_assigned(ctx, env)  # (grows as the walk reads nested text)
+    key = (tuple(s.words[:end]), k, marks, tuple(sorted((env or {}).items())), tuple(here), assigned)
     if key not in ctx.sed_reads:
-        ctx.sed_reads[key] = SedRead(s.words[:end], k, sed_assigned(ctx, env), s, here, ctx.home)
+        ctx.sed_reads[key] = SedRead(s.words[:end], k, assigned, s, here, ctx.home)
     return ctx.sed_reads[key]
 
 
@@ -2113,8 +2120,8 @@ class SedRead:
         # A word bash builds at run time (an expansion, a substitution, a
         # glob) before -- may be an option (X=-i, a * matching a file named
         # -i, -e from a file): refused unless its first byte is fixed (text,
-        # a value the command sets, a glob starting with text), and, unquoted,
-        # unless the command keeps IFS and its known values hold no blank.
+        # a glob starting with text, a $HOME the command never sets, ~user),
+        # and, unquoted, unless HOME is its one expansion and IFS is kept.
         self.ended = dd = reads[0][5]  # the -- that ends the options (never -f's value)
         own = {i for got in reads if got for i, _ in got[0] + got[1]}  # script and -f words: their own rules
         for k in sorted((var | glob | tilde) & set(range(pi + 1, dd)) - own - skip):
@@ -2245,6 +2252,8 @@ def xargs_program(words, ei):
                 i += 1
             if hits[0] == "replace":
                 replace = val if eq else "{}"
+            if hits[0] == "max-lines":
+                replace = None  # a later -L drops -I: xargs appends its input again
             i += 1
             continue
         for j, c in enumerate(w[1:], 1):
@@ -2255,10 +2264,10 @@ def xargs_program(words, ei):
                 if not val:
                     i += 1
                     val = words[i] if i < len(words) else ""
-                replace = val if c == "I" else replace
+                replace = val if c == "I" else None if c == "L" else replace
                 break
             if c in "eil":
-                replace = (w[j + 1 :] or "{}") if c == "i" else replace
+                replace = (w[j + 1 :] or "{}") if c == "i" else None if c == "l" else replace
                 break
             return None, None
         i += 1

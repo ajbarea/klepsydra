@@ -68,7 +68,7 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
     $cmd != *deno* && $cmd != *bun* && $cmd != *php* && $cmd != *lua* && $cmd != *tclsh* && $cmd != *Rscript* &&
     $cmd != *pypy* && $cmd != *irb* && $cmd != *wish* && $cmd != *expect* &&
     $cmd != *awk* && $cmd != *gitconfig* && $cmd != *.config/git* &&
-    $cmd != *needs-you* && $cmd != *.local* && $cmd != *install* && $cmd != *[*?[\{~\$\`]* &&
+    $cmd != *needs-you* && $cmd != *.local* && $cmd != *install* && $cmd != *[*?[\{~\$\`]* && $cmd != *extglob* &&
     ${cmd,,} != *wsl* && ${cmd,,} != *default-user* && ${cmd,,} != *lxss* &&
     ! $cmd =~ $words && ! $cmd =~ $loopcd && ! $cmd =~ $varset && ! $cmd =~ $dots && ! $cmd =~ $wide && ! $cmd =~ $stdinsh && ! $cmd =~ $sede &&
     $raw != *'\u'* && $raw != *"\\\\"* &&

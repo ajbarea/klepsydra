@@ -172,7 +172,7 @@ def check_options(g, rng, n, fails):
 # here-strings, process substitutions inside and between words, escapes.
 WORDS = [
     " ", " ", " ", "-n", "-e", "p", "'1e x'", '"a b"', "<<<p", "<<< q", "<(:)", "x<(true)y", "'a\\'", "$'\\n'", "\\ ",
-    "--", "-f", "f", "'s/a/b/'", '""', "''", "a''b", '"x"y', "\\'", "--expression=p",
+    "--", "-f", "f", "'s/a/b/'", '""', "''", "a''b", '"x"y', "\\'", "--expression=p", '"$[0]"', '"a$[0]b"', "$[0]",
 ]  # fmt: skip
 
 
@@ -186,7 +186,7 @@ def check_words(g, rng, n, fails):
         cmd = "sed " + "".join(rng.choice(WORDS) for _ in range(rng.randint(1, 8)))
         lx = sp.Lexer(cmd)
         segs = [x for x in lx.run() if x.words]
-        if not lx.ok or len(segs) != 1 or segs[0].words[0] != "sed" or any(sp.PROCSUB not in segs[0].words[i] for i in segs[0].var_words):
+        if not lx.ok or len(segs) != 1 or segs[0].words[0] != "sed" or any(sp.PROCSUB not in segs[0].words[i] and i not in segs[0].arith_words for i in segs[0].var_words):
             continue
         seg = segs[0]
         mine = [w for i, w in enumerate(seg.words[1:], 1) if i not in seg.herestrings]
