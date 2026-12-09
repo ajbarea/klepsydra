@@ -86,7 +86,7 @@
   parallel's own options (parallel tar -cJf passes); the launcher budget resets per command.
   Live case from Heph 12-09 (s/// replacement with ; and needs-you words) pinned as allowed.
 - 12-09 ~15:00 Personal at 92%: Heph moved further rounds to a RIT worker. Round 32's Opus
-  reader was stopped unfinished. PR opened with the open findings listed.
+  reader was stopped unfinished. PR #823 opened with the open findings listed.
 - Next (RIT worker): round 32 again (a fresh Opus reader with scratchpad r28/bx_safe.py-style
   sandbox, temp HOME; /code-review medium), fix, repeat until clean; then merge on green and
   refresh the needs-you root-install line (docs/fleet-guard.md: #787 + every #808 change).
