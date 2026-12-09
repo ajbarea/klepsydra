@@ -524,23 +524,30 @@ test("#817: the light comes from behind every figure's middle, and is down to --
     const js = expr
       .replace(/var\((--[\w-]+)\)/g, (_, n) => `(${px(env[n] ?? token(css, n) ?? assert.fail(`${n} is not declared`), env, cqi)})`)
       .replace(/calc\(/g, "(")
-      .replace(/min\(/g, "Math.min(")
+      .replace(/(min|max)\(/g, "Math.$1(")
       .replace(/(-?[\d.]+)px/g, "$1")
       .replace(/([\d.]+)cqi/g, `($1 * ${cqi} / 100)`);
+    assert.match(js.replace(/Math\.(min|max)/g, ""), /^[\d\s.+\-*/(),]*$/, `${expr}: only px, cqi, calc(), min() and max() are evaluated`);
     return Function(`return ${js}`)();
   };
   const FULL = '.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim)';
   const stage = block(".stage");
-  // The rays and the glow both hang off --rays-x; nothing else places the light.
+  // The rays, the glow and both masks hang off --rays-x and the fade tokens; nothing else places the light.
   assert.match(stage, /repeating-conic-gradient\(from 180deg at var\(--rays-x\) 120%,/);
-  assert.match(stage, /transparent\) calc\(var\(--rays-x\) - 112px\) 0 \/ 260px 200px no-repeat,/);
   assert.doesNotMatch(stage, /\d+px 120%/, "no fixed ray origin");
-  const seated = decls(block(".card header"));
-  const header = { ...seated, "padding-left": "176px" };
+  const [, glowAt, glowW] = stage.match(/transparent\) (calc\(var\(--rays-x\) [^)]*\)) 0 \/ (\d+px) \d+px no-repeat,/) ?? assert.fail("the glow is placed from --rays-x");
+  for (const prop of ["-webkit-mask-image", "mask-image"]) {
+    assert.match(stage, new RegExp(`\\n\\s*${prop}: linear-gradient\\(90deg, #000 var\\(--fade-from\\), rgb\\(0 0 0 \\/ var\\(--under-text\\)\\) var\\(--fade-to\\)\\);`), `${prop} fades on the tokens`);
+  }
+  const seatedBody = block(".card header");
+  const seated = decls(seatedBody);
+  const header = { ...seated, "padding-left": seatedBody.match(/\n\s*padding: \S+ \S+ \S+ ([^;]+);/)[1] };
+  const glowMiddle = (env, cqi) => px(glowAt, env, cqi) + px(glowW, env, cqi) / 2;
   // The seated figure: the rays 2 px right of its middle, as before; the glow's middle 18 px right of the rays.
   assert.equal(px("var(--rays-x)", header), 82);
   assert.ok(Math.abs(px("var(--rays-x)", header) - px("calc(var(--fig-left) + var(--fig) / 2)", header)) <= 2, "seated: rays behind the figure");
-  assert.equal(px("calc(var(--rays-x) - 112px)", header) + 260 / 2, 100, "the glow's middle where it always was");
+  assert.equal(glowMiddle(header), 100, "the glow's middle where it always was");
+  assert.equal(px("var(--fade-from)", header), 115);
   assert.equal(px("var(--fade-to)", header), 155);
   assert.equal(px(header["padding-left"], header) - px("var(--fade-to)", header), 21, "seated: light down 21 px before the text");
   // A standing figure, in each width it takes: the cast, Heph's tall hero, and both in a one-column wall.
@@ -557,7 +564,8 @@ test("#817: the light comes from behind every figure's middle, and is down to --
     ["Heph, the tall hero", hero, 1920, 165],
     ["cast, one column at 600", narrowCast, 600, 100],
     ["hero, one column at 500", narrowHero, 500, 140],
-    ["cast, phone at 360", narrowCast, 360, 70],
+    ["cast, a 360 px wall", narrowCast, 360, 70],
+    ["cast, a 320 px phone (its wall 264 px)", narrowCast, 264, 22],
   ];
   for (const [what, w, cqi, middle] of cases) {
     const env = { ...seated, ...vars, ...card, ...stand, "--stand-w": w };
@@ -565,9 +573,9 @@ test("#817: the light comes from behind every figure's middle, and is down to --
     const rays = px("var(--rays-x)", env, cqi);
     assert.equal(figMiddle, middle, `${what}: the figure's middle`);
     assert.equal(rays, figMiddle, `${what}: rays from the figure's middle (${rays} px)`);
-    assert.equal(px("calc(var(--rays-x) - 112px)", env, cqi) + 130 - rays, 18, `${what}: the glow keeps its place beside the rays`);
+    assert.equal(glowMiddle(env, cqi) - rays, 18, `${what}: the glow keeps its place beside the rays`);
     const from = px("var(--fade-from)", env, cqi), to = px("var(--fade-to)", env, cqi), text = px(card["padding-left"], env, cqi);
-    assert.ok(from > rays, `${what}: full light at the rays' origin (fade from ${from} px)`);
+    assert.ok(from >= rays, `${what}: full light at the rays' origin (fade from ${from} px)`);
     assert.ok(text - to >= 21, `${what}: light down to --under-text ${text - to} px before the text at ${text} px`);
   }
   // Done and dim cards draw no light, and Compact no stage: neither needs an anchor.

@@ -7,7 +7,11 @@
 - fleet-style.test.js #817 evaluates the anchor per case (seated, cast, hero, one column,
   phone 360); 5 mutants killed (old 82 px, fixed glow, fixed conic, no clamp, mask not moved).
 - Live at 1920 (demo): rays 165/100 = figure middles; shots Desktop\rays-817-review.
-- Next: PR, elenchus medium review to clean, merge, build + install, live check on the wall.
+- PR #818. Round 1 (code-review medium + Opus reader, browser-measured): no Blocking/Should-fix;
+  Minor fixed: fade-from = max(rays-x, fade-to - 40) (a 320 px phone kept the rays' origin dim),
+  test reads both mask properties, the glow offset and the seated padding from the CSS, a real
+  320 px phone case, px() refuses tokens it cannot evaluate; 8 mutants killed.
+- Next: verify pass, merge, build + install, live check on the wall.
 
 ## Branch feat/fleet-trace (#702, fixes #627): `fleet trace`, resumed 12-07
 - fleet/trace.py (stdlib, read-only) merges every fleet log into one timeline for a session,

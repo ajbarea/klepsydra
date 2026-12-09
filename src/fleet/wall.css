@@ -572,8 +572,8 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   --fig: 172px; /* breaks the frame: 52 px over the card's top edge, 8 px clear of the row above (#247) */
   --fig-left: -6px;
   --rays-x: 82px; /* where the light comes from: behind the figure's middle (a stand sets its own) */
-  --fade-from: calc(var(--rays-x) + 33px);
   --fade-to: calc(var(--rays-x) + 73px);
+  --fade-from: max(var(--rays-x), calc(var(--fade-to) - 40px)); /* full light at least where the rays start */
   position: relative;
   isolation: isolate;
   display: grid;
@@ -780,7 +780,6 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   /* The light comes from behind the stand's middle, and is down to --under-text 21 px before the text, as on a seated card. */
   --rays-x: calc(var(--stand-w) / 2 - var(--stand-out));
   --fade-to: min(calc(var(--rays-x) + 73px), calc(var(--text-from) - 21px));
-  --fade-from: calc(var(--fade-to) - 40px);
 }
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .marks:not(:empty) {
   position: static;
