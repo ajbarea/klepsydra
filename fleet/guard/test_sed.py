@@ -45,11 +45,13 @@ TOKENS_E = [
     "0", "$", "~", "+", "#", "b", "t", "T", ":", "y", "p", "g", "I", "M", "m", "q", "Q", "l", "L", "x", "=", "d",
     "D", "n", "N", "z", "F", "v", "&", "\r", "G", "h", "H", "P", "%", "é", "\\n", "s/a/b/", "s|x|y|g", "1e",
     "e x", ";e", "a\\", "\\%a%", "y/ab/cd/", "/xe/", "s/a/b/e", "x;", "1,$", "0,/a/", "1~2", "$!", "{p", "s/a\\/",
-    "s/\\n/", "a x", "b x", ":x", "#n\n", "\\\n", "e;", "s e e ", "I,", "M ", " e\n" "\v", "\f", "}e", "#e",
+    "s/\\n/", "a x", "b x", ":x", "#n\n", "\\\n", "e;", "s e e ", "I,", "M ", " e\n", "\v", "\f", "}e", "#e",
+    "[", "]", "[^", "[/]", "[]", "[:", ":]", "[.", ".]", "[=", "=]", "[:alpha:]", "s/x[", "]/e", "[|]", "s|[|",
 ]  # fmt: skip
 TOKENS_W = [
     "w", "W", " ", "f", "g", "s/a/b/", "s/a/b/w", "s|a|b|w ", "p", ";", "\n", "\\", "}", "{", "#", "1", "$", "!",
     "a", "i", "x", "t", "b", ":", "y/a/b/", "\t", "q", "/dev/stdout", "s/a\\/b/c/w", "w f", "w g;h", "a w x\n",
+    "[", "]", "[/]", "[^", "s/x[/]/", "[:", ":]",
 ]  # fmt: skip
 OPTS = [
     "-n", "-e", "SE", "SP", "--expression=SE", "--e=SE", "--expr", "-i", "-iefoo", "-ie", "-l", "5", "--line-len",
@@ -72,7 +74,18 @@ def gnu(args, cwd, locale="C", posix=False):
     return out.returncode, out.stderr.decode("utf-8", "replace")
 
 
-def scripts(rng, tokens, n):
+# Corners random scripts rarely build: a delimiter in a regex's [...], the
+# bracket's own corners, and an e or w behind one.
+CURATED_E = [
+    "s/x[/]/p;s;e x;/e;", "s/[^/]*$//", "/[/]/p", "/[/]/e", "s/[]/]/X/g", "s/[^]/]/X/g",
+    "s/[[.].]/]/X/g", "s/[[:punct:]/]/X/g", "s/[[=a=]/]/X/", "s/[[:alpha]/X/", "s|[|]|X|e", "\\%[%]%e", "y/[/X/",
+    "s/x/[/]/", "s/[\\]/X/e", "s/a[/X/", "s/[/]/\\n/;e", "s/.*[:/]\\([^/]*\\/[^/]*\\)\\.git.*/\\1/",
+]
+CURATED_W = ["s/x[/]/p;shah/w out", "/[/]/w out", "s/[^/]/x/w out", "s|[|]|x|w out", "s/a[/x/w out"]
+
+
+def scripts(rng, tokens, n, curated=()):
+    yield from curated
     for _ in range(n):
         yield "".join(rng.choice(tokens) for _ in range(rng.randint(1, 10)))
 
@@ -82,7 +95,7 @@ def check_scripts(g, rng, n, fails):
     seen = accepted = 0
     work = tempfile.mkdtemp(prefix="guard-sed-")
     try:
-        for text in scripts(rng, TOKENS_E, n):
+        for text in scripts(rng, TOKENS_E, n, CURATED_E):
             for locale in ("C", "C.UTF-8"):
                 rc, _ = gnu(["-n", "-e", text], work, locale)
                 if rc:
@@ -104,7 +117,7 @@ def check_scripts(g, rng, n, fails):
 def check_writes(g, rng, n, fails):
     """Generated w scripts: the files sed creates against the guard's w."""
     accepted = 0
-    for text in scripts(rng, TOKENS_W, n):
+    for text in scripts(rng, TOKENS_W, n, CURATED_W):
         work = tempfile.mkdtemp(prefix="guard-sedw-")
         try:
             rc, _ = gnu(["-n", "-e", text], work)

@@ -331,7 +331,7 @@ def kind_of(seg, prog_i):
         # text (a -f file is out of the guard's reach, as bash FILE is). A
         # script built from an expansion is unreadable (bad), so read as code.
         r = SedRead(w, prog_i, seg=seg)
-        return "exec" if r.bad or r.e or r.stdin else "no-exec"
+        return "exec" if r.bad or r.built or r.e or r.stdin else "no-exec"
     return "no-exec" if p in NO_EXEC else "exec"
 
 
@@ -749,7 +749,10 @@ def check_sed(s, k, ctx, env, end=None, strict=True, fed=None, sure=False):
         from_input = dd == len(words)
     why = (
         "runs text as a shell command (its e command or s///e flag), text the guard cannot read" if r.e
-        else f"may take an option or its script from {prog}'s input: end sed's own words with -- (xargs sed -i 's/a/b/' --)" if from_input
+        else f"may take an option or its script from {prog}'s input: " + (
+            "end sed's own words with -- (xargs sed -i 's/a/b/' --)" if prog == "xargs"
+            else "keep {} out of sed's script and after a -- (find . -exec sed -i 's/a/b/' -- {} +)"
+        ) if from_input
         else f"is one the guard cannot read: {r.why}" if r.bad and strict
         else f"has a word the guard cannot read: {r.built}" if r.built and strict
         else "is read from stdin, a /dev or /proc file or a process substitution, text the guard cannot read" if r.stdin
@@ -787,6 +790,8 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
         # at all comes from their input. Where the guard cannot tell xargs's
         # program, each word sed, for its e and stdin only.
         runs, token = xargs_program(words, ei) if prog == "xargs" else (None, "{}")
+        if runs is not None and any(i in s.var_words or (i in s.glob_words and not words[i].startswith("-")) for i in range(ei + 1, runs + 1)):
+            runs = None  # "$X" may be an option or the program: the guard cannot tell
         starts = [runs] if runs is not None else []
         if prog == "find":
             starts = [k + 1 for k in range(ei + 1, len(words) - 1) if words[k] in ("-exec", "-execdir", "-ok", "-okdir")]
@@ -800,10 +805,14 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
                 # path starting with - as its expression), save -files0-from's names.
                 sure = prog == "find" and not any(x.startswith("-files0-from") for x in words[ei + 1 : k])
                 check_sed(s, k, ctx, env, end, fed=(prog, token), sure=sure)
-        if prog == "xargs" and runs is None:
-            for k in range(ei + 1, len(words)):
-                if base(words[k]) == "sed":
-                    check_sed(s, k, ctx, env, strict=False)
+        # Where the guard cannot tell xargs's program, and behind find -exec
+        # "$W": each other word sed, for its e and stdin.
+        judged = {effective_index(words, k) for k in starts}
+        execs = [i for i in range(ei + 1, len(words)) if words[i] in ("-exec", "-execdir", "-ok", "-okdir")]
+        for k in range(ei + 1, len(words)):
+            loose = runs is None if prog == "xargs" else any(i < k for i in execs)
+            if base(words[k]) == "sed" and k not in judged and loose:
+                check_sed(s, k, ctx, env, strict=False)
     if prog == "sed":
         check_sed(s, ei, ctx, env)
         return
@@ -1728,7 +1737,10 @@ def sed_program(text):
             ch = get()
         unget(ch)
 
-    def upto(delim):  # match_slash: the text up to DELIM (a backslash keeps the next byte), or None
+    def upto(delim, regex=False):  # match_slash: the text up to DELIM, or None
+        # A backslash keeps the next byte. In a regex, a [...] bracket holds
+        # the delimiter as text: a ] first (after [ or [^) is text, [:..:],
+        # [.x.] and [=x=] nest, and a backslash in it is text.
         if delim is None or delim == "\n":
             return None  # sed: unterminated
         out = []
@@ -1739,6 +1751,30 @@ def sed_program(text):
                 if ch is None:
                     break
                 out.append("\\")
+            elif ch == "[" and regex:
+                out.append(ch)
+                ch = get()
+                for lead in "^]":
+                    if ch == lead:
+                        out.append(ch)
+                        ch = get()
+                while ch is not None and ch != "\n" and ch != "]":
+                    if ch == "[" and pos < n and s[pos] in ":.=":
+                        end = s[pos] + "]"
+                        out.append(ch)
+                        out.append(get())  # the class's : . or =
+                        ch = get()
+                        while ch is not None and ch != "\n" and not (ch == end[0] and pos < n and s[pos] == "]"):
+                            out.append(ch)
+                            ch = get()
+                        if ch is None or ch == "\n":
+                            break
+                        out.append(ch)
+                        ch = get()  # the ] of the class
+                    out.append(ch)
+                    ch = get()
+                if ch is None or ch == "\n":
+                    break
             out.append(ch)
             ch = get()
         if ch == "\n":
@@ -1789,7 +1825,7 @@ def sed_program(text):
 
     def address(ch):  # compile_address: True (one), False (none), None (sed refuses it)
         if ch is not None and ch in "/\\":
-            if upto(get() if ch == "\\" else ch) is None:
+            if upto(get() if ch == "\\" else ch, regex=True) is None:
                 return None
             ch = nonblank()
             while ch is not None and ch in "IM":
@@ -1882,7 +1918,7 @@ def sed_program(text):
             (prog.r if ch in "rR" else prog.w).append(f)
         elif ch in "sy":
             cmd, delim = ch, get()
-            parts = [upto(delim), upto(delim)]
+            parts = [upto(delim, regex=cmd == "s"), upto(delim)]
             if None in parts:
                 return fail()
             if cmd == "y":
@@ -1997,18 +2033,10 @@ def sed_argv(words, pi, permute=True, skip=()):
     return scripts, files, opts, operands, suffixes, ended
 
 
-class SedEnv:
-    """What the guard knows of the variables where a sed runs: ASSIGNED,
-    every name the command sets or unsets (for IFS and HOME)."""
-
-    def __init__(self, assigned=()):
-        self.assigned = set(assigned)
-
-
-def sed_env(ctx, env=None):
-    """The SedEnv of the command being read: ASSIGNED holds env_names and
-    each name the walk keeps a value for."""
-    return SedEnv(ctx.env_names | set(env or {}))
+def sed_assigned(ctx, env=None):
+    """The names the command being read sets or unsets (for IFS and HOME):
+    env_names and each name the walk keeps a value for."""
+    return frozenset(ctx.env_names | set(env or {}))
 
 
 def sed_read(ctx, s, k, env, here, end=None):
@@ -2018,7 +2046,7 @@ def sed_read(ctx, s, k, env, here, end=None):
     marks = (frozenset(s.var_words), frozenset(s.split_words), frozenset(s.glob_words), tuple(s.procsub), s.herestring, frozenset(s.arith_words))
     key = (tuple(s.words[:end]), k, marks, tuple(sorted((env or {}).items())), tuple(here))
     if key not in ctx.sed_reads:
-        ctx.sed_reads[key] = SedRead(s.words[:end], k, sed_env(ctx, env), s, here, ctx.home)
+        ctx.sed_reads[key] = SedRead(s.words[:end], k, sed_assigned(ctx, env), s, here, ctx.home)
     return ctx.sed_reads[key]
 
 
@@ -2030,25 +2058,25 @@ class SedRead:
     process substitution), scripts, opts, operands (word indexes), inplace,
     suffixes (-i's). SEG: the segment's word marks (Seg: var_words,
     split_words, glob_words, procsub); HERE: the folders it may stand in;
-    HOME: what ~ names."""
+    HOME: what ~ names; ASSIGNED: the names the command sets (sed_assigned)."""
 
-    def __init__(self, words, pi, senv=None, seg=None, here=(), home=None):
+    def __init__(self, words, pi, assigned=frozenset(), seg=None, here=(), home=None):
         self.bad = self.e = self.inplace = self.stdin = False
         self.built = ""  # a word bash builds before the --: it may be an option
         self.ended = len(words)
         self.why = ""
         self.w, self.r, self.added, self.files, self.suffixes = [], [], [], [], []
         self.scripts, self.opts, self.operands = set(), set(), set()
-        senv = senv or SedEnv()
         var, split, glob, procsub = (set(), set(), set(), []) if seg is None else (seg.var_words, seg.split_words, seg.glob_words, seg.procsub)
         skip = {seg.herestring} if seg is not None and seg.herestring >= 0 else set()
         reads = [sed_argv(words, pi, skip=skip), sed_argv(words, pi, permute=False, skip=skip)]
         if reads[0] is None:  # sed (options permuted, as by default) stops here: nothing to follow
             self.bad, self.why = True, "its options are ones sed refuses or the guard does not read (or it has no script)"
             return
-        # An unquoted brace expansion, or an unquoted value bash splits, makes
-        # more words (options among them) than the guard sees.
-        if any(k in glob and "{" in words[k] and re.search(r",|\.\.", words[k]) for k in range(pi + 1, len(words))):
+        # An unquoted brace expansion makes more words than the guard sees:
+        # options before the --, and a script and files from a script word.
+        braced = set(range(pi + 1, reads[0][5])) | {i for got in reads if got for i, _ in got[0]}
+        if any(k in glob and "{" in words[k] and re.search(r",|\.\.", words[k]) for k in braced):
             self.bad, self.why = True, "a brace expansion bash splits into words"
             return
         # A word bash builds at run time (an expansion, a substitution, a
@@ -2072,9 +2100,9 @@ class SedRead:
                 marks += [g.start() for g in re.finditer(r"[0-9$]", w)][:1]
             head = w[: min(marks + [len(w)])]
             names = [m.group(1) or m.group(2) for m in SED_VAR.finditer(w)]
-            home = "HOME" not in senv.assigned and re.match(r"\$(HOME|\{HOME\})", w) is not None
-            fixed = (bool(head) and not head.startswith("-")) or (home and not head)
-            if k in split and ("IFS" in senv.assigned or any(n != "HOME" for n in names) or (names and not home)):
+            at_home = "HOME" not in assigned and re.match(r"\$(HOME(?!\w)|\{HOME\})", w) is not None
+            fixed = (bool(head) and not head.startswith("-")) or (at_home and not head)
+            if k in split and ("IFS" in assigned or any(n != "HOME" for n in names) or (names and not at_home)):
                 fixed = False  # bash splits it: any piece may start with -
             if not fixed:
                 self.built = f"{w.replace(SUBST, '$(...)')} is built at run time and may be a sed option: put -- before it (sed -i 's/a/b/' -- \"$f\")"
@@ -2092,8 +2120,8 @@ class SedRead:
             for i, f in files:
                 if i in procsub and f == words[i]:
                     self.stdin = True  # -f <(...): the value is a /dev/fd path
-                if i in var or not f:
-                    self.stdin = True  # a script file named by an expansion, or --file=<(...)
+                if i in var or not f or i in glob or f.startswith(("~+", "~-")):
+                    self.stdin = True  # a script file named by an expansion or a glob, ~+ or ~-, or --file=<(...)
                     continue
                 x = home + f[1:] if home and (f == "~" or f.startswith("~/")) else f
                 paths = [x] + [os.path.join(b, x) for b in here if b != UNKNOWN_DIR]
@@ -3143,8 +3171,15 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
             return any(is_needs_you(c) for x in path_forms(w) for c in candidates(x, ctx, at, env, i in s.glob_words or i >= len(s.words)))
 
         named = [w for i, w in enumerate(targets) if names_it(i, w)]
-        if pg == "sed":  # the files sed's w commands write
+        if pg == "sed":  # the files sed's w commands write, and -i's backups
             named += [f for f in rd.w if names_it(-1, f)]
+            backups = [suf.replace("*", s.words[i]) if "*" in suf else s.words[i] + suf for suf in rd.suffixes if suf for i in rd.operands]
+            if any(names_it(-1, b) for b in backups):
+                return ctx.deny(
+                    "needs-you",
+                    "this has sed -i rename a file onto needs-you.md as its backup, lines the guard does not judge. "
+                    "Write the line with the Edit tool or `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`.",
+                )
         writes_target = any(names_it(len(s.words) + k, t) for k, (op, t) in enumerate(s.redirs) if ">" in op)
         p = pg  # the program a wrapper runs
         if writes_target or (named and not no_write(p, s.words[si + 1 :], rd)) or (named and not ok):
