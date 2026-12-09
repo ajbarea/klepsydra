@@ -734,7 +734,8 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 code = {words[i + 1] for i in range(pi, len(words) - 1) if words[i] == "-c" and ep in RUNNERS}
                 whole = ep in ("eval", "ssh", "su", "wsl", "wsl.exe", "at", "batch")
                 # (a pattern a shell's -c or eval runs as its program: bash -c 'cl?ude')
-                texts += [w for w in dict.fromkeys(words[pi + 1 :]) if w not in texts and re.search(r"[*?[{]", w) and (w in code or ep == "eval")]
+                first = words[effective_index(words, pi) + 1 : effective_index(words, pi) + 2] if ep == "eval" else []
+                texts += [w for w in dict.fromkeys(words[pi + 1 :]) if w not in texts and re.search(r"[*?[{]", w) and (w in code or w in first)]
                 for text in texts:
                     real_text = text in code or whole or (text in s.bodies and ep in RUNNERS)
                     analyze(text, ctx, depth + 1, here, env_s, real=real_text, rdepth=rdepth + 1 if real_text else rdepth)
@@ -811,7 +812,7 @@ def check_sed(s, k, ctx, env, end=None, fed=None, sure=False, strict=True):
     )  # fmt: skip
     # An -i suffix with * or / names each backup after its file: one from
     # xargs's or find's input, or a word bash builds, is a path the guard cannot judge.
-    moved = any("*" in x or "/" in x for x in r.suffixes)
+    moved = any("*" in x or "/" in x or (prog == "find" and "{}" in x) for x in r.suffixes)  # (find puts ./path in a {})
     if not why and moved and (prog or any(i in s.var_words for i in r.operands)):
         why = f"renames its files to backups named after {'its input' if prog else 'a word bash builds'} (-i with * or /), a path the guard cannot judge"
     if why:
@@ -1362,7 +1363,7 @@ def check_named_program(words, pi, ctx, env):
 
 GUARDED_PROGRAMS = ("claude", "claude.exe", "tmux", "sed")  # what a pattern program may not stand for
 # One bracket expression as bash reads it: [!x], [^x], []x], [[:alpha:]], [[.a.]], [[=a=]].
-BRACKET = re.compile(r"\[[!^]?\]?(?:\[:[a-z]+:\]|\[\.[^]]*\.\]|\[=[^]]*=\]|[^]])*\]")
+BRACKET = re.compile(r"\[[!^]?\]?(?:\[:[a-z]*:\]|\[\.[^].]*\.\]|\[=[^]=]*=\]|\[(?![:.=])|[^][])*\]")  # (disjoint: no backtracking blowup)
 
 
 def flat_braces(w):
@@ -1412,6 +1413,9 @@ def brace_words(w):
     return [w]
 
 
+BARE_OPTION = re.compile(r"-[A-Za-z]|--[\w-]+")  # an option with no value attached: the next word may be its value
+
+
 def program_positions(words, pi, ei, stop=None):
     """The word indexes where a segment's program may stand: its own (PI, EI),
     a value a wrapper's options may hide it behind (exec -a NAME), what find
@@ -1420,14 +1424,17 @@ def program_positions(words, pi, ei, stop=None):
     loose = pi
     while loose < stop - 1 and (base(words[loose]) in shellpath.WRAPPERS or words[loose].startswith("-")):
         loose += 1  # every option read as a flag (command -p X: -p taken as valued)
-    out = {pi, ei, loose} | set(range(pi + 1, wrapper_reach(words, pi, ei, stop) + 1))
+    out = {pi, ei, loose}
+    if pi < ei < stop - 1 and BARE_OPTION.fullmatch(words[ei - 1]):
+        out.add(ei + 1)  # an option's value read as the program (exec -a NAME X)
     out |= {j + 1 for j in range(pi, stop - 1) if words[j] in FIND_EXEC}
     prog = base(words[ei]) if ei < stop else ""
     if prog == "xargs":
         runs, _ = xargs_program(words, ei)
         out |= {runs} if runs is not None else set(range(ei + 1, stop))
     elif prog == "parallel":
-        out |= set(range(ei + 1, next((j for j in range(ei + 1, stop) if words[j].startswith(":::")), stop)))
+        j = next((j for j in range(ei + 1, stop) if not words[j].startswith("-")), stop)  # its command
+        out |= {j, j + 1} if BARE_OPTION.fullmatch(words[j - 1]) else {j}  # (or past an option's value: -j 4 X)
     return {i for i in out if i < stop}
 
 
@@ -1437,7 +1444,9 @@ def check_pattern_program(seg, pi, ctx):
     runs, so a pattern that may name claude, tmux or sed is refused."""
     words = seg.words
     for i in sorted(program_positions(words, pi, effective_index(words, pi)) & seg.glob_words):
-        pats = [BRACKET.sub("?", w).lower() for w in brace_words(words[i])]  # (shopt -s nocaseglob: CL?UDE)
+        pats = brace_words(words[i])
+        # (past 4k characters in all, any name: a pattern that long names no program by hand)
+        pats = [BRACKET.sub("?", w).lower() for w in pats] if len(pats) * len(words[i]) <= 1 << 12 else ["*"]  # (nocaseglob: CL?UDE)
         names = [n for n in GUARDED_PROGRAMS if any(fnmatch.fnmatchcase(n, base(x)) or fnmatch.fnmatchcase(n, x) for x in pats)]
         if names:
             kind = "launch" if "claude" in names else "send" if "tmux" in names else "malformed"
@@ -2212,7 +2221,7 @@ def touched(cmd):
     """HOME and IFS where CMD may set them unread: the name written other
     than as $NAME or ${NAME} (HOME[0]=, read HOME, printf -vHOME), or a
     setter given a name bash builds (declare "$R=..", read "$n")."""
-    out = {n for n in ("HOME", "IFS") if n in re.sub(r"\$\{?" + n + r"(?!\w)", "", cmd)}
+    out = {n for n in ("HOME", "IFS") if re.search(r"(?:(?<![\w$])|(?<=-v))" + n + r"(?!\w)", re.sub(r"\$\{?" + n + r"(?!\w)", "", cmd))}
     return frozenset(out | ({"HOME", "IFS"} if SETTER_BUILT.search(cmd) else set()))
 
 
@@ -2321,7 +2330,7 @@ class SedRead:
                 x = home + f[1:] if home and whole and (f == "~" or f.startswith("~/")) else f
                 paths = [x] + [os.path.join(b, x) for b in here if b != UNKNOWN_DIR]
                 paths = [y for p in paths for y in link_chain(os.path.normpath(p))]
-                self.stdin |= x == "-" or any(re.search(r"(^|/)(dev|proc)/", y) for y in paths)
+                self.stdin |= x == "-" or any(re.search(r"(^|/)(dev|proc)/", y) for y in paths if y != "/dev/null")  # (/dev/null: an empty script)
             if any(i in glob and re.search(r"[*?[]", t) for i, t in scripts):
                 self.bad, self.why = True, "a script word bash may expand as a glob"
             texts, why = sed_values([(t, i in var or (i in tilde and t == words[i])) for i, t in scripts])  # (~root/e.. is /root/e..)
@@ -3454,7 +3463,7 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
                     )
                 for f in r.r:
                     # (stdin, /dev or /proc: never read, the guard's own stdin among them)
-                    found = [] if f == "-" or DEVICE_PATH.match(f) else [
+                    found = [
                         c for c in candidates(f, ctx, here, env, False)
                         if os.path.isfile(c) and os.path.getsize(c) < 1 << 16 and not any(DEVICE_PATH.match(x) for x in link_chain(c))
                     ]  # fmt: skip

@@ -17,11 +17,17 @@
   eval); lead() reads for NAME do / select NAME { / case past leading keywords for every check
   (closes a hole on main: `for x do CMD` hid CMD), loop_vars() and case_word_done() share it
   (fixes 12-09 friction: `do case "$f" in` arms read as programs). Left: watch (#812).
-- Next round: 24 (code-review medium + a fresh Opus reader; reports in .scratch808/).
-- Verify: `python3 -I fleet/guard/test_guard.py` (1815 cases), `python3 -I fleet/guard/test_sed.py
+- Round 24 (code-review medium + Opus): a keyword after an assignment or redirect is a command
+  name (X=1 case a in; .. | cmd: the pipe stays a pipe); glob arguments behind wrappers and
+  eval are no program; caps keep the pattern check linear; find's {} in an -i suffix judged;
+  HOME/IFS matched as words; -f /dev/null is no stdin. Routes left on #812 (stored commands,
+  editors, sed from a variable).
+- Next round: 25 (code-review medium + a fresh Opus reader; reports in .scratch808/).
+- Verify: `python3 -I fleet/guard/test_guard.py` (1830 cases), `python3 -I fleet/guard/test_sed.py
   2500 SEED`; mutants: .scratch808/genmut.py (local, untracked; run from fleet/guard with
   `python3 -I ../../.scratch808/genmut.py ../../.scratch808/mutants.txt`) writes the #808 block,
-  204 names run via GUARD_MUTANT_ONLY under `fleet heavy` (last: 208 of 208 killed, sweeps clean).
+  251 names run via GUARD_MUTANT_ONLY under `fleet heavy` (12-09 full run 789 mutants, survivors fixed;
+  differential seed 709 and superset clean).
   Round reports and the PR draft: .scratch808/review-r*-opus.md, pr-body.md.
 - Next: fix round 22's Opus findings, then fresh rounds until one is clean; PR (engine:opus,
   assignee ajbarea, links #808, #765); merge on green; needs-you line for AJ's root install

@@ -125,7 +125,7 @@ class Lexer:
                         st["seg"].redirs.append((op, w))
                     st["redir"] = None
                 else:
-                    if not st["quoted"] and w == "in" and case_word_done(st["seg"].words):
+                    if not st["quoted"] and w == "in" and not (st["seg"].redirs or st["seg"].dups) and case_word_done(st["seg"].words):
                         st["case"] = "pattern"  # case WORD in: patterns until a ) (do case ..: lead)
                     if not st["quoted"] and w == "esac":
                         st["case"] = None
@@ -562,8 +562,12 @@ def lead(words):
     of function NAME and coproc NAME {; the index of the for, select or case
     that heads a word list or a case word there, or None; the loop variables
     its for NAME do and select NAME { set, before the commands after them)."""
-    i, loops = 0, []
+    i, loops, assigned = 0, [], False
     while i < len(words) and (words[i] in KEYWORDS or ASSIGN.match(words[i])):
+        if ASSIGN.match(words[i]):
+            assigned = True
+        elif assigned:
+            break  # X=1 case ..: after an assignment a reserved word is a command name
         if words[i] in ("for", "select") and words[i + 2 : i + 3] in (["do"], ["{"]):
             loops.append(words[i + 1])
             i += 3  # for x do CMD, select x { CMD: "$@" and a command list
@@ -577,7 +581,7 @@ def lead(words):
                 i += 1  # the time keyword's own -p and --
         elif prev == "function" and i < len(words):
             i += 1  # function NAME: never a program
-        elif prev == "coproc" and words[i + 1 : i + 2] and words[i] not in KEYWORDS and words[i + 1] in COMPOUND_OPEN:
+        elif prev == "coproc" and words[i + 1 : i + 2] and words[i] not in KEYWORDS and not ASSIGN.match(words[i]) and words[i + 1] in COMPOUND_OPEN:
             i += 1  # coproc NAME { ..; }: NAME names it (coproc claude runs claude)
     return i, None, loops
 
@@ -585,6 +589,8 @@ def lead(words):
 def case_word_done(words):
     """Whether WORDS end a case head's word (case WORD, after any leading
     keywords: do case "$f"), so an in next opens its patterns."""
+    if words[-2:-1] != ["case"]:
+        return False  # (lead() only for a word after case: once per in, on any length)
     h = lead(words)[1]
     return h is not None and words[h] == "case" and len(words) == h + 2
 
