@@ -52,6 +52,7 @@ CHDIR_OPTS = {
 SUBST = "$\x01"
 PROCSUB = "/dev/fd/63"  # what bash passes for a <(...) or >(...)
 ARITH_PLAIN = re.compile(r"[A-Za-z0-9_ \t+*/%<>=!~^&|?:,.()#-]*\]")  # a $[...] with no escape, quote or expansion
+NEGATE_AFTER = {"if", "then", "elif", "else", "while", "until", "do", "time", "{", "!"}  # !(cmd) there negates a subshell
 ASSIGN_TILDE = re.compile(r"[A-Za-z_]\w*\+?=(.*:)?", re.S)  # the text before a ~ bash expands in NAME=.. or NAME+=..
 VAR_START = re.compile(r"[A-Za-z0-9_@*#?$!-]")  # what may follow $ in an expansion of a name or a special parameter
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=")
@@ -242,7 +243,9 @@ class Lexer:
                     st["seg"].piped = op != "&"
                 i += len(op)
             elif c == "(" and st["has"] and st["word"][-1:] in (["?"], ["*"], ["+"], ["@"], ["!"]) and not (
-                st["seg"].words[:1] == ["[["] or (st["word"] == ["!"] and not st["seg"].words) or any(a < i < b for a, b in self.arith_cmds)
+                st["seg"].words[:1] == ["[["]
+                or (st["word"] == ["!"] and all(w in NEGATE_AFTER for w in st["seg"].words))
+                or any(a < i < b for a, b in self.arith_cmds)
             ):  # fmt: skip
                 # x@(a|b): an extglob pattern (without extglob, a syntax
                 # error); [[ == @(..) ]] and a command's !(..) are not.
@@ -321,8 +324,8 @@ class Lexer:
                 if depth == 0:
                     return j if s.startswith("))", j) else None
                 depth -= 1
-            elif c in "'\"`\n":
-                return None
+            elif c in "'\"`\n" or s.startswith(("$(", "${", "<(", ">("), j):
+                return None  # (a substitution in it runs: no exempt span)
             j += 1
         return None
 

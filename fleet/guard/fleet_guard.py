@@ -170,6 +170,10 @@ RUNNERS = {
     "bash", "sh", "dash", "zsh", "ksh", "fish", "busybox", "eval", "source", ".", "xargs",
     "parallel", "ssh", "at", "batch", "crontab", "wsl", "wsl.exe", "su",
 }  # fmt: skip
+# Programs that run a string as shell code (bash -c, watch CMD, script -c,
+# flock -c, ssh HOST CMD); xargs runs a program, . and source a file.
+STDIN_NAMES = ("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0")  # a file operand that is stdin
+SHELL_TEXT = (RUNNERS - {"xargs", ".", "source"}) | {"watch", "script", "flock", "runuser"}
 # Interpreters of another language: their code is searched as text, not read
 # as shell (python3 - <<EOF holds Python).
 CODE = re.compile(r"^(python[0-9.]*|pypy[0-9.]*|node|nodejs|deno|bun|perl[0-9.]*|ruby[0-9.]*|irb|jruby|php[0-9.]*|lua[0-9.]*|tclsh[0-9.]*|wish[0-9.]*|expect|Rscript|awk|gawk|mawk|nawk)$")
@@ -237,6 +241,7 @@ class Ctx:
         self.sed_reads = {}  # sed_read's: one SedRead per sed and its variables
         self.all_words = []  # every word of the command being read (xargs's input may be any)
         self.touched = frozenset()  # HOME, IFS where the command may set them unread
+        self.shell_named = False  # a shell, or a program that runs shell code, is among its words
         self.env_names = set()  # every variable the command sets or unsets, nested shells too
         self.filled = {}  # NAME -> the words of the $(...) that filled it
         self.functions = set()  # functions the command defines
@@ -587,7 +592,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
             "guard cannot read. Write "
             "the commands to a file in a worktree and run bash FILE, or run them directly.",
         )
-    if lx.extglob and real:  # (quoted text read only to over-approximate is no pattern bash expands)
+    if lx.extglob and (real or ctx.shell_named):  # (quoted text no shell runs is no pattern bash expands)
         ctx.deny(
             "malformed",
             "this has an extglob pattern (@(..), !(..), +(..)), which the guard does not read. Name the files, or "
@@ -669,6 +674,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     if depth == 0:  # the whole command's words: a nested read (a value, a substitution) keeps them
         ctx.all_words = [w for sg in segs for w in sg.words + [t for _, t in sg.redirs] if not w.startswith("-")]
         ctx.touched = touched(cmd)
+        ctx.shell_named = any(base(w) in SHELL_TEXT for sg in segs for w in sg.words)
     ctx.env_names |= env_names(segs)  # a nested shell's settings count for the git it runs
     if depth == 0:  # NAME=VALUE anywhere in the text: an outer prefix reaches the git it runs
         ctx.env_names |= set(re.findall(r"(?<![\w$])(GIT_\w+|HOME|XDG_CONFIG_HOME)=", cmd))
@@ -732,6 +738,12 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         check_protected(s, pi, ctx, names, here, env_s, real, shell.get(id(s), here))
         if real:  # a command that runs, not a word read as one to over-approximate
             check_stdin_shell(s, pi, ctx, segs, env_s)
+
+
+def find_exec_end(words, k):
+    """Where the find -exec command at word K ends: its ; or a + right
+    after {} (a + elsewhere is a word of the command)."""
+    return next((j for j in range(k + 1, len(words)) if words[j] == ";" or (words[j] == "+" and words[j - 1] == "{}")), len(words))
 
 
 def wrapped_seds(words, pi, ei, stop):
@@ -810,6 +822,8 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
         # Any word sed before its ::: inputs, or sed in a command string: the
         # guard does not read parallel's options well enough to know its program.
         inputs = next((i for i in range(ei + 1, len(words)) if words[i] in (":::", "::::", ":::+", "::::+")), len(words))
+        if all(w.startswith("-") or w.isdigit() for w in words[ei + 1 : inputs]):
+            inputs = len(words)  # no command: parallel runs each input as one
         if any(re.search(r"(^|[\s;&|(=`/])sed($|[\s;&|)`])", re.sub(r"[\"'\\]", "", w)) for w in words[ei + 1 : inputs]):
             # parallel runs its command string with its input as words: refused.
             ctx.deny(
@@ -828,9 +842,7 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
         for k in starts:
             k = effective_index(words, k)
             if base(words[k]) == "sed":
-                end = len(words) if prog == "xargs" else next(
-                    (j for j in range(k + 1, len(words)) if words[j] == ";" or (words[j] == "+" and words[j - 1] == "{}")), len(words)
-                )  # fmt: skip
+                end = len(words) if prog == "xargs" else find_exec_end(words, k)
                 # find's {} is a found path, never an option (find reads a start
                 # path starting with - as its expression), save -files0-from's names.
                 sure = prog == "find" and not any(x.startswith("-files0-from") for x in words[ei + 1 : k])
@@ -841,7 +853,7 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
         judged = {effective_index(words, k) for k in starts}
         heads = starts if prog == "find" else [runs if runs is not None else ei + 1]
         for k0 in heads:
-            stop = next((j for j in range(k0, len(words)) if prog == "find" and words[j] in (";", "+")), len(words))
+            stop = find_exec_end(words, k0) if prog == "find" else len(words)
             eff = effective_index(words[:stop], k0)
             loose = (prog == "xargs" and runs is None) or (eff < stop and base(words[eff]) == "parallel") or any(
                 i in s.var_words or i in s.glob_words for i in range(k0, min(eff + 1, stop))
@@ -2138,6 +2150,7 @@ class SedRead:
         self.why = ""
         self.w, self.r, self.added, self.files, self.suffixes = [], [], [], [], []
         self.scripts, self.opts, self.operands = set(), set(), set()
+        self.reads_stdin = True  # (some reading of sed has no file, or a -)
         var, split, glob = (set(), set(), set()) if seg is None else (seg.var_words, seg.split_words, seg.glob_words)
         tilde = set() if seg is None else seg.tilde_words
         skip = set(seg.herestrings) if seg is not None else set()
@@ -2186,6 +2199,9 @@ class SedRead:
             if not fixed:
                 self.built = f"{w.replace(SUBST, '$(...)')} is built at run time and may be a sed option: put -- before it (sed -i 's/a/b/' -- \"$f\")"
                 break
+        self.reads_stdin = all(got is None for got in reads) or any(
+            got is not None and (not got[3] or any(words[i] in STDIN_NAMES for i in got[3])) for got in reads
+        )  # fmt: skip
         for n, got in enumerate(reads):
             if got is None:
                 continue
@@ -3277,8 +3293,8 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
         if pg in ("find", "xargs") and any(base(x) == "sed" for x in s.words[si + 1 :]):
             # A sed find or xargs runs: needs-you.md named in its words, or by a
             # w of its script (through a link too), is a write the guard cannot judge.
-            ends = {k: next((j for j in range(k + 1, len(s.words)) if pg == "find" and s.words[j] in (";", "+")), len(s.words)) for k in range(si + 1, len(s.words))}
-            reads = [(k, sed_read(ctx, s, k, env, here, ends[k])) for k in range(si + 1, len(s.words)) if base(s.words[k]) == "sed"]
+            ends = {k: find_exec_end(s.words, k) if pg == "find" else len(s.words) for k in range(si + 1, len(s.words)) if base(s.words[k]) == "sed"}
+            reads = [(k, sed_read(ctx, s, k, env, here, ends[k])) for k in ends]
             if any((named and not no_write("sed", s.words[k + 1 : ends[k]], fr)) or any(names_it(-1, f) for f in fr.w) for k, fr in reads):
                 return ctx.deny(
                     "needs-you",
@@ -3310,8 +3326,7 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
                 # written and split where a \n breaks the line.
                 r = rd
                 # (and what it reads on stdin: a here-string's word, a heredoc's lines)
-                stdin = not r.operands or any(s.words[i] == "-" for i in r.operands)  # with files, sed reads no stdin
-                fed = [s.words[i] for i in s.herestrings if i < len(s.words)] + [ln for b in s.bodies for ln in b.split("\n")] if stdin else []
+                fed = [s.words[i] for i in s.herestrings if i < len(s.words)] + [ln for b in s.bodies for ln in b.split("\n")] if r.reads_stdin else []
                 added = r.added + [ln for x in r.added for ln in re.split(r"\\n|\n", x)] + fed
                 if r.e or r.files or r.bad:
                     return ctx.deny(
