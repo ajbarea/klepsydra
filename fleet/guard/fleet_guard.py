@@ -2305,7 +2305,7 @@ def xargs_program(words, ei):
             if hits[0] in req and not eq:
                 i += 1
                 val = words[i] if i < len(words) else ""
-            if hits[0] == "max-args" and not (val.isdigit() and int(val) == 1):
+            if hits[0] == "max-args" and not re.fullmatch(r"0*1", val):
                 replace = None  # -n N drops -I unless N is 1
             if hits[0] == "replace":
                 replace = val if eq else "{}"
@@ -2321,7 +2321,7 @@ def xargs_program(words, ei):
                 if not val:
                     i += 1
                     val = words[i] if i < len(words) else ""
-                replace = val if c == "I" else None if c == "L" or (c == "n" and not (val.isdigit() and int(val) == 1)) else replace
+                replace = val if c == "I" else None if c == "L" or (c == "n" and not re.fullmatch(r"0*1", val)) else replace
                 break
             if c in "eil":
                 replace = (w[j + 1 :] or "{}") if c == "i" else None if c == "l" else replace
@@ -3330,7 +3330,7 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
                 )
         writes_target = any(names_it(len(s.words) + k, t) for k, (op, t) in enumerate(s.redirs) if ">" in op)
         p = base(s.words[pi]) if pi < len(s.words) else ""
-        writes = not (no_write(p, s.words[pi + 1 :]) and no_write(pg, s.words[si + 1 :], rd))  # a wrapper (time -o) and its program
+        writes = not ((pi == si or no_write(p, s.words[pi + 1 :])) and no_write(pg, s.words[si + 1 :], rd))  # a wrapper (time -o) and its program
         if writes_target or (named and writes) or (named and not ok):
             # Every part's words and bodies: the line may be set or echoed in another
             # part (L=...; echo "$L" >>, echo ... | tee -a); comments are not read.
@@ -3348,7 +3348,11 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
                         "guard cannot read. Write the line with the Edit tool or `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`.",
                     )
                 for f in r.r:
-                    found = [c for c in candidates(f, ctx, here, env, False) if os.path.isfile(c) and os.path.getsize(c) < 1 << 16]
+                    # (stdin, /dev or /proc: never read, the guard's own stdin among them)
+                    found = [] if re.match(r"(/dev/|/proc/|-$)", f) else [
+                        c for c in candidates(f, ctx, here, env, False)
+                        if os.path.isfile(c) and os.path.getsize(c) < 1 << 16 and not any(re.match(r"/(dev|proc)/", x) for x in link_chain(c))
+                    ]  # fmt: skip
                     if not found:
                         return ctx.deny(
                             "needs-you",

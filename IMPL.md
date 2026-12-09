@@ -1,20 +1,24 @@
 # IMPL: klepsydra main
 
 ## Branch fix/guard-false-positives-808 (#808, sed rows of #765): the guard reads sed as GNU sed
-- Done: fleet_guard.py's sed section: sed_program (compile.c grammar, regex brackets),
-  sed_argv (getopt_long, permuted + POSIXLY_CORRECT readings, here-string words skipped),
-  SedRead (cached: sed_read; kind_of reads through it too), check_sed (plain sed, xargs's
-  found program, find -exec, known wrappers, parallel with any sed word refused). A sed with
-  no e is no-exec, so its text is never read as commands. Any expansion in a script or -f
-  value is unreadable; a built word before sed's `--` is refused; xargs needs `--`.
-  needs-you: w files, -i backups, sed's stdin text, every sed under find/xargs.
-  shellpath Seg: var/split/arith/tilde_words, herestrings; <(..) is a /dev/fd/63 word.
-  fleet-guard.sh: a sed with any e, w, W, -f, /proc/ or lone - takes the full check.
-- Rounds 1-21 done (code-review medium + fresh Opus each). Follow-ups: #812-#816.
-- #808 cases 3 and 4 were fixed on main by #787: rows added; need AJ's root install.
-- Verify: `python3 -I fleet/guard/test_guard.py` (1740), `python3 -I fleet/guard/test_sed.py
-  2500 SEED`, mutants: scratch genmut.py names (202) via GUARD_MUTANT_ONLY under fleet heavy.
-- Next: review round 22 until clean; PR (engine:opus); merge; needs-you root-install line.
+- Done: sed_program (compile.c grammar), sed_argv (getopt_long, both readings), SedRead
+  (cached: sed_read), check_sed (plain, xargs, find -exec, wrappers, parallel). A sed with no e
+  is no-exec. Any expansion in a script or -f value is unreadable; a built word before sed's
+  `--` is refused; xargs needs `--`. needs-you: w files, -i backups, stdin text, find/xargs.
+  shellpath: var/split/arith/tilde_words, herestrings; $[..] plain only; an extglob pattern is
+  read as the glob * (unreadable ones refused); negates() for a lone !(; time -p -- skipped.
+- Rounds 1-22 done (code-review medium + fresh Opus each); round 22's code-review fixes are in
+  the checkpoint commit. Follow-ups filed: #812-#816 (routes read as text, stale values,
+  time/-c/here-strings, needs-you by fragment, IFS/${X#}).
+- In flight at the 12-09 checkpoint (Windows Update reboot): the round-22 Opus reader (its
+  report lands in scratchpad review-r22-opus.md if it finished; else rerun round 22).
+- Verify: `python3 -I fleet/guard/test_guard.py` (1744 cases), `python3 -I fleet/guard/test_sed.py
+  2500 SEED`; mutants: scratchpad genmut.py writes the #808 block and mutants.txt (204 names),
+  run via GUARD_MUTANT_ONLY under `fleet heavy` (last: 208 of 208 killed, sweeps clean).
+- Next: fix round 22's Opus findings, then fresh rounds until one is clean; PR (engine:opus,
+  assignee ajbarea, links #808, #765); merge on green; needs-you line for AJ's root install
+  (docs/fleet-guard.md, one paste: cases 3-4 via #787 and every #808 change need it);
+  friction.md cleanup; queue.md line; `fleet done`.
 
 ## Branch feat/fleet-trace (#702, fixes #627): `fleet trace`, resumed 12-07
 - fleet/trace.py (stdlib, read-only) merges every fleet log into one timeline for a session,
