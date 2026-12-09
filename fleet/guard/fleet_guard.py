@@ -747,8 +747,8 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 # bash <<< 'cmd' (a built one, bash <<< "$X", is check_stdin_shell's)
                 ri = run_file_index(words, pi)  # (a here-string's word is no script file)
                 # (a shell given a script or -c reads its stdin as data; a runner reads it as code)
-                # (find -exec sh: the shell find runs reads find's here-string and heredoc)
-                found = ep == "find" and any(base(words[effective_index(words, k)]) in RUNNERS for k in launch_starts(words, effective_index(words, pi)) if k is not None)
+                # (find -exec sh, env -S 'bash -s': a shell another launches reads the here-string and heredoc)
+                found = any(base(sub.words[effective_index(sub.words, k)]) in RUNNERS for sub, k in launched_segs(s, pi, effective_index(words, pi)))
                 reads_code = (ep in RUNNERS and not (ep in SHELLS and ((ri is not None and ri not in s.herestrings) or code))) or found
                 fed = {words[i] for i in s.herestrings if i < len(words) and not re.search(r"[$`]", words[i])} if reads_code else set()
                 if ep == "crontab":  # a table: the command after each line's schedule
@@ -860,7 +860,8 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
     # A program another launches (find -exec sh, xargs parallel, env -S 'bash -s')
     # reads the same stdin, here-string and heredoc: the same rules, over its words.
     subs = launched_segs(s, pi, ei)
-    if len(subs) > 16:
+    ctx.launched = getattr(ctx, "launched", 0) + len(subs)  # (one budget for the whole command: find -exec find .. nests)
+    if len(subs) > 16 or ctx.launched > 32:
         ctx.deny("malformed", "this nests more launchers than the guard reads (find -exec, xargs, env -S). Write the commands to a file in a worktree and run bash FILE.")
         return
     for sub, k in subs:
@@ -868,15 +869,15 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
     data = prog == "parallel" and parallel_inputs_data(words, ei)
     if prog == "parallel" and (
         any(
-            "{=" in w or long_prefix(w, ("rpl", "parens", "plus"))
+            "{=" in w or long_prefix(w, ("rpl", "parens", "plus", "profile")) or re.match(r"-[^-]*J", w)
             for w in words[ei + 1 : next((k for k in range(ei + 1, len(words)) if words[k].startswith(":::")), len(words))]
         )
-        or any(re.search(r"(^|\W)PARALLEL(\+?=|$)", w) for w in ctx.all_words)  # (PARALLEL=, +=, printf -v PARALLEL, read PARALLEL)
+        or parallel_env_set(ctx, segs)
     ):  # fmt: skip
         ctx.deny(
             "malformed",
-            "this has parallel run Perl from a {= =} replacement string (or --rpl, --parens, --plus, or options set "
-            "in PARALLEL), code the guard cannot read. "
+            "this has parallel run Perl from a {= =} replacement string (or --rpl, --parens, --plus, a -J profile, or "
+            "options set in PARALLEL or PARALLEL_HOME), code the guard cannot read. "
             "Use {}, {.} or {/}, or write the commands to a file in a worktree and run bash FILE.",
         )
         return
@@ -1414,9 +1415,10 @@ SHELLS = RUNNERS - {"eval", "xargs", "parallel", "ssh", "at", "batch", "crontab"
 RUNS_ARGS = shellpath.WRAPPERS | RUNNERS | set(CMD_STRING) | {"find", "watch", "strace", "ltrace", "unshare", "chroot", "sg", "newgrp"}
 
 
-def env_s_texts(words, k):
+def env_s_texts(words, k, skip=()):
     """The command lines the env at word K runs from its -S strings (cmd_string's
-    rendering), read with env's own option table."""
+    rendering), read with env's own option table. SKIP: word indexes that are
+    no argument of env's (a here-string's)."""
     out, i = [], k + 1
     while i < len(words) and words[i].startswith("-") and words[i] != "--":
         w = words[i]
@@ -1424,7 +1426,7 @@ def env_s_texts(words, k):
         if m or long_prefix(w, ("split-string",)):
             val = (m.group(1) if m else w.split("=", 1)[1] if "=" in w else "") or (words[i + 1] if i + 1 < len(words) else "")
             after = i + 1 if (m and m.group(1)) or (not m and "=" in w) else i + 2
-            out.append(cmd_string("env", val, words[after:]))
+            out.append(cmd_string("env", val, [x for j, x in enumerate(words[after:], after) if j not in skip]))
             break
         i += option_width(w, *CMD_STRING_STOP["env"])
     return out
@@ -1536,7 +1538,9 @@ def shell_code(words, pi):
                 break
         if j < len(words):
             out.add(words[j])
-    for k in (k for k in range(pi, len(words)) if base(words[k]) in CMD_STRING):
+    for k in (k for k in range(pi, len(words)) if base(words[k]) == "env"):
+        out.update(env_s_texts(words, k))
+    for k in (k for k in range(pi, len(words)) if base(words[k]) in CMD_STRING and base(words[k]) != "env"):
         prog, i, operands = base(words[k]), k + 1, 0
         while i < min(len(words), k + 17):  # (a later word: su's USER and script's FILE may stand between)
             w = words[i]
@@ -2659,10 +2663,12 @@ def launched_segs(s, pi, ei):
     ed, xargs, parallel, find, env): over its own words (find's up to its ;),
     with S's here-string carried to its end. env -S's string is split as env
     splits it and lexed as its own segment."""
+    if not 0 <= ei < len(s.words):
+        return []
     words, prog, out = s.words, base(s.words[ei]), []
 
     def carry(sub, last):
-        if 0 <= s.herestring and s.herestring > last:  # (find .. -exec sh \; <<< x)
+        if 0 <= s.herestring and s.herestring > last:  # (find .. -exec sh \; <<< x; env -S 'bash -s' <<< x)
             sub.words = sub.words + [words[s.herestring]]
             sub.herestrings = {len(sub.words) - 1}
         return sub
@@ -2676,11 +2682,11 @@ def launched_segs(s, pi, ei):
                 sub.words = words[:end]
                 out.append((carry(sub, end - 1), k))
     for k in (k for k in range(pi, min(ei + 1, len(words))) if base(words[k]) == "env"):
-        for text in env_s_texts(words, k):
+        for text in env_s_texts(words, k, skip=s.herestrings):
             lexed = [g for g in shellpath.lex(text)[0] if g.words][:1] if len(text) < 1 << 15 else []
             for sub in lexed:
-                sub.sep, sub.redirs = s.sep, s.redirs
-                out.append((sub, 0))
+                sub.sep, sub.redirs, sub.herestrings = s.sep, s.redirs, set()
+                out.append((carry(sub, -1), 0))
     return out
 
 
@@ -2692,6 +2698,16 @@ def shellish(w):
     if not re.search(r"[{*?[]", w) or len(w) > 256:
         return False
     return any(base(x) in SHELLS or any(fnmatch.fnmatchcase(n, base(x)) for n in SHELLS) for x in brace_words(w)[:64])
+
+
+def parallel_env_set(ctx, segs):
+    """Whether the command sets PARALLEL or PARALLEL_HOME, where GNU parallel
+    reads default options (an assignment, +=, or a builtin's operand: export,
+    read, printf -v, declare); a mention of the word sets nothing."""
+    if any(re.match(r"(\w+=)*PARALLEL(_HOME)?\+?=", w) for w in ctx.all_words):
+        return True
+    setters = {"export", "read", "printf", "declare", "typeset", "local", "readonly", "mapfile", "readarray", "getopts"}
+    return any(program_index(sg.words) < len(sg.words) and base(sg.words[program_index(sg.words)]) in setters and any(re.fullmatch(r"(-\w*v)?PARALLEL(_HOME)?", w) for w in sg.words) for sg in segs)
 
 
 def launch_starts(words, ei):

@@ -67,11 +67,16 @@
   pipe and parallel rules (here-string carried, at most 16, else refused; perf back near main);
   shellish() for {sh,} and /bin/s?; PARALLEL set any way; a find -exec shell reads its
   here-string and heredoc as code. Kept: find * (a glob start point) stays allowed.
-- Next round: 31 (code-review medium + a fresh Opus reader with bx_safe.py; reports in .scratch808/).
+- Round 31 code-review half: env -S launches carry the here-string (and leave it out of env's
+  later words); PARALLEL counts only when set (assignment, export/read/printf -v); -J/--profile and
+  PARALLEL_HOME refused; one launcher budget (32) per command; analyze's `found` comes from
+  launched_segs; shell_code reads env -S through env_s_texts. Not bugs: herestring is a property;
+  find * decided; uv's any-sed rule documented and tested. Opus half pending.
+- Next: round 31 Opus report (.scratch808/review-r31-opus.md), then round 32 if not clean.
 - Verify: `python3 -I fleet/guard/test_guard.py` (1903 cases), `python3 -I fleet/guard/test_sed.py
   2500 SEED`; mutants: .scratch808/genmut.py (local, untracked; run from fleet/guard with
   `python3 -I ../../.scratch808/genmut.py ../../.scratch808/mutants.txt`) writes the #808 block,
-  374 names run via GUARD_MUTANT_ONLY under `fleet heavy` (12-09 full run 789 mutants, survivors fixed;
+  383 names run via GUARD_MUTANT_ONLY under `fleet heavy` (12-09 full run 789 mutants, survivors fixed;
   differential seed 709 and superset clean).
   Round reports and the PR draft: .scratch808/review-r*-opus.md, pr-body.md.
 - Next: rounds until one comes back clean (code-review medium + fresh Opus); then the PR

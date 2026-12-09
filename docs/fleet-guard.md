@@ -65,7 +65,8 @@ when the program it goes to runs no word it is given (`parallel echo ::: ..`,
 `xargs rm`); handed to `eval`, a wrapper, `find -exec` or a shell, or left
 unquoted by `{}` first or `-I`, it is code. parallel's Perl replacement strings
 (`{= =}`, `--rpl`, `--plus`, or options set in `PARALLEL`) are refused. Each wrapper's
-options are read as its own getopt reads them (`env -iu X`, `flock -nw 5 LOCK`). A program another launches (`find -exec sh`,
+options are read as its own getopt reads them (`env -iu X`, `flock -nw 5 LOCK`);
+behind `uv`, whose options grow with each release, any word `sed` is judged. A program another launches (`find -exec sh`,
 `xargs parallel`, `env -S 'bash -s'`) or a pattern that may name one (`{sh,}`)
 is read the same way. An extglob pattern (`@(a|b)`, `!(x)`, `+(x)`) is read as the
 glob it may stand for (`klep!(x)` as `klep*`); one holding a quote or a
