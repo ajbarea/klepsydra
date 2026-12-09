@@ -1,105 +1,18 @@
 # IMPL: klepsydra main
 
-## Branch fix/guard-false-positives-808 (#808, sed rows of #765): the guard reads sed as GNU sed
-- Done: sed_program (compile.c grammar), sed_argv (getopt_long, both readings), SedRead
-  (cached: sed_read), check_sed (plain, xargs, find -exec, wrappers, parallel). A sed with no e
-  is no-exec. Any expansion in a script or -f value is unreadable; a built word before sed's
-  `--` is refused; xargs needs `--`. needs-you: w files, -i backups, stdin text, find/xargs.
-  shellpath: var/split/arith/tilde_words, herestrings; $[..] plain only; an extglob pattern is
-  read as the glob * (unreadable ones refused); negates() for a lone !(; time -p -- skipped.
-- Rounds 1-22 done (code-review medium + fresh Opus each). Round 22 (rerun after the reboot):
-  one command_position() for !(..) and f@() (past function NAME, coproc NAME {), a pattern
-  program that may name claude or tmux refused (cl?ude, {claude,x}, @(claude)), //proc in
-  needs-you r, xargs -n read as strtol reads it. Pre-existing, left: under extglob a
-  command-position !(x) is a pattern program (main misses it too).
-- Round 23 (code-review medium + Opus): pattern programs read as bash reads them (brackets,
-  braces, nocaseglob) wherever a program may stand (wrappers, find -exec, xargs, parallel, -c,
-  eval); lead() reads for NAME do / select NAME { / case past leading keywords for every check
-  (closes a hole on main: `for x do CMD` hid CMD), loop_vars() and case_word_done() share it
-  (fixes 12-09 friction: `do case "$f" in` arms read as programs). Left: watch (#812).
-- Round 24 (code-review medium + Opus): a keyword after an assignment or redirect is a command
-  name (X=1 case a in; .. | cmd: the pipe stays a pipe); glob arguments behind wrappers and
-  eval are no program; caps keep the pattern check linear; find's {} in an -i suffix judged;
-  HOME/IFS matched as words; -f /dev/null is no stdin. Routes left on #812 (stored commands,
-  editors, sed from a variable).
-- Round 25 (code-review medium + Opus): shell_code() (-lc, -c --, under find -exec), eval's
-  words joined, literal here-strings to a shell, flock -w, parallel's option table; case opens
-  patterns only when bash reads it as the keyword (no quoted word, redirect or heredoc before
-  it, no time after a pipe or a second -p), esac) closes a $(..); exec -a NAME read exactly
-  (the bare-option guess refused uv run --frozen pytest tests/*); read -raHOME.
-- Kept on purpose: a glob or "$f" before sed's -- is refused (a file named --expression=1e..
-  would be an option, CWE-88); the message names the fix (-- before it).
-- Round 26 (code-review medium + Opus): eval read both joined and word by word; shell_code
-  takes + options and options after -c (bash -c -e CODE); flock -c, script -c, su -c, env -S
-  command strings; parallel's inputs judged as words to a known command; a here-string is
-  code only for a shell reading stdin; -p takes a value only for uv; the fallback reader
-  keeps built words, substitutions and redirects. Pre-existing left: #812 (strace, ltrace,
-  unshare, busybox), #815 (sed y), eval of a value from a command's output (documented).
-- Round 27 (code-review medium; its Opus reader died in the 12-09 shutdown): here-strings to any
-  runner (crontab past its schedule); sudo's own valued options (WRAPPER_OWN_VALUED); command
-  strings in a cluster (-iS..) or a getopt abbreviation (--comm=, env --s); flock/env scans stop
-  at their program; runuser/setpriv/nsenter are wrappers; eval reads joined plus each built word.
-  parallel/xargs inputs checked against real GNU parallel 20261122: data only when the command
-  is one simple command whose program runs no word it is given (RUNS_ARGS) and no -I/-i/--replace/
-  --rpl/uq/{} first (parallel_inputs_data); a pipe into any other parallel or xargs runner refused.
-- Round 28 (code-review medium + Opus; reader ran probes via scratchpad r28/bx_safe.py, temp HOME):
-  fast path catches sed before a redirect and stops at ; | & when the raw command has no quote
-  (sed .. && echo: 86 ms -> 3 ms); env -S's \_ splits; launched() reads find -exec xargs sed and
-  xargs find -exec sed; xvfb-run's valued options; bare | xargs is data; flock/env options read as
-  getopt (option_width: bundles, abbreviations, flock --); xargs -I{} into a command string is
-  code; parallel bundles letter by letter; {= =}/--rpl/--parens refused. Kept on purpose: a
-  $((..)) in a sed script stays unreadable (a digit after s is the delimiter). Pre-existing routes
-  from the code review commented on #812.
-- Round 29 code-review half: the narrow fast path only when no >& <& &> >| (redirects spelled with
-  & or |); flock's lock path never read as an option; {= =} checked before ::: only; one
-  long_prefix() for getopt's prefix rule, one launch_starts() for xargs/find. Kept: xargs -a FILE
-  and < FILE are data by policy (a file of commands is the sanctioned route). Opus half pending.
-- Round 29 Opus half: B1 = the code-review's fast-path bug (fuzz 2809: 179 holes -> 0). One getopt
-  reader per wrapper (shellpath WRAPPER_GETOPT: valued letters, long names, operands; long_prefix
-  and option_width moved there) for effective_index and shell_code; env -S split as GNU splitbuf
-  (env_split); an xargs program from an expansion is code; --plus and PARALLEL= refused; a shell,
-  xargs or parallel under find -exec gets the stdin/pipe/parallel rules. Nit left: nested
-  find -exec chains of 2500 run 3-6 s (main 0.5-1.6 s), under the 15 s timeout.
-- Round 30 (code-review medium + Opus): env -S read on past its string as an env command
-  (env_s_texts, cmd_string); uv/uvx rows from their --help and PARTIAL_WRAPPERS (any sed behind
-  uv judged); sudo -R; poetry/pdm/hatch/rye/uv tool run; uv -q run; a built find start point
-  drops `sure`; one launched_segs() gives every program find, xargs or env -S launches the stdin,
-  pipe and parallel rules (here-string carried, at most 16, else refused; perf back near main);
-  shellish() for {sh,} and /bin/s?; PARALLEL set any way; a find -exec shell reads its
-  here-string and heredoc as code. Kept: find * (a glob start point) stays allowed.
-- Round 31 code-review half: env -S launches carry the here-string (and leave it out of env's
-  later words); PARALLEL counts only when set (assignment, export/read/printf -v); -J/--profile and
-  PARALLEL_HOME refused; one launcher budget (32) per command; analyze's `found` comes from
-  launched_segs; shell_code reads env -S through env_s_texts. Not bugs: herestring is a property;
-  find * decided; uv's any-sed rule documented and tested. Opus half pending.
-- Round 31 Opus half: uv/uvx take long options by full name (EXACT_LONG: clap; --upgrade was read
-  as --upgrade-package's prefix); env under find -exec or xargs is launched; an xargs child reads
-  /dev/null (pipe and here-string dropped) unless -a; a built here-string into xargs/parallel is
-  unread input, and no argument of xargs's; a pattern shell ({sh,}) reads its here-string as code;
-  find_built_option() keeps sure off only for an expansion-led start point with a list after it
-  ("$PWD", ./"$d", one "$d" stay allowed); only the first env -S is read (the rest stand in its
-  later words: 16 behind xargs 17.6 s -> 0.05 s). Fuzz 2767: 0 holes.
-- Round 32 code-review half (all 6 fixed): launches_runner() looks down every level (find -exec
-  env -S 'bash -s' <<< ..); any here-string or heredoc into an xargs/parallel that runs its input
-  is unread (xargs unquotes by its own rules); only bare $PWD/${PWD}/$HOME/${HOME} exempt a find
-  start point; ${PARALLEL=..}, ${PARALLEL:=..}, for PARALLEL in; -J/--profile only among
-  parallel's own options (parallel tar -cJf passes); the launcher budget resets per command.
-  Live case from Heph 12-09 (s/// replacement with ; and needs-you words) pinned as allowed.
-- 12-09 ~15:00 Personal at 92%: Heph moved further rounds to a RIT worker. Round 32's Opus
-  reader was stopped unfinished. PR #823 opened with the open findings listed.
-- Next (RIT worker): round 32 again (a fresh Opus reader with scratchpad r28/bx_safe.py-style
-  sandbox, temp HOME; /code-review medium), fix, repeat until clean; then merge on green and
-  refresh the needs-you root-install line (docs/fleet-guard.md: #787 + every #808 change).
-- Verify: `python3 -I fleet/guard/test_guard.py` (1903 cases), `python3 -I fleet/guard/test_sed.py
-  2500 SEED`; mutants: .scratch808/genmut.py (local, untracked; run from fleet/guard with
-  `python3 -I ../../.scratch808/genmut.py ../../.scratch808/mutants.txt`) writes the #808 block,
-  399 names run via GUARD_MUTANT_ONLY under `fleet heavy` (12-09 full run 789 mutants, survivors fixed;
-  differential seed 709 and superset clean).
-  Round reports and the PR draft: .scratch808/review-r*-opus.md, pr-body.md.
-- Next: rounds until one comes back clean (code-review medium + fresh Opus); then the PR
-  (engine:opus, assignee ajbarea, links #808 and #765, draft in .scratch808/pr-body.md);
-  merge on green; needs-you line for AJ's root install (docs/fleet-guard.md, one paste:
-  #787's and every #808 change need it); friction.md cleanup; queue.md line; `fleet done`.
+## Landed 12-09: #808 the guard reads sed and wrappers as the tools read them (PR #823)
+- sed_program (compile.c grammar) and sed_argv (getopt_long) read sed as GNU sed 4.9 does; each
+  wrapper's options from its own getopt table (shellpath.WRAPPER_GETOPT); launched_segs gives every
+  program find, xargs or env -S launches the stdin, pipe and parallel rules; env -S split as GNU env.
+- 33 review rounds (code-review medium + fresh Opus); round 33 clean. Rounds 1-32 detail: IMPL.md
+  at 7611eb1 in PR #823's commits.
+- Filed from the last rounds: #825 (time -o, xvfb-run -e writes), #826 (relative symlink in a
+  subfolder); earlier: #812-#816, #820. #765 keeps its non-sed rows (function t, ssh text, deadline).
+- Left after merge: `fleet install`; AJ's root install (docs/fleet-guard.md, needs-you line);
+  then `fleet doctor` reads the guard installed and three of the PR's false positives replay live.
+- Verify: `python3 -I fleet/guard/test_guard.py`, `python3 -I fleet/guard/test_sed.py 2500 SEED`,
+  `GUARD_MUTANT_ONLY=name python3 -I fleet/guard/test_guard.py --mutate`; `make test-guard` in CI.
+
 ## Landed 12-09: #817 the band's light from behind every figure (PR #818)
 - One `--rays-x` on `.card header` places the rays, the glow and the fade mask: 82 px seated,
   `--stand-w / 2 - --stand-out` on a full stand card (cast 100, Heph's hero 165); the fade
