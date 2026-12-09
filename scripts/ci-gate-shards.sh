@@ -13,6 +13,7 @@ fi
 echo "fleet shards this change reaches: ${list[*]}"
 # A shard that passed on this exact tree (CI_GATE_TREE) is not run again, so a gate run
 # stopped midway (a command time limit) resumes at the next shard; ci_gate.py prunes these.
+# make pre-push's --no-cache (CI_GATE_NO_CACHE) runs every shard again.
 done_dir=
 if [[ -n ${CI_GATE_TREE:-} ]]; then
   done_dir="$(git rev-parse --path-format=absolute --git-common-dir)/ci-gate/shards"
@@ -30,7 +31,7 @@ tree_now() {
 }
 rc=0
 for s in "${list[@]}"; do
-  if [[ -n $done_dir && -e $done_dir/$CI_GATE_TREE-$s ]]; then
+  if [[ -n $done_dir && -z ${CI_GATE_NO_CACHE:-} && -e $done_dir/$CI_GATE_TREE-$s ]]; then
     echo "== shard $s: passed before on this tree"
     continue
   fi

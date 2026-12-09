@@ -315,6 +315,24 @@ class Gate(unittest.TestCase):
         self.assertIn("unit (tests): passed before on these files", out)
         self.assertIn("1 run, 1 passed before", out)
 
+    def test_no_cache_reaches_the_checks(self):
+        m = MANIFEST + textwrap.dedent("""
+            [[check]]
+            id = "nc"
+            class = "tests"
+            ci = ["ci.yml/test/NC"]
+            paths = ["**"]
+            run = 'echo "[${CI_GATE_NO_CACHE:-}]" > "$HOME/nc.out"'
+            """)
+        self.write("ci-gate.toml", m)
+        self.write(".github/workflows/ci.yml", WORKFLOW + "      - name: NC\n        run: true\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "nc")
+        self.gate("run")
+        self.assertEqual((self.tmp / "home/nc.out").read_text(), "[]\n")
+        self.gate("run", "--no-cache")
+        self.assertEqual((self.tmp / "home/nc.out").read_text(), "[1]\n")
+
     def test_checks_see_every_changed_file_deletions_included(self):
         m = MANIFEST + textwrap.dedent("""
             [[check]]
@@ -370,9 +388,21 @@ class Gate(unittest.TestCase):
         p = self.push("v1")
         self.assertEqual(p.returncode, 0, p.stderr)
 
-    def test_commit_without_manifest_is_outside_the_gate(self):
+    def drop_gate(self):
+        """A commit outside the gate: no manifest, and no base on origin that has one."""
         self.git("rm", "-q", "ci-gate.toml")
         self.git("commit", "-qm", "no gate")
+        self.git("update-ref", "-d", "refs/remotes/origin/main")
+
+    def test_commit_without_manifest_is_outside_the_gate(self):
+        """Outside the gate when its base lacks the manifest too; a commit that drops the
+        manifest its base carries is refused (CI's parity step would fail on it)."""
+        self.git("rm", "-q", "ci-gate.toml")
+        self.git("commit", "-qm", "no gate")
+        p = self.push()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("drops ci-gate.toml, which its base on origin carries", p.stderr)
+        self.git("update-ref", "-d", "refs/remotes/origin/main")
         p = self.push()
         self.assertEqual(p.returncode, 0, p.stderr)
 
@@ -518,8 +548,7 @@ class Gate(unittest.TestCase):
     def test_a_mixed_push_gates_only_the_gated_branch(self):
         self.git("branch", "old", "main~0")
         self.git("checkout", "-q", "old")
-        self.git("rm", "-q", "ci-gate.toml")
-        self.git("commit", "-qm", "no gate")
+        self.drop_gate()
         self.git("checkout", "-q", "feat")
         self.commit()
         self.gate("run")
@@ -714,6 +743,12 @@ class Gate(unittest.TestCase):
         self.assertIn("out of step with CI", r.stderr)
         self.assertNotEqual(self.push().returncode, 0)
 
+    def test_parity_fails_on_a_new_step_under_a_name_the_job_has(self):
+        self.write(".github/workflows/ci.yml", WORKFLOW + "      - name: Unit tests\n        run: cargo deny check\n")
+        r = self.gate("parity", check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("two steps labelled 'ci.yml/test/Unit tests'", r.stdout)
+
     def test_parity_fails_on_a_stale_entry_and_a_new_workflow(self):
         self.write(".github/workflows/ci.yml", WORKFLOW.replace("Docs lint", "Docs check"))
         self.write(".github/workflows/nightly.yml", "on:\n  schedule:\n    - cron: '0 4 * * *'\njobs: {}\n")
@@ -771,8 +806,7 @@ class Gate(unittest.TestCase):
         p = self.push()
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("is gone, and", p.stderr)
-        self.git("rm", "-q", "ci-gate.toml")
-        self.git("commit", "-qm", "no gate")
+        self.drop_gate()
         p = self.push()
         self.assertEqual(p.returncode, 0, p.stderr)
 
@@ -783,8 +817,7 @@ class Gate(unittest.TestCase):
         self.gate("install", str(self.repo))
         self.commit()
         self.assertNotEqual(self.push().returncode, 0)
-        self.git("rm", "-q", "ci-gate.toml")
-        self.git("commit", "-qm", "no gate")
+        self.drop_gate()
         p = self.push()
         self.assertEqual(p.returncode, 0, p.stderr)
 
@@ -954,6 +987,27 @@ class Gate(unittest.TestCase):
         self.assertIn("make pre-push has not run", p.stderr)
         self.assertIsNone(self.doctor_problem(wt))
 
+    def test_doctor_follows_the_review_guard_to_the_repo_hooks_path(self):
+        """The guard's wrapper runs the repo's core.hooksPath folder, not .git/hooks: doctor
+        judges that folder, so a plain hook there is reported (and does skip the gate)."""
+        guard = HERE / "push-guard.sh"
+        wt = self.tmp / "wt3"
+        self.git("worktree", "add", "-q", "-b", "side3", str(wt))
+        sh("bash", str(guard), "install", str(wt), env=self.env)
+        self.assertIsNone(self.doctor_problem(wt))
+        (wt / ".githooks").mkdir()
+        (wt / ".githooks/pre-push").write_text("#!/bin/sh\nexit 0\n")
+        (wt / ".githooks/pre-push").chmod(0o755)
+        self.git("config", "core.hooksPath", ".githooks")
+        problem = self.doctor_problem(wt)
+        self.assertIsNotNone(problem)
+        self.assertIn(".githooks/pre-push neither is the gate's", problem)
+        (wt / "src/w3.txt").write_text("w\n")
+        sh("git", "add", "-A", cwd=wt, env=self.env)
+        sh("git", "commit", "-qm", "w3", cwd=wt, env=self.env)
+        p = sh("git", "push", "origin", "HEAD:side3", cwd=wt, env=self.env, check=False)
+        self.assertEqual(p.returncode, 0, p.stderr)  # what doctor warned of
+
     def doctor_problem(self, wt):
         out = self.gate("doctor", str(self.tmp), check=False).stdout
         return next((line for line in out.splitlines() if line.startswith(f"{wt}:")), None)
@@ -1031,6 +1085,9 @@ class Shards(unittest.TestCase):
                 self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
                 self.assertIn("shard a: passed before on this tree", second.stdout)
                 self.assertEqual(ran.read_text().split("\n"), ["ran a", "ran b", "ran b", ""])
+                # --no-cache reruns a shard that passed.
+                fresh = sh("bash", "scripts/ci-gate-shards.sh", cwd=r, env={**run_env, "CI_GATE_NO_CACHE": "1"}, check=False)
+                self.assertNotIn("passed before", fresh.stdout)
                 # Another tree runs every shard again.
                 third = sh("bash", "scripts/ci-gate-shards.sh", cwd=r, env={**run_env, "CI_GATE_TREE": "0" * 40}, check=False)
                 self.assertNotIn("passed before", third.stdout)
@@ -1281,7 +1338,7 @@ class Harness(unittest.TestCase):
 MUTANTS = [
     ("no stamp", "        if not rec:\n            refuse(branch", "        if False:\n            refuse(branch"),
     ("failed stamp", '        if not rec.get("passed"):\n            bad =', '        if False:\n            bad ='),
-    ("no manifest", '!= 0:\n            continue  # this commit has no CI gate', '!= 0 and False:\n            continue'),
+    ("no manifest", '!= 0:\n            if drops_manifest', '!= 0 and False:\n            if drops_manifest'),
     ("new branch", "if not slug or rsha == ZERO:", "if not slug:"),
     ("nothing going", "    if not going:\n        return None", "    if True:\n        return None"),
     ("red run", 'if any(r.get("conclusion") in RED for r in mine', 'if False and any(r.get("conclusion") in RED for r in mine'),
@@ -1336,6 +1393,11 @@ MUTANTS = [
     ("lines end at newline only", 'for raw in data.split(b"\\n"):', "for raw in data.splitlines():"),
     ("install reports", "        except (GateError, OSError) as e:\n            why = str(e)\n        if why:\n            print(f\"ci-gate: not installed", "        except GateError as e:\n            why = str(e)\n        if why:\n            print(f\"ci-gate: not installed"),
     ("worktree gate", 'and in_linked_worktree(gate):', "and False:"),
+    ("doctor guarded hooks", "        hooks = guarded_hooks(wt, hooks)", '        hooks = common_dir(wt) / "hooks"'),
+    ("drops manifest", "            if drops_manifest(top, remote, lsha):", "            if False:"),
+    ("parity duplicates", "                    dups.append(key)", "                    pass"),
+    ("no-cache to checks", '        env["CI_GATE_NO_CACHE"] = "1"', "        pass"),
+    ("bash drops manifest", 'git cat-file -e "$mb:{MANIFEST}" 2>/dev/null && {{', 'false && {{'),
 ]
 
 

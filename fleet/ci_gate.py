@@ -190,8 +190,11 @@ def step_label(step):
 
 
 def ci_steps(top):
-    """{key: uses-or-None} for every step of every workflow a push or pull request runs, and
-    the set of workflow files that run on neither. Key: FILE/JOB/STEP-LABEL."""
+    """{key: uses-or-None} for every step of every workflow a push or pull request runs, the
+    set of workflow files that run on neither, and the keys two steps share. Key:
+    FILE/JOB/STEP-LABEL. Parity is by step, not by command: a step whose run changes under
+    its name keeps its counterpart, which the diff's reviewer judges (ci.yml and
+    ci-gate.toml sit side by side in every such change)."""
     try:
         import yaml
     except ImportError:
@@ -199,7 +202,7 @@ def ci_steps(top):
             "PyYAML is missing, so the workflows cannot be read: install python3-yaml (apt) "
             "or run with uv run --no-project --with pyyaml"
         ) from None
-    steps, other = {}, set()
+    steps, other, dups = {}, set(), []
     wdir = top / ".github/workflows"
     files = sorted(list(wdir.glob("*.yml")) + list(wdir.glob("*.yaml"))) if wdir.is_dir() else []
     for f in files:
@@ -217,14 +220,17 @@ def ci_steps(top):
                 steps[f"{f.name}/{job_id}/{job['uses']}"] = None
                 continue
             for step in job.get("steps") or []:
-                steps[f"{f.name}/{job_id}/{step_label(step)}"] = step.get("uses")
-    return steps, other
+                key = f"{f.name}/{job_id}/{step_label(step)}"
+                if key in steps:  # a second step of one name would hide behind the first
+                    dups.append(key)
+                steps[key] = step.get("uses")
+    return steps, other, dups
 
 
 def parity_problems(top, manifest=None):
     """What keeps the manifest from covering CI, one line each (empty: in parity)."""
     m = manifest or load_manifest(top)
-    steps, other = ci_steps(top)
+    steps, other, dups = ci_steps(top)
     named = {}
     for kind, entries in (("check", m["check"]), ("skip", m["skip"])):
         for e in entries:
@@ -234,7 +240,7 @@ def parity_problems(top, manifest=None):
                 else:
                     named[key] = [kind]
     gated_files = {k.split("/", 1)[0] for k in steps}
-    out = []
+    out = [f"CI has two steps labelled {key!r} in one job: name each step apart, so each has its counterpart" for key in dups]
     for key, uses in steps.items():
         if key in named:
             continue
@@ -338,7 +344,7 @@ def prune(sd):
 # --- run: make pre-push ---------------------------------------------------------------------
 
 
-def run_check(top, check, base, tree, files, changed_file, logpath):
+def run_check(top, check, base, tree, files, changed_file, logpath, use_cache=True):
     """Run one check, its output to the terminal and to LOGPATH; its exit status."""
     missing = [r for r in check.get("requires", []) if shutil.which(r) is None]
     if missing:
@@ -356,6 +362,8 @@ def run_check(top, check, base, tree, files, changed_file, logpath):
     env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV")}
     # The changed list goes in a file: one environment string holds at most 128 KiB (#758).
     env |= {"CI_GATE_BASE": base or "", "CI_GATE_TREE": tree, "CI_GATE_CHANGED_FILE": str(changed_file)}
+    if not use_cache:  # a check's own record of passes (ci-gate-shards.sh) is not read either
+        env["CI_GATE_NO_CACHE"] = "1"
     with logpath.open("w", encoding="utf-8") as lf:
         p = subprocess.Popen(argv, cwd=top, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         for line in p.stdout:
@@ -410,7 +418,7 @@ def cmd_run(args):
         logpath = sd / "logs" / f"{tree[:12]}-{c['id']}.log"
         logpath.parent.mkdir(parents=True, exist_ok=True)
         t0 = time.monotonic()
-        rc = run_check(top, c, base, tree, files, changed_file, logpath)
+        rc = run_check(top, c, base, tree, files, changed_file, logpath, use_cache)
         row |= {"rc": rc, "secs": round(time.monotonic() - t0, 1), "log": str(logpath)}
         if rc == 0:
             # Cached at once while the tree is unmoved, so a run stopped midway (a timeout, ^C)
@@ -611,6 +619,16 @@ def offline_verdict(sd, slug, branch, rsha, why):
     return None
 
 
+def drops_manifest(top, remote, lsha):
+    """Whether LSHA lacks the manifest its merge base with REMOTE's main (or master) carries,
+    as the hook's bash reads it."""
+    for b in ("main", "master"):
+        mb = git("merge-base", lsha, f"refs/remotes/{remote}/{b}", cwd=top, check=False)
+        if mb.returncode == 0 and git("cat-file", "-e", f"{mb.stdout.strip()}:{MANIFEST}", cwd=top, check=False).returncode == 0:
+            return True
+    return False
+
+
 def refuse(branch, why):
     log("WARN", "push refused", branch=branch, why=why)
     raise GateError(f'refused: push to "{branch}": {why}')
@@ -635,6 +653,8 @@ def cmd_hook(args):
     gated = []
     for branch, lsha, rsha in updates:
         if git("cat-file", "-e", f"{lsha}:{MANIFEST}", cwd=top, check=False).returncode != 0:
+            if drops_manifest(top, remote, lsha):
+                refuse(branch, f"{lsha[:12]} drops {MANIFEST}, which its base on {remote} carries, so CI's parity step fails on it. Restore {MANIFEST}")
             continue  # this commit has no CI gate
         tree = git("rev-parse", f"{lsha}^{{tree}}", cwd=top)
         rec = read_json(sd / "trees" / f"{tree}.json")
@@ -733,6 +753,10 @@ gated=""
 while read -r lsha rref; do
   [[ $rref == refs/heads/* && ! $lsha =~ ^0+$ ]] || continue
   if git cat-file -e "$lsha:{MANIFEST}" 2>/dev/null; then gated=$lsha; break; fi
+  # A commit that drops {MANIFEST} from a base carrying it fails CI's parity step: gated too.
+  for b in main master; do
+    mb=$(git merge-base "$lsha" "refs/remotes/$1/$b" 2>/dev/null) && git cat-file -e "$mb:{MANIFEST}" 2>/dev/null && {{ gated=$lsha; break 2; }}
+  done
 done < <(ci_gate_refs <<<"$refs")
 if [[ -n $gated ]]; then
   [[ -r $gate ]] || {{ echo "refused: the CI gate $gate is gone, and $gated carries {MANIFEST}; run fleet ci-gate ensure" >&2; exit 1; }}
@@ -863,12 +887,29 @@ def opens_with_block(text):
     return (body + "\n").startswith(REPO_BLOCK + "\n")
 
 
+def guarded_hooks(wt, fleet_hooks):
+    """The hooks folder the review guard's wrapper runs after its own check, found as its
+    RESOLVE (fleet/push-guard.sh) finds it: the worktree-scoped folder it replaced
+    (.prev-wt), else the last core.hooksPath that is no fleet-hooks, else the shared hooks;
+    a relative one from the worktree's top."""
+    try:
+        prev = (fleet_hooks / ".prev-wt").read_text(encoding="utf-8").split("\n", 1)[0]
+    except OSError:
+        prev = ""
+    if not prev:
+        paths = git("config", "--path", "--get-all", "core.hooksPath", cwd=wt, check=False).stdout.splitlines()
+        prev = next((p for p in reversed(paths) if p and not p.endswith("/fleet-hooks")), "")
+    if not prev:
+        return common_dir(wt) / "hooks"
+    return Path(prev) if prev.startswith("/") else Path(wt) / prev
+
+
 def hooks_problem(wt):
     """Why a push from worktree WT would skip the gate, or None: judged by what git runs
     (the hook file, executable) and where the gate sits in it, never by text alone."""
     hooks = Path(git("rev-parse", "--path-format=absolute", "--git-path", "hooks", cwd=wt))
     if hooks.name == "fleet-hooks":  # the review guard (#596), which runs the repo's pre-push after its own
-        hooks = common_dir(wt) / "hooks"
+        hooks = guarded_hooks(wt, hooks)
     hook = hooks / "pre-push"
     try:
         text = hook.read_text(encoding="utf-8", errors="replace")
