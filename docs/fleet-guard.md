@@ -48,8 +48,12 @@ only until it closes, and for inline interpreter code, from its shell's folder.
 `2>&1`, `>&-` and `<&3` name no file. sed is read as GNU sed reads it: its
 options as getopt takes them (`-iSUFFIX`, `--expr=`, `-l N`), and its script as
 sed compiles it, so a `;` or an `e` in an `s` replacement or an `a` text is text,
-and an `e` command or `s///e` flag is found wherever sed finds one, also under
-`xargs` and `find -exec`. A script built from an expansion (`"s/x/$v/"`, `$(...)`)
+and an `e` command or `s///e` flag is found wherever sed finds one. The guard
+reads sed run directly, behind the wrappers it knows, under `xargs`, `find -exec`
+and `parallel`, in a shell's `-c` code (`bash -lc`, `sh -c` under `find`), in
+`eval`, in a here-string fed to a shell, and in `flock -c`, `script -c`, `su -c`
+and `env -S`. Other routes (`watch`, `strace`, a program held in a variable)
+are klepsydra#812. A script built from an expansion (`"s/x/$v/"`, `$(...)`)
 is one the guard cannot read, and is refused: write the value into the script. A
 `$` inside quotes is text (`'$p'`, `':a;N;$!ba'`), as sed reads it. A word bash
 builds at run time (`"$f"`, `*.md`, `$(git ls-files)`) or xargs's input may be a

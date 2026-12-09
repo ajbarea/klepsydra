@@ -36,10 +36,10 @@
   251 names run via GUARD_MUTANT_ONLY under `fleet heavy` (12-09 full run 789 mutants, survivors fixed;
   differential seed 709 and superset clean).
   Round reports and the PR draft: .scratch808/review-r*-opus.md, pr-body.md.
-- Next: fix round 22's Opus findings, then fresh rounds until one is clean; PR (engine:opus,
-  assignee ajbarea, links #808, #765); merge on green; needs-you line for AJ's root install
-  (docs/fleet-guard.md, one paste: cases 3-4 via #787 and every #808 change need it);
-  friction.md cleanup; queue.md line; `fleet done`.
+- Next: rounds until one comes back clean (code-review medium + fresh Opus); then the PR
+  (engine:opus, assignee ajbarea, links #808 and #765, draft in .scratch808/pr-body.md);
+  merge on green; needs-you line for AJ's root install (docs/fleet-guard.md, one paste:
+  #787's and every #808 change need it); friction.md cleanup; queue.md line; `fleet done`.
 
 ## Branch feat/fleet-trace (#702, fixes #627): `fleet trace`, resumed 12-07
 - fleet/trace.py (stdlib, read-only) merges every fleet log into one timeline for a session,

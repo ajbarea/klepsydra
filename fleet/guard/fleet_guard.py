@@ -622,12 +622,18 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         # command splits (c``laude, $(echo cl)aude), beside the text as written.
         fold = re.sub(r"`\s*(?::|true)?\s*`|\$\(\s*(?::|true)?\s*\)", "", norm)
         fold = re.sub(r"`\s*(?:echo|printf)\s+([^`;|&()]*?)\s*`|\$\(\s*(?:echo|printf)\s+([^`;|&()]*?)\s*\)", lambda m: m.group(1) or m.group(2) or "", fold)
-        for piece in re.split(r"[;&|()\n`]+|\$\(", re.sub(r"['\"\\]", "", norm + "\n" + fold)):
+        held = re.sub(r"\$\([^()`]*\)|`[^`]*`", "$_", norm)  # (a substitution kept as the built word it is: sed 1d "$(printf -- -i)" f)
+        for piece in re.split(r"[;&|()\n`]+|\$\(", re.sub(r"['\"\\]", "", norm + "\n" + fold + "\n" + held)):
             sg = Seg()
-            sg.words = piece.split()
-            for k, w in enumerate(sg.words):  # (quotes are gone: a glob bash may expand; $ and ~ words read as built)
+            # (a redirect's target is a write wherever it stands: echo x > ~/.gitconfig)
+            sg.redirs = [(op, t) for op, t in re.findall(r"(?<![<>])(>>|>\||<>|>)\s*([^\s<>&]+)", piece)]
+            sg.words = re.sub(r"[0-9&]?(?:>>|>\||<>|>)\s*[^\s<>&]+", " ", piece).split()
+            for k, w in enumerate(sg.words):  # (quotes are gone: a glob, and a word built from $ or `)
                 if re.search(r"[*?[{]", w):
                     sg.glob_words.add(k)
+                if "$" in w or "`" in w:
+                    sg.var_words.add(k)
+                    sg.split_words.add(k)
             segs.append(sg)
         runner = True
     else:
@@ -735,9 +741,11 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 # command only to over-approximate (real=False).
                 ep = effective_program(words, pi)
                 code = shell_code(words, pi)
-                whole = ep in ("ssh", "su", "wsl", "wsl.exe", "at", "batch")
+                whole = ep in ("eval", "ssh", "su", "wsl", "wsl.exe", "at", "batch")  # (eval: each word too, as its value runs)
                 # bash <<< 'cmd' (a built one, bash <<< "$X", is check_stdin_shell's)
-                fed = {words[i] for i in s.herestrings if i < len(words) and not re.search(r"[$`]", words[i])} if ep in RUNNERS else set()
+                ri = run_file_index(words, pi)  # (a here-string's word is no script file)
+                reads_code = ep in SHELLS and (ri is None or ri in s.herestrings) and not code  # (at and batch: whole, above)
+                fed = {words[i] for i in s.herestrings if i < len(words) and not re.search(r"[$`]", words[i])} if reads_code else set()
                 if ep == "eval":  # eval runs its words joined by spaces, read again
                     ev = words[effective_index(words, pi) + 1 :]
                     code.add(" ".join(ev[1:] if ev[:1] == ["--"] else ev))
@@ -840,10 +848,21 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
     ei = effective_index(words, pi)
     prog = base(words[ei])
     if prog == "parallel":
-        # Any word sed, or sed in a command string, among parallel's words (its
-        # command, or its ::: inputs where it has none): the guard does not
-        # read parallel's options well enough to know which.
-        if any(re.search(r"(^|[\s;&|(=`/])sed($|[\s;&|)`])", re.sub(r"[\"'\\]", "", w)) for w in words[ei + 1 :]):
+        # Any word sed, or sed in a command string, among parallel's command
+        # words (all its words where it has no command, or one the guard
+        # cannot place behind an option it does not know).
+        # One known command with no replacement string: an input is a word of
+        # its command line (parallel echo ::: sed), so it runs sed only after
+        # a separator (::: 'a; sed 1e x': parallel's shell reads the line).
+        end = next((k for k in range(ei + 1, len(words)) if words[k].startswith(":::")), len(words))
+        placed = len(parallel_command(words, ei, len(words))) == 1 and not any(
+            "{" in w or re.match(r"-I|--replace|-i$|--rpl", w) for w in words[ei + 1 : end]
+        )  # fmt: skip
+        sed_word = r"(^|[\s;&|(=`/])sed($|[\s;&|)`])"
+        if any(
+            re.search(sed_word if k < end or not placed else r"([;&|(`\n]|\$\()\s*([^\s;&|()`]*/)?sed($|[\s;&|)`])", re.sub(r"[\"'\\]", "", words[k]))
+            for k in range(ei + 1, len(words))
+        ):  # fmt: skip
             # parallel runs its command string with its input as words: refused.
             ctx.deny(
                 "malformed",
@@ -1346,24 +1365,44 @@ FIXED_VARS = {"HOME", "PWD", "OLDPWD", "USER", "TMPDIR"}
 APART_VARS = {"KLEPSYDRA_DIR", "KLEPSYDRA_STATE", "TMPDIR"}
 
 
+# Programs that run an option's value as a command line, and those options.
+CMD_STRING = {
+    "flock": ("-c", "--command"), "script": ("-c", "--command"), "su": ("-c", "--command"),
+    "runuser": ("-c", "--command"), "env": ("-S", "--split-string"),
+}  # fmt: skip
 SHELLS = RUNNERS - {"eval", "xargs", "parallel", "ssh", "at", "batch", "crontab", "wsl", "wsl.exe", "su"}  # what takes -c CODE
 
 
 def shell_code(words, pi):
     """The words a shell among WORDS runs as code: the value of its -c, given
-    alone or among other flags (-lc, -ec) and past a --, wherever the shell
-    stands (bash -c, env bash -lc, find -exec sh -c, xargs sh -c)."""
+    alone or among other flags (-lc, -ec), past later options and a -- (bash
+    -c -e CODE: bash takes its first operand), wherever the shell stands
+    (bash -c, env bash -lc, find -exec sh -c, xargs sh -c); and a command
+    string other programs run (flock LOCK -c, script -qc, su -c, env -S)."""
     out = set()
     for i in range(pi, len(words) - 1):
         if not re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", words[i]):
             continue
-        k = i - 1  # back to the shell, past its other flags and their values (bash -O extglob -c)
-        while k >= pi and base(words[k]) not in SHELLS and (words[k].startswith("-") or (k > pi and words[k - 1].startswith("-"))):
+        k = i - 1  # back to the shell, past its other flags and their values (bash -O extglob +x -c)
+        while k >= max(pi, i - 16) and base(words[k]) not in SHELLS and (words[k][:1] in ("-", "+") or (k > pi and words[k - 1][:1] in ("-", "+"))):
             k -= 1
-        if k >= pi and base(words[k]) in SHELLS:
-            j = i + 2 if words[i + 1] == "--" else i + 1
-            if j < len(words):
-                out.add(words[j])
+        if k < pi or base(words[k]) not in SHELLS:
+            continue
+        j = i + 1
+        while j < min(len(words), i + 17) and re.fullmatch(r"[-+][a-zA-Z]+|--", words[j]):
+            j += 2 if words[j] in ("-o", "+o", "-O", "+O") else 1  # bash -c -e, -o pipefail, -O extglob
+            if words[j - 1] == "--":
+                break
+        if j < len(words):
+            out.add(words[j])
+    for k in (k for k in range(pi, len(words)) if base(words[k]) in CMD_STRING):
+        for i in range(k + 1, min(len(words), k + 17)):  # (a later word: flock's LOCK and su's USER may stand between)
+            w = words[i]
+            for o in CMD_STRING[base(words[k])]:
+                if (w == o or (len(o) == 2 and re.fullmatch(r"-[a-zA-Z]*" + o[1], w))) and i + 1 < len(words):
+                    out.add(words[i + 1])  # -c CMD, -qc CMD, --command CMD
+                elif w.startswith(o + "=") or (len(o) == 2 and w.startswith(o) and len(w) > 2):
+                    out.add(w[len(o) + 1 :] if w.startswith(o + "=") else w[2:])  # --command=CMD, -cCMD
     return out
 
 

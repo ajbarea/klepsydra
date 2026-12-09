@@ -681,6 +681,7 @@ def effective_index(words, pi):
     """The index of the program a wrapper runs (timeout 5 python3 x -> 2), or
     the segment's own."""
     i = pi
+    last = ""
     while i < len(words) and (
         base(words[i]) in WRAPPERS
         or words[i].startswith("-")
@@ -690,7 +691,11 @@ def effective_index(words, pi):
     ):
         flock = base(words[i]) == "flock"
         exec_a = words[i] == "-a" and i > pi and base(words[i - 1]) == "exec"  # exec -a NAME X
-        i += 2 if words[i] in WRAPPER_VALUED or exec_a else 1
+        if base(words[i]) in WRAPPERS:
+            last = base(words[i])
+        # (-p takes a value only for uv's --python: command -p and time -p are flags)
+        valued = words[i] in WRAPPER_VALUED and not (words[i] == "-p" and last not in ("uv", "uvx"))
+        i += 2 if valued or exec_a else 1
         if flock:  # flock [OPTIONS] LOCKFILE COMMAND: skip to the lock file, past it
             while i < len(words) and words[i].startswith("-"):
                 i += 2 if words[i] in ("-w", "--wait", "--timeout", "-E", "--conflict-exit-code") else 1
