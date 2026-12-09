@@ -646,8 +646,14 @@ def lead(words):
         i += 1
         prev = words[i - 1]
         if prev == "time":
+            t = i - 1
             i += words[i : i + 1] == ["-p"]  # the time keyword's own -p, then --, once each
             i += words[i : i + 1] == ["--"]
+            if words[i : i + 1] and words[i].startswith("-"):
+                # time -f FMT CMD: after a | it is /usr/bin/time running CMD; at a pipeline's
+                # start bash's keyword runs -f and fails. Read it as the time wrapper either way.
+                i = t
+                break
         elif prev == "function" and i < len(words):
             i += 1  # function NAME: never a program
         elif prev == "coproc" and words[i + 1 : i + 2] and words[i] not in KEYWORDS and not ASSIGN.match(words[i]) and words[i + 1] in COMPOUND_OPEN:

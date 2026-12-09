@@ -975,6 +975,14 @@ REFUSED = [
     ("shopt -s extglob; ls @(\"x\\\\\"); tmux kill-server; echo \"y)\" #\"", "ajsoftworks/other", "malformed"),
     ("shopt -s extglob; ls @($'\\'');tmux kill-server;echo ')' #'", "ajsoftworks/other", "malformed"),
     ("time -p -- sed '1e date' f", "ajsoftworks/other", "malformed"),
+    # #808 review round 32 (Opus): after a | time is /usr/bin/time, whose -f takes a value.
+    ("printf 'touch x' | time -f %e bash", "ajsoftworks/other", "malformed"),
+    ("echo | time -f %e sed '1e touch x' f", "ajsoftworks/other", "malformed"),
+    ("printf x | time -f %e sed 's/x/touch y/e'", "ajsoftworks/other", "malformed"),
+    ("printf 'touch x' |& time --quiet -a -o t -f %e bash", "ajsoftworks/other", "malformed"),
+    ("echo x | time -p -f %e sh -s", "ajsoftworks/other", "malformed"),
+    ("cat l | time -f %e xargs sed -i s/a/b/", "ajsoftworks/other", "malformed"),
+    ("time -f %e rm -rf ~/.local/bin/fleet", "ajsoftworks/other", "protected"),
     ("time -p -- rm -rf ~/.local/bin/fleet", "ajsoftworks/other", "protected"),
     ("f@() { cd; cd ajsoftworks/klepsydra; }; f@; rm -rf src", "ajsoftworks/other", "protected"),  # f@(): a function, its body tracked
     ("f!( ) { cd; cd ajsoftworks/klepsydra; }; f!; touch newfile", "ajsoftworks/other", "protected"),
@@ -1862,6 +1870,7 @@ ALLOWED = [
     ("grep -l PARALLEL docs | parallel echo; echo \"see man PARALLEL\"; parallel echo ::: a", "ajsoftworks/other"),  # a mention sets nothing
     # 12-09 live (Heph): a ; and the words needs-you in an s/// replacement are text, no r command.
     ('cd /home/ajbar/.local/state/fleet-orchestrator && sed -i \'0,/^- ❓ \\*\\*Claude Science\\*\\*/s//- ✅ **Claude Science** CLOSED 12-09 15:0x (used once on MacBook, nothing to keep, apps removed; needs-you line gone). Was:/\' HEPH.md && grep -n "Claude Science\\*\\* CLOSED" HEPH.md | cut -c1-120', "ajsoftworks"),
+    ("time -f %e sed -n 1p f; echo x | time -f %e wc -l; time -f %e sed -i 's/a/b/' f.md; time -p make test", "ajsoftworks/other"),
     # 12-09 live (headless): the same shape, short; and a grep read with glob operands and 2>/dev/null
     # behind a loop whose body redirects (refused by the installed guard as a write to klepsydra/fleet/*.sh).
     ("cd ~/.local/state/fleet-orchestrator && sed -i '0,/^- X/s//- Y (...needs-you line gone). Was:/' HEPH.md && grep -n ... HEPH.md", "ajsoftworks"),
@@ -2735,6 +2744,7 @@ def latency(folder, home, n=60):
 # turns red is a guard condition no test holds.
 MUTANTS = [
     # #808: sed as GNU sed reads it.
+    ('time -f after a pipe read as the keyword', 'shellpath.py', '            if words[i : i + 1] and words[i].startswith("-"):\n                # time -f', '            if False:\n                # time -f'),
     ('sed added text missed', 'fleet_guard.py', '            prog.added.append(back(parts[1]))', '            pass'),
     ('sed e command missed', 'fleet_guard.py', '            if cmd == "e":\n                prog.e = True', '            if cmd == "e":\n                pass'),
     ('sed s///e flag missed', 'fleet_guard.py', '                if ch == "e":\n                    prog.e = True', '                if ch == "e":\n                    pass'),
