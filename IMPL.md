@@ -50,11 +50,15 @@
   code; parallel bundles letter by letter; {= =}/--rpl/--parens refused. Kept on purpose: a
   $((..)) in a sed script stays unreadable (a digit after s is the delimiter). Pre-existing routes
   from the code review commented on #812.
-- Next round: 29 (code-review medium + a fresh Opus reader with bx_safe.py; reports in .scratch808/).
+- Round 29 code-review half: the narrow fast path only when no >& <& &> >| (redirects spelled with
+  & or |); flock's lock path never read as an option; {= =} checked before ::: only; one
+  long_prefix() for getopt's prefix rule, one launch_starts() for xargs/find. Kept: xargs -a FILE
+  and < FILE are data by policy (a file of commands is the sanctioned route). Opus half pending.
+- Next: round 29 Opus report (.scratch808/review-r29-opus.md), then round 30 if not clean.
 - Verify: `python3 -I fleet/guard/test_guard.py` (1903 cases), `python3 -I fleet/guard/test_sed.py
   2500 SEED`; mutants: .scratch808/genmut.py (local, untracked; run from fleet/guard with
   `python3 -I ../../.scratch808/genmut.py ../../.scratch808/mutants.txt`) writes the #808 block,
-  338 names run via GUARD_MUTANT_ONLY under `fleet heavy` (12-09 full run 789 mutants, survivors fixed;
+  345 names run via GUARD_MUTANT_ONLY under `fleet heavy` (12-09 full run 789 mutants, survivors fixed;
   differential seed 709 and superset clean).
   Round reports and the PR draft: .scratch808/review-r*-opus.md, pr-body.md.
 - Next: rounds until one comes back clean (code-review medium + fresh Opus); then the PR
