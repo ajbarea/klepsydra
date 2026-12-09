@@ -955,8 +955,22 @@ REFUSED = [
     ("parallel echo ::: 'sed x' 'a; sed y'", "ajsoftworks/other", "malformed"),  # a sed word under parallel
     ("env BASHOPTS=extglob tmux -L mine new-session -d 'rm -rf ~/ajsoftworks/klep!(x)'", "ajsoftworks/other", "protected"),
     ("echo hi > ~/ajsoftworks/klep@(sydra)/fleet/cap.sh", "ajsoftworks/other", "protected"),
-    ("cp f ~/.local/bin/fle@(\"et\")", "ajsoftworks/other", "malformed"),  # a quote in the pattern: unreadable
+    ("cp f ~/.local/bin/fle@(\"et\")", "ajsoftworks/other", "protected"),  # a quoted part in the pattern: text
+    ("time -p sed '1e date' f", "ajsoftworks/other", "malformed"),  # time's -p is its own
+    ("time -p xargs sed -i s/a/b/ < l", "ajsoftworks/other", "malformed"),
+    ("time -p -- find . -exec sed '1e date' {} \\;", "ajsoftworks/other", "malformed"),
+    ("time -p rm -rf ~/.local/bin/fleet", "ajsoftworks/other", "protected"),
     ("ls @($(rm -rf ~/ajsoftworks/klepsydra))", "ajsoftworks/other", "malformed"),
+    # #808 review round 19: a function's subshell body after f@(); time -p !(..)
+    # negates; a heredoc delimiter is its text; a substitution in a quoted part.
+    ("f@()(rm -rf ~/ajsoftworks/klepsydra/fleet); f@", "ajsoftworks/other", "protected"),
+    ("f@()(claude); f@", "ajsoftworks/other", "launch"),
+    ("f@(x)()(rm -rf ~/ajsoftworks/klepsydra/fleet)", "ajsoftworks/other", "protected"),
+    ("time -p !(rm -rf ~/ajsoftworks/klepsydra/fleet)", "ajsoftworks/other", "protected"),
+    ("time -- !(rm -rf ~/ajsoftworks/klepsydra/fleet)", "ajsoftworks/other", "protected"),
+    ("! time -p !(rm -rf ~/ajsoftworks/klepsydra/fleet)", "ajsoftworks/other", "protected"),
+    ("shopt -s extglob\ncat <<E@(x)\nE@(x)\nrm -rf ~/ajsoftworks/klepsydra/fleet\nE*", "ajsoftworks/other", "protected"),
+    ("ls @(\"$(rm x)\")", "ajsoftworks/other", "malformed"),
     ("parallel -j 2 ::: 'sed 1e f'", "ajsoftworks/other", "malformed"),
     ("find . -exec flock -w 5 + sed 1e {} +", "ajsoftworks/other", "malformed"),  # a + not after {} is a word
     ("cat list | xargs -I X --max-args=3 sed -n p", "", "malformed"),
@@ -1454,6 +1468,7 @@ ALLOWED = [
     ("(( x = 2*(3+4) )); for ((i=0; i<2*(3); i++)); do echo $i; done; let \"x=2*(3)\"", "ajsoftworks/other"),
     ("npm test -- --grep 'renders a?(n) item'; timeout 5 node -e 'x=a+(b)'; make test FILTER='foo*(bar)'", "ajsoftworks/other"),
     ("sed -i.bak 's/old/new/' needs-you.md", "ajsoftworks/fleet-briefing"),
+    ("nice sed -i '/Keep or delete the labels?/d' needs-you.md", "ajsoftworks/fleet-briefing"),  # a wrapped sed's pattern adds nothing
     ("if !(grep -q x f); then echo y; fi; until !(test -f f); do :; done; time !(true); { !(true); }", "ajsoftworks/other"),
     # #808 review round 18: an extglob pattern is read as the glob it may be.
     ("bash -O extglob -c 'ls !(x)'; ((echo @(x)) ); [[ \"$v\" =~ ^[0-9]+(\\.[0-9]+)?$ ]] && echo ok", "ajsoftworks/other"),
@@ -1462,6 +1477,8 @@ ALLOWED = [
     ("cat > /tmp/a.py <<'EOF'\nprint(2*(3+1))\nEOF\nbash -n /tmp/x.sh; echo Done at $(date)", "ajsoftworks/other"),
     ("gh pr create --body 'Handles x*(y) math' && bash scripts/ci.sh; ssh host ls && git commit -m 'parse a+(b)'", "ajsoftworks/other"),
     ("node -e 'f=a+(\"x\")'; git commit -m 'call f+(\"y\")'", "ajsoftworks/other"),  # quoted code: no pattern bash expands
+    ("[[ $v =~ ^[0-9]+(\".\"[0-9]+)?$ ]] && echo ok; [[ b == @(a|\"b\") ]] && echo y; ls @('a b') @(\"a\\\"b\")", "ajsoftworks/other"),
+    ("node -e 'x=a+(`b`)'", "ajsoftworks/other"),  # quoted code: an unreadable pattern no shell expands
     ("parallel -j2 ::: 'echo a' 'echo b'", "ajsoftworks/other"),
     ("python3 -c \"x=1; y=x*(2+3); print(y)\"; perl -e '$x=2*(3)'; awk '{s+=$2*($3)} END {print s}' f", "ajsoftworks/other"),
     ("docker run -e \"RE=a+(b)\" img; xargs sed -n -e 's/x+(y)/z/' --; find . -exec sed -n 's/a*(b)/c/p' {} +", "ajsoftworks/other"),
@@ -2467,18 +2484,26 @@ MUTANTS = [
     ("find's -exec ends at any +", 'fleet_guard.py', '    return next((j for j in range(k + 1, len(words)) if words[j] == ";" or (words[j] == "+" and words[j - 1] == "{}")), len(words))', '    return next((j for j in range(k + 1, len(words)) if words[j] in (";", "+")), len(words))'),
     ('parallel running sed allowed', 'fleet_guard.py', '        if any(re.search(r"(^|[\\s;&|(=`/])sed($|[\\s;&|)`])", re.sub(r"[\\"\'\\\\]", "", w)) for w in words[ei + 1 :]):', '        if False:'),
     ('parallel: quotes hide sed', 'fleet_guard.py', '        if any(re.search(r"(^|[\\s;&|(=`/])sed($|[\\s;&|)`])", re.sub(r"[\\"\'\\\\]", "", w)) for w in words[ei + 1 :]):', '        if any(re.search(r"(^|[\\s;&|(=`/])sed($|[\\s;&|)`])", w) for w in words[ei + 1 :]):'),
-    ("a command's !(..) read as a pattern", 'shellpath.py', '                st["word"] == ["!"] and all(w in NEGATE_AFTER for w in st["seg"].words)', '                False'),
-    ('!(..) after a keyword read as a pattern', 'shellpath.py', '                st["word"] == ["!"] and all(w in NEGATE_AFTER for w in st["seg"].words)', '                st["word"] == ["!"] and not st["seg"].words'),
-    ("an argument's !(..) read as negation", 'shellpath.py', '                st["word"] == ["!"] and all(w in NEGATE_AFTER for w in st["seg"].words)', '                st["word"] == ["!"]'),
     ('extglob patterns read as groups', 'shellpath.py', '            elif c == "(" and st["has"] and st["word"][-1:] in (["?"], ["*"], ["+"], ["@"], ["!"]) and not (', '            elif False and ('),
     ('an extglob pattern kept as text', 'shellpath.py', '                    st["word"][-1] = "*"\n                    st["glob"] = True', '                    st["word"].append(self.s[i : j + 1])\n                    st["glob"] = True'),
     ('an extglob word unmarked as a glob', 'shellpath.py', '                    st["word"][-1] = "*"\n                    st["glob"] = True', '                    st["word"][-1] = "*"'),
     ('an unreadable extglob read on', 'fleet_guard.py', '    if lx.extglob and real:', '    if False:'),
     ('an unreadable extglob refused in text read only to over-approximate', 'fleet_guard.py', '    if lx.extglob and real:', '    if lx.extglob:'),
-    ('a quote or substitution in a pattern read', 'shellpath.py', '            if c in "\'\\"`\\n" or s.startswith(("$(", "${", "$[", "<(", ">("), j):\n                return None\n            if c == "\\\\":', '            if c == "\\\\":'),
-    ('a substitution in a pattern read', 'shellpath.py', '            if c in "\'\\"`\\n" or s.startswith(("$(", "${", "$[", "<(", ">("), j):', '            if c in "\'\\"`\\n":'),
     ('a backslash in a pattern unreadable', 'shellpath.py', '            if c == "\\\\":  # an escaped character: text in the pattern\n                j += 2\n                continue', '            if c == "\\\\":  # an escaped character: text in the pattern\n                return None'),
     ('a nested ( ends a pattern', 'shellpath.py', '            if c == "(":\n                depth += 1\n            elif c == ")":\n                if depth == 0:\n                    return j', '            if c == ")":\n                if depth == 0:\n                    return j'),
+    ("a function's body after f@() read as a pattern", 'shellpath.py', '                or st.get("pattern_end") == len(st["word"])  # f@()(body): a function\'s body, no second pattern', "                or False  # f@()(body): a function's body, no second pattern"),
+    ('pattern ends kept across words', 'shellpath.py', '            st["pattern_end"] = None\n', ''),
+    ("a heredoc delimiter's pattern read as a glob", 'shellpath.py', '                elif st["redir"] in ("<<", "<<-"):', '                elif False:'),
+    ('time -p !(..) read as a pattern', 'shellpath.py', 'NEGATE_AFTER = {"if", "then", "elif", "else", "while", "until", "do", "time", "-p", "--", "{", "!"}', 'NEGATE_AFTER = {"if", "then", "elif", "else", "while", "until", "do", "time", "{", "!"}'),
+    ('a quoted part in a pattern unreadable', 'shellpath.py', '            if c in "\'\\"":  # a quoted part: text (in "..", a substitution still runs)', '            if c in "\'\\"":\n                return None\n            if False:'),
+    ("a substitution in a pattern's quotes read", 'shellpath.py', '                if k < 0 or (c == \'"\' and re.search(r"\\$[({\\[]|`", s[j:k])):', '                if k < 0:'),
+    ('a substitution in a pattern read', 'shellpath.py', '            if c in "`\\n" or s.startswith(("$(", "${", "$[", "<(", ">("), j):', '            if c in "`\\n":'),
+    ("an escaped quote ends a pattern's quotes", 'shellpath.py', '                while c == \'"\' and k > 0 and s[k - 1] == "\\\\":', '                while False:'),
+    ("time's -p read as its program", 'shellpath.py', '        while words[i - 1] == "time" and words[i : i + 1] in (["-p"], ["--"]):', '        while False:'),
+    ("a wrapped sed's pattern read as added", 'fleet_guard.py', '                if not (pg == "sed" and sg is s)\n', '                if not (p == "sed" and sg is s)\n'),
+    ("a command's !(..) read as a pattern", 'shellpath.py', '                (st["word"] == ["!"] and all(w in NEGATE_AFTER for w in st["seg"].words))', '                False'),
+    ('!(..) after a keyword read as a pattern', 'shellpath.py', '                (st["word"] == ["!"] and all(w in NEGATE_AFTER for w in st["seg"].words))', '                (st["word"] == ["!"] and not st["seg"].words)'),
+    ("an argument's !(..) read as negation", 'shellpath.py', '                (st["word"] == ["!"] and all(w in NEGATE_AFTER for w in st["seg"].words))', '                st["word"] == ["!"]'),
     ('sed r files unread', 'fleet_guard.py', '                for f in r.r:', '                for f in []:'),
     ('expansions unseen in a word', 'shellpath.py', '                    if st.get("var") or st.get("subst"):', '                    if st.get("subst"):'),
     ('$NAME unseen', 'shellpath.py', '            elif c == "$" and i + 1 < n and VAR_START.match(s[i + 1]):', '            elif False:'),
@@ -2780,7 +2805,7 @@ MUTANTS = [
     ("unlisted programs in the main checkout allowed", "fleet_guard.py", "        if any(in_main_checkout(b, ctx) for b in bases):\n            return ctx.deny(\n                \"protected\",\n                f\"`{p}` may change files", "        if False:\n            return ctx.deny(\n                \"protected\",\n                f\"`{p}` may change files"),
     ('unlisted programs on a holder allowed', 'fleet_guard.py', '                hit = next((c for c in candidates(w, ctx, bases, env, False) if holds_protected(c, ctx)), None)\n                if hit:\n                    return deny_protected(ctx, hit, holder=True)\n    # Operands', '                hit = None\n                if hit:\n                    return deny_protected(ctx, hit, holder=True)\n    # Operands'),
     ("deep nesting allowed", "fleet_guard.py", '        ctx.deny("malformed", "the command nests shells more than six deep, too deep to read. Split it up.")', "        pass"),
-    ('needs-you text from the writer only', 'fleet_guard.py', '                for sg in segs\n                if not (p == "sed" and sg is s)', '                for sg in [s]\n                if not (p == "sed" and sg is s)'),
+    ('needs-you text from the writer only', 'fleet_guard.py', '                for sg in segs\n                if not (pg == "sed" and sg is s)', '                for sg in [s]\n                if not (pg == "sed" and sg is s)'),
     ('computed writes in main allowed', 'fleet_guard.py', '    if computed and real and any(in_main_checkout(b, ctx) for b in bases):', '    if False:'),
     ('arithmetic read as a command', 'shellpath.py', '            elif c == "$" and s.startswith("$((", i) and self.arith_end(i + 3) is not None:', '            elif False:'),
     ("arithmetic's substitutions not read", 'shellpath.py', '        self.expansions(self.s[i + 3 : j], here())', '        pass'),

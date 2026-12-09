@@ -52,7 +52,7 @@ CHDIR_OPTS = {
 SUBST = "$\x01"
 PROCSUB = "/dev/fd/63"  # what bash passes for a <(...) or >(...)
 ARITH_PLAIN = re.compile(r"[A-Za-z0-9_ \t+*/%<>=!~^&|?:,.()#-]*\]")  # a $[...] with no escape, quote or expansion
-NEGATE_AFTER = {"if", "then", "elif", "else", "while", "until", "do", "time", "{", "!"}  # !(cmd) there negates a subshell
+NEGATE_AFTER = {"if", "then", "elif", "else", "while", "until", "do", "time", "-p", "--", "{", "!"}  # !(cmd) there negates a subshell
 ASSIGN_TILDE = re.compile(r"[A-Za-z_]\w*\+?=(.*:)?", re.S)  # the text before a ~ bash expands in NAME=.. or NAME+=..
 VAR_START = re.compile(r"[A-Za-z0-9_@*#?$!-]")  # what may follow $ in an expansion of a name or a special parameter
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=")
@@ -143,6 +143,7 @@ class Lexer:
                     st["seg"].words.append(w)
             st["word"], st["has"], st["quoted"], st["subst"], st["glob"] = [], False, False, False, False
             st["var"] = st["split"] = st["arith"] = st["tilde"] = False
+            st["pattern_end"] = None
 
         def endseg(op):
             endword()
@@ -242,7 +243,8 @@ class Lexer:
                     st["seg"].piped = op != "&"
                 i += len(op)
             elif c == "(" and st["has"] and st["word"][-1:] in (["?"], ["*"], ["+"], ["@"], ["!"]) and not (
-                st["word"] == ["!"] and all(w in NEGATE_AFTER for w in st["seg"].words)
+                (st["word"] == ["!"] and all(w in NEGATE_AFTER for w in st["seg"].words))
+                or st.get("pattern_end") == len(st["word"])  # f@()(body): a function's body, no second pattern
             ):  # fmt: skip
                 # x@(a|b): an extglob pattern (without extglob, a syntax
                 # error), read as the glob * it may stand for (klep!(x) as
@@ -253,9 +255,13 @@ class Lexer:
                     self.ok, self.extglob = False, True
                     st["word"].append(c)
                     i += 1
+                elif st["redir"] in ("<<", "<<-"):
+                    st["word"].append(s[i : j + 1])  # a heredoc's delimiter is its text as written
+                    i = j + 1
                 else:
                     st["word"][-1] = "*"
                     st["glob"] = True
+                    st["pattern_end"] = len(st["word"])
                     i = j + 1
             elif c == "(":
                 st["depth"] += 1
@@ -322,10 +328,18 @@ class Lexer:
         s, depth, j = self.s, 0, i + 1
         while j < len(s):
             c = s[j]
-            if c in "'\"`\n" or s.startswith(("$(", "${", "$[", "<(", ">("), j):
+            if c in "`\n" or s.startswith(("$(", "${", "$[", "<(", ">("), j):
                 return None
             if c == "\\":  # an escaped character: text in the pattern
                 j += 2
+                continue
+            if c in "'\"":  # a quoted part: text (in "..", a substitution still runs)
+                k = s.find(c, j + 1)
+                while c == '"' and k > 0 and s[k - 1] == "\\":
+                    k = s.find(c, k + 1)
+                if k < 0 or (c == '"' and re.search(r"\$[({\[]|`", s[j:k])):
+                    return None
+                j = k + 1
                 continue
             if c == "(":
                 depth += 1
@@ -534,6 +548,8 @@ def program_index(words):
     i = 0
     while i < len(words) and (words[i] in KEYWORDS or ASSIGN.match(words[i])):
         i += 1
+        while words[i - 1] == "time" and words[i : i + 1] in (["-p"], ["--"]):
+            i += 1  # the time keyword's own -p and --
     return i
 
 

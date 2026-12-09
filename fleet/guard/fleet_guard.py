@@ -3388,13 +3388,14 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
                     "this writes needs-you.md from a program whose output the guard cannot read. Write the line "
                     "with echo, printf, the Edit tool or `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`.",
                 )
-            # sed's own words were judged above as what it adds (a /pattern/d adds none).
+            # sed's own words (a wrapped sed's too) were judged above as what it
+            # adds (a /pattern/d adds none).
             # Each argument is also a line of its own (echo -e X, printf '%s\n' X), and
             # a literal \n in one ends a line, as echo -e and printf print it.
             text = cmd if not ok else "\n".join(
                 x
                 for sg in segs
-                if not (p == "sed" and sg is s)
+                if not (pg == "sed" and sg is s)
                 for x in sg.bodies + [" ".join(ny_text_args(sg))] + sg.words[program_index(sg.words) + 1 :]
                 + [w.split("=", 1)[1] for w in sg.words if ASSIGN.match(w)]
             )
