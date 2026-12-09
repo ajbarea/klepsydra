@@ -52,6 +52,7 @@ CHDIR_OPTS = {
 SUBST = "$\x01"
 PROCSUB = "/dev/fd/63"  # what bash passes for a <(...) or >(...)
 ARITH_PLAIN = re.compile(r"[A-Za-z0-9_ \t+*/%<>=!~^&|?:,.()#-]*\]")  # a $[...] with no escape, quote or expansion
+COMPOUND_OPEN = {"{", "if", "while", "until", "for", "case", "select", "[[", "(("}  # what opens a compound command
 NEGATE_AFTER = {"if", "then", "elif", "else", "while", "until", "do", "time", "-p", "--", "{", "!"}  # !(cmd) after these negates a subshell
 ASSIGN_TILDE = re.compile(r"[A-Za-z_]\w*\+?=(.*:)?", re.S)  # the text before a ~ bash expands in NAME=.. or NAME+=..
 VAR_START = re.compile(r"[A-Za-z0-9_@*#?$!-]")  # what may follow $ in an expansion of a name or a special parameter
@@ -242,8 +243,8 @@ class Lexer:
                     st["seg"].piped = op != "&"
                 i += len(op)
             elif c == "(" and st["has"] and st["word"][-1:] in (["?"], ["*"], ["+"], ["@"], ["!"]) and not (
-                (st["word"] == ["!"] and negates(st["seg"].words))
-                or (re.match(r"\(\s*\)", s[i:]) and st["redir"] is None and not st["seg"].words)  # f@() { ..; }: a function
+                (st["word"] == ["!"] and command_position(st["seg"].words))
+                or (re.match(r"\(\s*\)", s[i:]) and st["redir"] is None and names_function(st["seg"].words))  # f@() { ..; }: a function
             ):  # fmt: skip
                 # x@(a|b): an extglob pattern (without extglob, a syntax
                 # error), read as the glob * it may stand for (klep!(x) as
@@ -537,28 +538,43 @@ def base(w):
 
 
 
-def negates(words):
-    """Whether a lone ! next in a segment of WORDS is bash's negation (so
-    !(cmd) runs cmd): at a command's start, or after a reserved word that
-    opens a command list (if { :; } then, for x do, time -p --), with no
-    program word before it (rm -- !(keep) is a glob)."""
+def command_position(words):
+    """Whether the next word of a segment holding WORDS stands where bash reads
+    a command: at the segment's start, or after a reserved word that opens a
+    command list (if { :; } then, for x do, time -p --, function f {,
+    coproc X {), with no program word before it (rm -- !(keep) is a glob).
+    Bash reads !(cmd) there as negation and f@() as a function's name."""
     if not words:
         return True
-    pi = program_index(words)
-    closed = words[pi : pi + 1] == ["[["] and words[-2:-1] == ["]]"]  # while [[ 1 ]] do
-    return words[-1] in NEGATE_AFTER and (pi == len(words) or closed)
+    i = program_index(words, names=True)
+    closed = words[i : i + 1] == ["[["] and words[-2:-1] == ["]]"]  # while [[ 1 ]] do
+    return words[-1] in NEGATE_AFTER and (i == len(words) or closed)
 
 
-def program_index(words):
-    """The index of a segment's program: past keywords and assignments."""
+def names_function(words):
+    """Whether a NAME() next in a segment of WORDS defines a function: where a
+    command may stand, or right after such a function keyword."""
+    return command_position(words) or (words[-1:] == ["function"] and command_position(words[:-1]))
+
+
+def program_index(words, names=False):
+    """The index of a segment's program: past keywords and assignments (and,
+    with NAMES, past the NAME of function NAME and coproc NAME {)."""
     if words[:1] and words[0] in ("for", "select", "case"):
         return len(words)  # a word list or a case word: no program
     i = 0
     while i < len(words) and (words[i] in KEYWORDS or ASSIGN.match(words[i])):
         i += 1
-        if words[i - 1] == "time":
+        prev = words[i - 1]
+        if prev == "time":
             while words[i : i + 1] in (["-p"], ["--"]):
                 i += 1  # the time keyword's own -p and --
+        elif not names:
+            continue
+        elif prev == "function" and i < len(words):
+            i += 1  # function NAME: never a program
+        elif prev == "coproc" and words[i + 1 : i + 2] and words[i] not in KEYWORDS and words[i + 1] in COMPOUND_OPEN:
+            i += 1  # coproc NAME { ..; }: NAME names it (coproc claude runs claude)
     return i
 
 

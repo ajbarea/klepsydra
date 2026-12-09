@@ -714,6 +714,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
             check_tmux(s, pi, ctx)
             if real:
                 check_named_program(words, pi, ctx, env_s)
+                check_pattern_program(s, pi, ctx)
             texts = [w for w in words[pi + 1 :] + [t for _, t in s.redirs] if re.search(r"[\s;&|()<>$`'\"\\]", w)]
             texts = [t for t in dict.fromkeys(texts + s.bodies) if t.strip() and t.strip() != cmd.strip()]
             # Code an interpreter runs, wherever the interpreter stands (behind
@@ -1323,6 +1324,7 @@ def built_words(w, env):
 
 
 # Variables whose value the guard knows without the command setting them.
+DEVICE_PATH = re.compile(r"/+(dev|proc)/")  # /dev or /proc however many slashes lead (//proc/self/environ)
 FIXED_VARS = {"HOME", "PWD", "OLDPWD", "USER", "TMPDIR"}
 # Variables that name folders apart from the checkout (klepsydra's app data).
 APART_VARS = {"KLEPSYDRA_DIR", "KLEPSYDRA_STATE", "TMPDIR"}
@@ -1346,6 +1348,26 @@ def check_named_program(words, pi, ctx, env):
                 "launch",
                 f"this runs a program named by an expansion the command does not fix ({w[:60]}), so the guard "
                 "cannot see what runs. Name the program, or set the variable in the same command before it.",
+            )
+
+
+def check_pattern_program(seg, pi, ctx):
+    """A program word that is a pattern bash expands (cl?ude, [c]laude,
+    {claude,x}, @(claude) read as *): the file it names is unknown until it
+    runs, so a pattern that may name claude or tmux is refused."""
+    words = seg.words
+    for i in {pi, effective_index(words, pi)}:
+        if i not in seg.glob_words or i >= len(words):
+            continue
+        pat = words[i]
+        while re.search(r"\{[^{}]*\}", pat):
+            pat = re.sub(r"\{[^{}]*\}", "*", pat)  # a brace list or sequence may hold any name
+        names = [n for n in ("claude", "claude.exe", "tmux") if fnmatch.fnmatchcase(n, base(pat)) or fnmatch.fnmatchcase(n, pat)]
+        if names:
+            return ctx.deny(
+                "launch" if names[0] != "tmux" else "send",
+                f"this runs a program named by a pattern ({words[i][:60]}) that may name {names[0]}, so the guard "
+                "cannot see what runs. Name the program.",
             )
 
 
@@ -2284,6 +2306,13 @@ def sed_values(words):
     return [t for t, _ in words], ""
 
 
+def xargs_drops_replace(val):
+    """Whether xargs -n VAL drops -I: a number other than 1, read as strtol
+    reads it (blanks and a + first); any other value may be 1 and keeps it."""
+    m = re.fullmatch(r"[ \t\n\v\f\r]*\+?([0-9]+)", val)
+    return bool(m) and int(m.group(1)) != 1
+
+
 def xargs_program(words, ei):
     """(the index of the program GNU xargs at EI runs, its replace string or
     None), or (None, None) where the guard cannot tell."""
@@ -2305,7 +2334,7 @@ def xargs_program(words, ei):
             if hits[0] in req and not eq:
                 i += 1
                 val = words[i] if i < len(words) else ""
-            if hits[0] == "max-args" and not re.fullmatch(r"0*1", val):
+            if hits[0] == "max-args" and xargs_drops_replace(val):
                 replace = None  # -n N drops -I unless N is 1
             if hits[0] == "replace":
                 replace = val if eq else "{}"
@@ -2321,7 +2350,7 @@ def xargs_program(words, ei):
                 if not val:
                     i += 1
                     val = words[i] if i < len(words) else ""
-                replace = val if c == "I" else None if c == "L" or (c == "n" and not re.fullmatch(r"0*1", val)) else replace
+                replace = val if c == "I" else None if c == "L" or (c == "n" and xargs_drops_replace(val)) else replace
                 break
             if c in "eil":
                 replace = (w[j + 1 :] or "{}") if c == "i" else None if c == "l" else replace
@@ -3349,9 +3378,9 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
                     )
                 for f in r.r:
                     # (stdin, /dev or /proc: never read, the guard's own stdin among them)
-                    found = [] if re.match(r"(/dev/|/proc/|-$)", f) else [
+                    found = [] if f == "-" or DEVICE_PATH.match(f) else [
                         c for c in candidates(f, ctx, here, env, False)
-                        if os.path.isfile(c) and os.path.getsize(c) < 1 << 16 and not any(re.match(r"/(dev|proc)/", x) for x in link_chain(c))
+                        if os.path.isfile(c) and os.path.getsize(c) < 1 << 16 and not any(DEVICE_PATH.match(x) for x in link_chain(c))
                     ]  # fmt: skip
                     if not found:
                         return ctx.deny(

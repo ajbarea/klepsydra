@@ -7,12 +7,13 @@
   `--` is refused; xargs needs `--`. needs-you: w files, -i backups, stdin text, find/xargs.
   shellpath: var/split/arith/tilde_words, herestrings; $[..] plain only; an extglob pattern is
   read as the glob * (unreadable ones refused); negates() for a lone !(; time -p -- skipped.
-- Rounds 1-22 done (code-review medium + fresh Opus each); round 22's code-review fixes are in
-  the checkpoint commit. Follow-ups filed: #812-#816 (routes read as text, stale values,
-  time/-c/here-strings, needs-you by fragment, IFS/${X#}).
-- In flight at the 12-09 checkpoint (Windows Update reboot): the round-22 Opus reader (its
-  report lands in the /tmp scratchpad, lost on reboot: rerun round 22's Opus reader).
-- Verify: `python3 -I fleet/guard/test_guard.py` (1744 cases), `python3 -I fleet/guard/test_sed.py
+- Rounds 1-22 done (code-review medium + fresh Opus each). Round 22 (rerun after the reboot):
+  one command_position() for !(..) and f@() (past function NAME, coproc NAME {), a pattern
+  program that may name claude or tmux refused (cl?ude, {claude,x}, @(claude)), //proc in
+  needs-you r, xargs -n read as strtol reads it. Pre-existing, left: under extglob a
+  command-position !(x) is a pattern program (main misses it too).
+- Next round: 23 (code-review medium + a fresh Opus reader; reports in .scratch808/).
+- Verify: `python3 -I fleet/guard/test_guard.py` (1776 cases), `python3 -I fleet/guard/test_sed.py
   2500 SEED`; mutants: .scratch808/genmut.py (local, untracked; run from fleet/guard with
   `python3 -I ../../.scratch808/genmut.py ../../.scratch808/mutants.txt`) writes the #808 block,
   204 names run via GUARD_MUTANT_ONLY under `fleet heavy` (last: 208 of 208 killed, sweeps clean).

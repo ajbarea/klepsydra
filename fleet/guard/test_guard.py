@@ -74,6 +74,7 @@ def make_home():
     (home / "lnk").symlink_to(co)  # a cwd that is a link to the main checkout
     (home / "m k").symlink_to(co / "src" / "app.js")  # a link whose name holds a space
     (home / "in-link").symlink_to("/dev/stdin")  # a link a sed -f script may come through
+    (home / "env-link").symlink_to("/proc/self/environ")  # a link to a regular /proc file
     (home / "~").mkdir()  # a folder named ~ (sed -f~/x opens ./~/x: bash expands no ~ there)
     (home / "~" / "x").symlink_to("/dev/stdin")
     (home / "pfd").symlink_to("/proc/self/fd")  # a link to a folder: pfd/0 is stdin
@@ -989,9 +990,39 @@ REFUSED = [
     ("ls | xargs sed -i --follow-symlinks \"1r ../fix.sed\" --", "ajsoftworks/other", "needs-you"),
     # #808 review round 22: xargs -n with a non-ASCII digit; r of stdin.
     ("xargs -n ² sed -n p", "ajsoftworks/other", "malformed"),  # judged, no crash: -n ² drops nothing, sed needs --
-    ("xargs -I{} --max-args=¹ sed -n p", "ajsoftworks/other", "malformed"),
+    ("xargs -I{} --max-args=¹ sed {} -- x", "ajsoftworks/other", "malformed"),  # an unknown count keeps -I
     ("sed -i '1r /dev/stdin' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("sed -i '1r in-link' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
+    # #808 review round 22: !(..) and f@() after function NAME {, coproc NAME {
+    # and any reserved word; a pattern as the program; //proc; xargs -n +1.
+    ("function f { !(rm -rf ~/ajsoftworks/klepsydra/fleet); }; f", "ajsoftworks/other", "protected"),
+    ("function f { { !(tmux kill-server); }; }; f", "ajsoftworks/other", "send"),
+    ("function g { function f { !(tmux kill-server); }; f; }; g", "ajsoftworks/other", "send"),
+    ("coproc X { !(claude); }", "ajsoftworks/other", "launch"),
+    ("coproc X if :; then !(echo x > ~/.gitconfig); fi", "ajsoftworks/other", "protected"),
+    ("coproc claude", "ajsoftworks/other", "launch"),  # coproc's NAME only before a compound command
+    ("bash -c 'function f { !(claude); }; f'", "ajsoftworks/other", "launch"),
+    ("{ f@() { cd; cd ajsoftworks/klepsydra; }; }; f@; rm -rf src", "ajsoftworks/other", "protected"),
+    ("if true; then f@() { cd; cd ajsoftworks/klepsydra; }; fi; f@; rm -rf src", "ajsoftworks/other", "protected"),
+    ("! f@() { cd; cd ajsoftworks/klepsydra; }; f@; git commit -qam x", "ajsoftworks/other", "protected"),
+    ("time f@() { cd; cd ajsoftworks/klepsydra; }; f@; rm -rf src", "ajsoftworks/other", "protected"),
+    ("if false; then :; else f@() { cd; cd ajsoftworks/klepsydra; }; fi; f@; rm -rf src", "ajsoftworks/other", "protected"),
+    ("if [[ 1 ]] then f@() { cd; cd ajsoftworks/klepsydra; }; fi; f@; rm -rf src", "ajsoftworks/other", "protected"),
+    ("coproc { f@() { cd; cd ajsoftworks/klepsydra; }; }; f@; rm -rf src", "ajsoftworks/other", "protected"),
+    ("if :; then function f@() { cd; cd ajsoftworks/klepsydra; }; fi; f@; rm -rf src", "ajsoftworks/other", "protected"),
+    ("@(claude)", "ajsoftworks/other", "launch"),
+    ("cl?ude -p hi", "ajsoftworks/other", "launch"),
+    ("[c]laude", "ajsoftworks/other", "launch"),
+    ("{claude,x}", "ajsoftworks/other", "launch"),
+    ("timeout 5 cl*", "ajsoftworks/other", "launch"),
+    ("{tmux,kill-server}", "ajsoftworks/other", "launch"),  # a brace list may name claude too
+    ("X=$(printf '\\n- Keep or del%s\\n' 'ete the old labels?') sed -i '$r //proc/self/environ' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
+    ("sed -i '1r //dev/stdin' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
+    ("sed -i '1r ../../env-link' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),  # a link into /proc
+    ("cat list | xargs -I{} -n +1 sed {} -- x.txt", "ajsoftworks/other", "malformed"),
+    ("cat list | xargs -I{} -n ' 1' sed {} -- x.txt", "ajsoftworks/other", "malformed"),
+    ("cat list | xargs -I{} --max-args=+1 sed {} -- x.txt", "ajsoftworks/other", "malformed"),
+    ("N=1; cat list | xargs -I{} -n $N sed {} -- x.txt", "ajsoftworks/other", "malformed"),
     ("if { :; } then !(rm -rf ~/ajsoftworks/klepsydra/fleet); fi", "ajsoftworks/other", "protected"),  # ! after then negates
     ("while { :; } do !(tmux kill-server); break; done", "ajsoftworks/other", "send"),
     ("if [[ -d . ]] then !(claude); fi", "ajsoftworks/other", "launch"),
@@ -1513,6 +1544,12 @@ ALLOWED = [
     ("[[ $v =~ ^[0-9]+(\".\"[0-9]+)?$ ]] && echo ok; [[ b == @(a|\"b\") ]] && echo y; ls @('a b')", "ajsoftworks/other"),
     ("node -e 'x=a+(`b`)'", "ajsoftworks/other"),  # quoted code: an unreadable pattern no shell expands
     ("ls @(a|(b);claude)", "ajsoftworks/other"),  # a nested ( ) and a ; inside one pattern
+    # #808 review round 22: a pattern program that names no guarded program;
+    # function and coproc words that run nothing guarded; xargs -n 2 drops -I.
+    ("[ -f x ] && echo ok; ./scripts/*.sh; ls *.py; bash scripts/{a,b}.sh", "ajsoftworks/other"),
+    ("function f { ! (true); }; f; coproc X { sleep 1; }; function g@ { echo y; }", "ajsoftworks/other"),
+    ("cat list | xargs -I{} -n 2 sed -n p -- x.txt", "ajsoftworks/other"),
+    ("shopt -s extglob\nfor f in !(claude); do echo $f; done; coproc echo then !(claude)", "ajsoftworks/other"),  # globs, not negation (coproc echo { names it echo)
     ("find ~/ajsoftworks/fleet-briefing -name needs-you.md -o -name sed", ""),  # -name sed names a file
     ("parallel -j2 ::: 'echo a' 'echo b'", "ajsoftworks/other"),
     ("python3 -c \"x=1; y=x*(2+3); print(y)\"; perl -e '$x=2*(3)'; awk '{s+=$2*($3)} END {print s}' f", "ajsoftworks/other"),
@@ -2470,11 +2507,11 @@ MUTANTS = [
     ('$[...] in quotes read as text', 'shellpath.py', '            elif s.startswith("$[", i):\n                i = self.arith_bracket(i, st, here)', '            elif False:\n                i = self.arith_bracket(i, st, here)'),
     ('an arithmetic word read as an fd', 'shellpath.py', '        fd = w.isdigit() and not st["quoted"] and not st.get("arith")', '        fd = w.isdigit() and not st["quoted"]'),
     ('sed: SED_VAR misses $[', 'fleet_guard.py', '|\\$[0-9@*#?$!-]|\\$\\[")', '|\\$[0-9@*#?$!-]")'),
-    ('xargs -I unread', 'fleet_guard.py', '                replace = val if c == "I" else None if c == "L" or (c == "n" and not re.fullmatch(r"0*1", val)) else replace', '                replace = None if c == "L" or (c == "n" and not re.fullmatch(r"0*1", val)) else replace'),
-    ('xargs: a later -L keeps -I', 'fleet_guard.py', '                replace = val if c == "I" else None if c == "L" or (c == "n" and not re.fullmatch(r"0*1", val)) else replace', '                replace = val if c == "I" else None if (c == "n" and not re.fullmatch(r"0*1", val)) else replace'),
-    ('xargs: a later -n keeps -I', 'fleet_guard.py', '                replace = val if c == "I" else None if c == "L" or (c == "n" and not re.fullmatch(r"0*1", val)) else replace', '                replace = val if c == "I" else None if c == "L" else replace'),
-    ('xargs: -n1 drops -I', 'fleet_guard.py', '                replace = val if c == "I" else None if c == "L" or (c == "n" and not re.fullmatch(r"0*1", val)) else replace', '                replace = val if c == "I" else None if c == "L" or c == "n" else replace'),
-    ('xargs: a later --max-args keeps -I', 'fleet_guard.py', '            if hits[0] == "max-args" and not re.fullmatch(r"0*1", val):', '            if False:'),
+    ('xargs -I unread', 'fleet_guard.py', '                replace = val if c == "I" else None if c == "L" or (c == "n" and xargs_drops_replace(val)) else replace', '                replace = None if c == "L" or (c == "n" and xargs_drops_replace(val)) else replace'),
+    ('xargs: a later -L keeps -I', 'fleet_guard.py', '                replace = val if c == "I" else None if c == "L" or (c == "n" and xargs_drops_replace(val)) else replace', '                replace = val if c == "I" else None if (c == "n" and xargs_drops_replace(val)) else replace'),
+    ('xargs: a later -n keeps -I', 'fleet_guard.py', '                replace = val if c == "I" else None if c == "L" or (c == "n" and xargs_drops_replace(val)) else replace', '                replace = val if c == "I" else None if c == "L" else replace'),
+    ('xargs: -n1 drops -I', 'fleet_guard.py', '                replace = val if c == "I" else None if c == "L" or (c == "n" and xargs_drops_replace(val)) else replace', '                replace = val if c == "I" else None if c == "L" or c == "n" else replace'),
+    ('xargs: a later --max-args keeps -I', 'fleet_guard.py', '            if hits[0] == "max-args" and xargs_drops_replace(val):', '            if False:'),
     ("xargs: --max-args's value unread", 'fleet_guard.py', '                i += 1\n                val = words[i] if i < len(words) else ""\n            if hits[0] == "max-args"', '                i += 1\n            if hits[0] == "max-args"'),
     ('$[ with more than arithmetic read as a number', 'shellpath.py', '        self.ok = False\n        st["word"].append("$[")', '        st["word"].append("$[")'),
     ('$[ any text read as arithmetic', 'shellpath.py', 'ARITH_PLAIN = re.compile(r"[A-Za-z0-9_ \\t+*/%<>=!~^&|?:,.()#-]*\\]")', 'ARITH_PLAIN = re.compile(r"[^]]*\\]")'),
@@ -2536,21 +2573,33 @@ MUTANTS = [
     ("$'..' in a pattern read", 'shellpath.py', '            if c in "`\\n" or s.startswith(("$(", "${", "$[", "<(", ">(", "$\'", \'$"\'), j):', '            if c in "`\\n" or s.startswith(("$(", "${", "$[", "<(", ">("), j):'),
     ("time's -p read as its program", 'shellpath.py', '            while words[i : i + 1] in (["-p"], ["--"]):', '            while False:'),
     ("time's -p -- read as one option", 'shellpath.py', '            while words[i : i + 1] in (["-p"], ["--"]):\n                i += 1  # the time keyword\'s own -p and --', '            if words[i : i + 1] in (["-p"], ["--"]):\n                i += 1  # the time keyword\'s own -p and --'),
-    ("a function's f@() read as a pattern", 'shellpath.py', '                or (re.match(r"\\(\\s*\\)", s[i:]) and st["redir"] is None and not st["seg"].words)  # f@() { ..; }: a function', '                or False  # f@() { ..; }: a function'),
-    ('f@( ) read as a pattern', 'shellpath.py', '                or (re.match(r"\\(\\s*\\)", s[i:]) and st["redir"] is None and not st["seg"].words)  # f@() { ..; }: a function', '                or (re.match(r"\\(\\)", s[i:]) and st["redir"] is None and not st["seg"].words)  # f@() { ..; }: a function'),
+    ("a function's f@() read as a pattern", 'shellpath.py', '                or (re.match(r"\\(\\s*\\)", s[i:]) and st["redir"] is None and names_function(st["seg"].words))  # f@() { ..; }: a function', '                or False  # f@() { ..; }: a function'),
+    ('f@( ) read as a pattern', 'shellpath.py', '                or (re.match(r"\\(\\s*\\)", s[i:]) and st["redir"] is None and names_function(st["seg"].words))  # f@() { ..; }: a function', '                or (re.match(r"\\(\\)", s[i:]) and st["redir"] is None and names_function(st["seg"].words))  # f@() { ..; }: a function'),
     ('needs-you: a -f or r edit under find unread', 'fleet_guard.py', '            if any(fr.inplace and (fr.files or fr.r) for _, fr in reads):', '            if False:'),
     ('needs-you: an r file under find read as judged', 'fleet_guard.py', '            if any(fr.inplace and (fr.files or fr.r) for _, fr in reads):', '            if any(fr.inplace and fr.files for _, fr in reads):'),
     ("needs-you: a find predicate's value read as a sed", 'fleet_guard.py', 'if base(s.words[k]) == "sed" and not (pg == "find" and s.words[k - 1] in FIND_VALUED)]', 'if base(s.words[k]) == "sed"]'),
     ('needs-you: a wrapped sed under find dropped', 'fleet_guard.py', 'if base(s.words[k]) == "sed" and not (pg == "find" and s.words[k - 1] in FIND_VALUED)]', 'if base(s.words[k]) == "sed" and not (pg == "find" and s.words[k - 1].startswith("-") and s.words[k - 1] not in FIND_EXEC)]'),
-    ("a command's !(..) read as a pattern", 'shellpath.py', '                (st["word"] == ["!"] and negates(st["seg"].words))', '                False'),
-    ("an argument's !(..) read as negation", 'shellpath.py', '                (st["word"] == ["!"] and negates(st["seg"].words))', '                st["word"] == ["!"]'),
-    ('!(..) after a keyword read as a pattern', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (pi == len(words) or closed)', '    return False'),
-    ("!(..) after a program's word read as negation", 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (pi == len(words) or closed)', '    return words[-1] in NEGATE_AFTER'),
-    ('!(..) after [[ .. ]] do read as a pattern', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (pi == len(words) or closed)', '    return words[-1] in NEGATE_AFTER and pi == len(words)'),
-    ('!(..) after any word with no program read as negation', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (pi == len(words) or closed)', '    return pi == len(words) or closed'),
-    ("!(..) at a command's start read as a pattern", 'shellpath.py', '    if not words:\n        return True\n    pi = program_index(words)', '    if not words:\n        return False\n    pi = program_index(words)'),
-    ('needs-you: r of stdin read', 'fleet_guard.py', '                    found = [] if re.match(r"(/dev/|/proc/|-$)", f) else [', '                    found = [] if False else ['),
-    ('needs-you: r through a link to stdin read', 'fleet_guard.py', '                        if os.path.isfile(c) and os.path.getsize(c) < 1 << 16 and not any(re.match(r"/(dev|proc)/", x) for x in link_chain(c))', '                        if os.path.isfile(c) and os.path.getsize(c) < 1 << 16'),
+    ("a command's !(..) read as a pattern", 'shellpath.py', '                (st["word"] == ["!"] and command_position(st["seg"].words))', '                False'),
+    ("an argument's !(..) read as negation", 'shellpath.py', '                (st["word"] == ["!"] and command_position(st["seg"].words))', '                st["word"] == ["!"]'),
+    ('!(..) after a keyword read as a pattern', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (i == len(words) or closed)', '    return False'),
+    ("!(..) after a program's word read as negation", 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (i == len(words) or closed)', '    return words[-1] in NEGATE_AFTER'),
+    ('!(..) after [[ .. ]] do read as a pattern', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (i == len(words) or closed)', '    return words[-1] in NEGATE_AFTER and i == len(words)'),
+    ('!(..) after any word with no program read as negation', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (i == len(words) or closed)', '    return i == len(words) or closed'),
+    ("!(..) at a command's start read as a pattern", 'shellpath.py', '    if not words:\n        return True\n    i = program_index(words, names=True)', '    if not words:\n        return False\n    i = program_index(words, names=True)'),
+    ('!(..) after function NAME read as a pattern', 'shellpath.py', '        elif prev == "function" and i < len(words):\n            i += 1  # function NAME: never a program', '        elif False:\n            i += 1  # function NAME: never a program'),
+    ('!(..) after coproc NAME read as a pattern', 'shellpath.py', '        elif prev == "coproc" and words[i + 1 : i + 2] and words[i] not in KEYWORDS and words[i + 1] in COMPOUND_OPEN:', '        elif False:'),
+    ("coproc's program read as its name", 'shellpath.py', '        elif prev == "coproc" and words[i + 1 : i + 2] and words[i] not in KEYWORDS and words[i + 1] in COMPOUND_OPEN:', '        elif prev == "coproc" and words[i + 1 : i + 2] and words[i] not in KEYWORDS:'),
+    ('f@() after function read as a pattern', 'shellpath.py', '    return command_position(words) or (words[-1:] == ["function"] and command_position(words[:-1]))', '    return command_position(words)'),
+    ('f@() after a keyword read as a pattern', 'shellpath.py', '    return command_position(words) or (words[-1:] == ["function"] and command_position(words[:-1]))', '    return not words or (words[-1:] == ["function"] and command_position(words[:-1]))'),
+    ('needs-you: //proc read', 'fleet_guard.py', 'DEVICE_PATH = re.compile(r"/+(dev|proc)/")', 'DEVICE_PATH = re.compile(r"/(dev|proc)/")'),
+    ('xargs: -n +1 drops -I', 'fleet_guard.py', '    m = re.fullmatch(r"[ \\t\\n\\v\\f\\r]*\\+?([0-9]+)", val)', '    m = re.fullmatch(r"[ \\t\\n\\v\\f\\r]*\\+?([0-9]+)", val.strip(" +"))'),
+    ('xargs: an unknown -n drops -I', 'fleet_guard.py', '    return bool(m) and int(m.group(1)) != 1', '    return not m or int(m.group(1)) != 1'),
+    ('a pattern program unread', 'fleet_guard.py', '                check_pattern_program(s, pi, ctx)', '                pass'),
+    ('a brace list program read as text', 'fleet_guard.py', '            pat = re.sub(r"\\{[^{}]*\\}", "*", pat)  # a brace list or sequence may hold any name', '            break  # a brace list or sequence may hold any name'),
+    ('a wrapped pattern program unread', 'fleet_guard.py', '    for i in {pi, effective_index(words, pi)}:\n        if i not in seg.glob_words', '    for i in {pi}:\n        if i not in seg.glob_words'),
+    ('a pattern program of tmux unread', 'fleet_guard.py', 'for n in ("claude", "claude.exe", "tmux") if', 'for n in ("claude", "claude.exe") if'),
+    ('needs-you: r of stdin read', 'fleet_guard.py', '                    found = [] if f == "-" or DEVICE_PATH.match(f) else [', '                    found = [] if False else ['),
+    ('needs-you: r through a link to stdin read', 'fleet_guard.py', '                        if os.path.isfile(c) and os.path.getsize(c) < 1 << 16 and not any(DEVICE_PATH.match(x) for x in link_chain(c))', '                        if os.path.isfile(c) and os.path.getsize(c) < 1 << 16'),
     ('sed r files unread', 'fleet_guard.py', '                for f in r.r:', '                for f in []:'),
     ('expansions unseen in a word', 'shellpath.py', '                    if st.get("var") or st.get("subst"):', '                    if st.get("subst"):'),
     ('$NAME unseen', 'shellpath.py', '            elif c == "$" and i + 1 < n and VAR_START.match(s[i + 1]):', '            elif False:'),
