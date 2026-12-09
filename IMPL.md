@@ -29,8 +29,14 @@
   (the bare-option guess refused uv run --frozen pytest tests/*); read -raHOME.
 - Kept on purpose: a glob or "$f" before sed's -- is refused (a file named --expression=1e..
   would be an option, CWE-88); the message names the fix (-- before it).
-- Next round: 26 (code-review medium + a fresh Opus reader; reports in .scratch808/).
-- Verify: `python3 -I fleet/guard/test_guard.py` (1872 cases), `python3 -I fleet/guard/test_sed.py
+- Round 26 (code-review medium + Opus): eval read both joined and word by word; shell_code
+  takes + options and options after -c (bash -c -e CODE); flock -c, script -c, su -c, env -S
+  command strings; parallel's inputs judged as words to a known command; a here-string is
+  code only for a shell reading stdin; -p takes a value only for uv; the fallback reader
+  keeps built words, substitutions and redirects. Pre-existing left: #812 (strace, ltrace,
+  unshare, busybox), #815 (sed y), eval of a value from a command's output (documented).
+- Next round: 27 (code-review medium + a fresh Opus reader; reports in .scratch808/).
+- Verify: `python3 -I fleet/guard/test_guard.py` (1903 cases), `python3 -I fleet/guard/test_sed.py
   2500 SEED`; mutants: .scratch808/genmut.py (local, untracked; run from fleet/guard with
   `python3 -I ../../.scratch808/genmut.py ../../.scratch808/mutants.txt`) writes the #808 block,
   251 names run via GUARD_MUTANT_ONLY under `fleet heavy` (12-09 full run 789 mutants, survivors fixed;
