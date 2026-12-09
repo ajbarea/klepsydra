@@ -72,11 +72,18 @@
   PARALLEL_HOME refused; one launcher budget (32) per command; analyze's `found` comes from
   launched_segs; shell_code reads env -S through env_s_texts. Not bugs: herestring is a property;
   find * decided; uv's any-sed rule documented and tested. Opus half pending.
-- Next: round 31 Opus report (.scratch808/review-r31-opus.md), then round 32 if not clean.
+- Round 31 Opus half: uv/uvx take long options by full name (EXACT_LONG: clap; --upgrade was read
+  as --upgrade-package's prefix); env under find -exec or xargs is launched; an xargs child reads
+  /dev/null (pipe and here-string dropped) unless -a; a built here-string into xargs/parallel is
+  unread input, and no argument of xargs's; a pattern shell ({sh,}) reads its here-string as code;
+  find_built_option() keeps sure off only for an expansion-led start point with a list after it
+  ("$PWD", ./"$d", one "$d" stay allowed); only the first env -S is read (the rest stand in its
+  later words: 16 behind xargs 17.6 s -> 0.05 s). Fuzz 2767: 0 holes.
+- Next round: 32 (code-review medium + a fresh Opus reader with bx_safe.py; reports in .scratch808/).
 - Verify: `python3 -I fleet/guard/test_guard.py` (1903 cases), `python3 -I fleet/guard/test_sed.py
   2500 SEED`; mutants: .scratch808/genmut.py (local, untracked; run from fleet/guard with
   `python3 -I ../../.scratch808/genmut.py ../../.scratch808/mutants.txt`) writes the #808 block,
-  383 names run via GUARD_MUTANT_ONLY under `fleet heavy` (12-09 full run 789 mutants, survivors fixed;
+  392 names run via GUARD_MUTANT_ONLY under `fleet heavy` (12-09 full run 789 mutants, survivors fixed;
   differential seed 709 and superset clean).
   Round reports and the PR draft: .scratch808/review-r*-opus.md, pr-body.md.
 - Next: rounds until one comes back clean (code-review medium + fresh Opus); then the PR

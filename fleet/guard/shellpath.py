@@ -71,6 +71,9 @@ WRAPPER_GETOPT = {
 # Wrappers whose option tables are partial (uv parses with clap, and its options grow
 # with each release): a sed anywhere behind one is judged.
 PARTIAL_WRAPPERS = {"uv", "uvx"}
+# Wrappers whose parser takes long options by full name only (clap): uv run --upgrade
+# is a flag, not an abbreviation of --upgrade-package.
+EXACT_LONG = {"uv", "uvx"}
 
 
 def long_prefix(w, names):
@@ -81,13 +84,13 @@ def long_prefix(w, names):
     return bool(name) and any(x.startswith(name) for x in names)
 
 
-def option_width(w, short, long):
+def option_width(w, short, long, exact=False):
     """How many words the option W takes, read as getopt_long reads it: 2 when
     a valued letter ends a bundle (-nw 5) or a long name or a prefix of one
     (--timeo 5) has no =VALUE; else 1. SHORT: the valued letters; LONG: the
-    valued long names."""
+    valued long names; EXACT: the parser takes no abbreviation (clap: uv)."""
     if w.startswith("--"):
-        return 2 if "=" not in w and long_prefix(w, long) else 1
+        return 2 if "=" not in w and (w[2:] in long if exact else long_prefix(w, long)) else 1
     for j, c in enumerate(w[1:], 1):
         if c in short:
             return 1 if w[j + 1 :] else 2
@@ -743,7 +746,7 @@ def effective_index(words, pi):
             operands = WRAPPER_GETOPT.get(last, ("", (), 0))[2]
             i += 1
         elif w.startswith("-"):
-            i += option_width(w, *WRAPPER_GETOPT.get(last, WRAPPER_GETOPT[""])[:2])
+            i += option_width(w, *WRAPPER_GETOPT.get(last, WRAPPER_GETOPT[""])[:2], exact=last in EXACT_LONG)
         elif (
             re.fullmatch(r"[0-9]+(\.[0-9]+)?[smhd]?", w)
             or ASSIGN.match(w)

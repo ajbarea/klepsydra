@@ -742,6 +742,8 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 # words, a heredoc a shell reads. Any other word is read as a
                 # command only to over-approximate (real=False).
                 ep = effective_program(words, pi)
+                if ep not in RUNNERS and pi < len(words) and shellish(words[effective_index(words, pi)]):
+                    ep = "sh"  # ({sh,} <<< 'cmd': a pattern that may name a shell)
                 code = shell_code(words, pi)
                 whole = ep in ("ssh", "su", "wsl", "wsl.exe", "at", "batch")
                 # bash <<< 'cmd' (a built one, bash <<< "$X", is check_stdin_shell's)
@@ -892,7 +894,10 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
                 "edit with the Edit tool, or write the commands to a file in a worktree and run bash FILE.",
             )
             return
-    if s.sep in ("|", "|&") and ((prog == "parallel" and not data) or (prog == "xargs" and xargs_runs_input(words, ei))):
+    # (input text the guard cannot read: a pipe, or a here-string bash builds)
+    unread_input = s.sep in ("|", "|&") or (0 <= s.herestring < len(words) and bool(re.search(r"[$`]", words[s.herestring])))
+    argv = [w for j, w in enumerate(words) if j <= ei or j not in s.herestrings]  # (a here-string feeds stdin, no argument)
+    if unread_input and ((prog == "parallel" and not data) or (prog == "xargs" and xargs_runs_input(argv, ei))):
         # printf .. | parallel eval, | xargs nice: the pipe's text is code
         ctx.deny(
             "malformed",
@@ -911,9 +916,7 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
                 end = len(words) if prog == "xargs" else find_exec_end(words, k)
                 # find's {} is a found path, never an option (find reads a start
                 # path starting with - as its expression), save -files0-from's names.
-                sure = prog == "find" and not any(
-                    x.startswith("-files0-from") or i in s.var_words for i, x in enumerate(words[ei + 1 : k], ei + 1)
-                )  # (a start point from a variable or substitution may be -files0-from)
+                sure = prog == "find" and not any(x.startswith("-files0-from") for x in words[ei + 1 : k]) and not find_built_option(s, ei, k)
                 check_sed(s, k, ctx, env, end, fed=(prog, token), sure=sure)
         # Where the guard cannot tell the program (xargs's unknown, or a built
         # word before it: xargs nice "$Y" sed, find -exec "$W" sed): each later
@@ -1539,7 +1542,10 @@ def shell_code(words, pi):
         if j < len(words):
             out.add(words[j])
     for k in (k for k in range(pi, len(words)) if base(words[k]) == "env"):
-        out.update(env_s_texts(words, k))
+        texts = env_s_texts(words, k)
+        out.update(texts)
+        if texts:
+            break  # (a later env -S stands in this one's later words, read with them)
     for k in (k for k in range(pi, len(words)) if base(words[k]) in CMD_STRING and base(words[k]) != "env"):
         prog, i, operands = base(words[k]), k + 1, 0
         while i < min(len(words), k + 17):  # (a later word: su's USER and script's FILE may stand between)
@@ -2674,19 +2680,27 @@ def launched_segs(s, pi, ei):
         return sub
 
     if prog in ("find", "xargs"):
+        # (an xargs child reads /dev/null, unless xargs reads its words from -a FILE)
+        own_stdin = prog == "find" or any(re.match(r"-[^-]*a|--a", w) for w in words[ei + 1 : next(iter(launch_starts(words, ei)), None) or len(words)])
         for k in (k for k in launch_starts(words, ei) if k is not None):
-            p = base(words[effective_index(words, k)])
-            if p in SHELLS | {"xargs", "parallel", "find", "env", "ed", "ex"} or CODE.match(p) or shellish(p):
+            e = effective_index(words, k)
+            p = base(words[e])
+            if p in SHELLS | {"xargs", "parallel", "find", "ed", "ex"} or CODE.match(p) or shellish(p) or any(base(words[j]) == "env" for j in range(k, e + 1)):
                 sub = copy.copy(s)
                 end = find_exec_end(words, k) if prog == "find" else len(words)
                 sub.words = words[:end]
-                out.append((carry(sub, end - 1), k))
+                if not own_stdin:
+                    sub.sep, sub.herestrings = "", set()
+                out.append((carry(sub, end - 1) if own_stdin else sub, k))
     for k in (k for k in range(pi, min(ei + 1, len(words))) if base(words[k]) == "env"):
-        for text in env_s_texts(words, k, skip=s.herestrings):
+        texts = env_s_texts(words, k, skip=s.herestrings)
+        for text in texts:
             lexed = [g for g in shellpath.lex(text)[0] if g.words][:1] if len(text) < 1 << 15 else []
             for sub in lexed:
                 sub.sep, sub.redirs, sub.herestrings = s.sep, s.redirs, set()
                 out.append((carry(sub, -1), 0))
+        if texts:
+            break
     return out
 
 
@@ -2708,6 +2722,20 @@ def parallel_env_set(ctx, segs):
         return True
     setters = {"export", "read", "printf", "declare", "typeset", "local", "readonly", "mapfile", "readarray", "getopts"}
     return any(program_index(sg.words) < len(sg.words) and base(sg.words[program_index(sg.words)]) in setters and any(re.fullmatch(r"(-\w*v)?PARALLEL(_HOME)?", w) for w in sg.words) for sg in segs)
+
+
+def find_built_option(s, ei, k):
+    """Whether a start point of the find at EI (before word K) is one bash
+    builds from an expansion that leads it ("$d", not "$PWD" or ./"$d"), which
+    may be -files0-from with a list after it: another start point follows, or
+    bash splits it (unquoted)."""
+    words = s.words
+    stop = next((j for j in range(ei + 1, k) if words[j][:1] in ("-", "(", "!")), k)
+    for i in range(ei + 1, stop):
+        led = i in s.var_words and re.match(r"[$`]|" + re.escape(SUBST), words[i]) and not re.match(r"\$\{?(PWD|HOME)\b", words[i])
+        if led and (i + 1 < stop or i in s.split_words):
+            return True
+    return False
 
 
 def launch_starts(words, ei):
