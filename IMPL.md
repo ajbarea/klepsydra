@@ -60,11 +60,18 @@
   (env_split); an xargs program from an expansion is code; --plus and PARALLEL= refused; a shell,
   xargs or parallel under find -exec gets the stdin/pipe/parallel rules. Nit left: nested
   find -exec chains of 2500 run 3-6 s (main 0.5-1.6 s), under the 15 s timeout.
-- Next round: 30 (code-review medium + a fresh Opus reader with bx_safe.py; reports in .scratch808/).
+- Round 30 (code-review medium + Opus): env -S read on past its string as an env command
+  (env_s_texts, cmd_string); uv/uvx rows from their --help and PARTIAL_WRAPPERS (any sed behind
+  uv judged); sudo -R; poetry/pdm/hatch/rye/uv tool run; uv -q run; a built find start point
+  drops `sure`; one launched_segs() gives every program find, xargs or env -S launches the stdin,
+  pipe and parallel rules (here-string carried, at most 16, else refused; perf back near main);
+  shellish() for {sh,} and /bin/s?; PARALLEL set any way; a find -exec shell reads its
+  here-string and heredoc as code. Kept: find * (a glob start point) stays allowed.
+- Next round: 31 (code-review medium + a fresh Opus reader with bx_safe.py; reports in .scratch808/).
 - Verify: `python3 -I fleet/guard/test_guard.py` (1903 cases), `python3 -I fleet/guard/test_sed.py
   2500 SEED`; mutants: .scratch808/genmut.py (local, untracked; run from fleet/guard with
   `python3 -I ../../.scratch808/genmut.py ../../.scratch808/mutants.txt`) writes the #808 block,
-  357 names run via GUARD_MUTANT_ONLY under `fleet heavy` (12-09 full run 789 mutants, survivors fixed;
+  374 names run via GUARD_MUTANT_ONLY under `fleet heavy` (12-09 full run 789 mutants, survivors fixed;
   differential seed 709 and superset clean).
   Round reports and the PR draft: .scratch808/review-r*-opus.md, pr-body.md.
 - Next: rounds until one comes back clean (code-review medium + fresh Opus); then the PR

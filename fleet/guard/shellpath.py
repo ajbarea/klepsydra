@@ -38,8 +38,6 @@ KEYWORDS = {
     "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "in", "case",
     "esac", "function", "select", "time", "!", "{", "}", "]]", "coproc",
 }  # fmt: skip
-# Wrapper options that take the next word as their value (env -u NAME).
-WRAPPER_VALUED = {"-u", "--unset", "-C", "--chdir", "-s", "--signal", "-k", "--kill-after", "-n", "--adjustment", "--with", "-p", "--python", "-f", "--format", "-o", "--output"}
 # Words that run the next word as the program (timeout 5 python3 ...).
 WRAPPERS = {"builtin", "flock", "sudo", "doas", "unbuffer", "xvfb-run", "timeout", "env", "nice", "ionice", "nohup", "setsid", "stdbuf", "command", "exec", "time", "chrt", "taskset", "uv", "uvx", "runuser", "setpriv", "nsenter"}
 # Each wrapper's options as its getopt reads them (from its --help): the short
@@ -59,15 +57,20 @@ WRAPPER_GETOPT = {
     "setpriv": ("", ("ambient-caps", "inh-caps", "bounding-set", "ruid", "euid", "rgid", "egid", "reuid", "regid", "groups", "securebits", "pdeathsig", "selinux-label", "apparmor-profile"), 0),
     "nsenter": ("tW", ("target", "wdns"), 0),
     "runuser": ("uwgGs", ("user", "whitelist-environment", "group", "supp-group", "shell"), 0),
-    "sudo": ("pgCDhrtUuT", ("prompt", "group", "close-from", "chdir", "host", "role", "type", "other-user", "user", "command-timeout"), 0),
+    "sudo": ("pgCDhrRtUuT", ("prompt", "group", "close-from", "chdir", "chroot", "host", "role", "type", "other-user", "user", "command-timeout"), 0),
     "doas": ("uC", (), 0),
     "xvfb-run": ("efnpsw", ("error-file", "auth-file", "server-num", "xauth-protocol", "server-args", "wait"), 0),
-    "uv": ("p", ("python", "with", "directory", "project", "env-file", "extra", "group", "package", "index", "from", "with-requirements", "with-editable", "only-group", "config-file", "cache-dir"), 0),
-    "uvx": ("p", ("python", "with", "from", "with-requirements", "with-editable", "index", "config-file", "cache-dir"), 0),
+    "uv": ("wifPCp", ("allow-insecure-host", "cache-dir", "color", "config-file", "config-setting", "config-settings-package", "default-index", "directory", "env-file", "exclude-newer", "exclude-newer-package", "extra", "extra-index-url", "find-links", "fork-strategy", "group", "index", "index-strategy", "index-url", "keyring-provider", "link-mode", "no-binary-package", "no-build-isolation-package", "no-build-package", "no-editable-package", "no-extra", "no-group", "no-sources-package", "only-group", "package", "prerelease", "prerelease-package", "project", "python", "python-platform", "refresh-package", "reinstall-package", "resolution", "upgrade-group", "upgrade-package", "with", "with-editable", "with-requirements"), 0),  # (uv run --help and uv --help, 2026-12)
+    "uvx": ("wcbifPCp", ("allow-insecure-host", "build-constraints", "cache-dir", "color", "config-file", "config-setting", "config-settings-package", "constraints", "default-index", "directory", "env-file", "exclude-newer", "exclude-newer-package", "extra-index-url", "find-links", "fork-strategy", "from", "index", "index-strategy", "index-url", "keyring-provider", "link-mode", "no-binary-package", "no-build-isolation-package", "no-build-package", "no-sources-package", "overrides", "prerelease", "prerelease-package", "project", "python", "python-platform", "refresh-package", "reinstall-package", "resolution", "torch-backend", "upgrade-group", "upgrade-package", "with", "with-editable", "with-requirements"), 0),  # (uvx --help)
     "time": ("fo", ("format", "output"), 0),
     "exec": ("a", (), 0),
     "command": ("", (), 0), "builtin": ("", (), 0), "nohup": ("", (), 0), "setsid": ("", (), 0), "unbuffer": ("", (), 0),
+    # (an option before any wrapper: those of the common wrappers, -p a flag as for command and time)
+    "": ("uCskno", ("unset", "chdir", "signal", "kill-after", "adjustment", "with", "python", "format", "output"), 0),
 }  # fmt: skip
+# Wrappers whose option tables are partial (uv parses with clap, and its options grow
+# with each release): a sed anywhere behind one is judged.
+PARTIAL_WRAPPERS = {"uv", "uvx"}
 
 
 def long_prefix(w, names):
@@ -728,7 +731,7 @@ def effective_index(words, pi):
     """The index of the program a wrapper runs (timeout 5 python3 x -> 2), or
     the segment's own. Each wrapper's options and operands are read as its
     getopt reads them (WRAPPER_GETOPT: env -iu X, flock -nw 5 LOCK, taskset
-    0x1); an option before any wrapper, by the shared WRAPPER_VALUED."""
+    0x1); an option before any wrapper, by the common ones ("" there)."""
     i, last, operands = pi, "", 0
     while i < len(words):
         w = words[i]
@@ -740,14 +743,13 @@ def effective_index(words, pi):
             operands = WRAPPER_GETOPT.get(last, ("", (), 0))[2]
             i += 1
         elif w.startswith("-"):
-            if last in WRAPPER_GETOPT:
-                i += option_width(w, *WRAPPER_GETOPT[last][:2])
-            else:
-                i += 2 if w in WRAPPER_VALUED and w != "-p" else 1
+            i += option_width(w, *WRAPPER_GETOPT.get(last, WRAPPER_GETOPT[""])[:2])
         elif (
             re.fullmatch(r"[0-9]+(\.[0-9]+)?[smhd]?", w)
             or ASSIGN.match(w)
-            or (w == "run" and i > pi and base(words[i - 1]) in ("uv", "poetry", "pipenv", "pdm", "hatch", "rye"))
+            or (w == "run" and i > pi and (last == "uv" or base(words[i - 1]) in ("tool", "poetry", "pipenv", "pdm", "hatch", "rye")))  # (uv -q run X)
+            or (base(w) in ("poetry", "pipenv", "pdm", "hatch", "rye") and words[i + 1 : i + 2] == ["run"])  # (poetry run X; poetry install stays poetry)
+            or (w == "tool" and last == "uv" and words[i + 1 : i + 2] == ["run"])  # (uv tool run X)
         ):
             i += 1
         else:

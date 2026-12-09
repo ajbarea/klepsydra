@@ -747,7 +747,9 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 # bash <<< 'cmd' (a built one, bash <<< "$X", is check_stdin_shell's)
                 ri = run_file_index(words, pi)  # (a here-string's word is no script file)
                 # (a shell given a script or -c reads its stdin as data; a runner reads it as code)
-                reads_code = ep in RUNNERS and not (ep in SHELLS and ((ri is not None and ri not in s.herestrings) or code))
+                # (find -exec sh: the shell find runs reads find's here-string and heredoc)
+                found = ep == "find" and any(base(words[effective_index(words, k)]) in RUNNERS for k in launch_starts(words, effective_index(words, pi)) if k is not None)
+                reads_code = (ep in RUNNERS and not (ep in SHELLS and ((ri is not None and ri not in s.herestrings) or code))) or found
                 fed = {words[i] for i in s.herestrings if i < len(words) and not re.search(r"[$`]", words[i])} if reads_code else set()
                 if ep == "crontab":  # a table: the command after each line's schedule
                     fed = {"\n".join(re.sub(r"^\s*(@\w+|(\S+\s+){5})", "", ln) for ln in w.split("\n")) for w in fed}
@@ -757,7 +759,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                     code |= {w for w in ev if re.search(r"[$`]", w)}  # (eval echo "$a": the value runs, read alone too)
                 texts += [w for w in dict.fromkeys([*code, *fed]) if w not in texts and re.search(r"[\s;&|()<>$`'\"\\*?[{]", w)]
                 for text in texts:
-                    real_text = text in code or text in fed or whole or (text in s.bodies and ep in RUNNERS)
+                    real_text = text in code or text in fed or whole or (text in s.bodies and (ep in RUNNERS or found))
                     analyze(text, ctx, depth + 1, here, env_s, real=real_text, rdepth=rdepth + 1 if real_text else rdepth)
                     ctx.at = here
         # Every position that names git or a program that writes is checked, as
@@ -778,6 +780,8 @@ def wrapper_reach(words, pi, ei, stop):
     """The last word a program behind wrappers at PI (EI the program the guard
     found) may stand at: past EI by at most one word per option or wrapper
     word, each a value the guard may have read as a flag (exec -a NAME)."""
+    if any(base(words[i]) in shellpath.PARTIAL_WRAPPERS for i in range(pi, min(ei + 1, stop))):
+        return stop - 1  # (uv run --color always sed: a wrapper whose options the guard cannot list)
     return min(stop - 1, ei + sum(1 for i in range(pi, min(ei, stop)) if words[i].startswith("-") or base(words[i]) in shellpath.WRAPPERS))
 
 
@@ -853,21 +857,21 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
         return
     ei = effective_index(words, pi)
     prog = base(words[ei])
-    if prog == "find":
-        # A shell, xargs or parallel find -exec runs reads find's stdin and its
-        # own words as one the shell runs would: the same rules, over its words.
-        for k in (k for k in launch_starts(words, ei) if k is not None):
-            if base(words[effective_index(words, k)]) in SHELLS | {"xargs", "parallel"}:
-                sub = copy.copy(s)
-                sub.words = words[: find_exec_end(words, k)]
-                check_stdin_shell(sub, k, ctx, segs, env)
+    # A program another launches (find -exec sh, xargs parallel, env -S 'bash -s')
+    # reads the same stdin, here-string and heredoc: the same rules, over its words.
+    subs = launched_segs(s, pi, ei)
+    if len(subs) > 16:
+        ctx.deny("malformed", "this nests more launchers than the guard reads (find -exec, xargs, env -S). Write the commands to a file in a worktree and run bash FILE.")
+        return
+    for sub, k in subs:
+        check_stdin_shell(sub, k, ctx, segs, env)
     data = prog == "parallel" and parallel_inputs_data(words, ei)
     if prog == "parallel" and (
         any(
             "{=" in w or long_prefix(w, ("rpl", "parens", "plus"))
             for w in words[ei + 1 : next((k for k in range(ei + 1, len(words)) if words[k].startswith(":::")), len(words))]
         )
-        or any(re.match(r"(\w+=)*PARALLEL=", w) for w in ctx.all_words)
+        or any(re.search(r"(^|\W)PARALLEL(\+?=|$)", w) for w in ctx.all_words)  # (PARALLEL=, +=, printf -v PARALLEL, read PARALLEL)
     ):  # fmt: skip
         ctx.deny(
             "malformed",
@@ -906,7 +910,9 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
                 end = len(words) if prog == "xargs" else find_exec_end(words, k)
                 # find's {} is a found path, never an option (find reads a start
                 # path starting with - as its expression), save -files0-from's names.
-                sure = prog == "find" and not any(x.startswith("-files0-from") for x in words[ei + 1 : k])
+                sure = prog == "find" and not any(
+                    x.startswith("-files0-from") or i in s.var_words for i, x in enumerate(words[ei + 1 : k], ei + 1)
+                )  # (a start point from a variable or substitution may be -files0-from)
                 check_sed(s, k, ctx, env, end, fed=(prog, token), sure=sure)
         # Where the guard cannot tell the program (xargs's unknown, or a built
         # word before it: xargs nice "$Y" sed, find -exec "$W" sed): each later
@@ -965,7 +971,7 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
                 "with -c or a heredoc (python3 - <<'EOF'), or write it to a file in a worktree and run that.",
             )
         return
-    if base(words[ei]) not in ("bash", "sh", "dash", "zsh", "ksh", "rbash", "source", ".") or any(
+    if (base(words[ei]) not in ("bash", "sh", "dash", "zsh", "ksh", "rbash", "source", ".") and not shellish(words[ei])) or any(
         x == "-c" or re.fullmatch(r"-[a-zA-Z]*[cn][a-zA-Z]*", x) for x in words[ei + 1 :]
     ):  # -c: its code is read as a command; -n: it only parses
         return
@@ -1408,9 +1414,27 @@ SHELLS = RUNNERS - {"eval", "xargs", "parallel", "ssh", "at", "batch", "crontab"
 RUNS_ARGS = shellpath.WRAPPERS | RUNNERS | set(CMD_STRING) | {"find", "watch", "strace", "ltrace", "unshare", "chroot", "sg", "newgrp"}
 
 
-def cmd_string(prog, v):
+def env_s_texts(words, k):
+    """The command lines the env at word K runs from its -S strings (cmd_string's
+    rendering), read with env's own option table."""
+    out, i = [], k + 1
+    while i < len(words) and words[i].startswith("-") and words[i] != "--":
+        w = words[i]
+        m = re.fullmatch(r"-[a-zA-Z]*?S(.*)", w, re.S)
+        if m or long_prefix(w, ("split-string",)):
+            val = (m.group(1) if m else w.split("=", 1)[1] if "=" in w else "") or (words[i + 1] if i + 1 < len(words) else "")
+            after = i + 1 if (m and m.group(1)) or (not m and "=" in w) else i + 2
+            out.append(cmd_string("env", val, words[after:]))
+            break
+        i += option_width(w, *CMD_STRING_STOP["env"])
+    return out
+
+
+def cmd_string(prog, v, rest=()):
     """A CMD_STRING value as the shell text it runs. env -S's is split as GNU
-    env's splitbuf splits it (env_split) and quoted back for bash."""
+    env's splitbuf splits it (env_split), quoted back for bash, and read as an
+    env command with env's later words (REST) after it: env puts the split
+    words in place of the -S and reads on (env -S 'sed -n 1p' f -e 1e)."""
     if prog != "env":
         return v
     words = env_split(v)
@@ -1419,9 +1443,9 @@ def cmd_string(prog, v):
     # (a ${NAME} env expands stays one bash reads as an expansion)
     out = []
     for w in words:  # (adjacent text joined, then quoted; a ${NAME} stays one bash reads as an expansion)
-        parts = [(k, "".join(t for _, t in g)) for k, g in itertools.groupby(w, key=lambda x: x[0])]
+        parts = [(k, "".join(t for _, t in g)) for k, g in itertools.groupby(w, key=lambda x: x[0] if x[0] == "text" else id(x))]
         out.append("".join(f'"${{{t}}}"' if k == "var" else shlex.quote(t) for k, t in parts))
-    return " ".join(out)
+    return " ".join(["env", *out, *(shlex.quote(w) for w in rest)])
 
 
 def env_split(v):
@@ -1501,9 +1525,9 @@ def shell_code(words, pi):
         if not re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", words[i]):
             continue
         k = i - 1  # back to the shell, past its other flags and their values (bash -O extglob +x -c)
-        while k >= max(pi, i - 16) and base(words[k]) not in SHELLS and (words[k][:1] in ("-", "+") or (k > pi and words[k - 1][:1] in ("-", "+"))):
+        while k >= max(pi, i - 16) and not shellish(words[k]) and (words[k][:1] in ("-", "+") or (k > pi and words[k - 1][:1] in ("-", "+"))):
             k -= 1
-        if k < pi or base(words[k]) not in SHELLS:
+        if k < pi or not shellish(words[k]):
             continue
         j = i + 1
         while j < min(len(words), i + 17) and re.fullmatch(r"[-+][a-zA-Z]+|--", words[j]):
@@ -1526,9 +1550,9 @@ def shell_code(words, pi):
             for o in CMD_STRING[prog]:
                 m = re.fullmatch(r"-[a-zA-Z]*?" + o[1] + r"(.*)", w, re.S) if len(o) == 2 else None
                 if m:  # -c CMD, -qc CMD, -cCMD, -iSCMD
-                    out.add(cmd_string(prog, m.group(1) if m.group(1) else words[i + 1] if i + 1 < len(words) else ""))
+                    out.add(cmd_string(prog, m.group(1) if m.group(1) else words[i + 1] if i + 1 < len(words) else "", words[i + 1 if m.group(1) else i + 2 :]))
                 elif len(o) > 2 and long_prefix(w, (o[2:],)):
-                    out.add(cmd_string(prog, w.split("=", 1)[1] if "=" in w else words[i + 1] if i + 1 < len(words) else ""))  # --comm=CMD, --split CMD
+                    out.add(cmd_string(prog, w.split("=", 1)[1] if "=" in w else words[i + 1] if i + 1 < len(words) else "", words[i + 1 if "=" in w else i + 2 :]))  # --comm=CMD, --split CMD
             i += option_width(w, *CMD_STRING_STOP[prog]) if prog in CMD_STRING_STOP and w.startswith("-") else 1  # (flock /tmp/new: a lock, no -w)
     out.discard("")
     return out
@@ -2629,6 +2653,47 @@ def sed_values(words):
     return [t for t, _ in words], ""
 
 
+def launched_segs(s, pi, ei):
+    """(segment, program index) for each program the find, xargs or env -S at
+    EI of segment S runs that the stdin rules read (a shell, an interpreter,
+    ed, xargs, parallel, find, env): over its own words (find's up to its ;),
+    with S's here-string carried to its end. env -S's string is split as env
+    splits it and lexed as its own segment."""
+    words, prog, out = s.words, base(s.words[ei]), []
+
+    def carry(sub, last):
+        if 0 <= s.herestring and s.herestring > last:  # (find .. -exec sh \; <<< x)
+            sub.words = sub.words + [words[s.herestring]]
+            sub.herestrings = {len(sub.words) - 1}
+        return sub
+
+    if prog in ("find", "xargs"):
+        for k in (k for k in launch_starts(words, ei) if k is not None):
+            p = base(words[effective_index(words, k)])
+            if p in SHELLS | {"xargs", "parallel", "find", "env", "ed", "ex"} or CODE.match(p) or shellish(p):
+                sub = copy.copy(s)
+                end = find_exec_end(words, k) if prog == "find" else len(words)
+                sub.words = words[:end]
+                out.append((carry(sub, end - 1), k))
+    for k in (k for k in range(pi, min(ei + 1, len(words))) if base(words[k]) == "env"):
+        for text in env_s_texts(words, k):
+            lexed = [g for g in shellpath.lex(text)[0] if g.words][:1] if len(text) < 1 << 15 else []
+            for sub in lexed:
+                sub.sep, sub.redirs = s.sep, s.redirs
+                out.append((sub, 0))
+    return out
+
+
+def shellish(w):
+    """Whether the program word W names a shell, or a pattern bash may expand
+    to one ({sh,}, /bin/s?)."""
+    if base(w) in SHELLS:
+        return True
+    if not re.search(r"[{*?[]", w) or len(w) > 256:
+        return False
+    return any(base(x) in SHELLS or any(fnmatch.fnmatchcase(n, base(x)) for n in SHELLS) for x in brace_words(w)[:64])
+
+
 def launch_starts(words, ei):
     """Where the xargs or find at EI starts each program it runs (xargs's one,
     find's after each -exec), None where xargs's cannot be placed."""
@@ -2658,7 +2723,7 @@ def xargs_runs_input(words, ei):
     k = effective_index(words, runs)  # (xargs nice: nice itself, a runner)
     if any(re.search(r"[$`*?[]", w) or SUBST in w for w in words[runs : k + 1]):
         return True  # (xargs $SHELL -c, xargs "$(command -v sh)": a program the guard cannot name)
-    if base(words[k]) not in SHELLS:
+    if not shellish(words[k]):
         return base(words[k]) in RUNS_ARGS
     code = shell_code(words, k)
     if not code:  # (xargs sh -c: the first input word is the code; xargs sh: the script, unless one is named)
