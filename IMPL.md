@@ -11,10 +11,12 @@
   the checkpoint commit. Follow-ups filed: #812-#816 (routes read as text, stale values,
   time/-c/here-strings, needs-you by fragment, IFS/${X#}).
 - In flight at the 12-09 checkpoint (Windows Update reboot): the round-22 Opus reader (its
-  report lands in scratchpad review-r22-opus.md if it finished; else rerun round 22).
+  report lands in the /tmp scratchpad, lost on reboot: rerun round 22's Opus reader).
 - Verify: `python3 -I fleet/guard/test_guard.py` (1744 cases), `python3 -I fleet/guard/test_sed.py
-  2500 SEED`; mutants: scratchpad genmut.py writes the #808 block and mutants.txt (204 names),
-  run via GUARD_MUTANT_ONLY under `fleet heavy` (last: 208 of 208 killed, sweeps clean).
+  2500 SEED`; mutants: .scratch808/genmut.py (local, untracked; run from fleet/guard with
+  `python3 -I ../../.scratch808/genmut.py ../../.scratch808/mutants.txt`) writes the #808 block,
+  204 names run via GUARD_MUTANT_ONLY under `fleet heavy` (last: 208 of 208 killed, sweeps clean).
+  Round reports and the PR draft: .scratch808/review-r*-opus.md, pr-body.md.
 - Next: fix round 22's Opus findings, then fresh rounds until one is clean; PR (engine:opus,
   assignee ajbarea, links #808, #765); merge on green; needs-you line for AJ's root install
   (docs/fleet-guard.md, one paste: cases 3-4 via #787 and every #808 change need it);
