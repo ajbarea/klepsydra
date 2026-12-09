@@ -518,7 +518,7 @@ test("#388: a character stands whole over its full card's top and left edges, ne
 test("#817: the light comes from behind every figure's middle, and is down to --under-text before the text", () => {
   const css = read("./fleet/wall.css");
   const block = (sel, text = css) => text.match(new RegExp(`\\n\\s*${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
-  const decls = (body) => Object.fromEntries([...body.matchAll(/(--[\w-]+|left|width|padding-left):\s*([^;]+);/g)].map(([, k, v]) => [k, v.trim()]));
+  const decls = (body) => Object.fromEntries([...body.matchAll(/(--[\w-]+|(?<![\w-])left|width|padding-left):\s*([^;]+);/g)].map(([, k, v]) => [k, v.trim()]));
   /** A declared length in px: var()s from `env`, calc() and min() evaluated, cqi against a wall `cqi` px wide. */
   const px = (expr, env, cqi = 1920) => {
     const js = expr
@@ -568,7 +568,7 @@ test("#817: the light comes from behind every figure's middle, and is down to --
     ["cast, a 320 px phone (its wall 264 px)", narrowCast, 264, 22],
   ];
   for (const [what, w, cqi, middle] of cases) {
-    const env = { ...seated, ...vars, ...card, ...stand, "--stand-w": w };
+    const env = { ...vars, ...card, ...seated, ...stand, "--stand-w": w }; // inherited first, the header's own rules last
     const figMiddle = px(art.left, env, cqi) + px(art.width, env, cqi) / 2;
     const rays = px("var(--rays-x)", env, cqi);
     assert.equal(figMiddle, middle, `${what}: the figure's middle`);
@@ -576,7 +576,7 @@ test("#817: the light comes from behind every figure's middle, and is down to --
     assert.equal(glowMiddle(env, cqi) - rays, 18, `${what}: the glow keeps its place beside the rays`);
     const from = px("var(--fade-from)", env, cqi), to = px("var(--fade-to)", env, cqi), text = px(card["padding-left"], env, cqi);
     assert.ok(from >= rays, `${what}: full light at the rays' origin (fade from ${from} px)`);
-    assert.ok(text - to >= 21, `${what}: light down to --under-text ${text - to} px before the text at ${text} px`);
+    assert.ok(text - Math.max(from, to) >= 21, `${what}: light down to --under-text ${text - Math.max(from, to)} px before the text at ${text} px`);
   }
   // Done and dim cards draw no light, and Compact no stage: neither needs an anchor.
   assert.match(css, /\.card:is\(\.tone-done, \.dim\) \.stage \{ background: var\(--grain\); \}/);

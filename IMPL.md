@@ -11,6 +11,8 @@
   Minor fixed: fade-from = max(rays-x, fade-to - 40) (a 320 px phone kept the rays' origin dim),
   test reads both mask properties, the glow offset and the seated padding from the CSS, a real
   320 px phone case, px() refuses tokens it cannot evaluate; 8 mutants killed.
+- Verify round (fresh Opus): clean; 2 Minor test gaps fixed (env in cascade order, text check
+  on max(fade-from, fade-to)), both of its surviving mutants now caught.
 - Next: verify pass, merge, build + install, live check on the wall.
 
 ## Branch feat/fleet-trace (#702, fixes #627): `fleet trace`, resumed 12-07
