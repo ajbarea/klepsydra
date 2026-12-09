@@ -18,6 +18,7 @@ Run: python3 -I fleet/guard/test_sed.py [N] [SEED]
 
 import importlib.util
 import os
+import pwd
 import random
 import re
 import shutil
@@ -172,7 +173,7 @@ def check_options(g, rng, n, fails):
 # here-strings, process substitutions inside and between words, escapes.
 WORDS = [
     " ", " ", " ", "-n", "-e", "p", "'1e x'", '"a b"', "<<<p", "<<< q", "<(:)", "x<(true)y", "'a\\'", "$'\\n'", "\\ ",
-    "--", "-f", "f", "'s/a/b/'", '""', "''", "a''b", '"x"y', "\\'", "--expression=p", '"$[0]"', '"a$[0]b"', "$[0]",
+    "--", "-f", "f", "'s/a/b/'", '""', "''", "a''b", '"x"y', "\\'", "--expression=p", '"$[0]"', '"a$[0]b"', "$[0]", "a=~", "a=b:~/x", "'a'=~", "-a=~", "a\\=~",
 ]  # fmt: skip
 
 
@@ -196,6 +197,12 @@ def check_words(g, rng, n, fails):
             continue
         theirs = [re.sub(r"/dev/fd/\d+", sp.PROCSUB, w.decode("utf-8", "replace")) for w in out.stdout.split(b"\0")[:-1]]
         compared += 1
+        # A ~ bash expands (in NAME=..) must be in a word the guard marks:
+        # bash's word is then the guard's with the home for some of its ~s.
+        home = pwd.getpwuid(os.getuid()).pw_dir
+        if len(mine) == len(theirs):
+            at = [i for i in range(1, len(seg.words)) if i not in seg.herestrings]
+            mine = [b if a != b and k in seg.tilde_words and b.replace(home, "~") == a else a for k, a, b in zip(at, mine, theirs)]
         if mine != theirs:
             fails.append(f"bash gives sed {theirs!r} for {cmd!r}; the guard reads {mine!r}")
     return compared

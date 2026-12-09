@@ -50,8 +50,9 @@ CHDIR_OPTS = {
 }  # fmt: skip
 
 SUBST = "$\x01"
-PROCSUB = "/dev/fd/63"
-ARITH_PLAIN = re.compile(r"[A-Za-z0-9_ \t+*/%<>=!~^&|?:,.()#-]*\]")  # a $[...] with no escape, quote or expansion  # what bash passes for a <(...) or >(...)
+PROCSUB = "/dev/fd/63"  # what bash passes for a <(...) or >(...)
+ARITH_PLAIN = re.compile(r"[A-Za-z0-9_ \t+*/%<>=!~^&|?:,.()#-]*\]")  # a $[...] with no escape, quote or expansion
+ASSIGN_TILDE = re.compile(r"[A-Za-z_]\w*=(.*:)?", re.S)  # the text before a ~ bash expands in NAME=..
 VAR_START = re.compile(r"[A-Za-z0-9_@*#?$!-]")  # what may follow $ in an expansion of a name or a special parameter
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=")
 
@@ -69,7 +70,7 @@ class Seg:
         self.var_words = set()  # indexes of words holding a $NAME, ${...} or $(...) bash expands
         self.split_words = set()  # indexes of words with an unquoted expansion (bash splits its value)
         self.arith_words = set()  # indexes of words holding a $((...)): its digits stand as 0
-        self.tilde_words = set()  # indexes of words starting with an unquoted ~ (bash expands it)
+        self.tilde_words = set()  # indexes of words with an unquoted ~ bash expands (at the start, in NAME=..)
         self.parent = parent
         self.paren = 0  # inside ( ): its cd moves no later command
         self.scope = scope  # the command list it is in: the whole command, a $(...), a <(...)
@@ -93,6 +94,7 @@ class Lexer:
 
     def __init__(self, s):
         self.s, self.segs, self.ok = s, [], True
+        self.extglob = False  # an @(..), !(..), +(..), ?(..) or *(..) pattern: bash's extglob, unread
 
     def run(self):
         i = self.parse(0, None, None)
@@ -238,6 +240,14 @@ class Lexer:
                     prev.piped = True
                     st["seg"].piped = op != "&"
                 i += len(op)
+            elif c == "(" and st["has"] and st["word"][-1:] in (["?"], ["*"], ["+"], ["@"], ["!"]) and not (
+                st["seg"].words[:1] == ["[["] or (st["word"] == ["!"] and not st["seg"].words)
+            ):  # fmt: skip
+                # x@(a|b): an extglob pattern (without extglob, a syntax
+                # error); [[ == @(..) ]] and a command's !(..) are not.
+                self.ok, self.extglob = False, True
+                st["word"].append(c)
+                i += 1
             elif c == "(":
                 st["depth"] += 1
                 st["groups"].append(next(_IDS))
@@ -260,7 +270,9 @@ class Lexer:
                 st["seg"].after_group = True
                 i += 1
             else:
-                st["tilde"] = st.get("tilde") or (c == "~" and not st["has"])
+                # ~ at a word's start, or after the = or a : of NAME=.. (bash
+                # expands both, the second outside posix mode)
+                st["tilde"] = st.get("tilde") or (c == "~" and (not st["has"] or bool(ASSIGN_TILDE.fullmatch("".join(st["word"])))))
                 st["word"].append(c)
                 st["has"] = True
                 st["glob"] = st.get("glob") or c in "*?[{"
