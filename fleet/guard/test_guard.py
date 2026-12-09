@@ -1862,6 +1862,10 @@ ALLOWED = [
     ("grep -l PARALLEL docs | parallel echo; echo \"see man PARALLEL\"; parallel echo ::: a", "ajsoftworks/other"),  # a mention sets nothing
     # 12-09 live (Heph): a ; and the words needs-you in an s/// replacement are text, no r command.
     ('cd /home/ajbar/.local/state/fleet-orchestrator && sed -i \'0,/^- ❓ \\*\\*Claude Science\\*\\*/s//- ✅ **Claude Science** CLOSED 12-09 15:0x (used once on MacBook, nothing to keep, apps removed; needs-you line gone). Was:/\' HEPH.md && grep -n "Claude Science\\*\\* CLOSED" HEPH.md | cut -c1-120', "ajsoftworks"),
+    # 12-09 live (headless): the same shape, short; and a grep read with glob operands and 2>/dev/null
+    # behind a loop whose body redirects (refused by the installed guard as a write to klepsydra/fleet/*.sh).
+    ("cd ~/.local/state/fleet-orchestrator && sed -i '0,/^- X/s//- Y (...needs-you line gone). Was:/' HEPH.md && grep -n ... HEPH.md", "ajsoftworks"),
+    ('for p in personal ldqis; do ls ~/.claude-api-$p > /tmp/x.$p 2>&1; done; LC_ALL=C grep -n -E "FLEET_HEADLESS_PROFILE" klepsydra/fleet/*.sh klepsydra/fleet/*.py 2>/dev/null | head -6', "ajsoftworks"),
     ("find \"$PWD\" \"$HOME/x\" -name '*.md' -exec sed -i 's/a/b/' {} +; find . -name \"$pat\" -exec sed -i 's/a/b/' {} +; find ./\"$d\" -exec sed -i 's/a/b/' {} +; for d in a b; do find \"$d\" -exec sed -i 's/a/b/' {} +; done", "ajsoftworks/other"),
     ("ls *.py | xargs python3; ls *.py | xargs -n1 python3; uv run --upgrade-package rich python x.py; uv run --with rich --upgrade pytest", "ajsoftworks/other"),
     ("parallel tar -cJf {}.tar.xz {} ::: a b; xargs -n1 echo <<< 'a b'; xargs -I{} sh -c 'echo \"$1\"' _ {} <<< 'a'", "ajsoftworks/other"),  # tar's -J; a here-string to echo or fixed sh -c code
