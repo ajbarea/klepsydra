@@ -66,7 +66,6 @@ class Seg:
         self.subst_words = set()  # indexes of words holding a substitution
         self.glob_words = set()  # indexes of words with an unquoted * ? [ or {
         self.var_words = set()  # indexes of words holding a $NAME, ${...} or $(...) bash expands
-        self.procsub = []  # the word indexes where a <(...) or >(...) stands (a /dev/fd path there)
         self.split_words = set()  # indexes of words with an unquoted expansion (bash splits its value)
         self.arith_words = set()  # indexes of words holding a $((...)): its digits stand as 0
         self.tilde_words = set()  # indexes of words starting with an unquoted ~ (bash expands it)
@@ -201,7 +200,6 @@ class Lexer:
                 i += 1
             elif c in "<>" and i + 1 < n and s[i + 1] == "(":
                 # bash puts a /dev/fd path where it stands, in the word around it.
-                st["seg"].procsub.append(len(st["seg"].words))
                 i = self.parse(i + 2, ")", (st["seg"], -1))
                 st["word"].append(PROCSUB)
                 st["has"] = st["var"] = True

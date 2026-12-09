@@ -57,9 +57,10 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
   # A shell reading commands from a pipe, a here-string, /dev/stdin or <(..).
   stdinsh='\|&?[[:space:]]*([^|;&]*[[:space:]/({])?(ba|da|z|k|rba)?sh([[:space:]]|$|[;)}])|<<<|/dev/stdin|/dev/fd/|[<>]\(|\|&?[[:space:]]*(ed|ex)([[:space:]]|$)|-f[[:space:]]*-([[:space:]]|$)|--file=-'
   # sed's e command or s///e flag runs text as a shell command: an e may follow
-  # any delimiter, so any e after a sed is read in full, as is any script file
-  # (-f, --file: stdin, /dev or /proc however spelled) and a lone -.
-  sede='(^|[^A-Za-z0-9_])sed([[:space:]].*)?(e|/proc/|[[:space:]=f]-([[:space:]]|$)|[[:space:]]-[A-Za-z]*f|--f)'
+  # any delimiter, so any e after a sed is read in full, as is a w (a file it
+  # writes, through a link too), any script file (-f, --file: stdin, /dev or
+  # /proc however spelled) and a lone -.
+  sede='(^|[^A-Za-z0-9_])sed([[:space:]].*)?(e|w|W|/proc/|[[:space:]=f]-([[:space:]]|$)|[[:space:]]-[A-Za-z]*f|--f)'
   dots='(^|[^A-Za-z0-9_-])\.\.?([^A-Za-z0-9_]|$)'
   wide='(^|[[:space:];&|()<>])/(home(/[^/[:space:];&|()<>]*)?)?/?([[:space:];&|()<>]|$)'
   if [[ $cmd != *claude* && $cmd != *tmux* && $cmd != *send* && $cmd != *paste* &&
