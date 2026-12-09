@@ -7,6 +7,9 @@
 import { OVERLAYS } from "./dom.js";
 import { resting } from "./rest.js";
 import { fold, goneStill, needsYou, shipped, spanLabel } from "./day.js";
+import { wheelIntent, zoomFactor } from "./gesture.js";
+import { holderAt, orchestratorDay } from "./orch.js";
+import { wheelPixels } from "../zoom.js";
 
 const MARK = {
   commit: '<svg viewBox="0 0 16 18" aria-hidden="true"><circle cx="8" cy="9" r="3.2" fill="#f3ead7" stroke="#0e0c0a"/></svg>',
@@ -73,7 +76,7 @@ function dur(s) {
 // ---------------------------------------------------------------- model
 const S = {
   win: null, rivers: [], headless: null, gate: null, rows: [], view: { t0: 0, t1: 1 },
-  pinned: null, hover: null, expanded: false, phone: false,
+  pinned: null, hover: null, expanded: false, phone: false, scroll: 0,
   dirtyTex: true, dirtyOv: true, maxTok: 1, maxTools: 1, range: "day",
 };
 
@@ -146,6 +149,33 @@ function mergeSegments(agents, end) {
   return out.filter((s) => s.end > s.start);
 }
 
+/**
+ * The orchestrator's row (#740): every session that ran in the orchestrator's
+ * pane, whoever wore the role, as one river; orch.js decides its holders and
+ * water.
+ */
+function orchRiver(members, end) {
+  if (!members.length) return null;
+  const faceOf = (m) => ({ name: m.character || "Orchestrator", accent: m.accent || GOLD, portrait: portraitOf(m), id: m.id });
+  const day = orchestratorDay(members, end, faceOf);
+  if (!day.segs.length) return null;
+  const { segs, holders, handovers, now, current } = day;
+  // Everything the row says of "its session" comes from `current` alone.
+  const face = faceOf(current);
+  const events = members.flatMap((m) => m.events).sort((a, b) => a.at - b.at);
+  return {
+    key: "r:orchestrator", kind: "river", orch: true,
+    name: "Orchestrator",
+    title: now ? `${face.name} holds it` : `${face.name} held it last`,
+    repo: current.repo ?? null, branch: current.branch ?? null, engine: "claude", account: current.account ?? null,
+    portrait: face.portrait, accent: face.accent, holder: face.name,
+    coarse: segs.some((x) => x.source === "coarse"),
+    segs, folded: fold(segs), events, ship: events.filter((e) => SHIPPED.has(e.kind)),
+    act: actIndex(members), members: day.members, holders, handovers,
+    current: current.id,
+  };
+}
+
 function build(d) {
   S.rivers = []; S.headless = null; S.gate = null; S.maxTok = 1; S.maxTools = 1;
   S.win = d.window; S.fd = d;
@@ -159,8 +189,11 @@ function build(d) {
   S.byId = byId;
   const groups = new Map();
   const tribs = [];
+  // The orchestrator's sessions, whoever held the role, share one row (#740).
+  const orchs = [];
   for (const a of d.agents) {
     if (isTributary(a)) { tribs.push(a); continue; }
+    if (a.orchestrator) { orchs.push(a); continue; }
     const key = a.character || a.title || a.id;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(a);
@@ -184,7 +217,7 @@ function build(d) {
     subs.forEach((g, i) => lanesOf.set(i ? `${key}#${g.members[0].id}` : key, g.members));
   }
   for (const [key, members] of lanesOf) {
-    const lead = members.find((m) => m.role === "orchestrator") || members[members.length - 1];
+    const lead = members[members.length - 1];
     const segs = mergeSegments(members, end);
     if (!segs.length) continue;
     const folded = fold(segs);
@@ -198,18 +231,30 @@ function build(d) {
       coarse: segs.some((s) => s.source === "coarse"),
       segs, folded, events: members.flatMap((m) => m.events).sort((a, b) => a.at - b.at),
       act: actIndex(members), members,
+      // The session the river stands for now (every reader of "its current session" uses this).
+      current: lead.id,
     };
     r.ship = r.events.filter((e) => SHIPPED.has(e.kind));
     for (const m of members) byId.set(m.id, r);
     S.rivers.push(r);
   }
-  // order: asking you now, then live, then done, then ended most recent first; orchestrator leads its tier
+  // order: asking you now, then live, then done, then ended most recent first
   const tier = (r) => {
     const s = r.segs[r.segs.length - 1].state;
     return s === "waiting_you" ? 0 : LIVE.has(s) ? 1 : s === "done" ? 2 : 3;
   };
-  S.rivers.sort((a, b) => tier(a) - tier(b) || (b.role === "orchestrator") - (a.role === "orchestrator")
-    || b.segs[b.segs.length - 1].start - a.segs[a.segs.length - 1].start);
+  S.rivers.sort((a, b) => tier(a) - tier(b) || b.segs[b.segs.length - 1].start - a.segs[a.segs.length - 1].start);
+  // Pinned above every tier: one orchestrator at a time, so one row (none on a day without one).
+  const orch = orchRiver(orchs, end);
+  if (orch) {
+    for (const m of orch.members) byId.set(m.id, orch);
+    S.rivers.unshift(orch);
+  }
+  if (perf) {
+    window.__clockOrch = orch && { holders: orch.holders.map((h) => [h.name, h.from, h.to, h.portrait]), handovers: orch.handovers.map((h) => [h.from, h.to, h.at]),
+      segs: orch.segs.map((x) => [x.start, x.end, x.state]), title: orch.title };
+    window.__clockHW = (key) => { const x = rowHW.get(key); return x ? [...x.hw] : null; };
+  }
 
   // headless tributaries
   const runs = tribs.map((a) => {
@@ -225,6 +270,7 @@ function build(d) {
       segs, span: liveSpan(a.segments) || [segs[0]?.start ?? a.segments[0].start, segs[0]?.end ?? a.segments[0].start],
       events: a.events, ship: a.events.filter((e) => SHIPPED.has(e.kind)), act: actIndex([a]),
       lastState: a.segments[a.segments.length - 1].state,
+      endState: a.segments.findLast((x) => x.state !== "ended")?.state ?? null,
     };
   }).sort((a, b) => a.span[0] - b.span[0]);
   for (const r of runs) byId.set(r.id, r);
@@ -254,7 +300,12 @@ function build(d) {
   };
 
   // the heavy lock
-  const holds = d.lock.holds.map((h) => ({ ...h, owner: byId.get(h.agent_id) }));
+  // A hold by one of the orchestrator's sessions keeps that session's name and colour.
+  const asMember = (o, id) => {
+    const m = o?.orch ? o.members.find((x) => x.id === id) : null;
+    return m ? { ...o, name: m.character || o.name, accent: m.accent || o.accent } : o;
+  };
+  const holds = d.lock.holds.map((h) => ({ ...h, owner: asMember(byId.get(h.agent_id), h.agent_id) }));
   const waits = d.lock.waits.map((w) => ({ ...w, owner: byId.get(w.agent_id) }));
   const dpts = [];
   for (const w of waits) dpts.push([w.start, 1], [w.end, -1]);
@@ -286,55 +337,142 @@ function build(d) {
 
 // ---------------------------------------------------------------- layout
 const stage = $("#wc-stage"), plot = $("#wc-plot"), glc = $("#wc-gl"), ovc = $("#wc-ov"), unc = $("#wc-un");
+// The river band (#699): every row under the lock. Past the rows' readable minimum
+// it scrolls on its own, under the pinned axis and lock row; its labels scroll natively.
+const scroller = $("#wc-scroll"), band = $("#wc-band");
 let L = {};
-function layout() {
+// A row's base height, and the least it shrinks to so its label still reads.
+const ROW = {
+  gate: [112, 72], river: [74, 40], orchestrator: [96, 50], headless: [116, 88],
+};
+/** Where `row` is drawn now: band rows move with the band's scroll. */
+function vy(row) { return row.pin ? row.y : row.y - S.scroll; }
+/** The height the rows may share: the window under the stage, less what sits under it. */
+function roomFor() {
+  const top = stage.getBoundingClientRect().top + scrollY;
+  const after = root.getBoundingClientRect().bottom - stage.getBoundingClientRect().bottom;
+  // Under the clock: its own margin and each ancestor's bottom padding, border and margin.
+  let tail = 0;
+  for (let e = root; e && e !== document.documentElement; e = e.parentElement) {
+    const cs = getComputedStyle(e);
+    tail += parseFloat(cs.marginBottom) || 0;
+    if (e !== root) tail += (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+  }
+  return Math.floor(innerHeight - top - after - tail);
+}
+function layout(trimmed = false, trim = 0) {
   const W = root.clientWidth || document.documentElement.clientWidth;
   S.phone = W < 700;
+  // Fit the window on the desktop; the phone keeps its page scroll.
+  const fit = !S.phone;
+  root.classList.toggle("is-fit", fit);
+  showLegend();
   const labelW = S.phone ? 68 : 236, mouthW = S.phone ? 0 : 200;
   const plotW = Math.max(120, W - labelW - mouthW);
   const rows = [];
-  let y = 0;
-  const add = (r) => { r.y = y; y += r.h; rows.push(r); return r; };
-  add({ kind: "axis", h: 34 });
-  add({ kind: "gate", ref: S.gate, key: "g", h: S.phone ? 84 : 112, mode: 2 });
-  add({ kind: "gap", h: S.phone ? 10 : 14 });
+  const add = (r) => { rows.push(r); return r; };
+  add({ kind: "axis", h: 34, pin: true });
+  add({ kind: "gate", ref: S.gate, key: "g", h: S.phone ? 84 : ROW.gate[0], min: ROW.gate[1], mode: 2, pin: true });
+  const orch = S.rivers.find((r) => r.orch);
+  if (orch) {
+    const [base, min] = ROW.orchestrator;
+    add({ kind: "river", ref: orch, key: orch.key, h: S.phone ? 72 : base, min: Math.max(min, touchSized() ? TOUCH + 4 : 0), mode: 0, pin: true });
+  }
+  add({ kind: "gap", h: S.phone ? 10 : 14, pin: true });
   for (const r of S.rivers) {
-    const big = r.role === "orchestrator";
-    add({ kind: "river", ref: r, key: r.key, h: S.phone ? (big ? 72 : 58) : (big ? 96 : 74), mode: 0 });
+    if (r.orch) continue;
+    const [base, min] = ROW.river;
+    // On touch a label is a 44 px target, so its row never goes under that.
+    add({ kind: "river", ref: r, key: r.key, h: S.phone ? 58 : base, min: Math.max(min, touchSized() ? TOUCH + 4 : 0), mode: 0 });
   }
   if (S.expanded) {
     add({ kind: "gap", h: 6 });
     for (const l of S.headless.lanes) add({ kind: "lane", ref: l, key: l.key, h: S.phone ? 13 : 15, mode: 3 });
   }
   // Room under the label for its Show runs button: TOUCH less its usual 26 px where it is that tall.
-  add({ kind: "headless", ref: S.headless, key: "h", h: (S.phone ? 86 : 116) + (touchSized() ? TOUCH - 26 : 0), mode: 1 });
+  const tall = touchSized() ? TOUCH - 26 : 0;
+  add({ kind: "headless", ref: S.headless, key: "h", h: (S.phone ? 86 : ROW.headless[0]) + tall, min: ROW.headless[1] + tall, mode: 1 });
   add({ kind: "gap", h: 8 });
-  if (!S.phone) {
-    // grow the rivers to fill the screen, so the day reads from across the room
-    const room = innerHeight - Math.max(0, root.getBoundingClientRect().top) - $(".top").offsetHeight - ($(".still-list")?.offsetHeight ?? 0) - $("#wc-legend").offsetHeight - 30 - ($("#wc-detail").hidden ? 0 : $("#wc-detail").offsetHeight + 10);
-    const flex = rows.filter((r) => r.kind === "river" || r.kind === "headless" || r.kind === "gate");
-    const fixed = y - flex.reduce((a, r) => a + r.h, 0);
-    const k = clamp((room - fixed) / (y - fixed), 1, 1.45);
-    if (k > 1.01) { y = 0; for (const r of rows) { if (flex.includes(r)) r.h = Math.round(r.h * k); r.y = y; y += r.h; } }
+  let room = Infinity;
+  if (fit) {
+    // Share the room: rows grow up to 1.45x to read from across the room, or
+    // shrink to their minimum; past that the band scrolls.
+    room = roomFor() - trim;
+    // One scale for every row that can take it; a row that reaches its
+    // minimum holds there and the rest share what is left.
+    let free = rows.filter((r) => r.min);
+    const base = new Map(free.map((r) => [r, r.h]));
+    let left = room - rows.filter((r) => !r.min).reduce((a, r) => a + r.h, 0);
+    for (let pass = 0; pass < 4 && free.length; pass++) {
+      const k = clamp(left / free.reduce((a, r) => a + base.get(r), 0), 0, 1.45);
+      const held = free.filter((r) => base.get(r) * k < r.min);
+      for (const r of free) r.h = Math.max(r.min, Math.floor(base.get(r) * k));
+      if (!held.length) break;
+      left -= held.reduce((a, r) => a + r.min, 0);
+      free = free.filter((r) => !held.includes(r));
+    }
   }
+  let y = 0;
+  for (const r of rows) { r.y = y; y += r.h; }
   rows.forEach((r, i) => { r.idx = i; });
   let tex = 0;
   for (const r of rows) if (r.mode != null) r.tex = tex++;
-  L = { W, labelW, mouthW, plotW, H: y, rows, texRows: tex };
+  const pinH = rows.filter((r) => r.pin).reduce((a, r) => a + r.h, 0);
+  // What shows: all of it, or the window's share with at least a river's room for the band.
+  const VH = fit ? Math.min(y, Math.max(room, pinH + 2 * ROW.river[1])) : y;
+  L = { W, labelW, mouthW, plotW, H: y, VH, pinH, rows, texRows: tex };
   S.rows = rows;
 
-  stage.style.height = y + "px";
+  stage.style.height = VH + "px";
   const dpr = Math.min(2, devicePixelRatio || 1);
   L.dpr = dpr;
   for (const c of [unc, glc, ovc]) {
-    c.style.left = labelW + "px"; c.style.width = plotW + "px"; c.style.height = y + "px";
-    c.width = Math.round(plotW * dpr); c.height = Math.round(y * dpr);
+    c.style.left = labelW + "px"; c.style.width = plotW + "px"; c.style.height = VH + "px";
+    c.width = Math.round(plotW * dpr); c.height = Math.round(VH * dpr);
   }
-  plot.style.left = labelW + "px"; plot.style.width = plotW + "px"; plot.style.height = y + "px";
-  $("#wc-cross").style.height = y + "px";
+  plot.style.left = labelW + "px"; plot.style.width = plotW + "px"; plot.style.height = VH + "px";
+  $("#wc-cross").style.height = VH + "px";
+  scroller.style.top = pinH + "px"; scroller.style.height = (VH - pinH) + "px";
+  scroller.classList.toggle("is-scrolling", y > VH);
+  band.style.height = (y - pinH) + "px";
+  // Anything the measure missed (a sibling under the clock) shows as page scroll: take it
+  // from the rows once.
+  if (fit && !trimmed) {
+    const over = document.scrollingElement.scrollHeight - innerHeight;
+    if (over > 0 && VH > pinH + 2 * ROW.river[1]) { layout(true, over); return; }
+  }
+  S.scroll = scroller.scrollTop;
+  if (perf) window.__clockRunLabels = () => S.headless.runs.map(runLabel);
+  if (perf) window.__clockLayout = { pinH, VH, H: y, labelW, plotW, rows: rows.map((r) => ({ kind: r.kind, y: r.y, h: r.h })), xs: () => xOf(S.win.start) };
   buildSide();
   S.dirtyTex = S.dirtyOv = true;
 }
+// The legend folds behind a toggle in the strip: open on a first visit, then as left.
+const LEGEND_KEY = "klepsydra.clockLegend";
+const legendBtn = $("#wc-legend-toggle"), legend = $("#wc-legend");
+let legendOpen = true;
+try { legendOpen = localStorage.getItem(LEGEND_KEY) !== "shut"; } catch { /* open */ }
+// The phone has no toggle and keeps its legend under the rows.
+function showLegend() {
+  legend.hidden = !S.phone && !legendOpen;
+  legendBtn.setAttribute("aria-expanded", String(legendOpen));
+}
+showLegend();
+legendBtn.addEventListener("click", () => {
+  const open = !legendOpen;
+  legendOpen = open;
+  showLegend();
+  try { localStorage.setItem(LEGEND_KEY, open ? "open" : "shut"); } catch { /* this page only */ }
+  if (S.win && !root.hidden) { layout(); kick(); }
+});
+
+// The band's own scroll: the labels move natively, the canvases follow.
+scroller.addEventListener("scroll", () => {
+  S.scroll = scroller.scrollTop;
+  S.dirtyOv = true;
+  if (S.hover) hover(S.hover.x, S.hover.y);
+  kick();
+}, { passive: true });
 
 // ---------------------------------------------------------------- side columns (DOM)
 const ICON = {
@@ -381,6 +519,7 @@ function fillSide() {
       t.append(el("span", "nm", S.phone ? "Lock" : "Heavy test lock"));
       t.append(el("span", "sub", "Heavy runs share a few slots. Each line in the flood is one run queued."));
       t.querySelector(".sub").style.whiteSpace = "normal";
+      s.title = "Heavy runs share a few slots. Each line in the flood is one run queued.";
       s.append(t);
       place(s, row);
       if (!S.phone) {
@@ -396,6 +535,7 @@ function fillSide() {
       s.style.setProperty("--acc", r.accent);
       s.setAttribute("aria-pressed", String(S.pinned === r.key));
       s.dataset.key = r.key;
+      if (r.orch) { s.classList.add("is-orch"); s.setAttribute("aria-label", `Orchestrator, ${r.title}`); }
       s.dataset.focus = "src:" + r.key;
       if (r.portrait) {
         const img = el("img", "face"); img.src = r.portrait; img.alt = ""; img.width = 52; img.height = 52; s.append(img);
@@ -403,7 +543,7 @@ function fillSide() {
         const g = el("span", "glyph face"); g.innerHTML = row.kind === "headless" ? ICON.spring : ICON.copilot; s.append(g);
       }
       const t = el("span", "txt");
-      t.append(el("span", "nm", r.name));
+      t.append(el("span", "nm", S.phone && r.orch ? "Orch." : r.name));
       if (row.kind === "headless") {
         const fc = r.famCount;
         t.append(el("span", "sub", `${r.runs.length} runs: ${fc.api} API jobs, ${fc.agy} agy, ${fc.copilot} Copilot`));
@@ -413,11 +553,12 @@ function fillSide() {
         more.setAttribute("aria-label", S.expanded ? "Fold the headless runs into one river" : `Show all ${r.runs.length} headless runs`);
         more.addEventListener("click", () => { S.expanded = !S.expanded; layout(); kick(); queueMicrotask(() => $("button.more")?.focus()); });
         // Just under the label; at 44 px on touch, held inside the row.
-        const under = row.y + row.h / 2 + (S.phone ? 26 : 22);
-        more.style.top = (touchSized() ? Math.min(under, row.y + row.h - TOUCH - 6) : under) + "px";
+        const y0 = row.y - L.pinH;
+        const under = y0 + row.h / 2 + (S.phone ? 26 : 22);
+        more.style.top = Math.min(under, y0 + row.h - (touchSized() ? TOUCH + 6 : 30)) + "px";
         s.style.paddingBottom = (touchSized() ? TOUCH + 4 : S.phone ? 26 : 30) + "px";
         more.dataset.focus = "more";
-        queueMicrotask(() => { stage.append(more); sideEls.push(more); });
+        queueMicrotask(() => { band.append(more); sideEls.push(more); });
       } else {
         t.append(el("span", "sub", [r.title, r.engine !== "claude" ? r.engine : r.account].filter(Boolean).join(", ")));
       }
@@ -432,10 +573,12 @@ function fillSide() {
     }
   }
 }
+// A pinned row's label sits on the stage; a band row's in the band, which scrolls.
 function place(e, row) {
-  e.style.top = row.y + "px"; e.style.height = row.h + "px";
+  e.style.top = (row.pin ? row.y : row.y - L.pinH) + "px"; e.style.height = row.h + "px";
+  e.style.setProperty("--rh", row.h + "px");
   if (e.classList.contains("src")) e.style.width = L.labelW + "px";
-  stage.append(e); sideEls.push(e);
+  (row.pin ? stage : band).append(e); sideEls.push(e);
 }
 function mouth(row, word, detail, cls, strong) {
   const m = el("div", "mouth " + (cls || ""));
@@ -539,6 +682,23 @@ function smooth(a, st, r) {
     a[i] = s / k;
   }
 }
+// A river whose live span is only minutes long at this zoom is too short for
+// its width to say anything (a minutes-old river at whole-day zoom): its
+// widths and pools averaged out, so it draws as a clean short river (#740)
+// instead of a wedge where the smoothing and a rising pool meet its source.
+const STUB_COLS = 28;
+function calmStub(s, segs) {
+  // Its whole live length at this zoom, not just the part in view.
+  const live = segs.filter((x) => x.state !== "ended");
+  if (!live.length || xOf(live.at(-1).end) - xOf(live[0].start) >= STUB_COLS) return;
+  let a = -1, b = -1;
+  for (let c = 0; c < s.st.length; c++) if (s.st[c] && s.st[c] !== ST.ended) { if (a < 0) a = c; b = c; }
+  if (a < 0) return;
+  let sum = 0, n = 0;
+  for (let c = a; c <= b; c++) if (s.st[c] && s.st[c] !== ST.ended) { sum += s.hw[c]; n++; }
+  const mean = sum / n;
+  for (let c = a; c <= b; c++) if (s.st[c] && s.st[c] !== ST.ended) s.hw[c] = mean;
+}
 function eventDist(events, cols) {
   const d = new Float32Array(cols).fill(255);
   for (const e of events) {
@@ -564,8 +724,15 @@ function buildTextures() {
       const r = row.ref;
       const s = sampleSegs(S.view.t1 - S.view.t0 > FOLD_SPAN_S ? r.folded : r.segs, cols, r.act);
       const ed = eventDist(r.ship.filter((e) => e.kind !== "commit"), cols);
+      calmStub(s, r.segs);
       rowHW.set(row.key, s);
       for (let c = 0; c < cols; c++) put(T, c, s.st[c] | (r.coarse && (s.st[c] === ST.working || s.st[c] === ST.idle) ? 16 : 0), Math.round(clamp(s.hw[c], 0, 1) * 255), Math.round(ed[c]), Math.round(s.sp[c] * 255));
+      // The orchestrator's row wears each holder's accent where it held the role.
+      for (const h of r.holders ?? []) {
+        const acc = hex(h.accent);
+        const a = Math.max(0, Math.floor(xOf(h.from))), b = Math.min(cols - 1, Math.ceil(xOf(h.to)));
+        for (let c = a; c <= b; c++) put(T, c, acc[0] * 255, acc[1] * 255, acc[2] * 255, 255, mixBuf);
+      }
     } else if (row.kind === "lane") {
       const segs = [], ships = [];
       const owner = new Float32Array(cols * 3);
@@ -804,7 +971,7 @@ void main(){
     }
   } else {
     float yc = (lp.y - hpx*.5) / (hpx*.5);
-    vec3 acc = uMode == 3 ? mx.rgb : uAccent;
+    vec3 acc = uMode == 3 || (uMode == 0 && mx.a > .5) ? mx.rgb : uAccent;
     float hw = d.g;
     if (st != 0) {
       float wob = vn(vec2(lp.x*.045, uRow*3.1 + (yc < 0. ? 5. : 0.)));
@@ -874,10 +1041,14 @@ function renderGL(time) {
   gl.uniform2f(U.uRes, glc.width, glc.height);
   gl.uniform1f(U.uDpr, L.dpr); gl.uniform1f(U.uTime, time);
   gl.uniform1f(U.uNowX, xOf(S.win.end)); gl.uniform1f(U.uMaxD, S.gate.maxD);
+  // Band rows are cut at the pinned lock row's foot (GL's scissor counts from the bottom).
+  gl.scissor(0, 0, glc.width, Math.round((L.VH - L.pinH) * L.dpr));
   for (const row of L.rows) {
     if (row.mode == null) continue;
-    const y = row.y * L.dpr;
-    gl.uniform4f(U.uRect, 0, y, glc.width, row.h * L.dpr);
+    const y = vy(row);
+    if (!row.pin && (y + row.h <= L.pinH || y >= L.VH)) continue;
+    if (row.pin) gl.disable(gl.SCISSOR_TEST); else gl.enable(gl.SCISSOR_TEST);
+    gl.uniform4f(U.uRect, 0, y * L.dpr, glc.width, row.h * L.dpr);
     gl.uniform1i(U.uMode, row.mode); gl.uniform1f(U.uTex, row.tex); gl.uniform1f(U.uRow, row.idx);
     const acc = row.ref && row.ref.accent ? hex(row.ref.accent) : [.8, .75, .65];
     gl.uniform3f(U.uAccent, acc[0], acc[1], acc[2]);
@@ -885,6 +1056,7 @@ function renderGL(time) {
     gl.uniform1f(U.uDim, dim);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
+  gl.disable(gl.SCISSOR_TEST);
 }
 
 // a plain, still fallback when WebGL2 is missing
@@ -892,18 +1064,22 @@ function render2D() {
   const ctx = glc.getContext("2d");
   if (!ctx) return;
   ctx.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
-  ctx.clearRect(0, 0, L.plotW, L.H);
+  ctx.clearRect(0, 0, L.plotW, L.VH);
   const pal = ["", "#8a7a5c", "#5d5444", "#2a2620", "#e69f00", "#3b3326", "#d55e00", "#0d4a38", "#33302c", "#7a6c52"];
   for (const row of L.rows) {
     const s = rowHW.get(row.key);
     if (!s) continue;
-    const cy = row.y + row.h / 2;
+    const top = vy(row), cy = top + row.h / 2;
+    if (!row.pin && top + row.h <= L.pinH) continue;
+    ctx.save();
+    if (!row.pin) { ctx.beginPath(); ctx.rect(0, L.pinH, L.plotW, L.VH - L.pinH); ctx.clip(); }
     for (let c = 0; c < s.st.length; c++) {
       if (!s.st[c]) continue;
       const h = s.hw[c] * row.h / 2;
       ctx.fillStyle = pal[s.st[c]] || "#555";
       ctx.fillRect(c, cy - h, 1, h * 2);
     }
+    ctx.restore();
   }
 }
 
@@ -925,16 +1101,18 @@ function tzOffset(t) {
 function drawOverlay() {
   const ctx = ov, W = L.plotW;
   ctx.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
-  ctx.clearRect(0, 0, W, L.H);
+  ctx.clearRect(0, 0, W, L.VH);
   const { t0, t1 } = S.view, span = t1 - t0;
   const axis = L.rows[0];
   // outside the record: before the window
   const xs = xOf(S.win.start);
   if (xs > 0) {
     ctx.save();
-    ctx.fillStyle = "rgba(14,12,10,.7)"; ctx.fillRect(0, axis.h, xs, L.H - axis.h);
+    ctx.fillStyle = "rgba(14,12,10,.7)"; ctx.fillRect(0, axis.h, xs, L.VH - axis.h);
+    // The hatch's diagonals run a plot height to the right: kept inside the strip they shade.
+    ctx.beginPath(); ctx.rect(0, axis.h, xs, L.VH - axis.h); ctx.clip();
     ctx.strokeStyle = "rgba(155,152,149,.22)"; ctx.lineWidth = 1;
-    for (let x = -L.H; x < xs; x += 9) { ctx.beginPath(); ctx.moveTo(x, L.H); ctx.lineTo(x + L.H, axis.h); ctx.stroke(); }
+    for (let x = -L.VH; x < xs; x += 9) { ctx.beginPath(); ctx.moveTo(x, L.VH); ctx.lineTo(x + L.VH, axis.h); ctx.stroke(); }
     ctx.restore();
     ctx.fillStyle = "rgba(14,12,10,1)"; ctx.fillRect(0, axis.h, Math.min(xs, 0), 0);
     if (xs > 90) { ctx.fillStyle = "#9b9895"; ctx.font = `500 12px ${FONT}`; ctx.textAlign = "right"; ctx.fillText("before the record", xs - 8, axis.h + 18); }
@@ -950,7 +1128,7 @@ function drawOverlay() {
     const local = (tk + off) % 86400;
     const midnight = local === 0;
     ctx.strokeStyle = midnight ? "rgba(201,162,74,.35)" : "rgba(237,234,231,.07)";
-    ctx.beginPath(); ctx.moveTo(x, axis.h - 6); ctx.lineTo(x, L.H); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x, axis.h - 6); ctx.lineTo(x, L.VH); ctx.stroke();
     ctx.fillStyle = midnight ? GOLD : "#a7a4a1";
     const lbl = midnight ? fmtDay.format(new Date(tk * 1000)) : hm(tk);
     if (x > 24 && x < W - 60) ctx.fillText(lbl, x, 21);
@@ -960,16 +1138,25 @@ function drawOverlay() {
 
   for (const row of L.rows) {
     if (row.kind === "gate") drawGate(ctx, row);
-    else if (row.kind === "river") drawRiver(ctx, row, row.ref, true);
+    else if (row.pin && row.kind === "river") drawHolders(ctx, row, drawRiver(ctx, row, row.ref, true));
+  }
+  // The band, drawn where it has scrolled to and cut at the lock row's foot.
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, L.pinH, W, L.VH - L.pinH); ctx.clip();
+  ctx.translate(0, -S.scroll);
+  for (const row of L.rows) {
+    if (row.pin || row.y + row.h <= L.pinH + S.scroll || row.y >= L.VH + S.scroll) continue;
+    if (row.kind === "river") drawRiver(ctx, row, row.ref, true);
     else if (row.kind === "lane") drawLane(ctx, row);
     else if (row.kind === "headless") drawHeadless(ctx, row);
   }
+  ctx.restore();
   // now line
   const nx = xOf(S.win.end);
   if (nx >= -2 && nx <= W + 2) {
     const x = Math.min(W - 1, Math.round(nx)) + .5;
     ctx.strokeStyle = GOLD; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(x, axis.h - 2); ctx.lineTo(x, L.H); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x, axis.h - 2); ctx.lineTo(x, L.VH); ctx.stroke();
     ctx.lineWidth = 1;
     const label = "now " + hm(S.win.end);
     ctx.font = `600 12px ${FONT}`;
@@ -985,11 +1172,11 @@ function drawOverlay() {
 const un = unc.getContext("2d");
 function drawFlood() {
   un.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
-  un.clearRect(0, 0, L.plotW, L.H);
+  un.clearRect(0, 0, L.plotW, L.VH);
   const gr = gateRow(), hr = L.rows.find((r) => r.kind === "headless");
   const depth = S.gate.depth;
   if (!depth || !gr || !hr) return;
-  const top = gr.y + gr.h - 8, bot = hr.y + hr.h / 2;
+  const top = gr.y + gr.h - 8, bot = clamp(vy(hr) + hr.h / 2, top, L.VH);
   const grad = un.createLinearGradient(0, top, 0, bot);
   grad.addColorStop(0, "rgba(140,108,52,.55)");
   grad.addColorStop(.55, "rgba(110,84,40,.30)");
@@ -1023,6 +1210,53 @@ function drawGate(ctx, row) {
     ctx.fillText(txt, px + (left ? 10 : -10), Math.max(row.y + 13, y + 4));
     ctx.strokeStyle = "#edeae7"; ctx.beginPath(); ctx.moveTo(px + .5, Math.max(row.y + 4, y - 2)); ctx.lineTo(px + .5, Math.max(row.y + 4, y + 8)); ctx.stroke();
   }
+}
+
+// Portraits drawn on the canvas (the orchestrator's handovers): loaded once,
+// and the overlay redrawn when one arrives.
+const IMGS = new Map();
+function loaded(src) {
+  if (!src) return null;
+  let i = IMGS.get(src);
+  if (!i) { i = new Image(); i.onload = () => { S.dirtyOv = true; kick(); }; i.src = src; IMGS.set(src, i); }
+  return i.complete && i.naturalWidth ? i : null;
+}
+/** The orchestrator's row: each holder's name on its stretch, and at each handover a mark with the incoming face. */
+function drawHolders(ctx, row, drawn) {
+  const r = row.ref, W = L.plotW, top = row.y;
+  if (!r.holders) return;
+  const { tagLimit = W, tags = [] } = drawn ?? {};
+  const clear = (a, b) => b <= tagLimit && !tags.some(([x0, x1]) => a < x1 + 6 && b > x0 - 6);
+  ctx.save();
+  ctx.globalAlpha = S.pinned && S.pinned !== r.key ? .45 : 1;
+  ctx.font = `600 11.5px ${FONT}`; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+  let lastEnd = -1e9;
+  for (const h of r.holders) {
+    const xa = Math.max(0, xOf(h.from)), xb = Math.min(W, xOf(h.to));
+    if (xb <= xa) continue;
+    const tw = ctx.measureText(h.name).width, tx = xa + 16;
+    if (tx + tw + 6 > xb || tx < lastEnd + 10 || !clear(tx - 5, tx + tw + 5)) continue;
+    ctx.fillStyle = "rgba(14,12,10,.8)"; roundRect(ctx, tx - 5, top + 3, tw + 10, 17, 4); ctx.fill();
+    ctx.fillStyle = h.accent; ctx.fillRect(tx - 5, top + 18, tw + 10, 2);
+    ctx.fillStyle = "#f3ead7"; ctx.fillText(h.name, tx, top + 15);
+    lastEnd = tx + tw;
+  }
+  for (const ho of r.handovers) {
+    const x = xOf(ho.at);
+    if (x < -12 || x > W + 12) continue;
+    ctx.strokeStyle = ho.accent; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x, top + 22); ctx.lineTo(x, top + row.h - 4); ctx.stroke();
+    const R = 9, cy = top + 12, face = loaded(ho.portrait);
+    if (!clear(x - R, x + R)) continue; // the tick stays; the face would cover a tag
+    ctx.save();
+    ctx.beginPath(); ctx.arc(x, cy, R, 0, 7); ctx.closePath();
+    if (face) { ctx.clip(); ctx.drawImage(face, x - R, cy - R, R * 2, R * 2); }
+    else { ctx.fillStyle = ho.accent; ctx.fill(); }
+    ctx.restore();
+    ctx.lineWidth = 2; ctx.strokeStyle = ho.accent;
+    ctx.beginPath(); ctx.arc(x, cy, R, 0, 7); ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function drawDam(ctx, x, cy, half) {
@@ -1120,6 +1354,7 @@ function drawRiver(ctx, row, r) {
   // asks: tag each pool that waited on AJ
   ctx.font = `600 11.5px ${FONT}`; ctx.textAlign = "left";
   let lastTag = -1e9;
+  const tags = [];
   for (const s of r.segs) {
     if (s.state !== "waiting_you") continue;
     const xa = xOf(s.start), xb = xOf(s.end);
@@ -1130,6 +1365,7 @@ function drawRiver(ctx, row, r) {
     const x = clamp(xa, 2, W - tw - 4);
     if (x < lastTag + 8 || x + tw > tagLimit) continue;
     lastTag = x + tw;
+    tags.push([x, x + tw]);
     ctx.lineWidth = 4; ctx.strokeStyle = "#12100e"; ctx.lineJoin = "round";
     ctx.strokeText(txt, x, row.y + 12);
     ctx.fillStyle = "#e69f00";
@@ -1137,6 +1373,8 @@ function drawRiver(ctx, row, r) {
     ctx.lineWidth = 1;
   }
   ctx.globalAlpha = 1;
+  // What it wrote along its top, for marks drawn after it to keep clear of.
+  return { tagLimit, tags };
 }
 function drawLane(ctx, row) {
   const cy = row.y + row.h / 2, W = L.plotW;
@@ -1155,14 +1393,30 @@ function drawLane(ctx, row) {
       const x = xOf(s.end);
       if (x > 0 && x < W && x - xOf(s.start) > 3 && x - lastDam > 6) { drawDam(ctx, x, cy, hwAt(row.key, x - 2) * row.h / 2 * 1.1); lastDam = x; }
     }
-    const tw = ctx.measureText(run.title).width;
-    if (xb - Math.max(0, xa) > tw + 10) {
-      const tx = Math.max(2, xa + 3);
-      ctx.lineWidth = 3; ctx.strokeStyle = "#12100e"; ctx.lineJoin = "round"; ctx.strokeText(run.title, tx, row.y + row.h - 3);
-      ctx.fillStyle = "#cfcac4"; ctx.fillText(run.title, tx, row.y + row.h - 3); ctx.lineWidth = 1;
-    }
+  }
+  // Each run's name and how it ended, on top of its marks, inside its own span
+  // and clear of the label before it in the lane.
+  let lastEnd = -1e9;
+  for (const run of row.ref.runs) {
+    const xa = Math.max(0, xOf(run.span[0])), xb = Math.min(W, xOf(run.span[1]));
+    if (xb <= xa) continue;
+    const txt = runLabel(run), tw = ctx.measureText(txt).width;
+    const tx = xa + 3;
+    if (tx + tw + 4 > xb || tx < lastEnd + 8) continue;
+    ctx.fillStyle = "rgba(14,12,10,.78)"; roundRect(ctx, tx - 2, row.y + 1, tw + 4, row.h - 2, 3); ctx.fill();
+    ctx.fillStyle = "#cfcac4"; ctx.fillText(txt, tx, row.y + row.h - 4);
+    lastEnd = tx + tw;
   }
   ctx.globalAlpha = 1;
+}
+// How a run ended, from its last state before it ended: day.js draws a turn
+// reported done as idle, so idle there means it finished.
+const ENDED = { idle: "done", done: "done", error: "error" };
+/** A run's lane label: its job's name, then how it ended (or that it still runs). */
+function runLabel(run) {
+  const live = run.span[1] >= S.win.end - 1 && LIVE.has(run.lastState);
+  const end = live ? (run.lastState === "error" ? "error" : "running") : ENDED[run.endState];
+  return end ? `${run.title} \u00b7 ${end}` : run.title;
 }
 function drawHeadless(ctx, row) {
   const H = S.headless, cy = row.y + row.h / 2, W = L.plotW;
@@ -1195,9 +1449,10 @@ function fillHeader() {
   // headless river for a run).
   const asking = needsYou(S.fd, now).map((a) => {
     const r = S.byId.get(a.id);
-    const river = r?.kind === "river" ? r : null;
+    // The orchestrator's row stands for many faces: an ask there keeps the asker's own.
+    const river = r?.kind === "river" && !r.orch ? r : null;
     // A run's ask shows on the headless river; one with no row yet (its first second) pins nothing.
-    const rowKey = river?.key ?? (r?.kind === "run" ? S.headless?.key : null) ?? null;
+    const rowKey = (r?.kind === "river" ? r.key : null) ?? (r?.kind === "run" ? S.headless?.key : null) ?? null;
     return { ...a, name: river?.name ?? a.name, portrait: river?.portrait ?? a.portrait, rowKey };
   });
   // Not a live region: the page's own announcer (#live) already says each ask.
@@ -1234,20 +1489,32 @@ function fillHeader() {
     }
   } else {
     let last = null, lastR = null;
-    for (const r of S.rivers) for (const s of r.segs) if (s.state === "waiting_you" && (!last || s.start > last.start)) { last = s; lastR = r; }
+    // By the asker's own name: the Orchestrator row stands for several faces.
+    let lastName = null;
+    for (const r of S.rivers) {
+      for (const m of r.orch ? r.members : [null]) {
+        for (const s of m ? m.segments : r.segs) {
+          if (s.state !== "waiting_you" || (last && s.start <= last.start)) continue;
+          last = s; lastR = r; lastName = m?.character || r.name;
+        }
+      }
+    }
     const say = el("div", "say");
     say.append(el("b", "who", "Still water"));
     say.append(el("span", "wait", "nobody is waiting on you"));
-    if (last) say.append(el("span", "what", `Last ask: ${lastR.name} at ${hm(last.start)}, answered in ${dur(last.end - last.start)}`));
+    if (last) say.append(el("span", "what", `Last ask: ${lastName ?? lastR.name} at ${hm(last.start)}, answered in ${dur(last.end - last.start)}`));
     box.append(say);
   }
 
   const ls = $("#wc-losses"); ls.replaceChildren();
   const fig = (cls, b, k) => { const d = el("div", cls); d.append(el("b", null, b), el("span", "k", k)); ls.append(d); };
   const lo = S.loss;
-  fig("lock", dur(lo.lock.t), `queued for the heavy lock, across ${lo.lock.who} ${lo.lock.who === 1 ? "agent" : "agents"}`);
+  // The fitted strip has one line for them all: the same figures, fewer words.
+  const short = (root.clientWidth || innerWidth) >= 700;
+  const agents = `${lo.lock.who} ${lo.lock.who === 1 ? "agent" : "agents"}`, asks = `${lo.you.n} ${lo.you.n === 1 ? "ask" : "asks"}`;
+  fig("lock", dur(lo.lock.t), short ? `queued for the lock, ${agents}` : `queued for the heavy lock, across ${agents}`);
   fig("tool", dur(lo.tool.t), "in long tool calls");
-  fig("you", dur(lo.you.t), `waiting on your answer, ${lo.you.n} ${lo.you.n === 1 ? "ask" : "asks"}`);
+  fig("you", dur(lo.you.t), short ? `waiting on you, ${asks}` : `waiting on your answer, ${asks}`);
 
   const n = shipped(S.fd, S.win.start, now);
   const sh = $("#wc-shipped"); sh.replaceChildren();
@@ -1258,7 +1525,7 @@ function fillHeader() {
     sh.append(d);
   };
   tally(n.commit, "commit", "commits", MARK.commit);
-  tally(n.pr_open, "PR opened", "PRs opened", MARK.pr_open);
+  tally(n.pr_open, short ? "PR" : "PR opened", short ? "PRs" : "PRs opened", MARK.pr_open);
   tally(n.pr_merge, "merged", "merged", MARK.pr_merge);
   tally(n.ci_red, "CI red", "CI red", MARK.ci_red);
 
@@ -1278,7 +1545,7 @@ function fillHeader() {
   const still = [];
   for (const g of goneStill(S.fd, now)) {
     const r = S.byId.get(g.id);
-    if (r?.kind !== "river" || r.members.at(-1)?.id !== g.id || still.some((x) => x.r === r)) continue;
+    if (r?.kind !== "river" || r.current !== g.id || still.some((x) => x.r === r)) continue;
     still.push({ r, st: { state: g.state, since: g.since } });
   }
   const gs = $("#wc-still"); gs.replaceChildren();
@@ -1322,6 +1589,8 @@ function pin(key) {
   S.pinned = key;
   for (const b of root.querySelectorAll(".src[data-key]")) b.setAttribute("aria-pressed", String(b.dataset.key === key));
   detail();
+  // Fitted, the detail's height comes out of the rows.
+  if (root.classList.contains("is-fit")) layout();
   S.dirtyOv = true; kick();
 }
 function detail() { keepFocus(fillDetail); }
@@ -1342,7 +1611,7 @@ function fillDetail() {
   mid.append(el("h2", null, r.kind === "headless" ? `Headless runs, ${r.runs.length} today` : r.name));
   mid.append(el("div", "meta", r.kind === "headless"
     ? `${r.famCount.api} API jobs, ${r.famCount.agy} agy runs, ${r.famCount.copilot} Copilot runs; up to ${r.maxN} at once`
-    : [r.title, r.repo, r.branch, `${r.engine}, ${r.account}`].filter(Boolean).join("  /  ")));
+    : [r.title, r.repo, r.branch, [r.engine, r.account].filter(Boolean).join(", ")].filter(Boolean).join("  /  ")));
   const bar = el("div", "spent");
   const keys = el("div", "keys");
   for (const k of ["working", "tool_wait", "lock_wait", "waiting_you", "error", "idle", "done"]) {
@@ -1369,7 +1638,10 @@ function fillDetail() {
 
 // ---------------------------------------------------------------- hover
 const tip = $("#wc-tip"), cross = $("#wc-cross");
-function rowAt(y) { return L.rows.find((r) => y >= r.y && y < r.y + r.h); }
+/** The row drawn at stage height `y`: a band row only below the pinned rows. */
+function rowAt(y) {
+  return L.rows.find((r) => { const top = vy(r); return y >= top && y < top + r.h && (r.pin || y >= L.pinH); });
+}
 function segAt(segs, t) { for (const s of segs) if (t >= s.start && t < s.end) return s; return null; }
 function hover(x, y) {
   if (x == null) { tip.hidden = true; cross.hidden = true; return; }
@@ -1382,6 +1654,12 @@ function hover(x, y) {
   if (row && row.kind === "river") {
     const r = row.ref, s = segAt(r.segs, t);
     tip.append(el("h4", null, r.name));
+    if (r.orch) {
+      const h = holderAt(r, t);
+      tip.append(el("div", "st", h ? `Held by ${h.name}` : "Nobody held it"));
+      const near = r.handovers.find((ho) => Math.abs(xOf(ho.at) - xOf(t)) < 10);
+      if (near) tip.append(el("div", null, `Handed over at ${hm(near.at)}: ${near.from} to ${near.to}`));
+    }
     if (s) {
       const cls = s.state === "waiting_you" ? "needs" : s.state === "error" ? "err" : s.state === "done" ? "done" : "";
       tip.append(el("div", "st " + cls, WORD[s.state]));
@@ -1429,7 +1707,7 @@ function hover(x, y) {
   tip.hidden = false;
   const tw = tip.offsetWidth, th = tip.offsetHeight;
   let lx = L.labelW + x + 16; if (lx + tw > L.W - 8) lx = L.labelW + x - tw - 16;
-  let ly = y + 14; if (ly + th > L.H) ly = Math.max(0, y - th - 10);
+  let ly = y + 14; if (ly + th > L.VH) ly = Math.max(0, y - th - 10);
   tip.style.left = Math.max(4, lx) + "px"; tip.style.top = ly + "px";
 }
 function addEvents(events, t) {
@@ -1451,6 +1729,7 @@ function setView(t0, t1, keepRange) {
   if (t0 < lo) { t0 = lo; t1 = lo + span; }
   if (t1 > hi) { t1 = hi; t0 = hi - span; }
   S.view = { t0, t1 };
+  if (perf) window.__clockView = S.view;
   if (!keepRange) markRange(null);
   S.dirtyTex = S.dirtyOv = true; kick();
 }
@@ -1471,16 +1750,49 @@ function range(r) {
 }
 for (const b of root.querySelectorAll(".ranges button")) b.addEventListener("click", () => range(b.dataset.range));
 
+// Cooperative gestures (gesture.js): a plain wheel scrolls the page, so the
+// clock never zooms by surprise; Ctrl+wheel and a touchpad pinch zoom.
 plot.addEventListener("wheel", (e) => {
+  const intent = wheelIntent(e);
+  if (intent === "scroll") {
+    zoomHint(e.offsetY);
+    // The plot lies over the band's scroller, not in it: a plain wheel scrolls
+    // the band while it can move that way, then the page as before.
+    const dy = wheelPixels(e.deltaY, e.deltaMode), top = scroller.scrollTop;
+    const room = scroller.scrollHeight - scroller.clientHeight;
+    if (room > 0 && ((dy > 0 && top < room) || (dy < 0 && top > 0))) {
+      e.preventDefault();
+      scroller.scrollTop = clamp(top + dy, 0, room);
+    }
+    return;
+  }
   e.preventDefault();
-  const x = e.offsetX;
-  const px = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
-  if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-    const d = (e.shiftKey ? e.deltaY || e.deltaX : e.deltaX) * px;
-    const k = (S.view.t1 - S.view.t0) / L.plotW;
-    setView(S.view.t0 + d * k, S.view.t1 + d * k);
-  } else zoomAt(Math.exp(e.deltaY * px * .0016), x);
+  if (intent === "zoom") { zoomAt(zoomFactor(e.deltaY, e.deltaMode), e.offsetX); return; }
+  const d = wheelPixels(e.shiftKey ? e.deltaY || e.deltaX : e.deltaX, e.deltaMode);
+  const k = (S.view.t1 - S.view.t0) / L.plotW;
+  setView(S.view.t0 + d * k, S.view.t1 + d * k);
 }, { passive: false });
+
+// "Ctrl + scroll to zoom", the first time a plain wheel crosses the clock in
+// this session: a passing note, never a modal, and still under reduced motion.
+const HINT_KEY = "klepsydra.clockZoomHint";
+const HINT_MS = 2200;
+const zhint = $("#wc-zoomhint");
+let hinted = false;
+try { hinted = sessionStorage.getItem(HINT_KEY) === "1"; } catch { /* storage blocked: once per page */ }
+function zoomHint(y) {
+  if (hinted || !zhint) return;
+  hinted = true;
+  try { sessionStorage.setItem(HINT_KEY, "1"); } catch { /* once per page */ }
+  zhint.style.left = L.labelW + L.plotW / 2 + "px";
+  zhint.style.top = clamp(y, 24, Math.max(24, L.VH - 24)) + "px";
+  zhint.hidden = false;
+  requestAnimationFrame(() => zhint.classList.add("is-on"));
+  setTimeout(() => {
+    zhint.classList.remove("is-on");
+    setTimeout(() => { zhint.hidden = true; }, reduceMQ.matches ? 0 : 300);
+  }, HINT_MS);
+}
 
 const pointers = new Map();
 let drag = null;
@@ -1608,7 +1920,11 @@ function update(fd, opts = {}) {
     else setView(prev.view.t0, prev.view.t1, true);
     const keys = new Set(S.rows.map((r) => r.key));
     if (prev.pinned && !keys.has(prev.pinned)) pin(null);
-    else if (prev.pinned) detail();
+    else if (prev.pinned) {
+      detail();
+      // Fitted, a refilled detail of another height changes the rows' room.
+      if (root.classList.contains("is-fit")) layout();
+    }
   }
   S.dirtyTex = S.dirtyOv = true;
   kick();

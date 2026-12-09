@@ -41,7 +41,7 @@ test("a page loads the default theme with itself and any other once, the first t
 });
 
 test("every theme has cast.json's shape and covers every voice in the cast, and no other", () => {
-  const ALLOWED = ["accent", "epithet", "face", "gender", "head", "idle", "motif", "name"];
+  const ALLOWED = ["accent", "epithet", "face", "gender", "head", "idle", "motif", "name", "stand"];
   for (const [id, t] of Object.entries(THEMES)) {
     assert.deepEqual(Object.keys(t).sort(), ["backdrop", "characters", "faces", "keeper", "label", "v"], id);
     assert.equal(t.v, 1, id);

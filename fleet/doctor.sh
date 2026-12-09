@@ -199,6 +199,10 @@ done < <(cap_doctor)
 IFS=$'\t' read -r ka_st ka_d < <(bash "$here/keepalive.sh" --doctor 2>/dev/null)
 report "${ka_st:-FAIL}" "keepalive" "${ka_d:-fleet keepalive --doctor gave no answer}"
 
+# The orchestrator's schedule (#444): its timer, and a job held past 15 min.
+IFS=$'\t' read -r sc_st sc_d < <(python3 -I "$here/schedule.py" --doctor 2>/dev/null)
+report "${sc_st:-FAIL}" "schedule" "${sc_d:-fleet schedule --doctor gave no answer}"
+
 # The newest live session file of tmux pane PANE.
 session_of() {
   local f pane ended at best="" best_at=-1
@@ -480,6 +484,12 @@ else
   report ok "CI inbox" "nothing waiting over an hour"
 fi
 
+# The pane watcher unit (#558): once installed it should always run.
+if $SYSTEMCTL --user cat fleet-watch.service >/dev/null 2>&1; then
+  wstate=$($SYSTEMCTL --user is-active fleet-watch.service 2>/dev/null)
+  if [[ $wstate == active ]]; then report ok "pane watcher unit" "fleet-watch.service runs"
+  else report FAIL "pane watcher unit" "fleet-watch.service is ${wstate:-unknown}: systemctl --user enable --now fleet-watch.service (fleet handoff --resume does it)" state="$wstate"; fi
+fi
 # Processes running watch-panes.sh itself (bash, then the script), not a shell that names it.
 watchers=$($PS -eo args= 2>/dev/null | awk '$1 ~ /(^|\/)bash$/ && $2 ~ /(^|\/)watch-panes\.sh$/ { $1 = $2 = ""; sub(/^ +/, ""); printf "%s;", $0 }')
 # None running is expected while no agent runs, and while every live agent waits out a usage limit
@@ -508,7 +518,7 @@ else
   elif [[ -n $limited && -z $free ]]; then
     report warn "pane watcher" "none running while every agent waits out a usage limit (resets ${resets:-at an unknown time}): start one after the reset" limited="$limited" resets="$resets"
   else
-    report FAIL "pane watcher" "none running: the orchestrator is not woken when an agent finishes" limited="$limited" not_limited="$free"
+    report FAIL "pane watcher" "none running: the orchestrator is not woken when an agent finishes; start the watcher unit: systemctl --user restart fleet-watch.service (fleet handoff --resume does it)" limited="$limited" not_limited="$free"
   fi
 fi
 # Registered agents, one verdict per row (#220): a session gone without an end
@@ -934,16 +944,20 @@ guard_check() {
   local caches=() c tag unbound=""
   [[ -e $lib/__pycache__ || -L $lib/__pycache__ ]] && caches+=("cachedir:__pycache__")
   tag=$(/usr/bin/python3 -I -S -c 'import sys; print(sys.implementation.cache_tag)' 2>/dev/null)
-  c=__pycache__/fleet_guard.$tag.pyc
-  [[ -n $tag && ( -e $lib/$c || -L $lib/$c ) ]] && caches+=("cache:$c")
-  for f in "managed:50-fleet-guard.json" "lib:fleet-guard.sh" "lib:fleet_guard.py" "${caches[@]}"; do
+  for c in fleet_guard shellpath; do # each module the hook imports
+    [[ -n $tag && ( -e $lib/__pycache__/$c.$tag.pyc || -L $lib/__pycache__/$c.$tag.pyc ) ]] && caches+=("cache:__pycache__/$c.$tag.pyc")
+  done
+  for f in "managed:50-fleet-guard.json" "lib:fleet-guard.sh" "lib:fleet_guard.py" "lib:shellpath.py" "${caches[@]}"; do
     src=$root/fleet/guard/${f#*:}
     if [[ ${f%%:*} == managed ]]; then dst=$managed/${f#*:}; else dst=$lib/${f#*:}; fi
     if [[ ${f%%:*} == cachedir ]]; then
       [[ -d $dst || -L $dst ]] || { loose+="$dst "; continue; }
     elif [[ ${f%%:*} == cache ]]; then
       [[ -f $dst || -L $dst ]] || { loose+="$dst "; continue; }
-      [[ -L $dst ]] || pyc_code "$dst" "$lib/fleet_guard.py" || unbound+="$dst "
+      c=${dst##*/}
+      [[ -L $dst ]] || pyc_code "$dst" "$lib/${c%%.*}.py" || unbound+="$dst "
+    elif [[ ! -f $dst && $f == lib:shellpath.py ]] && ! grep -qs shellpath -- "$lib/fleet_guard.py"; then
+      stale+="${dst##*/} "; continue # an install from before #776: its guard imports none, so it runs
     elif [[ ! -f $dst ]]; then missing+="$dst "; continue; fi
     # The file and every folder above it up to /: a writable one anywhere lets a
     # session rename the guard away and put its own in place.

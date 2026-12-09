@@ -1074,12 +1074,12 @@ def waves_move_again_once_shown(wall):
 
 
 def hero_takes_the_room(wall):
-    """#388 (AJ, 12-03): Heph stands as the card's hero, head to hips, as tall
-    as the wall has room for: tall (304 px) with four cards at 1920x1080, and
-    at a figure's height (172 px) with eight cards all asking (the tallest) at
-    1920x1000, where the wall stays comfortable with no scroll. The nameplate
-    starts past his art."""
-    for height, cards, body, hero, tall in ((1080, 4, None, "tall", 304), (1000, 8, busy(8), "short", 172)):
+    """#388 (AJ, 12-04): Heph stands whole, as big as the wall has room for:
+    tall (350 px wide, 362 tall, his card across two columns) with four cards at
+    1920x1080, and in the cast's 220 px column (228 tall) with eight cards all
+    asking (the tallest) at 1920x1000, where the wall stays comfortable with no
+    scroll. The nameplate starts past his art."""
+    for height, cards, body, hero, tall in ((1080, 4, None, "tall", 362), (1000, 8, busy(8), "short", 228)):
         page = wall.open(1920, height, cards, body)
         pick(page, ".density label:has([value=auto])")
         page.wait_for_timeout(SETTLE_MS)
@@ -1158,11 +1158,28 @@ FRAMES = """() => { const w = document.getElementById('wall'); window.__frames =
 WALL_STATE = "(() => { const w = document.getElementById('wall'); return `${w.dataset.density}/${w.dataset.hero}`; })()"
 
 
+def short_height(wall):
+    """The first 1920-wide height, in 10 px steps from 900, where the demo's 4 cards in layout B
+    stand comfortable with the hero short (wider, he stands tall)."""
+    page = wall.open(1920, 900, 4, query="&layout=B")
+    pick(page, ".density label:has([value=auto])")
+    try:
+        for height in range(900, 1100, 10):
+            if wall.resize(page, 1920, height) and page.evaluate(WALL_STATE) == "comfortable/short":
+                return height
+        raise AssertionError("no height from 900 to 1100 stands the hero short and the wall comfortable")
+    finally:
+        page.close()
+
+
 def resized_away(wall):
     """#388: a window resized while Needs you or Today hides the wall comes
     back deciding before its first frame: every frame after the click is what
-    a fresh load at the new size shows, hero and density."""
-    for view, frm, to in (("needs", 1000, 1100), ("needs", 1100, 1000), ("needs", 1100, 600), ("needs", 600, 1100), ("day", 1000, 1100)):
+    a fresh load at the new size shows, hero and density. The hero's two
+    columns cost little height, so the comfortable short wall holds in a band
+    a few rows of pixels tall: found here, not typed."""
+    short = short_height(wall)
+    for view, frm, to in (("needs", short, 1100), ("needs", 1100, short), ("needs", 1100, 600), ("needs", 600, 1100), ("day", short, 1100)):
         fresh = wall.open(1920, to, 4, query="&layout=B")
         pick(fresh, ".density label:has([value=auto])")
         fresh.wait_for_timeout(SETTLE_MS)
@@ -1204,11 +1221,12 @@ def density_picked_in_room(wall):
 
 def hero_loop_by_size(wall):
     """#388: the hero's loop is the copy for the size it is drawn at, in device
-    pixels: the 1x copy (304 px tall) up to 1.25x its height, the 2x past it.
-    At 1x and 1.25x both heroes play the 1x copy; at 1.5x the short hero
-    (258 px) does too and the tall one (456 px) plays the 2x."""
+    pixels: the 1x copy (292 px tall) up to 1.25x its height, the 2x past it.
+    At 1x both stands play the 1x copy (the tall one, 362 px, stretched to its
+    edge); at 1.25x (285 px) and 1.5x (342 px) the short stand does too, and the
+    tall one (453 and 543 px) plays the 2x."""
     for scale, height, cards, body, want in ((1, 1080, 4, None, "-idle-1x.webm"), (1, 1000, 8, busy(8), "-idle-1x.webm"),
-                                             (1.25, 1080, 4, None, "-idle-1x.webm"),
+                                             (1.25, 1080, 4, None, "-idle.webm"), (1.25, 1000, 8, busy(8), "-idle-1x.webm"),
                                              (1.5, 1080, 4, None, "-idle.webm"), (1.5, 1000, 8, busy(8), "-idle-1x.webm")):
         page = wall.open(1920, height, cards, body, scale=scale)
         pick(page, ".density label:has([value=auto])")
@@ -1239,7 +1257,7 @@ def hero_arrives_scaled(wall):
         pass
     got = page.evaluate("""() => { const v = document.querySelector('.card.has-loop video.loop');
       return { hero: document.getElementById('wall').dataset.hero, src: v.querySelector('source')?.getAttribute('src') ?? '', px: v.dataset.px, paused: v.paused }; }""")
-    wall.check(got["hero"] == "tall" and got["src"].endswith("-idle.webm") and got["px"] == "456" and not got["paused"],
+    wall.check(got["hero"] == "tall" and got["src"].endswith("-idle.webm") and got["px"] == "543" and not got["paused"],
                "Heph arriving at 1.5x as the tall hero plays the 2x copy", got)
     page.close()
 
@@ -1382,6 +1400,68 @@ def idle_loop_beside(wall):
         page.close()
 
 
+HOLES = """() => { const w = document.getElementById('wall'); const cols = getComputedStyle(w).gridTemplateColumns.split(' ').length;
+  // Empty cells before each lane's last row: every row but the last takes every column.
+  const lanes = [[]]; for (const el of w.children) { if (el.classList.contains('card')) lanes.at(-1).push(el); else if (lanes.at(-1).length) lanes.push([]); }
+  let holes = 0;
+  for (const lane of lanes) { const rows = new Map();
+    for (const e of lane) { const t = Math.round(e.getBoundingClientRect().top); rows.set(t, (rows.get(t) ?? 0) + (getComputedStyle(e).gridColumnStart === 'span 2' ? 2 : 1)); }
+    holes += [...rows.entries()].sort((x, y) => x[0] - y[0]).slice(0, -1).reduce((n, [, k]) => n + cols - k, 0); }
+  const heroes = [...w.querySelectorAll(':scope > .card.has-loop')];
+  return { hero: w.dataset.hero, cols, holes, heroes: heroes.length, index: heroes.map((c) => { let i = 0; for (let e = c.previousElementSibling; e && e.classList.contains('card'); e = e.previousElementSibling) i++; return i; }), spans: heroes.map((c) => getComputedStyle(c).gridColumnStart) }; }"""
+
+
+def hero_fixture(at, heroes=1):
+    """The demo with Heph working at `at` in the working lane, and with heroes=2 a second
+    working Heph (an orchestrator on another account) right after him."""
+    demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    sessions = [dict(s) for s in demo["sessions"]]
+    heph = next(s for s in sessions if s["voice"] == "am_michael")
+    heph.update(status="working", reason=None)
+    for key in ("ask", "tool"):
+        heph.pop(key, None)
+    sessions.remove(heph)
+    working = [i for i, s in enumerate(sessions) if s["status"] == "working"]
+    where = working[at] if at < len(working) else len(sessions)
+    sessions.insert(where, heph)
+    if heroes == 2:
+        sessions.insert(where + 1, {**heph, "session_id": heph["session_id"] + "-2"})
+    return json.dumps({**demo, "sessions": sessions})
+
+
+def hero_leaves_no_hole(wall):
+    """#388: the tall hero spans two columns, so he stands tall only where that
+    leaves no cell empty. Fourth in a lane of four columns he would wrap to the
+    next row and leave the fourth cell bare: he stays short, beside the third
+    card. Second in it, he stands tall across the second and third columns. And
+    over two, three and four columns, Heph first to fourth in his lane, alone or
+    with a second Heph after him, no lane is ever left with an empty cell."""
+    for at, want in ((3, "short"), (1, "tall")):
+        page = wall.open(1920, 2400, 8, hero_fixture(at), query="&layout=D")
+        pick(page, ".density label:has([value=auto])")
+        page.wait_for_timeout(SETTLE_MS)
+        got = page.evaluate(HOLES)
+        wall.check(got["hero"] == want and got["cols"] == 4 and got["holes"] == 0 and got["index"] == [at],
+                   f"Heph {'fourth' if at == 3 else 'second'} in a lane of four columns stands {want}, no cell left empty", got)
+        page.close()
+    # Layout D puts Working first, layout B (the default) after Blocked and Errors: a check that
+    # looked at the first lane only would pass D and fail B.
+    bad, tall = [], 0
+    for layout in ("D", "B"):
+        for width, cols in ((1000, 2), (1400, 3), (1920, 4)):
+            for heroes in (1, 2):
+                for at in range(4):
+                    page = wall.open(width, 2400, 9, hero_fixture(at, heroes), query=f"&layout={layout}")
+                    pick(page, ".density label:has([value=auto])")
+                    page.wait_for_timeout(SETTLE_MS)
+                    got = page.evaluate(HOLES)
+                    tall += got["hero"] == "tall"
+                    if got["holes"] or got["cols"] != cols or got["heroes"] != heroes:
+                        bad.append((layout, width, heroes, at, got))
+                    page.close()
+    wall.check(not bad and tall > 0, f"no empty cell in layouts D and B over 2 to 4 columns, Heph at each place, one or two of him ({tall} of 48 tall)", bad)
+
+
 def idle_loop(wall):
     """#388: Hephaestus's card plays his idle loop, muted, a cut-out standing
     where his figure does: over the card's top edge and past its left
@@ -1399,10 +1479,10 @@ def idle_loop(wall):
     wall.check(others == 7, "every other character keeps its still figure", others)
     wall.check(not h["paused"] and h["muted"] and h["loop"] and h["src"] == "hephaestus-idle-1x.webm" and h["poster"] == "hephaestus-idle.webp"
                and not h["autoplay"] and h["preload"] == "none" and not h["figure"], "it plays muted and looping in the figure's place, started by play(), never autoplay", h)
-    wall.check(h["over"] >= 50 and 10 <= h["past"] <= 16 and abs(h["vid"][0] / h["vid"][1] - 432 / 608) < 0.01 and h["vid"][1] >= 172,
-               "the hero rises over the card's top edge and leans past its left border within the gap between columns, at the loop's own aspect", [h["over"], h["past"], h["vid"]])
-    cast = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["idle"]
-    want = [cast[0] * h["vid"][0], cast[1] * h["vid"][1]]
+    stand = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["stand"]
+    wall.check(h["over"] >= 50 and 8 <= h["past"] <= 16 and abs(h["vid"][0] / h["vid"][1] - stand[0]) < 0.01 and h["vid"][1] >= 172,
+               "he stands over the card's top edge and past its left border within the gap between columns, at his stand's aspect", [h["over"], h["past"], h["vid"]])
+    want = [stand[1] * h["vid"][0], stand[2] * h["vid"][1]]  # the waves ride the stand's head
     # Within the band's 2 px rule, as a still figure's waves are.
     wall.check(all(abs(a - b) <= 2.5 for a, b in zip(h["head"], want)), "the speaking waves sit on his head in the loop", [h["head"], want])
     # No box: a clear corner of the loop, over the wall above the card, is the wall's own colour.
@@ -1501,10 +1581,10 @@ def idle_loop(wall):
     src2x = page.evaluate(LOOPS)[0]["src"]
     wall.check(src2x == "hephaestus-idle.webm", "a 2x display plays the 2x copy, a 1x one the 1x copy", src2x)
     page.close()
-    # A wall under 500 px (one column): the pill would come over the art, so the still figure stands, its
-    # waves on the figure's head and the lane's name in its place; wider, the loop, the nameplate reading over it.
-    figure_head = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["head"]
-    for width, loop in ((440, False), (600, True)):
+    # One column, under 500 px and wider: he stands whole there too, the lane's name past him, the
+    # waves on his head, the nameplate reading over his smoke and the pill clear of him.
+    stand = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["stand"]
+    for width in (440, 600):
         page = wall.browser.new_page(viewport={"width": width, "height": 2400})  # his card wholly on screen
         page.add_init_script("try { localStorage.setItem('klepsydra.needs.layout', 'D'); } catch {}")
         page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=4")
@@ -1514,17 +1594,15 @@ def idle_loop(wall):
         n = page.evaluate(LOOPS)[0]
         geo = page.evaluate("""() => { const card = document.querySelector('.card.has-loop'); const top = card.getBoundingClientRect().top;
           const head = [...document.querySelectorAll('.lane-head')].find((h) => { const b = h.getBoundingClientRect().bottom; return b <= top + 1 && b > top - 120; });
-          const f = card.querySelector('.look').getBoundingClientRect(); const p = card.querySelector('.portrait').getBoundingClientRect();
-          return { pad: head && getComputedStyle(head).paddingLeft, face: [p.left + p.width / 2 - f.left, p.top + p.height / 2 - f.top], fig: f.width }; }""")
-        if loop:
-            wall.check(n["shown"] and not n["figure"] and not n["paused"] and geo["pad"] == "172px", f"{width} px: the loop plays, the lane's name past it", [n, geo])
-            page.wait_for_function("document.querySelector('video.loop').readyState >= 2")
-            text_reads(wall, page, lane=True)
-        else:
-            want = [figure_head[0] * geo["fig"], figure_head[1] * geo["fig"]]
-            wall.check(not n["shown"] and n["figure"] and n["paused"] and n["t"] == 0 and geo["pad"] == "0px"
-                       and all(abs(a - b) <= 2.5 for a, b in zip(geo["face"], want)),
-                       f"{width} px: the still figure, the loop at rest, the waves on the figure's head, the lane's name in its place", [n, geo, want])
+          const look = card.querySelector('.look').getBoundingClientRect(); const v = card.querySelector('video.loop').getBoundingClientRect();
+          const p = card.querySelector('.portrait').getBoundingClientRect();
+          return { pad: head && parseFloat(getComputedStyle(head).paddingLeft), inCard: look.width, face: [p.left + p.width / 2 - v.left, p.top + p.height / 2 - v.top], vid: [v.width, v.height] }; }""")
+        want = [stand[1] * geo["vid"][0], stand[2] * geo["vid"][1]]
+        wall.check(n["shown"] and not n["figure"] and not n["paused"] and abs(geo["pad"] - geo["inCard"] - 8) < 0.5
+                   and all(abs(a - b) <= 2.5 for a, b in zip(geo["face"], want)),
+                   f"{width} px: the loop plays whole, the lane's name past it, the waves on his head", [n, geo, want])
+        page.wait_for_function("document.querySelector('video.loop').readyState >= 2")
+        text_reads(wall, page, lane=True)
         page.close()
     # Compact: the round portrait, the loop at rest.
     page = wall.open(1920, 1000, 16)
@@ -1627,6 +1705,8 @@ ASKS = """() => [...document.querySelectorAll('.card .ask')].filter((a) => !a.hi
   return {
     keep: keep.textContent,
     keepWhole: keep.scrollWidth <= keep.clientWidth,
+    // Wrapped, the name breaks only after its own "_", "-" or ".": each piece between them on one line.
+    piecesWhole: [...keep.childNodes].filter((n) => n.nodeType === 3).every((t) => { const r = document.createRange(); r.selectNodeContents(t); return new Set([...r.getClientRects()].map((q) => Math.round(q.top))).size <= 1; }),
     leadCut: lead.scrollWidth > lead.clientWidth,
     // An ellipsis draws only on a block box: a flex or inline lead clips mid-letter instead.
     ellipsis: [lead, keep].every((e) => getComputedStyle(e).textOverflow === 'ellipsis' && getComputedStyle(e).display === 'block'),
@@ -1642,7 +1722,11 @@ def ask_keeps_the_tool_name(wall):
     """An MCP ask cut short loses its middle, not the tool's own name: at 1920
     and 945, in either density, each asking card's lead takes the ellipsis and
     browser_run_code_unsafe shows whole after it, inside the card; the title
-    and the line's text hold all of it. The desktop wall has no Full text."""
+    and the line's text hold all of it. The desktop wall has no Full text.
+    Comfortable, beside a figure, real tools' names of 23 to 31 characters stay
+    whole (wrapping after their own "_", "-" or ".") at the narrowest card of
+    every column count too: one column at 420 and 470, and the windows where a
+    second, third and fourth column start (912, 1348, 1784)."""
     for width, cards in ((1920, 8), (945, 4)):
         for density in ("comfortable", "compact"):
             page = wall.open(width, 1000, cards, busy(cards))
@@ -1655,19 +1739,39 @@ def ask_keeps_the_tool_name(wall):
             )
             wall.check(ok, f"an MCP ask keeps its tool's name, {density} at {width}", asks)
             page.close()
+    names = {
+        "browser_run_code_unsafe": "mcp__plugin_playwright_playwright__browser_run_code_unsafe",
+        "browser_console_messages": "mcp__plugin_playwright_playwright__browser_console_messages",
+        "apply_sensitive_thread_label": "mcp__claude_ai_Gmail__apply_sensitive_thread_label",
+        "get-create-design-async-job": "mcp__claude_ai_Canva__get-create-design-async-job",
+        "weave_get_model_run_output.v2": "mcp__claude_ai_Figma__weave_get_model_run_output.v2",
+    }
+    bad = []
+    for width, cards in ((420, 4), (470, 4), (912, 4), (945, 4), (1348, 6), (1784, 8), (1920, 8)):
+        for keep, tool in names.items():
+            page = wall.open(width, 1000, cards, busy(cards, reason=f"approve {tool}"))
+            pick(page, ".density label:has([value=comfortable])")
+            page.wait_for_timeout(SETTLE_MS)
+            asks = page.evaluate(ASKS)
+            if len(asks) != cards or not all(a["keep"] == keep and a["keepWhole"] and a["piecesWhole"] and a["inside"] and a["whole"] and a["leadCut"] for a in asks):
+                bad.append((width, keep, [a for a in asks if not (a["keepWhole"] and a["piecesWhole"] and a["inside"])][:1]))
+            page.close()
+    wall.check(not bad, "beside a figure, each real tool's name stays whole at the narrowest card of every column count", bad)
 
 
 def long_tool_stays_in_card(wall):
     """A needs-you line whose tool name alone is wider than the card stays
-    inside it at either density: the name is cut too, and the lead keeps four
-    characters before its ellipsis."""
+    inside it at either density. Compact, the name is cut too, and the lead
+    keeps four characters before its ellipsis; comfortable, beside a figure, the
+    name wraps whole after its own underscores, inside the card."""
     reason = "approve mcp__claude_ai_Gmail__apply_sensitive_message_label_and_then_some_more_words_without_breaks"
     for density in ("comfortable", "compact"):
         page = wall.open(945, 1000, 4, busy(4, reason=reason))
         pick(page, f".density label:has([value={density}])")
         page.wait_for_timeout(SETTLE_MS)
         asks = page.evaluate(ASKS)
-        ok = len(asks) == 4 and all(a["inside"] and not a["keepWhole"] and a["leadCut"] and a["ellipsis"] and a["leadWidth"] >= 20 for a in asks)
+        name = (lambda a: a["keepWhole"]) if density == "comfortable" else (lambda a: not a["keepWhole"] and a["leadWidth"] >= 20)
+        ok = len(asks) == 4 and all(a["inside"] and name(a) and a["leadCut"] and a["ellipsis"] for a in asks)
         wall.check(ok, f"a long tool name stays in its {density} card", asks)
         page.close()
 
@@ -1821,7 +1925,19 @@ def comfortable_fits(wall):
     (4x2) with no vertical scrollbar, the demo as it is and with every card
     full, all asking or all in error; Auto stays comfortable there. Each figure breaks
     the card's top edge cleanly: above it, yet clear of the bar and the row
-    above. Open terminal is 24 to 28 px tall."""
+    above. Open terminal is 24 to 28 px tall. Beside a figure a real tool's
+    name too long for one line wraps whole (#388), a line taller: four such asks
+    in split mode may not fit comfortable, and then Auto goes compact rather
+    than leave the comfortable wall scrolling."""
+    long = "approve mcp__claude_ai_Gmail__apply_sensitive_message_label"
+    for width, height, cards in ((945, 1000, 4), (958, 1000, 4)):
+        page = wall.open(width, height, cards, busy(cards, reason=long))
+        pick(page, ".density label:has([value=auto])")
+        page.wait_for_timeout(SETTLE_MS)
+        got = page.evaluate(STATE)
+        wall.check(got["density"] == "compact" or not got["scrolls"],
+                   f"{cards} cards asking for a long tool at {width}x{height}: Auto never leaves comfortable scrolling", got)
+        page.close()
     for width, height, cards, columns in COMFORTABLE_FIT:
         for fleet, body in (("demo", None), ("asking", busy(cards)), ("error", busy(cards, "error"))):
             for density in ("comfortable", "auto"):
@@ -5323,6 +5439,350 @@ def theme_retry_waits_before_loading(wall):
         page.close()
 
 
+def water_clock_orchestrator(wall):
+    """The orchestrator's row (#740): one row pinned under the lock for the
+    whole day, each holder's stretch named, a handover mark where Athena gave
+    the pane to Hephaestus, the current holder's face framed in the label;
+    neither face has a worker river of its own; a river minutes old draws as
+    a clean short river."""
+    page = wall.open(1920, 1080, 16, query="&perf")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    # The first draw comes from the cards alone; the day log's holders follow.
+    painted(page, "(window.__clockOrch?.holders?.length ?? 0) >= 2")
+    page.wait_for_timeout(SETTLE_MS)
+    o = page.evaluate("""() => { const s = document.querySelector('#water-clock .src[data-key="r:orchestrator"]');
+      const i = s?.querySelector('img.face');
+      return { label: s?.querySelector('.nm')?.textContent, sub: s?.querySelector('.sub')?.textContent ?? '', framed: s?.classList.contains('is-orch'),
+        pinned: s?.parentElement?.id === 'wc-stage', face: i ? i.complete && i.naturalWidth > 0 && i.src.split('/').pop() : null,
+        order: [...document.querySelectorAll('#wc-stage > .src')].map((e) => e.dataset.key ?? e.className),
+        workers: [...document.querySelectorAll('#water-clock .src[data-key^="r:Hephaestus"], #water-clock .src[data-key^="r:Athena"]')].length,
+        orch: window.__clockOrch }; }""")
+    wall.check(o["label"] == "Orchestrator" and o["framed"] and o["pinned"] and "Hephaestus" in o["sub"] and o["face"] and "hephaestus" in o["face"],
+               "one Orchestrator row, pinned, the current holder's face framed in its label", o)
+    wall.check(o["order"][:2] == ["src is-gate", "r:orchestrator"], "it sits under the heavy lock, above every worker", o["order"][:3])
+    wall.check(o["workers"] == 0, "neither orchestrator face has a worker river too", o["workers"])
+    names = [h[0] for h in o["orch"]["holders"]]
+    wall.check(names == ["Athena", "Hephaestus"] and [h[:2] for h in o["orch"]["handovers"]] == [["Athena", "Hephaestus"]],
+               "the day's holders in order, and one handover between them", o["orch"])
+    # The tooltip over each stretch names who held it.
+    box = page.locator("#wc-plot").bounding_box()
+    row = page.evaluate("(() => { const L = window.__clockLayout; const r = L.rows.find((x) => x.kind === 'river'); return [r.y, r.h]; })()")
+    t_athena = (o["orch"]["holders"][0][1] + o["orch"]["holders"][0][2]) / 2
+    x = page.evaluate(f"(() => {{ const v = window.__clockView; return ({t_athena} - v.t0) / (v.t1 - v.t0) * window.__clockLayout.plotW; }})()")
+    page.mouse.move(box["x"] + x, box["y"] + row[0] + row[1] / 2)
+    page.wait_for_timeout(SETTLE_MS)
+    tip = page.locator("#wc-tip").inner_text()
+    wall.check("Orchestrator" in tip and "Held by Athena" in tip, "hovering Athena's stretch says she held it", tip)
+    page.close()
+
+    # A river minutes old: one even width, not a wedge from its source to now.
+    day = json.loads((ROOT / "scripts/fixtures/day-demo.json").read_text())
+    end = day["end"]
+    day["sessions"]["demo-3-af_sarah"] = {"states": [[end - 840, "working"]], "tools": [], "ships": []}
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
+    watch(page)
+    page.route("**/day-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(day)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&perf")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    hw = page.evaluate("""() => { const key = [...document.querySelectorAll('#water-clock .src')].find((e) => e.dataset.key?.startsWith('r:') && e.querySelector('.nm')?.textContent === 'Metis')?.dataset.key;
+      const w = window.__clockHW(key); return w ? w.filter((v) => v > 0.12) : null; }""")
+    wall.check(hw and len(hw) >= 3 and max(hw) - min(hw) < 1e-6, "a river 14 minutes old draws one even width", hw)
+    page.close()
+
+
+def water_clock_orchestrator_handovers(wall):
+    """The Orchestrator row's one rule (#740): at each moment the role is the
+    live session's that most recently started or resumed. An ask by the newer
+    holder inside a handover overlap shows on the row; a resumed pane holds
+    again and the label says it holds it; an older session that never logged
+    an end takes the role back once the newer one ends."""
+    fleet = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    fleet["sessions"] = [x for x in fleet["sessions"] if x["session_id"] != "demo-1-am_michael"]
+    base = json.loads((ROOT / "scripts/fixtures/day-demo.json").read_text())
+    end = base["end"]
+    base["sessions"] = {k: v for k, v in base["sessions"].items() if k not in ("demo-1-am_michael", "0a7e1a00-6b2d-4c3e-9f10-1d2e3f4a5b6c")}
+    heph = {"face": "am_michael", "name": "Heph shift", "pane": True, "orch": True}
+    athena = {"face": "bf_emma", "name": "Athena shift", "pane": True, "orch": True}
+    H, A = "0d000000-0000-4000-8000-00000000000a", "0d000000-0000-4000-8000-00000000000b"
+    cases = {
+        # Heph works on past Athena's start; she asks at once.
+        "overlap": {H: [[end - 9000, "working"], [end - 3000, "ended"]], A: [[end - 4800, "needs_you"], [end - 4080, "working"]]},
+        # Heph's pane resumed (same id) after Athena's stretch.
+        "resumed": {H: [[end - 9000, "working"], [end - 7000, "ended"], [end - 3000, "working"]], A: [[end - 6400, "working"], [end - 3600, "ended"]]},
+        # An older Heph never logged an end; Athena came and went.
+        "unended": {H: [[end - 9000, "working"]], A: [[end - 6000, "working"], [end - 4000, "ended"]]},
+    }
+    # Every restore on a 2D canvas must pop a save of its own: one too many
+    # leaves a clip that freezes the overlay (#764 review).
+    balance = """(() => { const depth = new WeakMap(); window.__badRestores = 0; const P = CanvasRenderingContext2D.prototype;
+      const save = P.save, restore = P.restore;
+      P.save = function () { depth.set(this, (depth.get(this) ?? 0) + 1); this.__depth = depth.get(this); return save.call(this); };
+      P.restore = function () { const d = depth.get(this) ?? 0; if (d <= 0) window.__badRestores += 1; else depth.set(this, d - 1); this.__depth = depth.get(this) ?? 0; return restore.call(this); }; })();"""
+    got = {}
+    bad = {}
+    still = {}
+    for name, states in cases.items():
+        day = json.loads(json.dumps(base))
+        day["sessions"][H] = {"states": states[H], "tools": [], "ships": [], "who": heph}
+        day["sessions"][A] = {"states": states[A], "tools": [], "ships": [], "who": athena}
+        page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
+        watch(page)
+        page.add_init_script(balance)
+        page.route("**/fleet-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(fleet)))
+        page.route("**/day-demo.json", (lambda body: lambda r: r.fulfill(status=200, content_type="application/json", body=body))(json.dumps(day)))
+        page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=15&perf")
+        painted(page, "document.querySelectorAll('#wall > .card').length === 15")
+        page.keyboard.press("t")
+        painted(page, "(window.__clockOrch?.holders?.length ?? 0) >= 2")
+        got[name] = page.evaluate("window.__clockOrch")
+        # Faces load, the overlay redraws with them, and a zoom redraws it again.
+        page.wait_for_timeout(600)
+        page.click('#water-clock .ranges button[data-range="recent"]')
+        page.wait_for_timeout(SETTLE_MS)
+        # A save never restored would clip every later frame as surely: the overlay ends each draw at depth 0.
+        bad[name] = page.evaluate("[window.__badRestores, document.getElementById('wc-ov').getContext('2d').__depth ?? 0]")
+        page.click('#water-clock .ranges button[data-range="day"]')
+        page.wait_for_timeout(SETTLE_MS)
+        still[name] = page.evaluate("document.getElementById('wc-still').hidden ? '' : document.getElementById('wc-still').textContent")
+        page.close()
+    wall.check(all(v == [0, 0] for v in bad.values()), "every canvas save and restore pair up, with two handovers drawn and a zoom", bad)
+    # Gone still asks after the session the row stands for now: the holder, not the newest session.
+    wall.check(all("Orchestrator" not in still[k] for k in ("resumed", "unended")),
+               "a working holder that started earlier is never listed as gone still", still)
+    o = got["overlap"]
+    asks = [x for x in o["segs"] if x[2] == "waiting_you"]
+    # The demo day moves up to page load, so times compare to the first holder's start.
+    t0 = o["holders"][0][1]
+    wall.check([h[0] for h in o["holders"]] == ["Hephaestus", "Athena"] and asks and asks[0][0] - t0 == 9000 - 4800 and o["holders"][1][1] == asks[0][0],
+               "an ask by the newer holder inside a handover overlap shows on the row", o)
+    r = got["resumed"]
+    wall.check([h[0] for h in r["holders"]] == ["Hephaestus", "Athena", "Hephaestus"] and r["holders"][-1][1] - r["holders"][0][1] == 9000 - 3000 and r["title"] == "Hephaestus holds it",
+               "a resumed pane holds again, and the label says it holds it", r)
+    u = got["unended"]
+    wall.check([h[0] for h in u["holders"]] == ["Hephaestus", "Athena", "Hephaestus"] and u["title"] == "Hephaestus holds it" and u["holders"][-1][2] == u["segs"][-1][1],
+               "an older session with no end takes the role back once the newer one ends", u)
+
+
+def water_clock_fits(wall):
+    """Today fits one screen (#699): at 1920x1080 the page never scrolls, the
+    pool, numbers and controls share one strip of at most 56 px, and the rows
+    share the height left; the legend folds behind a toggle that is
+    remembered; on a short window only the river band scrolls, under a pinned
+    axis and lock row; the hatch before the record stays left of its edge."""
+    page = wall.open(1920, 1080, 16, query="&perf")
+    page.evaluate("localStorage.removeItem('klepsydra.clockLegend')")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    geo = """() => { const L = window.__clockLayout, sc = document.getElementById('wc-scroll');
+      return { page: document.scrollingElement.scrollHeight - innerHeight, strip: document.querySelector('#water-clock .top').getBoundingClientRect().height,
+        legend: !document.getElementById('wc-legend').hidden, toggle: document.getElementById('wc-legend-toggle').getAttribute('aria-expanded'),
+        band: sc.scrollHeight - sc.clientHeight, VH: L.VH, H: L.H, pinH: L.pinH,
+        minRiver: Math.min(...L.rows.filter((r) => r.kind === 'river').map((r) => r.h)),
+        stageBottom: document.getElementById('wc-stage').getBoundingClientRect().bottom, inner: innerHeight }; }"""
+    g = page.evaluate(geo)
+    wall.check(g["page"] <= 0 and g["strip"] <= 56, "1920x1080: no page scroll, one strip of at most 56 px", g)
+    wall.check(g["legend"] and g["toggle"] == "true", "the legend is open on a first visit", g)
+    wall.check(g["band"] <= 0 and g["minRiver"] >= 40, "every river shows at a readable height, the band need not scroll", g)
+    page.click("#wc-legend-toggle")
+    page.wait_for_timeout(SETTLE_MS)
+    shut = page.evaluate(geo)
+    wall.check(not shut["legend"] and shut["toggle"] == "false" and shut["page"] <= 0 and shut["VH"] >= g["VH"],
+               "Legend folds it away, and the rows take the room", [g["VH"], shut])
+    # The demo's 14 workers, the orchestrator, the lock and the headless river all show at once with the legend folded.
+    wall.check(shut["band"] <= 0, "folded legend: every row fits, the band need not scroll", shut)
+    page.reload()
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    wall.check(not page.evaluate(geo)["legend"], "the legend stays folded after a reload", None)
+    # The strip's figures never clip: at any width they fit or wrap whole.
+    for w in (1500, 1600, 1800, 1920):
+        page.set_viewport_size({"width": w, "height": 1080})
+        page.wait_for_timeout(SETTLE_MS)
+        fit = page.evaluate("""() => { const side = document.querySelector('#water-clock .side-ctl').getBoundingClientRect();
+          const top = document.querySelector('#water-clock .top').getBoundingClientRect();
+          return ['wc-losses', 'wc-shipped'].map((id) => { const e = document.getElementById(id), r = e.getBoundingClientRect();
+            return { id, inside: e.scrollWidth <= e.clientWidth + 1, clear: r.right <= side.left + 1 || r.top >= side.bottom - 1, right: Math.round(r.right), side: Math.round(side.left) }; })
+            .concat([{ id: 'strip', h: Math.round(top.height), page: document.scrollingElement.scrollHeight - innerHeight }]); }""")
+        groups = fit[:2]
+        wall.check(all(g["inside"] and g["clear"] for g in groups) and fit[2]["page"] <= 0, f"{w} wide: every figure in the strip shows, none clipped", fit)
+    # At 700 px the clock is still fitted: a folded legend keeps its toggle.
+    page.set_viewport_size({"width": 700, "height": 1080})
+    page.wait_for_timeout(SETTLE_MS)
+    edge = page.evaluate("[document.getElementById('water-clock').classList.contains('is-fit'), document.getElementById('wc-legend').hidden, document.getElementById('wc-legend-toggle').checkVisibility()]")
+    wall.check(edge == [True, True, True], "at 700 px a folded legend can reopen: its toggle shows", edge)
+    page.set_viewport_size({"width": 1920, "height": 1080})
+    page.wait_for_timeout(SETTLE_MS)
+    # Pinning a river opens its detail under the rows: the rows give it room.
+    page.click("#water-clock .src[data-key^='r:']")
+    page.wait_for_timeout(SETTLE_MS)
+    pinned = page.evaluate(geo)
+    wall.check(pinned["page"] <= 0, "a pinned river's detail still fits: no page scroll", pinned)
+    page.keyboard.press("Escape")
+    page.close()
+
+    # Each headless run says how it ended: a turn reported done, an API error, or still running.
+    day = json.loads((ROOT / "scripts/fixtures/day-demo.json").read_text())
+    end = day["end"]
+    runs = {
+        "0c000000-0000-4000-8000-000000000001": [[end - 9000, "working"], [end - 8000, "done"], [end - 7900, "ended"]],
+        "0c000000-0000-4000-8000-000000000002": [[end - 9000, "working"], [end - 8500, "error"], [end - 8400, "ended"]],
+        "0c000000-0000-4000-8000-000000000003": [[end - 3000, "working"]],
+    }
+    for sid, states in runs.items():
+        day["sessions"][sid] = {"states": states, "tools": [], "ships": []}
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
+    watch(page)
+    page.route("**/day-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(day)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&perf")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    # The first draw comes from the cards alone; wait for the day log's runs.
+    painted(page, "window.__clockRunLabels().length >= 4")
+    labels = page.evaluate("window.__clockRunLabels()")
+    wall.check(any(lb.endswith("\u00b7 done") for lb in labels) and any(lb.endswith("\u00b7 error") for lb in labels) and any(lb.endswith("\u00b7 running") for lb in labels),
+               "a run's lane label says done, error or running", labels)
+    page.close()
+
+    # A short window: past the minimum only the band scrolls; axis and lock stay put.
+    page = wall.open(1920, 720, 16, query="&perf")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    g = page.evaluate(geo)
+    wall.check(g["page"] <= 0 and g["band"] > 0 and g["stageBottom"] <= g["inner"], "1920x720: the river band scrolls inside the window, the page does not", g)
+    pins = """() => ({ gate: document.querySelector('#water-clock .src.is-gate').getBoundingClientRect().top,
+      first: document.querySelector('#water-clock .src[data-key^="r:"]').getBoundingClientRect().top,
+      scroll: document.getElementById('wc-scroll').scrollTop })"""
+    a = page.evaluate(pins)
+    box = page.locator("#wc-plot").bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] - 40)
+    page.mouse.wheel(0, 200)
+    page.wait_for_function("document.getElementById('wc-scroll').scrollTop > 0", timeout=3000)
+    page.wait_for_timeout(SETTLE_MS)
+    b = page.evaluate(pins)
+    wall.check(b["gate"] == a["gate"] and b["first"] < a["first"] and b["scroll"] > 0,
+               "a wheel over the rows scrolls the band; the lock row stays pinned", [a, b])
+    # Hit testing follows the band: hovering beside a scrolled label names its river.
+    target = page.evaluate("""() => { const pin = document.getElementById('wc-scroll').getBoundingClientRect().top;
+      const s = [...document.querySelectorAll('#water-clock .src[data-key^="r:"]')].find((e) => e.getBoundingClientRect().top >= pin + 4);
+      const r = s.getBoundingClientRect(); return { y: r.top + r.height / 2, name: s.querySelector('.nm').textContent }; }""")
+    page.mouse.move(box["x"] + box["width"] / 2, target["y"])
+    page.wait_for_timeout(SETTLE_MS)
+    tip = page.evaluate("document.querySelector('#wc-tip h4')?.textContent ?? null")
+    wall.check(tip == target["name"], "after the band scrolls, the tooltip names the river under the cursor", [target, tip])
+    page.close()
+
+    # The hatch before the record: none of its lines cross right of the record's start.
+    page = wall.open(1920, 1080, 16, query="&perf")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    box = page.locator("#wc-plot").bounding_box()
+    page.mouse.move(box["x"] + 40, box["y"] + 200)
+    page.keyboard.down("Shift")
+    for _ in range(6):
+        page.mouse.wheel(0, -300)
+    page.keyboard.up("Shift")
+    page.wait_for_timeout(600)
+    leak = page.evaluate("""() => { const L = window.__clockLayout, xs = L.xs(), c = document.getElementById('wc-ov');
+      const dpr = c.width / L.plotW, gap = L.rows.find((r, i) => r.kind === 'gap' && i > 1);
+      if (!(xs > 40 && xs < L.plotW - 200)) return { xs, skipped: true };
+      const ctx = c.getContext('2d'), y = Math.round((gap.y + 2) * dpr), h = Math.max(1, Math.round((gap.h - 4) * dpr));
+      const x0 = Math.round((xs + 3) * dpr), w = Math.round(180 * dpr), d = ctx.getImageData(x0, y, w, h).data;
+      let lit = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) lit++;
+      const before = ctx.getImageData(Math.max(0, Math.round((xs - 120) * dpr)), y, Math.round(100 * dpr), h).data;
+      let hatch = 0; for (let i = 3; i < before.length; i += 4) if (before[i] > 0) hatch++;
+      return { xs, lit, hatch, w, h }; }""")
+    # A wedge lights hundreds of pixels here (446 measured without the clip); the
+    # tick lines and the Orchestrator row's marks above the gap light a few dozen.
+    wall.check(not leak.get("skipped") and leak["hatch"] > 0 and leak["lit"] < leak["h"] * 12,
+               "the hatch before the record ends at its edge (#699's wedge)", leak)
+    page.close()
+
+
+def water_clock_wheel(wall):
+    """Today's wheel (#699): a plain wheel over the clock scrolls the page and
+    leaves the zoom alone, and the first one shows "Ctrl + scroll to zoom" once
+    a session; Ctrl+wheel zooms the clock and not the page; Shift+wheel and a
+    sideways wheel pan it and leave the page where it is."""
+    page = wall.open(1920, 800, 16, query="&perf")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    # Fitted (#699 part 2), the page never scrolls; past the rows' minimum the river band does.
+    state = """() => ({ y: scrollY + document.getElementById('wc-scroll').scrollTop, page: scrollY, day: document.querySelector('#water-clock .ranges button[data-range="day"]').getAttribute('aria-pressed'),
+      hint: !document.getElementById('wc-zoomhint').hidden, w: innerWidth, dpr: devicePixelRatio,
+      scroll: document.scrollingElement.scrollHeight - innerHeight })"""
+    box = page.locator("#wc-plot").bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, 300)
+    before = page.evaluate(state)
+    page.mouse.wheel(0, 300)
+    # Headless Chromium scrolls on its compositor, a beat after the event.
+    try:
+        page.wait_for_function("scrollY + document.getElementById('wc-scroll').scrollTop > 0", timeout=3000)
+    except PlaywrightTimeout:
+        pass
+    plain = page.evaluate(state)
+    wall.check(plain["y"] > before["y"] and plain["page"] == 0, "a plain wheel over the clock scrolls the river band, and the page stays put", [before, plain])
+    wall.check(plain["day"] == "true", "a plain wheel leaves the zoom at the whole day", plain)
+    wall.check(plain["hint"] and "Ctrl" in page.locator("#wc-zoomhint").inner_text(), "the first plain wheel shows Ctrl + scroll to zoom", plain)
+    # It goes after about 2.5 s; a loaded machine runs timers late, so wait on the state.
+    try:
+        page.wait_for_function("document.getElementById('wc-zoomhint').hidden", timeout=6000)
+    except PlaywrightTimeout:
+        pass
+    wall.check(not page.evaluate(state)["hint"], "the hint goes by itself", None)
+    page.mouse.wheel(0, -300)
+    page.wait_for_function("scrollY + document.getElementById('wc-scroll').scrollTop === 0", timeout=3000)
+    page.wait_for_timeout(SETTLE_MS)
+    wall.check(not page.evaluate(state)["hint"], "and does not come back that session", None)
+    box = page.locator("#wc-plot").bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + 200)
+    y0 = page.evaluate("scrollY + document.getElementById('wc-scroll').scrollTop")
+    # What the page itself sees of a Ctrl+wheel: the clock took it (Chromium
+    # zooms the page on an unprevented one; headless only skips the zoom).
+    page.evaluate("window.__ctrlWheels = []; addEventListener('wheel', (e) => e.ctrlKey && __ctrlWheels.push(e.defaultPrevented))")
+    page.keyboard.down("Control")
+    page.mouse.wheel(0, -300)
+    page.keyboard.up("Control")
+    page.wait_for_timeout(1000)  # long enough for a scroll the clock failed to stop
+    ctrl = page.evaluate(state)
+    wall.check(ctrl["day"] == "false" and ctrl["y"] == y0, "Ctrl+wheel zooms the clock and the page stays put", [y0, ctrl])
+    taken = page.evaluate("__ctrlWheels")
+    wall.check(taken and all(taken) and ctrl["w"] == before["w"] and ctrl["dpr"] == before["dpr"], "Ctrl+wheel over the clock is the clock's: the page never gets it to zoom", [taken, ctrl])
+    view = "[window.__clockView.t0, window.__clockView.t1, scrollY]"
+    for how, dx, dy, shift in (("Shift+wheel", 0, 200, True), ("a sideways wheel", 200, 0, False)):
+        a = page.evaluate(view)
+        if shift:
+            page.keyboard.down("Shift")
+        page.mouse.wheel(dx, dy)
+        if shift:
+            page.keyboard.up("Shift")
+        page.wait_for_timeout(1000)
+        b = page.evaluate(view)
+        span_a, span_b = a[1] - a[0], b[1] - b[0]
+        wall.check(b[0] > a[0] and abs(span_b - span_a) < 1e-6 * span_a and b[2] == a[2],
+                   f"{how} over the clock pans it later, keeps its span and leaves the page put", [a, b])
+    page.reload()
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    box = page.locator("#wc-plot").bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + 200)
+    page.mouse.wheel(0, 300)
+    page.wait_for_timeout(SETTLE_MS)
+    wall.check(not page.evaluate(state)["hint"], "once a session: a reload in the same tab shows no hint", None)
+    page.close()
+
+
 def water_clock(wall):
     """Today (#656): T opens the water clock and Esc leaves it; the canvas, the
     sources and the pool paint from the demo day; the pool is amber with the
@@ -5358,6 +5818,11 @@ def water_clock(wall):
     wall.check(s["canvas"] > 0 and s["tallies"] == 4, "the rivers' canvas and the four shipped tallies paint", s)
     wall.check(s["asking"] and s["face"], "the pool is amber with the waiting agent's face", s)
     wall.check(s["sideways"] <= 0, "no sideways scroll at 1920", s["sideways"])
+    # A session only the day log names (#678) keeps the face it wore, through the worn theme:
+    # the demo's overnight Athena, an orchestrator, holds her stretch of the Orchestrator row (#740).
+    painted(page, "(window.__clockOrch?.holders ?? []).some((h) => h[0] === 'Athena')")
+    gone = page.evaluate("window.__clockOrch.holders.find((h) => h[0] === 'Athena')")
+    wall.check(gone[3] and "athena" in gone[3], "a session gone from the wall keeps its character and portrait from the day log", gone)
     base = page.evaluate(
         """() => ({ rivers: document.querySelectorAll('#water-clock .src[data-key^="r:"]').length,
           more: document.querySelector('#wc-needs .more-ask')?.textContent ?? '' })"""
@@ -5469,7 +5934,7 @@ def water_clock(wall):
     fleet = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
     for x in fleet["sessions"]:
         if x["session_id"] == "demo-2-af_bella":
-            x["voice"] = "am_michael"
+            x["voice"] = "af_sarah"  # demo-3's: two workers on one face (the orchestrator has its own row, #740)
     page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
     watch(page)
     page.route("**/fleet-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(fleet)))
@@ -5479,7 +5944,7 @@ def water_clock(wall):
     painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
     page.wait_for_timeout(SETTLE_MS)
     shared = page.evaluate(
-        """() => ({ heph: document.querySelectorAll('#water-clock .src[data-key^="r:Hephaestus"]').length,
+        """() => ({ heph: document.querySelectorAll('#water-clock .src[data-key^="r:Metis"]').length,
           more: document.querySelector('#wc-needs .more-ask')?.textContent ?? '' })"""
     )
     wall.check(shared["heph"] == 2 and shared["more"] == base["more"], "two sessions on one voice: a river each, and the pool counts every ask", {"shared": shared, "base": base["more"]})
@@ -5662,8 +6127,9 @@ def water_clock(wall):
         page.wait_for_timeout(SETTLE_MS)
         got = {
             "tabs": tabs,
-            "rivers": page.evaluate(shown, '#water-clock .src[data-key^="r:"]'),
-            "all rivers": page.evaluate("document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]').length"),
+            # Both counts in one read: the day log can add a river between two.
+            **page.evaluate("""() => { const all = [...document.querySelectorAll('#water-clock .src[data-key^="r:"]')];
+              return { rivers: all.filter((b) => getComputedStyle(b).display !== 'none').length, 'all rivers': all.length }; }"""),
             "ranges": page.evaluate(shown, "#water-clock .ranges button:not([hidden])"),
         }
         # Wide, Today's pill alone (it toggles back): one pill fits the tally's row.
@@ -6152,6 +6618,7 @@ def main() -> int:
             portrait_dialog,
             idle_loop,
             idle_loop_beside,
+            hero_leaves_no_hole,
             waves_move_again_once_shown,
             portrait_moves,
             hero_comes_back_from_compact,
@@ -6247,6 +6714,10 @@ def main() -> int:
             living_backdrop_and_arrival_motifs,
             amber_door_sidepanel,
             water_clock,
+            water_clock_wheel,
+            water_clock_fits,
+            water_clock_orchestrator,
+            water_clock_orchestrator_handovers,
         )
         for case in cases:
             if not only or case.__name__ in only:

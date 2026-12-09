@@ -261,7 +261,12 @@ read). The CI
 watch adds each red run it routes and each PR opened or merged, from GitHub's
 open-PR list, by repo and branch, to `history/ci-<UTC date>.jsonl`; the heavy
 lock's runs and waits go to `history/<UTC date>.jsonl` (`fleet/heavy.sh`,
-#423). agy and Copilot report no tool durations, so their long calls are not
+#423). The app itself writes who each session is to
+`history/wall-<UTC date>.jsonl`: its name, the face it wore, its engine, repo
+and branch, whether it ran in a pane and whether it was the orchestrator, when
+it first shows or that changes, and again each UTC day. So a session keeps its
+river, character and portrait on Today all day after it leaves the wall (#678).
+agy and Copilot report no tool durations, so their long calls are not
 logged. The hook's hourly prune keeps today and the two days before, and a file
 past 16 MiB takes no more lines.
 
@@ -1001,8 +1006,9 @@ motion, where it never loads. A slim (done or dim) card and a wall under 500 px
 VP9's alpha (WebKit) show the first frame. A loop
 is three files beside the character's faces (`-idle.webm` at twice the
 figure's size, `-idle-1x.webm` at its size for a 1x display, and `-idle.webp`,
-its first frame), made by `scripts/idle/key.py` and `scripts/idle/compose.py`,
-and an `"idle": [x, y]` in its theme entry, where its head sits in the loop's
+its first frame), rebuilt with the portrait's `-idle-full` copies by
+`scripts/idle/build.sh` from the take (it keys the backdrop once for the whole
+loop and runs `scripts/idle/check_backdrop.py`, which CI runs too), and an `"idle": [x, y]` in its theme entry, where its head sits in the loop's
 frame, for the speaking waves.
 
 Click a character's figure (in Compact, their face), or press Enter or Space
@@ -1420,7 +1426,7 @@ sessions and points to the app for the to-do file.
 |---|---|---|
 | **Two rooms** (default) | a full-page list, every row with its detail and links | lanes Blocked, Working, Finished, Idle |
 | **Inbox and Floor** | one line a row; the focused row opens to its detail | lanes Working, Needs you, Finished, Idle; a blocked card links to its row |
-| **Amber Door** | a docked right-edge panel (`sidepanel.js`), resizable from its inner edge, that pushes the wall on wide screens and overlays on narrow ones; the focused ask large on top | the wall as it is, reflowing into the space left |
+| **Amber Door** | a docked right-edge panel (`sidepanel.js`), resizable from its inner edge, that pushes the wall on wide screens and overlays on narrow ones; each title in full, its due chip and Done on the title's first line (above it in a narrow panel), and a title that opens its row's detail and links in place | the wall as it is, reflowing into the space left |
 
 When a session blocks or finishes while you are in Needs you, a toast names
 it, and **Enter** shows its card. The view never switches itself, except in
@@ -1474,7 +1480,8 @@ phone shows its river). Beside it: time lost to the lock, to long tool calls
 and to waiting on you, and what shipped. **Gone still** lists the agents on
 the wall quiet for an hour or more.
 
-Wheel or **W** / **S** zoom, drag or **A** / **D** pan, a click pins a river,
+**Ctrl** + wheel, a touchpad pinch or **W** / **S** zoom (a plain wheel
+scrolls the page), drag or **A** / **D** pan, a click pins a river,
 **0** shows the whole day. At whole-day zoom, spans shorter than a few minutes
 fold into 5-minute strata (an ask always shows). A click on the hours, or
 `?at=HH:MM` in a browser, replays the day as it stood then. With reduced
@@ -1570,7 +1577,8 @@ a **CI** button in the bar: hidden while every repo is green, `CI ok` with
 Dependabot runs kept for the morning, red with a count when a run is red, and
 `CI ?` after 15 minutes without a report. The button lists each red run with its
 failing step, triaged cause and GitHub link. The
-app reads the file capped, cuts each text to 300 characters and keeps a link
+app reads the file capped, cuts a longer text at its last word before 300 characters
+(ending it in "…") and keeps a link
 only when it is a GitHub Actions run, so a local path never reaches the phone.
 Beside it, an **Open** line counts open issues and PRs across the active repos,
 the briefing's 📋 queue items and AJ's 📋 to-dos, each with its change over
@@ -1646,7 +1654,7 @@ JSON line in `log/fleet.log`, in the app log's shape.
 | `fleet headless NAME BRIEF` | Runs a job as `claude -p` on the API credit, capped. See [docs/headless.md](docs/headless.md). |
 | `fleet voices [MODE]` | Sets keryx to the tray's Voices mode now. |
 | `fleet shots [--apply]` | Prunes the briefing's decided and old screenshots; a dry run without `--apply`. |
-| `fleet install` / `fleet cutover` | Install the scripts and units; move the nine units (ten with `wsl-mem-watch.service` when installed) onto the installed files. |
+| `fleet install` / `fleet cutover` | Install the scripts and units; move the ten units (eleven with `wsl-mem-watch.service` when installed) onto the installed files. |
 
 `fleet/launch.sh NAME BRIEF` starts an agent in a memory-capped scope, and
 `fleet/resume-at-reset.sh` is the resume service: it resumes a limited pane at

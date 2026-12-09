@@ -137,6 +137,11 @@ done
 check "a ceiling that is no amount refuses every job" "$(FLEET_HEADLESS_MAX_USD=abc hl m1 "$work/brief.md" --repo "$repo" --budget 999999.99 >/dev/null 2>&1; echo $?)" "2"
 check "no job was claimed by a refused budget" "$(find "$work/state" -name job.json | wc -l)" "0"
 check "a bad name is refused" "$(hl '../x' "$work/brief.md" --repo "$repo" >/dev/null 2>&1; echo $?)" "2"
+for n in heph Athena hephaestus; do
+  check "#770: the orchestrator's name $n is refused, so the hooks never take the job for him" \
+    "$(hl "$n" "$work/brief.md" --repo "$repo" 2>&1 >/dev/null | grep -c "is the orchestrator's"; hl "$n" "$work/brief.md" --repo "$repo" >/dev/null 2>&1; echo $?)" "1
+2"
+done
 check "an empty brief is refused" "$(: >"$work/empty"; hl e1 "$work/empty" --repo "$repo" >/dev/null 2>&1; echo $?)" "2"
 check "a folder outside git is refused" "$(hl g1 "$work/brief.md" --repo "$work/home" >/dev/null 2>&1; echo $?)" "2"
 touch "$work/rec/ant-out"
@@ -191,6 +196,13 @@ check "the record: finished, cost, exit, result, no resume" "$(jq -r '[.state, .
 check "a job that reports at once runs claude once" "$(wc -l <"$work/rec/calls")" "1"
 check "the ledger has one line" "$(jq -r '[.name, .model, .total_cost_usd, .exit] | join(" ")' "$work/state/headless/ledger.jsonl")" "job1 claude-opus-5-5 0.4213 0"
 check "the fleet log has the end line" "$(jq -r 'select(.message == "headless job ended") | [.name, .model, .cost_usd, .exit] | join(" ")' "$work/state/log/fleet.log")" "job1 claude-opus-5-5 0.4213 0"
+jtr=$(jq -r .trace_id "$job")
+check "#702: the record names the job's own trace and the one that started it" \
+  "$([[ $jtr =~ ^[0-9a-f]{32}$ ]] && echo valid) $(jq -r '.traceparent[3:35] == .trace_id and (.parent_trace | test("^[0-9a-f]{32}$")) and .parent_trace != .trace_id' "$job")" "valid true"
+check "#702: claude runs under the job's recorded trace context, and no run id is handed down" \
+  "$(grep '^TRACEPARENT=' <<<"$env" | cut -d= -f2) $(grep -c '^FLEET_RUN_ID=' <<<"$env")" "$(jq -r .traceparent "$job") 0"
+check "#702: the runner's own lines are in the job's trace" \
+  "$(jq -r 'select(.message == "headless job ended") | .trace_id' "$work/state/log/fleet.log")" "$jtr"
 check "a finished runner keeps its claim on the start" "$(grep -cE '^[0-9]+$' "$work/state/headless/job1/pid")" "1"
 check "--run will not rerun a finished job" "$(hl --run job1 >/dev/null 2>&1; echo $?) $(wc -l <"$work/state/headless/ledger.jsonl")" "2 1"
 check "--run takes no path" "$(hl --run ../../x >/dev/null 2>&1; echo $?)" "2"

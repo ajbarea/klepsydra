@@ -301,8 +301,8 @@ export function createRooms({
       for (const n of build(item.more, doc, { copy: (t) => copyText(t), linkButtons: false })) more.append(n);
       main.append(more);
     }
-    if (item.links.length) {
-      const links = el(doc, "div", "ny-links");
+    const links = item.links.length ? el(doc, "div", "ny-links") : null;
+    if (links) {
       for (const l of item.links) {
         // A link the app would not open (not https, or re-encoded from how the file writes it) copies instead.
         const b = button(doc, l.opens ? "ny-link" : "ny-link ny-link-copy", l.label, `${l.opens ? "Open" : "Copy"} ${l.label}`);
@@ -313,10 +313,13 @@ export function createRooms({
       main.append(links);
     }
     const acts = el(doc, "div", "ny-acts");
-    if (item.links.length) {
-      const c = button(doc, "ny-copy", "Copy link", `Copy link: ${item.title}`);
+    if (links) {
+      // Amber Door keeps Copy beside the links, so Done's column stays one width as a row opens (#809).
+      const inLinks = layout === "E";
+      const c = button(doc, inLinks ? "ny-link ny-link-copy ny-copy" : "ny-copy", "Copy link", `Copy link: ${item.title}`);
       c.dataset.url = item.links[0].url;
-      acts.append(c);
+      c.title = item.links[0].url;
+      (inLinks ? links : acts).append(c);
     }
     const done = button(doc, "ny-done", "Done", `Done: ${item.title}`);
     done.title = writer ? "Remove this item from the Needs you file (E)" : "Marking done writes the file in the app only";

@@ -78,6 +78,24 @@ for p in "$@"; do
     [[ -n $r && $resets != *"${r#resets }"* ]] && resets+="${r#resets }, "
   fi
 done
+# WATCH_SINCE_FILE (the watcher service, #558): each pane's idle start, read at
+# the start and written when it changes, so a restart of the watch on a new set
+# of panes keeps how long each has sat idle. "PANE EPOCH" a line.
+SINCE_F=${WATCH_SINCE_FILE:-} since_was=""
+if [[ -n $SINCE_F ]]; then
+  while read -r _p _t; do
+    [[ $_p =~ ^%[0-9]+$ && $_t =~ ^[0-9]{1,12}$ ]] || continue
+    for p in "$@"; do [[ $p == "$_p" ]] && since[$p]=$_t; done
+  done <"$SINCE_F" 2>/dev/null
+fi
+save_since() {
+  local k out=""
+  [[ -n $SINCE_F ]] || return 0
+  for k in "${!since[@]}"; do out+="$k ${since[$k]}"$'\n'; done
+  [[ $out == "$since_was" ]] && return 0
+  since_was=$out
+  printf '%s' "$out" >"$SINCE_F.$$" && mv -f -- "$SINCE_F.$$" "$SINCE_F"
+}
 flog INFO "watching" panes="$*" idle_s="$IDLE_S" limited_at_start="${!held[*]}" resets="${resets%, }"
 while :; do
   now=${FLEET_NOW:-$(date +%s)}
@@ -142,6 +160,7 @@ while :; do
       echo "IDLE $p $done_at"; exit 0
     fi
   done
+  save_since
   # In the background, so a TERM is acted on at once, not after the tick.
   sleep "${WATCH_TICK:-30}" &
   wait $!

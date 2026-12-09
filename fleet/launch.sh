@@ -40,6 +40,17 @@ fleet_guard_positional "$usage" 0 "${@:1:2}"
 refuse() { err "$1"; flog ERROR "launch refused: $1" name="$name"; exit 2; }
 name=$1 txt=$2
 shift 2
+# A face's name launches the orchestrator wearing that face (#577): under any
+# other name he would run as a worker (worker slice, settings and a worker face).
+case ${name,,} in
+  athena | hephaestus)
+    # The name decides the face, over a FLEET_VOICE the launcher left set (#577, #770).
+    [[ ${name,,} == athena ]] && FLEET_VOICE=bf_emma || FLEET_VOICE=am_michael
+    FLEET_SETTINGS=${FLEET_SETTINGS-}
+    flog INFO "launch: a face's name starts the orchestrator" asked="$name" name="$FLEET_ORCH_NAME" voice="$FLEET_VOICE"
+    name=$FLEET_ORCH_NAME
+    ;;
+esac
 # The pane's shell reads the brief from the session's folder, not this one.
 src=$txt
 txt=$(readlink -f -- "$src") || refuse "no brief at $src"
@@ -161,7 +172,11 @@ succeeds=""
 [[ ${FLEET_SUCCEEDS:-} =~ ^[0-9a-f-]{36}$ ]] && succeeds="KLEPSYDRA_SUCCEEDS=$FLEET_SUCCEEDS "
 pin=""
 [[ $voice =~ ^[a-z0-9_+().-]+$ ]] && pin="KERYX_VOICE=$(printf '%q' "$voice") "
-cmd="$(fleet_oom_floor)env -u KERYX_ENABLED -u KERYX_VOICE -u KLEPSYDRA_WORKER ${NO_KEY_ENV}$(config_env "$account")$(fleet_oom_env)${pin}KLEPSYDRA_AGENT=$(printf '%q' "$name") ${succeeds}${settings:+KLEPSYDRA_WORKER=1 }CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=2 ${FLEET_CLAUDE:-claude} --session-id $sid${settings:+ --settings $(printf '%q' "$settings")} $* --remote-control $(printf '%q' "$name") \"\$(cat -- $(printf '%q' "$txt"))\""
+# The worker's own trace (TRACEPARENT): its hooks and every fleet command it
+# runs log under it, and its run id is the trace's, not the tmux server's.
+worker_tp=$(fleet_new_traceparent)
+worker_trace=${worker_tp:3:32}
+cmd="$(fleet_oom_floor)env -u KERYX_ENABLED -u KERYX_VOICE -u KLEPSYDRA_WORKER ${NO_KEY_ENV}$(config_env "$account")$(fleet_oom_env)${pin}KLEPSYDRA_AGENT=$(printf '%q' "$name") TRACEPARENT=$worker_tp ${succeeds}${settings:+KLEPSYDRA_WORKER=1 }CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=2 ${FLEET_CLAUDE:-claude} --session-id $sid${settings:+ --settings $(printf '%q' "$settings")} $* --remote-control $(printf '%q' "$name") \"\$(cat -- $(printf '%q' "$txt"))\""
 tmax="" role=""
 if [[ ${FLEET_SCOPE:-1} != 0 ]]; then
   # A task cap of its own (#289): inherited, it was DefaultTasksMax, and on
@@ -206,7 +221,7 @@ before=$(fleet_panes | sort)
 # Nor this launch's own FLEET_* settings: a tmux server the launcher starts copies
 # its environment into every later pane, so Heph's FLEET_SETTINGS='' would start
 # each worker after him unmarked, on his account (#310 review 1).
-if ! out=$(cd ~ && env -u FLEET_SETTINGS -u FLEET_ACCOUNT -u FLEET_SUCCEEDS -u FLEET_REPLACES -u KERYX_VOICE KLEPSYDRA_CLAUDE="$cmd" KLEPSYDRA_TMUX_SOCKET="$FLEET_SOCK" KLEPSYDRA_BACKGROUND=1 bash "${FLEET_LAUNCHER:-$HOME/.claude/klepsydra-launch.sh}" new "$dir" </dev/null 2>&1 7>&- 8>&-); then
+if ! out=$(cd ~ && env -u FLEET_SETTINGS -u FLEET_ACCOUNT -u FLEET_SUCCEEDS -u FLEET_VIEW_FOLLOW -u FLEET_REPLACES -u KERYX_VOICE -u TRACEPARENT -u FLEET_RUN_ID KLEPSYDRA_CLAUDE="$cmd" KLEPSYDRA_TMUX_SOCKET="$FLEET_SOCK" KLEPSYDRA_BACKGROUND=1 bash "${FLEET_LAUNCHER:-$HOME/.claude/klepsydra-launch.sh}" new "$dir" </dev/null 2>&1 7>&- 8>&-); then
   flog ERROR "launch failed: the launcher refused" name="$name" said="$out"
   echo "launch failed: $out" # logcheck: ignore[stderr-for-errors] # the result line
   exit 1
@@ -225,7 +240,7 @@ marker=$FLEET_STATE/launching/$pane
 # (on_exit removes it.)
 trap 'exit 143' TERM INT
 exec 8>&-
-flog INFO "window opened" name="$name" pane="$pane" account="$account" tasks_max="${tmax:-none}" slice="${role:-none}" took_s="$(took)"
+flog INFO "window opened" event=fleet.worker.launched name="$name" pane="$pane" session_id="$sid" worker_trace="$worker_trace" account="$account" tasks_max="${tmax:-none}" slice="${role:-none}" took_s="$(took)"
 # The brief went in as claude's first prompt, and Remote Control came up with
 # it (#315). The session's transcript says when the brief was taken (its first
 # prompt record) and whether Remote Control is on; the screen only shows a limit.
@@ -277,6 +292,14 @@ if [[ -n $row_brief ]]; then
   awk -F'\t' -v OFS='\t' -v n="$name" -v row="$pane	$name	$row_brief	$sid	$dir	$account" '
     $2 "" == n "" { if (!done) print row; done = 1; next } { print } END { if (!done) print row }' "$REGISTRY" 2>/dev/null >"$tmp"
   mv -- "$tmp" "$REGISTRY"
+fi
+# A successor launched by hand (FLEET_SUCCEEDS naming the orchestrator on
+# record) takes the view at once (#773), once its brief started (one at a limit
+# or not delivered leaves AJ on the live one); a move sets FLEET_VIEW_FOLLOW=0
+# and hands the view over itself once it has checked the old pane.
+if [[ $brief == started && ${FLEET_VIEW_FOLLOW:-1} != 0 && ${FLEET_SUCCEEDS:-} =~ ^[0-9a-f-]{36}$ ]] &&
+  [[ $FLEET_SUCCEEDS == "$(tr -d '[:space:]' <"$FLEET_STATE/orchestrator.session" 2>/dev/null)" ]]; then
+  view_follow "$(orchestrator)" "$pane" "launch succeeds the orchestrator" >/dev/null
 fi
 echo "pane=$pane session=$sid account=$account avail=${avail}MiB brief=$brief"
 screen "$pane" | plain | grep -v '^[[:space:]]*$' | tail -6

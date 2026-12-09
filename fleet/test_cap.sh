@@ -643,12 +643,18 @@ check "and no script but launch.sh and headless (claude -p) starts a claude" "$s
 # parked panes (-z due and limit), aimed at no worker (the orchestrator, agy
 # or Copilot), an /exit or a usage string; the limit menu's Enter is #711.
 # retire_into's pane_locked holds the lock for a kill, which types nothing (#715).
+# The rotation (#444) types only to the orchestrator: rotate_orch's ask,
+# rotate_give_up's word to him when the move gives up (after the hour, and
+# for the first two failed moves),
+# the one message orch_crons_import sends the new face, and retire's Enter on the
+# exit dialog of a pane already leaving; close's exit_wait gives the same Enter
+# to a former orchestrator's pane (fleet close %N), already leaving after /exit.
 # A new one fails here until someone decides which.
 typers=$(for f in "$here"/*.sh; do b=${f##*/}; [[ $b == test_* ]] && continue
   awk -v b="$b" '/^[A-Za-z_][A-Za-z0-9_]*\(\) *\{/ { fn = $1; sub(/\(\).*/, "", fn); next } /^\}/ { fn = ""; next } /^[[:space:]]*#/ { next }
     /(^|[^A-Za-z_])(pane_locked|inbox_deliver|resume_typed|type_enter|type_exactly|remote_control|deliver|submit) |send-keys( -t [^ ]+)? -l|send-keys .*(Enter|C-m)|paste-buffer/ { print b ":" (fn == "" ? "main" : fn) }' "$f"; done | sort | uniq -c | awk '{ print $2 "=" $1 }' | paste -sd' ')
 check "every pane typer is a known one (see the comment above)" "$typers" \
-  "attack_live.sh:main=1 close.sh:close_now=2 close.sh:main=1 delegate.sh:cmd_interactive=1 delegate.sh:cmd_msg=1 delegate.sh:deliver=2 fresh-now.sh:main=3 inbox.sh:main=4 lib.sh:deliver_brief=2 lib.sh:deliver_now=2 lib.sh:inbox_deliver=1 lib.sh:remote_control_now=3 lib.sh:retire=1 lib.sh:retire_into=1 lib.sh:type_exactly=1 resume-at-reset.sh:ask_back=1 resume-at-reset.sh:carry_on=1 resume-at-reset.sh:done_move=1 resume-at-reset.sh:one=7 resume-at-reset.sh:resume_typed=2 resume-at-reset.sh:submit=1 send.sh:main=1"
+  "attack_live.sh:main=1 close.sh:close_now=2 close.sh:exit_wait=1 close.sh:main=1 delegate.sh:cmd_interactive=1 delegate.sh:cmd_msg=1 delegate.sh:deliver=2 fresh-now.sh:main=3 inbox.sh:main=4 lib.sh:deliver_brief=2 lib.sh:deliver_now=2 lib.sh:inbox_deliver=1 lib.sh:orch_crons_import=1 lib.sh:remote_control_now=3 lib.sh:retire=2 lib.sh:retire_into=1 lib.sh:type_exactly=1 resume-at-reset.sh:ask_back=1 resume-at-reset.sh:carry_on=1 resume-at-reset.sh:done_move=1 resume-at-reset.sh:one=7 resume-at-reset.sh:resume_typed=2 resume-at-reset.sh:rotate_give_up=1 resume-at-reset.sh:rotate_orch=1 resume-at-reset.sh:submit=1 send.sh:main=1"
 check "keepalive's restarts are fleet recover's" "$(grep -c 'RECOVER=' "$here/keepalive.sh") $(grep -c 'LAUNCH' "$here/keepalive.sh")" "1 0"
 
 # Not inside a mutant's run: there the mutated text is gone by design, and

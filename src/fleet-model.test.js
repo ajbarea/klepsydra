@@ -203,13 +203,18 @@ test("identity: a cast voice is its character", () => {
   });
 });
 
-test("identity: a character with an idle loop brings its files and where its head sits in them (#388)", () => {
+test("identity: a character with an idle loop brings its files, and stands as its first frame (#388)", () => {
   const cast = JSON.parse(readFileSync(new URL("./fleet/themes/kourai.json", import.meta.url), "utf8"));
+  assert.deepEqual(identity(session(), cast).figure.stand, {
+    src: "fleet/faces/kourai/hephaestus-idle.webp",
+    src1x: "fleet/faces/kourai/hephaestus-idle.webp",
+    aspect: cast.characters.am_michael.stand[0],
+    head: cast.characters.am_michael.stand.slice(1),
+  });
   assert.deepEqual(identity(session(), cast).loop, {
     webm: "fleet/faces/kourai/hephaestus-idle.webm",
     webm1x: "fleet/faces/kourai/hephaestus-idle-1x.webm",
     poster: "fleet/faces/kourai/hephaestus-idle.webp",
-    head: cast.characters.am_michael.idle,
     full: {
       webm: "fleet/faces/kourai/hephaestus-idle-full.webm",
       mp4: "fleet/faces/kourai/hephaestus-idle-full.mp4",
@@ -235,6 +240,21 @@ test("identity: a character brings its epithet, its figure placed by its head, a
   assert.equal(who.full, "fleet/faces/kourai/hephaestus-full.webp");
   assert.equal(who.figure.src, "fleet/faces/kourai/hephaestus-figure.webp");
   assert.deepEqual(who.figure.head, cast.characters.am_michael.head);
+  // The whole figure a full card shows (#388): its stand files, aspect and head.
+  const kallos = identity(session({ voice: "af_bella" }), cast).figure.stand;
+  assert.deepEqual(kallos, {
+    src: "fleet/faces/kourai/kallos-stand.webp",
+    src1x: "fleet/faces/kourai/kallos-stand-1x.webp",
+    aspect: cast.characters.af_bella.stand[0],
+    head: cast.characters.af_bella.stand.slice(1),
+  });
+  const stand = (s) => identity(session({ voice: "af_bella" }), { ...cast, characters: { ...cast.characters, af_bella: { ...cast.characters.af_bella, stand: s } } }).figure;
+  for (const s of [undefined, null, [], [0.9, 0.5], [0.9, 0.5, 0.2, 0.1], [0, 0.5, 0.2], [0.2, 0.5, 0.2], [4.5, 0.5, 0.2], [0.9, 0, 0.2], [0.9, 0.5, 1], [0.9, "0.5", 0.2], [Number.NaN, 0.5, 0.2], [Infinity, 0.5, 0.2]]) {
+    const f = stand(s);
+    assert.ok(f && f.stand === null, `stand ${JSON.stringify(s)}: the half figure stays, no whole one`);
+  }
+  assert.equal(stand([4, 0.5, 0.2]).stand.aspect, 4, "the widest aspect allowed");
+  assert.equal(stand([0.25, 0.5, 0.2]).stand.aspect, 0.25, "the narrowest");
   const bad = { characters: { am_michael: { name: "H", face: "hephaestus", head: [0.5, "x", 0.2] } } };
   assert.equal(identity(session(), bad).figure, null, "a malformed head shows no figure");
   for (const voice of ["bm_lewis", null, "af_heart(0.5)+af_bella(0.5)"]) {

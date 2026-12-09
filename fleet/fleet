@@ -3,6 +3,10 @@
 #   fleet doctor [--json FILE]  check the fleet's health, one line per check (and a report)
 #   fleet doctor --prune        drop finished agents' rows from panes.tsv (a backup beside it)
 #   fleet log [N]         the last N decisions (default 30), as plain lines
+#   fleet trace [--session SID | --name NAME | --pr N --repo R | --run ID | --commit SHA] [--since T] [--gh]
+#                         one timeline from every fleet, hook, CI, delegate, headless, keryx and
+#                         transcript log for that subject; --failures [--hours N] lists what went
+#                         wrong, one incident per cause (fleet trace --help)
 #   fleet heavy COMMAND [ARGS...]  run a heavy command (suite, build, browser run, measurement) in the
 #                         heavy pool: it waits for a slot and the memory its target needs, logs the run,
 #                         and stops it at FLEET_HEAVY_TIMEOUT seconds (3600)
@@ -16,6 +20,11 @@
 #   fleet recover         relaunch every agent whose session is gone, and Heph (fresh when none is on record)
 #   fleet keepalive [on | off | status]  one keepalive pass (the timer's, every 10 min): nudge the
 #                         orchestrator while room and work sit idle, recover a gone one (#661)
+#   fleet schedule add ID (--cron EXPR [--once] | --at TIME | --in N[m|h|d]) (--prompt TEXT | --prompt-file F)
+#   fleet schedule list | rm ID... | tick  the orchestrator's recurring checks and one-shots, kept
+#                         by the fleet and sent to orchestrator.pane each minute (#444)
+#   fleet rotate [status | --dry-run | --now [WHY]]  the orchestrator's rotation to his other face,
+#                         which the resume service runs at his context budget or a compaction (#444)
 #   fleet send PANE TEXT  send a message to the session in PANE so it is submitted (TEXT - reads stdin)
 #   fleet delegate [OPTIONS] TASK-FILE  hand read-only research, drafts, PR review or CI triage to agy or Copilot (fleet delegate --help)
 #   fleet prs [--json | --cap | --unlabelled | --labels]  the review queue per engine: open PRs,
@@ -64,6 +73,9 @@ case $cmd in
   push-guard) exec bash "$here/push-guard.sh" "$@" ;;
   ci-gate) exec python3 -I "$here/ci_gate.py" "$@" ;;
   ci-stats) exec python3 -I "$here/ci_gate.py" stats "$@" ;;
+  rotate) exec bash "$here/rotate.sh" "$@" ;;
+  handoff) exec bash "$here/handoff.sh" "$@" ;;
+  schedule) exec python3 -I "$here/schedule.py" "$@" ;;
   shots)
     # shellcheck source=fleet/lib.sh
     FLEET_BRIEFING=$(. "$here/lib.sh" && printf %s "$FLEET_BRIEFING") exec python3 -I "$here/prune_shots.py" "$@" ;;
@@ -78,8 +90,12 @@ case $cmd in
       err "usage: fleet log [N]"
       exit 2
     fi
-    tail -n "${1:-30}" "$FLEET_LOG" | jq -r '[.ts[0:19], .level, .target, .message] + ([to_entries[] | select(.key | IN("ts","level","target","message","run_id") | not) | "\(.key)=\(.value)"]) | join(" ")'
+    tail -n "${1:-30}" "$FLEET_LOG" | jq -r '[.ts[0:19], .level, .target, .message] + ([to_entries[] | select(.key | IN("ts","level","target","message","run_id","trace_id","span_id","parent_span_id","parent_trace","caller_session") | not) | "\(.key)=\(.value)"]) | join(" ")'
     ;;
+  trace)
+    # shellcheck source=fleet/lib.sh
+    . "$here/lib.sh"
+    FLEET_STATE=$FLEET_STATE KLEPSYDRA_DIR=$KLEPSYDRA_DIR FLEET_ORCH_NAME=$FLEET_ORCH_NAME exec python3 -I "$here/trace.py" "$@" ;;
   cutover) exec bash "$here/cutover.sh" "$@" ;;
   -h | --help | help) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; [[ -z $cmd ]] || exit 2 ;;

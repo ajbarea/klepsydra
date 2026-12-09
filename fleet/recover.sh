@@ -279,6 +279,17 @@ elif (( orch_too )); then
       new=$(launch "$FLEET_ORCH_NAME" "$txt" FLEET_SETTINGS= FLEET_ACCOUNT="${heph_on:-$FLEET_DEFAULT_CONFIG}")
       if [[ -n $new ]]; then
         printf '%s\n' "${new%% *}" >"$FLEET_STATE/orchestrator.pane"
+        # A client still on the lost orchestrator's pane follows him (#773): only on
+        # a server that kept its pane ids (not cold), and only off a pane that is no
+        # agent's row and runs no live session, since a stale record may name a
+        # worker AJ is watching (review 2).
+        if (( ! cold )) && [[ $orch =~ ^%[0-9]+$ ]] &&
+          ! awk -F'\t' -v o="$orch" '$1 == o { f = 1 } END { exit !f }' "$REGISTRY" 2>/dev/null &&
+          ! awk -F'\t' -v o="$orch" '$1 == o && $3 == 1 { f = 1 } END { exit !f }' <<<"$live_now"; then
+          view_follow "$orch" "${new%% *}" "fleet recover" >/dev/null
+        fi
+        # The session crons the lost one held join fleet schedule (#444) before his records move on.
+        [[ -n $osid ]] && orch_crons_import "$osid" "${new%% *}"
         [[ $new == *" "?* ]] && printf '%s\n' "${new#* }" >"$FLEET_STATE/orchestrator.session"
         printf '%s\n' "${heph_on:-$FLEET_DEFAULT_CONFIG}" >"$FLEET_STATE/orchestrator.config"
         if (( cold )) && [[ -n $first_view && $(in_view_pane) == "$first_view" ]]; then

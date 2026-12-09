@@ -10,9 +10,49 @@ FLEET_LOG=${FLEET_LOG:-$FLEET_STATE/log/fleet.log}
 FLEET_LOG_MAX=${FLEET_LOG_MAX:-1048576} # bytes before the log is renamed and a new one starts
 FLEET_LOG_KEEP=4                        # renamed logs kept
 FLEET_TARGET=${FLEET_TARGET:-fleet::$(basename "${0%.sh}")}
-# A fleet-wide id for the lines of one run (a launch, one resume pass).
-FLEET_RUN_ID=${FLEET_RUN_ID:-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')}
 
+# The W3C trace context in TRACEPARENT (OpenTelemetry's environment carrier):
+# a unit of work (a worker, a headless job, a delegate) gets one trace id, its
+# processes inherit it, and each process logs a span id of its own under its
+# parent's, so `fleet trace` follows a unit through every script it starts.
+# research(2026-12): env carrier, https://opentelemetry.io/docs/specs/otel/context/env-carriers/
+# (TRACEPARENT/TRACESTATE, POSIX names; release candidate per
+# https://opentelemetry.io/blog/2026/environment-variable-context-propagation/);
+# value format, https://www.w3.org/TR/trace-context/ (all-zero ids are invalid).
+# $SRANDOM, not od: the hot paths have fork budgets (#492).
+fleet_hex() { # N32: N random 32-bit words as hex
+  local i out=""
+  for ((i = 0; i < $1; i++)); do printf -v out '%s%08x' "$out" "$SRANDOM"; done
+  printf '%s' "$out"
+}
+# A new trace for a unit of work, as a TRACEPARENT value.
+fleet_new_traceparent() { printf '00-%s-%s-01' "$(fleet_hex 4)" "$(fleet_hex 2)"; }
+if [[ ${TRACEPARENT:-} =~ ^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$ \
+  && ${BASH_REMATCH[1]} != 00000000000000000000000000000000 && ${BASH_REMATCH[2]} != 0000000000000000 ]]; then
+  FLEET_TRACE_ID=${BASH_REMATCH[1]} FLEET_PARENT_SPAN=${BASH_REMATCH[2]}
+else
+  printf -v FLEET_TRACE_ID '%08x%08x%08x%08x' "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM"
+  FLEET_PARENT_SPAN=""
+fi
+printf -v FLEET_SPAN_ID '%08x%08x' "$SRANDOM" "$SRANDOM"
+TRACEPARENT=00-$FLEET_TRACE_ID-$FLEET_SPAN_ID-01
+export TRACEPARENT
+# fleet_start_unit [TRACE_ID]: this process begins a unit of work of its own (a new trace),
+# or with an id rejoins that unit (a follow-up to a delegate); its lines name the trace
+# that called it as parent_trace.
+fleet_start_unit() {
+  local id=${1:-}
+  [[ $id =~ ^[0-9a-f]{32}$ && $id != 00000000000000000000000000000000 ]] ||
+    printf -v id '%08x%08x%08x%08x' "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM"
+  [[ $id == "$FLEET_TRACE_ID" ]] && return 0
+  FLEET_CALLER_TRACE=$FLEET_TRACE_ID FLEET_TRACE_ID=$id FLEET_PARENT_SPAN=""
+  TRACEPARENT=00-$FLEET_TRACE_ID-$FLEET_SPAN_ID-01 FLEET_RUN_ID=${FLEET_SPAN_ID:0:12}
+  export TRACEPARENT FLEET_RUN_ID
+}
+# A fleet-wide id for the lines of one run (a launch, one resume pass): a fleet script
+# hands its run id to the fleet scripts it starts; anything else (a worker's shell, a
+# timer, a stale tmux server's copy, #627) starts a run of its own, named by its span.
+if [[ -z $FLEET_PARENT_SPAN || ! ${FLEET_RUN_ID:-} =~ ^[0-9a-f]{12}$ ]]; then FLEET_RUN_ID=${FLEET_SPAN_ID:0:12}; fi
 export FLEET_RUN_ID
 
 # prefs.json's KEY as compact JSON (null when absent), read as the tray reads
@@ -59,6 +99,7 @@ HOOK_COPIES=(
   "hooks/klepsydra-pane-died.sh klepsydra-pane-died.sh"
   "hooks/klepsydra-wrapup.sh klepsydra-wrapup.sh"
   "hooks/klepsydra-browser.sh klepsydra-browser.sh"
+  "hooks/klepsydra-orchestrator.sh klepsydra-orchestrator.sh"
   "hooks/klepsydra-wrapup.md skills/klepsydra-wrapup/SKILL.md"
   "statusline/klepsydra-statusline.sh klepsydra-statusline.sh"
   "src/fleet/themes/kourai.json klepsydra-cast.json"
@@ -69,9 +110,28 @@ fresh_preamble() { # WHY
   printf 'Fresh start: a previous agent with the brief below %s; you replace it. Before acting, rebuild state from disk and GitHub: IMPL.md in the repo and in each worktree, git log and git status per worktree, open PRs with their comments and reviews, and your repo'"'"'s lines under "Running now" in %s/queue.md. Where those are newer than the brief, they win; never redo merged work. No /code-review high (nor xhigh or max); low or medium is fine.' "$1" "$FLEET_BRIEFING"
 }
 
-t() { tmux -L "$FLEET_SOCK" "$@"; }
+# tmux on the fleet's socket. The client drops this process's trace and run id: a
+# command that starts the server would copy them into every later pane (#627). The
+# subshell's fork is the one the command made anyway (exec).
+t() { (unset TRACEPARENT FLEET_RUN_ID; exec tmux -L "$FLEET_SOCK" "$@"); }
 
 err() { printf 'error: %s\n' "$*" >&2; }
+
+# VAR's whole number, or DEFAULT when VAR is unset or empty, from MIN to MAX:
+# decimal digits only (0900 is 900, never octal). Any other value is refused,
+# saying so on stderr and in the fleet log, and fails, so the caller stops
+# instead of running on a number nobody meant (#444: QUIET_S=5m would move the
+# orchestrator 10 s after AJ's last word).
+num_env() { # VAR DEFAULT MIN MAX
+  local v=${!1:-$2}
+  if [[ $v =~ ^[0-9]{1,15}$ ]] && (( 10#$v >= $3 && 10#$v <= $4 )); then
+    printf '%s' "$((10#$v))"
+    return 0
+  fi
+  err "$1=$v refused: it takes a whole number from $3 to $4 (unset, it is $2)"
+  flog ERROR "a numeric setting refused" var="$1" value="$v" min="$3" max="$4" default="$2"
+  return 1
+}
 
 # Refuse an unknown flag with exit 2, naming it (and optional usage).
 fleet_unknown_opt() { # FLAG [USAGE]
@@ -100,7 +160,9 @@ fleet_guard_positional() { # USAGE ALLOW_DASH [ARG...]
 tilde() { local s=${1//"$HOME/"/\~/}; [[ $s == "$HOME" ]] && s="~"; printf '%s' "$s"; }
 # flog LEVEL MESSAGE [KEY=VALUE...]: one JSON line in the fleet log (the
 # klepsydra log's fields: ts, level, target, message, then the event's own),
-# and the same as a plain line on stderr.
+# and the same as a plain line on stderr. Each line carries this process's
+# trace and span ids and, run from a Claude Code session, that session's id
+# as caller_session (the session a line is about stays session_id).
 flog() {
   local level=$1 message=$2 kv
   shift 2
@@ -108,9 +170,12 @@ flog() {
   for kv in "$@"; do named+=(--arg "${kv%%=*}" "${kv#*=}"); done
   local line
   line=$(jq -nc --arg ts "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" --arg level "$level" \
-    --arg target "$FLEET_TARGET" --arg message "$message" --arg run_id "$FLEET_RUN_ID" "${named[@]}" \
+    --arg target "$FLEET_TARGET" --arg message "$message" --arg run_id "$FLEET_RUN_ID" \
+    --arg trace_id "$FLEET_TRACE_ID" --arg span_id "$FLEET_SPAN_ID" --arg parent_span_id "$FLEET_PARENT_SPAN" \
+    --arg caller_session "${CLAUDE_CODE_SESSION_ID:-}" --arg parent_trace "${FLEET_CALLER_TRACE:-}" "${named[@]}" \
     '{ts: $ts, level: $level, target: $target, message: $message}
-     + ($ARGS.named | del(.ts, .level, .target, .message))') || return 0
+     + ($ARGS.named | del(.ts, .level, .target, .message)
+        | with_entries(select(.value != "" or (.key | IN("parent_span_id", "caller_session", "parent_trace") | not))))') || return 0
   printf '%s %s %s %s\n' "$(date '+%F %T')" "$level" "$message" "$*" >&2
   mkdir -p -- "${FLEET_LOG%/*}" 2>/dev/null
   (
@@ -649,7 +714,10 @@ deliver_now() { # PANE FILE [any]
   else
     idle_empty "$(screen "$p")" || { echo not-pasted; return; }
   fi
-  t load-buffer -b "fleet-$$" "$file" && t paste-buffer -p -d -b "fleet-$$" -t "$p"
+  # fleet schedule's send (#770): from the paste on, a timeout may leave the text typed.
+  # A mark that cannot be written never stops the paste.
+  t load-buffer -b "fleet-$$" "$file" && { [[ -z ${FLEET_SEND_MARK:-} ]] || : 2>/dev/null >"$FLEET_SEND_MARK" || :; } &&
+    t paste-buffer -p -d -b "fleet-$$" -t "$p"
   wait_for "$p" 5 holds_input || { echo not-pasted; return; }
   text=$(<"$file")
   want=${text//[[:space:]]/}
@@ -693,6 +761,36 @@ REGISTRY=${REGISTRY:-$FLEET_STATE/panes.tsv}
 registered() { awk -F'\t' -v p="$1" '$1 == p { f = 1 } END { exit !f }' "$REGISTRY" 2>/dev/null; }
 reg_field() { awk -F'\t' -v p="$1" -v n="$2" '$1 == p { print $n; exit }' "$REGISTRY" 2>/dev/null; }
 orchestrator() { cat "$FLEET_STATE/orchestrator.pane" 2>/dev/null; }
+# NAME is one of the orchestrator's, any case: heph, the name the hooks take for
+# him, or a face's name, which launch.sh starts as heph (#577, #770).
+orch_name() { case ${1,,} in "$FLEET_ORCH_NAME" | athena | hephaestus) return 0 ;; esac; return 1; } # NAME
+
+# The fleet's own senders (fleet schedule, keepalive) hold for a rotation of
+# the orchestrator on record (#444) while its move waits for quiet:
+# orchestrator.rotate names the session orchestrator.session holds, with HOLD
+# "hold" (its fourth field, which only the resume service writes), while this
+# stint (from HOLD_AT, the fifth) and the rotation's earlier ones (HELD, the
+# seventh) add up to under ROTATE_HOLD_S. Each sender decides under .schedule-tick.lock, which a
+# move holds throughout: their periodic sends never keep his quiet from
+# elapsing (AJ's words, a worker's report or a CI alert still count, each
+# once), and the move finds his pane as it left it. The hold ends when the move
+# lands (a new session on record), when it gives up (HOLD "gave-up"), when work
+# other than quiet holds it, and at the latest once this stint and the
+# rotation's earlier ones (HELD, the seventh field, #770) add up to
+# ROTATE_HOLD_S, even with the service stopped.
+ROTATE_HOLD_S=3600
+rotation_hold() {
+  local sid at hold hat held osid d
+  { IFS=$'\t' read -r sid _ at hold hat _ held _ <"$FLEET_STATE/orchestrator.rotate"; } 2>/dev/null || return 1
+  [[ $hold == hold ]] || return 1
+  { read -r osid <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null || return 1
+  [[ $hat =~ ^[0-9]{1,12}$ ]] && at=$hat # timed from when the hold was taken
+  [[ -n $sid && $sid == "$osid" && $at =~ ^[0-9]{1,12}$ ]] || return 1
+  # A mark dated ahead (a clock stepped back) holds nothing.
+  d=$(( ${FLEET_NOW:-$(date +%s)} - 10#$at ))
+  [[ $held =~ ^[0-9]{1,12}$ ]] || held=0
+  (( d >= -60 && d + 10#$held < ROTATE_HOLD_S ))
+}
 
 # Windows interop, which opening a terminal tab needs (fleet recover from a
 # unit): a unit has no WSL_INTEROP, so init's own socket (it lives as long as
@@ -954,10 +1052,19 @@ fleet_sessions_tsv() {
     for f in "${names[@]}"; do
       grep -qxF -- "$f" <<<"$parsed_names" || bad+=("$f")
     done
-    flog WARN "session file parse mismatch" named="$n_files" returned="$n_rows" bad="${bad[*]}"
+    # Once per change of the unreadable set: every reader runs this, and one
+    # stale card logged each minute was most of the fleet log (12-02).
+    local -a was_bad=()
+    [[ -n ${FLEET_STATE:-} && -f $FLEET_STATE/bad-sessions ]] && mapfile -t was_bad <"$FLEET_STATE/bad-sessions"
+    if [[ ${was_bad[*]} != "${bad[*]}" ]]; then
+      flog WARN "session file parse mismatch" event=fleet.session_file.unreadable named="$n_files" returned="$n_rows" bad="${bad[*]}" before="${was_bad[*]}"
+    fi
     [[ -n ${FLEET_STATE:-} && -d $FLEET_STATE ]] && printf '%s\n' "${bad[@]}" >"$FLEET_STATE/bad-sessions" 2>/dev/null || true
   else
-    [[ -n ${FLEET_STATE:-} && -f $FLEET_STATE/bad-sessions ]] && rm -f -- "$FLEET_STATE/bad-sessions" 2>/dev/null || true
+    if [[ -n ${FLEET_STATE:-} && -f $FLEET_STATE/bad-sessions ]]; then
+      flog INFO "session files all parse again" event=fleet.session_file.readable
+      rm -f -- "$FLEET_STATE/bad-sessions" 2>/dev/null || true
+    fi
   fi
   [[ -z $rows ]] || printf '%s\n' "$rows"
 }
@@ -973,6 +1080,38 @@ in_view() { [[ $(t display-message -p -t "$1" '#{window_active}' 2>/dev/null) ==
 # what a pane shows for a moment while its command starts, so callers confirm
 # that one on a second look.
 SHELLS=" sh bash dash zsh fish ksh "
+# One predicate for whether an agent still runs in a pane, for the orchestrator
+# and the workers alike (a recover must never start a second copy of either;
+# fleet schedule types into no pane but his, #444), on pane_claude below.
+#
+# Whether the agent whose session is OWN runs in PANE, into RUN_SID (the session
+# its command line names, if any): Claude Code there whose session is OWN, none,
+# or no other registered or finished agent's (its launch id after a /clear moved
+# its record to a new one).
+pane_runs_own() { # PANE OWN
+  local fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
+  RUN_SID=$(pane_claude "$1") || { RUN_SID=""; return 1; }
+  [[ -z $RUN_SID || $RUN_SID == "$2" ]] && return 0
+  ! cut -f4 "$REGISTRY" "$fin" 2>/dev/null | grep -vxF -- "$2" | grep -qxF -- "$RUN_SID"
+}
+# Whether the orchestrator still runs though his session file is gone (the wall's
+# Clear drops a silent card's file; /mnt/c can go unreadable): his recorded pane
+# belongs to this tmux server (orchestrator.pane written after the server
+# started, by tmux's own wall clock, so the id was not handed out again since)
+# and runs him (pane_runs_own). A record naming a registered or finished agent is
+# no orchestrator's (fleet recover voids it too).
+RUN_SID=""
+orch_runs() {
+  local pane se at own fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
+  RUN_SID=""
+  pane=$(orchestrator)
+  [[ $pane =~ ^%[0-9]+$ ]] || return 1
+  se=$(t display-message -p '#{start_time}' 2>/dev/null) && [[ $se =~ ^[0-9]+$ ]] || return 1
+  at=$(stat -c %Y -- "$FLEET_STATE/orchestrator.pane" 2>/dev/null) && (( at >= se )) || return 1
+  own=$(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)
+  [[ -n $own ]] && cut -f4 "$REGISTRY" "$fin" 2>/dev/null | grep -qxF -- "$own" && own=""
+  pane_runs_own "$pane" "$own"
+}
 # The fields pane_dead_reason reads, tab-separated (tmux prints other control
 # characters as octal) with "-" for a field that can be empty (tab is IFS
 # whitespace, so an empty field would shift the rest; tmux 3.8 prints no pid
@@ -1141,6 +1280,8 @@ FLEET_ROOM_PCT=${FLEET_ROOM_PCT:-90} # a five-hour window used past this has no 
 # The last FLEET_WEEK_RESERVE_PCT of each account's week is Heph's: workers see
 # no room in it, so they cannot spend what the orchestrator needs to steer.
 FLEET_WEEK_RESERVE_PCT=${FLEET_WEEK_RESERVE_PCT:-5}
+# shellcheck disable=SC2034 # read by the resume service and keepalive (num_env, #444)
+FLEET_WEEK_RESERVE_RAW=$FLEET_WEEK_RESERVE_PCT # as set, before the fallback below
 [[ $FLEET_WEEK_RESERVE_PCT =~ ^(0|[1-9][0-9]?)$ ]] || FLEET_WEEK_RESERVE_PCT=5
 # FLEET_ACCOUNTS is also the workers' preference order (#175): the first folder
 # with room is used, whatever the others' room, so the RIT Team seat (no weekly
@@ -1879,9 +2020,22 @@ credit_label() { # EPOCH known|unknown
   printf '%s' "$s"
 }
 
+# Claude Code's dialog on /exit while background work runs ("Exit and stop tasks" first), standing
+# where the input box was: a transcript that only quotes its title is no dialog.
+exit_dialog() {
+  local tail
+  has_input_box "$1" && return 1
+  tail=$(plain <<<"$1" | grep -v '^[[:space:]]*$' | tail -12)
+  grep -q '^ *Background work is running' <<<"$tail" && grep -q 'Esc to cancel' <<<"$tail"
+}
+no_exit_dialog() { ! exit_dialog "$1"; }
+
 # /exit the claude in PANE and close the pane once it has gone, or after 30 s.
 # With INTERRUPT (a pane this pass just launched, busy on its brief), its turn
-# is stopped first. A pane it cannot type /exit into is left running.
+# is stopped first. A pane it cannot type /exit into is left running. The
+# dialog /exit opens while background work runs (crons, shells, the pane
+# watcher) is answered with its first option, "Exit and stop tasks": the
+# successor has taken that work over (#444).
 retire() { # PANE [INTERRUPT]
   if [[ ${2:-} == interrupt ]] && busy "$(screen "$1")"; then
     t send-keys -t "$1" Escape
@@ -1916,7 +2070,16 @@ retire() { # PANE [INTERRUPT]
       box="$SCR_BOX" input_chars="${#SCR_INPUT}" above="$above" below="$BELOW"
     return 1
   fi
-  for _ in $(seq 30); do fleet_panes | grep -qx "$1" || return 0; sleep 1; done
+  local i stopped=0
+  for i in $(seq 30); do
+    fleet_panes | grep -qx "$1" || return 0
+    if (( !stopped )) && exit_dialog "$(screen "$1")"; then
+      t send-keys -t "$1" Enter
+      stopped=1
+      flog INFO "retire: answered Exit and stop tasks" pane="$1" after_s="$((i - 1))"
+    fi
+    sleep 1
+  done
   kill_pane_reaped "$1"
 }
 
@@ -1938,6 +2101,43 @@ leave_modes() { # PANE: fails while it stays in one (tree-mode takes no key with
   return 1
 }
 
+# Move the view from pane OLD to pane NEW (#773): when OLD's window is the one
+# its session shows, NEW's window is selected (a client that attaches later
+# lands there), and every attached client showing OLD's pane or window is
+# switched to NEW (switch-client -c, so a client on another session follows
+# too). Each client moved is logged as fleet.view.moved, each still showing OLD
+# after its switch as fleet.view.stuck (#775). Prints how many moved, the
+# session's own view counted as one when no client is attached.
+view_follow() { # OLD NEW WHY
+  local old=$1 new=$2 why=${3:-} ow c cp cw now n=0 session=0
+  [[ $old =~ ^%[0-9]+$ && $new =~ ^%[0-9]+$ && $old != "$new" ]] || { echo 0; return 0; }
+  ow=$(t display-message -p -t "$old" '#{window_id}' 2>/dev/null)
+  # Only in OLD's own session: selected in another, it would move a client
+  # watching that session while OLD's still shows OLD.
+  if in_view "$old" &&
+    [[ $(t display-message -p -t "$old" '#{session_id}' 2>/dev/null) == "$(t display-message -p -t "$new" '#{session_id}' 2>/dev/null)" ]] &&
+    t select-window -t "$new" 2>/dev/null; then
+    session=1
+  fi
+  while IFS=$'\t' read -r c cp cw; do
+    [[ -n $c ]] || continue
+    [[ $cp == "$old" || ( -n $ow && $cw == "$ow" ) || ( $session == 1 && $cp == "$new" ) ]] || continue
+    [[ $cp == "$new" ]] || t switch-client -c "$c" -t "$new" 2>/dev/null
+    now=$(t display-message -p -c "$c" '#{pane_id}' 2>/dev/null)
+    if [[ $now == "$new" ]]; then
+      n=$((n + 1))
+      flog INFO "view: the client now shows the successor" event=fleet.view.moved client="$c" from="$old" to="$new" why="$why"
+    else
+      flog WARN "view: the client still shows the old pane" event=fleet.view.stuck client="$c" from="$old" to="$new" now="${now:-none}" why="$why"
+    fi
+  done < <(t list-clients -F "#{client_name}"$'\t'"#{pane_id}"$'\t'"#{window_id}" 2>/dev/null)
+  if (( session && n == 0 )); then
+    n=1
+    flog INFO "view: the session shows the successor (no client attached)" event=fleet.view.moved client=none from="$old" to="$new" why="$why"
+  fi
+  echo "$n"
+}
+
 # Retire OLD for its successor NEW, which opened behind (#216): when AJ is
 # watching OLD, NEW comes into view first, before OLD closes, since tmux then
 # makes another window active, and a sibling replacement would read that one
@@ -1950,8 +2150,7 @@ leave_modes() { # PANE: fails while it stays in one (tree-mode takes no key with
 # script was typing into (the lock not had) or one holding AJ's text stays.
 retire_into() { # OLD NEW [kill CARRIED STAMP]
   local viewed=0 rc=0
-  in_view "$1" && viewed=1
-  (( viewed )) && t select-window -t "$2" 2>/dev/null
+  viewed=$(view_follow "$1" "$2" retire)
   retire "$1" || rc=$?
   (( rc == 0 )) && return 0
   fleet_panes | grep -qx -- "$1" || return 0
@@ -1963,7 +2162,8 @@ retire_into() { # OLD NEW [kill CARRIED STAMP]
     fi
     fleet_panes | grep -qx -- "$1" || return 0
   fi
-  (( viewed )) && in_view "$2" && t select-window -t "$1" 2>/dev/null
+  # The old pane stays: the view goes back to it.
+  (( viewed )) && view_follow "$2" "$1" "the old pane stayed" >/dev/null
   return 1
 }
 
@@ -2043,7 +2243,10 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
   local account=${5:-} carried=${6:-} box
   box=$(input_text "$(screen "$p")")
   [[ -z $box || ( -n $carried && $box == "$carried" ) ]] || return 1
-  local sid cfg out got
+  local sid cfg out got stamp
+  # STAMP, else the stamp now, before the wait for the lock (#770): read after
+  # a cut-over's wait, it would take in a prompt that reached the pane meanwhile.
+  if (( $# >= 7 )); then stamp=$7; else stamp=$(prompt_stamp "$p"); fi
   # Shared: moves of different panes run side by side; a cut-over takes it alone.
   exec 7>>"$FLEET_STATE/.fresh.lock"
   flock -s 7
@@ -2052,8 +2255,6 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
     flog WARN "fresh session refused: the pane no longer runs its registered session" pane="$p" name="$name" session_id="$sid"
     return 2
   fi
-  local stamp
-  if (( $# >= 7 )); then stamp=$7; else stamp=$(prompt_stamp "$p"); fi
   txt="$FLEET_STATE/fresh-$name-$(date +%Y%m%d-%H%M).src"
   {
     fresh_preamble "$why"
@@ -2420,11 +2621,36 @@ transcript() { # SID
   done | head -1
 }
 
+# The transcript of orchestrator session SID: where the fleet hook's card says
+# Claude Code writes it, else found in every config folder, his own among them.
+orch_transcript() { # SID
+  local tp
+  tp=$(jq -r '.transcript_path // empty | strings' "$KLEPSYDRA_DIR/fleet/$1.json" 2>/dev/null)
+  if [[ -n $tp && -f $tp ]]; then printf '%s\n' "$tp"; return 0; fi
+  FLEET_ACCOUNTS="$FLEET_ACCOUNTS ${FLEET_HEPH_ACCOUNTS:-} $(heph_config)" transcript "$1"
+}
+
+# One line in AJ's needs-you.md, named by MARK, through ci_watch.py's own
+# writer (CI's lines and these share one rule for where a line goes and how it
+# leaves: a temp file beside it, read again when someone saved it meanwhile).
+# An alert, never a choice. Fails when the file does not hold the change.
+needs_you_line() { # add MARK TEXT | drop MARK
+  local f=${NEEDS_YOU:-${FLEET_NEEDS_YOU:-$FLEET_BRIEFING/needs-you.md}} cw
+  cw="$(dirname "${BASH_SOURCE[0]}")/ci_watch.py"
+  case $1 in
+    add) FLEET_QUEUE=$f python3 -I "$cw" needs-you add --alert "$2" "$3" 2>/dev/null ||
+      { flog WARN "needs-you line not written" path="$f" mark="$2"; return 1; } ;;
+    drop) FLEET_QUEUE=$f python3 -I "$cw" needs-you drop "$2" 2>/dev/null ||
+      { flog WARN "needs-you line not dropped" path="$f" mark="$2"; return 1; } ;;
+    *) return 2 ;;
+  esac
+}
+
 # AJ's messages to the orchestrator session SID since HEPH.md was last written,
 # as "- " lines (his typed prompts only: no meta, tool results or notices).
 heph_asks() { # SID HEPH
   local tp since
-  tp=$(transcript "$1")
+  tp=$(orch_transcript "$1")
   [[ -n $tp ]] || return 0
   since=$(stat -c %Y -- "$2" 2>/dev/null || echo 0)
   jq -r --argjson since "$since" '
@@ -2676,6 +2902,93 @@ pane_claude() { # PANE
   done
   return 0
 }
+# The orchestrator's session crons (#444): the move and fleet recover add them to fleet schedule.
+# The session crons the orchestrator hook recorded at SID's last stop, one JSON
+# object a line (id, schedule, recurring, prompt), plus fid, the fleet schedule id
+# it takes (cron-<its id>, lowercased, other characters as -, cut at 40), and cut,
+# whether Claude Code cut its prompt at 1000 characters ("… [+N chars]"); nothing
+# for another session. Ids that clean up alike get -2, -3... in the order of
+# their raw ids, never a name another cron cleans up to (each such name is kept
+# for it first), so no cron of the record replaces another, and the move's note
+# and the import name each the same way whatever order the record lists them in
+# (crons whose raw ids tie, one id twice or several null or empty ones, which
+# Claude Code never writes, keep record order;
+# #770). A self-paced /loop's
+# wakeup (its prompt a loop sentinel) is left out: it meant nothing outside it.
+orch_crons_of() { # SID [FILE]: fails only when the record is there and does not read
+  local f=${2:-$FLEET_STATE/orchestrator.crons}
+  [[ -n $1 && -e $f ]] || return 0
+  jq -c --arg s "$1" 'select(.session == $s) | [.crons[]? | objects
+    | select(.prompt // "" | tostring | startswith("<<autonomous-loop") | not)]
+    | to_entries
+    | map(.base = "cron-" + (.value.id // "" | tostring | ascii_downcase | gsub("[^a-z0-9._-]"; "-") | .[0:40] | if . == "" then "x" else . end))
+    | . as $es
+    # taken: each base held for the first cron (by raw id) that cleans up to it;
+    # the rest take the first base-N no cron cleans up to and none took.
+    | (reduce (sort_by(.value.id // "" | tostring) | .[]) as $e ({taken: ($es | map({(.base): false}) | add // {}), fid: {}};
+        . as $st
+        | (if $st.taken[$e.base] then first(range(2; 1000) | "\($e.base[0:44])-\(.)" | select(. as $c | $st.taken | has($c) | not)) else $e.base end) as $fid
+        | .taken[$fid] = true | .fid[$e.key | tostring] = $fid) | .fid) as $fids
+    | .[] | .value + {fid: $fids[.key | tostring], cut: (.value.prompt // "" | tostring | test("… \\[\\+[0-9]+ chars\\]$"))}' "$f" 2>/dev/null
+}
+
+# Add the session crons SID held to fleet schedule, once its pane has closed (a
+# one-shot as its next match only), then drop the record. Each id is its fid.
+# One fleet schedule refuses (a schedule it cannot read, a one-shot whose time
+# passed, its lock held) is kept in orchestrator.crons.refused
+# with schedule.py's reason and sent to the new face in NEW to add by hand. A
+# record that does not read is moved aside to orchestrator.crons.unread-<time>
+# (the new face's first stop would write over it) and he is told.
+orch_crons_import() { # SID NEW [FILE]: FILE (orchestrator.crons by default) is the record read
+  local cf=${3:-$FLEET_STATE/orchestrator.crons} fid sched rec prompt pf lst n=0 nrefused=0 refused="" got="" err reason aside="" unread=0 tell=0
+  local -a once=() rcs=()
+  pf=$(mktemp) || return 0
+  lst=$(mktemp) || { rm -f -- "${pf:?}"; return 0; }
+  orch_crons_of "$1" "$cf" | jq -j '.fid, "\u0000", (.schedule | tostring), "\u0000", (.recurring | tostring), "\u0000", (.prompt | tostring), "\u0000"' >"$lst" 2>/dev/null
+  rcs=("${PIPESTATUS[@]}")
+  if (( rcs[0] || rcs[1] )); then
+    unread=1
+    aside=$cf.unread-$(date +%Y%m%d-%H%M%S)
+    if mv -- "$cf" "$aside" 2>/dev/null; then
+      printf 'The last face'"'"'s session crons record did not read, so none of its crons joined fleet schedule (klepsydra#444). It is kept in %s: read it and add each with fleet schedule add, or tell AJ.\n' "$aside" >"$pf"
+      tell=1
+    else
+      aside=""
+    fi
+  else
+    while IFS= read -r -d '' fid && IFS= read -r -d '' sched && IFS= read -r -d '' rec && IFS= read -r -d '' prompt; do
+      printf '%s\n' "$prompt" >"$pf"
+      once=()
+      [[ $rec == false ]] && once=(--once)
+      if err=$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/schedule.py" add "$fid" --cron="$sched" "${once[@]}" --prompt-file "$pf" 2>&1 >/dev/null); then
+        n=$((n + 1))
+      else
+        nrefused=$((nrefused + 1))
+        reason=${err##*$'\n'} reason=${reason#fleet schedule: }
+        prompt=$(tr -s '[:space:]' ' ' <<<"$prompt") prompt=${prompt% }
+        refused+="$fid ($sched, $([[ $rec == false ]] && echo once || echo recurring); refused: ${reason:-no reason given}): $prompt"$'\n'
+      fi
+    done <"$lst"
+    rm -f -- "$cf"
+    if [[ -n $refused ]]; then
+      printf '%s' "$refused" >"$FLEET_STATE/orchestrator.crons.refused"
+      printf 'fleet schedule could not take these session crons from the last face (klepsydra#444), each with its reason; add each with fleet schedule add (a schedule it reads: numbers, *, ranges, lists, steps), or tell AJ:\n%s' "$refused" >"$pf"
+      tell=1
+    fi
+  fi
+  # One message to the new face, whichever path wrote it.
+  (( tell )) && got=$(inbox_deliver "$2" "$pf" any)
+  rm -f -- "${pf:?}" "${lst:?}"
+  if (( unread )) && [[ -n $aside ]]; then
+    flog WARN "the orchestrator's session crons record does not read; moved aside for a hand look" event=fleet.orchestrator.crons.unread session="$1" file="$aside" told="$got"
+  elif (( unread )); then
+    flog ERROR "the orchestrator's session crons record does not read and could not be moved aside; kept where it is" event=fleet.orchestrator.crons.unread session="$1" file="$cf"
+  elif (( n + nrefused )); then
+    flog "$( ((nrefused)) && echo WARN || echo INFO)" "the orchestrator's session crons joined fleet schedule" event=fleet.orchestrator.crons.imported session="$1" added="$n" refused="$nrefused" told="$got"
+  fi
+  return 0
+}
+
 # The worker cap (#693): the one place a worker start is decided.
 # shellcheck source=fleet/cap.sh
 . "$(dirname "${BASH_SOURCE[0]}")/cap.sh"

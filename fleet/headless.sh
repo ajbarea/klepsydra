@@ -169,7 +169,10 @@ run_job() { # NAME
   # calling claude session hands its children (CLAUDE_CODE_*: its session id,
   # messaging socket, entrypoint), and the telemetry settings of the default
   # config folder, so the job reaches the ledger like any session.
-  local -a envargs=(-u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_PROFILE -u CLAUDE_CODE_OAUTH_TOKEN
+  local tp
+  tp=$(jq -r '.traceparent // ""' <<<"$job")
+  [[ $tp =~ ^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$ ]] || tp=$TRACEPARENT
+  local -a envargs=(-u FLEET_RUN_ID -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_PROFILE -u CLAUDE_CODE_OAUTH_TOKEN
     -u CLAUDECODE -u KERYX_ENABLED -u KLEPSYDRA_WORKER -u BASH_DEFAULT_TIMEOUT_MS -u BASH_MAX_TIMEOUT_MS -u FLEET_HEADLESS_IGNORE_CREDIT)
   local v
   credential_unsets envargs
@@ -182,6 +185,7 @@ run_job() { # NAME
   # which still runs in the background, and wakeups are not offered. The tool
   # timeout is 16 minutes, so a 7-minute wait on the heavy lock and an 8-minute
   # run fit in one call (headless-rules.md); Claude Code's own default is 2.
+  envargs+=("TRACEPARENT=$tp")
   envargs+=("CLAUDE_CONFIG_DIR=$FLEET_HEADLESS_CONFIG" "BASH_ENV=$FLEET_OOM_TOOL" "KLEPSYDRA_AGENT=$name"
     KLEPSYDRA_HEADLESS=1 CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=2 CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1
     CLAUDE_CODE_DISABLE_AGENT_VIEW=1 BASH_DEFAULT_TIMEOUT_MS=960000 BASH_MAX_TIMEOUT_MS=960000)
@@ -293,6 +297,7 @@ run_job() { # NAME
     . + {state: "finished", exit: $exit, secs: $secs, ended_at: $ended,
          total_cost_usd: $spent, duration_ms: ($res.duration_ms // null),
          num_turns: ($res.num_turns // null), result: $outcome, resumes: $resumes, reaped: $reaped}
+      + (if ($res.session_id // "") == "" then {} else {session_id: $res.session_id} end)
       + (if $partial then {cost_partial: true} else {} end)
       + (if $reset == "" then {} else {credit_reset: $reset, credit_reset_known: ($known == "known")} end)' "$dir/job.json")
   printf '%s\n' "$rec" >"$dir/job.json.tmp" && mv -f -- "$dir/job.json.tmp" "$dir/job.json"
@@ -384,6 +389,9 @@ while (( $# )); do
   esac
 done
 [[ $name =~ $NAME_RE ]] || { err "NAME takes letters, digits, . _ and - (at most 64)"; exit 2; }
+# The orchestrator's names are his (#770): the hooks take a session named heph
+# for him, and a face's name starts him through launch.sh.
+orch_name "$name" && { err "NAME $name is the orchestrator's; give the job another"; exit 2; }
 # Every job runs under a hard cap (default 10): a positive amount in dollars, at
 # most MAX_USD, so a typo cannot lift it. A MAX_USD that is no amount refuses
 # every job rather than comparing as text.
@@ -468,12 +476,19 @@ fi
 # The job's scope, named here so its runner can tell it from a caller's cgroup.
 unit=""
 [[ ${FLEET_SCOPE:-1} != 0 ]] && unit="fleet-headless-$name-$(date +%s)"
+# The job is a unit of work with its own trace; parent_trace and caller_session
+# name what started it.
+job_tp=$(fleet_new_traceparent)
 jq -nc --arg name "$name" --arg model "$model" --argjson budget "$budget" --arg repo "$repo" --arg wt "$wt" \
   --arg branch "$branch" --arg at "$(date -u +%FT%TZ)" --argjson epoch "$(date +%s)" --arg unit "$unit" \
+  --arg tp "$job_tp" --arg parent "$FLEET_TRACE_ID" --arg caller "${CLAUDE_CODE_SESSION_ID:-}" \
   '{name: $name, model: $model, budget_usd: $budget, repo: $repo, worktree: $wt, branch: $branch,
-    state: "running", started_at: $at, started_epoch: $epoch} + (if $unit == "" then {} else {unit: $unit} end)' >"$dir/job.json"
+    state: "running", started_at: $at, started_epoch: $epoch, traceparent: $tp, trace_id: $tp[3:35],
+    parent_trace: $parent} + (if $caller == "" then {} else {caller_session: $caller} end)
+    + (if $unit == "" then {} else {unit: $unit} end)' >"$dir/job.json"
 
-runner=(bash "$here/headless.sh" --run "$name")
+# The runner logs under the job's own trace, not its starter's.
+runner=(env -u FLEET_RUN_ID "TRACEPARENT=$job_tp" bash "$here/headless.sh" --run "$name")
 if [[ ${FLEET_SCOPE:-1} != 0 ]]; then
   tasks=""
   tmax=$(fleet_tasks_max) && tasks="-p TasksMax=$tmax"

@@ -72,6 +72,7 @@ if (( ! interactive )); then
     denied) echo "Error: a tool required the read_file permission that headless mode cannot prompt for, so it was auto-denied" >&2; exit 1 ;;
     denied0) echo 'jetski: no output produced — a tool required the "read_file" permission that headless mode cannot prompt for, so it was auto-denied.' >&2 ;;
     shortlimit) echo "Rate limit reached, try again later" ;;
+    blocked) printf '**Blocked:** I cannot open the cited URLs: every fetch tool is denied.\n\n### Evidence\n' ;;
     longquota) { echo "The doc says quota and rate limit apply:"; head -c 1500 /dev/zero | tr '\0' x; } ;;
     empty) : ;;
     fail) echo "boom" >&2; exit 3 ;;
@@ -185,6 +186,12 @@ echo "the engine adapters"
 . "$here/engines.sh"
 check "research and drafts go to agy first, review and CI triage to copilot" "$(eng_order research)|$(eng_order draft)|$(eng_order review)|$(eng_order ci)" "agy copilot|agy copilot|copilot agy|copilot agy"
 check "agy and copilot each have a print and an interactive lane" "$(eng_can copilot print && echo p)$(eng_can copilot interactive && echo i)$(eng_can agy print && echo p)$(eng_can agy interactive && echo i)" "pipi"
+has_bins=""
+for e in "${ENGINES[@]}"; do
+  v=FLEET_${e^^}
+  has_bins+="$e:$(export "$v=/bin/true"; eng_has "$e" && echo y || echo n)$(export "$v=$work/no-such-bin"; eng_has "$e" && echo y || echo n) "
+done
+check "every engine in ENGINES is found through its FLEET_<ENGINE> binary, and missing when that binary is absent" "${has_bins% }" "$(printf '%s:yn ' "${ENGINES[@]}" | sed 's/ $//')"
 check "a failure that names a quota is a limit" "$(eng_classify 1 '' 'Error: quota exceeded')" "limit"
 check "so is a 429" "$(eng_classify 1 'HTTP 429' '')" "limit"
 check "a login failure is auth" "$(eng_classify 1 '' 'please log in first')" "auth"
@@ -313,9 +320,29 @@ check "snapshot: the task is TASK.md, not an argument visible in ps" "$(cat "$ST
 echo "Read $repo/src/a.py and summarise." >"$work/task_repo_abs.md"
 out=$(dl --engine agy --kind research --dir "$repo" "$work/task_repo_abs.md")
 check "snapshot: repo absolute path is rewritten to repo-relative" "$(cat "$STUB_DIR/$(last)/task")" "Read src/a.py and summarise."
+# #776: every spelling bash expands to the repo root is rewritten (through a
+# link, from ~, $HOME, ${HOME}); bash's own expansion of each is the oracle.
+ln -s "$repo" "$HOME/r"
+# shellcheck disable=SC2088 # literal ~ spellings: bash expands each below as the oracle
+for spelled in "~/r" "\$HOME/r" "\${HOME}/r" "$HOME/r" "$repo"; do
+  echo "Read $spelled/src/a.py and summarise." >"$work/task_spell.md"
+  out=$(dl --engine agy --kind research --dir "$HOME/r" "$work/task_spell.md")
+  check "#776: $spelled is the repo root to bash too" "$(cd "$(HOME=$HOME bash -c "printf %s $spelled")" && pwd -P)" "$(cd "$repo" && pwd -P)"
+  # The call's own status first: a refused call leaves the last run's task in the stub.
+  check "#776: $spelled/src/a.py is rewritten to src/a.py" "$(field "$out" status) $(cat "$STUB_DIR/$(last)/task")" "ok Read src/a.py and summarise."
+done
+# shellcheck disable=SC2088 # literal ~ spellings: bash expands each below as the oracle
+for spelled in "~/elsewhere" "\$HOME/elsewhere" "\${HOME}/elsewhere"; do
+  echo "Read $spelled/x.md" >"$work/task_spell.md"
+  msg=$(bash "$delegate" --engine agy --kind research --dir "$HOME/r" "$work/task_spell.md" 2>&1 >/dev/null)
+  check "#776: $spelled/x.md is refused, naming the absolute path bash reads ($(HOME=$HOME bash -c "printf %s $spelled")/x.md)" \
+    "$(grep -c "($(HOME=$HOME bash -c "printf %s $spelled")/x.md), outside the snapshot" <<<"$msg")" "1"
+done
 echo "Read /home/other/file" >"$work/task_outside.md"
 out=$(dl --engine agy --kind research --dir "$repo" "$work/task_outside.md")
 check "snapshot: outside path is refused" "$(field "$out" status)" "refused"
+check "the refusal is logged with the check that failed and the path it read" \
+  "$(jq -r 'select(.event == "fleet.delegate.refused") | "\(.test) \(.input)"' "$FLEET_STATE/log/fleet.log" | tail -1)" "no_outside_path /home/other/file"
 # The repo root is matched as text: the same path with its dot swapped is another folder.
 if [[ $repo == *.* ]]; then
   echo "Read ${repo%%.*}X${repo#*.}/src/a.py" >"$work/task_lookalike.md"
@@ -377,6 +404,21 @@ check "more credential formats are refused (hf_, npm_, GOCSPX, ya29, JWT, PGP bl
 check "a word that merely ends in sk- is no secret" "$(field "$(dl --dir "$repo" "$work/word.md")" status)" "ok"
 head -c 70000 /dev/zero | tr '\0' a >"$work/big.md"
 check "a task over the size cap is refused" "$(bash "$delegate" --dir "$repo" "$work/big.md" >/dev/null 2>&1; echo $?)" "2"
+check "the size refusal is logged at warn with both sides it compared" \
+  "$(jq -r 'select(.event == "fleet.delegate.refused" and .test == "task_size") | "\(.level) \(.bytes) \(.max)"' "$FLEET_STATE/log/fleet.log" | tail -1)" "WARN 70000 65536"
+mode agy blocked
+out=$(dl --engine agy --kind research --dir "$repo" "$work/task.md"); idb=$(field "$out" id)
+check "an answer that says it was blocked keeps status ok and is marked blocked, with its words in the log (12-01)" \
+  "$(field "$out" status) $(jq -r '.outcome // "none"' "$FLEET_STATE/delegate/$idb/meta.json") $(jq -r --arg id "$idb" 'select(.event == "fleet.delegate.blocked" and .id == $id) | .said' "$FLEET_STATE/log/fleet.log" | grep -c 'cannot open the cited URLs')" "ok blocked 1"
+mode agy ok
+out=$(dl --engine agy --kind research --dir "$repo" "$work/task.md"); idb=$(field "$out" id)
+check "an ordinary answer is not marked blocked" "$(jq -r '.outcome // "none"' "$FLEET_STATE/delegate/$idb/meta.json")" "none"
+caller_tr=$(printf 'a%.0s' {1..32})
+out=$(TRACEPARENT="00-$caller_tr-$(printf 'b%.0s' {1..16})-01" dl --engine agy --kind research --dir "$repo" "$work/task.md"); idc=$(field "$out" id)
+lane_tr=$(jq -r .trace_id "$FLEET_STATE/delegate/$idc/meta.json")
+check "#702: a delegate is a unit of its own: a new trace in its record, its caller's as parent_trace, its log lines under it" \
+  "$([[ $lane_tr =~ ^[0-9a-f]{32}$ && $lane_tr != "$caller_tr" ]] && echo own) $(jq -r .parent_trace "$FLEET_STATE/delegate/$idc/meta.json") $(jq -r --arg id "$idc" 'select(.id == $id) | .trace_id' "$FLEET_STATE/log/fleet.log" | sort -u)" \
+  "own $caller_tr $lane_tr"
 mkdir -p "$work/plain"
 mkdir -p "$work/empty" && git -C "$work/empty" init -q .
 out=$(dl --dir "$work/empty" "$work/task.md"); rc=$?
@@ -614,7 +656,10 @@ wait_sent 'turn=1'; sleep 3; : >"$work/sent.log"
 bash "$delegate" msg "$idn" 'second prompt' >/dev/null 2>&1
 wait_sent 'turn=2'
 check "a second turn whose echo shows late is not answered with the first turn's text" "$(has "$(cat "$work/state/delegate/$idn/answer-2.md")" 'second prompt')$(has "$(cat "$work/state/delegate/$idn/answer-2.md")" 'to: Read TASK')" "yesno"
-sleep 2; bash "$delegate" stop "$idn" >/dev/null 2>&1
+sleep 2; TRACEPARENT="00-$(printf 'd%.0s' {1..32})-$(printf 'e%.0s' {1..16})-01" bash "$delegate" stop "$idn" >/dev/null 2>&1
+check "#702: a stop from another session is logged under the lane's own trace" \
+  "$(jq -r --arg id "$idn" 'select(.id == $id and .message == "delegate lane stopped by request") | .trace_id' "$FLEET_STATE/log/fleet.log")" \
+  "$(jq -r .trace_id "$work/state/delegate/$idn/meta.json")"
 
 echo "review round 5: unique turn tags, short follow-ups, a timeout read"
 knobs_off; knob noecho 1.5; knob busy 0.3; : >"$work/sent.log"

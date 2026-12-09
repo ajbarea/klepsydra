@@ -73,6 +73,8 @@ jobs:
         env:
           KERYX_SRC: ${{ github.workspace }}/keryx/src
         run: bash hooks/test_fleet.sh
+      - name: Orchestrator hook tests
+        run: bash hooks/test_orchestrator.sh
       # Fork budgets and the screen parser's differential (#492): strace counts
       # processes, and mawk is the awk the parser must agree under.
       - name: Fork budget tests
@@ -125,8 +127,12 @@ jobs:
         run: python3 -I scripts/perf/test_fixture.py
       - name: CI watch tests
         run: python3 -I fleet/test_ci_watch.py
+      - name: Fleet trace tests
+        run: python3 -I fleet/test_trace.py
       - name: Screenshot prune tests
         run: python3 -I fleet/test_prune_shots.py
+      - name: Schedule and rotation cost tests
+        run: python3 -I fleet/test_schedule.py && python3 -I fleet/test_orch_cost.py
       # The push gate (#739): make pre-push, its stamp and the pre-push hook; then every
       # step of every workflow has its counterpart in ci-gate.toml.
       - name: CI gate tests
@@ -298,11 +304,40 @@ jobs:
             CI_GATE_CHANGED_FILE=$RUNNER_TEMP/changed bash scripts/ci-gate-guard.sh
           fi
 
+  # Heph's idle loops (#783): where the backdrop shows bare, every copy holds one colour
+  # for the whole loop. On a pull request, only when the loops or their tools changed.
+  idle-loops:
+    name: Heph's idle loops hold their backdrop
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request checks out its merge commit; its first parent is the base.
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Backdrop check
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ $EVENT == pull_request ]] && changed=$(git diff --name-only HEAD^1 HEAD) \
+            && ! grep -qE '^(scripts/idle/|src/fleet/faces/kourai/hephaestus-idle|src/fleet/wall\.css$|\.github/workflows/ci\.yml$)' <<<"$changed"; then
+            echo "no idle-loop change"; exit 0
+          fi
+          command -v ffmpeg >/dev/null || { sudo apt-get update && sudo apt-get install -y ffmpeg; }
+          pipx run uv==0.13.6 run scripts/idle/test_key.py
+          pipx run uv==0.13.6 run scripts/idle/test_check_backdrop.py
+          pipx run uv==0.13.6 run scripts/idle/test_ratchet.py
+          pipx run uv==0.13.6 run scripts/idle/test_check_main.py
+          pipx run uv==0.13.6 run scripts/idle/test_mutants.py
+          pipx run uv==0.13.6 run scripts/idle/check_backdrop.py
+
   # Branch protection requires this check by name: it passes only when every half did.
   # always(), not !cancelled(): a skipped job reports success, even as a required check.
   gate:
     name: Gauge logic + statusLine hook
-    needs: [test, guard, fleet, shards, fleet-shard]
+    needs: [test, guard, fleet, shards, fleet-shard, idle-loops]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -314,14 +349,15 @@ jobs:
           FLEET: ${{ needs.fleet.result }}
           PICK: ${{ needs.shards.result }}
           SHARDS: ${{ needs.fleet-shard.result }}
+          IDLE: ${{ needs.idle-loops.result }}
           IS_PR: ${{ github.event_name == 'pull_request' }}
           FULL: ${{ needs.shards.outputs.full }}
         run: |
           # A pull request runs the shards instead of the whole suite, so there it is skipped,
           # unless ci:full asked for the whole suite too.
           want_fleet=success; [[ $IS_PR == true && $FULL != true ]] && want_fleet=skipped
-          if [[ $SUITES != success || $GUARD != success || $FLEET != "$want_fleet" || $PICK != success || $SHARDS != success ]]; then
-            echo "::error::other suites: $SUITES; fleet guard: $GUARD; whole fleet suite: $FLEET (want $want_fleet); shard pick: $PICK; fleet shards: $SHARDS"
+          if [[ $SUITES != success || $GUARD != success || $FLEET != "$want_fleet" || $PICK != success || $SHARDS != success || $IDLE != success ]]; then
+            echo "::error::other suites: $SUITES; fleet guard: $GUARD; whole fleet suite: $FLEET (want $want_fleet); shard pick: $PICK; fleet shards: $SHARDS; idle loops: $IDLE"
             exit 1
           fi
 

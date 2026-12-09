@@ -14,7 +14,7 @@ usage="usage: fleet cutover"
 fleet_guard_positional "$usage" 0 "$@"
 (( $# == 0 )) || { err "$usage"; exit 2; }
 SYSTEMCTL=${FLEET_SYSTEMCTL:-systemctl}
-UNITS=(fleet-resume-at-reset.service fleet-memfrag-log.timer fleet-accounts-sync.path fleet-accounts-sync.timer fleet-sync-briefing.timer fleet-ci-watch.service fleet-doctor.timer fleet-tmux-watch.timer fleet-keepalive.timer)
+UNITS=(fleet-resume-at-reset.service fleet-memfrag-log.timer fleet-accounts-sync.path fleet-accounts-sync.timer fleet-sync-briefing.timer fleet-ci-watch.service fleet-watch.service fleet-doctor.timer fleet-tmux-watch.timer fleet-keepalive.timer fleet-schedule.timer)
 [[ -e ${FLEET_UNITS:-$HOME/.config/systemd/user}/wsl-mem-watch.service ]] && UNITS+=(wsl-mem-watch.service)
 # The log's length now: the resume service's start must come after it.
 began=$(wc -l <"$FLEET_LOG" 2>/dev/null || echo 0)

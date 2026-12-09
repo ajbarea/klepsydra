@@ -1157,6 +1157,10 @@ def assistant_text($line):
     elif $event == "SessionStart" and $ev.source != "compact" then .ended = null | .error = null
     else . end
 
+  # Where Claude Code writes the session's transcript, as it says on every event:
+  # the rotation's quiet (#444) reads its last write, which an Esc makes too.
+  | if ($ev.transcript_path | type) == "string" and $ev.transcript_path != "" then .transcript_path = $ev.transcript_path else . end
+
   | if ($call_tokens | test("^[0-9]+$")) then .call_tokens = ($call_tokens | tonumber)
     elif $event == "SessionStart" then del(.call_tokens)
     elif ($was | type) == "object" and $was.call_tokens != null then .call_tokens = $was.call_tokens
@@ -1586,9 +1590,10 @@ main() {
   (( is_nested )) && tmux_socket="" tmux_pane=""
   # Who the session is in the fleet (#172): the agent name launch.sh starts it
   # with, and whether it is Heph, whom only Heph's face is ever given. Started
-  # as "heph" (a move, a recovery) it is; started as any other agent it is
-  # not. Otherwise it is the session on record in orchestrator.session, or a
-  # /clear in the orchestrator's pane; a tmux restart reuses pane ids, so the
+  # as "heph" (a move, a recovery; launch.sh starts a face's name as heph,
+  # wearing that face, #577) it is, as is the session on record in
+  # orchestrator.session whatever its name; started as any other agent (a
+  # headless job named athena too, #770) it is not. Otherwise a /clear in the orchestrator's pane; a tmux restart reuses pane ids, so the
   # pane alone says so only while no session is on record.
   local agent=${KLEPSYDRA_AGENT:-} orchestrator=false orch_pane="" orch_sid="" orch_name=""
   local orch_state=${FLEET_STATE:-${HOME:-}/.local/state/fleet-orchestrator}
@@ -1608,10 +1613,11 @@ main() {
     orchestrator=false
   elif [[ $agent == heph ]]; then
     orchestrator=true
+  elif [[ -n $orch_sid && $orch_sid == "$session" ]]; then
+    # On record as the orchestrator: that wins over a worker's launch name (#577).
+    orchestrator=true
   elif [[ -n $agent ]]; then
     orchestrator=false
-  elif [[ -n $orch_sid && $orch_sid == "$session" ]]; then
-    orchestrator=true
   elif [[ ${tmux_socket##*/} == "${KLEPSYDRA_TMUX_SOCKET:-klepsydra}" && -n $tmux_pane ]]; then
     if [[ -n $orch_sid ]]; then
       [[ $event == SessionStart && $source == clear && $orch_pane == "$tmux_pane" ]] && orchestrator=true

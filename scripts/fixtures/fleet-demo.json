@@ -2,7 +2,7 @@
  "at": 1792500000,
  "sessions": [
   {
-   "session_id": "demo-1-am_michael",
+   "session_id": "demo-1-am_michael", "orchestrator": true,
    "name": "Fleet terminal visibility",
    "launch_dir": "/home/aj/ajsoftworks",
    "voice": "am_michael",

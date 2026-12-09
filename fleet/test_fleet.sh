@@ -1068,6 +1068,23 @@ LAUNCH="$work/launch-stub.sh" FLEET_NOW=$(( noon + 4330 )) bash "$here/resume-at
 check "a done time later in the day than now is the night before: idle since then, it starts fresh" \
   "$(grep -c 'SUBMIT /exit' "$work/late.log") $(head -1 "$work/launched")" "1 idler"
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
+# #770 review: the idle move takes its stamp as decided too, so a prompt that
+# reaches the pane while the move waits for a cut-over's lock keeps it.
+: >"$FLEET_LOG"
+p=$(pane latelock "{\"above\":[\"⏺ Done. done 11:50 PM\",\"$LIMIT\"]}"); settle
+live "$p"
+printf '%s\tidler\t%s\t%s\t/w\n' "$p" "$work/brief.src" "$SID" >"$REGISTRY"
+: >"$work/launched"
+resume "$morning"
+( exec 8>>"$FLEET_STATE/.fresh.lock"; flock -x 8; : >"$work/il7-held"; sleep 3
+  jq -c --argjson at "$((noon + 4331))" '.prompt = {at: $at}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/il7.json" && mv -- "$work/il7.json" "$KLEPSYDRA_DIR/fleet/$SID.json" ) &
+lockp=$!
+for _ in $(seq 50); do [[ -e $work/il7-held ]] && break; sleep 0.1; done
+LAUNCH="$work/launch-stub.sh" FLEET_NOW=$(( noon + 4330 )) bash "$here/resume-at-reset.sh" --once 2>/dev/null
+wait "$lockp" 2>/dev/null; rm -f -- "$work/il7-held"
+check "#770 review: a prompt that reaches an idle pane while its fresh start waits for a cut-over's lock keeps the old pane" \
+  "$(grep -c 'SUBMIT /exit' "$work/latelock.log") $(logged 'the old pane changed while its fresh session launched')" "0 $p "
+t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
 
 # 55 min 10 s from the start of its minute, 54 min 11 s from the end: past an
 # hour by the cache's measure, so it starts fresh (12:17 PM, below, does not).
@@ -1117,6 +1134,8 @@ cat >"$work/launcher.sh" <<EOF
 #!/usr/bin/env bash
 # The launcher's "new": one more fleet window running KLEPSYDRA_CLAUDE.
 printf '%s\n' "\${KLEPSYDRA_BACKGROUND-unset}" >>"$work/launcher-bg"
+printf '%s %s\n' "\${TRACEPARENT-unset}" "\${FLEET_RUN_ID-unset}" >>"$work/launcher-env"
+grep -o 'TRACEPARENT=[^ ]*' <<<"\$KLEPSYDRA_CLAUDE" >>"$work/launcher-tp"
 tmux -L "\$KLEPSYDRA_TMUX_SOCKET" new-window -d -t fleet: -c "\$3" "\$KLEPSYDRA_CLAUDE"
 EOF
 : >"$work/launcher-bg"
@@ -1127,7 +1146,13 @@ launch() { # NAME STATE-JSON: launch.sh with a fake claude starting from STATE
     FLEET_CLAUDE="python3 -I $fake $work/$1.json $work/$1.log" bash "$here/launch.sh" "$1" "${BRIEF:-$work/task.src}" 2>/dev/null | head -1
 }
 cp "$work/task.src" "$FLEET_STATE/task-agent1.src"
-out=$(launch agent1 '{"above":["Claude Code"]}')
+: >"$work/launcher-env"; : >"$work/launcher-tp"
+caller_tp=00-$(printf 'a%.0s' {1..32})-$(printf 'b%.0s' {1..16})-01
+out=$(TRACEPARENT=$caller_tp FLEET_RUN_ID=deadbeef0000 launch agent1 '{"above":["Claude Code"]}')
+check "#627: the launcher (and the tmux server it may start) gets neither the caller's trace nor its run id" "$(cat "$work/launcher-env")" "unset unset"
+wtp=$(sed 's/^TRACEPARENT=//' "$work/launcher-tp")
+check "#702: the worker runs under a new trace of its own, logged with its launch" \
+  "$([[ $wtp =~ ^00-[0-9a-f]{32}-[0-9a-f]{16}-01$ && $wtp != "$caller_tp" ]] && echo valid-new) $(jq -r 'select(.target == "fleet::launch" and .name == "agent1" and .event == "fleet.worker.launched") | .worker_trace' "$FLEET_LOG" | tail -1 | grep -cx "${wtp:3:32}")" "valid-new 1"
 check "#315: Remote Control and the whole brief come on claude's command line; nothing is typed or pasted" \
   "$(events agent1)" $'RC ARG agent1\nRC ON\nSUBMIT Do the thing.\\nThen the other thing.'
 check "reported started" "${out##* }" "brief=started"
@@ -1215,6 +1240,16 @@ out=$(FLEET_SETTINGS='' FLEET_SCOPE=1 FLEET_SYSTEMD_RUN="$work/systemd-run" FLEE
   bash "$here/launch.sh" heph "$work/task.src" 2>/dev/null | head -1)
 check "#389: launch.sh launches the orchestrator with KERYX_VOICE=am_michael" \
   "$(grep -o 'KERYX_VOICE=[^ ]*' "$work/sdrun.calls")" "KERYX_VOICE=am_michael"
+t kill-pane -t "$(sed -E 's/^pane=([^ ]+).*/\1/' <<<"$out")" 2>/dev/null
+# #577: launched by her face's name (no FLEET_SETTINGS), Athena is the orchestrator,
+# in her voice even with Hephaestus's left in FLEET_VOICE (#770 review).
+: >"$work/sdrun.calls"
+out=$(env -u FLEET_SETTINGS FLEET_VOICE=am_michael FLEET_SCOPE=1 FLEET_SYSTEMD_RUN="$work/systemd-run" FLEET_CGROUP_ROOT="$cgr" FLEET_CGROUP=$leaf FLEET_MIN_AVAIL_MB=0 \
+  FLEET_LAUNCHER="$work/launcher.sh" FLEET_DIR="$work" FLEET_CLAUDE="python3 -I $fake $work/voice-ath.json $work/voice-ath.log" \
+  bash "$here/launch.sh" athena "$work/task.src" 2>/dev/null | head -1)
+check "#577: launch.sh athena starts the orchestrator in his slice, as heph, in Athena's voice, without worker settings" \
+  "$(grep -o -- '--slice=[^ ]*' "$work/sdrun.calls") $(grep -o 'KLEPSYDRA_AGENT=[^ ]*' "$work/sdrun.calls") $(grep -o 'KERYX_VOICE=[^ ]*' "$work/sdrun.calls") $(grep -c 'KLEPSYDRA_WORKER=1' "$work/sdrun.calls")" \
+  "--slice=fleet.slice KLEPSYDRA_AGENT=heph KERYX_VOICE=bf_emma 0"
 t kill-pane -t "$(sed -E 's/^pane=([^ ]+).*/\1/' <<<"$out")" 2>/dev/null
 
 # #395 review: one rule decides face and voice. The hint says athena, but an
@@ -1484,7 +1519,7 @@ heavy_targets=$(awk '/^[A-Za-z][A-Za-z0-9_-]*:/ { t = $1; sub(/:.*/, "", t) } /^
 check "#291 review 4: the Makefile's heavy targets" "$heavy_targets" "test-fleet test-launch test-delegate test-cap test-guard test-heavy-lock test-slice shellcheck"
 # What each runs, exactly (review 5: "a file that exists" passed a swapped suite).
 declare -A heavy_runs=([test-fleet]="bash fleet/test_fleet.sh" [test-launch]="bash hooks/test_launch.sh" [test-delegate]="bash fleet/test_delegate.sh" [test-cap]="bash fleet/test_cap.sh"
-  [test-guard]="bash fleet/guard/test_all.sh" [test-heavy-lock]="bash fleet/test_heavy_lock.sh" [test-slice]="bash fleet/test_slice.sh" [shellcheck]="sc -x hooks/*.sh statusline/*.sh scripts/*.sh fleet/*.sh fleet/guard/*.sh fleet/fleet")
+  [test-guard]="bash fleet/guard/test_all.sh" [test-heavy-lock]="bash fleet/test_heavy_lock.sh" [test-slice]="bash fleet/test_slice.sh" [shellcheck]="sc -x hooks/*.sh statusline/*.sh scripts/*.sh scripts/idle/*.sh fleet/*.sh fleet/guard/*.sh fleet/fleet")
 for ht in $heavy_targets; do
   check "#291 review 4: make $ht takes the lock unless held, runs its own suite, and the tail, skill context and CI name it" \
     "$(make -s -n -C "$here/.." "$ht" FLEET_HEAVY_HELD= SHELLCHECK=sc | grep -cxF "FLEET_HEAVY_HELD=1 bash fleet/heavy.sh ${heavy_runs[$ht]:-?}") $(make -s -n -C "$here/.." "$ht" FLEET_HEAVY_HELD=0 | grep -c 'fleet/heavy.sh') | $(make -s -n -C "$here/.." "$ht" FLEET_HEAVY_HELD=1 SHELLCHECK=sc) | $(grep -c "make $ht" "$here/brief-tail.md") $(grep -c "make $ht" "$here/../.claude/skill-context.md" | sed 's/^[1-9][0-9]*$/1/') $(grep -c "make $ht .*FLEET_HEAVY_HELD=1" "$here/../.github/workflows/ci.yml")" \
@@ -1761,7 +1796,7 @@ me=$(id -u)
 export FLEET_GUARD_MANAGED="$work/guard-m" FLEET_GUARD_LIB="$work/guard-l" FLEET_GUARD_OWNER="$me" FLEET_GUARD_ABOVE_OWNER="$me"
 mkdir -p "$FLEET_GUARD_MANAGED" "$FLEET_GUARD_LIB"; chmod 755 "$FLEET_GUARD_MANAGED" "$FLEET_GUARD_LIB"
 install -m 644 "$root/fleet/guard/50-fleet-guard.json" "$FLEET_GUARD_MANAGED/"
-install -m 755 "$root/fleet/guard/fleet-guard.sh" "$root/fleet/guard/fleet_guard.py" "$FLEET_GUARD_LIB/"
+install -m 755 "$root/fleet/guard/fleet-guard.sh" "$root/fleet/guard/fleet_guard.py" "$root/fleet/guard/shellpath.py" "$FLEET_GUARD_LIB/"
 out=$(DOC_UP=http DOC_SERVE="https://desk.tail1.ts.net (tailnet only)" doctor); code=$?
 # Which rows are not ok, not how many are: a new check that passes here breaks no case.
 notok() { grep -v '^ok ' | cut -d: -f1 | paste -sd'|'; }
@@ -1817,6 +1852,12 @@ check "#244: a hook copy older than the checkout fails, and only it is named" \
   "$(doctor | grep '^FAIL installed copies')" "FAIL installed copies: make install-fleet: differ from $(tilde "$root"): klepsydra-fleet.sh"
 cp "$root/hooks/klepsydra-fleet.sh" "$FLEET_HOOK_DIR/klepsydra-fleet.sh"
 check "#709: the fleet guard installed, owned and current is ok" "$(doctor | grep -c '^ok   fleet guard: installed, root-owned')" "1"
+mv "$FLEET_GUARD_LIB/shellpath.py" "$work/shellpath.away"
+check "#776: a guard that imports shellpath.py, installed without it, fails: the hook cannot start" "$(doctor | grep -c "^FAIL fleet guard: the managed settings entry is installed but .*shellpath.py is missing: the hook cannot start")" "1"
+cp "$FLEET_GUARD_LIB/fleet_guard.py" "$work/guard-new.py"; printf 'x = 1\n' >"$FLEET_GUARD_LIB/fleet_guard.py"
+check "#776: an install from before the module (its guard imports none) is stale, not broken" "$(doctor | grep '^warn fleet guard')" \
+  "warn fleet guard: the installed copy differs from $(tilde "$root"): fleet_guard.py shellpath.py: rerun the root install in docs/fleet-guard.md"
+mv "$work/guard-new.py" "$FLEET_GUARD_LIB/fleet_guard.py"; mv "$work/shellpath.away" "$FLEET_GUARD_LIB/shellpath.py"
 # The bytecode cache the root install writes (#726 review 21-23): the hook loads it.
 gpyc="$FLEET_GUARD_LIB/__pycache__/fleet_guard.$(/usr/bin/python3 -I -S -c 'import sys; print(sys.implementation.cache_tag)').pyc"
 gcache() { rm -rf -- "${FLEET_GUARD_LIB:?}/__pycache__"; (umask 022; /usr/bin/python3 -I -m compileall -f -q --invalidation-mode "$1" "$FLEET_GUARD_LIB"); }
@@ -2209,19 +2250,20 @@ printf '%s\n' '{"model":"opus","hooks":{"PreToolUse":[{"matcher":"Bash","hooks":
   {"matcher":"mcp__.*playwright.*|browser_.*","hooks":[{"type":"command","command":"~/.claude/klepsydra-browser.sh --pre-tool"}]}],
   "SessionEnd":[{"hooks":[{"type":"command","command":"~/.claude/klepsydra-browser.sh","timeout":5}]}]}}' >"$inst/dotfiles/settings.json"
 chmod 600 "$inst/dotfiles/settings.json"; ln -s "$inst/dotfiles/settings.json" "$inst/cfg/settings.json"
-check "#533: the old blocking entry is replaced by README's, other hooks kept" "$(binst) $(bhooks)" \
-  '0 [["Bash",["guard.sh"]],["mcp__.*playwright.*__browser_.*",["~/.claude/klepsydra-browser.sh --pre-tool || true"]]]'
+check "#533 / #444: the old blocking entry is replaced by README's where it stood, other hooks kept, the orchestrator's added last" "$(binst) $(bhooks)" \
+  '0 [["Bash",["guard.sh"]],["mcp__.*playwright.*__browser_.*",["~/.claude/klepsydra-browser.sh --pre-tool || true"]],["CronCreate",["~/.claude/klepsydra-orchestrator.sh"]]]'
+check "#444: and the orchestrator's PreCompact and Stop entries" "$(jq -c '[.hooks.PreCompact, .hooks.Stop | map(.hooks | map(.command))]' "$inst/cfg/settings.json")" '[[["~/.claude/klepsydra-orchestrator.sh"]],[["~/.claude/klepsydra-orchestrator.sh"]]]'
 check "#533: a linked settings file stays a link, its file 0600, no temp file left, the rest kept" \
   "$([[ -L $inst/cfg/settings.json ]] && echo link) $(stat -c %a "$inst/dotfiles/settings.json") $(find "$inst/dotfiles" -name 'settings.json.*' | wc -l) $(jq -c '[.model, (.hooks.SessionEnd | length)]' "$inst/cfg/settings.json")" \
   'link 600 0 ["opus",1]'
-check "#533: the entry matches README's block" "$(jq -c '.hooks.PreToolUse[-1]' "$inst/cfg/settings.json")" \
+check "#533: the entry matches README's block" "$(jq -c '.hooks.PreToolUse[] | select(.matcher | startswith("mcp__"))' "$inst/cfg/settings.json")" \
   "$(sed -n '/^<!-- browser-settings:start -->$/,/^<!-- browser-settings:end -->$/p' "${here%/fleet}/README.md" | grep -v -e '^<!--' -e '^```' | jq -c '.hooks.PreToolUse[0]')"
 touch -d @1 "$inst/dotfiles/settings.json"
 check "#533: a second install leaves it as it is" "$(binst) $(stat -c %Y "$inst/dotfiles/settings.json")" "0 1"
 printf 'an older script\n' >"$inst/claude/klepsydra-browser.sh"; chmod a-w "$inst/claude/klepsydra-browser.sh"; chmod a-w "$inst/claude"
 printf '%s\n' '{"hooks":{"PreToolUse":[]}}' >"$inst/dotfiles/settings.json"
 check "#533: the script's copy failed: no entry, the install fails, said so" \
-  "$(binst) $(jq -c '.hooks.PreToolUse' "$inst/dotfiles/settings.json") $(grep -c "its hook is not registered" "$work/instlog/browser.log")" "1 [] 1"
+  "$(binst) $(jq -c '[.hooks.PreToolUse[] | select(any(.hooks[]; .command | test("klepsydra-browser")))]' "$inst/dotfiles/settings.json") $(grep -c "its hook is not registered" "$work/instlog/browser.log")" "1 [] 1"
 chmod u+w "$inst/claude" "$inst/claude/klepsydra-browser.sh"
 printf 'not json\n' >"$inst/dotfiles/settings.json"
 check "#533: settings that do not parse are left alone and the install fails" "$(binst) $(cat "$inst/dotfiles/settings.json")" "1 not json"
@@ -2251,7 +2293,7 @@ check "#208 review 1: and what it prints stays out of the journal" "$(grep -c '^
 iw=$work/inst-wsl
 WSL_DISTRO_NAME=Test FLEET_STATE="$iw/s" FLEET_UNITS="$iw/u" FLEET_BIN="$iw/b" FLEET_HOOK_DIR="$iw/c" bash "$here/install.sh" --force >/dev/null 2>&1
 check "#292 review 4 / #533 / #661: an install on WSL passes WSL_DISTRO_NAME to the doctor's, the watchdog's, the resume pass's and the keepalive's units" \
-  "$(grep -c '^Environment=.*"WSL_DISTRO_NAME=Test"' "$iw/u/fleet-doctor.service" "$iw/u/fleet-tmux-watch.service" "$iw/u/fleet-resume-at-reset.service" "$iw/u/fleet-keepalive.service" | cut -d: -f2 | paste -sd' ')" "1 1 1 1"
+  "$(grep -c '^Environment=.*"WSL_DISTRO_NAME=Test"' "$iw/u/fleet-doctor.service" "$iw/u/fleet-tmux-watch.service" "$iw/u/fleet-resume-at-reset.service" "$iw/u/fleet-keepalive.service" "$iw/u/fleet-schedule.service" | cut -d: -f2 | paste -sd' ')" "1 1 1 1 1"
 FLEET_STATE="$inst/s2" FLEET_UNITS="$inst/u2" FLEET_BIN="$inst/b2" FLEET_HOOK_DIR="$inst/c2" bash "$here/install.sh" --dry-run --force >"$work/dry" 2>/dev/null
 check "a dry run says what it would do and changes nothing" "$(grep -c '^would' "$work/dry" | sed 's/^[1-9][0-9]*$/some/') $(find "$inst" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | tr '\n' ' ')" "some bin claude state units "
 # #353: the fleet's slice and the workers' inside it, sized from MemTotal (the
@@ -2351,16 +2393,18 @@ ok   fleet-accounts-sync.path: enabled and active
 ok   fleet-accounts-sync.timer: enabled and active
 ok   fleet-sync-briefing.timer: enabled and active
 ok   fleet-ci-watch.service: enabled and active
+ok   fleet-watch.service: enabled and active
 ok   fleet-doctor.timer: enabled and active
 ok   fleet-tmux-watch.timer: enabled and active
 ok   fleet-keepalive.timer: enabled and active
+ok   fleet-schedule.timer: enabled and active
 ok   the resume service logged its start
 rc=0"
 check "no transient unit is left" "$(find "$SC" -name '*.transient' | wc -l)" "0"
 check "a first cut-over restarts nothing it just started" "$(find "$SC" -name '*.restarted' | wc -l)" "0"
 out=$(SC_SILENT=1 cutover); code=$?
 check "10-29: a second cut-over (after a pull) restarts the running installed services, and the resume service logs its start" \
-  "$code $(find "$SC" -name '*.restarted' -printf '%f\n' | sort | tr '\n' ' ')" "0 fleet-ci-watch.service.restarted fleet-resume-at-reset.service.restarted "
+  "$code $(find "$SC" -name '*.restarted' -printf '%f\n' | sort | tr '\n' ' ')" "0 fleet-ci-watch.service.restarted fleet-resume-at-reset.service.restarted fleet-watch.service.restarted "
 check "each stop is logged" "$(jq -r 'select(.message | startswith("transient unit stopped")) | .unit' "$FLEET_LOG" | sort | tr '\n' ' ')" \
   "fleet-memfrag-log.service fleet-memfrag-log.timer fleet-resume-at-reset.service "
 rm -f -- "${SC:?}"/*
@@ -2532,6 +2576,21 @@ check "the fresh brief says why, then carries the brief" "$(grep -c 'continue on
 check "logged with both folders and the new pane" \
   "$(jq -r 'select(.message == "moved to the other account at a limit") | [.from, .to, .new_pane] | join(" ")' "$FLEET_LOG")" "$work/cfg-a $work/cfg-b %997"
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
+# #770: a worker's limit move takes its prompt stamp as it is decided too, so a
+# prompt that reaches it while the move waits for a cut-over's lock keeps it.
+rm -f -- "$FLEET_STATE/resume-state"; rm -rf -- "${FLEET_STATE:?}/limited"; : >"$FLEET_LOG"; : >"$work/moved"
+p=$(pane wlock "{\"above\":[\"⏺ Done. done 11:50 AM\",\"$LIMIT\"]}"); settle
+live "$p"
+printf '%s\twlock\t%s\t%s\t/w\t%s\n' "$p" "$work/brief.src" "$SID" "$work/cfg-a" >"$REGISTRY"
+( exec 8>>"$FLEET_STATE/.fresh.lock"; flock -x 8; : >"$work/wl7-held"; sleep 3
+  jq -c --argjson at "$((noon + 1))" '.prompt = {at: $at}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/wl7.json" && mv -- "$work/wl7.json" "$KLEPSYDRA_DIR/fleet/$SID.json" ) &
+lockp=$!
+for _ in $(seq 50); do [[ -e $work/wl7-held ]] && break; sleep 0.1; done
+mover "$noon"
+wait "$lockp" 2>/dev/null; rm -f -- "$work/wl7-held"
+check "#770: a prompt that reaches a worker while its limit move waits for a cut-over's lock keeps the old pane" \
+  "$(grep -c '^SUBMIT /exit' "$work/wlock.log") $(logged 'the old pane changed while its fresh session launched')" "0 $p "
+t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"; rm -rf -- "${FLEET_STATE:?}/limited"; rm -f -- "$FLEET_STATE/resume-state"
 # #322 review 2: a weekly limit marks the weekly window; a move at a limit
 # whose brief meets the limit on the other account marks that one too.
 rm -f -- "$FLEET_STATE/resume-state"; rm -rf -- "${FLEET_STATE:?}/limited"
@@ -2619,6 +2678,22 @@ check "the records follow him: pane, session and folder" \
 check "the old pane exits" "$(events heph)" "SUBMIT /exit"
 check "logged as the orchestrator's move" "$(jq -r 'select(.message == "moved to the other account at a limit") | [.orchestrator, .from, .to] | join(" ")' "$FLEET_LOG")" "1 $work/cfg-a $work/cfg-b"
 t kill-window -t "$h" 2>/dev/null
+# #770: the limit move's prompt stamp is taken as the move is decided, so a phone
+# prompt that reaches him while the move waits for the tick lock keeps him.
+: >"$FLEET_LOG"; : >"$work/moved"; rm -f "$FLEET_STATE/orchestrator.config" "$FLEET_STATE/orchestrator.session" "$FLEET_STATE/resume-state"
+h=$(pane hlock "{\"above\":[\"⏺ ok\",\"$LIMIT\"]}"); settle
+printf '%s\n' "$h" >"$FLEET_STATE/orchestrator.pane"
+# No prompt on his card yet: an empty stamp is checked again under the lock too.
+live "$h"
+( exec 8>>"$FLEET_STATE/.schedule-tick.lock"; flock 8; : >"$work/hl-held"; sleep 3
+  jq -c --argjson at "$((noon + 1))" '.prompt = {at: $at}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/hl.json" && mv -- "$work/hl.json" "$KLEPSYDRA_DIR/fleet/$SID.json" ) &
+lockp=$!
+for _ in $(seq 50); do [[ -e $work/hl-held ]] && break; sleep 0.1; done
+hmove "$noon"
+wait "$lockp" 2>/dev/null; rm -f -- "$work/hl-held"
+check "#770: a prompt that reaches Heph while his limit move waits for the tick lock keeps him: nothing launched" \
+  "$(wc -c <"$work/moved") $(logged 'his pane changed while it waited for the tick lock')" "0 $h "
+t kill-window -t "$h" 2>/dev/null; rm -f -- "$KLEPSYDRA_DIR/fleet/$SID.json"
 
 # #216: the new Heph opens behind, and comes forward once the old one has gone.
 cat >"$work/launch-hfwd.sh" <<EOF
@@ -2925,6 +3000,33 @@ check "#496 review: a session file that says orchestrator refuses the close with
 done_live "$b" "done" '[]'
 check "#496 review: a name with no finished row logs check finished and names it in the error" \
   "$(bash "$here/fleet" close ghost 2>&1 | grep -c '\[check: finished\]$') $(lastclose ghost .check)" "1 finished"
+# #444: after a handover by hand, the outgoing orchestrator's pane closes by its id, its pane
+# watcher stopped with it ("Exit and stop tasks"), but only while his successor runs.
+OLD444=aaaaaaaa-0000-4000-8000-000000000444 NEW444=aaaaaaaa-0000-4000-8000-000000000445
+fo=$(pane fo444 '{"above":["⏺ Done."],"exit_dialog":true,"on_submit":"none"}'); settle
+jq -cn --arg p "$fo" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: "working", reason: "background",
+  background: [{id: "w1", kind: "shell", watcher: true}, {id: "a1", kind: "agent"}], orchestrator: true}' >"$KLEPSYDRA_DIR/fleet/$OLD444.json"
+printf '%s\n' "$h" >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' "$NEW444" >"$FLEET_STATE/orchestrator.session"
+check "#444: a former orchestrator's pane is not closed while his successor on record is not running (1, nothing typed)" \
+  "$(bash "$here/fleet" close "$fo" 2>&1 | grep -c "nor a former orchestrator's pane: the orchestrator on record ($h) is not running") $(grep -c '^SUBMIT' "$work/fo444.log") $(fleet_panes | grep -cx -- "$fo")" "1 0 1"
+jq -cn --arg p "$h" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: "done", reason: null, background: [], orchestrator: true}' \
+  >"$KLEPSYDRA_DIR/fleet/$NEW444.json"
+check "#444: the orchestrator's own pane is never closed by its id (1)" \
+  "$(bash "$here/fleet" close "$h" 2>&1 | grep -c "nor a former orchestrator's pane: it is the orchestrator's pane on record") $(grep -c '^SUBMIT' "$work/hph.log")" "1 0"
+jq -c '.orchestrator = false' "$KLEPSYDRA_DIR/fleet/$OLD444.json" >"$work/fo.t" && mv -f "$work/fo.t" "$KLEPSYDRA_DIR/fleet/$OLD444.json"
+out=$(bash "$here/fleet" close "$fo" 2>&1)
+check "#444: nor a pane whose session was never the orchestrator's (1)" \
+  "$(grep -o "nor a former orchestrator's pane: [^[]*" <<<"$out") $(grep -c '^SUBMIT' "$work/fo444.log")" "nor a former orchestrator's pane: its session was never the orchestrator's  0"
+jq -c '.orchestrator = true' "$KLEPSYDRA_DIR/fleet/$OLD444.json" >"$work/fo.t" && mv -f "$work/fo.t" "$KLEPSYDRA_DIR/fleet/$OLD444.json"
+check "#444 review 5: a subagent of his still running refuses the close: only his pane watcher stops with the pane (1, nothing typed)" \
+  "$(bash "$here/fleet" close "$fo" 2>&1 | grep -c 'still has background work running') $(grep -c '^SUBMIT' "$work/fo444.log") $(fleet_panes | grep -cx -- "$fo")" "1 0 1"
+jq -c '.background = [{id: "w1", kind: "shell", watcher: true}]' "$KLEPSYDRA_DIR/fleet/$OLD444.json" >"$work/fo.t" && mv -f "$work/fo.t" "$KLEPSYDRA_DIR/fleet/$OLD444.json"
+out=$(bash "$here/fleet" close "$fo" 2>/dev/null)
+check "#444: with his successor running and only his pane watcher left, fleet close %N retires it: /exit, Exit and stop tasks, the pane gone" \
+  "$out $(grep -c '^SUBMIT /exit' "$work/fo444.log") $(grep -c '^EXIT AND STOP TASKS' "$work/fo444.log") $(fleet_panes | grep -cx -- "$fo")" \
+  "closed: $fo ($fo) 1 1 0"
+t kill-window -t "$fo" 2>/dev/null
+rm -f "$KLEPSYDRA_DIR/fleet/$OLD444.json" "$KLEPSYDRA_DIR/fleet/$NEW444.json" "$FLEET_STATE/orchestrator.pane" "$FLEET_STATE/orchestrator.session"
 # The race: the pane goes busy while close waits for the pane lock (a send mid-paste); the check runs under the lock.
 exec 8>"$FLEET_STATE/locks/send-${b#%}"; flock 8
 FLEET_SEND_WAIT=8 bash "$here/fleet" close wrk7 >"$work/clr.out" 2>&1 & clp=$!
@@ -3016,7 +3118,7 @@ check "#483: a line above the box refuses the close (1) at check transcript, say
 check "#483: its log quotes at most 5 differing lines, each cut to 120 characters, and counts the lines" \
   "$(lastclose wrk7 .differs | sed 's/^.*; differs: //' | awk -F' [|] ' '{ m = 0; for (i = 1; i <= NF; i++) if (length($i) > m) m = length($i); print NF <= 5, m <= 122 }') $(lastclose wrk7 .differs | grep -c '^[<>] ⏺ ')" "1 1 1"
 check "#483: fleet close --why NAME prints the last refusal's check and reason, and -h the usage (0)" \
-  "$(bash "$here/fleet" close --why wrk7 | grep -c '^  check: transcript$') $(bash "$here/fleet" close --why wrk7 | grep -c '^  why: working (its screen changed as /exit went in)$') $(bash "$here/fleet" close --help; echo $?)" "1 1 usage: fleet close NAME | fleet close --why NAME
+  "$(bash "$here/fleet" close --why wrk7 | grep -c '^  check: transcript$') $(bash "$here/fleet" close --why wrk7 | grep -c '^  why: working (its screen changed as /exit went in)$') $(bash "$here/fleet" close --help; echo $?)" "1 1 usage: fleet close NAME | fleet close %PANE (a former orchestrator's) | fleet close --why NAME
 0"
 check "#483: --why for a name with no close fails (1); --why with no name is bad usage (2)" \
   "$(bash "$here/fleet" close --why nobody >/dev/null 2>&1; echo $?) $(bash "$here/fleet" close --why >/dev/null 2>&1; echo $?)" "1 2"
@@ -3747,15 +3849,16 @@ heph_away "[{\"id\":\"b1\",\"kind\":\"shell\",\"at\":1,\"watcher\":true,\"watch\
 hmove "$noon"; hmove "$((noon + 60))"
 check "Heph whose only background work is his pane watcher moves back at a finished turn" \
   "$(head -2 "$work/moved" | tr '\n' ' ')$(cat "$FLEET_STATE/orchestrator.config")" "$work/cfg-b heph $work/cfg-b"
-check "and his successor is told to start the watcher again on the panes it watched that are still live" \
-  "$(grep -c "^The last orchestrator's pane watcher stopped with its session. Start it again in the background now: bash $FLEET_STATE/watch-panes.sh $w2\$" "$work/moved-brief")" "1"
+ww=$(printf '%s\n' "$w" "$w2" | sort | paste -sd' ')
+check "#444: and his successor is told to start the watcher again on the panes it watched still live, joined with every live registered one" \
+  "$(grep -c "^The last orchestrator's pane watcher stopped with its session. Start it again in the background now: bash $FLEET_STATE/watch-panes.sh $ww\$" "$work/moved-brief")" "1"
 check "the note's watcher line is logged with its panes and where they came from" \
-  "$(jq -r 'select(.message == "orchestrator move note written") | "\(.watchers) \(.watch_panes) \(.panes_from)"' "$FLEET_LOG" | head -1)" "1 $w2 watched"
+  "$(jq -r 'select(.message == "orchestrator move note written") | "\(.watchers) \(.watch_panes) \(.panes_from)"' "$FLEET_LOG" | head -1)" "1 $ww watched+registered"
 t kill-window -t "$h" 2>/dev/null
 heph_away '[{"id":"b1","kind":"shell","at":1,"watcher":true}]'
 hmove "$noon"; hmove "$((noon + 60))"
 check "#215 review: a watcher recorded before its panes were: every live registered pane" \
-  "$(jq -r 'select(.message == "orchestrator move note written") | "\(.watch_panes) \(.panes_from)"' "$FLEET_LOG" | head -1)" "$w $w2 registered"
+  "$(jq -r 'select(.message == "orchestrator move note written") | "\(.watch_panes) \(.panes_from)"' "$FLEET_LOG" | head -1)" "$ww watched+registered"
 t kill-window -t "$h" 2>/dev/null
 heph_away '[{"id":"b1","kind":"shell","at":1,"watcher":true},{"id":"b2","kind":"shell","at":2}]'
 hmove "$noon"; hmove "$((noon + 60))"; hmove "$((noon + 120))"
@@ -4311,6 +4414,311 @@ ctx_file "$p" 900000 t1
 mover "$noon"
 check "#515: a session no brief registered (AJ's own) is never asked" "$(grep -c '^SUBMIT' "$work/ctxun.log") $(wc -c <"$work/moved")" "0 0"
 t kill-window -t "$p" 2>/dev/null; rm -f -- "$KLEPSYDRA_DIR/fleet/$SID.json"
+
+echo "the orchestrator's rotation to his other face (#444)"
+login a; login b; reading a Personal 10 5000; reading b RIT 10 4000; printf 'handoff\n' >"$work/HEPH.md"
+# His card as the hook writes it: a finished turn, TOKENS a request, a reply REPLY at AT,
+# and where Claude Code writes his transcript (last written at AT; outside FLEET_ACCOUNTS).
+tpath=$work/tp/$SID.jsonl
+orch_card() { # PANE TOKENS REPLY AT
+  mkdir -p "$work/tp"; : >"$tpath"; touch -d "@$4" "$tpath"
+  jq -cn --arg p "$1" --argjson t "$2" --arg r "$3" --argjson at "$4" --arg tp "$tpath" \
+    '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: "done", reason: null, background: [],
+      call_tokens: $t, reply: {text: $r, at: $at}, prompt: {at: ($at - 10)}, turn_at: ($at - 5), transcript_path: $tp}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
+}
+cat >"$work/launch-rot.sh" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$FLEET_ACCOUNT" "\$1" >"$work/moved"
+printf '%s\n' "\${FLEET_VOICE-unset}" >"$work/moved-voice"
+cp "\$2" "$work/moved-brief"
+jq -cn '{v: 1, session_id: "x", orchestrator: true, orchestrator_face: "bf_emma"}' >"$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000ca.json"
+echo "pane=%994 session=aaaaaaaa-0000-4000-8000-0000000000ca account=\$FLEET_ACCOUNT avail=1MiB brief=started"
+EOF
+chmod +x "$work/launch-rot.sh"
+rot() { LAUNCH="$work/launch-rot.sh" FLEET_HEPH="$work/HEPH.md" FLEET_NOW=$1 bash "$here/resume-at-reset.sh" --once 2>/dev/null; } # NOW
+rot_fresh() { # NAME: a fresh orchestrator pane on his preferred account, idle; prints the pane
+  : >"$FLEET_LOG"; : >"$work/moved"; : >"$work/moved-brief"; : >"$REGISTRY"
+  rm -f -- "$FLEET_STATE/resume-state" "$FLEET_STATE/orchestrator.rotate" "$FLEET_STATE/orchestrator.session" "$FLEET_STATE/orchestrator.face" \
+    "$FLEET_STATE/orchestrator.crons" "$FLEET_STATE/orchestrator.crons.refused" "$FLEET_STATE/schedule.json"
+  local q
+  q=$(pane "$1" '{"above":["⏺ Done. done 11:50 AM"],"on_submit":"none","rc":"on","exit_dialog":true}')
+  printf '%s\n' "$q" >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' "${FLEET_HEPH_ACCOUNTS%% *}" >"$FLEET_STATE/orchestrator.config"
+  printf '%s' "$q"
+}
+rot_idle='{"above":["⏺ Done. done 11:50 AM"],"on_submit":"none","rc":"on","exit_dialog":true}'
+
+h=$(rot_fresh rotlow); settle
+orch_card "$h" 299999 "ok" "$((noon - 4000))"
+rot "$((noon - 60))"; rot "$noon"
+check "#444: one token under his budget, he is neither asked nor moved" "$(grep -c '^SUBMIT' "$work/rotlow.log") $(wc -c <"$work/moved")" "0 0"
+t kill-window -t "$h" 2>/dev/null
+
+h=$(rot_fresh rotask); settle
+orch_card "$h" 300000 "ok" "$((noon - 4000))"
+rot "$((noon - 60))" # the first pass turns Remote Control on
+check "#444: the dry run reports the ask it would send and changes nothing" \
+  "$(printf '%s\n' "$SID" >"$FLEET_STATE/orchestrator.session"; FLEET_NOW=$noon bash "$here/rotate.sh" --dry-run 2>/dev/null | grep -c '^the next pass would: ask him to hand over\|^Rotation (klepsydra#444): your last request carried 300000 tokens') $(grep -c '^SUBMIT' "$work/rotask.log") $(wc -c <"$work/moved")" "2 0 0"
+rm -f -- "$FLEET_STATE/orchestrator.session"
+rot "$noon"
+check "#444: at his budget, at a finished turn, he is asked once to bring START HERE up to date and answer READY-TO-MOVE" \
+  "$(grep -c '^SUBMIT Rotation (klepsydra#444): your last request carried 300000 tokens.*READY-TO-MOVE alone on the first line' "$work/rotask.log") $(wc -c <"$work/moved")" "1 0"
+check "#444: the ask is logged with its event" "$(jq -r 'select(.event == "fleet.orchestrator.rotate.asked") | [.pane, .tokens, .result] | join(" ")' "$FLEET_LOG")" "$h 300000 sent"
+state rotask "$rot_idle"
+rot "$((noon + 60))"; rot "$((noon + 1800))"
+check "#444: asked once an hour, not every pass" "$(grep -c '^SUBMIT Rotation' "$work/rotask.log") $(wc -c <"$work/moved")" "1 0"
+orch_card "$h" 310000 "READY-TO-MOVE" "$((noon + 1850))"
+jq -cn --arg s "$SID" '{session: $s, at: 1, crons: [{id: "Dx1", schedule: "47 6 * * *", recurring: true, prompt: "Duet sync"},
+  {id: "q2", schedule: "27 16 3 12 *", recurring: false, prompt: "quiz watch"},
+  {id: "L 3", schedule: "0 9 * * 1", recurring: true, prompt: "weekly sweep… [+812 chars]"},
+  {id: "h4", schedule: "@hourly", recurring: true, prompt: "mail sweep"}]}' >"$FLEET_STATE/orchestrator.crons"
+mkdir -p "$work/rot-hooks"; printf '#!/usr/bin/env bash\necho bf_emma\n' >"$work/rot-hooks/klepsydra-fleet.sh"
+FLEET_HOOK_DIR="$work/rot-hooks" rot "$((noon + 1860))"
+check "#444: READY-TO-MOVE moves him at once, to the same account, as the orchestrator" "$(tr '\n' ' ' <"$work/moved")" "${FLEET_HEPH_ACCOUNTS%% *} heph "
+check "#444: the old pane's /exit dialog is answered Exit and stop tasks" "$(grep -c '^SUBMIT /exit' "$work/rotask.log") $(grep -c '^EXIT AND STOP TASKS' "$work/rotask.log")" "1 1"
+check "#444: the records follow him: pane, session and the face his card wears" \
+  "$(cat "$FLEET_STATE/orchestrator.pane" "$FLEET_STATE/orchestrator.session" "$FLEET_STATE/orchestrator.face" | tr '\n' ' ')" "%994 aaaaaaaa-0000-4000-8000-0000000000ca athena "
+check "#444: his note says why, and that his schedule needs no recreating" \
+  "$(grep -c 'was rotated: his context passed the budget (310000 of 300000 tokens a request)' "$work/moved-brief") $(grep -c '^Your recurring checks and one-shots run from fleet schedule' "$work/moved-brief")" "1 1"
+check "#444: logged as a rotation" "$(jq -r 'select(.event == "fleet.orchestrator.rotate.moved") | [.pane, .new_pane, .tokens] | join(" ")' "$FLEET_LOG")" "$h %994 310000"
+check "#444 review: the launch pins the voice the note named, so his face is the note's" \
+  "$(cat "$work/moved-voice") $(grep -c "^You wear Athena's face" "$work/moved-brief")" "bf_emma 1"
+check "#444 review: a session cron fleet schedule refuses is kept with schedule.py's reason, logged and handed on, never dropped" \
+  "$(grep -c '^cron-h4 (@hourly, recurring; refused: a cron expression has 5 fields: minute hour day-of-month month day-of-week): mail sweep$' "$FLEET_STATE/orchestrator.crons.refused") $(jq -r 'select(.event == "fleet.orchestrator.crons.imported") | "\(.added) \(.refused) \(.level)"' "$FLEET_LOG")" "1 3 1 WARN"
+check "#444: the note lists the session crons he still held, under the ids they take, a cut prompt flagged" \
+  "$(grep -c '^The last face still held these session crons' "$work/moved-brief") $(grep -c $'^cron-dx1\t47 6 \\* \\* \\*\trecurring\tDuet sync$' "$work/moved-brief") $(grep -c $'^cron-l-3\t.*\t(Claude Code cut its prompt at 1000 characters: fleet schedule add cron-l-3 again' "$work/moved-brief")" "1 1 1"
+check "#444: and once his pane closed they joined fleet schedule (a one-shot as its next match), the record gone" \
+  "$(python3 -I "$here/schedule.py" list --json | jq -c 'map([.id, .cron // "once", .prompt])') $([[ -e $FLEET_STATE/orchestrator.crons ]] && echo kept || echo gone)" \
+  '[["cron-dx1","47 6 * * *","Duet sync"],["cron-l-3","0 9 * * 1","weekly sweep… [+812 chars]"],["cron-q2","once","quiz watch"]] gone'
+t kill-window -t "$h" 2>/dev/null; rm -f -- "$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000ca.json"
+
+# A rotation marked due (the PreCompact hook, fleet rotate --now) waits for quiet, never asks.
+h=$(rot_fresh rotdue); settle
+orch_card "$h" 120000 "ok" "$noon"
+rot "$((noon - 60))"
+printf '%s\tcompaction (auto) at 900000 tokens\t%s\n' 99999999-2222-4333-8444-555555555555 "$noon" >"$FLEET_STATE/orchestrator.rotate"
+rot "$((noon + 400))"
+check "#444: a mark for another session moves nothing" "$(wc -c <"$work/moved") $(grep -c '^SUBMIT' "$work/rotdue.log")" "0 0"
+printf '%s\t%s\t%s\n' "$SID" "asked for with fleet rotate --now" "$noon" >"$FLEET_STATE/orchestrator.rotate"
+orch_card "$h" 120000 "ok" "$((noon + 400))"
+rot "$((noon + 500))"
+check "#444: one for his session waits for 5 min after his last exchange" "$(wc -c <"$work/moved") $(grep -c '^SUBMIT' "$work/rotdue.log")" "0 0"
+rot "$((noon + 700))"
+check "#444: then moves him, unasked, and the mark goes" \
+  "$(sed -n 2p "$work/moved") $(grep -c '^SUBMIT Rotation' "$work/rotdue.log") $([[ -e $FLEET_STATE/orchestrator.rotate ]] && echo kept || echo gone)" "heph 0 gone"
+t kill-window -t "$h" 2>/dev/null; rm -f -- "$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000ca.json"
+
+# A shell of his own holds a due rotation, said once an hour; his READY-TO-MOVE does not wait on it.
+h=$(rot_fresh rotbg); settle
+orch_card "$h" 300000 "ok" "$((noon - 4000))"
+rot "$((noon - 60))"
+bg_card() { # REPLY AT: his card at a finished turn with a shell of his own still running
+  jq -c --arg r "$1" --argjson at "$2" '.state = "working" | .reason = "background" | .background = [{id: "s1", kind: "shell", at: $at}]
+    | .reply = {text: $r, at: $at} | .turn_at = ($at - 5)' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st.json" && mv -- "$work/st.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
+}
+bg_card "ok" "$((noon - 4000))"
+printf '%s\t%s\t%s\thold\n' "$SID" "asked for with fleet rotate --now" "$noon" >"$FLEET_STATE/orchestrator.rotate"
+rot "$noon"; rot "$((noon + 60))"
+check "#444: a due rotation waits on a shell of his own, logged once, never silent" \
+  "$(wc -c <"$work/moved") $(jq -r 'select(.event == "fleet.orchestrator.rotate.held") | .why' "$FLEET_LOG" | grep -c 'background work other than his pane watcher')" "0 1"
+check "#444 hold lifetime: work other than quiet holding the move releases the senders' hold, logged" \
+  "$(cut -f3,4 "$FLEET_STATE/orchestrator.rotate" | tr '\t' '|') $(jq -r 'select(.event == "fleet.orchestrator.rotate.released") | .session' "$FLEET_LOG" | grep -c .)" "$noon|- 1"
+rm -f -- "$FLEET_STATE/orchestrator.rotate"
+rot "$((noon + 120))"
+check "#444: past his budget the ask still goes while that shell runs" "$(grep -c '^SUBMIT Rotation' "$work/rotbg.log") $(wc -c <"$work/moved")" "1 0"
+state rotbg "$rot_idle"; bg_card "READY-TO-MOVE" "$((noon + 200))"
+rot "$((noon + 210))"
+check "#444: his READY-TO-MOVE moves him with it still running (closing the pane stops it)" "$(sed -n 2p "$work/moved") $(grep -c '^EXIT AND STOP TASKS' "$work/rotbg.log")" "heph 1"
+t kill-window -t "$h" 2>/dev/null; rm -f -- "$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000ca.json"
+
+# A due rotation's quiet reads his last exchange of any kind, his transcript too: a turn AJ
+# ended with Esc fires no Stop and leaves the card as it was, but Claude Code writes the interrupt.
+h=$(rot_fresh rotesc); settle
+orch_card "$h" 200000 "ok" "$((noon - 4000))"
+rot "$((noon - 60))"
+printf '{"type":"user","message":{"content":"[Request interrupted by user]"}}\n' >"$tpath"; touch -d "@$((noon - 60))" "$tpath"
+printf '%s\t%s\t%s\n' "$SID" "asked for with fleet rotate --now" "$((noon - 2000))" >"$FLEET_STATE/orchestrator.rotate"
+rot "$noon"
+check "#444 review 4: a turn AJ ended with Esc a minute ago (no Stop, his card an hour old) holds the quiet" \
+  "$(wc -c <"$work/moved") $(jq -r 'select(.event == "fleet.orchestrator.rotate.failed" or .event == "fleet.orchestrator.rotate.due") | .event' "$FLEET_LOG" | grep -c .)" "0 0"
+check "#444 hold lifetime: while the move waits for quiet the senders hold, the mark keeps when the rotation became due (never renewed)" \
+  "$(cut -f1,3,4,5 "$FLEET_STATE/orchestrator.rotate" | tr '\t' ' ')" "$SID $((noon - 2000)) hold $noon"
+rot "$((noon + 240))"
+check "#444 review 4: and moves him once that interrupt is 5 min old" "$(sed -n 2p "$work/moved")" "heph"
+t kill-window -t "$h" 2>/dev/null; rm -f -- "$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000ca.json"
+# With no transcript to read (none where his card says, none in any config folder), an Esc
+# would not show: an unasked move holds, said once an hour, and moves nothing.
+h=$(rot_fresh rotnotp); settle
+orch_card "$h" 200000 "ok" "$((noon - 4000))"
+rot "$((noon - 60))"
+rm -f -- "$tpath"
+printf '%s\t%s\t%s\n' "$SID" "asked for with fleet rotate --now" "$noon" >"$FLEET_STATE/orchestrator.rotate"
+rot "$noon"
+check "#444 review 5: with his transcript nowhere to be found, an unasked move holds, logged" \
+  "$(wc -c <"$work/moved") $(jq -r 'select(.event == "fleet.orchestrator.rotate.held") | .why' "$FLEET_LOG" | grep -c 'his transcript is not found')" "0 1"
+t kill-window -t "$h" 2>/dev/null
+# Nor with a card that carries no times at all (round 6: last_at 0 once read as "he answered").
+h=$(rot_fresh rotnotimes); settle
+orch_card "$h" 200000 "ok" "$((noon - 4000))"
+rot "$((noon - 60))"
+rm -f -- "$tpath"
+jq -c 'del(.reply.at, .turn_at, .prompt.at)' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st.json" && mv -- "$work/st.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
+printf '%s\t%s\t%s\n' "$SID" "asked for with fleet rotate --now" "$noon" >"$FLEET_STATE/orchestrator.rotate"
+rot "$noon"
+check "#444 review 6: a card with no times and no transcript holds an unasked move too (only his answer skips the quiet)" \
+  "$(wc -c <"$work/moved") $(jq -r 'select(.event == "fleet.orchestrator.rotate.held") | .why' "$FLEET_LOG" | grep -c 'his transcript is not found')" "0 1"
+t kill-window -t "$h" 2>/dev/null
+
+# Athena 12-04: the hold lives only while the move waits for quiet. No quiet in
+# ROTATE_HOLD_S from when it became due: the move gives up, says so, and never holds again.
+h=$(rot_fresh rotgive); settle
+orch_card "$h" 200000 "ok" "$((noon - 4000))"
+rot "$((noon - 3700))"
+touch -d "@$((noon - 30))" "$tpath"
+printf '%s\t%s\t%s\t-\t-\t0\n' "$SID" "asked for with fleet rotate --now" "$((noon - 4000))" >"$FLEET_STATE/orchestrator.rotate"
+rot "$((noon - 3600))"
+check "#444 review 7: due long before, the first pass that waits for quiet takes the hold, timed from then (no give-up yet)" \
+  "$(cut -f3,4,5 "$FLEET_STATE/orchestrator.rotate" | tr '\t' ' ') $(jq -r 'select(.event == "fleet.orchestrator.rotate.gave_up")' "$FLEET_LOG" | grep -c .)" "$((noon - 4000)) hold $((noon - 3600)) 0"
+rot "$noon"
+check "#444 hold lifetime: an hour held with no quiet, the move gives up: logged, he is told, the hold ends" \
+  "$(cut -f4 "$FLEET_STATE/orchestrator.rotate") $(jq -r 'select(.event == "fleet.orchestrator.rotate.gave_up") | .why' "$FLEET_LOG" | grep -c 'no 300 s of quiet came in the 60 min fleet schedule and keepalive held for it') $(grep -c '^SUBMIT Rotation (klepsydra#444) gave up: no 300 s of quiet' "$work/rotgive.log") $(wc -c <"$work/moved")" "gave-up 1 1 0"
+state rotgive "$rot_idle"; touch -d "@$((noon + 30))" "$tpath"
+# Its hold time cleared, so only the give-up itself can keep a fresh hold off (review 7: vacuous before).
+awk -F'\t' -v OFS='\t' '{ $5 = "-"; print }' "$FLEET_STATE/orchestrator.rotate" >"$work/rot.tmp" && mv -- "$work/rot.tmp" "$FLEET_STATE/orchestrator.rotate"
+rot "$((noon + 60))"
+check "#444 hold lifetime: once given up, a pass still waiting for quiet takes no hold again" "$(cut -f4,5 "$FLEET_STATE/orchestrator.rotate" | tr '\t' '|')" "gave-up|-"
+check "#444 hold lifetime: and the senders send (rotation_hold says no)" \
+  "$(printf '%s\n' "$SID" >"$FLEET_STATE/orchestrator.session"; FLEET_NOW=$((noon + 60)) bash -c '. "$1/lib.sh"; rotation_hold && echo hold || echo send' _ "$here"; rm -f -- "$FLEET_STATE/orchestrator.session")" "send"
+rot "$((noon + 400))"
+check "#444 hold lifetime: still due, a quiet moment later moves him, held by nothing" "$(sed -n 2p "$work/moved")" "heph"
+t kill-window -t "$h" 2>/dev/null; rm -f -- "$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000ca.json"
+
+# A failing move never renews the hold: each failure gives up (logged, he is told),
+# the second in a row also goes on needs-you.md, and a move that lands drops it.
+cat >"$work/launch-fail.sh" <<'EOF2'
+#!/usr/bin/env bash
+echo "no pane"
+EOF2
+chmod +x "$work/launch-fail.sh"
+mkdir -p "$FLEET_BRIEFING"; printf '# Needs you\n\n## Needs you\n\n' >"$FLEET_BRIEFING/needs-you.md"
+h=$(rot_fresh rotfail); settle
+orch_card "$h" 200000 "ok" "$((noon - 4000))"
+rot "$((noon - 60))"
+printf '%s\t%s\t%s\n' "$SID" "asked for with fleet rotate --now" "$noon" >"$FLEET_STATE/orchestrator.rotate"
+LAUNCH="$work/launch-fail.sh" FLEET_HEPH="$work/HEPH.md" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
+check "#444 hold lifetime: a failed move gives up: the hold never renewed, logged with why, he is told, no needs-you line yet" \
+  "$(cut -f4 "$FLEET_STATE/orchestrator.rotate") $(jq -r 'select(.event == "fleet.orchestrator.rotate.gave_up") | "\(.fails) \(.why)"' "$FLEET_LOG") $(grep -c '^SUBMIT Rotation (klepsydra#444) gave up: the move failed' "$work/rotfail.log") $(grep -c 'rotation failed twice' "$FLEET_BRIEFING/needs-you.md")" \
+  "gave-up 1 the move failed (code 3: the new session did not start, or the old pane would not exit) 1 0"
+state rotfail "$rot_idle"
+LAUNCH="$work/launch-fail.sh" FLEET_HEPH="$work/HEPH.md" FLEET_NOW=$((noon + 60)) bash "$here/resume-at-reset.sh" --once 2>/dev/null
+check "#444 hold lifetime: the retry fails too: still no hold, and the second failure in a row goes on needs-you.md" \
+  "$(cut -f4 "$FLEET_STATE/orchestrator.rotate") $(jq -r 'select(.event == "fleet.orchestrator.rotate.gave_up") | .fails' "$FLEET_LOG" | paste -sd, -) $(grep -c 'Orchestrator rotation failed twice' "$FLEET_BRIEFING/needs-you.md")" "gave-up 1,2 1"
+state rotfail "$rot_idle"
+rot "$((noon + 1000))"
+check "#444 hold lifetime: a move that lands later drops the needs-you line and the mark" \
+  "$(sed -n 2p "$work/moved") $(grep -c 'Orchestrator rotation failed twice' "$FLEET_BRIEFING/needs-you.md") $([[ -e $FLEET_STATE/orchestrator.rotate ]] && echo kept || echo gone)" "heph 0 gone"
+t kill-window -t "$h" 2>/dev/null; rm -f -- "$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000ca.json"
+
+# heph_asks reads the transcript where his card says, as rotate_plan does (round 6), not only the config folders.
+mkdir -p "$work/elsewhere"
+printf '{"type":"user","timestamp":"2099-01-01T00:00:00Z","message":{"content":"AJ: keep the VIP watch"}}\n' >"$work/elsewhere/t.jsonl"
+jq -cn --arg tp "$work/elsewhere/t.jsonl" '{v: 1, transcript_path: $tp}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
+check "#444 review 6: heph_asks finds his transcript where his card says" \
+  "$(FLEET_ACCOUNTS="" FLEET_HEPH_ACCOUNTS="" bash -c '. "$1/lib.sh"; heph_config() { :; }; heph_asks "$2" /nonexistent' _ "$here" "$SID")" "- AJ: keep the VIP watch"
+rm -rf -- "${work:?}/elsewhere"; rm -f -- "$KLEPSYDRA_DIR/fleet/$SID.json"
+
+# The give-up and its count, from the service's own helpers (review 7).
+gup() { # CALLS: rotate_give_up's mark and the needs-you lines after each "failed" call in turn
+  bash -c 'declare -A move_tries; NOW=1000 ROTATE_F=$FLEET_STATE/orchestrator.rotate RP_DUE_WHY=w
+    eval "$(sed -n "/^rotate_mark() {/,/^}/p;/^rotate_read() {/,/^}/p;/^ROTATE_NY_MARK=/p;/^ROTATE_NY_FLAG=/p;/^rotate_give_up() {/,/^}/p" "$1")"
+    needs_you_line() { echo "NY $1" >>"$FLEET_STATE/ny"; }; inbox_deliver() { echo sent; }; flog() { :; }
+    for f in $2; do rotate_give_up %7 S "x" "$f"; done
+    printf "%s %s" "$(cut -f4,6 "$ROTATE_F" | tr "\t" " ")" "$(cat "$FLEET_STATE/ny" 2>/dev/null | grep -c "NY add")"' _ "$here/resume-at-reset.sh" "$1"
+  rm -f -- "$FLEET_STATE/orchestrator.rotate" "$FLEET_STATE/ny" "$FLEET_STATE/.rotate-needs-you"
+}
+check "#444 review 7: one failed move (an rc 4 too, which move_tries counts as two) never reads as failed twice" "$(gup 1)" "gave-up 1 0"
+check "#444 review 7: the second failure of the rotation goes on needs-you once; a quiet give-up adds no failure" "$(gup '1 0 1 1')" "gave-up 3 1"
+printf 'S\tw\t900\tgave-up\t-\t0\n' >"$FLEET_STATE/orchestrator.rotate"
+check "#444 review 7: a give-up never takes the hold again: a gave-up mark 100 s old holds nothing" \
+  "$(printf 'S\n' >"$FLEET_STATE/orchestrator.session"; FLEET_NOW=1000 bash -c '. "$1/lib.sh"; rotation_hold && echo hold || echo send' _ "$here")" "send"
+rm -f -- "$FLEET_STATE/orchestrator.rotate" "$FLEET_STATE/orchestrator.session"
+printf '%s\tw\t900\tgave-up\t-\t1\n' "x" >"$FLEET_STATE/orchestrator.rotate"
+check "#444 review 7: a give-up for a session the mark does not name leaves that mark alone" "$(gup 1)" "gave-up 1 0"
+# rotate_orch's mark across passes, rotate_plan stood in for (review 8): PASS is NOW:WAIT:ACT.
+orch_marks() { # PASS...: the mark after each pass, then the give-ups logged
+  bash -c 'declare -A move_tries move_failed last asked held_said; ROTATE_F=$FLEET_STATE/orchestrator.rotate ROTATE_HOLD_S=3600 ROTATE_QUIET_S=300
+    eval "$(sed -n "/^rotate_mark() {/,/^}/p;/^rotate_read() {/,/^}/p;/^ROTATE_NY_MARK=/p;/^ROTATE_NY_FLAG=/p;/^rotate_give_up() {/,/^}/p;/^rotate_ny_drop() {/,/^}/p;/^rotate_orch() {/,/^}/p" "$1")"
+    flog() { [[ $* == *rotate.gave_up* ]] && echo G >>"$FLEET_STATE/gave"; :; }; inbox_deliver() { echo sent; }; needs_you_line() { :; }; spawn() { :; }
+    shift; for pass; do IFS=: read -r NOW w a <<<"$pass"
+      eval "rotate_plan() { RP_DUE=1 RP_WAIT=$w RP_ACT=$a RP_SID=sid1 RP_DUE_WHY=x RP_WHY=y; }"
+      rotate_orch %5 cfg >/dev/null; printf "%s " "$(cut -f3- "$ROTATE_F" | tr "\t" "|")"; done
+    printf "gave=%s" "$(cat "$FLEET_STATE/gave" 2>/dev/null | grep -c G)"' _ "$here/resume-at-reset.sh" "$@"
+  rm -f -- "$FLEET_STATE/orchestrator.rotate" "$FLEET_STATE/gave"
+}
+printf 'sid1\tnow\t1000\n' >"$FLEET_STATE/orchestrator.rotate"
+check "#444 review 8, #770: a release banks its stint, so a hold taken again after an hour starts at once and gives up when the stints add up to an hour" \
+  "$(orch_marks 1000:1:none 1300:0:held 5000:1:none 8299:1:none 8300:1:none 8301:1:none)" \
+  "1000|hold|1000|0|0 1000|-|-|0|300 1000|hold|5000|0|300 1000|hold|5000|0|300 1000|gave-up|5000|0|3600 1000|gave-up|5000|0|3600 gave=1"
+printf 'sid1\tnow\t1000\n' >"$FLEET_STATE/orchestrator.rotate"
+# #770: his shells start and stop every 100 s, so the hold flips each pass; each
+# stint no longer gets its own hour: 36 stints of 100 s add up to the hour.
+flips=(); for ((i = 0; i <= 72; i++)); do (( i % 2 )) && flips+=("$((1000 + i * 100)):0:held") || flips+=("$((1000 + i * 100)):1:none"); done
+check "#770: a hold that flips every 100 s gives up once its stints add up to an hour, not never" \
+  "$(orch_marks "${flips[@]}" | awk '{ print $(NF - 2), $(NF - 1), $NF }')" "1000|-|-|0|3600 1000|gave-up|-|0|3600 gave=1"
+
+# A fleet schedule send under way when a move starts: the move waits for it, then decides again.
+h=$(rot_fresh rotlock); settle
+orch_card "$h" 200000 "ok" "$((noon - 4000))"
+rot "$((noon - 60))"
+printf '%s\t%s\t%s\n' "$SID" "asked for with fleet rotate --now" "$noon" >"$FLEET_STATE/orchestrator.rotate"
+( exec 8>>"$FLEET_STATE/.schedule-tick.lock"; flock 8; : >"$work/lock-held"; sleep 3
+  jq -c '.prompt = {text: "[fleet schedule: vip] check", at: '"$((noon + 1))"'} | .turn_at = '"$((noon + 1))"'' \
+    "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st2.json" && mv -- "$work/st2.json" "$KLEPSYDRA_DIR/fleet/$SID.json" ) &
+lockp=$!
+for _ in $(seq 50); do [[ -e $work/lock-held ]] && break; sleep 0.1; done
+rot "$noon"
+wait "$lockp" 2>/dev/null; rm -f -- "$work/lock-held"
+check "#444 review 2: a send that lands while the move waits for its lock: nothing launched, no hold" \
+  "$(wc -c <"$work/moved") $(jq -r 'select(.message | startswith("orchestrator move: his pane changed while it waited")) | .pane' "$FLEET_LOG" | grep -c .) $(jq -r 'select(.event == "fleet.orchestrator.rotate.failed") | .tries' "$FLEET_LOG")" "0 1 0"
+check "#444 review 7: a move that launched nothing (rc 1) is no give-up: the hold stands, nobody told" \
+  "$(jq -r 'select(.event == "fleet.orchestrator.rotate.gave_up")' "$FLEET_LOG" | grep -c .) $(cut -f4 "$FLEET_STATE/orchestrator.rotate")" "0 hold"
+t kill-window -t "$h" 2>/dev/null; rm -f -- "$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000ca.json"
+
+# Unanswered at twice the budget, he is moved without the answer.
+h=$(rot_fresh rotcap); settle
+orch_card "$h" 600000 "ok" "$((noon - 4000))"
+rot "$((noon - 60))"; rot "$noon"
+check "#444 review: at twice his budget, never asked, he is asked first and not moved" "$(wc -c <"$work/moved") $(grep -c '^SUBMIT Rotation' "$work/rotcap.log")" "0 1"
+state rotcap "$rot_idle"
+jq -c '.prompt = {text: "Rotation (klepsydra#444): your last request carried 600000 tokens", at: '"$noon"'} | .reply.at = '"$((noon + 30))"'' \
+  "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st.json" && mv -- "$work/st.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
+rot "$((noon + 600))"
+check "#444 review: the ask unanswered under its 30 min, he stays" "$(wc -c <"$work/moved")" "0"
+touch -d "@$((noon + 1700))" "$tpath"
+rot "$((noon + 1860))"
+check "#444 review 4: due at twice his budget, it is marked for his session while it waits for quiet" \
+  "$(wc -c <"$work/moved") $(cut -f1 "$FLEET_STATE/orchestrator.rotate") $(jq -r 'select(.event == "fleet.orchestrator.rotate.marked") | .session' "$FLEET_LOG")" "0 $SID $SID"
+FLEET_NOW=$((noon + 1870)) python3 -I "$here/schedule.py" add vip --in 1m --prompt "check the VIP mail" >/dev/null
+# His session on record as a real move leaves it (a fake card proves no live claude, so only for the tick).
+printf '%s\n' "$SID" >"$FLEET_STATE/orchestrator.session"
+FLEET_NOW=$((noon + 1990)) FLEET_SEND_CMD=/bin/false python3 -I "$here/schedule.py" tick
+rm -f -- "$FLEET_STATE/orchestrator.session"
+check "#444 review 4: and fleet schedule holds its sends on that mark until the move" \
+  "$(jq -r '.jobs[] | select(.id == "vip") | .held' "$FLEET_STATE/schedule.json")" "rotating"
+rot "$((noon + 2010))"
+check "#444: at twice his budget, the ask unanswered 30 min, he is moved unasked once 5 min are quiet" "$(sed -n 2p "$work/moved") $(grep -c '^SUBMIT Rotation' "$work/rotcap.log")" "heph 1"
+t kill-window -t "$h" 2>/dev/null; rm -f -- "$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000ca.json"
+
+# AJ typing in his box holds every rotation.
+h=$(rot_fresh rottyped); settle
+orch_card "$h" 700000 "ok" "$((noon - 4000))"
+rot "$((noon - 60))"
+t send-keys -t "$h" -l "AJ: one more thing"; settle
+rot "$noon"
+check "#444: nothing over a line AJ is typing" "$(wc -c <"$work/moved") $(grep -c '^SUBMIT' "$work/rottyped.log") [$(input_text "$(screen "$h")")]" "0 0 [AJ: one more thing]"
+t kill-window -t "$h" 2>/dev/null
+check "#444: fleet rotate --now marks his session due" \
+  "$(printf '%s\n' "$SID" >"$FLEET_STATE/orchestrator.session"; FLEET_NOW=$noon bash "$here/rotate.sh" --now "quiet now" >/dev/null 2>&1; cut -f1,2 "$FLEET_STATE/orchestrator.rotate" | tr '\t' ' ')" "$SID quiet now"
+rm -f -- "$FLEET_STATE/orchestrator.rotate" "$FLEET_STATE/orchestrator.session" "$FLEET_STATE/orchestrator.pane" "$FLEET_STATE/orchestrator.config" "$FLEET_STATE/orchestrator.face" "$KLEPSYDRA_DIR/fleet/$SID.json"
 # Back to the one logged-out account the cases after this one start from.
 logout a; logout b; reading a Personal 40 1000; rm -f "$KLEPSYDRA_DIR/accounts/b/s.json"; rm -f "$FLEET_STATE/resume-state"
 refused() { # RC: move_tries and move_failed set after a move refused with RC, from the service's own helpers
@@ -4321,10 +4729,525 @@ refused() { # RC: move_tries and move_failed set after a move refused with RC, f
 check "#515 review: a move AJ refused before it started costs nothing; a launch he undid waits as a second failure; any other failure counts once" \
   "$(refused 1) | $(refused 4) | $(refused 3)" "0 none | 2 100 | 1 100"
 # shellcheck disable=SC2016 # literal text to find in the service
-check "#515 review: every kind of move hands its refusals to that one rule" \
-  "$(grep -c 'move_refused "$p" "$rc"' "$here/resume-at-reset.sh")" "3"
+check "#444 review 6: the service's launch wait has its own name, so lib.sh's deliver_now keeps its 10 s" \
+  "$(grep -c '^FLEET_START_WAIT=' "$here/resume-at-reset.sh")" "0"
+# shellcheck disable=SC2016 # literal text to find in the service
+check "#515 review: every kind of move (a rotation too, #444) hands its refusals to that one rule" \
+  "$(grep -c 'move_refused "$p" "$rc"' "$here/resume-at-reset.sh")" "4"
+# One helper reads every numeric setting (#444 review 4): decimal digits only, in range, else refused.
+nenv() { # VALUE: num_env's first line (its value, or the refusal on stderr) and its exit code
+  local out rc
+  out=$(X=$1 bash -c '. "$1/lib.sh"; num_env X 1800 60 3540' _ "$here" 2>&1); rc=$?
+  printf '%s rc=%s' "$(head -1 <<<"$out")" "$rc"
+}
+check "#444 review 4: num_env reads 0900 as 900, never octal, and an unset or empty one as its default" \
+  "$(nenv 0900) | $(nenv '') | $(nenv 60) | $(nenv 3540)" "900 rc=0 | 1800 rc=0 | 60 rc=0 | 3540 rc=0"
+# shellcheck disable=SC2016 # a command substitution num_env must never run
+for bad in 5m abc 0+300 '-5' 59 3541 99999999999999999999 'a[$(touch '"$work"'/pwned)]' ' 300' '300 '; do
+  check "#444 review 4: num_env refuses '$bad' with the reason" "$(nenv "$bad")" \
+    "error: X=$bad refused: it takes a whole number from 60 to 3540 (unset, it is 1800) rc=1"
+done
+printf '{"session": "x", "crons": [{"id"\n' >"$FLEET_STATE/orchestrator.crons"
+check "#444 review 6: a session crons record that does not read is moved aside (the new face's first stop would write over it) and said so" \
+  "$(bash -c '. "$1/lib.sh"; inbox_deliver() { cp -- "$2" "$FLEET_STATE/told"; echo sent; }; orch_crons_import x %1' _ "$here" 2>&1 | grep -c 'WARN .*crons record does not read; moved aside'; [[ -e $FLEET_STATE/orchestrator.crons ]] && echo kept || echo moved; cat "$FLEET_STATE"/orchestrator.crons.unread-* | head -c 12; echo; grep -c "did not read.*orchestrator.crons.unread-" "$FLEET_STATE/told")" '1
+moved
+{"session": 
+1'
+rm -f -- "$FLEET_STATE/orchestrator.crons" "$FLEET_STATE"/orchestrator.crons.unread-* "$FLEET_STATE/told"
+# #770: ids that clean up to one fleet schedule id each still join, none replacing another.
+cp -- "$FLEET_STATE/schedule.json" "$work/sched-770" 2>/dev/null; rm -f -- "$FLEET_STATE/schedule.json"
+jq -cn '{session: "x", crons: [{id: "Ab", schedule: "1 * * * *", recurring: true, prompt: "one"}, {id: "ab", schedule: "2 * * * *", recurring: true, prompt: "two"},
+  {id: "a b", schedule: "3 * * * *", recurring: true, prompt: "three"}, {id: "a-b", schedule: "4 * * * *", recurring: true, prompt: "four"}]}' >"$FLEET_STATE/orchestrator.crons"
+check "#770: session crons whose ids clean up alike each keep their own fleet schedule job" \
+  "$(bash -c '. "$1/lib.sh"; inbox_deliver() { echo sent; }; orch_crons_import x %1' _ "$here" 2>/dev/null; python3 -I "$here/schedule.py" list --json | jq -c 'sort_by(.id) | map([.id, .prompt])')" \
+  '[["cron-a-b","three"],["cron-a-b-2","four"],["cron-ab","one"],["cron-ab-2","two"]]'
+jq -cn '{session: "x", crons: [{id: "ab", prompt: "two"}, {id: "zz", prompt: "z"}, {id: "Ab", prompt: "one"}]}' >"$FLEET_STATE/orchestrator.crons"
+f1=$(bash -c '. "$1/lib.sh"; orch_crons_of x' _ "$here" | jq -sc 'map([.prompt, .fid]) | sort')
+jq -cn '{session: "x", crons: [{id: "Ab", prompt: "one"}, {id: "ab", prompt: "two"}, {id: "zz", prompt: "z"}]}' >"$FLEET_STATE/orchestrator.crons"
+jq -cn '{session: "x", crons: [{id: "A", prompt: "upper"}, {id: "a", prompt: "lower"}, {id: "a-2", prompt: "own"}]}' >"$work/fid-res.json"
+check "#770 review 4: a suffix never takes a name another cron cleans up to" \
+  "$(bash -c '. "$1/lib.sh"; orch_crons_of x "$2"' _ "$here" "$work/fid-res.json" | jq -sc 'map([.prompt, .fid]) | sort')" \
+  '[["lower","cron-a-3"],["own","cron-a-2"],["upper","cron-a"]]'
+check "#770 review: each cron's fleet schedule id follows its own id, whatever order the record lists them in" \
+  "$f1 $(bash -c '. "$1/lib.sh"; orch_crons_of x' _ "$here" | jq -sc 'map([.prompt, .fid]) | sort')" \
+  '[["one","cron-ab"],["two","cron-ab-2"],["z","cron-zz"]] [["one","cron-ab"],["two","cron-ab-2"],["z","cron-zz"]]'
+rm -f -- "$FLEET_STATE/schedule.json" "$FLEET_STATE/orchestrator.crons"
+[[ -e $work/sched-770 ]] && mv -- "$work/sched-770" "$FLEET_STATE/schedule.json"
+# shellcheck disable=SC2016 # the pattern names a variable literally
+check "#444 review 5: no numeric setting in the resume service, fleet rotate or keepalive is read outside num_env (0/1 switches aside)" \
+  "$(grep -nE '\$\{[A-Z_][A-Z0-9_]*:-[0-9]' "$here/resume-at-reset.sh" "$here/keepalive.sh" "$here/rotate.sh" | grep -v num_env | grep -vE '\$\{FLEET_(BROWSERS|VOICES):-1\} == 0' | sed "s|$here/||")" ""
+check "#444 review 4: a refused value is never evaluated" "$([[ -e $work/pwned ]] && echo ran || echo never)" "never"
+check "#444 review 4: the resume service stops on a quiet it cannot read, saying why, and moves nothing" \
+  "$(out=$(FLEET_ROTATE_QUIET_S=5m bash "$here/resume-at-reset.sh" --once 2>&1 >/dev/null); rc=$?; printf '%s rc=%s' "$(head -1 <<<"$out")" "$rc")" \
+  "error: FLEET_ROTATE_QUIET_S=5m refused: it takes a whole number from 60 to 3600 (unset, it is 300) rc=2"
+check "#444 review 4: so does fleet rotate, which reads the same settings" \
+  "$(FLEET_ROTATE_GRACE_S=0900x bash "$here/rotate.sh" status 2>&1 | head -1)" \
+  "error: FLEET_ROTATE_GRACE_S=0900x refused: it takes a whole number from 60 to 3540 (unset, it is 1800)"
 check "#515: the wall warns at the same budget the resume service acts on" \
   "$(grep -oE 'CONTEXT_BUDGET = [0-9]+' "$here/../src/fleet/ledger.js" | grep -oE '[0-9]+')" "$(bash -c '. "$1/lib.sh"; echo "$FLEET_CONTEXT_BUDGET"' _ "$here")"
+
+echo "the orchestrator's handoff state and resume (#582)"
+: >"$FLEET_LOG"; : >"$REGISTRY"
+cat >"$work/bin/sc-handoff" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$work/sc-handoff.calls"
+case "\$*" in
+  "--user cat fleet-watch.service") [[ -e $work/sc-unit ]] ;;
+  "--user is-active --quiet fleet-watch.service") [[ -e $work/sc-active ]] ;;
+  "--user is-active fleet-watch.service") if [[ -e $work/sc-active ]]; then echo active; else echo inactive; exit 3; fi ;;
+  "--user enable --now fleet-watch.service") : >"$work/sc-active" ;;
+  *) exit 0 ;;
+esac
+EOF
+chmod +x "$work/bin/sc-handoff"
+ho() { FLEET_SYSTEMCTL="$work/bin/sc-handoff" FLEET_PS="$work/bin/ps" FLEET_NEEDS_YOU="$work/ho-needs.md" FLEET_CAP_CONF="$FLEET_STATE/cap.conf" FLEET_ACCOUNTS_JSON="$work/ho-accounts.json" FLEET_FINISHED="$work/ho-finished.tsv" FLEET_PAUSED="$work/ho-paused.tsv" bash "$here/handoff.sh" "$@"; } # ARGS
+hj() { jq -r "$1" "$FLEET_STATE/handoff.json"; } # JQ
+# needs-you.md as it is (12-05): bullets under the H1, then dated ## sections; a done line is no ask.
+# shellcheck disable=SC2016 # the backticks are a code fence in the fixture's text
+printf '<!-- budget: 900 words -->\n# Needs you\n\nSoonest first.\n\n- 🔴 IAAI registration Tue 12-15\n\n## Today, Fri 12-04\n\n- 📋 SMORES Doodle\n\n## Coming up\n\n- ✅ Spring enrollment checked\n- 📋 Wed 12-09: tell Reznik\n\n## Waiting on others\n\n- **Dima:** picks the CEDAR topic\n- 📋 ✅ done too\n* 📋 a star bullet <!-- schole:1:dropbox:2 -->\n  - 📋 an indented one\r\n\n```\n- not an ask: code\n```\n<!-- a comment\n- not an ask: commented out\n-->\n### Later\n\n- 📋 under a third-level heading <!-- see a -> b -->\n- 📋 after an arrow comment\n~~~\n- not an ask: tilde fence\n~~~\n<!-- a fence inside a comment:\n```\n-->\n- 📋 after a fenced comment\n  ```\n- not an ask: indented fence\n  ```\n' >"$work/ho-needs.md"
+# fleet accounts --json as it reads (12-05): every source's shape.
+cat >"$work/ho-accounts.json" <<'JSON'
+[{"source":"claude","dir":"/c","label":"Personal","five_hour_room":55,"weekly_room":19,"five_hour_resets_at":1796473200,"weekly_resets_at":1796666400},
+ {"source":"reading","account":"agy-primary","label":"Google AI Pro","windows":{"five_hour":100,"seven_day":4},"resets_at":{"five_hour":1796470153,"seven_day":1796718740}},
+ {"source":"reading","account":"copilot-primary","label":"GitHub Copilot (ajbarea)","windows":{"ai_credits":80},"resets_at":{"ai_credits":1798761600}},
+ {"source":"copilot","user":"ajbarea","month":"2026-12","unit":"AI credits","used":200,"in_plan":200,"room_pct":null},
+ {"source":"api","org":"LDQIS","credit":{"unknown":"x"},"spend":{"unknown":"y"}},
+ {"source":"claude","dir":"/r","logged_in":false,"hint":"claude /login"},
+ {"source":"reading","account":"x","label":"No windows"},
+ {"source":"review","count":1,"cap":10,"refuse":false}]
+JSON
+: >"$work/ho-finished.tsv"; : >"$work/ho-paused.tsv"
+printf 'order kv-larger\norder heph-388b\norder mermaid-ssr\n' >"$FLEET_STATE/cap.conf"
+rm -f -- "$FLEET_STATE/handoff.json" "$FLEET_STATE/orchestrator.pane" "$FLEET_STATE/orchestrator.session"
+check "#582: with no workers the state is written, valid, and says none" \
+  "$(FLEET_NOW=$noon ho >/dev/null 2>&1; echo $?) $(hj '.workers | length') $(ho --check >/dev/null 2>&1; echo $?) $(hj '.checked.workers')" "0 0 0 $noon"
+hw_run=$(pane horun '{"above":["⏺ Done. done 11:50 AM"]}')
+hw_lim=$(pane holim '{"above":["  ⎿  You'"'"'ve hit your session limit · resets 1:10pm (America/New_York)","",""]}'); settle
+printf '%s\tkv-larger\t/b.src\t%s\t/w\t/cfg-a\n%s\tfix-304\t/c.src\t%s\t/w\t/cfg-b\n%%999\tgone-one\t/d.src\n' \
+  "$hw_run" 33333333-2222-4333-8444-000000000001 "$hw_lim" 33333333-2222-4333-8444-000000000002 >"$REGISTRY"
+FLEET_NOW=$noon ho --note "AJ asleep." >/dev/null 2>&1
+check "#582: each worker's state: running, at a limit (its reset), gone" \
+  "$(hj '[.workers[] | "\(.name)=\(.state)"] | join(" ")') | $(hj '.workers[1].note')" "kv-larger=running fix-304=limited gone-one=gone | resets 1:10pm"
+check "#582: next slots are cap.conf's order names after the last one running" "$(hj '.next_slots | join(" ")')" "heph-388b mermaid-ssr"
+check "#786: every needs-you line not done, with its heading (the real file's shape)" \
+  "$(hj '[.asks[] | "\(.section)=\(.text)"] | join("|")')" "Needs you=🔴 IAAI registration Tue 12-15|Today, Fri 12-04=📋 SMORES Doodle|Coming up=📋 Wed 12-09: tell Reznik|Waiting on others=**Dima:** picks the CEDAR topic|Waiting on others=📋 a star bullet|Waiting on others=📋 an indented one|Later=📋 under a third-level heading|Later=📋 after an arrow comment|Later=📋 after a fenced comment"
+check "#786: capacity reads each source's own fields; unknown says so; the review cap is no capacity" \
+  "$(FLEET_NOW=$noon ho --show | sed -n '/^Capacity/,/^$/p' | grep -c . ) $(FLEET_NOW=$noon ho --show | grep -c 'Google AI Pro: 5-hour room 100%, week room 4%') $(FLEET_NOW=$noon ho --show | grep -c '^- GitHub Copilot use (ajbarea): 200 AI credits used in 2026-12, allowance unknown$') $(FLEET_NOW=$noon ho --show | grep -c '^- /r: signed out: claude /login$') $(FLEET_NOW=$noon ho --show | grep -c 'None%\|review')" "8 1 1 1 0"
+check "#786: a state written outside any session says so, never \"the orchestrator\"" \
+  "$(FLEET_NOW=$noon ho --show | head -n 1 | grep -c 'by a command outside any session\( in pane %[0-9]*\)\?\.$')" "1"
+# The queue as it was 12-05: done names, the one running, one finished long ago with its brief refreshed, one paused.
+printf 'order done-a\norder kv-larger\norder cp42\norder paused-one\norder heph-388b\n' >"$FLEET_STATE/cap.conf"
+printf '%%0\tcp42\t/x\tcp\t/w\t/c\t2026-11-27T17:21:47-05:00\n%%1\tdone-a\t/x\tda\t/w\t/c\t2026-12-04T01:34:27-05:00\n' >"$work/ho-finished.tsv"
+printf 'paused-one\tPAUSED 12-05 05:06: TIGRIS jobs until 18:10\t-\n' >"$work/ho-paused.tsv"
+FLEET_NOW=$noon ho >/dev/null 2>&1
+check "#786: next slots: an old finish behind newer ones is a task still to run; a paused one is listed apart" \
+  "$(hj '.next_slots | join(" ")') | $(hj '[.paused[].name] | join(" ")') | $(FLEET_NOW=$noon ho --show | grep -c '^- paused: paused-one (PAUSED 12-05 05:06: TIGRIS jobs until 18:10)')" "cp42 heph-388b | paused-one | 1"
+printf 'order urgent-new\norder done-a\norder kv-larger\norder cp42\norder paused-one\norder heph-388b\n' >"$FLEET_STATE/cap.conf"
+FLEET_NOW=$noon ho >/dev/null 2>&1
+check "#788 review 1: cap.conf is a priority list: a name added above the running agent shows first" "$(hj '.next_slots | join(" ")')" "urgent-new cp42 heph-388b"
+: >"$work/ho-noreg.tsv"
+REGISTRY="$work/ho-noreg.tsv" FLEET_NOW=$noon ho >/dev/null 2>&1
+check "#788 review 1: with nothing running, the agent finished last marks the point; one not run since shows" "$(hj '.next_slots | join(" ")')" "urgent-new kv-larger cp42 heph-388b"
+printf 'kv-larger\tPAUSED 12-05 05:06: TIGRIS\t-\n' >>"$work/ho-paused.tsv"
+FLEET_NOW=$noon ho >/dev/null 2>&1
+check "#788 review 1: an agent paused and running again is running, not listed paused" "$(hj '[.paused[].name] | join(" ")')" "paused-one"
+: >"$work/ho-paused.tsv"
+# Parallel agents finish out of priority order: none of those finishes is a task queued again.
+printf 'order na\norder nb\norder kv-larger\norder nd\norder ne\n' >"$FLEET_STATE/cap.conf"
+printf '%%1\tna\t/x\ta\t/w\t/c\t2026-12-03T10:00:00-05:00\n%%2\tnb\t/x\tb\t/w\t/c\t2026-12-01T10:00:00-05:00\n%%3\tnd\t/x\td\t/w\t/c\t2026-12-02T10:00:00-05:00\n' >"$work/ho-finished.tsv"
+FLEET_NOW=$noon ho >/dev/null 2>&1
+check "#788 review 2: finishes out of priority order are all done; only the name never run is next" "$(hj '.next_slots | join(" ")')" "ne"
+# Two ordered agents run: the cut is the lower one, so a name finished between them is done.
+printf 'order na\norder kv-larger\norder nc\norder fix-304\norder ne\norder na\n' >"$FLEET_STATE/cap.conf"
+printf '%%1\tna\t/x\ta\t/w\t/c\t2026-12-03T10:00:00-05:00\n%%2\tnc\t/x\tc\t/w\t/c\t2026-11-27T10:00:00-05:00\n' >"$work/ho-finished.tsv"
+FLEET_NOW=$noon ho >/dev/null 2>&1
+check "#788 review 2: the cut is the last running agent; a name listed twice ranks by its first line" "$(hj '.next_slots | join(" ")')" "ne"
+printf 'order heph-388b\n' >"$FLEET_STATE/cap.conf"
+cp -- "$work/ho-needs.md" "$work/ho-needs-real.md"
+printf -- '- 📋 before any heading\n' >"$work/ho-needs.md"
+FLEET_NOW=$noon ho >/dev/null 2>&1
+printf 'order na\norder nb\norder na\norder nc\n' >"$FLEET_STATE/cap.conf"; : >"$work/ho-finished.tsv"
+REGISTRY="$work/ho-noreg.tsv" FLEET_NOW=$noon ho >/dev/null 2>&1
+check "#788 review 3: a name listed twice is listed once, at its first line" "$(hj '.next_slots | join(" ")')" "na nb nc"
+# A name read as queued again, or a running agent, lends no finish to the names below it.
+printf 'order done-a\norder kv-larger\norder cp42\norder heph-388b\n' >"$FLEET_STATE/cap.conf"
+printf '%%0\tcp42\t/x\tcp\t/w\t/c\t2026-11-27T17:21:47-05:00\n%%1\tdone-a\t/x\tda\t/w\t/c\t2026-12-04T01:34:27-05:00\n%%2\theph-388b\t/x\th\t/w\t/c\t2026-11-28T10:00:00-05:00\n%%3\tkv-larger\t/x\tk\t/w\t/c\t2026-11-20T10:00:00-05:00\n' >"$work/ho-finished.tsv"
+FLEET_NOW=$noon ho >/dev/null 2>&1
+check "#788 review 3: an old finish under a name queued again, or a running agent's, hides no next slot" "$(hj '.next_slots | join(" ")')" "cp42 heph-388b"
+# A pause writes a finish: a long-paused agent above lends no floor either.
+printf 'order done-a\norder paused-one\norder kv-larger\norder cp42\norder heph-388b\n' >"$FLEET_STATE/cap.conf"
+printf '%%9\tpaused-one\t/x\tp\t/w\t/c\t2026-11-25T10:00:00-05:00\n' >>"$work/ho-finished.tsv"
+printf 'paused-one\tPAUSED 11-25\t-\n' >"$work/ho-paused.tsv"
+FLEET_NOW=$noon ho >/dev/null 2>&1
+check "#788 review 4: a paused agent's finish hides no next slot" "$(hj '.next_slots | join(" ")')" "cp42 heph-388b"
+: >"$work/ho-paused.tsv"
+printf 'order heph-388b\n' >"$FLEET_STATE/cap.conf"; : >"$work/ho-finished.tsv"
+check "#788 review 2: a line above every heading is filed under Top" "$(hj '[.asks[] | "\(.section)=\(.text)"] | join("|")')" "Top=📋 before any heading"
+cp -- "$work/ho-needs-real.md" "$work/ho-needs.md"
+printf 'order kv-larger\norder heph-388b\norder mermaid-ssr\n' >"$FLEET_STATE/cap.conf"
+: >"$work/ho-finished.tsv"; : >"$work/ho-paused.tsv"
+FLEET_NOW=$noon ho --note "AJ asleep." >/dev/null 2>&1
+check "#582: the watcher unit's state is recorded" "$(hj '.watcher.unit')" "missing"
+check "#582: notes carried as given" "$(hj '.notes')" "AJ asleep."
+check "#582: fresh, every section reads checked" "$(FLEET_NOW=$((noon + 60)) ho --show | grep -c 'unverified since') $(FLEET_NOW=$((noon + 60)) ho --show | grep -c '^Workers (checked ')" "0 1"
+check "#582 (#759): past its window a section reads unverified since its check, never as fact" \
+  "$(FLEET_NOW=$((noon + 700)) ho --show | grep -c '^Workers (unverified since .*: check it live before repeating it):') $(FLEET_NOW=$((noon + 700)) ho --show | grep -c '^fleet schedule (checked ')" "1 1"
+cp -- "$FLEET_STATE/handoff.json" "$work/ho-good.json"
+jq 'del(.capacity)' "$work/ho-good.json" >"$work/ho-bad.json"
+check "#582: the validator refuses a state missing a field, naming it" \
+  "$(ho --check "$work/ho-bad.json" 2>&1 >/dev/null | grep -c 'missing field: capacity'; ho --check "$work/ho-bad.json" >/dev/null 2>&1; echo $?)" "1
+1"
+hook_ss() { # SESSION [AGENT]: the hook's SessionStart output for SESSION
+  jq -cn --arg s "$1" '{session_id: $s, hook_event_name: "SessionStart", source: "startup"}' |
+    KLEPSYDRA_AGENT=${2:-} FLEET_HANDOFF_PY="$here/handoff.py" bash "$here/../hooks/klepsydra-orchestrator.sh"
+}
+OS=aaaaaaaa-0000-4000-8000-0000000005a2
+printf '%s\n' "$OS" >"$FLEET_STATE/orchestrator.session"
+check "#582: the hook gives the orchestrator on record the state, stale sections marked" \
+  "$(FLEET_NOW=$((noon + 700)) hook_ss "$OS" | jq -r '.hookSpecificOutput.additionalContext' | grep -c '^Workers (unverified since')" "1"
+check "#582: and a session launched as the orchestrator, not yet on record" \
+  "$(hook_ss aaaaaaaa-0000-4000-8000-0000000005a3 heph | jq -r '.hookSpecificOutput.hookEventName')" "SessionStart"
+check "#582: a worker's session start gets nothing" "$(hook_ss aaaaaaaa-0000-4000-8000-0000000005a4 kv-larger | wc -c)" "0"
+check "#770: nor does a headless job named after a face (launch.sh starts a face's name as heph)" "$(hook_ss aaaaaaaa-0000-4000-8000-0000000005a5 athena | wc -c)" "0"
+hook_nested() { # AGENT: the hook run under a fake /proc where a claude -p runs under the orchestrator's claude
+  ( fp=$work/fakeproc me=$BASHPID
+    for row in "$me bash 9001" "9001 claude 9002" "9002 bash 9003" "9003 claude 1"; do
+      read -r pid comm ppid <<<"$row"; mkdir -p "$fp/$pid"
+      printf '%s (%s) S %s 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n' "$pid" "$comm" "$ppid" >"$fp/$pid/stat"
+      printf '%s\n' "$comm" >"$fp/$pid/comm"; printf '%s\0' "$comm" >"$fp/$pid/cmdline"
+    done
+    jq -cn '{session_id: "aaaaaaaa-0000-4000-8000-0000000005a6", hook_event_name: "SessionStart", source: "startup"}' |
+      KLEPSYDRA_PROC=$fp KLEPSYDRA_AGENT=$1 FLEET_HANDOFF_PY="$here/handoff.py" bash "$here/../hooks/klepsydra-orchestrator.sh" )
+}
+check "#582 (review 1): a claude -p the orchestrator starts (his name inherited) gets nothing" "$(hook_nested heph | wc -c)" "0"
+check "#770: only heph as launch.sh writes it is the orchestrator's; HEPH, which launch.sh starts as a worker, gets nothing" \
+  "$(hook_ss aaaaaaaa-0000-4000-8000-0000000005a7 HEPH | wc -c)" "0"
+jq '.next_slots = [1]' "$work/ho-good.json" >"$work/ho-bad2.json"
+check "#582 (review 1): what --check calls valid renders (a slot that is no name is refused)" \
+  "$(ho --check "$work/ho-bad2.json" >/dev/null 2>&1; echo $?)" "1"
+printf '{' >"$FLEET_STATE/handoff.json"
+check "#582: a state that does not read: the hook says so and names fleet handoff --resume" \
+  "$(hook_ss "$OS" | jq -r '.hookSpecificOutput.additionalContext' | grep -c 'none valid at .*fleet handoff --resume')" "1"
+cp -- "$work/ho-good.json" "$FLEET_STATE/handoff.json"
+# --resume, as the new orchestrator's first step.
+op_old=$(pane hoold "$rot_idle"); op_new=$(pane honew "$rot_idle"); settle
+NS=aaaaaaaa-0000-4000-8000-0000000005b2
+jq -cn --arg p "$op_new" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, orchestrator: true, orchestrator_face: "bf_emma"}' >"$KLEPSYDRA_DIR/fleet/$NS.json"
+jq -cn --arg p "$hw_run" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/33333333-2222-4333-8444-000000000001.json"
+printf '%s\n' "$op_old" >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' "$OS" >"$FLEET_STATE/orchestrator.session"
+jq -cn --arg p "$op_old" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, orchestrator: true}' >"$KLEPSYDRA_DIR/fleet/$OS.json"
+jq -cn --arg s "$OS" '{session: $s, at: 1, crons: [{id: "Dx1", schedule: "47 6 * * *", recurring: true, prompt: "Duet sync"}]}' >"$FLEET_STATE/orchestrator.crons"
+hres() { TMUX="/tmp/tmux-x/$FLEET_SOCK,1,0" TMUX_PANE=$1 FLEET_NOW=$noon ho --resume 2>&1; } # PANE
+check "#582: --resume refuses a session whose card is no orchestrator's" "$(hres "$hw_run" | grep -c 'is no orchestrator'; cat "$FLEET_STATE/orchestrator.pane")" "1
+$op_old"
+: >"$work/sc-unit"; rm -f -- "$work/sc-active" "$work/sc-handoff.calls"
+out=$(hres "$op_new")
+check "#582: --resume records the new session (pane, session, face)" \
+  "$(cat "$FLEET_STATE/orchestrator.pane" "$FLEET_STATE/orchestrator.session" "$FLEET_STATE/orchestrator.face" | tr '\n' ' ')" "$op_new $NS athena "
+check "#582: the last session's crons wait while its pane is open, said plainly" \
+  "$(grep -c "^failed: its session crons wait until the pane closes" <<<"$out") $([[ -e $FLEET_STATE/orchestrator.crons.prev-$OS ]] && echo kept)" "1 kept"
+check "#582: the watcher unit is started when it is not running" \
+  "$(grep -c '^ok: started the pane watcher unit' <<<"$out") $(grep -c 'enable --now fleet-watch.service' "$work/sc-handoff.calls")" "1 1"
+check "#582: and the state is written from the live fleet" "$(grep -c "^ok: wrote $FLEET_STATE/handoff.json" <<<"$out") $(hj '.orchestrator.pane')" "1 $op_new"
+# The new session's turn ends meanwhile: its Stop, now on record, writes its own (empty) list.
+jq -cn --arg s "$NS" '{session_id: $s, hook_event_name: "Stop", session_crons: []}' | bash "$here/../hooks/klepsydra-orchestrator.sh"
+check "#582 (review 1): the new session's stop writes orchestrator.crons with its own list" "$(jq -r '.session' "$FLEET_STATE/orchestrator.crons")" "$NS"
+t kill-window -t "$op_old"; settle
+out=$(hres "$op_new")
+check "#582: run again once the old pane is gone: its crons join fleet schedule, the watcher already runs" \
+  "$(grep -c "^ok: the last session's crons, as his last stop left them, went to fleet schedule" <<<"$out") $(python3 -I "$here/schedule.py" list --json | jq -r '.[].id' | grep -cx cron-dx1) $(grep -c '^ok: the pane watcher unit runs' <<<"$out")" "1 1 1"
+printf '[{"cron": "18 7,10 * * *", "prompt": "VIP mail watch"}, {"cron": "bad", "prompt": "x"}]' >"$FLEET_STATE/cron-prompts-1205.json"
+out=$(hres "$op_new"); rc=$?
+check "#582: a cron-prompts file is added (each id from its content), a refusal named, the run fails" \
+  "$(grep -c '^  added: cron-.* (18 7,10 \* \* \*, recurring)' <<<"$out") $(grep -c '^  refused: ' <<<"$out") rc=$rc" "1 1 rc=1"
+printf '[{"cron": "18 7,10 * * *", "prompt": "VIP mail watch"}]' >"$FLEET_STATE/cron-prompts-1205.json"
+out=$(hres "$op_new"); rc=$?
+out2=$(hres "$op_new")
+check "#582: once added it is not added again" "$(grep -c '^ok: cron-prompts-1205.json already added' <<<"$out2") rc=$rc" "1 rc=0"
+touch -d '1 hour ago' "$FLEET_STATE/cron-prompts-1205.json"
+yday=$(date -d "@$((noon - 86400))" '+%-d %-m')
+printf '[{"cron": "18 7,10 * * *", "prompt": "VIP mail watch (Athena)"}, {"cron": "20 17 %s *", "prompt": "IAAI reminder"}]' "$yday" >"$FLEET_STATE/cron-prompts-1206.json"
+out=$(hres "$op_new"); rc=$?
+check "#582 (review 1): the next face's list replaces the jobs the last list added (one job a schedule), a passed one-shot skipped" \
+  "$(grep -c '^  replaced: cron-' <<<"$out") $(grep -c '^  skipped: .*its time has passed' <<<"$out") $(python3 -I "$here/schedule.py" list --json | jq '[.[] | select(.cron == "18 7,10 * * *")] | length') $(python3 -I "$here/schedule.py" list --json | jq -r '.[] | select(.cron == "18 7,10 * * *") | .prompt') rc=$rc" \
+  "1 1 1 VIP mail watch (Athena) rc=0"
+rm -f -- "$FLEET_STATE/cron-prompts-1206.json"
+printf '%s\t%s\n' "$hw_run" bbbbbbbb-0000-4000-8000-0000000005c1 >"$FLEET_STATE/orchestrator.previous"
+out=$(hres "$op_new")
+check "#582 (review 1): a former orchestrator's pane id now naming another agent's pane is left alone, never waited on" \
+  "$(grep -c "^ok: pane $hw_run no longer runs the last orchestrator's session bbbbbbbb: left alone" <<<"$out") $(t display -p -t "$hw_run" '#{pane_id}') $([[ -e $FLEET_STATE/orchestrator.previous ]] && echo kept || echo gone)" "1 $hw_run gone"
+# Round 2: his card left stale (killed: no SessionEnd), still naming the pane id a worker now holds.
+jq -cn --arg p "$hw_run" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, orchestrator: true}' >"$KLEPSYDRA_DIR/fleet/bbbbbbbb-0000-4000-8000-0000000005c1.json"
+printf '%s\t%s\n' "$hw_run" bbbbbbbb-0000-4000-8000-0000000005c1 >"$FLEET_STATE/orchestrator.previous"
+out=$(hres "$op_new"); rc=$?
+check "#582 (review 2): his stale card naming that pane changes nothing: the live session there is the worker's" \
+  "$(grep -c "^ok: pane $hw_run no longer runs the last orchestrator's session bbbbbbbb: left alone" <<<"$out") $([[ -e $FLEET_STATE/orchestrator.previous ]] && echo kept || echo gone)" "1 gone"
+rm -f -- "$KLEPSYDRA_DIR/fleet/bbbbbbbb-0000-4000-8000-0000000005c1.json"
+# Round 3: a hand handover from a session whose crons record does not read.
+printf '%s\n' "%9998" >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' cccccccc-0000-4000-8000-0000000005d1 >"$FLEET_STATE/orchestrator.session"
+printf '{"session": "cccccccc-0000-4000-8000-0000000005d1", "crons": [' >"$FLEET_STATE/orchestrator.crons"
+out=$(hres "$op_new")
+check "#582 (review 3): a crons record that does not read is kept aside on a hand handover, never dropped" \
+  "$(grep -c "^ok: the last session's crons, as his last stop left them, went to fleet schedule" <<<"$out") $(compgen -G "$FLEET_STATE/orchestrator.crons.prev-cccccccc-0000-4000-8000-0000000005d1.unread-*" | grep -c .)" "1 1"
+rm -f -- "$FLEET_STATE"/orchestrator.crons.prev-cccccccc-0000-4000-8000-0000000005d1.unread-* "$FLEET_STATE/orchestrator.crons"
+printf '%s\n' "%9999" >"$FLEET_STATE/orchestrator.pane"
+rm -f -- "$work/ho-lock-held"
+( exec 8>>"$FLEET_STATE/.schedule-tick.lock"; flock 8; : >"$work/ho-lock-held"; sleep 3 ) &
+ho_lk=$!
+for _ in $(seq 50); do [[ -e $work/ho-lock-held ]] && break; sleep 0.1; done
+out=$(FLEET_HANDOFF_LOCK_WAIT=1 hres "$op_new"); rc=$?
+check "#582 (review 1): while a move holds the tick lock --resume changes nothing and says so" \
+  "$(grep -c "^failed: fleet schedule's tick lock stayed held 1 s (a move of the orchestrator" <<<"$out") $(cat "$FLEET_STATE/orchestrator.pane") rc=$rc" "1 %9999 rc=1"
+wait "$ho_lk"; printf '%s\n' "$op_new" >"$FLEET_STATE/orchestrator.pane"
+cp -- "$FLEET_STATE/schedule.json" "$work/ho-sched.json"; printf '{' >"$FLEET_STATE/schedule.json"
+check "#582 (review 1): a section that does not read is written as not read; the rest stands" \
+  "$(FLEET_NOW=$noon ho >/dev/null 2>&1; echo $?) $(hj '.checked.schedule') $(hj '.checked.workers') $(FLEET_NOW=$noon ho --show | grep -c '^fleet schedule (not read when the state was written: check it live):')" "0 0 $noon 1"
+cp -- "$work/ho-sched.json" "$FLEET_STATE/schedule.json"
+printf '{not json' >"$FLEET_STATE/orchestrator.crons"
+check "#582 (review 2): needs-you.md and the crons record that do not read are not read, never \"none\"" \
+  "$(FLEET_NOW=$noon FLEET_NEEDS_YOU=$work/no-such-needs.md bash -c 'FLEET_SYSTEMCTL="$1" FLEET_PS="$2" FLEET_CAP_CONF="$3" FLEET_ACCOUNTS_JSON="$5" bash "$4/handoff.sh"' _ "$work/bin/sc-handoff" "$work/bin/ps" "$FLEET_STATE/cap.conf" "$here" "$work/ho-accounts.json" >/dev/null 2>&1; echo $?) $(hj '.checked.asks') $(hj '.checked.session_crons') $(FLEET_NOW=$noon ho --show | grep -c "^AJ's needs-you lines, 0 (not read")" "0 0 0 1"
+rm -f -- "$FLEET_STATE/orchestrator.crons"
+rm -f -- "$FLEET_STATE/cron-prompts-1205.json" "$FLEET_STATE/.cron-prompts-added" "$work/sc-unit"
+check "#582: with no cron file and no watcher unit, the run names the fix (fleet install)" \
+  "$(hres "$op_new" | grep -c '^failed: no fleet-watch.service unit: run fleet install') $(hres "$op_new" | grep -c cron-prompts)" "1 0"
+t kill-window -t "$op_new"; t kill-window -t "$hw_run"; t kill-window -t "$hw_lim"
+rm -f -- "$FLEET_STATE/handoff.json" "$FLEET_STATE/orchestrator."* "$FLEET_STATE/cap.conf" "$FLEET_STATE/schedule.json" "$FLEET_STATE/.cron-prompts-ids" "$FLEET_STATE/task-cp42.src" "$FLEET_STATE/task-done-a.src" "$KLEPSYDRA_DIR/fleet/$NS.json" "$KLEPSYDRA_DIR/fleet/$OS.json" "$KLEPSYDRA_DIR/fleet/33333333-2222-4333-8444-000000000001.json"
+: >"$REGISTRY"
+
+echo "the view follows the orchestrator (#773, #775)"
+: >"$FLEET_LOG"
+vo=$(pane vold "$rot_idle"); vn=$(pane vnew "$rot_idle"); settle
+t select-window -t "$vo"
+check "#773: with no client attached, the session's own view moves to the new pane, counted as one" \
+  "$(t list-clients -F x | grep -c .) $(view_follow "$vo" "$vn" test) $(t display -p -t fleet: '#{pane_id}') $(jq -r 'select(.event == "fleet.view.moved") | .client' "$FLEET_LOG")" "0 1 $vn none"
+t select-window -t "$vo"; : >"$FLEET_LOG"
+vx=$(t new-session -d -P -F '#{pane_id}' -s v773 'sleep 600')
+check "#773: with no client, a successor in another session is no move: the old session still shows the old pane" \
+  "$(view_follow "$vo" "$vx" test) $(t display -p -t fleet: '#{pane_id}') $(jq -c 'select(.event == "fleet.view.moved")' "$FLEET_LOG" | grep -c .)" "0 $vo 0"
+t kill-session -t v773
+: >"$FLEET_LOG"
+# A client attached to the fleet's session, as AJ's terminal is (read-only, as he attaches).
+# TERM is set because a CI runner sets none: tmux then refuses the client ("open terminal
+# failed: terminal does not support clear") and every view check would read an empty pane.
+vclog="$work/attach773.log"
+TERM=xterm-256color script -qfc "tmux -L $FLEET_SOCK attach -r -t fleet" "$vclog" >/dev/null 2>&1 </dev/null &
+vcl=$!
+for _ in $(seq 50); do [[ -n $(t list-clients -F '#{client_name}') ]] && break; sleep 0.1; done
+vc=$(t list-clients -F '#{client_name}' | head -n 1)
+# Every view check below needs that client, so a refused attach stops the run here with
+# tmux's own words rather than failing each check on an empty pane id.
+if [[ -n $vc ]]; then vattached=attached; else vattached=$(tr -d '\r' <"$vclog" 2>/dev/null | grep -v '^Script ' | tail -n 3); fi
+check "#773: the test client attached (else: what tmux said)" "$vattached" attached
+[[ -n $vc ]] || exit 1
+# The pane that client shows, read from list-clients: display-message -c falls back to
+# another client's view when the client is gone, which would pass every check vacuously.
+client_pane() { t list-clients -F '#{client_name} #{pane_id}' | awk -v c="$vc" '$1 == c { print $2 }'; }
+t select-window -t "$vo"
+check "#773: the client shows the old orchestrator before the move" "$(client_pane)" "$vo"
+moved=$(view_follow "$vo" "$vn" test)
+check "#773: view_follow switches every client showing the old pane to the new one, and logs it (#775)" \
+  "$moved $(client_pane) $(jq -r 'select(.event == "fleet.view.moved") | "\(.client)>\(.from)>\(.to)>\(.why)"' "$FLEET_LOG")" "1 $vn $vc>$vo>$vn>test"
+t select-window -t "$vo"; : >"$FLEET_LOG"
+vw=$(pane vwork "$rot_idle"); settle
+t select-window -t "$vw"
+check "#773: a client watching another pane is left where it is" "$(view_follow "$vo" "$vn" test) $(client_pane) $(jq -c 'select(.event == "fleet.view.moved")' "$FLEET_LOG" | grep -c .)" "0 $vw 0"
+t kill-window -t "$vw"
+t select-window -t "$vo"
+vx=$(t new-session -d -P -F '#{pane_id}' -s v773 'sleep 600')
+check "#773: a successor in another session takes the client there (switch-client)" "$(view_follow "$vo" "$vx" test) $(client_pane)" "1 $vx"
+# Back to the fleet session first: a session killed under its client detaches it.
+t switch-client -c "$vc" -t "$vo"; t kill-session -t v773
+# The resume service's move, with the client on the old orchestrator: it watches the new one after.
+cat >"$work/launch-v773.sh" <<EOF
+#!/usr/bin/env bash
+np=\$(tmux -L "$FLEET_SOCK" new-window -d -P -F '#{pane_id}' -t fleet: 'sleep 600')
+echo "pane=\$np session=aaaaaaaa-0000-4000-8000-0000000007f3 account=\$FLEET_ACCOUNT avail=1MiB brief=started"
+EOF
+chmod +x "$work/launch-v773.sh"
+# Heph at a limit on account a, with room on b, as in the #216 case.
+login a; login b; reading a Personal 100 5000; reading b RIT 10 4000; printf 'handoff\n' >"$work/HEPH.md"
+: >"$work/moved"; rm -f "$FLEET_STATE/orchestrator.config" "$FLEET_STATE/orchestrator.session" "$FLEET_STATE/resume-state"
+vh=$(pane vheph "{\"above\":[\"⏺ ok\",\"$LIMIT\"]}"); settle
+printf '%s\n' "$vh" >"$FLEET_STATE/orchestrator.pane"
+t select-window -t "$vh"
+LAUNCH="$work/launch-v773.sh" FLEET_HEPH="$work/HEPH.md" FLEET_NOW=$noon bash "$here/resume-at-reset.sh" --once 2>/dev/null
+vnh=$(cat "$FLEET_STATE/orchestrator.pane")
+check "#773: after the resume service's move the client shows the new orchestrator" "$([[ $vnh != "$vh" ]] && echo moved) $(client_pane)" "moved $vnh"
+t kill-window -t "$vnh" 2>/dev/null; t kill-window -t "$vh" 2>/dev/null
+logout a; logout b; reading a Personal 40 1000; rm -f "$KLEPSYDRA_DIR/accounts/b/s.json" "$FLEET_STATE/orchestrator.config" "$FLEET_STATE/resume-state"
+# fleet handoff --resume, the new face's first step after a hand launch: the view moves before the close.
+vr_old=$(pane vrold "$rot_idle"); vr_new=$(pane vrnew "$rot_idle"); settle
+VRS=aaaaaaaa-0000-4000-8000-0000000007f4
+jq -cn --arg p "$vr_new" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, orchestrator: true}' >"$KLEPSYDRA_DIR/fleet/$VRS.json"
+printf '%s\n' "$vr_old" >"$FLEET_STATE/orchestrator.pane"; rm -f -- "$FLEET_STATE/orchestrator.session"
+t select-window -t "$vr_old"
+: >"$work/sc-unit"
+hres "$vr_new" >/dev/null
+check "#773: fleet handoff --resume shows the new orchestrator before it closes the old pane" "$(client_pane)" "$vr_new"
+t kill-window -t "$vr_old" 2>/dev/null; t kill-window -t "$vr_new" 2>/dev/null
+rm -f -- "$KLEPSYDRA_DIR/fleet/$VRS.json" "$FLEET_STATE/orchestrator.session" "$FLEET_STATE/orchestrator.previous" "$FLEET_STATE/orchestrator.face" "$FLEET_STATE/handoff.json" "$work/sc-unit"
+# A successor launched by hand (FLEET_SUCCEEDS naming orchestrator.session) takes the view at once;
+# the move's own launch (FLEET_VIEW_FOLLOW=0) leaves it to retire_into.
+cat >"$work/launcher-v773.sh" <<'EOF'
+#!/usr/bin/env bash
+tmux -L "$KLEPSYDRA_TMUX_SOCKET" new-window -d -t fleet: -c "$3" "$KLEPSYDRA_CLAUDE"
+EOF
+printf 'Take over.\n' >"$work/v773.src"
+vl_old=$(pane vlold "$rot_idle"); settle
+VLS=aaaaaaaa-0000-4000-8000-0000000007f5
+printf '%s\n' "$vl_old" >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' "$VLS" >"$FLEET_STATE/orchestrator.session"
+vl_launch() { # SUCCEEDS [FOLLOW]: launch.sh succeeding SUCCEEDS, the client on the old pane; prints the new pane
+  t select-window -t "$vl_old"
+  FLEET_SUCCEEDS=$1 FLEET_VIEW_FOLLOW=${2:-1} LAUNCHER="$work/launcher-v773.sh" BRIEF="$work/v773.src" launch vlnew '{"above":["Claude Code"]}' | grep -o 'pane=%[0-9]*' | cut -d= -f2
+}
+: >"$FLEET_LOG"
+vl_new=$(vl_launch "$VLS")
+check "#773: a successor launched by hand takes the client's view at once, logged as moved" \
+  "$([[ -n $vl_new ]] && echo launched) $(client_pane) $(jq -r 'select(.event == "fleet.view.moved") | .why' "$FLEET_LOG")" "launched $vl_new launch succeeds the orchestrator"
+t kill-window -t "$vl_new" 2>/dev/null
+vl_new=$(vl_launch "$VLS" 0)
+check "#773: with FLEET_VIEW_FOLLOW=0 (the move's launch) the view stays for retire_into" "$([[ -n $vl_new ]] && echo launched) $(client_pane)" "launched $vl_old"
+t kill-window -t "$vl_new" 2>/dev/null
+vl_new=$(vl_launch aaaaaaaa-0000-4000-8000-0000000007f6)
+check "#773: a launch succeeding a session that is not the orchestrator on record leaves the view" "$([[ -n $vl_new ]] && echo launched) $(client_pane)" "launched $vl_old"
+t kill-window -t "$vl_new" 2>/dev/null
+t select-window -t "$vl_old"
+vl_out=$(FLEET_SUCCEEDS=$VLS LAUNCHER="$work/launcher-v773.sh" BRIEF="$work/v773.src" launch vlnew '{"above":["Claude Code"],"on_submit":"limit"}')
+vl_new=$(grep -o 'pane=%[0-9]*' <<<"$vl_out" | cut -d= -f2)
+check "#773: a successor whose brief did not start (at a limit) leaves AJ on the live one" "$([[ -n $vl_new ]] && echo launched) ${vl_out##* } $(client_pane)" "launched brief=blocked-by-limit $vl_old"
+t kill-window -t "$vl_new" 2>/dev/null; t kill-window -t "$vl_old" 2>/dev/null
+: >"$REGISTRY"; rm -f -- "$FLEET_STATE/orchestrator.session" "$FLEET_STATE/orchestrator.pane"
+# A dead pane never holds the view: its viewer goes to the orchestrator and it closes.
+t set -g remain-on-exit failed
+vorch=$(pane vorch "$rot_idle"); settle
+printf '%s\n' "$vorch" >"$FLEET_STATE/orchestrator.pane"
+vd=$(t new-window -d -P -F '#{pane_id}' -t fleet: 'sleep 1; exit 143')
+t select-window -t "$vd"
+for _ in $(seq 50); do [[ $(t display -p -t "$vd" '#{pane_dead}' 2>/dev/null) == 1 ]] && break; sleep 0.1; done
+: >"$FLEET_LOG"
+KLEPSYDRA_FLEET_LIB="$here/lib.sh" KLEPSYDRA_DEAD_DIR="$work/dead773" \
+  bash "$here/../hooks/klepsydra-pane-died.sh" "$(t display -p '#{socket_path}')" "$vd" 2>/dev/null
+check "#773: a dead pane in view hands its viewer to the orchestrator and closes, its screen saved" \
+  "$(client_pane) $(t list-panes -a -F '#{pane_id}' | grep -cx -- "$vd") $(find "$work/dead773" -maxdepth 1 -name "*.txt" | grep -c .)" "$vorch 0 1"
+check "#775: its death is logged with the status and who watched it" \
+  "$(jq -r 'select(.event == "fleet.pane.died") | "\(.pane) \(.status) \(.viewers)"' "$FLEET_LOG")" "$vd 143 $vc"
+# A dead pane no one watches, not a former orchestrator: started again on its saved screen, as before.
+t select-window -t "$vorch"
+vd2=$(t new-window -d -P -F '#{pane_id}' -t fleet: 'sleep 1; exit 3')
+for _ in $(seq 50); do [[ $(t display -p -t "$vd2" '#{pane_dead}' 2>/dev/null) == 1 ]] && break; sleep 0.1; done
+KLEPSYDRA_FLEET_LIB="$here/lib.sh" KLEPSYDRA_DEAD_DIR="$work/dead773" \
+  bash "$here/../hooks/klepsydra-pane-died.sh" "$(t display -p '#{socket_path}')" "$vd2" 2>/dev/null
+check "#773: one no one watched is kept on its saved screen (tmux 3.4), the view untouched" \
+  "$(t list-panes -a -F '#{pane_id}' | grep -cx -- "$vd2") $(client_pane)" "1 $vorch"
+t kill-window -t "$vd2" 2>/dev/null
+# A former orchestrator's dead pane (orchestrator.previous) is closed though no one watched it.
+vd3=$(t new-window -d -P -F '#{pane_id}' -t fleet: 'sleep 1; exit 143')
+printf '%s\t%s\n' "$vd3" aaaaaaaa-0000-4000-8000-0000000007f7 >"$FLEET_STATE/orchestrator.previous"
+for _ in $(seq 50); do [[ $(t display -p -t "$vd3" '#{pane_dead}' 2>/dev/null) == 1 ]] && break; sleep 0.1; done
+KLEPSYDRA_FLEET_LIB="$here/lib.sh" KLEPSYDRA_DEAD_DIR="$work/dead773" \
+  bash "$here/../hooks/klepsydra-pane-died.sh" "$(t display -p '#{socket_path}')" "$vd3" 2>/dev/null
+check "#773: a former orchestrator's dead pane is closed though no one watched it, the view untouched" \
+  "$(t list-panes -a -F '#{pane_id}' | grep -cx -- "$vd3") $(client_pane)" "0 $vorch"
+t kill-window -t "$vd3" 2>/dev/null
+# On another server than the fleet's (the conf goes on every one the launcher starts),
+# the records name nothing: a watched dead pane, listed as a former orchestrator too, is kept.
+vd4=$(t new-window -d -P -F '#{pane_id}' -t fleet: 'sleep 1; exit 143')
+printf '%s\t%s\n' "$vd4" aaaaaaaa-0000-4000-8000-0000000007f8 >"$FLEET_STATE/orchestrator.previous"
+t select-window -t "$vd4"
+for _ in $(seq 50); do [[ $(t display -p -t "$vd4" '#{pane_dead}' 2>/dev/null) == 1 ]] && break; sleep 0.1; done
+FLEET_SOCK=not-the-fleet KLEPSYDRA_FLEET_LIB="$here/lib.sh" KLEPSYDRA_DEAD_DIR="$work/dead773" \
+  bash "$here/../hooks/klepsydra-pane-died.sh" "$(t display -p '#{socket_path}')" "$vd4" 2>/dev/null
+check "#773 review 3: on a server not the fleet's, a watched dead pane stays with its viewer" \
+  "$(t list-panes -a -F '#{pane_id}' | grep -cx -- "$vd4") $(client_pane)" "1 $vd4"
+t select-window -t "$vorch"; t kill-window -t "$vd4" 2>/dev/null; rm -f -- "$FLEET_STATE/orchestrator.previous"
+t set -gu remain-on-exit
+t kill-window -t "$vorch" 2>/dev/null; t kill-window -t "$vo" 2>/dev/null; t kill-window -t "$vn" 2>/dev/null
+kill "$vcl" 2>/dev/null; wait "$vcl" 2>/dev/null
+rm -f -- "$FLEET_STATE/orchestrator.pane"
+
+echo "the watcher as a service: a wake never ends the watch (#558)"
+: >"$FLEET_LOG"; rm -f -- "$FLEET_STATE/watch-reported" "$FLEET_STATE/watch-pending"
+until_in() { local i; for i in $(seq "$((${3:-20} * 10))"); do grep -q -- "$2" "$1" 2>/dev/null && return 0; sleep 0.1; done; return 1; } # FILE TEXT [SECS]
+wl_o=$(pane wlorch "$rot_idle"); wl_w=$(pane wlwork '{"above":["⏺ working"],"busy":true}'); settle
+printf '%s\n' "$wl_o" >"$FLEET_STATE/orchestrator.pane"
+printf '%s\tkv-larger\t/b.src\n' "$wl_w" >"$REGISTRY"
+mkdir -p "$FLEET_STATE/ci"; : >"$FLEET_STATE/ci/alerts.jsonl"; echo 0 >"$FLEET_STATE/ci/alerts.seen"
+FLEET_WATCH_IDLE_S=0 FLEET_WATCH_TICK_S=1 bash "$here/watch-loop.sh" 2>/dev/null &
+wl=$!
+sleep 1
+printf '%s\n' '{"wake": true, "kind": "red", "repo": "klepsydra", "branch": "main", "text": "CI Pipeline failed", "run_id": 1}' >>"$FLEET_STATE/ci/alerts.jsonl"
+until_in "$work/wlorch.log" "SUBMIT fleet-watch: CI RED klepsydra main" 30
+check "#558: a CI alert wakes the orchestrator by fleet send" "$(grep -c '^SUBMIT fleet-watch: CI RED klepsydra main: CI Pipeline failed' "$work/wlorch.log")" "1"
+state wlorch "$rot_idle"; sleep 3
+check "#558: after that wake the watch is still live" "$(kill -0 "$wl" 2>/dev/null && echo live || echo ended) $(jq -c 'select(.event == "fleet.watch.wake")' "$FLEET_LOG" | grep -c .)" "live 1"
+printf '%s\n' '{"wake": true, "kind": "red", "repo": "techne", "branch": "main", "text": "bench red", "run_id": 2}' >>"$FLEET_STATE/ci/alerts.jsonl"
+until_in "$work/wlorch.log" "SUBMIT fleet-watch: CI RED techne main" 30
+check "#558: and the next alert wakes him too, with no re-arm" "$(grep -c '^SUBMIT fleet-watch: CI RED techne main' "$work/wlorch.log")" "1"
+state wlorch "$rot_idle"
+state wlwork '{"above":["⏺ Done. done 11:50 AM"]}'
+until_in "$work/wlorch.log" "SUBMIT fleet-watch: IDLE $wl_w (kv-larger) done 11:50 AM" 40
+state wlorch "$rot_idle"; sleep 5
+check "#558: a finished agent wakes him once, named, never again for the same finish" \
+  "$(grep -c "^SUBMIT fleet-watch: IDLE $wl_w (kv-larger) done 11:50 AM" "$work/wlorch.log")" "1"
+wl_o2=$(pane wlorch2 "$rot_idle"); settle
+printf '%s\n' "$wl_o2" >"$FLEET_STATE/orchestrator.pane"
+state wlwork '{"above":["⏺ Done. done 11:58 AM"]}'
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: IDLE $wl_w (kv-larger) done 11:58 AM" 40
+check "#558: after a handover the next finish wakes the new orchestrator, nothing re-armed" \
+  "$(grep -c "^SUBMIT fleet-watch: IDLE $wl_w (kv-larger) done 11:58 AM" "$work/wlorch2.log") $(grep -c '11:58' "$work/wlorch.log")" "1 0"
+state wlorch2 "$rot_idle"
+state wlwork '{"above":["⏺ Done. done 11:58 AM","⏺ working again"],"busy":true}'
+sleep 4
+state wlwork '{"above":["  ⎿  You'"'"'ve hit your session limit · resets 1:10pm (America/New_York)","",""]}'
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: LIMIT $wl_w (kv-larger)" 40
+check "#558 (review 1): a reported agent that works again is watched again: a limit in its next turn wakes him" \
+  "$(grep -c "^SUBMIT fleet-watch: LIMIT $wl_w (kv-larger)" "$work/wlorch2.log")" "1"
+state wlorch2 "$rot_idle"
+rm -f -- "$work/wl-lock-held"
+( exec 8>>"$FLEET_STATE/.schedule-tick.lock"; flock 8; : >"$work/wl-lock-held"; sleep 5 ) &
+wl_lk=$!
+for _ in $(seq 50); do [[ -e $work/wl-lock-held ]] && break; sleep 0.1; done
+printf '%s\n' '{"wake": true, "kind": "red", "repo": "ariadne", "branch": "main", "text": "moving red", "run_id": 3}' >>"$FLEET_STATE/ci/alerts.jsonl"
+sleep 3
+held_n=$(grep -c 'SUBMIT fleet-watch: CI RED ariadne main' "$work/wlorch2.log")
+wait "$wl_lk"
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: CI RED ariadne main" 30
+check "#558 (review 1): a wake waits while a move holds the tick lock, then goes" \
+  "$held_n $(grep -c 'SUBMIT fleet-watch: CI RED ariadne main' "$work/wlorch2.log") $(jq -c 'select(.event == "fleet.watch.held")' "$FLEET_LOG" | grep -c .)" "0 1 1"
+state wlorch2 "$rot_idle"
+WC1=44444444-2222-4333-8444-000000000001 WC2=44444444-2222-4333-8444-000000000002
+wl_c=$(pane wlcrash '{"above":["⏺ working"],"busy":true}'); wl_e=$(pane wlended '{"above":["⏺ working"],"busy":true}'); settle
+jq -cn --arg p "$wl_c" '{v: 1, ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$WC1.json"
+jq -cn --arg p "$wl_e" '{v: 1, ended: "2026-12-05T08:00:00Z", tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$WC2.json"
+printf '%s\tcrash-one\t/c.src\t%s\n%s\tended-one\t/e.src\t%s\n' "$wl_c" "$WC1" "$wl_e" "$WC2" >>"$REGISTRY"
+sleep 4
+t kill-window -t "$wl_c"; t kill-window -t "$wl_e"
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_c (crash-one)" 30; sleep 3
+check "#558 (review 1): an agent whose pane goes with its session still open wakes him GONE; one that ended does not" \
+  "$(grep -c "^SUBMIT fleet-watch: GONE $wl_c (crash-one)" "$work/wlorch2.log") $(grep -c "GONE $wl_e" "$work/wlorch2.log")" "1 0"
+WC3=44444444-2222-4333-8444-000000000003
+wl_i=$(pane wlidle '{"above":["⏺ Done. done 11:40 AM"]}'); settle
+jq -cn --arg p "$wl_i" '{v: 1, ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$WC3.json"
+printf '%s\tidle-one\t/i.src\t%s\n' "$wl_i" "$WC3" >>"$REGISTRY"
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: IDLE $wl_i (idle-one)" 40
+state wlorch2 "$rot_idle"
+t kill-window -t "$wl_i"
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_i (idle-one)" 30
+check "#558 (review 2): an agent reported idle that then crashes still wakes him GONE" \
+  "$(grep -c "^SUBMIT fleet-watch: GONE $wl_i (idle-one)" "$work/wlorch2.log")" "1"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$WC1.json" "$KLEPSYDRA_DIR/fleet/$WC2.json" "$KLEPSYDRA_DIR/fleet/$WC3.json"
+kill "$wl" 2>/dev/null; wait "$wl" 2>/dev/null
+check "#558: a TERM (systemd's stop) leaves no watch-panes behind" \
+  "$(sleep 1; pgrep -f "watch-panes.sh $wl_w" | grep -c .)" "0"
+wl_s=$(pane wlsince '{"above":["⏺ Done. done 11:50 AM"]}'); settle
+printf '%s %s\n' "$wl_s" "$(( $(date +%s) - 100 ))" >"$work/wsince"
+check "#558: the idle time carried over a restart of the watch counts (no fresh 30 min wait)" \
+  "$(IDLE_S=50 WATCH_TICK=0.1 WATCH_SINCE_FILE=$work/wsince timeout 5 bash "$here/watch-panes.sh" "$wl_s" 2>/dev/null | cut -d' ' -f1)" "IDLE"
+check "#558: and without it the same pane waits its full idle time" \
+  "$(IDLE_S=50 WATCH_TICK=0.1 timeout 3 bash "$here/watch-panes.sh" "$wl_s" 2>/dev/null | cut -d' ' -f1)" ""
+t kill-window -t "$wl_s"
+t kill-window -t "$wl_o"; t kill-window -t "$wl_o2"; t kill-window -t "$wl_w"
+rm -f -- "$FLEET_STATE/orchestrator.pane" "$FLEET_STATE/watch-reported" "$FLEET_STATE/watch-pending" "$FLEET_STATE/ci/alerts.jsonl" "$FLEET_STATE/ci/alerts.seen"; : >"$REGISTRY"
 
 echo "the watcher holds panes limited when it starts (#246)"
 : >"$FLEET_LOG"
@@ -5197,11 +6120,28 @@ echo "pane=\$np session=x account=x avail=1MiB brief=started"
 EOF
 chmod +x "$work/launch-recfwd.sh"
 printf '%%0\n' >"$FLEET_STATE/orchestrator.pane"; rm -f "$FLEET_STATE/orchestrator.session"
-seen=$(t display -p -t fleet: '#{pane_id}')
+# AJ on another window than the lost orchestrator's pane (a viewer of that one follows him, #773).
+seen=$(t new-window -P -F '#{pane_id}' -t fleet: 'sleep 600')
 LAUNCH="$work/launch-recfwd.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" >/dev/null 2>&1
 nh=$(cat "$FLEET_STATE/orchestrator.pane")
 check "#229 review: a recover into a running session leaves AJ's window in view" "$(t display -p -t fleet: '#{pane_id}')" "$seen"
-t kill-window -t "$nh" 2>/dev/null
+t kill-window -t "$nh" 2>/dev/null; t kill-window -t "$seen" 2>/dev/null
+# #773: AJ watching the lost orchestrator's pane follows the relaunched one.
+vdo=$(t new-window -P -F '#{pane_id}' -t fleet: 'sleep 600')
+printf '%s\n' "$vdo" >"$FLEET_STATE/orchestrator.pane"
+LAUNCH="$work/launch-recfwd.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" >/dev/null 2>&1
+nh=$(cat "$FLEET_STATE/orchestrator.pane")
+check "#773: a recover while AJ watches the lost orchestrator's pane brings the new one into view" "$([[ $nh != "$vdo" ]] && echo relaunched) $(t display -p -t fleet: '#{pane_id}')" "relaunched $nh"
+t kill-window -t "$nh" 2>/dev/null; t kill-window -t "$vdo" 2>/dev/null
+# Review 2: a stale record naming a worker's pane (ids reused after a restart) never takes AJ off it.
+vbefore=$(t list-panes -s -t fleet -F '#{pane_id}' | sort)
+vwk=$(t new-window -P -F '#{pane_id}' -t fleet: 'sleep 600')
+printf '%s\tvwk\t%s\t%s\t/w\n' "$vwk" "$work/ba.src" "$SB" >"$REGISTRY"
+printf '%s\n' "$vwk" >"$FLEET_STATE/orchestrator.pane"
+LAUNCH="$work/launch-recfwd.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" >/dev/null 2>&1
+check "#773 review 2: a recover whose stale record names the worker AJ watches leaves him on it" "$(t display -p -t fleet: '#{pane_id}')" "$vwk"
+comm -13 <(printf '%s\n' "$vbefore") <(t list-panes -s -t fleet -F '#{pane_id}' | sort) | while read -r vp; do t kill-pane -t "$vp" 2>/dev/null; done
+: >"$REGISTRY"; printf '%%0\n' >"$FLEET_STATE/orchestrator.pane"
 # From a cold start (no fleet session) Heph comes forward, unless AJ moved meanwhile.
 cat >"$work/launch-cold.sh" <<EOF
 #!/usr/bin/env bash
@@ -5249,6 +6189,19 @@ out=$(LAUNCH="$work/launch-steal.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md
 check "the worker takes %0 and Heph is still relaunched" "$(tr '\n' '|' <<<"$out")" "recovered: w -> %0|recovered: orchestrator -> %950|"
 check "Heph's records follow the new Heph" "$(cat "$FLEET_STATE/orchestrator.pane") $(cat "$FLEET_STATE/orchestrator.session")" "%950 heph-new"
 rm -f "$KLEPSYDRA_DIR/fleet/$SNEW.json"
+
+echo "recover: the lost orchestrator's session crons join fleet schedule (#444)"
+SDH=aaaaaaaa-0000-4000-8000-0000000000c8
+sfile "$SDH" 4242 779 "$OLDBOOT" %0
+printf '%s\n' "$SDH" >"$FLEET_STATE/orchestrator.session"; printf '%%0\n' >"$FLEET_STATE/orchestrator.pane"
+jq -cn --arg s "$SDH" '{session: $s, at: 1, crons: [{id: "vip", schedule: "18 13 * * *", recurring: true, prompt: "VIP mail"},
+  {id: "w1", schedule: "*/7 * * * *", recurring: false, prompt: "\u003c\u003cautonomous-loop-dynamic>>"}]}' >"$FLEET_STATE/orchestrator.crons"
+: >"$REGISTRY"; : >"$work/rec.log"; rm -f "$FLEET_STATE/schedule.json"
+out=$(LAUNCH="$work/launch-steal.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" 2>/dev/null)
+check "#444 review: recover adds the session crons the lost one held, a /loop wakeup left out, the record gone" \
+  "$(grep -c '^recovered: orchestrator' <<<"$out") $(python3 -I "$here/schedule.py" list --json | jq -c 'map([.id, .cron])') $([[ -e $FLEET_STATE/orchestrator.crons ]] && echo kept || echo gone)" \
+  '1 [["cron-vip","18 13 * * *"]] gone'
+rm -f "$KLEPSYDRA_DIR/fleet/$SDH.json" "$FLEET_STATE/schedule.json"
 
 echo "recover: a stale orchestrator.session while Heph runs in its pane"
 SLIVE=aaaaaaaa-0000-4000-8000-0000000000c3 SDEADH=aaaaaaaa-0000-4000-8000-0000000000c7
@@ -5831,6 +6784,17 @@ state snd '{"above":["idle"],"input":"AJ is typing","on_submit":"none"}'; settle
 check "#320: text already in the box is never touched" \
   "$(fsend "$p" "x"; echo "rc=$?") $(grep -c . "$work/snd.log") $(input_text "$(screen "$p")")" $'not-pasted\nrc=1 0 AJ is typing'
 check "#320: stdin as the message" "$(state snd '{"above":["idle"],"clear":true,"on_submit":"none"}'; settle; printf 'from stdin\n' | fsend "$p" -)" "sent"
+# #770 review: fleet schedule's mark is written once a paste begins, never for a send that typed nothing.
+state snd '{"above":["idle"],"input":"AJ is typing","on_submit":"none"}'; settle
+FLEET_SEND_MARK=$work/snd.mark fsend "$p" "x" >/dev/null
+m1=$([[ -e $work/snd.mark ]] && echo marked || echo unmarked)
+state snd '{"above":["idle"],"clear":true,"on_submit":"none"}'; settle
+FLEET_SEND_MARK=$work/snd.mark fsend "$p" "y" >/dev/null
+check "#770 review: FLEET_SEND_MARK is written when a paste begins, not for a send that typed nothing" \
+  "$m1 $([[ -e $work/snd.mark ]] && echo marked)" "unmarked marked"
+state snd '{"above":["idle"],"clear":true,"on_submit":"none"}'; settle
+check "#770 review 4: a mark that cannot be written never stops the send" \
+  "$(FLEET_SEND_MARK=$work/no-such-dir/snd.mark fsend "$p" "z")" "sent"
 check "#320: a pane the server does not have, or no text, is refused (2)" \
   "$(fsend %99999 "x"; echo -n "$? "; fsend "$p" "   "; echo -n "$? "; fsend "$p"; echo $?)" "2 2 2"
 check "#325 review 1: a target that is not a pane id (a window) is refused (2)" "$(fsend fleet:1 "x"; echo $?)" "2"
@@ -6079,8 +7043,8 @@ crash; WSOCK=gone-$$ WPROC="$tw/proc" FLEET_STATE=$FLEET_STATE FLEET_SOCK=gone-$
 check "#292 review: a unit with no WSL_DISTRO_NAME says so and launches nothing" \
   "$(cat "$tw/recover.calls" 2>/dev/null || echo none) $(jq -r '.why // empty' "$FLEET_LOG" | grep -c 'no WSL_DISTRO_NAME')" "none 1"
 rm -f -- "$FLEET_STATE/tmux-server" "$FLEET_STATE/tmux-recover.pending"
-check "#292 review / #533 / #661: install passes WSL_DISTRO_NAME into the watchdog's, the doctor's, the resume pass's and the keepalive's units, the two that recover with an hour to run" \
-  "$(grep -cF 'WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=' "$here/install.sh") $(grep -c '^TimeoutStartSec=3600$' "$here/install.sh")" "4 2"
+check "#292 review / #533 / #661 / #444: install passes WSL_DISTRO_NAME into the watchdog's, the doctor's, the resume pass's, the keepalive's, the schedule's and the pane watcher's (#558) units, the two that recover with an hour to run" \
+  "$(grep -cF 'WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=' "$here/install.sh") $(grep -c '^TimeoutStartSec=3600$' "$here/install.sh")" "6 2"
 
 echo "the running server reads the installed conf (#292 review)"
 cs="kl-conf-$$" cdir="$work/confdir"; mkdir -p "$cdir"
