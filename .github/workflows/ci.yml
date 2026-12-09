@@ -321,7 +321,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          if [[ $EVENT == pull_request ]] && changed=$(git diff --name-only HEAD^1 HEAD) \
+          if [[ $EVENT == pull_request ]] && changed=$(python3 -I fleet/ci_gate.py changed HEAD^1 HEAD) \
             && ! grep -qE '^(scripts/idle/|src/fleet/faces/kourai/hephaestus-idle|src/fleet/wall\.css$|\.github/workflows/ci\.yml$)' <<<"$changed"; then
             echo "no idle-loop change"; exit 0
           fi

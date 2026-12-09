@@ -1066,7 +1066,7 @@ class Harness(unittest.TestCase):
         import yaml
 
         root = HERE.parent
-        commands = {"strace": "strace", "mawk": "mawk", "tmux": "tmux", "acl": "setfacl"}
+        commands = {"strace": "strace", "mawk": "mawk", "tmux": "tmux", "acl": "setfacl", "ffmpeg": "ffmpeg"}
         exempt = {
             "python3-yaml": "a module: the gate's own tests import yaml and fail without it",
             "libwebkit2gtk-4.1-dev": "the app crate's Linux headers; WSL checks the fleet crate (deferred)",
@@ -1107,7 +1107,8 @@ class Harness(unittest.TestCase):
         root = HERE.parent
         ci = (root / ".github/workflows/ci.yml").read_text()
         self.assertNotIn("git diff --name-only", ci)
-        self.assertEqual(ci.count("python3 -I fleet/ci_gate.py changed"), 2)
+        # The shard pick, the guard job and the idle-loops job.
+        self.assertEqual(ci.count("python3 -I fleet/ci_gate.py changed"), 3)
         with tempfile.TemporaryDirectory() as tmp:
             env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
                    "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
