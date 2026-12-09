@@ -10,11 +10,11 @@
   needs-you: w files, -i backups, sed's stdin text, every sed under find/xargs.
   shellpath Seg: var/split/arith/tilde_words, herestrings; <(..) is a /dev/fd/63 word.
   fleet-guard.sh: a sed with any e, w, W, -f, /proc/ or lone - takes the full check.
-- Rounds 1-15 done (code-review medium + fresh Opus each). Follow-ups: #812-#815.
+- Rounds 1-16 done (code-review medium + fresh Opus each). Follow-ups: #812-#816.
 - #808 cases 3 and 4 were fixed on main by #787: rows added; need AJ's root install.
-- Verify: `python3 -I fleet/guard/test_guard.py` (1660), `python3 -I fleet/guard/test_sed.py
-  2500 SEED`, mutants: scratch genmut.py names (168) via GUARD_MUTANT_ONLY under fleet heavy.
-- Next: review round 16 until clean; PR (engine:opus); merge; needs-you root-install line.
+- Verify: `python3 -I fleet/guard/test_guard.py` (1671), `python3 -I fleet/guard/test_sed.py
+  2500 SEED`, mutants: scratch genmut.py names (178) via GUARD_MUTANT_ONLY under fleet heavy.
+- Next: review round 17 until clean; PR (engine:opus); merge; needs-you root-install line.
 
 ## Branch feat/fleet-trace (#702, fixes #627): `fleet trace`, resumed 12-07
 - fleet/trace.py (stdlib, read-only) merges every fleet log into one timeline for a session,

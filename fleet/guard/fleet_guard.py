@@ -587,7 +587,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
             "guard cannot read. Write "
             "the commands to a file in a worktree and run bash FILE, or run them directly.",
         )
-    if lx.extglob:
+    if lx.extglob and real:  # (quoted text read only to over-approximate is no pattern bash expands)
         ctx.deny(
             "malformed",
             "this has an extglob pattern (@(..), !(..), +(..)), which the guard does not read. Name the files, or "
@@ -769,7 +769,7 @@ def check_sed(s, k, ctx, env, end=None, fed=None, sure=False, strict=True):
         from_input = False
     elif token:
         # (SURE: find's paths, never an option; a script {} still is input.)
-        from_input = any(token in words[i] for i in r.scripts | (set() if sure else set(range(k + 1, dd))))
+        from_input = any(token in words[i] for i in r.scripts | (set() if sure else set(range(k + 1, min(dd + 1, len(words))))))  # (-I-- fills sed's own --)
     else:
         from_input = dd == len(words)
     why = (
@@ -3264,10 +3264,10 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
         rd = sed_read(ctx, s, si, env, here) if pg == "sed" else None
         texts = (rd.scripts - rd.operands) if rd else set()  # sed's script is text, no file name
 
-        def names_it(i, w):
+        def names_it(i, w, exact=False):
             if i in texts:
                 return False
-            if "needs-you" in w:
+            if "needs-you" in w and not exact:
                 return True
             at = opened if i >= len(s.words) else here
             w = "./" + w if i >= len(s.words) and w.startswith("-") else w
@@ -3293,7 +3293,7 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
                     return ctx.deny("needs-you", why)
         if pg == "sed":  # the files sed's w commands write, and -i's backups
             named += [f for f in rd.w if names_it(-1, f)]
-            if any(names_it(i, b) for i, b in sed_backups(rd, s.words)):
+            if any(names_it(i, b, exact=True) for i, b in sed_backups(rd, s.words)):  # (needs-you.md.bak is not it)
                 return ctx.deny(
                     "needs-you",
                     "this has sed -i rename a file onto needs-you.md as its backup, lines the guard does not judge. "
@@ -3310,7 +3310,8 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
                 # written and split where a \n breaks the line.
                 r = rd
                 # (and what it reads on stdin: a here-string's word, a heredoc's lines)
-                fed = [s.words[i] for i in s.herestrings if i < len(s.words)] + [ln for b in s.bodies for ln in b.split("\n")]
+                stdin = not r.operands or any(s.words[i] == "-" for i in r.operands)  # with files, sed reads no stdin
+                fed = [s.words[i] for i in s.herestrings if i < len(s.words)] + [ln for b in s.bodies for ln in b.split("\n")] if stdin else []
                 added = r.added + [ln for x in r.added for ln in re.split(r"\\n|\n", x)] + fed
                 if r.e or r.files or r.bad:
                     return ctx.deny(

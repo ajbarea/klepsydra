@@ -52,7 +52,7 @@ CHDIR_OPTS = {
 SUBST = "$\x01"
 PROCSUB = "/dev/fd/63"  # what bash passes for a <(...) or >(...)
 ARITH_PLAIN = re.compile(r"[A-Za-z0-9_ \t+*/%<>=!~^&|?:,.()#-]*\]")  # a $[...] with no escape, quote or expansion
-ASSIGN_TILDE = re.compile(r"[A-Za-z_]\w*=(.*:)?", re.S)  # the text before a ~ bash expands in NAME=..
+ASSIGN_TILDE = re.compile(r"[A-Za-z_]\w*\+?=(.*:)?", re.S)  # the text before a ~ bash expands in NAME=.. or NAME+=..
 VAR_START = re.compile(r"[A-Za-z0-9_@*#?$!-]")  # what may follow $ in an expansion of a name or a special parameter
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=")
 
@@ -95,6 +95,7 @@ class Lexer:
     def __init__(self, s):
         self.s, self.segs, self.ok = s, [], True
         self.extglob = False  # an @(..), !(..), +(..), ?(..) or *(..) pattern: bash's extglob, unread
+        self.arith_cmds = []  # the spans of (( .. )) arithmetic commands
 
     def run(self):
         i = self.parse(0, None, None)
@@ -241,7 +242,7 @@ class Lexer:
                     st["seg"].piped = op != "&"
                 i += len(op)
             elif c == "(" and st["has"] and st["word"][-1:] in (["?"], ["*"], ["+"], ["@"], ["!"]) and not (
-                st["seg"].words[:1] == ["[["] or (st["word"] == ["!"] and not st["seg"].words)
+                st["seg"].words[:1] == ["[["] or (st["word"] == ["!"] and not st["seg"].words) or any(a < i < b for a, b in self.arith_cmds)
             ):  # fmt: skip
                 # x@(a|b): an extglob pattern (without extglob, a syntax
                 # error); [[ == @(..) ]] and a command's !(..) are not.
@@ -249,6 +250,8 @@ class Lexer:
                 st["word"].append(c)
                 i += 1
             elif c == "(":
+                if not st["has"] and s.startswith("((", i) and (j := self.arith_cmd_end(i)) is not None:
+                    self.arith_cmds.append((i, j))  # (( .. )), for (( .. )): arithmetic, no pattern
                 st["depth"] += 1
                 st["groups"].append(next(_IDS))
                 endseg("(")
@@ -305,6 +308,23 @@ class Lexer:
         self.ok = False
         st["word"].append("$[")
         return i + 2
+
+    def arith_cmd_end(self, i):
+        """Where the (( at I closes (the index of its "))") when it is an
+        arithmetic command, or None ( (cmd) ), a quote, a newline)."""
+        s, depth, j = self.s, 0, i + 2
+        while j < len(s):
+            c = s[j]
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                if depth == 0:
+                    return j if s.startswith("))", j) else None
+                depth -= 1
+            elif c in "'\"`\n":
+                return None
+            j += 1
+        return None
 
     def arith_end(self, i):
         """Where the $(( )) opened before I closes (the index of its "))"), or
