@@ -83,6 +83,8 @@ class Seg:
         self.pattern = False  # a case pattern
         self.piped = False  # in a pipeline or backgrounded: a subshell too
         self.herestrings = set()  # the index of each <<< word: the command reads it on stdin
+        self.quoted_words = set()  # indexes of words holding a quote or backslash (never a reserved word)
+        self.redirected = False  # a redirect, heredoc included, seen in it
 
     @property
     def herestring(self):
@@ -117,6 +119,7 @@ class Lexer:
                 w = "".join(st["word"])
                 if st["redir"] is not None:
                     op = st["redir"]
+                    st["seg"].redirected = True
                     if op in ("<<", "<<-"):
                         pending.append([w, op == "<<-", st["quoted"], st["seg"]])
                     elif op in (">&", "<&") and FD_WORD.fullmatch(w):
@@ -125,7 +128,11 @@ class Lexer:
                         st["seg"].redirs.append((op, w))
                     st["redir"] = None
                 else:
-                    if not st["quoted"] and w == "in" and not (st["seg"].redirs or st["seg"].dups) and case_word_done(st["seg"].words):
+                    sg = st["seg"]
+                    if (not st["quoted"] and w == "in" and not (sg.redirs or sg.dups or sg.redirected)
+                            and not any(k < len(sg.words) - 1 for k in sg.quoted_words)
+                            and not (sg.sep in ("|", "|&") and sg.words[:1] == ["time"])
+                            and case_word_done(sg.words)):
                         st["case"] = "pattern"  # case WORD in: patterns until a ) (do case ..: lead)
                     if not st["quoted"] and w == "esac":
                         st["case"] = None
@@ -141,6 +148,8 @@ class Lexer:
                         st["seg"].arith_words.add(len(st["seg"].words))
                     if st.get("tilde"):
                         st["seg"].tilde_words.add(len(st["seg"].words))
+                    if st["quoted"]:
+                        st["seg"].quoted_words.add(len(st["seg"].words))
                     st["seg"].words.append(w)
             st["word"], st["has"], st["quoted"], st["subst"], st["glob"] = [], False, False, False, False
             st["var"] = st["split"] = st["arith"] = st["tilde"] = False
@@ -267,7 +276,9 @@ class Lexer:
                 st["groups"].append(next(_IDS))
                 endseg("(")
                 i += 1
-            elif c == ")" and st.get("case") == "pattern":
+            elif c == ")" and st.get("case") == "pattern" and not (
+                "".join(st["word"]) == "esac" and not st["quoted"] and not st["seg"].words and st["seg"].sep not in ("|", "(")
+            ):  # (esac) after ;; closes the case: the ) is the $(..)'s or ( )'s
                 st["seg"].pattern = True  # a case pattern, not a command
                 st["case"] = "body"
                 endseg(")")
@@ -574,11 +585,16 @@ def lead(words):
             continue
         if words[i] in ("for", "select", "case"):
             return i, i, loops
+        if words[i] in ("time", "!") and words[i - 1 : i] == ["coproc"]:
+            if words[i] == "time" and words[i + 1 : i + 2] and words[i + 1] in COMPOUND_OPEN:
+                i += 1  # coproc time { ..: time is its NAME
+                continue
+            break  # coproc time -p ..: /usr/bin/time
         i += 1
         prev = words[i - 1]
         if prev == "time":
-            while words[i : i + 1] in (["-p"], ["--"]):
-                i += 1  # the time keyword's own -p and --
+            i += words[i : i + 1] == ["-p"]  # the time keyword's own -p, then --, once each
+            i += words[i : i + 1] == ["--"]
         elif prev == "function" and i < len(words):
             i += 1  # function NAME: never a program
         elif prev == "coproc" and words[i + 1 : i + 2] and words[i] not in KEYWORDS and not ASSIGN.match(words[i]) and words[i + 1] in COMPOUND_OPEN:
@@ -673,7 +689,8 @@ def effective_index(words, pi):
         or (words[i] == "run" and i > pi and base(words[i - 1]) in ("uv", "poetry", "pipenv", "pdm", "hatch", "rye"))
     ):
         flock = base(words[i]) == "flock"
-        i += 2 if words[i] in WRAPPER_VALUED else 1
+        exec_a = words[i] == "-a" and i > pi and base(words[i - 1]) == "exec"  # exec -a NAME X
+        i += 2 if words[i] in WRAPPER_VALUED or exec_a else 1
         if flock:  # flock [OPTIONS] LOCKFILE COMMAND: skip to the lock file, past it
             while i < len(words) and words[i].startswith("-"):
                 i += 2 if words[i] in ("-w", "--wait", "--timeout", "-E", "--conflict-exit-code") else 1

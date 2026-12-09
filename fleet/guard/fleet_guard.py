@@ -625,6 +625,9 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         for piece in re.split(r"[;&|()\n`]+|\$\(", re.sub(r"['\"\\]", "", norm + "\n" + fold)):
             sg = Seg()
             sg.words = piece.split()
+            for k, w in enumerate(sg.words):  # (quotes are gone: a glob bash may expand; $ and ~ words read as built)
+                if re.search(r"[*?[{]", w):
+                    sg.glob_words.add(k)
             segs.append(sg)
         runner = True
     else:
@@ -1475,16 +1478,13 @@ def parallel_command(words, ei, stop):
 
 def program_positions(words, pi, ei, stop=None):
     """The word indexes where a segment's program may stand: its own (PI, EI),
-    a value a wrapper's options may hide it behind (exec -a NAME), what find
-    -exec, xargs and parallel run."""
+    past every wrapper option read as a flag (command -p X), what xargs and
+    parallel run (find -exec's command is read as its own)."""
     stop = len(words) if stop is None else stop
     loose = pi
     while loose < stop - 1 and (base(words[loose]) in shellpath.WRAPPERS or words[loose].startswith("-")):
         loose += 1  # every option read as a flag (command -p X: -p taken as valued)
     out = {pi, ei, loose}
-    if pi < ei < stop - 1 and BARE_OPTION.fullmatch(words[ei - 1]):
-        out.add(ei + 1)  # an option's value read as the program (exec -a NAME X)
-    out |= {j + 1 for j in range(pi, stop - 1) if words[j] in FIND_EXEC}
     prog = base(words[ei]) if ei < stop else ""
     if prog == "xargs":
         runs, _ = xargs_program(words, ei)
@@ -1500,7 +1500,7 @@ def check_pattern_program(seg, pi, ctx):
     runs, so a pattern that may name claude, tmux or sed is refused."""
     words = seg.words
     for i in sorted(program_positions(words, pi, effective_index(words, pi)) & seg.glob_words):
-        pats = brace_words(words[i])
+        pats = brace_words(words[i]) if len(words[i]) <= 256 else ["*"]  # (a program word that long: any name)
         # (past 4k characters in all, any name: a pattern that long names no program by hand)
         pats = [BRACKET.sub("?", w).lower() for w in pats] if len(pats) * len(words[i]) <= 1 << 12 else ["*"]  # (nocaseglob: CL?UDE)
         names = [n for n in GUARDED_PROGRAMS if any(fnmatch.fnmatchcase(n, base(x)) or fnmatch.fnmatchcase(n, x) for x in pats)]
@@ -2277,7 +2277,7 @@ def touched(cmd):
     """HOME and IFS where CMD may set them unread: the name written other
     than as $NAME or ${NAME} (HOME[0]=, read HOME, printf -vHOME), or a
     setter given a name bash builds (declare "$R=..", read "$n")."""
-    out = {n for n in ("HOME", "IFS") if re.search(r"(?:(?<![\w$])|(?<=-v))" + n + r"(?!\w)", re.sub(r"\$\{?" + n + r"(?!\w)", "", cmd))}
+    out = {n for n in ("HOME", "IFS") if re.search(r"(?<![\w$])(-[A-Za-z]*)?" + n + r"(?!\w)", re.sub(r"\$\{?" + n + r"(?!\w)", "", cmd))}  # (read -raHOME)
     return frozenset(out | ({"HOME", "IFS"} if SETTER_BUILT.search(cmd) else set()))
 
 

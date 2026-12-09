@@ -22,8 +22,15 @@
   eval are no program; caps keep the pattern check linear; find's {} in an -i suffix judged;
   HOME/IFS matched as words; -f /dev/null is no stdin. Routes left on #812 (stored commands,
   editors, sed from a variable).
-- Next round: 25 (code-review medium + a fresh Opus reader; reports in .scratch808/).
-- Verify: `python3 -I fleet/guard/test_guard.py` (1850 cases), `python3 -I fleet/guard/test_sed.py
+- Round 25 (code-review medium + Opus): shell_code() (-lc, -c --, under find -exec), eval's
+  words joined, literal here-strings to a shell, flock -w, parallel's option table; case opens
+  patterns only when bash reads it as the keyword (no quoted word, redirect or heredoc before
+  it, no time after a pipe or a second -p), esac) closes a $(..); exec -a NAME read exactly
+  (the bare-option guess refused uv run --frozen pytest tests/*); read -raHOME.
+- Kept on purpose: a glob or "$f" before sed's -- is refused (a file named --expression=1e..
+  would be an option, CWE-88); the message names the fix (-- before it).
+- Next round: 26 (code-review medium + a fresh Opus reader; reports in .scratch808/).
+- Verify: `python3 -I fleet/guard/test_guard.py` (1872 cases), `python3 -I fleet/guard/test_sed.py
   2500 SEED`; mutants: .scratch808/genmut.py (local, untracked; run from fleet/guard with
   `python3 -I ../../.scratch808/genmut.py ../../.scratch808/mutants.txt`) writes the #808 block,
   251 names run via GUARD_MUTANT_ONLY under `fleet heavy` (12-09 full run 789 mutants, survivors fixed;
