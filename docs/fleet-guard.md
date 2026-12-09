@@ -56,8 +56,10 @@ builds at run time (`"$f"`, `*.md`, `$(git ls-files)`) or xargs's input may be a
 sed option, so it goes after a `--`: `sed -i 's/a/b/' -- "$f"`,
 `git ls-files | xargs sed -i 's/a/b/' --`. Where the guard cannot tell which program `xargs`
 or `find -exec` runs (a `"$X"` among its words), each `sed` word there is judged
-as one it runs. An extglob pattern (`@(a|b)`, `!(x)`, `+(x)`) and a `$[...]`
-holding more than plain arithmetic are refused: name the files, or use `$((...))`.
+as one it runs. An extglob pattern (`@(a|b)`, `!(x)`, `+(x)`) is read as the
+glob it may stand for (`klep!(x)` as `klep*`); one holding a quote or a
+substitution, and a `$[...]` holding more than plain arithmetic, are refused:
+name the files, or use `$((...))`.
 A write in a folder known only at run time
 is refused with the absolute path to use. Each refusal names the cwd it assumed
 and the path it resolved, and is logged as `fleet.guard.refused` in `fleet.log`.

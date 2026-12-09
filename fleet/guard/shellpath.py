@@ -95,8 +95,7 @@ class Lexer:
 
     def __init__(self, s):
         self.s, self.segs, self.ok = s, [], True
-        self.extglob = False  # an @(..), !(..), +(..), ?(..) or *(..) pattern: bash's extglob, unread
-        self.arith_cmds = []  # the spans of (( .. )) arithmetic commands
+        self.extglob = False  # an extglob pattern (@(..), !(..), +(..)) the guard cannot read
 
     def run(self):
         i = self.parse(0, None, None)
@@ -243,18 +242,22 @@ class Lexer:
                     st["seg"].piped = op != "&"
                 i += len(op)
             elif c == "(" and st["has"] and st["word"][-1:] in (["?"], ["*"], ["+"], ["@"], ["!"]) and not (
-                st["seg"].words[:1] == ["[["]
-                or (st["word"] == ["!"] and all(w in NEGATE_AFTER for w in st["seg"].words))
-                or any(a < i < b for a, b in self.arith_cmds)
+                st["word"] == ["!"] and all(w in NEGATE_AFTER for w in st["seg"].words)
             ):  # fmt: skip
                 # x@(a|b): an extglob pattern (without extglob, a syntax
-                # error); [[ == @(..) ]] and a command's !(..) are not.
-                self.ok, self.extglob = False, True
-                st["word"].append(c)
-                i += 1
+                # error), read as the glob * it may stand for (klep!(x) as
+                # klep*); one holding a quote, a substitution or a newline,
+                # or never closed, is unreadable. A command's !(..) negates.
+                j = self.extglob_end(i)
+                if j is None:
+                    self.ok, self.extglob = False, True
+                    st["word"].append(c)
+                    i += 1
+                else:
+                    st["word"][-1] = "*"
+                    st["glob"] = True
+                    i = j + 1
             elif c == "(":
-                if not st["has"] and s.startswith("((", i) and (j := self.arith_cmd_end(i)) is not None:
-                    self.arith_cmds.append((i, j))  # (( .. )), for (( .. )): arithmetic, no pattern
                 st["depth"] += 1
                 st["groups"].append(next(_IDS))
                 endseg("(")
@@ -312,20 +315,24 @@ class Lexer:
         st["word"].append("$[")
         return i + 2
 
-    def arith_cmd_end(self, i):
-        """Where the (( at I closes (the index of its "))") when it is an
-        arithmetic command, or None ( (cmd) ), a quote, a newline)."""
-        s, depth, j = self.s, 0, i + 2
+    def extglob_end(self, i):
+        """The index of the ) closing the extglob pattern list whose ( is at
+        I, or None where it holds a quote, a substitution or a newline, or
+        never closes."""
+        s, depth, j = self.s, 0, i + 1
         while j < len(s):
             c = s[j]
+            if c in "'\"`\n" or s.startswith(("$(", "${", "$[", "<(", ">("), j):
+                return None
+            if c == "\\":  # an escaped character: text in the pattern
+                j += 2
+                continue
             if c == "(":
                 depth += 1
             elif c == ")":
                 if depth == 0:
-                    return j if s.startswith("))", j) else None
+                    return j
                 depth -= 1
-            elif c in "'\"`\n" or s.startswith(("$(", "${", "<(", ">("), j):
-                return None  # (a substitution in it runs: no exempt span)
             j += 1
         return None
 

@@ -170,10 +170,8 @@ RUNNERS = {
     "bash", "sh", "dash", "zsh", "ksh", "fish", "busybox", "eval", "source", ".", "xargs",
     "parallel", "ssh", "at", "batch", "crontab", "wsl", "wsl.exe", "su",
 }  # fmt: skip
-# Programs that run a string as shell code (bash -c, watch CMD, script -c,
-# flock -c, ssh HOST CMD); xargs runs a program, . and source a file.
+FIND_EXEC = ("-exec", "-execdir", "-ok", "-okdir")  # find's predicates that run a command
 STDIN_NAMES = ("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0")  # a file operand that is stdin
-SHELL_TEXT = (RUNNERS - {"xargs", ".", "source"}) | {"watch", "script", "flock", "runuser"}
 # Interpreters of another language: their code is searched as text, not read
 # as shell (python3 - <<EOF holds Python).
 CODE = re.compile(r"^(python[0-9.]*|pypy[0-9.]*|node|nodejs|deno|bun|perl[0-9.]*|ruby[0-9.]*|irb|jruby|php[0-9.]*|lua[0-9.]*|tclsh[0-9.]*|wish[0-9.]*|expect|Rscript|awk|gawk|mawk|nawk)$")
@@ -241,7 +239,6 @@ class Ctx:
         self.sed_reads = {}  # sed_read's: one SedRead per sed and its variables
         self.all_words = []  # every word of the command being read (xargs's input may be any)
         self.touched = frozenset()  # HOME, IFS where the command may set them unread
-        self.shell_named = False  # a shell, or a program that runs shell code, is among its words
         self.env_names = set()  # every variable the command sets or unsets, nested shells too
         self.filled = {}  # NAME -> the words of the $(...) that filled it
         self.functions = set()  # functions the command defines
@@ -301,7 +298,7 @@ def has_opt(rest, opts):
     return False
 
 
-def kind_of(seg, prog_i, ctx):
+def kind_of(seg, prog_i, ctx, here, env):
     """'no-exec' when the program runs none of its arguments, else 'exec'.
     A program counts as no-exec only with none of the options that make it run
     a command (EXEC_OPTS); a builtin that evaluates an array subscript runs a
@@ -336,7 +333,7 @@ def kind_of(seg, prog_i, ctx):
         # A script that reads, with no e and none from stdin: its words are
         # text (a -f file is out of the guard's reach, as bash FILE is). A
         # script built from an expansion is unreadable (bad), so read as code.
-        r = sed_read(ctx, seg, prog_i, None, ctx.at or [ctx.cwd])
+        r = sed_read(ctx, seg, prog_i, env, here)
         return "exec" if r.bad or r.built or r.e or r.stdin else "no-exec"
     return "no-exec" if p in NO_EXEC else "exec"
 
@@ -592,11 +589,11 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
             "guard cannot read. Write "
             "the commands to a file in a worktree and run bash FILE, or run them directly.",
         )
-    if lx.extglob and (real or ctx.shell_named):  # (quoted text no shell runs is no pattern bash expands)
+    if lx.extglob and real:  # (quoted text read only to over-approximate is no pattern bash expands)
         ctx.deny(
             "malformed",
-            "this has an extglob pattern (@(..), !(..), +(..)), which the guard does not read. Name the files, or "
-            "list them with find or a plain glob.",
+            "this has an extglob pattern (@(..), !(..), +(..)) holding a quote, a substitution or a newline, which "
+            "the guard does not read. Name the files, or list them with find or a plain glob.",
         )
         return
     if not lx.ok and re.search(r"\$'|\\\n|\$\{|\$\[|\\x[0-9A-Fa-f]|\\[0-7]{3}", cmd):
@@ -634,7 +631,8 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         if id(seg) in texty:
             return texty[id(seg)]
         pi = program_index(seg.words)
-        ok = not runner and kind_of(seg, pi, ctx) == "no-exec"  # a confused lexer set runner
+        here_s, env_s = where.get(id(seg), start), walked.env_at.get(id(seg), env)  # (check_sed's own key)
+        ok = not runner and kind_of(seg, pi, ctx, here_s, env_s) == "no-exec"  # a confused lexer set runner
         if ok and seg.parent is not None:
             psg, idx = seg.parent
             if idx == -1:  # in a redirect target or a heredoc body: text if its owner's are
@@ -674,7 +672,6 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     if depth == 0:  # the whole command's words: a nested read (a value, a substitution) keeps them
         ctx.all_words = [w for sg in segs for w in sg.words + [t for _, t in sg.redirs] if not w.startswith("-")]
         ctx.touched = touched(cmd)
-        ctx.shell_named = any(base(w) in SHELL_TEXT for sg in segs for w in sg.words)
     ctx.env_names |= env_names(segs)  # a nested shell's settings count for the git it runs
     if depth == 0:  # NAME=VALUE anywhere in the text: an outer prefix reaches the git it runs
         ctx.env_names |= set(re.findall(r"(?<![\w$])(GIT_\w+|HOME|XDG_CONFIG_HOME)=", cmd))
@@ -819,12 +816,10 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
     ei = effective_index(words, pi)
     prog = base(words[ei])
     if prog == "parallel":
-        # Any word sed before its ::: inputs, or sed in a command string: the
-        # guard does not read parallel's options well enough to know its program.
-        inputs = next((i for i in range(ei + 1, len(words)) if words[i] in (":::", "::::", ":::+", "::::+")), len(words))
-        if all(w.startswith("-") or w.isdigit() for w in words[ei + 1 : inputs]):
-            inputs = len(words)  # no command: parallel runs each input as one
-        if any(re.search(r"(^|[\s;&|(=`/])sed($|[\s;&|)`])", re.sub(r"[\"'\\]", "", w)) for w in words[ei + 1 : inputs]):
+        # Any word sed, or sed in a command string, among parallel's words (its
+        # command, or its ::: inputs where it has none): the guard does not
+        # read parallel's options well enough to know which.
+        if any(re.search(r"(^|[\s;&|(=`/])sed($|[\s;&|)`])", re.sub(r"[\"'\\]", "", w)) for w in words[ei + 1 :]):
             # parallel runs its command string with its input as words: refused.
             ctx.deny(
                 "malformed",
@@ -838,7 +833,7 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
         runs, token = xargs_program(words, ei) if prog == "xargs" else (None, "{}")
         starts = [runs] if runs is not None else []
         if prog == "find":
-            starts = [k + 1 for k in range(ei + 1, len(words) - 1) if words[k] in ("-exec", "-execdir", "-ok", "-okdir")]
+            starts = [k + 1 for k in range(ei + 1, len(words) - 1) if words[k] in FIND_EXEC]
         for k in starts:
             k = effective_index(words, k)
             if base(words[k]) == "sed":
@@ -3293,7 +3288,9 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
         if pg in ("find", "xargs") and any(base(x) == "sed" for x in s.words[si + 1 :]):
             # A sed find or xargs runs: needs-you.md named in its words, or by a
             # w of its script (through a link too), is a write the guard cannot judge.
-            ends = {k: find_exec_end(s.words, k) if pg == "find" else len(s.words) for k in range(si + 1, len(s.words)) if base(s.words[k]) == "sed"}
+            # (a find predicate's value, -name sed, is no sed it runs)
+            ks = [k for k in range(si + 1, len(s.words)) if base(s.words[k]) == "sed" and not (pg == "find" and s.words[k - 1].startswith("-") and s.words[k - 1] not in FIND_EXEC)]
+            ends = {k: find_exec_end(s.words, k) if pg == "find" else len(s.words) for k in ks}
             reads = [(k, sed_read(ctx, s, k, env, here, ends[k])) for k in ends]
             if any((named and not no_write("sed", s.words[k + 1 : ends[k]], fr)) or any(names_it(-1, f) for f in fr.w) for k, fr in reads):
                 return ctx.deny(
@@ -3307,6 +3304,19 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
                 why = fr.inplace and needs_you_refusal(fr.added + [ln for x in fr.added for ln in re.split(r"\\n|\n", x)])
                 if why:
                     return ctx.deny("needs-you", why)
+            # Where its files may be needs-you.md (the command names it or its
+            # folder, or one is in the folder it starts from), a -f script or
+            # an r file adds lines the guard cannot judge, as for sed itself.
+            starts = s.words[si + 1 : next((j for j in range(si + 1, len(s.words)) if s.words[j][:1] in "-(!"), len(s.words))] if pg == "find" else []
+            near = "needs-you" in cmd or "fleet-briefing" in cmd or any(
+                os.path.isfile(os.path.join(c, "needs-you.md")) for d in starts for c in candidates(d, ctx, here, env, False)
+            ) or any(os.path.isfile(os.path.join(h, "needs-you.md")) for h in here)  # fmt: skip
+            if near and any(fr.inplace and (fr.files or fr.r) for _, fr in reads):
+                return ctx.deny(
+                    "needs-you",
+                    f"this has a sed {pg} runs edit files that may be needs-you.md with a -f script or an r file, lines "
+                    "the guard cannot judge. Write the line with the Edit tool or `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`.",
+                )
         if pg == "sed":  # the files sed's w commands write, and -i's backups
             named += [f for f in rd.w if names_it(-1, f)]
             if any(names_it(i, b, exact=True) for i, b in sed_backups(rd, s.words)):  # (needs-you.md.bak is not it)
