@@ -18,8 +18,7 @@ tree being pushed.
 Run `make pre-push`, commit what it measured, push. A refusal names the failing check and the
 command to rerun it. A check passed on the same files is not run again (most read the whole
 tree, so most edits rerun them), and a run stopped by a time limit resumes where it stopped
-(fleet shards included). `make pre-push` with `--no-cache` (`python3 -I fleet/ci_gate.py
-run --no-cache`) reruns everything. There is no bypass for agents: the engine hook refuses
+(fleet shards included). `python3 -I fleet/ci_gate.py run --no-cache` reruns everything. There is no bypass for agents: the engine hook refuses
 `--no-verify` and `core.hooksPath` overrides for agy and Copilot today, and phylax's
 `block_hook_bypass` (#739 PR2, techne) does the same for Claude sessions.
 
@@ -40,4 +39,5 @@ run --no-cache`) reruns everything. There is no bypass for agents: the engine ho
   with a logged warning. Never a silent pass, never a block that outlives the outage.
 
 The hook is installed by `fleet install` and every `fleet launch` (`ci_gate.py ensure`), in each
-repo under `FLEET_DIR`; a repo with its own pre-push keeps it, opened by the block install names.
+repo under `FLEET_DIR`; a repo with its own pre-push keeps it, with the gate's block added at its top (install prints
+the block).

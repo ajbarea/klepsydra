@@ -759,6 +759,15 @@ class Gate(unittest.TestCase):
         self.write(".github/workflows/ci.yml", wf)
         self.assertIn("covers every CI step", self.gate("parity").stdout)
 
+    def test_parity_fails_on_a_run_step_sharing_a_setup_step_label(self):
+        for order in ((0, 1), (1, 0)):
+            pair = ["      - name: Sneaky\n        run: echo untested\n", "      - name: Sneaky\n        uses: actions/checkout@v4\n"]
+            self.write(".github/workflows/ci.yml", WORKFLOW + pair[order[0]] + pair[order[1]])
+            r = self.gate("parity", check=False)
+            self.assertEqual(r.returncode, 1, order)
+            self.assertIn("two steps labelled 'ci.yml/test/Sneaky'", r.stdout)
+            self.assertIn("CI runs 'ci.yml/test/Sneaky'", r.stdout)
+
     def test_parity_fails_on_a_stale_entry_and_a_new_workflow(self):
         self.write(".github/workflows/ci.yml", WORKFLOW.replace("Docs lint", "Docs check"))
         self.write(".github/workflows/nightly.yml", "on:\n  schedule:\n    - cron: '0 4 * * *'\njobs: {}\n")
@@ -1405,7 +1414,9 @@ MUTANTS = [
     ("worktree gate", 'and in_linked_worktree(gate):', "and False:"),
     ("doctor guarded hooks", "        hooks = guarded_hooks(wt, hooks)", '        hooks = common_dir(wt) / "hooks"'),
     ("drops manifest", "            if drops_manifest(top, remote, lsha):", "            if False:"),
-    ("dup setup exempt", 'for key in dups if not (steps[key]', 'for key in dups if not (False and steps[key]'),
+    ("dup setup exempt", "           for key in dups if not all_setup(key)]", "           for key in dups]"),
+    ("setup any not all", 'return all(u and u.split("@")[0] in setup for u in steps[key])', 'return any(u and u.split("@")[0] in setup for u in steps[key])'),
+    ("setup exempt", "        if key in named or all_setup(key):", "        if key in named:"),
     ("bash drops via origin", '"$1/master" origin/main origin/master; do', '"$1/master"; do'),
     ("parity duplicates", "                    dups.append(key)", "                    pass"),
     ("no-cache to checks", '        env["CI_GATE_NO_CACHE"] = "1"', "        pass"),

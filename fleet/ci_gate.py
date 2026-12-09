@@ -190,7 +190,7 @@ def step_label(step):
 
 
 def ci_steps(top):
-    """{key: uses-or-None} for every step of every workflow a push or pull request runs, the
+    """{key: [uses-or-None, one per step of that label]} for every step of every workflow a push or pull request runs, the
     set of workflow files that run on neither, and the keys two steps share. Key:
     FILE/JOB/STEP-LABEL. Parity is by step, not by command: a step whose run changes under
     its name keeps its counterpart, which the diff's reviewer judges (ci.yml and
@@ -217,13 +217,13 @@ def ci_steps(top):
             if not isinstance(job, dict):
                 continue
             if job.get("uses"):  # a reusable workflow: one step, its own name
-                steps[f"{f.name}/{job_id}/{job['uses']}"] = None
+                steps.setdefault(f"{f.name}/{job_id}/{job['uses']}", []).append(None)
                 continue
             for step in job.get("steps") or []:
                 key = f"{f.name}/{job_id}/{step_label(step)}"
                 if key in steps:  # a second step of one name would hide behind the first
                     dups.append(key)
-                steps[key] = step.get("uses")
+                steps.setdefault(key, []).append(step.get("uses"))
     return steps, other, dups
 
 
@@ -241,12 +241,14 @@ def parity_problems(top, manifest=None):
                     named[key] = [kind]
     gated_files = {k.split("/", 1)[0] for k in steps}
     setup = set(m["setup_uses"])
+
+    def all_setup(key):  # every step of the label is runner setup, which needs no counterpart
+        return all(u and u.split("@")[0] in setup for u in steps[key])
+
     out = [f"CI has two steps labelled {key!r} in one job: name each step apart, so each has its counterpart"
-           for key in dups if not (steps[key] and steps[key].split("@")[0] in setup)]
-    for key, uses in steps.items():
-        if key in named:
-            continue
-        if uses and uses.split("@")[0] in m["setup_uses"]:
+           for key in dups if not all_setup(key)]
+    for key in steps:
+        if key in named or all_setup(key):
             continue
         out.append(f"CI runs {key!r}, which {MANIFEST} neither checks nor skips with a why")
     for key, kinds in named.items():

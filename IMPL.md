@@ -9,7 +9,9 @@
 - Review r1 (4 Should-fix) fixed: parity fails on two steps of one label; doctor follows push-
   guard's RESOLVE; a commit dropping the manifest its base carries is gated (bash + python);
   --no-cache reaches the shard runner. r2 clean (3 nits fixed: setup-step dups exempt, honest
-  refusal text, URL pushes read origin's base). Mutants for every new guard killed.
+  refusal text, URL pushes read origin's base). Verify pass: the setup exemption let a run step
+  sharing a setup step's label through; now a label is exempt only when all its steps are setup.
+  Mutants for every new guard killed.
 - Next: verify pass; `make pre-push` stamp; push to feat/ci-gate-739; PR (Closes #739); merge;
   in the main checkout `git pull --ff-only` + `fleet install` (rewrites the live hook, which
   today points at the ci-gate-739 worktree's copy); live refusal/acceptance; baseline ci-stats.
