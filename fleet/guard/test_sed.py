@@ -19,6 +19,7 @@ Run: python3 -I fleet/guard/test_sed.py [N] [SEED]
 import importlib.util
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -167,6 +168,39 @@ def check_options(g, rng, n, fails):
     return caught
 
 
+# Pieces of a sed command line bash turns into words its own way: quotes,
+# here-strings, process substitutions inside and between words, escapes.
+WORDS = [
+    " ", " ", " ", "-n", "-e", "p", "'1e x'", '"a b"', "<<<p", "<<< q", "<(:)", "x<(true)y", "'a\\'", "$'\\n'", "\\ ",
+    "--", "-f", "f", "'s/a/b/'", '""', "''", "a''b", '"x"y', "\\'", "--expression=p",
+]  # fmt: skip
+
+
+def check_words(g, rng, n, fails):
+    """Generated sed command lines: the words the guard gives sed (the
+    lexer's, here-strings left out, a process substitution as /dev/fd/63)
+    against the words bash passes it, where no expansion makes them differ."""
+    sp = g.shellpath
+    compared = 0
+    for _ in range(n):
+        cmd = "sed " + "".join(rng.choice(WORDS) for _ in range(rng.randint(1, 8)))
+        lx = sp.Lexer(cmd)
+        segs = [x for x in lx.run() if x.words]
+        if not lx.ok or len(segs) != 1 or segs[0].words[0] != "sed" or segs[0].var_words - set(segs[0].procsub):
+            continue
+        seg = segs[0]
+        mine = [w for i, w in enumerate(seg.words[1:], 1) if i not in seg.herestrings]
+        script = f"sed() {{ for a in \"$@\"; do printf '%s\\0' \"$a\"; done; }}\n{cmd}\n"
+        out = subprocess.run(["bash", "--norc", "--noprofile", "-c", script], capture_output=True, env=env("C"), timeout=10)
+        if out.returncode:
+            continue
+        theirs = [re.sub(r"/dev/fd/\d+", sp.PROCSUB, w.decode("utf-8", "replace")) for w in out.stdout.split(b"\0")[:-1]]
+        compared += 1
+        if mine != theirs:
+            fails.append(f"bash gives sed {theirs!r} for {cmd!r}; the guard reads {mine!r}")
+    return compared
+
+
 def main(argv):
     if SED is None or b"GNU sed" not in subprocess.run([SED, "--version"], capture_output=True).stdout:
         print("no GNU sed on PATH: skipped")
@@ -179,12 +213,13 @@ def main(argv):
     seen, accepted = check_scripts(g, rng, n, fails)
     written = check_writes(g, rng, n // 2, fails)
     caught = check_options(g, rng, n // 2, fails)
+    words = check_words(g, rng, n // 2, fails)
     for f in fails[:25]:
         print("  FAIL", f)
     print(
         f"sed {subprocess.run([SED, '--version'], capture_output=True, text=True).stdout.split(chr(10))[0]}, seed {seed}: "
         f"{seen} scripts ({accepted} accepted across two locales), {written} w scripts accepted, "
-        f"{n // 2} option lists ({caught} compile an e): {len(fails)} failed"
+        f"{n // 2} option lists ({caught} compile an e), {words} word lists against bash: {len(fails)} failed"
     )
     return 1 if fails else 0
 

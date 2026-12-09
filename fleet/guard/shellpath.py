@@ -50,6 +50,7 @@ CHDIR_OPTS = {
 }  # fmt: skip
 
 SUBST = "$\x01"
+PROCSUB = "/dev/fd/63"  # what bash passes for a <(...) or >(...)
 VAR_START = re.compile(r"[A-Za-z0-9_@*#?$!-]")  # what may follow $ in an expansion of a name or a special parameter
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=")
 
@@ -79,6 +80,7 @@ class Seg:
         self.pattern = False  # a case pattern
         self.piped = False  # in a pipeline or backgrounded: a subshell too
         self.herestring = -1  # the index of a <<< word: the command reads it on stdin
+        self.herestrings = set()  # the index of each <<< word (a command may have more than one)
 
 
 class Lexer:
@@ -198,9 +200,11 @@ class Lexer:
                 st["has"] = st["var"] = st["split"] = True
                 i += 1
             elif c in "<>" and i + 1 < n and s[i + 1] == "(":
-                endword()
+                # bash puts a /dev/fd path where it stands, in the word around it.
                 st["seg"].procsub.append(len(st["seg"].words))
                 i = self.parse(i + 2, ")", (st["seg"], -1))
+                st["word"].append(PROCSUB)
+                st["has"] = st["var"] = True
             elif c in "<>" or (c == "&" and i + 1 < n and s[i + 1] == ">"):
                 w = "".join(st["word"])
                 if st["has"] and not (w.isdigit() and not st["quoted"]) and not re.fullmatch(r"\{[A-Za-z_]\w*\}", w):
@@ -211,6 +215,7 @@ class Lexer:
                 i += len(op)
                 if op == "<<<":
                     st["seg"].herestring = len(st["seg"].words)
+                    st["seg"].herestrings.add(len(st["seg"].words))
                     continue  # the next word is a here-string: an ordinary word
                 st["redir"] = op
             elif c in ";|&":
