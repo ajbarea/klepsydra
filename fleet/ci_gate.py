@@ -240,7 +240,9 @@ def parity_problems(top, manifest=None):
                 else:
                     named[key] = [kind]
     gated_files = {k.split("/", 1)[0] for k in steps}
-    out = [f"CI has two steps labelled {key!r} in one job: name each step apart, so each has its counterpart" for key in dups]
+    setup = set(m["setup_uses"])
+    out = [f"CI has two steps labelled {key!r} in one job: name each step apart, so each has its counterpart"
+           for key in dups if not (steps[key] and steps[key].split("@")[0] in setup)]
     for key, uses in steps.items():
         if key in named:
             continue
@@ -620,10 +622,10 @@ def offline_verdict(sd, slug, branch, rsha, why):
 
 
 def drops_manifest(top, remote, lsha):
-    """Whether LSHA lacks the manifest its merge base with REMOTE's main (or master) carries,
-    as the hook's bash reads it."""
-    for b in ("main", "master"):
-        mb = git("merge-base", lsha, f"refs/remotes/{remote}/{b}", cwd=top, check=False)
+    """Whether LSHA lacks the manifest its merge base with REMOTE's main or master carries
+    (origin's, for a push to a URL or a remote without them), as the hook's bash reads it."""
+    for b in (f"{remote}/main", f"{remote}/master", "origin/main", "origin/master"):
+        mb = git("merge-base", lsha, f"refs/remotes/{b}", cwd=top, check=False)
         if mb.returncode == 0 and git("cat-file", "-e", f"{mb.stdout.strip()}:{MANIFEST}", cwd=top, check=False).returncode == 0:
             return True
     return False
@@ -654,7 +656,7 @@ def cmd_hook(args):
     for branch, lsha, rsha in updates:
         if git("cat-file", "-e", f"{lsha}:{MANIFEST}", cwd=top, check=False).returncode != 0:
             if drops_manifest(top, remote, lsha):
-                refuse(branch, f"{lsha[:12]} drops {MANIFEST}, which its base on {remote} carries, so CI's parity step fails on it. Restore {MANIFEST}")
+                refuse(branch, f"{lsha[:12]} drops {MANIFEST}, which its base carries; while CI runs the gate's parity step it fails there. Restore {MANIFEST} (retiring the gate is a person's push, hook and all)")
             continue  # this commit has no CI gate
         tree = git("rev-parse", f"{lsha}^{{tree}}", cwd=top)
         rec = read_json(sd / "trees" / f"{tree}.json")
@@ -754,12 +756,13 @@ while read -r lsha rref; do
   [[ $rref == refs/heads/* && ! $lsha =~ ^0+$ ]] || continue
   if git cat-file -e "$lsha:{MANIFEST}" 2>/dev/null; then gated=$lsha; break; fi
   # A commit that drops {MANIFEST} from a base carrying it fails CI's parity step: gated too.
-  for b in main master; do
-    mb=$(git merge-base "$lsha" "refs/remotes/$1/$b" 2>/dev/null) && git cat-file -e "$mb:{MANIFEST}" 2>/dev/null && {{ gated=$lsha; break 2; }}
+  # The remote's main or master; origin's when the push names a URL or a remote without them.
+  for b in "$1/main" "$1/master" origin/main origin/master; do
+    mb=$(git merge-base "$lsha" "refs/remotes/$b" 2>/dev/null) && git cat-file -e "$mb:{MANIFEST}" 2>/dev/null && {{ gated=$lsha; break 2; }}
   done
 done < <(ci_gate_refs <<<"$refs")
 if [[ -n $gated ]]; then
-  [[ -r $gate ]] || {{ echo "refused: the CI gate $gate is gone, and $gated carries {MANIFEST}; run fleet ci-gate ensure" >&2; exit 1; }}
+  [[ -r $gate ]] || {{ echo "refused: the CI gate $gate is gone, and $gated is gated ({MANIFEST} in it or its base); run fleet ci-gate ensure" >&2; exit 1; }}
   # The commit bash found gated: python refuses unless it reads the same refs.
   printf '%s' "$refs" | CI_GATE_GATED=$gated python3 -I "$gate" hook "$@" || exit 1
 fi

@@ -1,5 +1,22 @@
 # IMPL: klepsydra main
 
+## Branch headless-guard-739h -> feat/ci-gate-739 (#739 PR1, the push gate), resumed 12-09
+- Resumed the 12-04 branch (never PR'd; its IMPL "PR1 landed" was wrong): merged main, the gate
+  mirrors CI's new steps (orchestrator hooks, trace, schedule, idle loops; idle-loops reads
+  `ci_gate.py changed`), scripts/idle/*.sh linted. docs/ci-gate.md.
+- 12-09: a check's pass is cached as soon as the tree is known unmoved, and ci-gate-shards.sh
+  records each shard passed on a tree, so a `make pre-push` stopped by a time limit resumes.
+- Review r1 (4 Should-fix) fixed: parity fails on two steps of one label; doctor follows push-
+  guard's RESOLVE; a commit dropping the manifest its base carries is gated (bash + python);
+  --no-cache reaches the shard runner. r2 clean (3 nits fixed: setup-step dups exempt, honest
+  refusal text, URL pushes read origin's base). Mutants for every new guard killed.
+- Next: verify pass; `make pre-push` stamp; push to feat/ci-gate-739; PR (Closes #739); merge;
+  in the main checkout `git pull --ff-only` + `fleet install` (rewrites the live hook, which
+  today points at the ci-gate-739 worktree's copy); live refusal/acceptance; baseline ci-stats.
+- Then PR2 (techne feat/phylax-hook-bypass-739) and PR3 (ci_watch repeat loop), fresh sessions.
+- Verify: `fleet heavy python3 -I fleet/test_ci_gate.py`; `python3 -I fleet/ci_gate.py parity`;
+  mutants: `python3 -I fleet/test_ci_gate.py --mutate` (about 30 min; run in batches).
+
 ## Landed 12-09: #817 the band's light from behind every figure (PR #818)
 - One `--rays-x` on `.card header` places the rays, the glow and the fade mask: 82 px seated,
   `--stand-w / 2 - --stand-out` on a full stand card (cast 100, Heph's hero 165); the fade

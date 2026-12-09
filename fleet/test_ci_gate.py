@@ -401,7 +401,12 @@ class Gate(unittest.TestCase):
         self.git("commit", "-qm", "no gate")
         p = self.push()
         self.assertNotEqual(p.returncode, 0)
-        self.assertIn("drops ci-gate.toml, which its base on origin carries", p.stderr)
+        self.assertIn("drops ci-gate.toml, which its base carries", p.stderr)
+        # A push to the remote's URL reads origin's base.
+        url = self.git("config", "--get", "remote.origin.url").strip()
+        p = sh("git", "push", url, "HEAD:feat", cwd=self.repo, env=self.env, check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("drops ci-gate.toml", p.stderr)
         self.git("update-ref", "-d", "refs/remotes/origin/main")
         p = self.push()
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -748,6 +753,11 @@ class Gate(unittest.TestCase):
         r = self.gate("parity", check=False)
         self.assertEqual(r.returncode, 1)
         self.assertIn("two steps labelled 'ci.yml/test/Unit tests'", r.stdout)
+
+    def test_parity_allows_two_setup_steps_of_one_label(self):
+        wf = WORKFLOW.replace("      - uses: actions/checkout@v4\n", "      - uses: actions/checkout@v4\n" * 2)
+        self.write(".github/workflows/ci.yml", wf)
+        self.assertIn("covers every CI step", self.gate("parity").stdout)
 
     def test_parity_fails_on_a_stale_entry_and_a_new_workflow(self):
         self.write(".github/workflows/ci.yml", WORKFLOW.replace("Docs lint", "Docs check"))
@@ -1395,6 +1405,8 @@ MUTANTS = [
     ("worktree gate", 'and in_linked_worktree(gate):', "and False:"),
     ("doctor guarded hooks", "        hooks = guarded_hooks(wt, hooks)", '        hooks = common_dir(wt) / "hooks"'),
     ("drops manifest", "            if drops_manifest(top, remote, lsha):", "            if False:"),
+    ("dup setup exempt", 'for key in dups if not (steps[key]', 'for key in dups if not (False and steps[key]'),
+    ("bash drops via origin", '"$1/master" origin/main origin/master; do', '"$1/master"; do'),
     ("parity duplicates", "                    dups.append(key)", "                    pass"),
     ("no-cache to checks", '        env["CI_GATE_NO_CACHE"] = "1"', "        pass"),
     ("bash drops manifest", 'git cat-file -e "$mb:{MANIFEST}" 2>/dev/null && {{', 'false && {{'),
