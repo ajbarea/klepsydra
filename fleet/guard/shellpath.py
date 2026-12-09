@@ -41,7 +41,9 @@ KEYWORDS = {
 # Wrapper options that take the next word as their value (env -u NAME).
 WRAPPER_VALUED = {"-u", "--unset", "-C", "--chdir", "-s", "--signal", "-k", "--kill-after", "-n", "--adjustment", "--with", "-p", "--python", "-f", "--format", "-o", "--output"}
 # Words that run the next word as the program (timeout 5 python3 ...).
-WRAPPERS = {"builtin", "flock", "sudo", "doas", "unbuffer", "xvfb-run", "timeout", "env", "nice", "ionice", "nohup", "setsid", "stdbuf", "command", "exec", "time", "chrt", "taskset", "uv", "uvx"}
+WRAPPERS = {"builtin", "flock", "sudo", "doas", "unbuffer", "xvfb-run", "timeout", "env", "nice", "ionice", "nohup", "setsid", "stdbuf", "command", "exec", "time", "chrt", "taskset", "uv", "uvx", "runuser", "setpriv", "nsenter"}
+# Options that take the next word as their value for one wrapper only (sudo -p PROMPT; uv -p VERSION).
+WRAPPER_OWN_VALUED = {"sudo": {"-p", "-g", "-C", "-D", "-h", "-r", "-t", "-U", "-u"}, "uv": {"-p"}, "uvx": {"-p"}}
 # Options that run a program in another folder, per program.
 CHDIR_OPTS = {
     "env": ("-C", "--chdir"), "make": ("-C", "--directory"), "uv": ("--directory", "--project"),
@@ -693,8 +695,8 @@ def effective_index(words, pi):
         exec_a = words[i] == "-a" and i > pi and base(words[i - 1]) == "exec"  # exec -a NAME X
         if base(words[i]) in WRAPPERS:
             last = base(words[i])
-        # (-p takes a value only for uv's --python: command -p and time -p are flags)
-        valued = words[i] in WRAPPER_VALUED and not (words[i] == "-p" and last not in ("uv", "uvx"))
+        # (-p takes a value only where a wrapper's own table says so: command -p and time -p are flags)
+        valued = (words[i] in WRAPPER_VALUED and words[i] != "-p") or words[i] in WRAPPER_OWN_VALUED.get(last, ())
         i += 2 if valued or exec_a else 1
         if flock:  # flock [OPTIONS] LOCKFILE COMMAND: skip to the lock file, past it
             while i < len(words) and words[i].startswith("-"):

@@ -60,7 +60,10 @@ builds at run time (`"$f"`, `*.md`, `$(git ls-files)`) or xargs's input may be a
 sed option, so it goes after a `--`: `sed -i 's/a/b/' -- "$f"`,
 `git ls-files | xargs sed -i 's/a/b/' --`. Where the guard cannot tell which program `xargs`
 or `find -exec` runs (a `"$X"` among its words), each `sed` word there is judged
-as one it runs. An extglob pattern (`@(a|b)`, `!(x)`, `+(x)`) is read as the
+as one it runs. An input `parallel` or a piped `xargs` hands over is data only
+when the program it goes to runs no word it is given (`parallel echo ::: ..`,
+`xargs rm`); handed to `eval`, a wrapper, `find -exec` or a shell, or left
+unquoted by `{}` first or `-I`, it is code. An extglob pattern (`@(a|b)`, `!(x)`, `+(x)`) is read as the
 glob it may stand for (`klep!(x)` as `klep*`); one holding a quote or a
 substitution, and a `$[...]` holding more than plain arithmetic, are refused:
 name the files, or use `$((...))`.

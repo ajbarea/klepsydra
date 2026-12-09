@@ -35,11 +35,18 @@
   code only for a shell reading stdin; -p takes a value only for uv; the fallback reader
   keeps built words, substitutions and redirects. Pre-existing left: #812 (strace, ltrace,
   unshare, busybox), #815 (sed y), eval of a value from a command's output (documented).
-- Next round: 27 (code-review medium + a fresh Opus reader; reports in .scratch808/).
+- Round 27 (code-review medium; its Opus reader died in the 12-09 shutdown): here-strings to any
+  runner (crontab past its schedule); sudo's own valued options (WRAPPER_OWN_VALUED); command
+  strings in a cluster (-iS..) or a getopt abbreviation (--comm=, env --s); flock/env scans stop
+  at their program; runuser/setpriv/nsenter are wrappers; eval reads joined plus each built word.
+  parallel/xargs inputs checked against real GNU parallel 20261122: data only when the command
+  is one simple command whose program runs no word it is given (RUNS_ARGS) and no -I/-i/--replace/
+  --rpl/uq/{} first (parallel_inputs_data); a pipe into any other parallel or xargs runner refused.
+- Next round: 28 (code-review medium + a fresh Opus reader; reports in .scratch808/).
 - Verify: `python3 -I fleet/guard/test_guard.py` (1903 cases), `python3 -I fleet/guard/test_sed.py
   2500 SEED`; mutants: .scratch808/genmut.py (local, untracked; run from fleet/guard with
   `python3 -I ../../.scratch808/genmut.py ../../.scratch808/mutants.txt`) writes the #808 block,
-  251 names run via GUARD_MUTANT_ONLY under `fleet heavy` (12-09 full run 789 mutants, survivors fixed;
+  316 names run via GUARD_MUTANT_ONLY under `fleet heavy` (12-09 full run 789 mutants, survivors fixed;
   differential seed 709 and superset clean).
   Round reports and the PR draft: .scratch808/review-r*-opus.md, pr-body.md.
 - Next: rounds until one comes back clean (code-review medium + fresh Opus); then the PR
