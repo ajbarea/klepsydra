@@ -79,11 +79,21 @@
   find_built_option() keeps sure off only for an expansion-led start point with a list after it
   ("$PWD", ./"$d", one "$d" stay allowed); only the first env -S is read (the rest stand in its
   later words: 16 behind xargs 17.6 s -> 0.05 s). Fuzz 2767: 0 holes.
-- Next round: 32 (code-review medium + a fresh Opus reader with bx_safe.py; reports in .scratch808/).
+- Round 32 code-review half (all 6 fixed): launches_runner() looks down every level (find -exec
+  env -S 'bash -s' <<< ..); any here-string or heredoc into an xargs/parallel that runs its input
+  is unread (xargs unquotes by its own rules); only bare $PWD/${PWD}/$HOME/${HOME} exempt a find
+  start point; ${PARALLEL=..}, ${PARALLEL:=..}, for PARALLEL in; -J/--profile only among
+  parallel's own options (parallel tar -cJf passes); the launcher budget resets per command.
+  Live case from Heph 12-09 (s/// replacement with ; and needs-you words) pinned as allowed.
+- 12-09 ~15:00 Personal at 92%: Heph moved further rounds to a RIT worker. Round 32's Opus
+  reader was stopped unfinished. PR opened with the open findings listed.
+- Next (RIT worker): round 32 again (a fresh Opus reader with scratchpad r28/bx_safe.py-style
+  sandbox, temp HOME; /code-review medium), fix, repeat until clean; then merge on green and
+  refresh the needs-you root-install line (docs/fleet-guard.md: #787 + every #808 change).
 - Verify: `python3 -I fleet/guard/test_guard.py` (1903 cases), `python3 -I fleet/guard/test_sed.py
   2500 SEED`; mutants: .scratch808/genmut.py (local, untracked; run from fleet/guard with
   `python3 -I ../../.scratch808/genmut.py ../../.scratch808/mutants.txt`) writes the #808 block,
-  392 names run via GUARD_MUTANT_ONLY under `fleet heavy` (12-09 full run 789 mutants, survivors fixed;
+  399 names run via GUARD_MUTANT_ONLY under `fleet heavy` (12-09 full run 789 mutants, survivors fixed;
   differential seed 709 and superset clean).
   Round reports and the PR draft: .scratch808/review-r*-opus.md, pr-body.md.
 - Next: rounds until one comes back clean (code-review medium + fresh Opus); then the PR

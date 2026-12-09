@@ -750,7 +750,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 ri = run_file_index(words, pi)  # (a here-string's word is no script file)
                 # (a shell given a script or -c reads its stdin as data; a runner reads it as code)
                 # (find -exec sh, env -S 'bash -s': a shell another launches reads the here-string and heredoc)
-                found = any(base(sub.words[effective_index(sub.words, k)]) in RUNNERS for sub, k in launched_segs(s, pi, effective_index(words, pi)))
+                found = launches_runner(s, pi)
                 reads_code = (ep in RUNNERS and not (ep in SHELLS and ((ri is not None and ri not in s.herestrings) or code))) or found
                 fed = {words[i] for i in s.herestrings if i < len(words) and not re.search(r"[$`]", words[i])} if reads_code else set()
                 if ep == "crontab":  # a table: the command after each line's schedule
@@ -849,7 +849,7 @@ def check_sed(s, k, ctx, env, end=None, fed=None, sure=False, strict=True):
         )
 
 
-def check_stdin_shell(s, pi, ctx, segs=(), env=None):
+def check_stdin_shell(s, pi, ctx, segs=(), env=None, nested=False):
     """A shell that reads its commands from a pipe, a here-string built at run
     time, /dev/stdin or a process substitution (printf .. | sh, base64 -d | sh,
     bash <(curl ..)): text the guard cannot read, so refused. A heredoc's body
@@ -862,18 +862,16 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
     # A program another launches (find -exec sh, xargs parallel, env -S 'bash -s')
     # reads the same stdin, here-string and heredoc: the same rules, over its words.
     subs = launched_segs(s, pi, ei)
-    ctx.launched = getattr(ctx, "launched", 0) + len(subs)  # (one budget for the whole command: find -exec find .. nests)
+    ctx.launched = (getattr(ctx, "launched", 0) if nested else 0) + len(subs)  # (one budget down a nest: find -exec find ..)
     if len(subs) > 16 or ctx.launched > 32:
         ctx.deny("malformed", "this nests more launchers than the guard reads (find -exec, xargs, env -S). Write the commands to a file in a worktree and run bash FILE.")
         return
     for sub, k in subs:
-        check_stdin_shell(sub, k, ctx, segs, env)
+        check_stdin_shell(sub, k, ctx, segs, env, nested=True)
     data = prog == "parallel" and parallel_inputs_data(words, ei)
     if prog == "parallel" and (
-        any(
-            "{=" in w or long_prefix(w, ("rpl", "parens", "plus", "profile")) or re.match(r"-[^-]*J", w)
-            for w in words[ei + 1 : next((k for k in range(ei + 1, len(words)) if words[k].startswith(":::")), len(words))]
-        )
+        any("{=" in w for w in words[ei + 1 : parallel_end(words, ei)])
+        or any(long_prefix(w, ("rpl", "parens", "plus", "profile")) or re.match(r"-[^-]*J", w) for w in words[ei + 1 : parallel_options_end(words, ei)])
         or parallel_env_set(ctx, segs)
     ):  # fmt: skip
         ctx.deny(
@@ -895,7 +893,8 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None):
             )
             return
     # (input text the guard cannot read: a pipe, or a here-string bash builds)
-    unread_input = s.sep in ("|", "|&") or (0 <= s.herestring < len(words) and bool(re.search(r"[$`]", words[s.herestring])))
+    # (xargs unquotes its input by its own rules: a literal here-string or heredoc is not read as it reads it)
+    unread_input = s.sep in ("|", "|&") or 0 <= s.herestring < len(words) or bool(s.bodies)
     argv = [w for j, w in enumerate(words) if j <= ei or j not in s.herestrings]  # (a here-string feeds stdin, no argument)
     if unread_input and ((prog == "parallel" and not data) or (prog == "xargs" and xargs_runs_input(argv, ei))):
         # printf .. | parallel eval, | xargs nice: the pipe's text is code
@@ -2718,7 +2717,9 @@ def parallel_env_set(ctx, segs):
     """Whether the command sets PARALLEL or PARALLEL_HOME, where GNU parallel
     reads default options (an assignment, +=, or a builtin's operand: export,
     read, printf -v, declare); a mention of the word sets nothing."""
-    if any(re.match(r"(\w+=)*PARALLEL(_HOME)?\+?=", w) for w in ctx.all_words):
+    if any(re.match(r"(\w+=)*PARALLEL(_HOME)?\+?=", w) or re.search(r"\$\{PARALLEL(_HOME)?:?=", w) for w in ctx.all_words):
+        return True  # (PARALLEL=.., +=, ${PARALLEL=..}, ${PARALLEL:=..})
+    if any(a in ("for", "select") and re.fullmatch(r"PARALLEL(_HOME)?", b) for a, b in zip(ctx.all_words, ctx.all_words[1:])):
         return True
     setters = {"export", "read", "printf", "declare", "typeset", "local", "readonly", "mapfile", "readarray", "getopts"}
     return any(program_index(sg.words) < len(sg.words) and base(sg.words[program_index(sg.words)]) in setters and any(re.fullmatch(r"(-\w*v)?PARALLEL(_HOME)?", w) for w in sg.words) for sg in segs)
@@ -2732,10 +2733,36 @@ def find_built_option(s, ei, k):
     words = s.words
     stop = next((j for j in range(ei + 1, k) if words[j][:1] in ("-", "(", "!")), k)
     for i in range(ei + 1, stop):
-        led = i in s.var_words and re.match(r"[$`]|" + re.escape(SUBST), words[i]) and not re.match(r"\$\{?(PWD|HOME)\b", words[i])
+        led = i in s.var_words and re.match(r"[$`]|" + re.escape(SUBST), words[i]) and not re.match(r"\$(PWD|HOME)(?!\w)|\$\{(PWD|HOME)\}", words[i])
         if led and (i + 1 < stop or i in s.split_words):
             return True
     return False
+
+
+def launches_runner(s, pi, depth=0):
+    """Whether a program the command at PI of S launches, at any depth (find
+    -exec env -S 'bash -s'), reads stdin as code: a here-string and heredoc
+    fed to S reach it."""
+    words = s.words
+    if depth > 4 or pi >= len(words):
+        return depth > 4
+    for sub, k in launched_segs(s, pi, effective_index(words, pi)):
+        if base(sub.words[effective_index(sub.words, k)]) in RUNNERS or launches_runner(sub, k, depth + 1):
+            return True
+    return False
+
+
+def parallel_end(words, ei):
+    """The index of the GNU parallel at EI's first ::: (or the end)."""
+    return next((k for k in range(ei + 1, len(words)) if words[k].startswith(":::")), len(words))
+
+
+def parallel_options_end(words, ei):
+    """Where the options of the GNU parallel at EI end: at its command word,
+    or at its first ::: where the guard cannot place one."""
+    end = parallel_end(words, ei)
+    pos = parallel_command(words, ei, end)
+    return min(pos) if len(pos) == 1 else end
 
 
 def launch_starts(words, ei):
