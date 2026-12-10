@@ -12,9 +12,13 @@
   refusal text, URL pushes read origin's base). Verify pass: the setup exemption let a run step
   sharing a setup step's label through; now a label is exempt only when all its steps are setup.
   Mutants for every new guard killed.
-- Next: verify pass; `make pre-push` stamp; push to feat/ci-gate-739; PR (Closes #739); merge;
-  in the main checkout `git pull --ff-only` + `fleet install` (rewrites the live hook, which
-  today points at the ci-gate-739 worktree's copy); live refusal/acceptance; baseline ci-stats.
+- Verify passes clean (the second after a setup-exemption fail-open fix). All 65 mutants killed.
+  The gate's own run caught a red CI would have hit (#291 check: `make test-guard
+  FLEET_HEAVY_HELD=1` on one line in ci.yml); fixed. Baseline 12-09 (7 d): klepsydra 47%
+  cancelled, 0.96 red/merged PR; techne 30%, 0.94. Re-measure 12-16 with `fleet ci-stats 7`.
+- Next: stamp (`fleet heavy env FLEET_HEAVY_HELD=1 make pre-push`, repeat: it resumes), push to
+  feat/ci-gate-739, PR (Closes #739), merge; main checkout `git pull --ff-only` + `fleet install`
+  (rewrites the live hook, which points at the ci-gate-739 worktree's copy); live refusal.
 - Then PR2 (techne feat/phylax-hook-bypass-739) and PR3 (ci_watch repeat loop), fresh sessions.
 - Verify: `fleet heavy python3 -I fleet/test_ci_gate.py`; `python3 -I fleet/ci_gate.py parity`;
   mutants: `python3 -I fleet/test_ci_gate.py --mutate` (about 30 min; run in batches).

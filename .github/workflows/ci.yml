@@ -298,7 +298,7 @@ jobs:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
         run: |
           if [[ -z $BASE ]]; then
-            make test-guard
+            make test-guard FLEET_HEAVY_HELD=1
           else
             python3 -I fleet/ci_gate.py changed "$BASE" HEAD > "$RUNNER_TEMP/changed"
             CI_GATE_CHANGED_FILE=$RUNNER_TEMP/changed bash scripts/ci-gate-guard.sh
