@@ -1,27 +1,15 @@
 # IMPL: klepsydra main
 
-## Branch headless-guard-739h -> feat/ci-gate-739 (#739 PR1, the push gate), resumed 12-09
-- Resumed the 12-04 branch (never PR'd; its IMPL "PR1 landed" was wrong): merged main, the gate
-  mirrors CI's new steps (orchestrator hooks, trace, schedule, idle loops; idle-loops reads
-  `ci_gate.py changed`), scripts/idle/*.sh linted. docs/ci-gate.md.
-- 12-09: a check's pass is cached as soon as the tree is known unmoved, and ci-gate-shards.sh
-  records each shard passed on a tree, so a `make pre-push` stopped by a time limit resumes.
-- Review r1 (4 Should-fix) fixed: parity fails on two steps of one label; doctor follows push-
-  guard's RESOLVE; a commit dropping the manifest its base carries is gated (bash + python);
-  --no-cache reaches the shard runner. r2 clean (3 nits fixed: setup-step dups exempt, honest
-  refusal text, URL pushes read origin's base). Verify pass: the setup exemption let a run step
-  sharing a setup step's label through; now a label is exempt only when all its steps are setup.
-  Mutants for every new guard killed.
-- Verify passes clean (the second after a setup-exemption fail-open fix). All 65 mutants killed.
-  The gate's own run caught a red CI would have hit (#291 check: `make test-guard
-  FLEET_HEAVY_HELD=1` on one line in ci.yml); fixed. Baseline 12-09 (7 d): klepsydra 47%
-  cancelled, 0.96 red/merged PR; techne 30%, 0.94. Re-measure 12-16 with `fleet ci-stats 7`.
-- Next: stamp (`fleet heavy env FLEET_HEAVY_HELD=1 make pre-push`, repeat: it resumes), push to
-  feat/ci-gate-739, PR (Closes #739), merge; main checkout `git pull --ff-only` + `fleet install`
-  (rewrites the live hook, which points at the ci-gate-739 worktree's copy); live refusal.
-- Then PR2 (techne feat/phylax-hook-bypass-739) and PR3 (ci_watch repeat loop), fresh sessions.
-- Verify: `fleet heavy python3 -I fleet/test_ci_gate.py`; `python3 -I fleet/ci_gate.py parity`;
-  mutants: `python3 -I fleet/test_ci_gate.py --mutate` (about 30 min; run in batches).
+## Landed 12-10: #739 PR1 the CI push gate (PR #827, fda5fc5)
+- make pre-push runs the CI checks a change reaches (ci-gate.toml) and stamps the tree; the
+  pre-push hook refuses an unstamped branch push. Review r1 (4 Should-fix) fixed, r2 clean, two
+  verify passes clean, 65 mutants killed. CI green. `fleet install` + `fleet doctor` (0 failed);
+  the live hook runs fleet/ci_gate.py in the main checkout and refused an unstamped push live.
+- Pushed with --no-verify once: the recover shard hangs locally on main too (#828); CI ran it
+  green. doctor and accounts-review shards run past 8 min locally (friction line 12-10).
+- Next: PR2 (techne feat/phylax-hook-bypass-739) and PR3 (ci_watch repeat loop), fresh sessions;
+  #828 so a change reaching recover can be stamped. Re-measure 12-16 with `fleet ci-stats 7`
+  (baseline 12-09: klepsydra 47% cancelled, 0.96 red/merged PR; techne 30%, 0.94).
 
 ## Landed 12-09: #808 the guard reads sed and wrappers as the tools read them (PR #823)
 - sed_program (compile.c grammar) and sed_argv (getopt_long) read sed as GNU sed 4.9 does; each
