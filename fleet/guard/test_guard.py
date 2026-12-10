@@ -2742,6 +2742,36 @@ def latency(folder, home, n=60):
 
 # Each mutant: (what it breaks, file, old text, new text). A mutant no case
 # turns red is a guard condition no test holds.
+# #808 mutant sweep (CI run 48408126831): the 9 survivors each get a case.
+# A sed under a launcher under another is judged by the outer launcher's rule
+# too: find's {} may be its script (find 1e -exec xargs sed -- {} runs the
+# found path 1e as sed's script), xargs's input lands past an unclosed -exec.
+REFUSED += [
+    ("find 1e -exec xargs sed -- {} \\;", "ajsoftworks/other", "malformed"),
+    ("find 1e -exec xargs nice \"$Y\" sed -- {} \\;", "ajsoftworks/other", "malformed"),  # a built word before the inner program
+    ("find 1e -exec xargs --frob sed -- {} \\;", "ajsoftworks/other", "malformed"),  # an inner xargs whose program the guard cannot place
+    ("xargs find . -exec sed -n p", "ajsoftworks/other", "malformed"),  # the input may close the -exec (f -i ;)
+    ("xargs find . -exec nice sed -n p", "ajsoftworks/other", "malformed"),
+    # An option where the program should stand is read as the common
+    # wrappers read it (-u NAME): the guard cannot place the program.
+    ("! -u X sed 1e f", "ajsoftworks/other", "malformed"),
+    ("find . -exec -u X sed 1e {} \\;", "ajsoftworks/other", "malformed"),
+    # bash 5.2 reads esac after ( as the case's end inside a $(..): the ) closes it.
+    ("$'\\x63laude' --resume x; echo $(case q in (esac) :;; esac)", "", "launch"),
+    ("function f@() { cd ~/ajsoftworks/klepsydra; }; f@; rm -rf src", "ajsoftworks/other", "protected"),
+    # coproc time { ..: time is the coproc's NAME, the group's first word its program
+    # (a dropped program_positions fallback used to catch this one too).
+    ("coproc time { cl?ude; }", "ajsoftworks/other", "launch"),
+    ("coproc time if s?d 1e f; then :; fi", "ajsoftworks/other", "malformed"),
+]
+ALLOWED += [
+    # bash -c -- CODE: the word after -- is the code, even one that starts
+    # with - (bash runs a program named -n here; the quoted text is $0).
+    ("bash -c -- -n 'sed 1e f'", "ajsoftworks/other"),
+    ("sh -c -- -- 'sed 1e f'", "ajsoftworks/other"),
+    ("find . -exec xargs sed -n p -- \\;; xargs find . -exec sed -n p -- {} +", "ajsoftworks/other"),
+]
+
 MUTANTS = [
     # #808: sed as GNU sed reads it.
     ('time -f after a pipe read as the keyword', 'shellpath.py', '            if words[i : i + 1] and words[i].startswith("-"):\n                # time -f', '            if False:\n                # time -f'),
@@ -2921,8 +2951,8 @@ MUTANTS = [
     ("a backslash in a pattern's quotes read", 'shellpath.py', '                if k < 0 or (c == \'"\' and re.search(r"\\$[({\\[]|[`\\\\]", s[j + 1 : k])):', '                if k < 0 or (c == \'"\' and re.search(r"\\$[({\\[]|[`]", s[j + 1 : k])):'),
     ('a substitution in a pattern read', 'shellpath.py', '            if c in "`\\n" or s.startswith(("$(", "${", "$[", "<(", ">(", "$\'", \'$"\'), j):', '            if c in "`\\n" or s.startswith(("$\'", \'$"\'), j):'),
     ("$'..' in a pattern read", 'shellpath.py', '            if c in "`\\n" or s.startswith(("$(", "${", "$[", "<(", ">(", "$\'", \'$"\'), j):', '            if c in "`\\n" or s.startswith(("$(", "${", "$[", "<(", ">("), j):'),
-    ("a function's f@() read as a pattern", 'shellpath.py', '                or (re.match(r"\\(\\s*\\)", s[i:]) and st["redir"] is None and names_function(st["seg"].words))  # f@() { ..; }: a function', '                or False  # f@() { ..; }: a function'),
-    ('f@( ) read as a pattern', 'shellpath.py', '                or (re.match(r"\\(\\s*\\)", s[i:]) and st["redir"] is None and names_function(st["seg"].words))  # f@() { ..; }: a function', '                or (re.match(r"\\(\\)", s[i:]) and st["redir"] is None and names_function(st["seg"].words))  # f@() { ..; }: a function'),
+    ("a function's f@() read as a pattern", 'shellpath.py', '                or (re.match(r"\\(\\s*\\)", s[i:]) and st["redir"] is None and command_position(st["seg"].words))  # f@() { ..; }: a function (after the function keyword, lead() reads the name either way)', '                or False  # f@() { ..; }: a function (after the function keyword, lead() reads the name either way)'),
+    ('f@( ) read as a pattern', 'shellpath.py', '                or (re.match(r"\\(\\s*\\)", s[i:]) and st["redir"] is None and command_position(st["seg"].words))  # f@() { ..; }: a function (after the function keyword, lead() reads the name either way)', '                or (re.match(r"\\(\\)", s[i:]) and st["redir"] is None and command_position(st["seg"].words))  # f@() { ..; }: a function (after the function keyword, lead() reads the name either way)'),
     ('needs-you: a -f or r edit under find unread', 'fleet_guard.py', '            if any(fr.inplace and (fr.files or fr.r) for _, fr in reads):', '            if False:'),
     ('needs-you: an r file under find read as judged', 'fleet_guard.py', '            if any(fr.inplace and (fr.files or fr.r) for _, fr in reads):', '            if any(fr.inplace and fr.files for _, fr in reads):'),
     ("needs-you: a find predicate's value read as a sed", 'fleet_guard.py', 'if base(s.words[k]) == "sed" and not (pg == "find" and s.words[k - 1] in FIND_VALUED)]', 'if base(s.words[k]) == "sed"]'),
@@ -2937,8 +2967,7 @@ MUTANTS = [
     ('!(..) after function NAME read as a pattern', 'shellpath.py', '        elif prev == "function" and i < len(words):\n            i += 1  # function NAME: never a program', '        elif False:\n            i += 1  # function NAME: never a program'),
     ('!(..) after coproc NAME read as a pattern', 'shellpath.py', '        elif prev == "coproc" and words[i + 1 : i + 2] and words[i] not in KEYWORDS and not ASSIGN.match(words[i]) and words[i + 1] in COMPOUND_OPEN:', '        elif False:'),
     ("coproc's program read as its name", 'shellpath.py', '        elif prev == "coproc" and words[i + 1 : i + 2] and words[i] not in KEYWORDS and not ASSIGN.match(words[i]) and words[i + 1] in COMPOUND_OPEN:', '        elif prev == "coproc" and words[i + 1 : i + 2] and words[i] not in KEYWORDS and not ASSIGN.match(words[i]):'),
-    ('f@() after function read as a pattern', 'shellpath.py', '    return command_position(words) or (words[-1:] == ["function"] and command_position(words[:-1]))', '    return command_position(words)'),
-    ('f@() after a keyword read as a pattern', 'shellpath.py', '    return command_position(words) or (words[-1:] == ["function"] and command_position(words[:-1]))', '    return not words or (words[-1:] == ["function"] and command_position(words[:-1]))'),
+    ('f@() after a keyword read as a pattern', 'shellpath.py', 'st["redir"] is None and command_position(st["seg"].words))  # f@() { ..; }: a function (after the function keyword, lead() reads the name either way)', 'st["redir"] is None and not st["seg"].words)  # f@() { ..; }: a function (after the function keyword, lead() reads the name either way)'),
     ('needs-you: //proc read', 'fleet_guard.py', 'DEVICE_PATH = re.compile(r"/+(dev|proc)/")', 'DEVICE_PATH = re.compile(r"/(dev|proc)/")'),
     ('xargs: -n +1 drops -I', 'fleet_guard.py', '    return bool(m) and int(m.group(1)) != 1', '    return not re.fullmatch(r"0*1", val)'),
     ('xargs: an unknown -n drops -I', 'fleet_guard.py', '    return bool(m) and int(m.group(1)) != 1', '    return not m or int(m.group(1)) != 1'),
@@ -2962,7 +2991,6 @@ MUTANTS = [
     ('a case after keywords opens no patterns', 'shellpath.py', '    return h is not None and words[h] == "case" and len(words) == h + 2', '    return words[:1] == ["case"] and len(words) == 2'),
     ('body markers read in a for list', 'shellpath.py', '        for k, x in enumerate(w[: pi if head is None else head]):', '        for k, x in enumerate(w[:pi]):'),
     ("a pattern program's case kept", 'fleet_guard.py', '        pats = [BRACKET.sub("?", w).lower() for w in pats] if len(pats) * len(words[i]) <= 1 << 12 else ["*"]  # (nocaseglob: CL?UDE)', '        pats = [BRACKET.sub("?", w) for w in pats] if len(pats) * len(words[i]) <= 1 << 12 else ["*"]  # (nocaseglob: CL?UDE)'),
-    ('a pattern behind command -p unread', 'fleet_guard.py', '    out = {pi, ei, loose}\n', '    out = {pi, ei}\n'),
     ("find's {} in a backup suffix judged", 'fleet_guard.py', 'or (prog == "find" and "{}" in x) for x in r.suffixes)', 'for x in r.suffixes)'),
     ('-f /dev/null read as stdin', 'fleet_guard.py', 'for y in paths if y != "/dev/null")', 'for y in paths)'),
     ('a keyword after an assignment read as a keyword', 'shellpath.py', '        elif assigned:\n            break  # X=1 case ..: after an assignment a reserved word is a command name', '        elif False:\n            break  # X=1 case ..: after an assignment a reserved word is a command name'),
@@ -2994,8 +3022,8 @@ MUTANTS = [
     ('a quoted case word keeps a case shut', 'shellpath.py', '                            and not any(k < len(sg.words) - 1 for k in sg.quoted_words)', '                            and not sg.quoted_words'),
     ('quoted words unmarked', 'shellpath.py', '                    if st["quoted"]:\n                        st["seg"].quoted_words.add(len(st["seg"].words))', '                    if False:\n                        st["seg"].quoted_words.add(len(st["seg"].words))'),
     ('a time after a pipe opens a case', 'shellpath.py', '                            and not (sg.sep in ("|", "|&") and sg.words[:1] == ["time"])', '                            and True'),
-    ('esac) read as a pattern', 'shellpath.py', '                "".join(st["word"]) == "esac" and not st["quoted"] and not st["seg"].words and st["seg"].sep not in ("|", "(")', '                False'),
-    ('an esac) pattern after | read as the end', 'shellpath.py', '"".join(st["word"]) == "esac" and not st["quoted"] and not st["seg"].words and st["seg"].sep not in ("|", "(")', '"".join(st["word"]) == "esac" and not st["quoted"] and not st["seg"].words'),
+    ('esac) read as a pattern', 'shellpath.py', '                "".join(st["word"]) == "esac" and not st["quoted"] and not st["seg"].words\n', '                False\n'),
+    ('esac) after ( read as a pattern in a $(..)', 'shellpath.py', '"".join(st["word"]) == "esac" and not st["quoted"] and not st["seg"].words\n', '"".join(st["word"]) == "esac" and not st["quoted"] and not st["seg"].words and st["seg"].sep != "("\n'),
     ('fallback words unmarked as globs', 'fleet_guard.py', '                if re.search(r"[*?[{]", w):\n                    sg.glob_words.add(k)', '                if False:\n                    sg.glob_words.add(k)'),
     ("a shell's -c read past its other flags", 'fleet_guard.py', '        while k >= max(pi, i - 16) and not shellish(words[k]) and (words[k][:1] in ("-", "+") or (k > pi and words[k - 1][:1] in ("-", "+"))):', '        while False:'),
     ("a shell's + options read as words", 'fleet_guard.py', '        while k >= max(pi, i - 16) and not shellish(words[k]) and (words[k][:1] in ("-", "+") or (k > pi and words[k - 1][:1] in ("-", "+"))):', '        while k >= max(pi, i - 16) and not shellish(words[k]) and (words[k].startswith("-") or (k > pi and words[k - 1].startswith("-"))):'),
@@ -3061,7 +3089,7 @@ MUTANTS = [
     ('a nested find -exec unread', 'fleet_guard.py', '    return [k + 1 for k in range(ei + 1, len(words) - 1) if words[k] in FIND_EXEC]', '    return []'),
     ('nested wrappers not seen through', 'fleet_guard.py', '    out = [None if k is None else effective_index(words, k) for k in launch_starts(words, ei)]', '    out = list(launch_starts(words, ei))'),
     ('a built word before a nested program unseen', 'fleet_guard.py', '            last = max([k for k in nested if k is not None], default=eff)  # (through the inner program)', '            last = eff'),
-    ("xargs's rule dropped under find", 'fleet_guard.py', '            fed = ("xargs", None) if "xargs" in (prog, inner) and inner in ("xargs", "find") else (prog, token)', '            fed = (prog, token)'),
+    ("a nested sed judged by the inner launcher's rule alone", 'fleet_guard.py', 'check_sed(s, k, ctx, env, stop, fed=(prog, token))', 'check_sed(s, k, ctx, env, stop, fed=("xargs", None) if inner == "xargs" else (prog, token))'),
     ("a nested launcher's sed unjudged", 'fleet_guard.py', '            ks = range(k0, stop) if loose else nested or (wrapped_seds(words, k0, eff, stop) if wrapper else ())', '            ks = range(k0, stop) if loose else (wrapped_seds(words, k0, eff, stop) if wrapper else ())'),
     ('the fast path skips a quoted sed before a redirect', 'fleet-guard.sh', "  sede='(^|[^A-Za-z0-9_]|[[:space:]]-[A-Za-z]+)sed([^A-Za-z0-9_].*)?'$sedx", "  sede='(^|[^A-Za-z0-9_]|[[:space:]]-[A-Za-z]+)sed([[:space:]].*)?'$sedx"),
     ('the fast path skips sed before a redirect', 'fleet-guard.sh', "sed([^A-Za-z0-9_|;&][^|;&]*)?'$sedx", "sed([[:space:]][^|;&]*)?'$sedx"),
@@ -3208,7 +3236,7 @@ MUTANTS = [
     ('spawn mention strings unread', 'fleet_guard.py', '    if SPAWN_MENTION.search(bare_code) and not spawn_args(text):', '    if False:'),
     ('pipe-fed interpreter allowed', 'fleet_guard.py', '    if CODE.match(prog) and s.sep in ("|", "|&"):', '    if False:'),
     ('process-subst redirect allowed', 'fleet_guard.py', '        re.search(r"(^|[\\s;&|(])" + stdin_progs + r"(\\s+[^|;&\\n<]*)?\\s*<\\s*<\\(", cmd)', '        False'),
-    ('rbash not a shell', 'fleet_guard.py', '"ksh", "rbash", "source", ".") or any(', '"ksh", "source", ".") or any('),
+    ('rbash not a shell', 'fleet_guard.py', '"ksh", "rbash", "source", ".") and not shellish(', '"ksh", "source", ".") and not shellish('),
     ('herestring without script allowed', 'fleet_guard.py', '    built = (s.herestring == ri or script is None) and', '    built = (s.herestring == ri) and'),
     ('script path by subst unread', 'fleet_guard.py', '    unread = script is not None and bool(re.match(r"/dev/(stdin|fd/)|/proc/self/fd/", script))', '    unread = script is not None and (SUBST in script or bool(re.match(r"/dev/(stdin|fd/)|/proc/self/fd/", script)))'),
     ('str replace counts as write', 'fleet_guard.py', '        calls.discard("replace")', '        pass'),
@@ -3344,7 +3372,7 @@ MUTANTS = [
     ("own protected word allowed", "fleet_guard.py", "    if own:\n        return deny_protected", "    if False:\n        return deny_protected"),
     ("computed writes allowed", "fleet_guard.py", "    if names and computed:", "    if False:"),
     ("a shell reading its input trusted", "fleet_guard.py", "        p in RUNNERS and p != \"eval\" and \"-c\" not in rest and", "        False and"),
-    ('wrapper option values read as the program', 'shellpath.py', '        i += 2 if valued or exec_a else 1', '        i += 2 if exec_a else 1'),
+    ('wrapper option values read as the program', 'shellpath.py', '            return 1 if w[j + 1 :] else 2', '            return 1'),
     ("a wrapped script counts as written", "fleet_guard.py", "    pi = effective_index(words, pi)\n    if pi >= len(words) or not re.fullmatch", "    if pi >= len(words) or not re.fullmatch"),
     ("a state-folder copy not protected by its place", "fleet_guard.py", "    if os.path.dirname(p) == ctx.state and os.path.exists(", "    if False and os.path.exists("),
     ("~/.local/bin/fleet not protected by its place", "fleet_guard.py", '    if p == os.path.join(ctx.home, ".local", "bin", "fleet"):\n        return True', '    if False:\n        return True'),
@@ -3442,7 +3470,7 @@ MUTANTS = [
     ('arithmetic read as a command', 'shellpath.py', '            elif c == "$" and s.startswith("$((", i) and self.arith_end(i + 3) is not None:', '            elif False:'),
     ("arithmetic's substitutions not read", 'shellpath.py', '        self.expansions(self.s[i + 3 : j], here())', '        pass'),
     ("app-data variables read as the checkout", "fleet_guard.py", '            temp = var and (var.group(1) in APART_VARS or ctx.filled.get(var.group(1), [""])[:1] == ["mktemp"])', "            temp = False"),
-    ("flock's lock file read as the program", 'shellpath.py', '        if flock:  # flock [OPTIONS] LOCKFILE COMMAND: skip to the lock file, past it', '        if False:'),
+    ("flock's lock file read as the program", 'shellpath.py', '    "flock": ("wE", ("timeout", "wait", "conflict-exit-code"), 1),', '    "flock": ("wE", ("timeout", "wait", "conflict-exit-code"), 0),'),
     ('functions the command defines refused', 'fleet_guard.py', '    ctx.functions |= defined_functions(lx.segs)', '    ctx.functions |= set()'),
     ("code's strings read outside a process start", "fleet_guard.py", "    for args in spawn_args(text):", "    for args in [text] if SPAWN.search(text) else []:"),
     ("node --test FILE not a script", "fleet_guard.py", '    while base(words[pi]) == "node" and f < len(words)', '    while False and f < len(words)'),
@@ -3726,8 +3754,11 @@ def mutate(home):
         text = (HERE / fname).read_text()
         n = text.count(old)
         if n != 1:
-            survived.append(f"{what}: its text is in {fname} {n} times, not once")
-            where[survived[-1]] = (fname, 1)
+            survived.append(f"{what}: its text is in {fname} {n} times, not once (anchor looked for in fleet/guard/{fname})")
+            # (a stale anchor has no line in FNAME: point at the mutant's own row)
+            mine = Path(__file__).read_text()
+            row = next((mine[:j].count("\n") + 1 for j in (mine.find(f"({q}{what}{q}, ") for q in ("'", '"')) if j >= 0), 1)
+            where[survived[-1]] = ("test_guard.py", row)
         else:
             where[what] = (fname, text[: text.index(old)].count("\n") + 1)
             if not texts_only:
@@ -3739,11 +3770,16 @@ def mutate(home):
                 killed += dead
                 if not dead:
                     survived.append(what)
-    for s in survived:
+    # GitHub keeps 10 error annotations per step: past 9 survivors, the tenth
+    # names the rest, each with its file:line.
+    for n, s in enumerate(survived):
         print(f"  SURVIVED {s}")
-        if os.environ.get("GITHUB_ACTIONS"):
-            fname, line = where[s]
+        fname, line = where[s]
+        if os.environ.get("GITHUB_ACTIONS") and (n < 9 or len(survived) == 10):
             print(f"::error file=fleet/guard/{fname},line={line}::guard mutant survived: {s}")
+    if os.environ.get("GITHUB_ACTIONS") and len(survived) > 10:
+        rest = "; ".join(f"{s} (fleet/guard/{where[s][0]}:{where[s][1]})" for s in survived[9:])
+        print(f"::error file=fleet/guard/test_guard.py::{len(survived) - 9} more guard mutants survived: {rest}")
     if texts_only:
         print(f"{len(picked) - len(survived)} mutant texts current")
     else:

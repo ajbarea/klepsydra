@@ -926,19 +926,20 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None, nested=False):
             stop = find_exec_end(words, k0) if prog == "find" else len(words)
             eff = effective_index(words[:stop], k0)
             # Another launcher (find -exec xargs sed, xargs find -exec sed): the
-            # sed it runs, with xargs's rule (-- first) where either appends input.
+            # sed it runs, judged here by this launcher's rule (find's {} as a
+            # script, xargs's appended input) and by the inner one's in its own
+            # pass (launched_segs): find 1e -exec xargs sed -- {} runs 1e.
             inner = base(words[eff]) if eff < stop else ""
             nested = launched(words[:stop], eff) if inner in ("xargs", "find") else []
             last = max([k for k in nested if k is not None], default=eff)  # (through the inner program)
             loose = (prog == "xargs" and runs is None) or inner == "parallel" or None in nested or any(
                 i in s.var_words or i in s.glob_words for i in range(k0, min(last + 1, stop))
             )  # fmt: skip
-            fed = ("xargs", None) if "xargs" in (prog, inner) and inner in ("xargs", "find") else (prog, token)
             wrapper = any(base(words[i]) in shellpath.WRAPPERS for i in range(k0, min(eff + 1, stop)))
             ks = range(k0, stop) if loose else nested or (wrapped_seds(words, k0, eff, stop) if wrapper else ())
             for k in ks:
                 if base(words[k]) == "sed" and k not in judged:
-                    check_sed(s, k, ctx, env, stop, fed=fed)
+                    check_sed(s, k, ctx, env, stop, fed=(prog, token))
     if prog == "sed" and base(words[pi]) == "command" and words[pi + 1 : pi + 2] in (["-v"], ["-V"]):
         return  # command -v sed: it names sed, runs nothing
     if prog == "sed":
@@ -1692,13 +1693,11 @@ def parallel_command(words, ei, stop):
 
 def program_positions(words, pi, ei, stop=None):
     """The word indexes where a segment's program may stand: its own (PI, EI),
-    past every wrapper option read as a flag (command -p X), what xargs and
-    parallel run (find -exec's command is read as its own)."""
+    what xargs and parallel run (find -exec's command is read as its own).
+    Each wrapper's options are read as its getopt reads them (effective_index:
+    command -p X is X)."""
     stop = len(words) if stop is None else stop
-    loose = pi
-    while loose < stop - 1 and (base(words[loose]) in shellpath.WRAPPERS or words[loose].startswith("-")):
-        loose += 1  # every option read as a flag (command -p X: -p taken as valued)
-    out = {pi, ei, loose}
+    out = {pi, ei}
     prog = base(words[ei]) if ei < stop else ""
     if prog == "xargs":
         runs, _ = xargs_program(words, ei)

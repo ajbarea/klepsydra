@@ -306,7 +306,7 @@ class Lexer:
                 i += len(op)
             elif c == "(" and st["has"] and st["word"][-1:] in (["?"], ["*"], ["+"], ["@"], ["!"]) and not (
                 (st["word"] == ["!"] and command_position(st["seg"].words))
-                or (re.match(r"\(\s*\)", s[i:]) and st["redir"] is None and names_function(st["seg"].words))  # f@() { ..; }: a function
+                or (re.match(r"\(\s*\)", s[i:]) and st["redir"] is None and command_position(st["seg"].words))  # f@() { ..; }: a function (after the function keyword, lead() reads the name either way)
             ):  # fmt: skip
                 # x@(a|b): an extglob pattern (without extglob, a syntax
                 # error), read as the glob * it may stand for (klep!(x) as
@@ -330,8 +330,8 @@ class Lexer:
                 endseg("(")
                 i += 1
             elif c == ")" and st.get("case") == "pattern" and not (
-                "".join(st["word"]) == "esac" and not st["quoted"] and not st["seg"].words and st["seg"].sep not in ("|", "(")
-            ):  # (esac) after ;; closes the case: the ) is the $(..)'s or ( )'s
+                "".join(st["word"]) == "esac" and not st["quoted"] and not st["seg"].words
+            ):  # (esac) after ;; or ( closes the case: the ) is the $(..)'s or ( )'s (bash 5.2: $(case q in (esac) x;; esac) runs no x)
                 st["seg"].pattern = True  # a case pattern, not a command
                 st["case"] = "body"
                 endseg(")")
@@ -613,12 +613,6 @@ def command_position(words):
     i = program_index(words)
     closed = words[i : i + 1] == ["[["] and words[-2:-1] == ["]]"]  # while [[ 1 ]] do
     return words[-1] in NEGATE_AFTER and (i == len(words) or closed)
-
-
-def names_function(words):
-    """Whether a NAME() next in a segment of WORDS defines a function: where a
-    command may stand, or right after such a function keyword."""
-    return command_position(words) or (words[-1:] == ["function"] and command_position(words[:-1]))
 
 
 def lead(words):

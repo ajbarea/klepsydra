@@ -203,3 +203,17 @@
 - `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py idle_loop idle_loop_beside waves_move_again_once_shown`
 - `make test-cap`, `make test-fleet`, `make shellcheck`
 - Full wall suite: 13 known failures on main (empty-state launch notes, stale focus); phone suite 5 (#490, #266, #578)
+
+## Mutant sweep after round 33 (CI run 48408126831: 921 of 933 killed)
+
+- Done: all 12 fixed. Stale anchors re-pointed (rbash in the shell tuple, option_width's valued
+  short letter, flock's one operand). A sed under a launcher under another is now also judged by
+  the outer launcher's rule (`find 1e -exec xargs sed -- {}` ran the found path 1e as a script);
+  cases kill the nested-launcher mutants. bash -c -- CODE, an option before any wrapper, coproc
+  time { got cases. Dead code removed with its mutant: program_positions' loose fallback (tables
+  now read command -p exactly) and names_function's function arm (lead() reads the name either
+  way). esac) after ( inside a $(..) closes the case as bash 5.2 reads it. test_all mutate output:
+  a stale anchor points at its own MUTANTS row, past 9 survivors the tenth annotation names the rest.
+- Verify: local test-guard in parts: cases 2091/0, differential 5 seeds 0 let through, paths 0,
+  sed 3 seeds 0, mutants 931 of 931 killed, superset 0 let through.
+- Next: an independent Opus review round of the diff since b0213dc, CI green, then squash-merge.
