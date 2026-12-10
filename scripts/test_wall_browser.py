@@ -1097,6 +1097,71 @@ def hero_takes_the_room(wall):
         page.close()
 
 
+def split_fixture(heph="working"):
+    """AJ's split-screen wall (#821): Aletheia stopped on a rate limit with 14 calls
+    blocked, Hephaestus `heph` (working, or done as a slim card) and Elpis done."""
+    demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    by = {s["voice"]: dict(s) for s in demo["sessions"]}
+    aletheia, hephaestus, elpis = by["af_nova"], by["am_michael"], by["af_alloy"]
+    aletheia.update(status="error", reason="rate limit", name="Phylax gh target guard PR 304",
+                    error="You've hit your 5-hour limit · resets 4am (America/New_York)",
+                    ledger={**aletheia["ledger"], "guardrail_rejects": 14})
+    hephaestus.update(status=heph, reason=None, name="Heph orchestrator handoff",
+                      reply={"text": "klepsydra's main branch CI went red, but it looks like a test that flakes under load.", "at": demo["at"] - 150})
+    elpis.update(name="Qwen3-14B KV-cache smoke and Llama port", ledger={**elpis["ledger"], "guardrail_rejects": 2},
+                 reply={"text": "The Qwen3-14B full run is still going and should finish around 4am.", "at": demo["at"] - 100})
+    return json.dumps({**demo, "sessions": [aletheia, hephaestus, elpis]})
+
+
+# Per comfortable card: the gap between its last text and its footer, the flex gap it should be,
+# what is left below its footer past its padding, and whether its min-height (the figure) sets
+# its height. For a cast stand (#821): its text rows
+# beside the figure and those below its foot, where each starts, and the space left between the
+# figure (or the rows beside it) and the first row below it.
+UNDER_FIGURES = """() => [...document.querySelectorAll('#wall > .card')].map((c) => {
+  const r = c.getBoundingClientRect(), cs = getComputedStyle(c), foot = c.querySelector('.actions').getBoundingClientRect();
+  const text = [...c.querySelectorAll('.where, .also, .crew-line, .ask, .said, .ledger-line, .wrapup')]
+    .filter((e) => e.getClientRects().length && getComputedStyle(e).position === 'static').map((e) => e.getBoundingClientRect());
+  const art = [...c.querySelectorAll('video.loop, .figure')].find((e) => getComputedStyle(e).display !== 'none').getBoundingClientRect();
+  const stand = c.matches('.has-stand:not(.tone-done, .dim)'), hero = stand && art.width > 300;
+  const got = { name: c.querySelector('header .name').textContent.trim(), stand, hero,
+    gap: Math.round(foot.top - Math.max(...text.map((t) => t.bottom))), rows: parseFloat(cs.rowGap || '0') || parseFloat(getComputedStyle(c.querySelector('.actions')).marginTop),
+    byFigure: r.height <= parseFloat(cs.minHeight) + 1, under: Math.round(r.bottom - art.bottom),
+    tail: Math.round(r.bottom - foot.bottom - parseFloat(cs.paddingBottom) - parseFloat(cs.borderBottomWidth)) };
+  if (!stand || hero) return got;
+  const beside = text.filter((t) => t.top < art.bottom - 1), below = [...text.filter((t) => t.top >= art.bottom - 1), foot];
+  return { ...got, edge: Math.round(foot.left - r.left), artRight: Math.round(art.right - r.left),
+    besideFrom: beside.map((t) => Math.round(t.left - r.left)), belowFrom: below.map((t) => Math.round(t.left - r.left)),
+    empty: Math.round(Math.min(...below.map((t) => t.top)) - Math.max(art.bottom, ...beside.map((t) => t.bottom))) };
+})"""
+
+
+def figure_stands_on_its_card(wall):
+    """#821 (AJ, 12-10): no card on the comfortable wall runs empty below its
+    content. In AJ's split screen (944 and 960 px) and at 1280 and 1920, every
+    card is as tall as its own content, none stretched to a taller row-mate (a
+    slim done card beside a stand stays slim), unless its figure sets its
+    height and fills it (the 1920 hero). A cast figure's card text wraps it:
+    the rows beside it start past it, every row below its foot and the footer
+    take the card's width, and only a row's gap separates the figure (or the
+    rows beside it) from the first row below. Eight cards all asking (the
+    tallest) hold the same."""
+    runs = [(w, 1000, 3, split_fixture()) for w in (944, 960, 1280, 1920)]
+    runs += [(1920, 1000, 3, split_fixture("done")), (1920, 1000, 8, busy(8))]
+    for width, height, cards, body in runs:
+        page = wall.open(width, height, cards, body)
+        pick(page, ".density label:has([value=comfortable])")
+        page.wait_for_timeout(SETTLE_MS)
+        for got in page.evaluate(UNDER_FIGURES):
+            ok = got["tail"] <= 1 and (got["gap"] <= got["rows"] + 1 or (got["byFigure"] and got["under"] <= 4))
+            wrapped = got["stand"] and not got["hero"]
+            if wrapped:  # its footer sits a row's gap under its text, or on the figure's foot
+                ok = (got["tail"] <= 1 and all(x >= got["artRight"] for x in got["besideFrom"]) and all(x == got["edge"] for x in got["belowFrom"])
+                      and 0 <= got["empty"] <= got["rows"] + 1)
+            wall.check(ok, f"{got['name']} at {width}x{height} ({cards} cards): as tall as its content{', its text wrapping the figure' if wrapped else ''}", got)
+        page.close()
+
+
 HERO_CHANGES = """() => { const w = document.getElementById('wall'); window.__heroes = [];
   new MutationObserver(() => { const now = `${w.dataset.density}/${w.dataset.hero}`; if (window.__heroes.at(-1) !== now) window.__heroes.push(now); })
     .observe(w, { attributes: true, attributeFilter: ['data-density', 'data-hero'] }); }"""
@@ -6630,6 +6695,7 @@ def main() -> int:
             hero_arrives_scaled,
             portrait_outlives_card,
             hero_takes_the_room,
+            figure_stands_on_its_card,
             band_clear,
             comfortable_fits,
             arrival_once,

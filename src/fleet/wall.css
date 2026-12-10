@@ -757,9 +757,9 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 .wall[data-hero="tall"]:not([data-density="compact"]) > :is(.card.has-loop.has-stand:not(.tone-done, .dim), .lane-head:has(+ .card.has-loop.has-stand:not(.tone-done, .dim))) { --stand-w: 350px; }
 @container wall (min-width: 856px) {
   .wall[data-hero="tall"]:not([data-density="compact"]) > .card.has-loop.has-stand:not(.tone-done, .dim) { grid-column: span 2; }
-  /* The hero's card is taller than its row: every card keeps its own height, none stretched empty. */
-  .wall[data-hero="tall"]:not([data-density="compact"]):has(> .card.has-loop.has-stand:not(.tone-done, .dim)) > .card { align-self: start; }
 }
+/* Every card keeps its own height, none stretched empty to a taller row-mate (#821). */
+.wall:not([data-density="compact"]) > .card { align-self: start; }
 /* One column: the card is the wall's width, and the figure leaves its text 200 px of it. */
 @container wall (max-width: 855.98px) {
   .wall:not([data-density="compact"]) > * { --stand-w: min(220px, 100cqi - 200px); }
@@ -793,6 +793,22 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 }
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .marks:not(:empty) { height: 15px; } /* the epithet's line: the nameplate keeps its height */
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .marks svg { width: 15px; height: 9px; flex: none; }
+/* A cast figure is shorter than its card's text (#821): the text wraps it, as print wraps a
+   figure. A float as tall as its foot below the band holds the text's column beside it; each row
+   that starts past the foot takes the card's width, and the footer always does, its rule under
+   the figure, so no empty column is left below it. Block flow, so the flex gaps become margins.
+   The tall hero fills its card and keeps the column. */
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop) { display: flow-root; padding-left: var(--space-8); }
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop) header { margin-left: calc(-1 * var(--space-8)); }
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop) .meta::before {
+  content: "";
+  float: left;
+  width: calc(var(--text-from) - var(--space-8));
+  height: calc(var(--stand-h) - var(--stand-over) - var(--band-h));
+}
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop) :is(.where, .ask, .said, .ledger-line, .wrapup, .actions) { margin-top: var(--card-rows); }
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop) :is(.also, .crew-line) { margin-top: calc(var(--card-rows) - 4px); }
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop) .actions { clear: left; }
 /* The pill keeps to the text's column, its label giving way first: it never reaches the figure. */
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .pill { max-width: calc(100% - var(--text-from) - var(--space-6)); }
 .wall:not([data-density="compact"]) .card.has-stand.has-menu:not(.tone-done, .dim) .pill { max-width: calc(100% - var(--text-from) - var(--space-3) - 24px - var(--space-2)); }
