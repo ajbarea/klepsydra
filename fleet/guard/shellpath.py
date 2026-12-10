@@ -38,10 +38,63 @@ KEYWORDS = {
     "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "in", "case",
     "esac", "function", "select", "time", "!", "{", "}", "]]", "coproc",
 }  # fmt: skip
-# Wrapper options that take the next word as their value (env -u NAME).
-WRAPPER_VALUED = {"-u", "--unset", "-C", "--chdir", "-s", "--signal", "-k", "--kill-after", "-n", "--adjustment", "--with", "-p", "--python", "-f", "--format", "-o", "--output"}
 # Words that run the next word as the program (timeout 5 python3 ...).
-WRAPPERS = {"builtin", "flock", "sudo", "doas", "unbuffer", "xvfb-run", "timeout", "env", "nice", "ionice", "nohup", "setsid", "stdbuf", "command", "exec", "time", "chrt", "taskset", "uv", "uvx"}
+WRAPPERS = {"builtin", "flock", "sudo", "doas", "unbuffer", "xvfb-run", "timeout", "env", "nice", "ionice", "nohup", "setsid", "stdbuf", "command", "exec", "time", "chrt", "taskset", "uv", "uvx", "runuser", "setpriv", "nsenter"}
+# Each wrapper's options as its getopt reads them (from its --help): the short
+# letters that take a value, the long names that do, and the operands before
+# its program (flock LOCK, timeout DURATION, taskset MASK, chrt PRIORITY).
+# A command-string option (env -S, flock -c, runuser -c) is read by the
+# fleet guard's shell_code, so it stands here as a flag.
+WRAPPER_GETOPT = {
+    "env": ("uC", ("unset", "chdir"), 0),
+    "flock": ("wE", ("timeout", "wait", "conflict-exit-code"), 1),
+    "timeout": ("ks", ("kill-after", "signal"), 1),
+    "nice": ("n", ("adjustment",), 0),
+    "ionice": ("cnpPu", ("class", "classdata", "pid", "pgid", "uid"), 0),
+    "stdbuf": ("ioe", ("input", "output", "error"), 0),
+    "chrt": ("TPD", ("sched-runtime", "sched-period", "sched-deadline"), 1),
+    "taskset": ("", (), 1),
+    "setpriv": ("", ("ambient-caps", "inh-caps", "bounding-set", "ruid", "euid", "rgid", "egid", "reuid", "regid", "groups", "securebits", "pdeathsig", "selinux-label", "apparmor-profile"), 0),
+    "nsenter": ("tW", ("target", "wdns"), 0),
+    "runuser": ("uwgGs", ("user", "whitelist-environment", "group", "supp-group", "shell"), 0),
+    "sudo": ("pgCDhrRtUuT", ("prompt", "group", "close-from", "chdir", "chroot", "host", "role", "type", "other-user", "user", "command-timeout"), 0),
+    "doas": ("uC", (), 0),
+    "xvfb-run": ("efnpsw", ("error-file", "auth-file", "server-num", "xauth-protocol", "server-args", "wait"), 0),
+    "uv": ("wifPCp", ("allow-insecure-host", "cache-dir", "color", "config-file", "config-setting", "config-settings-package", "default-index", "directory", "env-file", "exclude-newer", "exclude-newer-package", "extra", "extra-index-url", "find-links", "fork-strategy", "group", "index", "index-strategy", "index-url", "keyring-provider", "link-mode", "no-binary-package", "no-build-isolation-package", "no-build-package", "no-editable-package", "no-extra", "no-group", "no-sources-package", "only-group", "package", "prerelease", "prerelease-package", "project", "python", "python-platform", "refresh-package", "reinstall-package", "resolution", "upgrade-group", "upgrade-package", "with", "with-editable", "with-requirements"), 0),  # (uv run --help and uv --help, 2026-12)
+    "uvx": ("wcbifPCp", ("allow-insecure-host", "build-constraints", "cache-dir", "color", "config-file", "config-setting", "config-settings-package", "constraints", "default-index", "directory", "env-file", "exclude-newer", "exclude-newer-package", "extra-index-url", "find-links", "fork-strategy", "from", "index", "index-strategy", "index-url", "keyring-provider", "link-mode", "no-binary-package", "no-build-isolation-package", "no-build-package", "no-sources-package", "overrides", "prerelease", "prerelease-package", "project", "python", "python-platform", "refresh-package", "reinstall-package", "resolution", "torch-backend", "upgrade-group", "upgrade-package", "with", "with-editable", "with-requirements"), 0),  # (uvx --help)
+    "time": ("fo", ("format", "output"), 0),
+    "exec": ("a", (), 0),
+    "command": ("", (), 0), "builtin": ("", (), 0), "nohup": ("", (), 0), "setsid": ("", (), 0), "unbuffer": ("", (), 0),
+    # (an option before any wrapper: those of the common wrappers, -p a flag as for command and time)
+    "": ("uCskno", ("unset", "chdir", "signal", "kill-after", "adjustment", "with", "python", "format", "output"), 0),
+}  # fmt: skip
+# Wrappers whose option tables are partial (uv parses with clap, and its options grow
+# with each release): a sed anywhere behind one is judged.
+PARTIAL_WRAPPERS = {"uv", "uvx"}
+# Wrappers whose parser takes long options by full name only (clap): uv run --upgrade
+# is a flag, not an abbreviation of --upgrade-package.
+EXACT_LONG = {"uv", "uvx"}
+
+
+def long_prefix(w, names):
+    """Whether W is a long option getopt_long may read as one of NAMES: --NAME
+    or --NAME=VALUE where NAME is a prefix of one (abbreviated, as getopt and
+    Getopt::Long take them; an ambiguous one errors, so any match counts)."""
+    name = w[2:].split("=", 1)[0] if w.startswith("--") else ""
+    return bool(name) and any(x.startswith(name) for x in names)
+
+
+def option_width(w, short, long, exact=False):
+    """How many words the option W takes, read as getopt_long reads it: 2 when
+    a valued letter ends a bundle (-nw 5) or a long name or a prefix of one
+    (--timeo 5) has no =VALUE; else 1. SHORT: the valued letters; LONG: the
+    valued long names; EXACT: the parser takes no abbreviation (clap: uv)."""
+    if w.startswith("--"):
+        return 2 if "=" not in w and (w[2:] in long if exact else long_prefix(w, long)) else 1
+    for j, c in enumerate(w[1:], 1):
+        if c in short:
+            return 1 if w[j + 1 :] else 2
+    return 1
 # Options that run a program in another folder, per program.
 CHDIR_OPTS = {
     "env": ("-C", "--chdir"), "make": ("-C", "--directory"), "uv": ("--directory", "--project"),
@@ -50,6 +103,12 @@ CHDIR_OPTS = {
 }  # fmt: skip
 
 SUBST = "$\x01"
+PROCSUB = "/dev/fd/63"  # what bash passes for a <(...) or >(...)
+ARITH_PLAIN = re.compile(r"[A-Za-z0-9_ \t+*/%<>=!~^&|?:,.()#-]*\]")  # a $[...] with no escape, quote or expansion
+COMPOUND_OPEN = {"{", "if", "while", "until", "for", "case", "select", "[[", "(("}  # what opens a compound command
+NEGATE_AFTER = {"if", "then", "elif", "else", "while", "until", "do", "time", "-p", "--", "{", "!"}  # !(cmd) after these negates a subshell
+ASSIGN_TILDE = re.compile(r"[A-Za-z_]\w*\+?=(.*:)?", re.S)  # the text before a ~ bash expands in NAME=.. or NAME+=..
+VAR_START = re.compile(r"[A-Za-z0-9_@*#?$!-]")  # what may follow $ in an expansion of a name or a special parameter
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=")
 
 
@@ -63,6 +122,10 @@ class Seg:
         self.dups = []  # [n]>&digit, >&-, <&digit: a descriptor copied or closed, never a file
         self.subst_words = set()  # indexes of words holding a substitution
         self.glob_words = set()  # indexes of words with an unquoted * ? [ or {
+        self.var_words = set()  # indexes of words holding a $NAME, ${...} or $(...) bash expands
+        self.split_words = set()  # indexes of words with an unquoted expansion (bash splits its value)
+        self.arith_words = set()  # indexes of words holding a $((...)): its digits stand as 0
+        self.tilde_words = set()  # indexes of words with an unquoted ~ bash expands (at the start, in NAME=..)
         self.parent = parent
         self.paren = 0  # inside ( ): its cd moves no later command
         self.scope = scope  # the command list it is in: the whole command, a $(...), a <(...)
@@ -72,7 +135,14 @@ class Seg:
         self.before_c = None  # the folders before a git -C
         self.pattern = False  # a case pattern
         self.piped = False  # in a pipeline or backgrounded: a subshell too
-        self.herestring = -1  # the index of a <<< word: the command reads it on stdin
+        self.herestrings = set()  # the index of each <<< word: the command reads it on stdin
+        self.quoted_words = set()  # indexes of words holding a quote or backslash (never a reserved word)
+        self.redirected = False  # a redirect, heredoc included, seen in it
+
+    @property
+    def herestring(self):
+        """The index of the last <<< word, or -1."""
+        return max(self.herestrings, default=-1)
 
 
 class Lexer:
@@ -81,6 +151,7 @@ class Lexer:
 
     def __init__(self, s):
         self.s, self.segs, self.ok = s, [], True
+        self.extglob = False  # an extglob pattern (@(..), !(..), +(..)) the guard cannot read
 
     def run(self):
         i = self.parse(0, None, None)
@@ -101,6 +172,7 @@ class Lexer:
                 w = "".join(st["word"])
                 if st["redir"] is not None:
                     op = st["redir"]
+                    st["seg"].redirected = True
                     if op in ("<<", "<<-"):
                         pending.append([w, op == "<<-", st["quoted"], st["seg"]])
                     elif op in (">&", "<&") and FD_WORD.fullmatch(w):
@@ -109,16 +181,31 @@ class Lexer:
                         st["seg"].redirs.append((op, w))
                     st["redir"] = None
                 else:
-                    if not st["quoted"] and st["seg"].words[:1] == ["case"] and len(st["seg"].words) == 2 and w == "in":
-                        st["case"] = "pattern"  # case WORD in: patterns until a )
+                    sg = st["seg"]
+                    if (not st["quoted"] and w == "in" and not (sg.redirs or sg.dups or sg.redirected)
+                            and not any(k < len(sg.words) - 1 for k in sg.quoted_words)
+                            and not (sg.sep in ("|", "|&") and sg.words[:1] == ["time"])
+                            and case_word_done(sg.words)):
+                        st["case"] = "pattern"  # case WORD in: patterns until a ) (do case ..: lead)
                     if not st["quoted"] and w == "esac":
                         st["case"] = None
                     if st.get("subst"):
                         st["seg"].subst_words.add(len(st["seg"].words))
                     if st.get("glob"):
                         st["seg"].glob_words.add(len(st["seg"].words))
+                    if st.get("var") or st.get("subst"):
+                        st["seg"].var_words.add(len(st["seg"].words))
+                    if st.get("split"):
+                        st["seg"].split_words.add(len(st["seg"].words))
+                    if st.get("arith"):
+                        st["seg"].arith_words.add(len(st["seg"].words))
+                    if st.get("tilde"):
+                        st["seg"].tilde_words.add(len(st["seg"].words))
+                    if st["quoted"]:
+                        st["seg"].quoted_words.add(len(st["seg"].words))
                     st["seg"].words.append(w)
             st["word"], st["has"], st["quoted"], st["subst"], st["glob"] = [], False, False, False, False
+            st["var"] = st["split"] = st["arith"] = st["tilde"] = False
 
         def endseg(op):
             endword()
@@ -163,36 +250,44 @@ class Lexer:
             elif c == "`":
                 i = self.backtick(i + 1, here())
                 st["word"].append(SUBST)
-                st["has"] = st["subst"] = True
+                st["has"] = st["subst"] = st["split"] = True
             elif c == "$" and s.startswith("$((", i) and self.arith_end(i + 3) is not None:
-                j = self.arith_end(i + 3)
-                self.expansions(s[i + 3 : j], here())
-                st["word"].append("0")  # a number
+                i = self.arith(i, st, here)
                 st["has"] = True
-                i = j + 2
+            elif c == "$" and s.startswith("$[", i):
+                i = self.arith_bracket(i, st, here)
+                st["has"] = True
             elif c == "$" and i + 1 < n and s[i + 1] == "(":
                 i = self.parse(i + 2, ")", here())
                 st["word"].append(SUBST)
-                st["has"] = st["subst"] = True
+                st["has"] = st["subst"] = st["split"] = True
             elif c == "$" and i + 1 < n and s[i + 1] == "{":
+                st["split"] = True
                 i = self.brace(i + 2, st, here)
             elif c == "$" and i + 1 < n and s[i + 1] == "'":
                 i = self.ansi(i + 2, st)
             elif c == "$" and i + 1 < n and s[i + 1] == '"':
                 i = self.dquote(i + 2, st, here)
+            elif c == "$" and i + 1 < n and VAR_START.match(s[i + 1]):
+                st["word"].append(c)  # $NAME, $1, $@: kept as written
+                st["has"] = st["var"] = st["split"] = True
+                i += 1
             elif c in "<>" and i + 1 < n and s[i + 1] == "(":
-                endword()
+                # bash puts a /dev/fd path where it stands, in the word around it.
                 i = self.parse(i + 2, ")", (st["seg"], -1))
+                st["word"].append(PROCSUB)
+                st["has"] = st["var"] = True
             elif c in "<>" or (c == "&" and i + 1 < n and s[i + 1] == ">"):
                 w = "".join(st["word"])
-                if st["has"] and not (w.isdigit() and not st["quoted"]) and not re.fullmatch(r"\{[A-Za-z_]\w*\}", w):
+                fd = w.isdigit() and not st["quoted"] and not st.get("arith")  # 2>f; a $((..)) or $[..] is a word
+                if st["has"] and not fd and not re.fullmatch(r"\{[A-Za-z_]\w*\}", w):
                     endword()
                 st["word"], st["has"] = [], False
                 m = re.match(r"<<<|<<-|<<|<>|<&|>>|>&|>\||&>>|&>|<|>", s[i:])
                 op = m.group(0)
                 i += len(op)
                 if op == "<<<":
-                    st["seg"].herestring = len(st["seg"].words)
+                    st["seg"].herestrings.add(len(st["seg"].words))
                     continue  # the next word is a here-string: an ordinary word
                 st["redir"] = op
             elif c in ";|&":
@@ -209,12 +304,34 @@ class Lexer:
                     prev.piped = True
                     st["seg"].piped = op != "&"
                 i += len(op)
+            elif c == "(" and st["has"] and st["word"][-1:] in (["?"], ["*"], ["+"], ["@"], ["!"]) and not (
+                (st["word"] == ["!"] and command_position(st["seg"].words))
+                or (re.match(r"\(\s*\)", s[i:]) and st["redir"] is None and command_position(st["seg"].words))  # f@() { ..; }: a function (after the function keyword, lead() reads the name either way)
+            ):  # fmt: skip
+                # x@(a|b): an extglob pattern (without extglob, a syntax
+                # error), read as the glob * it may stand for (klep!(x) as
+                # klep*); one holding a quote, a substitution or a newline,
+                # or never closed, is unreadable. A command's !(..) negates.
+                j = self.extglob_end(i)
+                if j is None:
+                    self.ok, self.extglob = False, True
+                    st["word"].append(c)
+                    i += 1
+                elif st["redir"] in ("<<", "<<-"):
+                    st["word"].append(s[i : j + 1])  # a heredoc's delimiter is its text as written
+                    i = j + 1
+                else:
+                    st["word"][-1] = "*"
+                    st["glob"] = True
+                    i = j + 1
             elif c == "(":
                 st["depth"] += 1
                 st["groups"].append(next(_IDS))
                 endseg("(")
                 i += 1
-            elif c == ")" and st.get("case") == "pattern":
+            elif c == ")" and st.get("case") == "pattern" and not (
+                "".join(st["word"]) == "esac" and not st["quoted"] and not st["seg"].words
+            ):  # (esac) after ;; or ( closes the case: the ) is the $(..)'s or ( )'s (bash 5.2: $(case q in (esac) x;; esac) runs no x)
                 st["seg"].pattern = True  # a case pattern, not a command
                 st["case"] = "body"
                 endseg(")")
@@ -231,6 +348,9 @@ class Lexer:
                 st["seg"].after_group = True
                 i += 1
             else:
+                # ~ at a word's start, or after the = or a : of NAME=.. (bash
+                # expands both, the second outside posix mode)
+                st["tilde"] = st.get("tilde") or (c == "~" and (not st["has"] or bool(ASSIGN_TILDE.fullmatch("".join(st["word"])))))
                 st["word"].append(c)
                 st["has"] = True
                 st["glob"] = st.get("glob") or c in "*?[{"
@@ -240,6 +360,56 @@ class Lexer:
             self.ok = False
         self.heredocs_unclosed(pending)
         return i
+
+    def arith(self, i, st, here):
+        """$((...)) at I: a number in the word, its substitutions run; the
+        index after it."""
+        j = self.arith_end(i + 3)
+        self.expansions(self.s[i + 3 : j], here())
+        st["word"].append("0")  # a number (its digits come at run time)
+        st["var"] = st["arith"] = True
+        return j + 2
+
+    def arith_bracket(self, i, st, here):
+        """$[...] at I, bash's old arithmetic: a number, as $((...)), where
+        it holds plain arithmetic (bash ends it at the first ]). Any other
+        $[ (an escape, a quote, an expansion, a nested [) leaves the command
+        unreadable: where bash ends it is not modelled."""
+        st["var"] = st["arith"] = True
+        m = ARITH_PLAIN.match(self.s, i + 2)
+        if m:
+            st["word"].append("0")
+            return m.end()
+        self.ok = False
+        st["word"].append("$[")
+        return i + 2
+
+    def extglob_end(self, i):
+        """The index of the ) closing the extglob pattern list whose ( is at
+        I, or None where it holds a quote, a substitution or a newline, or
+        never closes."""
+        s, depth, j = self.s, 0, i + 1
+        while j < len(s):
+            c = s[j]
+            if c in "`\n" or s.startswith(("$(", "${", "$[", "<(", ">(", "$'", '$"'), j):
+                return None
+            if c == "\\":  # an escaped character: text in the pattern
+                j += 2
+                continue
+            if c in "'\"":  # a quoted part: text; one with a backslash, or a substitution in "..", is unreadable
+                k = s.find(c, j + 1)
+                if k < 0 or (c == '"' and re.search(r"\$[({\[]|[`\\]", s[j + 1 : k])):
+                    return None
+                j = k + 1
+                continue
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                if depth == 0:
+                    return j
+                depth -= 1
+            j += 1
+        return None
 
     def arith_end(self, i):
         """Where the $(( )) opened before I closes (the index of its "))"), or
@@ -310,6 +480,10 @@ class Lexer:
                 if s[i + 1] != "\n":
                     st["word"].append(s[i + 1] if s[i + 1] in '$`"\\' else s[i : i + 2])
                 i += 2
+            elif s.startswith("$((", i) and self.arith_end(i + 3) is not None:
+                i = self.arith(i, st, here)  # in quotes too
+            elif s.startswith("$[", i):
+                i = self.arith_bracket(i, st, here)
             elif c == "$" and i + 1 < n and s[i + 1] == "(":
                 i = self.parse(i + 2, ")", here())
                 st["word"].append(SUBST)
@@ -321,6 +495,7 @@ class Lexer:
                 st["word"].append(SUBST)
                 st["subst"] = True
             else:
+                st["var"] = st.get("var") or (c == "$" and i + 1 < n and bool(VAR_START.match(s[i + 1])))
                 st["word"].append(c)
                 i += 1
         if i >= n:
@@ -347,7 +522,7 @@ class Lexer:
             self.ok = False
         inner = s[i : j - 1] if not depth else s[i:]
         st["word"].append("${" + inner + "}")
-        st["has"] = True
+        st["has"] = st["var"] = True
         self.expansions(inner, here())
         # A default value can be text that becomes a word: read it as a command too.
         m = re.match(r"^[A-Za-z_0-9#!@*?$-]+(?::?[-=+?])(.*)$", inner, re.S)
@@ -427,14 +602,84 @@ def base(w):
 
 
 
-def program_index(words):
-    """The index of a segment's program: past keywords and assignments."""
-    if words[:1] and words[0] in ("for", "select", "case"):
-        return len(words)  # a word list or a case word: no program
-    i = 0
+def command_position(words):
+    """Whether the next word of a segment holding WORDS stands where bash reads
+    a command: at the segment's start, or after a reserved word that opens a
+    command list (if { :; } then, { for x do, time -p --, function f {,
+    coproc X {), with no program word before it (rm -- !(keep) is a glob).
+    Bash reads !(cmd) there as negation and f@() as a function's name."""
+    if not words:
+        return True
+    i = program_index(words)
+    closed = words[i : i + 1] == ["[["] and words[-2:-1] == ["]]"]  # while [[ 1 ]] do
+    return words[-1] in NEGATE_AFTER and (i == len(words) or closed)
+
+
+def lead(words):
+    """(the index past a segment's leading keywords, assignments and the NAME
+    of function NAME and coproc NAME {; the index of the for, select or case
+    that heads a word list or a case word there, or None; the loop variables
+    its for NAME do and select NAME { set, before the commands after them)."""
+    i, loops, assigned = 0, [], False
     while i < len(words) and (words[i] in KEYWORDS or ASSIGN.match(words[i])):
+        if ASSIGN.match(words[i]):
+            assigned = True
+        elif assigned:
+            break  # X=1 case ..: after an assignment a reserved word is a command name
+        if words[i] in ("for", "select") and words[i + 2 : i + 3] in (["do"], ["{"]):
+            loops.append(words[i + 1])
+            i += 3  # for x do CMD, select x { CMD: "$@" and a command list
+            continue
+        if words[i] in ("for", "select", "case"):
+            return i, i, loops
+        if words[i] in ("time", "!") and words[i - 1 : i] == ["coproc"]:
+            if words[i] == "time" and words[i + 1 : i + 2] and words[i + 1] in COMPOUND_OPEN:
+                i += 1  # coproc time { ..: time is its NAME
+                continue
+            break  # coproc time -p ..: /usr/bin/time
         i += 1
-    return i
+        prev = words[i - 1]
+        if prev == "time":
+            t = i - 1
+            i += words[i : i + 1] == ["-p"]  # the time keyword's own -p, then --, once each
+            i += words[i : i + 1] == ["--"]
+            if words[i : i + 1] and words[i].startswith("-"):
+                # time -f FMT CMD: after a | it is /usr/bin/time running CMD; at a pipeline's
+                # start bash's keyword runs -f and fails. Read it as the time wrapper either way.
+                i = t
+                break
+        elif prev == "function" and i < len(words):
+            i += 1  # function NAME: never a program
+        elif prev == "coproc" and words[i + 1 : i + 2] and words[i] not in KEYWORDS and not ASSIGN.match(words[i]) and words[i + 1] in COMPOUND_OPEN:
+            i += 1  # coproc NAME { ..; }: NAME names it (coproc claude runs claude)
+    return i, None, loops
+
+
+def case_word_done(words):
+    """Whether WORDS end a case head's word (case WORD, after any leading
+    keywords: do case "$f"), so an in next opens its patterns."""
+    if words[-2:-1] != ["case"]:
+        return False  # (lead() only for a word after case: once per in, on any length)
+    h = lead(words)[1]
+    return h is not None and words[h] == "case" and len(words) == h + 2
+
+
+def program_index(words):
+    """The index of a segment's program (len(words) for none: a for, select
+    or case head has none)."""
+    i, head, _ = lead(words)
+    return len(words) if head is not None else i
+
+
+def loop_vars(words):
+    """[(each loop variable WORDS's segment sets, its word list or None when
+    it has no in)]: for NAME do and select NAME { before its commands, and a
+    for or select head."""
+    _, h, loops = lead(words)
+    out = [(v, None) for v in loops]
+    if h is not None and words[h] != "case" and len(words) > h + 1:
+        out.append((words[h + 1], words[h + 3 :] if words[h + 2 : h + 3] == ["in"] else None))
+    return out
 
 
 def subst_words(segs, seg, idx):
@@ -487,24 +732,32 @@ def resolve_dir(base_dir, target):
 
 def effective_index(words, pi):
     """The index of the program a wrapper runs (timeout 5 python3 x -> 2), or
-    the segment's own."""
-    i = pi
-    while i < len(words) and (
-        base(words[i]) in WRAPPERS
-        or words[i].startswith("-")
-        or re.fullmatch(r"[0-9]+(\.[0-9]+)?[smhd]?", words[i])
-        or ASSIGN.match(words[i])
-        or (words[i] == "run" and i > pi and base(words[i - 1]) in ("uv", "poetry", "pipenv", "pdm", "hatch", "rye"))
-    ):
-        flock = base(words[i]) == "flock"
-        i += 2 if words[i] in WRAPPER_VALUED else 1
-        if flock:  # flock [OPTIONS] LOCKFILE COMMAND: skip to the lock file, past it
-            while i < len(words) and words[i].startswith("-"):
-                i += 1
+    the segment's own. Each wrapper's options and operands are read as its
+    getopt reads them (WRAPPER_GETOPT: env -iu X, flock -nw 5 LOCK, taskset
+    0x1); an option before any wrapper, by the common ones ("" there)."""
+    i, last, operands = pi, "", 0
+    while i < len(words):
+        w = words[i]
+        if operands and not w.startswith("-"):
+            operands -= 1  # flock's LOCK, timeout's DURATION, taskset's MASK
             i += 1
+        elif base(w) in WRAPPERS:
+            last = base(w)
+            operands = WRAPPER_GETOPT.get(last, ("", (), 0))[2]
+            i += 1
+        elif w.startswith("-"):
+            i += option_width(w, *WRAPPER_GETOPT.get(last, WRAPPER_GETOPT[""])[:2], exact=last in EXACT_LONG)
+        elif (
+            re.fullmatch(r"[0-9]+(\.[0-9]+)?[smhd]?", w)
+            or ASSIGN.match(w)
+            or (w == "run" and i > pi and (last == "uv" or base(words[i - 1]) in ("tool", "poetry", "pipenv", "pdm", "hatch", "rye")))  # (uv -q run X)
+            or (base(w) in ("poetry", "pipenv", "pdm", "hatch", "rye") and words[i + 1 : i + 2] == ["run"])  # (poetry run X; poetry install stays poetry)
+            or (w == "tool" and last == "uv" and words[i + 1 : i + 2] == ["run"])  # (uv tool run X)
+        ):
+            i += 1
+        else:
+            break
     return i if i < len(words) else pi
-
-
 
 
 def expand_home(w, home, env=None):
@@ -677,7 +930,8 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
         sc.straight = sc.straight and not bent
         # Loop and function bodies by their leading keywords: do ... done,
         # NAME() { ... } (the { just after the empty ( )), { ... }.
-        for k, x in enumerate(w[:pi]):
+        head = lead(w)[1]
+        for k, x in enumerate(w[: pi if head is None else head]):
             if x == "do":
                 sc.body.append("loop")
             elif x == "{":
@@ -686,11 +940,10 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                 sc.body.pop()
         if "function" in w[:pi] and "{" in w:
             sc.body.append("fn")  # function NAME { ...: its body runs whenever it is called
-        if w[:1] in (["for"], ["select"]) and len(w) > 2 and w[2] == "in":
-            vals = w[3:]
+        for name, vals in loop_vars(w):
             if vals and not any(SUBST in v or re.search(r"[$*?\[{`]", v) for v in vals):
-                res.maybe.setdefault(w[1], []).extend(expand_home(v, home, sc.env) for v in vals)
-        sc.head = w[0] if w else ""
+                res.maybe.setdefault(name, []).extend(expand_home(v, home, sc.env) for v in vals)
+        sc.head = w[head] if head is not None else w[0] if w else ""
         if "fn" in sc.body or (pi < len(w) and base(w[pi]) == "trap"):
             # from its definition on (a loop runs it again from its top: all of it)
             res.anywhere[id(s)] = 0 if "loop" in sc.body else len(res.trail) - 1

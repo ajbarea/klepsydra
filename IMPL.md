@@ -23,6 +23,19 @@
 - Verify: `fleet heavy python3 -I fleet/test_ci_gate.py`; `python3 -I fleet/ci_gate.py parity`;
   mutants: `python3 -I fleet/test_ci_gate.py --mutate` (about 30 min; run in batches).
 
+## Landed 12-09: #808 the guard reads sed and wrappers as the tools read them (PR #823)
+- sed_program (compile.c grammar) and sed_argv (getopt_long) read sed as GNU sed 4.9 does; each
+  wrapper's options from its own getopt table (shellpath.WRAPPER_GETOPT); launched_segs gives every
+  program find, xargs or env -S launches the stdin, pipe and parallel rules; env -S split as GNU env.
+- 33 review rounds (code-review medium + fresh Opus); round 33 clean. Rounds 1-32 detail: IMPL.md
+  at 7611eb1 in PR #823's commits.
+- Filed from the last rounds: #825 (time -o, xvfb-run -e writes), #826 (relative symlink in a
+  subfolder); earlier: #812-#816, #820. #765 keeps its non-sed rows (function t, ssh text, deadline).
+- Left after merge: `fleet install`; AJ's root install (docs/fleet-guard.md, needs-you line);
+  then `fleet doctor` reads the guard installed and three of the PR's false positives replay live.
+- Verify: `python3 -I fleet/guard/test_guard.py`, `python3 -I fleet/guard/test_sed.py 2500 SEED`,
+  `GUARD_MUTANT_ONLY=name python3 -I fleet/guard/test_guard.py --mutate`; `make test-guard` in CI.
+
 ## Landed 12-09: #817 the band's light from behind every figure (PR #818)
 - One `--rays-x` on `.card header` places the rays, the glow and the fade mask: 82 px seated,
   `--stand-w / 2 - --stand-out` on a full stand card (cast 100, Heph's hero 165); the fade
@@ -213,3 +226,17 @@
 - `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py idle_loop idle_loop_beside waves_move_again_once_shown`
 - `make test-cap`, `make test-fleet`, `make shellcheck`
 - Full wall suite: 13 known failures on main (empty-state launch notes, stale focus); phone suite 5 (#490, #266, #578)
+
+## Mutant sweep after round 33 (CI run 48408126831: 921 of 933 killed)
+
+- Done: all 12 fixed. Stale anchors re-pointed (rbash in the shell tuple, option_width's valued
+  short letter, flock's one operand). A sed under a launcher under another is now also judged by
+  the outer launcher's rule (`find 1e -exec xargs sed -- {}` ran the found path 1e as a script);
+  cases kill the nested-launcher mutants. bash -c -- CODE, an option before any wrapper, coproc
+  time { got cases. Dead code removed with its mutant: program_positions' loose fallback (tables
+  now read command -p exactly) and names_function's function arm (lead() reads the name either
+  way). esac) after ( inside a $(..) closes the case as bash 5.2 reads it. test_all mutate output:
+  a stale anchor points at its own MUTANTS row, past 9 survivors the tenth annotation names the rest.
+- Verify: local test-guard in parts: cases 2091/0, differential 5 seeds 0 let through, paths 0,
+  sed 3 seeds 0, mutants 931 of 931 killed, superset 0 let through.
+- Next: an independent Opus review round of the diff since b0213dc, CI green, then squash-merge.
