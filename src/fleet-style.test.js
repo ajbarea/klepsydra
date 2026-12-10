@@ -483,7 +483,7 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   // The button covers only what the figure takes inside the card.
   const look = block(`${FULL} .look`);
   for (const decl of ["left: 0;", "top: 0;", "width: var(--stand-in);", "height: calc(var(--stand-h) - var(--stand-over));"]) assert.ok(look.includes(decl), decl);
-  // The card holds the figure's part inside it, and its text starts past it.
+  // The card holds the figure's part inside it, and its text starts past it (a cast card's text then wraps the figure, #821).
   const card = block('.wall:not([data-density="compact"]) > .card.has-stand:not(.tone-done, .dim)');
   assert.match(card, /min-height: calc\(var\(--stand-h\) - var\(--stand-over\) \+ 4px\);/, "and its widest borders: min-height is the border box");
   assert.match(card, /padding-left: var\(--text-from\);/);

@@ -189,9 +189,10 @@ def grows(wall):
     need = comfortable_height(wall, width, cards)
     page = wall.open(width, need + 20, cards)
     before = page.evaluate(STATE)
-    # A button's note is the one text a comfortable card does not clamp.
+    # A button's note is the one text a comfortable card does not clamp; long enough to pass
+    # the fold at the footer's full width (#821).
     page.evaluate(
-        "() => { document.querySelector('.card .note').textContent = 'A long note. '.repeat(40); }"
+        "() => { document.querySelector('.card .note').textContent = 'A long note. '.repeat(120); }"
     )
     page.wait_for_timeout(SETTLE_MS)
     after = page.evaluate(STATE)
@@ -1120,19 +1121,34 @@ def split_fixture(heph="working"):
 # figure (or the rows beside it) and the first row below it.
 UNDER_FIGURES = """() => [...document.querySelectorAll('#wall > .card')].map((c) => {
   const r = c.getBoundingClientRect(), cs = getComputedStyle(c), foot = c.querySelector('.actions').getBoundingClientRect();
-  const text = [...c.querySelectorAll('.where, .also, .crew-line, .ask, .said, .ledger-line, .wrapup')]
-    .filter((e) => e.getClientRects().length && getComputedStyle(e).position === 'static').map((e) => e.getBoundingClientRect());
-  const art = [...c.querySelectorAll('video.loop, .figure')].find((e) => getComputedStyle(e).display !== 'none').getBoundingClientRect();
-  const stand = c.matches('.has-stand:not(.tone-done, .dim)'), hero = stand && art.width > 300;
+  const rowEls = [...c.querySelectorAll('.where, .also, .crew-line, .ask, .said, .ledger-line, .wrapup')]
+    .filter((e) => e.getClientRects().length && getComputedStyle(e).position === 'static');
+  const text = rowEls.map((e) => e.getBoundingClientRect());
+  // Each step down from one row to the next is the row gap (4 px less onto .also and .crew-line).
+  const steps = rowEls.slice(1).map((e, i) => Math.round(e.getBoundingClientRect().top - text[i].bottom) + (e.matches('.also, .crew-line') ? 4 : 0));
+  const art = [...c.querySelectorAll('video.loop, .figure')].find((e) => getComputedStyle(e).display !== 'none')?.getBoundingClientRect()
+    ?? { left: r.left, right: r.left, top: r.top, bottom: r.top, width: 0 };
+  const stand = c.matches('.has-stand:not(.tone-done, .dim)'), hero = stand && art.width > 300 && !c.matches('.open-text');
   const got = { name: c.querySelector('header .name').textContent.trim(), stand, hero,
     gap: Math.round(foot.top - Math.max(...text.map((t) => t.bottom))), rows: parseFloat(cs.rowGap || '0') || parseFloat(getComputedStyle(c.querySelector('.actions')).marginTop),
     byFigure: r.height <= parseFloat(cs.minHeight) + 1, under: Math.round(r.bottom - art.bottom),
-    tail: Math.round(r.bottom - foot.bottom - parseFloat(cs.paddingBottom) - parseFloat(cs.borderBottomWidth)) };
+    tail: Math.round(r.bottom - foot.bottom - parseFloat(cs.paddingBottom) - parseFloat(cs.borderBottomWidth)),
+    band: Math.round(c.querySelector('header').getBoundingClientRect().left - r.left - c.clientLeft), steps };
   if (!stand || hero) return got;
-  const beside = text.filter((t) => t.top < art.bottom - 1), below = [...text.filter((t) => t.top >= art.bottom - 1), foot];
+  // With Full text the exchange is plain text, so its box spans the float: count its lines (and
+  // the prompt's quote box) instead. A line beside the reply's play button starts past it.
+  const lines = [];
+  if (c.matches('.open-text')) for (const p of c.querySelectorAll('.said :is(p.reply, p.error)')) {
+    const walk = document.createTreeWalker(p, NodeFilter.SHOW_TEXT); const range = document.createRange();
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) { range.selectNodeContents(n); lines.push(...[...range.getClientRects()].filter((q) => q.width > 0)); }
+  }
+  const quote = [...c.querySelectorAll('.said p.prompt')].filter((e) => e.getClientRects().length).map((e) => e.getBoundingClientRect());
+  const rowsOf = lines.length ? [...text.filter((t, i) => !rowEls[i].matches('.said')), ...quote, ...lines] : text;
+  const beside = rowsOf.filter((t) => t.top < art.bottom - 1), below = [...rowsOf.filter((t) => t.top >= art.bottom - 1), foot];
   return { ...got, edge: Math.round(foot.left - r.left), artRight: Math.round(art.right - r.left),
     besideFrom: beside.map((t) => Math.round(t.left - r.left)), belowFrom: below.map((t) => Math.round(t.left - r.left)),
-    empty: Math.round(Math.min(...below.map((t) => t.top)) - Math.max(art.bottom, ...beside.map((t) => t.bottom))) };
+    lines: lines.length, empty: Math.round(Math.min(...below.map((t) => t.top)) - Math.max(art.bottom, ...beside.map((t) => t.bottom))),
+    footGap: Math.round(foot.top - Math.max(art.bottom, ...text.map((t) => t.bottom))) };
 })"""
 
 
@@ -1144,20 +1160,29 @@ def figure_stands_on_its_card(wall):
     height and fills it (the 1920 hero). A cast figure's card text wraps it:
     the rows beside it start past it, every row below its foot and the footer
     take the card's width, and only a row's gap separates the figure (or the
-    rows beside it) from the first row below. Eight cards all asking (the
-    tallest) hold the same."""
-    runs = [(w, 1000, 3, split_fixture()) for w in (944, 960, 1280, 1920)]
-    runs += [(1920, 1000, 3, split_fixture("done")), (1920, 1000, 8, busy(8))]
-    for width, height, cards, body in runs:
+    rows beside it) from the first row below, and the last row from the
+    footer. A row that starts beside the figure keeps its column to its end
+    (a clamped box, which a float cannot wrap), so the strip under the foot is
+    never deeper than that one row. On every card the band spans the card and
+    each row sits a row's gap under the last. Eight cards all asking (the
+    tallest) hold the same. With Full text open the reply is plain text, its
+    lines wrapping the figure one by one, the tall hero's too."""
+    runs = [(w, 1000, 3, split_fixture(), False) for w in (944, 960, 1280, 1920)]
+    runs += [(1920, 1000, 3, split_fixture("done"), False), (1920, 1000, 8, busy(8), False), (960, 1000, 3, split_fixture(), True), (1920, 1080, 4, None, True)]
+    for width, height, cards, body, full in runs:
         page = wall.open(width, height, cards, body)
         pick(page, ".density label:has([value=comfortable])")
+        if full:  # Full text open on every stand, each with a long reply: its lines wrap the figure
+            page.evaluate("""() => { for (const c of document.querySelectorAll('#wall > .card.has-stand:not(.tone-done, .dim)')) { c.classList.add('open-text');
+              c.querySelector('.reply').textContent = 'A reply long enough to run well past the figure. '.repeat(12); } }""")
         page.wait_for_timeout(SETTLE_MS)
         for got in page.evaluate(UNDER_FIGURES):
-            ok = got["tail"] <= 1 and (got["gap"] <= got["rows"] + 1 or (got["byFigure"] and got["under"] <= 4))
+            rows = got["band"] == 0 and all(abs(x - got["rows"]) <= 1 for x in got["steps"])
+            ok = rows and got["tail"] <= 1 and (0 <= got["gap"] <= got["rows"] + 1 or (got["byFigure"] and got["under"] <= 4))
             wrapped = got["stand"] and not got["hero"]
             if wrapped:  # its footer sits a row's gap under its text, or on the figure's foot
-                ok = (got["tail"] <= 1 and all(x >= got["artRight"] for x in got["besideFrom"]) and all(x == got["edge"] for x in got["belowFrom"])
-                      and 0 <= got["empty"] <= got["rows"] + 1)
+                ok = (rows and got["tail"] <= 1 and got["edge"] < got["artRight"] and all(x >= got["artRight"] for x in got["besideFrom"]) and all(x < got["artRight"] for x in got["belowFrom"])
+                      and 0 <= got["empty"] <= got["rows"] + 1 and 0 <= got["footGap"] <= got["rows"] + 1)
             wall.check(ok, f"{got['name']} at {width}x{height} ({cards} cards): as tall as its content{', its text wrapping the figure' if wrapped else ''}", got)
         page.close()
 

@@ -796,19 +796,27 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 /* A cast figure is shorter than its card's text (#821): the text wraps it, as print wraps a
    figure. A float as tall as its foot below the band holds the text's column beside it; each row
    that starts past the foot takes the card's width, and the footer always does, its rule under
-   the figure, so no empty column is left below it. Block flow, so the flex gaps become margins.
-   The tall hero fills its card and keeps the column. */
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop) { display: flow-root; padding-left: var(--space-8); }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop) header { margin-left: calc(-1 * var(--space-8)); }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop) .meta::before {
+   the figure, so no empty column is left below it. A row that starts beside the figure keeps the
+   column to its end (each is a clamped box, which a float cannot wrap), so at most that one row
+   overhangs the foot. Block flow, so the flex gaps become margins.
+   The tall hero fills its card and keeps the column, until Full text runs his text past him. */
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop:not(.open-text)) { display: flow-root; padding-left: var(--space-8); }
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop:not(.open-text)) header { margin-left: calc(-1 * var(--space-8)); }
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop:not(.open-text)) .meta::before {
   content: "";
   float: left;
   width: calc(var(--text-from) - var(--space-8));
   height: calc(var(--stand-h) - var(--stand-over) - var(--band-h));
 }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop) :is(.where, .ask, .said, .ledger-line, .wrapup, .actions) { margin-top: var(--card-rows); }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop) :is(.also, .crew-line) { margin-top: calc(var(--card-rows) - 4px); }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop) .actions { clear: left; }
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop:not(.open-text)) :is(.where, .ask, .said, .ledger-line, .wrapup, .actions) { margin-top: var(--card-rows); }
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop:not(.open-text)) :is(.also, .crew-line) { margin-top: calc(var(--card-rows) - 4px); }
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop:not(.open-text)) .actions { clear: left; }
+/* Full text unclamps the exchange, so its lines wrap the figure one by one: plain blocks, the
+   play button floated beside the reply's first line. The prompt keeps its box, its quote bar
+   beside the figure. */
+.wall:not([data-density="compact"]) .card.has-stand.open-text:not(.tone-done, .dim) :is(.said, .reply-line:not([hidden]), .said p:not(:empty, [hidden], .prompt)) { display: block; overflow: visible; align-content: normal; } /* align-content on a block would make it its own formatting context, clear of the float */
+.wall:not([data-density="compact"]) .card.has-stand.open-text:not(.tone-done, .dim) .said > * + * { margin-top: var(--space-1); }
+.wall:not([data-density="compact"]) .card.has-stand.open-text:not(.tone-done, .dim) .reply-line .play { float: left; margin-right: var(--space-3); }
 /* The pill keeps to the text's column, its label giving way first: it never reaches the figure. */
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .pill { max-width: calc(100% - var(--text-from) - var(--space-6)); }
 .wall:not([data-density="compact"]) .card.has-stand.has-menu:not(.tone-done, .dim) .pill { max-width: calc(100% - var(--text-from) - var(--space-3) - 24px - var(--space-2)); }
@@ -1093,8 +1101,8 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 }
 .chip::after { content: ""; position: absolute; inset: -4px 0; }
 
-/* Cards in a row share its height (the grid stretches them), so each action row
-   sits at the card's foot and the buttons line up across the row. */
+/* The action row sits at the card's foot: on a card its figure makes taller than its text (the
+   tall hero), and on the compact card. Comfortable cards keep their own height (#821). */
 .actions { margin-top: auto; display: flex; align-items: center; gap: 8px; border-top: 1px solid color-mix(in oklab, var(--on-card, var(--card-line)) 30%, var(--card-line)); padding-top: var(--space-3); }
 /* 28 px tall, over the 24x24 minimum (WCAG 2.2, 2.5.8); compact sets its own. */
 .actions .jump, .actions .clear, .actions .undo { min-height: 28px; padding: 0 var(--space-5); }
