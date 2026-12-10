@@ -1,4 +1,10 @@
-.PHONY: install-hooks install-fleet test-fleet test-launch test-delegate test-engine test-headless test-accounts test-review-cap test-push-guard test-keepalive test-cap test-guard test-heavy-lock test-slice test-forks shellcheck test-shellcheck
+.PHONY: pre-push install-hooks install-fleet test-fleet test-launch test-delegate test-engine test-headless test-accounts test-review-cap test-push-guard test-keepalive test-cap test-guard test-heavy-lock test-slice test-forks shellcheck test-shellcheck
+
+# The push gate (#739): the CI checks this change reaches (ci-gate.toml), then a stamp on the
+# tree; git's pre-push hook (fleet ci-gate install) refuses a branch push without one.
+# Its heavy checks take a slot themselves unless FLEET_HEAVY_HELD=1 says the caller holds one.
+pre-push:
+	python3 -I fleet/ci_gate.py run
 
 # Copy the hooks, status line, launcher and cast into ~/.claude (fleet/install.sh --hooks).
 install-hooks:

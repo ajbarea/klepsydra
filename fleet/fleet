@@ -43,6 +43,10 @@
 #   fleet push-guard install [DIR] | handoff PR [-R OWNER/REPO]
 #                         a worker's worktree refuses pushes to a branch whose PR is in review;
 #                         the reviewer's handoff labels PR in-review (#596)
+#   fleet ci-gate run | hook | parity | status | install DIR... | ensure ROOT | doctor ROOT
+#                         the push gate (#739): make pre-push stamps a tree, the pre-push hook
+#                         refuses a push of an unstamped one or one that cancels a CI run
+#   fleet ci-stats DAYS [OWNER/REPO...]  red CI runs per merged PR and the cancelled share, per repo
 #   fleet install [--dry-run] [--hooks] [--force] [--no-cutover]  link this checkout's scripts and units into place,
 #                         copy the hooks, status line, launcher and cast
 #   fleet cutover         move the fleet's units onto the installed unit files and start them
@@ -67,6 +71,8 @@ case $cmd in
   voices) exec bash "$here/voices.sh" "$@" ;;
   pause | unpause) exec bash "$here/pause.sh" "$cmd" "$@" ;;
   push-guard) exec bash "$here/push-guard.sh" "$@" ;;
+  ci-gate) exec python3 -I "$here/ci_gate.py" "$@" ;;
+  ci-stats) exec python3 -I "$here/ci_gate.py" stats "$@" ;;
   rotate) exec bash "$here/rotate.sh" "$@" ;;
   handoff) exec bash "$here/handoff.sh" "$@" ;;
   schedule) exec python3 -I "$here/schedule.py" "$@" ;;

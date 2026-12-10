@@ -133,6 +133,14 @@ jobs:
         run: python3 -I fleet/test_prune_shots.py
       - name: Schedule and rotation cost tests
         run: python3 -I fleet/test_schedule.py && python3 -I fleet/test_orch_cost.py
+      # The push gate (#739): make pre-push, its stamp and the pre-push hook; then every
+      # step of every workflow has its counterpart in ci-gate.toml.
+      - name: CI gate tests
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update && sudo apt-get install -y python3-yaml; }
+          python3 -I fleet/test_ci_gate.py
+      - name: CI gate parity
+        run: python3 -I fleet/ci_gate.py parity
       - name: Briefing mirror refusal tests
         run: bash fleet/test_sync_mirror.sh
       - name: Shell lint
@@ -141,29 +149,10 @@ jobs:
         run: make shellcheck FLEET_HEAVY_HELD=1
       - name: Shell lint runner tests
         run: make test-shellcheck
-      # The install dir is writable only because the NSIS mode is currentUser;
-      # a perMachine build puts it under Program Files. Readings and harness
-      # output go to the app data dir and to temp respectively.
+      # The install dir is writable only because the NSIS mode is currentUser
+      # (scripts/check-install-dir.sh says why; make pre-push runs it too).
       - name: Nothing writes into the install dir
-        # Line-granular by nature: it reads one line at a time, and the
-        # exemptions are the app data dir and the harness's temp folder, both of
-        # which legitimately sit under LocalAppData.
-        run: |
-          set +e
-          hits=$(git grep -niE '(AppData[/\\]+Local[/\\]+|LOCALAPPDATA|local_data_dir).{0,40}klepsydra' \
-            -- . ':!*.md' ':!.github/workflows/ci.yml')
-          rc=$?
-          set -e
-          if [ "$rc" -gt 1 ]; then
-            echo "::error::the install-directory guard could not run"
-            exit 1
-          fi
-          hits=$(printf '%s' "$hits" | grep -viE 'dev\.ajsoftworks\.klepsydra|Local[/\\]+Temp[/\\]' || true)
-          if [ -n "$hits" ]; then
-            printf '%s\n' "$hits"
-            echo "::error::write a path under the install directory somewhere else"
-            exit 1
-          fi
+        run: bash scripts/check-install-dir.sh
 
   # The whole fleet engine suite in one run (38 min on 11-19): on main, nightly, by hand and
   # on a pull request labelled ci:full, where one group's leftovers can break a later one.
@@ -231,8 +220,8 @@ jobs:
           if [[ $read_labels == true ]] && grep -qx 'ci:full' <<<"$labels"; then
             full=true
           elif [[ $read_labels == true ]]; then
-            # --no-renames: a renamed file is listed under its old name too.
-            if changed=$(git diff --name-only --no-renames HEAD^1 HEAD); then
+            # The gate's own list: a renamed file under both names, no quoting.
+            if changed=$(python3 -I fleet/ci_gate.py changed HEAD^1 HEAD); then
               printf 'changed:\n%s\n' "$changed"
               run=$(printf '%s\n' "$changed" | bash scripts/split-fleet-suite.sh --select)
             else
@@ -300,16 +289,19 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       # The whole suite when the guard or what it gates changed (and on every push
-      # to main); the case table alone on any other pull request.
+      # to main); the case table alone on any other pull request. make pre-push
+      # runs the same script on its own list of changed files.
       - name: Cases, differential, mutants, superset
         env:
           GUARD_MUTANT_JOBS: '4'
+          FLEET_HEAVY_HELD: '1'
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
         run: |
-          if [[ -z $BASE ]] || git diff --name-only "$BASE" HEAD | grep -qE '^(fleet/guard/|fleet/ci_watch\.py$|fleet/keepalive\.sh$|fleet/fleet$|fleet/lib\.sh$|fleet/doctor\.sh$|Makefile$|\.github/workflows/ci\.yml$)'; then
+          if [[ -z $BASE ]]; then
             make test-guard FLEET_HEAVY_HELD=1
           else
-            python3 -I fleet/guard/test_guard.py
+            python3 -I fleet/ci_gate.py changed "$BASE" HEAD > "$RUNNER_TEMP/changed"
+            CI_GATE_CHANGED_FILE=$RUNNER_TEMP/changed bash scripts/ci-gate-guard.sh
           fi
 
   # Heph's idle loops (#783): where the backdrop shows bare, every copy holds one colour
@@ -329,7 +321,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          if [[ $EVENT == pull_request ]] && changed=$(git diff --name-only HEAD^1 HEAD) \
+          if [[ $EVENT == pull_request ]] && changed=$(python3 -I fleet/ci_gate.py changed HEAD^1 HEAD) \
             && ! grep -qE '^(scripts/idle/|src/fleet/faces/kourai/hephaestus-idle|src/fleet/wall\.css$|\.github/workflows/ci\.yml$)' <<<"$changed"; then
             echo "no idle-loop change"; exit 0
           fi
