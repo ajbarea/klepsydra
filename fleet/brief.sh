@@ -7,8 +7,9 @@
 # brief.sh --refresh [FILE...]: rewrite those briefs with the current tail.
 # Each keeps its body and any line added after its shared rules. A line that
 # any version of the tail ever held (word for word, or by its label: its text
-# before the first ":") is an old rule and gives way to the current tail. The
-# old brief is kept in archive/briefs/.
+# before the first ":") is an old rule and gives way to the current tail, so a
+# rule without a colon or with a renamed label never piles up. The old brief is
+# kept in archive/briefs/.
 set -u
 FLEET_TARGET=fleet::brief
 here=$(dirname "$(readlink -f "$0")")

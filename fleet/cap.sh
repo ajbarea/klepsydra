@@ -167,7 +167,7 @@ cap_reservations() { # [prune]
 # each pass it stays parked). One with background work out could wake itself
 # when that work ends after its reset; it still queues by priority like any
 # other (the queue's head goes first), and a self-wake shows as over the cap
-# in the doctor.
+# in the doctor (#706 makes the broker hold it).
 cap_rows() { # FOLDER
   local d p name sid acct osid="" eng st at f id regs fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
   local sock orch ended mt live

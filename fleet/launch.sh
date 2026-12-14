@@ -119,7 +119,7 @@ if [[ $name != "$FLEET_ORCH_NAME" ]]; then
   (( forced )) && flog WARN "launch over the worker cap: forced" name="$name" account="$account" reason="$force" running="$CAP_N" cap="$CAP_MAX" who="$CAP_WHO"
 fi
 # Workers bypass permissions and Heph does not, so Heph's SendMessage would wait
-# for AJ's approval; worker-settings.json accepts it.
+# for AJ's approval; worker-settings.json accepts it (AJ approved).
 # The subagent cap enforces the briefs' rule of at most two at a time.
 # FLEET_SETTINGS="" starts it without them (the orchestrator, fleet recover).
 # Who speaks is keryx's own setting, which `fleet voices` keeps in line with

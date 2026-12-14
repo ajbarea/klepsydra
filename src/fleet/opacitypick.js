@@ -1,6 +1,7 @@
 // The wall's "Gauge background" slider. A step shows at once; it is saved
 // (set_gauge_opacity) once the slider rests for OPACITY_SAVE_MS, or at once on
-// release, blur or page hide, so a held key or slow drag writes prefs.json once.
+// release, blur or page hide, so a held key or slow drag writes prefs.json once. After a save the slider
+// keeps what was asked; only a refused save puts it back, as the theme picker does.
 // Tauri does not order a channel push before a command's reply, so the app's
 // pushes (opacity_subscribe) are held while a value is unsaved or a save is in
 // flight; only a refused save puts the slider back, saying why in the bar's note.

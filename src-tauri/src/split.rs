@@ -430,7 +430,9 @@ mod win {
     const SETTLE_STEP_MS: u64 = 5;
 
     /// Each window's placement from before the split, keyed by handle as an
-    /// integer (so this is Send); in memory only. The lock is held only to
+    /// integer (so this is Send); in memory only. Taken on the way in (kept if
+    /// the same window is split again, so a re-split never saves the half it
+    /// sits in) and given back on the way out. The lock is held only to
     /// read or change this, never across a call to a window.
     #[derive(Clone, Copy)]
     struct Saved {

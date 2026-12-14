@@ -1957,7 +1957,8 @@ function comfortableFits(extra, hero) {
   };
   const grid = copy(wall);
   grid.dataset.hero = hero;
-  // Without the id, wall.css's #wall .open-text rules miss the copy.
+  // Without the id, wall.css's #wall .open-text rules miss the copy: Auto
+  // judges every card shut, so opening Full text never turns the wall compact.
   grid.removeAttribute("id");
   probe.append(copy(bar), grid);
   // The queue file under the cards, as it shows: Auto keeps the whole Agents room in one screen.

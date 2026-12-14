@@ -76,7 +76,8 @@ export function chipName(harness, label) {
  * A reset time on the clock: "3:32 PM" today, else with its day,
  * "Wed 10:15 AM". Null without a time.
  */
-// Built once: the strip formats every window's reset on every redraw.
+// Built once: a formatter per call costs ~30x the format itself, and the
+// strip formats every window's reset on every redraw.
 const TIME = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
 const WEEKDAY = new Intl.DateTimeFormat("en-US", { weekday: "short" });
 const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();

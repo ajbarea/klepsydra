@@ -95,7 +95,9 @@ pub fn session_distro(s: &Value, native: bool) -> Option<Option<String>> {
 }
 
 /// wsl.exe's `-d DISTRO` for a session's `distro`, the one check every call
-/// on a session's behalf makes. None when the distro cannot be used.
+/// on a session's behalf makes. Through wsl.exe a plain name is required; on
+/// native Linux a record has none, and the words are dropped. None when the
+/// distro cannot be used.
 fn distro_words(distro: Option<&str>, native: bool) -> Option<Vec<String>> {
     match distro {
         Some(d) if distro_ok(d) => Some(vec!["-d".into(), d.into()]),
