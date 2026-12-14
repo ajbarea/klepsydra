@@ -404,6 +404,11 @@ heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
   new=$(grep -o 'pane=%[0-9]*' <<<"$out" | cut -d= -f2) got=$(grep -o 'brief=[A-Za-z-]*' <<<"$out" | cut -d= -f2)
   nsid=$(grep -o 'session=[0-9a-f-]*' <<<"$out" | cut -d= -f2)
   [[ -n $new && -n ${MOVE_NEW:-} ]] && printf '%s\n' "$new" >"$MOVE_NEW"
+  # launch.sh closed its pane and marked the folder: the next pick skips it.
+  if [[ $got == login-expired ]]; then
+    flog ERROR "orchestrator not moved: the login on the new folder expired" pane="$p" to="$to"
+    return 3
+  fi
   if [[ -z $new ]]; then
     flog ERROR "orchestrator not moved: the new session did not start" pane="$p" to="$to"
     return 3

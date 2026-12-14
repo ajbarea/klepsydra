@@ -36,7 +36,8 @@ export KLEPSYDRA_DIR="$work/klepsydra" FLEET_TICK=0.1 FLEET_START_WAIT=4 FLEET_T
 # Never AJ's briefing: `fleet done` writes an undelivered report into this queue file (#445).
 export FLEET_QUEUE_MD="$work/queue.md"
 # Nor the host's briefing folder, so a brief renders the same on WSL and Debian (#531).
-export FLEET_BRIEFING="$work/briefing"
+export FLEET_BRIEFING="$work/briefing" FLEET_NEEDS_YOU="$work/briefing/needs-you.md"
+unset NEEDS_YOU
 mkdir -p "$FLEET_STATE/log" "$KLEPSYDRA_DIR/accounts/a" "$KLEPSYDRA_DIR/accounts/b"
 # Two config folders, logged out until a case logs one in (accounts a and b).
 export FLEET_DEFAULT_CONFIG="$work/cfg-a" FLEET_DEFAULT_JSON="$work/cfg-a.json" FLEET_ACCOUNTS="$work/cfg-a $work/cfg-b"
@@ -1308,6 +1309,43 @@ out=$(launch agent2b '{"above":["Claude Code"],"on_submit":"limit","limit_delay"
 check "#316 review 2: a limit that spins first, then writes its error record and banner, is still a limit" "${out##* }" "brief=blocked-by-limit"
 out=$(launch agent2c '{"above":["Claude Code"],"on_submit":"limit","limit_delay":0.4}')
 check "#316 review 3: and so is one that settles in 0.4 s, the usual time" "${out##* }" "brief=blocked-by-limit"
+check "#836: a limit's error record (error rate_limit) is read as a limit, never as an expired login" \
+  "$(grep -c '"error":"rate_limit"' "$work"/cfg-a/projects/fake/*.jsonl | awk -F: '{ n += $2 } END { print (n > 0) }') $(find "$FLEET_STATE/login-expired" -type f 2>/dev/null | wc -l)" "1 0"
+
+# #836: an expired login answers the brief with an error naming /login (error
+# invalid_request): its own pane closes, its folder is marked and skipped, AJ is
+# told once, and no row is written for the agent.
+lg_had_b=0; [[ -d $work/cfg-b ]] && lg_had_b=1
+login a; login b
+mkdir -p "$FLEET_BRIEFING"; printf '# Needs you\n\n## Needs you\n\n## Later\n' >"$FLEET_BRIEFING/needs-you.md"
+cp "$work/task.src" "$FLEET_STATE/task-lgx.src"
+lg_panes=$(fleet_panes | sort); : >"$FLEET_LOG"
+out=$(FLEET_ACCOUNT="$work/cfg-b" launch lgx '{"above":["Claude Code"],"on_submit":"login"}')
+check "#836: an expired login is brief=login-expired with no pane, not a limit" "$(grep -o 'pane=[^ ]*' <<<"$out") ${out##* }" "pane=none brief=login-expired"
+check "#836: its own pane closed, and no row names the agent" \
+  "$([[ $(fleet_panes | sort) == "$lg_panes" ]] && echo closed) $(awk -F'\t' '$2 == "lgx"' "$REGISTRY" | wc -l)" "closed 0"
+check "#836: the folder is marked: routing skips it, its account is still named" \
+  "$(account_of "$work/cfg-b" || echo skipped) $(account_id_of "$work/cfg-b") $(best_account "$(date +%s)") $(as_heph best_account "$(date +%s)") $(cap_best_account "$(date +%s)" w)" \
+  "skipped b $work/cfg-a $work/cfg-a $work/cfg-a"
+check "#836: AJ is told: an ERROR naming the folder, a needs-you line with the command" \
+  "$(jq -r 'select(.level == "ERROR" and (.message | startswith("login expired"))) | .dir' "$FLEET_LOG") $(grep -cF "\`CLAUDE_CONFIG_DIR=$work/cfg-b claude auth login\`" "$FLEET_BRIEFING/needs-you.md")" \
+  "$work/cfg-b 1"
+mark_login_expired "$work/cfg-b/" 2>/dev/null
+check "#836: once per expiry: marking it again tells nobody again" \
+  "$(jq -r 'select(.message | startswith("login expired")) | .dir' "$FLEET_LOG" | wc -l) $(grep -c 'login-expired:' "$FLEET_BRIEFING/needs-you.md")" "1 1"
+check "#836: fleet doctor shows it as login expired with the command (fleet accounts: test_accounts.sh)" \
+  "$(bash "$here/doctor.sh" 2>/dev/null | grep -c "^warn account $work/cfg-b: login expired, so the fleet skips it: CLAUDE_CONFIG_DIR=$work/cfg-b claude auth login")" "1"
+touch -d '+1 min' "$work/cfg-b/.credentials.json"
+check "#836: a new login (its credentials rewritten) lifts the mark and AJ's line" \
+  "$(account_of "$work/cfg-b") $(find "$FLEET_STATE/login-expired" -type f | wc -l) $(grep -c 'login-expired:' "$FLEET_BRIEFING/needs-you.md")" "b 0 0"
+# Delivered into a running pane (the resume service's deliver), the banner alone says so.
+p=$(pane dlogin '{"above":["idle"],"on_submit":"login"}'); settle
+echo "a brief" >"$work/dlogin.txt"
+check "#836: deliver reads an expired login's banner as login-expired and marks the pane's folder" \
+  "$(deliver "$p" "$work/dlogin.txt") $(login_expired "$FLEET_DEFAULT_CONFIG" && echo marked)" "login-expired marked"
+t kill-window -t "$p" 2>/dev/null
+logout a; logout b; rm -rf -- "${FLEET_STATE:?}/login-expired" "${FLEET_DEFAULT_JSON:?}" "$work/cfg-b/.claude.json" "$FLEET_BRIEFING/needs-you.md" "$FLEET_STATE/task-lgx.src"
+(( lg_had_b )) || rm -rf -- "${work:?}/cfg-b"
 
 out=$(FLEET_READY_WAIT=4 launch agent3 '{"above":["Claude Code"],"on_submit":"none","meta_first":true}')
 check "not delivered when no turn ever starts (a meta prompt record is not the brief)" "${out##* }" "brief=NOT-DELIVERED"
@@ -6139,6 +6177,47 @@ sfile "$SH" 4242 777 "$NOWBOOT" "?" 9; : >"$work/rec.log"
 check "#625 review: a recorded Heph alive outside the fleet's tmux is running, not started again" \
   "$(FLEET_HEPH="$work/HEPH.md" rec | tr '\n' '|')$(wc -l <"$work/rec.log")" "running: orchestrator (session $SH, outside the fleet's tmux)|nothing to recover|0"
 sfile "$SH" 4242 777 "$OLDBOOT" %0 9   # cut off again, for the checks below
+# #836: an expired login on Heph's folder: recover tries him once more on the
+# folder his pick names then, which skips the marked one.
+rl_had_b=0; [[ -d $work/cfg-b ]] && rl_had_b=1
+login a; login b
+cat >"$work/launch-login.sh" <<EOF
+#!/usr/bin/env bash
+printf '%s account=%s\n' "\$1" "\${FLEET_ACCOUNT:-}" >>"$work/rec.log"
+if [[ -e \$FLEET_ACCOUNT/expired ]]; then
+  . "$here/lib.sh"; mark_login_expired "\$FLEET_ACCOUNT" 2>/dev/null
+  echo "pane=none session=x account=\$FLEET_ACCOUNT avail=1MiB brief=login-expired"; exit 1
+fi
+echo "pane=%960 session=heph-login account=\$FLEET_ACCOUNT avail=1MiB brief=started"
+EOF
+chmod +x "$work/launch-login.sh"
+touch "$work/cfg-b/expired"; : >"$work/rec.log"; printf '%s\n' "$SH" >"$FLEET_STATE/orchestrator.session"
+out=$(LAUNCH="$work/launch-login.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" 2>/dev/null)
+check "#836: an expired login on Heph's folder: recover starts him on the other one, and records it" \
+  "$(tr '\n' '|' <"$work/rec.log")$(tail -1 <<<"$out") $(cat "$FLEET_STATE/orchestrator.config")" \
+  "heph account=$work/cfg-b|heph account=$work/cfg-a|recovered: orchestrator -> %960 $work/cfg-a"
+touch "$work/cfg-a/expired"; : >"$work/rec.log"
+printf '%%0\n' >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' "$SH" >"$FLEET_STATE/orchestrator.session"
+out=$(LAUNCH="$work/launch-login.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" 2>/dev/null)
+check "#836: with every folder expired: one try, NOT STARTED with the command, his records untouched" \
+  "$(tr '\n' '|' <"$work/rec.log")$(tail -1 <<<"$out") $(cat "$FLEET_STATE/orchestrator.pane")" \
+  "heph account=$work/cfg-a|recovered: orchestrator -> NOT STARTED (the login on $work/cfg-a expired: claude auth login) %0"
+# A worker too: its first pick expired (not yet marked), one more try on the other.
+printf '%s\tlw\t%s\t%s\t/w\n' %961 "$work/ba.src" "$SB" >"$REGISTRY"
+rm -rf -- "${FLEET_STATE:?}/login-expired" "$work/cfg-b/expired"; : >"$work/rec.log"
+out=$(LAUNCH="$work/launch-login.sh" FLEET_STAGGER_S=0 bash "$here/recover.sh" --no-orchestrator 2>/dev/null)
+check "#836: a worker whose folder's login expired is started on the other" \
+  "$(tr '\n' '|' <"$work/rec.log")$(head -1 <<<"$out")" "lw account=$work/cfg-a|lw account=$work/cfg-b|recovered: lw -> %960"
+logout a; logout b; rm -rf -- "${FLEET_STATE:?}/login-expired" "$work/cfg-a/expired" "$work/cfg-b/expired" "${FLEET_DEFAULT_JSON:?}" "$work/cfg-b/.claude.json"
+(( rl_had_b )) || rm -rf -- "${work:?}/cfg-b"
+: >"$REGISTRY"; : >"$work/rec.log"; printf '%%0\n' >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' "$SH" >"$FLEET_STATE/orchestrator.session"
+# #836: heph_asks leaves out the fleet's own prompts (an earlier recover's note, the continue message, ...).
+SQ=aaaaaaaa-0000-4000-8000-0000000000a9
+for c in "Fresh start: the orchestrator (Heph) was stopped" "The usage limit has reset. Continue from where you stopped" \
+  "Rotation (klepsydra#444): your last request carried" "[fleet schedule: vip] VIP mail" "keepalive: 3 items open" "AJ: keep this one"; do
+  jq -nc --arg c "$c" '{type: "user", message: {content: $c}, timestamp: "2026-10-28T17:30:00.000Z"}'
+done >"$FLEET_PROJECTS/p/$SQ.jsonl"
+check "#836: heph_asks keeps AJ's typed message and drops the fleet's own prompts" "$(heph_asks "$SQ" "$work/HEPH.md")" "- AJ: keep this one"
 # #216, #229 review: with the fleet's session already running, the relaunched
 # Heph opens behind and AJ stays where he is.
 cat >"$work/launch-recfwd.sh" <<EOF

@@ -242,7 +242,9 @@ rvid=$!
 # Claude: each config folder, then every other account with a reading (agy).
 best=$(best_account "$now")
 for dir in $FLEET_ACCOUNTS; do
-  if id=$(account_of "$dir"); then
+  if login_expired "$dir"; then
+    jq -cn --arg dir "$dir" --arg hint "$(login_cmd "$dir")" '{source: "claude", dir: $dir, logged_in: false, login_expired: true, hint: $hint}'
+  elif id=$(account_of "$dir"); then
     read -r five seven five_at seven_at <<<"$(room_resets "$id" "$now")"
     jq -cn --arg dir "$dir" --arg id "$id" --arg label "$(account_label "$id")" --arg five "$five" --arg seven "$seven" \
       --arg five_at "$five_at" --arg seven_at "$seven_at" \
@@ -253,9 +255,7 @@ for dir in $FLEET_ACCOUNTS; do
         weekly_room: ($seven | tonumber? // $seven), best: $best, workers_prefer: $workers, heph_prefers: $heph,
         five_hour_resets_at: ($five_at | tonumber? // null), weekly_resets_at: ($seven_at | tonumber? // null)}'
   else
-    hint="claude auth login"
-    [[ $dir == "$FLEET_DEFAULT_CONFIG" ]] || hint="CLAUDE_CONFIG_DIR=$dir $hint"
-    jq -cn --arg dir "$dir" --arg hint "$hint" '{source: "claude", dir: $dir, logged_in: false, hint: $hint}'
+    jq -cn --arg dir "$dir" --arg hint "$(login_cmd "$dir")" '{source: "claude", dir: $dir, logged_in: false, hint: $hint}'
   fi
 done >"$tmp/local.jsonl"
 for acct_dir in "$KLEPSYDRA_DIR"/accounts/*; do
@@ -263,7 +263,7 @@ for acct_dir in "$KLEPSYDRA_DIR"/accounts/*; do
   acct=$(basename "$acct_dir")
   skip=0
   for dir in $FLEET_ACCOUNTS; do
-    if id=$(account_of "$dir") && [[ $id == "$acct" ]]; then skip=1; break; fi
+    if id=$(account_id_of "$dir") && [[ $id == "$acct" ]]; then skip=1; break; fi
   done
   (( skip )) && continue
   f=$(reading_of "$acct") || continue
@@ -280,7 +280,8 @@ done >>"$tmp/local.jsonl"
 TEXT_JQ='
 def usd: tostring | if test("\\.") then (split(".") | .[0] + "." + (.[1] + "00")[0:2]) else . + ".00" end | "$" + .;
 def when: .[0:10] + " " + .[11:16] + " UTC";
-if .source == "claude" and .logged_in == false then "  \(.dir): not logged in (\(.hint))"
+if .source == "claude" and .login_expired == true then "  \(.dir): login expired (\(.hint))"
+elif .source == "claude" and .logged_in == false then "  \(.dir): not logged in (\(.hint))"
 elif .source == "claude" then
   "\(if .best then "*" else " " end) \(.dir): \(.label), five-hour room \(.five_hour_room)%, weekly room \(.weekly_room)%\(if .workers_prefer then " (workers prefer)" else "" end)\(if .heph_prefers then " (Heph prefers)" else "" end)"
 elif .source == "reading" then

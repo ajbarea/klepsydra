@@ -205,7 +205,7 @@ cap_rows() { # FOLDER
       printf '%s\t%s\t%s\trunning\t0\trow\n' "$p" "$name" "$sid"
     done 4<"$REGISTRY"
   fi
-  id=$(account_of "$d") || return 0
+  id=$(account_id_of "$d") || return 0
   regs=$(cut -f4 "$REGISTRY" "$fin" 2>/dev/null)
   while IFS=$'\t' read -r f p sock name acct orch eng ended; do
     sid=${f%.json}
@@ -288,7 +288,7 @@ cap_check() { # FOLDER NAME [PANE]
 # The account's name for FOLDER, as the gauge shows it, else the folder.
 cap_label() { # FOLDER
   local id
-  if id=$(account_of "$1") && [[ -n $id ]]; then account_label "$id"; else tilde "$1"; fi
+  if id=$(account_id_of "$1") && [[ -n $id ]]; then account_label "$id"; else tilde "$1"; fi
 }
 # The last cap_check's verdict in words, for refusals and logs.
 cap_said() { # FOLDER

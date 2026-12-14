@@ -425,7 +425,11 @@ fi
 
 # Two accounts: each config folder logged in, the others in step with ~/.claude.
 for dir in $FLEET_ACCOUNTS; do
-  if id=$(account_of "$dir"); then
+  if login_expired "$dir"; then
+    st=warn
+    [[ $dir == "$FLEET_DEFAULT_CONFIG" ]] && st=FAIL
+    report "$st" "account $dir" "login expired, so the fleet skips it: $(login_cmd "$dir")"
+  elif id=$(account_of "$dir"); then
     report ok "account $dir" "logged in: $(account_label "$id")"
   elif [[ $dir == "$FLEET_DEFAULT_CONFIG" ]]; then
     report FAIL "account $dir" "not logged in: claude auth login"

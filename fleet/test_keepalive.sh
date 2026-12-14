@@ -900,6 +900,8 @@ check "accounts with no engine that reads (an empty list) are unread too, not sp
 check "a Claude folder whose room is unknown, the rest spent: unread, never all spent" \
   "$(room_case '[{"source":"claude","label":"P","five_hour_room":"unknown: timeout","weekly_room":"unknown: timeout"},{"source":"reading","account":"agy-primary","label":"G","windows":{"five_hour":0}}]')" "unread"
 check "nor a list of logged-out folders" "$(room_case '[{"source":"claude","dir":"/x","logged_in":false}]')" "unread"
+check "#836: a folder whose login expired is no room, beside one that has some" \
+  "$(room_case '[{"source":"claude","dir":"/x","logged_in":false,"login_expired":true},{"source":"claude","label":"P","five_hour_room":80,"weekly_room":50}]') $(room_case '[{"source":"claude","dir":"/x","logged_in":false,"login_expired":true}]')" "P none"
 
 echo "open work"
 fresh; queue 0; acc_room 0; ka $T0 >/dev/null

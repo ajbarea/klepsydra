@@ -177,7 +177,7 @@ asks_json() {
 capacity_json() {
   { if [[ -n ${FLEET_ACCOUNTS_JSON:-} ]]; then cat -- "$FLEET_ACCOUNTS_JSON"; else bash "$here/accounts.sh" --json; fi; } 2>/dev/null | jq -c '[.[] | select(.source != "review") |
     if .source == "claude" and .logged_in == false then {label: (.label // .dir // "Claude"), five_hour_room: null, weekly_room: null,
-      note: ("signed out" + (if .hint then ": \(.hint)" else "" end))}
+      note: ((if .login_expired then "login expired" else "signed out" end) + (if .hint then ": \(.hint)" else "" end))}
     elif .source == "claude" then {label: (.label // .dir // "Claude"), five_hour_room, weekly_room, five_hour_resets_at, weekly_resets_at}
     elif .source == "reading" then {label: (.label // .account // "reading"), five_hour_room: .windows.five_hour?, weekly_room: .windows.seven_day?,
       five_hour_resets_at: .resets_at.five_hour, weekly_resets_at: .resets_at.seven_day,

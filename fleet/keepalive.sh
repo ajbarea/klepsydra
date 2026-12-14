@@ -260,7 +260,8 @@ def name: if .source == "claude" then .label
   elif (.account // "" | startswith("agy")) then "agy" else (.label // .account) end;
 def latest(rs): if rs == [] then null elif any(rs[]; . == null) then null else (rs | max) end;
 [.[] |
-  if .source == "claude" and ((.five_hour_room | type) != "number" or (.weekly_room | type) != "number") then
+  if .source == "claude" and .login_expired == true then {name: "\(.dir) (login expired)", room: false, reset: null}
+  elif .source == "claude" and ((.five_hour_room | type) != "number" or (.weekly_room | type) != "number") then
     {name: name, room: null, reset: null}
   elif .source == "claude" then
     {name: name, room: (.five_hour_room > $thr and .weekly_room > $wk),
@@ -594,7 +595,7 @@ if [[ $ORCH == dead ]]; then
       save "orchestrator recovered (fleet recover ran)"
     else
       flog ERROR "fleet recover did not bring everyone back" exit="$rc" result="$(tr '\n' ';' <<<"$out")"
-      orch_trouble "orchestrator gone: fleet recover exited $rc$(grep -qE 'NOT STARTED|not recovered: orchestrator' <<<"$out" && echo ", not everyone back")"; exit 1
+      orch_trouble "orchestrator gone: fleet recover exited $rc$(grep -qE 'NOT STARTED|not recovered: orchestrator' <<<"$out" && echo ", not everyone back")$(grep -m1 -o 'the login on .* expired: .*claude auth login' <<<"$out" | sed 's/^/; /')"; exit 1
     fi
     exit 0
   fi

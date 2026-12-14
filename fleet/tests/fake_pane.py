@@ -12,7 +12,8 @@ A test steers it through a JSON state file, re-read on every tick:
   busy       a turn is running (the spinner shows)
   input      text to put in the input box now (then removed from the file)
   clear      empty the input box now (then removed from the file)
-  on_submit  what a submitted line starts: "busy" (default), "limit", "none",
+  on_submit  what a submitted line starts: "busy" (default), "limit",
+             "login" (an expired login's error record and banner), "none",
              "taken" (its prompt record, then no turn) or
              "queue" (Claude Code queued it: its line shows above the box,
              and queue_box, when set, is what the box holds after)
@@ -129,6 +130,8 @@ LIMIT_MENU = [
 
 
 LIMIT_BANNER = "  ⎿  You've hit your session limit · resets 1:10pm (America/New_York)"
+LOGIN_TEXT = "Login expired · Run /login to sign in again, or re-authenticate your Anthropic profile"
+LOGIN_BANNER = "  ⎿  " + LOGIN_TEXT
 
 
 class Pane:
@@ -270,6 +273,20 @@ class Pane:
                 self.state["busy"] = True
             else:
                 self.limited()
+        elif then == "login":
+            self.record(
+                {
+                    "type": "assistant",
+                    "isApiErrorMessage": True,
+                    "error": "invalid_request",
+                    "message": {
+                        "role": "assistant",
+                        "model": "<synthetic>",
+                        "content": [{"type": "text", "text": LOGIN_TEXT}],
+                    },
+                }
+            )
+            self.state.setdefault("above", []).append(LOGIN_BANNER)
         self.save()
 
     def key(self, data):
@@ -368,7 +385,12 @@ class Pane:
             {
                 "type": "assistant",
                 "isApiErrorMessage": True,
-                "message": {"role": "assistant", "model": "<synthetic>", "content": []},
+                "error": "rate_limit",
+                "message": {
+                    "role": "assistant",
+                    "model": "<synthetic>",
+                    "content": [{"type": "text", "text": LIMIT_BANNER.split("⎿  ")[1]}],
+                },
             }
         )
         if banner:
