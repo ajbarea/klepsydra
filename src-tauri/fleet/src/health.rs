@@ -1,4 +1,4 @@
-//! The fleet's health on the walls (#208): `fleet-health.json` in the data
+//! The fleet's health on the walls: `fleet-health.json` in the data
 //! folder, which the fleet-doctor timer writes from `fleet doctor --json`
 //! every 5 minutes, as one line per check. Read capped, text capped, links
 //! taken out of the details (the phone gets them too), stale after 15 min.

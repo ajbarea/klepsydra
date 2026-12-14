@@ -293,7 +293,7 @@ test("only Ping and a card's reply button make a sound", () => {
     const text = f === "src/wall.html" ? read(f).replace(REPLY_AUDIO, "") : read(f);
     assert.deepEqual(makesSound(text), [], f);
   }
-  // A card's idle loop (#388) plays a video it made muted, and nothing else in its module sounds.
+  // A card's idle loop plays a video it made muted, and nothing else in its module sounds.
   const idle = read(IDLE);
   assert.equal(idle.match(/\.play\(/g).length, 1, "one play call, the loop's");
   assert.deepEqual([...new Set([...idle.matchAll(/createElement\(\s*"([^"]+)"/g)].map((m) => m[1]))].sort(), ["source", "video"], "only loop videos and their sources");
@@ -970,7 +970,7 @@ test("the queue renderer never writes markup, follows an address or uses markdow
   }
   assert.deepEqual(writesMarkup('b.setAttribute("aria-label", name); el.textContent = t; doc.createElement("pre")'), []);
   const html = read("src/wall.html");
-  // The queue file folds under the Agents wall; the Needs you room is its own section (#386).
+  // The queue file folds under the Agents wall; the Needs you room is its own section.
   const file = html.slice(html.indexOf('<section id="queue-file"'), html.indexOf("</section>", html.indexOf('<section id="queue-file"')));
   assert.match(file, /^<section id="queue-file" class="queue-file" aria-labelledby="queue-file-title" hidden>/);
   assert.equal(file.match(/class="queue-content"/g).length, 1);

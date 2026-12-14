@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # handoff.sh [--note TEXT | --note-file FILE]: write the orchestrator's handoff
-# state (klepsydra#582) from the live fleet to $FLEET_STATE/handoff.json: the
+# state from the live fleet to $FLEET_STATE/handoff.json: the
 # orchestrator on record, every registered worker and its state, fleet schedule,
 # the session crons still to add, the pane watcher, the next slots in cap.conf
 # order, AJ's needs-you lines and each account's room, each section stamped with
@@ -32,7 +32,7 @@ indent() { local l; while IFS= read -r l; do printf '  %s\n' "$l"; done <<<"$1";
 # One record file of the state folder, blanks stripped; nothing (and no error) when it is not there.
 rec() { [[ -r $FLEET_STATE/$1 ]] && tr -d '\r\n\t ' <"$FLEET_STATE/$1"; return 0; } # FILE
 
-# --- gathering: each prints one JSON value -------------------------------------------
+# --- gathering: each prints one JSON value ---
 
 # Every registered agent with its state: gone (no pane), dead (open, nothing in
 # it), parked (under the worker cap), limited (at a usage limit, its reset), running.
@@ -96,10 +96,9 @@ watch_args() {
 # cut (the last ordered agent running, or with none running the one finished
 # last) a finish means done. Below it, a finish older than every finish of a
 # done agent ordered above it (not running, paused or itself queued again) is an
-# earlier task under a name queued again (cp42's of 11-27 under agents finished
-# from 12-01 on), so that name reads as still to run; with no such finish above,
-# it reads as done. A brief's
-# time tells nothing: `fleet brief --refresh` rewrites every brief.
+# earlier task under a name queued again, so that name reads as still to run;
+# with no such finish above, it reads as done. A brief's time tells nothing:
+# `fleet brief --refresh` rewrites every brief.
 next_slots_json() {
   local k a at t cut=-1 n=0 low=0 last_t=0 last_name="" fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} pz=${FLEET_PAUSED:-$FLEET_STATE/paused.tsv}
   local -A running=() paused=() pos=() done_at=()
@@ -252,10 +251,10 @@ write_state() { # NOTES
   return "$rc"
 }
 
-# --- --resume -----------------------------------------------------------------------
+# --- --resume ---
 
 # One former orchestrator (PANE SID, from orchestrator.previous): its pane closes
-# (fleet close %N, #444) while it still runs that session, then its session crons
+# (fleet close %N) while it still runs that session, then its session crons
 # join fleet schedule from the snapshot taken when the records left it. Prints
 # what it did; fails while it must be tried again (its pane would not close).
 resume_previous() { # PANE SID ME
@@ -266,7 +265,7 @@ resume_previous() { # PANE SID ME
     # session is someone else's, never closed and never waited on.
     if [[ -n $psid ]] && [[ $(live_session "$pane" 2>/dev/null) != "$psid" ]]; then
       echo "ok: pane $pane no longer runs the last orchestrator's session ${psid:0:8}: left alone"
-    # The view first (#773): a client on the old pane is moved to this one before it closes.
+    # The view first: a client on the old pane is moved to this one before it closes.
     elif view_follow "$pane" "$me" "fleet handoff --resume" >/dev/null
       got=$(bash "$here/close.sh" "$pane" 2>&1 {TL}>&-); then
       echo "ok: closed the last orchestrator's pane $pane"
@@ -348,7 +347,7 @@ resume() {
     err "the session in $me is no orchestrator (its card says so): a worker never takes the orchestrator's records"; return 1
   fi
   # A move of the orchestrator holds fleet schedule's tick lock until its records
-  # are written (#444); the records, the close and the crons wait for it, so a
+  # are written; the records, the close and the crons wait for it, so a
   # resume never acts on a half-done move.
   exec {TL}>>"$FLEET_STATE/.schedule-tick.lock"
   if ! flock -w "$LOCK_WAIT_S" "$TL"; then
@@ -374,7 +373,7 @@ resume() {
       RC=1; echo "failed: ${newest##*/} not all added (each refusal below; add it by hand with fleet schedule add):"; indent "$got"
     fi
   fi
-  # 5. The pane watcher unit runs (klepsydra#558): it reads panes.tsv and wakes whoever is on record.
+  # 5. The pane watcher unit runs: it reads panes.tsv and wakes whoever is on record.
   if ! "$SC" --user cat "$WATCH_UNIT" >/dev/null 2>&1; then
     RC=1; echo "failed: no $WATCH_UNIT unit: run fleet install, then fleet handoff --resume again"
   elif "$SC" --user is-active --quiet "$WATCH_UNIT" 2>/dev/null; then

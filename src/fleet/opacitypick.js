@@ -1,12 +1,9 @@
-// The wall's "Gauge background" slider (#438). Each step shows at once on the
-// slider; it is saved (set_gauge_opacity, which the gauge follows) once the
-// slider rests for OPACITY_SAVE_MS, or at once on release, blur or page hide,
-// so a held arrow key or a slow drag writes prefs.json once, as the theme
-// picker does. The app's pushes (opacity_subscribe) are held while a value is
-// unsaved or a save is in flight, and Tauri does not order a channel push
-// before a command's reply: after a save the slider keeps what was asked, and
-// only a refused save puts it back to the value the app last pushed, saying
-// why in the bar's note, as the theme picker does.
+// The wall's "Gauge background" slider. A step shows at once; it is saved
+// (set_gauge_opacity) once the slider rests for OPACITY_SAVE_MS, or at once on
+// release, blur or page hide, so a held key or slow drag writes prefs.json once.
+// Tauri does not order a channel push before a command's reply, so the app's
+// pushes (opacity_subscribe) are held while a value is unsaved or a save is in
+// flight; only a refused save puts the slider back, saying why in the bar's note.
 import { snap } from "../opacity.js";
 
 export const OPACITY_SAVE_MS = 250;

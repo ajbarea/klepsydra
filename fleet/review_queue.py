@@ -48,7 +48,7 @@ VERDICT = re.compile(
 )
 NOT_OPUS = re.compile(r"first[- ]pass|by (agy|copilot)\b", re.I)
 ROUND_NO = re.compile(r"\bround[- ]?(\d+)\b", re.I)
-# The engine-label rule's first day (#618): an older PR's engine is not on record,
+# The engine-label rule's first day: an older PR's engine is not on record,
 # so `unlabelled` (and fleet doctor) asks a label only of PRs opened since.
 LABELS_SINCE = "2026-12-01T00:00:00Z"
 # The cache's row shape; a cache of another shape is read again.

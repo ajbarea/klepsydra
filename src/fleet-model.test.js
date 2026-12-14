@@ -240,7 +240,7 @@ test("identity: a character brings its epithet, its figure placed by its head, a
   assert.equal(who.full, "fleet/faces/kourai/hephaestus-full.webp");
   assert.equal(who.figure.src, "fleet/faces/kourai/hephaestus-figure.webp");
   assert.deepEqual(who.figure.head, cast.characters.am_michael.head);
-  // The whole figure a full card shows (#388): its stand files, aspect and head.
+  // The whole figure a full card shows: its stand files, aspect and head.
   const kallos = identity(session({ voice: "af_bella" }), cast).figure.stand;
   assert.deepEqual(kallos, {
     src: "fleet/faces/kourai/kallos-stand.webp",
@@ -948,7 +948,7 @@ test("#148: a session with no character of its own gets one no live card shows, 
   const at = (id, voice, started, over = {}) => session({ session_id: id, voice, started_at: started, ...over });
   const faces = (list) => Object.fromEntries(castPicks(list, cast).map((s) => [s.session_id, identity(s, cast).name]));
 
-  // keryx muted, no home voice: a free character, whose voice follows the pick (#389).
+  // keryx muted, no home voice: a free character, whose voice follows the pick.
   const muted = castPicks([at("held", "v1", 1), at("cv", null, 2)], cast);
   assert.notEqual(identity(muted[1], cast).name, "One");
   assert.ok(["Two", "Three"].includes(identity(muted[1], cast).name));
@@ -974,7 +974,7 @@ test("#148: a session with no character of its own gets one no live card shows, 
   const shared = faces([at("o", null, 1), at("n", olderPick, 2)]);
   assert.equal(shared.o, shared.n, "the two share the character; the older one never moves");
 
-  // #148 round 3: a card that gives its voice to another (the crate's `ceded`) moves no other card's face,
+  // A card that gives its voice to another (the crate's `ceded`) moves no other card's face,
   // whether an older card ended (a), a newcomer took it (b) or a hold beat a live card's home voice (c).
   for (let i = 0; i < 500; i++) {
     const B = `B${i}`;

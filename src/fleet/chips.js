@@ -1,4 +1,4 @@
-// The gauge strip's chips (#421, variant A): one per account and engine,
+// The gauge strip's chips: one per account and engine,
 // built from toRows' rows so the readings and the route have one source.
 // Pure: no DOM, no Tauri, so the floating strip, the wall header and the
 // tests all share it.
@@ -15,7 +15,7 @@ export function ageText(ms) {
   return Number.isFinite(ms) && ms >= AGE_TEXT_AFTER_MS ? `${formatAgeShort(ms)} old` : null;
 }
 
-// A window's place in the fleet's free-first order (gauge.js ROUTE_ORDER, #411).
+// A window's place in the fleet's free-first order (gauge.js ROUTE_ORDER).
 const laneRank = (row) => ROUTE_ORDER.indexOf(routeLane(row));
 // An unknown reset time sorts last: such a window may not be back soon.
 const resetOf = (row) => (Number.isFinite(row.resetsAt) ? row.resetsAt : Number.POSITIVE_INFINITY);
@@ -54,7 +54,7 @@ const PLAIN_CLAUDE = /^(personal|claude)$/i;
  * so it does not wear the same logo as the personal account. Two
  * organisations whose names start with the same word share a monogram; the
  * chip's name tells them apart. A real logo for such an account is a local
- * file (Settings, #421), never committed.
+ * file (Settings), never committed.
  */
 export function markOf(harness, label) {
   const text = String(label ?? "").trim();
@@ -76,8 +76,7 @@ export function chipName(harness, label) {
  * A reset time on the clock: "3:32 PM" today, else with its day,
  * "Wed 10:15 AM". Null without a time.
  */
-// Built once: a formatter per call costs ~30x the format itself, and the
-// strip formats every window's reset on every redraw.
+// Built once: the strip formats every window's reset on every redraw.
 const TIME = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
 const WEEKDAY = new Intl.DateTimeFormat("en-US", { weekday: "short" });
 const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
@@ -129,7 +128,7 @@ export function cellWhen(row, nowMs = Date.now()) {
 export const rowAge = (row, nowMs) => nowMs - (row.readAt ?? row.observedAt) * 1000;
 
 /**
- * The rows a closed group hides (#421): its windows with room that reset
+ * The rows a closed group hides: its windows with room that reset
  * before the group is back, since they cannot be used until then, such as a
  * session under a spent week. Keyed to the window the group waits on.
  * Shared by the chips and the phone's limit rows, so both hide the same ones.
@@ -187,7 +186,7 @@ function detailLines(chip, nowMs) {
  * One chip per account, in route order (agy, Copilot, API credit, Claude),
  * then by name so chips never trade places between readings. `rows` is
  * toRows' output; `placeholders` adds a labelled chip for each engine in it
- * that has no reading yet (Copilot until #323).
+ * that has no reading yet.
  */
 export function toChips(rows, nowMs = Date.now(), placeholders = ["copilot"]) {
   const byAccount = new Map();

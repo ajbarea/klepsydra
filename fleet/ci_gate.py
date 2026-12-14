@@ -119,7 +119,7 @@ def read_json(path):
         return None
 
 
-# --- the manifest -------------------------------------------------------------------------
+# --- the manifest ---
 
 
 def load_manifest(top, text=None):
@@ -166,7 +166,7 @@ def load_manifest(top, text=None):
     return m
 
 
-# --- parity: the workflows against the manifest -------------------------------------------
+# --- parity: the workflows against the manifest ---
 
 
 def workflow_events(wf):
@@ -266,7 +266,7 @@ def parity_problems(top, manifest=None):
     return out
 
 
-# --- the tree the gate sees -----------------------------------------------------------------
+# --- the tree the gate sees ---
 
 
 def worktree_tree(top):
@@ -345,7 +345,7 @@ def prune(sd):
                 pass
 
 
-# --- run: make pre-push ---------------------------------------------------------------------
+# --- run: make pre-push ---
 
 
 def run_check(top, check, base, tree, files, changed_file, logpath, use_cache=True):
@@ -364,7 +364,7 @@ def run_check(top, check, base, tree, files, changed_file, logpath, use_cache=Tr
     # CI's shell has no BASH_ENV or ENV; a fleet worker's (oom-tool.sh) would run in every
     # shell a check starts. The rank they set is inherited anyway.
     env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV")}
-    # The changed list goes in a file: one environment string holds at most 128 KiB (#758).
+    # The changed list goes in a file: one environment string holds at most 128 KiB.
     env |= {"CI_GATE_BASE": base or "", "CI_GATE_TREE": tree, "CI_GATE_CHANGED_FILE": str(changed_file)}
     if not use_cache:  # a check's own record of passes (ci-gate-shards.sh) is not read either
         env["CI_GATE_NO_CACHE"] = "1"
@@ -473,7 +473,7 @@ def cmd_status(args):
     return 1
 
 
-# --- hook: git's pre-push -------------------------------------------------------------------
+# --- hook: git's pre-push ---
 
 
 def gh_slug(url):
@@ -686,7 +686,7 @@ def cmd_hook(args):
     return 0
 
 
-# --- install, ensure, doctor ------------------------------------------------------------
+# --- install, ensure, doctor ---
 
 
 def stable_gate():
@@ -972,7 +972,7 @@ def cmd_doctor(args):
     return 1 if bad else 0
 
 
-# --- stats: red runs per merged PR, cancelled share --------------------------------------
+# --- stats: red runs per merged PR, cancelled share ---
 
 
 def repo_slugs(root):

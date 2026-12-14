@@ -1,9 +1,9 @@
-//! The Voices setting (#183, #273): who speaks through keryx. prefs.json keeps
+//! The Voices setting: who speaks through keryx. prefs.json keeps
 //! it under `voices`, where `fleet voices` (fleet/voices.sh) reads it and sets
 //! keryx to match, for running sessions too: "heph" (the default) lets only the
 //! orchestrator's session speak, "everyone" every session, "off" none.
 //!
-//! The tray shows what keryx does, not what was saved (#337): each time its
+//! The tray shows what keryx does, not what was saved: each time its
 //! menu opens it reads keryx's own config (found through [`PATHS_FILE`], which
 //! `fleet voices` keeps in the data folder) and ticks the mode that config
 //! matches, or none, naming what keryx does instead. Nothing is cached, so a
@@ -44,11 +44,9 @@ pub fn value(id: &str) -> Result<Value, String> {
 pub const PATHS_FILE: &str = "keryx-paths.json";
 /// Largest keryx config or paths file read; both are a few hundred bytes.
 const MAX: u64 = 64 * 1024;
-/// How long a menu open waits for keryx's config. A warm read across the
-/// distro's file share took 4 ms (28 ms the first time); a distro that is not
-/// running can take seconds to start, which the share's first read sets off
-/// (the fleet keeps it running), and until that read ends each open shows
-/// "unknown" without waiting.
+/// How long a menu open waits for keryx's config. A distro that is not
+/// running can take seconds to start on the share's first read; until that
+/// read ends each open shows "unknown" without waiting.
 pub const WAIT: Duration = Duration::from_millis(250);
 
 /// What keryx's config.json says it does, read by keryx's own rules

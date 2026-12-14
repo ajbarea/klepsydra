@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for fleet keepalive (#661) against fixtures: session files and a stand-in
+# Tests for fleet keepalive against fixtures: session files and a stand-in
 # /proc for the orchestrator and workers, a fleet accounts --json answer, queue.md,
 # needs-you.md, a ps listing, and stand-ins for fleet send, fleet recover, gh and
 # systemctl. Starts no tmux server.
@@ -368,7 +368,7 @@ heph_state() { jq -c --arg s "$1" '.state = $s' "$KLEPSYDRA_DIR/fleet/$HEPH.json
 
 echo "the nudge waits for a move and a due rotation (#444)"
 fresh
-# #444: the nudge is decided under fleet schedule's tick lock, which a move holds throughout.
+# The nudge is decided under fleet schedule's tick lock, which a move holds throughout.
 ( exec 8>>"$FLEET_STATE/.schedule-tick.lock"; flock 8; : >"$work/lock-held"; sleep 4 ) &
 lockp=$!
 wait_file "$work/lock-held"
@@ -393,7 +393,7 @@ printf '%s\tcompaction (auto)\t%s\thold\n' "$HEPH" "$((T0 - 60))" >"$FLEET_STATE
 ka $T0 >/dev/null
 check "#444 review 4: while his rotation waits for quiet, no nudge goes" "$(sent) $(state last_result)" "0 miss: held while his rotation waits for quiet"
 rm -f -- "$FLEET_STATE/keepalive.state"
-# Athena 12-04: the hold lives only while the move waits for quiet. A rotation
+# The hold lives only while the move waits for quiet. A rotation
 # merely due (the hook's mark), or one whose move gave up, holds nothing.
 for st in "" gave-up; do
   printf '%s\tcompaction (auto)\t%s\t%s\n' "$HEPH" "$((T0 - 60))" "$st" >"$FLEET_STATE/orchestrator.rotate"
@@ -833,7 +833,7 @@ fresh; echo %2 >"$FLEET_STATE/orchestrator.pane"; ka $T0 >/dev/null
 check "a recorded pane that now holds a registered worker is no orchestrator: no nudge to the worker" "$(sent) $(has "$(state last_result)" "orchestrator unclear")" "0 yes"
 fresh; echo %2 >"$FLEET_STATE/orchestrator.pane"; rm -f "$KLEPSYDRA_DIR/fleet/$HEPH.json"; ka $T0 >/dev/null
 check "and with no other live session, the orchestrator is gone: recover" "$(recovered) $(sent)" "1 0"
-# #444 review 5: a move holds the tick lock from before his old pane closes until his new
+# A move holds the tick lock from before his old pane closes until his new
 # records are written: a recover decided meanwhile waits, and is decided again under it.
 fresh; echo %2 >"$FLEET_STATE/orchestrator.pane"; rm -f "$KLEPSYDRA_DIR/fleet/$HEPH.json"
 ( exec 8>>"$FLEET_STATE/.schedule-tick.lock"; flock 8; : >"$work/lock-held"; sleep 3 ) &

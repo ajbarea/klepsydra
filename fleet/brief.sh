@@ -7,9 +7,8 @@
 # brief.sh --refresh [FILE...]: rewrite those briefs with the current tail.
 # Each keeps its body and any line added after its shared rules. A line that
 # any version of the tail ever held (word for word, or by its label: its text
-# before the first ":") is an old rule and gives way to the current tail, so a
-# rule without a colon or with a renamed label never piles up (#262). The old
-# brief is kept in archive/briefs/.
+# before the first ":") is an old rule and gives way to the current tail. The
+# old brief is kept in archive/briefs/.
 set -u
 FLEET_TARGET=fleet::brief
 here=$(dirname "$(readlink -f "$0")")
@@ -33,7 +32,7 @@ fi
 archive() { # FILE NAME
   mkdir -p -- "$FLEET_STATE/archive/briefs" && cp -- "$1" "$FLEET_STATE/archive/briefs/$2"
 }
-# The shared rules with this machine's briefing folder filled in (#531).
+# The shared rules with this machine's briefing folder filled in.
 render_tail() { briefing_paths <"$TAIL"; }
 # A unique archive stamp: two writes in one second never share a name.
 stamp() { printf '%s-%s' "$(date +%Y%m%d-%H%M%S.%N)" "$$"; }
@@ -130,7 +129,7 @@ name=$1 body=$2
 [[ -r $body ]] || { err "no body at $body"; exit 2; }
 if grep -q '^Resources: ' "$body"; then err "$body already has the shared rules; give the body only"; exit 2; fi
 
-# One PR-sized item a session (#515): a body that names issues or PRs in more
+# One PR-sized item a session: a body that names issues or PRs in more
 # than one repo (REPO#N, REPO #N, OWNER/REPO#N or a github.com link) is a warning. A
 # name counts only when it is a repo under FLEET_REPOS_ROOT, so "the PR" is no repo.
 repos_named() { # BODY

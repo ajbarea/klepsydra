@@ -1,11 +1,11 @@
-// The fleet's health on the wall (#208): a bar button beside CI that says
+// The fleet's health on the wall: a bar button beside CI that says
 // whether `fleet doctor` found anything failing, and a popover with each
 // check. The view comes from the app (health_subscribe) or, on the phone, with
 // each snapshot. Free of the DOM so it can be unit tested; wall.js draws it.
 
 const STATUS = { FAIL: "Failing", warn: "Warning", ok: "OK" };
 
-/** What the bar button and its popover show for health VIEW (health.rs `view`); hidden without one, and while every check is ok (#248). */
+/** What the bar button and its popover show for health VIEW (health.rs `view`); hidden without one, and while every check is ok. */
 export function healthView(view) {
   const checks = Array.isArray(view?.checks) ? view.checks : null;
   if (!checks) return { hidden: true, label: "", tone: "", title: "", rows: [], note: "" };

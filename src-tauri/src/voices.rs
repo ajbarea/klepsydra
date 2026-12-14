@@ -1,4 +1,4 @@
-//! The tray's Voices submenu (#183, #273, #337): who speaks through keryx. A
+//! The tray's Voices submenu: who speaks through keryx. A
 //! click saves the mode to prefs.json and runs `fleet voices` at once, so
 //! keryx follows it for running sessions too (the resume service applies a
 //! change it missed). Each time the tray menu opens, the tick follows what

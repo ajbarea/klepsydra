@@ -41,7 +41,7 @@ test("every badge meets 3:1 against the strip's backdrop, and its symbol against
   const { ring, tones: all } = tones(badgeCss);
   assert.deepEqual(Object.keys(all).sort(), ["done", "error", "needs", "quiet", "working"]);
   // The ring is the panel's own colour: what every badge sits on.
-  // At the default opacity (#438): the alpha is the setting's token.
+  // At the default opacity: the alpha is the setting's token.
   const style = read("./style.css");
   const panel = token(style, "--panel-bg").replace("var(--panel-alpha)", token(style, "--panel-alpha"));
   assert.equal(over(panel, ring), ring.toLowerCase(), "ring matches the panel over a dark desktop");
@@ -136,7 +136,7 @@ test("the wall's text meets 4.5:1 on live and quiet cards", () => {
     }
   }
   assert.ok(contrast(token(css, "--tone-working"), token(css, "--card-bg")) >= 3, "working edge");
-  // Fades are entrances (the empty state, an arrival's banner, #373) that end at full opacity; nothing settles dimmed.
+  // Fades are entrances (the empty state, an arrival's banner) that end at full opacity; nothing settles dimmed.
   const settled = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@keyframes [\w-]+ \{[\s\S]*?\}\s*\}/g, "");
   assert.doesNotMatch(settled, /opacity:/, "dimming is by colour, so dimmed text keeps its contrast");
 });
@@ -299,7 +299,7 @@ test("the drawer's text wears text colours on the card's own surface, and a bar 
   assert.match(css.match(/\.ledger \.fill \{([^}]*)\}/)[1], /height: 8px/, "a thin mark");
 });
 
-// ---- The header band (#62) ----
+// ---- The header band ----
 const wallCss = () => read("./fleet/wall.css");
 const bandTokens = () => {
   const css = wallCss();
@@ -505,7 +505,7 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   // The waves ride the stand's head, in a box that is the figure's.
   assert.match(block(`${FULL} .portrait`), /left: calc\(var\(--stand-hx\) \* var\(--stand-w\) - var\(--wall-face\) \/ 2\);\s*top: calc\(var\(--stand-hy\) \* var\(--stand-h\) - var\(--wall-face\) \/ 2\);/);
   assert.match(block(`${FULL} .aura`), /left: calc\(-1 \* var\(--stand-out\)\);\s*top: calc\(-1 \* var\(--stand-over\)\);\s*width: var\(--stand-w\);\s*height: var\(--stand-h\);/);
-  // The hero, when the wall has room: 350 px wide (AJ's framing), across two columns where there are two.
+  // The hero, when the wall has room: 350 px wide, across two columns where there are two.
   assert.match(standCss, /\.wall\[data-hero="tall"\]:not\(\[data-density="compact"\]\) > :is\(\.card\.has-loop\.has-stand:not\(\.tone-done, \.dim\), \.lane-head:has\(\+ \.card\.has-loop\.has-stand:not\(\.tone-done, \.dim\)\)\) \{ --stand-w: 350px; \}/);
   const two = standCss.slice(standCss.indexOf("@container wall (min-width: 856px)"));
   assert.match(two, /\.wall\[data-hero="tall"\]:not\(\[data-density="compact"\]\) > \.card\.has-loop\.has-stand:not\(\.tone-done, \.dim\) \{ grid-column: span 2; \}/);

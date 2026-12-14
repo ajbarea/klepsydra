@@ -15,27 +15,27 @@
 # (hooks, status line, launcher, cast) match the checkout; both memory slices
 # have a MemoryMax, nest, and every fleet scope started since sits in its slice
 # (a FAIL), and the caps fit this machine and the orchestrator's peak (a warning).
-# The auth mode: subscription only, or subscription + headless credit (#260),
-# a warning while that credit is spent, until the reset its error named (#429),
+# The auth mode: subscription only, or subscription + headless credit,
+# a warning while that credit is spent, until the reset its error named,
 # and a FAIL when an interactive config folder sets an API key or helper.
 # The heavy lock's holders (pid, command, age, scope, headless job) and the
 # runs queued on it, with a warning when a holder is a bare sleep or outlived
-# its headless job (#260). The heavy pool: its size, the holders of slots 2..N,
-# the line, and the last 24 hours of waits, warning on a wait past an hour (#423).
+# its headless job. The heavy pool: its size, the holders of slots 2..N,
+# the line, and the last 24 hours of waits, warning on a wait past an hour.
 # Open Playwright MCP browsers (pid, owning session, idle time), with a warning
-# past FLEET_BROWSER_IDLE_MIN or for one whose MCP server is gone (#379).
+# past FLEET_BROWSER_IDLE_MIN or for one whose MCP server is gone.
 # agy's and Copilot's model lists, kept in models-<engine>.txt: a change is a
-# warning to review routing in docs/engines.md for 3 days (#513).
+# warning to review routing in docs/engines.md for 3 days.
 # The lock folder the hooks and launcher share (FAIL with the reason when they
 # cannot lock; a warning when the fleet hook could not in the last hour).
-# Worktrees whose pushes skip the CI gate's pre-push hook (#739) are a warning.
-# The fleet guard (#709): installed root-owned and the same as fleet/guard/
+# Worktrees whose pushes skip the CI gate's pre-push hook are a warning.
+# The fleet guard: installed root-owned and the same as fleet/guard/
 # (a warning when missing or stale, a FAIL when a session could change it).
-# Briefs whose shared rules
-# are out of date, and a second folder not logged in, are warnings.
+# Briefs whose shared rules are out of date, and a second folder not logged in,
+# are warnings.
 # With `--json FILE` (the fleet-doctor timer) it also writes the checks to FILE
 # for the wall, and logs a check only when its status changed since FILE's run.
-# `--prune` instead removes finished agents' rows from panes.tsv (#220), with a
+# `--prune` instead removes finished agents' rows from panes.tsv, with a
 # backup beside it, and runs no checks.
 set -u
 FLEET_TARGET=fleet::doctor
@@ -72,7 +72,7 @@ if [[ -n $json && -f $json ]]; then
   while IFS=$'\t' read -r c s d; do
     [[ -n $c ]] || continue
     was[$c]=$s
-    # A wall down because klepsydra was quit is no strike against it (#392's debounce).
+    # A wall down because klepsydra was quit is no strike against it.
     [[ $d == "klepsydra is not running"* ]] && was_quit[$c]=1
   done < <(jq -r '.checks[]? | [.check, .status, (.detail // "")] | @tsv' "$json" 2>/dev/null)
 fi
@@ -103,7 +103,7 @@ report() { # ok|warn|FAIL CHECK DETAIL [KEY=VALUE...]: the values are logged wit
   esac
 }
 
-# In --json, debounces the wall's red: warns on the first failure and fails on two in a row (#392).
+# In --json, debounces the wall's red: warns on the first failure and fails on two in a row.
 report_debounced() { # CHECK DETAIL [KEY=VALUE...]
   local check detail
   check=$(tilde "$1") detail=$(tilde "$2")
@@ -189,17 +189,17 @@ else
   report FAIL "resume loop" "$( ((beat)) && echo "last pass $((now - beat)) s ago" || echo "no pass recorded")"
 fi
 
-# The worker cap (#693): who runs on each account against its cap, and the
+# The worker cap: who runs on each account against its cap, and the
 # priority order the resume service and fleet recover start the waiting in.
 while IFS=$'\t' read -r cap_st cap_check cap_d; do
   report "$cap_st" "$cap_check" "$cap_d"
 done < <(cap_doctor)
 
-# The keepalive timer (#661): its health and the last idle span, from its state.
+# The keepalive timer: its health and the last idle span, from its state.
 IFS=$'\t' read -r ka_st ka_d < <(bash "$here/keepalive.sh" --doctor 2>/dev/null)
 report "${ka_st:-FAIL}" "keepalive" "${ka_d:-fleet keepalive --doctor gave no answer}"
 
-# The orchestrator's schedule (#444): its timer, and a job held past 15 min.
+# The orchestrator's schedule: its timer, and a job held past 15 min.
 IFS=$'\t' read -r sc_st sc_d < <(python3 -I "$here/schedule.py" --doctor 2>/dev/null)
 report "${sc_st:-FAIL}" "schedule" "${sc_d:-fleet schedule --doctor gave no answer}"
 
@@ -224,8 +224,8 @@ else
   report ok "session files" "every session file parsed"
 fi
 
-# Limits as the fleet hook's StopFailure record dates them (#311), else as the
-# panes show them (#263): one still at a limit OVERDUE_S past its reset was
+# Limits as the fleet hook's StopFailure record dates them, else as the
+# panes show them: one still at a limit OVERDUE_S past its reset was
 # missed by the resume service; a reset time beside a limit
 # wording LIMIT_RE does not know means Claude Code renamed its message again.
 overdue="" unknown="" resets=""
@@ -234,7 +234,7 @@ for p in $orch $panes; do
   s=$(screen "$p")
   busy "$s" && continue
   lnow=${FLEET_NOW:-$now} # tests set the clock
-  # The fleet hook's StopFailure record dates the reset exactly (#311).
+  # The fleet hook's StopFailure record dates the reset exactly.
   if ev=$(limit_event "$p") && r=${ev%%$'\t'*} && (( r > 0 )); then
     if (( lnow - r > ${FLEET_OVERDUE_S:-600} )); then
       overdue+="$p " resets+="$p:$(date -d "@$r" '+%H:%M') "
@@ -279,11 +279,11 @@ for p in $orch $panes; do
   who=$(reg_field "$p" 2)
   [[ $p == "$orch" ]] && who=orchestrator
   if ! fleet_panes | grep -qx "$p"; then
-    # A worker's gone pane gets its one verdict from the agents check (#220).
+    # A worker's gone pane gets its one verdict from the agents check.
     [[ $p == "$orch" ]] && report FAIL "remote control $p ($who)" "the orchestrator's pane is gone"
     continue
   fi
-  # Open with its agent dead (#288): the session file still holds the link, so
+  # Open with its agent dead: the session file still holds the link, so
   # the check below would pass. A shell in front gets a second look (a starting
   # command shows one for a moment). A worker's verdict is the agents check's.
   if why=$(pane_dead_why "$p") && { [[ $why != *prompt* ]] || { sleep "${FLEET_DEAD_RECHECK_S:-1}"; why=$(pane_dead_why "$p"); }; }; then
@@ -302,9 +302,9 @@ for p in $orch $panes; do
   fi
 done
 
-# Whether the wall at BASE answers (#246): the pass or fail. A Windows program
+# Whether the wall at BASE answers: the pass or fail. A Windows program
 # run from WSL now and then fails once at start, so a miss is tried again.
-# A stalled probe (timeout or interop failure) is a warning, never a failure (#392).
+# A stalled probe (timeout or interop failure) is a warning, never a failure.
 phone_body=""
 # When the app's log ends on its quit line (src-tauri/src/main.rs) and no
 # klepsydra.exe runs, the wall is down because AJ quit it, not broken: prints
@@ -357,11 +357,11 @@ phone() { # CHECK BASE
   [[ -n $phone_body ]] || phone_body=$body
   report ok "$1" "answers at $2"
 }
-# Every setting the app keeps (#484): a file that is not one JSON object is
+# Every setting the app keeps: a file that is not one JSON object is
 # never overwritten, so nothing set in the wall or the tray is kept until it is fixed.
 prefs_get theme >/dev/null
 [[ $? == 2 ]] && report warn prefs "prefs.json does not read as one JSON object: theme, density, voices, zoom, layout and the tray switches are not kept after a restart until it is fixed or removed" prefs="$KLEPSYDRA_DIR/prefs.json"
-# The phone wall is AJ's to switch off (#328): prefs.json's phone_wall, read
+# The phone wall is AJ's to switch off: prefs.json's phone_wall, read
 # as the wall reads it (src-tauri/src/phone.rs: a missing or unreadable file is off).
 pw=$(prefs_get phone_wall)
 case $? in
@@ -394,7 +394,7 @@ if [[ $pw == true ]]; then
   fi
 fi
 
-# The usage readings' age (#246). Only a session's status line refreshes them,
+# The usage readings' age. Only a session's status line refreshes them,
 # so they age while no turn runs (every agent limited, Heph between turns) and
 # nothing is broken: stale is a warning only while some pane is mid-turn.
 # Missing readings are unknown, never fresh.
@@ -445,7 +445,7 @@ for dir in $FLEET_ACCOUNTS; do
   fi
 done
 
-# Each role's preferred account (#175): a live pane left on another while its own has room.
+# Each role's preferred account: a live pane left on another while its own has room.
 now=$(date +%s) away=""
 for p in $orch $panes; do
   fleet_panes | grep -qx -- "$p" || continue
@@ -463,7 +463,7 @@ else
   report ok "preferred accounts" "every pane on its role's preferred account, or that one is short of room"
 fi
 
-# Each live card's character and its terminal's voice (#389): the card decides the session's voice.
+# Each live card's character and its terminal's voice: the card decides the session's voice.
 voice_voices=${KERYX_VOICES:-${XDG_CACHE_HOME:-$HOME/.cache}/keryx/voices.json}
 proc_root=${KLEPSYDRA_PROC:-/proc}
 # What keryx speaks is its hold in voices.json (a `keryx voice` pick outranks the
@@ -480,7 +480,7 @@ while IFS=$'\t' read -r _ expected pid start ended; do
 done < <(fleet_rows "$KLEPSYDRA_DIR/fleet" '[(if .orchestrator == true then orch_face else (.voice | or_q) end),
   ((.claude.pid // "-") | tostring | or_q), ((.claude.start // "-") | tostring | or_q), (if .ended then 1 else 0 end)]')
 
-# CI reds routed to an agent (#180) wait in its inbox for an idle prompt; an hour is too long.
+# CI reds routed to an agent wait in its inbox for an idle prompt; an hour is too long.
 stale_inbox=$(find "$FLEET_STATE/inbox" -mindepth 2 -maxdepth 2 -name '*.txt' -type f -mmin +60 -printf '%P ' 2>/dev/null)
 if [[ -n $stale_inbox ]]; then
   report warn "CI inbox" "undelivered over an hour (the agent never sat idle): ${stale_inbox% }"
@@ -488,7 +488,7 @@ else
   report ok "CI inbox" "nothing waiting over an hour"
 fi
 
-# The pane watcher unit (#558): once installed it should always run.
+# The pane watcher unit: once installed it should always run.
 if $SYSTEMCTL --user cat fleet-watch.service >/dev/null 2>&1; then
   wstate=$($SYSTEMCTL --user is-active fleet-watch.service 2>/dev/null)
   if [[ $wstate == active ]]; then report ok "pane watcher unit" "fleet-watch.service runs"
@@ -496,8 +496,8 @@ if $SYSTEMCTL --user cat fleet-watch.service >/dev/null 2>&1; then
 fi
 # Processes running watch-panes.sh itself (bash, then the script), not a shell that names it.
 watchers=$($PS -eo args= 2>/dev/null | awk '$1 ~ /(^|\/)bash$/ && $2 ~ /(^|\/)watch-panes\.sh$/ { $1 = $2 = ""; sub(/^ +/, ""); printf "%s;", $0 }')
-# None running is expected while no agent runs, and while every live agent waits out a usage limit
-# (#246): a watcher would wake at once on each limited pane.
+# None running is expected while no agent runs, and while every live agent waits out a usage limit:
+# a watcher would wake at once on each limited pane.
 if [[ -n $watchers ]]; then
   report ok "pane watcher" "watching ${watchers%;}"
 else
@@ -525,20 +525,20 @@ else
     report FAIL "pane watcher" "none running: the orchestrator is not woken when an agent finishes; start the watcher unit: systemctl --user restart fleet-watch.service (fleet handoff --resume does it)" limited="$limited" not_limited="$free"
   fi
 fi
-# Registered agents, one verdict per row (#220): a session gone without an end
+# Registered agents, one verdict per row: a session gone without an end
 # (after a hard shutdown, all of them) is a FAIL for `fleet recover`; one that
 # finished cleanly is a warn until its row is pruned.
 gone="" done_=""
 while IFS= read -r row; do
   IFS=$'\t' read -r p name _ sid _ <<<"$row"
   [[ -n $p && -n $name ]] || continue
-  # The row's finish and unpause records follow its session's own file first (#261).
+  # The row's finish and unpause records follow its session's own file first.
   forget_resumed "$sid" "$name"
   state=$(row_state "$p" "$sid")
   # A pane open with its agent dead is gone, unless that agent had finished.
   [[ -n ${dead[$p]:-} && $state != finished ]] && state=gone
   # Running as its /clear successor: the row names that session from now on,
-  # as recover's repair does, so the successor's own end decides (#261 review 6).
+  # as recover's repair does, so the successor's own end decides.
   if [[ $state == running ]] && ! session_alive "$sid" && succ=$(row_successor "$p" "$sid") && [[ -n $succ ]]; then
     if set_session "$p" "$sid" "$succ"; then
       flog INFO "registry repaired" pane="$p" name="$name" session="$succ" by=doctor
@@ -561,11 +561,11 @@ else
   report ok "agents" "every registered session runs"
 fi
 [[ -n $gone && -n $done_ ]] && report warn "finished agents" "still in panes.tsv: ${done_% }: fleet doctor --prune"
-# Agents set aside (paused.tsv, `fleet pause`): listed, never a failure (#246).
+# Agents set aside (paused.tsv, `fleet pause`): listed, never a failure.
 paused=$(awk -F'\t' '$1 != "" && $1 !~ /^#/ { printf "%s, ", $1 }' "${FLEET_PAUSED:-$FLEET_STATE/paused.tsv}" 2>/dev/null)
 [[ -n $paused ]] && report ok "paused agents" "${paused%, }: fleet unpause NAME brings one back" paused="${paused%, }"
 # Reports `fleet done` could not deliver, and finished panes left open and
-# unread (done-reports.tsv; `fleet close NAME` clears a row), #445, #367.
+# unread (done-reports.tsv; `fleet close NAME` clears a row).
 undelivered="" unread="" panes_now=$(fleet_panes)
 # shellcheck disable=SC2034 # _ absorbs the optional 5th column (the report text)
 while IFS=$'\t' read -r at rname rpane rresult _; do
@@ -594,7 +594,7 @@ else
   report warn "briefs" "$(tr '\n' ' ' <<<"$stale")(fleet brief --check)"
 fi
 
-# The heavy lock (#289, #260): who holds it, since when, and from which scope
+# The heavy lock: who holds it, since when, and from which scope
 # or headless job. A flock belongs to an open file, so its holders are the
 # processes with the lock file open that are not queued on it. /proc/locks
 # cannot say: it hides a lock whose taker has exited, which is how heavy.sh
@@ -602,8 +602,8 @@ fi
 # is held (it takes a free lock for an instant), and a process blocked in the
 # kernel's lock wait, or the parent of one (heavy.sh waiting through its flock),
 # is queued. A holder that is a bare sleep, or whose headless job has ended,
-# holds it for nobody: a warning naming the pid to stop (11-13: a job's
-# orphaned sleep held it for 30 minutes and four jobs queued behind it).
+# holds it for nobody: a warning naming the pid to stop (a job's orphaned
+# sleep can hold it while other jobs queue behind it).
 heavy_lock_check() {
   local lock=${FLEET_HEAVY_LOCK:-/tmp/fleet-heavy.lock} real p q rc comm args age cg job st jpid wchan what=() bad=() waiting=0
   local -a open=() stat=()
@@ -665,7 +665,7 @@ heavy_lock_check() {
 }
 heavy_lock_check
 
-# The heavy pool (#423): its size from this machine, who holds slots 2..N (the
+# The heavy pool: its size from this machine, who holds slots 2..N (the
 # line above is slot 1), how many wait in line, and the last 24 hours of waits
 # from heavy.sh's run log. A waiter in line past FLEET_HEAVY_WAIT_WARN_MIN
 # minutes (60) warns.
@@ -740,7 +740,7 @@ heavy_pool_check() {
 }
 heavy_pool_check
 
-# Open Playwright MCP browsers (#379): pid, owning session (its fleet file's
+# Open Playwright MCP browsers: pid, owning session (its fleet file's
 # session id by the claude pid, else that pid) and idle time (since its profile
 # last changed). One idle past FLEET_BROWSER_IDLE_MIN minutes (30) warns, as
 # does one whose MCP server is gone (the resume service closes it).
@@ -755,7 +755,7 @@ browser_check() {
     else
       while IFS=$'\t' read -r f pane sock ended _ cpid _; do
         [[ $cpid == "$claude" && $ended == 0 ]] || continue
-        # The agent holding it (#533): its registry name, Heph in the orchestrator's
+        # The agent holding it: its registry name, Heph in the orchestrator's
         # pane; only for a pane on the fleet's own tmux server.
         name=""
         if [[ $pane == %* ]] && fleet_socket "$sock"; then
@@ -777,9 +777,9 @@ browser_check() {
 }
 browser_check
 
-# The browser hook (#533) in each account's settings: an entry without `|| true`
-# could block every browser call when the installed script misreads its mode
-# (11-25), so it fails; none registered, or a script without --pre-tool, warns.
+# The browser hook in each account's settings: an entry without `|| true`
+# could block every browser call when the installed script misreads its mode,
+# so it fails; none registered, or a script without --pre-tool, warns.
 browser_hook_check() {
   local dir cmds ungated="" unregistered="" n=0 script=$FLEET_HOOK_DIR/klepsydra-browser.sh
   for dir in $FLEET_ACCOUNTS; do
@@ -797,14 +797,14 @@ browser_hook_check() {
 }
 browser_hook_check
 
-# Voices (#273): the tray's mode has been applied to keryx (the resume service
+# Voices: the tray's mode has been applied to keryx (the resume service
 # applies a change within a pass; a mode left unapplied says why).
 if v=$(bash "$here/voices.sh" --check 2>/dev/null); then
   report ok "voices" "$v"
 else
   report warn "voices" "${v:-could not compare}"
 fi
-# Every fleet scope and both memory slices, read in one call (#289, #353): each
+# Every fleet scope and both memory slices, read in one call: each
 # unit's tasks, slice and memory cap, in the blocks systemctl separates with a
 # blank line (a property's place within a block is systemctl's, so Id is read
 # wherever it falls). A scope gone since list-units shows as inactive, with no slice.
@@ -821,8 +821,8 @@ while IFS= read -r line; do
     Id) u=${line#*=} ;; TasksCurrent) tn=${line#*=} ;; TasksMax) tc=${line#*=} ;; Slice) sl=${line#*=} ;; MemoryMax) mc=${line#*=} ;; ActiveState) st=${line#*=} ;;
   esac
 done < <($SYSTEMCTL --user show -p Id -p TasksCurrent -p TasksMax -p Slice -p MemoryMax -p ActiveState "$FLEET_SLICE" "$FLEET_WORKER_SLICE" "${scopes[@]}" 2>/dev/null; echo)
-# Each fleet session's scope against its task cap (#289): past TASKS_WARN_PCT
-# its next forks fail and its claude aborts, as on 11-03.
+# Each fleet session's scope against its task cap: past TASKS_WARN_PCT
+# its next forks fail and its claude aborts.
 TASKS_WARN_PCT=${TASKS_WARN_PCT:-80}
 near="" fullest="" fullest_pct=-1 uncapped=""
 for unit in "${scopes[@]}"; do
@@ -840,7 +840,7 @@ elif [[ -n $fullest ]]; then
 elif [[ -n $uncapped ]]; then
   report ok "task caps" "no task cap: ${uncapped% }" uncapped="${uncapped% }"
 fi
-# The fleet's memory slices (#353): both capped, the workers' inside the fleet's
+# The fleet's memory slices: both capped, the workers' inside the fleet's
 # and below it, and each fleet scope in its own: the orchestrator's (any scope
 # named for it, as launch.sh places it by the same launch; never by its pane,
 # which a stale orchestrator.pane can hand to a worker) in FLEET_SLICE, every
@@ -904,7 +904,7 @@ else
   report ok "memory cap" "$FLEET_SLICE $fleet_cap MiB, $FLEET_WORKER_SLICE $worker_cap MiB$of_heph" \
     fleet_mb="$fleet_cap" workers_mb="$worker_cap" peak_mb="${heph_peak:-}"
 fi
-# A hook or cast copy older than the checkout gives every session old behaviour (#244).
+# A hook or cast copy older than the checkout gives every session old behaviour.
 root=${here%/fleet} differ="" missing=""
 for c in "${HOOK_COPIES[@]}"; do
   if [[ ! -f $root/${c%% *} ]]; then missing+="${c%% *} "; continue; fi
@@ -917,7 +917,7 @@ elif [[ -n $differ ]]; then
 else
   report ok "installed copies" "the hooks, status line, launcher and cast match $root"
 fi
-# The fleet guard (#709): its managed settings entry and its two files, each
+# The fleet guard: its managed settings entry and its two files, each
 # root-owned and writable by root alone (else a session could rewrite it), and
 # each the same as this checkout's fleet/guard/ (else a merged change awaits
 # AJ's root install, docs/fleet-guard.md).
@@ -1016,7 +1016,7 @@ guard_check() {
   fi
 }
 guard_check
-# The lock folder (#517, #518): without one the fleet hook records no session
+# The lock folder: without one the fleet hook records no session
 # and the launcher refuses every click. The installed hook's own lock_dir block
 # says whether it can lock now and why not; the line the hook leaves when it
 # could not (KLEPSYDRA_DIR/lock-refused) says when it last failed this boot.
@@ -1040,7 +1040,7 @@ lock_check() {
   fi
 }
 lock_check
-# tmux 3.4 dies on a focus event to a dead pane (#290): the fleet's server must
+# tmux 3.4 dies on a focus event to a dead pane: the fleet's server must
 # carry the pane-died hook, which a server reads from its conf only at start.
 if t has-session 2>/dev/null; then
   if t show-hooks -g pane-died 2>/dev/null | grep -q 'klepsydra-pane-died\.sh'; then
@@ -1055,7 +1055,7 @@ if t has-session 2>/dev/null; then
 fi
 # A crash ends the fleet's tab, and WSL then shuts down within 15 s unless
 # .wslconfig keeps the distro up ([general] instanceIdleTimeout=-1): the tmux
-# watchdog can only recover after a crash that WSL stays up through (#292).
+# watchdog can only recover after a crash that WSL stays up through.
 wslconfig=${FLEET_WSLCONFIG:-${KLEPSYDRA_DIR%/AppData/*}/.wslconfig}
 if [[ -n ${FLEET_WSLCONFIG:-} || ${WSL_DISTRO_NAME:-} ]]; then
   if awk 'BEGIN { IGNORECASE = 1 } /^[[:space:]]*\[/ { g = (tolower($0) ~ /^[[:space:]]*\[general\]/) } g && tolower($0) ~ /^[[:space:]]*instanceidletimeout[[:space:]]*=[[:space:]]*-1[[:space:]]*$/ { f = 1 } END { exit !f }' "$wslconfig" 2>/dev/null; then
@@ -1064,7 +1064,7 @@ if [[ -n ${FLEET_WSLCONFIG:-} || ${WSL_DISTRO_NAME:-} ]]; then
     report warn "WSL stays up" "add instanceIdleTimeout=-1 under [general] in $wslconfig: without it WSL shuts down 15 s after a crash ends the fleet's tab, and the fleet comes back only when WSL next starts" wslconfig="$wslconfig"
   fi
 fi
-# The auth mode (#260): interactive sessions on the subscription only, and
+# The auth mode: interactive sessions on the subscription only, and
 # whether one-shot jobs also have the API credit (`fleet headless`). A config
 # folder an interactive session starts on that sets a key or helper is a FAIL.
 keyed=""
@@ -1076,7 +1076,7 @@ if [[ -n $keyed ]]; then
 elif ! key_config "$FLEET_HEADLESS_CONFIG"; then
   report ok "auth mode" "subscription only (no headless credit configured in $FLEET_HEADLESS_CONFIG)"
 elif credit=$(credit_out "${FLEET_NOW:-$(date +%s)}"); then
-  # A spent credit (#429): jobs are refused until the limit lifts.
+  # A spent credit: jobs are refused until the limit lifts.
   read -r c_at c_known c_job c_ended <<<"$credit"
   report warn "auth mode" "subscription only until $(credit_label "$c_at" "$c_known"): the headless credit is spent (job $c_job hit the API spend limit at $c_ended), so fleet headless refuses jobs until then" \
     credit_reset="$(date -u -d "@$c_at" +%FT%TZ)" job="$c_job"
@@ -1123,7 +1123,7 @@ for e in "${ENGINES[@]}"; do
   fi
 done
 
-# Each engine's model list (#513), kept in models-<engine>.txt (its time: when it
+# Each engine's model list, kept in models-<engine>.txt (its time: when it
 # was last read). It is asked at most every FLEET_MODELS_EVERY_S, success or not
 # (.asked): a list changes in weeks, and the doctor timer runs every few minutes.
 # A change is a warning for FLEET_MODELS_WARN_S (.changed), so the timer's next
@@ -1163,7 +1163,7 @@ for e in "${ENGINES[@]}"; do
   else
     report ok "models $e" "$count models" count="$count"
   fi
-  # The model delegate runs agy on (#636), against the recorded list: the
+  # The model delegate runs agy on, against the recorded list: the
   # measured ENG_AGY_MODEL gone means delegates moved to an unmeasured pick, or
   # fail when no Gemini -high is left; a FLEET_AGY_MODEL of this run's shell is
   # checked too (the timer's environment has none).
@@ -1183,7 +1183,7 @@ for e in "${ENGINES[@]}"; do
     fi
   fi
 done
-# Every PR a fleet lane opens carries engine:<agy|copilot|opus|sonnet> (#618):
+# Every PR a fleet lane opens carries engine:<agy|copilot|opus|sonnet>:
 # the review cap counts free-engine PRs by it and `fleet prs` costs each engine's
 # reviews by it, so an unlabelled one is invisible to both. One GitHub read of the
 # active sisters, cached FLEET_DOCTOR_PRS_TTL seconds (the timer runs every few
@@ -1200,7 +1200,7 @@ if [[ ${FLEET_PRS:-1} != 0 ]]; then
     report warn "engine labels" "the open PRs could not be read: $(jq -r '.error // "no answer"' <<<"$prs_out" 2>/dev/null)"
   fi
 fi
-# The push gate (#739): every worktree of every repo under FLEET_DIR pushes through the
+# The push gate: every worktree of every repo under FLEET_DIR pushes through the
 # pre-push hook that refuses a tree make pre-push has not stamped (fleet launch and
 # fleet install put it in; fleet ci-gate ensure ROOT does it by hand).
 if gate_out=$(timeout 30 python3 -I "$here/ci_gate.py" doctor "${FLEET_DIR:-$HOME/ajsoftworks}" 2>&1); then

@@ -1,4 +1,4 @@
-//! Who each session was, kept in the day log (#678): its name, the face it
+//! Who each session was, kept in the day log: its name, the face it
 //! wore, engine, repo and branch, whether it ran in a pane, and whether it was
 //! the orchestrator. The wall's snapshot drops a session ten minutes after it
 //! ends and the session file may go later still, so the water clock reads

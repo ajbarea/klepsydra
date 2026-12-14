@@ -1,8 +1,7 @@
 // The face of a session whose voice has no kourai character: a forge
 // medallion, a dark disc in a metal laurel ring around one serif initial.
-// Each identity is struck in one of six kourai metals, from kourai-khryseai's
-// gold (#C9944A, highlight #F1D2A1, shadow #AA771C) to a verdigris bronze, so
-// two voices with one initial still differ. One template drawn in a 96-unit
+// Each identity is struck in one of six kourai metals, from gold to a
+// verdigris bronze, so two voices with one initial still differ. One template drawn in a 96-unit
 // viewBox, so the strip's 28 px and the wall's 66 px are the same drawing.
 
 const C = 48; // centre of the viewBox

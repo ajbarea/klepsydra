@@ -4,10 +4,10 @@
 # FLEET_ACCOUNT when set (else launch.sh's pick); FLEET_WHY says why. It goes
 # through the resume service's fresh(), so two agents never run on one row: a
 # pane in a turn is waited on for RELAUNCH_WAIT_S (default 120) and refused if
-# it is still busy, launching nothing; if the old pane takes a prompt or a turn
-# while the new one starts, the new one goes and the old one stays (#274).
-# The worker cap (#693) holds it as launch.sh does: a relaunch onto another
-# account needs a slot there; one in place adds no worker.
+# it is still busy; if the old pane takes a prompt or a turn while the new one
+# starts, the new one goes and the old one stays.
+# The worker cap holds it as launch.sh does: a relaunch onto another account
+# needs a slot there; one in place adds no worker.
 # Prints pane=NEW on success. Exits 1 when refused or failed, 2 on bad usage.
 set -u
 FLEET_TARGET=fleet::relaunch

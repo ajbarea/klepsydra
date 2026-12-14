@@ -78,7 +78,7 @@ snap_refuse() { SNAP_TEST=$1 SNAP_INPUT=${3:-}; err "$2"; }
 
 # A scope with a memory and task cap around a command, in the workers' slice as
 # launch.sh gives a worker, with the command ranked first for the OOM killer
-# (oom-tool.sh), so a cap kills the engine, not an agent (#353);
+# (oom-tool.sh), so a cap kills the engine, not an agent;
 # FLEET_SYSTEMD_RUN=none runs it bare (the suite, a box with no user manager).
 # SCOPE_ARGV is the prefix (empty when bare), so the interactive window's command takes the same caps.
 scope_prefix() { # NAME
@@ -178,7 +178,7 @@ snapshot() { # REPO TASK SNAP (sets SNAP_DROPPED)
   # The engine is told, so a review does not read a missing file as an absent one.
   if (( SNAP_DROPPED )); then printf '\n\n%s file(s) were withheld from this copy because they looked like they hold a credential.\n' "$SNAP_DROPPED" >>"$snap/AGENTS.md"; fi
   if (( SNAP_BINARY )); then printf '\n\n%s binary or very large file(s) were left out of this copy.\n' "$SNAP_BINARY" >>"$snap/AGENTS.md"; fi
-  # The repo root, each way bash would spell it (#776): as git names it, as the
+  # The repo root, each way bash would spell it: as git names it, as the
   # caller's folder does through a link, and from ~, $HOME or ${HOME}; each a
   # literal (a dot or bar in a folder name is no pattern), the longest first.
   local roots=("$top") logical cdup r outside
@@ -235,7 +235,7 @@ notify_target() { # EXPLICIT
   orchestrator
 }
 
-# ---- print mode -----------------------------------------------------------
+# --- print mode ---
 
 run_print() { # ID ENGINE MODEL KIND SNAP TIMEOUT  -> sets RUN_STATUS, RUN_TEXT
   local id=$1 engine=$2 model=$3 kind=$4 snap=$5 timeout=$6 dir=$DEL_ROOT/$1 settings="" rc
@@ -296,7 +296,7 @@ cmd_print() { # args after option parsing
   meta_set "$id" engine="$used" model="$model" status="$status" secs="$((SECONDS - t0))" tried="${note%,}"
   flog INFO "delegate call" id="$id" engine="$used" model="$model" kind="$kind" mode=print status="$status" secs="$((SECONDS - t0))" path="$out"
   # An engine that could not do the task answers, and says so in its first lines
-  # (12-01: agy's lane could not open a URL, and the call read as ok).
+  # (a lane that could not open a URL would otherwise read as ok).
   local blocked
   blocked=$(head -n 12 -- "$out" 2>/dev/null | grep -m1 -iE '^[[:space:]]*(\*\*)?blocked\b' | cut -c1-300)
   if [[ $status == ok && -n $blocked ]]; then
@@ -308,7 +308,7 @@ cmd_print() { # args after option parsing
   [[ $status == ok ]]
 }
 
-# ---- interactive lanes ----------------------------------------------------
+# --- interactive lanes ---
 
 pane_screen() { t capture-pane -p -J -S -3000 -t "$1" 2>/dev/null; }
 # Lane ID's pane, only while that pane id still names the lane's own window: after a tmux
@@ -529,7 +529,7 @@ cmd_ls() {
   done
 }
 
-# ---- entry ----------------------------------------------------------------
+# --- entry ---
 
 sub=${1:-}
 case $sub in
@@ -609,7 +609,7 @@ if looks_secret <"$TASK"; then
   die "the task file holds what looks like a secret; nothing was sent" test=no_secret
 fi
 # A draft is new code that becomes a PR someone reviews: refused while the
-# review queue is full (#618).
+# review queue is full.
 # Research, review and ci are read-only and drain the queue, so they never ask.
 if [[ $KIND == draft ]]; then
   # shellcheck source=fleet/review-cap.sh

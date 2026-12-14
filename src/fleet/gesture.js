@@ -1,4 +1,4 @@
-// Cooperative wheel gestures over the water clock (#699), as map widgets do
+// Cooperative wheel gestures over the water clock, as map widgets do
 // them: a plain wheel scrolls the page and never zooms; Ctrl (or Cmd) with the
 // wheel zooms, and so does a touchpad pinch, which Chromium sends as a wheel
 // event with ctrlKey set. A sideways wheel, or Shift with the wheel, pans.

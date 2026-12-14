@@ -17,7 +17,7 @@ here=$(dirname "$(readlink -f "$0")")
 . "$here/review-cap.sh"
 usage() { sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
-# --help anywhere wins; one mode at most, and an unknown flag is named (#554).
+# --help anywhere wins; one mode at most, and an unknown flag is named.
 PRS_USAGE="usage: fleet prs [--json | --cap | --unlabelled | --labels]"
 for a in "$@"; do [[ $a == -h || $a == --help ]] && { usage; exit 0; }; done
 case ${1:-} in --cap | --labels | --unlabelled | --json | '') ;; *) fleet_unknown_opt "$1" "$PRS_USAGE" ;; esac

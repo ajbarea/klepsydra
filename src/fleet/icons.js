@@ -1,4 +1,4 @@
-// Brand marks shared by the wall's cards and the gauge's chips (#421): one copy.
+// Brand marks shared by the wall's cards and the gauge's chips: one copy.
 // Official model maker & harness icons from upstream brand assets (viewBox 0 0 24 24):
 // - Anthropic: Simple Icons (anthropic.svg, CC0)
 // - Gemini: Simple Icons (googlegemini.svg, CC0)

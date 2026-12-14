@@ -12,7 +12,7 @@ here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
 want=" $* "
-# The registry comes in on fd 3: a launch (wt.exe) drains stdin (#242).
+# The registry comes in on fd 3: a launch (wt.exe) drains stdin.
 while IFS=$'\t' read -r -u 3 p name brief sid _ account; do
   [[ -n $p && -n $name && -n $brief ]] || continue
   [[ $# -gt 0 && $want != *" $p "* ]] && continue
@@ -42,9 +42,8 @@ while IFS=$'\t' read -r -u 3 p name brief sid _ account; do
     fi
     continue
   fi
-  # In place: a worker parked at a limit wakes only once its reset is due,
-  # into a free slot here (#693); a wake that then fails parks it again. (A
-  # relaunch onto another account, above, takes its slot there through launch.sh.)
+  # In place: a worker parked at a limit wakes only once its reset is due, into a
+  # free slot here; a wake that then fails parks it again.
   if ! cap_wake "$account" "$name" "$p"; then
     if [[ $CAP_WHY == limit ]]; then
       flog INFO "fresh session skipped: the worker is parked at a limit until its reset" pane="$p" name="$name"

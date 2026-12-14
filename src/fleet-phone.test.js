@@ -242,7 +242,7 @@ test("the phone draws the gauge's rows with the gauge's own code: one model, no 
   assert.match(wall, /import \{ WAITING, toRows, usageRows \} from "\.\.\/gauge\.js";/);
   assert.match(wall, /import \{ readMode, readStops, syncEntries \} from "\.\.\/gaugeview\.js";/);
   assert.match(wall, /syncEntries\(limitRows, rows, \{ compact: true, stops: readStops\(\), mode: readMode\(\) \}, true\);/);
-  // The desktop strip draws chips (#421) from the same rows: toRows, then toChips.
+  // The desktop strip draws chips from the same rows: toRows, then toChips.
   assert.match(main, /import \{ readMode, readStops \} from "\.\/gaugeview\.js";/);
   assert.match(main, /const rows = toRows\(lastPayload, now\);/);
   assert.match(main, /chips = rows\.length \? toChips\(rows, now\) : \[\];/);

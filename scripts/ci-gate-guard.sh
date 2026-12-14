@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/ci-gate-guard.sh: the fleet guard's tests for a change (#739, #709), as CI's guard job
+# scripts/ci-gate-guard.sh: the fleet guard's tests for a change, as CI's guard job
 # and make pre-push both run them: the whole suite when a changed file (CI_GATE_CHANGED_FILE
 # names the list `ci_gate.py changed` prints) matches fleet/guard/full-suite-paths.re, the case
 # table otherwise.

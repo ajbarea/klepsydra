@@ -21,7 +21,6 @@ function el(tag, cls, text, attrs) {
   return node;
 }
 
-/** A list of label and value pairs. */
 function figures(pairs) {
   const dl = el("dl", "figures");
   for (const [label, value] of pairs) {

@@ -28,7 +28,7 @@ from pathlib import Path
 
 HOME = Path.home()
 STATE = Path(os.environ.get("FLEET_STATE", HOME / ".local/state/fleet-orchestrator"))
-# BRIEFING_DIR, else the folder lib.sh resolves (#531), passed in by `fleet shots`;
+# BRIEFING_DIR, else the folder lib.sh resolves, passed in by `fleet shots`;
 # the WSL clone for a bare run.
 REPO = Path(
     os.environ.get("BRIEFING_DIR")

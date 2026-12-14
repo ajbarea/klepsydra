@@ -1,6 +1,5 @@
-//! Marking a Needs you item done from the wall (#386, with #86's write
-//! rules). The markdown file stays the source of truth, and the wall's parser
-//! (markdown-it) alone decides where an item starts and ends: Done names the
+//! Marking a Needs you item done from the wall. The markdown file stays the
+//! source of truth, and the wall's parser (markdown-it) alone decides where an item starts and ends: Done names the
 //! file as the wall rendered it, the item's lines and the line they start on,
 //! and removes exactly those lines only while the file is still that text. A
 //! file an agent changed since is refused, never guessed at; the wall shows

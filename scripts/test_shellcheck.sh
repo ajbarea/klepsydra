@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for scripts/shellcheck.sh, make shellcheck's runner (#503), with a stub
+# Tests for scripts/shellcheck.sh, make shellcheck's runner, with a stub
 # in place of ShellCheck and a fake cgroup tree: no tmux, no real ShellCheck run.
 # Its runs go through fleet/heavy.sh on a private pool (#841), never the machine's.
 set -uo pipefail

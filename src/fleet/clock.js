@@ -1,4 +1,4 @@
-// The water clock (#656): the fleet's last 24 hours, one river per agent,
+// The water clock: the fleet's last 24 hours, one river per agent,
 // flowing left to right into now, with the heavy lock as a sluice across the
 // top and a pool that turns amber while someone waits on you. Ported from the
 // Streams mockup (docs/mockups/2026-12-01-water-clock/streams); fed a fleet
@@ -150,7 +150,7 @@ function mergeSegments(agents, end) {
 }
 
 /**
- * The orchestrator's row (#740): every session that ran in the orchestrator's
+ * The orchestrator's row: every session that ran in the orchestrator's
  * pane, whoever wore the role, as one river; orch.js decides its holders and
  * water.
  */
@@ -189,7 +189,7 @@ function build(d) {
   S.byId = byId;
   const groups = new Map();
   const tribs = [];
-  // The orchestrator's sessions, whoever held the role, share one row (#740).
+  // The orchestrator's sessions, whoever held the role, share one row.
   const orchs = [];
   for (const a of d.agents) {
     if (isTributary(a)) { tribs.push(a); continue; }
@@ -337,7 +337,7 @@ function build(d) {
 
 // ---------------------------------------------------------------- layout
 const stage = $("#wc-stage"), plot = $("#wc-plot"), glc = $("#wc-gl"), ovc = $("#wc-ov"), unc = $("#wc-un");
-// The river band (#699): every row under the lock. Past the rows' readable minimum
+// The river band: every row under the lock. Past the rows' readable minimum
 // it scrolls on its own, under the pinned axis and lock row; its labels scroll natively.
 const scroller = $("#wc-scroll"), band = $("#wc-band");
 let L = {};
@@ -684,7 +684,7 @@ function smooth(a, st, r) {
 }
 // A river whose live span is only minutes long at this zoom is too short for
 // its width to say anything (a minutes-old river at whole-day zoom): its
-// widths and pools averaged out, so it draws as a clean short river (#740)
+// widths and pools averaged out, so it draws as a clean short river
 // instead of a wedge where the smoothing and a rising pool meet its source.
 const STUB_COLS = 28;
 function calmStub(s, segs) {

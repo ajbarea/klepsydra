@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
 # launch.sh NAME TEXTFILE [claude args...]: open a fleet tmux window running
 # claude, with a session id of its own, inside a memory- and task-capped systemd
-# scope in the fleet's slice, whose cap holds every scope's total (#353): a
-# runaway test or build is killed there instead of freezing WSL, and claude,
-# ranked last for the OOM killer, outlives it (lib.sh, oom-tool.sh); with
-# Remote Control on (--remote-control NAME) and TEXTFILE as its first prompt;
-# nothing is typed into the pane. Registers the pane, session and folder in
-# panes.tsv for NAME when NAME is a fleet agent (a row exists, or task-NAME.src).
+# scope in the fleet's slice, whose cap holds every scope's total: a runaway test
+# or build is killed there instead of freezing WSL, and claude, ranked last for
+# the OOM killer, outlives it (lib.sh, oom-tool.sh); with Remote Control on
+# (--remote-control NAME) and TEXTFILE as its first prompt; nothing is typed into
+# the pane. Registers the pane, session and folder in panes.tsv for NAME when NAME
+# is a fleet agent (a row exists, or task-NAME.src).
 # The session runs on FLEET_ACCOUNT's config folder when set, else on the
 # first logged-in account with room and a free slot under the worker cap, in
 # FLEET_ACCOUNTS order (cap_best_account).
 # The whole launch has FLEET_LAUNCH_DEADLINE seconds (a session that takes no
-# keys, as on 10-29, fails in bounded time instead of holding its caller), and
-# only the window's creation is serialised with other launches.
+# keys fails in bounded time instead of holding its caller), and only the
+# window's creation is serialised with other launches.
 # Prints one line: pane=%N session=UUID account=DIR avail=MiB brief=started|blocked-by-limit|login-expired|NOT-DELIVERED.
 # A brief Claude Code answers with an expired login prints pane=none and
 # brief=login-expired and exits 1: the pane is closed, the folder marked
 # (mark_login_expired, so the next pick skips it) and NAME's row left as it was.
 # A folder already marked opens no pane and prints the same.
-# The worker cap (#693, fleet/cap.sh) holds every launch but the orchestrator's:
+# The worker cap (fleet/cap.sh) holds every launch but the orchestrator's:
 # over its account's cap a launch is refused, printing "CAP: " and who runs
 # (exit 2); --force REASON first launches anyway and logs REASON. FLEET_REPLACES
 # names the pane a fresh session replaces (fresh()), which adds no worker; a
@@ -44,11 +44,11 @@ fleet_guard_positional "$usage" 0 "${@:1:2}"
 refuse() { err "$1"; flog ERROR "launch refused: $1" name="$name"; exit 2; }
 name=$1 txt=$2
 shift 2
-# A face's name launches the orchestrator wearing that face (#577): under any
+# A face's name launches the orchestrator wearing that face: under any
 # other name he would run as a worker (worker slice, settings and a worker face).
 case ${name,,} in
   athena | hephaestus)
-    # The name decides the face, over a FLEET_VOICE the launcher left set (#577, #770).
+    # The name decides the face, over a FLEET_VOICE the launcher left set.
     [[ ${name,,} == athena ]] && FLEET_VOICE=bf_emma || FLEET_VOICE=am_michael
     FLEET_SETTINGS=${FLEET_SETTINGS-}
     flog INFO "launch: a face's name starts the orchestrator" asked="$name" name="$FLEET_ORCH_NAME" voice="$FLEET_VOICE"
@@ -87,7 +87,7 @@ if login_expired "$account"; then
   echo "pane=none session=$sid account=$account avail=${avail}MiB brief=login-expired" # logcheck: ignore[stderr-for-errors] # the result line
   exit 1
 fi
-# The worker cap (#693). The reservation counts this launch until it exits,
+# The worker cap. The reservation counts this launch until it exits,
 # by when its row names the new pane.
 marker=""
 on_exit() {
@@ -119,12 +119,11 @@ if [[ $name != "$FLEET_ORCH_NAME" ]]; then
   (( forced )) && flog WARN "launch over the worker cap: forced" name="$name" account="$account" reason="$force" running="$CAP_N" cap="$CAP_MAX" who="$CAP_WHO"
 fi
 # Workers bypass permissions and Heph does not, so Heph's SendMessage would wait
-# for AJ's approval; worker-settings.json accepts it (AJ approved 2026-10-27).
+# for AJ's approval; worker-settings.json accepts it.
 # The subagent cap enforces the briefs' rule of at most two at a time.
 # FLEET_SETTINGS="" starts it without them (the orchestrator, fleet recover).
 # Who speaks is keryx's own setting, which `fleet voices` keeps in line with
-# the tray's Voices mode for running sessions too (#273), so no session is
-# started with KERYX_ENABLED.
+# the tray's Voices mode, so no session is started with KERYX_ENABLED.
 settings=${FLEET_SETTINGS-$FLEET_STATE/worker-settings.json}
 # Never the launcher's own KERYX_VOICE: a session launching another (Heph a
 # worker) would hand it its own voice, and the card its face.
@@ -148,17 +147,17 @@ if [[ -z $voice && -r $KLEPSYDRA_DIR/picks.json ]]; then
   voice=$(jq -r --arg key "agent:$name" '.[$key] // empty' "$KLEPSYDRA_DIR/picks.json" 2>/dev/null)
 fi
 # KLEPSYDRA_AGENT names the session's agent to the fleet hook, so its card keeps
-# its face across relaunches (#172).
+# its face across relaunches.
 # No KERYX_ENABLED from the tmux server's environment either (a server started
 # from a session with keryx off would pass it on and outrank keryx's setting).
-# FLEET_SUCCEEDS (a session id) names the orchestrator a move replaces (#226).
+# FLEET_SUCCEEDS (a session id) names the orchestrator a move replaces.
 # KLEPSYDRA_WORKER marks a session started with worker settings, so start-up
-# hooks meant for the orchestrator (the stale-PR list) skip it (#309).
-# Subscription only (#260): an interactive session never starts on an API
+# hooks meant for the orchestrator (the stale-PR list) skip it.
+# Subscription only: an interactive session never starts on an API
 # credential. A key, token or named profile in this environment is dropped
 # (NO_KEY_ENV), and a config folder or settings that set one are refused, since
 # a session on a key loses the claude.ai login, its connectors and Remote
-# Control, and the promotional credit does not cover interactive use (#241).
+# Control, and the promotional credit does not cover interactive use.
 for s in "$(keyed_settings "$account" "$dir")" ${settings:+"$settings"}; do
   if [[ -n $s ]] && key_settings "$s"; then
     flog ERROR "launch refused: its settings hold an API key helper or key; interactive sessions run on the subscription only (fleet headless runs key jobs)" name="$name" settings="$s"
@@ -190,8 +189,8 @@ worker_trace=${worker_tp:3:32}
 cmd="$(fleet_oom_floor)env -u KERYX_ENABLED -u KERYX_VOICE -u KLEPSYDRA_WORKER ${NO_KEY_ENV}$(config_env "$account")$(fleet_oom_env)${pin}KLEPSYDRA_AGENT=$(printf '%q' "$name") TRACEPARENT=$worker_tp ${succeeds}${settings:+KLEPSYDRA_WORKER=1 }CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=2 ${FLEET_CLAUDE:-claude} --session-id $sid${settings:+ --settings $(printf '%q' "$settings")} $* --remote-control $(printf '%q' "$name") \"\$(cat -- $(printf '%q' "$txt"))\""
 tmax="" role=""
 if [[ ${FLEET_SCOPE:-1} != 0 ]]; then
-  # A task cap of its own (#289): inherited, it was DefaultTasksMax, and on
-  # 11-03 one worker's scope filled it and its claude aborted.
+  # A task cap of its own: inherited, it was DefaultTasksMax, which one
+  # worker's scope could fill and abort its claude.
   tasks=""
   if tmax=$(fleet_tasks_max); then
     tasks="-p TasksMax=$tmax "
@@ -199,9 +198,9 @@ if [[ ${FLEET_SCOPE:-1} != 0 ]]; then
     flog WARN "no task cap readable; the scope inherits DefaultTasksMax" name="$name"
   fi
   # The orchestrator (launched under FLEET_ORCH_NAME, as doctor and the fleet
-  # hook know it) sits in the fleet's slice beside the workers' (#353). No
+  # hook know it) sits in the fleet's slice beside the workers'. No
   # MemoryHigh: past it the kernel throttles the scope, claude too, and never
-  # kills (11-11: a worker froze there, load 110).
+  # kills (a worker froze there).
   role=worker
   [[ $name == "$FLEET_ORCH_NAME" ]] && role=orchestrator
   # The brief is an argument: a description of its own keeps it out of the unit's
@@ -212,7 +211,7 @@ if [[ ${FLEET_SCOPE:-1} != 0 ]]; then
   (( ${v:-0} >= 254 )) && noexpand="--expand-environment=no "
   cmd="$sdrun --user --scope --collect --unit=fleet-$name-$(date +%s) --description=$(printf '%q' "fleet $name") ${noexpand}$(fleet_slice_opts "$role") -p MemoryMax=${MEM_MAX:-5G} -p MemorySwapMax=${MEM_SWAP:-1G} ${tasks}$cmd"
 fi
-# The push gate (#739): every repo under the session's folder pushes through the pre-push
+# The push gate: every repo under the session's folder pushes through the pre-push
 # hook that refuses a tree make pre-push has not stamped; installed where it is missing.
 timeout 10 python3 -I "$here/ci_gate.py" ensure "$dir" >/dev/null 2>&1 ||
   flog WARN "ci gate hook not on in every repo; fleet ci-gate doctor lists where" dir="$dir"
@@ -225,13 +224,13 @@ took() { printf '%s' "$((SECONDS - began))"; }
 exec 8>>"$FLEET_STATE/.launch.lock"
 flock -w 120 8 || { flog ERROR "launch held: another launch kept the lock for 2 min" name="$name"; exit 1; }
 before=$(fleet_panes | sort)
-# Every fleet launch opens behind the window in view (#216). Its caller brings
+# Every fleet launch opens behind the window in view. Its caller brings
 # a replacement forward only where AJ was watching the window it replaces
 # (fresh, heph_move, relaunch-fresh) or nothing has moved since a cold recover.
-# No stdin for the launcher: a caller reading a list on it would lose the rest (#242).
+# No stdin for the launcher: a caller reading a list on it would lose the rest.
 # Nor this launch's own FLEET_* settings: a tmux server the launcher starts copies
 # its environment into every later pane, so Heph's FLEET_SETTINGS='' would start
-# each worker after him unmarked, on his account (#310 review 1).
+# each worker after him unmarked, on his account.
 if ! out=$(cd ~ && env -u FLEET_SETTINGS -u FLEET_ACCOUNT -u FLEET_SUCCEEDS -u FLEET_VIEW_FOLLOW -u FLEET_REPLACES -u KERYX_VOICE -u TRACEPARENT -u FLEET_RUN_ID KLEPSYDRA_CLAUDE="$cmd" KLEPSYDRA_TMUX_SOCKET="$FLEET_SOCK" KLEPSYDRA_BACKGROUND=1 bash "${FLEET_LAUNCHER:-$HOME/.claude/klepsydra-launch.sh}" new "$dir" </dev/null 2>&1 7>&- 8>&-); then
   flog ERROR "launch failed: the launcher refused" name="$name" said="$out"
   echo "launch failed: $out" # logcheck: ignore[stderr-for-errors] # the result line
@@ -253,7 +252,7 @@ trap 'exit 143' TERM INT
 exec 8>&-
 flog INFO "window opened" event=fleet.worker.launched name="$name" pane="$pane" session_id="$sid" worker_trace="$worker_trace" account="$account" tasks_max="${tmax:-none}" slice="${role:-none}" took_s="$(took)"
 # The brief went in as claude's first prompt, and Remote Control came up with
-# it (#315). The session's transcript says when the brief was taken (its first
+# it. The session's transcript says when the brief was taken (its first
 # prompt record) and whether Remote Control is on; the screen only shows a limit.
 tp=""
 found() { [[ -n $tp ]] || tp=$(FLEET_PROJECTS="$account/projects" transcript "$sid"); [[ -n $tp ]]; }
@@ -326,7 +325,7 @@ if [[ -n $row_brief ]]; then
   mv -- "$tmp" "$REGISTRY"
 fi
 # A successor launched by hand (FLEET_SUCCEEDS naming the orchestrator on
-# record) takes the view at once (#773), once its brief started (one at a limit
+# record) takes the view at once, once its brief started (one at a limit
 # or not delivered leaves AJ on the live one); a move sets FLEET_VIEW_FOLLOW=0
 # and hands the view over itself once it has checked the old pane.
 if [[ $brief == started && ${FLEET_VIEW_FOLLOW:-1} != 0 && ${FLEET_SUCCEEDS:-} =~ ^[0-9a-f-]{36}$ ]] &&

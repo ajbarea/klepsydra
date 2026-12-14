@@ -1,5 +1,5 @@
 #!/bin/bash
-# fleet-guard.sh: the fleet guard (#709, #705), a PreToolUse hook on Bash, Monitor,
+# fleet-guard.sh: the fleet guard, a PreToolUse hook on Bash, Monitor,
 # Write, Edit, MultiEdit and NotebookEdit in every session. Installed root-owned at
 # /usr/local/lib/fleet-guard/ beside fleet_guard.py, and registered in
 # /etc/claude-code/managed-settings.d/50-fleet-guard.json, which no session

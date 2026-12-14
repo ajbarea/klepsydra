@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# close.sh NAME: close the pane of a finished agent once its report is read
-# (#445). `fleet done` leaves the pane open so the report can be read; the
+# close.sh NAME: close the pane of a finished agent once its report is read.
+# `fleet done` leaves the pane open so the report can be read; the
 # orchestrator runs this after reading it. NAME must be in finished.tsv (a
 # running agent is never closed), and its pane must still run the session that
-# finished there: panes ids are reused by a restarted tmux server. The pane gets
+# finished there: pane ids are reused by a restarted tmux server. The pane gets
 # /exit once it is confirmed at rest (close_now), and is never killed. The
 # agent's record in done-reports.tsv is dropped, which also clears the doctor's
-# flag. NAME may instead be a former orchestrator's pane id (%N, #444): after a
+# flag. NAME may instead be a former orchestrator's pane id (%N): after a
 # handover by hand the outgoing face's pane stays open until this closes it, his
 # pane watcher (his successor watches the panes now) stopped with it; other
-# background work (a subagent, a shell of his) refuses the close. Exits 1 when NAME has not finished, the pane is the orchestrator's, is
-# not confirmed at rest, or is still there after /exit; 2 on bad usage. Each
-# refusal is logged with the check that failed and what differed;
-# `close.sh --why NAME` prints NAME's last close record from the fleet log.
+# background work (a subagent, a shell of his) refuses the close. Exits 1 when
+# NAME has not finished, the pane is the orchestrator's, is not confirmed at
+# rest, or is still there after /exit; 2 on bad usage. Each refusal is logged
+# with the check that failed and what differed; `close.sh --why NAME` prints
+# NAME's last close record from the fleet log.
 set -u
 FLEET_TARGET=fleet::close
 here=$(dirname "$(readlink -f "$0")")
@@ -50,7 +51,7 @@ name=$1
 # The newest finished row of that name (names compare as text).
 mapfile -t row < <(awk -F'\t' -v n="$name" '$2 "" == n "" { p = $1; s = $4 } END { if (p != "") { print p; print s } }' "$FINISHED" 2>/dev/null)
 pane=${row[0]:-} sid=${row[1]:-}
-# A former orchestrator's pane (#444): it runs a session its file marks the orchestrator's,
+# A former orchestrator's pane: it runs a session its file marks the orchestrator's,
 # which neither orchestrator.pane nor orchestrator.session names any more, while the one they
 # name runs (his successor took over). Sets FORMER_SID, or FORMER_WHY when PANE is not one.
 FORMER_ORCH=0 FORMER_SID="" FORMER_WHY=""

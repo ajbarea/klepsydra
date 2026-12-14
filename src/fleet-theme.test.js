@@ -1,4 +1,4 @@
-// The character themes (#135): Kourai, Professions and DiceBear, as data.
+// The character themes: Kourai, Professions and DiceBear, as data.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";

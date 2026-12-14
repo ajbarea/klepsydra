@@ -6,7 +6,7 @@ import { engineInfo, card } from "./fleet/model.js";
 const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
 
 test("engineInfo maps harness and model to maker and tooltip", () => {
-  // agy running Claude Opus 4.6 (AJ's exact 11-14 example)
+  // agy running Claude Opus 4.6
   const agyClaude = engineInfo("agy", "Claude Opus 4.6");
   assert.equal(agyClaude.engine, "agy");
   assert.equal(agyClaude.harness, "agy");

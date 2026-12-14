@@ -13,7 +13,7 @@ export function wallState(sessions) {
 export const endedIds = (sessions) => sessions.filter((s) => s.status === "ended").map((s) => s.session_id);
 
 /**
- * What Ignite the forge says, from `fleet recover`'s plan (#625), its lines
+ * What Ignite the forge says, from `fleet recover`'s plan, its lines
  * joined by tabs: who it brings back or starts, that Heph already runs, or why
  * it starts no Heph.
  */

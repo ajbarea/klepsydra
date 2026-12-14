@@ -154,7 +154,7 @@ pub struct View {
     /// so the card can play it; left out of the JSON without one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_at: Option<i64>,
-    /// It holds the shared Playwright MCP browser open (#533); left out of
+    /// It holds the shared Playwright MCP browser open; left out of
     /// the JSON when it does not.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub browser: bool,
@@ -221,7 +221,7 @@ pub fn view(entry: &Entry, now: i64) -> Option<View> {
         .beat
         .as_ref()
         .map_or(entry.modified, |b| b.0.max(entry.modified));
-    // agy lists no background work; its live child shells are its crew (#416).
+    // agy lists no background work; its live child shells are its crew.
     let agy = f.engine.as_deref() == Some("agy");
     let live = f.shells_live.unwrap_or(0);
     let mut crew = Crew::default();
@@ -384,14 +384,14 @@ pub fn view(entry: &Entry, now: i64) -> Option<View> {
     })
 }
 
-/// The orchestrator's faces are its alone (#172, #222, #244): a worker holding
+/// The orchestrator's faces are its alone: a worker holding
 /// Hephaestus's or Athena's voice gives it up, and the orchestrator gives up
 /// any voice but its own face's, so it wears that face by its pick
 /// (crate::picks) whatever voice keryx gave it. Runs before
 /// keep_faces_distinct, so a worker's claim on those voices never costs it.
 fn reserve_heph(shown: &mut [(&SessionFile, View)]) {
     // Each face's orchestrator is the newest live session flagged so that wears
-    // it, so an active one and its warm backup show side by side (#244); an
+    // it, so an active one and its warm backup show side by side; an
     // ended old one (after a /clear or a move) and any other are workers here.
     let mut newest: HashMap<&'static str, (i64, String)> = HashMap::new();
     for (f, v) in shown.iter() {
@@ -832,7 +832,7 @@ mod tests {
 
     #[test]
     fn the_exact_file_the_resume_service_writes_for_a_running_agy_task_reads_working() {
-        // What resume-at-reset.sh writes while an agy child shell runs (#416):
+        // What resume-at-reset.sh writes while an agy child shell runs:
         // no background entries, the live count only.
         let text = format!(
             r#"{{"v":1,"session_id":"cb9fa591-1514-44d1-a31c-eba4a7cb41ed","engine":"agy","state":"working","reason":"background","state_at":{},"written_at":{},"shells_live":1}}"#,

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The worker cap (#693): at most a set number of Claude workers run on each
+# The worker cap: at most a set number of Claude workers run on each
 # account (config folder) at once. Every path that starts a worker, or turns a
 # waiting one into a running one, decides here and nowhere else: launch.sh
 # (hand launches, fleet recover, the resume service's fresh sessions and moves,
@@ -167,7 +167,7 @@ cap_reservations() { # [prune]
 # each pass it stays parked). One with background work out could wake itself
 # when that work ends after its reset; it still queues by priority like any
 # other (the queue's head goes first), and a self-wake shows as over the cap
-# in the doctor (#706 makes the broker hold it).
+# in the doctor.
 cap_rows() { # FOLDER
   local d p name sid acct osid="" eng st at f id regs fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
   local sock orch ended mt live
@@ -412,7 +412,7 @@ cap_best_account() { # NOW NAME [PANE]
   printf '%s' "${dir:-$FLEET_DEFAULT_CONFIG}"
 }
 
-# fleet doctor's lines (#693), one per account then one for cap.conf, as
+# fleet doctor's lines, one per account then one for cap.conf, as
 # "STATUS<TAB>CHECK<TAB>DETAIL": warn while an account runs over its cap.
 cap_doctor() {
   local dir d k a b bad="" st order=""

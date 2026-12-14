@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # pause.sh pause NAME WHY... | unpause NAME (`fleet pause`, `fleet unpause`):
-# set an agent aside without losing it (#246). Pause moves its panes.tsv row to
+# set an agent aside without losing it. Pause moves its panes.tsv row to
 # paused.tsv (name, note, then the row itself), so `fleet recover` and the
 # doctor leave it alone; only an agent whose session no longer runs can be
 # paused. Unpause puts the row back (and in unpaused.tsv), and the next
@@ -35,9 +35,7 @@ case $cmd in
 esac
 [[ $name != *[[:space:]]* ]] || { err "fleet $cmd: a name has no spaces"; exit 2; }
 
-# A refusal: logged with its reason, and said on stderr.
 refuse() { flog WARN "fleet $cmd refused" name="$name" reason="$*"; err "fleet $cmd: $*"; }
-# A write that failed: the work did not happen.
 failed() { # FILE WHAT
   flog ERROR "fleet $cmd failed: $2" name="$name" file="$1"
   err "fleet $cmd: $2 ($1)"
@@ -101,10 +99,9 @@ unpause_now() {
   fi
   awk -F'\t' -v n="$name" '$2 "" == n "" { f = 1 } END { exit !f }' "$REGISTRY" 2>/dev/null &&
     { refuse "panes.tsv already has a row named $name"; return 1; }
-  # Back as it was, and named in unpaused.tsv: its old session ended (pause
-  # wants it ended), and fleet recover launches it fresh, with that session's
-  # last replies as its hint. Its pane id is a past server's, so it holds none
-  # (#261 review 10: a stale id named a live agent's pane twice).
+  # Back as it was, and named in unpaused.tsv: fleet recover launches it fresh,
+  # with its ended session's last replies as its hint. Its pane id is a past
+  # server's, so it holds none (a stale id could name a live agent's pane).
   local old_pane
   old_pane=$(cut -f1 <<<"$row")
   row="-${row#"$old_pane"}"

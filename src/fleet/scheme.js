@@ -1,4 +1,4 @@
-// The phone wall stays dark in either scheme (#247). A classic script in the
+// The phone wall stays dark in either scheme. A classic script in the
 // head, so `.served` is on before the first paint and a light-scheme phone
 // never flashes the parchment wall before wall.js loads. The test is feed.js's
 // feedKind() === "served" (fleet-phone.test.js checks they agree): not the

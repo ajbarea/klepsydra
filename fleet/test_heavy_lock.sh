@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A tmux suite stopped mid-run must not keep the lock it ran under (#193, #239).
+# A tmux suite stopped mid-run must not keep the lock it ran under.
 # Each suite runs under flock on a private lock and is stopped after a few
 # seconds: by TERM, its trap stops its tmux server; by KILL, no trap runs and
 # the server outlives it, but holds no descriptor of the lock.
@@ -87,7 +87,7 @@ check "a held lock: it names the run holding it, then runs once the lock is free
   "$(hv echo ran 2>&1 | sed -e "s/held by pid $holder\$/held by pid HOLDER/" -e 's/after [0-9]* s$/after N s/')" \
   $'heavy.sh: waiting for '"$hl"$': its one slot is busy: slot 1 held by pid HOLDER\nheavy.sh: running in slot 1 of 1 after N s\nran'
 wait "$holder"
-# Review 6: heavy.sh as the holder (its lock is taken by a flock(1) that
+# heavy.sh as the holder (its lock is taken by a flock(1) that
 # exits, so /proc/locks names no live pid): named, and refused when nested.
 FLEET_HEAVY_LOCK=$hl "$root/fleet/heavy.sh" sleep 1.5 &
 holder=$!
@@ -107,9 +107,9 @@ check "inside an outer flock on the same file: refused at once, not a wait until
 check "a lock file it cannot open: refused, not a wait" \
   "$(FLEET_HEAVY_LOCK=$work/no-such-dir/l "$root/fleet/heavy.sh" echo ran 2>&1; echo "rc=$?")" $'heavy.sh: cannot open '"$work"$'/no-such-dir/l\nrc=2'
 check "the timeout stops the command" "$(FLEET_HEAVY_TIMEOUT=1 hv sleep 5; echo $?)" "124"
-# The limit bounds every process the command started (review 5: under
-# --foreground a suite's TERM trap waited on its stuck child, and a
-# background grandchild outlived the run with the lock already free).
+# The limit bounds every process the command started: under --foreground a
+# suite's TERM trap would wait on its stuck child, and a background grandchild
+# would outlive the run with the lock already free.
 s0=$SECONDS
 FLEET_HEAVY_TIMEOUT=1 hv bash -c 'trap "exit 143" TERM; sleep 30.1'
 check "a suite that traps TERM, stuck in a child: ended at the limit" "$(( SECONDS - s0 < 5 )) $(gone 'sleep 30.1')" "1 gone"
@@ -118,11 +118,11 @@ check "a background grandchild: ended with it" "$(gone 'sleep 30.2') $(held)" "g
 s0=$SECONDS
 FLEET_HEAVY_TIMEOUT=1 FLEET_HEAVY_KILL_S=1 hv bash -c 'trap "" TERM; sleep 30.3'
 check "a command that ignores TERM: killed after the grace" "$(( SECONDS - s0 < 6 )) $(gone 'sleep 30.3') $(held)" "1 gone free"
-# The command never holds the lock: a process it leaves behind keeps none (review 6 m4).
+# The command never holds the lock: a process it leaves behind keeps none.
 hv bash -c 'setsid sleep 30.4 </dev/null >/dev/null 2>&1 &'
 check "a process the command leaves behind keeps no lock" "$(held)" "free"
 pkill -fx 'sleep 30.4' 2>/dev/null
-# The lock is held until the command's own cleanup ends (review 6 m5).
+# The lock is held until the command's own cleanup ends.
 setsid env --default-signal=INT FLEET_HEAVY_LOCK="$hl" "$root/fleet/heavy.sh" bash -c 'trap "sleep 1.2; exit 0" TERM; sleep 31.8 & wait' &
 sj=$!
 for _ in $(seq 50); do pgrep -fx 'sleep 31.8' >/dev/null && break; sleep 0.05; done
@@ -144,7 +144,7 @@ for sig in INT TERM; do
   check "$sig to its group: the command is gone and the lock is free" "$(gone 'sleep 31.7') $(held)" "gone free"
 done
 
-# #595: SIGKILL on heavy.sh cannot run its trap, yet the child dies and the lock is free.
+# SIGKILL on heavy.sh cannot run its trap, yet the child dies and the lock is free.
 pid_alive() {
   local p=$1 st
   [[ $p =~ ^[0-9]+$ ]] && kill -0 "$p" 2>/dev/null || return 1
@@ -211,7 +211,7 @@ logcol() { awk -F'\t' -v c="$1" -v k="$2" '$9 ~ k { v = $c } END { print v }' "$
 # target that does not fit even alone would run exclusive, keeping every slot).
 hold2() { FLEET_HEAVY_DEFAULT_MIB=1 pv bash -c 'touch "$1"; sleep 2' _ "$1" 2>/dev/null; }
 
-# Sizing from the machine (AJ 11-20): the tightest memory cap per FLEET_HEAVY_SLOT_MIB,
+# Sizing from the machine: the tightest memory cap per FLEET_HEAVY_SLOT_MIB,
 # at most half the CPUs and FLEET_HEAVY_SLOTS. A Slurm-style 4 GB cgroup inside a
 # 512 GB node must size from the cgroup, not /proc/meminfo.
 probe() { # TOTAL_MIB CGROUP CPUS: the slot count
@@ -295,7 +295,7 @@ check "the log line: slot, waited, ran, samples, rc and the target with its repo
 pv printf '%s\n' 'q a' >/dev/null 2>&1; pv printf '%s\n' q a >/dev/null 2>&1
 check "arguments are quoted in the target: one argument and two are two targets" "$(awk -F'\t' '$9 ~ /printf/ { print $9 }' "$plog" | sort -u | wc -l) $(awk -F'\t' '$9 ~ /printf .* q\\ a$/' "$plog" | wc -l)" "2 1"
 
-# Estimate learning (review 3, boundary-input): only a clean run (exit 0, two
+# Estimate learning: only a clean run (exit 0, two
 # samples or more) fills the window of five; any other run among the target's
 # last five may raise the estimate, never lower it. The probe run reads its own
 # estimate from its run ticket; the log is written by hand for each cell.
@@ -438,7 +438,7 @@ printf 'dead\n' >"$pl.d/w.1000000000.000001.999999999"
 printf '%s reused\n' $((EPOCHSECONDS - 120)) >"$pl.d/w.1000000000000000.$$"
 check "a dead waiter's ticket holds no one up" "$(FLEET_HEAVY_SLOTS=1 PT=10 pv echo past 2>&1)" "past"
 check "and is cleared, the reused pid's ticket too" "$(find "$pl.d" -name 'w.1000000000*' | wc -l)" "0"
-# Review 3 minors. A ticket is stale at once when its pid is gone from this pid
+# A ticket is stale at once when its pid is gone from this pid
 # namespace, though it has not expired; one from another namespace is not.
 myns=$(readlink /proc/self/ns/pid); myns=${myns//[!0-9]/}
 printf '%s %s x\n' $((EPOCHSECONDS + 100)) "$myns" >"$pl.d/w.1000000000000001.999999999"
@@ -458,7 +458,7 @@ rm -f -- "$pl.d/w.1000000000000003.$$"
 check "an empty ticket of a live waiter: skipped and kept" "$(FLEET_HEAVY_SLOTS=1 PT=10 pv echo past 2>&1) $(find "$pl.d" -name 'w.1000000000000004.*' | wc -l)" "past 1"
 rm -f -- "$pl.d/w.1000000000000004.$$"
 
-# The door is held for one admission try at a time (review 3): a first in line
+# The door is held for one admission try at a time: a first in line
 # stopped (SIGSTOP) while it waits blocks no later run once its ticket expires.
 mi 16384 2000
 FLEET_HEAVY_SLOTS=2 hold2 "$work/st.up" &
@@ -477,7 +477,7 @@ check "a stopped first in line does not hold the door: the next run starts" "$(g
 kill -CONT "$sbp"
 wait "$sa" "$sb" 2>/dev/null
 mi 16384 12000
-# Round 4: the same with every slot busy. The first in line waits for slot 1
+# The same with every slot busy. The first in line waits for slot 1
 # outside the door, so a stop finds it without the door; once slot 2 frees,
 # the next run starts though the stopped one is still first.
 flock -o "$pl" sleep 6.3 &
@@ -531,7 +531,7 @@ for _ in $(seq 50); do [[ $(slot_held "$pl.door") == held ]] && break; sleep 0.0
 check "try: a door freed within the poll: it runs" "$(FLEET_HEAVY_TRY=1 pv echo door-freed 2>&1)" "door-freed"
 wait "$dh" 2>/dev/null
 
-# Round 5: its ticket folder removed while it waits (a pool cleared by hand),
+# Its ticket folder removed while it waits (a pool cleared by hand),
 # a waiter makes it again and runs once its slot frees, not waiting behind no one.
 flock -o "$pl" sleep 2.3 &
 mf=$!
@@ -673,7 +673,7 @@ check "through a symlinked name, nesting is still refused" "$? $(grep -c 'alread
 mv "$pl.d" "$work/pool-d-real"
 ln -s "$work/pool-d-real" "$pl.d"
 check "a ticket folder that is a symlink is not used, and the run goes on" "$(pv echo ok 2>&1)" "ok"
-# Round 6: with no line, a run waiting for memory (slot 1 free) sleeps a poll
+# With no line, a run waiting for memory (slot 1 free) sleeps a poll
 # between tries rather than looping: its flock calls over 3 s stay few.
 mkdir -p "$work/flockshim"
 printf '#!/bin/sh\necho >>"%s"\nexec %s "$@"\n' "$work/flock.calls" "$(command -v flock)" >"$work/flockshim/flock"
@@ -719,7 +719,7 @@ check "two runs at the threshold: every line kept, the oldest included" \
   "$(cat "$rl.1" "$rl" 2>/dev/null | wc -l) $(cut -f9 "$rl.1" | grep -cx 'klepsydra: r1')" "2002 1"
 check "a log not named .tsv is never moved" "$(awk 'BEGIN { for (i = 1; i <= 2000; i++) print i "\t2\t0\t1\t5\t3\t0\t-\tk: x" }' >"$work/rot.txt"; PLOG=$work/rot.txt pv true 2>/dev/null; wc -l <"$work/rot.txt")" "2001"
 
-# The wall's history (klepsydra#656): JSON lines a reader can parse, written
+# The wall's history: JSON lines a reader can parse, written
 # only where the history folder exists.
 check "no history folder: nothing is written" "$(pv true 2>&1; find "$work/kd" -name '*.jsonl' 2>/dev/null | wc -l)" "0"
 mkdir -p "$work/kd/history"

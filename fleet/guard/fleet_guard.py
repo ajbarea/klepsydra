@@ -1951,7 +1951,7 @@ def check_tmux(seg, pi, ctx):
                 seq.append(w)
             at_cmd = w.endswith(";")
         # A #() format runs a shell command; an E or T modifier expands a value as
-        # a format again (#287): neither may reach the fleet's server.
+        # a format again: neither may reach the fleet's server.
         for w in args[k:]:
             if "#(" in w or ("#{" in w and re.search(r"[ET][;:]", w)):
                 ctx.deny(
@@ -2109,7 +2109,7 @@ def run_file_index(words, pi):
     return None
 
 
-# sed, read as GNU sed 4.9 reads it (#808): its options as getopt_long takes
+# sed, read as GNU sed 4.9 reads it: its options as getopt_long takes
 # them (sed.c) and its script as compile.c does, so a ; or an e inside an s
 # replacement is text, and an e command or s///e flag is found wherever sed
 # finds one. test_sed.py checks both against the sed installed.
@@ -3582,7 +3582,7 @@ def tilde(p, ctx):
     return "~" + p[len(ctx.home) :] if p == ctx.home or p.startswith(ctx.home + "/") else p
 
 
-# --- needs-you (#705): a choice the fleet can settle has no place there ---
+# --- needs-you: a choice the fleet can settle has no place there ---
 # The fleet's steps as stems, each word form (closing, merged, dropped): one list
 # for the human-step exemption and the yes-or-no clause.
 FLEET_STEMS = r"(merg|clos|delet|keep|revert|rebas|remov|archiv|ship|land|prun|clean|approv|reject|retr|push|renam|bump|tag|releas|deploy|publish|rerun|restart|cancel|agy|copilot|opus|sonnet|haiku|fable|engine|plan [a-z0-9])"

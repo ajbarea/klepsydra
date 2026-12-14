@@ -24,7 +24,7 @@ case "$engine:$source_event" in
 esac
 
 input=$(cat)
-# The review cap (klepsydra#618): a free engine's call that opens a PR over the
+# The review cap: a free engine's call that opens a PR over the
 # cap or without its engine label is denied (klepsydra-pr-gate.sh); the card
 # still sees the call. Every other call goes on unchanged.
 deny=""

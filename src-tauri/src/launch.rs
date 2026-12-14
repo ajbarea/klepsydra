@@ -1,10 +1,9 @@
 //! The one place klepsydra starts a process: wsl.exe, from a click, running
 //! ~/.claude/klepsydra-launch.sh to start a session, bring a session's tmux
 //! window forward, or end or interrupt it. Each call is logged. A Jump goes
-//! through the distro's launcher helper (#717, `crate::helper`), one wsl.exe
-//! running the launcher's `serve`, started by the first Jump and kept while a
-//! session with a tmux pane is listed: a new wsl.exe session can hang for 15 s
-//! or more under load while one already open keeps answering
+//! through the distro's launcher helper (`crate::helper`), one long-lived
+//! wsl.exe running the launcher's `serve`: a new wsl.exe session can hang for
+//! 15 s or more under load while one already open keeps answering
 //! (microsoft/WSL#40795, #42006).
 
 use std::collections::HashSet;
@@ -25,17 +24,15 @@ pub const LINUX_EXE: &str = "/bin/bash";
 const SCRIPT: &str = ".claude/klepsydra-launch.sh";
 /// Longest wait for wsl.exe to finish: a cold WSL start alone can take 20 s.
 const TIMEOUT: Duration = Duration::from_secs(45);
-/// Longest wait for `fleet voices`: two keryx calls of up to 120 s each (a new
-/// keryx's first run syncs its environment). Behind another run's lock it can
-/// take longer; the run goes on, and the next resume pass applies what it misses.
+/// Longest wait for `fleet voices`: two keryx calls of up to 120 s each. A run
+/// past it goes on; the next resume pass applies what it misses.
 const VOICES_TIMEOUT: Duration = Duration::from_secs(300);
 /// Longest wait for a Jump, whose session already runs in a started WSL: long
 /// enough for a refused interop connection to report its own error.
 const JUMP_TIMEOUT: Duration = Duration::from_secs(15);
-/// Longest wait for the launcher helper to take a Jump (it says so at once,
-/// before running it) before the Jump starts a wsl.exe of its own (#717). A
-/// Jump it took is waited for until `JUMP_TIMEOUT`; `Helpers::jump_or` says
-/// when it goes the old way after all.
+/// Longest wait for the launcher helper to take a Jump (it says so at once)
+/// before the Jump starts a wsl.exe of its own. A Jump it took is waited for
+/// until `JUMP_TIMEOUT`.
 #[cfg_attr(not(windows), allow(dead_code))]
 const HELPER_TAKE_WAIT: Duration = Duration::from_secs(2);
 /// How long the output is still read once wsl.exe exits; a process it left
@@ -89,20 +86,16 @@ fn distro_ok(d: &str) -> bool {
 /// The wall gets it with each snapshot (fleet.rs `for_wall`).
 pub const NATIVE: bool = cfg!(not(windows));
 
-/// Session `s`'s distro as its record has it, on a native Linux build
-/// (`native`) or through wsl.exe: the inner None on native Linux, which has
-/// no WSL_DISTRO_NAME; the outer None through wsl.exe, where a record without
-/// one names no session klepsydra can reach. The wall's `paneKnown` (end.js)
-/// judges the same way.
+/// Session `s`'s distro: the inner None on native Linux, which has no
+/// WSL_DISTRO_NAME; the outer None through wsl.exe, where a record without one
+/// names no session klepsydra can reach. Mirrors the wall's `paneKnown` (end.js).
 pub fn session_distro(s: &Value, native: bool) -> Option<Option<String>> {
     let distro = s.get("distro").and_then(Value::as_str).map(String::from);
     (distro.is_some() || native).then_some(distro)
 }
 
 /// wsl.exe's `-d DISTRO` for a session's `distro`, the one check every call
-/// on a session's behalf makes. Through wsl.exe a plain name is required; on
-/// native Linux (`native`) a record has none, and the words are dropped.
-/// None when the distro cannot be used.
+/// on a session's behalf makes. None when the distro cannot be used.
 fn distro_words(distro: Option<&str>, native: bool) -> Option<Vec<String>> {
     match distro {
         Some(d) if distro_ok(d) => Some(vec!["-d".into(), d.into()]),
@@ -111,8 +104,8 @@ fn distro_words(distro: Option<&str>, native: bool) -> Option<Vec<String>> {
     }
 }
 
-/// An agy model id as `agy models` names them (#323): the launcher checks it
-/// again before it reaches a shell.
+/// An agy model id as `agy models` names them: the launcher checks it again
+/// before it reaches a shell.
 fn model_ok(m: &str) -> bool {
     (1..=64).contains(&m.len())
         && m.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
@@ -166,8 +159,8 @@ pub fn new_args(dir: &str, distro: Option<&str>) -> Result<Vec<String>, String> 
     Ok(a)
 }
 
-/// wsl.exe's arguments to make keryx follow the Voices mode just saved (#273):
-/// the launcher runs the installed `fleet voices`, which reads prefs.json.
+/// wsl.exe's arguments to make keryx follow the Voices mode just saved: the
+/// launcher runs the installed `fleet voices`, which reads prefs.json.
 pub fn voices_args() -> Vec<String> {
     ["--cd", "~", "-e", "bash", "-l", SCRIPT, "voices"]
         .map(String::from)
@@ -194,9 +187,8 @@ fn recover_timed_out() -> String {
     )
 }
 
-/// Ignite the forge (#625): the launcher answers with `fleet recover`'s plan
-/// and starts it, in the launch's distro, one launch at a time with
-/// + New session.
+/// Ignite the forge: the launcher answers with `fleet recover`'s plan and
+/// starts it in the launch's distro, gated with + New session.
 #[tauri::command]
 pub async fn recover_fleet(app: tauri::AppHandle) -> Result<String, String> {
     let args = list_args(crate::read_prefs(&app).as_ref(), "recover");
@@ -214,13 +206,9 @@ pub async fn recover_fleet(app: tauri::AppHandle) -> Result<String, String> {
 /// What the launcher does to a session's tmux pane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaneVerb {
-    /// Bring its window forward.
     Jump,
-    /// Type /exit into it.
     End,
-    /// Press Esc in it.
     Interrupt,
-    /// Type /klepsydra-wrapup into it.
     Wrapup,
 }
 
@@ -277,9 +265,8 @@ pub fn target(snapshot: &Value, id: &str) -> Option<Target> {
     target_on(snapshot, id, NATIVE)
 }
 
-/// `target` on a native Linux build (`native`) or through wsl.exe, where a
-/// session without its distro has no pane klepsydra can reach and is found by
-/// its tab instead.
+/// `target` for this build; through wsl.exe a session without its distro is
+/// found by its tab instead.
 fn target_on(snapshot: &Value, id: &str, native: bool) -> Option<Target> {
     let s = klepsydra_fleet::lookup::session(snapshot, id)?;
     let tmux = s.get("tmux")?;
@@ -382,7 +369,6 @@ fn decode(b: &[u8]) -> String {
     }
 }
 
-/// Most output kept from each stream.
 const KEEP: usize = 64 * 1024;
 
 /// A stream being read on its own thread.
@@ -427,7 +413,6 @@ fn drain<R: std::io::Read + Send + 'static>(mut r: R) -> Drain {
     Drain { kept, done }
 }
 
-/// The card's line when wsl.exe does not finish within `TIMEOUT`.
 fn timed_out() -> String {
     format!(
         "WSL did not answer within {} seconds. The session may still be starting; check the terminal before clicking again.",
@@ -435,7 +420,6 @@ fn timed_out() -> String {
     )
 }
 
-/// The card's line when a Jump gets no answer from WSL in `JUMP_TIMEOUT`.
 fn jump_timed_out() -> String {
     format!(
         "WSL did not answer within {} seconds. The window may still come forward; if it does not, try again.",
@@ -443,7 +427,6 @@ fn jump_timed_out() -> String {
     )
 }
 
-/// The card's line when End or Interrupt gets no answer from WSL in `TIMEOUT`.
 fn pane_timed_out() -> String {
     format!(
         "WSL did not answer within {} seconds; the session may not have ended. Check its terminal.",
@@ -451,7 +434,6 @@ fn pane_timed_out() -> String {
     )
 }
 
-/// The card's line when typing the wrap-up gets no answer from WSL in `TIMEOUT`.
 fn wrapup_timed_out() -> String {
     format!(
         "WSL did not answer within {} seconds; the session may not have been asked. Check its terminal.",
@@ -670,7 +652,7 @@ pub fn tmux_jump(app: &tauri::AppHandle, id: &str, t: &Target) -> Result<String,
     })
 }
 
-/// A Jump through `t`'s distro's launcher helper (#717), or a wsl.exe of its
+/// A Jump through `t`'s distro's launcher helper, or a wsl.exe of its
 /// own when the helper is not running or does not take it.
 #[cfg(windows)]
 fn jump_through_helper(
@@ -775,7 +757,7 @@ fn helper_distros(snapshot: &Value) -> std::collections::BTreeSet<String> {
 }
 
 /// End the launcher helper of every distro no session with a tmux pane in
-/// `snapshot` runs in (#717): a helper keeps its distro running, so it lives
+/// `snapshot` runs in: a helper keeps its distro running, so it lives
 /// only while the fleet there does. A Jump starts one; a snapshot never does.
 #[cfg(windows)]
 pub fn keep_helpers(app: &tauri::AppHandle, snapshot: &Value) {
@@ -859,7 +841,7 @@ fn github_request(
     Ok((url, args))
 }
 
-/// Show session `id`'s work folder in the file manager (#149).
+/// Show session `id`'s work folder in the file manager.
 #[tauri::command]
 pub async fn open_folder(app: tauri::AppHandle, id: String) -> Result<String, String> {
     let (dir, args) = app
@@ -896,7 +878,7 @@ pub fn github_args(url: &str, distro: Option<&str>) -> Result<Vec<String>, Strin
 }
 
 /// Open session `id`'s GitHub page, or with `branch` its branch's page, in
-/// the default browser (#149): the wall's webview opens no new window.
+/// the default browser: the wall's webview opens no new window.
 #[tauri::command]
 pub async fn open_github(
     app: tauri::AppHandle,
@@ -1084,7 +1066,7 @@ fn launch_dir_of(prefs: Option<&Prefs>) -> Option<String> {
     launch_plan(prefs?).ok().map(|(dir, _)| dir.to_owned())
 }
 
-/// What + New session starts (#440): Claude on an account (on a model, or its
+/// What + New session starts: Claude on an account (on a model, or its
 /// own default), agy on a model, or Copilot (on a model, or auto).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Engine {
@@ -1140,7 +1122,7 @@ pub fn pref_id_ok(id: &str) -> bool {
 
 /// The engine a launch names, checked: `engine` with its `account` and `model`,
 /// or the older call's `agy_model` alone; `None` is plain `claude` on the
-/// server's account, as before.
+/// server's account.
 fn engine_of(
     engine: Option<&str>,
     agy_model: Option<&str>,
@@ -1184,8 +1166,8 @@ fn engine_of(
     }
 }
 
-/// wsl.exe's arguments for a launch: `claude`, or `engine` (#323, #440), with
-/// `keryx_voice` session-named voice (#389).
+/// wsl.exe's arguments for a launch: `claude`, or `engine`, with
+/// `keryx_voice` session-named voice.
 fn session_args(
     prefs: &Prefs,
     engine: Option<&Engine>,
@@ -1230,7 +1212,7 @@ fn refuse_spent(readings: &[Value], engine: Option<&Engine>, now: i64) -> Result
     Ok(())
 }
 
-/// prefs.json's key for the engine + New session last started (#440).
+/// prefs.json's key for the engine + New session last started.
 pub const LAST_ENGINE: &str = "new_session_last";
 /// prefs.json's key for the engine the user set as + New session's default.
 pub const DEFAULT_ENGINE: &str = "new_session_default";
@@ -1316,7 +1298,7 @@ pub fn set_new_session_default(app: tauri::AppHandle, id: Option<String>) -> Res
     }
 }
 
-/// Which engines can start here (#440): the Claude accounts with a login in a
+/// Which engines can start here: the Claude accounts with a login in a
 /// config folder, and whether agy and Copilot are on PATH.
 #[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq, Debug, Default)]
 pub struct Engines {
@@ -1361,7 +1343,7 @@ pub async fn engines_status(app: tauri::AppHandle) -> Result<Engines, String> {
 }
 
 /// agy's models, asked of the launcher once and kept for the app's run: the
-/// wall's New session menu offers them (#323).
+/// wall's New session menu offers them.
 #[derive(Default)]
 pub struct AgyModels(Mutex<Option<Vec<AgyModel>>>);
 
@@ -2034,7 +2016,7 @@ mod tests {
         assert_eq!(distro_words(None, true), Some(Vec::new()));
     }
 
-    /// A session on native Linux as its hook writes it (#460), with no
+    /// A session on native Linux as its hook writes it, with no
     /// distro: every card action reaches the launcher there, and each is
     /// refused through wsl.exe, which needs one.
     #[test]

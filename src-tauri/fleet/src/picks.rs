@@ -1,5 +1,5 @@
-//! The character each session wears when it has no cast voice of its own
-//! (#148): keryx muted, a repo with no home voice, a voice another card
+//! The character each session wears when it has no cast voice of its own:
+//! keryx muted, a repo with no home voice, a voice another card
 //! keeps, or a voice outside the cast. A pick is made once, the first time
 //! the session is on the wall without a voice, as the least shown of the
 //! faces showing then (own voices and picks already held), and kept while the
@@ -8,7 +8,7 @@
 //! strip and the phone all read it from the snapshot. A fleet agent's pick is
 //! kept by its name, so an agent relaunched on the other account keeps its
 //! face; the orchestrator's faces (`ORCHESTRATORS`: Hephaestus, Athena) are
-//! its alone (#172, #222).
+//! its alone.
 
 use crate::view::View;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -40,13 +40,13 @@ pub const FILE: &str = "picks.json";
 /// Hephaestus in the kourai theme (each theme's orchestrator): only the
 /// session in the orchestrator's pane wears it, never a pick.
 pub const HEPH: &str = "am_michael";
-/// Athena, the orchestrator's other face (#222): reserved like Hephaestus, so
+/// Athena, the orchestrator's other face: reserved like Hephaestus, so
 /// no pick lands on it and a worker keryx gives it cedes it.
 pub const ATHENA: &str = "bf_emma";
 /// The faces only the orchestrator wears, one per session.
 pub const ORCHESTRATORS: [&str; 2] = [HEPH, ATHENA];
 
-/// Athena's voice key before 11-02: a session file written then still names her.
+/// Athena's former voice key: an older session file still names her.
 pub const ATHENA_BEFORE: &str = "bf_alice";
 
 /// The face orchestrator session `v` wears: the one its session chose
@@ -125,8 +125,8 @@ impl Picks {
     /// Give each session in `sessions` without a cast voice its pick, making
     /// one where it has none; drop the picks of sessions gone from the wall
     /// and of those that have a cast voice again. The orchestrator wears its
-    /// face (`orchestrator_face`), and no one is ever given an orchestrator's. Returns whether a pick
-    /// changed (the caller saves).
+    /// face (`orchestrator_face`), and no one is ever given an orchestrator's.
+    /// Returns whether a pick changed (the caller saves).
     pub fn assign(&mut self, sessions: &mut [View]) -> bool {
         let before = self.held.clone();
         let workers = || sessions.iter().filter(|v| !v.orchestrator);

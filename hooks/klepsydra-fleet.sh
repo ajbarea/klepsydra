@@ -156,7 +156,7 @@ lock_dir() {
 # Every session's hooks run as separate processes, so writes take one lock.
 # Without its folder (lock_dir) the hook writes nothing, but leaves one line,
 # "<epoch> <why>", in <KLEPSYDRA_DIR>/lock-refused at most every LOCK_TRACE_S
-# seconds, which fleet doctor shows (#518). Builtins only, only when
+# seconds, which fleet doctor shows. Builtins only, only when
 # own_data_dir (dev.ajsoftworks.klepsydra) holds, and only to a regular file.
 LOCK_TRACE_S=600
 lock_trace() { # WHY
@@ -187,7 +187,7 @@ BACKGROUND_MAX=64
 # Async hooks can land out of order: a subagent's stop seen before its start is
 # remembered this long, so the late start adds no phantom.
 STOPPED_TTL=60
-# The day log the wall's water clock reads (#656): one JSON line per state
+# The day log the wall's water clock reads: one JSON line per state
 # change, tool call of TOOL_WAIT_MS or longer, and change shipped (commit,
 # push, PR opened or merged), in <KLEPSYDRA_DIR>/history/hook-<UTC date>.jsonl,
 # written under the fleet lock. The hourly prune keeps HISTORY_DAYS days before
@@ -367,7 +367,7 @@ claude_ancestor() { # pid
 
 # Whether Claude Code process `pid` runs under another one: a `claude -p` that
 # a session starts from its Bash tool. It inherits that session's environment
-# (TMUX_PANE, KLEPSYDRA_AGENT) but has no pane of its own (#333).
+# (TMUX_PANE, KLEPSYDRA_AGENT) but has no pane of its own.
 nested_claude() { # pid
   local -a stat=()
   proc_stat "$1" || return 1
@@ -538,7 +538,7 @@ prune_fleet() { # dir now
   ( cd -- "$dir/fleet" 2>/dev/null && prune_here "$now" )
 }
 
-# The day logs' prune (#656): any writer's file dated before HISTORY_DAYS days
+# The day logs' prune: any writer's file dated before HISTORY_DAYS days
 # ago goes, with its full mark; a file past HISTORY_MAX_BYTES gets one. Names
 # are [<writer>-]<YYYY-MM-DD>.jsonl (fleet/heavy.sh writes the unprefixed one);
 # only a name this function globbed is deleted.
@@ -695,7 +695,7 @@ mark_gone() { # dir now self
 # never a full read; nothing for a path that is not an absolute, readable .jsonl file.
 # The tail also harvests the newest assistant narration in the current turn,
 # separated from the Remote Control lines by a record separator (\x1e).
-# The context the last request carried (#515): input, cache reads and cache
+# The context the last request carried: input, cache reads and cache
 # writes of the main thread's last assistant usage, from the transcript's tail
 # (a subagent's lines carry their own, smaller context).
 context_tokens() { # transcript
@@ -732,8 +732,8 @@ remote_lines() { # transcript
 # active other session of Claude process `pid` started at `start` on this boot
 # and distro; empty for none. Then, after a \x1f, that session's orchestrator
 # face ("?" when it was no orchestrator, empty when none was found), which a
-# /clear keeps (#244), then after another \x1f its session id, which the fleet
-# registry follows (#261). Reads as mark_gone does, from inside the folder.
+# /clear keeps, then after another \x1f its session id, which the fleet
+# registry follows. Reads as mark_gone does, from inside the folder.
 cleared_link() { # fleet pid start self
   local f pid start boot distro last began url face best=-1 best_began=-1 link="" kept="" id=""
   [[ $2 =~ ^[1-9][0-9]*$ && $3 =~ ^[0-9]+$ && -n $host_boot ]] || return 0
@@ -759,7 +759,7 @@ def answered: if turn_over | not then {state: "working", reason: null}
   elif (.background // []) != [] then {state: "working", reason: "background"} else {state: "done", reason: null} end;
 JQ
 
-# The face a new orchestrator session wears (#244): Hephaestus and Athena are
+# The face a new orchestrator session wears: Hephaestus and Athena are
 # equal, so it is the one no other orchestrator on the wall wears, live ones
 # (open, with their Claude process running on this boot) first, then any
 # shown. With both shown it is the one seen least recently (HINT on a tie);
@@ -1180,8 +1180,8 @@ def assistant_text($line):
 JQ
 APPLY=$STATE_DEFS$'\n'$APPLY
 
-# The fields main reads from the event, joined by \x1f. For the day log
-# (#656): a tool call's seconds when it ran TOOL_WAIT_MS or longer and what it
+# The fields main reads from the event, joined by \x1f. For the day log:
+# a tool call's seconds when it ran TOOL_WAIT_MS or longer and what it
 # ran (a word from a fixed list, never the command's text; heredoc bodies and
 # quoted text are cut first), and the seconds of a Bash call that exited 0 in
 # the foreground, the window reflog_ships reads git's own record in.
@@ -1320,7 +1320,7 @@ file_voice() { # text
   return 0
 }
 
-# The voice whose colour a session file's window wears (#172, #222): the
+# The voice whose colour a session file's window wears: the
 # orchestrator's face (Hephaestus's or Athena's) for the orchestrator, none for
 # a worker holding either, else its own.
 HEPH_VOICE=am_michael ATHENA_VOICE=bf_emma
@@ -1381,7 +1381,7 @@ ASK_TICK=${KLEPSYDRA_ASK_TICK:-2}
 ASK_MAX=${KLEPSYDRA_ASK_MAX:-43200}
 
 # `klepsydra-fleet.sh watch-ask SID`: no hook fires when AJ answers a
-# permission prompt (#217), so this watches the session's tmux pane while its
+# permission prompt, so this watches the session's tmux pane while its
 # file says it waits on AJ for a tool. A dialog it saw, then missed on two looks
 # in a row, was answered: the file gets the change a PostToolUse would make. A
 # dialog it never saw (another wording) is never cleared. One watcher per
@@ -1438,7 +1438,7 @@ ask_answered() { # file asked_at now
   return 0
 }
 
-# Commits and pushes a Bash call made, from git's own record of them (#656):
+# Commits and pushes a Bash call made, from git's own record of them:
 # a "commit" entry in this worktree's HEAD reflog, and an "update by push"
 # entry in the reflog of <remote>/<this branch> whose new commit is this
 # worktree's HEAD, each timed inside the call (REFLOG_SLACK before it: the
@@ -1496,7 +1496,7 @@ reflog_ships() { # gitdir now seconds
   return 0
 }
 
-# The day log's lines for this event (#656), from main's locals, under the
+# The day log's lines for this event, from main's locals, under the
 # fleet lock: the session's new state when it changed, a long tool call, and
 # each change shipped. Built with printf alone: no process.
 history_lines() {
@@ -1510,7 +1510,7 @@ history_lines() {
   history_append "${KLEPSYDRA_DIR:-}" "$now" "$hist"
 }
 
-# The fleet registry follows a session at the event (#261), through the
+# The fleet registry follows a session at the event, through the
 # installed fleet's registry-event.sh, under the registry lock: a final end
 # records the finish of the agent whose row names it, a start (not a compact)
 # drops that session's recorded finish and unpause, and a /clear repoints the
@@ -1584,16 +1584,16 @@ main() {
   tmux_facts
   # A session under another names no pane, so it never stands for its
   # parent's (live_session, the registry, the window's colour) and is never
-  # the orchestrator, whose flag and face it would otherwise inherit (#333).
+  # the orchestrator, whose flag and face it would otherwise inherit.
   local is_nested=0
   [[ -n $found_pid ]] && nested_claude "$found_pid" && is_nested=1
   (( is_nested )) && tmux_socket="" tmux_pane=""
-  # Who the session is in the fleet (#172): the agent name launch.sh starts it
+  # Who the session is in the fleet: the agent name launch.sh starts it
   # with, and whether it is Heph, whom only Heph's face is ever given. Started
   # as "heph" (a move, a recovery; launch.sh starts a face's name as heph,
-  # wearing that face, #577) it is, as is the session on record in
+  # wearing that face) it is, as is the session on record in
   # orchestrator.session whatever its name; started as any other agent (a
-  # headless job named athena too, #770) it is not. Otherwise a /clear in the orchestrator's pane; a tmux restart reuses pane ids, so the
+  # headless job named athena too) it is not. Otherwise a /clear in the orchestrator's pane; a tmux restart reuses pane ids, so the
   # pane alone says so only while no session is on record.
   local agent=${KLEPSYDRA_AGENT:-} orchestrator=false orch_pane="" orch_sid="" orch_name=""
   local orch_state=${FLEET_STATE:-${HOME:-}/.local/state/fleet-orchestrator}
@@ -1614,7 +1614,7 @@ main() {
   elif [[ $agent == heph ]]; then
     orchestrator=true
   elif [[ -n $orch_sid && $orch_sid == "$session" ]]; then
-    # On record as the orchestrator: that wins over a worker's launch name (#577).
+    # On record as the orchestrator: that wins over a worker's launch name.
     orchestrator=true
   elif [[ -n $agent ]]; then
     orchestrator=false
@@ -1684,7 +1684,7 @@ main() {
   [[ $old =~ \"git\":\"(/[^\"\\]*)\" ]] && old_git=${BASH_REMATCH[1]}
   [[ -n $old_git && ! -e $old_git ]] && where_gone=true
   # A session with no name yet is named after its brief's first line (or,
-  # in jq below, its worktree's branch), never a number (#416).
+  # in jq below, its worktree's branch), never a number.
   local brief_title="" brief_file="" reg reg_p
   reg=${REGISTRY:-${FLEET_STATE:-${HOME:-}/.local/state/fleet-orchestrator}/panes.tsv}
   if [[ $old == *'"name":"'* ]]; then :
@@ -1730,7 +1730,7 @@ main() {
   # tmux can hang for its timeout; no other hook waits on it, so drop the lock first.
   { exec {lock}>&-; } 2>/dev/null
   fleet_registry_event "$orch_state" "$event" "$session" "$source" "$input" "$cleared_sid"
-  # A permission prompt in a tmux pane gets a watcher for its answer (#217),
+  # A permission prompt in a tmux pane gets a watcher for its answer,
   # started after the lock is let go: a child holding its fd would keep it.
   if [[ $event == PermissionRequest && -n $tmux_pane && ${KLEPSYDRA_ASK_WATCH:-1} == 1 && ${new:-$old} == *'"state":"needs_you"'* ]]; then
     setsid -f bash "${BASH_SOURCE[0]}" watch-ask "$session" </dev/null >/dev/null 2>&1
@@ -1741,7 +1741,7 @@ main() {
 
 # `klepsydra-fleet.sh mark-gone`: mark any non-ended session whose engine
 # process is no longer alive (a closed or respawned pane for an engine with no
-# SessionEnd hook, #561). Runs under the fleet lock on every resume pass.
+# SessionEnd hook). Runs under the fleet lock on every resume pass.
 mark_gone_cmd() {
   local now=${KLEPSYDRA_NOW:-} lock
   [[ -n ${KLEPSYDRA_DIR:-} && -n $LOCK ]] || return 0

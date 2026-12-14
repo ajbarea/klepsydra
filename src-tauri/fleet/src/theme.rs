@@ -1,4 +1,4 @@
-//! The wall's character themes (#135): which look the cards wear, kept in
+//! The wall's character themes: which look the cards wear, kept in
 //! prefs.json under `theme`. Each id names a data file the frontend loads,
 //! `src/fleet/themes/<id>.json`; the first is the default.
 
@@ -44,7 +44,7 @@ static CAST_WRITE: Mutex<()> = Mutex::new(());
 /// `asked` for, as opacity::confirm does: else why not, for the wall to say.
 /// The wall wears what prefs.json yields (`of`), so a refused save names that
 /// theme. Asking for the theme the file already yields without holding it
-/// (the default, from a corrupt file) is still a refusal (#484): nothing was
+/// (the default, from a corrupt file) is still a refusal: nothing was
 /// written, and the wall says why.
 pub fn confirm(asked: &str, prefs: Option<&Map<String, Value>>) -> Result<(), String> {
     if prefs.and_then(|p| p.get(KEY)).and_then(Value::as_str) == Some(asked) {

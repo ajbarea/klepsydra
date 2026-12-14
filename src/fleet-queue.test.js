@@ -405,7 +405,7 @@ test("#276: the Needs you file counts its section's asks, else every top-level l
 });
 
 test("#568: a Needs you file titled by its H1 counts the open items of every H2 section", () => {
-  // needs-you.md as the orchestrator writes it (11-25), wording swapped: H1 title, H2 Today / Coming up / When convenient.
+  // needs-you.md as the orchestrator writes it, wording swapped: H1 title, H2 Today / Coming up / When convenient.
   const real = readFileSync(new URL("../scripts/fixtures/needs-you-shape.md", import.meta.url), "utf8");
   assert.deepEqual(
     real.split("\n").filter((l) => l.startsWith("#")),

@@ -448,7 +448,7 @@ def main() -> int:
                 href = page.evaluate("document.querySelector('#ci .ci-head')?.getAttribute('href')")
                 run.check(href == "https://github.com/ajbarea/pharos/actions/runs/5", "on the phone the run is a link", href)
                 page.keyboard.press("Escape")
-                # The backlog line (#642): its longest label wraps inside the phone's width.
+                # The backlog line: its longest label wraps inside the phone's width.
                 (pathlib.Path(tmp) / "klepsydra" / "ci.json").write_text(json.dumps({
                     "v": 1, "observed_at": int(time.time()), "repos": 14, "dependabot": [], "errors": [], "red": [],
                     "backlog": {"issues": 388, "prs": 45, "queue": 16, "yours": 19, "unread": 0, "complete": True,
@@ -586,7 +586,7 @@ def main() -> int:
                 card = next(c for c in page.evaluate(FULL_TEXT) if c["key"] == key)
                 run.check(card["open"] and card["expanded"] == "true" and card["cut"] == [], "an open card stays open across a new snapshot", card)
 
-                # Characters (#135): the phone wears the theme saved in prefs.json
+                # Characters: the phone wears the theme saved in prefs.json
                 # and follows a switch live; names and faces change, accents never.
                 klepsydra = pathlib.Path(tmp) / "klepsydra"
                 voices = {s["session_id"]: s.get("voice") for s in json.loads(snapshot.read_text())["sessions"]}
@@ -610,7 +610,7 @@ def main() -> int:
                     run.check(got["keeper"] == f"fleet/faces/{want}/{cast['af_nicole']['face']}-full.webp", f"{want}: the keeper is the theme's", got["keeper"])
                     looks[theme] = got
                     michael = THEMES[want]["characters"]["am_michael"]
-                    # A loop character (#388) opens moving, its still the poster; others their still portrait.
+                    # A loop character opens moving, its still the poster; others their still portrait.
                     want_full = f"fleet/faces/{want}/{michael['face']}-idle-full.webp" if "idle" in michael else f"fleet/faces/{want}/{michael['face']}-full.webp"
                     shown_file = "(() => { const v = document.querySelector('#portrait video.full-loop'); return v && !v.hidden ? v.getAttribute('poster') : document.querySelector('#portrait img.full').getAttribute('src'); })()"
                     shown = wait_until(page, f"{shown_file} === '{want_full}' && document.getElementById('portrait-name').textContent", 5)
@@ -618,7 +618,7 @@ def main() -> int:
                               f"{want}: the open portrait shows the theme's {michael['name']}", shown)
                 page.keyboard.press("Escape")
                 wait_until(page, "!document.getElementById('portrait').open", 5)
-                # A card no theme casts wears one of each theme's characters (#148), never a medallion.
+                # A card no theme casts wears one of each theme's characters, never a medallion.
                 plain = {t: [c["face"] for c in v["cards"] if voices.get(c["key"]) not in THEMES["kourai"]["characters"]] for t, v in looks.items()}
                 run.check(all(f.startswith(f"fleet/faces/{THEMES.get(t, THEMES['kourai'])['faces']}/") for t, fs in plain.items() for f in fs) and all(plain.values()),
                           "a card no theme casts wears a character of the theme, not a medallion", plain)
@@ -715,7 +715,7 @@ def main() -> int:
                 s = page.evaluate(LAYOUT)
                 run.check(s["hscroll"] <= 0 and s["small"] == [], "no horizontal scroll, every control 44 px, with the gauges", [s["hscroll"], s["small"]])
 
-                # A spent week hides its account's session ring until the week resets (#421).
+                # A spent week hides its account's session ring until the week resets.
                 write_reading(klepsydra, TEAM, "Team", {"five_hour": (12, 2 * 3600 + 600), "seven_day": (100, 2 * 86400)}, session="00000000-0000-4000-8000-000000000002")
                 wait_until(page, "[...document.querySelectorAll('.limit-rows > li')].some((li) => /Team \u00b7 week/.test(li.textContent))", 15)
                 texts = [r["text"] for r in page.evaluate(GAUGES)["rows"]]
@@ -779,7 +779,7 @@ def main() -> int:
                 at = [page.url, page.evaluate("document.documentElement.classList.contains('served')")]
                 run.check(at == [f"http://{addr}/", True], "/wall.html is the served wall at the root", at)
 
-                # Today (#680): its tab reaches it on the phone, its rivers read
+                # Today: its tab reaches it on the phone, its rivers read
                 # by name, its view controls show at 44 px and Answer, which opens
                 # a terminal, does not.
                 snapshot_file(snapshot)
@@ -814,7 +814,7 @@ def main() -> int:
                 back = wait_until(page, "document.getElementById('wall').checkVisibility()", 5)
                 run.check(back, "the Agents tab brings the wall back", back)
 
-                # Opened in Chrome on a wide screen, Hephaestus's card plays his idle loop (#388): the
+                # Opened in Chrome on a wide screen, Hephaestus's card plays his idle loop: the
                 # server sends the video in the ranges Chromium asks for, past the service worker.
                 desk = browser.new_context(viewport={"width": 1920, "height": 2400})
                 big = desk.new_page()

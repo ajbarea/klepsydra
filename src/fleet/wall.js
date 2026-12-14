@@ -54,7 +54,7 @@ const BRANCH_ICON =
 // A head and shoulders: the account a session runs on, told apart from the branch beside it.
 const ACCOUNT_ICON =
   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="5.5" r="2.6"/><path d="M3 14c.6-2.8 2.6-4.2 5-4.2s4.4 1.4 5 4.2"/></svg><span class="visually-hidden">account </span><span></span>';
-// A window frame: this session holds the shared Playwright browser open (#533).
+// A window frame: this session holds the shared Playwright browser open.
 const BROWSER_ICON =
   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 6.5h12M4.5 4.8h.01M7 4.8h.01"/></svg><span>browser</span>';
 
@@ -99,7 +99,7 @@ document.addEventListener("pointerdown", (e) => {
   if (gear.open && !gear.contains(e.target)) gear.open = false;
 });
 const limitWait = limits.querySelector(".limit-wait");
-// + New session (#440, Variant A): the split button names the engine it
+// + New session: the split button names the engine it
 // starts; its caret opens one row per other engine with its account, room and
 // models. Room comes from read_usage through the gauge's own toRows (the
 // desktop snapshot carries no readings), engines and accounts from the
@@ -414,7 +414,7 @@ startButton.hidden = !inTauri;
 // Its answer goes to the bar's note, which stays in view once the empty state gives way.
 startButton.addEventListener("click", ignite);
 
-// Ignite the forge (#625): fleet recover brings back what a restart stopped or
+// Ignite the forge: fleet recover brings back what a restart stopped or
 // starts a fresh Heph; the cards show each launch as it lands. It answers in
 // the bar's note, which outlives the empty state.
 async function ignite() {
@@ -484,12 +484,12 @@ const drawer = createDrawer({
   onResized: () => showDensity(),
 });
 let latest = { state: "empty", cards: [] }; // the last render's, which a deferred sync reads
-// The queue file folds under the Agents wall (#386); the phone has no queue file to show.
+// The queue file folds under the Agents wall; the phone has no queue file to show.
 const queueSection = document.getElementById("queue-file");
 // Its height counts in Auto's fit, so opening or showing it re-measures.
 const queueFile = served ? null : createQueueFile({ section: queueSection, cast: () => cast, onToggle: () => showDensity() });
-// Needs you and Agents (#386): one room each, laid out as the settings pick.
-// The water clock (#656): the fleet's day from the app's day logs (history.rs)
+// Needs you and Agents: one room each, laid out as the settings pick.
+// The water clock: the fleet's day from the app's day logs (history.rs)
 // and the cards. The app pushes each change; the phone wall reads /day.json
 // while the clock shows. ?at= (or a click on the hours) replays a moment.
 const clockRoot = document.getElementById("water-clock");
@@ -512,7 +512,7 @@ const clock = createClock({
     drawClock(true);
   },
 });
-/** The character a face (a cast voice key from the day log, #678) is in the theme worn now. */
+/** The character a face (a cast voice key from the day log) is in the theme worn now. */
 function wornFace(face, id) {
   const w = identity({ session_id: id, voice: face }, cast);
   return { name: w.name, face: w.face, accent: w.accent };
@@ -715,7 +715,7 @@ function paint(el, c) {
   setText(ask.querySelector(".ask-lead"), c.askParts?.[0]);
   setBreakable(ask.querySelector(".ask-keep"), c.askParts?.[1]);
   ask.title = c.ask ?? "";
-  // Inbox and Floor (#386): a blocked card links to its row in Needs you.
+  // Inbox and Floor: a blocked card links to its row in Needs you.
   const toNeeds = ask.querySelector(".to-needs");
   toNeeds.hidden = served || rooms.layout !== "D" || c.status !== "needs_you";
   toNeeds.setAttribute("aria-label", `${c.name} in Needs you`);
@@ -723,7 +723,7 @@ function paint(el, c) {
   const repo = el.querySelector(".repo");
   const worktree = c.place?.worktree ? [Object.assign(document.createElement("span"), { className: "wt", textContent: ` / ${c.place.worktree}` })] : [];
   repo.replaceChildren(c.place?.repo ?? "", ...worktree);
-  // #149: on the desktop the folder name opens the folder; on the phone, its GitHub page.
+  // On the desktop the folder name opens the folder; on the phone, its GitHub page.
   const page = c.place?.github ?? null;
   const opens = inTauri && !served && c.place?.folder ? "button" : served && page ? "link" : null;
   if (opens) {
@@ -951,7 +951,7 @@ function paintBand(el, c) {
   else marks.style.removeProperty("--crew");
 }
 
-// A character with an idle loop (#388) stands in its figure's place, at the
+// A character with an idle loop stands in its figure's place, at the
 // same framing (its stand): a cut-out on a VP9 video with alpha, which Chromium draws, in
 // the app (WebView2) and on a phone wall opened in Chrome. WebKit (Safari, so the
 // iPhone's phone wall) draws no VP9 alpha: the loop's first frame stands still.
@@ -1019,7 +1019,7 @@ function paintLimits(now) {
   const all = usageRows(latestSnapshot, now);
   limits.hidden = all === null;
   if (all === null) return;
-  // A spent week hides its account's session row, as on the gauge strip (#421).
+  // A spent week hides its account's session row, as on the gauge strip.
   const hidden = hiddenRows(all);
   const rows = all.filter((r) => !hidden.has(r));
   limitWait.hidden = rows.length > 0;
@@ -1040,7 +1040,7 @@ function paintTally() {
 
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-// Arrivals (#373): the ids seen so far (null until the first snapshot seeds
+// Arrivals: the ids seen so far (null until the first snapshot seeds
 // them), those announced whose card is not built yet, and those built while
 // the window was hidden, played once it is shown.
 const ARRIVE_STAGGER_MS = 450;
@@ -1096,7 +1096,7 @@ function render(snapshot) {
     const focused = document.activeElement;
     const inside = wall.contains(focused) || empty.contains(focused);
     const visible = visibleCards();
-    // A session's first appearance is an event (#373, wall.css .arriving): its
+    // A session's first appearance is an event (wall.css .arriving): its
     // figure steps in over the frame and its banner settles into the header.
     // Several at once arrive in turn; a hidden window keeps theirs until shown.
     let turn = 0;
@@ -1112,7 +1112,7 @@ function render(snapshot) {
       return el;
     };
     paintEmpty(!showsCards());
-    // Status lanes (#386): a head before each lane's cards, as the layout groups them;
+    // Status lanes: a head before each lane's cards, as the layout groups them;
     // the phone keeps its one column, needs-you first, with no heads to cost it height.
     const laid = lanes(visible, wallLayout());
     wall.toggleAttribute("data-lanes", laid.length !== visible.length);
@@ -1137,7 +1137,7 @@ function render(snapshot) {
     syncNames();
     loops.prune(); // the loops of cards that left
     syncFullText();
-    // Auto looks again when a card arrives or leaves, or any hero wakes or rests (#388), not when
+    // Auto looks again when a card arrives or leaves, or any hero wakes or rests, not when
     // one's text changes.
     const heroes = [...wall.querySelectorAll(":scope > .card.has-loop:not(.tone-done, .dim)")].map((el) => el.dataset.key);
     const ids = `${visible.map((c) => c.id).join(" ")}|${heroes.join(" ")}`;
@@ -1180,12 +1180,12 @@ wall.addEventListener("animationend", (e) => {
 });
 wall.addEventListener("animationcancel", arrived);
 
-// The full portrait (#44): a native modal dialog, so focus stays inside it and
+// The full portrait: a native modal dialog, so focus stays inside it and
 // Escape closes it. Focus goes back to the portrait that opened it, or to the
 // wall when that card has left.
 const portrait = document.getElementById("portrait");
 let openedFrom = null;
-// A character with an idle loop opens as its whole figure moving (AJ, 12-03), muted and
+// A character with an idle loop opens as its whole figure moving, muted and
 // looping while the portrait is open and motion is allowed; else its first frame stands.
 const portraitLoop = Object.assign(loopVideo(), { className: "full full-loop", hidden: true });
 portraitLoop.removeAttribute("aria-hidden");
@@ -1339,8 +1339,8 @@ function notShown(message, err) {
   log.errorRepeat("snapshot", `a fleet snapshot (${n} sessions, theme ${message?.theme}) could not be shown`, err);
 }
 
-// A bar button hidden while its popover is open takes the popover with it (#248
-// hides CI and Fleet while all is well): nothing stays open with no way back.
+// A bar button hidden while its popover is open takes the popover with it
+// (CI and Fleet hide while all is well): nothing stays open with no way back.
 function showButton(button, panel, hidden) {
   button.hidden = hidden;
   if (hidden && panel.matches(":popover-open")) panel.hidePopover();
@@ -1594,7 +1594,7 @@ function openMenu(button, last = false) {
 
 const toggleMenu = (button) => (menuFor?.button === button ? closeMenu(true) : openMenu(button));
 
-// A card's folder name (#149): the folder in the file manager, or on the phone its GitHub page.
+// A card's folder name: the folder in the file manager, or on the phone its GitHub page.
 function openRepo(name) {
   const card = name.closest(".card");
   if (name.getAttribute("role") === "link") {
@@ -1957,8 +1957,7 @@ function comfortableFits(extra, hero) {
   };
   const grid = copy(wall);
   grid.dataset.hero = hero;
-  // Without the id, wall.css's #wall .open-text rules miss the copy: Auto
-  // judges every card shut, so opening Full text never turns the wall compact.
+  // Without the id, wall.css's #wall .open-text rules miss the copy.
   grid.removeAttribute("id");
   probe.append(copy(bar), grid);
   // The queue file under the cards, as it shows: Auto keeps the whole Agents room in one screen.
@@ -1985,7 +1984,7 @@ function showDensity() {
   if (away && want === "auto") return;
   if (away) shown = want;
   else {
-    // Density as ever, on the short hero. Then the hero (#388) stands tall (wall.css: 350 px
+    // Density as ever, on the short hero. Then the hero stands tall (wall.css: 350 px
     // wide, across two columns where there are two) when the comfortable wall still fits so and
     // his two columns leave no cell empty; neither reads the hero on screen, so one call decides
     // what the next would. Under a 500 px wall (its content box) he stays short: no probe.
@@ -2025,7 +2024,7 @@ function sizeLoops() {
   matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener("change", rescale, { once: true });
 })();
 
-// A compact card's name floors its column at its own width, up to 90 px (#535).
+// A compact card's name floors its column at its own width, up to 90 px.
 function syncNames() {
   if (wall.dataset.density !== "compact") return;
   syncNameWidths([...wall.children].filter((el) => cardOf.has(el.dataset.key)), fontsLoaded, nameWidths);
@@ -2096,7 +2095,7 @@ const placeDoor = () => {
 new ResizeObserver(placeDoor).observe(bar);
 addEventListener("scroll", placeDoor, { passive: true });
 
-// The floating gauge's background opacity (#438), in the app only.
+// The floating gauge's background opacity, in the app only.
 if (inTauri) {
   const input = document.getElementById("gauge-opacity");
   const opacityNote = document.getElementById("opacity-note");
@@ -2111,7 +2110,7 @@ if (inTauri) {
   });
 }
 
-// Characters (#135): the theme picker, the tray's Characters menu and the
+// Characters: the theme picker, the tray's Characters menu and the
 // phone all wear one theme. html[data-theme] names it, as a CSS colour theme
 // does, and a switch repaints every name, face, epithet and accent from the
 // data already held: the wall and its compact cards, the empty wall's keeper,

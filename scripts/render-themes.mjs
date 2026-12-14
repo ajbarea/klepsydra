@@ -19,7 +19,7 @@ export const GLYPHS = {
   librarian: "book-open", strategist: "map",
 };
 
-// The ground DiceBear's Lorelei faces had before #37 (render-lorelei.mjs at 7976bf9^), seeded by the voice id.
+// The ground DiceBear's Lorelei faces had in render-lorelei.mjs (7976bf9^), seeded by the voice id.
 const LORELEI_BACKGROUNDS = ["b6e3f4", "c0aede", "d1d4f9", "ffd5dc", "ffdfbf"];
 const LORELEI = "DiceBear Lorelei, a remix of Lorelei by Lisa Wischofsky (https://www.dicebear.com/styles/lorelei/)";
 const LUCIDE = "Lucide (https://lucide.dev)";

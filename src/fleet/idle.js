@@ -1,4 +1,4 @@
-// A character's idle loop on its card (#388). The loop plays only while its
+// A character's idle loop on its card. The loop plays only while its
 // card shows on screen, the window is shown, the reader allows motion and the
 // card is not resting (dim); otherwise it holds its first frame, the poster.
 // play() is called here, never by an `autoplay` attribute, so reduced motion

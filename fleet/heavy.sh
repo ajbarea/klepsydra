@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run COMMAND in a slot of the fleet's heavy pool (#289, #423).
+# Run COMMAND in a slot of the fleet's heavy pool.
 #
 # Slots. Slot 1 is FLEET_HEAVY_LOCK itself, so a bare `flock -o` on that file
 # (briefs, other repos' Makefiles) still takes a slot; slots 2..N are LOCK.2 ..
@@ -48,7 +48,7 @@
 # at the limit every process in it gets TERM, then KILL after FLEET_HEAVY_KILL_S.
 # INT, TERM or HUP here (Ctrl-C, a stopped tool call) is passed on to that group
 # as TERM, which a script's background job never ignores; setpriv --pdeathsig
-# TERM delivers the same TERM to timeout if this script dies by SIGKILL (#595).
+# TERM delivers the same TERM to timeout if this script dies by SIGKILL.
 # FLEET_HEAVY_PROBE=1 prints the pool's sizing and exits.
 # Usage: fleet/heavy.sh COMMAND [ARGS...]
 set -u
@@ -93,7 +93,7 @@ esac
 [[ ${FLEET_HEAVY_PROBE:-} == 1 ]] || (( $# )) || { echo "usage: fleet/heavy.sh COMMAND [ARGS...]" >&2; exit 2; }
 t0=$EPOCHREALTIME
 
-# The wall's history (klepsydra#656): a "queued" line when a run must wait and
+# The wall's history: a "queued" line when a run must wait and
 # a "ran" line when it ends, in KLEPSYDRA_DIR/history/YYYY-MM-DD.jsonl (the UTC
 # day), appended under that folder's .lock. Skipped where there is no history
 # folder (TIGRIS, CI), and for a day the hook has marked full.

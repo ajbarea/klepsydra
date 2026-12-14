@@ -54,7 +54,7 @@ IFS=$'\t' read -r msid mwhy mat <"$FLEET_STATE/orchestrator.rotate"
 check "and a rotation is marked due for him, with the context it came at" "$msid|$mwhy|${mat//[0-9]/}" "$ORCH|compaction (auto) at 300000 tokens|"
 out=$(run --arg s "$ORCH" --arg t "$t" '{session_id: $s, hook_event_name: "PreCompact", trigger: "auto", transcript_path: $t}')
 check "a second one in his session goes on (once only: a window under 1M would overflow)" "$out" ""
-# #770: a mark the resume service carried on (a hold, the hour used, a give-up) stays as it is.
+# A mark the resume service carried on (a hold, the hour used, a give-up) stays as it is.
 printf '%s\tcompaction (auto) at 300000 tokens\t1000\tgave-up\t-\t1\t3000\n' "$ORCH" >"$FLEET_STATE/orchestrator.rotate"
 run --arg s "$ORCH" --arg t "$t" '{session_id: $s, hook_event_name: "PreCompact", trigger: "manual", transcript_path: $t}' >/dev/null
 check "#770: a compaction leaves his rotation's standing mark as it is, its give-up and its hour" \

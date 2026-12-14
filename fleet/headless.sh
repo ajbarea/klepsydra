@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # headless.sh (`fleet headless`): run one fleet job as a one-shot `claude -p` on
-# the API credit (#260), never on the subscription and never interactive.
+# the API credit, never on the subscription and never interactive.
 #   fleet headless NAME BRIEF [--budget USD] [--model MODEL] [--repo DIR] [--wait]
 #   fleet headless --status
 # NAME takes letters, digits, `.`, `_` and `-`, and is used once. BRIEF is a
@@ -21,8 +21,8 @@
 # (4) within the budget, and then the job reads stalled. A run that ends on the
 # API spend limit's 400 ends the job at once as credit-exhausted, with the reset
 # the error names (else the 1st of next month, 00:00 UTC), and until then no
-# job starts unless FLEET_HEADLESS_IGNORE_CREDIT=1 (#429). After every run, what
-# claude left behind in the job's scope or its session is stopped (#260, 11-13).
+# job starts unless FLEET_HEADLESS_IGNORE_CREDIT=1. After every run, what
+# claude left behind in the job's scope or its session is stopped.
 # Each job keeps job.json, brief.md, stream.jsonl and stderr.log in
 # $FLEET_STATE/headless/NAME/; when it ends, one line with its name, model,
 # total_cost_usd, duration and exit goes to the fleet log and to
@@ -43,9 +43,9 @@ usage_text() { sed -n 's/^#   \(fleet headless .*\)/usage: \1/p' "$0"; }
 usage() { usage_text >&2; exit 2; }
 
 # The job's preamble (headless-rules.md) and its end: a job is done only when
-# its last message starts with MARK (#260, 11-13: a run whose turn ended on a
-# background wait, or on a call Claude Code moved to the background at its tool
-# timeout, ended the job half done).
+# its last message starts with MARK (a run whose turn ended on a background
+# wait, or on a call Claude Code moved to the background at its tool timeout,
+# would otherwise end the job half done).
 RULES=$here/headless-rules.md
 MARK='FINAL REPORT:'
 # A first-person line that says the job goes on later, in a report's last
@@ -79,8 +79,8 @@ resumable_claude() {
   [[ -n $v ]] && [[ $(printf '%s\n' "$RESUME_MIN_VERSION" "$v" | sort -V | head -n 1) == "$RESUME_MIN_VERSION" ]]
 }
 
-# Stop every process the job left (#260, 11-13: a sleep a job wrapped the heavy
-# lock around outlived it and held the lock for 30 minutes). Three nets, each
+# Stop every process the job left (a sleep a job wrapped the heavy lock around
+# can outlive it and hold the lock). Three nets, each
 # the job's alone, and only processes started since this runner (no reused
 # pid): the other processes of its own scope, when this runner runs in the
 # unit headless.sh made for this job (never a cgroup it shares with its
@@ -251,7 +251,7 @@ run_job() { # NAME
       break
     fi
     last_res=$res
-    # A spent credit ends the job at once, with when it comes back (#429).
+    # A spent credit ends the job at once, with when it comes back.
     if credit_spent "$res"; then
       outcome="credit-exhausted"
       read -r reset reset_known < <(credit_reset "$(jq -r '.result // "" | tostring' <<<"$res")" "${FLEET_NOW:-$(date +%s)}")
@@ -389,7 +389,7 @@ while (( $# )); do
   esac
 done
 [[ $name =~ $NAME_RE ]] || { err "NAME takes letters, digits, . _ and - (at most 64)"; exit 2; }
-# The orchestrator's names are his (#770): the hooks take a session named heph
+# The orchestrator's names are his: the hooks take a session named heph
 # for him, and a face's name starts him through launch.sh.
 orch_name "$name" && { err "NAME $name is the orchestrator's; give the job another"; exit 2; }
 # Every job runs under a hard cap (default 10): a positive amount in dollars, at
@@ -409,7 +409,7 @@ if [[ $brief == - ]]; then text=$(cat); else [[ -r $brief && -f $brief ]] || { e
 [[ -n ${text//[[:space:]]/} ]] || { err "the brief is empty"; exit 2; }
 [[ -r $RULES && -s $RULES ]] || { err "the headless rules are missing: $(tilde "$RULES")"; exit 2; }
 
-# A spent credit refuses the job until the limit lifts (#429): every job would
+# A spent credit refuses the job until the limit lifts: every job would
 # end on its first request.
 # FLEET_HEADLESS_IGNORE_CREDIT=1 starts it anyway, and the log says so.
 credit=$(credit_out "${FLEET_NOW:-$(date +%s)}")

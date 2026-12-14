@@ -102,7 +102,7 @@ test("no word fades: every opacity under 1 in the stylesheet dims a part that is
     "#panel[data-state=\"waiting\"] > :is(#grip, #content)", // no reading at all yet
     "#zoom", // the size readout, hidden until a scroll
     ".chip[data-placeholder] .mark", // Copilot's icon until #323
-    ".chip[data-stale] :is(.pips, .mark svg)", // a stale chip's pips and icon; its words and monogram keep their ink (#486)
+    ".chip[data-stale] :is(.pips, .mark svg)", // a stale chip's pips and icon; its words and monogram keep their ink
   ].sort());
   const lightFull = css.match(/@media \(prefers-color-scheme: light\) \{\s*\/\*[^*]*\*\/\s*:root\[data-ink="full"\] #panel \{([^}]*)\}/);
   assert.ok(lightFull, "the light full-ink rule");

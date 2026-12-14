@@ -19,7 +19,7 @@ const NEW = ["argos", "athena", "chronos", "elpis", "hermes", "hesychia"];
 // keryx's specialty voice, handed out after the pool and before any blend (keryx 0.9.3).
 const SPECIALTY = "af_nicole";
 // Athena wears bf_emma, a pool voice reserved for the orchestrator like Hephaestus's am_michael
-// (#222, AJ 11-02); Techne, its face before, keeps her portrait on bf_alice, a voice outside
+// Techne, its face before, keeps her portrait on bf_alice, a voice outside
 // keryx's pool that only a pick ever lands on.
 const ATHENA = "bf_emma";
 const PICK_ONLY = "bf_alice";
@@ -59,7 +59,7 @@ const CANON = {
 
 // The six new accents: Okabe-Ito yellow and reddish purple, kourai cream-gold, moonlit silver-blue
 // (Hesychia, from her brief), a burnt orange sampled from Hermes's cloak edge (portrait-briefs.md named #E69F00,
-// which is the needs-you amber), and Athena's olive (her brief, klepsydra#222).
+// which is the needs-you amber), and Athena's olive (her brief).
 const ADDED = { chronos: "#F0E442", argos: "#CC79A7", hermes: "#E07B39", elpis: "#F1D2A1", hesychia: "#A9B8D0", athena: "#7A8B3C" };
 
 test("every character has its accent, and nothing else is in an entry", () => {

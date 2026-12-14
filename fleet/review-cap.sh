@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# review-cap.sh: the review-queue cap (#618), sourced after lib.sh by fleet
-# delegate --kind draft and fleet prs --cap; the engines' hooks run `fleet prs --cap`
-# before a free engine opens a PR (hooks/klepsydra-pr-gate.sh). Free engines open
-# PRs faster than Opus reviews them; at FLEET_REVIEW_CAP (default 10) open agy
-# and Copilot PRs across the active sisters, no new one is admitted until the
-# queue drains. Read-only jobs never come here. When GitHub cannot be read the
-# gate refuses: an unknown queue is treated as a full one.
+# review-cap.sh: the review-queue cap, sourced after lib.sh by fleet delegate
+# --kind draft and fleet prs --cap (hooks/klepsydra-pr-gate.sh runs the latter before
+# a free engine opens a PR). At FLEET_REVIEW_CAP (default 10) open agy and Copilot
+# PRs across the active sisters, no new one is admitted. When GitHub cannot be read
+# the gate refuses: an unknown queue is treated as a full one.
 REVIEW_QUEUE_PY=${REVIEW_QUEUE_PY:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/review_queue.py}
 
 # review_cap_gate WHAT: 0 when a free-engine job that opens a PR may start;

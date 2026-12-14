@@ -1,4 +1,4 @@
-// The wall's two lists (#386): each file followed live, the queue file shown
+// The wall's two lists: each file followed live, the queue file shown
 // under the Agents wall and the Needs you file read by the Needs you room
 // (rooms.js). Every word from either file goes in through queue.js as text.
 import { keeperName } from "./theme.js";
@@ -68,7 +68,7 @@ export function createQueueFile({ section, cast = () => null, onToggle = () => {
   const keeper = section.querySelector(".list-kept");
   const problem = section.querySelector(".list-problem");
   const live = section.querySelector(".queue-live");
-  // Folded to one line unless the viewer opened it: the wall stays one screen (#386).
+  // Folded to one line unless the viewer opened it: the wall stays one screen.
   const fold = section.querySelector(".qf-fold");
   try {
     fold.open = localStorage.getItem(FOLD_KEY) === "open";

@@ -9,7 +9,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # A fixed clock before the fixtures' resets, so their windows are live, and a
 # state folder of the suite's own for the hourly prune stamp and its lock, on a
-# boot of its own; the runtime folder is one a WSL boot has not made yet (#517).
+# boot of its own; the runtime folder is one a WSL boot has not made yet.
 export KLEPSYDRA_NOW=1788990000
 export KLEPSYDRA_STATE="$work/state" KLEPSYDRA_BOOT_ID="$work/boot_id" XDG_RUNTIME_DIR="$work/no-runtime"
 printf '%s\n' 5170b001-1111-4222-8333-444455556666 >"$KLEPSYDRA_BOOT_ID"
@@ -95,9 +95,8 @@ check "session id recorded"         "$(jq -r '.session' "$(acct uuid-team abc-12
 # --- a re-render is not a new reading --------------------------------------
 # Claude Code re-runs the hook on refreshInterval, at a window's reset time and
 # on mode toggles, each time with the session's last API response. Publishing
-# those stamped every idle terminal with a fresh time and with whichever login
-# was current, so an old reading outlived a mid-window reset and landed under
-# the account signed in after it.
+# those would stamp an old reading fresh under whichever login is current, so it
+# would outlive a mid-window reset and land under the wrong account.
 run_json() { # json, config-dir
   CLAUDE_CONFIG_DIR="$work/$2" KLEPSYDRA_DIR="$work/out" bash "$script" <<<"$1"
 }
@@ -544,7 +543,7 @@ CLAUDE_CONFIG_DIR="$work/team" KLEPSYDRA_DIR="$work/p/klepsydra-copy" KLEPSYDRA_
 check "prune: nothing in another folder" "$([[ -e $work/p/klepsydra-copy/accounts/uuid-gone ]] && echo kept || echo gone)" "kept"
 check "prune: and no stamp for it" "$(find "$rd" -name '*.pruned' | wc -l)" "0"
 check "prune: nor a lock, so a render starts nothing" "$(find "$rd" -name '*.lock' | wc -l)" "0"
-# #517: the prune's lock and stamp are this boot's in the state folder, never
+# The prune's lock and stamp are this boot's in the state folder, never
 # the runtime folder's; a render never waits for that folder; and with no lock
 # folder of its own a render still echoes but prunes nothing.
 layout

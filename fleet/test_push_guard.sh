@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for `fleet push-guard` (#596): a worker's worktree refuses every push to
+# Tests for `fleet push-guard`: a worker's worktree refuses every push to
 # a branch whose open PR is labelled in-review, however the push is spelled, and
 # refuses when it cannot ask GitHub. Real git against a bare repo that an
 # insteadOf rule presents as github.com/o/r; a stub gh answers from files.
@@ -196,7 +196,7 @@ git -C "$work/late" config core.hooksPath .githooks
 check "  a core.hooksPath set after install is followed" "$(git -C "$work/latew" commit --allow-empty -m y 2>&1 | grep -c later-path-ran)" "1"
 
 # Once a config file changes, the wrappers find the folder as install does: a
-# worktree-scoped one it replaced, a ~ path (review 10's mutants: both passed before).
+# worktree-scoped one it replaced, a ~ path.
 git init -q "$work/slow"; git -C "$work/slow" commit -q --allow-empty -m b; git -C "$work/slow" worktree add -q "$work/sloww"
 git -C "$work/sloww" config extensions.worktreeConfig true
 git -C "$work/sloww" config --worktree core.hooksPath .wt-hooks
@@ -210,7 +210,7 @@ mkdir -p "$HOME/.th"; printf '#!/bin/sh\necho tilde-ran\n' >"$HOME/.th/pre-commi
 git -C "$work/slow" config core.hooksPath '~/.th'
 check "  a ~ hooks path set after install runs from the home folder" "$(git -C "$work/sloww2" commit --allow-empty -m t 2>&1 | grep -c tilde-ran)" "1"
 
-# The fast path (review 11): taken right after install, and back after one slow hook.
+# The fast path: taken right after install, and back after one slow hook.
 git -C "$work/slow" worktree add -q "$work/fast"; bash "$PG" install "$work/fast" >/dev/null 2>&1
 fh=$(git -C "$work/fast" rev-parse --absolute-git-dir)/fleet-hooks
 check "  install leaves .prev no older than the config it wrote (the fast path is on)" \
@@ -236,13 +236,13 @@ rm -f -- "$HOME/.config/git/config"
 ln -s "$fh" "$work/loop-hooks"; sleep 1; git -C "$work/slow" config core.hooksPath "$work/loop-hooks"
 check "  a hooks path that links back to a fleet-hooks folder is not followed (no loop)" "$(timeout 10 git -C "$work/fast" commit -q --allow-empty -m f4 >/dev/null 2>&1; echo $?)" "0"
 git -C "$work/slow" config --unset core.hooksPath
-# Review 12: one command under a GIT_CONFIG_* override never sets the answer for the next.
+# One command under a GIT_CONFIG_* override never sets the answer for the next.
 sleep 1; git config --global core.hooksPath "$HOME/.gh-late"
 git -C "$work/fast" commit -q --allow-empty -m f4b >/dev/null 2>&1  # .prev fresh, holding the global path
 check "  a commit under GIT_CONFIG_GLOBAL=/dev/null runs no global hook (no fast path under an override)" \
   "$(GIT_CONFIG_GLOBAL=/dev/null git -C "$work/fast" commit --allow-empty -m f5 2>&1 | grep -c global-late-ran)" "0"
 check "  a commit under GIT_CONFIG_GLOBAL leaves the next commit its global hooks path" "$(git -C "$work/fast" commit --allow-empty -m f6 2>&1 | grep -c global-late-ran)" "1"
-# Review 13: another HOME (its config older than .prev) is not served the cached answer.
+# Another HOME (its config older than .prev) is not served the cached answer.
 mkdir -p "$work/homeB" "$work/hb"; printf '#!/bin/sh\necho HB-ran\n' >"$work/hb/pre-commit"; chmod +x "$work/hb/pre-commit"
 printf '[core]\n\thooksPath = %s\n' "$work/hb" >"$work/homeB/.gitconfig"; touch -d '-1 hour' "$work/homeB/.gitconfig"
 git -C "$work/fast" commit -q --allow-empty -m f7 >/dev/null 2>&1  # .prev fresh under this HOME
@@ -252,13 +252,13 @@ git -C "$work/slow" worktree add -q "$work/ovr"; GIT_CONFIG_GLOBAL=/dev/null bas
 check "  an install under GIT_CONFIG_GLOBAL caches nothing: the next commit runs the global hooks path" \
   "$(git -C "$work/ovr" commit --allow-empty -m ov 2>&1 | grep -c global-late-ran)" "1"
 git config --global --unset core.hooksPath
-# Review 15: another XDG_CONFIG_HOME (its config older than .prev) is not served the cached answer either.
+# Another XDG_CONFIG_HOME (its config older than .prev) is not served the cached answer either.
 git -C "$work/fast" commit -q --allow-empty -m fx0 >/dev/null 2>&1  # .prev fresh, XDG unset
 mkdir -p "$work/x2/git" "$work/hx2"; printf '#!/bin/sh\necho HX2-ran\n' >"$work/hx2/pre-commit"; chmod +x "$work/hx2/pre-commit"
 printf '[core]\n\thooksPath = %s\n' "$work/hx2" >"$work/x2/git/config"; touch -d '-1 hour' "$work/x2/git/config"
 check "  a commit under another XDG_CONFIG_HOME runs its hooks" "$(XDG_CONFIG_HOME=$work/x2 git -C "$work/fast" commit --allow-empty -m fx1 2>&1 | grep -c HX2-ran)" "1"
 check "  and the next one without it does not" "$(git -C "$work/fast" commit --allow-empty -m fx2 2>&1 | grep -c HX2-ran)" "0"
-# Review 12: a worktree made from a guarded one never writes that one's .prev.
+# A worktree made from a guarded one never writes that one's .prev.
 git -C "$work/slow" worktree add -q "$work/own"; bash "$PG" install "$work/own" >/dev/null 2>&1
 git -C "$work/own" worktree add -q "$work/copy2" 2>/dev/null
 for w in own copy2; do mkdir -p "$work/$w/.hk"; printf '#!/bin/sh\necho RAN-FROM-%s\n' "$w" >"$work/$w/.hk/pre-commit"; chmod +x "$work/$w/.hk/pre-commit"; done
@@ -412,7 +412,7 @@ check "a push from a repo's main checkout is denied, and nothing is installed th
   "$(has "$(gate "$(pl 'git push' "$work/m1")")" 'not a linked git worktree') $(git -C "$work/m1" config --get core.hooksPath || echo unset)" "yes unset"
 check "  a main checkout the call reaches gets the guard too (a net for a misplaced push), with no deny" \
   "[$(gate "$(pl "cd $r && git fetch -q 2>/dev/null; cd $work/wt2 && git push" "$work/home")")] $(git -C "$r" config --worktree --get core.hooksPath || echo unset)" "[] $r/.git/fleet-hooks"
-# Review 8's shape: the walk places the push in a worktree, bash runs it in the main checkout (agy's Cwd).
+# The walk places the push in a worktree, bash runs it in the main checkout (agy's Cwd).
 git init -q "$work/m2"; git -C "$work/m2" commit -q --allow-empty -m base
 git -C "$work/m2" remote add origin https://github.com/o/r.git
 git -C "$work/m2" worktree add -q -b m2w "$work/m2w"

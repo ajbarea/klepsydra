@@ -1,4 +1,4 @@
-// The character themes (#135): each a data file under themes/, shaped like
+// The character themes: each a data file under themes/, shaped like
 // the others and keyed by the same keryx voice ids, so a switch changes how a
 // session looks (name, face, epithet, colour) and never which voice it is.
 // The app keeps the choice in prefs.json (theme_subscribe, set_theme); the
@@ -56,7 +56,7 @@ export function loadTheme(id) {
   return loading.get(key);
 }
 
-/** The empty wall's keeper (#83): the full portrait of the theme's keeper voice, or null. */
+/** The empty wall's keeper: the full portrait of the theme's keeper voice, or null. */
 export function keeperOf(theme) {
   const base = keeperBase(theme);
   return base && `${base}-full.webp`;

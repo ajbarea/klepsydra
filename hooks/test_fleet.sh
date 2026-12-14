@@ -19,7 +19,7 @@ mkdir -p "$stub"
 # of them in turn (the last one stays): each line is a screen file and,
 # optionally, a script run before it is shown; a line GONE fails the capture,
 # as a closed pane does, so a watcher ends after a known number of looks
-# (#230 review 3: a 1 s limit gave it anywhere from 0 to 1 s). setsid only
+# (a 1 s limit gave it anywhere from 0 to 1 s). setsid only
 # logs, so no test starts a real watcher.
 cat >"$stub/tmux" <<STUB
 #!/bin/sh
@@ -59,10 +59,10 @@ boot_file="$work/boot_id"
 printf '%s\n' 0b6e1c5a-1111-4222-8333-444455556666 >"$boot_file"
 # Every run keeps its locks in the suite's own state folder, and the sourced
 # hook is on the same boot as fire, so its LOCK and PRUNE_STAMP are the suite's,
-# never the caller's live ones (#230 reviews 2 and 3).
+# never the caller's live ones.
 host_file="$work/hostname"
 printf 'testhost\n' >"$host_file"
-# A data dir of the suite's own, so nothing sourced reaches the live one (#656).
+# A data dir of the suite's own, so nothing sourced reaches the live one.
 export KLEPSYDRA_STATE="$work/state" KLEPSYDRA_BOOT_ID="$boot_file" KLEPSYDRA_HOSTNAME="$host_file" KLEPSYDRA_DIR="$work/no-live-dir"
 # shellcheck source=hooks/klepsydra-fleet.sh
 source "$hook"
@@ -105,7 +105,7 @@ check "outside any repo" "$(where "$repos/loose/notes")" "notes||"
 check "filesystem root" "$(where /)" "||"
 check "a CRLF .git file" "$(where "$repos/crlf")" "klepsydra|crlf|feat/fleet-visualizer"
 
-# #149: the folder the session works in, and its GitHub page from origin.
+# The folder the session works in, and its GitHub page from origin.
 dirgh() { git_where "$1"; printf '%s|%s' "$where_dir" "$where_remote"; }
 g -C "$repos/klepsydra" remote add origin https://github.com/ajbarea/klepsydra.git
 g -C "$repos/ideas" remote add origin git@github.com:ajbarea/ideas.git
@@ -166,8 +166,8 @@ ancestor() { claude_ancestor "$1"; printf '%s:%s' "$found_pid" "$found_start"; }
 check "nearest claude above the hook" "$(ancestor 600)" "500:8717628"
 check "an npm install found by its argv" "$(ancestor 710)" "700:9000000"
 check "no claude above" "$(ancestor 810)" ":"
-# Copilot as it runs (12-03): node starts its native binary, whose comm is
-# MainThread; only a path part of its argv names it (#561).
+# Copilot as it runs: node starts its native binary, whose comm is
+# MainThread; only a path part of its argv names it.
 mkproc 900 1 MainThread 9200000 S node /home/u/.nvm/versions/node/v24.18.0/bin/copilot --allow-all-tools
 mkproc 910 900 MainThread 9200001 S /home/u/.nvm/versions/node/v24.18.0/lib/node_modules/@github/copilot/node_modules/@github/copilot-linux-x64/copilot --allow-all-tools
 mkproc 920 910 bash 9200002 S bash "$hook"
@@ -344,7 +344,7 @@ check "stop: the reply from last_assistant_message" "$(field .reply.text)" \
   '"That works with no model calls: the hook writes one file per session and the overlay reads them."'
 check "stop: never the lagging transcript" "$(grep -c STALE "$file")" "0"
 # The transcript lags the turn, so the reply never comes from it. Remote
-# Control and the last request's size (#515) are all the hook reads there, each as a tail.
+# Control and the last request's size are all the hook reads there, each as a tail.
 # shellcheck disable=SC2016 # literal text to find in the hook
 check "the hook reads the transcript only for Remote Control and the context size" \
   "$(grep -c '"\$transcript"' "$hook") $(grep -c 'remote=$(remote_lines "$transcript")' "$hook") $(grep -c 'call_tokens=$(context_tokens "$transcript")' "$hook")" "2 1 1"
@@ -522,7 +522,7 @@ check "a voice keryx changes is copied" "$(field .voice)" '"bf_emma"'
 rm "$work/voices.json"
 fire user-prompt.json
 check "keryx gone keeps the voice" "$(field .voice)" '"bf_emma"'
-# #417 review: a launch's voice stands in only while keryx holds none; a
+# A launch's voice stands in only while keryx holds none; a
 # `keryx voice` pick (the hold) is what keryx speaks, so the card follows it.
 printf '{"holders":{"500:8717628":{"voice":"am_puck","seen":3}}}\n' >"$work/voices.json"
 fire post-tool-bash.json . KERYX_VOICE=af_bella
@@ -689,8 +689,8 @@ fire session-start.json ".engine = \"agy\" | .cwd = \"$repos/klepsydra\""
 now=1792353520 fire user-prompt.json ".engine = \"agy\" | .cwd = \"$repos/klepsydra\" | .prompt = \"Read your brief at $work/briefs/brief.md\""
 check "agy brief first line fallback names it" "$(field .name)" '"Fix agy cards"'
 
-# agy's tasks are its child shells (#416). The tree as agy 1.5.17 draws it
-# (11-25): MCP servers as npm and uv, never a shell; each tool call as
+# agy's tasks are its child shells. The tree as agy 1.5.17 draws it:
+# MCP servers as npm and uv, never a shell; each tool call as
 # `bash -c CMD`, whatever its command line says (an "mcp" or ".server" in it
 # is no server). The hook runs as a child too and never counts.
 mkproc 680 1 agy 8717628 S agy
@@ -842,7 +842,7 @@ check "#517: and an ended boot's goes, but not a live one, a look-alike, a link 
     "run-other-$(lsid 8)" "run-$(lsid 9)"; do [[ -e $pb/$n || -L $pb/$n ]] && printf '%s ' kept || printf '%s ' gone; done
     [[ -e $work/p-target/x ]] && echo target)" \
   "gone kept kept kept kept kept kept kept target"
-# #518 N1: a second machine on this HOME, booted after this one's folder last
+# A second machine on this HOME, booted after this one's folder last
 # changed, makes its own folder and leaves this host's live one.
 touch -d @1000000000 "$pb/run-testhost-$lb"
 cat /proc/sys/kernel/random/uuid >"$work/boot-other"; printf 'other\n' >"$work/host-other"
@@ -859,7 +859,7 @@ mkdir -m 700 "$pu/run-_-$(lsid 7)"; touch -d @1000000000 "$pu/run-_-$(lsid 7)"
 check "#518 N1: an unusable hostname locks in run-_-<boot>, and removes no folder" \
   "$(ld KLEPSYDRA_STATE="$pu" KLEPSYDRA_HOSTNAME="$work/host-bad") $([[ -d $pu/run-_-$(lsid 7) ]] && echo kept)" "0 $pu/run-_-$lb kept"
 # A host really named unknown prunes its own ended boots, never the folders of
-# hosts whose names were unusable (review r3).
+# hosts whose names were unusable.
 printf 'unknown\n' >"$work/host-unknown"; cat /proc/sys/kernel/random/uuid >"$work/boot-u"
 check "#518 review: a host named unknown leaves the unusable hosts' folders" \
   "$(ld KLEPSYDRA_STATE="$pu" KLEPSYDRA_HOSTNAME="$work/host-unknown" KLEPSYDRA_BOOT_ID="$work/boot-u" | cut -c1-2)$([[ -d $pu/run-_-$(lsid 7) ]] && echo kept)$([[ -d $pu/run-unknown-$(lsid 7) ]] || echo ' own pruned')" \
@@ -1313,7 +1313,7 @@ now=1792356440 fire session-start.json '.source = "resume"'
 check "a new process starts with none" "$(field 'has("background")')" "false"
 
 
-# #167: the shells Claude Code still runs cap the set. The hook's own sh (550)
+# The shells Claude Code still runs cap the set. The hook's own sh (550)
 # is a child too, and never counts; MCP servers are not shells.
 kids() { mkdir -p "$work/proc/500/task/500"; printf '%s\n' "$*" >"$work/proc/500/task/500/children"; }
 mkproc 901 500 bash 8717800 S /bin/bash -c "make test"
@@ -1363,7 +1363,7 @@ fire post-tool-task-stop.json '.tool_input = {task_id: "abd38d40cac785715"} | .t
 rm -rf -- "${work:?}/proc/500/task"
 fire post-tool-bash.json
 check "#167: without the children list no live count is kept" "$(field 'has("shells_live")')" "false"
-# #416: agy's "no live child, no task" rule is agy's alone. A Claude Stop that
+# agy's "no live child, no task" rule is agy's alone. A Claude Stop that
 # lists a running workflow, then the idle prompt with no shell alive, keeps
 # the workflow and the turn working, as before.
 kids 550
@@ -1394,7 +1394,7 @@ fire user-prompt.json
 fire stop-background.json '.background_tasks[0].status = "completed" | .background_tasks[1].status = "killed"'
 check "finished tasks in the list do not count" "$(field '[has("background"), .state]')" '[false,"done"]'
 
-# #215: a background shell that is the fleet's pane watcher alone is marked, so
+# A background shell that is the fleet's pane watcher alone is marked, so
 # the orchestrator's move back is not held by it; anything else is other work.
 wflag() { field '[(.background // [])[] | "\(.id):\(.watcher // false)"] | join(",")'; }
 fire stop.json; fire user-prompt.json
@@ -1596,7 +1596,7 @@ now=1792358600 fire notification-idle.json
 check "the idle prompt keeps a nested agent's open request" "$(field '[.state, .reason, .needs.by]')" '["needs_you","approve Bash","nested-1"]'
 check "and keeps the agent asking" "$(bg)" "\"agent:$A,agent:nested-1\""
 
-# Review round 1 of the adoption change: each pins a path it first got wrong.
+# Adoption paths, each pinned.
 # Esc with a foreground agent's request open: the idle prompt ends it, as before.
 rm -f "$file"
 now=1792359000 fire session-start.json
@@ -1871,7 +1871,7 @@ check "no distro either side, alive: unchanged" "$(state_of $A2)" "working/-"
 check "a distro the host lacks: unchanged" "$(state_of $A3)" "working/-"
 rm -f "$dir"/fleet/aaaaaaaa-*.json
 
-# `klepsydra-fleet.sh mark-gone` marks dead sessions without a SessionStart (#561).
+# `klepsydra-fleet.sh mark-gone` marks dead sessions without a SessionStart.
 put $A1 'done' $B Ubuntu 4999 1
 put $A2 working $B Ubuntu 500 8717628
 KLEPSYDRA_DIR=$dir KLEPSYDRA_NOW=$now KLEPSYDRA_PROC=$work/proc KLEPSYDRA_BOOT_ID=$boot_file \
@@ -1879,7 +1879,7 @@ KLEPSYDRA_DIR=$dir KLEPSYDRA_NOW=$now KLEPSYDRA_PROC=$work/proc KLEPSYDRA_BOOT_I
 check "mark-gone subcommand: dead pid is ended/gone, alive pid unchanged" \
   "$(state_of $A1) $(state_of $A2)" "ended/gone working/-"
 # A live Copilot session, quiet past its turn, stays as it is: its process
-# is an engine's, so mark-gone keeps it (#561).
+# is an engine's, so mark-gone keeps it.
 put $A3 working $B Ubuntu 910 9200001
 KLEPSYDRA_DIR=$dir KLEPSYDRA_NOW=$now KLEPSYDRA_PROC=$work/proc KLEPSYDRA_BOOT_ID=$boot_file \
   WSL_DISTRO_NAME=Ubuntu bash "$hook" mark-gone
@@ -1964,7 +1964,7 @@ check "all three kept their bytes" "$(cat "$g5/fleet/$A1.json"; jq -c .v "$g5/fl
 echo "window colours"
 
 printf '{"holders":{"500:8717628":{"voice":"am_michael","seen":1},"700:9000000":{"voice":"af_heart(0.5)+af_bella(0.5)","seen":1}}}\n' >"$work/win-voices.json"
-# The colour cases hold Chronos's voice: Heph's (am_michael) colours only the orchestrator's window (#172).
+# The colour cases hold Chronos's voice: Heph's (am_michael) colours only the orchestrator's window.
 sed 's/"am_michael"/"bm_george"/' "$work/win-voices.json" >"$work/win-voices-colour.json"
 cast_src="$here/../src/fleet/themes/kourai.json"
 fsock=$work/sock/klepsydra
@@ -2071,7 +2071,7 @@ got=""
 while read -r v acc ink; do
   : >"$tlog"
   printf '{"holders":{"500:8717628":{"voice":"%s","seen":1}}}\n' "$v" >"$work/ink-voices.json"
-  # Heph's and Athena's colours are worn only by the orchestrator's window (#172, #222).
+  # Heph's and Athena's colours are worn only by the orchestrator's window.
   mkdir -p "$work/fleet-state"
   rm -f "$work/fleet-state/orchestrator.session" "$work/fleet-state/orchestrator.face" "$dir/fleet/$C4.json"
   if [[ $v == am_michael || $v == bf_emma ]]; then printf '%s\n' "$C4" >"$work/fleet-state/orchestrator.session"; fi
@@ -2128,7 +2128,7 @@ check "review 2: a session launched as heph (a move, a recovery) is Heph at once
 rm -f "$wfile"
 fire session-start.json ".session_id = \"$W\"" KLEPSYDRA_AGENT=heph >/dev/null
 check "a session launched as heph outside tmux is Heph" "$(jq -c .orchestrator "$wfile")" "true"
-# #333: a `claude -p` that Heph runs from his Bash tool inherits his
+# A `claude -p` that Heph runs from his Bash tool inherits his
 # KLEPSYDRA_AGENT and TMUX_PANE, but it is a helper under his process: never
 # the orchestrator, and it names no pane (so it never stands for his).
 mkproc 1700 500 bash 8718000 S /bin/bash -c "claude -p review"
@@ -2175,7 +2175,7 @@ rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PA
 check "#395 review: a launch's face voice outranks the file on a tie" "$(jq -r .orchestrator_face "$hfile")" "bf_emma"
 rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KERYX_VOICE=af_bella
 check "#395 review: a launch voice that is no orchestrator face is ignored" "$(jq -r .orchestrator_face "$hfile")" "am_michael"
-# #417 review: Heph launched with a face voice wears it outright, so a card that
+# Heph launched with a face voice wears it outright, so a card that
 # shows up between launch.sh's face_now and this first event cannot flip it.
 A=99999999-8888-4777-8666-555555555555
 printf '%s\n' "{\"v\":1,\"session_id\":\"$A\",\"orchestrator\":true,\"orchestrator_face\":\"bf_emma\",\"ended\":{\"at\":1},\"last_active\":5}" >"$dir/fleet/$A.json"
@@ -2184,7 +2184,7 @@ check "#417 review: with Athena's card shown, a new Heph would wear Hephaestus" 
 rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KLEPSYDRA_AGENT=heph KERYX_VOICE=bf_emma
 check "#417 review: launched with Athena's voice, Heph wears Athena" "$(jq -r .orchestrator_face "$hfile")" "bf_emma"
 rm -f "$hfile" "$dir/fleet/$A.json"
-# #577: the handover launches the other face by her name, which launch.sh starts as
+# The handover launches the other face by her name, which launch.sh starts as
 # heph in her voice; Hephaestus's card is still shown.
 printf '%s\n' "{\"v\":1,\"session_id\":\"$A\",\"orchestrator\":true,\"orchestrator_face\":\"am_michael\",\"ended\":{\"at\":1},\"last_active\":5}" >"$dir/fleet/$A.json"
 rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KLEPSYDRA_AGENT=heph KERYX_VOICE=bf_emma
@@ -2614,7 +2614,7 @@ check "queue set: a folder is refused" "$rc|${out##* is }" "2|a folder; name the
 mkdir -p "$work/qblock/queue.json"
 out=$(KLEPSYDRA_DIR=$work/qblock KLEPSYDRA_PROC=$qproc bash "$hook" queue set /home/aj/q.md 2>&1); rc=$?
 check "queue set: an unwritable queue.json says so, and leaves nothing" "$rc|${out%%:*}|$(find "$work/qblock" -mindepth 1 | wc -l)" "1|klepsydra|1"
-# The Needs you panel's file goes in needs.json the same way (#276), and never
+# The Needs you panel's file goes in needs.json the same way, and never
 # touches queue.json.
 needs() { KLEPSYDRA_DIR=$qdir KLEPSYDRA_PROC=$qproc bash "$hook" needs "$@"; }
 qbefore=$(cat "$qdir/queue.json")
@@ -2670,8 +2670,8 @@ check "outside tmux: no watcher" "$(cat "$work/setsid.log")" ""
 now=1792360020 askfire permission-request.json . KLEPSYDRA_ASK_WATCH=1
 check "a permission prompt in a pane starts its watcher" "$(cat "$work/setsid.log")" "-f bash $hook watch-ask $A"
 check "the file names the pane the watcher reads" "$(afield .tmux)" "{\"socket\":\"$work/sock/klepsydra\",\"pane\":\"%7\"}"
-# With a real setsid, the watcher runs and the fleet-wide lock is free (#230
-# review: a watcher that kept the hook's lock fd froze every card).
+# With a real setsid, the watcher runs and the fleet-wide lock is free (a
+# watcher that kept the hook's lock fd froze every card).
 cp "$stub/setsid" "$work/setsid.stub"
 printf '#!/bin/sh\nexec /usr/bin/setsid "$@"\n' >"$stub/setsid"
 cp "$fixtures/pane-permission-2.1.302.txt" "$work/screen"
@@ -2726,7 +2726,7 @@ jq -c '.state = "needs_you" | .state_at = 1792360060 | .needs = {tool: "Bash", t
 ask_answered "$afile" 1792360060 1792360061
 check "#230 review 2: answered after the turn, no background key: done" "$(afield '[.state, .reason]')" '["done",null]'
 # A busy fleet lock when the answer is seen: the watcher tries again and the
-# answer lands once the lock is free, never lost (#230 review 2).
+# answer lands once the lock is free, never lost.
 now=1792360062 askfire permission-request.json
 cp "$fixtures/pane-permission-2.1.302.txt" "$work/screen"
 now=1792360063 watch_ask_run 15 & wpid=$!
@@ -2753,7 +2753,7 @@ done
 
 pscreen=$fixtures/pane-permission-2.1.302.txt iscreen=$fixtures/pane-idle-2.1.302.txt
 now=1792360048 askfire permission-request.json
-# Two misses with the dialog back between them: each sighting starts the count again (#230 review 4).
+# Two misses with the dialog back between them: each sighting starts the count again.
 printf '%s\n' "$pscreen" "$iscreen" "$pscreen" "$iscreen" GONE >"$work/screens"
 now=1792360049 watch_ask_run 20
 check "one look without the dialog is not an answer, nor two looks apart" "$(afield '[.state, .reason]')" '["needs_you","approve Bash"]'
@@ -2958,7 +2958,7 @@ t1=$EPOCHREALTIME
 check "with 1500 fresh remote logs, five reads cost under 60 ms in all and still find the commit and the push" \
   "$(( (${t1/./} - ${t0/./}) / 1000 < 60 )) $(printf '%s' "$ships" | jq -r .e | sort -u | tr '\n' ' ')" "1 commit push "
 # Only the session folder's repo is read: a commit made through git -C in
-# another worktree is not this session's folder's (a known limit, #672), and
+# another worktree is not this session's folder's (a known limit), and
 # the call that names it still logs the folder's own commit.
 scene worktree
 cdir=$work/hc/dev.ajsoftworks.klepsydra

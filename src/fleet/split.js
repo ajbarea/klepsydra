@@ -14,7 +14,7 @@ export const SPLIT_LABEL = "Split with terminal";
  * is applied when the wall loads. Resolves once the saved choice has loaded.
  * Through `follow`, the app says when a window left the split (the toggle
  * turns off and the note says which window, with nothing moved back) or when
- * AJ snapped both windows into it himself (the toggle turns on).
+ * the user snapped both windows into it (the toggle turns on).
  */
 export function wireSplit({ button, note, invoke, app, follow }) {
   button.hidden = true;

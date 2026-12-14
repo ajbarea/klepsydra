@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # klepsydra-pane-died.sh SOCKET PANE: tmux's pane-died hook on the fleet's
-# server (klepsydra-tmux.conf, #290). tmux 3.4 crashes when a focus event
+# server (klepsydra-tmux.conf). tmux 3.4 crashes when a focus event
 # reaches a pane whose process has ended (fixed in 3.5a), and remain-on-exit
 # failed keeps such a pane, so it is started again at once: its last screen is
 # saved to a file and shown again, with the reason, until Enter closes it. A
 # pane a viewer was on (the viewer goes to the orchestrator's pane) or a former
-# orchestrator's is closed instead, its screen still saved (#773). The
+# orchestrator's is closed instead, its screen still saved. The
 # pane option @klepsydra_dead holds the viewer's pid and the reason: the hook
 # closes a killed viewer, and only that one (a program started there since is
 # a new death). Saved screens older than a week are removed. Logged to the
@@ -44,7 +44,7 @@ if [[ -n $mark ]]; then
   t set -pu -t "$pane" @klepsydra_dead 2>/dev/null
 fi
 if [[ -n ${sig:-} ]]; then why="its process ended on signal $sig"; else why="its process exited with status ${st:-unknown}"; fi
-# Who saw it die (#775), then where they go (#773): a dead pane never holds the
+# Who saw it die, then where they go: a dead pane never holds the
 # view. Its viewers are switched to the orchestrator's pane, and a pane they
 # were moved off, or a former orchestrator's (orchestrator.previous), is closed
 # once its screen is saved rather than started again.

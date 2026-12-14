@@ -18,7 +18,7 @@ const PLAIN_GLYPH = '<svg class="glyph" viewBox="0 0 16 16" aria-hidden="true"><
  * none before the first snapshot, never does. `speaking` is the snapshot's
  * line: its portrait wears a gold ring.
  *
- * `dock` (#421) docks each portrait beside its account's chip: `slots()` maps
+ * `dock` docks each portrait beside its account's chip: `slots()` maps
  * a chip's key to its faces container, `of(item)` names the key an item
  * belongs to (or null). An item with no slot, and the resting keeper, stay
  * in `el`. `root` takes the clicks (default `el`), as faces sit in chips.

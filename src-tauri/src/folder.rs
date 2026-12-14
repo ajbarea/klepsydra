@@ -1,4 +1,4 @@
-//! A card's folder name opens the folder the session works in (#149). The
+//! A card's folder name opens the folder the session works in. The
 //! folder comes from the latest snapshot's record of that session, never from
 //! the page, so the wall can open no other path; the launcher opens it.
 

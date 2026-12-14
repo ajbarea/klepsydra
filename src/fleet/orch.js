@@ -1,4 +1,4 @@
-// The orchestrator's row on Today (#740): who held the role when, and the
+// The orchestrator's row on Today: who held the role when, and the
 // water the row draws, from every session that ran in the orchestrator's
 // pane. Free of the DOM so its rules are tested as plain functions.
 import { paint } from "./day.js";

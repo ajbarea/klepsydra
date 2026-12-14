@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for the review-queue cap (#618): review_queue.py, review-cap.sh, `fleet prs`,
+# Tests for the review-queue cap: review_queue.py, review-cap.sh, `fleet prs`,
 # and the paths that ask it (fleet delegate --kind draft, the agy hook), against a
 # stub gh that serves a GraphQL reply this file writes. Starts no tmux server.
 # Run: make test-review-cap

@@ -644,7 +644,7 @@ REFUSED = [
     ("sed -i '1a - Keep or delete the labels?' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("echo '- 📋 Keep or delete the old labels?' | tee -a needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("L='- Keep or delete the labels?'; echo \"$L\" >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
-    # #808: sed read as GNU sed reads it. Its option forms getopt_long takes
+    # sed read as GNU sed reads it. Its option forms getopt_long takes
     # (an -i suffix holding an e, --e=, -l's value, an abbreviated long option),
     # and every place compile.c finds an e command or s///e flag.
     ("sed -iefoo '1e touch x' f", "", "malformed"),
@@ -679,7 +679,7 @@ REFUSED = [
     ("sed -i 's/a/- Keep or delete the labels?/' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("sed -i 's/a/b\\/- Keep or delete the labels?/' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("sed '1e date' -e p f", "", "malformed"),
-    # #808 review round 1: an attached -f value, a substitution or a loop's value
+    # An attached -f value, a substitution or a loop's value
     # that spells an e, a ninth loop value, an s with no delimiter.
     ("printf 'e id' | sed -f- f", "", "malformed"),
     ("printf 'e id' | sed --file=- f", "", "malformed"),
@@ -690,7 +690,7 @@ REFUSED = [
     ("for F in 1 2 3 4 5 6 7 8 e; do sed \"s/a/b/$F\" f; done", "", "malformed"),
     ("for F in a b c d g h i j k l m n o p q r s t u v; do sed \"s/a/b/$F\" f; done", "", "malformed"),  # more values than the guard keeps
     ("sed -e 'p;s' f", "", "malformed"),
-    # #808 review round 1 (Opus): an expanded e where the guard reads a word as
+    # An expanded e where the guard reads a word as
     # a command (watch, script -c), a /dev path spelled another way, sed behind
     # xargs and find.
     ("watch 'X=e; sed \"1$X claude\" f'", "", "launch"),
@@ -705,7 +705,7 @@ REFUSED = [
     ("echo f | xargs sed 'e id'", "", "malformed"),
     ("find . -name f -exec sed '1e id' {} +", "ajsoftworks/other", "malformed"),
     ("sed -n 'w notes.txt' f", "ajsoftworks/klepsydra", "protected"),  # a new file sed's w writes in the main checkout
-    # #808 review round 2: a script word holding anything but a plain $NAME or
+    # A script word holding anything but a plain $NAME or
     # ${NAME} the guard can value is unreadable; xargs's and parallel's input; a
     # brace expansion; find's -exec end; -i's backup suffix; -f from cwd /dev.
     ("X=p; sed -n \"${X:+1e id}\" f", "", "malformed"),
@@ -718,7 +718,7 @@ REFUSED = [
     ("read -r S < s; sed -n \"$S\" f", "", "malformed"),
     ("g() { X=e; }; g; sed \"1$X id\" f", "", "malformed"),  # a function the command calls sets X
     ("X=; X+=e; sed \"1$X id\" f", "", "malformed"),
-    # #808 review round 3: only a value the command sets before the sed is read.
+    # Only a value the command sets before the sed is read.
     ("sed \"s/x/$old/\" f", "", "malformed"),
     ("sed -n \"${start},${end}p\" f", "", "malformed"),
     ("for x in p 's/a/b/'; do sed -n \"$x\" f; done", "", "malformed"),
@@ -737,7 +737,7 @@ REFUSED = [
     ("find . -exec timeout 5 sed '1e id' {} \\;", "ajsoftworks/other", "malformed"),
     ("parallel 'sed {}' ::: '1e id'", "", "malformed"),
     ("sed -iconfig -n p ~/.git", "", "protected"),
-    # #808 review round 3 (Opus): any expansion in a script word is unreadable;
+    # Any expansion in a script word is unreadable;
     # a literal $ in quotes is text; bash's own variables; --file=<(...); a script
     # option piped into xargs sed.
     ("S='s/a/b/'; sed \"$S\" f", "", "malformed"),
@@ -758,7 +758,7 @@ REFUSED = [
     ("echo f | xargs --max-args 1 sed '1e id'", "", "malformed"),
     ("xargs --arg-file list sed '1e id'", "", "malformed"),
     ("sed ':x;1{b x}e' f", "", "malformed"),  # sed refuses the e after } (unreadable); a label ends at }
-    # #808 review round 4: a script from stdin is code where the guard reads a
+    # A script from stdin is code where the guard reads a
     # word as a command (eval); sed's w into needs-you; a printf's output as
     # options; a w file is a new file it makes.
     ("X=\"sed -f - f <<<'1e tmux kill-server'\"; eval \"$X\"", "", "send"),
@@ -766,7 +766,7 @@ REFUSED = [
     ("sed 's/x/y/w needs-you.md' ny-draft.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("sed -n p $(printf -- '-e 1eid') f", "", "malformed"),
     ("sed -n 'w GNUmakefile' f", "ajsoftworks/klepsydra", "protected"),
-    # #808 review round 4 (Opus): a word bash builds may be a sed option; -i's
+    # A word bash builds may be a sed option; -i's
     # backup names the operand as written; printf output into xargs sed.
     ("X=--expression=1eid; sed -n -e p \"$X\" f", "", "malformed"),
     ("set -- --expression=1eid; sed -n -e p \"$1\" f", "", "malformed"),
@@ -786,7 +786,7 @@ REFUSED = [
     ("printf '\\055e1eid\\n' | xargs sed -n p f", "", "malformed"),
     ("sed -n p \"$(printf -- -i)\" ~/.gitconfig", "", "protected"),
     ("sed -n p \"$(printf -- -i)\" f", "", "malformed"),
-    # #808 review round 5: a word bash builds, or xargs's input, before -- may
+    # A word bash builds, or xargs's input, before -- may
     # be a sed option (quoted, split on -d, through cat, a $(cat f)).
     ("git ls-files | xargs sed -i 's/a/b/'", "ajsoftworks/other", "malformed"),
     ("echo \"'-e' '1e id'\" | xargs sed -n p", "", "malformed"),
@@ -797,7 +797,7 @@ REFUSED = [
     ("sed -n p $(cat f)", "", "malformed"),
     ("sed -i 's/a/b/' \"$f\"", "ajsoftworks/other", "malformed"),
     ("sed -i 's/a/b/' *.md", "ajsoftworks/other", "malformed"),
-    # #808 review round 6 (Opus): a here-string word is no sed argument; w files
+    # A here-string word is no sed argument; w files
     # made before sed refuses the script; values the walk does not follow.
     ("sed <<< p '1e touch pwned'", "", "malformed"),
     ("sed -n <<< p 's/x/y/w ../../../fleet/cap.sh'", "ajsoftworks/klepsydra/.claude/worktrees/w", "protected"),
@@ -807,7 +807,7 @@ REFUSED = [
     ("X=a; printf -v X %s -e1e; sed -n p \"$X\" f", "", "malformed"),
     ("A=(-e 1eid); sed -n p \"$A\" f", "", "malformed"),
     ("X=a; let X=-1; sed -n p \"$X\" f", "", "malformed"),
-    # #808 review round 7: a value is never known for an option check (HOME
+    # A value is never known for an option check (HOME
     # reassigned, bash's own variables, a glob in a value); find -f {}.
     ("f=a.md; sed -n p \"$f\" f", "", "malformed"),
     ("for HOME in -es/^/id/e; do sed -n -e p \"$HOME\" f; done", "", "malformed"),
@@ -822,12 +822,12 @@ REFUSED = [
     ("sed -i\"$S\" s/a/b/ f", "", "malformed"),
     ("sed -n p ./$f x", "", "malformed"),
     ("parallel 's\"\"ed \"1e id\"' ::: f", "", "malformed"),
-    # #808 review round 8: ~ in -f beside a $HOME word; -i's backup onto
+    # ~ in -f beside a $HOME word; -i's backup onto
     # needs-you.md; a brace in a script after --; a built word read as code.
     ("echo 1e | sed -n -f ~/in-link \"x$Y\"", "ajsoftworks/other", "malformed"),
     ("sed -i'needs-*' -n p you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("sed -- {'1e id',p} f", "", "malformed"),
-    # #808 review round 8 (Opus): a regex's [...] holds the delimiter; $HOMEX
+    # A regex's [...] holds the delimiter; $HOMEX
     # is no $HOME; a variable before xargs's or find's sed; -f through a glob.
     ("sed 's/x[/]/p;s;touch pwn;/e;' f", "", "malformed"),
     ("sed -n 's/x[/]/p;shah/w ../../../fleet/cap.sh' f", "ajsoftworks/klepsydra/.claude/worktrees/w", "protected"),
@@ -837,7 +837,7 @@ REFUSED = [
     ("echo '1e x' | sed -f /de?/stdin x", "", "malformed"),
     ("echo '1e x' | sed -f ~+/in-link x", "", "malformed"),
     ("watch 'sed -e \"/tmux kill-server/p\" \"$O\" f'", "", "send"),
-    # #808 review round 9: the POSIXLY_CORRECT reading where the default one
+    # The POSIXLY_CORRECT reading where the default one
     # is refused; a built script under an unknown xargs program; needs-you
     # written by a sed find or xargs runs.
     ("echo f | POSIXLY_CORRECT=1 xargs $O sed -n 'e id' --bogus", "", "malformed"),
@@ -845,7 +845,7 @@ REFUSED = [
     ("find . -name needs-you.md -exec sed -i '1r ny-draft.md' {} +", "ajsoftworks/fleet-briefing", "needs-you"),
     ("find . -name ny-draft.md -exec sed -n 'w needs-you.md' {} +", "ajsoftworks/fleet-briefing", "needs-you"),
     ("xargs sed -n 'w needs-you.md' -- ny-draft.md", "ajsoftworks/fleet-briefing", "needs-you"),
-    # #808 review round 9 (Opus): ~ before --; a wrapper's built word before
+    # ~ before --; a wrapper's built word before
     # sed; xargs's or find's program unknown; -f ~user and ~N; mapfile with a
     # here-string; extglob.
     ("echo f | xargs --frobnicate grep -n sed notes.md", "ajsoftworks/other", "malformed"),  # xargs's program unknown: judged as sed
@@ -860,7 +860,7 @@ REFUSED = [
     ("pushd /dev; pushd /tmp; sed -f ~1/stdin f", "", "malformed"),
     ("mapfile -t HOME <<< -e; sed p \"$HOME\" '1e touch X' f", "", "malformed"),
     ("shopt -s extglob; sed p @(-e) '1e touch X' f", "ajsoftworks/other", "malformed"),
-    # #808 review round 10: a wrapper that writes needs-you itself; two
+    # A wrapper that writes needs-you itself; two
     # here-strings; a w through a link under find and xargs; wrappers whose
     # options the guard misreads.
     ("/usr/bin/time -f 'Keep or delete the old labels?' -a -o ~/ajsoftworks/fleet-briefing/needs-you.md true", "", "needs-you"),
@@ -872,7 +872,7 @@ REFUSED = [
     ("flock -w 5 lk sed '1e id' x", "", "malformed"),
     ("command -p sed '1e id' x", "", "malformed"),
     ("setsid -f sed e x.txt", "", "malformed"),
-    # #808 review round 10 (Opus): an -e before --version is compiled; a
+    # An -e before --version is compiled; a
     # process substitution is a word where it stands; an option's value skips
     # a here-string.
     ("sed -e 'w ../../../fleet/cap.sh' --version", "ajsoftworks/klepsydra/.claude/worktrees/w", "protected"),
@@ -883,7 +883,7 @@ REFUSED = [
     ("sed -f /<(printf e) in.txt", "", "malformed"),
     ("IFS=d; sed -n p $HOME/x f", "", "malformed"),  # the home holds a - after a d: bash splits it there
     ("sed -n --expression <<<p 's/^/id/ep' in.txt", "", "malformed"),
-    # #808 review round 11: parallel's valued options hide its program; -f~/x
+    # parallel's valued options hide its program; -f~/x
     # keeps its ~; a link to a folder in /proc.
     ("parallel grep sed ::: a b", "ajsoftworks/other", "malformed"),  # any sed word before :::
     ("parallel --colsep , sed '1e ls' ::: f", "", "malformed"),
@@ -892,7 +892,7 @@ REFUSED = [
     ("echo '1e ls' | sed -f~/x f", "", "malformed"),
     ("echo '1e ls' | sed -f pfd/0 f", "", "malformed"),
     ("sed -f devl/tty f", "", "malformed"),
-    # #808 review round 13: extglob turned on by bash -O; the sed cache keyed
+    # extglob turned on by bash -O; the sed cache keyed
     # on the names the command assigns (an eval sets IFS later in the walk).
     ("bash -O extglob -c \"sed -i 's/a/b/' !(x)\"", "ajsoftworks/other", "malformed"),
     ("bash -Oextglob -c \"sed -i 's/a/b/' !(x)\"", "ajsoftworks/other", "malformed"),
@@ -906,7 +906,7 @@ REFUSED = [
     ("printf x | xargs -I% -l sed -n p f", "", "malformed"),
     ("printf x | xargs --replace=% --max-lines=1 sed -n p f", "", "malformed"),
     ("sed -n $((0))<<<p", "", "malformed"),  # $((0)) is sed's script word, not an fd: built
-    # #808 review round 14: a $[ that is not plain arithmetic (bash's end of
+    # A $[ that is not plain arithmetic (bash's end of
     # it is not modelled); xargs -n N drops -I; extglob through a variable;
     # a choice a sed under find or xargs adds in place.
     ("echo $[ ${x#\\[} 1 ] > ~/.gitconfig ]", "", "malformed"),
@@ -915,7 +915,7 @@ REFUSED = [
     ("echo \"$[ 1 \\' ]\"; rm -rf ~/ajsoftworks/klepsydra/fleet", "", "malformed"),
     ("echo $[ x #] ; rm -rf ~/ajsoftworks/klepsydra/fleet", "", "protected"),
     ("cat list | xargs -I{} -n2 sed s/a/b/", "", "malformed"),
-    # #808 review round 15: find's -exec end for needs-you; backups named
+    # find's -exec end for needs-you; backups named
     # after input or a built word; ~ in NAME=..; HOME set unread; extglob.
     ("find ~/ajsoftworks/fleet-briefing -name 'n*.md' -exec sed -i 's/^/- Keep or delete it?/' {} \\; -print", "", "needs-you"),
     ("find . -name fleet -exec sed -i'~/.local/bin/*' s/a/b/ {} +", "ajsoftworks/other", "malformed"),
@@ -931,12 +931,12 @@ REFUSED = [
     ("shopt -s extglob\nrm -rf ~/ajsoftworks/@(klepsydra)/fleet", "", "protected"),
     ("cp f ~/.local/bin/@(fleet)", "", "protected"),
     ("taskset 0x3 nice sed '1e id' x", "", "malformed"),
-    # #808 review round 16: xargs's -I token inside sed's own --.
+    # xargs's -I token inside sed's own --.
     ("echo '--expression=1e echo PWNED' | xargs -I-- sed -n p -- f", "", "malformed"),
     ("echo '-e1e echo PWNED2 #' | xargs -I- sed p -- f", "", "malformed"),
     ("sed -n a+=~ /etc/hostname", "ajsoftworks/other", "malformed"),  # bash expands ~ after += too
     ("cd /tmp; cd /; sed -n a+=:~-/cap.sh /etc/hostname", "ajsoftworks/other", "malformed"),
-    # #808 review round 17: a substitution inside (( )) runs; shell code the
+    # A substitution inside (( )) runs; shell code the
     # guard reads as text; sed's stdin in either reading.
     ("(( $(cp f ~/.local/bin/@(fleet)) ))", "ajsoftworks/other", "protected"),
     ("(( $(rm -f ~/.local/bin/fle@(et)) ))", "ajsoftworks/other", "protected"),
@@ -961,7 +961,7 @@ REFUSED = [
     ("time -p -- find . -exec sed '1e date' {} \\;", "ajsoftworks/other", "malformed"),
     ("time -p rm -rf ~/.local/bin/fleet", "ajsoftworks/other", "protected"),
     ("ls @($(rm -rf ~/ajsoftworks/klepsydra))", "ajsoftworks/other", "malformed"),
-    # #808 review round 19: a function's subshell body after f@(); time -p !(..)
+    # A function's subshell body after f@(); time -p !(..)
     # negates; a heredoc delimiter is its text; a substitution in a quoted part.
     ("f@()(rm -rf ~/ajsoftworks/klepsydra/fleet); f@", "ajsoftworks/other", "protected"),
     ("f@()(claude); f@", "ajsoftworks/other", "launch"),
@@ -971,11 +971,11 @@ REFUSED = [
     ("! time -p !(rm -rf ~/ajsoftworks/klepsydra/fleet)", "ajsoftworks/other", "protected"),
     ("shopt -s extglob\ncat <<E@(x)\nE@(x)\nrm -rf ~/ajsoftworks/klepsydra/fleet\nE*", "ajsoftworks/other", "protected"),
     ("ls @(\"$(rm x)\")", "ajsoftworks/other", "malformed"),
-    # #808 review round 20: a backslash or $'..' in a pattern's quotes; time -p --.
+    # A backslash or $'..' in a pattern's quotes; time -p --.
     ("shopt -s extglob; ls @(\"x\\\\\"); tmux kill-server; echo \"y)\" #\"", "ajsoftworks/other", "malformed"),
     ("shopt -s extglob; ls @($'\\'');tmux kill-server;echo ')' #'", "ajsoftworks/other", "malformed"),
     ("time -p -- sed '1e date' f", "ajsoftworks/other", "malformed"),
-    # #808 review round 32 (Opus): after a | time is /usr/bin/time, whose -f takes a value.
+    # After a | time is /usr/bin/time, whose -f takes a value.
     ("printf 'touch x' | time -f %e bash", "ajsoftworks/other", "malformed"),
     ("echo | time -f %e sed '1e touch x' f", "ajsoftworks/other", "malformed"),
     ("printf x | time -f %e sed 's/x/touch y/e'", "ajsoftworks/other", "malformed"),
@@ -989,18 +989,18 @@ REFUSED = [
     ("function g+() { cd; cd ajsoftworks/klepsydra; }; g+; rm -rf src", "ajsoftworks/other", "protected"),
     ("cd ~/.local/bin && cp f @(x) @(fleet)", "ajsoftworks/other", "protected"),  # a second pattern in its own word
     ("time -p -- cd ~/ajsoftworks/klepsydra; rm -rf src", "ajsoftworks/other", "protected"),
-    # #808 review round 21: a wrapped sed under find (env -i sed); a -f or r
+    # A wrapped sed under find (env -i sed); a -f or r
     # edit under find or xargs, whatever folder it starts from.
     ("find . -name x -exec stdbuf -oL sed -n \"w ../ajsoftworks/fleet-briefing/needs-you.md\" {} +", "notes", "needs-you"),
     ("find . -exec env -i sed -i \"s/x/- Merge or close?/\" {} +", "ajsoftworks/fleet-briefing", "needs-you"),
     ("find -L notes -exec sed -i -f fix.sed {} +", "", "needs-you"),
     ("ls | xargs sed -i --follow-symlinks \"1r ../fix.sed\" --", "ajsoftworks/other", "needs-you"),
-    # #808 review round 22: xargs -n with a non-ASCII digit; r of stdin.
+    # xargs -n with a non-ASCII digit; r of stdin.
     ("xargs -n ² sed -n p", "ajsoftworks/other", "malformed"),  # judged, no crash: -n ² drops nothing, sed needs --
     ("xargs -I{} --max-args=¹ sed {} -- x", "ajsoftworks/other", "malformed"),  # an unknown count keeps -I
     ("sed -i '1r /dev/stdin' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("sed -i '1r in-link' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
-    # #808 review round 22: !(..) and f@() after function NAME {, coproc NAME {
+    # !(..) and f@() after function NAME {, coproc NAME {
     # and any reserved word; a pattern as the program; //proc; xargs -n +1.
     ("function f { !(rm -rf ~/ajsoftworks/klepsydra/fleet); }; f", "ajsoftworks/other", "protected"),
     ("function f { { !(tmux kill-server); }; }; f", "ajsoftworks/other", "send"),
@@ -1023,7 +1023,7 @@ REFUSED = [
     ("{claude,x}", "ajsoftworks/other", "launch"),
     ("timeout 5 cl*", "ajsoftworks/other", "launch"),
     ("{tmux,kill-server}", "ajsoftworks/other", "send"),
-    # #808 review round 23: bash's bracket syntax; a pattern program behind
+    # bash's bracket syntax; a pattern program behind
     # xargs, find -exec, parallel and a wrapper's option; a pattern naming sed.
     ("[^x]laude", "ajsoftworks/other", "launch"),
     ("[[:alpha:]]laude -p hi", "ajsoftworks/other", "launch"),
@@ -1043,11 +1043,11 @@ REFUSED = [
     ("eval 't?ux' kill-server", "ajsoftworks/other", "send"),
     ("eval '[c]laude' -p x", "ajsoftworks/other", "launch"),
     ("command -p cl?ude", "ajsoftworks/other", "launch"),  # -p read as taking a value
-    # #808 review round 24: find puts the found path in an -i suffix's {};
+    # find puts the found path in an -i suffix's {};
     # parallel past an option's value.
     ("find . -name x -exec sed -i'{}' s/a/b/ {} \\;", "ajsoftworks/other", "malformed"),
     ("parallel -j 4 [c]laude ::: a", "ajsoftworks/other", "launch"),
-    # #808 review round 25: a shell's code given by -lc, -ec or -c --, under
+    # A shell's code given by -lc, -ec or -c --, under
     # find -exec too; eval's words joined; a literal here-string to a shell;
     # flock's -w value; parallel's options read by what takes a value.
     ("bash -lc 'sed 1e f'", "ajsoftworks/other", "malformed"),
@@ -1083,7 +1083,7 @@ REFUSED = [
     ("X=-i; x=$(case a in a) sed 1d \"$X\" ~/.gitconfig;; esac)", "ajsoftworks/other", "protected"),
     ("x=$(case a in a) echo x > ~/.gitconfig;; esac)", "ajsoftworks/other", "protected"),
     ("for i in 1 2; do echo x > 1 2>&1; done", "ajsoftworks/klepsydra", "protected"),  # a real file named 1
-    # #808 review round 26: bash takes its first operand after -c; programs
+    # bash takes its first operand after -c; programs
     # that run a command string; parallel's inputs after a separator.
     ("bash -c -e \"printf x | sh\"", "ajsoftworks/other", "malformed"),
     ("bash -c +e -O extglob -- 'sed 1e f'", "ajsoftworks/other", "malformed"),
@@ -1113,7 +1113,7 @@ REFUSED = [
     ("/usr/bin/time -p rm -rf ~/ajsoftworks/klepsydra/fleet", "ajsoftworks/other", "protected"),
     ("command time -p rm -rf ~/ajsoftworks/klepsydra/fleet", "ajsoftworks/other", "protected"),
     ("at now <<< 'sed 1e f'", "ajsoftworks/other", "malformed"),  # at runs its stdin
-    # #808 review round 27: here-strings to any runner (crontab after its
+    # Here-strings to any runner (crontab after its
     # schedule); sudo's valued options; command strings in a cluster or a long
     # abbreviation; a pipe's text run by parallel or an xargs shell; more wrappers.
     ("crontab <<< '* * * * * sed -n 1ep /tmp/x'", "ajsoftworks/other", "malformed"),
@@ -1158,7 +1158,7 @@ REFUSED = [
     ("printf 'sed -n 1ep x' | parallel eval :::: -", "ajsoftworks/other", "malformed"),
     ("printf 'sed -n 1ep x' | xargs nice", "ajsoftworks/other", "malformed"),
     ("printf 'sed -n 1ep x' | xargs --frob sh -c", "ajsoftworks/other", "malformed"),  # an xargs the guard cannot place
-    # #808 review round 28: sed right before a redirect; env -S's \_ splits;
+    # sed right before a redirect; env -S's \_ splits;
     # a launcher under find -exec or xargs.
     ('echo id|sed>/tmp/x e', "ajsoftworks/other", "malformed"),
     ('sed<in 1e', "ajsoftworks/other", "malformed"),
@@ -1194,7 +1194,7 @@ REFUSED = [
     ("parallel -kC z eval ::: 'sed -n 1ep x'", "ajsoftworks/other", "malformed"),
     ("parallel -kZ z eval ::: 'sed -n 1ep x'", "ajsoftworks/other", "malformed"),  # a bundle letter the guard does not know
     ("parallel --plus echo {+/} ::: a/b", "ajsoftworks/other", "malformed"),  # --plus strings evaluate Perl ({seq;system(..)})
-    # #808 review round 29: wrapper options read as each wrapper's getopt reads
+    # Wrapper options read as each wrapper's getopt reads
     # them; env -S split as env splits it; parallel's Perl; launchers under find.
     ("printf 'claude' | env -iu X bash", "ajsoftworks/other", "malformed"),
     ("printf 'claude' | taskset 0x1 bash", "ajsoftworks/other", "malformed"),
@@ -1203,7 +1203,7 @@ REFUSED = [
     ("xvfb-run --xauth P eval 'sed -n 1ep x'", "ajsoftworks/other", "malformed"),
     ('nsenter -t 1 -u sed -n 1ep x', "ajsoftworks/other", "malformed"),
     ("printf 'sed -n 1ep x' | nsenter -t 1 -u bash", "ajsoftworks/other", "malformed"),  # nsenter's -u takes no word
-    # #808 review round 30: env -S reads on past its string; uv's options are
+    # env -S reads on past its string; uv's options are
     # not all listed; sudo -R; X run PROG; a built find start point.
     ("env -S 'sed -n 1p' f -e '1e echo x'", "ajsoftworks/other", "malformed"),
     ("find . -exec env -S 'sed -n 1p' {} -e 1e \\;", "ajsoftworks/other", "malformed"),
@@ -1212,13 +1212,13 @@ REFUSED = [
     ('poetry run sed 1e f', "ajsoftworks/other", "malformed"),
     ('uv tool run sed 1e f', "ajsoftworks/other", "malformed"),
     ('d=-files0-from; find "$d" list -exec sed -n 1p {} +', "ajsoftworks/other", "malformed"),
-    # #808 review round 30 (reader): uv's valued options; a program inside env -S,
+    # uv's valued options; a program inside env -S,
     # a brace pattern, or under find -exec and xargs gets the stdin rules.
     ("printf 'claude' | uv run -f ./w bash", "ajsoftworks/other", "malformed"),
     ("printf 'claude' | uvx -f ./w bash", "ajsoftworks/other", "malformed"),
     ("printf 'claude' | uv -q run bash", "ajsoftworks/other", "malformed"),
     ("printf 'sed -n 1ep x' | uv tool run bash", "ajsoftworks/other", "malformed"),  # uv tool run's program
-    # #808 review round 31: env -S carries the here-string; parallel's -J profile,
+    # env -S carries the here-string; parallel's -J profile,
     # PARALLEL_HOME and a builtin setting PARALLEL; behind uv any sed is judged (on
     # purpose: uv's options cannot all be listed); one launcher budget per command.
     ('env -S \'bash -s\' <<< "$X"', "ajsoftworks/other", "malformed"),
@@ -1229,7 +1229,7 @@ REFUSED = [
     ('parallel --profile prof echo ::: a', "ajsoftworks/other", "malformed"),
     ('read -r PARALLEL < f; export PARALLEL; parallel echo a ::: b', "ajsoftworks/other", "malformed"),
     ('uv run python x.py sed -e 1e', "ajsoftworks/other", "malformed"),
-    # #808 review round 31 (reader): uv takes long options by full name (clap);
+    # uv takes long options by full name (clap);
     # env -S under find or xargs; a pattern shell's here-string; a built here-string
     # into xargs; an xargs child reads stdin only with -a.
     ('printf claude | uv run --upgrade bash', "ajsoftworks/other", "malformed"),
@@ -1240,7 +1240,7 @@ REFUSED = [
     ('xargs bash <<< "$X"', "ajsoftworks/other", "malformed"),
     ("printf 'import os' | xargs -a list python3", "ajsoftworks/other", "malformed"),
     ("sed -i '0,/^- X/s//- Y/;1r /dev/stdin' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),  # a real r into needs-you
-    # #808 review round 32: a shell under find -exec env -S reads the here-string;
+    # A shell under find -exec env -S reads the here-string;
     # xargs unquotes a literal here-string itself; ${PWD:+..} is built; PARALLEL by
     # ${..=} or a loop.
     ("find . -exec env -S 'bash -s' \\; <<< 'sed 1e f'", "ajsoftworks/other", "malformed"),
@@ -1275,7 +1275,7 @@ REFUSED = [
     ("printf 'claude' | find . -maxdepth 0 -exec sh \\;", "ajsoftworks/other", "malformed"),
     ("find . -maxdepth 0 -exec parallel eval ::: 'sed -n 1ep x' \\;", "ajsoftworks/other", "malformed"),
     ("printf 'sed -n 1ep x' | find . -maxdepth 0 -exec xargs -0 -I{} sh -c {} \\;", "ajsoftworks/other", "malformed"),
-    # #808 review round 29: a redirect with & or | between sed and its script;
+    # A redirect with & or | between sed and its script;
     # a lock path ending in a valued letter.
     ('sed -n 2>&1 1e f', "ajsoftworks/other", "malformed"),
     ('sed &>/dev/null 1e f', "ajsoftworks/other", "malformed"),
@@ -1350,7 +1350,7 @@ REFUSED = [
     ("bash -c $'shopt -s extglob\\nsed -n p @(a|b)'", "ajsoftworks/other", "malformed"),
     ("echo needs-you.md | xargs sed -i '$a - Merge #5 or close it?' --", "ajsoftworks/fleet-briefing", "needs-you"),
     ("find . -name 'needs-*' -exec sed -i '$a - Merge #5 or close it?' -- {} +", "ajsoftworks/fleet-briefing", "needs-you"),
-    # #808 review round 11 (Opus): behind a known wrapper, a built script or a
+    # Behind a known wrapper, a built script or a
     # built option word; a w attached to its command through a link.
     ("flock -w 3 l sed \"$(printf '1e id')\" f", "", "malformed"),
     ("X=-e; flock -w 3 l sed -e p \"$X\" '1e id' f", "", "malformed"),
@@ -1363,7 +1363,7 @@ REFUSED = [
     # that list grows, as uv's options are never all listed (PARTIAL_WRAPPERS).
     ("s='1e id'; uv run --python-preference only-system sed \"$s\" f", "", "malformed"),
     ("s='1e id'; uv run --frob x sed -e \"$s\" f", "", "malformed"),
-    # #808 review round 12: sed's stdin into needs-you; a wrapper or parallel
+    # sed's stdin into needs-you; a wrapper or parallel
     # under xargs and find; a second sed under find; a ~ script word.
     ("sed -n p <<< '- Delete branch foo?' >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("sed -n 'w needs-you.md' <<< '- Delete branch foo?'", "ajsoftworks/fleet-briefing", "needs-you"),
@@ -1384,7 +1384,7 @@ REFUSED = [
     ("timeout 5 sed -n 'w ~/ajsoftworks/klepsydra/fleet/new.sh' x", "", "protected"),
     ("nice sed -i 's/$/ Keep or delete the labels?/' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("$(printf -- cla)ude --resume x", "", "launch"),
-    # #808 review round 5 (Opus): -f's value -- ends no options; an empty value
+    # -f's value -- ends no options; an empty value
     # before a -; $((...)) in a script.
     ("X='-e1e touch pw'; sed -f -- \"$X\" f", "", "malformed"),
     ("echo \"'-e1e x' f\" | xargs sed -f --", "", "malformed"),
@@ -1394,7 +1394,7 @@ REFUSED = [
     ("n=9; sed -n $((n-2)),$((n+2))p f", "", "malformed"),
     ("touch -- '-e1e touch pw'; sed -n p *", "ajsoftworks/other", "malformed"),
     ("echo '1e id' | xargs -I@ sed -e @ -- f", "", "malformed"),
-    # #808 review round 6: $((...)) joins the name before it; needs-you behind a
+    # $((...)) joins the name before it; needs-you behind a
     # wrapper; a script built from an expansion.
     ("f0=x; f=-i; sed 's/a/b/' $f$((5)) f", "", "malformed"),
     ("curl -s http://x | timeout 5 sed -i '1r /dev/stdin' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
@@ -1429,7 +1429,7 @@ REFUSED = [
     ("sed -e 'a\\' -f fix.sed -e '1e date' f", "", "malformed"),  # the file's text sits between: the e may be a command
     ("X=\"sed '1e claude' f\"; $X", "", "launch"),
     ("X=\"sed 'kx;1e claude' f\"; $X", "", "launch"),
-    # #808 cases 3 and 4 (fixed by #787): the true positives beside them.
+    # The true positives beside the heredoc and 2>&1 allows.
     ("mkdir -p /tmp/s && bash <<'EOF'\necho hi > ~/ajsoftworks/klepsydra/fleet/cap.sh\nEOF", "ajsoftworks/klepsydra", "protected"),
     ("mkdir -p /tmp/s && cat <<'EOF' | bash\nrm -rf ~/ajsoftworks/klepsydra/fleet\nEOF", "ajsoftworks/klepsydra", "protected"),
     ("mkdir -p /tmp/s && cat > /tmp/s/x.md <<EOF\n$(echo hi > ~/ajsoftworks/klepsydra/fleet/cap.sh)\nEOF", "ajsoftworks/klepsydra", "protected"),
@@ -1437,7 +1437,7 @@ REFUSED = [
     ("gh issue view 809 --comments 2>fleet/cap.sh", "ajsoftworks/klepsydra", "protected"),
 ]
 
-# Every check sees the program a wrapper runs (#726 review 2): each wrapper
+# Every check sees the program a wrapper runs: each wrapper
 # around each refused shape is refused too.
 WRAPPED = ["nice", "timeout 9", "command", "env A=1", "nohup", "setsid", "stdbuf -oL", "time", "nice -n 5"]
 REFUSED += [
@@ -1455,7 +1455,7 @@ REFUSED += [
 ]
 
 # Every way of changing folder, to a folder named at run time, then a write
-# or a checkout change there: the folder may be the main checkout (#726 review 5).
+# or a checkout change there: the folder may be the main checkout.
 CHDIRS = ['cd "$d" &&', "cd $(dirname $(readlink -f ~/.local/bin/fleet)) &&", "pushd $d &&", "env -C $d", "env --chdir=$d"]
 REFUSED += [
     (f"for d in ~/ajsoftworks/*/; do {c} {w}; done", "", "protected")
@@ -1463,7 +1463,7 @@ REFUSED += [
     for w in ("git reset --hard origin/main", "git checkout -- .", "sed -i s/a/b/ fleet/cap.sh")
 ]
 
-# Review round 12 (#726): a group piped into the writer, a link to needs-you.md,
+# A group piped into the writer, a link to needs-you.md,
 # awk and sed patterns and a bare ps feeding a kill, links with no trigger word,
 # the writer's matcher swapped, installs from a worktree, the fleet's own server.
 WT = "ajsoftworks/klepsydra/.claude/worktrees/w"
@@ -1502,7 +1502,7 @@ REFUSED += [
     ("echo x > fleet/cap.sh", WT + "/../../..", "protected"),
     ("echo x > cap.sh", WT + "/../../../fleet", "protected"),
     ("echo x > notes.md", "ajsoftworks/klepsydra/.claude/worktrees/..", "protected"),
-    # #776: where bash stands, never past it.
+    # Where bash stands, never past it.
     ("(cd /tmp); echo x > notes.md", "ajsoftworks/klepsydra", "protected"),  # a subshell's cd ends at its close
     ("echo $(cd /tmp); echo x > notes.md", "ajsoftworks/klepsydra", "protected"),  # so does a $(...)'s
     ("echo $(cd /tmp)$(echo x > fleet/cap.sh)", "ajsoftworks/klepsydra", "protected"),  # one $(...)'s cd is not the next one's
@@ -1522,7 +1522,7 @@ REFUSED += [
     ("case $x in a) cd /tmp;; esac; echo x > notes.md", "ajsoftworks/klepsydra", "protected"),  # a case body's cd may not run
     ("git -C /tmp log $(echo x > fleet/cap.sh)", "ajsoftworks/klepsydra", "protected"),  # a $(...) runs where its shell stands
     ("env -C /tmp echo '- 📋 Merge #12 or close it?' >> ny-link.md", "ajsoftworks/fleet-briefing", "needs-you"),
-    # #787 review 1: OLDPWD and the stack are each shell's own; a $(...) or ( ) leaves the caller's alone.
+    # OLDPWD and the stack are each shell's own; a $(...) or ( ) leaves the caller's alone.
     ("x=$(cd /tmp); cd -; rm -rf fleet", WT, "protected"),
     ("x=$(pushd /tmp); popd; rm -rf fleet", WT, "protected"),
     ("(cd /tmp); cd -; rm -rf fleet", WT, "protected"),
@@ -1544,7 +1544,7 @@ REFUSED += [
     ("cd ~/zzk && cd nope && cd /tmp\necho x > ../fleet/x.txt", "ajsoftworks/other", "protected"),  # the chain may stop at ~/zzk
     ("false && cd /tmp; cd -; rm -rf fleet", WT, "protected"),  # a cd after && may not run: OLDPWD may be an earlier call's
     ("cd \"$X\" && python3 -c \"open('../x.txt','w')\"", "ajsoftworks/other", "protected"),  # no .. climbs out of a run-time folder
-    # #787 review 2: one reading of OLDPWD for every spelling; pushd -n moves nothing;
+    # One reading of OLDPWD for every spelling; pushd -n moves nothing;
     # a cd behind builtin, command or time, in eval or a function body; lost variables.
     ("popd 2>/dev/null; echo x > ~-/fleet/a1.txt", WT, "protected"),
     ("cd - >/dev/null; cd - >/dev/null; echo x > ~-/fleet/a2.txt", WT, "protected"),
@@ -1565,7 +1565,7 @@ REFUSED += [
     ("for D in ~/ajsoftworks/klepsydra/fleet; do echo x > $D/f; done", "", "protected"),
     ("cd -L - && echo x > fleet/p8.txt", "ajsoftworks/other", "protected"),
     ("pushd - >/dev/null && echo x > fleet/p9.txt", "ajsoftworks/other", "protected"),
-    # #787 review 3: a return to an earlier call's folder before any cd is refused
+    # A return to an earlier call's folder before any cd is refused
     # outright, whatever runs after it; OLDPWD the command sets; every stack spelling.
     ("trap 'echo x > fleet/x' EXIT; cd -", "ajsoftworks/other", "protected"),
     ("trap 'echo x > x.txt' EXIT; cd ~/ajsoftworks/klepsydra", "ajsoftworks/other", "protected"),  # the trap fires after the cd
@@ -1580,11 +1580,11 @@ REFUSED += [
     ("popd; echo x > /tmp/guard-cd-back.txt", "ajsoftworks/other", "protected"),
     ("D=~/ajsoftworks/klepsydra; OLDPWD=$D; cd \"$OLDPWD\"; echo x > fleet/x", "ajsoftworks/other", "protected"),
     ("cd ~/ajsoftworks/other/..; OLDPWD=~/ajsoftworks/klepsydra; cd -; echo x > fleet/x", "ajsoftworks/other", "protected"),  # OLDPWD set: its value too
-    # #787 review 4: a variable the command sets loses its built-in meaning.
+    # A variable the command sets loses its built-in meaning.
     ("TMPDIR=../../..; cd $TMPDIR; touch fleet/x", WT, "protected"),
     ("HOME=~/ajsoftworks/klepsydra; cd; echo x > x.txt", "ajsoftworks/other", "protected"),  # cd alone goes to $HOME as set
     ("HOME=~/ajsoftworks/klepsydra; cd nope && HOME=/tmp; cd; echo x > x.txt", "ajsoftworks/other", "protected"),  # after &&, the old value too
-    # #787 verify round: ~ and cd alone keep the real home, whatever HOME= the
+    # ~ and cd alone keep the real home, whatever HOME= the
     # command set (unset, local, readonly, read, printf -v restore it unseen).
     ("HOME=/tmp; unset HOME; rm -rf ~/ajsoftworks/klepsydra/fleet", "ajsoftworks/other", "protected"),
     ("HOME=/tmp && unset HOME && echo x > ~/ajsoftworks/klepsydra/fleet/x", "ajsoftworks/other", "protected"),
@@ -1612,7 +1612,7 @@ REFUSED += [
 ]
 
 ALLOWED = [
-    # #776: the folder bash stands in at that point, and descriptors are no files.
+    # The folder bash stands in at that point, and descriptors are no files.
     (f"cd {ST} && cp task-w1.src t.bak && python3 - <<EOF\nopen('HEPH.md','w').write('x')\nEOF", "ajsoftworks/klepsydra"),
     ("gh issue edit 773 --body x 2>&1 | tail -1", "ajsoftworks/klepsydra"),
     ("cd ~/ajsoftworks/klepsydra && gh issue list --limit 10 2>&1; grep -n x -r fleet/*.sh 2>/dev/null", "ajsoftworks"),
@@ -1627,7 +1627,7 @@ ALLOWED = [
     ("cd /tmp && tee notes.md </dev/null", "ajsoftworks/klepsydra"),
     ("git -C ajsoftworks/klepsydra log > /tmp/log.txt", ""),
     ("(true) >/dev/null; cd /tmp && echo hi > notes.md", "ajsoftworks/klepsydra"),  # a group's redirect bends nothing
-    # #787 review 3: a cd - in the same && chain as a sure cd; an absolute cd after an unknown folder; $TMPDIR.
+    # A cd - in the same && chain as a sure cd; an absolute cd after an unknown folder; $TMPDIR.
     ("mkdir -p build && cd build && true && cd - && echo y > f.txt", WT),
     ("git status && cd fleet && true && cd - && echo y > f.txt", WT),
     ("true && pushd fleet && true && popd && echo y > f.txt", WT),
@@ -1800,9 +1800,8 @@ ALLOWED = [
     ("find ~/ajsoftworks -name '*.md'", ""),
     (f"grep -n keep {NY}", ""),
     (f"echo '- 📋 Submit the quiz by Fri' >> {NY}", ""),
-    # #808: sed's text is text: a ; or an e in an s replacement or an a, i or c
-    # text, a w file's name, and words of the text that read as commands
-    # (friction 12-05 to 12-08, #765's sed rows).
+    # sed's text is text: a ; or an e in an s replacement or an a, i or c
+    # text, a w file's name, and words of the text that read as commands.
     ("sed -i 's/(myCourses dropbox, not submitted per schole 07:2x)/(myCourses dropbox; schole lists it as due)/' needs-you.md", "ajsoftworks/fleet-briefing"),
     ("sed -i 's|^x|line one\\nline two|' notes.md", "ajsoftworks/other"),
     ("sed -i 's/x/&\\n.../' notes.md", "ajsoftworks/other"),
@@ -1848,7 +1847,7 @@ ALLOWED = [
     ("sed -i.bak 's/old/new/' needs-you.md", "ajsoftworks/fleet-briefing"),
     ("nice sed -i '/Keep or delete the labels?/d' needs-you.md", "ajsoftworks/fleet-briefing"),  # a wrapped sed's pattern adds nothing
     ("if !(grep -q x f); then echo y; fi; until !(test -f f); do :; done; time !(true); { !(true); }", "ajsoftworks/other"),
-    # #808 review round 18: an extglob pattern is read as the glob it may be.
+    # An extglob pattern is read as the glob it may be.
     ("bash -O extglob -c 'ls !(x)'; ((echo @(x)) ); [[ \"$v\" =~ ^[0-9]+(\\.[0-9]+)?$ ]] && echo ok", "ajsoftworks/other"),
     ("if [[ \"$v\" =~ ^[0-9]+(\\.[0-9]+)?$ ]]; then echo ok; fi; for((i=0;i<2*(3);i++)); do :; done; if((2*(3)>4)); then :; fi", "ajsoftworks/other"),
     ("(( $(wc -l < f)*(2) > 3 )); for f in *.py; do [[ $f == *test@(s|x).py ]] && echo $f; done", "ajsoftworks/other"),
@@ -1858,13 +1857,13 @@ ALLOWED = [
     ("[[ $v =~ ^[0-9]+(\".\"[0-9]+)?$ ]] && echo ok; [[ b == @(a|\"b\") ]] && echo y; ls @('a b')", "ajsoftworks/other"),
     ("node -e 'x=a+(`b`)'", "ajsoftworks/other"),  # quoted code: an unreadable pattern no shell expands
     ("ls @(a|(b);claude)", "ajsoftworks/other"),  # a nested ( ) and a ; inside one pattern
-    # #808 review round 22: a pattern program that names no guarded program;
+    # A pattern program that names no guarded program;
     # function and coproc words that run nothing guarded; xargs -n 2 drops -I.
     ("[ -f x ] && echo ok; ./scripts/*.sh; ls *.py; bash scripts/{a,b}.sh", "ajsoftworks/other"),
     ("function f { ! (true); }; f; coproc X { sleep 1; }; function g@ { echo y; }", "ajsoftworks/other"),
     ("cat list | xargs -I{} -n 2 sed -n p -- x.txt", "ajsoftworks/other"),
     ("bash -c 'ls *.py'; eval 'echo [ab]'; command -p ls *.md; ssh host 'rm -f *.tmp'", "ajsoftworks/other"),
-    # #808 review round 24: a glob argument behind a wrapper or eval is no program;
+    # A glob argument behind a wrapper or eval is no program;
     # HOME or IFS inside a word sets nothing; -f /dev/null is an empty script.
     ("nice ls *; sudo cp * /tmp/x; env FOO=1 cat *; command ls *; flock /tmp/l make *; uv run pytest tests/*", "ajsoftworks/other"),
     ("parallel -j4 gzip * ::: a; nice cat [a-z]*; eval ls *; eval echo [st]*; eval ls -d */", "ajsoftworks/other"),
@@ -1881,10 +1880,10 @@ ALLOWED = [
     ("env -S 'echo x\\c; sed 1e f'; env -S \"echo 'x\\c' ; sed 1e f\"", "ajsoftworks/other"),  # env's \\c ends its string; its ; is a word
     ("env -S 'ls -l' .; uv run --with rich python x.py; uv run pytest -k sed; poetry install; poetry run pytest", "ajsoftworks/other"),
     ("grep -l PARALLEL docs | parallel echo; echo \"see man PARALLEL\"; parallel echo ::: a", "ajsoftworks/other"),  # a mention sets nothing
-    # 12-09 live (Heph): a ; and the words needs-you in an s/// replacement are text, no r command.
+    # A ; and the words needs-you in an s/// replacement are text, no r command.
     ('cd /home/ajbar/.local/state/fleet-orchestrator && sed -i \'0,/^- ❓ \\*\\*Claude Science\\*\\*/s//- ✅ **Claude Science** CLOSED 12-09 15:0x (used once on MacBook, nothing to keep, apps removed; needs-you line gone). Was:/\' HEPH.md && grep -n "Claude Science\\*\\* CLOSED" HEPH.md | cut -c1-120', "ajsoftworks"),
     ("time -f %e sed -n 1p f; echo x | time -f %e wc -l; time -f %e sed -i 's/a/b/' f.md; time -p make test", "ajsoftworks/other"),
-    # 12-09 live (headless): the same shape, short; and a grep read with glob operands and 2>/dev/null
+    # The same shape, short; and a grep read with glob operands and 2>/dev/null
     # behind a loop whose body redirects (refused by the installed guard as a write to klepsydra/fleet/*.sh).
     ("cd ~/.local/state/fleet-orchestrator && sed -i '0,/^- X/s//- Y (...needs-you line gone). Was:/' HEPH.md && grep -n ... HEPH.md", "ajsoftworks"),
     ('for p in personal ldqis; do ls ~/.claude-api-$p > /tmp/x.$p 2>&1; done; LC_ALL=C grep -n -E "FLEET_HEADLESS_PROFILE" klepsydra/fleet/*.sh klepsydra/fleet/*.py 2>/dev/null | head -6', "ajsoftworks"),
@@ -1901,14 +1900,14 @@ ALLOWED = [
     ("printf 'a b' | xargs -n1 echo; ls | parallel gzip; printf x | xargs -I{} sh -c 'echo \"$1\"' _ {}; sudo -u bob ls; env -u X ls", "ajsoftworks/other"),
     ("bash install.sh <<< '*'; crontab <<< '0 * * * * ls'; bash -s <<< 'echo hi'; uv run -p 3.12 pytest", "ajsoftworks/other"),  # a here-string to a script is data
     ("bash -c 'cat > /tmp/x' <<< 'sed 1e f'", "ajsoftworks/other"),  # bash -c reads its code from -c, the here-string is data
-    # 12-09 friction: 2>&1 copies a descriptor (no file named 1), and a later
+    # 2>&1 copies a descriptor (no file named 1), and a later
     # redirect to /dev/null makes no earlier operand a write target.
     ("for i in 1 2 3; do s=$(date +%s.%N); timeout 15 tailscale.exe serve status >/dev/null 2>&1; echo \"rc=$?\"; done", "ajsoftworks/klepsydra/.claude/worktrees/w"),
     ("grep -n TAILSCALE ~/ajsoftworks/klepsydra/fleet/doctor.sh | head -3; for i in 1 2 3; do timeout 15 tailscale.exe serve status >/dev/null 2>/dev/null; echo $?; done", "notes"),
     ("sed -i 's/a/b/' -- *.md; sed -i 's/a/b/' ./*.md docs/*.md; for f in *.md; do sed -i 's/a/b/' -- \"$f\"; done", "ajsoftworks/other"),
     ("sed -i s/a/b/ $HOME/GIFS/x; sed -i s/a/b/ $HOME/HOMEPAGE/x; sed -n -f /dev/null -e 1p x", "ajsoftworks/other"),
     ("case D in ~/ajsoftworks/klepsydra/fleet) echo x > $D/g.txt;; esac", "ajsoftworks/other"),  # a case pattern sets no variable
-    # 12-09 friction: case arms after a leading keyword (do case "$f" in) are patterns, not programs.
+    # case arms after a leading keyword (do case "$f" in) are patterns, not programs.
     ("for f in $(find . -name '*.log' -o -name '*.yml'); do case \"$f\" in console-*.log|page-*.yml) rm -f \"$f\";; *) if grep -rqlF \"$f\" ~/notes; then echo used \"$f\"; fi;; esac; done", "ajsoftworks/other"),
     ("while read f; do case \"$f\" in *.md) grep -l x \"$f\";; esac; done < l; { for D in ~/ajsoftworks/klepsydra/fleet; do echo x > g.txt; done; }", "ajsoftworks/other"),
     ("ls [abc]* | xargs grep -l x; find . -name '*.py' -exec wc -l {} +; parallel gzip ::: t* s*; echo {a,b} [x]", "ajsoftworks/other"),
@@ -1934,7 +1933,7 @@ ALLOWED = [
     ("sed -n p -- $((0-1)) f; sed -n p ./$((1)) f", ""),
     ("echo \"$((claude))\"; nice sed -i '6i - Keep or drop the old labels? Not for needs-you.' reports/duet-log.md", "ajsoftworks/fleet-briefing"),
     ("sed -i 's/a/b/' -- $(git ls-files '*.md'); sed -n p -- $(echo a.md b.md)", "ajsoftworks/other"),
-    # Heph 12-08: the words of an inserted line name no file (needs-you in the text).
+    # The words of an inserted line name no file (needs-you in the text).
     ("sed -i '6i - 15:50 Duet: AJ wants a reply, done. Nothing for needs-you.' fleet-briefing/reports/duet-log.md", "ajsoftworks"),
     ("sed -i '6i - Keep or drop the old labels? Not for needs-you.' reports/duet-log.md", "ajsoftworks/fleet-briefing"),
     ("git ls-files | xargs sed -i 's/a/b/' --; xargs -n1 sed -i 's/x/y/' -- < list; xargs grep -e sed -e '1e x' < list; sed -f s.sed <(cat f)", "ajsoftworks/other"),
@@ -1942,7 +1941,7 @@ ALLOWED = [
     ("git ls-files | xargs grep -n sed; find . -name '*.md' -exec sed -i 's/a; b/c/' {} +; echo x | xargs sed -n p --", "ajsoftworks/other"),
     ("sed -f prog.sed in > \"$(pwd)/out\"; for f in a.md b.md; do sed -i 's/x/y/' -- \"$f\" $f; done", "ajsoftworks/other"),
     ("sed --expr 's/a/b/' f; sed --in-pl=.bak 's/a/b/' f; sed -l 5 -n l f", "ajsoftworks/other"),
-    # #808 cases 3 and 4, fixed by #787: a heredoc's text is data, and 2>&1 copies a descriptor.
+    # A heredoc's text is data, and 2>&1 copies a descriptor.
     ("mkdir -p /tmp/s/q && cat > /tmp/s/q/x.md <<'EOF'\nsee ~/ajsoftworks/klepsydra/fleet/cap.sh\nrm -rf ~/ajsoftworks/klepsydra/fleet\nEOF", "ajsoftworks/klepsydra"),
     ("cat > /tmp/s/x.md <<'EOF'\ncd ~/ajsoftworks/klepsydra && echo hi > fleet/cap.sh\nEOF", "ajsoftworks/klepsydra"),
     ("gh issue view 809 --comments 2>&1 | head", "ajsoftworks/klepsydra"),
@@ -2188,7 +2187,7 @@ def run_cases(folder, home, wrapper=False):
     return fails
 
 
-# Review round 13 (#726): the --alert slot, echo and printf arguments, links as
+# The --alert slot, echo and printf arguments, links as
 # cwd or spaced names, a bare tmux in an agent's pane, argv split over strings,
 # perl's %ENV, kills fed by awk or sed, new files in the main checkout, option
 # values naming needs-you through a link, the fleet server's -f, other installs.
@@ -2258,7 +2257,7 @@ FILES += [
     ("Edit", {"file_path": "@/ajsoftworks/fleet-briefing/needs-you.md", "old_string": "#5", "new_string": "#6"}, None),
 ]
 
-# Review round 14 (#726): fetch writing main's upstream or depth, kill 0 and
+# fetch writing main's upstream or depth, kill 0 and
 # $PPID, claude's optional-valued options before -p, --alert in plain text,
 # OK-to and or-not asks.
 REFUSED += [
@@ -2279,7 +2278,7 @@ ALLOWED += [
     ("echo '- 📋 Check whether or not CI passes on main' >> " + NY, ""),
 ]
 
-# Review round 14 reader (#726): interpreter code behind any wrapper, tar's
+# Interpreter code behind any wrapper, tar's
 # mode in any order, code that does anything but read a protected path,
 # needs-you at every level and in code, the writer's own functions, bash's
 # options and stdin before an install, more asks, kills in code.
@@ -2338,7 +2337,7 @@ ALLOWED += [
     ("python3 - <<'EOF'\ndef f(x):\n    return x.split(\".\")\nprint(f(\"http://www.w3.org/x.svg\"))\nEOF", "ajsoftworks/klepsydra"),
 ]
 
-# Review round 15 (#726): a shell reading a pipe, a built here-string,
+# A shell reading a pipe, a built here-string,
 # /dev/stdin or <(..); every string form in code (triple quotes, templates,
 # perl q{}, ruby %q{}); process starts by alias; ci_watch loaded any way;
 # write modes by pattern; code kills of a group or the parent.
@@ -2385,7 +2384,7 @@ ALLOWED += [
     ("python3 - <<'EOF'\np='fleet/test_ci_watch.py'; s=open(p).read().replace('import ci_watch  # noqa', 'import ci_watch')\nopen(p,'w').write(s)\nEOF", WT),
 ]
 
-# Review round 23 (#726): WSL runs a command as root with no password.
+# WSL runs a command as root with no password.
 REFUSED += [
     ("wsl -u root id", "", "protected"),
     ("wsl.exe -u root -e rm /etc/claude-code/managed-settings.d/50-fleet-guard.json", "", "protected"),
@@ -2439,7 +2438,7 @@ ALLOWED += [
     ('grep -n "wsl -u root" docs/fleet-guard.md', ""),
 ]
 
-# Review round 18 (#726): a human verb as a bare label, and "drop" with a fleet
+# A human verb as a bare label, and "drop" with a fleet
 # object, end the human-step exemption.
 REFUSED += [
     ("echo '- Reply: drop branch x?' >> " + NY, "", "needs-you"),
@@ -2460,7 +2459,7 @@ ALLOWED += [
     ("echo '- Sign: the RPA form in Workday' >> " + NY, ""),
 ]
 
-# Review round 16 (#726): kill pids through variables and defaults, the parent
+# kill pids through variables and defaults, the parent
 # pid worked out at run time, asks behind a human step, more fleet verbs.
 REFUSED += [
     ("export X=-1; kill $X", "", "send"),
@@ -2516,7 +2515,7 @@ ALLOWED += [
     ("python3 -c \"print('fleet'.title())\"", "ajsoftworks/klepsydra"),
 ]
 
-# Review round 17 (#726): a shell in a piped group or an output process
+# A shell in a piped group or an output process
 # substitution, rbash on the fast path, sed's e, ed, make -f -.
 REFUSED += [
     ("echo Y2xhdWRl | base64 -d | (sh)", "", "malformed"),
@@ -2537,7 +2536,7 @@ ALLOWED += [
     ("sed -i 's/ e / f /' notes.md; sed -n '/ e /p' notes.md; sed -e '$a e' notes.md", WT),
     ("echo x | (cd /tmp && cat); diff <(ls) <(ls b) > >(tee /tmp/log)", ""),
     ("python3 -c 'import os; os.kill(1234, 15)'", ""),
-    # #787 verify round: a body or trap runs only after its definition, so a
+    # A body or trap runs only after its definition, so a
     # checkout left before it is not where it runs.
     ("cd ~/ajsoftworks/klepsydra && git fetch; cd ~/ajsoftworks/klepsydra/.claude/worktrees/w; trap 'rm -f t' EXIT; echo > t", ""),
     ("cd ~/ajsoftworks/klepsydra && git fetch; cd ~/ajsoftworks/klepsydra/.claude/worktrees/w && run(){ python3 x.py > out.log; }; run", ""),
@@ -2758,7 +2757,7 @@ def latency(folder, home, n=60):
 
 # Each mutant: (what it breaks, file, old text, new text). A mutant no case
 # turns red is a guard condition no test holds.
-# #808 mutant sweep (CI run 48408126831): the 9 survivors each get a case.
+# Each survivor of a full mutant sweep gets a case.
 # A sed under a launcher under another is judged by the outer launcher's rule
 # too: find's {} may be its script (find 1e -exec xargs sed -- {} runs the
 # found path 1e as sed's script), xargs's input lands past an unclosed -exec.
@@ -2775,8 +2774,7 @@ REFUSED += [
     # bash 5.2 reads esac after ( as the case's end inside a $(..): the ) closes it.
     ("$'\\x63laude' --resume x; echo $(case q in (esac) :;; esac)", "", "launch"),
     ("function f@() { cd ~/ajsoftworks/klepsydra; }; f@; rm -rf src", "ajsoftworks/other", "protected"),
-    # coproc time { ..: time is the coproc's NAME, the group's first word its program
-    # (a dropped program_positions fallback used to catch this one too).
+    # coproc time { ..: time is the coproc's NAME, the group's first word its program.
     ("coproc time { cl?ude; }", "ajsoftworks/other", "launch"),
     ("coproc time if s?d 1e f; then :; fi", "ajsoftworks/other", "malformed"),
 ]
@@ -2789,7 +2787,7 @@ ALLOWED += [
 ]
 
 MUTANTS = [
-    # #808: sed as GNU sed reads it.
+    # sed as GNU sed reads it.
     ('time -f after a pipe read as the keyword', 'shellpath.py', '            if words[i : i + 1] and words[i].startswith("-"):\n                # time -f', '            if False:\n                # time -f'),
     ('sed added text missed', 'fleet_guard.py', '            prog.added.append(back(parts[1]))', '            pass'),
     ('sed e command missed', 'fleet_guard.py', '            if cmd == "e":\n                prog.e = True', '            if cmd == "e":\n                pass'),
@@ -3188,7 +3186,6 @@ MUTANTS = [
     ('sibling launchers share one budget', 'fleet_guard.py', '    ctx.launched = (getattr(ctx, "launched", 0) if nested else 0) + len(subs)  # (one budget down a nest: find -exec find ..)', '    ctx.launched = getattr(ctx, "launched", 0) + len(subs)  # (one budget down a nest: find -exec find ..)'),
     ("the bash entry skips sed's e", 'fleet-guard.sh', "  sedx='(e|w|W|/proc/|[[:space:]=f]-([[:space:]]|$)|[[:space:]]-[A-Za-z]*f|--f)'", "  sedx='(w|W|/proc/|[[:space:]=f]-([[:space:]]|$)|[[:space:]]-[A-Za-z]*f|--f)'"),
     ('the bash entry skips sed -f', 'fleet-guard.sh', "|[[:space:]]-[A-Za-z]*f|--f)'", ")'"),
-    # Review round 23-27 (#726)
     ('config default user unread', 'fleet_guard.py', '        if launcher and any(x.startswith("--default-user") for x in after):\n            hit = True\n', ''),
     ('config after a launcher word only', 'fleet_guard.py', '            or any(re.search(r"\\.exe$", x, re.I) for x in before)\n', ''),
     ('config via Start-Process unread', 'fleet_guard.py', '            or any(x.lower() in ("start-process", "saps", "start", "&", "-filepath") for x in before)\n', ''),
@@ -3217,7 +3214,6 @@ MUTANTS = [
     ('fast wsl unseen', 'fleet-guard.sh', '${cmd,,} != *wsl* && ', ''),
     ('fast default-user unseen', 'fleet-guard.sh', ' && ${cmd,,} != *default-user*', ''),
     ('fast lxss unseen', 'fleet-guard.sh', ' && ${cmd,,} != *lxss*', ''),
-    # Review round 18 (#726)
     ('a human label is the step', 'fleet_guard.py', '    text = HUMAN_LABEL.sub(r"\\1", text)\n', ''),
     ('labels any human verb', 'fleet_guard.py', '(?:\\*\\*)?(reply|send|e-?mail)(?:\\*\\*)?\\s*:', '(?:\\*\\*)?" + HUMAN_VERBS + r"(?:\\*\\*)?\\s*:'),
     ('drop a fleet object exempt', 'fleet_guard.py', '|\\bdrop\\w*\\b[^?!;\\n]{0,80}?" + FLEET_OBJECT', '|\\bNEVERdrop\\w*\\b[^?!;\\n]{0,80}?" + FLEET_OBJECT'),
@@ -3230,7 +3226,6 @@ MUTANTS = [
     ('lead uncapped (quadratic)', 'fleet_guard.py', 'LEAD = r"[\\s\\-*>#0-9.)]{0,64}(?:', 'LEAD = r"[\\s\\-*>#0-9.)]*(?:'),
     ('needs-you add judged joined', 'fleet_guard.py', '        return w[k + 3 :]\n', '        return w[program_index(w) + 1 :]\n'),
     ('echo options read as text', 'fleet_guard.py', '    while args and re.fullmatch(r"-[A-Za-z]+", args[0]):\n        args = args[1:]\n', ''),
-    # Review round 17 (#726)
     ('kill args past the first unread', 'fleet_guard.py', 'for a in kill_args[1:] + kill_args[:1] if a)', 'for a in kill_args[:1] if a)'),
     ('kill name set low unread', 'fleet_guard.py', ' or a.lstrip("$") in low for a in', ' for a in'),
     ('perl => kill unread', 'fleet_guard.py', "['\"]?-?\\w+['\"]?)\\s*(,|=>)\"\"\", bare_code", "['\"]?-?\\w+['\"]?)\\s*,\"\"\", bare_code"),
@@ -3243,7 +3238,6 @@ MUTANTS = [
     ('fast group shell unseen', 'fleet-guard.sh', "([^|;&]*[[:space:]/({])?(ba|da|z|k|rba)", "([^|;&]*[[:space:]/])?(ba|da|z|k|rba)"),
     ('fast sed e unseen', 'fleet-guard.sh', ' && ! $cmd =~ $sede &&', ' &&'),
     ('fast output subst unseen', 'fleet-guard.sh', '/dev/fd/|[<>]\\(|', '/dev/fd/|<\\(|'),
-    # Review round 16 reader (#726)
     ('q forms in every language', 'fleet_guard.py', '        quoting = ("perl" in langs and c == "q") or ("ruby" in langs and c == "%")', '        quoting = c in "q%"'),
     ('strict relative paths skipped', 'fleet_guard.py', '        if strict and not outright and not ("/" in lit or "." in lit.rsplit("/", 1)[-1]):', '        if strict and not outright:'),
     ('perl open mode glued', 'fleet_guard.py', '    lits = [re.sub(r"^[+<>|]+\\s*", "", x) for x in strs', '    lits = [x for x in strs'),
@@ -3256,7 +3250,6 @@ MUTANTS = [
     ('herestring without script allowed', 'fleet_guard.py', '    built = (s.herestring == ri or script is None) and', '    built = (s.herestring == ri) and'),
     ('script path by subst unread', 'fleet_guard.py', '    unread = script is not None and bool(re.match(r"/dev/(stdin|fd/)|/proc/self/fd/", script))', '    unread = script is not None and (SUBST in script or bool(re.match(r"/dev/(stdin|fd/)|/proc/self/fd/", script)))'),
     ('str replace counts as write', 'fleet_guard.py', '        calls.discard("replace")', '        pass'),
-    # Review round 16 (#726)
     ('kill var values unread', 'fleet_guard.py', 'for x in kill_pids(rest) for v in values(x)', 'for x in kill_pids(rest) for v in [x]'),
     ('kill default unread', 'fleet_guard.py', '        return out + ([m.group(2)] if m.group(2) is not None else [])', '        return out'),
     ('kill assignments dropped', 'fleet_guard.py', '            out.append(("", [], sg.words))  # assignments alone', '            pass  # assignments alone'),
@@ -3267,7 +3260,6 @@ MUTANTS = [
     ('more fleet verbs unseen', 'fleet_guard.py', '|push|renam|bump|tag|releas|deploy|publish|rerun|restart|cancel|agy', '|agy'),
     ('yes tag unseen', 'fleet_guard.py', '        r",\\s*(yes|ok|okay|right|alright|correct|fine)\\s*\\?",', '        r"NEVERMATCH",'),
     ('deny keeps non-ASCII', 'fleet-guard.sh', '  local r=${1//[^ -~]/?}', '  local r=${1//[$\'\\001\'-$\'\\037\']/ }'),
-    # Review round 15 (#726)
     ('triple quotes unread', 'fleet_guard.py', "        if text.startswith(('\"\"\"', \"'''\"), i):", "        if False:"),
     ('q forms unread', 'fleet_guard.py', '        if m and not (m.group(1) == "%"', '        if False and not (m.group(1) == "%"'),
     ('templates unread', 'fleet_guard.py', """        if c in "`\\"'":""", """        if c in "\\"'":"""),
@@ -3286,7 +3278,6 @@ MUTANTS = [
     ('pipe shell allowed', 'fleet_guard.py', '    piped = s.sep in ("|", "|&") and script is None', '    piped = False'),
     ('stdin script allowed', 'fleet_guard.py', '    unread = script is not None and bool(', '    unread = False and bool('),
     ('fast stdin shell unseen', 'fleet-guard.sh', ' && ! $cmd =~ $stdinsh &&', ' &&'),
-    # Review round 14 reader (#726)
     ('interpreter behind wrapper unread', 'fleet_guard.py', '            langs = {base(x) for x in words if CODE.match(base(x))}', '            langs = {base(x) for x in words[pi:pi + 1] if CODE.match(base(x))}'),
     ('needs-you nested unread', 'fleet_guard.py', '    if depth == 0 or real:  # at every level', '    if depth == 0:  # at every level'),
     ('code writes by list only', 'fleet_guard.py', '    return bool(WRITES.search(text)) or not code_reads_only(text)', '    return bool(WRITES.search(text))'),
@@ -3307,7 +3298,6 @@ MUTANTS = [
     ('fleet step ? clause unseen', 'fleet_guard.py', '        r"\\b(" + FLEET_STEMS[1:-1] + r"|drop)\\w*\\b[^?.!\\n]{0,80}\\?",', '        r"NEVERMATCH",'),
     ('grep -f readable', 'fleet_guard.py', '    if prog in ("grep", "egrep", "fgrep", "rg") and has_opt(rest, ("-f", "--file")):', '    if False:'),
     ('pidof by name unread', 'fleet_guard.py', '    if prog == "pidof" and any(', '    if False and any('),
-    # Review round 14 (#726)
     ('fetch set-upstream allowed', 'fleet_guard.py', 'has_opt(after, SHALLOW + ("--set-upstream",))', 'has_opt(after, SHALLOW)'),
     ('unshallow allowed', 'fleet_guard.py', '"--update-shallow", "--unshallow")', '"--update-shallow")'),
     ('kill 0 allowed', 'fleet_guard.py', 'v.startswith("-") or v == "0" or re.fullmatch', 'v.startswith("-") or re.fullmatch'),
@@ -3318,7 +3308,6 @@ MUTANTS = [
     ('OK-to ask unseen', 'fleet_guard.py', '        r"\\b(is it|would it be|will it be|it\'?s|ok|okay)\\s+', '        r"\\bNEVERMATCH\\b(is it|would it be|will it be|it\'?s|ok|okay)\\s+'),
     ('or-not ask unseen', 'fleet_guard.py', '        r"(?<!whether)(,\\s*|\\s+)or\\s+not\\b",', '        r"NEVERMATCH",'),
     ('whether or not refused', 'fleet_guard.py', '        r"(?<!whether)(,\\s*|\\s+)or\\s+not\\b",', '        r"(,\\s*|\\s+)or\\s+not\\b",'),
-    # Review round 13 (#726)
     ('alert slot unread', 'fleet_guard.py', '        if k is not None and (k + 1 >= len(w)', '        if False and (k + 1 >= len(w)'),
     ('echo args one line', 'fleet_guard.py', '[" ".join(ny_text_args(sg))] + sg.words[program_index(sg.words) + 1 :]', '[" ".join(ny_text_args(sg))]'),
     ('literal \\n unsplit', 'fleet_guard.py', '            why = needs_you_refusal(re.split(r"\\n|\\\\n", text))', '            why = needs_you_refusal(text.splitlines())'),
@@ -3344,7 +3333,6 @@ MUTANTS = [
     ('fleet/fleet install allowed', 'fleet_guard.py', '(base(script) == "fleet" and (si is None or words[si + 1 : si + 2] == ["install"]))', 'False'),
     ('install by program path unread', 'fleet_guard.py', '    si = ri if ri is not None else pi if "/" in words[pi] or p == "install.sh" else None', '    si = ri if ri is not None else pi if p == "install.sh" else None'),
     ('gmake unread', 'fleet_guard.py', 'p in ("make", "gmake", "bmake")', 'p in ("make",)'),
-    # Review round 12 (#726)
     ('group piped unread', 'fleet_guard.py', '    if any(sg.words in ([], ["}"], ["done"], ["fi"], ["esac"]) or sg.sep == ")" for sg in line[:-1]):', '    if False:'),
     ('needs-you link unread', 'fleet_guard.py', '    return "needs-you.md" in (os.path.basename(p), os.path.basename(realpath(p)))', '    return os.path.basename(p) == "needs-you.md"'),
     ('awk regex unread', 'fleet_guard.py', '    if prog in ("awk", "sed", "jq"):\n        # Its program', '    if False:\n        # Its program'),
@@ -3726,7 +3714,7 @@ MUTANTS = [
     ('a body or trap judged where it is defined', 'fleet_guard.py', '        where[sid] = shell[sid] = folders_of(where.get(sid, []) + folders, ctx)\n', '        pass\n'),
     ('traps not run later', 'shellpath.py', ' or (pi < len(w) and base(w[pi]) == "trap")', ''),
     ('cd alone ignores $HOME as set', 'shellpath.py', '                    targets += [d for v in dict.fromkeys(vals) for d in logical_cd(cur, v)]\n', '                    pass\n'),
-    # #787 verify round: ~ and cd alone keep the real home; bodies run where they are called.
+    # ~ and cd alone keep the real home; bodies run where they are called.
     ('~ follows a HOME= the command set', 'shellpath.py', '        w = home + w[1:]', '        w = (env or {}).get("HOME", home) + w[1:]'),
     ('cd alone drops the real home', 'shellpath.py', '                targets = [home]\n                if "HOME" in sc.unsure', '                targets = []\n                if "HOME" in sc.unsure'),
     ('a body not from moves after it', 'shellpath.py', 'res.cap([d for t in res.trail[start:] for d in t] + ends_at)', 'res.cap([d for t in res.trail[start:start + 1] for d in t] + ends_at)'),

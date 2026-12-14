@@ -1,4 +1,4 @@
-// The gauge's background opacity (#438): 0 to 100 in steps of 5, saved by
+// The gauge's background opacity: 0 to 100 in steps of 5, saved by
 // the app (prefs.json `gauge_opacity`, opacity_subscribe, set_gauge_opacity).
 // As the panel thins, the text takes stronger ink so it stays readable over
 // any desktop: first full ink for the faint words, then light ink with a

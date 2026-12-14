@@ -14,7 +14,7 @@ import {
   roomWords,
 } from "./fleet/newsession.js";
 
-// Readings as read_usage returns them on AJ's PC (11-19): one file per
+// Readings as read_usage returns them on a real PC: one file per
 // session, the account's uuid and its organisation's label, agy's quota under
 // agy-primary with its Claude & GPT group as claude_gpt.
 const NOW = 1_795_076_600_000;

@@ -304,7 +304,7 @@ class Cli(unittest.TestCase):
                 self.assertNotIn("once", self.jobs())
 
     def test_a_send_that_timed_out_is_not_sent_again(self):
-        # #770: it may have typed the text before the timeout; a resend would deliver it twice.
+        # It may have typed the text before the timeout; a resend would deliver it twice.
         self.run_("add", "once", "--at", "2026-12-02 13:18", "--prompt", "x")
         self.run_(
             "add", "vip", "--cron", "18 13,16 * * *", "--prompt", "check VIP mail"
@@ -324,7 +324,7 @@ class Cli(unittest.TestCase):
         self.assertNotIn("fleet.schedule.fired", events)
 
     def test_a_send_stopped_before_its_paste_is_held_and_sent_again(self):
-        # #770 review: nothing was typed (a tmux call hung before the paste).
+        # Nothing was typed (a tmux call hung before the paste).
         self.run_("add", "once", "--at", "2026-12-02 13:18", "--prompt", "quiz watch")
         self.run_("tick", now="2026-12-02 13:18", SEND_RESULT="timeout-unpasted")
         self.assertEqual(self.jobs()["once"]["held"], "timeout-unpasted")
@@ -337,14 +337,14 @@ class Cli(unittest.TestCase):
         sid = "aaaaaaaa-0000-4000-8000-000000000001"
         (self.state / "orchestrator.session").write_text(sid + "\n")
         rotate = self.state / "orchestrator.rotate"
-        # #444: a rotation whose move waits for quiet holds every send, so the fleet's
+        # A rotation whose move waits for quiet holds every send, so the fleet's
         # own sends never keep that quiet from elapsing.
         rotate.write_text(f"{sid}\tcompaction (auto)\t{int(at('2026-12-02 13:15'))}\thold\n")
         self.run_("tick", now="2026-12-02 13:18")
         self.assertEqual(self.sent(), "")
         self.assertEqual(self.jobs()["once"]["held"], "rotating")
         # A mark for an older session, one an hour old (a service that stopped mid-hold),
-        # one merely due (the hook's), and one whose move gave up hold nothing (Athena 12-04).
+        # one merely due (the hook's), and one whose move gave up hold nothing.
         for line in (
             f"aaaaaaaa-0000-4000-8000-0000000000ee\tx\t{int(at('2026-12-02 13:15'))}\thold\n",
             f"{sid}\tx\t{int(at('2026-12-02 12:18'))}\thold\n",
@@ -373,7 +373,7 @@ class Cli(unittest.TestCase):
         self.assertNotIn("once", self.jobs())
 
     def test_the_hold_counts_the_rotations_earlier_stints(self):
-        # #770 review: the senders' own cap (the service stopped mid-hold) adds HELD,
+        # The senders' own cap (the service stopped mid-hold) adds HELD,
         # the rotation's earlier stints, to this stint, as the service's give-up does.
         self.run_("add", "once", "--at", "2026-12-02 13:18", "--prompt", "x")
         sid = "aaaaaaaa-0000-4000-8000-000000000001"
@@ -388,7 +388,7 @@ class Cli(unittest.TestCase):
         self.assertNotIn("once", self.jobs())
 
     def test_a_one_shot_whose_time_passed_is_refused(self):
-        # #444 review 5: a cron has no year; a one-shot whose date passed would match a year on.
+        # A cron has no year; a one-shot whose date passed would match a year on.
         r = self.run_("add", "q1", "--cron", "5 12 2 12 *", "--once", "--prompt", "x")
         self.assertEqual(r.returncode, 2)
         self.assertIn("a one-shot whose time has passed", r.stderr)
@@ -401,7 +401,7 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.jobs()["q2"]["next"], at("2026-12-02 14:05"))
 
     def test_a_job_that_does_not_read_is_kept_never_dropped(self):
-        # #444 review 5: a hand edit that breaks a job leaves it in the file, and list says so.
+        # A hand edit that breaks a job leaves it in the file, and list says so.
         bad = {"id": "Bad Id", "prompt": "x", "next": 1.5}
         (self.state / "schedule.json").write_text(
             json.dumps({"version": 1, "jobs": [bad]})

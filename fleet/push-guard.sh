@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # push-guard.sh (`fleet push-guard`): once a pull request is handed to review,
 # the worker that wrote it stops pushing to its branch, so the reviewer is its
-# only writer (#596; #538 and #539 raced an Opus review).
+# only writer.
 #   fleet push-guard install [DIR]   in the worktree holding DIR (default: here),
 #                                    every git push first runs this guard
 #   fleet push-guard handoff PR [-R OWNER/REPO]
@@ -19,12 +19,12 @@
 # install sets core.hooksPath for that worktree only (extensions.worktreeConfig,
 # `git config --worktree`): the reviewer's worktrees keep their hooks; the
 # engine hook installs in the linked worktree a push runs in and in any main
-# checkout the call reaches (a net), and denies a push from a main checkout. Its hooks folder sits in the worktree's own git folder, wraps the
-# hooks the repo used before, and its pre-push runs the repo's own pre-push after
-# the guard. A free engine's pre-tool hook (hooks/klepsydra-pr-gate.sh) runs
-# install before any git push it makes, so no worker has to remember it. A
-# client-side hook stops a worker following its brief, not one set on getting
-# round it (--no-verify).
+# checkout the call reaches (a net), and denies a push from a main checkout. Its
+# hooks folder sits in the worktree's own git folder, wraps the hooks the repo
+# used before, and its pre-push runs the repo's own pre-push after the guard. A
+# free engine's pre-tool hook (hooks/klepsydra-pr-gate.sh) runs install before
+# any git push it makes. A client-side hook stops a worker following its brief,
+# not one set on getting round it (--no-verify).
 set -uo pipefail
 FLEET_TARGET=fleet::push-guard
 here=$(dirname "$(readlink -f "$0")")
