@@ -5526,7 +5526,8 @@ check "with only the source listed there is nothing to sync, and nothing is writ
   "$(FLEET_ACCOUNTS="$src" acsync; echo "rc=$?")" "nothing to sync: FLEET_ACCOUNTS lists no folder but $src
 rc=0"
 check "another source never makes ~/.claude a default target" \
-  "$(FLEET_CLAUDE_SRC="$new" FLEET_ACCOUNTS="$new $src" acsync >/dev/null; echo $?) $(find "$src/CLAUDE.md" -type f | wc -l) $(find "$src" -maxdepth 1 -name .sync-bak | wc -l)" "0 1 0"
+  "$(FLEET_CLAUDE_SRC="$new" FLEET_ACCOUNTS="$new $src" acsync; echo "rc=$?") $(find "$src/CLAUDE.md" -type f | wc -l)" "nothing to sync: FLEET_ACCOUNTS lists no folder but $new
+rc=0 1"
 ln -s "$src" "$work/sync-alias"
 check "a link to the source in the list is refused, not taken for the source" \
   "$(FLEET_ACCOUNTS="$src $work/sync-alias" acsync >/dev/null; echo $?)" "2"
