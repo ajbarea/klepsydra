@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/shellcheck.sh [OPTION...] FILE...: `make shellcheck`'s runner (#503).
-# ShellCheck's dataflow analysis of fleet/test_fleet.sh alone peaks at 3.4 GB, past
-# the room a worker has on WSL, where the kernel kills it (exit 137). Without that
+# ShellCheck's dataflow analysis of the big files peaks near 8 GB, past the room a
+# worker has on WSL, where earlyoom (exit 143) or the kernel (137) kills it. Without that
 # analysis the same file takes about 240 MB and a few seconds. Files over
 # FLEET_SHELLCHECK_BIG_LINES run together and need FLEET_SHELLCHECK_NEED_MIB for the
 # full check; the rest run together and need FLEET_SHELLCHECK_SMALL_NEED_MIB. A run
@@ -18,7 +18,8 @@
 set -uo pipefail
 
 read -r -a sc <<<"${SHELLCHECK_BIN:-uvx --from shellcheck-py shellcheck}"
-need_mib=${FLEET_SHELLCHECK_NEED_MIB:-4000}
+# The big files peaked at 8004 MiB in full (earlyoom's kill log, 12-14): that and a tenth.
+need_mib=${FLEET_SHELLCHECK_NEED_MIB:-8800}
 # The rest of the tree (57 files, 11-24) peaked at 1456 MiB in full: that and a tenth.
 small_need_mib=${FLEET_SHELLCHECK_SMALL_NEED_MIB:-1600}
 big_lines=${FLEET_SHELLCHECK_BIG_LINES:-3000}

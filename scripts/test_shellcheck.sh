@@ -36,7 +36,7 @@ echo 5368709120 >"$cg/$scope/memory.max"; echo 104857600 >"$cg/$scope/memory.cur
 echo 3804233728 >"$cg/user.slice/fleet.slice/fleet-workers.slice/memory.max"
 echo 3221225472 >"$cg/user.slice/fleet.slice/fleet-workers.slice/memory.current"
 echo max >"$cg/user.slice/fleet.slice/memory.max"
-printf 'MemTotal: 16000000 kB\nMemAvailable: 9000000 kB\n' >"$work/meminfo-roomy"
+printf 'MemTotal: 16000000 kB\nMemAvailable: 12000000 kB\n' >"$work/meminfo-roomy"
 printf 'MemTotal: 16000000 kB\nMemAvailable: 2000000 kB\n' >"$work/meminfo-low"
 run() { # [VAR=VALUE...] -- ARGS...: the runner's output (stdout and stderr), then rc=N
   local -a env=()
@@ -62,7 +62,7 @@ out=$(run -- -x "$big")
 check "the slice above the scope sets the room: a big file is checked without dataflow, not skipped" \
   "$(grep -c "^checked: $R -x -- .*big.sh\$" <<<"$out") $(tail -1 <<<"$out")" "1 rc=0"
 check "and a note says so, with the room it found and how to run it all" \
-  "$(grep -c '^note: .*big.sh checked without dataflow analysis or SC2086: 556 MiB of room, under the 4000 MiB it needs; CI runs the full check (FLEET_SHELLCHECK_ALL=1 runs it here)$' <<<"$out")" "1"
+  "$(grep -c '^note: .*big.sh checked without dataflow analysis or SC2086: 556 MiB of room, under the 8800 MiB it needs; CI runs the full check (FLEET_SHELLCHECK_ALL=1 runs it here)$' <<<"$out")" "1"
 out=$(run FLEET_CGROUP_ROOT="$open" FLEET_MEMINFO="$work/meminfo-low" -- -x "$big")
 check "with no cgroup limit, a machine short of memory does the same" \
   "$(grep -c 'extended-analysis=false' <<<"$out") $(grep -c '1953 MiB of room' <<<"$out")" "1 1"
