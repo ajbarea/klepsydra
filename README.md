@@ -161,7 +161,8 @@ CLAUDE_CONFIG_DIR=~/.claude-rit claude auth login
 ```
 
 The order of `FLEET_ACCOUNTS` is the workers' preference: the fleet starts each
-agent on the first account with room (RIT, `~/.claude`, by default) and, when an
+agent on the first account with room (RIT, `~/.claude-rit`, by default; Heph
+starts on the last, Personal, `~/.claude`) and, when an
 agent hits a limit with over 15 minutes to wait, moves it to a fresh session on
 the other account if that one has room, carrying anything typed at the limited
 pane. Once the preferred account has half its five-hour window free again, each

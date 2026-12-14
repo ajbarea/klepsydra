@@ -5508,6 +5508,8 @@ check ".claude.json gets the shared keys and keeps its own account" \
 check "and stays private" "$(stat -c %a "$dst/.claude.json")" "600"
 check "the login is never touched" "$(cmp -s "$dst/.credentials.json" "$work/creds-before" && echo same)" "same"
 check "--check after a sync is clean" "$(acsync --check "$dst"; echo $?)" "0"
+check "with no DIR, the second folder is every listed folder but the source, the source listed first or last" \
+  "$(FLEET_ACCOUNTS="$src $dst" acsync --check; echo $?) $(FLEET_ACCOUNTS="$dst $src" acsync --check; echo $?) $(FLEET_ACCOUNTS="$dst/ $src/" acsync --check; echo $?)" "0 0 0"
 printf '{"statusLine":{"command":"y"}}\n' >"$src/settings.json"
 check "a change to ~/.claude's settings is drift" "$(acsync --check "$dst" | grep -c 'settings.json'; echo "rc=${PIPESTATUS[0]}")" $'1\nrc=1'
 check "the first folder is never its own second" "$(acsync "$src" >/dev/null; echo $?)" "2"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # accounts-sync.sh [--check] [DIR...]: make each second Claude Code config
-# folder (default: every folder in FLEET_ACCOUNTS but the first) behave like
+# folder (default: every folder in FLEET_ACCOUNTS but the source) behave like
 # ~/.claude while keeping its own login. Claude Code keeps one login per
 # folder (.credentials.json, and the account in its .claude.json), so both
 # folders stay logged in at once; this script never reads or writes a login.
@@ -46,16 +46,16 @@ SHARED='with_entries(select(.key as $x | $k | index($x)))
   | if (.projects | type) == "object" then .projects |= map_values(with_entries(select(.key | IN("hasTrustDialogAccepted", "allowedTools", "hasClaudeMdExternalIncludesApproved")))) else . end'
 SHARED_KEYS='["mcpServers","projects","githubRepoPaths","hasCompletedOnboarding","lastOnboardingVersion","lastReleaseNotesSeen","installMethod","autoUpdates","autoUpdatesProtectedForNative","shiftEnterKeyBindingInstalled","remoteDialogSeen","hasUsedRemoteControl","effortCalloutV2Dismissed","hasSeenAutoModeEntryWarning"]'
 if (( ! ${#dsts[@]} )); then
-  read -ra dsts <<<"$FLEET_ACCOUNTS"
-  dsts=("${dsts[@]:1}")
+  read -ra all <<<"$FLEET_ACCOUNTS"
+  for d in "${all[@]}"; do [[ $(readlink -f -- "$d") == "$(readlink -f -- "$SRC")" ]] || dsts+=("$d"); done
 fi
 drift=0
 
 differs() { drift=1; printf 'differs: %s\n' "$1"; }
 SRC_REAL=$(readlink -f -- "$SRC")
 
-# Whether DST/NAME's folder resolves into the first folder (a link the second
-# folder holds into ~/.claude): writing there would change the first account's
+# Whether DST/NAME's folder resolves into the source (a link the second
+# folder holds into ~/.claude): writing there would change the source account's
 # own files, so nothing is written and the sync fails.
 inside_src() { # NAME
   local dir
@@ -111,7 +111,7 @@ settings() {
 for DST in "${dsts[@]}"; do
   d=$(readlink -f -- "$DST")
   if [[ $d == / || $d == "$SRC_REAL" || $d == "$SRC_REAL"/* || $SRC_REAL == "$d"/* ]]; then
-    err "the second folder is, holds or sits in the first: $DST"
+    err "the target folder is, holds or sits in the source: $DST"
     exit 2
   fi
   (( check )) || mkdir -p -- "$DST/plugins" "$DST/skills"
