@@ -11,7 +11,7 @@
 # paused agents (paused.tsv) are listed; each registered agent gets one verdict
 # (running, finished, gone), and a finish is recorded in finished.tsv the first
 # time it is seen, while the row stays until --prune; each config folder in FLEET_ACCOUNTS
-# is logged in and the second ones match the first; the copies in ~/.claude
+# is logged in and the others match ~/.claude; the copies in ~/.claude
 # (hooks, status line, launcher, cast) match the checkout; both memory slices
 # have a MemoryMax, nest, and every fleet scope started since sits in its slice
 # (a FAIL), and the caps fit this machine and the orchestrator's peak (a warning).
@@ -423,7 +423,7 @@ if [[ -n $phone_body ]]; then
   fi
 fi
 
-# Two accounts: each config folder logged in, the second ones in step with the first.
+# Two accounts: each config folder logged in, the others in step with ~/.claude.
 for dir in $FLEET_ACCOUNTS; do
   if id=$(account_of "$dir"); then
     report ok "account $dir" "logged in: $(account_label "$id")"

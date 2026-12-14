@@ -1224,6 +1224,16 @@ check "#353: the orchestrator's scope sits in the fleet's slice, beside the work
 check "#316 review: a systemd older than 254 gets no --expand-environment, which it lacks" "$(grep -c -- '--expand-environment' "$work/sdrun.calls")" "0"
 check "#353: and the launch logs which" "$(jq -r 'select(.message == "window opened" and .name == "heph") | .slice' "$FLEET_LOG")" "orchestrator"
 t kill-pane -t "$(sed -E 's/^pane=([^ ]+).*/\1/' <<<"$out")" 2>/dev/null
+# Heph starts on the last listed folder, a worker on the first (both logged in, no readings).
+for x in 1 2; do
+  mkdir -p "$work/ord-$x"; : >"$work/ord-$x/.credentials.json"
+  jq -n --arg u "ord$x" '{oauthAccount: {accountUuid: $u}}' >"$work/ord-$x/.claude.json"
+done
+ord() { FLEET_ACCOUNTS="$work/ord-1 $work/ord-2" FLEET_HEPH_ACCOUNTS='' launch "$1" '{"above":["Claude Code"]}'; }
+oh=$(ord heph); ow=$(ord ordworker)
+check "Heph starts on the last listed folder, a worker on the first" \
+  "$(grep -o 'account=[^ ]*' <<<"$oh") $(grep -o 'account=[^ ]*' <<<"$ow")" "account=$work/ord-2 account=$work/ord-1"
+for o in "$oh" "$ow"; do t kill-pane -t "$(sed -E 's/^pane=([^ ]+).*/\1/' <<<"$o")" 2>/dev/null; done
 # Placed by name, not by missing settings: a bare launch under another name is a worker.
 : >"$work/sdrun.calls"
 out=$(FLEET_SETTINGS='' FLEET_SCOPE=1 FLEET_SYSTEMD_RUN="$work/systemd-run" FLEET_CGROUP_ROOT="$cgr" FLEET_CGROUP=$leaf FLEET_MIN_AVAIL_MB=0 \
@@ -5508,8 +5518,18 @@ check ".claude.json gets the shared keys and keeps its own account" \
 check "and stays private" "$(stat -c %a "$dst/.claude.json")" "600"
 check "the login is never touched" "$(cmp -s "$dst/.credentials.json" "$work/creds-before" && echo same)" "same"
 check "--check after a sync is clean" "$(acsync --check "$dst"; echo $?)" "0"
-check "with no DIR, the second folder is every listed folder but the source, the source listed first or last" \
-  "$(FLEET_ACCOUNTS="$src $dst" acsync --check; echo $?) $(FLEET_ACCOUNTS="$dst $src" acsync --check; echo $?) $(FLEET_ACCOUNTS="$dst/ $src/" acsync --check; echo $?)" "0 0 0"
+new=$work/sync-new; mkdir -p "$new"
+defcheck() { local out rc; out=$(FLEET_ACCOUNTS="$1" acsync --check); rc=$?; grep -q "differs: $new/" <<<"$out" && printf '%s:named' "$rc" || printf '%s:none' "$rc"; }
+check "with no DIR, the targets are every listed folder but the source, listed first, last or with a slash" \
+  "$(defcheck "$src $new") $(defcheck "$new $src") $(defcheck "$new/ $src/")" "1:named 1:named 1:named"
+check "with only the source listed there is nothing to sync, and nothing is written" \
+  "$(FLEET_ACCOUNTS="$src" acsync; echo "rc=$?")" "nothing to sync: FLEET_ACCOUNTS lists no folder but $src
+rc=0"
+check "another source never makes ~/.claude a default target" \
+  "$(FLEET_CLAUDE_SRC="$new" FLEET_ACCOUNTS="$new $src" acsync >/dev/null; echo $?) $(find "$src/CLAUDE.md" -type f | wc -l) $(find "$src" -maxdepth 1 -name .sync-bak | wc -l)" "0 1 0"
+ln -s "$src" "$work/sync-alias"
+check "a link to the source in the list is refused, not taken for the source" \
+  "$(FLEET_ACCOUNTS="$src $work/sync-alias" acsync >/dev/null; echo $?)" "2"
 printf '{"statusLine":{"command":"y"}}\n' >"$src/settings.json"
 check "a change to ~/.claude's settings is drift" "$(acsync --check "$dst" | grep -c 'settings.json'; echo "rc=${PIPESTATUS[0]}")" $'1\nrc=1'
 check "the first folder is never its own second" "$(acsync "$src" >/dev/null; echo $?)" "2"
