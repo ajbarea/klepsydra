@@ -378,11 +378,13 @@ unset W
 # error naming /login ("Login expired · Run /login to sign in again", error
 # invalid_request), never a limit.
 LOGIN_RE='Login expired|[Pp]lease run /login|· [Rr]un /login'
-# The prompts the fleet itself types into a session, as an ERE on the prompt's
-# start: never AJ's (the continue message, a fresh brief or note, the rotation's
-# asks, fleet schedule, keepalive's nudges, the watch loop, the context budget's
-# and the move back's asks).
-FLEET_PROMPT_RE='^(Fresh start:|The usage limit has reset\.|Rotation \(klepsydra#[0-9]+\)|\[fleet schedule: |keepalive( \(again|: )|fleet-watch: |fleet schedule could not take |Your context is past the fleet.s budget|Your preferred account, |Urgent: Heph.s account|The move back to )'
+# The fixed-format prompts the fleet itself types into a session, as an ERE on
+# the prompt's start (grep -E and jq both read it): the continue message, a
+# fresh brief or note, the rotation's asks, fleet schedule and the crons it
+# could not take, keepalive's nudges, the watch loop, the context budget's and
+# the move back's asks, a worker's report (done.sh, fleet inbox) and fleet
+# delegate's notes. A free-form `fleet send` has no mark and is not here.
+FLEET_PROMPT_RE='^(Fresh start:|The usage limit has reset\.|Rotation \(klepsydra#[0-9]+\)|\[fleet schedule: |keepalive( \(again|: )|fleet-watch: |fleet schedule could not take |The last face.s session crons record |Your context is past the fleet.s budget|Your preferred account, |Urgent: Heph.s account|The move back to |[%A-Za-z0-9._-]+ finished(: | \(see )|\[fleet delegate\] )'
 
 # The limit message nearest the input box: Claude Code's "hit your ... limit"
 # as the last thing the session printed, or the status line's "Usage limit
@@ -392,8 +394,13 @@ FLEET_PROMPT_RE='^(Fresh start:|The usage limit has reset\.|Rotation \(klepsydra
 # /usage or /login answer nothing. "hit your fast limit" is the /fast dialog's,
 # not a usage limit. Prints it; fails when there is none.
 limit_line() { near_line "$1" "$LIMIT_RE"; } # SCREEN
-# The expired-login message nearest the input box, read as limit_line reads a limit.
-login_line() { near_line "$1" "$LOGIN_RE"; } # SCREEN
+# The expired-login message nearest the input box, read as limit_line reads a
+# limit, but only on Claude Code's own result line ("  ⎿  Login expired ·
+# Run /login ..."): a prompt's echo or a reply that quotes it is no login error.
+login_line() { near_line "$1" "^ {0,2}⎿ +.*($LOGIN_RE)"; } # SCREEN
+# An idle SCREEN whose last answer is an expired login. A limit there wins:
+# the API took the login to refuse it, so the login is good.
+login_screen() { ! busy "$1" && ! limit_line "$1" >/dev/null && login_line "$1" >/dev/null; } # SCREEN
 near_line() { # SCREEN RE
   local l hit="" below=()
   screen_parse "$1"
@@ -646,14 +653,17 @@ deliver_brief() { # PANE FILE
   echo not-delivered
 }
 # The brief is sent: wait for its turn, the limit or an expired login, without
-# touching the pane. An expired login marks the pane's folder (mark_login_expired).
+# touching the pane. An expired login marks the pane's folder (mark_login_expired)
+# where the folder is known: Heph's, or a registered pane's.
 await_turn() { # PANE
   local s
   if wait_for "$1" "$(capped "${FLEET_TURN_WAIT:-60}")" started_or_login; then
     s=$(screen "$1")
     if busy "$s"; then echo started
-    elif ! limit_line "$s" >/dev/null && login_line "$s" >/dev/null; then
-      if [[ $1 == "$(orchestrator)" ]]; then mark_login_expired "$(heph_config)"; else mark_login_expired "$(pane_config "$1")"; fi
+    elif login_screen "$s"; then
+      if [[ $1 == "$(orchestrator)" ]]; then mark_login_expired "$(heph_config)"
+      elif registered "$1"; then mark_login_expired "$(pane_config "$1")"
+      else flog WARN "an expired login answered a pane the fleet does not know; no folder marked" pane="$1"; fi
       echo login-expired
     else echo blocked-by-limit; fi
   else
@@ -1548,18 +1558,39 @@ account_id_of() { # DIR
 
 # A folder whose login expired: a mark under LOGIN_DIR holding its
 # .credentials.json's time then ("none" when it had none). It stands until that
-# time changes (`claude auth login` there rewrites the file), when it and AJ's
-# needs-you line go. Sets LOGIN_KEY (the mark) and LOGIN_NY (the line's mark).
+# file exists with a newer time (`claude auth login` there rewrites it), when it
+# and AJ's needs-you line go; a file deleted since is still no login.
+# Sets LOGIN_KEY (the mark, named by the folder resolved with readlink -m, so
+# "x/", "//x" and a symlink to x share it; "%" and "/" escaped) and LOGIN_NY
+# (the needs-you line's mark). Fails for an empty DIR.
 LOGIN_DIR=${FLEET_LOGIN_DIR:-$FLEET_STATE/login-expired}
+declare -gA LOGIN_CANON=()
 login_key() { # DIR
-  local d=$1
-  while [[ $d == ?*/ ]]; do d=${d%/}; done
-  LOGIN_KEY=$LOGIN_DIR/${d//\//%} LOGIN_NY="<!-- login-expired:$d -->"
+  local c k
+  [[ -n $1 ]] || return 1
+  c=${LOGIN_CANON[$1]:-}
+  if [[ -z $c ]]; then
+    c=$(readlink -m -- "$1") && [[ -n $c ]] || return 1
+    LOGIN_CANON[$1]=$c
+  fi
+  k=${c//%/%25} k=${k//\//%2F}
+  LOGIN_KEY=$LOGIN_DIR/$k LOGIN_NY="<!-- login-expired:$c -->"
 }
 cred_stamp() { # DIR
   local s
   s=$(find "$1/.credentials.json" -maxdepth 0 -printf '%T@' 2>/dev/null)
   printf '%s' "${s:-none}"
+}
+# Whether credentials stamp NOW (cred_stamp) is a file newer than stamp WAS.
+stamp_newer() { # NOW WAS
+  local a b af=0 bf=0
+  [[ $1 =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 1
+  [[ $2 =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 0
+  a=${1%%.*} b=${2%%.*}
+  [[ $1 == *.* ]] && af=${1#*.}
+  [[ $2 == *.* ]] && bf=${2#*.}
+  af=${af}000000000 bf=${bf}000000000
+  (( 10#$a > 10#$b || (10#$a == 10#$b && 10#${af:0:9} > 10#${bf:0:9}) ))
 }
 # The command that signs folder DIR in again.
 login_cmd() { # DIR
@@ -1567,28 +1598,28 @@ login_cmd() { # DIR
   d=$(nodir "$1")
   if [[ $d == "$FLEET_DEFAULT_CONFIG" ]]; then printf 'claude auth login'; else printf 'CLAUDE_CONFIG_DIR=%q claude auth login' "$d"; fi
 }
-# Whether DIR's login expired and has not been renewed since. No mark costs no process.
+# Whether DIR's login expired and has not been renewed since. No mark at all
+# costs no process.
 login_expired() { # DIR
-  local was="" d
-  login_key "$1"
+  local was=""
+  compgen -G "$LOGIN_DIR/*" >/dev/null || return 1
+  login_key "$1" || return 1
   [[ -e $LOGIN_KEY ]] || return 1
   { read -r was <"$LOGIN_KEY"; } 2>/dev/null
-  [[ $(cred_stamp "$1") == "$was" ]] && return 0
-  d=$(nodir "$1")
+  stamp_newer "$(cred_stamp "$1")" "$was" || return 0
   rm -f -- "$LOGIN_KEY"
   needs_you_line drop "$LOGIN_NY"
-  flog INFO "login renewed: the config folder's credentials changed since its login expired" dir="$d"
+  flog INFO "login renewed: the config folder's credentials are newer than when its login expired" dir="$(nodir "$1")"
   return 1
 }
 # Mark DIR's login expired, and tell AJ once per expiry: an ERROR line and a
 # needs-you line with the command that signs it in again.
 mark_login_expired() { # DIR
-  local d stamp was="" cmd
+  local d stamp cmd
   d=$(nodir "$1")
-  login_key "$d"
+  login_expired "$d" && return 0
+  login_key "$d" || return 1
   stamp=$(cred_stamp "$d")
-  { read -r was <"$LOGIN_KEY"; } 2>/dev/null
-  [[ $was == "$stamp" ]] && return 0
   if ! { mkdir -p -- "$LOGIN_DIR" && printf '%s\n' "$stamp" >"$LOGIN_KEY.$$" && mv -f -- "$LOGIN_KEY.$$" "$LOGIN_KEY"; }; then
     rm -f -- "$LOGIN_KEY.$$"
     flog ERROR "login expired, but its mark could not be written; routing may pick the folder again" dir="$d" mark="$LOGIN_KEY"
@@ -1719,7 +1750,7 @@ best_account() { # NOW
 # NOW: the first such in FLEET_ACCOUNTS. Fails when there is none.
 room_elsewhere() { # DIR NOW
   local dir id mine
-  mine=$(account_of "$1")
+  mine=$(account_id_of "$1")
   for dir in $FLEET_ACCOUNTS; do
     [[ $dir == "$1" ]] && continue
     id=$(account_of "$dir") || continue

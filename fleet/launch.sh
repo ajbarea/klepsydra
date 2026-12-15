@@ -13,10 +13,11 @@
 # The whole launch has FLEET_LAUNCH_DEADLINE seconds (a session that takes no
 # keys, as on 10-29, fails in bounded time instead of holding its caller), and
 # only the window's creation is serialised with other launches.
-# Prints one line: pane=%N session=UUID account=DIR avail=MiB brief=started|blocked-by-limit|NOT-DELIVERED.
+# Prints one line: pane=%N session=UUID account=DIR avail=MiB brief=started|blocked-by-limit|login-expired|NOT-DELIVERED.
 # A brief Claude Code answers with an expired login prints pane=none and
 # brief=login-expired and exits 1: the pane is closed, the folder marked
 # (mark_login_expired, so the next pick skips it) and NAME's row left as it was.
+# A folder already marked opens no pane and prints the same.
 # The worker cap (#693, fleet/cap.sh) holds every launch but the orchestrator's:
 # over its account's cap a launch is refused, printing "CAP: " and who runs
 # (exit 2); --force REASON first launches anyway and logs REASON. FLEET_REPLACES
@@ -79,6 +80,13 @@ if [[ -z $account ]]; then
 fi
 account=${account:-$FLEET_DEFAULT_CONFIG}
 account=$(cap_folder "$account") # "~/.claude/" is the default too, which must not set CLAUDE_CONFIG_DIR
+# A folder already marked (every folder is, when the pick fell back to one):
+# no pane. AJ was told when it was marked, so this is no new ERROR.
+if login_expired "$account"; then
+  flog INFO "launch skipped: the login on its config folder expired and is not renewed yet" name="$name" account="$account" command="$(login_cmd "$account")"
+  echo "pane=none session=$sid account=$account avail=${avail}MiB brief=login-expired" # logcheck: ignore[stderr-for-errors] # the result line
+  exit 1
+fi
 # The worker cap (#693). The reservation counts this launch until it exits,
 # by when its row names the new pane.
 marker=""
@@ -260,9 +268,15 @@ refused() {
     { found && grep -m1 '"type":"assistant"' "$tp" | grep -q '"isApiErrorMessage":true'; }
 }
 # An expired login writes the same synthetic record, its text naming /login.
+# The first assistant record, once there, decides; only without one is the
+# screen read (login_screen: idle, and only Claude Code's own result line).
 login_refused() {
-  { found && grep -m1 '"type":"assistant"' "$tp" | grep '"isApiErrorMessage":true' | grep -Eq -- "$LOGIN_RE"; } ||
-    login_line "$(screen "$pane")" >/dev/null
+  local rec
+  if found && rec=$(grep -m1 '"type":"assistant"' "$tp"); then
+    jq -e --arg re "$LOGIN_RE" '.isApiErrorMessage == true and ([.message.content[]? | .text? // empty] | join(" ") | test($re))' <<<"$rec" >/dev/null 2>&1
+    return
+  fi
+  login_screen "$(screen "$pane")"
 }
 # Started only once a turn shows: a brief taken but never answered is not delivered.
 if ! wait_for "$pane" "$(capped "${FLEET_READY_WAIT:-60}")" taken; then

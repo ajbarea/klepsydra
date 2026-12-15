@@ -13,10 +13,13 @@ A test steers it through a JSON state file, re-read on every tick:
   input      text to put in the input box now (then removed from the file)
   clear      empty the input box now (then removed from the file)
   on_submit  what a submitted line starts: "busy" (default), "limit",
-             "login" (an expired login's error record and banner), "none",
+             "login" (an expired login's error record and banner),
+             "reply" (an assistant record and a reply line, then idle), "none",
              "taken" (its prompt record, then no turn) or
              "queue" (Claude Code queued it: its line shows above the box,
              and queue_box, when set, is what the box holds after)
+  echo_lines a submitted text's later lines show under its first, indented
+             two spaces, as Claude Code echoes a prompt (default: the first only)
   rc         "off" (default) or "on": Remote Control already connected
   rc_delay   seconds before /remote-control's answer shows
   limit_delay  seconds a "limit" submit spins before its synthetic error record and banner
@@ -256,6 +259,8 @@ class Pane:
         self.state.setdefault("above", []).append(
             "❯ " + text.splitlines()[0] if text else "❯"
         )
+        if self.state.get("echo_lines"):
+            self.state["above"].extend("  " + line for line in text.splitlines()[1:])
         then = self.state.get("on_submit", "busy")
         if then != "none":
             self.record({"type": "user", "message": {"role": "user", "content": text}})
@@ -273,6 +278,17 @@ class Pane:
                 self.state["busy"] = True
             else:
                 self.limited()
+        elif then == "reply":
+            self.record(
+                {
+                    "type": "assistant",
+                    "message": {
+                        "role": "assistant",
+                        "content": [{"type": "text", "text": "ok"}],
+                    },
+                }
+            )
+            self.state.setdefault("above", []).append("⏺ ok")
         elif then == "login":
             self.record(
                 {

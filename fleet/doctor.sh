@@ -455,7 +455,7 @@ for p in $orch $panes; do
     pref=${FLEET_ACCOUNTS%% *} c=$(pane_config "$p") who=$(reg_field "$p" 2)
   fi
   pref_id=$(account_of "$pref") || continue
-  [[ $c != "$pref" && $(account_of "$c") != "$pref_id" ]] && back_room "$pref_id" "$now" && away+="$p ($who, prefers $(account_label "$pref_id")) "
+  [[ $c != "$pref" && $(account_id_of "$c") != "$pref_id" ]] && back_room "$pref_id" "$now" && away+="$p ($who, prefers $(account_label "$pref_id")) "
 done
 if [[ -n $away ]]; then
   report warn "preferred accounts" "on another account while their own has room: ${away% } (each moves back at its next finished turn)"

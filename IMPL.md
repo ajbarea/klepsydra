@@ -1,5 +1,17 @@
 # IMPL: klepsydra main
 
+## Branch fix/login-expired (#836): an expired login is no usage limit
+- 17dece43: launch.sh/await_turn report brief=login-expired; mark_login_expired keeps a per-folder
+  mark (credentials mtime, never contents); recover retries once on another folder; FLEET_PROMPT_RE.
+- Review r1 fixes: transcript's first answer decides, the screen only on an idle pane and only on
+  Claude Code's own `⎿` line; a marked pick opens no pane and logs no new ERROR (launch.sh,
+  recover); await_turn marks only a known folder; mark keyed by readlink -m; deleted credentials
+  stay expired, only a newer file renews; FLEET_PROMPT_RE adds worker reports, delegate notes and
+  the crons-unread note; room_elsewhere, fresh-now, doctor read identity with account_id_of.
+- Next: a fresh review round on the fix commit, then PR (closes #836).
+- Verify: `make test-fleet` (launch, resume, recover, accounts shards hold the #836 checks),
+  `make test-accounts`, `make test-keepalive`.
+
 ## Landed 12-10: #739 PR1 the CI push gate (PR #827, fda5fc5)
 - make pre-push runs the CI checks a change reaches (ci-gate.toml) and stamps the tree; the
   pre-push hook refuses an unstamped branch push. Review r1 (4 Should-fix) fixed, r2 clean, two

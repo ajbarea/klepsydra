@@ -271,6 +271,19 @@ for w in "I think you hit your stride on the limits" "You've hit your limits pag
   state read "{\"above\":[\"$w\",\"\",\"\"]}"
   check "#263: \"$w\" is no limit" "$(limit_line "$(screen "$p")" || echo none)" "none"
 done
+# #836 review: only Claude Code's own result line, on an idle screen, is an expired login.
+lg=$'Login expired · Run /login to sign in again'
+lg_case() { state read "$1"; login_screen "$(screen "$p")" && echo login || echo none; } # STATE-JSON
+check "#836 review: an expired login's result line under the last prompt is one" \
+  "$(lg_case "$(jq -nc --arg l "  ⎿  $lg" '{above: ["❯ hi", $l]}')")" "login"
+check "#836 review: a reply quoting it, a prompt echoing it or its continuation, is none" \
+  "$(lg_case "$(jq -nc --arg l "⏺ The worker said: $lg" '{above: [$l, "", ""]}')") $(lg_case "$(jq -nc --arg l "❯ AJ pasted: $lg" '{above: [$l]}')") $(lg_case "$(jq -nc --arg l "  please run /login on the rit folder" '{above: ["❯ a note", $l]}')")" \
+  "none none none"
+check "#836 review: nor one above a running turn" \
+  "$(lg_case "$(jq -nc --arg l "  ⎿  $lg" '{above: ["❯ hi", $l], busy: true}')")" "none"
+check "#836 review: a limit beside it wins (as in launch.sh); one before the last prompt does not" \
+  "$(lg_case "$(jq -nc --arg l "  ⎿  $lg" '{above: ["❯ hi", $l, "  ⎿  You'"'"'ve hit your weekly limit · resets Dec 16, 1pm"]}')") $(lg_case "$(jq -nc --arg l "  ⎿  $lg" '{above: ["❯ hi", "  ⎿  You'"'"'ve hit your weekly limit · resets Dec 16, 1pm", "❯ next", $l]}')")" \
+  "none login"
 state read '{"above":["x"],"menu":"limit"}'
 check "a menu hides the input box" "$(has_input_box "$(screen "$p")" && echo box || echo none)" "none"
 t kill-window -t "$p"
@@ -1338,11 +1351,54 @@ check "#836: fleet doctor shows it as login expired with the command (fleet acco
 touch -d '+1 min' "$work/cfg-b/.credentials.json"
 check "#836: a new login (its credentials rewritten) lifts the mark and AJ's line" \
   "$(account_of "$work/cfg-b") $(find "$FLEET_STATE/login-expired" -type f | wc -l) $(grep -c 'login-expired:' "$FLEET_BRIEFING/needs-you.md")" "b 0 0"
-# Delivered into a running pane (the resume service's deliver), the banner alone says so.
+# #836 review: a brief that quotes the expired-login text (a recover note with
+# AJ's pasted pane), answered normally, is started and marks nothing: the
+# transcript's first answer decides, and a running turn's screen is never read.
+lg=$'Login expired \u00b7 Run /login to sign in again'
+printf 'Fresh start: AJ said the pane read "%s"\n%s\nCarry on.\n' "$lg" "⎿  $lg" >"$work/lgq.src"
+for mode in busy reply; do
+  lg_panes=$(fleet_panes | sort)
+  out=$(BRIEF="$work/lgq.src" launch "lgq$mode" '{"above":["Claude Code"],"on_submit":"'"$mode"'","echo_lines":true}')
+  check "#836 review: a brief quoting an expired login, answered normally ($mode), is started and marks nothing" \
+    "${out##* } $(find "$FLEET_STATE/login-expired" -type f 2>/dev/null | wc -l) $(grep -c 'login-expired:' "$FLEET_BRIEFING/needs-you.md")" "brief=started 0 0"
+  t kill-pane -t "$(sed -E 's/^pane=([^ ]+).*/\1/' <<<"$out")" 2>/dev/null
+done
+# #836 review: a folder already marked opens no pane and tells no one again.
+mark_login_expired "$work/cfg-b" 2>/dev/null
+lg_panes=$(fleet_panes | sort); : >"$FLEET_LOG"
+out=$(FLEET_ACCOUNT="$work/cfg-b" launch lgm '{"above":["Claude Code"]}')
+check "#836 review: a launch on a marked folder is login-expired with no pane opened and no ERROR" \
+  "$(grep -o 'pane=[^ ]*' <<<"$out") ${out##* } $([[ $(fleet_panes | sort) == "$lg_panes" ]] && echo none-opened) $(grep -c . "$work/lgm.log") $(jq -r 'select(.level == "ERROR") | .message' "$FLEET_LOG" | wc -l)" \
+  "pane=none brief=login-expired none-opened 0 0"
+# #836 review: the mark is the folder's, however it is spelled.
+ln -sfn "$work/cfg-b" "$work/cfg-b-link"
+check "#836 review: \"//\", a trailing slash, a relative path and a symlink find the same mark" \
+  "$(for d in "${work//\//\/\/}/cfg-b" "$work/cfg-b/" "$work/cfg-b-link"; do login_expired "$d" && printf 'y'; done) $(cd "$work" && login_expired cfg-b && echo y)" "yyy y"
+rm -f -- "$work/cfg-b-link"
+# #836 review: credentials deleted after the mark are still no login; only a newer file is.
+rm -f -- "$work/cfg-b/.credentials.json"; : >"$FLEET_LOG"
+check "#836 review: credentials deleted after the mark: still expired, AJ's line kept, no \"renewed\"" \
+  "$(login_expired "$work/cfg-b" && echo expired) $(grep -c 'login-expired:' "$FLEET_BRIEFING/needs-you.md") $(grep -c 'login renewed' "$FLEET_LOG")" "expired 1 0"
+: >"$work/cfg-b/.credentials.json"; touch -d '-1 hour' "$work/cfg-b/.credentials.json"
+check "#836 review: nor a file older than the mark" "$(login_expired "$work/cfg-b" && echo expired)" "expired"
+touch -d '+1 min' "$work/cfg-b/.credentials.json"
+check "#836 review: a newer file is a new login" \
+  "$(login_expired "$work/cfg-b" || echo renewed) $(grep -c 'login-expired:' "$FLEET_BRIEFING/needs-you.md") $(grep -c 'login renewed' "$FLEET_LOG")" "renewed 0 1"
+# Delivered into a running pane (the resume service's deliver), the banner alone
+# says so, and marks the folder of the pane's row.
 p=$(pane dlogin '{"above":["idle"],"on_submit":"login"}'); settle
+printf '%s\tdlogin\t%s\tdlogin-sid\t%s\t%s\n' "$p" "$work/task.src" "$work" "$work/cfg-b" >>"$REGISTRY"
 echo "a brief" >"$work/dlogin.txt"
 check "#836: deliver reads an expired login's banner as login-expired and marks the pane's folder" \
-  "$(deliver "$p" "$work/dlogin.txt") $(login_expired "$FLEET_DEFAULT_CONFIG" && echo marked)" "login-expired marked"
+  "$(deliver "$p" "$work/dlogin.txt") $(login_expired "$work/cfg-b" && echo marked) $(login_expired "$FLEET_DEFAULT_CONFIG" && echo default-marked || echo default-not)" \
+  "login-expired marked default-not"
+t kill-window -t "$p" 2>/dev/null
+awk -F'\t' -v p="$p" '$1 != p' "$REGISTRY" >"$REGISTRY.tmp"; mv -f -- "$REGISTRY.tmp" "$REGISTRY"
+# #836 review: a pane with no row (AJ's own) names no folder, so none is marked.
+rm -rf -- "${FLEET_STATE:?}/login-expired"
+p=$(pane dlogin2 '{"above":["idle"],"on_submit":"login"}'); settle
+check "#836 review: deliver to a pane with no row reads login-expired and marks no folder" \
+  "$(deliver "$p" "$work/dlogin.txt") $(find "$FLEET_STATE/login-expired" -type f 2>/dev/null | wc -l)" "login-expired 0"
 t kill-window -t "$p" 2>/dev/null
 logout a; logout b; rm -rf -- "${FLEET_STATE:?}/login-expired" "${FLEET_DEFAULT_JSON:?}" "$work/cfg-b/.claude.json" "$FLEET_BRIEFING/needs-you.md" "$FLEET_STATE/task-lgx.src"
 (( lg_had_b )) || rm -rf -- "${work:?}/cfg-b"
@@ -2508,6 +2564,13 @@ reading a Personal 100 1000; reading b RIT 10 2000
 check "room elsewhere: the other account, when it has room" "$(room_elsewhere "$work/cfg-a" "$now")" "$work/cfg-b"
 reading b RIT 95 2000
 check "and none when it is nearly full too" "$(room_elsewhere "$work/cfg-a" "$now" || echo none)" "none"
+# #836 review: a folder whose login expired still names its account, so the same
+# account in another folder is no elsewhere.
+jq -n '{oauthAccount: {accountUuid: "a"}}' >"$work/cfg-b/.claude.json"; reading a Personal 10 1000
+mark_login_expired "$work/cfg-a" 2>/dev/null
+check "#836 review: from a folder whose login expired, its own account in another folder is no room elsewhere" \
+  "$(room_elsewhere "$work/cfg-a" "$now" || echo none)" "none"
+rm -rf -- "${FLEET_STATE:?}/login-expired"; login b
 
 echo "fresh-now moves every row, even when a launch reads stdin (#242)"
 reading a Personal 95 1000; reading b RIT 10 2000
@@ -6208,6 +6271,14 @@ rm -rf -- "${FLEET_STATE:?}/login-expired" "$work/cfg-b/expired"; : >"$work/rec.
 out=$(LAUNCH="$work/launch-login.sh" FLEET_STAGGER_S=0 bash "$here/recover.sh" --no-orchestrator 2>/dev/null)
 check "#836: a worker whose folder's login expired is started on the other" \
   "$(tr '\n' '|' <"$work/rec.log")$(head -1 <<<"$out")" "lw account=$work/cfg-a|lw account=$work/cfg-b|recovered: lw -> %960"
+# #836 review: every folder already marked: each recover (each keepalive pass)
+# opens no pane and logs no new ERROR; AJ was told once, when each was marked.
+mark_login_expired "$work/cfg-a" 2>/dev/null; mark_login_expired "$work/cfg-b" 2>/dev/null
+: >"$work/rec.log"; : >"$FLEET_LOG"
+printf '%%0\n' >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' "$SH" >"$FLEET_STATE/orchestrator.session"
+out=$(LAUNCH="$work/launch-login.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" 2>/dev/null)
+check "#836 review: every folder marked: no launch, the worker and Heph NOT STARTED with the command, no ERROR" \
+  "$(wc -l <"$work/rec.log") $(grep -c "NOT STARTED (the login on $work/cfg-a expired: claude auth login)" <<<"$out") $(jq -r 'select(.level == "ERROR") | .message' "$FLEET_LOG" | wc -l)" "0 2 0"
 logout a; logout b; rm -rf -- "${FLEET_STATE:?}/login-expired" "$work/cfg-a/expired" "$work/cfg-b/expired" "${FLEET_DEFAULT_JSON:?}" "$work/cfg-b/.claude.json"
 (( rl_had_b )) || rm -rf -- "${work:?}/cfg-b"
 : >"$REGISTRY"; : >"$work/rec.log"; printf '%%0\n' >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' "$SH" >"$FLEET_STATE/orchestrator.session"
@@ -6218,6 +6289,20 @@ for c in "Fresh start: the orchestrator (Heph) was stopped" "The usage limit has
   jq -nc --arg c "$c" '{type: "user", message: {content: $c}, timestamp: "2026-10-28T17:30:00.000Z"}'
 done >"$FLEET_PROJECTS/p/$SQ.jsonl"
 check "#836: heph_asks keeps AJ's typed message and drops the fleet's own prompts" "$(heph_asks "$SQ" "$work/HEPH.md")" "- AJ: keep this one"
+# #836 review: twenty worker reports and fleet delegate's notes push out no ask of
+# AJ's, and a sentence of his that only starts like one is kept.
+{
+  jq -nc '{type: "user", message: {content: "merge 812 once green"}, timestamp: "2026-10-28T17:30:00.000Z"}'
+  for i in $(seq 1 20); do
+    jq -nc --arg c "w$i finished: PR #9$i opened, CI green" '{type: "user", message: {content: $c}, timestamp: "2026-10-28T17:31:00.000Z"}'
+  done
+  for c in "w21 finished (see /x/queue.md)" "[fleet delegate] d1 engine=agy status=ok answer=/x" \
+    "The last face's session crons record did not read, so none joined" "the build finished: ship it" "keepalive is too chatty"; do
+    jq -nc --arg c "$c" '{type: "user", message: {content: $c}, timestamp: "2026-10-28T17:32:00.000Z"}'
+  done
+} >"$FLEET_PROJECTS/p/$SQ.jsonl"
+check "#836 review: worker reports and delegate notes are the fleet's; AJ's asks stay, look-alikes too" \
+  "$(heph_asks "$SQ" "$work/HEPH.md" | tr '\n' '|')" "- merge 812 once green|- the build finished: ship it|- keepalive is too chatty|"
 # #216, #229 review: with the fleet's session already running, the relaunched
 # Heph opens behind and AJ stays where he is.
 cat >"$work/launch-recfwd.sh" <<EOF
