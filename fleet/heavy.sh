@@ -17,7 +17,15 @@
 # FLEET_HEAVY_MEM_PSI, or CPU pressure past FLEET_HEAVY_CPU_PSI, also waits.
 # A target's estimate is the highest peak of its last five clean runs in the
 # log (exit 0, two samples or more), else FLEET_HEAVY_DEFAULT_MIB; any other
-# run among its last five may raise it, never lower it.
+# run among its last five may raise it, never lower it. FLEET_HEAVY_MIN_MIB, a
+# whole number, raises the estimate to at least that (the caller's own need,
+# which also covers a target the log has not learned); a higher learned one stays.
+# FLEET_HEAVY_TRY=1 makes one admission try and never waits past one poll for
+# the door: a run that cannot start now (one in line before it, the door still
+# held, no free slot, no room) exits 75 without running COMMAND, and appends
+# why to FLEET_HEAVY_TRY_FILE when that is set, so a caller tells the refusal
+# from COMMAND's own exit 75. A malformed value of either is refused (exit 2).
+# COMMAND sees none of the three: they were for this admission.
 #
 # The line. Waiters queue in arrival order by tickets in LOCK.d (live until
 # the expiry each rewrites every poll), and only the first in line takes slots,
@@ -69,6 +77,19 @@ num "${FLEET_HEAVY_POLL_S:-}" 2; poll=$REPLY
 num "${FLEET_HEAVY_SAMPLE_S:-}" 2; sample=$REPLY
 (( slots_max >= 1 && slot_mib >= 1 && poll >= 1 && sample >= 1 )) ||
   { echo "heavy.sh: FLEET_HEAVY_SLOTS, _SLOT_MIB, _POLL_S and _SAMPLE_S must be 1 or more" >&2; exit 2; }
+# Unlike the knobs above, a caller's floor or try that is malformed is refused, not
+# defaulted: a mistyped need would admit a run the caller sized too small.
+floor=0
+if [[ -n ${FLEET_HEAVY_MIN_MIB:-} ]]; then
+  [[ $FLEET_HEAVY_MIN_MIB =~ ^[0-9]{1,9}$ ]] ||
+    { echo "heavy.sh: FLEET_HEAVY_MIN_MIB must be a whole number of MiB (at most 9 digits), not '$FLEET_HEAVY_MIN_MIB'" >&2; exit 2; }
+  floor=$((10#$FLEET_HEAVY_MIN_MIB))
+fi
+case ${FLEET_HEAVY_TRY:-} in
+  '' | 0) try=0 ;;
+  1) try=1 ;;
+  *) echo "heavy.sh: FLEET_HEAVY_TRY must be 1 or 0, not '$FLEET_HEAVY_TRY'" >&2; exit 2 ;;
+esac
 [[ ${FLEET_HEAVY_PROBE:-} == 1 ]] || (( $# )) || { echo "usage: fleet/heavy.sh COMMAND [ARGS...]" >&2; exit 2; }
 t0=$EPOCHREALTIME
 
@@ -264,6 +285,7 @@ done
 for c in "${peaks[@]}"; do (( c > est )) && est=$c; done
 (( ${#peaks[@]} )) || est=$default_mib
 for c in "${recent[@]}"; do (( c > est )) && est=$c; done
+(( est < floor )) && est=$floor
 
 # --- the pool's files ---
 
@@ -398,7 +420,8 @@ leave() { # RC: out of the line, its "queued" history line closed by a "left" on
 }
 say() { # CLASS TEXT: print TEXT when the reason's class has changed
   [[ $1 == "$said" ]] && return
-  if [[ -z $said ]]; then echo "heavy.sh: waiting for $lock: $2" >&2
+  if (( try )); then echo "heavy.sh: not run (FLEET_HEAVY_TRY=1): $2" >&2
+  elif [[ -z $said ]]; then echo "heavy.sh: waiting for $lock: $2" >&2
   else echo "heavy.sh: still waiting: $2" >&2; fi
   said=$1
   [[ ",$waited_for," == *",$1,"* ]] || waited_for="${waited_for:+$waited_for,}$1"
@@ -458,7 +481,9 @@ attempt() {
     return 0
   fi
   if (( room - out < est )); then
-    say memory "memory: this run needs ~$est MiB, room $(( room - out )) MiB ($room MiB at $name less $out MiB the other runs may still take)${dir:+; holding the slots that free until it fits or runs alone}"
+    c="memory: this run needs ~$est MiB, room $(( room - out )) MiB ($room MiB at $name less $out MiB the other runs may still take)"
+    (( try )) || c+=${dir:+"; holding the slots that free until it fits or runs alone"}
+    say memory "$c"
     return 1
   fi
   psi10 "$psidir/memory"
@@ -498,8 +523,17 @@ trap 'leave 143' TERM
 # else's admission; it keeps only the slots it took (fleet doctor warns).
 open_door() { exec {doorfd}>&-; exec {doorfd}>>"$door"; } # let the door go (closing the descriptor drops its flock)
 first_in_line
-if [[ -z $head ]] && take "$doorfd"; then
+# A try waits a poll at most for the door, held only for one admission try.
+dw=""; (( try )) && dw=$poll
+if [[ -z $head ]] && take "$doorfd" "$dw"; then
   attempt || true
+fi
+if (( try && ! mine )); then
+  if [[ -n $head ]]; then say line "a run is in line before it (pid ${head##*.})"
+  elif [[ -z $said ]]; then lockers "$door"; say door "another run is being admitted (pid ${REPLY:-unknown})"; fi
+  # Appended, never truncated: the file is the caller's.
+  [[ -n ${FLEET_HEAVY_TRY_FILE:-} ]] && { printf 'not run: %s\n' "$waited_for" >>"$FLEET_HEAVY_TRY_FILE"; } 2>/dev/null
+  leave 75
 fi
 if (( ! mine )); then
   queued=1
@@ -577,8 +611,10 @@ if (( exclusive )); then
 elif (( queued )); then
   echo "heavy.sh: running in slot $mine of $n after $waited_s s" >&2
 fi
-# A make target COMMAND runs takes no second lock.
+# A make target COMMAND runs takes no second lock, and the caller's floor and
+# try were for this admission, not for one COMMAND asks for.
 export FLEET_HEAVY_HELD=1
+unset FLEET_HEAVY_MIN_MIB FLEET_HEAVY_TRY FLEET_HEAVY_TRY_FILE
 
 # Without job control a background job's stdin is /dev/null: keep the caller's.
 # The trap is set first, so a signal before the job starts still stops it.

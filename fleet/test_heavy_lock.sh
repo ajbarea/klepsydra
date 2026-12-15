@@ -328,6 +328,62 @@ check "estimate over exit 0, 1, 124, 143 x one sample or three: only clean runs 
 check "estimate: a failed run's raise ages out after five newer runs" "$(est_after '900 3 1' '300 3 0' '300 3 0' '300 3 0' '300 3 0' '300 3 0')" "300"
 check "estimate: the window holds five clean runs" "$(est_after '800 3 0' '300 3 0' '300 3 0' '300 3 0' '300 3 0' '300 3 0')" "300"
 
+# A caller's floor (#841): FLEET_HEAVY_MIN_MIB raises the estimate, never lowers a learned higher one.
+check "floor: a target never seen is estimated at the floor, not the default" "$(FLEET_HEAVY_MIN_MIB=2000 est_after)" "2000"
+check "floor: it raises a learned lower peak" "$(FLEET_HEAVY_MIN_MIB=2000 est_after '500 3 0')" "2000"
+check "floor: a learned higher peak stays" "$(FLEET_HEAVY_MIN_MIB=2000 est_after '3000 3 0')" "3000"
+check "floor: one under the default, 0 or empty changes nothing" \
+  "$(FLEET_HEAVY_MIN_MIB=900 est_after) $(FLEET_HEAVY_MIN_MIB=0 est_after '500 3 0') $(FLEET_HEAVY_MIN_MIB='' est_after '500 3 0')" "1536 500 500"
+cells=""
+for v in abc -5 12.5 ' 9' 0x10 1234567890; do
+  out=$(FLEET_HEAVY_MIN_MIB=$v pv echo ran 2>&1); rc=$?
+  cells+="$rc/$(grep -c '^ran$' <<<"$out")/$(grep -c 'FLEET_HEAVY_MIN_MIB must be a whole number' <<<"$out") "
+done
+check "floor: a malformed one is refused, the command not run" "$cells" "2/0/1 2/0/1 2/0/1 2/0/1 2/0/1 2/0/1 "
+cells=""
+for v in yes 2 true ' 1'; do
+  out=$(FLEET_HEAVY_TRY=$v pv echo ran 2>&1); rc=$?
+  cells+="$rc/$(grep -c '^ran$' <<<"$out")/$(grep -c 'FLEET_HEAVY_TRY must be 1 or 0' <<<"$out") "
+done
+check "try: a malformed one is refused, the command not run" "$cells" "2/0/1 2/0/1 2/0/1 2/0/1 "
+
+# FLEET_HEAVY_TRY=1 (#841): one admission try, never a wait; 75 means it did not run.
+out=$(FLEET_HEAVY_TRY=1 FLEET_HEAVY_MIN_MIB=99999 pv echo tried 2>"$work/try0.err"; echo "rc=$?")
+check "try: alone, it runs even when it does not fit, as any run (exclusive)" \
+  "$out $(grep -c 'not run' "$work/try0.err") $(grep -c 'running alone in slot' "$work/try0.err")" $'tried\nrc=0 0 1'
+check "try: FLEET_HEAVY_TRY=0 is a normal run" "$(FLEET_HEAVY_TRY=0 pv echo plain 2>&1; echo "rc=$?")" $'plain\nrc=0'
+# shellcheck disable=SC2016 # expanded by the command's shell
+check "the command sees no floor, try or try file: they were for its admission" \
+  "$(FLEET_HEAVY_TRY=1 FLEET_HEAVY_MIN_MIB=5 FLEET_HEAVY_TRY_FILE="$work/x.note" pv bash -c 'echo "${FLEET_HEAVY_MIN_MIB-none} ${FLEET_HEAVY_TRY-none} ${FLEET_HEAVY_TRY_FILE-none}"' 2>/dev/null)" "none none none"
+mi 16384 12000
+# shellcheck disable=SC2016 # expanded by the command's shell
+FLEET_HEAVY_DEFAULT_MIB=9000 pv bash -c 'touch "$1"; sleep 3' _ "$work/try1.up" 2>/dev/null &
+t1=$!
+up "$work/try1.up"
+out=$(FLEET_HEAVY_TRY=1 FLEET_HEAVY_TRY_FILE="$work/try-ok.note" FLEET_HEAVY_DEFAULT_MIB=1 pv echo fits-beside 2>&1)
+check "try: one that fits beside a run starts at once, writing no refusal" "$out $([[ -e $work/try-ok.note ]] && echo note)" "fits-beside "
+s0=$EPOCHSECONDS
+printf 'kept\n' >"$work/try.note"
+out=$(FLEET_HEAVY_TRY=1 FLEET_HEAVY_TRY_FILE="$work/try.note" FLEET_HEAVY_DEFAULT_MIB=1 FLEET_HEAVY_MIN_MIB=4000 pv echo floor-refused 2>&1); rc=$?
+check "try: a floor that does not fit beside it: exit 75 at once, the command not run, saying why" \
+  "$rc $(grep -c '^floor-refused$' <<<"$out") $(grep -c '^heavy.sh: not run (FLEET_HEAVY_TRY=1): memory: this run needs ~4000 MiB' <<<"$out") $(( EPOCHSECONDS - s0 < 2 ))" "75 0 1 1"
+check "try: the refusal is appended to FLEET_HEAVY_TRY_FILE, what was there kept" "$(tr '\n' '|' <"$work/try.note")" "kept|not run: memory|"
+check "and it leaves no log line, no ticket and no waiting line" \
+  "$(grep -c 'floor-refused' "$plog") $(find "$pl.d" -name 'w.*' | wc -l) $(grep -c 'waiting for' <<<"$out")" "0 0 0"
+wait "$t1"
+FLEET_HEAVY_SLOTS=1 hold2 "$work/try2.up" &
+t2=$!
+up "$work/try2.up"
+out=$(FLEET_HEAVY_SLOTS=1 FLEET_HEAVY_TRY=1 pv echo no-slot 2>&1); rc=$?
+check "try: no free slot: exit 75, not run" "$rc $(grep -c '^no-slot$' <<<"$out") $(grep -c 'not run (FLEET_HEAVY_TRY=1): its one slot is busy' <<<"$out")" "75 0 1"
+wait "$t2"
+myns=$(readlink /proc/self/ns/pid); myns=${myns//[!0-9]/}
+printf '%s %s x\n' $((EPOCHSECONDS + 100)) "$myns" >"$pl.d/w.1000000000000005.$$"
+out=$(FLEET_HEAVY_TRY=1 pv echo behind 2>&1); rc=$?
+check "try: one in line before it: exit 75, not run, its place not taken" \
+  "$rc $(grep -c '^behind$' <<<"$out") $(grep -c 'not run (FLEET_HEAVY_TRY=1): a run is in line before it' <<<"$out") $(find "$pl.d" -name 'w.*' | wc -l)" "75 0 1 1"
+rm -f -- "$pl.d/w.1000000000000005.$$"
+
 # A bare flock on slot 1 is a member of the pool: heavy.sh runs beside it in
 # slot 2 when there is room, counting it at FLEET_HEAVY_DEFAULT_MIB.
 flock -o "$pl" sleep 2 &
@@ -457,6 +513,23 @@ out=$(FLEET_HEAVY_SLOTS=1 PT=3 pv echo door 2>&1)
 check "a held door names its holder and that it is stopped" "$(grep -c "another run is being admitted (pid $dh (stopped))" <<<"$out")" "1"
 ds=$(pgrep -P "$dh" -x sleep)
 kill -CONT "$dh"; kill "$dh" ${ds:+"$ds"} 2>/dev/null; wait "$dh" 2>/dev/null
+# A try that finds the door held (#841) waits one poll (1 s here) for it: held
+# past that, exit 75 not run, naming the holder; freed within it, it runs.
+flock -o "$pl.door" sleep 30.8 &
+dh=$!
+for _ in $(seq 50); do [[ $(slot_held "$pl.door") == held ]] && break; sleep 0.05; done
+s0=${EPOCHREALTIME//[!0-9]/}
+out=$(FLEET_HEAVY_TRY=1 pv echo door-try 2>&1); rc=$?
+ms=$(( (${EPOCHREALTIME//[!0-9]/} - s0) / 1000 ))
+check "try: a door held past one poll: exit 75 after that poll, not run, naming who holds it" \
+  "$rc $(grep -c '^door-try$' <<<"$out") $(grep -c "not run (FLEET_HEAVY_TRY=1): another run is being admitted (pid $dh)" <<<"$out") $(( ms >= 900 && ms < 3000 ))" "75 0 1 1"
+ds=$(pgrep -P "$dh" -x sleep)
+kill "$dh" ${ds:+"$ds"} 2>/dev/null; wait "$dh" 2>/dev/null
+flock -o "$pl.door" sleep 0.4 &
+dh=$!
+for _ in $(seq 50); do [[ $(slot_held "$pl.door") == held ]] && break; sleep 0.05; done
+check "try: a door freed within the poll: it runs" "$(FLEET_HEAVY_TRY=1 pv echo door-freed 2>&1)" "door-freed"
+wait "$dh" 2>/dev/null
 
 # Round 5: its ticket folder removed while it waits (a pool cleared by hand),
 # a waiter makes it again and runs once its slot frees, not waiting behind no one.
