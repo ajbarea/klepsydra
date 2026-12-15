@@ -37,6 +37,15 @@ memory, so a run that leaves less room than one more `FLEET_HEAVY_DEFAULT_MIB`
 also keeps slot 1 until it ends, and a run that does not fit even alone still
 starts but keeps every slot it took.
 
+A caller's `FLEET_HEAVY_MIN_MIB` raises the estimate to at least its need,
+never lowers it, so an unlearned target is not admitted under it.
+`FLEET_HEAVY_TRY=1` makes one try: a run that cannot start now exits 75 unrun
+and appends why to `FLEET_HEAVY_TRY_FILE` if set, so 75 is a refusal only when
+that file has content. A malformed value of either exits 2; heavy.sh unsets all
+three before COMMAND. `make shellcheck`'s runner takes a slot per file class
+this way: the full check as a try at its need, else the check without dataflow
+at its floor.
+
 ## The line
 
 Waiters hold tickets in `/tmp/fleet-heavy.lock.d` and start in the order they
@@ -75,8 +84,9 @@ server) escapes the measure. Past 2000 lines the log moves to `heavy-runs.tsv.1`
 On stderr: `heavy.sh: waiting for LOCK: REASON` when it must wait, then
 `heavy.sh: still waiting: REASON` when the reason changes; `heavy.sh: running
 in slot K of N after W s` after any wait in line; `heavy.sh: running alone in
-slot K of N after W s: ...` whenever it runs exclusive, waited or not. Other `heavy.sh:` lines are refusals or errors
-(exit 2). techne's `quality/run.py` reads these lines.
+slot K of N after W s: ...` whenever it runs exclusive, waited or not;
+`heavy.sh: not run (FLEET_HEAVY_TRY=1): REASON` when a try is refused (exit 75).
+Other `heavy.sh:` lines are refusals or errors (exit 2). techne's `quality/run.py` reads these lines.
 
 ## What it keeps from the single lock
 
@@ -103,3 +113,5 @@ slot K of N after W s: ...` whenever it runs exclusive, waited or not. Other `he
 | `FLEET_HEAVY_POLL_S`, `FLEET_HEAVY_SAMPLE_S` | 2, 2 | seconds between admission tries, and between memory samples |
 | `FLEET_HEAVY_CPUS` | | the CPUs to size from, in place of the affinity mask |
 | `FLEET_HEAVY_PROBE=1` | | print the sizing and exit |
+| `FLEET_HEAVY_MIN_MIB` | | floor of the estimate, never lowering it |
+| `FLEET_HEAVY_TRY`, `FLEET_HEAVY_TRY_FILE` | 0, | 1: start now or exit 75 unrun; where a refusal appends why |

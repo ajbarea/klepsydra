@@ -220,8 +220,8 @@ check "FLEET_SHELLCHECK_ALL=1 takes the full check's slot, waiting for it rather
   "$(head -1 <<<"$out") $(grep -c 'not run' <<<"$out")" "checked (est 9500): -x -- $big 0"
 # A target the log has not learned is admitted at its mode's need, not the pool's default (1 MiB here).
 out=$(run "${pe[@]}" FLEET_HEAVY_LOG="$work/runs-new1.tsv" FLEET_MEMINFO="$work/meminfo-low" -- -x "$small")
-check "an unlearned reduced run of the small files is admitted at their need, which covers both modes" \
-  "$(grep '^checked' <<<"$out")" "checked (est 2850): $R -x -- $small"
+check "an unlearned reduced run of the small files is admitted at the reduced floor, not their full need" \
+  "$(grep '^checked' <<<"$out")" "checked (est 385): $R -x -- $small"
 out=$(run "${pe[@]}" FLEET_HEAVY_LOG="$work/runs-new2.tsv" FLEET_SHELLCHECK_ALL=1 -- -x "$small" "$big")
 check "FLEET_SHELLCHECK_ALL=1 on unlearned targets: each class is admitted at its full need" \
   "$(grep '^checked' <<<"$out" | tr '\n' '|')" "checked (est 2850): -x -- $small|checked (est 8800): -x -- $big|"
@@ -240,6 +240,15 @@ out=$(run "${pe[@]}" FLEET_HEAVY_LOG="$log" FLEET_HEAVY_TRY=1 FLEET_MEMINFO="$wo
 wait "$holder"
 check "an exported FLEET_HEAVY_TRY=1 still gets a reduced check, waited for, not refused" \
   "$(grep -c "^checked (est [0-9]*): $R -x -- " <<<"$out") $(grep -c 'not run' <<<"$out") $(tail -1 <<<"$out")" "1 0 rc=0"
+# Nor does it reach the full check FLEET_SHELLCHECK_ALL=1 asks for: that waits for the busy slot too.
+# shellcheck disable=SC2016 # expanded by the command's shell
+env "${pool[@]}" bash "$here/../fleet/heavy.sh" bash -c 'touch "$1"; sleep 3' _ "$work/holder3.up" 2>/dev/null &
+holder=$!
+for _ in $(seq 100); do [[ -e $work/holder3.up ]] && break; sleep 0.05; done
+out=$(run "${pe[@]}" FLEET_HEAVY_LOG="$log" FLEET_HEAVY_TRY=1 FLEET_SHELLCHECK_ALL=1 -- -x "$big")
+wait "$holder"
+check "an exported FLEET_HEAVY_TRY=1 with FLEET_SHELLCHECK_ALL=1 still gets the full check, waited for, not refused" \
+  "$(grep -c "^checked (est [0-9]*): -x -- " <<<"$out") $(grep -c 'not run' <<<"$out") $(tail -1 <<<"$out")" "1 0 rc=0"
 
 # An interrupt (Ctrl-C: INT to the runner's process group) mid-class stops the
 # runner once that run stops: the big files' run never starts. The stub marks
@@ -248,16 +257,54 @@ check "an exported FLEET_HEAVY_TRY=1 still gets a reduced check, waited for, not
 printf '%s\n' '#!/usr/bin/env bash' 'for a; do [[ $a == *big.sh ]] && { : >"$MARK.big"; exit 0; }; done' \
   ': >"$MARK.small"' 'exec sleep 20' >"$work/slow-shellcheck"
 chmod +x "$work/slow-shellcheck"
-mark=$work/int
-setsid env --default-signal=INT "${pool[@]}" SHELLCHECK_BIN="$work/slow-shellcheck" MARK="$mark" FLEET_PROC="$work/proc" \
-  FLEET_CGROUP_ROOT="$open" FLEET_MEMINFO="$work/meminfo-roomy" bash "$runner" -x "$small" "$big" >"$work/int.out" 2>&1 &
-pg=$!
-for _ in $(seq 200); do [[ -e $mark.small ]] && break; sleep 0.05; done
-[[ -e $mark.small && $pg =~ ^[1-9][0-9]*$ ]] && kill -INT -- "-$pg"
-for _ in $(seq 200); do kill -0 "$pg" 2>/dev/null || break; sleep 0.05; done
-wait "$pg"; irc=$?
+started() { # MARK RC: which classes started, and the runner's exit status
+  echo "$([[ -e $1.small ]] && echo small-started) $([[ -e $1.big ]] && echo big-started) rc=$2"
+}
+interrupted() { # MARK [VAR=VALUE...] [-- FILE...]: INT to the runner's group once the small files' run starts
+  local mark=$1 pg; shift
+  local -a env=() files=("$small" "$big")
+  while (( $# )) && [[ $1 != -- ]]; do env+=("$1"); shift; done
+  (( $# )) && { shift; files=("$@"); }
+  setsid env --default-signal=INT "${pool[@]}" SHELLCHECK_BIN="$work/slow-shellcheck" MARK="$mark" FLEET_PROC="$work/proc" \
+    FLEET_CGROUP_ROOT="$open" FLEET_MEMINFO="$work/meminfo-roomy" "${env[@]}" bash "$runner" -x "${files[@]}" >"$mark.out" 2>&1 &
+  pg=$!
+  for _ in $(seq 200); do [[ -e $mark.small ]] && break; sleep 0.05; done
+  [[ -e $mark.small && $pg =~ ^[1-9][0-9]*$ ]] && kill -INT -- "-$pg"
+  for _ in $(seq 200); do kill -0 "$pg" 2>/dev/null || break; sleep 0.05; done
+  wait "$pg"
+  started "$mark" $?
+}
 check "an interrupt mid-class ends the runner with 130, and the next class never starts" \
-  "$([[ -e $mark.small ]] && echo small-started) $([[ -e $mark.big ]] && echo big-started) rc=$irc" "small-started  rc=130"
+  "$(interrupted "$work/int")" "small-started  rc=130"
+check "so does one under a held slot, where each class runs here, not in the pool" \
+  "$(interrupted "$work/int-held" FLEET_HEAVY_HELD=1)" "small-started  rc=130"
+check "an interrupted last run exits 130 too, not with its own status" \
+  "$(interrupted "$work/int-last" -- "$small")" "small-started  rc=130"
+# An interrupt between runs, while the big files' room is read, still stops them
+# before they start. The room is read from a FIFO, so the test knows the runner is
+# there: opening it to write returns only once that read has it open.
+# shellcheck disable=SC2016 # the stub's own variables
+printf '%s\n' '#!/usr/bin/env bash' 'for a; do [[ $a == *big.sh ]] && { : >"$MARK.big"; exit 0; }; done' \
+  ': >"$MARK.small"' >"$work/mark-shellcheck"
+chmod +x "$work/mark-shellcheck"
+mkfifo "$work/meminfo.fifo"
+between() { # MARK group|runner [ROOM_FILE]: INT to the runner's group, or to it alone, while the big files' room is read
+  local mark=$1 pg t; shift
+  setsid env --default-signal=INT "${pool[@]}" SHELLCHECK_BIN="$work/mark-shellcheck" MARK="$mark" FLEET_PROC="$work/proc" \
+    FLEET_CGROUP_ROOT="$open" FLEET_MEMINFO="$work/meminfo.fifo" bash "$runner" -x "$small" "$big" >"$mark.out" 2>&1 &
+  pg=$! t=$!
+  [[ $1 == group ]] && t=-$pg
+  # shellcheck disable=SC2016 # expanded by the helper's shell
+  timeout 20 bash -c 'cat -- "$1" >"$2"' _ "$work/meminfo-roomy" "$work/meminfo.fifo" # the small files' room
+  # shellcheck disable=SC2016 # expanded by the helper's shell
+  timeout 20 bash -c 'exec 3>"$1"; kill -INT -- "$2"; [[ -z $3 ]] || cat -- "$3" >&3' _ "$work/meminfo.fifo" "$t" "${2:-}"
+  wait "$pg"
+  started "$mark" $?
+}
+check "an interrupt to the group as the next class reads its room: that read fails, and its reduced run never starts" \
+  "$(between "$work/btw-group" group)" "small-started  rc=130"
+check "an interrupt to the runner alone as the next class reads its room: that read ends, and its full try never starts" \
+  "$(between "$work/btw-runner" runner "$work/meminfo-roomy")" "small-started  rc=130"
 
 # A caller holding a slot (FLEET_HEAVY_HELD=1: fleet heavy, a pool run, CI): no slot
 # taken, so none refused or waited for; reduced, since its slot was not sized for the full check.
