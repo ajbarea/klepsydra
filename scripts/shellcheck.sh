@@ -2,16 +2,21 @@
 # scripts/shellcheck.sh [OPTION...] FILE...: `make shellcheck`'s runner (#503).
 # ShellCheck's dataflow analysis of the big files peaks near 8 GB, past the room a
 # worker has on WSL, where earlyoom (exit 143) or the kernel (137) kills it. Without that
-# analysis the same file takes about 240 MB and a few seconds. Files over
-# FLEET_SHELLCHECK_BIG_LINES run together and need FLEET_SHELLCHECK_NEED_MIB for the
-# full check; the rest run together and need FLEET_SHELLCHECK_SMALL_NEED_MIB.
+# analysis they take about 350 MiB and seconds. Files over FLEET_SHELLCHECK_BIG_LINES
+# run together and need FLEET_SHELLCHECK_NEED_MIB for the full check and
+# FLEET_SHELLCHECK_REDUCED_NEED_MIB without it; the rest run together and need
+# FLEET_SHELLCHECK_SMALL_NEED_MIB in either mode.
 # Each of the two runs takes its own slot of the fleet's heavy pool (fleet/heavy.sh,
-# #841), so the pool sizes it by the mode it runs in: the full check is tried with its
-# need as the estimate's floor (FLEET_HEAVY_MIN_MIB) and starts only if the pool
-# admits it now (FLEET_HEAVY_TRY=1); a need over the least room in this process's
-# cgroups and MemAvailable (or room that cannot be read), or a pool with no room for
-# it, runs it without dataflow (--extended-analysis=false) in a slot of its own. The
-# two modes are separate targets in the pool's log, so each learns its own peak.
+# #841), so the pool sizes it by the mode it runs in, that mode's need the floor of
+# its estimate (FLEET_HEAVY_MIN_MIB), so a first run is not admitted under its peak.
+# The full check starts only if the pool admits it now (FLEET_HEAVY_TRY=1); a need
+# over the least room in this process's cgroups and MemAvailable (or room that cannot
+# be read), or a pool that refuses it (its reason in FLEET_HEAVY_TRY_FILE, so a
+# checker's own exit 75 is not taken for one), runs it without dataflow
+# (--extended-analysis=false) in a slot of its own. The two modes are separate
+# targets in the pool's log, so each learns its own peak. An interrupt (INT, TERM,
+# HUP) ends it once the run in progress stops: no later run starts, and it exits
+# 128 plus the signal's number.
 # A note says when a run is reduced: every check but the dataflow ones (SC2030,
 # SC2031 and the like) still runs, and CI runs them all. SC2086 is left out of those
 # runs too: it reads values through dataflow (ShellCheck 0.9.0 changelog), and without
@@ -28,8 +33,13 @@ set -uo pipefail
 read -r -a sc <<<"${SHELLCHECK_BIN:-uvx --from shellcheck-py shellcheck}"
 # The big files peaked at 8004 MiB in full (earlyoom's kill log, 12-14): that and a tenth.
 need_mib=${FLEET_SHELLCHECK_NEED_MIB:-8800}
-# The rest of the tree (57 files, 11-24) peaked at 1456 MiB in full: that and a tenth.
-small_need_mib=${FLEET_SHELLCHECK_SMALL_NEED_MIB:-1600}
+# Without dataflow they peaked at 348 MiB (heavy-runs.tsv, 12-15): that and a tenth.
+# An unlearned target is estimated at the pool's default (1536 MiB) when that is more.
+reduced_need_mib=${FLEET_SHELLCHECK_REDUCED_NEED_MIB:-385}
+# The rest of the tree peaked at 2588 MiB in full (heavy-runs.tsv, 12-15), and at
+# 2712 MiB without dataflow when the big files ran with it (12-14): it needs about
+# as much in either mode, so 2588 and a tenth serves both.
+small_need_mib=${FLEET_SHELLCHECK_SMALL_NEED_MIB:-2850}
 big_lines=${FLEET_SHELLCHECK_BIG_LINES:-3000}
 
 # Whether a short-option group (-x, -s, -xs) takes its value from the next word:
@@ -152,8 +162,8 @@ run_sc() { # [FLAGS_AND_FILES...]
 
 # A slot held by the caller: run here, in full only when CI or FLEET_SHELLCHECK_ALL=1
 # asks. FLEET_SHELLCHECK_WHY carries pooled's reason for a reduced run.
-check() { # NEED FILE...
-  local need=$1 what; shift
+check() { # NEED REDUCED_NEED FILE...
+  local need=$1 what; shift 2
   what=$*; (( $# > 3 )) && what="$# files"
   if (( full )); then
     run_sc "${opts[@]}" -- "$@"
@@ -165,33 +175,60 @@ check() { # NEED FILE...
   run_sc --extended-analysis=false --exclude=SC2086 "${opts[@]}" -- "$@"
 }
 
+# An interrupt ends the runner once the run in progress stops: heavy.sh catches it
+# too and exits like any command, so bash would otherwise go on to the next run.
+sig=0 tf=""
+trap 'sig=129' HUP
+trap 'sig=130' INT
+trap 'sig=143' TERM
+trap '[[ -n $tf ]] && rm -f -- "$tf"' EXIT
+stop_if_signalled() { (( sig )) && exit "$sig"; return 0; }
+
 # No slot held: this script again, in a slot of the pool, for one run. The full
 # check's command carries FLEET_SHELLCHECK_ALL=1 in its words, so the pool's log
-# keys the two modes apart.
-pooled() { # NEED FILE...
-  local need=$1 room rc why; shift
+# keys the two modes apart. FLEET_HEAVY_TRY is passed every time, so a caller's
+# exported one does not turn the reduced run into a try.
+pooled() { # NEED REDUCED_NEED FILE...
+  local need=$1 reduced=$2 room rc why refused; shift 2
   local -a cmd=(bash "${BASH_SOURCE[0]}" "${opts[@]}" -- "$@")
   if (( full )); then
-    FLEET_HEAVY_MIN_MIB=$need bash "$heavy" env FLEET_SHELLCHECK_ALL=1 "${cmd[@]}"
-    return
+    FLEET_HEAVY_MIN_MIB=$need FLEET_HEAVY_TRY=0 bash "$heavy" env FLEET_SHELLCHECK_ALL=1 "${cmd[@]}"
+    rc=$?
+    stop_if_signalled
+    return "$rc"
   fi
   room=$(room_mib)
   if [[ $room =~ ^[0-9]+$ ]] && (( room >= need )); then
-    FLEET_HEAVY_MIN_MIB=$need FLEET_HEAVY_TRY=1 bash "$heavy" env FLEET_SHELLCHECK_ALL=1 "${cmd[@]}"
+    tf=$(mktemp "${TMPDIR:-/tmp}/shellcheck-try.XXXXXX" 2>/dev/null) || tf=""
+    FLEET_HEAVY_MIN_MIB=$need FLEET_HEAVY_TRY=1 FLEET_HEAVY_TRY_FILE=$tf bash "$heavy" env FLEET_SHELLCHECK_ALL=1 "${cmd[@]}"
     rc=$?
-    (( rc == 75 )) || return "$rc" # 75: the pool could not start it now, and did not run it
+    stop_if_signalled
+    # 75 with the pool's reason in the file: not run. Without a file, 75 alone says so.
+    refused=0
+    (( rc == 75 )) && { [[ -z $tf || -s $tf ]]; } && refused=1
+    [[ -n $tf ]] && rm -f -- "$tf"
+    tf=""
+    (( refused )) || return "$rc"
     why="the heavy pool has no room now for the $need MiB it needs beside its other runs"
   elif [[ $room =~ ^[0-9]+$ ]]; then
     why="$room MiB of room, under the $need MiB it needs"
   else
     why="room unknown, under the $need MiB it needs"
   fi
-  FLEET_SHELLCHECK_WHY=$why bash "$heavy" "${cmd[@]}"
+  FLEET_HEAVY_MIN_MIB=$reduced FLEET_HEAVY_TRY=0 FLEET_SHELLCHECK_WHY=$why bash "$heavy" "${cmd[@]}"
+  rc=$?
+  stop_if_signalled
+  return "$rc"
 }
 
 rc=0
 (( ${#small[@]} + ${#big[@]} )) || { "${sc[@]}" "${opts[@]}"; exit; } # no file: the checker reports its own usage error
-each() { if (( held )); then check "$@"; else pooled "$@"; fi; } # NEED FILE...
-(( ${#small[@]} )) && { each "$small_need_mib" "${small[@]}" || rc=$?; }
-(( ${#big[@]} )) && { each "$need_mib" "${big[@]}" || rc=$?; }
+each() { # NEED REDUCED_NEED FILE...
+  local r=0
+  if (( held )); then check "$@" || r=$?; else pooled "$@" || r=$?; fi
+  stop_if_signalled
+  return "$r"
+}
+(( ${#small[@]} )) && { each "$small_need_mib" "$small_need_mib" "${small[@]}" || rc=$?; }
+(( ${#big[@]} )) && { each "$need_mib" "$reduced_need_mib" "${big[@]}" || rc=$?; }
 exit "$rc"

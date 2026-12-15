@@ -5,7 +5,8 @@
 set -uo pipefail
 # The cases set what they need; a caller's slot or pool settings must not reach them.
 unset CI GITHUB_ACTIONS FLEET_SHELLCHECK_ALL FLEET_SHELLCHECK_WHY FLEET_HEAVY_HELD FLEET_HEAVY_MIN_MIB FLEET_HEAVY_TRY \
-  FLEET_HEAVY_SLOTS FLEET_HEAVY_DEFAULT_MIB FLEET_HEAVY_TIMEOUT
+  FLEET_HEAVY_TRY_FILE FLEET_HEAVY_SLOTS FLEET_HEAVY_DEFAULT_MIB FLEET_HEAVY_TIMEOUT \
+  FLEET_SHELLCHECK_NEED_MIB FLEET_SHELLCHECK_REDUCED_NEED_MIB FLEET_SHELLCHECK_SMALL_NEED_MIB FLEET_SHELLCHECK_BIG_LINES
 
 here=$(cd "$(dirname "$0")" && pwd)
 runner="$here/shellcheck.sh"
@@ -200,8 +201,8 @@ for _ in $(seq 100); do [[ -e $work/holder.up ]] && break; sleep 0.05; done
 out=$(run "${pe[@]}" FLEET_HEAVY_LOG="$log" FLEET_HEAVY_SLOTS=3 -- -x "$big")
 check "a pool with no room for it beside a run: the full check is not run, and says why" \
   "$(grep -c "^checked (est [0-9]*): -x -- " <<<"$out") $(grep -c '^heavy.sh: not run (FLEET_HEAVY_TRY=1): memory: this run needs ~8800 MiB' <<<"$out")" "0 1"
-check "the check runs without dataflow in a slot of its own, with the note, and the checker's exit status" \
-  "$(grep -c "^checked (est 1): $R -x -- .*big.sh\$" <<<"$out") $(grep -c '^note: .*big.sh checked without dataflow analysis or SC2086: the heavy pool has no room now for the 8800 MiB it needs beside its other runs; CI runs the full check (FLEET_SHELLCHECK_ALL=1 runs it here)$' <<<"$out") $(tail -1 <<<"$out")" "1 1 rc=0"
+check "the check runs without dataflow in a slot of its own, at its reduced floor (unlearned), with the note, and the checker's exit status" \
+  "$(grep -c "^checked (est 385): $R -x -- .*big.sh\$" <<<"$out") $(grep -c '^note: .*big.sh checked without dataflow analysis or SC2086: the heavy pool has no room now for the 8800 MiB it needs beside its other runs; CI runs the full check (FLEET_SHELLCHECK_ALL=1 runs it here)$' <<<"$out") $(tail -1 <<<"$out")" "1 1 rc=0"
 wait "$holder"
 check "the two modes are two targets in the pool's log, the refused try none" \
   "$(awk -F'\t' '$9 ~ /big[.]sh$/ { print $9 }' "$log" | sort -u | wc -l) $(wc -l <"$log")" "2 2"
@@ -217,6 +218,46 @@ check "room under the need runs it reduced without a try, the note naming the ro
 out=$(run "${pe[@]}" FLEET_HEAVY_LOG="$log" FLEET_SHELLCHECK_ALL=1 FLEET_MEMINFO="$work/meminfo-low" -- -x "$big")
 check "FLEET_SHELLCHECK_ALL=1 takes the full check's slot, waiting for it rather than trying" \
   "$(head -1 <<<"$out") $(grep -c 'not run' <<<"$out")" "checked (est 9500): -x -- $big 0"
+# A target the log has not learned is admitted at its mode's need, not the pool's default (1 MiB here).
+out=$(run "${pe[@]}" FLEET_HEAVY_LOG="$work/runs-new1.tsv" FLEET_MEMINFO="$work/meminfo-low" -- -x "$small")
+check "an unlearned reduced run of the small files is admitted at their need, which covers both modes" \
+  "$(grep '^checked' <<<"$out")" "checked (est 2850): $R -x -- $small"
+out=$(run "${pe[@]}" FLEET_HEAVY_LOG="$work/runs-new2.tsv" FLEET_SHELLCHECK_ALL=1 -- -x "$small" "$big")
+check "FLEET_SHELLCHECK_ALL=1 on unlearned targets: each class is admitted at its full need" \
+  "$(grep '^checked' <<<"$out" | tr '\n' '|')" "checked (est 2850): -x -- $small|checked (est 8800): -x -- $big|"
+# A checker that itself exits 75 is not a refusal: the pool's reason file stays empty.
+printf '%s\n' '#!/usr/bin/env bash' 'printf "checked:"; printf " %s" "$@"; echo' 'exit 75' >"$work/ex75-shellcheck"
+chmod +x "$work/ex75-shellcheck"
+check "a checker's own exit 75 is its status, with no reduced rerun and no note" \
+  "$(run SHELLCHECK_BIN="$work/ex75-shellcheck" FLEET_CGROUP_ROOT="$open" -- -x "$big")" "checked: -x -- $big
+rc=75"
+# An exported FLEET_HEAVY_TRY=1 does not reach the reduced run: it waits for the busy slot, then runs.
+# shellcheck disable=SC2016 # expanded by the command's shell
+env "${pool[@]}" bash "$here/../fleet/heavy.sh" bash -c 'touch "$1"; sleep 3' _ "$work/holder2.up" 2>/dev/null &
+holder=$!
+for _ in $(seq 100); do [[ -e $work/holder2.up ]] && break; sleep 0.05; done
+out=$(run "${pe[@]}" FLEET_HEAVY_LOG="$log" FLEET_HEAVY_TRY=1 FLEET_MEMINFO="$work/meminfo-low" -- -x "$big")
+wait "$holder"
+check "an exported FLEET_HEAVY_TRY=1 still gets a reduced check, waited for, not refused" \
+  "$(grep -c "^checked (est [0-9]*): $R -x -- " <<<"$out") $(grep -c 'not run' <<<"$out") $(tail -1 <<<"$out")" "1 0 rc=0"
+
+# An interrupt (Ctrl-C: INT to the runner's process group) mid-class stops the
+# runner once that run stops: the big files' run never starts. The stub marks
+# which class started; INT is reset to default, as a terminal's foreground job has it.
+# shellcheck disable=SC2016 # the stub's own variables
+printf '%s\n' '#!/usr/bin/env bash' 'for a; do [[ $a == *big.sh ]] && { : >"$MARK.big"; exit 0; }; done' \
+  ': >"$MARK.small"' 'exec sleep 20' >"$work/slow-shellcheck"
+chmod +x "$work/slow-shellcheck"
+mark=$work/int
+setsid env --default-signal=INT "${pool[@]}" SHELLCHECK_BIN="$work/slow-shellcheck" MARK="$mark" FLEET_PROC="$work/proc" \
+  FLEET_CGROUP_ROOT="$open" FLEET_MEMINFO="$work/meminfo-roomy" bash "$runner" -x "$small" "$big" >"$work/int.out" 2>&1 &
+pg=$!
+for _ in $(seq 200); do [[ -e $mark.small ]] && break; sleep 0.05; done
+[[ -e $mark.small && $pg =~ ^[1-9][0-9]*$ ]] && kill -INT -- "-$pg"
+for _ in $(seq 200); do kill -0 "$pg" 2>/dev/null || break; sleep 0.05; done
+wait "$pg"; irc=$?
+check "an interrupt mid-class ends the runner with 130, and the next class never starts" \
+  "$([[ -e $mark.small ]] && echo small-started) $([[ -e $mark.big ]] && echo big-started) rc=$irc" "small-started  rc=130"
 
 # A caller holding a slot (FLEET_HEAVY_HELD=1: fleet heavy, a pool run, CI): no slot
 # taken, so none refused or waited for; reduced, since its slot was not sized for the full check.

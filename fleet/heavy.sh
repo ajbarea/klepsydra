@@ -20,9 +20,12 @@
 # run among its last five may raise it, never lower it. FLEET_HEAVY_MIN_MIB, a
 # whole number, raises the estimate to at least that (the caller's own need,
 # which also covers a target the log has not learned); a higher learned one stays.
-# FLEET_HEAVY_TRY=1 makes one admission try and never waits: a run that cannot
-# start now (one in line before it, no free slot, no room) exits 75 without
-# running COMMAND. A malformed value of either is refused (exit 2).
+# FLEET_HEAVY_TRY=1 makes one admission try and never waits past one poll for
+# the door: a run that cannot start now (one in line before it, the door still
+# held, no free slot, no room) exits 75 without running COMMAND, and appends
+# why to FLEET_HEAVY_TRY_FILE when that is set, so a caller tells the refusal
+# from COMMAND's own exit 75. A malformed value of either is refused (exit 2).
+# COMMAND sees none of the three: they were for this admission.
 #
 # The line. Waiters queue in arrival order by tickets in LOCK.d (live until
 # the expiry each rewrites every poll), and only the first in line takes slots,
@@ -528,6 +531,8 @@ fi
 if (( try && ! mine )); then
   if [[ -n $head ]]; then say line "a run is in line before it (pid ${head##*.})"
   elif [[ -z $said ]]; then lockers "$door"; say door "another run is being admitted (pid ${REPLY:-unknown})"; fi
+  # Appended, never truncated: the file is the caller's.
+  [[ -n ${FLEET_HEAVY_TRY_FILE:-} ]] && { printf 'not run: %s\n' "$waited_for" >>"$FLEET_HEAVY_TRY_FILE"; } 2>/dev/null
   leave 75
 fi
 if (( ! mine )); then
@@ -606,8 +611,10 @@ if (( exclusive )); then
 elif (( queued )); then
   echo "heavy.sh: running in slot $mine of $n after $waited_s s" >&2
 fi
-# A make target COMMAND runs takes no second lock.
+# A make target COMMAND runs takes no second lock, and the caller's floor and
+# try were for this admission, not for one COMMAND asks for.
 export FLEET_HEAVY_HELD=1
+unset FLEET_HEAVY_MIN_MIB FLEET_HEAVY_TRY FLEET_HEAVY_TRY_FILE
 
 # Without job control a background job's stdin is /dev/null: keep the caller's.
 # The trap is set first, so a signal before the job starts still stops it.

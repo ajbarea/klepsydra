@@ -352,17 +352,22 @@ out=$(FLEET_HEAVY_TRY=1 FLEET_HEAVY_MIN_MIB=99999 pv echo tried 2>"$work/try0.er
 check "try: alone, it runs even when it does not fit, as any run (exclusive)" \
   "$out $(grep -c 'not run' "$work/try0.err") $(grep -c 'running alone in slot' "$work/try0.err")" $'tried\nrc=0 0 1'
 check "try: FLEET_HEAVY_TRY=0 is a normal run" "$(FLEET_HEAVY_TRY=0 pv echo plain 2>&1; echo "rc=$?")" $'plain\nrc=0'
+# shellcheck disable=SC2016 # expanded by the command's shell
+check "the command sees no floor, try or try file: they were for its admission" \
+  "$(FLEET_HEAVY_TRY=1 FLEET_HEAVY_MIN_MIB=5 FLEET_HEAVY_TRY_FILE="$work/x.note" pv bash -c 'echo "${FLEET_HEAVY_MIN_MIB-none} ${FLEET_HEAVY_TRY-none} ${FLEET_HEAVY_TRY_FILE-none}"' 2>/dev/null)" "none none none"
 mi 16384 12000
 # shellcheck disable=SC2016 # expanded by the command's shell
 FLEET_HEAVY_DEFAULT_MIB=9000 pv bash -c 'touch "$1"; sleep 3' _ "$work/try1.up" 2>/dev/null &
 t1=$!
 up "$work/try1.up"
-out=$(FLEET_HEAVY_TRY=1 FLEET_HEAVY_DEFAULT_MIB=1 pv echo fits-beside 2>&1)
-check "try: one that fits beside a run starts at once" "$out" "fits-beside"
+out=$(FLEET_HEAVY_TRY=1 FLEET_HEAVY_TRY_FILE="$work/try-ok.note" FLEET_HEAVY_DEFAULT_MIB=1 pv echo fits-beside 2>&1)
+check "try: one that fits beside a run starts at once, writing no refusal" "$out $([[ -e $work/try-ok.note ]] && echo note)" "fits-beside "
 s0=$EPOCHSECONDS
-out=$(FLEET_HEAVY_TRY=1 FLEET_HEAVY_DEFAULT_MIB=1 FLEET_HEAVY_MIN_MIB=4000 pv echo floor-refused 2>&1); rc=$?
+printf 'kept\n' >"$work/try.note"
+out=$(FLEET_HEAVY_TRY=1 FLEET_HEAVY_TRY_FILE="$work/try.note" FLEET_HEAVY_DEFAULT_MIB=1 FLEET_HEAVY_MIN_MIB=4000 pv echo floor-refused 2>&1); rc=$?
 check "try: a floor that does not fit beside it: exit 75 at once, the command not run, saying why" \
   "$rc $(grep -c '^floor-refused$' <<<"$out") $(grep -c '^heavy.sh: not run (FLEET_HEAVY_TRY=1): memory: this run needs ~4000 MiB' <<<"$out") $(( EPOCHSECONDS - s0 < 2 ))" "75 0 1 1"
+check "try: the refusal is appended to FLEET_HEAVY_TRY_FILE, what was there kept" "$(tr '\n' '|' <"$work/try.note")" "kept|not run: memory|"
 check "and it leaves no log line, no ticket and no waiting line" \
   "$(grep -c 'floor-refused' "$plog") $(find "$pl.d" -name 'w.*' | wc -l) $(grep -c 'waiting for' <<<"$out")" "0 0 0"
 wait "$t1"
@@ -508,6 +513,23 @@ out=$(FLEET_HEAVY_SLOTS=1 PT=3 pv echo door 2>&1)
 check "a held door names its holder and that it is stopped" "$(grep -c "another run is being admitted (pid $dh (stopped))" <<<"$out")" "1"
 ds=$(pgrep -P "$dh" -x sleep)
 kill -CONT "$dh"; kill "$dh" ${ds:+"$ds"} 2>/dev/null; wait "$dh" 2>/dev/null
+# A try that finds the door held (#841) waits one poll (1 s here) for it: held
+# past that, exit 75 not run, naming the holder; freed within it, it runs.
+flock -o "$pl.door" sleep 30.8 &
+dh=$!
+for _ in $(seq 50); do [[ $(slot_held "$pl.door") == held ]] && break; sleep 0.05; done
+s0=${EPOCHREALTIME//[!0-9]/}
+out=$(FLEET_HEAVY_TRY=1 pv echo door-try 2>&1); rc=$?
+ms=$(( (${EPOCHREALTIME//[!0-9]/} - s0) / 1000 ))
+check "try: a door held past one poll: exit 75 after that poll, not run, naming who holds it" \
+  "$rc $(grep -c '^door-try$' <<<"$out") $(grep -c "not run (FLEET_HEAVY_TRY=1): another run is being admitted (pid $dh)" <<<"$out") $(( ms >= 900 && ms < 3000 ))" "75 0 1 1"
+ds=$(pgrep -P "$dh" -x sleep)
+kill "$dh" ${ds:+"$ds"} 2>/dev/null; wait "$dh" 2>/dev/null
+flock -o "$pl.door" sleep 0.4 &
+dh=$!
+for _ in $(seq 50); do [[ $(slot_held "$pl.door") == held ]] && break; sleep 0.05; done
+check "try: a door freed within the poll: it runs" "$(FLEET_HEAVY_TRY=1 pv echo door-freed 2>&1)" "door-freed"
+wait "$dh" 2>/dev/null
 
 # Round 5: its ticket folder removed while it waits (a pool cleared by hand),
 # a waiter makes it again and runs once its slot frees, not waiting behind no one.
