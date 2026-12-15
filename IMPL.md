@@ -8,7 +8,11 @@
   recover); await_turn marks only a known folder; mark keyed by readlink -m; deleted credentials
   stay expired, only a newer file renews; FLEET_PROMPT_RE adds worker reports, delegate notes and
   the crons-unread note; room_elsewhere, fresh-now, doctor read identity with account_id_of.
-- Next: a fresh review round on the fix commit, then PR (closes #836).
+- Review r2 fixes: one rule for launch.sh and deliver (login_answered: the transcript's first
+  answer past where it stood before the prompt, prompt_answer; else the screen less the prompt's
+  own echo, echo_of); FLEET_PROMPT_RE anchors keepalive's full shape and a report only from a
+  worker the fleet knows (fleet_prompt_re); fresh()/heph_move_body's log-only branches folded in.
+- Next: a fresh review round on the r2 commit, then PR (closes #836).
 - Verify: `make test-fleet` (launch, resume, recover, accounts shards hold the #836 checks),
   `make test-accounts`, `make test-keepalive`.
 

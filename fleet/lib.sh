@@ -382,9 +382,23 @@ LOGIN_RE='Login expired|[Pp]lease run /login|· [Rr]un /login'
 # the prompt's start (grep -E and jq both read it): the continue message, a
 # fresh brief or note, the rotation's asks, fleet schedule and the crons it
 # could not take, keepalive's nudges, the watch loop, the context budget's and
-# the move back's asks, a worker's report (done.sh, fleet inbox) and fleet
-# delegate's notes. A free-form `fleet send` has no mark and is not here.
-FLEET_PROMPT_RE='^(Fresh start:|The usage limit has reset\.|Rotation \(klepsydra#[0-9]+\)|\[fleet schedule: |keepalive( \(again|: )|fleet-watch: |fleet schedule could not take |The last face.s session crons record |Your context is past the fleet.s budget|Your preferred account, |Urgent: Heph.s account|The move back to |[%A-Za-z0-9._-]+ finished(: | \(see )|\[fleet delegate\] )'
+# the move back's asks, and fleet delegate's notes. A worker's report is
+# fleet_prompt_re's. A free-form `fleet send` has no mark and is not here.
+FLEET_PROMPT_RE='^(Fresh start:|The usage limit has reset\.|Rotation \(klepsydra#[0-9]+\)|\[fleet schedule: |keepalive( \(again, [0-9]+ min unanswered\))?: [0-9]+ items open, room on |fleet-watch: |fleet schedule could not take |The last face.s session crons record |Your context is past the fleet.s budget|Your preferred account, |Urgent: Heph.s account|The move back to |\[fleet delegate\] )'
+# FLEET_PROMPT_RE and a worker's report (done.sh's "NAME finished: REPORT",
+# fleet inbox's "NAME finished (see FILE)") from a NAME the fleet knows
+# (panes.tsv, finished.tsv, done-reports.tsv): AJ's "CI finished: ..." has the
+# same shape. Prints the ERE.
+fleet_prompt_re() {
+  local f files=() names
+  for f in "$REGISTRY" "${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}" "$DONE_REPORTS"; do
+    [[ -f $f ]] && files+=("$f")
+  done
+  ((${#files[@]})) && names=$(awk -F'\t' '$2 ~ /^[%A-Za-z0-9._-]+$/ && !seen[$2]++ {
+    n = $2; gsub(/\./, "[.]", n); printf "%s%s", (k++ ? "|" : ""), n }' "${files[@]}" 2>/dev/null)
+  if [[ -n ${names:-} ]]; then printf '%s|^(%s) finished(: | \\(see [^)]*\\)$)' "$FLEET_PROMPT_RE" "$names"
+  else printf '%s' "$FLEET_PROMPT_RE"; fi
+}
 
 # The limit message nearest the input box: Claude Code's "hit your ... limit"
 # as the last thing the session printed, or the status line's "Usage limit
@@ -397,17 +411,39 @@ limit_line() { near_line "$1" "$LIMIT_RE"; } # SCREEN
 # The expired-login message nearest the input box, read as limit_line reads a
 # limit, but only on Claude Code's own result line ("  ⎿  Login expired ·
 # Run /login ..."): a prompt's echo or a reply that quotes it is no login error.
-login_line() { near_line "$1" "^ {0,2}⎿ +.*($LOGIN_RE)"; } # SCREEN
+# Claude Code echoes a prompt's later lines indented two spaces, so a column-0
+# "⎿  Login expired" in the prompt shows just as its result line would: with
+# ECHO (echo_of the prompt's text), a line the text holds is its echo, no hit.
+login_line() { near_line "$1" "^ {0,2}⎿ +.*($LOGIN_RE)" "${2:-}"; } # SCREEN [ECHO]
 # An idle SCREEN whose last answer is an expired login. A limit there wins:
 # the API took the login to refuse it, so the login is good.
-login_screen() { ! busy "$1" && ! limit_line "$1" >/dev/null && login_line "$1" >/dev/null; } # SCREEN
-near_line() { # SCREEN RE
+login_screen() { ! busy "$1" && ! limit_line "$1" >/dev/null && login_line "$1" "${2:-}" >/dev/null; } # SCREEN [ECHO]
+# TEXT with every run of whitespace (a no-break space too) one space, and
+# none at either end, into SQUASHED: a screen line and the text it echoes
+# compare alike however the pane wrapped it. No fork.
+squash() { # TEXT
+  local s=${1//$'\xc2\xa0'/ }
+  s=${s//[[:space:]]/ }
+  while [[ $s == *'  '* ]]; do s=${s//  / }; done
+  s=${s# } s=${s% }
+  SQUASHED=$s
+}
+# The echo a prompt FILE leaves on the screen, as login_line takes it.
+echo_of() { # FILE
+  local t=""
+  [[ -n $1 && -f $1 ]] && t=$(<"$1")
+  squash "$t"
+  printf '%s' "$SQUASHED"
+}
+near_line() { # SCREEN RE [ECHO]
   local l hit="" below=()
   screen_parse "$1"
   nonblank_tail 6 "$ABOVE"
   for l in "${NEAR[@]}"; do
     if [[ $l == *'hit your fast limit'* ]]; then continue
-    elif [[ $l =~ $2 ]]; then hit=$l
+    elif [[ $l =~ $2 ]]; then
+      if [[ -n ${3:-} ]]; then squash "$l"; [[ -n $SQUASHED && $3 == *"$SQUASHED"* ]] && continue; fi
+      hit=$l
     elif [[ $l == '❯ '* && $l != '❯ /'* ]]; then hit=""
     fi
   done
@@ -614,9 +650,12 @@ remote_control_now() { # PANE
 # Prints started, blocked-by-limit, login-expired or not-delivered.
 deliver() { pane_locked "$1" deliver_brief "$@" || echo not-delivered; } # PANE FILE
 deliver_brief() { # PANE FILE
-  local p=$1 file=$2 s try
+  local p=$1 file=$2 s try tp from=0
   s=$(screen "$p")
   if busy "$s"; then echo started; return 0; fi
+  # Where the session's transcript stood before this prompt: only what is
+  # written after it answers the prompt (await_turn).
+  tp=$(pane_transcript "$p") && from=$(stat -c %s -- "$tp" 2>/dev/null) || tp="" from=0
   if [[ -z $(input_text "$s") ]]; then
     for _ in 1 2 3; do
       wait_for "$p" "$(capped 10)" idle_empty || continue
@@ -633,7 +672,7 @@ deliver_brief() { # PANE FILE
       # on that stale reading submits an empty line (or lands in a running turn).
       s=$(screen "$p")
       busy "$s" && { echo started; return 0; }
-      if has_input_box "$s" && [[ -z $(input_text "$s") ]]; then await_turn "$p"; return 0; fi
+      if has_input_box "$s" && [[ -z $(input_text "$s") ]]; then await_turn "$p" "$file" "$tp" "$from"; return 0; fi
     fi
     t send-keys -t "$p" Enter
     if ! wait_for "$p" "$(capped "${FLEET_START_WAIT:-10}")" sent_or_started; then
@@ -643,34 +682,70 @@ deliver_brief() { # PANE FILE
     s=$(screen "$p")
     busy "$s" && { echo started; return 0; }
     holds_input "$s" && continue
-    await_turn "$p"
+    await_turn "$p" "$file" "$tp" "$from"
     return 0
   done
   # The last Enter may have landed while the last wait ran out.
   s=$(screen "$p")
   busy "$s" && { echo started; return 0; }
-  if has_input_box "$s" && [[ -z $(input_text "$s") ]]; then await_turn "$p"; return 0; fi
+  if has_input_box "$s" && [[ -z $(input_text "$s") ]]; then await_turn "$p" "$file" "$tp" "$from"; return 0; fi
   echo not-delivered
 }
-# The brief is sent: wait for its turn, the limit or an expired login, without
-# touching the pane. An expired login marks the pane's folder (mark_login_expired)
-# where the folder is known: Heph's, or a registered pane's.
-await_turn() { # PANE
-  local s
-  if wait_for "$1" "$(capped "${FLEET_TURN_WAIT:-60}")" started_or_login; then
+# The brief in FILE is sent: wait for its turn, the limit or an expired login,
+# without touching the pane. The session's transcript TP, past its first FROM
+# bytes, says how the prompt was answered once it holds an answer
+# (prompt_answer); until then the screen does, less FILE's own echo. An
+# expired login marks the pane's folder (mark_login_expired) where the folder
+# is known: Heph's, or a registered pane's.
+await_turn() { # PANE FILE TP FROM
+  local s a
+  AT_TP=${3:-} AT_FROM=${4:-0} AT_ECHO=$(echo_of "${2:-}")
+  if wait_for "$1" "$(capped "${FLEET_TURN_WAIT:-60}")" turn_or_answer; then
     s=$(screen "$1")
-    if busy "$s"; then echo started
-    elif login_screen "$s"; then
+    a=$(prompt_answer "$AT_TP" "$AT_FROM")
+    if login_answered "$s" "$AT_ECHO" "$AT_TP" "$AT_FROM"; then
       if [[ $1 == "$(orchestrator)" ]]; then mark_login_expired "$(heph_config)"
       elif registered "$1"; then mark_login_expired "$(pane_config "$1")"
       else flog WARN "an expired login answered a pane the fleet does not know; no folder marked" pane="$1"; fi
       echo login-expired
+    elif busy "$s" || [[ $a == answered ]]; then echo started
     else echo blocked-by-limit; fi
   else
     echo not-delivered
   fi
 }
-started_or_login() { started "$1" || login_line "$1" >/dev/null; } # SCREEN
+turn_or_answer() { started "$1" || prompt_answer "$AT_TP" "$AT_FROM" >/dev/null || login_line "$1" "$AT_ECHO" >/dev/null; } # SCREEN
+# How session transcript TP answered the prompt written after its first FROM
+# bytes (0: the whole file), from the first assistant record there: login
+# (Claude Code's synthetic API error naming /login, LOGIN_RE), error (any other
+# API error, a limit's among them) or answered. Fails while there is none.
+prompt_answer() { # TP [FROM]
+  local rec
+  [[ -n $1 && -f $1 ]] || return 1
+  rec=$(tail -c "+$((${2:-0} + 1))" -- "$1" 2>/dev/null | jq -cR 'fromjson? | select(.type == "assistant")' 2>/dev/null | head -1)
+  [[ -n $rec ]] || return 1
+  jq -r --arg re "$LOGIN_RE" 'if .isApiErrorMessage != true then "answered"
+    elif ([.message.content[]? | .text? // empty] | join(" ") | test($re)) then "login" else "error" end' <<<"$rec" 2>/dev/null
+}
+# Whether an expired login answered the prompt a pane showing SCREEN was sent,
+# for launch.sh and await_turn alike: the transcript's answer (prompt_answer TP
+# FROM) once there is one, else the screen (login_screen), less the prompt's
+# ECHO (echo_of its text).
+login_answered() { # SCREEN ECHO TP [FROM]
+  local a
+  if a=$(prompt_answer "$3" "${4:-0}"); then [[ $a == login ]]; return; fi
+  login_screen "$1" "$2"
+}
+# The transcript of the session in pane PANE: its live session's (klepsydra's
+# fleet file), else its registry row's; the orchestrator's where his card says.
+pane_transcript() { # PANE
+  local sid orch
+  orch=$(orchestrator)
+  sid=$(live_session "$1") || sid=$(reg_field "$1" 4)
+  [[ -z $sid && $1 == "$orch" ]] && sid=$(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)
+  [[ $sid =~ ^[0-9A-Za-z-]+$ ]] || return 1
+  if [[ $1 == "$orch" ]]; then orch_transcript "$sid"; else transcript "$sid"; fi | grep -m1 .
+}
 # Input is no longer unsent in the box: a turn is running, the box emptied,
 # or no box shows and a limit banner took its place (a limit banner above an
 # input box that still holds text is a prior limit, not a sent prompt).
@@ -2383,14 +2458,10 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
     err "${out#CAP: }"
     return 6
   fi
-  # An expired login: launch.sh closed its pane and marked the folder, so the
-  # next pick skips it; nothing waits for a reset.
-  if [[ $got == login-expired ]]; then
-    flog ERROR "fresh session not started: the login on its folder expired; the old pane is kept" pane="$p" name="$name" account="${account:-picked}"
-    return 3
-  fi
+  # No pane (an expired login among the reasons: launch.sh closed its pane and
+  # marked the folder, so the next pick skips it).
   if [[ -z $new ]]; then
-    flog ERROR "fresh session not started; the old pane is kept" pane="$p" name="$name"
+    flog ERROR "fresh session not started; the old pane is kept" pane="$p" name="$name" brief="${got:-none}"
     return 3
   fi
   # The brief must have started a turn: not delivered, or (on a move to an
@@ -2482,7 +2553,7 @@ answered_by_limit() { # SCREEN
     /^❯ / { said = substr($0, length("❯ ") + 1); inp = 1; next }
     inp && /^  [^ ⎿]/ { sub(/^ +/, ""); said = said " " $0; next }
     { said = ""; inp = 0 }
-    END { if (hit != "") print hit }' | tail -1 | grep -vE -- "$FLEET_PROMPT_RE"
+    END { if (hit != "") print hit }' | tail -1 | grep -vE -- "$(fleet_prompt_re)"
 }
 
 # The agent's own IMPL.md. With its last folder in a linked worktree: that
@@ -2764,13 +2835,13 @@ needs_you_line() { # add MARK TEXT | drop MARK
 
 # AJ's messages to the orchestrator session SID since HEPH.md was last written,
 # as "- " lines (his typed prompts only: no meta, tool results, notices or the
-# fleet's own prompts, FLEET_PROMPT_RE, such as an earlier recover's note).
+# fleet's own prompts, fleet_prompt_re, such as an earlier recover's note).
 heph_asks() { # SID HEPH
   local tp since
   tp=$(orch_transcript "$1")
   [[ -n $tp ]] || return 0
   since=$(stat -c %Y -- "$2" 2>/dev/null || echo 0)
-  jq -r --argjson since "$since" --arg fleet "$FLEET_PROMPT_RE" '
+  jq -r --argjson since "$since" --arg fleet "$(fleet_prompt_re)" '
     select(.type == "user" and (.isMeta | not) and (.message.content | type) == "string")
     | select((.timestamp // "" | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0) > $since)
     | .message.content | select(startswith("<") | not) | select(sub("^\\s+"; "") | test($fleet) | not)

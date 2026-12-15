@@ -269,14 +269,11 @@ refused() {
 }
 # An expired login writes the same synthetic record, its text naming /login.
 # The first assistant record, once there, decides; only without one is the
-# screen read (login_screen: idle, and only Claude Code's own result line).
+# screen read (login_screen: idle, only Claude Code's own result line, and
+# none the brief's own echo put there). One rule with deliver's (login_answered).
 login_refused() {
-  local rec
-  if found && rec=$(grep -m1 '"type":"assistant"' "$tp"); then
-    jq -e --arg re "$LOGIN_RE" '.isApiErrorMessage == true and ([.message.content[]? | .text? // empty] | join(" ") | test($re))' <<<"$rec" >/dev/null 2>&1
-    return
-  fi
-  login_screen "$(screen "$pane")"
+  found
+  login_answered "$(screen "$pane")" "$(echo_of "$txt")" "$tp" 0
 }
 # Started only once a turn shows: a brief taken but never answered is not delivered.
 if ! wait_for "$pane" "$(capped "${FLEET_READY_WAIT:-60}")" taken; then

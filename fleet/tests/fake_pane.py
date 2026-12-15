@@ -20,6 +20,7 @@ A test steers it through a JSON state file, re-read on every tick:
              and queue_box, when set, is what the box holds after)
   echo_lines a submitted text's later lines show under its first, indented
              two spaces, as Claude Code echoes a prompt (default: the first only)
+  reply_lines  the lines a "reply" draws (default: "⏺ ok")
   rc         "off" (default) or "on": Remote Control already connected
   rc_delay   seconds before /remote-control's answer shows
   limit_delay  seconds a "limit" submit spins before its synthetic error record and banner
@@ -288,7 +289,9 @@ class Pane:
                     },
                 }
             )
-            self.state.setdefault("above", []).append("⏺ ok")
+            self.state.setdefault("above", []).extend(
+                self.state.get("reply_lines", ["⏺ ok"])
+            )
         elif then == "login":
             self.record(
                 {
