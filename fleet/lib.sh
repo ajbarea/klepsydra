@@ -390,12 +390,12 @@ FLEET_PROMPT_RE='^(Fresh start:|The usage limit has reset\.|Rotation \(klepsydra
 # (panes.tsv, finished.tsv, done-reports.tsv): AJ's "CI finished: ..." has the
 # same shape. Prints the ERE.
 fleet_prompt_re() {
-  local f files=() names
+  local f rosters=() names
   for f in "$REGISTRY" "${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}" "$DONE_REPORTS"; do
-    [[ -f $f ]] && files+=("$f")
+    [[ -f $f ]] && rosters+=("$f")
   done
-  ((${#files[@]})) && names=$(awk -F'\t' '$2 ~ /^[%A-Za-z0-9._-]+$/ && !seen[$2]++ {
-    n = $2; gsub(/\./, "[.]", n); printf "%s%s", (k++ ? "|" : ""), n }' "${files[@]}" 2>/dev/null)
+  ((${#rosters[@]})) && names=$(awk -F'\t' '$2 ~ /^[%A-Za-z0-9._-]+$/ && !seen[$2]++ {
+    n = $2; gsub(/\./, "[.]", n); printf "%s%s", (k++ ? "|" : ""), n }' "${rosters[@]}" 2>/dev/null)
   if [[ -n ${names:-} ]]; then printf '%s|^(%s) finished(: | \\(see [^)]*\\)$)' "$FLEET_PROMPT_RE" "$names"
   else printf '%s' "$FLEET_PROMPT_RE"; fi
 }
