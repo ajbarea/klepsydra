@@ -507,6 +507,37 @@ resume "$(( noon + 4330 ))"
 check "a line AJ already sent is not sent twice; the continue message follows it" "$(has "$(events sent)" "SUBMIT The usage limit has reset.") $(grep -c 'AJ: sent' "$work/sent.log")" "yes 0"
 t kill-window -t "$p"
 
+# #836 review 4: what goes in at the reset (the continue message, or AJ's line)
+# is read for an expired login as deliver reads it (sent_login): a registered
+# pane on cfg-b, at a limit, keeping a transcript as a live session does.
+rl_case() { # NAME ON_SUBMIT [STATE-JSON] [TYPED]: prints the resume's started=, cfg-b marked or not, AJ's lines, the ERROR lines
+  local rp extra=${3:-}
+  [[ -n $extra ]] || extra='{}'
+  rm -rf -- "${FLEET_STATE:?}/login-expired"; mkdir -p "$FLEET_BRIEFING"
+  printf '# Needs you\n\n## Needs you\n\n## Later\n' >"$FLEET_NEEDS_YOU"
+  : >"$FLEET_LOG"
+  jq -c --arg l "$LIMIT" --arg s "$2" '{above: ["work", $l], meta_first: true, on_submit: $s} + .' <<<"$extra" >"$work/$1.json"; : >"$work/$1.log"
+  rp=$(t new-window -d -P -F '#{pane_id}' -t fleet: "env CLAUDE_CONFIG_DIR=$work/cfg-b python3 -I $fake $work/$1.json $work/$1.log --session-id $1-sid"); settle
+  printf '%s\t%s\t%s\t%s-sid\t%s\t%s\n' "$rp" "$1" "$work/task.src" "$1" "$work" "$work/cfg-b" >>"$REGISTRY"
+  [[ -n ${4:-} ]] && { t send-keys -t "$rp" -l "$4"; settle; }
+  MOVE_MIN_S=999999 FRESH_AFTER_S=999999999 resume "$noon"
+  MOVE_MIN_S=999999 FRESH_AFTER_S=999999999 resume "$(( noon + 4330 ))"
+  printf '%s %s %s %s' "$(jq -r 'select(.message | startswith("resumed")) | .started' "$FLEET_LOG")" \
+    "$(login_expired "$work/cfg-b" && echo marked || echo unmarked)" "$(grep -c 'login-expired:' "$FLEET_NEEDS_YOU")" \
+    "$(jq -r 'select(.level == "ERROR") | .message' "$FLEET_LOG" | grep -c '^login expired')"
+  t kill-window -t "$rp" 2>/dev/null
+  awk -F'\t' -v p="$rp" '$1 != p' "$REGISTRY" >"$REGISTRY.tmp"; mv -f -- "$REGISTRY.tmp" "$REGISTRY"
+}
+reading a Personal 40 1000
+check "#836 review 4: a continue answered by a spinner, then an expired login: the folder marked, AJ told, logged" \
+  "$(rl_case rl1 login '{"login_delay": 0.4}')" "login-expired marked 1 1"
+check "#836 review 4: a continue answered by a turn marks nothing" "$(rl_case rl2 busy)" "yes unmarked 0 0"
+check "#836 review 4: a continue answered by the limit again is a limit, as before" \
+  "$(rl_case rl3 limit '{"limit_delay": 0.4}')" "yes unmarked 0 0"
+check "#836 review 4: AJ's line sent at the reset, answered by an expired login: the folder marked, AJ told" \
+  "$(rl_case rl4 login '{"login_delay": 0.4}' "AJ: carry on")" "login-expired marked 1 1"
+rm -rf -- "${FLEET_STATE:?}/login-expired" "$FLEET_NEEDS_YOU"; : >"$FLEET_LOG"
+
 echo "resume: agy heartbeat and task state (#416)"
 : >"$FLEET_LOG"
 AGY_SID=aaaaaaaa-4444-4111-8222-333333333333
@@ -1454,14 +1485,32 @@ check "#836 review 3: a spinner, then a limit, reads as it did before the wait" 
 # The Enter that lands as the wait for it runs out: the next try finds the box
 # empty and reads the answer past where the transcript stood before the paste,
 # not an earlier prompt's expired login.
-late_enter() { # flog's arguments: a late Enter when deliver gives up on one
+late_enter() { # flog's arguments: a late Enter when deliver gives up on one (on try LATE_TRY only, when set)
   [[ $2 == 'the brief is still in the prompt after Enter'* ]] || return 0
-  local a
-  for a; do [[ $a == pane=* ]] && t send-keys -t "${a#pane=}" Enter; done
+  local a p="" try=""
+  for a; do case $a in pane=*) p=${a#pane=} ;; try=*) try=${a#try=} ;; esac; done
+  [[ -z ${LATE_TRY:-} || $try == "$LATE_TRY" ]] || return 0
+  t send-keys -t "$p" Enter
   sleep 0.5
 }
 check "#836 review 3: an Enter landing as its wait ends: the answer past the paste decides" \
   "$(flog() { late_enter "$@"; }; FLEET_START_WAIT=1 lq_case lqs5 reply "$work/lq-plain.txt" '{"enter_ignore": 1}' "$(jq -nc --arg t "$lg" '{type: "assistant", isApiErrorMessage: true, message: {content: [{type: "text", text: $t}]}}')")" "started unmarked 0"
+# #836 review 4: the next try (and the look after the last) that finds the box
+# emptied by a late Enter reads the answer as the first try does: the spinner
+# shows there, then the expired login.
+check "#836 review 4: a late Enter found on the next try: a spinner, then an expired login, is login-expired" \
+  "$(flog() { late_enter "$@"; }; FLEET_START_WAIT=1 lq_case lqs6 login "$work/lq-plain.txt" '{"enter_ignore": 1, "login_delay": 1}')" "login-expired marked 1"
+check "#836 review 4: and one found after the last try" \
+  "$(flog() { late_enter "$@"; }; LATE_TRY=3 FLEET_START_WAIT=1 lq_case lqs7 login "$work/lq-plain.txt" '{"enter_ignore": 3, "login_delay": 1}')" "login-expired marked 1"
+# #836 review 4: a sent prompt waits on its first answer SENT_ANSWER_WAIT (1.5 s), not
+# launch.sh's FLEET_LIMIT_WAIT: a turn still thinking then reads started, the wait
+# timed to the microsecond (no whole-second SECONDS), within one poll tick of the cap.
+: >"$work/lat.us"
+lat=$(eval "orig_$(declare -f await_answer)"
+  await_answer() { local a=${EPOCHREALTIME//[!0-9]/} rc; orig_await_answer "$@"; rc=$?; echo "$4 $(( ${EPOCHREALTIME//[!0-9]/} - a ))" >>"$work/lat.us"; return "$rc"; }
+  lq_case lqs8 busy "$work/lq-plain.txt" '{"thinking": true}')
+check "#836 review 4: a deliver to a turn that never answers: started, after one wait of 1.5 s, within a poll tick" \
+  "$lat $(awk -v tick="$FLEET_TICK" '{ print NR, $1, ($2 >= $1 * 1e6 && $2 <= ($1 + tick + 0.25) * 1e6) ? "in-cap" : "off:" $2 }' "$work/lat.us" | tail -1)" "started unmarked 0 1 1.5 in-cap"
 # With no transcript the screen decides: Claude Code's own line under the echo is
 # the answer, the echo is not.
 lq_reset

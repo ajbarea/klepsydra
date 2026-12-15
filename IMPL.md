@@ -16,8 +16,13 @@
   first answer (one helper, await_answer, capped at FLEET_LIMIT_WAIT) before it says started, so a
   login that spins first is login-expired; every started in deliver_brief goes through await_turn;
   fake_pane login_delay; a test reaches the box-emptied-before-Enter call.
+- Review r4 fixes: the resume service's submit (continue message, AJ's line) reads an expired login
+  through the same helper as deliver (sent_mark before the Enter, sent_login after it); deliver and
+  the continue wait SENT_ANSWER_WAIT (1.5 s, from 984 measured turns) where launch.sh keeps
+  FLEET_LIMIT_WAIT; wait_for times on EPOCHREALTIME (fractions allowed); fake_pane `thinking`;
+  tests reach both late-Enter branches of deliver_brief with a spinner-then-login pane.
 - Left for the PR: hooks/klepsydra-launch.sh keeps its own account_of, which ignores the mark.
-- Next: a fresh review round on the r3 commit, then PR (closes #836).
+- Next: a fresh review round on the r4 commit, then PR (closes #836).
 - Verify: `make test-fleet` (launch, resume, recover, accounts shards hold the #836 checks),
   `make test-accounts`, `make test-keepalive`.
 

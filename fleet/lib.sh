@@ -506,26 +506,43 @@ reset_epoch() { # TEXT NOW [ROLL_S]
   printf '%s\n' "$at"
 }
 
-# N seconds, or fewer when DELIVER_DEADLINE (a SECONDS value: launch.sh's
-# deadline) comes sooner, but never under MIN (default 0).
+# N seconds (a fraction allowed), or fewer when DELIVER_DEADLINE (a SECONDS
+# value: launch.sh's deadline) comes sooner, but never under MIN (default 0).
 capped() { # N [MIN]
   local n=$1 min=${2:-0} left
   if [[ -n ${DELIVER_DEADLINE:-} ]]; then
     left=$((DELIVER_DEADLINE - SECONDS))
-    (( left < n )) && n=$left
-    (( n < min )) && n=$min
+    usec_of "$n"
+    (( left * 1000000 < USEC )) && n=$left
+    usec_of "$n"
+    (( USEC < min * 1000000 )) && n=$min
   fi
   printf '%s' "$n"
 }
 
-# Wait up to SECONDS for pane PANE's screen to satisfy CHECK (a function
-# given the screen); fails on time out.
+# SECONDS (3, 1.5, .25) in microseconds, into USEC; anything else (a negative
+# capped value among them) is 0.
+usec_of() { # SECONDS
+  local f
+  if [[ $1 =~ ^([0-9]{0,9})(\.([0-9]{0,6}))?$ ]]; then
+    f=${BASH_REMATCH[3]}000000
+    USEC=$(( 10#${BASH_REMATCH[1]:-0} * 1000000 + 10#${f:0:6} ))
+  else
+    USEC=0
+  fi
+}
+# Wait up to SECONDS (a fraction allowed) for pane PANE's screen to satisfy
+# CHECK (a function given the screen); fails on time out. Timed on
+# EPOCHREALTIME, the wall clock SECONDS counts in whole seconds, so a 1.5 s
+# wait is 1.5 s, not 1 to 2.
 wait_for() { # PANE SECONDS CHECK
-  local end=$((SECONDS + $2)) s
+  local s end
+  usec_of "$2"
+  end=$(( ${EPOCHREALTIME//[!0-9]/} + USEC ))
   while :; do
     s=$(screen "$1")
     "$3" "$s" && return 0
-    (( SECONDS >= end )) && return 1
+    (( ${EPOCHREALTIME//[!0-9]/} >= end )) && return 1
     sleep "${FLEET_TICK:-0.5}"
   done
 }
@@ -653,9 +670,8 @@ deliver_brief() { # PANE FILE
   local p=$1 file=$2 s try tp from=0
   s=$(screen "$p")
   if busy "$s"; then echo started; return 0; fi
-  # Where the session's transcript stood before this prompt: only what is
-  # written after it answers the prompt (await_turn).
-  tp=$(pane_transcript "$p") && from=$(stat -c %s -- "$tp" 2>/dev/null) || tp="" from=0
+  sent_mark "$p"
+  tp=$SENT_TP from=$SENT_FROM
   if [[ -z $(input_text "$s") ]]; then
     for _ in 1 2 3; do
       wait_for "$p" "$(capped 10)" idle_empty || continue
@@ -691,40 +707,67 @@ emptied() { busy "$1" || { has_input_box "$1" && [[ -z $(input_text "$1") ]]; };
 # The brief in FILE is sent: wait for its turn, the limit or an expired login,
 # without touching the pane. The session's transcript TP, past its first FROM
 # bytes, says how the prompt was answered once it holds an answer
-# (prompt_answer); until then the screen does, less FILE's own echo. A turn
-# shows before its answer, an expired login's too: on a running turn, with a
-# transcript, it waits for that first answer as launch.sh does (await_answer);
-# with none by then, a running turn is started. An expired login marks the
-# pane's folder (mark_login_expired) where the folder is known: Heph's, or a
-# registered pane's.
+# (prompt_answer); until then the screen does, less FILE's own echo. An
+# expired login (sent_login) marks the pane's folder where it is known.
 await_turn() { # PANE FILE TP FROM
-  local s a
+  local s
   AT_TP=${3:-} AT_FROM=${4:-0} AT_ECHO=$(echo_of "${2:-}")
   if wait_for "$1" "$(capped "${FLEET_TURN_WAIT:-60}")" turn_or_answer; then
     s=$(screen "$1")
-    if busy "$s" && [[ -n $AT_TP ]]; then await_answer "$1" "$AT_TP" "$AT_FROM" || :; fi
-    a=$(prompt_answer "$AT_TP" "$AT_FROM")
-    if login_answered "$s" "$AT_ECHO" "$AT_TP" "$AT_FROM"; then
-      if [[ $1 == "$(orchestrator)" ]]; then mark_login_expired "$(heph_config)"
-      elif registered "$1"; then mark_login_expired "$(pane_config "$1")"
-      else flog WARN "an expired login answered a pane the fleet does not know; no folder marked" pane="$1"; fi
-      echo login-expired
-    elif busy "$s" || [[ $a == answered ]]; then echo started
+    if sent_login "$1" "$s" "$AT_ECHO" "$AT_TP" "$AT_FROM" "$SENT_ANSWER_WAIT"; then echo login-expired
+    # S is the screen from before the wait: a limit that shows during it still
+    # reads started here (launch.sh says blocked-by-limit); fresh-now and the
+    # resume service only log deliver's word, so nothing acts on the difference.
+    elif busy "$s" || [[ $(prompt_answer "$AT_TP" "$AT_FROM") == answered ]]; then echo started
     else echo blocked-by-limit; fi
   else
     echo not-delivered
   fi
 }
 turn_or_answer() { started "$1" || prompt_answer "$AT_TP" "$AT_FROM" >/dev/null || login_line "$1" "$AT_ECHO" >/dev/null; } # SCREEN
-# Wait up to FLEET_LIMIT_WAIT s for the first answer to the prompt written to
-# session transcript TP after its first FROM bytes: a limit on PANE's screen,
-# or the transcript's first assistant record (prompt_answer). A limit and an
-# expired login spin first, then answer within 2 s (0.2-1.7 s on AJ's
-# transcripts); a turn still thinking past the wait is neither. For launch.sh
-# and await_turn alike; fails when nothing answered.
-await_answer() { # PANE TP FROM
+# Where PANE's session transcript stands before a prompt is sent: SENT_TP (empty
+# when none is known) and SENT_FROM, its size, so only what is written after
+# it answers the prompt (sent_login).
+sent_mark() { # PANE
+  SENT_TP=$(pane_transcript "$1") && SENT_FROM=$(stat -c %s -- "$SENT_TP" 2>/dev/null) || SENT_TP="" SENT_FROM=0
+}
+# Seconds a deliver, or the resume service's continue, waits on a sent prompt
+# for the transcript's first answer (sent_login). Measured on 984 of AJ's
+# turns (12-15): every expired login's record landed 0.10-0.47 s after the
+# prompt and every limit's within 0.93 s, while a working turn's first record
+# lands at a median 2.36 s (p90 10.7 s), so a longer wait only holds up turns
+# that are fine. launch.sh keeps FLEET_LIMIT_WAIT.
+SENT_ANSWER_WAIT=${FLEET_SENT_ANSWER_WAIT:-1.5}
+# Whether an expired login answered the prompt just sent to PANE, which showed
+# SCREEN once it was sent (ECHO: the prompt's text, squashed; TP FROM: the
+# session transcript and its size before the send, sent_mark). A turn shows
+# before its answer, an expired login's too: with a transcript, it first waits
+# up to WAIT s for that answer (await_answer), then decides by it
+# (login_answered), or by the screen now when none came. An expired login
+# marks the pane's folder (mark_login_expired) where it is known: Heph's, or a
+# registered pane's. For deliver (await_turn) and the resume service's
+# continue alike.
+sent_login() { # PANE SCREEN ECHO TP FROM WAIT
+  local s=$2
+  if [[ -n $4 ]]; then
+    await_answer "$1" "$4" "$5" "$6" || :
+    prompt_answer "$4" "$5" >/dev/null || s=$(screen "$1")
+  fi
+  login_answered "$s" "$3" "$4" "$5" || return 1
+  if [[ $1 == "$(orchestrator)" ]]; then mark_login_expired "$(heph_config)"
+  elif registered "$1"; then mark_login_expired "$(pane_config "$1")"
+  else flog WARN "an expired login answered a pane the fleet does not know; no folder marked" pane="$1"; fi
+  return 0
+}
+# Wait up to WAIT s (FLEET_LIMIT_WAIT, 3, when not given) for the first answer
+# to the prompt written to session transcript TP after its first FROM bytes: a
+# limit on PANE's screen, or the transcript's first assistant record
+# (prompt_answer). A limit and an expired login spin first, then answer within
+# 1 s (see SENT_ANSWER_WAIT); a turn still thinking past the wait is neither.
+# For launch.sh and sent_login alike; fails when nothing answered.
+await_answer() { # PANE TP FROM [WAIT]
   AT_TP=$2 AT_FROM=$3
-  wait_for "$1" "$(capped "${FLEET_LIMIT_WAIT:-3}")" first_answer
+  wait_for "$1" "$(capped "${4:-${FLEET_LIMIT_WAIT:-3}}")" first_answer
 }
 first_answer() { limit_line "$1" >/dev/null || prompt_answer "$AT_TP" "$AT_FROM" >/dev/null; } # SCREEN
 # How session transcript TP answered the prompt written after its first FROM
@@ -740,7 +783,7 @@ prompt_answer() { # TP [FROM]
     elif ([.message.content[]? | .text? // empty] | join(" ") | test($re)) then "login" else "error" end' <<<"$rec" 2>/dev/null
 }
 # Whether an expired login answered the prompt a pane showing SCREEN was sent,
-# for launch.sh and await_turn alike: the transcript's answer (prompt_answer TP
+# for launch.sh and sent_login alike: the transcript's answer (prompt_answer TP
 # FROM) once there is one, else the screen (login_screen), less the prompt's
 # ECHO (echo_of its text).
 login_answered() { # SCREEN ECHO TP [FROM]

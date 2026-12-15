@@ -26,6 +26,7 @@ A test steers it through a JSON state file, re-read on every tick:
   limit_delay  seconds a "limit" submit spins before its synthetic error record and banner
   login_delay  seconds a "login" submit spins before its error record and banner
   busy_delay seconds before a submitted turn's spinner shows
+  thinking   a "busy" turn writes no assistant record (still thinking: no answer yet)
   submit_delay seconds submit() takes before clearing the box and redrawing
   menu       "limit" shows Claude Code's limit menu
   paste_prefix  text typed into the box just before the next paste (AJ
@@ -446,9 +447,13 @@ class Pane:
             self.busy_at = None
             self.state["busy"] = True
             self.save()
-            self.record(
-                {"type": "assistant", "message": {"role": "assistant", "content": []}}
-            )
+            if not self.state.get("thinking"):
+                self.record(
+                    {
+                        "type": "assistant",
+                        "message": {"role": "assistant", "content": []},
+                    }
+                )
         if self.rc_at is not None and time.time() >= self.rc_at:
             self.rc_at = None
             if self.rc_was_on:
