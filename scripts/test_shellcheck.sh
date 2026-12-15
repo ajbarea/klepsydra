@@ -260,6 +260,13 @@ chmod +x "$work/slow-shellcheck"
 started() { # MARK RC: which classes started, and the runner's exit status
   echo "$([[ -e $1.small ]] && echo small-started) $([[ -e $1.big ]] && echo big-started) rc=$2"
 }
+# Waits up to 60 s for the runner started under setsid as PG, then kills its whole
+# group (a read blocked on the FIFO included), so a mistimed run never hangs the suite.
+reap() { # PG
+  for _ in $(seq 1200); do kill -0 "$1" 2>/dev/null || break; sleep 0.05; done
+  kill -0 "$1" 2>/dev/null && kill -KILL -- "-$1"
+  wait "$1"
+}
 interrupted() { # MARK [VAR=VALUE...] [-- FILE...]: INT to the runner's group once the small files' run starts
   local mark=$1 pg; shift
   local -a env=() files=("$small" "$big")
@@ -270,8 +277,7 @@ interrupted() { # MARK [VAR=VALUE...] [-- FILE...]: INT to the runner's group on
   pg=$!
   for _ in $(seq 200); do [[ -e $mark.small ]] && break; sleep 0.05; done
   [[ -e $mark.small && $pg =~ ^[1-9][0-9]*$ ]] && kill -INT -- "-$pg"
-  for _ in $(seq 200); do kill -0 "$pg" 2>/dev/null || break; sleep 0.05; done
-  wait "$pg"
+  reap "$pg"
   started "$mark" $?
 }
 check "an interrupt mid-class ends the runner with 130, and the next class never starts" \
@@ -298,7 +304,7 @@ between() { # MARK group|runner [ROOM_FILE]: INT to the runner's group, or to it
   timeout 20 bash -c 'cat -- "$1" >"$2"' _ "$work/meminfo-roomy" "$work/meminfo.fifo" # the small files' room
   # shellcheck disable=SC2016 # expanded by the helper's shell
   timeout 20 bash -c 'exec 3>"$1"; kill -INT -- "$2"; [[ -z $3 ]] || cat -- "$3" >&3' _ "$work/meminfo.fifo" "$t" "${2:-}"
-  wait "$pg"
+  reap "$pg"
   started "$mark" $?
 }
 check "an interrupt to the group as the next class reads its room: that read fails, and its reduced run never starts" \

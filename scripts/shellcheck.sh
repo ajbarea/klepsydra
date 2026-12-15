@@ -172,6 +172,7 @@ check() { # NEED REDUCED_NEED FILE...
     start run_sc "${opts[@]}" -- "$@"
     return
   fi
+  stop_if_signalled # before the note, so an interrupted run is never announced
   printf 'note: %s checked without dataflow analysis or SC2086: %s; CI runs the full check (FLEET_SHELLCHECK_ALL=1 runs it here)\n' \
     "$what" "${FLEET_SHELLCHECK_WHY:-the heavy slot its caller holds was not sized for the $need MiB it needs}" >&2
   # Before the caller's options, so an explicit --extended-analysis of theirs wins.
