@@ -261,8 +261,8 @@ taken() { limit_line "$1" >/dev/null || { found && grep '"type":"user"' "$tp" | 
 turned() { started "$1" || { found && grep -q '"type":"assistant"' "$tp"; }; }
 # At a limit Claude Code spins, then writes a synthetic assistant record
 # (isApiErrorMessage, 0.2-1.7 s after the prompt on AJ's transcripts) and shows the
-# banner. So a turn counts once it settles: a banner or its first assistant record.
-answered() { limit_line "$1" >/dev/null || { found && grep -q '"type":"assistant"' "$tp"; }; }
+# banner. So a turn counts once it settles: a banner or its first assistant record
+# (await_answer, deliver's wait too).
 refused() {
   limit_line "$(screen "$pane")" >/dev/null ||
     { found && grep -m1 '"type":"assistant"' "$tp" | grep -q '"isApiErrorMessage":true'; }
@@ -281,8 +281,8 @@ if ! wait_for "$pane" "$(capped "${FLEET_READY_WAIT:-60}")" taken; then
 elif ! wait_for "$pane" "$(capped "${FLEET_TURN_WAIT:-60}")" turned; then
   brief=NOT-DELIVERED
 else
-  # A turn still thinking past FLEET_LIMIT_WAIT is no limit: those answer within 2 s.
-  wait_for "$pane" "$(capped "${FLEET_LIMIT_WAIT:-3}")" answered || :
+  found || :
+  await_answer "$pane" "$tp" 0 || :
   if login_refused; then brief=login-expired
   elif refused; then brief=blocked-by-limit
   else brief=started; fi

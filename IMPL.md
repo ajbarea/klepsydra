@@ -1,7 +1,7 @@
 # IMPL: klepsydra main
 
 ## Branch fix/login-expired (#836): an expired login is no usage limit
-- 17dece43: launch.sh/await_turn report brief=login-expired; mark_login_expired keeps a per-folder
+- First commit on the branch ("an expired login is no usage limit"): launch.sh/await_turn report brief=login-expired; mark_login_expired keeps a per-folder
   mark (credentials mtime, never contents); recover retries once on another folder; FLEET_PROMPT_RE.
 - Review r1 fixes: transcript's first answer decides, the screen only on an idle pane and only on
   Claude Code's own `⎿` line; a marked pick opens no pane and logs no new ERROR (launch.sh,
@@ -12,7 +12,12 @@
   answer past where it stood before the prompt, prompt_answer; else the screen less the prompt's
   own echo, echo_of); FLEET_PROMPT_RE anchors keepalive's full shape and a report only from a
   worker the fleet knows (fleet_prompt_re); fresh()/heph_move_body's log-only branches folded in.
-- Next: a fresh review round on the r2 commit, then PR (closes #836).
+- Review r3 fixes: a deliver that sees the spinner waits, as launch.sh does, for the transcript's
+  first answer (one helper, await_answer, capped at FLEET_LIMIT_WAIT) before it says started, so a
+  login that spins first is login-expired; every started in deliver_brief goes through await_turn;
+  fake_pane login_delay; a test reaches the box-emptied-before-Enter call.
+- Left for the PR: hooks/klepsydra-launch.sh keeps its own account_of, which ignores the mark.
+- Next: a fresh review round on the r3 commit, then PR (closes #836).
 - Verify: `make test-fleet` (launch, resume, recover, accounts shards hold the #836 checks),
   `make test-accounts`, `make test-keepalive`.
 

@@ -671,8 +671,7 @@ deliver_brief() { # PANE FILE
       # the turn may have started or the box emptied meanwhile, and Enter pressed
       # on that stale reading submits an empty line (or lands in a running turn).
       s=$(screen "$p")
-      busy "$s" && { echo started; return 0; }
-      if has_input_box "$s" && [[ -z $(input_text "$s") ]]; then await_turn "$p" "$file" "$tp" "$from"; return 0; fi
+      emptied "$s" && { await_turn "$p" "$file" "$tp" "$from"; return 0; }
     fi
     t send-keys -t "$p" Enter
     if ! wait_for "$p" "$(capped "${FLEET_START_WAIT:-10}")" sent_or_started; then
@@ -680,28 +679,30 @@ deliver_brief() { # PANE FILE
       continue
     fi
     s=$(screen "$p")
-    busy "$s" && { echo started; return 0; }
-    holds_input "$s" && continue
+    ! busy "$s" && holds_input "$s" && continue
     await_turn "$p" "$file" "$tp" "$from"
     return 0
   done
   # The last Enter may have landed while the last wait ran out.
-  s=$(screen "$p")
-  busy "$s" && { echo started; return 0; }
-  if has_input_box "$s" && [[ -z $(input_text "$s") ]]; then await_turn "$p" "$file" "$tp" "$from"; return 0; fi
+  emptied "$(screen "$p")" && { await_turn "$p" "$file" "$tp" "$from"; return 0; }
   echo not-delivered
 }
+emptied() { busy "$1" || { has_input_box "$1" && [[ -z $(input_text "$1") ]]; }; } # SCREEN: a turn runs, or the box emptied
 # The brief in FILE is sent: wait for its turn, the limit or an expired login,
 # without touching the pane. The session's transcript TP, past its first FROM
 # bytes, says how the prompt was answered once it holds an answer
-# (prompt_answer); until then the screen does, less FILE's own echo. An
-# expired login marks the pane's folder (mark_login_expired) where the folder
-# is known: Heph's, or a registered pane's.
+# (prompt_answer); until then the screen does, less FILE's own echo. A turn
+# shows before its answer, an expired login's too: on a running turn, with a
+# transcript, it waits for that first answer as launch.sh does (await_answer);
+# with none by then, a running turn is started. An expired login marks the
+# pane's folder (mark_login_expired) where the folder is known: Heph's, or a
+# registered pane's.
 await_turn() { # PANE FILE TP FROM
   local s a
   AT_TP=${3:-} AT_FROM=${4:-0} AT_ECHO=$(echo_of "${2:-}")
   if wait_for "$1" "$(capped "${FLEET_TURN_WAIT:-60}")" turn_or_answer; then
     s=$(screen "$1")
+    if busy "$s" && [[ -n $AT_TP ]]; then await_answer "$1" "$AT_TP" "$AT_FROM" || :; fi
     a=$(prompt_answer "$AT_TP" "$AT_FROM")
     if login_answered "$s" "$AT_ECHO" "$AT_TP" "$AT_FROM"; then
       if [[ $1 == "$(orchestrator)" ]]; then mark_login_expired "$(heph_config)"
@@ -715,6 +716,17 @@ await_turn() { # PANE FILE TP FROM
   fi
 }
 turn_or_answer() { started "$1" || prompt_answer "$AT_TP" "$AT_FROM" >/dev/null || login_line "$1" "$AT_ECHO" >/dev/null; } # SCREEN
+# Wait up to FLEET_LIMIT_WAIT s for the first answer to the prompt written to
+# session transcript TP after its first FROM bytes: a limit on PANE's screen,
+# or the transcript's first assistant record (prompt_answer). A limit and an
+# expired login spin first, then answer within 2 s (0.2-1.7 s on AJ's
+# transcripts); a turn still thinking past the wait is neither. For launch.sh
+# and await_turn alike; fails when nothing answered.
+await_answer() { # PANE TP FROM
+  AT_TP=$2 AT_FROM=$3
+  wait_for "$1" "$(capped "${FLEET_LIMIT_WAIT:-3}")" first_answer
+}
+first_answer() { limit_line "$1" >/dev/null || prompt_answer "$AT_TP" "$AT_FROM" >/dev/null; } # SCREEN
 # How session transcript TP answered the prompt written after its first FROM
 # bytes (0: the whole file), from the first assistant record there: login
 # (Claude Code's synthetic API error naming /login, LOGIN_RE), error (any other

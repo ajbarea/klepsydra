@@ -1440,6 +1440,28 @@ check "#836 review 2: a reply whose tool output reads as the login line is start
   "$(lq_case lq6 reply "$work/lq-plain.txt" "$(jq -nc --arg l "  ⎿  $lg, or re-authenticate" '{reply_lines: ["⏺ Bash(cat note)", $l]}')")" "started unmarked 0"
 check "#836 review 2: an expired login's record from before the prompt answers this one no more" \
   "$(lq_case lq7 reply "$work/lq-plain.txt" '{}' "$(jq -nc --arg t "$lg" '{type: "assistant", isApiErrorMessage: true, message: {content: [{type: "text", text: $t}]}}')")" "started unmarked 0"
+# #836 review 3: Claude Code spins before an expired login's record, as before a
+# limit's: a deliver that sees the spinner waits for the transcript's first
+# answer (await_answer, launch.sh's wait) and decides by it.
+check "#836 review 3: a spinner, then an expired login 0.4 s on: login-expired, the folder marked" \
+  "$(lq_case lqs1 login "$work/lq-plain.txt" '{"login_delay": 0.4}')" "login-expired marked 1"
+check "#836 review 3: and 1.5 s on, still inside the wait" \
+  "$(lq_case lqs2 login "$work/lq-plain.txt" '{"login_delay": 1.5}')" "login-expired marked 1"
+check "#836 review 3: a spinner, then a turn's own record: started, nothing marked" \
+  "$(lq_case lqs3 busy "$work/lq-plain.txt")" "started unmarked 0"
+check "#836 review 3: a spinner, then a limit, reads as it did before the wait" \
+  "$(lq_case lqs4 limit "$work/lq-plain.txt" '{"limit_delay": 0.4}')" "started unmarked 0"
+# The Enter that lands as the wait for it runs out: the next try finds the box
+# empty and reads the answer past where the transcript stood before the paste,
+# not an earlier prompt's expired login.
+late_enter() { # flog's arguments: a late Enter when deliver gives up on one
+  [[ $2 == 'the brief is still in the prompt after Enter'* ]] || return 0
+  local a
+  for a; do [[ $a == pane=* ]] && t send-keys -t "${a#pane=}" Enter; done
+  sleep 0.5
+}
+check "#836 review 3: an Enter landing as its wait ends: the answer past the paste decides" \
+  "$(flog() { late_enter "$@"; }; FLEET_START_WAIT=1 lq_case lqs5 reply "$work/lq-plain.txt" '{"enter_ignore": 1}' "$(jq -nc --arg t "$lg" '{type: "assistant", isApiErrorMessage: true, message: {content: [{type: "text", text: $t}]}}')")" "started unmarked 0"
 # With no transcript the screen decides: Claude Code's own line under the echo is
 # the answer, the echo is not.
 lq_reset

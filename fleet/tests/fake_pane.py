@@ -24,6 +24,7 @@ A test steers it through a JSON state file, re-read on every tick:
   rc         "off" (default) or "on": Remote Control already connected
   rc_delay   seconds before /remote-control's answer shows
   limit_delay  seconds a "limit" submit spins before its synthetic error record and banner
+  login_delay  seconds a "login" submit spins before its error record and banner
   busy_delay seconds before a submitted turn's spinner shows
   submit_delay seconds submit() takes before clearing the box and redrawing
   menu       "limit" shows Claude Code's limit menu
@@ -154,6 +155,7 @@ class Pane:
             None  # when a limit submit's error record is written (limit_delay)
         )
         self.banner_at = None  # and when its banner follows
+        self.login_at = None  # when a login submit's record is written (login_delay)
         self.last_submit = ""
         self.buf = b""
         self.shown = None
@@ -293,20 +295,29 @@ class Pane:
                 self.state.get("reply_lines", ["⏺ ok"])
             )
         elif then == "login":
-            self.record(
-                {
-                    "type": "assistant",
-                    "isApiErrorMessage": True,
-                    "error": "invalid_request",
-                    "message": {
-                        "role": "assistant",
-                        "model": "<synthetic>",
-                        "content": [{"type": "text", "text": LOGIN_TEXT}],
-                    },
-                }
-            )
-            self.state.setdefault("above", []).append(LOGIN_BANNER)
+            # As a limit: a spinner first (login_delay), then the record and banner.
+            delay = float(self.state.get("login_delay", 0))
+            if delay:
+                self.login_at = time.time() + delay
+                self.state["busy"] = True
+            else:
+                self.expired()
         self.save()
+
+    def expired(self):
+        self.record(
+            {
+                "type": "assistant",
+                "isApiErrorMessage": True,
+                "error": "invalid_request",
+                "message": {
+                    "role": "assistant",
+                    "model": "<synthetic>",
+                    "content": [{"type": "text", "text": LOGIN_TEXT}],
+                },
+            }
+        )
+        self.state.setdefault("above", []).append(LOGIN_BANNER)
 
     def key(self, data):
         if self.state.get("deaf"):
@@ -421,6 +432,11 @@ class Pane:
             self.state["busy"] = False
             self.limited(banner=False)
             self.banner_at = time.time() + 0.5  # the banner trails the record
+            self.save()
+        if self.login_at is not None and time.time() >= self.login_at:
+            self.login_at = None
+            self.state["busy"] = False
+            self.expired()
             self.save()
         if self.banner_at is not None and time.time() >= self.banner_at:
             self.banner_at = None
