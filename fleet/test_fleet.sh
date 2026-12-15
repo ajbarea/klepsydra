@@ -1526,15 +1526,20 @@ check "#423: the tail's hand form is fleet heavy, its timeout inside the pool (n
 # unless the caller says it holds it, a test target runs a file that exists,
 # and the brief tail, the skill context and CI each name it.
 heavy_targets=$(awk '/^[A-Za-z][A-Za-z0-9_-]*:/ { t = $1; sub(/:.*/, "", t) } /^\t@?\$\(HEAVY\)/ { print t }' "$here/../Makefile" | paste -sd ' ' -)
-check "#291 review 4: the Makefile's heavy targets" "$heavy_targets" "test-fleet test-launch test-delegate test-cap test-guard test-heavy-lock test-slice shellcheck"
+check "#291 review 4: the Makefile's heavy targets" "$heavy_targets" "test-fleet test-launch test-delegate test-cap test-guard test-heavy-lock test-slice"
 # What each runs, exactly (review 5: "a file that exists" passed a swapped suite).
 declare -A heavy_runs=([test-fleet]="bash fleet/test_fleet.sh" [test-launch]="bash hooks/test_launch.sh" [test-delegate]="bash fleet/test_delegate.sh" [test-cap]="bash fleet/test_cap.sh"
-  [test-guard]="bash fleet/guard/test_all.sh" [test-heavy-lock]="bash fleet/test_heavy_lock.sh" [test-slice]="bash fleet/test_slice.sh" [shellcheck]="sc -x hooks/*.sh statusline/*.sh scripts/*.sh scripts/idle/*.sh fleet/*.sh fleet/guard/*.sh fleet/fleet")
+  [test-guard]="bash fleet/guard/test_all.sh" [test-heavy-lock]="bash fleet/test_heavy_lock.sh" [test-slice]="bash fleet/test_slice.sh")
 for ht in $heavy_targets; do
   check "#291 review 4: make $ht takes the lock unless held, runs its own suite, and the tail, skill context and CI name it" \
     "$(make -s -n -C "$here/.." "$ht" FLEET_HEAVY_HELD= SHELLCHECK=sc | grep -cxF "FLEET_HEAVY_HELD=1 bash fleet/heavy.sh ${heavy_runs[$ht]:-?}") $(make -s -n -C "$here/.." "$ht" FLEET_HEAVY_HELD=0 | grep -c 'fleet/heavy.sh') | $(make -s -n -C "$here/.." "$ht" FLEET_HEAVY_HELD=1 SHELLCHECK=sc) | $(grep -c "make $ht" "$here/brief-tail.md") $(grep -c "make $ht" "$here/../.claude/skill-context.md" | sed 's/^[1-9][0-9]*$/1/') $(grep -c "make $ht .*FLEET_HEAVY_HELD=1" "$here/../.github/workflows/ci.yml")" \
     "1 1 | ${heavy_runs[$ht]:-?} | 1 1 1"
 done
+# make shellcheck runs its runner bare: the runner takes a slot per run itself, sized
+# by the mode it picks (#841), and the tail, skill context and CI still name it.
+check "#841: make shellcheck runs its runner bare, which takes its own slots, and the tail, skill context and CI name it" \
+  "$(make -s -n -C "$here/.." shellcheck FLEET_HEAVY_HELD= SHELLCHECK=sc) | $(grep -c 'fleet/heavy.sh' "$here/../scripts/shellcheck.sh" | sed 's/^[1-9][0-9]*$/1/') $(grep -c "make shellcheck" "$here/brief-tail.md") $(grep -c "make shellcheck" "$here/../.claude/skill-context.md" | sed 's/^[1-9][0-9]*$/1/') $(grep -c "make shellcheck .*FLEET_HEAVY_HELD=1" "$here/../.github/workflows/ci.yml")" \
+  "sc -x hooks/*.sh statusline/*.sh scripts/*.sh scripts/idle/*.sh fleet/*.sh fleet/guard/*.sh fleet/fleet | 1 1 1 1"
 # Any doc, anywhere on a line: a heavy suite or the tree's shellcheck run by
 # hand, or the heavy lock taken without -o (#291 reviews 2 to 4). Plans are
 # history, so they are left out. A sweep with no docs to read says so.

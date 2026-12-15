@@ -4,14 +4,22 @@
 # worker has on WSL, where earlyoom (exit 143) or the kernel (137) kills it. Without that
 # analysis the same file takes about 240 MB and a few seconds. Files over
 # FLEET_SHELLCHECK_BIG_LINES run together and need FLEET_SHELLCHECK_NEED_MIB for the
-# full check; the rest run together and need FLEET_SHELLCHECK_SMALL_NEED_MIB. A run
-# whose need is over the least room in this process's cgroups and MemAvailable (or
-# when that room cannot be read) is checked without dataflow (--extended-analysis=false),
-# with a note: every check but the dataflow ones (SC2030, SC2031 and the like) still
-# runs, and CI runs them all. SC2086 is left out of those runs too: it reads values
-# through dataflow (ShellCheck 0.9.0 changelog), and without it flagged 73 safe
-# expansions in this tree (11-24), all of which the full check clears. Full analysis
-# always on CI (CI or GITHUB_ACTIONS set) or with FLEET_SHELLCHECK_ALL=1;
+# full check; the rest run together and need FLEET_SHELLCHECK_SMALL_NEED_MIB.
+# Each of the two runs takes its own slot of the fleet's heavy pool (fleet/heavy.sh,
+# #841), so the pool sizes it by the mode it runs in: the full check is tried with its
+# need as the estimate's floor (FLEET_HEAVY_MIN_MIB) and starts only if the pool
+# admits it now (FLEET_HEAVY_TRY=1); a need over the least room in this process's
+# cgroups and MemAvailable (or room that cannot be read), or a pool with no room for
+# it, runs it without dataflow (--extended-analysis=false) in a slot of its own. The
+# two modes are separate targets in the pool's log, so each learns its own peak.
+# A note says when a run is reduced: every check but the dataflow ones (SC2030,
+# SC2031 and the like) still runs, and CI runs them all. SC2086 is left out of those
+# runs too: it reads values through dataflow (ShellCheck 0.9.0 changelog), and without
+# it flagged 73 safe expansions in this tree (11-24), all of which the full check
+# clears. Under a caller that holds a slot already (FLEET_HEAVY_HELD=1: fleet heavy,
+# a pool run) it takes none and runs reduced, since that slot was not sized for the
+# full check. Full analysis always on CI (CI or GITHUB_ACTIONS set) or with
+# FLEET_SHELLCHECK_ALL=1 (through the pool, waiting for it, unless a slot is held);
 # in CI (unless -f/--format is passed), findings emit GitHub ::error annotations,
 # read from json1 (columns count a tab as one, as GitHub does; json's tab stop is 8).
 # The exit status is the checker's own: no file is skipped.
@@ -111,13 +119,11 @@ room_mib() {
   printf '%s' "${least:-unknown}"
 }
 
-full_room=0 ci_mode=0 room=""
+ci_mode=0 full=0 held=0
 [[ -n ${CI:-} || -n ${GITHUB_ACTIONS:-} ]] && ci_mode=1
-if [[ ${FLEET_SHELLCHECK_ALL:-} == 1 ]] || (( ci_mode )); then
-  full_room=1
-elif (( ${#small[@]} + ${#big[@]} )); then
-  room=$(room_mib) # read once: the two runs follow one another
-fi
+{ [[ ${FLEET_SHELLCHECK_ALL:-} == 1 ]] || (( ci_mode )); } && full=1
+[[ ${FLEET_HEAVY_HELD:-} == 1 ]] && held=1
+heavy=$(dirname -- "${BASH_SOURCE[0]}")/../fleet/heavy.sh
 
 run_sc() { # [FLAGS_AND_FILES...]
   if (( !ci_mode || user_format )); then
@@ -144,23 +150,48 @@ run_sc() { # [FLAGS_AND_FILES...]
   return "$rc"
 }
 
-check() { # NEED FILE...: in full when the room covers NEED, else without dataflow
+# A slot held by the caller: run here, in full only when CI or FLEET_SHELLCHECK_ALL=1
+# asks. FLEET_SHELLCHECK_WHY carries pooled's reason for a reduced run.
+check() { # NEED FILE...
   local need=$1 what; shift
   what=$*; (( $# > 3 )) && what="$# files"
-  if (( full_room )) || { [[ $room =~ ^[0-9]+$ ]] && (( room >= need )); }; then
+  if (( full )); then
     run_sc "${opts[@]}" -- "$@"
-  else
-    local left="room unknown"
-    [[ $room =~ ^[0-9]+$ ]] && left="$room MiB of room"
-    printf 'note: %s checked without dataflow analysis or SC2086: %s, under the %s MiB it needs; CI runs the full check (FLEET_SHELLCHECK_ALL=1 runs it here)\n' \
-      "$what" "$left" "$need" >&2
-    # Before the caller's options, so an explicit --extended-analysis of theirs wins.
-    run_sc --extended-analysis=false --exclude=SC2086 "${opts[@]}" -- "$@"
+    return
   fi
+  printf 'note: %s checked without dataflow analysis or SC2086: %s; CI runs the full check (FLEET_SHELLCHECK_ALL=1 runs it here)\n' \
+    "$what" "${FLEET_SHELLCHECK_WHY:-the heavy slot its caller holds was not sized for the $need MiB it needs}" >&2
+  # Before the caller's options, so an explicit --extended-analysis of theirs wins.
+  run_sc --extended-analysis=false --exclude=SC2086 "${opts[@]}" -- "$@"
+}
+
+# No slot held: this script again, in a slot of the pool, for one run. The full
+# check's command carries FLEET_SHELLCHECK_ALL=1 in its words, so the pool's log
+# keys the two modes apart.
+pooled() { # NEED FILE...
+  local need=$1 room rc why; shift
+  local -a cmd=(bash "${BASH_SOURCE[0]}" "${opts[@]}" -- "$@")
+  if (( full )); then
+    FLEET_HEAVY_MIN_MIB=$need bash "$heavy" env FLEET_SHELLCHECK_ALL=1 "${cmd[@]}"
+    return
+  fi
+  room=$(room_mib)
+  if [[ $room =~ ^[0-9]+$ ]] && (( room >= need )); then
+    FLEET_HEAVY_MIN_MIB=$need FLEET_HEAVY_TRY=1 bash "$heavy" env FLEET_SHELLCHECK_ALL=1 "${cmd[@]}"
+    rc=$?
+    (( rc == 75 )) || return "$rc" # 75: the pool could not start it now, and did not run it
+    why="the heavy pool has no room now for the $need MiB it needs beside its other runs"
+  elif [[ $room =~ ^[0-9]+$ ]]; then
+    why="$room MiB of room, under the $need MiB it needs"
+  else
+    why="room unknown, under the $need MiB it needs"
+  fi
+  FLEET_SHELLCHECK_WHY=$why bash "$heavy" "${cmd[@]}"
 }
 
 rc=0
 (( ${#small[@]} + ${#big[@]} )) || { "${sc[@]}" "${opts[@]}"; exit; } # no file: the checker reports its own usage error
-(( ${#small[@]} )) && { check "$small_need_mib" "${small[@]}" || rc=$?; }
-(( ${#big[@]} )) && { check "$need_mib" "${big[@]}" || rc=$?; }
+each() { if (( held )); then check "$@"; else pooled "$@"; fi; } # NEED FILE...
+(( ${#small[@]} )) && { each "$small_need_mib" "${small[@]}" || rc=$?; }
+(( ${#big[@]} )) && { each "$need_mib" "${big[@]}" || rc=$?; }
 exit "$rc"

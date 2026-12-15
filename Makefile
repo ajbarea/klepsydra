@@ -17,13 +17,15 @@ install-fleet:
 # The heavy pool (#289, #423): the suite starts tmux servers, and shellcheck over the
 # tree took 1.7 GB on 11-03, when a worker's scope filled its task cap with both running.
 # These targets take a slot themselves, so run them bare: inside fleet heavy they
-# share its slot, inside a bare flock the inner heavy.sh refuses. FLEET_HEAVY_HELD=1 says the caller holds
+# share its slot, inside a bare flock the inner heavy.sh refuses. shellcheck's runner
+# takes its own, one per run, sized by the mode it picks (#841). FLEET_HEAVY_HELD=1 says the caller holds
 # one already (or, in CI, that there is none to take); any other value takes one.
 # fleet/heavy.sh waits for a slot and its target's memory, says why it waits, logs
 # the run, and ends every process the run started at its limit or on Ctrl-C.
 HEAVY = $(if $(filter 1,$(FLEET_HEAVY_HELD)),,FLEET_HEAVY_HELD=1 bash fleet/heavy.sh)
 # The files and flags CI's shell lint uses. The runner checks a file too big for
-# the room left without dataflow analysis, rather than be killed (#503).
+# the room left without dataflow analysis, rather than be killed (#503), and takes
+# its heavy slots itself (#841), so the recipe has no $(HEAVY).
 SHELLCHECK ?= bash scripts/shellcheck.sh
 SHELL_FILES = hooks/*.sh statusline/*.sh scripts/*.sh scripts/idle/*.sh fleet/*.sh fleet/guard/*.sh fleet/fleet
 
@@ -94,7 +96,7 @@ test-slice:
 	$(HEAVY) bash fleet/test_slice.sh
 
 shellcheck:
-	$(HEAVY) $(SHELLCHECK) -x $(SHELL_FILES)
+	$(SHELLCHECK) -x $(SHELL_FILES)
 
 # The runner's own tests: stubs only, no tmux, so no lock.
 test-shellcheck:

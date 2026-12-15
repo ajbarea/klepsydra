@@ -1145,8 +1145,13 @@ class Harness(unittest.TestCase):
         import tomllib
 
         root = HERE.parent
-        heavy_targets = set(re.findall(r"^([A-Za-z][\w-]*):.*\n\t@?\$\(HEAVY\)", (root / "Makefile").read_text(), re.M))
+        mk = (root / "Makefile").read_text()
+        heavy_targets = set(re.findall(r"^([A-Za-z][\w-]*):.*\n\t@?\$\(HEAVY\)", mk, re.M))
         self.assertIn("test-fleet", heavy_targets)
+        # shellcheck's runner takes a slot per run itself (#841).
+        if (re.search(r"^shellcheck:.*\n\t\$\(SHELLCHECK\) ", mk, re.M) and "\nSHELLCHECK ?= bash scripts/shellcheck.sh\n" in mk
+                and 'bash "$heavy"' in (root / "scripts/shellcheck.sh").read_text()):
+            heavy_targets.add("shellcheck")
         for c in tomllib.loads((root / "ci-gate.toml").read_text())["check"]:
             takes_slot = c.get("heavy") or any(f"make --no-print-directory {t}" in c["run"] for t in heavy_targets) \
                 or "ci-gate-shards.sh" in c["run"]
