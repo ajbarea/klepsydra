@@ -71,7 +71,7 @@ sid=$(cat /proc/sys/kernel/random/uuid)
 replaces=${FLEET_REPLACES:-}
 account=${FLEET_ACCOUNT:-}
 if [[ -z $account ]]; then
-  if [[ $name == "$FLEET_ORCH_NAME" ]]; then account=$(best_account "$(date +%s)")
+  if [[ $name == "$FLEET_ORCH_NAME" ]]; then account=$(as_heph best_account "$(date +%s)")
   else account=$(cap_best_account "$(date +%s)" "$name" "$replaces"); fi
 fi
 account=${account:-$FLEET_DEFAULT_CONFIG}

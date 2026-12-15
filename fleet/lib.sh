@@ -1271,11 +1271,12 @@ fleet_pane_of() { # SID
 }
 
 # Accounts: Claude Code keeps one login per config folder (CLAUDE_CONFIG_DIR),
-# so each folder in FLEET_ACCOUNTS is one account, the default first. The
-# default folder is used with CLAUDE_CONFIG_DIR unset: set to ~/.claude, Claude
-# Code would look for ~/.claude/.claude.json instead of ~/.claude.json.
+# so each folder in FLEET_ACCOUNTS is one account. The default folder is used
+# with CLAUDE_CONFIG_DIR unset: set to ~/.claude, Claude Code would look for
+# ~/.claude/.claude.json instead of ~/.claude.json. Default: workers on RIT
+# (~/.claude-rit) first, Heph on Personal (~/.claude) first.
 FLEET_DEFAULT_CONFIG=${FLEET_DEFAULT_CONFIG:-$HOME/.claude}
-FLEET_ACCOUNTS=${FLEET_ACCOUNTS:-$FLEET_DEFAULT_CONFIG $HOME/.claude-rit}
+FLEET_ACCOUNTS=${FLEET_ACCOUNTS:-$HOME/.claude-rit $FLEET_DEFAULT_CONFIG}
 FLEET_ROOM_PCT=${FLEET_ROOM_PCT:-90} # a five-hour window used past this has no room
 # The last FLEET_WEEK_RESERVE_PCT of each account's week is Heph's: workers see
 # no room in it, so they cannot spend what the orchestrator needs to steer.
@@ -1284,8 +1285,8 @@ FLEET_WEEK_RESERVE_PCT=${FLEET_WEEK_RESERVE_PCT:-5}
 FLEET_WEEK_RESERVE_RAW=$FLEET_WEEK_RESERVE_PCT # as set, before the fallback below
 [[ $FLEET_WEEK_RESERVE_PCT =~ ^(0|[1-9][0-9]?)$ ]] || FLEET_WEEK_RESERVE_PCT=5
 # FLEET_ACCOUNTS is also the workers' preference order (#175): the first folder
-# with room is used, whatever the others' room, so the RIT Team seat (no weekly
-# cap) is spent first. A pane moved off its role's first folder moves back once
+# with room is used, whatever the others' room, so the RIT Team seat is spent
+# first. A pane moved off its role's first folder moves back once
 # that has FLEET_BACK_ROOM_PCT of its five-hour window free (well above the
 # move-away line, so a window near its limit is not trusted at once), at its
 # next finished turn, and never within 15 minutes of its last move.
