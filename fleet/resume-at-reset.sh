@@ -158,7 +158,7 @@ submit() { # PANE TEXT
   t send-keys -t "$1" Enter
   wait_for "$1" "$START_WAIT_S" sent_or_started || { echo no; return; }
   squash "$2"
-  if sent_login "$1" "$(screen "$1")" "$SQUASHED" "$SENT_TP" "$SENT_FROM" "$SENT_ANSWER_WAIT"; then echo login-expired; else echo yes; fi
+  if sent_login "$1" "$(screen "$1")" "$SQUASHED" "$SENT_TP" "$SENT_FROM"; then echo login-expired; else echo yes; fi
 }
 # Type the continue message into PANE's empty box and submit it. Run it under
 # pane_locked, as every typer is.

@@ -510,7 +510,7 @@ t kill-window -t "$p"
 # #836 review 4: what goes in at the reset (the continue message, or AJ's line)
 # is read for an expired login as deliver reads it (sent_login): a registered
 # pane on cfg-b, at a limit, keeping a transcript as a live session does.
-rl_case() { # NAME ON_SUBMIT [STATE-JSON] [TYPED]: prints the resume's started=, cfg-b marked or not, AJ's lines, the ERROR lines
+rl_case() { # NAME ON_SUBMIT [STATE-JSON] [TYPED] [RECORD]: prints the resume's started=, cfg-b marked or not, AJ's lines, the ERROR lines
   local rp extra=${3:-}
   [[ -n $extra ]] || extra='{}'
   rm -rf -- "${FLEET_STATE:?}/login-expired"; mkdir -p "$FLEET_BRIEFING"
@@ -518,6 +518,7 @@ rl_case() { # NAME ON_SUBMIT [STATE-JSON] [TYPED]: prints the resume's started=,
   : >"$FLEET_LOG"
   jq -c --arg l "$LIMIT" --arg s "$2" '{above: ["work", $l], meta_first: true, on_submit: $s} + .' <<<"$extra" >"$work/$1.json"; : >"$work/$1.log"
   rp=$(t new-window -d -P -F '#{pane_id}' -t fleet: "env CLAUDE_CONFIG_DIR=$work/cfg-b python3 -I $fake $work/$1.json $work/$1.log --session-id $1-sid"); settle
+  [[ -n ${5:-} ]] && printf '%s\n' "$5" >>"$work/cfg-b/projects/fake/$1-sid.jsonl"
   printf '%s\t%s\t%s\t%s-sid\t%s\t%s\n' "$rp" "$1" "$work/task.src" "$1" "$work" "$work/cfg-b" >>"$REGISTRY"
   [[ -n ${4:-} ]] && { t send-keys -t "$rp" -l "$4"; settle; }
   MOVE_MIN_S=999999 FRESH_AFTER_S=999999999 resume "$noon"
@@ -536,6 +537,17 @@ check "#836 review 4: a continue answered by the limit again is a limit, as befo
   "$(rl_case rl3 limit '{"limit_delay": 0.4}')" "yes unmarked 0 0"
 check "#836 review 4: AJ's line sent at the reset, answered by an expired login: the folder marked, AJ told" \
   "$(rl_case rl4 login '{"login_delay": 0.4}' "AJ: carry on")" "login-expired marked 1 1"
+# #836 review 5: a pane at a reset has answers from before the continue (the
+# limit's at least); only the first one past where the transcript stood when
+# Enter went in (sent_mark) decides, as for deliver (lqs5).
+rl_login=$(jq -nc --arg t "$lg" '{type: "assistant", isApiErrorMessage: true, message: {content: [{type: "text", text: $t}]}}')
+rl_reply=$(jq -nc '{type: "assistant", message: {content: [{type: "text", text: "ok"}]}}')
+check "#836 review 5: an expired login from before the continue, then a turn: the turn decides, nothing marked" \
+  "$(rl_case rl5 busy '' '' "$rl_login")" "yes unmarked 0 0"
+check "#836 review 5: an expired login from before, then a spinner and an expired login again: login-expired" \
+  "$(rl_case rl6 login '{"login_delay": 0.4}' '' "$rl_login")" "login-expired marked 1 1"
+check "#836 review 5: an answer from before, then a spinner and an expired login: the new answer decides" \
+  "$(rl_case rl7 login '{"login_delay": 0.4}' '' "$rl_reply")" "login-expired marked 1 1"
 rm -rf -- "${FLEET_STATE:?}/login-expired" "$FLEET_NEEDS_YOU"; : >"$FLEET_LOG"
 
 echo "resume: agy heartbeat and task state (#416)"
@@ -1511,6 +1523,16 @@ lat=$(eval "orig_$(declare -f await_answer)"
   lq_case lqs8 busy "$work/lq-plain.txt" '{"thinking": true}')
 check "#836 review 4: a deliver to a turn that never answers: started, after one wait of 1.5 s, within a poll tick" \
   "$lat $(awk -v tick="$FLEET_TICK" '{ print NR, $1, ($2 >= $1 * 1e6 && $2 <= ($1 + tick + 0.25) * 1e6) ? "in-cap" : "off:" $2 }' "$work/lat.us" | tail -1)" "started unmarked 0 1 1.5 in-cap"
+# #836 review 5: a FLEET_SENT_ANSWER_WAIT that is not a plain decimal (1,5) reads
+# as no wait in usec_of, so a login spinning 1 s would read started: it waits
+# the default 1.5 s instead, and a WARN names the value.
+: >"$work/lat.us"; : >"$FLEET_LOG"
+lat=$(eval "orig_$(declare -f await_answer)"
+  await_answer() { echo "$4" >>"$work/lat.us"; orig_await_answer "$@"; }
+  FLEET_SENT_ANSWER_WAIT=1,5 lq_case lqs9 login "$work/lq-plain.txt" '{"login_delay": 1}')
+check "#836 review 5: a malformed FLEET_SENT_ANSWER_WAIT waits 1.5 s, sees the spinning login, and says so" \
+  "$lat $(tail -1 "$work/lat.us") $(jq -r 'select(.level == "WARN" and (.message | startswith("FLEET_SENT_ANSWER_WAIT"))) | .value' "$FLEET_LOG")" \
+  "login-expired marked 1 1.5 1,5"
 # With no transcript the screen decides: Claude Code's own line under the echo is
 # the answer, the echo is not.
 lq_reset

@@ -260,8 +260,8 @@ found() { [[ -n $tp ]] || tp=$(FLEET_PROJECTS="$account/projects" transcript "$s
 taken() { limit_line "$1" >/dev/null || { found && grep '"type":"user"' "$tp" | grep -vq '"isMeta":true'; }; }
 turned() { started "$1" || { found && grep -q '"type":"assistant"' "$tp"; }; }
 # At a limit Claude Code spins, then writes a synthetic assistant record
-# (isApiErrorMessage, 0.2-1.7 s after the prompt on AJ's transcripts) and shows the
-# banner. So a turn counts once it settles: a banner or its first assistant record
+# (isApiErrorMessage; how soon after the prompt, measured: lib.sh's
+# sent_answer_wait) and shows the banner. So a turn counts once it settles: a banner or its first assistant record
 # (await_answer, deliver's wait too).
 refused() {
   limit_line "$(screen "$pane")" >/dev/null ||

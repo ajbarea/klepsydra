@@ -714,7 +714,7 @@ await_turn() { # PANE FILE TP FROM
   AT_TP=${3:-} AT_FROM=${4:-0} AT_ECHO=$(echo_of "${2:-}")
   if wait_for "$1" "$(capped "${FLEET_TURN_WAIT:-60}")" turn_or_answer; then
     s=$(screen "$1")
-    if sent_login "$1" "$s" "$AT_ECHO" "$AT_TP" "$AT_FROM" "$SENT_ANSWER_WAIT"; then echo login-expired
+    if sent_login "$1" "$s" "$AT_ECHO" "$AT_TP" "$AT_FROM"; then echo login-expired
     # S is the screen from before the wait: a limit that shows during it still
     # reads started here (launch.sh says blocked-by-limit); fresh-now and the
     # resume service only log deliver's word, so nothing acts on the difference.
@@ -732,25 +732,34 @@ sent_mark() { # PANE
   SENT_TP=$(pane_transcript "$1") && SENT_FROM=$(stat -c %s -- "$SENT_TP" 2>/dev/null) || SENT_TP="" SENT_FROM=0
 }
 # Seconds a deliver, or the resume service's continue, waits on a sent prompt
-# for the transcript's first answer (sent_login). Measured on 984 of AJ's
-# turns (12-15): every expired login's record landed 0.10-0.47 s after the
-# prompt and every limit's within 0.93 s, while a working turn's first record
-# lands at a median 2.36 s (p90 10.7 s), so a longer wait only holds up turns
-# that are fine. launch.sh keeps FLEET_LIMIT_WAIT.
-SENT_ANSWER_WAIT=${FLEET_SENT_ANSWER_WAIT:-1.5}
+# for the transcript's first answer (sent_login), into SENT_ANSWER_WAIT:
+# FLEET_SENT_ANSWER_WAIT, else 1.5. Measured on 984 of AJ's turns (12-15):
+# every expired login's record landed 0.10-0.47 s after the prompt and every
+# limit's within 0.93 s (two 78 s API retries aside), while a working turn's
+# first record lands at a median 2.36 s (p90 10.7 s), so a longer wait only
+# holds up turns that are fine. launch.sh keeps FLEET_LIMIT_WAIT. A value that
+# is not a plain decimal (2, 1.5, .25) waits 1.5 s, with a WARN naming it:
+# usec_of would read it as no wait, and a spinning login would go unseen.
+sent_answer_wait() {
+  SENT_ANSWER_WAIT=${FLEET_SENT_ANSWER_WAIT:-1.5}
+  [[ $SENT_ANSWER_WAIT =~ ^([0-9]{1,9}(\.[0-9]{0,6})?|\.[0-9]{1,6})$ ]] && return 0
+  flog WARN "FLEET_SENT_ANSWER_WAIT is not a plain number of seconds; waiting 1.5" value="$SENT_ANSWER_WAIT"
+  SENT_ANSWER_WAIT=1.5
+}
 # Whether an expired login answered the prompt just sent to PANE, which showed
 # SCREEN once it was sent (ECHO: the prompt's text, squashed; TP FROM: the
 # session transcript and its size before the send, sent_mark). A turn shows
 # before its answer, an expired login's too: with a transcript, it first waits
-# up to WAIT s for that answer (await_answer), then decides by it
+# up to sent_answer_wait's seconds for that answer (await_answer), then decides by it
 # (login_answered), or by the screen now when none came. An expired login
 # marks the pane's folder (mark_login_expired) where it is known: Heph's, or a
 # registered pane's. For deliver (await_turn) and the resume service's
 # continue alike.
-sent_login() { # PANE SCREEN ECHO TP FROM WAIT
+sent_login() { # PANE SCREEN ECHO TP FROM
   local s=$2
   if [[ -n $4 ]]; then
-    await_answer "$1" "$4" "$5" "$6" || :
+    sent_answer_wait
+    await_answer "$1" "$4" "$5" "$SENT_ANSWER_WAIT" || :
     prompt_answer "$4" "$5" >/dev/null || s=$(screen "$1")
   fi
   login_answered "$s" "$3" "$4" "$5" || return 1
@@ -763,7 +772,7 @@ sent_login() { # PANE SCREEN ECHO TP FROM WAIT
 # to the prompt written to session transcript TP after its first FROM bytes: a
 # limit on PANE's screen, or the transcript's first assistant record
 # (prompt_answer). A limit and an expired login spin first, then answer within
-# 1 s (see SENT_ANSWER_WAIT); a turn still thinking past the wait is neither.
+# 1 s (see sent_answer_wait); a turn still thinking past the wait is neither.
 # For launch.sh and sent_login alike; fails when nothing answered.
 await_answer() { # PANE TP FROM [WAIT]
   AT_TP=$2 AT_FROM=$3
