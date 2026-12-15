@@ -21,8 +21,11 @@
   the continue wait SENT_ANSWER_WAIT (1.5 s, from 984 measured turns) where launch.sh keeps
   FLEET_LIMIT_WAIT; wait_for times on EPOCHREALTIME (fractions allowed); fake_pane `thinking`;
   tests reach both late-Enter branches of deliver_brief with a spinner-then-login pane.
+- Review r5 fixes: rl5-rl7 seed an earlier transcript record, so the continue's offset is tested;
+  a malformed FLEET_SENT_ANSWER_WAIT falls back to 1.5 s with a WARN. Verify pass clean. Review DONE.
 - Left for the PR: hooks/klepsydra-launch.sh keeps its own account_of, which ignores the mark.
-- Next: a fresh review round on the r4 commit, then PR (closes #836).
+- Next: after fix/guard-mutant-kills merges (its guard mutant failed this branch's 12-15 gate),
+  rebase, `make pre-push`, push, PR (closes #836), merge, `fleet install`.
 - Verify: `make test-fleet` (launch, resume, recover, accounts shards hold the #836 checks),
   `make test-accounts`, `make test-keepalive`.
 
