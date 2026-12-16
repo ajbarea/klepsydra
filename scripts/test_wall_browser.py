@@ -1122,8 +1122,9 @@ def split_fixture(heph="working"):
 # figure (or the rows beside it) and the first row below it.
 UNDER_FIGURES = """() => [...document.querySelectorAll('#wall > .card')].map((c) => {
   const r = c.getBoundingClientRect(), cs = getComputedStyle(c), foot = c.querySelector('.actions').getBoundingClientRect();
-  const rowEls = [...c.querySelectorAll('.where, .also, .crew-line, .ask, .said, .ledger-line, .wrapup')]
-    .filter((e) => e.getClientRects().length && getComputedStyle(e).position === 'static');
+  // Every row of the card's flow but the footer, by where it sits, not by name: a new row is counted too.
+  const rowEls = [...c.querySelectorAll(':scope > :not(header, .flare, .meta, .actions), :scope > .meta > *')]
+    .filter((e) => e.getClientRects().length && getComputedStyle(e).position === 'static' && getComputedStyle(e).display !== 'inline');
   const text = rowEls.map((e) => e.getBoundingClientRect());
   // Each step down from one row to the next is the row gap (4 px less onto .also and .crew-line).
   const steps = rowEls.slice(1).map((e, i) => Math.round(e.getBoundingClientRect().top - text[i].bottom) + (e.matches('.also, .crew-line') ? 4 : 0));

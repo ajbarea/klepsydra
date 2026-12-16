@@ -797,12 +797,12 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
    figure. A float as tall as its foot below the band holds the text's column beside it, and each
    row that starts past the foot takes the card's width. A row that starts beside the figure keeps
    the column to its end (a clamped box, or the footer's flex box, which a float cannot wrap), so at
-   most that one row overhangs the foot. Block flow, so the flex gaps become margins.
-   The tall hero fills its card and keeps the column, until Full text runs his text past him. */
+   most that one row overhangs the foot. Block flow, so the flex gaps become margins on every row.
+   The tall hero fills its card and keeps the column, until Full text runs his text past him.
+   Every declaration sits in a nested rule, so a browser without nesting drops it all and keeps
+   the column. */
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop:not(.open-text)) {
-  display: flow-root;
-  padding-left: var(--space-8);
-  padding-bottom: 0; /* the footer keeps it, so a short text's card ends at the figure's foot */
+  & { display: flow-root; padding-left: var(--space-8); padding-bottom: 0; } /* the footer keeps the padding, so a short text's card ends at the figure's foot */
   & .actions { margin-bottom: var(--space-5); }
   & header { margin-left: calc(-1 * var(--space-8)); }
   & .meta::before {
@@ -811,13 +811,13 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
     width: calc(var(--text-from) - var(--space-8));
     height: calc(var(--stand-h) - var(--stand-over) - var(--band-h));
   }
-  & :is(.where, .ask, .said, .ledger-line, .wrapup, .actions) { margin-top: var(--card-rows); }
-  & :is(.also, .crew-line) { margin-top: calc(var(--card-rows) - 4px); }
+  & > :not(header, .flare, .meta), & .meta > * { margin-top: var(--card-rows); }
+  & .meta > :is(.also, .crew-line) { margin-top: calc(var(--card-rows) - 4px); }
   /* Full text unclamps the exchange, so its lines wrap the figure one by one: plain text, the play
      button inline at the reply's start. The prompt keeps its box, its quote bar beside the figure.
      align-content on a block would make it its own formatting context, clear of the float. */
   &.open-text :is(.said, .reply-line:not([hidden]), .said p:not(:empty, [hidden], .prompt)) { display: block; overflow: visible; align-content: normal; }
-  &.open-text .said > * + * { margin-top: var(--space-1); }
+  &.open-text .said > * { margin-top: var(--space-1); } /* the first shown collapses into the row's gap */
   &.open-text .reply-line .play { display: inline-grid; vertical-align: top; margin-right: var(--space-3); }
   &.open-text .said .reply-line > p.reply { display: inline; } /* outranks the block rule above */
 }

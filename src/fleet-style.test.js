@@ -10,8 +10,9 @@ const everyCharacter = () =>
 
 const read = (f) => readFileSync(new URL(f, import.meta.url), "utf8");
 const badgeCss = read("./fleet/badge.css");
+const WALL_CSS = read("./fleet/wall.css");
 /** The body of the rule `sel {` that opens a line of `css` (indented in an at-rule or a nest), its nested rules included. */
-const block = (sel, css = read("./fleet/wall.css")) => {
+const block = (sel, css = WALL_CSS) => {
   const at = css.match(new RegExp(`\\n\\s*${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{`));
   if (!at) return "";
   const from = at.index + at[0].length;
@@ -529,12 +530,13 @@ test("#821: every comfortable card keeps its own height, and a cast card's text 
   assert.match(block('.wall:not([data-density="compact"]) > .card'), /align-self: start;/, "none stretched to a taller row-mate, at any width");
   // A cast stand: not the tall hero, unless Full text runs his text past him. One nest holds every rule.
   const cast = block('.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop:not(.open-text))');
-  const own = cast.replace(/[^;{}]*\{[^}]*\}/g, "");
-  assert.match(own, /display: flow-root;[\s\S]*padding-left: var\(--space-8\);/, "block flow, the float's width taking the text past the figure");
+  assert.doesNotMatch(cast.replace(/[^;{}]*\{[^}]*\}/g, ""), /:/, "every declaration nested: a browser without nesting drops them all");
+  assert.match(block("&", cast), /display: flow-root; padding-left: var\(--space-8\); padding-bottom: 0;/, "block flow, the float's width taking the text past the figure");
+  assert.match(block("& .actions", cast), /margin-bottom: var\(--space-5\);/, "the footer keeps the card's bottom padding");
   const float = block("& .meta::before", cast);
   for (const decl of ['content: "";', "float: left;", "width: calc(var(--text-from) - var(--space-8));", "height: calc(var(--stand-h) - var(--stand-over) - var(--band-h));"]) assert.ok(float.includes(decl), decl);
   assert.match(block("& header", cast), /margin-left: calc\(-1 \* var\(--space-8\)\);/, "the band still spans the card");
-  assert.match(block("& :is(.where, .ask, .said, .ledger-line, .wrapup, .actions)", cast), /margin-top: var\(--card-rows\);/, "the flex gap as a margin");
+  assert.match(block("& > :not(header, .flare, .meta), & .meta > *", cast), /margin-top: var\(--card-rows\);/, "the flex gap as a margin, on every row");
   assert.doesNotMatch(cast, /clear:/, "the footer wraps as any row: beside the figure when it starts above the foot");
   assert.match(block("&.open-text .reply-line .play", cast), /display: inline-grid;/, "Full text: the play button in the reply's first line, never a float past it");
   assert.match(block("&.open-text .said .reply-line > p.reply", cast), /display: inline;/);

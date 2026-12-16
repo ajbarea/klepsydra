@@ -12,7 +12,10 @@
   Mutants: 9 of 9 killed. Phone suite = main (101/5). long_folder_fits red on main (#669).
 - Review r1 (12-10) fixed. r2 (12-16): code-review medium 7 + Opus reader 2 (Blocking: clear:left
   grew short-text cards 33-47 px): fixed; hero-closed-text strip left by design (hero unchanged).
-- Next: r3 fresh reviewer, verify pass, PR, merge, build + install, live 960/1920, shots.
+- r3: code-review medium 9 (fixed: rows margined by place, not name; Full text margins after a
+  hidden row; test reads wall.css once and finds rows by place) + Opus reader clean (Nit fixed:
+  every declaration nested, so a browser without nesting keeps the column). Float top/bottom
+  probed = band edge / figure foot on 26 cards. Next: verify pass, PR, merge, build, live, shots.
 
 ## Branch fix/close-flake-852 (#852): a stalled wait looks once more before it gives up
 - Cause: type_exactly typed `/exit ` and polled `while (( SECONDS < end ))`, reading the clock
