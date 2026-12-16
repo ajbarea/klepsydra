@@ -8,6 +8,8 @@
 - Fix: poll_until (lib.sh) reads the clock before each try and fails only after a try begun past
   the deadline; wait_for, wait_took and close.sh's exit_wait (exit_step) all poll through it.
   The #444 close case prints close's words, log and pane keys on a miss.
+- Same kind of wait in hooks/test_launch.sh (#134): '#290: its viewer killed' polls up to 10 s
+  for the pane to go instead of a fixed 1 s sleep.
 - Review: two fresh Opus rounds; round 2 clean (close shard 152/152, test-cap 121/121).
 - Next: `make pre-push`, push, PR (Fixes #852), CI, merge, `fleet install`.
 - Verify: `make test-fleet FLEET_SHARD=close`, `make test-cap`.
