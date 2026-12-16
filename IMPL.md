@@ -1,17 +1,18 @@
 # IMPL: klepsydra main
 
-## In flight 12-10: #821 no empty band under a figure (branch fix-821-wall-gap)
-- Comfortable cards keep their own height (align-self: start, was hero-only). A cast stand card
-  (not the tall hero, unless Full text) is block flow: a float (.meta::before) as tall as the
-  figure's foot holds the text column; rows that start past it and the footer (clear) take the
-  card's width. A row that starts beside the figure keeps the column (clamped boxes), so at most
-  that row overhangs the foot. Cover-crop and scaling the art were mocked and rejected (hard cuts;
-  skill-context ## design: never crop the art).
-- Test: scripts/test_wall_browser.py figure_stands_on_its_card (944/960/1280/1920, 8 asking, Full
-  text hero); `grows` note lengthened (footer now full width). long_folder_fits red on main (#669).
-- Review r1: code-review medium (8) + Opus reader (2 Should-fix): fixed (Full text hero wraps,
-  stale comment, test bounds, band + row-step checks, the overhang limit stated). Next: mutants
-  rerun, verify pass, PR, build + install, live check 960/1920, shots in fleet-briefing.
+## In flight 12-16: #821 no empty band under a figure (branch fix-821-wall-gap)
+- Comfortable cards keep their own height (align-self: start). A cast stand card (not the tall
+  hero, unless Full text) is block flow in one CSS nest: a float (.meta::before) as tall as the
+  figure's foot holds the text column; rows that start past it take the card's width. The footer
+  is a row like the rest (no clear): beside the figure when the text is short, so the card ends at
+  the foot (its bottom padding moved to the footer's margin). Full text: plain lines, the play
+  button inline. Cover-crop and scaling the art were rejected (skill-context ## design).
+- Test: test_wall_browser.py figure_stands_on_its_card (944/960/1280/1920, 8 asking, the
+  16-card demo's short texts, Full text opened by its button); fleet-style #821 reads the nest.
+  Mutants: 9 of 9 killed. Phone suite = main (101/5). long_folder_fits red on main (#669).
+- Review r1 (12-10) fixed. r2 (12-16): code-review medium 7 + Opus reader 2 (Blocking: clear:left
+  grew short-text cards 33-47 px): fixed; hero-closed-text strip left by design (hero unchanged).
+- Next: r3 fresh reviewer, verify pass, PR, merge, build + install, live 960/1920, shots.
 
 ## Branch fix/close-flake-852 (#852): a stalled wait looks once more before it gives up
 - Cause: type_exactly typed `/exit ` and polled `while (( SECONDS < end ))`, reading the clock

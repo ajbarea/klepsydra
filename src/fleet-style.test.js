@@ -10,6 +10,17 @@ const everyCharacter = () =>
 
 const read = (f) => readFileSync(new URL(f, import.meta.url), "utf8");
 const badgeCss = read("./fleet/badge.css");
+/** The body of the rule `sel {` that opens a line of `css` (indented in an at-rule or a nest), its nested rules included. */
+const block = (sel, css = read("./fleet/wall.css")) => {
+  const at = css.match(new RegExp(`\\n\\s*${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{`));
+  if (!at) return "";
+  const from = at.index + at[0].length;
+  for (let i = from, depth = 1; i < css.length; i++) {
+    if (css[i] === "{") depth++;
+    else if (css[i] === "}" && --depth === 0) return css.slice(from, i);
+  }
+  return "";
+};
 const token = (css, name) => css.match(new RegExp(`${name}:\\s*([^;]+);`))?.[1].trim();
 
 /** Columns that `repeat(auto-fill, minmax(min, 1fr))` makes in a viewport `width` wide. */
@@ -465,7 +476,6 @@ test("#505: wall grid uses intrinsically responsive column sizing to prevent ove
 test("#388: a character stands whole over its full card's top and left edges, never cut by it; a loop at its stand's own aspect, never masked", () => {
   const css = read("./fleet/wall.css");
   const html = read("./wall.html");
-  const block = (sel, text = css) => text.match(new RegExp(`\\n\\s*${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
   const standCss = css.slice(css.indexOf("/* Character art overwhelms its card (#388"), css.indexOf("/* The ring: the session's background crew"));
   assert.ok(standCss.length > 100, "the stand's rules sit in one place");
   assert.match(css, /\nvideo\.loop \{ display: none; \}/, "no video unless a full comfortable loop card shows it");
@@ -516,22 +526,22 @@ test("#388: a character stands whole over its full card's top and left edges, ne
 });
 
 test("#821: every comfortable card keeps its own height, and a cast card's text wraps its figure", () => {
-  const css = read("./fleet/wall.css");
-  const block = (sel) => css.match(new RegExp(`\\n${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
   assert.match(block('.wall:not([data-density="compact"]) > .card'), /align-self: start;/, "none stretched to a taller row-mate, at any width");
-  // A cast stand: not the tall hero, unless Full text runs his text past him.
-  const CAST = '.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop:not(.open-text))';
-  assert.match(block(CAST), /display: flow-root;[\s\S]*padding-left: var\(--space-8\);/, "block flow, the float's width taking the text past the figure");
-  const float = block(`${CAST} .meta::before`);
+  // A cast stand: not the tall hero, unless Full text runs his text past him. One nest holds every rule.
+  const cast = block('.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop:not(.open-text))');
+  const own = cast.replace(/[^;{}]*\{[^}]*\}/g, "");
+  assert.match(own, /display: flow-root;[\s\S]*padding-left: var\(--space-8\);/, "block flow, the float's width taking the text past the figure");
+  const float = block("& .meta::before", cast);
   for (const decl of ['content: "";', "float: left;", "width: calc(var(--text-from) - var(--space-8));", "height: calc(var(--stand-h) - var(--stand-over) - var(--band-h));"]) assert.ok(float.includes(decl), decl);
-  assert.match(block(`${CAST} header`), /margin-left: calc\(-1 \* var\(--space-8\)\);/, "the band still spans the card");
-  assert.match(block(`${CAST} .actions`), /clear: left;/, "the footer takes the card's width under the figure");
-  assert.match(block(`${CAST} :is(.where, .ask, .said, .ledger-line, .wrapup, .actions)`), /margin-top: var\(--card-rows\);/, "the flex gap as a margin");
+  assert.match(block("& header", cast), /margin-left: calc\(-1 \* var\(--space-8\)\);/, "the band still spans the card");
+  assert.match(block("& :is(.where, .ask, .said, .ledger-line, .wrapup, .actions)", cast), /margin-top: var\(--card-rows\);/, "the flex gap as a margin");
+  assert.doesNotMatch(cast, /clear:/, "the footer wraps as any row: beside the figure when it starts above the foot");
+  assert.match(block("&.open-text .reply-line .play", cast), /display: inline-grid;/, "Full text: the play button in the reply's first line, never a float past it");
+  assert.match(block("&.open-text .said .reply-line > p.reply", cast), /display: inline;/);
 });
 
 test("#817: the light comes from behind every figure's middle, and is down to --under-text before the text", () => {
   const css = read("./fleet/wall.css");
-  const block = (sel, text = css) => text.match(new RegExp(`\\n\\s*${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
   const decls = (body) => Object.fromEntries([...body.matchAll(/(--[\w-]+|(?<![\w-])left|width|padding-left):\s*([^;]+);/g)].map(([, k, v]) => [k, v.trim()]));
   /** A declared length in px: var()s from `env`, calc() and min() evaluated, cqi against a wall `cqi` px wide. */
   const px = (expr, env, cqi = 1920) => {

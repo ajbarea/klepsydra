@@ -794,29 +794,33 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .marks:not(:empty) { height: 15px; } /* the epithet's line: the nameplate keeps its height */
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .marks svg { width: 15px; height: 9px; flex: none; }
 /* A cast figure is shorter than its card's text (#821): the text wraps it, as print wraps a
-   figure. A float as tall as its foot below the band holds the text's column beside it; each row
-   that starts past the foot takes the card's width, and the footer always does, its rule under
-   the figure, so no empty column is left below it. A row that starts beside the figure keeps the
-   column to its end (each is a clamped box, which a float cannot wrap), so at most that one row
-   overhangs the foot. Block flow, so the flex gaps become margins.
+   figure. A float as tall as its foot below the band holds the text's column beside it, and each
+   row that starts past the foot takes the card's width. A row that starts beside the figure keeps
+   the column to its end (a clamped box, or the footer's flex box, which a float cannot wrap), so at
+   most that one row overhangs the foot. Block flow, so the flex gaps become margins.
    The tall hero fills its card and keeps the column, until Full text runs his text past him. */
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop:not(.open-text)) { display: flow-root; padding-left: var(--space-8); }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop:not(.open-text)) header { margin-left: calc(-1 * var(--space-8)); }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop:not(.open-text)) .meta::before {
-  content: "";
-  float: left;
-  width: calc(var(--text-from) - var(--space-8));
-  height: calc(var(--stand-h) - var(--stand-over) - var(--band-h));
+.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop:not(.open-text)) {
+  display: flow-root;
+  padding-left: var(--space-8);
+  padding-bottom: 0; /* the footer keeps it, so a short text's card ends at the figure's foot */
+  & .actions { margin-bottom: var(--space-5); }
+  & header { margin-left: calc(-1 * var(--space-8)); }
+  & .meta::before {
+    content: "";
+    float: left;
+    width: calc(var(--text-from) - var(--space-8));
+    height: calc(var(--stand-h) - var(--stand-over) - var(--band-h));
+  }
+  & :is(.where, .ask, .said, .ledger-line, .wrapup, .actions) { margin-top: var(--card-rows); }
+  & :is(.also, .crew-line) { margin-top: calc(var(--card-rows) - 4px); }
+  /* Full text unclamps the exchange, so its lines wrap the figure one by one: plain text, the play
+     button inline at the reply's start. The prompt keeps its box, its quote bar beside the figure.
+     align-content on a block would make it its own formatting context, clear of the float. */
+  &.open-text :is(.said, .reply-line:not([hidden]), .said p:not(:empty, [hidden], .prompt)) { display: block; overflow: visible; align-content: normal; }
+  &.open-text .said > * + * { margin-top: var(--space-1); }
+  &.open-text .reply-line .play { display: inline-grid; vertical-align: top; margin-right: var(--space-3); }
+  &.open-text .said .reply-line > p.reply { display: inline; } /* outranks the block rule above */
 }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop:not(.open-text)) :is(.where, .ask, .said, .ledger-line, .wrapup, .actions) { margin-top: var(--card-rows); }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop:not(.open-text)) :is(.also, .crew-line) { margin-top: calc(var(--card-rows) - 4px); }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop:not(.open-text)) .actions { clear: left; }
-/* Full text unclamps the exchange, so its lines wrap the figure one by one: plain blocks, the
-   play button floated beside the reply's first line. The prompt keeps its box, its quote bar
-   beside the figure. */
-.wall:not([data-density="compact"]) .card.has-stand.open-text:not(.tone-done, .dim) :is(.said, .reply-line:not([hidden]), .said p:not(:empty, [hidden], .prompt)) { display: block; overflow: visible; align-content: normal; } /* align-content on a block would make it its own formatting context, clear of the float */
-.wall:not([data-density="compact"]) .card.has-stand.open-text:not(.tone-done, .dim) .said > * + * { margin-top: var(--space-1); }
-.wall:not([data-density="compact"]) .card.has-stand.open-text:not(.tone-done, .dim) .reply-line .play { float: left; margin-right: var(--space-3); }
 /* The pill keeps to the text's column, its label giving way first: it never reaches the figure. */
 .wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .pill { max-width: calc(100% - var(--text-from) - var(--space-6)); }
 .wall:not([data-density="compact"]) .card.has-stand.has-menu:not(.tone-done, .dim) .pill { max-width: calc(100% - var(--text-from) - var(--space-3) - 24px - var(--space-2)); }
