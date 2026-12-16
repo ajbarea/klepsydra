@@ -3293,6 +3293,22 @@ check "#444: with his successor running and only his pane watcher left, fleet cl
   "$out $(grep -c '^SUBMIT /exit' "$work/fo444.log") $(grep -c '^EXIT AND STOP TASKS' "$work/fo444.log") $(fleet_panes | grep -cx -- "$fo")" \
   "closed: $fo ($fo) 1 1 0"
 t kill-window -t "$fo" 2>/dev/null
+# #852: a loaded machine stalls fleet close past its 5 s wait for "/exit " to show in the box
+# (here: its process group stopped for 6 s while the box is still slow to redraw). The box holds
+# it by then, so the wait's last look, taken after the stall, sees it and the close goes on.
+fo=$(pane fo852 '{"above":["⏺ Done."],"exit_dialog":true,"on_submit":"none","log_typed":true,"echo_delay":3}'); settle
+jq -c --arg p "$fo" '.tmux.pane = $p' "$KLEPSYDRA_DIR/fleet/$OLD444.json" >"$work/fo.t" && mv -f "$work/fo.t" "$KLEPSYDRA_DIR/fleet/$OLD444.json"
+setsid bash "$here/fleet" close "$fo" >"$work/fo852.out" 2>/dev/null & cp=$!
+for _ in $(seq 400); do grep -q '^TYPED /exit' "$work/fo852.log" && break; sleep 0.02; done
+sleep 0.5; kill -STOP -- "-$cp"; sleep 6; kill -CONT -- "-$cp"; wait "$cp"
+check "#852: a close stalled for longer than its wait, just after \"/exit \" went in, still sees it in the box and retires the pane" \
+  "$(cat "$work/fo852.out") $(grep -c '^SUBMIT /exit' "$work/fo852.log") $(grep -c '^EXIT AND STOP TASKS' "$work/fo852.log") $(fleet_panes | grep -cx -- "$fo")" \
+  "closed: $fo ($fo) 1 1 0"
+t kill-window -t "$fo" 2>/dev/null
+# The look that fails a wait starts after its deadline: a look stalled past it is followed by one more.
+slow_look() { (( ++slow_looks > 1 )) || { sleep 2.1; return 1; }; }
+check "#852: wait_for looks once more after a look stalled past its deadline, and that look decides" \
+  "$(slow_looks=0; wait_for "$h" 1 slow_look; echo "$? $slow_looks")" "0 2"
 rm -f "$KLEPSYDRA_DIR/fleet/$OLD444.json" "$KLEPSYDRA_DIR/fleet/$NEW444.json" "$FLEET_STATE/orchestrator.pane" "$FLEET_STATE/orchestrator.session"
 # The race: the pane goes busy while close waits for the pane lock (a send mid-paste); the check runs under the lock.
 exec 8>"$FLEET_STATE/locks/send-${b#%}"; flock 8

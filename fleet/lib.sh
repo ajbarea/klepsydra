@@ -534,15 +534,18 @@ usec_of() { # SECONDS
 # Wait up to SECONDS (a fraction allowed) for pane PANE's screen to satisfy
 # CHECK (a function given the screen); fails on time out. Timed on
 # EPOCHREALTIME, the wall clock SECONDS counts in whole seconds, so a 1.5 s
-# wait is 1.5 s, not 1 to 2.
+# wait is 1.5 s, not 1 to 2. The time is read before each look, so the look
+# that fails it starts after the deadline, even past a stall.
 wait_for() { # PANE SECONDS CHECK
-  local s end
+  local s end late
   usec_of "$2"
   end=$(( ${EPOCHREALTIME//[!0-9]/} + USEC ))
   while :; do
+    late=0
+    (( ${EPOCHREALTIME//[!0-9]/} >= end )) && late=1
     s=$(screen "$1")
     "$3" "$s" && return 0
-    (( ${EPOCHREALTIME//[!0-9]/} >= end )) && return 1
+    (( late )) && return 1
     sleep "${FLEET_TICK:-0.5}"
   done
 }
@@ -561,22 +564,22 @@ limit_menu() {
 
 # Type TEXT into PANE's empty input box and wait until the box holds exactly
 # it. If it holds more (AJ typed meanwhile), the script's own characters are
-# backed out, leaving his, and it fails.
+# backed out, leaving his, and it fails. Waits up to 5 s as wait_for does.
 type_exactly() { # PANE TEXT
-  local p=$1 text=$2 end got want
+  local p=$1 text=$2
   # Compared without whitespace: a long line wraps in the box.
-  want=${text//[[:space:]]/}
+  TYPED_WANT=${text//[[:space:]]/}
   t send-keys -t "$p" -l "$text"
-  end=$((SECONDS + 5))
-  while (( SECONDS < end )); do
-    got=$(input_text "$(screen "$p")")
-    got=${got//[[:space:]]/}
-    [[ $got == "$want" ]] && return 0
-    [[ ${#got} -gt ${#want} ]] && break
-    sleep "${FLEET_TICK:-0.5}"
-  done
+  wait_for "$p" 5 typed_or_more && [[ $TYPED_GOT == "$TYPED_WANT" ]] && return 0
   t send-keys -t "$p" -N "${#text}" BSpace
   return 1
+}
+# type_exactly's check: SCREEN's box holds TYPED_WANT, or more (AJ typed too);
+# what it holds, without whitespace, is left in TYPED_GOT.
+typed_or_more() { # SCREEN
+  TYPED_GOT=$(input_text "$1")
+  TYPED_GOT=${TYPED_GOT//[[:space:]]/}
+  [[ $TYPED_GOT == "$TYPED_WANT" ]] || (( ${#TYPED_GOT} > ${#TYPED_WANT} ))
 }
 
 not_busy() { has_input_box "$1" && ! busy "$1"; }
@@ -902,10 +905,12 @@ deliver_now() { # PANE FILE [any]
 }
 # took_enter, polled up to SECONDS.
 wait_took() { # PANE SECONDS WANT GONE ANY
-  local end=$((SECONDS + $2)) r
+  local end=$((SECONDS + $2)) r late
   while :; do
+    late=0
+    (( SECONDS >= end )) && late=1 # read before the look, as wait_for
     r=$(took_enter "$1" "$3" "$4" "$5") && { echo "$r"; return 0; }
-    (( SECONDS >= end )) && return 1
+    (( late )) && return 1
     sleep "${FLEET_TICK:-0.5}"
   done
 }

@@ -299,8 +299,10 @@ close_now() { # PANE NAME SID
 # FLEET_CLOSE_EXIT_WAIT s. A former orchestrator's dialog is answered with that default instead:
 # at_rest let through only his pane watcher, which his successor runs now.
 exit_wait() { # PANE
-  local end=$((SECONDS + ${FLEET_CLOSE_EXIT_WAIT:-30})) s stopped=0
+  local end=$((SECONDS + ${FLEET_CLOSE_EXIT_WAIT:-30})) s stopped=0 late
   while :; do
+    late=0
+    (( SECONDS >= end )) && late=1 # read before the look, as wait_for
     fleet_panes | grep -qx -- "$1" || return 0
     s=$(screen "$1")
     if (( FORMER_ORCH && !stopped )) && exit_dialog "$s"; then
@@ -312,7 +314,7 @@ exit_wait() { # PANE
       wait_for "$1" 5 no_exit_dialog || return 16
       return 14
     fi
-    (( SECONDS >= end )) && return 15
+    (( late )) && return 15
     sleep "${FLEET_TICK:-0.5}"
   done
 }
