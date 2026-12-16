@@ -1,33 +1,21 @@
 # IMPL: klepsydra main
 
-## Branch fix/login-expired (#836): an expired login is no usage limit
-- First commit on the branch ("an expired login is no usage limit"): launch.sh/await_turn report brief=login-expired; mark_login_expired keeps a per-folder
-  mark (credentials mtime, never contents); recover retries once on another folder; FLEET_PROMPT_RE.
-- Review r1 fixes: transcript's first answer decides, the screen only on an idle pane and only on
-  Claude Code's own `⎿` line; a marked pick opens no pane and logs no new ERROR (launch.sh,
-  recover); await_turn marks only a known folder; mark keyed by readlink -m; deleted credentials
-  stay expired, only a newer file renews; FLEET_PROMPT_RE adds worker reports, delegate notes and
-  the crons-unread note; room_elsewhere, fresh-now, doctor read identity with account_id_of.
-- Review r2 fixes: one rule for launch.sh and deliver (login_answered: the transcript's first
-  answer past where it stood before the prompt, prompt_answer; else the screen less the prompt's
-  own echo, echo_of); FLEET_PROMPT_RE anchors keepalive's full shape and a report only from a
-  worker the fleet knows (fleet_prompt_re); fresh()/heph_move_body's log-only branches folded in.
-- Review r3 fixes: a deliver that sees the spinner waits, as launch.sh does, for the transcript's
-  first answer (one helper, await_answer, capped at FLEET_LIMIT_WAIT) before it says started, so a
-  login that spins first is login-expired; every started in deliver_brief goes through await_turn;
-  fake_pane login_delay; a test reaches the box-emptied-before-Enter call.
-- Review r4 fixes: the resume service's submit (continue message, AJ's line) reads an expired login
-  through the same helper as deliver (sent_mark before the Enter, sent_login after it); deliver and
-  the continue wait SENT_ANSWER_WAIT (1.5 s, from 984 measured turns) where launch.sh keeps
-  FLEET_LIMIT_WAIT; wait_for times on EPOCHREALTIME (fractions allowed); fake_pane `thinking`;
-  tests reach both late-Enter branches of deliver_brief with a spinner-then-login pane.
-- Review r5 fixes: rl5-rl7 seed an earlier transcript record, so the continue's offset is tested;
-  a malformed FLEET_SENT_ANSWER_WAIT falls back to 1.5 s with a WARN. Verify pass clean. Review DONE.
-- Left for the PR: hooks/klepsydra-launch.sh keeps its own account_of, which ignores the mark.
-- Next: after fix/guard-mutant-kills merges (its guard mutant failed this branch's 12-15 gate),
-  rebase, `make pre-push`, push, PR (closes #836), merge, `fleet install`.
-- Verify: `make test-fleet` (launch, resume, recover, accounts shards hold the #836 checks),
-  `make test-accounts`, `make test-keepalive`.
+## Branch fix/close-flake-852 (#852): a stalled wait looks once more before it gives up
+- Cause: type_exactly typed `/exit ` and polled `while (( SECONDS < end ))`, reading the clock
+  after the last look; a ~5 s stall past an early look ended the wait with no final look, so
+  close backspaced and refused (check=typing). A 6 s SIGSTOP in the test reproduces it; the
+  natural stall is inferred.
+- Fix: poll_until (lib.sh) reads the clock before each try and fails only after a try begun past
+  the deadline; wait_for, wait_took and close.sh's exit_wait (exit_step) all poll through it.
+  The #444 close case prints close's words, log and pane keys on a miss.
+- Review: two fresh Opus rounds; round 2 clean (close shard 152/152, test-cap 121/121).
+- Next: `make pre-push`, push, PR (Fixes #852), CI, merge, `fleet install`.
+- Verify: `make test-fleet FLEET_SHARD=close`, `make test-cap`.
+
+## Landed 12-16: #836 an expired login is no usage limit (PR #854, 03a93f7a)
+- Installed 12-16 05:46; `fleet doctor` 0 failed; `fleet accounts` marks no folder expired.
+- Gate fixes on the way: SC2329 directives, shellcheck pinned to 0.11.0 (#856), guard rows for
+  'proc-subst shell allowed' (#857).
 
 ## Landed 12-10: #739 PR1 the CI push gate (PR #827, fda5fc5)
 - make pre-push runs the CI checks a change reaches (ci-gate.toml) and stamps the tree; the
