@@ -15,7 +15,11 @@
 - r3: code-review medium 9 (fixed: rows margined by place, not name; Full text margins after a
   hidden row; test reads wall.css once and finds rows by place) + Opus reader clean (Nit fixed:
   every declaration nested, so a browser without nesting keeps the column). Float top/bottom
-  probed = band edge / figure foot on 26 cards. Next: verify pass, PR, merge, build, live, shots.
+  probed = band edge / figure foot on 26 cards.
+- 12-16 resume: rebased on ff6e8522; case 62/0 (main's wall.css: 19/43, AJ's split cards red).
+  Fixture BEFORE/AFTER: fleet-briefing shots/2026-12-16/klepsydra-821-*. Next:
+  PR, merge, build + install, live 960/1920 shots. Verify pass 12-16 clean (3 Nits left:
+  long Full-text prompt beside a figure untested; .actions margin copies --card-pad by hand).
 
 ## Branch fix/close-flake-852 (#852): a stalled wait looks once more before it gives up
 - Cause: type_exactly typed `/exit ` and polled `while (( SECONDS < end ))`, reading the clock
