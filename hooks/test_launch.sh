@@ -1215,9 +1215,11 @@ check "#290: the pane shows its saved screen and how to close it" \
 w2=$(ti new-window -d -P -F '#{pane_id}' -t s: "sh -c 'sleep 0.3; exit 3'")
 for _ in $(seq 50); do [[ -n $(ti show -pqv -t "$w2" @klepsydra_dead 2>/dev/null) ]] && break; sleep 0.1; done
 check "#290: a non-zero exit is marked with its status" "$(ti show -pqv -t "$w2" @klepsydra_dead | cut -d' ' -f2-)" "its process exited with status 3"
-kill -TERM "$(ti display -p -t "$w2" '#{pane_pid}')"; sleep 1
+kill -TERM "$(ti display -p -t "$w2" '#{pane_pid}')"
 # (display -t names a gone pane with empty fields and exit 0 in tmux 3.4, so the list decides.)
-check "#290: its viewer killed: the pane is closed" "$(ti list-panes -a -F '#{pane_id}' | grep -cx -- "$w2")" "0"
+for _ in $(seq 100); do ti list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qx -- "$w2" || break; sleep 0.1; done
+check "#290: its viewer killed: the pane is closed" \
+  "$(ti list-panes -a -F '#{pane_id}' | grep -cx -- "$w2") (dead mark: $(ti show -pqv -t "$w2" @klepsydra_dead 2>/dev/null))" "0 (dead mark: )"
 # #292 review 3 (m2): a viewer's pane started again by hand keeps the old mark;
 # the program there dying is a new death, saved and shown, never closed unsaved.
 w3=$(ti new-window -d -P -F '#{pane_id}' -t s: "sh -c 'sleep 0.3; exit 3'")
