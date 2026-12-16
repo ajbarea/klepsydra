@@ -515,6 +515,20 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   assert.match(css, /\n {2}\.card\.arriving video\.loop \{ transform-origin: 50% 100%; animation: figure-arrive/, "the loop arrives as a figure does, in the motion-allowed block");
 });
 
+test("#821: every comfortable card keeps its own height, and a cast card's text wraps its figure", () => {
+  const css = read("./fleet/wall.css");
+  const block = (sel) => css.match(new RegExp(`\\n${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
+  assert.match(block('.wall:not([data-density="compact"]) > .card'), /align-self: start;/, "none stretched to a taller row-mate, at any width");
+  // A cast stand: not the tall hero, unless Full text runs his text past him.
+  const CAST = '.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop:not(.open-text))';
+  assert.match(block(CAST), /display: flow-root;[\s\S]*padding-left: var\(--space-8\);/, "block flow, the float's width taking the text past the figure");
+  const float = block(`${CAST} .meta::before`);
+  for (const decl of ['content: "";', "float: left;", "width: calc(var(--text-from) - var(--space-8));", "height: calc(var(--stand-h) - var(--stand-over) - var(--band-h));"]) assert.ok(float.includes(decl), decl);
+  assert.match(block(`${CAST} header`), /margin-left: calc\(-1 \* var\(--space-8\)\);/, "the band still spans the card");
+  assert.match(block(`${CAST} .actions`), /clear: left;/, "the footer takes the card's width under the figure");
+  assert.match(block(`${CAST} :is(.where, .ask, .said, .ledger-line, .wrapup, .actions)`), /margin-top: var\(--card-rows\);/, "the flex gap as a margin");
+});
+
 test("#817: the light comes from behind every figure's middle, and is down to --under-text before the text", () => {
   const css = read("./fleet/wall.css");
   const block = (sel, text = css) => text.match(new RegExp(`\\n\\s*${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";

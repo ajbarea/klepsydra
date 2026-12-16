@@ -1128,7 +1128,7 @@ UNDER_FIGURES = """() => [...document.querySelectorAll('#wall > .card')].map((c)
   const steps = rowEls.slice(1).map((e, i) => Math.round(e.getBoundingClientRect().top - text[i].bottom) + (e.matches('.also, .crew-line') ? 4 : 0));
   const art = [...c.querySelectorAll('video.loop, .figure')].find((e) => getComputedStyle(e).display !== 'none')?.getBoundingClientRect()
     ?? { left: r.left, right: r.left, top: r.top, bottom: r.top, width: 0 };
-  const stand = c.matches('.has-stand:not(.tone-done, .dim)'), hero = stand && art.width > 300 && !c.matches('.open-text');
+  const stand = c.matches('.has-stand:not(.tone-done, .dim)'), hero = stand && c.matches('.wall[data-hero="tall"] .has-loop:not(.open-text)');
   const got = { name: c.querySelector('header .name').textContent.trim(), stand, hero,
     gap: Math.round(foot.top - Math.max(...text.map((t) => t.bottom))), rows: parseFloat(cs.rowGap || '0') || parseFloat(getComputedStyle(c.querySelector('.actions')).marginTop),
     byFigure: r.height <= parseFloat(cs.minHeight) + 1, under: Math.round(r.bottom - art.bottom),
