@@ -533,7 +533,7 @@ usec_of() { # SECONDS
 }
 # Run COMMAND every FLEET_TICK until it succeeds or SECONDS (a fraction allowed)
 # pass; fails on time out. Timed on EPOCHREALTIME, the wall clock SECONDS counts
-# in whole seconds, so a 1.5 s wait is 1.5 s, not 1 to 2. The time is read before
+# in whole seconds, so a 1 s wait lasts 1 s, not 0 to 1. The time is read before
 # each try, so the try that fails it starts after the deadline, even past a stall.
 poll_until() { # SECONDS COMMAND...
   local end late
