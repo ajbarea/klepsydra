@@ -425,7 +425,11 @@ fi
 
 # Two accounts: each config folder logged in, the others in step with ~/.claude.
 for dir in $FLEET_ACCOUNTS; do
-  if id=$(account_of "$dir"); then
+  if login_expired "$dir"; then
+    st=warn
+    [[ $dir == "$FLEET_DEFAULT_CONFIG" ]] && st=FAIL
+    report "$st" "account $dir" "login expired, so the fleet skips it: $(login_cmd "$dir")"
+  elif id=$(account_of "$dir"); then
     report ok "account $dir" "logged in: $(account_label "$id")"
   elif [[ $dir == "$FLEET_DEFAULT_CONFIG" ]]; then
     report FAIL "account $dir" "not logged in: claude auth login"
@@ -451,7 +455,7 @@ for p in $orch $panes; do
     pref=${FLEET_ACCOUNTS%% *} c=$(pane_config "$p") who=$(reg_field "$p" 2)
   fi
   pref_id=$(account_of "$pref") || continue
-  [[ $c != "$pref" && $(account_of "$c") != "$pref_id" ]] && back_room "$pref_id" "$now" && away+="$p ($who, prefers $(account_label "$pref_id")) "
+  [[ $c != "$pref" && $(account_id_of "$c") != "$pref_id" ]] && back_room "$pref_id" "$now" && away+="$p ($who, prefers $(account_label "$pref_id")) "
 done
 if [[ -n $away ]]; then
   report warn "preferred accounts" "on another account while their own has room: ${away% } (each moves back at its next finished turn)"

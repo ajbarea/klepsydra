@@ -28,6 +28,9 @@ mkdir -p "$work/bin" "$work/state" "$work/rec" "$work/home" "$work/cfg-a" "$work
 export HOME="$work/home" FLEET_STATE="$work/state" FLEET_SOCK="acct-test-$$" KLEPSYDRA_DIR="$work/kd"
 export FLEET_DEFAULT_CONFIG="$work/cfg-a" FLEET_DEFAULT_JSON="$work/cfg-a.json" FLEET_ACCOUNTS="$work/cfg-a $work/cfg-b"
 export FLEET_HEADLESS_CONFIG="$work/no-api" FLEET_LIVE_CONF=0 FLEET_VOICES=0
+# Never AJ's briefing: an expired login writes a needs-you line (#836).
+export FLEET_BRIEFING="$work/briefing" FLEET_NEEDS_YOU="$work/briefing/needs-you.md" FLEET_LOG="$work/fleet.log"
+unset NEEDS_YOU
 export FLEET_GH="$work/bin/gh" FLEET_ANT="$work/bin/ant" FLEET_CURL="$work/bin/curl" REC="$work/rec" FX="$fx"
 # 2026-11-30 12:00 UTC: the fixtures' month.
 export FLEET_NOW=1796040000
@@ -135,6 +138,15 @@ check "agy's windows, comma-separated with no trailing comma (main left one)" "$
 rm -f "$work/cfg-b/.credentials.json"
 check "a folder not logged in says how to log in" "$(acc | grep -c "cfg-b: not logged in (CLAUDE_CONFIG_DIR=$work/cfg-b claude auth login)")" 1
 login b personal
+# #836: a folder whose login expired (marked by a launch) is no room: it says so, with the command.
+bash -c '. "$1/lib.sh"; mark_login_expired "$2"' _ "$here" "$work/cfg-b" 2>/dev/null
+out=$(acc)
+check "#836: a folder whose login expired says so with the command, is no pick, and its account is no reading line" \
+  "$(grep -c "^  $work/cfg-b: login expired (CLAUDE_CONFIG_DIR=$work/cfg-b claude auth login)" <<<"$out") $(grep -c '^\*' <<<"$out") $(grep -c '^  personal:' <<<"$out")" "1 1 0"
+check "#836: and --json marks it login_expired, with no room" \
+  "$(acc --json | jq -c '.[] | select(.dir == "'"$work/cfg-b"'") | [.login_expired, .logged_in, .five_hour_room]')" "[true,false,null]"
+touch -d '+1 min' "$work/cfg-b/.credentials.json"
+check "#836: signed in again, it has its room back" "$(acc | grep -c "cfg-b: Personal, five-hour room 43%")" 1
 
 echo "fleet accounts: Copilot from GitHub's AI credit usage (#588)"
 rm -f "$REC/gh-calls"; out=$(acc)

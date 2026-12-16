@@ -148,18 +148,23 @@ exhausted() {
     | select(. != null and (.used_percentage // 0) >= 100 and (.resets_at // 0) > $now)' "$f" >/dev/null 2>&1
 }
 
-# Press Enter on PANE's input and say whether it left the box: a turn, the limit
-# again, or an emptied box. Not `started`: the old limit banner above the box
-# reads as started before the Enter lands (#573).
-submit() { # PANE
+# Press Enter on PANE's input, which holds TEXT, and say whether it left the
+# box: yes (a turn, the limit again, or an emptied box), login-expired (an
+# expired login answered it, as deliver reads one: sent_login, which marks the
+# pane's folder) or no. Not `started`: the old limit banner above the box reads
+# as started before the Enter lands (#573).
+submit() { # PANE TEXT
+  sent_mark "$1"
   t send-keys -t "$1" Enter
-  if wait_for "$1" "$START_WAIT_S" sent_or_started; then echo yes; else echo no; fi
+  wait_for "$1" "$START_WAIT_S" sent_or_started || { echo no; return; }
+  squash "$2"
+  if sent_login "$1" "$(screen "$1")" "$SQUASHED" "$SENT_TP" "$SENT_FROM"; then echo login-expired; else echo yes; fi
 }
 # Type the continue message into PANE's empty box and submit it. Run it under
 # pane_locked, as every typer is.
 resume_typed() { # PANE
   type_exactly "$1" "$MSG" || { echo "no: AJ typed meanwhile"; return; }
-  submit "$1"
+  submit "$1" "$MSG"
 }
 
 # ARMED: the time SCREEN's last "Continuing automatically at TIME" below the
@@ -404,8 +409,10 @@ heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
   new=$(grep -o 'pane=%[0-9]*' <<<"$out" | cut -d= -f2) got=$(grep -o 'brief=[A-Za-z-]*' <<<"$out" | cut -d= -f2)
   nsid=$(grep -o 'session=[0-9a-f-]*' <<<"$out" | cut -d= -f2)
   [[ -n $new && -n ${MOVE_NEW:-} ]] && printf '%s\n' "$new" >"$MOVE_NEW"
+  # No pane (an expired login among the reasons: launch.sh closed its pane and
+  # marked the folder, so the next pick skips it).
   if [[ -z $new ]]; then
-    flog ERROR "orchestrator not moved: the new session did not start" pane="$p" to="$to"
+    flog ERROR "orchestrator not moved: the new session did not start" pane="$p" to="$to" brief="${got:-none}"
     return 3
   fi
   if [[ $got != started ]]; then
@@ -1402,7 +1409,7 @@ one() { # PANE
     # AJ's own line is his call: it goes out over the cap too, logged.
     [[ -n $reg ]] && ! cap_take "$cfg" "$name" "$p" &&
       flog WARN "AJ's line goes out over the worker cap" pane="$p" name="$name" said="$(cap_said "$cfg")"
-    got=$(pane_locked "$p" submit "$p") || got="no: another typer held the pane"
+    got=$(pane_locked "$p" submit "$p" "$typed") || got="no: another typer held the pane"
     flog INFO "resumed: sent what AJ typed" pane="$p" account="${ACTIVE:-unknown}" switched="$switched" started="$got" text="${typed:0:200}"
   elif [[ ${note[$p]:-} == "[Pasted text #"* ]] && { split_screen "$s"; ! grep -qF -- "❯ ${note[$p]}" <<<"$ABOVE"; }; then
     flog WARN "a pasted block left the prompt unsent and cannot be typed again; resuming without it" pane="$p" text="${note[$p]}"

@@ -12,14 +12,21 @@ A test steers it through a JSON state file, re-read on every tick:
   busy       a turn is running (the spinner shows)
   input      text to put in the input box now (then removed from the file)
   clear      empty the input box now (then removed from the file)
-  on_submit  what a submitted line starts: "busy" (default), "limit", "none",
+  on_submit  what a submitted line starts: "busy" (default), "limit",
+             "login" (an expired login's error record and banner),
+             "reply" (an assistant record and a reply line, then idle), "none",
              "taken" (its prompt record, then no turn) or
              "queue" (Claude Code queued it: its line shows above the box,
              and queue_box, when set, is what the box holds after)
+  echo_lines a submitted text's later lines show under its first, indented
+             two spaces, as Claude Code echoes a prompt (default: the first only)
+  reply_lines  the lines a "reply" draws (default: "⏺ ok")
   rc         "off" (default) or "on": Remote Control already connected
   rc_delay   seconds before /remote-control's answer shows
   limit_delay  seconds a "limit" submit spins before its synthetic error record and banner
+  login_delay  seconds a "login" submit spins before its error record and banner
   busy_delay seconds before a submitted turn's spinner shows
+  thinking   a "busy" turn writes no assistant record (still thinking: no answer yet)
   submit_delay seconds submit() takes before clearing the box and redrawing
   menu       "limit" shows Claude Code's limit menu
   paste_prefix  text typed into the box just before the next paste (AJ
@@ -129,6 +136,8 @@ LIMIT_MENU = [
 
 
 LIMIT_BANNER = "  ⎿  You've hit your session limit · resets 1:10pm (America/New_York)"
+LOGIN_TEXT = "Login expired · Run /login to sign in again, or re-authenticate your Anthropic profile"
+LOGIN_BANNER = "  ⎿  " + LOGIN_TEXT
 
 
 class Pane:
@@ -147,6 +156,7 @@ class Pane:
             None  # when a limit submit's error record is written (limit_delay)
         )
         self.banner_at = None  # and when its banner follows
+        self.login_at = None  # when a login submit's record is written (login_delay)
         self.last_submit = ""
         self.buf = b""
         self.shown = None
@@ -253,6 +263,8 @@ class Pane:
         self.state.setdefault("above", []).append(
             "❯ " + text.splitlines()[0] if text else "❯"
         )
+        if self.state.get("echo_lines"):
+            self.state["above"].extend("  " + line for line in text.splitlines()[1:])
         then = self.state.get("on_submit", "busy")
         if then != "none":
             self.record({"type": "user", "message": {"role": "user", "content": text}})
@@ -270,7 +282,43 @@ class Pane:
                 self.state["busy"] = True
             else:
                 self.limited()
+        elif then == "reply":
+            self.record(
+                {
+                    "type": "assistant",
+                    "message": {
+                        "role": "assistant",
+                        "content": [{"type": "text", "text": "ok"}],
+                    },
+                }
+            )
+            self.state.setdefault("above", []).extend(
+                self.state.get("reply_lines", ["⏺ ok"])
+            )
+        elif then == "login":
+            # As a limit: a spinner first (login_delay), then the record and banner.
+            delay = float(self.state.get("login_delay", 0))
+            if delay:
+                self.login_at = time.time() + delay
+                self.state["busy"] = True
+            else:
+                self.expired()
         self.save()
+
+    def expired(self):
+        self.record(
+            {
+                "type": "assistant",
+                "isApiErrorMessage": True,
+                "error": "invalid_request",
+                "message": {
+                    "role": "assistant",
+                    "model": "<synthetic>",
+                    "content": [{"type": "text", "text": LOGIN_TEXT}],
+                },
+            }
+        )
+        self.state.setdefault("above", []).append(LOGIN_BANNER)
 
     def key(self, data):
         if self.state.get("deaf"):
@@ -368,7 +416,12 @@ class Pane:
             {
                 "type": "assistant",
                 "isApiErrorMessage": True,
-                "message": {"role": "assistant", "model": "<synthetic>", "content": []},
+                "error": "rate_limit",
+                "message": {
+                    "role": "assistant",
+                    "model": "<synthetic>",
+                    "content": [{"type": "text", "text": LIMIT_BANNER.split("⎿  ")[1]}],
+                },
             }
         )
         if banner:
@@ -381,6 +434,11 @@ class Pane:
             self.limited(banner=False)
             self.banner_at = time.time() + 0.5  # the banner trails the record
             self.save()
+        if self.login_at is not None and time.time() >= self.login_at:
+            self.login_at = None
+            self.state["busy"] = False
+            self.expired()
+            self.save()
         if self.banner_at is not None and time.time() >= self.banner_at:
             self.banner_at = None
             self.state.setdefault("above", []).append(LIMIT_BANNER)
@@ -389,9 +447,13 @@ class Pane:
             self.busy_at = None
             self.state["busy"] = True
             self.save()
-            self.record(
-                {"type": "assistant", "message": {"role": "assistant", "content": []}}
-            )
+            if not self.state.get("thinking"):
+                self.record(
+                    {
+                        "type": "assistant",
+                        "message": {"role": "assistant", "content": []},
+                    }
+                )
         if self.rc_at is not None and time.time() >= self.rc_at:
             self.rc_at = None
             if self.rc_was_on:

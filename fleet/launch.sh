@@ -13,7 +13,11 @@
 # The whole launch has FLEET_LAUNCH_DEADLINE seconds (a session that takes no
 # keys, as on 10-29, fails in bounded time instead of holding its caller), and
 # only the window's creation is serialised with other launches.
-# Prints one line: pane=%N session=UUID account=DIR avail=MiB brief=started|blocked-by-limit|NOT-DELIVERED.
+# Prints one line: pane=%N session=UUID account=DIR avail=MiB brief=started|blocked-by-limit|login-expired|NOT-DELIVERED.
+# A brief Claude Code answers with an expired login prints pane=none and
+# brief=login-expired and exits 1: the pane is closed, the folder marked
+# (mark_login_expired, so the next pick skips it) and NAME's row left as it was.
+# A folder already marked opens no pane and prints the same.
 # The worker cap (#693, fleet/cap.sh) holds every launch but the orchestrator's:
 # over its account's cap a launch is refused, printing "CAP: " and who runs
 # (exit 2); --force REASON first launches anyway and logs REASON. FLEET_REPLACES
@@ -76,6 +80,13 @@ if [[ -z $account ]]; then
 fi
 account=${account:-$FLEET_DEFAULT_CONFIG}
 account=$(cap_folder "$account") # "~/.claude/" is the default too, which must not set CLAUDE_CONFIG_DIR
+# A folder already marked (every folder is, when the pick fell back to one):
+# no pane. AJ was told when it was marked, so this is no new ERROR.
+if login_expired "$account"; then
+  flog INFO "launch skipped: the login on its config folder expired and is not renewed yet" name="$name" account="$account" command="$(login_cmd "$account")"
+  echo "pane=none session=$sid account=$account avail=${avail}MiB brief=login-expired" # logcheck: ignore[stderr-for-errors] # the result line
+  exit 1
+fi
 # The worker cap (#693). The reservation counts this launch until it exits,
 # by when its row names the new pane.
 marker=""
@@ -249,12 +260,20 @@ found() { [[ -n $tp ]] || tp=$(FLEET_PROJECTS="$account/projects" transcript "$s
 taken() { limit_line "$1" >/dev/null || { found && grep '"type":"user"' "$tp" | grep -vq '"isMeta":true'; }; }
 turned() { started "$1" || { found && grep -q '"type":"assistant"' "$tp"; }; }
 # At a limit Claude Code spins, then writes a synthetic assistant record
-# (isApiErrorMessage, 0.2-1.7 s after the prompt on AJ's transcripts) and shows the
-# banner. So a turn counts once it settles: a banner or its first assistant record.
-answered() { limit_line "$1" >/dev/null || { found && grep -q '"type":"assistant"' "$tp"; }; }
+# (isApiErrorMessage; how soon after the prompt, measured: lib.sh's
+# sent_answer_wait) and shows the banner. So a turn counts once it settles: a banner or its first assistant record
+# (await_answer, deliver's wait too).
 refused() {
   limit_line "$(screen "$pane")" >/dev/null ||
     { found && grep -m1 '"type":"assistant"' "$tp" | grep -q '"isApiErrorMessage":true'; }
+}
+# An expired login writes the same synthetic record, its text naming /login.
+# The first assistant record, once there, decides; only without one is the
+# screen read (login_screen: idle, only Claude Code's own result line, and
+# none the brief's own echo put there). One rule with deliver's (login_answered).
+login_refused() {
+  found
+  login_answered "$(screen "$pane")" "$(echo_of "$txt")" "$tp" 0
 }
 # Started only once a turn shows: a brief taken but never answered is not delivered.
 if ! wait_for "$pane" "$(capped "${FLEET_READY_WAIT:-60}")" taken; then
@@ -262,9 +281,11 @@ if ! wait_for "$pane" "$(capped "${FLEET_READY_WAIT:-60}")" taken; then
 elif ! wait_for "$pane" "$(capped "${FLEET_TURN_WAIT:-60}")" turned; then
   brief=NOT-DELIVERED
 else
-  # A turn still thinking past FLEET_LIMIT_WAIT is no limit: those answer within 2 s.
-  wait_for "$pane" "$(capped "${FLEET_LIMIT_WAIT:-3}")" answered || :
-  if refused; then brief=blocked-by-limit; else brief=started; fi
+  found || :
+  await_answer "$pane" "$tp" 0 || :
+  if login_refused; then brief=login-expired
+  elif refused; then brief=blocked-by-limit
+  else brief=started; fi
 fi
 if found && grep -q '"subtype":"bridge_status"' "$tp"; then
   flog INFO "remote control on" name="$name" pane="$pane" took_s="$(took)"
@@ -274,8 +295,19 @@ fi
 case $brief in
   started) flog INFO "brief delivered: a turn started" name="$name" pane="$pane" session_id="$sid" account="$account" took_s="$(took)" ;;
   blocked-by-limit) flog WARN "brief delivered, but the account is at its limit; the resume service takes it from here" name="$name" pane="$pane" session_id="$sid" account="$account" took_s="$(took)" ;;
+  login-expired) flog ERROR "brief refused: the login on its config folder expired; the pane closes and the folder is skipped until it is signed in again" name="$name" pane="$pane" session_id="$sid" account="$account" took_s="$(took)" ;;
   *) flog ERROR "brief not delivered" name="$name" pane="$pane" session_id="$sid" account="$account" took_s="$(took)" screen="$(screen "$pane" | plain | grep -v '^[[:space:]]*$' | tail -6)" ;;
 esac
+
+# An expired login holds no slot: its own pane closes, NAME's row stays as it
+# was for the next recover, and the caller picks another folder.
+if [[ $brief == login-expired ]]; then
+  mark_login_expired "$account"
+  kill_pane_reaped "$pane" || flog WARN "the expired login's pane would not close" name="$name" pane="$pane"
+  rm -f -- "$marker"
+  echo "pane=none session=$sid account=$account avail=${avail}MiB brief=login-expired" # logcheck: ignore[stderr-for-errors] # the result line
+  exit 1
+fi
 
 # The registry row for NAME, repointed at this pane and session; a new row when
 # task-NAME.src exists. Other rows are kept as they are.
