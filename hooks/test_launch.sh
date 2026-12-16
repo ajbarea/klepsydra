@@ -1258,7 +1258,7 @@ nopid() { # start command, mark: the hook's tmux calls
   : >"$work/stub.log"
   STUB_LOG="$work/stub.log" STUB_CMD="$1" STUB_MARK="$2" PATH="$fakebin:$PATH" FLEET_BIN="$work/nobin" \
     KLEPSYDRA_DEAD_DIR="$work/dead38" bash "$here/klepsydra-pane-died.sh" /s %9 >/dev/null 2>&1
-  grep -c 'kill-pane' "$work/stub.log"
+  grep -c '^-S /s kill-pane' "$work/stub.log" # the hook's own close, not one inside a viewer's command
 }
 check "3.8: a dead viewer (empty pane_pid) is closed by its command" "$(nopid "cat /x/saved.txt; read -r _; /usr/bin/tmux -S /x/sock kill-pane -t %9" "4242 its process ended on signal 15")" "1"
 check "3.8: a dead program that is not the viewer is not closed" "$(nopid "claude" "4242 its process ended on signal 15")" "0"
