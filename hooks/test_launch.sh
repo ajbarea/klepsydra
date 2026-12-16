@@ -1211,6 +1211,10 @@ check "#290: focus moving off it and back leaves the server running (tmux 3.4 di
 shown=$(ti capture-pane -p -J -S - -t s)
 check "#290: the pane shows its saved screen and how to close it" \
   "$(grep -q '^last words *$' <<<"$shown" && echo screen) $(grep -q 'process ended on signal 15\. .*Press Enter to close\.' <<<"$shown" && echo note)" "screen note"
+# tmux 3.4 can miss an exit right after typed input (#867), so after Enter the
+# viewer closes its own pane, on this server, rather than only exiting.
+check "#867: after Enter the viewer closes its own pane itself" \
+  "$(ti display -p -t "$v0" '#{pane_start_command}' | grep -c -- "read -r _; .*tmux -S [^ ]*$in4 kill-pane -t $v0\"\?\$")" "1"
 # A viewer killed instead of closed with Enter is closed, never started again.
 w2=$(ti new-window -d -P -F '#{pane_id}' -t s: "sh -c 'sleep 0.3; exit 3'")
 for _ in $(seq 50); do [[ -n $(ti show -pqv -t "$w2" @klepsydra_dead 2>/dev/null) ]] && break; sleep 0.1; done
@@ -1256,9 +1260,9 @@ nopid() { # start command, mark: the hook's tmux calls
   : >"$work/stub.log"
   STUB_LOG="$work/stub.log" STUB_CMD="$1" STUB_MARK="$2" PATH="$fakebin:$PATH" FLEET_BIN="$work/nobin" \
     KLEPSYDRA_DEAD_DIR="$work/dead38" bash "$here/klepsydra-pane-died.sh" /s %9 >/dev/null 2>&1
-  grep -c 'kill-pane' "$work/stub.log"
+  grep -c '^-S /s kill-pane' "$work/stub.log" # the hook's own close, not one inside a viewer's command
 }
-check "3.8: a dead viewer (empty pane_pid) is closed by its command" "$(nopid "cat /x/saved.txt; read -r _" "4242 its process ended on signal 15")" "1"
+check "3.8: a dead viewer (empty pane_pid) is closed by its command" "$(nopid "cat /x/saved.txt; read -r _; /usr/bin/tmux -S /x/sock kill-pane -t %9" "4242 its process ended on signal 15")" "1"
 check "3.8: a dead program that is not the viewer is not closed" "$(nopid "claude" "4242 its process ended on signal 15")" "0"
 
 # #260: a session runs on the tmux server's config folder whenever the server is
