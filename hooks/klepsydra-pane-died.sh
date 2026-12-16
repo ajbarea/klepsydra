@@ -35,7 +35,7 @@ IFS=$'\t' read -r dead ppid st sig cmd < <(t display-message -p -t "$pane" $'#{p
 # shown again. A mark left by an older viewer (the pane started again by hand) goes.
 mark=$(t show -pqv -t "$pane" @klepsydra_dead 2>/dev/null)
 if [[ -n $mark ]]; then
-  # With no pid to compare (3.8), the viewer is told by its command: it ends in `read -r _`.
+  # With no pid to compare (3.8), the viewer is told by its command: it holds `read -r _`.
   if [[ ${mark%% *} == "${ppid:-}" || ( -z ${ppid:-} && ${cmd:-} == *"read -r _"* ) ]]; then
     t kill-pane -t "$pane" 2>/dev/null
     flog INFO "a dead pane's viewer ended; closed it" pane="$pane"
@@ -78,7 +78,8 @@ fi
 note="[klepsydra] This pane's process ${why#its process }.${saved:+ Its last screen is saved in $saved.} Press Enter to close."
 # After Enter the viewer closes its own pane: tmux 3.4 here can miss a process
 # that exits right after typed input, which would leave the pane dead (#867).
-close=$(printf '%q -S %q kill-pane -t %q' "$(command -v tmux || echo tmux)" "$sock" "$pane")
+close=:
+[[ $pane =~ ^%[0-9]+$ ]] && close=$(printf '%q -S %q kill-pane -t %q' "$(command -v tmux || echo tmux)" "$sock" "$pane")
 if t respawn-pane -t "$pane" "$show; printf '\\n%s\\n' $(printf '%q' "$note"); read -r _; $close"; then
   t set -p -t "$pane" @klepsydra_dead "$(t display-message -p -t "$pane" '#{pane_pid}' 2>/dev/null) $why"
   flog WARN "pane died; started again on its saved screen so tmux 3.4 cannot crash on it" pane="$pane" reason="$why" saved="$saved"
