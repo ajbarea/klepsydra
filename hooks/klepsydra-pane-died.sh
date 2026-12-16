@@ -76,7 +76,10 @@ if (( drop )); then
   exit 0
 fi
 note="[klepsydra] This pane's process ${why#its process }.${saved:+ Its last screen is saved in $saved.} Press Enter to close."
-if t respawn-pane -t "$pane" "$show; printf '\\n%s\\n' $(printf '%q' "$note"); read -r _"; then
+# After Enter the viewer closes its own pane: tmux 3.4 here can miss a process
+# that exits right after typed input, which would leave the pane dead (#867).
+close=$(printf '%q -S %q kill-pane -t %q' "$(command -v tmux || echo tmux)" "$sock" "$pane")
+if t respawn-pane -t "$pane" "$show; printf '\\n%s\\n' $(printf '%q' "$note"); read -r _; $close"; then
   t set -p -t "$pane" @klepsydra_dead "$(t display-message -p -t "$pane" '#{pane_pid}' 2>/dev/null) $why"
   flog WARN "pane died; started again on its saved screen so tmux 3.4 cannot crash on it" pane="$pane" reason="$why" saved="$saved"
 else

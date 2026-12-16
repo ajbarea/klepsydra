@@ -1211,6 +1211,10 @@ check "#290: focus moving off it and back leaves the server running (tmux 3.4 di
 shown=$(ti capture-pane -p -J -S - -t s)
 check "#290: the pane shows its saved screen and how to close it" \
   "$(grep -q '^last words *$' <<<"$shown" && echo screen) $(grep -q 'process ended on signal 15\. .*Press Enter to close\.' <<<"$shown" && echo note)" "screen note"
+# tmux 3.4 can miss an exit right after typed input (#867), so after Enter the
+# viewer closes its own pane, on this server, rather than only exiting.
+check "#867: after Enter the viewer closes its own pane itself" \
+  "$(ti display -p -t "$v0" '#{pane_start_command}' | grep -c -- "read -r _; .*tmux -S [^ ]*$in4 kill-pane -t $v0\"\?\$")" "1"
 # A viewer killed instead of closed with Enter is closed, never started again.
 w2=$(ti new-window -d -P -F '#{pane_id}' -t s: "sh -c 'sleep 0.3; exit 3'")
 for _ in $(seq 50); do [[ -n $(ti show -pqv -t "$w2" @klepsydra_dead 2>/dev/null) ]] && break; sleep 0.1; done
