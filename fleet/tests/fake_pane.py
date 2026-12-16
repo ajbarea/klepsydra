@@ -58,8 +58,9 @@ A test steers it through a JSON state file, re-read on every tick:
              (2.1.316, captured 2026-11-18): Enter exits, Esc cancels it
   log_typed  log each run of typed keys (TYPED <text>), so a test can tell
              text was typed even when it was erased before any Enter
-  echo_delay  seconds the input box takes to show a change to its text (a
-             pane slow to redraw); the keys themselves take effect at once
+  echo_delay  seconds the input box takes to show text typed into it (a pane
+             slow to redraw); the keys themselves take effect at once. Only
+             typed keys are delayed: text set from state shows at once
   linger     ignore SIGHUP and SIGTERM and stay running once the pane closes
              (a hung Claude Code whose pane was killed)
   deaf       no key reaches the pane (logged DEAF <keys>): one that will not

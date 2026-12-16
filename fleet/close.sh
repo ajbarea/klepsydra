@@ -299,24 +299,26 @@ close_now() { # PANE NAME SID
 # FLEET_CLOSE_EXIT_WAIT s. A former orchestrator's dialog is answered with that default instead:
 # at_rest let through only his pane watcher, which his successor runs now.
 exit_wait() { # PANE
-  local end=$((SECONDS + ${FLEET_CLOSE_EXIT_WAIT:-30})) s stopped=0 late
-  while :; do
-    late=0
-    (( SECONDS >= end )) && late=1 # read before the look, as wait_for
-    fleet_panes | grep -qx -- "$1" || return 0
-    s=$(screen "$1")
-    if (( FORMER_ORCH && !stopped )) && exit_dialog "$s"; then
-      t send-keys -t "$1" Enter
-      stopped=1
-      flog INFO "close: answered Exit and stop tasks for a former orchestrator" pane="$1"
-    elif (( !FORMER_ORCH )) && exit_dialog "$s"; then
-      t send-keys -t "$1" Escape
-      wait_for "$1" 5 no_exit_dialog || return 16
-      return 14
-    fi
-    (( late )) && return 15
-    sleep "${FLEET_TICK:-0.5}"
-  done
+  EXIT_STOPPED=0
+  poll_until "${FLEET_CLOSE_EXIT_WAIT:-30}" exit_step "$1" && return "$EXIT_RC"
+  return 15
+}
+# One look of exit_wait's: succeeds, its code in EXIT_RC, once the wait is over.
+exit_step() { # PANE
+  local s
+  fleet_panes | grep -qx -- "$1" || { EXIT_RC=0; return 0; }
+  s=$(screen "$1")
+  if (( FORMER_ORCH && !EXIT_STOPPED )) && exit_dialog "$s"; then
+    t send-keys -t "$1" Enter
+    EXIT_STOPPED=1
+    flog INFO "close: answered Exit and stop tasks for a former orchestrator" pane="$1"
+  elif (( !FORMER_ORCH )) && exit_dialog "$s"; then
+    t send-keys -t "$1" Escape
+    EXIT_RC=14
+    wait_for "$1" 5 no_exit_dialog || EXIT_RC=16
+    return 0
+  fi
+  return 1
 }
 if ! fleet_panes | grep -qx -- "$pane"; then
   flog INFO "close: the pane is gone; nothing to close" name="$name" pane="$pane"

@@ -531,23 +531,29 @@ usec_of() { # SECONDS
     USEC=0
   fi
 }
-# Wait up to SECONDS (a fraction allowed) for pane PANE's screen to satisfy
-# CHECK (a function given the screen); fails on time out. Timed on
-# EPOCHREALTIME, the wall clock SECONDS counts in whole seconds, so a 1.5 s
-# wait is 1.5 s, not 1 to 2. The time is read before each look, so the look
-# that fails it starts after the deadline, even past a stall.
-wait_for() { # PANE SECONDS CHECK
-  local s end late
-  usec_of "$2"
+# Run COMMAND every FLEET_TICK until it succeeds or SECONDS (a fraction allowed)
+# pass; fails on time out. Timed on EPOCHREALTIME, the wall clock SECONDS counts
+# in whole seconds, so a 1.5 s wait is 1.5 s, not 1 to 2. The time is read before
+# each try, so the try that fails it starts after the deadline, even past a stall.
+poll_until() { # SECONDS COMMAND...
+  local end late
+  usec_of "$1"; shift
   end=$(( ${EPOCHREALTIME//[!0-9]/} + USEC ))
   while :; do
     late=0
     (( ${EPOCHREALTIME//[!0-9]/} >= end )) && late=1
-    s=$(screen "$1")
-    "$3" "$s" && return 0
+    "$@" && return 0
     (( late )) && return 1
     sleep "${FLEET_TICK:-0.5}"
   done
+}
+# Wait up to SECONDS for pane PANE's screen to satisfy CHECK (a function given
+# the screen); fails on time out.
+wait_for() { poll_until "$2" screen_meets "$1" "$3"; } # PANE SECONDS CHECK
+screen_meets() { # PANE CHECK
+  local s
+  s=$(screen "$1")
+  "$2" "$s"
 }
 
 # Claude Code's limit menu, standing where the input box was.
@@ -904,15 +910,11 @@ deliver_now() { # PANE FILE [any]
   echo held
 }
 # took_enter, polled up to SECONDS.
-wait_took() { # PANE SECONDS WANT GONE ANY
-  local end=$((SECONDS + $2)) r late
-  while :; do
-    late=0
-    (( SECONDS >= end )) && late=1 # read before the look, as wait_for
-    r=$(took_enter "$1" "$3" "$4" "$5") && { echo "$r"; return 0; }
-    (( late )) && return 1
-    sleep "${FLEET_TICK:-0.5}"
-  done
+wait_took() { poll_until "$2" took_once "$1" "$3" "$4" "$5"; } # PANE SECONDS WANT GONE ANY
+took_once() { # PANE WANT GONE ANY: took_enter's answer, printed only once it has one
+  local r
+  r=$(took_enter "$@") || return 1
+  echo "$r"
 }
 
 # The newest (or oldest) path in a `find -printf '%T@ %p\n'` listing on stdin,

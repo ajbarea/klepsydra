@@ -3270,7 +3270,7 @@ check "#496 review: a name with no finished row logs check finished and names it
 # #444: after a handover by hand, the outgoing orchestrator's pane closes by its id, its pane
 # watcher stopped with it ("Exit and stop tasks"), but only while his successor runs.
 OLD444=aaaaaaaa-0000-4000-8000-000000000444 NEW444=aaaaaaaa-0000-4000-8000-000000000445
-fo=$(pane fo444 '{"above":["⏺ Done."],"exit_dialog":true,"on_submit":"none"}'); settle
+fo=$(pane fo444 '{"above":["⏺ Done."],"exit_dialog":true,"on_submit":"none","log_typed":true}'); settle
 jq -cn --arg p "$fo" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, state: "working", reason: "background",
   background: [{id: "w1", kind: "shell", watcher: true}, {id: "a1", kind: "agent"}], orchestrator: true}' >"$KLEPSYDRA_DIR/fleet/$OLD444.json"
 printf '%s\n' "$h" >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' "$NEW444" >"$FLEET_STATE/orchestrator.session"
@@ -3288,10 +3288,13 @@ jq -c '.orchestrator = true' "$KLEPSYDRA_DIR/fleet/$OLD444.json" >"$work/fo.t" &
 check "#444 review 5: a subagent of his still running refuses the close: only his pane watcher stops with the pane (1, nothing typed)" \
   "$(bash "$here/fleet" close "$fo" 2>&1 | grep -c 'still has background work running') $(grep -c '^SUBMIT' "$work/fo444.log") $(fleet_panes | grep -cx -- "$fo")" "1 0 1"
 jq -c '.background = [{id: "w1", kind: "shell", watcher: true}]' "$KLEPSYDRA_DIR/fleet/$OLD444.json" >"$work/fo.t" && mv -f "$work/fo.t" "$KLEPSYDRA_DIR/fleet/$OLD444.json"
-out=$(bash "$here/fleet" close "$fo" 2>/dev/null)
+out=$(bash "$here/fleet" close "$fo" 2>"$work/fo444.err")
 check "#444: with his successor running and only his pane watcher left, fleet close %N retires it: /exit, Exit and stop tasks, the pane gone" \
   "$out $(grep -c '^SUBMIT /exit' "$work/fo444.log") $(grep -c '^EXIT AND STOP TASKS' "$work/fo444.log") $(fleet_panes | grep -cx -- "$fo")" \
   "closed: $fo ($fo) 1 1 0"
+# On a miss (#852), say why: close's own words, its last log lines and what the pane got.
+[[ $out == "closed: $fo ($fo)" ]] || printf '  close said: %s\n  close logged: %s\n  pane got: %s\n' "$(cat "$work/fo444.err")" \
+  "$(grep -a -F '"fleet::close"' "$FLEET_LOG" | tail -3)" "$(tail -5 "$work/fo444.log")" >&2
 t kill-window -t "$fo" 2>/dev/null
 # #852: a loaded machine stalls fleet close past its 5 s wait for "/exit " to show in the box
 # (here: its process group stopped for 6 s while the box is still slow to redraw). The box holds
@@ -3299,11 +3302,12 @@ t kill-window -t "$fo" 2>/dev/null
 fo=$(pane fo852 '{"above":["⏺ Done."],"exit_dialog":true,"on_submit":"none","log_typed":true,"echo_delay":3}'); settle
 jq -c --arg p "$fo" '.tmux.pane = $p' "$KLEPSYDRA_DIR/fleet/$OLD444.json" >"$work/fo.t" && mv -f "$work/fo.t" "$KLEPSYDRA_DIR/fleet/$OLD444.json"
 setsid bash "$here/fleet" close "$fo" >"$work/fo852.out" 2>/dev/null & cp=$!
-for _ in $(seq 400); do grep -q '^TYPED /exit' "$work/fo852.log" && break; sleep 0.02; done
+typed=unseen
+for _ in $(seq 400); do grep -q '^TYPED /exit' "$work/fo852.log" && { typed=seen; break; }; sleep 0.02; done
 sleep 0.5; kill -STOP -- "-$cp"; sleep 6; kill -CONT -- "-$cp"; wait "$cp"
 check "#852: a close stalled for longer than its wait, just after \"/exit \" went in, still sees it in the box and retires the pane" \
-  "$(cat "$work/fo852.out") $(grep -c '^SUBMIT /exit' "$work/fo852.log") $(grep -c '^EXIT AND STOP TASKS' "$work/fo852.log") $(fleet_panes | grep -cx -- "$fo")" \
-  "closed: $fo ($fo) 1 1 0"
+  "$typed $(cat "$work/fo852.out") $(grep -c '^SUBMIT /exit' "$work/fo852.log") $(grep -c '^EXIT AND STOP TASKS' "$work/fo852.log") $(fleet_panes | grep -cx -- "$fo")" \
+  "seen closed: $fo ($fo) 1 1 0"
 t kill-window -t "$fo" 2>/dev/null
 # The look that fails a wait starts after its deadline: a look stalled past it is followed by one more.
 slow_look() { (( ++slow_looks > 1 )) || { sleep 2.1; return 1; }; }
