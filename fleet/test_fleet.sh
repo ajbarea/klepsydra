@@ -510,6 +510,7 @@ t kill-window -t "$p"
 # #836 review 4: what goes in at the reset (the continue message, or AJ's line)
 # is read for an expired login as deliver reads it (sent_login): a registered
 # pane on cfg-b, at a limit, keeping a transcript as a live session does.
+rs_had_b=0; [[ -d $work/cfg-b ]] && rs_had_b=1
 rl_case() { # NAME ON_SUBMIT [STATE-JSON] [TYPED] [RECORD]: prints the resume's started=, cfg-b marked or not, AJ's lines, the ERROR lines
   local rp extra=${3:-}
   [[ -n $extra ]] || extra='{}'
@@ -549,6 +550,7 @@ check "#836 review 5: an expired login from before, then a spinner and an expire
 check "#836 review 5: an answer from before, then a spinner and an expired login: the new answer decides" \
   "$(rl_case rl7 login '{"login_delay": 0.4}' '' "$rl_reply")" "login-expired marked 1 1"
 rm -rf -- "${FLEET_STATE:?}/login-expired" "$FLEET_NEEDS_YOU"; : >"$FLEET_LOG"
+(( rs_had_b )) || rm -rf -- "${work:?}/cfg-b"
 
 echo "resume: agy heartbeat and task state (#416)"
 : >"$FLEET_LOG"
@@ -1816,6 +1818,9 @@ check "#291 review 4: the sweep finds each of 12 bare forms, only in bare.md" \
 check "#291 review 4: a sweep with no docs to read fails" "$(docs_bare "$work/sweep291-none" | wc -l) $(docs_bare "$work/sweep291-none" | grep -c 'no docs to sweep')" "1 1"
 
 echo "doctor"
+# Its account cases read cfg-b as a second folder not made yet: set that here, so
+# the group passes after any group that logs cfg-b in, as it does in its shard.
+rm -rf -- "${work:?}/cfg-b"
 mkdir -p "$KLEPSYDRA_DIR/fleet" "$work/bin"
 cat >"$work/bin/systemctl" <<'EOF'
 #!/usr/bin/env bash
@@ -7766,6 +7771,10 @@ rm -rf -- "${scratch:?}"
 
 echo "the suite's own isolation"
 check "#265 review: no case reached a systemctl it did not stub" "$(cat "$work/guard.calls" 2>/dev/null)" ""
+# Every shard ends here, so a group that leaves a mark behind fails in its own
+# shard, not only when a later group reads it as an expired login in one run.
+check "no case left a login-expired mark behind" \
+  "$(find "$FLEET_STATE/login-expired" -type f 2>/dev/null | wc -l)" "0"
 check_keryx_isolation
 
 echo
