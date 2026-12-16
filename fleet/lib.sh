@@ -531,20 +531,29 @@ usec_of() { # SECONDS
     USEC=0
   fi
 }
-# Wait up to SECONDS (a fraction allowed) for pane PANE's screen to satisfy
-# CHECK (a function given the screen); fails on time out. Timed on
-# EPOCHREALTIME, the wall clock SECONDS counts in whole seconds, so a 1.5 s
-# wait is 1.5 s, not 1 to 2.
-wait_for() { # PANE SECONDS CHECK
-  local s end
-  usec_of "$2"
+# Run COMMAND every FLEET_TICK until it succeeds or SECONDS (a fraction allowed)
+# pass; fails on time out. Timed on EPOCHREALTIME, the wall clock SECONDS counts
+# in whole seconds, so a 1 s wait lasts 1 s, not 0 to 1. The time is read before
+# each try, so the try that fails it starts after the deadline, even past a stall.
+poll_until() { # SECONDS COMMAND...
+  local end late
+  usec_of "$1"; shift
   end=$(( ${EPOCHREALTIME//[!0-9]/} + USEC ))
   while :; do
-    s=$(screen "$1")
-    "$3" "$s" && return 0
-    (( ${EPOCHREALTIME//[!0-9]/} >= end )) && return 1
+    late=0
+    (( ${EPOCHREALTIME//[!0-9]/} >= end )) && late=1
+    "$@" && return 0
+    (( late )) && return 1
     sleep "${FLEET_TICK:-0.5}"
   done
+}
+# Wait up to SECONDS for pane PANE's screen to satisfy CHECK (a function given
+# the screen); fails on time out.
+wait_for() { poll_until "$2" screen_meets "$1" "$3"; } # PANE SECONDS CHECK
+screen_meets() { # PANE CHECK
+  local s
+  s=$(screen "$1")
+  "$2" "$s"
 }
 
 # Claude Code's limit menu, standing where the input box was.
@@ -561,22 +570,22 @@ limit_menu() {
 
 # Type TEXT into PANE's empty input box and wait until the box holds exactly
 # it. If it holds more (AJ typed meanwhile), the script's own characters are
-# backed out, leaving his, and it fails.
+# backed out, leaving his, and it fails. Waits up to 5 s as wait_for does.
 type_exactly() { # PANE TEXT
-  local p=$1 text=$2 end got want
+  local p=$1 text=$2
   # Compared without whitespace: a long line wraps in the box.
-  want=${text//[[:space:]]/}
+  TYPED_WANT=${text//[[:space:]]/}
   t send-keys -t "$p" -l "$text"
-  end=$((SECONDS + 5))
-  while (( SECONDS < end )); do
-    got=$(input_text "$(screen "$p")")
-    got=${got//[[:space:]]/}
-    [[ $got == "$want" ]] && return 0
-    [[ ${#got} -gt ${#want} ]] && break
-    sleep "${FLEET_TICK:-0.5}"
-  done
+  wait_for "$p" 5 typed_or_more && [[ $TYPED_GOT == "$TYPED_WANT" ]] && return 0
   t send-keys -t "$p" -N "${#text}" BSpace
   return 1
+}
+# type_exactly's check: SCREEN's box holds TYPED_WANT, or more (AJ typed too);
+# what it holds, without whitespace, is left in TYPED_GOT.
+typed_or_more() { # SCREEN
+  TYPED_GOT=$(input_text "$1")
+  TYPED_GOT=${TYPED_GOT//[[:space:]]/}
+  [[ $TYPED_GOT == "$TYPED_WANT" ]] || (( ${#TYPED_GOT} > ${#TYPED_WANT} ))
 }
 
 not_busy() { has_input_box "$1" && ! busy "$1"; }
@@ -901,13 +910,11 @@ deliver_now() { # PANE FILE [any]
   echo held
 }
 # took_enter, polled up to SECONDS.
-wait_took() { # PANE SECONDS WANT GONE ANY
-  local end=$((SECONDS + $2)) r
-  while :; do
-    r=$(took_enter "$1" "$3" "$4" "$5") && { echo "$r"; return 0; }
-    (( SECONDS >= end )) && return 1
-    sleep "${FLEET_TICK:-0.5}"
-  done
+wait_took() { poll_until "$2" took_once "$1" "$3" "$4" "$5"; } # PANE SECONDS WANT GONE ANY
+took_once() { # PANE WANT GONE ANY: took_enter's answer, printed only once it has one
+  local r
+  r=$(took_enter "$@") || return 1
+  echo "$r"
 }
 
 # The newest (or oldest) path in a `find -printf '%T@ %p\n'` listing on stdin,

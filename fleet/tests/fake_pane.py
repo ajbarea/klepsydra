@@ -58,6 +58,9 @@ A test steers it through a JSON state file, re-read on every tick:
              (2.1.316, captured 2026-11-18): Enter exits, Esc cancels it
   log_typed  log each run of typed keys (TYPED <text>), so a test can tell
              text was typed even when it was erased before any Enter
+  echo_delay  seconds the input box takes to show text typed into it (a pane
+             slow to redraw); the keys themselves take effect at once. Only
+             typed keys are delayed: text set from state shows at once
   linger     ignore SIGHUP and SIGTERM and stay running once the pane closes
              (a hung Claude Code whose pane was killed)
   deaf       no key reaches the pane (logged DEAF <keys>): one that will not
@@ -165,6 +168,7 @@ class Pane:
         self.transcript = None
         self.rc_name = None
         self.first_prompt = None
+        self.typed = [(0.0, "")]  # (when, the box's text from then on), for echo_delay
 
     def args(self, argv):
         """Claude Code's arguments: the session id, Remote Control's name, the prompt."""
@@ -477,6 +481,10 @@ class Pane:
             self.submit()
 
     def lines(self):
+        text = self.input
+        delay = float(self.state.get("echo_delay", 0))
+        if delay:
+            text = [t for at, t in self.typed if at <= time.time() - delay][-1]
         above = list(self.state.get("above", []))
         if self.state.get("busy"):
             above.append(SPINNER)
@@ -487,24 +495,20 @@ class Pane:
         if self.menu == "exit":
             return above + EXIT_DIALOG
         at, n = self.pasted
-        pasted = self.input[at : at + n] if self.pastes else ""
+        pasted = text[at : at + n] if self.pastes else ""
         if pasted and ("\n" in pasted or len(pasted) > 800):
             # Claude Code collapses a long paste in place, typed text around it
             # kept; " +N lines" only when it has newlines.
             lines = pasted.count(chr(10))
             more = f" +{lines} lines" if lines else ""
-            rest = (
-                self.input[:at]
-                + f"[Pasted text #{self.pastes}{more}]"
-                + self.input[at + n :]
-            )
+            rest = text[:at] + f"[Pasted text #{self.pastes}{more}]" + text[at + n :]
             box = [PROMPT + rest.replace(chr(10), " ")]
-        elif self.input:
-            first, *more = self.input.split("\n")
+        elif text:
+            first, *more = text.split("\n")
             box = [PROMPT + first] + ["  " + m for m in more]
         else:
             box = [PROMPT + PLACEHOLDER]
-        if self.input.startswith("/"):
+        if text.startswith("/"):
             # Lines that arrive as /exit goes in grow the transcript, so the screen
             # scrolls up (under the menu, when it shows).
             above += self.state.get("slash_hidden", [])
@@ -512,7 +516,7 @@ class Pane:
             if fill:
                 above = above[: max(0, len(above) - len(fill))] + fill
             menu = []
-            shut = any(c.isspace() for c in self.input)
+            shut = any(c.isspace() for c in text)
             if self.state.get("slash_menu") and (
                 not shut or self.state.get("slash_menu_space")
             ):
@@ -567,6 +571,8 @@ def main():
                         time.sleep(1)
                     break
                 pane.key(data)
+                if pane.input != pane.typed[-1][1]:
+                    pane.typed.append((time.time(), pane.input))
                 pane.draw()
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
