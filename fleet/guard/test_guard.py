@@ -1162,6 +1162,11 @@ REFUSED = [
     # a launcher under find -exec or xargs.
     ('echo id|sed>/tmp/x e', "ajsoftworks/other", "malformed"),
     ('sed<in 1e', "ajsoftworks/other", "malformed"),
+    # The same with a quote elsewhere in the command, so the bash entry's
+    # quoted sed pattern reads it (mutant 'the fast path skips a quoted sed
+    # before a redirect'): bash runs f's first line in both.
+    ("echo 'x'; sed>o 1e f", "ajsoftworks/other", "malformed"),
+    ('echo "a" | sed<f 1e', "ajsoftworks/other", "malformed"),
     ("env -S 'sed\\_1e\\_f'", "ajsoftworks/other", "malformed"),
     ("env -S \"sh -c 'echo x\\c; sed 1e f'\"", "ajsoftworks/other", "malformed"),  # env's \\c in its quotes ends nothing; sh runs the rest
     ('find . -exec xargs sed 1e \\;', "ajsoftworks/other", "malformed"),
@@ -1350,6 +1355,14 @@ REFUSED = [
     ("flock -w 3 l sed \"$(printf '1e id')\" f", "", "malformed"),
     ("X=-e; flock -w 3 l sed -e p \"$X\" '1e id' f", "", "malformed"),
     ("Y=-n5; nice \"$Y\" sed 'k' f", "", "malformed"),  # behind a built word, a script sed refuses is refused
+    # A built script where the guard may have read a wrapper's option value
+    # as the program: the non-strict sed check still refuses it. Kills the
+    # mutant 'sed: a built script behind a wrapper passes' on the table
+    # alone. bash runs sed's 1e in the first (uv's --python-preference VALUE,
+    # missing from shellpath's uv list); the --frob row keeps the kill once
+    # that list grows, as uv's options are never all listed (PARTIAL_WRAPPERS).
+    ("s='1e id'; uv run --python-preference only-system sed \"$s\" f", "", "malformed"),
+    ("s='1e id'; uv run --frob x sed -e \"$s\" f", "", "malformed"),
     # #808 review round 12: sed's stdin into needs-you; a wrapper or parallel
     # under xargs and find; a second sed under find; a ~ script word.
     ("sed -n p <<< '- Delete branch foo?' >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
@@ -1884,6 +1897,7 @@ ALLOWED = [
     ("parallel echo ::: '{= system(\"id\") =}'; flock /tmp/new make test; sed -n 1p f 2>&1 | head", "ajsoftworks/other"),  # parallel's inputs are data, not Perl
     ("ls | find . -exec xargs sed -i 's/a/b/' -- \\; ; find . -name '*.md' -exec xargs grep -l sed \\; ; xargs find . -name '*.md' -exec grep -l sed {} +; env -S 'ls\\_-l'; sed -n 1p f && echo done", "ajsoftworks/other"),
     ("flock /tmp/l wc -c 'sed -n 1ep x'; eval echo \"sed -n 1ep x\"; crontab <<< '0 * * * * ls'", "ajsoftworks/other"),
+    ("uv run --python-preference system sed -n p f; uv run --python-preference only-system sed -n p -- \"$f\"", "ajsoftworks/other"),  # the same slot, a script it reads
     ("printf 'a b' | xargs -n1 echo; ls | parallel gzip; printf x | xargs -I{} sh -c 'echo \"$1\"' _ {}; sudo -u bob ls; env -u X ls", "ajsoftworks/other"),
     ("bash install.sh <<< '*'; crontab <<< '0 * * * * ls'; bash -s <<< 'echo hi'; uv run -p 3.12 pytest", "ajsoftworks/other"),  # a here-string to a script is data
     ("bash -c 'cat > /tmp/x' <<< 'sed 1e f'", "ajsoftworks/other"),  # bash -c reads its code from -c, the here-string is data
