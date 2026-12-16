@@ -1505,19 +1505,23 @@ late_enter() { # flog's arguments: a late Enter when deliver gives up on one (on
   t send-keys -t "$p" Enter
   sleep 0.5
 }
+# shellcheck disable=SC2329 # deliver calls flog
 check "#836 review 3: an Enter landing as its wait ends: the answer past the paste decides" \
   "$(flog() { late_enter "$@"; }; FLEET_START_WAIT=1 lq_case lqs5 reply "$work/lq-plain.txt" '{"enter_ignore": 1}' "$(jq -nc --arg t "$lg" '{type: "assistant", isApiErrorMessage: true, message: {content: [{type: "text", text: $t}]}}')")" "started unmarked 0"
 # #836 review 4: the next try (and the look after the last) that finds the box
 # emptied by a late Enter reads the answer as the first try does: the spinner
 # shows there, then the expired login.
+# shellcheck disable=SC2329 # deliver calls flog
 check "#836 review 4: a late Enter found on the next try: a spinner, then an expired login, is login-expired" \
   "$(flog() { late_enter "$@"; }; FLEET_START_WAIT=1 lq_case lqs6 login "$work/lq-plain.txt" '{"enter_ignore": 1, "login_delay": 1}')" "login-expired marked 1"
+# shellcheck disable=SC2329 # deliver calls flog
 check "#836 review 4: and one found after the last try" \
   "$(flog() { late_enter "$@"; }; LATE_TRY=3 FLEET_START_WAIT=1 lq_case lqs7 login "$work/lq-plain.txt" '{"enter_ignore": 3, "login_delay": 1}')" "login-expired marked 1"
 # #836 review 4: a sent prompt waits on its first answer SENT_ANSWER_WAIT (1.5 s), not
 # launch.sh's FLEET_LIMIT_WAIT: a turn still thinking then reads started, the wait
 # timed to the microsecond (no whole-second SECONDS), within one poll tick of the cap.
 : >"$work/lat.us"
+# shellcheck disable=SC2329 # deliver calls await_answer
 lat=$(eval "orig_$(declare -f await_answer)"
   await_answer() { local a=${EPOCHREALTIME//[!0-9]/} rc; orig_await_answer "$@"; rc=$?; echo "$4 $(( ${EPOCHREALTIME//[!0-9]/} - a ))" >>"$work/lat.us"; return "$rc"; }
   lq_case lqs8 busy "$work/lq-plain.txt" '{"thinking": true}')
@@ -1527,6 +1531,7 @@ check "#836 review 4: a deliver to a turn that never answers: started, after one
 # as no wait in usec_of, so a login spinning 1 s would read started: it waits
 # the default 1.5 s instead, and a WARN names the value.
 : >"$work/lat.us"; : >"$FLEET_LOG"
+# shellcheck disable=SC2329 # deliver calls await_answer
 lat=$(eval "orig_$(declare -f await_answer)"
   await_answer() { echo "$4" >>"$work/lat.us"; orig_await_answer "$@"; }
   FLEET_SENT_ANSWER_WAIT=1,5 lq_case lqs9 login "$work/lq-plain.txt" '{"login_delay": 1}')
