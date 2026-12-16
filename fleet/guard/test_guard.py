@@ -1569,6 +1569,7 @@ REFUSED += [
     # outright, whatever runs after it; OLDPWD the command sets; every stack spelling.
     ("trap 'echo x > fleet/x' EXIT; cd -", "ajsoftworks/other", "protected"),
     ("trap 'echo x > x.txt' EXIT; cd ~/ajsoftworks/klepsydra", "ajsoftworks/other", "protected"),  # the trap fires after the cd
+    ("trap 'rm -rf fleet' ERR; cd /tmp; cd ~/ajsoftworks/klepsydra; false; cd /tmp", "ajsoftworks/other", "protected"),  # it fires at false, between the moves
     ("f() { echo x > fleet/x; }; cd -; f", "ajsoftworks/other", "protected"),
     ("f() { touch x; }; cd - && f", WT, "protected"),
     ("eval 'c\\d -'; echo x > fleet/x", "ajsoftworks/other", "protected"),
