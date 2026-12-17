@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# inbox.sh: list, acknowledge, or deliver undelivered reports in done-reports.tsv (#367).
+# inbox.sh: list, acknowledge, or deliver undelivered reports in done-reports.tsv.
 #   fleet inbox [--json] [--all]
 #   fleet inbox list [--json] [--all]
 #   fleet inbox ack NAME... | --all

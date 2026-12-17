@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# klepsydra-pr-gate.sh: the review cap (klepsydra#618) at the moment a free
+# klepsydra-pr-gate.sh: the review cap at the moment a free
 # engine opens a PR, whoever started the engine. A shell command that opens one
 # (gh pr create|new, a gh api write to a repo's /pulls, the createPullRequest
 # mutation) is denied while FLEET_REVIEW_CAP of the free engines' PRs wait for
@@ -9,7 +9,7 @@
 #                                           the engine's deny decision, or nothing
 # klepsydra-engine.sh sources it for agy, whose PreToolUse hook feeds the card too.
 # Before a call that may run git push it also turns on the pre-push guard in the
-# call's worktree (push_guard_ensure, klepsydra#596).
+# call's worktree (push_guard_ensure).
 
 # What a shell command does about PRs, read as bash splits it: api-write,
 # create-unlabelled, create-labelled or none, the worst of its commands, on any
@@ -875,7 +875,7 @@ pr_payload_cwd() {
 }
 
 # branch_move_guard PAYLOAD: refuse git checkout -B and git switch -C on a branch that
-# another worktree has checked out (klepsydra#679). Git 2.44+ refuses these itself unless
+# another worktree has checked out. Git 2.44+ refuses these itself unless
 # --ignore-other-worktrees; older git (WSL 2.43) does not. git branch -f, -M and -C it
 # refuses on such a branch already.
 branch_move_guard() {
@@ -948,7 +948,7 @@ branch_move_guard() {
 }
 
 # push_guard_ensure PAYLOAD: before a call that runs git push, the pre-push
-# guard (klepsydra#596, `fleet push-guard install`) is on in each worktree a push
+# guard (`fleet push-guard install`) is on in each worktree a push
 # runs in, so a worker never has to remember it and a branch in review refuses
 # its push. The folder is the call's own (agy's Cwd, Copilot's cwd) moved by
 # each cd, pushd and git -C before the push, read as bash splits the command

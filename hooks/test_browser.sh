@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # the mutation sed scripts match the code's literal $ signs
-# Tests for the Playwright MCP browser closer (#379) against a fake /proc and a
+# Tests for the Playwright MCP browser closer against a fake /proc and a
 # fake kill: no real process is ever signalled. Run: bash hooks/test_browser.sh
 set -uo pipefail
 
@@ -290,7 +290,7 @@ tree; sessions; sess $S1 100 999 open; rm -rf -- "${P:?}/300"
 check "pre-tool: a file for an earlier claude on that pid (another start) is not told" "$(pre $S1 ${pw}_click)" "rc=0"
 check "pre-tool: a bad session id reads nothing" "$(pre ../$S1 ${pw}_click)" "rc=0"
 check "pre-tool: no stdin at all: exit 0" "$(bash "$script" --pre-tool </dev/null; echo "rc=$?")" "rc=0"
-# The registered command, with a script that has no --pre-tool (main before #533 exited 2,
+# The registered command, with a script that has no --pre-tool (an older one exited 2,
 # which blocks a PreToolUse call): `|| true` keeps every browser call going.
 reg=$(sed -n '/^<!-- browser-settings:start -->$/,/^<!-- browser-settings:end -->$/p' "$here/../README.md" | grep -v -e '^<!--' -e '^```' |
   jq -r '.hooks.PreToolUse[0].hooks[0].command')

@@ -236,7 +236,7 @@ test("a theme switch turns the keeper's face and the plain button into each othe
   assert.equal(b.lastChild.innerHTML, "");
 });
 
-// ── #421: portraits dock beside their account's chip ──
+// ── portraits dock beside their account's chip ──
 const docked = () => {
   const root = new El("div");
   const el = new El("div");

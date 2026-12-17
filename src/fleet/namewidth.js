@@ -1,5 +1,5 @@
 // A compact card's name keeps its own width, up to 90 px, before the pill
-// takes room from it (#535). CSS reads a text's width only through
+// takes room from it. CSS reads a text's width only through
 // calc-size(), which Chromium has and WebKit and Gecko lack, so the wall sets
 // each card's name width as --name-w and wall.css floors the name's column
 // with it, the same in every engine.

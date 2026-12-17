@@ -3,7 +3,7 @@
 // the app (ci_subscribe) or, on the phone, with each snapshot. Free of the DOM
 // so it can be unit tested; wall.js draws what this returns.
 
-/** What the bar button and its popover show for CI watch VIEW (ci.rs `view`); hidden without one, and while all is green with nothing to note (#248). */
+/** What the bar button and its popover show for CI watch VIEW (ci.rs `view`); hidden without one, and while all is green with nothing to note. */
 export function ciView(view) {
   if (!view || typeof view !== "object") return { hidden: true, label: "", tone: "", title: "", rows: [], note: "" };
   const red = Array.isArray(view.red) ? view.red : [];

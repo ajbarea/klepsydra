@@ -315,7 +315,7 @@ def render(d: dict, now: float, cap: int | None = RENDER_MAX) -> str:
     return text
 
 
-# --- cron-prompts files -----------------------------------------------------------------
+# --- cron-prompts files ---
 
 ONCE_RE = re.compile(r"^\s*\S+\s+\S+\s+\d{1,2}\s+\d{1,2}\s+\S+\s*$")
 

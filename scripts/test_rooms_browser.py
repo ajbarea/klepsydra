@@ -854,7 +854,7 @@ def flow_e_expansion_phone(run, browser, port, needs, width, height):
     page.close()
 
 
-# Long titles as the real file writes them (#809): a dated one, and an undated one with an unbroken token and a link.
+# Long titles as the real file writes them: a dated one, and an undated one with an unbroken token and a link.
 LONG = (
     "- 📋 **Tue 12-15 1:30 PM: CISC-820 Project 4 -- Out-of-Class Presentation: rehearse the whole talk twice and send the slides on.**\n"
     "- 📋 **CI techne: bench failed on fix/phylax-fork-guard: make bench-compare against "

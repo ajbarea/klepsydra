@@ -1,21 +1,17 @@
 #!/usr/bin/env bash
-# done.sh [NAME] REPORT: mark a fleet agent finished and tell the orchestrator. Its row leaves panes.tsv for
-# finished.tsv (with the time; the doctor and recover also record there a
-# finish they see, while the row stays until `fleet doctor --prune`), so no
-# relaunch path takes it again: the resume
-# service, fleet recover, fresh-now and the doctor all need a panes.tsv row
-# before they act, and an expected exit is never restarted (#269). With no
-# NAME, the row of the fleet pane it runs in (TMUX_PANE on the fleet's tmux
-# server, whose registered session runs there): an agent's wrap-up runs it
-# last. The pane itself stays, so its final report can still be read, until the
-# orchestrator has read it and runs `fleet close NAME` (#445).
+# done.sh [NAME] REPORT: mark a fleet agent finished and tell the orchestrator.
+# Its row leaves panes.tsv for finished.tsv (with the time), so no relaunch path
+# takes it again: the resume service, fleet recover, fresh-now and the doctor all
+# need a panes.tsv row before they act. With no NAME, the row of the fleet pane it
+# runs in (TMUX_PANE on the fleet's tmux server, whose registered session runs
+# there). The pane itself stays, so its final report can still be read, until the
+# orchestrator runs `fleet close NAME`.
 # REPORT (one line; "-" reads stdin) goes to the pane in orchestrator.pane as
-# `fleet send` sends, so a finish no watcher saw still reaches the orchestrator.
-# One that cannot be delivered (sent and queued are delivered; not-pasted,
-# mixed, held, limited, no orchestrator pane are not) is written to the queue
-# file's Running now section, and the doctor flags it. Every report is kept in
-# done-reports.tsv until `fleet close` retires the pane; the doctor flags a
-# pane left unread for over 30 minutes. A call with no REPORT is refused.
+# `fleet send` sends. One that cannot be delivered (sent and queued are delivered;
+# not-pasted, mixed, held, limited, no orchestrator pane are not) is written to
+# the queue file's Running now section, and the doctor flags it. Every report is
+# kept in done-reports.tsv until `fleet close` retires the pane; the doctor flags
+# a pane left unread for over 30 minutes. A call with no REPORT is refused.
 # Exits 1 when no row matches, 2 on bad usage or outside a fleet pane.
 set -u
 FLEET_TARGET=fleet::done

@@ -3,9 +3,9 @@
 # with no turn running for IDLE_S (default 300) after printing a "done" line,
 # stops on a usage limit (a pane already limited when the watcher starts is
 # watched once its limit clears), is gone, or is open with its agent dead
-# (DEAD: the process ended, or a shell is in front), or once the CI watch logs a red run for
-# the orchestrator (ci/alerts.jsonl: main, a branch no agent is on, or one
-# still red 30 min after it was routed). Run it in the background so the
+# (DEAD: the process ended, or a shell is in front), or once the CI watch logs a
+# red run for the orchestrator (ci/alerts.jsonl: main, a branch no agent is on,
+# or one still red 30 min after it was routed). Run it in the background so the
 # orchestrator is woken when an agent finishes or CI needs him.
 set -u
 FLEET_TARGET=fleet::watch
@@ -44,8 +44,8 @@ ci_wake() {
   (( n < seen )) && seen=0 # the log started over
   (( n > seen )) || return 1
   # One jq pass over the unread whole lines: the first wake line that no later
-  # "withdrawn" line for its run cancelled (#321: a red let go while it waited
-  # unread is never replayed), as "INDEX<TAB>TEXT"; "-" when there is none.
+  # "withdrawn" line for its run cancelled (a red let go while it waited unread is
+  # never replayed), as "INDEX<TAB>TEXT"; "-" when there is none.
   # A line jq cannot read wakes nobody.
   out=$(tail -n +"$((seen + 1))" "$ALERTS" 2>/dev/null | head -n "$((n - seen))" | jq -nrR '
     [inputs | (fromjson? // {}) | if type == "object" then . else {} end] as $l
@@ -65,7 +65,7 @@ ci_wake() {
   return 0
 }
 # Panes already waiting out a usage limit when the watcher starts are held
-# until it clears (#246), so a watcher started during a shared limit does not
+# until it clears, so a watcher started during a shared limit does not
 # wake the orchestrator at once on each of them.
 declare -A held
 DONE_RE='done [0-9]{1,2}:[0-9][0-9] [AP]M' BG_RE='still running|Waiting for [0-9]+ background'
@@ -78,7 +78,7 @@ for p in "$@"; do
     [[ -n $r && $resets != *"${r#resets }"* ]] && resets+="${r#resets }, "
   fi
 done
-# WATCH_SINCE_FILE (the watcher service, #558): each pane's idle start, read at
+# WATCH_SINCE_FILE (the watcher service): each pane's idle start, read at
 # the start and written when it changes, so a restart of the watch on a new set
 # of panes keeps how long each has sat idle. "PANE EPOCH" a line.
 SINCE_F=${WATCH_SINCE_FILE:-} since_was=""
@@ -114,7 +114,7 @@ while :; do
     if [[ -z ${pane_lines[$p]+set} ]]; then
       flog INFO "watched pane gone" pane="$p"; echo "GONE $p"; exit 0
     fi
-    # Open but with no agent in it (#288): a crash at once, a shell in front on
+    # Open but with no agent in it: a crash at once, a shell in front on
     # the second look in a row (a starting command shows one for a moment).
     if [[ ${pane_lines[$p]} == *$'\t'* ]]; then
       IFS=$'\t' read -r _ dead st sig pid cmd mark <<<"${pane_lines[$p]}"

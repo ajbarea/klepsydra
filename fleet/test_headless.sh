@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for `fleet headless` (#260) and the subscription-only rule for
+# Tests for `fleet headless` and the subscription-only rule for
 # interactive launches, against stub claude, ant and systemd-run binaries and a
 # scratch git repo. Starts no tmux server, so it runs without the heavy lock.
 # Run: bash fleet/test_headless.sh
@@ -345,8 +345,7 @@ echo ok >"$work/rec/mode"
 echo "headless: a spent API credit ends the job and refuses the next (#429)"
 # A state folder of its own: a spent credit would refuse the later sections' jobs.
 FLEET_STATE=$work/cstate
-# The result claude -p wrote on 11-17 when the workspace hit its spend limit,
-# copied from heavy-pool-423's stream.jsonl.
+# The result claude -p wrote when the workspace hit its spend limit, copied from a real stream.jsonl.
 real=$here/fixtures/headless-credit-spent-2.1.316.jsonl
 line() { jq -c "$1" "$real" >"$work/rec/line"; } # FILTER over the real line
 crec() { jq -r "$2" "$FLEET_STATE/headless/$1/job.json"; } # NAME FILTER
@@ -547,7 +546,7 @@ out=$(doclock)
 check "a lock whose taker exited still reads held, by the shell that holds it" "$(has "$out" "^ok   heavy lock: held by pid $h (tail -f /dev/null)")" "yes"
 check "a run queued through a child flock is neither holder nor free" "$(has "$out" "pid $w ") $(grep -o '; 1 queued$' <<<"$out")" "no ; 1 queued"
 kill "$h" "$w" 2>/dev/null; wait "$h" "$w" 2>/dev/null
-# The 11-13 shape: the lock wrapped around a sleep, held across commands.
+# A real shape: the lock wrapped around a sleep, held across commands.
 flock "$lock" -c "exec sleep 30" & h=$!; held
 s=""; for _ in $(seq 20); do s=$(pgrep -P "$h" -x sleep) && break; sleep 0.1; done
 out=$(doclock)

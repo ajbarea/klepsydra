@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rebuild every copy of Heph's idle loop from the unlit square take (klepsydra#783):
+# Rebuild every copy of Heph's idle loop from the unlit square take:
 #   key.py      keys the backdrop once for the loop: LIT (opaque), KEYED (RGBA), the still mask
 #               and how many frames each pixel is keyed whole; it fails on a hard per-frame step
 #   compose.py  crops KEYED to his card figure, adds the embers, writes the 2x and 1x frames

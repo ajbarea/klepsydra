@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for sync-briefing.sh's Drive mirror refusals (#380, #531): each row is a
+# Tests for sync-briefing.sh's Drive mirror refusals: each row is a
 # state in which rclone sync must not run, with the fetch counted. No tmux, no
 # network: a local bare origin, stub rclone and gitleaks, a git wrapper.
 # Run: bash fleet/test_sync_mirror.sh

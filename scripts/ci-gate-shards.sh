@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/ci-gate-shards.sh: make pre-push's counterpart of CI's fleet shards (#739, #547):
+# scripts/ci-gate-shards.sh: make pre-push's counterpart of CI's fleet shards:
 # the shards the changed files reach (CI_GATE_CHANGED_FILE names the list `ci_gate.py changed`
 # prints, deletions included, as CI's shard pick reads it), each as make test-fleet runs it.
 set -euo pipefail

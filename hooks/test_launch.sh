@@ -10,7 +10,7 @@ launch="$here/klepsydra-launch.sh"
 work=$(mktemp -d)
 unset KLEPSYDRA_BACKGROUND # a fleet pane's own, never this suite's
 # A headless job's own config folder sets an API key helper, which the
-# launcher refuses (#260): the suite runs on none of its caller's.
+# launcher refuses: the suite runs on none of its caller's.
 unset CLAUDE_CONFIG_DIR
 # The launcher reads the fleet's account list when set; the suite builds its own.
 unset FLEET_ACCOUNTS FLEET_DEFAULT_CONFIG FLEET_DEFAULT_JSON
@@ -28,10 +28,10 @@ cleanup() {
   rm -rf "$work"
 }
 trap cleanup EXIT
-# A signal ends the run through exit, so the EXIT trap still stops the server (#239).
+# A signal ends the run through exit, so the EXIT trap still stops the server.
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 # No inherited descriptor past stderr: a tmux server started here would keep a
-# caller's lock, such as flock's /tmp/fleet-heavy.lock, after the run (#193).
+# caller's lock, such as flock's /tmp/fleet-heavy.lock, after the run.
 for fd in "/proc/$$/fd"/*; do n=${fd##*/}; (( n > 2 && n < 255 )) && eval "exec $n>&-"; done
 
 pass=0 fail=0
@@ -65,7 +65,7 @@ EOF
 chmod +x "$work/bin/wt.exe"
 export WT_LOG="$work/wt.log" WT_PIDS="$work/stub-pids" HOME="$work/home" WSL_DISTRO_NAME=Test
 # Locks live in this boot's folder in the (test) home's state folder, whatever
-# the runtime folder: here one a WSL boot has not made yet (#517).
+# the runtime folder: here one a WSL boot has not made yet.
 export XDG_RUNTIME_DIR="$work/no-runtime"
 printf 'testhost\n' >"$work/hostname"
 export KLEPSYDRA_HOSTNAME="$work/hostname"
@@ -74,7 +74,7 @@ pending="$ld/klepsydra-tab-pending-$UID"
 export KLEPSYDRA_TMUX_SOCKET="$sock" KLEPSYDRA_TMUX_CONF="$here/klepsydra-tmux.conf"
 export KLEPSYDRA_CLAUDE="sleep 600" KLEPSYDRA_WT="$work/bin/wt.exe"
 # Never the host's systemd: an agent's own scope sets INVOCATION_ID, which
-# would put every test server in a real scope (#292 review 2). Cases that want
+# would put every test server in a real scope. Cases that want
 # the scope path pass their own stub; any other call is recorded and fails.
 unset INVOCATION_ID
 printf '#!/usr/bin/env bash\necho "$*" >>%q\nexit 1\n' "$work/systemd-run-guard.calls" >"$work/bin/systemd-run-guard"; chmod +x "$work/bin/systemd-run-guard"
@@ -326,13 +326,13 @@ WT_LOG="$work/wt4.log" KLEPSYDRA_TMUX_SOCKET="$sock4" KLEPSYDRA_BACKGROUND=1 bas
 check "#229 review: a flagged launch that starts the server keeps the flag out of its environment" \
   "$(tmux -L "$sock4" has-session -t =fleet 2>/dev/null && echo up) $(tmux -L "$sock4" show-environment -g 2>/dev/null | grep -c '^KLEPSYDRA_BACKGROUND=')" "up 0"
 tmux -L "$sock4" kill-server 2>/dev/null
-# Nor the command a fleet launch passes (#440 live check): the 11-16 server kept Heph's,
-# session id and all, and a launch from one of its panes ran that instead of claude.
+# Nor the command a fleet launch passes: a server that kept Heph's, session id
+# and all, made a launch from one of its panes run that instead of claude.
 WT_LOG="$work/wt6.log" KLEPSYDRA_TMUX_SOCKET="$sock4" KLEPSYDRA_BACKGROUND=1 KLEPSYDRA_CLAUDE="sleep 601" bash "$launch" new "$work/repos" >/dev/null 2>&1
 check "#440: a fleet launch that starts the server keeps its command out of the server's environment" \
   "$(tmux -L "$sock4" show-environment -g 2>/dev/null | grep -c '^KLEPSYDRA_CLAUDE=') $(tmux -L "$sock4" list-panes -a -F '#{pane_start_command}' 2>/dev/null | grep -c 'sleep 601')" "0 1"
 tmux -L "$sock4" kill-server 2>/dev/null
-# Nor a session's voice (#395 review): it goes into the session's command alone.
+# Nor a session's voice: it goes into the session's command alone.
 WT_LOG="$work/wt5.log" KLEPSYDRA_TMUX_SOCKET="$sock4" KERYX_VOICE=bf_emma bash "$launch" new "$work/repos" >/dev/null 2>&1
 check "#395 review: a launch with a voice that starts the server keeps it out of the server's environment" \
   "$(tmux -L "$sock4" show-environment -g 2>/dev/null | grep -c '^KERYX_VOICE=') $(tmux -L "$sock4" list-panes -a -F '#{pane_start_command}' 2>/dev/null | grep -c 'KERYX_VOICE=bf_emma')" "0 1"
@@ -507,7 +507,7 @@ fake() { # [env...]: a fleet window running the fake; prints its pane id
 send() { bash "$launch" "$1" "$socket" "$2" "$(pane_pid "$2")" "$(pstart "$(pane_pid "$2")")"; } # verb pane
 alive() { [[ -n $(t display -p -t "$1" '#{pane_id}' 2>/dev/null) ]] && echo alive || echo gone; }
 # The session is gone once its process is: tmux closes the pane, or, under
-# load, has seen the terminal close but not yet reaped the process (#134: dead=1
+# load, has seen the terminal close but not yet reaped the process (dead=1
 # and no status after 10 s). A non-zero exit keeps the pane (remain-on-exit
 # failed) and is not gone. Waits up to 20 s; a pane still there says why.
 gone() { # pane pid start
@@ -611,7 +611,7 @@ for verb in end interrupt wrapup; do
 done
 check "pane locked: no key sent" "$(wc -c <"$work/fake.log")" "0"
 exec {held}>&-
-# A fleet script typing into the pane (#325) holds its typing lock: End waits, then gives up untyped.
+# A fleet script typing into the pane holds its typing lock: End waits, then gives up untyped.
 mkdir -p "$HOME/.local/state/fleet-orchestrator/locks"
 exec {held}>>"$HOME/.local/state/fleet-orchestrator/locks/send-${p#%}"; flock -n "$held"
 out=$(KLEPSYDRA_TYPING_WAIT=1 send end "$p" 2>&1); rc=$?
@@ -718,7 +718,7 @@ check "unknown command: exit 1" "$rc" "1"
 check "unknown command: says so" "$out" "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]] | models | engines | voices | recover | jump|end|interrupt|wrapup SOCKET PANE PID START"
 check "unknown command: no tab" "$(tabs)" "1"
 
-# #273: the tray's Voices change runs the installed fleet voices at once, with
+# The tray's Voices change runs the installed fleet voices at once, with
 # no mode: the tray has saved it, and fleet voices reads it.
 mkdir -p "$work/fbin"
 printf '#!/usr/bin/env bash\nprintf "[%%s]\\n" "$*" >>"%s/fleet.calls"\n' "$work" >"$work/fbin/fleet"; chmod +x "$work/fbin/fleet"
@@ -729,7 +729,7 @@ check "#273: a mode argument is refused before anything runs" "$rc $(wc -l <"$wo
 out=$(FLEET_BIN="$work/nofleet" bash "$launch" voices 2>&1); rc=$?
 check "#273: without the fleet installed it says so" "$rc $out" "1 The fleet commands are not installed (make install-fleet)."
 
-# #625: Ignite the forge answers with recover's plan (a dry run), then runs
+# Ignite the forge answers with recover's plan (a dry run), then runs
 # fleet recover on its own, since its launches are a minute apart.
 cat >"$work/fbin/fleet" <<EOS
 #!/usr/bin/env bash
@@ -775,7 +775,7 @@ check "jump behind a held lock: says no launch" "$out" \
   "Selected the session's tmux window, but another click is still opening a terminal tab. Try again."
 check "jump behind a held lock: window selected" "$(t display -p -t =fleet: '#{pane_id}')" "$first"
 check "jump behind a held lock: no tab" "$(tabs)" "0"
-# #518 N5: with no lock folder the window is still selected, and the message
+# With no lock folder the window is still selected, and the message
 # says so and that no tab opened.
 t select-window -t "$(t list-windows -t =fleet -F '#{window_id}' | tail -1)"
 ln -s "$HOME/.local/state/klepsydra" "$work/jstate-link"
@@ -1184,8 +1184,8 @@ check "#292 review: with no user manager to make a scope, the server starts as f
 tmux -L "$ss" kill-server 2>/dev/null
 
 echo "the pane-died hook (#290)"
-# The 11-03 crash: tmux 3.4 sent focus-out to a pane whose process had ended
-# (kept by remain-on-exit failed) and died. The hook starts such a pane again.
+# tmux 3.4 dies sending focus-out to a pane whose process has ended (kept by
+# remain-on-exit failed). The hook starts such a pane again.
 # The client runs in an outer server's pane, so send-keys there types focus
 # reports into it the way a terminal does.
 mkdir -p "$HOME/.claude"; cp "$here/klepsydra-pane-died.sh" "$HOME/.claude/"
@@ -1224,7 +1224,7 @@ kill -TERM "$(ti display -p -t "$w2" '#{pane_pid}')"
 for _ in $(seq 100); do ti list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qx -- "$w2" || break; sleep 0.1; done
 check "#290: its viewer killed: the pane is closed" \
   "$(ti list-panes -a -F '#{pane_id}' | grep -cx -- "$w2") (dead mark: $(ti show -pqv -t "$w2" @klepsydra_dead 2>/dev/null))" "0 (dead mark: )"
-# #292 review 3 (m2): a viewer's pane started again by hand keeps the old mark;
+# A viewer's pane started again by hand keeps the old mark;
 # the program there dying is a new death, saved and shown, never closed unsaved.
 w3=$(ti new-window -d -P -F '#{pane_id}' -t s: "sh -c 'sleep 0.3; exit 3'")
 for _ in $(seq 50); do [[ -n $(ti show -pqv -t "$w3" @klepsydra_dead 2>/dev/null) ]] && break; sleep 0.1; done
@@ -1265,7 +1265,7 @@ nopid() { # start command, mark: the hook's tmux calls
 check "3.8: a dead viewer (empty pane_pid) is closed by its command" "$(nopid "cat /x/saved.txt; read -r _; /usr/bin/tmux -S /x/sock kill-pane -t %9" "4242 its process ended on signal 15")" "1"
 check "3.8: a dead program that is not the viewer is not closed" "$(nopid "claude" "4242 its process ended on signal 15")" "0"
 
-# #260: a session runs on the tmux server's config folder whenever the server is
+# A session runs on the tmux server's config folder whenever the server is
 # up, even with no fleet session (fleet delegate's engines session shares the
 # socket); a server started on a keyed folder refuses a clean caller's launch.
 mkdir -p "$work/keyed-cfg"

@@ -1,5 +1,5 @@
 //! The card's line for a finished launcher call, the same whichever way the
-//! call went: a process of its own or the launcher helper (#717).
+//! call went: a process of its own or the launcher helper.
 
 /// The last non-blank line of `text`.
 pub fn last_line(text: &str) -> String {

@@ -106,7 +106,7 @@ RC_MENU = [
     "  ❯ Continue",
     "  Enter to select · Esc to continue",
 ]
-# The menu typing /exit opens, as Claude Code 2.1.316 draws it (captured 2026-11-19): in an
+# The menu typing /exit opens, as Claude Code 2.1.316 draws it: in an
 # 84-column pane two descriptions wrap onto lines indented to their column; at 160 none do.
 SLASH_MENU = [
     "  ❯ /exit                            Exit the CLI",

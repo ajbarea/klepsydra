@@ -21,7 +21,7 @@ test("live spans: a resumed session has two, an ended one stops at its end", () 
   assert.deepEqual(liveSpans(session("b", "Athena", [[0, "working"], [H, "ended"]]), END), [[0, H]]);
 });
 
-// The input matrix (#764 review): the older or the newer session, each
+// The input matrix: the older or the newer session, each
 // asking, working, ended, never ended or resumed while the other runs.
 // Wherever an ask falls, it shows on the row; the role always goes to the
 // session that most recently started or resumed.

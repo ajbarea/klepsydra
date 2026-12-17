@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# klepsydra-orchestrator.sh: Claude Code hooks for the fleet's orchestrator alone
-# (#444): the session orchestrator.session names. Any other session, nothing.
+# klepsydra-orchestrator.sh: Claude Code hooks for the fleet's orchestrator alone,
+# the session orchestrator.session names. Any other session, nothing.
 #   PreToolUse (matcher CronCreate): refused. A session's crons die with it, so a
 #     rotation lost them; `fleet schedule add` keeps them in the fleet instead.
 #   PreCompact: a rotation, not a summary, follows a full context. The first
@@ -11,7 +11,7 @@
 #     way a rotation is marked due in
 #     orchestrator.rotate ("SID<TAB>WHY<TAB>EPOCH"; the resume service adds a
 #     fourth field, the senders' hold), which it acts on at his next idle moment.
-#   SessionStart (startup, clear, compact; #582): the handoff state
+#   SessionStart (startup, clear, compact): the handoff state
 #     (handoff.json, fleet/handoff.py render) as context, each stale section
 #     marked "unverified since HH:MM"; for a session launched as the orchestrator
 #     too, which a move puts on record only after its start.
@@ -27,10 +27,10 @@ orch=""
 { read -r orch <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null
 orch=${orch//[$'\r\t ']/}
 input=$(cat)
-# SessionStart (#582): the handoff state for the orchestrator on record (after a
+# SessionStart: the handoff state for the orchestrator on record (after a
 # /clear or a compaction), or a session launched as one (heph, as launch.sh
 # starts a face's name too: the move's new face, not yet on record). Any other
-# session, nothing: a headless job named athena is no orchestrator (#770).
+# session, nothing: a headless job named athena is no orchestrator.
 if [[ $input == *'"SessionStart"'* ]] && [[ $(jq -r '.hook_event_name // empty' <<<"$input" 2>/dev/null) == SessionStart ]]; then
   agent=${KLEPSYDRA_AGENT:-}
   # Exactly heph, as launch.sh and the fleet hook read it: Heph or HEPH starts a worker.
@@ -38,7 +38,7 @@ if [[ $input == *'"SessionStart"'* ]] && [[ $(jq -r '.hook_event_name // empty' 
   sid=$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null)
   (( launched )) || [[ -n $sid && $sid == "$orch" ]] || exit 0
   # A `claude -p` the orchestrator starts from Bash inherits his KLEPSYDRA_AGENT
-  # but is no orchestrator (#333): a second Claude Code process above this
+  # but is no orchestrator: a second Claude Code process above this
   # hook's own means a nested session, which gets nothing.
   proc=${KLEPSYDRA_PROC:-/proc} pid=$PPID engines=0
   for ((i = 0; i < 32 && pid > 1; i++)); do
@@ -95,7 +95,7 @@ case $event in
     # Blocked once per session: a mark already standing for it (a compaction
     # before, or fleet rotate --now) means a rotation is under way, so it goes on,
     # and that mark stays as it is: its hold, the hour it has used and a give-up
-    # belong to the rotation, which this compaction does not start over (#770).
+    # belong to the rotation, which this compaction does not start over.
     marked=""
     { IFS=$'\t' read -r marked _ <"$FLEET_STATE/orchestrator.rotate"; } 2>/dev/null
     [[ $marked == "$sid" ]] || printf '%s\t%s\t%s\n' "$sid" "$why" "$(date +%s)" | put "$FLEET_STATE/orchestrator.rotate"

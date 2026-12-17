@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # tmux-conf.sh HOOK_DIR: have the running fleet tmux server read the installed
-# klepsydra-tmux.conf (HOOK_DIR, ~/.claude) now (#290): a server reads its conf
-# only when it starts, so a new pane-died hook would wait for the next restart.
-# A pane already dead there is handled as the hook would. With no server
-# running, nothing. Exit 1 when the server would not read the conf.
+# klepsydra-tmux.conf now: a server reads its conf only when it starts, so a new
+# pane-died hook would wait for the next restart. A pane already dead is handled
+# as the hook would. Exit 1 when the server would not read the conf.
 set -u
 FLEET_TARGET=fleet::tmux-conf
 here=$(dirname "$(readlink -f "$0")")

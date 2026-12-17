@@ -33,8 +33,8 @@ pub struct Place {
     #[serde(default)]
     pub branch: Option<String>,
     pub at: i64,
-    /// The folder the session works in: its repo's top, or its worktree's
-    /// (#149). Left out when the hook did not say.
+    /// The folder the session works in: its repo's top, or its worktree's.
+    /// Left out when the hook did not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dir: Option<String>,
     /// The repo's GitHub page, from its origin. Left out for another host or none.
@@ -254,7 +254,7 @@ pub struct SessionFile {
     #[serde(default, deserialize_with = "lenient_background")]
     pub background: Vec<Background>,
     /// The shells Claude Code ran at the hook's last event, its Bash calls
-    /// foreground and background (#167); none when /proc could not say.
+    /// foreground and background; none when /proc could not say.
     #[serde(default, deserialize_with = "lenient_shells")]
     pub shells_live: Option<u32>,
     /// How many turns have ended (Stops); None from a hook that never counted.
@@ -285,12 +285,12 @@ pub struct SessionFile {
     #[serde(default)]
     pub fleet_name: Option<String>,
     /// It runs in the orchestrator's pane on the fleet's tmux server: Heph,
-    /// the only session that wears Heph's face (#172).
+    /// the only session that wears Heph's face.
     #[serde(default)]
     pub orchestrator: bool,
     /// The orchestrator's face for this session, as a cast voice key: the hook
     /// sets it at the session's first event to the face no other orchestrator
-    /// wears (#222, #244).
+    /// wears.
     /// crate::picks keeps it only when it is one of `picks::ORCHESTRATORS`.
     #[serde(default, deserialize_with = "lenient_face")]
     pub orchestrator_face: Option<String>,
@@ -301,7 +301,7 @@ pub struct SessionFile {
     #[serde(default)]
     pub model: Option<serde_json::Value>,
     /// Its claude holds the shared Playwright MCP browser: the hook's
-    /// `"browser"` mark is "used" or "open" (#533). "closed" or anything
+    /// `"browser"` mark is "used" or "open". "closed" or anything
     /// else is false.
     #[serde(default, deserialize_with = "browser_open")]
     pub browser: bool,
@@ -421,7 +421,7 @@ impl SessionFile {
 
 /// The name in a `<session_id>.beat` line: the terminal tab's title, which the
 /// statusline writes before a tab and the 10 s bucket. None while it has none.
-/// A heartbeat/count value or numeric bucket is never accepted as a name (#416 B1).
+/// A heartbeat/count value or numeric bucket is never accepted as a name.
 pub fn beat_name(text: &str) -> Option<String> {
     let line = text.lines().next()?;
     let (name, _bucket) = line.split_once('\t')?;

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for the worker cap (#693, fleet/cap.sh) on every path that starts a
+# Tests for the worker cap (fleet/cap.sh) on every path that starts a
 # worker or wakes a waiting one: launch.sh (hand launches, --force, two at
 # once), fresh(), the resume service at a reset (continue and fresh after a
 # long idle, six waiting), a move to the other account, fleet recover (and an
@@ -641,9 +641,9 @@ check "and no script but launch.sh and headless (claude -p) starts a claude" "$s
 # type, raw send-keys of literal text or Enter, paste-buffer): each one is a
 # helper's own body, behind the cap (cap_take, cap_wake, cap_spawn), gated off
 # parked panes (-z due and limit), aimed at no worker (the orchestrator, agy
-# or Copilot), an /exit or a usage string; the limit menu's Enter is #711.
-# retire_into's pane_locked holds the lock for a kill, which types nothing (#715).
-# The rotation (#444) types only to the orchestrator: rotate_orch's ask,
+# or Copilot), an /exit or a usage string, or the limit menu's Enter.
+# retire_into's pane_locked holds the lock for a kill, which types nothing.
+# The rotation types only to the orchestrator: rotate_orch's ask,
 # rotate_give_up's word to him when the move gives up (after the hour, and
 # for the first two failed moves),
 # the one message orch_crons_import sends the new face, and retire's Enter on the

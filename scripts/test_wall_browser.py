@@ -250,7 +250,7 @@ def bar_of_comfortable(wall):
     be a line taller than the compact one it is looking at."""
     cards, body = 5, same_cards(5)
     page = wall.open(1400, 2000, cards, body)
-    # Since the view settings went behind the gear (#248) the bar wraps only
+    # With the view settings behind the gear the bar wraps only
     # below the two-column widths, so the case runs on one column there.
     width = next(
         (
@@ -621,7 +621,7 @@ def drawer_tables(wall):
       return [c.querySelector('.visually-hidden')?.textContent ?? c.textContent, shown ? shown.textContent : c.textContent, c.querySelector('[title]')?.title ?? null];
     })"""
     )
-    # demo-15's voice is outside the cast, but its card wears a picked character (#148), so its
+    # demo-15's voice is outside the cast, but its card wears a picked character, so its
     # tokens count under that row; only the earlier session with no voice and no card is Other.
     other = "Other sessions: 1 (with no voice)"
     names = [r[0] for r in rows]
@@ -838,7 +838,7 @@ def drawer_follows_snapshots(wall):
     page.close()
 
 
-# A card's visible portrait button: its figure (or idle loop, #388), or in Compact its face.
+# A card's visible portrait button: its figure (or idle loop), or in Compact its face.
 OPENER = ".card .look:visible"
 
 
@@ -898,7 +898,7 @@ def portrait_dialog(wall):
     page.close()
 
 
-# What the open portrait shows (#388): a loop character's moving portrait (its still, the poster),
+# What the open portrait shows: a loop character's moving portrait (its still, the poster),
 # else the still portrait; as [file, width, name].
 PORTRAIT_SHOWN = """(() => { const v = document.querySelector('#portrait video.full-loop'); const i = document.querySelector('#portrait img.full');
   const moving = v && !v.hidden; return [moving ? v.getAttribute('poster') : i.getAttribute('src'), moving ? v.videoWidth : i.naturalWidth, document.getElementById('portrait-name').textContent]; })()"""
@@ -909,7 +909,7 @@ def portrait_file(theme, ch):
     return f"fleet/faces/{theme}/{ch['face']}-idle-full.webp" if "idle" in ch else f"fleet/faces/{theme}/{ch['face']}-full.webp"
 
 
-# Each idle loop on the wall (#388): its state, its card, and where it and the speaking waves sit.
+# Each idle loop on the wall: its state, its card, and where it and the speaking waves sit.
 LOOPS = """() => [...document.querySelectorAll('.card')].filter((c) => c.querySelector('video.loop')).map((c) => {
   const v = c.querySelector('video.loop');
   const [card, vid, face] = [c, v, c.querySelector('.portrait')].map((e) => e.getBoundingClientRect());
@@ -1012,7 +1012,7 @@ def text_reads(wall, page, lane):
     want = 3 if lane else 1
     what = "the lane's name and count or " if lane else ""
     wall.check(len(got) == want and max(got.values()) <= 24, f"nothing of him or his smoke under {what}the pill (alpha under each, of 255)", got)
-    # AJ, 12-03: the smoke is not cut off at the nameplate; it rises on behind the name.
+    # The smoke is not cut off at the nameplate; it rises on behind the name.
     wall.check(plate is not None and plate >= 64, "his smoke rises beside the nameplate's lines, not cut off at them (alpha, of 255)", plate)
     # The nameplate: where each box's glyphs lie (drawn magenta, with no shadow and no loop), then
     # (in its box and 3 px around it, where a box that clips its own shadow would cut the ring)
@@ -4283,7 +4283,7 @@ def split_toggle(wall):
     want = {"cards": cards, "density": "compact", "columns": columns, "scrolls": False}
     ok = {k: got.get(k) for k in want} == want and got["bottom"] <= height
     wall.check(ok, f"fit {width}x{height} with the split toggle", got)
-    # #248: Split sits in the bar's right group, beside New session.
+    # Split sits in the bar's right group, beside New session.
     grouped = page.evaluate("!!document.querySelector('.bar-right #split')")
     wall.check(grouped, "the split toggle sits in the bar's right group", grouped)
     page.close()
@@ -4303,7 +4303,7 @@ def split_toggle(wall):
     calls = page.evaluate("window.__calls.filter(([c]) => c.endsWith('split_mode'))")
     ok = calls == [["get_split_mode", None], ["set_split_mode", {"on": True}]] and after[1] == "true" and after[4] == "ok"
     wall.check(ok, "a click calls set_split_mode and the toggle turns on once it answers", [calls, after])
-    # Shots of the bar for AJ (#159): KLEPSYDRA_SPLIT_SHOT=<dir>/<prefix>, -on.png and -off.png added.
+    # Shots of the bar: KLEPSYDRA_SPLIT_SHOT=<dir>/<prefix>, -on.png and -off.png added.
     shot = os.environ.get("KLEPSYDRA_SPLIT_SHOT")
     # The toolbar row, from the left edge to past the toggle's note.
     bar = """() => { const r = (id) => document.getElementById(id).getBoundingClientRect();
@@ -4751,7 +4751,7 @@ def fleet_health(wall):
     ok = {**HEALTH, "failed": 0, "warned": 0, "checks": [c for c in HEALTH["checks"] if c["status"] == "ok"]}
     page.evaluate("(v) => window.__health.onmessage(v)", ok)
     got = page.evaluate(state)
-    # #248: healthy is quiet, so the bar hides the button while every check is ok.
+    # Healthy is quiet, so the bar hides the button while every check is ok.
     wall.check(got["hidden"], "all ok hides the button (healthy is quiet)", got)
     page.evaluate("(v) => window.__health.onmessage(v)", HEALTH)
     page.click("#health-open")
@@ -5517,7 +5517,7 @@ def water_clock_orchestrator_handovers(wall):
         "unended": {H: [[end - 9000, "working"]], A: [[end - 6000, "working"], [end - 4000, "ended"]]},
     }
     # Every restore on a 2D canvas must pop a save of its own: one too many
-    # leaves a clip that freezes the overlay (#764 review).
+    # leaves a clip that freezes the overlay.
     balance = """(() => { const depth = new WeakMap(); window.__badRestores = 0; const P = CanvasRenderingContext2D.prototype;
       const save = P.save, restore = P.restore;
       P.save = function () { depth.set(this, (depth.get(this) ?? 0) + 1); this.__depth = depth.get(this); return save.call(this); };
@@ -5717,7 +5717,7 @@ def water_clock_wheel(wall):
     page.keyboard.press("t")
     painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
     page.wait_for_timeout(SETTLE_MS)
-    # Fitted (#699 part 2), the page never scrolls; past the rows' minimum the river band does.
+    # Fitted, the page never scrolls; past the rows' minimum the river band does.
     state = """() => ({ y: scrollY + document.getElementById('wc-scroll').scrollTop, page: scrollY, day: document.querySelector('#water-clock .ranges button[data-range="day"]').getAttribute('aria-pressed'),
       hint: !document.getElementById('wc-zoomhint').hidden, w: innerWidth, dpr: devicePixelRatio,
       scroll: document.scrollingElement.scrollHeight - innerHeight })"""
@@ -5818,8 +5818,8 @@ def water_clock(wall):
     wall.check(s["canvas"] > 0 and s["tallies"] == 4, "the rivers' canvas and the four shipped tallies paint", s)
     wall.check(s["asking"] and s["face"], "the pool is amber with the waiting agent's face", s)
     wall.check(s["sideways"] <= 0, "no sideways scroll at 1920", s["sideways"])
-    # A session only the day log names (#678) keeps the face it wore, through the worn theme:
-    # the demo's overnight Athena, an orchestrator, holds her stretch of the Orchestrator row (#740).
+    # A session only the day log names keeps the face it wore, through the worn theme:
+    # the demo's overnight Athena, an orchestrator, holds her stretch of the Orchestrator row.
     painted(page, "(window.__clockOrch?.holders ?? []).some((h) => h[0] === 'Athena')")
     gone = page.evaluate("window.__clockOrch.holders.find((h) => h[0] === 'Athena')")
     wall.check(gone[3] and "athena" in gone[3], "a session gone from the wall keeps its character and portrait from the day log", gone)
@@ -5833,8 +5833,7 @@ def water_clock(wall):
     # 60 fps budget is measured in the app's WebView2 on a GPU.
     # Steady state only: the first frames after opening build the textures.
     # The median, not a high percentile: a few software-GL frames are too few
-    # for one, and a rebuild under load is one frame (the app's own numbers are
-    # in the PR, measured in WebView2).
+    # for one, and a rebuild under load is one frame.
     a = page.evaluate("[window.__raf, window.__frames.length]")
     page.wait_for_timeout(3000)
     flow = page.evaluate(
@@ -6361,7 +6360,7 @@ def theme_list_is_dark(wall):
     page.close()
 
 
-# ---- The queue file, folded under the Agents wall (#386) -------------------
+# ---- The queue file, folded under the Agents wall -------------------
 QF = "#queue-file"
 OPEN_ALL = "document.querySelector('#queue-file .qf-fold').open = true; for (const d of document.querySelectorAll('#queue-file .queue-content details')) d.open = true"
 
@@ -6581,7 +6580,7 @@ def main() -> int:
             executable_path=os.environ.get("KLEPSYDRA_CHROME") or None
         )
         # These cases measure the wall itself, so every page wears Amber Door,
-        # the layout without status lanes (#386); scripts/test_rooms_browser.py
+        # the layout without status lanes; scripts/test_rooms_browser.py
         # checks the lanes of the other two.
         plain_page = browser.new_page
 

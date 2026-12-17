@@ -1,4 +1,4 @@
-/* Needs you and Agents (#386): the header pills, the Needs you room in its
+/* Needs you and Agents: the header pills, the Needs you room in its
    three layouts (body[data-layout] B, D, E), the wall's status lanes, the
    toast and the phone's tabs. The wall's own tokens throughout: neutral warm
    gray, with amber only where something waits on you. */
@@ -26,7 +26,6 @@
 body[data-view="needs"]:not([data-layout="E"]) :is(#wall, #empty, .limits, #queue-file) { display: none !important; }
 body[data-layout="E"][data-view="needs"]:not(.needs-docked) :is(#wall, #empty, .limits, #queue-file) { filter: brightness(0.55) saturate(0.8); transition: filter 160ms ease; }
 
-/* The Needs you room. */
 .needs-room { position: relative; z-index: 1; max-width: 920px; margin: 0 auto; padding: var(--space-7) var(--wall-pad) 96px; outline: none; }
 .needs-room[hidden] { display: none; }
 .ny-head { display: flex; align-items: baseline; gap: var(--space-4) var(--space-6); flex-wrap: wrap; margin-bottom: var(--space-6); }
@@ -128,7 +127,7 @@ body[data-layout="E"] .ny-head { align-items: center; }
 body[data-layout="E"] .ny-row { grid-template-columns: auto minmax(0, 1fr) auto; padding-block: var(--space-3); align-items: center; }
 body[data-layout="E"] .ny-item:not(.is-focused) :is(.ny-detail, .ny-more, .ny-links) { display: none; }
 body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
-/* An item's title wraps in full; its chip and Done hold their columns on the title's first line (#809).
+/* An item's title wraps in full; its chip and Done hold their columns on the title's first line.
    Opened, its detail, lines and links run the row's whole width under that line. The phone keeps one column. */
 @media (min-width: 641px) {
   body[data-layout="E"] .ny-item { align-items: baseline; }

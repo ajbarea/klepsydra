@@ -1,4 +1,4 @@
-//! The character theme (#135): chosen in the tray's Characters menu or the
+//! The character theme: chosen in the tray's Characters menu or the
 //! wall's picker, kept in prefs.json, and sent to every window that follows
 //! it and to the phone wall, so a switch applies without a restart.
 

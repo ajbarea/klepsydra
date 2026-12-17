@@ -7,10 +7,11 @@
 # IMPL.md. The orchestrator, when his session is gone too, is launched from a
 # note naming HEPH.md and holding AJ's messages to him since HEPH.md was last
 # written; with no session of his on record, or one that ended cleanly, he
-# starts fresh (#625), so a run always leaves a Heph. A running agent is left alone, so a second run does nothing; a
-# pane that still runs a live session gets its row repaired, not a second
-# agent. One run at a time (a lock), so AJ and Heph never both launch.
-# Agents go in the worker cap's priority order (#693); one over its account's
+# starts fresh, so a run always leaves a Heph. A running agent is left alone, so
+# a second run does nothing; a pane that still runs a live session gets its row
+# repaired, not a second agent. One run at a time (a lock), so AJ and Heph never
+# both launch.
+# Agents go in the worker cap's priority order; one over its account's
 # cap is not launched: it prints "waiting: NAME", keeps its row, and a later
 # recover starts it once a slot frees. The orchestrator is no worker.
 # A launch whose login expired (launch.sh brief=login-expired: its pane closed,
@@ -63,12 +64,12 @@ this_boot_row() { on_this_server "$1"; } # SID
 # worst outcome.
 orch=$(orchestrator) rec=$(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)
 grep -qxF -- "${rec:-x}" <<<"$agents" && rec="" # a record naming an agent is no Heph's
-# Nor is one finished.tsv names (`fleet done`, #269, or a finish the doctor recorded).
+# Nor is one finished.tsv names (`fleet done`, or a finish the doctor recorded).
 fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
 [[ -n $rec ]] && awk -F'\t' -v r="$rec" '$4 == r { f = 1 } END { exit !f }' "$fin" 2>/dev/null && rec=""
 heph_pane="" osid="" heph_unsure=0
 unreg=$(awk -F'\t' 'NR == FNR { if ($0 != "") a[$0] = 1; next } $3 == 1 && !($2 in a)' <(printf '%s\n' "$agents") <(printf '%s\n' "$live_now"))
-# A finished agent's pane stays open with its session (`fleet done`, #269): it
+# A finished agent's pane stays open with its session (`fleet done`): it
 # is no stranger, so it never leaves Heph unsure.
 # (Only when it has rows: an empty first file would make awk read the second as it.)
 if [[ -s $fin ]]; then
@@ -85,7 +86,7 @@ fi
 [[ $(grep -c . <<<"$onrec") == 1 ]] || onrec=""
 caller=""
 # The caller is Heph only when its pane is no agent's: neither a row's nor a
-# finished agent's (whose row `fleet done` took out, #269).
+# finished agent's (whose row `fleet done` took out).
 if [[ -n ${CLAUDECODE:-} && -n ${TMUX_PANE:-} && ${TMUX:-} == *"/$FLEET_SOCK,"* ]] && ! grep -qxF -- "$TMUX_PANE" <<<"$rows" &&
   ! finished_here "$TMUX_PANE"; then
   caller=$TMUX_PANE
@@ -119,10 +120,10 @@ last_replies() { # TRANSCRIPT
 launched=0
 # Wait out the stagger before every launch but the first.
 stagger() { (( launched++ )) && sleep "$STAGGER"; return 0; }
-# The recovered Heph comes forward (#216) only when recover started the fleet's
+# The recovered Heph comes forward only when recover started the fleet's
 # session itself and the window in view is still the one its first launch
 # opened: a session already running, or a move since, means AJ is working in
-# another agent, and launches never take him away from it (#229 review).
+# another agent, and launches never take him away from it.
 in_view_pane() { t display-message -p -t "$FLEET_SESSION:" '#{pane_id}' 2>/dev/null; }
 cold=1 first_view=""
 t has-session -t "$FLEET_SESSION" 2>/dev/null && cold=0
@@ -130,7 +131,7 @@ launch() { # NAME TEXTFILE [env...]: one launch; prints "PANE SESSION", or "LOGI
   local name=$1 txt=$2 out
   shift 2
   # No stdin and no fd 3: the registry loop reads fd 3, and wt.exe drains
-  # whatever it is handed (#242). No fd 9: the launch may start the fleet's
+  # whatever it is handed. No fd 9: the launch may start the fleet's
   # tmux server, which would keep the recover lock forever.
   out=$(env "$@" bash "$LAUNCH" "$name" "$txt" </dev/null 3<&- 9>&- 2>/dev/null | head -1)
   if [[ $out == "CAP: "* ]]; then
@@ -152,10 +153,10 @@ launch() { # NAME TEXTFILE [env...]: one launch; prints "PANE SESSION", or "LOGI
 }
 
 lost=0
-# The registry comes in on fd 3, so nothing in the loop can read its rows away (#242).
+# The registry comes in on fd 3, so nothing in the loop can read its rows away.
 while IFS=$'\t' read -r -u 3 p name brief sid _; do
   [[ -n $p && -n $name && -n $brief ]] || continue
-  # The row's finish and unpause records follow its session's own file (#261).
+  # The row's finish and unpause records follow its session's own file.
   (( dry )) || forget_resumed "$sid" "$name"
   if session_alive "$sid"; then
     echo "running: $name ($p)"
@@ -174,7 +175,7 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
     fi
     continue
   fi
-  # It ended cleanly before the shutdown: its work is done, not lost (#220).
+  # It ended cleanly before the shutdown: its work is done, not lost.
   # An unpaused agent is launched again, whatever its old session's end said.
   was_paused=0
   unpaused "$sid" && was_paused=1
@@ -203,7 +204,7 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
     fi
     continue
   fi
-  # Over the cap (#693): no brief written, no launch, so no stagger either.
+  # Over the cap: no brief written, no launch, so no stagger either.
   cap_said="" cap_to=$(cap_best_account "$(date +%s)" "$name")
   cap_check "$cap_to" "$name" || cap_said=$(cap_said "$cap_to")
   # The pick is a marked folder only when no logged-in folder is left: no brief, no launch.
@@ -287,7 +288,7 @@ elif (( orch_too )) && [[ -n $osid ]] && session_alive "$osid" &&
   # in the fleet's tmux is another's (a worker's /clear in a reused pane id).
   echo "running: orchestrator (session $osid, outside the fleet's tmux)"
 elif (( orch_too )); then
-    # No Heph runs, so recover always leaves one (#625): one cut off with work
+    # No Heph runs, so recover always leaves one: one cut off with work
     # on record is recovered; with no session on record, or one that ended
     # cleanly, he starts fresh.
     fresh=""
@@ -329,16 +330,16 @@ elif (( orch_too )); then
         echo "recovered: orchestrator -> NOT STARTED (the login on ${new#LOGIN } expired: $(login_cmd "${new#LOGIN }"))"
       elif [[ -n $new ]]; then
         printf '%s\n' "${new%% *}" >"$FLEET_STATE/orchestrator.pane"
-        # A client still on the lost orchestrator's pane follows him (#773): only on
+        # A client still on the lost orchestrator's pane follows him: only on
         # a server that kept its pane ids (not cold), and only off a pane that is no
         # agent's row and runs no live session, since a stale record may name a
-        # worker AJ is watching (review 2).
+        # worker AJ is watching.
         if (( ! cold )) && [[ $orch =~ ^%[0-9]+$ ]] &&
           ! awk -F'\t' -v o="$orch" '$1 == o { f = 1 } END { exit !f }' "$REGISTRY" 2>/dev/null &&
           ! awk -F'\t' -v o="$orch" '$1 == o && $3 == 1 { f = 1 } END { exit !f }' <<<"$live_now"; then
           view_follow "$orch" "${new%% *}" "fleet recover" >/dev/null
         fi
-        # The session crons the lost one held join fleet schedule (#444) before his records move on.
+        # The session crons the lost one held join fleet schedule before his records move on.
         [[ -n $osid ]] && orch_crons_import "$osid" "${new%% *}"
         [[ $new == *" "?* ]] && printf '%s\n' "${new#* }" >"$FLEET_STATE/orchestrator.session"
         printf '%s\n' "$heph_on" >"$FLEET_STATE/orchestrator.config"

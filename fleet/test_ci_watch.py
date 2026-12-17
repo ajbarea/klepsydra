@@ -593,7 +593,7 @@ class OneLine(unittest.TestCase):
         self.assertEqual(ci_watch.one_line("a\u00a0b\u2009c\u3000d\ne"), "a b c d e")
 
     def test_a_long_line_is_cut_at_a_word_and_marked(self):
-        # techne#304's CodSpeed cause (319 chars, #752): a cut at 300 read "2 of 1".
+        # A real CodSpeed cause (319 chars): a cut at 300 read "2 of 1".
         cause = "The hook git-command parser under benchmark (`parse`) splits commands wrongly: on TYPICAL_COMMANDS the 5th group's head is '\\x00(' instead of 'uv' (looks like an internal NUL placeholder for a `$(`/subshell token leaking into the output), and on LONG_LINE it returns 799 groups instead of 400. 2 of 14 bench tests fail."
         for cap in (200, 300, len(cause) - 3):
             got = ci_watch.one_line(cause, cap)
@@ -701,7 +701,7 @@ class Poll(unittest.TestCase):
     def test_the_list_titled_needs_you_gets_the_line_at_its_top_and_back_as_it_was(
         self,
     ):
-        # needs-you.md as it reads since 11-30: its title is the heading (#661).
+        # needs-you.md as it reads now: its title is the heading.
         before = "<!-- budget -->\n# Needs you\n\nYour list.\n\n## Done today\n- x\n"
         (TMP / "q.md").write_text(before)
         known = {}
@@ -717,7 +717,7 @@ class Poll(unittest.TestCase):
         )
 
     def test_a_line_offering_a_choice_the_fleet_can_settle_is_refused(self):
-        # #705: the writer route shares the guard's matcher.
+        # The writer route shares the guard's matcher.
         before = "# Needs you\n\n## Done today\n"
         (TMP / "q.md").write_text(before)
         self.assertFalse(

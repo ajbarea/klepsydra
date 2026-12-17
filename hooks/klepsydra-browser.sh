@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# klepsydra-browser.sh: the browsers the Playwright MCP server opens (#379).
+# klepsydra-browser.sh: the browsers the Playwright MCP server opens.
 # The server (node .../playwright-mcp, started by a Claude Code session) runs
 # Chrome as its own child, with the persistent profile
 # ~/.cache/ms-playwright-mcp/mcp-chrome-<hash> (~/.cache/ms-playwright/ in
@@ -323,7 +323,7 @@ on_this_host() { # boot distro
 }
 # --- end host facts ---
 
-# --- browser holders (#533) ---
+# --- browser holders ---
 # A session's card shows "browser" while its file's mark says its claude holds
 # the shared Playwright browser. The fleet hook marks "used" once a Playwright
 # browser tool succeeds and drops the mark at browser_close and the session's

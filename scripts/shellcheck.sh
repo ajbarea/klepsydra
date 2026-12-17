@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/shellcheck.sh [OPTION...] FILE...: `make shellcheck`'s runner (#503).
+# scripts/shellcheck.sh [OPTION...] FILE...: `make shellcheck`'s runner.
 # ShellCheck's dataflow analysis of the big files peaks near 8 GB, past the room a
 # worker has on WSL, where earlyoom (exit 143) or the kernel (137) kills it. Without that
 # analysis each class takes about 350 MiB. Files over FLEET_SHELLCHECK_BIG_LINES run
@@ -20,8 +20,7 @@
 # A note says when a run is reduced: every check but the dataflow ones (SC2030,
 # SC2031 and the like) still runs, and CI runs them all. SC2086 is left out of those
 # runs too: it reads values through dataflow (ShellCheck 0.9.0 changelog), and without
-# it flagged 73 safe expansions in this tree (11-24), all of which the full check
-# clears. Under a caller that holds a slot already (FLEET_HEAVY_HELD=1: fleet heavy,
+# it flags safe expansions in this tree that the full check clears. Under a caller that holds a slot already (FLEET_HEAVY_HELD=1: fleet heavy,
 # a pool run) it takes none and runs reduced, since that slot was not sized for the
 # full check. Full analysis always on CI (CI or GITHUB_ACTIONS set) or with
 # FLEET_SHELLCHECK_ALL=1 (through the pool, waiting for it, unless a slot is held);

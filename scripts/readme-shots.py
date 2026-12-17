@@ -35,10 +35,10 @@ import test_wall_browser as suite  # noqa: E402  the wall suite's app stub, to f
 OUT = ROOT / "assets"
 DEMO = ROOT / "scripts/fixtures/fleet-demo.json"
 SETTLE_MS = 600  # past the wall's resize settle, arrivals and a frame
-# The README shows the dark scheme, klepsydra's own (#247); the light one follows the system.
+# The README shows the dark scheme, klepsydra's own; the light one follows the system.
 SCHEME = "dark"
 # How long after Hephaestus's snapshot the hero is taken: the figure has sprung
-# over the frame and the banner "HEPHAESTUS HAS ARRIVED!" holds (#373).
+# over the frame and the banner "HEPHAESTUS HAS ARRIVED!" holds.
 ARRIVAL_SHOT_MS = 1300
 
 
@@ -146,7 +146,7 @@ def arrival(browser, port, width, height, n):
 
 
 # The demo sessions name no account; the bar's shots spread them over the
-# demo accounts, so each portrait docks beside its account's chip (#421).
+# demo accounts, so each portrait docks beside its account's chip.
 DOCK = [{"id": "pers", "label": "Personal"}, {"id": "team", "label": "Team"}, {"id": "agy-primary", "label": "Google AI Pro"}]
 
 

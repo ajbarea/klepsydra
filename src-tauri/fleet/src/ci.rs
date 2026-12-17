@@ -405,7 +405,7 @@ mod tests {
 
     #[test]
     fn a_long_cause_is_cut_at_a_word_and_marked() {
-        // techne#304's CodSpeed cause (319 chars): the old cut read "2 of 1".
+        // A real 319-char cause: a cut inside "2 of 14" would read "2 of 1".
         let cause = r#"The hook git-command parser under benchmark (`parse`) splits commands wrongly: on TYPICAL_COMMANDS the 5th group's head is '\x00(' instead of 'uv' (looks like an internal NUL placeholder for a `$(`/subshell token leaking into the output), and on LONG_LINE it returns 799 groups instead of 400. 2 of 14 bench tests fail."#;
         let mut s = sample();
         s["red"][0]["triage"]["cause"] = Value::from(cause);

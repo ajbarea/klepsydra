@@ -145,7 +145,7 @@ doctor_line() {
 }
 
 USAGE="usage: fleet keepalive [on | off | status]   (no argument: one pass, as the timer runs it)"
-# Every argument before anything else (#617): help prints and exits 0, an unknown
+# Every argument before anything else: help prints and exits 0, an unknown
 # flag is refused naming it, and nothing is changed either way.
 for a in "$@"; do
   case $a in
@@ -301,7 +301,7 @@ dead_engines() {
       and .status != "ok" and (.detail | test($re))) |
     "\(.check | split(" ")[1] | if . == "copilot" then "Copilot" else . end)\t\(.detail // "" | gsub("[\t\n]"; " "))"' "$HEALTH" 2>/dev/null) || { DEAD=""; return 1; }
 }
-# A dead engine is an event (#661, AJ 12-01): one line under Needs you for each,
+# A dead engine is an event: one line under Needs you for each,
 # dropped once the doctor finds it well again; its room is no room meanwhile.
 engine_events() {
   local name why told=" ${S[dead_told]:-} " now_dead=" " e
@@ -383,7 +383,7 @@ recover_run() { # SCRIPT [ARG...]
   local -a c=(env -u CLAUDECODE -u TMUX -u TMUX_PANE -u KEEPALIVE_LOCKED bash "$@")
   if [[ -n $TICK_FD ]]; then "${c[@]}" </dev/null {TICK_FD}>&-; else "${c[@]}" </dev/null; fi
 }
-# fleet schedule's tick lock (#444), which a move of the orchestrator holds from
+# fleet schedule's tick lock, which a move of the orchestrator holds from
 # before his old pane closes until his new records are written: a nudge, and a
 # recover, are decided under it, so neither acts on a half-done move. Taken
 # once a pass; fails when not had in LOCK_S. What runs under it gets the fd
@@ -465,7 +465,7 @@ orch_busy() {
 }
 # The orchestrator down and keepalive unable to bring him back (held off, unclear,
 # a failed recover): the result saved as WHY, and once that has lasted 2 x WAIT_S,
-# one line under Needs you (a doctor warning alone went unread for 12 h on 12-01).
+# one line under Needs you (a doctor warning alone can go unread for hours).
 orch_trouble() { # WHY
   (( $(num orch_bad_since) )) || S[orch_bad_since]=$now
   orch_escalate "$1"
@@ -690,7 +690,7 @@ fi
 if (( nudges <= 1 && $(num nudged_at) > 0 && since < WAIT_S )); then
   save "miss: $( (( nudges )) && echo nudged || echo "nudge answered") at $(hm "$(num nudged_at)")"; exit 0
 fi
-# Decided and sent under fleet schedule's tick lock (#444, tick_lock): no nudge
+# Decided and sent under fleet schedule's tick lock (tick_lock): no nudge
 # lands in his pane mid-move, and none goes while a rotation is due, so the
 # fleet's periodic sends never keep its quiet from elapsing.
 # The records are read again under it: a move that just finished wrote new ones.

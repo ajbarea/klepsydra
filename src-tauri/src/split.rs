@@ -4,7 +4,7 @@
 //! true only once a split lands). Turning it off puts both windows back where
 //! they were. While on, a watcher turns it off as soon as either window leaves
 //! its half, leaving both where they are; while off, another turns it on once
-//! AJ snaps both into those halves himself (#182), moving nothing. The
+//! AJ snaps both into those halves himself, moving nothing. The
 //! arithmetic is `geometry`'s; the win32 calls here stay thin.
 
 use crate::geometry::Rect;
@@ -12,7 +12,6 @@ use serde_json::{Map, Value};
 use std::sync::Mutex;
 use tauri::ipc::Channel;
 
-/// The prefs.json key, beside `wall_density`.
 pub const SPLIT_KEY: &str = "wall_split";
 
 /// The wall's note when no Windows Terminal tab is titled `FLEET_TAB`.
@@ -62,7 +61,6 @@ pub fn get_split_mode(app: tauri::AppHandle) -> Result<bool, String> {
     }
 }
 
-/// The wall's window handle.
 #[cfg(windows)]
 fn wall_hwnd(app: &tauri::AppHandle) -> Option<isize> {
     use tauri::Manager;
@@ -81,7 +79,7 @@ fn callbacks(app: &tauri::AppHandle) {
     win::when_snapped(move |wall, terminal| turned_on(&to, wall, terminal));
 }
 
-/// While split is off, watch for AJ snapping both windows into it (#182).
+/// While split is off, watch for AJ snapping both windows into it.
 #[cfg(windows)]
 fn watch_for_snap(app: &tauri::AppHandle) {
     let Some(wall) = wall_hwnd(app) else {
@@ -120,7 +118,6 @@ fn turned_on(app: &tauri::AppHandle, wall: isize, terminal: isize) {
 #[derive(Default)]
 pub struct Follow(Mutex<Option<Channel<Value>>>);
 
-/// The wall hears from now on when a window leaves the split.
 #[tauri::command]
 pub fn split_subscribe(follow: tauri::State<'_, Follow>, on_message: Channel<Value>) {
     *follow.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(on_message);
@@ -193,7 +190,7 @@ pub async fn set_split_mode(app: tauri::AppHandle, on: bool) -> Result<String, S
 }
 
 /// What the wall says after a split that worked (`said`) when prefs.json did
-/// not take the choice (`kept` false, #484): it holds now, not after a restart.
+/// not take the choice (`kept` false): it holds now, not after a restart.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn with_save_note(said: Result<String, String>, kept: bool) -> Result<String, String> {
     said.map(|m| {
@@ -325,7 +322,6 @@ fn snapped(was: bool, now: bool) -> bool {
 #[cfg_attr(not(windows), allow(dead_code))]
 const SNAPPED: &str = "Split on: the wall and the fleet terminal were snapped side by side.";
 
-/// How a window left the split.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(not(windows), allow(dead_code))]
 enum Left {
@@ -336,7 +332,6 @@ enum Left {
     Moved,
 }
 
-/// A window as the watcher reads it.
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(not(windows), allow(dead_code))]
 struct Seen {
@@ -434,11 +429,11 @@ mod win {
     const SETTLE_MS: u64 = 250;
     const SETTLE_STEP_MS: u64 = 5;
 
-    /// Each window's placement from before the split, with its handle as an
-    /// integer (a placement is plain numbers, so this is Send). Taken on
-    /// the way in (kept if the same window is split again) and given back on
-    /// the way out; kept in memory only, so a restart forgets it. The lock is
-    /// held only to read or change this, never across a call to a window.
+    /// Each window's placement from before the split, keyed by handle as an
+    /// integer (so this is Send); in memory only. Taken on the way in (kept if
+    /// the same window is split again, so a re-split never saves the half it
+    /// sits in) and given back on the way out. The lock is held only to
+    /// read or change this, never across a call to a window.
     #[derive(Clone, Copy)]
     struct Saved {
         wall: Option<(isize, WINDOWPLACEMENT)>,
@@ -463,7 +458,7 @@ mod win {
     }
 
     /// GetWindowRect and the DWM frame bounds agree only in physical pixels,
-    /// which a per-monitor aware thread sees; tao makes the process so.
+    /// which a per-monitor aware thread sees.
     fn per_monitor_aware() -> Result<(), String> {
         let awareness =
             unsafe { GetAwarenessFromDpiAwarenessContext(GetThreadDpiAwarenessContext()) };
@@ -672,7 +667,6 @@ mod win {
         moved
     }
 
-    /// Take what is saved, leaving nothing.
     fn take() -> Saved {
         let mut s = saved();
         let was = *s;
@@ -764,7 +758,6 @@ mod win {
         work_area(hwnd(wall)).is_ok_and(|work| in_split(work, fw, ft))
     }
 
-    /// A window as it is now.
     fn seen(h: HWND) -> Seen {
         use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
         let exists = exists(h.0 as isize);
@@ -779,10 +772,10 @@ mod win {
 
     /// The watcher: while split is on, a thread of its own hooks the two
     /// windows' location, show-state and destroy events (SetWinEventHook, out
-    /// of context, so the events come to that thread's message loop and the
-    /// UI thread never wakes for them) and turns split off the moment either
-    /// leaves its half. Each split or unsplit starts a new generation, which
-    /// ends the last watcher, so the app's own moves are never seen as AJ's.
+    /// of context, so the UI thread never wakes for them) and turns split off
+    /// the moment either leaves its half. Each split or unsplit starts a new
+    /// generation, which ends the last watcher, so the app's own moves are
+    /// never seen as AJ's.
     mod watch {
         use super::{
             exists, hwnd, in_split_now, is_terminal, left, left_note, per_monitor_aware, saved,
@@ -817,13 +810,11 @@ mod win {
         /// Bumped by every split, unsplit and leave; a watcher whose
         /// generation is not current has nothing to watch.
         static GENERATION: AtomicU64 = AtomicU64::new(0);
-        /// The running watcher's thread, to end it.
         static WATCHER: Mutex<Option<u32>> = Mutex::new(None);
         /// klepsydra is exiting: no watcher starts again (Tauri hides every
         /// window on its way out, which a split watcher would read as closed).
         static QUITTING: AtomicBool = AtomicBool::new(false);
 
-        /// End any watcher for good, before exit.
         pub fn quit() {
             QUITTING.store(true, Ordering::SeqCst);
             disarm();
@@ -852,7 +843,6 @@ mod win {
 
         type Find = Box<dyn Fn() -> Option<isize> + Send>;
 
-        /// The snap watcher's state, on its own thread.
         struct Snap {
             generation: u64,
             wall: isize,
@@ -986,11 +976,10 @@ mod win {
             }
         }
 
-        /// While split is off, watch the wall and the terminal `find` names
-        /// (and names again once it is gone). Once both have sat still for
-        /// `SNAP_SETTLE_MS` after a move, in the split's halves where they
-        /// were not at the last look, split is on: `ON_SNAPPED`. Nothing
-        /// moves. Ended, like the split watcher, by the next generation.
+        /// While split is off, watch the wall and the terminal `find` names.
+        /// Once both have sat still for `SNAP_SETTLE_MS` in the split's halves
+        /// where they were not at the last look, split is on: `ON_SNAPPED`.
+        /// Ended, like the split watcher, by the next generation.
         pub fn arm_snap(generation: u64, wall: isize, find: Find) {
             if QUITTING.load(Ordering::SeqCst) {
                 return;

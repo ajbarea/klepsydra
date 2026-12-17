@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # accounts.sh (`fleet accounts`): every allowance the fleet routes work on, from
-# one reading (#588).
+# one reading.
 #   fleet accounts [--json]
 # One line per source: each config folder in FLEET_ACCOUNTS with its Claude
 # account and room (* where a new worker starts; workers prefer the first, Heph
@@ -8,7 +8,7 @@
 # Copilot's AI credits this month, and the API credit of the ant profile
 # FLEET_HEADLESS_PROFILE (ldqis) with this month's spend against each workspace
 # cap, then the review queue: the free-engine PRs waiting for review against
-# FLEET_REVIEW_CAP (#618). A source that cannot be read says `unknown: <why>`. The network sources
+# FLEET_REVIEW_CAP. A source that cannot be read says `unknown: <why>`. The network sources
 # run side by side, each bounded to FLEET_ALLOWANCE_TIMEOUT seconds (10, at most
 # 10), and never hold back the Claude and agy lines. --json prints the same as
 # one JSON array of records, one per line above, with each window's reset
@@ -43,7 +43,7 @@ unknown() { jq -cn --arg s "$1" --arg why "$2" '{source: $s, unknown: $why}'; } 
 # A command's first line of stderr, for a reason: one line, no token-shaped word.
 first_err() { head -n 1 | sed -E 's/(sk-ant-|gh[opsu]_|github_pat_)[A-Za-z0-9_-]+/<redacted>/g' | cut -c1-160; }
 
-# Copilot (#588).
+# Copilot.
 # research(2026-11): Copilot moved every plan from premium requests to AI
 # credits on 2026-06-01 (github.blog changelog 2026-04-27, "premium request units
 # will be replaced by GitHub AI Credits"); only annual Pro and Pro+ plans kept
@@ -96,7 +96,7 @@ copilot() {
        elif $allow == null then {unknown_allowance: "GitHub reports use, not the plan'"'"'s size (set FLEET_COPILOT_ALLOWANCE)"} else {} end)' <<<"$out"
 }
 
-# The API credit of org FLEET_HEADLESS_PROFILE (#588).
+# The API credit of org FLEET_HEADLESS_PROFILE.
 # research(2026-11): no Admin API endpoint returns the prepaid credit balance or
 # its expiry (github.com/anthropics/claude-code/issues/111609, open 11-22), and
 # the cost report's amount is "before any credits are applied"
@@ -190,7 +190,7 @@ api_credit() {
       end'
 }
 
-# The review queue (#618): free-engine PRs waiting for review, the cap, the
+# The review queue: free-engine PRs waiting for review, the cap, the
 # oldest; review_queue.py reads GitHub once per FLEET_REVIEW_CAP_TTL (cached).
 review() {
   local out rc=0

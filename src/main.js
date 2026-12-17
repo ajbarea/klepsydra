@@ -65,7 +65,7 @@ let started = false; // the first draw waits for the layout
 
 const compact = () => layout === "compact";
 
-/** The chips' layout for the tray's choice: Compact is linear, Full is stacked (#421). */
+/** The chips' layout for the tray's choice: Compact is linear, Full is stacked. */
 const chipLayout = () => (compact() ? "linear" : "stacked");
 
 /**
@@ -155,7 +155,7 @@ function syncSize(pin = false) {
  * the browser actually computed -- that resolves `color-mix` for free.
  */
 // Outside #panel, so the tray wears the theme's own ramp whatever the
-// gauge's opacity does to the ink inside it (#438).
+// gauge's opacity does to the ink inside it.
 const trayProbe = document.createElement("i");
 trayProbe.style.display = "none";
 document.body.append(trayProbe);
@@ -229,7 +229,7 @@ function render(pin = false) {
   syncChips(chipsEl, chips, {
     now,
     layout: chipLayout(),
-    stops: readStops(panel), // the halo's brighter ramp lives on #panel (#438)
+    stops: readStops(panel), // the halo's brighter ramp lives on #panel
     mode: readMode(document.documentElement, new URLSearchParams(location.search).get("mode")),
   });
 
@@ -356,7 +356,7 @@ async function startFleet() {
       open: (id) =>
         inTauri && window.__TAURI__.core.invoke("open_wall", { focus: id ?? "" }).catch((err) => log.error(`open_wall for ${id ? `session ${id}` : "the keeper"} failed`, err, { session_id: id ?? null })),
       cast: () => theme,
-      // Each portrait docks beside its account's chip (#421); the clicks reach them there.
+      // Each portrait docks beside its account's chip; the clicks reach them there.
       dock: { slots: () => dockSlots(chipsEl), of: (item) => dockKey(item, chips) },
       root: panel,
     });
@@ -374,7 +374,7 @@ window.__klepsydra = {
   fleet: receiveFleet,
 };
 
-// The background opacity (#438): live from the app, and again when the
+// The background opacity: live from the app, and again when the
 // colour scheme flips, since the halo starts lower on a light panel, or when
 // the system asks for less transparency, which draws the panel solid.
 let opacity = null;

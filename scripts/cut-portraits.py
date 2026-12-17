@@ -28,7 +28,7 @@ KOURAI = ("aidos", "aletheia", "cupid", "dokimasia", "hephaestus", "kallos", "me
 NEW = ("argos", "athena", "chronos", "elpis", "hermes", "hesychia")
 NAMES = tuple(sorted(KOURAI + NEW))
 # (left, top, right, bottom) of the head in the source portrait. Hephaestus
-# stands right of centre at his anvil. The five new boxes are in the 1024 px
+# stands right of centre at his anvil. The NEW boxes are in the 1024 px
 # JPEGs, framed like Hephaestus: head and beard in the upper middle, one
 # shoulder entering the circle; Athena's owl peeks in at her far shoulder. Hermes's hat wings clip; his face and brim stay.
 HEAD = (
@@ -39,7 +39,7 @@ HEAD = (
 SIZES = (96, 192)
 # (left, top, right, bottom) of the square half-figure: the head in the upper
 # middle, cut at the waist. The six newer portraits are already half-figures.
-# Cupid's wings reach her portrait's edges, so she is cut whole: the figure breaks the card's frame (#247).
+# Cupid's wings reach her portrait's edges, so she is cut whole: the figure breaks the card's frame.
 FIGURE = {
     "aidos": (110, 13, 558, 461), "aletheia": (90, 17, 538, 465), "cupid": (0, 0, 640, 640),
     "dokimasia": (103, 14, 551, 462), "hephaestus": (102, 15, 550, 463), "kallos": (109, 10, 557, 458),

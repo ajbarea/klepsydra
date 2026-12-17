@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for the fleet's memory slices and OOM ranks (#353). The first part needs
+# Tests for the fleet's memory slices and OOM ranks. The first part needs
 # nothing; the live part runs only where a systemd user manager answers (not
 # CI): it starts two scopes the way launch.sh does, in a private pair of slices
 # capped at a few hundred MB, each holding a claude stand-in that starts a
@@ -78,7 +78,7 @@ printf 'anon 9663676416\n' >"$cgr/user.slice/user-1.slice/user@1.service/app.sli
 check "a claude outside a fleet scope is never read (that cgroup holds the whole tmux server)" "$(orch_mem_peak record) $(cat "$FLEET_STATE/orchestrator.mem")" "1024 $today 1024"
 rm -f "$FLEET_STATE/orchestrator.mem"; heph=""
 check "neither: fails" "$(orch_mem_peak || echo none)" "none"
-# The review's cases: a worker's scope (a stale orchestrator.pane), old days, the first format.
+# A worker's scope (a stale orchestrator.pane), old days, the first format.
 wscope=/user.slice/user-1.slice/user@1.service/fleet.slice/fleet-workers.slice/fleet-w-3.scope
 mkdir -p "$cgr$wscope"; printf 'anon 9663676416\n' >"$cgr$wscope/memory.stat"
 check "a worker's scope is never read as the orchestrator's" "$(orch_mem_peak record "$wscope" || echo none) $(cat "$FLEET_STATE/orchestrator.mem" 2>/dev/null || echo unkept)" "none unkept"
@@ -239,7 +239,7 @@ EOF
   # Each scope's own cap (400M) is above what one scope can hold (110M + 250M),
   # so only the slice's cap can kill: with it removed, both children finish.
   # A barrier synchronizes the stand-ins so both reach ready before either child
-  # starts allocating (#471), keeping both alive at rank 0 while the cap kills
+  # starts allocating, keeping both alive at rank 0 while the cap kills
   # only a rank-1000 child.
   # Started from a shell at rank 1000, as a tmux server started from a ranked shell would start them.
   # Each scope may swap a fifth of its cap, the shipped ratio (MEM_SWAP 1G to MEM_MAX 5G):

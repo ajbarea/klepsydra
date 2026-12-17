@@ -1,4 +1,4 @@
-// A compact card's name width as --name-w (fleet/namewidth.js, #535): which
+// A compact card's name width as --name-w (fleet/namewidth.js): which
 // cards it measures, what it writes, and that it reads before it writes.
 import { test } from "node:test";
 import assert from "node:assert/strict";

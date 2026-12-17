@@ -1,4 +1,4 @@
-// The water clock's model (#656): the app's day view (history.rs: each
+// The water clock's model: the app's day view (history.rs: each
 // session's states, long tool calls, commits and pushes, the heavy lock's
 // runs, and PRs and red CI runs by branch) and the wall's cards, as one fleet day. Pure: no DOM,
 // no clock of its own, so it tests under node.
@@ -82,8 +82,8 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
   for (const id of ids) {
     const s = sessionOf.get(id);
     const lanes = logged[id];
-    // Gone from the snapshot, a session is who the day log says it was
-    // (#678): its name, the face it wore, its engine, repo and pane. Ended
+    // Gone from the snapshot, a session is who the day log says it was:
+    // its name, the face it wore, its engine, repo and pane. Ended
     // but still on the wall, it is too: the wall may already have handed its
     // face to another card.
     const who = !s || s.status === "ended" ? lanes?.who ?? null : null;
@@ -326,7 +326,7 @@ export function shiftDay(day, by) {
   if (!day || typeof day !== "object") return day;
   const at = (xs, ...cols) => (xs ?? []).map((row) => row.map((v, i) => (cols.includes(i) && typeof v === "number" ? v + by : v)));
   const sessions = Object.fromEntries(
-    // Times move; who the session was (#678) does not.
+    // Times move; who the session was does not.
     Object.entries(day.sessions ?? {}).map(([id, l]) => [id, { ...l, states: at(l.states, 0), tools: at(l.tools, 0, 1), ships: at(l.ships, 0) }]),
   );
   return {

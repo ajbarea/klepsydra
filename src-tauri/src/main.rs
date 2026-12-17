@@ -57,11 +57,9 @@ struct Requested(Mutex<Option<(Rect, Instant)>>);
 
 const SETTLE: Duration = Duration::from_millis(500);
 
-/// Where the statusLine hook publishes: `%LOCALAPPDATA%\dev.ajsoftworks.klepsydra`
-/// on Windows, `$XDG_DATA_HOME/dev.ajsoftworks.klepsydra` (else under
-/// `~/.local/share`) on Linux. Tauri's app-local-data dir rather than the install dir: a
-/// per-machine install puts the latter under Program Files, where the hook
-/// cannot write, and the uninstaller's "delete app data" only reaches this one.
+/// Where the statusLine hook publishes: Tauri's app-local-data dir, not the
+/// install dir, which a per-machine install puts under Program Files where the
+/// hook cannot write.
 fn klepsydra_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
     // An override that is empty or relative would put `accounts` under whatever
     // the working directory happens to be -- for a Run-key launch, the install
@@ -98,19 +96,14 @@ fn usage_dirs(app: &tauri::AppHandle) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Every published reading, one per Claude Code session.
-///
-/// A file per session (under a directory per account) means neither separate
-/// logins nor several terminals on one login ever contend for a file. Sessions
-/// of the same account disagree routinely -- each holds whatever the last API
-/// response it saw reported -- so reconciling them is the frontend's job, as
-/// is a session appearing in both folders.
+/// Every published reading, one file per Claude Code session, so no two
+/// terminals contend for a file. Reconciling sessions of one account that
+/// disagree, or appear in both folders, is the frontend's job.
 #[tauri::command]
 fn read_usage(app: tauri::AppHandle) -> serde_json::Value {
     serde_json::Value::Array(klepsydra_fleet::usage::read(usage_dirs(&app)))
 }
 
-/// The prefs file's name in the data folder.
 const PREFS_FILE: &str = "prefs.json";
 
 /// Small settings the gauge keeps for itself: the zoom level, the saved home,
@@ -401,13 +394,9 @@ fn set_grip(
 
 /// Re-assert topmost above every other topmost window, the taskbar included.
 ///
-/// The taskbar is itself WS_EX_TOPMOST, and within that band z-order goes to
-/// whoever was raised last -- so clicking the taskbar buries a gauge sitting
-/// over it, taking the drag handle out of reach with it. Tauri's
-/// `set_always_on_top` diffs against the flag it already holds and does
-/// nothing, so re-inserting at the top of the band means calling SetWindowPos
-/// directly. NOMOVE/NOSIZE keep the user's position, NOACTIVATE keeps focus
-/// where it was.
+/// Clicking the (also topmost) taskbar buries the gauge. Tauri's
+/// `set_always_on_top` is a no-op when the flag is already set, so this calls
+/// SetWindowPos directly.
 #[cfg(windows)]
 fn raise_above_taskbar(window: &tauri::WebviewWindow) {
     const HWND_TOPMOST: isize = -1;
@@ -530,11 +519,8 @@ fn reset_position(window: tauri::WebviewWindow) -> Result<(), String> {
     )
 }
 
-/// Draw the tray icon as a miniature of the bar: a capsule track with the fill
-/// running to `pct`, in the colour the frontend resolved from the CSS ramp.
-///
-/// 32px rather than 16px so Windows downscales rather than us guessing which
-/// tray size is in use.
+/// Draw the tray icon as a miniature of the bar, filled to `pct` in the colour
+/// the frontend resolved. 32px so Windows downscales to whatever tray size is in use.
 fn gauge_icon(pct: f64, rgb: (u8, u8, u8)) -> tauri::image::Image<'static> {
     const N: usize = 32;
     const H: usize = 14; // bar height
@@ -722,12 +708,9 @@ fn resize_band(g: Placed) -> Option<f64> {
 }
 
 /// Neither Windows nor Tauri's X11 backend offers per-region hit testing for a
-/// click-through window: ignoring cursor events is all-or-nothing. So we watch
-/// the pointer and switch the whole window interactive only while it is over
-/// the grab handle or the fleet strip. Everywhere else the gauge stays
-/// click-through and never eats a click.
-///
-/// The same loop owns dragging, for the reason described on `Pointer`.
+/// click-through window, so this watches the pointer and makes the whole window
+/// interactive only while it is over the grab handle or the fleet strip. The
+/// same loop owns dragging, for the reason described on `Pointer`.
 fn watch_grip(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         let mut interactive = false;
@@ -927,10 +910,8 @@ fn main() {
             #[cfg(target_os = "linux")]
             window.set_resizable(true)?;
 
-            // Enable autostart once, on first run. Re-enabling unconditionally
-            // would quietly undo the user turning it off from the tray. When it
-            // is already on, re-register anyway so the recorded path follows the
-            // executable if it moves.
+            // Enable autostart only on first run, so the user's tray opt-out
+            // sticks. When already on, re-register so the path follows the exe.
             let autostart = app.autolaunch();
             let dir = klepsydra_dir(app.handle());
             let marker = dir.as_ref().map(|d| d.join("autostart-initialised"));
@@ -988,7 +969,7 @@ fn main() {
             let phone_item =
                 CheckMenuItem::with_id(app, "phone", "Phone wall", true, phone_on, None::<&str>)?;
             let characters = theme::menu(app.handle())?;
-            // Before any window subscribes, so each is sent the saved opacity (#438).
+            // Before any window subscribes, so each is sent the saved opacity.
             opacity::publish(app.handle());
             let voices_menu = voices::menu(app.handle())?;
             let queue_item =
@@ -1028,8 +1009,8 @@ fn main() {
                 .menu(&menu)
                 .show_menu_on_left_click(true)
                 // The Voices tick follows keryx's state as it is when the menu
-                // opens (#337): read on entering the icon and on the press
-                // that comes before the release opening the menu.
+                // opens: read on entering the icon and on the press before the
+                // release that opens the menu.
                 .on_tray_icon_event(|tray, event| {
                     if matches!(
                         event,

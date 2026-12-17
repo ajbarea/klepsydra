@@ -6,7 +6,7 @@
   --bar-radius: 999px;
 
   /* Fill ramp: the colour at 0%, at the midpoint, and at 100%. */
-  --ramp-low: #d9c6a5;   /* parchment: calm (#247: klepsydra never uses blue for healthy) */
+  --ramp-low: #d9c6a5;   /* parchment: calm (klepsydra never uses blue for healthy) */
   --ramp-mid: #eab308;   /* yellow */
   --ramp-high: #ef4444;  /* red    */
   --ramp-mid-at: 60;     /* blend: where --ramp-mid sits; bands: yellow starts */
@@ -14,7 +14,7 @@
   --ramp-mode: bands;    /* blend | bands */
 
   --track: #2d2b29;
-  --panel-alpha: 0.85;  /* the background opacity setting (#438, opacity.js) sets it */
+  --panel-alpha: 0.85;  /* the background opacity setting (opacity.js) sets it */
   --panel-bg: rgb(18 16 14 / var(--panel-alpha));
   --panel-solid: #12100e; /* --panel-bg's colour, opaque: a spent pip's notch */
   --panel-radius: 10px;
@@ -23,7 +23,7 @@
 
   --text: #edeae7;
   --text-dim: #b3b0ad;
-  --route: #f3ead7;     /* ivory: the one route mark, never a status hue (#421) */
+  --route: #f3ead7;     /* ivory: the one route mark, never a status hue */
   --font: ui-sans-serif, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   --size-label: 13px;
   --size-pct: 15px;     /* a chip's bold value */
@@ -51,7 +51,7 @@
   --pip-lead-h: 15px;
 }
 
-/* The light scheme: the wall's neutral warm-gray tokens (#613). */
+/* The light scheme: the wall's neutral warm-gray tokens. */
 @media (prefers-color-scheme: light) {
   :root {
     --track: #e0ddda;
@@ -68,7 +68,7 @@
   }
 }
 
-/* As the panel thins (#438, opacity.js inkFor), the text takes stronger ink.
+/* As the panel thins (opacity.js inkFor), the text takes stronger ink.
    Scoped to #panel: the tray icon reads the theme's own ramp from :root.
    Full ink: the faint words take the main ink. */
 :root[data-ink="full"] #panel { --text-dim: var(--text); }
@@ -187,7 +187,7 @@ html, body {
 #grip:hover { background-image: radial-gradient(var(--grip-dot-hover) var(--dot), transparent var(--dot-edge)); }
 #grip:active { cursor: grabbing; }
 
-/* ── Chips (#421, variant A): text first, like NVIDIA's HUD. Neutral ink and
+/* ── Chips: text first, like NVIDIA's HUD. Neutral ink and
    bold tabular values; colour is status only, on the pips. ── */
 #chips { display: flex; align-items: center; }
 #chips:empty { display: none; }

@@ -143,7 +143,7 @@ export function identity(s, cast) {
 }
 
 /**
- * A character's whole figure on a full card (#388), from its theme entry's
+ * A character's whole figure on a full card, from its theme entry's
  * `stand`: [aspect (width / height), head x, head y], the head as fractions of
  * the frame. The files sit beside its face files: "-stand.webp" at twice the
  * card's column and "-stand-1x.webp" at it; a character with an idle loop
@@ -166,7 +166,7 @@ export function standOf(base, stand, loop = null) {
 }
 
 /**
- * A character's idle loop (#388), from its theme entry's `idle` ([x, y], each a
+ * A character's idle loop, from its theme entry's `idle` ([x, y], each a
  * fraction: a well-formed one marks the loop). The files sit beside its face
  * files: "-idle.webm" (VP9 with alpha: the character cut out whole, at its
  * `stand` framing) at twice the card's column, "-idle-1x.webm" for a 1x display,
@@ -191,7 +191,7 @@ export function idleLoop(base, idle) {
  * each session gone from it that today's file records a crate pick for (`day.picks`),
  * when that pick has a face in this cast (a theme changed since keeps it out).
  * A card wearing the character the wall cast (its crate pick), not its own voice's,
- * has cast: true so tokensByCharacter attributes its tokens to the character row (#148, #536).
+ * has cast: true so tokensByCharacter attributes its tokens to the character row.
  */
 export function drawerCharacters(sessions, cast, day) {
   const map = new Map();
@@ -214,7 +214,7 @@ export function drawerCharacters(sessions, cast, day) {
 export const ORCHESTRATOR_VOICES = ["am_michael", "bf_emma"];
 
 /**
- * Every session a character from the theme `cast` wears (#148). The app's
+ * Every session a character from the theme `cast` wears. The app's
  * crate assigns each session with no cast voice of its own a `pick` once and
  * keeps it while the session stays on the wall (src-tauri/fleet/src/picks.rs),
  * so faces never move; a crate pick is kept here like an own voice. A session
@@ -225,7 +225,7 @@ export const ORCHESTRATOR_VOICES = ["am_michael", "bf_emma"];
  * medallions.
  */
 export function castPicks(sessions, cast) {
-  // The orchestrator's characters (Hephaestus, Athena) are its alone (#172, #222): never a pick here.
+  // The orchestrator's characters (Hephaestus, Athena) are its alone: never a pick here.
   const chars = Object.keys(cast?.characters ?? {}).filter((k) => !ORCHESTRATOR_VOICES.includes(k) && castFiles(castCharacter(k, cast), cast));
   if (!chars.length) return sessions;
   const own = (s) => (castFiles(castCharacter(s.voice, cast), cast) ? s.voice : null);
@@ -301,7 +301,7 @@ export function announcements(before, sessions, cast, nowMs = Date.now()) {
 /** How many session ids a page remembers as already arrived; past it, the longest unseen go first. */
 export const ARRIVALS_KEPT = 500;
 /**
- * A session's first appearance is an event (#373), once per session and never
+ * A session's first appearance is an event, once per session and never
  * on a reload: the first snapshot a page takes only seeds `seen` (null until
  * then). Returns the ids new since, in snapshot order, and the set to keep.
  * An ended or quiet session is remembered but never arrives: a focus request
@@ -400,7 +400,7 @@ export function stripItems(sessions, cast, nowMs, before, speaking = null) {
       face2x: who.face2x,
       pulse: pulse.has(s.session_id),
       speaking: talking,
-      // Where the portrait docks on the gauge strip (#421, chips.js dockKey).
+      // Where the portrait docks on the gauge strip (chips.js dockKey).
       account: s.account ?? null,
       engine: s.engine ?? null,
     };

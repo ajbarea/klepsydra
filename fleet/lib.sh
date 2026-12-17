@@ -19,7 +19,7 @@ FLEET_TARGET=${FLEET_TARGET:-fleet::$(basename "${0%.sh}")}
 # (TRACEPARENT/TRACESTATE, POSIX names; release candidate per
 # https://opentelemetry.io/blog/2026/environment-variable-context-propagation/);
 # value format, https://www.w3.org/TR/trace-context/ (all-zero ids are invalid).
-# $SRANDOM, not od: the hot paths have fork budgets (#492).
+# $SRANDOM, not od: the hot paths have fork budgets.
 fleet_hex() { # N32: N random 32-bit words as hex
   local i out=""
   for ((i = 0; i < $1; i++)); do printf -v out '%s%08x' "$out" "$SRANDOM"; done
@@ -51,7 +51,7 @@ fleet_start_unit() {
 }
 # A fleet-wide id for the lines of one run (a launch, one resume pass): a fleet script
 # hands its run id to the fleet scripts it starts; anything else (a worker's shell, a
-# timer, a stale tmux server's copy, #627) starts a run of its own, named by its span.
+# timer, a stale tmux server's copy) starts a run of its own, named by its span.
 if [[ -z $FLEET_PARENT_SPAN || ! ${FLEET_RUN_ID:-} =~ ^[0-9a-f]{12}$ ]]; then FLEET_RUN_ID=${FLEET_SPAN_ID:0:12}; fi
 export FLEET_RUN_ID
 
@@ -111,7 +111,7 @@ fresh_preamble() { # WHY
 }
 
 # tmux on the fleet's socket. The client drops this process's trace and run id: a
-# command that starts the server would copy them into every later pane (#627). The
+# command that starts the server would copy them into every later pane. The
 # subshell's fork is the one the command made anyway (exec).
 t() { (unset TRACEPARENT FLEET_RUN_ID; exec tmux -L "$FLEET_SOCK" "$@"); }
 
@@ -120,8 +120,7 @@ err() { printf 'error: %s\n' "$*" >&2; }
 # VAR's whole number, or DEFAULT when VAR is unset or empty, from MIN to MAX:
 # decimal digits only (0900 is 900, never octal). Any other value is refused,
 # saying so on stderr and in the fleet log, and fails, so the caller stops
-# instead of running on a number nobody meant (#444: QUIET_S=5m would move the
-# orchestrator 10 s after AJ's last word).
+# instead of running on a number nobody meant (QUIET_S=5m must not run as 5 s).
 num_env() { # VAR DEFAULT MIN MAX
   local v=${!1:-$2}
   if [[ $v =~ ^[0-9]{1,15}$ ]] && (( 10#$v >= $3 && 10#$v <= $4 )); then
@@ -199,7 +198,7 @@ plain() { sed -E $'s/\e\\][^\a\e]*(\a|\e\\\\)//g; s/\e\\[[0-9;?]*[A-Za-z]//g'; }
 
 # wait_runtime_dir: what fleet recover does before it launches anyone. A WSL
 # boot sets XDG_RUNTIME_DIR before logind makes the folder and starts the user
-# manager the fleet's scopes run under (#517), so wait up to FLEET_RUNTIME_WAIT
+# manager the fleet's scopes run under, so wait up to FLEET_RUNTIME_WAIT
 # seconds (180) for the folder to exist as ours and, where systemd booted, for
 # the user manager's socket in it, with one log line while it waits and a
 # warning if they never come. A folder that is there but not ours, or a
@@ -274,7 +273,7 @@ wait_runtime_dir() {
 #              the first starting with U+276F, with dim text (Claude Code's
 #              placeholder and suggestions) and the mark removed; empty when
 #              the box is empty or not on screen (a menu replaces it)
-# Asking the same capture again costs no process (#492).
+# Asking the same capture again costs no process.
 # shellcheck disable=SC2016  # an awk program: its $fields are awk's, never the shell's.
 SCR_AWK='
   BEGIN {
@@ -312,7 +311,7 @@ screen_parse() { # SCREEN
   if ((${#f[@]} == 5)); then SCR_RAW=$1; else unset SCR_RAW; fi
 }
 
-# The screen as progress reads it (#416), into PROGRESS: the plain text (a
+# The screen as progress reads it, into PROGRESS: the plain text (a
 # colour change is no progress) less every line an engine redraws while
 # nothing moves: a spinner line (Braille, as agy draws it, or Claude Code's
 # ✢ ✳ ✶ ✻ ✽) with its timer, an "esc to" or "ctrl+c" cue, and agy's status
@@ -369,8 +368,8 @@ busy() { # SCREEN
 
 # Claude Code names the window in its message ("You've hit your 5-hour
 # limit", "... weekly limit", "... Fable limit", "... org's monthly spend
-# limit", earlier "session limit"), and renamed it once already (2.1.316,
-# #263): any name of up to three words matches. No {m,n}: mawk ignores it.
+# limit", earlier "session limit"), and renamed it once already (2.1.316):
+# any name of up to three words matches. No {m,n}: mawk ignores it.
 W="[A-Za-z0-9'-]+ "
 LIMIT_RE="You've hit your ($W)?($W)?($W)?limit([^A-Za-z]|$)|Usage limit reached"
 unset W
@@ -595,7 +594,7 @@ box_empty() { screen_parse "$1"; has_input_box "$1" && [[ -z $SCR_INPUT ]]; }
 holds_input() { screen_parse "$1"; [[ -n $SCR_INPUT ]]; }
 started() { busy "$1" || limit_line "$1" >/dev/null; }
 # PANE (showing SCREEN) stopped at a usage limit: no turn running, and a limit
-# line on the screen, else the fleet hook's StopFailure record (#311). Prints
+# line on the screen, else the fleet hook's StopFailure record. Prints
 # "RESET<TAB>LINE", RESET the record's reset epoch (0 when the screen says).
 pane_limited() { # PANE SCREEN
   local l
@@ -611,7 +610,7 @@ reset_label() { # RESET LINE [NOW]
     grep -oE 'resets [^(]*[ap]m' <<<"$2" | tail -1
   fi
 }
-# One typer per pane at a time (#325): two scripts typing into one box glue
+# One typer per pane at a time: two scripts typing into one box glue
 # their text together, or one's Enter submits the other's half. Every sequence
 # that types into a pane's box runs as `pane_locked PANE COMMAND...`; one nested
 # in a held sequence (remote_control inside fresh-now's) runs at once. Waits up
@@ -836,9 +835,9 @@ sent_or_started() {
 # began: left in the box unsent, since taking it back out by keystrokes could
 # take his characters with it), queued (with ANY: Claude Code's "Press up to edit
 # queued messages" line shows and the box no longer holds the message: it took
-# it into its queue, #446) or held (still in the box after three Enters, or no
+# it into its queue) or held (still in the box after three Enters, or no
 # longer the message alone: a dialog stands in its place, or AJ began a line).
-# A pane that closes after the Enter (/exit) counts as sent (#446).
+# A pane that closes after the Enter (/exit) counts as sent.
 # With ANY, a running turn is no bar (Claude Code queues a message sent during
 # one), and it is sent once the box has emptied; a pane stopped at a usage
 # limit gets nothing (limited).
@@ -892,7 +891,7 @@ deliver_now() { # PANE FILE [any]
   else
     idle_empty "$(screen "$p")" || { echo not-pasted; return; }
   fi
-  # fleet schedule's send (#770): from the paste on, a timeout may leave the text typed.
+  # fleet schedule's send: from the paste on, a timeout may leave the text typed.
   # A mark that cannot be written never stops the paste.
   t load-buffer -b "fleet-$$" "$file" && { [[ -z ${FLEET_SEND_MARK:-} ]] || : 2>/dev/null >"$FLEET_SEND_MARK" || :; } &&
     t paste-buffer -p -d -b "fleet-$$" -t "$p"
@@ -919,7 +918,7 @@ took_once() { # PANE WANT GONE ANY: took_enter's answer, printed only once it ha
 
 # The newest (or oldest) path in a `find -printf '%T@ %p\n'` listing on stdin,
 # read in one pass: sort | head closed sort's pipe early once the listing
-# outgrew a pipe buffer, and the journal logged "sort: write error" (#319, #335).
+# outgrew a pipe buffer, and the journal logged "sort: write error".
 pick_file() { # newest|oldest
   awk -v old="$([[ $1 == oldest ]] && echo 1)" '{ t = $1 + 0; p = substr($0, index($0, " ") + 1) }
     f == "" || (old ? t < m || (t == m && p < f) : t > m || (t == m && p > f)) { m = t; f = p }
@@ -938,11 +937,11 @@ registered() { awk -F'\t' -v p="$1" '$1 == p { f = 1 } END { exit !f }' "$REGIST
 reg_field() { awk -F'\t' -v p="$1" -v n="$2" '$1 == p { print $n; exit }' "$REGISTRY" 2>/dev/null; }
 orchestrator() { cat "$FLEET_STATE/orchestrator.pane" 2>/dev/null; }
 # NAME is one of the orchestrator's, any case: heph, the name the hooks take for
-# him, or a face's name, which launch.sh starts as heph (#577, #770).
+# him, or a face's name, which launch.sh starts as heph.
 orch_name() { case ${1,,} in "$FLEET_ORCH_NAME" | athena | hephaestus) return 0 ;; esac; return 1; } # NAME
 
 # The fleet's own senders (fleet schedule, keepalive) hold for a rotation of
-# the orchestrator on record (#444) while its move waits for quiet:
+# the orchestrator on record while its move waits for quiet:
 # orchestrator.rotate names the session orchestrator.session holds, with HOLD
 # "hold" (its fourth field, which only the resume service writes), while this
 # stint (from HOLD_AT, the fifth) and the rotation's earlier ones (HELD, the
@@ -952,7 +951,7 @@ orch_name() { case ${1,,} in "$FLEET_ORCH_NAME" | athena | hephaestus) return 0 
 # once), and the move finds his pane as it left it. The hold ends when the move
 # lands (a new session on record), when it gives up (HOLD "gave-up"), when work
 # other than quiet holds it, and at the latest once this stint and the
-# rotation's earlier ones (HELD, the seventh field, #770) add up to
+# rotation's earlier ones (HELD, the seventh field) add up to
 # ROTATE_HOLD_S, even with the service stopped.
 ROTATE_HOLD_S=3600
 rotation_hold() {
@@ -1229,7 +1228,7 @@ fleet_sessions_tsv() {
       grep -qxF -- "$f" <<<"$parsed_names" || bad+=("$f")
     done
     # Once per change of the unreadable set: every reader runs this, and one
-    # stale card logged each minute was most of the fleet log (12-02).
+    # stale card logged each minute would flood the fleet log.
     local -a was_bad=()
     [[ -n ${FLEET_STATE:-} && -f $FLEET_STATE/bad-sessions ]] && mapfile -t was_bad <"$FLEET_STATE/bad-sessions"
     if [[ ${was_bad[*]} != "${bad[*]}" ]]; then
@@ -1244,21 +1243,21 @@ fleet_sessions_tsv() {
   fi
   [[ -z $rows ]] || printf '%s\n' "$rows"
 }
-# Whether PANE's window is the one its tmux session shows (#216). A pane's
+# Whether PANE's window is the one its tmux session shows. A pane's
 # successor opens behind and comes forward only in place of a window AJ was
 # looking at, so a replacement never moves him off the agent he is watching.
 in_view() { [[ $(t display-message -p -t "$1" '#{window_active}' 2>/dev/null) == 1 ]]; }
 
-# Why PANE is open with no agent in it (#288): its process ended and tmux kept
+# Why PANE is open with no agent in it: its process ended and tmux kept
 # the pane (remain-on-exit failed keeps a crash on screen), or a shell is in
-# front where claude ran, or the pane-died hook (#290) marked it. Prints the
+# front where claude ran, or the pane-died hook marked it. Prints the
 # reason; fails while the pane looks alive or is gone. A shell in front is also
 # what a pane shows for a moment while its command starts, so callers confirm
 # that one on a second look.
 SHELLS=" sh bash dash zsh fish ksh "
 # One predicate for whether an agent still runs in a pane, for the orchestrator
 # and the workers alike (a recover must never start a second copy of either;
-# fleet schedule types into no pane but his, #444), on pane_claude below.
+# fleet schedule types into no pane but his), on pane_claude below.
 #
 # Whether the agent whose session is OWN runs in PANE, into RUN_SID (the session
 # its command line names, if any): Claude Code there whose session is OWN, none,
@@ -1300,7 +1299,7 @@ pane_dead_reason() { # DEAD ST SIG PID CMD MARK
   [[ $st == - ]] && st=""
   [[ $sig == - ]] && sig=""
   DEAD_WHY=""
-  # Started again on its saved screen by the pane-died hook (#290), which marks
+  # Started again on its saved screen by the pane-died hook, which marks
   # it "<viewer pid> <reason>". Only that viewer's own mark counts: one left
   # behind after the pane was started again by hand is the hook's to clear.
   if [[ -n $mark && ${mark%% *} == "$pid" ]]; then
@@ -1355,7 +1354,7 @@ live_session() { # PANE
 
 # The usage limit PANE's live session stopped at, from the fleet hook's
 # StopFailure record (error rate_limit; a prompt since clears it), as
-# "RESET<TAB>MESSAGE" (#311). RESET is the latest resets_at among the
+# "RESET<TAB>MESSAGE". RESET is the latest resets_at among the
 # account's spent windows the stop fell in, else the end of the window the
 # message names (only when it agrees with a reset the message dates itself, to
 # the hour: a model's own weekly limit is no window the readings show), else
@@ -1407,7 +1406,7 @@ with_registry() { # FLEET_REGISTRY_WAIT: seconds to wait for the lock (60)
 # Set the session id (column 4) of the registry row in pane PANE that names
 # session OLD (empty: a row with none) to NEW. The pane alone is no key: a
 # restarted tmux server hands out %N again, so finished or lost rows can share
-# one with a running agent (#261 review 7). Fails when no row matches.
+# one with a running agent. Fails when no row matches.
 set_session() { with_registry set_session_now "$@"; }
 set_session_now() { # PANE OLD NEW
   local tmp
@@ -1430,7 +1429,7 @@ pane_runs() { # PANE SESSION-ID
   [[ $2 =~ ^[0-9a-f-]{36}$ ]] || return 1
   f=$KLEPSYDRA_DIR/fleet/$2.json
   [[ -f $f && ! -L $f ]] || return 1
-  # On the fleet's own server: AJ's own tmux hands out the same pane ids (#261 review 9).
+  # On the fleet's own server: AJ's own tmux hands out the same pane ids.
   jq -e --arg p "$1" --arg s "/$FLEET_SOCK" '.tmux.pane == $p and .ended == null
     and (.tmux.socket == null or (.tmux.socket | strings | endswith($s)))' "$f" >/dev/null 2>&1
 }
@@ -1460,7 +1459,7 @@ FLEET_WEEK_RESERVE_PCT=${FLEET_WEEK_RESERVE_PCT:-5}
 # shellcheck disable=SC2034 # read by the resume service and keepalive (num_env, #444)
 FLEET_WEEK_RESERVE_RAW=$FLEET_WEEK_RESERVE_PCT # as set, before the fallback below
 [[ $FLEET_WEEK_RESERVE_PCT =~ ^(0|[1-9][0-9]?)$ ]] || FLEET_WEEK_RESERVE_PCT=5
-# FLEET_ACCOUNTS is also the workers' preference order (#175): the first folder
+# FLEET_ACCOUNTS is also the workers' preference order: the first folder
 # with room is used, whatever the others' room, so the RIT Team seat is spent
 # first. A pane moved off its role's first folder moves back once
 # that has FLEET_BACK_ROOM_PCT of its five-hour window free (well above the
@@ -1471,13 +1470,13 @@ FLEET_BACK_ROOM_PCT=${FLEET_BACK_ROOM_PCT:-50}
 nodir() { local d=$1; while [[ $d == ?*/ ]]; do d=${d%/}; done; printf '%s' "$d"; }
 FLEET_DEFAULT_CONFIG=$(nodir "$FLEET_DEFAULT_CONFIG")
 FLEET_ACCOUNTS=$(for d in $FLEET_ACCOUNTS; do printf '%s ' "$(nodir "$d")"; done)
-# The orchestrator's own order (#175): the same folders, last first, so worker
+# The orchestrator's own order: the same folders, last first, so worker
 # burn on the first account's window never stalls him.
 # shellcheck disable=SC2086 # split on purpose: one folder per line
 FLEET_HEPH_ACCOUNTS=${FLEET_HEPH_ACCOUNTS:-$(printf '%s\n' $FLEET_ACCOUNTS | tac | tr '\n' ' ')}
 FLEET_HEPH_ACCOUNTS=$(for d in $FLEET_HEPH_ACCOUNTS; do printf '%s ' "$(nodir "$d")"; done)
 
-# The task cap for a fleet session's scope (#289): the tightest pids.max above
+# The task cap for a fleet session's scope: the tightest pids.max above
 # the caller's own cgroup (on AJ's PC the user slice's), split over
 # FLEET_TASK_SHARES scopes, the two workers and Heph that run at once, so two
 # runaway workers still leave Heph room. Without it a scope inherits
@@ -1503,7 +1502,7 @@ fleet_tasks_max() {
   printf '%s' "$((min / FLEET_TASK_SHARES))"
 }
 
-# The fleet's memory slices (#353). FLEET_SLICE holds every fleet scope and caps
+# The fleet's memory slices. FLEET_SLICE holds every fleet scope and caps
 # their total, the orchestrator's included, so no run can take WSL down;
 # FLEET_WORKER_SLICE inside it (systemd nests a slice by its dashed name) caps
 # the workers and their delegates below that, leaving the orchestrator room.
@@ -1525,7 +1524,7 @@ FLEET_SLICE_BASE_MB=847
 FLEET_SLICE_STEP_MB=512
 # earlyoom's config, whose -m PERCENT is the free-memory line it kills at.
 FLEET_EARLYOOM_CONF=${FLEET_EARLYOOM_CONF:-/etc/default/earlyoom}
-# Sourced as BASH_ENV by every shell a fleet claude starts (#353).
+# Sourced as BASH_ENV by every shell a fleet claude starts.
 FLEET_OOM_TOOL=${FLEET_OOM_TOOL:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/oom-tool.sh}
 
 # MiB in a systemd memory size (4G, 512M, 1024K or bytes); fails on any other.
@@ -1536,7 +1535,7 @@ to_mib() { # SIZE
   printf '%s' "$n"
 }
 
-# The systemd-run options that put a fleet scope in its slice (#353): the
+# The systemd-run options that put a fleet scope in its slice: the
 # orchestrator's in FLEET_SLICE, any other in FLEET_WORKER_SLICE.
 # OOMPolicy=continue: under the default (stop), systemd stops the whole scope,
 # its claude included, once the kernel kills any one process in it.
@@ -1546,7 +1545,7 @@ fleet_slice_opts() { # orchestrator|worker
   printf -- '--slice=%s -p OOMPolicy=continue' "$s"
 }
 
-# The words a fleet claude's command starts with (#353): a shell that sets its
+# The words a fleet claude's command starts with: a shell that sets its
 # OOM rank to 0 and execs the rest, so claude runs at the lowest rank a user may
 # set (a tmux server started from a ranked shell would hand it 1000; going
 # below 0 needs CAP_SYS_RESOURCE, so 0 is the floor).
@@ -1554,7 +1553,7 @@ fleet_oom_floor() {
   # shellcheck disable=SC2016 # $@ is the inner shell's
   printf '%s ' bash -c "'{ echo 0 >/proc/self/oom_score_adj; } 2>/dev/null; exec \"\$@\"'" fleet-oom
 }
-# BASH_ENV for a fleet claude's environment (#353), so every shell it starts
+# BASH_ENV for a fleet claude's environment, so every shell it starts
 # ranks first (oom-tool.sh). Set even while the file is missing (a checkout
 # mid-switch): bash skips a BASH_ENV it cannot read, silently, and ranks again
 # from the next shell once the file is back.
@@ -1576,7 +1575,7 @@ proc_cgroup() { # PID
 # Process PID's environment, one variable a line; fails, silently, when it
 # cannot be read (another user's process, or one gone). The 2>/dev/null comes
 # before the input: bash reports a redirection it cannot open on the stderr in
-# place at that moment (#429: a "Permission denied" per process).
+# place at that moment (else a "Permission denied" per process).
 proc_env() { tr '\0' '\n' 2>/dev/null <"${2:-${FLEET_PROC:-/proc}}/$1/environ"; } # PID [PROC_ROOT]
 
 # The claude process of live session SID (its fleet file's pid, alive by session_alive).
@@ -1589,13 +1588,13 @@ session_pid() { # SID
 heph_pid() { local sid; sid=$(live_session "$(orchestrator)") && session_pid "$sid"; }
 
 # The name recover.sh and resume-at-reset.sh launch the orchestrator under, so
-# its scope is fleet-heph-<time>.scope (#353).
+# its scope is fleet-heph-<time>.scope.
 FLEET_ORCH_NAME=heph
-# Days of the orchestrator's daily peaks kept (#353): a week holds one whole
+# Days of the orchestrator's daily peaks kept: a week holds one whole
 # cycle of the weekly usage limits, and one spike stops counting after it.
 FLEET_ORCH_PEAK_DAYS=7
 
-# The orchestrator's peak kept memory in MiB (#353): the highest of its scope's
+# The orchestrator's peak kept memory in MiB: the highest of its scope's
 # reading now and the daily peaks orchestrator.mem holds ("YYYY-MM-DD MiB" per
 # line) for the last FLEET_ORCH_PEAK_DAYS days. With `record` (fleet doctor,
 # every 5 minutes) today's line is raised and older days dropped, under a lock
@@ -1654,7 +1653,7 @@ earlyoom_line_mib() { # TOTAL
   printf '%s' "$mib"
 }
 
-# MiB of TOTAL the slices leave outside them (#353): what WSL keeps outside the
+# MiB of TOTAL the slices leave outside them: what WSL keeps outside the
 # fleet plus earlyoom's line, rounded up to a whole FLEET_SLICE_STEP_MB, so a
 # fleet at its cap leaves earlyoom's line clear and the kernel's cap acts first.
 fleet_slice_margin() { # TOTAL
@@ -1664,7 +1663,7 @@ fleet_slice_margin() { # TOTAL
 # MiB of this machine's memory (MemTotal, which follows .wslconfig's memory=).
 mem_total_mib() { awk '$1 == "MemTotal:" && $2 ~ /^[0-9]+$/ && $2 >= 1024 { printf "%d", $2 / 1024; f = 1 } END { exit !f }' "${FLEET_MEMINFO:-/proc/meminfo}" 2>/dev/null; }
 
-# The fleet's memory caps in MiB (#353), "FLEET_MAX WORKERS_MAX MARGIN":
+# The fleet's memory caps in MiB, "FLEET_MAX WORKERS_MAX MARGIN":
 # MemTotal less the margin caps every fleet scope together, and that less the
 # orchestrator's peak caps the workers. With no reading of the orchestrator,
 # its scope's own cap (MEM_MAX) stands in. Fails when the workers would get
@@ -1680,7 +1679,7 @@ fleet_slice_caps() {
   printf '%s %s %s' "$all" "$workers" "$margin"
 }
 
-# A slice's unit file (#353), capped at MAX MiB.
+# A slice's unit file, capped at MAX MiB.
 fleet_slice_unit() { # DESCRIPTION MAX
   printf '[Unit]\nDescription=%s\n\n[Slice]\nMemoryAccounting=yes\nMemoryMax=%sM\n' "$1" "$2"
 }
@@ -1788,8 +1787,8 @@ reading_mtime() { local f; f=$(reading_of "$1") && find "$f" -maxdepth 0 -printf
 # The window a limit message names: seven for a weekly one, else five.
 limit_window() { if [[ $1 =~ [Ww]eekly ]]; then echo seven; else echo five; fi; } # TEXT
 
-# A usage limit seen on account ID's WINDOW (five or seven) that resets at RESET
-# (#319): until then that window has no room by any reading the account had at
+# A usage limit seen on account ID's WINDOW (five or seven) that resets at RESET:
+# until then that window has no room by any reading the account had at
 # the sighting, since a request the limit refuses writes no reading. Each
 # sighting keeps the later reset and the newest reading's time then, so only a
 # reading taken after the latest sighting is news (both times Windows').
@@ -1828,7 +1827,7 @@ account_label() { # ID
 # Account ID's room and resets from its newest reading, as "FIVE SEVEN FIVE_AT
 # SEVEN_AT". Room is 100 less the percentage used, or 100 for a window that has
 # reset, that the account does not have (a Team seat has no weekly window), or
-# with no reading at all; a window at a limit seen on it is 0 (#319). A reset is
+# with no reading at all; a window at a limit seen on it is 0. A reset is
 # its epoch, the limit mark's when one holds the window, "-" when unknown or past.
 # room_resets_vars sets RR_FIVE RR_SEVEN RR_FIVE_AT RR_SEVEN_AT instead: no fork.
 room_resets() { room_resets_vars "$@"; echo "$RR_FIVE $RR_SEVEN $RR_FIVE_AT $RR_SEVEN_AT"; } # ID NOW
@@ -1938,7 +1937,7 @@ STAMP_JQ='"\(.prompt.at // "")/\(.turn_at // "")"'
 # its answer file names the request on file (the app drops request.json an
 # hour past the window) as asked, or as answered by a turn that has not
 # stopped yet (no settled stamp), or cannot be read. The Stop hook asks by
-# additionalContext, so the turn runs on while the fleet file says done (#454).
+# additionalContext, so the turn runs on while the fleet file says done.
 wrapup_pending() { # SID
   local w=$KLEPSYDRA_DIR/wrapup r
   [[ -f $w/request.json && ! -L $w/request.json && -f $w/$1.json && ! -L $w/$1.json ]] || return 1
@@ -1956,7 +1955,7 @@ wrapup_pending() { # SID
 # background work still running, and no wrap-up answer is owed. Prints the session's stamp from the same
 # read, for prompt_stamp comparisons.
 # agy lists no background work: its live child shells (shells_live, which the
-# hook and the resume service count) are its crew, as in view.rs (#416).
+# hook and the resume service count) are its crew, as in view.rs.
 AGY_IDLE_JQ='(.engine != "agy" or ((.shells_live // 0) == 0))'
 # The crew a session file shows, as view.rs counts it, from $crew (its fresh
 # entries) and $root (the file): agy's live shells are its crew, and a task it
@@ -1980,7 +1979,7 @@ TURN_RUNNING_JQ='(.state == "working" and .reason != "background")'
 # nothing counts once it is $stale seconds old (a hung turn, a forgotten shell).
 # The orchestrator: a turn running, or a subagent he started (a PR review runs
 # as one, async), and never while he waits on AJ; background shells alone are a
-# watcher, not work (11-30). A worker: a turn not ended (waiting on AJ, a job it
+# watcher, not work. A worker: a turn not ended (waiting on AJ, a job it
 # watches, agy's live shells), unless it stopped on an error or never took a prompt.
 # The hook stamps written_at on every write (a background entry keeps its first .at).
 # shellcheck disable=SC2034,SC2016 # read by keepalive.sh; jq's $vars, not the shell's
@@ -2006,7 +2005,7 @@ turn_done() { # PANE [SID]: SID when the caller already has PANE's live session
 }
 
 # Whether the agent in PANE has finished its turn but keeps background work
-# running (a job watcher, a CI monitor): turn_done waits on it forever (#198).
+# running (a job watcher, a CI monitor): turn_done waits on it forever.
 turn_settled() { # PANE
   local sid
   sid=$(live_session "$1") || return 1
@@ -2095,7 +2094,7 @@ pane_background_summary() { # PANE [NOW]
 
 # Whether the orchestrator in PANE has finished its turn with only pane
 # watchers (watch-panes.sh) in the background: a successor starts them again,
-# so they never hold a move back (#215). Prints its stamp, as turn_done does.
+# so they never hold a move back. Prints its stamp, as turn_done does.
 watchers_only() { # PANE
   local sid
   sid=$(live_session "$1") || return 1
@@ -2106,7 +2105,7 @@ watchers_only() { # PANE
 }
 
 # The panes the watchers of the session in PANE watch (the hook's `watch`),
-# one a line; fails when no watcher recorded them (an entry from before #215).
+# one a line; fails when no watcher recorded them (an older entry).
 watched_panes() { # PANE
   local sid
   sid=$(live_session "$1") || return 1
@@ -2151,7 +2150,7 @@ config_env() { # DIR
   if [[ $1 == "$FLEET_DEFAULT_CONFIG" ]]; then printf -- '-u CLAUDE_CONFIG_DIR '; else printf 'CLAUDE_CONFIG_DIR=%q ' "$1"; fi
 }
 
-# Subscription first (#260). Interactive sessions run only on a claude.ai login;
+# Subscription first. Interactive sessions run only on a claude.ai login;
 # an API credential runs only one-shot `claude -p` jobs (`fleet headless`).
 # Claude Code picks ANTHROPIC_AUTH_TOKEN, then ANTHROPIC_API_KEY, then the
 # settings' apiKeyHelper, then a profile named in ANTHROPIC_PROFILE, all above
@@ -2215,7 +2214,7 @@ headless_login() {
   [[ ${e,,} != *" expired at "* ]]
 }
 
-# The credit's spend limit (#429). Past a spend limit set on the organization
+# The credit's spend limit. Past a spend limit set on the organization
 # or a workspace, the API answers 400 "You have reached your specified
 # [workspace ]API usage limits. You will regain access on 2026-12-01 at 00:00
 # UTC." (platform.claude.com/docs/en/api/rate-limits), and claude -p ends its
@@ -2291,7 +2290,7 @@ no_exit_dialog() { ! exit_dialog "$1"; }
 # is stopped first. A pane it cannot type /exit into is left running. The
 # dialog /exit opens while background work runs (crons, shells, the pane
 # watcher) is answered with its first option, "Exit and stop tasks": the
-# successor has taken that work over (#444).
+# successor has taken that work over.
 retire() { # PANE [INTERRUPT]
   if [[ ${2:-} == interrupt ]] && busy "$(screen "$1")"; then
     t send-keys -t "$1" Escape
@@ -2316,7 +2315,7 @@ retire() { # PANE [INTERRUPT]
     return 75
   elif (( rc )); then
     # What the screen showed around the box (never the box's own text), so the
-    # next refusal says why (#715).
+    # next refusal says why.
     local seen above NEAR=()
     seen=$(screen "$1")
     screen_parse "$seen"
@@ -2357,12 +2356,12 @@ leave_modes() { # PANE: fails while it stays in one (tree-mode takes no key with
   return 1
 }
 
-# Move the view from pane OLD to pane NEW (#773): when OLD's window is the one
+# Move the view from pane OLD to pane NEW: when OLD's window is the one
 # its session shows, NEW's window is selected (a client that attaches later
 # lands there), and every attached client showing OLD's pane or window is
 # switched to NEW (switch-client -c, so a client on another session follows
 # too). Each client moved is logged as fleet.view.moved, each still showing OLD
-# after its switch as fleet.view.stuck (#775). Prints how many moved, the
+# after its switch as fleet.view.stuck. Prints how many moved, the
 # session's own view counted as one when no client is attached.
 view_follow() { # OLD NEW WHY
   local old=$1 new=$2 why=${3:-} ow c cp cw now n=0 session=0
@@ -2394,15 +2393,15 @@ view_follow() { # OLD NEW WHY
   echo "$n"
 }
 
-# Retire OLD for its successor NEW, which opened behind (#216): when AJ is
+# Retire OLD for its successor NEW, which opened behind: when AJ is
 # watching OLD, NEW comes into view first, before OLD closes, since tmux then
 # makes another window active, and a sibling replacement would read that one
-# as watched (#229 review). An OLD that will not exit is put back in view, only
+# as watched. An OLD that will not exit is put back in view, only
 # while NEW still is: AJ may have moved on during retire's wait. Fails only when
 # OLD still runs; one that exited as retire gave up is gone all the same.
 # With "kill", an OLD that refused /exit is killed instead when its box shows
 # only what the fleet put there (killable): its work went to NEW, and left
-# running it would hold a worker-cap slot beside it (#715). A pane another
+# running it would hold a worker-cap slot beside it. A pane another
 # script was typing into (the lock not had) or one holding AJ's text stays.
 retire_into() { # OLD NEW [kill CARRIED STAMP]
   local viewed=0 rc=0
@@ -2490,9 +2489,9 @@ drop() { # PANE
 # (STAMP: the session's stamp when the caller judged the pane idle, so a
 # prompt or turn taken since, even one already over, keeps the old pane; at a
 # limit, STAMP_KIND=prompt, a prompt only.) Returns 5 when the new session's
-# brief met a limit on ACCOUNT, 6 when the worker cap refused the launch (#693).
+# brief met a limit on ACCOUNT, 6 when the worker cap refused the launch.
 # FRESH_HINT, when set, goes in as a resume hint.
-# Shared by the resume service and relaunch-fresh.sh (#274).
+# Shared by the resume service and relaunch-fresh.sh.
 fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
   local p=$1 name=$2 brief=$3 txt new
   local why=${4:-stopped at a usage limit over an hour ago, so its cached conversation expired and resuming it would re-cache everything}
@@ -2500,7 +2499,7 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
   box=$(input_text "$(screen "$p")")
   [[ -z $box || ( -n $carried && $box == "$carried" ) ]] || return 1
   local sid cfg out got stamp
-  # STAMP, else the stamp now, before the wait for the lock (#770): read after
+  # STAMP, else the stamp now, before the wait for the lock: read after
   # a cut-over's wait, it would take in a prompt that reached the pane meanwhile.
   if (( $# >= 7 )); then stamp=$7; else stamp=$(prompt_stamp "$p"); fi
   # Shared: moves of different panes run side by side; a cut-over takes it alone.
@@ -2523,7 +2522,7 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
   out=$(FLEET_ACCOUNT=$account FLEET_REPLACES=$p bash "$LAUNCH" "$name" "$txt" 2>>"$FLEET_STATE/log/launch.err" | head -1)
   new=$(grep -o 'pane=%[0-9]*' <<<"$out" | cut -d= -f2) got=$(grep -o 'brief=[A-Za-z-]*' <<<"$out" | cut -d= -f2)
   [[ -n $new && -n ${MOVE_NEW:-} ]] && printf '%s\n' "$new" >"$MOVE_NEW"
-  # Over the worker cap (#693): nothing started, and the old pane waits its turn.
+  # Over the worker cap: nothing started, and the old pane waits its turn.
   if [[ $out == "CAP: "* ]]; then
     flog INFO "fresh session waits for a slot under the worker cap; the old pane is kept" pane="$p" name="$name" said="${out#CAP: }"
     err "${out#CAP: }"
@@ -2552,7 +2551,7 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
     return 4
   fi
   # The old session ends only once its row names the new one, or its /exit
-  # would record the agent itself as finished (#261 review 10). A launch that
+  # would record the agent itself as finished. A launch that
   # could not register the row (its lock busy) leaves that to this step.
   if ! awk -F'\t' -v n="$new" -v nm="$name" '$1 == n && $2 == nm { f = 1 } END { exit !f }' "$REGISTRY"; then
     local nsid
@@ -2566,7 +2565,7 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
     fi
   fi
   # The note went into the new brief; one C-c clears it from the old box, only
-  # now that the old pane is sure to go (#261 review 11).
+  # now that the old pane is sure to go.
   if [[ -n $box ]]; then
     t send-keys -t "$p" C-c
     wait_for "$p" 5 idle_empty || true
@@ -2602,7 +2601,7 @@ set_pane() { # NEW PANE SID CFG NAME
 
 # Undo a fresh start that will not go on: the row back on the old pane first,
 # then the new session ends, since its /exit records a finish for whichever row
-# names it then (#261 reviews 10, 11). If the row cannot be put back (the
+# names it then. If the row cannot be put back (the
 # registry lock stays busy), both panes stay running.
 rollback_fresh() { # NEW PANE SID CFG NAME
   if with_registry set_pane "$@"; then
@@ -2702,7 +2701,7 @@ session_finished() { # SID
 # Record a finished row in finished.tsv (the registry's columns, then the
 # time), once: what `fleet done` writes, so the finish holds after the fleet
 # file is gone. The row stays in panes.tsv until `fleet doctor --prune`, but
-# holds no pane (column 1 becomes "-", #261 review 8): a restarted tmux server
+# holds no pane (column 1 becomes "-"): a restarted tmux server
 # hands its pane id out again, and every pane-keyed lookup (reg_field, the
 # resume service, fresh, done, relaunch) would then find the finished row
 # beside the live agent's. A start of its session puts the pane back
@@ -2741,8 +2740,8 @@ restore_pane() { # SID PANE
 
 # Drop session SID's recorded finish (under the registry lock): a row still in
 # panes.tsv whose own session runs again was resumed after its finish, so the
-# record must not outlive that run once klepsydra drops the session's file
-# (#261 review 4). `fleet done` rows leave panes.tsv, so they never meet this.
+# record must not outlive that run once klepsydra drops the session's file.
+# `fleet done` rows leave panes.tsv, so they never meet this.
 # Prints how many lines it dropped.
 forget_finished() { # SID
   local fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} n
@@ -2833,7 +2832,7 @@ row_successor() { # PANE SID
   successor_in "$1" "$osid" "$(live_fleet_sessions)" "$(cut -f4 "$REGISTRY" 2>/dev/null | grep .)" | grep .
 }
 
-# A registry row's state (#220): "running" (its session, or its successor
+# A registry row's state: "running" (its session, or its successor
 # after a /clear), "finished" (its session ended cleanly, and no unpause put
 # it back), or "gone" (anything else: a hard shutdown, a killed pane, an end
 # that was no finish, an unpaused agent waiting for fleet recover).
@@ -2932,10 +2931,10 @@ heph_note() { # WHY SID HEPH DOING [FRESH: no session to replace]
 
 # Tokens one request may carry (a session's whole context, re-sent with each
 # call) before the resume service asks the worker to checkpoint and start
-# fresh (#515). The wall's ledger.js CONTEXT_BUDGET holds the same number.
+# fresh. The wall's ledger.js CONTEXT_BUDGET holds the same number.
 FLEET_CONTEXT_BUDGET=${FLEET_CONTEXT_BUDGET:-300000}
 
-# What an engine process runs now, for the resume service's agy rules (#416).
+# What an engine process runs now, for the resume service's agy rules.
 # The hook reads the same tree; tests point FLEET_PROC at a fake /proc.
 PROC_ROOT=${FLEET_PROC:-/proc}
 # --- proc stat: identical in hooks/klepsydra-fleet.sh, hooks/klepsydra-launch.sh, hooks/klepsydra-browser.sh and fleet/lib.sh ---
@@ -2968,7 +2967,7 @@ proc_osrelease() {
 # --- end proc stat ---
 
 # The hook's lock folder, so the resume service writes a session file under
-# the hook's own lock (#416).
+# the hook's own lock.
 # --- lock dir: identical in hooks/klepsydra-fleet.sh, hooks/klepsydra-launch.sh, hooks/klepsydra-browser.sh, statusline/klepsydra-statusline.sh and fleet/lib.sh ---
 # The folder for the locks and stamps every caller must share: one per host and
 # boot in ~/.local/state/klepsydra (KLEPSYDRA_STATE), made with mode 0700 and
@@ -3162,7 +3161,7 @@ pane_claude() { # PANE
   done
   return 0
 }
-# The orchestrator's session crons (#444): the move and fleet recover add them to fleet schedule.
+# The orchestrator's session crons: the move and fleet recover add them to fleet schedule.
 # The session crons the orchestrator hook recorded at SID's last stop, one JSON
 # object a line (id, schedule, recurring, prompt), plus fid, the fleet schedule id
 # it takes (cron-<its id>, lowercased, other characters as -, cut at 40), and cut,
@@ -3172,8 +3171,7 @@ pane_claude() { # PANE
 # for it first), so no cron of the record replaces another, and the move's note
 # and the import name each the same way whatever order the record lists them in
 # (crons whose raw ids tie, one id twice or several null or empty ones, which
-# Claude Code never writes, keep record order;
-# #770). A self-paced /loop's
+# Claude Code never writes, keep record order). A self-paced /loop's
 # wakeup (its prompt a loop sentinel) is left out: it meant nothing outside it.
 orch_crons_of() { # SID [FILE]: fails only when the record is there and does not read
   local f=${2:-$FLEET_STATE/orchestrator.crons}
@@ -3249,6 +3247,6 @@ orch_crons_import() { # SID NEW [FILE]: FILE (orchestrator.crons by default) is 
   return 0
 }
 
-# The worker cap (#693): the one place a worker start is decided.
+# The worker cap: the one place a worker start is decided.
 # shellcheck source=fleet/cap.sh
 . "$(dirname "${BASH_SOURCE[0]}")/cap.sh"

@@ -2,7 +2,7 @@
 //! data folder's `history/` (one JSON object per line), cut to the last 24
 //! hours. The fleet hook writes `hook-<UTC date>.jsonl`: each session's state
 //! changes, long tool calls, commits and pushes (the resume service adds agy's
-//! state changes there, under the same fleet lock). `fleet/heavy.sh` (#423)
+//! state changes there, under the same fleet lock). `fleet/heavy.sh`
 //! writes `<UTC date>.jsonl`: each heavy-lock run, a queued line when it had to
 //! wait, and a left line when a queued run gave up. `fleet/ci_watch.py`
 //! writes `ci-<UTC date>.jsonl`: each red run it routes and each PR opened or

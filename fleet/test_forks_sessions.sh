@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Guard against per-session-file forks in fleet scripts (#492 slice 1).
+# Guard against per-session-file forks in fleet scripts.
 # live_session and fleet_sessions_tsv must read session files with one jq,
 # not with a loop running jq or basename per file.
 # Run: bash fleet/test_forks_sessions.sh
@@ -18,7 +18,7 @@ check() {
   fi
 }
 
-# A move outlives its pass (#497 review r4): spawn's subshell reads session
+# A move outlives its pass: spawn's subshell reads session
 # files fresh, not the rows the pass cached. Here the pane's session changes
 # after the pass began, as a /clear during a move does.
 mv_work=$(mktemp -d)

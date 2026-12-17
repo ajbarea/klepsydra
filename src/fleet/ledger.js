@@ -35,7 +35,6 @@ export function compactNumber(value) {
   return `${shown}${unit}`;
 }
 
-/** The four token kinds added up. */
 export const totalTokens = (t = {}) => n(t.input) + n(t.output) + n(t.cache_read) + n(t.cache_creation);
 
 /**
@@ -49,7 +48,7 @@ export function cacheShare(t = {}) {
   return input === 0 ? null : n(t.cache_read) / input;
 }
 
-/** Tokens one request may carry before the fleet asks for a fresh session (lib.sh FLEET_CONTEXT_BUDGET, #515). */
+/** Tokens one request may carry before the fleet asks for a fresh session (lib.sh FLEET_CONTEXT_BUDGET). */
 export const CONTEXT_BUDGET = 300000;
 
 /** The receipt's parts, in reading order, with the ones that are zero left out. */
@@ -123,7 +122,7 @@ export function ledgerLine(ledger, partial = false, callTokens = null) {
   return { full: receiptText(parts), short: receiptText(short), chip, partial: mark, warn, why };
 }
 
-// ---- The drawer's figures ----
+// The drawer's figures.
 
 /** Sum of Totals, the drawer's totals for the sessions it shows. */
 export function sumTotals(list) {

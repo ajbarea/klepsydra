@@ -1,20 +1,17 @@
 #!/usr/bin/env bash
 # send.sh PANE TEXT...: send a message to the Claude Code session in fleet pane
-# PANE (Heph to a worker, a worker to Heph) so it is submitted, not left in the
-# input box (#320). Raw `tmux send-keys TEXT Enter` types the text as a burst
-# that Claude Code reads as a paste, and the Enter right after it can be lost.
-# Here the text goes in as a bracketed paste, is checked in the box, then Enter
-# is pressed until the box empties (three times at most). A running turn is no
-# bar: Claude Code queues a message sent during one. Text already in the box
-# (AJ typing) is never touched. A pane stopped at a usage limit gets nothing:
-# the resume service brings it back, and a nudge after a long limit refills a
-# cold cache (#287). TEXT "-" reads the message from stdin.
-# Prints sent, queued (Claude Code took it into its queue: delivered), limited, waiting (a
-# worker parked under the worker cap with no slot free, #693), not-pasted (the box held text, the paste never showed,
-# or another send held the pane past FLEET_SEND_WAIT), mixed (pasted beside
-# text typed meanwhile: left unsent) or held (still in the box after three
-# Enters, or a dialog or AJ's typing took its place); exits 0 only for sent and queued, 2
-# for bad arguments.
+# PANE so it is submitted, not left in the input box. Raw `tmux send-keys TEXT Enter`
+# reads as a paste and the Enter right after it can be lost, so the text goes in as
+# a bracketed paste, is checked in the box, then Enter is pressed until the box
+# empties (three times at most). Claude Code queues a message sent during a running
+# turn. Text already in the box (AJ typing) is never touched. A pane stopped at a
+# usage limit gets nothing: the resume service brings it back. TEXT "-" reads stdin.
+# Prints sent, queued (delivered into Claude Code's queue), limited, waiting (a
+# worker parked under the worker cap with no slot free), not-pasted (the box held
+# text, the paste never showed, or another send held the pane past FLEET_SEND_WAIT),
+# mixed (pasted beside text typed meanwhile: left unsent) or held (still in the box
+# after three Enters, or a dialog or AJ's typing took its place); exits 0 only for
+# sent and queued, 2 for bad arguments.
 set -u
 FLEET_TARGET=fleet::send
 here=$(dirname "$(readlink -f "$0")")
@@ -37,8 +34,8 @@ shift
 [[ $(t display-message -p -t "$p" '#{pane_id}' 2>/dev/null) == "$p" ]] || { err "no pane $p on the fleet's tmux server ($FLEET_SOCK)"; exit 2; }
 if [[ $1 == - && $# -eq 1 ]]; then text=$(cat); else text="$*"; fi
 [[ -n ${text//[[:space:]]/} ]] || { err "nothing to send"; exit 2; }
-# A worker parked at a limit wakes only into a free slot under the worker cap
-# (#693): a message would start its turn. Otherwise it waits, and gets nothing.
+# A worker parked at a limit wakes only into a free slot under the worker cap:
+# a message would start its turn. Otherwise it waits, and gets nothing.
 # One still inside its limit is left to the check below, which says limited.
 name=$(reg_field "$p" 2)
 if [[ -n $name ]] && ! cap_wake "$(pane_config "$p")" "$name" "$p" && [[ $CAP_WHY == full ]]; then

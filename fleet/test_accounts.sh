@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Tests for `fleet accounts` (#588): every allowance from one command, against
+# Tests for `fleet accounts`: every allowance from one command, against
 # stub gh, ant and curl that serve responses saved in fleet/fixtures (GitHub's
-# and the 403 live from 11-30; the Admin API's 200s shaped after its docs, with
+# and the 403 saved live; the Admin API's 200s shaped after its docs, with
 # no org:admin login to save them from). Starts no tmux server and touches no
 # network, so it runs without the heavy lock.
 # Run: bash fleet/test_accounts.sh
@@ -34,7 +34,7 @@ unset NEEDS_YOU
 export FLEET_GH="$work/bin/gh" FLEET_ANT="$work/bin/ant" FLEET_CURL="$work/bin/curl" REC="$work/rec" FX="$fx"
 # 2026-11-30 12:00 UTC: the fixtures' month.
 export FLEET_NOW=1796040000
-# The review queue (#618): one sister, read fresh every time.
+# The review queue: one sister, read fresh every time.
 export FLEET_TECHNE_TOML="$work/techne.toml" FLEET_REVIEW_CAP_TTL=0
 printf 'github_user = "ajbarea"\n[[sisters]]\nname = "one"\nstatus = "active"\n' >"$FLEET_TECHNE_TOML"
 # graphql N: a reply with N open agy PRs in sister one, PR k opened k days ago

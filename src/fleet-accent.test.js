@@ -1,4 +1,4 @@
-// Contrast of every tone a card wears in its character's colour (#247), for
+// Contrast of every tone a card wears in its character's colour, for
 // every character in every theme: its edge, the rule under its band and its
 // chips at 3:1 (WCAG 2.2, 1.4.11), the text over the band's wash at 4.5:1
 // (1.4.3), and the two loud exceptions, needs-you and error.
@@ -58,7 +58,7 @@ test("#247/#248: the exceptions stay loud: amber and error frames at 3:1, ink on
   check("error", "error frame on the card", "#d55e00", token("--card-bg"), 3);
 });
 
-// The light scheme (AJ 11-12: both themes; #613: neutral warm gray): the band kept as the dark stage.
+// The light scheme (neutral warm gray): the band kept as the dark stage.
 const lightBlock = css.slice(css.indexOf("@media (prefers-color-scheme: light)"));
 const lightRoot = lightBlock.match(/:root:not\(\.served\) \{([^}]*)\}/)[1];
 const lt = (name) => lightRoot.match(new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`))[1].toLowerCase();

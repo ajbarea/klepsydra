@@ -122,7 +122,7 @@ const SESSION_FIELDS: [&str; 30] = [
     "turn_at",
     "asked_after_turn",
     "browser",
-    // Today's orchestrator row and river kind (#740) read these two.
+    // Today's orchestrator row and river kind read these two.
     "orchestrator",
     "engine",
 ];
@@ -536,7 +536,7 @@ fn handle(req: &Request<Incoming>, s: &Shared) -> Reply {
     };
     match route {
         // A video (an idle loop) in the ranges a browser asks it in; every other
-        // file whole, as before. Range applies to GET only (RFC 9110 14.2).
+        // file whole. Range applies to GET only (RFC 9110 14.2).
         Route::Asset(path) => {
             let kind = asset_type(&path);
             match (s.assets)(&path) {
@@ -1709,7 +1709,7 @@ mod tests {
                     .contains(&format!("content-length: {len}")),
             "HEAD ignores Range: {headers}"
         );
-        // Every other file comes whole, whatever range is asked, as before videos were served.
+        // Every other file comes whole, whatever range is asked.
         for range in [
             "Range: bytes=0-5\r\n",
             "Range: bytes=5-2\r\n",

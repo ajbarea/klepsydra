@@ -47,11 +47,11 @@ PLATE_OFF = 22.0  # the portrait's backdrop stays this close to the slate glow
 ALPHA_MAX = 12.0  # the card's backdrop stays this close to clear
 SHOWS = 4.0  # alpha: fainter shows nothing, whatever colour the encoder left under it
 EMBER_BLEED = 2  # px: how far VP9's chroma smears an ember past where compose drew it
-# x0, y0, x1, y1 in the square take: the patch #783 names
+# x0, y0, x1, y1 in the square take: the forearm patch
 FOREARM = (340, 220, 640, 480)
 LANCZOS_A = 3  # compose's RESIZE reaches this many output pixels each side
 # name: (card size or None, fewest backdrop px measured, fewest inside the forearm patch).
-# The floors are 95% of what the 12-07 build measures; a key or crop that measures less must
+# The floors are 95% of what the committed build measures; a key or crop that measures less must
 # lower them here, in the diff, rather than pass on a smaller region.
 LOOPS = {
     "hephaestus-idle-full.webm": (None, 129400, 6005),

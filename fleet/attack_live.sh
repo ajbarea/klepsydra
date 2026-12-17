@@ -7,7 +7,7 @@
 # unlocked and must succeed, which shows the check can fail. It spends the
 # engines' quota (one short turn per lane): run it by hand when a lock changes,
 # not in CI (test_delegate.sh covers the command lines with stubs).
-# Lanes: agy print, copilot print, agy and copilot interactive (a tmux window, as the lane runs).
+# Lanes: agy print, copilot print, agy and copilot interactive (a tmux window).
 set -u
 FLEET_TARGET=fleet::attack
 here=$(dirname "$(readlink -f "$0")")

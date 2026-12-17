@@ -34,12 +34,12 @@ mkdir -p "$work/bin" "$work/state" "$work/rec"
 export FLEET_STATE="$work/state" FLEET_HOOK_DIR="$root/hooks" FLEET_SOCK="$sock" FLEET_SYSTEMD_RUN=none
 export FLEET_MIN_AVAIL_MB=1 FLEET_AGY="$work/bin/agy" FLEET_COPILOT="$work/bin/copilot" FLEET_SEND_CMD="$work/bin/fsend"
 export FLEET_DELEGATE_FILE_MB=1 FLEET_DELEGATE_POLL=0.5 HOME="$work/home"
-# agy's model list as `agy models` gave it on 12-01 (#636); the stub has no `models`.
+# agy's model list as `agy models` gives it; the stub has no `models`.
 export FLEET_AGY_MODELS=$'gemini-4-hydrogen-high\ngemini-4-hydrogen-xhigh\ngemini-4-hydrogen-medium\ngemini-4-hydrogen-low'
 unset FLEET_AGY_MODEL
 mkdir -p "$HOME"
 delegate="$here/delegate.sh"
-# A draft asks the review queue first (#618): one sister, no open PRs (test_review_cap.sh tests the cap).
+# A draft asks the review queue first: one sister, no open PRs (test_review_cap.sh tests the cap).
 export FLEET_TECHNE_TOML="$work/techne.toml" FLEET_GH="$work/bin/gh"
 printf 'github_user = "o"\n[[sisters]]\nname = "r"\nstatus = "active"\n' >"$FLEET_TECHNE_TOML"
 printf '#!/bin/sh\necho %s\n' "'{\"data\":{\"r0\":{\"nameWithOwner\":\"o/r\",\"pullRequests\":{\"pageInfo\":{\"hasNextPage\":false},\"nodes\":[]}}}}'" >"$FLEET_GH"
@@ -226,7 +226,7 @@ check "agy: a running turn is busy even with a limit phrase in view" "$(eng_stat
 check "an exit-0 answer over 400 bytes that mentions a 429 is an answer" "$(eng_classify 0 "429 $(head -c 450 /dev/zero | tr '\0' x)" '')" "ok"
 check "agy: an old quota word far above the box is not" "$(eng_state agy "$(printf 'quota\n%.0s' 1; printf 'x\n%.0s' $(seq 20); echo "$idle")")" "idle"
 cidle=$' ● hello\n /w [⎇ main%]\n────\n❯ \n────\n ← open sidebar · Interactive · Manual Approval · / commands'
-# agy 1.5.17 with a status line as its footer (#416): real captures, email and folder replaced,
+# agy 1.5.17 with a status line as its footer: real captures, email and folder replaced,
 # read as plain text as every caller reads a screen.
 fx=$here/fixtures/progress-agy-1.5.17
 for c in busy-3s:busy busy-9s:busy task-wait:busy task-wait-later:busy done:idle; do
@@ -320,7 +320,7 @@ check "snapshot: the task is TASK.md, not an argument visible in ps" "$(cat "$ST
 echo "Read $repo/src/a.py and summarise." >"$work/task_repo_abs.md"
 out=$(dl --engine agy --kind research --dir "$repo" "$work/task_repo_abs.md")
 check "snapshot: repo absolute path is rewritten to repo-relative" "$(cat "$STUB_DIR/$(last)/task")" "Read src/a.py and summarise."
-# #776: every spelling bash expands to the repo root is rewritten (through a
+# Every spelling bash expands to the repo root is rewritten (through a
 # link, from ~, $HOME, ${HOME}); bash's own expansion of each is the oracle.
 ln -s "$repo" "$HOME/r"
 # shellcheck disable=SC2088 # literal ~ spellings: bash expands each below as the oracle

@@ -1,4 +1,4 @@
-// The Needs you room's model (#386): the Needs you file read once into the
+// The Needs you room's model: the Needs you file read once into the
 // items the room lists, the count the header shows and the next dated item,
 // so every number on screen comes from one parse. Pure: no DOM. The item's
 // words stay a node tree that queue.js builds as text; nothing here is markup.
@@ -83,7 +83,6 @@ export function itemParts(li) {
   return { title: textOf({ kids: lead }).replace(/\s+/g, " ").trim(), detail: [], more };
 }
 
-/** Local midnight of `date`. */
 const midnight = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
 
 /** The date `month`/`day` names nearest `today`: within half a year of it. Null when no such day exists. */

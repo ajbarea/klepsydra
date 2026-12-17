@@ -43,9 +43,8 @@ eng_has() { command -v "$(eng_bin "$1")" >/dev/null 2>&1; }
 
 # One model per engine until a kind earns another; --model overrides. agy's is
 # the measured model, ENG_AGY_MODEL, while agy still lists it; agy retires ids
-# (#636: gemini-3.8-flash-high went 12-01 and every call failed), so a retired
-# one falls to eng_pick_model over agy's live list. FLEET_AGY_MODEL overrides
-# both (a shell's: the doctor timer does not see it).
+# (every call then fails), so a retired one falls to eng_pick_model over agy's
+# live list. FLEET_AGY_MODEL overrides both (a shell's: the doctor timer does not see it).
 ENG_AGY_MODEL=gemini-4-hydrogen-high
 eng_model() { # ENGINE KIND
   case $1 in
@@ -76,7 +75,6 @@ eng_pick_model() { # ENGINE LIST
   esac
 }
 
-# Available model IDs for ENGINE, one per line, sorted.
 eng_models() { # ENGINE: the model ids ENGINE offers now, sorted, one a line
   eng_models_raw "$1" | grep -v '^[[:space:]]*$' | LC_ALL=C sort -u
   (( PIPESTATUS[0] == 0 ))
@@ -167,7 +165,7 @@ eng_classify() { # RC STDOUT STDERR: a failure is read with its stderr; an exit 
   elif (( ${#out} < 200 )); then both=$out; fi
   # A headless engine that auto-denied a tool it could not prompt for: not the
   # engine's fault, so the caller may try the next one. agy exits 0 with nothing
-  # on stdout then (#358), so an empty answer counts as much as a failure.
+  # on stdout then, so an empty answer counts as much as a failure.
   if [[ $rc != 0 || -z ${out//[[:space:]]/} ]] && grep -Eqi -- "$ENG_DENIED_RE" <<<"$err"; then
     echo denied; return
   fi

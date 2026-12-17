@@ -1,4 +1,4 @@
-//! The kept-alive launcher helper (#717): one per distro, running the
+//! The kept-alive launcher helper: one per distro, running the
 //! launcher's `serve`, that a Jump talks to over its input and output instead
 //! of starting a session of its own per click, which can hang (launch.rs says
 //! why). This file speaks the protocol only; launch.rs, the one place that

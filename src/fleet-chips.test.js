@@ -10,7 +10,7 @@ const reading = (account, label, windows, extra = {}) => ({
   account, label, written_at: S - 60, observed_at: S - 60, windows, ...extra,
 });
 
-// The 11-18 readings the mockups show (readings.js SOURCE), times relative to NOW.
+// The readings the mockups show (readings.js SOURCE), times relative to NOW.
 const LIVE = [
   reading("agy-primary", "Google AI Pro", { five_hour: win(7.2, 6720), seven_day: win(4.06, 590_000), claude_gpt: win(100, 7740) }, { harness: "agy", observed_at: S - 3000, written_at: S - 3000 }),
   reading("6f5fe38b-9f23", "Personal", { five_hour: win(9, 10_620), seven_day: win(45, 430_000) }),
@@ -152,7 +152,7 @@ test("the chip view's imports resolve (a missing export fails here, not in the s
   assert.equal(typeof view.dockSlots, "function");
 });
 
-// Review of #421 PR 1: each window keeps its own reading's age.
+// Each window keeps its own reading's age.
 const agyFresh = reading("agy", "Google AI Pro", { five_hour: win(7, 6720), seven_day: win(4, 590_000) }, { harness: "agy" });
 const agyOld = (pct, age) => reading("agy", "Google AI Pro", { claude_gpt: win(pct, 4 * 86_400) }, { harness: "agy", written_at: S - age, observed_at: S - age });
 
@@ -229,7 +229,7 @@ test("a reset time past Date's range draws instead of stopping the redraw", () =
   assert.ok(me.detail.includes("This week 40% · resets at a time the reading does not give"), me.detail.join(" | "));
 });
 
-// Heph's review of #482: the chip classifies windows as routing does (routeGroup), not by a list of its own.
+// The chip classifies windows as routing does (routeGroup), not by a list of its own.
 test("a spent agy week closes only the Gemini lane: Claude & GPT leads, with the route, not 'out'", () => {
   const rows = toRows([reading("agy", "Google AI Pro", { five_hour: win(0, 3600), seven_day: win(100, 86_400), claude_gpt: win(10, 7200) }, { harness: "agy" })], NOW);
   assert.deepEqual(rows.filter((r) => r.isBestRoute).map((r) => r.key), ["agy:claude_gpt"], "gauge.test.js's real AGY windows case");

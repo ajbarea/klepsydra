@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# sync-briefing.sh: commit and push the private fleet-briefing repo (AJ's to-do
-# file, the fleet queue, the morning file, shots, review drafts, worker reports and talk rehearsal audio) when anything in it changed or a commit waits to be
-# pushed. The staged content is scanned by gitleaks before it is committed, so
-# what is scanned is what is committed; a finding unstages it and blocks the
-# commit. A rejected push rebases once onto the remote and retries; nothing is
-# ever forced. Holds .git/fleet-sync.lock, which prune_shots.py takes too. Run
-# every 5 minutes by the fleet-sync-briefing timer.
+# sync-briefing.sh: commit and push the private fleet-briefing repo when anything
+# in it changed or a commit waits to be pushed. The staged content is scanned by
+# gitleaks before it is committed, so what is scanned is what is committed; a
+# finding unstages it and blocks the commit. A rejected push rebases once onto the
+# remote and retries; nothing is ever forced. Holds .git/fleet-sync.lock, which
+# prune_shots.py takes too. Run every 5 minutes by the fleet-sync-briefing timer.
 set -u
 FLEET_TARGET=fleet::sync-briefing
 here=$(dirname "$(readlink -f "$0")")
@@ -13,13 +12,13 @@ here=$(dirname "$(readlink -f "$0")")
 . "$here/lib.sh"
 R=${BRIEFING_DIR:-$FLEET_BRIEFING}
 GITLEAKS=${FLEET_GITLEAKS:-gitleaks}
-# Google Drive mirror (#380): AJ's phone swipes screenshots and plays video in Drive, which the
-# GitHub app cannot. Off unless FLEET_BRIEFING_DRIVE names an rclone remote and a folder in it;
-# only the timer's unit sets it, and the tests unset it. One way, local to
-# Drive, from a copy of the commit at HEAD: only committed files, never an edit still in the
-# working tree (git archive drops a path marked export-ignore, so keep none). The sync deletes
-# what the folder holds beyond that copy, so a bare remote, its root, a . or .. step, any space,
-# or a commit with no files is refused.
+# Google Drive mirror, for what the GitHub app cannot show on the phone. Off unless
+# FLEET_BRIEFING_DRIVE names an rclone remote and a folder in it; only the timer's
+# unit sets it, and the tests unset it. One way, local to Drive, from a copy of the
+# commit at HEAD: only committed files, never an edit still in the working tree
+# (git archive drops a path marked export-ignore, so keep none). The sync deletes
+# what the folder holds beyond that copy, so a bare remote, its root, a . or .. step,
+# any space, or a commit with no files is refused.
 DRIVE=${FLEET_BRIEFING_DRIVE:-}
 RCLONE=${FLEET_RCLONE:-rclone}
 snap=""
@@ -39,7 +38,7 @@ mirror() {
   command -v "$RCLONE" >/dev/null 2>&1 || { flog WARN "briefing mirror: rclone not installed" remote="$DRIVE"; return 0; }
   "$RCLONE" listremotes 2>/dev/null | grep -qxF "${DRIVE%%:*}:" || { flog WARN "briefing mirror: no such rclone remote; run rclone config create" remote="$DRIVE"; return 0; }
   # A clone behind origin (another host pushed, or an edit on GitHub) would roll the folder
-  # back to its older commit: only the commit origin holds goes (#531 review).
+  # back to its older commit: only the commit origin holds goes.
   local up
   up=$(git rev-parse -q --verify '@{u}' 2>/dev/null) || { flog WARN "briefing mirror: the branch tracks no upstream; not mirrored" commit="${head:0:7}"; return 0; }
   # The branch's own remote, bounded (124 is the bound): the only network call on a pass with nothing to push.
@@ -86,7 +85,7 @@ fi
 
 # Only paths that exist or are tracked: git add stops at the first pathspec that matches nothing.
 paths=()
-# The old names stay until #276 so a rename commits both sides (#277); today.md
+# The old names stay until #276 so a rename commits both sides; today.md
 # stays so its removal commits.
 for f in morning.md queue.md claude-morning.md claude-queue.md needs-you.md today.md README.md shots review reports rehearsal; do
   if [[ -e $f ]] || git ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then paths+=("$f"); fi

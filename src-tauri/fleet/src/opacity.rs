@@ -1,4 +1,4 @@
-//! The gauge's background opacity (#438): 0 to 100 in steps of 5, kept in
+//! The gauge's background opacity: 0 to 100 in steps of 5, kept in
 //! prefs.json under [`KEY`] and sent to every window that draws a gauge, so
 //! a change applies at once and the next start keeps it.
 

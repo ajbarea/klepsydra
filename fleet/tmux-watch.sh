@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
-# tmux-watch.sh: the fleet's tmux server watchdog (#290), run each minute by
+# tmux-watch.sh: the fleet's tmux server watchdog, run each minute by
 # fleet-tmux-watch.timer. The server's pid, process start, boot and start time
-# (epoch) are kept in tmux-server. Once that server has ended on the same boot (whether or not a new
-# one has started since), a crash record naming its pid and dated after it
-# started (WSL's crash dump in wsl-crashes, or WSL's CaptureCrash line in the
-# journal) means it crashed, and `fleet recover` relaunches the agents whose
-# sessions are gone. Its tabs need Windows interop, which a systemd unit lacks:
-# WSL_INTEROP is set to init's own interop socket and checked first. A recover
-# that cannot reach Windows or leaves an agent NOT STARTED is tried again each
-# minute, FLEET_RECOVER_TRIES times. A server that ended with no crash record
-# (kill-server, its last pane closed, or a kill that leaves no core, such as
-# the OOM killer's) is logged and left to AJ or Heph. A new boot whose previous
-# boot's journal holds no crash for that server is #154's case: fleet keepalive
-# (#661) runs `fleet recover` at its next pass when an engine has room.
+# (epoch) are kept in tmux-server. Once that server has ended on the same boot, a
+# crash record naming its pid and dated after it started (WSL's crash dump in
+# wsl-crashes, or WSL's CaptureCrash line in the journal) means it crashed, and
+# `fleet recover` relaunches the agents whose sessions are gone. Its tabs need
+# Windows interop, which a systemd unit lacks: WSL_INTEROP is set to init's own
+# interop socket and checked first. A recover that cannot reach Windows or leaves
+# an agent NOT STARTED is tried again each minute, FLEET_RECOVER_TRIES times. A
+# server that ended with no crash record (kill-server, its last pane closed, or a
+# kill that leaves no core, such as the OOM killer's) is logged and left to AJ or
+# Heph. A new boot with no crash for that server in the previous boot's journal is
+# left to fleet keepalive, which runs `fleet recover` when an engine has room.
 set -u
 FLEET_TARGET=fleet::tmux-watch
 here=$(dirname "$(readlink -f "$0")")
@@ -95,8 +94,8 @@ read -r was_pid was_start was_boot was_epoch <<<"$was"
 # A crash takes the fleet's tab with it, and with nothing else holding it WSL
 # shuts down within seconds (instanceIdleTimeout, 15 s by default): the crash
 # is then found on the next boot, in the previous boot's journal, and recovered
-# there, every session being gone. A server from an earlier boot with no crash
-# record ended with a shutdown: #154's case, which fleet keepalive recovers.
+# there. A server from an earlier boot with no crash record ended with a
+# shutdown, which fleet keepalive recovers.
 if [[ $was_boot != "$boot" ]]; then
   record
   # Only a line dated after that server started (a record from before EPOCH

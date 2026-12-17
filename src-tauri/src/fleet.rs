@@ -123,8 +123,7 @@ pub fn start_health(app: &AppHandle, dir: Option<PathBuf>) {
 }
 
 /// Who follows whether other windows cover the wall (occlusion.rs), managed
-/// as app state: the wall rests its idle loops and clock while covered, and
-/// keeps painting, so a wrong guess costs a paused loop, never a blank window.
+/// as app state.
 #[derive(Default)]
 pub struct CoveredFeed(pub Hub<Webview>);
 
@@ -558,11 +557,8 @@ static PAGE_SHOWN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::ne
 
 /// Tells the wall's page whether it can be seen: WebView2 does not learn it
 /// when its window hides or minimizes (wry sets the controller's IsVisible
-/// only at creation), so the page kept `document.hidden` false and kept
-/// drawing, the idle loops included (#388). Hidden, Chromium throttles the
-/// page and the page's own visibilitychange handlers rest it; Microsoft asks
-/// the host for exactly this (CoreWebView2Controller.IsVisible). WebKitGTK
-/// follows its window itself.
+/// only at creation), so without this `document.hidden` stays false and the
+/// page keeps drawing. WebKitGTK follows its window itself.
 fn page_shown(wall: &tauri::WebviewWindow, shown: bool, only_a_change: bool) {
     let now = if shown { 1 } else { 2 };
     if PAGE_SHOWN.swap(now, std::sync::atomic::Ordering::Relaxed) == now && only_a_change {

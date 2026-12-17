@@ -10,7 +10,7 @@ export KLEPSYDRA_STAGE_ROOT="$work/stage_root" PATH="$work/bin:$PATH"
 # Git here reads no user or system config (a global worktree.useRelativePaths would
 # change what a copied .git file names).
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-# Timeout and cleanup tests with a fake powershell.exe (#560).
+# Timeout and cleanup tests with a fake powershell.exe.
 mkdir -p "$work/bin"
 cat <<'EOF' > "$work/bin/powershell.exe"
 #!/usr/bin/env bash
@@ -354,7 +354,7 @@ KLEPSYDRA_STAGE=klepsydra-build-race PATH="$work/mkbin:$PATH" timeout -k 2s 10s 
 check "a stage turned into a link after the check is refused before rsync" "$rc_race $(ls "$work/decoy")" "2 keep-me
 src-tauri"
 
-# The stage copy must skip agent worktrees: 11-24 it copied 455 MB of them and failed.
+# The stage copy must skip agent worktrees: copying them (hundreds of MB) fails the build.
 # shellcheck disable=SC2016 # $repo is the literal text in build-windows.sh, not a variable here
 excludes=$(sed -n '/^rsync -a --delete/,/"\$repo"/p' "$(dirname "$0")/build-windows.sh")
 for path in .claude/ .git node_modules/ src-tauri/target/; do
@@ -530,7 +530,7 @@ timeout -k 2s 10s bash "$here/build-windows.sh" --check >/dev/null 2>&1 || rc_ne
 
 check "negative timeout sanitized, normal run exits zero" "$rc_neg" 0
 
-# The --check limit does not cut the release build short (#560 scoped it to --check).
+# The --check limit does not cut the release build short.
 pwsh_split_log="$work/pwsh_split.log"
 rc_split=0
 out_split=$(

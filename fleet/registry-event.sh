@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
 # registry-event.sh EVENT SID WHY [PANE] [CLEARED_SID] [SOCKET]: the fleet hook's call
-# at a session's start or end (#261), so panes.tsv, finished.tsv and
-# unpaused.tsv follow a session when it happens, not when a later poll reads a
-# file that the wall's Clear or the day's prune may already have removed.
+# at a session's start or end, so panes.tsv, finished.tsv and unpaused.tsv follow a
+# session when it happens, not when a later poll reads a file the wall's Clear or
+# the day's prune may already have removed.
 #   SessionEnd SID prompt_input_exit|logout  the row naming SID records its finish
 #   SessionStart SID SOURCE (not compact)    SID runs again: its recorded finish
 #       and unpause go; with SOURCE clear, the row naming CLEARED_SID in PANE
 #       names SID from now on (what recover's repair does, at once)
-# Under the registry lock; each change is one line in the fleet log. The doctor
-# and recover still reconcile on every read, for an event this missed.
+# Runs under the registry lock. The doctor and recover still reconcile on every
+# read, for an event this missed.
 set -u
 FLEET_TARGET=fleet::registry-event
 here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
 event=${1:-} sid=${2:-} why=${3:-} pane=${4:-} cleared=${5:-} socket=${6:-}
-# A pane id means something here only on the fleet's own server (#261 review 9).
+# A pane id means something here only on the fleet's own server.
 fleet_socket "$socket" || pane=""
 [[ $sid =~ ^[0-9a-f-]{36}$ && -s $REGISTRY ]] || exit 0
 

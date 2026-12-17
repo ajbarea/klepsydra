@@ -59,7 +59,7 @@ KLEPSYDRA_DIR = Path(
     )
 )
 TECHNE_TOML = Path(os.environ.get("TECHNE_TOML", HOME / ".claude/techne.toml"))
-# The briefing folder lib.sh resolves (#531), passed in by the unit install.sh writes;
+# The briefing folder lib.sh resolves, passed in by the unit install.sh writes;
 # the WSL clone for a bare run.
 BRIEFING = Path(os.environ.get("FLEET_BRIEFING") or "/mnt/c/Users/ajbar/fleet-briefing")
 QUEUE = Path(os.environ.get("FLEET_QUEUE", BRIEFING / "needs-you.md"))
@@ -1386,9 +1386,9 @@ def repo_pass(
     # 2. A red run whose workflow ran no newer decisive run stays red even when it has
     # paged out of the newest runs: only a newer run of the same workflow and place clears it.
     # A held red goes when its PR is no longer open, its workflow is gone, a newer
-    # red took its place, its PR's head has moved past its commit (#321: the new
-    # head's run may still be going, and the old red would be routed and
-    # escalated again), or it is a month old.
+    # red took its place, its PR's head has moved past its commit (the new head's
+    # run may still be going, and the old red would be routed and escalated again),
+    # or it is a month old.
     places = {
         (r["workflow_id"], r["_pr"]["number"] if r["_pr"] else "default"): r["id"]
         for r in runs
@@ -1503,7 +1503,7 @@ def prune_reports(folder: Path, now: float) -> None:
 
 
 def main(argv: list[str]) -> int:
-    # fleet keepalive's lines (#661): `needs-you add MARK LINE` or `needs-you drop
+    # fleet keepalive's lines: `needs-you add MARK LINE` or `needs-you drop
     # MARK`, through the same writer as CI's. Exit 0 when the file holds the change.
     if argv[1:2] == ["needs-you"]:
         # --alert: a fleet alert (keepalive's), which asks AJ nothing, skips the

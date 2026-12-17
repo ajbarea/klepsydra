@@ -1,23 +1,12 @@
-//! Whether other windows cover the wall completely (#388). WebView2 never
-//! learns this on its own: a wall buried under other windows kept decoding
-//! its idle loop and drawing its clock. The page is told (fleet.rs
-//! CoveredFeed) and rests those, but keeps painting: hiding it, as a close or
-//! minimize does (fleet.rs page_shown), would leave a blank window wherever
-//! Windows still draws a covered one (taskbar thumbnails, Alt+Tab, Task View,
-//! a translucent window over it) and on every wrong guess. This
-//! follows Chromium's own Windows occlusion tracker: a window covers what lies
-//! under its rectangle when it is visible, not minimized, not cloaked, not
-//! click-through, not a tool window (the taskbar aside), not a popup (the
-//! taskbar, Chromium's windows, a popup with a title bar, and a full-screen
-//! popup with the keyboard that composition does not draw, a game or video,
-//! aside), and fully opaque; the wall is covered when those windows, front
-//! to back down to the wall, leave none of its page on any monitor.
+//! Whether other windows cover the wall completely; WebView2 never learns
+//! this itself. The page is told (fleet.rs CoveredFeed) and rests its motion
+//! but keeps painting: hiding it would leave a blank window wherever Windows
+//! still draws a covered one (thumbnails, Alt+Tab, a translucent window over
+//! it). The rules follow Chromium's Windows occlusion tracker (`hides`).
 //!
-//! A move or resize in progress and a call that fails count as seen. A window
-//! drawn by composition that is translucent (an acrylic terminal) counts as a
-//! cover, as in Chromium: that costs a paused loop the reader can see through
-//! it, never a blank window. A cover the tracker misses only leaves the loop
-//! playing, as before.
+//! A move or resize in progress and a failed call count as seen, so a wrong
+//! guess only leaves the loop playing. A translucent window drawn by
+//! composition (an acrylic terminal) counts as a cover, as in Chromium.
 
 // The arithmetic is tested on every platform; only Windows watches windows.
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -798,8 +787,8 @@ mod tests {
     }
 
     /// Windows as Windows 11 makes them: (class, GWL_STYLE, GWL_EXSTYLE, fills
-    /// its monitor, has the keyboard, covers). Styles read from a live desktop
-    /// (2026-12-03), except the rows marked made up, which pin one rule each.
+    /// its monitor, has the keyboard, covers). Styles read from a live desktop,
+    /// except the rows marked made up, which pin one rule each.
     #[test]
     fn real_windows_cover_or_not_by_their_styles() {
         let shapes = [

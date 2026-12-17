@@ -4,10 +4,10 @@
 #   wsl.exe -e bash -l .claude/klepsydra-launch.sh models|engines
 #   wsl.exe -e bash .claude/klepsydra-launch.sh jump|end|interrupt|wrapup SOCKET PANE PID START
 # `new` starts claude in DIR as a window of tmux session "fleet" (socket
-# "klepsydra"), or with `agy MODEL` Antigravity's CLI on MODEL (#323), locked
+# "klepsydra"), or with `agy MODEL` Antigravity's CLI on MODEL, locked
 # (read-only, no shell) and once the helper rules are in agy's rules folder, refused while
 # the model's quota group is spent; `claude ACCOUNT` starts claude on the config folder logged
-# in to ACCOUNT (#440), `copilot` Copilot's CLI locked as `fleet delegate` runs it; `models`
+# in to ACCOUNT, `copilot` Copilot's CLI locked as `fleet delegate` runs it; `models`
 # lists agy's models with their quota group; `engines` says which engines and Claude accounts
 # can start here; `jump` brings PANE's window to the front of its session, once
 # PANE still hosts Claude process PID (START = /proc/PID/stat field 22).
@@ -28,7 +28,7 @@ COPILOT=${KLEPSYDRA_COPILOT:-copilot}
 # CLAUDE_CONFIG_DIR unset (fleet/lib.sh FLEET_DEFAULT_CONFIG, FLEET_ACCOUNTS).
 DEFAULT_CONFIG=${FLEET_DEFAULT_CONFIG:-$HOME/.claude}
 ACCOUNT_RE='^[0-9A-Za-z][0-9A-Za-z-]{0,63}$'
-# agy reads AGENTS.md or GEMINI.md, never CLAUDE.md (#323): the short working
+# agy reads AGENTS.md or GEMINI.md, never CLAUDE.md: the short working
 # rules for a fleet helper reach it as an always-on rule. Not ~/.gemini/GEMINI.md,
 # which the Antigravity IDE and Gemini CLI also write.
 RULES_SRC=${KLEPSYDRA_RULES_SRC:-$HOME/.claude/klepsydra-engine-rules.md}
@@ -44,7 +44,7 @@ MODEL_RE='^[a-z0-9][a-z0-9.-]{0,63}$'
 # What a folder may ship that an engine loads once the folder is trusted and that
 # runs outside its tool lock (hooks, plugins, skills, MCP), each engine's own
 # names (fleet/delegate.sh ENGINE_CONFIG strips all of them from a snapshot).
-# Copilot's are GitHub's hooks reference and skills docs (11-19); it also reads
+# Copilot's are GitHub's hooks reference and skills docs; it also reads
 # hooks from .claude/settings.json and .claude/settings.local.json (no_copilot_hooks).
 AGY_CONFIG=(.agents .agent _agents _agent)
 COPILOT_CONFIG=(.github/hooks .github/copilot .github/skills .github/agents .github/extensions .github/mcp.json .mcp.json .vscode/mcp.json .copilot .claude/skills .agents/skills)
@@ -249,7 +249,7 @@ open_tab() { # target tmux-socket-args...
   tab_pending "$key" && return 0
   if is_wsl; then
     # The lock fd is closed for wt.exe so a tab never outlives the lock; its
-    # stdin is /dev/null, since WSL interop hands stdin to wt.exe, which drains it (#242).
+    # stdin is /dev/null, since WSL interop hands stdin to wt.exe, which drains it.
     "$WT" -w fleet new-tab "${TITLE_ARGS[@]}" wsl.exe -d "$WSL_DISTRO_NAME" -e tmux "$@" attach -t "$target" \
       </dev/null >/dev/null 2>&1 {LOCKFD}>&- || {
       undo
@@ -531,7 +531,7 @@ new() { # dir [agy model | claude account [model] | copilot [model]]
       fi
       [[ -n $cmodel ]] && cmd="$cmd --model $cmodel"
     fi
-    # Subscription only (#260): no API key, token or named profile from this
+    # Subscription only: no API key, token or named profile from this
     # shell or the tmux server reaches an interactive session. The same list
     # as NO_KEY_ENV in fleet/lib.sh (test_headless.sh pins the two together).
     cmd="env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_PROFILE $cmd"
@@ -572,7 +572,7 @@ new() { # dir [agy model | claude account [model] | copilot [model]]
   (( shown )) || tab_preflight
   # The tmux server must not inherit the lock fd, or it holds the lock for good.
   # A fleet launch (KLEPSYDRA_BACKGROUND=1) opens behind the window in view,
-  # so AJ keeps typing where he was (#216); the wall's New session comes forward.
+  # so AJ keeps typing where he was; the wall's New session comes forward.
   local -a behind=()
   [[ ${KLEPSYDRA_BACKGROUND:-} == 1 ]] && behind=(-d)
   # Read once: a server this launch starts copies its environment into every pane.
@@ -781,7 +781,7 @@ own_pane() { # socket pane pid start
   local file=$LOCK_DIR/klepsydra-pane-$UID-${pane#%}.lock
   { exec {PANEFD}>>"$file"; } 2>/dev/null || fail "Could not open $file."
   flock -n "$PANEFD" || fail "$busy"
-  # The fleet's typing lock too (fleet/lib.sh pane_locked, #325), so these keys
+  # The fleet's typing lock too (fleet/lib.sh pane_locked), so these keys
   # never land inside a message a fleet script is typing. Its folder is under
   # HOME, which every caller shares, as lock_dir's is.
   local typing=${FLEET_STATE:-$HOME/.local/state/fleet-orchestrator}/locks
@@ -898,7 +898,7 @@ interrupt() { # socket pane pid start
   printf 'Sent Esc to the session.\n'
 }
 
-# The tray's Voices change (#273): keryx follows the mode the tray just saved,
+# The tray's Voices change: keryx follows the mode the tray just saved,
 # at once, through the installed `fleet voices` (no mode: it reads prefs.json,
 # so two quick clicks never race on saving it).
 voices() {
@@ -907,7 +907,7 @@ voices() {
   "$fleet" voices || fail "fleet voices failed; see fleet log."
 }
 
-# The wall's Ignite the forge (#625): `fleet recover` recovers what a restart
+# The wall's Ignite the forge: `fleet recover` recovers what a restart
 # stopped, or starts a fresh Heph when there is nothing to bring back. Its
 # launches are a minute apart, so it runs on its own after this answers with
 # its plan (a dry run); the cards show each launch as it lands.
@@ -966,7 +966,7 @@ link() { # url: an https link from the Needs you file, checked by the app first
   open_on_desktop "$1"
 }
 
-# The overlay's kept-alive helper (#717). A new wsl.exe session can hang for
+# The overlay's kept-alive helper. A new wsl.exe session can hang for
 # 15 s or more while sessions already open keep working (microsoft/WSL#40795),
 # so the overlay keeps one wsl.exe running `serve` per distro and sends each
 # Jump down its stdin instead of starting wsl.exe per click. The pipe is the

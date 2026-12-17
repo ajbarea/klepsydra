@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run: DEMO_DIR=<scratch folder> fleet heavy bash scripts/handoff-demo.sh   (KEEP=1 leaves it running)
-# Live proof for klepsydra#582/#558 on a scratch tmux server (tmux -L handoff-demo).
+# Live proof of the orchestrator handoff on a scratch tmux server (tmux -L handoff-demo).
 # A real Claude Code session (claude -p, haiku) starts as the new orchestrator: the
 # worktree's orchestrator hook gives it the handoff state at SessionStart, it runs
 # `fleet handoff --resume` itself, and the pane watcher runs as a real transient

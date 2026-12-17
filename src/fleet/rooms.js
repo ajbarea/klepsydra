@@ -1,4 +1,4 @@
-// Needs you and Agents as two experiences (#386), in three layouts the
+// Needs you and Agents as two experiences, in three layouts the
 // settings pick: B "Two rooms" (default), D "Inbox and Floor" and E "Amber
 // Door". One model drives every number (needs.js); every word from the
 // Needs you file or a session goes in as text (queue.js build), and links
@@ -314,7 +314,7 @@ export function createRooms({
     }
     const acts = el(doc, "div", "ny-acts");
     if (links) {
-      // Amber Door keeps Copy beside the links, so Done's column stays one width as a row opens (#809).
+      // Amber Door keeps Copy beside the links, so Done's column stays one width as a row opens.
       const inLinks = layout === "E";
       const c = button(doc, inLinks ? "ny-link ny-link-copy ny-copy" : "ny-copy", "Copy link", `Copy link: ${item.title}`);
       c.dataset.url = item.links[0].url;
@@ -581,7 +581,6 @@ export function createRooms({
     focusCard(id);
   }
 
-  // Clicks inside the room.
   room.addEventListener("click", (e) => {
     const t = e.target;
     const row = t.closest(".ny-row");

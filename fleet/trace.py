@@ -407,7 +407,7 @@ KERYX_CHARS_PER_SEC = 15.0
 CAUSE_WINDOW = 2.0
 
 
-# --- the event ---------------------------------------------------------------------------
+# --- the event ---
 
 
 # research(2026-12): one record shape joined by trace id and session, after the OTel logs
@@ -500,7 +500,7 @@ def is_sid(v: object) -> bool:
     return isinstance(v, str) and bool(UUID.fullmatch(v))
 
 
-# --- sources -----------------------------------------------------------------------------
+# --- sources ---
 
 # The fleet log's own keys, and the event-specific keys that name an id.
 CORE = {
@@ -1028,7 +1028,7 @@ SOURCE_PATHS = {
 }
 
 
-# --- transcripts ------------------------------------------------------------------------
+# --- transcripts ---
 
 HOOK_REFUSAL = re.compile(
     r"^(PreToolUse|PostToolUse|UserPromptSubmit|Stop)(:\S+)? hook (blocking )?error",
@@ -1203,7 +1203,7 @@ def _transcript_event(d: dict, t: float, sid: str, turns: bool) -> Iterator[dict
         )
 
 
-# --- GitHub (only with --gh) -----------------------------------------------------------
+# --- GitHub (only with --gh) ---
 
 
 class GhUnread(Exception):
@@ -1399,7 +1399,7 @@ def src_github_run(repo: str, run: int) -> Iterator[dict]:
             )
 
 
-# --- selection -------------------------------------------------------------------------
+# --- selection ---
 
 
 def parse_when(s: str, now: float) -> float:
@@ -1698,7 +1698,7 @@ def keryx_cuts(events: list[dict]) -> list[dict]:
     return out
 
 
-# --- failures ----------------------------------------------------------------------------
+# --- failures ---
 
 
 def is_failure(e: dict) -> bool:
@@ -1783,7 +1783,7 @@ def enrich_session_errors(events: list[dict]) -> None:
                 )
 
 
-# --- output ------------------------------------------------------------------------------
+# --- output ---
 
 
 def fmt_time(t: float, utc: bool, day: bool = False) -> str:

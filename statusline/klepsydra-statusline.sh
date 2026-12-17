@@ -398,9 +398,9 @@ repeats_last_reading() {
 
 # SKIP: no rate-limit windows in this render (pre-first-response, or none
 # active). Leave the last good file alone -- another terminal may hold fresher
-# data. A file per session: several terminals on one login each hold whatever
-# their own last API response reported, so sharing a file made them overwrite
-# each other with stale numbers. The overlay reconciles them.
+# data. A file per session: terminals on one login each hold their own last
+# API response, and a shared file would let them overwrite each other with
+# stale numbers. The overlay reconciles them.
 if [[ "$payload" != "SKIP" && -n "$KLEPSYDRA_DIR" ]] && ! $torn && ! repeats_last_reading; then
   out_dir="$KLEPSYDRA_DIR/accounts/$id"
   if mkdir -p "$out_dir" 2>/dev/null; then

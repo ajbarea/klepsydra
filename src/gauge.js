@@ -500,7 +500,7 @@ export function toRows(payload, nowMs = Date.now()) {
 }
 
 /**
- * Group evaluated usage rows by harness for dashboard grouping (#393).
+ * Group evaluated usage rows by harness for dashboard grouping.
  * Returns array of { harness, label, isCapped, isBestRoute, rows }.
  */
 export function harnessGroups(rows) {

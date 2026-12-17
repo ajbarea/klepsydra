@@ -1,4 +1,4 @@
-// Needs you and Agents (#386): the model behind every number, the keys, Done
+// Needs you and Agents: the model behind every number, the keys, Done
 // and Undo, the toasts' events, the lanes and the layout pref.
 import test from "node:test";
 import assert from "node:assert/strict";

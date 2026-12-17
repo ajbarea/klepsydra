@@ -91,7 +91,7 @@ def flog(level: str, message: str, **kv: object) -> None:
         )
 
 
-# --- cron ------------------------------------------------------------------------------
+# --- cron ---
 
 
 def parse_field(text: str, lo: int, hi: int, name: str) -> set[int]:
@@ -175,7 +175,7 @@ def parse_at(text: str, base: float) -> float:
         ) from None
 
 
-# --- the file --------------------------------------------------------------------------
+# --- the file ---
 
 
 @contextlib.contextmanager
@@ -242,7 +242,7 @@ def when(t: float | None) -> str:
     return dt.datetime.fromtimestamp(t).strftime("%a %m-%d %H:%M") if t else "-"
 
 
-# --- commands --------------------------------------------------------------------------
+# --- commands ---
 
 
 def cmd_add(a: argparse.Namespace) -> int:

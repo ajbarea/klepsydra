@@ -1,8 +1,6 @@
-// The gauge strip's chips as DOM (#421, variant A "Readout"): a mark, a bold
-// value, the reset, a pip per window, and the account's portraits docked
-// beside it. Linear is one row (the tray's Compact); stacked is a line per
-// account with every window (the tray's Full). Shared by the floating strip
-// and, later, the wall header, so both draw the same chip the same way.
+// The gauge strip's chips as DOM: a mark, a bold value, the reset, a pip per
+// window, and the account's portraits docked beside it. Linear is one row (the
+// tray's Compact); stacked is a line per account with every window (the tray's Full).
 import { rampColor, windowLabel } from "../gauge.js";
 import { STALE_AFTER_MS, ageText, cellWhen, rowAge } from "./chips.js";
 import { syncChildren } from "./dom.js";
@@ -99,8 +97,7 @@ const looks = new WeakMap(); // each chip element's last drawn look
 
 /** Draw `chip` on its element: words, pips, state flags, its hover and its spoken line. */
 function paint(c, chip, opts) {
-  // Redrawn only when what it shows changed: the strip redraws every few
-  // seconds, and a chip's words move once a minute at most.
+  // Redrawn only when what it shows changed: the strip redraws every few seconds.
   const look = [opts.layout, opts.mode, opts.stops.low, opts.stops.mid, opts.stops.high, opts.stops.midAt, opts.stops.highAt,
     chip.value, chip.when, chip.age, chip.ageText, chip.route?.window, chip.stale, chip.detail.join("\n"),
     chip.pips.map((r) => `${r.window}:${r.state}:${r.pct}:${rowAge(r, opts.now) > STALE_AFTER_MS}`).join(",")].join("|");

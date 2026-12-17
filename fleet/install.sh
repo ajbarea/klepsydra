@@ -34,7 +34,7 @@ do_() { if (( dry )); then printf 'would: %s\n' "$*"; else "$@"; fi; }
 # A dry run writes nothing, its log included: its events go to stderr only.
 ilog() { if (( dry )); then printf '%s %s %s\n' "$(date '+%F %T')" "$1" "${*:2}" >&2; else flog "$@"; fi; }
 SCRIPTS=(launch.sh delegate.sh headless.sh engines.sh fresh-now.sh resume-at-reset.sh watch-panes.sh tmux-watch.sh keepalive.sh memfrag-log.sh relaunch-fresh.sh done.sh close.sh send.sh inbox.sh voices.sh brief.sh doctor.sh cutover.sh accounts-sync.sh recover.sh pause.sh registry-event.sh sync-briefing.sh push-guard.sh ci_gate.py ci_watch.py prune_shots.py schedule.py rotate.sh handoff.sh handoff.py watch-loop.sh worker-settings.json)
-# Scripts the checkout no longer has: their links in the state folder go (#326).
+# Scripts the checkout no longer has: their links in the state folder go.
 RETIRED=(agora.py digest.py)
 UNITS=$FLEET_UNIT_DIR
 BIN=${FLEET_BIN:-$HOME/.local/bin}
@@ -42,7 +42,7 @@ archive=$FLEET_STATE/archive/fleet-scripts-$(date +%Y%m%d)
 
 # The hooks, status line, launcher and cast are copies, not links: each is
 # swapped in by a rename in its own folder, only once written whole, so a
-# session never reads one half written (#244). A copy that differs is archived
+# session never reads one half written. A copy that differs is archived
 # first, under the time and this run's pid, so a later install keeps the first.
 root=${here%/fleet} failed=0 stamp=$(date +%H%M%S).$$
 for c in "${HOOK_COPIES[@]}"; do
@@ -97,7 +97,7 @@ fi
 
 # Copilot CLI reads personal hooks from ~/.copilot/hooks/*.json ($COPILOT_HOME;
 # FLEET_COPILOT_HOOKS names that folder): its preToolUse runs the review cap's
-# gate alone (klepsydra#618). No Copilot folder, no hook.
+# gate alone. No Copilot folder, no hook.
 cop_hooks=${FLEET_COPILOT_HOOKS:-${COPILOT_HOME:-${HOME:-}/.copilot}/hooks}
 if [[ -d ${cop_hooks%/*} ]]; then
   cop_src=$root/hooks/klepsydra-copilot.json cop_dest=$cop_hooks/klepsydra-review-cap.json
@@ -113,7 +113,7 @@ if [[ -d ${cop_hooks%/*} ]]; then
 fi
 
 # A running fleet server read its conf when it started, so it never sees a new
-# hook: tmux-conf.sh has it read the installed conf now (#290). Off in the
+# hook: tmux-conf.sh has it read the installed conf now. Off in the
 # suite, which tests the script itself (FLEET_LIVE_CONF=0).
 if (( !dry )) && [[ ${FLEET_LIVE_CONF:-1} == 1 ]]; then
   bash "$here/tmux-conf.sh" "$FLEET_HOOK_DIR" || failed=1
@@ -127,7 +127,8 @@ fi
 # A hook entry in ~/.claude's settings, once this checkout's copy of its script
 # is the one installed: the first older entry for that script in EVENT's list
 # is replaced by ENTRY where it stands (any other is dropped), so a second
-# install finds nothing to change; with none, ENTRY goes last. The file is rewritten whole (a temp file renamed) at the
+# install finds nothing to change; with none, ENTRY goes last. The file is
+# rewritten whole (a temp file renamed) at the
 # path it resolves to, with its own mode, so a symlink stays a link and 0600
 # stays 0600; `fleet accounts sync` carries it to the second folder.
 register_hook() { # NAME SCRIPT EVENT ENTRY WHICH settings.json (WHICH: a jq regex on the entry's command)
@@ -162,7 +163,7 @@ register_hook() { # NAME SCRIPT EVENT ENTRY WHICH settings.json (WHICH: a jq reg
     return 1
   fi
 }
-# The orchestrator's hook (#444): CronCreate refused in his session, a
+# The orchestrator's hook: CronCreate refused in his session, a
 # compaction there turned into a rotation, and his session crons recorded at
 # each stop for his successor. It acts on his session alone.
 ORCH_RE='klepsydra-orchestrator\.sh'
@@ -171,10 +172,10 @@ ORCH_HOOK='{"hooks": [{"type": "command", "command": "~/.claude/klepsydra-orches
 register_hook orchestrator klepsydra-orchestrator.sh PreToolUse "$ORCH_CRON_HOOK" "$ORCH_RE" "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
 register_hook orchestrator klepsydra-orchestrator.sh PreCompact "$ORCH_HOOK" "$ORCH_RE" "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
 register_hook orchestrator klepsydra-orchestrator.sh Stop "$ORCH_HOOK" "$ORCH_RE" "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
-# The handoff state (#582) given to each new orchestrator session: a new one, after /clear, after a compaction.
+# The handoff state given to each new orchestrator session: a new one, after /clear, after a compaction.
 ORCH_START_HOOK='{"matcher": "startup|clear|compact", "hooks": [{"type": "command", "command": "~/.claude/klepsydra-orchestrator.sh", "timeout": 10}]}'
 register_hook orchestrator klepsydra-orchestrator.sh SessionStart "$ORCH_START_HOOK" "$ORCH_RE" "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
-# The browser hook (#533): README's entry, whose `|| true`
+# The browser hook: README's entry, whose `|| true`
 # keeps every browser call going whatever the script does.
 BROWSER_HOOK='{"matcher": "mcp__.*playwright.*__browser_.*", "hooks": [{"type": "command", "command": "~/.claude/klepsydra-browser.sh --pre-tool || true", "timeout": 10}]}'
 register_hook browser klepsydra-browser.sh PreToolUse "$BROWSER_HOOK" 'klepsydra-browser\.sh --pre-tool' "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
@@ -201,7 +202,7 @@ do_ ln -sfn -- "$here/fleet" "$BIN/fleet"
 # The PATH the services run with: this shell's, as `systemd-run -E PATH` gave them.
 # A unit already as written is left alone, and one that changed is rewritten in
 # place (never a temp file and mv), so its birth says when it was first written:
-# doctor dates the slices by it (#353), and a test holds it.
+# doctor dates the slices by it, and a test holds it.
 unit() { # NAME BODY
   if (( dry )); then printf 'would write %s/%s\n' "$UNITS" "$1"
   elif [[ ! -f $UNITS/$1 || "$(<"$UNITS/$1")" != "$2" ]]; then printf '%s\n' "$2" >"$UNITS/$1"; fi
@@ -280,7 +281,7 @@ Persistent=true
 
 [Install]
 WantedBy=timers.target"
-# Fleet health on the wall (#208): doctor every 5 min into the data folder. Exit 1 is
+# Fleet health on the wall: doctor every 5 min into the data folder. Exit 1 is
 # a failing check, which the wall shows, not a failed run.
 unit fleet-doctor.service "[Unit]
 Description=klepsydra fleet: fleet doctor for the wall's Fleet health
@@ -302,7 +303,7 @@ OnUnitActiveSec=5min
 
 [Install]
 WantedBy=timers.target"
-# The tmux server watchdog (#290): fleet recover once a crash ends the server.
+# The tmux server watchdog: fleet recover once a crash ends the server.
 unit fleet-tmux-watch.service "[Unit]
 Description=klepsydra fleet: fleet recover when the fleet's tmux server crashes
 
@@ -322,7 +323,7 @@ AccuracySec=1s
 
 [Install]
 WantedBy=timers.target"
-# The keepalive (#661): every 10 min, off the minutes the other timers take, a
+# The keepalive: every 10 min, off the minutes the other timers take, a
 # model-free check that nudges the orchestrator while room and work sit idle.
 unit fleet-keepalive.service "[Unit]
 Description=klepsydra fleet: keep the fleet working while any engine has room
@@ -342,7 +343,7 @@ Persistent=true
 
 [Install]
 WantedBy=timers.target"
-# The orchestrator's schedule (#444): each minute, the jobs due go to whichever
+# The orchestrator's schedule: each minute, the jobs due go to whichever
 # pane orchestrator.pane names, so no job lives in (and dies with) a session.
 unit fleet-schedule.service "[Unit]
 Description=klepsydra fleet: send the orchestrator's scheduled jobs
@@ -362,7 +363,7 @@ Persistent=true
 
 [Install]
 WantedBy=timers.target"
-# The pane watcher (#558): it wakes whoever orchestrator.pane names by fleet send
+# The pane watcher: it wakes whoever orchestrator.pane names by fleet send
 # and keeps watching, so neither a wake nor a handover ends it.
 unit fleet-watch.service "[Unit]
 Description=klepsydra fleet: watch the agents' panes and wake the orchestrator
@@ -375,7 +376,7 @@ RestartSec=10
 
 [Install]
 WantedBy=default.target"
-# The CI watch (#162), with the ci-audit report script from techne's main checkout.
+# The CI watch, with the ci-audit report script from techne's main checkout.
 unit fleet-ci-watch.service "[Unit]
 Description=klepsydra fleet: watch the sisters' CI for red runs
 
@@ -401,7 +402,7 @@ RestartSec=30
 [Install]
 WantedBy=default.target"
 fi
-# The fleet's memory slices (#353), sized from this machine now; the reload below
+# The fleet's memory slices, sized from this machine now; the reload below
 # hands new caps to a slice already running. A scope finds its slice by name, so
 # neither is enabled.
 if caps=$(fleet_slice_caps); then
@@ -418,19 +419,19 @@ fi
 if (( ! dry )) && command -v "${FLEET_SYSTEMCTL:-systemctl}" >/dev/null; then
   "${FLEET_SYSTEMCTL:-systemctl}" --user daemon-reload
 fi
-# A server started before #627 holds one trace and run id it hands every new pane.
+# A server started before trace propagation holds one trace and run id it hands every new pane.
 if (( ! dry )) && t has-session 2>/dev/null; then
   t set-environment -gu TRACEPARENT 2>/dev/null
   t set-environment -gu FLEET_RUN_ID 2>/dev/null
 fi
-# The push gate (#739) in every repo under FLEET_DIR, pointing at this install.
+# The push gate in every repo under FLEET_DIR, pointing at this install.
 if (( ! dry )) && ! python3 -I "$here/ci_gate.py" ensure "${FLEET_DIR:-$HOME/ajsoftworks}"; then
   ilog WARN "the CI gate's pre-push hook is not on in every repo; fleet ci-gate doctor lists where"
 fi
 (( dry )) || flog INFO "fleet installed" from="$here" state="$FLEET_STATE" archive="$archive"
 (( failed )) && exit 1
 (( dry )) && exit 0
-# A running service keeps the code it read at its start (#263): an install
+# A running service keeps the code it read at its start: an install
 # onto a live fleet cuts over at once, so the new scripts are the ones running.
 sc=${FLEET_SYSTEMCTL:-systemctl}
 if (( cut )) && command -v "$sc" >/dev/null && "$sc" --user is-active --quiet fleet-resume-at-reset.service 2>/dev/null; then

@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# watch-loop.sh: the pane watcher as a service (klepsydra#558, fleet-watch.service).
+# watch-loop.sh: the pane watcher as a service (fleet-watch.service).
 # It runs watch-panes.sh on every registered agent pane (panes.tsv, live on the
 # fleet's server) and, when that reports (an agent idle after its done line, at a
 # usage limit, dead or gone, or a CI alert for the orchestrator), sends the line to
-# whoever orchestrator.pane names by `fleet send`, then watches again. So a wake
-# no longer ends the watch, a handover needs no re-arm (the next send reads the
-# new record), and memory pressure that stops an orchestrator's background shells
-# leaves it running (systemd restarts it if it dies).
+# whoever orchestrator.pane names by `fleet send`, then watches again. A handover
+# needs no re-arm (the next send reads the new record), and memory pressure that
+# stops an orchestrator's background shells leaves it running.
 # A pane it reported is left out until it works again or its last "done HH:MM"
 # line changes, so one finished agent wakes him once. A registered pane that
 # leaves tmux (a crash, a kill) is reported GONE; one fleet close took out of
@@ -95,8 +94,8 @@ deliver_pending() {
   local orch line got rest tl rc=0
   [[ -s $PENDING ]] || return 0
   # A move of the orchestrator holds fleet schedule's tick lock from before his
-  # old pane closes until the new records are written (#444): a wake then waits,
-  # as fleet schedule's sends do, so it never lands in a pane the move checks.
+  # old pane closes until the new records are written: a wake then waits, as
+  # fleet schedule's sends do, so it never lands in a pane the move checks.
   exec {tl}>>"$FLEET_STATE/.schedule-tick.lock"
   if ! flock -n "$tl"; then
     exec {tl}>&-

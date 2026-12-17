@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # voices.sh [MODE | --if-changed | --check] (`fleet voices`): make keryx follow
-# the tray's Voices mode, for running sessions too (#273). MODE (heph,
-# everyone or off) is saved to klepsydra's prefs.json first; with none, the
-# saved mode applies.
+# the tray's Voices mode, for running sessions too. MODE (heph, everyone or off)
+# is saved to klepsydra's prefs.json first; with none, the saved mode applies.
 #   off       keryx off (keryx's own switch: its daemon stops, the GPU is freed)
 #   heph      keryx on; only the orchestrator's session speaks (keryx
 #             speak_only reads orchestrator.session, which the fleet keeps current)
@@ -11,7 +10,7 @@
 # resume service, every pass) applies it only when it differs from the mode
 # last applied, so a deliberate `keryx off` between changes is left alone.
 # --check says whether the saved mode has been applied (exit 1 when not); it
-# writes nothing. The others first name keryx's config for the tray (#337).
+# writes nothing. The others first name keryx's config for the tray.
 # keryx is changed only where it differs; each change logs the values decided on.
 set -u
 FLEET_TARGET=fleet::voices
@@ -75,7 +74,7 @@ wait_after_failure() {
     { [[ $f_kind == old || $f_kind == missing ]] || (( $(date +%s) - ${f_at:-0} < 900 )); }
 }
 # Name keryx's config and the orchestrator's session file in klepsydra's data
-# folder (keryx-paths.json, #337), so the tray reads keryx's own state on each
+# folder (keryx-paths.json), so the tray reads keryx's own state on each
 # menu open with no process of its own: the config as a path Windows opens
 # (wslpath -w), else as it is. Rewritten only when it changes.
 publish_paths() {
@@ -128,7 +127,7 @@ exec 8>>"$FLEET_STATE/voices.lock"
 flock -w $((KERYX_WAIT_S * 2 + 30)) 8 || { err "another fleet voices run holds the lock"; exit 1; }
 if [[ -n ${1:-} && $run == apply ]]; then
   mode=$1
-  # As the app writes it (#484): a file that is not one JSON object is left as it is.
+  # As the app writes it: a file that is not one JSON object is left as it is.
   prefs_get voices >/dev/null
   case $? in
     2) err "$PREFS does not read as one JSON object, so the mode is not saved and the file is left as it is: fix or remove it"; exit 1 ;;

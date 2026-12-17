@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The screen helpers read a capture with one process (#492): screen_parse runs
+# The screen helpers read a capture with one process: screen_parse runs
 # one awk per distinct capture and every helper asks its result.
 #   1. Differential: each helper agrees with the sed/awk/grep pipelines it
 #      replaced (copied below as old_*, the oracle) on every screen of a corpus:
@@ -26,7 +26,7 @@ check() {
   fi
 }
 
-# --- the oracle: the helpers as they were before #492 ---
+# --- the oracle: the helpers as they were before the one-process parse ---
 old_plain() { sed -E $'s/\e\\][^\a\e]*(\a|\e\\\\)//g; s/\e\\[[0-9;?]*[A-Za-z]//g'; }
 old_input_text() {
   sed -E $'s/\e\\[2m[^\e]*//g' <<<"$1" | old_plain | awk '
@@ -276,7 +276,7 @@ check "cache: a failed parse is not kept" "${SCR_RAW+set}" ""
 screen_parse "${corpus[0]}"
 check "cache: the next call reads the screen" "$SCR_PLAIN" "$(old_plain <<<"${corpus[0]}")"
 
-# What the resume service reads as progress (#416): the plain screen less the
+# What the resume service reads as progress: the plain screen less the
 # lines an engine redraws while nothing moves. Real agy 1.5.17 captures (email
 # and folder replaced) first, then a property test, then a timing budget.
 fx=$root/fleet/fixtures/progress-agy-1.5.17
@@ -369,8 +369,8 @@ STUB
   ticks=$(awk '/ (clone|clone3|fork|vfork)\(/ && !/resumed/ { n++ } / execve\("[^"]*\/sleep"/ { if (seen) print n; seen = 1; n = 0 }' "$work/wtrace")
   most=$(sort -n <<<"$ticks" | tail -1)
   check "the watch loop ran ticks to count" "$(($(grep -c . <<<"$ticks") >= 2))" 1
-  # Counted with the stub's own processes. 23 on every tick here; 82 before
-  # #492's slice 4. A later slice that lowers it lowers WATCH_TICK_BUDGET.
+  # Counted with the stub's own processes: 23 on every tick here. A change that
+  # lowers it lowers WATCH_TICK_BUDGET.
   check "one watch tick, 2 panes: at most ${WATCH_TICK_BUDGET:-23} processes (most was ${most:-none})" \
     "$((${most:-999} <= ${WATCH_TICK_BUDGET:-23}))" 1
 elif [[ -n ${CI:-} ]]; then
