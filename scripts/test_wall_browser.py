@@ -1182,12 +1182,16 @@ def figure_stands_on_its_card(wall):
     wall.check(columns >= 30, "the column checks ran on every run's stand cards", columns)
 
 
-def twins(width, chip=163, partial=False):
-    """Two row-mates alike but for the guardrail chip (and, with `partial`, the partial mark)."""
+def twins(width, chip=163, partial=False, why=False):
+    """Two row-mates alike but for the guardrail chip (and, with `partial`, the partial mark; with
+    `why`, neither card has a name or pane yet, so Open terminal says why it is off)."""
     demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
     base = next(s for s in demo["sessions"] if s["session_id"] == "demo-2-af_bella")
     one = {**base, "session_id": "demo-2-af_bella", "ledger": {**base["ledger"], "guardrail_rejects": chip}, "ledger_partial": partial}
     two = {**base, "session_id": "demo-3-af_bella", "ledger": {**base["ledger"], "guardrail_rejects": 0}, "ledger_partial": False}
+    if why:
+        for s in (one, two):
+            s.update(name=None, tmux=None)
     return json.dumps({**demo, "sessions": [one, two], "speaking": None})
 
 
@@ -1200,7 +1204,8 @@ CHIP_ROW = """() => [...document.querySelectorAll('#wall > .card')].map((c) => {
     cut: chip ? word.scrollWidth > word.clientWidth : null,
     beside: chip ? chip.right <= jump.left && chip.bottom > jump.top && chip.top < jump.bottom : null,
     overlap: [chip, partial].some((b) => b && b.right > jump.left && b.bottom > jump.top && b.top < jump.bottom),
-    inFoot: [chip, partial, jump].every(inFoot), jumpTall: Math.round(jump.height), jumpRight: Math.round(foot.right - jump.right) };
+    inFoot: [chip, partial, jump].every(inFoot), jumpTall: Math.round(jump.height), jumpRight: Math.round(foot.right - jump.right),
+    label: c.querySelector('.jump').getAttribute('aria-label'), why: box('.why') ? { cut: c.querySelector('.why').scrollWidth > c.querySelector('.why').clientWidth, clear: box('.why').right <= jump.left + 0.5, tall: Math.round(box('.why').height) } : null };
 })"""
 
 
@@ -1232,6 +1237,19 @@ def chip_costs_no_row(wall):
     a = next(g for g in page.evaluate(CHIP_ROW) if g["key"] == "demo-2-af_bella")
     wall.check(a["chip"] and not a["overlap"] and a["inFoot"] and a["jumpTall"] <= 30, "a five-digit chip at 944 stays clear of Open terminal", a)
     page.close()
+    # Open terminal off, with its reason. Beside the marks the reason gives up its slot (the button's
+    # name keeps it): the chip keeps its word, Open terminal its line. Alone it keeps one line, clear
+    # of the button.
+    for width in (944, 1920):
+        page = wall.open(width, 1000, 2, twins(width, partial=True, why=True))
+        pick(page, ".density label:has([value=comfortable])")
+        page.wait_for_timeout(SETTLE_MS)
+        a, b = (next(g for g in page.evaluate(CHIP_ROW) if g["key"] == k) for k in ("demo-2-af_bella", "demo-3-af_bella"))
+        ok = a["chip"] and a["partial"] and not a["cut"] and not a["overlap"] and a["inFoot"] and a["jumpTall"] <= 30 and a["why"] is None
+        ok = ok and "unavailable: no session name yet" in a["label"]
+        ok = ok and b["why"] is not None and b["why"]["clear"] and b["why"]["tall"] <= 18 and b["jumpTall"] <= 30
+        wall.check(ok, f"Open terminal off at {width}: beside the marks its reason gives way to its name, alone it keeps one line", [a, b])
+        page.close()
 
 
 def slim_row(width):
@@ -1253,15 +1271,27 @@ ROW_GAPS = """() => {
   const rows = [];
   for (const c of cards) (rows.find((row) => Math.abs(row[0].top - c.top) < 0.5) ?? rows[rows.push([]) - 1]).push(c);
   rows.sort((x, y) => x[0].top - y[0].top);
-  const gap = parseFloat(getComputedStyle(document.getElementById('wall')).rowGap);
-  return { gap, rows: rows.slice(1).map((row, i) => {
-    const above = rows[i];
-    // The space above this row, and the least clear any of its figures keeps from a card above it.
-    const space = Math.round(row[0].top - Math.max(...above.map((c) => c.bottom)));
-    const clear = Math.min(99, ...row.flatMap((c) => above.filter((u) => u.left < c.right && c.left < u.right).map((u) => c.artTop - u.bottom)));
-    return { names: row.map((c) => c.name), slim: row.every((c) => c.slim), mixed: row.some((c) => c.slim) && !row.every((c) => c.slim), level: row.every((c) => Math.abs(c.top - row[0].top) < 0.5), space, clear: Math.round(clear),
-      rise: Math.round(Math.max(...row.map((c) => c.top - c.artTop))) };
-  }) };
+  const wall = document.getElementById('wall'), gap = parseFloat(getComputedStyle(wall).rowGap);
+  const heads = [...wall.querySelectorAll(':scope > .lane-head')].map((h) => {
+    const r = h.getBoundingClientRect(), first = h.nextElementSibling;
+    return { top: r.top, bottom: r.bottom, lane: h.dataset.lane, firstTop: first.getBoundingClientRect().top, stand: first.matches('.has-stand:not(.tone-done, .dim)') };
+  });
+  const rise = (row) => Math.round(Math.max(...row.map((c) => c.top - c.artTop)));
+  // The least clear any of a row's figures keeps from a card above it.
+  const clearOf = (row, above) => Math.round(Math.min(99, ...row.flatMap((c) => above.filter((u) => u.left < c.right && c.left < u.right).map((u) => c.artTop - u.bottom))));
+  return { gap, space6: parseFloat(getComputedStyle(wall).getPropertyValue('--space-6')),
+    rows: rows.slice(1).map((row, i) => {
+      const above = rows[i], aboveEnd = Math.max(...above.map((c) => c.bottom));
+      // A lane's name between this row and the one above: the lanes below judge that space.
+      const lane = heads.some((h) => h.top >= aboveEnd - 0.5 && h.bottom <= row[0].top + 0.5);
+      return { names: row.map((c) => c.name), slim: row.every((c) => c.slim), mixed: row.some((c) => c.slim) && !row.every((c) => c.slim), lane,
+        level: row.every((c) => Math.abs(c.top - row[0].top) < 0.5), space: Math.round(row[0].top - aboveEnd), clear: clearOf(row, above), rise: rise(row) };
+    }),
+    // Each lane's name: how far above its first row, that row's rise, and its figures' clear of every card above the name.
+    lanes: heads.map((h) => {
+      const row = rows.find((r) => Math.abs(r[0].top - h.firstTop) < 0.5);
+      return { lane: h.lane, stand: h.stand, dist: Math.round(h.firstTop - h.bottom), rise: rise(row), clear: clearOf(row, cards.filter((c) => c.bottom <= h.top + 0.5)) };
+    }) };
 }"""
 
 
@@ -1270,7 +1300,8 @@ def row_gap_by_its_figures(wall):
     figures rise past its top, and 8 px clear, never less than the wall's row
     gap: a row of slim done cards under a row of standing figures sits under
     30 px below it, at 960 and 1920, while every figure stays 8 px clear of the
-    cards above it and a row's cards keep level tops."""
+    cards above it and a row's cards keep level tops; in status lanes, a lane's
+    name keeps to its own first row the same way."""
     for width in (960, 1920):
         page = wall.open(width, 1000, 9, slim_row(width))
         pick(page, ".density label:has([value=comfortable])")
@@ -1282,7 +1313,48 @@ def row_gap_by_its_figures(wall):
         ok = ok and all(r["level"] and r["clear"] >= 7 and r["space"] <= max(got["gap"], r["rise"] + 8) + 1 for r in got["rows"])
         wall.check(ok, f"each row's gap follows its own figures at {width}", got)
         page.close()
+        # In status lanes: a lane's name sits --space-6 above a first card whose figure stands
+        # beside it, else as far as that row's own room (its busts 8 px under the name); every
+        # lane's figures clear the cards above its name, and rows within a lane keep their own gap.
+        page = wall.open(width, 1000, 9, slim_row(width), query="&layout=D")
+        pick(page, ".density label:has([value=comfortable])")
+        page.wait_for_timeout(SETTLE_MS)
+        got = page.evaluate(ROW_GAPS)
+        s6, lanes = got["space6"], got["lanes"]
+        ok = len(lanes) >= 2 and any(not h["stand"] for h in lanes)
+        for h in lanes:
+            want = s6 if h["stand"] else max(s6, got["gap"], h["rise"] + 8)
+            ok = ok and abs(h["dist"] - want) <= 1 and h["clear"] >= 7
+        ok = ok and all(r["level"] and r["clear"] >= 7 and (r["lane"] or r["space"] <= max(got["gap"], r["rise"] + 8) + 1) for r in got["rows"])
+        wall.check(ok, f"each lane's name sits by its own first row, its figures clear of the lane above, at {width}", got)
+        page.close()
 
+
+
+def rows_follow_a_change_of_kind(wall):
+    """#877: a card that turns from working to done (or back) changes its row's
+    figures with no resize; the next snapshot re-spaces the rows, so a row that
+    gains a standing figure leaves it room and a row that loses one closes up."""
+    demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    ids = [s["session_id"] for s in demo["sessions"] if s["voice"] and s["voice"] != "am_michael"][:9]
+    page = open_app(wall, 960, 1000, keep=lambda s: s["session_id"] in ids)
+    pick(page, ".density label:has([value=comfortable])")
+
+    def fed(working):
+        snap = json.loads(json.dumps(page.snapshot))
+        for s in snap["sessions"]:
+            s.update(status="working" if ids.index(s["session_id"]) < working else "done", reason=None)
+        feed(page, snap)
+        page.wait_for_timeout(SETTLE_MS)
+        return page.evaluate(ROW_GAPS)
+
+    for working in (5, 9, 5):
+        got = fed(working)
+        ok = all(r["level"] and r["clear"] >= 7 and r["space"] <= max(got["gap"], r["rise"] + 8) + 1 for r in got["rows"])
+        if working == 5:
+            ok = ok and any(r["slim"] and r["space"] < 30 for r in got["rows"])
+        wall.check(ok, f"rows re-spaced after a snapshot with {working} of 9 working", got)
+    page.close()
 
 HERO_CHANGES = """() => { const w = document.getElementById('wall'); window.__heroes = [];
   new MutationObserver(() => { const now = `${w.dataset.density}/${w.dataset.hero}`; if (window.__heroes.at(-1) !== now) window.__heroes.push(now); })
@@ -6828,6 +6900,7 @@ def main() -> int:
             figure_stands_on_its_card,
             chip_costs_no_row,
             row_gap_by_its_figures,
+            rows_follow_a_change_of_kind,
             band_clear,
             comfortable_fits,
             arrival_once,
