@@ -18,6 +18,7 @@ import { MAKER_ICONS } from "./icons.js";
 import { GOLD, SPEAK_FADE_MS, STILL, Speaker, WAVE, waves } from "./speaking.js";
 import { idleLoops, loopVideo, setFullLoop, setLoop } from "./idle.js";
 import { parseDensity, resolveDensity } from "./density.js";
+import { liftRows } from "./rowlift.js";
 import { clearAll, clearLabel, endedIds, igniteNote, wallState } from "./empty.js";
 import { wireSplit } from "./split.js";
 import { follow } from "../ipc.js";
@@ -1967,6 +1968,7 @@ function comfortableFits(extra, hero) {
   const cards = [...grid.children];
   const tallest = cards.reduce((a, b) => (b.offsetHeight > (a?.offsetHeight ?? -1) ? b : a), null);
   for (let i = 0; i < extra && tallest; i++) grid.append(tallest.cloneNode(true));
+  liftRows(grid); // its rows as the wall would space them, the clones' included
   // Fractional heights round up: a wall 0.4 px over still scrolls.
   const fits = Math.ceil(probe.getBoundingClientRect().height) <= innerHeight && !(hero === "tall" && leavesHole(grid));
   probe.remove();
@@ -1998,6 +2000,7 @@ function showDensity() {
   if (shown !== was) for (const el of wall.children) if (cardOf.has(el.dataset.key)) paintRing(el, cardOf.get(el.dataset.key));
   wall.dataset.density = shown;
   bar.dataset.density = shown;
+  liftRows(wall);
   densityPicker.querySelector('label:has([value="auto"])').title =
     `Compact while the comfortable cards would scroll; ${shown} now`;
   syncNames();
