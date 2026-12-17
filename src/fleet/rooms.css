@@ -159,15 +159,23 @@ body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
   grid-column: 1 / -1; display: flex; align-items: baseline; gap: var(--space-3); margin: 0;
   font: 650 12px/1.2 var(--font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-dim);
 }
-/* A lane's name sits --space-6 above its first card, a standing figure rising beside it; the row's
-   gap is the wall's row gap and the row's lift (--next-lift, rowlift.js, #877), a standing figure's
-   room until measured. A first card with no standing figure keeps the row's busts 8 px clear of the
-   name: the name then ends where the row's room begins. */
+/* Comfortable (#877): a lane's name sits --space-6 above its first card, a standing figure rising
+   beside it; the row's gap is the wall's row gap and the row's lift (--next-lift, rowlift.js), a
+   standing figure's room until measured. A first card with no standing figure keeps the row's
+   figures 8 px under the name: the name then ends where the row's room begins. Above the name, a
+   lane leaves --space-5 past the wall's row gap (the wall's first name only the wall's padding),
+   or more where its standing figures rise past the name's top: the lift less the --space-6 and
+   the name's own line (1lh) they rise beside, which keeps them 8 px clear of the cards above. */
 .wall:not([data-density="compact"]) > .lane-head { margin-bottom: calc(var(--space-6) - var(--card-gap) - var(--next-lift, calc(var(--fig-over) - var(--card-gap)))); }
 .wall:not([data-density="compact"]) > .lane-head:not(:has(+ .card.has-stand:not(.tone-done, .dim))) { margin-bottom: max(0px, calc(var(--space-6) - var(--card-gap) - var(--next-lift, calc(var(--fig-over) - var(--card-gap))))); }
 .wall > .lane-head + .lane-head, .wall > .card + .lane-head { margin-top: var(--space-5); }
-/* Comfortable: a standing figure's room as well, so the next lane's figures clear the cards above. */
-.wall:not([data-density="compact"]) > :is(.lane-head, .card) + .lane-head { margin-top: calc(var(--space-5) + var(--fig-over) - var(--card-gap)); }
+.wall:not([data-density="compact"]) > .lane-head:has(+ .card.has-stand:not(.tone-done, .dim)) {
+  margin-top: max(var(--space-5), calc(var(--next-lift, calc(var(--fig-over) - var(--card-gap))) - var(--space-6) - 1lh));
+}
+.wall:not([data-density="compact"]) > .lane-head:first-child { margin-top: 0; }
+.wall:not([data-density="compact"]) > .lane-head:first-child:has(+ .card.has-stand:not(.tone-done, .dim)) {
+  margin-top: max(0px, calc(var(--next-lift, calc(var(--fig-over) - var(--card-gap))) - var(--space-6) - 1lh));
+}
 .wall > .lane-head .lane-count { color: var(--text-faint); font-variant-numeric: tabular-nums; }
 .wall > .lane-head[data-lane="blocked"] { color: var(--tone-needs); }
 .wall > .lane-head[data-lane="error"] { color: var(--tone-error); }

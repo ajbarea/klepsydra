@@ -1139,15 +1139,15 @@ function render(snapshot) {
     syncNames();
     loops.prune(); // the loops of cards that left
     syncFullText();
-    liftRows(wall); // a card that changed kind keeps its row's height: no resize to catch it
     // Auto looks again when a card arrives or leaves, or any hero wakes or rests, not when
-    // one's text changes.
+    // one's text changes; that pass spaces the rows. Else the rows are spaced here: a card that
+    // changed kind changes its row's figures, and no resize comes to catch it.
     const heroes = [...wall.querySelectorAll(":scope > .card.has-loop:not(.tone-done, .dim)")].map((el) => el.dataset.key);
     const ids = `${visible.map((c) => c.id).join(" ")}|${heroes.join(" ")}`;
     if (ids !== lastIds) {
       lastIds = ids;
       showDensity();
-    }
+    } else liftRows(wall);
   };
   const was = [...wall.children].map((el) => el.dataset.key).filter((k) => !k.startsWith("lane:"));
   const next = lanes(visibleCards(), wallLayout()).filter((x) => !x.lane).map((c) => c.id);

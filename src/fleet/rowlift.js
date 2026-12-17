@@ -31,9 +31,10 @@ function riseOf(card) {
     if (!art.getClientRects().length) continue;
     let y = 0;
     let el = art;
-    for (; el && el !== card; el = el.offsetParent) y += el.offsetTop;
+    // offsetTop runs from its offset parent's padding edge: each parent's top border, the card's too, adds in.
+    for (; el && el !== card; el = el.offsetParent) y += el.offsetTop + (el.offsetParent?.clientTop ?? 0);
     if (el !== card) continue; // the card is not its offset parent: no figure of this card's frame
-    rise = Math.max(rise, -(y + card.clientTop));
+    rise = Math.max(rise, -y);
   }
   return rise;
 }

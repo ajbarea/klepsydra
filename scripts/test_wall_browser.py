@@ -1279,7 +1279,8 @@ ROW_GAPS = """() => {
   const rise = (row) => Math.round(Math.max(...row.map((c) => c.top - c.artTop)));
   // The least clear any of a row's figures keeps from a card above it.
   const clearOf = (row, above) => Math.round(Math.min(99, ...row.flatMap((c) => above.filter((u) => u.left < c.right && c.left < u.right).map((u) => c.artTop - u.bottom))));
-  return { gap, space6: parseFloat(getComputedStyle(wall).getPropertyValue('--space-6')),
+  const css = getComputedStyle(wall);
+  return { gap, space6: parseFloat(css.getPropertyValue('--space-6')), space5: parseFloat(css.getPropertyValue('--space-5')),
     rows: rows.slice(1).map((row, i) => {
       const above = rows[i], aboveEnd = Math.max(...above.map((c) => c.bottom));
       // A lane's name between this row and the one above: the lanes below judge that space.
@@ -1287,10 +1288,12 @@ ROW_GAPS = """() => {
       return { names: row.map((c) => c.name), slim: row.every((c) => c.slim), mixed: row.some((c) => c.slim) && !row.every((c) => c.slim), lane,
         level: row.every((c) => Math.abs(c.top - row[0].top) < 0.5), space: Math.round(row[0].top - aboveEnd), clear: clearOf(row, above), rise: rise(row) };
     }),
-    // Each lane's name: how far above its first row, that row's rise, and its figures' clear of every card above the name.
+    // Each lane's name: how far above its first row, that row's rise, its figures' clear of every card above the
+    // name, and the space between those cards and the name (null for the wall's first name).
     lanes: heads.map((h) => {
-      const row = rows.find((r) => Math.abs(r[0].top - h.firstTop) < 0.5);
-      return { lane: h.lane, stand: h.stand, dist: Math.round(h.firstTop - h.bottom), rise: rise(row), clear: clearOf(row, cards.filter((c) => c.bottom <= h.top + 0.5)) };
+      const row = rows.find((r) => Math.abs(r[0].top - h.firstTop) < 0.5), before = cards.filter((c) => c.bottom <= h.top + 0.5);
+      return { lane: h.lane, stand: h.stand, dist: Math.round(h.firstTop - h.bottom), line: +(h.bottom - h.top).toFixed(1), rise: rise(row), slim: row.every((c) => c.slim),
+        clear: clearOf(row, before), above: before.length ? Math.round(h.top - Math.max(...before.map((c) => c.bottom))) : null };
     }) };
 }"""
 
@@ -1301,7 +1304,9 @@ def row_gap_by_its_figures(wall):
     gap: a row of slim done cards under a row of standing figures sits under
     30 px below it, at 960 and 1920, while every figure stays 8 px clear of the
     cards above it and a row's cards keep level tops; in status lanes, a lane's
-    name keeps to its own first row the same way."""
+    name keeps to its own first row the same way, and leaves above it only
+    --space-5 past the row gap or what its own figures need: a lane of slim
+    cards sits as close to the lane above as any lane."""
     for width in (960, 1920):
         page = wall.open(width, 1000, 9, slim_row(width))
         pick(page, ".density label:has([value=comfortable])")
@@ -1321,10 +1326,13 @@ def row_gap_by_its_figures(wall):
         page.wait_for_timeout(SETTLE_MS)
         got = page.evaluate(ROW_GAPS)
         s6, lanes = got["space6"], got["lanes"]
-        ok = len(lanes) >= 2 and any(not h["stand"] for h in lanes)
+        ok = len(lanes) >= 2 and any(not h["stand"] for h in lanes) and any(h["slim"] and h["above"] is not None for h in lanes)
         for h in lanes:
             want = s6 if h["stand"] else max(s6, got["gap"], h["rise"] + 8)
             ok = ok and abs(h["dist"] - want) <= 1 and h["clear"] >= 7
+            # Above the name: --space-5 past the row gap, or as much as its figures rise past the name and 8 px.
+            room = max(got["gap"] + got["space5"], h["rise"] - h["dist"] - h["line"] + 8)
+            ok = ok and (h["above"] is None or abs(h["above"] - room) <= 1.5)
         ok = ok and all(r["level"] and r["clear"] >= 7 and (r["lane"] or r["space"] <= max(got["gap"], r["rise"] + 8) + 1) for r in got["rows"])
         wall.check(ok, f"each lane's name sits by its own first row, its figures clear of the lane above, at {width}", got)
         page.close()
