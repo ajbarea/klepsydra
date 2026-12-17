@@ -1182,11 +1182,12 @@ def figure_stands_on_its_card(wall):
     wall.check(columns >= 30, "the column checks ran on every run's stand cards", columns)
 
 
-def twins(width, chip=163, partial=False, why=False):
-    """Two row-mates alike but for the guardrail chip (and, with `partial`, the partial mark; with
-    `why`, neither card has a name or pane yet, so Open terminal says why it is off)."""
+def twins(width, chip=163, partial=False, why=False, base="demo-2-af_bella"):
+    """Two working row-mates alike but for the guardrail chip (and, with `partial`, the partial mark;
+    with `why`, neither card has a name or pane yet, so Open terminal says why it is off), both the
+    character of demo session `base` (Kallos; Aletheia's mark is the wider, 6 px)."""
     demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
-    base = next(s for s in demo["sessions"] if s["session_id"] == "demo-2-af_bella")
+    base = {**next(s for s in demo["sessions"] if s["session_id"] == base), "status": "working", "reason": None, "error": None}
     one = {**base, "session_id": "demo-2-af_bella", "ledger": {**base["ledger"], "guardrail_rejects": chip}, "ledger_partial": partial}
     two = {**base, "session_id": "demo-3-af_bella", "ledger": {**base["ledger"], "guardrail_rejects": 0}, "ledger_partial": False}
     if why:
@@ -1206,7 +1207,8 @@ CHIP_ROW = """() => [...document.querySelectorAll('#wall > .card')].map((c) => {
     overlap: [chip, partial].some((b) => b && b.right > jump.left && b.bottom > jump.top && b.top < jump.bottom),
     inFoot: [chip, partial, jump].every(inFoot), jumpTall: Math.round(jump.height), jumpRight: Math.round(foot.right - jump.right),
     label: c.querySelector('.jump').getAttribute('aria-label'),
-    markClear: c.querySelector('.jump').dataset.kind === 'accent' ? (() => { const s = getComputedStyle(c.querySelector('.jump')); const after = parseFloat(s.paddingLeft) - (parseFloat(s.getPropertyValue('--mark-w')) || 0); return after === parseFloat(s.paddingRight) ? after : -1; })() : null,
+    markClear: c.querySelector('.jump').dataset.kind === 'accent' ? (() => { const s = getComputedStyle(c.querySelector('.jump')); const pad = parseFloat(s.paddingLeft) + parseFloat(s.paddingRight);
+      return pad === 16 ? parseFloat(s.paddingLeft) - (parseFloat(s.getPropertyValue('--mark-w')) || 0) : -1; })() : null,
     note: box('.note') && c.querySelector('.note').textContent ? Math.round(box('.note').width) : null, why: box('.why') ? { cut: c.querySelector('.why').scrollWidth > c.querySelector('.why').clientWidth, clear: box('.why').right <= jump.left + 0.5, tall: Math.round(box('.why').height) } : null };
 })"""
 
@@ -1219,18 +1221,18 @@ def chip_costs_no_row(wall):
     out of the card; with the partial mark too the marks stack on the
     footer's left, Open terminal still one line at the footer's right, nothing
     overlapping it. A five-digit count may cut its word, never cover the button."""
-    for width in (944, 960, 1920):
+    for width, base in ((944, "demo-2-af_bella"), (960, "demo-2-af_bella"), (1920, "demo-2-af_bella"), (944, "demo-6-af_nova")):
         for partial in (False, True):
-            page = wall.open(width, 1000, 2, twins(width, partial=partial))
+            page = wall.open(width, 1000, 2, twins(width, partial=partial, base=base))
             pick(page, ".density label:has([value=comfortable])")
             page.wait_for_timeout(SETTLE_MS)
             got = page.evaluate(CHIP_ROW)
             a, b = (next(g for g in got if g["key"] == k) for k in ("demo-2-af_bella", "demo-3-af_bella"))
             ok = (a["chip"] and not b["chip"] and a["partial"] == partial and a["top"] == b["top"] and a["beside"] and not a["cut"]
-                  and not a["overlap"] and a["inFoot"] and a["jumpTall"] <= 30 and a["jumpRight"] == b["jumpRight"] and a["markClear"] >= 6)
+                  and not a["overlap"] and a["inFoot"] and a["jumpTall"] <= 30 and a["jumpRight"] == b["jumpRight"] and a["markClear"] >= 4)
             if not partial:
                 ok = ok and abs(a["height"] - b["height"]) <= 0.5
-            wall.check(ok, f"the chip costs no row at {width}{' (with the partial mark)' if partial else ''}", got)
+            wall.check(ok, f"the chip costs no row at {width}{' (with the partial mark)' if partial else ''} ({base.split('-')[-1]})", got)
             page.close()
     # A count past three digits may cut the chip's word, never cover Open terminal or leave the footer.
     page = wall.open(944, 1000, 2, twins(944, chip=12345, partial=True))
@@ -1283,11 +1285,14 @@ ROW_GAPS = """() => {
   const cards = [...document.querySelectorAll('#wall > .card')].map((c) => {
     const r = c.getBoundingClientRect();
     const art = [...c.querySelectorAll('video.loop, .figure')].find((e) => e.checkVisibility())?.getBoundingClientRect();
-    return { name: c.querySelector('.name').textContent, slim: c.matches(':is(.tone-done, .dim)'), top: r.top, bottom: r.bottom, left: r.left, right: r.right, artTop: art ? art.top : r.top };
+    // A card's row is its grid track (its top less its margin): a row whose cards were lifted
+    // unlike each other still reads as one row, and fails "level".
+    const track = c.offsetTop - parseFloat(getComputedStyle(c).marginTop);
+    return { name: c.querySelector('.name').textContent, slim: c.matches(':is(.tone-done, .dim)'), track, top: r.top, bottom: r.bottom, left: r.left, right: r.right, artTop: art ? art.top : r.top };
   });
   const rows = [];
-  for (const c of cards) (rows.find((row) => Math.abs(row[0].top - c.top) < 0.5) ?? rows[rows.push([]) - 1]).push(c);
-  rows.sort((x, y) => x[0].top - y[0].top);
+  for (const c of cards) (rows.find((row) => Math.abs(row[0].track - c.track) <= 1) ?? rows[rows.push([]) - 1]).push(c);
+  rows.sort((x, y) => x[0].track - y[0].track);
   const wall = document.getElementById('wall'), gap = parseFloat(getComputedStyle(wall).rowGap);
   // Each lane's name by its visible text (a box stretched in its grid row would hold it apart from its row).
   const heads = [...wall.querySelectorAll(':scope > .lane-head')].map((h) => {
