@@ -4,21 +4,24 @@
 - The ledger line (blocked chip, partial mark) rides `footer.actions`, left of Open terminal
   (wall.html); compact keeps its foot slot (display: contents). Comfortable footer: gap 6, buttons
   padding 8, chip padding 6, an empty note's gap collapsed: "163 blocked" + Open terminal fit a cast
-  card's 198 px column at 944; marks stack, a 5-digit chip cuts its word. Open terminal off: its
-  reason keeps one line (cut), and gives up its slot while a mark shows (name + title keep it).
+  card's 198 px column at 944 (about 2 px slack); marks stack, a 5-digit chip cuts its word.
+- The footer's left holds one thing: an off Open terminal's reason (one line, cut) gives way to the
+  marks; a note or Undo takes the slot from the marks while it speaks (as compact). A marked Open
+  terminal keeps an unmarked one's width (10/6 padding): label 6 px past a 4 px mark, 4 past 6 px.
 - #821's wrap under a cast figure removed: text keeps its column to the card's foot. align-self kept.
-- Per-row gap: rowlift.js measures each row's tallest figure rise and sets --row-lift (rise + 8 -
-  gap). Lane names: `laneSpacing` sets --lane-above and the first row's lift (name --space-6 over a
-  standing figure's card, else clear of that card's art; above it --space-5 past the gap or what the
-  row's figures need). No negative margin on a lane head (a negative margin box stretched the h2 in
-  its grid row; main has that too). liftRows runs in showDensity, else in render.
-- Tests: browser figure_stands_on_its_card, chip_costs_no_row, row_gap_by_its_figures (+ lanes,
-  lanes_fixture), rows_follow_a_change_of_kind; node fleet-rowlift, fleet-style #821/#877.
-  Mutants: scratch mutate877.py (20). Browser runs: pin `--with playwright==1.66.0` (cache has 1259).
-- Review: r1 (1 Should-fix lanes, nits) and r2 (2 Should-fix: stretched lane box, no stand-lane
-  case) fixed; r3 running.
-- Next: suite + mutants + shots, PR, review to clean, make pre-push, push, auto-merge, install,
-  live check 960/1920, needs-you line.
+- Per-row gap: rowlift.js sets --row-lift (row's tallest rise + 8 - gap). Lane names: `laneSpacing`
+  sets --lane-above and the first row's lift (name --space-6 over a standing figure's card, else
+  clear of that card's art; above it --space-5 past the gap or what the row's figures need). No
+  negative margin on a lane head (it stretched the h2 in its grid row; main has that too).
+  liftRows runs in showDensity, else in render.
+- Tests: browser figure_stands_on_its_card, chip_costs_no_row (+ Aletheia twin, note, off reason),
+  row_gap_by_its_figures (+ lanes, lanes_fixture), rows_follow_a_change_of_kind (no tick, reduced
+  motion, same-task measure, resizes); node fleet-rowlift, fleet-style. Mutants: scratch
+  mutate877.py, 20 browser + 1 node, all killed. Full wall suite: main's 13 known failures only.
+  Browser runs: pin `--with playwright==1.66.0` (cache has 1259).
+- Review: r1, r2 fixed; r3 clean; two verify passes on the later delta, last clean (nits taken).
+- Next: make pre-push, push, PR, auto-merge; after merge build + install, live check 960/1920,
+  shots README + needs-you line.
 
 ## Branch fix/close-flake-852 (#852): a stalled wait looks once more before it gives up
 - Cause: type_exactly typed `/exit ` and polled `while (( SECONDS < end ))`, reading the clock
