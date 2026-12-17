@@ -1134,3 +1134,25 @@ test("a card shows the browser chip only for a session holding the shared browse
     assert.equal(card({ session_id: "s2", browser: mark }, cast, now).browser, false, String(mark));
   }
 });
+
+test("#882: castPicks leaves an ended orchestrator without a portrait as a medallion", () => {
+  const cast = JSON.parse(readFileSync(new URL("./fleet/themes/kourai.json", import.meta.url), "utf8"));
+  const ended = session({
+    session_id: "ended-athena",
+    status: "ended",
+    voice: null,
+    ceded: "bf_emma",
+    orchestrator: false,
+    ended_orchestrator: true,
+  });
+  const live = session({
+    session_id: "live-athena",
+    status: "working",
+    voice: "bf_emma",
+    orchestrator: true,
+  });
+  const picked = castPicks([ended, live], cast);
+  assert.equal(picked[0].pick, undefined);
+  assert.match(identity(picked[0], cast).face, /^data:image\/svg\+xml/);
+  assert.equal(identity(picked[1], cast).name, "Athena");
+});

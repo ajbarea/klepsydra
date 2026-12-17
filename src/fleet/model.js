@@ -240,8 +240,9 @@ export function castPicks(sessions, cast) {
     let c = own(s) ?? kept;
     // The voice this card gave up to another (the crate's `ceded`): it still counts in this
     // card's place, so newer cards see what they saw before; the card's new face avoids it.
-    const gave = kept ? null : own({ voice: s.ceded });
-    if (!c) {
+    // An ended orchestrator without a face (because a live orchestrator wears it) keeps its medallion.
+    const gave = kept || s.ended_orchestrator ? null : own({ voice: s.ceded });
+    if (!c && !s.ended_orchestrator) {
       const free = chars.length > 1 && gave ? chars.filter((x) => x !== gave) : chars;
       const least = Math.min(...free.map((x) => shown.get(x)));
       const pool = free.filter((x) => shown.get(x) === least);

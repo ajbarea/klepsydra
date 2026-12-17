@@ -233,6 +233,7 @@ mod tests {
             engine: None,
             model: None,
             orchestrator: false,
+            ended_orchestrator: false,
             orchestrator_face: None,
             reply_at: None,
             marks: Default::default(),

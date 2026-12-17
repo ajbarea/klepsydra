@@ -125,11 +125,17 @@ impl Picks {
     /// Give each session in `sessions` without a cast voice its pick, making
     /// one where it has none; drop the picks of sessions gone from the wall
     /// and of those that have a cast voice again. The orchestrator wears its
-    /// face (`orchestrator_face`), and no one is ever given an orchestrator's.
+    /// face (`orchestrator_face`), an ended orchestrator keeps its own face
+    /// unless another session already wears it (else medallion, never a worker
+    /// pick), and no worker is ever given an orchestrator's face.
     /// Returns whether a pick changed (the caller saves).
     pub fn assign(&mut self, sessions: &mut [View]) -> bool {
         let before = self.held.clone();
-        let workers = || sessions.iter().filter(|v| !v.orchestrator);
+        let workers = || {
+            sessions
+                .iter()
+                .filter(|v| !v.orchestrator && !v.ended_orchestrator)
+        };
         let here: HashSet<String> = workers().map(key).collect();
         self.held.retain(|k, _| here.contains(k));
         for v in workers() {
@@ -137,10 +143,37 @@ impl Picks {
                 self.held.remove(&key(v));
             }
         }
+        let mut taken: HashSet<&'static str> = HashSet::new();
+        for v in sessions.iter() {
+            if v.orchestrator {
+                taken.insert(orchestrator_face(v));
+            } else if let Some(f) = cast(v.voice.as_deref()).filter(|f| ORCHESTRATORS.contains(f)) {
+                taken.insert(f);
+            }
+        }
+        let mut ended_picks: HashMap<String, &'static str> = HashMap::new();
+        let mut ended_need: Vec<&View> = sessions
+            .iter()
+            .filter(|v| v.ended_orchestrator && v.voice.as_deref() != Some(orchestrator_face(v)))
+            .collect();
+        ended_need.sort_by(|a, b| {
+            a.started_at
+                .unwrap_or(i64::MAX)
+                .cmp(&b.started_at.unwrap_or(i64::MAX))
+                .then_with(|| a.session_id.cmp(&b.session_id))
+        });
+        for v in ended_need {
+            let face = orchestrator_face(v);
+            if taken.insert(face) {
+                ended_picks.insert(v.session_id.clone(), face);
+            }
+        }
         let mut shown: HashMap<&str, usize> = CAST.iter().map(|c| (*c, 0)).collect();
         for v in sessions.iter() {
             let face = if v.orchestrator {
                 Some(orchestrator_face(v))
+            } else if v.ended_orchestrator {
+                cast(v.voice.as_deref()).or_else(|| ended_picks.get(&v.session_id).copied())
             } else {
                 cast(v.voice.as_deref()).or_else(|| self.held.get(&key(v)).map(String::as_str))
             };
@@ -183,6 +216,10 @@ impl Picks {
             v.pick = if v.orchestrator {
                 let face = orchestrator_face(v);
                 (v.voice.as_deref() != Some(face)).then(|| face.to_string())
+            } else if v.ended_orchestrator {
+                ended_picks
+                    .get(&v.session_id)
+                    .map(|face| (*face).to_string())
             } else {
                 self.held.get(&key(v)).cloned()
             };
@@ -241,6 +278,7 @@ mod tests {
             engine: None,
             model: None,
             orchestrator: false,
+            ended_orchestrator: false,
             orchestrator_face: None,
             reply_at: None,
             marks: Default::default(),
@@ -415,6 +453,33 @@ mod tests {
                 .all(|(id, f)| id == "a" || !ORCHESTRATORS.contains(&f.as_str())),
             "{got:?}"
         );
+    }
+
+    #[test]
+    fn ended_orchestrator_keeps_face_unless_taken_and_never_takes_a_worker_pick() {
+        let mut p = Picks::default();
+        let ended_athena = |id: &str, voice: Option<&str>| View {
+            ended_orchestrator: true,
+            orchestrator_face: Some(ATHENA.into()),
+            status: Status::Ended,
+            ..card(id, voice, 1)
+        };
+        let mut cards = vec![ended_athena("a", None), heph("h", Some(HEPH), 2)];
+        let got = picks_of(&mut p, &mut cards);
+        assert_eq!(got["a"], ATHENA);
+        assert!(p.held.is_empty(), "ended orchestrator never enters held");
+
+        // When a live Athena is present, ended Athena gets no pick (medallion).
+        let live_athena = View {
+            orchestrator: true,
+            orchestrator_face: Some(ATHENA.into()),
+            ..card("la", None, 3)
+        };
+        let mut cards = vec![ended_athena("a", None), live_athena];
+        let got = picks_of(&mut p, &mut cards);
+        assert_eq!(got["la"], ATHENA);
+        assert_eq!(got["a"], "");
+        assert!(p.held.is_empty());
     }
 
     #[test]

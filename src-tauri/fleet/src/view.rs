@@ -146,6 +146,12 @@ pub struct View {
     /// out when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub orchestrator: bool,
+    /// An ended orchestrator session (`f.orchestrator` and `status == Ended`):
+    /// keeps its orchestrator face unless a live session wears it, and never
+    /// counts as the live orchestrator or receives a worker pick. Left out when
+    /// false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ended_orchestrator: bool,
     /// The orchestrator's chosen face (crate::picks::orchestrator_face); the
     /// wall reads the result as `pick`, so it stays out of the JSON.
     #[serde(skip)]
@@ -374,6 +380,7 @@ pub fn view(entry: &Entry, now: i64) -> Option<View> {
         engine: f.engine.clone(),
         model: f.model.clone(),
         orchestrator: f.orchestrator,
+        ended_orchestrator: false,
         orchestrator_face: f.orchestrator_face.clone(),
         reply_at: None,
         browser: f.browser && f.ended.is_none(),
@@ -385,14 +392,15 @@ pub fn view(entry: &Entry, now: i64) -> Option<View> {
 }
 
 /// The orchestrator's faces are its alone: a worker holding
-/// Hephaestus's or Athena's voice gives it up, and the orchestrator gives up
-/// any voice but its own face's, so it wears that face by its pick
-/// (crate::picks) whatever voice keryx gave it. Runs before
-/// keep_faces_distinct, so a worker's claim on those voices never costs it.
+/// Hephaestus's or Athena's voice gives it up, and an orchestrator (live or
+/// ended) gives up any voice but its own face's, so it wears that face by its
+/// pick (crate::picks) whatever voice keryx gave it. Runs before
+/// keep_faces_distinct, so a worker's claim on those voices never costs it, and
+/// a live orchestrator takes precedence over an ended one sharing its face.
 fn reserve_heph(shown: &mut [(&SessionFile, View)]) {
     // Each face's orchestrator is the newest live session flagged so that wears
     // it, so an active one and its warm backup show side by side; an
-    // ended old one (after a /clear or a move) and any other are workers here.
+    // ended old one keeps its own face without counting as the live orchestrator.
     let mut newest: HashMap<&'static str, (i64, String)> = HashMap::new();
     for (f, v) in shown.iter() {
         if v.orchestrator && v.status != Status::Ended {
@@ -406,16 +414,20 @@ fn reserve_heph(shown: &mut [(&SessionFile, View)]) {
         }
     }
     for (_, v) in shown.iter_mut() {
-        v.orchestrator = v.orchestrator
+        let flagged = v.orchestrator;
+        v.orchestrator = flagged
             && v.status != Status::Ended
             && newest
                 .get(crate::picks::orchestrator_face(v))
                 .is_some_and(|(_, id)| *id == v.session_id);
+        v.ended_orchestrator = flagged && v.status == Status::Ended;
     }
     for (_, v) in shown.iter_mut() {
         let keep = match v.voice.as_deref() {
             None => true,
-            Some(voice) if v.orchestrator => voice == crate::picks::orchestrator_face(v),
+            Some(voice) if v.orchestrator || v.ended_orchestrator => {
+                voice == crate::picks::orchestrator_face(v)
+            }
             Some(voice) => !crate::picks::ORCHESTRATORS.contains(&voice),
         };
         if !keep {
@@ -446,10 +458,15 @@ fn keep_faces_distinct(shown: &mut [(&SessionFile, View)]) {
     };
     let mut keeper: HashMap<String, (bool, bool, i64, String)> = HashMap::new();
     for (f, v) in shown.iter() {
-        if let Some(voice) = &v.voice {
+        let claimed = if v.orchestrator {
+            Some(crate::picks::orchestrator_face(v).to_string())
+        } else {
+            v.voice.clone()
+        };
+        if let Some(voice) = claimed {
             let c = claim(f, v);
             keeper
-                .entry(voice.clone())
+                .entry(voice)
                 .and_modify(|k| {
                     if c < *k {
                         *k = c.clone();
@@ -460,7 +477,9 @@ fn keep_faces_distinct(shown: &mut [(&SessionFile, View)]) {
     }
     for (f, v) in shown.iter_mut() {
         let keeps = match &v.voice {
-            Some(voice) => keeper[voice].3 == f.session_id || (live(v) && held(f)),
+            Some(voice) => {
+                keeper.get(voice).is_some_and(|k| k.3 == f.session_id) || (live(v) && held(f))
+            }
             None => true,
         };
         if !keeps {
@@ -1477,13 +1496,31 @@ mod tests {
         old.file.orchestrator = true;
         let mut new = voiced("new", NOW - 30, "am_puck", "hold");
         new.file.orchestrator = true;
-        let s = snapshot(&[old, new], NOW);
+        let s = snapshot(&[old.clone(), new], NOW);
         let card = |id: &str| s.sessions.iter().find(|v| v.session_id == id).unwrap();
         assert!(
             card("new").orchestrator && !card("old").orchestrator,
-            "an ended Heph is not Heph"
+            "an ended Heph is not the live orchestrator"
         );
-        assert_eq!(voice_of(&s, "old"), None, "so it gives up Heph's voice");
+        assert_eq!(
+            voice_of(&s, "old"),
+            None,
+            "an ended Heph yields to a live Heph on the same face"
+        );
+        // Alongside a live Athena (another face), the ended Heph still is not the live
+        // orchestrator, yet keeps Heph's face.
+        let mut athena = voiced("athena", NOW - 30, crate::picks::ATHENA, "hold");
+        athena.file.orchestrator = true;
+        athena.file.orchestrator_face = Some(crate::picks::ATHENA.into());
+        let s = snapshot(&[old, athena], NOW);
+        assert!(
+            !s.sessions
+                .iter()
+                .find(|v| v.session_id == "old")
+                .unwrap()
+                .orchestrator
+        );
+        assert_eq!(voice_of(&s, "old"), Some(crate::picks::HEPH));
         // An ended one started later than the live one, and two live ones: the newest live.
         let mut late_end = gone("late", NOW - 10, crate::picks::HEPH, "hold", true);
         late_end.file.orchestrator = true;
@@ -1499,6 +1536,131 @@ mod tests {
             .map(|v| v.session_id.as_str())
             .collect();
         assert_eq!(heph, ["live2"]);
+    }
+
+    fn assign_snapshot(entries: &[Entry]) -> Snapshot {
+        let mut s = snapshot(entries, NOW);
+        crate::picks::Picks::default().assign(&mut s.sessions);
+        s
+    }
+
+    fn face_of(v: &View) -> Option<&str> {
+        v.voice.as_deref().or(v.pick.as_deref())
+    }
+
+    #[test]
+    fn ended_athena_and_live_heph_both_show_their_own_faces() {
+        let mut athena = gone("a", NOW - 900, crate::picks::ATHENA, "hold", true);
+        athena.file.orchestrator = true;
+        athena.file.orchestrator_face = Some(crate::picks::ATHENA.into());
+        let mut heph = voiced("h", NOW - 30, crate::picks::HEPH, "hold");
+        heph.file.orchestrator = true;
+        heph.file.orchestrator_face = Some(crate::picks::HEPH.into());
+        let s = assign_snapshot(&[athena, heph.clone()]);
+        let card = |id: &str| s.sessions.iter().find(|v| v.session_id == id).unwrap();
+        assert_eq!(card("a").ceded, None);
+        assert_eq!(card("a").pick, None);
+        assert_eq!(face_of(card("a")), Some(crate::picks::ATHENA));
+        assert_eq!(face_of(card("h")), Some(crate::picks::HEPH));
+        assert!(!card("a").orchestrator && card("a").ended_orchestrator);
+        assert!(card("h").orchestrator);
+
+        // Even when keryx was muted (no voice in file), ended Athena wears Athena via pick.
+        let mut muted_athena = gone("am", NOW - 900, crate::picks::ATHENA, "hold", true);
+        muted_athena.file.voice = None;
+        muted_athena.file.voice_from = None;
+        muted_athena.file.orchestrator = true;
+        muted_athena.file.orchestrator_face = Some(crate::picks::ATHENA.into());
+        let s = assign_snapshot(&[muted_athena, heph]);
+        let card = |id: &str| s.sessions.iter().find(|v| v.session_id == id).unwrap();
+        assert!(!card("am").orchestrator && card("am").ended_orchestrator);
+        assert_eq!(face_of(card("am")), Some(crate::picks::ATHENA));
+        assert_eq!(face_of(card("h")), Some(crate::picks::HEPH));
+    }
+
+    #[test]
+    fn ended_athena_with_live_athena_shows_medallion_and_no_worker_wears_athena() {
+        let mut ended = gone("old", NOW - 900, crate::picks::ATHENA, "hold", true);
+        ended.file.orchestrator = true;
+        ended.file.orchestrator_face = Some(crate::picks::ATHENA.into());
+        let mut live = voiced("live", NOW - 30, crate::picks::ATHENA, "hold");
+        live.file.orchestrator = true;
+        live.file.orchestrator_face = Some(crate::picks::ATHENA.into());
+        let mut workers: Vec<Entry> = (0..20)
+            .map(|i| {
+                let mut e = entry(&format!("w{i}"), State::Working, NOW - 10, NOW - 5);
+                e.file.voice = None;
+                e.file.started_at = Some(NOW - 500 + i);
+                e
+            })
+            .collect();
+        workers.push(ended.clone());
+        workers.push(live);
+        let s = assign_snapshot(&workers);
+        let card = |id: &str| s.sessions.iter().find(|v| v.session_id == id).unwrap();
+        assert!(card("live").orchestrator);
+        assert_eq!(face_of(card("live")), Some(crate::picks::ATHENA));
+        assert_eq!(card("old").voice, None);
+        assert_eq!(card("old").pick, None);
+        assert_eq!(face_of(card("old")), None, "ended Athena shows medallion");
+        assert!(!card("old").orchestrator && card("old").ended_orchestrator);
+        assert!(
+            s.sessions
+                .iter()
+                .filter(|v| v.session_id.starts_with('w'))
+                .all(|v| face_of(v) != Some(crate::picks::ATHENA)),
+            "no worker pick is Athena"
+        );
+
+        // Live Athena with another voice (ceded in reserve_heph -> wears Athena via pick)
+        // still takes precedence over ended Athena.
+        let mut live_puck = voiced("live_puck", NOW - 30, "am_puck", "hold");
+        live_puck.file.orchestrator = true;
+        live_puck.file.orchestrator_face = Some(crate::picks::ATHENA.into());
+        let s = assign_snapshot(&[ended, live_puck]);
+        let card = |id: &str| s.sessions.iter().find(|v| v.session_id == id).unwrap();
+        assert_eq!(face_of(card("live_puck")), Some(crate::picks::ATHENA));
+        assert_eq!(face_of(card("old")), None);
+    }
+
+    #[test]
+    fn ended_orchestrator_without_face_keeps_heph_unless_live_heph_exists() {
+        let mut old = gone("old", NOW - 900, crate::picks::HEPH, "hold", true);
+        old.file.orchestrator = true;
+        old.file.orchestrator_face = None;
+        let s = assign_snapshot(&[old.clone()]);
+        let card = |id: &str| s.sessions.iter().find(|v| v.session_id == id).unwrap();
+        assert_eq!(face_of(card("old")), Some(crate::picks::HEPH));
+        assert!(!card("old").orchestrator && card("old").ended_orchestrator);
+
+        let mut muted = gone("old_muted", NOW - 900, crate::picks::HEPH, "hold", true);
+        muted.file.voice = None;
+        muted.file.voice_from = None;
+        muted.file.orchestrator = true;
+        muted.file.orchestrator_face = None;
+        let s = assign_snapshot(&[muted.clone()]);
+        let card = |id: &str| s.sessions.iter().find(|v| v.session_id == id).unwrap();
+        assert_eq!(face_of(card("old_muted")), Some(crate::picks::HEPH));
+
+        let mut live_heph = voiced("live", NOW - 30, crate::picks::HEPH, "hold");
+        live_heph.file.orchestrator = true;
+        let s = assign_snapshot(&[old, live_heph.clone()]);
+        let card = |id: &str| s.sessions.iter().find(|v| v.session_id == id).unwrap();
+        assert_eq!(face_of(card("live")), Some(crate::picks::HEPH));
+        assert_eq!(
+            face_of(card("old")),
+            None,
+            "medallion when live Heph exists"
+        );
+
+        let s = assign_snapshot(&[muted, live_heph]);
+        let card = |id: &str| s.sessions.iter().find(|v| v.session_id == id).unwrap();
+        assert_eq!(face_of(card("live")), Some(crate::picks::HEPH));
+        assert_eq!(
+            face_of(card("old_muted")),
+            None,
+            "muted old orchestrator also shows medallion when live Heph exists"
+        );
     }
 
     #[test]
