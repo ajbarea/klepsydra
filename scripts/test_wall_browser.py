@@ -1205,7 +1205,9 @@ CHIP_ROW = """() => [...document.querySelectorAll('#wall > .card')].map((c) => {
     beside: chip ? chip.right <= jump.left && chip.bottom > jump.top && chip.top < jump.bottom : null,
     overlap: [chip, partial].some((b) => b && b.right > jump.left && b.bottom > jump.top && b.top < jump.bottom),
     inFoot: [chip, partial, jump].every(inFoot), jumpTall: Math.round(jump.height), jumpRight: Math.round(foot.right - jump.right),
-    label: c.querySelector('.jump').getAttribute('aria-label'), why: box('.why') ? { cut: c.querySelector('.why').scrollWidth > c.querySelector('.why').clientWidth, clear: box('.why').right <= jump.left + 0.5, tall: Math.round(box('.why').height) } : null };
+    label: c.querySelector('.jump').getAttribute('aria-label'),
+    markClear: c.querySelector('.jump').dataset.kind === 'accent' ? +(parseFloat(getComputedStyle(c.querySelector('.jump')).paddingLeft) - (parseFloat(getComputedStyle(c.querySelector('.jump')).getPropertyValue('--mark-w')) || 0)).toFixed(1) : null,
+    note: box('.note') && c.querySelector('.note').textContent ? Math.round(box('.note').width) : null, why: box('.why') ? { cut: c.querySelector('.why').scrollWidth > c.querySelector('.why').clientWidth, clear: box('.why').right <= jump.left + 0.5, tall: Math.round(box('.why').height) } : null };
 })"""
 
 
@@ -1225,7 +1227,7 @@ def chip_costs_no_row(wall):
             got = page.evaluate(CHIP_ROW)
             a, b = (next(g for g in got if g["key"] == k) for k in ("demo-2-af_bella", "demo-3-af_bella"))
             ok = (a["chip"] and not b["chip"] and a["partial"] == partial and a["top"] == b["top"] and a["beside"] and not a["cut"]
-                  and not a["overlap"] and a["inFoot"] and a["jumpTall"] <= 30 and a["jumpRight"] == b["jumpRight"])
+                  and not a["overlap"] and a["inFoot"] and a["jumpTall"] <= 30 and a["jumpRight"] == b["jumpRight"] and a["markClear"] >= 7.5)
             if not partial:
                 ok = ok and abs(a["height"] - b["height"]) <= 0.5
             wall.check(ok, f"the chip costs no row at {width}{' (with the partial mark)' if partial else ''}", got)
@@ -1237,14 +1239,20 @@ def chip_costs_no_row(wall):
     a = next(g for g in page.evaluate(CHIP_ROW) if g["key"] == "demo-2-af_bella")
     wall.check(a["chip"] and not a["overlap"] and a["inFoot"] and a["jumpTall"] <= 30, "a five-digit chip at 944 stays clear of Open terminal", a)
     page.close()
-    # A status note beside the marks (an action's answer): the note wraps, the marks keep their words.
+    # An action's answer (a note, for a few seconds) takes the footer's left from the marks while it
+    # speaks, with the room it has on main beside Open terminal; the marks come back after.
     page = wall.open(944, 1000, 2, twins(944, partial=True))
     pick(page, ".density label:has([value=comfortable])")
     page.wait_for_timeout(SETTLE_MS)
-    page.evaluate("document.querySelector('#wall > .card[data-key=\"demo-2-af_bella\"] .note').textContent = 'Interrupt sent: the session stops after its current tool call.'")
+    note = "document.querySelector('#wall > .card[data-key=\"demo-2-af_bella\"] .note').textContent = "
+    page.evaluate(note + "'Interrupt sent: the session stops after its current tool call.'")
     page.wait_for_timeout(SETTLE_MS)
     a = next(g for g in page.evaluate(CHIP_ROW) if g["key"] == "demo-2-af_bella")
-    wall.check(a["chip"] and a["partial"] and not a["cut"] and not a["overlap"] and a["inFoot"] and a["jumpTall"] <= 30, "a note beside the marks at 944 wraps; the chip keeps its word, Open terminal its line", a)
+    page.evaluate(note + "''")
+    page.wait_for_timeout(SETTLE_MS)
+    back = next(g for g in page.evaluate(CHIP_ROW) if g["key"] == "demo-2-af_bella")
+    ok = not a["chip"] and not a["partial"] and (a["note"] or 0) >= 80 and a["jumpTall"] <= 30 and a["inFoot"] and back["chip"] and back["partial"] and not back["cut"]
+    wall.check(ok, "at 944 a note takes the footer's left while it speaks, wide enough to read; the marks come back after", [a, back])
     page.close()
     # Open terminal off, with its reason. Beside the marks the reason gives up its slot (the button's
     # name keeps it): the chip keeps its word, Open terminal its line. Alone it keeps one line, clear
@@ -1311,17 +1319,15 @@ ROW_GAPS = """() => {
 
 
 def lanes_fixture():
-    """Ten cards in four lanes (layout D): Working opens on a session with no figure beside standing
-    row-mates, then slim done cards, then a standing figure first in Needs you and in Errors, each
-    lane after another."""
+    """Nine cast cards in four lanes (layout D): standing working cards, then slim done ones, then a
+    standing figure first in Needs you and in Errors, each lane after another. (A lane opened by a
+    card with no standing figure beside a standing row-mate: fleet-rowlift.test.js.)"""
     demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
-    plain = next(s for s in demo["sessions"] if not s["voice"])
     cast = [s for s in demo["sessions"] if s["voice"] and s["voice"] != "am_michael"][:9]
     states = ["working", "working", "working", "done", "done", "needs_you", "needs_you", "error", "done"]
     for s, state in zip(cast, states):
         s.update(status=state, reason="approve Bash" if state == "needs_you" else None)
-    plain.update(status="working", reason=None)
-    return json.dumps({**demo, "sessions": [plain, *cast], "speaking": None})
+    return json.dumps({**demo, "sessions": cast, "speaking": None})
 
 def row_gap_by_its_figures(wall):
     """#877 (AJ, 12-16): each comfortable row leaves above it what its own
@@ -1354,8 +1360,8 @@ def row_gap_by_its_figures(wall):
             got = page.evaluate(ROW_GAPS)
             s6, lanes = got["space6"], got["lanes"]
             ok = len(lanes) >= 2 and any(not h["stand"] for h in lanes) and any(h["slim"] and h["above"] is not None for h in lanes)
-            if fixture != slim_row(width):  # a standing lane after another; a name over a card with no figure
-                ok = ok and any(h["stand"] and h["above"] is not None for h in lanes) and any(h["firstRise"] == 0 and h["rise"] > 30 for h in lanes)
+            if fixture != slim_row(width):  # a standing lane after another
+                ok = ok and any(h["stand"] and h["above"] is not None for h in lanes)
             for h in lanes:
                 want = s6 if h["stand"] else max(s6, h["firstRise"] + 8)
                 ok = ok and abs(h["dist"] - want) <= 1 and h["clear"] >= 7 and abs(h["box"] - h["line"]) <= 1

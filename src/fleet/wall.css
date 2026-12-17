@@ -1090,14 +1090,17 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
    shrinks, wraps or is covered. */
 .wall:not([data-density="compact"]) .actions { gap: var(--space-2); }
 .wall:not([data-density="compact"]) .actions :is(.jump, .clear, .undo) { padding: 0 var(--space-3); } /* min-content: never shrinks */
-/* The words give way before the marks and the button: Open terminal's short reason keeps one line,
-   cut short of room (its title, and the button's name, keep it whole), and beside the marks, where
-   a cast card's column leaves it no room, it gives up its slot, as compact's one foot slot does; a
-   note wraps. */
+/* The footer's left holds one thing at a time, as compact's one foot slot does. Open terminal's
+   reason (off) keeps one line, cut short of room (its title, and the button's name, keep it whole),
+   and gives way to the marks, which stay. A note or the Undo window, an action's answer for a few
+   seconds, takes the slot from the marks while it speaks; it wraps beside the button as on main. */
 .wall:not([data-density="compact"]) .actions .why { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .wall:not([data-density="compact"]) .actions:has(.ledger-line:not([hidden]) :is(.chip, .partial):not([hidden])) .why { display: none; }
+.wall:not([data-density="compact"]) .actions:has(.note:not(:empty), .ending:not([hidden])) .ledger-line { display: none; }
 .wall:not([data-density="compact"]) .actions .note:empty { margin-left: calc(-1 * var(--space-2)); } /* a silent note (a live region, kept) costs no gap */
-.wall:not([data-density="compact"]) .actions .ledger-line { flex-wrap: wrap; flex-shrink: 0.01; gap: var(--space-1) var(--space-2); }
+/* A character's mark on Open terminal keeps the label 8 px clear of it. */
+.wall:not([data-density="compact"]) .actions .jump[data-kind="accent"] { padding-left: calc(var(--space-3) + var(--mark-w, 0px)); }
+.wall:not([data-density="compact"]) .actions .ledger-line { flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
 .wall:not([data-density="compact"]) .actions :is(.chip, .partial) { flex: 0 1 auto; min-width: 0; }
 .wall:not([data-density="compact"]) .actions .chip { padding: 2px var(--space-2); }
 .wall:not([data-density="compact"]) .actions :is(.chip .c-short, .partial) { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
