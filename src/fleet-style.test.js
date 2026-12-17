@@ -130,7 +130,7 @@ test("both densities keep Open terminal, Clear and the density choices at 24x24 
   assert.ok(px(rule(".actions .jump, .actions .clear, .actions .undo"), "min-height") >= 24, "comfortable Open terminal, Clear and Undo");
   // The needs fill and the accent marker are the base rules', untouched by compact.
   assert.doesNotMatch(buttons, /background|box-shadow|border/);
-  assert.doesNotMatch(css, /\[data-density="compact"\][^{]*\.jump\[data-kind/);
+  assert.doesNotMatch(css, /(?<!:not\()\[data-density="compact"\][^{]*\.jump\[data-kind/);
 });
 
 test("the wall's text meets 4.5:1 on live and quiet cards", () => {
@@ -530,20 +530,38 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   assert.match(css, /\n {2}\.card\.arriving video\.loop \{ transform-origin: 50% 100%; animation: figure-arrive/, "the loop arrives as a figure does, in the motion-allowed block");
 });
 
-test("#821: every comfortable card keeps its own height, and a cast card's text wraps its figure", () => {
+test("#821, #877: every comfortable card keeps its own height, and a cast card's text keeps its column", () => {
   assert.match(block('.wall:not([data-density="compact"]) > .card'), /align-self: start;/, "none stretched to a taller row-mate, at any width");
-  // A cast stand: not the tall hero, unless Full text runs his text past him. One nest holds every rule.
-  const cast = block('.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim):not(.wall[data-hero="tall"] .has-loop:not(.open-text))');
-  assert.doesNotMatch(cast.replace(/[^;{}]*\{[^}]*\}/g, ""), /:/, "every declaration nested: a browser without nesting drops them all");
-  assert.match(block("&", cast), /display: flow-root; padding-left: var\(--space-8\); padding-bottom: 0;/, "block flow, the float's width taking the text past the figure");
-  assert.match(block("& .actions", cast), /margin-bottom: var\(--space-5\);/, "the footer keeps the card's bottom padding");
-  const float = block("& .meta::before", cast);
-  for (const decl of ['content: "";', "float: left;", "width: calc(var(--text-from) - var(--space-8));", "height: calc(var(--stand-h) - var(--stand-over) - var(--band-h));"]) assert.ok(float.includes(decl), decl);
-  assert.match(block("& header", cast), /margin-left: calc\(-1 \* var\(--space-8\)\);/, "the band still spans the card");
-  assert.match(block("& > :not(header, .flare, .meta), & .meta > *", cast), /margin-top: var\(--card-rows\);/, "the flex gap as a margin, on every row");
-  assert.doesNotMatch(cast, /clear:/, "the footer wraps as any row: beside the figure when it starts above the foot");
-  assert.match(block("&.open-text .reply-line .play", cast), /display: inline-grid;/, "Full text: the play button in the reply's first line, never a float past it");
-  assert.match(block("&.open-text .said .reply-line > p.reply", cast), /display: inline;/);
+  // #877 undid #821's wrap: no float under the figure, every row in the column past it.
+  assert.doesNotMatch(WALL_CSS, /\.meta::before|float:|display: flow-root/, "no row wraps under the figure's feet");
+  const card = block('.wall:not([data-density="compact"]) > .card.has-stand:not(.tone-done, .dim)');
+  assert.match(card, /padding-left: var\(--text-from\);/, "one left edge for every row, the footer's too");
+});
+
+test("#877: the blocked chip rides the footer, left of Open terminal, and costs no row", () => {
+  const html = read("./wall.html");
+  const footer = html.slice(html.indexOf('<footer class="actions">'), html.indexOf("</footer>"));
+  assert.ok(footer.includes('<p class="ledger-line" hidden>'), "the exception marks sit in the footer");
+  assert.ok(footer.indexOf('class="ledger-line"') < footer.indexOf('class="jump"'), "before Open terminal: left of it, and first in reading order");
+  assert.equal(html.match(/class="ledger-line"/g).length, 1);
+  const comfy = '.wall:not([data-density="compact"]) .actions';
+  assert.match(block(`${comfy} .ledger-line`), /flex-wrap: wrap;/, "short of room the marks stack on the left");
+  assert.match(block(`${comfy}:has(.note:not(:empty), .ending:not([hidden])) .ledger-line`), /display: none;/, "a note or Undo takes the slot while it speaks");
+  assert.match(block(`${comfy} :is(.chip, .partial)`), /min-width: 0;/, "a mark too wide cuts its word, never covers the button");
+  assert.match(block(`${comfy} :is(.chip .c-short, .partial)`), /text-overflow: ellipsis;/);
+  assert.match(block(`${comfy} .why`), /text-overflow: ellipsis;/, "Open terminal's reason keeps one line");
+});
+
+test("#877: each comfortable row leaves the room its own figures take, a standing figure's until measured", () => {
+  const wallRule = block('.wall:not([data-density="compact"])');
+  assert.match(wallRule, /row-gap: var\(--card-gap\);/, "the least any row leaves");
+  const rooms = read("./fleet/rooms.css");
+  assert.match(block('.wall:not([data-density="compact"]) > .lane-head', rooms), /margin: var\(--lane-above, calc\(var\(--space-5\) \+ var\(--fig-over\) - var\(--card-gap\)\)\) 0 0;/, "a lane's name its measured room above, none below");
+  assert.match(block('.wall:not([data-density="compact"]) > .lane-head:first-child', rooms), /margin-top: var\(--lane-above, calc\(var\(--fig-over\) - var\(--card-gap\)\)\);/, "the wall's first name under the wall's padding");
+  assert.doesNotMatch(rooms, /lane-head[^{]*\{[^}]*margin-bottom/, "no negative margin stretches the name's box in its grid row");
+  assert.equal(block('.wall:not([data-density="compact"]) > :not(.card)'), "", "no fixed standing figure's room above every name");
+  assert.match(block('.wall:not([data-density="compact"]) > .card'), /margin-top: var\(--row-lift, calc\(var\(--fig-over\) - var\(--card-gap\)\)\);/, "a card its row's measured lift");
+  assert.match(read("./fleet/wall.js"), /wall\.dataset\.density = shown;\n {2}bar\.dataset\.density = shown;\n {2}liftRows\(wall\);/, "measured after every density pass");
 });
 
 test("#817: the light comes from behind every figure's middle, and is down to --under-text before the text", () => {
