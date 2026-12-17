@@ -1099,7 +1099,8 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 .wall:not([data-density="compact"]) .actions:has(.note:not(:empty), .ending:not([hidden])) .ledger-line { display: none; }
 .wall:not([data-density="compact"]) .actions .note:empty { margin-left: calc(-1 * var(--space-2)); } /* a silent note (a live region, kept) costs no gap */
 /* A character's mark on Open terminal: the button keeps an unmarked one's width (the 944 column has
-   no more), its left padding 4 px wider, so the label sits 6 px past a 4 px mark (4 past a 6 px). */
+   no more), its left padding 4 px wider than its right, so the label sits 6 px past a 4 px mark
+   (4 past a 6 px). */
 .wall:not([data-density="compact"]) .actions .jump[data-kind="accent"] { padding: 0 var(--space-2) 0 calc(2 * var(--space-3) - var(--space-2)); }
 .wall:not([data-density="compact"]) .actions .ledger-line { flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
 .wall:not([data-density="compact"]) .actions :is(.chip, .partial) { flex: 0 1 auto; min-width: 0; }

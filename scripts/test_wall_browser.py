@@ -1208,7 +1208,8 @@ CHIP_ROW = """() => [...document.querySelectorAll('#wall > .card')].map((c) => {
     inFoot: [chip, partial, jump].every(inFoot), jumpTall: Math.round(jump.height), jumpRight: Math.round(foot.right - jump.right),
     label: c.querySelector('.jump').getAttribute('aria-label'),
     markClear: c.querySelector('.jump').dataset.kind === 'accent' ? (() => { const s = getComputedStyle(c.querySelector('.jump')); const pad = parseFloat(s.paddingLeft) + parseFloat(s.paddingRight);
-      return pad === 16 ? parseFloat(s.paddingLeft) - (parseFloat(s.getPropertyValue('--mark-w')) || 0) : -1; })() : null,
+      const plain = 2 * parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--space-3')); // an unmarked button's padding
+      return pad === plain ? parseFloat(s.paddingLeft) - (parseFloat(s.getPropertyValue('--mark-w')) || 0) : -1; })() : null,
     note: box('.note') && c.querySelector('.note').textContent ? Math.round(box('.note').width) : null, why: box('.why') ? { cut: c.querySelector('.why').scrollWidth > c.querySelector('.why').clientWidth, clear: box('.why').right <= jump.left + 0.5, tall: Math.round(box('.why').height) } : null };
 })"""
 
