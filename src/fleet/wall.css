@@ -434,7 +434,7 @@ button:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px
    figures rise past its top and 8 px clear (#877): a row of slim busts sits closer than a row of
    standing figures. Grid has one row gap for every row, so wall.js (rowlift.js) measures each row
    and sets the rest as --row-lift on its cards; until it has, every row leaves a standing figure's
-   room. A lane's name is spaced by the same lift (rooms.css). */
+   room. A lane's name sits over its own first row (rowlift.js laneSpacing, rooms.css). */
 .wall:not([data-density="compact"]) { row-gap: var(--card-gap); padding-top: var(--card-gap); }
 
 /* Focused only when a portrait's card has gone (wall.js); the wall itself is no control. */

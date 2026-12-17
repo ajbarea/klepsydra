@@ -94,7 +94,7 @@ export function liftRows(grid) {
     const first = head.nextElementSibling;
     if (index.has(head) || !index.has(first)) continue;
     const at = rowOf[index.get(first)];
-    const lane = laneSpacing({ stand: first.matches(STAND), firstRise: read[index.get(first)].rise, rowRise: rows[at].rise, line: head.offsetHeight, first: head === kids[0] }, sizes);
+    const lane = laneSpacing({ stand: first.matches(STAND), firstRise: read[index.get(first)].rise, rowRise: rows[at].rise, line: head.getBoundingClientRect().height, first: head === kids[0] }, sizes);
     lifts[at] = lane.lift;
     above.set(head, `${lane.above}px`);
   }
