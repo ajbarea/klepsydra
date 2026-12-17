@@ -33,6 +33,8 @@
 # (a warning when missing or stale, a FAIL when a session could change it).
 # Briefs whose shared rules are out of date, and a second folder not logged in,
 # are warnings.
+# Open sessions stuck in "done" with no `ended` past FLEET_DONE_STALE_S (7200 s)
+# are warnings with id, pane, launch_dir and age in hours.
 # With `--json FILE` (the fleet-doctor timer) it also writes the checks to FILE
 # for the wall, and logs a check only when its status changed since FILE's run.
 # `--prune` instead removes finished agents' rows from panes.tsv, with a
@@ -590,6 +592,47 @@ elif [[ -n $unread ]]; then
 else
   report ok "done reports" "no finished agent's report waits, undelivered or unread"
 fi
+# Open sessions stuck in "done" (no ended record) past FLEET_DONE_STALE_S (7200 s):
+# the orchestrator reads their report and closes them (#883).
+done_sessions_check() {
+  local stale_s=${FLEET_DONE_STALE_S:-7200} dnow=${FLEET_NOW:-$now}
+  [[ $stale_s =~ ^[0-9]{1,15}$ ]] || stale_s=7200
+  stale_s=$((10#$stale_s))
+  [[ $dnow =~ ^[0-9]{1,15}$ ]] || dnow=$now
+  dnow=$((10#$dnow))
+  local f at pane dir age tenths hrs item list="" count=0 i
+  local -a info=()
+  while IFS=$'\t' read -r f at pane dir; do
+    [[ $at =~ ^[0-9]{1,15}$ ]] || continue
+    at=$((10#$at))
+    (( dnow - at > stale_s )) || continue
+    age=$((dnow - at))
+    tenths=$((age * 10 / 3600))
+    if (( tenths >= 10 && tenths % 10 == 0 )); then
+      hrs="$((tenths / 10)) h"
+    else
+      hrs="$((tenths / 10)).$((tenths % 10)) h"
+    fi
+    info=()
+    [[ $pane == - ]] || info+=("pane $pane")
+    [[ $dir == - ]] || info+=("$dir")
+    info+=("$hrs")
+    item="${f:0:8} (${info[0]}"
+    for ((i = 1; i < ${#info[@]}; i++)); do item+=", ${info[$i]}"; done
+    item+=")"
+    list+="$item; "
+    count=$((count + 1))
+  done < <(fleet_rows "$KLEPSYDRA_DIR/fleet" \
+    'select(.state == "done" and .ended == null and (.state_at | type) == "number") | [(.state_at | floor), ((.tmux | objects | .pane | strings | gsub("[\t\r\n]"; " ") | select(length > 0)) // "-"), ((.launch_dir | strings | gsub("[\t\r\n]"; " ") | select(length > 0)) // "-")]')
+  local thresh="${stale_s} s"
+  (( stale_s >= 3600 && stale_s % 3600 == 0 )) && thresh="$((stale_s / 3600)) h"
+  if [[ -n $list ]]; then
+    report warn "done sessions" "open and done over $thresh: ${list%; } (read report and fleet close)" count="$count" max_s="$stale_s"
+  else
+    report ok "done sessions" "no open session done over $thresh" max_s="$stale_s"
+  fi
+}
+done_sessions_check
 mapfile -t briefs < <(awk -F'\t' 'NF >= 3 { print $3 }' "$REGISTRY" 2>/dev/null)
 if (( ! ${#briefs[@]} )); then
   report ok "briefs" "no registered agents"
