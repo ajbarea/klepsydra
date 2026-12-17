@@ -1235,11 +1235,12 @@ def chip_costs_no_row(wall):
 
 
 def slim_row(width):
-    """Four standing working cards, then four slim done ones: rows of each at 1920 (four columns) and 960 (two)."""
+    """Five standing working cards, then four slim done ones: at 1920 (four columns) and 960 (two)
+    a row of stands, a row with both, and a row of slim cards under one with a stand."""
     demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
-    cast = [s for s in demo["sessions"] if s["voice"] and s["voice"] != "am_michael"][:8]
+    cast = [s for s in demo["sessions"] if s["voice"] and s["voice"] != "am_michael"][:9]
     for i, s in enumerate(cast):
-        s.update(status="working" if i < 4 else "done", reason=None)
+        s.update(status="working" if i < 5 else "done", reason=None)
     return json.dumps({**demo, "sessions": cast, "speaking": None})
 
 
@@ -1258,7 +1259,7 @@ ROW_GAPS = """() => {
     // The space above this row, and the least clear any of its figures keeps from a card above it.
     const space = Math.round(row[0].top - Math.max(...above.map((c) => c.bottom)));
     const clear = Math.min(99, ...row.flatMap((c) => above.filter((u) => u.left < c.right && c.left < u.right).map((u) => c.artTop - u.bottom)));
-    return { names: row.map((c) => c.name), slim: row.every((c) => c.slim), level: row.every((c) => Math.abs(c.top - row[0].top) < 0.5), space, clear: Math.round(clear),
+    return { names: row.map((c) => c.name), slim: row.every((c) => c.slim), mixed: row.some((c) => c.slim) && !row.every((c) => c.slim), level: row.every((c) => Math.abs(c.top - row[0].top) < 0.5), space, clear: Math.round(clear),
       rise: Math.round(Math.max(...row.map((c) => c.top - c.artTop))) };
   }) };
 }"""
@@ -1271,12 +1272,13 @@ def row_gap_by_its_figures(wall):
     30 px below it, at 960 and 1920, while every figure stays 8 px clear of the
     cards above it and a row's cards keep level tops."""
     for width in (960, 1920):
-        page = wall.open(width, 1000, 8, slim_row(width))
+        page = wall.open(width, 1000, 9, slim_row(width))
         pick(page, ".density label:has([value=comfortable])")
         page.wait_for_timeout(SETTLE_MS)
         got = page.evaluate(ROW_GAPS)
         slim = [r for r in got["rows"] if r["slim"]]
-        ok = bool(slim) and all(r["space"] < 30 for r in slim)
+        mixed = [r for r in got["rows"] if r["mixed"]]  # level tops there need one lift per row, not per card
+        ok = bool(slim) and bool(mixed) and all(r["space"] < 30 for r in slim)
         ok = ok and all(r["level"] and r["clear"] >= 7 and r["space"] <= max(got["gap"], r["rise"] + 8) + 1 for r in got["rows"])
         wall.check(ok, f"each row's gap follows its own figures at {width}", got)
         page.close()

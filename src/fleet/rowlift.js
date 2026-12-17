@@ -38,20 +38,32 @@ function riseOf(card) {
   return rise;
 }
 
+const put = (el, prop, value) => {
+  if (value === null) el.style.removeProperty(prop);
+  else if (el.style.getPropertyValue(prop) !== value) el.style.setProperty(prop, value);
+};
+
 /**
- * Sets --row-lift on every card of a comfortable `grid` (cleared on a compact one). Reads every
- * card before writing any, and writes only a lift that changed, so the wall lays out once.
+ * Sets --row-lift on every card of a comfortable `grid`, and --next-lift on each other child (a
+ * lane's name) as the lift of the row after it (rooms.css spaces the name by it); clears both on a
+ * compact one. A grid not laid out (hidden) keeps what it has. Reads every card before writing
+ * any, and writes only a value that changed, so the wall lays out once.
  */
 export function liftRows(grid) {
-  const cards = [...grid.children].filter((el) => el.classList.contains("card"));
+  const kids = [...grid.children];
+  const cards = kids.filter((el) => el.classList.contains("card"));
   if (grid.dataset.density === "compact") {
-    for (const card of cards) card.style.removeProperty("--row-lift");
+    for (const el of kids) put(el, el.classList.contains("card") ? "--row-lift" : "--next-lift", null);
     return;
   }
+  if (!grid.getClientRects().length) return;
   const gap = parseFloat(getComputedStyle(grid).rowGap) || 0;
   const read = cards.map((card) => ({ track: card.offsetTop - (parseFloat(getComputedStyle(card).marginTop) || 0), rise: riseOf(card) }));
-  rowLifts(read, gap).forEach((lift, i) => {
-    const want = `${lift}px`;
-    if (cards[i].style.getPropertyValue("--row-lift") !== want) cards[i].style.setProperty("--row-lift", want);
-  });
+  const lifts = new Map(rowLifts(read, gap).map((lift, i) => [cards[i], `${lift}px`]));
+  let next = null; // the lift of the nearest card after: one pass, back to front
+  for (let i = kids.length - 1; i >= 0; i--) {
+    const lift = lifts.get(kids[i]);
+    if (lift) put(kids[i], "--row-lift", (next = lift));
+    else put(kids[i], "--next-lift", next);
+  }
 }

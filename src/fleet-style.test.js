@@ -541,9 +541,10 @@ test("#877: the blocked chip rides the footer, left of Open terminal, and costs 
   assert.ok(footer.indexOf('class="ledger-line"') < footer.indexOf('class="jump"'), "before Open terminal: left of it, and first in reading order");
   assert.equal(html.match(/class="ledger-line"/g).length, 1);
   const comfy = '.wall:not([data-density="compact"]) .actions';
-  assert.match(block(`${comfy} .ledger-line`), /flex-wrap: wrap;/, "short of room the marks stack on the left");
-  assert.match(block(`${comfy} .chip`), /min-width: 0;/, "a chip too wide cuts its word, never covers the button");
-  assert.match(block(`${comfy} .chip .c-short`), /text-overflow: ellipsis;/);
+  assert.match(block(`${comfy} .ledger-line`), /flex-wrap: wrap; flex-shrink: 0\.01;/, "short of room the marks stack on the left, and give way last");
+  assert.match(block(`${comfy} :is(.chip, .partial)`), /min-width: 0;/, "a mark too wide cuts its word, never covers the button");
+  assert.match(block(`${comfy} :is(.chip .c-short, .partial)`), /text-overflow: ellipsis;/);
+  assert.match(block(`${comfy} .why`), /text-overflow: ellipsis;/, "Open terminal's reason gives way before the marks");
 });
 
 test("#877: each comfortable row leaves the room its own figures take, a standing figure's until measured", () => {

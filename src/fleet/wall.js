@@ -816,6 +816,7 @@ function paint(el, c) {
   jump.setAttribute("aria-label", c.jumpLabel);
   jump.title = c.jump.why ?? "";
   show(el.querySelector(".why"), c.jump.why);
+  el.querySelector(".why").title = c.jump.why ?? ""; // whole where a crowded footer cuts it
   setOff(jump, !c.jump.enabled);
   // Fill for needs-you, a left marker for a character, neither when off (wall.css).
   jump.dataset.kind = c.jumpKind;
@@ -1138,6 +1139,7 @@ function render(snapshot) {
     syncNames();
     loops.prune(); // the loops of cards that left
     syncFullText();
+    liftRows(wall); // a card that changed kind keeps its row's height: no resize to catch it
     // Auto looks again when a card arrives or leaves, or any hero wakes or rests, not when
     // one's text changes.
     const heroes = [...wall.querySelectorAll(":scope > .card.has-loop:not(.tone-done, .dim)")].map((el) => el.dataset.key);

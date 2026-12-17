@@ -434,7 +434,7 @@ button:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px
    figures rise past its top and 8 px clear (#877): a row of slim busts sits closer than a row of
    standing figures. Grid has one row gap for every row, so wall.js (rowlift.js) measures each row
    and sets the rest as --row-lift on its cards; until it has, every row leaves a standing figure's
-   room. A lane's name keeps that room above it, closer to its own cards than to the lane before. */
+   room. The wall's first lane name keeps that room above it (rooms.css spaces the others). */
 .wall:not([data-density="compact"]) { row-gap: var(--card-gap); padding-top: var(--card-gap); }
 .wall:not([data-density="compact"]) > :not(.card) { margin-top: calc(var(--fig-over) - var(--card-gap)); }
 
@@ -1090,11 +1090,15 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
    chip still too wide cuts its word (its title and name keep it whole); Open terminal never
    shrinks, wraps or is covered. */
 .wall:not([data-density="compact"]) .actions { gap: var(--space-2); }
-.wall:not([data-density="compact"]) .actions .jump { padding: 0 var(--space-3); } /* min-content: never shrinks */
+.wall:not([data-density="compact"]) .actions :is(.jump, .clear, .undo) { padding: 0 var(--space-3); } /* min-content: never shrinks */
+/* Crowded (a reason or a note beside the marks), the words give way first: Open terminal's short
+   reason to an ellipsis (its title, and the button's, keep it whole), a note by wrapping. */
+.wall:not([data-density="compact"]) .actions .why { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .wall:not([data-density="compact"]) .actions .note:empty { margin-left: calc(-1 * var(--space-2)); } /* a silent note (a live region, kept) costs no gap */
-.wall:not([data-density="compact"]) .actions .ledger-line { flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
-.wall:not([data-density="compact"]) .actions .chip { flex: 0 1 auto; min-width: 0; padding: 2px var(--space-2); }
-.wall:not([data-density="compact"]) .actions .chip .c-short { display: block; overflow: hidden; text-overflow: ellipsis; }
+.wall:not([data-density="compact"]) .actions .ledger-line { flex-wrap: wrap; flex-shrink: 0.01; gap: var(--space-1) var(--space-2); }
+.wall:not([data-density="compact"]) .actions :is(.chip, .partial) { flex: 0 1 auto; min-width: 0; }
+.wall:not([data-density="compact"]) .actions .chip { padding: 2px var(--space-2); }
+.wall:not([data-density="compact"]) .actions :is(.chip .c-short, .partial) { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* 28 px tall, over the 24x24 minimum (WCAG 2.2, 2.5.8); compact sets its own. */
 .actions .jump, .actions .clear, .actions .undo { min-height: 28px; padding: 0 var(--space-5); }
 .actions .note { color: var(--text-dim); font-size: 12.5px; margin-right: auto; overflow-wrap: anywhere; }
