@@ -1206,7 +1206,7 @@ CHIP_ROW = """() => [...document.querySelectorAll('#wall > .card')].map((c) => {
     overlap: [chip, partial].some((b) => b && b.right > jump.left && b.bottom > jump.top && b.top < jump.bottom),
     inFoot: [chip, partial, jump].every(inFoot), jumpTall: Math.round(jump.height), jumpRight: Math.round(foot.right - jump.right),
     label: c.querySelector('.jump').getAttribute('aria-label'),
-    markClear: c.querySelector('.jump').dataset.kind === 'accent' ? +(parseFloat(getComputedStyle(c.querySelector('.jump')).paddingLeft) - (parseFloat(getComputedStyle(c.querySelector('.jump')).getPropertyValue('--mark-w')) || 0)).toFixed(1) : null,
+    markClear: c.querySelector('.jump').dataset.kind === 'accent' ? (() => { const s = getComputedStyle(c.querySelector('.jump')); const after = parseFloat(s.paddingLeft) - (parseFloat(s.getPropertyValue('--mark-w')) || 0); return after === parseFloat(s.paddingRight) ? after : -1; })() : null,
     note: box('.note') && c.querySelector('.note').textContent ? Math.round(box('.note').width) : null, why: box('.why') ? { cut: c.querySelector('.why').scrollWidth > c.querySelector('.why').clientWidth, clear: box('.why').right <= jump.left + 0.5, tall: Math.round(box('.why').height) } : null };
 })"""
 
@@ -1227,7 +1227,7 @@ def chip_costs_no_row(wall):
             got = page.evaluate(CHIP_ROW)
             a, b = (next(g for g in got if g["key"] == k) for k in ("demo-2-af_bella", "demo-3-af_bella"))
             ok = (a["chip"] and not b["chip"] and a["partial"] == partial and a["top"] == b["top"] and a["beside"] and not a["cut"]
-                  and not a["overlap"] and a["inFoot"] and a["jumpTall"] <= 30 and a["jumpRight"] == b["jumpRight"] and a["markClear"] >= 7.5)
+                  and not a["overlap"] and a["inFoot"] and a["jumpTall"] <= 30 and a["jumpRight"] == b["jumpRight"] and a["markClear"] >= 6)
             if not partial:
                 ok = ok and abs(a["height"] - b["height"]) <= 0.5
             wall.check(ok, f"the chip costs no row at {width}{' (with the partial mark)' if partial else ''}", got)

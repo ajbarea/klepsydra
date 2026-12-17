@@ -1098,8 +1098,9 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 .wall:not([data-density="compact"]) .actions:has(.ledger-line:not([hidden]) :is(.chip, .partial):not([hidden])) .why { display: none; }
 .wall:not([data-density="compact"]) .actions:has(.note:not(:empty), .ending:not([hidden])) .ledger-line { display: none; }
 .wall:not([data-density="compact"]) .actions .note:empty { margin-left: calc(-1 * var(--space-2)); } /* a silent note (a live region, kept) costs no gap */
-/* A character's mark on Open terminal keeps the label 8 px clear of it. */
-.wall:not([data-density="compact"]) .actions .jump[data-kind="accent"] { padding-left: calc(var(--space-3) + var(--mark-w, 0px)); }
+/* A character's mark on Open terminal: the label centred between the mark and the button's edge,
+   6 px each side, in the same width as an unmarked button (the 944 column has no more). */
+.wall:not([data-density="compact"]) .actions .jump[data-kind="accent"] { padding: 0 var(--space-2) 0 calc(var(--space-2) + var(--mark-w, 0px)); }
 .wall:not([data-density="compact"]) .actions .ledger-line { flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
 .wall:not([data-density="compact"]) .actions :is(.chip, .partial) { flex: 0 1 auto; min-width: 0; }
 .wall:not([data-density="compact"]) .actions .chip { padding: 2px var(--space-2); }
