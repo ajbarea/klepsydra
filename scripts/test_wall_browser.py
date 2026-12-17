@@ -1334,7 +1334,8 @@ def row_gap_by_its_figures(wall):
 def rows_follow_a_change_of_kind(wall):
     """#877: a card that turns from working to done (or back) changes its row's
     figures with no resize; the next snapshot re-spaces the rows, so a row that
-    gains a standing figure leaves it room and a row that loses one closes up."""
+    gains a standing figure leaves it room and a row that loses one closes up.
+    A resize regroups the rows with no snapshot, and re-spaces them too."""
     demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
     ids = [s["session_id"] for s in demo["sessions"] if s["voice"] and s["voice"] != "am_michael"][:9]
     page = open_app(wall, 960, 1000, keep=lambda s: s["session_id"] in ids)
@@ -1354,6 +1355,13 @@ def rows_follow_a_change_of_kind(wall):
         if working == 5:
             ok = ok and any(r["slim"] and r["space"] < 30 for r in got["rows"])
         wall.check(ok, f"rows re-spaced after a snapshot with {working} of 9 working", got)
+    # A resize regroups the rows with no snapshot: each new row still leaves its own figures' room.
+    for width in (1920, 1280, 960):
+        page.set_viewport_size({"width": width, "height": 1000})
+        page.wait_for_timeout(SETTLE_MS)
+        got = page.evaluate(ROW_GAPS)
+        ok = all(r["level"] and r["clear"] >= 7 and r["space"] <= max(got["gap"], r["rise"] + 8) + 1 for r in got["rows"])
+        wall.check(ok, f"rows re-spaced after a resize to {width}", got)
     page.close()
 
 HERO_CHANGES = """() => { const w = document.getElementById('wall'); window.__heroes = [];

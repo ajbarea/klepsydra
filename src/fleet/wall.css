@@ -1096,7 +1096,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
    a cast card's column leaves it no room, it gives up its slot, as compact's one foot slot does; a
    note wraps. */
 .wall:not([data-density="compact"]) .actions .why { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.wall:not([data-density="compact"]) .actions:has(.ledger-line:not([hidden])) .why { display: none; }
+.wall:not([data-density="compact"]) .actions:has(.ledger-line:not([hidden]) :is(.chip, .partial):not([hidden])) .why { display: none; }
 .wall:not([data-density="compact"]) .actions .note:empty { margin-left: calc(-1 * var(--space-2)); } /* a silent note (a live region, kept) costs no gap */
 .wall:not([data-density="compact"]) .actions .ledger-line { flex-wrap: wrap; flex-shrink: 0.01; gap: var(--space-1) var(--space-2); }
 .wall:not([data-density="compact"]) .actions :is(.chip, .partial) { flex: 0 1 auto; min-width: 0; }
