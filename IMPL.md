@@ -1,20 +1,24 @@
 # IMPL: klepsydra main
 
-## In flight 12-16: #877 the blocked chip in the footer; one column; rows spaced by their figures (branch fix/blocked-chip-footer-877)
-- The ledger line (blocked chip, partial mark) moved into `footer.actions`, left of Open terminal
-  (wall.html); compact keeps its foot slot (display: contents). Comfortable footer: gap 6, Open
-  terminal padding 8, chip padding 6, an empty note's gap collapsed, so "163 blocked" + Open
-  terminal fit a cast card's 198 px column at 944; marks stack, a 5-digit chip cuts its word.
-- #821's wrap under a cast figure removed (the nested float rule): text keeps its column to the
-  card's foot. align-self: start kept.
-- Athena's add: per-row gap. Grid has one row-gap, so rowlift.js measures each row's tallest
-  figure rise (layout boxes, no arrival scale) and sets --row-lift on its cards (row max + 8 -
-  card-gap); wall.css falls back to a standing figure's room. Called in showDensity and the Auto
-  probe. Lane heads keep fig-over above them.
-- Tests: browser figure_stands_on_its_card (column), chip_costs_no_row, row_gap_by_its_figures;
-  node fleet-rowlift + fleet-style #821/#877. Mutants: scratch mutate877.py (11).
-- Next: full wall suite, mutation run, shots to fleet-briefing, PR, Opus review, pre-push, merge,
-  install, live check 960/1920, needs-you line.
+## In flight 12-17: #877 the blocked chip in the footer; one column; rows spaced by their figures (branch fix/blocked-chip-footer-877)
+- The ledger line (blocked chip, partial mark) rides `footer.actions`, left of Open terminal
+  (wall.html); compact keeps its foot slot (display: contents). Comfortable footer: gap 6, buttons
+  padding 8, chip padding 6, an empty note's gap collapsed: "163 blocked" + Open terminal fit a cast
+  card's 198 px column at 944; marks stack, a 5-digit chip cuts its word. Open terminal off: its
+  reason keeps one line (cut), and gives up its slot while a mark shows (name + title keep it).
+- #821's wrap under a cast figure removed: text keeps its column to the card's foot. align-self kept.
+- Per-row gap: rowlift.js measures each row's tallest figure rise and sets --row-lift (rise + 8 -
+  gap). Lane names: `laneSpacing` sets --lane-above and the first row's lift (name --space-6 over a
+  standing figure's card, else clear of that card's art; above it --space-5 past the gap or what the
+  row's figures need). No negative margin on a lane head (a negative margin box stretched the h2 in
+  its grid row; main has that too). liftRows runs in showDensity, else in render.
+- Tests: browser figure_stands_on_its_card, chip_costs_no_row, row_gap_by_its_figures (+ lanes,
+  lanes_fixture), rows_follow_a_change_of_kind; node fleet-rowlift, fleet-style #821/#877.
+  Mutants: scratch mutate877.py (20). Browser runs: pin `--with playwright==1.66.0` (cache has 1259).
+- Review: r1 (1 Should-fix lanes, nits) and r2 (2 Should-fix: stretched lane box, no stand-lane
+  case) fixed; r3 running.
+- Next: suite + mutants + shots, PR, review to clean, make pre-push, push, auto-merge, install,
+  live check 960/1920, needs-you line.
 
 ## Branch fix/close-flake-852 (#852): a stalled wait looks once more before it gives up
 - Cause: type_exactly typed `/exit ` and polled `while (( SECONDS < end ))`, reading the clock
