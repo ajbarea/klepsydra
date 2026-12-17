@@ -1,5 +1,26 @@
 # IMPL: klepsydra main
 
+## In flight 12-16: #821 no empty band under a figure (branch fix-821-wall-gap)
+- Comfortable cards keep their own height (align-self: start). A cast stand card (not the tall
+  hero, unless Full text) is block flow in one CSS nest: a float (.meta::before) as tall as the
+  figure's foot holds the text column; rows that start past it take the card's width. The footer
+  is a row like the rest (no clear): beside the figure when the text is short, so the card ends at
+  the foot (its bottom padding moved to the footer's margin). Full text: plain lines, the play
+  button inline. Cover-crop and scaling the art were rejected (skill-context ## design).
+- Test: test_wall_browser.py figure_stands_on_its_card (944/960/1280/1920, 8 asking, the
+  16-card demo's short texts, Full text opened by its button); fleet-style #821 reads the nest.
+  Mutants: 9 of 9 killed. Phone suite = main (101/5). long_folder_fits red on main (#669).
+- Review r1 (12-10) fixed. r2 (12-16): code-review medium 7 + Opus reader 2 (Blocking: clear:left
+  grew short-text cards 33-47 px): fixed; hero-closed-text strip left by design (hero unchanged).
+- r3: code-review medium 9 (fixed: rows margined by place, not name; Full text margins after a
+  hidden row; test reads wall.css once and finds rows by place) + Opus reader clean (Nit fixed:
+  every declaration nested, so a browser without nesting keeps the column). Float top/bottom
+  probed = band edge / figure foot on 26 cards.
+- 12-16 resume: rebased on ff6e8522; case 62/0 (main's wall.css: 19/43, AJ's split cards red).
+  Fixture BEFORE/AFTER: fleet-briefing shots/2026-12-16/klepsydra-821-*. Next:
+  PR, merge, build + install, live 960/1920 shots. Verify pass 12-16 clean (3 Nits left:
+  long Full-text prompt beside a figure untested; .actions margin copies --card-pad by hand).
+
 ## Branch fix/close-flake-852 (#852): a stalled wait looks once more before it gives up
 - Cause: type_exactly typed `/exit ` and polled `while (( SECONDS < end ))`, reading the clock
   after the last look; a ~5 s stall past an early look ended the wait with no final look, so

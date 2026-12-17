@@ -189,9 +189,10 @@ def grows(wall):
     need = comfortable_height(wall, width, cards)
     page = wall.open(width, need + 20, cards)
     before = page.evaluate(STATE)
-    # A button's note is the one text a comfortable card does not clamp.
+    # A button's note is the one text a comfortable card does not clamp; long enough to pass
+    # the fold when the footer takes the card's width under a figure (#821).
     page.evaluate(
-        "() => { document.querySelector('.card .note').textContent = 'A long note. '.repeat(40); }"
+        "() => { document.querySelector('.card .note').textContent = 'A long note. '.repeat(120); }"
     )
     page.wait_for_timeout(SETTLE_MS)
     after = page.evaluate(STATE)
@@ -1094,6 +1095,117 @@ def hero_takes_the_room(wall):
         wall.check(got["hero"] == hero and got["density"] == "comfortable" and got["h"] == tall and got["nameClear"] and got["scroll"] <= 0
                    and (hero == "short" or (got["mates"] > 0 and got["stretched"] == 0)),
                    f"{cards} {'asking ' if body else ''}cards at 1920x{height}: the hero stands {hero} ({tall} px), the wall comfortable with no scroll, the name past his art", got)
+        page.close()
+
+
+def split_fixture(heph="working"):
+    """AJ's split-screen wall (#821): Aletheia stopped on a rate limit with 14 calls
+    blocked, Hephaestus `heph` (working, or done as a slim card) and Elpis done."""
+    demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    by = {s["voice"]: dict(s) for s in demo["sessions"]}
+    aletheia, hephaestus, elpis = by["af_nova"], by["am_michael"], by["af_alloy"]
+    aletheia.update(status="error", reason="rate limit", name="Phylax gh target guard PR 304",
+                    error="You've hit your 5-hour limit · resets 4am (America/New_York)",
+                    reply={"text": "Round 25 (/code-review medium) found two Should-fix items in the guard.", "at": demo["at"] - 200},
+                    ledger={**aletheia["ledger"], "guardrail_rejects": 14})
+    hephaestus.update(status=heph, reason=None, name="Heph orchestrator handoff",
+                      reply={"text": "klepsydra's main branch CI went red, but it looks like a test that flakes under load.", "at": demo["at"] - 150})
+    elpis.update(name="Qwen3-14B KV-cache smoke and Llama port", ledger={**elpis["ledger"], "guardrail_rejects": 2},
+                 reply={"text": "The Qwen3-14B full run is still going and should finish around 4am.", "at": demo["at"] - 100})
+    return json.dumps({**demo, "sessions": [aletheia, hephaestus, elpis]})
+
+
+# Per comfortable card: the gap between its last text and its footer, the flex gap it should be,
+# what is left below its footer past its padding, and whether its min-height (the figure) sets
+# its height. For a cast stand (#821): its text rows
+# beside the figure and those below its foot, where each starts, and the space left between the
+# figure (or the rows beside it) and the first row below it.
+UNDER_FIGURES = """() => [...document.querySelectorAll('#wall > .card')].map((c) => {
+  const r = c.getBoundingClientRect(), cs = getComputedStyle(c), foot = c.querySelector('.actions').getBoundingClientRect();
+  // Every row of the card's flow but the footer, by where it sits, not by name: a new row is counted too.
+  const rowEls = [...c.querySelectorAll(':scope > :not(header, .flare, .meta, .actions), :scope > .meta > *')]
+    .filter((e) => e.getClientRects().length && getComputedStyle(e).position === 'static' && getComputedStyle(e).display !== 'inline');
+  const text = rowEls.map((e) => e.getBoundingClientRect());
+  // Each step down from one row to the next is the row gap (4 px less onto .also and .crew-line).
+  const steps = rowEls.slice(1).map((e, i) => Math.round(e.getBoundingClientRect().top - text[i].bottom) + (e.matches('.also, .crew-line') ? 4 : 0));
+  const art = [...c.querySelectorAll('video.loop, .figure')].find((e) => getComputedStyle(e).display !== 'none')?.getBoundingClientRect()
+    ?? { left: r.left, right: r.left, top: r.top, bottom: r.top, width: 0 };
+  const stand = c.matches('.has-stand:not(.tone-done, .dim)'), hero = stand && c.matches('.wall[data-hero="tall"] .has-loop:not(.open-text)');
+  const got = { name: c.querySelector('header .name').textContent.trim(), stand, hero,
+    gap: Math.round(foot.top - Math.max(...text.map((t) => t.bottom))), rows: parseFloat(cs.rowGap || '0') || parseFloat(getComputedStyle(c.querySelector('.actions')).marginTop),
+    byFigure: r.height <= parseFloat(cs.minHeight) + 1, under: Math.round(r.bottom - art.bottom),
+    tail: Math.round(r.bottom - foot.bottom - parseFloat(getComputedStyle(c.querySelector('.actions')).marginBottom) - parseFloat(cs.paddingBottom) - parseFloat(cs.borderBottomWidth)),
+    band: Math.round(c.querySelector('header').getBoundingClientRect().left - r.left - c.clientLeft), steps };
+  // The play button stays in its reply's row, never hanging into the row below.
+  const play = c.querySelector('.said .play'), line = c.querySelector('.reply-line');
+  got.playOver = play.getClientRects().length ? Math.round(play.getBoundingClientRect().bottom - line.getBoundingClientRect().bottom) : 0;
+  if (!stand || hero) return got;
+  // With Full text the exchange is plain text, so its box spans the float: count its lines (and
+  // the prompt's quote box) instead.
+  const lines = [];
+  if (c.matches('.open-text')) for (const p of c.querySelectorAll('.said :is(p.reply, p.error)')) {
+    const walk = document.createTreeWalker(p, NodeFilter.SHOW_TEXT); const range = document.createRange();
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) { range.selectNodeContents(n); lines.push(...[...range.getClientRects()].filter((q) => q.width > 0)); }
+  }
+  const quote = [...c.querySelectorAll('.said p.prompt')].filter((e) => e.getClientRects().length).map((e) => e.getBoundingClientRect());
+  const rowsOf = lines.length ? [...text.filter((t, i) => !rowEls[i].matches('.said')), ...quote, ...lines] : text;
+  // The footer is a row as any other: beside the figure when it starts above the foot.
+  const footBeside = foot.top < art.bottom - 1;
+  // A line whose glyphs start within half their height past the foot sat in a line box begun beside it.
+  const besides = (t) => t.top < art.bottom - 1 || (t.left >= art.right && t.top < art.bottom + t.height / 2);
+  const beside = rowsOf.filter(besides), below = rowsOf.filter((t) => !besides(t));
+  const under = footBeside ? below : [...below, foot];
+  return { ...got, artRight: Math.round(art.right - r.left), footFrom: Math.round(foot.left - r.left), footBeside,
+    besideFrom: beside.map((t) => Math.round(t.left - r.left)), belowFrom: below.map((t) => Math.round(t.left - r.left)),
+    lines: lines.length, empty: under.length ? Math.round(Math.min(...under.map((t) => t.top)) - Math.max(art.bottom, ...beside.map((t) => t.bottom))) : 0,
+    footGap: Math.round(foot.top - Math.max(...text.map((t) => t.bottom))) }; // row boxes: a glyph box ends above its line box
+})"""
+
+
+def figure_stands_on_its_card(wall):
+    """#821 (AJ, 12-10): no card on the comfortable wall runs empty below its
+    content. In AJ's split screen (944 and 960 px) and at 1280 and 1920, every
+    card is as tall as its own content, none stretched to a taller row-mate (a
+    slim done card beside a stand stays slim), unless its figure sets its
+    height and fills it. A cast figure's card text wraps it: the rows beside it
+    start past it, every row below its foot takes the card's width, and only a
+    row's gap separates the figure (or the rows beside it) from the first row
+    below, and the last row from the footer. The footer is such a row: beside
+    the figure when it starts above the foot (a short text: the card is the
+    figure's height), across the card when it starts below. A row that starts
+    beside the figure keeps its column to its end (a clamped box, which a float
+    cannot wrap), so the strip under the foot is never deeper than that one
+    row. On every card the band spans the card and each row sits a row's gap
+    under the last. Eight cards all asking (the tallest) and the 16-card demo
+    (its short texts) hold the same. With Full text open the reply is plain
+    text, its lines wrapping the figure one by one, the tall hero's too."""
+    runs = [(w, 1000, 3, split_fixture(), False) for w in (944, 960, 1280, 1920)]
+    runs += [(1920, 1000, 3, split_fixture("done"), False), (1920, 1000, 8, busy(8), False)]
+    # The demo's short-text cast cards (Aletheia with no reply, Hesychia, Chronos): text ends above the foot.
+    runs += [(w, 1000, 16, None, False) for w in (960, 1920)]
+    runs += [(960, 1000, 3, split_fixture(), True), (1920, 1080, 4, None, True)]
+    for width, height, cards, body, full in runs:
+        if full:  # every stand with a long reply, its Full text opened as a user does
+            demo = json.loads(body or (ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+            for s in demo["sessions"]:  # at 960 Hephaestus's is one line, his play button as tall as it
+                short = width < 1000 and s["voice"] == "am_michael"
+                s["reply"] = {"text": "Short." if short else "A reply long enough to run well past the figure. " * 12, "at": demo["at"] - 60}
+            body = json.dumps(demo)
+        page = wall.open(width, height, cards, body)
+        pick(page, ".density label:has([value=comfortable])")
+        if full:
+            page.evaluate("() => { for (const c of document.querySelectorAll('#wall > .card.has-stand:not(.tone-done, .dim)')) c.querySelector('.unfold').click(); }")
+        page.wait_for_timeout(SETTLE_MS)
+        for got in page.evaluate(UNDER_FIGURES):
+            rows = got["band"] == 0 and all(abs(x - got["rows"]) <= 1 for x in got["steps"])
+            rows = rows and got["playOver"] <= 0
+            ok = rows and got["tail"] <= 1 and (0 <= got["gap"] <= got["rows"] + 1 or (got["byFigure"] and got["under"] <= 4))
+            wrapped = got["stand"] and not got["hero"]
+            if wrapped:  # a row's gap from its text to its footer, and from the figure to the rows below it
+                ok = (rows and (got["tail"] <= 1 or got["byFigure"]) and all(x >= got["artRight"] for x in got["besideFrom"])
+                      and all(x < got["artRight"] for x in got["belowFrom"]) and (got["footFrom"] >= got["artRight"]) == got["footBeside"]
+                      and 0 <= got["empty"] <= got["rows"] + 1 and 0 <= got["footGap"] <= got["rows"] + 1 and (got["lines"] > 0 or not full))
+            wall.check(ok, f"{got['name']} at {width}x{height} ({cards} cards{', Full text' if full else ''}): as tall as its content{', its text wrapping the figure' if wrapped else ''}", got)
         page.close()
 
 
@@ -6629,6 +6741,7 @@ def main() -> int:
             hero_arrives_scaled,
             portrait_outlives_card,
             hero_takes_the_room,
+            figure_stands_on_its_card,
             band_clear,
             comfortable_fits,
             arrival_once,
