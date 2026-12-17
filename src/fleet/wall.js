@@ -1140,8 +1140,9 @@ function render(snapshot) {
     loops.prune(); // the loops of cards that left
     syncFullText();
     // Auto looks again when a card arrives or leaves, or any hero wakes or rests, not when
-    // one's text changes; that pass spaces the rows. Else the rows are spaced here: a card that
-    // changed kind changes its row's figures, and no resize comes to catch it.
+    // one's text changes; that pass spaces the rows. Else the rows are spaced here, so a card that
+    // changed kind (its row's figures with it) is spaced in this frame, not one late from the
+    // wall's ResizeObserver.
     const heroes = [...wall.querySelectorAll(":scope > .card.has-loop:not(.tone-done, .dim)")].map((el) => el.dataset.key);
     const ids = `${visible.map((c) => c.id).join(" ")}|${heroes.join(" ")}`;
     if (ids !== lastIds) {

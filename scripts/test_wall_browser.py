@@ -1272,9 +1272,12 @@ ROW_GAPS = """() => {
   for (const c of cards) (rows.find((row) => Math.abs(row[0].top - c.top) < 0.5) ?? rows[rows.push([]) - 1]).push(c);
   rows.sort((x, y) => x[0].top - y[0].top);
   const wall = document.getElementById('wall'), gap = parseFloat(getComputedStyle(wall).rowGap);
+  // Each lane's name by its visible text (a box stretched in its grid row would hold it apart from its row).
   const heads = [...wall.querySelectorAll(':scope > .lane-head')].map((h) => {
-    const r = h.getBoundingClientRect(), first = h.nextElementSibling;
-    return { top: r.top, bottom: r.bottom, lane: h.dataset.lane, firstTop: first.getBoundingClientRect().top, stand: first.matches('.has-stand:not(.tone-done, .dim)') };
+    const r = h.getBoundingClientRect(), text = h.querySelector('.lane-name').getBoundingClientRect(), first = h.nextElementSibling;
+    const art = [...first.querySelectorAll('video.loop, .figure')].find((e) => e.checkVisibility())?.getBoundingClientRect();
+    const ft = first.getBoundingClientRect().top;
+    return { top: text.top, bottom: text.bottom, box: r.height, lane: h.dataset.lane, firstTop: ft, firstRise: art ? Math.max(0, ft - art.top) : 0, stand: first.matches('.has-stand:not(.tone-done, .dim)') };
   });
   const rise = (row) => Math.round(Math.max(...row.map((c) => c.top - c.artTop)));
   // The least clear any of a row's figures keeps from a card above it.
@@ -1292,11 +1295,22 @@ ROW_GAPS = """() => {
     // name, and the space between those cards and the name (null for the wall's first name).
     lanes: heads.map((h) => {
       const row = rows.find((r) => Math.abs(r[0].top - h.firstTop) < 0.5), before = cards.filter((c) => c.bottom <= h.top + 0.5);
-      return { lane: h.lane, stand: h.stand, dist: Math.round(h.firstTop - h.bottom), line: +(h.bottom - h.top).toFixed(1), rise: rise(row), slim: row.every((c) => c.slim),
-        clear: clearOf(row, before), above: before.length ? Math.round(h.top - Math.max(...before.map((c) => c.bottom))) : null };
+      return { lane: h.lane, stand: h.stand, dist: Math.round(h.firstTop - h.bottom), line: +(h.bottom - h.top).toFixed(1), box: +h.box.toFixed(1), firstRise: Math.round(h.firstRise), rise: rise(row),
+        slim: row.every((c) => c.slim), clear: clearOf(row, before), above: before.length ? Math.round(h.top - Math.max(...before.map((c) => c.bottom))) : null };
     }) };
 }"""
 
+
+
+def lanes_fixture():
+    """Nine cast cards in four lanes (layout D): standing working cards, then slim done ones, then a
+    standing figure first in Needs you and in Errors, each lane after another."""
+    demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    cast = [s for s in demo["sessions"] if s["voice"] and s["voice"] != "am_michael"][:9]
+    states = ["working", "working", "working", "done", "done", "needs_you", "needs_you", "error", "done"]
+    for s, state in zip(cast, states):
+        s.update(status=state, reason="approve Bash" if state == "needs_you" else None)
+    return json.dumps({**demo, "sessions": cast, "speaking": None})
 
 def row_gap_by_its_figures(wall):
     """#877 (AJ, 12-16): each comfortable row leaves above it what its own
@@ -1318,25 +1332,27 @@ def row_gap_by_its_figures(wall):
         ok = ok and all(r["level"] and r["clear"] >= 7 and r["space"] <= max(got["gap"], r["rise"] + 8) + 1 for r in got["rows"])
         wall.check(ok, f"each row's gap follows its own figures at {width}", got)
         page.close()
-        # In status lanes: a lane's name sits --space-6 above a first card whose figure stands
-        # beside it, else as far as that row's own room (its busts 8 px under the name); every
-        # lane's figures clear the cards above its name, and rows within a lane keep their own gap.
-        page = wall.open(width, 1000, 9, slim_row(width), query="&layout=D")
-        pick(page, ".density label:has([value=comfortable])")
-        page.wait_for_timeout(SETTLE_MS)
-        got = page.evaluate(ROW_GAPS)
-        s6, lanes = got["space6"], got["lanes"]
-        ok = len(lanes) >= 2 and any(not h["stand"] for h in lanes) and any(h["slim"] and h["above"] is not None for h in lanes)
-        for h in lanes:
-            want = s6 if h["stand"] else max(s6, got["gap"], h["rise"] + 8)
-            ok = ok and abs(h["dist"] - want) <= 1 and h["clear"] >= 7
-            # Above the name: --space-5 past the row gap, or as much as its figures rise past the name and 8 px.
-            room = max(got["gap"] + got["space5"], h["rise"] - h["dist"] - h["line"] + 8)
-            ok = ok and (h["above"] is None or abs(h["above"] - room) <= 1.5)
-        ok = ok and all(r["level"] and r["clear"] >= 7 and (r["lane"] or r["space"] <= max(got["gap"], r["rise"] + 8) + 1) for r in got["rows"])
-        wall.check(ok, f"each lane's name sits by its own first row, its figures clear of the lane above, at {width}", got)
-        page.close()
-
+        # In status lanes: a lane's name sits --space-6 over a first card whose figure stands beside
+        # it, else clear of that card's art; above it, --space-5 past the row gap or what its row's
+        # figures rise past it and 8 px. So each name sits nearer its own lane than the lane above,
+        # its box no taller than its text. Working, done; then working, done, needs you, error.
+        for fixture in (slim_row(width), lanes_fixture()):
+            page = wall.open(width, 1400, 9, fixture, query="&layout=D")
+            pick(page, ".density label:has([value=comfortable])")
+            page.wait_for_timeout(SETTLE_MS)
+            got = page.evaluate(ROW_GAPS)
+            s6, lanes = got["space6"], got["lanes"]
+            ok = len(lanes) >= 2 and any(not h["stand"] for h in lanes) and any(h["slim"] and h["above"] is not None for h in lanes)
+            if fixture != slim_row(width):
+                ok = ok and any(h["stand"] and h["above"] is not None for h in lanes)
+            for h in lanes:
+                want = s6 if h["stand"] else max(s6, h["firstRise"] + 8)
+                ok = ok and abs(h["dist"] - want) <= 1 and h["clear"] >= 7 and abs(h["box"] - h["line"]) <= 1
+                room = max(got["gap"] + got["space5"], h["rise"] - h["dist"] - h["line"] + 8)
+                ok = ok and (h["above"] is None or (abs(h["above"] - room) <= 1.5 and h["dist"] < h["above"]))
+            ok = ok and all(r["level"] and r["clear"] >= 7 and (r["lane"] or r["space"] <= max(got["gap"], r["rise"] + 8) + 1) for r in got["rows"])
+            wall.check(ok, f"each lane's name sits by its own first row, its figures clear of the lane above, at {width} ({len(lanes)} lanes)", got)
+            page.close()
 
 
 def rows_follow_a_change_of_kind(wall):

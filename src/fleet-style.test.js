@@ -551,9 +551,9 @@ test("#877: each comfortable row leaves the room its own figures take, a standin
   const wallRule = block('.wall:not([data-density="compact"])');
   assert.match(wallRule, /row-gap: var\(--card-gap\);/, "the least any row leaves");
   const rooms = read("./fleet/rooms.css");
-  const stand = '.wall:not([data-density="compact"]) > .lane-head:has(+ .card.has-stand:not(.tone-done, .dim))';
-  assert.match(block(stand, rooms), /margin-top: max\(var\(--space-5\), calc\(var\(--next-lift, [^;]+\) - var\(--space-6\) - 1lh\)\);/, "a lane's name leaves what its standing figures rise past it");
-  assert.match(block('.wall:not([data-density="compact"]) > .lane-head:first-child', rooms), /margin-top: 0;/, "the wall's first name only the wall's padding");
+  assert.match(block('.wall:not([data-density="compact"]) > .lane-head', rooms), /margin: var\(--lane-above, calc\(var\(--space-5\) \+ var\(--fig-over\) - var\(--card-gap\)\)\) 0 0;/, "a lane's name its measured room above, none below");
+  assert.match(block('.wall:not([data-density="compact"]) > .lane-head:first-child', rooms), /margin-top: var\(--lane-above, calc\(var\(--fig-over\) - var\(--card-gap\)\)\);/, "the wall's first name under the wall's padding");
+  assert.doesNotMatch(rooms, /lane-head[^{]*\{[^}]*margin-bottom/, "no negative margin stretches the name's box in its grid row");
   assert.equal(block('.wall:not([data-density="compact"]) > :not(.card)'), "", "no fixed standing figure's room above every name");
   assert.match(block('.wall:not([data-density="compact"]) > .card'), /margin-top: var\(--row-lift, calc\(var\(--fig-over\) - var\(--card-gap\)\)\);/, "a card its row's measured lift");
   assert.match(read("./fleet/wall.js"), /wall\.dataset\.density = shown;\n {2}bar\.dataset\.density = shown;\n {2}liftRows\(wall\);/, "measured after every density pass");
