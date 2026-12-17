@@ -2254,6 +2254,103 @@ check "#492 review 2: a truncated session file warns in doctor, named" \
   "$(doctor | grep '^warn session files')" "warn session files: corrupt or truncated: $trunc_id.json"
 rm -f "$KLEPSYDRA_DIR/fleet/$trunc_id.json"
 check "#492 review 2: clean session files pass" "$(doctor | grep -c '^ok   session files')" "1"
+# #883: doctor warns on open sessions stuck in "done" (no ended) past FLEET_DONE_STALE_S.
+sd="$work/sd883"
+mkdir -p "$sd/fleet" "$sd/accounts/a" "$sd/accounts/b"
+sd_doc() {
+  local rc
+  doc_prefs
+  FLEET_HEAVY_LOCK="$work/heavy.lock" FLEET_PS="$work/bin/ps" FLEET_SYSTEMCTL="$work/bin/systemctl" \
+    FLEET_CURL="${FLEET_CURL:-$work/bin/curl}" FLEET_TAILSCALE="${FLEET_TAILSCALE:-$work/bin/tailscale}" \
+    FLEET_TASKLIST="${FLEET_TASKLIST:-$work/bin/tasklist}" DOC_ACTIVE="$work/active" DOC_FLEET="$work/fleet.json" \
+    FLEET_RETRY_S=0 FLEET_PROC="$work/dproc" FLEET_BOOT_ID="$work/dboot" FLEET_UNITS="$work/dunits" \
+    bash "$here/doctor.sh" 2>&1
+  rc=$?
+  rm -f -- "$KLEPSYDRA_DIR/prefs.json"
+  return "$rc"
+}
+sd_out=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon sd_doc)
+check "#883: empty fleet folder gives ok and no jq error" \
+  "$(grep '^ok   done sessions:' <<<"$sd_out")|$(grep -ciE 'jq:|parse error' <<<"$sd_out")" \
+  "ok   done sessions: no open session done over 2 h|0"
+cp "$KLEPSYDRA_DIR/fleet/"*.json "$sd/fleet/"
+rc_clean_0=$(KLEPSYDRA_DIR="$sd" DOC_WATCH='%2 %5' DOC_UP=http DOC_SERVE=on FLEET_NOW=$noon sd_doc >/dev/null; echo $?)
+rc_clean_1=$(KLEPSYDRA_DIR="$sd" DOC_WATCH="" DOC_UP=http DOC_SERVE=on FLEET_NOW=$noon sd_doc >/dev/null; echo $?)
+SD_PANE="8cf875c6-0000-4000-8000-000000000883"
+SD_NOPANE="ed164151-0000-4000-8000-000000000883"
+SD_RECENT="11111111-0000-4000-8000-000000000883"
+SD_ENDED="22222222-0000-4000-8000-000000000883"
+SD_WORK="33333333-0000-4000-8000-000000000883"
+SD_BAD="44444444-0000-4000-8000-000000000883"
+SD_NOAT="55555555-0000-4000-8000-000000000883"
+SD_STRAT="66666666-0000-4000-8000-000000000883"
+SD_BIGAT="77777777-0000-4000-8000-000000000883"
+SD_STRTMUX="88888888-0000-4000-8000-000000000883"
+SD_UNREAD="99999999-0000-4000-8000-000000000883"
+SD_LINK="aaaaaaaa-0000-4000-8000-000000000883"
+jq -cn --arg id "$SD_PANE" --argjson at "$((noon - 10800))" --arg dir "$HOME/repo883" \
+  '{v:1,session_id:$id,state:"done",state_at:$at,ended:null,tmux:{pane:"%7"},launch_dir:$dir}' >"$sd/fleet/$SD_PANE.json"
+sd_out=$(KLEPSYDRA_DIR="$sd" DOC_WATCH='%2 %5' DOC_UP=http DOC_SERVE=on FLEET_NOW=$noon sd_doc); rc_stale_0=$?
+rc_stale_1=$(KLEPSYDRA_DIR="$sd" DOC_WATCH="" DOC_UP=http DOC_SERVE=on FLEET_NOW=$noon sd_doc >/dev/null; echo $?)
+check "#883 (a): done 3 h ago with a pane gives warn naming id, pane, launch_dir and hours" \
+  "$(grep '^warn done sessions:' <<<"$sd_out")" \
+  "warn done sessions: open and done over 2 h: 8cf875c6 (pane %7, ~/repo883, 3 h) (read report and fleet close)"
+check "#883 (g): doctor exit code is unchanged with and without a stale session (0 and 1)" \
+  "$rc_clean_0:$rc_stale_0|$rc_clean_1:$rc_stale_1" "0:0|1:1"
+jq -cn --arg id "$SD_NOPANE" --argjson at "$((noon - 10800))" --arg dir "$HOME/other883" \
+  '{v:1,session_id:$id,state:"done",state_at:$at,ended:null,tmux:null,launch_dir:$dir}' >"$sd/fleet/$SD_NOPANE.json"
+sd_out=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon sd_doc)
+check "#883: done 3 h ago without a pane omits pane cleanly" \
+  "$(grep '^warn done sessions:' <<<"$sd_out" | grep -c 'ed164151 (~/other883, 3 h)')" "1"
+check "#883 (f): FLEET_DONE_STALE_S=14400 moves cutoff past 3 h -> ok" \
+  "$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon FLEET_DONE_STALE_S=14400 sd_doc | grep -c '^ok   done sessions: no open session done over 4 h$')" "1"
+rm -f -- "$sd/fleet/$SD_PANE.json" "$sd/fleet/$SD_NOPANE.json"
+jq -cn --arg id "$SD_RECENT" --argjson at "$((noon - 3600))" --arg dir "$HOME/repo883" \
+  '{v:1,session_id:$id,state:"done",state_at:$at,ended:null,tmux:{pane:"%8"},launch_dir:$dir}' >"$sd/fleet/$SD_RECENT.json"
+check "#883 (b): done 1 h ago gives ok" \
+  "$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon sd_doc | grep -c '^ok   done sessions:')" "1"
+check "#883 (f): FLEET_DONE_STALE_S=1800 flags done 1 h ago" \
+  "$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon FLEET_DONE_STALE_S=1800 sd_doc | grep -c '^warn done sessions:.*11111111 (pane %8, ~/repo883, 1 h)')" "1"
+rm -f -- "$sd/fleet/$SD_RECENT.json"
+jq -cn --arg id "$SD_ENDED" --argjson at "$((noon - 10800))" --arg dir "$HOME/repo883" \
+  '{v:1,session_id:$id,state:"done",state_at:$at,ended:{reason:"prompt_input_exit",at:$at},tmux:{pane:"%9"},launch_dir:$dir}' >"$sd/fleet/$SD_ENDED.json"
+check "#883 (c): done 3 h ago with ended set gives ok" \
+  "$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon sd_doc | grep -c '^ok   done sessions:')" "1"
+jq -cn --arg id "$SD_WORK" --argjson at "$((noon - 10800))" --arg dir "$HOME/repo883" \
+  '{v:1,session_id:$id,state:"working",state_at:$at,ended:null,tmux:{pane:"%10"},launch_dir:$dir}' >"$sd/fleet/$SD_WORK.json"
+check "#883 (d): working 3 h ago gives ok" \
+  "$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon sd_doc | grep -c '^ok   done sessions:')" "1"
+jq -cn --arg id "$SD_NOAT" '{v:1,session_id:$id,state:"done",ended:null,tmux:{pane:"%11"},launch_dir:"/w"}' >"$sd/fleet/$SD_NOAT.json"
+jq -cn --arg id "$SD_STRAT" '{v:1,session_id:$id,state:"done",state_at:"bad",ended:null,tmux:{pane:"%12"},launch_dir:"/w"}' >"$sd/fleet/$SD_STRAT.json"
+printf '{"v":1,"session_id":"%s","state":"done","state_at":1e30,"ended":null}\n' "$SD_BIGAT" >"$sd/fleet/$SD_BIGAT.json"
+ln -s "$sd/fleet/no-such-file.json" "$sd/fleet/$SD_LINK.json"
+sd_out=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon sd_doc)
+check "#883: missing/non-numeric/huge state_at and broken symlink give ok and no jq error" \
+  "$(grep -c '^ok   done sessions:' <<<"$sd_out")|$(grep -ciE 'jq:|parse error' <<<"$sd_out")" "1|0"
+printf '{"v":1,"state":"done"\n' >"$sd/fleet/$SD_BAD.json"
+printf '{"v":1,"session_id":"%s","state":"done","state_at":%s,"ended":null,"tmux":"str","launch_dir":"/w"}\n' \
+  "$SD_STRTMUX" "$((noon - 10800))" >"$sd/fleet/$SD_STRTMUX.json"
+sd_out=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon sd_doc)
+check "#883: non-object tmux beside malformed file still warns cleanly with no jq error" \
+  "$(grep -c '^warn done sessions:.*88888888 (/w, 3 h)' <<<"$sd_out")|$(grep -ciE 'jq:|parse error' <<<"$sd_out")" "1|0"
+rm -f -- "$sd/fleet/$SD_STRTMUX.json"
+jq -cn --arg id "$SD_PANE" --argjson at "$((noon - 10800))" --arg dir "$HOME/repo883" \
+  '{v:1,session_id:$id,state:"done",state_at:$at,ended:null,tmux:{pane:"%7"},launch_dir:$dir}' >"$sd/fleet/$SD_PANE.json"
+sd_out=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon sd_doc)
+check "#883 (e): malformed file beside valid stale one warns for valid one only with no jq error" \
+  "$(grep '^warn done sessions:' <<<"$sd_out")|$(grep -ciE 'jq:|parse error' <<<"$sd_out")" \
+  "warn done sessions: open and done over 2 h: 8cf875c6 (pane %7, ~/repo883, 3 h) (read report and fleet close)|0"
+rm -f -- "$sd/fleet/$SD_PANE.json" "$sd/fleet/$SD_BAD.json"
+printf '{"v":1,"session_id":"%s","state":"done","state_at":%s,"ended":null}\n' "$SD_UNREAD" "$((noon - 10800))" >"$sd/fleet/$SD_UNREAD.json"
+chmod 000 "$sd/fleet/$SD_UNREAD.json"
+if ! cat "$sd/fleet/$SD_UNREAD.json" >/dev/null 2>&1; then
+  sd_out=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon sd_doc)
+  check "#883: unreadable file is skipped cleanly with ok and no jq error" \
+    "$(grep -c '^ok   done sessions:' <<<"$sd_out")|$(grep -ciE 'jq:|parse error' <<<"$sd_out")" "1|0"
+fi
+chmod 644 "$sd/fleet/$SD_UNREAD.json" 2>/dev/null || true
+rm -rf -- "${sd:?}"
+rm -f -- "$FLEET_STATE/bad-sessions"
 jq -n '{usage: [{observed_at: 1000}]}' >"$work/fleet.json"
 touch -d '@1000' "$FLEET_STATE/resume.beat"
 check "a resume loop that stopped passing fails" "$(doctor | grep -c '^FAIL resume loop: last pass')" "1"
