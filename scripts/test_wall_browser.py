@@ -1117,9 +1117,8 @@ def split_fixture(heph="working"):
 
 # Per comfortable card: the gap between its last text and its footer, the flex gap it should be,
 # what is left below its footer past its padding, and whether its min-height (the figure) sets
-# its height. For a cast stand (#821): its text rows
-# beside the figure and those below its foot, where each starts, and the space left between the
-# figure (or the rows beside it) and the first row below it.
+# its height. For a full stand card (the cast and the hero): where its figure ends inside the
+# card, and where each of its rows and its footer starts.
 UNDER_FIGURES = """() => [...document.querySelectorAll('#wall > .card')].map((c) => {
   const r = c.getBoundingClientRect(), cs = getComputedStyle(c), foot = c.querySelector('.actions').getBoundingClientRect();
   // Every row of the card's flow but the footer, by where it sits, not by name: a new row is counted too.
@@ -1130,66 +1129,42 @@ UNDER_FIGURES = """() => [...document.querySelectorAll('#wall > .card')].map((c)
   const steps = rowEls.slice(1).map((e, i) => Math.round(e.getBoundingClientRect().top - text[i].bottom) + (e.matches('.also, .crew-line') ? 4 : 0));
   const art = [...c.querySelectorAll('video.loop, .figure')].find((e) => getComputedStyle(e).display !== 'none')?.getBoundingClientRect()
     ?? { left: r.left, right: r.left, top: r.top, bottom: r.top, width: 0 };
-  const stand = c.matches('.has-stand:not(.tone-done, .dim)'), hero = stand && c.matches('.wall[data-hero="tall"] .has-loop:not(.open-text)');
-  const got = { name: c.querySelector('header .name').textContent.trim(), stand, hero,
-    gap: Math.round(foot.top - Math.max(...text.map((t) => t.bottom))), rows: parseFloat(cs.rowGap || '0') || parseFloat(getComputedStyle(c.querySelector('.actions')).marginTop),
+  const stand = c.matches('.has-stand:not(.tone-done, .dim)');
+  const got = { name: c.querySelector('header .name').textContent.trim(), stand,
+    gap: Math.round(foot.top - Math.max(...text.map((t) => t.bottom))), rows: parseFloat(cs.rowGap),
     byFigure: r.height <= parseFloat(cs.minHeight) + 1, under: Math.round(r.bottom - art.bottom),
-    tail: Math.round(r.bottom - foot.bottom - parseFloat(getComputedStyle(c.querySelector('.actions')).marginBottom) - parseFloat(cs.paddingBottom) - parseFloat(cs.borderBottomWidth)),
+    tail: Math.round(r.bottom - foot.bottom - parseFloat(cs.paddingBottom) - parseFloat(cs.borderBottomWidth)),
     band: Math.round(c.querySelector('header').getBoundingClientRect().left - r.left - c.clientLeft), steps };
   // The play button stays in its reply's row, never hanging into the row below.
   const play = c.querySelector('.said .play'), line = c.querySelector('.reply-line');
   got.playOver = play.getClientRects().length ? Math.round(play.getBoundingClientRect().bottom - line.getBoundingClientRect().bottom) : 0;
-  if (!stand || hero) return got;
-  // With Full text the exchange is plain text, so its box spans the float: count its lines (and
-  // the prompt's quote box) instead.
-  const lines = [];
-  if (c.matches('.open-text')) for (const p of c.querySelectorAll('.said :is(p.reply, p.error)')) {
-    const walk = document.createTreeWalker(p, NodeFilter.SHOW_TEXT); const range = document.createRange();
-    for (let n = walk.nextNode(); n; n = walk.nextNode()) { range.selectNodeContents(n); lines.push(...[...range.getClientRects()].filter((q) => q.width > 0)); }
-  }
-  const quote = [...c.querySelectorAll('.said p.prompt')].filter((e) => e.getClientRects().length).map((e) => e.getBoundingClientRect());
-  const rowsOf = lines.length ? [...text.filter((t, i) => !rowEls[i].matches('.said')), ...quote, ...lines] : text;
-  // The footer is a row as any other: beside the figure when it starts above the foot.
-  const footBeside = foot.top < art.bottom - 1;
-  // A line whose glyphs start within half their height past the foot sat in a line box begun beside it.
-  const besides = (t) => t.top < art.bottom - 1 || (t.left >= art.right && t.top < art.bottom + t.height / 2);
-  const beside = rowsOf.filter(besides), below = rowsOf.filter((t) => !besides(t));
-  const under = footBeside ? below : [...below, foot];
-  return { ...got, artRight: Math.round(art.right - r.left), footFrom: Math.round(foot.left - r.left), footBeside,
-    besideFrom: beside.map((t) => Math.round(t.left - r.left)), belowFrom: below.map((t) => Math.round(t.left - r.left)),
-    lines: lines.length, empty: under.length ? Math.round(Math.min(...under.map((t) => t.top)) - Math.max(art.bottom, ...beside.map((t) => t.bottom))) : 0,
-    footGap: Math.round(foot.top - Math.max(...text.map((t) => t.bottom))) }; // row boxes: a glyph box ends above its line box
+  if (!stand) return got;
+  // The text's one column, past the figure from the band to the card's foot (#877, undoing #821's wrap).
+  return { ...got, artRight: Math.round(art.right - r.left), from: [...text, foot].map((t) => Math.round(t.left - r.left)) };
 })"""
 
 
 def figure_stands_on_its_card(wall):
-    """#821 (AJ, 12-10): no card on the comfortable wall runs empty below its
-    content. In AJ's split screen (944 and 960 px) and at 1280 and 1920, every
-    card is as tall as its own content, none stretched to a taller row-mate (a
-    slim done card beside a stand stays slim), unless its figure sets its
-    height and fills it. A cast figure's card text wraps it: the rows beside it
-    start past it, every row below its foot takes the card's width, and only a
-    row's gap separates the figure (or the rows beside it) from the first row
-    below, and the last row from the footer. The footer is such a row: beside
-    the figure when it starts above the foot (a short text: the card is the
-    figure's height), across the card when it starts below. A row that starts
-    beside the figure keeps its column to its end (a clamped box, which a float
-    cannot wrap), so the strip under the foot is never deeper than that one
-    row. On every card the band spans the card and each row sits a row's gap
-    under the last. Eight cards all asking (the tallest) and the 16-card demo
-    (its short texts) hold the same. With Full text open the reply is plain
-    text, its lines wrapping the figure one by one, the tall hero's too."""
+    """#821 (AJ, 12-10) and #877 (12-16): no card on the comfortable wall is
+    stretched to a taller row-mate. In AJ's split screen (944 and 960 px) and at
+    1280 and 1920, every card is as tall as its own content (a slim done card
+    beside a stand stays slim), unless its figure sets its height and fills it.
+    A full stand card's text keeps one column past its figure, from the band to
+    the card's foot: every row and the footer start at one left edge, the
+    figure's right or past it (the #821 wrap under the figure's feet is gone).
+    On every card the band spans the card and each row sits a row's gap under
+    the last. Eight cards all asking (the tallest), the 16-card demo (its short
+    texts) and Full text opened on long replies hold the same."""
     runs = [(w, 1000, 3, split_fixture(), False) for w in (944, 960, 1280, 1920)]
     runs += [(1920, 1000, 3, split_fixture("done"), False), (1920, 1000, 8, busy(8), False)]
-    # The demo's short-text cast cards (Aletheia with no reply, Hesychia, Chronos): text ends above the foot.
     runs += [(w, 1000, 16, None, False) for w in (960, 1920)]
     runs += [(960, 1000, 3, split_fixture(), True), (1920, 1080, 4, None, True)]
+    columns = 0
     for width, height, cards, body, full in runs:
         if full:  # every stand with a long reply, its Full text opened as a user does
             demo = json.loads(body or (ROOT / "scripts/fixtures/fleet-demo.json").read_text())
-            for s in demo["sessions"]:  # at 960 Hephaestus's is one line, his play button as tall as it
-                short = width < 1000 and s["voice"] == "am_michael"
-                s["reply"] = {"text": "Short." if short else "A reply long enough to run well past the figure. " * 12, "at": demo["at"] - 60}
+            for s in demo["sessions"]:
+                s["reply"] = {"text": "A reply long enough to run well past the figure. " * 12, "at": demo["at"] - 60}
             body = json.dumps(demo)
         page = wall.open(width, height, cards, body)
         pick(page, ".density label:has([value=comfortable])")
@@ -1197,17 +1172,246 @@ def figure_stands_on_its_card(wall):
             page.evaluate("() => { for (const c of document.querySelectorAll('#wall > .card.has-stand:not(.tone-done, .dim)')) c.querySelector('.unfold').click(); }")
         page.wait_for_timeout(SETTLE_MS)
         for got in page.evaluate(UNDER_FIGURES):
-            rows = got["band"] == 0 and all(abs(x - got["rows"]) <= 1 for x in got["steps"])
-            rows = rows and got["playOver"] <= 0
+            rows = got["band"] == 0 and all(abs(x - got["rows"]) <= 1 for x in got["steps"]) and got["playOver"] <= 0
             ok = rows and got["tail"] <= 1 and (0 <= got["gap"] <= got["rows"] + 1 or (got["byFigure"] and got["under"] <= 4))
-            wrapped = got["stand"] and not got["hero"]
-            if wrapped:  # a row's gap from its text to its footer, and from the figure to the rows below it
-                ok = (rows and (got["tail"] <= 1 or got["byFigure"]) and all(x >= got["artRight"] for x in got["besideFrom"])
-                      and all(x < got["artRight"] for x in got["belowFrom"]) and (got["footFrom"] >= got["artRight"]) == got["footBeside"]
-                      and 0 <= got["empty"] <= got["rows"] + 1 and 0 <= got["footGap"] <= got["rows"] + 1 and (got["lines"] > 0 or not full))
-            wall.check(ok, f"{got['name']} at {width}x{height} ({cards} cards{', Full text' if full else ''}): as tall as its content{', its text wrapping the figure' if wrapped else ''}", got)
+            if got["stand"]:
+                columns += 1
+                ok = ok and max(got["from"]) - min(got["from"]) <= 1 and min(got["from"]) >= got["artRight"] - 1
+            wall.check(ok, f"{got['name']} at {width}x{height} ({cards} cards{', Full text' if full else ''}): as tall as its content{', one text column past the figure' if got['stand'] else ''}", got)
+        page.close()
+    wall.check(columns >= 30, "the column checks ran on every run's stand cards", columns)
+
+
+def twins(width, chip=163, partial=False, why=False, base="demo-2-af_bella"):
+    """Two working row-mates alike but for the guardrail chip (and, with `partial`, the partial mark;
+    with `why`, neither card has a name or pane yet, so Open terminal says why it is off), both the
+    character of demo session `base` (Kallos; Aletheia's mark is the wider, 6 px)."""
+    demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    base = {**next(s for s in demo["sessions"] if s["session_id"] == base), "status": "working", "reason": None, "error": None}
+    one = {**base, "session_id": "demo-2-af_bella", "ledger": {**base["ledger"], "guardrail_rejects": chip}, "ledger_partial": partial}
+    two = {**base, "session_id": "demo-3-af_bella", "ledger": {**base["ledger"], "guardrail_rejects": 0}, "ledger_partial": False}
+    if why:
+        for s in (one, two):
+            s.update(name=None, tmux=None)
+    return json.dumps({**demo, "sessions": [one, two], "speaking": None})
+
+
+CHIP_ROW = """() => [...document.querySelectorAll('#wall > .card')].map((c) => {
+  const box = (sel) => { const e = c.querySelector(sel); return e && e.checkVisibility() ? e.getBoundingClientRect() : null; };
+  const r = c.getBoundingClientRect(), foot = box('.actions'), jump = box('.jump'), chip = box('.chip'), partial = box('.partial');
+  const inFoot = (b) => !b || (b.top >= foot.top - 0.5 && b.bottom <= foot.bottom + 0.5 && b.left >= foot.left - 0.5 && b.right <= foot.right + 0.5);
+  const word = c.querySelector('.chip .c-short');
+  return { key: c.dataset.key, top: Math.round(r.top), height: +r.height.toFixed(1), chip: Boolean(chip), partial: Boolean(partial),
+    cut: chip ? word.scrollWidth > word.clientWidth : null,
+    beside: chip ? chip.right <= jump.left && chip.bottom > jump.top && chip.top < jump.bottom : null,
+    overlap: [chip, partial].some((b) => b && b.right > jump.left && b.bottom > jump.top && b.top < jump.bottom),
+    inFoot: [chip, partial, jump].every(inFoot), jumpTall: Math.round(jump.height), jumpRight: Math.round(foot.right - jump.right),
+    label: c.querySelector('.jump').getAttribute('aria-label'),
+    markClear: c.querySelector('.jump').dataset.kind === 'accent' ? (() => { const s = getComputedStyle(c.querySelector('.jump')); const pad = parseFloat(s.paddingLeft) + parseFloat(s.paddingRight);
+      const plain = 2 * parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--space-3')); // an unmarked button's padding
+      return pad === plain ? parseFloat(s.paddingLeft) - (parseFloat(s.getPropertyValue('--mark-w')) || 0) : -1; })() : null,
+    note: box('.note') && c.querySelector('.note').textContent ? Math.round(box('.note').width) : null, why: box('.why') ? { cut: c.querySelector('.why').scrollWidth > c.querySelector('.why').clientWidth, clear: box('.why').right <= jump.left + 0.5, tall: Math.round(box('.why').height) } : null };
+})"""
+
+
+def chip_costs_no_row(wall):
+    """#877 (AJ, 12-16): the "N blocked" chip rides the footer, left of Open
+    terminal on its line, so a card with it ends level with a row-mate alike
+    but for it, at AJ's split widths and maximised. A long count ("163
+    blocked") shows whole and never pushes Open terminal to a second line or
+    out of the card; with the partial mark too the marks stack on the
+    footer's left, Open terminal still one line at the footer's right, nothing
+    overlapping it. A five-digit count may cut its word, never cover the button."""
+    for width, base in ((944, "demo-2-af_bella"), (960, "demo-2-af_bella"), (1920, "demo-2-af_bella"), (944, "demo-6-af_nova")):
+        for partial in (False, True):
+            page = wall.open(width, 1000, 2, twins(width, partial=partial, base=base))
+            pick(page, ".density label:has([value=comfortable])")
+            page.wait_for_timeout(SETTLE_MS)
+            got = page.evaluate(CHIP_ROW)
+            a, b = (next(g for g in got if g["key"] == k) for k in ("demo-2-af_bella", "demo-3-af_bella"))
+            ok = (a["chip"] and not b["chip"] and a["partial"] == partial and a["top"] == b["top"] and a["beside"] and not a["cut"]
+                  and not a["overlap"] and a["inFoot"] and a["jumpTall"] <= 30 and a["jumpRight"] == b["jumpRight"] and a["markClear"] >= 4)
+            if not partial:
+                ok = ok and abs(a["height"] - b["height"]) <= 0.5
+            wall.check(ok, f"the chip costs no row at {width}{' (with the partial mark)' if partial else ''} ({base.split('-')[-1]})", got)
+            page.close()
+    # A count past three digits may cut the chip's word, never cover Open terminal or leave the footer.
+    page = wall.open(944, 1000, 2, twins(944, chip=12345, partial=True))
+    pick(page, ".density label:has([value=comfortable])")
+    page.wait_for_timeout(SETTLE_MS)
+    a = next(g for g in page.evaluate(CHIP_ROW) if g["key"] == "demo-2-af_bella")
+    wall.check(a["chip"] and not a["overlap"] and a["inFoot"] and a["jumpTall"] <= 30, "a five-digit chip at 944 stays clear of Open terminal", a)
+    page.close()
+    # An action's answer (a note, for a few seconds) takes the footer's left from the marks while it
+    # speaks, with the room it has on main beside Open terminal; the marks come back after.
+    page = wall.open(944, 1000, 2, twins(944, partial=True))
+    pick(page, ".density label:has([value=comfortable])")
+    page.wait_for_timeout(SETTLE_MS)
+    note = "document.querySelector('#wall > .card[data-key=\"demo-2-af_bella\"] .note').textContent = "
+    page.evaluate(note + "'Interrupt sent: the session stops after its current tool call.'")
+    page.wait_for_timeout(SETTLE_MS)
+    a = next(g for g in page.evaluate(CHIP_ROW) if g["key"] == "demo-2-af_bella")
+    page.evaluate(note + "''")
+    page.wait_for_timeout(SETTLE_MS)
+    back = next(g for g in page.evaluate(CHIP_ROW) if g["key"] == "demo-2-af_bella")
+    ok = not a["chip"] and not a["partial"] and (a["note"] or 0) >= 80 and a["jumpTall"] <= 30 and a["inFoot"] and back["chip"] and back["partial"] and not back["cut"]
+    wall.check(ok, "at 944 a note takes the footer's left while it speaks, wide enough to read; the marks come back after", [a, back])
+    page.close()
+    # Open terminal off, with its reason. Beside the marks the reason gives up its slot (the button's
+    # name keeps it): the chip keeps its word, Open terminal its line. Alone it keeps one line, clear
+    # of the button.
+    for width in (944, 1920):
+        page = wall.open(width, 1000, 2, twins(width, partial=True, why=True))
+        pick(page, ".density label:has([value=comfortable])")
+        page.wait_for_timeout(SETTLE_MS)
+        a, b = (next(g for g in page.evaluate(CHIP_ROW) if g["key"] == k) for k in ("demo-2-af_bella", "demo-3-af_bella"))
+        ok = a["chip"] and a["partial"] and not a["cut"] and not a["overlap"] and a["inFoot"] and a["jumpTall"] <= 30 and a["why"] is None
+        ok = ok and "unavailable: no session name yet" in a["label"]
+        ok = ok and b["why"] is not None and b["why"]["clear"] and b["why"]["tall"] <= 18 and b["jumpTall"] <= 30
+        wall.check(ok, f"Open terminal off at {width}: beside the marks its reason gives way to its name, alone it keeps one line", [a, b])
         page.close()
 
+
+def slim_row(width):
+    """Five standing working cards, then four slim done ones: at 1920 (four columns) and 960 (two)
+    a row of stands, a row with both, and a row of slim cards under one with a stand."""
+    demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    cast = [s for s in demo["sessions"] if s["voice"] and s["voice"] != "am_michael"][:9]
+    for i, s in enumerate(cast):
+        s.update(status="working" if i < 5 else "done", reason=None)
+    return json.dumps({**demo, "sessions": cast, "speaking": None})
+
+
+ROW_GAPS = """() => {
+  const cards = [...document.querySelectorAll('#wall > .card')].map((c) => {
+    const r = c.getBoundingClientRect();
+    const art = [...c.querySelectorAll('video.loop, .figure')].find((e) => e.checkVisibility())?.getBoundingClientRect();
+    // A card's row is its grid track (its top less its margin): a row whose cards were lifted
+    // unlike each other still reads as one row, and fails "level".
+    const track = c.offsetTop - parseFloat(getComputedStyle(c).marginTop);
+    return { name: c.querySelector('.name').textContent, slim: c.matches(':is(.tone-done, .dim)'), track, top: r.top, bottom: r.bottom, left: r.left, right: r.right, artTop: art ? art.top : r.top };
+  });
+  const rows = [];
+  for (const c of cards) (rows.find((row) => Math.abs(row[0].track - c.track) <= 1) ?? rows[rows.push([]) - 1]).push(c);
+  rows.sort((x, y) => x[0].track - y[0].track);
+  const wall = document.getElementById('wall'), gap = parseFloat(getComputedStyle(wall).rowGap);
+  // Each lane's name by its visible text (a box stretched in its grid row would hold it apart from its row).
+  const heads = [...wall.querySelectorAll(':scope > .lane-head')].map((h) => {
+    const r = h.getBoundingClientRect(), text = h.querySelector('.lane-name').getBoundingClientRect(), first = h.nextElementSibling;
+    const art = [...first.querySelectorAll('video.loop, .figure')].find((e) => e.checkVisibility())?.getBoundingClientRect();
+    const ft = first.getBoundingClientRect().top;
+    return { top: text.top, bottom: text.bottom, box: r.height, lane: h.dataset.lane, firstTop: ft, firstRise: art ? Math.max(0, ft - art.top) : 0, stand: first.matches('.has-stand:not(.tone-done, .dim)') };
+  });
+  const rise = (row) => Math.round(Math.max(...row.map((c) => c.top - c.artTop)));
+  // The least clear any of a row's figures keeps from a card above it.
+  const clearOf = (row, above) => Math.round(Math.min(99, ...row.flatMap((c) => above.filter((u) => u.left < c.right && c.left < u.right).map((u) => c.artTop - u.bottom))));
+  const css = getComputedStyle(wall);
+  return { gap, space6: parseFloat(css.getPropertyValue('--space-6')), space5: parseFloat(css.getPropertyValue('--space-5')),
+    rows: rows.slice(1).map((row, i) => {
+      const above = rows[i], aboveEnd = Math.max(...above.map((c) => c.bottom));
+      // A lane's name between this row and the one above: the lanes below judge that space.
+      const lane = heads.some((h) => h.top >= aboveEnd - 0.5 && h.bottom <= row[0].top + 0.5);
+      return { names: row.map((c) => c.name), slim: row.every((c) => c.slim), mixed: row.some((c) => c.slim) && !row.every((c) => c.slim), lane,
+        level: row.every((c) => Math.abs(c.top - row[0].top) < 0.5), space: Math.round(row[0].top - aboveEnd), clear: clearOf(row, above), rise: rise(row) };
+    }),
+    // Each lane's name: how far above its first row, that row's rise, its figures' clear of every card above the
+    // name, and the space between those cards and the name (null for the wall's first name).
+    lanes: heads.map((h) => {
+      const row = rows.find((r) => Math.abs(r[0].top - h.firstTop) < 0.5), before = cards.filter((c) => c.bottom <= h.top + 0.5);
+      return { lane: h.lane, stand: h.stand, dist: Math.round(h.firstTop - h.bottom), line: +(h.bottom - h.top).toFixed(1), box: +h.box.toFixed(1), firstRise: Math.round(h.firstRise), rise: rise(row),
+        slim: row.every((c) => c.slim), clear: clearOf(row, before), above: before.length ? Math.round(h.top - Math.max(...before.map((c) => c.bottom))) : null };
+    }) };
+}"""
+
+
+def lanes_fixture():
+    """Nine cast cards in four lanes (layout D): standing working cards, then slim done ones, then a
+    standing figure first in Needs you and in Errors, each lane after another. (A lane opened by a
+    card with no standing figure beside a standing row-mate: fleet-rowlift.test.js.)"""
+    demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    cast = [s for s in demo["sessions"] if s["voice"] and s["voice"] != "am_michael"][:9]
+    states = ["working", "working", "working", "done", "done", "needs_you", "needs_you", "error", "done"]
+    for s, state in zip(cast, states):
+        s.update(status=state, reason="approve Bash" if state == "needs_you" else None)
+    return json.dumps({**demo, "sessions": cast, "speaking": None})
+
+def row_gap_by_its_figures(wall):
+    """#877 (AJ, 12-16): each comfortable row leaves above it what its own
+    figures rise past its top, and 8 px clear, never less than the wall's row
+    gap: a row of slim done cards under a row of standing figures sits under
+    30 px below it, at 960 and 1920, while every figure stays 8 px clear of the
+    cards above it and a row's cards keep level tops; in status lanes, a lane's
+    name keeps to its own first row the same way, and leaves above it only
+    --space-5 past the row gap or what its own figures need: a lane of slim
+    cards sits as close to the lane above as any lane."""
+    for width in (960, 1920):
+        page = wall.open(width, 1000, 9, slim_row(width))
+        pick(page, ".density label:has([value=comfortable])")
+        page.wait_for_timeout(SETTLE_MS)
+        got = page.evaluate(ROW_GAPS)
+        slim = [r for r in got["rows"] if r["slim"]]
+        mixed = [r for r in got["rows"] if r["mixed"]]  # level tops there need one lift per row, not per card
+        ok = bool(slim) and bool(mixed) and all(r["space"] < 30 for r in slim)
+        ok = ok and all(r["level"] and r["clear"] >= 7 and r["space"] <= max(got["gap"], r["rise"] + 8) + 1 for r in got["rows"])
+        wall.check(ok, f"each row's gap follows its own figures at {width}", got)
+        page.close()
+        # In status lanes: a lane's name sits --space-6 over a first card whose figure stands beside
+        # it, else clear of that card's art; above it, --space-5 past the row gap or what its row's
+        # figures rise past it and 8 px. So each name sits nearer its own lane than the lane above,
+        # its box no taller than its text. Working, done; then working, done, needs you, error.
+        for fixture in (slim_row(width), lanes_fixture()):
+            page = wall.open(width, 1400, len(json.loads(fixture)["sessions"]), fixture, query="&layout=D")
+            pick(page, ".density label:has([value=comfortable])")
+            page.wait_for_timeout(SETTLE_MS)
+            got = page.evaluate(ROW_GAPS)
+            s6, lanes = got["space6"], got["lanes"]
+            ok = len(lanes) >= 2 and any(not h["stand"] for h in lanes) and any(h["slim"] and h["above"] is not None for h in lanes)
+            if fixture != slim_row(width):  # a standing lane after another
+                ok = ok and any(h["stand"] and h["above"] is not None for h in lanes)
+            for h in lanes:
+                want = s6 if h["stand"] else max(s6, h["firstRise"] + 8)
+                ok = ok and abs(h["dist"] - want) <= 1 and h["clear"] >= 7 and abs(h["box"] - h["line"]) <= 1
+                room = max(got["gap"] + got["space5"], h["rise"] - h["dist"] - h["line"] + 8)
+                ok = ok and (h["above"] is None or (abs(h["above"] - room) <= 1.5 and h["dist"] < h["above"]))
+            ok = ok and all(r["level"] and r["clear"] >= 7 and (r["lane"] or r["space"] <= max(got["gap"], r["rise"] + 8) + 1) for r in got["rows"])
+            wall.check(ok, f"each lane's name sits by its own first row, its figures clear of the lane above, at {width} ({len(lanes)} lanes)", got)
+            page.close()
+
+
+def rows_follow_a_change_of_kind(wall):
+    """#877: a card that turns from working to done (or back) changes its row's
+    figures with no resize; the next snapshot re-spaces the rows, so a row that
+    gains a standing figure leaves it room and a row that loses one closes up,
+    in the snapshot's own frame. A resize regroups the rows with no snapshot,
+    and re-spaces them too."""
+    demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    ids = [s["session_id"] for s in demo["sessions"] if s["voice"] and s["voice"] != "am_michael"][:9]
+    # No 15 s tick to re-space the rows behind the test, and no slide: a snapshot renders at once.
+    no_tick = "{ const every = setInterval; window.setInterval = (f, ms, ...a) => (ms === 15000 ? 0 : every(f, ms, ...a)); }"
+    page = open_app(wall, 960, 1000, keep=lambda s: s["session_id"] in ids, motion="reduce", init=no_tick)
+    pick(page, ".density label:has([value=comfortable])")
+
+    def fed(working):
+        snap = json.loads(json.dumps(page.snapshot))
+        for s in snap["sessions"]:
+            s.update(status="working" if ids.index(s["session_id"]) < working else "done", reason=None)
+        # Measured in the snapshot's own task: before the wall's ResizeObserver could look again.
+        return page.evaluate(f"(s) => {{ window.__channel.onmessage(s); return ({ROW_GAPS})(); }}", snap)
+
+    for working in (5, 9, 5):
+        got = fed(working)
+        ok = all(r["level"] and r["clear"] >= 7 and r["space"] <= max(got["gap"], r["rise"] + 8) + 1 for r in got["rows"])
+        if working == 5:
+            ok = ok and any(r["slim"] and r["space"] < 30 for r in got["rows"])
+        wall.check(ok, f"rows re-spaced after a snapshot with {working} of 9 working", got)
+    # A resize regroups the rows with no snapshot: each new row still leaves its own figures' room.
+    for width in (1920, 1280, 960):
+        page.set_viewport_size({"width": width, "height": 1000})
+        page.wait_for_timeout(SETTLE_MS)
+        got = page.evaluate(ROW_GAPS)
+        ok = all(r["level"] and r["clear"] >= 7 and r["space"] <= max(got["gap"], r["rise"] + 8) + 1 for r in got["rows"])
+        wall.check(ok, f"rows re-spaced after a resize to {width}", got)
+    page.close()
 
 HERO_CHANGES = """() => { const w = document.getElementById('wall'); window.__heroes = [];
   new MutationObserver(() => { const now = `${w.dataset.density}/${w.dataset.hero}`; if (window.__heroes.at(-1) !== now) window.__heroes.push(now); })
@@ -1271,17 +1475,25 @@ WALL_STATE = "(() => { const w = document.getElementById('wall'); return `${w.da
 
 
 def short_height(wall):
-    """The first 1920-wide height, in 10 px steps from 900, where the demo's 4 cards in layout B
-    stand comfortable with the hero short (wider, he stands tall)."""
-    page = wall.open(1920, 900, 4, query="&layout=B")
+    """The first 1920-wide height where the demo's 4 cards in layout B stand comfortable with the
+    hero short (wider, he stands tall). The band is a few px tall: found in 10 px steps up to where
+    compact ends, then 1 px steps up from a fresh page 10 px below it."""
+    page = wall.open(1920, 700, 4, query="&layout=B")
     pick(page, ".density label:has([value=auto])")
     try:
-        for height in range(900, 1100, 10):
-            if wall.resize(page, 1920, height) and page.evaluate(WALL_STATE) == "comfortable/short":
-                return height
-        raise AssertionError("no height from 900 to 1100 stands the hero short and the wall comfortable")
+        ends = next((h for h in range(700, 1100, 10) if wall.resize(page, 1920, h) and page.evaluate(WALL_STATE) != "compact/short"), None)
     finally:
         page.close()
+    if ends is not None:
+        page = wall.open(1920, ends - 10, 4, query="&layout=B")
+        pick(page, ".density label:has([value=auto])")
+        try:
+            for height in range(ends - 10, ends + 40):
+                if wall.resize(page, 1920, height) and page.evaluate(WALL_STATE) == "comfortable/short":
+                    return height
+        finally:
+            page.close()
+    raise AssertionError("no height from 700 to 1100 stands the hero short and the wall comfortable")
 
 
 def resized_away(wall):
@@ -2275,15 +2487,16 @@ def long_folder_fits(wall):
 
 def reveal_density(wall):
     """Ended cards that arrive behind the empty state are laid out once they
-    show: a focus request for the last of sixteen finds the wall compact, the
-    card in view and focused, and no card left to arrive."""
+    show: a focus request for the last of twenty (too many for the
+    comfortable wall, its slim rows close since #877) finds the wall compact,
+    the card in view and focused, and no card left to arrive."""
     page = open_app(wall, keep=lambda s: False)
     import time
 
     fixture = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
     at = fixture.pop("at")
     one = next(s for s in shifted(fixture, int(time.time()) - at)["sessions"] if s["status"] == "ended")
-    rows = [{**one, "session_id": f"demo-ended-{i}"} for i in range(16)]
+    rows = [{**one, "session_id": f"demo-ended-{i}"} for i in range(20)]
     send(page, {"sessions": rows, "speaking": None})
     behind = page.evaluate("[document.getElementById('wall').hidden, document.querySelectorAll('#wall .arriving').length]")
     target = rows[-1]["session_id"]
@@ -2301,7 +2514,7 @@ def reveal_density(wall):
     )
     wall.check(
         behind == [True, 0] and at_once == "compact" and got == {"density": "compact", "scrolls": False, "inView": True, "focus": target, "arriving": 0},
-        "sixteen ended cards shown by a focus request: compact, in view, focused, none arriving",
+        "twenty ended cards shown by a focus request: compact, in view, focused, none arriving",
         [behind, at_once, got],
     )
     page.close()
@@ -6742,6 +6955,9 @@ def main() -> int:
             portrait_outlives_card,
             hero_takes_the_room,
             figure_stands_on_its_card,
+            chip_costs_no_row,
+            row_gap_by_its_figures,
+            rows_follow_a_change_of_kind,
             band_clear,
             comfortable_fits,
             arrival_once,
