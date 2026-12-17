@@ -30,26 +30,31 @@ NAMES = tuple(sorted(KOURAI + NEW))
 # (left, top, right, bottom) of the head in the source portrait. Hephaestus
 # stands right of centre at his anvil. The NEW boxes are in the 1024 px
 # JPEGs, framed like Hephaestus: head and beard in the upper middle, one
-# shoulder entering the circle; Athena's owl peeks in at her far shoulder. Hermes's hat wings clip; his face and brim stay.
+# shoulder entering the circle. Athena's v2 (2026-12-10) stands at her table, knees up: her box is
+# her head and shoulders. Hermes's hat wings clip; his face and brim stay.
 HEAD = (
     {name: (180, 20, 460, 300) for name in KOURAI}
     | {"hephaestus": (250, 20, 530, 300)}
-    | {"chronos": (242, 20, 842, 620), "argos": (268, 20, 768, 520), "hermes": (266, 30, 786, 550), "elpis": (270, 20, 750, 500), "hesychia": (212, 20, 772, 580), "athena": (290, 10, 870, 590)}
+    | {"chronos": (242, 20, 842, 620), "argos": (268, 20, 768, 520), "hermes": (266, 30, 786, 550), "elpis": (270, 20, 750, 500), "hesychia": (212, 20, 772, 580), "athena": (375, 84, 655, 364)}
 )
 SIZES = (96, 192)
 # (left, top, right, bottom) of the square half-figure: the head in the upper
-# middle, cut at the waist. The six newer portraits are already half-figures.
-# Cupid's wings reach her portrait's edges, so she is cut whole: the figure breaks the card's frame.
+# middle, cut at the waist. Five newer portraits are already half-figures; Athena's is cut to
+# her head and waist, the owl at her shoulder.
+# Cupid's wings reach her portrait's edges, so she is cut whole: the figure breaks the card's frame (#247).
 FIGURE = {
     "aidos": (110, 13, 558, 461), "aletheia": (90, 17, 538, 465), "cupid": (0, 0, 640, 640),
     "dokimasia": (103, 14, 551, 462), "hephaestus": (102, 15, 550, 463), "kallos": (109, 10, 557, 458),
     "metis": (189, 0, 637, 448), "mneme": (101, 14, 549, 462), "puck": (105, 31, 553, 479),
     "techne": (110, 0, 558, 448),
-} | {name: (0, 0, 1024, 1024) for name in NEW}
+} | {name: (0, 0, 1024, 1024) for name in NEW} | {"athena": (235, 85, 795, 645)}
 FIGURE_PX = 384
 # The stand's width at 2x the card's 220 px column (wall.css --stand-w); the 1x copy is half.
 STAND_PX = 440
-LOOPS = ("hephaestus",)
+# A character with an idle loop (its theme entry's "idle") stands as the loop's first frame.
+LOOPS = tuple(
+    c["face"] for c in json.loads((ROOT / "src" / "fleet" / "themes" / "kourai.json").read_text())["characters"].values() if "idle" in c
+)
 FULL_MAX = 768
 SOURCE = (
     "kourai-khryseai assets/avatars/vn/{name}_neutral.png "
@@ -78,6 +83,13 @@ NEW_STAND_SOURCE = (
     "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop "
     "by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/{name}-cutout.webp, "
     "the whole figure cropped to itself, its cut edges faded, scaled to {size} px wide"
+)
+# Painted on one flat grey: cut out by its idle loop's key, not the model (cutout-portraits.py --flat).
+FLAT = ("athena",)
+FLAT_FIGURE_SOURCE = (
+    "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its flat grey "
+    "backdrop by scripts/cutout-portraits.py --flat (scripts/idle/key.py) as assets/portraits/{name}-cutout.webp, "
+    "head to waist, scaled to {size} px"
 )
 FULL_SOURCE = "kourai-khryseai assets/avatars/vn/{name}_neutral.png (https://github.com/ajbarea/kourai-khryseai), whole, {size} px"
 NEW_FULL_SOURCE = "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/{name}.jpg), whole, {size} px"
@@ -151,10 +163,14 @@ def main(kourai: Path, faces: Path) -> None:
         figure = figure.crop(FIGURE[name]).resize((FIGURE_PX, FIGURE_PX), Image.Resampling.LANCZOS)
         figure.save(faces / f"kourai/{name}-figure.webp", "WEBP", quality=82, alpha_quality=90, method=6)
         licenses[f"kourai/{name}-figure.webp"] = {
-            "source": (NEW_FIGURE_SOURCE if new else FIGURE_SOURCE).format(name=name, size=FIGURE_PX),
+            "source": (FLAT_FIGURE_SOURCE if name in FLAT else NEW_FIGURE_SOURCE if new else FIGURE_SOURCE).format(name=name, size=FIGURE_PX),
             "license": NEW_LICENSE if new else LICENSE,
         }
-        if name not in LOOPS:
+        if name in LOOPS:  # it stands as its loop's poster: an earlier still stand is dropped
+            for file in (f"kourai/{name}-stand.webp", f"kourai/{name}-stand-1x.webp"):
+                (faces / file).unlink(missing_ok=True)
+                licenses.pop(file, None)
+        else:
             print(f'"{name}": "stand": {json.dumps(cut_stand(Image.open(cutout).convert("RGBA"), name, faces))}')
             for file, size in ((f"kourai/{name}-stand.webp", STAND_PX), (f"kourai/{name}-stand-1x.webp", STAND_PX // 2)):
                 licenses[file] = {

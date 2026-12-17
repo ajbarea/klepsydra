@@ -996,10 +996,11 @@ the head. A medallion keeps its round portrait and ring on the band. A new
 card's figure steps in and its light rises, once, unless the system asks for
 reduced motion, and a line ("NAME has arrived!") announces it once. Compact keeps the round portrait (64 px) and its ring.
 
-A character with an idle loop (Hephaestus, so far) breathes in their figure's
-place: a 2.6 s muted cut-out video (VP9 with alpha) that rises over the card's
-top edge and leans past its left border, the forge's smoke and embers drifting
-up over the band and the wall, and returns to its first frame. It plays only
+A character with an idle loop (Hephaestus, and Athena, the orchestrator's other
+face) breathes in their figure's place: a muted cut-out video of 2.6 s (his) or
+3.2 s (hers), VP9 with alpha, that rises over the card's top edge and leans past
+its left border (his forge's smoke and embers drift up over the band and the wall;
+her threads shimmer between her floating plans) and returns to its first frame. It plays only
 while the card is on screen, the wall is shown and not minimized, and the card
 is not dimmed; otherwise it holds its first frame, as it does under reduced
 motion, where it never loads. A slim (done or dim) card and a wall under 500 px
@@ -1008,8 +1009,10 @@ VP9's alpha (WebKit) show the first frame. A loop
 is three files beside the character's faces (`-idle.webm` at twice the
 figure's size, `-idle-1x.webm` at its size for a 1x display, and `-idle.webp`,
 its first frame), rebuilt with the portrait's `-idle-full` copies by
-`scripts/idle/build.sh` from the take (it keys the backdrop once for the whole
-loop and runs `scripts/idle/check_backdrop.py`, which CI runs too), and an `"idle": [x, y]` in its theme entry, where its head sits in the loop's
+`scripts/idle/build.sh NAME TAKE` from the take and the character's
+`scripts/idle/NAME/character.toml` (its backdrop grey, the loop's frames in the take,
+its crop and any embers; it keys the backdrop once for the whole loop and runs
+`scripts/idle/check_backdrop.py`, which CI runs too), and an `"idle": [x, y]` in its theme entry, where its head sits in the loop's
 frame, for the speaking waves.
 
 Click a character's figure (in Compact, their face), or press Enter or Space

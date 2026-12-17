@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.12"
 # dependencies = ["numpy==2.5.5", "pillow==13.0.0", "scipy==1.18.1"]
 # ///
 """ratchet.py: a rebuild that reproduces the last one passes; any other is refused, by name.
@@ -84,8 +84,8 @@ def cases(tmp):
     lost[0, 0] = 0
     return [
         ("the same rebuild passes", lambda: run(tmp), lambda e: e == []),
-        ("another decoded take is refused", lambda: run(tmp, digest="b" * 64),
-         fails_with("decoded take differs")),
+        ("other frames (another take, decoder or cut) are refused", lambda: run(tmp, digest="b" * 64),
+         fails_with("frames key.py reads differ")),
         ("IDLE_RATCHET=take accepts a new take with the same maps",
          lambda: run(tmp, "take", digest="b" * 64), lambda e: e == []),
         ("IDLE_RATCHET=take still checks the maps",

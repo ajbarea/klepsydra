@@ -1,9 +1,11 @@
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.12"
 # dependencies = ["numpy==2.5.5", "pillow==13.0.0", "scipy==1.18.1"]
 # ///
 """check_backdrop on made-up loops: each guard fires on either side of its limit, short
-flashes and faint ghosts fail, and an ember passes only where compose.py drew one.
+flashes and faint ghosts fail, and an ember passes only where compose.py drew one. The regions
+and embers are Heph's (hephaestus/character.toml); Athena's card, with no embers, is a card all
+the same.
 
     uv run scripts/idle/test_check_backdrop.py
 """
@@ -16,9 +18,14 @@ import warnings
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import character  # noqa: E402
 import check_backdrop as cb  # noqa: E402
 import compose  # noqa: E402
-from key import BG, backdrop  # noqa: E402
+from key import backdrop  # noqa: E402
+
+HEPH, ATHENA = character.load("hephaestus"), character.load("athena")
+BG = HEPH.grey
+FX = compose.field(HEPH)
 
 N, H, W = 24, 40, 48
 REG = np.zeros((H, W), bool)
@@ -221,17 +228,26 @@ for rgba in EMBERS:
 def floor_case(total, by_arm):
     """Floors one pixel over a region of `total` px, `by_arm` of them by the forearm."""
     reg = np.zeros((640, 640), bool)
-    x0, y0, x1, y1 = cb.FOREARM
+    x0, y0, x1, y1 = HEPH.watch
     reg[600:, :] = True
     reg[y0:y1, x0:x1].flat[:by_arm] = True
     reg.flat[np.flatnonzero(reg)[total:]] = False
-    return cb.floors("t", reg, None, int(reg.sum()) + 1, by_arm + 1)
+    return cb.floors(HEPH, "t", reg, None, int(reg.sum()) + 1, by_arm + 1)
 
 
 def at_floors():
     reg = np.ones((640, 640), bool)
-    x0, y0, x1, y1 = cb.FOREARM
-    return cb.floors("t", reg, None, reg.size, (x1 - x0) * (y1 - y0))
+    x0, y0, x1, y1 = HEPH.watch
+    return cb.floors(HEPH, "t", reg, None, reg.size, (x1 - x0) * (y1 - y0))
+
+
+def watch_moves_with_crop():
+    """The watch patch in a card's pixels follows the character's own crop: Athena's threads
+    patch, x 60 to 300 of her square, starts 48 crop px in (her crop starts at 12)."""
+    size = ATHENA.sizes["1x"]
+    x0, y0, x1, y1 = cb.watch(ATHENA, size)
+    sx = size[0] / (ATHENA.crop[2] - ATHENA.crop[0])
+    return [x0 == round(48 * sx), x1 == round(288 * sx), cb.watch(ATHENA, None) == ATHENA.watch]
 
 
 def lanczos_reach():
@@ -239,17 +255,15 @@ def lanczos_reach():
     across and along, and corner-wise (the filter's footprint is a square)."""
     still = np.ones((640, 640), bool)
     still[320, 320] = False
-    size = compose.SIZES["1x"]
-    reg = cb.region(still, size)
-    sx = size[0] / (compose.X1 - compose.X0)
-    sy = size[1] / (compose.Y1 - compose.Y0)
-    cx, cy = int((320 - compose.X0) * sx), int((320 - compose.Y0) * sy)
-    near = int(
-        (320 + 6 - compose.X0) * sx
-    )  # 6 source px off: inside 3 output px of reach
-    far = int((320 + 40 - compose.X0) * sx)
-    diag_y = int((320 + 5 - compose.Y0) * sy)  # 5 px off on both axes
-    diag_x = int((320 + 5 - compose.X0) * sx)
+    size = HEPH.sizes["1x"]
+    reg = cb.region(HEPH, still, size)
+    X0, Y0, X1, Y1 = HEPH.crop
+    sx, sy = size[0] / (X1 - X0), size[1] / (Y1 - Y0)
+    cx, cy = int((320 - X0) * sx), int((320 - Y0) * sy)
+    near = int((320 + 6 - X0) * sx)  # 6 source px off: inside 3 output px of reach
+    far = int((320 + 40 - X0) * sx)
+    diag_y = int((320 + 5 - Y0) * sy)  # 5 px off on both axes
+    diag_x = int((320 + 5 - X0) * sx)
     return [
         not reg[cy, near],
         bool(reg[cy, far]),
@@ -262,24 +276,38 @@ def wholly_still():
     """A card pixel whose box straddles the eroded edge of a moving area is left out."""
     still = np.ones((640, 640), bool)
     still[:, :330] = False
-    size = compose.SIZES["1x"]
-    reg = cb.region(still, size)
-    sx = size[0] / (compose.X1 - compose.X0)
+    size = HEPH.sizes["1x"]
+    reg = cb.region(HEPH, still, size)
+    X0, _, X1, _ = HEPH.crop
+    sx = size[0] / (X1 - X0)
     reach = int(np.ceil(cb.LANCZOS_A / sx))
     cols = np.nonzero(reg[100])[0]
-    return [compose.X0 + cols.min() / sx >= 330 + reach - 1e-6]
+    return [X0 + cols.min() / sx >= 330 + reach - 1e-6]
+
+
+def region_follows_crop():
+    """A card's region is cut from the character's own crop: a still column at x 12 to 19 of
+    the square is Athena's first card columns (her crop starts at 12) and none of Heph's (his
+    starts at 20, where the square moves)."""
+    still = np.zeros((640, 640), bool)
+    still[:, 12:20] = True
+    still[:, 200:400] = True  # room for the erosion's reach
+    a = cb.region(ATHENA, still, ATHENA.sizes["2x"])
+    h = cb.region(HEPH, still, HEPH.sizes["2x"])
+    return [bool(a[:, 0].all()), a.shape == (584, 564), not h[:, :4].any()]
 
 
 def compose_embers():
     """ember_masks follows compose's own layer: something drawn in the burst's frames, the mask
     grows by the bleed, and frames line up with the card's."""
-    size = compose.SIZES["1x"]
-    m = cb.ember_masks(size, compose.N)
-    burst = m[compose.BURST + 2].sum()
+    size = HEPH.sizes["1x"]
+    m = cb.ember_masks(HEPH, size)
+    burst = m[FX.burst + 2].sum()
     return [
-        m.shape == (compose.N, size[1], size[0]),
+        m.shape == (HEPH.frames, size[1], size[0]),
         burst > 0,
         m.any(axis=(1, 2)).all(),
+        cb.ember_masks(ATHENA, ATHENA.sizes["1x"]) is None,  # she has none
     ]
 
 
@@ -293,10 +321,23 @@ def compose_short_take():
         for i in range(3):
             Image.new("RGBA", (640, 640)).save(src / f"{i + 1:03d}.png")
         try:
-            compose.main(src, pathlib.Path(d) / "card")
+            compose.main(HEPH, src, pathlib.Path(d) / "card")
             return False
         except SystemExit:
             return True
+
+
+def spark_fits(spare):
+    """compose's embers for Heph with a loop `spare` frames longer than his last spark needs:
+    True when they build, False when refused."""
+    import dataclasses
+
+    need = FX.burst + max(s["life"] for s in FX.sparks) + 1
+    try:
+        compose.Field(dataclasses.replace(HEPH, frames=need + spare))
+        return True
+    except SystemExit:
+        return False
 
 
 REAL = {}  # compose's real ember masks on the 1x card, made once
@@ -309,25 +350,24 @@ def real_embers(paint_ring):
     Measured around the burst only, which keeps the case quick."""
     from scipy import ndimage
 
-    size, t = compose.SIZES["1x"], compose.BURST + 2
+    size, t = HEPH.sizes["1x"], FX.burst + 2
     if not REAL:
-        REAL["masks"] = cb.ember_masks(size, compose.N)
-    drawn_t = (
-        cb.to_card(np.asarray(compose.ember_layer(t).getchannel("A")) > 0, size) > 0
-    )
+        REAL["masks"] = cb.ember_masks(HEPH, size)
+    drawn_t = cb.to_card(np.asarray(FX.layer(t).getchannel("A")) > 0, size) > 0
     away = ndimage.distance_transform_cdt(~drawn_t, metric="chessboard")
-    f = np.zeros((compose.N, size[1], size[0], 4), np.float32)
+    f = np.zeros((HEPH.frames, size[1], size[0], 4), np.float32)
     f[t][drawn_t] = EMBER
     if (
         paint_ring
     ):  # 1 px past BLEED, not cb.EMBER_BLEED: one px more excusal fails this
         f[t][away == BLEED + 1] = GHOST
     reg = away <= BLEED + 12
-    return cb.measure("t", f, reg, BACKS, REAL["masks"], compose.N)
+    return cb.measure("t", f, reg, BACKS, REAL["masks"], HEPH.frames)
 
 
-def poster_case(card, patch):
-    """A poster with `patch` painted in its backdrop."""
+def poster_case(card, patch, embers=True):
+    """A poster with `patch` painted in its backdrop; a card's with compose's ember mask, or
+    with none (embers=False: a character without embers)."""
     reg = np.zeros((H, W), bool)
     reg[4:36, 4:44] = True
     if card:
@@ -336,14 +376,18 @@ def poster_case(card, patch):
         img = np.concatenate([backdrop(H, W), np.full((H, W, 1), 255.0)], -1)
     if patch:
         img[PATCH] = patch
-    embers = np.zeros((H, W), bool)
+    mask = np.zeros((H, W), bool)
     if card and patch == EMBER:
-        embers[PATCH] = True
-    return cb.poster("t", img, reg, embers if card else None)
+        mask[PATCH] = True
+    return cb.poster("t", img, reg, mask if card and embers else None, card)
 
 
 cases += [
     ("compose refuses a take of the wrong length", compose_short_take, bool),
+    ("compose's embers build in a loop just long enough for the last spark", lambda: spark_fits(0),
+     bool),
+    ("compose refuses a loop one frame too short for a spark", lambda: spark_fits(-1),
+     lambda ok: ok is False),
     ("compose's own embers, painted where it drew them, pass", lambda: real_embers(False),
      passes),
     ("a faint ghost just past the embers' bleed fails", lambda: real_embers(True),
@@ -355,12 +399,18 @@ cases += [
     ("a card poster with a faint grey patch", lambda: poster_case(True, GHOST),
      fails_with("not clear")),
     ("a card poster's ember where compose drew one", lambda: poster_case(True, EMBER), passes),
+    ("a card poster with no embers: a clean one passes", lambda: poster_case(True, None, False),
+     passes),
+    ("a card poster with no embers is judged clear, not on the glow",
+     lambda: poster_case(True, GHOST, False), fails_with("not clear")),
     ("a poster of the wrong size", lambda: cb.poster("t", np.zeros((H, W + 1, 4)), REG),
      fails_with("want")),
     ("a region one under its floor", lambda: floor_case(5000, 100), fails_with("backdrop px")),
     ("a region one under its forearm floor", lambda: floor_case(5000, 100),
      fails_with("forearm")),
     ("a region at its floors", at_floors, passes),
+    ("the watch patch follows the character's crop", watch_moves_with_crop, all),
+    ("a card's region follows the character's crop", region_follows_crop, all),
     ("card region keeps clear of the resize's reach", lanczos_reach, all),
     ("card region keeps only wholly still boxes", wholly_still, all),
     ("ember masks come from compose's own layer", compose_embers, all),

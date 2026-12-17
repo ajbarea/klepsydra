@@ -502,9 +502,13 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   assert.match(block(`${FULL} .marks:not(:empty)`), /position: static;[\s\S]*grid-area: marks;/, "the crew marks off the portrait, at the epithet's end");
   // The loop's box keeps its stand's aspect: the poster's canvas (VP8X, 24-bit width-1 and height-1 at 24 and 27).
   const kourai = JSON.parse(read("./fleet/themes/kourai.json"));
-  const webp = readFileSync(new URL("./fleet/faces/kourai/hephaestus-idle.webp", import.meta.url));
-  const [w, h] = [24, 27].map((at) => 1 + webp.readUIntLE(at, 3));
-  assert.ok(Math.abs(w / h - kourai.characters.am_michael.stand[0]) < 0.002, `the poster's ${w} x ${h} is Heph's stand aspect`);
+  const moving = Object.values(kourai.characters).filter((c) => c.idle);
+  assert.ok(moving.length >= 2, "Hephaestus and Athena move (#831)");
+  for (const c of moving) {
+    const webp = readFileSync(new URL(`./fleet/faces/kourai/${c.face}-idle.webp`, import.meta.url));
+    const [w, h] = [24, 27].map((at) => 1 + webp.readUIntLE(at, 3));
+    assert.ok(Math.abs(w / h - c.stand[0]) < 0.002, `${c.name}'s poster, ${w} x ${h}, keeps the stand's aspect`);
+  }
   assert.match(block(`.wall:not([data-density="compact"]) .card.has-stand.has-loop:not(.tone-done, .dim) .figure`), /display: none;/, "the still gives way, on a full card only");
   const rules = [...standCss.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]*)\{([^{}]*)\}/g)];
   for (const [, sel, body] of rules) if (/video|figure/.test(sel)) assert.doesNotMatch(body, /mask|clip-path|filter/, `${sel.trim()}: alpha in the frames, not a mask or a per-frame filter`);

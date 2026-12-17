@@ -1,5 +1,26 @@
 # IMPL: klepsydra main
 
+## Branch athena-idle-831 (#831): Athena's idle loop on the wall, at parity with Heph
+- scripts/idle builds any character: `build.sh NAME TAKE` reads NAME/character.toml (take_sha256,
+  grey, smoke, frames, start, crop, fade, pockets, [cut] window + crossfade, [embers], [check]
+  watch + floors; character.py refuses bad values by name) and keeps NAME's ratchet baselines.
+  cut.py checks the take's hash, then cuts (seam guard 1.6x) or copies a take with no [cut].
+  Heph's frames are byte-identical to main's; both ratchets pass unset.
+- Athena: take 2 frames 11-86 (76, 3.17 s), xfade 6, crop 12-630, no embers, no smoke. Faces from
+  v2 (`cutout-portraits.py --flat`, no model). kourai-khryseai#305 merged (d0591fe), credited.
+- Review: r1 (code-review 9, reader 1 Should-fix) and r2 (code-review 10, reader 1 Blocking: a
+  stale test message) fixed. r3 (12-16): reader mergeable (Heph byte-identical to main, both
+  builds reproduce the committed files, Athena 1.00x seam); its Minors and code-review's fixed in
+  aa0534a (strict config types, unknown keys, floors >= 1, watch past crop, cut.py streams);
+  verify pass mergeable, its Minors fixed next (xfade <= loop, bool for a number, Python >=3.12).
+  128 mutants killed.
+- Delivered score (score_athena.py on athena-idle-full.webm vs the v2 portrait lit by key.py):
+  one 125 ms blink, seam 1.38 MAD, frame 0 SSIM 0.79, torso drift 0.78% of width.
+- PR #885 (squash auto-merge), rebased on #876. Next: build-windows + install, AFTER shots,
+  shots/2026-12-10/klepsydra-831-*, Desktop copy, fleet done.
+- Verify: `uv run scripts/idle/test_*.py`, `fleet heavy uv run scripts/idle/test_mutants.py`,
+  `uv run scripts/idle/check_backdrop.py`, `node --test src/fleet-idle.test.js src/fleet-model.test.js`.
+
 ## In flight 12-16: #821 no empty band under a figure (branch fix-821-wall-gap)
 - Comfortable cards keep their own height (align-self: start). A cast stand card (not the tall
   hero, unless Full text) is block flow in one CSS nest: a float (.meta::before) as tall as the

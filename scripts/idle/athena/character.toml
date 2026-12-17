@@ -1,0 +1,26 @@
+# Athena's idle loop (klepsydra#831): scripts/idle/build.sh athena TAKE
+# The take is Vids take 2 (Omni, 1080p, 6 s, 24 fps): her 1080 px square art at x 420 on 1920x1080.
+take = "kourai-khryseai assets/avatars/anime/idle/athena/takes/vids-take2.mp4"
+take_sha256 = "342e2a1814046df8eacf925df86370b7783eb59e29c8ae926d8a3842b1f8bd36"  # build.sh refuses any other file
+grey = 44        # the take's flat backdrop, about (43, 44, 46)
+smoke = false     # no purple in her art: nothing to unmix
+frames = 76      # the loop's length: 3.17 s
+start = 0        # the card's first frame: the window's first, her eyes open and nearest the portrait
+# x0, y0, x1, y1 in the 640 px square: the panels' left tip to the table's right end, the top of
+# the frame to its foot; Heph's size, so her card copies are his (564 x 584 and 282 x 292)
+crop = [12, 0, 630, 640]
+fade = { left = 2, right = 2, foot = 72 }  # px: her sides stand clear of the crop; the table's legs fade at the foot
+pockets_above = 0.7  # enclosed flat pockets above this share of the height are backdrop (between threads, panels and arm)
+
+# The loop in the take (Heph's scorer's best loop, review/athena-idle-vids scores/take2-score.json):
+# the square, frames 11 to 86 (0.46 to 3.63 s, one blink at 2.04 s), the last 6 blended toward 5 to 10
+[cut]
+crop = [420, 0, 1500, 1080]
+window = [11, 87]
+xfade = 6
+
+# check_backdrop.py: the patch where the key decides most (the threads between the panels and her
+# arm), and each copy's floors (95% of the 12-16 build) of backdrop px measured, overall and in it
+[check]
+watch = { name = "threads", box = [60, 60, 300, 330] }
+floors = { full = [158700, 16100], 2x = [107800, 9080], 1x = [24700, 1790] }

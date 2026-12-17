@@ -1,21 +1,21 @@
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.12"
 # dependencies = ["numpy==2.5.5", "pillow==13.0.0", "scipy==1.18.1"]
 # ///
-"""Heph's idle loops hold their backdrop still (klepsydra#783).
+"""Every character's idle loops hold their backdrop still (klepsydra#783, #831).
 
-Where the backdrop shows bare in every frame of the source take (backdrop-still.png, written by
-key.py), each shipped copy must hold one colour for the whole loop: the slate glow in the opaque
+Where the backdrop shows bare in every frame of the source take (<name>/backdrop-still.png,
+written by key.py), each shipped copy must hold one colour for the whole loop: the slate glow in the opaque
 portrait, nothing (alpha 0) in the card's cut-out copies, judged over every background wall.css
 gives a card, dark and light. Per frame, each pixel's distance from its own median over the loop
 (the largest over its channels) is averaged over a 5 px square, so a patch that flashes the
 wrong colour in even one frame stands out while encoder noise, scattered pixel by pixel,
 averages away. The card's embers and sparks rise across the backdrop on purpose: a pixel is left
 out of a frame's measure only where compose.py drew one in that frame. Each copy must also
-measure at least its floor of pixels, overall and by the hammer forearm, so it cannot pass by
-measuring nothing.
+measure at least its floor of pixels, overall and inside the character's watch patch (Heph's
+hammer forearm), so it cannot pass by measuring nothing.
 
-    uv run scripts/idle/check_backdrop.py          (CI: pipx run uv run ...)
+    uv run scripts/idle/check_backdrop.py [--character NAME]   (CI: pipx run uv run ...)
 """
 
 import argparse
@@ -32,11 +32,11 @@ from scipy import ndimage
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import character  # noqa: E402
 import compose  # noqa: E402
 from key import backdrop  # noqa: E402
 
 FACES = HERE.parents[1] / "src/fleet/faces/kourai"
-STILL = HERE / "backdrop-still.png"
 WALL_CSS = HERE.parents[1] / "src/fleet/wall.css"
 # Levels of 255. Encoding noise moves a backdrop pixel's 5 px average by up to about 10; its
 # median keeps the take's own grain (up to key.NEAR, 10) plus encoding noise, up to about 16
@@ -47,25 +47,10 @@ PLATE_OFF = 22.0  # the portrait's backdrop stays this close to the slate glow
 ALPHA_MAX = 12.0  # the card's backdrop stays this close to clear
 SHOWS = 4.0  # alpha: fainter shows nothing, whatever colour the encoder left under it
 EMBER_BLEED = 2  # px: how far VP9's chroma smears an ember past where compose drew it
-# x0, y0, x1, y1 in the square take: the forearm patch
-FOREARM = (340, 220, 640, 480)
 LANCZOS_A = 3  # compose's RESIZE reaches this many output pixels each side
-# name: (card size or None, fewest backdrop px measured, fewest inside the forearm patch).
-# The floors are 95% of what the committed build measures; a key or crop that measures less must
-# lower them here, in the diff, rather than pass on a smaller region.
-LOOPS = {
-    "hephaestus-idle-full.webm": (None, 129400, 6005),
-    "hephaestus-idle-full.mp4": (None, 129400, 6005),
-    "hephaestus-idle.webm": (compose.SIZES["2x"], 84000, 2510),
-    "hephaestus-idle-1x.webm": (compose.SIZES["1x"], 18600, 375),
-}
-
-
-# each loop's first frame, shown before it plays and instead of it (WebKit, slim cards)
-POSTERS = {
-    "hephaestus-idle-full.webp": None,
-    "hephaestus-idle.webp": compose.SIZES["2x"],
-}
+# Each character's floors (character.toml [check]: fewest backdrop px measured, overall and in
+# its watch patch) are 95% of what its build measured; a key or crop that measures less must
+# lower them there, in the diff, rather than pass on a smaller region.
 
 
 def card_backgrounds(css=WALL_CSS):
@@ -110,19 +95,20 @@ def decode(path):
 
 
 def to_card(mask, size):
-    """A crop-sized mask (compose.H x compose.W) in a card copy's pixels, by area."""
+    """A crop-sized mask in a card copy's pixels, by area."""
     m = Image.fromarray(mask.astype(np.float32), "F").resize(size, Image.BOX)
     return np.asarray(m)
 
 
-def region(still, size):
+def region(ch, still, size):
     """The still backdrop in a copy's pixels. A card pixel counts only when every source pixel
     its resize reads is still: the mask is first eroded by the filter's reach (a square, the
     larger of the two axes' reach), then shrunk with a box and kept where the box is wholly
     still."""
     if not size:
         return still
-    crop = still[compose.Y0 : compose.Y1, compose.X0 : compose.X1]
+    x0, y0, x1, y1 = ch.crop
+    crop = still[y0:y1, x0:x1]
     h, w = crop.shape
     reach = math.ceil(LANCZOS_A * max(w / size[0], h / size[1]))
     crop = ndimage.binary_erosion(
@@ -132,40 +118,43 @@ def region(still, size):
 
 
 @functools.lru_cache(maxsize=4)
-def ember_masks(size, n):
+def ember_masks(ch, size):
     """Per card frame: where compose.py drew an ember, spark or their glow, widened by the
-    encoder's bleed."""
+    encoder's bleed; None for a character with no embers."""
+    fx = compose.field(ch)
+    if fx is None:
+        return None
     grow = np.ones((1, 3, 3), bool)
     drawn = np.stack(
         [
-            to_card(np.asarray(compose.ember_layer(i).getchannel("A")) > 0, size) > 0
-            for i in range(n)
+            to_card(np.asarray(fx.layer(i).getchannel("A")) > 0, size) > 0
+            for i in range(ch.frames)
         ]
     )
     return ndimage.binary_dilation(drawn, grow, iterations=EMBER_BLEED)
 
 
-def forearm(size):
-    """The forearm patch in a copy's pixels: (x0, y0, x1, y1)."""
-    x0, y0, x1, y1 = FOREARM
+def watch(ch, size):
+    """The character's watch patch in a copy's pixels: (x0, y0, x1, y1)."""
+    x0, y0, x1, y1 = ch.watch
     if not size:
-        return FOREARM
-    sx = size[0] / (compose.X1 - compose.X0)
-    sy = size[1] / (compose.Y1 - compose.Y0)
-    return (round((x0 - compose.X0) * sx), round((y0 - compose.Y0) * sy),
-            round((x1 - compose.X0) * sx), round((y1 - compose.Y0) * sy))  # fmt: skip
+        return ch.watch
+    cx0, cy0, cx1, cy1 = ch.crop
+    sx, sy = size[0] / (cx1 - cx0), size[1] / (cy1 - cy0)
+    return (round((x0 - cx0) * sx), round((y0 - cy0) * sy),
+            round((x1 - cx0) * sx), round((y1 - cy0) * sy))  # fmt: skip
 
 
-def floors(name, reg, size, least, least_forearm):
+def floors(ch, name, reg, size, least, least_watch):
     """The failures when a copy's region is smaller than its floors."""
-    x0, y0, x1, y1 = forearm(size)
-    total, by_arm = int(reg.sum()), int(reg[y0:y1, x0:x1].sum())
+    x0, y0, x1, y1 = watch(ch, size)
+    total, by_patch = int(reg.sum()), int(reg[y0:y1, x0:x1].sum())
     errs = []
     if total < least:
         errs.append(f"{name}: measures {total} backdrop px, want {least}")
-    if by_arm < least_forearm:
+    if by_patch < least_watch:
         errs.append(
-            f"{name}: measures {by_arm} px by the forearm, want {least_forearm}"
+            f"{name}: measures {by_patch} px by the {ch.watch_name}, want {least_watch}"
         )
     return errs
 
@@ -238,14 +227,15 @@ def measure(name, frames, reg, backs=None, embers=None, n=None):
     return errs
 
 
-def poster(name, img, reg, embers=None):
+def poster(name, img, reg, embers=None, card=False):
     """The failures for a poster (H, W, 4): the portrait's backdrop on the slate glow, the
-    card's clear outside compose's first-frame embers."""
+    card's clear outside compose's first-frame embers (embers: where it drew them, or None)."""
     if img.shape[:2] != reg.shape:
         h, w = reg.shape
         return [f"{name}: {img.shape[1]}x{img.shape[0]}, want {w}x{h}"]
-    if embers is not None:
-        off, what, lim = np.where(embers, 0, img[..., 3]), "not clear (alpha", ALPHA_MAX
+    if card:
+        alpha = img[..., 3] if embers is None else np.where(embers, 0, img[..., 3])
+        off, what, lim = alpha, "not clear (alpha", ALPHA_MAX
     else:
         off = np.abs(img[..., :3] - backdrop(*reg.shape)).max(-1)
         what, lim = "off the slate (by", PLATE_OFF
@@ -255,28 +245,41 @@ def poster(name, img, reg, embers=None):
     return [f"{name}: {bad} backdrop px {what} up to {off.max():.0f})"] if bad else []
 
 
+def check(ch, faces, still, backs):
+    """The failures for one character's loops and posters in faces, over its still mask."""
+    errs = []
+    regions = {size: region(ch, still, size) for size in (None, *ch.sizes.values())}
+    for name, (size, least, least_watch) in ch.loops.items():
+        reg = regions[size]
+        errs += floors(ch, name, reg, size, least, least_watch)
+        frames = decode(faces / name)
+        embers = ember_masks(ch, size) if size else None
+        errs += measure(name, frames, reg, backs if size else None, embers, ch.frames)
+    for name, size in ch.posters.items():
+        img = np.asarray(Image.open(faces / name).convert("RGBA")).astype(np.float32)
+        masks = ember_masks(ch, size) if size else None
+        embers = None if masks is None else masks[0]
+        errs += poster(name, img, regions[size], embers, card=bool(size))
+    return errs
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument(
         "--faces", type=pathlib.Path, default=FACES, help="the loops' folder"
     )
-    ap.add_argument("--still", type=pathlib.Path, default=STILL, help="the still mask")
+    ap.add_argument("--character", help="one character (default: every one)")
+    ap.add_argument("--still", type=pathlib.Path, help="its still mask (default: its own)")
     args = ap.parse_args(argv)
-    still = np.asarray(Image.open(args.still).convert("L")) == 255
+    if args.still and not args.character:
+        ap.error("--still is one character's: name it with --character")
     backs = card_backgrounds()
     errs = []
-    for name, (size, least, least_forearm) in LOOPS.items():
-        reg = region(still, size)
-        errs += floors(name, reg, size, least, least_forearm)
-        frames = decode(args.faces / name)
-        embers = ember_masks(size, compose.N) if size else None
-        errs += measure(name, frames, reg, backs if size else None, embers, compose.N)
-    for name, size in POSTERS.items():
-        img = np.asarray(Image.open(args.faces / name).convert("RGBA")).astype(
-            np.float32
-        )
-        embers = ember_masks(size, compose.N)[0] if size else None
-        errs += poster(name, img, region(still, size), embers)
+    for name in [args.character] if args.character else character.names():
+        ch = character.load(name)
+        path = args.still or ch.dir / "backdrop-still.png"
+        still = np.asarray(Image.open(path).convert("L")) == 255
+        errs += check(ch, args.faces, still, backs)
     for e in errs:
         print("  ", e)
     return 1 if errs else 0

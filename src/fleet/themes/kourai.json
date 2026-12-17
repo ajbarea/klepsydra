@@ -12,7 +12,7 @@
     "af_heart": {"name": "Cupid", "face": "cupid", "accent": "#D55E00", "gender": "f", "epithet": "Arrow of the Heart", "head": [0.5, 0.22, 0.11], "stand": [1.0, 0.5, 0.22], "motif": "sparks"},
     "am_michael": {"name": "Hephaestus", "face": "hephaestus", "accent": "#DA8C20", "gender": "m", "epithet": "Master of the Forge", "head": [0.5, 0.21, 0.15], "stand": [0.9658, 0.48, 0.2], "motif": "burst", "idle": [0.48, 0.2]},
     "bf_alice": {"name": "Techne", "face": "techne", "accent": "#FFC832", "gender": "f", "epithet": "Artisan of Code", "head": [0.5, 0.23, 0.15], "stand": [0.8995, 0.489, 0.144], "motif": "shimmer"},
-    "bf_emma": {"name": "Athena", "face": "athena", "accent": "#7A8B3C", "gender": "f", "epithet": "Strategist of the Forge", "head": [0.55, 0.22, 0.17], "stand": [0.9882, 0.54, 0.212], "motif": "burst"},
+    "bf_emma": {"name": "Athena", "face": "athena", "accent": "#7A8B3C", "gender": "f", "epithet": "Strategist of the Forge", "head": [0.5, 0.248, 0.16], "stand": [0.9658, 0.502, 0.219], "motif": "burst", "idle": [0.502, 0.219]},
     "af_bella": {"name": "Kallos", "face": "kallos", "accent": "#FFDCA0", "gender": "f", "epithet": "Eye of Elegance", "head": [0.48, 0.29, 0.16], "stand": [0.9383, 0.495, 0.188], "motif": "shimmer"},
     "bf_isabella": {"name": "Mneme", "face": "mneme", "accent": "#B496DC", "gender": "f", "epithet": "Keeper of Memory", "head": [0.48, 0.25, 0.16], "stand": [0.8922, 0.535, 0.16], "motif": "shimmer"},
     "am_puck": {"name": "Puck", "face": "puck", "accent": "#009E73", "gender": "m", "epithet": "Spirit of Mischief", "head": [0.5, 0.25, 0.15], "stand": [0.8826, 0.47, 0.178], "motif": "sparks"},
