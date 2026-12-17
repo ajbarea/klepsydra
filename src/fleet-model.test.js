@@ -229,8 +229,15 @@ test("identity: a character with an idle loop brings its files, and stands as it
   }
   assert.equal(as({ head: undefined }), null, "no loop without a placed figure: compact density shows the figure's round portrait instead");
   assert.equal(identity(session(), { characters: {} }).loop, null, "a medallion has none");
-  const other = Object.entries(cast.characters).filter(([voice]) => voice !== "am_michael");
-  for (const [voice] of other) assert.equal(identity(session({ voice }), cast).loop, null, `${voice} keeps its still`);
+  // Athena, the orchestrator's other face, moves too (#831): her loop's files, her first frame as her stand.
+  const athena = identity(session({ voice: "bf_emma" }), cast);
+  assert.equal(athena.loop.webm, "fleet/faces/kourai/athena-idle.webm");
+  assert.equal(athena.figure.stand.src, "fleet/faces/kourai/athena-idle.webp");
+  for (const [voice, c] of Object.entries(cast.characters)) {
+    const loop = identity(session({ voice }), cast).loop;
+    if (c.idle) assert.equal(loop?.webm, `fleet/faces/kourai/${c.face}-idle.webm`, `${voice} moves`);
+    else assert.equal(loop, null, `${voice} keeps its still`);
+  }
 });
 
 test("identity: a character brings its epithet, its figure placed by its head, and its full portrait", () => {

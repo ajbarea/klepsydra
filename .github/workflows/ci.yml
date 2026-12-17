@@ -304,10 +304,10 @@ jobs:
             CI_GATE_CHANGED_FILE=$RUNNER_TEMP/changed bash scripts/ci-gate-guard.sh
           fi
 
-  # Heph's idle loops (#783): where the backdrop shows bare, every copy holds one colour
-  # for the whole loop. On a pull request, only when the loops or their tools changed.
+  # The characters' idle loops (#783, #831): where the backdrop shows bare, every copy holds one
+  # colour for the whole loop. On a pull request, only when the loops or their tools changed.
   idle-loops:
-    name: Heph's idle loops hold their backdrop
+    name: The idle loops hold their backdrop
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -322,7 +322,7 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           if [[ $EVENT == pull_request ]] && changed=$(python3 -I fleet/ci_gate.py changed HEAD^1 HEAD) \
-            && ! grep -qE '^(scripts/idle/|src/fleet/faces/kourai/hephaestus-idle|src/fleet/wall\.css$|\.github/workflows/ci\.yml$)' <<<"$changed"; then
+            && ! grep -qE '^(scripts/idle/|src/fleet/faces/kourai/[a-z][a-z0-9-]*-idle|src/fleet/wall\.css$|\.github/workflows/ci\.yml$)' <<<"$changed"; then
             echo "no idle-loop change"; exit 0
           fi
           command -v ffmpeg >/dev/null || { sudo apt-get update && sudo apt-get install -y ffmpeg; }
@@ -330,6 +330,8 @@ jobs:
           pipx run uv==0.13.6 run scripts/idle/test_check_backdrop.py
           pipx run uv==0.13.6 run scripts/idle/test_ratchet.py
           pipx run uv==0.13.6 run scripts/idle/test_check_main.py
+          pipx run uv==0.13.6 run scripts/idle/test_character.py
+          pipx run uv==0.13.6 run scripts/idle/test_cut.py
           pipx run uv==0.13.6 run scripts/idle/test_mutants.py
           pipx run uv==0.13.6 run scripts/idle/check_backdrop.py
 

@@ -28,7 +28,7 @@ export function loopVideo(doc = document) {
   return v;
 }
 
-/** The 1x copy's height in pixels (scripts/idle/compose.py SIZES), which the slot test checks: the tall stand's css height (wall.css) fits within its stretch. */
+/** The 1x copy's height in pixels (scripts/idle/character.py H1), which the slot test checks: the tall stand's css height (wall.css) fits within its stretch. */
 export const LOOP_1X_HEIGHT = 292;
 /** How far the 1x copy may be drawn past its size before the 2x plays: a 125% display keeps it. */
 export const LOOP_1X_STRETCH = 1.25;

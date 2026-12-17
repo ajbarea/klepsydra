@@ -312,8 +312,8 @@ id = "idle-loops"
 class = "tests"
 ci = ["ci.yml/idle-loops/Backdrop check"]
 # CI's own scope for a pull request: the loops, their tools, the wall's CSS, the workflow.
-paths = ["scripts/idle/**", "src/fleet/faces/kourai/hephaestus-idle*", "src/fleet/wall.css", ".github/workflows/ci.yml"]
-run = "for t in test_key test_check_backdrop test_ratchet test_check_main test_mutants check_backdrop; do uv run scripts/idle/$t.py || exit 1; done"
+paths = ["scripts/idle/**", "src/fleet/faces/kourai/*-idle*", "src/fleet/wall.css", ".github/workflows/ci.yml"]
+run = "for t in test_key test_check_backdrop test_ratchet test_check_main test_character test_cut test_mutants check_backdrop; do uv run scripts/idle/$t.py || exit 1; done"
 heavy = true
 requires = ["ffmpeg", "uv"]
 

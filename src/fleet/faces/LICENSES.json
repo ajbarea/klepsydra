@@ -272,20 +272,36 @@
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/athena-figure.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/athena-cutout.webp, scaled to 384 px",
+    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its flat grey backdrop by scripts/cutout-portraits.py --flat (scripts/idle/key.py) as assets/portraits/athena-cutout.webp, head to waist, scaled to 384 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/athena-full.webp": {
     "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/athena.jpg), whole, 768 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
-  "kourai/athena-stand-1x.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/athena-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 220 px wide",
-    "license": "MIT (Copyright (c) 2026 AJ Barea)"
+  "kourai/athena-idle-1x.webm": {
+    "source": "kourai-khryseai assets/avatars/anime/idle/athena/takes/vids-take2.mp4 (https://github.com/ajbarea/kourai-khryseai, d0591fe, sha256 342e2a1814046df8eacf925df86370b7783eb59e29c8ae926d8a3842b1f8bd36), an idle loop generated with Google Vids (Omni) from the Athena v2 portrait, cut to frames 11-86 of its 1080 px square at x 420 with a 6-frame crossfade by scripts/idle/cut.py, its grey backdrop keyed once for the whole loop by scripts/idle/key.py, cut out, cropped to her whole figure (x 12-630 of 640, the panels to the table's end) with its cut edges faded by scripts/idle/compose.py, scaled to 282x292 for a 1x display, VP9 with alpha",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
   },
-  "kourai/athena-stand.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/athena-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 440 px wide",
-    "license": "MIT (Copyright (c) 2026 AJ Barea)"
+  "kourai/athena-idle-full.mp4": {
+    "source": "kourai-khryseai assets/avatars/anime/idle/athena/takes/vids-take2.mp4 (https://github.com/ajbarea/kourai-khryseai, d0591fe, sha256 342e2a1814046df8eacf925df86370b7783eb59e29c8ae926d8a3842b1f8bd36), an idle loop generated with Google Vids (Omni) from the Athena v2 portrait, cut to frames 11-86 of its 1080 px square at x 420 with a 6-frame crossfade by scripts/idle/cut.py, its grey backdrop keyed once for the whole loop by scripts/idle/key.py, lit with the slate glow and a cool rim, the whole figure, 640x640, H.264",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/athena-idle-full.webm": {
+    "source": "kourai-khryseai assets/avatars/anime/idle/athena/takes/vids-take2.mp4 (https://github.com/ajbarea/kourai-khryseai, d0591fe, sha256 342e2a1814046df8eacf925df86370b7783eb59e29c8ae926d8a3842b1f8bd36), an idle loop generated with Google Vids (Omni) from the Athena v2 portrait, cut to frames 11-86 of its 1080 px square at x 420 with a 6-frame crossfade by scripts/idle/cut.py, its grey backdrop keyed once for the whole loop by scripts/idle/key.py, lit with the slate glow and a cool rim, the whole figure, 640x640, VP9",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/athena-idle-full.webp": {
+    "source": "kourai-khryseai assets/avatars/anime/idle/athena/takes/vids-take2.mp4 (https://github.com/ajbarea/kourai-khryseai, d0591fe, sha256 342e2a1814046df8eacf925df86370b7783eb59e29c8ae926d8a3842b1f8bd36), an idle loop generated with Google Vids (Omni) from the Athena v2 portrait, cut to frames 11-86 of its 1080 px square at x 420 with a 6-frame crossfade by scripts/idle/cut.py, its grey backdrop keyed once for the whole loop by scripts/idle/key.py, lit with the slate glow and a cool rim, the whole figure, 640x640, its first frame",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/athena-idle.webm": {
+    "source": "kourai-khryseai assets/avatars/anime/idle/athena/takes/vids-take2.mp4 (https://github.com/ajbarea/kourai-khryseai, d0591fe, sha256 342e2a1814046df8eacf925df86370b7783eb59e29c8ae926d8a3842b1f8bd36), an idle loop generated with Google Vids (Omni) from the Athena v2 portrait, cut to frames 11-86 of its 1080 px square at x 420 with a 6-frame crossfade by scripts/idle/cut.py, its grey backdrop keyed once for the whole loop by scripts/idle/key.py, cut out, cropped to her whole figure (x 12-630 of 640, the panels to the table's end) with its cut edges faded by scripts/idle/compose.py, 564x584, VP9 with alpha",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/athena-idle.webp": {
+    "source": "kourai-khryseai assets/avatars/anime/idle/athena/takes/vids-take2.mp4 (https://github.com/ajbarea/kourai-khryseai, d0591fe, sha256 342e2a1814046df8eacf925df86370b7783eb59e29c8ae926d8a3842b1f8bd36), an idle loop generated with Google Vids (Omni) from the Athena v2 portrait, cut to frames 11-86 of its 1080 px square at x 420 with a 6-frame crossfade by scripts/idle/cut.py, its grey backdrop keyed once for the whole loop by scripts/idle/key.py, cut out, cropped to her whole figure (x 12-630 of 640, the panels to the table's end) with its cut edges faded by scripts/idle/compose.py, 564x584, its first frame",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
   },
   "kourai/chronos-192.webp": {
     "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/chronos.jpg), head cropped and scaled to 192 px",
