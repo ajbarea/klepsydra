@@ -177,6 +177,18 @@ def bar(browser, port, width, height, query, fleet):
     return shot
 
 
+def today(browser, port):
+    """Today, the water clock: the demo day (scripts/fixtures/day-demo.json)
+    behind eight sessions, at 1920."""
+    page = wall(browser, port, 1920, 1000, "demo=8", "comfortable")
+    page.keyboard.press("t")
+    page.wait_for_function("document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    shot = page.screenshot()
+    page.close()
+    return shot
+
+
 def main():
     handler = functools.partial(Quiet, directory=str(ROOT))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -224,6 +236,8 @@ def main():
         page.wait_for_timeout(SETTLE_MS)
         save(page.locator("#needs-room").screenshot(), "needs-you")
         page.close()
+
+        save(today(browser, port), "today")
 
         # A wrap-up under way: each card says where its session stands.
         page = wall(browser, port, 1920, 1000, "demo=8&wrapup", "comfortable")
