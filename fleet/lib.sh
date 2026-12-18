@@ -628,10 +628,13 @@ pane_locked() { # PANE COMMAND [ARG...]
     FLEET_PANE_HELD=$p "$@"
   )
 }
+# The Remote Control menu's footer: "Enter to select · Esc to continue" up to
+# 2.1.316, "enter to select · esc to close" from 2.1.352.
+RC_MENU_RE='[Ee]nter to select · [Ee]sc to (continue|close)'
 rc_settled() { # the connect line, or the menu shown when it is already on
   local l
   screen_parse "$1"
-  [[ $SCR_PLAIN == *'Enter to select · Esc to continue'* ]] && return 0
+  [[ $SCR_PLAIN =~ $RC_MENU_RE ]] && return 0
   nonblank_tail 4 "$ABOVE"
   for l in "${NEAR[@]}"; do [[ $l == *'/remote-control is active'* ]] && { idle_empty "$1"; return; }; done
   return 1
@@ -659,8 +662,8 @@ remote_control_now() { # PANE
     return 1
   fi
   s=$(screen "$p")
-  if grep -q 'Enter to select · Esc to continue' <<<"$(plain <<<"$s")"; then
-    # Continue is preselected the first time the menu shows; Esc also continues.
+  if grep -Eq "$RC_MENU_RE" <<<"$(plain <<<"$s")"; then
+    # Continue is preselected the first time the menu shows; Esc also closes it.
     if plain <<<"$s" | grep -Eq '^ *❯ Continue'; then t send-keys -t "$p" Enter; else t send-keys -t "$p" Escape; fi
     wait_for "$p" "$(capped 10)" idle_empty || return 1
   fi

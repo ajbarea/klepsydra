@@ -237,6 +237,12 @@ p=$(pane read '{"above":["hello"]}'); settle
 s=$(screen "$p")
 check "an empty prompt reads empty (the dim placeholder is not text)" "[$(input_text "$s")]" "[]"
 check "and idle" "$(idle_empty "$s" && echo yes)" "yes"
+check "#900: the 2.1.352 Remote Control menu (esc to close) counts as settled" \
+  "$(rc_settled "$(<"$here/../hooks/fixtures/pane-rc-menu-2.1.352.txt")" && echo yes)" "yes"
+check "#900: and the 2.1.316 footer still does" \
+  "$(rc_settled $'  Remote Control\n\n  Enter to select · Esc to continue' && echo yes)" "yes"
+check "#900: an idle prompt without the menu or the connect line does not" \
+  "$(rc_settled "$(<"$here/../hooks/fixtures/pane-idle-2.1.302.txt")" || echo no)" "no"
 t send-keys -t "$p" -l "a note from AJ"; settle
 check "a typed line" "$(input_text "$(screen "$p")")" "a note from AJ"
 t send-keys -t "$p" C-u

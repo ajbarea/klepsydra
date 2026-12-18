@@ -82,7 +82,7 @@ old_holds_input() { [[ -n $(old_input_text "$1") ]]; }
 old_rc_settled() {
   local p
   p=$(old_plain <<<"$1")
-  grep -q 'Enter to select · Esc to continue' <<<"$p" && return 0
+  grep -Eq '[Ee]nter to select · [Ee]sc to (continue|close)' <<<"$p" && return 0
   old_split_screen "$1"
   old_near 4 | grep -q '/remote-control is active' && old_idle_empty "$1"
 }
@@ -137,6 +137,7 @@ $RULE"
   " Stop and wait for limit to reset
  Enter to confirm · Esc to cancel"
   " Enter to select · Esc to continue"
+  " ↑/↓ to navigate · enter to select · esc to close"
   ""
 )
 belows=(
