@@ -902,6 +902,7 @@ REFUSED = [
     ("echo a | sed \"s/.*$[]*/touch PWNED/e;s/]//\"", "", "malformed"),
     ("echo a | sed \"s/x/$[1+1]/\" f", "", "malformed"),
     ("echo $[ ; rm -rf ~/ajsoftworks/klepsydra", "", "malformed"),  # an unclosed $[: unreadable
+    ("sed -i 1d x$\\[1] f; echo \"", "ajsoftworks/other", "malformed"),  # an open quote: the fallback reads x$[1] as built
     ("printf -- '-es/.*/id>PWN/e\\n' | xargs -I% -L1 sed -n p f", "", "malformed"),
     ("printf x | xargs -I% -l sed -n p f", "", "malformed"),
     ("printf x | xargs --replace=% --max-lines=1 sed -n p f", "", "malformed"),
@@ -2661,8 +2662,7 @@ def refusal_log(run, home):
     except (ValueError, IndexError, KeyError) as e:
         fails.append(f"no refusal log line ({e.__class__.__name__}): {lines}")
     # A refusal standing in 60 long folders: every field capped, one whole line under 4 KB.
-    # Its line is found by a marker of its own: parallel mutant runs share this
-    # fleet.log, so the last line can be another run's short refusal.
+    # Its line is found by a marker of its own, wherever it lands in the log.
     mark = "m4k" + os.urandom(6).hex()
     many = f"echo {mark}" + "\u00e9" * 900 + " >/dev/null; " + "; ".join(f"if [ -e /x ]; then cd /tmp/{'f' * 50}{k}; fi" for k in range(60)) + "; echo x > fleet/cap.sh"
     run(bash_payload(many, "ajsoftworks/klepsydra", home))
@@ -3725,11 +3725,14 @@ MUTANTS = [
 
 
 def one_mutant(args):
-    """Whether one mutant is killed: (what, killed, note)."""
-    what, fname, old, new, home = args
+    """Whether one mutant is killed: (what, killed, note). Each mutant gets a
+    home of its own: refusal_log swaps the log folder for a file, which a
+    mutant running beside it must never see."""
+    what, fname, old, new = args
     src = (HERE / fname).read_text()
-    work = Path(tempfile.mkdtemp(prefix="guard-mut-"))
+    work, home = Path(tempfile.mkdtemp(prefix="guard-mut-")), None
     try:
+        home = make_home()
         for f in GUARD_FILES:
             shutil.copy(HERE / f, work / f)
         (work / fname).write_text(src.replace(old, new))
@@ -3744,9 +3747,11 @@ def one_mutant(args):
         return what, bool(fails), ""
     finally:
         shutil.rmtree(work, ignore_errors=True)
+        if home is not None:
+            shutil.rmtree(home, ignore_errors=True)
 
 
-def mutate(home):
+def mutate():
     """Each mutant in turn (four at a time) must turn a case red."""
     from concurrent.futures import ProcessPoolExecutor
 
@@ -3767,7 +3772,7 @@ def mutate(home):
         else:
             where[what] = (fname, text[: text.index(old)].count("\n") + 1)
             if not texts_only:
-                jobs.append((what, fname, old, new, home))
+                jobs.append((what, fname, old, new))
     killed = 0
     if jobs:
         with ProcessPoolExecutor(max_workers=int(os.environ.get("GUARD_MUTANT_JOBS", "4"))) as pool:
@@ -3812,7 +3817,7 @@ def main(argv):
             if base:
                 print("\n".join(base))
                 sys.exit("the unmutated guard fails: fix the cases before any mutant runs")
-            return 0 if mutate(home) else 1
+            return 0 if mutate() else 1
         if "--superset" in argv:
             fails, checked = superset(HERE, home)
             for f in fails[:20]:
