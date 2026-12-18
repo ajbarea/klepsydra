@@ -223,7 +223,7 @@ mod uia {
                 hidden |= items.Length()? == 0;
                 for j in 0..items.Length()? {
                     let item = items.GetElement(j)?;
-                    let title = item.CurrentName()?.to_string();
+                    let title = item.CurrentName()?.display().to_string();
                     out.push(Tab {
                         window: window.clone(),
                         item,
