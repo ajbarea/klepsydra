@@ -1469,6 +1469,10 @@ the queue file itself is refused, naming the two commands that fix it.
 
 ### Today: the water clock
 
+<p align="center">
+  <img src="assets/today.png" alt="Today at 1920 px: the fleet's last 24 hours as rivers flowing left to right into now, one per agent, with the orchestrator on top, the headless runs at the bottom and the heavy test lock as a sluice across the top. Amber pools mark where an agent asked you, flags mark PRs opened, and a column at the right says where each agent stands now. Above them, the waiting session's pool with a Show button and the day's totals; below, Gone still and the legend" width="900">
+</p>
+
 **Today** (the third pill, or **T**) shows the fleet's last 24 hours as a
 water clock: one river per agent, flowing left to right into now, with the
 heavy test lock as a sluice across the top. A river runs wider and faster
