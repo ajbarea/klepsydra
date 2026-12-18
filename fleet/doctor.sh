@@ -40,6 +40,12 @@
 set -u
 FLEET_TARGET=fleet::doctor
 here=$(dirname "$(readlink -f "$0")")
+# One /proc root for every check, lib.sh helper and child script: KLEPSYDRA_PROC,
+# else FLEET_PROC, else /proc (tests point it at a fake tree, #846). Set before
+# lib.sh, which reads FLEET_PROC as it loads.
+proc_root=${KLEPSYDRA_PROC:-${FLEET_PROC:-/proc}}
+proc_root=${proc_root%/}; proc_root=${proc_root:-/}
+export FLEET_PROC=$proc_root KLEPSYDRA_PROC=$proc_root
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
 usage="usage: fleet doctor [--json FILE] [--prune]"
@@ -465,7 +471,6 @@ fi
 
 # Each live card's character and its terminal's voice: the card decides the session's voice.
 voice_voices=${KERYX_VOICES:-${XDG_CACHE_HOME:-$HOME/.cache}/keryx/voices.json}
-proc_root=${KLEPSYDRA_PROC:-/proc}
 # What keryx speaks is its hold in voices.json (a `keryx voice` pick outranks the
 # session's KERYX_VOICE); the session's KERYX_VOICE stands in when it holds none.
 while IFS=$'\t' read -r _ expected pid start ended; do
@@ -608,34 +613,35 @@ heavy_lock_check() {
   local lock=${FLEET_HEAVY_LOCK:-/tmp/fleet-heavy.lock} real p q rc comm args age cg job st jpid wchan what=() bad=() waiting=0
   local -a open=() stat=()
   local -A waiter=()
-  local up hz env
-  read -r up _ </proc/uptime; up=${up%.*}; hz=$(getconf CLK_TCK 2>/dev/null || echo 100)
+  local up hz env up_file=$proc_root/uptime
+  [[ -e $up_file ]] || up_file=/proc/uptime
+  { read -r up _ <"$up_file"; } 2>/dev/null; up=${up%.*}; hz=$(getconf CLK_TCK 2>/dev/null || echo 100)
   real=$(readlink -f -- "$lock" 2>/dev/null) && [[ -f $real ]] || { report ok "heavy lock" "free"; return; }
   # flock exits 1 only when another holds it; other codes are its own failures.
   flock -n "$real" true 2>/dev/null; rc=$?
   (( rc == 0 )) && { report ok "heavy lock" "free"; return; }
   (( rc == 1 )) || { report warn "heavy lock" "could not try $lock (flock exit $rc)" lock="$lock"; return; }
-  mapfile -t open < <(find /proc/[0-9]*/fd -maxdepth 1 -lname "$real" -printf '%h\n' 2>/dev/null | cut -d/ -f3 | sort -un)
+  mapfile -t open < <(find "$proc_root"/[0-9]*/fd -maxdepth 1 -lname "$real" -printf '%h\n' 2>/dev/null | awk -F/ '{ print $(NF - 1) }' | sort -un)
   for p in "${open[@]}"; do
-    wchan=$(cat "/proc/$p/wchan" 2>/dev/null)
+    wchan=$(cat "$proc_root/$p/wchan" 2>/dev/null)
     if [[ $wchan == *lock_inode_wait* ]]; then
       waiter[$p]=1 waiting=$((waiting + 1))
-      p=$(awk '$1 == "PPid:" { print $2 }' "/proc/$p/status" 2>/dev/null) && [[ -n $p ]] && waiter[$p]=1
+      p=$(awk '$1 == "PPid:" { print $2 }' "$proc_root/$p/status" 2>/dev/null) && [[ -n $p ]] && waiter[$p]=1
     fi
   done
   for p in "${open[@]}"; do
-    [[ -n ${waiter[$p]-} || ! -d /proc/$p ]] && continue
-    comm=$(cat "/proc/$p/comm" 2>/dev/null) || continue
-    args=$(tr '\0[:cntrl:]' '  ' 2>/dev/null <"/proc/$p/cmdline" | cut -c1-80) args=${args% }
+    [[ -n ${waiter[$p]-} || ! -d $proc_root/$p ]] && continue
+    comm=$(cat "$proc_root/$p/comm" 2>/dev/null) || continue
+    args=$({ tr '\0[:cntrl:]' '  ' <"$proc_root/$p/cmdline"; } 2>/dev/null | cut -c1-80) args=${args% }
     # Its age from its start (the 20th field after the name), in clock ticks.
     age="" stat=()
-    { read -r st <"/proc/$p/stat"; } 2>/dev/null && read -r -a stat <<<"${st##*) }"
+    { read -r st <"$proc_root/$p/stat"; } 2>/dev/null && read -r -a stat <<<"${st##*) }"
     [[ ${stat[19]-} =~ ^[0-9]+$ ]] && age=$(( up - stat[19] / hz ))
     cg=$(proc_cgroup "$p") cg=${cg##*/}
     # Its headless job: the job's variables, which every process the job
     # starts inherits, else the scope headless.sh named for it.
     job=""
-    env=$(proc_env "$p" /proc)
+    env=$(proc_env "$p")
     [[ $'\n'$env$'\n' == *$'\nKLEPSYDRA_HEADLESS=1\n'* ]] && job=$(sed -n 's/^KLEPSYDRA_AGENT=//p' <<<"$env" | head -n 1)
     [[ -z $job && $cg =~ ^fleet-headless-(.+)-[0-9]+\.scope$ ]] && job=${BASH_REMATCH[1]}
     q="pid $p ($args), ${age:-?} s, ${cg:-no scope}${job:+, job $job}"
@@ -688,7 +694,7 @@ heavy_pool_check() {
     pid="" est="" cur="" start="" rest=""
     { read -r pid est cur _ start rest <"$lock.d/run.$k"; } 2>/dev/null
     args=()
-    [[ $pid =~ ^[1-9][0-9]*$ ]] && { mapfile -d '' args <"/proc/$pid/cmdline"; } 2>/dev/null
+    [[ $pid =~ ^[1-9][0-9]*$ ]] && { mapfile -d '' args <"$proc_root/$pid/cmdline"; } 2>/dev/null
     # A pid reused after its heavy.sh was killed outright is not the holder.
     if [[ " ${args[*]} " == *"heavy.sh "* && $start =~ ^[0-9]+$ ]]; then
       held+=("slot $k pid $pid (${rest:0:60}, $(( (now - start) / 60 )) min, ${cur:-?} of ~${est:-?} MiB)")
@@ -700,13 +706,15 @@ heavy_pool_check() {
   # poll, and while its pid lives when it shares this pid namespace. The
   # ticket's name holds its arrival in microseconds and its pid.
   local tns myns
-  myns=$(readlink /proc/self/ns/pid 2>/dev/null) myns=${myns//[!0-9]/}
+  myns=$(readlink "$proc_root/self/ns/pid" 2>/dev/null)
+  [[ -n $myns ]] || myns=$(readlink /proc/self/ns/pid 2>/dev/null)
+  myns=${myns//[!0-9]/}
   for t in "$lock.d"/w.*; do
     [[ -e $t ]] || continue
     exp="" tns=""
     { read -r exp tns _ <"$t"; } 2>/dev/null
     if [[ ! $exp =~ ^[0-9]+$ ]] || (( now > exp )); then continue; fi
-    [[ -d /proc/${t##*.} || $tns != "${myns:-0}" ]] || continue
+    [[ -d $proc_root/${t##*.} || $tns != "${myns:-0}" ]] || continue
     line=$((line + 1))
     t=${t#"$lock.d"/w.}; t=${t%%.*}
     [[ $t =~ ^[0-9]{16}$ ]] || continue
@@ -716,12 +724,12 @@ heavy_pool_check() {
   (( line && (now - oldest) / 60 >= warn_min )) && level=warn
   # A stopped process (Ctrl-Z, SIGSTOP) holding a pool file's flock holds its
   # slot, or the door every admission needs, until it is continued or killed.
-  for l in /proc/[0-9]*/fd/*; do
+  for l in "$proc_root"/[0-9]*/fd/*; do
     for f in "$lock" "$lock".[0-9]* "$lock.door"; do
       [[ -e $f && $l -ef $f ]] || continue
-      q=${l#/proc/}; fd=${q##*/}; q=${q%%/*}
-      grep -q '^lock:' "/proc/$q/fdinfo/$fd" 2>/dev/null || continue
-      st=$(cat "/proc/$q/stat" 2>/dev/null) st=${st##*) }
+      q=${l#"$proc_root"/}; fd=${q##*/}; q=${q%%/*}
+      grep -q '^lock:' "$proc_root/$q/fdinfo/$fd" 2>/dev/null || continue
+      st=$(cat "$proc_root/$q/stat" 2>/dev/null) st=${st##*) }
       [[ ${st:0:1} == [Tt] ]] && stopped+=("pid $q holds ${f##*/} stopped: kill -CONT $q or kill $q")
     done
   done 2>/dev/null
@@ -770,7 +778,7 @@ browser_check() {
     if [[ $server == - ]]; then list+=", its MCP server is gone"; warned=1
     elif [[ $idle != - ]] && (( idle >= idle_max )); then list+=", past $min min"; warned=1; fi
     list+="); "
-  done < <(KLEPSYDRA_PROC="${FLEET_PROC:-/proc}" bash "${FLEET_BROWSER_SCRIPT:-${here%/fleet}/hooks/klepsydra-browser.sh}" --list 2>/dev/null </dev/null)
+  done < <(bash "${FLEET_BROWSER_SCRIPT:-${here%/fleet}/hooks/klepsydra-browser.sh}" --list 2>/dev/null </dev/null)
   if [[ -z $list ]]; then report ok "MCP browsers" "none open"
   elif (( warned )); then report warn "MCP browsers" "${list%; } (the resume service closes one whose server is gone; an idle one closes with browser_close in its session, or a kill of its pid)"
   else report ok "MCP browsers" "${list%; }"; fi
@@ -1028,7 +1036,7 @@ lock_check() {
     if lock_dir; then printf "%s" "$LOCK_DIR"; else printf "%s" "$LOCK_WHY"; exit 1; fi' _ "$src" 2>/dev/null </dev/null)
   rc=$?
   [[ -n ${KLEPSYDRA_DIR:-} && -f $trace && ! -L $trace ]] && { read -r t why <"$trace"; } 2>/dev/null
-  local proc_stat=${FLEET_PROC:-/proc}/stat
+  local proc_stat=$proc_root/stat
   [[ -e $proc_stat ]] || proc_stat=/proc/stat
   { while read -r key val; do [[ $key == btime ]] && { btime=$val; break; }; done <"$proc_stat"; } 2>/dev/null
   if (( rc )); then

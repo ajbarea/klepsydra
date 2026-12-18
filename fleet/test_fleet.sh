@@ -1891,8 +1891,10 @@ echo 44444444-4444-4444-8444-444444444444 >"$work/dboot"
 # the wrappers write the shipped path, $KLEPSYDRA_DIR/prefs.json, and remove it
 # after, so later sections see no file. DOC_PREFS=none: no file.
 doc_prefs() { local c=${DOC_PREFS-'{"phone_wall": true}'}; rm -f -- "$KLEPSYDRA_DIR/prefs.json"; [[ $c == none ]] || printf '%s' "$c" >"$KLEPSYDRA_DIR/prefs.json"; }
-doctor() { local rc; doc_prefs; FLEET_HEAVY_LOCK="$work/heavy.lock" FLEET_PS="$work/bin/ps" FLEET_SYSTEMCTL="$work/bin/systemctl" FLEET_CURL="${FLEET_CURL:-$work/bin/curl}" FLEET_TAILSCALE="${FLEET_TAILSCALE:-$work/bin/tailscale}" FLEET_TASKLIST="${FLEET_TASKLIST:-$work/bin/tasklist}" \
-  DOC_ACTIVE="$work/active" DOC_FLEET="$work/fleet.json" FLEET_RETRY_S=0 FLEET_PROC="$work/dproc" FLEET_BOOT_ID="$work/dboot" FLEET_UNITS="$work/dunits" bash "$here/doctor.sh" 2>/dev/null; rc=$?
+# doc_run: doctor.sh with every host read stubbed (#846), shared by doctor and djson.
+doc_run() { FLEET_HEAVY_LOCK="$work/heavy.lock" FLEET_PS="$work/bin/ps" FLEET_SYSTEMCTL="$work/bin/systemctl" FLEET_CURL="${FLEET_CURL:-$work/bin/curl}" FLEET_TAILSCALE="${FLEET_TAILSCALE:-$work/bin/tailscale}" FLEET_TASKLIST="${FLEET_TASKLIST:-$work/bin/tasklist}" \
+  DOC_ACTIVE="$work/active" DOC_FLEET="$work/fleet.json" FLEET_RETRY_S=0 FLEET_PROC="$work/dproc" KLEPSYDRA_PROC="$work/dproc" FLEET_BOOT_ID="$work/dboot" FLEET_UNITS="$work/dunits" KERYX_VOICES="$work/no-voices.json" FLEET_AGY=/nonexistent FLEET_COPILOT=/nonexistent bash "$here/doctor.sh" "$@"; }
+doctor() { local rc; doc_prefs; doc_run 2>/dev/null; rc=$?
   rm -f -- "$KLEPSYDRA_DIR/prefs.json"; return "$rc"; }
 phone_lines() { grep -E '^(ok|warn|FAIL) +phone wall' | cut -d: -f1 | paste -sd'|'; }
 sid_of() { case $1 in w1) echo dddddddd-0000-4000-8000-000000000001 ;; w2) echo dddddddd-0000-4000-8000-000000000002 ;; *) echo dddddddd-0000-4000-8000-0000000000"${1#o}"0 ;; esac; }
@@ -2066,6 +2068,25 @@ check "the default account is logged in; the second, not yet, is a warning" \
 check "with a watcher running, nothing fails and the exit is 0 (the second account and voices warn here)" \
   "$(DOC_WATCH='%2 %5' DOC_UP=http DOC_SERVE=on doctor | notok; echo "rc=${PIPESTATUS[0]}")" "warn account $work/cfg-b|warn voices"$'\nrc=0'
 check "the watcher's panes are named" "$(DOC_WATCH='%2 %5' doctor | grep '^ok   pane watcher')" "ok   pane watcher: watching %2 %5"
+# #846: a real process naming the watcher script or holding the lock must not affect either case.
+cat >"$work/watch-panes.sh" <<'EOF'
+#!/usr/bin/env bash
+sleep 60 & c=$!; trap 'kill "$c" 2>/dev/null; exit 0' TERM; wait
+EOF
+cat >"$work/hold-lock.sh" <<'EOF'
+#!/usr/bin/env bash
+exec 9>"$1"; flock 9; exec sleep 60
+EOF
+bash "$work/watch-panes.sh" %9 & pw_pid=$!
+bash "$work/hold-lock.sh" "$work/heavy.lock" & pl_pid=$!
+for _ in $(seq 100); do flock -n "$work/heavy.lock" true 2>/dev/null || break; sleep 0.1; done
+check "#846: the stray lock holder holds the lock while doctor runs" "$(flock -n "$work/heavy.lock" true 2>/dev/null && echo free || echo held)" "held"
+stray_out=$(DOC_UP=http DOC_SERVE="https://desk.tail1.ts.net (tailnet only)" doctor)
+check "#846: stray watcher and lock holder leave the no-watcher case unchanged" "$(notok <<<"$stray_out")" "warn account $work/cfg-b|FAIL pane watcher|warn voices"
+check "#846: stray watcher and lock holder leave the watcher-running case unchanged" \
+  "$(DOC_WATCH='%2 %5' DOC_UP=http DOC_SERVE=on doctor | notok; echo "rc=${PIPESTATUS[0]}")" "warn account $work/cfg-b|warn voices"$'\nrc=0'
+kill "$pw_pid" "$pl_pid" 2>/dev/null || true; wait "$pw_pid" "$pl_pid" 2>/dev/null || true
+rm -f -- "$work/watch-panes.sh" "$work/hold-lock.sh" "$work/heavy.lock"
 t set-hook -gu pane-died
 state wpane '{"above":["  ⎿  You'"'"'ve hit your 5-hour limit · resets 11:30am (America/New_York)","",""]}'
 check "#263: a pane still at its limit well past the reset fails, named with its reset" \
@@ -2309,8 +2330,7 @@ check "#533: an installed script without --pre-tool warns" "$(bhook)" "warn brow
 mv "$work/browser.keep" "$FLEET_HOOK_DIR/klepsydra-browser.sh"
 rm -f -- "$work/cfg-a/settings.json" "$work/cfg-b/settings.json"
 (( had_ca )) || rmdir -- "$work/cfg-a"; (( had_cb )) || rmdir -- "$work/cfg-b"
-djson() { doc_prefs; FLEET_PS="$work/bin/ps" FLEET_SYSTEMCTL="$work/bin/systemctl" FLEET_CURL="${FLEET_CURL:-$work/bin/curl}" FLEET_TAILSCALE="${FLEET_TAILSCALE:-$work/bin/tailscale}" FLEET_TASKLIST="${FLEET_TASKLIST:-$work/bin/tasklist}" \
-  DOC_ACTIVE="$work/active" DOC_FLEET="$work/fleet.json" bash "$here/doctor.sh" --json "$work/health.json" >/dev/null 2>&1; echo $?; rm -f -- "$KLEPSYDRA_DIR/prefs.json"; }
+djson() { doc_prefs; doc_run --json "$work/health.json" >/dev/null 2>&1; echo $?; rm -f -- "$KLEPSYDRA_DIR/prefs.json"; }
 : >"$FLEET_LOG"; rm -f "$work/health.json"
 check "#208: --json writes each check with its status and detail, and exits as doctor does" \
   "$(djson) $(jq -r --arg a "account $work/cfg-a" '[.v, .failed, (.checks | length), (.checks[] | select(.check == $a) | .status)] | map(tostring) | join(" ")' "$work/health.json")" \
@@ -7494,6 +7514,19 @@ printf '{"holders":{"91002:1":{"voice":"am_puck","seen":1}}}' >"$work/dvoices.js
 check "#395 review: doctor reads keryx's hold before the environment" \
   "$(KERYX_VOICES="$work/dvoices.json" KLEPSYDRA_PROC="$work/dproc" bash "$here/doctor.sh" 2>/dev/null | grep '^warn voice 91002:' | tr -s ' ')" \
   "warn voice 91002: card has af_bella but terminal has am_puck"
+# #846 review: one /proc root for the whole run. KLEPSYDRA_PROC outranks FLEET_PROC,
+# and lib.sh and every child script see that root under both names.
+cat >"$work/broot.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\t-\t-\t-\t-\n' "${KLEPSYDRA_PROC-unset}|${FLEET_PROC-unset}"
+EOF
+check "#846 review: KLEPSYDRA_PROC outranks FLEET_PROC, and doctor's children see that root under both names" \
+  "$(FLEET_BROWSER_SCRIPT="$work/broot.sh" FLEET_PROC="$work/proc" KLEPSYDRA_PROC="$work/dproc/" bash "$here/doctor.sh" 2>/dev/null | grep -o '^warn MCP browsers: pid [^ ]*')" \
+  "warn MCP browsers: pid $work/dproc|$work/dproc"
+check "#846 review: with FLEET_PROC alone, children see it under both names" \
+  "$(env -u KLEPSYDRA_PROC FLEET_BROWSER_SCRIPT="$work/broot.sh" FLEET_PROC="$work/proc" bash "$here/doctor.sh" 2>/dev/null | grep -o '^warn MCP browsers: pid [^ ]*')" \
+  "warn MCP browsers: pid $work/proc|$work/proc"
+rm -f "$work/broot.sh"
 rm -f "$KLEPSYDRA_DIR/fleet/$S1.json" "$KLEPSYDRA_DIR/fleet/$S2.json"
 rm -rf "$work/dproc/91001" "$work/dproc/91002"
 
