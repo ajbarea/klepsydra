@@ -40,6 +40,12 @@
 set -u
 FLEET_TARGET=fleet::doctor
 here=$(dirname "$(readlink -f "$0")")
+# One /proc root for every check, lib.sh helper and child script: KLEPSYDRA_PROC,
+# else FLEET_PROC, else /proc (tests point it at a fake tree, #846). Set before
+# lib.sh, which reads FLEET_PROC as it loads.
+proc_root=${KLEPSYDRA_PROC:-${FLEET_PROC:-/proc}}
+proc_root=${proc_root%/}; proc_root=${proc_root:-/}
+export FLEET_PROC=$proc_root KLEPSYDRA_PROC=$proc_root
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
 usage="usage: fleet doctor [--json FILE] [--prune]"
@@ -63,8 +69,6 @@ PS=${FLEET_PS:-ps}
 PHONE=${FLEET_PHONE:-http://127.0.0.1:8318}
 BEAT_MAX_S=${FLEET_BEAT_MAX_S:-600}
 FRESH_MAX_S=120
-proc_root=${KLEPSYDRA_PROC:-${FLEET_PROC:-/proc}}
-proc_root=${proc_root%/}; proc_root=${proc_root:-/}
 now=$(date +%s)
 failed=0
 
@@ -629,11 +633,11 @@ heavy_lock_check() {
     age="" stat=()
     { read -r st <"$proc_root/$p/stat"; } 2>/dev/null && read -r -a stat <<<"${st##*) }"
     [[ ${stat[19]-} =~ ^[0-9]+$ ]] && age=$(( up - stat[19] / hz ))
-    cg=$(FLEET_PROC=$proc_root proc_cgroup "$p") cg=${cg##*/}
+    cg=$(proc_cgroup "$p") cg=${cg##*/}
     # Its headless job: the job's variables, which every process the job
     # starts inherits, else the scope headless.sh named for it.
     job=""
-    env=$(proc_env "$p" "$proc_root")
+    env=$(proc_env "$p")
     [[ $'\n'$env$'\n' == *$'\nKLEPSYDRA_HEADLESS=1\n'* ]] && job=$(sed -n 's/^KLEPSYDRA_AGENT=//p' <<<"$env" | head -n 1)
     [[ -z $job && $cg =~ ^fleet-headless-(.+)-[0-9]+\.scope$ ]] && job=${BASH_REMATCH[1]}
     q="pid $p ($args), ${age:-?} s, ${cg:-no scope}${job:+, job $job}"
@@ -770,7 +774,7 @@ browser_check() {
     if [[ $server == - ]]; then list+=", its MCP server is gone"; warned=1
     elif [[ $idle != - ]] && (( idle >= idle_max )); then list+=", past $min min"; warned=1; fi
     list+="); "
-  done < <(KLEPSYDRA_PROC="$proc_root" bash "${FLEET_BROWSER_SCRIPT:-${here%/fleet}/hooks/klepsydra-browser.sh}" --list 2>/dev/null </dev/null)
+  done < <(bash "${FLEET_BROWSER_SCRIPT:-${here%/fleet}/hooks/klepsydra-browser.sh}" --list 2>/dev/null </dev/null)
   if [[ -z $list ]]; then report ok "MCP browsers" "none open"
   elif (( warned )); then report warn "MCP browsers" "${list%; } (the resume service closes one whose server is gone; an idle one closes with browser_close in its session, or a kill of its pid)"
   else report ok "MCP browsers" "${list%; }"; fi
