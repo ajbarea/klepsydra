@@ -37,7 +37,7 @@ requires = ["uvx"]
 [[check]]
 id = "shellcheck"
 class = "shellcheck"
-ci = ["ci.yml/test/Shell lint"]
+ci = ["ci.yml/forks/Shell lint"]
 paths = ["hooks/*.sh", "statusline/*.sh", "scripts/*.sh", "scripts/idle/*.sh", "fleet/*.sh", "fleet/guard/*.sh", "fleet/fleet", "**/.shellcheckrc", "Makefile"]
 # CI's own command once any shell file changes: a sourced file, a deletion or .shellcheckrc
 # reaches files the change never touched. It takes a heavy slot itself.
@@ -93,7 +93,7 @@ run = "bash hooks/test_orchestrator.sh"
 [[check]]
 id = "forks"
 class = "tests"
-ci = ["ci.yml/test/Fork budget tests"]
+ci = ["ci.yml/forks/Fork budget tests"]
 paths = ["**"]
 run = "make --no-print-directory test-forks"
 requires = ["strace", "mawk"]
@@ -115,7 +115,7 @@ run = "bash hooks/test_browser.sh"
 [[check]]
 id = "launch"
 class = "tests"
-ci = ["ci.yml/test/Launcher tests"]
+ci = ["ci.yml/lanes/Launcher tests"]
 paths = ["fleet/**", "hooks/**", "scripts/**", "statusline/**", "src/fleet/**", "Makefile", "*.md", ".claude/**"]
 run = "make --no-print-directory test-launch"
 requires = ["tmux"]
@@ -123,35 +123,35 @@ requires = ["tmux"]
 [[check]]
 id = "delegate"
 class = "tests"
-ci = ["ci.yml/test/Delegate lane tests"]
+ci = ["ci.yml/lanes/Delegate lane tests"]
 paths = ["fleet/**", "hooks/**", "scripts/**", "statusline/**", "src/fleet/**", "Makefile", "*.md", ".claude/**"]
 run = "make --no-print-directory test-delegate"
 
 [[check]]
 id = "headless"
 class = "tests"
-ci = ["ci.yml/test/Headless runner tests"]
+ci = ["ci.yml/lanes/Headless runner tests"]
 paths = ["**"]
 run = "make --no-print-directory test-headless"
 
 [[check]]
 id = "accounts"
 class = "tests"
-ci = ["ci.yml/test/Allowance tests"]
+ci = ["ci.yml/lanes/Allowance tests"]
 paths = ["**"]
 run = "make --no-print-directory test-accounts"
 
 [[check]]
 id = "review-cap"
 class = "tests"
-ci = ["ci.yml/test/Review cap tests"]
+ci = ["ci.yml/lanes/Review cap tests"]
 paths = ["**"]
 run = "make --no-print-directory test-review-cap"
 
 [[check]]
 id = "push-guard"
 class = "tests"
-ci = ["ci.yml/test/Push guard tests"]
+ci = ["ci.yml/lanes/Push guard tests"]
 paths = ["**"]
 run = "make --no-print-directory test-push-guard"
 
@@ -165,7 +165,7 @@ run = "make --no-print-directory test-keepalive"
 [[check]]
 id = "cap"
 class = "tests"
-ci = ["ci.yml/test/Worker cap tests"]
+ci = ["ci.yml/lanes/Worker cap tests"]
 paths = ["fleet/**", "hooks/**", "scripts/**", "statusline/**", "src/fleet/**", "Makefile", "*.md", ".claude/**"]
 run = "make --no-print-directory test-cap"
 requires = ["tmux"]
@@ -173,14 +173,14 @@ requires = ["tmux"]
 [[check]]
 id = "heavy-lock"
 class = "tests"
-ci = ["ci.yml/test/Heavy lock release tests"]
+ci = ["ci.yml/lanes/Heavy lock release tests"]
 paths = ["fleet/**", "hooks/**", "scripts/**", "statusline/**", "src/fleet/**", "Makefile", "*.md", ".claude/**"]
 run = "make --no-print-directory test-heavy-lock"
 
 [[check]]
 id = "slice"
 class = "tests"
-ci = ["ci.yml/test/Memory slice tests"]
+ci = ["ci.yml/lanes/Memory slice tests"]
 paths = ["fleet/**", "hooks/**", "scripts/**", "statusline/**", "src/fleet/**", "Makefile", "*.md", ".claude/**"]
 # As CI runs it: a fleet worker's BASH_ENV (oom-tool.sh) would rank every shell the test starts.
 run = "env -u BASH_ENV make --no-print-directory test-slice"
@@ -322,6 +322,8 @@ requires = ["ffmpeg", "uv"]
 [[skip]]
 ci = [
   "ci.yml/test/Set Git's default branch name",
+  "ci.yml/lanes/Set Git's default branch name",
+  "ci.yml/forks/Set Git's default branch name",
   "ci.yml/fleet/Set Git's default branch name",
   "ci.yml/shards/Set Git's default branch name",
   "ci.yml/guard/Set Git's default branch name",

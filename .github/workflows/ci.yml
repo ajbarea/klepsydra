@@ -27,10 +27,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The suites that are not the fleet engine's, in three jobs of about ten minutes each (#910):
+  # one job of them all took 28 of its 30 minutes. Each timeout is about twice its job's time
+  # on main's run 50499464138. A step that moves between jobs moves its key in ci-gate.toml.
   test:
     name: Hooks, lints and the other suites
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 18
     steps:
       # actions/checkout runs `git init`, which prints a hint while Git's
       # default branch name is unset.
@@ -75,46 +78,12 @@ jobs:
         run: bash hooks/test_fleet.sh
       - name: Orchestrator hook tests
         run: bash hooks/test_orchestrator.sh
-      # Fork budgets and the screen parser's differential (#492): strace counts
-      # processes, and mawk is the awk the parser must agree under.
-      - name: Fork budget tests
-        run: |
-          sudo apt-get update && sudo apt-get install -y strace mawk
-          make test-forks
       - name: Wrap-up hook tests
         run: bash hooks/test_wrapup.sh
       - name: Browser closer tests
         run: bash hooks/test_browser.sh
-      - name: Launcher tests
-        run: |
-          command -v tmux >/dev/null || { sudo apt-get update && sudo apt-get install -y tmux; }
-          make test-launch FLEET_HEAVY_HELD=1
-      - name: Delegate lane tests
-        run: make test-delegate FLEET_HEAVY_HELD=1
-      - name: Headless runner tests
-        run: make test-headless
-      - name: Allowance tests
-        run: make test-accounts
-      - name: Review cap tests
-        run: make test-review-cap
-      - name: Push guard tests
-        run: make test-push-guard
       - name: Keepalive tests
         run: make test-keepalive
-      - name: Worker cap tests
-        run: make test-cap FLEET_HEAVY_HELD=1
-      - name: Heavy lock release tests
-        run: make test-heavy-lock FLEET_HEAVY_HELD=1
-      - name: Memory slice tests
-        env:
-          INPUT_REPEAT: ${{ github.event.inputs.slice_live_repeat }}
-        run: |
-          repeat="${INPUT_REPEAT:-1}"
-          if [[ ! "$repeat" =~ ^[1-9][0-9]*$ ]]; then
-            echo "::error::slice_live_repeat must be a positive integer, got '$repeat'"
-            exit 1
-          fi
-          env -u BASH_ENV SLICE_LIVE_REPEAT="$repeat" make test-slice FLEET_HEAVY_HELD=1
       - name: Release memory check tests
         run: bash scripts/test_measure_memory.sh
       - name: Windows build stage check tests
@@ -143,16 +112,87 @@ jobs:
         run: python3 -I fleet/ci_gate.py parity
       - name: Briefing mirror refusal tests
         run: bash fleet/test_sync_mirror.sh
-      - name: Shell lint
-        env:
-          SHELLCHECK_BIN: shellcheck
-        run: make shellcheck FLEET_HEAVY_HELD=1
       - name: Shell lint runner tests
         run: make test-shellcheck
       # The install dir is writable only because the NSIS mode is currentUser
       # (scripts/check-install-dir.sh says why; make pre-push runs it too).
       - name: Nothing writes into the install dir
         run: bash scripts/check-install-dir.sh
+
+  # The launcher, the lane suites and the heavy lock, in main's old order: launch, delegate,
+  # cap and heavy lock start tmux servers; headless and the stub suites start none.
+  lanes:
+    name: Launcher, lane and allowance tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 19
+    steps:
+      - name: Set Git's default branch name
+        run: git config --global init.defaultBranch main
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      # tmux before the first suite that starts a server: the delegate, cap and heavy-lock
+      # suites below start them too.
+      - name: Launcher tests
+        run: |
+          command -v tmux >/dev/null || { sudo apt-get update && sudo apt-get install -y tmux; }
+          make test-launch FLEET_HEAVY_HELD=1
+      - name: Delegate lane tests
+        run: make test-delegate FLEET_HEAVY_HELD=1
+      - name: Headless runner tests
+        run: make test-headless
+      - name: Allowance tests
+        run: make test-accounts
+      - name: Review cap tests
+        run: make test-review-cap
+      - name: Push guard tests
+        run: make test-push-guard
+      - name: Worker cap tests
+        run: make test-cap FLEET_HEAVY_HELD=1
+      - name: Heavy lock release tests
+        run: make test-heavy-lock FLEET_HEAVY_HELD=1
+      - name: Memory slice tests
+        env:
+          INPUT_REPEAT: ${{ github.event.inputs.slice_live_repeat }}
+        run: |
+          repeat="${INPUT_REPEAT:-1}"
+          if [[ ! "$repeat" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::slice_live_repeat must be a positive integer, got '$repeat'"
+            exit 1
+          fi
+          env -u BASH_ENV SLICE_LIVE_REPEAT="$repeat" make test-slice FLEET_HEAVY_HELD=1
+
+  # Fork budgets and shell lint, about five and four minutes.
+  forks:
+    name: Fork budgets and shell lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Set Git's default branch name
+        run: git config --global init.defaultBranch main
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      # Fork budgets and the screen parser's differential (#492): strace counts
+      # processes, and mawk is the awk the parser must agree under.
+      - name: Fork budget tests
+        run: |
+          sudo apt-get update && sudo apt-get install -y strace mawk
+          make test-forks
+      - name: Shell lint
+        env:
+          SHELLCHECK_BIN: shellcheck
+        run: make shellcheck FLEET_HEAVY_HELD=1
 
   # The whole fleet engine suite in one run (38 min on 11-19): on main, nightly, by hand and
   # on a pull request labelled ci:full, where one group's leftovers can break a later one.
@@ -339,7 +379,7 @@ jobs:
   # always(), not !cancelled(): a skipped job reports success, even as a required check.
   gate:
     name: Gauge logic + statusLine hook
-    needs: [test, guard, fleet, shards, fleet-shard, idle-loops]
+    needs: [test, lanes, forks, guard, fleet, shards, fleet-shard, idle-loops]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -347,6 +387,8 @@ jobs:
       - name: Every half passed
         env:
           SUITES: ${{ needs.test.result }}
+          LANES: ${{ needs.lanes.result }}
+          FORKS: ${{ needs.forks.result }}
           GUARD: ${{ needs.guard.result }}
           FLEET: ${{ needs.fleet.result }}
           PICK: ${{ needs.shards.result }}
@@ -358,8 +400,8 @@ jobs:
           # A pull request runs the shards instead of the whole suite, so there it is skipped,
           # unless ci:full asked for the whole suite too.
           want_fleet=success; [[ $IS_PR == true && $FULL != true ]] && want_fleet=skipped
-          if [[ $SUITES != success || $GUARD != success || $FLEET != "$want_fleet" || $PICK != success || $SHARDS != success || $IDLE != success ]]; then
-            echo "::error::other suites: $SUITES; fleet guard: $GUARD; whole fleet suite: $FLEET (want $want_fleet); shard pick: $PICK; fleet shards: $SHARDS; idle loops: $IDLE"
+          if [[ $SUITES != success || $LANES != success || $FORKS != success || $GUARD != success || $FLEET != "$want_fleet" || $PICK != success || $SHARDS != success || $IDLE != success ]]; then
+            echo "::error::other suites: $SUITES; lanes: $LANES; fork budgets and shell lint: $FORKS; fleet guard: $GUARD; whole fleet suite: $FLEET (want $want_fleet); shard pick: $PICK; fleet shards: $SHARDS; idle loops: $IDLE"
             exit 1
           fi
 

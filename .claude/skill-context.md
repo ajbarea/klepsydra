@@ -188,10 +188,15 @@ files belong to: the JS guards scan hooks and scripts too.
 
 - workflows: `.github/workflows/ci.yml` (the jobs below), and
   `.github/workflows/dependabot-auto-merge.yml`.
-- `Hooks, lints and the other suites` runs on `ubuntu-latest` with Node 24: unit
-  tests, both hooks' tests, the release memory check's tests, shellcheck,
-  Biome and ruff (the logging lints, as annotations), and the
-  install-directory guard. On a pull request, `Pick fleet shards` asks
+- The suites outside the fleet engine run as three parallel jobs of about ten
+  minutes each on `ubuntu-latest` with Node 24 (#910): `Hooks, lints and the
+  other suites` (unit tests, the hooks' tests, the keepalive, the release
+  memory check's tests, the CI gate's tests and parity, Biome and ruff, the
+  logging lints, as annotations, and the install-directory guard);
+  `Launcher, lane and allowance tests` (the launcher, the lane suites, some
+  with tmux servers, and the heavy lock); and `Fork budgets and shell lint`. A step
+  that moves between them moves its `ci.yml/<job>/<step>` key in
+  `ci-gate.toml`. On a pull request, `Pick fleet shards` asks
   `scripts/split-fleet-suite.sh --select` which shards of `fleet/test_fleet.sh`
   the change reaches (every shard unless the change is app code that no
   fleet script names), and `Fleet shard (<area>)` runs each as its own job

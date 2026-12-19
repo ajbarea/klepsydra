@@ -237,6 +237,39 @@ p=$(pane read '{"above":["hello"]}'); settle
 s=$(screen "$p")
 check "an empty prompt reads empty (the dim placeholder is not text)" "[$(input_text "$s")]" "[]"
 check "and idle" "$(idle_empty "$s" && echo yes)" "yes"
+check "#900: the 2.1.352 Remote Control menu (esc to close) counts as settled" \
+  "$(rc_settled "$(<"$here/../hooks/fixtures/pane-rc-menu-2.1.352.txt")" && echo yes)" "yes"
+check "#900: and the 2.1.316 footer still does" \
+  "$(rc_settled $'  Remote Control\n\n  Enter to select · Esc to continue' && echo yes)" "yes"
+check "#900: an idle prompt without the menu or the connect line does not" \
+  "$(rc_settled "$(<"$here/../hooks/fixtures/pane-idle-2.1.302.txt")" || echo no)" "no"
+# #905 review: one predicate reads the menu for rc_settled and remote_control: its footer a
+# whole line among the last 4 that are not blank, with no input box, read without escapes.
+rcm() { if rc_menu "$1"; then ((RC_CONTINUE)) && echo continue || echo escape; else echo none; fi; } # SCREEN
+rc_new='  ↑/↓ to navigate · enter to select · esc to close' rc_old='  Enter to select · Esc to continue'
+rc_box=$'────\n❯ \n────\n  ⏵⏵ bypass permissions on'
+rc_opts=$'  Remote Control\n\n    Disconnect this session\n    Show QR code   Scan with your phone\n  ❯ Continue'
+rc_dis=$'  Remote Control\n\n  ❯ Disconnect this session\n    Show QR code   Scan with your phone\n    Continue'
+check "#905 review: the 2.1.352 menu, as captured" "$(rcm "$(<"$here/../hooks/fixtures/pane-rc-menu-2.1.352.txt")")" "continue"
+check "#905 review: the 2.1.316 menu" "$(rcm "⏺ done"$'\n────\n'"$rc_opts"$'\n'"$rc_old")" "continue"
+check "#905 review: either footer quoted in the transcript over the box is no menu" \
+  "$(rcm "⏺ the menu reads:"$'\n'"$rc_new"$'\n'"$rc_box") $(rcm "⏺ the menu reads:"$'\n'"$rc_old"$'\n'"$rc_box")" "none none"
+check "#905 review: nor the footer typed in the input box (its second line)" \
+  "$(rcm $'⏺ done\n────\n❯ note\n'"${rc_new}"$'\n────\n  ⏵⏵ bypass permissions on')" "none"
+check "#905 review: nor esc to closed, nor the footer inside a line of prose" \
+  "$(rcm "$rc_opts"$'\n'"${rc_new}d") $(rcm "$rc_opts"$'\n'"  the menu says enter to select · esc to close")" "none none"
+check "#905 review: escapes around and inside its words are read through" \
+  "$(rcm "$rc_opts"$'\n  \e[2m↑/↓ to navigate · \e[0men\e[1mter\e[0m to select · esc to \e[2mclose\e[0m')" "continue"
+check "#905 review: a half-drawn menu (no footer yet) is none, the footer quoted far above it too" \
+  "$(rcm "$rc_opts") $(rcm "$rc_new"$'\n────\n'"$rc_opts")" "none none"
+check "#905 review: rc_settled waits on a half-drawn menu under a quoted footer" \
+  "$(rc_settled "$rc_new"$'\n────\n'"$rc_opts" || echo waits)" "waits"
+check "#905 review: the ❯ on Disconnect is Escape, a prompt \"❯ Continue\" in the transcript above it no matter" \
+  "$(rcm $'❯ Continue\n⏺ ok\n────\n'"$rc_dis"$'\n'"$rc_new")" "escape"
+# 2.1.341 put dialogs' key hints in lower case: the limit menu's and the /exit dialog's too.
+check "#905 review: the limit menu and the /exit dialog with lower-case key hints" \
+  "$(limit_menu $'  ❯ 1. Stop and wait for limit to reset\n    2. Upgrade your plan\n  enter to confirm · esc to cancel' && echo menu) $(exit_dialog $'   Background work is running\n   ❯ 1. Exit and stop tasks\n   enter to confirm · esc to cancel' && echo dialog)" \
+  "menu dialog"
 t send-keys -t "$p" -l "a note from AJ"; settle
 check "a typed line" "$(input_text "$(screen "$p")")" "a note from AJ"
 t send-keys -t "$p" C-u
@@ -969,6 +1002,24 @@ echo "resume: menus, the orchestrator and Remote Control"
 p=$(pane menu '{"above":["work"],"menu":"limit"}'); settle
 resume "$noon"
 check "the limit menu gets option 1" "$(events menu)" "LIMIT MENU STOP"
+t kill-window -t "$p"
+# #905 review: through remote_control itself, on 2.1.352's screens.
+p=$(pane rc352 '{"above":["idle"],"rc":"on","version":"2.1.352"}'); settle
+remote_control "$p"; rc1=$?
+check "#905 review: remote_control answers 2.1.352's menu with Continue" "$rc1 $(events rc352)" $'0 RC REQUESTED\nRC CONTINUE'
+t kill-window -t "$p"
+p=$(pane rcquote '{"above":["⏺ the menu reads:","  ↑/↓ to navigate · enter to select · esc to close"],"rc":"on","rc_delay":1.5,"version":"2.1.352"}'); settle
+remote_control "$p"; rc1=$?
+check "#905 review: a transcript that quotes the footer is no menu: it waits for the menu, then Continue (no stray Escape)" \
+  "$rc1 $(events rcquote)" $'0 RC REQUESTED\nRC CONTINUE'
+t kill-window -t "$p"
+p=$(pane rcdis '{"above":["❯ Continue","⏺ ok"],"rc":"on","rc_pick":"disconnect","version":"2.1.352"}'); settle
+remote_control "$p"; rc1=$?
+check "#905 review: with its ❯ on Disconnect the menu gets Escape, whatever the transcript says" "$rc1 $(events rcdis)" $'0 RC REQUESTED\nMENU ESC rc'
+t kill-window -t "$p"
+p=$(pane menu352 '{"above":["work"],"menu":"limit","version":"2.1.352"}'); settle
+resume "$noon"
+check "#905 review: the limit menu with lower-case key hints gets option 1" "$(events menu352)" "LIMIT MENU STOP"
 t kill-window -t "$p"
 
 : >"$FLEET_LOG"
