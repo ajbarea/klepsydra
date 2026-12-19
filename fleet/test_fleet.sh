@@ -1004,23 +1004,23 @@ resume "$noon"
 check "the limit menu gets option 1" "$(events menu)" "LIMIT MENU STOP"
 t kill-window -t "$p"
 # #905 review: through remote_control itself, on 2.1.352's screens.
-q=$(pane rc352 '{"above":["idle"],"rc":"on","version":"2.1.352"}'); settle
-remote_control "$q"; rc1=$?
+p=$(pane rc352 '{"above":["idle"],"rc":"on","version":"2.1.352"}'); settle
+remote_control "$p"; rc1=$?
 check "#905 review: remote_control answers 2.1.352's menu with Continue" "$rc1 $(events rc352)" $'0 RC REQUESTED\nRC CONTINUE'
-t kill-window -t "$q"
-q=$(pane rcquote '{"above":["⏺ the menu reads:","  ↑/↓ to navigate · enter to select · esc to close"],"rc":"on","rc_delay":1.5,"version":"2.1.352"}'); settle
-remote_control "$q"; rc1=$?
+t kill-window -t "$p"
+p=$(pane rcquote '{"above":["⏺ the menu reads:","  ↑/↓ to navigate · enter to select · esc to close"],"rc":"on","rc_delay":1.5,"version":"2.1.352"}'); settle
+remote_control "$p"; rc1=$?
 check "#905 review: a transcript that quotes the footer is no menu: it waits for the menu, then Continue (no stray Escape)" \
   "$rc1 $(events rcquote)" $'0 RC REQUESTED\nRC CONTINUE'
-t kill-window -t "$q"
-q=$(pane rcdis '{"above":["❯ Continue","⏺ ok"],"rc":"on","rc_pick":"disconnect","version":"2.1.352"}'); settle
-remote_control "$q"; rc1=$?
+t kill-window -t "$p"
+p=$(pane rcdis '{"above":["❯ Continue","⏺ ok"],"rc":"on","rc_pick":"disconnect","version":"2.1.352"}'); settle
+remote_control "$p"; rc1=$?
 check "#905 review: with its ❯ on Disconnect the menu gets Escape, whatever the transcript says" "$rc1 $(events rcdis)" $'0 RC REQUESTED\nMENU ESC rc'
-t kill-window -t "$q"
-q=$(pane menu352 '{"above":["work"],"menu":"limit","version":"2.1.352"}'); settle
+t kill-window -t "$p"
+p=$(pane menu352 '{"above":["work"],"menu":"limit","version":"2.1.352"}'); settle
 resume "$noon"
 check "#905 review: the limit menu with lower-case key hints gets option 1" "$(events menu352)" "LIMIT MENU STOP"
-t kill-window -t "$q"
+t kill-window -t "$p"
 
 : >"$FLEET_LOG"
 p=$(pane orchlim "{\"above\":[\"work\",\"$LIMIT\"]}"); settle
