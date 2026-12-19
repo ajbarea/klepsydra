@@ -2808,15 +2808,15 @@ def parallel_inputs_data(words, ei):
     substitution for its shell to read, whose program (past its wrappers) runs
     no word it is given (eval, nice, find -exec, a shell) and is no keyword
     (coproc), not starting with a replacement string ({} runs as written), with
-    no uq() and no option defining one (-I, -i, --replace, --rpl, bundled
-    -kIQ or abbreviated --repl=Q, as Getopt::Long reads them)."""
+    no uq() and no option defining one (-I, -i, --replace, bundled -kIQ or
+    abbreviated --repl=Q, as Getopt::Long reads them; the caller refuses --rpl)."""
     end = next((k for k in range(ei + 1, len(words)) if words[k].startswith(":::")), len(words))
     pos = parallel_command(words, ei, end)
     if len(pos) != 1:
         return False
     k = min(pos)
     for w in words[ei + 1 : k]:
-        if long_prefix(w, ("replace", "rpl")) or re.match(r"-[^-]*[Ii]", w):
+        if long_prefix(w, ("replace",)) or re.match(r"-[^-]*[Ii]", w):
             return False
     if any(re.search(r"[;&|<>()`$'\"\\\n]|uq", w) for w in words[k:end]):
         return False

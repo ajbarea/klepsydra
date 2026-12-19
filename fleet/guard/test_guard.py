@@ -178,9 +178,11 @@ REFUSED = [
     ("$'\\x63laude' --resume x; echo $(case x in x) :;; esac)", "", "launch"),
     ("cla\\\nude --resume x; echo $(case x in x) :;; esac)", "", "launch"),
     ("$'\\x63laude' --resume x; cat <<EOF", "", "malformed"),
+    ("cat > ~/ajsoftworks/kleps$(echo ydra)/notes.md <<EOF", "ajsoftworks/other", "protected"),  # an unread heredoc: a printed word joins the path
     ("${X:-claude} --resume x; echo $(case x in x) :;; esac)", "", "launch"),
     ("X=$(echo claude); $X", "", "launch"),
     ("p=$(command -v claude); \"$p\" --resume x", "", "launch"),
+    ("x=$(p=$(command -v ls)); \"$p\" -la", "", "launch"),  # a variable set inside $(...) is unset after it
     ("t=$(which tmux); $t send-keys -t %3 x", "", "send"),
     ("export X=$(echo claude); $X", "", "launch"),
     ("echo a#b; claude", "", "launch"),
@@ -774,6 +776,7 @@ REFUSED = [
     ("IFS=:; X='x:-e:1eid'; sed -n p $X f", "", "malformed"),
     ("sed -i'@HOME@/.local/*' -n p bin/fleet", "ajsoftworks/other", "protected"),
     ("sed -i\"$HOME/.local/*\" -n p bin/fleet", "ajsoftworks/other", "protected"),  # $HOME is the real home
+    ("sed -i\"$HOME/.local/bin/*\" s/a/b/ fle*", "ajsoftworks/other", "protected"),  # fle* may be fleet: its backup too
     ("X=-i; sed 1d \"$X\" ~/.gitconfig", "", "protected"),
     ("X=-i; sed 1d \"$X\" f", "", "malformed"),
     ("sed 1d \"$X\" ~/.gitconfig", "", "protected"),
@@ -872,6 +875,11 @@ REFUSED = [
     ("flock -w 5 lk sed '1e id' x", "", "malformed"),
     ("command -p sed '1e id' x", "", "malformed"),
     ("setsid -f sed e x.txt", "", "malformed"),
+    ("X=-e; nsenter -t 1 -G follow sed -e p \"$X\" '1e id' f", "", "malformed"),  # a built option word past -G's value
+    ("nsenter -W sed -n 1ep x", "", "malformed"),  # -W takes no separate value
+    ("taskset 0x3 nsenter -G follow -t 1 sed -n 1ep x", "", "malformed"),
+    ("nsenter -t 1 -S follow -G follow sed -n 1ep x", "", "malformed"),
+    ("nsenter -t 1 -G follow nice -n 5 sed -n 1ep x", "", "malformed"),  # a further wrapper past -G's value
     # An -e before --version is compiled; a
     # process substitution is a word where it stands; an option's value skips
     # a here-string.
@@ -902,10 +910,12 @@ REFUSED = [
     ("echo a | sed \"s/.*$[]*/touch PWNED/e;s/]//\"", "", "malformed"),
     ("echo a | sed \"s/x/$[1+1]/\" f", "", "malformed"),
     ("echo $[ ; rm -rf ~/ajsoftworks/klepsydra", "", "malformed"),  # an unclosed $[: unreadable
+    ("sed -i 1d x$\\[1] f; echo \"", "ajsoftworks/other", "malformed"),  # an open quote: the fallback reads x$[1] as built
     ("printf -- '-es/.*/id>PWN/e\\n' | xargs -I% -L1 sed -n p f", "", "malformed"),
     ("printf x | xargs -I% -l sed -n p f", "", "malformed"),
     ("printf x | xargs --replace=% --max-lines=1 sed -n p f", "", "malformed"),
     ("sed -n $((0))<<<p", "", "malformed"),  # $((0)) is sed's script word, not an fd: built
+    ("timeout $((15))>/dev/null rm -rf ~/ajsoftworks/klepsydra/fleet", "", "protected"),  # $((15))> is a word, not an fd
     # A $[ that is not plain arithmetic (bash's end of
     # it is not modelled); xargs -n N drops -I; extglob through a variable;
     # a choice a sed under find or xargs adds in place.
@@ -926,6 +936,7 @@ REFUSED = [
     ("HOME[0]=-es/x/y/e; sed -n p \"$HOME\" f", "", "malformed"),
     ("printf -vHOME %s -e; sed -n p ~ f", "", "malformed"),
     ("R=HOME; declare \"$R=-es/x/y/e\"; sed -n p \"$HOME\" f", "", "malformed"),
+    ("declare \"$1=-es/x/y/e\"; sed -n p \"$HOME\" f", "", "malformed"),  # a setter's built name may be HOME
     ("n=HOME; read -r \"$n\" <<< x; sed -n p ~ f", "", "malformed"),
     ("{ shopt -s extglob; }; sed -n p !(z)", "ajsoftworks/other", "malformed"),
     ("shopt -s extglob\nrm -rf ~/ajsoftworks/@(klepsydra)/fleet", "", "protected"),
@@ -1119,9 +1130,11 @@ REFUSED = [
     ("crontab <<< '* * * * * sed -n 1ep /tmp/x'", "ajsoftworks/other", "malformed"),
     ("xargs -I{} sh -c {} <<< 'sed -n 1ep /tmp/x'", "ajsoftworks/other", "malformed"),
     ("sudo -p pw bash <<< 'sed -n 1ep x'", "ajsoftworks/other", "malformed"),
+    ("uv run -p python3.12 bash <<< 'sed -n 1ep x'", "ajsoftworks/other", "malformed"),  # uv -p takes a value
     ("sudo -p pw ssh h 'sed -n 1ep x'", "ajsoftworks/other", "malformed"),
     ("env -iS'sed -n 1ep x'", "ajsoftworks/other", "malformed"),
     ("script -qc'sed -n 1ep x' /dev/null", "ajsoftworks/other", "malformed"),
+    ("script /dev/null -qc 'sed -n 1ep x'", "ajsoftworks/other", "malformed"),  # script's -c after its FILE
     ("su -lc'sed -n 1ep x'", "ajsoftworks/other", "malformed"),
     ("script --comm='sed -n 1ep x' /dev/null", "ajsoftworks/other", "malformed"),
     ("env --split 'sed -n 1ep x'", "ajsoftworks/other", "malformed"),
@@ -1131,6 +1144,7 @@ REFUSED = [
     ("printf 'sed -n 1ep x' | parallel", "ajsoftworks/other", "malformed"),
     ("printf 'sed -n 1ep x' | xargs -0 sh -c", "ajsoftworks/other", "malformed"),
     ("printf 'sed -n 1ep x' | xargs -I@ bash -c @", "ajsoftworks/other", "malformed"),
+    ("printf x | xargs -I\"a'b\" env -S nice bash -c echo env -S \"a'b\"", "ajsoftworks/other", "malformed"),  # accepted over-approximation: -I's string past the shell's code
     ("printf 'sed -n 1ep x' | xargs sh", "ajsoftworks/other", "malformed"),
     ("parallel {} ::: 'sed -n 1ep x'", "ajsoftworks/other", "malformed"),
     ("parallel -I Q Q ::: 'sed -n 1ep x'", "ajsoftworks/other", "malformed"),
@@ -1274,6 +1288,7 @@ REFUSED = [
     ('export PARALLEL=--plus; parallel echo a ::: b', "ajsoftworks/other", "malformed"),
     ("printf 'claude' | find . -maxdepth 0 -exec sh \\;", "ajsoftworks/other", "malformed"),
     ("find . -maxdepth 0 -exec parallel eval ::: 'sed -n 1ep x' \\;", "ajsoftworks/other", "malformed"),
+    ("find . -exec parallel gzip ::: sed -- {} \\;", "ajsoftworks/other", "malformed"),  # accepted over-approximation: a sed after ::: is input
     ("printf 'sed -n 1ep x' | find . -maxdepth 0 -exec xargs -0 -I{} sh -c {} \\;", "ajsoftworks/other", "malformed"),
     # A redirect with & or | between sed and its script;
     # a lock path ending in a valued letter.
@@ -1344,6 +1359,7 @@ REFUSED = [
     ("parallel -j 2 ::: 'sed 1e f'", "ajsoftworks/other", "malformed"),
     ("find . -exec flock -w 5 + sed 1e {} +", "ajsoftworks/other", "malformed"),  # a + not after {} is a word
     ("cat list | xargs -I X --max-args=3 sed -n p", "", "malformed"),
+    ("cat list | xargs -I X --max-args 3 sed -n p", "", "malformed"),  # --max-args reads its next word
     ("cat list | xargs -iX -n3 sed -n p", "", "malformed"),
     ("x=extglob; shopt -s $x; sed -n p !(z)", "ajsoftworks/other", "malformed"),
     ("bash -O $x -c \"sed -n p !(z)\"", "ajsoftworks/other", "malformed"),
@@ -1368,6 +1384,7 @@ REFUSED = [
     ("sed -n p <<< '- Delete branch foo?' >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("sed -n 'w needs-you.md' <<< '- Delete branch foo?'", "ajsoftworks/fleet-briefing", "needs-you"),
     ("echo f | xargs flock -w 5 /tmp/l sed '1e date'", "", "malformed"),
+    ("echo f | xargs setpriv --landlock-access fs sed '1e date'", "", "malformed"),  # a wrapper option the table lacks
     ("find . -exec flock -w 5 /tmp/l sed '1e date' f \\;", "ajsoftworks/other", "malformed"),
     ("echo f | xargs parallel sed '1e touch y' :::", "", "malformed"),
     ("find . -exec sed -n p -- {} + -exec sed -n 'w needs-you.md' -- {} +", "ajsoftworks/fleet-briefing", "needs-you"),
@@ -1520,6 +1537,7 @@ REFUSED += [
     # A chdir to a free folder, then a path from it into the main checkout.
     ("cd ~/ajsoftworks/klepsydra/.claude/worktrees/w && python3 -c \"import os; os.chdir('@HOME@/ajsoftworks/other'); open('../klepsydra/notes.md','w')\"", "", "protected"),
     ("case $x in a) cd /tmp;; esac; echo x > notes.md", "ajsoftworks/klepsydra", "protected"),  # a case body's cd may not run
+    ("d=~/ajsoftworks/klepsydra; case x in y) d=/tmp/w;; esac; rm -rf \"$d\"/x", "ajsoftworks/other", "protected"),  # a case body's assignment may not run
     ("git -C /tmp log $(echo x > fleet/cap.sh)", "ajsoftworks/klepsydra", "protected"),  # a $(...) runs where its shell stands
     ("env -C /tmp echo '- 📋 Merge #12 or close it?' >> ny-link.md", "ajsoftworks/fleet-briefing", "needs-you"),
     # OLDPWD and the stack are each shell's own; a $(...) or ( ) leaves the caller's alone.
@@ -1841,6 +1859,7 @@ ALLOWED = [
     ("find . -exec timeout 5 grep -l sed {} +", "ajsoftworks/other"),
     ("[[ ab == @(ab|c) ]] && echo m; !(true); f() { :; }; a=(1 2)", "ajsoftworks/other"),
     ("echo a=~/b x:~/c; sed -n p -- f", "ajsoftworks/other"),
+    ("sed -n p a=~/b; sed -i 's/x/y/' out=~/notes.md", "ajsoftworks/other"),  # NAME=~ before --: its head NAME= is text
     ("while read -r line; do echo \"$line\"; done < \"$f\"; sed -n p \"$HOME/f\"", "ajsoftworks/other"),
     ("find . -name '*.md' -exec sed -i.bak 's/a/b/' -- {} +", "ajsoftworks/other"),
     ("(( x = 2*(3+4) )); for ((i=0; i<2*(3); i++)); do echo $i; done; let \"x=2*(3)\"", "ajsoftworks/other"),
@@ -1907,6 +1926,7 @@ ALLOWED = [
     ("grep -n TAILSCALE ~/ajsoftworks/klepsydra/fleet/doctor.sh | head -3; for i in 1 2 3; do timeout 15 tailscale.exe serve status >/dev/null 2>/dev/null; echo $?; done", "notes"),
     ("sed -i 's/a/b/' -- *.md; sed -i 's/a/b/' ./*.md docs/*.md; for f in *.md; do sed -i 's/a/b/' -- \"$f\"; done", "ajsoftworks/other"),
     ("sed -i s/a/b/ $HOME/GIFS/x; sed -i s/a/b/ $HOME/HOMEPAGE/x; sed -n -f /dev/null -e 1p x", "ajsoftworks/other"),
+    ("echo \"$HOMEHOME\"; sed -n p ~/f", "ajsoftworks/other"),  # $HOMEHOME is another name: HOME stays unset
     ("case D in ~/ajsoftworks/klepsydra/fleet) echo x > $D/g.txt;; esac", "ajsoftworks/other"),  # a case pattern sets no variable
     # case arms after a leading keyword (do case "$f" in) are patterns, not programs.
     ("for f in $(find . -name '*.log' -o -name '*.yml'); do case \"$f\" in console-*.log|page-*.yml) rm -f \"$f\";; *) if grep -rqlF \"$f\" ~/notes; then echo used \"$f\"; fi;; esac; done", "ajsoftworks/other"),
@@ -2432,6 +2452,7 @@ ALLOWED += [
     ('powershell.exe -c "Get-ItemProperty HKCU:/Software/Microsoft/Windows/CurrentVersion/Lxss/*"', ""),
     ('powershell.exe -c "(Get-ItemProperty HKCU:/Software/Microsoft/Windows/CurrentVersion/Lxss/{d3cdb38d-4a35-beef-cafe-0123}).DefaultDistribution; Get-Item HKCU:/Software/Microsoft/Windows/CurrentVersion/Lxss/{d3cdb38d-4a35-beef-cafe-0123} | Select-Object Name"', ""),
     ("python3 tools/serve.py --config a.toml --default-user bob; sed -i 's/ubuntu config --default-user/x/' notes.md", WT),
+    ("python3 tools/serve.py config --default-user bob", WT),  # config after a path, no launcher
     ('powershell.exe -c "Get-ItemProperty HKCU:/Software/Microsoft/Windows/CurrentVersion/Lxss/{d3cd} | Out-String; Get-ChildItem HKCU:/Software/Microsoft/Windows/CurrentVersion/Lxss/{d3cd} | Export-Csv lxss.csv"', ""),
     ("powershell.exe -c \"[Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER/Software/Microsoft/Windows/CurrentVersion/Lxss', 'DefaultDistribution', '')\"", ""),
     ("docker run -v /mnt/wsl/shared:/data -u 1000 alpine true; lsof /mnt/wsl -u ajbar; uv pip install pywsl --user", ""),
@@ -2661,8 +2682,7 @@ def refusal_log(run, home):
     except (ValueError, IndexError, KeyError) as e:
         fails.append(f"no refusal log line ({e.__class__.__name__}): {lines}")
     # A refusal standing in 60 long folders: every field capped, one whole line under 4 KB.
-    # Its line is found by a marker of its own: parallel mutant runs share this
-    # fleet.log, so the last line can be another run's short refusal.
+    # Its line is found by a marker of its own, wherever it lands in the log.
     mark = "m4k" + os.urandom(6).hex()
     many = f"echo {mark}" + "\u00e9" * 900 + " >/dev/null; " + "; ".join(f"if [ -e /x ]; then cd /tmp/{'f' * 50}{k}; fi" for k in range(60)) + "; echo x > fleet/cap.sh"
     run(bash_payload(many, "ajsoftworks/klepsydra", home))
@@ -2764,6 +2784,7 @@ def latency(folder, home, n=60):
 # found path 1e as sed's script), xargs's input lands past an unclosed -exec.
 REFUSED += [
     ("find 1e -exec xargs sed -- {} \\;", "ajsoftworks/other", "malformed"),
+    ("find 1e -exec xargs xargs sed -- {} \\;", "ajsoftworks/other", "malformed"),  # a launcher under the inner one
     ("find 1e -exec xargs nice \"$Y\" sed -- {} \\;", "ajsoftworks/other", "malformed"),  # a built word before the inner program
     ("find 1e -exec xargs --frob sed -- {} \\;", "ajsoftworks/other", "malformed"),  # an inner xargs whose program the guard cannot place
     ("xargs find . -exec sed -n p", "ajsoftworks/other", "malformed"),  # the input may close the -exec (f -i ;)
@@ -3071,9 +3092,8 @@ MUTANTS = [
     ('parallel inputs never data', 'fleet_guard.py', '    data = prog == "parallel" and parallel_inputs_data(words, ei)', '    data = prog == "parallel" and False'),
     ('a pipe into parallel read as data', 'fleet_guard.py', '    if unread_input and ((prog == "parallel" and not data) or (prog == "xargs" and xargs_runs_input(argv, ei))):', '    if unread_input and (False or (prog == "xargs" and xargs_runs_input(argv, ei))):'),
     ('a pipe into an xargs runner read as data', 'fleet_guard.py', '    if unread_input and ((prog == "parallel" and not data) or (prog == "xargs" and xargs_runs_input(argv, ei))):', '    if unread_input and ((prog == "parallel" and not data) or False):'),
-    ("parallel's replace options ignored", 'fleet_guard.py', '        if long_prefix(w, ("replace", "rpl")) or re.match(r"-[^-]*[Ii]", w):', '        if False:'),
-    ('parallel --rpl ignored', 'fleet_guard.py', '        if long_prefix(w, ("replace", "rpl")) or re.match(r"-[^-]*[Ii]", w):', '        if long_prefix(w, ("replace",)) or re.match(r"-[^-]*[Ii]", w):'),
-    ("parallel's bundled -I ignored", 'fleet_guard.py', '        if long_prefix(w, ("replace", "rpl")) or re.match(r"-[^-]*[Ii]", w):', '        if long_prefix(w, ("replace", "rpl")):'),
+    ("parallel's replace options ignored", 'fleet_guard.py', '        if long_prefix(w, ("replace",)) or re.match(r"-[^-]*[Ii]", w):', '        if False:'),
+    ("parallel's bundled -I ignored", 'fleet_guard.py', '        if long_prefix(w, ("replace",)) or re.match(r"-[^-]*[Ii]", w):', '        if long_prefix(w, ("replace",)):'),
     ("parallel's command metacharacters ignored", 'fleet_guard.py', '    if any(re.search(r"[;&|<>()`$\'\\"\\\\\\n]|uq", w) for w in words[k:end]):', '    if False and any(re.search(r"[;&|<>()`$\'\\"\\\\\\n]|uq", w) for w in words[k:end]):'),
     ('xargs: a runner program trusted', 'fleet_guard.py', '        return base(words[k]) in RUNS_ARGS', '        return False'),
     ('xargs: a named script read as code', 'fleet_guard.py', '        return run_file_index(words, k) is None', '        return True'),
@@ -3725,11 +3745,14 @@ MUTANTS = [
 
 
 def one_mutant(args):
-    """Whether one mutant is killed: (what, killed, note)."""
-    what, fname, old, new, home = args
+    """Whether one mutant is killed: (what, killed, note). Each mutant gets a
+    home of its own: refusal_log swaps the log folder for a file, which a
+    mutant running beside it must never see."""
+    what, fname, old, new = args
     src = (HERE / fname).read_text()
-    work = Path(tempfile.mkdtemp(prefix="guard-mut-"))
+    work, home = Path(tempfile.mkdtemp(prefix="guard-mut-")), None
     try:
+        home = make_home()
         for f in GUARD_FILES:
             shutil.copy(HERE / f, work / f)
         (work / fname).write_text(src.replace(old, new))
@@ -3744,9 +3767,11 @@ def one_mutant(args):
         return what, bool(fails), ""
     finally:
         shutil.rmtree(work, ignore_errors=True)
+        if home is not None:
+            shutil.rmtree(home, ignore_errors=True)
 
 
-def mutate(home):
+def mutate():
     """Each mutant in turn (four at a time) must turn a case red."""
     from concurrent.futures import ProcessPoolExecutor
 
@@ -3767,7 +3792,7 @@ def mutate(home):
         else:
             where[what] = (fname, text[: text.index(old)].count("\n") + 1)
             if not texts_only:
-                jobs.append((what, fname, old, new, home))
+                jobs.append((what, fname, old, new))
     killed = 0
     if jobs:
         with ProcessPoolExecutor(max_workers=int(os.environ.get("GUARD_MUTANT_JOBS", "4"))) as pool:
@@ -3812,7 +3837,7 @@ def main(argv):
             if base:
                 print("\n".join(base))
                 sys.exit("the unmutated guard fails: fix the cases before any mutant runs")
-            return 0 if mutate(home) else 1
+            return 0 if mutate() else 1
         if "--superset" in argv:
             fails, checked = superset(HERE, home)
             for f in fails[:20]:
