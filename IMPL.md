@@ -1,5 +1,15 @@
 # IMPL: klepsydra main
 
+## Branch fix/rc-footer-900 (#900, PR #905): Claude Code 2.1.352's Remote Control menu
+- rc_menu (lib.sh) is the one reader of the menu, for rc_settled and remote_control_now: the
+  footer a whole line (RC_FOOT_RE, both footers) among the last 4 non-blank lines, no input box;
+  RC_CONTINUE from a `❯ Continue` line among the same 4. limit_menu and exit_dialog accept
+  lower-case key hints (2.1.341 changelog); their 2.1.352 text is not captured.
+- fake_pane `version: "2.1.352"` and `rc_pick: "disconnect"`; test_fleet "reading the screen"
+  input matrix and remote_control checks; test_forks_screen oracle old_rc_menu.
+- Review r1 (FIX, 3 Should-fix) fixed. Next: make pre-push, push, PR body, CI. Do not merge.
+- Verify: `make test-fleet FLEET_SHARD=resume`, `bash fleet/test_forks_screen.sh`.
+
 ## Branch athena-idle-831 (#831): Athena's idle loop on the wall, at parity with Heph
 - scripts/idle builds any character: `build.sh NAME TAKE` reads NAME/character.toml (take_sha256,
   grey, smoke, frames, start, crop, fade, pockets, [cut] window + crossfade, [embers], [check]
