@@ -555,14 +555,15 @@ screen_meets() { # PANE CHECK
   "$2" "$s"
 }
 
-# Claude Code's limit menu, standing where the input box was.
+# Claude Code's limit menu, standing where the input box was. Its key hints
+# are lower case from 2.1.341 ("enter to confirm").
 limit_menu() {
   local l stop=0 confirm=0
   has_input_box "$1" && return 1
   nonblank_tail 8 "$SCR_PLAIN"
   for l in "${NEAR[@]}"; do
     [[ $l == *'Stop and wait for limit to reset'* ]] && stop=1
-    [[ $l == *'Enter to confirm'* ]] && confirm=1
+    [[ $l == *[Ee]'nter to confirm'* ]] && confirm=1
   done
   ((stop && confirm))
 }
@@ -628,13 +629,29 @@ pane_locked() { # PANE COMMAND [ARG...]
     FLEET_PANE_HELD=$p "$@"
   )
 }
-# The Remote Control menu's footer: "Enter to select · Esc to continue" up to
-# 2.1.316, "enter to select · esc to close" from 2.1.352.
-RC_MENU_RE='[Ee]nter to select · [Ee]sc to (continue|close)'
+# The Remote Control menu's footer, a whole line: "Enter to select · Esc to
+# continue" up to 2.1.316, "↑/↓ to navigate · enter to select · esc to close"
+# in 2.1.352 (2.1.341 put key hints in lower case).
+RC_FOOT_RE='^[[:space:]]*(↑/↓ to navigate · )?[Ee]nter to select · [Ee]sc to (continue|close)[[:space:]]*$'
+RC_PICK_RE='❯[[:space:]]+Continue'
+# rc_menu SCREEN: the Remote Control menu stands where the input box was, its
+# footer one of the last 4 lines that are not blank; a transcript or a box that
+# quotes the footer is no menu. RC_CONTINUE is 1 when its ❯ is on Continue.
+rc_menu() {
+  local l foot=0
+  RC_CONTINUE=0
+  has_input_box "$1" && return 1
+  nonblank_tail 4 "$SCR_PLAIN"
+  for l in "${NEAR[@]}"; do
+    [[ $l =~ $RC_FOOT_RE ]] && foot=1
+    [[ $l =~ $RC_PICK_RE ]] && RC_CONTINUE=1
+  done
+  ((foot))
+}
 rc_settled() { # the connect line, or the menu shown when it is already on
   local l
+  rc_menu "$1" && return 0
   screen_parse "$1"
-  [[ $SCR_PLAIN =~ $RC_MENU_RE ]] && return 0
   nonblank_tail 4 "$ABOVE"
   for l in "${NEAR[@]}"; do [[ $l == *'/remote-control is active'* ]] && { idle_empty "$1"; return; }; done
   return 1
@@ -662,9 +679,9 @@ remote_control_now() { # PANE
     return 1
   fi
   s=$(screen "$p")
-  if grep -Eq "$RC_MENU_RE" <<<"$(plain <<<"$s")"; then
+  if rc_menu "$s"; then
     # Continue is preselected the first time the menu shows; Esc also closes it.
-    if plain <<<"$s" | grep -Eq '^ *❯ Continue'; then t send-keys -t "$p" Enter; else t send-keys -t "$p" Escape; fi
+    if ((RC_CONTINUE)); then t send-keys -t "$p" Enter; else t send-keys -t "$p" Escape; fi
     wait_for "$p" "$(capped 10)" idle_empty || return 1
   fi
 }
@@ -2279,12 +2296,13 @@ credit_label() { # EPOCH known|unknown
 }
 
 # Claude Code's dialog on /exit while background work runs ("Exit and stop tasks" first), standing
-# where the input box was: a transcript that only quotes its title is no dialog.
+# where the input box was: a transcript that only quotes its title is no dialog. Its key
+# hints are lower case from 2.1.341.
 exit_dialog() {
   local tail
   has_input_box "$1" && return 1
   tail=$(plain <<<"$1" | grep -v '^[[:space:]]*$' | tail -12)
-  grep -q '^ *Background work is running' <<<"$tail" && grep -q 'Esc to cancel' <<<"$tail"
+  grep -q '^ *Background work is running' <<<"$tail" && grep -q '[Ee]sc to cancel' <<<"$tail"
 }
 no_exit_dialog() { ! exit_dialog "$1"; }
 

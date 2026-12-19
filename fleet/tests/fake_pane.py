@@ -23,6 +23,11 @@ A test steers it through a JSON state file, re-read on every tick:
   reply_lines  the lines a "reply" draws (default: "⏺ ok")
   rc         "off" (default) or "on": Remote Control already connected
   rc_delay   seconds before /remote-control's answer shows
+  rc_pick    "disconnect": the Remote Control menu's ❯ is on Disconnect, not Continue
+  version    "2.1.352": the Remote Control menu as 2.1.352 draws it
+             (hooks/fixtures/pane-rc-menu-2.1.352.txt), and the limit menu's and
+             exit dialog's key hints in lower case, as 2.1.341's changelog says
+             (their 2.1.352 text is not captured)
   limit_delay  seconds a "limit" submit spins before its synthetic error record and banner
   login_delay  seconds a "login" submit spins before its error record and banner
   busy_delay seconds before a submitted turn's spinner shows
@@ -106,6 +111,19 @@ RC_MENU = [
     "  ❯ Continue",
     "  Enter to select · Esc to continue",
 ]
+RC_MENU_352 = [
+    "▔" * 60,
+    "  Remote Control",
+    "",
+    "  This session is available in the Claude mobile app and at",
+    "  https://claude.ai/code/session_01FakeFakeFakeFakeFake.",
+    "",
+    "    Disconnect this session",
+    "    Show QR code   Scan with your phone to open this session",
+    "  ❯ Continue",
+    "",
+    "  ↑/↓ to navigate · enter to select · esc to close",
+]
 # The menu typing /exit opens, as Claude Code 2.1.316 draws it: in an
 # 84-column pane two descriptions wrap onto lines indented to their column; at 160 none do.
 SLASH_MENU = [
@@ -136,6 +154,11 @@ LIMIT_MENU = [
     "    2. Upgrade your plan",
     "  Enter to confirm · Esc to cancel",
 ]
+
+
+def lower_hints(menu):
+    """MENU with its key-hint footer (its last line) in lower case, as from 2.1.341."""
+    return menu[:-1] + [menu[-1].lower()]
 
 
 LIMIT_BANNER = "  ⎿  You've hit your session limit · resets 1:10pm (America/New_York)"
@@ -488,12 +511,23 @@ class Pane:
         above = list(self.state.get("above", []))
         if self.state.get("busy"):
             above.append(SPINNER)
+        new = self.state.get("version") == "2.1.352"
         if self.menu == "limit":
-            return above + [RULE] + LIMIT_MENU
+            return above + [RULE] + (lower_hints(LIMIT_MENU) if new else LIMIT_MENU)
         if self.menu == "rc":
-            return above + [RULE] + RC_MENU
+            menu = RC_MENU_352 if new else [RULE] + RC_MENU
+            if self.state.get("rc_pick") == "disconnect":
+                menu = [
+                    "  ❯ Disconnect this session"
+                    if m == "    Disconnect this session"
+                    else "    Continue"
+                    if m == "  ❯ Continue"
+                    else m
+                    for m in menu
+                ]
+            return above + menu
         if self.menu == "exit":
-            return above + EXIT_DIALOG
+            return above + (lower_hints(EXIT_DIALOG) if new else EXIT_DIALOG)
         at, n = self.pasted
         pasted = text[at : at + n] if self.pastes else ""
         if pasted and ("\n" in pasted or len(pasted) > 800):
