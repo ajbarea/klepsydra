@@ -251,6 +251,12 @@ echo "agy's model, picked from its own list at call time (#636)"
 check "the measured model while agy lists it" "$(eng_model agy research)" "gemini-4-hydrogen-high"
 check "a retired one falls to the highest Gemini version's -high, never -xhigh, whatever the list order" \
   "$(FLEET_AGY_MODELS=$'gemini-9-y-high\ngemini-10-x-high\ngemini-10-x-xhigh\ngemini-4.5-z-high' eng_model agy research) $(FLEET_AGY_MODELS=$'gemini-4.5-z-high\ngemini-4-pro-high' eng_model agy research) $(FLEET_AGY_MODELS=$'gemini-5-high\ngemini-4-pro-high' eng_model agy research)" "gemini-10-x-high gemini-4.5-z-high gemini-5-high"
+check "a retired one with only versionless Gemini ids left (agy 12-18: gemini-helium-*) falls to their -high, never -xhigh" \
+  "$(FLEET_AGY_MODELS=$'gemini-helium-xhigh\ngemini-helium-high\ngemini-helium-low' eng_model agy research) $(FLEET_AGY_MODELS=$'gemini-helium-xhigh\ngemini-helium-low' eng_model agy research)" "gemini-helium-high gemini-4-hydrogen-high"
+check "a versioned Gemini -high still wins over a versionless one" \
+  "$(FLEET_AGY_MODELS=$'gemini-helium-high\ngemini-5-a-high\ngemini-5-a-xhigh' eng_model agy research)" "gemini-5-a-high"
+check "the measured model stays while agy lists it beside Helium (today's list)" \
+  "$(FLEET_AGY_MODELS=$'gemini-4-hydrogen-high\ngemini-4-hydrogen-xhigh\ngemini-helium-high\ngemini-helium-xhigh' eng_model agy research)" "gemini-4-hydrogen-high"
 check "never a non-Gemini id: with no Gemini -high left, the measured model (the doctor warns)" \
   "$(FLEET_AGY_MODELS=$'gemini-5-a-low\nclaude-sonnet-4-6\nfoo-high' eng_model agy research)" "gemini-4-hydrogen-high"
 printf '%s\n' '#!/usr/bin/env bash' 'exit 1' >"$work/bin/agy-nolist"; chmod +x "$work/bin/agy-nolist"

@@ -58,8 +58,10 @@ eng_model() { # ENGINE KIND
 
 # The model out of LIST (one id a line): ENG_AGY_MODEL when listed or when no
 # list was read, else the Gemini -high with the highest version number (within
-# one version, the last by name), else ENG_AGY_MODEL. Never a non-Gemini id: those
-# spend another pool. `fleet doctor` warns whenever ENG_AGY_MODEL is gone.
+# one version, the last by name), else a Gemini -high with no version in its id
+# (gemini-helium-high, Google's naming from 12-18; the last by name), else
+# ENG_AGY_MODEL. Never a non-Gemini id: those spend another pool. `fleet doctor`
+# warns whenever ENG_AGY_MODEL is gone.
 # -xhigh is never a -high match (the hyphen is part of the pattern).
 eng_pick_model() { # ENGINE LIST
   local list=$2 pick=""
@@ -68,6 +70,8 @@ eng_pick_model() { # ENGINE LIST
       if [[ -n $list ]] && ! grep -qxF -- "$ENG_AGY_MODEL" <<<"$list"; then
         pick=$(grep -E '^gemini-[0-9][0-9.]*-(.*-)?high$' <<<"$list" | awk -F- '{ print $2 "\t" $0 }' |
           LC_ALL=C sort -t $'\t' -k1,1V -k2,2 | tail -n 1 | cut -f2)
+        [[ -n $pick ]] ||
+          pick=$(grep -E '^gemini-[a-z][a-z0-9.]*-(.*-)?high$' <<<"$list" | LC_ALL=C sort | tail -n 1)
       fi
       printf '%s' "${pick:-$ENG_AGY_MODEL}"
       ;;
