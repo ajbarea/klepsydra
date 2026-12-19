@@ -1,5 +1,14 @@
 # IMPL: klepsydra main
 
+## Branch ci/split-test-job-910 (#910): the 28-minute suites job as three parallel jobs
+- ci.yml: `test` (hooks, lints, keepalive, the small suites; 534 s on main's run 50499464138,
+  timeout 18), `lanes` (launcher, delegate, cap, heavy lock, slice, headless, stub suites; 560 s,
+  timeout 19), `forks` (fork budgets, shell lint; 590 s, timeout 20). Every step byte-identical,
+  each in one job, order kept; the gate needs and reads all three. ci-gate.toml keys moved.
+- Checked: parity clean; step-preservation script; the gate's own script under every result of
+  every need, three mutants caught; actionlint and zizmor clean.
+- Next: make pre-push, push, PR (labels ci, performance), CI timings. Do not merge.
+
 ## Branch fix/rc-footer-900 (#900, PR #905): Claude Code 2.1.352's Remote Control menu
 - rc_menu (lib.sh) is the one reader of the menu, for rc_settled and remote_control_now: the
   footer a whole line (RC_FOOT_RE, both footers) among the last 4 non-blank lines, no input box;
