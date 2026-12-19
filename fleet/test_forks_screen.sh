@@ -70,7 +70,7 @@ old_limit_menu() {
   local tail
   old_has_input_box "$1" && return 1
   tail=$(old_plain <<<"$1" | grep -v '^[[:space:]]*$' | tail -8)
-  grep -q 'Stop and wait for limit to reset' <<<"$tail" && grep -q 'Enter to confirm' <<<"$tail"
+  grep -q 'Stop and wait for limit to reset' <<<"$tail" && grep -q '[Ee]nter to confirm' <<<"$tail"
 }
 old_armed() {
   old_split_screen "$1"
@@ -79,10 +79,16 @@ old_armed() {
 old_idle_empty() { old_has_input_box "$1" && [[ -z $(old_input_text "$1") ]] && ! old_busy "$1"; }
 old_box_empty() { old_has_input_box "$1" && [[ -z $(old_input_text "$1") ]]; }
 old_holds_input() { [[ -n $(old_input_text "$1") ]]; }
+old_rc_menu() {
+  local tail
+  OLD_RC_CONTINUE=0
+  old_has_input_box "$1" && return 1
+  tail=$(old_plain <<<"$1" | grep -v '^[[:space:]]*$' | tail -4)
+  grep -Eq '❯[[:space:]]+Continue' <<<"$tail" && OLD_RC_CONTINUE=1
+  grep -Eq '^[[:space:]]*(↑/↓ to navigate · )?[Ee]nter to select · [Ee]sc to (continue|close)[[:space:]]*$' <<<"$tail"
+}
 old_rc_settled() {
-  local p
-  p=$(old_plain <<<"$1")
-  grep -q 'Enter to select · Esc to continue' <<<"$p" && return 0
+  old_rc_menu "$1" && return 0
   old_split_screen "$1"
   old_near 4 | grep -q '/remote-control is active' && old_idle_empty "$1"
 }
@@ -137,6 +143,14 @@ $RULE"
   " Stop and wait for limit to reset
  Enter to confirm · Esc to cancel"
   " Enter to select · Esc to continue"
+  " ↑/↓ to navigate · enter to select · esc to close"
+  "   Stop and wait for limit to reset
+   enter to confirm · esc to cancel"
+  "  ❯ Continue
+
+  ${E}[2m↑/↓ to navigate · enter to select · esc to close${E}[0m"
+  "    Continue
+  enter to select · esc to closed"
   ""
 )
 belows=(
@@ -206,6 +220,8 @@ differential() { # AWK-NAME [reverse]
     check "$1 #$i limit_line" "$(limit_line "$s"; echo "rc=$?")" "$(old_limit_line "$s"; echo "rc=$?")"
     limit_menu "$s"; got=$?; old_limit_menu "$s"; want=$?
     check "$1 #$i limit_menu" "$got" "$want"
+    rc_menu "$s"; got="$? $RC_CONTINUE"; old_rc_menu "$s"; want="$? $OLD_RC_CONTINUE"
+    check "$1 #$i rc_menu" "$got" "$want"
     armed_at "$s"
     check "$1 #$i armed" "$ARMED" "$(old_armed "$s")"
     # Each with another screen cached first, so a helper that reads the cache
@@ -344,7 +360,7 @@ if command -v "$STRACE" >/dev/null; then
   # shellcheck disable=SC2016  # the child bash expands $1, $2, $3 and $s.
   all=$(forks_of env -u FLEET_RUN_ID bash -c '. "$1/fleet/lib.sh"; eval "$3"; s=$(<"$2")
     busy "$s"; has_input_box "$s"; idle_empty "$s"; limit_line "$s" >/dev/null; limit_menu "$s"
-    split_screen "$s"; near 6 >/dev/null; holds_input "$s"; box_empty "$s"; rc_settled "$s"
+    split_screen "$s"; near 6 >/dev/null; holds_input "$s"; box_empty "$s"; rc_settled "$s"; rc_menu "$s"
     armed_at "$s"; : "$(input_text "$s")"' _ "$root" "$work/screen" "$armed_src")
   # input_text prints, so its $(...) is one fork of the caller's: two in all.
   check "every screen helper on one capture: one parse" "$((all - load))" 2
