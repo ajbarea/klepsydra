@@ -17,17 +17,23 @@
 set -u
 FLEET_TARGET=fleet::close
 here=$(dirname "$(readlink -f "$0")")
+[[ -n ${KLEPSYDRA_PROC:-} && -z ${FLEET_PROC:-} ]] && export FLEET_PROC=$KLEPSYDRA_PROC
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
+# shellcheck source=fleet/engines.sh
+. "$here/engines.sh"
 FINISHED=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
-usage="usage: fleet close NAME | fleet close %PANE (a former orchestrator's) | fleet close --why NAME"
+usage="usage: fleet close NAME|ID | fleet close %PANE (a former orchestrator's) | fleet close --why NAME"
 # NAME's last close record in the fleet log (the current one, then the renamed ones, newest first):
 # its time and message, then each field (the check that failed, why, what differed) on its own line.
 why_report() { # NAME
   local f rec=
   while IFS= read -r f; do
     rec=$(tr -d '\000' <"$f" 2>/dev/null | grep -a -F '"target":"fleet::close"' \
-      | jq -R -c --arg n "$1" 'fromjson? | select(type == "object" and .name == $n)' 2>/dev/null | tail -1)
+      | jq -R -c --arg n "$1" 'fromjson? | select(type == "object" and (
+          .name == $n or .session == $n
+          or (($n | length) >= 8 and (.session | strings | ascii_downcase | startswith($n | ascii_downcase)))
+        ))' 2>/dev/null | tail -1)
     [[ -n $rec ]] && break
   done < <(printf '%s\n' "$FLEET_LOG"; find "${FLEET_LOG%/*}" -maxdepth 1 -name "$(basename "${FLEET_LOG%.log}")_*.log" -printf '%T@ %p\n' 2>/dev/null | sort -rn | cut -d' ' -f2-)
   [[ -n $rec ]] || { err "no close of $1 in the fleet log"; return 1; }
@@ -69,16 +75,329 @@ former_orch() { # PANE
   fi
   return 1
 }
-if [[ -z ${pane:-} && $name =~ ^%[0-9]+$ ]] && former_orch "$name"; then
-  FORMER_ORCH=1 pane=$name sid=$FORMER_SID
-  flog INFO "close: a former orchestrator's pane" name="$name" pane="$pane" session="$sid"
-elif [[ -z ${pane:-} ]]; then
-  nor=""
-  [[ -n $FORMER_WHY ]] && nor=", nor a former orchestrator's pane: $FORMER_WHY"
-  flog WARN "close: no finished agent of that name" name="$name" check=finished former_orchestrator="${FORMER_WHY:-}"
-  err "no finished agent named $name (fleet done marks one finished first)$nor [check: finished]"
-  exit 1
-fi
+# Run tmux on SOCK ("?" for the fleet's own server), trace env dropped.
+tmux_of() { # SOCK ARGS...
+  local s=$1; shift
+  if [[ $s != "?" ]]; then
+    (unset TRACEPARENT FLEET_RUN_ID; exec tmux -S "$s" "$@")
+  else
+    t "$@"
+  fi
+}
+
+# Whether PID is alive with START and PANE_PID is PID or its ancestor.
+owns_process() { # PANE_PID PID START
+  local p=$2 _
+  local -a stat=()
+  proc_is "$p" "$3" || return 1
+  for _ in $(seq 64); do
+    [[ $p == "$1" ]] && return 0
+    proc_stat "$p" || return 1
+    p=${stat[1]}
+    [[ $p =~ ^[1-9][0-9]*$ ]] || return 1
+  done
+  return 1
+}
+
+write_session_ended() { # SID REASON FILE NOW
+  local sid=$1 reason=$2 f=$3 now=$4 old="" new tmp
+  [[ -f $f && ! -L $f ]] || return 0
+  { old=$(<"$f"); } 2>/dev/null
+  new=$(jq -c --arg reason "$reason" --argjson now "$now" '
+    select(.ended == null)
+    | .state = "ended" | .reason = $reason | .needs = null
+    | .ended = {reason: $reason, at: $now} | .state_at = $now | .written_at = $now
+    | del(.browser)' "$f" 2>/dev/null)
+  [[ -n $new ]] || return 0
+  tmp=$f.$$.tmp
+  if printf '%s\n' "$new" >"$tmp" 2>/dev/null; then
+    mv -f -- "$tmp" "$f" 2>/dev/null || rm -f -- "$tmp"
+  fi
+  history_state "$KLEPSYDRA_DIR" "$now" "$sid" "$old" "$new"
+}
+
+# Mark session SID ended with REASON ("gone", "closed", or "exited") under the
+# hook's lock so concurrent hook writes never race.
+mark_session_ended() { # SID REASON
+  local sid=$1 reason=$2 f=$KLEPSYDRA_DIR/fleet/$1.json lk now
+  [[ -f $f && ! -L $f ]] || return 0
+  now=${FLEET_NOW:-$(date +%s)}
+  [[ $now =~ ^[0-9]+$ ]] || now=$(date +%s)
+  if { [[ -n ${LOCK_DIR:-} ]] || lock_dir; } && { exec {lk}>>"$LOCK_DIR/klepsydra-fleet-$UID.lock"; } 2>/dev/null; then
+    flock -w 5 "$lk" && write_session_ended "$sid" "$reason" "$f" "$now"
+    exec {lk}>&-
+  else
+    write_session_ended "$sid" "$reason" "$f" "$now"
+  fi
+}
+
+close_claude_pane() { # PANE LABEL SID
+  local pane=$1 label=$2 sid=$3 rc
+  pane_locked "$pane" close_now "$pane" "$label" "$sid"
+  rc=$?
+  case $rc in
+    0)
+      flog INFO "close: finished agent's pane closed" name="$label" pane="$pane" session="$sid"
+      echo "closed: $label ($pane)"
+      (( FORMER_ORCH )) || session_alive "$sid" || mark_session_ended "$sid" "exited"
+      return 0 ;;
+    10 | 11 | 12) return 1 ;;
+    14)
+      flog WARN "close: /exit asked to stop background work; cancelled, left open" name="$label" pane="$pane" session="$sid" check=exit_dialog
+      err "left open: $label still runs background work (/exit asked to stop it; cancelled with Esc); close it once that ends [check: exit_dialog; fleet close --why $label]"
+      return 1 ;;
+    15 | 16)
+      flog WARN "close: the pane did not go after /exit; left open" name="$label" pane="$pane" session="$sid" rc="$rc" check=exit_wait
+      err "left open: $pane is still there after /exit$( (( rc == 16 )) && printf ' (its stop-tasks dialog would not cancel)'); look at it [check: exit_wait; fleet close --why $label]"
+      return 1 ;;
+    75)
+      flog WARN "close: the pane's lock was busy; left open" name="$label" pane="$pane" session="$sid" check=lock
+      err "could not take $pane's lock (a send is using it); try again [check: lock; fleet close --why $label]"
+      return 1 ;;
+    *)
+      err "could not close $pane (/exit would not go in); it is left open [check: typing; fleet close --why $label]"
+      return 1 ;;
+  esac
+}
+
+# Close an idle non-Claude (agy or copilot) tmux pane after confirming it is
+# at rest, then mark its session file ended.
+close_engine_pane() { # SID LABEL ENGINE SOCK PANE STATE BG_LEN SHELLS_LIVE PROC_LIVE PID
+  local sid=$1 label=$2 engine=$3 sock=$4 pane=$5 state=$6 bg_len=$7 shells_live=$8 proc_live=$9 pid=${10}
+  local w scr st live_s f_norm fpane fsock fended claims=0
+  if w=$(wrapup_pending "$sid"); then
+    flog WARN "close: wrapup pending; left open" name="$label" session="$sid" pane="$pane" check=wrapup
+    err "refused: $label owes the wall's wrap-up an answer ($w); close it once it answers [check: wrapup; fleet close --why $label]"
+    return 1
+  fi
+  if [[ $state != "done" ]]; then
+    flog WARN "close: session is not done; left open" name="$label" session="$sid" pane="$pane" state="$state" check=session_file
+    err "refused: $label is in state $state, not done; close it once its turn ends [check: session_file; fleet close --why $label]"
+    return 1
+  fi
+  if (( bg_len != 0 )) || { [[ $engine == agy ]] && (( shells_live > 0 )); }; then
+    flog WARN "close: background work running; left open" name="$label" session="$sid" pane="$pane" check=background
+    err "refused: $label ($engine) still has background work running; close it once that ends [check: background; fleet close --why $label]"
+    return 1
+  fi
+  if [[ $engine == agy && $proc_live == 1 ]]; then
+    live_s=$(live_shells "$pid" "$$")
+    if [[ -n $live_s && $live_s != 0 ]]; then
+      flog WARN "close: live child shell running; left open" name="$label" session="$sid" pane="$pane" shells="$live_s" check=background
+      err "refused: $label ($engine) still has a shell running; close it once that ends [check: background; fleet close --why $label]"
+      return 1
+    fi
+  fi
+  f_norm=$([[ $sock == "?" || ${sock##*/} == "$FLEET_SOCK" ]] && echo "fleet" || printf '%s' "$sock")
+  while IFS=$'\t' read -r _ fpane fsock fended _; do
+    [[ $fpane == "$pane" && $fended == 0 ]] || continue
+    [[ ( $fsock == - || ${fsock##*/} == "$FLEET_SOCK" ) ]] && fsock="fleet"
+    [[ $fsock == "$f_norm" ]] && claims=$((claims + 1))
+  done < <(fleet_sessions_tsv)
+  if (( claims > 1 )); then
+    flog WARN "close: multiple live sessions share pane; left open" name="$label" session="$sid" pane="$pane" claims="$claims" check=pane_session
+    err "refused: $claims live sessions name $pane; cannot confirm $label is idle [check: pane_session; fleet close --why $label]"
+    return 1
+  fi
+  scr=$(tmux_of "$sock" capture-pane -p -t "$pane" 2>/dev/null | plain)
+  st=$(eng_state "$engine" "$scr")
+  if [[ $st == busy ]]; then
+    flog WARN "close: engine pane is busy; left open" name="$label" session="$sid" pane="$pane" engine="$engine" check=busy
+    err "refused: $label ($engine) is working again; close it once the turn ends [check: busy; fleet close --why $label]"
+    return 1
+  fi
+  tmux_of "$sock" kill-pane -t "$pane" 2>/dev/null || true
+  for _ in $(seq 20); do
+    tmux_of "$sock" list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qx -- "$pane" || break
+    sleep 0.1
+  done
+  if tmux_of "$sock" list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qx -- "$pane"; then
+    flog WARN "close: pane did not close; left open" name="$label" session="$sid" pane="$pane" check=exit_wait
+    err "left open: $pane is still there after closing $label [check: exit_wait; fleet close --why $label]"
+    return 1
+  fi
+  mark_session_ended "$sid" "closed"
+  flog INFO "close: closed $engine session" name="$label" session="$sid" engine="$engine" pane="$pane" socket="$sock"
+  echo "closed: $label ($pane)"
+  return 0
+}
+
+close_session_file() { # SID
+  local sid=$1 f=$KLEPSYDRA_DIR/fleet/$1.json label=${1:0:8}
+  [[ -f $f && ! -L $f ]] || {
+    flog WARN "close: session file missing or link" name="$label" session="$sid" check=session_file
+    err "session $label's file is missing or not a regular file [check: session_file]"
+    exit 1
+  }
+  local engine state ended sock pane pid start boot distro is_orch shells_live bg_len
+  IFS=$'\t' read -r engine state ended sock pane pid start boot distro is_orch shells_live bg_len < <(
+    jq -r '[
+      ((.engine | strings | select(length > 0)) // "claude"),
+      ((.state | strings | select(length > 0)) // "?"),
+      (if .ended == null then "0" else "1" end),
+      ((.tmux | objects | .socket | strings | select(length > 0)) // "?"),
+      ((.tmux | objects | .pane | strings | select(length > 0)) // "?"),
+      (((.claude | objects | .pid | numbers) // 0) | floor),
+      (((.claude | objects | .start | numbers) // 0) | floor),
+      ((.host | objects | .boot | strings | select(length > 0)) // "?"),
+      ((.host | objects | .distro | strings | select(length > 0)) // "?"),
+      (if .orchestrator == true then "1" else "0" end),
+      (((.shells_live | numbers) // 0) | floor),
+      (if .background == null then 0 elif (.background | type) == "array" then (.background | length) else -1 end)
+    ] | @tsv' "$f" 2>/dev/null
+  ) || {
+    flog WARN "close: session file unreadable" name="$label" session="$sid" check=session_file
+    err "session $label's file cannot be read [check: session_file]"
+    exit 1
+  }
+  if [[ $ended == 1 ]]; then
+    flog INFO "close: session already ended" name="$label" session="$sid" engine="$engine"
+    echo "already closed: $label"
+    exit 0
+  fi
+  local osid="" opane
+  { read -r osid <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null
+  opane=$(orchestrator)
+  if [[ $sid == "${osid:-}" ]] || { [[ $is_orch == 1 ]] && [[ $pane == "$opane" ]] && [[ $sock == "?" || ${sock##*/} == "$FLEET_SOCK" ]]; }; then
+    flog WARN "close: the orchestrator's session; left open" name="$label" session="$sid" pane="$pane" check=orchestrator
+    err "refused: $label is the orchestrator's session [check: orchestrator; fleet close --why $label]"
+    exit 1
+  fi
+  local now_boot="" now_distro=${WSL_DISTRO_NAME:-} proc_live="" f_distro
+  { read -r now_boot <"${FLEET_BOOT_ID:-${KLEPSYDRA_BOOT_ID:-/proc/sys/kernel/random/boot_id}}"; } 2>/dev/null
+  # proc_live: 1 the recorded process runs, 0 it is dead (another boot, or its
+  # pid no longer runs it), "" no evidence either way (no pid, no boot on record,
+  # or this boot's id unreadable).
+  if [[ $boot != "?" && -n $now_boot && $boot != "$now_boot" ]]; then
+    proc_live=0
+  elif (( pid > 0 )) && [[ $boot != "?" && -n $now_boot ]]; then
+    f_distro=$distro
+    [[ $f_distro == "?" ]] && f_distro=""
+    if [[ $f_distro != "$now_distro" ]]; then
+      flog WARN "close: session belongs to another distro; left open" name="$label" session="$sid" distro="$distro" check=host
+      err "refused: $label belongs to distro $distro; close it from there [check: host; fleet close --why $label]"
+      exit 1
+    elif proc_is "$pid" "$start"; then
+      proc_live=1
+    else
+      proc_live=0
+    fi
+  fi
+  local pane_live=0 pinfo pane_pid=""
+  if [[ $pane =~ ^%[0-9]+$ ]]; then
+    pinfo=$(tmux_of "$sock" display-message -p -t "$pane" '#{pane_id} #{pane_dead} #{pane_pid}' 2>/dev/null) || pinfo=""
+    if [[ $pinfo == "$pane 0 "* ]]; then
+      pane_pid=${pinfo##* }
+      if [[ $proc_live == 1 ]]; then
+        owns_process "$pane_pid" "$pid" "$start" && pane_live=1
+      elif [[ $proc_live == "" ]]; then
+        pane_live=1
+      fi
+    fi
+  fi
+  if [[ $is_orch == 1 && ( $proc_live == 1 || $pane_live == 1 ) ]]; then
+    flog WARN "close: live orchestrator session; left open" name="$label" session="$sid" pane="$pane" check=orchestrator
+    local hint=""
+    [[ $pane =~ ^%[0-9]+$ ]] && hint=" (use fleet close $pane if former)"
+    err "refused: $label is an orchestrator session$hint [check: orchestrator; fleet close --why $label]"
+    exit 1
+  fi
+  # A missing pane alone is no proof the process ended (pane ids are reused, and a
+  # record's pane can be stale): marking it ended needs the process to be dead.
+  if [[ $pane_live == 0 && $proc_live == "" ]]; then
+    flog WARN "close: nothing proves the process ended and no live pane; left open" name="$label" session="$sid" engine="$engine" pane="$pane" check=no_pid
+    err "refused: $label ($engine) has no live pane and nothing on record proves its process ended (no pid, or no boot to check it on), so close cannot tell whether it still runs; end it in its own terminal, or remove $f once you know it ended [check: no_pid; fleet close --why $label]"
+    exit 1
+  fi
+  if [[ $pane_live == 0 && $proc_live == 0 ]]; then
+    mark_session_ended "$sid" "gone"
+    flog INFO "close: stale session was already gone; marked ended" name="$label" session="$sid" engine="$engine"
+    echo "closed: $label (gone; marked ended)"
+    exit 0
+  fi
+  if [[ $pane_live == 0 && $proc_live == 1 ]]; then
+    flog WARN "close: live session has no tmux pane; left open" name="$label" session="$sid" engine="$engine" pid="$pid" check=no_pane
+    err "refused: $label ($engine, pid $pid) is still running with no tmux pane; close its terminal to end it [check: no_pane; fleet close --why $label]"
+    exit 1
+  fi
+  if [[ $engine == claude ]]; then
+    if [[ $sock != "?" && ${sock##*/} != "$FLEET_SOCK" ]]; then
+      flog WARN "close: live claude session outside fleet tmux; left open" name="$label" session="$sid" socket="$sock" pane="$pane" check=tmux_socket
+      err "refused: $label is a live claude session in another tmux server ($sock, $pane); close it there [check: tmux_socket; fleet close --why $label]"
+      exit 1
+    fi
+    if ! pane_runs "$pane" "$sid"; then
+      flog WARN "close: pane does not run session; left open" name="$label" session="$sid" pane="$pane" check=pane_session
+      err "left open: $pane no longer runs $label [check: pane_session; fleet close --why $label]"
+      exit 1
+    fi
+    close_claude_pane "$pane" "$label" "$sid"
+    exit
+  elif [[ $engine == agy || $engine == copilot ]]; then
+    # A pane id is reused once its tmux server restarts: kill only a pane whose
+    # process tree holds the session's own pid (proc_live 1 and owns_process).
+    if [[ $proc_live != 1 ]]; then
+      flog WARN "close: cannot confirm the pane runs the session; left open" name="$label" session="$sid" engine="$engine" pane="$pane" check=pane_session
+      err "refused: cannot confirm $pane still runs $label (its file has no live pid on this boot); close it there [check: pane_session; fleet close --why $label]"
+      exit 1
+    fi
+    if [[ $sock == "?"|| ${sock##*/} == "$FLEET_SOCK" ]]; then
+      pane_locked "$pane" close_engine_pane "$sid" "$label" "$engine" "$sock" "$pane" "$state" "$bg_len" "$shells_live" "$proc_live" "$pid"
+      rc=$?
+      (( rc == 75 )) && {
+        flog WARN "close: the pane's lock was busy; left open" name="$label" session="$sid" pane="$pane" check=lock
+        err "could not take $pane's lock (a send is using it); try again [check: lock; fleet close --why $label]"
+        exit 1
+      }
+      exit "$rc"
+    fi
+    close_engine_pane "$sid" "$label" "$engine" "$sock" "$pane" "$state" "$bg_len" "$shells_live" "$proc_live" "$pid"
+    exit
+  else
+    flog WARN "close: unsupported engine; left open" name="$label" session="$sid" engine="$engine" check=engine
+    err "refused: unsupported engine $engine for $label [check: engine; fleet close --why $label]"
+    exit 1
+  fi
+}
+
+# Resolve a full UUID or >=8 hex prefix across finished.tsv, panes.tsv, and session files.
+resolve_by_id() { # QUERY
+  local q=${1,,} u low f b src
+  local -A seen=()
+  local -a matches=() row=()
+  for src in "$FINISHED" "$REGISTRY"; do
+    [[ -f $src ]] || continue
+    while IFS= read -r u; do
+      low=${u,,}
+      [[ -n $low && -z ${seen[$low]:-} ]] && { seen[$low]=$u; matches+=("$u"); }
+    done < <(awk -F'\t' -v q="$q" 'tolower($4) ~ ("^" q) && $4 ~ /^[0-9a-fA-F-]{36}$/ { print $4 }' "$src" 2>/dev/null)
+  done
+  for f in "$KLEPSYDRA_DIR/fleet/"*.json; do
+    [[ -f $f && ! -L $f ]] || continue
+    b=${f##*/}; u=${b%.json}; low=${u,,}
+    [[ $u =~ $UUID_RE && $low == "$q"* && -z ${seen[$low]:-} ]] && { seen[$low]=$u; matches+=("$u"); }
+  done
+  (( ${#matches[@]} )) || return 1
+  if (( ${#matches[@]} > 1 )); then
+    flog WARN "close: ambiguous session id" name="$1" matches="${matches[*]}" check=finished
+    err "ambiguous session id $1 (${#matches[@]} sessions match); pass the full session id [check: finished]"
+    exit 1
+  fi
+  local matched_sid=${matches[0]}
+  mapfile -t row < <(awk -F'\t' -v s="${matched_sid,,}" 'tolower($4) == s { p = $1; n = $2; id = $4 } END { if (p != "") { print p; print n; print id } }' "$FINISHED" 2>/dev/null)
+  if [[ -n ${row[0]:-} ]]; then
+    pane=${row[0]} name=${row[1]} sid=${row[2]}
+    return 0
+  fi
+  local reg_name
+  reg_name=$(awk -F'\t' -v s="${matched_sid,,}" 'tolower($4) == s { n = $2 } END { print n }' "$REGISTRY" 2>/dev/null)
+  if [[ -n $reg_name ]]; then
+    flog WARN "close: agent is still registered in panes.tsv" name="$reg_name" session="$matched_sid" check=finished
+    err "$reg_name (${matched_sid:0:8}) is still registered as running; run fleet done $reg_name \"REPORT\" first [check: finished]"
+    exit 1
+  fi
+  close_session_file "$matched_sid"
+}
 # The ids of the live sessions that name PANE on the fleet's tmux server (a file with no socket counts,
 # as in pane_runs): AJ's own tmux hands out the same %N, so a file for another socket is no one of ours.
 fleet_sessions() { # PANE
@@ -321,8 +640,21 @@ exit_step() { # PANE
   fi
   return 1
 }
+if [[ -z ${pane:-} && $name =~ ^%[0-9]+$ ]] && former_orch "$name"; then
+  FORMER_ORCH=1 pane=$name sid=$FORMER_SID
+  flog INFO "close: a former orchestrator's pane" name="$name" pane="$pane" session="$sid"
+elif [[ -z ${pane:-} && $name =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F-]{0,28})?$ ]] && resolve_by_id "$name"; then
+  :
+elif [[ -z ${pane:-} ]]; then
+  nor=""
+  [[ -n $FORMER_WHY ]] && nor=", nor a former orchestrator's pane: $FORMER_WHY"
+  flog WARN "close: no finished agent of that name" name="$name" check=finished former_orchestrator="${FORMER_WHY:-}"
+  err "no finished agent named $name (fleet done marks one finished first)$nor [check: finished]"
+  exit 1
+fi
 if ! fleet_panes | grep -qx -- "$pane"; then
   flog INFO "close: the pane is gone; nothing to close" name="$name" pane="$pane"
+  session_alive "$sid" || mark_session_ended "$sid" "gone"
   echo "already closed: $name"
 elif ! pane_runs "$pane" "$sid"; then
   other=$(fleet_sessions "$pane" | grep -vxF -- "$sid" | head -1)
@@ -330,6 +662,7 @@ elif ! pane_runs "$pane" "$sid"; then
     # A pane id a restarted tmux server gave to another session: never ours to close, and the
     # record is cleared, since no one can read that pane as this agent's any more.
     flog WARN "close: the pane now runs another session; left open, record cleared" name="$name" pane="$pane" other="$other" check=pane_session
+    session_alive "$sid" || mark_session_ended "$sid" "gone"
     echo "left open: $pane now runs another session; $name's record is cleared"
   else
     # Its fleet file is gone or unreadable: not ours to close, and the record stays.
@@ -344,23 +677,6 @@ elif (( !FORMER_ORCH )) && { [[ $pane == "$(orchestrator)" ]] || jq -e '.orchest
   err "refused: $pane is the orchestrator's pane [check: orchestrator; fleet close --why $name]"
   exit 1
 else
-  pane_locked "$pane" close_now "$pane" "$name" "$sid"
-  rc=$?
-  case $rc in
-    0) flog INFO "close: finished agent's pane closed" name="$name" pane="$pane"; echo "closed: $name ($pane)" ;;
-    10 | 11 | 12) exit 1 ;;
-    14)
-      flog WARN "close: /exit asked to stop background work; cancelled, left open" name="$name" pane="$pane" check=exit_dialog
-      err "left open: $name still runs background work (/exit asked to stop it; cancelled with Esc); close it once that ends [check: exit_dialog; fleet close --why $name]"
-      exit 1 ;;
-    15 | 16)
-      flog WARN "close: the pane did not go after /exit; left open" name="$name" pane="$pane" rc="$rc" check=exit_wait
-      err "left open: $pane is still there after /exit$( (( rc == 16 )) && printf ' (its stop-tasks dialog would not cancel)'); look at it [check: exit_wait; fleet close --why $name]"
-      exit 1 ;;
-    75)
-      flog WARN "close: the pane's lock was busy; left open" name="$name" pane="$pane" check=lock
-      err "could not take $pane's lock (a send is using it); try again [check: lock; fleet close --why $name]"; exit 1 ;;
-    *) err "could not close $pane (/exit would not go in); it is left open [check: typing; fleet close --why $name]"; exit 1 ;;
-  esac
+  close_claude_pane "$pane" "$name" "$sid" || exit 1
 fi
 with_registry dr_drop "$name" || { err "done-reports.tsv could not be updated"; exit 1; }
