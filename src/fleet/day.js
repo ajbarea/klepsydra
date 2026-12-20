@@ -64,7 +64,8 @@ export function usdText(n) {
 /** A headless job's spend: what it cost (`+` when only a floor), or so far while it runs; null when unknown. */
 export function jobSpend(job, live) {
   if (typeof job?.usd !== "number") return null;
-  return live ? `${usdText(job.usd)} so far` : usdText(job.usd) + (job.partial ? "+" : "");
+  // A job runs until its end line, whatever its session's lane last said.
+  return live || job.state === "running" ? `${usdText(job.usd)} so far` : usdText(job.usd) + (job.partial ? "+" : "");
 }
 
 /**

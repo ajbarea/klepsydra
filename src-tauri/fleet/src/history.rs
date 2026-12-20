@@ -338,6 +338,11 @@ fn jobs_view<'a>(
     let mut out: Vec<(i64, Value)> = Vec::new();
     for (name, j) in jobs {
         let lost = j.end.is_none() && now > j.start + j.limit + JOB_GRACE_S;
+        // A job with no end yet (running, or lost past its limit) has only a floor.
+        let (micros, partial) = match j.end {
+            Some(_) => (j.micros, j.partial),
+            None => end_cost(j.micros, None, false),
+        };
         let (end, state) = match j.end {
             Some(e) => (Some(e), "ended"),
             None if lost => (Some((j.start + j.limit).min(now)), "unknown"),
@@ -355,8 +360,8 @@ fn jobs_view<'a>(
                 "end": end,
                 "state": state,
                 "result": j.result,
-                "usd_micros": j.micros,
-                "usd_partial": j.partial,
+                "usd_micros": micros,
+                "usd_partial": partial,
                 "repo": j.repo,
                 "branch": j.branch,
                 "model": j.model,
@@ -380,12 +385,11 @@ fn end_cost(spent: Option<u64>, end: Option<u64>, partial: bool) -> (Option<u64>
     }
 }
 
-/// Whether the telemetry ledger may raise a job's spend: while it runs, and
-/// after an end whose cost is unknown or only a floor (a timeout, a stop, a
-/// crash before a result), so the figure the wall showed never drops.
+/// Whether the telemetry ledger may raise a job's spend: whenever it is not
+/// exact (unknown, or only a floor: running, lost, or an end that said less),
+/// whatever its state, so the figure the wall showed never drops.
 fn ledger_may_raise(j: &Value) -> bool {
-    j["state"] == "running"
-        || (j["state"] == "ended" && (j["usd_micros"].is_null() || j["usd_partial"] == true))
+    j["usd_micros"].is_null() || j["usd_partial"] == true
 }
 
 /// The session ids and starts of the view's jobs whose spend the telemetry
@@ -1581,6 +1585,80 @@ mod tests {
         assert_eq!(
             ledger_spend(&v, &[], |_| false, cost),
             vec![(A.to_string(), None)]
+        );
+    }
+
+    #[test]
+    fn a_job_with_no_end_is_a_floor_the_ledger_may_raise_whether_running_or_lost() {
+        let (d, h) = folder();
+        let f = h.join("2026-12-01.jsonl");
+        // (name, start, limit, spend line) -> (state, shown micros)
+        let cells = [
+            (
+                "run-spend",
+                NOW - 900,
+                3600,
+                Some(1.25),
+                "running",
+                Some(1_250_000),
+            ),
+            ("run-none", NOW - 800, 3600, None, "running", None),
+            (
+                "lost-spend",
+                NOW - 9000,
+                3600,
+                Some(1.25),
+                "unknown",
+                Some(1_250_000),
+            ),
+            ("lost-none", NOW - 8900, 3600, None, "unknown", None),
+        ];
+        for (i, (n, t, limit, spend, ..)) in cells.iter().enumerate() {
+            let sid = format!("{i:08x}-2222-4333-8444-555555555555");
+            append(
+                &f,
+                &job(*t, n, &sid, &format!("\"e\":\"start\",\"limit\":{limit}")),
+            );
+            if let Some(u) = spend {
+                append(
+                    &f,
+                    &job(t + 10, n, &sid, &format!("\"e\":\"spend\",\"usd\":{u}")),
+                );
+            }
+        }
+        let v = Follower::default().step(d.path(), NOW).unwrap();
+        let raise = spend_sessions(&v);
+        for (i, (n, .., state, micros)) in cells.iter().enumerate() {
+            let j = v["headless"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|j| j["name"] == *n)
+                .unwrap();
+            let sid = format!("{i:08x}-2222-4333-8444-555555555555");
+            assert_eq!(
+                (
+                    j["state"].as_str(),
+                    j["usd_micros"].as_u64(),
+                    j["usd_partial"].as_bool(),
+                    raise.iter().any(|(s, _)| *s == sid)
+                ),
+                (Some(*state), *micros, Some(true), true),
+                "{n}"
+            );
+        }
+        // A lost job keeps the most the ledger showed: $4.00 stays, with its +.
+        let raised = with_live_spend(v, |_| Some(4_000_000));
+        let lost = raised["headless"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|j| j["name"] == "lost-spend")
+            .unwrap()
+            .clone();
+        assert_eq!(
+            (lost["usd_micros"].as_u64(), lost["usd_partial"].as_bool()),
+            (Some(4_000_000), Some(true))
         );
     }
 }

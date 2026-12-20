@@ -267,8 +267,13 @@ run_job() { # NAME
     # whole spend: a resumed run counts the earlier runs too), session and text.
     res=$(tail -n "+$((lines + 1))" "$dir/stream.jsonl" | jq -cR 'fromjson? | select(type == "object" and .type == "result")
         | {total_cost_usd, duration_ms, num_turns, subtype, is_error, api_error_status, session_id, result}' 2>/dev/null | tail -n 1)
-    # The session's spend only grows: a crash's result may carry it as 0.
-    [[ -n $res ]] && spent=$(jq -c --argjson prev "$spent" '[.total_cost_usd, $prev] | map(select(type == "number")) | max' <<<"$res")
+    # The session's spend only grows: a crash's result may carry it as 0. A
+    # resumed run whose result gives no cost, or less than the runs before it
+    # spent, spent something unknown on top: the cost is a floor (#784).
+    if [[ -n $res ]]; then
+      (( resumes )) && jq -e --argjson prev "$spent" '(.total_cost_usd | type) != "number" or ($prev | type) == "number" and .total_cost_usd < $prev' <<<"$res" >/dev/null && partial=true
+      spent=$(jq -c --argjson prev "$spent" '[.total_cost_usd, $prev] | map(select(type == "number")) | max' <<<"$res")
+    fi
     if [[ -z $res ]]; then
       # A resumed run that left no result spent something unknown on top.
       (( resumes )) && partial=true

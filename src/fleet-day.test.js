@@ -493,7 +493,9 @@ test("the headless row's right edge names a lone run and its spend, else the cou
   // A floor's cost (a resume that ended with no result) is carried from the day.
   const fd = fleetDay({ v: 1, sessions: {}, headless: [{ ...job(null), name: "p", sid: "", start: NOW - 900, end: NOW - 60, state: "ended", result: "no result", usd_micros: 1_000_000, usd_partial: true }] }, [], [], NOW, TZ);
   assert.deepEqual([fd.agents[0].job.usd, fd.agents[0].job.partial], [1, true]);
-  assert.deepEqual([jobSpend(fd.agents[0].job, false), jobSpend(job(6.2884), false), jobSpend(job(0.41), true), jobSpend(job(null), true), jobSpend(null, false)], ["$1.00+", "$6.29", "$0.41 so far", null, null]);
+  assert.deepEqual([jobSpend(fd.agents[0].job, false), jobSpend({ ...job(6.2884), state: "ended" }, false), jobSpend(job(0.41), true), jobSpend(job(null), true), jobSpend(null, false)], ["$1.00+", "$6.29", "$0.41 so far", null, null]);
+  // Between runs a job's hook lane may idle; the job still runs.
+  assert.equal(jobSpend({ ...job(0.41), state: "running" }, false), "$0.41 so far");
 });
 
 test("the day's API spend in all is a floor while any job runs, is a floor or has no cost yet", () => {

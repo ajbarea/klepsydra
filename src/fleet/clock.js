@@ -1428,8 +1428,9 @@ function apiCount(h) {
 }
 /** A run's lane label: its job's name, then how it ended (or that it still runs), then its spend. */
 function runLabel(run) {
-  const live = run.span[1] >= S.win.end - 1 && LIVE.has(run.lastState);
   const j = run.job;
+  // A job runs until its end line, though its hook lane may idle between runs.
+  const live = (run.span[1] >= S.win.end - 1 && LIVE.has(run.lastState)) || j?.state === "running";
   let end = live ? (run.lastState === "error" ? "error" : "running") : ENDED[run.endState];
   if (j && !live) end = j.state === "unknown" ? "end unknown" : JOB_END[j.result] ?? (j.result ? j.result.replaceAll("_", " ") : null);
   const spend = jobSpend(j, live);

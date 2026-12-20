@@ -301,6 +301,7 @@ echo waits >"$work/rec/mode"
 check "a report whose last lines say it waits is resumed" "$(runj r2) $(wc -l <"$work/rec/calls") $(rec r2 '[.result, .resumes] | join(" ")')" "0 2 success 1"
 echo waits2 >"$work/rec/mode"
 check "a report that keeps saying it waits is resumed once, then taken" "$(runj r2b) $(wc -l <"$work/rec/calls") $(rec r2b '[.result, .resumes] | join(" ")')" "0 2 success 1"
+check "#784: a resume whose cost equals the runs before it stays exact" "$(rec r2b '[.total_cost_usd, .cost_partial] | map(tostring) | join(" ")')" "0.5 null"
 echo text >"$work/rec/mode"
 i=0
 while IFS= read -r t; do
@@ -316,6 +317,7 @@ FINAL REPORT: PR opened, waiting for the checks on GitHub.
 EOF
 echo never >"$work/rec/mode"
 check "a job that never reports is resumed N times, then stalls" "$(FLEET_HEADLESS_RESUMES=2 runj r4) $(wc -l <"$work/rec/calls") $(rec r4 '[.result, .resumes, .exit] | join(" ")')" "1 3 stalled 2 0"
+check "#784: resumes whose cost grows keep it exact" "$(rec r4 '.cost_partial') $(dayl r4 'select(.e == "end") | .partial')" "null false"
 check "the ledger and the fleet log say stalled" "$(jq -r 'select(.name == "r4") | [.result, .resumes] | join(" ")' "$work/state/headless/ledger.jsonl") $(jq -r 'select(.message == "headless job ended" and .name == "r4") | [.level, .result] | join(" ")' "$work/state/log/fleet.log")" "stalled 2 WARN stalled"
 check "--status says it stalled" "$(bash "$here/headless.sh" --status | grep -c 'r4 .*stalled after 2 resumes: STALLED, no FINAL REPORT')" "1"
 check "the budget ends the resumes first" "$(runj r5 --budget 1) $(wc -l <"$work/rec/calls") $(rec r5 '[.result, .resumes, .total_cost_usd] | join(" ")')" "1 2 stalled 1 1"
@@ -326,6 +328,8 @@ echo nocost >"$work/rec/mode"
 check "a run with no cost is not resumed" "$(runj r6d) $(wc -l <"$work/rec/calls") $(rec r6d .result)" "1 1 stalled"
 echo crashlate >"$work/rec/mode"
 check "a resume's crash with a zeroed cost keeps the session's spend" "$(runj r6e) $(rec r6e '[.result, .total_cost_usd] | join(" ")')" "1 error_during_execution 6"
+check "#784: a resume's zeroed cost makes the kept spend a floor, in the ledger and the day log" \
+  "$(rec r6e '.cost_partial') $(dayl r6e 'select(.e == "end") | [.usd, .partial] | map(tostring) | join(" ")')" "true 6 true"
 echo dielate >"$work/rec/mode"
 check "a resume that dies without a result marks the cost partial" "$(runj r6f) $(rec r6f '[.result, .total_cost_usd, .cost_partial] | join(" ")')" "3 no result 1 true"
 # shellcheck disable=SC2016 # dollars, not variables
