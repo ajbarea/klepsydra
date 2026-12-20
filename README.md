@@ -1118,7 +1118,9 @@ Credits: the Professions glyphs are from [Lucide](https://lucide.dev)
 (ISC licence, Copyright (c) Lucide Icons and Contributors), except the
 Guide's compass, the Researcher's magnifier and the Timekeeper's clock,
 which Lucide derives from [Feather](https://feathericons.com) (MIT licence,
-Copyright (c) 2013-present Cole Bemis). Both licences ship beside the faces
+Copyright (c) 2013-present Cole Bemis). The wall header's view switch draws
+Lucide's `users` and `waves` glyphs (ISC) from the same
+`lucide-static@1.55.0`. Both licences ship beside the faces
 in `src/fleet/faces/professions/LICENSE-lucide.txt`. The DiceBear
 faces are [DiceBear](https://www.dicebear.com)'s Lorelei style, a remix of
 [Lorelei](https://www.dicebear.com/styles/lorelei/) by Lisa Wischofsky,
@@ -1388,11 +1390,14 @@ the fleet make it read the ledger again, at most once every 5 seconds.
 
 The wall has two rooms. **Needs you** is what waits on you: sessions blocked
 on a question, then your own to-do file. **Agents** is what the fleet is
-doing: the session cards, with the queue file folded below them. Each has a
-pill in the header, **Needs you · N** (amber while N is above zero, neutral at
-zero) and **Agents · M working**. Press **N** or **A** to switch, **Esc** to
-go back to Agents. On a phone-width window the pills become two tabs at the
-bottom.
+doing: the session cards, with the queue file folded below them. In the
+header, **Needs you · N** (amber while N is above zero, neutral at zero) opens
+and shuts its room, or its drawer in Amber Door; beside it a view switch of
+two icons picks **Agents** (people) or **Today** (waves), the shown one
+filled, each named on hover and on keyboard focus. The tally already counts
+who is working, so the switch carries no number. Press **N** to open or shut
+Needs you, **A** for Agents, **Esc** to go back to Agents. On a phone-width
+window they become tabs at the bottom.
 
 | Room | Shows | From |
 |---|---|---|
@@ -1473,7 +1478,7 @@ the queue file itself is refused, naming the two commands that fix it.
   <img src="assets/today.png" alt="Today at 1920 px: the fleet's last 24 hours as rivers flowing left to right into now, one per agent, with the orchestrator on top, the headless runs at the bottom and the heavy test lock as a sluice across the top. Amber pools mark where an agent asked you, flags mark PRs opened, and a column at the right says where each agent stands now. Above them, the waiting session's pool with a Show button and the day's totals; below, Gone still and the legend" width="900">
 </p>
 
-**Today** (the third pill, or **T**) shows the fleet's last 24 hours as a
+**Today** (the waves in the view switch, or **T**) shows the fleet's last 24 hours as a
 water clock: one river per agent, flowing left to right into now, with the
 heavy test lock as a sluice across the top. A river runs wider and faster
 with more turns, slows during a long tool call, lies still while idle, pools

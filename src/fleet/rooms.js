@@ -76,6 +76,19 @@ export function transitions(before, sessions) {
 /** E opens its panel on a new block, once, and never while the user types or a dialog is open. */
 export const autoOpens = ({ layout, typing, modal }) => layout === "E" && !typing && !modal;
 
+/** Focus sits in a text field, whose keys are its own. */
+export const typingIn = (a) => Boolean(a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)));
+
+/**
+ * Whether a key press is the page's to act on: no other handler took it, no
+ * text field or overlay has it, and no Ctrl, Cmd or Alt rides on it. The one
+ * gate for the rooms' keys and the view switch's Escape. `ctx`: `typing`,
+ * `modal`, as keyAction's.
+ */
+export function pageKey(e, ctx) {
+  return !(e.defaultPrevented || ctx.typing || ctx.modal || e.ctrlKey || e.metaKey || e.altKey);
+}
+
 /**
  * The room's action for a key press, or null to leave it alone. `ctx`:
  * `view` ("needs" or "agents"), `typing` (focus in a text field), `modal` (a
@@ -83,8 +96,7 @@ export const autoOpens = ({ layout, typing, modal }) => layout === "E" && !typin
  * summary, whose Enter and Space are its own) and `jump` (a jump toast is up).
  */
 export function keyAction(e, ctx) {
-  if (e.defaultPrevented || ctx.typing || ctx.modal) return null;
-  if (e.ctrlKey || e.metaKey || e.altKey) return null;
+  if (!pageKey(e, ctx)) return null;
   const k = e.key;
   const steps = { j: "down", ArrowDown: "down", k: "up", ArrowUp: "up" };
   if (ctx.view === "needs" && steps[k] && !(ctx.control && k.startsWith("Arrow"))) return steps[k];
@@ -164,9 +176,78 @@ const button = (doc, cls, text, label) => {
   return b;
 };
 
+/** A hover waits this long before naming a segment, so a pointer passing over shows nothing. */
+export const TIP_HOVER_MS = 400;
+
 /**
- * Wire the rooms. `nodes`: the header pills (`needsPill`, `agentsPill`), the
- * phone tabs, the Needs you room, the toast and the layout picker.
+ * The view switch's tooltips, one state in one place (WCAG 1.4.13). A tip
+ * shows while a mouse or pen rests on its segment (after TIP_HOVER_MS), or
+ * from when focus lands on it while the last key pressed was Tab until that
+ * focus leaves: focus that a click, or any other key before it, brought names
+ * nothing, so a key after a click never pins one. Leaving, a pointer press or
+ * blur hides it. Escape hides a shown tip and is spent on it when pageKey
+ * lets it through; with no tip shown it stays the wall's back key.
+ */
+export function wireTips(segs, doc = document) {
+  let hovered = null; // the segment the pointer has rested on
+  let focused = null; // the segment Tab brought focus to
+  let shown = null;
+  let tabbed = false; // the last input was Tab, so the next focus is the keyboard's
+  let timer = 0;
+  const paint = () => {
+    shown = hovered ?? focused;
+    for (const s of segs) s.classList.toggle("tip-on", s === shown);
+  };
+  doc.addEventListener(
+    "pointerdown",
+    () => {
+      tabbed = false;
+    },
+    true,
+  );
+  doc.addEventListener("keydown", (e) => {
+    tabbed = e.key === "Tab";
+    if (e.key !== "Escape" || !shown) return;
+    if (!pageKey(e, { typing: typingIn(doc.activeElement), modal: Boolean(doc.querySelector?.(OVERLAYS)) })) return;
+    clearTimeout(timer);
+    hovered = null;
+    focused = null;
+    paint();
+    e.preventDefault(); // spent: the rooms' back key reads defaultPrevented
+  });
+  for (const seg of segs) {
+    // A tap's pointerdown follows its pointerenter at once and clears the wait, so touch names nothing.
+    seg.addEventListener("pointerenter", () => {
+      timer = setTimeout(() => {
+        hovered = seg;
+        paint();
+      }, TIP_HOVER_MS);
+    });
+    seg.addEventListener("pointerleave", () => {
+      clearTimeout(timer);
+      if (hovered === seg) hovered = null;
+      paint();
+    });
+    seg.addEventListener("pointerdown", () => {
+      clearTimeout(timer);
+      hovered = null;
+      focused = null;
+      paint();
+    });
+    seg.addEventListener("focus", () => {
+      focused = tabbed ? seg : null;
+      paint();
+    });
+    seg.addEventListener("blur", () => {
+      if (focused === seg) focused = null;
+      paint();
+    });
+  }
+}
+
+/**
+ * Wire the rooms. `nodes`: Needs you's toggle (`needsPill`), the view
+ * switch's segments (`agentsPill`, `dayPill`), the phone tabs, the Needs you room, the toast and the layout picker.
  * `cards()` is the wall's last painted cards; `makeFace(card)` a portrait
  * element for a blocked row; `focusCard(id)` shows a card on the wall;
  * `invoke` the app's command call (null outside the app); `openLink(url)`
@@ -230,14 +311,13 @@ export function createRooms({
     needsPill.classList.toggle("is-amber", n > 0);
     needsPill.setAttribute("aria-label", `Needs you, ${n === 0 ? "all clear" : n}`);
     if (tab) tab.classList.toggle("is-amber", n > 0);
-    agentsPill.querySelector(".rp-count").textContent = `${working} working`;
-    for (const [pill, name] of [
-      [needsPill, "needs"],
-      [agentsPill, "agents"],
-      [dayPill, "day"],
-    ]) {
-      pill?.setAttribute("aria-pressed", String(view === name));
-    }
+    // Needs you is a drawer in Amber Door (the side panel sets aria-expanded)
+    // and an on/off room otherwise; never both states on one button.
+    if (layout === "E") needsPill.removeAttribute("aria-pressed");
+    else needsPill.setAttribute("aria-pressed", String(view === "needs"));
+    // The view switch says what the wall shows: the agents stay under Amber Door's drawer.
+    agentsPill.setAttribute("aria-pressed", String(view === "agents" || (view === "needs" && layout === "E")));
+    dayPill?.setAttribute("aria-pressed", String(view === "day"));
     for (const t of tabs.querySelectorAll("button")) {
       t.setAttribute("aria-pressed", String(t.dataset.view === view));
       t.classList.toggle("is-amber", t.dataset.view === "needs" && n > 0);
@@ -446,11 +526,12 @@ export function createRooms({
   }
 
   function setView(next, { focus = true, focusTo = null } = {}) {
+    const inRoom = room.contains(doc.activeElement);
     moveTo(next);
     if (panel && layout === "E") {
       if (view === "needs") panel.open(false);
       else panel.close(focusTo ?? needsPill);
-    }
+    } else if (view !== "needs" && inRoom) (focusTo || needsPill).focus({ preventScroll: true }); // the room hid its focus
     if (view === "needs" && focus && !focusRow(focusKey)) ((layout === "E" && panel?.title) || room).focus({ preventScroll: true });
   }
 
@@ -650,9 +731,10 @@ export function createRooms({
     if (swipeDone(dx, dy)) markDone(shownItems().find((i) => i.key === t.row.dataset.key));
   });
 
-  needsPill.addEventListener("click", () => setView((layout === "D" || layout === "E") && view === "needs" ? "agents" : "needs", { focusTo: needsPill }));
+  needsPill.addEventListener("click", () => setView(view === "needs" ? "agents" : "needs", { focusTo: needsPill }));
   agentsPill.addEventListener("click", () => setView("agents", { focusTo: room.contains(doc.activeElement) ? agentsPill : false }));
-  dayPill?.addEventListener("click", () => setView(view === "day" ? "agents" : "day", { focusTo: dayPill }));
+  dayPill?.addEventListener("click", () => setView("day", { focusTo: dayPill }));
+  if (agentsPill.closest?.(".view-switch")) wireTips([agentsPill, dayPill].filter(Boolean), doc);
   for (const t of tabs.querySelectorAll("button")) t.addEventListener("click", () => setView(t.dataset.view));
   picker?.addEventListener("change", () => setLayout(picker.value, true));
 
@@ -674,7 +756,6 @@ export function createRooms({
     onLayout(layout);
   }
 
-  const typingIn = (a) => Boolean(a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)));
   const modalOpen = () => Boolean(doc.querySelector(OVERLAYS));
   const onControl = (a) => Boolean(a && a !== room && a.closest?.("button, a, summary, [role='menuitem'], [role='button']"));
 
@@ -690,7 +771,7 @@ export function createRooms({
     const act = keyAction(e, { view, typing: typingIn(a), modal: modalOpen(), control: onControl(a), jump: Boolean(toastCtl.jumpId()) });
     if (!act) return;
     e.preventDefault();
-    if (act === "needs") setView((layout === "D" || layout === "E") && view === "needs" ? "agents" : "needs", { focusTo: needsPill });
+    if (act === "needs") setView(view === "needs" ? "agents" : "needs", { focusTo: needsPill });
     else if (act === "agents") setView("agents", { focusTo: room.contains(a) ? agentsPill : false });
     else if (act === "back") setView("agents", { focusTo: needsPill });
     else if (act === "day") setView(view === "day" ? "agents" : "day", { focusTo: false });
