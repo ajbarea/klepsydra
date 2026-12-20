@@ -18,7 +18,8 @@
 #     a headless job; a delegate run), or the orchestrator at work himself (a
 #     turn, or a subagent of his): nothing to do
 #   - no room on any engine: log "all usage spent" with each engine's reset, and
-#     read again at the earliest reset or within FLEET_KEEPALIVE_QUIET_UNKNOWN_S
+#     act again at the earliest reset or within FLEET_KEEPALIVE_QUIET_UNKNOWN_S
+#     (every pass still reads the allowances, so the strip stays current)
 #   - no open work (queue.md's 📋 items under Now, Running now and Next, PRs
 #     waiting for review, open issues labelled FLEET_KEEPALIVE_LABEL): quiet
 #   - an engine fleet doctor finds dead (signed out, or its model gone with no

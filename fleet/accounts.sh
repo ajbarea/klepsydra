@@ -109,7 +109,7 @@ copilot() {
             | (.d + "Z" | fromdateiso8601)
               - (if .z == "Z" then 0 else ((.h | tonumber) * 3600 + (.m | tonumber) * 60) * (if .s == "+" then 1 else -1 end) end));
     .quota_snapshots.premium_interactions as $q | select($q | type == "object")
-    | {pct: (($q.percent_remaining | numbers) // null), unlimited: ($q.unlimited == true),
+    | {pct: (($q.percent_remaining | numbers | [0, ([100, .] | min)] | max) // null), unlimited: ($q.unlimited == true),
        entitlement: (($q.entitlement | numbers | select(. > 0)) // null), used: (($q.credits_used | numbers) // null),
        reset: (((.quota_reset_date_utc // .quota_reset_date) | t) // null), at: (($q.timestamp_utc | t) // null)}
     | select(.pct != null or .unlimited)' "$tmp/copilot-internal.json" 2>/dev/null | head -n 1)
@@ -130,7 +130,7 @@ copilot() {
     + if $spent != "" then
         {allowance: ($allow // $q.entitlement), room_pct: 0, room_source: "refusal", observed_at: $now,
          spent: {since: ($sp[1] | tonumber), by: $sp[2]},
-         resets_at: (if ($q.reset // 0) > $now then $q.reset else ($sp[0] | tonumber) end | iso)}
+         resets_at: ($sp[0] | tonumber | iso)}
       elif $allow != null and $usage != null then
         {allowance: $allow, room_pct: ([0, 100 - ($usage.used * 100 / $allow)] | max | floor), room_source: "allowance",
          observed_at: $now, resets_at: $reset}

@@ -58,6 +58,7 @@ if [[ $2 == /copilot_internal/user ]]; then
   case $(cat "$REC/gh-internal" 2>/dev/null) in
     spent) cat "$FX/github-copilot-internal-user-2026-12-20.json" ;;
     room) jq '.quota_snapshots.premium_interactions |= (.percent_remaining = 61.5 | .credits_used = 77)' "$FX/github-copilot-internal-user-2026-12-20.json" ;;
+    over) jq '.quota_snapshots.premium_interactions.percent_remaining = 150' "$FX/github-copilot-internal-user-2026-12-20.json" ;;
     # GitHub's own unlimited shape (its chat snapshot, live 12-20): entitlement 0.
     unlimited) jq '.quota_snapshots.premium_interactions |= (.unlimited = true | .entitlement = 0 | .percent_remaining = 100)' "$FX/github-copilot-internal-user-2026-12-20.json" ;;
     # Fields missing, and the offset time GitHub sent once (live 12-19).
@@ -218,17 +219,23 @@ check "billing unread, the fallback still gives the room and the credits used" "
   "  copilot (ajbarea): 77 AI credits used in 2026-11 (billing unread: GitHub's ai_credit usage API answered: gh: Not Found (HTTP 404)); room 61% of 200 (GitHub's undocumented copilot_internal API, read 2026-12-20 06:17 UTC); resets 2027-01-01 00:00 UTC"
 echo unlimited >"$REC/gh-internal"
 check "an unlimited plan (entitlement 0) is full room, no allowance" "$(acc --json | jq -c '.[] | select(.source == "copilot") | [.room_pct, .allowance, .room_source]')" '[100,null,"copilot_internal"]'
+echo over >"$REC/gh-internal"
+check "a percent past 100 is full room, never more" "$(acc --json | jq -c '.[] | select(.source == "copilot") | .room_pct')" "100"
 echo sparse >"$REC/gh-internal"
 check "a field missing drops only that field; an offset time and a date-only reset still read" \
   "$(acc --json | jq -c '.[] | select(.source == "copilot") | [.room_pct, .used, (.observed_at | todate), .resets_at]')" '[61,null,"2026-12-20T07:06:45Z","2027-01-01T00:00:00Z"]'
 rm -f "$REC/gh-mode"
 echo spent >"$REC/gh-internal"
 spent "$dec1" delegate
-check "a refusal takes the quota API's reset when it knows one" "$(acc --json | jq -r '.[] | select(.source == "copilot") | [.room_source, .resets_at] | join(" ")')" "refusal 2027-01-01T00:00:00Z"
+# One value drives what the line shows and what auto skips: the mark's own reset,
+# never the quota API's (here 2027-01-01, a month past the mark's 12-01).
+check "a refusal shows the reset auto acts on, the mark's, not the quota API's" \
+  "$(acc --json | jq -r '.[] | select(.source == "copilot") | [.room_source, .resets_at] | join(" ")') $(bash -c '. "$1/lib.sh"; spent_until copilot "$2" | cut -d" " -f1' _ "$here" "$FLEET_NOW" | xargs -I{} date -u -d @{} +%FT%TZ)" \
+  "refusal 2026-12-01T00:00:00Z 2026-12-01T00:00:00Z"
 echo room >"$REC/gh-internal"
 out=$(FLEET_COPILOT_ALLOWANCE=300 acc)
 check "a refusal on record is no room, over the allowance and the fallback, until the reset" "$(grep copilot <<<"$out")" \
-  "  copilot (ajbarea): 200 AI credits used in 2026-11, 200 inside the plan, \$0.00 billed; spent: a run was refused with \"exceeded your monthly quota\" at 2026-11-30 12:00 UTC (delegate), so no room until the reset; resets 2027-01-01 00:00 UTC"
+  "  copilot (ajbarea): 200 AI credits used in 2026-11, 200 inside the plan, \$0.00 billed; spent: a run was refused with \"exceeded your monthly quota\" at 2026-11-30 12:00 UTC (delegate), so no room until the reset; resets 2026-12-01 00:00 UTC"
 check "and the gauge reading says spent, read now, by the refusal" \
   "$(jq -c '[.windows.ai_credits.used_percentage, .observed_at, .source]' "$cr/fleet-accounts.json")" "[100,$FLEET_NOW,\"refusal\"]"
 echo 404 >"$REC/gh-mode"; rm -f "$REC/gh-internal"
