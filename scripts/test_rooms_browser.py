@@ -462,10 +462,11 @@ def view_switch(run, browser, port, needs):
             run.check(compact[0] == "compact" and compact[1] == seg and v == "day", f"{tag}: compact density keeps the switch as it was and working", [compact, seg, v])
         run.check(page.errors == [], f"{tag}: no page error", page.errors)
         page.close()
-    # A key that shuts Needs you from one of its rows (N, or T for Today) puts focus on Needs you, never the page, in every layout.
+    # A key that shuts Needs you from one of its rows puts focus on a control, never the page, in every layout:
+    # A on the Agents segment, N and T on Needs you.
     for layout in ("B", "D", "E"):
         page = open_wall(browser, port, layout, 960, 1080, needs)
-        for key, view in (("n", "agents"), ("t", "day")):
+        for key, view, lands in (("n", "agents", "needs-pill"), ("t", "day", "needs-pill"), ("a", "agents", "agents-pill")):
             page.focus("#needs-pill")
             page.keyboard.press("n")
             page.wait_for_timeout(150)
@@ -473,7 +474,7 @@ def view_switch(run, browser, port, needs):
             page.keyboard.press(key)
             page.wait_for_timeout(150)
             s = page.evaluate(SWITCH)
-            run.check(opened == ["needs", True] and s["view"] == view and s["active"] == "needs-pill", f"view switch {layout} at 960: N, then {key.upper()} from a row, and focus returns to Needs you", [opened, s["view"], s["active"]])
+            run.check(opened == ["needs", True] and s["view"] == view and s["active"] == lands, f"view switch {layout} at 960: N, then {key.upper()} from a row, and focus lands on {lands}", [opened, s["view"], s["active"]])
         page.close()
     # A touch screen (the served wall on a tablet): a tap picks the view and leaves no tooltip or key chip.
     ctx = browser.new_context(viewport={"width": 1024, "height": 768}, is_mobile=True, has_touch=True, color_scheme="dark", reduced_motion="reduce")
