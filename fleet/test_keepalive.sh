@@ -870,6 +870,7 @@ check "quiet: a pass before then sends nothing" "$(sent) $(has "$(state last_res
 # #849: the allowances are read on a pass that exits early, so fleet accounts
 # rewrites Copilot's gauge reading: a writer into a FIFO finishes only when read.
 mkfifo "$work/acc.fifo"
+# shellcheck disable=SC2016 # $1 is the inner shell's argument
 ( timeout 20 bash -c 'printf "[]" >"$1"' _ "$work/acc.fifo"; echo $? >"$work/acc.fifo.rc" ) &
 w849=$!; FLEET_KEEPALIVE_ACCOUNTS="$work/acc.fifo" ka $((T0 + 3599)) >/dev/null; wait "$w849"
 check "#849: a quiet pass still reads the allowances (Copilot's reading stays fresh)" "$(cat "$work/acc.fifo.rc") $(has "$(state last_result)" "quiet: all usage spent")" "0 yes"
