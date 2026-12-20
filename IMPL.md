@@ -8,16 +8,16 @@
   you aria-expanded in E (sidepanel), aria-pressed in B/D, never both; Needs you toggles in every
   layout; a segment click selects. Agents now data-phone (served tablets show both segments).
 - rooms.js wireTips: the one tooltip state (hover after TIP_HOVER_MS; focus a Tab brought; hidden
-  on leave/blur/press; Escape spent only on a shown tip, never over another handler, an overlay or
-  a text field). Replaced CSS :hover/:focus-visible + tips-off (r1-r2) and :focus-visible judged
+  on leave/blur/press; Escape spent only on a shown tip, through pageKey, the gate keyAction uses too).
+  setView puts focus on Needs you when the room hides it in any layout (was E only). Replaced CSS :hover/:focus-visible + tips-off (r1-r2) and :focus-visible judged
   on focus (r3: a window minimize/restore re-pinned it).
-- Tests: rooms browser `view_switch` (73 checks: E and B at 960, compact, keyboard, touch tablet,
-  window cycle by CDP), 24 browser mutants killed (scratch mutate879.py); node
-  src/fleet-viewtips.test.js (400 random sequences vs a reference model), 20 mutants killed
-  (scratch mutnode879.py); full rooms suite 236/236; wall cases 34/34; node 716/716. Shots: fleet-briefing shots/2026-12-20/klepsydra-879-*.
+- Tests: rooms browser `view_switch` (75 checks: E and B at 960, compact, keyboard, touch tablet,
+  window cycle by CDP, N N focus), 25 browser mutants killed (scratch mutate879.py); node
+  src/fleet-viewtips.test.js (400 random sequences vs a reference model), 23 mutants killed
+  (scratch mutnode879.py); full rooms suite 238/238; wall cases 34/34; node 716/716. Shots: fleet-briefing shots/2026-12-20/klepsydra-879-*.
 - Review: /code-review r1 (3 fixed), Opus r2 (3 Should-fix: wireTips), r3 (2 Should-fix: Tab-arrived
-  focus, property test). Next: fresh reader r4, make pre-push, push, PR, build + install, live
-  check. Follow-up: #914.
+  focus, property test), r4 (1 Should-fix: shared pageKey gate + generator steps; 4 Minor fixed).
+  Next: verify reader r5 (ceiling), make pre-push, push, PR, build + install, live check. Follow-up: #914.
 
 ## Branch ci/split-test-job-910 (#910): the 28-minute suites job as three parallel jobs
 - ci.yml: `test` (hooks, lints, keepalive, the small suites; 534 s on main's run 50499464138,

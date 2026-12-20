@@ -1,7 +1,8 @@
 // The view switch's tooltips (#879): wireTips against a reference model, over
 // random sequences of what a person does: point at a segment or away, press,
-// Tab and Shift+Tab, keys, an Escape another handler took, the window losing
-// and regaining focus, and time passing. Every step compares the tip drawn.
+// Tab and Shift+Tab (or one another handler took), keys and held keys, focus
+// moved by a script, Escape (plain, taken, over an overlay, with a modifier,
+// in a text field), the window losing and regaining focus, and time passing. Every step compares the tip drawn.
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 
@@ -42,9 +43,10 @@ const keyEvent = (key, { prevented = false, mods = {} } = {}) => ({
 function page() {
   const doc = target("doc", { activeElement: null, overlay: false, querySelector() { return this.overlay ? {} : null; } });
   const segs = [target("agents"), target("day")];
-  const ring = [target("needs"), ...segs, target("ledger")];
+  const field = target("search", { tagName: "INPUT" });
+  const ring = [target("needs"), ...segs, target("ledger"), field];
   wireTips(segs, doc);
-  const w = { doc, segs, ring, pointer: null, focus: null };
+  const w = { doc, segs, ring, field, pointer: null, focus: null };
   w.drawn = () => segs.find((s) => s.classList.contains("tip-on"))?.name ?? null;
   w.moveFocus = (to) => {
     if (w.focus === to) return;
@@ -83,10 +85,18 @@ function rng(seed) {
   };
 }
 
-const STEPS = ["point", "point", "away", "press", "tab", "shiftTab", "esc", "escTaken", "escOverlay", "key", "cycle", "short", "long", "long"];
+const STEPS = ["point", "point", "away", "press", "tab", "shiftTab", "tabTaken", "script", "esc", "escTaken", "escOverlay", "escMod", "escTyping", "key", "repeat", "cycle", "short", "long", "long"];
 
 function step(w, m, what, pick) {
-  const { doc, segs, ring } = w;
+  const { doc, segs, ring, field } = w;
+  const land = (to) => {
+    if (to === w.focus) return; // focus already there: no event, nothing lands
+    // Focus lands: a keyboard tip leaves with the focus it rode; a segment gets one if the last key was Tab.
+    if (m.kbd && m.kbd !== to?.name) m.kbd = null;
+    w.moveFocus(to);
+    m.focus = segOrNull(to);
+    if (m.focus && m.tabbed) m.kbd = m.focus;
+  };
   const segOrNull = (f) => (segs.includes(f) ? f.name : null);
   if (what === "point" || what === "away") {
     const to = what === "away" ? null : pick(segs);
@@ -110,20 +120,27 @@ function step(w, m, what, pick) {
     doc.fire("keydown", keyEvent("Tab", { mods: { shift: what === "shiftTab" } }), "bubble");
     m.tabbed = true;
     const at = ring.indexOf(w.focus);
-    const to = ring[(at + (what === "tab" ? 1 : ring.length - 1) + (at < 0 ? 1 : 0)) % ring.length];
-    if (m.kbd && m.kbd !== to.name) m.kbd = null;
-    w.moveFocus(to);
-    m.focus = segOrNull(to);
-    if (m.focus) m.kbd = m.focus;
+    land(ring[(at + (what === "tab" ? 1 : ring.length - 1) + (at < 0 ? 1 : 0)) % ring.length]);
+  } else if (what === "tabTaken") {
+    // Another handler took the Tab: focus stays put.
+    doc.fire("keydown", keyEvent("Tab", { prevented: true }), "bubble");
+    m.tabbed = true;
+  } else if (what === "script") {
+    // A script moves focus (a dialog closing, setView): no key comes with it.
+    land(pick(ring));
   } else if (what.startsWith("esc")) {
+    if (what === "escTyping") land(field);
     const taken = what === "escTaken";
+    const mods = what === "escMod" ? { [pick(["ctrlKey", "metaKey", "altKey"])]: true } : {};
     doc.overlay = what === "escOverlay";
     const shownBefore = m.shown();
-    const e = keyEvent("Escape", { prevented: taken });
+    const e = keyEvent("Escape", { prevented: taken, mods });
     doc.fire("keydown", e, "bubble");
     doc.overlay = false;
     m.tabbed = false;
-    const spends = shownBefore !== null && !taken && what !== "escOverlay";
+    // Escape belongs to the page only when nothing else had it: no handler, overlay, modifier or text field.
+    const pages = !taken && what !== "escOverlay" && what !== "escMod" && w.focus !== field;
+    const spends = shownBefore !== null && pages;
     if (spends) {
       m.armed = false;
       m.kbd = null;
@@ -132,6 +149,11 @@ function step(w, m, what, pick) {
   } else if (what === "key") {
     doc.fire("keydown", keyEvent(pick(["t", "a", "n", "x"])), "bubble");
     m.tabbed = false;
+  } else if (what === "repeat") {
+    // A held key repeats: still the last key pressed.
+    const k = pick(["Tab", "t"]);
+    doc.fire("keydown", { ...keyEvent(k), repeat: true }, "bubble");
+    m.tabbed = k === "Tab";
   } else if (what === "cycle") {
     // The window loses focus and gets it back: blur, then focus, with no key between.
     const f = w.focus;
@@ -191,6 +213,11 @@ test("#879: the cases that broke before, by name", () => {
     assert.deepEqual(run([["tab"], ["esc"]]), [null, null]);
     assert.deepEqual(run([["tab"], ["escTaken"]]), ["agents", "agents"]);
     assert.deepEqual(run([["tab"], ["escOverlay"]]), ["agents", "agents"]);
+    // Ctrl, Cmd or Alt with Escape, or Escape typed in a field, leaves a hover tip alone.
+    assert.deepEqual(run([["point", "day"], ["long"], ["escMod"]]), ["day", "day"]);
+    assert.deepEqual(run([["point", "day"], ["long"], ["escTyping"]]), ["day", "day"]);
+    // A script moving focus onto a segment after a click names nothing.
+    assert.deepEqual(run([["point", "day"], ["press"], ["away"], ["script", "agents"]]), [null, null]);
   } finally {
     mock.timers.reset();
   }

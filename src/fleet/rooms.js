@@ -76,6 +76,19 @@ export function transitions(before, sessions) {
 /** E opens its panel on a new block, once, and never while the user types or a dialog is open. */
 export const autoOpens = ({ layout, typing, modal }) => layout === "E" && !typing && !modal;
 
+/** Focus sits in a text field, whose keys are its own. */
+export const typingIn = (a) => Boolean(a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)));
+
+/**
+ * Whether a key press is the page's to act on: no other handler took it, no
+ * text field or overlay has it, and no Ctrl, Cmd or Alt rides on it. The one
+ * gate for the rooms' keys and the view switch's Escape. `ctx`: `typing`,
+ * `modal`, as keyAction's.
+ */
+export function pageKey(e, ctx) {
+  return !(e.defaultPrevented || ctx.typing || ctx.modal || e.ctrlKey || e.metaKey || e.altKey);
+}
+
 /**
  * The room's action for a key press, or null to leave it alone. `ctx`:
  * `view` ("needs" or "agents"), `typing` (focus in a text field), `modal` (a
@@ -83,8 +96,7 @@ export const autoOpens = ({ layout, typing, modal }) => layout === "E" && !typin
  * summary, whose Enter and Space are its own) and `jump` (a jump toast is up).
  */
 export function keyAction(e, ctx) {
-  if (e.defaultPrevented || ctx.typing || ctx.modal) return null;
-  if (e.ctrlKey || e.metaKey || e.altKey) return null;
+  if (!pageKey(e, ctx)) return null;
   const k = e.key;
   const steps = { j: "down", ArrowDown: "down", k: "up", ArrowUp: "up" };
   if (ctx.view === "needs" && steps[k] && !(ctx.control && k.startsWith("Arrow"))) return steps[k];
@@ -170,11 +182,11 @@ export const TIP_HOVER_MS = 400;
 /**
  * The view switch's tooltips, one state in one place (WCAG 1.4.13). A tip
  * shows while a mouse or pen rests on its segment (after TIP_HOVER_MS), or
- * while focus that a Tab key brought sits on it: focus by a click, a script
- * or the window coming back names nothing. Leaving, a press or blur hides
- * it. Escape hides a shown tip and is spent on it, unless another handler
- * already took it, an overlay is open or the key went to a text field; with
- * no tip shown it stays the wall's back key.
+ * from when focus lands on it while the last key pressed was Tab until that
+ * focus leaves: focus that a click, or any other key before it, brought names
+ * nothing, so a key after a click never pins one. Leaving, a pointer press or
+ * blur hides it. Escape hides a shown tip and is spent on it when pageKey
+ * lets it through; with no tip shown it stays the wall's back key.
  */
 export function wireTips(segs, doc = document) {
   let hovered = null; // the segment the pointer has rested on
@@ -186,7 +198,6 @@ export function wireTips(segs, doc = document) {
     shown = hovered ?? focused;
     for (const s of segs) s.classList.toggle("tip-on", s === shown);
   };
-  const typing = (a) => Boolean(a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)));
   doc.addEventListener(
     "pointerdown",
     () => {
@@ -196,8 +207,8 @@ export function wireTips(segs, doc = document) {
   );
   doc.addEventListener("keydown", (e) => {
     tabbed = e.key === "Tab";
-    if (e.key !== "Escape" || !shown || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (typing(doc.activeElement) || doc.querySelector?.(OVERLAYS)) return;
+    if (e.key !== "Escape" || !shown) return;
+    if (!pageKey(e, { typing: typingIn(doc.activeElement), modal: Boolean(doc.querySelector?.(OVERLAYS)) })) return;
     clearTimeout(timer);
     hovered = null;
     focused = null;
@@ -515,11 +526,12 @@ export function createRooms({
   }
 
   function setView(next, { focus = true, focusTo = null } = {}) {
+    const inRoom = room.contains(doc.activeElement);
     moveTo(next);
     if (panel && layout === "E") {
       if (view === "needs") panel.open(false);
       else panel.close(focusTo ?? needsPill);
-    }
+    } else if (view !== "needs" && inRoom && focusTo !== false) (focusTo ?? needsPill).focus({ preventScroll: true }); // the room hid its focus
     if (view === "needs" && focus && !focusRow(focusKey)) ((layout === "E" && panel?.title) || room).focus({ preventScroll: true });
   }
 
@@ -744,7 +756,6 @@ export function createRooms({
     onLayout(layout);
   }
 
-  const typingIn = (a) => Boolean(a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)));
   const modalOpen = () => Boolean(doc.querySelector(OVERLAYS));
   const onControl = (a) => Boolean(a && a !== room && a.closest?.("button, a, summary, [role='menuitem'], [role='button']"));
 

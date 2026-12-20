@@ -321,6 +321,15 @@ def view_switch(run, browser, port, needs):
         s = page.evaluate(SWITCH)
         shut = s["needsExpanded"] == "false" if layout == "E" else s["needsPressed"] == "false"
         run.check(s["view"] == "agents" and shut and s["agents"] == "true", f"{tag}: a second click on Needs you shuts it", s)
+        # N opens it with focus on a row; N again shuts it and focus lands on Needs you, not the page.
+        page.focus("#needs-pill")
+        page.keyboard.press("n")
+        page.wait_for_timeout(150)
+        opened = page.evaluate("[document.body.dataset.view, document.querySelector('#needs-room').contains(document.activeElement)]")
+        page.keyboard.press("n")
+        page.wait_for_timeout(150)
+        s = page.evaluate(SWITCH)
+        run.check(opened == ["needs", True] and s["view"] == "agents" and s["active"] == "needs-pill", f"{tag}: N, N from a row shuts Needs you and focus returns to its toggle", [opened, s["view"], s["active"]])
         # The tooltip names the segment on hover and on keyboard focus; Escape hides it (WCAG 1.4.13).
         away = lambda: page.mouse.move(900, 1000)  # noqa: E731
         page.hover("#day-pill")

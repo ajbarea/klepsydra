@@ -139,14 +139,18 @@ test("on the phone only the intended data-phone actions show", () => {
   assert.match(css, /\.served button:not\(\[data-phone\]\),\s*\.served \.gear,\s*\.served \.tools \{ display: none !important; \}/);
   const buttons = [...html.matchAll(/<button\b[^>]*>/g)].map((m) => m[0]);
   const phone = buttons.filter((b) => /\bdata-phone\b/.test(b));
+  const cls = (b) => b.match(/class="([^"]+)"/)?.[1];
+  const shared = (c) => phone.filter((b) => cls(b) === c).length > 1;
   const label = (b) => {
     const m = b.match(/data-range="([^"]+)"/) ?? b.match(/data-view="([^"]+)"/);
     if (m) return `${b.includes("data-range") ? "range" : "tab"}:${m[1]}`;
-    return (b.match(/class="([^"]+)"/) ?? b.match(/id="([^"]+)"/))[1];
+    // A class two phone buttons share names neither: those go by id.
+    const c = cls(b);
+    return c && !shared(c) ? c : b.match(/id="([^"]+)"/)[1];
   };
   assert.deepEqual(
     phone.map(label).sort(),
-    ["backlog-open", "ci-open", "close", "health-open", "legend-toggle", "look", "play", "range:day", "range:recent", "range:rush", "tab:agents", "tab:day", "unfold", "vs-seg", "vs-seg"],
+    ["backlog-open", "ci-open", "close", "health-open", "legend-toggle", "look", "play", "range:day", "range:recent", "range:rush", "tab:agents", "tab:day", "unfold"].concat(["agents-pill", "day-pill"]).sort(),
     "only the portrait, close, reply, full-text, CI, backlog, fleet-health and view controls (the header's view switch, Today's ranges and legend, the phone's tabs) act on the phone",
   );
   // Needs you's to-do file stays on the PC, and blocked sessions already lead the phone's
