@@ -1865,6 +1865,8 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
   .served .vs-seg { min-height: 44px; }
   .served .vs-seg { min-width: 44px; }
   .served .view-switch { height: auto; }
+  /* No keyboard to press A or T on. */
+  .served .vs-tip kbd { display: none; }
 }
 
 /* Today's controls at 44 px at phone width and on any touch screen. clock.js

@@ -652,11 +652,12 @@ export function createRooms({
   needsPill.addEventListener("click", () => setView(view === "needs" ? "agents" : "needs", { focusTo: needsPill }));
   agentsPill.addEventListener("click", () => setView("agents", { focusTo: room.contains(doc.activeElement) ? agentsPill : false }));
   dayPill?.addEventListener("click", () => setView("day", { focusTo: dayPill }));
-  // Escape hides the view switch's tooltip until the pointer and focus leave it (WCAG 1.4.13).
+  // Escape hides a showing tooltip of the view switch until the pointer and focus leave it
+  // (WCAG 1.4.13); an Escape elsewhere is the wall's back key and leaves the tooltips alone.
   const viewSwitch = agentsPill.closest?.(".view-switch");
   if (viewSwitch) {
     doc.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") viewSwitch.classList.add("tips-off");
+      if (e.key === "Escape" && (viewSwitch.matches(":hover") || viewSwitch.contains(doc.activeElement))) viewSwitch.classList.add("tips-off");
     });
     const tipsBack = () => viewSwitch.classList.remove("tips-off");
     viewSwitch.addEventListener("pointerleave", tipsBack);

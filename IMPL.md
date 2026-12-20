@@ -8,7 +8,7 @@
   you aria-expanded in E (sidepanel), aria-pressed in B/D, never both; Needs you toggles in every
   layout; a segment click selects (no toggle). Agents now data-phone (served tablets show both).
 - rooms.css: track + filled thumb (`:is(*, :hover)` outranks wall.css button:hover), forced-colors.
-- Tests: rooms browser `view_switch` (39 checks, E and B at 960, compact), 11 mutants all killed
+- Tests: rooms browser `view_switch` (45 checks, E and B at 960, compact, a touch tablet), 15 mutants killed
   (scratch mutate879.py); full rooms suite 202/202; wall water_clock + amber_door_sidepanel 34/34;
   node 714/714. Shots: fleet-briefing shots/2026-12-20/klepsydra-879-*.
 - Next: review (Opus, until clean), make pre-push, push, PR, then build + install, live check.
