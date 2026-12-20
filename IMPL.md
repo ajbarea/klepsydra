@@ -1,5 +1,17 @@
 # IMPL: klepsydra main
 
+## Branch fix/copilot-quota-849 (#849): a spent or unread Copilot quota is no room
+- lib.sh spent_mark/spent_until/copilot_refused: "RESET MARKED_AT SOURCE" in $FLEET_STATE/spent/copilot;
+  written by delegate (print + interactive) and hooks/klepsydra-copilot-error.sh (Copilot errorOccurred,
+  model_call only, live payload in hooks/fixtures). auto skips a spent lane; a Copilot answer clears it.
+- accounts.sh: room = refusal > FLEET_COPILOT_ALLOWANCE > gh api /copilot_internal/user (undocumented
+  fallback); writes accounts/copilot-primary/fleet-accounts.json for the strip; copilot-* readings no line.
+- keepalive: unknown Copilot room is no room; Copilot readings ignored. handoff names room_source.
+- gauge.js unknownRoom: a Copilot reading > 3 h is never the route; chips.js shows "?".
+- Mutants: 17 of 18 killed (equivalent survivor: the gauge write's room filter; jq fails on null anyway).
+- Next: elenchus review (high tier), make pre-push, PR, merge; then build-windows + install, look at the
+  strip, fleet install (copies the hook), fleet done.
+
 ## Branch ci/split-test-job-910 (#910): the 28-minute suites job as three parallel jobs
 - ci.yml: `test` (hooks, lints, keepalive, the small suites; 534 s on main's run 50499464138,
   timeout 18), `lanes` (launcher, delegate, cap, heavy lock, slice, headless, stub suites; 560 s,
