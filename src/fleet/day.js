@@ -56,6 +56,22 @@ function segmentsOf(lanes, start, end) {
   return merge(segs);
 }
 
+/** `segs` with session `id`'s heavy-lock waits painted on, and an event for each. */
+function lockWaits(segs, id, runsOf, queuedOf, end) {
+  const events = [];
+  for (const r of runsOf.get(id) ?? []) {
+    if (r.hold > r.wait) {
+      segs = paint(segs, r.wait, Math.min(r.hold, end), "lock_wait", "heavy lock");
+      events.push({ at: r.wait, kind: "lock_wait", label: "heavy lock" });
+    }
+  }
+  if (queuedOf.has(id)) {
+    segs = paint(segs, queuedOf.get(id), end, "lock_wait", "heavy lock");
+    events.push({ at: queuedOf.get(id), kind: "lock_wait", label: "heavy lock" });
+  }
+  return { segs, events };
+}
+
 /**
  * The fleet's day at `now` (epoch seconds): the app's `day` view and the
  * snapshot's `sessions` with their `cards` (model.js card(), same order or
@@ -103,17 +119,9 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
       : at !== null && s ? { state: FROM_CARD[s.status] ?? "idle", since: at } : null;
     if (!segs.length && !nowState) continue;
     for (const [from, to, note] of lanes?.tools ?? []) segs = paint(segs, from, Math.min(to, end), "tool_wait", note);
-    const events = [];
-    for (const r of runsOf.get(id) ?? []) {
-      if (r.hold > r.wait) {
-        segs = paint(segs, r.wait, Math.min(r.hold, end), "lock_wait", "heavy lock");
-        events.push({ at: r.wait, kind: "lock_wait", label: "heavy lock" });
-      }
-    }
-    if (queuedOf.has(id)) {
-      segs = paint(segs, queuedOf.get(id), end, "lock_wait", "heavy lock");
-      events.push({ at: queuedOf.get(id), kind: "lock_wait", label: "heavy lock" });
-    }
+    const waited = lockWaits(segs, id, runsOf, queuedOf, end);
+    segs = waited.segs;
+    const events = waited.events;
     for (const [t, s2] of lanes?.states ?? []) {
       if (t >= start && s2 === "working") events.push({ at: t, kind: "prompt", label: "turn" });
       if (t >= start && s2 === "error") events.push({ at: t, kind: "error", label: "error" });
@@ -152,7 +160,13 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
   const jobs = Array.isArray(day?.headless) ? day.headless : null;
   const byId = new Map(agents.map((a) => [a.id, a]));
   for (const j of jobs ?? []) {
-    const job = { name: j.name, state: j.state, result: j.result ?? null, usd: typeof j.usd_micros === "number" ? j.usd_micros / 1e6 : null };
+    const job = {
+      name: j.name,
+      state: j.state,
+      result: j.result ?? null,
+      usd: typeof j.usd_micros === "number" ? j.usd_micros / 1e6 : null,
+      end: typeof j.end === "number" ? j.end : null,
+    };
     const lane = j.sid ? byId.get(j.sid) ?? pending.find((p) => p.id === j.sid) : null;
     if (lane) {
       Object.assign(lane, { role: "run", title: j.name, job, repo: lane.repo ?? j.repo ?? null, branch: lane.branch ?? j.branch ?? null });
@@ -164,6 +178,8 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
     const segs = [{ start: from, end: Math.max(to, from), state: "working", source: "job", note: "" }];
     if (to < end) segs.push({ start: to, end, state: "ended", source: "job", note: "" });
     const id = j.sid || `headless:${j.name}`;
+    // Its heavy-lock waits, as a session's are drawn.
+    const lock = lockWaits(merge(segs), id, runsOf, queuedOf, end);
     const run = {
       id,
       character: null,
@@ -179,8 +195,8 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
       now: j.state === "running" ? { state: "working", since: from } : { state: "ended", since: to },
       status: null,
       jump: null,
-      segments: merge(segs),
-      events: [],
+      segments: lock.segs,
+      events: lock.events,
       activity: [],
       job,
     };
@@ -335,7 +351,14 @@ export function at(fd, t) {
     window: { ...fd.window, end: t },
     // `now` is the present's: a replay reads its moment from the cut spans.
     agents: fd.agents
-      .map((a) => ({ ...a, now: null, segments: cut(a.segments), events: a.events.filter((e) => e.at <= t) }))
+      .map((a) => ({
+        ...a,
+        now: null,
+        segments: cut(a.segments),
+        events: a.events.filter((e) => e.at <= t),
+        // Before a job's end, its final spend and result were not known yet.
+        ...(a.job && (a.job.end === null || t < a.job.end) ? { job: { ...a.job, state: "running", result: null, usd: null } } : {}),
+      }))
       .filter((a) => a.segments.length),
     pending: [],
     lock: {
@@ -380,5 +403,9 @@ export function shiftDay(day, by) {
     sessions,
     lock: { runs: at(day.lock?.runs, 1, 2, 3), queued: at(day.lock?.queued, 1) },
     branch_ships: at(day.branch_ships, 0),
+    // Absent stays absent: a day with no job list reads as unknown, never as none.
+    ...(Array.isArray(day.headless)
+      ? { headless: day.headless.map((j) => ({ ...j, start: j.start + by, end: typeof j.end === "number" ? j.end + by : j.end })) }
+      : {}),
   };
 }

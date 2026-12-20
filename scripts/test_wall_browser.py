@@ -5974,6 +5974,25 @@ def water_clock_fits(wall):
     labels = page.evaluate("window.__clockRunLabels()")
     wall.check(any(lb.endswith("\u00b7 done") for lb in labels) and any(lb.endswith("\u00b7 error") for lb in labels) and any(lb.endswith("\u00b7 running") for lb in labels),
                "a run's lane label says done, error or running", labels)
+    # Headless API jobs (#784): each by name, how it ended and its spend; the right edge names the running spend.
+    want = ["deslop-612 \u00b7 done \u00b7 $2.87", "review-640 \u00b7 done \u00b7 $4.12", "finish-640 \u00b7 running \u00b7 $1.23 so far"]
+    wall.check(all(w in labels for w in want), "an API job's lane says its name, its end and its spend", labels)
+    mouths = page.evaluate("[...document.querySelectorAll('#water-clock .mouth')].map((m) => m.textContent)")
+    wall.check(any(m.startswith("Running") and "$1.23 so far" in m for m in mouths), "the headless row's right edge says it runs, with the spend so far", mouths)
+    sub = page.evaluate("[...document.querySelectorAll('#water-clock .src .sub')].map((e) => e.textContent)")
+    wall.check(any("7 runs: 7 API jobs" in x for x in sub), "the headless row counts the API jobs, every Claude run with no pane", sub)
+    page.close()
+    # A day that cannot say which API jobs ran (an older app): unknown, never none.
+    old = {k: v for k, v in day.items() if k != "headless"}
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
+    watch(page)
+    page.route("**/day-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(old)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&perf")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.keyboard.press("t")
+    painted(page, "window.__clockRunLabels().length >= 4")
+    sub = page.evaluate("[...document.querySelectorAll('#water-clock .src .sub')].map((e) => e.textContent)")
+    wall.check(any("API jobs unknown" in x for x in sub) and not any("0 API jobs" in x for x in sub), "an unread job list says API jobs unknown", sub)
     page.close()
 
     # A short window: past the minimum only the band scrolls; axis and lock stay put.

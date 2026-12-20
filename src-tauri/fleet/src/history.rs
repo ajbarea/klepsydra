@@ -307,7 +307,11 @@ struct Job<'a> {
 /// Each headless job the window reaches, oldest start first: `running`, `ended`
 /// (with its result), or `unknown` once it is past its limit with no end line
 /// (its runner died without its record), shown up to that limit.
-fn jobs_view(jobs: BTreeMap<&str, Job>, start: i64, now: i64) -> Vec<Value> {
+fn jobs_view<'a>(
+    jobs: impl Iterator<Item = (&'a str, Job<'a>)>,
+    start: i64,
+    now: i64,
+) -> Vec<Value> {
     let mut out: Vec<(i64, Value)> = Vec::new();
     for (name, j) in jobs {
         let lost = j.end.is_none() && now > j.start + j.limit + JOB_GRACE_S;
@@ -340,19 +344,39 @@ fn jobs_view(jobs: BTreeMap<&str, Job>, start: i64, now: i64) -> Vec<Value> {
     out.into_iter().skip(skip).map(|(_, v)| v).collect()
 }
 
-/// The session ids of the view's running headless jobs, the ones whose spend
-/// the telemetry ledger can raise.
-pub fn running_sessions(view: &Value) -> Vec<String> {
+/// The session ids and starts of the view's running headless jobs, the ones
+/// whose spend the telemetry ledger can raise.
+pub fn running_sessions(view: &Value) -> Vec<(String, i64)> {
     view["headless"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|j| j["state"] == "running")
         .filter_map(|j| {
-            j["sid"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .map(String::from)
+            let sid = j["sid"].as_str().filter(|s| !s.is_empty())?;
+            Some((sid.to_string(), j["start"].as_i64()?))
+        })
+        .collect()
+}
+
+/// The live spend of each running job (`sids`, from `running_sessions`): what
+/// `read` gives for its session and start, or the most `seen` held for it
+/// before, whichever is more, so a reading the ledger can no longer give (a
+/// job that crossed midnight) never lowers what the wall showed.
+pub fn live_spend(
+    sids: Vec<(String, i64)>,
+    seen: &[(String, Option<u64>)],
+    read: impl Fn(&str, i64) -> Option<u64>,
+) -> Vec<(String, Option<u64>)> {
+    sids.into_iter()
+        .map(|(sid, at)| {
+            let before = seen.iter().find(|(s, _)| *s == sid).and_then(|(_, m)| *m);
+            let now = read(&sid, at);
+            let m = match (now, before) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            };
+            (sid, m)
         })
         .collect()
 }
@@ -544,6 +568,8 @@ impl Follower {
         let mut moved: HashSet<(&str, &str, u64)> = HashSet::new();
         let mut whos: HashMap<&str, &Map<String, Value>> = HashMap::new();
         let mut jobs: BTreeMap<&str, Job> = BTreeMap::new();
+        // Ended jobs whose name a later job took.
+        let mut ended: Vec<(&str, Job)> = Vec::new();
         for r in &all {
             match r {
                 Rec::State { t, sid, s } => {
@@ -605,11 +631,14 @@ impl Follower {
                     branch_ships.push(json!([t, e, repo, branch, pr]));
                 }
                 Rec::Job { t, name, sid, ev } => {
-                    // A name is used once: a start after an end is a new job.
+                    // A start after an end is a new job of a name used again
+                    // (its folder was removed): the ended one keeps its place.
                     if matches!(ev, JobEv::Start { .. })
                         && jobs.get(name.as_str()).is_some_and(|j| j.end.is_some())
                     {
-                        jobs.remove(name.as_str());
+                        if let Some(old) = jobs.remove(name.as_str()) {
+                            ended.push((name.as_str(), old));
+                        }
                     }
                     let j = jobs.entry(name).or_insert(Job {
                         sid: "",
@@ -729,7 +758,7 @@ impl Follower {
             "sessions": out,
             "lock": { "runs": runs, "queued": queued },
             "branch_ships": branch_ships,
-            "headless": jobs_view(jobs, start, now),
+            "headless": jobs_view(ended.into_iter().chain(jobs), start, now),
         })
     }
 }
@@ -1171,12 +1200,26 @@ mod tests {
             (Some("ended"), Some("stalled"), Some(B))
         );
         // The ledger's spend raises a running job's, never an ended one's, and never lowers.
-        assert_eq!(running_sessions(&v), vec![A.to_string()]);
+        assert_eq!(running_sessions(&v), vec![(A.to_string(), NOW - 900)]);
         let live = with_live_spend(v.clone(), |sid| {
             Some(if sid == A { 1_234_567 } else { 9_000_000 })
         });
         assert_eq!(live["headless"][0]["usd_micros"], 1_234_567);
         assert_eq!(live["headless"][1]["usd_micros"], 2_000_000);
+        // Read past midnight (the ledger no longer covers the start), the most seen stays.
+        let seen = live_spend(running_sessions(&v), &[], |_, _| Some(4_000_000));
+        assert_eq!(seen, vec![(A.to_string(), Some(4_000_000))]);
+        assert_eq!(live_spend(running_sessions(&v), &seen, |_, _| None), seen);
+        assert_eq!(
+            live_spend(running_sessions(&v), &seen, |_, _| Some(300_000)),
+            seen
+        );
+        assert_eq!(
+            live_spend(running_sessions(&v), &seen, |_, _| Some(5_000_000)),
+            vec![(A.to_string(), Some(5_000_000))]
+        );
+        // A job no longer running drops out of what is kept.
+        assert_eq!(live_spend(Vec::new(), &seen, |_, _| Some(1)), Vec::new());
         let lower = with_live_spend(v.clone(), |_| Some(100));
         assert_eq!(lower["headless"][0]["usd_micros"], 500_000);
         assert_eq!(with_live_spend(v.clone(), |_| None), v);
@@ -1262,24 +1305,27 @@ mod tests {
         }
         let mut v = Follower::default().step(d.path(), NOW).unwrap();
         let jobs = v["headless"].as_array_mut().unwrap();
-        let i = jobs.iter().position(|j| j["name"] == "again-1").unwrap();
-        let again = jobs.remove(i);
+        // Both jobs of the name: the ended one keeps its place and spend.
+        let again: Vec<_> = jobs
+            .iter()
+            .filter(|j| j["name"] == "again-1")
+            .map(|j| {
+                (
+                    j["sid"].as_str(),
+                    j["start"].as_i64(),
+                    j["state"].as_str(),
+                    j["usd_micros"].as_u64(),
+                )
+            })
+            .collect();
         assert_eq!(
-            (
-                again["name"].as_str(),
-                again["sid"].as_str(),
-                again["start"].as_i64(),
-                again["state"].as_str(),
-                &again["usd_micros"]
-            ),
-            (
-                Some("again-1"),
-                Some(B),
-                Some(NOW - 1000),
-                Some("running"),
-                &Value::Null
-            )
+            again,
+            vec![
+                (Some(A), Some(NOW - 2000), Some("ended"), Some(1_000_000)),
+                (Some(B), Some(NOW - 1000), Some("running"), None),
+            ]
         );
+        jobs.retain(|j| j["name"] != "again-1");
         assert_eq!(
             v["headless"],
             json!([{"name": "long-1", "sid": "", "start": NOW - 3000, "end": NOW - 60, "state": "ended", "result": "timeout",

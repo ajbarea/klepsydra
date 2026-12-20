@@ -169,7 +169,7 @@
 }
 #water-clock .mouth .w { font-weight: 600; font-size: 13.5px; color: var(--text); display: flex; align-items: center; gap: 7px; }
 #water-clock .mouth .w svg { width: 14px; height: 14px; flex: none; }
-#water-clock .mouth .d { font-size: 12.5px; color: var(--text-faint); }
+#water-clock .mouth .d { font-size: 12.5px; color: var(--text-faint); overflow-wrap: anywhere; }
 #water-clock .mouth .d b { font-weight: 600; color: var(--text-dim); font-size: 15px; }
 #water-clock .mouth.is-stale .d b { color: var(--ivory); font-size: 17px; }
 #water-clock .mouth.is-needs .w { color: var(--tone-needs); }

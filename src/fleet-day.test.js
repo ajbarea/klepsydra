@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { at, fleetDay, fold, goneStill, merge, needsYou, paint, replayAt, shipped, spanLabel } from "./fleet/day.js";
+import { at, fleetDay, fold, goneStill, merge, needsYou, paint, replayAt, shiftDay, shipped, spanLabel } from "./fleet/day.js";
 
 const A = "11111111-2222-4333-8444-555555555555";
 const B = "22222222-3333-4444-8555-666666666666";
@@ -420,8 +420,20 @@ test("the 12-20 API jobs are runs on the headless row, with their end and spend"
   assert.equal(fd.jobsRead, true);
   const runs = fd.agents.filter((a) => a.role === "run");
   assert.deepEqual(runs.map((a) => [a.id, a.title, a.engine]), [[R895, "review-agy-895", "claude"], [F895, "finish-895", "claude"]]);
-  assert.deepEqual(span(runs[0].segments), [[1_797_768_085, 1_797_773_342, "working"], [1_797_773_342, AT_1028, "ended"]]);
-  assert.deepEqual(runs[0].job, { name: "review-agy-895", state: "ended", result: "success", usd: 6.288403 });
+  // Its heavy-lock wait (the real 12-20 one) is drawn on its lane, as a session's is.
+  assert.deepEqual(span(runs[0].segments), [
+    [1_797_768_085, 1_797_772_814, "working"],
+    [1_797_772_814, 1_797_772_873, "lock_wait"],
+    [1_797_772_873, 1_797_773_342, "working"],
+    [1_797_773_342, AT_1028, "ended"],
+  ]);
+  assert.deepEqual(runs[0].events.map((e) => e.kind), ["lock_wait"]);
+  assert.deepEqual(runs[0].job, { name: "review-agy-895", state: "ended", result: "success", usd: 6.288403, end: 1_797_773_342 });
+  // Replayed before its end, the job was still running: no final spend or result yet.
+  const replay = at(fleetDay(day1220(), [], [], AT_1028, TZ), 1_797_770_000).agents.find((a) => a.id === R895);
+  assert.deepEqual([replay.job.state, replay.job.usd, replay.job.result], ["running", null, null]);
+  const after = at(fleetDay(day1220(), [], [], AT_1028, TZ), 1_797_774_000).agents.find((a) => a.id === R895);
+  assert.equal(after.job.usd, 6.288403);
   // Its heavy-lock run names it: the gate's hold has an owner now.
   assert.equal(fd.lock.holds[0].agent_id, runs[0].id);
 });
@@ -464,4 +476,9 @@ test("a day that cannot say which API jobs ran reads unknown, never none", () =>
   assert.equal(fleetDay({ v: 1, sessions: {} }, [], [], NOW, TZ).jobsRead, false);
   assert.equal(fleetDay({ v: 1, sessions: {}, headless: [] }, [], [], NOW, TZ).jobsRead, true);
   assert.equal(at(fleetDay(day1220(), [], [], AT_1028, TZ), AT_1028 - 3600).jobsRead, true);
+  // The sample day moves its jobs with it, and a day without a list stays without one.
+  const moved = shiftDay(day1220(), 100);
+  assert.deepEqual(moved.headless.map((j) => [j.start, j.end]), [[1_797_768_185, 1_797_773_442], [1_797_775_457, 1_797_777_980]]);
+  assert.equal(shiftDay({ ...day1220(), headless: [job("r", A, 10, null, "running", null, null)] }, 5).headless[0].end, null);
+  assert.equal("headless" in shiftDay({ v: 1, start: 0, end: 1, sessions: {} }, 5), false);
 });

@@ -229,6 +229,9 @@ check "#784: the day line is one block in heavy.sh and lib.sh" \
 check "#784: the block is there to compare" "$(sed -n '/^# --- day line: identical/,/^# --- end day line ---/p' "$here/lib.sh" | grep -c '^day_line()')" "1"
 check "#784: no history folder, no day line and no error" \
   "$(d=$work/kd-none; mkdir -p "$d"; (. "$here/lib.sh"; KLEPSYDRA_DIR=$d day_line 1797768085 headless '"name":"x"'; echo "rc=$?"); ls -A "$d")" "rc=0"
+check "#784: a linked day file or history folder takes no line" \
+  "$(d=$work/kd-link; mkdir -p "$d/history" "$d/real"; : >"$d/elsewhere"; ln -s "$d/elsewhere" "$d/history/2026-12-20.jsonl"
+     (. "$here/lib.sh"; KLEPSYDRA_DIR=$d day_line 1797768085 headless '"name":"x"'; mkdir -p "$d/l2"; ln -s "$d/real" "$d/l2/history"; KLEPSYDRA_DIR=$d/l2 day_line 1797768085 headless '"name":"x"'); wc -c <"$d/elsewhere"; ls -A "$d/real")" "0"
 check "#784: a day the hook marked full takes no line" \
   "$(d=$work/kd-full; mkdir -p "$d/history"; : >"$d/history/2026-12-20.jsonl.full"; (. "$here/lib.sh"; KLEPSYDRA_DIR=$d day_line 1797768085 headless '"name":"x"'); ls "$d/history" | tr '\n' ' ')" "2026-12-20.jsonl.full "
 

@@ -3171,6 +3171,7 @@ day_line() { # T KIND JSON-FIELDS
   [[ -n ${KLEPSYDRA_DIR:-} && -d $h ]] || return 0
   TZ=UTC0 printf -v day '%(%Y-%m-%d)T' "$1"
   [[ -e $h/$day.jsonl.full ]] && return 0 # the hook's prune marks a day past 16 MiB
+  [[ -L $h || -L $h/$day.jsonl ]] && return 0 # a link is followed nowhere, as history_append
   # Opened and closed by hand: a {var} redirection on a command leaves its
   # descriptor open after it (bash's varredir_close is off), and with it the flock.
   { exec {hl}>>"$h/.lock"; } 2>/dev/null || return 0

@@ -124,9 +124,11 @@ cost). Each job gets its session id up front (`claude -p --session-id`, per the
 [CLI reference](https://code.claude.com/docs/en/cli-reference)), so while it
 runs the app raises its spend to what the telemetry ledger holds for that
 session, which the job's export reaches every minute
-([monitoring](https://code.claude.com/docs/en/monitoring-usage)). A job past its
-time limit with no `end` line (a runner killed outright) shows its end as
-unknown. A wall whose day log says nothing about API jobs (no day yet, or an
+([monitoring](https://code.claude.com/docs/en/monitoring-usage)). The ledger
+keeps one file per local day, so a job that crossed midnight keeps the most it
+showed before, never less. The row's right edge names a lone running job and
+its spend so far. A job past its time limit with no `end` line (a runner killed
+outright) shows its end as unknown (#920). A wall whose day log says nothing about API jobs (no day yet, or an
 older app) counts them as unknown, never as none.
 
 The cost is the `total_cost_usd` of the run's final `result` message: Claude

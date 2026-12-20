@@ -603,7 +603,11 @@ function mouthFor(row) {
   const now = S.win.end;
   if (row.kind === "headless") {
     const live = S.headless.runs.filter((r) => r.span[1] >= now - 1 && LIVE.has(r.lastState));
-    if (live.length) mouth(row, "Running", `${live.length} live`, "");
+    // The right edge names a lone running job and its spend so far (#784).
+    const spend = live.map((r) => r.job?.usd).filter((u) => typeof u === "number");
+    const sofar = spend.length ? `${usd(spend.reduce((x, y) => x + y, 0))} so far` : null;
+    if (live.length === 1) mouth(row, "Running", sofar ?? "live", "", live[0].title);
+    else if (live.length) mouth(row, "Running", sofar ? `live, ${sofar}` : "live", "", String(live.length));
     else if (!S.headless.jobsRead) {
       mouth(row, "Unknown", "API jobs not read", "is-stale");
     } else {

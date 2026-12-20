@@ -93,6 +93,16 @@ def main():
         "states": [[job_start, "working"], [job_end - 300, "done"], [job_end, "ended"]], "tools": [], "ships": [],
         "who": {"engine": "claude", "repo": "techne", "pane": False, "orch": False},
     }
+    # Headless API jobs (#784), as fleet headless logs them: the one above
+    # (its session ran hooks), one that ended, and one still running.
+    def job(name, sid, start, end, result, usd, repo):
+        return {"name": name, "sid": sid, "start": start, "end": end, "state": "ended" if end else "running",
+                "result": result, "usd_micros": usd, "repo": repo, "branch": f"headless-{name}", "model": "claude-opus-5-5"}
+    headless = [
+        job("deslop-612", "0b5c3d22-7e8f-4a1b-8c2d-3e4f5a6b7c8d", job_start, job_end, "success", 2_874_100, "techne"),
+        job("review-640", "0d1e2f30-4a5b-4c6d-8e7f-9a0b1c2d3e4f", NOW - 5 * 3600, NOW - 4 * 3600 + 420, "success", 4_118_900, "klepsydra"),
+        job("finish-640", "0e2f3a41-5b6c-4d7e-8f90-a1b2c3d4e5f6", NOW - 1500, None, None, 1_231_400, "klepsydra"),
+    ]
     day = {
         "v": 1,
         "start": START,
@@ -100,6 +110,7 @@ def main():
         "sessions": sessions,
         "lock": {"runs": runs, "queued": [[ids[3], NOW - 240]]},
         "branch_ships": sorted(prs + [[NOW - 5400, "ci_red", "klepsydra", "feat/fleet-launch", 1]]),
+        "headless": headless,
     }
     (HERE / "day-demo.json").write_text(json.dumps(day, separators=(",", ":")) + "\n", encoding="utf-8")
 

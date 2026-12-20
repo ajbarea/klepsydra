@@ -174,23 +174,25 @@ pub fn start_day(app: &AppHandle, dir: Option<PathBuf>) {
                 // A running job's live spend (#784): its session's cost in the
                 // ledger, which its telemetry export reaches every minute.
                 let sids = history::running_sessions(b);
-                let spend: Vec<(String, Option<u64>)> =
-                    match (sids.is_empty(), app.try_state::<LedgerState>()) {
-                        (false, Some(l)) => {
-                            let led = klepsydra_fleet::ledger::lock(&l.0);
-                            sids.into_iter()
-                                .map(|s| {
-                                    let m = led
-                                        .day()
+                // Only a job that started in the ledger's day: one that crossed
+                // midnight has part of its cost in an earlier file.
+                // The most seen before stays: the figure never drops at midnight.
+                let spend = match (sids.is_empty(), app.try_state::<LedgerState>()) {
+                    (false, Some(l)) => {
+                        let led = klepsydra_fleet::ledger::lock(&l.0);
+                        history::live_spend(sids, &seen, |s, at| {
+                            led.covers(at)
+                                .then(|| {
+                                    led.day()
                                         .sessions
-                                        .get(&s)
-                                        .map(|t| t.cost_usd_estimate_micros);
-                                    (s, m)
+                                        .get(s)
+                                        .map(|t| t.cost_usd_estimate_micros)
                                 })
-                                .collect()
-                        }
-                        _ => Vec::new(),
-                    };
+                                .flatten()
+                        })
+                    }
+                    _ => Vec::new(),
+                };
                 if spend != seen {
                     seen = spend;
                     dirty = true;
