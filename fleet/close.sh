@@ -326,7 +326,14 @@ close_session_file() { # SID
     close_claude_pane "$pane" "$label" "$sid"
     exit
   elif [[ $engine == agy || $engine == copilot ]]; then
-    if [[ $sock == "?" || ${sock##*/} == "$FLEET_SOCK" ]]; then
+    # A pane id is reused once its tmux server restarts: kill only a pane whose
+    # process tree holds the session's own pid (proc_live 1 and owns_process).
+    if [[ $proc_live != 1 ]]; then
+      flog WARN "close: cannot confirm the pane runs the session; left open" name="$label" session="$sid" engine="$engine" pane="$pane" check=pane_session
+      err "refused: cannot confirm $pane still runs $label (its file has no live pid on this boot); close it there [check: pane_session; fleet close --why $label]"
+      exit 1
+    fi
+    if [[ $sock == "?"|| ${sock##*/} == "$FLEET_SOCK" ]]; then
       pane_locked "$pane" close_engine_pane "$sid" "$label" "$engine" "$sock" "$pane" "$state" "$bg_len" "$shells_live" "$proc_live" "$pid"
       rc=$?
       (( rc == 75 )) && {

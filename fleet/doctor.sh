@@ -34,7 +34,8 @@
 # Briefs whose shared rules are out of date, and a second folder not logged in,
 # are warnings.
 # Open sessions stuck in "done" with no `ended` past FLEET_DONE_STALE_S (7200 s)
-# are warnings with id, pane, launch_dir and age in hours.
+# are warnings with id, pane, launch_dir and age in hours (not the orchestrator,
+# nor a Claude session outside the fleet's tmux, which fleet close refuses).
 # With `--json FILE` (the fleet-doctor timer) it also writes the checks to FILE
 # for the wall, and logs a check only when its status changed since FILE's run.
 # `--prune` instead removes finished agents' rows from panes.tsv, with a
@@ -602,8 +603,14 @@ done_sessions_check() {
   dnow=$((10#$dnow))
   local f at pane dir age tenths hrs item list="" count=0 i
   local -a info=()
-  while IFS=$'\t' read -r f at pane dir; do
+  local osid="" orch engine sock
+  { read -r osid <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null
+  while IFS=$'\t' read -r f at pane dir orch engine sock; do
     [[ $at =~ ^[0-9]{1,15}$ ]] || continue
+    # Only what fleet close can close: never the orchestrator, and a Claude
+    # session only in the fleet's tmux (AJ's own sessions idle for hours).
+    [[ $orch == 1 || ( -n $osid && ${f%.json} == "$osid" ) ]] && continue
+    [[ $engine == claude && ( $pane == - || ( $sock != - && ${sock##*/} != "$FLEET_SOCK" ) ) ]] && continue
     at=$((10#$at))
     (( dnow - at > stale_s )) || continue
     age=$((dnow - at))
@@ -623,7 +630,7 @@ done_sessions_check() {
     list+="$item; "
     count=$((count + 1))
   done < <(fleet_rows "$KLEPSYDRA_DIR/fleet" \
-    'select(.state == "done" and .ended == null and (.state_at | type) == "number") | [(.state_at | floor), ((.tmux | objects | .pane | strings | gsub("[\t\r\n]"; " ") | select(length > 0)) // "-"), ((.launch_dir | strings | gsub("[\t\r\n]"; " ") | select(length > 0)) // "-")]')
+    'select(.state == "done" and .ended == null and (.state_at | type) == "number") | [(.state_at | floor), ((.tmux | objects | .pane | strings | gsub("[\t\r\n]"; " ") | select(length > 0)) // "-"), ((.launch_dir | strings | gsub("[\t\r\n]"; " ") | select(length > 0)) // "-"), (if .orchestrator == true then "1" else "0" end), ((.engine | strings | select(length > 0) | gsub("[\t\r\n]"; " ")) // "claude"), ((.tmux | objects | .socket | strings | gsub("[\t\r\n]"; " ") | select(length > 0)) // "-")]')
   local thresh="${stale_s} s"
   (( stale_s >= 3600 && stale_s % 3600 == 0 )) && thresh="$((stale_s / 3600)) h"
   if [[ -n $list ]]; then

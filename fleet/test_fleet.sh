@@ -2372,7 +2372,7 @@ check "#883 (a): done 3 h ago with a pane gives warn naming id, pane, launch_dir
 check "#883 (g): doctor exit code is unchanged with and without a stale session (0 and 1)" \
   "$rc_clean_0:$rc_stale_0|$rc_clean_1:$rc_stale_1" "0:0|1:1"
 jq -cn --arg id "$SD_NOPANE" --argjson at "$((noon - 10800))" --arg dir "$HOME/other883" \
-  '{v:1,session_id:$id,state:"done",state_at:$at,ended:null,tmux:null,launch_dir:$dir}' >"$sd/fleet/$SD_NOPANE.json"
+  '{v:1,session_id:$id,engine:"agy",state:"done",state_at:$at,ended:null,tmux:null,launch_dir:$dir}' >"$sd/fleet/$SD_NOPANE.json"
 sd_out=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon sd_doc)
 check "#883: done 3 h ago without a pane omits pane cleanly" \
   "$(grep '^warn done sessions:' <<<"$sd_out" | grep -c 'ed164151 (~/other883, 3 h)')" "1"
@@ -2402,7 +2402,7 @@ sd_out=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon sd_doc)
 check "#883: missing/non-numeric/huge state_at and broken symlink give ok and no jq error" \
   "$(grep -c '^ok   done sessions:' <<<"$sd_out")|$(grep -ciE 'jq:|parse error' <<<"$sd_out")" "1|0"
 printf '{"v":1,"state":"done"\n' >"$sd/fleet/$SD_BAD.json"
-printf '{"v":1,"session_id":"%s","state":"done","state_at":%s,"ended":null,"tmux":"str","launch_dir":"/w"}\n' \
+printf '{"v":1,"session_id":"%s","engine":"agy","state":"done","state_at":%s,"ended":null,"tmux":"str","launch_dir":"/w"}\n' \
   "$SD_STRTMUX" "$((noon - 10800))" >"$sd/fleet/$SD_STRTMUX.json"
 sd_out=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon sd_doc)
 check "#883: non-object tmux beside malformed file still warns cleanly with no jq error" \
@@ -2415,6 +2415,35 @@ check "#883 (e): malformed file beside valid stale one warns for valid one only 
   "$(grep '^warn done sessions:' <<<"$sd_out")|$(grep -ciE 'jq:|parse error' <<<"$sd_out")" \
   "warn done sessions: open and done over 2 h: 8cf875c6 (pane %7, ~/repo883, 3 h) (read report and fleet close ID)|0"
 rm -f -- "$sd/fleet/$SD_PANE.json" "$sd/fleet/$SD_BAD.json"
+# #895 review: only what fleet close can close is flagged: never the orchestrator (by
+# flag or by orchestrator.session), nor a Claude session outside the fleet's tmux.
+SD_ORCH="bbbbbbbb-0000-4000-8000-000000000895"
+SD_OSID="cccccccc-0000-4000-8000-000000000895"
+SD_OWN="dddddddd-0000-4000-8000-000000000895"
+SD_AJT="eeeeeeee-0000-4000-8000-000000000895"
+SD_FLT="ffffffff-0000-4000-8000-000000000895"
+jq -cn --arg fs "$FLEET_SOCK" --arg id "$SD_ORCH" --argjson at "$((noon - 10800))" \
+  '{v:1,session_id:$id,engine:"claude",orchestrator:true,state:"done",state_at:$at,ended:null,tmux:{socket:("/tmp/tmux-1/" + $fs),pane:"%42"},launch_dir:"/w"}' >"$sd/fleet/$SD_ORCH.json"
+jq -cn --arg fs "$FLEET_SOCK" --arg id "$SD_OSID" --argjson at "$((noon - 10800))" \
+  '{v:1,session_id:$id,engine:"claude",state:"done",state_at:$at,ended:null,tmux:{socket:("/tmp/tmux-1/" + $fs),pane:"%43"},launch_dir:"/w"}' >"$sd/fleet/$SD_OSID.json"
+jq -cn --arg id "$SD_OWN" --argjson at "$((noon - 10800))" \
+  '{v:1,session_id:$id,state:"done",state_at:$at,ended:null,tmux:null,launch_dir:"/w"}' >"$sd/fleet/$SD_OWN.json"
+jq -cn --arg id "$SD_AJT" --argjson at "$((noon - 10800))" \
+  '{v:1,session_id:$id,engine:"claude",state:"done",state_at:$at,ended:null,tmux:{socket:"/tmp/tmux-1/default",pane:"%3"},launch_dir:"/w"}' >"$sd/fleet/$SD_AJT.json"
+sd_osid_had=0
+[[ -e $FLEET_STATE/orchestrator.session ]] && { sd_osid_had=1; cp -- "$FLEET_STATE/orchestrator.session" "$work/osid895"; }
+printf '%s\n' "$SD_OSID" >"$FLEET_STATE/orchestrator.session"
+sd_out=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon sd_doc)
+check "#895 review: the orchestrator and Claude sessions outside the fleet's tmux are not flagged" \
+  "$(grep -c '^ok   done sessions:' <<<"$sd_out")" "1"
+jq -cn --arg fs "$FLEET_SOCK" --arg id "$SD_FLT" --argjson at "$((noon - 10800))" \
+  '{v:1,session_id:$id,engine:"claude",state:"done",state_at:$at,ended:null,tmux:{socket:("/tmp/tmux-1/" + $fs),pane:"%44"},launch_dir:"/w"}' >"$sd/fleet/$SD_FLT.json"
+sd_out=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon sd_doc)
+check "#895 review: beside them, a Claude session in the fleet's tmux is the only one flagged" \
+  "$(grep '^warn done sessions:' <<<"$sd_out")" \
+  "warn done sessions: open and done over 2 h: ffffffff (pane %44, /w, 3 h) (read report and fleet close ID)"
+if (( sd_osid_had )); then mv -f -- "$work/osid895" "$FLEET_STATE/orchestrator.session"; else rm -f -- "$FLEET_STATE/orchestrator.session"; fi
+rm -f -- "$sd/fleet/$SD_ORCH.json" "$sd/fleet/$SD_OSID.json" "$sd/fleet/$SD_OWN.json" "$sd/fleet/$SD_AJT.json" "$sd/fleet/$SD_FLT.json"
 # PR #895 finding: fleet close ID closes stale gone records (agy, copilot, claude) and clears doctor.
 SD_AGY="c01cc82b-f6a3-4718-afe7-e62d5c2257f9"
 SD_COP="c02cc82b-f6a3-4718-afe7-e62d5c2257f9"
@@ -3751,6 +3780,15 @@ ID_AMB1="d6666666-0000-4000-8000-000000000891"
 ID_AMB2="d6666666-0000-4000-8000-000000000892"
 ID_NOP="d7777777-0000-4000-8000-000000000895"
 ID_EXT="d8888888-0000-4000-8000-000000000895"
+ID_NOID="d9999999-0000-4000-8000-000000000895"
+# own895 FILE PANE_PID: give a session file the identity close checks before it kills an
+# agy or Copilot pane (the pane's pid and start time, this boot and distro).
+own895() {
+  local st
+  st=$(awk '{ sub(/.*\) /, ""); print $20 }' "/proc/$2/stat")
+  jq -c --argjson pid "$2" --argjson st "$st" --arg boot "$(cat /proc/sys/kernel/random/boot_id)" --arg d "${WSL_DISTRO_NAME:-}" \
+    '.claude = {pid: $pid, start: $st} | .host = {boot: $boot, distro: (if $d == "" then null else $d end)}' "$1" >"$1.t" && mv -f -- "$1.t" "$1"
+}
 # 1. Finished Claude worker in finished.tsv closed by 8-char short id.
 wf_id=$(pane wrk_id '{"above":["⏺ Done."],"exit_on_exit":true,"on_submit":"none"}'); settle
 jq -cn --arg id "$ID_FIN" --arg p "$wf_id" --argjson at "$((now - 10800))" --argjson now "$(date +%s)" --arg dir "$work" \
@@ -3778,11 +3816,22 @@ agy_p=$(tmux -S "$agy_sock" new-session -d -P -F '#{pane_id}' 'printf "esc to ca
 sleep 0.2
 jq -cn --arg id "$ID_AGY" --arg s "$agy_sock" --arg p "$agy_p" --argjson at "$((now - 10800))" \
   '{v:1,session_id:$id,engine:"agy",name:"feat/agy895",role:null,state:"done",state_at:$at,ended:null,shells_live:0,tmux:{socket:$s,pane:$p},launch_dir:"/w"}' >"$KLEPSYDRA_DIR/fleet/$ID_AGY.json"
+# (alone on the pane: a second file naming it would be refused at check pane_session anyway)
+jq -c --arg id "$ID_NOID" '.session_id = $id' "$KLEPSYDRA_DIR/fleet/$ID_AGY.json" >"$work/noid.json"
+mv -f -- "$KLEPSYDRA_DIR/fleet/$ID_AGY.json" "$work/agy.json"
+mv -f -- "$work/noid.json" "$KLEPSYDRA_DIR/fleet/$ID_NOID.json"
+check "#895 review: an agy pane whose file has no pid is refused (pane ids are reused) and stays open" \
+  "$(bash "$here/fleet" close d9999999 2>&1 | grep -c '\[check: pane_session;')|$(tmux -S "$agy_sock" list-panes -F '#{pane_id}' | grep -cx -- "$agy_p")|$(jq -r .ended "$KLEPSYDRA_DIR/fleet/$ID_NOID.json")" \
+  "1|1|null"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$ID_NOID.json"
+mv -f -- "$work/agy.json" "$KLEPSYDRA_DIR/fleet/$ID_AGY.json"
+own895 "$KLEPSYDRA_DIR/fleet/$ID_AGY.json" "$(tmux -S "$agy_sock" display -p -t "$agy_p" '#{pane_pid}')"
 check "#895: busy agy pane is refused (1) and stays open; --why <id> shows busy" \
   "$(bash "$here/fleet" close d3333333 2>&1 | grep -c '\[check: busy;')|$(bash "$here/fleet" close --why d3333333 | grep -c '^  check: busy$')|$(tmux -S "$agy_sock" list-panes -F '#{pane_id}' | grep -cx -- "$agy_p")" \
   "1|1|1"
 tmux -S "$agy_sock" respawn-pane -k -t "$agy_p" 'printf "? for shortcuts\n"; sleep 60'
 sleep 0.2
+own895 "$KLEPSYDRA_DIR/fleet/$ID_AGY.json" "$(tmux -S "$agy_sock" display -p -t "$agy_p" '#{pane_pid}')"
 jq -c '.shells_live = 1' "$KLEPSYDRA_DIR/fleet/$ID_AGY.json" >"$work/agy.t" && mv -f "$work/agy.t" "$KLEPSYDRA_DIR/fleet/$ID_AGY.json"
 check "#895: agy session with shells_live > 0 is refused (1)" \
   "$(bash "$here/fleet" close d3333333 2>&1 | grep -c '\[check: background;')|$(tmux -S "$agy_sock" list-panes -F '#{pane_id}' | grep -cx -- "$agy_p")" \
@@ -3799,10 +3848,12 @@ cop_p=$(t new-window -d -P -F '#{pane_id}' 'printf "ctrl+c interrupt\n"; sleep 6
 sleep 0.2
 jq -cn --arg id "$ID_COP" --arg p "$cop_p" --argjson at "$((now - 10800))" \
   '{v:1,session_id:$id,engine:"copilot",state:"done",state_at:$at,ended:null,tmux:{pane:$p},launch_dir:"/w"}' >"$KLEPSYDRA_DIR/fleet/$ID_COP.json"
+own895 "$KLEPSYDRA_DIR/fleet/$ID_COP.json" "$(t display -p -t "$cop_p" '#{pane_pid}')"
 check "#895: busy copilot pane is refused (1) and stays open" \
   "$(bash "$here/fleet" close d4444444 2>&1 | grep -c '\[check: busy;')|$(fleet_panes | grep -cx -- "$cop_p")" "1|1"
 t respawn-pane -k -t "$cop_p" 'printf "open sidebar · Manual Approval\n"; sleep 60'
 sleep 0.2
+own895 "$KLEPSYDRA_DIR/fleet/$ID_COP.json" "$(t display -p -t "$cop_p" '#{pane_pid}')"
 out=$(bash "$here/fleet" close d4444444 2>/dev/null)
 check "#895: idle copilot pane closes, marks ended, and clears doctor" \
   "$out|$(fleet_panes | grep -cx -- "$cop_p")|$(jq -r '[.state, .ended.reason] | join("/")' "$KLEPSYDRA_DIR/fleet/$ID_COP.json")|$(doctor | grep -c '^ok  *done sessions:')" \
