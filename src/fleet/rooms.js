@@ -531,7 +531,7 @@ export function createRooms({
     if (panel && layout === "E") {
       if (view === "needs") panel.open(false);
       else panel.close(focusTo ?? needsPill);
-    } else if (view !== "needs" && inRoom && focusTo !== false) (focusTo ?? needsPill).focus({ preventScroll: true }); // the room hid its focus
+    } else if (view !== "needs" && inRoom) (focusTo || needsPill).focus({ preventScroll: true }); // the room hid its focus
     if (view === "needs" && focus && !focusRow(focusKey)) ((layout === "E" && panel?.title) || room).focus({ preventScroll: true });
   }
 
