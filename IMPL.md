@@ -14,25 +14,12 @@
 - Next: push, PR (bug, engine:opus), squash auto-merge; after merge fleet install (copies the hook),
   build-windows + install, look at the strip, fleet done.
 
-## Branch feat/wall-879 (#879): Agents/Today an icon view switch; Needs you its own toggle
-- wall.html: Needs you pill, then `.view-switch` (role=group "View") of two `aria-pressed` icon
-  buttons, #agents-pill (users) and #day-pill (waves), glyphs from lucide-static@1.55.0 (README
-  Credits); no working count. Tooltip spans are visual only (aria-label names each segment).
-- rooms.js paintPills: Agents pressed while the wall shows (also under Amber Door's drawer); Needs
-  you aria-expanded in E (sidepanel), aria-pressed in B/D, never both; Needs you toggles in every
-  layout; a segment click selects. Agents now data-phone (served tablets show both segments).
-- rooms.js wireTips: the one tooltip state (hover after TIP_HOVER_MS; focus a Tab brought; hidden
-  on leave/blur/press; Escape spent only on a shown tip, through pageKey, the gate keyAction uses too).
-  When a key or click hides the room with focus inside, setView puts focus on the caller's target,
-  else Needs you, in B, D and E. Replaced CSS :hover/:focus-visible + tips-off (r1-r2) and :focus-visible judged
-  on focus (r3: a window minimize/restore re-pinned it).
-- Tests: rooms browser `view_switch` (82 checks: E and B at 960, compact, keyboard, touch tablet,
-  window cycle by CDP; N then N, T or A from a row in B, D, E), 27 browser mutants killed (scratch mutate879.py); node
-  src/fleet-viewtips.test.js (400 random sequences vs a reference model), 23 mutants killed
-  (scratch mutnode879.py); full rooms suite 242/242; wall cases 34/34; node 716/716. Shots: fleet-briefing shots/2026-12-20/klepsydra-879-*.
-- Review: /code-review r1 (3 fixed), Opus r2 (3 Should-fix: wireTips), r3 (2 Should-fix: Tab-arrived
-  focus, property test), r4 (1 Should-fix: shared pageKey gate + generator steps; 4 Minor fixed).
-  r5 clean (1 Minor: T from a row in B/D dropped focus, fixed); verify pass mergeable (A-row check added). Next: make pre-push, push, PR, build + install, live check. Follow-up: #914.
+## Landed 12-20: #879 the wall header's view switch (PR #915, 133e6a9)
+- Agents and Today are one `role=group` "View" of two aria-pressed icon buttons; Needs you its own
+  toggle in every layout; no working count. Tooltips: rooms.js `wireTips` (hover after 400 ms,
+  Tab-brought focus; Escape through `pageKey`, the rooms' key gate). Review r1-r5 + verify clean.
+- Installed 12-20 7:53 AM; live served wall at 960/1920 swaps views. AJ judges (needs-you line).
+  Follow-up #914 (README images). Verify: `src/fleet-viewtips.test.js`, rooms `view_switch`.
 
 ## Branch ci/split-test-job-910 (#910): the 28-minute suites job as three parallel jobs
 - ci.yml: `test` (hooks, lints, keepalive, the small suites; 534 s on main's run 50499464138,
