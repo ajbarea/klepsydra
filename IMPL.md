@@ -8,7 +8,7 @@
   fallback); writes accounts/copilot-primary/fleet-accounts.json for the strip; copilot-* readings no line.
 - keepalive: unknown Copilot room is no room; Copilot readings ignored. handoff names room_source.
 - gauge.js unknownRoom: a Copilot reading > 3 h is never the route; chips.js shows "?".
-- Mutants: 17 of 18 killed (equivalent survivor: the gauge write's room filter; jq fails on null anyway).
+- Mutants: 18 of 19 killed (equivalent survivor: the gauge write's room filter; jq fails on null anyway).
 - Next: elenchus review (high tier), make pre-push, PR, merge; then build-windows + install, look at the
   strip, fleet install (copies the hook), fleet done.
 
