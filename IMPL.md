@@ -3,15 +3,18 @@
 ## Branch feat/wall-879 (#879): Agents/Today an icon view switch; Needs you its own toggle
 - wall.html: Needs you pill, then `.view-switch` (role=group "View") of two `aria-pressed` icon
   buttons, #agents-pill (users) and #day-pill (waves), glyphs from lucide-static@1.55.0 (README
-  Credits); no working count. Tooltip spans (visual only, aria-label names them), Escape hides.
+  Credits); no working count. Tooltip spans are visual only (aria-label names each segment).
 - rooms.js paintPills: Agents pressed while the wall shows (also under Amber Door's drawer); Needs
   you aria-expanded in E (sidepanel), aria-pressed in B/D, never both; Needs you toggles in every
-  layout; a segment click selects (no toggle). Agents now data-phone (served tablets show both).
-- rooms.css: track + filled thumb (`:is(*, :hover)` outranks wall.css button:hover), forced-colors.
-- Tests: rooms browser `view_switch` (45 checks, E and B at 960, compact, a touch tablet), 15 mutants killed
-  (scratch mutate879.py); full rooms suite 202/202; wall water_clock + amber_door_sidepanel 34/34;
-  node 714/714. Shots: fleet-briefing shots/2026-12-20/klepsydra-879-*.
-- Next: review (Opus, until clean), make pre-push, push, PR, then build + install, live check.
+  layout; a segment click selects. Agents now data-phone (served tablets show both segments).
+- rooms.js wireTips: the one tooltip state (hover after TIP_HOVER_MS, keyboard focus judged when it
+  lands, hidden on leave/blur/press; Escape spent only on a shown tip). Replaced CSS
+  :hover/:focus-visible + a tips-off class after review r1-r2 (class tooltip-dismiss-scope recurred).
+- Tests: rooms browser `view_switch` (67 checks: E and B at 960, compact, keyboard, touch tablet);
+  20 mutants killed (scratch mutate879.py); full rooms suite 230/230; wall water_clock +
+  amber_door_sidepanel 34/34; node 714/714. Shots: fleet-briefing shots/2026-12-20/klepsydra-879-*.
+- Review: /code-review r1 (3 fixed), Opus reader r2 (3 Should-fix fixed by wireTips). Next: fresh
+  reader r3, then make pre-push, push, PR, build + install, live check. Follow-up: #914.
 
 ## Branch ci/split-test-job-910 (#910): the 28-minute suites job as three parallel jobs
 - ci.yml: `test` (hooks, lints, keepalive, the small suites; 534 s on main's run 50499464138,

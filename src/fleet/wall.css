@@ -1863,7 +1863,7 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
   .served .card .unfold,
   .served a.remote,
   .served .vs-seg { min-height: 44px; }
-  .served .vs-seg { min-width: 44px; }
+  .served .vs-seg { min-width: 44px; } /* beside the selector list above: 44 px both ways */
   .served .view-switch { height: auto; }
   /* No keyboard to press A or T on. */
   .served .vs-tip kbd { display: none; }

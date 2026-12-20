@@ -42,30 +42,18 @@
 @media (forced-colors: active) {
   .vs-seg[aria-pressed="true"]:is(*, :hover) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
 }
-/* Each segment's name, shown on hover and keyboard focus after a beat; the
-   pointer can rest on it, and Escape hides it (WCAG 1.4.13). */
+/* Each segment's name, while wireTips (rooms.js) marks it .tip-on. The
+   ::before bridge keeps the pointer on the segment on its way to the tip. */
 .vs-tip {
   position: absolute; top: calc(100% + 8px); left: 50%; z-index: 6; transform: translateX(-50%);
   display: inline-flex; align-items: center; gap: var(--space-3); padding: 6px 8px; border-radius: 6px; white-space: nowrap;
   background: var(--text); color: var(--wall-bg); font: 600 12px/1 var(--font); cursor: default;
   visibility: hidden; opacity: 0; pointer-events: none;
 }
-.vs-tip::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 10px; } /* the pointer's path from the segment */
+.vs-tip::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 10px; }
 .vs-tip kbd { font: 600 10.5px/1 var(--font); padding: 2px 4px; border-radius: 4px; border: 1px solid color-mix(in oklab, var(--wall-bg) 45%, transparent); }
-.view-switch:not(.tips-off) .vs-seg:focus-visible .vs-tip {
-  visibility: visible; opacity: 1; pointer-events: auto;
-  transition: opacity 120ms ease 400ms, visibility 0s linear 400ms;
-}
-/* Hover only where a pointer hovers: a tap's sticky :hover shows no tooltip. */
-@media (hover: hover) {
-  .view-switch:not(.tips-off) .vs-seg:hover .vs-tip {
-    visibility: visible; opacity: 1; pointer-events: auto;
-    transition: opacity 120ms ease 400ms, visibility 0s linear 400ms;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .view-switch:not(.tips-off) .vs-seg:is(:hover, :focus-visible) .vs-tip { transition: visibility 0s linear 400ms; }
-}
+.vs-seg.tip-on .vs-tip { visibility: visible; opacity: 1; pointer-events: auto; transition: opacity 120ms ease; }
+@media (prefers-reduced-motion: reduce) { .vs-seg.tip-on .vs-tip { transition: none; } }
 
 /* Which room shows. B and D: one at a time. E: wide screens dock and push the wall; narrow screens dim under the overlay. */
 body[data-view="needs"]:not([data-layout="E"]) :is(#wall, #empty, .limits, #queue-file) { display: none !important; }

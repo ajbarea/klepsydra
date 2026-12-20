@@ -164,6 +164,66 @@ const button = (doc, cls, text, label) => {
   return b;
 };
 
+/** A hover waits this long before naming a segment, so a pointer passing over shows nothing. */
+export const TIP_HOVER_MS = 400;
+
+/**
+ * The view switch's tooltips, one state in one place (WCAG 1.4.13). A tip
+ * shows while a mouse or pen rests on its segment (after TIP_HOVER_MS) or
+ * while keyboard focus sits on it, judged when focus lands, so a key pressed
+ * after a click never pins one. A press, leaving, blur or Escape hides it;
+ * Escape is spent on the tip only while one shows, else it stays the wall's
+ * back key. A press on a shown tip hides it first, so the click lands on
+ * no segment.
+ */
+export function wireTips(segs, doc = document) {
+  let hovered = null;
+  let focused = null;
+  let shown = null;
+  let timer = 0;
+  const paint = () => {
+    shown = hovered ?? focused;
+    for (const s of segs) s.classList.toggle("tip-on", s === shown);
+  };
+  for (const seg of segs) {
+    // A tap's pointerdown follows its pointerenter at once and clears the wait, so touch names nothing.
+    seg.addEventListener("pointerenter", () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        hovered = seg;
+        paint();
+      }, TIP_HOVER_MS);
+    });
+    seg.addEventListener("pointerleave", () => {
+      clearTimeout(timer);
+      if (hovered === seg) hovered = null;
+      paint();
+    });
+    seg.addEventListener("pointerdown", () => {
+      clearTimeout(timer);
+      hovered = null;
+      focused = null;
+      paint();
+    });
+    seg.addEventListener("focus", () => {
+      focused = seg.matches(":focus-visible") ? seg : null;
+      paint();
+    });
+    seg.addEventListener("blur", () => {
+      if (focused === seg) focused = null;
+      paint();
+    });
+  }
+  doc.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !shown) return;
+    clearTimeout(timer);
+    hovered = null;
+    focused = null;
+    paint();
+    e.preventDefault(); // spent: the rooms' back key reads defaultPrevented
+  });
+}
+
 /**
  * Wire the rooms. `nodes`: Needs you's toggle (`needsPill`), the view
  * switch's segments (`agentsPill`, `dayPill`), the phone tabs, the Needs you room, the toast and the layout picker.
@@ -652,17 +712,7 @@ export function createRooms({
   needsPill.addEventListener("click", () => setView(view === "needs" ? "agents" : "needs", { focusTo: needsPill }));
   agentsPill.addEventListener("click", () => setView("agents", { focusTo: room.contains(doc.activeElement) ? agentsPill : false }));
   dayPill?.addEventListener("click", () => setView("day", { focusTo: dayPill }));
-  // Escape hides a showing tooltip of the view switch until the pointer and focus leave it
-  // (WCAG 1.4.13); an Escape elsewhere is the wall's back key and leaves the tooltips alone.
-  const viewSwitch = agentsPill.closest?.(".view-switch");
-  if (viewSwitch) {
-    doc.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && (viewSwitch.matches(":hover") || viewSwitch.contains(doc.activeElement))) viewSwitch.classList.add("tips-off");
-    });
-    const tipsBack = () => viewSwitch.classList.remove("tips-off");
-    viewSwitch.addEventListener("pointerleave", tipsBack);
-    viewSwitch.addEventListener("focusout", tipsBack);
-  }
+  if (agentsPill.closest?.(".view-switch")) wireTips([agentsPill, dayPill].filter(Boolean), doc);
   for (const t of tabs.querySelectorAll("button")) t.addEventListener("click", () => setView(t.dataset.view));
   picker?.addEventListener("change", () => setLayout(picker.value, true));
 
