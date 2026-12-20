@@ -327,7 +327,21 @@ def view_switch(run, browser, port, needs):
         page.wait_for_timeout(100)
         early = page.evaluate(SWITCH)["dayTip"]
         run.check(early == "hidden", f"{tag}: a pointer passing over names nothing yet", early)
+        away()
         page.wait_for_timeout(600)
+        late = page.evaluate(SWITCH)["dayTip"]
+        run.check(late == "hidden", f"{tag}: a pointer that passed over names nothing later", late)
+        page.hover("#day-pill")
+        page.wait_for_timeout(700)
+        # The pointer can move onto the tip and it stays (WCAG 1.4.13, hoverable); leaving hides it at once.
+        tip = page.evaluate("(() => { const r = document.querySelector('#day-pill .vs-tip').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+        page.mouse.move(tip[0], tip[1], steps=12)
+        on_tip = page.evaluate(SWITCH)["dayTip"]
+        away()
+        gone = page.evaluate(SWITCH)["dayTip"]
+        run.check(on_tip == "visible" and gone == "hidden", f"{tag}: the pointer rests on the tip, and leaving hides it", [on_tip, gone])
+        page.hover("#day-pill")
+        page.wait_for_timeout(700)
         shown = page.evaluate(SWITCH)["dayTip"]
         page.keyboard.press("Escape")
         s = page.evaluate(SWITCH)
@@ -390,6 +404,22 @@ def view_switch(run, browser, port, needs):
         page.wait_for_timeout(700)
         s = page.evaluate(SWITCH)
         run.check(s["view"] == "agents" and s["dayTip"] == "hidden" and s["agentsTip"] == "hidden", f"{tag}: a key after a click pins no tip", s)
+        # The window losing focus and getting it back, after a click and a key, pins nothing (review r3).
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("Emulation.setFocusEmulationEnabled", {"enabled": False})
+        win = cdp.send("Browser.getWindowForTarget")["windowId"]
+        away()
+        page.click("#day-pill")
+        away()
+        page.keyboard.press("Escape")
+        cdp.send("Browser.setWindowBounds", {"windowId": win, "bounds": {"windowState": "minimized"}})
+        page.wait_for_timeout(150)
+        cdp.send("Browser.setWindowBounds", {"windowId": win, "bounds": {"windowState": "normal"}})
+        page.wait_for_timeout(700)
+        s = page.evaluate(SWITCH)
+        cdp.send("Emulation.setFocusEmulationEnabled", {"enabled": True})
+        cdp.detach()
+        run.check(s["active"] == "day-pill" and s["dayTip"] == "hidden" and s["agentsTip"] == "hidden", f"{tag}: a click, Escape and the window coming back pin no tip", s)
         # An Escape pressed away from the switch (the wall's back key) leaves its tooltips alone.
         page.focus("#needs-pill")
         page.keyboard.press("t")

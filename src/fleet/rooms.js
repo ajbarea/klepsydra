@@ -169,26 +169,44 @@ export const TIP_HOVER_MS = 400;
 
 /**
  * The view switch's tooltips, one state in one place (WCAG 1.4.13). A tip
- * shows while a mouse or pen rests on its segment (after TIP_HOVER_MS) or
- * while keyboard focus sits on it, judged when focus lands, so a key pressed
- * after a click never pins one. A press, leaving, blur or Escape hides it;
- * Escape is spent on the tip only while one shows, else it stays the wall's
- * back key. A press on a shown tip hides it first, so the click lands on
- * no segment.
+ * shows while a mouse or pen rests on its segment (after TIP_HOVER_MS), or
+ * while focus that a Tab key brought sits on it: focus by a click, a script
+ * or the window coming back names nothing. Leaving, a press or blur hides
+ * it. Escape hides a shown tip and is spent on it, unless another handler
+ * already took it, an overlay is open or the key went to a text field; with
+ * no tip shown it stays the wall's back key.
  */
 export function wireTips(segs, doc = document) {
-  let hovered = null;
-  let focused = null;
+  let hovered = null; // the segment the pointer has rested on
+  let focused = null; // the segment Tab brought focus to
   let shown = null;
+  let tabbed = false; // the last input was Tab, so the next focus is the keyboard's
   let timer = 0;
   const paint = () => {
     shown = hovered ?? focused;
     for (const s of segs) s.classList.toggle("tip-on", s === shown);
   };
+  const typing = (a) => Boolean(a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)));
+  doc.addEventListener(
+    "pointerdown",
+    () => {
+      tabbed = false;
+    },
+    true,
+  );
+  doc.addEventListener("keydown", (e) => {
+    tabbed = e.key === "Tab";
+    if (e.key !== "Escape" || !shown || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (typing(doc.activeElement) || doc.querySelector?.(OVERLAYS)) return;
+    clearTimeout(timer);
+    hovered = null;
+    focused = null;
+    paint();
+    e.preventDefault(); // spent: the rooms' back key reads defaultPrevented
+  });
   for (const seg of segs) {
     // A tap's pointerdown follows its pointerenter at once and clears the wait, so touch names nothing.
     seg.addEventListener("pointerenter", () => {
-      clearTimeout(timer);
       timer = setTimeout(() => {
         hovered = seg;
         paint();
@@ -206,7 +224,7 @@ export function wireTips(segs, doc = document) {
       paint();
     });
     seg.addEventListener("focus", () => {
-      focused = seg.matches(":focus-visible") ? seg : null;
+      focused = tabbed ? seg : null;
       paint();
     });
     seg.addEventListener("blur", () => {
@@ -214,14 +232,6 @@ export function wireTips(segs, doc = document) {
       paint();
     });
   }
-  doc.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || !shown) return;
-    clearTimeout(timer);
-    hovered = null;
-    focused = null;
-    paint();
-    e.preventDefault(); // spent: the rooms' back key reads defaultPrevented
-  });
 }
 
 /**

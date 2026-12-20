@@ -7,14 +7,17 @@
 - rooms.js paintPills: Agents pressed while the wall shows (also under Amber Door's drawer); Needs
   you aria-expanded in E (sidepanel), aria-pressed in B/D, never both; Needs you toggles in every
   layout; a segment click selects. Agents now data-phone (served tablets show both segments).
-- rooms.js wireTips: the one tooltip state (hover after TIP_HOVER_MS, keyboard focus judged when it
-  lands, hidden on leave/blur/press; Escape spent only on a shown tip). Replaced CSS
-  :hover/:focus-visible + a tips-off class after review r1-r2 (class tooltip-dismiss-scope recurred).
-- Tests: rooms browser `view_switch` (67 checks: E and B at 960, compact, keyboard, touch tablet);
-  20 mutants killed (scratch mutate879.py); full rooms suite 230/230; wall water_clock +
-  amber_door_sidepanel 34/34; node 714/714. Shots: fleet-briefing shots/2026-12-20/klepsydra-879-*.
-- Review: /code-review r1 (3 fixed), Opus reader r2 (3 Should-fix fixed by wireTips). Next: fresh
-  reader r3, then make pre-push, push, PR, build + install, live check. Follow-up: #914.
+- rooms.js wireTips: the one tooltip state (hover after TIP_HOVER_MS; focus a Tab brought; hidden
+  on leave/blur/press; Escape spent only on a shown tip, never over another handler, an overlay or
+  a text field). Replaced CSS :hover/:focus-visible + tips-off (r1-r2) and :focus-visible judged
+  on focus (r3: a window minimize/restore re-pinned it).
+- Tests: rooms browser `view_switch` (73 checks: E and B at 960, compact, keyboard, touch tablet,
+  window cycle by CDP), 24 browser mutants killed (scratch mutate879.py); node
+  src/fleet-viewtips.test.js (400 random sequences vs a reference model), 20 mutants killed
+  (scratch mutnode879.py); full rooms suite 236/236; wall cases 34/34; node 716/716. Shots: fleet-briefing shots/2026-12-20/klepsydra-879-*.
+- Review: /code-review r1 (3 fixed), Opus r2 (3 Should-fix: wireTips), r3 (2 Should-fix: Tab-arrived
+  focus, property test). Next: fresh reader r4, make pre-push, push, PR, build + install, live
+  check. Follow-up: #914.
 
 ## Branch ci/split-test-job-910 (#910): the 28-minute suites job as three parallel jobs
 - ci.yml: `test` (hooks, lints, keepalive, the small suites; 534 s on main's run 50499464138,
