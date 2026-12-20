@@ -90,4 +90,22 @@ check "$(run agy '{"conversationId":"11111111-2222-4333-8444-555555555555","full
 check "$(run agy '{}' Nope)" ""
 check "$(run nope '{}' SessionStart)" ""
 
+# #849: Copilot's errorOccurred hook marks Copilot spent on the monthly refusal.
+# The payload is Copilot CLI 1.0.121's own, live 12-20 (fixtures/).
+err_hook() { # PAYLOAD: prints the mark it left, or "none"
+  rm -rf -- "${work:?}/spent"
+  printf '%s' "$1" | FLEET_SPENT_DIR="$work/spent" bash "$here/klepsydra-copilot-error.sh"
+  [[ -e $work/spent/copilot ]] && cut -d' ' -f1,3 "$work/spent/copilot" || echo none
+}
+next1=$(date -u -d "$(date -u +%Y-%m-01) +1 month" +%s)
+live=$(cat "$here/fixtures/copilot-error-quota-1.0.121.json")
+check "$(err_hook "$live")" "$next1 copilot-hook"
+check "$(err_hook "$(jq -c '.errorContext = "tool_execution"' <<<"$live")")" "none"
+check "$(err_hook "$(jq -c '.error.message = "{\"code\":\"rate_limited\",\"message\":\"You have hit your rate limit\"}"' <<<"$live")")" "none"
+check "$(err_hook '{"hook_event_name":"errorOccurred","session_id":"s","error_context":"model_call","error":"You have exceeded your monthly quota"}')" "$next1 copilot-hook"
+check "$(err_hook 'not json, but it says: exceeded your monthly quota')" "none"
+# The hook writes lib.sh's own spent line: spent_until reads it.
+err_hook "$live" >/dev/null
+check "$(FLEET_SPENT_DIR="$work/spent" FLEET_STATE="$work" bash -c '. "$1/../fleet/lib.sh"; spent_until copilot "$(date +%s)" | cut -d" " -f1,3' _ "$here")" "$next1 copilot-hook"
+
 printf 'engine adapter tests passed\n'

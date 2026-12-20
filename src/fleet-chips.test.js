@@ -89,6 +89,24 @@ test("a stale reading dims and names its age; a fresh one does not", () => {
   assert.equal(chips(LIVE)[0].age, null);
 });
 
+test("#849: a stale Copilot reading shows ? and says its room is unknown; a fresh one its number", () => {
+  const cop = (ago, pct = 19.15) => reading("copilot-primary", "GitHub Copilot (ajbarea)", { ai_credits: win(pct, 12 * 86400) },
+    { harness: "copilot", written_at: S - ago, observed_at: S - ago });
+  const stale = chips([cop(18 * 86400)]).find((x) => x.harness === "copilot");
+  assert.equal(stale.value, "?");
+  assert.equal(stale.unknown, true);
+  assert.equal(stale.route, null);
+  assert.ok(stale.detail.includes("Room unknown: too old to say; fleet accounts reads it again"));
+  const fresh = chips([cop(600)]).find((x) => x.harness === "copilot");
+  assert.equal(fresh.value, "19%");
+  assert.equal(fresh.unknown, false);
+  // A spent pool stays out however old: it holds until its reset.
+  assert.equal(chips([cop(18 * 86400, 100)]).find((x) => x.harness === "copilot").value, "out");
+  // A Claude or agy chip as old keeps its number, dimmed.
+  const agy = chips([reading("agy", "Google AI Pro", { seven_day: win(40, 300_000) }, { harness: "agy", written_at: S - 86400, observed_at: S - 86400 })])[0];
+  assert.equal(agy.value, "40%");
+});
+
 test("the route mark lands on the chip toRows recommends, once", () => {
   const c = chips(LIVE);
   const marked = c.filter((x) => x.route);

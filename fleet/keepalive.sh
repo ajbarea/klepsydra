@@ -250,9 +250,11 @@ accounts() {
 # (lib.sh's id_has_room: its five-hour window under FLEET_ROOM_PCT used, more of
 # its week left than FLEET_WEEK_RESERVE_PCT; every other window under
 # FLEET_ROOM_PCT used), RESET when the windows that stop it reset ("-": unknown).
-# An engine with two records (Copilot's reading and GitHub's count) has room when
-# either says so. Sources with no known room (the API credit, Copilot's credits
-# with no allowance set) are left out.
+# Two records with one name (two folders of one account) have room when either
+# says so. Copilot's room is its copilot record's alone (fleet accounts: a
+# refusal, its allowance or GitHub's quota API), never a reading's (#849), and is
+# no room when spent or unknown: a lane nobody can read is no lane to route work
+# to. The API credit, whose room is never known, is left out.
 # shellcheck disable=SC2016 # jq's own $vars
 ENGINES_JQ='
 def name: if .source == "claude" then .label
@@ -267,12 +269,13 @@ def latest(rs): if rs == [] then null elif any(rs[]; . == null) then null else (
     {name: name, room: (.five_hour_room > $thr and .weekly_room > $wk),
      reset: latest([(if .five_hour_room <= $thr then .five_hour_resets_at else empty end),
                     (if .weekly_room <= $wk then .weekly_resets_at else empty end)])}
-  elif .source == "reading" and (.windows | type) == "object" and (.windows | length) > 0 then
+  elif .source == "reading" and name != "Copilot" and (.windows | type) == "object" and (.windows | length) > 0 then
     (.resets_at // {}) as $at
     | {name: name, room: all(.windows[]; . > $thr),
        reset: latest([.windows | to_entries[] | select(.value <= $thr) | $at[.key]])}
-  elif .source == "copilot" and (.room_pct | type) == "number" then
-    {name: name, room: (.room_pct > 0), reset: (.resets_at | fromdateiso8601? // null)}
+  elif .source == "copilot" then
+    {name: name, room: ((.room_pct | type) == "number" and .room_pct > 0),
+     reset: (if (.room_pct | type) == "number" then (.resets_at | fromdateiso8601? // null) else null end)}
   else empty end]
 | group_by(.name) | map({name: .[0].name,
     room: (if any(.[]; .room == true) then true elif any(.[]; .room == null) then null else false end),

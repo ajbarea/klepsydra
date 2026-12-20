@@ -7,6 +7,13 @@
         "bash": "test -f ~/.claude/klepsydra-pr-gate.sh || exit 0; bash ~/.claude/klepsydra-pr-gate.sh copilot",
         "timeoutSec": 15
       }
+    ],
+    "errorOccurred": [
+      {
+        "type": "command",
+        "bash": "test -f ~/.claude/klepsydra-copilot-error.sh || exit 0; bash ~/.claude/klepsydra-copilot-error.sh",
+        "timeoutSec": 5
+      }
     ]
   }
 }

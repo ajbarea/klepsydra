@@ -91,6 +91,7 @@ HOOK_COPIES=(
   "hooks/klepsydra-fleet.sh klepsydra-fleet.sh"
   "hooks/klepsydra-engine.sh klepsydra-engine.sh"
   "hooks/klepsydra-pr-gate.sh klepsydra-pr-gate.sh"
+  "hooks/klepsydra-copilot-error.sh klepsydra-copilot-error.sh"
   "hooks/klepsydra-launch.sh klepsydra-launch.sh"
   "hooks/klepsydra-agy.json klepsydra-agy.json"
   "hooks/klepsydra-agy-locked.json klepsydra-agy-locked.json"
@@ -1835,6 +1836,40 @@ limited_until() { # ID NOW
     echo "$w"; any=0
   done
   return "$any"
+}
+
+# A free engine's pool spent until its reset, as a refusal said (#849, #894):
+# one line "RESET MARKED_AT SOURCE" in SPENT_DIR/ENGINE. fleet delegate writes
+# it, and so does Copilot's errorOccurred hook (hooks/klepsydra-copilot-error.sh
+# writes the same line), for any Copilot run. It holds until RESET passes or a
+# run on that engine succeeds (spent_clear), whatever a quota reading says: the
+# refusal is the primary signal.
+SPENT_DIR=${FLEET_SPENT_DIR:-$FLEET_STATE/spent}
+# Copilot's whole reply once the month's AI credits are gone (live 12-15,
+# 12-17, 12-20: "You have exceeded your monthly quota (Request ID: ...)").
+COPILOT_SPENT_RE='exceeded your monthly quota'
+# The 1st of the month after NOW, 00:00 UTC: when Copilot's allowance resets
+# (docs.github.com/en/copilot/concepts/billing-and-usage/individuals/billing).
+month_reset() { date -u -d "$(date -u -d "@$1" +%Y-%m-01) +1 month" +%s; } # NOW
+spent_mark() { # ENGINE RESET SOURCE
+  [[ $1 =~ ^(agy|copilot)$ && $2 =~ ^[0-9]+$ && $3 =~ ^[a-z0-9_-]{1,32}$ ]] || return 1
+  local f=$SPENT_DIR/$1
+  mkdir -p -- "$SPENT_DIR" && printf '%s %s %s\n' "$2" "${FLEET_NOW:-$(date +%s)}" "$3" >"$f.$$" && mv -f -- "$f.$$" "$f"
+}
+spent_clear() { [[ $1 =~ ^(agy|copilot)$ ]] && rm -f -- "${SPENT_DIR:?}/$1"; } # ENGINE
+# "RESET MARKED_AT SOURCE" while ENGINE is marked spent at NOW; fails otherwise.
+spent_until() { # ENGINE NOW
+  local reset at src
+  [[ $1 =~ ^(agy|copilot)$ && -e $SPENT_DIR/$1 ]] || return 1
+  { read -r reset at src <"$SPENT_DIR/$1"; } 2>/dev/null || return 1
+  [[ $reset =~ ^[0-9]+$ && $at =~ ^[0-9]+$ ]] && (( reset > $2 )) || return 1
+  echo "$reset $at ${src:-unknown}"
+}
+# Whether a Copilot run's TEXT is the monthly-quota refusal: if so, Copilot is
+# marked spent until the 1st (SOURCE names who saw it).
+copilot_refused() { # TEXT SOURCE
+  grep -Eqi -- "$COPILOT_SPENT_RE" <<<"$1" || return 1
+  spent_mark copilot "$(month_reset "${FLEET_NOW:-$(date +%s)}")" "$2"
 }
 
 # Account ID's name as its readings give it (the gauge's), else its id.
