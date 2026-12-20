@@ -368,6 +368,18 @@ fn jobs_view<'a>(
     out.into_iter().skip(skip).map(|(_, v)| v).collect()
 }
 
+/// A job's cost at its end, and whether it is only a floor: exact only when
+/// the end line gives a cost, does not call it partial, and it is at least
+/// what every spend line before it said (`spent`, their most). Otherwise the
+/// most known stands as a floor (`$x+`), which the telemetry ledger may raise.
+fn end_cost(spent: Option<u64>, end: Option<u64>, partial: bool) -> (Option<u64>, bool) {
+    match (spent, end) {
+        (Some(s), Some(e)) => (Some(s.max(e)), partial || s > e),
+        (None, Some(e)) => (Some(e), partial),
+        (s, None) => (s, true),
+    }
+}
+
 /// Whether the telemetry ledger may raise a job's spend: while it runs, and
 /// after an end whose cost is unknown or only a floor (a timeout, a stop, a
 /// crash before a result), so the figure the wall showed never drops.
@@ -411,6 +423,21 @@ pub fn live_spend(
             (sid, m)
         })
         .collect()
+}
+
+/// The live spend of the view's jobs the ledger may raise (`spend_sessions`),
+/// from a ledger whose day `covers` a start and gives a session's `cost`:
+/// a job that started on an earlier day has part of its cost in another
+/// file, so only the most seen before stands for it (`live_spend`).
+pub fn ledger_spend(
+    view: &Value,
+    seen: &[(String, Option<u64>)],
+    covers: impl Fn(i64) -> bool,
+    cost: impl Fn(&str) -> Option<u64>,
+) -> Vec<(String, Option<u64>)> {
+    live_spend(spend_sessions(view), seen, |s, at| {
+        covers(at).then(|| cost(s)).flatten()
+    })
 }
 
 /// `v` with the spend of each job the ledger may raise (`ledger_may_raise`) raised to what `spent` reads
@@ -705,11 +732,7 @@ impl Follower {
                             }
                             j.end = Some(*t);
                             j.result = Some(result);
-                            j.partial = *partial;
-                            // The end's cost, or what a spend line knew when it has none.
-                            if m.is_some() {
-                                j.micros = *m;
-                            }
+                            (j.micros, j.partial) = end_cost(j.micros, *m, *partial);
                             open.remove(name.as_str());
                         }
                     }
@@ -1357,7 +1380,7 @@ mod tests {
         assert_eq!(
             v["headless"],
             json!([{"name": "long-1", "sid": "", "start": NOW - 3000, "end": NOW - 60, "state": "ended", "result": "timeout",
-                    "usd_micros": null, "usd_partial": false, "repo": null, "branch": null, "model": null}])
+                    "usd_micros": null, "usd_partial": true, "repo": null, "branch": null, "model": null}])
         );
     }
 
@@ -1479,10 +1502,85 @@ mod tests {
         assert_eq!(
             usd,
             vec![
-                (Some(3_200_000), Some(false)),
+                // No cost on its end: the ledger's reading is a floor too.
+                (Some(3_200_000), Some(true)),
                 (Some(3_200_000), Some(true)),
                 (Some(2_000_000), Some(false))
             ]
+        );
+    }
+
+    #[test]
+    fn a_jobs_cost_is_exact_only_when_its_end_says_so_and_no_spend_said_more() {
+        // (spend line before, end usd, end partial) -> (shown micros, a floor, the ledger may raise)
+        let cells: [(Option<f64>, Option<f64>, bool, Option<u64>, bool); 14] = [
+            (Some(1.25), None, false, Some(1_250_000), true),
+            (Some(1.25), None, true, Some(1_250_000), true),
+            (Some(1.25), Some(1.0), false, Some(1_250_000), true),
+            (Some(1.25), Some(1.0), true, Some(1_250_000), true),
+            (Some(1.25), Some(1.25), false, Some(1_250_000), false),
+            (Some(1.25), Some(1.25), true, Some(1_250_000), true),
+            (Some(1.25), Some(1.5), false, Some(1_500_000), false),
+            (Some(1.25), Some(1.5), true, Some(1_500_000), true),
+            (None, None, false, None, true),
+            (None, None, true, None, true),
+            (None, Some(1.0), false, Some(1_000_000), false),
+            (None, Some(1.0), true, Some(1_000_000), true),
+            (None, Some(0.0), false, Some(0), false),
+            (None, Some(0.0), true, Some(0), true),
+        ];
+        let (d, h) = folder();
+        let f = h.join("2026-12-01.jsonl");
+        let sid = |i: usize| format!("{i:08x}-2222-4333-8444-555555555555");
+        let num = |u: Option<f64>| u.map_or("null".to_string(), |u| u.to_string());
+        for (i, (spend, end, partial, ..)) in cells.iter().enumerate() {
+            let (n, t) = (format!("cell-{i}"), NOW - 5000 + 100 * i as i64);
+            append(&f, &job(t, &n, &sid(i), "\"e\":\"start\""));
+            if let Some(u) = spend {
+                append(
+                    &f,
+                    &job(t + 10, &n, &sid(i), &format!("\"e\":\"spend\",\"usd\":{u}")),
+                );
+            }
+            let e = format!("\"e\":\"end\",\"start\":{t},\"result\":\"stopped\",\"usd\":{},\"partial\":{partial}", num(*end));
+            append(&f, &job(t + 20, &n, &sid(i), &e));
+        }
+        let v = Follower::default().step(d.path(), NOW).unwrap();
+        let raise = spend_sessions(&v);
+        for (i, (.., micros, floor)) in cells.iter().enumerate() {
+            let j = v["headless"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|j| j["name"] == format!("cell-{i}"))
+                .unwrap();
+            let may = raise.iter().any(|(s, _)| *s == sid(i));
+            let want_raise = micros.is_none() || *floor;
+            assert_eq!(
+                (j["usd_micros"].as_u64(), j["usd_partial"].as_bool(), may),
+                (*micros, Some(*floor), want_raise),
+                "cell {i}: {:?}",
+                cells[i]
+            );
+        }
+    }
+
+    #[test]
+    fn the_ledger_raises_a_job_only_from_the_day_its_start_is_in() {
+        let (d, h) = folder();
+        append(
+            &h.join("2026-12-01.jsonl"),
+            &job(NOW - 900, "run-1", A, "\"e\":\"start\""),
+        );
+        let v = Follower::default().step(d.path(), NOW).unwrap();
+        let cost = |s: &str| (s == A).then_some(2_000_000);
+        let read = ledger_spend(&v, &[], |at| at == NOW - 900, cost);
+        assert_eq!(read, vec![(A.to_string(), Some(2_000_000))]);
+        // Past midnight the ledger's day no longer covers the start: the most seen stands.
+        assert_eq!(ledger_spend(&v, &read, |_| false, cost), read);
+        assert_eq!(
+            ledger_spend(&v, &[], |_| false, cost),
+            vec![(A.to_string(), None)]
         );
     }
 }

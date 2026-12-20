@@ -6,7 +6,7 @@
 // visible and motion is allowed; reduced motion gets one still frame.
 import { OVERLAYS } from "./dom.js";
 import { resting } from "./rest.js";
-import { fold, goneStill, jobSpend, needsYou, runsEdge, shipped, spanLabel, usdText as usd } from "./day.js";
+import { fold, goneStill, jobSpend, needsYou, runsEdge, shipped, spanLabel, spendTotal } from "./day.js";
 import { wheelIntent, zoomFactor } from "./gesture.js";
 import { holderAt, orchestratorDay } from "./orch.js";
 import { wheelPixels } from "../zoom.js";
@@ -296,11 +296,10 @@ function build(d) {
   for (const [, dd] of pts) { c += dd; maxN = Math.max(maxN, c); }
   const famCount = { api: 0, agy: 0, copilot: 0 };
   runs.forEach((r) => famCount[r.fam]++);
-  const spent = runs.map((r) => r.job?.usd).filter((u) => typeof u === "number");
   S.headless = {
     key: "h", kind: "headless", name: "Headless runs", runs, lanes, maxN, famCount,
     // Unread, the API jobs are unknown, never none (klepsydra#894).
-    jobsRead: d.jobsRead !== false, apiUsd: spent.length ? spent.reduce((x, y) => x + y, 0) : null,
+    jobsRead: d.jobsRead !== false, apiUsd: spendTotal(runs.map((r) => r.job)),
     accent: HEADLESS_ACC, ship: runs.flatMap((r) => r.ship).sort((a, b) => a.at - b.at),
   };
 
@@ -1628,7 +1627,7 @@ function fillDetail() {
   const liveT = Object.entries(tot).filter(([k]) => LIVE.has(k) || k === "done").reduce((a, [, v]) => a + v, 0) || 1;
   mid.append(el("h2", null, r.kind === "headless" ? `Headless runs, ${r.runs.length} today` : r.name));
   mid.append(el("div", "meta", r.kind === "headless"
-    ? `${apiCount(r)}${r.apiUsd !== null ? ` (${usd(r.apiUsd)})` : ""}, ${r.famCount.agy} agy runs, ${r.famCount.copilot} Copilot runs; up to ${r.maxN} at once`
+    ? `${apiCount(r)}${r.apiUsd !== null ? ` (${r.apiUsd})` : ""}, ${r.famCount.agy} agy runs, ${r.famCount.copilot} Copilot runs; up to ${r.maxN} at once`
     : [r.title, r.repo, r.branch, [r.engine, r.account].filter(Boolean).join(", ")].filter(Boolean).join("  /  ")));
   const bar = el("div", "spent");
   const keys = el("div", "keys");

@@ -68,6 +68,19 @@ export function jobSpend(job, live) {
 }
 
 /**
+ * The day's API jobs' spend in all, as text: `$x+` when any is still running,
+ * only a floor, or not priced yet; null when none has a cost. `jobs` holds
+ * each run's job, null for an agy or Copilot run.
+ */
+export function spendTotal(jobs) {
+  const api = jobs.filter(Boolean);
+  const priced = api.filter((j) => typeof j.usd === "number");
+  if (!priced.length) return null;
+  const floor = api.some((j) => typeof j.usd !== "number" || j.partial || j.state === "running");
+  return usdText(priced.reduce((x, j) => x + j.usd, 0)) + (floor ? "+" : "");
+}
+
+/**
  * The headless row's right edge while runs are live (#784): a lone run by its
  * name, with its spend so far when it is a job that has one; several by their
  * count, with the API jobs' spend so far. `live` is each live run's title and

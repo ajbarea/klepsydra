@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { at, fleetDay, fold, goneStill, merge, needsYou, paint, replayAt, jobSpend, runsEdge, shiftDay, shipped, spanLabel } from "./fleet/day.js";
+import { at, fleetDay, fold, goneStill, merge, needsYou, paint, replayAt, jobSpend, runsEdge, shiftDay, spendTotal, shipped, spanLabel } from "./fleet/day.js";
 
 const A = "11111111-2222-4333-8444-555555555555";
 const B = "22222222-3333-4444-8555-666666666666";
@@ -494,4 +494,14 @@ test("the headless row's right edge names a lone run and its spend, else the cou
   const fd = fleetDay({ v: 1, sessions: {}, headless: [{ ...job(null), name: "p", sid: "", start: NOW - 900, end: NOW - 60, state: "ended", result: "no result", usd_micros: 1_000_000, usd_partial: true }] }, [], [], NOW, TZ);
   assert.deepEqual([fd.agents[0].job.usd, fd.agents[0].job.partial], [1, true]);
   assert.deepEqual([jobSpend(fd.agents[0].job, false), jobSpend(job(6.2884), false), jobSpend(job(0.41), true), jobSpend(job(null), true), jobSpend(null, false)], ["$1.00+", "$6.29", "$0.41 so far", null, null]);
+});
+
+test("the day's API spend in all is a floor while any job runs, is a floor or has no cost yet", () => {
+  const j = (usd, state = "ended", partial = false) => ({ name: "j", state, result: null, usd, partial, end: null });
+  assert.equal(spendTotal([]), null);
+  assert.equal(spendTotal([null, j(null)]), null);
+  assert.equal(spendTotal([j(6.2884), j(3.1997), null]), "$9.49");
+  assert.equal(spendTotal([j(6.2884), j(1.23, "running")]), "$7.52+");
+  assert.equal(spendTotal([j(6.2884), j(1, "ended", true)]), "$7.29+");
+  assert.equal(spendTotal([j(6.2884), j(null)]), "$6.29+");
 });

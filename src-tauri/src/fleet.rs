@@ -174,23 +174,20 @@ pub fn start_day(app: &AppHandle, dir: Option<PathBuf>) {
                 // A job's live spend (#784): its session's cost in the ledger,
                 // which its telemetry export reaches every minute, while it runs
                 // and after an end that left its cost unknown or a floor.
-                let sids = history::spend_sessions(b);
-                // Only a job that started in the ledger's day: one that crossed
-                // midnight has part of its cost in an earlier file.
-                // The most seen before stays: the figure never drops at midnight.
-                let spend = match (sids.is_empty(), app.try_state::<LedgerState>()) {
-                    (false, Some(l)) => {
+                let spend = match app.try_state::<LedgerState>() {
+                    Some(l) if !history::spend_sessions(b).is_empty() => {
                         let led = klepsydra_fleet::ledger::lock(&l.0);
-                        history::live_spend(sids, &seen, |s, at| {
-                            led.covers(at)
-                                .then(|| {
-                                    led.day()
-                                        .sessions
-                                        .get(s)
-                                        .map(|t| t.cost_usd_estimate_micros)
-                                })
-                                .flatten()
-                        })
+                        history::ledger_spend(
+                            b,
+                            &seen,
+                            |at| led.covers(at),
+                            |s| {
+                                led.day()
+                                    .sessions
+                                    .get(s)
+                                    .map(|t| t.cost_usd_estimate_micros)
+                            },
+                        )
                     }
                     _ => Vec::new(),
                 };
