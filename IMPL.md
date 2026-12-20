@@ -5,12 +5,14 @@
   day-log line; only its heavy-lock runs carried its sid. Fix: headless.sh gives each job a
   `--session-id` up front and writes `headless` start / spend / end lines (`day_line`, one block
   in lib.sh and heavy.sh); history.rs builds `headless` (running / ended / unknown past its limit);
-  fleet.rs raises a running job's spend from the telemetry ledger; day.js makes each a run (one
-  lane per session when hooks exist); clock.js labels end + spend, "API jobs unknown" if unread.
-- Checked: headless 204, history 14 (12-20 ledger fixture), day 26, crate 506, heavy 118; 18/18
-  guards fail their tests when reverted. Live (pre-merge, branch code, real data): live-784a ran,
-  view read running, then ended success $0.0033. Jobs before this change wrote no lines.
-- Next: review to clean, make pre-push, PR, merge, build-windows + install, live shots 1920/960.
+  fleet.rs raises a running job's spend from the telemetry ledger (`covers` + `live_spend`, never
+  drops at midnight); day.js makes each a run; clock.js labels end + spend, the right edge names a
+  lone running job, "API jobs unknown" if unread. Demo day carries jobs (day_demo.py).
+- Checked: headless 205, history 14, crate 507, day 26, browser water_clock_fits 21, heavy 118;
+  every new guard fails its test when reverted. Live pre-merge: live-784a running, then ended
+  success $0.0033 through branch code on real data. Jobs before this change wrote no lines.
+- Review: r1 (/code-review medium + Opus reader) fixed in 2d1ef483; #920 deferred (dead runner).
+- Next: r2 result, make pre-push, PR, merge, build-windows + install, live shots 1920/960.
 
 ## Branch fix/copilot-quota-849 (#849): a spent or unread Copilot quota is no room
 - lib.sh spent_mark/spent_until/copilot_refused: "RESET MARKED_AT SOURCE" in $FLEET_STATE/spent/copilot,
