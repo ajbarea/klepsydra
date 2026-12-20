@@ -245,7 +245,254 @@ def checks(run, browser, port, needs, shots):
                 flow_e_wrap(run, browser, port, needs, width, height)
             run.check(page.errors == [], f"{tag}: no page error", page.errors)
             page.close()
+    view_switch(run, browser, port, needs)
     return blocks
+
+
+SWITCH = """() => {
+  const seg = (id) => document.getElementById(id);
+  const tip = (id) => getComputedStyle(seg(id).querySelector('.vs-tip')).visibility;
+  return {
+    view: document.body.dataset.view,
+    agents: seg('agents-pill').getAttribute('aria-pressed'), day: seg('day-pill').getAttribute('aria-pressed'),
+    needsPressed: seg('needs-pill').getAttribute('aria-pressed'), needsExpanded: seg('needs-pill').getAttribute('aria-expanded'),
+    agentsTip: tip('agents-pill'), dayTip: tip('day-pill'),
+    agentsBg: getComputedStyle(seg('agents-pill')).backgroundColor, dayBg: getComputedStyle(seg('day-pill')).backgroundColor,
+    active: document.activeElement?.id ?? null,
+  };
+}"""
+
+
+def view_switch(run, browser, port, needs):
+    """#879: Agents and Today are one icon view switch; Needs you is its own toggle, at AJ's split width."""
+    for layout in ("E", "B"):
+        tag = f"view switch {layout} at 960"
+        page = open_wall(browser, port, layout, 960, 1080, needs)
+        group = page.get_by_role("group", name="View", exact=True)
+        names = group.get_by_role("button").evaluate_all("(bs) => bs.map((b) => b.id)")
+        run.check(names == ["agents-pill", "day-pill"], f"{tag}: one group named View holds the two segments, Needs you outside it", names)
+        named = [group.get_by_role("button", name=n, exact=True, pressed=p).count() for n, p in (("Agents", True), ("Today", False))]
+        run.check(named == [1, 1], f"{tag}: a screen reader hears Agents (pressed) and Today (not pressed)", named)
+        text = page.evaluate("[document.getElementById('agents-pill').textContent, document.querySelectorAll('#agents-pill .rp-count').length]")
+        run.check(not any(ch.isdigit() for ch in text[0]) and text[1] == 0, f"{tag}: Agents carries no working count (the tally says it)", text)
+        seg = page.evaluate("[...document.querySelectorAll('.vs-seg')].map((b) => { const r = b.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height), b.querySelector('svg') ? 1 : 0]; })")
+        run.check(len(seg) == 2 and seg[0] == seg[1] and seg[0][2] == 1 and seg[0][1] >= 24, f"{tag}: two icon segments side by side on one track, each a 24 px target or more", seg)
+        page.click("#day-pill")
+        page.mouse.move(900, 1000)
+        s = page.evaluate(SWITCH)
+        run.check(s["view"] == "day" and s["day"] == "true" and s["agents"] == "false", f"{tag}: a click on Today shows Today", s)
+        run.check(s["dayBg"] != s["agentsBg"], f"{tag}: the shown view's segment is filled", [s["dayBg"], s["agentsBg"]])
+        page.click("#day-pill")
+        page.mouse.move(900, 1000)
+        s = page.evaluate(SWITCH)
+        run.check(s["view"] == "day" and s["day"] == "true", f"{tag}: a click on the shown segment keeps it", s["view"])
+        filled = s["dayBg"]
+        page.hover("#day-pill")
+        page.wait_for_timeout(50)
+        s = page.evaluate(SWITCH)
+        run.check(s["dayBg"] == filled, f"{tag}: the shown segment stays filled under the pointer", [s["dayBg"], filled])
+        page.click("#agents-pill")
+        s = page.evaluate(SWITCH)
+        run.check(s["view"] == "agents" and s["agents"] == "true" and s["day"] == "false", f"{tag}: a click on Agents shows the agents", s)
+        page.mouse.move(900, 1000)
+        page.keyboard.press("t")
+        s = page.evaluate(SWITCH)
+        run.check(s["view"] == "day" and s["day"] == "true", f"{tag}: T shows Today", s["view"])
+        page.keyboard.press("t")
+        s = page.evaluate(SWITCH)
+        run.check(s["view"] == "agents" and s["agents"] == "true", f"{tag}: T again goes back to the agents (A pans Today's clock)", s["view"])
+        page.keyboard.press("n")
+        page.keyboard.press("a")
+        page.wait_for_timeout(150)
+        s = page.evaluate(SWITCH)
+        run.check(s["view"] == "agents" and s["agents"] == "true", f"{tag}: A from Needs you shows the agents", s["view"])
+        # Needs you: a drawer over the agents in Amber Door, a room of its own in Two rooms; a toggle in both.
+        page.click("#needs-pill")
+        page.wait_for_timeout(150)
+        s = page.evaluate(SWITCH)
+        if layout == "E":
+            run.check(s["view"] == "needs" and s["needsExpanded"] == "true" and s["needsPressed"] is None, f"{tag}: Needs you opens its drawer, announced expanded and never pressed too", s)
+            run.check(s["agents"] == "true" and s["day"] == "false", f"{tag}: the agents stay the shown view under the drawer", s)
+        else:
+            run.check(s["view"] == "needs" and s["needsPressed"] == "true" and s["needsExpanded"] is None, f"{tag}: Needs you opens its room, announced pressed", s)
+            run.check(s["agents"] == "false" and s["day"] == "false", f"{tag}: neither view is shown while the room covers the wall", s)
+        page.click("#needs-pill")
+        page.wait_for_timeout(150)
+        s = page.evaluate(SWITCH)
+        shut = s["needsExpanded"] == "false" if layout == "E" else s["needsPressed"] == "false"
+        run.check(s["view"] == "agents" and shut and s["agents"] == "true", f"{tag}: a second click on Needs you shuts it", s)
+        # The tooltip names the segment on hover and on keyboard focus; Escape hides it (WCAG 1.4.13).
+        away = lambda: page.mouse.move(900, 1000)  # noqa: E731
+        page.hover("#day-pill")
+        page.wait_for_timeout(100)
+        early = page.evaluate(SWITCH)["dayTip"]
+        run.check(early == "hidden", f"{tag}: a pointer passing over names nothing yet", early)
+        away()
+        page.wait_for_timeout(600)
+        late = page.evaluate(SWITCH)["dayTip"]
+        run.check(late == "hidden", f"{tag}: a pointer that passed over names nothing later", late)
+        page.hover("#day-pill")
+        page.wait_for_timeout(700)
+        # The pointer can move onto the tip and it stays (WCAG 1.4.13, hoverable); leaving hides it at once.
+        tip = page.evaluate("(() => { const r = document.querySelector('#day-pill .vs-tip').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+        page.mouse.move(tip[0], tip[1], steps=12)
+        on_tip = page.evaluate(SWITCH)["dayTip"]
+        away()
+        gone = page.evaluate(SWITCH)["dayTip"]
+        run.check(on_tip == "visible" and gone == "hidden", f"{tag}: the pointer rests on the tip, and leaving hides it", [on_tip, gone])
+        page.hover("#day-pill")
+        page.wait_for_timeout(700)
+        shown = page.evaluate(SWITCH)["dayTip"]
+        page.keyboard.press("Escape")
+        s = page.evaluate(SWITCH)
+        run.check(shown == "visible" and s["dayTip"] == "hidden" and s["view"] == "agents", f"{tag}: hover names Today, Escape hides it", [shown, s["dayTip"], s["view"]])
+        # Escape spent on a showing tip is not also the back key: Today stays.
+        away()
+        page.click("#day-pill")
+        away()
+        page.hover("#agents-pill")
+        page.wait_for_timeout(700)
+        shown = page.evaluate(SWITCH)["agentsTip"]
+        page.keyboard.press("Escape")
+        s = page.evaluate(SWITCH)
+        run.check(shown == "visible" and s["agentsTip"] == "hidden" and s["view"] == "day", f"{tag}: Escape over a shown tip hides it and stays on Today", [shown, s["agentsTip"], s["view"]])
+        # A click on the tip itself picks nothing.
+        away()
+        page.hover("#agents-pill")
+        page.wait_for_timeout(700)
+        box = page.evaluate("(() => { const r = document.querySelector('#agents-pill .vs-tip').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, r.width]; })()")
+        page.mouse.move(box[0], box[1])
+        page.mouse.down()
+        page.mouse.up()
+        s = page.evaluate(SWITCH)
+        run.check(box[2] > 0 and s["view"] == "day", f"{tag}: a click on a tip picks nothing", [box, s["view"]])
+        # A click inside the wait names nothing afterwards.
+        away()
+        page.hover("#day-pill")
+        page.mouse.down()
+        page.mouse.up()
+        page.wait_for_timeout(700)
+        s = page.evaluate(SWITCH)
+        run.check(s["view"] == "day" and s["dayTip"] == "hidden", f"{tag}: a click before the wait ends names nothing", [s["view"], s["dayTip"]])
+        # A press on a named segment hides its name: the click picks.
+        away()
+        page.hover("#agents-pill")
+        page.wait_for_timeout(700)
+        shown = page.evaluate(SWITCH)["agentsTip"]
+        page.mouse.down()
+        s = page.evaluate(SWITCH)
+        page.mouse.up()
+        run.check(shown == "visible" and s["agentsTip"] == "hidden", f"{tag}: a press hides the name", [shown, s["agentsTip"]])
+        # After a click, focus stays on the segment: the wall's Escape or any key neither pins a tip nor turns hover tips off.
+        away()
+        page.click("#agents-pill")
+        away()
+        page.click("#day-pill")
+        away()
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(700)
+        s = page.evaluate(SWITCH)
+        run.check(s["view"] == "agents" and s["active"] == "day-pill" and s["dayTip"] == "hidden" and s["agentsTip"] == "hidden", f"{tag}: Escape after a click goes back and pins no tip", s)
+        page.hover("#day-pill")
+        page.wait_for_timeout(700)
+        s = page.evaluate(SWITCH)
+        run.check(s["dayTip"] == "visible", f"{tag}: after a click and Escape, hover still names Today", s["dayTip"])
+        away()
+        page.click("#day-pill")
+        away()
+        page.keyboard.press("t")
+        page.wait_for_timeout(700)
+        s = page.evaluate(SWITCH)
+        run.check(s["view"] == "agents" and s["dayTip"] == "hidden" and s["agentsTip"] == "hidden", f"{tag}: a key after a click pins no tip", s)
+        # The window losing focus and getting it back, after a click and a key, pins nothing (review r3).
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("Emulation.setFocusEmulationEnabled", {"enabled": False})
+        win = cdp.send("Browser.getWindowForTarget")["windowId"]
+        away()
+        page.click("#day-pill")
+        away()
+        page.keyboard.press("Escape")
+        cdp.send("Browser.setWindowBounds", {"windowId": win, "bounds": {"windowState": "minimized"}})
+        page.wait_for_timeout(150)
+        cdp.send("Browser.setWindowBounds", {"windowId": win, "bounds": {"windowState": "normal"}})
+        page.wait_for_timeout(700)
+        s = page.evaluate(SWITCH)
+        cdp.send("Emulation.setFocusEmulationEnabled", {"enabled": True})
+        cdp.detach()
+        run.check(s["active"] == "day-pill" and s["dayTip"] == "hidden" and s["agentsTip"] == "hidden", f"{tag}: a click, Escape and the window coming back pin no tip", s)
+        # An Escape pressed away from the switch (the wall's back key) leaves its tooltips alone.
+        page.focus("#needs-pill")
+        page.keyboard.press("t")
+        page.keyboard.press("Escape")
+        page.hover("#day-pill")
+        page.wait_for_timeout(700)
+        s = page.evaluate(SWITCH)
+        run.check(s["view"] == "agents" and s["dayTip"] == "visible", f"{tag}: after Escape elsewhere, hover still names Today", [s["view"], s["dayTip"]])
+        # The keyboard: Tab names a segment at once, Escape hides it and keeps focus and view, the next Tab names the next.
+        away()
+        page.focus("#needs-pill")
+        page.keyboard.press("Tab")
+        s = page.evaluate(SWITCH)
+        run.check(s["active"] == "agents-pill" and s["agentsTip"] == "visible", f"{tag}: Tab reaches Agents from Needs you and its name shows", [s["active"], s["agentsTip"]])
+        page.keyboard.press("Escape")
+        s = page.evaluate(SWITCH)
+        run.check(s["active"] == "agents-pill" and s["agentsTip"] == "hidden" and s["view"] == "agents", f"{tag}: Escape hides a focused segment's name and keeps focus and view", [s["active"], s["agentsTip"], s["view"]])
+        page.keyboard.press("Tab")
+        s = page.evaluate(SWITCH)
+        run.check(s["active"] == "day-pill" and s["dayTip"] == "visible" and s["agentsTip"] == "hidden", f"{tag}: the next Tab names Today", [s["active"], s["dayTip"], s["agentsTip"]])
+        page.keyboard.press("Shift+Tab")
+        page.keyboard.press("Enter")
+        page.keyboard.press("Tab")
+        page.keyboard.press("Space")
+        s = page.evaluate(SWITCH)
+        run.check(s["active"] == "day-pill" and s["view"] == "day", f"{tag}: Tab and Space pick Today from the keyboard", [s["active"], s["view"]])
+        page.keyboard.press("Tab")
+        s = page.evaluate(SWITCH)
+        run.check(s["active"] not in ("agents-pill", "day-pill") and s["dayTip"] == s["agentsTip"] == "hidden", f"{tag}: Tab past the switch leaves no name behind", [s["active"], s["dayTip"], s["agentsTip"]])
+        if layout == "E":
+            # Compact cards change nothing in the header: the switch keeps its geometry and still swaps views.
+            page.evaluate("document.querySelector('.gear').open = true")
+            page.click("label:has(input[name=density][value=compact])")
+            page.evaluate("document.querySelector('.gear').open = false")
+            page.click("#agents-pill")
+            page.wait_for_timeout(150)
+            compact = page.evaluate("[document.getElementById('wall').dataset.density, [...document.querySelectorAll('.vs-seg')].map((b) => { const r = b.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height), b.querySelector('svg') ? 1 : 0]; })]")
+            page.click("#day-pill")
+            v = page.evaluate(SWITCH)["view"]
+            run.check(compact[0] == "compact" and compact[1] == seg and v == "day", f"{tag}: compact density keeps the switch as it was and working", [compact, seg, v])
+        run.check(page.errors == [], f"{tag}: no page error", page.errors)
+        page.close()
+    # A key that shuts Needs you from one of its rows puts focus on a control, never the page, in every layout:
+    # A on the Agents segment, N and T on Needs you.
+    for layout in ("B", "D", "E"):
+        page = open_wall(browser, port, layout, 960, 1080, needs)
+        for key, view, lands in (("n", "agents", "needs-pill"), ("t", "day", "needs-pill"), ("a", "agents", "agents-pill")):
+            page.focus("#needs-pill")
+            page.keyboard.press("n")
+            page.wait_for_timeout(150)
+            opened = page.evaluate("[document.body.dataset.view, document.querySelector('#needs-room').contains(document.activeElement)]")
+            page.keyboard.press(key)
+            page.wait_for_timeout(150)
+            s = page.evaluate(SWITCH)
+            run.check(opened == ["needs", True] and s["view"] == view and s["active"] == lands, f"view switch {layout} at 960: N, then {key.upper()} from a row, and focus lands on {lands}", [opened, s["view"], s["active"]])
+        page.close()
+    # A touch screen (the served wall on a tablet): a tap picks the view and leaves no tooltip or key chip.
+    ctx = browser.new_context(viewport={"width": 1024, "height": 768}, is_mobile=True, has_touch=True, color_scheme="dark", reduced_motion="reduce")
+    page = ctx.new_page()
+    page.goto(f"http://127.0.0.1:{port}/src/wall.html?demo=8")
+    page.wait_for_function("document.querySelectorAll('#wall > .card').length > 0")
+    page.evaluate("document.documentElement.classList.add('served')")
+    media = page.evaluate("[matchMedia('(hover: none)').matches, matchMedia('(pointer: coarse)').matches]")
+    page.tap("#day-pill")
+    page.wait_for_timeout(700)
+    s = page.evaluate(SWITCH)
+    kbd = page.evaluate("[...document.querySelectorAll('.vs-tip kbd')].map((k) => getComputedStyle(k).display)")
+    size = page.evaluate("[...document.querySelectorAll('.vs-seg')].map((b) => { const r = b.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; })")
+    run.check(media == [True, True], "view switch on touch: the context is a touch screen", media)
+    run.check(s["view"] == "day" and s["dayTip"] == "hidden", "view switch on touch: a tap shows Today and leaves no tooltip", [s["view"], s["dayTip"]])
+    run.check(kbd and all(d == "none" for d in kbd), "view switch on touch: no key chip where there is no keyboard", kbd)
+    run.check(all(w >= 44 and h >= 44 for w, h in size), "view switch on touch: each segment is 44 px both ways", size)
+    ctx.close()
 
 
 def flow_b(run, page, needs):

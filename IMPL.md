@@ -1,16 +1,38 @@
 # IMPL: klepsydra main
 
 ## Branch fix/copilot-quota-849 (#849): a spent or unread Copilot quota is no room
-- lib.sh spent_mark/spent_until/copilot_refused: "RESET MARKED_AT SOURCE" in $FLEET_STATE/spent/copilot;
-  written by delegate (print + interactive) and hooks/klepsydra-copilot-error.sh (Copilot errorOccurred,
-  model_call only, live payload in hooks/fixtures). auto skips a spent lane; a Copilot answer clears it.
+- lib.sh spent_mark/spent_until/copilot_refused: "RESET MARKED_AT SOURCE" in $FLEET_STATE/spent/copilot,
+  reset the 1st; written by delegate (a failed run's own line, print + interactive) and
+  hooks/klepsydra-copilot-error.sh (errorOccurred, model_call only, live payload in hooks/fixtures).
+  auto skips a spent lane; a delegate Copilot answer clears it and the refusal's gauge reading.
 - accounts.sh: room = refusal > FLEET_COPILOT_ALLOWANCE > gh api /copilot_internal/user (undocumented
-  fallback); writes accounts/copilot-primary/fleet-accounts.json for the strip; copilot-* readings no line.
-- keepalive: unknown Copilot room is no room; Copilot readings ignored. handoff names room_source.
-- gauge.js unknownRoom: a Copilot reading > 3 h is never the route; chips.js shows "?".
-- Mutants: 18 of 19 killed (equivalent survivor: the gauge write's room filter; jq fails on null anyway).
-- Next: elenchus review (high tier), make pre-push, PR, merge; then build-windows + install, look at the
-  strip, fleet install (copies the hook), fleet done.
+  fallback, each field optional, 0..100); writes accounts/copilot-primary/fleet-accounts.json.
+- keepalive: reads accounts every unpaused pass; unknown Copilot room is no room. newest_reading:
+  Claude readings only. handoff names room_source. gauge.js: a Copilot reading > 3 h shows "?".
+- Review: /code-review + Opus r1 (5 Should-fix fixed), r2 clean (3 Minor fixed), verify pass mergeable.
+  Mutants 27 of 28 killed (equivalent survivor: the gauge write's room filter).
+- Next: push, PR (bug, engine:opus), squash auto-merge; after merge fleet install (copies the hook),
+  build-windows + install, look at the strip, fleet done.
+
+## Branch feat/wall-879 (#879): Agents/Today an icon view switch; Needs you its own toggle
+- wall.html: Needs you pill, then `.view-switch` (role=group "View") of two `aria-pressed` icon
+  buttons, #agents-pill (users) and #day-pill (waves), glyphs from lucide-static@1.55.0 (README
+  Credits); no working count. Tooltip spans are visual only (aria-label names each segment).
+- rooms.js paintPills: Agents pressed while the wall shows (also under Amber Door's drawer); Needs
+  you aria-expanded in E (sidepanel), aria-pressed in B/D, never both; Needs you toggles in every
+  layout; a segment click selects. Agents now data-phone (served tablets show both segments).
+- rooms.js wireTips: the one tooltip state (hover after TIP_HOVER_MS; focus a Tab brought; hidden
+  on leave/blur/press; Escape spent only on a shown tip, through pageKey, the gate keyAction uses too).
+  When a key or click hides the room with focus inside, setView puts focus on the caller's target,
+  else Needs you, in B, D and E. Replaced CSS :hover/:focus-visible + tips-off (r1-r2) and :focus-visible judged
+  on focus (r3: a window minimize/restore re-pinned it).
+- Tests: rooms browser `view_switch` (82 checks: E and B at 960, compact, keyboard, touch tablet,
+  window cycle by CDP; N then N, T or A from a row in B, D, E), 27 browser mutants killed (scratch mutate879.py); node
+  src/fleet-viewtips.test.js (400 random sequences vs a reference model), 23 mutants killed
+  (scratch mutnode879.py); full rooms suite 242/242; wall cases 34/34; node 716/716. Shots: fleet-briefing shots/2026-12-20/klepsydra-879-*.
+- Review: /code-review r1 (3 fixed), Opus r2 (3 Should-fix: wireTips), r3 (2 Should-fix: Tab-arrived
+  focus, property test), r4 (1 Should-fix: shared pageKey gate + generator steps; 4 Minor fixed).
+  r5 clean (1 Minor: T from a row in B/D dropped focus, fixed); verify pass mergeable (A-row check added). Next: make pre-push, push, PR, build + install, live check. Follow-up: #914.
 
 ## Branch ci/split-test-job-910 (#910): the 28-minute suites job as three parallel jobs
 - ci.yml: `test` (hooks, lints, keepalive, the small suites; 534 s on main's run 50499464138,
