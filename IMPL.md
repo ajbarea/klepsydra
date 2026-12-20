@@ -8,11 +8,12 @@
   fleet.rs raises a running job's spend from the telemetry ledger (`covers` + `live_spend`, never
   drops at midnight); day.js makes each a run; clock.js labels end + spend, the right edge names a
   lone running job, "API jobs unknown" if unread. Demo day carries jobs (day_demo.py).
-- Checked: headless 205, history 14, crate 507, day 26, browser water_clock_fits 21, heavy 118;
+- Checked: headless 206, history 16, crate 509, day 27, browser water_clock_fits 21, heavy 118;
   every new guard fails its test when reverted. Live pre-merge: live-784a running, then ended
   success $0.0033 through branch code on real data. Jobs before this change wrote no lines.
-- Review: r1 (/code-review medium + Opus reader) fixed in 2d1ef483; #920 deferred (dead runner).
-- Next: r2 result, make pre-push, PR, merge, build-windows + install, live shots 1920/960.
+- Review: r1 fixed in 2d1ef483; r2 (4 Should-fix: reused name of a dead job, spend drop on a
+  null/partial end, shellcheck, lone-run edge untested) fixed in 21e84fb1; #920 deferred.
+- Next: r3 result, make pre-push, PR, merge, build-windows + install, live shots 1920/960.
 
 ## Branch fix/copilot-quota-849 (#849): a spent or unread Copilot quota is no room
 - lib.sh spent_mark/spent_until/copilot_refused: "RESET MARKED_AT SOURCE" in $FLEET_STATE/spent/copilot,
