@@ -1517,7 +1517,9 @@ mod tests {
     #[test]
     fn a_jobs_cost_is_exact_only_when_its_end_says_so_and_no_spend_said_more() {
         // (spend line before, end usd, end partial) -> (shown micros, a floor, the ledger may raise)
-        let cells: [(Option<f64>, Option<f64>, bool, Option<u64>, bool); 14] = [
+        // (spend line before, end usd, end partial, shown micros, a floor)
+        type Cell = (Option<f64>, Option<f64>, bool, Option<u64>, bool);
+        let cells: [Cell; 14] = [
             (Some(1.25), None, false, Some(1_250_000), true),
             (Some(1.25), None, true, Some(1_250_000), true),
             (Some(1.25), Some(1.0), false, Some(1_250_000), true),
