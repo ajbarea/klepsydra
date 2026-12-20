@@ -1,11 +1,26 @@
 # IMPL: klepsydra main
 
+## Branch fix/copilot-quota-849 (#849): a spent or unread Copilot quota is no room
+- lib.sh spent_mark/spent_until/copilot_refused: "RESET MARKED_AT SOURCE" in $FLEET_STATE/spent/copilot,
+  reset the 1st; written by delegate (a failed run's own line, print + interactive) and
+  hooks/klepsydra-copilot-error.sh (errorOccurred, model_call only, live payload in hooks/fixtures).
+  auto skips a spent lane; a delegate Copilot answer clears it and the refusal's gauge reading.
+- accounts.sh: room = refusal > FLEET_COPILOT_ALLOWANCE > gh api /copilot_internal/user (undocumented
+  fallback, each field optional, 0..100); writes accounts/copilot-primary/fleet-accounts.json.
+- keepalive: reads accounts every unpaused pass; unknown Copilot room is no room. newest_reading:
+  Claude readings only. handoff names room_source. gauge.js: a Copilot reading > 3 h shows "?".
+- Review: /code-review + Opus r1 (5 Should-fix fixed), r2 clean (3 Minor fixed), verify pass mergeable.
+  Mutants 27 of 28 killed (equivalent survivor: the gauge write's room filter).
+- Next: push, PR (bug, engine:opus), squash auto-merge; after merge fleet install (copies the hook),
+  build-windows + install, look at the strip, fleet done.
+
 ## Landed 12-20: #879 the wall header's view switch (PR #915, 133e6a9)
 - Agents and Today are one `role=group` "View" of two aria-pressed icon buttons; Needs you its own
   toggle in every layout; no working count. Tooltips: rooms.js `wireTips` (hover after 400 ms,
   Tab-brought focus; Escape through `pageKey`, the rooms' key gate). Review r1-r5 + verify clean.
 - Installed 12-20 7:53 AM; live served wall at 960/1920 swaps views. AJ judges (needs-you line).
   Follow-up #914 (README images). Verify: `src/fleet-viewtips.test.js`, rooms `view_switch`.
+
 ## Branch ci/split-test-job-910 (#910): the 28-minute suites job as three parallel jobs
 - ci.yml: `test` (hooks, lints, keepalive, the small suites; 534 s on main's run 50499464138,
   timeout 18), `lanes` (launcher, delegate, cap, heavy lock, slice, headless, stub suites; 560 s,

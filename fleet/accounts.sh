@@ -52,48 +52,97 @@ first_err() { head -n 1 | sed -E 's/(sk-ant-|gh[opsu]_|github_pat_)[A-Za-z0-9_-]
 # grossQuantity used, discountQuantity inside the plan, netAmount billed in USD.
 # /premium_request/usage answers an empty list for ajbarea from June 2026 on
 # (live, 11-30; March had requests), so it is read only when the credits are
-# empty, for a plan still on requests. Neither reports the
-# plan's size, so the allowance is FLEET_COPILOT_ALLOWANCE (credits a month)
-# when set, else unknown. Allowances reset on the 1st, 00:00 UTC
-# (docs.github.com/en/copilot/reference/copilot-billing/request-based-billing-legacy/monitor-premium-requests).
+# empty, for a plan still on requests. Neither reports the plan's size.
+# Allowances reset on the 1st, 00:00 UTC
+# (docs.github.com/en/copilot/concepts/billing-and-usage/individuals/billing).
+# research(2026-12, #849, #894): the room, from the first of these that holds:
+# 1. a refusal: a Copilot run refused with "exceeded your monthly quota" marked
+#    it spent until the 1st (lib.sh spent_until): no room, whatever a reading says;
+# 2. FLEET_COPILOT_ALLOWANCE (credits a month) less the billing API's credits used;
+# 3. GET /copilot_internal/user's quota_snapshots.premium_interactions
+#    (percent_remaining, entitlement, credits_used, quota_reset_date_utc): an
+#    undocumented internal API, read only as this fallback. It answers without
+#    spending a credit (live 12-20: 0% of 200, reset 2027-01-01). The documented
+#    source with those fields, the Copilot SDK's account.getQuota
+#    (docs.github.com/en/copilot/how-tos/copilot-sdk/features/usage-and-billing),
+#    needs a Copilot CLI runtime started for each read, so it is not used.
+# None of them: the room is unknown, and keepalive reads unknown as no room.
 copilot() {
-  local user out why y=${month%-*} m=$((10#${month#*-})) kind=ai_credit
+  local user out why="" y=${month%-*} m=$((10#${month#*-})) kind=ai_credit usage=null internal=null spent="" ip
   local allow=${FLEET_COPILOT_ALLOWANCE:-}
+  local half=$(( (secs - 3) / 2 > 0 ? (secs - 3) / 2 : 1 ))
   command -v "$GH" >/dev/null 2>&1 || { unknown copilot "gh not found"; return; }
   user=${FLEET_GITHUB_USER:-$(timeout 2 "$GH" config get -h github.com user 2>/dev/null)}
   [[ $user =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}$ ]] || { unknown copilot "no GitHub user: gh auth login"; return; }
   [[ $allow =~ ^[1-9][0-9]{0,6}$ ]] || allow=null
+  # The fallback reads beside the billing API, in the same budget.
+  timeout "$half" "$GH" api /copilot_internal/user >"$tmp/copilot-internal.json" 2>/dev/null &
+  ip=$!
   # One month's usage of KIND into out, else the reason into why.
   gh_usage() { # KIND
     local rc=0 err
-    out=$(timeout "$(( (secs - 3) / 2 > 0 ? (secs - 3) / 2 : 1 ))" "$GH" api "/users/$user/settings/billing/$1/usage?year=$y&month=$m" 2>"$tmp/copilot.err") || rc=$?
+    out=$(timeout "$half" "$GH" api "/users/$user/settings/billing/$1/usage?year=$y&month=$m" 2>"$tmp/copilot.err") || rc=$?
     if (( rc == 124 )); then why="no answer from GitHub in time"; return 1; fi
     if (( rc )); then err=$(first_err <"$tmp/copilot.err"); why="GitHub's $1 usage API answered: ${err:-exit $rc}"; return 1; fi
     jq -e '.usageItems | type == "array"' <<<"$out" >/dev/null 2>&1 || { why="GitHub's $1 usage API answered no usageItems"; return 1; }
   }
-  gh_usage ai_credit || { unknown copilot "$why"; return; }
-  # No credits this month: a plan still on requests shows them; any miss there
-  # keeps the credits' answer, zero.
-  if [[ $(jq '.usageItems | length' <<<"$out") == 0 ]]; then
-    local credits=$out
-    if gh_usage premium_request && [[ $(jq '.usageItems | length' <<<"$out") != 0 ]]; then kind=premium_request
-    else out=$credits; fi
+  if gh_usage ai_credit; then
+    # No credits this month: a plan still on requests shows them; any miss there
+    # keeps the credits' answer, zero.
+    if [[ $(jq '.usageItems | length' <<<"$out") == 0 ]]; then
+      local credits=$out
+      if gh_usage premium_request && [[ $(jq '.usageItems | length' <<<"$out") != 0 ]]; then kind=premium_request
+      else out=$credits; fi
+    fi
+    usage=$(jq -c 'def r2: . * 100 | round / 100;
+      {used: (.usageItems | map(.grossQuantity // 0) | add // 0 | r2),
+       in_plan: (.usageItems | map(.discountQuantity // 0) | add // 0 | r2),
+       billed_usd: (.usageItems | map(.netAmount // 0) | add // 0 | r2)}' <<<"$out")
   fi
+  wait "$ip" 2>/dev/null
+  # The fallback cut to what it says of the month's credits; a time is epoch seconds.
+  # Each field is its own or null: one missing field never drops the rest. A
+  # time is "2027-01-01", "...T00:00:00.000Z" or, live once, "...T23:06:45.458-08:00".
+  internal=$(jq -c 'def t: strings
+      | (capture("^(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})$") | .d + "T00:00:00Z" | fromdateiso8601)
+        // (capture("^(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\\.[0-9]+)?(?<z>Z|(?<s>[+-])(?<h>[0-9]{2}):(?<m>[0-9]{2}))$")
+            | (.d + "Z" | fromdateiso8601)
+              - (if .z == "Z" then 0 else ((.h | tonumber) * 3600 + (.m | tonumber) * 60) * (if .s == "+" then 1 else -1 end) end));
+    .quota_snapshots.premium_interactions as $q | select($q | type == "object")
+    | {pct: (($q.percent_remaining | numbers | [0, ([100, .] | min)] | max) // null), unlimited: ($q.unlimited == true),
+       entitlement: (($q.entitlement | numbers | select(. > 0)) // null), used: (($q.credits_used | numbers) // null),
+       reset: (((.quota_reset_date_utc // .quota_reset_date) | t) // null), at: (($q.timestamp_utc | t) // null)}
+    | select(.pct != null or .unlimited)' "$tmp/copilot-internal.json" 2>/dev/null | head -n 1)
+  [[ -n $internal ]] || internal=null
+  spent=$(spent_until copilot "$now") || spent=""
+  # Nothing read and no refusal on record: unknown, with the billing API's reason.
+  if [[ $usage == null && $internal == null && -z $spent ]]; then unknown copilot "$why"; return; fi
   # The allowance counts AI credits: premium requests get no room from it.
-  jq -c --arg user "$user" --arg month "$month" --arg reset "$reset" --arg kind "$kind" --argjson allow "$allow" '
-    def r2: . * 100 | round / 100;
+  jq -cn --arg user "$user" --arg month "$month" --arg reset "$reset" --arg kind "$kind" --argjson allow "$allow" \
+    --argjson usage "$usage" --argjson q "$internal" --arg spent "$spent" --arg why "$why" --argjson now "$now" '
+    def iso: todate;
     (if $kind == "ai_credit" then $allow else null end) as $allow
-    | (.usageItems | map(.grossQuantity // 0) | add // 0 | r2) as $used
+    | ($spent | split(" ")) as $sp
     | {source: "copilot", user: $user, month: $month,
        unit: (if $kind == "ai_credit" then "AI credits" else "premium requests" end),
-       used: $used,
-       in_plan: (.usageItems | map(.discountQuantity // 0) | add // 0 | r2),
-       billed_usd: (.usageItems | map(.netAmount // 0) | add // 0 | r2),
-       allowance: $allow,
-       room_pct: (if $allow == null then null else ([0, 100 - ($used * 100 / $allow)] | max | floor) end),
-       resets_at: $reset}
-    + (if $kind != "ai_credit" then {unknown_allowance: "FLEET_COPILOT_ALLOWANCE counts AI credits, not premium requests"}
-       elif $allow == null then {unknown_allowance: "GitHub reports use, not the plan'"'"'s size (set FLEET_COPILOT_ALLOWANCE)"} else {} end)' <<<"$out"
+       used: ($usage.used // $q.used), in_plan: $usage.in_plan, billed_usd: $usage.billed_usd}
+    + (if $usage == null then {usage_unknown: $why} else {} end)
+    + if $spent != "" then
+        {allowance: ($allow // $q.entitlement), room_pct: 0, room_source: "refusal", observed_at: $now,
+         spent: {since: ($sp[1] | tonumber), by: $sp[2]},
+         resets_at: ($sp[0] | tonumber | iso)}
+      elif $allow != null and $usage != null then
+        {allowance: $allow, room_pct: ([0, 100 - ($usage.used * 100 / $allow)] | max | floor), room_source: "allowance",
+         observed_at: $now, resets_at: $reset}
+      elif $q != null and $kind == "ai_credit" then
+        {allowance: $q.entitlement, room_pct: (if $q.unlimited then 100 else ([0, $q.pct] | max | floor) end),
+         room_source: "copilot_internal", observed_at: ($q.at // $now),
+         resets_at: (if ($q.reset // 0) > $now then $q.reset | iso else $reset end)}
+      else
+        {allowance: null, room_pct: null, room_source: null, resets_at: $reset,
+         unknown_allowance: (if $kind != "ai_credit" then "FLEET_COPILOT_ALLOWANCE counts AI credits, not premium requests"
+           else "GitHub reports use, not the plan'"'"'s size (set FLEET_COPILOT_ALLOWANCE)" end)}
+      end'
 }
 
 # The API credit of org FLEET_HEADLESS_PROFILE.
@@ -266,6 +315,8 @@ for acct_dir in "$KLEPSYDRA_DIR"/accounts/*; do
     if id=$(account_id_of "$dir") && [[ $id == "$acct" ]]; then skip=1; break; fi
   done
   (( skip )) && continue
+  # Copilot's reading is the one this command writes from its own line below.
+  [[ $acct == copilot-* ]] && continue
   f=$(reading_of "$acct") || continue
   jq -c --arg acct "$acct" --arg label "$(account_label "$acct")" --argjson now "$now" '
     def room(w): if w == null or (w.resets_at // 0) <= $now then 100 else 100 - (w.used_percentage // 0) end;
@@ -288,8 +339,15 @@ elif .source == "reading" then
   "  \(.account): \(.label), \(.windows | to_entries | map("\(.key) room \(.value)%") | join(", "))"
 elif .source == "copilot" and .unknown then "  copilot: unknown: \(.unknown)"
 elif .source == "copilot" then
-  "  copilot (\(.user)): \(.used) \(.unit) used in \(.month), \(.in_plan) inside the plan, \(.billed_usd | usd) billed; "
-  + (if .allowance == null then "allowance unknown: \(.unknown_allowance)" else "room \(.room_pct)% of \(.allowance)" end)
+  "  copilot (\(.user)): "
+  + (if .in_plan != null then "\(.used) \(.unit) used in \(.month), \(.in_plan) inside the plan, \(.billed_usd | usd) billed"
+     elif .used != null then "\(.used) \(.unit) used in \(.month) (billing unread: \(.usage_unknown))"
+     else "use unknown (\(.usage_unknown))" end) + "; "
+  + (if .room_source == "refusal" then
+       "spent: a run was refused with \"exceeded your monthly quota\" at \(.spent.since | todate | when) (\(.spent.by)), so no room until the reset"
+     elif .room_pct == null then "allowance unknown: \(.unknown_allowance)"
+     else "room \(.room_pct)%\(if .allowance != null then " of \(.allowance)" else "" end)"
+       + (if .room_source == "copilot_internal" then " (GitHub'"'"'s undocumented copilot_internal API, read \(.observed_at | todate | when))" else "" end) end)
   + "; resets \(.resets_at | when)"
 elif .source == "api" and .unknown then "  API credit: unknown: \(.unknown)"
 elif .source == "api" then
@@ -331,6 +389,17 @@ for s in copilot api review; do
   fi
   cat "$tmp/$s.json" >>"$tmp/net.jsonl"
 done
+# Copilot's room as a gauge reading in the app data dir (#849), the shape a
+# statusLine reading has: the strip's Copilot chip reads it there. Each run
+# (keepalive's pass, every 10 min) writes it afresh; an unknown room writes
+# nothing, so the last one ages and the strip shows it stale.
+COPILOT_READING=${FLEET_COPILOT_READING:-$KLEPSYDRA_DIR/accounts/copilot-primary/fleet-accounts.json}
+if [[ -d $KLEPSYDRA_DIR/accounts ]] && r=$(jq -ce 'select(.source == "copilot" and (.room_pct | type) == "number")
+    | {account: "copilot-primary", label: "GitHub Copilot (\(.user))", harness: "copilot", session: "fleet-accounts",
+       written_at: .observed_at, observed_at: .observed_at, source: .room_source, allowance,
+       windows: {ai_credits: {used_percentage: (100 - .room_pct), resets_at: (.resets_at | fromdateiso8601)}}}' "$tmp/copilot.json" 2>/dev/null); then
+  mkdir -p -- "${COPILOT_READING%/*}" && printf '%s\n' "$r" >"$COPILOT_READING.$$" && mv -f -- "$COPILOT_READING.$$" "$COPILOT_READING"
+fi
 if (( json )); then
   cat "$tmp/local.jsonl" "$tmp/net.jsonl" | jq -s .
 else

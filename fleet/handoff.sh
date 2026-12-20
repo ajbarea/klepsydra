@@ -182,7 +182,7 @@ capacity_json() {
       five_hour_resets_at: .resets_at.five_hour, weekly_resets_at: .resets_at.seven_day,
       note: ([(.windows // {}) | to_entries[] | select(.key != "five_hour" and .key != "seven_day") | "\(.key) room \(.value)% (a reading)"] | join(", "))}
     elif .source == "copilot" then {label: "GitHub Copilot use (\(.user // "?"))", five_hour_room: null, weekly_room: null,
-      note: ("\(.used // "?") \(.unit // "") used in \(.month // "this month")" + (if .room_pct != null then ", \(.room_pct)% room" else ", allowance unknown" end))}
+      note: ("\(.used // "?") \(.unit // "") used in \(.month // "this month")" + (if .room_pct != null then ", \(.room_pct)% room (\(.room_source // "?"))" else ", allowance unknown" end))}
     elif .source == "api" then {label: "API credit (\(.org // "?"))", five_hour_room: null, weekly_room: null,
       note: "unknown: the Console Billing page shows it"}
     else {label: (.label // .source // "?"), five_hour_room: null, weekly_room: null} end

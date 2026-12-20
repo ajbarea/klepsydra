@@ -56,7 +56,10 @@ M = [
     ("span: every span logged", "  if (( end - since > SPAN_S )); then", "  if true; then"),
     ("limited: a limited send counts as a nudge", "  limited)", "  limited-never)"),
     ("room: a window at the edge counts as room", "room: (.five_hour_room > $thr and", "room: (.five_hour_room >= $thr and"),
-    ("room: Copilot needs both records", "room: (if any(.[]; .room == true) then true", "room: (if all(.[]; .room == true) then true"),
+    ("room: one of two same-named records with room is no room", "room: (if any(.[]; .room == true) then true", "room: (if all(.[]; .room == true) then true"),
+    ("#849: an early exit reads no allowances", "the strip on an old one (#849). room_on reuses this read.\naccounts\n", "the strip on an old one (#849). room_on reuses this read.\n"),
+    ("#849: a Copilot reading still gives room", 'and name != "Copilot" and (.windows', "and (.windows"),
+    ("#849: an unknown Copilot room is room", '{name: name, room: ((.room_pct | type) == "number" and .room_pct > 0),', '{name: name, room: ((.room_pct | type) != "number" or .room_pct > 0),'),
     ("room: unread accounts read as spent", 'if [[ -z $ACC || -z $ENG ]]; then ROOM=unread; return; fi', ":"),
     ("work: labelled issues asked for always", "if (( q + r == 0 )); then", "if true; then"),
     ("#444: the nudge never waits for the tick lock", 'if ! tick_lock; then\n  save "miss: held while', 'if false; then\n  save "miss: held while'),
@@ -305,8 +308,7 @@ acc_room() {
     {source: "claude", dir: "/h/.claude", label: "RIT-CS-DQL", five_hour_room: 100, weekly_room: 0, five_hour_resets_at: null, weekly_resets_at: 1796234400},
     {source: "claude", dir: "/h/.claude-rit", label: "Personal", five_hour_room: 55, weekly_room: 62, five_hour_resets_at: 1796172000, weekly_resets_at: 1796666400},
     {source: "reading", account: "agy-primary", label: "Google AI Pro", windows: {five_hour: 99, seven_day: 73}, resets_at: {five_hour: 1796166040, seven_day: 1796718740}},
-    {source: "reading", account: "copilot-primary", label: "GitHub Copilot", windows: {ai_credits: 80}, resets_at: {ai_credits: 1798761600}},
-    {source: "copilot", user: "aj", room_pct: null, resets_at: "2027-01-01T00:00:00Z"},
+    {source: "copilot", user: "aj", room_pct: 80, room_source: "copilot_internal", resets_at: "2027-01-01T00:00:00Z"},
     {source: "api", org: "LDQIS", credit: {unknown: "no endpoint"}},
     {source: "review", count: $rv, cap: 10}]' >"$work/acc.json"
 }
@@ -316,7 +318,7 @@ acc_spent() {
     {source: "claude", label: "RIT-CS-DQL", five_hour_room: 100, weekly_room: 0, five_hour_resets_at: null, weekly_resets_at: ($t0 + 90000)},
     {source: "claude", label: "Personal", five_hour_room: 3, weekly_room: 40, five_hour_resets_at: ($t0 + 7200), weekly_resets_at: ($t0 + 500000)},
     {source: "reading", account: "agy-primary", label: "Google AI Pro", windows: {five_hour: 99, seven_day: 0}, resets_at: {five_hour: ($t0 + 100), seven_day: ($t0 + 300000)}},
-    {source: "reading", account: "copilot-primary", label: "GitHub Copilot", windows: {ai_credits: 0}, resets_at: {ai_credits: ($t0 + 2000000)}},
+    {source: "copilot", user: "aj", room_pct: 0, room_source: "refusal", resets_at: ($t0 + 2000000 | todate)},
     {source: "review", count: 3, cap: 10}]' >"$work/acc.json"
 }
 queue() { # N: N pending items under Next, one under Waiting (never counted)
@@ -864,7 +866,15 @@ check "no room anywhere: no nudge, and the log names each engine's reset" \
 check "quiet for an hour at most, though the earliest reset is two hours away: room can come back sooner" "$(state quiet_until)" "$((T0 + 3600))"
 rm -f "$work/acc.json"
 ka $((T0 + 3599)) >/dev/null
-check "quiet: a pass before then reads nothing and sends nothing" "$(sent) $(has "$(state last_result)" "quiet: all usage spent")" "0 yes"
+check "quiet: a pass before then sends nothing" "$(sent) $(has "$(state last_result)" "quiet: all usage spent")" "0 yes"
+# #849: the allowances are read on a pass that exits early, so fleet accounts
+# rewrites Copilot's gauge reading: a writer into a FIFO finishes only when read.
+mkfifo "$work/acc.fifo"
+# shellcheck disable=SC2016 # $1 is the inner shell's argument
+( timeout 20 bash -c 'printf "[]" >"$1"' _ "$work/acc.fifo"; echo $? >"$work/acc.fifo.rc" ) &
+w849=$!; FLEET_KEEPALIVE_ACCOUNTS="$work/acc.fifo" ka $((T0 + 3599)) >/dev/null; wait "$w849"
+check "#849: a quiet pass still reads the allowances (Copilot's reading stays fresh)" "$(cat "$work/acc.fifo.rc") $(has "$(state last_result)" "quiet: all usage spent")" "0 yes"
+rm -f "$work/acc.fifo" "$work/acc.fifo.rc"
 acc_spent; ka $((T0 + 3600)) >/dev/null
 check "read again after the hour, still spent: quiet until the reset, 'all usage spent' not logged twice" \
   "$(state quiet_until) $(jq -r 'select(.message == "all usage spent") | .ts' "$FLEET_LOG" | grep -c .)" "$((T0 + 7200)) 1"
@@ -891,8 +901,16 @@ check "one point under it has room" "$(room_case '[{"source":"claude","label":"P
 check "a week at the reserve has no room" "$(room_case '[{"source":"claude","label":"P","five_hour_room":80,"weekly_room":5}]')" "none"
 check "an agy reading needs room in every window" \
   "$(room_case '[{"source":"reading","account":"agy-primary","label":"G","windows":{"five_hour":99,"seven_day":10}}]')" "none"
-check "Copilot's two records: either with room is room" \
-  "$(room_case '[{"source":"reading","account":"copilot-primary","label":"C","windows":{"ai_credits":0}},{"source":"copilot","room_pct":40,"resets_at":"2027-01-01T00:00:00Z"}]')" "Copilot"
+check "two records with one name: either with room is room" \
+  "$(room_case '[{"source":"claude","label":"P","five_hour_room":5,"weekly_room":50},{"source":"claude","label":"P","five_hour_room":80,"weekly_room":50}]')" "P"
+check "#849: Copilot with room by its own record is room" \
+  "$(room_case '[{"source":"copilot","room_pct":40,"room_source":"copilot_internal","resets_at":"2027-01-01T00:00:00Z"}]')" "Copilot"
+check "#849: a refusal (0% room) is no room, whatever an old reading says" \
+  "$(room_case '[{"source":"reading","account":"copilot-primary","label":"C","windows":{"ai_credits":80}},{"source":"copilot","room_pct":0,"room_source":"refusal","resets_at":"2027-01-01T00:00:00Z"}]')" "none"
+check "#849: a Copilot room nobody can read is no room, never unread" \
+  "$(room_case '[{"source":"copilot","room_pct":null,"resets_at":"2027-01-01T00:00:00Z"},{"source":"claude","label":"P","five_hour_room":5,"weekly_room":50}]')" "none"
+check "#849: an unreadable Copilot is no room beside an engine with room" \
+  "$(room_case '[{"source":"copilot","unknown":"no answer from GitHub in time"},{"source":"claude","label":"P","five_hour_room":80,"weekly_room":50}]')" "P"
 check "a source with no known room (the API credit) is neither room nor spent" \
   "$(room_case '[{"source":"api","credit":{"unknown":"x"}},{"source":"claude","label":"P","five_hour_room":80,"weekly_room":50}]')" "P"
 check "accounts that cannot be read are never all spent: nudge with room unread" "$(room_case 'garbage')" "unread"

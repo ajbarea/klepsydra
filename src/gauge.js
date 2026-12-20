@@ -6,6 +6,16 @@ export const WAITING = "waiting for Claude Code";
 
 // Past this age a reading says how old it is.
 export const SHOW_AGE_AFTER_MS = 15 * 60 * 1000;
+// Past this age a reading is stale: its chip dims and names its age (fleet/chips.js).
+export const STALE_AFTER_MS = 3 * 60 * 60 * 1000;
+// Engines whose reading comes only from a poll, never from the runs that spend
+// them: `fleet accounts` writes Copilot's, and keepalive runs it every 10 minutes
+// (#849). A stale one says nothing of the room left, so it is never the route
+// and its chip shows "?" instead of a number.
+const POLLED_HARNESSES = new Set(["copilot"]);
+/** Whether a row's room is unknown: a polled engine's reading past STALE_AFTER_MS, or of no known age. */
+export const unknownRoom = (row, nowMs) =>
+  POLLED_HARNESSES.has(row?.harness) && !(nowMs - num(row.readAt) * 1000 <= STALE_AFTER_MS);
 // An account unused this long is gone. Short of that it stays, because the
 // account you are not on is the one you may want to switch to.
 export const DROP_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
@@ -483,6 +493,7 @@ export function toRows(payload, nowMs = Date.now()) {
       : [];
     const keys = new Set(group.rows.map((row) => row.window));
     if (required.some((key) => !keys.has(key)) || !group.rows.every(hasRoom)) continue;
+    if (group.rows.some((row) => unknownRoom(row, nowMs))) continue;
     const best = group.rows.reduce((a, b) => (b.pct > a.pct ? b : a));
     const current = bestByLane.get(group.lane);
     if (!current || best.pct < current.pct) bestByLane.set(group.lane, best);

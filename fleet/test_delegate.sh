@@ -72,6 +72,8 @@ if (( ! interactive )); then
     denied) echo "Error: a tool required the read_file permission that headless mode cannot prompt for, so it was auto-denied" >&2; exit 1 ;;
     denied0) echo 'jetski: no output produced — a tool required the "read_file" permission that headless mode cannot prompt for, so it was auto-denied.' >&2 ;;
     shortlimit) echo "Rate limit reached, try again later" ;;
+    monthly) printf '\nYou have exceeded your monthly quota (Request ID: 4427a283-5697-4079-b9ad-52289f815403)\n' >&2; exit 1 ;;
+    quoteok) echo 'You have exceeded your monthly quota is the error text.' ;;
     blocked) printf '**Blocked:** I cannot open the cited URLs: every fetch tool is denied.\n\n### Evidence\n' ;;
     longquota) { echo "The doc says quota and rate limit apply:"; head -c 1500 /dev/zero | tr '\0' x; } ;;
     empty) : ;;
@@ -124,6 +126,7 @@ while IFS= read -r line; do
   case $mode in
     hang) sleep 60 ;;
     limit) hist+=("  You have exhausted your quota for today.") ;;
+    monthly) hist+=(" ● You have exceeded your monthly quota (Request ID: 4427a283-5697-4079-b9ad-52289f815403)") ;;
     quote429) hist+=("  $(head -c 500 /dev/zero | tr '\0' x)" "> a quoted line" "  429 rate limit") ;;
     *) said="to: $line"; [[ -n $wrap ]] && said="(wrapped echo case)" # an answer that repeated the sent words would hide the echo
        if [[ $name == copilot ]]; then hist+=(" ● Copilot Fusion selected a model" " ● STUB ANSWER $name $said")
@@ -391,6 +394,33 @@ t0=$SECONDS; out=$(dl --engine agy --kind research --timeout 2 --dir "$repo" "$w
 check "a hung engine is stopped at the timeout" "$(field "$out" status) $(( SECONDS - t0 < 20 ? 1 : 0 ))" "timeout 1"
 mode agy ok
 
+echo "#849: Copilot's monthly refusal marks it spent until the 1st"
+spentf=$work/state/spent/copilot
+next1=$(date -u -d "$(date -u +%Y-%m-01) +1 month" +%s)
+rm -f "$spentf"; mode copilot monthly
+out=$(dl --kind review --dir "$repo" "$work/task.md")
+check "the refusal falls back to agy and marks Copilot spent until the 1st, 00:00 UTC, by the delegate" \
+  "$(field "$out" engine) $(field "$out" note) $(cut -d' ' -f1,3 "$spentf" 2>/dev/null)" "agy copilot:limit,agy:ok $next1 delegate"
+check "and logs it" "$(grep -c 'fleet.delegate.spent' "$FLEET_LOG")" "1"
+n0=$(runs); out=$(dl --kind review --dir "$repo" "$work/task.md")
+check "auto then skips Copilot (no run of it) and says why" "$(field "$out" engine) $(field "$out" note) $(( $(runs) - n0 ))" "agy copilot:spent,agy:ok 1"
+mode agy limit
+out=$(dl --kind research --dir "$repo" "$work/task.md")
+check "agy out and Copilot spent: both-out, Copilot never run" "$(field "$out" status) $(field "$out" note)" "both-out copilot:spent,agy:limit"
+mode agy ok; mode copilot ok
+out=$(dl --engine copilot --kind review --dir "$repo" "$work/task.md")
+check "an explicit --engine copilot still tries, and its answer clears the mark" "$(field "$out" status) $([[ -e $spentf ]] && echo marked || echo clear)" "ok clear"
+mode copilot limit
+out=$(dl --engine copilot --kind review --dir "$repo" "$work/task.md")
+check "a limit that is not the monthly refusal marks nothing" "$(field "$out" status) $([[ -e $spentf ]] && echo marked || echo clear)" "limit clear"
+mode copilot quoteok
+out=$(dl --engine copilot --kind review --dir "$repo" "$work/task.md")
+check "a short answer that exits 0 quoting the refusal marks nothing" "$(field "$out" status) $([[ -e $spentf ]] && echo marked || echo clear)" "limit clear"
+printf '%s 1 delegate\n' "$(( $(date +%s) - 60 ))" >"$spentf"; mode copilot ok
+out=$(dl --kind review --dir "$repo" "$work/task.md")
+check "a mark whose reset has passed skips nothing" "$(field "$out" engine)" "copilot"
+rm -f "$spentf"
+
 echo "refusals"
 n0=$(runs)
 out=$(FLEET_MIN_AVAIL_MB=999999999 bash "$delegate" --dir "$repo" "$work/task.md" 2>/dev/null); rc=$?
@@ -527,8 +557,24 @@ rm -f "$STUB_DIR/trust"
 out=$(dl --interactive --engine copilot --kind review --notify %5 --dir "$repo" "$work/task.md"); idc=$(field "$out" id)
 wait_sent 'status=limit'
 check "copilot at its quota: told, status limit" "$(has "$(sent)" "$idc engine=copilot status=limit")" "yes"
+check "#849: a limit that is not the monthly refusal marks nothing" "$([[ -e $work/state/spent/copilot ]] && echo marked || echo clear)" "clear"
+bash "$delegate" stop "$idc" >/dev/null 2>&1
+: >"$work/sent.log"; mode copilot monthly
+out=$(dl --interactive --engine copilot --kind review --notify %5 --dir "$repo" "$work/task.md"); idc=$(field "$out" id)
+wait_sent 'status=limit'
+check "#849: the lane's monthly refusal marks Copilot spent until the 1st" \
+  "$(cut -d' ' -f1,3 "$work/state/spent/copilot" 2>/dev/null)" "$(date -u -d "$(date -u +%Y-%m-01) +1 month" +%s) delegate"
 bash "$delegate" stop "$idc" >/dev/null 2>&1
 mode copilot ok
+out=$(dl --interactive --kind review --notify %5 --dir "$repo" "$work/task.md"); idc=$(field "$out" id)
+check "#849: auto opens agy's lane while Copilot is marked spent" "$(field "$out" engine)" "agy"
+bash "$delegate" stop "$idc" >/dev/null 2>&1
+: >"$work/sent.log"
+out=$(dl --interactive --engine copilot --kind review --notify %5 --dir "$repo" "$work/task.md"); idc=$(field "$out" id)
+wait_sent 'turn=1'
+check "#849: a Copilot lane's answer clears the mark, as in print mode" "$([[ -e $work/state/spent/copilot ]] && echo marked || echo clear)" "clear"
+bash "$delegate" stop "$idc" >/dev/null 2>&1
+rm -f "$work/state/spent/copilot"
 
 echo "a reply faster than the watcher's first poll"
 : >"$work/sent.log"

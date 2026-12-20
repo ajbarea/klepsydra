@@ -16,10 +16,12 @@
 # Print mode (default) runs one locked, timed, memory-capped one-shot and prints
 # one line: engine, model, status, path. `auto` falls back to the other engine
 # on a quota, limit or auth failure and never to Claude: with both out the line
-# says so and the orchestrator decides. --interactive opens a locked window of
-# tmux session "engines" on the fleet's server, sends the task, and a watcher
-# outside the model detects each turn's end (or a limit, timeout, or the window
-# gone), saves the answer and tells the orchestrator through `fleet send`, so a
+# says so and the orchestrator decides. A Copilot run refused with "exceeded your
+# monthly quota" marks Copilot spent until the 1st (lib.sh spent_mark): auto
+# skips it till then, --engine copilot still tries, and an answer clears it.
+# --interactive opens a locked window of tmux session "engines" on the fleet's
+# server, sends the task, and a watcher outside the model detects each turn's
+# end (or a limit, timeout, or the window gone), saves the answer and tells the orchestrator through `fleet send`, so a
 # locked engine never needs write or shell access to report back.
 # The engine gets a read-only snapshot of the repo's committed files with
 # secret-looking files removed, never the working tree. Every answer is stamped
@@ -250,6 +252,27 @@ run_print() { # ID ENGINE MODEL KIND SNAP TIMEOUT  -> sets RUN_STATUS, RUN_TEXT
   RUN_TEXT=$(head -c "${FLEET_DELEGATE_OUT_MAX:-1048576}" "$dir/$engine.out" 2>/dev/null)
   if (( rc == 124 || rc == 137 )); then RUN_STATUS=timeout; return; fi
   RUN_STATUS=$(eng_classify "$rc" "$RUN_TEXT" "$(head -c 4000 "$dir/$engine.err" 2>/dev/null)")
+  [[ $engine == copilot ]] || return 0
+  # Copilot's monthly refusal (a failed run's own line; live, exit 1) marks it
+  # spent until the 1st; a run that answers shows it has credits again (#849).
+  if [[ $RUN_STATUS == limit ]] && (( rc != 0 )) && copilot_refused "$RUN_TEXT"$'\n'"$(head -c 4000 "$dir/$engine.err" 2>/dev/null)" delegate; then
+    flog WARN "delegate: Copilot's monthly quota is spent; marked until its reset" event=fleet.delegate.spent id="$id" engine=copilot
+  elif [[ $RUN_STATUS == ok ]]; then
+    spent_clear copilot
+  fi
+}
+
+# auto's ORDER for KIND, less each engine marked spent until its reset (#849),
+# which SKIPPED names ("copilot:spent,"). No subshell: both are globals.
+ORDER="" SKIPPED=""
+auto_order() { # KIND
+  local e now
+  now=${FLEET_NOW:-}
+  [[ $now =~ ^[0-9]+$ ]] || printf -v now '%(%s)T' -1
+  ORDER="" SKIPPED=""
+  for e in $(eng_order "$1"); do
+    if spent_until "$e" "$now" >/dev/null; then SKIPPED+="$e:spent,"; else ORDER+="$e "; fi
+  done
 }
 
 cmd_print() { # args after option parsing
@@ -259,7 +282,7 @@ cmd_print() { # args after option parsing
   mkdir -p -- "$dir" || die "cannot write in $DEL_ROOT"
   meta_set "$id" kind="$kind" mode=print dir="$REPO" notify="$NOTIFY" caller_session="${CLAUDE_CODE_SESSION_ID:-}" trace_id="$FLEET_TRACE_ID" parent_trace="${FLEET_CALLER_TRACE:-}"
   snapshot "$REPO" "$TASK" "$snap" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="snapshot" test="${SNAP_TEST:-snapshot}" input="${SNAP_INPUT:-}" 2>/dev/null; drop_snapshot "$snap"; report "$id" - - refused "$dir" "snapshot"; return 1; }
-  if [[ $ENGINE == auto ]]; then order=$(eng_order "$kind"); else order=$ENGINE; fi
+  if [[ $ENGINE == auto ]]; then auto_order "$kind"; order=$ORDER note=$SKIPPED; else order=$ENGINE; fi
   t0=$SECONDS
   for e in $order; do
     eng_can "$e" print || continue
@@ -353,10 +376,11 @@ cmd_interactive() {
   id=$(new_id) kind=$KIND
   dir=$DEL_ROOT/$id snap=$DEL_ROOT/$id/work
   mkdir -p -- "$dir" "$FLEET_STATE/send" || die "cannot write in $DEL_ROOT"
-  if [[ $ENGINE == auto ]]; then order=$(eng_order "$kind"); else order=$ENGINE; fi
+  local skipped=""
+  if [[ $ENGINE == auto ]]; then auto_order "$kind"; order=$ORDER skipped=$SKIPPED; else order=$ENGINE; fi
   engine=""
   for e in $order; do eng_can "$e" interactive && eng_has "$e" && { engine=$e; break; }; done
-  [[ -n $engine ]] || { report "$id" - - unavailable "$dir" "no interactive lane for: $order"; return 3; }
+  [[ -n $engine ]] || { report "$id" - - unavailable "$dir" "no interactive lane for: ${order:-none}${skipped:+ (${skipped%,})}"; return 3; }
   model=${MODEL:-$(eng_model "$engine" "$kind")}
   meta_set "$id" kind="$kind" mode=interactive dir="$REPO" engine="$engine" model="$model" status=starting notify="$(notify_target "$NOTIFY")" caller_session="${CLAUDE_CODE_SESSION_ID:-}" trace_id="$FLEET_TRACE_ID" parent_trace="${FLEET_CALLER_TRACE:-}"
   snapshot "$REPO" "$TASK" "$snap" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="snapshot" test="${SNAP_TEST:-snapshot}" input="${SNAP_INPUT:-}" 2>/dev/null; drop_snapshot "$snap"; report "$id" - - refused "$dir" snapshot; return 1; }
@@ -432,6 +456,8 @@ cmd_watch() { # ID
       busy) seen_busy=1 ;;
       limit | auth)
         printf '%s\n' "$screen" >"$dir/screen.txt"
+        [[ $engine == copilot && $st == limit ]] && copilot_refused "$(eng_answer "$engine" "$screen" "$(meta_get "$id" prompt)")" delegate &&
+          flog WARN "delegate: Copilot's monthly quota is spent; marked until its reset" event=fleet.delegate.spent id="$id" engine=copilot
         { stamp "$engine" "$(meta_get "$id" model)"; eng_answer "$engine" "$screen" "$(meta_get "$id" prompt)"; } >"$dir/answer.md"
         meta_set "$id" status="$st"
         flog WARN "delegate lane stopped on a limit" id="$id" engine="$engine" state="$st"
@@ -443,6 +469,8 @@ cmd_watch() { # ID
           turn=$((turn + 1))
           ans=$(eng_answer "$engine" "$screen" "$(meta_get "$id" prompt)")
           { stamp "$engine" "$(meta_get "$id" model)"; printf '%s\n' "$ans"; } >"$dir/answer-$turn.md"
+          # An answer shows Copilot has credits again, as in print mode (#849).
+          [[ $engine == copilot ]] && spent_clear copilot
           cp -f -- "$dir/answer-$turn.md" "$dir/answer.md"
           printf '%s\n' "$screen" >"$dir/screen.txt"
           meta_set "$id" status=idle turn="$turn"

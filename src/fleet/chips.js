@@ -2,10 +2,19 @@
 // built from toRows' rows so the readings and the route have one source.
 // Pure: no DOM, no Tauri, so the floating strip, the wall header and the
 // tests all share it.
-import { ROUTE_ORDER, formatAgeShort, formatCountdownShort, routeGroup, routeLane, windowLabel } from "../gauge.js";
+import {
+  ROUTE_ORDER,
+  STALE_AFTER_MS,
+  formatAgeShort,
+  formatCountdownShort,
+  routeGroup,
+  routeLane,
+  unknownRoom,
+  windowLabel,
+} from "../gauge.js";
 
 // Past this age a chip dims and names its age instead of looking live.
-export const STALE_AFTER_MS = 3 * 60 * 60 * 1000;
+export { STALE_AFTER_MS };
 // From this age a reading's age is written out where there is room: the
 // stacked layout and the hover. The linear row names it only once stale.
 export const AGE_TEXT_AFTER_MS = 30 * 60 * 1000;
@@ -179,6 +188,7 @@ function detailLines(chip, nowMs) {
     return on ? `${windowLabel(r.window)}: hidden until ${WAITS_ON[on.window] ?? windowLabel(on.window)} resets` : windowLine(r, chip, nowMs);
   })];
   lines.push(age === null ? "read at an unknown time" : age === "now" ? "read just now" : `read ${age} ago`);
+  if (chip.unknown) lines.push("Room unknown: too old to say; fleet accounts reads it again");
   if (chip.route) lines.push(`Route: the fleet's next pick (${windowLabel(chip.route.window)})`);
   return lines;
 }
@@ -215,7 +225,9 @@ export function toChips(rows, nowMs = Date.now(), placeholders = ["copilot"]) {
       hidden,
       // The pips: the lead first, then the other windows still shown.
       pips: [lead, ...windows.filter((r) => r !== lead && !hidden.includes(r))],
-      value: out ? "out" : `${Math.floor(lead.pct ?? 0)}%`,
+      // A polled engine's stale reading is no number (#849): "?" until it is read again.
+      unknown: !out && unknownRoom(lead, nowMs),
+      value: out ? "out" : unknownRoom(lead, nowMs) ? "?" : `${Math.floor(lead.pct ?? 0)}%`,
       when: cellWhen(lead, nowMs),
       route: windows.find((r) => r.isBestRoute) ?? null,
       ageMs,
@@ -238,7 +250,7 @@ export function toChips(rows, nowMs = Date.now(), placeholders = ["copilot"]) {
     chips.push({
       key: `${harness}:placeholder`, account: null, harness, name, mark: markOf(harness, null),
       windows: [], pips: [], hidden: [], lead: null, out: false, value: "–", when: "no reading yet",
-      route: null, ageMs: Number.NaN, stale: false, age: null, ageText: null, observedAt: Number.NaN, placeholder: true,
+      route: null, ageMs: Number.NaN, stale: false, unknown: false, age: null, ageText: null, observedAt: Number.NaN, placeholder: true,
       detail: [name, "No reading yet"], spoken: `${name}: no reading yet`,
     });
   }

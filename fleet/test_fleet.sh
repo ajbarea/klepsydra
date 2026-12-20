@@ -5172,7 +5172,6 @@ printf '<!-- budget: 900 words -->\n# Needs you\n\nSoonest first.\n\n- 🔴 IAAI
 cat >"$work/ho-accounts.json" <<'JSON'
 [{"source":"claude","dir":"/c","label":"Personal","five_hour_room":55,"weekly_room":19,"five_hour_resets_at":1796473200,"weekly_resets_at":1796666400},
  {"source":"reading","account":"agy-primary","label":"Google AI Pro","windows":{"five_hour":100,"seven_day":4},"resets_at":{"five_hour":1796470153,"seven_day":1796718740}},
- {"source":"reading","account":"copilot-primary","label":"GitHub Copilot (ajbarea)","windows":{"ai_credits":80},"resets_at":{"ai_credits":1798761600}},
  {"source":"copilot","user":"ajbarea","month":"2026-12","unit":"AI credits","used":200,"in_plan":200,"room_pct":null},
  {"source":"api","org":"LDQIS","credit":{"unknown":"x"},"spend":{"unknown":"y"}},
  {"source":"claude","dir":"/r","logged_in":false,"hint":"claude /login"},
@@ -5195,7 +5194,12 @@ check "#582: next slots are cap.conf's order names after the last one running" "
 check "#786: every needs-you line not done, with its heading (the real file's shape)" \
   "$(hj '[.asks[] | "\(.section)=\(.text)"] | join("|")')" "Needs you=🔴 IAAI registration Tue 12-15|Today, Fri 12-04=📋 SMORES Doodle|Coming up=📋 Wed 12-09: tell Reznik|Waiting on others=**Dima:** picks the CEDAR topic|Waiting on others=📋 a star bullet|Waiting on others=📋 an indented one|Later=📋 under a third-level heading|Later=📋 after an arrow comment|Later=📋 after a fenced comment"
 check "#786: capacity reads each source's own fields; unknown says so; the review cap is no capacity" \
-  "$(FLEET_NOW=$noon ho --show | sed -n '/^Capacity/,/^$/p' | grep -c . ) $(FLEET_NOW=$noon ho --show | grep -c 'Google AI Pro: 5-hour room 100%, week room 4%') $(FLEET_NOW=$noon ho --show | grep -c '^- GitHub Copilot use (ajbarea): 200 AI credits used in 2026-12, allowance unknown$') $(FLEET_NOW=$noon ho --show | grep -c '^- /r: signed out: claude /login$') $(FLEET_NOW=$noon ho --show | grep -c 'None%\|review')" "8 1 1 1 0"
+  "$(FLEET_NOW=$noon ho --show | sed -n '/^Capacity/,/^$/p' | grep -c . ) $(FLEET_NOW=$noon ho --show | grep -c 'Google AI Pro: 5-hour room 100%, week room 4%') $(FLEET_NOW=$noon ho --show | grep -c '^- GitHub Copilot use (ajbarea): 200 AI credits used in 2026-12, allowance unknown$') $(FLEET_NOW=$noon ho --show | grep -c '^- /r: signed out: claude /login$') $(FLEET_NOW=$noon ho --show | grep -c 'None%\|review')" "7 1 1 1 0"
+cp "$work/ho-accounts.json" "$work/ho-accounts.keep"
+jq '(.[] | select(.source == "copilot")) += {room_pct: 0, room_source: "refusal"}' "$work/ho-accounts.keep" >"$work/ho-accounts.json"
+check "#849: Copilot's room says which source gave it" \
+  "$(export FLEET_HANDOFF=$work/ho-849.json; FLEET_NOW=$noon ho >/dev/null 2>&1; FLEET_NOW=$noon ho --show | grep -c '^- GitHub Copilot use (ajbarea): 200 AI credits used in 2026-12, 0% room (refusal)$')" "1"
+mv -f "$work/ho-accounts.keep" "$work/ho-accounts.json"
 check "#786: a state written outside any session says so, never \"the orchestrator\"" \
   "$(FLEET_NOW=$noon ho --show | head -n 1 | grep -c 'by a command outside any session\( in pane %[0-9]*\)\?\.$')" "1"
 # A queue: done names, the one running, one finished long ago with its brief refreshed, one paused.

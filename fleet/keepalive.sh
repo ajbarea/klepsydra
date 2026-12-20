@@ -18,7 +18,8 @@
 #     a headless job; a delegate run), or the orchestrator at work himself (a
 #     turn, or a subagent of his): nothing to do
 #   - no room on any engine: log "all usage spent" with each engine's reset, and
-#     read again at the earliest reset or within FLEET_KEEPALIVE_QUIET_UNKNOWN_S
+#     act again at the earliest reset or within FLEET_KEEPALIVE_QUIET_UNKNOWN_S
+#     (every pass still reads the allowances, so Copilot's gauge reading stays current)
 #   - no open work (queue.md's 📋 items under Now, Running now and Next, PRs
 #     waiting for review, open issues labelled FLEET_KEEPALIVE_LABEL): quiet
 #   - an engine fleet doctor finds dead (signed out, or its model gone with no
@@ -250,9 +251,11 @@ accounts() {
 # (lib.sh's id_has_room: its five-hour window under FLEET_ROOM_PCT used, more of
 # its week left than FLEET_WEEK_RESERVE_PCT; every other window under
 # FLEET_ROOM_PCT used), RESET when the windows that stop it reset ("-": unknown).
-# An engine with two records (Copilot's reading and GitHub's count) has room when
-# either says so. Sources with no known room (the API credit, Copilot's credits
-# with no allowance set) are left out.
+# Two records with one name (two folders of one account) have room when either
+# says so. Copilot's room is its copilot record's alone (fleet accounts: a
+# refusal, its allowance or GitHub's quota API), never a reading's (#849), and is
+# no room when spent or unknown: a lane nobody can read is no lane to route work
+# to. The API credit, whose room is never known, is left out.
 # shellcheck disable=SC2016 # jq's own $vars
 ENGINES_JQ='
 def name: if .source == "claude" then .label
@@ -267,12 +270,13 @@ def latest(rs): if rs == [] then null elif any(rs[]; . == null) then null else (
     {name: name, room: (.five_hour_room > $thr and .weekly_room > $wk),
      reset: latest([(if .five_hour_room <= $thr then .five_hour_resets_at else empty end),
                     (if .weekly_room <= $wk then .weekly_resets_at else empty end)])}
-  elif .source == "reading" and (.windows | type) == "object" and (.windows | length) > 0 then
+  elif .source == "reading" and name != "Copilot" and (.windows | type) == "object" and (.windows | length) > 0 then
     (.resets_at // {}) as $at
     | {name: name, room: all(.windows[]; . > $thr),
        reset: latest([.windows | to_entries[] | select(.value <= $thr) | $at[.key]])}
-  elif .source == "copilot" and (.room_pct | type) == "number" then
-    {name: name, room: (.room_pct > 0), reset: (.resets_at | fromdateiso8601? // null)}
+  elif .source == "copilot" then
+    {name: name, room: ((.room_pct | type) == "number" and .room_pct > 0),
+     reset: (if (.room_pct | type) == "number" then (.resets_at | fromdateiso8601? // null) else null end)}
   else empty end]
 | group_by(.name) | map({name: .[0].name,
     room: (if any(.[]; .room == true) then true elif any(.[]; .room == null) then null else false end),
@@ -511,6 +515,10 @@ needs_you() { # add TEXT [MARK] | drop [MARK]: MARK names the line (MARK, the id
 }
 
 # --- the pass ---
+# Every pass reads the allowances, whatever it does next: `fleet accounts` then
+# rewrites Copilot's gauge reading every 10 minutes, so a busy or quiet fleet
+# never leaves the strip on an old one (#849). room_on reuses this read.
+accounts
 if (( $(num quiet_until) > now )); then save "quiet: all usage spent until $(when "$(num quiet_until)")"; exit 0; fi
 orch_state
 # No orchestrator on record: this machine runs no fleet, so there is nothing to

@@ -290,14 +290,43 @@ reports back itself. The adapter, outside the model, does:
 |---|---|---|---|---|
 | agy print | process exit | stdout | exit text or stderr matching a quota/auth phrase | `--print-timeout` unused: `timeout -k` outside is the limit |
 | agy interactive | footer `esc to cancel` to `? for shortcuts` (with a status line as the footer: no Braille spinner or running task line left), with a reply under the echo of the prompt sent | text after the echo of that prompt (`> [fleet:N] ...`) up to the next rule, minus tool, token and tip lines | phrase near the box | agy also has a Stop hook and a status line with `agent_state` and quota buckets; the pane watcher needs neither, so it is the one signal used (later stage) |
-| copilot print | process exit | stdout (`-s`) | exit text or stderr | no quota command exists; limits are read from failure text |
+| copilot print | process exit | stdout (`-s`) | exit text or stderr | the monthly refusal marks Copilot spent until the 1st (below) |
 | copilot interactive | footer `Working ctrl+c interrupt` to `open sidebar ... Manual Approval`, with a reply under the echo of the prompt sent | text after the echo of that prompt (`❯ [fleet:N] ...`) up to the cwd line, bullet stripped, model-choice notice dropped | phrase near the box | a new folder shows a trust dialog (footer `enter to select`); the adapter answers Enter once. It stays in scrollback, so only the last lines are read |
 
 Limit and auth phrases (`ENG_LIMIT_RE`, `ENG_AUTH_RE` in `engines.sh`) are the
 vendors' wording and can change. A failure that matches neither is reported as
 `error` and does not fall back. A failure is read for those phrases with its stderr; an exit-0 answer only when its stdout is under 200
 bytes (an interactive pane: only an idle one whose last reply, under the echo of the prompt sent, is under 400 bytes), so a long answer that mentions quotas is kept; a short one that reads as a limit is also saved to `answer.md` and the notice says so.
-No real limit message has been seen live yet; add the exact text here when one is.
+Copilot's monthly refusal, seen live on 12-15, 12-17 and 12-20 (Copilot CLI
+1.0.121), is the stderr line `You have exceeded your monthly quota (Request ID:
+...)`, exit 1.
+
+### Copilot's room (#849)
+
+A Copilot run spends AI credits but writes no usage reading, so its room comes
+from three places, first match wins (`fleet accounts`, `accounts.sh`):
+
+| Source | Says | Documented |
+|---|---|---|
+| A refusal: a run that answered "exceeded your monthly quota" | spent until the 1st, 00:00 UTC | the reset date is ([billing](https://docs.github.com/en/copilot/concepts/billing-and-usage/individuals/billing)) |
+| `FLEET_COPILOT_ALLOWANCE` less the [billing API](https://docs.github.com/en/rest/billing/usage)'s credits used | room % | yes; the plan's size is not published |
+| `gh api /copilot_internal/user` → `quota_snapshots.premium_interactions` | room %, allowance, reset | no: an internal API, read only as this fallback; it spends no credit |
+
+The refusal is recorded by `fleet delegate` (print and interactive lanes) and by
+Copilot's `errorOccurred` hook (`hooks/klepsydra-copilot-error.sh`, installed
+by `fleet install` beside the review-cap hook), which sees every Copilot run,
+workers included; only a failed model call counts, never an answer that quotes
+the words. It is one line in `$FLEET_STATE/spent/copilot` and holds until the
+1st, 00:00 UTC (the date it shows and the date `auto` acts on), or until a
+`fleet delegate` Copilot lane answers, print or interactive (`--engine copilot`
+still tries; `auto` skips a spent lane). A worker's answer does not clear it. No
+source answering means unknown room, which keepalive reads as no room. Every
+keepalive pass that is not paused runs `fleet accounts`, which writes the room as a gauge reading (`accounts/copilot-primary/fleet-accounts.json` in the app data
+dir); a Copilot reading older than 3 h shows `?` on the strip and is never the
+route. The documented source with the fallback's fields, the Copilot SDK's
+`account.getQuota`
+([docs](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/usage-and-billing)),
+needs a Copilot CLI runtime started for each read, so it is not used.
 
 A narrow, single-purpose report tool over MCP (the engine calls `report(text)`
 and nothing else) is a possible later option. It is not built: it would give
