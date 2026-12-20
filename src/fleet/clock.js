@@ -6,7 +6,7 @@
 // visible and motion is allowed; reduced motion gets one still frame.
 import { OVERLAYS } from "./dom.js";
 import { resting } from "./rest.js";
-import { fold, goneStill, needsYou, shipped, spanLabel } from "./day.js";
+import { fold, goneStill, jobSpend, needsYou, runsEdge, shipped, spanLabel, usdText as usd } from "./day.js";
 import { wheelIntent, zoomFactor } from "./gesture.js";
 import { holderAt, orchestratorDay } from "./orch.js";
 import { wheelPixels } from "../zoom.js";
@@ -604,10 +604,8 @@ function mouthFor(row) {
   if (row.kind === "headless") {
     const live = S.headless.runs.filter((r) => r.span[1] >= now - 1 && LIVE.has(r.lastState));
     // The right edge names a lone running job and its spend so far (#784).
-    const spend = live.map((r) => r.job?.usd).filter((u) => typeof u === "number");
-    const sofar = spend.length ? `${usd(spend.reduce((x, y) => x + y, 0))} so far` : null;
-    if (live.length === 1) mouth(row, "Running", sofar ?? "live", "", live[0].title);
-    else if (live.length) mouth(row, "Running", sofar ? `live, ${sofar}` : "live", "", String(live.length));
+    const edge = runsEdge(live);
+    if (edge) mouth(row, "Running", edge.detail, "", edge.strong);
     else if (!S.headless.jobsRead) {
       mouth(row, "Unknown", "API jobs not read", "is-stale");
     } else {
@@ -1425,12 +1423,6 @@ function drawLane(ctx, row) {
 const ENDED = { idle: "done", done: "done", error: "error" };
 /** How a headless job ended, in words (headless.sh's results). */
 const JOB_END = { success: "done", stalled: "stalled", "credit-exhausted": "credit spent", timeout: "timed out", stopped: "stopped", error_max_budget_usd: "budget spent" };
-function usd(n) { return "$" + (n < 10 ? n.toFixed(2) : n.toFixed(1)); }
-/** A headless job's spend: what it cost, or so far while it runs; null when unknown. */
-function jobSpend(job, live) {
-  if (typeof job?.usd !== "number") return null;
-  return live ? `${usd(job.usd)} so far` : usd(job.usd);
-}
 /** The headless row's API count: unknown when the day could not say. */
 function apiCount(h) {
   return h.jobsRead ? `${h.famCount.api} API jobs` : "API jobs unknown";
@@ -1654,7 +1646,7 @@ function fillDetail() {
     const v = n(k); if (!v) continue;
     const s = el("span"); s.append(el("b", null, String(v)), document.createTextNode(" " + (v === 1 ? one : many))); ship.append(s);
   }
-  if (r.coarse || r.kind === "headless") ship.append(el("span", null, r.kind === "headless" ? "API jobs, agy and Copilot runs show only start and end" : "Only start and end are known for this engine"));
+  if (r.coarse || r.kind === "headless") ship.append(el("span", null, r.kind === "headless" ? "API jobs show their start, lock waits and end; agy and Copilot runs only start and end" : "Only start and end are known for this engine"));
   mid.append(ship);
   const x = viewButton("x", "✕"); x.title = "Unpin"; x.setAttribute("aria-label", "Unpin"); x.dataset.focus = "unpin";
   x.dataset.focusNext = "src:" + S.pinned;

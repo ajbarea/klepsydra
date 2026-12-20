@@ -211,7 +211,7 @@ check "#702: the runner's own lines are in the job's trace" \
   "$(jq -r 'select(.message == "headless job ended") | .trace_id' "$work/state/log/fleet.log")" "$jtr"
 # The wall's day log (#784): the API config folder ($work/api, not the default
 # $work/sub) runs no hooks, so the job's own lines are how the clock sees it.
-dayl() { cat "$KLEPSYDRA_DIR"/history/[0-9]*.jsonl 2>/dev/null | jq -rc --arg n "$1" "select(.k == \"headless\" and .name == \$n) | $2"; } # NAME FILTER
+dayl() { cat "$work/kd"/history/[0-9]*.jsonl 2>/dev/null | jq -rc --arg n "$1" "select(.k == \"headless\" and .name == \$n) | $2"; } # NAME FILTER
 check "#784: a job under another config folder still reaches the wall's day log: its start" \
   "$(dayl job1 'select(.e == "start") | [.v, .sid, .repo, .branch, .model, .budget, .limit, .t] | map(tostring) | join(" ")')" \
   "1 $jsid $(basename "$repo") headless-job1 claude-opus-5-5 10 21600 $(jq .started_epoch "$job")"
@@ -227,13 +227,19 @@ check "#784: the day line is one block in heavy.sh and lib.sh" \
   "$(sed -n '/^# --- day line: identical/,/^# --- end day line ---/p' "$here/heavy.sh" | md5sum)" \
   "$(sed -n '/^# --- day line: identical/,/^# --- end day line ---/p' "$here/lib.sh" | md5sum)"
 check "#784: the block is there to compare" "$(sed -n '/^# --- day line: identical/,/^# --- end day line ---/p' "$here/lib.sh" | grep -c '^day_line()')" "1"
+# lib.sh's day_line for the wall folder DIR, in a shell of its own: prints its exit.
+dline() { KLEPSYDRA_DIR=$1 bash -c '. "$0" && day_line 1797768085 headless "\"name\":\"x\""; echo "rc=$?"' "$here/lib.sh"; } # DIR
+names() { find "$1" -mindepth 1 -maxdepth 1 -printf '%f ' | tr -s ' '; } # DIR: its entries' names
 check "#784: no history folder, no day line and no error" \
-  "$(d=$work/kd-none; mkdir -p "$d"; (. "$here/lib.sh"; KLEPSYDRA_DIR=$d day_line 1797768085 headless '"name":"x"'; echo "rc=$?"); ls -A "$d")" "rc=0"
+  "$(d=$work/kd-none; mkdir -p "$d"; dline "$d"; names "$d")" "rc=0"
 check "#784: a linked day file or history folder takes no line" \
-  "$(d=$work/kd-link; mkdir -p "$d/history" "$d/real"; : >"$d/elsewhere"; ln -s "$d/elsewhere" "$d/history/2026-12-20.jsonl"
-     (. "$here/lib.sh"; KLEPSYDRA_DIR=$d day_line 1797768085 headless '"name":"x"'; mkdir -p "$d/l2"; ln -s "$d/real" "$d/l2/history"; KLEPSYDRA_DIR=$d/l2 day_line 1797768085 headless '"name":"x"'); wc -c <"$d/elsewhere"; ls -A "$d/real")" "0"
+  "$(d=$work/kd-link; mkdir -p "$d/history" "$d/real" "$d/l2"; : >"$d/elsewhere"
+     ln -s "$d/elsewhere" "$d/history/2026-12-20.jsonl"; ln -s "$d/real" "$d/l2/history"
+     dline "$d"; dline "$d/l2"; wc -c <"$d/elsewhere"; names "$d/real")" "rc=0
+rc=0
+0"
 check "#784: a day the hook marked full takes no line" \
-  "$(d=$work/kd-full; mkdir -p "$d/history"; : >"$d/history/2026-12-20.jsonl.full"; (. "$here/lib.sh"; KLEPSYDRA_DIR=$d day_line 1797768085 headless '"name":"x"'); ls "$d/history" | tr '\n' ' ')" "2026-12-20.jsonl.full "
+  "$(d=$work/kd-full; mkdir -p "$d/history"; : >"$d/history/2026-12-20.jsonl.full"; dline "$d" >/dev/null; names "$d/history")" "2026-12-20.jsonl.full "
 
 echo "headless: budget, failure, scope"
 echo budget >"$work/rec/mode"
@@ -324,6 +330,7 @@ echo dielate >"$work/rec/mode"
 check "a resume that dies without a result marks the cost partial" "$(runj r6f) $(rec r6f '[.result, .total_cost_usd, .cost_partial] | join(" ")')" "3 no result 1 true"
 # shellcheck disable=SC2016 # dollars, not variables
 check "--status shows a partial cost with +" "$(bash "$here/headless.sh" --status | grep -cF '$1+ of $10')" "1"
+check "#784: the day log's end says the cost is a floor" "$(dayl r6f 'select(.e == "end") | [.usd, .partial] | map(tostring) | join(" ")')" "1 true"
 echo slownever >"$work/rec/mode"
 check "the job's deadline holds across resumes" "$(FLEET_HEADLESS_TIMEOUT=3 runj r6g) $(rec r6g '[.result, .resumes] | join(" ")')" "124 timeout 1"
 check "the job's deadline holds without /proc/uptime" "$(FLEET_UPTIME="$work/no-uptime" FLEET_HEADLESS_TIMEOUT=3 runj r6g2) $(rec r6g2 '[.result, .resumes] | join(" ")')" "124 timeout 1"

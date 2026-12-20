@@ -56,6 +56,31 @@ function segmentsOf(lanes, start, end) {
   return merge(segs);
 }
 
+/** Dollars as the wall shows them: cents under $10, dimes above. */
+export function usdText(n) {
+  return "$" + (n < 10 ? n.toFixed(2) : n.toFixed(1));
+}
+
+/** A headless job's spend: what it cost (`+` when only a floor), or so far while it runs; null when unknown. */
+export function jobSpend(job, live) {
+  if (typeof job?.usd !== "number") return null;
+  return live ? `${usdText(job.usd)} so far` : usdText(job.usd) + (job.partial ? "+" : "");
+}
+
+/**
+ * The headless row's right edge while runs are live (#784): a lone run by its
+ * name, with its spend so far when it is a job that has one; several by their
+ * count, with the API jobs' spend so far. `live` is each live run's title and
+ * job; null when none is live.
+ */
+export function runsEdge(live) {
+  if (!live.length) return null;
+  const spend = live.map((r) => r.job?.usd).filter((u) => typeof u === "number");
+  const sofar = spend.length ? `${usdText(spend.reduce((x, y) => x + y, 0))} so far` : null;
+  if (live.length === 1) return { strong: live[0].title, detail: sofar ?? "live" };
+  return { strong: String(live.length), detail: sofar ? `live, API jobs ${sofar}` : "live" };
+}
+
 /** `segs` with session `id`'s heavy-lock waits painted on, and an event for each. */
 function lockWaits(segs, id, runsOf, queuedOf, end) {
   const events = [];
@@ -165,6 +190,8 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
       state: j.state,
       result: j.result ?? null,
       usd: typeof j.usd_micros === "number" ? j.usd_micros / 1e6 : null,
+      // The cost is a floor (a resume that ended with no result).
+      partial: j.usd_partial === true,
       end: typeof j.end === "number" ? j.end : null,
     };
     const lane = j.sid ? byId.get(j.sid) ?? pending.find((p) => p.id === j.sid) : null;

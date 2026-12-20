@@ -86,7 +86,7 @@ job_day() { # start|spend|end [USD]
       {e: $e, name, sid: (.session_id // "")}
       + if $e == "start" then {repo: (.repo // "" | split("/") | last), branch, model, budget: .budget_usd, limit: $limit}
         elif $e == "spend" then {usd: $usd}
-        else {start: .started_epoch, result, exit, usd: .total_cost_usd} end' "$dir/job.json" 2>/dev/null) || return 0
+        else {start: .started_epoch, result, exit, usd: .total_cost_usd, partial: (.cost_partial // false)} end' "$dir/job.json" 2>/dev/null) || return 0
   [[ $1 == start ]] && t=$(jq -r '.started_epoch // empty' "$dir/job.json" 2>/dev/null)
   [[ $t =~ ^[0-9]+$ ]] || return 0
   day_line "$t" headless "${f:1:${#f}-2}"

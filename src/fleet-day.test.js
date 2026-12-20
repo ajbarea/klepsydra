@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { at, fleetDay, fold, goneStill, merge, needsYou, paint, replayAt, shiftDay, shipped, spanLabel } from "./fleet/day.js";
+import { at, fleetDay, fold, goneStill, merge, needsYou, paint, replayAt, jobSpend, runsEdge, shiftDay, shipped, spanLabel } from "./fleet/day.js";
 
 const A = "11111111-2222-4333-8444-555555555555";
 const B = "22222222-3333-4444-8555-666666666666";
@@ -428,7 +428,7 @@ test("the 12-20 API jobs are runs on the headless row, with their end and spend"
     [1_797_773_342, AT_1028, "ended"],
   ]);
   assert.deepEqual(runs[0].events.map((e) => e.kind), ["lock_wait"]);
-  assert.deepEqual(runs[0].job, { name: "review-agy-895", state: "ended", result: "success", usd: 6.288403, end: 1_797_773_342 });
+  assert.deepEqual(runs[0].job, { name: "review-agy-895", state: "ended", result: "success", usd: 6.288403, partial: false, end: 1_797_773_342 });
   // Replayed before its end, the job was still running: no final spend or result yet.
   const replay = at(fleetDay(day1220(), [], [], AT_1028, TZ), 1_797_770_000).agents.find((a) => a.id === R895);
   assert.deepEqual([replay.job.state, replay.job.usd, replay.job.result], ["running", null, null]);
@@ -481,4 +481,17 @@ test("a day that cannot say which API jobs ran reads unknown, never none", () =>
   assert.deepEqual(moved.headless.map((j) => [j.start, j.end]), [[1_797_768_185, 1_797_773_442], [1_797_775_457, 1_797_777_980]]);
   assert.equal(shiftDay({ ...day1220(), headless: [job("r", A, 10, null, "running", null, null)] }, 5).headless[0].end, null);
   assert.equal("headless" in shiftDay({ v: 1, start: 0, end: 1, sessions: {} }, 5), false);
+});
+
+test("the headless row's right edge names a lone run and its spend, else the count and the API jobs' spend", () => {
+  const job = (usd) => ({ name: "j", state: "running", result: null, usd, partial: false, end: null });
+  assert.equal(runsEdge([]), null);
+  assert.deepEqual(runsEdge([{ title: "finish-640", job: job(1.2314) }]), { strong: "finish-640", detail: "$1.23 so far" });
+  assert.deepEqual(runsEdge([{ title: "agy", job: null }]), { strong: "agy", detail: "live" });
+  assert.deepEqual(runsEdge([{ title: "a", job: job(1.5) }, { title: "agy", job: null }, { title: "b", job: job(12.25) }]), { strong: "3", detail: "live, API jobs $13.8 so far" });
+  assert.deepEqual(runsEdge([{ title: "a", job: null }, { title: "b", job: job(null) }]), { strong: "2", detail: "live" });
+  // A floor's cost (a resume that ended with no result) is carried from the day.
+  const fd = fleetDay({ v: 1, sessions: {}, headless: [{ ...job(null), name: "p", sid: "", start: NOW - 900, end: NOW - 60, state: "ended", result: "no result", usd_micros: 1_000_000, usd_partial: true }] }, [], [], NOW, TZ);
+  assert.deepEqual([fd.agents[0].job.usd, fd.agents[0].job.partial], [1, true]);
+  assert.deepEqual([jobSpend(fd.agents[0].job, false), jobSpend(job(6.2884), false), jobSpend(job(0.41), true), jobSpend(job(null), true), jobSpend(null, false)], ["$1.00+", "$6.29", "$0.41 so far", null, null]);
 });

@@ -171,9 +171,10 @@ pub fn start_day(app: &AppHandle, dir: Option<PathBuf>) {
                 dirty = true;
             }
             if let Some(b) = &base {
-                // A running job's live spend (#784): its session's cost in the
-                // ledger, which its telemetry export reaches every minute.
-                let sids = history::running_sessions(b);
+                // A job's live spend (#784): its session's cost in the ledger,
+                // which its telemetry export reaches every minute, while it runs
+                // and after an end that left its cost unknown or a floor.
+                let sids = history::spend_sessions(b);
                 // Only a job that started in the ledger's day: one that crossed
                 // midnight has part of its cost in an earlier file.
                 // The most seen before stays: the figure never drops at midnight.
