@@ -26,6 +26,9 @@ unset CLAUDE_CONFIG_DIR ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_PROFILE
 export FLEET_PRS=0 HOME="$work/home" FLEET_STATE="$work/state" FLEET_SOCK="hl-test-$$" FLEET_SCOPE=0
 export FLEET_ANT="$work/bin/ant" FLEET_CLAUDE="$work/bin/claude" FLEET_HEADLESS_CONFIG="$work/api"
 export FLEET_DEFAULT_CONFIG="$work/sub" FLEET_ACCOUNTS="$work/sub" REC="$work/rec"
+# The wall's data folder: a scratch one, never the real wall's day log.
+export KLEPSYDRA_DIR="$work/kd"
+mkdir -p "$KLEPSYDRA_DIR/history"
 printf '{"apiKeyHelper": "ant --profile ldqis auth print-credentials --access-token"}\n' >"$work/api/settings.json"
 printf '{"env": {"OTEL_METRICS_EXPORTER": "otlp", "CLAUDE_CODE_ENABLE_TELEMETRY": "1", "UNRELATED": "x"}}\n' >"$work/sub/settings.json"
 
@@ -177,7 +180,11 @@ out=$(ANTHROPIC_BASE_URL=https://elsewhere.example ANTHROPIC_API_KEY=sk-bad ANTH
 check "the job exits as claude did" "$rc" "0"
 check "it ran in a fresh worktree on its own branch" "$(cat "$work/rec/cwd") $(git -C "$repo" rev-parse --abbrev-ref headless-job1)" "$repo/.claude/worktrees/headless-job1 headless-job1"
 argv=$(tr '\n' ' ' <"$work/rec/argv")
-check "claude -p with the default budget and model, Monitor and wakeups off" "$argv" "-p --model claude-opus-5-5 --max-budget-usd 10 --permission-mode bypassPermissions --permission-prompts none --disallowedTools Monitor,ScheduleWakeup,CronCreate --output-format stream-json --verbose "
+job=$work/state/headless/job1/job.json
+# The id the first run was given (the stub's result then names its own, sess-1).
+jsid=$(grep -A1 -- --session-id "$work/rec/argv" | tail -n 1)
+check "#784: the job is given its session id up front" "$([[ $jsid =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && echo uuid)" "uuid"
+check "claude -p with the default budget and model, Monitor and wakeups off" "${argv/"$jsid"/SID}" "-p --model claude-opus-5-5 --max-budget-usd 10 --session-id SID --permission-mode bypassPermissions --permission-prompts none --disallowedTools Monitor,ScheduleWakeup,CronCreate --output-format stream-json --verbose "
 check "it starts from main, not the checkout's branch" "$(git -C "$repo" rev-parse headless-job1)" "$(git -C "$repo" rev-parse main)"
 check "the prompt is the headless rules, then the brief" "$(head -n "$(wc -l <"$here/headless-rules.md")" "$work/rec/stdin" | cmp -s - "$here/headless-rules.md" && echo rules) $(tail -n 2 "$work/rec/stdin" | tr '\n' '|')" "rules Do the thing.|Second line.|"
 # shellcheck disable=SC2016 # backticks are the text sought
@@ -191,7 +198,6 @@ check "the subagent cap is set" "$(grep -c '^CLAUDE_CODE_MAX_CONCURRENT_SUBAGENT
 check "no background tasks or sessions, and a 16-minute tool timeout" "$(grep -cE '^(CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1|CLAUDE_CODE_DISABLE_AGENT_VIEW=1|BASH_DEFAULT_TIMEOUT_MS=960000|BASH_MAX_TIMEOUT_MS=960000)$' <<<"$env")" "4"
 check "no token reaches the output" "$(has "$out" SECRET)" "no"
 check "the login check does not get the caller's base URL" "$(cat "$work/rec/ant-base")" "unset"
-job=$work/state/headless/job1/job.json
 check "the record: finished, cost, exit, result, no resume" "$(jq -r '[.state, .total_cost_usd, .exit, .result, .resumes] | join(" ")' "$job")" "finished 0.4213 0 success 0"
 check "a job that reports at once runs claude once" "$(wc -l <"$work/rec/calls")" "1"
 check "the ledger has one line" "$(jq -r '[.name, .model, .total_cost_usd, .exit] | join(" ")' "$work/state/headless/ledger.jsonl")" "job1 claude-opus-5-5 0.4213 0"
@@ -203,10 +209,28 @@ check "#702: claude runs under the job's recorded trace context, and no run id i
   "$(grep '^TRACEPARENT=' <<<"$env" | cut -d= -f2) $(grep -c '^FLEET_RUN_ID=' <<<"$env")" "$(jq -r .traceparent "$job") 0"
 check "#702: the runner's own lines are in the job's trace" \
   "$(jq -r 'select(.message == "headless job ended") | .trace_id' "$work/state/log/fleet.log")" "$jtr"
+# The wall's day log (#784): the API config folder ($work/api, not the default
+# $work/sub) runs no hooks, so the job's own lines are how the clock sees it.
+dayl() { cat "$KLEPSYDRA_DIR"/history/[0-9]*.jsonl 2>/dev/null | jq -rc --arg n "$1" "select(.k == \"headless\" and .name == \$n) | $2"; } # NAME FILTER
+check "#784: a job under another config folder still reaches the wall's day log: its start" \
+  "$(dayl job1 'select(.e == "start") | [.v, .sid, .repo, .branch, .model, .budget, .limit, .t] | map(tostring) | join(" ")')" \
+  "1 $jsid $(basename "$repo") headless-job1 claude-opus-5-5 10 21600 $(jq .started_epoch "$job")"
+check "#784: and its end, with the session, result and cost" \
+  "$(dayl job1 'select(.e == "end") | [.sid, .start, .result, .exit, .usd]')" "[\"sess-1\",$(jq .started_epoch "$job"),\"success\",0,0.4213]"
+check "#784: one start and one end, nothing else" "$(dayl job1 .e | tr -d '"' | tr '\n' ' ')" "start end "
 check "a finished runner keeps its claim on the start" "$(grep -cE '^[0-9]+$' "$work/state/headless/job1/pid")" "1"
 check "--run will not rerun a finished job" "$(hl --run job1 >/dev/null 2>&1; echo $?) $(wc -l <"$work/state/headless/ledger.jsonl")" "2 1"
 check "--run takes no path" "$(hl --run ../../x >/dev/null 2>&1; echo $?)" "2"
 check "the name is used once" "$(hl job1 "$work/brief.md" --repo "$repo" >/dev/null 2>&1; echo $?)" "2"
+
+check "#784: the day line is one block in heavy.sh and lib.sh" \
+  "$(sed -n '/^# --- day line: identical/,/^# --- end day line ---/p' "$here/heavy.sh" | md5sum)" \
+  "$(sed -n '/^# --- day line: identical/,/^# --- end day line ---/p' "$here/lib.sh" | md5sum)"
+check "#784: the block is there to compare" "$(sed -n '/^# --- day line: identical/,/^# --- end day line ---/p' "$here/lib.sh" | grep -c '^day_line()')" "1"
+check "#784: no history folder, no day line and no error" \
+  "$(d=$work/kd-none; mkdir -p "$d"; (. "$here/lib.sh"; KLEPSYDRA_DIR=$d day_line 1797768085 headless '"name":"x"'; echo "rc=$?"); ls -A "$d")" "rc=0"
+check "#784: a day the hook marked full takes no line" \
+  "$(d=$work/kd-full; mkdir -p "$d/history"; : >"$d/history/2026-12-20.jsonl.full"; (. "$here/lib.sh"; KLEPSYDRA_DIR=$d day_line 1797768085 headless '"name":"x"'); ls "$d/history" | tr '\n' ' ')" "2026-12-20.jsonl.full "
 
 echo "headless: budget, failure, scope"
 echo budget >"$work/rec/mode"
@@ -224,6 +248,7 @@ check "the job runs in a capped scope in the workers' slice" "$(has "$sd" '--sli
 out=$(FLEET_SCOPE=1 FLEET_SYSTEMD_RUN=false FLEET_HEADLESS_START_WAIT=1 hl job6 "$work/brief.md" --repo "$repo" 2>&1); rc=$?
 check "a runner that cannot start is an error, not 'started'" "$rc $(has "$out" 'did not start') $(has "$out" started\ job6)" "1 yes no"
 check "and its job reads failed" "$(jq -r '[.state, .result] | join(" ")' "$work/state/headless/job6/job.json")" "failed runner did not start"
+check "#784: a job that never started still ends on the wall's day log" "$(dayl job6 '[.e, .result, .usd] | map(tostring) | join(" ")' | tr '\n' '|')" "start null null|end runner did not start null|"
 rm -rf -- "${work:?}/state/headless/job6"
 
 echo "headless: in the background, and --status"
@@ -259,6 +284,9 @@ check "the resume gets what is left of the budget" "$(sed -n 2p "$work/rec/calls
 # shellcheck disable=SC2016 # backticks are the text sought
 check "and is told to continue in the foreground to the report" "$(grep -c 'continue the job to the end now, in the foreground only' "$work/rec/stdin") $(grep -c 'starts with `FINAL REPORT:`' "$work/rec/stdin")" "1 1"
 check "its record: success after one resume, the session's whole cost" "$(rec r1 '[.result, .resumes, .total_cost_usd] | join(" ")')" "success 1 1.5"
+check "#784: the day log has its known spend between the runs, then its end" "$(dayl r1 '[.e, .usd] | map(tostring) | join(" ")' | tr '\n' '|')" "start null|spend 1.25|end 1.5|"
+check "#784: only the first run names the session id; the resume resumes it" \
+  "$(sed -n 1p "$work/rec/calls" | grep -c -- "--session-id $(dayl r1 'select(.e == "start") | .sid')") $(sed -n 2p "$work/rec/calls" | grep -c -- '--session-id')" "1 0"
 check "the fleet log has the resume" "$(jq -r 'select(.message | startswith("headless job resumed")) | [.name, .resume] | join(" ")' "$work/state/log/fleet.log")" "r1 1/4"
 echo waits >"$work/rec/mode"
 check "a report whose last lines say it waits is resumed" "$(runj r2) $(wc -l <"$work/rec/calls") $(rec r2 '[.result, .resumes] | join(" ")')" "0 2 success 1"

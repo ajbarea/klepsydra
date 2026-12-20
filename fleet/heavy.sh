@@ -120,7 +120,10 @@ fi
 # --- end klepsydra dir ---
 sid=""
 [[ ${CLAUDE_CODE_SESSION_ID:-} =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && sid=$CLAUDE_CODE_SESSION_ID
-hist() { # T JSON-FIELDS: one line, {"v":1,"t":T,"k":"lock",FIELDS}
+# --- day line: identical in fleet/heavy.sh and fleet/lib.sh ---
+# One line, {"v":1,"t":T,"k":KIND,FIELDS}, in the wall's day log
+# KLEPSYDRA_DIR/history/YYYY-MM-DD.jsonl (T's UTC day), under that folder's .lock.
+day_line() { # T KIND JSON-FIELDS
   local h=${KLEPSYDRA_DIR:-}/history day hl
   [[ -n ${KLEPSYDRA_DIR:-} && -d $h ]] || return 0
   TZ=UTC0 printf -v day '%(%Y-%m-%d)T' "$1"
@@ -128,10 +131,12 @@ hist() { # T JSON-FIELDS: one line, {"v":1,"t":T,"k":"lock",FIELDS}
   # Opened and closed by hand: a {var} redirection on a command leaves its
   # descriptor open after it (bash's varredir_close is off), and with it the flock.
   { exec {hl}>>"$h/.lock"; } 2>/dev/null || return 0
-  { flock -w 5 "$hl" && printf '{"v":1,"t":%s,"k":"lock",%s}\n' "$1" "$2" >>"$h/$day.jsonl"; } 2>/dev/null
+  { flock -w 5 "$hl" && printf '{"v":1,"t":%s,"k":"%s",%s}\n' "$1" "$2" "$3" >>"$h/$day.jsonl"; } 2>/dev/null
   exec {hl}>&-
   return 0
 }
+# --- end day line ---
+hist() { day_line "$1" lock "$2"; } # T JSON-FIELDS
 jstr() { # TEXT: REPLY, TEXT as a JSON string's body
   local t=${1//\\/\\\\}
   t=${t//\"/\\\"}

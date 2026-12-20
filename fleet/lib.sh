@@ -3163,6 +3163,23 @@ live_shells() { # pid me
 }
 # --- end live shells ---
 
+# --- day line: identical in fleet/heavy.sh and fleet/lib.sh ---
+# One line, {"v":1,"t":T,"k":KIND,FIELDS}, in the wall's day log
+# KLEPSYDRA_DIR/history/YYYY-MM-DD.jsonl (T's UTC day), under that folder's .lock.
+day_line() { # T KIND JSON-FIELDS
+  local h=${KLEPSYDRA_DIR:-}/history day hl
+  [[ -n ${KLEPSYDRA_DIR:-} && -d $h ]] || return 0
+  TZ=UTC0 printf -v day '%(%Y-%m-%d)T' "$1"
+  [[ -e $h/$day.jsonl.full ]] && return 0 # the hook's prune marks a day past 16 MiB
+  # Opened and closed by hand: a {var} redirection on a command leaves its
+  # descriptor open after it (bash's varredir_close is off), and with it the flock.
+  { exec {hl}>>"$h/.lock"; } 2>/dev/null || return 0
+  { flock -w 5 "$hl" && printf '{"v":1,"t":%s,"k":"%s",%s}\n' "$1" "$2" "$3" >>"$h/$day.jsonl"; } 2>/dev/null
+  exec {hl}>&-
+  return 0
+}
+# --- end day line ---
+
 # --- day log: identical in hooks/klepsydra-fleet.sh and fleet/lib.sh ---
 # Append TEXT, whole lines, to today's hook day log (#656) in DIR (the app's
 # data dir), the file the wall's water clock reads. Every caller holds the

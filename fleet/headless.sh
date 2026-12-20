@@ -71,6 +71,27 @@ job_done() { # TEXT
   return 0
 }
 
+# The job's wall-clock limit in seconds (FLEET_HEADLESS_TIMEOUT, default 6 h).
+job_limit() {
+  local s=${FLEET_HEADLESS_TIMEOUT:-21600}
+  [[ $s =~ ^[0-9]{1,7}$ ]] && echo "$((10#$s))" || echo 21600
+}
+
+# The job's line in the wall's day log (#784), from $dir/job.json: its start,
+# its known spend after a run that did not end it, and its end. The API config
+# folders run no hooks, so these lines are how the clock sees an API job.
+job_day() { # start|spend|end [USD]
+  local f t=$EPOCHSECONDS
+  f=$(jq -c --arg e "$1" --argjson usd "${2:-null}" --argjson limit "$(job_limit)" '
+      {e: $e, name, sid: (.session_id // "")}
+      + if $e == "start" then {repo: (.repo // "" | split("/") | last), branch, model, budget: .budget_usd, limit: $limit}
+        elif $e == "spend" then {usd: $usd}
+        else {start: .started_epoch, result, exit, usd: .total_cost_usd} end' "$dir/job.json" 2>/dev/null) || return 0
+  [[ $1 == start ]] && t=$(jq -r '.started_epoch // empty' "$dir/job.json" 2>/dev/null)
+  [[ $t =~ ^[0-9]+$ ]] || return 0
+  day_line "$t" headless "${f:1:${#f}-2}"
+}
+
 # Whether claude's version keeps a session's cost across resumes.
 resumable_claude() {
   local v
@@ -158,9 +179,13 @@ now_cs() {
 run_job() { # NAME
   local name=$1
   dir=$HDIR/$1 JOB_NAME=$1
-  local job model budget wt unit mine
+  local job model budget wt unit mine jsid
   job=$(cat "$dir/job.json") || exit 1
   model=$(jq -r .model <<<"$job") budget=$(jq -r .budget_usd <<<"$job") wt=$(jq -r .worktree <<<"$job") unit=$(jq -r '.unit // ""' <<<"$job")
+  # The session id the job was given at its start, so the wall knows the job's
+  # session (and its live spend) from the first request.
+  jsid=$(jq -r '.session_id // ""' <<<"$job")
+  [[ $jsid =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || jsid=""
   # The pid file is the start's one owner (noclobber): a starter that gave up
   # waiting claims it first, and then this runner leaves the job alone.
   ( set -C; printf '%s\n' "$$" >"$dir/pid" ) 2>/dev/null || { err "the job $name was given up before its runner started"; exit 1; }
@@ -189,8 +214,8 @@ run_job() { # NAME
   envargs+=("CLAUDE_CONFIG_DIR=$FLEET_HEADLESS_CONFIG" "BASH_ENV=$FLEET_OOM_TOOL" "KLEPSYDRA_AGENT=$name"
     KLEPSYDRA_HEADLESS=1 CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=2 CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1
     CLAUDE_CODE_DISABLE_AGENT_VIEW=1 BASH_DEFAULT_TIMEOUT_MS=960000 BASH_MAX_TIMEOUT_MS=960000)
-  local timeout_s=${FLEET_HEADLESS_TIMEOUT:-21600}
-  [[ $timeout_s =~ ^[0-9]{1,7}$ ]] && timeout_s=$((10#$timeout_s)) || timeout_s=21600
+  local timeout_s
+  timeout_s=$(job_limit)
   local t0_cs deadline_cs left_cs
   now_cs; t0_cs=$NOW_CS deadline_cs=$((t0_cs + timeout_s * 100))
   local max_resumes=${FLEET_HEADLESS_RESUMES:-4}
@@ -210,6 +235,7 @@ run_job() { # NAME
     (( left_cs > 0 )) || { rc=124; outcome=timeout; break; }
     printf -v left '%d.%02d' "$((left_cs / 100))" "$((left_cs % 100))"
     args=(-p --model "$model" --max-budget-usd "$budget")
+    [[ -n $jsid ]] && args+=(--session-id "$jsid")
     input=$dir/brief.md
     if [[ -n $sid ]]; then
       args=(-p --resume "$sid" --model "$model" --max-budget-usd "$rem")
@@ -283,6 +309,7 @@ run_job() { # NAME
     awk -v r="$rem" 'BEGIN { exit !(r < 0.01) }' && break
     resumes=$((resumes + 1))
     jq -c --argjson n "$resumes" '. + {resumes: $n}' "$dir/job.json" >"$dir/job.json.tmp" && mv -f -- "$dir/job.json.tmp" "$dir/job.json"
+    job_day spend "$spent"
     flog WARN "headless job resumed: $why" name="$name" resume="$resumes/$max_resumes" \
       cost_usd="$spent" budget_left_usd="$rem" said="$(tail -c 200 <<<"$text" | tr '\n' ' ')"
   done
@@ -303,6 +330,7 @@ run_job() { # NAME
   printf '%s\n' "$rec" >"$dir/job.json.tmp" && mv -f -- "$dir/job.json.tmp" "$dir/job.json"
   ( flock 9; printf '%s\n' "$(jq -c '{name, model, budget_usd, total_cost_usd, cost_partial, secs, exit, result, resumes, reaped, started_at, ended_at, worktree, credit_reset, credit_reset_known}
       | with_entries(select(if .key == "cost_partial" then .value elif (.key | startswith("credit_")) then .value != null else true end))' <<<"$rec")" >>"$LEDGER" ) 9>>"$HDIR/.lock"
+  job_day end
   # The pid file stays: the claim is the runner's for good, so a starter that
   # gave up waiting can never claim it after the job ran.
   local level=INFO
@@ -479,13 +507,16 @@ unit=""
 # The job is a unit of work with its own trace; parent_trace and caller_session
 # name what started it.
 job_tp=$(fleet_new_traceparent)
+job_sid=$(cat /proc/sys/kernel/random/uuid 2>/dev/null)
 jq -nc --arg name "$name" --arg model "$model" --argjson budget "$budget" --arg repo "$repo" --arg wt "$wt" \
   --arg branch "$branch" --arg at "$(date -u +%FT%TZ)" --argjson epoch "$(date +%s)" --arg unit "$unit" \
-  --arg tp "$job_tp" --arg parent "$FLEET_TRACE_ID" --arg caller "${CLAUDE_CODE_SESSION_ID:-}" \
+  --arg tp "$job_tp" --arg parent "$FLEET_TRACE_ID" --arg caller "${CLAUDE_CODE_SESSION_ID:-}" --arg sid "$job_sid" \
   '{name: $name, model: $model, budget_usd: $budget, repo: $repo, worktree: $wt, branch: $branch,
     state: "running", started_at: $at, started_epoch: $epoch, traceparent: $tp, trace_id: $tp[3:35],
     parent_trace: $parent} + (if $caller == "" then {} else {caller_session: $caller} end)
-    + (if $unit == "" then {} else {unit: $unit} end)' >"$dir/job.json"
+    + (if $unit == "" then {} else {unit: $unit} end)
+    + (if $sid == "" then {} else {session_id: $sid} end)' >"$dir/job.json"
+job_day start
 
 # The runner logs under the job's own trace, not its starter's.
 runner=(env -u FLEET_RUN_ID "TRACEPARENT=$job_tp" bash "$here/headless.sh" --run "$name")
@@ -506,6 +537,7 @@ failed_start() { # RC [REASON]
   jq -c --argjson rc "$1" --arg what "$what" '. + {state: "failed", exit: $rc, result: $what, total_cost_usd: null}' "$dir/job.json" >"$dir/job.json.tmp" &&
     mv -f -- "$dir/job.json.tmp" "$dir/job.json"
   ( flock 9; jq -c '{name, model, budget_usd, total_cost_usd, secs: 0, exit, result, started_at, ended_at: (now | todate), worktree}' "$dir/job.json" >>"$LEDGER" ) 9>>"$HDIR/.lock"
+  job_day end
   flog ERROR "headless job did not start" name="$name" said="$(head -c 300 "$dir/runner.log" 2>/dev/null)"
   err "the job failed: $what (exit $1)${2:+: $2}; its log: $(tilde "$dir")/runner.log"
 }

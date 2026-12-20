@@ -146,6 +146,48 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
       activity: [...activity].sort((a, b) => a[0] - b[0]).map(([b, n]) => [b, n, n]),
     });
   }
+  // Headless API jobs (#784), from headless.sh's lines: their config folder
+  // runs no hooks, so most have no lane. A job whose session does have one
+  // stays that one agent, marked a run and named for its job.
+  const jobs = Array.isArray(day?.headless) ? day.headless : null;
+  const byId = new Map(agents.map((a) => [a.id, a]));
+  for (const j of jobs ?? []) {
+    const job = { name: j.name, state: j.state, result: j.result ?? null, usd: typeof j.usd_micros === "number" ? j.usd_micros / 1e6 : null };
+    const lane = j.sid ? byId.get(j.sid) ?? pending.find((p) => p.id === j.sid) : null;
+    if (lane) {
+      Object.assign(lane, { role: "run", title: j.name, job, repo: lane.repo ?? j.repo ?? null, branch: lane.branch ?? j.branch ?? null });
+      continue;
+    }
+    const from = Math.max(j.start, start);
+    const to = j.end === null || j.end === undefined ? end : Math.min(j.end, end);
+    if (!(to > from) && j.state !== "running") continue;
+    const segs = [{ start: from, end: Math.max(to, from), state: "working", source: "job", note: "" }];
+    if (to < end) segs.push({ start: to, end, state: "ended", source: "job", note: "" });
+    const id = j.sid || `headless:${j.name}`;
+    const run = {
+      id,
+      character: null,
+      title: j.name,
+      engine: "claude",
+      account: "API",
+      repo: j.repo ?? null,
+      branch: j.branch ?? null,
+      portrait: null,
+      accent: null,
+      role: "run",
+      orchestrator: false,
+      now: j.state === "running" ? { state: "working", since: from } : { state: "ended", since: to },
+      status: null,
+      jump: null,
+      segments: merge(segs),
+      events: [],
+      activity: [],
+      job,
+    };
+    // A job started this very second has no span yet: it waits as a session would.
+    (run.segments.length ? agents : pending).push(run);
+    byId.set(id, run);
+  }
   // A PR or a red CI run on a branch belongs to the session working there:
   // the latest to have started by then, else the first to start after.
   const loose = [];
@@ -178,6 +220,8 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
     pending,
     lock,
     loose,
+    // Whether the day said which headless API jobs ran: false when it could not (no day yet, or an app too old to read them).
+    jobsRead: jobs !== null,
     reviews: [],
     gaps: [
       "agy and Copilot runs on the heavy lock carry no session",

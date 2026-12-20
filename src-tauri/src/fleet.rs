@@ -159,11 +159,49 @@ pub fn start_day(app: &AppHandle, dir: Option<PathBuf>) {
     };
     let app = app.clone();
     std::thread::spawn(move || {
-        let mut follower = klepsydra_fleet::history::Follower::default();
+        use klepsydra_fleet::history;
+        let mut follower = history::Follower::default();
+        let mut base: Option<Value> = None;
+        // The running headless jobs' spend as the telemetry ledger last read it.
+        let mut seen: Vec<(String, Option<u64>)> = Vec::new();
         loop {
+            let mut dirty = false;
             if let Some(view) = follower.step(&dir, unix_now()) {
-                app.state::<DayFeed>().0.publish(view.clone());
-                crate::phone::set_day(&app, &view);
+                base = Some(view);
+                dirty = true;
+            }
+            if let Some(b) = &base {
+                // A running job's live spend (#784): its session's cost in the
+                // ledger, which its telemetry export reaches every minute.
+                let sids = history::running_sessions(b);
+                let spend: Vec<(String, Option<u64>)> =
+                    match (sids.is_empty(), app.try_state::<LedgerState>()) {
+                        (false, Some(l)) => {
+                            let led = klepsydra_fleet::ledger::lock(&l.0);
+                            sids.into_iter()
+                                .map(|s| {
+                                    let m = led
+                                        .day()
+                                        .sessions
+                                        .get(&s)
+                                        .map(|t| t.cost_usd_estimate_micros);
+                                    (s, m)
+                                })
+                                .collect()
+                        }
+                        _ => Vec::new(),
+                    };
+                if spend != seen {
+                    seen = spend;
+                    dirty = true;
+                }
+                if dirty {
+                    let view = history::with_live_spend(b.clone(), |sid| {
+                        seen.iter().find(|(s, _)| s == sid).and_then(|(_, m)| *m)
+                    });
+                    app.state::<DayFeed>().0.publish(view.clone());
+                    crate::phone::set_day(&app, &view);
+                }
             }
             std::thread::sleep(REPORT_POLL);
         }
