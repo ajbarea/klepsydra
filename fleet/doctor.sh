@@ -627,7 +627,7 @@ done_sessions_check() {
   local thresh="${stale_s} s"
   (( stale_s >= 3600 && stale_s % 3600 == 0 )) && thresh="$((stale_s / 3600)) h"
   if [[ -n $list ]]; then
-    report warn "done sessions" "open and done over $thresh: ${list%; } (read report and fleet close)" count="$count" max_s="$stale_s"
+    report warn "done sessions" "open and done over $thresh: ${list%; } (read report and fleet close ID)" count="$count" max_s="$stale_s"
   else
     report ok "done sessions" "no open session done over $thresh" max_s="$stale_s"
   fi
