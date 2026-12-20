@@ -265,21 +265,22 @@ close_session_file() { # SID
   fi
   local now_boot="" now_distro=${WSL_DISTRO_NAME:-} proc_live="" f_distro
   { read -r now_boot <"${FLEET_BOOT_ID:-${KLEPSYDRA_BOOT_ID:-/proc/sys/kernel/random/boot_id}}"; } 2>/dev/null
-  if (( pid > 0 )) && [[ $boot != "?" ]]; then
-    if [[ -n $now_boot && $boot != "$now_boot" ]]; then
+  # proc_live: 1 the recorded process runs, 0 it is dead (another boot, or its
+  # pid no longer runs it), "" no evidence either way (no pid, no boot on record,
+  # or this boot's id unreadable).
+  if [[ $boot != "?" && -n $now_boot && $boot != "$now_boot" ]]; then
+    proc_live=0
+  elif (( pid > 0 )) && [[ $boot != "?" && -n $now_boot ]]; then
+    f_distro=$distro
+    [[ $f_distro == "?" ]] && f_distro=""
+    if [[ $f_distro != "$now_distro" ]]; then
+      flog WARN "close: session belongs to another distro; left open" name="$label" session="$sid" distro="$distro" check=host
+      err "refused: $label belongs to distro $distro; close it from there [check: host; fleet close --why $label]"
+      exit 1
+    elif proc_is "$pid" "$start"; then
+      proc_live=1
+    else
       proc_live=0
-    elif [[ -n $now_boot && $boot == "$now_boot" ]]; then
-      f_distro=$distro
-      [[ $f_distro == "?" ]] && f_distro=""
-      if [[ $f_distro != "$now_distro" ]]; then
-        flog WARN "close: session belongs to another distro; left open" name="$label" session="$sid" distro="$distro" check=host
-        err "refused: $label belongs to distro $distro; close it from there [check: host; fleet close --why $label]"
-        exit 1
-      elif proc_is "$pid" "$start"; then
-        proc_live=1
-      else
-        proc_live=0
-      fi
     fi
   fi
   local pane_live=0 pinfo pane_pid=""
@@ -301,7 +302,14 @@ close_session_file() { # SID
     err "refused: $label is an orchestrator session$hint [check: orchestrator; fleet close --why $label]"
     exit 1
   fi
-  if [[ $pane_live == 0 && $proc_live != 1 ]]; then
+  # A missing pane alone is no proof the process ended (pane ids are reused, and a
+  # record's pane can be stale): marking it ended needs the process to be dead.
+  if [[ $pane_live == 0 && $proc_live == "" ]]; then
+    flog WARN "close: nothing proves the process ended and no live pane; left open" name="$label" session="$sid" engine="$engine" pane="$pane" check=no_pid
+    err "refused: $label ($engine) has no live pane and nothing on record proves its process ended (no pid, or no boot to check it on), so close cannot tell whether it still runs; end it in its own terminal, or remove $f once you know it ended [check: no_pid; fleet close --why $label]"
+    exit 1
+  fi
+  if [[ $pane_live == 0 && $proc_live == 0 ]]; then
     mark_session_ended "$sid" "gone"
     flog INFO "close: stale session was already gone; marked ended" name="$label" session="$sid" engine="$engine"
     echo "closed: $label (gone; marked ended)"

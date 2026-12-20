@@ -2447,20 +2447,31 @@ rm -f -- "$sd/fleet/$SD_ORCH.json" "$sd/fleet/$SD_OSID.json" "$sd/fleet/$SD_OWN.
 # PR #895 finding: fleet close ID closes stale gone records (agy, copilot, claude) and clears doctor.
 SD_AGY="c01cc82b-f6a3-4718-afe7-e62d5c2257f9"
 SD_COP="c02cc82b-f6a3-4718-afe7-e62d5c2257f9"
+# The agy record ran on another boot (no pid); the Copilot one's pid no longer runs on this boot.
+mkdir -p "$work/p895g"
+printf 'aaaaaaaa-0000-4000-8000-000000000895\n' >"$work/b895g"
 jq -cn --arg id "$SD_AGY" --argjson at "$((noon - 10800))" --arg dir "$HOME/repo883" \
-  '{v:1,session_id:$id,engine:"agy",name:"feat/doctor-stale-done-883",role:null,state:"done",state_at:$at,ended:null,tmux:{socket:"/tmp/tmux-1001/no-such-agy883",pane:"%0"},launch_dir:$dir}' >"$sd/fleet/$SD_AGY.json"
+  '{v:1,session_id:$id,engine:"agy",name:"feat/doctor-stale-done-883",role:null,state:"done",state_at:$at,ended:null,tmux:{socket:"/tmp/tmux-1001/no-such-agy883",pane:"%0"},launch_dir:$dir,host:{boot:"99999999-0000-4000-8000-000000000895"}}' >"$sd/fleet/$SD_AGY.json"
 jq -cn --arg id "$SD_COP" --argjson at "$((noon - 10800))" --arg dir "$HOME/repo883" \
-  '{v:1,session_id:$id,engine:"copilot",state:"done",state_at:$at,ended:null,tmux:{socket:"/tmp/tmux-1001/no-such-cop883",pane:"%0"},launch_dir:$dir}' >"$sd/fleet/$SD_COP.json"
+  '{v:1,session_id:$id,engine:"copilot",state:"done",state_at:$at,ended:null,tmux:{socket:"/tmp/tmux-1001/no-such-cop883",pane:"%0"},launch_dir:$dir,claude:{pid:7777,start:987654},host:{boot:"aaaaaaaa-0000-4000-8000-000000000895"}}' >"$sd/fleet/$SD_COP.json"
 sd_out=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon sd_doc)
 check "#895: doctor flags stale done agy and copilot sessions" \
   "$(grep '^warn done sessions:' <<<"$sd_out" | grep -c 'c01cc82b.*c02cc82b\|c02cc82b.*c01cc82b')" "1"
-c_agy=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon bash "$here/fleet" close c01cc82b 2>&1); rc_agy=$?
-c_cop=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon bash "$here/fleet" close c02cc82b 2>&1); rc_cop=$?
+c_agy=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon FLEET_PROC="$work/p895g" FLEET_BOOT_ID="$work/b895g" bash "$here/fleet" close c01cc82b 2>&1); rc_agy=$?
+c_cop=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon FLEET_PROC="$work/p895g" FLEET_BOOT_ID="$work/b895g" bash "$here/fleet" close c02cc82b 2>&1); rc_cop=$?
 sd_out=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon sd_doc)
 check "#895: fleet close <id> marks gone agy and copilot records ended and clears doctor" \
   "$rc_agy:$rc_cop|$(grep -c 'closed: c01cc82b' <<<"$c_agy"):$(grep -c 'closed: c02cc82b' <<<"$c_cop")|$(jq -r '[.state, .ended.reason] | join("/")' "$sd/fleet/$SD_AGY.json")|$(jq -r '[.state, .ended.reason] | join("/")' "$sd/fleet/$SD_COP.json")|$(grep -c '^ok   done sessions:' <<<"$sd_out")" \
   "0:0|1:1|ended/gone|ended/gone|1"
 rm -f -- "$sd/fleet/$SD_AGY.json" "$sd/fleet/$SD_COP.json"
+# #895 review: with no pid or boot on record and no live pane there is no evidence the
+# process ended, so close refuses instead of marking it gone.
+jq -cn --arg id "$SD_AGY" --argjson at "$((noon - 10800))" --arg dir "$HOME/repo883" \
+  '{v:1,session_id:$id,engine:"agy",state:"done",state_at:$at,ended:null,tmux:{socket:"/tmp/tmux-1001/no-such-agy883",pane:"%0"},launch_dir:$dir}' >"$sd/fleet/$SD_AGY.json"
+c_agy=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon FLEET_PROC="$work/p895g" FLEET_BOOT_ID="$work/b895g" bash "$here/fleet" close c01cc82b 2>&1); rc_agy=$?
+check "#895 review: a record with no pid, no boot and no live pane is refused (check: no_pid), not marked gone" \
+  "$rc_agy|$(grep -c '\[check: no_pid;' <<<"$c_agy")|$(jq -r .ended "$sd/fleet/$SD_AGY.json")" "1|1|null"
+rm -rf -- "$sd/fleet/$SD_AGY.json" "$work/p895g" "$work/b895g"
 printf '{"v":1,"session_id":"%s","state":"done","state_at":%s,"ended":null}\n' "$SD_UNREAD" "$((noon - 10800))" >"$sd/fleet/$SD_UNREAD.json"
 chmod 000 "$sd/fleet/$SD_UNREAD.json"
 if ! cat "$sd/fleet/$SD_UNREAD.json" >/dev/null 2>&1; then
