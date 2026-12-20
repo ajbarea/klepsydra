@@ -165,8 +165,8 @@ const button = (doc, cls, text, label) => {
 };
 
 /**
- * Wire the rooms. `nodes`: the header pills (`needsPill`, `agentsPill`), the
- * phone tabs, the Needs you room, the toast and the layout picker.
+ * Wire the rooms. `nodes`: Needs you's toggle (`needsPill`), the view
+ * switch's segments (`agentsPill`, `dayPill`), the phone tabs, the Needs you room, the toast and the layout picker.
  * `cards()` is the wall's last painted cards; `makeFace(card)` a portrait
  * element for a blocked row; `focusCard(id)` shows a card on the wall;
  * `invoke` the app's command call (null outside the app); `openLink(url)`
@@ -230,14 +230,13 @@ export function createRooms({
     needsPill.classList.toggle("is-amber", n > 0);
     needsPill.setAttribute("aria-label", `Needs you, ${n === 0 ? "all clear" : n}`);
     if (tab) tab.classList.toggle("is-amber", n > 0);
-    agentsPill.querySelector(".rp-count").textContent = `${working} working`;
-    for (const [pill, name] of [
-      [needsPill, "needs"],
-      [agentsPill, "agents"],
-      [dayPill, "day"],
-    ]) {
-      pill?.setAttribute("aria-pressed", String(view === name));
-    }
+    // Needs you is a drawer in Amber Door (the side panel sets aria-expanded)
+    // and an on/off room otherwise; never both states on one button.
+    if (layout === "E") needsPill.removeAttribute("aria-pressed");
+    else needsPill.setAttribute("aria-pressed", String(view === "needs"));
+    // The view switch says what the wall shows: the agents stay under Amber Door's drawer.
+    agentsPill.setAttribute("aria-pressed", String(view === "agents" || (view === "needs" && layout === "E")));
+    dayPill?.setAttribute("aria-pressed", String(view === "day"));
     for (const t of tabs.querySelectorAll("button")) {
       t.setAttribute("aria-pressed", String(t.dataset.view === view));
       t.classList.toggle("is-amber", t.dataset.view === "needs" && n > 0);
@@ -650,9 +649,19 @@ export function createRooms({
     if (swipeDone(dx, dy)) markDone(shownItems().find((i) => i.key === t.row.dataset.key));
   });
 
-  needsPill.addEventListener("click", () => setView((layout === "D" || layout === "E") && view === "needs" ? "agents" : "needs", { focusTo: needsPill }));
+  needsPill.addEventListener("click", () => setView(view === "needs" ? "agents" : "needs", { focusTo: needsPill }));
   agentsPill.addEventListener("click", () => setView("agents", { focusTo: room.contains(doc.activeElement) ? agentsPill : false }));
-  dayPill?.addEventListener("click", () => setView(view === "day" ? "agents" : "day", { focusTo: dayPill }));
+  dayPill?.addEventListener("click", () => setView("day", { focusTo: dayPill }));
+  // Escape hides the view switch's tooltip until the pointer and focus leave it (WCAG 1.4.13).
+  const viewSwitch = agentsPill.closest?.(".view-switch");
+  if (viewSwitch) {
+    doc.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") viewSwitch.classList.add("tips-off");
+    });
+    const tipsBack = () => viewSwitch.classList.remove("tips-off");
+    viewSwitch.addEventListener("pointerleave", tipsBack);
+    viewSwitch.addEventListener("focusout", tipsBack);
+  }
   for (const t of tabs.querySelectorAll("button")) t.addEventListener("click", () => setView(t.dataset.view));
   picker?.addEventListener("change", () => setLayout(picker.value, true));
 
@@ -690,7 +699,7 @@ export function createRooms({
     const act = keyAction(e, { view, typing: typingIn(a), modal: modalOpen(), control: onControl(a), jump: Boolean(toastCtl.jumpId()) });
     if (!act) return;
     e.preventDefault();
-    if (act === "needs") setView((layout === "D" || layout === "E") && view === "needs" ? "agents" : "needs", { focusTo: needsPill });
+    if (act === "needs") setView(view === "needs" ? "agents" : "needs", { focusTo: needsPill });
     else if (act === "agents") setView("agents", { focusTo: room.contains(a) ? agentsPill : false });
     else if (act === "back") setView("agents", { focusTo: needsPill });
     else if (act === "day") setView(view === "day" ? "agents" : "day", { focusTo: false });

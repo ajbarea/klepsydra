@@ -1862,9 +1862,9 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
 @media (pointer: coarse) {
   .served .card .unfold,
   .served a.remote,
-  .served #day-pill { min-height: 44px; }
-  /* No keyboard to press T on. */
-  .served #day-pill kbd { display: none; }
+  .served .vs-seg { min-height: 44px; }
+  .served .vs-seg { min-width: 44px; }
+  .served .view-switch { height: auto; }
 }
 
 /* Today's controls at 44 px at phone width and on any touch screen. clock.js
