@@ -253,9 +253,9 @@ run_print() { # ID ENGINE MODEL KIND SNAP TIMEOUT  -> sets RUN_STATUS, RUN_TEXT
   if (( rc == 124 || rc == 137 )); then RUN_STATUS=timeout; return; fi
   RUN_STATUS=$(eng_classify "$rc" "$RUN_TEXT" "$(head -c 4000 "$dir/$engine.err" 2>/dev/null)")
   [[ $engine == copilot ]] || return 0
-  # Copilot's monthly refusal marks it spent until the 1st; a run that answers
-  # shows it has credits again (#849).
-  if [[ $RUN_STATUS == limit ]] && copilot_refused "$RUN_TEXT"$'\n'"$(head -c 4000 "$dir/$engine.err" 2>/dev/null)" delegate; then
+  # Copilot's monthly refusal (a failed run's own line; live, exit 1) marks it
+  # spent until the 1st; a run that answers shows it has credits again (#849).
+  if [[ $RUN_STATUS == limit ]] && (( rc != 0 )) && copilot_refused "$RUN_TEXT"$'\n'"$(head -c 4000 "$dir/$engine.err" 2>/dev/null)" delegate; then
     flog WARN "delegate: Copilot's monthly quota is spent; marked until its reset" event=fleet.delegate.spent id="$id" engine=copilot
   elif [[ $RUN_STATUS == ok ]]; then
     spent_clear copilot
@@ -267,7 +267,8 @@ run_print() { # ID ENGINE MODEL KIND SNAP TIMEOUT  -> sets RUN_STATUS, RUN_TEXT
 ORDER="" SKIPPED=""
 auto_order() { # KIND
   local e now
-  printf -v now '%(%s)T' -1
+  now=${FLEET_NOW:-}
+  [[ $now =~ ^[0-9]+$ ]] || printf -v now '%(%s)T' -1
   ORDER="" SKIPPED=""
   for e in $(eng_order "$1"); do
     if spent_until "$e" "$now" >/dev/null; then SKIPPED+="$e:spent,"; else ORDER+="$e "; fi
@@ -468,6 +469,8 @@ cmd_watch() { # ID
           turn=$((turn + 1))
           ans=$(eng_answer "$engine" "$screen" "$(meta_get "$id" prompt)")
           { stamp "$engine" "$(meta_get "$id" model)"; printf '%s\n' "$ans"; } >"$dir/answer-$turn.md"
+          # An answer shows Copilot has credits again, as in print mode (#849).
+          [[ $engine == copilot ]] && spent_clear copilot
           cp -f -- "$dir/answer-$turn.md" "$dir/answer.md"
           printf '%s\n' "$screen" >"$dir/screen.txt"
           meta_set "$id" status=idle turn="$turn"

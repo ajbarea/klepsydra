@@ -946,9 +946,14 @@ pick_file() { # newest|oldest
     END { if (f == "") exit 1; print f }'
 }
 
-# klepsydra's newest usage reading (one file per session under accounts/<id>/).
+# klepsydra's newest Claude usage reading (one file per session under
+# accounts/<id>/): the account AJ is on. agy's, Copilot's and the API's folders
+# are other engines', and `fleet accounts` rewrites Copilot's on every keepalive
+# pass, so they never name it (#849).
 newest_reading() {
-  find "$KLEPSYDRA_DIR/accounts" -mindepth 2 -maxdepth 2 -name '*.json' -printf '%T@ %p\n' 2>/dev/null | pick_file newest
+  find "$KLEPSYDRA_DIR/accounts" -mindepth 2 -maxdepth 2 -name '*.json' \
+    ! -path '*/accounts/agy-*/*' ! -path '*/accounts/copilot-*/*' ! -path '*/accounts/api-*/*' \
+    -printf '%T@ %p\n' 2>/dev/null | pick_file newest
 }
 
 # The registry, panes.tsv: pane, name, brief, then (from launch.sh) session id,
@@ -1856,7 +1861,15 @@ spent_mark() { # ENGINE RESET SOURCE
   local f=$SPENT_DIR/$1
   mkdir -p -- "$SPENT_DIR" && printf '%s %s %s\n' "$2" "${FLEET_NOW:-$(date +%s)}" "$3" >"$f.$$" && mv -f -- "$f.$$" "$f"
 }
-spent_clear() { [[ $1 =~ ^(agy|copilot)$ ]] && rm -f -- "${SPENT_DIR:?}/$1"; } # ENGINE
+# A run that answered: the mark goes, and so does a gauge reading the refusal
+# wrote (fleet accounts writes the room afresh), so the strip never holds "out".
+spent_clear() { # ENGINE
+  [[ $1 =~ ^(agy|copilot)$ ]] || return 1
+  rm -f -- "${SPENT_DIR:?}/$1"
+  local r=${FLEET_COPILOT_READING:-$KLEPSYDRA_DIR/accounts/copilot-primary/fleet-accounts.json}
+  [[ $1 == copilot && -f $r ]] && jq -e '.source == "refusal"' "$r" >/dev/null 2>&1 && rm -f -- "$r"
+  return 0
+}
 # "RESET MARKED_AT SOURCE" while ENGINE is marked spent at NOW; fails otherwise.
 spent_until() { # ENGINE NOW
   local reset at src
@@ -1865,10 +1878,11 @@ spent_until() { # ENGINE NOW
   [[ $reset =~ ^[0-9]+$ && $at =~ ^[0-9]+$ ]] && (( reset > $2 )) || return 1
   echo "$reset $at ${src:-unknown}"
 }
-# Whether a Copilot run's TEXT is the monthly-quota refusal: if so, Copilot is
-# marked spent until the 1st (SOURCE names who saw it).
+# Whether a Copilot run's TEXT is the monthly-quota refusal: a line that opens
+# with it (after any bullet), not an answer that quotes it mid-sentence. If so,
+# Copilot is marked spent until the 1st (SOURCE names who saw it).
 copilot_refused() { # TEXT SOURCE
-  grep -Eqi -- "$COPILOT_SPENT_RE" <<<"$1" || return 1
+  grep -Eqi -- "^[^[:alnum:]]*(you have )?$COPILOT_SPENT_RE" <<<"$1" || return 1
   spent_mark copilot "$(month_reset "${FLEET_NOW:-$(date +%s)}")" "$2"
 }
 

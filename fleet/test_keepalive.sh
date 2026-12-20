@@ -57,6 +57,7 @@ M = [
     ("limited: a limited send counts as a nudge", "  limited)", "  limited-never)"),
     ("room: a window at the edge counts as room", "room: (.five_hour_room > $thr and", "room: (.five_hour_room >= $thr and"),
     ("room: one of two same-named records with room is no room", "room: (if any(.[]; .room == true) then true", "room: (if all(.[]; .room == true) then true"),
+    ("#849: an early exit reads no allowances", "the strip on an old one (#849). room_on reuses this read.\naccounts\n", "the strip on an old one (#849). room_on reuses this read.\n"),
     ("#849: a Copilot reading still gives room", 'and name != "Copilot" and (.windows', "and (.windows"),
     ("#849: an unknown Copilot room is room", '{name: name, room: ((.room_pct | type) == "number" and .room_pct > 0),', '{name: name, room: ((.room_pct | type) != "number" or .room_pct > 0),'),
     ("room: unread accounts read as spent", 'if [[ -z $ACC || -z $ENG ]]; then ROOM=unread; return; fi', ":"),
@@ -865,7 +866,14 @@ check "no room anywhere: no nudge, and the log names each engine's reset" \
 check "quiet for an hour at most, though the earliest reset is two hours away: room can come back sooner" "$(state quiet_until)" "$((T0 + 3600))"
 rm -f "$work/acc.json"
 ka $((T0 + 3599)) >/dev/null
-check "quiet: a pass before then reads nothing and sends nothing" "$(sent) $(has "$(state last_result)" "quiet: all usage spent")" "0 yes"
+check "quiet: a pass before then sends nothing" "$(sent) $(has "$(state last_result)" "quiet: all usage spent")" "0 yes"
+# #849: the allowances are read on a pass that exits early, so fleet accounts
+# rewrites Copilot's gauge reading: a writer into a FIFO finishes only when read.
+mkfifo "$work/acc.fifo"
+( timeout 20 bash -c 'printf "[]" >"$1"' _ "$work/acc.fifo"; echo $? >"$work/acc.fifo.rc" ) &
+w849=$!; FLEET_KEEPALIVE_ACCOUNTS="$work/acc.fifo" ka $((T0 + 3599)) >/dev/null; wait "$w849"
+check "#849: a quiet pass still reads the allowances (Copilot's reading stays fresh)" "$(cat "$work/acc.fifo.rc") $(has "$(state last_result)" "quiet: all usage spent")" "0 yes"
+rm -f "$work/acc.fifo" "$work/acc.fifo.rc"
 acc_spent; ka $((T0 + 3600)) >/dev/null
 check "read again after the hour, still spent: quiet until the reset, 'all usage spent' not logged twice" \
   "$(state quiet_until) $(jq -r 'select(.message == "all usage spent") | .ts' "$FLEET_LOG" | grep -c .)" "$((T0 + 7200)) 1"

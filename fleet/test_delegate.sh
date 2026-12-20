@@ -73,6 +73,7 @@ if (( ! interactive )); then
     denied0) echo 'jetski: no output produced — a tool required the "read_file" permission that headless mode cannot prompt for, so it was auto-denied.' >&2 ;;
     shortlimit) echo "Rate limit reached, try again later" ;;
     monthly) printf '\nYou have exceeded your monthly quota (Request ID: 4427a283-5697-4079-b9ad-52289f815403)\n' >&2; exit 1 ;;
+    quoteok) echo 'You have exceeded your monthly quota is the error text.' ;;
     blocked) printf '**Blocked:** I cannot open the cited URLs: every fetch tool is denied.\n\n### Evidence\n' ;;
     longquota) { echo "The doc says quota and rate limit apply:"; head -c 1500 /dev/zero | tr '\0' x; } ;;
     empty) : ;;
@@ -412,6 +413,9 @@ check "an explicit --engine copilot still tries, and its answer clears the mark"
 mode copilot limit
 out=$(dl --engine copilot --kind review --dir "$repo" "$work/task.md")
 check "a limit that is not the monthly refusal marks nothing" "$(field "$out" status) $([[ -e $spentf ]] && echo marked || echo clear)" "limit clear"
+mode copilot quoteok
+out=$(dl --engine copilot --kind review --dir "$repo" "$work/task.md")
+check "a short answer that exits 0 quoting the refusal marks nothing" "$(field "$out" status) $([[ -e $spentf ]] && echo marked || echo clear)" "limit clear"
 printf '%s 1 delegate\n' "$(( $(date +%s) - 60 ))" >"$spentf"; mode copilot ok
 out=$(dl --kind review --dir "$repo" "$work/task.md")
 check "a mark whose reset has passed skips nothing" "$(field "$out" engine)" "copilot"
@@ -564,6 +568,11 @@ bash "$delegate" stop "$idc" >/dev/null 2>&1
 mode copilot ok
 out=$(dl --interactive --kind review --notify %5 --dir "$repo" "$work/task.md"); idc=$(field "$out" id)
 check "#849: auto opens agy's lane while Copilot is marked spent" "$(field "$out" engine)" "agy"
+bash "$delegate" stop "$idc" >/dev/null 2>&1
+: >"$work/sent.log"
+out=$(dl --interactive --engine copilot --kind review --notify %5 --dir "$repo" "$work/task.md"); idc=$(field "$out" id)
+wait_sent 'turn=1'
+check "#849: a Copilot lane's answer clears the mark, as in print mode" "$([[ -e $work/state/spent/copilot ]] && echo marked || echo clear)" "clear"
 bash "$delegate" stop "$idc" >/dev/null 2>&1
 rm -f "$work/state/spent/copilot"
 

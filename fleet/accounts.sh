@@ -101,11 +101,17 @@ copilot() {
   fi
   wait "$ip" 2>/dev/null
   # The fallback cut to what it says of the month's credits; a time is epoch seconds.
-  internal=$(jq -c 'def t: strings | sub("\\.[0-9]+Z$"; "Z") | if test("T") then . else . + "T00:00:00Z" end | fromdateiso8601? // null;
+  # Each field is its own or null: one missing field never drops the rest. A
+  # time is "2027-01-01", "...T00:00:00.000Z" or, live once, "...T23:06:45.458-08:00".
+  internal=$(jq -c 'def t: strings
+      | (capture("^(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})$") | .d + "T00:00:00Z" | fromdateiso8601)
+        // (capture("^(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\\.[0-9]+)?(?<z>Z|(?<s>[+-])(?<h>[0-9]{2}):(?<m>[0-9]{2}))$")
+            | (.d + "Z" | fromdateiso8601)
+              - (if .z == "Z" then 0 else ((.h | tonumber) * 3600 + (.m | tonumber) * 60) * (if .s == "+" then 1 else -1 end) end));
     .quota_snapshots.premium_interactions as $q | select($q | type == "object")
-    | {pct: ($q.percent_remaining | numbers), unlimited: ($q.unlimited == true),
-       entitlement: ($q.entitlement | numbers | select(. > 0)), used: ($q.credits_used | numbers),
-       reset: ((.quota_reset_date_utc // .quota_reset_date) | t), at: ($q.timestamp_utc | t)}
+    | {pct: (($q.percent_remaining | numbers) // null), unlimited: ($q.unlimited == true),
+       entitlement: (($q.entitlement | numbers | select(. > 0)) // null), used: (($q.credits_used | numbers) // null),
+       reset: (((.quota_reset_date_utc // .quota_reset_date) | t) // null), at: (($q.timestamp_utc | t) // null)}
     | select(.pct != null or .unlimited)' "$tmp/copilot-internal.json" 2>/dev/null | head -n 1)
   [[ -n $internal ]] || internal=null
   spent=$(spent_until copilot "$now") || spent=""
@@ -123,7 +129,8 @@ copilot() {
     + (if $usage == null then {usage_unknown: $why} else {} end)
     + if $spent != "" then
         {allowance: ($allow // $q.entitlement), room_pct: 0, room_source: "refusal", observed_at: $now,
-         spent: {since: ($sp[1] | tonumber), by: $sp[2]}, resets_at: ($sp[0] | tonumber | iso)}
+         spent: {since: ($sp[1] | tonumber), by: $sp[2]},
+         resets_at: (if ($q.reset // 0) > $now then $q.reset else ($sp[0] | tonumber) end | iso)}
       elif $allow != null and $usage != null then
         {allowance: $allow, room_pct: ([0, 100 - ($usage.used * 100 / $allow)] | max | floor), room_source: "allowance",
          observed_at: $now, resets_at: $reset}

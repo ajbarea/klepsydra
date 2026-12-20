@@ -315,11 +315,13 @@ from three places, first match wins (`fleet accounts`, `accounts.sh`):
 The refusal is recorded by `fleet delegate` (print and interactive lanes) and by
 Copilot's `errorOccurred` hook (`hooks/klepsydra-copilot-error.sh`, installed
 by `fleet install` beside the review-cap hook), which sees every Copilot run,
-workers included. It is one line in `$FLEET_STATE/spent/copilot` and holds until
-the reset, or until a Copilot run answers (`fleet delegate --engine copilot`
-still tries; `auto` skips a spent lane). No source answering means unknown room,
-which keepalive reads as no room. Each `fleet accounts` run writes the room as a
-gauge reading (`accounts/copilot-primary/fleet-accounts.json` in the app data
+workers included; only a failed model call counts, never an answer that quotes
+the words. It is one line in `$FLEET_STATE/spent/copilot` and holds until the
+reset (the quota API's date when it gives one, else the 1st), or until a
+`fleet delegate` Copilot lane answers, print or interactive (`--engine copilot`
+still tries; `auto` skips a spent lane). A worker's answer does not clear it. No
+source answering means unknown room, which keepalive reads as no room. Every
+keepalive pass runs `fleet accounts`, which writes the room as a gauge reading (`accounts/copilot-primary/fleet-accounts.json` in the app data
 dir); a Copilot reading older than 3 h shows `?` on the strip and is never the
 route. The documented source with the fallback's fields, the Copilot SDK's
 `account.getQuota`

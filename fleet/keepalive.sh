@@ -514,6 +514,10 @@ needs_you() { # add TEXT [MARK] | drop [MARK]: MARK names the line (MARK, the id
 }
 
 # --- the pass ---
+# Every pass reads the allowances, whatever it does next: `fleet accounts` then
+# rewrites Copilot's gauge reading every 10 minutes, so a busy or quiet fleet
+# never leaves the strip on an old one (#849). room_on reuses this read.
+accounts
 if (( $(num quiet_until) > now )); then save "quiet: all usage spent until $(when "$(num quiet_until)")"; exit 0; fi
 orch_state
 # No orchestrator on record: this machine runs no fleet, so there is nothing to
