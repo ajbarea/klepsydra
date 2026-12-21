@@ -17,7 +17,7 @@
   Clear mark lost at SessionEnd, no-theme rescans, legacy faceless orchestrators; reader 1 Should-fix: an id
   anywhere in argv passed, now the exact pair; launcher leak). Latency against main measured:
   78 vs 94 ms per tool call, 333 vs 239 ms per async session start (r3). keryx half: ajbarea/keryx#140 (safe first: with no `face` it chooses as before).
-- Next: r4 verify pass, make pre-push, PR, merge, `fleet install`, fill `face` in today's records BEFORE starting the
+- r4 verify: 1 Should-fix (theme test on every event, now only with no face) + fleet t() drops agent names. Next: make pre-push, PR, merge, `fleet install`, fill `face` in today's records BEFORE starting the
   new app, build-windows + install, delete picks.json, live check at 960 and 1920; keryx#140 reviewed and merged first.
 
 ## Landed 12-21: #919 the fleet guard refuses loops that poll a PR

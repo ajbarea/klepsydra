@@ -497,6 +497,7 @@ out=$(KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION=11111111-2222-4333-8444-55555555555
 id=$(field "$out" id)
 check "launch: working, with the pane and window named" "$rc $(field "$out" status) $(has "$out" 'window=eng-agy-')" "0 working yes"
 check "#884: the engine's window wears none of the caller's agent names" "$(cat "$STUB_DIR/$(last)/names")" ""
+check "#884: nor the tmux server it started" "$(tmux -L "$FLEET_SOCK" show-environment -g 2>/dev/null | grep -cE '^(KLEPSYDRA_(AGENT|SESSION)|KERYX_VOICE)=')" "0"
 a=$(tr '\n' ' ' <"$STUB_DIR/$(last)/argv")
 check "lock agy interactive: --sandbox and a settings file of its own, no -p" "$(has "$a" '--sandbox')$(has "$a" '--settings')$(has "$a" '^-p ')" "yesyesno"
 check "lock agy interactive: the lane's folder is the read-only snapshot" "$(cat "$STUB_DIR/$(last)/cwdmode") $(cat "$STUB_DIR/$(last)/files" | grep -c '\.env$')" "readonly 0"

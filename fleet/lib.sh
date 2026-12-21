@@ -111,10 +111,11 @@ fresh_preamble() { # WHY
   printf 'Fresh start: a previous agent with the brief below %s; you replace it. Before acting, rebuild state from disk and GitHub: IMPL.md in the repo and in each worktree, git log and git status per worktree, open PRs with their comments and reviews, and your repo'"'"'s lines under "Running now" in %s/queue.md. Where those are newer than the brief, they win; never redo merged work. No /code-review high (nor xhigh or max); low or medium is fine.' "$1" "$FLEET_BRIEFING"
 }
 
-# tmux on the fleet's socket. The client drops this process's trace and run id: a
-# command that starts the server would copy them into every later pane. The
-# subshell's fork is the one the command made anyway (exec).
-t() { (unset TRACEPARENT FLEET_RUN_ID; exec tmux -L "$FLEET_SOCK" "$@"); }
+# tmux on the fleet's socket. The client drops this process's trace and run id, and
+# the names of the agent whose shell runs it (docs/faces.md): a command that starts
+# the server would copy them into every later pane. The subshell's fork is the one
+# the command made anyway (exec).
+t() { (unset TRACEPARENT FLEET_RUN_ID KLEPSYDRA_AGENT KLEPSYDRA_SESSION KLEPSYDRA_SUCCEEDS KERYX_VOICE; exec tmux -L "$FLEET_SOCK" "$@"); }
 
 err() { printf 'error: %s\n' "$*" >&2; }
 
@@ -3223,7 +3224,7 @@ state_line() { # now sid old new
 # process (launch.sh's exec chain leaves claude there), or the only child of a
 # shell that is (phylax respawns an idle pane as `<shell> -lic "claude --resume
 # ID; ..."`). Prints the session its command line names with an exact
-# `--session-id ID` or `--resume ID` pair, or nothing (a hand start). Only those
+# `--session-id ID` or `--resume ID` pair (or `=ID`), or nothing (a hand start). Only those
 # processes count: a tmux server keeps the command line of the first session it
 # started, and a grep can name an id too. Fails when no Claude Code runs there.
 pane_claude() { # PANE

@@ -390,8 +390,8 @@ cmd_interactive() {
   name=eng-$engine-$id
   local cmd
   scope_prefix "$id"
-  # Its own session, not the caller's helper: none of the agent names the first
-  # new-session copies into the engines' tmux server (docs/faces.md).
+  # Its own session, not the caller's helper: no agent's names in its window (t keeps
+  # them out of a server it starts; docs/faces.md).
   printf -v cmd '%q ' env -u KLEPSYDRA_AGENT -u KLEPSYDRA_SESSION -u KLEPSYDRA_SUCCEEDS -u KERYX_VOICE \
     "${SCOPE_ARGV[@]}" "${ENG_ARGV[@]}"
   if t has-session -t "=$ENG_SESSION" 2>/dev/null; then

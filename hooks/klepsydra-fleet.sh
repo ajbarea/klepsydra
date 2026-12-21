@@ -1657,7 +1657,8 @@ main() {
   # name to go by, the role, while that session is on record. Looked up at any
   # start but a process's first, and at events that land before the start.
   local follows=0 cast=0
-  [[ -n $CAST && -r $CAST ]] && cast=1
+  # Only a session with no face yet asks (a test over 9P costs ms, every event).
+  [[ $old != *'"face":"'* && -n $CAST && -r $CAST ]] && cast=1
   if [[ $event == SessionStart && $source == clear ]]; then follows=1
   elif [[ $event != SessionEnd && $source != startup && $old != *'"face":"'* && $helper == 0 && ( $cast == 1 || $agent == heph ) ]]; then
     [[ -z $agent || ( $agent == heph && $launched_as != "$session" ) ]] && follows=1
