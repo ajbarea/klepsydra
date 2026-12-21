@@ -1,25 +1,16 @@
 # IMPL: klepsydra main
 
-## Branch fix/headless-row-784 (#784): API jobs on the wall's Headless runs row
-- Cause: the API config folders (~/.claude-api-personal) run no hooks, so a headless job wrote no
-  day-log line; only its heavy-lock runs carried its sid. Fix: headless.sh gives each job a
-  `--session-id` up front and writes `headless` start / spend / end lines (`day_line`, one block
-  in lib.sh and heavy.sh); history.rs builds `headless` (running / ended / unknown past its limit);
-  fleet.rs raises a running job's spend from the telemetry ledger (`covers` + `live_spend`, never
-  drops at midnight); day.js makes each a run; clock.js labels end + spend, the right edge names a
-  lone running job, "API jobs unknown" if unread. Demo day carries jobs (day_demo.py).
-- Checked: headless 209, history 19, crate 512, day 28, browser water_clock_fits 21, heavy 118;
-  every new guard fails its test when reverted. Live pre-merge: live-784a running, then ended
-  success $0.0033 through branch code on real data. Jobs before this change wrote no lines.
-- Review: r1 fixed in 2d1ef483; r2 (4 Should-fix: reused name of a dead job, spend drop on a
-  null/partial end, shellcheck, lone-run edge untested) fixed; r3 (1 Should-fix: a died-after-resume
-  cost shown exact) fixed structurally: history.rs `end_cost` decides exact vs floor, table test;
-  `ledger_spend` holds the app's wiring; pane total `$x+` (day.js spendTotal). #920 deferred.
-- r4 (2 Should-fix, same class): a resume that reports less than the known spend, and a job lost
-  past its limit, showed floors as exact. Fixed: headless.sh marks such a resume partial; history.rs
-  puts every job with no end through `end_cost` (a floor), and `ledger_may_raise` = not exact.
-  Accepted Minor: spend_sessions passes the clamped start (only a >24 h job on a DST fall-back day).
-- Next: r5 (last round, ceiling 5), make pre-push, PR, merge, build-windows + install, live shots.
+## Landed 12-20: #784 every API job on the Headless runs row (PR #924, 04eb85f4)
+- API config folders run no hooks, so headless jobs never reached the day log. headless.sh now
+  gives each job `--session-id` and writes `headless` start / spend / end lines (`day_line`, one
+  block in lib.sh and heavy.sh); history.rs builds `headless`; `end_cost` decides exact vs floor
+  (`$x+`); fleet.rs raises any non-exact job from the telemetry ledger (`ledger_spend`, never drops);
+  day.js / clock.js draw each job as a run with its end and spend, "API jobs unknown" if unread.
+- Review r1-r5 (Opus readers, r5 clean). Installed 12-20 8:37 PM; live job live-784b on the
+  installed wall: running "$0.00 so far" at the right edge, then done (shots/2026-12-20/klepsydra-784-*).
+- Follow-ups: #920 (dead runner reads running until its limit), #921 (four spend edges, incl. sub-cent).
+- Verify: `bash fleet/test_headless.sh`, `cd src-tauri/fleet && cargo test --lib history`,
+  `node --test src/fleet-day.test.js`, `scripts/test_wall_browser.py water_clock_fits`.
 
 ## Branch fix/copilot-quota-849 (#849): a spent or unread Copilot quota is no room
 - lib.sh spent_mark/spent_until/copilot_refused: "RESET MARKED_AT SOURCE" in $FLEET_STATE/spent/copilot,
