@@ -365,21 +365,23 @@ pub fn view(entry: &Entry, now: i64) -> Option<View> {
 /// The orchestrator's role goes to the newest live session of each face that
 /// has it, so the active one and its warm backup (the other face) both show it,
 /// while one it replaced, or one that ended, shows as a worker. Faces stay as
-/// their records name them.
+/// their records name them. A record with no face yet (one written before
+/// faces) is a face of its own.
 fn one_orchestrator_a_face(shown: &mut [View]) {
-    let mut newest: HashMap<Option<String>, (i64, String)> = HashMap::new();
+    let group = |v: &View| v.face.clone().unwrap_or_else(|| format!("session {}", v.session_id));
+    let mut newest: HashMap<String, (i64, String)> = HashMap::new();
     for v in shown.iter_mut() {
         v.orchestrator = v.orchestrator && v.status != Status::Ended;
         if v.orchestrator {
             let key = (v.started_at.unwrap_or(0), v.session_id.clone());
-            let best = newest.entry(v.face.clone()).or_insert_with(|| key.clone());
+            let best = newest.entry(group(v)).or_insert_with(|| key.clone());
             if key > *best {
                 *best = key;
             }
         }
     }
     for v in shown.iter_mut().filter(|v| v.orchestrator) {
-        v.orchestrator = newest[&v.face].1 == v.session_id;
+        v.orchestrator = newest[&group(v)].1 == v.session_id;
     }
 }
 
@@ -1376,6 +1378,16 @@ mod tests {
         );
         assert_eq!(card(&s, "late").face.as_deref(), Some(HEPH));
         assert_eq!(card(&s, "promoted").face.as_deref(), Some("bm_george"));
+    }
+
+    #[test]
+    fn orchestrators_with_no_face_yet_each_keep_the_role() {
+        let mut heph = orchestrator("heph", NOW - 100, "x");
+        let mut athena = orchestrator("athena", NOW - 900, "x");
+        heph.file.face = None;
+        athena.file.face = None;
+        let s = snapshot(&[heph, athena], NOW);
+        assert!(card(&s, "heph").orchestrator && card(&s, "athena").orchestrator);
     }
 
     #[test]

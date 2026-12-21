@@ -5,16 +5,20 @@
   its record; crate, pages, Ledger, strip, phone, doctor, handoff and keryx only read it. Gone: own-voice
   precedence, `ceded`, `picks.json`, `castPicks`, `characterOf`, the Ledger's voices / home_voices / picks / labels.
 - Clear writes `<id>.cleared` and keeps the record (clear.rs, scan.rs); the hook takes the mark away.
-- The orchestrator is the session launch.sh started in his own process: its command line has KLEPSYDRA_SESSION
-  (`started_with`). A helper with his name has not, and is not in his pane. By hand: `follows` + on record.
+- The orchestrator is the session launch.sh started in his own process: its command line has `--session-id
+  $KLEPSYDRA_SESSION` (`started_with`, via `argv_session`, shared with lib.sh's pane_claude). A helper with
+  his name has not, and is not in his pane. By hand: `follows` + on record. delegate's windows and a tmux server
+  the launcher starts drop the agent names.
 - Verify: `python3 -I scripts/test_faces.py` (and `--mutate`: all killed), `bash hooks/test_fleet.sh`,
-  `make test-fleet FLEET_PICK=launch|doctor|brief`, `cargo test -p klepsydra-fleet --lib`, `node --test src/*.test.js`,
+  `make test-fleet FLEET_PICK=launch|doctor|brief|resume`, `make test-launch test-delegate test-cap`, `cargo test -p klepsydra-fleet --lib`, `node --test src/*.test.js`,
   the three browser suites (wall and phone also fail on main: #935).
 - Review: r1 (/code-review + reader: 5 Should-fix, fixed in 2794f8a8), r2 (3 Should-fix:
-  role read from records and event order, now from the process; mutants run on failing seeds, now checked first). Latency against main measured:
-  80 vs 101 ms per tool call, 344 vs 258 ms per async session start. keryx half: ajbarea/keryx#140, merges after this.
-- Next: r3, make pre-push, PR, merge, `fleet install`, fill `face` in today's records BEFORE starting the
-  new app, build-windows + install, delete picks.json, live check at 960 and 1920, then merge keryx#140.
+  role read from records and event order, now from the process; mutants run on failing seeds, now checked first), r3 (/code-review 5: helper with no process found,
+  Clear mark lost at SessionEnd, no-theme rescans, legacy faceless orchestrators; reader 1 Should-fix: an id
+  anywhere in argv passed, now the exact pair; launcher leak). Latency against main measured:
+  80 vs 101 ms per tool call, 344 vs 258 ms per async session start. keryx half: ajbarea/keryx#140 (safe first: with no `face` it chooses as before).
+- Next: r4 verify pass, make pre-push, PR, merge, `fleet install`, fill `face` in today's records BEFORE starting the
+  new app, build-windows + install, delete picks.json, live check at 960 and 1920; keryx#140 reviewed and merged first.
 
 ## Landed 12-21: #919 the fleet guard refuses loops that poll a PR
 - fleet_guard.py `check_pr_polls` (kind `poll`), called at the end of the top `analyze`. `Code` reads

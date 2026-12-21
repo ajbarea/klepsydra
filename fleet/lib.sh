@@ -3227,25 +3227,40 @@ state_line() { # now sid old new
 # processes count: a tmux server keeps the command line of the first session it
 # started, and a grep can name an id too. Fails when no Claude Code runs there.
 pane_claude() { # PANE
-  local info pid a prev="" pc_argv=() pc_kids=()
+  local info pid a claude_argv=() pc_kids=()
   info=$(t display-message -p -t "$1" '#{pane_id} #{pane_dead} #{pane_pid}' 2>/dev/null) || return 1
   [[ $info == "$1 0 "* ]] || return 1
   pid=${info##* }
   [[ $pid =~ ^[0-9]+$ ]] || return 1
-  { mapfile -d '' -t pc_argv <"${FLEET_PROC:-/proc}/$pid/cmdline"; } 2>/dev/null || return 1
-  a=${pc_argv[0]-} a=${a##*/} a=${a#-}
+  { mapfile -d '' -t claude_argv <"${FLEET_PROC:-/proc}/$pid/cmdline"; } 2>/dev/null || return 1
+  a=${claude_argv[0]-} a=${a##*/} a=${a#-}
   if [[ $SHELLS == *" $a "* ]]; then
     { read -r -a pc_kids <"${FLEET_PROC:-/proc}/$pid/task/$pid/children"; } 2>/dev/null
     (( ${#pc_kids[@]} == 1 )) && [[ ${pc_kids[0]} =~ ^[0-9]+$ ]] || return 1
-    { mapfile -d '' -t pc_argv <"${FLEET_PROC:-/proc}/${pc_kids[0]}/cmdline"; } 2>/dev/null || return 1
+    { mapfile -d '' -t claude_argv <"${FLEET_PROC:-/proc}/${pc_kids[0]}/cmdline"; } 2>/dev/null || return 1
   fi
-  [[ ${pc_argv[0]-} == claude || ${pc_argv[0]-} == */claude ]] || return 1
-  for a in "${pc_argv[@]:1}"; do
-    [[ ($prev == --session-id || $prev == --resume) && $a =~ $UUID_RE ]] && { printf '%s' "$a"; return 0; }
+  [[ ${claude_argv[0]-} == claude || ${claude_argv[0]-} == */claude ]] || return 1
+  argv_session --session-id --resume
+  printf '%s' "$ARGV_SESSION"
+}
+
+# --- claude argv: identical in hooks/klepsydra-fleet.sh and fleet/lib.sh ---
+# Sets ARGV_SESSION to the id Claude Code's command line (the caller's array
+# claude_argv) names in an exact `FLAG ID` or `FLAG=ID` pair, for any FLAG
+# given, or to nothing. A prompt or a grep naming an id is no such pair.
+argv_session() { # FLAG...
+  local a f prev=""
+  ARGV_SESSION=""
+  for a in "${claude_argv[@]:1}"; do
+    for f; do
+      if [[ $prev == "$f" && $a =~ $UUID_RE ]]; then ARGV_SESSION=$a; return 0; fi
+      if [[ $a == "$f="* && ${a#*=} =~ $UUID_RE ]]; then ARGV_SESSION=${a#*=}; return 0; fi
+    done
     prev=$a
   done
   return 0
 }
+# --- end claude argv ---
 # The orchestrator's session crons: the move and fleet recover add them to fleet schedule.
 # The session crons the orchestrator hook recorded at SID's last stop, one JSON
 # object a line (id, schedule, recurring, prompt), plus fid, the fleet schedule id

@@ -370,11 +370,32 @@ nested_claude() { # pid
   (claude_ancestor "${stat[1]}")
 }
 
-# Whether process `pid` was started with `word` on its command line.
-started_with() { # pid word
-  local -a argv=()
-  { mapfile -d '' -t argv <"$PROC_ROOT/$1/cmdline"; } 2>/dev/null
-  [[ " ${argv[*]} " == *" $2 "* ]]
+# --- claude argv: identical in hooks/klepsydra-fleet.sh and fleet/lib.sh ---
+# Sets ARGV_SESSION to the id Claude Code's command line (the caller's array
+# claude_argv) names in an exact `FLAG ID` or `FLAG=ID` pair, for any FLAG
+# given, or to nothing. A prompt or a grep naming an id is no such pair.
+argv_session() { # FLAG...
+  local a f prev=""
+  ARGV_SESSION=""
+  for a in "${claude_argv[@]:1}"; do
+    for f; do
+      if [[ $prev == "$f" && $a =~ $UUID_RE ]]; then ARGV_SESSION=$a; return 0; fi
+      if [[ $a == "$f="* && ${a#*=} =~ $UUID_RE ]]; then ARGV_SESSION=${a#*=}; return 0; fi
+    done
+    prev=$a
+  done
+  return 0
+}
+# --- end claude argv ---
+
+# Whether Claude Code at `pid` was started as session `id`: `--session-id id`,
+# which launch.sh puts first. Never `--resume`: a helper may resume his session
+# with --fork-session. Only the first items are read, never the brief.
+started_with() { # pid id
+  local -a claude_argv=()
+  { mapfile -d '' -t -n 8 claude_argv <"$PROC_ROOT/$1/cmdline"; } 2>/dev/null
+  argv_session --session-id
+  [[ -n $ARGV_SESSION && $ARGV_SESSION == "$2" ]]
 }
 
 # --- live shells: identical in hooks/klepsydra-fleet.sh and fleet/lib.sh ---
@@ -1553,14 +1574,12 @@ main() {
   # neither in that pane (live_session, the registry, the window's colour) nor
   # the orchestrator. Only the process launch.sh started has its session id
   # (KLEPSYDRA_SESSION) on its command line, through every /clear, /resume and
-  # /branch; with no process found, only a /clear is taken for his, since no
-  # headless run has one.
+  # /branch. With no process found the name decides, as it did before.
   local launched_as=${KLEPSYDRA_SESSION:-} helper=0
   [[ $launched_as =~ $UUID_RE ]] || launched_as=$session
   if [[ -n $found_pid ]] && nested_claude "$found_pid"; then helper=1
-  elif [[ $launched_as != "$session" ]]; then
-    if [[ -n $found_pid ]]; then started_with "$found_pid" "$launched_as" || helper=1
-    elif [[ $source != clear ]]; then helper=1; fi
+  elif [[ -n $found_pid && $launched_as != "$session" ]]; then
+    started_with "$found_pid" "$launched_as" || helper=1
   fi
   (( helper )) && tmux_socket="" tmux_pane=""
   # Who the session is in the fleet: the agent name launch.sh starts it
@@ -1637,9 +1656,10 @@ main() {
   # Control link, the orchestrator its face, and one started by hand, who has no
   # name to go by, the role, while that session is on record. Looked up at any
   # start but a process's first, and at events that land before the start.
-  local follows=0
+  local follows=0 cast=0
+  [[ -n $CAST && -r $CAST ]] && cast=1
   if [[ $event == SessionStart && $source == clear ]]; then follows=1
-  elif [[ $event != SessionEnd && $source != startup && $old != *'"face":"'* && $helper == 0 ]]; then
+  elif [[ $event != SessionEnd && $source != startup && $old != *'"face":"'* && $helper == 0 && ( $cast == 1 || $agent == heph ) ]]; then
     [[ -z $agent || ( $agent == heph && $launched_as != "$session" ) ]] && follows=1
   fi
   if (( follows )); then
@@ -1656,7 +1676,7 @@ main() {
   # The session's face, under the lock, so two starting together never take one.
   # Hooks land out of order: an event that creates the record without being its
   # start leaves the face to the next event, so a /clear is known by then.
-  if [[ $old != *'"face":"'* && $event != SessionEnd && ( $event == SessionStart || -n $old ) ]]; then
+  if [[ $old != *'"face":"'* && $event != SessionEnd && ( $event == SessionStart || -n $old ) && ( $cast == 1 || $orchestrator == true ) ]]; then
     local clear_pane="" succeeds=""
     (( follows )) && [[ -z $cleared_face ]] && clear_pane=$tmux_pane
     [[ $agent == heph && ${KLEPSYDRA_SUCCEEDS:-} =~ ^[0-9a-f-]{36}$ ]] && succeeds=$KLEPSYDRA_SUCCEEDS
@@ -1706,8 +1726,9 @@ main() {
   if [[ ${tmux_socket##*/} == klepsydra && -n $tmux_pane && -f $file && -n $CAST && $CAST -nt $file ]]; then recolour=1; fi
   if [[ -n $new ]]; then
     write_atomic "$file" "$new"
-    # The wall's Clear hid this card until its session was heard from (clear.rs).
-    [[ -e $fleet/$session.cleared ]] && rm -f -- "$fleet/${session:?}.cleared"
+    # The wall's Clear hid this card until its session was heard from (clear.rs);
+    # its end is no sign of life.
+    [[ $event != SessionEnd && -e $fleet/$session.cleared ]] && rm -f -- "$fleet/${session:?}.cleared"
   fi
   (( recolour )) && touch -c -- "$file" 2>/dev/null
   history_lines

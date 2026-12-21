@@ -90,10 +90,10 @@ class Sim:
         s["pid"] = self.spawn()
         self.proc(s["pid"], 1, "claude", "--session-id", sid, "--remote-control", name)
 
-    def spawn(self, parent=1):
+    def spawn(self, parent=1, *args):
         """A Claude Code process and the shell its hooks run in; returns its pid."""
         self.pid += 2
-        self.proc(self.pid, parent, "claude")
+        self.proc(self.pid, parent, "claude", *args)
         self.proc(self.pid + 1, self.pid, "bash")
         return self.pid
 
@@ -360,7 +360,10 @@ class Sim:
             s = self.sessions[boss]
             detached = self.rng.random() < 0.5
             env = {"KERYX_VOICE": s["face"] or HEPH, **s["env"]}
-            pid = self.spawn(1 if detached else s["pid"])
+            # Its command line may name the agent's first session, but not as its own.
+            first = s["env"].get("KLEPSYDRA_SESSION", boss)
+            argv = self.rng.choice([(), ("-p", "check", first), ("--resume", first, "--fork-session"), (f"--resume={first}",)])
+            pid = self.spawn(1 if detached else s["pid"], *argv)
             self.helpers.add(pid)
             self.begin(self.new(pid, env))
 
@@ -431,12 +434,15 @@ MUTANTS = [
     ("a running session idle for a day stops counting", [("(( runs || $3 - last", "(( $3 - last")]),
     ("a repeat ignores who runs", [("* 2 + ${worn[$c]:-0} ))", "* 2 ))")]),
     ("a repeat takes any face", [("if [[ -z $least ]] || (( key < least ))", "if [[ -z $least ]] || (( 1 ))")]),
-    ("a detached helper is the agent it came from", [('|| helper=1\n    elif', '|| :\n    elif')]),
+    ("a nested helper is the agent it came from", [('nested_claude "$found_pid"; then helper=1', 'nested_claude "$found_pid"; then :')]),
+    ("a detached helper is the agent it came from", [('started_with "$found_pid" "$launched_as" || helper=1', 'started_with "$found_pid" "$launched_as" || :')]),
+    ("his id anywhere on the command line is his launch", [('argv_session --session-id\n  [[ -n $ARGV_SESSION && $ARGV_SESSION == "$2" ]]', '[[ " ${claude_argv[*]} " == *" $2 "* ]]')]),
+    ("a --resume of his id is his launch", [("argv_session --session-id\n", "argv_session --session-id --resume\n")]),
     ("only his first session is his", [('started_with "$found_pid" "$launched_as" || helper=1', "helper=1")]),
     ("an event before the start does not follow him", [("$event != SessionEnd && $source != startup &&", "$event == SessionStart && $source != startup &&")]),
     ("a /resume in his terminal does not follow him", [("$event != SessionEnd && $source != startup &&", "$event != SessionEnd && $event != SessionStart &&")]),
     ("one started by hand loses the role at a /clear", [("$helper == 0 && $cleared_orch == true", "$helper == 0 && $cleared_orch == never")]),
-    ("an early event settles the face", [("&& ( $event == SessionStart || -n $old ) ]]; then\n    local clear_pane", "]]; then\n    local clear_pane")]),
+    ("an early event settles the face", [("&& ( $event == SessionStart || -n $old ) && ( $cast", "&& ( $cast")]),
     ("the orchestrator takes a face that is worn", [("elif (( ${worn[$other]:-0} < ${worn[$hint]:-0} )); then c=$other", "elif false; then :")]),
     ("the orchestrator takes the face seen last", [("&& ${seen_at[$other]:--1} < ${seen_at[$hint]:--1}", "&& ${seen_at[$other]:--1} > ${seen_at[$hint]:--1}")]),
     ("a /clear loses the orchestrator's face", [('if [[ $4 == true ]] && reserved_face "${6:-}"; then', "if false; then")]),

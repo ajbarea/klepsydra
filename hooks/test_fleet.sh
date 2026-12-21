@@ -579,7 +579,9 @@ check "an empty record is" "$(hfield .state)" '"working"'
 : >"${hfile%.json}.cleared"
 fire user-prompt.json ".session_id = \"$H\" | .prompt = \"again\""
 check "a cleared card's next event takes the mark away" "$([[ -e ${hfile%.json}.cleared ]] && echo there || echo gone)" "gone"
+: >"${hfile%.json}.cleared"
 fire session-end.json ".session_id = \"$H\""
+check "its end leaves it: a silent card cleared stays cleared when it ends" "$([[ -e ${hfile%.json}.cleared ]] && echo there || echo gone)" "there"
 : >"${hfile%.json}.cleared"
 fire post-tool-bash.json ".session_id = \"$H\""
 check "an event an ended session ignores leaves it" "$([[ -e ${hfile%.json}.cleared ]] && echo there || echo gone)" "there"
@@ -1731,6 +1733,9 @@ check "proc stat block identical in the fleet scripts (#416)" "$(pblock "$hook")
 sblock() { sed -n '/^# --- live shells/,/^# --- end live shells ---$/p' "$1"; }
 check "live shells block present" "$([[ -n "$(sblock "$hook")" ]] && echo yes)" "yes"
 check "live shells block identical in the fleet scripts (#416)" "$(sblock "$hook")" "$(sblock "$here/../fleet/lib.sh")"
+ablock() { sed -n '/^# --- claude argv/,/^# --- end claude argv ---$/p' "$1"; }
+check "claude argv block present" "$([[ -n "$(ablock "$hook")" ]] && echo yes)" "yes"
+check "claude argv block identical in the fleet scripts (#884)" "$(ablock "$hook")" "$(ablock "$here/../fleet/lib.sh")"
 # shellcheck disable=SC2016 # a literal $PROC_ROOT, as the scripts spell it
 check "the launcher parses /proc only in the block (and the lock dir block's boot id and btime)" \
   "$(sed -e '/^# --- proc stat/,/^# --- end proc stat ---$/d' -e '/^# --- lock dir/,/^# --- end lock dir ---$/d' "$here/klepsydra-launch.sh" | grep -cE 'read -r -a stat|<"?(/proc|\$PROC_ROOT)/')" "0"
@@ -2133,6 +2138,22 @@ check "#884: a detached helper is not in the pane it inherits, and leaves its co
 rm -f "$wfile"
 fire session-start.json ".session_id = \"$W\"" KLEPSYDRA_AGENT=sphragis KLEPSYDRA_SESSION="$H" KLEPSYDRA_PID=1510 "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%3 >/dev/null
 check "#884: nor is a worker's" "$(jq -c .tmux "$wfile")" "null"
+rm -f "$wfile"
+for argv in "-p|check|$H|please" "--resume|$H|--fork-session|-p|review" "--resume=$H|-p|review"; do
+  IFS='|' read -ra words <<<"$argv"
+  mkproc 1500 1 claude 9400000 S claude "${words[@]}"
+  fire session-start.json ".session_id = \"$W\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$H" KLEPSYDRA_PID=1510 "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%3 >/dev/null
+  check "#884: a helper whose command line names his id otherwise is still a helper: ${words[0]}" \
+    "$(jq -c '[.orchestrator, .tmux, (.face | . != "bf_emma" and . != "am_michael")]' "$wfile")" '[false,null,true]'
+  rm -f "$wfile"
+done
+mkproc 1500 1 claude 9400000 S claude "--session-id=$W" -p review
+fire session-start.json ".session_id = \"$W\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$W" KLEPSYDRA_PID=1510 "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%3 >/dev/null
+check "#884: --session-id=ID is his launch too" "$(jq -c '[.orchestrator, .tmux.pane]' "$wfile")" '[true,"%3"]'
+rm -f "$wfile"
+mkproc 1500 1 claude 9400000 S claude -p review
+fire session-start.json ".session_id = \"$W\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$H" KLEPSYDRA_PID=999 "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%3 >/dev/null
+check "#884: with no process found, the name decides, pane and all" "$(jq -c '[.orchestrator, .tmux.pane]' "$wfile")" '[true,"%3"]'
 rm -f "$wfile"
 # He keeps the role and the face in his own process, however a session starts
 # there, whichever of its events lands first, and whatever became of the record
