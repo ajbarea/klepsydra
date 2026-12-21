@@ -1,6 +1,19 @@
 # IMPL: klepsydra main
 
-## Branch guard-919 (#919): the fleet guard refuses loops that poll a PR
+## Branch refactor/faces-allocator-884 (#884, #882; refs #779, #675): one face allocator, one `face` field
+- Design: docs/faces.md. The fleet hook's `allocate_face` gives each session one face at its start, in
+  its record; crate, pages, Ledger, strip, phone, doctor, handoff and keryx only read it. Gone: own-voice
+  precedence, `ceded`, `picks.json`, `castPicks`, `characterOf`, the Ledger's voices / home_voices / picks / labels.
+- Clear writes `<id>.cleared` and keeps the record (clear.rs, scan.rs); the hook takes the mark away.
+- launch.sh passes KLEPSYDRA_SESSION, so a helper that inherits heph's name is a worker.
+- Verify: `python3 -I scripts/test_faces.py` (and `--mutate`: 15 of 15 killed), `bash hooks/test_fleet.sh`,
+  `make test-fleet FLEET_PICK=launch|doctor|brief`, `cargo test -p klepsydra-fleet --lib`, `node --test src/*.test.js`,
+  the three browser suites.
+- Next: hook latency against main's, build-windows --check, make pre-push, PR, Opus review to clean, merge,
+  build-windows + install + `fleet install`, one-time fill of `face` in today's records, live check at 960 and
+  1920, then the keryx PR (keryx#136: speak in `face`).
+
+## Landed 12-21: #919 the fleet guard refuses loops that poll a PR
 - fleet_guard.py `check_pr_polls` (kind `poll`), called at the end of the top `analyze`. `Code` reads
   every command, those of functions, shells, substitutions, ssh, tmux and watch too, with one table of
   functions; `Code.place` puts each in its loops; `Loop.settle` finds the variables that differ per
@@ -17,10 +30,10 @@
 - Review: r1 (/code-review 11 findings, reader 5 Should-fix) and r2 (1 Blocking: a lexer change let older rules
   miss commands, taken out; 1 doc claim) and r3 (1 doc claim, no code bug) all fixed. main's own case hole: #929. Deferred, Minor: `while [[ .. ]] do`
   with no `;` (the shared reader takes the body as [['s words, for every rule).
-- Verify pass on r3's fixes: mergeable (its doc wording applied). First pre-push hit the suite's 3600 s
-  cap in the mutant run: a mutant's run now ends at its first failing case (`FirstFailure`): all 1,062
-  killed in 18 min. Next: a look at that change, make pre-push (alone), PR, merge, AJ's root install
-  (docs/fleet-guard.md), live check, fleet done guard-919.
+- Landed 12-21: PR #930 squash-merged as d733500a, every CI job green, `fleet install` run. The merged
+  entry refuses the loop (Bash and Monitor) and passes one read and `gh event listen`.
+- Next: the root install (docs/fleet-guard.md), then one live check of a refused loop and
+  an allowed read. Follow-up: #929.
 
 ## Landed 12-20: #784 every API job on the Headless runs row (PR #924, 04eb85f4)
 - API config folders run no hooks, so headless jobs never reached the day log. headless.sh now

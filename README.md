@@ -192,7 +192,7 @@ account is inside it.
 ## Install
 
 **1. Publish the numbers and the sessions.** Copy the hooks, the launcher and
-its tmux settings, the cast (the voice-to-colour table the hook reads until
+its tmux settings, the cast (the face-to-colour table the hook reads until
 the overlay writes the theme worn to its data dir), and
 point Claude Code at the hooks. Starting sessions from
 the wall needs tmux 3.3 or later (`remain-on-exit failed`); Ubuntu 24.04's 3.4
@@ -450,7 +450,9 @@ the gauge keeps working either way; once the hook is re-copied, that folder
 holds nothing current and can be deleted. Step 1 re-copies `klepsydra-cast.json` too: a
 cast from before the character colours has no accents, so the buttons would
 lack markers while their tmux windows stay plain. The same holds whenever the cast
-grows: a voice missing from the installed copy gets no window colour. A fleet
+grows: a face missing from the installed copy gets no window colour. Install the
+hooks with every app update: the hook gives each session its face, and an app
+newer than the hook shows medallions until the hook is copied. A fleet
 hook from before Ping counts no turns, so its sessions get the done chime by
 an older rule that can also chime when a session is resumed or a turn is
 interrupted.
@@ -688,9 +690,9 @@ Rename the tab by hand to exactly the session's name (right-click the tab,
 Rename tab), or start the session from **+ New session**, which needs no tab
 title.
 
-**Clear** on an ended or silent card removes it now. A session that is still
-running brings its card back at its next event, without its start time or the
-repos it touched.
+**Clear** on an ended or silent card takes it off the wall now. Its record
+stays, so its face is still counted as shown today, and a session that is still
+running brings its card back at its next event.
 
 With no session running, Hesychia, Keeper of Quiet, holds the wall in place of
 the cards: "All quiet.", a line on what will appear, and one large **Ignite
@@ -925,13 +927,13 @@ the tmux status bar and a 4 px left marker on its card's **Open terminal**
 button (6 px for Aletheia, the one accent under 3:1 on the button at rest or on hover), so the
 gold marker leads to the gold window. The fleet hook sets the window's colours
 (`window-status-style`, and `window-status-current-style` with black or white
-text, whichever reads better) at the session's start, whenever its keryx
-voice changes and at its first event after a theme switch, only on the
+text, whichever reads better) at the session's start and at its first event
+after a theme switch, only on the
 `klepsydra` socket, from the theme worn (`<app data dir>/cast.json`, else
 `~/.claude/klepsydra-cast.json`). The button is neutral by default, so emphasis
 follows urgency and not whichever character a session got. The one filled
 button is on a card that needs you (also the quiet "needs you?"): amber, black
-text at 9:1, no marker. A session whose voice is no character gets the plain
+text at 9:1, no marker. A session with no character gets the plain
 neutral button and tmux's default colour; a disabled button has neither fill
 nor marker. The status tones (card edge, pill, badges) stay status-only.
 Windows Terminal tabs opened by hand are not coloured.
@@ -942,44 +944,27 @@ its first eight sessions, `?demo&empty` the empty wall, `?demo&ended` the
 wall with only an ended card, and `&theme=professions` or `&theme=dicebear`
 another character theme.
 
-A session's face follows its keryx voice, so it stays the same while the
-session moves between repos. Sixteen voices, all fourteen in keryx's rotation pool,
-`af_nicole` (keryx's fifteenth, before any blend) and `bf_alice` (Techne's, which only a pick lands on), are cast
-as characters and show their portraits: ten from kourai-khryseai and six (Chronos,
-Argos, Hermes, Elpis, Hesychia, Athena) painted for this app. Portraits are drawn to one canon: the
-gods who run the forge (Hephaestus, Athena) are drawn in flesh, the golden
-maidens Hephaestus forged (Techne, Metis, Mneme, Kallos, Dokimasia, Aidos) in
-gold or metal, and the visitors (Hermes, Chronos, Argos, Elpis, Hesychia,
-Aletheia, Cupid, Puck) as themselves. `docs/characters/portrait-briefs.md` holds a paste-ready
-kit for each painted character. The orchestrator wears Hephaestus or
-Athena (`bf_emma`), equals, one per session: a new
-orchestrator session takes the one no other orchestrator card on the wall
-wears (a live one first), keeps it, and a `/clear` passes it on. With both
-shown it is the one seen least recently; on a tie or with neither, the one
-`~/.local/state/fleet-orchestrator/orchestrator.face` names (`athena`, else
-Hephaestus). No worker ever wears either.
-Any other voice shows the voice's name
-and a forge medallion: a laurel ring on a dark disc around the name's
-initial, struck in one of six kourai metals (gold, bronze, copper, rose gold,
-pale gold, verdigris) picked by the voice, so two voices with one initial
-usually differ. A session without keryx is named by its session, else its
-folder, and its metal is picked by its session id.
+Each session gets one face when it starts and keeps it for life, whatever repo
+it moves to and whatever ends or starts beside it. The fleet hook gives it, in
+the session's record, and the wall, Today, the Ledger, the strip, the phone
+wall and keryx all read it there, so a session also speaks in its face's voice.
+A worker takes a face no session has shown in the last 24 hours; once all
+fourteen workers' faces are taken, the least shown. Hephaestus and Athena are
+the orchestrator's alone: a new orchestrator takes the one no running session
+wears, else the one seen longest ago, and a `/clear` passes it on. A record from
+before faces were kept shows a forge medallion until the session's next event: a
+laurel ring on a dark disc around the initial of its name, in one of six kourai
+metals. [docs/faces.md](docs/faces.md) has the rules and why.
 
-While keryx is muted (`/keryx off`) it holds no new terminal, so a session
-takes the voice keryx remembers for a repo and the cast stays on screen: the
-repo it starts in at first, then, once it edits files in a repo keryx knows,
-that repo's. So agents launched from one folder read as the repos they work
-in. Changing folder alone never changes the voice, and a voice keryx holds
-for the terminal always wins.
-
-Sessions sharing a voice show its face by claim: a session that has not ended
-before one that has, then a voice keryx held before a repo's, then the first
-started. The others show a medallion and their own name until the keeper leaves;
-two running sessions that keryx itself gave one voice both keep it. So a held
-face changes with the status only once, when its session ends beside a running
-one with the same voice (after `/clear`, the new session keeps the portrait). A
-session on a repo's voice also changes face when an edit takes it to another
-repo's.
+The sixteen faces are keyed by keryx voice ids: all fourteen voices in keryx's
+rotation pool, `af_nicole` and `bf_alice` (Techne's). Ten portraits come from
+kourai-khryseai and six (Chronos, Argos, Hermes, Elpis, Hesychia, Athena) were
+painted for this app. Portraits are drawn to one canon: the gods who run the
+forge (Hephaestus, Athena) are drawn in flesh, the golden maidens Hephaestus
+forged (Techne, Metis, Mneme, Kallos, Dokimasia, Aidos) in gold or metal, and
+the visitors (Hermes, Chronos, Argos, Elpis, Hesychia, Aletheia, Cupid, Puck) as
+themselves. `docs/characters/portrait-briefs.md` holds a paste-ready kit for
+each painted character.
 
 On a Comfortable card the character arrives in a header band. Their cut-out
 half-figure stands on the band's foot and breaks the card's frame, rising 52 px
@@ -1083,9 +1068,9 @@ colour theme does; each card's colour is its own `--accent`.
 
 Each theme is one data file, `src/fleet/themes/<id>.json`, shaped like the
 others and keyed by the same keryx voice ids; a page loads Kourai's with
-itself and another the first time it is worn, so a voice is one character in
-every theme and the speaking waves and which session keeps a face never
-change. A test holds every theme to every voice. Only Kourai has
+itself and another the first time it is worn, so a face key is one character in
+every theme and no session changes face key with the theme. A test holds every
+theme to every key. Only Kourai has
 half-figures and idle loops, so in the other two a card keeps its round face on the band
 and the portrait button opens the face drawn large. The empty wall's keeper
 is each theme's `af_nicole` (Hesychia, the Librarian, Luna). Picking with
@@ -1331,14 +1316,10 @@ hidden while everything is zero; a compact card shows its three most telling
 parts. A chip such as "3 blocked" counts the tool calls a hook or a
 permission rule turned down in that session, and opens the drawer for it. The
 **Ledger** button in the header opens the drawer for every session: today's
-totals, tokens per character (by the voice in each session's own fleet file
-when it was first seen, or the voice that later replaces a repo's home voice
-as on the card, written to the day file at once, so a character keeps its
-tokens after its card is cleared and sessions sharing a held voice all count
-for it; a session on a repo's home voice keeps a row of its own, named for its
-card, and the day file keeps that name once the card is gone; every session with no cast character is one "Other sessions" row,
-whose tooltip counts the sessions with no voice and those whose voice is
-outside the cast), tokens by skill, plugin and MCP server, the
+totals, tokens per character (one row a character, by each session's face,
+which the day file keeps so its tokens stay with it after its card is gone;
+sessions with no character are one "Other sessions" row, whose tooltip counts
+them), tokens by skill, plugin and MCP server, the
 tokens by model, the list of blocked tool calls (each named by the same
 character), API errors and refusals, and
 one dim line with the cost as Claude Code's local list-price estimate. Every chart has a table beside it. Claude
@@ -1457,7 +1438,7 @@ and the queue file names who keeps it ("Kept by Hermes (orchestrator)").
 `queue show` prints the current choice and `queue clear` goes back to the
 default. Both write `queue.json` in klepsydra's data folder, the newest choice
 wins, and it applies within five seconds. `--by` takes a name of 1 to 80
-characters. Without `--by`, from a session keryx holds a voice for, the hook
+characters. Without `--by`, from a session with a face, the hook
 names the keeper itself in the theme worn. `needs set`, `needs show` and
 `needs clear` do the same for the Needs you file, in `needs.json`; without
 one, it is `needs-you.md` in the queue file's folder. A Needs you file that is

@@ -42,7 +42,7 @@ A record from before this change has no `face`. Readers do not guess: its card s
 | `Picks` and `picks.json` | the app's second allocator |
 | `reserve_heph`'s voice rule, `keep_faces_distinct`, `ceded`, `pick` | two cards settling who gives up a face |
 | `castPicks`, `characterOf` in the pages | the third allocator, and the Ledger's own reading of who a session was |
-| `voices`, `home_voices`, `picks` in the Ledger's day file | now one `faces` map; sessions that repeat a face share its row |
+| `voices`, `home_voices`, `picks`, `labels` in the Ledger's day file | now one `faces` map; sessions that repeat a face share its row |
 | the `agent:NAME` lookup in `fleet/launch.sh` | a relaunched worker sharing its old card's face |
 
 A repeat shows the same name twice once all 14 are taken; numbering those ("Chronos II") is #779's open part.

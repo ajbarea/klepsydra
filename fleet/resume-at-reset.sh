@@ -319,9 +319,8 @@ heph_move_note() { # PANE TO WHY NOTE OSID
     fleet_sessions_tsv 2>/dev/null | awk -F'\t' '$2 ~ /^%[0-9]+$/ && $4 == 0 { print $2 }'
   } | sort -u)
   live_panes=$(grep -xF -f <(fleet_panes) <<<"$live_panes" | grep -vxF -- "$p" | while read -r p2; do finished_here "$p2" || printf '%s ' "$p2"; done)
-  # The face launch.sh gives him (the hook's free_face, succeeding this pane's session).
+  # The face launch.sh gives him (the hook's allocate_face, succeeding this pane's session).
   note_voice=$(bash "$FLEET_HOOK_DIR/klepsydra-fleet.sh" face "$(cat /proc/sys/kernel/random/uuid)" "$(live_session "$p")" </dev/null 2>/dev/null)
-  [[ $note_voice == bf_alice ]] && note_voice=bf_emma
   case $note_voice in bf_emma) face=Athena ;; am_michael) face=Heph ;; *) note_voice="" ;; esac
   sched=$(python3 -I "$here/schedule.py" list 2>/dev/null)
   crons=$(orch_crons_of "$(live_session "$p")" | jq -r '"\(.fid)\t\(.schedule)\t\(if .recurring then "recurring" else "once" end)\t\(.prompt | tostring | gsub("\\s+"; " ") | .[0:90])\(if .cut then "\t(Claude Code cut its prompt at 1000 characters: fleet schedule add \(.fid) again with the whole prompt)" else "" end)"' 2>/dev/null)

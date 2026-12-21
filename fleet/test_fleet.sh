@@ -1360,7 +1360,7 @@ check "#353 review 4: a launch with no worker settings under another name sits i
   "$(grep -o -- '--slice=[^ ]* -p OOMPolicy=[^ ]*' "$work/sdrun.calls")" "--slice=fleet-workers.slice -p OOMPolicy=continue"
 t kill-pane -t "$(sed -E 's/^pane=([^ ]+).*/\1/' <<<"$out")" 2>/dev/null
 
-# The card decides session voice on launch: orchestrator and workers
+# The orchestrator starts in his face's voice; a worker with none (keryx speaks in its card's face).
 : >"$work/sdrun.calls"
 out=$(FLEET_SETTINGS='' FLEET_SCOPE=1 FLEET_SYSTEMD_RUN="$work/systemd-run" FLEET_CGROUP_ROOT="$cgr" FLEET_CGROUP=$leaf FLEET_MIN_AVAIL_MB=0 \
   FLEET_LAUNCHER="$work/launcher.sh" FLEET_DIR="$work" FLEET_CLAUDE="python3 -I $fake $work/voice-orch.json $work/voice-orch.log" \
@@ -1381,10 +1381,10 @@ t kill-pane -t "$(sed -E 's/^pane=([^ ]+).*/\1/' <<<"$out")" 2>/dev/null
 
 # One rule decides face and voice. The hint says athena, but an
 # Athena card is on the wall, so the hook gives the new Heph Hephaestus
-# (free_face); launch.sh must start it with that voice, not the hint's.
+# (allocate_face); launch.sh must start it with that voice, not the hint's.
 mkdir -p "$KLEPSYDRA_DIR/fleet" "$work/face-hooks"
 cp "${here%/fleet}/hooks/klepsydra-fleet.sh" "$work/face-hooks/klepsydra-fleet.sh"
-printf '%s\n' '{"v":1,"session_id":"aaaaaaaa-1111-4222-8333-444444444444","orchestrator":true,"orchestrator_face":"bf_emma","ended":{"at":1},"last_active":5}' \
+jq -nc --argjson now "$(date +%s)" '{v: 1, session_id: "aaaaaaaa-1111-4222-8333-444444444444", orchestrator: true, face: "bf_emma", state: "ended", ended: {at: $now}, last_active: $now, written_at: $now}' \
   >"$KLEPSYDRA_DIR/fleet/aaaaaaaa-1111-4222-8333-444444444444.json"
 printf 'athena\n' >"$FLEET_STATE/orchestrator.face"
 check "#395 review: the hook's face for a new orchestrator is Hephaestus while Athena's card shows" \
@@ -1399,7 +1399,7 @@ t kill-pane -t "$(sed -E 's/^pane=([^ ]+).*/\1/' <<<"$out")" 2>/dev/null
 rm -f "$FLEET_STATE/orchestrator.face" "$KLEPSYDRA_DIR/fleet/aaaaaaaa-1111-4222-8333-444444444444.json"
 
 # A session that launches another never hands it its own voice: Heph with
-# KERYX_VOICE=bf_emma launching a worker with no pick.
+# KERYX_VOICE=bf_emma launching a worker.
 : >"$work/sdrun.calls"
 out=$(KERYX_VOICE=bf_emma FLEET_SETTINGS='' FLEET_SCOPE=1 FLEET_SYSTEMD_RUN="$work/systemd-run" FLEET_CGROUP_ROOT="$cgr" FLEET_CGROUP=$leaf FLEET_MIN_AVAIL_MB=0 \
   FLEET_LAUNCHER="$work/launcher.sh" FLEET_DIR="$work" FLEET_CLAUDE="python3 -I $fake $work/voice-inh.json $work/voice-inh.log" \
@@ -1407,17 +1407,6 @@ out=$(KERYX_VOICE=bf_emma FLEET_SETTINGS='' FLEET_SCOPE=1 FLEET_SYSTEMD_RUN="$wo
 check "#395 review: a worker launched from a session with KERYX_VOICE gets none, and the variable is cleared" \
   "$(grep -c 'KERYX_VOICE=' "$work/sdrun.calls") $(grep -c -- '-u KERYX_VOICE' "$work/sdrun.calls")" "0 1"
 t kill-pane -t "$(sed -E 's/^pane=([^ ]+).*/\1/' <<<"$out")" 2>/dev/null
-
-mkdir -p "$KLEPSYDRA_DIR"
-echo '{"agent:vworker": "af_bella"}' >"$KLEPSYDRA_DIR/picks.json"
-: >"$work/sdrun.calls"
-out=$(FLEET_SETTINGS='' FLEET_SCOPE=1 FLEET_SYSTEMD_RUN="$work/systemd-run" FLEET_CGROUP_ROOT="$cgr" FLEET_CGROUP=$leaf FLEET_MIN_AVAIL_MB=0 \
-  FLEET_LAUNCHER="$work/launcher.sh" FLEET_DIR="$work" FLEET_CLAUDE="python3 -I $fake $work/voice-worker.json $work/voice-worker.log" \
-  bash "$here/launch.sh" vworker "$work/task.src" 2>/dev/null | head -1)
-check "#389: launch.sh launches a worker with its character voice from picks.json" \
-  "$(grep -o 'KERYX_VOICE=[^ ]*' "$work/sdrun.calls")" "KERYX_VOICE=af_bella"
-t kill-pane -t "$(sed -E 's/^pane=([^ ]+).*/\1/' <<<"$out")" 2>/dev/null
-rm -f "$KLEPSYDRA_DIR/picks.json"
 
 out=$(launch agent2 '{"above":["Claude Code"],"on_submit":"limit"}')
 check "blocked by a limit" "${out##* }" "brief=blocked-by-limit"
@@ -5063,7 +5052,7 @@ cat >"$work/launch-rot.sh" <<EOF
 printf '%s\n' "\$FLEET_ACCOUNT" "\$1" >"$work/moved"
 printf '%s\n' "\${FLEET_VOICE-unset}" >"$work/moved-voice"
 cp "\$2" "$work/moved-brief"
-jq -cn '{v: 1, session_id: "x", orchestrator: true, orchestrator_face: "bf_emma"}' >"$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000ca.json"
+jq -cn '{v: 1, session_id: "x", orchestrator: true, face: "bf_emma"}' >"$KLEPSYDRA_DIR/fleet/aaaaaaaa-0000-4000-8000-0000000000ca.json"
 echo "pane=%994 session=aaaaaaaa-0000-4000-8000-0000000000ca account=\$FLEET_ACCOUNT avail=1MiB brief=started"
 EOF
 chmod +x "$work/launch-rot.sh"
@@ -5568,7 +5557,7 @@ cp -- "$work/ho-good.json" "$FLEET_STATE/handoff.json"
 # --resume, as the new orchestrator's first step.
 op_old=$(pane hoold "$rot_idle"); op_new=$(pane honew "$rot_idle"); settle
 NS=aaaaaaaa-0000-4000-8000-0000000005b2
-jq -cn --arg p "$op_new" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, orchestrator: true, orchestrator_face: "bf_emma"}' >"$KLEPSYDRA_DIR/fleet/$NS.json"
+jq -cn --arg p "$op_new" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, orchestrator: true, face: "bf_emma"}' >"$KLEPSYDRA_DIR/fleet/$NS.json"
 jq -cn --arg p "$hw_run" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/33333333-2222-4333-8444-000000000001.json"
 printf '%s\n' "$op_old" >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' "$OS" >"$FLEET_STATE/orchestrator.session"
 jq -cn --arg p "$op_old" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}, orchestrator: true}' >"$KLEPSYDRA_DIR/fleet/$OS.json"
@@ -7155,7 +7144,9 @@ FLEET_SETTINGS='' FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/launc
 check "FLEET_SETTINGS= starts claude with no --settings" "$(grep -c -- '--settings' "$work/cmd") $(grep -c -- '--session-id' "$work/cmd")" "0 1"
 check "#273: no session starts with KERYX_ENABLED: keryx's own setting decides, live" \
   "$(jq -r '.env.KERYX_ENABLED // "unset"' "$here/worker-settings.json") $(grep -c 'KERYX_ENABLED=' "$work/cmd")" "unset 0"
-check "#172: the session is told its agent's name, so its card keeps its face across a move" "$(grep -c 'KLEPSYDRA_AGENT=nosettings ' "$work/cmd")" "1"
+check "#172: the session is told its agent's name" "$(grep -c 'KLEPSYDRA_AGENT=nosettings ' "$work/cmd")" "1"
+check "#884: and which session that name is, by the id it starts with, so a helper is told apart" \
+  "$(grep -oE -- '(KLEPSYDRA_SESSION=|--session-id )[0-9a-f-]{36}' "$work/cmd" | grep -oE '[0-9a-f-]{36}$' | uniq -c | awk '{ print $1 }')" "2"
 check "#226: and no successor unless a move names one" "$(grep -c 'KLEPSYDRA_SUCCEEDS' "$work/cmd")" "0"
 FLEET_SUCCEEDS=11111111-2222-4333-8444-555555555555 FLEET_SETTINGS='' FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/launcher-rec.sh" FLEET_DIR="$work" \
   FLEET_CLAUDE="python3 -I $fake $work/nosettings.json $work/nosettings.log" bash "$here/launch.sh" nosettings "$work/task.src" >/dev/null 2>&1
@@ -7807,7 +7798,7 @@ check "#292 review 4: and without the setting there: a warning" "$(WSL_DISTRO_NA
 tmux -L "$cs" kill-server 2>/dev/null
 check "tmux-conf.sh with no server running does nothing" "$(FLEET_SOCK=$cs bash "$here/tmux-conf.sh" "$cdir" 2>/dev/null; echo $?)" "0"
 
-# #389: doctor checks that card character and terminal voice match
+# #389: doctor checks that a card's face and its terminal's voice match
 mkdir -p "$work/dproc/91001" "$work/dproc/91002" "$KLEPSYDRA_DIR/fleet"
 printf 'KERYX_VOICE=am_michael\0' >"$work/dproc/91001/environ"
 printf 'KERYX_VOICE=am_puck\0' >"$work/dproc/91002/environ"
@@ -7815,26 +7806,25 @@ S1=aaaaaaaa-0000-4000-8000-000000000481
 S2=aaaaaaaa-0000-4000-8000-000000000482
 S3=aaaaaaaa-0000-4000-8000-000000000483
 cat >"$KLEPSYDRA_DIR/fleet/$S1.json" <<EOF
-{"v":1,"session_id":"s1","orchestrator":true,"orchestrator_face":"am_michael","claude":{"pid":91001,"start":1}}
+{"v":1,"session_id":"s1","orchestrator":true,"face":"am_michael","claude":{"pid":91001,"start":1}}
 EOF
 cat >"$KLEPSYDRA_DIR/fleet/$S2.json" <<EOF
-{"v":1,"session_id":"s2","orchestrator":false,"voice":"af_bella","claude":{"pid":91002,"start":1}}
+{"v":1,"session_id":"s2","orchestrator":false,"face":"af_bella","claude":{"pid":91002,"start":1}}
 EOF
-check "#389: doctor warns when card and terminal voices differ" \
+check "#389: doctor warns when a card's face and its terminal's voice differ" \
   "$(KLEPSYDRA_PROC="$work/dproc" bash "$here/doctor.sh" 2>/dev/null | grep '^warn voice 91002:' | tr -s ' ')" \
   "warn voice 91002: card has af_bella but terminal has am_puck"
-check "#389: doctor does not warn when card and terminal voices match" \
+check "#389: doctor does not warn when they match" \
   "$(KLEPSYDRA_PROC="$work/dproc" bash "$here/doctor.sh" 2>/dev/null | grep -c '^warn voice 91001:')" "0"
-# #417 review: a card with no voice keeps its fields in place (a merged empty
+# #417 review: a card with no face keeps its fields in place (a merged empty
 # field read the start time as the pid and checked another process).
 cat >"$KLEPSYDRA_DIR/fleet/$S3.json" <<EOF
 {"v":1,"session_id":"s3","orchestrator":false,"claude":{"pid":91003,"start":91002}}
 EOF
-check "#417 review: a card with no voice is not checked, and no other pid is" \
+check "#417 review: a card with no face is not checked, and no other pid is" \
   "$(KLEPSYDRA_PROC="$work/dproc" bash "$here/doctor.sh" 2>/dev/null | grep -c '^warn voice 9100[23]:')" "1"
 rm -f "$KLEPSYDRA_DIR/fleet/$S3.json"
-# The real wiring: the card's voice came from KERYX_VOICE, so the environment
-# always agrees; keryx's hold is what it speaks (a fallback or a pick).
+# The environment says only what the session started with; keryx's hold is what it speaks (a fallback or a pick).
 printf 'KERYX_VOICE=af_bella\0' >"$work/dproc/91002/environ"
 printf '{"holders":{"91002:1":{"voice":"am_puck","seen":1}}}' >"$work/dvoices.json"
 check "#395 review: doctor reads keryx's hold before the environment" \
