@@ -81,17 +81,16 @@ reads), the commands a process start runs are read as commands, and
 code that does more than read is checked against the protected paths its
 strings name. The needs-you check runs at every level a shell runs.
 
-A poll is judged by the loop, not by the words. A `while`, `until` or `watch`
-is refused when its condition or body reads the same PR each round; a `for`,
-`select` or `while read` only when it also sleeps. The read counts in a function
-the loop calls, a subshell, `bash -c`, `eval`, `ssh` or `tmux`, or behind `timeout` or
-`xargs`. These pass: a loop that reads a different PR each round (`for n in 5 6; do gh pr
-view "$n"; done`), a read right before `break`, a loop whose rounds each wait for `gh event
-listen`, `gh pr checks --watch` itself in a loop, and text that quotes a loop (an issue body, a heredoc
-written to a file). A loop that only retries a failed read is refused too: the guard
-cannot tell the two apart. Not covered: a loop in another language or a script file, a
-function that calls itself, a program named by a variable, and polls through `gh api`,
-`gh pr list`, `gh pr status` or `gh run view`.
+A poll is judged by its loop, not by its words. A `while`, `until` or `watch` that reads
+the same PR each round is refused; a `for`, `select` or `while read` only when it also
+sleeps. The read counts in a function, a subshell, `bash -c`, `eval`, `ssh` or `tmux`,
+or behind `timeout` or `xargs`. These pass: a PR that comes from the loop's list, a
+count or a line it reads; a read right before `break`; rounds that wait for `gh event
+listen`; `gh pr checks --watch` itself; and quoted text. Two harmless loops are refused,
+since they look the same: a retry of a failed read, and a PR set in an `if` or `case`
+arm or picked by a command. Not covered: script files, other languages, a function that
+calls itself, a program named by a variable, and polls through `gh api`, `gh pr list`,
+`gh pr status` or `gh run view`.
 
 `make test-guard` runs generated commands in a sandboxed bash and fails when bash
 ran something the guard let through, checks each write's path against the file
@@ -111,7 +110,7 @@ the operating system. It also leaves config the fleet's scripts do not run from 
 
 A call that names none of the guard's trigger words (`claude`, `tmux`,
 `needs-you`, `install`, a code interpreter, git, a program that deletes, moves,
-copies, links or kills, a `$`, glob, backtick or path) and does not stand in the
+copies, links or kills, a loop beside `gh` and `pr`, a `$`, glob, backtick or path) and does not stand in the
 main checkout leaves in bash alone; any other runs the Python check
 (`test_guard.py --latency` measures both).
 

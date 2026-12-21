@@ -11,12 +11,12 @@
   check alone, so every older rule reads the shell as main does. `run_code`
   moved out of `analyze`, shared (13 mutant rows moved with it). Entry trigger: `polls`.
 - Checked: case table; test_polls.py (new: loops against bash, random words for crashes); own mutants
-  (131) all killed; main's verdicts on 2,881 real commands unchanged but for polls; 155 of 4,846 real
+  (132) all killed; main's verdicts on 2,881 real commands unchanged but for polls; 155 of 4,846 real
   `gh pr view/checks` commands refused, all real waits.
 - Review: r1 (/code-review 11 findings, reader 5 Should-fix) and r2 (1 Blocking: a lexer change let older rules
-  miss commands, taken out; 1 doc claim) all fixed. main's own case hole: #929. Deferred, Minor: `while [[ .. ]] do`
+  miss commands, taken out; 1 doc claim) and r3 (1 doc claim, no code bug) all fixed. main's own case hole: #929. Deferred, Minor: `while [[ .. ]] do`
   with no `;` (the shared reader takes the body as [['s words, for every rule).
-- Next: r3 with a fresh reader until clean, make pre-push (alone), PR, merge, AJ's root install
+- Next: verify pass on r3's fixes, make pre-push (alone), PR, merge, AJ's root install
   (docs/fleet-guard.md), live check, fleet done guard-919.
 
 ## Landed 12-20: #784 every API job on the Headless runs row (PR #924, 04eb85f4)
