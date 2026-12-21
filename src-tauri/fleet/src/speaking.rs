@@ -116,7 +116,7 @@ pub fn parse(text: &str) -> Parsed {
 
 /// The card `s` belongs to: the one whose Claude process is keryx's (pid and
 /// start time both), else the one with keryx's session id, else the one live
-/// card wearing its voice. A voice two live cards wear names neither.
+/// card wearing its voice's face. A face two live cards wear names neither.
 pub fn owner<'a>(s: &Signal, sessions: &'a [View]) -> Option<&'a View> {
     // One process can hold an ended session and the one `/clear` started after
     // it: keryx's session id, then a live card, settles which.
@@ -140,7 +140,7 @@ pub fn owner<'a>(s: &Signal, sessions: &'a [View]) -> Option<&'a View> {
         let voice = s.voice.as_deref().filter(|v| !v.is_empty())?;
         let mut wearing = sessions
             .iter()
-            .filter(|v| v.status != Status::Ended && v.voice.as_deref() == Some(voice));
+            .filter(|v| v.status != Status::Ended && v.face.as_deref() == Some(voice));
         let one = wearing.next()?;
         wearing.next().is_none().then_some(one)
     };
@@ -195,12 +195,12 @@ mod tests {
 
     const NOW: i64 = 1_792_520_222;
 
-    fn card(id: &str, voice: Option<&str>, claude: Option<(u32, u64)>) -> View {
+    fn card(id: &str, face: Option<&str>, claude: Option<(u32, u64)>) -> View {
         View {
             session_id: id.into(),
             name: None,
             launch_dir: None,
-            voice: voice.map(Into::into),
+            face: face.map(Into::into),
             status: Status::Working,
             reason: None,
             status_at: NOW,
@@ -225,15 +225,11 @@ mod tests {
             remote_url: None,
             started_at: None,
             call_tokens: None,
-            ceded: None,
-            pick: None,
             account: None,
-            fleet_name: None,
             browser: false,
             engine: None,
             model: None,
             orchestrator: false,
-            orchestrator_face: None,
             reply_at: None,
             marks: Default::default(),
         }

@@ -755,7 +755,7 @@ reserved_face() { [[ $1 == "$HEPH_FACE" || $1 == "$ATHENA_FACE" ]]; } # face
 # both faces run, that of SUCCEEDS, the session a move replaces.
 allocate_face() { # fleet self now orch [hint] [kept] [clear_pane] [succeeds]
   local hint=${5:-$HEPH_FACE} f face open boot pid start pane last runs in_pane="" pane_last=-1 replaced="" c other least="" key
-  local -A shown=() worn=() seen_at=()
+  local -A shows=() worn=() seen_at=()
   local -a pool=() ties=()
   if [[ $4 == true ]] && reserved_face "${6:-}"; then printf '%s' "$6"; return 0; fi
   while IFS=$'\t' read -r f face open boot pid start pane last; do
@@ -766,7 +766,7 @@ allocate_face() { # fleet self now orch [hint] [kept] [clear_pane] [succeeds]
       runs=1 worn[$face]=1
       [[ -n ${8:-} && $f == "$8.json" ]] && replaced=$face
     fi
-    (( runs || $3 - last <= PRUNE_AFTER )) && shown[$face]=$(( ${shown[$face]:-0} + 1 ))
+    (( runs || $3 - last <= PRUNE_AFTER )) && shows[$face]=$(( ${shows[$face]:-0} + 1 ))
     (( last > ${seen_at[$face]:--1} )) && seen_at[$face]=$last
     if [[ -n ${7:-} && $pane == "$7" && $boot == "$host_boot" ]] && reserved_face "$face" && (( last > pane_last )); then
       pane_last=$last in_pane=$face
@@ -788,7 +788,7 @@ allocate_face() { # fleet self now orch [hint] [kept] [clear_pane] [succeeds]
   [[ -n $CAST && -r $CAST ]] && mapfile -t pool < <(jq -r '.characters | objects | keys[] | select(test("^[a-z0-9_]{1,64}\\z"))' "$CAST" 2>/dev/null)
   for c in "${pool[@]}"; do
     reserved_face "$c" && continue
-    key=$(( ${shown[$c]:-0} * 2 + ${worn[$c]:-0} ))
+    key=$(( ${shows[$c]:-0} * 2 + ${worn[$c]:-0} ))
     if [[ -z $least ]] || (( key < least )); then least=$key ties=(); fi
     (( key == least )) && ties+=("$c")
   done

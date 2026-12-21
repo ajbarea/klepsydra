@@ -177,20 +177,12 @@ check "#561: Copilot's native binary, found by its argv" "$(ancestor 920)" "910:
 check "#561: a path naming copilot only inside a longer part is no engine" "$(ancestor 940)" ":"
 check "a missing pid" "$(ancestor 999)" ":"
 
-printf '{"homes":{"klepsydra":{"voice":"am_michael","seen":1}},"holders":{"500:8717628":{"voice":"am_michael","seen":1},"700:9000000":{"voice":"af_heart(0.5)+af_bella(0.5)","seen":1}}}\n' >"$work/voices.json"
-VOICES="$work/voices.json"
-check "the holder's voice" "$(holder_voice 500 8717628)" "am_michael"
-check "a blend is a voice too" "$(holder_voice 700 9000000)" "af_heart(0.5)+af_bella(0.5)"
-check "no hold, no voice" "$(holder_voice 500 1)" ""
-VOICES="$work/missing.json"
-check "no keryx, no voice" "$(holder_voice 500 8717628)" ""
-
-# With HOME unset the default voices.json path has no home: no voice, no output, no abort.
+# With HOME unset: no output, no abort.
 # shellcheck disable=SC2016 # the script is for the child shell to expand
-out=$(env -u HOME -u XDG_CACHE_HOME -u KERYX_VOICES KLEPSYDRA_PROC="$work/proc" \
-  bash -uc 'source "$1"; v=$(holder_voice 500 8717628); claude_ancestor 600; printf "[%s][%s:%s]" "$v" "$found_pid" "$found_start"' _ "$hook" 2>&1); rc=$?
+out=$(env -u HOME -u XDG_CACHE_HOME KLEPSYDRA_PROC="$work/proc" \
+  bash -uc 'source "$1"; claude_ancestor 600; printf "[%s:%s]" "$found_pid" "$found_start"' _ "$hook" 2>&1); rc=$?
 check "unset HOME: identity exit 0" "$rc" "0"
-check "unset HOME: empty voice, no output" "$out" "[][500:8717628]"
+check "unset HOME: the identity, no other output" "$out" "[500:8717628]"
 
 echo "session file"
 
@@ -210,12 +202,17 @@ fire() { # fixture [filter] [VAR=value...]; FIRE_TIMEOUT=S kills the hook after 
   shift; (( $# )) && shift
   jq -c --arg cwd "$wt" "if .cwd then .cwd = \$cwd else . end | $filter" "$fixtures/$fixture" |
     ${FIRE_TIMEOUT:+timeout "$FIRE_TIMEOUT"} env KLEPSYDRA_DIR="$dir" KLEPSYDRA_NOW="$now" KLEPSYDRA_PROC="$work/proc" KLEPSYDRA_PID=600 \
-      KERYX_VOICES="$work/voices.json" XDG_RUNTIME_DIR="$work/no-runtime" KLEPSYDRA_CAST="$work/test-cast.json" \
+      XDG_RUNTIME_DIR="$work/no-runtime" KLEPSYDRA_CAST="$work/test-cast.json" \
       KLEPSYDRA_BOOT_ID="$boot_file" TMUX= TMUX_PANE= WSL_DISTRO_NAME= CLAUDE_CONFIG_DIR="$work/nocfg" \
       FLEET_STATE="$work/fleet-state" KLEPSYDRA_AGENT= KLEPSYDRA_ASK_WATCH=0 "$@" bash "$hook"
 }
 field() { jq -c "$1" "$file"; }
 mtime() { stat -c %Y "$file"; }
+# A record that already wears FACE ("" for one from before faces), for a case about what follows from it.
+wearing() { # ID FACE [jq object to add]
+  jq -nc --arg id "$1" --arg f "$2" --argjson now "$now" --argjson more "${3:-{\}}" '{v: 1, session_id: $id, started_at: $now, state: "new",
+    state_at: $now, written_at: $now} + (if $f == "" then {} else {face: $f} end) + $more' >"$dir/fleet/$1.json"
+}
 
 out=$(fire session-start.json); rc=$?
 check "start: exit 0" "$rc" "0"
@@ -223,7 +220,10 @@ check "start: prints nothing" "$out" ""
 check "start: not started" "$(field '[.v, .state, .reason, .state_at, .started_at]')" "[1,\"new\",null,$now,$now]"
 check "start: launch dir" "$(field .launch_dir)" "\"$wt\""
 check "start: claude" "$(field .claude)" '{"pid":500,"start":8717628}'
-check "start: voice" "$(field .voice)" '"am_michael"'
+first_face=$(field .face)
+check "start: a worker's face of the theme, never Hephaestus's or Athena's" \
+  "$(jq --argjson f "$first_face" '(.characters | has($f)) and ($f | IN("am_michael", "bf_emma") | not)' "$work/test-cast.json")" "true"
+check "start: nothing of keryx in the record" "$(field 'has("voice") or has("voice_from") or has("orchestrator_face")')" "false"
 check "start: where" "$(field '.where | [.repo, .worktree, .branch, .by, .at]')" \
   "[\"klepsydra\",\"fleet\",\"feat/fleet-visualizer\",\"cwd\",$now]"
 check "#149: where names the folder and its GitHub page" "$(field '.where | [.dir, .github]')" "[\"$wt\",\"https://github.com/ajbarea/klepsydra\"]"
@@ -506,7 +506,7 @@ fire post-tool-notebook.json ".tool_input.notebook_path = \"$repos/subsrc/nb.ipy
 check "a notebook edit in a repo moves where" "$(field '.where.repo')" '"subsrc"'
 fire user-prompt.json ".cwd = \"$repos/klepsydra\""
 check "after an edit, cwd does not move where" "$(field '.where.repo')" '"subsrc"'
-check "identity unchanged across three repos" "$(field '[.voice, .claude.pid]')" '["am_michael",500]'
+check "identity unchanged across three repos" "$(field '[.face, .claude.pid]')" "[$first_face,500]"
 check "touched, newest first" "$(field '[.touched[].repo]')" '["ideas","klepsydra"]'
 for i in 1 2 3 4 5 6 7; do
   mkdir -p "$repos/r$i/.git"
@@ -516,100 +516,68 @@ check "touched keeps six" "$(field '[.touched[].repo]')" '["r6","r5","r4","r3","
 # shellcheck disable=SC2016  # a jq variable
 check "where is not touched" "$(field '.where.repo as $w | [.touched[].repo] | index($w)')" "null"
 
-printf '{"holders":{"500:8717628":{"voice":"bf_emma","seen":2}}}\n' >"$work/voices.json"
-fire post-tool-bash.json
-check "a voice keryx changes is copied" "$(field .voice)" '"bf_emma"'
-rm "$work/voices.json"
-fire user-prompt.json
-check "keryx gone keeps the voice" "$(field .voice)" '"bf_emma"'
-# A launch's voice stands in only while keryx holds none; a
-# `keryx voice` pick (the hold) is what keryx speaks, so the card follows it.
-printf '{"holders":{"500:8717628":{"voice":"am_puck","seen":3}}}\n' >"$work/voices.json"
 fire post-tool-bash.json . KERYX_VOICE=af_bella
-check "#417 review: keryx's hold outranks the launch's KERYX_VOICE" "$(field .voice)" '"am_puck"'
-rm "$work/voices.json"
-fire post-tool-bash.json . KERYX_VOICE=af_bella
-check "#417 review: with no hold, the launch's KERYX_VOICE is the voice" "$(field .voice)" '"af_bella"'
+check "a voice never sets a face" "$(field .face)" "$first_face"
 
-echo "home voice"
-# While keryx is muted no terminal is held, so a session takes the voice keryx
-# remembers for its repo; a held voice always beats it.
+echo "a face for life (#884)"
 H=22222222-3333-4444-8555-666666666666
 hfile="$dir/fleet/$H.json"
 hfield() { jq -c "$1" "$hfile"; }
-day=$((24 * 3600))
-printf '{"homes":{"klepsydra":{"voice":"bf_emma","seen":%s}}}\n' $((now - 60)) >"$work/voices.json"
-fire session-start.json ".session_id = \"$H\""
-check "muted keryx: the repo's home voice" "$(hfield '[.voice, .voice_from]')" '["bf_emma","home"]'
-printf '{"homes":{"klepsydra":{"voice":"bf_emma","seen":%s}},"holders":{"500:8717628":{"voice":"am_adam","seen":1}}}\n' $((now - 60)) >"$work/voices.json"
-fire user-prompt.json ".session_id = \"$H\""
-check "a later hold replaces a home voice" "$(hfield '[.voice, .voice_from]')" '["am_adam","hold"]'
-printf '{"homes":{"klepsydra":{"voice":"bf_emma","seen":%s}}}\n' $((now - 60)) >"$work/voices.json"
+rm -f "$hfile"
 fire post-tool-bash.json ".session_id = \"$H\""
-check "a home voice never replaces a hold" "$(hfield '[.voice, .voice_from]')" '["am_adam","hold"]'
-rm -f "$hfile"
-printf '{"homes":{"klepsydra":{"voice":"bf_emma","seen":%s}}}\n' $((now - 90 * day - 1)) >"$work/voices.json"
+check "an event before the start creates the record and leaves the face" "$(hfield '[.state, .face]')" '["working",null]'
 fire session-start.json ".session_id = \"$H\""
-check "a home keryx has forgotten (90 days) is ignored" "$(hfield '[.voice, .voice_from]')" '[null,null]'
-printf '{"homes":{"klepsydra":{"voice":"bf_emma","seen":%s}}}\n' $((now - 90 * day)) >"$work/voices.json"
-fire user-prompt.json ".session_id = \"$H\""
-check "90 days exactly still counts" "$(hfield '[.voice, .voice_from]')" '["bf_emma","home"]'
-printf '{"homes":{"klepsydra":{"voice":"am_adam","seen":%s}}}\n' $((now - 60)) >"$work/voices.json"
+check "the start gives it" "$(hfield '.face | type')" '"string"'
+rm -f "$hfile"
 fire post-tool-bash.json ".session_id = \"$H\""
-check "a home voice never replaces a home voice" "$(hfield '[.voice, .voice_from]')" '["bf_emma","home"]'
+fire post-tool-bash.json ".session_id = \"$H\""
+check "with no start heard, the next event does" "$(hfield '.face | type')" '"string"'
+was=$(hfield .face)
+fire session-end.json ".session_id = \"$H\""
+fire session-start.json ".session_id = \"$H\" | .source = \"resume\""
+check "an end and a resume keep it" "$(hfield .face)" "$was"
 rm -f "$hfile"
-printf '{"homes":{"klepsydra":{"voice":"bf_emma","seen":%s}},"holders":{"500:8717628":{"voice":"am_adam","seen":1}}}\n' $((now - 60)) >"$work/voices.json"
-fire session-start.json ".session_id = \"$H\""
-check "a live hold beside a home: the hold" "$(hfield '[.voice, .voice_from]')" '["am_adam","hold"]'
-rm -f "$hfile"
-printf '{"homes":{"loose":{"voice":"bf_emma","seen":%s}}}\n' $((now - 60)) >"$work/voices.json"
-fire session-start.json ".session_id = \"$H\""
-check "another repo's home is not this one's" "$(hfield .voice)" "null"
-printf '{"v":1,"session_id":"%s","started_at":%s,"voice":"am_michael","state":"new","state_at":%s,"written_at":%s}\n' "$H" "$now" "$now" "$now" >"$hfile"
-printf '{"homes":{"klepsydra":{"voice":"bf_emma","seen":%s}}}\n' $((now - 60)) >"$work/voices.json"
+fire session-start.json ".session_id = \"$H\"" KLEPSYDRA_CAST="$work/no-such-cast.json"
+check "no theme file: no face yet, the record is written" "$(hfield '[.state, .face]')" '["new",null]'
+printf 'not json' >"$work/broken-cast.json"
+fire user-prompt.json ".session_id = \"$H\"" KLEPSYDRA_CAST="$work/broken-cast.json"
+check "a theme file that does not parse: the same" "$(hfield '[.state, .face]')" '["working",null]'
 fire user-prompt.json ".session_id = \"$H\""
-check "a voice from before voice_from counts as held" "$(hfield '[.voice, .voice_from]')" '["am_michael","hold"]'
-rm -f "$hfile" "$work/voices.json"
+check "the next event with a theme gives it" "$(hfield '.face | type')" '"string"'
+# A record from before `face`: an orchestrator's face stays; keryx's fields go.
+wearing "$H" "" '{"orchestrator": true, "orchestrator_face": "bf_emma", "voice": "am_puck", "voice_from": "home", "voice_repo": "x"}'
+fire user-prompt.json ".session_id = \"$H\"" KLEPSYDRA_AGENT=heph
+check "an older record: its orchestrator_face is its face, the fields that decided one go" \
+  "$(hfield '[.face, has("orchestrator_face"), has("voice"), has("voice_from"), has("voice_repo")]')" '["bf_emma",false,false,false,false]'
+wearing "$H" "" '{"voice": "am_puck", "voice_from": "hold"}'
+fire user-prompt.json ".session_id = \"$H\""
+check "an older worker's record: a face as if it had just started, not its voice's by right" \
+  "$(hfield '[(.face | type), has("voice")]')" '["string",false]'
+# A record that is there and does not read is left alone.
+if (( EUID )); then
+  wearing "$H" af_nova
+  chmod 000 "$hfile"
+  fire user-prompt.json ".session_id = \"$H\""
+  chmod 600 "$hfile"
+  check "a record that does not read is not started over" "$(hfield '[.face, .state]')" '["af_nova","new"]'
+fi
+: >"$hfile"
+fire user-prompt.json ".session_id = \"$H\""
+check "an empty record is" "$(hfield .state)" '"working"'
+# The wall's Clear leaves a mark beside the record (clear.rs).
+: >"${hfile%.json}.cleared"
+fire user-prompt.json ".session_id = \"$H\" | .prompt = \"again\""
+check "a cleared card's next event takes the mark away" "$([[ -e ${hfile%.json}.cleared ]] && echo there || echo gone)" "gone"
+fire session-end.json ".session_id = \"$H\""
+: >"${hfile%.json}.cleared"
+fire post-tool-bash.json ".session_id = \"$H\""
+check "an event an ended session ignores leaves it" "$([[ -e ${hfile%.json}.cleared ]] && echo there || echo gone)" "there"
+rm -f "$hfile" "${hfile%.json}.cleared"
 
-echo "home voice follows the repo a session edits"
-# Agents launched from one folder that holds no repo, while keryx holds none
-# of them, each read as the repo they work in.
 W=33333333-4444-4555-8666-777777777777
 wfile="$dir/fleet/$W.json"
 wfield() { jq -c "$1" "$wfile"; }
 wfire() { fire "$1" ".session_id = \"$W\" | .cwd = \"${3:-$repos/loose/notes}\" | ${2:-.}"; }
-homes=$(printf '"notes":{"voice":"am_michael","seen":%s},"ideas":{"voice":"af_sarah","seen":%s},"subsrc":{"voice":"bf_isabella","seen":%s}' $((now - 60)) $((now - 60)) $((now - 60)))
-printf '{"homes":{%s}}\n' "$homes" >"$work/voices.json"
-wfire session-start.json
-check "launched outside any repo: that folder's home voice" "$(wfield '[.voice, .voice_from, .voice_repo]')" '["am_michael","home","notes"]'
-wfire post-tool-edit.json ".tool_input.file_path = \"$repos/ideas/README.md\""
-check "an edit in a repo with a home takes its voice" "$(wfield '[.voice, .voice_from, .voice_repo]')" '["af_sarah","home","ideas"]'
-wfire user-prompt.json . "$repos/subsrc"
-check "a cd alone never moves the face" "$(wfield '[.voice, .voice_repo]')" '["af_sarah","ideas"]'
-wfire post-tool-edit.json ".tool_input.file_path = \"$repos/klepsydra/x.rs\""
-check "a repo with no home keeps the face" "$(wfield '[.voice, .voice_repo, .where.repo]')" '["af_sarah","ideas","klepsydra"]'
-wfire post-tool-edit.json ".tool_input.file_path = \"$repos/subsrc/x.rs\""
-check "the next repo with a home takes its voice" "$(wfield '[.voice, .voice_repo]')" '["bf_isabella","subsrc"]'
-printf '{"homes":{%s},"holders":{"500:8717628":{"voice":"am_adam","seen":1}}}\n' "$homes" >"$work/voices.json"
-wfire post-tool-bash.json
-check "a hold wins and drops the home's repo" "$(wfield '[.voice, .voice_from, .voice_repo]')" '["am_adam","hold",null]'
-printf '{"homes":{%s}}\n' "$homes" >"$work/voices.json"
-wfire post-tool-edit.json ".tool_input.file_path = \"$repos/ideas/README.md\""
-check "a held face never follows an edit" "$(wfield '[.voice, .voice_from]')" '["am_adam","hold"]'
-rm -f "$wfile"
-wfire session-start.json . "$repos/klepsydra"
-check "started in a repo with no home: no voice" "$(wfield .voice)" "null"
-wfire post-tool-edit.json ".tool_input.file_path = \"$repos/ideas/README.md\"" "$repos/klepsydra"
-check "until it edits in one that has a home" "$(wfield '[.voice, .voice_from, .voice_repo]')" '["af_sarah","home","ideas"]'
-rm -f "$wfile"
-printf '{"homes":{%s}}\n{"homes":{}}\n' "$homes" >"$work/voices.json"
-wfire session-start.json
-check "a voices.json holding two values: the first counts, the file is still written" "$(wfield '[.voice, .voice_repo]')" '["am_michael","notes"]'
-printf '[1,2]\n' >"$work/voices.json"
-wfire user-prompt.json
-check "a voices.json that is no object leaves the session updating" "$(wfield '[.voice, .state]')" '["am_michael","working"]'
-rm -f "$wfile" "$work/voices.json"
-
 echo "a removed worktree"
 wfire session-start.json
 g -C "$repos/ideas" worktree add -q -b feat/gone "$repos/ideas-gone"
@@ -914,7 +882,7 @@ rm -f -- "$dir/lock-refused"
 jq -c --arg cwd "$wt" --arg sid "$(lsid 4)" '.cwd = $cwd | .session_id = $sid' "$fixtures/user-prompt.json" >"$work/up-trace.json"
 # shellcheck disable=SC2016 # the child shell expands its own variables
 out=$(env KLEPSYDRA_DIR="$dir" KLEPSYDRA_STATE="$work/state-link" KLEPSYDRA_NOW="$now" KLEPSYDRA_PROC="$work/proc" KLEPSYDRA_PID=600 \
-  KERYX_VOICES="$work/voices.json" XDG_RUNTIME_DIR="$work/no-runtime" KLEPSYDRA_CAST="$work/test-cast.json" \
+  XDG_RUNTIME_DIR="$work/no-runtime" KLEPSYDRA_CAST="$work/test-cast.json" \
   KLEPSYDRA_BOOT_ID="$boot_file" TMUX= TMUX_PANE= WSL_DISTRO_NAME= CLAUDE_CONFIG_DIR="$work/nocfg" \
   FLEET_STATE="$work/fleet-state" KLEPSYDRA_AGENT= KLEPSYDRA_ASK_WATCH=0 \
   bash -c 'ln -s "$1" "$KLEPSYDRA_DIR/lock-refused.$$.tmp"; exec bash "$2" <"$3"' \
@@ -982,6 +950,7 @@ now=1792355000
 fire post-tool-bash.json
 check "created from a tool event: working" "$(field '[.state, .state_at, .written_at]')" "[\"working\",$now,$now]"
 check "tool output never recorded (created mid-turn)" "$(grep -c SECRET "$file")" "0"
+jq -c '.face = "bm_george"' "$file" >"$work/n" && mv "$work/n" "$file" # its next event would give it one
 touch -d @1 "$file"
 now=1792355030
 fire post-tool-bash.json
@@ -1029,16 +998,6 @@ check "edit input never recorded" "$(grep -c SECRET "$file")" "0"
 rm -f "$file"
 fire post-tool-notebook.json
 check "notebook input never recorded" "$(grep -c SECRET "$file")" "0"
-
-echo "partial voices.json"
-printf '{"holders":{"500:8717628":{"voice":"am_' >"$work/voices.json"
-rm -f "$file"
-now=1792354100
-out=$(fire session-start.json); rc=$?
-check "truncated voices.json: exit 0" "$rc" "0"
-check "truncated voices.json: silent" "$out" ""
-check "truncated voices.json: no voice" "$(field .voice)" "null"
-check "truncated voices.json: file still written" "$(field .state)" '"new"'
 
 echo "pruning"
 # Sessions in a scratch data dir, each a pid:start, a last event, and a beat age.
@@ -1963,9 +1922,6 @@ check "all three kept their bytes" "$(cat "$g5/fleet/$A1.json"; jq -c .v "$g5/fl
 
 echo "window colours"
 
-printf '{"holders":{"500:8717628":{"voice":"am_michael","seen":1},"700:9000000":{"voice":"af_heart(0.5)+af_bella(0.5)","seen":1}}}\n' >"$work/win-voices.json"
-# The colour cases hold Chronos's voice: Heph's (am_michael) colours only the orchestrator's window.
-sed 's/"am_michael"/"bm_george"/' "$work/win-voices.json" >"$work/win-voices-colour.json"
 cast_src="$here/../src/fleet/themes/kourai.json"
 fsock=$work/sock/klepsydra
 C1=aaaaaaaa-2222-4333-8444-555555555551
@@ -1976,30 +1932,32 @@ cfire() { # fixture session [VAR=value...]; a pane on the fleet socket unless TM
   local fx=$1 id=$2
   shift 2
   : >"$tlog"
-  fire "$fx" ".session_id = \"$id\"" KLEPSYDRA_CAST="$cast_src" KERYX_VOICES="$work/win-voices-colour.json" TMUX="$fsock,1,0" TMUX_PANE=%3 "$@"
+  fire "$fx" ".session_id = \"$id\"" KLEPSYDRA_CAST="$cast_src" TMUX="$fsock,1,0" TMUX_PANE=%3 "$@"
 }
 
+for id in $C1 $C2 $C4; do wearing "$id" bm_george; done
 cfire session-start.json $C1
-check "a kourai voice sets both options" "$(cat "$tlog")" \
+check "a kourai face sets both options" "$(cat "$tlog")" \
   "-S $fsock set-option -w -t %3 window-status-style fg=#F0E442
 -S $fsock set-option -w -t %3 window-status-current-style bg=#F0E442,fg=#000000,bold"
 
 cfire user-prompt.json $C1
-check "an unchanged voice on a later event: no tmux call" "$(cat "$tlog")" ""
+check "a later event: no tmux call" "$(cat "$tlog")" ""
 
 cfire session-start.json $C2 TMUX=/tmp/tmux-1000/default,1,0
 check "a foreign socket: no tmux call" "$(cat "$tlog")" ""
 
-cfire session-start.json $C3 KLEPSYDRA_PID=710
-check "a blend unsets both options" "$(cat "$tlog")" \
+wearing $C3 not_cast
+cfire session-start.json $C3
+check "a face with no character unsets both options" "$(cat "$tlog")" \
   "-S $fsock set-option -w -u -t %3 window-status-style
 -S $fsock set-option -w -u -t %3 window-status-current-style"
 
-# The voice recorded in the file changes mid-session: the window follows.
-cfire user-prompt.json $C1 KLEPSYDRA_PID=710
-check "a changed voice recolours" "$(cat "$tlog")" \
-  "-S $fsock set-option -w -u -t %3 window-status-style
--S $fsock set-option -w -u -t %3 window-status-current-style"
+wearing $C3 ""
+cfire user-prompt.json $C3
+check "a face given at a later event colours the window" "$(wc -l <"$tlog")" "2"
+cfire user-prompt.json $C3
+check "and only once" "$(cat "$tlog")" ""
 
 for bad in "#DA8C20; run-shell x" $'#DA8C20\n' "red" "#DA8C2" 5; do
   jq --arg a "$bad" '.characters.bm_george.accent = $a' "$cast_src" >"$work/bad-cast.json"
@@ -2070,17 +2028,11 @@ for (const [v, c] of Object.entries(cast.characters)) console.log(`${v} ${c.acce
 got=""
 while read -r v acc ink; do
   : >"$tlog"
-  printf '{"holders":{"500:8717628":{"voice":"%s","seen":1}}}\n' "$v" >"$work/ink-voices.json"
-  # Heph's and Athena's colours are worn only by the orchestrator's window.
-  mkdir -p "$work/fleet-state"
-  rm -f "$work/fleet-state/orchestrator.session" "$work/fleet-state/orchestrator.face" "$dir/fleet/$C4.json"
-  if [[ $v == am_michael || $v == bf_emma ]]; then printf '%s\n' "$C4" >"$work/fleet-state/orchestrator.session"; fi
-  if [[ $v == bf_emma ]]; then printf 'athena\n' >"$work/fleet-state/orchestrator.face"; fi
-  fire session-start.json ".session_id = \"$C4\"" KLEPSYDRA_CAST="$work/parity-cast.json" TMUX="$fsock,1,0" TMUX_PANE=%3 KERYX_VOICES="$work/ink-voices.json" >/dev/null
+  wearing "$C4" "$v"
+  fire session-start.json ".session_id = \"$C4\"" KLEPSYDRA_CAST="$work/parity-cast.json" TMUX="$fsock,1,0" TMUX_PANE=%3 >/dev/null
   got+="$v $acc $(sed -n 's/.*current-style bg=#[0-9A-Fa-f]*,fg=\(#[0-9a-f]*\),bold/\1/p' "$tlog")"$'\n'
 done <<<"$want"
 check "the hook's ink matches contrast.js for all eighteen" "$got" "$want"$'\n'
-rm -f "$work/fleet-state/orchestrator.session" "$work/fleet-state/orchestrator.face"
 check "all eighteen were compared" "$(wc -l <<<"$want")" "18"
 
 echo "fleet identity (#172)"
@@ -2108,12 +2060,8 @@ W=66666666-4444-4555-8666-777777777777
 wfile="$dir/fleet/$W.json"
 fire session-start.json ".session_id = \"$W\"" "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KLEPSYDRA_AGENT=sphragis >/dev/null
 check "review 1: a worker relaunched into the old orchestrator pane after a tmux restart is not Heph" "$(jq -c .orchestrator "$wfile")" "false"
-check "review 1: a worker's window never wears Heph's colour; Heph's always does" \
-  "[$(window_face '{"voice":"am_michael","orchestrator":false}')] [$(window_face '{"voice":"am_puck","orchestrator":true}')] [$(window_face '{"voice":"bf_isabella"}')]" \
-  "[] [am_michael] [bf_isabella]"
-check "#222: Athena's colour is the orchestrator's alone too, and only when its session chose her" \
-  "[$(window_face '{"voice":"bf_emma","orchestrator":false}')] [$(window_face '{"voice":"am_puck","orchestrator":true,"orchestrator_face":"bf_emma"}')] [$(window_face '{"voice":"bf_emma","orchestrator":true,"orchestrator_face":"am_michael"}')]" \
-  "[] [bf_emma] [am_michael]"
+check "a window wears the record's face, never one a prompt quotes" \
+  "[$(file_face '{"prompt":"\"face\":\"am_michael\"","face":"bf_isabella"}')] [$(file_face '{"face":null}')]" "[bf_isabella] []"
 fire session-start.json ".session_id = \"$W\" | .source = \"clear\"" "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 >/dev/null
 check "review 2: a /clear in the orchestrator's pane is Heph before the new session is recorded" "$(jq -c .orchestrator "$wfile")" "true"
 fire post-tool-bash.json ".session_id = \"$W\"" "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 >/dev/null
@@ -2143,53 +2091,64 @@ for on_record in "$W" ""; do
   rm -f "$nsfile"
   fire session-start.json ".session_id = \"$NS\"" "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%3 KLEPSYDRA_AGENT=heph KLEPSYDRA_PID=1720 >/dev/null
   fire post-tool-bash.json ".session_id = \"$NS\"" "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%3 KLEPSYDRA_AGENT=heph KLEPSYDRA_PID=1720 >/dev/null
-  check "#333 ($([[ -n $on_record ]] && echo "session on record" || echo "no session on record")): Heph's claude -p is no orchestrator, wears no face, names no pane" \
-    "$(jq -c '[.orchestrator, has("orchestrator_face"), .tmux, .claude.pid]' "$nsfile")" '[false,false,null,1710]'
+  check "#333 ($([[ -n $on_record ]] && echo "session on record" || echo "no session on record")): Heph's claude -p is no orchestrator, wears a worker's face, names no pane" \
+    "$(jq -c '[.orchestrator, (.face | . != "am_michael" and . != "bf_emma"), .tmux, .claude.pid]' "$nsfile")" '[false,true,null,1710]'
 done
 rm -f "$nsfile"
 if [[ -n $was_pane ]]; then printf '%s\n' "$was_pane" >"$work/fleet-state/orchestrator.pane"; else rm -f "$work/fleet-state/orchestrator.pane"; fi
 rm -f "$work/fleet-state/orchestrator.session" "$wfile"
 fire session-start.json ".session_id = \"$W\"" "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KLEPSYDRA_AGENT=sphragis >/dev/null
 check "review 2: an agent launched under another name is never Heph, even in the orchestrator's pane" "$(jq -c .orchestrator "$wfile")" "false"
-check "#222: a worker's file names no orchestrator face" "$(jq -c 'has("orchestrator_face")' "$wfile")" "false"
+check "#222: a worker wears neither orchestrator face" "$(jq -c '.face | . == "am_michael" or . == "bf_emma"' "$wfile")" "false"
+rm -f "$wfile"
+
+# A helper detached from his shell has no Claude Code process above it; the
+# session id launch.sh gave him tells it apart (12-21: an agy worker wore Athena).
+fire session-start.json ".session_id = \"$W\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$H" KERYX_VOICE=bf_emma >/dev/null
+check "#884: a detached helper with his name and voice is a worker with a worker's face" \
+  "$(jq -c '[.orchestrator, (.face | . != "bf_emma" and . != "am_michael")]' "$wfile")" '[false,true]'
+mkproc 1500 1 claude 9400000 S claude
+mkproc 1510 1500 bash 9400001 S bash "$hook"
+rm -f "$wfile"
+fire session-start.json ".session_id = \"$W\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$H" KLEPSYDRA_PID=1510 >/dev/null
+fire session-start.json ".session_id = \"$NS\" | .source = \"clear\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$H" KLEPSYDRA_PID=1510 >/dev/null
+check "#884: and so is what its own /clear starts" "$(jq -c .orchestrator "$nsfile")" "false"
+rm -f "$wfile" "$nsfile"
+fire session-start.json ".session_id = \"$W\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$W" >/dev/null
+check "#884: the session launch.sh started is the orchestrator" "$(jq -c .orchestrator "$wfile")" "true"
 rm -f "$wfile"
 
 echo "the orchestrator's face (#222)"
 rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7
-check "no orchestrator.face: the orchestrator wears Hephaestus" "$(jq -r .orchestrator_face "$hfile")" "am_michael"
+check "no orchestrator.face: the orchestrator wears Hephaestus" "$(jq -r .face "$hfile")" "am_michael"
 printf 'athena\n' >"$work/fleet-state/orchestrator.face"
 hfire post-tool-bash.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7
-check "a session keeps the face it started with when the file changes" "$(jq -r .orchestrator_face "$hfile")" "am_michael"
+check "a session keeps the face it started with when the file changes" "$(jq -r .face "$hfile")" "am_michael"
 rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7
-check "a new session reads athena: Athena" "$(jq -r .orchestrator_face "$hfile")" "bf_emma"
+check "a new session reads athena: Athena" "$(jq -r .face "$hfile")" "bf_emma"
 printf 'hephaestus\n' >"$work/fleet-state/orchestrator.face"
 hfire post-tool-bash.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7
-check "and stays Athena through its later events" "$(jq -r .orchestrator_face "$hfile")" "bf_emma"
-jq '.orchestrator_face = "bf_alice"' "$hfile" >"$hfile.tmp" && mv -- "$hfile.tmp" "$hfile"
-hfire post-tool-bash.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7
-check "AJ 11-02: a file from when Athena wore bf_alice keeps her, on bf_emma now" "$(jq -r .orchestrator_face "$hfile")" "bf_emma"
+check "and stays Athena through its later events" "$(jq -r .face "$hfile")" "bf_emma"
 printf 'zeus\n' >"$work/fleet-state/orchestrator.face"
 rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7
-check "an unknown name is Hephaestus" "$(jq -r .orchestrator_face "$hfile")" "am_michael"
-rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KERYX_VOICE=bf_emma
-check "#395 review: a launch's face voice outranks the file on a tie" "$(jq -r .orchestrator_face "$hfile")" "bf_emma"
-rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KERYX_VOICE=af_bella
-check "#395 review: a launch voice that is no orchestrator face is ignored" "$(jq -r .orchestrator_face "$hfile")" "am_michael"
+check "an unknown name is Hephaestus" "$(jq -r .face "$hfile")" "am_michael"
+rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KLEPSYDRA_AGENT=heph KERYX_VOICE=af_bella
+check "#395 review: a launch voice that is no orchestrator face is ignored" "$(jq -r .face "$hfile")" "am_michael"
 # Heph launched with a face voice wears it outright, so a card that
 # shows up between launch.sh's face_now and this first event cannot flip it.
 A=99999999-8888-4777-8666-555555555555
-printf '%s\n' "{\"v\":1,\"session_id\":\"$A\",\"orchestrator\":true,\"orchestrator_face\":\"bf_emma\",\"ended\":{\"at\":1},\"last_active\":5}" >"$dir/fleet/$A.json"
+printf '%s\n' "{\"v\":1,\"session_id\":\"$A\",\"orchestrator\":true,\"face\":\"bf_emma\",\"ended\":{\"at\":1},\"last_active\":5}" >"$dir/fleet/$A.json"
 rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KLEPSYDRA_AGENT=heph
-check "#417 review: with Athena's card shown, a new Heph would wear Hephaestus" "$(jq -r .orchestrator_face "$hfile")" "am_michael"
+check "#417 review: with Athena's card shown, a new Heph would wear Hephaestus" "$(jq -r .face "$hfile")" "am_michael"
 rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KLEPSYDRA_AGENT=heph KERYX_VOICE=bf_emma
-check "#417 review: launched with Athena's voice, Heph wears Athena" "$(jq -r .orchestrator_face "$hfile")" "bf_emma"
+check "#417 review: launched with Athena's voice, Heph wears Athena" "$(jq -r .face "$hfile")" "bf_emma"
 rm -f "$hfile" "$dir/fleet/$A.json"
 # The handover launches the other face by her name, which launch.sh starts as
 # heph in her voice; Hephaestus's card is still shown.
-printf '%s\n' "{\"v\":1,\"session_id\":\"$A\",\"orchestrator\":true,\"orchestrator_face\":\"am_michael\",\"ended\":{\"at\":1},\"last_active\":5}" >"$dir/fleet/$A.json"
+printf '%s\n' "{\"v\":1,\"session_id\":\"$A\",\"orchestrator\":true,\"face\":\"am_michael\",\"ended\":{\"at\":1},\"last_active\":5}" >"$dir/fleet/$A.json"
 rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KLEPSYDRA_AGENT=heph KERYX_VOICE=bf_emma
 check "#577: launched as athena (heph in her voice), he is the orchestrator wearing Athena" \
-  "$(jq -c '[.orchestrator, .orchestrator_face]' "$hfile")" '[true,"bf_emma"]'
+  "$(jq -c '[.orchestrator, .face]' "$hfile")" '[true,"bf_emma"]'
 rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KLEPSYDRA_AGENT=athena KLEPSYDRA_WORKER=1
 check "#770: an agent named athena (a headless job) is no orchestrator" "$(jq -c .orchestrator "$hfile")" "false"
 rm -f "$hfile" "$dir/fleet/$A.json"
@@ -2198,40 +2157,39 @@ rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PA
 check "#577: the session orchestrator.session names is the orchestrator whatever its launch name" "$(jq -c .orchestrator "$hfile")" "true"
 rm -f "$hfile" "$work/fleet-state/orchestrator.session"
 printf 'athena\n' >"$work/fleet-state/orchestrator.face"
-rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7
-jq -c 'del(.orchestrator_face)' "$hfile" >"$work/n" && mv "$work/n" "$hfile"
-hfire post-tool-bash.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7
-check "a running orchestrator from before faces stays Hephaestus" "$(jq -r .orchestrator_face "$hfile")" "am_michael"
+# A worker made the orchestrator keeps its face; one who starts as him has his.
+rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%9 KLEPSYDRA_AGENT=sphragis
+was=$(jq -r .face "$hfile")
+printf '%s\n' "$H" >"$work/fleet-state/orchestrator.session"
+hfire post-tool-bash.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%9 KLEPSYDRA_AGENT=sphragis
+check "a worker promoted to orchestrator keeps its face" "$(jq -c '[.orchestrator, .face]' "$hfile")" "[true,\"$was\"]"
+rm -f "$work/fleet-state/orchestrator.session"
 rm -f "$hfile" "$work/fleet-state/orchestrator.face"
 
 echo "equal orchestrators (#244)"
 B1=0b6e1c5a-1111-4222-8333-444455556666 B0=0b6e1c5a-0000-4222-8333-444455556666
 O1=77777777-4444-4555-8666-777777777771 O2=77777777-4444-4555-8666-777777777772
 # Its Claude process is pid PID (500, the fixtures' running claude, by default; 0 for none) in tmux pane PANE.
-card() { # ID FACE open|ended BOOT LAST [PID] [PANE]: another orchestrator's card ("pre": written before faces, "worker": a worker in that voice)
+card() { # ID FACE open|ended BOOT LAST [PID] [PANE]: another orchestrator's card ("worker": a worker's)
   jq -nc --arg f "$2" --arg e "$3" --arg b "$4" --argjson last "$5" --argjson pid "${6:-500}" --arg pane "${7:-%1}" '{v: 1, session_id: "x", orchestrator: ($f != "worker"),
     started_at: $last, state_at: $last, host: {boot: $b, distro: null}, claude: {pid: $pid, start: 8717628}, tmux: {socket: "s", pane: $pane},
     ended: (if $e == "ended" then {reason: "other", at: $last} else null end)}
-    + (if $f == "pre" then {} elif $f == "worker" then {voice: "am_michael"} else {orchestrator_face: $f} end)' >"$dir/fleet/$1.json"
+    + {face: (if $f == "worker" then "bm_george" else $f end)}' >"$dir/fleet/$1.json"
 }
-newface() { rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7; jq -r .orchestrator_face "$hfile"; rm -f "$hfile" "$dir/fleet/$O1.json" "$dir/fleet/$O2.json"; }
+newface() { rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7; jq -r .face "$hfile"; rm -f "$hfile" "$dir/fleet/$O1.json" "$dir/fleet/$O2.json"; }
 card "$O1" am_michael open "$B1" $((now - 60))
 check "a live Hephaestus on the wall: the new orchestrator is Athena" "$(newface)" "bf_emma"
 printf 'athena\n' >"$work/fleet-state/orchestrator.face"; card "$O1" bf_emma open "$B1" $((now - 60))
 check "a live Athena: Hephaestus, whatever orchestrator.face says" "$(newface)" "am_michael"
-card "$O1" bf_alice open "$B1" $((now - 60))
-check "#226 review 5: a live Athena whose file still says bf_alice (before 11-02) is Athena: Hephaestus" "$(newface)" "am_michael"
 rm -f "$work/fleet-state/orchestrator.face"
 card "$O1" am_michael open "$B0" $((now - 600))
 check "after a reboot, Hephaestus's card from the last boot still shown: Athena" "$(newface)" "bf_emma"
-card "$O1" pre open "$B1" $((now - 60))
-check "a card from before faces is Hephaestus's" "$(newface)" "bf_emma"
 card "$O1" bf_emma open "$B1" $((now - 60)); card "$O2" am_michael ended "$B1" $((now - 10))
 check "a live one counts before an ended one" "$(newface)" "am_michael"
 card "$O1" bf_emma ended "$B1" $((now - 500)); card "$O2" am_michael ended "$B1" $((now - 50))
 check "both shown, neither live: the face seen least recently" "$(newface)" "bf_emma"
 card "$O1" worker open "$B1" $((now - 60))
-check "a worker in Hephaestus's voice never counts" "$(newface)" "am_michael"
+check "a worker's card never counts" "$(newface)" "am_michael"
 card "$O1" am_michael open "$B1" $((now - 900)) 4242; card "$O2" bf_emma ended "$B1" $((now - 30))
 check "review: an open card whose Claude process is gone (a crash) is shown, not live" "$(newface)" "am_michael"
 card "$O1" bf_emma open "$B0" $((now - 900)); card "$O2" am_michael ended "$B1" $((now - 60))
@@ -2242,12 +2200,10 @@ printf 'athena\n' >"$work/fleet-state/orchestrator.face"
 card "$O1" bf_emma ended "$B1" $((now - 300)); card "$O2" am_michael ended "$B1" $((now - 300))
 check "review 2: seen at the same time, orchestrator.face says athena: Athena" "$(newface)" "bf_emma"
 rm -f "$work/fleet-state/orchestrator.face"
-card "$O1" af_heart open "$B1" $((now - 60))
-check "review 2: a face it cannot read is Hephaestus's, as the crate reads it" "$(newface)" "bf_emma"
 # A move (heph_move): the new session starts while the old active one and the warm backup both run.
 mv_face() { # SUCCEEDS-SID: a new "heph" session's face, the move naming the session it replaces
   rm -f "$hfile"; hfire session-start.json "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KLEPSYDRA_AGENT=heph ${1:+KLEPSYDRA_SUCCEEDS=$1}
-  jq -r .orchestrator_face "$hfile"; rm -f "$hfile"
+  jq -r .face "$hfile"; rm -f "$hfile"
 }
 card "$O1" am_michael open "$B1" $((now - 5)); card "$O2" bf_emma open "$B1" $((now - 600))
 check "review 3: a move from a busy Hephaestus, Athena the idle backup: the new one is Hephaestus" "$(mv_face "$O1")" "am_michael"
@@ -2269,8 +2225,8 @@ card "$O1" am_michael open "$B0" $((now - 900))
 fire session-start.json ".session_id = \"$X1\"" "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%3 KLEPSYDRA_AGENT=heph >/dev/null
 fire session-start.json ".session_id = \"$X2\"" "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%4 KLEPSYDRA_AGENT=sphragis >/dev/null
 check "a recovery: the orchestrator wears the face that is free, the worker neither" \
-  "$(jq -c '[.orchestrator, .orchestrator_face]' "$dir/fleet/$X1.json") $(jq -c '[.orchestrator, has("orchestrator_face")]' "$dir/fleet/$X2.json") [$(window_face "$(jq -c '.voice = "am_michael"' "$dir/fleet/$X2.json")")]" \
-  '[true,"bf_emma"] [false,false] []'
+  "$(jq -c '[.orchestrator, .face]' "$dir/fleet/$X1.json") $(jq -c '[.orchestrator, (.face | . == "am_michael" or . == "bf_emma")]' "$dir/fleet/$X2.json")" \
+  '[true,"bf_emma"] [false,false]'
 rm -f "$dir/fleet/$X1.json" "$dir/fleet/$X2.json" "$dir/fleet/$O1.json"
 # A /clear: the same Claude process (its own, as the remote-link fixtures do) starts another id.
 mkproc 1600 1 claude 9300000 S claude
@@ -2281,21 +2237,21 @@ fire session-end.json ".session_id = \"$X1\" | .reason = \"clear\"" "TMUX=$work/
 rm -f "$dir/fleet/$O1.json"
 fire session-start.json ".session_id = \"$X2\" | .source = \"clear\"" "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KLEPSYDRA_PID=1610 >/dev/null
 check "a /clear keeps the cleared session's face, though that card still shows it" \
-  "$(jq -r .orchestrator_face "$dir/fleet/$X1.json") $(jq -r .orchestrator_face "$dir/fleet/$X2.json")" "bf_emma bf_emma"
+  "$(jq -r .face "$dir/fleet/$X1.json") $(jq -r .face "$dir/fleet/$X2.json")" "bf_emma bf_emma"
 rm -f "$dir/fleet/$X1.json" "$dir/fleet/$X2.json"
 card "$O1" bf_emma ended "$B1" $((now - 30)) 0 %7
 fire session-start.json ".session_id = \"$X2\" | .source = \"clear\"" "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KLEPSYDRA_PID=810 >/dev/null
 check "review: a /clear whose cleared session is not found keeps the face of its pane's newest orchestrator card" \
-  "$(jq -r .orchestrator_face "$dir/fleet/$X2.json")" "bf_emma"
+  "$(jq -r .face "$dir/fleet/$X2.json")" "bf_emma"
 rm -f "$dir/fleet/$X2.json"
 fire session-start.json ".session_id = \"$X2\" | .source = \"clear\"" "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KLEPSYDRA_PID=1610 >/dev/null
 check "review 2: and so does one whose Claude process is known but matches no card" \
-  "$(jq -r .orchestrator_face "$dir/fleet/$X2.json")" "bf_emma"
+  "$(jq -r .face "$dir/fleet/$X2.json")" "bf_emma"
 rm -f "$dir/fleet/$X2.json"
 card "$O1" am_michael ended "$B0" $((now - 30)) 0 %7; card "$O2" am_michael open "$B1" $((now - 60))
 fire session-start.json ".session_id = \"$X2\" | .source = \"clear\"" "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%7 KLEPSYDRA_PID=1610 >/dev/null
 check "review 2: a card from the last boot in that pane is not its face; the free one is" \
-  "$(jq -r .orchestrator_face "$dir/fleet/$X2.json")" "bf_emma"
+  "$(jq -r .face "$dir/fleet/$X2.json")" "bf_emma"
 rm -f "$dir/fleet/$X2.json" "$dir/fleet/$O1.json" "$dir/fleet/$O2.json"
 
 echo "account"
@@ -2569,9 +2525,12 @@ check "queue set: no temp file left" "$(find "$qdir" -name '*.tmp' | wc -l)" "0"
 queue set /home/aj/other.md >/dev/null
 check "queue set: no --by keeps no one" "$(jq -c . "$qdir/queue.json")" '{"path":"/home/aj/other.md","by":null,"voice":null}'
 # A keeper typed with --by is kept as typed. Without --by, run from a Claude
-# Code session keryx holds a voice for, the hook names the keeper itself: the
-# voice, and that character's name in the theme worn, which the panel follows.
-insession() { KLEPSYDRA_DIR=$qdir KLEPSYDRA_PROC="$work/proc" KLEPSYDRA_PID=${PID:-600} KERYX_VOICES="$work/win-voices.json" KLEPSYDRA_CAST="$here/../src/fleet/themes/${THEME:-kourai}.json" bash "$hook" queue set "$@"; }
+# Code session with a face, the hook names the keeper itself: the face, and
+# that character's name in the theme worn, which the panel follows.
+insession() { KLEPSYDRA_DIR=$qdir KLEPSYDRA_PROC="$work/proc" KLEPSYDRA_PID=${PID:-600} KLEPSYDRA_CAST="$here/../src/fleet/themes/${THEME:-kourai}.json" bash "$hook" queue set "$@"; }
+mkdir -p "$qdir/fleet"; QO="$qdir/fleet/99999999-4444-4555-8666-777777777779.json"
+keeper_wears() { jq -nc --arg f "$1" '{v: 1, session_id: "x", face: $f, ended: null, claude: {pid: 500, start: 8717628}}' >"$QO"; }
+keeper_wears am_michael
 insession /home/aj/q.md --by "Heph (orchestrator)" >/dev/null
 check "queue set --by in a session: as typed, no voice" "$(jq -c '[.by, .voice]' "$qdir/queue.json")" '["Heph (orchestrator)",null]'
 out=$(insession /home/aj/q.md)
@@ -2579,14 +2538,12 @@ check "queue set in a session: the hook names the keeper" "$(jq -c '[.by, .voice
 check "queue set in a session: and says so" "$out" "The Queue panel now reads /home/aj/q.md, kept by Hephaestus."
 out=$(THEME=professions insession /home/aj/q.md)
 check "queue set in a session: named in the theme worn" "$(jq -c '[.by, .voice]' "$qdir/queue.json")|$out" '["Foreman","am_michael"]|The Queue panel now reads /home/aj/q.md, kept by Foreman.'
-mkdir -p "$qdir/fleet"; QO="$qdir/fleet/99999999-4444-4555-8666-777777777779.json"
-jq -nc '{v: 1, session_id: "x", orchestrator: true, orchestrator_face: "bf_emma", ended: null, claude: {pid: 500, start: 8717628}}' >"$QO"
-out=$(insession /home/aj/q.md)
-check "#226 review: the orchestrator is named by its face, whatever voice keryx holds for it" "$(jq -c '[.by, .voice]' "$qdir/queue.json")|$out" \
-  '["Athena","bf_emma"]|The Queue panel now reads /home/aj/q.md, kept by Athena.'
+keeper_wears bm_george
+insession /home/aj/q.md >/dev/null
+check "queue set in a worker's session: its own face" "$(jq -c '[.by, .voice]' "$qdir/queue.json")" '["Chronos","bm_george"]'
 jq -c '.ended = {reason: "clear", at: 5}' "$QO" >"$QO.n" && mv "$QO.n" "$QO"
 insession /home/aj/q.md >/dev/null
-check "#226 review: an ended orchestrator file of the same process names no one" "$(jq -r .by "$qdir/queue.json")" "Hephaestus"
+check "#226 review: an ended session of the same process names no one" "$(jq -r .by "$qdir/queue.json")" "null"
 rm -f "$QO"
 out=$(PID=810 insession /home/aj/q.md)
 check "queue set outside any session: no keeper" "$(jq -c '[.by, .voice]' "$qdir/queue.json")|$out" '[null,null]|The Queue panel now reads /home/aj/q.md.'

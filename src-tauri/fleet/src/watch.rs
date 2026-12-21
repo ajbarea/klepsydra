@@ -22,7 +22,7 @@ const COALESCE: Duration = Duration::from_millis(75);
 
 /// What a watcher event asks of the reader.
 enum Wake {
-    /// A session or beat file may have changed.
+    /// A session, its beat or its Clear mark may have changed.
     Change,
     /// A watched directory itself changed; the watch may be dead.
     Rewatch,
@@ -44,14 +44,16 @@ fn wake(dirs: &[PathBuf], res: notify::Result<notify::Event>) -> Option<Wake> {
     let session = |p: &PathBuf| {
         matches!(
             p.extension().and_then(|e| e.to_str()),
-            Some("json" | "beat")
+            Some("json" | "beat" | "cleared")
         )
     };
     event.paths.iter().any(session).then_some(Wake::Change)
 }
 
-/// Identifies one incarnation of the directory where the platform's watcher
-/// does not report its removal (Windows); elsewhere the removal event does.
+/// Identifies one incarnation of the directory on Windows, by when it was
+/// made. notify reports a watched folder's removal there too since 9.0, as it
+/// does elsewhere (`Wake::Rewatch`); this still tells a folder removed and
+/// remade while no watcher was up, or between that event and the re-attach.
 pub(crate) fn incarnation(dir: &Path) -> Option<u64> {
     #[cfg(windows)]
     {
@@ -79,7 +81,6 @@ pub struct Reader {
     reporter: Reporter,
     last: Option<Snapshot>,
     ledger: Option<Shared>,
-    picks: crate::picks::Picks,
     who: crate::who::Who,
 }
 
@@ -101,7 +102,6 @@ impl Reader {
             reporter: Reporter::default(),
             last: None,
             ledger: None,
-            picks: crate::picks::Picks::load(klepsydra_dir),
             who: crate::who::Who::default(),
         }
     }
@@ -199,14 +199,6 @@ impl Reader {
         }
         let t = now();
         let mut snap = snapshot(&listing.entries, t);
-        if self.picks.assign(&mut snap.sessions) {
-            if let Err(e) = self.picks.save() {
-                broken.push(Problem {
-                    file: crate::picks::FILE.into(),
-                    what: format!("picks not saved: {e}"),
-                });
-            }
-        }
         // Who each session is, into the day log, so the water clock keeps it after it leaves the wall.
         self.who
             .note(&self.dir, &snap.sessions, &listing.entries, t);
@@ -215,26 +207,13 @@ impl Reader {
             .iter()
             .map(|e| (e.file.session_id.as_str(), e.file.started_at))
             .collect();
-        // The session's own voice: the view drops a shared one to keep faces distinct.
-        let voices: HashMap<&str, (&str, bool)> = listing
-            .entries
-            .iter()
-            .filter_map(|e| {
-                let home = e.file.voice_from.as_deref() == Some("home");
-                Some((e.file.session_id.as_str(), (e.file.voice.as_deref()?, home)))
-            })
-            .collect();
         if let Some(ledger) = &self.ledger {
             let mut l = lock(ledger);
             let mut noted = false;
             for v in &mut snap.sessions {
-                if let Some(&(voice, home)) = voices.get(v.session_id.as_str()) {
-                    noted |= l.note_voice(&v.session_id, voice, home, t);
+                if let Some(face) = &v.face {
+                    noted |= l.note_face(&v.session_id, face, t);
                 }
-                noted |= match &v.pick {
-                    Some(pick) => l.note_pick(&v.session_id, pick, t),
-                    None => l.forget_pick(&v.session_id),
-                };
                 // The wall's label for the card (drawer.js `who`).
                 let label = v.name.as_deref().filter(|n| !n.is_empty());
                 if let Some(label) = label.or(v.place.as_ref().map(|p| p.repo.as_str())) {
@@ -256,7 +235,7 @@ impl Reader {
                 if let Err(e) = l.save() {
                     broken.push(Problem {
                         file: "ledger".into(),
-                        what: format!("voice or label not saved: {e}"),
+                        what: format!("face or label not saved: {e}"),
                     });
                 }
             }
@@ -939,16 +918,16 @@ mod tests {
     }
 
     #[test]
-    fn a_session_in_todays_ledger_has_its_voice_recorded_once() {
+    fn a_session_in_todays_ledger_has_its_face_recorded() {
         use crate::ledger::Ledger;
         use std::sync::{Arc, Mutex};
-        let root = Scratch::new("ledger-voice");
+        let root = Scratch::new("ledger-face");
         std::fs::create_dir_all(root.0.join("fleet")).unwrap();
         let t = unix_now();
-        for (id, voice) in [(A, "af_heart"), (B, "bf_emma")] {
+        for (id, face) in [(A, "af_heart"), (B, "bf_emma")] {
             let text = claude_session(id, 4242, 99).replace(
                 r#""state":"working""#,
-                &format!(r#""state":"working","voice":"{voice}""#),
+                &format!(r#""state":"working","face":"{face}""#),
             );
             root.write(&format!("fleet/{id}.json"), &text);
         }
@@ -962,17 +941,15 @@ mod tests {
         let mut r = Reader::new(&root.0).with_ledger(ledger.clone());
         r.step(Duration::ZERO, || t);
         let l = ledger.lock().unwrap();
-        // A is in today's file; B has no telemetry yet, so no voice.
-        assert_eq!(l.day().voices.get(A).map(String::as_str), Some("af_heart"));
-        assert!(!l.day().voices.contains_key(B));
+        // A is in today's file; B has no telemetry yet, so no face.
+        assert_eq!(l.day().faces.get(A).map(String::as_str), Some("af_heart"));
+        assert!(!l.day().faces.contains_key(B));
     }
 
-    /// A session file for `id` with `voice` from a repo's home, so two of them
-    /// share one face on the wall.
-    fn homed(id: &str, voice: &str) -> String {
+    fn wearing(id: &str, face: &str) -> String {
         claude_session(id, 4242, 99).replace(
             r#""state":"working""#,
-            &format!(r#""state":"working","voice":"{voice}","voice_from":"home""#),
+            &format!(r#""state":"working","face":"{face}""#),
         )
     }
 
@@ -983,52 +960,18 @@ mod tests {
         )
     }
 
-    fn day_voices(dir: &Path, day: &str) -> serde_json::Value {
+    fn day_faces(dir: &Path, day: &str) -> serde_json::Value {
         let bytes = std::fs::read(dir.join(format!("{day}.json"))).unwrap();
-        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["voices"].clone()
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["faces"].clone()
     }
 
     #[test]
-    fn a_pick_leaves_todays_ledger_once_its_session_wears_its_own_voice_again() {
+    fn a_recorded_face_is_on_disk_before_the_next_export() {
         use crate::ledger::Ledger;
         use std::sync::{Arc, Mutex};
-        let root = Scratch::new("ledger-pick-back");
+        let root = Scratch::new("ledger-face-saved");
         std::fs::create_dir_all(root.0.join("fleet")).unwrap();
-        let t = unix_now();
-        for id in [A, B] {
-            root.write(&format!("fleet/{id}.json"), &homed(id, "bf_isabella"));
-        }
-        let ledger = Arc::new(Mutex::new(Ledger::in_memory(t)));
-        for id in [A, B] {
-            ledger
-                .lock()
-                .unwrap()
-                .record_metrics(&commit_export(id, t), t);
-        }
-        let mut r = Reader::new(&root.0).with_ledger(ledger.clone());
-        r.step(Duration::ZERO, || t);
-        let picked: Vec<String> = ledger.lock().unwrap().day().picks.keys().cloned().collect();
-        assert_eq!(
-            picked.len(),
-            1,
-            "one of the two shares-a-voice cards wears a pick"
-        );
-        let keeper = if picked[0] == A { B } else { A };
-        std::fs::remove_file(root.0.join(format!("fleet/{keeper}.json"))).unwrap();
-        r.step(Duration::ZERO, || t + 1);
-        assert!(
-            ledger.lock().unwrap().day().picks.is_empty(),
-            "its own voice is back, so its tokens follow that character"
-        );
-    }
-
-    #[test]
-    fn a_recorded_voice_is_on_disk_before_the_next_export() {
-        use crate::ledger::Ledger;
-        use std::sync::{Arc, Mutex};
-        let root = Scratch::new("ledger-voice-saved");
-        std::fs::create_dir_all(root.0.join("fleet")).unwrap();
-        root.write(&format!("fleet/{A}.json"), &homed(A, "af_heart"));
+        root.write(&format!("fleet/{A}.json"), &wearing(A, "af_heart"));
         let dir = root.0.join("ledger");
         let t = unix_now();
         // A zone where t is midday: the restart a minute on is the same day
@@ -1041,21 +984,21 @@ mod tests {
         let mut r = Reader::new(&root.0).with_ledger(Arc::new(Mutex::new(l)));
         let (_, problems) = r.step(Duration::ZERO, || t);
         assert!(problems.is_empty(), "{problems:?}");
-        // A restart before any later export keeps the voice.
+        // A restart before any later export keeps the face.
         let (again, _) = Ledger::open(dir, t + 60, tz);
         assert_eq!(
-            again.day().voices.get(A).map(String::as_str),
+            again.day().faces.get(A).map(String::as_str),
             Some("af_heart")
         );
     }
 
     #[test]
-    fn a_voice_first_seen_after_midnight_lands_in_the_new_days_file() {
+    fn a_face_first_seen_after_midnight_lands_in_the_new_days_file() {
         use crate::ledger::{day_name, Ledger};
         use std::sync::{Arc, Mutex};
-        let root = Scratch::new("ledger-voice-midnight");
+        let root = Scratch::new("ledger-face-midnight");
         std::fs::create_dir_all(root.0.join("fleet")).unwrap();
-        root.write(&format!("fleet/{A}.json"), &homed(A, "af_heart"));
+        root.write(&format!("fleet/{A}.json"), &wearing(A, "af_heart"));
         let dir = root.0.join("ledger");
         let utc = jiff::tz::TimeZone::UTC;
         let t = unix_now();
@@ -1073,27 +1016,27 @@ mod tests {
             today,
             "the reader rolled the day"
         );
-        assert!(day_voices(&dir, &yesterday).get(A).is_none());
+        assert!(day_faces(&dir, &yesterday).get(A).is_none());
         let mut l = ledger.lock().unwrap();
         l.record_metrics(&commit_export(A, next), next);
         l.save().unwrap();
         drop(l);
         r.step(Duration::ZERO, || next + 1);
-        assert_eq!(day_voices(&dir, &today)[A], "af_heart");
+        assert_eq!(day_faces(&dir, &today)[A], "af_heart");
         assert!(
-            day_voices(&dir, &yesterday).get(A).is_none(),
-            "yesterday's file never took the voice"
+            day_faces(&dir, &yesterday).get(A).is_none(),
+            "yesterday's file never took the face"
         );
     }
 
     #[test]
-    fn two_sessions_sharing_a_voice_both_have_it_recorded() {
+    fn two_sessions_sharing_a_face_both_show_and_record_it() {
         use crate::ledger::Ledger;
         use std::sync::{Arc, Mutex};
-        let root = Scratch::new("ledger-voice-shared");
+        let root = Scratch::new("ledger-face-shared");
         std::fs::create_dir_all(root.0.join("fleet")).unwrap();
         for id in [A, B] {
-            root.write(&format!("fleet/{id}.json"), &homed(id, "af_heart"));
+            root.write(&format!("fleet/{id}.json"), &wearing(id, "af_heart"));
         }
         let t = unix_now();
         let ledger = Arc::new(Mutex::new(Ledger::in_memory(t)));
@@ -1105,13 +1048,14 @@ mod tests {
         }
         let mut r = Reader::new(&root.0).with_ledger(ledger.clone());
         let snap = r.step(Duration::ZERO, || t).0.unwrap();
-        // The wall still shows one face for the voice.
-        let faces = snap.sessions.iter().filter(|v| v.voice.is_some()).count();
-        assert_eq!(faces, 1, "{:?}", snap.sessions);
+        assert!(snap
+            .sessions
+            .iter()
+            .all(|v| v.face.as_deref() == Some("af_heart")));
         let l = ledger.lock().unwrap();
         for id in [A, B] {
             assert_eq!(
-                l.day().voices.get(id).map(String::as_str),
+                l.day().faces.get(id).map(String::as_str),
                 Some("af_heart"),
                 "{id}"
             );

@@ -93,10 +93,10 @@ pub fn exact_assets<K: AsRef<str>>(
 /// (shown, never acted on: the phone has no wrap-up buttons). The rest (its
 /// tmux pane, Claude process, distro, full launch folder) serve the
 /// desktop's actions alone.
-const SESSION_FIELDS: [&str; 30] = [
+const SESSION_FIELDS: [&str; 28] = [
     "session_id",
     "name",
-    "voice",
+    "face",
     "status",
     "reason",
     "status_at",
@@ -115,8 +115,6 @@ const SESSION_FIELDS: [&str; 30] = [
     "remote_url",
     "account",
     "started_at",
-    "ceded",
-    "pick",
     "reply_at",
     "wrapup",
     "turn_at",
@@ -129,7 +127,7 @@ const SESSION_FIELDS: [&str; 30] = [
 
 /// The snapshot as the phone gets it: each session cut to `SESSION_FIELDS`,
 /// whether it runs in a terminal pane (`in_pane`, never the pane itself),
-/// its launch folder to the folder's own name (a card with no name or voice
+/// its launch folder to the folder's own name (a card with no name or face
 /// is named by it), the speaking line, and the wall's wrap-up request while
 /// one is shown. The receiver's status stays home.
 pub fn phone_view(snapshot: &Value) -> Value {
@@ -1174,7 +1172,7 @@ mod tests {
         let snapshot = json!({
             "sessions": [{
                 "session_id": "s1", "name": "n", "launch_dir": "/home/aj/repos/klepsydra/",
-                "voice": "v", "status": "working", "reason": null, "status_at": 1, "active_at": 2,
+                "face": "af_nova", "status": "working", "reason": null, "status_at": 1, "active_at": 2,
                 "where": {"repo": "r", "worktree": null, "branch": "b", "at": 1},
                 "touched": [], "prompt": {"text": "p", "at": 1}, "said": null, "reply": null, "error": null,
                 "updated_at": 3, "quiet_since": null,
@@ -1183,7 +1181,7 @@ mod tests {
                 "background": {"agents": 1, "shells": 0, "tasks": 0},
                 "ledger": {"tokens": {"input": 1}}, "ledger_partial": true,
                 "remote_url": "https://claude.ai/code/session_01ABC",
-                "account": {"id": "a1", "label": "RIT-CS-DQL"}, "started_at": 1, "ceded": "bf_emma", "pick": "af_nova",
+                "account": {"id": "a1", "label": "RIT-CS-DQL"}, "started_at": 1,
                 "wrapup": {"state": "blocked", "reason": "a review is running", "at": 5, "settled_at": 6},
                 "turn_at": 4, "asked_after_turn": true, "reply_at": 8, "browser": true,
                 "orchestrator": true, "engine": "claude"

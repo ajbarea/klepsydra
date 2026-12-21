@@ -347,16 +347,16 @@ fn follow_list(app: &AppHandle, list: queue::List) {
     });
 }
 
-/// Remove an ended or silent session's card. A session still running brings
-/// its file back at its next hook event.
+/// Take an ended or silent session's card off the wall. A session still
+/// running brings it back at its next hook event.
 #[tauri::command]
 pub fn clear_session(app: AppHandle, id: String) -> Result<(), String> {
-    use klepsydra_fleet::clear::{check_clearable, remove_session};
+    use klepsydra_fleet::clear::{check_clearable, hide_session};
     app.state::<Fleet>()
         .with_latest(|v| check_clearable(Some(v), &id))
         .unwrap_or_else(|| check_clearable(None, &id))?;
     let dir = crate::klepsydra_dir(&app).ok_or("klepsydra has no data folder.")?;
-    remove_session(&dir.join("fleet"), &id)
+    hide_session(&dir.join("fleet"), &id)
 }
 
 /// keryx's latest spoken reply for session `id`, as WAV bytes for the card

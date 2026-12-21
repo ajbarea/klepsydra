@@ -7,6 +7,7 @@ use std::io::Read;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
+use crate::clear::MARK as CLEARED;
 use crate::session::{beat_name, is_session_id, parse};
 use crate::speaking::FILE as SPEAKING;
 use crate::view::Entry;
@@ -55,7 +56,8 @@ fn read_regular(item: &std::fs::DirEntry) -> Option<std::io::Result<(String, i64
     }
 }
 
-/// Every `<uuid>.json` in `fleet` with its `<uuid>.beat`. Anything else there
+/// Every `<uuid>.json` in `fleet` with its `<uuid>.beat`, but none the wall's
+/// Clear marked (`clear::MARK`). Anything else there
 /// (temp files mid-write, the hook's lock, stray files) is not a session and is
 /// passed over without a word. A missing directory is an empty fleet; one
 /// that cannot be listed is `unread`, with a problem saying why.
@@ -75,6 +77,7 @@ pub fn scan(fleet: &Path) -> Listing {
     };
     let mut files = Vec::new();
     let mut beats: HashMap<String, (i64, Option<String>)> = HashMap::new();
+    let mut cleared: HashSet<String> = HashSet::new();
     for item in dir.flatten() {
         let name = item.file_name().to_string_lossy().into_owned();
         if name == SPEAKING {
@@ -83,6 +86,10 @@ pub fn scan(fleet: &Path) -> Listing {
         let Some((stem, ext)) = name.rsplit_once('.') else {
             continue;
         };
+        if is_session_id(stem) && ext == CLEARED {
+            cleared.insert(stem.to_string());
+            continue;
+        }
         if !is_session_id(stem) || !matches!(ext, "json" | "beat") {
             continue;
         }
@@ -105,6 +112,7 @@ pub fn scan(fleet: &Path) -> Listing {
             files.push((stem.to_string(), name, mtime, text));
         }
     }
+    files.retain(|(stem, ..)| !cleared.contains(stem));
     for (stem, name, mtime, text) in files {
         match parse(&text, &stem, mtime) {
             Ok(file) => out.entries.push(Entry {

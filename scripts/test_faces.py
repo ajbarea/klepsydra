@@ -381,7 +381,7 @@ MUTANTS = [
         "a face is given again on every event",
         [("if [[ $old != *'\"face\":\"'* && $event", "if [[ $event"), ("((.face | text) //", "(($face | text) // (.face | text) //")],
     ),
-    ("shown faces are not counted", [("&& shown[$face]=$(( ${shown[$face]:-0} + 1 ))", "&& shown[$face]=0")]),
+    ("shown faces are not counted", [("&& shows[$face]=$(( ${shows[$face]:-0} + 1 ))", "&& shows[$face]=0")]),
     ("a face counts for an hour, not a day", [("$3 - last <= PRUNE_AFTER", "$3 - last <= 3600")]),
     ("a running session idle for a day stops counting", [("(( runs || $3 - last", "(( $3 - last")]),
     ("a repeat ignores who runs", [("* 2 + ${worn[$c]:-0} ))", "* 2 ))")]),
