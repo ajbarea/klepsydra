@@ -16,7 +16,7 @@
   role read from records and event order, now from the process; mutants run on failing seeds, now checked first), r3 (/code-review 5: helper with no process found,
   Clear mark lost at SessionEnd, no-theme rescans, legacy faceless orchestrators; reader 1 Should-fix: an id
   anywhere in argv passed, now the exact pair; launcher leak). Latency against main measured:
-  80 vs 101 ms per tool call, 344 vs 258 ms per async session start. keryx half: ajbarea/keryx#140 (safe first: with no `face` it chooses as before).
+  78 vs 94 ms per tool call, 333 vs 239 ms per async session start (r3). keryx half: ajbarea/keryx#140 (safe first: with no `face` it chooses as before).
 - Next: r4 verify pass, make pre-push, PR, merge, `fleet install`, fill `face` in today's records BEFORE starting the
   new app, build-windows + install, delete picks.json, live check at 960 and 1920; keryx#140 reviewed and merged first.
 
