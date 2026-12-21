@@ -2118,7 +2118,7 @@ rm -f "$wfile"
 fire session-start.json ".session_id = \"$W\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$H" KERYX_VOICE=bf_emma >/dev/null
 check "#884: a detached helper with his name and voice is a worker with a worker's face" \
   "$(jq -c '[.orchestrator, (.face | . != "bf_emma" and . != "am_michael")]' "$wfile")" '[false,true]'
-mkproc 1500 1 claude 9400000 S claude
+mkproc 1500 1 claude 9400000 S claude -p review
 mkproc 1510 1500 bash 9400001 S bash "$hook"
 rm -f "$wfile"
 fire session-start.json ".session_id = \"$W\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$H" KLEPSYDRA_PID=1510 >/dev/null
@@ -2131,20 +2131,38 @@ rm -f "$nsfile"
 fire session-start.json ".session_id = \"$W\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$H" KLEPSYDRA_PID=1510 "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%3 >/dev/null
 check "#884: a detached helper is not in the pane it inherits, and leaves its colour alone" "$(jq -c .tmux "$wfile")" "null"
 rm -f "$wfile"
-# He keeps the role in his own process, however a session starts there and
-# whichever of its events lands first.
-for how in clear fork resume early; do
-  fire session-start.json ".session_id = \"$W\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$W" KLEPSYDRA_PID=1510 >/dev/null
-  if [[ $how == early ]]; then
-    fire user-prompt.json ".session_id = \"$NS\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$W" KLEPSYDRA_PID=1510 >/dev/null
-    fire post-tool-bash.json ".session_id = \"$NS\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$W" KLEPSYDRA_PID=1510 >/dev/null
-  else
-    fire session-start.json ".session_id = \"$NS\" | .source = \"$how\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$W" KLEPSYDRA_PID=1510 >/dev/null
-  fi
-  check "#884: he stays the orchestrator, face and all: $how" "$(jq -c '[.orchestrator, .face]' "$nsfile")" "[true,$(jq -c .face "$wfile")]"
-  rm -f "$wfile" "$nsfile"
+fire session-start.json ".session_id = \"$W\"" KLEPSYDRA_AGENT=sphragis KLEPSYDRA_SESSION="$H" KLEPSYDRA_PID=1510 "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%3 >/dev/null
+check "#884: nor is a worker's" "$(jq -c .tmux "$wfile")" "null"
+rm -f "$wfile"
+# He keeps the role and the face in his own process, however a session starts
+# there, whichever of its events lands first, and whatever became of the record
+# of the one before. Started by hand, the record is all there is to go by.
+mkproc 1500 1 claude 9400000 S claude --session-id "$W" --remote-control heph
+for by_hand in "" 1; do
+  me=("TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%3 KLEPSYDRA_PID=1510)
+  [[ -n $by_hand ]] || me+=(KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$W")
+  printf '%s\n' "$W" >"$work/fleet-state/orchestrator.session"
+  printf '%%3\n' >"$work/fleet-state/orchestrator.pane"
+  for how in clear fork resume early1 early2; do
+    for before in whole damaged gone; do
+      [[ -n $by_hand && $before != whole ]] && continue
+      fire session-start.json ".session_id = \"$W\"" "${me[@]}" >/dev/null
+      was=$(jq -c .face "$wfile")
+      [[ $before == damaged ]] && printf '{"v":1,' >"$wfile"
+      [[ $before == gone ]] && rm -f "$wfile"
+      [[ $how == early* ]] && fire user-prompt.json ".session_id = \"$NS\"" "${me[@]}" >/dev/null
+      [[ $how == early2 ]] && fire post-tool-bash.json ".session_id = \"$NS\"" "${me[@]}" >/dev/null
+      fire session-start.json ".session_id = \"$NS\" | .source = \"${how/early?/clear}\"" "${me[@]}" >/dev/null
+      fire post-tool-bash.json ".session_id = \"$NS\"" "${me[@]}" >/dev/null
+      check "#884: the orchestrator${by_hand:+ started by hand} stays it, in his pane, with a reserved face: $how, his last record $before" \
+        "$(jq -c '[.orchestrator, .tmux.pane, (.face | . == "am_michael" or . == "bf_emma")]' "$nsfile")" '[true,"%3",true]'
+      [[ $before == whole ]] && check "#884: and it is the same face" "$(jq -c .face "$nsfile")" "$was"
+      rm -f "$wfile" "$nsfile"
+    done
+  done
 done
-rm -f "$wfile" "$nsfile"
+rm -f "$work/fleet-state/orchestrator.session"
+if [[ -n $was_pane ]]; then printf '%s\n' "$was_pane" >"$work/fleet-state/orchestrator.pane"; else rm -f "$work/fleet-state/orchestrator.pane"; fi
 fire session-start.json ".session_id = \"$W\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$W" >/dev/null
 check "#884: the session launch.sh started is the orchestrator" "$(jq -c .orchestrator "$wfile")" "true"
 rm -f "$wfile"

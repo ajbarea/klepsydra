@@ -64,6 +64,7 @@ class Sim:
         self.pid = 1000
         self.proc(1, 0, "systemd")
         self.sessions = {}  # sid -> what the model knows of it
+        self.helpers = set()  # pids started from an agent's shell
         self.log = []
         self.repeats = self.allocations = 0
         self.wear("kourai")
@@ -73,14 +74,21 @@ class Sim:
 
     # --- the world the hook sees ---
 
-    def proc(self, pid, parent, comm):
+    def proc(self, pid, parent, comm, *args):
         d = self.work / "proc" / str(pid)
         d.mkdir(parents=True, exist_ok=True)
         (d / "stat").write_text(
             f"{pid} ({comm}) S {parent} 1 1 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 {pid * 10} 1000 100\n"
         )
         (d / "comm").write_text(comm + "\n")
-        (d / "cmdline").write_bytes(comm.encode() + b"\0")
+        (d / "cmdline").write_bytes("".join(f"{a}\0" for a in (comm, *args)).encode())
+
+    def launch(self, sid, name):
+        """What launch.sh does: the session's id in its environment and on its command line."""
+        s = self.sessions[sid]
+        s["env"] = {"KLEPSYDRA_AGENT": name, "KLEPSYDRA_SESSION": sid}
+        s["pid"] = self.spawn()
+        self.proc(s["pid"], 1, "claude", "--session-id", sid, "--remote-control", name)
 
     def spawn(self, parent=1):
         """A Claude Code process and the shell its hooks run in; returns its pid."""
@@ -188,6 +196,10 @@ class Sim:
         after = self.records()
         if sid not in after:
             raise Broken(f"no record for {sid[:8]}")
+        # Started by hand the role also goes by his tmux pane, which this world has none of.
+        launched = "KLEPSYDRA_AGENT" in self.sessions[sid]["env"]
+        if launched and not after[sid].get("ended") and (after[sid].get("orchestrator") is True) != orch:
+            raise Broken(f"{sid[:8]} is recorded as orchestrator: {after[sid].get('orchestrator')}, not {orch}")
         for i in before.keys() - after.keys():
             if self.running(i) or self.now - self.last(before[i]) <= DAY:
                 raise Broken(f"the record of {i[:8]} went while it counts")
@@ -233,7 +245,9 @@ class Sim:
         self.fire(sid, "SessionStart", **{"source": "startup", **kw})
 
     def do_start(self):
-        self.begin(self.new(self.spawn(), {"KLEPSYDRA_AGENT": f"w{self.rng.randrange(9)}"}))
+        sid = self.new(None)
+        self.launch(sid, f"w{self.rng.randrange(9)}")
+        self.begin(sid)
 
     def do_plain(self):
         self.begin(self.new(self.spawn()))
@@ -262,49 +276,65 @@ class Sim:
             old = self.sessions[sid]
             self.fire(sid, "SessionEnd", cleared=sid)
             old["ended"] = True
-            new = self.new(old["pid"], old["env"], old["heph"])
+            new = self.new(old["pid"], old["env"], self.follows(sid))
             old["pid"] = None
             # The new session's prompt and tool hooks can land before its start.
             for event in ["UserPromptSubmit", "PostToolUse"][: self.rng.choice([0, 0, 1, 2])]:
                 self.fire(new, event, cleared=sid)
             self.fire(new, "SessionStart", source="clear", cleared=sid)
+            # The fleet's registry follows him to the new session.
+            if self.on_record() == sid:
+                (self.state / "orchestrator.session").write_text(new + "\n")
+
+    def on_record(self):
+        f = self.state / "orchestrator.session"
+        return f.read_text().strip() if f.exists() else ""
+
+    def follows(self, sid):
+        """Whether what follows `sid` in its process is the orchestrator: started by hand, only on record."""
+        s = self.sessions[sid]
+        return s["heph"] and ("KLEPSYDRA_AGENT" in s["env"] or self.on_record() == sid)
 
     def do_switch(self):
-        """/resume inside a running session: another conversation in its process."""
+        """/resume or /branch inside a running session: another conversation in its process."""
         sid = self.live(self.rng.choice([True, False]))
         if sid:
             old = self.sessions[sid]
             self.fire(sid, "SessionEnd", cleared=sid)
             old["ended"] = True
-            to = self.pick(lambda s: not s["pid"]) if self.rng.random() < 0.5 else None
+            # Any old conversation but the one his terminal was launched with, which is his.
+            first = old["env"].get("KLEPSYDRA_SESSION")
+            to = self.pick(lambda s: not s["pid"] and s is not self.sessions.get(first)) if self.rng.random() < 0.5 else None
             to = to or self.new(None)
-            self.sessions[to].update(pid=old["pid"], env=old["env"], heph=old["heph"], ended=False)
+            self.sessions[to].update(pid=old["pid"], env=old["env"], heph=self.follows(sid), ended=False)
             old["pid"] = None
-            self.fire(to, "SessionStart", source="resume", cleared=sid)
+            self.fire(to, "SessionStart", source=self.rng.choice(["resume", "fork"]), cleared=sid)
 
     def do_resume(self):
         sid = self.pick(lambda s: not s["pid"])
         if sid:
             s = self.sessions[sid]
-            s["pid"], s["ended"] = self.spawn(), False
-            if s["heph"]:
+            s["ended"] = False
+            name = s["env"].get("KLEPSYDRA_AGENT")
+            if s["heph"] or name not in (None, "heph"):
                 # A launch asks for the face anew; an old one is never passed on.
-                s["env"] = {"KLEPSYDRA_AGENT": "heph", "KLEPSYDRA_SESSION": sid}
+                self.launch(sid, "heph" if s["heph"] else name)
+            else:
+                s["pid"] = self.spawn()
             self.fire(sid, "SessionStart", source="resume")
 
     def do_handover(self):
         """A move: the new orchestrator starts beside the old one, which then ends."""
         old = self.live(True)
-        sid = self.new(None, {"KLEPSYDRA_AGENT": "heph"}, heph=True)
+        sid = self.new(None, heph=True)
+        self.launch(sid, "heph")
         env = self.sessions[sid]["env"]
-        env["KLEPSYDRA_SESSION"] = sid
         if self.rng.random() < 0.7:
             told = subprocess.run(
                 ["bash", str(self.hook), "face", sid, old or ""],
                 text=True, env=self.env({}), check=True, timeout=60, capture_output=True,
             ).stdout  # fmt: skip
             env["KERYX_VOICE"] = told
-        self.sessions[sid]["pid"] = self.spawn()
         self.begin(sid, succeeds=old)
         if env.get("KERYX_VOICE", self.sessions[sid]["face"]) != self.sessions[sid]["face"]:
             raise Broken(f"told {env['KERYX_VOICE']} and given {self.sessions[sid]['face']}")
@@ -314,7 +344,7 @@ class Sim:
 
     def do_promote(self):
         """A worker put on record as the orchestrator keeps its face."""
-        sid = self.pick(lambda s: s["pid"] and not s["ended"] and s["env"].get("KLEPSYDRA_AGENT") != "heph")
+        sid = self.pick(lambda s: s["pid"] and s["pid"] not in self.helpers and not s["ended"] and s["env"].get("KLEPSYDRA_AGENT") != "heph")
         if sid:
             for s in self.sessions.values():
                 s["on_record"] = False
@@ -325,12 +355,14 @@ class Sim:
             self.sessions[sid]["heph"] = "KLEPSYDRA_AGENT" not in self.sessions[sid]["env"]
 
     def do_helper(self):
-        """A run started from the orchestrator's shell, his names in its environment."""
-        if boss := self.live(True):
+        """A run started from an agent's shell, the agent's names in its environment."""
+        if boss := self.live(self.rng.choice([True, None])):
             s = self.sessions[boss]
             detached = self.rng.random() < 0.5
             env = {"KERYX_VOICE": s["face"] or HEPH, **s["env"]}
-            self.begin(self.new(self.spawn(1 if detached else s["pid"]), env))
+            pid = self.spawn(1 if detached else s["pid"])
+            self.helpers.add(pid)
+            self.begin(self.new(pid, env))
 
     def do_theme(self):
         self.wear(self.rng.choice(list(THEMES)))
@@ -399,18 +431,22 @@ MUTANTS = [
     ("a running session idle for a day stops counting", [("(( runs || $3 - last", "(( $3 - last")]),
     ("a repeat ignores who runs", [("* 2 + ${worn[$c]:-0} ))", "* 2 ))")]),
     ("a repeat takes any face", [("if [[ -z $least ]] || (( key < least ))", "if [[ -z $least ]] || (( 1 ))")]),
-    ("a helper in his name is the orchestrator", [("$agent == heph && ${KLEPSYDRA_SESSION:-$session} == \"$session\" ]]", "$agent == heph ]]")]),
-    ("whoever follows him in his process is a worker", [("[[ $cleared_orch == true && $is_nested == 0", "[[ $cleared_orch == never && $is_nested == 0")]),
-    ("an event before the start does not follow him", [("*) [[ $launched == 0 && ", "*) [[ $launched == never && ")]),
-    ("a /resume in his terminal does not follow him", [("$source == clear || ( $agent == heph && $launched == 0 )", "$source == clear")]),
+    ("a detached helper is the agent it came from", [('|| helper=1\n    elif', '|| :\n    elif')]),
+    ("only his first session is his", [('started_with "$found_pid" "$launched_as" || helper=1', "helper=1")]),
+    ("an event before the start does not follow him", [("$event != SessionEnd && $source != startup &&", "$event == SessionStart && $source != startup &&")]),
+    ("a /resume in his terminal does not follow him", [("$event != SessionEnd && $source != startup &&", "$event != SessionEnd && $event != SessionStart &&")]),
+    ("one started by hand loses the role at a /clear", [("$helper == 0 && $cleared_orch == true", "$helper == 0 && $cleared_orch == never")]),
     ("an early event settles the face", [("&& ( $event == SessionStart || -n $old ) ]]; then\n    local clear_pane", "]]; then\n    local clear_pane")]),
     ("the orchestrator takes a face that is worn", [("elif (( ${worn[$other]:-0} < ${worn[$hint]:-0} )); then c=$other", "elif false; then :")]),
     ("the orchestrator takes the face seen last", [("&& ${seen_at[$other]:--1} < ${seen_at[$hint]:--1}", "&& ${seen_at[$other]:--1} > ${seen_at[$hint]:--1}")]),
     ("a /clear loses the orchestrator's face", [('if [[ $4 == true ]] && reserved_face "${6:-}"; then', "if false; then")]),
     ("a move forgets whom it replaces", [('&& reserved_face "$replaced"; then c=$replaced', "&& false; then :")]),
     ("the prune takes a record that counts", [("(( now - last > PRUNE_AFTER )) || continue", "(( now - last > 7200 )) || continue")]),
-    ("a cleared orchestrator is a worker from then on", [("    if [[ $agent == heph ]]; then orchestrator=true\n    elif", "    if")]),
 ]  # fmt: skip
+
+
+FIRST_SEED = int(os.environ.get("FACES_SEED", "1"))
+MUTANT_SEEDS = range(FIRST_SEED, FIRST_SEED + max(SEEDS, 12))
 
 
 def mutant(name, edits, source, folder):
@@ -422,8 +458,7 @@ def mutant(name, edits, source, folder):
         text = text.replace(old, new)
     hook = pathlib.Path(folder) / f"{uuid.uuid4()}.sh"
     hook.write_text(text)
-    base = int(os.environ.get("FACES_SEED", "1"))
-    for seed in range(base, base + max(SEEDS, 12)):
+    for seed in MUTANT_SEEDS:
         broke = one(seed, max(STEPS, 150), hook)[0]
         if broke:
             return f"seed {seed}: {broke}"
@@ -434,6 +469,10 @@ def mutate():
     source = HOOK.read_text()
     survived = 0
     with tempfile.TemporaryDirectory(prefix="faces-mutants-") as tmp, concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
+        # A seed the real hook fails would kill every mutant.
+        for seed, (broke, *_) in zip(MUTANT_SEEDS, pool.map(lambda n: one(n, max(STEPS, 150)), MUTANT_SEEDS), strict=True):
+            if broke:
+                sys.exit(f"the unbroken hook fails seed {seed}: {broke}")
         runs = [(name, pool.submit(mutant, name, edits, source, tmp)) for name, edits in MUTANTS]
         for name, run in runs:
             killed = run.result()

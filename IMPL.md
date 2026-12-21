@@ -5,13 +5,16 @@
   its record; crate, pages, Ledger, strip, phone, doctor, handoff and keryx only read it. Gone: own-voice
   precedence, `ceded`, `picks.json`, `castPicks`, `characterOf`, the Ledger's voices / home_voices / picks / labels.
 - Clear writes `<id>.cleared` and keeps the record (clear.rs, scan.rs); the hook takes the mark away.
-- launch.sh passes KLEPSYDRA_SESSION, so a helper that inherits heph's name is a worker.
-- Verify: `python3 -I scripts/test_faces.py` (and `--mutate`: 15 of 15 killed), `bash hooks/test_fleet.sh`,
+- The orchestrator is the session launch.sh started in his own process: its command line has KLEPSYDRA_SESSION
+  (`started_with`). A helper with his name has not, and is not in his pane. By hand: `follows` + on record.
+- Verify: `python3 -I scripts/test_faces.py` (and `--mutate`: all killed), `bash hooks/test_fleet.sh`,
   `make test-fleet FLEET_PICK=launch|doctor|brief`, `cargo test -p klepsydra-fleet --lib`, `node --test src/*.test.js`,
-  the three browser suites.
-- Next: hook latency against main's, build-windows --check, make pre-push, PR, Opus review to clean, merge,
-  build-windows + install + `fleet install`, one-time fill of `face` in today's records, live check at 960 and
-  1920, then the keryx PR (keryx#136: speak in `face`).
+  the three browser suites (wall and phone also fail on main: #935).
+- Review: r1 (/code-review + reader: 5 Should-fix, fixed in 2794f8a8), r2 (3 Should-fix:
+  role read from records and event order, now from the process; mutants run on failing seeds, now checked first). Latency against main measured:
+  80 vs 101 ms per tool call, 344 vs 258 ms per async session start. keryx half: ajbarea/keryx#140, merges after this.
+- Next: r3, make pre-push, PR, merge, `fleet install`, fill `face` in today's records BEFORE starting the
+  new app, build-windows + install, delete picks.json, live check at 960 and 1920, then merge keryx#140.
 
 ## Landed 12-21: #919 the fleet guard refuses loops that poll a PR
 - fleet_guard.py `check_pr_polls` (kind `poll`), called at the end of the top `analyze`. `Code` reads

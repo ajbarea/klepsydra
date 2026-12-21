@@ -144,8 +144,8 @@ if [[ -z $voice && $name == "$FLEET_ORCH_NAME" ]]; then
   fi
 fi
 # KLEPSYDRA_AGENT names the session's agent to the fleet hook, and
-# KLEPSYDRA_SESSION the session it names: a helper started from this one's
-# shell inherits both and is told apart by its own id.
+# KLEPSYDRA_SESSION its first session: a helper started from this one's shell
+# inherits both, but not --session-id on its command line (docs/faces.md).
 # No KERYX_ENABLED from the tmux server's environment either (a server started
 # from a session with keryx off would pass it on and outrank keryx's setting).
 # FLEET_SUCCEEDS (a session id) names the orchestrator a move replaces.
