@@ -5863,7 +5863,7 @@ check "#558 (review 2): an agent reported idle that then crashes still wakes him
 rm -f -- "$KLEPSYDRA_DIR/fleet/$WC1.json" "$KLEPSYDRA_DIR/fleet/$WC2.json" "$KLEPSYDRA_DIR/fleet/$WC3.json"
 kill "$wl" 2>/dev/null; wait "$wl" 2>/dev/null
 check "#558: a TERM (systemd's stop) leaves no watch-panes behind" \
-  "$(sleep 1; pgrep -f "watch-panes.sh $wl_w" | grep -c .)" "0"
+  "$(sleep 1; for p in $(pgrep -f "watch-panes.sh $wl_w"); do grep -qzx "FLEET_STATE=$FLEET_STATE" "/proc/$p/environ" 2>/dev/null && echo "$p"; done | grep -c .)" "0" # this suite's own: a live fleet's watch-panes.sh %57 matches %5 too (#937)
 wl_s=$(pane wlsince '{"above":["⏺ Done. done 11:50 AM"]}'); settle
 printf '%s %s\n' "$wl_s" "$(( $(date +%s) - 100 ))" >"$work/wsince"
 check "#558: the idle time carried over a restart of the watch counts (no fresh 30 min wait)" \

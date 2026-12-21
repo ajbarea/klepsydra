@@ -368,7 +368,11 @@ pub fn view(entry: &Entry, now: i64) -> Option<View> {
 /// their records name them. A record with no face yet (one written before
 /// faces) is a face of its own.
 fn one_orchestrator_a_face(shown: &mut [View]) {
-    let group = |v: &View| v.face.clone().unwrap_or_else(|| format!("session {}", v.session_id));
+    let group = |v: &View| {
+        v.face
+            .clone()
+            .unwrap_or_else(|| format!("session {}", v.session_id))
+    };
     let mut newest: HashMap<String, (i64, String)> = HashMap::new();
     for v in shown.iter_mut() {
         v.orchestrator = v.orchestrator && v.status != Status::Ended;
