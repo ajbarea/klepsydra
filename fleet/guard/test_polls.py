@@ -121,15 +121,21 @@ def listed(r):
 
 WORDS = """while until for select do done case in esac ( ) (( )) ;; ; && || | & { } if then fi function f f() break exit x sleep
 shift $((n+1)) n=$((n++)) $[n+1] n=5 <<<5 <list watch xargs a) (a) [[ ]] $( ` ' " <<EOF EOF ssh tmux coproc time ! -R gh pr view checks""".split()
-PHRASES = ["\n", "gh pr view 5", "gh pr checks $n", "gh pr view $1", "bash -c '", 'eval "', "set -- $l", "read -r n", "case $x in", "for n in 1 2", "gh event listen"]
+PHRASES = ["\n", "gh pr view 5", "gh pr checks $n", "gh pr view $1", "bash -c '", 'eval "', "set -- $l", "read -r n", "case $x in", "case q in (esac)", "case $x in a) y ;;", "case $x in (a) y ;;", "for n in 1 2", "gh event listen"]
 
 
 def crashes(n, seed):
-    """The random texts the poll check raised an error on."""
+    """The texts the poll check raised an error on: random words, and
+    generated loops with some of their words lost, moved or swapped for others."""
     r = random.Random(seed)
     out = []
     for _ in range(n):
-        cmd = " ".join(r.choice(r.choice([WORDS, PHRASES])) for _ in range(r.randrange(2, 40)))
+        words = [r.choice(r.choice([WORDS, PHRASES])) for _ in range(r.randrange(2, 40))]
+        if r.random() < 0.5:
+            words = r.choice([poll, listed])(r).split(" ")
+            for _ in range(r.randrange(1, 6)):
+                words[r.randrange(len(words))] = r.choice(["", r.choice(words), r.choice(WORDS), r.choice(PHRASES)])
+        cmd = " ".join(words)
         try:
             g.Code(cmd, g.Ctx("/home/nobody", "/tmp"))
             g.check_pr_polls("gh pr " + cmd, g.Ctx("/home/nobody", "/tmp"))
