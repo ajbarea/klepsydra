@@ -24,7 +24,7 @@ they cannot change the root-owned files, except as root through WSL
 | send | on the fleet's tmux server (`tmux -L klepsydra`, its socket, or a bare `tmux`, which reaches it from an agent's pane), any command but a read or a window of one's own; `send-keys`, `paste-buffer`, `run-shell`, `#()`, `respawn-*`, `kill-*` and window-killing `-k` on any server not one's own; killing Claude Code or the tmux server (pkill, kill, killall, or a pid list nothing narrows) | `fleet send PANE TEXT`, `fleet close NAME`; a smoke test uses its own server, `tmux -L NAME` |
 | protected | a write to the main checkout (anything outside `.claude/worktrees/`: it only follows main) or to an installed copy (the state folder's links, `~/.local/bin/fleet`, `~/.claude/klepsydra-*`), or a destructive command on a folder holding them; a fleet install from anywhere but the main checkout; in the main checkout, any git or gh command beyond reading, fetching, branches, worktrees and `git pull --ff-only origin main`; git's own config files, and git changes to what every worktree shares | a worktree and a PR; `git pull --ff-only origin main` in the main checkout, then `fleet install` |
 | needs-you | a line added to `needs-you.md` (by any writer, link or option such as `of=`) that offers AJ a choice the fleet can settle; an Edit is judged by the whole lines it leaves; `needs-you add` with `--alert` or a mark the guard cannot read | settle it: search, decide, do the reversible step, record it in queue.md |
-| poll | a loop, in Bash or a Monitor script, that waits on a pull request by running `gh pr view` or `gh pr checks` again and again: one empty or failed read ends it as if the PR had merged (#919) | `gh event listen --resource PR_URL --event com.github.pull_request.state.changed.v1 --timeout 30m`, or `gh pr checks N --watch`, then one read |
+| poll | a loop, in Bash or a Monitor script, that waits on a pull request by running `gh pr view` or `gh pr checks` again and again: one empty or failed read can end it as if the PR had merged (#919) | `gh event listen --resource PR_URL --event com.github.pull_request.state.changed.v1 --timeout 30m`, or `gh pr checks N --watch`, then one read |
 | malformed | a hook input it cannot read; a shell or interpreter reading commands from a pipe or `<(..)` (`printf .. \| sh`); sed's `e` command or `s///e` flag, a sed script from stdin, built from an expansion or one sed would refuse, and a word bash builds before a `--` | retry once, then tell Heph. A shell's commands go in a file in a worktree: `bash FILE`; a sed edit goes through the Edit tool, or its built words after `--` |
 
 A needs-you line passes when its step (its first verb) is one only AJ can take:
@@ -86,11 +86,11 @@ the same PR each round is refused; a `for`, `select` or `while read` only when i
 sleeps. The read counts in a function, a subshell, `bash -c`, `eval`, `ssh` or `tmux`,
 or behind `timeout` or `xargs`. These pass: a PR that comes from the loop's list, a
 count or a line it reads; a read right before `break`; rounds that wait for `gh event
-listen`; `gh pr checks --watch` itself; and quoted text. Two harmless loops are refused,
-since they look the same: a retry of a failed read, and a PR set in an `if` or `case`
-arm or picked by a command. Not covered: script files, other languages, a function that
-calls itself, a program named by a variable, and polls through `gh api`, `gh pr list`,
-`gh pr status` or `gh run view`.
+listen`, unless the loop's condition reads the PR; `gh pr checks --watch` itself; and
+quoted text. Some harmless loops are refused, since they look the same, such as a retry
+of a failed read, or a PR set in an `if` or `case` arm or picked by a command. Not
+covered: script files, other languages, a function that calls itself, a program named by
+a variable, and polls through `gh api`, `gh pr list`, `gh pr status` or `gh run view`.
 
 `make test-guard` runs generated commands in a sandboxed bash and fails when bash
 ran something the guard let through, checks each write's path against the file

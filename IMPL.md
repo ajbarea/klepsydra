@@ -6,7 +6,8 @@
   functions; `Code.place` puts each in its loops; `Loop.settle` finds the variables that differ per
   round. while/until/watch on the same PR: refused; for/select/while read only with a sleep.
 - Passes: a PR of each round, a read right before break, exit or return, rounds that wait for `gh event
-  listen`, `gh pr checks --watch` itself. Limits (docs/fleet-guard.md): script files, other languages, gh api / list.
+  listen` (unless the loop's condition reads the PR), `gh pr checks --watch` itself. Limits
+  (docs/fleet-guard.md): script files, other languages, gh api / list.
 - shellpath.py: only `Seg.ariths` (each $(( ))'s text) is new; `subshells` counts the ( )s for the poll
   check alone, so every older rule reads the shell as main does. `run_code`
   moved out of `analyze`, shared (13 mutant rows moved with it). Entry trigger: `polls`.
@@ -16,8 +17,8 @@
 - Review: r1 (/code-review 11 findings, reader 5 Should-fix) and r2 (1 Blocking: a lexer change let older rules
   miss commands, taken out; 1 doc claim) and r3 (1 doc claim, no code bug) all fixed. main's own case hole: #929. Deferred, Minor: `while [[ .. ]] do`
   with no `;` (the shared reader takes the body as [['s words, for every rule).
-- Next: verify pass on r3's fixes, make pre-push (alone), PR, merge, AJ's root install
-  (docs/fleet-guard.md), live check, fleet done guard-919.
+- Verify pass on r3's fixes: mergeable (its doc wording applied). Next: make pre-push (alone), PR, merge,
+  AJ's root install (docs/fleet-guard.md), live check, fleet done guard-919.
 
 ## Landed 12-20: #784 every API job on the Headless runs row (PR #924, 04eb85f4)
 - API config folders run no hooks, so headless jobs never reached the day log. headless.sh now
