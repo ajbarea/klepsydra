@@ -24,6 +24,7 @@ they cannot change the root-owned files, except as root through WSL
 | send | on the fleet's tmux server (`tmux -L klepsydra`, its socket, or a bare `tmux`, which reaches it from an agent's pane), any command but a read or a window of one's own; `send-keys`, `paste-buffer`, `run-shell`, `#()`, `respawn-*`, `kill-*` and window-killing `-k` on any server not one's own; killing Claude Code or the tmux server (pkill, kill, killall, or a pid list nothing narrows) | `fleet send PANE TEXT`, `fleet close NAME`; a smoke test uses its own server, `tmux -L NAME` |
 | protected | a write to the main checkout (anything outside `.claude/worktrees/`: it only follows main) or to an installed copy (the state folder's links, `~/.local/bin/fleet`, `~/.claude/klepsydra-*`), or a destructive command on a folder holding them; a fleet install from anywhere but the main checkout; in the main checkout, any git or gh command beyond reading, fetching, branches, worktrees and `git pull --ff-only origin main`; git's own config files, and git changes to what every worktree shares | a worktree and a PR; `git pull --ff-only origin main` in the main checkout, then `fleet install` |
 | needs-you | a line added to `needs-you.md` (by any writer, link or option such as `of=`) that offers AJ a choice the fleet can settle; an Edit is judged by the whole lines it leaves; `needs-you add` with `--alert` or a mark the guard cannot read | settle it: search, decide, do the reversible step, record it in queue.md |
+| poll | a loop, in Bash or a Monitor script, that waits on a pull request by running `gh pr view` or `gh pr checks` again and again: one empty or failed read ends it as if the PR had merged (#919) | `gh event listen --resource PR_URL --event com.github.pull_request.state.changed.v1 --timeout 30m`, or `gh pr checks N --watch`, then one read |
 | malformed | a hook input it cannot read; a shell or interpreter reading commands from a pipe or `<(..)` (`printf .. \| sh`); sed's `e` command or `s///e` flag, a sed script from stdin, built from an expansion or one sed would refuse, and a word bash builds before a `--` | retry once, then tell Heph. A shell's commands go in a file in a worktree: `bash FILE`; a sed edit goes through the Edit tool, or its built words after `--` |
 
 A needs-you line passes when its step (its first verb) is one only AJ can take:
@@ -80,10 +81,20 @@ reads), the commands a process start runs are read as commands, and
 code that does more than read is checked against the protected paths its
 strings name. The needs-you check runs at every level a shell runs.
 
+A poll is judged by the loop, not by the words. A `while`, `until` or `watch`
+is refused when its condition or body reads the same PR each round; a `for`,
+`select` or `while read` only when it also sleeps. The read counts in a function
+the loop calls, a subshell, `bash -c` or `eval`, or behind `timeout` or `xargs`. A loop
+that reads a different PR each round (`for n in 5 6; do gh pr view "$n"; done`)
+passes, and so does text that quotes a loop: an issue body, a heredoc written to a
+file. Not covered: a loop in another language or in a script file, and polls
+through `gh api`, `gh pr list` or `gh run view`.
+
 `make test-guard` runs generated commands in a sandboxed bash and fails when bash
 ran something the guard let through, checks each write's path against the file
 bash wrote (`test_paths.py`), checks its reading of sed against the sed installed
-(`test_sed.py`: the scripts sed accepts, the `e` and the files written), and flips
+(`test_sed.py`: the scripts sed accepts, the `e` and the files written), checks which
+loops read one PR again (`test_polls.py`, with a stand-in `gh`), and flips
 each guard condition in turn to require a red case.
 
 The guard holds the commands agents write to do a job. A command dressed up to

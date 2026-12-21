@@ -1,5 +1,16 @@
 # IMPL: klepsydra main
 
+## Branch guard-919 (#919): the fleet guard refuses loops that poll a PR
+- fleet_guard.py `check_pr_polls` (kind `poll`), called at the end of the top `analyze`: `place_loops`
+  puts each command in its loops, `read_loops` follows functions, shells, watch and xargs, `Loop`
+  works out which variables differ per round. while/until/watch on the same PR: refused; for/select/
+  while read only with a sleep; a different PR each round passes. Monitor is in the hook's matcher.
+  `run_code` moved out of `analyze`, shared (13 mutant rows moved with it). Entry trigger: `polls`.
+- Checked: test_guard.py case table; test_polls.py (new) against bash; 4,846 real `gh pr view/checks`
+  commands from transcripts: 155 refused, all real polls.
+- Next: own mutants all killed, elenchus rounds to clean, make pre-push (alone), PR, merge, AJ's root
+  install (docs/fleet-guard.md: the guard's files are root-owned), live check, fleet done guard-919.
+
 ## Landed 12-20: #784 every API job on the Headless runs row (PR #924, 04eb85f4)
 - API config folders run no hooks, so headless jobs never reached the day log. headless.sh now
   gives each job `--session-id` and writes `headless` start / spend / end lines (`day_line`, one
