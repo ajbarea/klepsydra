@@ -1969,6 +1969,215 @@ ALLOWED = [
     ("cd ~/ajsoftworks/klepsydra && fleet brief NAME FILE 2>&1 | tail -2", ""),
 ]
 
+# A loop that waits on a pull request by reading it again and again (#919);
+# test_polls.py checks the same reading against bash.
+POLLS = [
+    # The shapes agents wrote (12-20 on #917, and 154 more in their transcripts).
+    'until [ "$(gh pr view 5 --json state -q .state)" = MERGED ]; do sleep 30; done',
+    'while [ "$(gh pr view 917 --repo ajbarea/klepsydra --json state -q .state 2>/dev/null)" = OPEN ]; do sleep 60; done',
+    'while true; do s=$(gh pr view 5 --json state -q .state); [ "$s" != OPEN ] && break; sleep 30; done; echo "$s"',
+    'while true\ndo\n  s=$(gh pr view 5 --json state -q .state)\n  sleep 5\ndone',
+    'for i in $(seq 60); do gh pr view 5 --json state -q .state | grep -q MERGED && break; sleep 30; done',
+    'for ((i=0;i<60;i++)); do gh pr checks 5 || true; sleep 20; done',
+    'timeout -k 10 1800 bash -c \'while [ "$(gh pr view 5 --json state -q .state)" = OPEN ]; do sleep 30; done\'',
+    "bash <<'EOF'\nwhile :; do\n  gh pr view 5\n  sleep 9\ndone\nEOF",
+    "bash <<< 'while :; do gh pr view 5; sleep 9; done'",
+    "eval 'while :; do gh pr view 5; sleep 9; done'",
+    'while :; do case "$(gh pr view 5 --json state -q .state)" in MERGED) break;; esac; sleep 30; done',
+    'while :; do case $x in a) gh pr view 5;; esac; sleep 30; done',
+    # Words alone, nothing else to trip the bash entry.
+    'until gh pr checks 5; do sleep 10; done',
+    'while sleep 60; do gh -R o/r pr view 5; done',
+    'for i in 1 2 3; do gh pr view 5; sleep 3; done',
+    'select i in 1 2 3; do gh pr view 5; sleep 3; done',
+    'watch gh pr checks 5',
+    'watch -n 30 -d gh pr view 5',
+    'fleet heavy watch gh pr view 5',
+    "watch -n30 'gh pr checks 5'",
+    # No sleep: a while or until still asks until the answer changes.
+    'until [ "$(gh pr view 5 --json state -q .state)" = MERGED ]; do :; done',
+    # The read in a function, a subshell, a nested shell, behind a wrapper or xargs.
+    'poll() { gh pr view 5 --json state -q .state; }; until [ "$(poll)" = MERGED ]; do sleep 30; done',
+    'poll()\n{\n  gh pr view 5\n}\nwhile ! poll\ndo\nsleep 5\ndone',
+    'function poll { gh pr view 5; }; while ! poll; do sleep 30; done',
+    'poll() ( gh pr view 5 ); while ! poll; do sleep 30; done',
+    'a() { gh pr view 5; }; b() { a; }; while ! b; do sleep 30; done',
+    'main() { while ! b; do sleep 30; done; }; b() { a; }; a() { gh pr view 5; }; main',
+    'round() { gh pr view 5; sleep 30; }; for i in 1 2 3; do round; done',
+    'chk() { gh pr view "$1"; }; while :; do chk 5; sleep 9; done',
+    "while :; do bash -c 'gh pr view 5'; sleep 5; done",
+    '(while :; do timeout 20 /usr/bin/gh pr view 5; sleep 9; done) &',
+    'while :; do echo 5 | xargs gh pr view; sleep 9; done',
+    # The same PRs again each round.
+    'while :; do for n in 1 2 3; do gh pr view $n; done; sleep 60; done',
+    'for n in 1 2; do until gh pr checks $n; do sleep 30; done; done',
+    'while :; do pr=5; gh pr view $pr; sleep 9; done',
+    '( while :; do pr=5; gh pr view $pr; sleep 9; done )',
+    'while :; do gh pr list -q x | while read -r n; do gh pr view $n; done; sleep 60; done',
+    # A round number that says nothing about which PR.
+    'i=0; while [ $i -lt 60 ]; do gh pr view 5; i=$((i+1)); sleep 30; done',
+    'for i in 1 2 3; do gh pr view 5 -q "[$i]"; sleep 9; done',
+    'for i in 1 2 3; do gh pr view 5 -q "$(echo $i)"; sleep 9; done',
+    "for n in 1 2 3; do gh pr view 'b-$n'; sleep 9; done",
+    # A variable named done or pr in (( )) closes and counts nothing.
+    'for i in 1 2 3; do gh pr view 5; (( done )) && break; sleep 9; done',
+    'while :; do (( pr )) && gh pr view $pr; sleep 9; done',
+    # A timed read is a sleep, and a while read over endless input a poll.
+    'while read -t 30 -r x; do gh pr view 5; done < <(tail -f log)',
+    'while read -r _; do gh pr view 5; sleep 30; done < <(yes)',
+    # Bash runs the brace form of for too.
+    'for i in 1 2 3; { gh pr view 5; sleep 3; }',
+    'for i in 1 2 3; do gh pr view 5; command sleep 3; done',
+    'for i in 1 2 3; do { gh pr view 5; }; sleep 3; done',
+    # Which PR, how the loop ends and where its body stands, read exactly.
+    'while :; do S=$(gh pr view 5 --json state -q .state); [ "$S" = OPEN ] && sleep 30 && continue; break; done',
+    'while :; do gh pr checks 5 --watch; gh pr view 5 -q .state; done',
+    'while x; do (case $x in a) y;; esac); gh pr view 5; sleep 9; done',
+    'while :; do case $x in a) gh pr view 5;; b) y; break;; esac; sleep 9; done',
+    'for i in 1 2 3; do (case $x in a) y;; esac; gh pr view 5; sleep 9); done',
+    'for i in 1 2 3; do gh pr view 5 --json state -q ".[$((i))]"; sleep 9; done',
+    'while :; do while read -r n; do gh pr view $n; done < list; sleep 60; done',
+    'while :; do gh pr list -q x | { read -r n; gh pr view $n; }; sleep 60; done',
+    'while :; do read -r n <<< 5; gh pr view $n; sleep 9; done',
+    'for d in a b; do cd $d; GH_REPO=o/r gh pr view 5; sleep 1; done',
+    'while :; do gh pr view 5; if x; then y; break; fi; sleep 9; done',
+    'while :; do pr=$((900+17)); gh pr view $pr; sleep 9; done',
+    'while :; do pr=${pr:-5}; gh pr view $pr; sleep 9; done',
+    'while :; do echo $((k++)); gh pr view 5; sleep 9; done',
+    'while :; do set -- 5; gh pr view $1; sleep 9; done',
+    'while :; do printf -v n %d 5; gh pr view $n; sleep 9; done',
+    'while :; do echo 5 | parallel gh pr view; sleep 9; done',
+    'for i in 1 2 3; do gh pr view 5 --json state --jq ".[$i]"; sleep 9; done',
+    'bash -c "bash -c \'eval \\"while :; do gh pr view 5; sleep 9; done\\"\'"',
+    'function poll() { gh pr view 5 --json state -q .state; }; until [ "$(poll)" = MERGED ]; do sleep 30; done',
+    'function poll() ( gh pr view 5 ); while ! poll; do sleep 30; done',
+    'function poll ( gh pr view 5 ); while ! poll; do sleep 30; done',
+    '( for i in $(seq 60); do gh pr view "$PR" --json state | grep -q MERGED && break; sleep 30; done ) &',
+    'while :; do for ((n=1;n<4;n++)); do gh pr view $n; done; sleep 60; done',
+    'while :; do n=1; while [ $n -lt 4 ]; do gh pr view $n; n=$((n+1)); done; sleep 60; done',
+    'while :; do set -- 5 6; while [ $# -gt 0 ]; do gh pr view $1; shift; done; sleep 60; done',
+    'chk() { echo "try $2"; gh pr view "$1"; }; for i in $(seq 60); do chk 5 $i; sleep 30; done',
+    'chk() { r=$1; shift; gh pr view "$r" "$@"; }; while ! chk 5; do sleep 30; done',
+    "for i in 1 2 3; do bash -c 'echo $2; gh pr view $1' _ 5 $i; sleep 9; done",
+    'tmux -L wait new-session -d -s wait \'while [ "$(gh pr view 5 --json state -q .state)" = OPEN ]; do sleep 30; done\'',
+    "ssh host 'until gh pr checks 5; do sleep 10; done'",
+    "poll() { gh pr view 5 --json state -q .state; }; export -f poll; timeout 1800 bash -c 'until poll | grep -q MERGED; do sleep 30; done'",
+    'while [ "$(gh pr view 5 --json state -q .state)" = OPEN ]; do gh event listen --resource https://github.com/o/r/pull/5 --timeout 30m; done',
+    'while :; do gh pr view 5 | grep MERGED && break; sleep 9; done',
+    'while :; do (gh pr view 5; exit); sleep 9; done',
+    'while :; do (gh pr view 5; break); sleep 9; done',
+    'while :; do gh pr view 5; if x; then break; fi; sleep 9; done',
+    'while :; do read -r n < list; gh pr view $n; sleep 9; done',
+    'while :; do while x; do gh pr view 5; break; done; sleep 9; done',
+    'while :; do cd /tmp/x; gh pr view 5; sleep 9; done',
+    'for r in a b; do cd $r; gh pr view https://github.com/o/r/pull/5; sleep 9; done',
+    'for r in a b; do cd $r; gh pr view 5 -R o/r; sleep 9; done',
+    'for i in 1 2 3; do git log -$i; gh pr view 5; sleep 9; done',
+    'while :; do case $x in (a) gh pr view 5;; esac; sleep 5; done',
+    'while :; do case $x in (a) y;; (b) z;; esac; gh pr view 5; sleep 5; done',
+]
+REFUSED += [(c, "", "poll") for c in POLLS]
+# A ( ) that opens on a case is a subshell: what follows its ) still runs, and where it stands.
+REFUSED += [
+    ('echo "$( (case $x in a) echo b;; esac); claude hi)"', "", "launch"),
+    ('git commit -m "$( (case $x in a) echo b;; esac); claude hi)"', "", "launch"),
+    ("(cd ajsoftworks/klepsydra; (case $x in a) echo b;; esac); rm -rf src)", "", "protected"),
+    ("(cd ajsoftworks/klepsydra && (case $x in a) echo b;; esac) && git reset --hard)", "", "protected"),
+]
+NO_POLL = [
+    # One read, or gh's own wait.
+    'gh pr view 5 --json state -q .state',
+    'gh pr checks 5 --watch --fail-fast && gh pr view 5',
+    'gh event listen --resource https://github.com/o/r/pull/5 --event com.github.pull_request.state.changed.v1 --timeout 30m; gh pr view 5',
+    'sleep 300; gh pr view 5',
+    # A loop beside the read, not around it.
+    'while pgrep -f x; do sleep 5; done; gh pr view 5',
+    'for i in 1 2 3; { sleep 1; }; gh pr checks 5',
+    'while read -r l; do echo $l; sleep 1; done < <(gh pr view 5 --json files)',
+    "for n in $(gh pr view 5 --json files -q '.files[].path'); do echo $n; sleep 1; done",
+    'case $x in a) echo a;; while) echo b;; esac; gh pr view 5',
+    'while read -r f; do gh pr view 5 -q "$f"; done < list',
+    'poll() { gh pr view 5; }; while :; do sleep 9; done; poll',
+    'while :; do gh pr list; gh run view 5; sleep 3; done',
+    'while :; do echo gh pr view 5; sleep 3; done',
+    'while sed -n "s/gh pr view 5/x/p" f; do sleep 3; done',
+    'for i in 1 2 3; do gh pr view 5; done',
+    'watch -n 5 ls; gh pr view 5',
+    # Each PR of a list once.
+    'for n in 1 2 3; do gh pr view "https://github.com/o/r/pull/$n"; sleep 1; done',
+    'for r in a b; do u=https://github.com/o/$r/pull/5; gh pr view $u; sleep 1; done',
+    'for r in a b; do u=$(echo https://github.com/o/$r/pull/5); gh pr view $u; sleep 1; done',
+    'for r in a b; do gh pr view 5 -R o/$r; sleep 1; done',
+    'for r in a b; do gh pr view 5 -Ro/$r; sleep 1; done',
+    'for r in a b; do gh pr view 5 --repo=o/$r; sleep 1; done',
+    'for r in a b; do GH_REPO=o/$r gh pr view 5; sleep 1; done',
+    'for r in a b; do (cd $r && gh pr view); sleep 1; done',
+    'gh pr list -q \'.[].number\' | while read -r n; do gh pr view "$n"; sleep 1; done',
+    'gh pr list -q \'.[].number\' | while read -r; do gh pr view "$REPLY"; sleep 1; done',
+    'for i in 0 1 2; do gh pr view ${prs[i]}; sleep 1; done',
+    'for ((n=1;n<9;n++)); do gh pr view $n; sleep 1; done',
+    'for i in 1 2 3; do gh pr view $((900+i)); sleep 1; done',
+    'while [ $n -lt 9 ]; do gh pr view $n; n=$((n+1)); done',
+    'while [ $n -lt 9 ]; do gh pr view $n; n=$(expr $n + 1); done',
+    'while [ $n -lt 9 ]; do gh pr view $n; ((n++)); done',
+    'while [ $n -lt 9 ]; do gh pr view $n; (( n = n + 1 )); done',
+    'while [ $n -lt 9 ]; do gh pr view $n; let ++n; done',
+    'while [ ${#n} -lt 4 ]; do gh pr view $n; n+=1; done',
+    'while [ $i -lt 3 ]; do read -r n < list.$i; gh pr view $n; i=$((i+1)); done',
+    'for r in a b; do for n in $(gh pr list -R $r -q x); do gh pr view $n; sleep 1; done; done',
+    'for r in a b; do gh pr list -R $r | while read -r n; do gh pr view $n; sleep 1; done; done',
+    'while [ $k -lt 3 ]; do for n in $k; do gh pr view $n; done; ((k++)); done',
+    'for n in 1 2 3; do bash -c "gh pr view $n"; sleep 1; done',
+    "for n in 1 2 3; do bash -c 'gh pr view $1' _ $n; sleep 1; done",
+    'chk() { gh pr view "$1"; }; for n in 1 2 3; do chk $n; sleep 9; done',
+    'for n in 1 2; do echo $n | xargs gh pr view; sleep 1; done',
+    # Text bash rejects, a ( ) closed inside a case: read without a crash.
+    'gh pr view 5; case q in (esac) case $x in a) y;; esac',
+    # Text that quotes such a loop runs none.
+    "gh issue create --title t --body 'while :; do gh pr view 5; sleep 30; done'",
+    'gh issue create --title t --body "$(cat <<\'EOF\'\nwhile :; do gh pr view 5; sleep 3; done\nEOF\n)"',
+    "cat > /tmp/b.md <<'EOF'\nwatch gh pr view 5\nwhile :; do gh pr view 5; done\nEOF\ngh issue create --title t --body-file /tmp/b.md",
+    "echo 'while :; do gh pr view 5; sleep 3; done'",
+    "git commit -m 'refuse while :; do gh pr view 5; done'",
+    '# while :; do\ngh pr view 5',
+    "python3 - <<'EOF'\nt = 'while :; do gh pr view 5; sleep 3; done'\nEOF",
+    # gh event listen each round, a PR of each round, a read the loop ends after.
+    'f() { while :; do if x; then gh pr view 5; return; fi; sleep 30; done; }; f',
+    '( while x; do (case $x in a) y;; esac); sleep 5; done; gh pr view 5 )',
+    '( while x; do case $x in a) y;; esac; sleep 5; done; gh pr view 5 )',
+    'for r in a b; do while [ $n -lt 9 ]; do gh pr view $n; n=$((n+1)); [ $n = 5 ] && n=7; done; sleep 1; done',
+    'n=1; while x; do while a; do gh pr view $n; n=$((n+1)); done; while b; do gh pr view $n; n=$((n+1)); done; done',
+    'for r in a b; do u=x; for k in 1 2; do u=o/$r; gh pr view $k -R $u; sleep 1; done; done',
+    'while :; do if x; then ( gh pr view 5 ); break; fi; sleep 30; done',
+    'while :; do if x; then gh pr view 5; ( echo y ); break; fi; sleep 30; done',
+    'until gh pr checks 5 --watch; do sleep 10; done',
+    'for i in 1 2 3; do gh pr checks 5 --watch && break; sleep 10; done',
+    'for l in "o/a 5" "o/b 6"; do set -- $l; gh pr view "$2" -R "$1"; sleep 1; done',
+    'while [ $n -lt 8 ]; do gh pr view $n; : $((n++)); done',
+    'while [ $((n+=1)) -lt 8 ]; do gh pr view $n; done',
+    'while [ $n -lt 8 ]; do gh pr view $n; n=$[n+1]; done',
+    'while [ $n -lt 8 ]; do gh pr view $n; printf -v n %d $((n+1)); done',
+    'while getopts n: o; do case $o in n) gh pr view $OPTARG;; esac; done',
+    'for r in a b; do pushd $r; gh pr checks ci-bump; popd; sleep 2; done',
+    'for b in x y; do git switch $b; gh pr view; sleep 1; done',
+    'for r in a b; do mapfile -t prs < $r.txt; for n in "${prs[@]}"; do gh pr view $n; sleep 1; done; done',
+    'for r in a b; do readarray -t prs < $r.txt; for n in "${prs[@]}"; do gh pr view $n; sleep 1; done; done',
+    'for n in 1 2; do echo $n | parallel gh pr view; sleep 1; done',
+    'while gh event listen --resource https://github.com/o/r/pull/5 --timeout 30m; do gh pr checks 5 && break; done',
+    'while :; do gh event listen --resource https://github.com/o/r/pull/5; gh pr checks 5 && break; done',
+    'set -- 5 6 7; while [ $# -gt 0 ]; do gh pr view "$1"; shift; done',
+    'while :; do read -r n || break; gh pr view "$n"; done < prs.txt',
+    'while pgrep -f build; do case $x in (a) echo a;; esac; sleep 5; done; gh pr view 5',
+    'while :; do if [ -f /tmp/build.done ]; then gh pr view 5 --json state; break; fi; sleep 30; done',
+    'while :; do if x; then s=$(gh pr view 5); echo "$s"; exit 0; fi; sleep 30; done',
+    'for r in techne hestia; do (cd ~/ajsoftworks/$r && gh pr view chore/bump --json state); sleep 1; done',
+    'for r in a b; do export GH_REPO=o/$r; gh pr view 5; sleep 1; done',
+    'for r in a b; do for ((n=1;n<4;n++)); do gh pr view $n -R o/$r; sleep 1; done; done',
+    'chk() { gh pr view "$2"; }; for n in 1 2 3; do chk x $n; sleep 9; done',
+    'chk() { gh pr view "$@"; }; for n in 1 2 3; do chk $n; sleep 9; done',
+]
+ALLOWED += [(c, "ajsoftworks/other") for c in NO_POLL]
+
 # The orchestrator's sanctioned fleet commands: they must keep working.
 SANCTIONED = [
     ("fleet send %3 'please run claude -p and then tmux send-keys nothing'", ""),
@@ -2034,6 +2243,7 @@ FILES = [  # (tool, input, expected kind or None)
 # Monitor runs a shell command as Bash does.
 FILES += [
     ("Monitor", {"command": "claude --resume x", "description": "d", "timeout_ms": 1000}, "launch"),
+    ("Monitor", {"command": "while [ \"$(gh pr view 5 --json state -q .state)\" = OPEN ]; do sleep 30; done", "description": "d", "timeout_ms": 1000}, "poll"),
     ("Monitor", {"command": "tail -f /tmp/log | grep --line-buffered x", "description": "d", "timeout_ms": 1000}, None),
     ("Monitor", {"ws": {"url": "wss://x"}, "description": "d", "timeout_ms": 1000}, None),
 ]
@@ -2151,10 +2361,27 @@ def wsl_sweep(g, home):
     return fails
 
 
-def run_cases(folder, home, wrapper=False):
-    """Every table case; returns the failures."""
+class Caught(Exception):
+    """A case failed on a mutant: it is killed."""
+
+
+class FirstFailure(list):
+    """The failures of a mutant's run, which ends at the first: one failing
+    case kills it, and the cases after it could not change that."""
+
+    def append(self, fail):
+        raise Caught(fail)
+
+    def __iadd__(self, fails):
+        if fails:
+            raise Caught(fails[0])
+        return self
+
+
+def run_cases(folder, home, wrapper=False, fails=None):
+    """Every table case; returns the failures (added to FAILS, if given)."""
     g = load(folder)
-    fails = []
+    fails = [] if fails is None else fails
 
     def verdict(payload):
         if not wrapper:
@@ -2191,6 +2418,11 @@ def run_cases(folder, home, wrapper=False):
     got = verdict(json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls -la"}}))
     if got is not None:
         fails.append(f"no cwd: ls -la -> {got}")
+    # A refused poll names what waits without one.
+    why = (g.decide(bash_payload("while :; do gh pr view 5; sleep 9; done", "", home), str(home)) or ("", ""))[1]
+    for want in ("gh event listen --resource https://", "--event com.github.pull_request.state.changed.v1", "--timeout", "gh pr checks N --watch"):
+        if want not in why:
+            fails.append(f"a refused poll does not name {want}: {why[:80]}")
     for p in MALFORMED:
         got = verdict(p)
         if got != "malformed":
@@ -3034,7 +3266,7 @@ MUTANTS = [
     ('a short pattern program read as any name', 'fleet_guard.py', 'if len(pats) * len(words[i]) <= 1 << 12 else ["*"]', 'if False else ["*"]'),
     ("a shell's -lc read as no -c", 'fleet_guard.py', '        if not re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", words[i]):', '        if words[i] != "-c":'),
     ("any -c read as a shell's", 'fleet_guard.py', '        if k < pi or not shellish(words[k]):\n            continue\n        j = i + 1', '        if k < pi:\n            continue\n        j = i + 1'),
-    ("a shell's code unread", 'fleet_guard.py', '                code = shell_code(words, pi)', '                code = set()'),
+    ("a shell's code unread", 'fleet_guard.py', '    code = shell_code(words, pi)', '    code = set()'),
     ('a plain code word read again', 'fleet_guard.py', 'if w not in texts and re.search(r"[\\s;&|()<>$`\'\\"\\\\*?[{]", w)]', 'if w not in texts]'),
     ("flock's -w value read as its lock file", 'shellpath.py', '    "flock": ("wE", ("timeout", "wait", "conflict-exit-code"), 1),', '    "flock": ("E", ("timeout", "wait", "conflict-exit-code"), 1),'),
     ("parallel's valued options read as flags", 'fleet_guard.py', '        if w in PARALLEL_VALUED:\n            k += 2', '        if w in PARALLEL_VALUED:\n            k += 1'),
@@ -3067,9 +3299,9 @@ MUTANTS = [
     ("bash's options after -c read as its code", 'fleet_guard.py', '        while j < min(len(words), i + 17) and re.fullmatch(r"[-+][a-zA-Z]+|--", words[j]):', '        while False:'),
     ("bash -c -o's value read as its code", 'fleet_guard.py', '            j += 2 if words[j] in ("-o", "+o", "-O", "+O") else 1  # bash -c -e, -o pipefail, -O extglob', '            j += 1  # bash -c -e, -o pipefail, -O extglob'),
     ('bash -c -- read as its code', 'fleet_guard.py', '            if words[j - 1] == "--":\n                break', '            if False:\n                break'),
-    ('a here-string to a shell read as text', 'fleet_guard.py', '                fed = {words[i] for i in s.herestrings if i < len(words) and not re.search(r"[$`]", words[i])} if reads_code else set()', '                fed = set()'),
-    ('a built here-string read as code', 'fleet_guard.py', '                fed = {words[i] for i in s.herestrings if i < len(words) and not re.search(r"[$`]", words[i])} if reads_code else set()', '                fed = {words[i] for i in s.herestrings if i < len(words)} if reads_code else set()'),
-    ("eval's words not joined", 'fleet_guard.py', '                    code.add(" ".join(ev[1:] if ev[:1] == ["--"] else ev))', '                    pass'),
+    ('a here-string to a shell read as text', 'fleet_guard.py', '    fed = {words[i] for i in s.herestrings if i < len(words) and not re.search(r"[$`]", words[i])} if reads_code else set()', '    fed = set()'),
+    ('a built here-string read as code', 'fleet_guard.py', '    fed = {words[i] for i in s.herestrings if i < len(words) and not re.search(r"[$`]", words[i])} if reads_code else set()', '    fed = {words[i] for i in s.herestrings if i < len(words)} if reads_code else set()'),
+    ("eval's words not joined", 'fleet_guard.py', '        code.add(" ".join(ev[1:] if ev[:1] == ["--"] else ev))', '        pass'),
     ("the fallback drops a substitution's word", 'fleet_guard.py', '        held = re.sub(r"\\$\\([^()`]*\\)|`[^`]*`", "$_", norm)  # (a substitution kept as the built word it is: sed 1d "$(printf -- -i)" f)', '        held = ""  # (a substitution kept as the built word it is: sed 1d "$(printf -- -i)" f)'),
     ('the fallback drops redirects', 'fleet_guard.py', '            sg.redirs = [(op, t) for op, t in re.findall(r"(?<![<>])(>>|>\\||<>|>)\\s*([^\\s<>&]+)", piece)]', '            sg.redirs = []'),
     ('fallback words unmarked as built', 'fleet_guard.py', '                if "$" in w or "`" in w:\n                    sg.var_words.add(k)', '                if False:\n                    sg.var_words.add(k)'),
@@ -3081,13 +3313,13 @@ MUTANTS = [
     ('$NAME in double quotes unseen', 'shellpath.py', '                st["var"] = st.get("var") or (c == "$" and i + 1 < n and bool(VAR_START.match(s[i + 1])))\n', ''),
     ('${...} unseen', 'shellpath.py', '        st["has"] = st["var"] = True\n        self.expansions(inner, here())', '        st["has"] = True\n        self.expansions(inner, here())'),
     ('unquoted expansions not split', 'shellpath.py', '                    if st.get("split"):\n                        st["seg"].split_words.add', '                    if False:\n                        st["seg"].split_words.add'),
-    ("eval's built words not read alone", 'fleet_guard.py', '                    code |= {w for w in ev if re.search(r"[$`]", w)}  # (eval echo "$a": the value runs, read alone too)', '                    code |= set()  # (eval echo "$a": the value runs, read alone too)'),
+    ("eval's built words not read alone", 'fleet_guard.py', '        code |= {w for w in ev if re.search(r"[$`]", w)}  # (eval echo "$a": the value runs, read alone too)', '        code |= set()  # (eval echo "$a": the value runs, read alone too)'),
     ("eval's words read alone", 'fleet_guard.py', '                whole = ep in ("ssh", "su", "wsl", "wsl.exe", "at", "batch")', '                whole = ep in ("eval", "ssh", "su", "wsl", "wsl.exe", "at", "batch")'),
-    ('a here-string to a script read as code', 'fleet_guard.py', '                reads_code = (ep in RUNNERS and not (ep in SHELLS and ((ri is not None and ri not in s.herestrings) or code))) or found', '                reads_code = (ep in RUNNERS and not (ep in SHELLS and code)) or found'),
-    ("a here-string's word read as the script", 'fleet_guard.py', '                reads_code = (ep in RUNNERS and not (ep in SHELLS and ((ri is not None and ri not in s.herestrings) or code))) or found', '                reads_code = (ep in RUNNERS and not (ep in SHELLS and (ri is not None or code))) or found'),
-    ('a here-string to bash -c read as code', 'fleet_guard.py', '                reads_code = (ep in RUNNERS and not (ep in SHELLS and ((ri is not None and ri not in s.herestrings) or code))) or found', '                reads_code = (ep in RUNNERS and not (ep in SHELLS and ((ri is not None and ri not in s.herestrings)))) or found'),
-    ('a here-string to a runner read as text', 'fleet_guard.py', '                reads_code = (ep in RUNNERS and not (ep in SHELLS and ((ri is not None and ri not in s.herestrings) or code))) or found', '                reads_code = (ep in SHELLS and not (ep in SHELLS and ((ri is not None and ri not in s.herestrings) or code))) or found'),
-    ("crontab's schedule read as its command", 'fleet_guard.py', '                if ep == "crontab":  # a table: the command after each line\'s schedule', "                if False:  # a table: the command after each line's schedule"),
+    ('a here-string to a script read as code', 'fleet_guard.py', '    reads_code = (ep in RUNNERS and not (ep in SHELLS and ((ri is not None and ri not in s.herestrings) or code))) or found', '    reads_code = (ep in RUNNERS and not (ep in SHELLS and code)) or found'),
+    ("a here-string's word read as the script", 'fleet_guard.py', '    reads_code = (ep in RUNNERS and not (ep in SHELLS and ((ri is not None and ri not in s.herestrings) or code))) or found', '    reads_code = (ep in RUNNERS and not (ep in SHELLS and (ri is not None or code))) or found'),
+    ('a here-string to bash -c read as code', 'fleet_guard.py', '    reads_code = (ep in RUNNERS and not (ep in SHELLS and ((ri is not None and ri not in s.herestrings) or code))) or found', '    reads_code = (ep in RUNNERS and not (ep in SHELLS and ((ri is not None and ri not in s.herestrings)))) or found'),
+    ('a here-string to a runner read as text', 'fleet_guard.py', '    reads_code = (ep in RUNNERS and not (ep in SHELLS and ((ri is not None and ri not in s.herestrings) or code))) or found', '    reads_code = (ep in SHELLS and not (ep in SHELLS and ((ri is not None and ri not in s.herestrings) or code))) or found'),
+    ("crontab's schedule read as its command", 'fleet_guard.py', '    if ep == "crontab":  # a table: the command after each line\'s schedule', "    if False:  # a table: the command after each line's schedule"),
     ('parallel inputs always data', 'fleet_guard.py', '    data = prog == "parallel" and parallel_inputs_data(words, ei)', '    data = prog == "parallel" and True'),
     ('parallel inputs never data', 'fleet_guard.py', '    data = prog == "parallel" and parallel_inputs_data(words, ei)', '    data = prog == "parallel" and False'),
     ('a pipe into parallel read as data', 'fleet_guard.py', '    if unread_input and ((prog == "parallel" and not data) or (prog == "xargs" and xargs_runs_input(argv, ei))):', '    if unread_input and (False or (prog == "xargs" and xargs_runs_input(argv, ei))):'),
@@ -3174,7 +3406,7 @@ MUTANTS = [
     ("launchers' stdin rules skipped", 'fleet_guard.py', '    for sub, k in subs:\n        check_stdin_shell(sub, k, ctx, segs, env, nested=True)', '    for sub, k in []:\n        check_stdin_shell(sub, k, ctx, segs, env, nested=True)'),
     ('env -S programs unread by the stdin rules', 'fleet_guard.py', '        texts = env_s_texts(words, k, skip=s.herestrings)', '        texts = []'),
     ('a here-string not carried into find -exec', 'fleet_guard.py', "        if 0 <= s.herestring and s.herestring > last:  # (find .. -exec sh \\; <<< x; env -S 'bash -s' <<< x)", '        if False:'),
-    ('find -exec here-strings read as data', 'fleet_guard.py', '                reads_code = (ep in RUNNERS and not (ep in SHELLS and ((ri is not None and ri not in s.herestrings) or code))) or found', '                reads_code = (ep in RUNNERS and not (ep in SHELLS and ((ri is not None and ri not in s.herestrings) or code)))'),
+    ('find -exec here-strings read as data', 'fleet_guard.py', '    reads_code = (ep in RUNNERS and not (ep in SHELLS and ((ri is not None and ri not in s.herestrings) or code))) or found', '    reads_code = (ep in RUNNERS and not (ep in SHELLS and ((ri is not None and ri not in s.herestrings) or code)))'),
     ('find -exec heredocs read as data', 'fleet_guard.py', '                    real_text = text in code or text in fed or whole or (text in s.bodies and (ep in RUNNERS or found))', '                    real_text = text in code or text in fed or whole or (text in s.bodies and ep in RUNNERS)'),
     ('a pattern program read as no shell', 'fleet_guard.py', '    if not re.search(r"[{*?[]", w) or len(w) > 256:\n        return False', '    if True:\n        return False'),
     ('any number of launchers read', 'fleet_guard.py', '    if len(subs) > 16 or ctx.launched > 32:', '    if False:'),
@@ -3187,13 +3419,13 @@ MUTANTS = [
     ('PARALLEL_HOME allowed', 'fleet_guard.py', '    if any(re.match(r"(\\w+=)*PARALLEL(_HOME)?\\+?=", w) or re.search(r"\\$\\{PARALLEL(_HOME)?:?=", w) for w in ctx.all_words):', '    if any(re.match(r"(\\w+=)*PARALLEL\\+?=", w) or re.search(r"\\$\\{PARALLEL(_HOME)?:?=", w) for w in ctx.all_words):'),
     ('parallel -J profiles allowed', 'fleet_guard.py', '        or any(long_prefix(w, ("rpl", "parens", "plus", "profile")) or re.match(r"-[^-]*J", w) for w in words[ei + 1 : parallel_options_end(words, ei)])', '        or any(long_prefix(w, ("rpl", "parens", "plus", "profile")) for w in words[ei + 1 : parallel_options_end(words, ei)])'),
     ('parallel --profile allowed', 'fleet_guard.py', '        or any(long_prefix(w, ("rpl", "parens", "plus", "profile")) or re.match(r"-[^-]*J", w) for w in words[ei + 1 : parallel_options_end(words, ei)])', '        or any(long_prefix(w, ("rpl", "parens", "plus")) or re.match(r"-[^-]*J", w) for w in words[ei + 1 : parallel_options_end(words, ei)])'),
-    ("a launched shell's here-string read as data", 'fleet_guard.py', '                found = launches_runner(s, pi)', '                found = False'),
+    ("a launched shell's here-string read as data", 'fleet_guard.py', '    found = launches_runner(s, pi)', '    found = False'),
     ('shell_code skips env -S', 'fleet_guard.py', '        texts = env_s_texts(words, k)', '        texts = []'),
     ('clap long options matched by prefix', 'shellpath.py', '        return 2 if "=" not in w and (w[2:] in long if exact else long_prefix(w, long)) else 1', '        return 2 if "=" not in w and long_prefix(w, long) else 1'),
     ('env under find or xargs unread', 'fleet_guard.py', '            if p in SHELLS | {"xargs", "parallel", "find", "ed", "ex"} or CODE.match(p) or shellish(p) or any(base(words[j]) == "env" for j in range(k, e + 1)):', '            if p in SHELLS | {"xargs", "parallel", "find", "ed", "ex"} or CODE.match(p) or shellish(p):'),
     ('an xargs child reads the pipe', 'fleet_guard.py', '                if not own_stdin:\n                    sub.sep, sub.herestrings = "", set()', '                if False:\n                    sub.sep, sub.herestrings = "", set()'),
     ("xargs -a's child stdin dropped", 'fleet_guard.py', '        own_stdin = prog == "find" or any(re.match(r"-[^-]*a|--a", w) for w in words[ei + 1 : next(iter(launch_starts(words, ei)), None) or len(words)])', '        own_stdin = prog == "find"'),
-    ("a pattern shell's here-string read as data", 'fleet_guard.py', '                    ep = "sh"  # ({sh,} <<< \'cmd\': a pattern that may name a shell)', '                    pass'),
+    ("a pattern shell's here-string read as data", 'fleet_guard.py', '        ep = "sh"  # ({sh,} <<< \'cmd\': a pattern that may name a shell)', '        pass'),
     ('a plain find start point read as built', 'fleet_guard.py', '        if led and (i + 1 < stop or i in s.split_words):\n            return True', '        if i in s.var_words:\n            return True'),
     ('a $PWD start point read as built', 'fleet_guard.py', '        led = i in s.var_words and re.match(r"[$`]|" + re.escape(SUBST), words[i]) and not re.match(r"\\$(PWD|HOME)(?!\\w)|\\$\\{(PWD|HOME)\\}", words[i])', '        led = i in s.var_words and re.match(r"[$`]|" + re.escape(SUBST), words[i])'),
     ('a built here-string into xargs read as data', 'fleet_guard.py', '    unread_input = s.sep in ("|", "|&") or 0 <= s.herestring < len(words) or bool(s.bodies)', '    unread_input = s.sep in ("|", "|&") or bool(s.bodies)'),
@@ -3741,6 +3973,139 @@ MUTANTS = [
     ('a body not from moves after it', 'shellpath.py', 'res.cap([d for t in res.trail[start:] for d in t] + ends_at)', 'res.cap([d for t in res.trail[start:start + 1] for d in t] + ends_at)'),
     ('a body not from where shells end', 'shellpath.py', 'res.cap([d for t in res.trail[start:] for d in t] + ends_at)', 'res.cap([d for t in res.trail[start:] for d in t])'),
     ('a value set after && loses the old one', 'shellpath.py', '                    res.maybe.setdefault(name, []).append(sc.env.get(name, home if name == "HOME" else ""))\n', '                    pass\n'),
+    # A loop that polls a pull request (#919).
+    ('PR polls not checked', 'fleet_guard.py', '        check_pr_polls(cmd, ctx)\n', '        pass\n'),
+    ('a while with no sleep no poll', 'fleet_guard.py', '        return self.waits or (self.sleeps and not fed)\n', '        return self.sleeps and (self.waits or not fed)\n'),
+    ('a for with a sleep no poll', 'fleet_guard.py', '        return self.waits or (self.sleeps and not fed)\n', '        return self.waits\n'),
+    ('a for with no sleep a poll', 'fleet_guard.py', '        return self.waits or (self.sleeps and not fed)\n', '        return self.waits or not fed\n'),
+    ('a PR xargs feeds read as the same one', 'fleet_guard.py', '        return self.waits or (self.sleeps and not fed)\n', '        return self.waits or self.sleeps\n'),
+    ('a computed PR number read as fixed', 'fleet_guard.py', '        words += [f"${{{t}}}" for i, t in s.ariths if at is None or i in at]\n', ''),
+    ('any arithmetic says which PR', 'fleet_guard.py', '        words += [f"${{{t}}}" for i, t in s.ariths if at is None or i in at]\n', '        words += [f"${{{t}}}" for i, t in s.ariths]\n'),
+    ('a PR of each round read as the same one', 'fleet_guard.py', '        if self.says(s, which):', '        if False:'),
+    ('gh pr checks --watch a read', 'fleet_guard.py', 'if gh_names(words, k)[:2] in (["pr", "view"], ["pr", "checks"]) and "--watch" not in words:', 'if gh_names(words, k)[:2] in (["pr", "view"], ["pr", "checks"]):'),
+    ("each folder's PR read as the same one", 'fleet_guard.py', '        if not repo and ("GH_REPO" in self.names or any(self.says(x) for x in self.segs if program(x) in moves)):', '        if not repo and "GH_REPO" in self.names:'),
+    ('an exported GH_REPO says no PR', 'fleet_guard.py', '        if not repo and ("GH_REPO" in self.names or any(self.says(x) for x in self.segs if program(x) in moves)):', '        if not repo and any(self.says(x) for x in self.segs if program(x) in moves):'),
+    ('a folder moves a PR named with its repo', 'fleet_guard.py', '        if not repo and ("GH_REPO" in self.names or any(self.says(x) for x in self.segs if program(x) in moves)):', '        if "GH_REPO" in self.names or any(self.says(x) for x in self.segs if program(x) in moves):'),
+    ('any git moves a PR named by its number', 'fleet_guard.py', ' | (set() if which else {"git"})', ' | {"git"}'),
+    ('a URL names no repo', 'fleet_guard.py', 'bool(repo) or any("://" in words[i] for i in which)', 'bool(repo)'),
+    ('-R names no repo', 'fleet_guard.py', 'bool(repo) or any("://" in words[i] for i in which)', 'any("://" in words[i] for i in which)'),
+    ('gh event listen each round a poll', 'fleet_guard.py', '        if self.listens and not any(x in self.cond for x in self.code.chain(s)):', '        if False:'),
+    ("a loop's end read beside gh event listen no poll", 'fleet_guard.py', '        if self.listens and not any(x in self.cond for x in self.code.chain(s)):', '        if self.listens:'),
+    ('a while read read as a wait', 'fleet_guard.py', '        if any(program(s, wrapped=True) == "read" for s in self.cond):', '        if False:'),
+    ('a bare read fills no REPLY', 'fleet_guard.py', ' or {"REPLY"}', ''),
+    ("one pass over a loop's variables", 'fleet_guard.py', '        while size != len(self.names):', '        while size < 0:'),
+    ('a count an inner loop restarts read as new', 'fleet_guard.py', 'if not any(inner and not at.intersection(inner) for at in fixed.get(v, ()))}', '}'),
+    ('any fixed value stops a count', 'fleet_guard.py', 'if not any(inner and not at.intersection(inner) for at in fixed.get(v, ()))}', 'if v not in fixed}'),
+    ('a fixed value in the counting loop stops it', 'fleet_guard.py', 'if not any(inner and not at.intersection(inner) for at in fixed.get(v, ()))}', 'if not any(inner for at in fixed.get(v, ()))}'),
+    ('set -- restarts nothing', 'fleet_guard.py', '        if program(s) == "set":', '        if False:'),
+    ('set -- $line sets nothing', 'fleet_guard.py', '        if program(s) == "set" and self.says(s):', '        if False:'),
+    ('any set -- moves the words', 'fleet_guard.py', '        if program(s) == "set" and self.says(s):', '        if program(s) == "set":'),
+    ('getopts sets nothing', 'fleet_guard.py', '        if program(s) == "getopts":', '        if False:'),
+    ('printf -v sets nothing', 'fleet_guard.py', '        if prog == "printf" and "-v" in words:', '        if False:'),
+    ('any printf -v a new value', 'fleet_guard.py', 'if self.says(s, None, (v,))}', '}'),
+    ('$((n++)) counts nothing', 'fleet_guard.py', '        for m in (m for _, t in s.ariths for m in COUNTS.finditer(t)):', '        for m in ():'),
+    ('${pr:-5} a new value', 'fleet_guard.py', ' and not DEFAULT.fullmatch(s.words[i])}', '}'),
+    ('pr=${pr:-5} read as arithmetic', 'fleet_guard.py', 'm = COUNTS.fullmatch(w) if "$" not in w else None', 'm = COUNTS.fullmatch(w)'),
+    ('a count read as a fixed value', 'fleet_guard.py', '        return {name for i, name in assigned(s) if not self.says(s, {i}, (name,))}', '        return {name for i, name in assigned(s)}'),
+    ('a quoted name read as a variable', 'fleet_guard.py', 'if (at is None or i in at) and i in s.var_words]', 'if (at is None or i in at)]'),
+    ('any word says which PR', 'fleet_guard.py', 'if (at is None or i in at) and i in s.var_words]', 'if i in s.var_words]'),
+    ("a substitution's names lost", 'fleet_guard.py', '        return any(self.says(kid, None, also) for i, kid in self.code.kids.get(id(s), ()) if at is None or i in at)', '        return False'),
+    ('any substitution says which PR', 'fleet_guard.py', 'in self.code.kids.get(id(s), ()) if at is None or i in at)', 'in self.code.kids.get(id(s), ()))'),
+    ("a redirect's variable lost", 'fleet_guard.py', '        words += [t for _, t in s.redirs] if at is None else []\n', ''),
+    ('the head of a for (( )) counts for the loop around it', 'fleet_guard.py', '        if id(s) in self.code.heads:', '        if False:'),
+    ('n=$(expr $n + 1) read as fixed', 'fleet_guard.py', '        out = {name for i, name in assigned(s) if self.says(s, {i}, (name,)) and not DEFAULT.fullmatch(s.words[i])}', '        out = set()'),
+    ('any NAME=value read as a new one', 'fleet_guard.py', '        out = {name for i, name in assigned(s) if self.says(s, {i}, (name,)) and not DEFAULT.fullmatch(s.words[i])}', '        out = {name for i, name in assigned(s)}'),
+    ('let not read', 'fleet_guard.py', '[pi + 1 :] if prog == "let" else', '[pi + 1 :] if False else'),
+    ('n++ read as fixed', 'fleet_guard.py', '            out |= {m.group(1) or m.group(2)} if m else set()\n', '            pass\n'),
+    ('(( n = n + 1 )) read as fixed', 'fleet_guard.py', '[-+*/%]=.*|=.*\\b\\2\\b.*)', '[-+*/%]=.*)'),
+    ('pr=5 in ( ) read as a count', 'fleet_guard.py', '[-+*/%]=.*|=.*\\b\\2\\b.*)', '[-+*/%]?=.*)'),
+    ('shift moves nothing', 'fleet_guard.py', 'POSITIONS if prog == "shift" and self in self.code.own[id(s)] else set()', 'set()'),
+    ("a function's shift moves the loop's words", 'fleet_guard.py', 'if prog == "shift" and self in self.code.own[id(s)]', 'if prog == "shift"'),
+    ("a value built from the round's lost", 'fleet_guard.py', 'out = {name for i, name in assigned(s) if self.says(s, {i})}', 'out = set()'),
+    ("an inner for's list of the round lost", 'fleet_guard.py', '        out |= {v for v, vals in loop_vars(s.words) if vals and self.says(s)}\n', ''),
+    ("an inner for's list always new", 'fleet_guard.py', 'loop_vars(s.words) if vals and self.says(s)}', 'loop_vars(s.words) if vals}'),
+    ("a list loop's inner read lost", 'fleet_guard.py', '            if not self.waits or self.says(s) or not (self.inner(s) or feeds):', '            if self.says(s) or not (self.inner(s) or feeds):'),
+    ("a wait's inner read of the round lost", 'fleet_guard.py', '            if not self.waits or self.says(s) or not (self.inner(s) or feeds):', '            if not self.waits or not (self.inner(s) or feeds):'),
+    ("a read in a wait's body lost", 'fleet_guard.py', '            if not self.waits or self.says(s) or not (self.inner(s) or feeds):', '            if not self.waits or self.says(s):'),
+    ("a wait's inner read always new", 'fleet_guard.py', '            if not self.waits or self.says(s) or not (self.inner(s) or feeds):', '            if not self.waits or self.says(s) or not feeds:'),
+    ('a read of a fixed file always new', 'fleet_guard.py', '            feeds = any(op == "<" for op, _ in s.redirs) or s.herestrings or s.piped  # its own input, new each round', '            feeds = s.herestrings or s.piped'),
+    ('a read of a fixed word always new', 'fleet_guard.py', '            feeds = any(op == "<" for op, _ in s.redirs) or s.herestrings or s.piped  # its own input, new each round', '            feeds = any(op == "<" for op, _ in s.redirs) or s.piped'),
+    ('a read of a pipe always new', 'fleet_guard.py', '            feeds = any(op == "<" for op, _ in s.redirs) or s.herestrings or s.piped  # its own input, new each round', '            feeds = any(op == "<" for op, _ in s.redirs) or s.herestrings'),
+    ("a call's words of the round lost", 'fleet_guard.py', '                out |= {str(i - first + 1), "@", "*"}\n', '                pass\n'),
+    ('any word of a call moves its $1', 'fleet_guard.py', '                out |= {str(i - first + 1), "@", "*"}\n', '                out |= POSITIONS\n'),
+    ('"$@" says no PR', 'fleet_guard.py', '                out |= {str(i - first + 1), "@", "*"}\n', '                out |= {str(i - first + 1)}\n'),
+    ("a call's words not handed on", 'fleet_guard.py', '                self.args[id(s)] = program_index(s.words) + 1\n', ''),
+    ("bash -c's words not handed on", 'fleet_guard.py', '            if ep in SHELLS and code:  # bash -c CODE NAME $1 $2 ..', '            if False:'),
+    ("bash -c's NAME read as its $1", 'fleet_guard.py', 'len(words)) + 2\n', 'len(words)) + 1\n'),
+    ('${prs[i]} names no i', 'fleet_guard.py', 're.findall(r"[A-Za-z_]\\w*|[0-9@*]", b))}', '[b])}'),
+    ('a wrapped sleep missed', 'fleet_guard.py', '    prog = program(s, wrapped=True)\n    return prog == "sleep"', '    prog = program(s)\n    return prog == "sleep"'),
+    ('a timed read no sleep', 'fleet_guard.py', '    return prog == "sleep" or (prog == "read" and any(re.match(r"-[a-zA-Z]*t", w) for w in s.words))', '    return prog == "sleep"'),
+    ('any read a sleep', 'fleet_guard.py', '    return prog == "sleep" or (prog == "read" and any(re.match(r"-[a-zA-Z]*t", w) for w in s.words))', '    return prog in ("sleep", "read")'),
+    ('GH_REPO says no PR', 'fleet_guard.py', '{j for j in range(k) if words[j].startswith("GH_REPO=")}', 'set()'),
+    ('-R REPO says no PR', 'fleet_guard.py', '            repo.add(i + 1)\n', '            pass\n'),
+    ('-RREPO says no PR', 'fleet_guard.py', 'elif words[i].startswith(("-R", "--repo=")):', 'elif words[i].startswith("--repo="):'),
+    ('--repo=REPO says no PR', 'fleet_guard.py', 'elif words[i].startswith(("-R", "--repo=")):', 'elif words[i].startswith("-R"):'),
+    ("gh's option values name the PR", 'fleet_guard.py', '            i += 2 if words[i] in GH_VALUED else 1\n', '            i += 1\n'),
+    ('any gh pr command a read', 'fleet_guard.py', 'if gh_names(words, k)[:2] in (["pr", "view"], ["pr", "checks"]) and "--watch" not in words:', 'if gh_names(words, k)[:1] == ["pr"] and "--watch" not in words:'),
+    ('gh pr checks no read', 'fleet_guard.py', 'if gh_names(words, k)[:2] in (["pr", "view"], ["pr", "checks"]) and "--watch" not in words:', 'if gh_names(words, k)[:2] == ["pr", "view"] and "--watch" not in words:'),
+    ('a poll three shells deep missed', 'fleet_guard.py', '        if depth > 8:\n            return  # (analyze', '        if depth > 2:\n            return  # (analyze'),
+    ('pushd moves no folder', 'fleet_guard.py', 'moves = {"cd", "pushd"}', 'moves = {"cd"}'),
+    ('cd moves no folder', 'fleet_guard.py', 'moves = {"cd", "pushd"}', 'moves = {"pushd"}'),
+    ('git moves no branch', 'fleet_guard.py', 'set() if which else {"git"}', 'set()'),
+    ('mapfile fills nothing', 'fleet_guard.py', 'LIST_READERS = {"read", "mapfile", "readarray"}', 'LIST_READERS = {"read", "readarray"}'),
+    ('readarray fills nothing', 'fleet_guard.py', 'LIST_READERS = {"read", "mapfile", "readarray"}', 'LIST_READERS = {"read", "mapfile"}'),
+    ('parallel gives no words', 'fleet_guard.py', 'LAUNCHERS = {"xargs", "parallel"}', 'LAUNCHERS = {"xargs"}'),
+    ('$((n)) loses its text', 'shellpath.py', '        here()[0].ariths.append((here()[1], self.s[i + 3 : j]))\n', ''),
+    ('$[n] loses its text', 'shellpath.py', '            here()[0].ariths.append((here()[1], m.group(0)))\n', ''),
+    ('a read before a break still polls', 'fleet_guard.py', '                own = [x for x in own if x not in ended]\n', '                pass\n'),
+    ('a break leaves every loop', 'fleet_guard.py', 'if x.groups == last.get(id(s))][-1:]', 'if x.groups == last.get(id(s))]'),
+    ("a ( )'s own break leaves the loop", 'fleet_guard.py', 'if x.groups == last.get(id(s))][-1:]', 'if id(s) in last][-1:]'),
+    ('a break in an if leaves the loop', 'fleet_guard.py', 'or (w and (w[0] in shellpath.KEYWORDS or w[0] in ("for", "select", "case", "continue"))):', ':'),
+    ('a && break leaves the loop', 'fleet_guard.py', '        elif w in (["break"], ["exit"], ["return"]) and after.sep in (";", "\\n"):', '        elif w in (["break"], ["exit"], ["return"]):'),
+    ('exit leaves no loop', 'fleet_guard.py', '        elif w in (["break"], ["exit"], ["return"]) and', '        elif w in (["break"], ["return"]) and'),
+    ('return leaves no loop', 'fleet_guard.py', '        elif w in (["break"], ["exit"], ["return"]) and', '        elif w in (["break"], ["exit"]) and'),
+    ("another arm's break leaves the loop", 'fleet_guard.py', '        elif after.sep not in (";", "\\n", "|", "|&", "&&", "||") or (w and', '        elif (w and'),
+    ('a continue before a break not read', 'fleet_guard.py', '"case", "continue"))):', '"case"))):'),
+    ('a break after a ( ) not read', 'fleet_guard.py', '            outer.append((leaves, groups[id(after)]))\n', '            outer.append((False, groups[id(after)]))\n'),
+    ('a break before a ( ) lost', 'fleet_guard.py', '            leaves = outer.pop()[0]\n', '            leaves = outer.pop() and False\n'),
+    ('a case pattern opens a loop', 'fleet_guard.py', '                if s.pattern and head is None:', '                if False:'),
+    ("a case head's do lost", 'fleet_guard.py', '                if s.pattern and head is None:', '                if s.pattern:'),
+    ("a function's own ( ) its body", 'fleet_guard.py', '                if pending and n > pending[2] and len', '                if pending and len'),
+    ('f() ( .. ) no function', 'fleet_guard.py', '                    group_fn[at[pending[1]]] = pending[0]  # f() ( .. )\n', ''),
+    ('for (( )) sets nothing', 'fleet_guard.py', '                if top and not top.opened and not top.waits and len(at) > len(top.groups):', '                if False:'),
+    ('a ( ) around a for its (( ))', 'fleet_guard.py', '                if top and not top.opened and not top.waits and len(at) > len(top.groups):', '                if top and not top.opened and not top.waits and s.paren:'),
+    ("a for's variable lost", 'fleet_guard.py', 'top.names |= {v for v, _ in loop_vars(words[k:])} if not top.waits else set()', 'top.names |= set()'),
+    ('function NAME no function', 'fleet_guard.py', '                    elif w == "function":', '                    elif False:'),
+    ('function NAME () no function', 'fleet_guard.py', 'len(at), n + empty)', 'len(at), n)'),
+    ('the brace for not opened', 'fleet_guard.py', '                    elif w == "{" and top and not top.opened and not top.waits:', '                    elif False:'),
+    ('any { opens the for', 'fleet_guard.py', '                    elif w == "{" and top and not top.opened and not top.waits:', '                    elif w == "{" and top and not top.waits:'),
+    ('a loop never closes', 'fleet_guard.py', '                    elif w in ("}", "done") and stack and', '                    elif w == "}" and stack and'),
+    ('a brace never closes', 'fleet_guard.py', '                    elif w in ("}", "done") and stack and', '                    elif w == "done" and stack and'),
+    ('(( done )) closes the loop', 'fleet_guard.py', ' and stack and stack[-1][0] == at:', ' and stack:'),
+    ('f() { .. } no function', 'fleet_guard.py', '                    pending = (words[-1], len(at), n + 1)  # f() ..: past its empty ( )\n', '                    pass\n'),
+    ("a for's list read each round", 'fleet_guard.py', 'isinstance(x, Loop) and (x.waits or x.opened)]', 'isinstance(x, Loop)]'),
+    ("a substitution outside its command's loop", 'fleet_guard.py', '            self.up[id(s)] = s.parent[0] if s.parent is not None else up\n', '            self.up[id(s)] = None if s.parent is not None else up\n'),
+    ('a nested shell outside the loop', 'fleet_guard.py', '            self.up[id(s)] = s.parent[0] if s.parent is not None else up\n', '            self.up[id(s)] = s.parent[0] if s.parent is not None else None\n'),
+    ('a call runs its function in no loop', 'fleet_guard.py', '                    new = [x for x in around if x not in has]\n', '                    new = []\n'),
+    ('one pass over the calls', 'fleet_guard.py', '                    grew = grew or bool(new)\n', ''),
+    ("a nested shell's reads missed", 'fleet_guard.py', '                self.read(t, s, [], depth + 1)\n', '                pass\n'),
+    ("a shell's heredoc read as text", 'fleet_guard.py', '            texts = [*code, *fed, *(s.bodies if ep in RUNNERS or found else ())]', '            texts = [*code, *fed]'),
+    ('any heredoc read as commands', 'fleet_guard.py', '            texts = [*code, *fed, *(s.bodies if ep in RUNNERS or found else ())]', '            texts = [*code, *fed, *s.bodies]'),
+    ("a shell's here-string read as text", 'fleet_guard.py', '            texts = [*code, *fed, *(s.bodies if ep in RUNNERS or found else ())]', '            texts = [*code, *(s.bodies if ep in RUNNERS or found else ())]'),
+    ("ssh's command read as text", 'fleet_guard.py', 'if ep in ("ssh", "su", "wsl", "wsl.exe", "tmux"):', 'if ep == "tmux":'),
+    ("tmux's command read as text", 'fleet_guard.py', '"wsl", "wsl.exe", "tmux"):', '"wsl", "wsl.exe"):'),
+    ('echo gh pr view a read', 'fleet_guard.py', '                if k > ei and not runs:', '                if False:'),
+    ('gh behind xargs missed', 'fleet_guard.py', '                if k > ei and not runs:', '                if k > ei:'),
+    ('watch no loop', 'fleet_guard.py', '                elif base(words[k]) == "watch":', '                elif False:'),
+    ('(a) in a case opens a subshell', 'fleet_guard.py', '        if s.sep == "(" and not (s.pattern and shellpath.lead(s.words)[1] is None):', '        if s.sep == "(":'),
+    ('a ( ) that opens on a case read as its pattern', 'fleet_guard.py', '        if s.sep == "(" and not (s.pattern and shellpath.lead(s.words)[1] is None):', '        if s.sep == "(" and not s.pattern:'),
+    ("a case pattern's ) closes a subshell", 'fleet_guard.py', '        elif s.sep == ")" and not before.pattern:', '        elif s.sep == ")":'),
+    ('the entry skips a loop over gh', 'fleet-guard.sh', '    ! ( $cmd == *gh*pr* && $cmd =~ $polls ) &&\n', ''),
+    ('the entry skips while', 'fleet-guard.sh', "polls='(^|[^A-Za-z0-9_-])(while|", "polls='(^|[^A-Za-z0-9_-])("),
+    ('the entry skips until', 'fleet-guard.sh', "(while|until|for|select|watch)([^A-Za-z0-9_-]|$)'\n  dots", "(while|for|select|watch)([^A-Za-z0-9_-]|$)'\n  dots"),
+    ('the entry skips for', 'fleet-guard.sh', "(while|until|for|select|watch)([^A-Za-z0-9_-]|$)'\n  dots", "(while|until|select|watch)([^A-Za-z0-9_-]|$)'\n  dots"),
+    ('the entry skips select', 'fleet-guard.sh', "(while|until|for|select|watch)([^A-Za-z0-9_-]|$)'\n  dots", "(while|until|for|watch)([^A-Za-z0-9_-]|$)'\n  dots"),
+    ('the entry skips watch', 'fleet-guard.sh', "(while|until|for|select|watch)([^A-Za-z0-9_-]|$)'\n  dots", "(while|until|for|select)([^A-Za-z0-9_-]|$)'\n  dots"),
 ]
 
 
@@ -3757,8 +4122,8 @@ def one_mutant(args):
             shutil.copy(HERE / f, work / f)
         (work / fname).write_text(src.replace(old, new))
         try:
-            fails = run_cases(work, home, wrapper=fname == "fleet-guard.sh") + wrapper_only(work, home) + fast_path_covers(work)
-        except Exception as e:  # a mutant that crashes on a case is caught by it
+            fails = fast_path_covers(work) or run_cases(work, home, wrapper=fname == "fleet-guard.sh", fails=FirstFailure()) or wrapper_only(work, home)
+        except Exception as e:  # Caught, or a mutant that crashes on a case is caught by it
             fails = [repr(e)]
         if not fails and fname in ("fleet_guard.py", "shellpath.py"):
             fails = differential(work)

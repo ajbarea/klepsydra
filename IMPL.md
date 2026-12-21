@@ -1,5 +1,27 @@
 # IMPL: klepsydra main
 
+## Branch guard-919 (#919): the fleet guard refuses loops that poll a PR
+- fleet_guard.py `check_pr_polls` (kind `poll`), called at the end of the top `analyze`. `Code` reads
+  every command, those of functions, shells, substitutions, ssh, tmux and watch too, with one table of
+  functions; `Code.place` puts each in its loops; `Loop.settle` finds the variables that differ per
+  round. while/until/watch on the same PR: refused; for/select/while read only with a sleep.
+- Passes: a PR of each round, a read right before break, exit or return, rounds that wait for `gh event
+  listen` (unless the loop's condition reads the PR), `gh pr checks --watch` itself. Limits
+  (docs/fleet-guard.md): script files, other languages, gh api / list.
+- shellpath.py: only `Seg.ariths` (each $(( ))'s text) is new; `subshells` counts the ( )s for the poll
+  check alone, so every older rule reads the shell as main does. `run_code`
+  moved out of `analyze`, shared (13 mutant rows moved with it). Entry trigger: `polls`.
+- Checked: case table; test_polls.py (new: loops against bash, random words for crashes); own mutants
+  (132) all killed; main's verdicts on 2,881 real commands unchanged but for polls; 155 of 4,846 real
+  `gh pr view/checks` commands refused, all real waits.
+- Review: r1 (/code-review 11 findings, reader 5 Should-fix) and r2 (1 Blocking: a lexer change let older rules
+  miss commands, taken out; 1 doc claim) and r3 (1 doc claim, no code bug) all fixed. main's own case hole: #929. Deferred, Minor: `while [[ .. ]] do`
+  with no `;` (the shared reader takes the body as [['s words, for every rule).
+- Verify pass on r3's fixes: mergeable (its doc wording applied). First pre-push hit the suite's 3600 s
+  cap in the mutant run: a mutant's run now ends at its first failing case (`FirstFailure`): all 1,062
+  killed in 18 min. Next: a look at that change, make pre-push (alone), PR, merge, AJ's root install
+  (docs/fleet-guard.md), live check, fleet done guard-919.
+
 ## Landed 12-20: #784 every API job on the Headless runs row (PR #924, 04eb85f4)
 - API config folders run no hooks, so headless jobs never reached the day log. headless.sh now
   gives each job `--session-id` and writes `headless` start / spend / end lines (`day_line`, one

@@ -125,6 +125,7 @@ class Seg:
         self.var_words = set()  # indexes of words holding a $NAME, ${...} or $(...) bash expands
         self.split_words = set()  # indexes of words with an unquoted expansion (bash splits its value)
         self.arith_words = set()  # indexes of words holding a $((...)): its digits stand as 0
+        self.ariths = []  # (word index, text) of each $((...))
         self.tilde_words = set()  # indexes of words with an unquoted ~ bash expands (at the start, in NAME=..)
         self.parent = parent
         self.paren = 0  # inside ( ): its cd moves no later command
@@ -366,6 +367,7 @@ class Lexer:
         index after it."""
         j = self.arith_end(i + 3)
         self.expansions(self.s[i + 3 : j], here())
+        here()[0].ariths.append((here()[1], self.s[i + 3 : j]))
         st["word"].append("0")  # a number (its digits come at run time)
         st["var"] = st["arith"] = True
         return j + 2
@@ -378,6 +380,7 @@ class Lexer:
         st["var"] = st["arith"] = True
         m = ARITH_PLAIN.match(self.s, i + 2)
         if m:
+            here()[0].ariths.append((here()[1], m.group(0)))
             st["word"].append("0")
             return m.end()
         self.ok = False
