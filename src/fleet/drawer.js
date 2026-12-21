@@ -5,7 +5,7 @@
 import { accentLight, drawerCharacters } from "./model.js";
 import { createSidePanel } from "./sidepanel.js";
 import {
-  activeTime, cacheShare, characterOf, costLine, costText, fullNumber, modelName, plural, rowLabels, sumTotals, todaySessions, tokensByCharacter,
+  activeTime, cacheShare, costLine, costText, fullNumber, modelName, plural, sumTotals, todaySessions, tokensByCharacter,
   tokensByModel, topAttribution, totalTokens,
 } from "./ledger.js";
 
@@ -111,16 +111,12 @@ export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchT
     // A fetch can land after the drawer shut: a shut drawer neither paints nor takes focus.
     if (!view || !panel.isOpen) return;
     const names = drawerCharacters(sessions(), cast(), view.day);
-    // The theme too: a voice the wall no longer shows is still named by it.
+    // The theme too: a face the wall no longer shows is still named by it.
     const key = JSON.stringify([view, filter, [...names], cast().label]);
     if (key === painted) return;
     painted = key;
     const { day, receiver, guardrails, guardrails_total: total } = view;
-    // Today's recorded voice names a session; the wall only when the day has none.
-    const homes = day.home_voices;
-    const labels = rowLabels([...names].map(([id, n]) => [id, n.label]), day.labels);
-    const nameOf = (id) =>
-      names.get(id)?.cast ? names.get(id).name : characterOf(id, day.voices, cast(), names.get(id), { homes, label: labels.get(id) })?.name;
+    const nameOf = (id) => names.get(id)?.name;
     const everyone = todaySessions(day);
     const shown = todaySessions(day, filter);
     const day_ = sumTotals(shown.map(([, t]) => t));
@@ -168,7 +164,7 @@ export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchT
     } else if (filter !== null && totalTokens(day_.tokens) === 0) {
       out.push(el("p", "empty-state", "Nothing counted for this session today."));
     } else {
-      out.push(totalsSection(day_), charactersSection(day, shown, labels, names), modelsSection(day, shown), attributionSection(day, shown));
+      out.push(totalsSection(day_), charactersSection(shown, names), modelsSection(day, shown), attributionSection(day, shown));
     }
     out.push(blockedSection(guardrails, total, nameOf), errorsSection(day_));
     const cost = costLine(day_.cost_usd_estimate_micros);
@@ -192,9 +188,9 @@ export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchT
     return span;
   }
 
-  function charactersSection(day, shown, labels, names) {
+  function charactersSection(shown, names) {
     const s = section("ledger-characters", "Tokens by character");
-    const rows = tokensByCharacter(shown, day.voices, cast(), { homes: day.home_voices, labels, wall: names });
+    const rows = tokensByCharacter(shown, names);
     const max = Math.max(1, ...rows.map((r) => r.tokens));
     // The bar is decoration: the name and the count beside it are the data.
     const bar = (row) => {

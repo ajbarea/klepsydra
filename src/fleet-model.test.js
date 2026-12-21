@@ -5,7 +5,7 @@ import {
   STATUS, shortAge, longAge, statusParts, voiceName, identity, accessibleName,
   statuses, startedNeeding, orderChanged, shouldSlide, transitionName, announcements, updatedText, badgeSvg, stripItems, card,
   askText, askParts, plainText, tally, crewOf, crewText, crewRing, crewRings, crewMarks, RINGS, RING_MAX, alsoChip, ALSO_NAMED, pillWhen,
-  BAND, ORCHESTRATOR_VOICES, accountsDiffer, castPicks, arrivals, arrivalLine, ARRIVALS_KEPT,
+  BAND, ORCHESTRATOR_FACES, accountsDiffer, arrivals, arrivalLine, ARRIVALS_KEPT,
   branchPage,
   githubPage,
   plainDir,
@@ -24,7 +24,7 @@ const session = (over = {}) => ({
   session_id: "cb9fa591-1514-44d1-a31c-eba4a7cb41ed",
   name: "Plan the fleet visualizer",
   launch_dir: "/home/aj/ajsoftworks",
-  voice: "am_michael",
+  face: "am_michael",
   status: "needs_you",
   reason: "approve Bash",
   status_at: ago(120),
@@ -187,11 +187,10 @@ test("accessible names say who, what and how long", () => {
   assert.equal(accessibleName(session(), CAST, NOW), "Hephaestus, needs you, approve Bash, 2 minutes");
 });
 
-test("identity: a cast voice is its character", () => {
+test("identity: a cast face is its character, whose voice keryx speaks in", () => {
   assert.deepEqual(identity(session(), CAST), {
     name: "Hephaestus",
     voice: "Michael",
-    voiceKey: "am_michael",
     face: "fleet/faces/kourai/hephaestus-96.webp",
     face2x: "fleet/faces/kourai/hephaestus-192.webp",
     full: "fleet/faces/kourai/hephaestus-full.webp",
@@ -230,13 +229,13 @@ test("identity: a character with an idle loop brings its files, and stands as it
   assert.equal(as({ head: undefined }), null, "no loop without a placed figure: compact density shows the figure's round portrait instead");
   assert.equal(identity(session(), { characters: {} }).loop, null, "a medallion has none");
   // Athena, the orchestrator's other face, moves too (#831): her loop's files, her first frame as her stand.
-  const athena = identity(session({ voice: "bf_emma" }), cast);
+  const athena = identity(session({ face: "bf_emma" }), cast);
   assert.equal(athena.loop.webm, "fleet/faces/kourai/athena-idle.webm");
   assert.equal(athena.figure.stand.src, "fleet/faces/kourai/athena-idle.webp");
-  for (const [voice, c] of Object.entries(cast.characters)) {
-    const loop = identity(session({ voice }), cast).loop;
-    if (c.idle) assert.equal(loop?.webm, `fleet/faces/kourai/${c.face}-idle.webm`, `${voice} moves`);
-    else assert.equal(loop, null, `${voice} keeps its still`);
+  for (const [face, c] of Object.entries(cast.characters)) {
+    const loop = identity(session({ face }), cast).loop;
+    if (c.idle) assert.equal(loop?.webm, `fleet/faces/kourai/${c.face}-idle.webm`, `${face} moves`);
+    else assert.equal(loop, null, `${face} keeps its still`);
   }
 });
 
@@ -248,14 +247,14 @@ test("identity: a character brings its epithet, its figure placed by its head, a
   assert.equal(who.figure.src, "fleet/faces/kourai/hephaestus-figure.webp");
   assert.deepEqual(who.figure.head, cast.characters.am_michael.head);
   // The whole figure a full card shows: its stand files, aspect and head.
-  const kallos = identity(session({ voice: "af_bella" }), cast).figure.stand;
+  const kallos = identity(session({ face: "af_bella" }), cast).figure.stand;
   assert.deepEqual(kallos, {
     src: "fleet/faces/kourai/kallos-stand.webp",
     src1x: "fleet/faces/kourai/kallos-stand-1x.webp",
     aspect: cast.characters.af_bella.stand[0],
     head: cast.characters.af_bella.stand.slice(1),
   });
-  const stand = (s) => identity(session({ voice: "af_bella" }), { ...cast, characters: { ...cast.characters, af_bella: { ...cast.characters.af_bella, stand: s } } }).figure;
+  const stand = (s) => identity(session({ face: "af_bella" }), { ...cast, characters: { ...cast.characters, af_bella: { ...cast.characters.af_bella, stand: s } } }).figure;
   for (const s of [undefined, null, [], [0.9, 0.5], [0.9, 0.5, 0.2, 0.1], [0, 0.5, 0.2], [0.2, 0.5, 0.2], [4.5, 0.5, 0.2], [0.9, 0, 0.2], [0.9, 0.5, 1], [0.9, "0.5", 0.2], [Number.NaN, 0.5, 0.2], [Infinity, 0.5, 0.2]]) {
     const f = stand(s);
     assert.ok(f && f.stand === null, `stand ${JSON.stringify(s)}: the half figure stays, no whole one`);
@@ -264,9 +263,9 @@ test("identity: a character brings its epithet, its figure placed by its head, a
   assert.equal(stand([0.25, 0.5, 0.2]).stand.aspect, 0.25, "the narrowest");
   const bad = { characters: { am_michael: { name: "H", face: "hephaestus", head: [0.5, "x", 0.2] } } };
   assert.equal(identity(session(), bad).figure, null, "a malformed head shows no figure");
-  for (const voice of ["bm_lewis", null, "af_heart(0.5)+af_bella(0.5)"]) {
-    const m = identity(session({ voice }), cast);
-    assert.deepEqual([m.epithet, m.figure, m.full], [null, null, null], `${voice}: a medallion has none`);
+  for (const face of ["bm_lewis", null, "af_heart(0.5)+af_bella(0.5)"]) {
+    const m = identity(session({ face }), cast);
+    assert.deepEqual([m.epithet, m.figure, m.full], [null, null, null], `${face}: a medallion has none`);
   }
 });
 
@@ -277,34 +276,18 @@ const svgOf = (url) => {
 };
 const letterOn = (url) => svgOf(url).match(/<text[^>]*>([^<]*)<\/text>/)?.[1] ?? null;
 
-test("identity: another voice is a medallion with its initial and its capitalised name", () => {
-  const who = identity(session({ voice: "bm_fable" }), CAST);
-  assert.deepEqual([who.name, who.voice], ["Fable", null]);
-  assert.equal(who.face2x, who.face, "one drawing at every size");
-  assert.equal(letterOn(who.face), "F");
+test("identity: no face, or one the theme cannot draw, is a medallion named by the session, else its folder, else its id", () => {
+  for (const face of [null, undefined, "", "bm_lewis", "constructor", "af_heart(0.5)+af_bella(0.5)", 7]) {
+    const a = identity(session({ face }), CAST);
+    assert.deepEqual([a.name, letterOn(a.face), a.voice], ["Plan the fleet visualizer", "P", null], String(face));
+    assert.equal(a.face2x, a.face, "one drawing at every size");
+    const b = identity(session({ face, name: null }), CAST);
+    assert.deepEqual([b.name, letterOn(b.face)], ["ajsoftworks", "A"], String(face));
+    const c = identity(session({ face, name: null, launch_dir: null }), CAST);
+    assert.deepEqual([c.name, letterOn(c.face)], ["cb9fa591", "C"], String(face));
+  }
   assert.equal(voiceName("am_fenrir"), "Fenrir");
-});
-
-test("identity: a blend is named by its voices, and the same voice keeps one face", () => {
-  const blend = "af_bella(0.7)+af_heart(0.3)";
-  const who = identity(session({ voice: blend }), CAST);
-  assert.equal(who.name, "Bella and Heart");
-  assert.equal(letterOn(who.face), "B");
-  assert.equal(identity(session({ voice: blend, session_id: "x" }), CAST).face, who.face, "same voice, same face");
-});
-
-test("identity: no voice is named by the session, else its folder, else its id", () => {
-  const a = identity(session({ voice: null }), CAST);
-  assert.deepEqual([a.name, letterOn(a.face)], ["Plan the fleet visualizer", "P"]);
-  const b = identity(session({ voice: null, name: null }), CAST);
-  assert.deepEqual([b.name, letterOn(b.face)], ["ajsoftworks", "A"]);
-  const c = identity(session({ voice: null, name: null, launch_dir: null }), CAST);
-  assert.deepEqual([c.name, letterOn(c.face)], ["cb9fa591", "C"]);
-});
-
-test("identity: a voice named like an Object property is still a medallion", () => {
-  const who = identity(session({ voice: "constructor" }), CAST);
-  assert.deepEqual([who.name, letterOn(who.face)], ["Constructor", "C"]);
+  assert.equal(voiceName("af_bella(0.7)+af_heart(0.3)"), "Bella and Heart");
 });
 
 test("the medallion shows only A-Z or 0-9, and the laurel alone for anything else", () => {
@@ -332,21 +315,17 @@ test("the medallion is one template: a tone changes only colours, a name only th
   assert.doesNotMatch(bare, /\b(href|src)=|url\((?!#)|var\(/, "loads nothing and needs no CSS");
 });
 
-test("two uncast voices with one initial differ by their metal", () => {
+test("two medallions with one initial differ by their metal", () => {
   assert.deepEqual([hash(""), hash("a")], [0x811c9dc5, 0xe40c292c], "FNV-1a's published 32-bit vectors");
   assert.deepEqual([toneOf("bm_fable"), toneOf("am_fenrir")], [3, 2], "rose gold and copper");
-  const fable = identity(session({ voice: "bm_fable" }), CAST);
-  const fenrir = identity(session({ voice: "am_fenrir" }), CAST);
-  assert.deepEqual([letterOn(fable.face), letterOn(fenrir.face)], ["F", "F"]);
-  assert.notEqual(toneOf("bm_fable"), toneOf("am_fenrir"));
-  assert.notEqual(fable.face, fenrir.face);
+  const of = (session_id) => identity(session({ face: null, session_id }), CAST);
+  const [one, two] = [of("bm_fable"), of("am_fenrir")];
+  assert.deepEqual([letterOn(one.face), letterOn(two.face)], ["P", "P"]);
+  assert.notEqual(one.face, two.face);
 });
 
-test("a session keeps its metal: the voice picks it, else the session id", () => {
-  const a = identity(session({ voice: "bm_fable", session_id: "one" }), CAST);
-  const b = identity(session({ voice: "bm_fable", session_id: "two", name: "Other" }), CAST);
-  assert.equal(a.face, b.face, "same voice, same face, whatever the session");
-  const plain = (id) => identity(session({ voice: null, name: null, session_id: id }), CAST).face;
+test("a session keeps its metal: its id picks it", () => {
+  const plain = (id) => identity(session({ face: null, name: null, session_id: id }), CAST).face;
   assert.equal(plain("s1"), plain("s1"));
   const metals = new Set(Array.from({ length: 200 }, (_, i) => toneOf(`s${i}`)));
   assert.equal(metals.size, TONES.length, "every metal is reachable");
@@ -355,9 +334,9 @@ test("a session keeps its metal: the voice picks it, else the session id", () =>
 });
 
 test("the portrait never changes with state", () => {
-  for (const voice of ["am_michael", "bm_fable", "af_bella(0.5)+af_heart(0.5)", null]) {
-    const faces = new Set(Object.keys(STATUS).map((status) => identity(session({ voice, status }), CAST).face));
-    assert.equal(faces.size, 1, String(voice));
+  for (const face of ["am_michael", "bm_fable", "af_bella(0.5)+af_heart(0.5)", null]) {
+    const faces = new Set(Object.keys(STATUS).map((status) => identity(session({ face, status }), CAST).face));
+    assert.equal(faces.size, 1, String(face));
   }
 });
 
@@ -371,7 +350,7 @@ test("one pulse when a session starts needing AJ, none on the first look", () =>
 });
 
 test("the strip keeps the reader's order", () => {
-  const list = ["c", "a", "b"].map((id) => session({ session_id: id, voice: null, name: id }));
+  const list = ["c", "a", "b"].map((id) => session({ session_id: id, face: null, name: id }));
   assert.deepEqual(stripItems(list, CAST, NOW).map((i) => i.id), ["c", "a", "b"]);
 });
 
@@ -399,7 +378,7 @@ test("a card holds what the wall shows", () => {
   assert.equal(c.reply, "That works with no model calls");
   assert.deepEqual(c.jump, { enabled: true, why: null });
   assert.equal(c.jumpLabel, "Open terminal, Hephaestus");
-  const other = card(session({ voice: "af_bella" }), CAST, NOW);
+  const other = card(session({ face: "af_bella" }), CAST, NOW);
   assert.notEqual(other.jumpLabel, c.jumpLabel, "each Jump button is named for its session");
   assert.deepEqual(card(session({ name: null }), CAST, NOW).jump, { enabled: false, why: "no session name yet" });
   const inTmux = { name: null, tmux: { socket: "/tmp/tmux-1001/klepsydra", pane: "%3" }, claude: { pid: 2231, start: 8717628 }, distro: "Ubuntu" };
@@ -431,9 +410,9 @@ test("the model reads the cast the app ships", () => {
 test("a kourai card carries its accent; any other card has none", () => {
   const cast = JSON.parse(readFileSync(new URL("./fleet/themes/kourai.json", import.meta.url), "utf8"));
   assert.equal(card(session(), cast, NOW).accent, "#DA8C20");
-  assert.equal(card(session({ voice: "aletheia" }), CAST, NOW).accent, null, "no character, no accent");
-  for (const voice of ["bm_lewis", null, "af_heart(0.5)+af_bella(0.5)"]) {
-    assert.equal(card(session({ voice }), cast, NOW).accent, null, String(voice));
+  assert.equal(card(session({ face: "aletheia" }), CAST, NOW).accent, null, "no character, no accent");
+  for (const face of ["bm_lewis", null, "af_heart(0.5)+af_bella(0.5)"]) {
+    assert.equal(card(session({ face }), cast, NOW).accent, null, String(face));
   }
   const bad = { characters: { am_michael: { name: "H", face: "hephaestus", accent: "red; x" } } };
   assert.equal(identity(session(), bad).accent, null, "a malformed accent is dropped");
@@ -441,13 +420,13 @@ test("a kourai card carries its accent; any other card has none", () => {
 
 test("a character's card carries its epithet ink at 4.5:1 on the nameplate; a medallion's carries none", () => {
   const cast = JSON.parse(readFileSync(new URL("./fleet/themes/kourai.json", import.meta.url), "utf8"));
-  for (const voice of Object.keys(cast.characters)) {
-    const c = card(session({ voice }), cast, NOW);
+  for (const face of Object.keys(cast.characters)) {
+    const c = card(session({ face }), cast, NOW);
     assert.ok(contrast(c.accentInk, BAND.plate) >= 4.5, `${c.name}: ${c.accentInk}`);
-    assert.equal(c.epithet, cast.characters[voice].epithet);
+    assert.equal(c.epithet, cast.characters[face].epithet);
     assert.ok(c.figure && c.full, c.name);
   }
-  const m = card(session({ voice: "bm_lewis" }), cast, NOW);
+  const m = card(session({ face: "bm_lewis" }), cast, NOW);
   assert.deepEqual([m.accentInk, m.epithet, m.figure, m.full], [null, null, null, null]);
 });
 
@@ -459,11 +438,11 @@ test("the Open terminal button: fill only for needs-you, a marker for a characte
   };
   assert.deepEqual(style({ status: "working" }), ["accent", { color: "#DA8C20", width: 4 }]);
   assert.deepEqual(style({ status: "done" })[0], "accent");
-  assert.deepEqual(style({ status: "working", voice: "af_nova" }), ["accent", { color: "#0072B2", width: 6 }], "a dim accent is wider");
+  assert.deepEqual(style({ status: "working", face: "af_nova" }), ["accent", { color: "#0072B2", width: 6 }], "a dim accent is wider");
   assert.deepEqual(style({ status: "needs_you" }), ["needs", null], "no marker on the filled button");
   assert.deepEqual(style({ status: "needs_you", quiet_since: NOW - 1000 })[0], "needs", "needs you? is filled too");
-  assert.deepEqual(style({ status: "working", voice: "bm_lewis" }), ["plain", null], "a medallion has no marker");
-  assert.deepEqual(style({ status: "needs_you", voice: "bm_lewis" }), ["needs", null]);
+  assert.deepEqual(style({ status: "working", face: "bm_lewis" }), ["plain", null], "a medallion has no marker");
+  assert.deepEqual(style({ status: "needs_you", face: "bm_lewis" }), ["needs", null]);
   assert.deepEqual(style({ status: "ended" }), ["off", null], "disabled: no marker, no fill");
   assert.deepEqual(style({ status: "needs_you", name: null }), ["off", null], "disabled needs-you stays quiet");
   // Native Linux records no distro; the snapshot's flag makes an unnamed session in tmux jumpable, styled like any other.
@@ -474,7 +453,7 @@ test("the Open terminal button: fill only for needs-you, a marker for a characte
   };
   assert.deepEqual(onLinux({ status: "needs_you" }, true), [true, "needs", null], "native: the filled call to action");
   assert.deepEqual(onLinux({ status: "done" }, true), [true, "accent", { color: "#DA8C20", width: 4 }], "native: the marker");
-  assert.deepEqual(onLinux({ status: "done", voice: "bm_lewis" }, true), [true, "plain", null], "native: a medallion");
+  assert.deepEqual(onLinux({ status: "done", face: "bm_lewis" }, true), [true, "plain", null], "native: a medallion");
   for (const native of [false, undefined]) {
     assert.deepEqual(onLinux({ status: "needs_you" }, native), [false, "off", null], `through wsl.exe it needs a distro (${native})`);
   }
@@ -624,7 +603,7 @@ test("the crew is in the accessible name, and the ring takes the character's col
   assert.equal(accessibleName(s, cast, NOW), "Hermes, 2 agents and 1 shell running in background, working, prompt free, 2 minutes");
   assert.equal(card(s, cast, NOW).label, accessibleName(s, cast, NOW));
   assert.equal(card(s, cast, NOW).ringColor, "#3a7bd5");
-  assert.equal(card(session({ voice: null }), CAST, NOW).ringColor, null, "a medallion's agents are gold (wall.css)");
+  assert.equal(card(session({ face: null }), CAST, NOW).ringColor, null, "a medallion's agents are gold (wall.css)");
   assert.equal(accessibleName(session({ status: "done", reason: null, status_at: ago(60) }), CAST, NOW), "Hephaestus, done, 1 minute");
 });
 
@@ -947,110 +926,25 @@ test("a card names its account, and the wall shows it only while live cards diff
   assert.equal(accountsDiffer([a, card(session({ session_id: "e", account: me, status: "ended" }), CAST, NOW)]), false, "an ended card does not count");
 });
 
-test("#148: a session with no character of its own gets one no live card shows, never a medallion while the theme loads", () => {
-  const cast = {
-    faces: "kourai",
-    characters: { v1: { name: "One", face: "one" }, v2: { name: "Two", face: "two" }, v3: { name: "Three", face: "three" } },
-  };
-  const at = (id, voice, started, over = {}) => session({ session_id: id, voice, started_at: started, ...over });
-  const faces = (list) => Object.fromEntries(castPicks(list, cast).map((s) => [s.session_id, identity(s, cast).name]));
-
-  // keryx muted, no home voice: a free character, whose voice follows the pick.
-  const muted = castPicks([at("held", "v1", 1), at("cv", null, 2)], cast);
-  assert.notEqual(identity(muted[1], cast).name, "One");
-  assert.ok(["Two", "Three"].includes(identity(muted[1], cast).name));
-  assert.equal(identity(muted[1], cast).voice, voiceName(muted[1].pick), "a pick gets that character's voice (#389)");
-  assert.equal(identity(muted[1], cast).voiceKey, muted[1].pick);
-  assert.equal(identity(muted[0], cast).voice, voiceName("v1"), "an own voice is still named");
-
-  // Free characters go first; a second voiceless session takes the other one.
-  const two = faces([at("held", "v1", 1), at("a", null, 2), at("b", null, 3)]);
-  assert.deepEqual(new Set([two.a, two.b]), new Set(["Two", "Three"]));
-
-  // Every character showing: one of the least shown is reused, not a medallion.
-  const full = faces([at("x", "v1", 1), at("y", "v1", 2), at("z", "v2", 3), at("w", "v3", 4), at("n", null, 5)]);
-  assert.ok(["Two", "Three"].includes(full.n), full.n);
-
-  // An ended card holds its face until it leaves the wall; its departure frees it.
-  const ended = faces([at("old", "v1", 1, { status: "ended" }), at("p", "v2", 2), at("q", "v3", 3), at("r", null, 4)]);
-  assert.ok(["One", "Two", "Three"].includes(ended.r));
-  assert.equal(faces([at("p", "v2", 2), at("q", "v3", 3), at("r", null, 4)]).r, "One");
-
-  // A newer session whose own voice is an older card's pick shares it; the older card keeps its face.
-  const olderPick = castPicks([at("o", null, 1)], cast)[0].pick;
-  const shared = faces([at("o", null, 1), at("n", olderPick, 2)]);
-  assert.equal(shared.o, shared.n, "the two share the character; the older one never moves");
-
-  // A card that gives its voice to another (the crate's `ceded`) moves no other card's face,
-  // whether an older card ended (a), a newcomer took it (b) or a hold beat a live card's home voice (c).
-  for (let i = 0; i < 500; i++) {
-    const B = `B${i}`;
-    const a1 = faces([at(`A${i}`, "v1", 1), at(B, null, 2), at(`N${i}`, "v1", 10)])[B];
-    const a2 = faces([at(`A${i}`, null, 1, { status: "ended", ceded: "v1" }), at(B, null, 2), at(`N${i}`, "v1", 10)])[B];
-    assert.equal(a2, a1, "(a) an older card ending moves no newer face");
-    const b1 = faces([at(`A${i}`, "v1", 1, { status: "ended" }), at(B, null, 2)])[B];
-    const b2 = faces([at(`A${i}`, null, 1, { status: "ended", ceded: "v1" }), at(B, null, 2), at(`N${i}`, "v1", 10)])[B];
-    assert.equal(b2, b1, "(b) a newcomer taking an ended card's voice moves no other face");
-    const c1 = faces([at(`A${i}`, "v1", 1), at(B, null, 2)])[B];
-    const c2 = faces([at(`A${i}`, null, 1, { ceded: "v1" }), at(B, null, 2), at(`N${i}`, "v1", 10)])[B];
-    assert.equal(c2, c1, "(c) a live card losing its home voice moves no other face");
-    // The card that gave its voice wears another character, and keeps it as newer cards come and go.
-    const own = faces([at(`A${i}`, null, 1, { ceded: "v1" }), at(`N${i}`, "v1", 10)])[`A${i}`];
-    assert.notEqual(own, "One");
-    assert.equal(faces([at(`A${i}`, null, 1, { ceded: "v1" }), at(`N${i}`, "v1", 10), at(`Z${i}`, null, 11), at(`Y${i}`, null, 12)])[`A${i}`], own);
-  }
-
-  // The crate's pick (picks.rs) is kept as given, never recomputed here.
-  const kept = faces([at("a", null, 1, { pick: "v3" }), at("b", "v3", 2), at("c", null, 3)]);
-  assert.equal(kept.a, "Three", "the crate's pick stands even when a newer card wears it too");
-  assert.notEqual(kept.c, "Three");
-
-  // An older card ending never moves a newer one's face.
-  for (let i = 0; i < 200; i++) {
-    const list = [at(`a${i}`, null, 1), at(`b${i}`, null, 2)];
-    const live = faces(list)[`b${i}`];
-    assert.equal(faces([{ ...list[0], status: "ended" }, list[1]])[`b${i}`], live);
-  }
-
-  // Stable: an older card keeps its face when a newer one arrives, whatever the order sessions come in.
-  const before = faces([at("held", "v1", 1), at("older", null, 2)]);
-  const after = faces([at("newer", null, 9), at("older", null, 2), at("held", "v1", 1)]);
-  assert.equal(after.older, before.older);
-  assert.notEqual(after.newer, after.older);
-
-  // A voice the theme does not cast counts as none.
-  assert.ok(["One", "Two", "Three"].includes(faces([at("odd", "zz_nobody", 1)]).odd));
-});
-
-test("#148: the medallion is only for a theme that did not load", () => {
-  const s = session({ voice: null, name: "CV audit" });
-  for (const none of [null, undefined, {}, { faces: "kourai", characters: {} }]) {
-    const [picked] = castPicks([s], none);
-    assert.equal(picked.pick, undefined);
-    assert.equal(identity(picked, none).face, identity(s, null).face);
-    assert.match(identity(picked, none).face, /^data:image\/svg\+xml/);
-  }
-});
-
-test("#389: a picked card exposes both voice and voiceKey, and voiceTitle names it", () => {
+test("a session wears the face its record names, whatever the other sessions wear (#884)", () => {
   const cast = JSON.parse(readFileSync(new URL("./fleet/themes/kourai.json", import.meta.url), "utf8"));
-  const s = session({ session_id: "s1", voice: null, pick: "af_nicole" });
-  const who = identity(s, cast);
-  assert.equal(who.name, "Hesychia");
-  assert.equal(who.voice, "Nicole");
-  assert.equal(who.voiceKey, "af_nicole");
-  const c = card(s, cast, NOW);
-  assert.equal(c.voiceTitle, "Voice: Nicole");
-  assert.equal(c.voiceKey, "af_nicole");
+  const hesychia = card(session({ face: "af_nicole" }), cast, NOW);
+  assert.deepEqual([hesychia.name, hesychia.voiceTitle], ["Hesychia", "Voice: Nicole"]);
+  // The fields the app once chose a face from mean nothing.
+  const old = session({ face: null, voice: "af_nicole", pick: "af_nicole", ceded: "af_nicole", orchestrator_face: "am_michael", orchestrator: true });
+  const none = card(old, cast, NOW);
+  assert.deepEqual([none.name, none.voiceTitle, none.full], ["Plan the fleet visualizer", null, null]);
+  // Two cards of one face both show it, and one leaving changes nothing for the other.
+  const twins = ["a", "b"].map((session_id) => session({ session_id, face: "af_nicole" }));
+  assert.deepEqual(stripItems(twins, cast, NOW, null).map((i) => i.face), Array(2).fill(identity(twins[0], cast).face));
+});
 
-  // A medallion session with no theme or voice has no voice or voiceKey
-  const med = session({ session_id: "s2", voice: null, pick: null });
-  const medWho = identity(med, null);
-  assert.equal(medWho.voice, null);
-  assert.equal(medWho.voiceKey, null);
-  const medCard = card(med, null, NOW);
-  assert.equal(medCard.voiceTitle, null);
-  assert.equal(medCard.voiceKey, null);
+test("with no theme loaded a session is a medallion, whatever its face", () => {
+  for (const none of [null, undefined, {}, { faces: "kourai", characters: {} }]) {
+    const who = identity(session(), none);
+    assert.match(who.face, /^data:image\/svg\+xml/);
+    assert.equal(who.voice, null);
+  }
 });
 
 test("#149: a card's folder opens when the hook named it, and only a plain GitHub repo page is linked", () => {
@@ -1076,13 +970,11 @@ test("#149: a card's folder opens when the hook named it, and only a plain GitHu
   assert.equal(branchPage("https://github.com/a/b", null), null);
 });
 
-test("#222: the page's fallback pick never gives a session Hephaestus or Athena, the orchestrator's faces", () => {
+test("the orchestrator's faces are Hephaestus and Athena, as the crate names them", () => {
   const cast = JSON.parse(readFileSync(new URL("./fleet/themes/kourai.json", import.meta.url), "utf8"));
-  assert.deepEqual(ORCHESTRATOR_VOICES.map((v) => cast.characters[v].name), ["Hephaestus", "Athena"]);
-  const many = Array.from({ length: 60 }, (_, i) => session({ session_id: `s${i}`, voice: null, started_at: i }));
-  const picked = castPicks(many, cast).map((s) => s.pick);
-  assert.equal(picked.filter(Boolean).length, 60, "everyone got a character");
-  assert.deepEqual(picked.filter((p) => ORCHESTRATOR_VOICES.includes(p)), []);
+  assert.deepEqual(ORCHESTRATOR_FACES.map((v) => cast.characters[v].name), ["Hephaestus", "Athena"]);
+  const rust = readFileSync(new URL("../src-tauri/fleet/src/faces.rs", import.meta.url), "utf8");
+  assert.deepEqual([...rust.matchAll(/pub const (?:HEPH|ATHENA): &str = "(\w+)";/g)].map((m) => m[1]), ORCHESTRATOR_FACES);
 });
 
 test("#373: the first snapshot only seeds; a later one names each new session once, in order", () => {
@@ -1125,10 +1017,10 @@ test("#373: a session still on the wall is never the one let go, so it never arr
 
 test("#373: the live region says who arrived, with the epithet when the cast has one", () => {
   const cast = JSON.parse(readFileSync(new URL("./fleet/themes/kourai.json", import.meta.url), "utf8"));
-  assert.equal(arrivalLine({ session_id: "x", voice: "am_michael" }, cast), "Hephaestus has arrived, Master of the Forge");
+  assert.equal(arrivalLine({ session_id: "x", face: "am_michael" }, cast), "Hephaestus has arrived, Master of the Forge");
   assert.match(arrivalLine({ session_id: "abcdef123456", name: "notes", launch_dir: "/home/aj/notes" }, null), /^\S.* has arrived$/);
-  assert.equal(arrivalLine({ session_id: "x", voice: "am_michael", status: "working", reason: "editing" }, cast), "Hephaestus has arrived, Master of the Forge");
-  const needs = { session_id: "x", voice: "am_michael", status: "needs_you", reason: "approve Bash(rm -rf build)" };
+  assert.equal(arrivalLine({ session_id: "x", face: "am_michael", status: "working", reason: "editing" }, cast), "Hephaestus has arrived, Master of the Forge");
+  const needs = { session_id: "x", face: "am_michael", status: "needs_you", reason: "approve Bash(rm -rf build)" };
   assert.equal(arrivalLine(needs, cast), `Hephaestus has arrived, Master of the Forge, ${announcements(new Map(), [needs], cast)[0].replace(/^Hephaestus, /, "")}`, "a loud state is said as a status change would say it");
   assert.match(arrivalLine({ ...needs, status: "error" }, cast), /, error/);
 });

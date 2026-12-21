@@ -2,7 +2,7 @@
 // so it can be unit tested. Sessions arrive from the reader already ordered.
 
 import { markerWidth, mix, mixOklab, readableOn } from "./contrast.js";
-import { hash, medallion } from "./medallion.js";
+import { medallion } from "./medallion.js";
 import { castAccent, castCharacter, castFiles, voiceName } from "./cast.js";
 import { ledgerLine } from "./ledger.js";
 
@@ -88,15 +88,6 @@ export const branchPage = (github, branch) =>
 
 const basename = (path) => (typeof path === "string" ? path.replace(/\/+$/, "").split("/").pop() : "");
 
-/**
- * Who a session is, from its identity alone, never its state: the character
- * the theme (`cast`) casts for its keryx voice; else a medallion bearing the
- * initial of the voice's name, or of the session's name or folder when it has
- * no voice, in a metal picked by the voice, or by the session id when it has
- * none. A character whose face files cannot be named is a medallion too. A
- * session with no character of its own wears the one castPicks gave it
- * (`pick`), with no keryx voice to name.
- */
 /** A folder the app will open (folder.rs `plain_dir`): absolute, no empty, "." or ".." part, no control character. */
 export function plainDir(dir) {
   return (
@@ -112,11 +103,14 @@ export function plainDir(dir) {
   );
 }
 
+/**
+ * Who a session is, never its state: the character the theme (`cast`) casts for
+ * the face its record names (`face`, docs/faces.md), whose voice keryx speaks
+ * in. A session with no face, or one this theme cannot draw, is a medallion:
+ * the initial of its name, else of its folder, in a metal its id picks.
+ */
 export function identity(s, cast) {
-  const own = typeof s.voice === "string" && s.voice ? s.voice : null;
-  const picked = !castFiles(castCharacter(own, cast), cast) && typeof s.pick === "string" ? s.pick : null;
-  const voice = picked ?? own;
-  const character = castCharacter(voice, cast);
+  const character = castCharacter(s.face, cast);
   const base = character && castFiles(character, cast);
   if (base) {
     const accent = castAccent(character);
@@ -125,8 +119,7 @@ export function identity(s, cast) {
     const loop = placed ? idleLoop(base, character.idle) : null; // the figure stands in for it in compact density
     return {
       name: character.name,
-      voice: voiceName(voice),
-      voiceKey: voice,
+      voice: voiceName(s.face),
       face: `${base}-96.webp`,
       face2x: `${base}-192.webp`,
       full: `${base}-full.webp`,
@@ -134,12 +127,12 @@ export function identity(s, cast) {
       epithet: typeof character.epithet === "string" ? character.epithet : null,
       figure: placed ? { src: `${base}-figure.webp`, head, stand: standOf(base, character.stand, loop) } : null,
       loop,
-      motif: typeof character.motif === "string" ? character.motif : (ORCHESTRATOR_VOICES.includes(voice) ? "burst" : "fade"),
+      motif: typeof character.motif === "string" ? character.motif : (ORCHESTRATOR_FACES.includes(s.face) ? "burst" : "fade"),
     };
   }
-  const name = own ? voiceName(own) : s.name || basename(s.launch_dir) || s.session_id.slice(0, 8);
-  const face = medallion(name, own ?? s.session_id);
-  return { name, voice: null, voiceKey: null, face, face2x: face, full: null, accent: null, epithet: null, figure: null, loop: null, motif: "burst" };
+  const name = s.name || basename(s.launch_dir) || s.session_id.slice(0, 8);
+  const face = medallion(name, s.session_id);
+  return { name, voice: null, face, face2x: face, full: null, accent: null, epithet: null, figure: null, loop: null, motif: "burst" };
 }
 
 /**
@@ -187,72 +180,25 @@ export function idleLoop(base, idle) {
 }
 
 /**
- * The drawer's character per session: each card on the wall by `identity`, then
- * each session gone from it that today's file records a crate pick for (`day.picks`),
- * when that pick has a face in this cast (a theme changed since keeps it out).
- * A card wearing the character the wall cast (its crate pick), not its own voice's,
- * has cast: true so tokensByCharacter attributes its tokens to the character row.
+ * The Ledger's character per session: each card on the wall, then each session
+ * gone from it by the face today's file keeps (`day.faces`). `character` is
+ * false for a medallion.
  */
 export function drawerCharacters(sessions, cast, day) {
   const map = new Map();
-  for (const s of sessions) {
-    const id = identity(s, cast);
-    // What tells two cards of one character apart: the session's name, else its repo.
-    // A card wearing the character the wall cast (crate picks), not its own voice's: the Ledger names the card's.
-    map.set(s.session_id, { name: id.name, accent: id.accent, label: s.name || s.where?.repo || null, cast: Boolean(s.pick) && id.voiceKey === s.pick });
-  }
-  // A session gone from the wall keeps the character the crate recorded in today's file.
-  for (const [sid, pick] of Object.entries(day?.picks ?? {})) {
-    if (map.has(sid)) continue;
-    const id = identity({ session_id: sid, pick }, cast);
-    if (id.full) map.set(sid, { name: id.name, accent: id.accent, label: null, cast: true });
+  const add = (s) => {
+    const who = identity(s, cast);
+    map.set(s.session_id, { name: who.name, accent: who.accent, character: Boolean(who.full) });
+  };
+  for (const s of sessions) add(s);
+  for (const [sid, face] of Object.entries(day?.faces ?? {})) {
+    if (!map.has(sid) && castFiles(castCharacter(face, cast), cast)) add({ session_id: sid, face });
   }
   return map;
 }
 
-/** The voice keys of the orchestrator's faces, Hephaestus and Athena (src-tauri/fleet/src/picks.rs ORCHESTRATORS). */
-export const ORCHESTRATOR_VOICES = ["am_michael", "bf_emma"];
-
-/**
- * Every session a character from the theme `cast` wears. The app's
- * crate assigns each session with no cast voice of its own a `pick` once and
- * keeps it while the session stays on the wall (src-tauri/fleet/src/picks.rs),
- * so faces never move; a crate pick is kept here like an own voice. A session
- * without one (demo fixtures, an older app) gets a pick here the same way:
- * oldest first, each seeing only older cards, the least shown character, a
- * voice it gave up (`ceded`) counted in its own place and avoided, ties by the
- * hash of its id. With no theme loaded nothing is picked and the cards wear
- * medallions.
- */
-export function castPicks(sessions, cast) {
-  // The orchestrator's characters (Hephaestus, Athena) are its alone: never a pick here.
-  const chars = Object.keys(cast?.characters ?? {}).filter((k) => !ORCHESTRATOR_VOICES.includes(k) && castFiles(castCharacter(k, cast), cast));
-  if (!chars.length) return sessions;
-  const own = (s) => (castFiles(castCharacter(s.voice, cast), cast) ? s.voice : null);
-  const shown = new Map(chars.map((c) => [c, 0]));
-  const order = [...sessions].sort(
-    (a, b) => (a.started_at ?? Infinity) - (b.started_at ?? Infinity) || (a.session_id < b.session_id ? -1 : 1),
-  );
-  const pick = new Map();
-  for (const s of order) {
-    // The crate's pick (src-tauri/fleet/src/picks.rs) is kept like an own voice.
-    const kept = castFiles(castCharacter(s.pick, cast), cast) ? s.pick : null;
-    let c = own(s) ?? kept;
-    // The voice this card gave up to another (the crate's `ceded`): it still counts in this
-    // card's place, so newer cards see what they saw before; the card's new face avoids it.
-    const gave = kept ? null : own({ voice: s.ceded });
-    if (!c) {
-      const free = chars.length > 1 && gave ? chars.filter((x) => x !== gave) : chars;
-      const least = Math.min(...free.map((x) => shown.get(x)));
-      const pool = free.filter((x) => shown.get(x) === least);
-      c = pool.reduce((best, x) => (hash(`${s.session_id}:${x}`) > hash(`${s.session_id}:${best}`) ? x : best));
-      pick.set(s.session_id, c);
-    }
-    const counted = gave ?? c;
-    if (shown.has(counted)) shown.set(counted, shown.get(counted) + 1);
-  }
-  return sessions.map((s) => (pick.has(s.session_id) ? { ...s, pick: pick.get(s.session_id) } : s));
-}
+/** The orchestrator's faces, Hephaestus and Athena (src-tauri/fleet/src/faces.rs HEPH, ATHENA). */
+export const ORCHESTRATOR_FACES = ["am_michael", "bf_emma"];
 
 /** "Hermes, 2 agents and 1 shell running in background, working, prompt free, 2 minutes" */
 export function accessibleName(s, cast, nowMs) {
@@ -728,7 +674,6 @@ export function card(s, cast, nowMs, request = null, native = false) {
     alsoPast: also.slice(ALSO_NAMED).map((r) => `also in ${r}`), // named only while a phone card shows its full text
     alsoChip: alsoChip(also),
     voiceTitle: who.voice ? `Voice: ${who.voice}` : null,
-    voiceKey: who.voiceKey,
     name: who.name,
     session: s.name ?? null,
     face: who.face,

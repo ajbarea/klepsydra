@@ -26,8 +26,6 @@ pub const DEDUPE_WINDOW: i64 = 3600;
 pub const MAX_AHEAD: i64 = 300;
 /// Most sessions one map keeps; past it the least recently updated goes.
 pub const MAX_SESSIONS: usize = 512;
-/// Characters kept of a session's label; a card shows far fewer.
-pub const MAX_LABEL: usize = 120;
 /// Most guardrail entries one day file keeps.
 pub const GUARDRAIL_CAP: usize = 10_000;
 /// The file format's version.
@@ -181,10 +179,6 @@ pub struct Day {
     /// that character after its card is gone.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub faces: BTreeMap<String, String>,
-    /// What told each session's card apart when last seen (its name, else its
-    /// repo), so its row keeps it after the card is gone.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub labels: BTreeMap<String, String>,
     /// Counted metric points that carried no `session.id`, and so no total.
     pub no_session: u64,
 }
@@ -804,7 +798,6 @@ impl Ledger {
             attribution,
             models,
             faces,
-            labels,
             no_session,
         } = &self.day;
         let day = if current {
@@ -816,7 +809,6 @@ impl Ledger {
                 attribution: attribution.clone(),
                 models: models.clone(),
                 faces: faces.clone(),
-                labels: labels.clone(),
                 no_session: *no_session,
             }
         } else {
@@ -864,25 +856,6 @@ impl Ledger {
         true
     }
 
-    /// Remember `label` as what tells `session`'s card apart, the latest one
-    /// winning, if `now`'s file has the session, moving to `now`'s day first.
-    /// Returns whether it changed; the caller saves.
-    pub fn note_label(&mut self, session: &str, label: &str, now: i64) -> bool {
-        if day_name(now, &self.tz) < self.day.day {
-            return false;
-        }
-        self.roll(now);
-        if label.is_empty() || !self.day.sessions.contains_key(session) {
-            return false;
-        }
-        let label: String = label.chars().take(MAX_LABEL).collect();
-        if self.day.labels.get(session) == Some(&label) {
-            return false;
-        }
-        self.day.labels.insert(session.into(), label);
-        true
-    }
-
     /// A session's totals since its first export.
     pub fn session(&self, id: &str) -> Option<&Totals> {
         self.state.sessions.get(id)
@@ -913,7 +886,6 @@ impl Ledger {
             self.day.attribution.remove(&id);
             self.day.models.remove(&id);
             self.day.faces.remove(&id);
-            self.day.labels.remove(&id);
         }
         cap_sessions(&mut self.state.sessions, session);
     }
@@ -2427,53 +2399,6 @@ mod tests {
     }
 
     #[test]
-    fn a_label_is_kept_for_a_session_of_the_day_and_the_latest_wins() {
-        let mut l = Ledger::in_memory(NOW);
-        assert!(
-            !l.note_label("s1", "Techne PR queue", NOW),
-            "no session, no label"
-        );
-        l.record_metrics(
-            &metrics(&tokens_at("s1", "output", 1, NOW as u64, &[])),
-            NOW,
-        );
-        assert!(!l.note_label("s1", "", NOW));
-        assert!(l.note_label("s1", "techne", NOW));
-        assert!(l.note_label("s1", "Techne PR queue", NOW));
-        assert!(!l.note_label("s1", "Techne PR queue", NOW), "unchanged");
-        let long = "é".repeat(MAX_LABEL + 5);
-        assert!(l.note_label("s1", &long, NOW));
-        assert_eq!(
-            l.day().labels["s1"].chars().count(),
-            MAX_LABEL,
-            "capped on a char boundary"
-        );
-        assert!(
-            !l.note_label("s1", &long, NOW),
-            "the same long name again changes nothing"
-        );
-        assert!(l.note_label("s1", "Techne PR queue", NOW));
-        let v = serde_json::to_value(l.today_view(NOW, None)).unwrap();
-        assert_eq!(v["day"]["labels"]["s1"], "Techne PR queue");
-    }
-
-    #[test]
-    fn a_dropped_session_takes_its_label_with_it() {
-        let mut l = Ledger::in_memory(NOW);
-        for n in 0..(MAX_SESSIONS as u64 + 3) {
-            let id = format!("s{n}");
-            l.record_metrics(
-                &metrics(&tokens_at(&id, "output", 1, NOW as u64, &[])),
-                NOW + n as i64,
-            );
-            l.note_label(&id, "a card", NOW + n as i64);
-        }
-        let day = l.day();
-        assert!(day.labels.len() <= MAX_SESSIONS);
-        assert!(day.labels.keys().all(|id| day.sessions.contains_key(id)));
-    }
-
-    #[test]
     fn a_day_file_without_faces_loads_and_one_with_them_round_trips() {
         let dir = Scratch::new("ledger-faces");
         dir.write(
@@ -2483,13 +2408,10 @@ mod tests {
         let (mut l, problems) = Ledger::open(dir.0.clone(), NOW, TimeZone::UTC);
         assert!(problems.is_empty(), "{problems:?}");
         assert!(l.day().faces.is_empty());
-        assert!(l.day().labels.is_empty());
         assert!(l.note_face("s1", "am_michael", NOW));
-        assert!(l.note_label("s1", "Techne PR queue", NOW));
         l.save().unwrap();
         let (again, _) = Ledger::open(dir.0.clone(), NOW, TimeZone::UTC);
         assert_eq!(again.day().faces["s1"], "am_michael");
-        assert_eq!(again.day().labels["s1"], "Techne PR queue");
     }
 
     #[test]

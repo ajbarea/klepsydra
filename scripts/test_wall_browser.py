@@ -387,7 +387,7 @@ def receipt_text(wall):
     page.wait_for_timeout(SETTLE_MS)
     got = page.evaluate(
         """() => {
-      // A card by its name, or by its session (a voiceless one is named for the character it was cast).
+      // A card by its name, or by its session (one with no face shows a medallion).
       const find = (name) => [...document.querySelectorAll('.card')].find((c) => c.querySelector('.name').textContent === name || c.dataset.key === name);
       const text = (name) => find(name).querySelector('.r-full').textContent;
       const visible = (name) => !find(name).querySelector('.ledger-line').hidden && getComputedStyle(find(name).querySelector('.ledger-line')).display !== 'none';
@@ -622,9 +622,8 @@ def drawer_tables(wall):
       return [c.querySelector('.visually-hidden')?.textContent ?? c.textContent, shown ? shown.textContent : c.textContent, c.querySelector('[title]')?.title ?? null];
     })"""
     )
-    # demo-15's voice is outside the cast, but its card wears a picked character, so its
-    # tokens count under that row; only the earlier session with no voice and no card is Other.
-    other = "Other sessions: 1 (with no voice)"
+    # Every session counts under its face's row; only the earlier one with no face and no card is Other.
+    other = "Other sessions: 1 with no character"
     names = [r[0] for r in rows]
     cdp = page.context.new_cdp_session(page)
     tree = [n for n in cdp.send("Accessibility.getFullAXTree")["nodes"] if not n.get("ignored")]
@@ -641,9 +640,8 @@ def drawer_tables(wall):
         and not any("Earlier" in n for n in names)
         and "Techne" in names
         and "Aidos" in names
-        and "am_onyx" not in " ".join(names)
     )
-    wall.check(ok, "tokens by character: recorded voices only, one Other sessions row last, named once", [rows, [c for c in cells if "Other" in c]])
+    wall.check(ok, "tokens by character: a row a face, one Other sessions row last, named once", [rows, [c for c in cells if "Other" in c]])
     models = page.evaluate(
         """() => [...document.querySelectorAll('#ledger-models-table tbody tr')].map((r) => [...r.cells].map((c) => c.textContent))"""
     )
@@ -664,58 +662,31 @@ def drawer_tables(wall):
     page.close()
 
 
-def shared_home_voice(wall):
-    """Three sessions launched from one folder share its home voice: three
-    cards of one character, and three rows in the drawer, each named for its
-    card, in Tokens by character and in Blocked today."""
+def faces_in_the_ledger(wall):
+    """Tokens by character: sessions of one face share its row, and a session
+    keeps its character's row after its card leaves the wall (today's file
+    keeps each session's face)."""
     fleet = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
-    ids = [x["session_id"] for x in fleet["sessions"][:3]]
-    for x in fleet["sessions"][:3]:
-        x["voice"] = "am_michael"
+    cast = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]
+    gone, twin = (fleet["sessions"][n] for n in (1, 2))
+    twin["face"] = gone["face"]
     view = json.loads(ledger_view())
-    day = view["day"]
-    base = day["sessions"][ids[0]]
-    for n, sid in enumerate(ids):
-        day["sessions"][sid] = base | {"tokens": {"input": 1000 * (3 - n), "output": 10, "cache_read": 0, "cache_creation": 0}}
-        day["voices"][sid] = "am_michael"
-    day["home_voices"] = ids
-    view["guardrails"] = [{"at": view["guardrails"][0]["at"], "session_id": ids[1], "tool_name": "Bash", "source": "hook"}]
+    view["day"]["faces"][twin["session_id"]] = gone["face"]
+    tokens = [sum(view["day"]["sessions"][s["session_id"]]["tokens"].values()) for s in (gone, twin)]
+    view["guardrails"] = [{"at": view["guardrails"][0]["at"], "session_id": gone["session_id"], "tool_name": "Bash", "source": "hook"}]
     view["guardrails_total"] = 1
-    page = wall.open(960, 1000, 8, fixture=json.dumps(fleet), ledger=json.dumps(view))
-    open_drawer(page)
-    names = page.evaluate(
-        """() => [...document.querySelectorAll('#ledger-characters-table tbody tr')].map((r) =>
-          r.cells[0].querySelector('.visually-hidden')?.textContent ?? r.cells[0].textContent)"""
-    )
-    blocked = page.locator("#ledger-blocked-table tbody tr td:nth-child(2)").all_inner_texts()
-    tasks = [x["name"] for x in fleet["sessions"][:3]]
-    want = [f"Hephaestus \u00b7 {t}" for t in tasks]
-    ok = [n for n in names if n.startswith("Hephaestus")] == want and blocked == [want[1]]
-    wall.check(ok, "sessions sharing a home voice keep a row each, named for its card", [names, blocked])
-    page.close()
-
-
-def cast_pick_outlives_its_card(wall):
-    """#148: a session the wall cast a character keeps that character's row in
-    Tokens by character after its card leaves the wall (the crate records the
-    pick in today's file, day.picks)."""
-    fleet = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
-    gone = fleet["sessions"][1]["session_id"]
-    view = json.loads(ledger_view())
-    view["day"]["voices"].pop(gone, None)
-    # af_heart: a character no other session in the demo day wears.
-    view["day"]["picks"] = {gone: "af_heart"}
-    want = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["af_heart"]["name"]
-    fleet["sessions"] = [x for x in fleet["sessions"] if x["session_id"] != gone]
+    fleet["sessions"].remove(gone)
     page = wall.open(960, 1000, 8, fixture=json.dumps(fleet), ledger=json.dumps(view))
     open_drawer(page)
     rows = page.evaluate(
         """() => [...document.querySelectorAll('#ledger-characters-table tbody tr')].map((r) =>
-      r.cells[0].querySelector('.visually-hidden')?.textContent ?? r.cells[0].textContent)"""
+          [r.cells[0].querySelector('.visually-hidden')?.textContent ?? r.cells[0].textContent, r.cells[2].textContent])"""
     )
+    blocked = page.locator("#ledger-blocked-table tbody tr td:nth-child(2)").all_inner_texts()
     page.close()
-    ok = want in rows
-    wall.check(ok, "a cast session keeps its character's Ledger row after its card leaves", [rows, want])
+    name = cast[gone["face"]]["name"]
+    ok = min(tokens) > 0 and [r for r in rows if r[0].startswith(name)] == [[name, f"{sum(tokens):,}"]] and blocked == [name]
+    wall.check(ok, "sessions of one face share its Ledger row, one gone from the wall included", [rows, blocked, tokens])
 
 
 def drawer_states(wall):
@@ -766,14 +737,14 @@ def drawer_states(wall):
     wall.check(ok, "blocked calls but no tokens: no telemetry-off advice", text[:160])
     page.close()
 
-    # Blocked calls from sessions no longer on the wall: a recorded voice
+    # Blocked calls from sessions no longer on the wall: a recorded face
     # still names its character; with none the row says "Earlier session".
     view = json.loads(ledger_view())
     day = view["day"]
-    for id_, voice in (("cleared-0001", "af_heart"), ("gone-0002", None)):
+    for id_, face in (("cleared-0001", "af_heart"), ("gone-0002", None)):
         day["sessions"][id_] = {"tokens": {"input": 5}}
-        if voice:
-            day["voices"][id_] = voice
+        if face:
+            day["faces"][id_] = face
     view["guardrails"] = [
         {"at": 1792530000 + i, "session_id": id_, "tool_name": "Bash", "source": "config"}
         for i, id_ in enumerate(("cleared-0001", "gone-0002"))
@@ -1102,7 +1073,7 @@ def split_fixture(heph="working"):
     """AJ's split-screen wall (#821): Aletheia stopped on a rate limit with 14 calls
     blocked, Hephaestus `heph` (working, or done as a slim card) and Elpis done."""
     demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
-    by = {s["voice"]: dict(s) for s in demo["sessions"]}
+    by = {s["face"]: dict(s) for s in demo["sessions"]}
     aletheia, hephaestus, elpis = by["af_nova"], by["am_michael"], by["af_alloy"]
     aletheia.update(status="error", reason="rate limit", name="Phylax gh target guard PR 304",
                     error="You've hit your 5-hour limit · resets 4am (America/New_York)",
@@ -1276,7 +1247,7 @@ def slim_row(width):
     """Five standing working cards, then four slim done ones: at 1920 (four columns) and 960 (two)
     a row of stands, a row with both, and a row of slim cards under one with a stand."""
     demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
-    cast = [s for s in demo["sessions"] if s["voice"] and s["voice"] != "am_michael"][:9]
+    cast = [s for s in demo["sessions"] if s["face"] and s["face"] != "am_michael"][:9]
     for i, s in enumerate(cast):
         s.update(status="working" if i < 5 else "done", reason=None)
     return json.dumps({**demo, "sessions": cast, "speaking": None})
@@ -1329,7 +1300,7 @@ def lanes_fixture():
     standing figure first in Needs you and in Errors, each lane after another. (A lane opened by a
     card with no standing figure beside a standing row-mate: fleet-rowlift.test.js.)"""
     demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
-    cast = [s for s in demo["sessions"] if s["voice"] and s["voice"] != "am_michael"][:9]
+    cast = [s for s in demo["sessions"] if s["face"] and s["face"] != "am_michael"][:9]
     states = ["working", "working", "working", "done", "done", "needs_you", "needs_you", "error", "done"]
     for s, state in zip(cast, states):
         s.update(status=state, reason="approve Bash" if state == "needs_you" else None)
@@ -1385,7 +1356,7 @@ def rows_follow_a_change_of_kind(wall):
     in the snapshot's own frame. A resize regroups the rows with no snapshot,
     and re-spaces them too."""
     demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
-    ids = [s["session_id"] for s in demo["sessions"] if s["voice"] and s["voice"] != "am_michael"][:9]
+    ids = [s["session_id"] for s in demo["sessions"] if s["face"] and s["face"] != "am_michael"][:9]
     # No 15 s tick to re-space the rows behind the test, and no slide: a snapshot renders at once.
     no_tick = "{ const every = setInterval; window.setInterval = (f, ms, ...a) => (ms === 15000 ? 0 : every(f, ms, ...a)); }"
     page = open_app(wall, 960, 1000, keep=lambda s: s["session_id"] in ids, motion="reduce", init=no_tick)
@@ -1569,10 +1540,10 @@ def hero_loop_by_size(wall):
 def hero_arrives_scaled(wall):
     """#388: Heph arriving at 1.5x is measured by his layout box, not mid
     arrival (its scale runs 0.55 to 1.16): the tall hero plays the 2x copy."""
-    page = open_app(wall, 1920, 1080, keep=lambda s: s["status"] == "working" and s["voice"] != "am_michael", scale=1.5)
+    page = open_app(wall, 1920, 1080, keep=lambda s: s["status"] == "working" and s["face"] != "am_michael", scale=1.5)
     pick(page, ".density label:has([value=auto])")
     page.wait_for_timeout(SETTLE_MS)
-    heph = next(s for s in page.snapshot_all if s["voice"] == "am_michael")
+    heph = next(s for s in page.snapshot_all if s["face"] == "am_michael")
     others = page.snapshot["sessions"][:3]
     send(page, {"sessions": [heph] + others, "speaking": None})
     try:  # the observer starts it in its own time; the check says if it never does
@@ -1595,7 +1566,7 @@ def portrait_outlives_card(wall):
     page.wait_for_function("document.querySelector('.card.has-loop .look') && !document.querySelector('.card.arriving')")
     page.click(".card.has-loop .look")
     page.wait_for_function("document.getElementById('portrait').open")
-    send(page, {"sessions": [s for s in page.snapshot["sessions"] if s["voice"] != "am_michael"], "speaking": None})
+    send(page, {"sessions": [s for s in page.snapshot["sessions"] if s["face"] != "am_michael"], "speaking": None})
     page.evaluate("document.dispatchEvent(new Event('restchange'))")
     page.emulate_media(reduced_motion="reduce")
     page.wait_for_timeout(300)
@@ -1612,9 +1583,9 @@ def second_hero_wakes(wall):
     pick(page, ".density label:has([value=auto])")
     page.wait_for_timeout(SETTLE_MS)
     snap = json.loads(json.dumps(page.snapshot))
-    voice = next(s["voice"] for s in snap["sessions"] if s["session_id"] == page.evaluate("document.querySelector('.card.has-loop').dataset.key"))
+    face = next(s["face"] for s in snap["sessions"] if s["session_id"] == page.evaluate("document.querySelector('.card.has-loop').dataset.key"))
     second = snap["sessions"][3]
-    second.update({"voice": voice, "status": "silent"})
+    second.update({"face": face, "status": "silent"})
     send(page, snap)
     before = page.evaluate("[...document.querySelectorAll('.card.has-loop')].map((c) => [c.classList.contains('dim'), c.querySelector('video.loop')?.dataset.px ?? null])")
     second["status"] = "working"
@@ -1683,7 +1654,7 @@ def idle_loop_beside(wall):
     controls reaches the neighbour, and none of his art lies over it."""
     demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
     sessions = demo["sessions"]
-    heph = next(s for s in sessions if s["voice"] == "am_michael")
+    heph = next(s for s in sessions if s["face"] == "am_michael")
     heph.update(status="working", reason=None)
     for key in ("ask", "tool"):
         heph.pop(key, None)
@@ -1740,7 +1711,7 @@ def hero_fixture(at, heroes=1):
     working Heph (an orchestrator on another account) right after him."""
     demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
     sessions = [dict(s) for s in demo["sessions"]]
-    heph = next(s for s in sessions if s["voice"] == "am_michael")
+    heph = next(s for s in sessions if s["face"] == "am_michael")
     heph.update(status="working", reason=None)
     for key in ("ask", "tool"):
         heph.pop(key, None)
@@ -1951,10 +1922,10 @@ def idle_loop(wall):
 def arrival_once(wall):
     """A card arrives once: one that arrived while Compact showed does not
     replay its arrival when the wall turns Comfortable."""
-    page = open_app(wall, keep=lambda s: s["status"] == "working" and s["voice"] != "am_michael")
+    page = open_app(wall, keep=lambda s: s["status"] == "working" and s["face"] != "am_michael")
     pick(page, ".density label:has([value=compact])")
     page.wait_for_timeout(SETTLE_MS)
-    heph = next(s for s in page.snapshot_all if s["voice"] == "am_michael")
+    heph = next(s for s in page.snapshot_all if s["face"] == "am_michael")
     send(page, {"sessions": [heph] + page.snapshot["sessions"], "speaking": None})
     page.wait_for_timeout(400)
     came = page.evaluate("document.querySelectorAll('.card.arriving').length")
@@ -2630,11 +2601,11 @@ def arrival_is_an_event(wall):
     nothing replays on a reload; reduced motion keeps the banner as a
     crossfade, and Compact arrives too."""
     for motion, density in (("no-preference", "comfortable"), ("reduce", "comfortable"), ("no-preference", "compact")):
-        page = open_app(wall, keep=lambda s: s["status"] == "working" and s["voice"] != "am_michael", motion=motion)
+        page = open_app(wall, keep=lambda s: s["status"] == "working" and s["face"] != "am_michael", motion=motion)
         pick(page, f".density label:has([value={density}])")
         page.wait_for_timeout(SETTLE_MS)
         quiet = page.evaluate("document.querySelectorAll('#wall .arriving').length")
-        heph = next(s for s in page.snapshot_all if s["voice"] == "am_michael")
+        heph = next(s for s in page.snapshot_all if s["face"] == "am_michael")
         send(page, {"sessions": [heph] + page.snapshot["sessions"], "speaking": None})
         page.wait_for_timeout(400)
         got = page.evaluate("""(id) => { const c = document.querySelector(`#wall .card[data-key="${id}"]`); const h = c.querySelector('.herald');
@@ -3375,7 +3346,7 @@ BY_HAND = "Ask by hand: type /klepsydra-wrapup in its terminal"
 ROUTED = [
     ("Typed now", ["demo-9-bm_fable", "demo-5-bf_isabella", "demo-13-af_nicole", "demo-14-medallion"]),
     ("At the end of its turn", ["demo-2-af_bella", "demo-3-af_sarah", "demo-4-bf_alice", "demo-10-bm_george", "demo-16-af_kore"]),
-    ("After you answer", ["demo-1-am_michael", "demo-11-am_fenrir", "demo-15-am_onyx"]),
+    ("After you answer", ["demo-1-am_michael", "demo-11-am_fenrir", "demo-15-af_heart"]),
     (BY_HAND, ["demo-6-af_nova", "demo-7-af_aoede", "demo-12-af_alloy"]),
 ]
 LIVE = [k for _, keys in ROUTED for k in keys]
@@ -5106,7 +5077,7 @@ def fleet_health(wall):
 
 
 THEMES = {t: json.loads((ROOT / f"src/fleet/themes/{t}.json").read_text()) for t in ("kourai", "professions", "dicebear")}
-# Each card's voice key, name, face, epithet and accent; the picker; the keeper.
+# Each card's key, name, face, epithet and accent; the picker; the keeper.
 LOOKS = """() => ({
   cards: [...document.querySelectorAll('#wall .card')].map((c) => ({
     key: c.dataset.key,
@@ -5128,10 +5099,10 @@ SAVE_MS = int(re.search(r"THEME_SAVE_MS = (\d+)", (ROOT / "src/fleet/theme.js").
 def worn(wall, page, theme, got, what):
     """Each cast card wears `theme`'s name, face and epithet; the picker and keeper agree."""
     cast = THEMES[theme]["characters"]
-    voices = {s["session_id"]: s.get("voice") for s in page.snapshot_all}
-    cards = [c for c in got["cards"] if voices.get(c["key"]) in cast]
+    worn = {s["session_id"]: s.get("face") for s in page.snapshot_all}
+    cards = [c for c in got["cards"] if worn.get(c["key"]) in cast]
     def ok(c):
-        ch = cast[voices[c["key"]]]
+        ch = cast[worn[c["key"]]]
         return (
             c["name"] == ch["name"]
             and c["face"] == f"fleet/faces/{theme}/{ch['face']}-192.webp"
@@ -5241,17 +5212,17 @@ def themes_keeper_and_portrait(wall):
                    f"{theme}: the empty wall's keeper is the theme's and loads", got)
         page.close()
         page = open_app(wall, 1920, 1000, theme=theme)
-        voices = {s["session_id"]: s.get("voice") for s in page.snapshot_all}
+        worn = {s["session_id"]: s.get("face") for s in page.snapshot_all}
         for density in ("comfortable", "compact"):
             pick(page, f".density label:has([value={density}])")
             page.wait_for_timeout(SETTLE_MS)
             bad = []
-            keys = [k for k in page.evaluate("[...document.querySelectorAll('#wall .card')].map((c) => c.dataset.key)") if voices.get(k) in cast]
+            keys = [k for k in page.evaluate("[...document.querySelectorAll('#wall .card')].map((c) => c.dataset.key)") if worn.get(k) in cast]
             for key in keys:
                 page.locator(f'.card[data-key="{key}"] .look:visible').click()
                 page.wait_for_function("document.getElementById('portrait').open && (document.querySelector('#portrait img.full').hidden ? document.querySelector('#portrait video.full-loop').readyState >= 1 : document.querySelector('#portrait img.full').complete)")
                 got = page.evaluate(PORTRAIT_SHOWN)
-                ch = cast[voices[key]]
+                ch = cast[worn[key]]
                 if got != [portrait_file(theme, ch), got[1], ch["name"]] or got[1] < 512:
                     bad.append(got)
                 page.keyboard.press("Escape")
@@ -5275,7 +5246,7 @@ def themes_fit(wall):
             page.close()
 
 
-EVERYWHERE = """(voices) => {
+EVERYWHERE = """(worn) => {
   const text = (sel) => document.querySelector(sel)?.textContent ?? '';
   const portrait = document.getElementById('portrait');
   return {
@@ -5306,9 +5277,9 @@ def theme_everywhere(wall):
     page.wait_for_selector("#ledger section[aria-labelledby=ledger-characters]")
     page.wait_for_timeout(SETTLE_MS)
     reads = wall.ledger_requests
-    voices = {s["session_id"]: s.get("voice") for s in json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())["sessions"]}
-    ledger_voices = set(json.loads((ROOT / "scripts/fixtures/ledger-demo.json").read_text())["day"]["voices"].values())
-    michael = next(k for k, v in voices.items() if v == "am_michael")
+    worn = {s["session_id"]: s.get("face") for s in json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())["sessions"]}
+    ledger_faces = set(json.loads((ROOT / "scripts/fixtures/ledger-demo.json").read_text())["day"]["faces"].values())
+    michael = next(k for k, v in worn.items() if v == "am_michael")
     page.locator(f'.card[data-key="{michael}"] .look:visible').click()
     page.wait_for_function("document.getElementById('portrait').open")
     for density in ("comfortable", "compact"):
@@ -5326,10 +5297,10 @@ def theme_everywhere(wall):
             others = {c["name"] for t, th in THEMES.items() if t != theme for v, c in th["characters"].items() if c["name"] != cast[v]["name"]}
             bad = []
             for c in got["cards"]:
-                ch = cast.get(voices.get(c["key"]))
+                ch = cast.get(worn.get(c["key"]))
                 if ch and [c["name"], c["face"], c["accent"], c["epithet"]] != [ch["name"], f"fleet/faces/{theme}/{ch['face']}-192.webp", ch["accent"], ch.get("epithet")]:
                     bad.append(c)
-            ledger_names = [cast[v]["name"] for v in ledger_voices if v in cast]
+            ledger_names = [cast[v]["name"] for v in ledger_faces if v in cast]
             stale = [n for n in others if n in (got["ledger"] or "")]
             portrait_ok = got["portrait"] is None if density == "compact" else got["portrait"] == [cast["am_michael"]["name"], portrait_file(theme, cast["am_michael"]), cast["am_michael"].get("epithet", "")]
             ok = (got["theme"] == theme and got["density"] == density and not bad and portrait_ok
@@ -5448,7 +5419,7 @@ new MutationObserver((_, obs) => {
 def strip_first_paint(wall):
     """The gauge's strip first draws in the theme worn: with ?theme= and the
     theme's file arriving after the fleet, its first portrait already wears it."""
-    voices = {s["session_id"]: s.get("voice") for s in json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())["sessions"]}
+    worn = {s["session_id"]: s.get("face") for s in json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())["sessions"]}
     for theme in ("professions", "dicebear"):
         page = wall.browser.new_page(viewport={"width": 1200, "height": 400})
         page.add_init_script(STRIP_FIRST)
@@ -5457,7 +5428,7 @@ def strip_first_paint(wall):
         release_after_fleet(page, held)
         painted(page, "!!window.__first")
         first = page.evaluate("window.__first")
-        ch = THEMES[theme]["characters"].get(voices.get(first["id"]))
+        ch = THEMES[theme]["characters"].get(worn.get(first["id"]))
         ok = ch and first["face"].startswith(f"fleet/faces/{theme}/") and first["label"].startswith(f"{ch['name']},")
         wall.check(ok, f"{theme}: the strip's first portrait already wears it", first)
         page.close()
@@ -5467,7 +5438,7 @@ def theme_first_paint(wall):
     """With a saved theme, the first card the wall paints already wears it:
     no frame of another theme first, from the app's saved choice or a
     browser page's ?theme=."""
-    voices = {s["session_id"]: s.get("voice") for s in json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())["sessions"]}
+    worn = {s["session_id"]: s.get("face") for s in json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())["sessions"]}
     for theme in THEMES:
         for how in ("app", "page"):
             if how == "app":
@@ -5482,7 +5453,7 @@ def theme_first_paint(wall):
                 release_after_fleet(page, held)
                 painted(page, "document.querySelectorAll('#wall > .card').length === 8")
             first = page.evaluate("window.__first")
-            ch = THEMES[theme]["characters"].get(voices.get(first["key"])) if first else None
+            ch = THEMES[theme]["characters"].get(worn.get(first["key"])) if first else None
             ok = first and ch and first["name"] == ch["name"] and first["face"].startswith(f"fleet/faces/{theme}/") and first["theme"] == theme
             wall.check(ok, f"{theme} ({how}): the first card painted already wears it", first)
             page.close()
@@ -6272,12 +6243,12 @@ def water_clock(wall):
     wall.check(not errors and dry["rivers"] == base["rivers"] and dry["ended"], "an ended session with no live span draws a dry bed, no error", {"errors": errors[:3], **dry, "base": base["rivers"]})
     page.close()
 
-    # Two live sessions on one voice (keryx reuses one once all are taken):
+    # Two live sessions on one face (the hook gives one twice once all are taken):
     # a river each, so the asking one still counts in the pool.
     fleet = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
     for x in fleet["sessions"]:
         if x["session_id"] == "demo-2-af_bella":
-            x["voice"] = "af_sarah"  # demo-3's: two workers on one face (the orchestrator has its own row, #740)
+            x["face"] = "af_sarah"  # demo-3's: two workers on one face (the orchestrator has its own row, #740)
     page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
     watch(page)
     page.route("**/fleet-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(fleet)))
@@ -6290,7 +6261,7 @@ def water_clock(wall):
         """() => ({ heph: document.querySelectorAll('#water-clock .src[data-key^="r:Metis"]').length,
           more: document.querySelector('#wc-needs .more-ask')?.textContent ?? '' })"""
     )
-    wall.check(shared["heph"] == 2 and shared["more"] == base["more"], "two sessions on one voice: a river each, and the pool counts every ask", {"shared": shared, "base": base["more"]})
+    wall.check(shared["heph"] == 2 and shared["more"] == base["more"], "two sessions on one face: a river each, and the pool counts every ask", {"shared": shared, "base": base["more"]})
     page.close()
 
     # A session with no tmux pane (a terminal tab opened by hand, or a run):
@@ -6560,7 +6531,7 @@ def water_clock(wall):
 def living_backdrop_and_arrival_motifs(wall):
     """#385: living backdrop reflects the theme worn (motif and ambient glow);
     arriving cards carry their character signature arrival motif."""
-    page = open_app(wall, 1920, 1000, keep=lambda s: s["voice"] in ("af_heart", "am_michael", "bf_alice"))
+    page = open_app(wall, 1920, 1000, keep=lambda s: s["face"] in ("af_heart", "am_michael", "bf_alice"))
     pick(page, ".density label:has([value=comfortable])")
     bd = page.evaluate("""() => {
         const el = document.getElementById('wall-backdrop');
@@ -6601,8 +6572,8 @@ def living_backdrop_and_arrival_motifs(wall):
     wall.check(bd_dice["motif"] == "geometric" and bd_dice["glow"] == "#00D7CE" and bd_dice["secondary"] == "#B073DA",
                "switching to DiceBear swaps backdrop to geometric motif with cyan/violet glow", bd_dice)
 
-    puck = dict(next(s for s in page.snapshot_all if s["voice"] == "am_puck"), status="working")
-    hermes = dict(next(s for s in page.snapshot_all if s["voice"] == "bm_fable"), status="working")
+    puck = dict(next(s for s in page.snapshot_all if s["face"] == "am_puck"), status="working")
+    hermes = dict(next(s for s in page.snapshot_all if s["face"] == "bm_fable"), status="working")
     send(page, {"sessions": [puck, hermes] + page.snapshot["sessions"], "speaking": None})
     page.wait_for_timeout(350)
     motifs = page.evaluate("""([puckId, hermesId]) => {
@@ -6955,8 +6926,7 @@ def main() -> int:
             drawer_opens_and_returns_focus,
             drawer_tables,
             drawer_states,
-            shared_home_voice,
-            cast_pick_outlives_its_card,
+            faces_in_the_ledger,
             drawer_follows_snapshots,
             portrait_dialog,
             idle_loop,

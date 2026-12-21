@@ -1,6 +1,6 @@
 // The card wall: a card per Claude Code session, in the reader's order, with
 // a way back to its terminal.
-import { RINGS, accountsDiffer, arrivalLine, arrivals, branchPage, announcements, card, castPicks, identity, needsFirst, shouldSlide, startedNeeding, transitionName, statuses, tally } from "./model.js";
+import { RINGS, accountsDiffer, arrivalLine, arrivals, branchPage, announcements, card, identity, needsFirst, shouldSlide, startedNeeding, transitionName, statuses, tally } from "./model.js";
 import { NOTE_MS, announcer, createToast, press, say, setOff, setWaiting, syncChildren } from "./dom.js";
 import { ARM_MS, confirmCopy, createEnder, endAllCopy, endingAnnouncement, endingText, withdrawnText } from "./end.js";
 import { askedNote, asking, isReady, readiness, wrapupAnnouncements, wrapupCopy, wrapupLines } from "./wrapup.js";
@@ -513,9 +513,9 @@ const clock = createClock({
     drawClock(true);
   },
 });
-/** The character a face (a cast voice key from the day log) is in the theme worn now. */
+/** The character a face from the day log is in the theme worn now. */
 function wornFace(face, id) {
-  const w = identity({ session_id: id, voice: face }, cast);
+  const w = identity({ session_id: id, face }, cast);
   return { name: w.name, face: w.face, accent: w.accent };
 }
 /** Redraw the clock while it shows: at once when forced, else at most every CLOCK_EVERY_MS. */
@@ -1433,7 +1433,7 @@ function take(message) {
   if (served && "ci" in (message ?? {})) showCi(message.ci);
   if (served && "health" in (message ?? {})) showHealth(message.health);
   if (Array.isArray(message?.sessions)) {
-    const fresh = castPicks(message.sessions, cast);
+    const fresh = message.sessions;
     const got = arrivals(seenIds, fresh);
     seenIds = got.seen;
     const came = new Set(got.arrived);
@@ -2215,7 +2215,6 @@ function put(next, theme, paint) {
 }
 /** Paint every surface again in the theme worn: the cards, an open portrait, the Ledger, the Queue's keeper. */
 function repaintTheme() {
-  sessions = castPicks(sessions, cast);
   if (latestSnapshot) {
     const said = render();
     if (said.length) announce(said.join(". "));

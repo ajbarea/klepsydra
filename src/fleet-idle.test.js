@@ -178,7 +178,7 @@ test("#388: each character's loop is a file drop: six files beside its face and 
   assert.ok(slots.length >= 1, "Hephaestus's at least");
   for (const { theme, cast, voice, face } of slots) {
     // The loop the wall builds for a card wearing this character (a placed head, a stand and idle all needed).
-    const { loop, figure } = identity({ session_id: `slot-${voice}`, voice }, cast);
+    const { loop, figure } = identity({ session_id: `slot-${voice}`, face: voice }, cast);
     assert.ok(loop && figure?.stand, `${theme} ${face}: a card of theirs gets a loop (head [x, y, r], stand [aspect, x, y] and idle [x, y])`);
     const at = (path) => new URL(`./${path}`, import.meta.url);
     // The copies keep the stand's aspect: the 1x copy is LOOP_1X_HEIGHT tall, the 2x twice it. The short

@@ -5,8 +5,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_THEME, THEME_LABELS, keeperName, keeperOf, loadTheme, loadedTheme, themeId } from "./fleet/theme.js";
 import { castFiles } from "./fleet/cast.js";
-import { card, identity, stripItems } from "./fleet/model.js";
-import { characterOf, tokensByCharacter } from "./fleet/ledger.js";
+import { drawerCharacters, card, identity, stripItems } from "./fleet/model.js";
+import { tokensByCharacter } from "./fleet/ledger.js";
 import { contrast, markerWidth, MARKER_PX, oklab } from "./fleet/contrast.js";
 import { BUTTON_BGS } from "./fleet/model.js";
 import { GLYPHS, LICENSE_FILE, PINS, featherIcons, glyphInk, glyphLicense } from "../scripts/render-themes.mjs";
@@ -156,7 +156,7 @@ test("only Kourai places a figure; the others fall back to the round portrait an
   for (const [id, t] of Object.entries(THEMES)) {
     for (const c of Object.values(t.characters)) assert.equal("head" in c, id === "kourai", `${id} ${c.name}`);
   }
-  const s = { session_id: "x", voice: "am_michael" };
+  const s = { session_id: "x", face: "am_michael" };
   for (const id of ["professions", "dicebear"]) {
     const who = identity(s, THEMES[id]);
     assert.equal(who.figure, null, id);
@@ -199,28 +199,27 @@ test("switching themes changes only each card's look (name, face, epithet, accen
   }
 });
 
-test("a voice outside the cast is the same medallion in every theme", () => {
-  for (const voice of ["bm_lewis", null, "af_heart(0.5)+af_bella(0.5)"]) {
-    const s = { session_id: "cb9fa591-1514-44d1-a31c-eba4a7cb41ed", name: "Fix the build", voice };
+test("a face outside the cast is the same medallion in every theme", () => {
+  for (const face of ["bm_lewis", null, "af_heart(0.5)+af_bella(0.5)"]) {
+    const s = { session_id: "cb9fa591-1514-44d1-a31c-eba4a7cb41ed", name: "Fix the build", face };
     const looks = IDS.map((id) => identity(s, THEMES[id]));
-    for (const who of looks) assert.deepEqual(who, looks[0], String(voice));
+    for (const who of looks) assert.deepEqual(who, looks[0], String(face));
     assert.match(looks[0].face, /^data:image\/svg\+xml,/);
   }
 });
 
-test("the strip and the ledger drawer name a voice by the theme worn", () => {
-  const s = { session_id: "a", voice: "bm_fable", status: "working", status_at: NOW / 1000 };
+test("the strip and the Ledger name a face by the theme worn", () => {
+  const s = { session_id: "a", face: "bm_fable", status: "working", status_at: NOW / 1000 };
   for (const id of IDS) {
     const name = THEMES[id].characters.bm_fable.name;
     const [item] = stripItems([s], THEMES[id], NOW, null);
     assert.match(item.label, new RegExp(`^${name},`), id);
-    assert.equal(characterOf("a", { a: "bm_fable" }, THEMES[id]).name, name, id);
-    assert.equal(tokensByCharacter([["a", { tokens: { input: 1 } }]], { a: "bm_fable" }, THEMES[id])[0].name, name, id);
+    assert.equal(tokensByCharacter([["a", { tokens: { input: 1 } }]], drawerCharacters([], THEMES[id], { faces: { a: "bm_fable" } }))[0].name, name, id);
   }
 });
 
 test("a face folder or face that is not a plain path segment shows the medallion, never a path", () => {
-  const s = { session_id: "x", voice: "am_michael" };
+  const s = { session_id: "x", face: "am_michael" };
   const good = { faces: "kourai", characters: { am_michael: { name: "H", face: "hephaestus", accent: "#DA8C20" } } };
   assert.equal(identity(s, good).face, "fleet/faces/kourai/hephaestus-96.webp");
   for (const faces of ["../kourai", "Kourai", "", "a/b", "kourai/", null, 1, ".hidden"]) {

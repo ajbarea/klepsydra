@@ -2,7 +2,7 @@
 // with its status badge. A click opens the card wall at that session. With no
 // session the strip is the cast's keeper at rest: one button that opens the wall.
 import { keeperBase } from "./cast.js";
-import { castPicks, statuses, stripItems } from "./model.js";
+import { statuses, stripItems } from "./model.js";
 import { showFace } from "./face.js";
 import { syncChildren } from "./dom.js";
 
@@ -52,8 +52,7 @@ export function mountStrip(el, { open, cast, dock = null, root = el }) {
   };
 
   let px = 0; // a portrait's drawn size, read once per render
-  return function render(all, nowMs, fromReader = true, speaking = null) {
-    const sessions = castPicks(all, cast());
+  return function render(sessions, nowMs, fromReader = true, speaking = null) {
     if (fromReader) heard = true;
     const items = sessions.length
       ? stripItems(sessions, cast(), nowMs, fromReader ? before : statuses(sessions), speaking)
