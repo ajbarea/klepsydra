@@ -126,10 +126,11 @@ fi
 # the tray's Voices mode, so no session is started with KERYX_ENABLED.
 settings=${FLEET_SETTINGS-$FLEET_STATE/worker-settings.json}
 # Never the launcher's own KERYX_VOICE: a session launching another (Heph a
-# worker) would hand it its own voice, and the card its face.
+# worker) would hand it its own voice. A worker needs none: keryx speaks in the
+# face the fleet hook gives its card (docs/faces.md).
 voice=${FLEET_VOICE:-}
 if [[ -z $voice && $name == "$FLEET_ORCH_NAME" ]]; then
-  # The face the fleet hook will give this session's card (its free_face), so
+  # The face the fleet hook will give this session's card (allocate_face), so
   # the voice keryx speaks in matches the card; the hint file alone can differ.
   if [[ -r $FLEET_HOOK_DIR/klepsydra-fleet.sh ]]; then
     voice=$(bash "$FLEET_HOOK_DIR/klepsydra-fleet.sh" face "$sid" "${FLEET_SUCCEEDS:-}" </dev/null 2>/dev/null)
@@ -141,13 +142,10 @@ if [[ -z $voice && $name == "$FLEET_ORCH_NAME" ]]; then
       *) voice=am_michael ;;
     esac
   fi
-  [[ $voice == bf_alice ]] && voice=bf_emma
 fi
-if [[ -z $voice && -r $KLEPSYDRA_DIR/picks.json ]]; then
-  voice=$(jq -r --arg key "agent:$name" '.[$key] // empty' "$KLEPSYDRA_DIR/picks.json" 2>/dev/null)
-fi
-# KLEPSYDRA_AGENT names the session's agent to the fleet hook, so its card keeps
-# its face across relaunches.
+# KLEPSYDRA_AGENT names the session's agent to the fleet hook, and
+# KLEPSYDRA_SESSION the session it names: a helper started from this one's
+# shell inherits both and is told apart by its own id.
 # No KERYX_ENABLED from the tmux server's environment either (a server started
 # from a session with keryx off would pass it on and outrank keryx's setting).
 # FLEET_SUCCEEDS (a session id) names the orchestrator a move replaces.
@@ -186,7 +184,7 @@ pin=""
 # runs log under it, and its run id is the trace's, not the tmux server's.
 worker_tp=$(fleet_new_traceparent)
 worker_trace=${worker_tp:3:32}
-cmd="$(fleet_oom_floor)env -u KERYX_ENABLED -u KERYX_VOICE -u KLEPSYDRA_WORKER ${NO_KEY_ENV}$(config_env "$account")$(fleet_oom_env)${pin}KLEPSYDRA_AGENT=$(printf '%q' "$name") TRACEPARENT=$worker_tp ${succeeds}${settings:+KLEPSYDRA_WORKER=1 }CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=2 ${FLEET_CLAUDE:-claude} --session-id $sid${settings:+ --settings $(printf '%q' "$settings")} $* --remote-control $(printf '%q' "$name") \"\$(cat -- $(printf '%q' "$txt"))\""
+cmd="$(fleet_oom_floor)env -u KERYX_ENABLED -u KERYX_VOICE -u KLEPSYDRA_WORKER ${NO_KEY_ENV}$(config_env "$account")$(fleet_oom_env)${pin}KLEPSYDRA_AGENT=$(printf '%q' "$name") KLEPSYDRA_SESSION=$sid TRACEPARENT=$worker_tp ${succeeds}${settings:+KLEPSYDRA_WORKER=1 }CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=2 ${FLEET_CLAUDE:-claude} --session-id $sid${settings:+ --settings $(printf '%q' "$settings")} $* --remote-control $(printf '%q' "$name") \"\$(cat -- $(printf '%q' "$txt"))\""
 tmax="" role=""
 if [[ ${FLEET_SCOPE:-1} != 0 ]]; then
   # A task cap of its own: inherited, it was DefaultTasksMax, which one

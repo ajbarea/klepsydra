@@ -446,9 +446,9 @@ heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
   printf '%s\n' "$new" >"$FLEET_STATE/orchestrator.pane"
   [[ -n $nsid ]] && printf '%s\n' "$nsid" >"$FLEET_STATE/orchestrator.session"
   printf '%s\n' "$to" >"$FLEET_STATE/orchestrator.config"
-  # The face his card wears (the hook's pick at his start), else the one foreseen.
-  case $(jq -r '.orchestrator_face // .voice // empty' "$KLEPSYDRA_DIR/fleet/$nsid.json" 2>/dev/null) in
-    bf_emma | bf_alice) face=Athena ;;
+  # The face his card wears (the hook's choice at his start), else the one foreseen.
+  case $(jq -r '.face // empty' "$KLEPSYDRA_DIR/fleet/$nsid.json" 2>/dev/null) in
+    bf_emma) face=Athena ;;
     am_michael) face=Heph ;;
   esac
   [[ -n $face ]] && printf '%s\n' "${face,,}" >"$FLEET_STATE/orchestrator.face"
