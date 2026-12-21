@@ -36,6 +36,8 @@
 # Open sessions stuck in "done" with no `ended` past FLEET_DONE_STALE_S (7200 s)
 # are warnings with id, pane, launch_dir and age in hours (not the orchestrator,
 # nor a Claude session outside the fleet's tmux, which fleet close refuses).
+# The briefing sync: its failing streak in sync-briefing.state (ok when clear,
+# warn on 1-2 failures or an unreadable/non-regular state path, FAIL from 3).
 # With `--json FILE` (the fleet-doctor timer) it also writes the checks to FILE
 # for the wall, and logs a check only when its status changed since FILE's run.
 # `--prune` instead removes finished agents' rows from panes.tsv, with a
@@ -214,11 +216,25 @@ report "${sc_st:-FAIL}" "schedule" "${sc_d:-fleet schedule --doctor gave no answ
 
 # The briefing sync: its failing streak, if any, from sync-briefing.state.
 briefing_sync_check() {
-  local dnow=${FLEET_NOW:-$now}
+  local dnow=${FLEET_NOW:-$now} f=${FLEET_STATE%/}/sync-briefing.state dir=${FLEET_STATE%/}
   [[ $dnow =~ ^[0-9]{1,15}$ ]] || dnow=$now
   dnow=$((10#$dnow))
-  if ! briefing_state_read; then
-    report ok "briefing sync" "no failing streak"
+  if [[ -L $f || ( -e $f && ! -f $f ) ]]; then
+    report warn "briefing sync" "state file is not a regular file: $(tilde "$f")" file="$f"
+    return 0
+  fi
+  local dir_err=""
+  if [[ -e $dir && ! -d $dir ]]; then
+    dir_err="state folder is not a directory: $(tilde "$dir")"
+  elif [[ ( -d $dir && ! -w $dir ) || ( ! -e $dir && ! -w ${dir%/*} ) ]]; then
+    dir_err="state folder is not writable: $(tilde "$dir")"
+  fi
+  if ! briefing_state_read "$f"; then
+    if [[ -n $dir_err ]]; then
+      report warn "briefing sync" "$dir_err" file="$f"
+    else
+      report ok "briefing sync" "no failing streak"
+    fi
     return 0
   fi
   local age=$(( dnow - BSYNC_SINCE ))
@@ -228,7 +244,7 @@ briefing_sync_check() {
   age_s=$(briefing_fmt_dur "$age")
   (( BSYNC_COUNT == 1 )) && run_w=run
   (( BSYNC_COUNT >= 3 )) && st=FAIL
-  report "$st" "briefing sync" "failed $BSYNC_COUNT $run_w in a row since $since_s ($age_s): $BSYNC_REASON" \
+  report "$st" "briefing sync" "failed $BSYNC_COUNT $run_w in a row since $since_s ($age_s): $BSYNC_REASON${dir_err:+; $dir_err}" \
     count="$BSYNC_COUNT" since="$BSYNC_SINCE" reason="$BSYNC_REASON"
 }
 briefing_sync_check

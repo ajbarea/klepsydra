@@ -15,31 +15,44 @@ GITLEAKS=${FLEET_GITLEAKS:-gitleaks}
 SEND=${FLEET_SEND_CMD:-$here/send.sh}
 STATE_F=${FLEET_STATE%/}/sync-briefing.state
 LOCK_WAIT=$(num_env FLEET_SYNC_LOCK_WAIT 60 0 600) || exit 2
+PUSH_TIMEOUT=$(num_env FLEET_PUSH_TIMEOUT 60 1 300) || exit 2
+PULL_TIMEOUT=$(num_env FLEET_PULL_TIMEOUT 60 1 300) || exit 2
 now=${FLEET_NOW:-$(date +%s)}
 [[ $now =~ ^[0-9]{1,15}$ ]] || now=$(date +%s)
 now=$((10#$now))
 
+mask_token_runs() { # TEXT: mask unbroken runs of 16+ letters, digits, or '+'
+  printf '%s' "$1" | sed -E 's/[A-Za-z0-9+]{16,}/***/g'
+}
+
 # Extract only RuleID/Rule and File from gitleaks output (never Secret, Finding,
-# Match, or raw unmatched lines) and strip ANSI/control characters.
-gitleaks_reason() { # RAW_OUT RC CONTEXT(commit|push)
-  local clean rule file rc=$2 ctx=$3
+# Match, or raw unmatched lines), run the path through gitleaks stdin and a
+# long-run mask, and strip ANSI/control characters.
+gitleaks_reason() { # RAW_OUT RC
+  local clean rule file rc=$2 stdin_out stdin_rc
   clean=$(printf '%s' "$1" | LC_ALL=C plain)
   rule=$(printf '%s\n' "$clean" | awk '/^[[:space:]]*Rule(ID)?:[[:space:]]*/ { sub(/^[[:space:]]*Rule(ID)?:[[:space:]]*/, ""); print; exit }')
   file=$(printf '%s\n' "$clean" | awk '/^[[:space:]]*File:[[:space:]]*/ { sub(/^[[:space:]]*File:[[:space:]]*/, ""); print; exit }')
   rule=$(briefing_clean "$rule" 60)
-  file=$(briefing_clean "$file" 80)
+  file=$(briefing_clean "$file" 512)
+  if [[ -n $file ]]; then
+    stdin_out=$(printf '%s' "$file" | "$GITLEAKS" stdin --no-banner --redact --no-color --exit-code 1 --log-level error 2>&1)
+    stdin_rc=$?
+    if (( stdin_rc != 0 )) || [[ -n $stdin_out ]]; then
+      file="(file name hidden)"
+    else
+      file=$(mask_token_runs "$file")
+      file=${file:0:80}
+    fi
+  fi
   if [[ -n $rule && -n $file ]]; then
     printf 'gitleaks: %s in %s' "$rule" "$file"
   elif [[ -n $rule ]]; then
     printf 'gitleaks: %s' "$rule"
   elif [[ -n $file ]]; then
     printf 'gitleaks in %s' "$file"
-  elif (( rc == 0 )); then
-    printf 'gitleaks gave no verdict'
-  elif [[ $ctx == push ]]; then
-    printf 'gitleaks blocked push'
   else
-    printf 'gitleaks blocked commit'
+    printf 'gitleaks gave no verdict (exit %d)' "$rc"
   fi
 }
 
@@ -63,7 +76,9 @@ sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
     alerted=0
   fi
 
-  briefing_state_write "$since" "$count" "$alerted" "$reason" "$STATE_F" || true
+  if ! briefing_state_write "$since" "$count" "$alerted" "$reason" "$STATE_F"; then
+    flog ERROR "briefing sync: could not write state file" file="$STATE_F"
+  fi
 
   if (( count == 1 )); then
     flog ERROR "$log_msg" "$@" streak="$count" reason="$reason"
@@ -84,7 +99,9 @@ sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
     fi
     if [[ $got == sent || $got == queued ]]; then
       alerted=1
-      briefing_state_write "$since" "$count" "$alerted" "$reason" "$STATE_F" || true
+      if ! briefing_state_write "$since" "$count" "$alerted" "$reason" "$STATE_F"; then
+        flog ERROR "briefing sync: could not write state file" file="$STATE_F"
+      fi
       flog INFO "briefing sync: alerted orchestrator" pane="$orch" result="$got" streak="$count"
     else
       flog INFO "briefing sync: alert not delivered; will retry next run" pane="${orch:-none}" result="${got:-none}" streak="$count"
@@ -100,7 +117,9 @@ sync_ok() {
     flog INFO "briefing sync: recovered after $BSYNC_COUNT $( (( BSYNC_COUNT == 1 )) && echo failure || echo failures ) ($(briefing_fmt_dur "$dur"))" \
       failures="$BSYNC_COUNT" duration_s="$dur" reason="$BSYNC_REASON"
   fi
-  rm -f -- "$STATE_F"
+  if [[ -e $STATE_F || -L $STATE_F ]] && ! rm -f -- "$STATE_F" 2>/dev/null; then
+    flog ERROR "briefing sync: could not remove state file" file="$STATE_F"
+  fi
 }
 # Google Drive mirror, for what the GitHub app cannot show on the phone. Off unless
 # FLEET_BRIEFING_DRIVE names an rclone remote and a folder in it; only the timer's
@@ -166,8 +185,19 @@ mirror() {
 export GIT_TERMINAL_PROMPT=0
 cd "$R" 2>/dev/null || { sync_fail "no repo" "briefing sync: no repo" dir="$R"; exit 1; }
 gd=$(git rev-parse --git-dir 2>/dev/null) || { sync_fail "not a git repo" "briefing sync: not a git repo" dir="$R"; exit 1; }
-exec 9>"$gd/fleet-sync.lock"
-flock -w "$LOCK_WAIT" 9 || { flog WARN "briefing sync: another sync or prune holds the lock"; exit 0; }
+if ! exec 9>"$gd/fleet-sync.lock" 2>/dev/null; then
+  sync_fail "cannot open sync lock" "briefing sync: cannot open lock file" lock="$gd/fleet-sync.lock"
+  exit 1
+fi
+flock -w "$LOCK_WAIT" -E 75 9
+lock_rc=$?
+if (( lock_rc == 75 )); then
+  flog WARN "briefing sync: another sync or prune holds the lock"
+  exit 0
+elif (( lock_rc != 0 )); then
+  sync_fail "sync lock failed (exit $lock_rc)" "briefing sync: flock failed" lock="$gd/fleet-sync.lock" rc="$lock_rc"
+  exit 1
+fi
 if [[ -d $gd/rebase-merge || -d $gd/rebase-apply || -f $gd/MERGE_HEAD || -n $(git ls-files -u) ]]; then
   sync_fail "unfinished rebase or merge" "briefing sync: a rebase or merge is unfinished; left for a person" dir="$R"
   exit 1
@@ -194,7 +224,7 @@ if [[ -n $(git status --porcelain -- "${paths[@]}") ]]; then
     gl_rc=$?
     if (( gl_rc != 0 )) || [[ -n $out ]]; then
       git reset -q -- "${paths[@]}"
-      sync_fail "$(gitleaks_reason "$out" "$gl_rc" commit)" "briefing sync: gitleaks found something or gave no verdict; unstaged, not committed" dir="$R"
+      sync_fail "$(gitleaks_reason "$out" "$gl_rc")" "briefing sync: gitleaks found something or gave no verdict; unstaged, not committed" dir="$R"
       exit 1
     fi
     git commit -q -m "Update $(date '+%F %H:%M')" >/dev/null || { sync_fail "git commit failed" "briefing sync: commit failed"; exit 1; }
@@ -202,21 +232,27 @@ if [[ -n $(git status --porcelain -- "${paths[@]}") ]]; then
 fi
 
 ahead=$(git rev-list --count '@{u}..HEAD' 2>/dev/null || echo 1)
-(( ahead > 0 )) || { mirror; sync_ok; exit 0; }
+(( ahead > 0 )) || { sync_ok; mirror; exit 0; }
 # Every commit about to leave is scanned, the prune's and any made by hand included.
 range='@{u}..HEAD'
 git rev-parse -q --verify '@{u}' >/dev/null || range='HEAD --not --remotes'
 out=$("$GITLEAKS" git --log-opts="$range --" --no-banner --redact --no-color --exit-code 1 -v --log-level error . 2>&1)
 gl_rc=$?
 if (( gl_rc != 0 )) || [[ -n $out ]]; then
-  sync_fail "$(gitleaks_reason "$out" "$gl_rc" push)" "briefing sync: gitleaks found something in a commit to push, or gave no verdict; not pushed" dir="$R"
+  sync_fail "$(gitleaks_reason "$out" "$gl_rc")" "briefing sync: gitleaks found something in a commit to push, or gave no verdict; not pushed" dir="$R"
   exit 1
 fi
-if out=$(git push -q origin HEAD 2>&1); then
+out=$(timeout "$PUSH_TIMEOUT" git push -q origin HEAD 2>&1)
+push_rc=$?
+if (( push_rc == 0 )); then
   flog INFO "briefing synced" commit="$(git rev-parse --short HEAD)" pushed="$ahead"
-  mirror
   sync_ok
+  mirror
   exit 0
+fi
+if (( push_rc == 124 )); then
+  sync_fail "push timed out after ${PUSH_TIMEOUT}s" "briefing sync: push timed out" timeout_s="$PUSH_TIMEOUT" ahead="$ahead"
+  exit 1
 fi
 # Rejected (the remote moved, e.g. AJ ticked a box on the phone): rebase once and retry,
 # only on a clean tree (an autostash that conflicts reports success and leaves markers).
@@ -224,12 +260,25 @@ if ! git diff --quiet || ! git diff --cached --quiet; then
   sync_fail "push rejected; tree has edits" "briefing sync: push rejected and the tree has edits; rebasing next pass" said="$(tail -3 <<<"$out")"
   exit 1
 fi
-if git pull -q --rebase origin "$(git rev-parse --abbrev-ref HEAD)" >/dev/null 2>&1 && [[ -z $(git ls-files -u) ]] && out=$(git push -q origin HEAD 2>&1); then
-  flog INFO "briefing synced after a rebase" commit="$(git rev-parse --short HEAD)"
-  mirror
-  sync_ok
-  exit 0
+timeout "$PULL_TIMEOUT" git pull -q --rebase origin "$(git rev-parse --abbrev-ref HEAD)" >/dev/null 2>&1
+pull_rc=$?
+push2_rc=0
+if (( pull_rc == 0 )) && [[ -z $(git ls-files -u) ]]; then
+  out=$(timeout "$PUSH_TIMEOUT" git push -q origin HEAD 2>&1)
+  push2_rc=$?
+  if (( push2_rc == 0 )); then
+    flog INFO "briefing synced after a rebase" commit="$(git rev-parse --short HEAD)"
+    sync_ok
+    mirror
+    exit 0
+  fi
 fi
 git rebase --abort >/dev/null 2>&1
-sync_fail "push failed; behind or diverged" "briefing sync: push failed; still behind or diverged" said="$(tail -3 <<<"$out")" ahead="$ahead"
+if (( pull_rc == 124 )); then
+  sync_fail "pull timed out after ${PULL_TIMEOUT}s" "briefing sync: pull timed out" timeout_s="$PULL_TIMEOUT" ahead="$ahead"
+elif (( push2_rc == 124 )); then
+  sync_fail "push timed out after ${PUSH_TIMEOUT}s" "briefing sync: push timed out after rebase" timeout_s="$PUSH_TIMEOUT" ahead="$ahead"
+else
+  sync_fail "push failed; behind or diverged" "briefing sync: push failed; still behind or diverged" said="$(tail -3 <<<"$out")" ahead="$ahead"
+fi
 exit 1

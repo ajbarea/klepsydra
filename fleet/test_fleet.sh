@@ -7432,6 +7432,11 @@ bp932=$(pane bsync932 '{"above":["idle"],"on_submit":"none"}'); settle
 printf '%s\n' "$bp932" >"$FLEET_STATE/orchestrator.pane"
 cat >"$work/bin/gitleaks-932" <<'STUB'
 #!/usr/bin/env bash
+if [[ $1 == stdin ]]; then
+  in=$(cat)
+  [[ -n ${GL_STDIN_RE:-} && $in =~ $GL_STDIN_RE ]] && exit 1
+  exit 0
+fi
 printf '%s\n' "$*" >"$GL_ARGS"
 if [[ -e $GL_FAIL ]]; then
   cat "$GL_FAIL"
@@ -7590,10 +7595,176 @@ for broken in "" $'since=1700000000\ncount=2\n' $'since=abc\ncount=2\nalerted=0\
 done
 printf 'keep\n' >"$work/symtarget932"
 ln -sf "$work/symtarget932" "$FLEET_STATE/sync-briefing.state"
-check "#932: symlink state file -> doctor ok, replaced atomically on failure" \
+check "#932: symlink state file -> doctor warns non-regular, replaced atomically on failure" \
   "$(bdoc932 1700009000)|$(bsync932 1700009000) $([[ -L $FLEET_STATE/sync-briefing.state ]] && echo link || echo file) $(cat "$work/symtarget932")" \
-  "ok   briefing sync: no failing streak|1 file keep"
+  "warn briefing sync: state file is not a regular file: $FLEET_STATE/sync-briefing.state|1 file keep"
 rm -f -- "$work/symtarget932" "$work/gl932.out"; bsync932 1700009300 >/dev/null
+
+# Finding 1: key-shaped filenames caught by gitleaks stdin and 16+ char backstop; ordinary dated names stay readable.
+mkdir -p "$work/brief/reports"
+printf 'dated\n' >"$work/brief/reports/2026-12-21-review.md"
+printf 'RuleID: generic-api-key\nFile: reports/2026-12-21-review.md\n' >"$work/gl932.out"
+bsync932 1700009400 >/dev/null
+check "#932 F1: ordinary dated filename stays readable" \
+  "$(grep '^reason=' "$FLEET_STATE/sync-briefing.state")" "reason=gitleaks: generic-api-key in reports/2026-12-21-review.md"
+rm -f -- "$work/gl932.out"; bsync932 1700009450 >/dev/null
+
+k_p1="FAKE"; k_p2="TOKEN1234567890ABCD"
+fake_key_932="${k_p1}_${k_p2}"
+printf 'k\n' >"$work/brief/queue.md"
+printf 'RuleID: generic-api-key\nFile: reports/curl key=%s.txt\n' "$fake_key_932" >"$work/gl932.out"
+GL_STDIN_RE="$k_p2" bsync932 1700009500 >/dev/null
+check "#932 F1: filename flagged by gitleaks stdin becomes (file name hidden)" \
+  "$(grep '^reason=' "$FLEET_STATE/sync-briefing.state")|$(has "$(cat "$FLEET_STATE/sync-briefing.state")" "$k_p2")" \
+  "reason=gitleaks: generic-api-key in (file name hidden)|no"
+bsync932 1700009520 >/dev/null
+d_hidden=$(bdoc932 1700009550)
+check "#932 F1: backstop masks 16+ char runs even if stdin passes" \
+  "$(grep '^reason=' "$FLEET_STATE/sync-briefing.state")|$(has "$(cat "$FLEET_STATE/sync-briefing.state")" "$k_p2")|$(has "$d_hidden" "$k_p2")" \
+  "reason=gitleaks: generic-api-key in reports/curl key=FAKE_***.txt|no|no"
+rm -f -- "$work/gl932.out"; bsync932 1700009580 >/dev/null
+
+if command -v gitleaks >/dev/null 2>&1; then
+  rk_a="ghp_"; rk_b="aB3cD4eF5gH6iJ7kL8mN9oP0qR1sT2uV3wX4"
+  rk="${rk_a}${rk_b}"
+  rk_file="reports/curl key=${rk}.txt"
+  printf 'token=%s\n' "$rk" >"$work/brief/$rk_file"
+  l0=$(wc -l <"$FLEET_LOG")
+  BS_GL=$(command -v gitleaks) bsync932 1700009600 >/dev/null
+  BS_GL=$(command -v gitleaks) bsync932 1700009620 >/dev/null
+  BS_GL=$(command -v gitleaks) bsync932 1700009640 >/dev/null
+  rk_msg=$(grep '^SUBMIT ' "$work/bsync932.log" | tail -1)
+  rk_st=$(cat "$FLEET_STATE/sync-briefing.state")
+  rk_doc=$(bdoc932 1700009640)
+  rk_log=$(log_since "$l0")
+  check "#932 F1 real gitleaks: key-shaped filename hidden and key absent everywhere" \
+    "$(has "$rk_st" "(file name hidden)") $(has "$rk_st" "$rk_b") $(has "$rk_msg" "$rk_b") $(has "$rk_doc" "$rk_b") $(has "$rk_log" "$rk_b")" \
+    "yes no no no no"
+  rm -f -- "$work/brief/$rk_file"
+  BS_GL=$(command -v gitleaks) bsync932 1700009660 >/dev/null
+  printf 'token=%s\n' "$rk" >"$work/brief/reports/2026-12-21-review.md"
+  BS_GL=$(command -v gitleaks) bsync932 1700009680 >/dev/null
+  check "#932 F1 real gitleaks: ordinary dated filename stays readable and secret stays absent" \
+    "$(grep '^reason=' "$FLEET_STATE/sync-briefing.state")|$(has "$(cat "$FLEET_STATE/sync-briefing.state")" "$rk_b")" \
+    "reason=gitleaks: github-pat in reports/2026-12-21-review.md|no"
+  git -C "$work/brief" checkout -q -- reports/2026-12-21-review.md 2>/dev/null || rm -f -- "$work/brief/reports/2026-12-21-review.md"
+  BS_GL=$(command -v gitleaks) bsync932 1700009700 >/dev/null
+fi
+
+# Finding 4: gitleaks that cannot run reports exit code instead of "gitleaks blocked commit".
+printf 'q932-f4\n' >"$work/brief/queue.md"
+rc_nogl=$(BS_GL="$work/no-such-gitleaks" bsync932 1700009800)
+check "#932 F4: missing gitleaks binary reports no verdict with exit 127" \
+  "$rc_nogl $(grep '^reason=' "$FLEET_STATE/sync-briefing.state")" "1 reason=gitleaks gave no verdict (exit 127)"
+bsync932 1700009850 >/dev/null
+
+# Finding 2: hanging push and hanging pull time out and count as failures.
+printf 'q932-f2a\n' >"$work/brief/queue.md"
+printf '#!/usr/bin/env bash\nsleep 5\n' >"$work/brief-remote.git/hooks/pre-receive"
+chmod +x "$work/brief-remote.git/hooks/pre-receive"
+rc_pt=$(FLEET_PUSH_TIMEOUT=1 bsync932 1700009900)
+rm -f -- "$work/brief-remote.git/hooks/pre-receive"
+check "#932 F2: hanging push times out and counts as failure" \
+  "$rc_pt $(grep '^count=' "$FLEET_STATE/sync-briefing.state") $(grep '^reason=' "$FLEET_STATE/sync-briefing.state")" \
+  "1 count=1 reason=push timed out after 1s"
+bsync932 1700009920 >/dev/null
+
+git -C "$work/brief-phone" pull -q 2>/dev/null
+printf 'phone-f2b\n' >"$work/brief-phone/README.md"
+git -C "$work/brief-phone" -c user.name=t -c user.email=t@t commit -qam phonef2b && git -C "$work/brief-phone" push -q origin HEAD 2>/dev/null
+printf 'q932-f2b\n' >"$work/brief/queue.md"
+mkdir -p "$work/pullhang"
+real_git932=$(command -v git)
+cat >"$work/pullhang/git" <<EOF
+#!/usr/bin/env bash
+if [[ \$1 == pull ]]; then sleep 5; fi
+exec "$real_git932" "\$@"
+EOF
+chmod +x "$work/pullhang/git"
+rc_plt=$(PATH="$work/pullhang:$PATH" FLEET_PULL_TIMEOUT=1 bsync932 1700009940)
+rm -rf -- "$work/pullhang"
+check "#932 F2: hanging pull times out and counts as failure" \
+  "$rc_plt $(grep '^count=' "$FLEET_STATE/sync-briefing.state") $(grep '^reason=' "$FLEET_STATE/sync-briefing.state")" \
+  "1 count=1 reason=pull timed out after 1s"
+bsync932 1700009960 >/dev/null
+
+# Finding 3: sync_ok runs BEFORE mirror, so a failing/killed mirror never leaves the old streak behind.
+printf 'since=1700009900\ncount=2\nalerted=0\nreason=gitleaks: r in queue.md\nend=1\n' >"$FLEET_STATE/sync-briefing.state"
+cat >"$work/bin/rclone-932" <<EOF
+#!/usr/bin/env bash
+[[ \$1 == listremotes ]] && { echo gdrive:; exit 0; }
+if [[ \$1 == sync ]]; then
+  [[ -e $FLEET_STATE/sync-briefing.state ]] && echo exists >"$work/f3.seen" || echo gone >"$work/f3.seen"
+fi
+exit 0
+EOF
+chmod +x "$work/bin/rclone-932"
+printf 'q932-f3\n' >"$work/brief/queue.md"
+FLEET_BRIEFING_DRIVE=gdrive:fleet-briefing FLEET_RCLONE="$work/bin/rclone-932" bsync932 1700009980 >/dev/null
+check "#932 F3: state file is cleared before mirror runs" "$(cat "$work/f3.seen" 2>/dev/null)" "gone"
+rm -f -- "$work/f3.seen" "$work/bin/rclone-932" "$work/brief/.git/fleet-drive-mirror.head"
+
+# Finding 5: unwritable state file/folder logs ERROR naming the file, and doctor warns without hiding FAIL.
+printf 'q932-f5\n' >"$work/brief/queue.md"
+printf 'RuleID: r5\nFile: queue.md\n' >"$work/gl932.out"
+chmod 555 "$FLEET_STATE"
+if ! touch "$FLEET_STATE/.wcheck932" 2>/dev/null; then
+  l0=$(wc -l <"$FLEET_LOG")
+  bsync932 1700009990 >/dev/null
+  err_w=$(log_since "$l0" | jq -r 'select(.level == "ERROR" and (.message | contains("could not write state file"))) | .file' | tail -1)
+  d_ro=$(bdoc932 1700009990)
+  chmod 755 "$FLEET_STATE"
+  printf 'since=1700009000\ncount=2\nalerted=0\nreason=r5\nend=1\n' >"$FLEET_STATE/sync-briefing.state"
+  chmod 555 "$FLEET_STATE"
+  d_ro2=$(bdoc932 1700009990)
+  chmod 755 "$FLEET_STATE"
+  printf 'since=1700009000\ncount=3\nalerted=1\nreason=r5\nend=1\n' >"$FLEET_STATE/sync-briefing.state"
+  chmod 555 "$FLEET_STATE"
+  d_ro3=$(bdoc932 1700009990)
+  chmod 755 "$FLEET_STATE"
+  check "#932 F5: unwritable state folder logs ERROR naming file; doctor warns and preserves FAIL" \
+    "$err_w|$(grep -c '^warn briefing sync: state folder is not writable:' <<<"$d_ro")|$(grep -c '^warn briefing sync:.*; state folder is not writable:' <<<"$d_ro2")|$(grep -c '^FAIL briefing sync:.*; state folder is not writable:' <<<"$d_ro3")" \
+    "$FLEET_STATE/sync-briefing.state|1|1|1"
+else
+  chmod 755 "$FLEET_STATE"; rm -f -- "$FLEET_STATE/.wcheck932"
+fi
+rm -f -- "$FLEET_STATE/sync-briefing.state" "$work/gl932.out"; bsync932 1700009995 >/dev/null
+mkdir "$FLEET_STATE/sync-briefing.state"
+check "#932 F5: directory at state path warns in doctor" \
+  "$(grep -c '^warn briefing sync: state file is not a regular file:' <<<"$(bdoc932 1700009995)")" "1"
+l0=$(wc -l <"$FLEET_LOG")
+bsync932 1700009996 >/dev/null
+err_rm=$(log_since "$l0" | jq -r 'select(.level == "ERROR" and (.message | contains("could not remove state file"))) | .file' | tail -1)
+check "#932 F5: unremovable state path logs ERROR on success" "$err_rm" "$FLEET_STATE/sync-briefing.state"
+rmdir "$FLEET_STATE/sync-briefing.state"
+
+# Nits: git commit failed, unpushed-commits scan (--log-opts), and unwritable lock file.
+printf 'q932-n1\n' >"$work/brief/queue.md"
+printf '#!/usr/bin/env bash\nexit 1\n' >"$work/brief/.git/hooks/pre-commit"
+chmod +x "$work/brief/.git/hooks/pre-commit"
+rc_cm=$(bsync932 1700009997)
+rm -f -- "$work/brief/.git/hooks/pre-commit"
+check "#932 nit: git commit failed counts in state file" \
+  "$rc_cm $(grep '^count=' "$FLEET_STATE/sync-briefing.state") $(grep '^reason=' "$FLEET_STATE/sync-briefing.state")" \
+  "1 count=1 reason=git commit failed"
+bsync932 1700009998 >/dev/null
+
+git -C "$work/brief" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "unpushed-932"
+printf 'RuleID: unpushed-rule\nFile: queue.md\n' >"$work/gl932.out"
+rc_up=$(bsync932 1700009999)
+check "#932 nit: unpushed-commits scan failure counts in state file" \
+  "$rc_up $(grep '^count=' "$FLEET_STATE/sync-briefing.state") $(grep '^reason=' "$FLEET_STATE/sync-briefing.state")" \
+  "1 count=1 reason=gitleaks: unpushed-rule in queue.md"
+rm -f -- "$work/gl932.out"; bsync932 1700010000 >/dev/null
+
+rm -f -- "$work/brief/.git/fleet-sync.lock"
+mkdir "$work/brief/.git/fleet-sync.lock"
+rc_lkbad=$(bsync932 1700010001)
+rmdir "$work/brief/.git/fleet-sync.lock"
+check "#932 nit: unwritable lock file fails and counts instead of reading as held" \
+  "$rc_lkbad $(grep '^count=' "$FLEET_STATE/sync-briefing.state") $(grep '^reason=' "$FLEET_STATE/sync-briefing.state")" \
+  "1 count=1 reason=cannot open sync lock"
+bsync932 1700010002 >/dev/null
 
 # Clock step-back must not give a negative age in doctor or log.
 printf 'since=1700010000\ncount=2\nalerted=0\nreason=gitleaks: r in queue.md\nend=1\n' >"$FLEET_STATE/sync-briefing.state"
@@ -7637,6 +7808,7 @@ bsync932 1700013300 >/dev/null
 
 t kill-window -t "$bp932"
 rm -f -- "$FLEET_STATE/sync-briefing.state" "$FLEET_STATE/orchestrator.pane" "$work/gl932.args" "$work/gl932.out" "$work/bin/gitleaks-932" "$work/bsync932.log" "$work/bsync932.json"
+: >"$FLEET_LOG"
 
 echo "briefing mirror to Drive (#380)"
 mlog="$work/rclone.log"; : >"$mlog"; : >"$mlog.files"; : >"$mlog.other"
