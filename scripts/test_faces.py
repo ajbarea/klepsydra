@@ -178,7 +178,7 @@ class Sim:
         record = (self.state / "orchestrator.session").read_text().strip() if s["on_record"] else ""
         orch = s["heph"] or record == sid
         settles = s["face"] is None and event != "SessionEnd" and (event == "SessionStart" or sid in before)
-        allowed = self.allowed(sid, before, orch, cleared if source == "clear" else None, succeeds) if settles else None
+        allowed = self.allowed(sid, before, orch, cleared, succeeds) if settles else None
         subprocess.run(
             ["bash", str(self.hook)], input=json.dumps(payload), text=True, env=self.env(env), check=True, timeout=60
         )
@@ -264,12 +264,23 @@ class Sim:
             old["ended"] = True
             new = self.new(old["pid"], old["env"], old["heph"])
             old["pid"] = None
-            if old["heph"] and self.rng.random() < 0.3:
-                # A tool's hook of the new session lands before its start.
-                self.sessions[new]["heph"] = False
-                self.fire(new, "PostToolUse")
-                self.sessions[new]["heph"] = True
+            # The new session's prompt and tool hooks can land before its start.
+            for event in ["UserPromptSubmit", "PostToolUse"][: self.rng.choice([0, 0, 1, 2])]:
+                self.fire(new, event, cleared=sid)
             self.fire(new, "SessionStart", source="clear", cleared=sid)
+
+    def do_switch(self):
+        """/resume inside a running session: another conversation in its process."""
+        sid = self.live(self.rng.choice([True, False]))
+        if sid:
+            old = self.sessions[sid]
+            self.fire(sid, "SessionEnd", cleared=sid)
+            old["ended"] = True
+            to = self.pick(lambda s: not s["pid"]) if self.rng.random() < 0.5 else None
+            to = to or self.new(None)
+            self.sessions[to].update(pid=old["pid"], env=old["env"], heph=old["heph"], ended=False)
+            old["pid"] = None
+            self.fire(to, "SessionStart", source="resume", cleared=sid)
 
     def do_resume(self):
         sid = self.pick(lambda s: not s["pid"])
@@ -310,6 +321,8 @@ class Sim:
             self.sessions[sid]["on_record"] = True
             (self.state / "orchestrator.session").write_text(sid + "\n")
             self.fire(sid, "UserPromptSubmit")
+            # Started by hand he keeps the role, through a /clear too; a worker's launch name ends it.
+            self.sessions[sid]["heph"] = "KLEPSYDRA_AGENT" not in self.sessions[sid]["env"]
 
     def do_helper(self):
         """A run started from the orchestrator's shell, his names in its environment."""
@@ -329,7 +342,7 @@ class Sim:
         self.now += self.rng.randrange(DAY, 3 * DAY)
 
     WEIGHTS = {
-        "start": 30, "plain": 4, "event": 14, "end": 14, "crash": 4, "clear": 10, "resume": 5, "handover": 10,
+        "start": 30, "plain": 4, "event": 14, "end": 14, "crash": 4, "clear": 10, "switch": 4, "resume": 5, "handover": 10,
         "promote": 2, "helper": 6, "theme": 3, "hours": 8, "days": 2,
     }  # fmt: skip
 
@@ -386,7 +399,10 @@ MUTANTS = [
     ("a running session idle for a day stops counting", [("(( runs || $3 - last", "(( $3 - last")]),
     ("a repeat ignores who runs", [("* 2 + ${worn[$c]:-0} ))", "* 2 ))")]),
     ("a repeat takes any face", [("if [[ -z $least ]] || (( key < least ))", "if [[ -z $least ]] || (( 1 ))")]),
-    ("a helper in his name is the orchestrator", [("${KLEPSYDRA_SESSION:-$session} == \"$session\" ||", "$session == \"$session\" ||")]),
+    ("a helper in his name is the orchestrator", [("$agent == heph && ${KLEPSYDRA_SESSION:-$session} == \"$session\" ]]", "$agent == heph ]]")]),
+    ("whoever follows him in his process is a worker", [("[[ $cleared_orch == true && $is_nested == 0", "[[ $cleared_orch == never && $is_nested == 0")]),
+    ("an event before the start does not follow him", [("*) [[ $launched == 0 && ", "*) [[ $launched == never && ")]),
+    ("a /resume in his terminal does not follow him", [("$source == clear || ( $agent == heph && $launched == 0 )", "$source == clear")]),
     ("an early event settles the face", [("&& ( $event == SessionStart || -n $old ) ]]; then\n    local clear_pane", "]]; then\n    local clear_pane")]),
     ("the orchestrator takes a face that is worn", [("elif (( ${worn[$other]:-0} < ${worn[$hint]:-0} )); then c=$other", "elif false; then :")]),
     ("the orchestrator takes the face seen last", [("&& ${seen_at[$other]:--1} < ${seen_at[$hint]:--1}", "&& ${seen_at[$other]:--1} > ${seen_at[$hint]:--1}")]),

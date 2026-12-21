@@ -21,10 +21,10 @@ The orchestrator has two faces and hands over several times a day, so rule 3 is 
 ## What keeps the rules true
 
 - **A face waits for the start.** Hooks run async and can land out of order. An event that creates a record but is not `SessionStart` leaves `face` empty, and the next event fills it, so a `/clear` is known before a face is chosen.
-- **Only the launched session is the orchestrator.** `launch.sh` passes the session id it chose. A helper started from the orchestrator's shell inherits his name and voice but not that id, so it is a worker. (On 12-21 a detached agy worker wore Athena this way.)
+- **Only the launched session is the orchestrator.** `launch.sh` passes the session id it chose. A helper started from the orchestrator's shell inherits his name and voice but neither that id nor his Claude process, so it is a worker, and not in his pane. A session that follows him in that process (`/clear`, `/resume`, `/branch`) is the orchestrator, whichever of its events lands first. (On 12-21 a detached agy worker wore Athena this way.)
 - **Clear hides a card and keeps its record.** The wall's Clear writes `<session id>.cleared` beside the record; the crate skips the record until its next event, as before. Deleting it would free a face Today still shows.
-- **A record that exists but cannot be read is left alone.** The event is dropped rather than starting the record, and its face, over.
-- Only the hook's prune deletes a record, once it no longer counts. A session resumed after that is new here and gets a new face.
+- **A record that cannot be opened is left alone.** The event is dropped rather than starting the record, and its face, over. A damaged one is started over with the face its text still names, if any.
+- Only the hook's prune deletes a record, once it no longer counts. A session resumed after that is new here and gets a new face. The prune is hourly, so one resumed in the hour before it can keep a face that has just been given to another.
 
 ## keryx
 
@@ -56,4 +56,4 @@ A repeat shows the same name twice once all 14 are taken; numbering those ("Chro
 
 ## Checks
 
-`scripts/test_faces.py` drives the real hook through random days (starts, ends, `/clear`, crashes, resumes, handovers, promotions, late events, theme switches, gaps longer than a day, themes with few and many faces) and holds rules 1 to 3 against a model of its own after every event. `scripts/test_faces.py --mutate` breaks each rule's code in turn and must see the run fail.
+`scripts/test_faces.py` drives the real hook through random days (starts, ends, `/clear`, `/resume` in place, crashes, resumes, handovers, promotions, late events, theme switches, gaps longer than a day, themes with few and many faces) and holds rules 1 to 3 against a model of its own after every event. `scripts/test_faces.py --mutate` breaks each rule's code in turn and must see the run fail.

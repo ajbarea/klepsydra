@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Fixture-driven tests for the fleet hook. Run: bash hooks/test_fleet.sh
 set -uo pipefail
-# A fleet session runs with its own KERYX_VOICE; no test may inherit it.
-unset KERYX_VOICE
+# A fleet session runs with its own of these; no test may inherit them.
+unset KERYX_VOICE KLEPSYDRA_SESSION KLEPSYDRA_SUCCEEDS
 
 here=$(cd "$(dirname "$0")" && pwd)
 hook="$here/klepsydra-fleet.sh"
@@ -553,7 +553,18 @@ wearing "$H" "" '{"voice": "am_puck", "voice_from": "hold"}'
 fire user-prompt.json ".session_id = \"$H\""
 check "an older worker's record: a face as if it had just started, not its voice's by right" \
   "$(hfield '[(.face | type), has("voice")]')" '["string",false]'
-# A record that is there and does not read is left alone.
+# A crash can leave a record truncated, blank or full of NULs.
+wearing "$H" af_nova
+printf '%s' "$(head -c -2 "$hfile")" >"$hfile.cut"; mv "$hfile.cut" "$hfile"
+fire user-prompt.json ".session_id = \"$H\""
+check "a truncated record is started over with its own face" "$(hfield '[.face, .state]')" '["af_nova","working"]'
+for damage in '\n\n' '\0\0\0\0'; do
+  # shellcheck disable=SC2059 # the format is the damage
+  printf "$damage" >"$hfile"
+  fire user-prompt.json ".session_id = \"$H\""; fire user-prompt.json ".session_id = \"$H\""
+  check "a record of $damage is started over and given a face" "$(hfield '[(.face | type), .state]')" '["string","working"]'
+done
+# A record that is there and cannot be opened is left alone.
 if (( EUID )); then
   wearing "$H" af_nova
   chmod 000 "$hfile"
@@ -2113,6 +2124,26 @@ rm -f "$wfile"
 fire session-start.json ".session_id = \"$W\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$H" KLEPSYDRA_PID=1510 >/dev/null
 fire session-start.json ".session_id = \"$NS\" | .source = \"clear\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$H" KLEPSYDRA_PID=1510 >/dev/null
 check "#884: and so is what its own /clear starts" "$(jq -c .orchestrator "$nsfile")" "false"
+rm -f "$wfile" "$nsfile"
+fire session-start.json ".session_id = \"$NS\" | .source = \"clear\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$H" KLEPSYDRA_PID=1510 >/dev/null
+check "#884: a helper whose first record is missing is no orchestrator after a /clear either" "$(jq -c .orchestrator "$nsfile")" "false"
+rm -f "$nsfile"
+fire session-start.json ".session_id = \"$W\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$H" KLEPSYDRA_PID=1510 "TMUX=$work/sock/klepsydra,1,0" TMUX_PANE=%3 >/dev/null
+check "#884: a detached helper is not in the pane it inherits, and leaves its colour alone" "$(jq -c .tmux "$wfile")" "null"
+rm -f "$wfile"
+# He keeps the role in his own process, however a session starts there and
+# whichever of its events lands first.
+for how in clear fork resume early; do
+  fire session-start.json ".session_id = \"$W\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$W" KLEPSYDRA_PID=1510 >/dev/null
+  if [[ $how == early ]]; then
+    fire user-prompt.json ".session_id = \"$NS\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$W" KLEPSYDRA_PID=1510 >/dev/null
+    fire post-tool-bash.json ".session_id = \"$NS\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$W" KLEPSYDRA_PID=1510 >/dev/null
+  else
+    fire session-start.json ".session_id = \"$NS\" | .source = \"$how\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$W" KLEPSYDRA_PID=1510 >/dev/null
+  fi
+  check "#884: he stays the orchestrator, face and all: $how" "$(jq -c '[.orchestrator, .face]' "$nsfile")" "[true,$(jq -c .face "$wfile")]"
+  rm -f "$wfile" "$nsfile"
+done
 rm -f "$wfile" "$nsfile"
 fire session-start.json ".session_id = \"$W\"" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION="$W" >/dev/null
 check "#884: the session launch.sh started is the orchestrator" "$(jq -c .orchestrator "$wfile")" "true"

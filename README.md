@@ -692,7 +692,7 @@ title.
 
 **Clear** on an ended or silent card takes it off the wall now. Its record
 stays, so its face is still counted as shown today, and a session that is still
-running brings its card back at its next event.
+running brings its card back at its next event, an ended one when it is resumed.
 
 With no session running, Hesychia, Keeper of Quiet, holds the wall in place of
 the cards: "All quiet.", a line on what will appear, and one large **Ignite

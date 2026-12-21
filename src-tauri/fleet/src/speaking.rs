@@ -115,8 +115,8 @@ pub fn parse(text: &str) -> Parsed {
 }
 
 /// The card `s` belongs to: the one whose Claude process is keryx's (pid and
-/// start time both), else the one with keryx's session id, else the one live
-/// card wearing its voice's face. A face two live cards wear names neither.
+/// start time both), else the one with keryx's session id. Never by voice: a
+/// session with no card can speak in a face another card wears.
 pub fn owner<'a>(s: &Signal, sessions: &'a [View]) -> Option<&'a View> {
     // One process can hold an ended session and the one `/clear` started after
     // it: keryx's session id, then a live card, settles which.
@@ -136,15 +136,7 @@ pub fn owner<'a>(s: &Signal, sessions: &'a [View]) -> Option<&'a View> {
         let id = s.session_id.as_deref().filter(|id| !id.is_empty())?;
         sessions.iter().find(|v| v.session_id == id)
     };
-    let by_voice = || {
-        let voice = s.voice.as_deref().filter(|v| !v.is_empty())?;
-        let mut wearing = sessions
-            .iter()
-            .filter(|v| v.status != Status::Ended && v.face.as_deref() == Some(voice));
-        let one = wearing.next()?;
-        wearing.next().is_none().then_some(one)
-    };
-    by_process.or_else(by_id).or_else(by_voice)
+    by_process.or_else(by_id)
 }
 
 /// What the wall shows as speaking at `now` (seconds, this machine's clock),
@@ -248,7 +240,7 @@ mod tests {
 
     fn fleet() -> Vec<View> {
         vec![
-            card("by-voice", Some("af_heart"), None),
+            card("same-voice", Some("af_heart"), None),
             card("by-id", None, None),
             card(
                 "3f1c0a52-7b1e-4c0e-9a55-2f6f0d1d7a10",
@@ -278,7 +270,7 @@ mod tests {
     }
 
     #[test]
-    fn the_claude_process_wins_over_session_id_and_voice() {
+    fn the_claude_process_wins_over_session_id() {
         assert_eq!(who(&example(), &fleet()).as_deref(), Some("by-process"));
     }
 
@@ -335,36 +327,13 @@ mod tests {
     }
 
     #[test]
-    fn with_neither_the_voice_decides() {
-        let text = with(|v| {
-            let o = v.as_object_mut().unwrap();
-            o.remove("claude_pid");
-            o.remove("claude_start");
-            o.remove("session_id");
-        });
-        assert_eq!(who(&text, &fleet()).as_deref(), Some("by-voice"));
+    fn a_voice_alone_names_nobody() {
+        // The card wearing that face need not be the session that spoke.
         let text = with(|v| {
             v["claude_pid"] = 7.into();
             v["session_id"] = "nobody".into();
         });
-        assert_eq!(
-            who(&text, &fleet()).as_deref(),
-            Some("by-voice"),
-            "unmatched ids fall through"
-        );
-    }
-
-    #[test]
-    fn a_voice_two_live_cards_wear_names_neither() {
-        let text = with(|v| {
-            v["claude_pid"] = 7.into();
-            v["session_id"] = "".into();
-        });
-        let mut sessions = fleet();
-        sessions.push(card("twin", Some("af_heart"), None));
-        assert_eq!(who(&text, &sessions), None);
-        sessions[4].status = Status::Ended;
-        assert_eq!(who(&text, &sessions).as_deref(), Some("by-voice"));
+        assert_eq!(who(&text, &fleet()), None);
     }
 
     #[test]

@@ -902,7 +902,8 @@ def assistant_text($line):
   elif $was.state == "ended" and $event != "SessionStart" then empty
   else
   ($was // {v: 1, session_id: $ev.session_id, name: null, started_at: $now,
-            launch_dir: ($ev.cwd | text), claude: null, tmux: null, host: null, face: null,
+            launch_dir: ($ev.cwd | text), claude: null, tmux: null, host: null,
+            face: [$old | scan("\"face\":\"([a-z0-9_]{1,64})\"")[0]][0],
             state: (if $event | IN("PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop") then "working" else "new" end),
             reason: null, needs: null, state_at: $now,
             where: null, touched: [], prompt: null, reply: null, said: null, error: null,
@@ -1549,8 +1550,9 @@ main() {
   # Who the session is in the fleet: the agent name launch.sh starts it
   # with, and whether it is the orchestrator. Started as "heph" (a move, a
   # recovery; launch.sh starts a face's name as heph) it is, when it is the
-  # session launch.sh started (KLEPSYDRA_SESSION) or a /clear of him: a helper
-  # started from his shell inherits the name, not that id. So is the session on
+  # session launch.sh started (KLEPSYDRA_SESSION) or, below, follows him in his
+  # own process: a helper started from his shell inherits the name, not the id
+  # or the process. So is the session on
   # record in orchestrator.session whatever its name; started as any other agent
   # (a headless job named athena too) it is not. Otherwise a /clear in the
   # orchestrator's pane; a tmux restart reuses pane ids, so the pane alone says
@@ -1562,7 +1564,7 @@ main() {
   { read -r orch_pane <"$orch_state/orchestrator.pane"; } 2>/dev/null
   if (( is_nested )); then
     orchestrator=false
-  elif [[ $agent == heph && ( ${KLEPSYDRA_SESSION:-$session} == "$session" || ( $event == SessionStart && $source == clear ) ) ]]; then
+  elif [[ $agent == heph && ${KLEPSYDRA_SESSION:-$session} == "$session" ]]; then
     orchestrator=true launched=1
   elif [[ -n $orch_sid && $orch_sid == "$session" ]]; then
     # On record as the orchestrator: that wins over a worker's launch name.
@@ -1611,16 +1613,26 @@ main() {
   { exec {lock}>>"$LOCK"; } 2>/dev/null || { lock_trace "cannot open $LOCK"; return 0; }
   flock -w 5 "$lock" || return 0
 
-  [[ $event == SessionStart && $source == clear ]] && IFS=$'\x1f' read -r cleared cleared_face cleared_sid cleared_orch < <(cleared_link "$fleet" "$found_pid" "$found_start" "$session")
-  # A helper's own /clear: the session it cleared was no orchestrator.
-  [[ $cleared_orch == false && ${KLEPSYDRA_SESSION:-$session} != "$session" ]] && orchestrator=false
   file=$fleet/$session.json
   old=""
   if [[ -f $file ]]; then
-    { old=$(<"$file"); } 2>/dev/null
-    # A record that is there but did not read is left alone: starting it over
-    # would lose its face.
-    [[ -n $old || ! -s $file ]] || return 0
+    # A record that cannot be opened is left alone: starting it over would lose
+    # its face. A damaged one is started over with the face its text still names.
+    { old=$(<"$file"); } 2>/dev/null || return 0
+  fi
+  # The session this one follows in its process: at a /clear, and to know the
+  # orchestrator by at any start of another session under his name (/resume) or
+  # an event that lands before its start. He is whoever follows him there.
+  local follows=0
+  case $event in
+    SessionStart) [[ $source == clear || ( $agent == heph && $launched == 0 ) ]] && follows=1 ;;
+    SessionEnd) ;;
+    *) [[ $launched == 0 && $old != *'"face":"'* ]] && follows=1 ;;
+  esac
+  if (( follows )); then
+    IFS=$'\x1f' read -r cleared cleared_face cleared_sid cleared_orch < <(cleared_link "$fleet" "$found_pid" "$found_start" "$session")
+    [[ $cleared_orch == true && $is_nested == 0 && ( $agent == heph || ( -z $agent && $source != resume ) ) ]] && orchestrator=true
+    [[ $event == SessionStart && $source == clear ]] || cleared="" cleared_sid=""
   fi
   # The orchestrator by a /clear stays it on later events: launched as heph, or
   # in his pane before orchestrator.session names the new session.
@@ -1628,6 +1640,8 @@ main() {
     if [[ $agent == heph ]]; then orchestrator=true
     elif [[ -z $agent && -n $orch_sid && ( $orch_pane == "$tmux_pane" || $orch_sid == "$session" ) ]]; then orchestrator=true; fi
   fi
+  # A helper detached from his shell inherits his pane too; it is not in it.
+  [[ $agent == heph && $orchestrator == false ]] && tmux_socket="" tmux_pane=""
   # The session's face, under the lock, so two starting together never take one.
   # Hooks land out of order: an event that creates the record without being its
   # start leaves the face to the next event, so a /clear is known by then.

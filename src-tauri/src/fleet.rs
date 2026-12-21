@@ -347,8 +347,8 @@ fn follow_list(app: &AppHandle, list: queue::List) {
     });
 }
 
-/// Take an ended or silent session's card off the wall. A session still
-/// running brings it back at its next hook event.
+/// Take an ended or silent session's card off the wall. Its session
+/// brings it back at its next hook event, or at a resume once it has ended.
 #[tauri::command]
 pub fn clear_session(app: AppHandle, id: String) -> Result<(), String> {
     use klepsydra_fleet::clear::{check_clearable, hide_session};

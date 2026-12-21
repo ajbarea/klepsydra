@@ -589,7 +589,7 @@ def main() -> int:
                 # Characters: the phone wears the theme saved in prefs.json
                 # and follows a switch live; names and faces change, accents never.
                 klepsydra = pathlib.Path(tmp) / "klepsydra"
-                worn = {s["session_id"]: s.get("face") for s in json.loads(snapshot.read_text())["sessions"]}
+                face_of = {s["session_id"]: s.get("face") for s in json.loads(snapshot.read_text())["sessions"]}
                 looks = {}
                 # An open portrait follows the switch too.
                 page.locator('.card[data-key="demo-1-am_michael"] .look').tap()
@@ -602,10 +602,10 @@ def main() -> int:
                     worn = wait_until(page, f"[...document.querySelectorAll('#wall .card .face')].some((f) => (f.getAttribute('src') || '').startsWith('fleet/faces/{want}/'))", 10)
                     got = page.evaluate(LOOKS)
                     cast = THEMES[want]["characters"]
-                    cast_cards = [c for c in got["cards"] if worn.get(c["key"]) in cast]
-                    names = all(c["name"] == cast[worn[c["key"]]]["name"] for c in cast_cards)
-                    faces = all(c["face"] == f"fleet/faces/{want}/{cast[worn[c['key']]]['face']}-192.webp" for c in cast_cards)
-                    faces = faces and all(c["accent"] == cast[worn[c["key"]]]["accent"] for c in cast_cards)
+                    cast_cards = [c for c in got["cards"] if face_of.get(c["key"]) in cast]
+                    names = all(c["name"] == cast[face_of[c["key"]]]["name"] for c in cast_cards)
+                    faces = all(c["face"] == f"fleet/faces/{want}/{cast[face_of[c['key']]]['face']}-192.webp" for c in cast_cards)
+                    faces = faces and all(c["accent"] == cast[face_of[c["key"]]]["accent"] for c in cast_cards)
                     run.check(worn and cast_cards and names and faces, f"the phone wears {theme!r} as {want}: each cast card's name, face and accent", got["cards"][:3])
                     run.check(got["keeper"] == f"fleet/faces/{want}/{cast['af_nicole']['face']}-full.webp", f"{want}: the keeper is the theme's", got["keeper"])
                     looks[theme] = got
@@ -618,10 +618,10 @@ def main() -> int:
                               f"{want}: the open portrait shows the theme's {michael['name']}", shown)
                 page.keyboard.press("Escape")
                 wait_until(page, "!document.getElementById('portrait').open", 5)
-                # A card no theme casts wears one of each theme's characters, never a medallion.
-                plain = {t: [c["face"] for c in v["cards"] if worn.get(c["key"]) not in THEMES["kourai"]["characters"]] for t, v in looks.items()}
-                run.check(all(f.startswith(f"fleet/faces/{THEMES.get(t, THEMES['kourai'])['faces']}/") for t, fs in plain.items() for f in fs) and all(plain.values()),
-                          "a card no theme casts wears a character of the theme, not a medallion", plain)
+                # A session with no face wears the medallion in every theme.
+                plain = {t: [c["face"] for c in v["cards"] if not face_of.get(c["key"])] for t, v in looks.items()}
+                run.check(all(plain.values()) and all(f.startswith("data:image/svg+xml") for fs in plain.values() for f in fs),
+                          "a card with no face wears the medallion in every theme", plain)
                 keys = {t: [c["key"] for c in v["cards"]] for t, v in looks.items()}
                 run.check(len({json.dumps(k) for k in keys.values()}) == 1 and len(keys["kourai"]) == 16, "nor which cards show, or their order", keys)
                 # A phone opened with a theme saved paints its first card in that theme, no other first.
@@ -638,7 +638,7 @@ def main() -> int:
                 fresh.goto(f"http://{addr}/")
                 wait_until(fresh, "document.querySelectorAll('#wall > .card').length === 16", 15)
                 first = fresh.evaluate("window.__first")
-                ch = THEMES["dicebear"]["characters"].get(worn.get(first["key"])) if first else None
+                ch = THEMES["dicebear"]["characters"].get(face_of.get(first["key"])) if first else None
                 run.check(bool(ch) and first["name"] == ch["name"] and first["face"].startswith("fleet/faces/dicebear/"), "a phone opened in DiceBear paints its first card in DiceBear", first)
                 fresh.close()
                 # A theme file that never answers: the phone paints within THEME_WAIT_MS in
