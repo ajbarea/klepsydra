@@ -6,7 +6,9 @@
 //! writes `<UTC date>.jsonl`: each heavy-lock run, a queued line when it had to
 //! wait, and a left line when a queued run gave up. `fleet/ci_watch.py`
 //! writes `ci-<UTC date>.jsonl`: each red run it routes and each PR opened or
-//! merged, by repo and branch (from GitHub's own record). Files are read from
+//! merged, by repo and branch (from GitHub's own record). `fleet/headless.sh`
+//! writes there too: each headless job's start, its known spend between runs
+//! and its end (the API config folders run no hooks, so no state lines). Files are read from
 //! where the last step stopped, so a step reads only the lines written since;
 //! a file that shrank is read again from its start.
 
@@ -32,6 +34,10 @@ const REBUILD_S: i64 = 600;
 const MAX_SESSIONS: usize = 400;
 const MAX_PER_SESSION: usize = 4000;
 const MAX_RUNS: usize = 4000;
+/// A headless job's wall-clock limit when its start line names none (headless.sh's default).
+const JOB_LIMIT_S: i64 = 6 * 3600;
+/// Past its limit by this much with no end line, a job died without its record.
+const JOB_GRACE_S: i64 = 600;
 
 const STATES: [&str; 6] = ["new", "working", "needs_you", "done", "error", "ended"];
 /// A session's own ships, read from git's reflog by the hook.
@@ -91,6 +97,33 @@ enum Rec {
         branch: String,
         pr: Option<u64>,
     },
+    /// A headless job's line (headless.sh), keyed by its name, used once.
+    Job {
+        t: i64,
+        name: String,
+        sid: String,
+        ev: JobEv,
+    },
+}
+
+/// What a headless job's line says.
+#[derive(Clone, Debug, PartialEq)]
+enum JobEv {
+    Start {
+        repo: Option<String>,
+        branch: Option<String>,
+        model: Option<String>,
+        limit: i64,
+    },
+    /// The session's whole spend so far, in micro-dollars.
+    Spend(u64),
+    End {
+        start: i64,
+        result: String,
+        micros: Option<u64>,
+        /// The cost is a floor: a resume ended with no result (headless.sh's cost_partial).
+        partial: bool,
+    },
 }
 
 impl Rec {
@@ -103,7 +136,8 @@ impl Rec {
             | Rec::Ran { t, .. }
             | Rec::Left { t, .. }
             | Rec::Who { t, .. }
-            | Rec::BranchShip { t, .. } => *t,
+            | Rec::BranchShip { t, .. }
+            | Rec::Job { t, .. } => *t,
         }
     }
 }
@@ -208,8 +242,226 @@ fn parse(line: &[u8]) -> Option<Rec> {
                 _ => None,
             }
         }
+        "headless" => {
+            let name = v["name"].as_str().filter(|n| word(n, 64, "._-"))?;
+            let opt = |k: &str, max: usize, extra: &str| {
+                v[k].as_str()
+                    .filter(|x| word(x, max, extra))
+                    .map(String::from)
+            };
+            let ev = match v["e"].as_str()? {
+                "start" => JobEv::Start {
+                    repo: opt("repo", 100, "._-"),
+                    branch: opt("branch", 200, "._-/+"),
+                    model: opt("model", 64, "._-"),
+                    limit: v["limit"]
+                        .as_i64()
+                        .filter(|l| *l > 0 && *l < 10_000_000)
+                        .unwrap_or(JOB_LIMIT_S),
+                },
+                "spend" => JobEv::Spend(micros(&v["usd"])?),
+                "end" => JobEv::End {
+                    start: v["start"].as_i64().filter(|s| *s > 0 && *s <= t)?,
+                    result: v["result"]
+                        .as_str()
+                        .filter(|r| word(r, 40, "-_ "))
+                        .unwrap_or("unknown")
+                        .into(),
+                    micros: micros(&v["usd"]),
+                    partial: v["partial"].as_bool().unwrap_or(false),
+                },
+                _ => return None,
+            };
+            Some(Rec::Job {
+                t,
+                name: name.into(),
+                sid: if sid_ok { sid.into() } else { String::new() },
+                ev,
+            })
+        }
         _ => None,
     }
+}
+
+/// Dollars as whole micro-dollars: a finite amount from 0 up to a million.
+fn micros(v: &Value) -> Option<u64> {
+    let usd = v
+        .as_f64()
+        .filter(|u| u.is_finite() && (0.0..1e6).contains(u))?;
+    // In range, so the cast neither wraps nor saturates.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Some((usd * 1e6).round() as u64)
+}
+
+/// One headless job as the view builds it.
+struct Job<'a> {
+    sid: &'a str,
+    start: i64,
+    started: bool,
+    end: Option<i64>,
+    result: Option<&'a str>,
+    micros: Option<u64>,
+    repo: Option<&'a str>,
+    branch: Option<&'a str>,
+    model: Option<&'a str>,
+    limit: i64,
+    partial: bool,
+}
+
+impl Job<'_> {
+    /// A job first seen at `t`, with nothing known of it yet.
+    fn at(t: i64) -> Self {
+        Job {
+            sid: "",
+            start: t,
+            started: false,
+            end: None,
+            result: None,
+            micros: None,
+            repo: None,
+            branch: None,
+            model: None,
+            limit: JOB_LIMIT_S,
+            partial: false,
+        }
+    }
+}
+
+/// Each headless job the window reaches, oldest start first: `running`, `ended`
+/// (with its result), or `unknown` once it is past its limit with no end line
+/// (its runner died without its record), shown up to that limit.
+fn jobs_view<'a>(
+    jobs: impl Iterator<Item = (&'a str, Job<'a>)>,
+    start: i64,
+    now: i64,
+) -> Vec<Value> {
+    let mut out: Vec<(i64, Value)> = Vec::new();
+    for (name, j) in jobs {
+        let lost = j.end.is_none() && now > j.start + j.limit + JOB_GRACE_S;
+        // A job with no end yet (running, or lost past its limit) has only a floor.
+        let (micros, partial) = match j.end {
+            Some(_) => (j.micros, j.partial),
+            None => end_cost(j.micros, None, false),
+        };
+        let (end, state) = match j.end {
+            Some(e) => (Some(e), "ended"),
+            None if lost => (Some((j.start + j.limit).min(now)), "unknown"),
+            None => (None, "running"),
+        };
+        if end.is_some_and(|e| e < start) || j.start > now {
+            continue;
+        }
+        out.push((
+            j.start,
+            json!({
+                "name": name,
+                "sid": j.sid,
+                "start": j.start.max(start),
+                "end": end,
+                "state": state,
+                "result": j.result,
+                "usd_micros": micros,
+                "usd_partial": partial,
+                "repo": j.repo,
+                "branch": j.branch,
+                "model": j.model,
+            }),
+        ));
+    }
+    out.sort_by_key(|(s, _)| *s);
+    let skip = out.len().saturating_sub(MAX_RUNS);
+    out.into_iter().skip(skip).map(|(_, v)| v).collect()
+}
+
+/// A job's cost at its end, and whether it is only a floor: exact only when
+/// the end line gives a cost, does not call it partial, and it is at least
+/// what every spend line before it said (`spent`, their most). Otherwise the
+/// most known stands as a floor (`$x+`), which the telemetry ledger may raise.
+fn end_cost(spent: Option<u64>, end: Option<u64>, partial: bool) -> (Option<u64>, bool) {
+    match (spent, end) {
+        (Some(s), Some(e)) => (Some(s.max(e)), partial || s > e),
+        (None, Some(e)) => (Some(e), partial),
+        (s, None) => (s, true),
+    }
+}
+
+/// Whether the telemetry ledger may raise a job's spend: whenever it is not
+/// exact (unknown, or only a floor: running, lost, or an end that said less),
+/// whatever its state, so the figure the wall showed never drops.
+fn ledger_may_raise(j: &Value) -> bool {
+    j["usd_micros"].is_null() || j["usd_partial"] == true
+}
+
+/// The session ids and starts of the view's jobs whose spend the telemetry
+/// ledger may raise (`ledger_may_raise`).
+pub fn spend_sessions(view: &Value) -> Vec<(String, i64)> {
+    view["headless"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|j| ledger_may_raise(j))
+        .filter_map(|j| {
+            let sid = j["sid"].as_str().filter(|s| !s.is_empty())?;
+            Some((sid.to_string(), j["start"].as_i64()?))
+        })
+        .collect()
+}
+
+/// The live spend of each job the ledger may raise (`sids`, from `spend_sessions`): what
+/// `read` gives for its session and start, or the most `seen` held for it
+/// before, whichever is more, so a reading the ledger can no longer give (a
+/// job that crossed midnight) never lowers what the wall showed.
+pub fn live_spend(
+    sids: Vec<(String, i64)>,
+    seen: &[(String, Option<u64>)],
+    read: impl Fn(&str, i64) -> Option<u64>,
+) -> Vec<(String, Option<u64>)> {
+    sids.into_iter()
+        .map(|(sid, at)| {
+            let before = seen.iter().find(|(s, _)| *s == sid).and_then(|(_, m)| *m);
+            let now = read(&sid, at);
+            let m = match (now, before) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            };
+            (sid, m)
+        })
+        .collect()
+}
+
+/// The live spend of the view's jobs the ledger may raise (`spend_sessions`),
+/// from a ledger whose day `covers` a start and gives a session's `cost`:
+/// a job that started on an earlier day has part of its cost in another
+/// file, so only the most seen before stands for it (`live_spend`).
+pub fn ledger_spend(
+    view: &Value,
+    seen: &[(String, Option<u64>)],
+    covers: impl Fn(i64) -> bool,
+    cost: impl Fn(&str) -> Option<u64>,
+) -> Vec<(String, Option<u64>)> {
+    live_spend(spend_sessions(view), seen, |s, at| {
+        covers(at).then(|| cost(s)).flatten()
+    })
+}
+
+/// `v` with the spend of each job the ledger may raise (`ledger_may_raise`) raised to what `spent` reads
+/// for its session (the app's telemetry ledger, which a job's export reaches
+/// every minute), when that is more than its last known spend.
+pub fn with_live_spend(mut v: Value, spent: impl Fn(&str) -> Option<u64>) -> Value {
+    if let Some(jobs) = v.get_mut("headless").and_then(Value::as_array_mut) {
+        for j in jobs {
+            if !ledger_may_raise(j) {
+                continue;
+            }
+            let Some(live) = j["sid"].as_str().filter(|s| !s.is_empty()).and_then(&spent) else {
+                continue;
+            };
+            if j["usd_micros"].as_u64().is_none_or(|known| live > known) {
+                j["usd_micros"] = live.into();
+            }
+        }
+    }
+    v
 }
 
 /// Whether one optional field of a who line reads as its kind: a name of
@@ -378,6 +630,10 @@ impl Follower {
         // A PR opens and merges once; a red run may recur on one PR.
         let mut moved: HashSet<(&str, &str, u64)> = HashSet::new();
         let mut whos: HashMap<&str, &Map<String, Value>> = HashMap::new();
+        // Each job in the order its first line came, and the open (not yet
+        // ended) job of each name.
+        let mut jobs: Vec<(&str, Job)> = Vec::new();
+        let mut open: HashMap<&str, usize> = HashMap::new();
         for r in &all {
             match r {
                 Rec::State { t, sid, s } => {
@@ -437,6 +693,53 @@ impl Follower {
                         }
                     }
                     branch_ships.push(json!([t, e, repo, branch, pr]));
+                }
+                Rec::Job { t, name, sid, ev } => {
+                    // Every start opens a job of its own; a spend or an end
+                    // goes to the name's open job (a name is used again once
+                    // its folder is removed, whether its job ended or died),
+                    // else opens one whose start line was not read.
+                    let open_one =
+                        matches!(ev, JobEv::Start { .. }) || !open.contains_key(name.as_str());
+                    if open_one {
+                        open.insert(name.as_str(), jobs.len());
+                        jobs.push((name.as_str(), Job::at(*t)));
+                    }
+                    let j = &mut jobs[open[name.as_str()]].1;
+                    if !sid.is_empty() {
+                        j.sid = sid;
+                    }
+                    match ev {
+                        JobEv::Start {
+                            repo,
+                            branch,
+                            model,
+                            limit,
+                        } => {
+                            j.start = *t;
+                            j.started = true;
+                            j.repo = repo.as_deref();
+                            j.branch = branch.as_deref();
+                            j.model = model.as_deref();
+                            j.limit = *limit;
+                        }
+                        // The session's spend only grows.
+                        JobEv::Spend(m) => j.micros = Some(j.micros.map_or(*m, |k| k.max(*m))),
+                        JobEv::End {
+                            start: s,
+                            result,
+                            micros: m,
+                            partial,
+                        } => {
+                            if !j.started {
+                                j.start = *s;
+                            }
+                            j.end = Some(*t);
+                            j.result = Some(result);
+                            (j.micros, j.partial) = end_cost(j.micros, *m, *partial);
+                            open.remove(name.as_str());
+                        }
+                    }
                 }
                 Rec::Ran {
                     t,
@@ -509,6 +812,7 @@ impl Follower {
             "sessions": out,
             "lock": { "runs": runs, "queued": queued },
             "branch_ships": branch_ships,
+            "headless": jobs_view(jobs.into_iter(), start, now),
         })
     }
 }
@@ -521,6 +825,7 @@ mod tests {
 
     const A: &str = "11111111-2222-4333-8444-555555555555";
     const B: &str = "22222222-3333-4444-8555-666666666666";
+    const C: &str = "33333333-4444-4555-8666-777777777777";
     // 2026-12-01 14:25 America/New_York, 19:25 UTC.
     const NOW: i64 = 1_796_153_100;
 
@@ -852,5 +1157,510 @@ mod tests {
         fs::write(&hook, text).unwrap();
         let v = Follower::default().step(d.path(), NOW).unwrap();
         assert_eq!(v["sessions"][A]["states"], json!([[NOW - 5, "working"]]));
+    }
+
+    /// headless.sh's lines (#784), for job `name` of session `sid`.
+    fn job(t: i64, name: &str, sid: &str, rest: &str) -> String {
+        format!("{{\"v\":1,\"t\":{t},\"k\":\"headless\",\"name\":\"{name}\",\"sid\":\"{sid}\",{rest}}}\n")
+    }
+
+    // The 12-20 jobs, from the real ledger (headless/ledger.jsonl) and job.json.
+    const R895: &str = "c32b0987-9808-4cc2-a46d-7b0e65e0b8ad";
+    const F895: &str = "5b94ba81-7740-451b-b580-ffb32c58b4ea";
+    const R895_START: i64 = 1_797_768_085; // 2026-12-20T12:01:25Z
+    const R895_END: i64 = 1_797_773_342; // 13:29:02Z
+    const F895_START: i64 = 1_797_775_357; // 14:02:37Z
+    const F895_END: i64 = 1_797_777_880; // 14:44:40Z
+    const AT_1028: i64 = 1_797_780_480; // 15:28Z, 10:28 in New York: the issue's screenshot
+
+    fn day_1220() -> (tempdir::Dir, std::path::PathBuf) {
+        let (d, h) = folder();
+        let f = h.join("2026-12-20.jsonl");
+        let start = |t, n, sid| {
+            job(t, n, sid, "\"e\":\"start\",\"repo\":\"klepsydra\",\"branch\":\"headless-x\",\"model\":\"claude-opus-5-5\",\"budget\":10,\"limit\":21600")
+        };
+        append(&f, &start(R895_START, "review-agy-895", R895));
+        append(&f, &job(R895_END, "review-agy-895", R895, &format!("\"e\":\"end\",\"start\":{R895_START},\"result\":\"success\",\"exit\":0,\"usd\":6.2884032")));
+        append(&f, &start(F895_START, "finish-895", F895));
+        append(&f, &job(F895_END, "finish-895", F895, &format!("\"e\":\"end\",\"start\":{F895_START},\"result\":\"success\",\"exit\":0,\"usd\":3.1996984000000013")));
+        (d, h)
+    }
+
+    #[test]
+    fn the_12_20_api_jobs_are_in_the_day_with_their_spend() {
+        let (d, _h) = day_1220();
+        let v = Follower::default().step(d.path(), AT_1028).unwrap();
+        assert_eq!(
+            v["headless"],
+            json!([
+                {"name": "review-agy-895", "sid": R895, "start": R895_START, "end": R895_END, "state": "ended", "result": "success",
+                 "usd_micros": 6_288_403, "usd_partial": false, "repo": "klepsydra", "branch": "headless-x", "model": "claude-opus-5-5"},
+                {"name": "finish-895", "sid": F895, "start": F895_START, "end": F895_END, "state": "ended", "result": "success",
+                 "usd_micros": 3_199_698, "usd_partial": false, "repo": "klepsydra", "branch": "headless-x", "model": "claude-opus-5-5"},
+            ])
+        );
+        // A day of no jobs reads as an empty list, never as a missing one.
+        let (d2, _h2) = folder();
+        assert_eq!(
+            Follower::default().step(d2.path(), NOW).unwrap()["headless"],
+            json!([])
+        );
+    }
+
+    #[test]
+    fn a_running_job_has_no_end_and_takes_its_live_spend() {
+        let (d, h) = folder();
+        let f = h.join("2026-12-01.jsonl");
+        append(
+            &f,
+            &job(NOW - 900, "live-1", A, "\"e\":\"start\",\"limit\":3600"),
+        );
+        append(
+            &f,
+            &job(NOW - 300, "live-1", A, "\"e\":\"spend\",\"usd\":0.5"),
+        );
+        // A spend line never lowers what is known.
+        append(
+            &f,
+            &job(NOW - 200, "live-1", A, "\"e\":\"spend\",\"usd\":0.25"),
+        );
+        append(&f, &job(NOW - 800, "done-1", B, "\"e\":\"start\""));
+        // An end line with no session keeps the one its start named.
+        append(
+            &f,
+            &job(
+                NOW - 100,
+                "done-1",
+                "",
+                &format!(
+                    "\"e\":\"end\",\"start\":{},\"result\":\"stalled\",\"usd\":2",
+                    NOW - 800
+                ),
+            ),
+        );
+        let v = Follower::default().step(d.path(), NOW).unwrap();
+        let jobs = v["headless"].as_array().unwrap();
+        assert_eq!(
+            (jobs[0]["name"].as_str(), jobs[0]["state"].as_str()),
+            (Some("live-1"), Some("running"))
+        );
+        assert_eq!(jobs[0]["end"], Value::Null);
+        assert_eq!(jobs[0]["usd_micros"], 500_000);
+        assert_eq!(
+            (
+                jobs[1]["state"].as_str(),
+                jobs[1]["result"].as_str(),
+                jobs[1]["sid"].as_str()
+            ),
+            (Some("ended"), Some("stalled"), Some(B))
+        );
+        // The ledger's spend raises a running job's, never an ended one's, and never lowers.
+        assert_eq!(spend_sessions(&v), vec![(A.to_string(), NOW - 900)]);
+        let live = with_live_spend(v.clone(), |sid| {
+            Some(if sid == A { 1_234_567 } else { 9_000_000 })
+        });
+        assert_eq!(live["headless"][0]["usd_micros"], 1_234_567);
+        assert_eq!(live["headless"][1]["usd_micros"], 2_000_000);
+        // Read past midnight (the ledger no longer covers the start), the most seen stays.
+        let seen = live_spend(spend_sessions(&v), &[], |_, _| Some(4_000_000));
+        assert_eq!(seen, vec![(A.to_string(), Some(4_000_000))]);
+        assert_eq!(live_spend(spend_sessions(&v), &seen, |_, _| None), seen);
+        assert_eq!(
+            live_spend(spend_sessions(&v), &seen, |_, _| Some(300_000)),
+            seen
+        );
+        assert_eq!(
+            live_spend(spend_sessions(&v), &seen, |_, _| Some(5_000_000)),
+            vec![(A.to_string(), Some(5_000_000))]
+        );
+        // A job no longer running drops out of what is kept.
+        assert_eq!(live_spend(Vec::new(), &seen, |_, _| Some(1)), Vec::new());
+        let lower = with_live_spend(v.clone(), |_| Some(100));
+        assert_eq!(lower["headless"][0]["usd_micros"], 500_000);
+        assert_eq!(with_live_spend(v.clone(), |_| None), v);
+    }
+
+    #[test]
+    fn a_job_past_its_limit_with_no_end_reads_unknown_up_to_its_limit() {
+        let (d, h) = folder();
+        let f = h.join("2026-12-01.jsonl");
+        append(
+            &f,
+            &job(NOW - 5000, "died-1", A, "\"e\":\"start\",\"limit\":3600"),
+        );
+        // Within the limit and its grace, it still runs.
+        append(
+            &f,
+            &job(NOW - 4000, "slow-1", B, "\"e\":\"start\",\"limit\":3600"),
+        );
+        let v = Follower::default().step(d.path(), NOW).unwrap();
+        assert_eq!(v["headless"][0]["state"], "unknown");
+        assert_eq!(v["headless"][0]["end"], NOW - 5000 + 3600);
+        assert_eq!(v["headless"][1]["state"], "running");
+    }
+
+    #[test]
+    fn an_end_whose_start_line_is_unread_keeps_its_own_start_and_old_jobs_fall_off() {
+        let (d, h) = folder();
+        let f = h.join("2026-12-01.jsonl");
+        // Started in a day file the window no longer reads.
+        append(
+            &f,
+            &job(
+                NOW - 60,
+                "long-1",
+                "",
+                &format!(
+                    "\"e\":\"end\",\"start\":{},\"result\":\"timeout\",\"usd\":null",
+                    NOW - 3000
+                ),
+            ),
+        );
+        // Ended before the window opened.
+        append(
+            &f,
+            &job(
+                NOW - WINDOW_S - 100,
+                "old-1",
+                A,
+                &format!(
+                    "\"e\":\"end\",\"start\":{},\"result\":\"success\",\"usd\":1",
+                    NOW - WINDOW_S - 900
+                ),
+            ),
+        );
+        // A name ended, then started again: the second start is a new job.
+        append(&f, &job(NOW - 2000, "again-1", A, "\"e\":\"start\""));
+        append(
+            &f,
+            &job(
+                NOW - 1900,
+                "again-1",
+                A,
+                &format!(
+                    "\"e\":\"end\",\"start\":{},\"result\":\"success\",\"usd\":1",
+                    NOW - 2000
+                ),
+            ),
+        );
+        append(&f, &job(NOW - 1000, "again-1", B, "\"e\":\"start\""));
+        // Lines this reader does not take.
+        for bad in [
+            job(NOW - 50, "bad name", A, "\"e\":\"start\""),
+            job(NOW - 50, "neg-1", A, "\"e\":\"spend\",\"usd\":-1"),
+            job(NOW - 50, "what-1", A, "\"e\":\"paused\""),
+            job(
+                NOW - 50,
+                "late-1",
+                A,
+                &format!("\"e\":\"end\",\"start\":{},\"result\":\"success\"", NOW),
+            ),
+        ] {
+            append(&f, &bad);
+        }
+        let mut v = Follower::default().step(d.path(), NOW).unwrap();
+        let jobs = v["headless"].as_array_mut().unwrap();
+        // Both jobs of the name: the ended one keeps its place and spend.
+        let again: Vec<_> = jobs
+            .iter()
+            .filter(|j| j["name"] == "again-1")
+            .map(|j| {
+                (
+                    j["sid"].as_str(),
+                    j["start"].as_i64(),
+                    j["state"].as_str(),
+                    j["usd_micros"].as_u64(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            again,
+            vec![
+                (Some(A), Some(NOW - 2000), Some("ended"), Some(1_000_000)),
+                (Some(B), Some(NOW - 1000), Some("running"), None),
+            ]
+        );
+        jobs.retain(|j| j["name"] != "again-1");
+        assert_eq!(
+            v["headless"],
+            json!([{"name": "long-1", "sid": "", "start": NOW - 3000, "end": NOW - 60, "state": "ended", "result": "timeout",
+                    "usd_micros": null, "usd_partial": true, "repo": null, "branch": null, "model": null}])
+        );
+    }
+
+    #[test]
+    fn every_start_is_a_job_of_its_own_whatever_came_before_under_its_name() {
+        let (d, h) = folder();
+        let f = h.join("2026-12-01.jsonl");
+        let end = |t: i64, n: &str, sid: &str, from: i64| {
+            job(
+                t,
+                n,
+                sid,
+                &format!("\"e\":\"end\",\"start\":{from},\"result\":\"success\",\"usd\":1"),
+            )
+        };
+        // Ended, then its name used again.
+        append(
+            &f,
+            &job(NOW - 9000, "ended-1", A, "\"e\":\"start\",\"limit\":3600"),
+        );
+        append(&f, &end(NOW - 8000, "ended-1", A, NOW - 9000));
+        append(&f, &job(NOW - 500, "ended-1", B, "\"e\":\"start\""));
+        // Died with no end line (lost past its limit), then its name used again.
+        append(
+            &f,
+            &job(NOW - 9100, "lost-1", A, "\"e\":\"start\",\"limit\":3600"),
+        );
+        append(&f, &job(NOW - 400, "lost-1", B, "\"e\":\"start\""));
+        // An end whose start line went unread, then the name used again.
+        append(&f, &end(NOW - 7000, "endonly-1", A, NOW - 7500));
+        append(&f, &job(NOW - 300, "endonly-1", B, "\"e\":\"start\""));
+        // After an end, a spend from a run whose start went unread is a job of its own.
+        append(&f, &job(NOW - 9500, "closed-1", A, "\"e\":\"start\""));
+        append(&f, &end(NOW - 8500, "closed-1", A, NOW - 9500));
+        append(
+            &f,
+            &job(NOW - 250, "closed-1", B, "\"e\":\"spend\",\"usd\":0.25"),
+        );
+        // A spend and an end go to the name's open job.
+        append(
+            &f,
+            &job(NOW - 200, "lost-1", B, "\"e\":\"spend\",\"usd\":0.5"),
+        );
+        let v = Follower::default().step(d.path(), NOW).unwrap();
+        let got: Vec<_> = v["headless"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|j| {
+                (
+                    j["name"].as_str().unwrap(),
+                    j["sid"].as_str().unwrap(),
+                    j["start"].as_i64().unwrap(),
+                    j["state"].as_str().unwrap(),
+                    j["usd_micros"].as_u64(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("closed-1", A, NOW - 9500, "ended", Some(1_000_000)),
+                ("lost-1", A, NOW - 9100, "unknown", None),
+                ("ended-1", A, NOW - 9000, "ended", Some(1_000_000)),
+                ("endonly-1", A, NOW - 7500, "ended", Some(1_000_000)),
+                ("ended-1", B, NOW - 500, "running", None),
+                ("lost-1", B, NOW - 400, "running", Some(500_000)),
+                ("endonly-1", B, NOW - 300, "running", None),
+                ("closed-1", B, NOW - 250, "running", Some(250_000)),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_end_with_no_cost_or_a_floor_keeps_the_ledgers_figure() {
+        let (d, h) = folder();
+        let f = h.join("2026-12-01.jsonl");
+        append(&f, &job(NOW - 900, "timeout-1", A, "\"e\":\"start\""));
+        append(
+            &f,
+            &job(
+                NOW - 100,
+                "timeout-1",
+                A,
+                &format!(
+                    "\"e\":\"end\",\"start\":{},\"result\":\"timeout\",\"usd\":null",
+                    NOW - 900
+                ),
+            ),
+        );
+        append(&f, &job(NOW - 800, "partial-1", B, "\"e\":\"start\""));
+        append(&f, &job(NOW - 90, "partial-1", B, &format!("\"e\":\"end\",\"start\":{},\"result\":\"no result\",\"usd\":1,\"partial\":true", NOW - 800)));
+        append(&f, &job(NOW - 700, "exact-1", C, "\"e\":\"start\""));
+        append(
+            &f,
+            &job(
+                NOW - 80,
+                "exact-1",
+                C,
+                &format!(
+                    "\"e\":\"end\",\"start\":{},\"result\":\"success\",\"usd\":2",
+                    NOW - 700
+                ),
+            ),
+        );
+        let v = Follower::default().step(d.path(), NOW).unwrap();
+        // The exact cost of a finished job is the ledger's to leave alone.
+        assert_eq!(
+            spend_sessions(&v),
+            vec![(A.to_string(), NOW - 900), (B.to_string(), NOW - 800)]
+        );
+        let raised = with_live_spend(v.clone(), |_| Some(3_200_000));
+        let usd: Vec<_> = raised["headless"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|j| (j["usd_micros"].as_u64(), j["usd_partial"].as_bool()))
+            .collect();
+        assert_eq!(
+            usd,
+            vec![
+                // No cost on its end: the ledger's reading is a floor too.
+                (Some(3_200_000), Some(true)),
+                (Some(3_200_000), Some(true)),
+                (Some(2_000_000), Some(false))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_jobs_cost_is_exact_only_when_its_end_says_so_and_no_spend_said_more() {
+        // (spend line before, end usd, end partial) -> (shown micros, a floor, the ledger may raise)
+        // (spend line before, end usd, end partial, shown micros, a floor)
+        type Cell = (Option<f64>, Option<f64>, bool, Option<u64>, bool);
+        let cells: [Cell; 14] = [
+            (Some(1.25), None, false, Some(1_250_000), true),
+            (Some(1.25), None, true, Some(1_250_000), true),
+            (Some(1.25), Some(1.0), false, Some(1_250_000), true),
+            (Some(1.25), Some(1.0), true, Some(1_250_000), true),
+            (Some(1.25), Some(1.25), false, Some(1_250_000), false),
+            (Some(1.25), Some(1.25), true, Some(1_250_000), true),
+            (Some(1.25), Some(1.5), false, Some(1_500_000), false),
+            (Some(1.25), Some(1.5), true, Some(1_500_000), true),
+            (None, None, false, None, true),
+            (None, None, true, None, true),
+            (None, Some(1.0), false, Some(1_000_000), false),
+            (None, Some(1.0), true, Some(1_000_000), true),
+            (None, Some(0.0), false, Some(0), false),
+            (None, Some(0.0), true, Some(0), true),
+        ];
+        let (d, h) = folder();
+        let f = h.join("2026-12-01.jsonl");
+        let sid = |i: usize| format!("{i:08x}-2222-4333-8444-555555555555");
+        let num = |u: Option<f64>| u.map_or("null".to_string(), |u| u.to_string());
+        for (i, (spend, end, partial, ..)) in cells.iter().enumerate() {
+            let (n, t) = (format!("cell-{i}"), NOW - 5000 + 100 * i as i64);
+            append(&f, &job(t, &n, &sid(i), "\"e\":\"start\""));
+            if let Some(u) = spend {
+                append(
+                    &f,
+                    &job(t + 10, &n, &sid(i), &format!("\"e\":\"spend\",\"usd\":{u}")),
+                );
+            }
+            let e = format!("\"e\":\"end\",\"start\":{t},\"result\":\"stopped\",\"usd\":{},\"partial\":{partial}", num(*end));
+            append(&f, &job(t + 20, &n, &sid(i), &e));
+        }
+        let v = Follower::default().step(d.path(), NOW).unwrap();
+        let raise = spend_sessions(&v);
+        for (i, (.., micros, floor)) in cells.iter().enumerate() {
+            let j = v["headless"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|j| j["name"] == format!("cell-{i}"))
+                .unwrap();
+            let may = raise.iter().any(|(s, _)| *s == sid(i));
+            let want_raise = micros.is_none() || *floor;
+            assert_eq!(
+                (j["usd_micros"].as_u64(), j["usd_partial"].as_bool(), may),
+                (*micros, Some(*floor), want_raise),
+                "cell {i}: {:?}",
+                cells[i]
+            );
+        }
+    }
+
+    #[test]
+    fn the_ledger_raises_a_job_only_from_the_day_its_start_is_in() {
+        let (d, h) = folder();
+        append(
+            &h.join("2026-12-01.jsonl"),
+            &job(NOW - 900, "run-1", A, "\"e\":\"start\""),
+        );
+        let v = Follower::default().step(d.path(), NOW).unwrap();
+        let cost = |s: &str| (s == A).then_some(2_000_000);
+        let read = ledger_spend(&v, &[], |at| at == NOW - 900, cost);
+        assert_eq!(read, vec![(A.to_string(), Some(2_000_000))]);
+        // Past midnight the ledger's day no longer covers the start: the most seen stands.
+        assert_eq!(ledger_spend(&v, &read, |_| false, cost), read);
+        assert_eq!(
+            ledger_spend(&v, &[], |_| false, cost),
+            vec![(A.to_string(), None)]
+        );
+    }
+
+    #[test]
+    fn a_job_with_no_end_is_a_floor_the_ledger_may_raise_whether_running_or_lost() {
+        let (d, h) = folder();
+        let f = h.join("2026-12-01.jsonl");
+        // (name, start, limit, spend line) -> (state, shown micros)
+        let cells = [
+            (
+                "run-spend",
+                NOW - 900,
+                3600,
+                Some(1.25),
+                "running",
+                Some(1_250_000),
+            ),
+            ("run-none", NOW - 800, 3600, None, "running", None),
+            (
+                "lost-spend",
+                NOW - 9000,
+                3600,
+                Some(1.25),
+                "unknown",
+                Some(1_250_000),
+            ),
+            ("lost-none", NOW - 8900, 3600, None, "unknown", None),
+        ];
+        for (i, (n, t, limit, spend, ..)) in cells.iter().enumerate() {
+            let sid = format!("{i:08x}-2222-4333-8444-555555555555");
+            append(
+                &f,
+                &job(*t, n, &sid, &format!("\"e\":\"start\",\"limit\":{limit}")),
+            );
+            if let Some(u) = spend {
+                append(
+                    &f,
+                    &job(t + 10, n, &sid, &format!("\"e\":\"spend\",\"usd\":{u}")),
+                );
+            }
+        }
+        let v = Follower::default().step(d.path(), NOW).unwrap();
+        let raise = spend_sessions(&v);
+        for (i, (n, .., state, micros)) in cells.iter().enumerate() {
+            let j = v["headless"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|j| j["name"] == *n)
+                .unwrap();
+            let sid = format!("{i:08x}-2222-4333-8444-555555555555");
+            assert_eq!(
+                (
+                    j["state"].as_str(),
+                    j["usd_micros"].as_u64(),
+                    j["usd_partial"].as_bool(),
+                    raise.iter().any(|(s, _)| *s == sid)
+                ),
+                (Some(*state), *micros, Some(true), true),
+                "{n}"
+            );
+        }
+        // A lost job keeps the most the ledger showed: $4.00 stays, with its +.
+        let raised = with_live_spend(v, |_| Some(4_000_000));
+        let lost = raised["headless"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|j| j["name"] == "lost-spend")
+            .unwrap()
+            .clone();
+        assert_eq!(
+            (lost["usd_micros"].as_u64(), lost["usd_partial"].as_bool()),
+            (Some(4_000_000), Some(true))
+        );
     }
 }

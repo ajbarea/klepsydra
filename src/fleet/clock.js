@@ -6,7 +6,7 @@
 // visible and motion is allowed; reduced motion gets one still frame.
 import { OVERLAYS } from "./dom.js";
 import { resting } from "./rest.js";
-import { fold, goneStill, needsYou, shipped, spanLabel } from "./day.js";
+import { fold, goneStill, jobSpend, needsYou, runsEdge, shipped, spanLabel, spendTotal } from "./day.js";
 import { wheelIntent, zoomFactor } from "./gesture.js";
 import { holderAt, orchestratorDay } from "./orch.js";
 import { wheelPixels } from "../zoom.js";
@@ -271,6 +271,8 @@ function build(d) {
       events: a.events, ship: a.events.filter((e) => SHIPPED.has(e.kind)), act: actIndex([a]),
       lastState: a.segments[a.segments.length - 1].state,
       endState: a.segments.findLast((x) => x.state !== "ended")?.state ?? null,
+      // A headless API job's own record (#784): its end and spend.
+      job: a.job ?? null,
     };
   }).sort((a, b) => a.span[0] - b.span[0]);
   for (const r of runs) byId.set(r.id, r);
@@ -296,6 +298,8 @@ function build(d) {
   runs.forEach((r) => famCount[r.fam]++);
   S.headless = {
     key: "h", kind: "headless", name: "Headless runs", runs, lanes, maxN, famCount,
+    // Unread, the API jobs are unknown, never none (klepsydra#894).
+    jobsRead: d.jobsRead !== false, apiUsd: spendTotal(runs.map((r) => r.job)),
     accent: HEADLESS_ACC, ship: runs.flatMap((r) => r.ship).sort((a, b) => a.at - b.at),
   };
 
@@ -546,7 +550,7 @@ function fillSide() {
       t.append(el("span", "nm", S.phone && r.orch ? "Orch." : r.name));
       if (row.kind === "headless") {
         const fc = r.famCount;
-        t.append(el("span", "sub", `${r.runs.length} runs: ${fc.api} API jobs, ${fc.agy} agy, ${fc.copilot} Copilot`));
+        t.append(el("span", "sub", `${r.runs.length} runs: ${apiCount(r)}, ${fc.agy} agy, ${fc.copilot} Copilot`));
         // a sibling button, never nested in the pin button
         const more = viewButton("more", S.expanded ? (S.phone ? "Fold" : "Fold runs") : (S.phone ? "Show" : `Show ${r.runs.length} runs`));
         more.setAttribute("aria-expanded", String(S.expanded));
@@ -598,8 +602,12 @@ function mouthFor(row) {
   const now = S.win.end;
   if (row.kind === "headless") {
     const live = S.headless.runs.filter((r) => r.span[1] >= now - 1 && LIVE.has(r.lastState));
-    if (live.length) mouth(row, "Running", `${live.length} live`, "");
-    else {
+    // The right edge names a lone running job and its spend so far (#784).
+    const edge = runsEdge(live);
+    if (edge) mouth(row, "Running", edge.detail, "", edge.strong);
+    else if (!S.headless.jobsRead) {
+      mouth(row, "Unknown", "API jobs not read", "is-stale");
+    } else {
       const ends = S.headless.runs.map((r) => r.span[1]).filter(Number.isFinite);
       const m = ends.length
         ? mouth(row, "No runs", "ago", "is-ended is-stale", dur(now - Math.max(...ends)))
@@ -1412,11 +1420,21 @@ function drawLane(ctx, row) {
 // How a run ended, from its last state before it ended: day.js draws a turn
 // reported done as idle, so idle there means it finished.
 const ENDED = { idle: "done", done: "done", error: "error" };
-/** A run's lane label: its job's name, then how it ended (or that it still runs). */
+/** How a headless job ended, in words (headless.sh's results). */
+const JOB_END = { success: "done", stalled: "stalled", "credit-exhausted": "credit spent", timeout: "timed out", stopped: "stopped", error_max_budget_usd: "budget spent" };
+/** The headless row's API count: unknown when the day could not say. */
+function apiCount(h) {
+  return h.jobsRead ? `${h.famCount.api} API jobs` : "API jobs unknown";
+}
+/** A run's lane label: its job's name, then how it ended (or that it still runs), then its spend. */
 function runLabel(run) {
-  const live = run.span[1] >= S.win.end - 1 && LIVE.has(run.lastState);
-  const end = live ? (run.lastState === "error" ? "error" : "running") : ENDED[run.endState];
-  return end ? `${run.title} \u00b7 ${end}` : run.title;
+  const j = run.job;
+  // A job runs until its end line, though its hook lane may idle between runs.
+  const live = (run.span[1] >= S.win.end - 1 && LIVE.has(run.lastState)) || j?.state === "running";
+  let end = live ? (run.lastState === "error" ? "error" : "running") : ENDED[run.endState];
+  if (j && !live) end = j.state === "unknown" ? "end unknown" : JOB_END[j.result] ?? (j.result ? j.result.replaceAll("_", " ") : null);
+  const spend = jobSpend(j, live);
+  return [run.title, end, spend].filter(Boolean).join(" \u00b7 ");
 }
 function drawHeadless(ctx, row) {
   const H = S.headless, cy = row.y + row.h / 2, W = L.plotW;
@@ -1610,7 +1628,7 @@ function fillDetail() {
   const liveT = Object.entries(tot).filter(([k]) => LIVE.has(k) || k === "done").reduce((a, [, v]) => a + v, 0) || 1;
   mid.append(el("h2", null, r.kind === "headless" ? `Headless runs, ${r.runs.length} today` : r.name));
   mid.append(el("div", "meta", r.kind === "headless"
-    ? `${r.famCount.api} API jobs, ${r.famCount.agy} agy runs, ${r.famCount.copilot} Copilot runs; up to ${r.maxN} at once`
+    ? `${apiCount(r)}${r.apiUsd !== null ? ` (${r.apiUsd})` : ""}, ${r.famCount.agy} agy runs, ${r.famCount.copilot} Copilot runs; up to ${r.maxN} at once`
     : [r.title, r.repo, r.branch, [r.engine, r.account].filter(Boolean).join(", ")].filter(Boolean).join("  /  ")));
   const bar = el("div", "spent");
   const keys = el("div", "keys");
@@ -1628,7 +1646,7 @@ function fillDetail() {
     const v = n(k); if (!v) continue;
     const s = el("span"); s.append(el("b", null, String(v)), document.createTextNode(" " + (v === 1 ? one : many))); ship.append(s);
   }
-  if (r.coarse || r.kind === "headless") ship.append(el("span", null, r.kind === "headless" ? "agy and Copilot runs show only start and end" : "Only start and end are known for this engine"));
+  if (r.coarse || r.kind === "headless") ship.append(el("span", null, r.kind === "headless" ? "API jobs show their start, lock waits and end; agy and Copilot runs only start and end" : "Only start and end are known for this engine"));
   mid.append(ship);
   const x = viewButton("x", "✕"); x.title = "Unpin"; x.setAttribute("aria-label", "Unpin"); x.dataset.focus = "unpin";
   x.dataset.focusNext = "src:" + S.pinned;
@@ -1677,6 +1695,8 @@ function hover(x, y) {
       const s = segAt(run.segs, t);
       if (s) { tip.append(el("div", "st", WORD[s.state])); tip.append(el("div", null, `${hm(s.start)} to ${hm(s.end)}, ${dur(s.end - s.start)}`)); }
       tip.append(el("div", null, `${run.name}, ${run.repo || "no repo"}; ran ${hm(run.span[0])} to ${hm(run.span[1])}`));
+      const live = run.span[1] >= S.win.end - 1 && LIVE.has(run.lastState);
+      if (run.job) tip.append(el("div", null, `Spend: ${jobSpend(run.job, live) ?? "unknown"}`));
       addEvents(run.events, t);
       ok = true;
     }

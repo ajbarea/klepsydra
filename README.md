@@ -1506,7 +1506,10 @@ motion the water is drawn still.
 The day comes from the hook's day log (`history/` in the app data dir, see
 the hook's section under Install). Before a session's first logged change,
 its river shows the card's own state since that state began; agy's and
-Copilot's runs on the heavy lock show without a name. A session the wall no
+Copilot's runs on the heavy lock show without a name. Headless API jobs write
+their own start, spend and end lines there (their config folder runs no hooks),
+so each shows on the Headless runs row by name with its spend
+([docs/headless.md](docs/headless.md#where-the-spend-shows)). A session the wall no
 longer lists (10 minutes after it ends) shows in the headless lane without its
 character (#678).
 

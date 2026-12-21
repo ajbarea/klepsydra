@@ -56,6 +56,61 @@ function segmentsOf(lanes, start, end) {
   return merge(segs);
 }
 
+/** Dollars as the wall shows them: cents under $10, dimes above. */
+export function usdText(n) {
+  return "$" + (n < 10 ? n.toFixed(2) : n.toFixed(1));
+}
+
+/** A headless job's spend: what it cost (`+` when only a floor), or so far while it runs; null when unknown. */
+export function jobSpend(job, live) {
+  if (typeof job?.usd !== "number") return null;
+  // A job runs until its end line, whatever its session's lane last said.
+  return live || job.state === "running" ? `${usdText(job.usd)} so far` : usdText(job.usd) + (job.partial ? "+" : "");
+}
+
+/**
+ * The day's API jobs' spend in all, as text: `$x+` when any is still running,
+ * only a floor, or not priced yet; null when none has a cost. `jobs` holds
+ * each run's job, null for an agy or Copilot run.
+ */
+export function spendTotal(jobs) {
+  const api = jobs.filter(Boolean);
+  const priced = api.filter((j) => typeof j.usd === "number");
+  if (!priced.length) return null;
+  const floor = api.some((j) => typeof j.usd !== "number" || j.partial || j.state === "running");
+  return usdText(priced.reduce((x, j) => x + j.usd, 0)) + (floor ? "+" : "");
+}
+
+/**
+ * The headless row's right edge while runs are live (#784): a lone run by its
+ * name, with its spend so far when it is a job that has one; several by their
+ * count, with the API jobs' spend so far. `live` is each live run's title and
+ * job; null when none is live.
+ */
+export function runsEdge(live) {
+  if (!live.length) return null;
+  const spend = live.map((r) => r.job?.usd).filter((u) => typeof u === "number");
+  const sofar = spend.length ? `${usdText(spend.reduce((x, y) => x + y, 0))} so far` : null;
+  if (live.length === 1) return { strong: live[0].title, detail: sofar ?? "live" };
+  return { strong: String(live.length), detail: sofar ? `live, API jobs ${sofar}` : "live" };
+}
+
+/** `segs` with session `id`'s heavy-lock waits painted on, and an event for each. */
+function lockWaits(segs, id, runsOf, queuedOf, end) {
+  const events = [];
+  for (const r of runsOf.get(id) ?? []) {
+    if (r.hold > r.wait) {
+      segs = paint(segs, r.wait, Math.min(r.hold, end), "lock_wait", "heavy lock");
+      events.push({ at: r.wait, kind: "lock_wait", label: "heavy lock" });
+    }
+  }
+  if (queuedOf.has(id)) {
+    segs = paint(segs, queuedOf.get(id), end, "lock_wait", "heavy lock");
+    events.push({ at: queuedOf.get(id), kind: "lock_wait", label: "heavy lock" });
+  }
+  return { segs, events };
+}
+
 /**
  * The fleet's day at `now` (epoch seconds): the app's `day` view and the
  * snapshot's `sessions` with their `cards` (model.js card(), same order or
@@ -103,17 +158,9 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
       : at !== null && s ? { state: FROM_CARD[s.status] ?? "idle", since: at } : null;
     if (!segs.length && !nowState) continue;
     for (const [from, to, note] of lanes?.tools ?? []) segs = paint(segs, from, Math.min(to, end), "tool_wait", note);
-    const events = [];
-    for (const r of runsOf.get(id) ?? []) {
-      if (r.hold > r.wait) {
-        segs = paint(segs, r.wait, Math.min(r.hold, end), "lock_wait", "heavy lock");
-        events.push({ at: r.wait, kind: "lock_wait", label: "heavy lock" });
-      }
-    }
-    if (queuedOf.has(id)) {
-      segs = paint(segs, queuedOf.get(id), end, "lock_wait", "heavy lock");
-      events.push({ at: queuedOf.get(id), kind: "lock_wait", label: "heavy lock" });
-    }
+    const waited = lockWaits(segs, id, runsOf, queuedOf, end);
+    segs = waited.segs;
+    const events = waited.events;
     for (const [t, s2] of lanes?.states ?? []) {
       if (t >= start && s2 === "working") events.push({ at: t, kind: "prompt", label: "turn" });
       if (t >= start && s2 === "error") events.push({ at: t, kind: "error", label: "error" });
@@ -145,6 +192,58 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
       // Turns begun per 5 minutes: what the river's speed and width follow.
       activity: [...activity].sort((a, b) => a[0] - b[0]).map(([b, n]) => [b, n, n]),
     });
+  }
+  // Headless API jobs (#784), from headless.sh's lines: their config folder
+  // runs no hooks, so most have no lane. A job whose session does have one
+  // stays that one agent, marked a run and named for its job.
+  const jobs = Array.isArray(day?.headless) ? day.headless : null;
+  const byId = new Map(agents.map((a) => [a.id, a]));
+  for (const j of jobs ?? []) {
+    const job = {
+      name: j.name,
+      state: j.state,
+      result: j.result ?? null,
+      usd: typeof j.usd_micros === "number" ? j.usd_micros / 1e6 : null,
+      // The cost is a floor (a resume that ended with no result).
+      partial: j.usd_partial === true,
+      end: typeof j.end === "number" ? j.end : null,
+    };
+    const lane = j.sid ? byId.get(j.sid) ?? pending.find((p) => p.id === j.sid) : null;
+    if (lane) {
+      Object.assign(lane, { role: "run", title: j.name, job, repo: lane.repo ?? j.repo ?? null, branch: lane.branch ?? j.branch ?? null });
+      continue;
+    }
+    const from = Math.max(j.start, start);
+    const to = j.end === null || j.end === undefined ? end : Math.min(j.end, end);
+    if (!(to > from) && j.state !== "running") continue;
+    const segs = [{ start: from, end: Math.max(to, from), state: "working", source: "job", note: "" }];
+    if (to < end) segs.push({ start: to, end, state: "ended", source: "job", note: "" });
+    const id = j.sid || `headless:${j.name}`;
+    // Its heavy-lock waits, as a session's are drawn.
+    const lock = lockWaits(merge(segs), id, runsOf, queuedOf, end);
+    const run = {
+      id,
+      character: null,
+      title: j.name,
+      engine: "claude",
+      account: "API",
+      repo: j.repo ?? null,
+      branch: j.branch ?? null,
+      portrait: null,
+      accent: null,
+      role: "run",
+      orchestrator: false,
+      now: j.state === "running" ? { state: "working", since: from } : { state: "ended", since: to },
+      status: null,
+      jump: null,
+      segments: lock.segs,
+      events: lock.events,
+      activity: [],
+      job,
+    };
+    // A job started this very second has no span yet: it waits as a session would.
+    (run.segments.length ? agents : pending).push(run);
+    byId.set(id, run);
   }
   // A PR or a red CI run on a branch belongs to the session working there:
   // the latest to have started by then, else the first to start after.
@@ -178,6 +277,8 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
     pending,
     lock,
     loose,
+    // Whether the day said which headless API jobs ran: false when it could not (no day yet, or an app too old to read them).
+    jobsRead: jobs !== null,
     reviews: [],
     gaps: [
       "agy and Copilot runs on the heavy lock carry no session",
@@ -291,7 +392,14 @@ export function at(fd, t) {
     window: { ...fd.window, end: t },
     // `now` is the present's: a replay reads its moment from the cut spans.
     agents: fd.agents
-      .map((a) => ({ ...a, now: null, segments: cut(a.segments), events: a.events.filter((e) => e.at <= t) }))
+      .map((a) => ({
+        ...a,
+        now: null,
+        segments: cut(a.segments),
+        events: a.events.filter((e) => e.at <= t),
+        // Before a job's end, its final spend and result were not known yet.
+        ...(a.job && (a.job.end === null || t < a.job.end) ? { job: { ...a.job, state: "running", result: null, usd: null } } : {}),
+      }))
       .filter((a) => a.segments.length),
     pending: [],
     lock: {
@@ -336,5 +444,9 @@ export function shiftDay(day, by) {
     sessions,
     lock: { runs: at(day.lock?.runs, 1, 2, 3), queued: at(day.lock?.queued, 1) },
     branch_ships: at(day.branch_ships, 0),
+    // Absent stays absent: a day with no job list reads as unknown, never as none.
+    ...(Array.isArray(day.headless)
+      ? { headless: day.headless.map((j) => ({ ...j, start: j.start + by, end: typeof j.end === "number" ? j.end + by : j.end })) }
+      : {}),
   };
 }

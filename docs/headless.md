@@ -113,6 +113,25 @@ doctor` then names what it left holding the lock.
 | `fleet log` | `headless job ended` with name, model, `cost_usd`, seconds and exit |
 | `$FLEET_STATE/headless/NAME/` | `job.json`, `brief.md`, `stream.jsonl` (the run), `stderr.log` |
 | klepsydra's Ledger | the job's tokens, when the default config folder sets the telemetry `env` block, which the job copies |
+| the wall's water clock | the Headless runs row: each job by name, live from its start, then how it ended and what it cost (below) |
+
+The API config folders run no hooks, so a job never reaches the wall's day log
+the way a session does (#784). `fleet headless` writes the job's own lines
+there instead (`history/YYYY-MM-DD.jsonl` in the app data dir, kind
+`headless`): a `start` (name, session, repo, branch, model, budget, time limit),
+a `spend` after each run that did not end the job, and an `end` (result, exit,
+cost). Each job gets its session id up front (`claude -p --session-id`, per the
+[CLI reference](https://code.claude.com/docs/en/cli-reference)), so while it
+runs the app raises its spend to what the telemetry ledger holds for that
+session, which the job's export reaches every minute
+([monitoring](https://code.claude.com/docs/en/monitoring-usage)). The ledger
+keeps one file per local day, so a job that crossed midnight keeps the most the
+running app showed before, never less (an app started after midnight shows the
+job's last logged spend until its end line). The same holds after an end whose
+cost is unknown or only a floor (`$1.20+`). The row's right edge names a lone running job and
+its spend so far. A job past its time limit with no `end` line (a runner killed
+outright) shows its end as unknown (#920). A wall whose day log says nothing about API jobs (no day yet, or an
+older app) counts them as unknown, never as none.
 
 The cost is the `total_cost_usd` of the run's final `result` message: Claude
 Code's estimate from token counts, not the bill

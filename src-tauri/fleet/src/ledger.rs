@@ -793,6 +793,13 @@ impl Ledger {
         &self.day
     }
 
+    /// Whether the day file held now began no later than `t`, so a session
+    /// that started at `t` has all its cost in it: false for a session that
+    /// crossed midnight, or before the file rolls over to `t`'s day.
+    pub fn covers(&self, t: i64) -> bool {
+        self.day.day == day_name(t, &self.tz)
+    }
+
     /// Today's ledger for the wall, its guardrail log cut to the newest
     /// `GUARDRAIL_VIEW` and, given a `session`, filtered to that session.
     pub fn today_view(&self, now: i64, session: Option<&str>) -> TodayView {
@@ -1254,6 +1261,16 @@ mod tests {
             user_rejects: 0,
             updated_at: NOW,
         }
+    }
+
+    #[test]
+    fn the_day_covers_a_start_on_its_own_date_only() {
+        // UTC here: the day file of NOW covers a start at its own midnight, not the second before.
+        let l = Ledger::in_memory(NOW);
+        let midnight = NOW - NOW.rem_euclid(86_400);
+        assert!(l.covers(NOW) && l.covers(midnight));
+        assert!(!l.covers(midnight - 1));
+        assert!(!l.covers(midnight + 86_400));
     }
 
     #[test]
