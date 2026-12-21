@@ -2361,10 +2361,27 @@ def wsl_sweep(g, home):
     return fails
 
 
-def run_cases(folder, home, wrapper=False):
-    """Every table case; returns the failures."""
+class Caught(Exception):
+    """A case failed on a mutant: it is killed."""
+
+
+class FirstFailure(list):
+    """The failures of a mutant's run, which ends at the first: one failing
+    case kills it, and the cases after it could not change that."""
+
+    def append(self, fail):
+        raise Caught(fail)
+
+    def __iadd__(self, fails):
+        if fails:
+            raise Caught(fails[0])
+        return self
+
+
+def run_cases(folder, home, wrapper=False, fails=None):
+    """Every table case; returns the failures (added to FAILS, if given)."""
     g = load(folder)
-    fails = []
+    fails = [] if fails is None else fails
 
     def verdict(payload):
         if not wrapper:
@@ -4105,8 +4122,8 @@ def one_mutant(args):
             shutil.copy(HERE / f, work / f)
         (work / fname).write_text(src.replace(old, new))
         try:
-            fails = run_cases(work, home, wrapper=fname == "fleet-guard.sh") + wrapper_only(work, home) + fast_path_covers(work)
-        except Exception as e:  # a mutant that crashes on a case is caught by it
+            fails = fast_path_covers(work) or run_cases(work, home, wrapper=fname == "fleet-guard.sh", fails=FirstFailure()) or wrapper_only(work, home)
+        except Exception as e:  # Caught, or a mutant that crashes on a case is caught by it
             fails = [repr(e)]
         if not fails and fname in ("fleet_guard.py", "shellpath.py"):
             fails = differential(work)

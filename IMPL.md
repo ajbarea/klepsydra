@@ -17,8 +17,10 @@
 - Review: r1 (/code-review 11 findings, reader 5 Should-fix) and r2 (1 Blocking: a lexer change let older rules
   miss commands, taken out; 1 doc claim) and r3 (1 doc claim, no code bug) all fixed. main's own case hole: #929. Deferred, Minor: `while [[ .. ]] do`
   with no `;` (the shared reader takes the body as [['s words, for every rule).
-- Verify pass on r3's fixes: mergeable (its doc wording applied). Next: make pre-push (alone), PR, merge,
-  AJ's root install (docs/fleet-guard.md), live check, fleet done guard-919.
+- Verify pass on r3's fixes: mergeable (its doc wording applied). First pre-push hit the suite's 3600 s
+  cap in the mutant run: a mutant's run now ends at its first failing case (`FirstFailure`): all 1,062
+  killed in 18 min. Next: a look at that change, make pre-push (alone), PR, merge, AJ's root install
+  (docs/fleet-guard.md), live check, fleet done guard-919.
 
 ## Landed 12-20: #784 every API job on the Headless runs row (PR #924, 04eb85f4)
 - API config folders run no hooks, so headless jobs never reached the day log. headless.sh now
