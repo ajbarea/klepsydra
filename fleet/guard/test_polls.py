@@ -5,6 +5,8 @@ condition, the body, a function, a subshell, a nested shell; one PR or one per
 round), runs each in a sandboxed bash whose gh and sleep only record their
 calls, and fails when bash read the same PR again after a sleep and the guard
 let the command through, or when each read named another PR and it refused.
+Random shell words, most of them text bash rejects, must not crash it: a guard
+that crashes refuses every command.
 Run: python3 -I fleet/guard/test_polls.py [N] [SEED]
 """
 
@@ -58,9 +60,12 @@ def poll(r):
     """A loop that reads one PR until it says MERGED."""
     read = nested(r, r.choice(READS).format(pr=r.choice(FIXED)))
     head = ""
-    if r.random() < 0.3:
-        form = r.choice(["poll() {{ {0}; }}; ", "poll()\n{{\n{0}\n}}\n", "function poll {{ {0}; }}\n", "poll() ( {0} ); "])
+    if r.random() < 0.4:
+        form = r.choice(["poll() {{ {0}; }}\n", "poll()\n{{\n{0}\n}}\n", "function poll {{ {0}; }}\n", "function poll() {{ {0}; }}\n",
+                         "poll() ( {0} )\n", "function poll() ( {0} )\n"])  # fmt: skip
         head, read = form.format(read), "poll"
+        if " 5" in head and "bash -c" not in head and r.random() < 0.5:  # its PR handed on, beside a round number that names none
+            head, read = head.replace(" 5", ' "$1"', 1), r.choice(["poll 5", "poll 5 $i"])
     done = use(r, read)
     nl = r.choice(["; ", "\n"])
     body = r.choice([f"{done} && break; sleep 9", f"sleep 9; if {done}; then break; fi", f"s=$({read}); echo \"$i $s\"; [ \"$s\" = MERGED ] && break; sleep 9",
@@ -75,7 +80,15 @@ def poll(r):
         f"for ((i=0;i<5;i++)); do {body}; done",
         f"i=0; while [ $i -lt 5 ]; do {body}; i=$((i+1)); done",
         f"while :; do for i in 1; do {body}; done; {done} && break; sleep 9; done",
+        f"while :; do case x in (y) :;; (x) {done} && break;; esac; sleep 9; done",
+        "while :; do for ((k=5;k<7;k++)); do [ \"$(gh pr view $k)\" = MERGED ] && exit; done; sleep 9; done",
+        "while :; do k=5; while [ $k -lt 7 ]; do gh pr view $k | grep -q MERGED && exit; k=$((k+1)); done; sleep 9; done",
+        "while :; do set -- 5 6; while [ $# -gt 0 ]; do gh pr view $1 && exit; shift; done; sleep 9; done",
     ])  # fmt: skip
+    if r.random() < 0.15:
+        loop = f"( {loop} )"
+    if head and r.random() < 0.3 and "'" not in loop:
+        head, loop = head + "export -f poll\n", f"timeout 60 bash -c '{loop}'"
     if r.random() < 0.3 and "'" not in head + loop:
         head, loop = "", r.choice(["timeout 60 bash -c '{0}'", "bash -c '{0}'", "eval '{0}'", "bash <<'EOF'\n{0}\nEOF"]).format(head + loop)
     return "export PR=5\n" * ("$PR" in head + loop) + r.choice(["", "echo start; ", "cd /tmp && "]) + head + loop
@@ -95,7 +108,34 @@ def listed(r):
         f"while IFS= read -r n; do {body}; done < <(seq 5 7)",
         f"n=5; while [ $n -lt 8 ]; do {body}; n=$((n+1)); done",
         f"n=5; while (( n < 8 )); do {body}; ((n++)); done",
+        f"for m in 5 6 7; do for n in $m; do {body}; done; done",
+        f"n=5; while [ $n -lt 8 ]; do {body}; : $((n++)); done",
+        f"for l in 'x 5' 'y 6'; do set -- $l; n=$2; {body}; done",
+        f"set -- 5 6 7; while [ $# -gt 0 ]; do n=$1; {body}; shift; done",
+        f"while :; do read -r n || break; {body}; done < <(seq 5 7)",
+        f"one() {{ n=$1; {body}; }}; for i in 5 6 7; do one $i; done",
+        f"n=5; while sleep 1; do case x in (y) :;; (x) :;; esac; if true; then {body}; break; fi; done",
+        f"while sleep 1; do case x in (x) break;; esac; done; n=5; {body}",
     ])  # fmt: skip
+
+
+WORDS = """while until for select do done case in esac ( ) (( )) ;; ; && || | & { } if then fi function f f() break exit x sleep
+shift $((n+1)) n=$((n++)) $[n+1] n=5 <<<5 <list watch xargs a) (a) [[ ]] $( ` ' " <<EOF EOF ssh tmux coproc time ! -R gh pr view checks""".split()
+PHRASES = ["\n", "gh pr view 5", "gh pr checks $n", "gh pr view $1", "bash -c '", 'eval "', "set -- $l", "read -r n", "case $x in", "for n in 1 2", "gh event listen"]
+
+
+def crashes(n, seed):
+    """The random texts the poll check raised an error on."""
+    r = random.Random(seed)
+    out = []
+    for _ in range(n):
+        cmd = " ".join(r.choice(r.choice([WORDS, PHRASES])) for _ in range(r.randrange(2, 40)))
+        try:
+            g.Code(cmd, g.Ctx("/home/nobody", "/tmp"))
+            g.check_pr_polls("gh pr " + cmd, g.Ctx("/home/nobody", "/tmp"))
+        except Exception as e:  # noqa: BLE001 - any error is the failure looked for
+            out.append((cmd, repr(e)))
+    return out
 
 
 def run(n, seed):
@@ -139,6 +179,7 @@ def run(n, seed):
                 wrong.append((cmd, f"bash made {calls}, the guard said {kind}"))
     finally:
         shutil.rmtree(root, ignore_errors=True)
+    wrong += [(cmd, f"the guard crashed: {e}") for cmd, e in crashes(5 * n, seed)]
     for cmd, why in wrong[:20]:
         print(f"WRONG: {why}\n    {cmd!r}")
     print(f"{n} loops (seed {seed}): {polled} read one PR again and again, {single} each PR once, {len(wrong)} read wrong")

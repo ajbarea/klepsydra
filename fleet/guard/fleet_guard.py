@@ -4160,7 +4160,8 @@ def check_kills(cmd, ctx):
 # failed read ends such a loop as if the PR had merged.
 GH_VALUED = {"-R", "--repo", "-q", "--jq", "-t", "--template", "--json", "-i", "--interval"}  # gh pr view's and gh pr checks's options with a value
 VAR_NAME = re.compile(r"\$([A-Za-z_]\w*|[0-9@*])|\$\{([^}]*)\}")
-COUNTS = re.compile(r"(?:\+\+|--)([A-Za-z_]\w*)|([A-Za-z_]\w*)(?:\+\+|--|[-+*/%]=.*|=.*\b\2\b.*)")  # ++i, i--, i += 1, i = i + 1 in (( )) or let
+COUNTS = re.compile(r"(?:\+\+|--)\s*([A-Za-z_]\w*)|([A-Za-z_]\w*)\s*(?:\+\+|--|[-+*/%]=.*|=.*\b\2\b.*)")  # ++i, i--, i += 1, i = i + 1 in arithmetic
+DEFAULT = re.compile(r"(\w+)=\$\{\1:?-[^$`]*\}")  # pr=${pr:-5}: the same value again
 LIST_READERS = {"read", "mapfile", "readarray"}  # builtins that fill the variables they name from their input
 LAUNCHERS = {"xargs", "parallel"}  # programs that give the command they run words from their input
 POLL = (
@@ -4169,77 +4170,114 @@ POLL = (
     "--resource https://github.com/OWNER/REPO/pull/N --event com.github.pull_request.state.changed.v1 --timeout 30m` "
     "(it exits 8 when the time runs out), read the PR once when it prints that it is listening (earlier changes are "
     "not reported) and once when it ends. For checks: `gh pr checks N --watch`, then one read. A read that fails says "
-    "nothing about the PR."
+    "nothing about the PR: to try it again, run it again in your next call."
 )
 
 
 class Loop:
     """A loop some commands stand in. waits: it goes round until something
     changes (while, until, watch), not once per item of a list (for, select,
-    while read). names: the variables it sets each round."""
+    while read). names: the variables it sets each round. groups: the ( )
+    subshells it stands in."""
 
-    def __init__(self, waits):
-        self.waits, self.names, self.opened = waits, set(), False
+    def __init__(self, waits, groups=()):
+        self.waits, self.groups, self.names, self.opened = waits, groups, set(), False
         self.cond = []  # a while's or until's condition: its commands before do
         self.segs = []  # every command a round runs, those of functions and shells it starts too
-        self.callers = set()  # the ids of those that hand words to a function or a shell as $1, $2 ..
 
-    def settle(self):
-        """Read what only the whole loop shows: a while read is a list."""
-        for s in self.cond:
-            w, ei = s.words, effective_index(s.words, program_index(s.words))
-            if ei < len(w) and base(w[ei]) == "read":
-                self.waits = False
-        self.kids = {}
-        for s in self.segs:
-            if s.parent is not None:
-                self.kids.setdefault(id(s.parent[0]), []).append((s.parent[1], s))
+    def settle(self, code):
+        """Read what only the whole loop shows (CODE: the Code it is in): a
+        while read is a list; which variables differ from round to round."""
+        self.code = code
+        if any(program(s, wrapped=True) == "read" for s in self.cond):
+            self.waits = False
         self.sleeps = any(sleeps(s) for s in self.segs)
-        size = -1
+        self.listens = any(gh_names(s.words, k)[:2] == ["event", "listen"] for s in self.segs for k in s.gh)
+        size, order = -1, self.segs
         while size != len(self.names):
-            size = len(self.names)
-            for s in self.segs:
+            size, order = len(self.names), order[::-1]
+            fixed = {}  # variable -> the loops inside this one round each command that gives it a fixed value
+            for s in order:
+                for v in self.reset(s):
+                    fixed.setdefault(v, []).append(set(self.inner(s)))
+            for s in order:
+                inner = self.inner(s)
                 self.names |= self.changed(s)
+                self.names |= {v for v in self.counted(s) if not any(inner and not at.intersection(inner) for at in fixed.get(v, ()))}
+
+    def inner(self, s):
+        """The loops S stands in inside this one."""
+        around = self.code.around[id(s)]
+        return around[around.index(self) + 1 :]
 
     def says(self, s, at=None, also=()):
         """Whether S (its words AT, or all of it) names a variable that may
         differ from one round to the next, or one of ALSO."""
         words = [w for i, w in enumerate(s.words) if (at is None or i in at) and i in s.var_words]
         words += [t for _, t in s.redirs] if at is None else []
+        words += [f"${{{t}}}" for i, t in s.ariths if at is None or i in at]
         if any(names_in(w) & self.names.union(also) for w in words):
             return True
-        return any(self.says(kid, None, also) for i, kid in self.kids.get(id(s), ()) if at is None or i in at)
+        return any(self.says(kid, None, also) for i, kid in self.code.kids.get(id(s), ()) if at is None or i in at)
+
+    def reset(self, s):
+        """The variables S gives the same value each round: a count that a loop
+        inside this one keeps starts again from it."""
+        if program(s) == "set":
+            return POSITIONS
+        return {name for i, name in assigned(s) if not self.says(s, {i}, (name,))}
+
+    def counted(self, s):
+        """The variables S moves on from their last value: i++, n=$((n+1)),
+        n=$n1, shift. (The head of for ((n=1; ..; n++)) is that loop's own.)"""
+        if id(s) in self.code.heads:
+            return set()
+        prog, words, pi = program(s), s.words, program_index(s.words)
+        out = {name for i, name in assigned(s) if self.says(s, {i}, (name,)) and not DEFAULT.fullmatch(s.words[i])}
+        if prog == "printf" and "-v" in words:
+            out |= {v for v in read_names(words[words.index("-v") + 1 :][:1]) if self.says(s, None, (v,))}
+        for m in (m for _, t in s.ariths for m in COUNTS.finditer(t)):
+            out.add(m.group(1) or m.group(2))
+        for w in words[pi + 1 :] if prog == "let" else ["".join(words[pi:] or words[-1:])]:
+            m = COUNTS.fullmatch(w) if "$" not in w else None
+            out |= {m.group(1) or m.group(2)} if m else set()
+        return out | (POSITIONS if prog == "shift" and self in self.code.own[id(s)] else set())
 
     def changed(self, s):
-        """The variables S sets to a value that may differ each round: a
-        count, or one built from a variable that does."""
-        out, words, pi = set(), s.words, program_index(s.words)
-        for i, w in enumerate(words):
-            m = ASSIGN.match(w)
-            if m:
-                name = re.match(r"\w+", w).group(0)
-                if i in s.arith_words or self.says(s, {i}, (name,)):
-                    out.add(name)
-        prog = base(words[pi]) if pi < len(words) else ""
-        for w in words[pi + 1 :] if prog == "let" else ["".join(words[pi:] or words[-1:])]:
-            m = COUNTS.fullmatch(w)
-            out |= {m.group(1) or m.group(2)} if m else set()
-        out |= {v for v, vals in loop_vars(words) if vals and self.says(s)}
-        if prog in LIST_READERS and (not self.waits or self.says(s)):
-            out |= read_names(words[pi + 1 :])
-        if id(s) in self.callers and self.says(s):
-            out |= set("123456789@*")
+        """The variables S sets to a value that may differ each round: built
+        from one that does, or the next line of a list."""
+        out = {name for i, name in assigned(s) if self.says(s, {i})}
+        out |= {v for v, vals in loop_vars(s.words) if vals and self.says(s)}
+        if program(s) == "set" and self.says(s):  # set -- $line
+            out |= POSITIONS
+        if program(s) == "getopts":
+            out |= {"OPTARG", *read_names(s.words[program_index(s.words) + 1 :])}
+        if program(s) in LIST_READERS:
+            feeds = any(op == "<" for op, _ in s.redirs) or s.herestrings or s.piped  # its own input, new each round
+            if not self.waits or self.says(s) or not (self.inner(s) or feeds):
+                out |= read_names(s.words[program_index(s.words) + 1 :])
+        first = self.code.args.get(id(s), len(s.words))
+        for i in range(first, len(s.words)):  # the words it hands on as $1, $2 ..
+            if self.says(s, {i}):
+                out |= {str(i - first + 1), "@", "*"}
         return out
 
-    def polls(self, s, which, fed):
+    def polls(self, s, k, fed):
         """Whether this loop reads the same pull request each round, with a
-        wait between (S: the gh command; WHICH: its words that say which PR;
-        FED: a launcher gives it more words)."""
-        if any(i in s.arith_words for i in which) or self.says(s, which):
+        wait between (S: the gh command, gh its word K; FED: a launcher gives
+        it more words)."""
+        which, repo = pr_read(s.words, k)
+        if self.says(s, which):
             return False
-        if not which and any(self.says(x) for x in self.segs if moves_branch(x)):
-            return False  # (the current branch's PR, in a folder or on a branch of this round)
+        moves = {"cd", "pushd"} | (set() if which else {"git"})  # (the current branch's PR; 5 in the folder's repo)
+        if not repo and ("GH_REPO" in self.names or any(self.says(x) for x in self.segs if program(x) in moves)):
+            return False
+        if self.listens and not any(x in self.cond for x in self.code.chain(s)):
+            return False  # (each round waits for gh event listen; a read the loop's end hangs on still polls)
         return self.waits or (self.sleeps and not fed)
+
+
+POSITIONS = frozenset("123456789@*")
 
 
 def names_in(w):
@@ -4248,149 +4286,207 @@ def names_in(w):
     return {x for a, b in VAR_NAME.findall(w) for x in ([a] if a else re.findall(r"[A-Za-z_]\w*|[0-9@*]", b))}
 
 
-def read_names(rest):
-    return {w for w in rest if re.fullmatch(r"[A-Za-z_]\w*", w)} or {"REPLY"}
+def read_names(words):
+    """The variables the words after a read name."""
+    return {w for w in words if re.fullmatch(r"[A-Za-z_]\w*", w)} or {"REPLY"}
+
+
+def assigned(s):
+    """(index, NAME) of each NAME=value word of S."""
+    return [(i, re.match(r"\w+", w).group(0)) for i, w in enumerate(s.words) if ASSIGN.match(w)]
+
+
+def program(s, wrapped=False):
+    """The program S runs, or "" (WRAPPED: the one its wrappers start)."""
+    k = program_index(s.words)
+    k = effective_index(s.words, k) if wrapped else k
+    return base(s.words[k]) if k < len(s.words) else ""
 
 
 def sleeps(s):
     """Whether S waits: sleep, or read with a time limit."""
-    ei = effective_index(s.words, program_index(s.words))
-    prog = base(s.words[ei]) if ei < len(s.words) else ""
-    return prog == "sleep" or (prog == "read" and any(re.match(r"-[a-zA-Z]*t", w) for w in s.words[ei + 1 :]))
+    prog = program(s, wrapped=True)
+    return prog == "sleep" or (prog == "read" and any(re.match(r"-[a-zA-Z]*t", w) for w in s.words))
 
 
-def moves_branch(s):
-    pi = program_index(s.words)
-    return pi < len(s.words) and base(s.words[pi]) in ("cd", "pushd", "git")
+def gh_words(words, k):
+    """The indexes of the words of the gh at K that are no option and no
+    option's value."""
+    out, i = [], k + 1
+    while i < len(words):
+        if words[i].startswith("-"):
+            i += 2 if words[i] in GH_VALUED else 1
+        else:
+            out.append(i)
+            i += 1
+    return out
+
+
+def gh_names(words, k):
+    return [words[i] for i in gh_words(words, k)]
 
 
 def pr_read(words, k):
-    """The indexes of the words that say which pull request the gh at word K
-    reads with pr view or pr checks, or None for any other gh command."""
-    names, which, i = [], {j for j in range(k) if words[j].startswith("GH_REPO=")}, k + 1
-    while i < len(words):
-        w = words[i]
-        if w.startswith("-"):
-            if w in ("-R", "--repo"):
-                which.add(i + 1)
-            elif w.startswith(("-R", "--repo=")):
-                which.add(i)
-            i += 2 if w in GH_VALUED else 1
-            continue
-        if len(names) < 2:
-            names.append(w)
-        else:
-            which.add(i)
-        i += 1
-    return which if names in (["pr", "view"], ["pr", "checks"]) else None
+    """(the indexes of the words that say which pull request the gh pr command
+    at word K reads, whether they name its repo too)."""
+    repo = {j for j in range(k) if words[j].startswith("GH_REPO=")}
+    for i in range(k + 1, len(words)):
+        if words[i] in ("-R", "--repo"):
+            repo.add(i + 1)
+        elif words[i].startswith(("-R", "--repo=")):
+            repo.add(i)
+    which = set(gh_words(words, k)[2:])
+    return which | repo, bool(repo) or any("://" in words[i] for i in which)
 
 
-def place_loops(segs):
-    """(the loops each of SEGS stands in by its own command list, {function:
-    the commands of its body}). A list a for loop walks is read once, before
-    the loop, so it stands outside it."""
-    lists, own, bodies = {}, {}, {}
-    for s in segs:
-        lists.setdefault(s.scope, []).append(s)
-    for lst in lists.values():
-        stack, group_fn, pending = [], {}, None  # stack: (the ( )s it opened in, a Loop or a { }'s function name)
-        for n, s in enumerate(lst):
-            words = s.words
-            i, head, _ = shellpath.lead(words)
-            if s.pattern and head is None:
-                own[id(s)] = []  # (a case pattern: no command, and a while) opens nothing)
+def before_leaving(lst):
+    """{id: the ( )s it leaves a loop in} for each command of the list LST that
+    a break or an exit always follows, with nothing between that could skip it."""
+    out, leaves, outer = {}, False, []  # outer: the same for the ( )s around, read from the end
+    for s, after in zip(lst[-2::-1], lst[:0:-1]):
+        w = after.words[:1]
+        if after.sep == ")" and not s.pattern:
+            outer.append((leaves, after.groups))
+            leaves = False
+        elif after.sep == "(" and outer and not after.pattern:
+            leaves = outer.pop()[0]
+        elif after.sep not in (";", "\n", "|", "|&", "&&", "||") or (w and (w[0] in shellpath.KEYWORDS or w[0] in ("for", "select", "case"))):
+            leaves = False
+        elif w in (["break"], ["exit"]) and after.sep in (";", "\n"):
+            leaves = True
+        at = [groups for ends, groups in [*outer, (leaves, s.groups)] if ends]
+        if at:
+            out[id(s)] = at[-1]
+    return out
+
+
+class Code:
+    """The commands a shell text runs, those of the shells, functions and
+    substitutions in it too, and the loops each stands in."""
+
+    def __init__(self, text, ctx):
+        self.ctx = ctx
+        self.segs = []  # every command
+        self.own = {}  # id -> the loops of its own command list around it
+        self.up = {}  # id -> the command whose substitution or shell code it is in
+        self.kids = {}  # id -> (word index, command) of each substitution in it
+        self.bodies = {}  # function -> the commands of its body
+        self.args = {}  # id -> the index of the word it hands on as $1
+        self.heads = set()  # ids of the commands in the (( )) of a for
+        self.reads = []  # (command, index of its gh, whether a launcher gives it words)
+        self.read(text, None, [], 0)
+        calls = [s for s in self.segs if program(s) in self.bodies]
+        self.called = {}  # id -> the loops a function's body runs in because a call stands in them
+        grew = True
+        while grew:
+            grew = False
+            for s in calls:
+                self.args[id(s)] = program_index(s.words) + 1
+                around = self.inside(s)
+                for b in self.bodies[program(s)]:
+                    has = self.called.setdefault(id(b), [])
+                    new = [x for x in around if x not in has]
+                    has += new
+                    grew = grew or bool(new)
+        self.around = {id(s): self.inside(s) for s in self.segs}
+
+    def chain(self, s):
+        """S, the command whose substitution or code it is in, and so on up."""
+        while s is not None:
+            yield s
+            s = self.up[id(s)]
+
+    def inside(self, s):
+        """The loops S runs in, outermost first."""
+        return list(dict.fromkeys(x for t in [*self.chain(s)][::-1] for x in [*self.called.get(id(t), ()), *self.own[id(t)]]))
+
+    def read(self, text, up, outer, depth):
+        """Read TEXT, code the command UP runs (OUTER: a watch around it)."""
+        if depth > 8:
+            return  # (analyze refuses shells nested this deep)
+        segs = Lexer(text).run()
+        self.place(segs)
+        self.segs += segs
+        for s in segs:
+            if s.parent is not None:
+                self.kids.setdefault(id(s.parent[0]), []).append((s.parent[1], s))
+            else:
+                self.own[id(s)] = [*outer, *self.own[id(s)]]
+            self.up[id(s)] = s.parent[0] if s.parent is not None else up
+            words, pi, s.gh = s.words, program_index(s.words), []
+            if pi >= len(words):
                 continue
-            top = next((x for _, x in reversed(stack) if isinstance(x, Loop)), None)
-            if pending and n > pending[2] and len(s.groups) > pending[1]:
-                group_fn[s.groups[pending[1]]] = pending[0]  # f() ( .. )
-                pending = None
-            if top and not top.opened and not top.waits and s.paren:
-                top.names |= set(re.findall(r"[A-Za-z_]\w*", " ".join(words)))  # for ((i=0; ..))
-            for k, w in enumerate(words[:i] if head is None else words[: head + 1]):
-                if w in ("while", "until", "for", "select"):
-                    top = Loop(w in ("while", "until"))
-                    top.names |= {v for v, _ in loop_vars(words[k:])} if not top.waits else set()
-                    stack.append((s.groups, top))
-                elif w == "do" and top:
-                    top.opened = True
-                elif w == "function":
-                    pending = (words[k + 1] if k + 1 < len(words) else "", len(s.groups), n)
-                elif w == "{" and top and not top.opened and not top.waits:
-                    top.opened = True  # for x in ..; { .. }
-                elif w == "{":
-                    stack.append((s.groups, pending and pending[0]))
+            ei = effective_index(words, pi)
+            ep, code, fed, found = run_code(s, pi)
+            texts = [*code, *fed, *(s.bodies if ep in RUNNERS or found else ())]
+            if ep in ("ssh", "su", "wsl", "wsl.exe", "tmux"):  # their command is one quoted word
+                texts += [w for w in words[ei + 1 :] if re.search(r"\s", w)]
+            if ep in SHELLS and code:  # bash -c CODE NAME $1 $2 ..
+                self.args[id(s)] = next((i for i, w in enumerate(words) if w in code), len(words)) + 2
+            runs = kind_of(s, ei, self.ctx, [self.ctx.cwd], {}) == "exec"  # (echo gh pr view: text)
+            for k in range(ei, len(words)):
+                if k > ei and not runs:
+                    break
+                if base(words[k]) == "gh":
+                    s.gh.append(k)
+                    if gh_names(words, k)[:2] in (["pr", "view"], ["pr", "checks"]) and "--watch" not in words:  # (--watch waits by itself)
+                        self.reads.append((s, k, base(words[ei]) in LAUNCHERS))
+                elif base(words[k]) == "watch":
+                    self.read(" ".join(words[k + 1 :]), s, [Loop(True)], depth + 1)
+                    break
+            for t in dict.fromkeys(texts):
+                self.read(t, s, [], depth + 1)
+
+    def place(self, segs):
+        """Put each of SEGS in the loops of its own command list, and in the
+        function whose body it is. A list a for loop walks is read once, before
+        the loop, so it stands outside it."""
+        lists = {}
+        for s in segs:
+            lists.setdefault(s.scope, []).append(s)
+        for lst in lists.values():
+            stack, group_fn, pending = [], {}, None  # stack: (the ( )s it opened in, a Loop or a { }'s function name)
+            top, last = None, before_leaving(lst)
+            for n, s in enumerate(lst):
+                words = s.words
+                i, head, _ = shellpath.lead(words)
+                if s.pattern and head is None:
+                    self.own[id(s)] = []  # (a case pattern: no command, and a while) opens nothing)
+                    continue
+                if pending and n > pending[2] and len(s.groups) > pending[1]:
+                    group_fn[s.groups[pending[1]]] = pending[0]  # f() ( .. )
                     pending = None
-                elif w in ("}", "done") and stack and stack[-1][0] == s.groups:  # (not (( done )), a variable)
-                    stack.pop()
-                    top = next((x for _, x in reversed(stack) if isinstance(x, Loop)), None)
-            if words and i == len(words) - 1 and [x.sep for x in lst[n + 1 : n + 3]] == ["(", ")"] and not lst[n + 1].words:
-                pending = (words[-1], len(s.groups), n + 1)  # f() ..: past its empty ( )
-            if top and top.waits and not top.opened:
-                top.cond.append(s)
-            own[id(s)] = [x for _, x in stack if isinstance(x, Loop) and (x.waits or x.opened)]
-            for f in [x for _, x in stack if isinstance(x, str)] + [group_fn[g] for g in s.groups if g in group_fn]:
-                bodies.setdefault(f, []).append(s)
-    return own, bodies
-
-
-def read_loops(text, ctx, outer, reads, loops, depth=0):
-    """Every gh pr view and gh pr checks the shell text TEXT runs, into READS
-    as (command, its words that say which PR, whether a launcher adds more,
-    the loops it runs in); every loop into LOOPS. OUTER: the loops TEXT itself
-    runs in."""
-    if depth > 8:
-        return  # (analyze refuses shells nested this deep)
-    segs = Lexer(text).run()
-    own, bodies = place_loops(segs)
-    called = {}  # id -> the loops a function's body runs in because a call stands in them
-
-    def inside(s):
-        up = inside(s.parent[0]) if s.parent is not None else []
-        return list(dict.fromkeys([*up, *own.get(id(s), ()), *called.get(id(s), ())]))
-
-    def program(s):
-        pi = program_index(s.words)
-        return s.words[pi] if pi < len(s.words) else ""
-
-    calls = [s for s in segs if program(s) in bodies]
-    grew = True
-    while grew:
-        grew = False
-        for s in calls:
-            for b in bodies[program(s)]:
-                has = called.setdefault(id(b), [])
-                new = [x for x in inside(s) if x not in has]
-                has += new
-                grew = grew or bool(new)
-    for s in segs:
-        around = [*outer, *inside(s)]
-        loops.update(dict.fromkeys(around))
-        words, pi = s.words, program_index(s.words)
-        for x in around:
-            x.segs.append(s)
-        if pi >= len(words):
-            continue
-        ei = effective_index(words, pi)
-        ep, code, fed, found = run_code(s, pi)
-        texts = [*code, *fed, *(s.bodies if ep in RUNNERS or found else ())]
-        if texts or program(s) in bodies:
-            for x in around:
-                x.callers.add(id(s))
-        runs = kind_of(s, ei, ctx, [ctx.cwd], {}) == "exec"  # (echo gh pr view: text)
-        for k in range(ei, len(words)):
-            if k > ei and not runs:
-                break
-            if base(words[k]) == "gh":
-                which = pr_read(words, k)
-                if which is not None:
-                    reads.append((s, which, base(words[ei]) in LAUNCHERS, around))
-            elif base(words[k]) == "watch":
-                again = Loop(True)
-                loops[again] = None
-                read_loops(" ".join(words[k + 1 :]), ctx, [*around, again], reads, loops, depth + 1)
-                break
-        for t in dict.fromkeys(texts):
-            read_loops(t, ctx, around, reads, loops, depth + 1)
+                if top and not top.opened and not top.waits and len(s.groups) > len(top.groups):
+                    top.names |= set(re.findall(r"[A-Za-z_]\w*", " ".join(words)))  # for ((i=0; ..))
+                    self.heads.add(id(s))
+                empty = [x.sep for x in lst[n + 1 : n + 3]] == ["(", ")"] and not lst[n + 1].words  # NAME ()
+                for k, w in enumerate(words[:i] if head is None else words[: head + 1]):
+                    if w in ("while", "until", "for", "select"):
+                        top = Loop(w in ("while", "until"), s.groups)
+                        top.names |= {v for v, _ in loop_vars(words[k:])} if not top.waits else set()
+                        stack.append((s.groups, top))
+                    elif w == "do" and top:
+                        top.opened = True
+                    elif w == "function":
+                        pending = (words[k + 1] if k + 1 < len(words) else "", len(s.groups), n + empty)
+                    elif w == "{" and top and not top.opened and not top.waits:
+                        top.opened = True  # for x in ..; { .. }
+                    elif w == "{":
+                        stack.append((s.groups, pending and pending[0]))
+                        pending = None
+                    elif w in ("}", "done") and stack and stack[-1][0] == s.groups:  # (not (( done )), a variable)
+                        stack.pop()
+                        top = next((x for _, x in reversed(stack) if isinstance(x, Loop)), None)
+                if empty and i == len(words) - 1:
+                    pending = (words[-1], len(s.groups), n + 1)  # f() ..: past its empty ( )
+                if top and top.waits and not top.opened:
+                    top.cond.append(s)
+                own = [x for _, x in stack if isinstance(x, Loop) and (x.waits or x.opened)]
+                ended = [x for x in own if x.groups == last.get(id(s))][-1:]  # (that loop ends right after it: it runs once)
+                own = [x for x in own if x not in ended]
+                self.own[id(s)] = own
+                for f in [x for _, x in stack if isinstance(x, str)] + [group_fn[g] for g in s.groups if g in group_fn]:
+                    self.bodies.setdefault(f, []).append(s)
 
 
 def check_pr_polls(cmd, ctx):
@@ -4400,13 +4496,16 @@ def check_pr_polls(cmd, ctx):
     over a list of PRs reads each once, and passes. Read from the command's
     structure, so text that quotes such a loop (an issue body, a heredoc
     written to a file) is no loop."""
-    if not re.search(r"gh.*pr", re.sub(r"['\"\\\n]", "", cmd), re.S):
+    if "gh" not in cmd or "pr" not in cmd:
         return
-    reads, loops = [], {}
-    read_loops(cmd, ctx, [], reads, loops)
+    code = Code(cmd, ctx)
+    loops = dict.fromkeys(x for s, _, _ in code.reads for x in code.around[id(s)])
+    for s in code.segs if loops else ():
+        for x in code.around[id(s)]:
+            x.segs.append(s)
     for x in loops:
-        x.settle()
-    if any(x.polls(s, which, fed) for s, which, fed, around in reads for x in around):
+        x.settle(code)
+    if any(x.polls(s, k, fed) for s, k, fed in code.reads for x in code.around[id(s)]):
         ctx.deny("poll", POLL)
 
 

@@ -1,15 +1,21 @@
 # IMPL: klepsydra main
 
 ## Branch guard-919 (#919): the fleet guard refuses loops that poll a PR
-- fleet_guard.py `check_pr_polls` (kind `poll`), called at the end of the top `analyze`: `place_loops`
-  puts each command in its loops, `read_loops` follows functions, shells, watch and xargs, `Loop`
-  works out which variables differ per round. while/until/watch on the same PR: refused; for/select/
-  while read only with a sleep; a different PR each round passes. Monitor is in the hook's matcher.
-  `run_code` moved out of `analyze`, shared (13 mutant rows moved with it). Entry trigger: `polls`.
-- Checked: test_guard.py case table; test_polls.py (new) against bash; 4,846 real `gh pr view/checks`
-  commands from transcripts: 155 refused, all real polls.
-- Next: own mutants all killed, elenchus rounds to clean, make pre-push (alone), PR, merge, AJ's root
-  install (docs/fleet-guard.md: the guard's files are root-owned), live check, fleet done guard-919.
+- fleet_guard.py `check_pr_polls` (kind `poll`), called at the end of the top `analyze`. `Code` reads
+  every command, those of functions, shells, substitutions, ssh, tmux and watch too, with one table of
+  functions; `Code.place` puts each in its loops; `Loop.settle` finds the variables that differ per
+  round. while/until/watch on the same PR: refused; for/select/while read only with a sleep.
+- Passes: a PR of each round, a read right before break or exit, rounds that wait for `gh event listen`,
+  `gh pr checks --watch`. Limits (docs/fleet-guard.md): script files, other languages, gh api / list.
+- shellpath.py: `(a)` in a case opens no subshell; `Seg.ariths` keeps each $(( ))'s text. `run_code`
+  moved out of `analyze`, shared (13 mutant rows moved with it). Entry trigger: `polls`.
+- Checked: case table; test_polls.py (new: loops against bash, random words for crashes); own mutants
+  (127) all killed; main's verdicts on 2,881 real commands unchanged but for polls; 155 of 4,846 real
+  `gh pr view/checks` commands refused, all real waits.
+- Review: r1 (/code-review 11 findings, reader 5 Should-fix) all fixed. Deferred, Minor: `while [[ .. ]] do`
+  with no `;` (the shared reader takes the body as [['s words, for every rule).
+- Next: r2 with a fresh reader until clean, make pre-push (alone), PR, merge, AJ's root install
+  (docs/fleet-guard.md), live check, fleet done guard-919.
 
 ## Landed 12-20: #784 every API job on the Headless runs row (PR #924, 04eb85f4)
 - API config folders run no hooks, so headless jobs never reached the day log. headless.sh now

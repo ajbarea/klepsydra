@@ -84,11 +84,14 @@ strings name. The needs-you check runs at every level a shell runs.
 A poll is judged by the loop, not by the words. A `while`, `until` or `watch`
 is refused when its condition or body reads the same PR each round; a `for`,
 `select` or `while read` only when it also sleeps. The read counts in a function
-the loop calls, a subshell, `bash -c` or `eval`, or behind `timeout` or `xargs`. A loop
-that reads a different PR each round (`for n in 5 6; do gh pr view "$n"; done`)
-passes, and so does text that quotes a loop: an issue body, a heredoc written to a
-file. Not covered: a loop in another language or in a script file, and polls
-through `gh api`, `gh pr list` or `gh run view`.
+the loop calls, a subshell, `bash -c`, `eval`, `ssh` or `tmux`, or behind `timeout` or
+`xargs`. These pass: a loop that reads a different PR each round (`for n in 5 6; do gh pr
+view "$n"; done`), a read right before `break`, a loop whose rounds each wait for `gh event
+listen` or `gh pr checks --watch`, and text that quotes a loop (an issue body, a heredoc
+written to a file). A loop that only retries a failed read is refused too: the guard
+cannot tell the two apart. Not covered: a loop in another language or a script file, a
+function that calls itself, a program named by a variable, and polls through `gh api`,
+`gh pr list`, `gh pr status` or `gh run view`.
 
 `make test-guard` runs generated commands in a sandboxed bash and fails when bash
 ran something the guard let through, checks each write's path against the file
