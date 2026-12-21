@@ -4169,7 +4169,7 @@ POLL = (
     "failed read ends it as if the PR had changed. Wait for the event instead, in the background: `gh event listen "
     "--resource https://github.com/OWNER/REPO/pull/N --event com.github.pull_request.state.changed.v1 --timeout 30m` "
     "(it exits 8 when the time runs out), read the PR once when it prints that it is listening (earlier changes are "
-    "not reported) and once when it ends. For checks: `gh pr checks N --watch`, then one read. A read that fails says "
+    "not reported) and once when it ends (`gh event listen --help` lists the other events). For checks: `gh pr checks N --watch`, then one read. A read that fails says "
     "nothing about the PR: to try it again, run it again in your next call."
 )
 
@@ -4339,22 +4339,36 @@ def pr_read(words, k):
     return which | repo, bool(repo) or any("://" in words[i] for i in which)
 
 
-def before_leaving(lst):
+def subshells(lst):
+    """{id: the ( )s it stands in} for each command of the list LST. The ( )
+    around a case pattern, (a), is no subshell (Seg.groups counts its ()."""
+    out, stack, before = {}, (), None
+    for n, s in enumerate(lst):
+        if s.sep == "(" and not (s.pattern and shellpath.lead(s.words)[1] is None):
+            stack += (n,)
+        elif s.sep == ")" and not before.pattern:
+            stack = stack[:-1]
+        out[id(s)], before = stack, s
+    return out
+
+
+def before_leaving(lst, groups):
     """{id: the ( )s it leaves a loop in} for each command of the list LST that
-    a break or an exit always follows, with nothing between that could skip it."""
+    a break, exit or return always follows, with nothing between that could
+    skip it (GROUPS: subshells' answer)."""
     out, leaves, outer = {}, False, []  # outer: the same for the ( )s around, read from the end
     for s, after in zip(lst[-2::-1], lst[:0:-1]):
         w = after.words[:1]
         if after.sep == ")" and not s.pattern:
-            outer.append((leaves, after.groups))
+            outer.append((leaves, groups[id(after)]))
             leaves = False
         elif after.sep == "(" and outer and not after.pattern:
             leaves = outer.pop()[0]
-        elif after.sep not in (";", "\n", "|", "|&", "&&", "||") or (w and (w[0] in shellpath.KEYWORDS or w[0] in ("for", "select", "case"))):
+        elif after.sep not in (";", "\n", "|", "|&", "&&", "||") or (w and (w[0] in shellpath.KEYWORDS or w[0] in ("for", "select", "case", "continue"))):
             leaves = False
-        elif w in (["break"], ["exit"]) and after.sep in (";", "\n"):
+        elif w in (["break"], ["exit"], ["return"]) and after.sep in (";", "\n"):
             leaves = True
-        at = [groups for ends, groups in [*outer, (leaves, s.groups)] if ends]
+        at = [where for ends, where in [*outer, (leaves, groups[id(s)])] if ends]
         if at:
             out[id(s)] = at[-1]
     return out
@@ -4380,6 +4394,7 @@ class Code:
         grew = True
         while grew:
             grew = False
+            calls = calls[::-1]  # (a chain of calls settles in two passes, whichever way it runs)
             for s in calls:
                 self.args[id(s)] = program_index(s.words) + 1
                 around = self.inside(s)
@@ -4446,46 +4461,47 @@ class Code:
             lists.setdefault(s.scope, []).append(s)
         for lst in lists.values():
             stack, group_fn, pending = [], {}, None  # stack: (the ( )s it opened in, a Loop or a { }'s function name)
-            top, last = None, before_leaving(lst)
+            groups = subshells(lst)
+            top, last = None, before_leaving(lst, groups)
             for n, s in enumerate(lst):
-                words = s.words
+                words, at = s.words, groups[id(s)]
                 i, head, _ = shellpath.lead(words)
                 if s.pattern and head is None:
                     self.own[id(s)] = []  # (a case pattern: no command, and a while) opens nothing)
                     continue
-                if pending and n > pending[2] and len(s.groups) > pending[1]:
-                    group_fn[s.groups[pending[1]]] = pending[0]  # f() ( .. )
+                if pending and n > pending[2] and len(at) > pending[1]:
+                    group_fn[at[pending[1]]] = pending[0]  # f() ( .. )
                     pending = None
-                if top and not top.opened and not top.waits and len(s.groups) > len(top.groups):
+                if top and not top.opened and not top.waits and len(at) > len(top.groups):
                     top.names |= set(re.findall(r"[A-Za-z_]\w*", " ".join(words)))  # for ((i=0; ..))
                     self.heads.add(id(s))
                 empty = [x.sep for x in lst[n + 1 : n + 3]] == ["(", ")"] and not lst[n + 1].words  # NAME ()
                 for k, w in enumerate(words[:i] if head is None else words[: head + 1]):
                     if w in ("while", "until", "for", "select"):
-                        top = Loop(w in ("while", "until"), s.groups)
+                        top = Loop(w in ("while", "until"), at)
                         top.names |= {v for v, _ in loop_vars(words[k:])} if not top.waits else set()
-                        stack.append((s.groups, top))
+                        stack.append((at, top))
                     elif w == "do" and top:
                         top.opened = True
                     elif w == "function":
-                        pending = (words[k + 1] if k + 1 < len(words) else "", len(s.groups), n + empty)
+                        pending = (words[k + 1] if k + 1 < len(words) else "", len(at), n + empty)
                     elif w == "{" and top and not top.opened and not top.waits:
                         top.opened = True  # for x in ..; { .. }
                     elif w == "{":
-                        stack.append((s.groups, pending and pending[0]))
+                        stack.append((at, pending and pending[0]))
                         pending = None
-                    elif w in ("}", "done") and stack and stack[-1][0] == s.groups:  # (not (( done )), a variable)
+                    elif w in ("}", "done") and stack and stack[-1][0] == at:  # (not (( done )), a variable)
                         stack.pop()
                         top = next((x for _, x in reversed(stack) if isinstance(x, Loop)), None)
                 if empty and i == len(words) - 1:
-                    pending = (words[-1], len(s.groups), n + 1)  # f() ..: past its empty ( )
+                    pending = (words[-1], len(at), n + 1)  # f() ..: past its empty ( )
                 if top and top.waits and not top.opened:
                     top.cond.append(s)
                 own = [x for _, x in stack if isinstance(x, Loop) and (x.waits or x.opened)]
                 ended = [x for x in own if x.groups == last.get(id(s))][-1:]  # (that loop ends right after it: it runs once)
                 own = [x for x in own if x not in ended]
                 self.own[id(s)] = own
-                for f in [x for _, x in stack if isinstance(x, str)] + [group_fn[g] for g in s.groups if g in group_fn]:
+                for f in [x for _, x in stack if isinstance(x, str)] + [group_fn[g] for g in at if g in group_fn]:
                     self.bodies.setdefault(f, []).append(s)
 
 

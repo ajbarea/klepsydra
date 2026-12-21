@@ -335,9 +335,6 @@ class Lexer:
             ):  # (esac) after ;; or ( closes the case: the ) is the $(..)'s or ( )'s (bash 5.2: $(case q in (esac) x;; esac) runs no x)
                 st["seg"].pattern = True  # a case pattern, not a command
                 st["case"] = "body"
-                if st["seg"].sep == "(":  # (a): its ( opened no subshell
-                    st["depth"] -= 1
-                    st["groups"].pop()
                 endseg(")")
                 i += 1
             elif c == ")":
