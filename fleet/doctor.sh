@@ -212,6 +212,27 @@ report "${ka_st:-FAIL}" "keepalive" "${ka_d:-fleet keepalive --doctor gave no an
 IFS=$'\t' read -r sc_st sc_d < <(python3 -I "$here/schedule.py" --doctor 2>/dev/null)
 report "${sc_st:-FAIL}" "schedule" "${sc_d:-fleet schedule --doctor gave no answer}"
 
+# The briefing sync: its failing streak, if any, from sync-briefing.state.
+briefing_sync_check() {
+  local dnow=${FLEET_NOW:-$now}
+  [[ $dnow =~ ^[0-9]{1,15}$ ]] || dnow=$now
+  dnow=$((10#$dnow))
+  if ! briefing_state_read; then
+    report ok "briefing sync" "no failing streak"
+    return 0
+  fi
+  local age=$(( dnow - BSYNC_SINCE ))
+  (( age < 0 )) && age=0
+  local since_s age_s run_w=runs st=warn
+  since_s=$(briefing_fmt_since "$BSYNC_SINCE" "$dnow")
+  age_s=$(briefing_fmt_dur "$age")
+  (( BSYNC_COUNT == 1 )) && run_w=run
+  (( BSYNC_COUNT >= 3 )) && st=FAIL
+  report "$st" "briefing sync" "failed $BSYNC_COUNT $run_w in a row since $since_s ($age_s): $BSYNC_REASON" \
+    count="$BSYNC_COUNT" since="$BSYNC_SINCE" reason="$BSYNC_REASON"
+}
+briefing_sync_check
+
 # The newest live session file of tmux pane PANE.
 session_of() {
   local f pane ended at best="" best_at=-1
