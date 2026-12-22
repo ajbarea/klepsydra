@@ -1,6 +1,6 @@
 # IMPL: klepsydra main
 
-## Branch refactor/faces-allocator-884 (#884, #882; refs #779, #675): one face allocator, one `face` field
+## Landed 12-22: #884, #882 one face allocator, one `face` field (PR #942, a56435f2)
 - Design: docs/faces.md. The fleet hook's `allocate_face` gives each session one face at its start, in
   its record; crate, pages, Ledger, strip, phone, doctor, handoff and keryx only read it. Gone: own-voice
   precedence, `ceded`, `picks.json`, `castPicks`, `characterOf`, the Ledger's voices / home_voices / picks / labels.
@@ -17,14 +17,16 @@
   Clear mark lost at SessionEnd, no-theme rescans, legacy faceless orchestrators; reader 1 Should-fix: an id
   anywhere in argv passed, now the exact pair; launcher leak). Latency against main measured:
   78 vs 94 ms per tool call, 333 vs 239 ms per async session start (r3). keryx half: ajbarea/keryx#140 (safe first: with no `face` it chooses as before).
-- r4 verify: 1 Should-fix (theme test on every event, now only with no face) + fleet t() drops agent names.
-  keryx#140 merged 12-21 (d7726d5c, 4 rounds). make pre-push passed (fixed #937: watcher test matched live fleet).
-- Next: `env -u TMUX_PANE -u TMUX make pre-push` (tree 0d947466 passed; only IMPL.md changed since), push,
-  `gh pr create` (labels refactor + engine:opus, assignee ajbarea, body ~/.local/state/faces-884/pr.md), merge on
-  green, `fleet install`, `python3 -I ~/.local/state/faces-884/fill_faces.py DATADIR LOCKFILE --write` BEFORE
-  starting the new app (dry run first), build-windows + install, look at then delete picks.json, live check 960/1920.
-  Filed 12-21: #936 (receiver test race), #937 (fixed here), keryx#141. Clean up: faces-base worktree,
-  /mnt/c/Users/ajbar/AppData/Local/Temp/faces-lat.
+- r4 verify: 1 Should-fix (theme test on every event), fixed; keryx#140 merged (d7726d5c). Also fixed #937.
+- Verify of that fix after merge (fresh Opus reader, 12-22): no bug; hook before/after identical over 756 cells,
+  hook 775, delegate 210, launcher 344. Minor: only the `-r` test stopped; the `-f`/`-nt` stats stay, for
+  recolouring. Should-fix, fixed in this PR: `fleet install` now also takes the four agent names out of a
+  running server's environment, as it did the trace (doctor shard check, mutant killed). The live server held none.
+- Deployed 12-22 00:25: `fleet install --hooks`, then fill_faces.py (~/.local/state/faces-884) wrote today's
+  records' faces from the wall log; picks.json deleted; app built and installed. Live wall at 960/1920:
+  four running sessions, four distinct faces, Today one row per face (shots/2026-12-22/klepsydra-884-*).
+- Follow-ups: #779 (numbering a repeat), #935 (stale wall/phone browser checks), #936 (receiver test race),
+  keryx#141.
 
 ## Landed 12-21: #919 the fleet guard refuses loops that poll a PR
 - fleet_guard.py `check_pr_polls` (kind `poll`), called at the end of the top `analyze`. `Code` reads
