@@ -235,7 +235,7 @@
 
 /* The wall around it */
 body[data-view="day"] :is(#wall, #empty, .limits, #queue-file) { display: none !important; }
-#water-clock { color-scheme: dark; min-height: calc(100vh - var(--bar-h, 64px)); border-radius: 10px; overflow: hidden; }
+#water-clock { color-scheme: dark; min-height: calc(100vh - 64px); border-radius: 10px; overflow: hidden; }
 #water-clock:focus { outline: none; }
 
 /* header: the pool, the day's figures, the range */

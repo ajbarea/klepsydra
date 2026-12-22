@@ -451,9 +451,7 @@ def view_switch(run, browser, port, needs):
         run.check(s["active"] not in ("agents-pill", "day-pill") and s["dayTip"] == s["agentsTip"] == "hidden", f"{tag}: Tab past the switch leaves no name behind", [s["active"], s["dayTip"], s["agentsTip"]])
         if layout == "E":
             # Compact cards change nothing in the header: the switch keeps its geometry and still swaps views.
-            page.evaluate("document.querySelector('.gear').open = true")
-            page.click("label:has(input[name=density][value=compact])")
-            page.evaluate("document.querySelector('.gear').open = false")
+            page.evaluate("document.getElementById('settings-open').click(); document.querySelector('#row-card_density [data-value=compact]').click(); document.getElementById('settings-back').click()")
             page.click("#agents-pill")
             page.wait_for_timeout(150)
             compact = page.evaluate("[document.getElementById('wall').dataset.density, [...document.querySelectorAll('.vs-seg')].map((b) => { const r = b.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height), b.querySelector('svg') ? 1 : 0]; })]")

@@ -26,6 +26,14 @@ fn folder(app: &tauri::AppHandle) -> Option<PathBuf> {
         .or_else(|| app.path().app_log_dir().ok())
 }
 
+/// The tray's "Open logs folder". Nothing is logged yet on a first run, so
+/// the folder is made first.
+pub fn open_folder(app: &tauri::AppHandle) -> Result<(), String> {
+    let dir = folder(app).ok_or("klepsydra has no data folder")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    crate::launch::open_dir(&dir)
+}
+
 /// The plugin's rotating file alone. Its format is the dispatch's own, the
 /// first formatter a record meets: fern rebuilds the record for the next
 /// one without its key-values, which would drop `session_id`. The UTC

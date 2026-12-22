@@ -368,7 +368,7 @@ test("the layout pref: B by default, D and E kept, anything else B; the app keep
   const fleet = read("src-tauri/src/fleet.rs");
   assert.match(fleet, /const LAYOUTS: \[&str; 3\] = \["B", "D", "E"\];/, "the app's list matches rooms.js");
   const wall = read("src/fleet/wall.js");
-  assert.match(wall, /tauri\("get_needs_layout"\)\.then\(\(l\) => rooms\.setLayout\(l\)/);
+  assert.match(wall, /tauri\("get_needs_layout"\)\.then\(\(l\) => \{\s*rooms\.setLayout\(l\);/);
   assert.match(wall, /tauri\("set_needs_layout", \{ layout \}\)/);
 });
 

@@ -345,7 +345,7 @@ test("only Ping and a card's reply button make a sound", () => {
 /** Rust source with its comments removed, so a comment cannot satisfy a guard. */
 const stripRustComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
 
-test("Ping plays only its embedded chimes, and only the tray previews past the quiet check", () => {
+test("Ping plays only its embedded chimes, and only turning it on previews past the quiet check", () => {
   const code = stripRustComments(read(PING)).replace(/\s+/g, "");
   const calls = code.match(/(snd)?PlaySound[AW]?\(/g) ?? [];
   assert.deepEqual(calls, ["PlaySoundW("]);
@@ -687,16 +687,6 @@ test("the compact card's +N chip names its repos in its accessible name and on h
   assert.match(src, /show\(more, c\.alsoChip\?\.text\)/);
   assert.match(src, /more\.title = c\.alsoChip\?\.label \?\? ""/);
   assert.match(src, /more\.setAttribute\("aria-label", c\.alsoChip\.label\)/);
-});
-
-test("the density control is a labelled radio group, Auto checked until the saved choice loads", () => {
-  const html = read("src/wall.html");
-  const picker = html.slice(html.indexOf('<fieldset class="density">'), html.indexOf("</fieldset>"));
-  assert.match(picker, /<legend class="visually-hidden">Card density<\/legend>/);
-  const values = [...picker.matchAll(/<input type="radio" name="density" value="(\w+)"( checked)? \/>/g)].map((m) => m[1] + (m[2] ?? ""));
-  assert.deepEqual(values, ["auto checked", "comfortable", "compact"]);
-  const css = read("src/fleet/wall.css");
-  assert.match(css, /\.density label:has\(input:focus-visible\) \{ outline: 2px solid var\(--card-focus\)/, "a keyboard user sees where they are");
 });
 
 test("with no ring key on the bar, the ring explains its arcs on hover and the crew line counts them for screen readers (#248)", () => {

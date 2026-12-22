@@ -82,7 +82,8 @@ test("the empty state: the theme keeper's portrait as decoration, the title, wha
   assert.match(block, /<span id="clear-note" role="status"><\/span>/, "the clear link has a note of its own");
   assert.ok(!/—/.test(block), "no em-dash in the copy");
   // One main landmark holds a level-one heading, the wall and the empty state (axe landmark-one-main, page-has-heading-one).
-  assert.equal((html.match(/<main\b/g) ?? []).length, 1);
+  // The settings page is a main of its own, hidden while the wall shows and the other way round.
+  assert.deepEqual([...html.matchAll(/<main\b([^>]*)>/g)].map((m) => [m[1].match(/id="(\w+)"/)[1], /\bhidden\b/.test(m[1])]), [["main", false], ["settings", true]]);
   const main = html.slice(html.indexOf("<main"), html.indexOf("</main>"));
   assert.match(main, /<h1 id="wall-title" class="visually-hidden">Claude Code sessions<\/h1>\s*<section id="wall" class="wall" aria-labelledby="wall-title" tabindex="-1"><\/section>/, "the heading sits right before the wall it names");
   assert.ok(main.indexOf('<section id="wall"') < main.indexOf('<section id="empty"'), "the empty state stands where the wall stands");

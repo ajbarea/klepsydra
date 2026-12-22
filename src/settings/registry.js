@@ -1,0 +1,232 @@
+// The settings page's rows. Rows are data, not markup: a setting is added by
+// adding a row here.
+//
+// A row either talks to the app itself (`read`, `write`, both through
+// `invoke`) or is bound to state the wall holds (`bind`: the density, the
+// layout, the cast, the meter, its background, + New session's default). A
+// bound row has no commands of its own: the wall hands the page the one
+// function that applies the change, so the two can never drift.
+//
+// What a row shows comes from what its command returned, through `view`
+// (default: the value as it is): { value, label?, disabled?, note?,
+// options? }. A read that fails hides the row; the app refuses the commands
+// of a setting this system lacks (Ping off Windows).
+//
+// `fallback` is the app's own default: a row whose value differs is marked as
+// changed and offers a way back. `stage` names the part of the live preview
+// (fleet/stage.js) the row changes, lit while the row is in use.
+
+/** `why`: one line under the heading, what the section does for you or the agents. */
+export const SECTIONS = [
+  { id: "appearance", title: "Appearance", why: "How the wall lays out your agents. Nothing here changes how they work." },
+  { id: "characters", title: "Characters", why: "The cast your agents wear, so you know each one at a glance." },
+  { id: "meter", title: "Meter", why: "Your usage limits, floating over whatever you are doing." },
+  { id: "voices", title: "Voices", why: "Which agents you hear, and what calls you back when one needs you." },
+  { id: "sessions", title: "Sessions", why: "What the New button starts, and the folder an agent wakes up in." },
+  { id: "files", title: "Files", why: "The two lists your agents keep for you, as markdown you own." },
+  { id: "system", title: "System", why: "When klepsydra runs, and where else you can see the wall." },
+];
+
+/** The mode ids and labels of src-tauri/fleet/src/voices.rs VOICES, in its order. */
+export const VOICE_MODES = [
+  { value: "heph", label: "Orchestrator only" },
+  { value: "everyone", label: "Everyone" },
+  { value: "off", label: "Off" },
+];
+
+/** The wall's layouts (rooms.js LAYOUTS), each with a line for its card. */
+export const NEEDS_LAYOUTS = [
+  { value: "B", label: "Two rooms", hint: "One at a time" },
+  { value: "D", label: "Inbox and Floor", hint: "Side by side" },
+  { value: "E", label: "Amber Door", hint: "Slides over from the right" },
+];
+
+export const ROWS = [
+  {
+    id: "card_density",
+    section: "appearance",
+    label: "Card density",
+    description: "Auto turns compact once the full cards would scroll.",
+    control: {
+      type: "seg",
+      options: [
+        { value: "auto", label: "Auto" },
+        { value: "comfortable", label: "Comfortable" },
+        { value: "compact", label: "Compact" },
+      ],
+    },
+    bind: "density",
+    fallback: "auto",
+    stage: "cards",
+  },
+  {
+    id: "needs_layout",
+    section: "appearance",
+    label: "Needs you layout",
+    description: "Where the asks waiting on you sit beside your agents.",
+    control: { type: "cards", art: "layout", options: NEEDS_LAYOUTS },
+    bind: "layout",
+    fallback: "B",
+    stage: "needs",
+  },
+  {
+    id: "character_theme",
+    section: "characters",
+    label: "Character set",
+    description: "Every card, portrait and list changes with it. Voices stay the same.",
+    control: { type: "cards", art: "cast" },
+    bind: "theme",
+    fallback: "kourai",
+    stage: "cast",
+  },
+  {
+    id: "meter_shown",
+    section: "meter",
+    label: "Show the meter",
+    description: "Hidden, it stops reading your usage. The tray and M on the wall bring it back.",
+    control: { type: "toggle" },
+    bind: "meter",
+    fallback: true,
+    stage: "meter",
+  },
+  {
+    id: "compact",
+    section: "meter",
+    label: "Compact",
+    description: "One row, low enough to sit inside the taskbar.",
+    control: { type: "toggle" },
+    read: (invoke) => invoke("get_layout"),
+    write: (invoke, compact) => invoke("set_layout_mode", { compact: Boolean(compact) }),
+    fallback: false,
+    stage: "meter",
+  },
+  {
+    id: "gauge_opacity",
+    section: "meter",
+    label: "Background",
+    description: "At 0% only the text floats over your desktop.",
+    control: { type: "range" },
+    bind: "opacity",
+    fallback: 85,
+    stage: "meter",
+  },
+  {
+    id: "voices_mode",
+    section: "voices",
+    label: "Who speaks",
+    description: "Agents read out their updates through keryx.",
+    control: { type: "seg", options: VOICE_MODES },
+    read: (invoke) => invoke("get_voices_mode"),
+    write: (invoke, mode) => invoke("set_voices_mode", { mode: String(mode) }),
+    // keryx's live state: no mode selected when none matches it, and why.
+    view: (shown) => ({ value: shown?.tick ?? null, note: shown?.says ?? "" }),
+    fallback: "heph",
+    stage: "voices",
+  },
+  {
+    id: "ping",
+    section: "voices",
+    label: "Ping",
+    description: "A short chime when an agent needs you or finishes. Handy with voices off.",
+    control: { type: "toggle" },
+    read: (invoke) => invoke("get_ping"),
+    optional: true, // refused where the system has no such thing: no row, not a fault
+    write: (invoke, on) => invoke("set_ping", { on: Boolean(on) }),
+    fallback: false,
+    stage: "ping",
+  },
+  {
+    id: "new_session_default",
+    section: "sessions",
+    label: "New button starts",
+    description: "The other engines stay one click away, under its arrow.",
+    control: { type: "select" },
+    bind: "newSession",
+    fallback: "",
+    stage: "new",
+  },
+  {
+    id: "launch_folder",
+    section: "sessions",
+    label: "Starts in",
+    description: "A folder on the Linux side. Press Enter to save.",
+    control: { type: "text", placeholder: "~" },
+    read: (invoke) => invoke("get_launch_folder"),
+    write: (invoke, folder) => invoke("set_launch_folder", { folder: String(folder) }),
+    fallback: "~",
+    stage: "new",
+  },
+  {
+    id: "queue_file",
+    section: "files",
+    label: "Fleet queue",
+    description: "What the agents are working on and what comes next.",
+    control: { type: "path", buttonLabel: "Choose…" },
+    read: (invoke) => invoke("get_fleet_files"),
+    write: (invoke) => invoke("choose_queue_file"),
+    // Both files come back from either pick: a new queue file moves the Needs you file beside it.
+    shares: "fleet_files",
+    view: (files) => ({ value: files?.queue ?? "", note: files?.queueError ?? "" }),
+  },
+  {
+    id: "needs_file",
+    section: "files",
+    label: "Needs you",
+    description: "What the agents are waiting on you for.",
+    control: { type: "path", buttonLabel: "Choose…" },
+    read: (invoke) => invoke("get_fleet_files"),
+    write: (invoke) => invoke("choose_needs_file"),
+    shares: "fleet_files",
+    view: (files) => ({ value: files?.needs ?? "", note: files?.needsError ?? "" }),
+    stage: "needs",
+  },
+  {
+    id: "autostart",
+    section: "system",
+    label: "Start at login",
+    description: "The meter and the wall are there when you sign in.",
+    control: { type: "toggle" },
+    read: (invoke) => invoke("get_autostart"),
+    write: (invoke, enabled) => invoke("set_autostart", { enabled: Boolean(enabled) }),
+    // The app names the row for its system and says when it is held as it is.
+    view: (a) => ({
+      value: Boolean(a?.on),
+      label: a?.label,
+      disabled: Boolean(a?.held),
+      note: a?.held ? "Held as it is: KLEPSYDRA_NO_AUTOSTART is set." : "",
+    }),
+    fallback: true,
+  },
+  {
+    id: "phone_wall",
+    section: "system",
+    label: "Phone wall",
+    description: "Read the wall on your phone through Tailscale. Nothing can be changed from there.",
+    control: { type: "toggle" },
+    read: (invoke) => invoke("get_phone_wall"),
+    write: (invoke, on) => invoke("set_phone_wall", { on: Boolean(on) }),
+    // On but not running (its port was taken) says why, and can still be switched off.
+    view: (w) => ({ value: Boolean(w?.on), running: Boolean(w?.running), note: w?.why ?? "" }),
+    fallback: false,
+    stage: "phone",
+  },
+];
+
+/** Whether `value`, shown on `row`, is not the app's default; false where the row has none, or no value is known. */
+export const changed = (row, value) => "fallback" in row && value !== null && value !== undefined && value !== row.fallback;
+
+/**
+ * The rows that match `query`, ignoring case; all of them for an empty one.
+ * Every word must appear in the row's label (as shown now, from `labels` by
+ * row id), its description, its choices or its section's title.
+ */
+export function filterRows(rows, query, labels = new Map()) {
+  const words = typeof query === "string" ? query.trim().toLowerCase().split(/\s+/).filter(Boolean) : [];
+  if (!words.length) return rows;
+  return rows.filter((r) => {
+    const choices = (r.control.options ?? []).map((o) => o.label).join(" ");
+    const title = SECTIONS.find((s) => s.id === r.section)?.title ?? "";
+    const text = `${labels.get(r.id) ?? r.label} ${r.description} ${choices} ${title}`.toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+}

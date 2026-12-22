@@ -169,12 +169,22 @@ pub fn voices_args() -> Vec<String> {
         .to_vec()
 }
 
-/// Make keryx follow the saved Voices mode now, off the tray's thread, logged
+/// One `fleet voices` at a time: it reads the mode saved when it runs, so
+/// changes made while one runs (a held arrow key on Settings' Voices row)
+/// fold into one more run.
+static VOICES_RUN: klepsydra_fleet::coalesce::Coalesce = klepsydra_fleet::coalesce::Coalesce::new();
+
+/// Make keryx follow the saved Voices mode now, off the caller's thread, logged
 /// like every call. The resume service applies a changed mode as well.
 pub fn apply_voices() {
+    if !VOICES_RUN.ask() {
+        return;
+    }
     let args = voices_args();
     tauri::async_runtime::spawn_blocking(move || {
-        let _ = logged("voices", None, || run(&args, VOICES_TIMEOUT, timed_out));
+        VOICES_RUN.serve("voices", || {
+            let _ = logged("voices", None, || run(&args, VOICES_TIMEOUT, timed_out));
+        });
     });
 }
 
@@ -906,6 +916,48 @@ pub async fn open_github(
     .into())
 }
 
+/// Open `target`, an address or a folder the app itself names, through
+/// Windows' shell, as a double click would.
+#[cfg(windows)]
+fn shell_open(target: &str) -> Result<(), String> {
+    use windows::core::{w, HSTRING};
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
+    use windows::Win32::UI::Shell::{
+        ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    // ShellExecuteEx's remarks: some shell extensions need a single-threaded apartment.
+    let _com = crate::jump::Com::enter(COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    let file = HSTRING::from(target);
+    // NOASYNC: COM is left as soon as this returns, so the launch finishes first.
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpVerb: w!("open"),
+        lpFile: windows::core::PCWSTR(file.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: `info` and the strings it points at outlive the call.
+    unsafe { ShellExecuteExW(&mut info) }.map_err(|e| e.message())
+}
+
+/// Open the app's own folder `dir` in the system's file manager.
+pub fn open_dir(dir: &std::path::Path) -> Result<(), String> {
+    let dir = dir.to_str().ok_or("its path is not plain text")?;
+    #[cfg(windows)]
+    {
+        shell_open(dir)
+    }
+    #[cfg(not(windows))]
+    {
+        logged("open folder", None, || {
+            run_open("folder", dir, &[], JUMP_TIMEOUT, jump_timed_out)
+        })
+        .map(drop)
+    }
+}
+
 /// Open `url`, an https link already checked by `needs::link_in`, in the
 /// default browser: on Windows through the shell's URL association (an
 /// in-process call, as the jump's UI Automation is); on Linux through the
@@ -916,27 +968,7 @@ pub fn open_link(url: &str) -> Result<(), String> {
     }
     #[cfg(windows)]
     {
-        use windows::core::{w, HSTRING};
-        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
-        use windows::Win32::UI::Shell::{
-            ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
-        };
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        // ShellExecuteEx's remarks: some shell extensions need a single-threaded apartment.
-        let _com = crate::jump::Com::enter(COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        let file = HSTRING::from(url);
-        // NOASYNC: COM is left as soon as this returns, so the launch finishes first.
-        let mut info = SHELLEXECUTEINFOW {
-            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-            fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
-            lpVerb: w!("open"),
-            lpFile: windows::core::PCWSTR(file.as_ptr()),
-            nShow: SW_SHOWNORMAL.0,
-            ..Default::default()
-        };
-        // SAFETY: `info` and the strings it points at outlive the call.
-        unsafe { ShellExecuteExW(&mut info) }
-            .map_err(|e| format!("Windows could not open the link: {}", e.message()))
+        shell_open(url).map_err(|e| format!("Windows could not open the link: {e}"))
     }
     #[cfg(not(windows))]
     {
@@ -1300,6 +1332,33 @@ pub fn set_new_session_default(app: tauri::AppHandle, id: Option<String>) -> Res
     }
 }
 
+/// The folder new sessions start in, as prefs.json has it.
+#[tauri::command]
+pub fn get_launch_folder(app: tauri::AppHandle) -> Result<String, String> {
+    let prefs = crate::read_prefs(&app).ok_or("prefs.json could not be read.")?;
+    Ok(launch_dir(&prefs).to_owned())
+}
+
+/// Settings' "New sessions start in": save `folder` when a launch would take
+/// it, and return the folder now saved. Nothing typed is the home folder.
+#[tauri::command]
+pub fn set_launch_folder(app: tauri::AppHandle, folder: String) -> Result<String, String> {
+    let dir = launch_folder(&folder)?;
+    if !crate::write_pref(&app, "launch_dir", Value::from(dir)) {
+        return Err("prefs.json could not be saved.".to_string());
+    }
+    Ok(dir.to_owned())
+}
+
+/// `typed` as a launch folder, by the check the launch itself makes.
+fn launch_folder(typed: &str) -> Result<&str, String> {
+    match typed.trim() {
+        "" => Ok("~"),
+        dir if dir_ok(dir) => Ok(dir),
+        dir => Err(format!("A folder starts with ~ or /, not {dir:?}.")),
+    }
+}
+
 /// Which engines can start here: the Claude accounts with a login in a
 /// config folder, and whether agy and Copilot are on PATH.
 #[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq, Debug, Default)]
@@ -1528,6 +1587,17 @@ mod tests {
         );
         let a = new_args("/home/aj", Some("Ubuntu")).unwrap();
         assert_eq!(&a[..2], ["-d", "Ubuntu"]);
+    }
+
+    #[test]
+    fn a_folder_typed_in_settings_is_one_a_launch_takes() {
+        assert_eq!(launch_folder(" ~/my repos ").as_deref(), Ok("~/my repos"));
+        assert_eq!(launch_folder("/home/aj").as_deref(), Ok("/home/aj"));
+        assert_eq!(launch_folder("  ").as_deref(), Ok("~"));
+        for bad in ["repos", "C:\\repos", "~/a\nb", "-e"] {
+            assert!(launch_folder(bad).is_err(), "{bad:?}");
+            assert!(new_args(bad, None).is_err(), "the launch agrees on {bad:?}");
+        }
     }
 
     #[test]
