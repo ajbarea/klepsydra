@@ -433,7 +433,8 @@ The tray icon needs a StatusNotifierItem host. On XFCE that is the Status Tray
 panel plugin (`xfce4-panel --add=systray`). Stock GNOME has none and needs an
 AppIndicator extension. Without a host the gauge still runs, but the tray menu,
 and with it Quit, is unreachable: `pkill klepsydra` stops it. Settings stays
-reachable from the wall's gear.
+reachable from the wall's gear, and with the meter hidden klepsydra opens the wall as it
+starts, so there is always a way back.
 
 Tauri's X11 click-through leaves one input pixel at the window's top-left
 corner, which sits in the panel's transparent rounded corner.

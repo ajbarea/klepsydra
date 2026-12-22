@@ -30,23 +30,23 @@ pub fn serving(app: &AppHandle) -> bool {
         .is_ok_and(|slot| slot.is_some())
 }
 
-/// Turn the server on or off and return whether it is on now: a port in
-/// use leaves it off and says so in the log. Off closes the port and
-/// every phone's stream before it returns.
-pub fn set(app: &AppHandle, on: bool) -> bool {
+/// Turn the server on or off and return whether it is on now. A server that
+/// could not start is an error, in words for Settings, and in the log. Off
+/// closes the port and every phone's stream before it returns.
+pub fn set(app: &AppHandle, on: bool) -> Result<bool, String> {
     let state = app.state::<Phone>();
     let Ok(mut slot) = state.0.lock() else {
-        return false;
+        return Err("the phone wall stopped working; restart klepsydra.".into());
     };
     if !on {
         if let Some(server) = slot.take() {
             server.stop();
             log::info!("phone: wall closed on {ADDR}");
         }
-        return false;
+        return Ok(false);
     }
     if slot.is_some() {
-        return true;
+        return Ok(true);
     }
     // Tauri's resolver answers a missing file with index.html; held to the
     // bundle's own paths, a missing file is a 404.
@@ -82,12 +82,21 @@ pub fn set(app: &AppHandle, on: bool) -> bool {
                 .with_latest(|v| server.set_day(v));
             log::info!("phone: wall serving on {ADDR}");
             *slot = Some(server);
-            true
+            Ok(true)
         }
         Err(e) => {
-            log::warn!("phone: no wall on {ADDR}, so Phone wall stays unticked: {e}");
-            false
+            log::warn!("phone: no wall on {ADDR}, so Phone wall stays off: {e}");
+            Err(refusal(&e))
         }
+    }
+}
+
+/// Why the server did not start, for the row in Settings.
+fn refusal(e: &std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::AddrInUse {
+        format!("another program is using {ADDR}.")
+    } else {
+        format!("the phone wall could not start on {ADDR}: {e}")
     }
 }
 
@@ -133,5 +142,22 @@ pub fn set_theme(app: &AppHandle, id: &str) {
         if let Some(server) = slot.as_ref() {
             server.set_theme(id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn a_wall_that_cannot_start_says_why() {
+        let busy = refusal(&Error::from(ErrorKind::AddrInUse));
+        assert_eq!(busy, "another program is using 127.0.0.1:8318.");
+        let other = refusal(&Error::from(ErrorKind::PermissionDenied));
+        assert!(
+            other.starts_with("the phone wall could not start on 127.0.0.1:8318: "),
+            "{other}"
+        );
     }
 }

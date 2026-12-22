@@ -6902,7 +6902,7 @@ SETTINGS_ANSWERS = """
 window.__answers = {
   get_layout: false, set_layout_mode: (a) => a.compact,
   get_ping: false, set_ping: () => false,
-  get_phone_wall: false, set_phone_wall: () => false,
+  get_phone_wall: false, set_phone_wall: () => Promise.reject('another program is using 127.0.0.1:8318.'),
   get_autostart: { on: false, held: false, label: 'Start with Windows' },
   set_autostart: () => ({ on: false, held: true, label: 'Start with Windows' }),
   get_voices_mode: { tick: null, says: 'keryx now: on for 1 other session only; saved: Orchestrator only' },
@@ -7044,7 +7044,7 @@ def settings_rows_show_answers(wall):
     for row, cmd, args, shown, note in (
         ("compact", "set_layout_mode", {"compact": True}, "true", ""),
         ("ping", "set_ping", {"on": True}, "false", "Not changed: the app kept it off."),
-        ("phone_wall", "set_phone_wall", {"on": True}, "false", "Not changed: the app kept it off."),
+        ("phone_wall", "set_phone_wall", {"on": True}, "false", "Not changed: another program is using 127.0.0.1:8318."),
         ("autostart", "set_autostart", {"enabled": True}, "false", "Held as it is: KLEPSYDRA_NO_AUTOSTART is set."),
     ):
         sent = click(f"#row-{row} .tog")
@@ -7331,6 +7331,41 @@ def settings_slow_theme(wall):
     page.close()
 
 
+def settings_unread_row(wall):
+    """A setting the app cannot read keeps its row and says so until a read
+    succeeds; one this system lacks has no row."""
+    page = open_app(wall, init=SETTINGS_ANSWERS + "window.__answers.get_launch_folder = () => window.__fixed ? '~/projects' : Promise.reject('prefs.json could not be read.'); window.__answers.get_ping = () => Promise.reject('Ping plays on Windows only.');", path="src/wall.html#settings")
+    page.wait_for_timeout(SETTLE_MS)
+    now = "[document.getElementById('row-launch_folder').checkVisibility(), document.getElementById('note-launch_folder').textContent, document.querySelector('#row-launch_folder input').value, document.getElementById('row-ping').checkVisibility()]"
+    got = page.evaluate(now)
+    wall.check(got[:2] == [True, "Not read: prefs.json could not be read."] and not got[3], "an unread setting says why; Ping, which this system lacks, has no row", got)
+    page.evaluate("window.__fixed = true; dispatchEvent(new Event('focus'))")
+    page.wait_for_timeout(200)
+    got = page.evaluate(now)
+    wall.check(got == [True, "", "~/projects", False], "read again, it shows its value and the note goes", got)
+    page.close()
+
+
+def settings_keeps_needs_you(wall):
+    """Needs you open in the Amber Door is there again after Settings, in the
+    layout chosen there."""
+    for layout, how in ((None, "in the same layout"), ("B", "as the page of Two rooms")):
+        page = open_app(wall, init=SETTINGS_ANSWERS + "window.__layout = 'E';")
+        page.keyboard.press("n")
+        page.wait_for_timeout(SETTLE_MS)
+        shown = "document.getElementById('needs-room').checkVisibility()"
+        before = page.evaluate(shown)
+        page.keyboard.press("Control+,")
+        page.wait_for_selector("#settings:not([hidden])")
+        if layout:
+            page.click(f"#row-needs_layout [data-value={layout}]")
+        page.click("#settings-back")
+        page.wait_for_timeout(SETTLE_MS)
+        got = [before, page.evaluate(shown), page.evaluate("document.getElementById('needs-pill').getAttribute('aria-pressed')")]
+        wall.check(got[:2] == [True, True], f"Needs you is open again after Settings, {how}", got)
+        page.close()
+
+
 def settings_over_today(wall):
     """Today rests under the settings page, where it has no size, and is laid
     out for the window it comes back to."""
@@ -7420,6 +7455,10 @@ def settings_text_and_reset(wall):
     page.wait_for_timeout(100)
     got = sent()
     wall.check(got == ["nope"] and state()[:2] == ["nope", "Not changed: no folder nope"], "leaving the field saves; a refusal keeps what was typed and says why", [got, state()])
+    page.evaluate("dispatchEvent(new Event('focus'))")
+    page.wait_for_timeout(100)
+    bad = page.get_attribute(sel, "aria-invalid")
+    wall.check(state()[:2] == ["~/work", ""] and bad is None, "back at the window, the saved folder shows and the old refusal is gone", [state(), bad])
     page.click("#row-launch_folder .row-reset")
     page.wait_for_timeout(100)
     got = sent()
@@ -7667,6 +7706,8 @@ def main() -> int:
             settings_accessible,
             settings_slow_theme,
             settings_over_today,
+            settings_unread_row,
+            settings_keeps_needs_you,
             gauge_tray_after_hiding,
         )
         for case in cases:

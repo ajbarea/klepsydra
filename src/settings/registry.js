@@ -130,6 +130,7 @@ export const ROWS = [
     description: "A short chime when an agent needs you or finishes. Handy with voices off.",
     control: { type: "toggle" },
     read: (invoke) => invoke("get_ping"),
+    optional: true, // refused where the system has no such thing: no row, not a fault
     write: (invoke, on) => invoke("set_ping", { on: Boolean(on) }),
     fallback: false,
     stage: "ping",

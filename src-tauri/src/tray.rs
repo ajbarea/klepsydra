@@ -170,7 +170,7 @@ fn on_menu(app: &AppHandle, id: &str) {
 
 /// Open the wall on its cards, or on its settings page. From an async task:
 /// a window made on the main thread's event deadlocks on Windows.
-fn open(app: &AppHandle, settings: bool) {
+pub fn open(app: &AppHandle, settings: bool) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let opened = if settings {

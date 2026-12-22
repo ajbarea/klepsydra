@@ -322,9 +322,10 @@ fn get_phone_wall(app: tauri::AppHandle) -> bool {
     phone::serving(&app)
 }
 
-/// Settings' "Phone wall": save the choice and return whether it serves now.
+/// Settings' "Phone wall": save the choice and return whether it serves now,
+/// or why it could not start.
 #[tauri::command]
-fn set_phone_wall(app: tauri::AppHandle, on: bool) -> bool {
+fn set_phone_wall(app: tauri::AppHandle, on: bool) -> Result<bool, String> {
     write_pref(&app, phone::PREF, serde_json::json!(on));
     phone::set(&app, on)
 }
@@ -1065,8 +1066,8 @@ fn main() {
             #[cfg(windows)]
             ping::set(ping_saved(app.handle()));
             // Off unless saved on: the wall on loopback for Tailscale Serve (README).
-            phone::set(app.handle(), phone::saved(app.handle()));
-            // The saved theme to each window as it subscribes, and to the hook's cast.
+            let _ = phone::set(app.handle(), phone::saved(app.handle())); // it logs its own failure
+                                                                          // The saved theme to each window as it subscribes, and to the hook's cast.
             theme::publish(app.handle());
             // Before any window subscribes, so each is sent the saved opacity.
             opacity::publish(app.handle());
@@ -1078,6 +1079,11 @@ fn main() {
             watch_grip(app.handle().clone());
             fleet::start(app.handle(), klepsydra_dir(app.handle()));
             fleet::start_queue(app.handle());
+            // A Linux desktop may show no tray: with the meter hidden too, only
+            // the wall leads back to Settings.
+            if cfg!(target_os = "linux") && !meter::shown() {
+                tray::open(app.handle(), false);
+            }
             fleet::start_ci(app.handle(), klepsydra_dir(app.handle()));
             fleet::start_health(app.handle(), klepsydra_dir(app.handle()));
             fleet::start_day(app.handle(), klepsydra_dir(app.handle()));

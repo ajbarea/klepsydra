@@ -101,14 +101,16 @@ const LAYOUT_ART = {
  * Mount the page into `container`. `bindings` holds the wall's state by
  * registry `bind` name, each { view(), write(value), flush?(), latest? }
  * (`latest`: write() lets its last call win, so each choice goes to it at once
- * instead of waiting for the one before), or for a slider { view(), wire({ input, value, note, shown }) }, which returns the
- * function that picks a value. `preview` is stage.js createStage's `cast`
+ * instead of waiting for the one before), or for a slider { view(),
+ * wire({ input, value, note, shown }) }, which returns the function that
+ * picks a value. Outside the app (`inApp` false) a row the app reads is
+ * hidden; in it, only an `optional` row is. `preview` is stage.js createStage's `cast`
  * and `loop`. Returns { refresh, sync(rowId), dress(), reveal(rowId),
  * destroy }: refresh reads every row (on each open, and when the window
  * comes back to the front), sync re-reads one bound row after its state
  * changed on the wall.
  */
-export function mountSettings({ container, invoke, bindings = {}, preview = null, onBack }) {
+export function mountSettings({ container, invoke, inApp = true, bindings = {}, preview = null, onBack }) {
   const rows = new Map(); // row id -> { row, el, label, note, reset, ctrl, turns, shown, show(view), pick(value) }
   const labels = new Map(); // row id -> the label shown now
   const unavailable = new Set(); // rows whose read failed: hidden
@@ -258,9 +260,21 @@ export function mountSettings({ container, invoke, bindings = {}, preview = null
         if (bindings[r.bind]) return sync(r.id);
         const counts = rows.get(r.id).turns.read();
         return readRow(r, once, bindings).then(
-          (view) => counts() && show(r.id, view),
+          (view) => {
+            if (!counts()) return;
+            const e = rows.get(r.id);
+            show(r.id, e.unread ? { note: "", ...view } : view); // read now: "Not read" goes
+            e.unread = false;
+          },
           (err) => {
-            // The app refuses what this system lacks (Ping off Windows): no row for it.
+            if (inApp && !r.optional) {
+              log.warn(`settings: ${r.id} was not read`, err);
+              if (!counts()) return;
+              rows.get(r.id).unread = true;
+              show(r.id, { note: `Not read: ${why(err)}` });
+              return;
+            }
+            // What this system lacks (Ping off Windows), or a page outside the app: no row for it.
             log.debug(`settings: ${r.id} hidden: ${why(err)}`);
             if (counts()) show(r.id, { available: false });
           },
@@ -581,6 +595,9 @@ export function mountSettings({ container, invoke, bindings = {}, preview = null
           if ("value" in view && !(typed && document.activeElement === input)) {
             typed = false;
             input.value = String(view.value ?? "");
+            // The words refused are gone from the field, so their refusal goes too.
+            if (input.getAttribute("aria-invalid") === "true" && !("note" in view)) e.note.textContent = "";
+            input.removeAttribute("aria-invalid");
           }
         },
       };

@@ -804,8 +804,9 @@ export function createRooms({
       onOpen: () => {
         if (view !== "needs") moveTo("needs");
       },
-      onShut: () => {
-        if (view === "needs") moveTo("agents");
+      onShut: (forGood) => {
+        // Shut for Settings, the view is kept: another layout may show it in the wall's place on the way back.
+        if (forGood && view === "needs") moveTo("agents");
       },
       onResized: onPanelResized,
     });

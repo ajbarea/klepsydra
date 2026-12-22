@@ -2338,6 +2338,7 @@ const inApp = (view) => () => (inTauri ? view() : { available: false });
 const settingsPage = () => (settingsController ??= mountSettings({
   container: settingsEl,
   invoke: tauri,
+  inApp: inTauri,
   bindings: {
     density: { view: () => ({ value: choice }), write: pickDensity },
     layout: { view: () => ({ value: rooms.layout }), write: rooms.pickLayout },
