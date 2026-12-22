@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { contrast, oklab } from "./fleet/contrast.js";
 import { bandGrounds, card } from "./fleet/model.js";
-import { CALLS, DEFAULT_PALETTE, PALETTES, faint, hueOf, leastContrast, nearCall, paletteFor, paletteId, swatch, tokensOf, wear } from "./fleet/palette.js";
+import { CALLS, DEFAULT_PALETTE, PALETTES, faint, hueOf, leastContrast, nearCall, paletteFor, paletteId, subscribePalette, swatch, tokensOf, wear } from "./fleet/palette.js";
 
 const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
 const css = read("src/fleet/wall.css");
@@ -173,4 +173,13 @@ test("a swatch shows the colours its palette wears", () => {
   assert.equal(swatch("ocean").accent, tokensOf("ocean")["--band-gold"]);
   const light = css.slice(css.indexOf('data-scheme="light"] {\n'));
   assert.equal(swatch("paper").ground, light.match(/--wall-bg: (#[0-9a-f]{6})/)[1]);
+});
+
+test("a window the app sends no palette wears the default, and the log says why", async () => {
+  const got = [];
+  const said = [];
+  const log = { warn: (...a) => said.push(a) };
+  subscribePalette((id) => got.push(id), { inTauri: true, follow: () => Promise.reject("no such command"), log });
+  await new Promise((done) => setTimeout(done));
+  assert.deepEqual([got, said.length, said[0]?.[1]], [[null], 1, "no such command"]);
 });

@@ -1,10 +1,12 @@
 // The pages and the app agree on every command's name and arguments. Tauri
 // reads an argument of another name as none given: a required one fails, an
 // Option is quietly None. The browser suites answer for the app, so neither
-// they nor the compiler can see it.
+// they nor the compiler can see it. Names only, never a value's type; a call
+// whose arguments are not one plain object fails here unless BY_HAND holds it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { launchArgs } from "./fleet/newsession.js";
 
 const root = new URL("../", import.meta.url);
 const files = (dir, ends) =>
@@ -36,18 +38,29 @@ for (const [, src] of files("src-tauri/src", ".rs")) {
   }
 }
 const PAGES = files("src", ".js");
+/** The calls that hand over an object made elsewhere, each with the file and the most it sends. */
+const BY_HAND = {
+  set_zoom: ["main.js", (src) => src.match(/pendingZoom = (\{ level: zoomLevel, layout \});/)[1]],
+  launch_session: ["fleet/wall.js", () => JSON.stringify(launchArgs({ engine: "claude", account: "a" }, "m")).replaceAll('"', "")],
+};
 
 test("every command a page asks for exists and takes the arguments it sends", () => {
   let read = 0;
+  const registered = readFileSync(new URL("src-tauri/src/main.rs", root), "utf8").match(/generate_handler!\[([\s\S]*?)\]/)[1];
+  assert.deepEqual(cut(registered).map((c) => c.split("::").at(-1)).sort(), [...COMMANDS.keys()].sort(), "every command is registered");
   for (const [file, src] of PAGES) {
-    for (const [, how, name, , object] of src.matchAll(/\b(invoke|tauri|follow)\(\s*"([a-z_]+)"\s*(,\s*(\{[^{}]*\})?)?/g)) {
+    for (const [, how, name, more, object] of src.matchAll(/\b(invoke|tauri|follow)\(\s*"([a-z_]+)"\s*(,\s*(\{[^{}]*\})?)?/g)) {
       const args = COMMANDS.get(name);
       assert.ok(args, `${file} asks for ${name}, which the app does not have`);
       const at = `${name}, asked for in ${file}`;
-      if (how === "follow") assert.deepEqual([...args.keys()], ["onMessage"], at);
-      if (!object) continue;
+      if (how === "follow") {
+        assert.deepEqual([...args.keys()], ["onMessage"], at);
+        continue;
+      }
+      const [from, made] = more && !object ? (BY_HAND[name] ?? []) : [];
+      assert.ok(!more || object || from === file, `${at}: its arguments cannot be read here`);
       read += 1;
-      const sent = cut(object.slice(1, -1)).map((a) => a.split(":")[0].trim());
+      const sent = cut((object ?? made?.(src) ?? "{}").slice(1, -1)).map((a) => a.split(":")[0].trim());
       for (const key of sent) assert.ok(args.has(key), `${at}: takes ${[...args.keys()].join(", ")}, not ${key}`);
       for (const [key, type] of args) assert.ok(sent.includes(key) || type.startsWith("Option<"), `${at}: ${key} is not sent`);
     }

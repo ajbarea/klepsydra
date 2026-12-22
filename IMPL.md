@@ -43,8 +43,9 @@
 - b review: r1 (3 Should-fix: Streams kept its own gold, the preview's rivers vanished under a turning dial, three
   untested behaviours): fixed, a browser case each (`palette_studio palette_streams palette_everywhere`). r2 (1 Should-fix: no
   test held the gauge's palette or the app's wiring; an epithet at 4.49:1 on 22 hues): fixed (`gauge_palette`, two unit
-  tests); r3 (1 Should-fix: `set_palette`'s argument name was in no test): fixed, with 3 Minor. Next: r4 (a verify
-  read), then one Windows build from this branch for both slices once Athena says the installed app runs: tray.ps1
+  tests); r3 (1 Should-fix: `set_palette`'s argument name was in no test): fixed, with 3 Minor. r4 (1 Should-fix, the
+  same gap in `palette_subscribe`): fixed for every command by `src/commands.test.js`; r5 clean, its Minor fixed. Next:
+  one Windows build from this branch for both slices once Athena says the installed app runs: tray.ps1
   first, then palette.ps1; PR (refs #616). The phone is not checked in that copy (#965); steps for after install in the PR. Deferred, Minor: with Paper a window may show dark until the app names
   the palette; look for it in the live check. For the PR: all 360 hues pass 4.5:1 by construction, so nothing can be refused at run time;
   Forest's accent (hue 155) is near done's green (165), left as it is.
