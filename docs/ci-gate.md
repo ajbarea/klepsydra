@@ -50,9 +50,9 @@ gh api repos/ajbarea/klepsydra/branches/main/protection \
 It must name `Gauge logic + statusLine hook` and both Rust legs, with `admins_too` true. In CI the
 guard's suite is split into parallel parts (`scripts/ci-gate-guard.sh --plan`).
 
-The fast tier runs four suites at once, beside other sessions' work, so a test that limits what a
-piece of code costs counts processor time (`scripts/cpu-ms.sh`, Python's `time.process_time`),
-never the clock: a 60 ms limit by the clock failed a good tree at a load of 16 on six cores.
+The fast tier runs four suites at once, beside other sessions' work, so a tight limit on what
+a piece of code costs counts processor time (`scripts/cpu-ms.sh`, Python's `time.process_time`),
+not the clock: a 60 ms limit by the clock failed a good tree at a load of 16 on six cores.
 
 ## Choices
 
@@ -74,7 +74,7 @@ never the clock: a 60 ms limit by the clock failed a good tree at a load of 16 o
   and skips jobs when HEAD matches `@{push}`
   ([evilmartians/lefthook#1612](https://github.com/evilmartians/lefthook/issues/1612)), which
   would fail open. The gate's hook is bash that decides in-process whether a push is gated.
-- **The same commands as CI.** Each check runs CI's own command or script (`scripts/ci-gate-*.sh`,
+- **The same commands as CI.** Each check's `run` is CI's own command or script (`scripts/ci-gate-*.sh`,
   `ci_gate.py changed` for the changed-file list), so local and CI cannot drift apart unseen.
 - **GitHub unreachable** (gh missing, failing, rate limited, past 15 s): the push waits only
   while our own last push of that head is under 30 minutes old (a CI run's length), then goes

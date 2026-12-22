@@ -25,10 +25,10 @@ cpu_least() { # its names carry _cpu: COMMAND runs in this scope and may set any
   local _cpu_left=$1 _cpu_before _cpu_least=
   shift
   for ((; _cpu_left > 0; _cpu_left--)); do
-    cpu_ms
+    cpu_ms || { REPLY=999999999; return 1; } # unmeasured is over every limit
     _cpu_before=$REPLY
     "$@"
-    cpu_ms
+    cpu_ms || { REPLY=999999999; return 1; }
     REPLY=$((REPLY - _cpu_before))
     if [[ -z $_cpu_least || $REPLY -lt $_cpu_least ]]; then _cpu_least=$REPLY; fi
   done

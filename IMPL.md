@@ -9,8 +9,10 @@
   (run 50985779500, removed since); review r1 (/code-review 2, reader 4 Should-fix) fixed: rerun by
   hand, a red full run stays red, rustup proxy marks, ci-gate-guard.sh reaches its own parts. The
   gate then failed two hook checks on a busy PC: cost limits now count processor time (scripts/cpu-ms.sh).
+- Review r2 (0a086514, CI green): 2 Should-fix, both the local gate. FULL=1 leaked through make into the
+  checks (now stripped); a red full run was lost when interrupted (now `red_mark`, saved as it fails).
 - Verify: `python3 -I fleet/test_ci_gate.py` (and `--mutate`), `make pre-push`.
-- Next: review r2 until clean, merge on green, `fleet brief --refresh`, numbers on techne#620, fleet done.
+- Next: one real `make pre-push FULL=1`, review r3 until clean, merge on green, `fleet brief --refresh`, numbers on techne#620, fleet done.
 
 ## Branch refactor/faces-allocator-884 (#884, #882; refs #779, #675): one face allocator, one `face` field
 - Design: docs/faces.md. The fleet hook's `allocate_face` gives each session one face at its start, in

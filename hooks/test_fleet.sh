@@ -69,6 +69,13 @@ source "$hook"
 # shellcheck source=scripts/cpu-ms.sh
 . "$here/../scripts/cpu-ms.sh"
 
+echo "processor time"
+check "a cost that cannot be measured is over every limit" \
+  "$(TMPDIR="$work/no-such-dir" cpu_least 1 true 2>/dev/null; echo "$?$((REPLY > 100000))")" "11"
+check "a child's work counts, and the least of the runs is kept" \
+  "$(burn() { python3 -c "import time
+while time.process_time() < $((n++ == 1 ? 1 : 3)) / 10: pass"; }; n=0; cpu_least 3 burn; echo "$n $((REPLY >= 100 && REPLY < 300))")" "3 1"
+
 echo "where"
 
 # Repos laid out by git itself: a main checkout with a linked worktree, a
