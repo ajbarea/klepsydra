@@ -781,7 +781,8 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) {
     --stand-w: max(var(--hero-w), calc((var(--worker-h, 0px) + var(--stand-over) - 4px) * var(--stand-a, 1)));
   }
-  .wall:not([data-density="compact"]) .card.orchestrator .name { font-size: 26px; }
+  /* No taller a line than a worker's 21 px name, so its box stays clear of the pill above it. */
+  .wall:not([data-density="compact"]) .card.orchestrator .name { font-size: 24px; line-height: 1; }
   .wall:not([data-density="compact"]) .card.orchestrator.has-stand:not(.slim) header { grid-template-columns: max-content minmax(0, 1fr); }
   .wall:not([data-density="compact"]) .card.orchestrator.has-stand:not(.slim) .marks:not(:empty) { justify-self: start; }
   .wall .card.orchestrator:not(.open-text) .said p.reply { -webkit-line-clamp: 4; }

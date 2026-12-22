@@ -288,7 +288,7 @@ def bar_of_comfortable(wall):
 
 def note_clear_of_exchange(wall):
     """A button's note on a compact card covers none of its text."""
-    page = wall.open(945, 1000, 8)
+    page = wall.open(945, 1000, 7)
     overlaps = page.evaluate(
         """() => {
       const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
@@ -1655,7 +1655,7 @@ def idle_loop_beside(wall):
     demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
     sessions = demo["sessions"]
     heph = next(s for s in sessions if s["face"] == "am_michael")
-    heph.update(status="working", reason=None)
+    heph.update(status="working", reason=None, orchestrator=False)  # a worker's card, sorted among them
     for key in ("ask", "tool"):
         heph.pop(key, None)
     sessions.remove(heph)
@@ -1706,13 +1706,22 @@ HOLES = """() => { const w = document.getElementById('wall'); const cols = getCo
   return { hero: w.dataset.hero, cols, holes, heroes: heroes.length, index: heroes.map((c) => { let i = 0; for (let e = c.previousElementSibling; e && e.classList.contains('card'); e = e.previousElementSibling) i++; return i; }), spans: heroes.map((c) => getComputedStyle(c).gridColumnStart) }; }"""
 
 
+def no_orchestrator(page):
+    """Serves the demo with nobody holding the orchestrator's role, so Hephaestus's card, loop and
+    all, is a worker's, sorted into its lane (the orchestrator's sits above them, #951)."""
+    demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    for s in demo["sessions"]:
+        s["orchestrator"] = False
+    page.route("**/fleet-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(demo)))
+
+
 def hero_fixture(at, heroes=1):
-    """The demo with Heph working at `at` in the working lane, and with heroes=2 a second
-    working Heph (an orchestrator on another account) right after him."""
+    """The demo with Heph working at `at` among the working, and with heroes=2 a second
+    working Heph (an orchestrator on another account, started earlier) right after him."""
     demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
     sessions = [dict(s) for s in demo["sessions"]]
     heph = next(s for s in sessions if s["face"] == "am_michael")
-    heph.update(status="working", reason=None)
+    heph.update(status="working", reason=None, started_at=demo["at"] - 7200)
     for key in ("ask", "tool"):
         heph.pop(key, None)
     sessions.remove(heph)
@@ -1720,41 +1729,29 @@ def hero_fixture(at, heroes=1):
     where = working[at] if at < len(working) else len(sessions)
     sessions.insert(where, heph)
     if heroes == 2:
-        sessions.insert(where + 1, {**heph, "session_id": heph["session_id"] + "-2"})
+        sessions.insert(where + 1, {**heph, "session_id": heph["session_id"] + "-2", "started_at": 1})
     return json.dumps({**demo, "sessions": sessions})
 
 
 def hero_leaves_no_hole(wall):
-    """#388: the tall hero spans two columns, so he stands tall only where that
-    leaves no cell empty. Fourth in a lane of four columns he would wrap to the
-    next row and leave the fourth cell bare: he stays short, beside the third
-    card. Second in it, he stands tall across the second and third columns. And
-    over two, three and four columns, Heph first to fourth in his lane, alone or
-    with a second Heph after him, no lane is ever left with an empty cell."""
-    for at, want in ((3, "short"), (1, "tall")):
-        page = wall.open(1920, 2400, 8, hero_fixture(at), query="&layout=D")
-        pick(page, ".density label:has([value=auto])")
-        page.wait_for_timeout(SETTLE_MS)
-        got = page.evaluate(HOLES)
-        wall.check(got["hero"] == want and got["cols"] == 4 and got["holes"] == 0 and got["index"] == [at],
-                   f"Heph {'fourth' if at == 3 else 'second'} in a lane of four columns stands {want}, no cell left empty", got)
-        page.close()
-    # Layout D puts Working first, layout B (the default) after Blocked and Errors: a check that
-    # looked at the first lane only would pass D and fail B.
+    """#388, #951: the tall hero, the orchestrator's card, comes first and spans two columns (the
+    row, in the split view or above status lanes), so workers fill the rest and no lane is ever
+    left with an empty cell: in every layout, over two, three and four columns, wherever the app's
+    order puts him, alone or with a second Heph (not the role's holder) after him."""
     bad, tall = [], 0
-    for layout in ("D", "B"):
+    for layout in ("E", "D", "B"):
         for width, cols in ((1000, 2), (1400, 3), (1920, 4)):
-            for heroes in (1, 2):
-                for at in range(4):
-                    page = wall.open(width, 2400, 9, hero_fixture(at, heroes), query=f"&layout={layout}")
-                    pick(page, ".density label:has([value=auto])")
-                    page.wait_for_timeout(SETTLE_MS)
-                    got = page.evaluate(HOLES)
-                    tall += got["hero"] == "tall"
-                    if got["holes"] or got["cols"] != cols or got["heroes"] != heroes:
-                        bad.append((layout, width, heroes, at, got))
-                    page.close()
-    wall.check(not bad and tall > 0, f"no empty cell in layouts D and B over 2 to 4 columns, Heph at each place, one or two of him ({tall} of 48 tall)", bad)
+            for at, heroes in ((0, 1), (3, 1), (1, 2)):
+                page = wall.open(width, 2400, 9, hero_fixture(at, heroes), query=f"&layout={layout}")
+                pick(page, ".density label:has([value=auto])")
+                page.wait_for_timeout(SETTLE_MS)
+                got = page.evaluate(HOLES)
+                tall += got["hero"] == "tall"
+                span = "span 2" if layout == "E" and cols > 2 else "1"
+                if got["holes"] or got["cols"] != cols or got["heroes"] != heroes or got["index"][0] != 0 or got["spans"] != [span, "auto"][:heroes]:
+                    bad.append((layout, width, heroes, at, got))
+                page.close()
+    wall.check(not bad and tall == 27, f"the hero first and no empty cell in layouts E, D and B over 2 to 4 columns, wherever the sort puts him ({tall} of 27 tall)", bad)
 
 
 RANK = {"needs_you": 0, "error": 1, "working": 2, "done": 3, "new": 4, "silent": 5}  # view.rs snapshot(): the reader's order
@@ -1932,9 +1929,9 @@ def idle_loop(wall):
     gone = page.evaluate("[document.querySelectorAll('.card video').length, document.querySelectorAll('.card.has-loop').length]")
     wall.check(gone == [0, 0], "another theme has no loop", gone)
     page.close()
-    # A slim card (done or dim) keeps its still figure, the loop at rest.
+    # A slim card (a done or dim worker's) keeps its still figure, the loop at rest.
     page = comfortable(wall, 1920, 8)
-    page.evaluate("document.querySelector('.card.has-loop').classList.add('tone-done')")
+    page.evaluate("(() => { const c = document.querySelector('.card.has-loop').classList; c.remove('orchestrator'); c.add('slim', 'tone-done'); })()")
     page.wait_for_timeout(SETTLE_MS)
     slim = page.evaluate(LOOPS)[0]
     wall.check(not slim["shown"] and slim["paused"] and slim["figure"] and slim["nameWhole"], "a slim card keeps its still figure; the loop rests", slim)
@@ -1963,6 +1960,7 @@ def idle_loop(wall):
     # With status lanes (the app's default layout), the lane's head above his card too.
     page = wall.browser.new_page(viewport={"width": 1920, "height": 2400})
     page.add_init_script("try { localStorage.setItem('klepsydra.needs.layout', 'D'); } catch {}")
+    no_orchestrator(page)
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=8")
     pick(page, ".density label:has([value=comfortable])")
     page.wait_for_function("document.querySelector('video.loop')?.readyState >= 2")
@@ -1998,6 +1996,7 @@ def idle_loop(wall):
     for width in (440, 600):
         page = wall.browser.new_page(viewport={"width": width, "height": 2400})  # his card wholly on screen
         page.add_init_script("try { localStorage.setItem('klepsydra.needs.layout', 'D'); } catch {}")
+        no_orchestrator(page)
         page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=4")
         pick(page, ".density label:has([value=comfortable])")
         page.wait_for_function("document.querySelector('video.loop') && !document.querySelector('.card.arriving')")
@@ -2144,9 +2143,10 @@ def ask_keeps_the_tool_name(wall):
             pick(page, f".density label:has([value={density}])")
             page.wait_for_timeout(SETTLE_MS)
             asks = page.evaluate(ASKS)
+            roomy = (0,) if width == 945 else ()  # the orchestrator's full row (#951) may hold the whole ask
             ok = len(asks) == cards and all(
-                a["keep"] == "browser_run_code_unsafe" and a["keepWhole"] and a["leadCut"] and a["ellipsis"] and a["inside"] and a["whole"] and not a["unfold"]
-                for a in asks
+                a["keep"] == "browser_run_code_unsafe" and a["keepWhole"] and (a["leadCut"] or i in roomy) and a["ellipsis"] and a["inside"] and a["whole"] and not a["unfold"]
+                for i, a in enumerate(asks)
             )
             wall.check(ok, f"an MCP ask keeps its tool's name, {density} at {width}", asks)
             page.close()
@@ -2164,7 +2164,7 @@ def ask_keeps_the_tool_name(wall):
             pick(page, ".density label:has([value=comfortable])")
             page.wait_for_timeout(SETTLE_MS)
             asks = page.evaluate(ASKS)
-            if len(asks) != cards or not all(a["keep"] == keep and a["keepWhole"] and a["piecesWhole"] and a["inside"] and a["whole"] and a["leadCut"] for a in asks):
+            if len(asks) != cards or not all(a["keep"] == keep and a["keepWhole"] and a["piecesWhole"] and a["inside"] and a["whole"] and (a["leadCut"] or i == 0) for i, a in enumerate(asks)):
                 bad.append((width, keep, [a for a in asks if not (a["keepWhole"] and a["piecesWhole"] and a["inside"])][:1]))
             page.close()
     wall.check(not bad, "beside a figure, each real tool's name stays whole at the narrowest card of every column count", bad)
@@ -2182,7 +2182,8 @@ def long_tool_stays_in_card(wall):
         page.wait_for_timeout(SETTLE_MS)
         asks = page.evaluate(ASKS)
         name = (lambda a: a["keepWhole"]) if density == "comfortable" else (lambda a: not a["keepWhole"] and a["leadWidth"] >= 20)
-        ok = len(asks) == 4 and all(a["inside"] and name(a) and a["leadCut"] and a["ellipsis"] for a in asks)
+        lead, *workers = asks  # the orchestrator's full row (#951) holds the whole name
+        ok = len(asks) == 4 and lead["inside"] and lead["keepWhole"] and all(a["inside"] and name(a) and a["leadCut"] and a["ellipsis"] for a in workers)
         wall.check(ok, f"a long tool name stays in its {density} card", asks)
         page.close()
 
@@ -2252,9 +2253,9 @@ def band_clear(wall):
         page.close()
     page = wall.open(945, 1000, 16)
     shown = page.evaluate(
-        "[...document.querySelectorAll('.marks, .stage, .epithet')].filter((e) => e.getBoundingClientRect().height > 0).length"
+        "[...document.querySelectorAll('.marks, .stage, .card:not(.orchestrator) .epithet')].filter((e) => e.getBoundingClientRect().height > 0).length"
     )
-    wall.check(shown == 0, "a compact card shows no band, epithet or plinth", shown)
+    wall.check(shown == 0, "a compact card shows no band or plinth, and no epithet but the orchestrator's", shown)
     page.close()
 
 
@@ -4091,14 +4092,15 @@ def ledger_gives_auto_its_room(wall):
       new MutationObserver((m) => { window.__measures += m.length; })
         .observe(document.querySelector('.density label:has([value=auto])'), { attributes: true, attributeFilter: ['title'] });
     }""")
-    drag(page, ledger_grip(page), 1920 - 680, steps=20)
+    # To a wall still three columns wide: into two, the orchestrator's card changes shape and Auto looks once more.
+    drag(page, ledger_grip(page), 1920 - 560, steps=20)
     page.wait_for_timeout(SETTLE_MS)
     during = page.evaluate("({ measures: window.__measures, stored: localStorage.getItem('klepsydra.ledger.width') })")
     page.mouse.up()
     page.wait_for_timeout(SETTLE_MS)
     after = page.evaluate("({ measures: window.__measures, stored: localStorage.getItem('klepsydra.ledger.width') })")
     wall.check(
-        during["measures"] == 0 and during["stored"] is None and abs(int(after["stored"] or 0) - 680) <= 2 and after["measures"] == 1,
+        during["measures"] == 0 and during["stored"] is None and abs(int(after["stored"] or 0) - 560) <= 2 and after["measures"] == 1,
         "a drag of the Ledger's separator stores its width and measures Auto once, on release",
         [during, after],
     )
@@ -6922,7 +6924,7 @@ def queue_file_follows_the_app(wall):
     })""")
     page.evaluate(
         "(v) => window.__queue.onmessage(v)",
-        {"path": first["path"], "text": None, "problem": "No queue file at this path.", "missing": True, "kept_by": "Hermes (orchestrator)"},
+        {"path": first["path"], "text": None, "problem": "No queue file at this path.", "missing": True, "kept_by": "Hermes"},
     )
     page.wait_for_function("document.querySelector('#queue-file .list-kept').textContent !== ''")
     empty = page.evaluate("""() => ({
@@ -6936,7 +6938,7 @@ def queue_file_follows_the_app(wall):
         and opened.get("Running") is True
         and after["path"].endswith("claude-queue.md")
         and gone == {"problem": "No queue file at this path.", "blocks": 0, "kept": True}
-        and empty == {"kept": "Kept by Hermes (orchestrator)", "problem": "No queue yet. It shows here once this file is written.", "empty": True}
+        and empty == {"kept": "Kept by Hermes", "problem": "No queue yet. It shows here once this file is written.", "empty": True}
     )
     wall.check(ok, "queue file: an edit repaints it and keeps open sections; a fault is one line; no file yet is the empty state, with its keeper named", [after, gone, empty])
     page.close()
@@ -6944,14 +6946,16 @@ def queue_file_follows_the_app(wall):
 
 def theme_renames_the_queue_file_keeper(wall):
     """A keeper the hook named (its voice recorded) is named as the theme worn
-    names that character; one typed with --by stays as typed."""
+    names that character; one typed with --by stays as typed. The orchestrator, by voice or by a
+    typed "(orchestrator)", is whoever holds the role now (#951; the demo's Hephaestus)."""
     page = open_app(wall, 1920, 1000)
     page.wait_for_function("window.__queue !== undefined")
     for kept, voice, theme, want in (
-        ("Hephaestus", "am_michael", "professions", "Kept by Foreman"),
-        ("Hephaestus", "am_michael", "dicebear", f"Kept by {THEMES['dicebear']['characters']['am_michael']['name']}"),
-        ("Hephaestus", "am_michael", "kourai", "Kept by Hephaestus"),
-        ("Heph (orchestrator)", None, "professions", "Kept by Heph (orchestrator)"),
+        ("Hephaestus", "am_michael", "professions", "Kept by Foreman (orchestrator)"),
+        ("Hephaestus", "am_michael", "dicebear", f"Kept by {THEMES['dicebear']['characters']['am_michael']['name']} (orchestrator)"),
+        ("Athena", "bf_emma", "kourai", "Kept by Hephaestus (orchestrator)"),
+        ("Heph (orchestrator)", None, "professions", "Kept by Foreman (orchestrator)"),
+        ("Kallos", "af_bella", "professions", f"Kept by {THEMES['professions']['characters']['af_bella']['name']}"),
         ("Editor", None, "kourai", "Kept by Editor"),
     ):
         page.evaluate("([k, v]) => window.__queue.onmessage({path: 'C:/q.md', text: '# Q', problem: null, kept_by: k, kept_voice: v})", [kept, voice])
