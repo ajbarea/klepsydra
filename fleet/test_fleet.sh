@@ -2691,8 +2691,11 @@ printf 'old copy\n' >"$inst/state/launch.sh"
 printf 'old hook\n' >"$inst/claude/klepsydra-fleet.sh"
 ln -s "$here/agora.py" "$inst/state/agora.py"
 ln -s "$here/digest.py" "$inst/state/digest.py"
+for v in TRACEPARENT FLEET_RUN_ID KLEPSYDRA_AGENT KLEPSYDRA_SESSION KLEPSYDRA_SUCCEEDS KERYX_VOICE; do t set-environment -g "$v" x; done
 FLEET_STATE="$inst/state" FLEET_UNITS="$inst/units" FLEET_BIN="$inst/bin" FLEET_HOOK_DIR="$inst/claude" \
   bash "$here/install.sh" --force >/dev/null 2>&1
+check "#884: install takes a trace and an agent's names out of a running server's environment" \
+  "$(t show-environment -g 2>/dev/null | grep -cE '^(TRACEPARENT|FLEET_RUN_ID|KLEPSYDRA_(AGENT|SESSION|SUCCEEDS)|KERYX_VOICE)=')" "0"
 check "#531: the CI watch unit carries the briefing folder, so its needs-you line lands there" \
   "$(grep -c "\"FLEET_BRIEFING=$FLEET_BRIEFING\"" "$inst/units/fleet-ci-watch.service")" "1"
 check "#326: a retired script's link is removed (agora.py, digest.py)" "$(for r in agora.py digest.py; do [[ -L $inst/state/$r ]] && echo "kept $r"; done)" ""
