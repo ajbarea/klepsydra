@@ -100,7 +100,7 @@
   font-weight: 400 900;
   font-display: block;
 }
-/* Compact: three short rows and no footer, so eight cards fit half a
+/* Compact: three short rows and no footer, so the most cards fit half a
    1920x1080 screen. Set on the bar and the wall, never on :root, so the
    unseen comfortable copy that Auto measures keeps the comfortable steps. */
 [data-density="compact"] {
@@ -450,16 +450,16 @@ button:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px
 .card:not(.open-text) .crew-line { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* A done, not started, silent or ended card is slim inside its frame: who, where, its
    latest reply on one line (with its play button) and its actions. */
-.card:is(.tone-done, .dim):not(.open-text) .ask { display: none; }
-.card:is(.tone-done, .dim):not(.open-text) .said p.reply { -webkit-line-clamp: 1; }
-.wall:not([data-density="compact"]) .card:is(.tone-done, .dim) { --band-h: 72px; }
-.wall:not([data-density="compact"]) .card:is(.tone-done, .dim) header { --fig: 84px; --fig-left: 4px; --fade-from: 60px; --fade-to: 96px; padding-left: 104px; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name pill" "task task"; column-gap: var(--space-3); }
+.card.slim:not(.open-text) .ask { display: none; }
+.card.slim:not(.open-text) .said p.reply { -webkit-line-clamp: 1; }
+.wall:not([data-density="compact"]) .card.slim { --band-h: 72px; }
+.wall:not([data-density="compact"]) .card.slim header { --fig: 84px; --fig-left: 4px; --fade-from: 60px; --fade-to: 96px; padding-left: 104px; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name pill" "task task"; column-gap: var(--space-3); }
 /* The slim band puts the name in the pill's row, so the pill joins the grid
    there (a long name ellipsizes before it) at the corner it rides elsewhere. */
-.wall:not([data-density="compact"]) .card:is(.tone-done, .dim) .pill { position: static; grid-area: pill; align-self: center; margin-right: calc(var(--space-6) - var(--space-8)); }
-.wall:not([data-density="compact"]) .card.has-menu:is(.tone-done, .dim) .pill { margin-right: calc(var(--space-3) + 24px + var(--space-2) - var(--space-8)); }
-.wall:not([data-density="compact"]) .card:is(.tone-done, .dim) :is(.epithet, .marks) { display: none; }
-.wall:not([data-density="compact"]) .card:is(.tone-done, .dim) .stage { background: var(--grain); }
+.wall:not([data-density="compact"]) .card.slim .pill { position: static; grid-area: pill; align-self: center; margin-right: calc(var(--space-6) - var(--space-8)); }
+.wall:not([data-density="compact"]) .card.has-menu.slim .pill { margin-right: calc(var(--space-3) + 24px + var(--space-2) - var(--space-8)); }
+.wall:not([data-density="compact"]) .card.slim :is(.epithet, .marks) { display: none; }
+.wall:not([data-density="compact"]) .card.slim .stage { background: var(--grain); }
 
 /* The actions menu button: three dots in the band's top right corner, a 24 px
    target on the pill's row, so it adds no height. The pill steps left of it. */
@@ -578,8 +578,8 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 .herald-cry { font-size: 15px; font-weight: 700; letter-spacing: 0.22em; color: var(--ivory); }
 .herald-epithet { max-width: 100%; overflow: hidden; text-overflow: ellipsis; margin-top: 4px; font: 600 11.5px/1.2 var(--font); letter-spacing: 0.08em; color: var(--text-dim); }
 .herald-epithet:empty { display: none; }
-.wall:not([data-density="compact"]) .card:is(.tone-done, .dim) .herald { left: 104px; }
-.wall:not([data-density="compact"]) .card:is(.tone-done, .dim) .herald-name { font-size: 22px; }
+.wall:not([data-density="compact"]) .card.slim .herald { left: 104px; }
+.wall:not([data-density="compact"]) .card.slim .herald-name { font-size: 22px; }
 /* The figure is the button that opens the full portrait. */
 .look {
   display: block;
@@ -628,7 +628,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 /* A slim band (72 px) has no room for the full portrait: a theme with no
    figures shows it at three quarters, inside the band and clear of the repo line. */
 /* `scale`, not `transform`: an arrival animates transform, and the two compose. Drawn at 20, 6 (scaled about its centre). */
-.wall:not([data-density="compact"]) .card:not(.has-figure):is(.tone-done, .dim) :is(.portrait, .look) { left: 10px; top: -4px; scale: 0.75; }
+.wall:not([data-density="compact"]) .card:not(.has-figure).slim :is(.portrait, .look) { left: 10px; top: -4px; scale: 0.75; }
 .marks { display: none; }
 /* A small gilded plaque at the figure's foot. */
 .has-figure .marks:not(:empty) {
@@ -673,28 +673,68 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   --stand-in: calc(var(--stand-w) - var(--stand-out));
   --stand-h: calc(var(--stand-w) / var(--stand-a, 1));
 }
-/* The hero: when the comfortable wall has room (wall.js showDensity), a loop card stands
-   350 px wide, across two columns so the nameplate keeps its room. */
-.wall[data-hero="tall"]:not([data-density="compact"]) > :is(.card.has-loop.has-stand:not(.tone-done, .dim), .lane-head:has(+ .card.has-loop.has-stand:not(.tone-done, .dim))) { --stand-w: 350px; }
-@container wall (min-width: 856px) {
-  .wall[data-hero="tall"]:not([data-density="compact"]) > .card.has-loop.has-stand:not(.tone-done, .dim) { grid-column: span 2; }
+/* The hero is the orchestrator's card, first on the wall whatever the sort (rooms.js pinFirst,
+   #951). When the comfortable wall has room (wall.js showDensity) he stands 350 px wide, across
+   two columns so the nameplate keeps its room and workers fill the rest of his row. */
+.wall[data-hero="tall"]:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { --stand-w: 350px; }
+@container wall (min-width: 1292px) { /* three columns: three --card-min and two gaps */
+  .wall[data-hero="tall"]:not([data-density="compact"], [data-lanes]) > .card.orchestrator.has-stand:not(.slim) { grid-column: span 2; }
 }
+/* Above status lanes the row is his own, at any width: no worker could sit beside him. */
+.wall[data-lanes] > .card.orchestrator { grid-column: 1 / -1; --least-h: var(--worker-h, 0px); min-height: var(--least-h); }
 /* Every card keeps its own height, none stretched empty to a taller row-mate (#821), and leaves
    above it its row's lift (#877, the rule on .wall above). */
 .wall:not([data-density="compact"]) > .card { align-self: start; margin-top: var(--row-lift, calc(var(--fig-over) - var(--card-gap))); }
 /* One column: the card is the wall's width, and the figure leaves its text 200 px of it. */
 @container wall (max-width: 855.98px) {
   .wall:not([data-density="compact"]) > * { --stand-w: min(220px, 100cqi - 200px); }
-  .wall[data-hero="tall"]:not([data-density="compact"]) > :is(.card.has-loop.has-stand:not(.tone-done, .dim), .lane-head:has(+ .card.has-loop.has-stand:not(.tone-done, .dim))) { --stand-w: min(350px, 100cqi - 200px); }
+  .wall[data-hero="tall"]:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { --stand-w: min(350px, 100cqi - 200px); }
+}
+/* Two columns (the split view): the orchestrator's card is a row of its own above the workers,
+   never shorter than the tallest of them (--worker-h, rowlift.js). His figure is the tall one
+   whatever they are doing, so his text never moves with their state, and the loop's 1x copy
+   serves (idle.js). His epithet, his chips and his summary show whole. */
+@container wall (min-width: 856px) and (max-width: 1291.98px) {
+  .wall:not([data-density="compact"]) > .card.orchestrator { grid-column: 1 / -1; --least-h: var(--worker-h, 0px); min-height: var(--least-h); }
+  .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { --stand-w: 350px; }
+  /* No taller a line than a worker's 21 px name, so its box stays clear of the pill above it. */
+  .wall:not([data-density="compact"]) .card.orchestrator .name { font-size: 24px; line-height: 1; }
+  .wall:not([data-density="compact"]) .card.orchestrator.has-stand:not(.slim) header { grid-template-columns: max-content minmax(0, 1fr); }
+  .wall:not([data-density="compact"]) .card.orchestrator.has-stand:not(.slim) .marks:not(:empty) { justify-self: start; }
+  .wall:not([data-density="compact"]) .card.orchestrator:not(.open-text) .said p.reply { -webkit-line-clamp: 4; }
+  /* A theme with no figures, or a medallion: the round portrait fills the band. */
+  .wall:not([data-density="compact"]) .card.orchestrator:not(.has-figure) { --wall-face: 98px; }
+  .wall:not([data-density="compact"]) .card.orchestrator:not(.has-figure) :is(.portrait, .look) { left: 24px; top: 10px; }
+}
+/* The same in Compact, whose gaps are 12 px: a larger portrait, and the epithet between his name and his task. */
+@container wall (min-width: 852px) and (max-width: 1283.98px) {
+  .wall[data-density="compact"] > .card.orchestrator {
+    --wall-face: 84px;
+    grid-column: 1 / -1;
+    min-height: var(--worker-h, 0px);
+    grid-template-rows: auto auto auto auto auto 1fr auto;
+    grid-template-areas:
+      "face name pill clear jump"
+      "face epithet epithet epithet epithet"
+      "face task task task task"
+      "meta meta meta meta meta"
+      "ask ask ask ask ask"
+      "said said said said said"
+      "menu note note note note";
+  }
+  .wall[data-density="compact"] .card.orchestrator .name { font-size: 20px; align-self: end; }
+  .wall[data-density="compact"] .card.orchestrator .epithet:not([hidden]) { display: flex; margin-left: var(--head-gap); color: var(--text-dim); }
+  .wall[data-density="compact"] .card.orchestrator .herald { grid-row: 1 / 4; }
+  .wall[data-density="compact"] .card.orchestrator:not(.open-text) .said p.reply { -webkit-line-clamp: 4; }
 }
 /* The card's text starts past the figure; the band still spans the card. */
-.wall:not([data-density="compact"]) > .card.has-stand:not(.tone-done, .dim) {
+.wall:not([data-density="compact"]) > .card.has-stand:not(.slim) {
   --text-from: calc(var(--stand-in) + var(--space-3));
-  min-height: calc(var(--stand-h) - var(--stand-over) + 4px); /* border-box: and the widest borders, 2 px */
+  min-height: max(var(--stand-h) - var(--stand-over) + 4px, var(--least-h, 0px)); /* border-box: and the widest borders, 2 px */
   padding-left: var(--text-from);
 }
 /* The nameplate past the figure; the crew marks step off the portrait to the epithet's end. */
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) header {
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim) header {
   grid-template-columns: minmax(50%, 1fr) minmax(0, auto); /* the epithet keeps half its row from a long crew */
   grid-template-areas: "name name" "epithet marks" "task task";
   margin-left: calc(-1 * var(--text-from));
@@ -703,7 +743,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   --rays-x: calc(var(--stand-w) / 2 - var(--stand-out));
   --fade-to: min(calc(var(--rays-x) + 73px), calc(var(--text-from) - 21px));
 }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .marks:not(:empty) {
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim) .marks:not(:empty) {
   position: static;
   grid-area: marks;
   align-self: center;
@@ -713,33 +753,33 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   border-bottom: 1px solid var(--band-line);
   border-radius: 6px;
 }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .marks:not(:empty) { height: 15px; } /* the epithet's line: the nameplate keeps its height */
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .marks svg { width: 15px; height: 9px; flex: none; }
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim) .marks:not(:empty) { height: 15px; } /* the epithet's line: the nameplate keeps its height */
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim) .marks svg { width: 15px; height: 9px; flex: none; }
 /* The pill keeps to the text's column, its label giving way first: it never reaches the figure. */
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .pill { max-width: calc(100% - var(--text-from) - var(--space-6)); }
-.wall:not([data-density="compact"]) .card.has-stand.has-menu:not(.tone-done, .dim) .pill { max-width: calc(100% - var(--text-from) - var(--space-3) - 24px - var(--space-2)); }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .pill :is(.label, .age) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .pill .age { flex-shrink: 100000; } /* the time gives way before the label */
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim) .pill { max-width: calc(100% - var(--text-from) - var(--space-6)); }
+.wall:not([data-density="compact"]) .card.has-stand.has-menu:not(.slim) .pill { max-width: calc(100% - var(--text-from) - var(--space-3) - 24px - var(--space-2)); }
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim) .pill :is(.label, .age) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim) .pill .age { flex-shrink: 100000; } /* the time gives way before the label */
 /* A needs-you line beside the figure wraps when it must: the tool's own name takes a line of its
    own, the line's whole width, once it and eight characters of lead no longer fit beside the mark.
    The lead keeps the ellipsis. */
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .ask { flex-wrap: wrap; row-gap: 2px; padding-inline: 8px; }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .ask .text { display: contents; } /* lead and name inherit its white-space: pre */
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .ask .ask-lead { flex: 1 1 8ch; }
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim) .ask { flex-wrap: wrap; row-gap: 2px; padding-inline: 8px; }
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim) .ask .text { display: contents; } /* lead and name inherit its white-space: pre */
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim) .ask .ask-lead { flex: 1 1 8ch; }
 /* A name wider than its own line wraps after its "_", "-" or "." (wall.js setBreakable), whole
    at any width: the narrowest card holds a line of about 164 px, less than many tools' names. */
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .ask .ask-keep { max-width: 100%; white-space: normal; overflow-wrap: break-word; }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .ask .ask-keep wbr { display: inline; }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .herald { left: calc(var(--stand-in) + var(--space-3)); }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .burst { left: calc(var(--stand-in) / 2 - 190px); bottom: auto; top: calc(var(--stand-h) * 0.4 - var(--stand-over) - 190px); }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .look {
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim) .ask .ask-keep { max-width: 100%; white-space: normal; overflow-wrap: break-word; }
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim) .ask .ask-keep wbr { display: inline; }
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim) .herald { left: calc(var(--stand-in) + var(--space-3)); }
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim) .burst { left: calc(var(--stand-in) / 2 - 190px); bottom: auto; top: calc(var(--stand-h) * 0.4 - var(--stand-over) - 190px); }
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim) .look {
   left: 0;
   top: 0;
   bottom: auto;
   width: var(--stand-in);
   height: calc(var(--stand-h) - var(--stand-over));
 }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) :is(.figure, video.loop) {
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim) :is(.figure, video.loop) {
   position: absolute;
   left: calc(-1 * var(--stand-out));
   top: calc(-1 * var(--stand-over));
@@ -747,28 +787,28 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   height: var(--stand-h);
   pointer-events: none; /* art, not a target: the button beneath takes the click */
 }
-.wall:not([data-density="compact"]) .card.has-stand.has-loop:not(.tone-done, .dim) .figure { display: none; }
-.wall:not([data-density="compact"]) .card.has-stand.has-loop:not(.tone-done, .dim) video.loop { display: block; }
+.wall:not([data-density="compact"]) .card.has-stand.has-loop:not(.slim) .figure { display: none; }
+.wall:not([data-density="compact"]) .card.has-stand.has-loop:not(.slim) video.loop { display: block; }
 /* The waves rise behind the head, in a box that is the figure's. */
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .aura {
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim) .aura {
   inset: auto;
   left: calc(-1 * var(--stand-out));
   top: calc(-1 * var(--stand-over));
   width: var(--stand-w);
   height: var(--stand-h);
 }
-.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim) .portrait {
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim) .portrait {
   left: calc(var(--stand-hx) * var(--stand-w) - var(--wall-face) / 2);
   top: calc(var(--stand-hy) * var(--stand-h) - var(--wall-face) / 2);
 }
 /* A lane that starts with such a card names itself past the figure, which rises beside it. */
-.wall:not([data-density="compact"]) > .lane-head:has(+ .card.has-stand:not(.tone-done, .dim)) { padding-left: calc(var(--stand-in) + var(--space-3)); }
+.wall:not([data-density="compact"]) > .lane-head:has(+ .card.has-stand:not(.slim)) { padding-left: calc(var(--stand-in) + var(--space-3)); }
 /* A loop card's band drops its colour wash, open air his smoke rises through
    beside the nameplate. Each glyph of the nameplate keeps a 1 px plate ring and a soft halo,
    so smoke could never take the letters' contrast (idle_loop's text_reads measures what
    touches them). */
-.wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) header { background: var(--plate-bg); }
-.wall:not([data-density="compact"]) .card.has-loop:not(.tone-done, .dim) header :is(.name, .epithet, .task) {
+.wall:not([data-density="compact"]) .card.has-loop:not(.slim) header { background: var(--plate-bg); }
+.wall:not([data-density="compact"]) .card.has-loop:not(.slim) header :is(.name, .epithet, .task) {
   --ring: var(--plate-bg);
   position: relative;
   z-index: 2;
@@ -1082,6 +1122,8 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
    Every row is as tall as the tallest card, for an even wall. Gaps are
    margins, so a hidden Clear leaves none. */
 .wall[data-density="compact"] { grid-auto-rows: 1fr; }
+/* The orchestrator's own row (rowlift.js) takes its own height, so its larger portrait grows no worker's. */
+.wall[data-density="compact"][data-lead-row] { grid-template-rows: auto; }
 .wall[data-density="compact"] .card {
   display: grid;
   grid-template-columns: var(--wall-face) minmax(var(--name-floor), 1fr) auto max-content max-content;

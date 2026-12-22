@@ -5,7 +5,8 @@
 // and opacity (settings.css), and holds still under reduced motion; the
 // characters' loops play by the wall's own rules (idle.js).
 
-import { ORCHESTRATOR_FACES, identity } from "./model.js";
+import { ORCHESTRATOR_FACES } from "./cast.js";
+import { identity } from "./model.js";
 import { showFace } from "./face.js";
 
 /** The preview's workers: a keryx voice each, so a theme dresses them as it does a card. */

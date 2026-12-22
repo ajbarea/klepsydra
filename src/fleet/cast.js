@@ -47,3 +47,6 @@ export function voiceName(voice) {
     })
     .join(" and ");
 }
+
+/** The orchestrator's faces, Hephaestus and Athena (src-tauri/fleet/src/faces.rs HEPH, ATHENA). */
+export const ORCHESTRATOR_FACES = ["am_michael", "bf_emma"];

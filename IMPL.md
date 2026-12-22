@@ -1,5 +1,23 @@
 # IMPL: klepsydra main
 
+## Branch feat/orch-pin-951 (#951): the orchestrator's card first, a full row in split view
+- Holder = `roleHolder` (model.js): the newest started of the live sessions flagged `orchestrator`, as Today's
+  row picks it. wall.js marks its card `.orchestrator` (never `.slim` or dim); `lanes`/`pinFirst` (rooms.js)
+  put it first, above every status lane. `.slim` replaces every `:is(.tone-done, .dim)` in the CSS.
+- wall.css: at two columns (856 to 1291.98 px, Compact 852 to 1283.98) the card takes the full row, its figure
+  always 350 px; rowlift.js sets `--worker-h`, so it is never shorter than a worker's, and `data-lead-row` keeps
+  compact worker rows their own height. From 1292 px the tall hero spans two columns; above lanes, the row.
+- Handover: one constant view-transition name (`card-orchestrator`), no arrival herald, none under reduced motion.
+- Footer: `keeperName` names the holder for an orchestrator voice or a name ending "(orchestrator)";
+  `lastHolder` covers the gap with none running.
+- Cost: split view holds 3 comfortable or 7 compact cards unscrolled (was 4 and 8).
+- Verify: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I
+  scripts/test_wall_browser.py orchestrator_pinned orchestrator_handover`, then the whole suite (main's own failures: #935).
+- Review r1 (fresh Opus, on b6453be7): 4 Should-fix, 6 nits, all fixed (figure size fixed, lanes, compact widths, docs). r2 (fresh Opus, on df5a88ec): clean, 3 nits fixed.
+- Suites after main's #959 came in (78b69c40): 745 unit tests; wall 853 pass, 15 fail, of which 14 fail on main too (#935)
+  and one (held Voices key) passed on a rerun; rooms 245/0 before the merge. Merge read by a fresh Opus: no lost hunk. Shots and clip: shots/2026-12-22/klepsydra-951-*.
+- Next: CI green, merge, `fleet install`, app build, live check of the card and the footer.
+
 ## Branch feat/settings-384 (#384, #616; replaces #493): one Settings page
 - Plan and AJ's decisions: the 12-22 comment on #384. Slices, a PR each: a1 the page, every setting in it, the
   short tray; a2 tray Troubleshooting: Reload, GPU rendering, Reset app settings; b palette studio (#616), a mini
@@ -16,7 +34,7 @@
 - Ledger: Settings shuts and reopens it, so `resume()` in drawer.js paints the last read and reads once, 5 s after it.
 - Live check 12-22 (build of 2a128bba, own data and WebView2 folders): first run and restart all passed, 1920/954/390.
 - r4 (verify pass at 14ea23c1): mergeable, 5 Minor, all fixed; `src/fleet-drawer.test.js` runs the Ledger's return in CI.
-- a1 next: CI green, merge, `fleet install`, close #493 with a pointer.
+- a1 landed 12-22 (PR #959, 9198ef36), #493 closed. Next: one app build and live check with #951.
 - Verify: `node --test src/*.test.js`, `cargo test -p klepsydra-fleet --lib`,
   `fleet heavy uv run --no-project --with playwright python -I scripts/test_wall_browser.py [case...]`.
 

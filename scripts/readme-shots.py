@@ -103,6 +103,7 @@ def wall(browser, port, width, height, query, density=None):
     )
     if density:
         suite.pick(page, density)
+        page.evaluate("document.activeElement.blur()")  # Settings hands the focus back to its button
     page.wait_for_timeout(SETTLE_MS)
     return page
 
@@ -217,7 +218,7 @@ def main():
         page.close()
 
         # Split mode: the wall in the left half beside the terminal.
-        page = wall(browser, port, 958, 1000, "demo=4", "comfortable")
+        page = wall(browser, port, 958, 1000, "demo=3", "comfortable")
         save(page.screenshot(clip=page.evaluate(CARDS)), "wall-split")
         page.close()
 

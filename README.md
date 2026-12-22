@@ -675,6 +675,15 @@ reply on one line and its buttons), and ended, silent and not-started ones are
 dimmer. The grid uses
 columns at least 420 px wide: four at 1920 px, two at 1280, one at 800.
 
+The orchestrator's card stays put (#951): it is always the first card, whatever
+the sort, above every status lane, and it keeps its full size when its turn is
+done. At two columns (the split view) it takes a row of its own, never smaller
+than a worker's card, with a larger figure and its epithet, chips and summary
+whole. With three columns or more it stands across two while the wall has room,
+and workers fill the rest of its row; above status lanes the row is its own. During a handover two sessions carry the
+role: the one started last holds the place, and it crossfades in (reduced motion:
+no fade).
+
 While keryx plays a line, the speaking session's portrait shows it. keryx
 writes `speaking.json` into the fleet folder for each sentence (its
 `docs/speaking-signal.md` is the contract), and the overlay gives it to the
@@ -796,8 +805,8 @@ klepsydra's tmux, which you end yourself.
 ### Card density
 
 **Card density** in Settings is **Auto** (the default), **Comfortable** and **Compact**. Comfortable is the wall at the top of this page:
-four fit the wall in split mode (2x2, about 945 to 958x1000 of content) and
-eight fit it maximised (4x2, about 1920x1000) with no scrollbar, as the
+the orchestrator's row and two workers fit the wall in split mode (about 945 to 958x1000 of
+content), four cards while no orchestrator runs, and eight fit it maximised (4x2, about 1920x1000) with no scrollbar, as the
 browser test measures them: every card waiting on you to approve a long
 MCP tool, or every card ending on a long API error, each with a long session
 name, place and branch, twelve other repos, a crew, a long prompt and reply,
@@ -814,8 +823,8 @@ its place when it is off. A line at the foot of each compact card is kept for
 a button's note, or the reason Open terminal is off, so neither covers the
 card's text; a note cut short shows in full on hover. An off button's name
 carries its reason for screen readers too.
-Eight compact cards fit the wall snapped to half a 1920x1080 screen (about
-945x1000 of content) and sixteen fit it maximised (about 1920x1000).
+Seven compact cards, the orchestrator's row among them, fit the wall snapped to half a
+1920x1080 screen (about 945x1000 of content) and sixteen fit it maximised (about 1920x1000).
 
 Auto turns compact as soon as the comfortable cards would scroll, measured on
 an unseen comfortable copy of the wall and its bar whenever the wall changes
@@ -831,7 +840,7 @@ boundary leaves the wall as it is. The choice is saved as `wall_density` in
 ### Split mode
 
 <p align="center">
-  <img src="assets/wall-split.png" alt="The wall at split width, 958 px: four Comfortable cards in a 2x2 grid with the bar's counts, Ledger, Queue and Wrap up buttons above" width="480">
+  <img src="assets/wall-split.png" alt="The wall at split width, 958 px: the orchestrator's Comfortable card across the full row, workers in two columns under it, with the bar's counts, Ledger and Wrap up buttons above" width="480">
 </p>
 
 On Windows, **Split** (beside **Ledger**; its full name is "Split with
@@ -1014,7 +1023,7 @@ face) breathes in their figure's place: a muted cut-out video of 2.6 s (his) or
 its left border (his forge's smoke and embers drift up over the band and the wall;
 her threads shimmer between her floating plans) and returns to its first frame. It plays only
 while the card is on screen, the wall is shown and not minimized, and the card
-is not dimmed; otherwise it holds its first frame, as it does under reduced
+is not dimmed (the orchestrator's never is); otherwise it holds its first frame, as it does under reduced
 motion, where it never loads. A slim (done or dim) card and a wall under 500 px
 (one column) keep the still figure, and Compact the round portrait; the phone wall and engines that do not draw
 VP9's alpha (WebKit) show the first frame. A loop
@@ -1200,8 +1209,8 @@ Never use `tailscale funnel` for this: Funnel puts the wall on the open
 internet. The server refuses any request Funnel forwards, and any request
 whose Host is not loopback or a `*.ts.net` name.
 
-On the phone the wall is one column of compact cards, needs-you first, under
-a tally that stays at the top. It updates as the desktop's does, over one
+On the phone the wall is one column of compact cards, the orchestrator's first
+and then needs-you, under a tally that stays at the top. It updates as the desktop's does, over one
 event stream. Nothing on it acts on a session: every session action and the
 ledger stay on the desktop, though a wrap-up's answers and readiness count
 show. Touch has no hover, so a card that cuts text short shows **Full text**,
@@ -1456,7 +1465,9 @@ keeps the queue runs
 bash ~/.claude/klepsydra-fleet.sh queue set ~/fleet/queue.md --by "Hermes (orchestrator)"
 ```
 
-and the queue file names who keeps it ("Kept by Hermes (orchestrator)").
+and the queue file names who keeps it ("Kept by Hermes (orchestrator)"). A name
+that ends in "(orchestrator)" follows the role: once a session holds it, the line
+names that session, so a handover needs no second `queue set`.
 `queue show` prints the current choice and `queue clear` goes back to the
 default. Both write `queue.json` in klepsydra's data folder, the newest choice
 wins, and it applies within five seconds. `--by` takes a name of 1 to 80
