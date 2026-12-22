@@ -1,7 +1,8 @@
 //! The tray menu: show or hide the wall and the meter, open Settings, repair
-//! the meter, quit. It holds no setting: each lives on the settings page.
+//! the app, quit. It holds no setting: each lives on the settings page.
 //! The first two items name what a click does now, so the menu is built
-//! again whenever either window shows or hides.
+//! again whenever either window shows or hides. GPU rendering is the one
+//! switch here: it repairs a black or garbled window, where a page may not show.
 
 use std::sync::Mutex;
 
@@ -9,15 +10,18 @@ use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, Runtime};
 
-/// Which of the app's two windows show now.
+/// What the menu's labels depend on: which of the app's two windows show now,
+/// and whether GPU rendering is on (`None` where the app cannot switch it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Showing {
     pub wall: bool,
     pub meter: bool,
+    pub gpu: Option<bool>,
 }
 
-fn showing() -> Showing {
+fn showing(app: &AppHandle) -> Showing {
     Showing {
+        gpu: crate::early::gpu(app),
         wall: crate::fleet::wall_shown(),
         meter: crate::meter::shown(),
     }
@@ -36,6 +40,26 @@ enum Entry {
 /// a click on a menu left open does what its label says.
 fn entries(now: Showing) -> Vec<Entry> {
     use Entry::{Item, Line, Sub};
+    let mut repairs = vec![
+        // Both act on the meter where it stands, so it must be there to see.
+        Item("reset", "Reset the meter's position", now.meter),
+        Item("home", "Set the meter's home here", now.meter),
+        Line,
+        Item("reload", "Reload", true),
+    ];
+    if let Some(on) = now.gpu {
+        // The label names the state now: "off" is offered only while it is on.
+        repairs.push(if on {
+            Item("gpu_off", "Turn GPU rendering off and restart", true)
+        } else {
+            Item("gpu_on", "Turn GPU rendering on and restart", true)
+        });
+    }
+    repairs.extend([
+        Item("logs", "Open logs folder", true),
+        Line,
+        Item("reset_app", "Reset app settings and restart...", true),
+    ]);
     vec![
         if now.wall {
             Item("hide_wall", "Hide the wall", true)
@@ -48,16 +72,7 @@ fn entries(now: Showing) -> Vec<Entry> {
             Item("show_meter", "Show the meter", true)
         },
         Item("settings", "Settings...", true),
-        Sub(
-            "Troubleshooting",
-            vec![
-                // Both act on the meter where it stands, so it must be there to see.
-                Item("reset", "Reset the meter's position", now.meter),
-                Item("home", "Set the meter's home here", now.meter),
-                Line,
-                Item("logs", "Open logs folder", true),
-            ],
-        ),
+        Sub("Troubleshooting", repairs),
         Line,
         Item("quit", "Quit", true),
     ]
@@ -98,7 +113,7 @@ static MENU_FOR: Mutex<Option<Showing>> = Mutex::new(None);
 
 /// Put the icon in the tray.
 pub fn build(app: &AppHandle) -> tauri::Result<()> {
-    let now = showing();
+    let now = showing(app);
     TrayIconBuilder::with_id("main")
         .icon(app.default_window_icon().expect("bundled icon").clone())
         .tooltip("klepsydra")
@@ -120,7 +135,7 @@ pub fn refresh(app: &AppHandle) {
         let Some(tray) = handle.tray_by_id("main") else {
             return; // the setup builds it with the state it finds
         };
-        let now = showing();
+        let now = showing(&handle);
         let Ok(mut made) = MENU_FOR.lock() else {
             return;
         };
@@ -163,6 +178,10 @@ fn on_menu(app: &AppHandle, id: &str) {
                 }
             }));
         }
+        "reload" => reload(app),
+        "gpu_off" => crate::early::set_gpu(app, false),
+        "gpu_on" => crate::early::set_gpu(app, true),
+        "reset_app" => confirm_reset(app),
         "quit" => app.exit(0),
         _ => {}
     }
@@ -182,6 +201,38 @@ pub fn open(app: &AppHandle, settings: bool) {
             log::error!(settings = settings; "tray: the wall did not open: {e}");
         }
     });
+}
+
+/// Load both windows' pages again. Settings stay: the pages ask for them anew.
+fn reload(app: &AppHandle) {
+    for (label, window) in app.webview_windows() {
+        match window.reload() {
+            Ok(()) => log::info!(window = label.as_str(); "tray: reloaded"),
+            Err(e) => log::error!(window = label.as_str(); "tray: not reloaded: {e}"),
+        }
+    }
+}
+
+const RESET_TITLE: &str = "Reset app settings?";
+const RESET_SAYS: &str = "Klepsydra goes back to its defaults: every choice on the Settings page except the two files, the meter's home, and where the windows sit. Then it restarts.\n\nYour sessions, records and queue are not touched.";
+
+/// Ask, and only then reset.
+fn confirm_reset(app: &AppHandle) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let handle = app.clone();
+    app.dialog()
+        .message(RESET_SAYS)
+        .title(RESET_TITLE)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Reset and restart".into(),
+            "Cancel".into(),
+        ))
+        .show(move |yes| {
+            if yes {
+                crate::early::reset_and_restart(&handle);
+            }
+        });
 }
 
 #[cfg(test)]
@@ -208,7 +259,11 @@ mod tests {
             (false, true, ["Show the wall", "Hide the meter"]),
             (false, false, ["Show the wall", "Show the meter"]),
         ] {
-            let got = labels(Showing { wall, meter });
+            let got = labels(Showing {
+                wall,
+                meter,
+                gpu: Some(true),
+            });
             assert_eq!(got[..2], first);
             assert_eq!(got[2..], rest);
         }
@@ -217,7 +272,11 @@ mod tests {
     #[test]
     fn a_hidden_meter_is_neither_moved_nor_given_a_home() {
         for meter in [true, false] {
-            let all = entries(Showing { wall: true, meter });
+            let all = entries(Showing {
+                wall: true,
+                meter,
+                gpu: None,
+            });
             let Some(Entry::Sub(_, inside)) = all.iter().find(|e| matches!(e, Entry::Sub(..)))
             else {
                 panic!("no Troubleshooting menu");
@@ -231,5 +290,37 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Troubleshooting's ids, for GPU rendering `gpu`.
+    fn repairs(gpu: Option<bool>) -> Vec<&'static str> {
+        let all = entries(Showing {
+            wall: true,
+            meter: true,
+            gpu,
+        });
+        let inside = all.into_iter().find_map(|e| match e {
+            Entry::Sub(_, inside) => Some(inside),
+            _ => None,
+        });
+        inside
+            .expect("a Troubleshooting menu")
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Item(id, ..) => Some(*id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn troubleshooting_offers_the_gpu_switch_the_app_is_not_on() {
+        let with = |gpu: &'static str| vec!["reset", "home", "reload", gpu, "logs", "reset_app"];
+        assert_eq!(repairs(Some(true)), with("gpu_off"));
+        assert_eq!(repairs(Some(false)), with("gpu_on"));
+        assert_eq!(
+            repairs(None),
+            ["reset", "home", "reload", "logs", "reset_app"]
+        );
     }
 }

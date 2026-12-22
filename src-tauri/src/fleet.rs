@@ -721,11 +721,11 @@ pub fn show_page(window: &tauri::WebviewWindow, shown: bool) {
 /// The wall's card density choices, as prefs.json keeps them under
 /// `wall_density`; the first is the default (wall `density.js` DENSITIES).
 const DENSITIES: [&str; 3] = ["auto", "comfortable", "compact"];
-const DENSITY_KEY: &str = "wall_density";
+pub const DENSITY_KEY: &str = "wall_density";
 /// The Needs you layouts (wall `rooms.js` LAYOUTS) under `needs_layout`:
 /// two rooms, inbox and floor, amber door; the first is the default.
 const LAYOUTS: [&str; 3] = ["B", "D", "E"];
-const LAYOUT_KEY: &str = "needs_layout";
+pub const LAYOUT_KEY: &str = "needs_layout";
 
 /// The saved choice under `key`, or the first of `choices` for a missing or unknown value.
 fn choice_of(

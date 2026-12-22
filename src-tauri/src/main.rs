@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod early;
 mod fleet;
 mod folder;
 mod geometry;
@@ -147,17 +148,25 @@ fn write_pref_at(path: &std::path::Path, key: &str, value: serde_json::Value) ->
         return false;
     };
     prefs.insert(key.into(), value);
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    // tmp-then-rename, so a crash mid-write leaves the old file whole.
-    let tmp = path.with_extension("json.tmp");
-    let text = serde_json::Value::Object(prefs).to_string();
-    if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, path)) {
+    if let Err(e) = save_prefs_at(path, prefs) {
         log::error!("{key} not saved to {PREFS_FILE}: {e}");
         return false;
     }
     true
+}
+
+/// Write the whole file, tmp then rename, so a crash mid-write leaves the old
+/// one whole.
+fn save_prefs_at(
+    path: &std::path::Path,
+    prefs: serde_json::Map<String, serde_json::Value>,
+) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::Value::Object(prefs).to_string())?;
+    std::fs::rename(&tmp, path)
 }
 
 /// Each layout keeps its own zoom: compact is sized to the taskbar, the full
@@ -946,6 +955,9 @@ fn autostart_held() -> bool {
 
 fn main() {
     let builder = tauri::Builder::default()
+        // First: a reset removes the window places before their plugin reads
+        // them, and WebView2 reads its arguments with the first window.
+        .plugin(early::plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -1027,6 +1039,7 @@ fn main() {
         ])
         .setup(|app| {
             logging::start(app.handle());
+            early::report(app.handle());
             let window = app.get_webview_window("main").expect("main window");
             window.set_ignore_cursor_events(true)?;
             // GTK never sizes a non-resizable window below its content's
@@ -1042,8 +1055,8 @@ fn main() {
             // executable if it moves.
             let autostart = app.autolaunch();
             let dir = klepsydra_dir(app.handle());
-            let marker = dir.as_ref().map(|d| d.join("autostart-initialised"));
-            let legacy = legacy_dir(app.handle()).map(|d| d.join("autostart-initialised"));
+            let marker = dir.as_ref().map(|d| d.join(early::AUTOSTART_MARK));
+            let legacy = legacy_dir(app.handle()).map(|d| d.join(early::AUTOSTART_MARK));
             let exists = |m: &Option<PathBuf>| m.as_ref().map(|m| m.exists()).unwrap_or(false);
             let first_run = marker.is_some() && !exists(&marker) && !exists(&legacy);
             if !autostart_held() && (first_run || autostart.is_enabled().unwrap_or(false)) {

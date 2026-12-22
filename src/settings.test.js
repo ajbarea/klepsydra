@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { apply, createTurns, readRow, valueWords, viewOf } from "./fleet/settings.js";
 import { START, WORKERS, speaks, stageState } from "./fleet/stage.js";
 import { NEEDS_LAYOUTS, ROWS, SECTIONS, VOICE_MODES, changed, filterRows } from "./settings/registry.js";
@@ -349,6 +349,33 @@ test("every setting has one home: the old controls and menu items are gone", () 
   const tray = read("src-tauri/src/tray.rs").split("#[cfg(test)]")[0];
   assert.doesNotMatch(tray, /CheckMenuItem|Compact|Voices|Characters|Ping|Phone wall|Start with|Choose/, "no setting is left in the tray");
   assert.doesNotMatch(read("src-tauri/src/main.rs"), /CheckMenuItem|fn build_tray_menu/);
+});
+
+test("a reset clears every key the app saves, and only those", () => {
+  const dir = (d) => readdirSync(new URL(`../${d}/`, import.meta.url)).filter((f) => f.endsWith(".rs")).map((f) => `${d}/${f}`);
+  const files = [...dir("src-tauri/src"), ...dir("src-tauri/fleet/src")];
+  const code = Object.fromEntries(files.map((f) => [f, read(f).split("#[cfg(test)]\nmod ")[0]]));
+  const all = Object.values(code).join("\n");
+  // A key's text: a literal, or the constant it names, in the module it names or the file itself.
+  const text = (key, file) => {
+    if (key.startsWith('"')) return [JSON.parse(key)];
+    const parts = key.split("::");
+    const name = parts.at(-1);
+    const from = parts.length > 1 ? [`src-tauri/src/${parts.at(-2)}.rs`, `src-tauri/fleet/src/${parts.at(-2)}.rs`] : [file];
+    const crate = key.startsWith("klepsydra_fleet::") ? from.slice(1) : from;
+    const found = crate.map((f) => code[f]?.match(new RegExp(`const ${name}: &str = "([^"]+)"`))?.[1]).find(Boolean);
+    assert.ok(found, `${key} in ${file} names a key`);
+    return [found];
+  };
+  const list = code["src-tauri/src/early.rs"].match(/const APP_KEYS: \[&str; \d+\] = \[([^\]]+)\]/)[1];
+  const cleared = list.split(",").map((k) => k.trim()).filter(Boolean).flatMap((k) => text(k, "src-tauri/src/early.rs"));
+  // The two whose key is worked out from an argument.
+  const worked = { "zoom_key(layout.as_deref())": ["zoom", "zoom_compact"], key: ["ledger_width", "needs_width"] };
+  const saved = files.flatMap((f) =>
+    [...code[f].matchAll(/(?<!fn )\bwrite_pref\(\s*&?(?:app|window\.app_handle\(\)),\s*((?:[^,()]|\([^()]*(?:\([^()]*\))*[^()]*\))+),/g)].flatMap(([, k]) => worked[k] ?? text(k, f)),
+  );
+  assert.equal(saved.length, [...all.matchAll(/(?<!fn )\bwrite_pref\(/g)].length + 2, "every write_pref call was read");
+  assert.deepEqual([...new Set(cleared)].sort(), [...new Set(saved)].sort());
 });
 
 test("a row's default marks it changed only while its value differs", () => {

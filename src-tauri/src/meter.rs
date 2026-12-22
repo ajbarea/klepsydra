@@ -11,7 +11,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager};
 
 /// prefs.json's key: false once hidden, anything else shows the meter.
-const KEY: &str = "meter_shown";
+pub const KEY: &str = "meter_shown";
 
 /// Whether the meter shows now, for the pointer watcher, which asks 60 times
 /// a second, and the tray.
