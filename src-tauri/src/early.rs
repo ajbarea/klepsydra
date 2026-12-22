@@ -191,10 +191,16 @@ pub fn pages_to_reset(app: &AppHandle) -> bool {
 
 /// Finish a reset asked for in `dir`: the app's keys leave prefs.json, which
 /// is kept beside it first, and start at login is decided afresh, as on a
-/// first run. `places` is the file of window places, when it is this copy's
-/// own; the pages' own storage is then reset too. `old` is the older folder that
-/// may hold the start at login mark. Nothing else in the folder is touched. False when none was asked for.
-fn reset(dir: &Path, places: Option<&Path>, old: Option<&Path>) -> Result<bool, String> {
+/// first run. `places` is the file of window places, `old` the older folder
+/// that may hold the start at login mark, `pages` whether the pages' browser
+/// storage is this app's to reset too. Nothing else in the folder is touched.
+/// False when none was asked for.
+fn reset(
+    dir: &Path,
+    places: Option<&Path>,
+    old: Option<&Path>,
+    pages: bool,
+) -> Result<bool, String> {
     let mark = dir.join(RESET_MARK);
     if !mark.exists() {
         return Ok(false);
@@ -225,7 +231,7 @@ fn reset(dir: &Path, places: Option<&Path>, old: Option<&Path>) -> Result<bool, 
             _ => {}
         }
     }
-    if places.is_some() {
+    if pages {
         std::fs::write(dir.join(PAGES_MARK), "").map_err(|e| say(PAGES_MARK, e))?;
     }
     Ok(true)
@@ -274,15 +280,17 @@ pub fn plugin() -> TauriPlugin<Wry> {
             let ended = old_browser_ended();
             // Before the switch is read, so a reset turns GPU rendering on again.
             if let Some(dir) = crate::klepsydra_dir(app) {
-                // A copy with a data folder of its own shares the installed app's
-                // window places, so it leaves them.
                 let own = crate::own_dir().is_none();
-                let places = own
-                    .then(|| app.path().app_config_dir().ok())
-                    .flatten()
-                    .map(|d| d.join(tauri_plugin_window_state::DEFAULT_FILENAME));
+                let config = app.path().app_config_dir().ok();
+                let places = config.map(|d| d.join(crate::places_file()));
                 let old = own.then(|| crate::legacy_dir(app)).flatten();
-                app.manage(Done(reset(&dir, places.as_deref(), old.as_deref()), ended));
+                // A copy with a data folder of its own may still share the
+                // installed app's browser storage, and then leaves it.
+                let pages = own || std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_some();
+                app.manage(Done(
+                    reset(&dir, places.as_deref(), old.as_deref(), pages),
+                    ended,
+                ));
             }
             // The old browser still there: the arguments it was started with, which
             // a restart inherits, are the only ones a window opens with.
@@ -386,7 +394,7 @@ mod tests {
         d.put("prefs.json", r#"{"theme":"plain"}"#);
         d.put(AUTOSTART_MARK, "");
         let places = d.put("places.json", "{}");
-        assert_eq!(reset(&d.0, Some(&places), None), Ok(false));
+        assert_eq!(reset(&d.0, Some(&places), None, false), Ok(false));
         assert_eq!(
             d.text("prefs.json").as_deref(),
             Some(r#"{"theme":"plain"}"#)
@@ -419,7 +427,7 @@ mod tests {
             d.put(f, f);
         }
         d.put(RESET_MARK, "");
-        assert_eq!(reset(&d.0, Some(&places), None), Ok(true));
+        assert_eq!(reset(&d.0, Some(&places), None, false), Ok(true));
         assert_eq!(
             d.text("prefs.json").as_deref(),
             Some(r#"{"distro":"Ubuntu"}"#)
@@ -434,7 +442,7 @@ mod tests {
             );
         }
         assert_eq!(
-            reset(&d.0, Some(&places), None),
+            reset(&d.0, Some(&places), None, false),
             Ok(false),
             "once, not at every start"
         );
@@ -444,11 +452,11 @@ mod tests {
     fn a_reset_copes_with_no_prefs_and_with_prefs_that_do_not_read() {
         let d = Dir::new("odd");
         d.put(RESET_MARK, "");
-        assert_eq!(reset(&d.0, None, None), Ok(true));
+        assert_eq!(reset(&d.0, None, None, false), Ok(true));
         assert_eq!(d.text("prefs.json"), None);
         d.put("prefs.json", r#"{"theme":"#);
         d.put(RESET_MARK, "");
-        assert_eq!(reset(&d.0, None, None), Ok(true));
+        assert_eq!(reset(&d.0, None, None, false), Ok(true));
         assert_eq!(d.text("prefs.json").as_deref(), Some("{}"));
         assert_eq!(d.text(BACKUP).as_deref(), Some(r#"{"theme":"#));
     }
@@ -459,7 +467,7 @@ mod tests {
         for text in ["first, unreadable", r#"{"theme":"plain"}"#] {
             d.put("prefs.json", text);
             d.put(RESET_MARK, "");
-            assert_eq!(reset(&d.0, None, None), Ok(true));
+            assert_eq!(reset(&d.0, None, None, false), Ok(true));
         }
         assert_eq!(d.text(BACKUP).as_deref(), Some("first, unreadable"));
         assert_eq!(
@@ -473,9 +481,9 @@ mod tests {
         let d = Dir::new("fails");
         d.put("prefs.json/held", "a folder stands in the file's place");
         d.put(RESET_MARK, "");
-        assert!(reset(&d.0, None, None).is_err());
+        assert!(reset(&d.0, None, None, false).is_err());
         assert!(d.text("prefs.json/held").is_some());
-        assert_eq!(reset(&d.0, None, None), Ok(false));
+        assert_eq!(reset(&d.0, None, None, false), Ok(false));
     }
 
     #[test]
@@ -486,7 +494,7 @@ mod tests {
             "\u{feff}{\"distro\":\"Ubuntu\",\"ping\":true}",
         );
         d.put(RESET_MARK, "");
-        assert_eq!(reset(&d.0, None, None), Ok(true));
+        assert_eq!(reset(&d.0, None, None, false), Ok(true));
         assert_eq!(
             d.text("prefs.json").as_deref(),
             Some(r#"{"distro":"Ubuntu"}"#)
@@ -494,15 +502,15 @@ mod tests {
     }
 
     #[test]
-    fn only_the_installed_app_resets_the_pages_and_the_older_login_mark() {
+    fn the_pages_and_the_older_login_mark_are_reset_only_when_the_apps_own() {
         let (d, old) = (Dir::new("pages"), Dir::new("older"));
         old.put(AUTOSTART_MARK, "");
         let places = d.put("places.json", "{}");
         d.put(RESET_MARK, "");
-        assert_eq!(reset(&d.0, None, None), Ok(true));
+        assert_eq!(reset(&d.0, None, None, false), Ok(true));
         assert!(!d.0.join(PAGES_MARK).exists() && old.0.join(AUTOSTART_MARK).exists());
         d.put(RESET_MARK, "");
-        assert_eq!(reset(&d.0, Some(&places), Some(&old.0)), Ok(true));
+        assert_eq!(reset(&d.0, Some(&places), Some(&old.0), true), Ok(true));
         assert!(d.0.join(PAGES_MARK).exists() && !old.0.join(AUTOSTART_MARK).exists());
     }
 }

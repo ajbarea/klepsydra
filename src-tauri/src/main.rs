@@ -70,6 +70,14 @@ fn own_dir() -> Option<PathBuf> {
     explicit.is_absolute().then_some(explicit)
 }
 
+/// The file of window places: beside the app's config, or in the data folder of
+/// a copy that has its own, so that one never moves the installed app's windows.
+/// The plugin joins it to the config folder, which a full path replaces.
+fn places_file() -> String {
+    let name = tauri_plugin_window_state::DEFAULT_FILENAME;
+    own_dir().map_or(name.into(), |d| d.join(name).to_string_lossy().into_owned())
+}
+
 /// Where readings and the autostart marker lived before they moved out of the
 /// install directory. Read, never written. Only Windows builds ever wrote there.
 ///
@@ -968,6 +976,7 @@ fn main() {
         ))
         .plugin(
             tauri_plugin_window_state::Builder::default()
+                .with_filename(places_file())
                 // Position only: the window sizes itself to its rows and zoom,
                 // so a restored size would fight set_size on every launch.
                 .with_state_flags(tauri_plugin_window_state::StateFlags::POSITION)
