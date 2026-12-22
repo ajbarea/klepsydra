@@ -7805,7 +7805,8 @@ def palette_studio(wall):
     page.wait_for_timeout(100)
     told = page.evaluate(PALETTE_NOW)
     wall.check([told["worn"], told["checked"], len(told["sent"])] == ["plum", "plum", len(back["sent"])], "the app's word is worn and shown, not saved again", told)
-    # In one task, so the pick is still unsaved when each comes.
+    # In one task, so the pick is still unsaved when each comes; with no fade, which would put the pick off a frame.
+    page.emulate_media(reduced_motion="reduce")
     page.evaluate("""() => {
       document.querySelector('#row-palette [data-value=forest]').click();
       window.__palette.onmessage('plum');
