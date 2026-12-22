@@ -5110,6 +5110,8 @@ def new_session_menu(wall):
     page.wait_for_timeout(200)
     got = page.evaluate("[!document.getElementById('settings').hidden, document.activeElement.closest('.settings-row')?.dataset.rowId, document.querySelector('#new-menu:popover-open') === null]")
     wall.check(got == [True, "new_session_default", True], "Change the default opens Settings on its row, the menu shut", got)
+    got = page.evaluate("[...document.querySelectorAll('.settings-nav [aria-current]')].map((a) => a.dataset.section)")
+    wall.check(got == ["sessions"], "the tab marked is that row's section", got)
     page.select_option("#row-new_session_default select", "copilot")
     page.wait_for_timeout(200)
     page.click("#settings-back")

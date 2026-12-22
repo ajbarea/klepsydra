@@ -34,11 +34,12 @@
   A speaker list set in keryx itself is left alone: no Undo could bring it back.
 - #970: `words` and ranks in `settings/registry.js`. #971: `--heading` in `fleet/palette.js`; `markReading()` marks one tab.
 
-**Done**: four review rounds' findings fixed (Should-fix 4, 5, 5, 1; none Blocking).
+**Done**: four review rounds and two verify passes, the last one clean; the settings browser cases pass.
 **Next**, in order:
-1. A verify pass over round 4's fixes, then `make pre-push`, push, the PR (short top, shots of both motion states, headings, resets, a clip).
+1. The PR is a draft until the live check; its shots and clip come from that check.
 2. Live check in a Windows copy on demo data, when the orchestrator allows a build; scripts and terms in
-   `~/.local/state/fleet-orchestrator/settings-384-kit/RESUME.md`. Then merge, install, `fleet done`.
+   `~/.local/state/fleet-orchestrator/settings-384-kit/RESUME.md` (last entry). Then merge, install.
+3. #975, light Streams, on a branch of its own.
 
 **Decided or deferred**
 - No hue can fall under 4.5:1, so nothing is refused at run time. Forest's accent (hue 155) near done's green (165) stays.
