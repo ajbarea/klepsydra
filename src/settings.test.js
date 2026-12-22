@@ -376,6 +376,23 @@ test("the tray's repairs call what they name", () => {
     assert.ok(tray.includes(`Action::${arm},`), arm);
   }
   assert.equal(tray.match(/reset_and_restart/g).length, 1, "the reset is reached one way");
+  assert.match(tray, /\.show\(move \|yes\| \{\s+if let Some\(what\) = answered\(yes\) \{\s+act\(&handle, what\);/);
+  assert.equal(tray.match(/answered\(/g).length, 2, "defined, and asked by the question alone");
+});
+
+test("a start finishes a reset, and waits for the old browser, before any window or its place", () => {
+  const code = (f) => read(`src-tauri/src/${f}.rs`).split("#[cfg(test)]\nmod ")[0];
+  const [early, main] = [code("early"), code("main")];
+  assert.match(main.match(/\.plugin\([^\n]*/)[0], /^\.plugin\(early::plugin\(\)\)/, "the first plugin");
+  assert.ok(main.includes(".with_filename(early::places_file(own_dir().as_deref()))"), "a copy's own window places");
+  // Every restart leaves the browser's id, which the next start reads.
+  assert.equal(early.match(/request_restart\(\)/g).length, 1);
+  assert.equal(early.match(/^\s+restart\(app\);$/gm).length, 2, "the switch and the reset restart one way");
+  assert.match(early, /Ok\(\(\)\) => std::env::set_var\(BROWSER_ENV, pid\.to_string\(\)\)/);
+  assert.match(early, /old_browser_ended\(var\(BROWSER_ENV\)\.as_deref\(\), \|pid\| \{\s+ended\(pid, BROWSER_WAIT_MS\)\s+\}\)/);
+  assert.match(early, /start_args\(ended, saved, var\(ARGS_ENV\)\.as_deref\(\), ours\)/);
+  assert.match(early, /also\(\s+crate::own_dir\(\)\.as_deref\(\),/);
+  assert.match(early, /match ask\(&dir\) \{/, "the reset leaves the mark the start looks for");
 });
 
 test("a reset clears every key the app saves, and only those", () => {

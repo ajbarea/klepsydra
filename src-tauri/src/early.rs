@@ -37,7 +37,6 @@ pub const RESET_PAGES: &str = r#"(() => {
 /// The process id of the browser a restarting app leaves behind, for the start after it.
 const BROWSER_ENV: &str = "KLEPSYDRA_OLD_BROWSER";
 /// How long a restart waits for that browser to end.
-#[cfg(windows)]
 const BROWSER_WAIT_MS: u32 = 10_000;
 /// Present once the app has turned start at login on by itself (main.rs).
 pub const AUTOSTART_MARK: &str = "autostart-initialised";
@@ -74,9 +73,10 @@ fn gpu_of(prefs: Option<&Map<String, Value>>) -> bool {
         .unwrap_or(true)
 }
 
-/// Whether GPU rendering is on; `None` where the app cannot switch it.
+/// Whether this run renders on the GPU; `None` where the app cannot switch it.
+/// Not always the saved choice: see [`Start`].
 pub fn gpu(app: &AppHandle) -> Option<bool> {
-    cfg!(windows).then(|| gpu_of(crate::read_prefs(app).as_ref()))
+    app.try_state::<Start>().and_then(|s| s.gpu)
 }
 
 /// Turn GPU rendering on or off, and restart.
@@ -87,12 +87,17 @@ pub fn set_gpu(app: &AppHandle, on: bool) {
     }
 }
 
+/// Leave the mark that asks the next start for a reset of `dir`.
+fn ask(dir: &Path) -> std::io::Result<()> {
+    std::fs::write(dir.join(RESET_MARK), "")
+}
+
 /// Ask for a reset at the next start, and restart.
 pub fn reset_and_restart(app: &AppHandle) {
     let Some(dir) = crate::klepsydra_dir(app) else {
         return;
     };
-    match std::fs::write(dir.join(RESET_MARK), "") {
+    match ask(&dir) {
         Ok(()) => {
             log::info!("app settings: reset asked for; restarting");
             restart(app);
@@ -129,16 +134,15 @@ fn restart(app: &AppHandle) {
     app.request_restart();
 }
 
-/// Whether the browser of the app this one replaces has ended, waiting for it a
-/// while; true for a start that replaces none.
-fn old_browser_ended() -> bool {
-    let pid = std::env::var(BROWSER_ENV).ok().and_then(|p| p.parse().ok());
-    std::env::remove_var(BROWSER_ENV);
-    pid.is_none_or(ended)
+/// Whether the browser of the app this one replaces has ended, by [`BROWSER_ENV`]'s
+/// text; `wait` waits for a process id a while. True for a start that replaces none.
+fn old_browser_ended(left: Option<&str>, wait: impl Fn(u32) -> bool) -> bool {
+    left.and_then(|pid| pid.parse::<u32>().ok())
+        .is_none_or(wait)
 }
 
 #[cfg(windows)]
-fn ended(pid: u32) -> bool {
+fn ended(pid: u32, within_ms: u32) -> bool {
     use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
     use windows::Win32::System::Threading::{
         OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
@@ -148,14 +152,14 @@ fn ended(pid: u32) -> bool {
         let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else {
             return true; // no such process any more
         };
-        let ended = WaitForSingleObject(process, BROWSER_WAIT_MS) == WAIT_OBJECT_0;
+        let ended = WaitForSingleObject(process, within_ms) == WAIT_OBJECT_0;
         let _ = CloseHandle(process);
         ended
     }
 }
 
 #[cfg(not(windows))]
-fn ended(_: u32) -> bool {
+fn ended(_: u32, _: u32) -> bool {
     true
 }
 
@@ -175,6 +179,53 @@ fn browser_args(now: Option<&str>, ours: bool, on: bool) -> (Option<String>, boo
     ((!args.is_empty()).then(|| args.join(" ")), add)
 }
 
+/// The environment a start opens its windows with, or `None` to leave it as it
+/// is; and whether that run renders on the GPU. `ended`: whether the old browser
+/// has. Still there, the arguments it was started with, which a restart
+/// inherits, are the only ones a window opens with, so the saved choice waits.
+fn start_args(
+    ended: bool,
+    saved: bool,
+    now: Option<&str>,
+    ours: bool,
+) -> (Option<(Option<String>, bool)>, bool) {
+    if ended {
+        (Some(browser_args(now, ours, saved)), saved)
+    } else {
+        (None, !ours)
+    }
+}
+
+/// The file of window places: beside the app's config, or in the data folder
+/// `own` of a copy that has one, so that it never moves the installed app's
+/// windows. The plugin joins it to the config folder, which a full path replaces.
+pub fn places_file(own: Option<&Path>) -> String {
+    let name = tauri_plugin_window_state::DEFAULT_FILENAME;
+    own.map_or(name.into(), |d| d.join(name).to_string_lossy().into_owned())
+}
+
+/// What a reset clears besides prefs.json and the start at login mark beside it.
+#[derive(Default)]
+struct Also {
+    /// The file of window places.
+    places: Option<PathBuf>,
+    /// The older folder, which may hold the start at login mark.
+    old: Option<PathBuf>,
+    /// The pages' browser storage.
+    pages: bool,
+}
+
+/// What is this app's to reset: a copy with a data folder of its own (`own`)
+/// leaves the installed app's older mark, and the browser storage too unless it
+/// has a browser folder of its own.
+fn also(own: Option<&Path>, config: Option<&Path>, old: Option<PathBuf>, browser: bool) -> Also {
+    Also {
+        places: config.map(|d| d.join(places_file(own))),
+        old: old.filter(|_| own.is_none()),
+        pages: own.is_none() || browser,
+    }
+}
+
 /// The first of `file`, `file-2`, `file-3`... in `dir` that is free: a second
 /// reset never replaces the first one's backup.
 fn free(dir: &Path, file: &str) -> PathBuf {
@@ -184,23 +235,25 @@ fn free(dir: &Path, file: &str) -> PathBuf {
         .expect("the names do not run out")
 }
 
-/// Whether the wall's page has still to drop what it keeps, asked once.
+/// Whether the wall's page has still to drop what it keeps.
 pub fn pages_to_reset(app: &AppHandle) -> bool {
-    crate::klepsydra_dir(app).is_some_and(|d| std::fs::remove_file(d.join(PAGES_MARK)).is_ok())
+    crate::klepsydra_dir(app).is_some_and(|d| d.join(PAGES_MARK).exists())
+}
+
+/// The window whose page drops it is made.
+pub fn pages_reset(app: &AppHandle) {
+    if let Some(Err(e)) =
+        crate::klepsydra_dir(app).map(|d| std::fs::remove_file(d.join(PAGES_MARK)))
+    {
+        log::warn!("app settings: the pages may be reset once more: {PAGES_MARK}: {e}");
+    }
 }
 
 /// Finish a reset asked for in `dir`: the app's keys leave prefs.json, which
 /// is kept beside it first, and start at login is decided afresh, as on a
-/// first run. `places` is the file of window places, `old` the older folder
-/// that may hold the start at login mark, `pages` whether the pages' browser
-/// storage is this app's to reset too. Nothing else in the folder is touched.
-/// False when none was asked for.
-fn reset(
-    dir: &Path,
-    places: Option<&Path>,
-    old: Option<&Path>,
-    pages: bool,
-) -> Result<bool, String> {
+/// first run, and `also` goes. Nothing else in the folder is touched. False
+/// when none was asked for.
+fn reset(dir: &Path, also: &Also) -> Result<bool, String> {
     let mark = dir.join(RESET_MARK);
     if !mark.exists() {
         return Ok(false);
@@ -218,8 +271,8 @@ fn reset(
     }
     for file in [
         Some(dir.join(AUTOSTART_MARK)),
-        old.map(|d| d.join(AUTOSTART_MARK)),
-        places.map(Path::to_path_buf),
+        also.old.as_ref().map(|d| d.join(AUTOSTART_MARK)),
+        also.places.clone(),
     ]
     .into_iter()
     .flatten()
@@ -231,15 +284,21 @@ fn reset(
             _ => {}
         }
     }
-    if pages {
+    if also.pages {
         std::fs::write(dir.join(PAGES_MARK), "").map_err(|e| say(PAGES_MARK, e))?;
     }
     Ok(true)
 }
 
-/// What the start did, for the log, which starts after it: the reset, and
-/// whether the browser before it ended in time.
-pub struct Done(Result<bool, String>, bool);
+/// What this start did, before the log could say so.
+pub struct Start {
+    reset: Result<bool, String>,
+    /// Whether the browser before it ended in time.
+    ended: bool,
+    /// Whether this run renders on the GPU: the saved choice, unless the old
+    /// browser was still there. `None` where the app cannot switch it.
+    gpu: Option<bool>,
+}
 
 /// keryx follows a mode only when told, so after a reset it still has the old
 /// one. It serves the whole machine: a copy with a data folder of its own
@@ -252,23 +311,26 @@ fn follow_voices() {
 
 /// Say in the log what the start did.
 pub fn report(app: &AppHandle) {
-    let done = app.try_state::<Done>();
-    if let Some(Done(_, false)) = done.as_deref() {
-        log::warn!("restart: the old browser process was still there, so this start keeps its GPU rendering; the choice applies at the next one");
-    }
-    match done.as_deref() {
-        Some(Done(Ok(true), _)) => {
+    let Some(start) = app.try_state::<Start>() else {
+        return;
+    };
+    match &start.reset {
+        Ok(true) => {
             log::info!("app settings: reset to their defaults; the old ones are in {BACKUP}");
             follow_voices();
         }
-        Some(Done(Err(e), _)) => {
+        Ok(false) => {}
+        Err(e) => {
             log::error!("app settings: the reset did not finish: {e}");
             follow_voices(); // it may have got as far as the saved mode
         }
-        _ => {}
     }
-    if gpu(app) == Some(false) {
-        log::info!("GPU rendering is off");
+    if let Some(on) = start.gpu {
+        if !start.ended {
+            log::warn!(gpu = on; "restart: the old browser process was still there, so GPU rendering stays as it was; the saved choice applies at the next start");
+        } else if !on {
+            log::info!("GPU rendering is off");
+        }
     }
 }
 
@@ -277,39 +339,42 @@ pub fn report(app: &AppHandle) {
 pub fn plugin() -> TauriPlugin<Wry> {
     Builder::new("early")
         .setup(|app, _| {
-            let ended = old_browser_ended();
+            let var = |name: &str| std::env::var(name).ok();
+            let ended = old_browser_ended(var(BROWSER_ENV).as_deref(), |pid| {
+                ended(pid, BROWSER_WAIT_MS)
+            });
+            std::env::remove_var(BROWSER_ENV);
             // Before the switch is read, so a reset turns GPU rendering on again.
-            if let Some(dir) = crate::klepsydra_dir(app) {
-                let own = crate::own_dir().is_none();
-                let config = app.path().app_config_dir().ok();
-                let places = config.map(|d| d.join(crate::places_file()));
-                let old = own.then(|| crate::legacy_dir(app)).flatten();
-                // A copy with a data folder of its own may still share the
-                // installed app's browser storage, and then leaves it.
-                let pages = own || std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_some();
-                app.manage(Done(
-                    reset(&dir, places.as_deref(), old.as_deref(), pages),
-                    ended,
-                ));
-            }
-            // The old browser still there: the arguments it was started with, which
-            // a restart inherits, are the only ones a window opens with.
-            if let Some(on) = gpu(app).filter(|_| ended) {
+            let reset = crate::klepsydra_dir(app).map_or(Ok(false), |dir| {
+                let also = also(
+                    crate::own_dir().as_deref(),
+                    app.path().app_config_dir().ok().as_deref(),
+                    crate::legacy_dir(app),
+                    std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_some(),
+                );
+                reset(&dir, &also)
+            });
+            let gpu = cfg!(windows).then(|| {
+                let saved = gpu_of(crate::read_prefs(app).as_ref());
                 let ours = std::env::var_os(OURS_ENV).is_some();
-                let (args, ours) = browser_args(std::env::var(ARGS_ENV).ok().as_deref(), ours, on);
-                match args {
-                    Some(args) => std::env::set_var(ARGS_ENV, args),
-                    None => std::env::remove_var(ARGS_ENV),
+                let (env, on) = start_args(ended, saved, var(ARGS_ENV).as_deref(), ours);
+                if let Some((args, ours)) = env {
+                    set_or_remove(ARGS_ENV, args.as_deref());
+                    set_or_remove(OURS_ENV, ours.then_some("1"));
                 }
-                if ours {
-                    std::env::set_var(OURS_ENV, "1");
-                } else {
-                    std::env::remove_var(OURS_ENV);
-                }
-            }
+                on
+            });
+            app.manage(Start { reset, ended, gpu });
             Ok(())
         })
         .build()
+}
+
+fn set_or_remove(name: &str, value: Option<&str>) {
+    match value {
+        Some(v) => std::env::set_var(name, v),
+        None => std::env::remove_var(name),
+    }
 }
 
 #[cfg(test)]
@@ -339,6 +404,13 @@ mod tests {
         }
         fn text(&self, file: &str) -> Option<String> {
             std::fs::read_to_string(self.0.join(file)).ok()
+        }
+    }
+
+    fn with(places: &Path) -> Also {
+        Also {
+            places: Some(places.into()),
+            ..Also::default()
         }
     }
 
@@ -375,8 +447,61 @@ mod tests {
     }
 
     #[test]
-    fn a_start_that_replaces_no_app_waits_for_none() {
-        assert!(old_browser_ended());
+    fn a_start_waits_for_the_browser_it_replaces_and_for_no_other() {
+        let never = |_| -> bool { panic!("nothing to wait for") };
+        assert!(old_browser_ended(None, never));
+        assert!(old_browser_ended(Some("not an id"), never));
+        for answer in [true, false] {
+            let waited = |pid| {
+                assert_eq!(pid, 4242);
+                answer
+            };
+            assert_eq!(old_browser_ended(Some("4242"), waited), answer);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_process_is_waited_for_until_it_ends_or_the_time_is_up() {
+        let mut child = std::process::Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        assert!(!ended(child.id(), 50), "still running");
+        child.kill().unwrap();
+        assert!(ended(child.id(), 10_000), "ended");
+        child.wait().unwrap();
+    }
+
+    #[test]
+    fn a_window_opens_with_the_old_browsers_arguments_while_that_one_is_there() {
+        let off = Some("--disable-gpu");
+        for saved in [true, false] {
+            // The environment stays, and the run says what it runs with, not what is saved.
+            assert_eq!(start_args(false, saved, None, false), (None, true));
+            assert_eq!(start_args(false, saved, off, true), (None, false));
+        }
+        let set = |args: Option<&str>, ours| Some((args.map(String::from), ours));
+        assert_eq!(
+            start_args(true, false, None, false),
+            (set(off, true), false)
+        );
+        assert_eq!(start_args(true, true, off, true), (set(None, false), true));
+    }
+
+    #[test]
+    fn a_copy_with_its_own_data_folder_resets_nothing_of_the_installed_app() {
+        let (config, old) = (Path::new("/config"), Path::new("/older"));
+        let app = also(None, Some(config), Some(old.into()), false);
+        assert_eq!(app.places.unwrap().parent(), Some(config));
+        assert!(app.old.as_deref() == Some(old) && app.pages);
+        let own = std::env::temp_dir();
+        for browser in [true, false] {
+            let copy = also(Some(&own), Some(config), Some(old.into()), browser);
+            assert_eq!(copy.places.unwrap().parent(), Some(own.as_path()));
+            assert_eq!((copy.old, copy.pages), (None, browser));
+        }
     }
 
     #[test]
@@ -394,7 +519,7 @@ mod tests {
         d.put("prefs.json", r#"{"theme":"plain"}"#);
         d.put(AUTOSTART_MARK, "");
         let places = d.put("places.json", "{}");
-        assert_eq!(reset(&d.0, Some(&places), None, false), Ok(false));
+        assert_eq!(reset(&d.0, &with(&places)), Ok(false));
         assert_eq!(
             d.text("prefs.json").as_deref(),
             Some(r#"{"theme":"plain"}"#)
@@ -426,8 +551,8 @@ mod tests {
         for f in fleet {
             d.put(f, f);
         }
-        d.put(RESET_MARK, "");
-        assert_eq!(reset(&d.0, Some(&places), None, false), Ok(true));
+        ask(&d.0).unwrap();
+        assert_eq!(reset(&d.0, &with(&places)), Ok(true));
         assert_eq!(
             d.text("prefs.json").as_deref(),
             Some(r#"{"distro":"Ubuntu"}"#)
@@ -442,7 +567,7 @@ mod tests {
             );
         }
         assert_eq!(
-            reset(&d.0, Some(&places), None, false),
+            reset(&d.0, &with(&places)),
             Ok(false),
             "once, not at every start"
         );
@@ -451,12 +576,12 @@ mod tests {
     #[test]
     fn a_reset_copes_with_no_prefs_and_with_prefs_that_do_not_read() {
         let d = Dir::new("odd");
-        d.put(RESET_MARK, "");
-        assert_eq!(reset(&d.0, None, None, false), Ok(true));
+        ask(&d.0).unwrap();
+        assert_eq!(reset(&d.0, &Also::default()), Ok(true));
         assert_eq!(d.text("prefs.json"), None);
         d.put("prefs.json", r#"{"theme":"#);
-        d.put(RESET_MARK, "");
-        assert_eq!(reset(&d.0, None, None, false), Ok(true));
+        ask(&d.0).unwrap();
+        assert_eq!(reset(&d.0, &Also::default()), Ok(true));
         assert_eq!(d.text("prefs.json").as_deref(), Some("{}"));
         assert_eq!(d.text(BACKUP).as_deref(), Some(r#"{"theme":"#));
     }
@@ -466,8 +591,8 @@ mod tests {
         let d = Dir::new("twice");
         for text in ["first, unreadable", r#"{"theme":"plain"}"#] {
             d.put("prefs.json", text);
-            d.put(RESET_MARK, "");
-            assert_eq!(reset(&d.0, None, None, false), Ok(true));
+            ask(&d.0).unwrap();
+            assert_eq!(reset(&d.0, &Also::default()), Ok(true));
         }
         assert_eq!(d.text(BACKUP).as_deref(), Some("first, unreadable"));
         assert_eq!(
@@ -480,10 +605,10 @@ mod tests {
     fn a_reset_that_fails_is_not_tried_again_and_loses_nothing() {
         let d = Dir::new("fails");
         d.put("prefs.json/held", "a folder stands in the file's place");
-        d.put(RESET_MARK, "");
-        assert!(reset(&d.0, None, None, false).is_err());
+        ask(&d.0).unwrap();
+        assert!(reset(&d.0, &Also::default()).is_err());
         assert!(d.text("prefs.json/held").is_some());
-        assert_eq!(reset(&d.0, None, None, false), Ok(false));
+        assert_eq!(reset(&d.0, &Also::default()), Ok(false));
     }
 
     #[test]
@@ -493,8 +618,8 @@ mod tests {
             "prefs.json",
             "\u{feff}{\"distro\":\"Ubuntu\",\"ping\":true}",
         );
-        d.put(RESET_MARK, "");
-        assert_eq!(reset(&d.0, None, None, false), Ok(true));
+        ask(&d.0).unwrap();
+        assert_eq!(reset(&d.0, &Also::default()), Ok(true));
         assert_eq!(
             d.text("prefs.json").as_deref(),
             Some(r#"{"distro":"Ubuntu"}"#)
@@ -506,11 +631,16 @@ mod tests {
         let (d, old) = (Dir::new("pages"), Dir::new("older"));
         old.put(AUTOSTART_MARK, "");
         let places = d.put("places.json", "{}");
-        d.put(RESET_MARK, "");
-        assert_eq!(reset(&d.0, None, None, false), Ok(true));
+        ask(&d.0).unwrap();
+        assert_eq!(reset(&d.0, &Also::default()), Ok(true));
         assert!(!d.0.join(PAGES_MARK).exists() && old.0.join(AUTOSTART_MARK).exists());
-        d.put(RESET_MARK, "");
-        assert_eq!(reset(&d.0, Some(&places), Some(&old.0), true), Ok(true));
+        ask(&d.0).unwrap();
+        let all = Also {
+            old: Some(old.0.clone()),
+            pages: true,
+            ..with(&places)
+        };
+        assert_eq!(reset(&d.0, &all), Ok(true));
         assert!(d.0.join(PAGES_MARK).exists() && !old.0.join(AUTOSTART_MARK).exists());
     }
 }

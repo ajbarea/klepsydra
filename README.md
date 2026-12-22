@@ -378,10 +378,10 @@ takes its own `KLEPSYDRA_DIR` and `KLEPSYDRA_NO_AUTOSTART` set to any
 value but empty (`1`, say; `0` holds it too). The login entry
 is one per app name, so without the second setting the copy re-registers it
 with its own path, and the next login starts the copy. With it set, the copy
-leaves the entry alone and its start-at-login row in Settings is greyed out. With
-its own `KLEPSYDRA_DIR` it keeps its window places there too. Give it its own
-`WEBVIEW2_USER_DATA_FOLDER` as well: two copies on one browser folder open no
-window when their GPU rendering differs.
+leaves the entry alone and its start-at-login row in Settings is greyed out.
+With its own `KLEPSYDRA_DIR` it keeps its window places there too. Give it its
+own `WEBVIEW2_USER_DATA_FOLDER` as well: two copies on one browser folder open
+no window when their GPU rendering differs.
 
 **2. Build the overlay.** Windows and Linux differ here; see the Linux
 section below. On Windows it requires Rust (MSVC toolchain), Node, and the
