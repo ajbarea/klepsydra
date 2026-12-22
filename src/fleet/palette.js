@@ -194,7 +194,11 @@ export const paletteFor = (chosen, theme) => paletteId(chosen ?? theme?.palette)
  * change; in a browser the page's `?palette=`, once. The phone's comes on
  * each snapshot instead.
  */
-export function subscribePalette(onPalette, { inTauri, follow, search = "" }) {
-  if (inTauri) follow("palette_subscribe", onPalette).catch(() => onPalette(null));
+export function subscribePalette(onPalette, { inTauri, follow, log, search = "" }) {
+  if (inTauri)
+    follow("palette_subscribe", onPalette).catch((err) => {
+      log.warn("palette_subscribe failed, so this window wears the default palette", err);
+      onPalette(null);
+    });
   else onPalette(new URLSearchParams(search).get("palette"));
 }

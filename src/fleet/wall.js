@@ -2312,7 +2312,7 @@ if (!served)
     if (paletteSaving) return;
     paletteChosen = id;
     wearPalette();
-  }, { inTauri, follow, search: location.search });
+  }, { inTauri, follow, log, search: location.search });
 // A choice still waiting is saved before the picker, the window or the page
 // lets go of it: a click on the tray's Quit first takes the focus away.
 const flushTheme = () => {

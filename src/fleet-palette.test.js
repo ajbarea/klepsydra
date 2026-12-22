@@ -116,11 +116,14 @@ test("the app hands the saved palette to every surface: both windows at start, a
   assert.match(phone, /pub fn set_palette\(app: &AppHandle, id: serde_json::Value\) \{[^}]*server\.set_palette\(id\);/);
   const palette = read("src-tauri/src/palette.rs");
   assert.match(palette, /pub fn publish\(app: &AppHandle\) \{\s*let now = saved\(app\);\s*app\.state::<Palettes>\(\)\.0\.publish\(now\.clone\(\)\);\s*crate::phone::set_palette\(app, now\);\s*\}/);
+  assert.match(palette, /pub fn saved\(app: &AppHandle\) -> Value \{\s*Value::from\(palette::of\(crate::read_prefs\(app\)\.as_ref\(\)\)\)\s*\}/);
+  assert.match(palette, /\.subscribe\(window\.label\(\), crate::fleet::Webview\(on_message\)\);/);
+  at(main, ".manage(palette::Palettes::default())");
   // Whole: Tauri reads an argument of another name as none given, and every pick would save null.
   assert.match(palette, /pub fn set_palette\(app: AppHandle, palette: Option<String>\) -> Result<\(\), String> \{\s*let value = palette::value\(palette\.as_deref\(\)\)\?;\s*let kept = crate::write_pref\(&app, palette::KEY, value\);\s*publish\(&app\);\s*if kept \{\s*Ok\(\(\)\)\s*\} else \{\s*Err\(/);
   assert.match(read("src/fleet/wall.js"), /tauri\("set_palette", \{ palette: asked \}\)/);
   const gauge = read("src/main.js");
-  assert.match(gauge, /subscribePalette\(\(id\) => \{\s*palette = id;\s*wearPalette\(\);\s*\}, \{ inTauri, follow, search: location\.search \}\);/, "the gauge (gauge_palette in the browser suite watches it change)");
+  assert.match(gauge, /subscribePalette\(\(id\) => \{\s*palette = id;\s*wearPalette\(\);\s*\}, \{ inTauri, follow, log, search: location\.search \}\);/, "the gauge (gauge_palette in the browser suite watches it change)");
   assert.match(gauge, /trayLook = null;\s*wearOpacity\(\);/);
 });
 
@@ -154,6 +157,7 @@ test("wearing a palette takes the last one off, and Paper is light everywhere bu
   assert.equal(wear(root, "paper", { served: true }), "gray");
   assert.ok(!("scheme" in root.dataset), "the phone stays dark");
   // The browser's own bar takes the wall's colour, a phone's too.
+  assert.match(read("src/wall.html"), /<meta name="theme-color"/);
   const bar = {};
   root.ownerDocument = { querySelector: (sel) => (sel === 'meta[name="theme-color"]' ? { setAttribute: (k, v) => (bar[k] = v) } : null) };
   const bars = ["ocean", "paper", "gray"].map((id) => (wear(root, id), bar.content));

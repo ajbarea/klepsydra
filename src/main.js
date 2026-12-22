@@ -406,7 +406,7 @@ function wearPalette() {
 subscribePalette((id) => {
   palette = id;
   wearPalette();
-}, { inTauri, follow, search: location.search });
+}, { inTauri, follow, log, search: location.search });
 window.matchMedia(REDUCED_TRANSPARENCY).addEventListener("change", wearOpacity);
 
 if (inTauri)
