@@ -7169,7 +7169,7 @@ def settings_view(wall):
             page.click("#row-compact .tog")
             # Its transitions finish first: a loaded machine runs them slower than the clock.
             page.wait_for_function("document.querySelector('#row-compact .tog').getAttribute('aria-checked') === 'true'")
-            page.evaluate("() => { getComputedStyle(document.querySelector('#row-compact .tog i')).transform; return Promise.all(document.getAnimations().map((a) => a.finished)); }")
+            page.evaluate("() => { getComputedStyle(document.querySelector('#row-compact .tog i')).transform; return Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))); }")
             on = page.evaluate("""() => { const t = document.querySelector('#row-compact .tog');
               return { checked: t.getAttribute('aria-checked'), knob: getComputedStyle(t.querySelector('i')).backgroundColor, fill: getComputedStyle(t).backgroundColor }; }""")
             wall.check(
@@ -7663,7 +7663,7 @@ def settings_bulk_reset(wall):
     page.wait_for_timeout(200)
     got = page.evaluate("[document.querySelector('.reset-dialog').open, document.getElementById('settings').hidden, window.__calls.length, document.activeElement.textContent]")
     wall.check(got == [False, False, before, "Reset all settings…"], "Escape is a no: nothing sent, still on the page, the focus back", got)
-    page.evaluate("window.__answers.set_voices_mode = () => Promise.reject('keryx is not running')")
+    page.evaluate("() => { window.__answers.set_voices_mode = () => Promise.reject('keryx is not running'); }")
     page.keyboard.press("Enter")
     page.click(".reset-dialog .end-confirm")
     page.wait_for_selector(".settings-foot .bulk-undo:not([hidden])")
@@ -7722,9 +7722,21 @@ def settings_headings_and_search(wall):
         wall.check(len(set(colours.values())) == 3, f"{width}: their colour follows the palette", colours)
     page = open_settings(wall, scheme="dark")
     order = "[...document.querySelectorAll('.settings-section')].filter((s) => !s.hidden).map((s) => s.id.slice(4))"
-    page.click(".nav-item[data-section=sessions]")
-    page.wait_for_timeout(300)
-    wall.check(page.evaluate("[...document.querySelectorAll('.nav-item[aria-current]')].map((a) => a.dataset.section)") == ["sessions"], "the tab of the section in view is marked", True)
+    for width, height in ((1920, 1000), (390, 844)):
+        page.set_viewport_size({"width": width, "height": height})
+        marked = {}
+        for sec in ("meter", "sessions", "files", "system", "appearance"):
+            page.click(f".nav-item[data-section={sec}]")
+            page.wait_for_timeout(200)
+            marked[sec] = page.evaluate("[...document.querySelectorAll('.nav-item[aria-current]')].map((a) => a.dataset.section)")
+        wall.check(all(got == [sec] for sec, got in marked.items()), f"{width}: a tab's click marks that tab, short sections too", marked)
+    page.set_viewport_size({"width": 1920, "height": 1000})
+    ends = []
+    for y in ("0", "document.documentElement.scrollHeight"):
+        page.evaluate(f"scrollTo(0, {y})")
+        page.wait_for_timeout(200)
+        ends.append(page.evaluate("[...document.querySelectorAll('.nav-item[aria-current]')].map((a) => a.dataset.section)"))
+    wall.check(ends == [["appearance"], ["system"]], "one tab is marked at the very top and the very end too", ends)
     seen = {}
     for q in ("audio", "voice", ""):
         page.fill("#settings-search-input", q)

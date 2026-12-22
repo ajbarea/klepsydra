@@ -181,17 +181,33 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     sections.get(a.dataset.section)?.scrollIntoView({ block: "start" });
   });
   // The link of the section being read is the current one.
-  const reading = new IntersectionObserver(
-    (entries) => {
-      for (const e of entries) {
-        const a = nav.get(e.target.id.slice("sec-".length));
-        if (e.isIntersecting) a?.setAttribute("aria-current", "true");
-        else a?.removeAttribute("aria-current");
-      }
-    },
-    { rootMargin: "-25% 0px -70% 0px" },
-  );
-  for (const el of sections.values()) reading.observe(el);
+  // Read on one line across the page, just under where a link's scroll puts a section's
+  // top: further down, a short section's link would mark the one after it.
+  const READ_AT = 90;
+  let reading = null;
+  function watchReading() {
+    reading?.disconnect();
+    const first = sections.get(SECTIONS[0].id);
+    const at = Math.round(Number.parseFloat(getComputedStyle(first).scrollMarginTop) || 0) + READ_AT;
+    reading = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const a = nav.get(e.target.id.slice("sec-".length));
+          if (e.isIntersecting) a?.setAttribute("aria-current", "true");
+          else a?.removeAttribute("aria-current");
+        }
+        // Above the first section (the page just opened) or past the last: the nearer of the two.
+        if (container.hidden || [...nav.values()].some((a) => a.hasAttribute("aria-current"))) return;
+        const on = [...container.querySelectorAll(".settings-section")].filter((s) => !s.hidden);
+        const near = on[0]?.getBoundingClientRect().top > at ? on[0] : on.at(-1);
+        if (near) nav.get(near.id.slice("sec-".length)).setAttribute("aria-current", "true");
+      },
+      { rootMargin: `-${at}px 0px -${Math.max(0, innerHeight - at - 1)}px 0px` },
+    );
+    for (const el of sections.values()) reading.observe(el);
+  }
+  watchReading();
+  window.addEventListener("resize", watchReading);
 
   for (const row of ROWS) {
     const el = make("div", { className: `settings-row type-${row.control.type}`, id: `row-${row.id}` });
@@ -517,6 +533,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     destroy() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("resize", watchReading);
       reading.disconnect();
       container.replaceChildren();
     },
