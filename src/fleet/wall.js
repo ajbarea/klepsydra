@@ -1161,7 +1161,7 @@ function render(snapshot) {
     // changed kind (its row's figures with it) is spaced in this frame, not one late from the
     // wall's ResizeObserver.
     const heroes = [...wall.querySelectorAll(":scope > :is(.card.orchestrator, .card.has-loop:not(.slim))")].map((el) => el.dataset.key);
-    const ids = `${visible.map((c) => c.id).join(" ")}|${heroes.join(" ")}`;
+    const ids = `${visible.map((c) => c.id).join(" ")}|${heroes.join(" ")}|${holder?.session_id ?? ""}`;
     if (ids !== lastIds) {
       lastIds = ids;
       showDensity();

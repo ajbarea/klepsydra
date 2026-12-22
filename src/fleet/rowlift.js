@@ -70,7 +70,7 @@ const put = (el, prop, value) => {
   else if (el.style.getPropertyValue(prop) !== value) el.style.setProperty(prop, value);
 };
 
-/** The tallest worker's card, Full text shut: the orchestrator's card is never smaller (wall.css --worker-h). */
+/** The tallest worker's card, one with Full text open left out: the orchestrator's card is never smaller (wall.css --worker-h). */
 function workerHeight(cards) {
   let tallest = 0;
   for (const card of cards) if (!card.matches(".orchestrator, .open-text")) tallest = Math.max(tallest, card.offsetHeight);

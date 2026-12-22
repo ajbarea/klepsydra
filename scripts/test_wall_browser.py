@@ -2175,7 +2175,7 @@ def ask_keeps_the_tool_name(wall):
             pick(page, ".density label:has([value=comfortable])")
             page.wait_for_timeout(SETTLE_MS)
             asks = page.evaluate(ASKS)
-            if len(asks) != cards or not all(a["keep"] == keep and a["keepWhole"] and a["piecesWhole"] and a["inside"] and a["whole"] and (a["leadCut"] or i == 0) for i, a in enumerate(asks)):
+            if len(asks) != cards or not all(a["keep"] == keep and a["keepWhole"] and a["piecesWhole"] and a["inside"] and a["whole"] and (a["leadCut"] or (i == 0 and width in (912, 945))) for i, a in enumerate(asks)):
                 bad.append((width, keep, [a for a in asks if not (a["keepWhole"] and a["piecesWhole"] and a["inside"])][:1]))
             page.close()
     wall.check(not bad, "beside a figure, each real tool's name stays whole at the narrowest card of every column count", bad)
@@ -2361,8 +2361,14 @@ def comfortable_fits(wall):
         wall.check(got["density"] == "compact" or not got["scrolls"],
                    f"{cards} cards asking for a long tool at {width}x{height}: Auto never leaves comfortable scrolling", got)
         page.close()
-    for width, height, cards, columns, rows in COMFORTABLE_FIT:
-        for fleet, body in (("demo", None), ("asking", busy(cards)), ("error", busy(cards, "error"))):
+    def nobody_leads(body):  # no orchestrator running: every card is a worker's
+        demo = json.loads(body or (ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+        return json.dumps({**demo, "sessions": [{**s, "orchestrator": False} for s in demo["sessions"]]})
+
+    runs = [(*row, "", lambda body: body) for row in COMFORTABLE_FIT]
+    runs += [(width, 1000, 4, 2, 2, ", no orchestrator", nobody_leads) for width in (945, 958)]
+    for width, height, cards, columns, rows, who, led in runs:
+        for fleet, body in (("demo", led(None)), ("asking", led(busy(cards))), ("error", led(busy(cards, "error")))):
             for density in ("comfortable", "auto"):
                 page = wall.open(width, height, cards, body)
                 pick(page, f".density label:has([value={density}])")
@@ -2377,7 +2383,7 @@ def comfortable_fits(wall):
                     and clear >= 4
                     and all(24 <= h <= 28 for h in got["jump"])  # the 24 px minimum (WCAG 2.2, 2.5.8), no taller than compact's
                 )
-                wall.check(ok, f"{cards} {fleet} cards fit {density} at {width}x{height}", got)
+                wall.check(ok, f"{cards} {fleet} cards fit {density} at {width}x{height}{who}", got)
                 page.close()
 
 
@@ -3672,6 +3678,7 @@ def wrapup_dialogs_close_on_change(wall):
     page.wait_for_function("document.getElementById('end-dialog').open")
     late = arrived(snap)
     feed(page, late)
+    page.wait_for_selector('.card[data-key="demo-99-new"]', state="attached")  # it slides in: the page changes once the old frame is captured
     gone = [page.evaluate(closed), page.evaluate(BAR)["endAll"]]
     lines = page.evaluate(SHOWN)
     wall.check(gone == [True, False] and lines["demo-99-new"] == "Not asked", "End all ready closes when an unasked, unready session arrives, and is no longer offered", [gone, lines["demo-99-new"]])
