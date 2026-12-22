@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ROWS } from "./settings/registry.js";
-import { resetEntries, resettable, standing, stillRefused, undoReset } from "./settings/reset.js";
+import { due, resetEntries, resettable, standing, told, undoReset } from "./settings/reset.js";
 import { valueWords } from "./fleet/settings.js";
 
 /** A row on the page holding `value`; `refuses` keeps every value it is given out. */
@@ -70,14 +70,55 @@ test("a row that wears its default although the save was refused is counted, lat
 
 test("a refusal is told of while its row says why, also once the app sent back what it kept", () => {
   const e = { shown: { value: "kourai" }, note: { textContent: "Not saved: disk full" } };
-  const part = { e, was: "dicebear", left: "kourai" };
-  assert.deepEqual(stillRefused([part]), [part]);
+  const part = { e, was: "dicebear", left: "kourai", says: "Not saved: disk full" };
+  assert.deepEqual(told([part]), [part]);
   e.shown.value = "dicebear";
-  assert.deepEqual(stillRefused([part]), [part]);
+  assert.deepEqual(told([part]), [part]);
   e.shown.value = "portraits";
-  assert.deepEqual(stillRefused([part]), [], "another choice since");
+  assert.deepEqual(told([part]), [], "another choice since");
   Object.assign(e, { shown: { value: "kourai" }, note: { textContent: "" } });
-  assert.deepEqual(stillRefused([part]), [], "saved since");
+  assert.deepEqual(told([part]), [], "saved since");
+});
+
+test("an Undo that was refused is told of and can be asked again", async () => {
+  const row = ROWS.find((r) => r.id === "palette");
+  const [stays, wears] = [entry(row, "hue:200"), entry(row, "plum")]; // the first keeps its value out, the second wears it unsaved
+  const { undo } = await resetEntries([stays, wears]);
+  const pick = stays.pick;
+  stays.pick = async () => (stays.note = { textContent: "Not saved: disk full" });
+  wears.kept = async () => {
+    await new Promise((r) => setTimeout(r, 5));
+    return false;
+  };
+  const lost = await undoReset(undo);
+  assert.deepEqual(lost.map((p) => [p.e, p.was]), [[stays, "hue:200"], [wears, "plum"]]);
+  assert.deepEqual(told(lost), lost);
+  Object.assign(stays, { pick, note: { textContent: "" } });
+  wears.kept = async () => true;
+  assert.deepEqual(told(lost).map((p) => p.e), [wears], "the first row's words changed since");
+  assert.deepEqual(await undoReset(lost), []);
+  assert.deepEqual([stays.shown.value, wears.shown.value], ["hue:200", "plum"]);
+});
+
+test("a row that never answers is counted, and holds up nothing", { timeout: 2000 }, async () => {
+  const [a, b, c] = ROWS.filter((r) => typeof r.fallback === "boolean").map((r) => entry(r, !r.fallback));
+  const never = () => new Promise(() => {});
+  a.pick = never;
+  b.idle = never;
+  c.kept = never;
+  const { undo, refused } = await resetEntries([a, b, c], 20);
+  assert.deepEqual([refused.map((p) => p.e), undo.map((p) => p.e)], [[a, c], [b, c]]);
+  b.pick = never;
+  assert.deepEqual((await undoReset(undo, 20)).map((p) => p.e), [b, c]);
+});
+
+test("a pick still on its way to another value is reset too, though the default still shows", async () => {
+  const e = entry(ROWS.find((r) => r.id === "character_theme"), "kourai");
+  assert.deepEqual(due([e]), []);
+  e.picking = () => "dicebear";
+  assert.deepEqual(due([e]), [e]);
+  await resetEntries([e]);
+  assert.deepEqual(e.asked, ["kourai"]);
 });
 
 test("a change still on its way lands first, and is what Undo brings back", async () => {

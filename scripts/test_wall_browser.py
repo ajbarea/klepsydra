@@ -7692,8 +7692,9 @@ def settings_bulk_reset(wall):
 
 def settings_reset_refused(wall):
     """#969: a choice the page wears before it is saved (the characters'
-    switch, the palette, the theme) counts as not reset when its save is
-    refused, however late; the question names a palette as its card does; a
+    switch, the palette, the theme, the slider) counts as not reset when its
+    save is refused, however late; a refused Undo can be asked again; two
+    resets run in turn; the question names a palette as its card does; a
     late read of the switch loses to a click; a row this system lacks is not
     asked about. #971: a tab is marked when the page is opened again."""
     page = open_settings(wall, scheme="dark", init="window.__answers.get_wall_density = 'auto'; window.__answers.get_launch_folder = '~'; window.__answers.get_voices_mode = { tick: 'heph', says: '' }; window.__answers.get_autostart = { on: false, held: false, label: 'Start with Windows' }; window.__savedOpacity = 85; window.__answers.get_character_motion = () => new Promise((r) => { window.__late = r; });")
@@ -7712,11 +7713,45 @@ def settings_reset_refused(wall):
     page.click(".settings-foot .bulk-reset")
     asked = page.evaluate("[...document.querySelectorAll('.reset-dialog li')].map((li) => li.textContent)")
     wall.check(any(x.startswith("Palette Ocean ") for x in asked), "the question names the palette as its card does", asked)
-    page.evaluate("""() => { for (const c of ['set_character_motion', 'set_palette']) window.__answers[c] = () => new Promise((_, no) => setTimeout(() => no('disk full'), 60)); }""")
+    refuse = "(on) => { for (const c of ['set_character_motion', 'set_palette', 'set_theme', 'set_gauge_opacity', 'set_voices_mode']) { window.__held ??= {}; if (on) { window.__held[c] = window.__answers[c]; window.__answers[c] = () => new Promise((_, no) => setTimeout(() => no('disk full'), 60)); } else window.__answers[c] = window.__held[c]; } }"
+    says = "(q) => document.querySelector(`${q} .bulk-says`).innerText"
+    page.click(".reset-dialog .reset-cancel")
+    page.click("#row-character_theme [data-value=dicebear]")
+    page.focus("#row-gauge_opacity input")
+    page.keyboard.press("ArrowLeft")
+    page.wait_for_timeout(900)
+    page.evaluate(refuse, True)
+    page.click(".settings-foot .bulk-reset")
     page.click(".reset-dialog .end-confirm")
     page.wait_for_function("document.querySelector('.settings-foot .bulk-says').innerText.trim() !== ''")
-    got = page.evaluate("['character_motion', 'palette'].map((r) => document.getElementById(`note-${r}`).textContent).concat(document.querySelector('.settings-foot .bulk-says').innerText)")
-    wall.check("disk full" in got[0] and "disk full" in got[1] and "2 settings were not reset" in got[2], "late refusals of choices already worn are counted, never called done", got)
+    rows = ["character_motion", "palette", "character_theme", "gauge_opacity"]
+    got = page.evaluate("(ids) => ids.map((r) => document.getElementById(`note-${r}`).textContent)", rows)
+    wall.check(all("disk full" in g for g in got) and "4 settings were not reset" in page.evaluate(says, ".settings-foot"), "late refusals of choices already worn are counted, never called done", [got, page.evaluate(says, ".settings-foot")])
+
+    page.evaluate(refuse, False)
+    page.click("#row-voices_mode [data-value=everyone]")
+    page.wait_for_timeout(200)
+    page.click("#sec-voices .bulk-reset")
+    page.wait_for_selector("#sec-voices .bulk-undo:not([hidden])")
+    page.evaluate(refuse, True)
+    page.focus("#sec-voices .bulk-undo")
+    page.keyboard.press("Enter")
+    page.wait_for_function("document.querySelector('#sec-voices .bulk-says').innerText.includes('not brought back')")
+    got = page.evaluate("[document.activeElement.textContent, document.querySelector('#row-voices_mode [aria-checked=true]').dataset.value]")
+    wall.check(got == ["Undo", "heph"], "a refused Undo says so, stays to be asked again, and keeps the focus", [got, page.evaluate(says, "#sec-voices")])
+    page.evaluate(refuse, False)
+    page.keyboard.press("Enter")
+    page.wait_for_function("document.querySelector('#row-voices_mode [aria-checked=true]').dataset.value === 'everyone'")
+
+    page.evaluate("() => { window.__answers.set_voices_mode = (a) => new Promise((ok) => setTimeout(() => ok({ tick: a.mode, says: '' }), 300)); }")
+    page.click("#row-ping .tog")
+    page.click("#row-compact .tog")
+    page.wait_for_timeout(100)
+    page.click("#sec-voices .bulk-reset")
+    page.click("#sec-meter .bulk-reset")
+    page.wait_for_selector("#sec-meter .bulk-undo:not([hidden])")
+    undos = page.evaluate("[...document.querySelectorAll('.bulk-undo')].filter((b) => b.checkVisibility()).map((b) => b.closest('section')?.id ?? 'foot')")
+    wall.check(undos == ["sec-meter"], "two resets at once run in turn, and only the last offers Undo", undos)
     page.close()
 
     page = open_settings(wall, scheme="dark", init="window.__answers.get_launch_folder = '~';")
@@ -7730,7 +7765,8 @@ def settings_reset_refused(wall):
     page.wait_for_selector("#settings:not([hidden])")
     page.wait_for_timeout(200)
     wall.check(page.evaluate(marked) == ["appearance"], "opened again, one tab is marked: the first section's", page.evaluate(marked))
-    page.fill("#settings-search-input", "voice")
+    page.focus("#settings-search-input")
+    page.keyboard.type("audio")
     page.wait_for_timeout(200)
     order = page.evaluate("""() => { const seen = (q) => [...document.querySelectorAll(q)].filter((e) => e.checkVisibility()); return [seen('.nav-item').map((a) => a.dataset.section), seen('.settings-section').map((s) => s.id.slice(4)), seen('.nav-item[aria-current]').map((a) => a.dataset.section)]; }""")
     wall.check(order[0] == order[1] and len(order[2]) == 1, "a search puts the tabs in the page's order, one of those shown marked", order)

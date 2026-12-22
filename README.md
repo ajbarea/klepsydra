@@ -524,7 +524,8 @@ A section with changes has a reset of its own (**Reset Voices**), and the page e
 with **Reset all settings…**, which first lists each change, from what to what. Both
 then offer **Undo**. Neither moves a window or restarts anything: the tray's **Reset
 app settings and restart** also clears the window places. None of them touches the
-queue or Needs you files, or a list of speakers set in keryx itself.
+queue or Needs you files. The page's resets leave a list of speakers set in keryx
+itself alone; the tray's puts keryx back to **Orchestrator only**.
 [Watch it for 16 seconds](assets/settings.mp4).
 
 <p align="center">

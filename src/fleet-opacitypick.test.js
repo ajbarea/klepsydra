@@ -26,7 +26,7 @@ function setup({ fail = false } = {}) {
     calls.push([command, args]);
     return new Promise((resolve, reject) => answers.push(() => (fail ? reject(new Error("prefs.json")) : resolve())));
   };
-  wireOpacityPick({
+  const pick = wireOpacityPick({
     input, value, invoke, wait: WAIT,
     subscribe: (fn) => (push = fn),
     note: (t) => notes.push(t),
@@ -41,7 +41,7 @@ function setup({ fail = false } = {}) {
     answers.shift()();
     await rest(0);
   };
-  return { input, value, calls, warned, notes, step, answer, push: (v) => push(v), fire: (t) => listeners[t](), hide: () => winListeners.pagehide() };
+  return { pick, input, value, calls, warned, notes, step, answer, push: (v) => push(v), fire: (t) => listeners[t](), hide: () => winListeners.pagehide() };
 }
 
 test("the saved value shows on the slider, its label and its spoken value", () => {
@@ -58,6 +58,17 @@ test("a held arrow key or a slow drag saves once, where the slider rests", async
   assert.deepEqual(s.calls, [], "nothing saved mid-drag");
   await rest();
   assert.deepEqual(s.calls, [["set_gauge_opacity", { opacity: 0 }]]);
+});
+
+test("a value picked for the slider resolves with whether it was saved", async () => {
+  for (const fail of [false, true]) {
+    const s = setup({ fail });
+    s.push(40);
+    const saved = s.pick(85);
+    await s.answer();
+    assert.equal(await saved, !fail);
+    assert.equal(s.input.value, fail ? "40" : "85");
+  }
 });
 
 test("a move within one step saves nothing new", async () => {

@@ -149,6 +149,7 @@ export const ROWS = [
     // keryx's live state: no mode selected when none matches it, and why.
     view: (shown) => ({ value: shown?.tick ?? null, note: shown?.says ?? "" }),
     fallback: "heph",
+    elsewhere: "Who speaks keeps the list set in keryx.",
     stage: "voices",
   },
   {
