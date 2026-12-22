@@ -4109,6 +4109,34 @@ MUTANTS = [
 ]
 
 
+def entry_skips(folder, home):
+    """The first refused case a mutant of the bash entry lets through, or []: a search order,
+    never a verdict of its own. The entry sends a refused command on to the Python check, so
+    each case first runs through a copy whose check is /bin/echo (the entry refuses its
+    answer; about 5 ms a case, against 40 to 110 for the real check), and only a case that
+    copy lets through runs for real. [] says nothing: the whole table runs next."""
+    real, stub = "py=/usr/bin/python3\n", "py=/bin/echo\n"
+    src = (folder / "fleet-guard.sh").read_text()
+    if src.count(real) != 1:
+        return []
+    screen = Path(tempfile.mkdtemp(prefix="guard-screen-"))
+    try:
+        (screen / "fleet-guard.sh").write_text(src.replace(real, stub))
+
+        def denies(where, payload):
+            out = subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(where / "fleet-guard.sh"), "--home", str(home)],
+                                 input=payload, capture_output=True, text=True, timeout=30)  # fmt: skip
+            return '"deny"' in out.stdout
+
+        for cmd, cwd, _ in REFUSED:
+            payload = bash_payload(cmd, cwd, home)
+            if not denies(screen, payload) and not denies(folder, payload):
+                return [f"the bash entry let through {cmd!r} (cwd ~/{cwd})"]
+        return []
+    finally:
+        shutil.rmtree(screen, ignore_errors=True)
+
+
 def one_mutant(args):
     """Whether one mutant is killed: (what, killed, note). Each mutant gets a
     home of its own: refusal_log swaps the log folder for a file, which a
@@ -4122,7 +4150,10 @@ def one_mutant(args):
             shutil.copy(HERE / f, work / f)
         (work / fname).write_text(src.replace(old, new))
         try:
-            fails = fast_path_covers(work) or run_cases(work, home, wrapper=fname == "fleet-guard.sh", fails=FirstFailure()) or wrapper_only(work, home)
+            entry = fname == "fleet-guard.sh"
+            # The entry's cheap checks first: one failing case kills a mutant, whichever it is.
+            fails = fast_path_covers(work) or (entry and (wrapper_only(work, home) or entry_skips(work, home)))
+            fails = fails or run_cases(work, home, wrapper=entry, fails=FirstFailure()) or wrapper_only(work, home)
         except Exception as e:  # Caught, or a mutant that crashes on a case is caught by it
             fails = [repr(e)]
         if not fails and fname in ("fleet_guard.py", "shellpath.py"):
@@ -4136,6 +4167,17 @@ def one_mutant(args):
             shutil.rmtree(home, ignore_errors=True)
 
 
+def part(mutants, spec):
+    """Every Nth mutant from the Kth for SPEC "K/N" (all of them for ""), so CI's jobs share
+    them out: neighbours cost alike, so the parts take alike."""
+    if not spec:
+        return mutants
+    m = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", spec)
+    if not m or int(m[1]) > int(m[2]):
+        sys.exit(f"GUARD_MUTANT_PART={spec!r}: K/N, with K from 1 to N")
+    return mutants[int(m[1]) - 1 :: int(m[2])]
+
+
 def mutate():
     """Each mutant in turn (four at a time) must turn a case red."""
     from concurrent.futures import ProcessPoolExecutor
@@ -4143,7 +4185,7 @@ def mutate():
     texts_only = os.environ.get("GUARD_MUTANT_TEXTS_ONLY")
     # GUARD_MUTANT_ONLY="name,name": just those mutants, to check a fix.
     only = [x for x in os.environ.get("GUARD_MUTANT_ONLY", "").split(",") if x]
-    picked = [m for m in MUTANTS if not only or m[0] in only]
+    picked = part([m for m in MUTANTS if not only or m[0] in only], os.environ.get("GUARD_MUTANT_PART", ""))
     survived, jobs, where = [], [], {}
     for what, fname, old, new in picked:
         text = (HERE / fname).read_text()

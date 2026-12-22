@@ -217,8 +217,9 @@ jobs:
           command -v tmux >/dev/null && command -v setfacl >/dev/null || { sudo apt-get update && sudo apt-get install -y tmux acl; }
           make test-fleet FLEET_HEAVY_HELD=1
 
-  # Which shards of fleet/test_fleet.sh a change reaches: every shard on main, nightly,
-  # by hand, with the ci:full label, or when the suite, lib.sh or this file changes.
+  # Which shards of fleet/test_fleet.sh and which parts of the fleet guard's suite a change
+  # reaches: all of them on main, nightly, by hand, with the ci:full label, or when the suite,
+  # lib.sh or this file changes.
   shards:
     name: Pick fleet shards
     runs-on: ubuntu-latest
@@ -230,6 +231,7 @@ jobs:
       all: ${{ steps.pick.outputs.all }}
       run: ${{ steps.pick.outputs.run }}
       full: ${{ steps.pick.outputs.full }}
+      guard: ${{ steps.pick.outputs.guard }}
     steps:
       - name: Set Git's default branch name
         run: git config --global init.defaultBranch main
@@ -250,6 +252,7 @@ jobs:
           all=$(bash scripts/split-fleet-suite.sh --list)
           echo "all=$all" >>"$GITHUB_OUTPUT"
           run=$all
+          guard=$(bash scripts/ci-gate-guard.sh --plan)  # the whole suite, unless the change says less
           full=false
           # Labels are read live, so "Re-run all jobs" after adding ci:full sees it;
           # labels that cannot be read run every shard.
@@ -264,11 +267,14 @@ jobs:
             if changed=$(python3 -I fleet/ci_gate.py changed HEAD^1 HEAD); then
               printf 'changed:\n%s\n' "$changed"
               run=$(printf '%s\n' "$changed" | bash scripts/split-fleet-suite.sh --select)
+              printf '%s\n' "$changed" >"$RUNNER_TEMP/changed"
+              guard=$(CI_GATE_CHANGED_FILE=$RUNNER_TEMP/changed bash scripts/ci-gate-guard.sh --plan)
             else
               echo "::warning::could not list the changed files; running every shard"
             fi
           fi
-          echo "shards to run: $run; whole suite too: $full"
+          echo "shards to run: $run; whole suite too: $full; guard parts: $guard"
+          echo "guard=$guard" >>"$GITHUB_OUTPUT"
           echo "run=$run" >>"$GITHUB_OUTPUT"
           echo "full=$full" >>"$GITHUB_OUTPUT"
 
@@ -315,11 +321,18 @@ jobs:
           bash "fleet/tests/shards/$AREA.sh"
 
   # The fleet guard (#709): its cases, five differential seeds, every mutant and the
-  # superset sweep, in a job of its own (the mutants alone outgrew the suites' 30 minutes).
+  # superset sweep, in parallel parts (#906: one job of them all took up to 53 minutes). The
+  # pick names the parts: all of them when the guard or what it gates changed (and on every
+  # push to main), the case table alone on any other pull request.
   guard:
-    name: Fleet guard tests
+    name: Fleet guard tests (${{ matrix.part }})
+    needs: shards
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.shards.outputs.guard) }}
     steps:
       - name: Set Git's default branch name
         run: git config --global init.defaultBranch main
@@ -327,22 +340,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      # The whole suite when the guard or what it gates changed (and on every push
-      # to main); the case table alone on any other pull request. make pre-push
-      # runs the same script on its own list of changed files.
       - name: Cases, differential, mutants, superset
         env:
           GUARD_MUTANT_JOBS: '4'
-          FLEET_HEAVY_HELD: '1'
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
-        run: |
-          if [[ -z $BASE ]]; then
-            make test-guard FLEET_HEAVY_HELD=1
-          else
-            python3 -I fleet/ci_gate.py changed "$BASE" HEAD > "$RUNNER_TEMP/changed"
-            CI_GATE_CHANGED_FILE=$RUNNER_TEMP/changed bash scripts/ci-gate-guard.sh
-          fi
+          PART: ${{ matrix.part }}
+        run: bash scripts/ci-gate-guard.sh "$PART"
 
   # The characters' idle loops (#783, #831): where the backdrop shows bare, every copy holds one
   # colour for the whole loop. On a pull request, only when the loops or their tools changed.

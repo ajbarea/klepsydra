@@ -1,5 +1,13 @@
 # IMPL: klepsydra main
 
+## Branch feat/two-tier-gate-906 (#906): fast checks locally, heavy suites on CI only
+- `ci-gate.toml` `fast` key: false = left to CI, "command" = cheaper local command. `ci_gate.py run`
+  is the fast tier, four checks at once, no heavy slot; `--full` (`make pre-push FULL=1`) as before.
+- CI's guard job is a matrix of parts picked by `ci-gate-guard.sh --plan`. The 68 bash-entry mutants
+  were about 60% of its time: `entry_skips` finds the killing case first (verdicts unchanged).
+- Next: PR, a red heavy check on purpose (merge blocked), enforce_admins on, Opus review until clean,
+  merge, `fleet brief --refresh`, numbers on techne#620, fleet done.
+
 ## Branch guard-919 (#919): the fleet guard refuses loops that poll a PR
 - fleet_guard.py `check_pr_polls` (kind `poll`), called at the end of the top `analyze`. `Code` reads
   every command, those of functions, shells, substitutions, ssh, tmux and watch too, with one table of

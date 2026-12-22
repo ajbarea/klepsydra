@@ -1,7 +1,8 @@
 """Tests for ci_gate.py (#739) on real git repos, a bare remote and a stub gh.
 
     python3 -I fleet/test_ci_gate.py            the suite
-    python3 -I fleet/test_ci_gate.py --mutate   each guard in ci_gate.py flipped in turn must turn a case red
+    python3 -I fleet/test_ci_gate.py --mutate [NAME...]   each guard in ci_gate.py flipped in turn (or those
+                                                named) must turn a case red
 """
 
 import json
@@ -233,6 +234,13 @@ class Gate(unittest.TestCase):
         self.assertIn("make pre-push failed", p.stderr)
         self.assertIn("unit (tests), rerun with: bash check.sh", p.stderr)
 
+    def test_a_failed_check_runs_again(self):
+        self.commit("src/state", "bad\n")
+        for tier in ([], [], ["--full"]):
+            r = self.gate("run", *tier, check=False)
+            self.assertEqual(r.returncode, 1)
+            self.assertNotIn("passed before", r.stdout)
+
     def test_one_failure_does_not_hide_the_next(self):
         self.write("docs.sh", "exit 3\n")
         self.git("commit", "-qam", "docs gate red")
@@ -303,11 +311,11 @@ class Gate(unittest.TestCase):
             class = "tests"
             ci = ["ci.yml/test/Stop"]
             paths = ["**"]
-            run = 'if [ ! -e "$HOME/stopped" ]; then touch "$HOME/stopped"; kill -KILL $PPID; fi'
+            run = 'until ls .git/ci-gate/checks/* >/dev/null 2>&1; do sleep 0.05; done; if [ ! -e "$HOME/stopped" ]; then touch "$HOME/stopped"; kill -KILL $PPID; fi'
             """)
         self.write("ci-gate.toml", m)
         self.write(".github/workflows/ci.yml", WORKFLOW + "      - name: Stop\n        run: true\n")
-        self.write("src/z.txt", "z\n")  # reaches unit, which runs before stop
+        self.write("src/z.txt", "z\n")  # reaches unit, whose recorded pass stop waits for
         self.git("add", "-A")
         self.git("commit", "-qm", "a check that stops the gate once")
         self.assertNotEqual(self.gate("run", check=False).returncode, 0)
@@ -868,7 +876,7 @@ class Gate(unittest.TestCase):
     def test_run_takes_no_base(self):
         r = self.gate("run", "--base", "HEAD", check=False)
         self.assertEqual(r.returncode, 1)
-        self.assertIn("usage: ci_gate.py run [--no-cache]", r.stderr)
+        self.assertIn("usage: ci_gate.py run [--full] [--no-cache]", r.stderr)
 
     def test_install_refuses_a_gate_inside_a_worktree(self):
         main = self.tmp / "k"
@@ -1059,6 +1067,105 @@ class Gate(unittest.TestCase):
         row = next(x for x in self.gate("stats", "1", "acme/widget").stdout.splitlines() if x.startswith("acme/"))
         self.assertEqual(row.split()[1:], ["0", "0", "n/a", "0", "n/a"])
 
+    # --- the two tiers (#906) ------------------------------------------------------------
+    def tiered(self, *checks):
+        """A manifest of the base checks and CHECKS, (id, extra lines), each with a CI step."""
+        m, wf = MANIFEST, WORKFLOW
+        for cid, extra in checks:
+            m += f'\n[[check]]\nid = "{cid}"\nclass = "tests"\nci = ["ci.yml/test/{cid}"]\npaths = ["**"]\n{extra}\n'
+            wf += f"      - name: {cid}\n        run: true\n"
+        self.write("ci-gate.toml", m)
+        self.write(".github/workflows/ci.yml", wf)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "tiers")
+
+    def test_a_check_left_to_ci_runs_only_in_the_full_tier(self):
+        self.tiered(("heavy-one", """run = 'echo ran >> "$HOME/heavy.out"; exit 1'\nfast = false"""))
+        out = self.gate("run").stdout
+        self.assertFalse((self.tmp / "home/heavy.out").exists())
+        self.assertIn("1 left to CI", out)
+        self.assertIn("not run here, CI's required checks run them: heavy-one", out)
+        self.assertIn("left to CI: heavy-one", self.gate("status").stdout)
+        self.assertEqual(self.push().returncode, 0)
+        full = self.gate("run", "--full", check=False)
+        self.assertEqual(full.returncode, 1)
+        self.assertTrue((self.tmp / "home/heavy.out").exists())
+        self.assertIn("- heavy-one (tests): rerun with:", full.stderr)
+        self.assertNotIn("left to CI", full.stdout)
+        # The tree the full tier found red is red for the hook.
+        self.assertIn("make pre-push failed", self.push("HEAD:other").stderr)
+
+    def test_an_unreached_check_is_not_listed_as_left_to_ci(self):
+        self.write("ci-gate.toml", MANIFEST.replace('run = "bash docs.sh"', 'run = "bash docs.sh"\nfast = false'))
+        self.git("commit", "-qam", "docs left to CI")
+        self.assertIn("0 left to CI", self.gate("run").stdout)
+        self.commit("docs/b.md", "b\n")
+        self.assertIn("1 left to CI", self.gate("run").stdout)
+
+    def test_a_fast_command_s_pass_never_answers_for_ci_s_command(self):
+        self.tiered(("two", """run = 'echo ci >> "$HOME/two.out"'\nfast = 'echo fast >> "$HOME/two.out"'"""))
+        ran = self.tmp / "home/two.out"
+        self.gate("run")
+        self.assertEqual(ran.read_text(), "fast\n")
+        self.gate("run", "--full")
+        self.assertEqual(ran.read_text(), "fast\nci\n")
+        # Both are cached now, each for its own tier.
+        self.gate("run")
+        self.assertIn("two (tests): passed before", self.gate("run", "--full").stdout)
+        self.assertEqual(ran.read_text(), "fast\nci\n")
+
+    def test_a_fast_command_takes_no_heavy_slot(self):
+        self.env["FLEET_HEAVY_HELD"] = "0"
+        fleet = self.tmp / "bin/fleet"
+        fleet.write_text('#!/bin/sh\necho "$@" >> "$HOME/fleet.out"\n')
+        fleet.chmod(0o755)
+        self.env["FLEET_CMD"] = str(fleet)
+        self.tiered(("two", "run = 'echo ci'\nheavy = true\nfast = 'echo fast'"))
+        self.gate("run")
+        self.assertFalse((self.tmp / "home/fleet.out").exists())
+        self.gate("run", "--full")
+        self.assertIn("heavy bash -c echo ci", (self.tmp / "home/fleet.out").read_text())
+
+    def test_fast_checks_run_at_once_and_the_full_tier_one_at_a_time(self):
+        """Each of two checks passes only once the other has started."""
+        meet = """run = 'touch "$HOME/%s"; for i in $(seq 40); do [ -e "$HOME/%s" ] && exit 0; sleep 0.05; done; exit 1'"""
+        self.tiered(("a", meet % ("a", "b")), ("b", meet % ("b", "a")))
+        self.env["FLEET_CI_GATE_JOBS"] = "4"
+        self.gate("run")
+        for f in "ab":
+            (self.tmp / "home" / f).unlink()
+        self.assertIn("- a (tests)", self.gate("run", "--full", "--no-cache", check=False).stderr)
+
+    def test_a_failed_fast_check_shows_its_last_lines_and_its_log(self):
+        self.tiered(("long", "run = 'seq 1000 1200; exit 1'"))
+        r = self.gate("run", check=False)
+        self.assertIn("(last 60 of 201 lines)\n1141\n", r.stdout)
+        self.assertIn("\n1200\n", r.stdout)
+        self.assertNotIn("\n1140\n", r.stdout)
+        self.assertIn("-long.log", r.stderr)
+
+    def test_a_new_version_of_a_tool_voids_a_cached_pass(self):
+        tool = self.tmp / "bin/tool-906"
+        tool.write_text("#!/bin/sh\n")
+        tool.chmod(0o755)
+        self.tiered(("tooled", "run = 'true'\nrequires = ['tool-906']"))
+        self.gate("run")
+        self.assertIn("tooled (tests): passed before", self.gate("run").stdout)
+        tool.write_text("#!/bin/sh\n# 2.0\n")
+        self.assertIn("tooled (tests): true: passed in", self.gate("run").stdout)
+
+    def test_fast_is_false_or_a_command(self):
+        for bad in ("true", '""', '" "', "1", "[]"):
+            self.write("ci-gate.toml", MANIFEST + f"fast = {bad}\n")
+            r = self.gate("run", check=False)
+            self.assertEqual(r.returncode, 1, bad)
+            self.assertIn("fast is false (left to CI) or the command", r.stderr, bad)
+
+    def test_make_pre_push_picks_the_tier(self):
+        for args, want in (([], "run"), (["FULL=1"], "run --full"), (["FULL=0"], "run")):
+            out = sh("make", "-n", "--no-print-directory", "pre-push", *args, cwd=HERE.parent).stdout
+            self.assertEqual(out.split("ci_gate.py ")[1].strip(), want)
+
     def test_status(self):
         self.commit()
         self.assertEqual(self.gate("status", check=False).returncode, 1)
@@ -1137,25 +1244,31 @@ class Shards(unittest.TestCase):
 
 
 class Harness(unittest.TestCase):
+    def manifest(self):
+        import tomllib
+
+        return tomllib.loads((HERE.parent / "ci-gate.toml").read_text())
+
+    def takes_slot(self, cmd):
+        """Whether a check's command takes a heavy slot: a Makefile target that does, or the shards."""
+        import re
+
+        root = HERE.parent
+        mk = (root / "Makefile").read_text()
+        targets = set(re.findall(r"^([A-Za-z][\w-]*):.*\n\t@?\$\(HEAVY\)", mk, re.M))
+        self.assertIn("test-fleet", targets)
+        # shellcheck's runner takes a slot per run itself (#841).
+        if (re.search(r"^shellcheck:.*\n\t\$\(SHELLCHECK\) ", mk, re.M) and "\nSHELLCHECK ?= bash scripts/shellcheck.sh\n" in mk
+                and 'bash "$heavy"' in (root / "scripts/shellcheck.sh").read_text()):
+            targets.add("shellcheck")
+        return any(f"make --no-print-directory {t}" in cmd for t in targets) or "ci-gate-shards.sh" in cmd
+
     def test_every_check_without_a_heavy_slot_runs_on_any_change(self):
         """A check scoped by paths misses what its tests read elsewhere (seven rounds found such
         files), so only a check that takes a heavy slot (heavy = true, or a Makefile target that
         takes one) may be scoped."""
-        import re
-        import tomllib
-
-        root = HERE.parent
-        mk = (root / "Makefile").read_text()
-        heavy_targets = set(re.findall(r"^([A-Za-z][\w-]*):.*\n\t@?\$\(HEAVY\)", mk, re.M))
-        self.assertIn("test-fleet", heavy_targets)
-        # shellcheck's runner takes a slot per run itself (#841).
-        if (re.search(r"^shellcheck:.*\n\t\$\(SHELLCHECK\) ", mk, re.M) and "\nSHELLCHECK ?= bash scripts/shellcheck.sh\n" in mk
-                and 'bash "$heavy"' in (root / "scripts/shellcheck.sh").read_text()):
-            heavy_targets.add("shellcheck")
-        for c in tomllib.loads((root / "ci-gate.toml").read_text())["check"]:
-            takes_slot = c.get("heavy") or any(f"make --no-print-directory {t}" in c["run"] for t in heavy_targets) \
-                or "ci-gate-shards.sh" in c["run"]
-            if not takes_slot:
+        for c in self.manifest()["check"]:
+            if not (c.get("heavy") or self.takes_slot(c["run"])):
                 self.assertEqual(c.get("paths"), ["**"], f"check {c['id']} takes no heavy slot, so it runs on any change")
 
     def test_the_shellcheck_check_reaches_every_file_make_shellcheck_reads(self):
@@ -1171,50 +1284,167 @@ class Harness(unittest.TestCase):
         for w in words:
             self.assertIn(w, sc["paths"], f"make shellcheck reads {w}, outside the shellcheck check's paths")
 
-    def test_ci_and_the_gate_pick_the_guard_suite_with_one_script(self):
-        """CI's guard step runs scripts/ci-gate-guard.sh on a pull request, as the gate's
-        fleet-guard check does, and the script picks the whole suite exactly for the changed
-        files the pattern matches; a pattern grep cannot read fails rather than passing."""
-        import tomllib
+    def test_the_fast_tier_takes_no_heavy_slot(self):
+        """A check that waits for a slot of the heavy pool holds a push for hours behind other
+        agents' runs, so each one is left to CI or has a cheaper command (#906)."""
+        checks = self.manifest()["check"]
+        for c in checks:
+            cmd = c.get("fast", c["run"])
+            if cmd is not False:
+                self.assertFalse(self.takes_slot(cmd) or (cmd == c["run"] and c.get("heavy")), f"{c['id']}: {cmd}")
+        ids = {c["id"] for c in checks if c.get("fast") is False}
+        self.assertTrue({"fleet-shards", "idle-loops", "cargo-test"} <= ids, ids)
 
+    def test_the_required_checks_wait_on_every_job_a_check_mirrors(self):
+        """CI alone decides on what the fast tier leaves out, so each check's job is a required
+        check or one the required gate job needs, reads and fails on; protection requires these
+        names (docs/ci-gate.md says how to read them)."""
+        import yaml
+
+        required = {"Gauge logic + statusLine hook", "Rust (fmt + clippy, ${{ matrix.os }})"}
+        jobs = yaml.safe_load((HERE.parent / ".github/workflows/ci.yml").read_text())["jobs"]
+        gate = next(j for j in jobs.values() if j["name"] == "Gauge logic + statusLine hook")
+        self.assertEqual(gate["if"], "${{ always() }}")
+        step = gate["steps"][0]
+        mirrored = {e.split("/")[1] for c in self.manifest()["check"] for e in c["ci"]}
+        self.assertIn("guard", mirrored)
+        for job in sorted(mirrored):
+            if jobs[job]["name"] in required:
+                continue
+            self.assertIn(job, gate["needs"], f"no required check waits on {job}")
+            var = next((k for k, v in step["env"].items() if v == f"${{{{ needs.{job}.result }}}}"), None)
+            self.assertIsNotNone(var, f"the gate job never reads {job}'s result")
+            env = {k: "success" for k, v in step["env"].items() if ".result" in v} | {"FLEET": "skipped", "IS_PR": "true", "FULL": "false"}
+            for result, rc in (("success", 0), ("failure", 1), ("cancelled", 1), ("skipped", 1)):
+                p = subprocess.run(["bash", "-c", step["run"]], env={**os.environ, **env, var: result}, capture_output=True)
+                self.assertEqual(p.returncode, rc, f"{job} {result}")
+
+    def test_the_shell_lint_of_the_fast_tier_reads_the_changed_files(self):
+        """The changed files make shellcheck reads, and only those; none is a pass."""
         root = HERE.parent
-        ci = (root / ".github/workflows/ci.yml").read_text()
-        self.assertIn("CI_GATE_CHANGED_FILE=$RUNNER_TEMP/changed bash scripts/ci-gate-guard.sh", ci)
-        check = next(c for c in tomllib.loads((root / "ci-gate.toml").read_text())["check"] if c["id"] == "fleet-guard")
-        self.assertEqual(check["run"], "bash scripts/ci-gate-guard.sh")
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
+            checker = t / "checker"
+            checker.write_text('#!/bin/sh\necho "checked: $*"\n')
+            checker.chmod(0o755)
+            env = {k: v for k, v in os.environ.items() if k not in ("CI", "GITHUB_ACTIONS")}
+            env |= {"SHELLCHECK_BIN": str(checker), "CI_GATE_CHANGED_FILE": str(t / "changed")}
+
+            def lint(*changed):
+                (t / "changed").write_text("".join(f + "\n" for f in changed))
+                return sh("bash", "scripts/ci-gate-shellcheck.sh", cwd=root, env=env).stdout
+
+            out = lint("README.md", "fleet/lib.sh", "fleet/gone.sh", "fleet/guard/test_all.sh", "x/fleet/fleet")
+            linted = [f for line in out.split("\n") if line.startswith("checked:") for f in line.split(" -- ")[1].split()]
+            self.assertEqual(sorted(linted), ["fleet/guard/test_all.sh", "fleet/lib.sh"])
+            for none in ((), ("README.md", "fleet/guard/test_guard.py")):
+                self.assertNotIn("checked", lint(*none))
+            for lost in ({**env, "CI_GATE_CHANGED_FILE": str(t / "gone")}, {k: v for k, v in env.items() if k != "CI_GATE_CHANGED_FILE"}):
+                self.assertNotEqual(sh("bash", "scripts/ci-gate-shellcheck.sh", cwd=root, env=lost, check=False).returncode, 0)
+
+    def guard_script(self, t, changed, *args):
+        """scripts/ci-gate-guard.sh in a copy whose make and python3 say what they were asked."""
+        root = HERE.parent
+        if not (t / "scripts").exists():
             (t / "scripts").mkdir()
             (t / "fleet/guard").mkdir(parents=True)
             (t / "bin").mkdir()
             shutil.copy(root / "scripts/ci-gate-guard.sh", t / "scripts")
             shutil.copy(root / "fleet/guard/full-suite-paths.re", t / "fleet/guard")
-            for name, said in (("make", "whole"), ("python3", "cases")):
+            (t / "fleet/guard/test_all.sh").write_text('echo "all: $*"\n')
+            for name in ("make", "python3"):
                 stub = t / "bin" / name
-                stub.write_text(f"#!/bin/sh\necho {said}\n")
+                stub.write_text(f'#!/bin/sh\necho "{name} $* ${{GUARD_MUTANT_TEXTS_ONLY:-}}"\n')
                 stub.chmod(0o755)
-            env = {**os.environ, "PATH": f"{t / 'bin'}:{os.environ['PATH']}"}
+        env = {**os.environ, "PATH": f"{t / 'bin'}:{os.environ['PATH']}"}
+        env.pop("CI_GATE_CHANGED_FILE", None)
+        if changed is not None:
+            (t / "changed").write_text(changed + "\n")
+            env["CI_GATE_CHANGED_FILE"] = str(t / "changed")
+        return subprocess.run(["bash", str(t / "scripts/ci-gate-guard.sh"), *args], env=env, capture_output=True, text=True)
 
-            def pick(changed):
-                (t / "changed").write_text(changed + "\n")
-                env["CI_GATE_CHANGED_FILE"] = str(t / "changed")
-                return subprocess.run(["bash", str(t / "scripts/ci-gate-guard.sh")], env=env, capture_output=True, text=True)
-
+    def test_ci_and_the_gate_pick_the_guard_suite_with_one_script(self):
+        """CI's pick, its guard jobs and the gate's fleet-guard check all run
+        scripts/ci-gate-guard.sh, which picks the whole suite exactly for the changed files the
+        pattern matches; a pattern grep cannot read fails rather than passing."""
+        ci = (HERE.parent / ".github/workflows/ci.yml").read_text()
+        self.assertEqual(ci.count("bash scripts/ci-gate-guard.sh --plan"), 2)
+        self.assertIn('run: bash scripts/ci-gate-guard.sh "$PART"', ci)
+        self.assertIn("part: ${{ fromJSON(needs.shards.outputs.guard) }}", ci)
+        check = next(c for c in self.manifest()["check"] if c["id"] == "fleet-guard")
+        self.assertEqual((check["run"], check["fast"]), ("bash scripts/ci-gate-guard.sh", "bash scripts/ci-gate-guard.sh --fast"))
+        cases_run, whole_run = "python3 -I fleet/guard/test_guard.py", "make --no-print-directory test-guard"
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
             whole = ["fleet/guard/x.py", "Makefile", "README.md\nMakefile", "fleet/lib.sh", "fleet/fleet",
                      "fleet/doctor.sh", "fleet/ci_watch.py", "fleet/keepalive.sh", ".github/workflows/ci.yml",
                      "\n".join(f"src/f{i}.js" for i in range(20000)) + "\nMakefile",
                      "Makefile\n" + "\n".join(f"src/f{i}.js" for i in range(20000))]
             cases = ["", "README.md", "fleet/libXsh", "fleet/doctor.sh.bak", "src/fleet/fleet", "xfleet/guard/a"]
+            for changed in [*whole, None]:
+                parts = json.loads(self.guard_script(t, changed, "--plan").stdout)
+                self.assertEqual(parts[0], "checks", (changed or "no list")[-60:])
+                self.assertGreater(len(parts), 1)
             for changed in whole:
-                p = pick(changed)
-                self.assertEqual((p.returncode, p.stdout.split()[-1]), (0, "whole"), changed[-60:])
+                p = self.guard_script(t, changed)
+                self.assertEqual((p.returncode, p.stdout.strip().split("\n")[-1].strip()), (0, whole_run), changed[-60:])
+                p = self.guard_script(t, changed, "--fast")
+                self.assertEqual((p.returncode, p.stdout.strip()), (0, cases_run + " --mutate 1"), changed[-60:])
             for changed in cases:
-                p = pick(changed)
-                self.assertEqual((p.returncode, p.stdout.strip()), (0, "cases"), changed)
+                self.assertEqual(json.loads(self.guard_script(t, changed, "--plan").stdout), ["cases"], changed)
+                p = self.guard_script(t, changed)
+                self.assertEqual((p.returncode, p.stdout.strip()), (0, cases_run), changed)
+                self.assertNotIn("python3", self.guard_script(t, changed, "--fast").stdout, changed)
+            # Every part the plan names runs, and the mutants' parts are all N of N.
+            parts = json.loads(self.guard_script(t, None, "--plan").stdout)
+            for part in [*parts, "cases"]:
+                p = self.guard_script(t, None, part)
+                self.assertEqual((p.returncode, p.stdout.strip()), (0, cases_run if part == "cases" else f"all: {part}"))
+            mutants = [x.removeprefix("mutants ") for x in parts[1:]]
+            self.assertEqual(mutants, [f"{k}/{len(mutants)}" for k in range(1, len(mutants) + 1)])
+            self.assertEqual(self.guard_script(t, None, "no-such-part").returncode, 2)
             (t / "fleet/guard/full-suite-paths.re").write_text("^(fleet/guard/|Makefile$\n")
-            p = pick("README.md")
-            self.assertEqual(p.returncode, 2, p.stdout)
-            self.assertIn("could not read", p.stderr)
+            for args in ((), ("--plan",), ("--fast",)):
+                p = self.guard_script(t, "README.md", *args)
+                self.assertEqual((p.returncode, p.stdout), (2, ""), args)
+                self.assertIn("could not read", p.stderr)
+
+    def test_the_guard_s_mutant_parts_are_every_mutant_once(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("test_guard_parts", HERE / "guard/test_guard.py")
+        tg = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tg)
+        for n in (1, 2, 3, 7):
+            parts = [tg.part(tg.MUTANTS, f"{k}/{n}") for k in range(1, n + 1)]
+            self.assertEqual(sorted(m for p in parts for m in p), sorted(tg.MUTANTS))
+            self.assertLessEqual(max(map(len, parts)) - min(map(len, parts)), 1)
+        self.assertEqual(tg.part(tg.MUTANTS, ""), tg.MUTANTS)
+        for bad in ("0/3", "4/3", "1", "a/b", "1/0", " 1/3"):
+            with self.assertRaises(SystemExit, msg=bad):
+                tg.part(tg.MUTANTS, bad)
+
+    def test_one_failed_check_fails_the_guard_s_checks_part(self):
+        """test_all.sh runs its checks at once: any one that fails, or never finishes, is
+        named and fails the part, and every other one still ran."""
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            shutil.copy(HERE / "guard/test_all.sh", t)
+            names = ("test_guard.py", "test_differential.py", "test_paths.py", "test_sed.py", "test_polls.py")
+
+            def run(bad="", how=""):
+                for n in names:
+                    (t / n).write_text(f"import os, sys\nprint('ran', {n!r}, *sys.argv[1:], flush=True)\n" + (how if n == bad else "") + "\n")
+                return subprocess.run(["bash", str(t / "test_all.sh"), "checks"], capture_output=True, text=True)
+
+            p = run()
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertEqual(p.stdout.count("\nran "), 14)
+            for n in names:
+                for how in ("sys.exit(1)", "os.kill(os.getpid(), 9)", "os.kill(os.getppid(), 9)"):
+                    p = run(n, how)
+                    self.assertNotEqual(p.returncode, 0, (n, how))
+                    self.assertIn(f"FAILED: {n}", p.stdout)
 
     def test_each_tool_ci_installs_for_a_job_is_required_by_one_of_its_checks(self):
         """A tool CI installs with apt for a job is one some check of that job requires, so a
@@ -1267,8 +1497,8 @@ class Harness(unittest.TestCase):
         root = HERE.parent
         ci = (root / ".github/workflows/ci.yml").read_text()
         self.assertNotIn("git diff --name-only", ci)
-        # The shard pick, the guard job and the idle-loops job.
-        self.assertEqual(ci.count("python3 -I fleet/ci_gate.py changed"), 3)
+        # The pick (the fleet's shards and the guard's parts) and the idle-loops job.
+        self.assertEqual(ci.count("python3 -I fleet/ci_gate.py changed"), 2)
         with tempfile.TemporaryDirectory() as tmp:
             env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
                    "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
@@ -1376,9 +1606,19 @@ MUTANTS = [
     ("parity in run", "    if problems:\n        print(", "    if False:\n        print("),
     ("parity unnamed", '        out.append(f"CI runs {key!r}', '        pass  # (f"CI runs {key!r}'),
     ("parity stale", "        if key not in steps:", "        if False:"),
-    ("unreached", '        if not reached or ("{files}"', '        if ("{files}"'),
+    ("unreached", '        if not reached:\n', '        if False:\n'),
     ("cache", "        if use_cache and (sd", "        if False and (sd"),
-    ("no cache write", 'if c.get("cache", True) and worktree_tree(top) == tree:', "if worktree_tree(top) == tree:"),
+    ("no cache write", 'if rc == 0 and c.get("cache", True) and worktree_tree(top) == tree:', "if rc == 0 and worktree_tree(top) == tree:"),
+    ("cached red", 'if rc == 0 and c.get("cache", True) and worktree_tree(top) == tree:', 'if c.get("cache", True) and worktree_tree(top) == tree:'),
+    ("full tier", "    if full or fast is None:", "    if fast is None:"),
+    ("fast tier", "    if full or fast is None:", "    if True:"),
+    ("fast command heavy", '{**check, "run": fast, "heavy": False}', '{**check, "run": fast}'),
+    ("fast pass for CI's", "        key = check_key(top, tree, c, files, gone)", "        key = check_key(top, tree, listed, files, gone)"),
+    ("unreached left to CI", '"status": "not reached"}\n        if c is None:', '"status": "not reached" if c else "left to CI"}\n        if c is None:'),
+    ("tool marks", "json.dumps([check, tools], sort_keys=True)", "json.dumps([check], sort_keys=True)"),
+    ("fast at once", "    jobs = 1 if full else JOBS", "    jobs = 1"),
+    ("full in turn", "    jobs = 1 if full else JOBS", "    jobs = JOBS"),
+    ("fast typo", '        if "fast" in c and c["fast"] is not False and', '        if False and'),
     ("requires", "    if missing:\n        msg", "    if False:\n        msg"),
     ("keep repo hook", "and not is_ours(target):\n        # Never moved", "and False:\n        # Never moved"),
     ("untracked", "    if untracked:\n        listed", "    if False:\n        listed"),
@@ -1387,7 +1627,7 @@ MUTANTS = [
     ("doctor gone gate", "    if not gate or not Path(gate).is_file():", "    if not gate:"),
     ("doctor whole file", "    if text != hook_text(gate):", "    if False:"),
     ("env strip", 'if k not in ("BASH_ENV", "ENV")}', "if True}"),
-    ("cache on a moved tree", 'if c.get("cache", True) and worktree_tree(top) == tree:', 'if c.get("cache", True):'),
+    ("cache on a moved tree", 'if rc == 0 and c.get("cache", True) and worktree_tree(top) == tree:', 'if rc == 0 and c.get("cache", True):'),
     ("changed list", 'changed_file.write_text("".join(f + "\\n" for f in changed)',
      'changed_file.write_text("".join(f + "\\n" for f in changed if (top / f).exists())'),
     ("key deletions", '"\\n".join(files), "\\n".join(gone)):', '"\\n".join(files)):'),
@@ -1436,49 +1676,51 @@ CANARY = ("canary", 'PR_ONLY = "${{ github.event_name == \'pull_request\' }}"',
           'PR_ONLY = "${{ github.event_name " "== \'pull_request\' }}"')
 
 
-def run_suite(src_path):
-    return subprocess.run([sys.executable, "-I", __file__], env={**os.environ, "CI_GATE_SRC": str(src_path),
-                          "CI_GATE_MUTATING": "1"}, capture_output=True, text=True, timeout=900)
+def run_suite(text):
+    """The suite, to its first failure, on a gate holding TEXT."""
+    d = Path(tempfile.mkdtemp(prefix="ci-gate-mut."))
+    try:
+        (d / "ci_gate.py").write_text(text, encoding="utf-8")
+        return subprocess.run([sys.executable, "-I", __file__, "--failfast"], env={**os.environ, "CI_GATE_SRC": str(d / "ci_gate.py"),
+                              "CI_GATE_MUTATING": "1"}, capture_output=True, text=True, timeout=900)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
 
-def mutate():
+def mutate(only):
+    """Each mutant (those named in ONLY, or all), four at a time, must turn a case red."""
+    from concurrent.futures import ThreadPoolExecutor
+
     src = GATE.read_text(encoding="utf-8")
+    unknown = set(only) - {name for name, _old, _new in MUTANTS}
+    if unknown:
+        print(f"no mutant named {sorted(unknown)}")
+        return 1
     # The unmutated copy first, then the canary: red there, every mutant would read killed.
     for name, old, new in [("baseline", "", ""), CANARY]:
-        d = Path(tempfile.mkdtemp(prefix="ci-gate-mut."))
-        try:
-            m = d / "ci_gate.py"
-            m.write_text(src.replace(old, new) if old else src, encoding="utf-8")
-            p = run_suite(m)
-        finally:
-            shutil.rmtree(d, ignore_errors=True)
+        p = run_suite(src.replace(old, new) if old else src)
         if p.returncode != 0:
             print(f"the {name} copy fails the suite, so no mutant result means anything: fix the harness\n{p.stderr[-2000:]}")
             return 1
-    killed = survived = 0
-    for name, old, new in MUTANTS:
+
+    def one(mutant):
+        name, old, new = mutant
         if src.count(old) != 1:
-            print(f"MUTANT {name}: its text appears {src.count(old)} times in ci_gate.py; fix the harness")
-            survived += 1
-            continue
-        d = Path(tempfile.mkdtemp(prefix="ci-gate-mut."))
-        try:
-            m = d / "ci_gate.py"
-            m.write_text(src.replace(old, new), encoding="utf-8")
-            p = run_suite(m)
-        finally:
-            shutil.rmtree(d, ignore_errors=True)
-        if p.returncode == 0:
-            print(f"SURVIVED {name}")
-            survived += 1
-        else:
-            print(f"killed   {name}")
-            killed += 1
+            return name, f"MUTANT {name}: its text appears {src.count(old)} times in ci_gate.py; fix the harness", False
+        dead = run_suite(src.replace(old, new)).returncode != 0
+        return name, f"{'killed  ' if dead else 'SURVIVED'} {name}", dead
+
+    killed = survived = 0
+    with ThreadPoolExecutor(4) as pool:
+        for _name, line, dead in pool.map(one, [m for m in MUTANTS if not only or m[0] in only]):
+            print(line, flush=True)
+            killed += dead
+            survived += not dead
     print(f"{killed} killed, {survived} survived")
     return 1 if survived else 0
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--mutate"]:
-        sys.exit(mutate())
+    if sys.argv[1:2] == ["--mutate"]:
+        sys.exit(mutate(sys.argv[2:]))
     unittest.main(verbosity=1)

@@ -3,11 +3,14 @@
 Red CI runs used to repeat: the same lint, test or shellcheck failure pushed, fixed and pushed
 again, by Claude, agy and Copilot alike. The gate stops that at the git layer, where every
 engine passes: no branch push leaves the machine unless `make pre-push` passed on the exact
-tree being pushed.
+tree being pushed. That run is the fast tier, a few minutes; CI's required checks run everything,
+and nobody merges past them, admins included (#906).
 
 | Piece | What it does |
 |---|---|
-| `make pre-push` | Runs the CI checks the change reaches (`ci-gate.toml`), then stamps the worktree's tree hash |
+| `make pre-push` | Runs the fast tier of the CI checks the change reaches (`ci-gate.toml`), four at once and with no heavy slot, then stamps the worktree's tree hash and names what it left to CI |
+| `make pre-push FULL=1` | Runs every check the change reaches as CI does, one at a time (about two hours when it reaches the fleet) |
+| main's branch protection | Merges only on green required checks, for admins too |
 | pre-push hook | Refuses a push whose tree has no passing stamp, and a push that would cancel a CI run still in progress |
 | `ci_gate.py parity` | Fails when a CI step has no counterpart in `ci-gate.toml` (a CI step and the gate's first act) |
 | `fleet ci-gate doctor` | Lists worktrees whose pushes would skip the gate |
@@ -17,12 +20,44 @@ tree being pushed.
 
 Run `make pre-push`, commit what it measured, push. A refusal names the failing check and the
 command to rerun it. A check passed on the same files is not run again (most read the whole
-tree, so most edits rerun them), and a run stopped by a time limit resumes where it stopped
-(fleet shards included). `python3 -I fleet/ci_gate.py run --no-cache` reruns everything. There is no bypass for agents: the engine hook refuses
+tree, so most edits rerun them; a new version of a tool reruns its checks), and a run stopped by
+a time limit resumes where it stopped (fleet shards included). To test what you changed before CI
+does, run its own suite (`make test-fleet FLEET_SHARD=close`), not the full tier. `python3 -I fleet/ci_gate.py run --no-cache` reruns everything. There is no bypass for agents: the engine hook refuses
 `--no-verify` and `core.hooksPath` overrides for agy and Copilot today, and phylax's
 `block_hook_bypass` (#739 PR2, techne) does the same for Claude sessions.
 
+## The two tiers
+
+| In `ci-gate.toml` | `make pre-push` | `FULL=1` and CI |
+|---|---|---|
+| no `fast` | the check's `run` | the same |
+| `fast = "command"` | that cheaper command (shellcheck on the changed files; the guard's case table) | `run` |
+| `fast = false` | nothing: named as left to CI | `run` |
+
+A check that takes a heavy slot, or whose suite runs over two minutes, is never in the fast tier
+as it is: on 12-20 and 12-21 the gate took a median of about two hours, most of it the fleet
+shards (46 min) and the guard's mutants (46 min), which CI runs in parallel at the same time.
+`fleet/test_ci_gate.py` holds that, and that each check's CI job is a required check or one the
+required gate job waits on. The other half is GitHub's setting, which no test here can see:
+
+```bash
+gh api repos/ajbarea/klepsydra/branches/main/protection \
+  --jq '{required: .required_status_checks.contexts, admins_too: .enforce_admins.enabled}'
+```
+
+It must name `Gauge logic + statusLine hook` and both Rust legs, with `admins_too` true. In CI the
+guard's suite is split into parallel parts (`scripts/ci-gate-guard.sh --plan`).
+
 ## Choices
+
+- **Only the fast checks before a push.** Google's presubmit runs
+  ["only fast, reliable ones"](https://abseil.io/resources/swe-book/html/ch23.html) and accepts
+  "some loss of coverage" there. Here nothing is lost before a merge: CI runs every check on the
+  pull request. That holds only while nobody can merge past CI, hence
+  ["Do not allow bypassing"](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches):
+  without it protection does "not apply to people with admin permissions".
+- **A stamp is no evidence for CI.** It lets a push leave, and nothing in CI reads it. A cached pass
+  answers only for the command it ran, so a fast pass never stands in for CI's command.
 
 - **Stamp on the tree, not the commit.** The key is the tree `git add -A` would commit, taken
   with a scratch index, so an amend with the same content keeps its stamp and any edit loses it;
