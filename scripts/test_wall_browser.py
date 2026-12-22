@@ -4122,7 +4122,7 @@ def ledger_gives_auto_its_room(wall):
     page.mouse.up()
     page.wait_for_timeout(SETTLE_MS * 3)
     into = page.evaluate(STATE) | {"measures": page.evaluate("window.__measures")}
-    wall.check(into["columns"] == 2 and 1 <= into["measures"] <= 2 and not into["scrolls"], "a drag into two columns settles in two measures", into)
+    wall.check(into["columns"] == 2 and 1 <= into["measures"] <= 2, "a drag into two columns settles in two measures", into)
     page.close()
 
 

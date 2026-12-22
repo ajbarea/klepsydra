@@ -496,7 +496,7 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   for (const decl of ["left: 0;", "top: 0;", "width: var(--stand-in);", "height: calc(var(--stand-h) - var(--stand-over));"]) assert.ok(look.includes(decl), decl);
   // The card holds the figure's part inside it, and its text starts past it (a cast card's text then wraps the figure, #821).
   const card = block('.wall:not([data-density="compact"]) > .card.has-stand:not(.slim)');
-  assert.match(card, /min-height: calc\(var\(--stand-h\) - var\(--stand-over\) \+ 4px\);/, "and its widest borders: min-height is the border box");
+  assert.match(card, /min-height: max\(var\(--stand-h\) - var\(--stand-over\) \+ 4px, var\(--least-h, 0px\)\);/, "and its widest borders: min-height is the border box");
   assert.match(card, /padding-left: var\(--text-from\);/);
   assert.match(block(`${FULL} header`), /margin-left: calc\(-1 \* var\(--text-from\)\);\s*padding-left: var\(--text-from\);/, "the band spans the card, its nameplate past the figure");
   assert.match(block(`${FULL} .marks:not(:empty)`), /position: static;[\s\S]*grid-area: marks;/, "the crew marks off the portrait, at the epithet's end");
@@ -528,7 +528,7 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   assert.equal(3 * px(css, "--card-min") + 2 * px(css, "--space-7"), 1292, "three columns from 1292 px");
   // Two columns, the split view: a row of its own in either density (#951).
   const split = standCss.slice(standCss.indexOf("@container wall (min-width: 856px) and (max-width: 1291.98px)"));
-  assert.match(split, /^[^}]*\.wall:not\(\[data-density="compact"\]\) > \.card\.orchestrator \{ grid-column: 1 \/ -1; min-height: var\(--worker-h, 0px\); \}/);
+  assert.match(split, /^[^}]*\.wall:not\(\[data-density="compact"\]\) > \.card\.orchestrator \{ grid-column: 1 \/ -1; --least-h: var\(--worker-h, 0px\); min-height: var\(--least-h\); \}/);
   assert.match(split, /^[^}]*\}\s*\.wall:not\(\[data-density="compact"\]\) > \.card\.orchestrator\.has-stand:not\(\.slim\) \{ --stand-w: 350px; \}/, "one size, whatever the workers do");
   const compactGap = densityPx(css, "compact")("--card-gap")[0];
   const min = px(css, "--card-min");

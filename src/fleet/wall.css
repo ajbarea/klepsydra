@@ -762,7 +762,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   .wall[data-hero="tall"]:not([data-density="compact"], [data-lanes]) > .card.orchestrator.has-stand:not(.slim) { grid-column: span 2; }
 }
 /* Above status lanes the row is his own, at any width: no worker could sit beside him. */
-.wall[data-lanes] > .card.orchestrator { grid-column: 1 / -1; min-height: var(--worker-h, 0px); }
+.wall[data-lanes] > .card.orchestrator { grid-column: 1 / -1; --least-h: var(--worker-h, 0px); min-height: var(--least-h); }
 /* Every card keeps its own height, none stretched empty to a taller row-mate (#821), and leaves
    above it its row's lift (#877, the rule on .wall above). */
 .wall:not([data-density="compact"]) > .card { align-self: start; margin-top: var(--row-lift, calc(var(--fig-over) - var(--card-gap))); }
@@ -776,7 +776,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
    whatever they are doing, so his text never moves with their state, and the loop's 1x copy
    serves (idle.js). His epithet, his chips and his summary show whole. */
 @container wall (min-width: 856px) and (max-width: 1291.98px) {
-  .wall:not([data-density="compact"]) > .card.orchestrator { grid-column: 1 / -1; min-height: var(--worker-h, 0px); }
+  .wall:not([data-density="compact"]) > .card.orchestrator { grid-column: 1 / -1; --least-h: var(--worker-h, 0px); min-height: var(--least-h); }
   .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { --stand-w: 350px; }
   /* No taller a line than a worker's 21 px name, so its box stays clear of the pill above it. */
   .wall:not([data-density="compact"]) .card.orchestrator .name { font-size: 24px; line-height: 1; }
@@ -811,7 +811,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 /* The card's text starts past the figure; the band still spans the card. */
 .wall:not([data-density="compact"]) > .card.has-stand:not(.slim) {
   --text-from: calc(var(--stand-in) + var(--space-3));
-  min-height: calc(var(--stand-h) - var(--stand-over) + 4px); /* border-box: and the widest borders, 2 px */
+  min-height: max(var(--stand-h) - var(--stand-over) + 4px, var(--least-h, 0px)); /* border-box: and the widest borders, 2 px */
   padding-left: var(--text-from);
 }
 /* The nameplate past the figure; the crew marks step off the portrait to the epithet's end. */
