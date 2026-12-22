@@ -412,6 +412,16 @@ export const accentLight = (accent) => {
   return lightEdges.get(accent);
 };
 
+/** An accent as CSS draws it in either scheme: as it is, and on a light page deepened. */
+export const bothTones = (accent) => `light-dark(${accentLight(accent)}, ${accent})`;
+
+/** An accent's epithet on a light band: words, so deepened to 4.5:1 with room for the light behind them. */
+const lightInks = new Map();
+const accentInkLight = (accent) => {
+  if (!lightInks.has(accent)) lightInks.set(accent, deepened(accent, LIGHT_SURFACES, 4.8));
+  return lightInks.get(accent);
+};
+
 /**
  * How the Open terminal button is styled. "off" (disabled): quiet, nothing else.
  * "needs": the only filled button, on a needs_you card (quiet or not), no marker.
@@ -703,6 +713,7 @@ export function card(s, cast, nowMs, request = null, native = false) {
     accent: who.accent,
     accentInk: who.accent ? accentInk(who.accent) : null,
     accentLight: who.accent ? accentLight(who.accent) : null,
+    accentInkLight: who.accent ? accentInkLight(who.accent) : null,
     epithet: who.epithet,
     figure: who.figure,
     loop: who.loop,

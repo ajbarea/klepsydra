@@ -10,7 +10,7 @@ import { fold, goneStill, jobSpend, needsYou, runsEdge, shipped, spanLabel, spen
 import { wheelIntent, zoomFactor } from "./gesture.js";
 import { holderAt, orchestratorDay } from "./orch.js";
 import { wheelPixels } from "../zoom.js";
-import { accentLight } from "./model.js";
+import { accentLight, bothTones } from "./model.js";
 
 const MARK = {
   commit: '<svg viewBox="0 0 16 18" aria-hidden="true"><circle cx="8" cy="9" r="3.2" fill="var(--mark)" stroke="var(--plinth-bg)"/></svg>',
@@ -48,7 +48,6 @@ const GOLD = "#c9a24a";
 const isLight = () => document.documentElement.dataset.scheme === "light";
 let light = isLight();
 const tone = (accent) => (light ? accentLight(accent) : accent);
-const bothTones = (accent) => `light-dark(${accentLight(accent)}, ${accent})`;
 const reduceMQ = matchMedia("(prefers-reduced-motion: reduce)");
 // The phone wall draws Today's controls TOUCH px tall under this query (wall.css has the
 // same one): the rows make room for them exactly where they are drawn that tall.

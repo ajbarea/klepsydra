@@ -6,7 +6,7 @@
 import { createLog } from "../log.js";
 import { filterRows, ROWS, SECTIONS } from "../settings/registry.js";
 import { due, explained, resetEntries, resettable, settled, standing, told, undoReset } from "../settings/reset.js";
-import { dialTrack, hueOf, leastContrast, likeName, nearCall, paletteOf, swatch, tokensOf } from "./palette.js";
+import { dialTrack, hueOf, leastContrast, likeName, nearCall, paletteOf, swatch, tokensOf, twin } from "./palette.js";
 import { createStage } from "./stage.js";
 
 const log = createLog("fleet/settings");
@@ -81,9 +81,9 @@ const why = (err) => (typeof err === "string" ? err : (err?.message ?? String(er
 
 /** The words for `value` on `row`, as its control offers it. */
 export function valueWords(row, value, options = row.control.options ?? []) {
-  const o = options.find((x) => x.value === value);
-  if (o) return o.label;
-  if (row.control.dial && hueOf(value) !== null) return `Your own (${likeName(hueOf(value))})`;
+  const o = [...options, ...(row.control.lights ?? [])].find((x) => x.value === value);
+  if (o) return o.words ?? o.label;
+  if (row.control.dial && hueOf(value) !== null) return `Your own (${paletteOf(value).light ? "light, " : ""}${likeName(hueOf(value))})`;
   if (typeof value === "boolean") return value ? "on" : "off";
   return row.control.type === "range" ? `${value}%` : String(value);
 }
@@ -712,60 +712,44 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     }
 
     if (type === "seg" || type === "cards") {
-      // A radio group (WAI-ARIA APG): one tab stop, arrows move and choose.
       const group = labelled(make("div", { className: type === "seg" ? "seg" : "choice-cards" }));
-      group.setAttribute("role", "radiogroup");
-      let radios = [];
-      let listed = "";
-      const stop = () => {
-        const on = radios.find((b) => b.getAttribute("aria-checked") === "true") ?? radios[0];
-        for (const b of radios) b.tabIndex = b === on ? 0 : -1;
-      };
+      const { list, check } = radioGroup(group, (value) => pick(value), (b, o) => {
+        if (type === "seg") b.textContent = o.label;
+        else b.append(art(row.control.art, o.value), make("span", { className: "choice-name", textContent: o.label }), ...(o.hint ? [make("span", { className: "choice-hint", textContent: o.hint })] : []));
+      });
       const pick = (value) => {
         // Checked as chosen while the app answers; its answer then shows.
-        for (const b of radios) b.setAttribute("aria-checked", String(b.dataset.value === value));
-        stop();
+        check(value);
         return run(value, group);
       };
-      const list = (options) => {
-        const key = JSON.stringify(options);
-        if (key === listed) return;
-        listed = key;
-        radios = options.map((o) => {
-          const b = make("button", { type: "button" });
-          b.setAttribute("role", "radio");
-          b.setAttribute("aria-checked", "false");
-          b.dataset.value = o.value;
-          if (type === "seg") b.textContent = o.label;
-          else b.append(art(row.control.art, o.value), make("span", { className: "choice-name", textContent: o.label }), ...(o.hint ? [make("span", { className: "choice-hint", textContent: o.hint })] : []));
-          b.addEventListener("click", () => b.getAttribute("aria-checked") === "true" || pick(o.value));
-          return b;
-        });
-        group.replaceChildren(...radios);
-      };
-      group.addEventListener("keydown", (ev) => {
-        const at = radios.indexOf(document.activeElement);
-        const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[ev.key];
-        const to = step ? (at + step + radios.length) % radios.length : { Home: 0, End: radios.length - 1 }[ev.key];
-        if (to === undefined || at < 0) return;
-        ev.preventDefault();
-        radios[to].focus();
-        radios[to].click();
-      });
+      // The palette's two schemes: a switch between them keeps the hue.
+      const { options: dark, lights } = row.control;
+      let worn = null;
+      const schemes = lights ? make("div", { className: "seg palette-schemes" }) : null;
+      const scheme = schemes && radioGroup(schemes, (value) => run(twin(worn, value === "light"), schemes), (b, o) => (b.textContent = o.label));
+      if (schemes) {
+        schemes.setAttribute("aria-label", `${row.label}: dark or light`);
+        scheme.list([{ value: "dark", label: "Dark" }, { value: "light", label: "Light" }]);
+        e.ctrl.append(schemes);
+      }
       // A choice still waiting to be saved (the cast's) is saved as the group lets go of the focus.
       group.addEventListener("focusout", (ev) => group.contains(ev.relatedTarget) || (row.bind && bindings[row.bind]?.flush?.()));
-      if (row.control.options) list(row.control.options);
-      stop();
+      if (dark) list(dark);
       e.ctrl.append(group);
-      const dial = row.control.dial ? hueDial(e, (value) => run(value, group)) : null;
+      const dial = row.control.dial ? hueDial(e, (value) => run(twin(value, Boolean(paletteOf(worn).light)), group)) : null;
       return {
         pick,
         show(view) {
-          if (view.options && !row.control.options) list(view.options);
+          if (view.options && !dark) list(view.options);
           if (!("value" in view)) return;
           const now = String(view.shows ?? view.value);
-          for (const b of radios) b.setAttribute("aria-checked", String(b.dataset.value === now));
-          stop();
+          if (scheme) {
+            const light = Boolean(paletteOf(now).light);
+            worn = now;
+            list(light ? lights : dark);
+            scheme.check(light ? "light" : "dark");
+          }
+          check(now);
           dial?.(now);
         },
       };
@@ -880,23 +864,67 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     };
   }
 
+  /**
+   * Make `group` a radio group (WAI-ARIA APG): one tab stop, arrows move and
+   * choose. `draw(button, option)` fills each radio, `choose(value)` is a pick.
+   */
+  function radioGroup(group, choose, draw) {
+    group.setAttribute("role", "radiogroup");
+    let radios = [];
+    let listed = "";
+    const check = (value) => {
+      for (const b of radios) b.setAttribute("aria-checked", String(b.dataset.value === value));
+      const on = radios.find((b) => b.getAttribute("aria-checked") === "true") ?? radios[0];
+      for (const b of radios) b.tabIndex = b === on ? 0 : -1;
+    };
+    group.addEventListener("keydown", (ev) => {
+      const at = radios.indexOf(document.activeElement);
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[ev.key];
+      const to = step ? (at + step + radios.length) % radios.length : { Home: 0, End: radios.length - 1 }[ev.key];
+      if (to === undefined || at < 0) return;
+      ev.preventDefault();
+      radios[to].focus();
+      radios[to].click();
+    });
+    return {
+      check,
+      list(options) {
+        const key = JSON.stringify(options);
+        if (key === listed) return;
+        listed = key;
+        const held = group.contains(document.activeElement);
+        radios = options.map((o) => {
+          const b = make("button", { type: "button" });
+          b.setAttribute("role", "radio");
+          b.dataset.value = o.value;
+          draw(b, o);
+          b.addEventListener("click", () => b.getAttribute("aria-checked") === "true" || choose(o.value));
+          return b;
+        });
+        group.replaceChildren(...radios);
+        check(null);
+        if (held) radios[0]?.focus();
+      },
+    };
+  }
+
   /** The palette's hue dial, for one of your own; returns the function that shows palette `id` on it. */
   function hueDial(e, pick) {
     const input = make("input", { type: "range", min: "0", max: "359", step: "1", className: "hue-dial" });
     input.setAttribute("aria-label", "Your own hue");
     input.setAttribute("aria-describedby", `hue-says-${e.row.id}`);
-    input.style.setProperty("--track-hues", dialTrack());
     const says = make("span", { className: "hue-says", id: `hue-says-${e.row.id}` });
     e.ctrl.append(make("div", { className: "hue-row" }, make("span", { className: "hue-label", textContent: "Your own" }), input), says);
     input.addEventListener("input", () => pick(`hue:${input.value}`));
     return (id) => {
-      const { hue } = paletteOf(id);
+      const { hue, light } = paletteOf(id);
       const own = hueOf(id) !== null;
+      input.style.setProperty("--track-hues", dialTrack(light));
       if (hue !== undefined) input.value = String(hue);
       input.classList.toggle("own", own);
       input.setAttribute("aria-valuetext", hue === undefined ? "No hue of your own" : `${hue} degrees, ${likeName(hue)}`);
       const tokens = tokensOf(id);
-      const least = tokens["--text"] ? `The faintest words keep ${leastContrast(tokens).toFixed(1)}:1 contrast; 4.5:1 is the bar.` : "";
+      const least = tokens["--text"] ? `The faintest words keep ${leastContrast(tokens, light).toFixed(1)}:1 contrast; 4.5:1 is the bar.` : "";
       says.textContent = own && nearCall(hue) ? `This hue is close to the amber and red that call you, so accents stay gold. ${least}` : least;
     };
   }

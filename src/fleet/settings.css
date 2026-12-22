@@ -98,6 +98,7 @@
 .settings-row-note:empty { display: none; }
 .settings-row-control { display: flex; align-items: center; justify-content: flex-end; gap: 10px; max-width: 100%; min-width: 0; }
 .type-cards .settings-row-control { flex: 1 1 100%; flex-wrap: wrap; }
+.palette-schemes { margin-right: auto; }
 #row-palette .choice-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 /* Changed from the default: a dot, and the way back. */
 .row-changed { width: 6px; height: 6px; border-radius: 50%; background: var(--text-dim); }
@@ -224,8 +225,8 @@
 .st-who { display: grid; gap: 5px; }
 .st-line { height: 5px; width: 78%; border-radius: 3px; background: var(--button-line); }
 .st-tag { color: var(--text-dim); }
-.st-card[data-status="needs"] .st-tag { color: var(--tone-needs); }
-.st-card[data-status="done"] .st-tag { color: var(--tone-done); }
+.st-card[data-status="needs"] .st-tag { color: var(--text-needs); }
+.st-card[data-status="done"] .st-tag { color: var(--text-done); }
 .set-stage[data-density="compact"] .st-heroes { height: 128px; }
 .set-stage[data-density="compact"] .st-card { padding: 4px 9px; }
 .set-stage[data-density="compact"] .st-face { width: 24px; height: 24px; }
@@ -238,7 +239,7 @@
   background: var(--card-quiet); border: 0 solid var(--tone-needs);
   transition: transform 420ms var(--ease);
 }
-.st-needs-head { color: var(--tone-needs); white-space: nowrap; }
+.st-needs-head { color: var(--text-needs); white-space: nowrap; }
 .st-ask { height: 24px; border-radius: 6px; background: var(--button-line); }
 .st-ask.short { width: 70%; }
 .set-stage[data-layout="B"] .st-needs { width: 100%; transform: translateY(105%); }
@@ -259,6 +260,8 @@
 .st-streams path { vector-effect: non-scaling-stroke; }
 .st-hours { stroke: rgb(140 140 140 / 0.28); }
 .st-now { stroke: var(--band-gold); stroke-width: 2; }
+:root[data-scheme="light"] .st-streams { background: var(--card-bg); }
+:root[data-scheme="light"] .st-now { stroke: var(--gold-ink); }
 .st-river { stroke: var(--who); stroke-width: 6; stroke-linecap: round; }
 .flowing .st-river { animation: st-flow 1100ms var(--ease); }
 @keyframes st-flow { from { clip-path: inset(-10px 100% -10px 0); } to { clip-path: inset(-10px 0 -10px 0); } }

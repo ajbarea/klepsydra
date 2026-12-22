@@ -62,7 +62,7 @@ test("#247/#248: the exceptions stay loud: amber and error frames at 3:1, ink on
 const lightBlock = css.slice(css.indexOf(':root[data-scheme="light"] {'));
 const lightRoot = lightBlock.match(/--wall-bg: #eae7e4;/) && lightBlock.match(/:root\[data-scheme="light"\] \{\n([^}]*--wall-bg[^}]*)\}/)[1];
 const lt = (name) => lightRoot.match(new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`))[1].toLowerCase();
-const bandScope = lightBlock.match(/\.card header, :root\[data-scheme="light"\] #portrait \{([^}]*)\}/)[1];
+const bandScope = lightBlock.match(/\.card header, :root\[data-scheme="light"\]:not\(\[data-band="light"\]\) #portrait \{([^}]*)\}/)[1];
 
 test("light: the model's surfaces are the stylesheet's", () => {
   assert.deepEqual(LIGHT_SURFACES, ["--card-bg", "--card-quiet", "--wall-bg", "--button-bg", "--button-hover"].map(lt));
@@ -70,7 +70,7 @@ test("light: the model's surfaces are the stylesheet's", () => {
 
 test("light: text holds 4.5:1 and the status frames 3:1 on every surface", () => {
   for (const bg of LIGHT_SURFACES) {
-    for (const t of ["--text", "--text-dim", "--text-quiet", "--text-faint", "--pill-age", "--text-error"]) check("light", `${t} on ${bg}`, lt(t), bg, 4.5);
+    for (const t of ["--text", "--text-dim", "--text-quiet", "--text-faint", "--pill-age", "--text-error", "--text-needs", "--text-done"]) check("light", `${t} on ${bg}`, lt(t), bg, 4.5);
     for (const t of ["--tone-needs", "--tone-done", "--tone-working"]) check("light", `${t} on ${bg}`, lt(t), bg, 3);
   }
   check("light", "ink on the amber pill", token("--needs-ink"), lt("--tone-needs"), 4.5);

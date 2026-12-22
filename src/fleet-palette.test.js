@@ -4,13 +4,22 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { contrast, oklab } from "./fleet/contrast.js";
-import { bandGrounds, card } from "./fleet/model.js";
-import { CALLS, DEFAULT_PALETTE, PALETTES, faint, hueOf, leastContrast, nearCall, paletteFor, paletteId, subscribePalette, swatch, tokensOf, wear } from "./fleet/palette.js";
+import { accentLight, bandGrounds, card } from "./fleet/model.js";
+import { CALLS, DARK, DEFAULT_PALETTE, LIGHTS, PALETTES, deepened, faint, hueOf, leastContrast, nearCall, paletteFor, paletteId, paletteOf, subscribePalette, swatch, tokensOf, twin, wear } from "./fleet/palette.js";
 
 const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
 const css = read("src/fleet/wall.css");
 const token = (name) => css.match(new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`))[1].toLowerCase();
 const EVERY = [...PALETTES.map((p) => p.id), ...Array.from({ length: 360 }, (_, h) => `hue:${h}`)].filter((id) => Object.keys(tokensOf(id)).length);
+/** Every light look, and what a light page's own block in `sheet` sets. */
+const LIGHT_EVERY = [...LIGHTS.filter((p) => p.hue !== undefined).map((p) => p.id), ...Array.from({ length: 360 }, (_, h) => `hue:${h}:light`)];
+const blockOf = (sheet, selector) => {
+  const at = sheet.indexOf(`${selector} {\n`);
+  assert.ok(at >= 0, selector);
+  return Object.fromEntries([...sheet.slice(at, sheet.indexOf("}", at)).matchAll(/(--[\w-]+): ([^;]+);/g)].map((m) => [m[1], m[2]]));
+};
+const LIGHT_CSS = blockOf(css, ':root[data-scheme="light"]');
+const cast = () => ["kourai", "professions", "dicebear"].flatMap((id) => Object.values(JSON.parse(read(`src/fleet/themes/${id}.json`)).characters));
 const lch = (hex) => {
   const [L, a, b] = oklab(hex);
   return { L, C: Math.hypot(a, b), h: ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360 };
@@ -27,6 +36,76 @@ const page = () => {
 test("every named palette and every hue on the dial keeps its words and status colours readable", () => {
   assert.equal(EVERY.length, 366);
   for (const id of EVERY) assert.deepEqual(faint(tokensOf(id)), [], id);
+});
+
+test("so does every light twin, and Paper, with the status colours a light page wears", () => {
+  assert.equal(LIGHT_EVERY.length, 366);
+  for (const id of LIGHT_EVERY) assert.deepEqual(faint(tokensOf(id), { light: true }), [], id);
+  assert.deepEqual(faint({ ...LIGHT_CSS, "--grip-dot": "#74716e" }, { light: true }), [], "Paper");
+  // The colours the check measures are the stylesheet's.
+  const mine = [...read("src/fleet/palette.js").match(/const LIGHT_STATUS = (.+);/)[1].matchAll(/\["(--[\w-]+)", "(#[0-9a-f]{6})"/g)];
+  assert.equal(mine.length, 7);
+  for (const [, name, colour] of mine) assert.equal(LIGHT_CSS[name] ?? read("src/fleet/badge.css").match(/--badge-error: (#[0-9a-f]{6});/)[1], colour, name);
+  const t = tokensOf("ocean:light");
+  for (const name of ["--text-faint", "--heading", "--gold-ink", "--tone-quiet", "--grip-dot"]) assert.ok(faint({ ...t, [name]: t["--card-line"] }, { light: true }).some((f) => f.what === name), `a faint ${name} is caught`);
+});
+
+test("on every light look Streams' words hold 4.5:1 and its marks 3:1, on the page and on a label's plate", () => {
+  const dark = blockOf(read("src/fleet/clock.css"), "#water-clock");
+  const light = blockOf(read("src/fleet/clock.css"), ':root[data-scheme="light"] #water-clock');
+  for (const id of ["paper", ...LIGHT_EVERY]) {
+    const page = { ...LIGHT_CSS, ...tokensOf(id) };
+    const of = (name) => {
+      const v = light[name] ?? page[name];
+      return v.startsWith("var(") ? page[v.slice(4, -1)] : v;
+    };
+    for (const on of ["--wall-bg", "--plinth-bg"]) {
+      for (const word of ["--ivory", "--mark", "--ask", "--tone-needs", "--done-text", "--band-gold", "--text", "--text-dim", "--text-quiet", "--text-faint"]) {
+        const is = contrast(of(word), of(on));
+        assert.ok(is >= 4.5, `${id}: ${word} on ${on} is ${is.toFixed(2)}`);
+      }
+      for (const mark of ["--stone", "--red", "--stone-joint"]) {
+        const is = contrast(of(mark), of(on));
+        assert.ok(is >= 3, `${id}: ${mark} on ${on} is ${is.toFixed(2)}`);
+      }
+    }
+    assert.ok(contrast(of("--on-gold"), of("--band-gold")) >= 4.5, `${id}: the now label`);
+    assert.ok(contrast(of("--on-ivory"), of("--ivory")) >= 4.5, `${id}: the hour under the pointer`);
+  }
+  // Each colour a light page changes has its dark one, so no dark palette goes without. A swatch of the legend keeps its own in the page.
+  for (const name of Object.keys(light)) assert.ok(name in dark || name.startsWith("--lg-") || css.includes(`  ${name}: `), `${name} has a dark value`);
+});
+
+test("on every light look a character's edge holds 3:1 and its epithet 4.5:1, its hue kept", () => {
+  for (const id of ["paper", ...LIGHT_EVERY]) {
+    const page = { ...LIGHT_CSS, ...tokensOf(id) };
+    for (const { accent, name } of cast()) {
+      const { accentInkLight } = card({ session_id: "s", status: "working", face: name }, { characters: { [name]: { name, accent } } }, 0);
+      for (const on of ["--wall-bg", "--card-bg", "--card-quiet"]) assert.ok(contrast(accentLight(accent), page[on]) >= 3, `${name} on ${id} ${on}`);
+      if (accentInkLight) assert.ok(contrast(accentInkLight, page["--card-bg"]) >= 4.5, `${name}'s epithet on ${id}`);
+    }
+  }
+  for (const { accent, name } of cast()) {
+    const [was, now] = [lch(accent), lch(accentLight(accent))];
+    if (was.C > 0.03) assert.ok(Math.abs(((was.h - now.h + 540) % 360) - 180) < 4, `${name}: hue ${was.h.toFixed(0)} is now ${now.h.toFixed(0)}`);
+  }
+  assert.equal(deepened("#000000", ["#ffffff"], 3), "#000000", "what holds already is left alone");
+});
+
+test("no small word wears a status mark's colour: a light page's marks hold only 3:1", () => {
+  const big = [/\.tally \.t-(needs|done) b/, /#water-clock/]; // the header's large numbers; Streams sets its own word colours
+  for (const f of ["wall", "rooms", "settings", "clock"]) for (const [, rule] of read(`src/fleet/${f}.css`).matchAll(/([^{}]+\{[^{}]*[\s;{]color: var\(--tone-(?:needs|done)\)[^{}]*\})/g)) assert.ok(big.some((ok) => ok.test(rule)), `${f}.css: ${rule.trim()}`);
+});
+
+test("every palette has a twin of the same hue in the other scheme", () => {
+  assert.equal(DARK.length, LIGHTS.length);
+  DARK.forEach((p, i) => {
+    assert.deepEqual([twin(p.id, true), twin(LIGHTS[i].id, false)], [LIGHTS[i].id, p.id]);
+    assert.deepEqual([twin(p.id, false), twin(LIGHTS[i].id, true)], [p.id, LIGHTS[i].id], "asked for the scheme it is in, it stays");
+    assert.equal(paletteOf(LIGHTS[i].id).hue, p.hue);
+  });
+  assert.deepEqual([twin("hue:210", true), twin("hue:210:light", false), hueOf("hue:210:light")], ["hue:210:light", "hue:210", 210]);
+  assert.deepEqual(["gray:light", "paper:light", "ocean:light:light", "hue:360:light"].map(paletteId), Array(4).fill("gray"));
 });
 
 test("the contrast check catches a faint word, a faint status colour and a faint accent", () => {
@@ -147,7 +226,7 @@ test("a choice outranks the character set's palette, which outranks the default"
   assert.equal(paletteFor("nonsense", null), "gray");
 });
 
-test("wearing a palette takes the last one off, and Paper is light everywhere but on a phone", () => {
+test("wearing a palette takes the last one off, and a light one says so", () => {
   const root = page();
   assert.equal(wear(root, "ocean"), "ocean");
   assert.equal(root.props.get("--wall-bg"), tokensOf("ocean")["--wall-bg"]);
@@ -159,8 +238,10 @@ test("wearing a palette takes the last one off, and Paper is light everywhere bu
   assert.deepEqual([root.props.size, root.dataset.scheme, root.dataset.palette], [0, "light", "paper"]);
   wear(root, "gray");
   assert.deepEqual([root.props.size, "scheme" in root.dataset], [0, false], "the stylesheets' own set");
-  assert.equal(wear(root, "paper", { served: true }), "gray");
-  assert.ok(!("scheme" in root.dataset), "the phone stays dark");
+  assert.equal(wear(root, "ocean:light"), "ocean:light");
+  assert.deepEqual([root.dataset.scheme, root.props.get("--wall-bg")], ["light", tokensOf("ocean:light")["--wall-bg"]]);
+  wear(root, "gray");
+  assert.deepEqual([root.props.size, "scheme" in root.dataset], [0, false], "and off again");
   // The browser's own bar takes the wall's colour, a phone's too.
   assert.match(read("src/wall.html"), /<meta name="theme-color"/);
   const bar = {};

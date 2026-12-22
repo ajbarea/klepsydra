@@ -223,8 +223,8 @@ export function swatch(id) {
   return { ground: t["--wall-bg"] ?? "#12100e", card: t["--button-hover"] ?? "#312f2d", word: t["--text"] ?? "#edeae7", accent: t["--band-gold"] ?? "#c9a24a" };
 }
 
-/** The dial's track: every hue it offers, in the accent's own strength. */
-export const dialTrack = () => `linear-gradient(to right, ${Array.from({ length: 13 }, (_, i) => hex(...ACCENT, (i * 30) % 360)).join(", ")})`;
+/** The dial's track: every hue it offers, in the accent's own strength in that scheme. */
+export const dialTrack = (light = false) => `linear-gradient(to right, ${Array.from({ length: 13 }, (_, i) => hex(...(light ? [0.62, 0.115] : ACCENT), (i * 30) % 360)).join(", ")})`;
 
 /** The least contrast any word has on any ground of `tokens`: what the picker shows. */
 export const leastContrast = (tokens, light = false) => Math.min(...(light ? LIGHT_GROUNDS : GROUNDS).flatMap((on) => WORDS.map((w) => contrast(tokens[w], tokens[on]))));
