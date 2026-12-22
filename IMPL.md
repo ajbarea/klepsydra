@@ -19,38 +19,43 @@
 - Next: CI green, merge, `fleet install`, app build, live check of the card and the footer.
 
 ## Branch feat/settings-384 (#384, #616; replaces #493): one Settings page
-- Plan and AJ's decisions: the 12-22 comment on #384. Slices, a PR each: a1 the page, every setting in it, the
-  short tray; a2 tray Troubleshooting: Reload, GPU rendering, Reset app settings; b palette studio (#616), a mini
-  Streams in the preview; c What's new switch, once #950 exists.
-- a1: `settings/registry.js` (rows as data, `fallback` = the app's default), `fleet/settings.js` (the page, built on
-  first open), `fleet/stage.js` (the live preview), `meter.js` + `src-tauri/src/meter.rs` (hidden meter reads
-  nothing), `tray.rs` (menu as data). Wall state is bound (`bindings` in wall.js), the rest goes through commands.
-- a1 merged 12-22 as PR #959 (9198ef36); #493 closed. Installed with the one build after #961 (Athena, 12-22).
-- a2 on feat/settings-384-tools: `src-tauri/fleet/src/start.rs` (all a start decides before any window: finish a
-  reset, wait for the old browser, GPU arguments, browser folder; tested whole under WSL), `src-tauri/src/early.rs`
-  (hands it the facts, does what it settles, restarts), `tray.rs` (`Action`, the reset only through `answered(yes)`).
-- a2 review: r1 (3 Should-fix), r2 (2), /code-review medium (3), r3 (a test that started a process; wiring untested for
-  the third round, hence start.rs), r4 (a Windows-only import, red on CI's Ubuntu leg; backup and save guards untested):
-  fixed; 48 mutants killed; r5 clean (2 Minor, fixed). Next: the live check after 11:30 on 12-22 (`tray.ps1`: GPU off and on, the reset, on
-  its own folders; one build approved; ask Heph first if the installed app is still down), PR, merge.
-- The app crate builds under WSL since webkit2gtk 2.52 is installed: run CI's
-  `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --bin klepsydra` in src-tauri, through `fleet heavy`.
-- Deferred, Minor, as on main: a card's Undo hides under Settings during an End countdown.
-- b (#616) on feat/palette-616, stacked on a2: `fleet/palette.js` (one hue + tint over the stylesheet's own lightness
-  ladder), `src-tauri/fleet/src/palette.rs` (the ids), `src-tauri/src/palette.rs` (`palette_subscribe`, `set_palette`),
-  the picker in settings.js. Light is Paper only. `clock.js` `INKS`/`repaint()` give the Streams
-  canvas the palette's tokens.
-- b review: r1 (3 Should-fix: Streams kept its own gold, the preview's rivers vanished under a turning dial, three
-  untested behaviours): fixed, a browser case each (`palette_studio palette_streams palette_everywhere`). r2 (1 Should-fix: no
-  test held the gauge's palette or the app's wiring; an epithet at 4.49:1 on 22 hues): fixed (`gauge_palette`, two unit
-  tests); r3 (1 Should-fix: `set_palette`'s argument name was in no test): fixed, with 3 Minor. r4 (1 Should-fix, the
-  same gap in `palette_subscribe`): fixed for every command by `src/commands.test.js`; r5 clean, its Minor fixed. Next:
-  one Windows build from this branch for both slices once Athena says the installed app runs: tray.ps1
-  first, then palette.ps1; PR (refs #616). The phone is not checked in that copy (#965); steps for after install in the PR. Deferred, Minor: with Paper a window may show dark until the app names
-  the palette; look for it in the live check. For the PR: all 360 hues pass 4.5:1 by construction, so nothing can be refused at run time;
-  Forest's accent (hue 155) is near done's green (165), left as it is.
-- Verify: `node --test src/*.test.js`, `cargo test -p klepsydra-fleet --lib`,
-  `fleet heavy uv run --no-project --with playwright python -I scripts/test_wall_browser.py [case...]`.
+**Slices** (AJ's decisions: the 12-22 comments on #384), a PR each:
+- ✅ a1, the page with every setting in it and the short tray: PR #959, merged (9198ef36).
+- 🔄 a2, tray Troubleshooting (Reload, GPU rendering, Reset app settings): draft PR #964, head 2b0043b7, on
+  feat/settings-384-tools. Review clean at r5, CI green. Leave its head as it is: its live check is tied to it.
+- 🔄 b, the palette studio (#616): draft PR #966, on feat/palette-616, stacked on a2. Review clean at r5.
+- 📋 c, the What's new switch: once #950 exists.
+
+**Next**, in order. The private steps, terms and scripts are in `~/.local/state/fleet-orchestrator/settings-384-kit/RESUME.md`:
+1. Wait for the orchestrator's word that the installed app is running. Nothing is built or opened on Windows before it.
+2. One Windows build of 8bb6949d (approved, covers a2 and b) from the worktree `settings-616-run`, pinned there; commits
+   after it on this branch are notes only.
+3. Live, on demo data in own folders: the tray (GPU off and on, the reset, which also takes a chosen palette off), then
+   the palette. A tray failure stops both; a palette failure does not hold #964.
+4. Merge #964; rebase this branch with `git rebase --onto origin/main 2b0043b7`, prove the code unchanged, merge #966.
+   Shots and a clip go in #966. The phone wall is checked on the installed app afterwards, by the steps in #966 (#965).
+5. Remove the slices' worktrees, the build stage and the live-check folder; `fleet done`.
+
+**Code**
+- a1: `settings/registry.js` (rows as data, `fallback` = the app's default), `fleet/settings.js` (the page),
+  `fleet/stage.js` (the live preview), `meter.js` + `src-tauri/src/meter.rs`, `tray.rs` (menu as data).
+- a2: `src-tauri/fleet/src/start.rs` (all a start decides before any window: finish a reset, wait for the old browser,
+  GPU arguments, browser folder; tested whole under WSL), `src-tauri/src/early.rs` (hands it the facts, restarts).
+- b: `fleet/palette.js` (one hue + tint over the stylesheet's lightness ladder; Paper is the only light one),
+  `src-tauri/fleet/src/palette.rs` (the ids), `src-tauri/src/palette.rs` (`palette_subscribe`, `set_palette`), `clock.js`
+  `INKS`/`repaint()` (Streams' canvas), `src/commands.test.js` (every app command against the pages' calls).
+
+**Decided or deferred**
+- No hue can fall under 4.5:1, so nothing is refused at run time. Forest's accent (hue 155) near done's green (165) stays.
+- With Paper a window may show dark until the app names the palette: look for it in the live check.
+- A card's Undo hides under Settings during an End countdown, as before.
+
+**Verify**
+- `node --test src/*.test.js` (766), `cargo test -p klepsydra-fleet --lib`; browser: `fleet heavy uv run --no-project --with
+  playwright python -I scripts/test_wall_browser.py palette_studio palette_streams palette_everywhere gauge_palette` (31).
+- The app crate builds under WSL since webkit2gtk 2.52 is installed: `cargo clippy --workspace --all-targets -- -D
+  warnings` and `cargo test --bin klepsydra` in src-tauri, through `fleet heavy`. AGENTS.md still says it cannot.
+- Two branches in one Windows stage reuse stale crates: touch the sources before a build (the kit's script does).
 
 ## Landed 12-22: #884, #882 one face allocator, one `face` field (PR #942, a56435f2)
 - Design: docs/faces.md. The fleet hook's `allocate_face` gives each session one face at its start, in
