@@ -1,16 +1,14 @@
 # IMPL: klepsydra main
 
-## Branch test/slide-waits: the browser suites wait for a slide to end
-- With motion on, a snapshot that reorders the cards (or a palette pick) changes the page inside a view transition, so a fixed
-  350 ms can look too early. `drawn(page)` in `scripts/test_wall_browser.py` waits until `document.activeViewTransition` is null.
-- Used by `send()` and `feed()`, so by nearly every snapshot; the raw sends that waited for a drawing go through `send()`; the
-  palette's fade cases and the rooms suite's asked-for card wait for it too.
-- Left alone, other kinds: save timers, layout settling, the Ledger's 5 s rule. The rooms suite's other pages run without motion.
-- Review (fresh Opus, on 30b13877): clean, 1 Minor in a comment, fixed.
-- Whole suites: rooms 458 of 458; wall 949 of 966, the rest fail on main too (#935, `idle_loop` light, `settings_over_today`) but for two
-  timeouts that passed when run again.
-**Next**: CI green, merge by the orchestrator.
-**Verify**: `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py orchestrator_handover`.
+## Branch fix/menu-focus-983 (#983): a dialog's late close event leaves an open menu its focus
+- Cause: the browser tells of a dialog's close a task later. The End question's handler then put the focus back on the card's menu
+  button, though the menu had been opened again by then; Down landed on Interrupt, one short of End session, and Enter sent it.
+- `overlayHasFocus()` (dom.js, over `OVERLAYS`): the End question, the portrait and a modal side panel hand the focus back only when
+  no menu, popover or dialog opened since has it. The question and the portrait also ignore a close told of after they opened again.
+- Check: `menu_keeps_its_focus` in `scripts/test_wall_browser.py` holds the close events back, so it needs no lucky timing; the menu is
+  opened by key, mouse and touch. Each part of the fix taken out fails its own cell.
+**Next**: review, pre-push, PR, merge by the orchestrator.
+**Verify**: `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py menu_keeps_its_focus`.
 
 ## Branch feat/orch-pin-951 (#951): the orchestrator's card first, a full row in split view
 - Holder = `roleHolder` (model.js): the newest started of the live sessions flagged `orchestrator`, as Today's

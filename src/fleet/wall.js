@@ -2,7 +2,7 @@
 // a way back to its terminal.
 import { PINNED_TRANSITION, RINGS, accountsDiffer, arrivalLine, arrivals, bothTones, branchPage, announcements, card, identity, needsFirst, roleHolder, shouldSlide, startedNeeding, transitionName, statuses, tally } from "./model.js";
 import { ORCHESTRATOR_FACES } from "./cast.js";
-import { NOTE_MS, OVERLAYS, announcer, createToast, press, say, setOff, setWaiting, syncChildren } from "./dom.js";
+import { NOTE_MS, OVERLAYS, announcer, createToast, overlayHasFocus, press, say, setOff, setWaiting, syncChildren } from "./dom.js";
 import { ARM_MS, confirmCopy, createEnder, endAllCopy, endingAnnouncement, endingText, withdrawnText } from "./end.js";
 import { askedNote, asking, isReady, readiness, wrapupAnnouncements, wrapupCopy, wrapupLines } from "./wrapup.js";
 import { demoDayUrl, inTauri, served, subscribe, subscribeTheme, todayLedger } from "./feed.js";
@@ -1279,9 +1279,10 @@ function refillPortrait() {
   fillPortrait(cardOf.get(openedFrom));
 }
 portrait.addEventListener("close", () => {
+  if (portrait.open) return; // told of late: opened again since
   const card = [...wall.children].find((el) => el.dataset.key === openedFrom);
   openedFrom = null;
-  [card?.querySelector(".look"), wall, emptyTitle].find(usable)?.focus();
+  if (!overlayHasFocus()) [card?.querySelector(".look"), wall, emptyTitle].find(usable)?.focus();
 });
 // A click on the backdrop lands on the dialog itself; its content fills the rest.
 portrait.addEventListener("click", (e) => {
@@ -1818,12 +1819,13 @@ dialog.addEventListener("click", (e) => {
   if (e.target === dialog && armed(e)) dialog.close("cancel");
 });
 dialog.addEventListener("close", () => {
+  if (dialog.open) return; // told of late: a question asked again since is not the one that closed
   clearTimeout(armTimer);
   const what = confirmFor;
   confirmFor = null;
   if (!what) return;
   if (dialog.returnValue !== "confirm") {
-    settleFocus(what.ids[0], what.opener);
+    if (!overlayHasFocus()) settleFocus(what.ids[0], what.opener);
     return;
   }
   if (what.kind === "end") for (const id of what.ids) beginEnd(id, what.bulk);

@@ -2497,7 +2497,7 @@ READS = ["get_launch_dir", "get_split_mode", "agy_models", "read_usage", "engine
 WORKING_CARD = ".card:has(.pill .label:text-is('working')):has(.menu:not([hidden]))"
 
 
-def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", launch_dir="/home/aj/ajsoftworks", theme=None, init=None, before=None, scale=1, scheme="light", path="src/wall.html"):
+def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", launch_dir="/home/aj/ajsoftworks", theme=None, init=None, before=None, scale=1, scheme="light", path="src/wall.html", touch=False):
     """The demo wall as the app would feed it, with invokes recorded; `keep`
     picks which demo sessions the snapshot carries, `theme` the saved theme."""
     import time
@@ -2509,7 +2509,7 @@ def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", l
         snapshot["sessions"] = [s for s in snapshot["sessions"] if keep(s)]
         snapshot["speaking"] = None
     page = wall.browser.new_page(
-        viewport={"width": width, "height": height}, reduced_motion=motion, device_scale_factor=scale, color_scheme=scheme
+        viewport={"width": width, "height": height}, reduced_motion=motion, device_scale_factor=scale, color_scheme=scheme, has_touch=touch
     )
     if scheme == "light":
         page.add_init_script("window.__savedPalette ??= 'paper';")
@@ -3261,6 +3261,91 @@ def deliberate_end_sends_once(wall):
     wall.check(not still and sent == [["end_session", {"id": key}]], "after 5 s exactly one end_session goes out, with the card's id", [still, sent])
     note = card.locator(".note").inner_text()
     wall.check(note == "ok", "its result shows in the card's note", note)
+    page.close()
+
+
+# A dialog's close event comes a task after it has shut, later on a busy machine: held here until __tellClosed().
+LATE_CLOSE = """window.__held = [];
+  addEventListener('close', (e) => { if (e.isTrusted) { e.stopImmediatePropagation(); __held.push(e.target); } }, true);
+  window.__tellClosed = () => { for (const d of __held.splice(0)) d.dispatchEvent(new Event('close')); };"""
+
+
+def menu_keeps_its_focus(wall):
+    """#983: a card's menu opened by key, mouse or touch right after a dialog shut: that dialog's late close event
+    leaves the focus in the menu, so Down and Enter open End session's question and never send Interrupt. With no menu
+    open the event still hands the focus back. A portrait or an End question opened again since is not the one that closed."""
+    page = open_app(wall, 1000, 900, init=LATE_CLOSE, touch=True, motion="reduce")
+    card = page.locator(WORKING_CARD).first
+    key = card.evaluate("c => c.dataset.key")
+    card.scroll_into_view_if_needed()
+    menu = menu_of(card)
+    asked = "document.getElementById('end-dialog').open"
+    focus = "[document.activeElement.dataset.act ?? document.activeElement.className, document.activeElement.closest('.card')?.dataset.key ?? null]"
+
+    def shuts():
+        """Escape shuts the dialog on top; its close event is held."""
+        page.keyboard.press("Escape")
+        page.wait_for_function("window.__held.length === 1")
+
+    def question():
+        open_menu(page, card)
+        page.get_by_role("menuitem", name="End session…").click()
+        page.wait_for_function(asked)
+
+    def portrait():
+        card.locator(".look").click()
+        page.wait_for_function("document.getElementById('portrait').open")
+
+    def ledger():
+        page.click("#ledger-open")
+        page.wait_for_function("document.querySelector('#ledger').matches(':modal')")
+
+    def by_key():
+        menu.focus()
+        page.keyboard.press("Enter")
+
+    for shut, opened in (("the End question", question), ("the portrait", portrait), ("the Ledger", ledger)):
+        for how, press in (("a key", by_key), ("the mouse", menu.click), ("touch", menu.tap)):
+            opened()
+            shuts()
+            press()
+            page.wait_for_selector("#session-menu:not([hidden])")
+            page.evaluate("window.__tellClosed()")
+            page.keyboard.press("ArrowDown")
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(50)
+            got = {"asked": page.evaluate(asked), "interrupts": len(calls(page, "interrupt_session"))}
+            wall.check(got == {"asked": True, "interrupts": 0}, f"after {shut}, a menu opened by {how}: Down and Enter ask to end the session", got)
+            if got["asked"]:
+                shuts()
+            page.evaluate("() => { window.__tellClosed(); window.__calls.length = 0; }")
+            page.keyboard.press("Escape")
+    # Nothing opened since: the focus goes back where it was.
+    for shut, opened, want in (("the End question", question, ["menu", key]), ("the portrait", portrait, ["look", key])):
+        opened()
+        shuts()
+        page.evaluate("window.__tellClosed()")
+        got = page.evaluate(focus)
+        wall.check(got == want, f"{shut} shut and nothing opened since: the focus goes back to the card", got)
+    # The portrait opened again before its first close is told of: it still knows whose it is.
+    portrait()
+    shuts()
+    portrait()
+    page.evaluate("window.__tellClosed()")
+    shuts()
+    page.evaluate("window.__tellClosed()")
+    got = page.evaluate(focus)
+    wall.check(got == ["look", key], "the portrait shut, opened again and shut: the focus goes back to its card", got)
+    # Asked again before the first close is told of: the question open now still works.
+    question()
+    shuts()
+    question()
+    page.evaluate("window.__tellClosed()")
+    confirm_end(page, card.evaluate("c => c.querySelector('.name').textContent.trim()"))
+    page.wait_for_function("window.__held.length === 1")
+    page.evaluate("window.__tellClosed()")
+    undo = card.locator(".undo").is_visible()
+    wall.check(undo, "a question asked again before the first one's close is told of still ends its session, with Undo", undo)
     page.close()
 
 
@@ -8556,6 +8641,7 @@ def main() -> int:
             deliberate_end_sends_once,
             double_click_never_confirms,
             end_sits_away,
+            menu_keeps_its_focus,
             menu_off_until_the_call_answers,
             undo_sends_nothing,
             stray_enter_on_undo_undoes,
