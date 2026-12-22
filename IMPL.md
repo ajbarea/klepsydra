@@ -36,6 +36,10 @@
 - The app crate builds under WSL since webkit2gtk 2.52 is installed: run CI's
   `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --bin klepsydra` in src-tauri, through `fleet heavy`.
 - Deferred, Minor, as on main: a card's Undo hides under Settings during an End countdown.
+- b (#616) on feat/palette-616, stacked on a2: `fleet/palette.js` (one hue + tint over the stylesheet's own lightness
+  ladder), `src-tauri/fleet/src/palette.rs` (the ids), `src-tauri/src/palette.rs` (`palette_subscribe`, `set_palette`),
+  the picker in settings.js. Light is Paper only. Next: browser cases `palette_studio palette_everywhere`, phone and
+  rooms suites, Windows check, live check, review, PR (refs #616).
 - Verify: `node --test src/*.test.js`, `cargo test -p klepsydra-fleet --lib`,
   `fleet heavy uv run --no-project --with playwright python -I scripts/test_wall_browser.py [case...]`.
 

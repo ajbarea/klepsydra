@@ -530,6 +530,17 @@ Press `/` to search by name, description or choice; Escape clears the search, th
 returns to the wall where you left it. The page is not on the phone wall, which
 only reads.
 
+**Palette** tints the whole app: seven dark palettes (**Warm gray** to start, and
+the **Warm brown** the wall wore before), **Paper**, the one light one, and **Your
+own**, a dial of every hue. One hue makes every surface, word and accent, each at a
+fixed lightness, so contrast stays the same all the way round, and the row says how
+much the faintest words keep. The colours that mean something (needs you, failed,
+done) never change, and a hue close to the amber or the red leaves the accents gold.
+Light no longer follows the system. The choice is kept in `prefs.json` (`"palette"`),
+the gauge and the phone wall wear it too (the phone stays dark: it shows Paper as
+Warm gray), and a character set may name a palette of its own, which your choice
+overrides.
+
 **Show the meter** hides this gauge entirely; so do the tray and **M** on the wall,
 which also bring it back. While it is hidden it reads no usage, and the tray icon
 goes back to the plain one.

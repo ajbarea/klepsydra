@@ -7725,6 +7725,99 @@ def settings_text_and_reset(wall):
     page.close()
 
 
+PALETTE_NOW = """() => {
+  const css = (el, p) => getComputedStyle(el)[p];
+  const v = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  return {
+    worn: document.documentElement.dataset.palette, scheme: css(document.documentElement, 'colorScheme'),
+    page: css(document.body, 'backgroundColor'), wall: v('--wall-bg'), gold: v('--band-gold'),
+    status: ['--badge-needs', '--badge-error', '--badge-done'].map(v),
+    now: css(document.querySelector('.st-now'), 'stroke'),
+    checked: document.querySelector('#row-palette [aria-checked=true]')?.dataset.value ?? null,
+    dial: document.querySelector('#row-palette .hue-dial').value,
+    says: document.querySelector('#row-palette .hue-says').textContent,
+    note: document.getElementById('note-palette').textContent,
+    reset: !document.querySelector('#row-palette .row-reset').hidden,
+    sent: window.__calls.filter(([c]) => c === 'set_palette').map(([, a]) => a.palette),
+  };
+}"""
+
+
+def palette_studio(wall):
+    """A palette (#616) recolours the page and the preview's Streams at once
+    and saves once; the dial turns by keyboard, saves where it rests and says
+    when a hue is too near the amber; the status colours never move; the app's
+    word is worn; a refused save says why; Reset goes back to the default."""
+    page = open_settings(wall, scheme="dark", init="window.__answers.set_palette = () => window.__refuse ? Promise.reject(window.__refuse) : null;")
+    save = 700  # wall.js PALETTE_SAVE_MS and the fade
+    first = page.evaluate(PALETTE_NOW)
+    wall.check([first["worn"], first["checked"], first["reset"], first["sent"]] == ["gray", "gray", False, []], "the default palette shows as chosen, unmarked", first)
+    page.click("#row-palette [data-value=ocean]")
+    page.wait_for_timeout(save)
+    sea = page.evaluate(PALETTE_NOW)
+    wall.check([sea["worn"], sea["checked"], sea["reset"], sea["sent"]] == ["ocean", "ocean", True, ["ocean"]], "Ocean is worn, checked, marked and saved once", sea)
+    wall.check(sea["wall"] != first["wall"] and sea["page"] != first["page"] and sea["now"] != first["now"], "the page and the preview's Streams change colour", [first["now"], sea["now"]])
+    wall.check(sea["status"] == first["status"], "the colours that call you do not", sea["status"])
+    page.focus("#row-palette .hue-dial")
+    start = int(sea["dial"])
+    for _ in range(5):
+        page.keyboard.press("ArrowRight")
+    held = page.evaluate(PALETTE_NOW)
+    page.wait_for_timeout(save)
+    turned = page.evaluate(PALETTE_NOW)
+    want = f"hue:{start + 5}"
+    wall.check(held["worn"] == want and held["sent"] == ["ocean"], "the dial recolours the page at each step, before it saves", held)
+    wall.check(turned["sent"] == ["ocean", want] and turned["checked"] is None, "and saves once, where it rests, no named palette checked", turned)
+    page.fill("#row-palette .hue-dial", "77")
+    page.wait_for_timeout(save)
+    near = page.evaluate(PALETTE_NOW)
+    wall.check("accents stay gold" in near["says"] and near["gold"] == first["gold"], "a hue by the amber keeps the gold accents and says so", near)
+    page.evaluate("window.__refuse = 'prefs.json is read-only'")
+    page.click("#row-palette [data-value=rose]")
+    page.wait_for_timeout(save)
+    no = page.evaluate(PALETTE_NOW)
+    wall.check(no["note"] == "Not saved: prefs.json is read-only", "a refused save says why", no["note"])
+    page.evaluate("window.__refuse = null")
+    page.click("#row-palette .row-reset")
+    page.wait_for_timeout(save)
+    back = page.evaluate(PALETTE_NOW)
+    wall.check([back["worn"], back["checked"], back["reset"], back["note"], back["sent"][-1]] == ["gray", "gray", False, "", None] and back["wall"] == first["wall"], "Reset saves none chosen and wears the default", back)
+    page.evaluate("window.__palette.onmessage('plum')")
+    page.wait_for_timeout(100)
+    told = page.evaluate(PALETTE_NOW)
+    wall.check([told["worn"], told["checked"], len(told["sent"])] == ["plum", "plum", len(back["sent"])], "the app's word is worn and shown, not saved again", told)
+    page.close()
+
+
+def palette_everywhere(wall):
+    """A saved palette dresses the wall from its first paint; Paper is the
+    one light scheme, whatever the system asks; the picker fits every width;
+    under reduced motion a pick changes at once, with no fade."""
+    for saved, scheme in (("forest", "dark"), ("paper", "light")):
+        page = open_app(wall, 1920, 1000, scheme="dark", init=f"window.__savedPalette = '{saved}';")
+        got = page.evaluate("[document.documentElement.dataset.palette, getComputedStyle(document.documentElement).colorScheme]")
+        wall.check(got == [saved, scheme], f"a saved {saved} dresses the wall, in a {scheme} scheme", got)
+        page.close()
+    for width in (1920, 954, 390):
+        page = open_settings(wall, width=width, scheme="dark")
+        got = page.evaluate("""() => {
+          const row = document.getElementById('row-palette').getBoundingClientRect();
+          const cards = [...document.querySelectorAll('#row-palette [role=radio]')].map((b) => b.getBoundingClientRect());
+          const dial = document.querySelector('#row-palette .hue-dial').getBoundingClientRect();
+          return { sideways: document.documentElement.scrollWidth > innerWidth, inside: [...cards, dial].every((r) => r.left >= row.left - 1 && r.right <= row.right + 1), cards: cards.length, under: dial.top >= Math.max(...cards.map((r) => r.bottom)) };
+        }""")
+        wall.check(got == {"sideways": False, "inside": True, "cards": 8, "under": True}, f"{width} px: eight palettes fit with the dial under them", got)
+        page.close()
+    for motion, fades in (("no-preference", 1), ("reduce", 0)):
+        page = open_settings(wall, scheme="dark", motion=motion)
+        page.evaluate("() => { window.__fades = 0; const real = document.startViewTransition.bind(document); document.startViewTransition = (f) => { window.__fades += 1; return real(f); }; }")
+        page.click("#row-palette [data-value=iris]")
+        page.wait_for_timeout(600)
+        got = page.evaluate("[window.__fades, document.documentElement.dataset.palette]")
+        wall.check(got == [fades, "iris"], f"{motion}: a pick {'fades' if fades else 'changes at once'}", got)
+        page.close()
+
+
 def settings_keys_and_place(wall):
     """Ctrl+, opens the page and Back returns to the same place on the wall;
     M hides the meter and brings it back, from the wall alone; no key of the
@@ -7973,6 +8066,8 @@ def main() -> int:
             settings_preview_motion,
             settings_keeps_needs_you,
             gauge_tray_after_hiding,
+            palette_studio,
+            palette_everywhere,
         )
         for case in cases:
             if not only or case.__name__ in only:
