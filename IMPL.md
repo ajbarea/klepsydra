@@ -24,6 +24,11 @@
 - 🔄 a2, tray Troubleshooting (Reload, GPU rendering, Reset app settings): draft PR #964, head 2b0043b7, on
   feat/settings-384-tools. Review clean at r5, CI green. Leave its head as it is: its live check is tied to it.
 - 🔄 b, the palette studio (#616): draft PR #966, on feat/palette-616, stacked on a2. Review clean at r5.
+- 🔄 the characters' switch (#824): feat/motion-switch-824, stacked on b. `stillness()` in `fleet/idle.js` is the one signal
+  (setting off, not known yet, or reduced motion); `get/set_character_motion` in `src-tauri/src/fleet.rs`. Not the phone wall.
+- 🔄 resets, search words, headings (#969, #970, #971): feat/settings-reset-969, stacked on that. `settings/reset.js`
+  (every row with a `fallback`), `bulkReset` in `fleet/settings.js`, `words` and ranks in `settings/registry.js`, `--heading`
+  in `fleet/palette.js`. One PR from this branch for both, after #964 and #966 merge: independent review, live check, shots.
 - 📋 c, the What's new switch: once #950 exists.
 
 **Next**, in order. The private steps, terms and scripts are in `~/.local/state/fleet-orchestrator/settings-384-kit/RESUME.md`:
