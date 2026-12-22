@@ -7773,25 +7773,33 @@ def palette_studio(wall):
     page.wait_for_function(f"!{RIVERS_RUN}")
     page.focus("#row-palette .hue-dial")
     start = int(sea["dial"])
-    ran = []
-    for _ in range(5):
-        page.keyboard.press("ArrowRight")
-        ran.append(page.evaluate(RIVERS_RUN))
-    held = page.evaluate(PALETTE_NOW)
-    wall.check(not any(ran), "the preview's rivers stay in sight while the dial turns", ran)
+    page.keyboard.press("ArrowRight")
     turned = saved(2)
-    want = f"hue:{start + 5}"
-    wall.check(held["worn"] == want and held["sent"] == ["ocean"], "the dial recolours the page at each step, before it saves", held)
-    wall.check(turned["sent"] == ["ocean", want] and turned["checked"] is None, "and saves once, where it rests, no named palette checked", turned)
+    want = f"hue:{start + 1}"
+    wall.check([turned["worn"], turned["sent"], turned["checked"]] == [want, ["ocean", want], None], "an arrow key turns the dial one degree, no named palette checked", turned)
+    # A drag from inside the page: each step puts the save off again before its time can come.
+    drag = page.evaluate("""async ([from, rivers]) => {
+      const dial = document.querySelector('#row-palette .hue-dial'), steps = [];
+      for (let hue = from; hue < from + 10; hue += 1) {
+        dial.value = String(hue);
+        dial.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise((next) => setTimeout(next)); // picks are taken one a turn
+        steps.push([document.documentElement.dataset.palette === `hue:${hue}`, eval(rivers), window.__calls.filter(([c]) => c === 'set_palette').length]);
+      }
+      return steps;
+    }""", [start + 2, RIVERS_RUN])
+    wall.check(all(s == [True, False, 2] for s in drag), "a drag recolours the page at each step, saves none of them and keeps the preview's rivers in sight", drag)
+    rested = saved(3)
+    wall.check(rested["sent"][2:] == [f"hue:{start + 11}"], "and is saved once, where it rests", rested["sent"])
     page.fill("#row-palette .hue-dial", "77")
-    near = saved(3)
+    near = saved(4)
     wall.check("accents stay gold" in near["says"] and near["gold"] == first["gold"], "a hue by the amber keeps the gold accents and says so", near)
     page.evaluate("window.__refuse = 'prefs.json is read-only'")
     page.click("#row-palette [data-value=rose]")
-    no = saved(4)
+    no = saved(5)
     wall.check(no["note"] == "Not saved: prefs.json is read-only", "a refused save says why", no["note"])
     page.fill("#row-palette .hue-dial", "200")
-    saved(5)
+    saved(6)
     page.focus("#row-palette .hue-dial")
     page.evaluate("window.__palette.onmessage('rose')")
     page.wait_for_timeout(100)
@@ -7799,7 +7807,7 @@ def palette_studio(wall):
     wall.check([kept["worn"], kept["dial"]] == ["rose", "8"], "and the dial goes back to the hue the app kept, focused or not", kept)
     page.evaluate("window.__refuse = null")
     page.click("#row-palette .row-reset")
-    back = saved(6)
+    back = saved(7)
     wall.check([back["worn"], back["checked"], back["reset"], back["note"], back["sent"][-1]] == ["gray", "gray", False, "", None] and back["wall"] == first["wall"], "Reset saves none chosen and wears the default", back)
     page.evaluate("window.__palette.onmessage('plum')")
     page.wait_for_timeout(100)
