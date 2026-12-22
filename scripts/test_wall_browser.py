@@ -7740,6 +7740,10 @@ def settings_reset_refused(wall):
     got = page.evaluate("[document.activeElement.textContent, document.querySelector('#row-voices_mode [aria-checked=true]').dataset.value]")
     wall.check(got == ["Undo", "heph"], "a refused Undo says so, stays to be asked again, and keeps the focus", [got, page.evaluate(says, "#sec-voices")])
     page.evaluate(refuse, False)
+    page.evaluate("dispatchEvent(new Event('focus'))")
+    page.wait_for_timeout(200)
+    wall.check(page.is_visible("#sec-voices .bulk-undo") and page.evaluate(says, "#sec-voices").endswith("1 setting was not brought back."), "a window left and come back to reads the rows afresh, and the Undo is still there", page.evaluate(says, "#sec-voices"))
+    page.focus("#sec-voices .bulk-undo")
     page.keyboard.press("Enter")
     page.wait_for_function("document.querySelector('#row-voices_mode [aria-checked=true]').dataset.value === 'everyone'")
 
@@ -7750,8 +7754,25 @@ def settings_reset_refused(wall):
     page.click("#sec-voices .bulk-reset")
     page.click("#sec-meter .bulk-reset")
     page.wait_for_selector("#sec-meter .bulk-undo:not([hidden])")
+    page.wait_for_timeout(500)  # past the slower save, which would offer its own Undo if the two ran side by side
     undos = page.evaluate("[...document.querySelectorAll('.bulk-undo')].filter((b) => b.checkVisibility()).map((b) => b.closest('section')?.id ?? 'foot')")
     wall.check(undos == ["sec-meter"], "two resets at once run in turn, and only the last offers Undo", undos)
+
+    # A save on its way holds Reset all's question back; the page left meanwhile, it never opens.
+    page.evaluate("() => { window.__answers.set_voices_mode = (a) => new Promise((ok) => setTimeout(() => ok({ tick: a.mode, says: '' }), 600)); }")
+    page.click("#row-voices_mode [data-value=everyone]")
+    page.click(".settings-foot .bulk-reset")
+    busy = page.get_attribute(".settings-foot", "aria-busy")
+    page.click("#settings-back")
+    page.wait_for_timeout(900)
+    wall.check(busy == "true" and not page.evaluate("document.querySelector('.reset-dialog').open"), "the question waits for a save, and never opens on a page that was left", busy)
+    page.close()
+
+    page = open_settings(wall, scheme="dark", init="window.__answers.get_voices_mode = { tick: null, says: 'on for 2 other sessions only' }; window.__answers.set_ping = (a) => a.on;")
+    page.click("#row-ping .tog")
+    page.click("#sec-voices .bulk-reset")
+    page.wait_for_selector("#sec-voices .bulk-undo:not([hidden])")
+    wall.check(page.evaluate(says, "#sec-voices").endswith("Back to the defaults, except Who speaks: its row says why."), "speakers set in keryx itself are left alone, and that is said", page.evaluate(says, "#sec-voices"))
     page.close()
 
     page = open_settings(wall, scheme="dark", init="window.__answers.get_launch_folder = '~';")
@@ -7805,14 +7826,14 @@ def settings_headings_and_search(wall):
         wall.check(len(set(colours.values())) == 3, f"{width}: their colour follows the palette", colours)
     page = open_settings(wall, scheme="dark")
     order = "[...document.querySelectorAll('.settings-section')].filter((s) => !s.hidden).map((s) => s.id.slice(4))"
-    for width, height in ((1920, 1000), (390, 844)):
+    for width, height in ((2560, 1400), (1920, 1000), (390, 844)):
         page.set_viewport_size({"width": width, "height": height})
         marked = {}
         for sec in ("meter", "sessions", "files", "system", "appearance"):
             page.click(f".nav-item[data-section={sec}]")
             marked[sec] = page.evaluate("[...document.querySelectorAll('.nav-item[aria-current]')].map((a) => a.dataset.section)")
         wall.check(all(got == [sec] for sec, got in marked.items()), f"{width}: a tab's click marks that tab, short sections too", marked)
-    page.set_viewport_size({"width": 1920, "height": 1000})
+    page.set_viewport_size({"width": 2560, "height": 1400})
     ends = []
     for y in ("0", "document.documentElement.scrollHeight"):
         page.evaluate(f"scrollTo(0, {y})")

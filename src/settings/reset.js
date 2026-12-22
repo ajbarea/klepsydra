@@ -28,48 +28,50 @@ export const due = (entries) => entries.filter((e) => resettable(e) || (e.pickin
 /** Resolves once every change of the entries' own has landed. A click on a reset first saves the field it left. */
 export const settled = (entries, ms = SETTLE_MS) => Promise.all(entries.map((e) => within(e.idle?.(), null, ms)));
 
-/** Give `e` a value. Resolves with whether it was saved, and false when it did not answer in time. */
-const put = (e, value, ms) => within(Promise.resolve(e.pick(value)).then(() => e.kept?.()), false, ms).then((kept) => kept !== false);
+/**
+ * Give `e` the value `want`. Resolves with its part: { e, want, before (what it
+ * held), left (what it holds now), says (its words now), saved }. One that did
+ * not answer in time is not saved, and has `late`: resolves once it answers
+ * after all, with `done` set if it was saved.
+ */
+async function put(e, want, ms) {
+  const before = e.shown.value;
+  const saving = Promise.resolve(e.pick(want)).then(async () => (await e.kept?.()) !== false);
+  const saved = await within(saving, null, ms);
+  const part = { e, want, before, left: e.shown.value, says: words(e), saved: saved === true };
+  if (saved === null) part.late = saving.then((ok) => (part.done = ok));
+  return part;
+}
 
 /**
- * Put `entries` back to their defaults. Resolves with two lists of parts, { e,
- * was, left, says }: what a row held, what it was left with, and its words then.
- * `undo` has the rows that moved, `refused` those whose default was not saved;
- * some of these show the default all the same, since the wall wears a choice
+ * Put `entries` back to their defaults. Resolves with two lists of parts:
+ * `undo` has the rows that moved, `refused` those whose default was not saved.
+ * Some of these show the default all the same, since the wall wears a choice
  * before it is saved.
  */
 export async function resetEntries(entries, ms = SETTLE_MS) {
   await settled(entries, ms);
-  const parts = await Promise.all(
-    due(entries).map(async (e) => {
-      const was = e.shown.value;
-      const saved = await put(e, e.row.fallback, ms);
-      return { e, was, saved };
-    }),
-  );
-  const all = parts.map(({ e, was, saved }) => ({ e, was, left: e.shown.value, says: words(e), failed: !saved || resettable(e) }));
-  return { undo: all.filter((p) => p.left !== p.was), refused: all.filter((p) => p.failed) };
+  const all = await Promise.all(due(entries).map((e) => put(e, e.row.fallback, ms)));
+  return { undo: all.filter((p) => p.left !== p.before), refused: all.filter((p) => !p.saved || resettable(p.e)) };
 }
 
 /** The parts that still stand: a row changed since is newer, and is left alone. */
 export const standing = (parts) => parts.filter(({ e, left }) => e.shown.value === left);
 
 /**
- * The parts that failed and are still to be told of: the row's words are the
- * same, and it holds what it was left with or, since the app sends back what it
- * kept, what it held before.
+ * The parts that failed and are still to be told of. A row that shows the value
+ * wanted was not saved while its words stay the same; one that does not is told
+ * of until it holds another value than the two it had, since the app may send
+ * back what it kept after its refusal, and a fresh read clears the words.
  */
-export const told = (parts) => parts.filter(({ e, was, left, says }) => [was, left].includes(e.shown.value) && words(e) === says);
+export const told = (parts) => parts.filter(({ e, want, before, left, says, done }) => !done && (e.shown.value === want ? words(e) === says : [before, left].includes(e.shown.value)));
 
-/** Bring back what a reset took. Resolves with the parts that were not brought back, to try again. */
-export async function undoReset(parts, ms = SETTLE_MS) {
-  const again = parts.filter((p) => standing([p]).length || told([p]).length);
-  const tried = await Promise.all(
-    again.map(async ({ e, was }) => {
-      const before = e.shown.value;
-      const saved = await put(e, was, ms);
-      return { e, was, left: e.shown.value, says: words(e), failed: !saved || (before !== was && e.shown.value === before) };
-    }),
-  );
-  return tried.filter((p) => p.failed);
+/** Whether every one of `parts` still says on its row what went wrong. */
+export const explained = (parts) => parts.every(({ e, says }) => says !== "" && words(e) === says);
+
+/** Bring back what a reset took: `undo` from a reset, `lost` from an earlier try. Resolves with what was not brought back. */
+export async function undoReset(undo, lost = [], ms = SETTLE_MS) {
+  const back = [...standing(undo).map((p) => [p.e, p.before]), ...told(lost).map((p) => [p.e, p.want])];
+  const all = await Promise.all(back.map(([e, was]) => put(e, was, ms)));
+  return all.filter((p) => !p.saved || (p.before !== p.want && p.left === p.before));
 }

@@ -5,7 +5,7 @@
 
 import { createLog } from "../log.js";
 import { filterRows, ROWS, SECTIONS } from "../settings/registry.js";
-import { due, resetEntries, resettable, settled, standing, told, undoReset } from "../settings/reset.js";
+import { due, explained, resetEntries, resettable, settled, standing, told, undoReset } from "../settings/reset.js";
 import { dialTrack, hueOf, leastContrast, likeName, nearCall, paletteOf, swatch, tokensOf } from "./palette.js";
 import { createStage } from "./stage.js";
 
@@ -180,17 +180,23 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     if (!a) return;
     e.preventDefault();
     sections.get(a.dataset.section)?.scrollIntoView({ block: "start" });
+    clicked = { id: a.dataset.section, y: scrollY };
     markReading();
   });
   // The tab marked is the section at one line across the page, just under where a
   // tab's scroll puts a section's top: the last whose top has passed it, or the
-  // first of all. Worked out whole each time, so there is always one and only one.
+  // first of all. At the page's end it is the last one, which a tall window never
+  // brings to the line; so a tab just clicked stays marked until the page moves.
+  // Worked out whole each time, so there is always one and only one.
   const READ_AT = 90;
+  let clicked = null; // { id, y }: the tab clicked last, and where that put the page
   function markReading() {
     if (container.hidden) return;
     const on = [...container.querySelectorAll(".settings-section")].filter((s) => !s.hidden);
     const at = (on[0] ? Number.parseFloat(getComputedStyle(on[0]).scrollMarginTop) || 0 : 0) + READ_AT;
-    const here = on.findLast((s) => s.getBoundingClientRect().top <= at) ?? on[0];
+    const end = scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
+    const pick = clicked && Math.abs(scrollY - clicked.y) < 2 ? on.find((s) => s.id === `sec-${clicked.id}`) : null;
+    const here = pick ?? (end ? on.at(-1) : (on.findLast((s) => s.getBoundingClientRect().top <= at) ?? on[0]));
     for (const [id, a] of nav) {
       if (here?.id === `sec-${id}`) a.setAttribute("aria-current", "true");
       else a.removeAttribute("aria-current");
@@ -319,6 +325,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     let refused = [];
     let lost = []; // what an Undo could not bring back: it can be asked again
     let running = false;
+    let waiting = false; // for a change on its way, before the question
     const paint = () => {
       if (running) return; // half done: painted once, whole
       // A search shows some rows of a section: a reset never reaches past what is on screen.
@@ -331,12 +338,12 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
       button.hidden = searching || !more;
       const failed = lost.length ? lost : refused;
       const one = failed.length === 1;
-      const why = !failed.every((p) => p.says) ? "" : one ? ": its row says why" : ": their rows say why";
-      const elsewhere = entries().find((e) => e.row.elsewhere && e.shown.value === null && e.shown.note && !e.refusal)?.row.elsewhere;
+      const why = !explained(failed) ? "" : one ? ": its row says why" : ": their rows say why";
+      const kept = entries().find((e) => e.row.elsewhere && e.shown.value === null && e.shown.note);
       const text = failed.length
         ? `${one ? "1 setting was" : `${failed.length} settings were`} not ${lost.length ? "brought back" : "reset"}${why}.`
         : undo.length && !more
-          ? ["Back to the defaults.", elsewhere].filter(Boolean).join(" ")
+          ? `Back to the defaults${kept ? `, except ${kept.label.textContent}: its row says why` : ""}.`
           : "";
       const shown = text && !searching ? [make("span", { className: "visually-hidden", textContent: `${name}: ` }), text] : [];
       if (says.textContent !== shown.map((n) => n.textContent ?? n).join("")) says.replaceChildren(...shown);
@@ -362,10 +369,15 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
       }
     };
     button.addEventListener("click", async () => {
-      if (running) return;
+      if (running || waiting) return;
       let chosen = entries();
       if (ask) {
+        waiting = true;
+        box.setAttribute("aria-busy", "true");
         await settled(chosen); // a folder just typed is asked about as typed
+        waiting = false;
+        box.removeAttribute("aria-busy");
+        if (container.hidden) return; // the page was left meanwhile
         chosen = due(chosen);
         if (chosen.length) chosen = await ask(chosen);
       }
@@ -374,14 +386,16 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
         // Undo takes back one reset, the last: the others' would bring back only part of it.
         for (const b of bulk) b.forget();
         ({ undo, refused } = await resetEntries(chosen));
+        for (const p of refused) p.late?.then(paint);
       }, () => back);
     });
     back.addEventListener("click", () =>
       run(async () => {
-        const taken = [...undo, ...lost];
+        const taken = [undo, lost];
         undo = [];
         refused = [];
-        lost = await undoReset(taken);
+        lost = await undoReset(...taken);
+        for (const p of lost) p.late?.then(paint);
       }, () => button),
     );
     return {
@@ -543,6 +557,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     /** The page opens: read every row. An Undo from the last visit is over. */
     refresh() {
       for (const b of bulk) b.forget();
+      clicked = null;
       markReading();
       return refresh();
     },
