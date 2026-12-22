@@ -7,7 +7,8 @@
   were about 60% of its time: `entry_skips` finds the killing case first (verdicts unchanged).
 - PR #948. Done: enforce_admins on (12-22); a probe mutant showed a red heavy check blocks the merge
   (run 50985779500, removed since); review r1 (/code-review 2, reader 4 Should-fix) fixed: rerun by
-  hand, a red full run stays red, rustup proxy marks, ci-gate-guard.sh reaches its own parts.
+  hand, a red full run stays red, rustup proxy marks, ci-gate-guard.sh reaches its own parts. The
+  gate then failed two hook checks on a busy PC: cost limits now count processor time (scripts/cpu-ms.sh).
 - Verify: `python3 -I fleet/test_ci_gate.py` (and `--mutate`), `make pre-push`.
 - Next: review r2 until clean, merge on green, `fleet brief --refresh`, numbers on techne#620, fleet done.
 

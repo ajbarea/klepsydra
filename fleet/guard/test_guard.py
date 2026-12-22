@@ -2270,9 +2270,9 @@ def needs_you_sweeps(g):
     every way to name dropping a fleet object behind a human step."""
     fails = []
     for line in ["-" * 22, "- " + "-*" * 11, "|---" * 10 + "|", "- 📋 " + "**" * 60 + "x?", "-" * 200, "> " + "#.)" * 70, "-" * 2000, "-" * 20000, "|---" * 5000, "- Sign the form " + "drop-a." * 3000]:
-        t0 = time.perf_counter()
+        t0 = time.process_time()  # not the clock: other suites may hold the processors
         g.choice_ask(line)
-        ms = (time.perf_counter() - t0) * 1000
+        ms = (time.process_time() - t0) * 1000
         if ms > max(100, len(line) / 50):
             return [f"needs-you check took {ms:.0f} ms on a {len(line)}-character line"]
     leads = ["- Reply to Ben; ", "- 📋 Pay the fee, then ", "- **Ben**: Send Ben the deck; "]

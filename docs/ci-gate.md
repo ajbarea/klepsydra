@@ -36,8 +36,8 @@ does, run its own suite (`make test-fleet FLEET_SHARD=close`), not the full tier
 | `fast = false` | nothing: named as left to CI | `run` |
 
 A check that takes a heavy slot, or whose suite runs over two minutes, is never in the fast tier
-as it is: on 12-20 and 12-21 the gate took a median of about two hours, most of it the fleet
-shards (46 min) and the guard's mutants (46 min), which CI runs in parallel at the same time.
+as it is: in 40 runs from 12-10 to 12-21 the gate took a median of about two hours, most of it the
+fleet shards (47 min) and the guard's mutants (45 min), which CI runs in parallel at the same time.
 `fleet/test_ci_gate.py` holds the first rule, keeps the suites the second one left out
 (`forks`, `headless`, `keepalive`) out, and holds that each check's CI job is a required check or one the
 required gate job waits on. The other half is GitHub's setting, which no test here can see:
@@ -49,6 +49,10 @@ gh api repos/ajbarea/klepsydra/branches/main/protection \
 
 It must name `Gauge logic + statusLine hook` and both Rust legs, with `admins_too` true. In CI the
 guard's suite is split into parallel parts (`scripts/ci-gate-guard.sh --plan`).
+
+The fast tier runs four suites at once, beside other sessions' work, so a test that limits what a
+piece of code costs counts processor time (`scripts/cpu-ms.sh`, Python's `time.process_time`),
+never the clock: a 60 ms limit by the clock failed a good tree at a load of 16 on six cores.
 
 ## Choices
 

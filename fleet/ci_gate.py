@@ -429,9 +429,10 @@ def run_check(top, check, base, tree, files, changed_file, logpath, use_cache=Tr
 def held_red(old, checks, results):
     """RESULTS with each check the full tier found red on this same tree (OLD, its last record)
     still red, when this run did not run CI's command for it: a fast pass answers for less."""
-    ci_run = {c["id"]: c["run"] for c in checks if "fast" in c}
+    ci_run = {c["id"]: c["run"] for c in checks}
     red = {r["id"]: r for r in (old or {}).get("results", [])
            if r.get("status") == "failed" and r.get("rerun") == ci_run.get(r["id"])}
+
     def ran_ci_s(r):
         return r["rerun"] == ci_run[r["id"]] and r["status"] != "left to CI"
 

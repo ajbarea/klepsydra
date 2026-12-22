@@ -1723,7 +1723,6 @@ MUTANTS = [
     ("full red cleared", "    results = held_red(", "    held_red("),
     ("full red held after CI's command", 'if r["id"] in red and not ran_ci_s(r) else r', 'if r["id"] in red else r'),
     ("full red only when left", 'r["rerun"] == ci_run[r["id"]] and r["status"] != "left to CI"', 'r["status"] != "left to CI"'),
-    ("one command's red held", 'for c in checks if "fast" in c}', "for c in checks}"),
     ("fast at once", "    jobs = 1 if full else JOBS", "    jobs = 1"),
     ("full in turn", "    jobs = 1 if full else JOBS", "    jobs = JOBS"),
     ("fast typo", '        if "fast" in c and c["fast"] is not False and', '        if False and'),
