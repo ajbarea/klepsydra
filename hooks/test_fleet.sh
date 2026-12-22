@@ -79,7 +79,7 @@ cpu_least 3 burn
 check "a child's work counts, and the least of the runs is kept" \
   "$burns $((REPLY >= 100 && REPLY < 300))" "3 1"
 check "a full disk is not a cost of nothing" \
-  "$(mktemp() { echo /dev/full; }; rm() { :; }; cpu_least 1 true; echo "$?$((REPLY > 100000))")" "11"
+  "$(mktemp() { ln -s /dev/full "$work/full" && echo "$work/full"; }; cpu_least 1 true; echo "$?$((REPLY > 100000))")" "11"
 
 echo "where"
 
