@@ -6,7 +6,10 @@
   `KLEPSYDRA_DIR` and `KLEPSYDRA_NO_AUTOSTART`) goes without it, since the Windows lock is on the app identifier alone.
 - The running copy brings its wall forward on the page it is on: `fleet::come_forward`, `show_wall(.., None)`.
 - 2.5.5 or later: the lock is given up in `cleanup_before_exit`, so a restart (GPU switch, reset) is not taken for a second start.
-- Linux with no session bus starts normally, with a warning (the plugin's own rule).
+- Linux with no session bus starts normally (the plugin's own rule; its warning goes to `tracing`, which our log does not read).
+- Two starts at once made two walls: `show_wall` holds a lock across the check and the making.
+- Review r1 (fresh Opus, on f4d345b2): that Should-fix and 7 Minor. Left as they are: an elevated first copy is not seen by a normal
+  start; a start in the moment the app quits can hand over to the closing copy; a hung first copy keeps the second waiting 10 s.
 **Next**: the start check on a virtual screen (Linux), `cargo test --bin klepsydra`, a fresh Opus review until clean, `make pre-push`, PR.
 The Windows check needs the orchestrator's word: click the icon twice, start at login plus a click, a restart from Settings, an update.
 **Verify**: `cd src-tauri && fleet heavy cargo test --bin klepsydra`.

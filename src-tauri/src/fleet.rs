@@ -594,7 +594,13 @@ pub async fn open_settings(app: AppHandle) -> Result<(), String> {
 }
 
 /// `settings`: its settings page, its cards, or the page it is on.
+///
+/// One at a time: Tauri knows a window by its label only once it is made, so
+/// two calls together would make two walls. Never called on the main thread,
+/// which makes the window while this waits.
 fn show_wall(app: &AppHandle, focus: &str, settings: Option<bool>) -> Result<(), String> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let open = app.get_webview_window(WALL);
     if let (Some(wall), Some(settings)) = (&open, settings) {
         // The hash is the wall's one switch between its page and the cards; a

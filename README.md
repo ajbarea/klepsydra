@@ -379,11 +379,11 @@ value but empty (`1`, say; `0` holds it too). The login entry
 is one per app name, so without the second setting the copy re-registers it
 with its own path, and the next login starts the copy. With it set, the copy
 leaves the entry alone and its start-at-login row in Settings is greyed out.
-Both settings together also let it start beside the installed app: without them a
-second start only brings the running app's wall forward, and no second copy
-runs. Its window places and, on Windows, its browser folder are in its
-`KLEPSYDRA_DIR` too, so it can switch GPU rendering or reset its settings
-without touching the installed one.
+Both settings together also let it start beside the installed app: without
+them a second start only brings the running app's wall forward. Its window
+places and, on Windows, its browser folder are in its `KLEPSYDRA_DIR` too, so
+it can switch GPU rendering or reset its settings without touching the
+installed one.
 
 **2. Build the overlay.** Windows and Linux differ here; see the Linux
 section below. On Windows it requires Rust (MSVC toolchain), Node, and the

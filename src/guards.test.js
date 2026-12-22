@@ -1165,5 +1165,5 @@ test("one copy at a time: the plugin that says so is the first registered, and a
   assert.match(main, /fn one_copy\([^)]*\)[^{]*\{\s*if test_copy \{\s*return builder;\s*\}\s*builder\.plugin\(tauri_plugin_single_instance::init/);
   const version = readFileSync(new URL("../src-tauri/Cargo.lock", import.meta.url), "utf8").match(/name = "tauri-plugin-single-instance"\nversion = "(\d+)\.(\d+)\.(\d+)"/);
   const [major, minor, patch] = version.slice(1).map(Number);
-  assert.ok(major > 2 || minor > 5 || patch >= 5, "2.5.5 is the first to give the lock up before a restart starts the new process");
+  assert.ok(major * 1e6 + minor * 1e3 + patch >= 2_005_005, "2.5.5 is the first to give the lock up before a restart starts the new process");
 });
