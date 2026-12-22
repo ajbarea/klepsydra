@@ -10,8 +10,8 @@
 - Two starts at once made two walls: `show_wall` holds a lock across the check and the making.
 - Review r1 (fresh Opus, on f4d345b2): that Should-fix and 7 Minor. Left as they are: an elevated first copy is not seen by a normal
   start; a start in the moment the app quits can hand over to the closing copy; a hung first copy keeps the second waiting 10 s.
-**Next**: the start check on a virtual screen (Linux), `cargo test --bin klepsydra`, a fresh Opus review until clean, `make pre-push`, PR.
-The Windows check needs the orchestrator's word: click the icon twice, start at login plus a click, a restart from Settings, an update.
+- Review r2 (fresh Opus, on 0d6b233e): clean, 1 Minor left (Settings... clicked while another start makes the wall may open its cards).
+**Next**: CI green, merge by the orchestrator, then the live steps on Windows listed in the PR.
 **Verify**: `cd src-tauri && fleet heavy cargo test --bin klepsydra`.
 
 ## Branch feat/orch-pin-951 (#951): the orchestrator's card first, a full row in split view
