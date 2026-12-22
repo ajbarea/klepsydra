@@ -1806,15 +1806,26 @@ def orchestrator_pinned(wall):
         if width == 960:
             ok = ok and got["cols"] == 2 and got["row"] and got["beside"] == 0 and not got["cut"]
             ok = ok and got["size"][0] >= got["workers"][0] and got["size"][1] >= got["workers"][1]
-            ok = ok and (density == "compact" or (got["art"] >= 300 and got["under"] <= 4))  # larger art, no band under it
+            ok = ok and (density == "compact" or (got["art"] == 350 and got["under"] <= (4 if body is None else 16)))  # one size of art, whatever the workers do
         else:
             ok = ok and got["beside"] == (3 if got["hero"] == "short" or density == "compact" else 2) and page.evaluate(HOLES)["holes"] == 0
         wall.check(ok, f"{face} {status} {age} s at {width} {density}{', workers at their tallest' if body else ''}: first{', the full row, nothing cut' if width == 960 else ''}", got)
         page.close()
+    # Each density's own column counts: a full row at its first and last two-column width.
+    for density, two, three in (("comfortable", 856, 1292), ("compact", 852, 1284)):
+        page = wall.open(960, 1000, 6, role_fixture())
+        pick(page, f".density label:has([value={density}])")
+        for inner, cols, row in ((two, 2, True), (three - 1, 2, True), (three, 3, False)):
+            pad = page.evaluate("(() => { const w = document.getElementById('wall'), s = getComputedStyle(w); return innerWidth - w.clientWidth + parseFloat(s.paddingLeft) + parseFloat(s.paddingRight); })()")
+            page.set_viewport_size({"width": round(inner + pad), "height": 1000})
+            page.wait_for_timeout(SETTLE_MS)
+            got = page.evaluate(ROLE)
+            wall.check(got["cols"] == cols and got["row"] == row and got["first"] == 0, f"{density}, a wall {inner} px wide: {cols} columns, {'the full row' if row else 'workers beside'}", got)
+        page.close()
     for layout in ("B", "D"):  # status lanes: above every lane, counted in none
         page = wall.open(1920, 1400, 6, role_fixture("bf_emma", "done", 5000), query=f"&layout={layout}")
         got = page.evaluate("() => { const w = document.getElementById('wall'); return { first: w.firstElementChild.className, counted: [...w.querySelectorAll('.lane-count')].reduce((n, e) => n + Number(e.textContent), 0) }; }")
-        wall.check("orchestrator" in got["first"] and got["counted"] == 5 and page.evaluate(ROLE)["row"], f"lanes {layout}: the orchestrator's row above every lane", got)
+        wall.check("orchestrator" in got["first"] and got["counted"] == 5 and page.evaluate(ROLE)["row"] and page.evaluate(ROLE)["size"][1] >= page.evaluate(ROLE)["workers"][1], f"lanes {layout}: the orchestrator's row above every lane, no shorter than a worker's card", got)
         page.close()
     for theme in ("professions", "dicebear"):  # portraits with no standing figure
         for density in ("comfortable", "compact"):
@@ -4104,6 +4115,14 @@ def ledger_gives_auto_its_room(wall):
         "a drag of the Ledger's separator stores its width and measures Auto once, on release",
         [during, after],
     )
+    # Into two columns the orchestrator's card takes its row, the wall's height changes, and Auto looks
+    # once more, then rests.
+    page.evaluate("window.__measures = 0")
+    drag(page, ledger_grip(page), 1920 - 680, steps=5)
+    page.mouse.up()
+    page.wait_for_timeout(SETTLE_MS * 3)
+    into = page.evaluate(STATE) | {"measures": page.evaluate("window.__measures")}
+    wall.check(into["columns"] == 2 and 1 <= into["measures"] <= 2 and not into["scrolls"], "a drag into two columns settles in two measures", into)
     page.close()
 
 

@@ -135,8 +135,8 @@ files belong to: the JS guards scan hooks and scripts too.
   tab, its rivers named, its controls 44 px, no Answer.
   Needs cargo and Playwright's Chromium; local only.
 - `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py`:
-  the wall in a real browser: 16 demo cards at 1920x1000 and 8 at 945x1000
-  fit in Auto (compact, no scrollbar, ring key in view); 4 comfortable cards
+  the wall in a real browser: 16 demo cards at 1920x1000 and 7 at 945x1000
+  fit in Auto (compact, no scrollbar, ring key in view); 3 comfortable cards
   fit 945x1000 and 958x1000 and 8 fit 1920x1000, the demo and every card
   full (all asking a long MCP tool, or all in a long error, twelve other
   repos each), forced and in Auto, an MCP ask cut in the middle so the

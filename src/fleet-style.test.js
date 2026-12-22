@@ -528,7 +528,11 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   assert.equal(3 * px(css, "--card-min") + 2 * px(css, "--space-7"), 1292, "three columns from 1292 px");
   // Two columns, the split view: a row of its own in either density (#951).
   const split = standCss.slice(standCss.indexOf("@container wall (min-width: 856px) and (max-width: 1291.98px)"));
-  assert.match(split, /^[^}]*\.wall > \.card\.orchestrator \{ --hero-w: 300px; grid-column: 1 \/ -1; min-height: var\(--worker-h, 0px\); \}/);
+  assert.match(split, /^[^}]*\.wall:not\(\[data-density="compact"\]\) > \.card\.orchestrator \{ grid-column: 1 \/ -1; min-height: var\(--worker-h, 0px\); \}/);
+  assert.match(split, /^[^}]*\}\s*\.wall:not\(\[data-density="compact"\]\) > \.card\.orchestrator\.has-stand:not\(\.slim\) \{ --stand-w: 350px; \}/, "one size, whatever the workers do");
+  const compactGap = densityPx(css, "compact")("--card-gap")[0];
+  const min = px(css, "--card-min");
+  assert.ok(standCss.includes(`@container wall (min-width: ${2 * min + compactGap}px) and (max-width: ${3 * min + 2 * compactGap - 0.02}px)`), "Compact's two columns, by its own gap");
   assert.equal(2 * px(css, "--card-min") + px(css, "--space-7"), 856, "two columns from 856 px: two 420 px cards and the gap");
   // play() alone starts a loop, so reduced motion never does (idle.js).
   assert.doesNotMatch(`${html}${read("./fleet/idle.js")}${read("./fleet/wall.js")}`, /autoplay\s*=|["']autoplay["']|<video[^>]*\bautoplay/);
@@ -610,14 +614,11 @@ test("#817: the light comes from behind every figure's middle, and is down to --
   const art = decls(block(`${FULL} :is(.figure, video.loop)`));
   const narrow = css.slice(css.indexOf("@container wall (max-width: 855.98px)"));
   const hero = css.match(/\.wall\[data-hero="tall"\][^{]*\{ --stand-w: (\d+px); \}/)[1];
-  const splitHero = css.match(/--hero-w: 300px;[\s\S]*?--stand-w: ([^;]+);/)[1].replace(/, (0px|1)\)/g, ")"); // each case sets the variables: no fallback to read
   const narrowCast = narrow.match(/> \* \{ --stand-w: ([^;]+); \}/)[1];
   const narrowHero = narrow.match(/orchestrator\.has-stand:not\(\.slim\) \{ --stand-w: ([^;]+); \}/)[1];
   const cases = [
     ["cast", vars["--stand-w"], 1920, 100],
-    ["Heph, the tall hero", hero, 1920, 165],
-    ["the split view's hero, workers short of him", splitHero, 902, 140, { "--hero-w": "300px", "--worker-h": "240px", "--stand-a": "1" }],
-    ["the split view's hero, a worker 352 px tall", splitHero, 902, 190, { "--hero-w": "300px", "--worker-h": "352px", "--stand-a": "1" }],
+    ["Heph, the tall hero, at 1920 or in the split view", hero, 1920, 165],
     ["cast, one column at 600", narrowCast, 600, 100],
     ["hero, one column at 500", narrowHero, 500, 140],
     ["cast, a 360 px wall", narrowCast, 360, 70],

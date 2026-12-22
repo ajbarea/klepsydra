@@ -1087,7 +1087,7 @@ function render(snapshot) {
   const twoAccounts = accountsDiffer(cards);
   const holder = roleHolder(sessions);
   if (holder) {
-    const passed = holder.face !== lastHolder?.face || holder.session_id !== lastHolder.session_id;
+    const passed = ["session_id", "face", "name"].some((k) => holder[k] !== lastHolder?.[k]);
     lastHolder = holder;
     if (passed) repaintKeeper?.();
   }
@@ -1132,7 +1132,7 @@ function render(snapshot) {
     };
     paintEmpty(!showsCards());
     // Status lanes: a head before each lane's cards, as the layout groups them;
-    // the phone keeps its one column, needs-you first, with no heads to cost it height.
+    // the phone keeps its one column, the orchestrator then needs-you, with no heads to cost it height.
     const laid = lanes(visible, wallLayout());
     wall.toggleAttribute("data-lanes", laid.length !== visible.length);
     syncChildren(
@@ -1932,36 +1932,6 @@ let cardOf = new Map(); // the last painted card by id, to redraw rings for a ne
 /** The width the wall has when shown: the window's, less the docked panel (Queue or Ledger). */
 const probeWidth = () => innerWidth - edge.dockedWidth();
 
-// The orchestrator's card, tall, spans two columns, and more cards may follow it than its row holds.
-// Counted, not foreseen: in each lane (the cards between two other children), every row but the
-// last must take every column, whichever cards span.
-const spanOf = (card, cols) => {
-  const { gridColumnStart: from, gridColumnEnd: to } = getComputedStyle(card);
-  if (to === "-1") return cols;
-  return from === "span 2" ? Math.min(2, cols) : 1;
-};
-function leavesHole(grid) {
-  const cols = getComputedStyle(grid).gridTemplateColumns.split(" ").length;
-  let lane = [];
-  const holed = () => {
-    const rows = new Map();
-    for (const card of lane) {
-      const top = Math.round(card.getBoundingClientRect().top);
-      rows.set(top, (rows.get(top) ?? 0) + spanOf(card, cols));
-    }
-    const taken = [...rows.entries()].sort((x, y) => x[0] - y[0]).map(([, n]) => n);
-    return taken.slice(0, -1).some((n) => n < cols);
-  };
-  for (const el of grid.children) {
-    if (el.classList.contains("card")) lane.push(el);
-    else if (lane.length) {
-      if (holed()) return true;
-      lane = [];
-    }
-  }
-  return lane.length > 0 && holed();
-}
-
 function comfortableFits(extra, hero) {
   const probe = document.createElement("div");
   probe.inert = true;
@@ -1996,7 +1966,7 @@ function comfortableFits(extra, hero) {
   for (let i = 0; i < extra && tallest; i++) grid.append(tallest.cloneNode(true));
   liftRows(grid); // its rows as the wall would space them, the clones' included
   // Fractional heights round up: a wall 0.4 px over still scrolls.
-  const fits = Math.ceil(probe.getBoundingClientRect().height) <= innerHeight && !(hero === "tall" && leavesHole(grid));
+  const fits = Math.ceil(probe.getBoundingClientRect().height) <= innerHeight;
   probe.remove();
   return fits;
 }
@@ -2015,8 +1985,8 @@ function showDensity() {
   else {
     // Density as ever, on the short hero. Then the hero, the orchestrator's card, stands tall
     // (wall.css: 350 px wide, across two columns where there are three or more) when the
-    // comfortable wall still fits so and his two columns leave no cell empty; neither reads the hero on screen, so one call decides
-    // what the next would. Under a 500 px wall (its content box) he stays short: no probe.
+    // comfortable wall still fits so; first on the wall, he leaves no cell empty. Neither reads the
+    // hero on screen, so one call decides what the next would. Under a 500 px wall (its content box) he stays short: no probe.
     shown = resolveDensity(want, shown, (extra) => comfortableFits(extra, "short"));
     const style = getComputedStyle(wall);
     const inner = probeWidth() - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);

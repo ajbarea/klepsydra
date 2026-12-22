@@ -19,7 +19,7 @@ export const parseLayout = (v) => (LAYOUTS.includes(v) ? v : DEFAULT_LAYOUT);
 export const UNDO_MS = 6000;
 export const JUMP_MS = 8000;
 
-/** Blocked on you: a question waits. The pill, the tally, the room and the lanes all mean this. */
+/** Blocked on you: a question waits. The pill, the tally, the room and the lanes all mean this; the lanes count the workers alone. */
 export const isBlocked = (status) => status === "needs_you";
 const LANES = {
   B: [

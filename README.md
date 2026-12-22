@@ -655,7 +655,7 @@ the sort, above every status lane, and it keeps its full size when its turn is
 done. At two columns (the split view) it takes a row of its own, never smaller
 than a worker's card, with a larger figure and its epithet, chips and summary
 whole. With three columns or more it stands across two while the wall has room,
-and workers fill the rest of its row. During a handover two sessions carry the
+and workers fill the rest of its row; above status lanes the row is its own. During a handover two sessions carry the
 role: the one started last holds the place, and it crossfades in (reduced motion:
 no fade).
 
