@@ -7554,7 +7554,7 @@ def settings_text_and_reset(wall):
     wall.check(state()[0] == "~/slower", "words typed while a save runs stay in the field", state())
     page.keyboard.press("Escape")
     wall.check(state()[0] == "~/slow", "Escape then shows what that save kept", state())
-    page.evaluate("window.__answers.set_launch_folder = window.__set")
+    page.evaluate("() => { window.__answers.set_launch_folder = window.__set; }")
     sent()
     page.click("#row-launch_folder .row-reset")
     page.wait_for_timeout(100)
