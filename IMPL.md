@@ -31,7 +31,7 @@
   (hands it the facts, does what it settles, restarts), `tray.rs` (`Action`, the reset only through `answered(yes)`).
 - a2 review: r1 (3 Should-fix), r2 (2), /code-review medium (3), r3 (a test that started a process; wiring untested for
   the third round, hence start.rs), r4 (a Windows-only import, red on CI's Ubuntu leg; backup and save guards untested):
-  fixed; 48 mutants killed. Next: r5, the live check after 11:30 on 12-22 (`tray.ps1`: GPU off and on, the reset, on
+  fixed; 48 mutants killed; r5 clean (2 Minor, fixed). Next: the live check after 11:30 on 12-22 (`tray.ps1`: GPU off and on, the reset, on
   its own folders; one build approved; ask Heph first if the installed app is still down), PR, merge.
 - The app crate builds under WSL since webkit2gtk 2.52 is installed: run CI's
   `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --bin klepsydra` in src-tauri, through `fleet heavy`.

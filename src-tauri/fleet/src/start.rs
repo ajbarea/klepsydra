@@ -185,10 +185,11 @@ pub fn ask_reset(dir: &Path) -> std::io::Result<()> {
 /// Finish a reset asked for in `dir`: the app's keys leave prefs.json, which is
 /// kept beside it first; start at login is decided afresh, as on a first run; the
 /// window places go, and the pages' own storage with the wall's next window.
-/// Nothing else is touched. With no backup, or with prefs.json not saved, the
-/// reset ends there; a later file that will not go does not keep the others. A second copy leaves the installed app's older mark, and the storage
-/// too where the two share it. `None` when no reset was asked for, else where
-/// the old settings are.
+/// Nothing else is touched. Where the mark that asked will not go, or there is
+/// no backup, or prefs.json is not saved, the reset ends there; a later file
+/// that will not go does not keep the others. A second copy leaves the
+/// installed app's older mark, and the storage too where the two share it.
+/// `None` when no reset was asked for, else where the old settings are.
 fn reset(dir: &Path, at: &At) -> Result<Option<String>, String> {
     let mark = dir.join(RESET_MARK);
     if !mark.exists() {
@@ -542,6 +543,29 @@ mod tests {
     }
 
     const CHOSEN: &str = r#"{"theme":"plain"}"#;
+
+    /// Else every start after would reset again.
+    #[test]
+    fn a_request_that_cannot_be_taken_away_is_not_acted_on() {
+        let d = Dir::new("stuck-request");
+        d.put(prefs::FILE, CHOSEN);
+        d.put("config/places.json", "{}");
+        d.put(
+            "reset-app-settings/held",
+            "a folder is not removed as a file",
+        );
+        for _ in 0..2 {
+            let says = said(&start(&d.app(), &mut Env::new(), no_wait));
+            assert!(
+                says.starts_with(
+                    "ERROR app settings: the reset did not finish: reset-app-settings"
+                ),
+                "{says}"
+            );
+            assert_eq!(d.text(prefs::FILE).as_deref(), Some(CHOSEN));
+            assert!(d.has("config/places.json") && !d.has(BACKUP) && !d.has(PAGES_MARK));
+        }
+    }
 
     #[cfg(unix)]
     #[test]
