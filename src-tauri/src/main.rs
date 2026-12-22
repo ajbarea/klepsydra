@@ -833,6 +833,10 @@ fn watch_grip(app: tauri::AppHandle) {
             };
             // A hidden gauge takes no mouse and holds no place above the taskbar.
             if !meter::shown() {
+                // It comes back click-through, as this loop will believe it is.
+                if interactive {
+                    let _ = window.set_ignore_cursor_events(true);
+                }
                 (interactive, was_pressed, drag_offset, geo) = (false, false, None, None);
                 std::thread::sleep(Duration::from_millis(250));
                 continue;

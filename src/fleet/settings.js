@@ -99,8 +99,9 @@ const LAYOUT_ART = {
 
 /**
  * Mount the page into `container`. `bindings` holds the wall's state by
- * registry `bind` name, each { view(), write(value), flush?() }, or for a
- * slider { view(), wire({ input, value, note, shown }) }, which returns the
+ * registry `bind` name, each { view(), write(value), flush?(), latest? }
+ * (`latest`: write() lets its last call win, so each choice goes to it at once
+ * instead of waiting for the one before), or for a slider { view(), wire({ input, value, note, shown }) }, which returns the
  * function that picks a value. `preview` is stage.js createStage's `cast`
  * and `loop`. Returns { refresh, sync(rowId), dress(), reveal(rowId),
  * destroy }: refresh reads every row (on each open, and when the window
@@ -238,8 +239,9 @@ export function mountSettings({ container, invoke, bindings = {}, preview = null
   /** Row `id`'s bound state changed on the wall: show it as the wall does, unless a choice on its way is newer. */
   function sync(id) {
     const e = rows.get(id);
-    if (!e?.row.bind || !bindings[e.row.bind] || !e.turns.read()()) return;
-    show(id, bindings[e.row.bind].view());
+    const held = bindings[e?.row.bind];
+    if (!held || !(held.latest || e.turns.read()())) return;
+    show(id, held.view());
   }
 
   /** Read every row afresh, all at once; reads that share a command share one call. */
@@ -362,6 +364,7 @@ export function mountSettings({ container, invoke, bindings = {}, preview = null
     let next = null; // { value } waiting for the running call
     /** Apply `value` and show what came back; a refusal keeps what was shown and says why. */
     const run = (value, busy) => {
+      if (bindings[row.bind]?.latest) return runLatest(value, busy);
       if (running) {
         next = { value };
         return running;
@@ -385,6 +388,20 @@ export function mountSettings({ container, invoke, bindings = {}, preview = null
         return view;
       })();
       return running;
+    };
+    // A binding that lets its last choice win (`latest`) hears each at once: a
+    // theme whose file never answers must not hold back the next pick.
+    let picks = 0;
+    const runLatest = async (value, busy) => {
+      const landed = e.turns.write();
+      const mine = ++picks;
+      busy.setAttribute("aria-busy", "true");
+      try {
+        return await once(value);
+      } finally {
+        landed();
+        if (mine === picks) busy.removeAttribute("aria-busy");
+      }
     };
     const once = async (value) => {
       const others = row.shares ? ROWS.filter((r) => r !== row && r.shares === row.shares).map((r) => ({ r, landed: rows.get(r.id).turns.write() })) : [];

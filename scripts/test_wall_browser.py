@@ -7312,6 +7312,81 @@ def settings_late_read(wall):
     page.close()
 
 
+def settings_slow_theme(wall):
+    """A character set whose file never answers holds no other pick back: it
+    says it is loading, and a later pick is worn and saved at once."""
+    held = []
+    page = open_settings(wall)
+    page.route("**/fleet/themes/dicebear.json*", lambda r: held.append(r))
+    now = "[document.documentElement.dataset.theme, document.querySelector('#row-character_theme [aria-checked=true]')?.dataset.value, document.getElementById('note-character_theme').textContent, document.querySelector('#row-character_theme [role=radiogroup]').hasAttribute('aria-busy')]"
+    page.click("#row-character_theme [data-value=dicebear]")
+    page.wait_for_timeout(THEME_WAIT_MS + 300)
+    got = page.evaluate(now)
+    wall.check(got == ["kourai", "dicebear", "Loading the DiceBear theme…", True], "a file that never answers: the row says the theme is loading", [got, len(held)])
+    page.click("#row-character_theme [data-value=professions]")
+    page.wait_for_timeout(SAVE_MS + 300)
+    got = page.evaluate(now)
+    saved = page.evaluate("window.__calls.filter(([c]) => c === 'set_theme').map(([, a]) => a.theme)")
+    wall.check(got == ["professions", "professions", "", False] and saved == ["professions"], "a later pick is worn and saved at once, the first never", [got, saved])
+    page.close()
+
+
+def settings_over_today(wall):
+    """Today rests under the settings page, where it has no size, and is laid
+    out for the window it comes back to."""
+    size = "(() => { const L = window.__clockLayout; return [L.VH, L.H, ...L.rows.map((r) => Math.round(r.h)), Math.round(document.getElementById('wc-stage').getBoundingClientRect().bottom)]; })()"
+    drawn = "!document.getElementById('water-clock').hidden"
+
+    def today(width, height):
+        page = wall.open(width, height, 16, query="&perf")
+        page.keyboard.press("t")
+        painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+        page.wait_for_timeout(SETTLE_MS)
+        return page
+
+    page = today(1600, 900)
+    page.keyboard.press("Control+,")
+    page.wait_for_selector("#settings:not([hidden])")
+    at_rest = page.evaluate(drawn)
+    page.set_viewport_size({"width": 1200, "height": 700})
+    page.wait_for_timeout(SETTLE_MS)
+    page.click("#settings-back")
+    page.wait_for_timeout(SETTLE_MS)
+    back = [page.evaluate(drawn), page.evaluate(size)]
+    page.close()
+    page = today(1200, 700)
+    fresh = page.evaluate(size)
+    page.close()
+    wall.check(not at_rest and back == [True, fresh], "Today rests under Settings, and comes back laid out for the window as it is now", [at_rest, back, fresh])
+
+
+def gauge_tray_after_hiding(wall):
+    """Hiding the meter puts the plain icon in the tray, so showing it again
+    sends the level even when the reading has not moved."""
+    page = wall.browser.new_page(viewport={"width": 700, "height": 400})
+    page.add_init_script(f"const usage = {json.dumps(readings())};" + """
+      window.__levels = 0;
+      window.__TAURI__ = { core: {
+        Channel: class { },
+        invoke: (cmd, args) => {
+          if (cmd === 'meter_subscribe') { window.__meter = args.onMessage; setTimeout(() => args.onMessage.onmessage(true), 0); }
+          if (cmd === 'set_tray_level') window.__levels += 1;
+          return Promise.resolve(cmd === 'read_usage' ? usage : null);
+        } } };
+    """)
+    watch(page)
+    page.goto(f"http://127.0.0.1:{wall.port}/src/index.html")
+    page.wait_for_timeout(1500)
+    first = page.evaluate("window.__levels")
+    page.evaluate("window.__meter.onmessage(false)")
+    page.wait_for_timeout(200)
+    page.evaluate("window.__meter.onmessage(true)")
+    page.wait_for_timeout(1500)
+    again = page.evaluate("window.__levels")
+    wall.check(first == 1 and again == 2, "the tray's level is drawn once, and again after the meter was hidden", [first, again])
+    page.close()
+
+
 def settings_text_and_reset(wall):
     """The folder new sessions start in saves on Enter or on leaving the
     field, never on Escape; a refusal keeps what was typed and says why; the
@@ -7590,6 +7665,9 @@ def main() -> int:
             settings_text_and_reset,
             settings_keys_and_place,
             settings_accessible,
+            settings_slow_theme,
+            settings_over_today,
+            gauge_tray_after_hiding,
         )
         for case in cases:
             if not only or case.__name__ in only:

@@ -537,6 +537,17 @@ function readDay() {
 // The app's day feed is followed from the first time Today opens: a wall that
 // never shows it takes no day view at all.
 let dayFollowed = false;
+/** Today drawn, or at rest: left, or under the settings page, where it has no size to lay itself out in. */
+function showDay(on) {
+  if (!on) {
+    clock.hide();
+    return;
+  }
+  clock.show();
+  drawClock(true);
+  if (inTauri) followDay();
+  else readDay();
+}
 function followDay() {
   if (dayFollowed || !inTauri) return;
   dayFollowed = true;
@@ -605,12 +616,7 @@ const rooms = createRooms({
     showDensity();
   },
   onView: (view) => {
-    if (view === "day") {
-      clock.show();
-      drawClock(true);
-      if (inTauri) followDay();
-      else readDay();
-    } else clock.hide();
+    showDay(view === "day");
     showDensity(); // back on the wall: decided before it paints
   },
 });
@@ -2342,6 +2348,7 @@ const settingsPage = () => (settingsController ??= mountSettings({
         note: themeNote.textContent,
       }),
       write: chooseTheme,
+      latest: true,
       flush: () => flushTheme(),
     },
     meter: { view: inApp(() => ({ value: meterShown })), write: setMeter },
@@ -2416,6 +2423,7 @@ function showView() {
   mainEl.hidden = settings;
   document.documentElement.classList.toggle("settings-open", settings);
   if (settings) {
+    showDay(false);
     scrollTo(0, 0);
     settingsPage().dress();
     settingsPage().refresh();
@@ -2425,6 +2433,7 @@ function showView() {
     if (document.readyState === "complete") search();
     else addEventListener("load", () => setTimeout(search), { once: true });
   } else {
+    if (rooms.view === "day") showDay(true);
     showDensity(); // measured again: the cards had no size while hidden
     scrollTo(0, wallScroll);
     settingsButton.focus({ preventScroll: true });

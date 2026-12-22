@@ -36,7 +36,7 @@ pub fn saved(app: &AppHandle) -> &'static str {
     voices::of(crate::read_prefs(app).as_ref())
 }
 
-/// keryx's state now, read live, within [`voices::WAIT`].
+/// keryx's state now, read live, within [`voices::WAIT`] of its turn.
 #[tauri::command]
 pub async fn get_voices_mode(app: AppHandle) -> VoicesShown {
     let saved = saved(&app);
@@ -51,9 +51,7 @@ pub async fn get_voices_mode(app: AppHandle) -> VoicesShown {
             .read(&dir, saved, voices::WAIT)
     })
     .await
-    .ok()
-    .flatten()
-    .unwrap_or_else(|| voices::unknown("reading keryx's config"));
+    .unwrap_or_else(|_| voices::unknown("the read of keryx's config failed"));
     log::debug!(tick = shown.tick.unwrap_or("none"); "voices: {}", shown.says);
     shown.into()
 }

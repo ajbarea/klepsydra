@@ -10,8 +10,7 @@
 //! `keryx off` or a `fleet voices heph` done elsewhere shows on the next open.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Map, Value};
@@ -169,47 +168,59 @@ pub fn now(dir: &Path, saved: &str) -> Shown {
 
 /// Reads keryx's state for the settings page, on a thread the page waits on
 /// for at most a bound, so a slow file share never holds it: a read that
-/// outlasts the bound shows "unknown", and the next open reads afresh. While
-/// one is still out, another open starts none: one stuck read, not one per
-/// open.
+/// outlasts the bound shows "unknown", and the next open reads afresh. Reads
+/// take turns: one asked for while another is out waits for it, at most the
+/// bound, so a stuck read holds one reading thread, not one per open.
 #[derive(Default)]
 pub struct Reader {
-    busy: Arc<AtomicBool>,
+    busy: Arc<(Mutex<bool>, Condvar)>,
 }
 
-/// Marks the reader free when dropped.
-struct Free(Arc<AtomicBool>);
+/// Marks the reader free when dropped, and wakes who waits for a turn.
+struct Free(Arc<(Mutex<bool>, Condvar)>);
 
 impl Drop for Free {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        *self.0 .0.lock().unwrap_or_else(PoisonError::into_inner) = false;
+        self.0 .1.notify_all();
     }
 }
 
 impl Reader {
     /// keryx's state through data folder `dir`: see [`Reader::read_with`].
-    pub fn read(&self, dir: &Path, saved: &'static str, wait: Duration) -> Option<Shown> {
+    pub fn read(&self, dir: &Path, saved: &'static str, wait: Duration) -> Shown {
         let dir = dir.to_path_buf();
         self.read_with(move || now(&dir, saved), wait)
     }
 
-    /// What `read` returns within `wait`; "unknown" past it. `None` while an
-    /// earlier read is still out.
+    /// What `read` returns within `wait` of its turn; "unknown" past it, and
+    /// when an earlier read is still out after `wait`.
     pub fn read_with(
         &self,
         read: impl FnOnce() -> Shown + Send + 'static,
         wait: Duration,
-    ) -> Option<Shown> {
-        if self.busy.swap(true, Ordering::AcqRel) {
-            return None;
+    ) -> Shown {
+        const LATE: &str = "keryx's config did not answer in time";
+        {
+            let (lock, freed) = &*self.busy;
+            let (mut busy, _) = freed
+                .wait_timeout_while(
+                    lock.lock().unwrap_or_else(PoisonError::into_inner),
+                    wait,
+                    |busy| *busy,
+                )
+                .unwrap_or_else(PoisonError::into_inner);
+            if *busy {
+                return unknown(LATE);
+            }
+            *busy = true;
         }
         let (tx, rx) = mpsc::channel();
-        let busy = Arc::clone(&self.busy);
+        // Frees the reader however the read ends: a panic, or a thread that never started.
+        let free = Free(Arc::clone(&self.busy));
         let spawned = std::thread::Builder::new()
             .name("voices-read".into())
             .spawn(move || {
-                // Frees the reader even if `read` panics, so opens read again.
-                let free = Free(busy);
                 let shown = read();
                 // Free before answering, so an open right after never finds it busy.
                 drop(free);
@@ -217,13 +228,9 @@ impl Reader {
                 let _ = tx.send(shown);
             });
         if spawned.is_err() {
-            self.busy.store(false, Ordering::Release);
-            return Some(unknown("could not start a read"));
+            return unknown("could not start a read");
         }
-        Some(
-            rx.recv_timeout(wait)
-                .unwrap_or_else(|_| unknown("keryx's config did not answer in time")),
-        )
+        rx.recv_timeout(wait).unwrap_or_else(|_| unknown(LATE))
     }
 }
 
@@ -352,7 +359,7 @@ mod tests {
 
     /// One menu open's read, which must answer in time.
     fn open(r: &Reader, d: &Scratch, saved: &'static str) -> Shown {
-        r.read(&d.0, saved, TEST_WAIT).expect("no read was out")
+        r.read(&d.0, saved, TEST_WAIT)
     }
 
     #[test]
@@ -418,36 +425,48 @@ mod tests {
             heph()
         };
         let s = r.read_with(slow, Duration::from_millis(20));
-        assert_eq!(s.as_ref().map(|s| s.tick), Some(None), "{s:?}");
-        assert!(s.unwrap().says.contains("did not answer in time"));
-        // A second open while it is out starts no read.
-        assert_eq!(r.read_with(|| panic!("a second read"), TEST_WAIT), None);
+        assert_eq!(s.tick, None, "{s:?}");
+        assert!(s.says.contains("did not answer in time"));
+        // A second open that gives up while it is out starts no read.
+        let s = r.read_with(|| panic!("a second read"), Duration::from_millis(20));
+        assert!(s.says.contains("did not answer in time"), "{s:?}");
         // Once it lands the reader is free, and the next open reads afresh.
-        let start = std::time::Instant::now();
-        loop {
-            if let Some(s) = r.read_with(heph, TEST_WAIT) {
-                assert_eq!(s, heph());
-                break;
+        assert_eq!(r.read_with(heph, TEST_WAIT), heph());
+    }
+
+    #[test]
+    fn two_opens_at_once_both_show_keryx_and_never_read_together() {
+        // The tray's Settings... opens the page and focuses it: two reads at once.
+        let r = Reader::default();
+        let live = Arc::new(Mutex::new((0, 0))); // reads out now, and the most ever
+        let read = |live: &Arc<Mutex<(i32, i32)>>| {
+            let live = Arc::clone(live);
+            move || {
+                {
+                    let mut n = live.lock().unwrap();
+                    n.0 += 1;
+                    n.1 = n.1.max(n.0);
+                }
+                std::thread::sleep(Duration::from_millis(80));
+                live.lock().unwrap().0 -= 1;
+                shown(&Keryx::Off, ORCH, "off")
             }
-            assert!(start.elapsed() < TEST_WAIT, "the reader stayed busy");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        };
+        std::thread::scope(|s| {
+            let opens = [0; 3].map(|_| s.spawn(|| r.read_with(read(&live), TEST_WAIT)));
+            for open in opens {
+                assert_eq!(open.join().unwrap().tick, Some("off"));
+            }
+        });
+        assert_eq!(*live.lock().unwrap(), (0, 1));
     }
 
     #[test]
     fn a_read_that_panics_does_not_leave_the_reader_busy() {
         let r = Reader::default();
         let s = r.read_with(|| panic!("a read fails"), Duration::from_millis(50));
-        assert_eq!(s.map(|s| s.tick), Some(None));
+        assert_eq!(s.tick, None);
         let ok = || shown(&Keryx::Off, ORCH, "off");
-        let start = std::time::Instant::now();
-        loop {
-            if let Some(s) = r.read_with(ok, TEST_WAIT) {
-                assert_eq!(s, ok());
-                break;
-            }
-            assert!(start.elapsed() < TEST_WAIT, "the reader stayed busy");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        assert_eq!(r.read_with(ok, TEST_WAIT), ok());
     }
 }

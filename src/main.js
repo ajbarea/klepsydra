@@ -401,6 +401,7 @@ window.matchMedia(REDUCED_TRANSPARENCY).addEventListener("change", wearOpacity);
 if (inTauri)
   follow("meter_subscribe", (on) => {
     meterOn = Boolean(on);
+    lastTray = ""; // hiding put the plain icon in the tray: the next reading draws its level again
     if (started) sampler.set(meterOn);
   }).catch((err) => log.warn("meter_subscribe failed, so the gauge runs whether or not it shows", err));
 

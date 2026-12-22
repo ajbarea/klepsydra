@@ -154,10 +154,14 @@ fn on_menu(app: &AppHandle, id: &str) {
                 crate::set_home(&w);
             }
         }
+        // Off the main thread: the system's opener is waited for, on Linux for up to 15 s.
         "logs" => {
-            if let Err(e) = crate::logging::open_folder(app) {
-                log::error!("tray: the logs folder did not open: {e}");
-            }
+            let app = app.clone();
+            drop(tauri::async_runtime::spawn_blocking(move || {
+                if let Err(e) = crate::logging::open_folder(&app) {
+                    log::error!("tray: the logs folder did not open: {e}");
+                }
+            }));
         }
         "quit" => app.exit(0),
         _ => {}

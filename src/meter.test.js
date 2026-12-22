@@ -34,7 +34,7 @@ test("the meter reads at once when shown, then on its clock, and not at all whil
 
 test("the gauge follows the app, and draws nothing while hidden", () => {
   const main = readFileSync(new URL("./main.js", import.meta.url), "utf8");
-  assert.match(main, /follow\("meter_subscribe", \(on\) => \{\s*meterOn = Boolean\(on\);\s*if \(started\) sampler\.set\(meterOn\);/);
+  assert.match(main, /follow\("meter_subscribe", \(on\) => \{\s*meterOn = Boolean\(on\);\s*lastTray = "";[^\n]*\n\s*if \(started\) sampler\.set\(meterOn\);/);
   assert.match(main, /const payload = await readUsage\(\);\s*if \(!sampler\.shown\) return;/, "a read that lands after the meter was hidden is dropped");
   assert.match(main, /function render\(pin = false\) \{\s*if \(started && !meterOn\) return;/);
   assert.equal((main.match(/setInterval\(/g) ?? []).length, 0, "no timer runs outside the sampler");
