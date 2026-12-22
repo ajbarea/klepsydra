@@ -1,6 +1,6 @@
 // The card wall: a card per Claude Code session, in the reader's order, with
 // a way back to its terminal.
-import { RINGS, accountsDiffer, arrivalLine, arrivals, branchPage, announcements, card, identity, needsFirst, shouldSlide, startedNeeding, transitionName, statuses, tally } from "./model.js";
+import { PINNED_TRANSITION, RINGS, accountsDiffer, arrivalLine, arrivals, branchPage, announcements, card, identity, needsFirst, roleHolder, shouldSlide, startedNeeding, transitionName, statuses, tally } from "./model.js";
 import { NOTE_MS, announcer, createToast, press, say, setOff, setWaiting, syncChildren } from "./dom.js";
 import { ARM_MS, confirmCopy, createEnder, endAllCopy, endingAnnouncement, endingText, withdrawnText } from "./end.js";
 import { askedNote, asking, isReady, readiness, wrapupAnnouncements, wrapupCopy, wrapupLines } from "./wrapup.js";
@@ -488,7 +488,12 @@ let latest = { state: "empty", cards: [] }; // the last render's, which a deferr
 // The queue file folds under the Agents wall; the phone has no queue file to show.
 const queueSection = document.getElementById("queue-file");
 // Its height counts in Auto's fit, so opening or showing it re-measures.
-const queueFile = served ? null : createQueueFile({ section: queueSection, cast: () => cast, onToggle: () => showDensity() });
+// The session that last held the orchestrator's role: the queue file's keeper keeps its name over the
+// seconds of a handover when none runs.
+let lastHolder = null;
+const repaintKeeper = served
+  ? null
+  : createQueueFile({ section: queueSection, cast: () => cast, holder: () => lastHolder && identity(lastHolder, cast).name, onToggle: () => showDensity() });
 // Needs you and Agents: one room each, laid out as the settings pick.
 // The water clock: the fleet's day from the app's day logs (history.rs)
 // and the cards. The app pushes each change; the phone wall reads /day.json
@@ -680,9 +685,9 @@ const show = (el, text) => {
 function paint(el, c) {
   // A repaint must not cut the pulse or the arrival short.
   const playing = ["pulse", "arriving"].filter((cls) => el.classList.contains(cls)).map((cls) => ` ${cls}`).join("");
-  el.className = `card ${c.dim ? "dim" : ""} tone-${c.tone}${c.ask ? " asking" : ""}${c.figure ? " has-figure" : ""}${c.figure?.stand ? " has-stand" : ""}${c.loop ? " has-loop" : ""}${c.actions.menu ? " has-menu" : ""}${openText.has(c.id) ? " open-text" : ""}${playing}`;
+  el.className = `card${c.orchestrator ? " orchestrator" : c.dim ? " dim" : ""}${c.slim ? " slim" : ""} tone-${c.tone}${c.ask ? " asking" : ""}${c.figure ? " has-figure" : ""}${c.figure?.stand ? " has-stand" : ""}${c.loop ? " has-loop" : ""}${c.actions.menu ? " has-menu" : ""}${openText.has(c.id) ? " open-text" : ""}${playing}`;
   el.dataset.motif = c.motif || "burst";
-  el.style.viewTransitionName = transitionName(c.id);
+  el.style.viewTransitionName = c.orchestrator ? PINNED_TRANSITION : transitionName(c.id);
   el.setAttribute("aria-label", c.label);
   el.querySelector(".portrait").title = c.voiceTitle ?? "";
   paintRing(el, c);
@@ -914,7 +919,7 @@ function paintBand(el, c) {
   const figure = look.querySelector(".figure");
   // A full card shows the whole figure (its stand, by the display's scale); a slim one the half figure.
   const stand = c.figure?.stand ?? null;
-  const whole = stand && !c.dim && c.tone !== "done";
+  const whole = stand && !c.slim;
   const srcset = whole ? `${stand.src1x} 1x, ${stand.src} 2x` : null;
   if (figure.getAttribute("srcset") !== srcset) {
     if (srcset) figure.srcset = srcset;
@@ -1080,7 +1085,18 @@ function render(snapshot) {
   paintLimits(now);
   const cards = sessions.map((s) => card(s, cast, now, request, native));
   const twoAccounts = accountsDiffer(cards);
-  for (const c of cards) c.showAccount = twoAccounts && Boolean(c.account);
+  const holder = roleHolder(sessions);
+  if (holder) {
+    const passed = holder.face !== lastHolder?.face || holder.session_id !== lastHolder.session_id;
+    lastHolder = holder;
+    if (passed) repaintKeeper?.();
+  }
+  for (const c of cards) {
+    c.showAccount = twoAccounts && Boolean(c.account);
+    c.orchestrator = c.id === holder?.session_id;
+    // A done or resting card folds to a slim band; the orchestrator's keeps its size, whatever its state.
+    c.slim = !c.orchestrator && (c.dim || c.tone === "done");
+  }
   cardOf = new Map(cards.map((c) => [c.id, c]));
   replayer.keep(new Set(cardOf.keys()));
   latest = { state, cards };
@@ -1101,12 +1117,13 @@ function render(snapshot) {
     // A session's first appearance is an event (wall.css .arriving): its
     // figure steps in over the frame and its banner settles into the header.
     // Several at once arrive in turn; a hidden window keeps theirs until shown.
+    // A handover is no arrival: the new holder crossfades into the pinned place.
+    const pinned = wall.querySelector(":scope > .card.orchestrator")?.dataset.key;
     let turn = 0;
     const make = (c) => {
       const el = tpl.content.firstElementChild.cloneNode(true);
       el.dataset.motif = c.motif || "burst";
-      if (arriving.has(c.id)) {
-        arriving.delete(c.id);
+      if (arriving.delete(c.id) && !(c.orchestrator && pinned)) {
         el.style.setProperty("--arrive-at", `${ARRIVE_STAGGER_MS * turn++}ms`);
         if (document.hidden) heldArrivals.add(c.id);
         else el.classList.add("arriving");
@@ -1139,11 +1156,11 @@ function render(snapshot) {
     syncNames();
     loops.prune(); // the loops of cards that left
     syncFullText();
-    // Auto looks again when a card arrives or leaves, or any hero wakes or rests, not when
+    // Auto looks again when a card arrives or leaves, the orchestrator's role passes, or a card with a loop wakes or rests, not when
     // one's text changes; that pass spaces the rows. Else the rows are spaced here, so a card that
     // changed kind (its row's figures with it) is spaced in this frame, not one late from the
     // wall's ResizeObserver.
-    const heroes = [...wall.querySelectorAll(":scope > .card.has-loop:not(.tone-done, .dim)")].map((el) => el.dataset.key);
+    const heroes = [...wall.querySelectorAll(":scope > :is(.card.orchestrator, .card.has-loop:not(.slim))")].map((el) => el.dataset.key);
     const ids = `${visible.map((c) => c.id).join(" ")}|${heroes.join(" ")}`;
     if (ids !== lastIds) {
       lastIds = ids;
@@ -1915,9 +1932,14 @@ let cardOf = new Map(); // the last painted card by id, to redraw rings for a ne
 /** The width the wall has when shown: the window's, less the docked panel (Queue or Ledger). */
 const probeWidth = () => innerWidth - edge.dockedWidth();
 
-// A tall hero spans two columns: landing in his row's last column, he wraps to the next row and
-// leaves that cell empty, mid-lane. Counted, not foreseen: in each lane (the cards between two
-// other children), every row but the last must take every column, whichever cards span.
+// The orchestrator's card, tall, spans two columns, and more cards may follow it than its row holds.
+// Counted, not foreseen: in each lane (the cards between two other children), every row but the
+// last must take every column, whichever cards span.
+const spanOf = (card, cols) => {
+  const { gridColumnStart: from, gridColumnEnd: to } = getComputedStyle(card);
+  if (to === "-1") return cols;
+  return from === "span 2" ? Math.min(2, cols) : 1;
+};
 function leavesHole(grid) {
   const cols = getComputedStyle(grid).gridTemplateColumns.split(" ").length;
   let lane = [];
@@ -1925,7 +1947,7 @@ function leavesHole(grid) {
     const rows = new Map();
     for (const card of lane) {
       const top = Math.round(card.getBoundingClientRect().top);
-      rows.set(top, (rows.get(top) ?? 0) + (getComputedStyle(card).gridColumnStart === "span 2" ? Math.min(2, cols) : 1));
+      rows.set(top, (rows.get(top) ?? 0) + spanOf(card, cols));
     }
     const taken = [...rows.entries()].sort((x, y) => x[0] - y[0]).map(([, n]) => n);
     return taken.slice(0, -1).some((n) => n < cols);
@@ -1969,7 +1991,8 @@ function comfortableFits(extra, hero) {
   if (!queueSection.hidden && getComputedStyle(queueSection).display !== "none") probe.append(queueSection.cloneNode(true));
   document.body.append(probe);
   const cards = [...grid.children];
-  const tallest = cards.reduce((a, b) => (b.offsetHeight > (a?.offsetHeight ?? -1) ? b : a), null);
+  const workers = cards.filter((el) => !el.classList.contains("orchestrator")); // one role, one card: the next to come is a worker
+  const tallest = (workers.length ? workers : cards).reduce((a, b) => (b.offsetHeight > (a?.offsetHeight ?? -1) ? b : a), null);
   for (let i = 0; i < extra && tallest; i++) grid.append(tallest.cloneNode(true));
   liftRows(grid); // its rows as the wall would space them, the clones' included
   // Fractional heights round up: a wall 0.4 px over still scrolls.
@@ -1990,14 +2013,14 @@ function showDensity() {
   if (away && want === "auto") return;
   if (away) shown = want;
   else {
-    // Density as ever, on the short hero. Then the hero stands tall (wall.css: 350 px
-    // wide, across two columns where there are two) when the comfortable wall still fits so and
-    // his two columns leave no cell empty; neither reads the hero on screen, so one call decides
+    // Density as ever, on the short hero. Then the hero, the orchestrator's card, stands tall
+    // (wall.css: 350 px wide, across two columns where there are three or more) when the
+    // comfortable wall still fits so and his two columns leave no cell empty; neither reads the hero on screen, so one call decides
     // what the next would. Under a 500 px wall (its content box) he stays short: no probe.
     shown = resolveDensity(want, shown, (extra) => comfortableFits(extra, "short"));
     const style = getComputedStyle(wall);
     const inner = probeWidth() - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-    const tallMayShow = shown !== "compact" && inner >= 500 && wall.querySelector(":scope > .card.has-loop:not(.tone-done, .dim)");
+    const tallMayShow = shown !== "compact" && inner >= 500 && wall.querySelector(":scope > .card.orchestrator.has-stand");
     wall.dataset.hero = tallMayShow && comfortableFits(0, "tall") ? "tall" : "short";
   }
   if (shown !== was) for (const el of wall.children) if (cardOf.has(el.dataset.key)) paintRing(el, cardOf.get(el.dataset.key));
@@ -2221,7 +2244,7 @@ function repaintTheme() {
   }
   refillPortrait();
   drawer.repaint();
-  queueFile?.();
+  repaintKeeper?.();
 }
 put(DEFAULT_THEME, loadedTheme(DEFAULT_THEME), false);
 // The picker wears each step once its file is in, and only then is the step

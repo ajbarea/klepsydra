@@ -480,7 +480,7 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   const standCss = css.slice(css.indexOf("/* Character art overwhelms its card (#388"), css.indexOf("/* The ring: the session's background crew"));
   assert.ok(standCss.length > 100, "the stand's rules sit in one place");
   assert.match(css, /\nvideo\.loop \{ display: none; \}/, "no video unless a full comfortable loop card shows it");
-  const FULL = '.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim)';
+  const FULL = '.wall:not([data-density="compact"]) .card.has-stand:not(.slim)';
   const px = (text, name) => Number(text.match(new RegExp(`${name}: (\\d+)px;`))?.[1]);
   const vars = block('.wall:not([data-density="compact"]) > *');
   // Over the top edge 8 px short of the row gap above, past the left border 4 px short of the gap between columns.
@@ -495,7 +495,7 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   const look = block(`${FULL} .look`);
   for (const decl of ["left: 0;", "top: 0;", "width: var(--stand-in);", "height: calc(var(--stand-h) - var(--stand-over));"]) assert.ok(look.includes(decl), decl);
   // The card holds the figure's part inside it, and its text starts past it (a cast card's text then wraps the figure, #821).
-  const card = block('.wall:not([data-density="compact"]) > .card.has-stand:not(.tone-done, .dim)');
+  const card = block('.wall:not([data-density="compact"]) > .card.has-stand:not(.slim)');
   assert.match(card, /min-height: calc\(var\(--stand-h\) - var\(--stand-over\) \+ 4px\);/, "and its widest borders: min-height is the border box");
   assert.match(card, /padding-left: var\(--text-from\);/);
   assert.match(block(`${FULL} header`), /margin-left: calc\(-1 \* var\(--text-from\)\);\s*padding-left: var\(--text-from\);/, "the band spans the card, its nameplate past the figure");
@@ -509,21 +509,26 @@ test("#388: a character stands whole over its full card's top and left edges, ne
     const [w, h] = [24, 27].map((at) => 1 + webp.readUIntLE(at, 3));
     assert.ok(Math.abs(w / h - c.stand[0]) < 0.002, `${c.name}'s poster, ${w} x ${h}, keeps the stand's aspect`);
   }
-  assert.match(block(`.wall:not([data-density="compact"]) .card.has-stand.has-loop:not(.tone-done, .dim) .figure`), /display: none;/, "the still gives way, on a full card only");
+  assert.match(block(`.wall:not([data-density="compact"]) .card.has-stand.has-loop:not(.slim) .figure`), /display: none;/, "the still gives way, on a full card only");
   const rules = [...standCss.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]*)\{([^{}]*)\}/g)];
   for (const [, sel, body] of rules) if (/video|figure/.test(sel)) assert.doesNotMatch(body, /mask|clip-path|filter/, `${sel.trim()}: alpha in the frames, not a mask or a per-frame filter`);
   // Every stand and loop rule is for a full comfortable card (or the lane name or row beside one).
   for (const [, sel] of rules) {
     if (!/has-(stand|loop)/.test(sel)) continue;
-    assert.match(sel, /^\s*\.wall(\[data-hero="tall"\])?:not\(\[data-density="compact"\]\)[\s\S]*:not\(\.tone-done, \.dim\)/, sel.trim());
+    assert.match(sel, /^\s*\.wall(\[data-hero="tall"\])?:not\(\[data-density="compact"\](, \[data-lanes\])?\)[\s\S]*:not\(\.slim\)/, sel.trim());
   }
   // The waves ride the stand's head, in a box that is the figure's.
   assert.match(block(`${FULL} .portrait`), /left: calc\(var\(--stand-hx\) \* var\(--stand-w\) - var\(--wall-face\) \/ 2\);\s*top: calc\(var\(--stand-hy\) \* var\(--stand-h\) - var\(--wall-face\) \/ 2\);/);
   assert.match(block(`${FULL} .aura`), /left: calc\(-1 \* var\(--stand-out\)\);\s*top: calc\(-1 \* var\(--stand-over\)\);\s*width: var\(--stand-w\);\s*height: var\(--stand-h\);/);
-  // The hero, when the wall has room: 350 px wide, across two columns where there are two.
-  assert.match(standCss, /\.wall\[data-hero="tall"\]:not\(\[data-density="compact"\]\) > :is\(\.card\.has-loop\.has-stand:not\(\.tone-done, \.dim\), \.lane-head:has\(\+ \.card\.has-loop\.has-stand:not\(\.tone-done, \.dim\)\)\) \{ --stand-w: 350px; \}/);
-  const two = standCss.slice(standCss.indexOf("@container wall (min-width: 856px)"));
-  assert.match(two, /\.wall\[data-hero="tall"\]:not\(\[data-density="compact"\]\) > \.card\.has-loop\.has-stand:not\(\.tone-done, \.dim\) \{ grid-column: span 2; \}/);
+  // The hero, the orchestrator's card, when the wall has room: 350 px wide, across two columns where there are three.
+  const TALL = String.raw`\.wall\[data-hero="tall"\]:not\(\[data-density="compact"\]\) > \.card\.orchestrator\.has-stand:not\(\.slim\)`;
+  assert.match(standCss, new RegExp(`${TALL} \\{ --stand-w: 350px; \\}`));
+  const three = standCss.slice(standCss.indexOf("@container wall (min-width: 1292px)"));
+  assert.match(three, /^[^}]*\.card\.orchestrator\.has-stand:not\(\.slim\) \{ grid-column: span 2; \}/);
+  assert.equal(3 * px(css, "--card-min") + 2 * px(css, "--space-7"), 1292, "three columns from 1292 px");
+  // Two columns, the split view: a row of its own in either density (#951).
+  const split = standCss.slice(standCss.indexOf("@container wall (min-width: 856px) and (max-width: 1291.98px)"));
+  assert.match(split, /^[^}]*\.wall > \.card\.orchestrator \{ --hero-w: 300px; grid-column: 1 \/ -1; min-height: var\(--worker-h, 0px\); \}/);
   assert.equal(2 * px(css, "--card-min") + px(css, "--space-7"), 856, "two columns from 856 px: two 420 px cards and the gap");
   // play() alone starts a loop, so reduced motion never does (idle.js).
   assert.doesNotMatch(`${html}${read("./fleet/idle.js")}${read("./fleet/wall.js")}`, /autoplay\s*=|["']autoplay["']|<video[^>]*\bautoplay/);
@@ -534,7 +539,7 @@ test("#821, #877: every comfortable card keeps its own height, and a cast card's
   assert.match(block('.wall:not([data-density="compact"]) > .card'), /align-self: start;/, "none stretched to a taller row-mate, at any width");
   // #877 undid #821's wrap: no float under the figure, every row in the column past it.
   assert.doesNotMatch(WALL_CSS, /\.meta::before|float:|display: flow-root/, "no row wraps under the figure's feet");
-  const card = block('.wall:not([data-density="compact"]) > .card.has-stand:not(.tone-done, .dim)');
+  const card = block('.wall:not([data-density="compact"]) > .card.has-stand:not(.slim)');
   assert.match(card, /padding-left: var\(--text-from\);/, "one left edge for every row, the footer's too");
 });
 
@@ -578,7 +583,7 @@ test("#817: the light comes from behind every figure's middle, and is down to --
     assert.match(js.replace(/Math\.(min|max)/g, ""), /^[\d\s.+\-*/(),]*$/, `${expr}: only px, cqi, calc(), min() and max() are evaluated`);
     return Function(`return ${js}`)();
   };
-  const FULL = '.wall:not([data-density="compact"]) .card.has-stand:not(.tone-done, .dim)';
+  const FULL = '.wall:not([data-density="compact"]) .card.has-stand:not(.slim)';
   const stage = block(".stage");
   // The rays, the glow and both masks hang off --rays-x and the fade tokens; nothing else places the light.
   assert.match(stage, /repeating-conic-gradient\(from 180deg at var\(--rays-x\) 120%,/);
@@ -600,23 +605,26 @@ test("#817: the light comes from behind every figure's middle, and is down to --
   assert.equal(px(header["padding-left"], header) - px("var(--fade-to)", header), 21, "seated: light down 21 px before the text");
   // A standing figure, in each width it takes: the cast, Heph's tall hero, and both in a one-column wall.
   const vars = decls(block('.wall:not([data-density="compact"]) > *'));
-  const card = decls(block('.wall:not([data-density="compact"]) > .card.has-stand:not(.tone-done, .dim)'));
+  const card = decls(block('.wall:not([data-density="compact"]) > .card.has-stand:not(.slim)'));
   const stand = decls(block(`${FULL} header`));
   const art = decls(block(`${FULL} :is(.figure, video.loop)`));
   const narrow = css.slice(css.indexOf("@container wall (max-width: 855.98px)"));
   const hero = css.match(/\.wall\[data-hero="tall"\][^{]*\{ --stand-w: (\d+px); \}/)[1];
+  const splitHero = css.match(/--hero-w: 300px;[\s\S]*?--stand-w: ([^;]+);/)[1].replace(/, (0px|1)\)/g, ")"); // each case sets the variables: no fallback to read
   const narrowCast = narrow.match(/> \* \{ --stand-w: ([^;]+); \}/)[1];
-  const narrowHero = narrow.match(/\.dim\)\)\) \{ --stand-w: ([^;]+); \}/)[1];
+  const narrowHero = narrow.match(/orchestrator\.has-stand:not\(\.slim\) \{ --stand-w: ([^;]+); \}/)[1];
   const cases = [
     ["cast", vars["--stand-w"], 1920, 100],
     ["Heph, the tall hero", hero, 1920, 165],
+    ["the split view's hero, workers short of him", splitHero, 902, 140, { "--hero-w": "300px", "--worker-h": "240px", "--stand-a": "1" }],
+    ["the split view's hero, a worker 352 px tall", splitHero, 902, 190, { "--hero-w": "300px", "--worker-h": "352px", "--stand-a": "1" }],
     ["cast, one column at 600", narrowCast, 600, 100],
     ["hero, one column at 500", narrowHero, 500, 140],
     ["cast, a 360 px wall", narrowCast, 360, 70],
     ["cast, a 320 px phone (its wall 264 px)", narrowCast, 264, 22],
   ];
-  for (const [what, w, cqi, middle] of cases) {
-    const env = { ...vars, ...card, ...seated, ...stand, "--stand-w": w }; // inherited first, the header's own rules last
+  for (const [what, w, cqi, middle, own = {}] of cases) {
+    const env = { ...vars, ...card, ...seated, ...stand, ...own, "--stand-w": w }; // inherited first, the header's own rules last
     const figMiddle = px(art.left, env, cqi) + px(art.width, env, cqi) / 2;
     const rays = px("var(--rays-x)", env, cqi);
     assert.equal(figMiddle, middle, `${what}: the figure's middle`);
@@ -627,6 +635,6 @@ test("#817: the light comes from behind every figure's middle, and is down to --
     assert.ok(text - Math.max(from, to) >= 21, `${what}: light down to --under-text ${text - Math.max(from, to)} px before the text at ${text} px`);
   }
   // Done and dim cards draw no light, and Compact no stage: neither needs an anchor.
-  assert.match(css, /\.card:is\(\.tone-done, \.dim\) \.stage \{ background: var\(--grain\); \}/);
+  assert.match(css, /\.card\.slim \.stage \{ background: var\(--grain\); \}/);
   assert.match(css, /\[data-density="compact"\] \.stage,[^{]*\{[^}]*display: none/);
 });

@@ -1100,7 +1100,7 @@ UNDER_FIGURES = """() => [...document.querySelectorAll('#wall > .card')].map((c)
   const steps = rowEls.slice(1).map((e, i) => Math.round(e.getBoundingClientRect().top - text[i].bottom) + (e.matches('.also, .crew-line') ? 4 : 0));
   const art = [...c.querySelectorAll('video.loop, .figure')].find((e) => getComputedStyle(e).display !== 'none')?.getBoundingClientRect()
     ?? { left: r.left, right: r.left, top: r.top, bottom: r.top, width: 0 };
-  const stand = c.matches('.has-stand:not(.tone-done, .dim)');
+  const stand = c.matches('.has-stand:not(.slim)');
   const got = { name: c.querySelector('header .name').textContent.trim(), stand,
     gap: Math.round(foot.top - Math.max(...text.map((t) => t.bottom))), rows: parseFloat(cs.rowGap),
     byFigure: r.height <= parseFloat(cs.minHeight) + 1, under: Math.round(r.bottom - art.bottom),
@@ -1140,7 +1140,7 @@ def figure_stands_on_its_card(wall):
         page = wall.open(width, height, cards, body)
         pick(page, ".density label:has([value=comfortable])")
         if full:
-            page.evaluate("() => { for (const c of document.querySelectorAll('#wall > .card.has-stand:not(.tone-done, .dim)')) c.querySelector('.unfold').click(); }")
+            page.evaluate("() => { for (const c of document.querySelectorAll('#wall > .card.has-stand:not(.slim)')) c.querySelector('.unfold').click(); }")
         page.wait_for_timeout(SETTLE_MS)
         for got in page.evaluate(UNDER_FIGURES):
             rows = got["band"] == 0 and all(abs(x - got["rows"]) <= 1 for x in got["steps"]) and got["playOver"] <= 0
@@ -1260,7 +1260,7 @@ ROW_GAPS = """() => {
     // A card's row is its grid track (its top less its margin): a row whose cards were lifted
     // unlike each other still reads as one row, and fails "level".
     const track = c.offsetTop - parseFloat(getComputedStyle(c).marginTop);
-    return { name: c.querySelector('.name').textContent, slim: c.matches(':is(.tone-done, .dim)'), track, top: r.top, bottom: r.bottom, left: r.left, right: r.right, artTop: art ? art.top : r.top };
+    return { name: c.querySelector('.name').textContent, slim: c.matches('.slim'), track, top: r.top, bottom: r.bottom, left: r.left, right: r.right, artTop: art ? art.top : r.top };
   });
   const rows = [];
   for (const c of cards) (rows.find((row) => Math.abs(row[0].track - c.track) <= 1) ?? rows[rows.push([]) - 1]).push(c);
@@ -1271,7 +1271,7 @@ ROW_GAPS = """() => {
     const r = h.getBoundingClientRect(), text = h.querySelector('.lane-name').getBoundingClientRect(), first = h.nextElementSibling;
     const art = [...first.querySelectorAll('video.loop, .figure')].find((e) => e.checkVisibility())?.getBoundingClientRect();
     const ft = first.getBoundingClientRect().top;
-    return { top: text.top, bottom: text.bottom, box: r.height, lane: h.dataset.lane, firstTop: ft, firstRise: art ? Math.max(0, ft - art.top) : 0, stand: first.matches('.has-stand:not(.tone-done, .dim)') };
+    return { top: text.top, bottom: text.bottom, box: r.height, lane: h.dataset.lane, firstTop: ft, firstRise: art ? Math.max(0, ft - art.top) : 0, stand: first.matches('.has-stand:not(.slim)') };
   });
   const rise = (row) => Math.round(Math.max(...row.map((c) => c.top - c.artTop)));
   // The least clear any of a row's figures keeps from a card above it.
@@ -1700,7 +1700,7 @@ HOLES = """() => { const w = document.getElementById('wall'); const cols = getCo
   const lanes = [[]]; for (const el of w.children) { if (el.classList.contains('card')) lanes.at(-1).push(el); else if (lanes.at(-1).length) lanes.push([]); }
   let holes = 0;
   for (const lane of lanes) { const rows = new Map();
-    for (const e of lane) { const t = Math.round(e.getBoundingClientRect().top); rows.set(t, (rows.get(t) ?? 0) + (getComputedStyle(e).gridColumnStart === 'span 2' ? 2 : 1)); }
+    for (const e of lane) { const t = Math.round(e.getBoundingClientRect().top); rows.set(t, (rows.get(t) ?? 0) + (getComputedStyle(e).gridColumnEnd === '-1' ? cols : getComputedStyle(e).gridColumnStart === 'span 2' ? 2 : 1)); }
     holes += [...rows.entries()].sort((x, y) => x[0] - y[0]).slice(0, -1).reduce((n, [, k]) => n + cols - k, 0); }
   const heroes = [...w.querySelectorAll(':scope > .card.has-loop')];
   return { hero: w.dataset.hero, cols, holes, heroes: heroes.length, index: heroes.map((c) => { let i = 0; for (let e = c.previousElementSibling; e && e.classList.contains('card'); e = e.previousElementSibling) i++; return i; }), spans: heroes.map((c) => getComputedStyle(c).gridColumnStart) }; }"""
@@ -1755,6 +1755,122 @@ def hero_leaves_no_hole(wall):
                         bad.append((layout, width, heroes, at, got))
                     page.close()
     wall.check(not bad and tall > 0, f"no empty cell in layouts D and B over 2 to 4 columns, Heph at each place, one or two of him ({tall} of 48 tall)", bad)
+
+
+RANK = {"needs_you": 0, "error": 1, "working": 2, "done": 3, "new": 4, "silent": 5}  # view.rs snapshot(): the reader's order
+
+
+def role_fixture(face="am_michael", status="working", age=60, workers=5, body=None):
+    """The orchestrator (`face`, in `status` for `age` seconds) among `workers`, in the order the app
+    sorts them, on two accounts. `body` takes busy()'s sessions as the workers."""
+    demo = json.loads(body) if body else json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    at = demo["at"]
+    lead = next(dict(s) for s in json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())["sessions"] if s["face"] == "am_michael")
+    lead.update(face=face, status=status, reason="approve Bash" if status == "needs_you" else None, status_at=at - age, started_at=at - 7200,
+                orchestrator=True, name="Orchestrator: hand the night queue over", background={"agents": 3, "shells": 3},
+                where={**lead["where"], "repo": "klepsydra", "worktree": None, "branch": "fix/sync-alert-932"}, account={"id": "a", "label": "Personal"},
+                reply={"text": "klepsydra's main branch CI went red, but it looks like a test that flakes under load. I reran it and it passed, so the queue moves on to the next review.", "at": at - 90})
+    rest = [dict(s) for s in demo["sessions"] if s["face"] not in ("am_michael", None) and s["status"] != "ended"][:workers]
+    for i, s in enumerate(rest):
+        s.update(account={"id": "b", "label": "RIT"}, status_at=at - 300 * (i + 1))
+    sessions = sorted([*rest, lead], key=lambda s: (RANK[s["status"]], -s["status_at"]))
+    return json.dumps({**demo, "sessions": sessions, "speaking": None})
+
+
+ROLE = """() => { const w = document.getElementById('wall'), cards = [...w.querySelectorAll(':scope > .card')], c = w.querySelector(':scope > .card.orchestrator');
+  const style = getComputedStyle(w), r = c.getBoundingClientRect(), workers = cards.filter((o) => o !== c).map((o) => o.getBoundingClientRect());
+  // Cut: text wider than its own box (the summary: taller), or past the card's edge.
+  const cut = [['epithet', '.epithet > span'], ['name', '.name'], ['task', '.task'], ['repo', '.repo'], ['branch', '.branch span'], ['account', '.acct span:last-child'], ['summary', '.said .reply']].filter(([, sel]) => {
+    const e = c.querySelector(sel), b = e.getBoundingClientRect();
+    return !e.checkVisibility() || !b.width || e.scrollWidth > e.clientWidth || (sel === '.said .reply' && e.scrollHeight > e.clientHeight + 1) || b.right > r.right;
+  }).map(([what]) => what);
+  const art = [c.querySelector('video.loop'), c.querySelector('.figure'), c.querySelector('.face')].find((e) => e?.checkVisibility()).getBoundingClientRect();
+  return { density: w.dataset.density, hero: w.dataset.hero, cols: style.gridTemplateColumns.split(' ').length, first: cards.indexOf(c), roles: w.querySelectorAll('.orchestrator').length,
+    corner: workers.every((o) => r.top < o.top + 1 && (r.left < o.left || r.bottom <= o.top)), row: Math.round(r.width) === Math.round(w.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)),
+    size: [Math.round(r.width), Math.round(r.height)], workers: [Math.round(Math.max(...workers.map((o) => o.width))), Math.round(Math.max(...workers.map((o) => o.height)))],
+    beside: workers.filter((o) => o.top < r.bottom - 1).length, under: Math.round(r.bottom - art.bottom), art: Math.round(art.width), cut }; }"""
+
+
+def orchestrator_pinned(wall):
+    """#951 (AJ, 12-22): the orchestrator's card is first, whichever of the two wears it, idle, the
+    oldest or the newest at work. In the split view (960) it takes the full row, at least as wide
+    and as tall as any worker, its epithet, repo, branch, account and summary whole, comfortable
+    or compact. At 1920 it is first with workers beside it, and no cell is left empty."""
+    states = [("done", 5000), ("working", 9000), ("working", 5), ("new", 5)]
+    runs = [(w, face, s, d, None) for w in (960, 1920) for face in ("am_michael", "bf_emma") for s in states[: 4 if face == "am_michael" else 2] for d in ("comfortable", "compact")]
+    # Workers at their tallest: all asking a long MCP tool, all in a long error.
+    runs += [(960, "bf_emma", ("done", 5000), d, busy(8, shape)) for shape in ("asking", "error") for d in ("comfortable", "compact")]
+    for width, face, (status, age), density, body in runs:
+        page = wall.open(width, 1000, 6, role_fixture(face, status, age, body=body))
+        pick(page, f".density label:has([value={density}])")
+        page.wait_for_timeout(SETTLE_MS)
+        got = page.evaluate(ROLE)
+        ok = got["first"] == 0 and got["roles"] == 1 and got["corner"] and got["density"] == density
+        if width == 960:
+            ok = ok and got["cols"] == 2 and got["row"] and got["beside"] == 0 and not got["cut"]
+            ok = ok and got["size"][0] >= got["workers"][0] and got["size"][1] >= got["workers"][1]
+            ok = ok and (density == "compact" or (got["art"] >= 300 and got["under"] <= 4))  # larger art, no band under it
+        else:
+            ok = ok and got["beside"] == (3 if got["hero"] == "short" or density == "compact" else 2) and page.evaluate(HOLES)["holes"] == 0
+        wall.check(ok, f"{face} {status} {age} s at {width} {density}{', workers at their tallest' if body else ''}: first{', the full row, nothing cut' if width == 960 else ''}", got)
+        page.close()
+    for layout in ("B", "D"):  # status lanes: above every lane, counted in none
+        page = wall.open(1920, 1400, 6, role_fixture("bf_emma", "done", 5000), query=f"&layout={layout}")
+        got = page.evaluate("() => { const w = document.getElementById('wall'); return { first: w.firstElementChild.className, counted: [...w.querySelectorAll('.lane-count')].reduce((n, e) => n + Number(e.textContent), 0) }; }")
+        wall.check("orchestrator" in got["first"] and got["counted"] == 5 and page.evaluate(ROLE)["row"], f"lanes {layout}: the orchestrator's row above every lane", got)
+        page.close()
+    for theme in ("professions", "dicebear"):  # portraits with no standing figure
+        for density in ("comfortable", "compact"):
+            page = wall.open(960, 1000, 6, role_fixture("bf_emma", "done", 5000), query=f"&theme={theme}")
+            pick(page, f".density label:has([value={density}])")
+            page.wait_for_timeout(SETTLE_MS)
+            got = page.evaluate(ROLE)
+            wall.check(got["first"] == 0 and got["row"] and not got["cut"] and got["size"][1] >= got["workers"][1], f"{theme} {density} at 960: first, the full row, nothing cut", got)
+            page.close()
+
+
+HANDOVER = """() => ({ order: [...document.querySelectorAll('#wall > .card')].map((c) => c.querySelector('.name').textContent),
+  role: [...document.querySelectorAll('#wall > .card.orchestrator')].map((c) => [c.querySelector('.name').textContent, c.style.viewTransitionName]),
+  arriving: document.querySelectorAll('#wall > .card.arriving').length, slides: window.__slides,
+  kept: document.querySelector('#queue-file .list-kept').textContent })"""
+
+
+def orchestrator_handover(wall):
+    """#951: the role passes while both run (Hephaestus, then Athena, started later): she takes the
+    pinned place in one crossfade, with no arrival banner, and none of it under reduced motion; he
+    becomes a worker's card; and the queue file's footer, recorded as kept by "Heph
+    (orchestrator)", names her, also once neither runs."""
+    spy = """window.__slides = []; { const start = Document.prototype.startViewTransition;
+      if (start) Document.prototype.startViewTransition = function (f) { const t = start.call(this, f);
+        t.ready.then(() => window.__slides.push(document.getAnimations().filter((a) => /view-transition-(old|new)\\(card-orchestrator\\)/.test(a.effect.pseudoElement ?? '')).map((a) => [a.effect.pseudoElement, a.effect.getTiming().duration]))).catch(() => {});
+        return t; }; }"""
+    for motion in ("no-preference", "reduce"):
+        page = open_app(wall, 960, 1000, keep=lambda s: s["face"] in ("am_michael", "af_bella", "af_sarah"), motion=motion, init=spy)
+        page.wait_for_function("window.__queue !== undefined")
+        page.evaluate("window.__queue.onmessage({path: 'C:/q.md', text: '# Q', problem: null, kept_by: 'Heph (orchestrator)', kept_voice: null})")
+        both = json.loads(json.dumps(page.snapshot))
+        heph = next(s for s in both["sessions"] if s["face"] == "am_michael")
+        heph.update(orchestrator=True, status="working", reason=None, started_at=heph["status_at"] - 7200)
+        send(page, both)
+        before = page.evaluate(HANDOVER)
+        athena = {**heph, "session_id": "demo-99-bf_emma", "face": "bf_emma", "name": "Athena orchestrator handoff", "started_at": heph["started_at"] + 7000, "status": "new"}
+        both["sessions"].append(athena)  # last in the app's order
+        page.evaluate("window.__slides.length = 0")
+        send(page, both)
+        page.wait_for_timeout(SETTLE_MS)
+        after = page.evaluate(HANDOVER)
+        still = motion == "reduce"
+        fades = {pseudo.split("(")[0]: ms for pseudo, ms in (after["slides"][0] if after["slides"] else [])}
+        ok = before["role"] == [["Hephaestus", "card-orchestrator"]] and before["kept"] == "Kept by Hephaestus (orchestrator)"
+        ok = ok and after["order"][0] == "Athena" and "Hephaestus" in after["order"][1:] and after["role"] == [["Athena", "card-orchestrator"]] and after["arriving"] == 0
+        ok = ok and after["kept"] == "Kept by Athena (orchestrator)"
+        ok = ok and (after["slides"] == [] if still else set(fades) == {"::view-transition-old", "::view-transition-new"} and max(fades.values()) <= 400)
+        wall.check(ok, f"the role passes ({motion}): Athena in the pinned place, {'no motion' if still else 'one short crossfade'}, the footer names her", [before, after])
+        both["sessions"] = [s for s in both["sessions"] if not s.get("orchestrator")]
+        send(page, both)
+        gone = page.evaluate(HANDOVER)
+        wall.check(gone["role"] == [] and gone["kept"] == "Kept by Athena (orchestrator)", f"between two orchestrators ({motion}) the footer keeps the last one's name", gone)
+        page.close()
 
 
 def idle_loop(wall):
@@ -6931,6 +7047,8 @@ def main() -> int:
             portrait_dialog,
             idle_loop,
             idle_loop_beside,
+            orchestrator_pinned,
+            orchestrator_handover,
             hero_leaves_no_hole,
             waves_move_again_once_shown,
             portrait_moves,

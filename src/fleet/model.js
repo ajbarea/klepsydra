@@ -3,7 +3,7 @@
 
 import { markerWidth, mix, mixOklab, readableOn } from "./contrast.js";
 import { medallion } from "./medallion.js";
-import { castAccent, castCharacter, castFiles, voiceName } from "./cast.js";
+import { ORCHESTRATOR_FACES, castAccent, castCharacter, castFiles, voiceName } from "./cast.js";
 import { ledgerLine } from "./ledger.js";
 
 export { voiceName };
@@ -197,8 +197,21 @@ export function drawerCharacters(sessions, cast, day) {
   return map;
 }
 
-/** The orchestrator's faces, Hephaestus and Athena (src-tauri/fleet/src/faces.rs HEPH, ATHENA). */
-export const ORCHESTRATOR_FACES = ["am_michael", "bf_emma"];
+/**
+ * The session that holds the orchestrator's role: of the live ones flagged with it, the newest
+ * started. During a handover the old holder and the new one (or a warm backup) both carry the
+ * flag (view.rs `one_orchestrator_a_face`), and Today's row picks its holder the same way
+ * (orch.js). A tie goes to the larger id, as in view.rs. Null when none runs.
+ */
+export function roleHolder(sessions) {
+  let best = null;
+  for (const s of sessions) {
+    if (s.orchestrator !== true || s.status === "ended") continue;
+    const newer = best && ((s.started_at ?? 0) - (best.started_at ?? 0) || (s.session_id > best.session_id ? 1 : -1));
+    if (!best || newer > 0) best = s;
+  }
+  return best;
+}
 
 /** "Hermes, 2 agents and 1 shell running in background, working, prompt free, 2 minutes" */
 export function accessibleName(s, cast, nowMs) {
@@ -228,6 +241,9 @@ export const orderChanged = (before, after) =>
 
 /** Slide only a snapshot that reorders cards already on the wall; never the first paint or a tick. */
 export const shouldSlide = (was, next, snapshot) => Boolean(snapshot) && was.length > 0 && orderChanged(was, next);
+
+/** The pinned card's view-transition name: one for whoever holds the role, so a handover crossfades in place. */
+export const PINNED_TRANSITION = "card-orchestrator";
 
 /** The card's view-transition name, or "" unless the id is uuid-shaped. */
 export const transitionName = (id) => (/^[0-9a-f-]{36}$/i.test(id) ? `card-${id}` : "");

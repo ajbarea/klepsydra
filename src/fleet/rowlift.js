@@ -48,7 +48,7 @@ export function laneSpacing({ stand, firstRise, rowRise, line, first }, { gap, s
 }
 
 const ART = ".figure, video.loop";
-const STAND = ".has-stand:not(.tone-done, .dim)";
+const STAND = ".has-stand:not(.slim)";
 
 /** How far `card`'s art rises past its border box's top, by layout boxes (an arrival's scale ignored). */
 function riseOf(card) {
@@ -70,15 +70,32 @@ const put = (el, prop, value) => {
   else if (el.style.getPropertyValue(prop) !== value) el.style.setProperty(prop, value);
 };
 
+/** The tallest worker's card, Full text shut: the orchestrator's card is never smaller (wall.css --worker-h). */
+function workerHeight(cards) {
+  let tallest = 0;
+  for (const card of cards) if (!card.matches(".orchestrator, .open-text")) tallest = Math.max(tallest, card.offsetHeight);
+  return tallest;
+}
+
+/** Compact: the orchestrator's card, alone on its row in the split view, is a row of its own height (wall.css data-lead-row). */
+function leadRow(grid, kids) {
+  const lead = kids.find((el) => el.matches(".card.orchestrator"));
+  const alone = Boolean(lead) && getComputedStyle(lead).gridColumnEnd === "-1";
+  if (grid.hasAttribute("data-lead-row") !== alone) grid.toggleAttribute("data-lead-row", alone);
+  if (lead) put(lead, "--worker-h", alone ? `${workerHeight(kids.filter((el) => el.classList.contains("card")))}px` : null);
+}
+
 /**
  * Sets --row-lift on every card of a comfortable `grid`, and --lane-above on each lane's name
- * (rooms.css); clears both on a compact one. A grid not laid out (hidden) keeps what it has. Reads
+ * (rooms.css), and --worker-h on the
+ * orchestrator's card; a compact one keeps only the last. A grid not laid out (hidden) keeps what it has. Reads
  * every box before writing any, and writes only a value that changed, so the wall lays out once.
  */
 export function liftRows(grid) {
   const kids = [...grid.children];
   if (grid.dataset.density === "compact") {
     for (const el of kids) put(el, el.classList.contains("card") ? "--row-lift" : "--lane-above", null);
+    leadRow(grid, kids);
     return;
   }
   if (!grid.getClientRects().length) return;
@@ -87,6 +104,8 @@ export function liftRows(grid) {
   const cards = kids.filter((el) => el.classList.contains("card"));
   const index = new Map(cards.map((card, i) => [card, i]));
   const read = cards.map((card) => ({ track: card.offsetTop - (parseFloat(getComputedStyle(card).marginTop) || 0), rise: riseOf(card) }));
+  const lead = cards.find((card) => card.classList.contains("orchestrator"));
+  const workerH = lead ? workerHeight(cards) : 0;
   const { rows, rowOf } = rowsOf(read);
   const lifts = rows.map((row) => liftOf(row.rise, sizes.gap, CLEAR));
   const above = new Map();
@@ -98,6 +117,7 @@ export function liftRows(grid) {
     lifts[at] = lane.lift;
     above.set(head, `${lane.above}px`);
   }
+  if (lead) put(lead, "--worker-h", `${workerH}px`);
   for (const el of kids) {
     if (index.has(el)) put(el, "--row-lift", `${lifts[rowOf[index.get(el)]]}px`);
     else put(el, "--lane-above", above.get(el) ?? null);

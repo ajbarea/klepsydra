@@ -38,17 +38,27 @@ const LANES = {
   ],
 };
 
+/** The orchestrator's card first, the rest in their own order (#951): it never moves with the sort. */
+export function pinFirst(cards) {
+  const at = cards.findIndex((c) => c.orchestrator);
+  return at < 1 ? cards : [cards[at], ...cards.slice(0, at), ...cards.slice(at + 1)];
+}
+
 /**
- * The cards in status lanes for `layout`: a `{lane, label, count}` head
- * before each lane that has cards, each lane in the cards' own order. E keeps
- * the wall as it is (no heads).
+ * The wall's children for `layout`: the orchestrator's card first, above every
+ * lane, then the other cards in status lanes, a `{lane, label, count}` head
+ * before each lane that has cards, each lane in the cards' own order. E has
+ * no heads.
  */
-export function lanes(cards, layout) {
+export function lanes(all, layout) {
   const defs = LANES[layout];
-  if (!defs) return cards;
+  const pinned = pinFirst(all);
+  if (!defs) return pinned;
+  const lead = pinned[0]?.orchestrator ? [pinned[0]] : [];
+  const cards = pinned.slice(lead.length);
   const groups = defs.map(() => []);
   for (const c of cards) groups[defs.findIndex(([, , takes]) => takes(c.status))].push(c);
-  const out = [];
+  const out = lead;
   defs.forEach(([lane, label], i) => {
     if (!groups[i].length) return;
     out.push({ lane, label, count: groups[i].length });

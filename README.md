@@ -650,6 +650,15 @@ reply on one line and its buttons), and ended, silent and not-started ones are
 dimmer. The grid uses
 columns at least 420 px wide: four at 1920 px, two at 1280, one at 800.
 
+The orchestrator's card stays put (#951): it is always the first card, whatever
+the sort, above every status lane, and it keeps its full size when its turn is
+done. At two columns (the split view) it takes a row of its own, never smaller
+than a worker's card, with a larger figure and its epithet, chips and summary
+whole. With three columns or more it stands across two while the wall has room,
+and workers fill the rest of its row. During a handover two sessions carry the
+role: the one started last holds the place, and it crossfades in (reduced motion:
+no fade).
+
 While keryx plays a line, the speaking session's portrait shows it. keryx
 writes `speaking.json` into the fleet folder for each sentence (its
 `docs/speaking-signal.md` is the contract), and the overlay gives it to the
@@ -990,7 +999,7 @@ face) breathes in their figure's place: a muted cut-out video of 2.6 s (his) or
 its left border (his forge's smoke and embers drift up over the band and the wall;
 her threads shimmer between her floating plans) and returns to its first frame. It plays only
 while the card is on screen, the wall is shown and not minimized, and the card
-is not dimmed; otherwise it holds its first frame, as it does under reduced
+is not dimmed (the orchestrator's never is); otherwise it holds its first frame, as it does under reduced
 motion, where it never loads. A slim (done or dim) card and a wall under 500 px
 (one column) keep the still figure, and Compact the round portrait; the phone wall and engines that do not draw
 VP9's alpha (WebKit) show the first frame. A loop
@@ -1177,8 +1186,8 @@ Never use `tailscale funnel` for this: Funnel puts the wall on the open
 internet. The server refuses any request Funnel forwards, and any request
 whose Host is not loopback or a `*.ts.net` name.
 
-On the phone the wall is one column of compact cards, needs-you first, under
-a tally that stays at the top. It updates as the desktop's does, over one
+On the phone the wall is one column of compact cards, the orchestrator's first
+and then needs-you, under a tally that stays at the top. It updates as the desktop's does, over one
 event stream. Nothing on it acts on a session: every session action and the
 ledger stay on the desktop, though a wrap-up's answers and readiness count
 show. Touch has no hover, so a card that cuts text short shows **Full text**,
@@ -1434,7 +1443,9 @@ keeps the queue runs
 bash ~/.claude/klepsydra-fleet.sh queue set ~/fleet/queue.md --by "Hermes (orchestrator)"
 ```
 
-and the queue file names who keeps it ("Kept by Hermes (orchestrator)").
+and the queue file names who keeps it ("Kept by Hermes (orchestrator)"). A name
+that ends in "(orchestrator)" follows the role: once a session holds it, the line
+names that session, so a handover needs no second `queue set`.
 `queue show` prints the current choice and `queue clear` goes back to the
 default. Both write `queue.json` in klepsydra's data folder, the newest choice
 wins, and it applies within five seconds. `--by` takes a name of 1 to 80

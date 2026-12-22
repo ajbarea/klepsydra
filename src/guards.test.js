@@ -676,7 +676,7 @@ test("the wall slides a reorder inside a feature-detected view transition, else 
   assert.match(src, /typeof document\.startViewTransition === "function"/);
   assert.match(src, /document\.startViewTransition\(\(\) => sync\(\)\)/);
   assert.match(src, /shouldSlide\(was,/);
-  assert.match(src, /style\.viewTransitionName = transitionName\(c\.id\)/);
+  assert.match(src, /style\.viewTransitionName = c\.orchestrator \? PINNED_TRANSITION : transitionName\(c\.id\)/, "whoever holds the role is one box, so a handover crossfades in it");
   assert.match(src, /started\.has\(el\.dataset\.key\) && !reducedMotion\(\)/, "no pulse class under reduced motion");
   assert.match(src, /startedNeeding\(/);
 });

@@ -59,10 +59,11 @@ export const openByDefault = (title) => /^running now\b/i.test(String(title).tri
  * Show the queue file in `section` under the Agents wall: one line until
  * opened, then its sections folded but Running now, each as the viewer left
  * it across repaints. `cast()` is the character theme worn, which names the
- * file's keeper; `onToggle()` runs when the viewer opens or folds it.
- * Returns `retheme`.
+ * file's keeper; `holder()` is the orchestrator's name now, or null;
+ * `onToggle()` runs when the viewer opens or folds it. Returns the keeper
+ * line's repaint, for a new theme or a new holder.
  */
-export function createQueueFile({ section, cast = () => null, onToggle = () => {} }) {
+export function createQueueFile({ section, cast = () => null, holder = () => null, onToggle = () => {} }) {
   const content = section.querySelector(".queue-content");
   const pathLine = section.querySelector(".list-path");
   const keeper = section.querySelector(".list-kept");
@@ -109,7 +110,7 @@ export function createQueueFile({ section, cast = () => null, onToggle = () => {
   }
 
   const paintKeeper = () => {
-    const name = keeperName(keptBy, keptVoice, cast());
+    const name = keeperName(keptBy, keptVoice, cast(), holder());
     keeper.hidden = !name;
     keeper.textContent = name ? `Kept by ${name}` : "";
     keeper.title = keptBy && name !== keptBy ? `Set as ${keptBy}` : "";

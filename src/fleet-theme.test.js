@@ -313,11 +313,11 @@ test("the wall, the strip and the drawer read the theme now worn, not a fixed ca
   assert.match(read("src/main.js"), /cast: \(\) => theme,/, "and draws the theme now worn");
   const html = read("src/wall.html");
   assert.match(html, /<label class="theme-pick"[^>]*><span>Characters<\/span><select id="theme"><\/select><\/label>/);
-  assert.match(wall, /refillPortrait\(\);\n  drawer\.repaint\(\);\n  queueFile\?\.\(\);/, "a switch refills an open portrait, the Ledger and the queue file's keeper, reading nothing");
+  assert.match(wall, /refillPortrait\(\);\n  drawer\.repaint\(\);\n  repaintKeeper\?\.\(\);/, "a switch refills an open portrait, the Ledger and the queue file's keeper, reading nothing");
   const drawer = read("src/fleet/drawer.js");
   assert.match(drawer, /const key = JSON\.stringify\(\[view, filter, \[\.\.\.names\], cast\(\)\.label\]\);/, "the Ledger repaints for a new theme");
   assert.match(drawer, /repaint: \(\) => paint\(\),/);
-  assert.match(read("src/fleet/queuepanel.js"), /const name = keeperName\(keptBy, keptVoice, cast\(\)\);/);
+  assert.match(read("src/fleet/queuepanel.js"), /const name = keeperName\(keptBy, keptVoice, cast\(\), holder\(\)\);/);
   assert.match(wall, /if \(said\.length\) announce\(said\.join\("\. "\)\);\n    refillPortrait\(\);/, "and so does a snapshot, the phone's theme with it");
   assert.match(read("src/fleet/wall.css"), /\.served \.gear,/, "no picker on the phone");
 });
@@ -359,4 +359,16 @@ test("the Queue's keeper is a character only by the voice the hook recorded; a t
     }
   }
   assert.equal(keeperName(null, null, THEMES.kourai), null);
+});
+
+test("#951: a queue file the orchestrator keeps names whoever holds the role now", () => {
+  const t = THEMES.kourai;
+  // AJ's own record: set by Heph, by name, while Athena holds the role.
+  assert.equal(keeperName("Heph (orchestrator)", null, t, "Athena"), "Athena (orchestrator)");
+  assert.equal(keeperName("Hephaestus", "am_michael", t, "Athena"), "Athena (orchestrator)", "set by the hook, in the other face");
+  assert.equal(keeperName("Athena", "bf_emma", t, "Hephaestus"), "Hephaestus (orchestrator)", "and back");
+  assert.equal(keeperName("Heph (orchestrator)", null, t, null), "Heph (orchestrator)", "no orchestrator seen: as typed");
+  for (const [typed, voice, want] of [["AJ", null, "AJ"], ["Chronos", "bm_george", "Chronos"], [null, null, null], ["the orchestrator's notes", null, "the orchestrator's notes"]]) {
+    assert.equal(keeperName(typed, voice, t, "Athena"), want, `kept by ${typed}: not the role's`);
+  }
 });
