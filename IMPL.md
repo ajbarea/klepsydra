@@ -1,5 +1,25 @@
 # IMPL: klepsydra main
 
+## Branch feat/settings-384 (#384, #616; replaces #493): one Settings page
+- Plan and AJ's decisions: the 12-22 comment on #384. Slices, a PR each: a1 the page, every setting in it, the
+  short tray; a2 tray Troubleshooting: Reload, GPU rendering, Reset app settings; b palette studio (#616), a mini
+  Streams in the preview; c What's new switch, once #950 exists.
+- a1: `settings/registry.js` (rows as data, `fallback` = the app's default), `fleet/settings.js` (the page, built on
+  first open), `fleet/stage.js` (the live preview), `meter.js` + `src-tauri/src/meter.rs` (hidden meter reads
+  nothing), `tray.rs` (menu as data). Wall state is bound (`bindings` in wall.js), the rest goes through commands.
+- a1 done: code, unit tests, README. Wall toolbar on one line at 954 px (two-row right side under 1080 px).
+- PR #959 (a1); a2 on feat/settings-384-tools, b on feat/palette-616, both stacked on it, worktrees beside this one.
+- Review r1 (/code-review 6, reader 9), r2 (2 Should-fix, one cause: `refuse()` in settings.js is now the only writer
+  of a row's note; the phone wall answers `{on, running, why}`): fixed. r3 at a6d4d6ed: clean, 6 Minor, 5 fixed.
+  Deferred, Minor: a card's Undo hides under Settings during an End countdown (as on main); a refused file pick's
+  reason could go if the window's focus event came after the answer (unproven).
+- Ledger: Settings shuts and reopens it, so `resume()` in drawer.js paints the last read and reads once, 5 s after it.
+- Live check 12-22 (build of 2a128bba, own data and WebView2 folders): first run and restart all passed, 1920/954/390.
+- r4 (verify pass at 14ea23c1): mergeable, 5 Minor, all fixed; `src/fleet-drawer.test.js` runs the Ledger's return in CI.
+- a1 next: CI green, merge, `fleet install`, close #493 with a pointer.
+- Verify: `node --test src/*.test.js`, `cargo test -p klepsydra-fleet --lib`,
+  `fleet heavy uv run --no-project --with playwright python -I scripts/test_wall_browser.py [case...]`.
+
 ## Landed 12-22: #884, #882 one face allocator, one `face` field (PR #942, a56435f2)
 - Design: docs/faces.md. The fleet hook's `allocate_face` gives each session one face at its start, in
   its record; crate, pages, Ledger, strip, phone, doctor, handoff and keryx only read it. Gone: own-voice

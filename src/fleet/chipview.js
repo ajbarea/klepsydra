@@ -1,6 +1,6 @@
 // The gauge strip's chips as DOM: a mark, a bold value, the reset, a pip per
 // window, and the account's portraits docked beside it. Linear is one row (the
-// tray's Compact); stacked is a line per account with every window (the tray's Full).
+// Compact setting); stacked is a line per account with every window.
 import { rampColor, windowLabel } from "../gauge.js";
 import { STALE_AFTER_MS, ageText, cellWhen, rowAge } from "./chips.js";
 import { syncChildren } from "./dom.js";

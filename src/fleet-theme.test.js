@@ -296,30 +296,27 @@ test("the wall, the strip and the drawer read the theme now worn, not a fixed ca
   assert.doesNotMatch(wall, /cast\.json/);
   assert.match(wall, /cast: \(\) => cast,/, "the drawer asks for the theme each time");
   assert.match(wall, /subscribeTheme\(\(id\) => \{\s*clearTimeout\(noWord\);\s*if \(picking\) return;\s*wearSoon\(id\)\.then\(ready\);\s*\}\);/, "the app's word, unless a choice waits to be saved; once named, the first paint waits for its file, at most THEME_WAIT_MS");
-  assert.match(wall, /wearTheme\(themePicker\.value\)\.then\(\(worn\) => \{\s*firstReady\(\);/, "a theme picked before the app's word lets the first paint go once it settles");
+  assert.match(wall, /wearTheme\(themeShown\)\.then\(\(worn\) => \{\s*firstReady\(\);/, "a theme picked before the app's word lets the first paint go once it settles");
   assert.match(wall, /if \(worn === null\) return; \/\/ a later choice took over/, "a load the picker moved past touches nothing");
   assert.match(wall, /firstTheme\.then\(\(\) => subscribe\(receive, showLink\)\);/, "the first paint waits for the theme worn");
   assert.match(wall, /document\.documentElement\.dataset\.theme = next;/, "html[data-theme] names the theme, as a CSS colour theme");
   assert.match(wall, /\? \(\) => wearSoon\(message\.theme, false\)[^\n]*\n\s*inbox = inbox\s*\.then\(theme\)\s*\.then\(\(\) => take\(message\)\)\s*\.catch\(/, "the phone wears each snapshot's theme before painting it, in order, and one it cannot show stops none after it");
   assert.match(wall, /saving = setTimeout\(saveTheme, THEME_SAVE_MS\);/, "saved where the picker rests");
-  for (const [target, event] of [["themePicker", "blur"], ["", "blur"], ["", "pagehide"]]) {
-    assert.match(wall, new RegExp(`${target ? `${target}\\.` : "\\n"}addEventListener\\("${event}", flushTheme\\);`), `a waiting choice is saved on ${target || "window"} ${event}`);
-  }
+  for (const event of ["blur", "pagehide"]) assert.match(wall, new RegExp(`\\naddEventListener\\("${event}", flushTheme\\);`), `a waiting choice is saved on window ${event}`);
+  assert.match(wall, /flush: \(\) => flushTheme\(\),/, "and as the row lets go of the focus");
   assert.match(wall, /if \(document\.hidden\) flushTheme\(\);/);
-  assert.match(wall, /setText\(themeNote, `Not saved: \$\{err\}`\);/, "a refused save says so");
+  assert.match(wall, /sayTheme\(`Not saved: \$\{err\}`\);/, "a refused save says so, in the bar and on the settings page");
   assert.doesNotMatch(read("src/fleet/strip.js"), /cast\.json|import cast/);
   assert.match(read("src/main.js"), /subscribeTheme\(\(id\) => \{\s*clearTimeout\(noWord\);\s*setTimeout\(ready, THEME_WAIT_MS\);[^\n]*\n\s*wanted = id;\s*loadTheme\(id\)\s*\.then\(\(next\) => \{\s*if \(wanted !== id \|\| next === theme\) return;\s*theme = next;\s*render\(\);/, "the gauge's strip redraws on a switch, once the theme is loaded");
   assert.match(read("src/main.js"), /await first;\s*drawStrip = mountStrip\(/, "and first draws in the theme worn");
   assert.match(read("src/main.js"), /cast: \(\) => theme,/, "and draws the theme now worn");
-  const html = read("src/wall.html");
-  assert.match(html, /<label class="theme-pick"[^>]*><span>Characters<\/span><select id="theme"><\/select><\/label>/);
   assert.match(wall, /refillPortrait\(\);\n  drawer\.repaint\(\);\n  queueFile\?\.\(\);/, "a switch refills an open portrait, the Ledger and the queue file's keeper, reading nothing");
   const drawer = read("src/fleet/drawer.js");
   assert.match(drawer, /const key = JSON\.stringify\(\[view, filter, \[\.\.\.names\], cast\(\)\.label\]\);/, "the Ledger repaints for a new theme");
   assert.match(drawer, /repaint: \(\) => paint\(\),/);
   assert.match(read("src/fleet/queuepanel.js"), /const name = keeperName\(keptBy, keptVoice, cast\(\)\);/);
   assert.match(wall, /if \(said\.length\) announce\(said\.join\("\. "\)\);\n    refillPortrait\(\);/, "and so does a snapshot, the phone's theme with it");
-  assert.match(read("src/fleet/wall.css"), /\.served \.gear,/, "no picker on the phone");
+  assert.match(read("src/fleet/wall.css"), /\.served \.gear,/, "no settings on the phone");
 });
 
 test("each profession's glyph carries its own licence: Feather's MIT where Lucide's LICENSE says it derives from Feather", () => {

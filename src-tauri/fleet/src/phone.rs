@@ -262,7 +262,8 @@ pub fn asset_type(path: &str) -> Option<&'static str> {
             | "sw.js"
             | "vendor/markdown-it/markdown-it.esm.min.mjs"
     );
-    let folder = path.starts_with("fleet/") || path.starts_with("phone/");
+    let folder =
+        path.starts_with("fleet/") || path.starts_with("phone/") || path.starts_with("settings/");
     let clean = !path.is_empty()
         && path.len() <= 200
         && path
@@ -869,7 +870,7 @@ async fn accept(std_listener: std::net::TcpListener, limits: Limits, shared: Arc
         Ok(l) => l,
         Err(e) => {
             let at = shared.bound;
-            log::error!("phone: wall server on {at} stopped; untick and tick Phone wall to start it again: {e}");
+            log::error!("phone: wall server on {at} stopped; turn Phone wall off and on in Settings to start it again: {e}");
             return;
         }
     };

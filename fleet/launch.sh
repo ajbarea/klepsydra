@@ -123,7 +123,7 @@ fi
 # The subagent cap enforces the briefs' rule of at most two at a time.
 # FLEET_SETTINGS="" starts it without them (the orchestrator, fleet recover).
 # Who speaks is keryx's own setting, which `fleet voices` keeps in line with
-# the tray's Voices mode, so no session is started with KERYX_ENABLED.
+# Settings' Voices mode, so no session is started with KERYX_ENABLED.
 settings=${FLEET_SETTINGS-$FLEET_STATE/worker-settings.json}
 # Never the launcher's own KERYX_VOICE: a session launching another (Heph a
 # worker) would hand it its own voice. A worker needs none: keryx speaks in the

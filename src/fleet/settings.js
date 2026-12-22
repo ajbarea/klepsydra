@@ -1,0 +1,653 @@
+// The settings page: rows from settings/registry.js, applied at once, found
+// by search, beside a live preview (stage.js) that answers each change. A row
+// shows what its command returned, never what was asked for, so a held or
+// refused change reads as it is.
+
+import { createLog } from "../log.js";
+import { changed, filterRows, ROWS, SECTIONS } from "../settings/registry.js";
+import { createStage } from "./stage.js";
+
+const log = createLog("fleet/settings");
+const FOUND_MS = 1600; // how long a row the page was opened for stays marked (settings.css .found)
+
+/** A row's view, from what its command returned (registry.js `view`). */
+export function viewOf(row, raw) {
+  return row.view ? row.view(raw) : { value: raw };
+}
+
+/**
+ * What `row` shows now: its binding's view (state the wall holds), or its
+ * read's answer through `view`. Rejects when the row cannot be read.
+ */
+export async function readRow(row, invoke, bindings = {}) {
+  if (row.bind) {
+    const b = bindings[row.bind];
+    if (!b) throw new Error(`no ${row.bind} control to bind`);
+    return b.view();
+  }
+  return viewOf(row, await row.read(invoke));
+}
+
+/**
+ * Apply `value` to `row` the one way it is applied: a bound row through the
+ * wall's own function; any other through its command. Resolves with what the
+ * row shows afterwards, from the command's answer or the shared state the
+ * function left.
+ */
+export async function apply(row, invoke, value, bindings = {}) {
+  return (await applied(row, invoke, value, bindings)).view;
+}
+
+/** `apply`, with the command's raw answer, which rows sharing it (registry `shares`) show too. */
+async function applied(row, invoke, value, bindings) {
+  if (row.bind) {
+    await bindings[row.bind].write(value);
+    return { view: bindings[row.bind].view() };
+  }
+  const raw = await row.write(invoke, value);
+  return { view: viewOf(row, raw), raw };
+}
+
+/**
+ * Whether what a row read may still be shown: `turn` moves on with each read
+ * and each write of the row, so a slow read that began before a click never
+ * undoes it.
+ */
+export function createTurns() {
+  let turn = 0;
+  let writing = 0;
+  return {
+    /** A read begins; the function says, once it lands, whether it still counts. */
+    read() {
+      const mine = ++turn;
+      return () => mine === turn && writing === 0;
+    },
+    /** A write begins; call the function when it has landed. */
+    write() {
+      turn++;
+      writing++;
+      return () => {
+        turn++;
+        writing--;
+      };
+    },
+  };
+}
+
+/** The words of a refusal: a Tauri command rejects with a string. */
+const why = (err) => (typeof err === "string" ? err : (err?.message ?? String(err)));
+
+/** The words for `value` on `row`, as its control offers it. */
+export function valueWords(row, value, options = row.control.options ?? []) {
+  const o = options.find((x) => x.value === value);
+  if (o) return o.label;
+  if (typeof value === "boolean") return value ? "on" : "off";
+  return row.control.type === "range" ? `${value}%` : String(value);
+}
+
+const make = (tag, props = {}, ...children) => {
+  const el = Object.assign(document.createElement(tag), props);
+  el.append(...children);
+  return el;
+};
+
+const LAYOUT_ART = {
+  B: '<rect x="1" y="1" width="62" height="38" rx="4"/><path class="floor" d="M7 12h22v9H7zM35 12h22v9H35zM7 25h22v9H7zM35 25h22v9H35z"/><path class="door" d="M7 5h14v3H7z"/>',
+  D: '<rect x="1" y="1" width="62" height="38" rx="4"/><path class="door" d="M5 5h20v30H5z"/><path class="floor" d="M30 7h28v12H30zM30 22h28v12H30z"/>',
+  E: '<rect x="1" y="1" width="62" height="38" rx="4"/><path class="floor" d="M7 7h20v12H7zM7 22h20v12H7zM31 7h10v12H31zM31 22h10v12H31z"/><path class="door" d="M43 1h16a4 4 0 0 1 4 4v30a4 4 0 0 1-4 4H43z"/>',
+};
+
+/**
+ * Mount the page into `container`. `bindings` holds the wall's state by
+ * registry `bind` name, each { view(), write(value), flush?(), latest? }
+ * (`latest`: write() lets its last call win, so each choice goes to it at once
+ * instead of waiting for the one before), or for a slider { view(),
+ * wire({ input, value, note, shown }) }, which returns the function that
+ * picks a value. Outside the app (`inApp` false) a row the app reads is
+ * hidden; in it, only an `optional` row is. `preview` is stage.js createStage's `cast`
+ * and `loop`. Returns { refresh, sync(rowId), dress(), reveal(rowId),
+ * destroy }: refresh reads every row (on each open, and when the window
+ * comes back to the front), sync re-reads one bound row after its state
+ * changed on the wall.
+ */
+export function mountSettings({ container, invoke, inApp = true, bindings = {}, preview = null, onBack }) {
+  const rows = new Map(); // row id -> { row, el, label, note, reset, ctrl, turns, shown, show(view), pick(value) }
+  const labels = new Map(); // row id -> the label shown now
+  const unavailable = new Set(); // rows whose read failed: hidden
+  const sections = new Map();
+
+  container.innerHTML = `
+    <div class="set-page">
+      <header class="settings-top">
+        <button type="button" class="back-btn" id="settings-back" aria-label="Back to the wall" title="Back to the wall (Esc)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+        </button>
+        <h1 id="settings-title">Settings</h1>
+        <div class="settings-search" role="search">
+          <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+          <input type="search" class="search-input" id="settings-search-input" placeholder="Search settings" aria-label="Search settings" aria-keyshortcuts="/" autocomplete="off" spellcheck="false" />
+          <kbd class="search-kbd" aria-hidden="true">/</kbd>
+          <button type="button" class="search-clear" id="settings-search-clear" aria-label="Clear search" hidden>&times;</button>
+        </div>
+      </header>
+      <nav class="settings-nav" aria-label="Settings sections">
+        ${SECTIONS.map((s) => `<a href="#sec-${s.id}" class="nav-item" data-section="${s.id}">${s.title}</a>`).join("")}
+      </nav>
+      <div class="set-cols">
+        <div class="settings-sections">
+          ${SECTIONS.map(
+            (s) => `<section id="sec-${s.id}" class="settings-section" aria-labelledby="heading-${s.id}">
+              <h2 id="heading-${s.id}">${s.title}</h2>
+              <p class="settings-why">${s.why}</p>
+              <div class="settings-rows" data-section="${s.id}"></div>
+            </section>`,
+          ).join("")}
+          <p class="settings-empty" id="settings-no-results" role="status" hidden>No setting matches &ldquo;<span class="search-term"></span>&rdquo;. Try a word such as voice, meter or folder.</p>
+        </div>
+        <div class="set-stage"></div>
+      </div>
+    </div>
+  `;
+  const $ = (s) => container.querySelector(s);
+  const stage = preview ? createStage({ root: $(".set-stage"), ...preview }) : null;
+  if (!stage) $(".set-stage").remove();
+  for (const s of SECTIONS) sections.set(s.id, $(`#sec-${s.id}`));
+  const nav = new Map(SECTIONS.map((s) => [s.id, $(`.nav-item[data-section="${s.id}"]`)]));
+  // The section links scroll the page, not the URL: #settings stays the page's hash.
+  $(".settings-nav").addEventListener("click", (e) => {
+    const a = e.target.closest(".nav-item");
+    if (!a) return;
+    e.preventDefault();
+    sections.get(a.dataset.section)?.scrollIntoView({ block: "start" });
+  });
+  // The link of the section being read is the current one.
+  const reading = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries) {
+        const a = nav.get(e.target.id.slice("sec-".length));
+        if (e.isIntersecting) a?.setAttribute("aria-current", "true");
+        else a?.removeAttribute("aria-current");
+      }
+    },
+    { rootMargin: "-25% 0px -70% 0px" },
+  );
+  for (const el of sections.values()) reading.observe(el);
+
+  for (const row of ROWS) {
+    const el = make("div", { className: `settings-row type-${row.control.type}`, id: `row-${row.id}` });
+    el.dataset.rowId = row.id;
+    const label = make("span", { className: "settings-row-label", id: `label-${row.id}`, textContent: row.label });
+    const mark = make("span", { className: "row-changed", hidden: true });
+    mark.innerHTML = '<span class="visually-hidden">Changed from the default</span>';
+    const reset = make("button", { type: "button", className: "row-reset", hidden: true, textContent: "Reset" });
+    const head = make("span", { className: "settings-row-head" }, label, mark, reset);
+    const desc = make("span", { className: "settings-row-desc", id: `desc-${row.id}`, textContent: row.description });
+    const note = make("span", { className: "settings-row-note", id: `note-${row.id}` });
+    note.setAttribute("role", "status");
+    const ctrl = make("div", { className: "settings-row-control" });
+    el.append(make("div", { className: "settings-row-info" }, head, desc, note), ctrl);
+    const e = { row, el, label, note, mark, reset, ctrl, turns: createTurns(), shown: {}, refusal: "" };
+    Object.assign(e, control(e));
+    reset.addEventListener("click", () => {
+      // The button goes with the change it undoes: the focus moves to the setting itself.
+      focusControl(e);
+      e.pick(row.fallback);
+    });
+    $(`.settings-rows[data-section="${row.section}"]`).append(el);
+    rows.set(row.id, e);
+  }
+
+  // The preview lights what the row in use changes: the one under the pointer, else the one with the focus.
+  let relight = 0;
+  function light() {
+    cancelAnimationFrame(relight); // the frame after: a focusout still finds the focus where it was
+    relight = requestAnimationFrame(() => {
+      const el = container.querySelector(".settings-row:hover") ?? container.querySelector(".settings-row:focus-within");
+      stage.light(rows.get(el?.dataset.rowId)?.row.stage ?? null);
+    });
+  }
+  if (stage) for (const type of ["pointerover", "pointerleave", "focusin", "focusout"]) container.addEventListener(type, light);
+
+  const focusControl = (e) => e.ctrl.querySelector("[tabindex='0'], input, select, button:not([tabindex='-1'])")?.focus();
+
+  /**
+   * Row `e`'s last change was refused, in `text`; "" once it no longer is. The
+   * one place a note is painted: the refusal, else the note its value came with.
+   */
+  function refuse(e, text) {
+    e.refusal = text;
+    e.refused?.(Boolean(text));
+    const words = text || (e.shown.note ?? "");
+    // Rewritten only when it changes: a status note is read out each time it is.
+    if (e.note.textContent !== words) e.note.textContent = words;
+  }
+
+  /**
+   * Show `view` on row `id`: its value, and its label, note and disabled state
+   * when given. `keep` leaves a refusal standing: nothing newer was heard.
+   */
+  function show(id, view, keep = false) {
+    const e = rows.get(id);
+    if (!e || !view) return;
+    e.shown = { ...e.shown, ...view }; // what the row shows now, to go back to after a refusal
+    if (view.label) {
+      e.label.textContent = view.label;
+      labels.set(id, view.label);
+    }
+    if (view.available === false) unavailable.add(id);
+    else unavailable.delete(id);
+    // A value shown afresh ends the last refusal, unless the row still holds what was refused.
+    refuse(e, "value" in view && !keep && !e.holds?.() ? "" : e.refusal);
+    e.show(view);
+    shown(e);
+    applySearch();
+  }
+
+  /** Mark row `e` as changed or not from the value it shows, and let the preview answer. */
+  function shown(e) {
+    const off = changed(e.row, e.shown.value) && !e.shown.disabled;
+    e.mark.hidden = !off;
+    // A switch is its own way back.
+    e.reset.hidden = !off || e.row.control.type === "toggle";
+    if (off) e.reset.setAttribute("aria-label", `Reset ${e.label.textContent} to ${valueWords(e.row, e.row.fallback, e.shown.options)}`);
+    stage?.show(e.row.id, e.shown);
+  }
+
+  /** Row `id`'s bound state changed on the wall: show it as the wall does, unless a choice on its way is newer. */
+  function sync(id) {
+    const e = rows.get(id);
+    const held = bindings[e?.row.bind];
+    if (!held || !(held.latest || e.turns.read()())) return;
+    const view = held.view();
+    show(id, view, view.value === e.shown.value); // a save that failed still has
+  }
+
+  /** Read every row afresh, all at once; reads that share a command share one call. */
+  async function refresh() {
+    const asked = new Map();
+    const once = (cmd, args) => {
+      const key = `${cmd} ${JSON.stringify(args ?? null)}`;
+      if (!asked.has(key)) asked.set(key, invoke(cmd, args));
+      return asked.get(key);
+    };
+    await Promise.all(
+      ROWS.map((r) => {
+        // The wall holds a bound row's value: shown in the frame the page opens, never an empty group first.
+        if (bindings[r.bind]) return sync(r.id);
+        const counts = rows.get(r.id).turns.read();
+        return readRow(r, once, bindings).then(
+          (view) => counts() && show(r.id, { note: "", ...view }), // read now: "Not read" goes
+          (err) => {
+            if (inApp && !r.optional) {
+              log.warn(`settings: ${r.id} was not read`, err);
+              if (counts()) show(r.id, { note: `Not read: ${why(err)}` });
+              return;
+            }
+            // What this system lacks (Ping off Windows), or a page outside the app: no row for it.
+            log.debug(`settings: ${r.id} hidden: ${why(err)}`);
+            if (counts()) show(r.id, { available: false });
+          },
+        );
+      }),
+    );
+  }
+
+  const search = $("#settings-search-input");
+  const kbd = $(".search-kbd");
+  const clear = $("#settings-search-clear");
+  const empty = $("#settings-no-results");
+
+  function applySearch() {
+    const query = search.value;
+    const matches = new Set(filterRows(ROWS, query, labels).map((r) => r.id));
+    const active = Boolean(query.trim());
+    clear.hidden = !active;
+    kbd.hidden = active;
+    let total = 0;
+    for (const [id, sec] of sections) {
+      let count = 0;
+      for (const r of ROWS.filter((x) => x.section === id)) {
+        const on = matches.has(r.id) && !unavailable.has(r.id);
+        rows.get(r.id).el.hidden = !on;
+        if (on) count++;
+      }
+      sec.hidden = count === 0;
+      nav.get(id).hidden = count === 0;
+      total += count;
+    }
+    empty.hidden = total > 0 || !active;
+    const term = empty.querySelector(".search-term");
+    if (!empty.hidden && term.textContent !== query.trim()) term.textContent = query.trim();
+  }
+
+  const clearSearch = () => {
+    search.value = "";
+    applySearch();
+  };
+  search.addEventListener("input", applySearch);
+  clear.addEventListener("click", () => {
+    clearSearch();
+    search.focus();
+  });
+  $("#settings-back").addEventListener("click", () => onBack?.());
+
+  function onKeyDown(e) {
+    if (container.hidden || e.defaultPrevented) return;
+    const at = e.target instanceof HTMLElement ? e.target : null;
+    if (e.key === "/" && !at?.matches("input, select, textarea") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      search.focus();
+    } else if (e.key === "Escape") {
+      // A select's own Escape closes its list; it never leaves the page.
+      if (at?.matches("select")) return;
+      e.preventDefault();
+      if (at === search && search.value) clearSearch();
+      else onBack?.();
+    }
+  }
+  window.addEventListener("keydown", onKeyDown);
+  // The tray or a terminal may have changed something while the window was behind.
+  const onFocus = () => container.hidden || refresh();
+  window.addEventListener("focus", onFocus);
+
+  return {
+    refresh,
+    sync,
+    /** The cast changed: put it on the preview. */
+    dress: () => stage?.dress(),
+    /** Bring row `id` into view, its control focused. */
+    reveal(id) {
+      const e = rows.get(id);
+      if (!e) return;
+      clearSearch();
+      e.el.scrollIntoView({ block: "center" });
+      focusControl(e);
+      e.el.classList.add("found");
+      setTimeout(() => e.el.classList.remove("found"), FOUND_MS);
+    },
+    destroy() {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("focus", onFocus);
+      reading.disconnect();
+      container.replaceChildren();
+    },
+  };
+
+  /** Build row `e`'s control in its cell: `show(view)` draws a view, `pick(value)` applies a value as the user would. */
+  function control(e) {
+    const { row } = e;
+    const labelled = (el) => {
+      el.setAttribute("aria-labelledby", `label-${row.id}`);
+      el.setAttribute("aria-describedby", `desc-${row.id} note-${row.id}`);
+      return el;
+    };
+    // One call at a time per row: a choice made while one runs waits, and only
+    // the last such choice is sent (a held arrow key sends two, not one a step).
+    let running = null;
+    let next = null; // { value } waiting for the running call
+    /** Apply `value` and show what came back; a refusal keeps what was shown and says why. */
+    const run = (value, busy) => {
+      if (bindings[row.bind]?.latest) return runLatest(value, busy);
+      if (running) {
+        next = { value };
+        return running;
+      }
+      running = (async () => {
+        const landed = e.turns.write();
+        busy.setAttribute("aria-busy", "true");
+        let view = null;
+        try {
+          let ask = { value };
+          while (ask) {
+            view = await once(ask.value);
+            ask = next;
+            next = null;
+          }
+        } finally {
+          landed();
+          busy.removeAttribute("aria-busy");
+          running = null;
+        }
+        return view;
+      })();
+      return running;
+    };
+    // A binding that lets its last choice win (`latest`) hears each at once: a
+    // theme whose file never answers must not hold back the next pick.
+    let picks = 0;
+    const runLatest = async (value, busy) => {
+      const landed = e.turns.write();
+      const mine = ++picks;
+      busy.setAttribute("aria-busy", "true");
+      try {
+        return await once(value);
+      } finally {
+        landed();
+        if (mine === picks) busy.removeAttribute("aria-busy");
+      }
+    };
+    const once = async (value) => {
+      const others = row.shares ? ROWS.filter((r) => r !== row && r.shares === row.shares).map((r) => ({ r, landed: rows.get(r.id).turns.write() })) : [];
+      try {
+        const { view, raw } = await applied(row, invoke, value, bindings);
+        // A newer choice waits: show its answer, not this older one in between.
+        if (!next) {
+          show(row.id, { note: "", ...view });
+          refuse(e, ""); // saved, though its words may still be in the field
+        }
+        for (const { r } of others) show(r.id, viewOf(r, raw));
+        return view;
+      } catch (err) {
+        log.warn(`settings: ${row.id} was not changed`, err);
+        // Back to what the app last said (a radio checked as chosen goes back too); bound state
+        // may have changed the wall before its save failed, so show it as it is.
+        show(row.id, row.bind ? bindings[row.bind].view() : e.shown);
+        refuse(e, `${row.bind ? "Not saved" : "Not changed"}: ${why(err)}`);
+        return null;
+      } finally {
+        for (const { landed } of others) landed();
+      }
+    };
+    const { type } = row.control;
+
+    if (type === "toggle") {
+      const tog = labelled(make("button", { type: "button", className: "tog" }, make("i")));
+      tog.setAttribute("role", "switch");
+      tog.setAttribute("aria-checked", "false");
+      const pick = async (want) => {
+        const view = await run(want, tog);
+        if (view && Boolean(view.value) !== want && !view.note) refuse(e, `Not changed: the app kept it ${view.value ? "on" : "off"}.`);
+      };
+      tog.addEventListener("click", () => {
+        if (tog.getAttribute("aria-disabled") === "true" || tog.getAttribute("aria-busy") === "true") return;
+        pick(tog.getAttribute("aria-checked") !== "true");
+      });
+      e.ctrl.append(tog);
+      return {
+        pick,
+        show(view) {
+          if ("value" in view) tog.setAttribute("aria-checked", view.value ? "true" : "false");
+          if ("disabled" in view) tog.setAttribute("aria-disabled", view.disabled ? "true" : "false");
+        },
+      };
+    }
+
+    if (type === "seg" || type === "cards") {
+      // A radio group (WAI-ARIA APG): one tab stop, arrows move and choose.
+      const group = labelled(make("div", { className: type === "seg" ? "seg" : "choice-cards" }));
+      group.setAttribute("role", "radiogroup");
+      let radios = [];
+      let listed = "";
+      const stop = () => {
+        const on = radios.find((b) => b.getAttribute("aria-checked") === "true") ?? radios[0];
+        for (const b of radios) b.tabIndex = b === on ? 0 : -1;
+      };
+      const pick = (value) => {
+        // Checked as chosen while the app answers; its answer then shows.
+        for (const b of radios) b.setAttribute("aria-checked", String(b.dataset.value === value));
+        stop();
+        return run(value, group);
+      };
+      const list = (options) => {
+        const key = JSON.stringify(options);
+        if (key === listed) return;
+        listed = key;
+        radios = options.map((o) => {
+          const b = make("button", { type: "button" });
+          b.setAttribute("role", "radio");
+          b.setAttribute("aria-checked", "false");
+          b.dataset.value = o.value;
+          if (type === "seg") b.textContent = o.label;
+          else b.append(art(row.control.art, o.value), make("span", { className: "choice-name", textContent: o.label }), ...(o.hint ? [make("span", { className: "choice-hint", textContent: o.hint })] : []));
+          b.addEventListener("click", () => b.getAttribute("aria-checked") === "true" || pick(o.value));
+          return b;
+        });
+        group.replaceChildren(...radios);
+      };
+      group.addEventListener("keydown", (ev) => {
+        const at = radios.indexOf(document.activeElement);
+        const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[ev.key];
+        const to = step ? (at + step + radios.length) % radios.length : { Home: 0, End: radios.length - 1 }[ev.key];
+        if (to === undefined || at < 0) return;
+        ev.preventDefault();
+        radios[to].focus();
+        radios[to].click();
+      });
+      // A choice still waiting to be saved (the cast's) is saved as the group lets go of the focus.
+      group.addEventListener("focusout", (ev) => group.contains(ev.relatedTarget) || (row.bind && bindings[row.bind]?.flush?.()));
+      if (row.control.options) list(row.control.options);
+      stop();
+      e.ctrl.append(group);
+      return {
+        pick,
+        show(view) {
+          if (view.options) list(view.options);
+          if (!("value" in view)) return;
+          for (const b of radios) b.setAttribute("aria-checked", String(b.dataset.value === String(view.value)));
+          stop();
+        },
+      };
+    }
+
+    if (type === "select") {
+      const sel = labelled(make("select", { className: "sel-control" }));
+      const pick = (value) => run(value, sel);
+      sel.addEventListener("change", () => pick(sel.value));
+      e.ctrl.append(sel);
+      let listed = "";
+      return {
+        pick,
+        show(view) {
+          if (view.options) {
+            const value = String(view.value ?? "");
+            const options = view.options.some((o) => o.value === value) ? view.options : [...view.options, { value, label: value }];
+            // Rebuilt only when the list changes: a rebuild closes a list the user has open.
+            const key = JSON.stringify(options);
+            if (key !== listed) {
+              listed = key;
+              sel.replaceChildren(...options.map((o) => make("option", { value: o.value, textContent: o.label })));
+            }
+          }
+          if ("value" in view) sel.value = String(view.value ?? "");
+          if ("disabled" in view) sel.disabled = Boolean(view.disabled);
+        },
+      };
+    }
+
+    if (type === "range") {
+      const input = labelled(make("input", { type: "range", min: "0", max: "100", step: "5", className: "range-control" }));
+      const value = make("output", { className: "range-value" });
+      value.setAttribute("aria-hidden", "true"); // the slider says its own value
+      e.ctrl.append(input, value);
+      const pick = bindings[row.bind]?.wire?.({
+        input,
+        value,
+        note: (text) => refuse(e, text),
+        shown(v) {
+          input.style.setProperty("--at", `${v}%`);
+          e.shown = { ...e.shown, value: v };
+          shown(e);
+        },
+      });
+      return { pick: pick ?? (() => {}), show() {} };
+    }
+
+    if (type === "text") {
+      const input = labelled(make("input", { type: "text", className: "text-control", placeholder: row.control.placeholder ?? "", autocomplete: "off", spellcheck: false }));
+      const saved = () => String(e.shown.value ?? "");
+      let typed = false;
+      let edits = 0;
+      const holds = () => typed && document.activeElement === input; // words being typed are never replaced
+      const pick = async (value) => {
+        const at = edits;
+        const view = await run(value, input);
+        if (edits !== at) return; // typed on while it was saved: those words are the next change
+        // Refused: what was typed stays, to be put right; the note says why.
+        typed = view === null;
+        input.value = typed ? value : saved();
+      };
+      // Back to what is saved: nothing is refused any more.
+      const settle = () => {
+        typed = false;
+        input.value = saved();
+        refuse(e, "");
+      };
+      const commit = () => {
+        if (typed) input.value === saved() ? settle() : pick(input.value);
+      };
+      input.addEventListener("input", () => {
+        edits++;
+        typed = true;
+      });
+      input.addEventListener("blur", commit);
+      input.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") commit();
+        else if (ev.key === "Escape" && typed) {
+          ev.preventDefault(); // back to what is saved, not off the page
+          settle();
+        }
+      });
+      e.ctrl.append(input);
+      return {
+        pick,
+        holds,
+        refused: (on) => (on ? input.setAttribute("aria-invalid", "true") : input.removeAttribute("aria-invalid")),
+        show(view) {
+          if (!("value" in view) || holds()) return;
+          typed = false;
+          input.value = String(view.value ?? "");
+        },
+      };
+    }
+
+    // A path and the button that picks another.
+    const path = make("bdi", { className: "path-val", textContent: "—" });
+    const btn = make("button", { type: "button", className: "btn-action", textContent: row.control.buttonLabel });
+    btn.setAttribute("aria-label", `Choose the ${row.label} file`);
+    btn.setAttribute("aria-describedby", `desc-${row.id} note-${row.id}`);
+    const pick = () => run(undefined, btn);
+    btn.addEventListener("click", () => btn.getAttribute("aria-busy") === "true" || pick());
+    e.ctrl.append(make("span", { className: "path-box" }, path), btn);
+    return {
+      pick,
+      show(view) {
+        if (!("value" in view)) return;
+        path.textContent = view.value || "—";
+        path.parentElement.title = view.value || "";
+      },
+    };
+  }
+
+  /** The picture on a choice's card: a layout's plan, or three of a cast's faces. */
+  function art(kind, value) {
+    const box = make("span", { className: `choice-art art-${kind}` });
+    box.setAttribute("aria-hidden", "true");
+    if (kind === "layout") box.innerHTML = `<svg viewBox="0 0 64 40">${LAYOUT_ART[value] ?? ""}</svg>`;
+    else
+      preview?.faces?.(value).then(
+        (faces) => box.replaceChildren(...faces.map((src) => make("img", { src, alt: "", decoding: "async" }))),
+        (err) => log.warn(`settings: the ${value} faces could not be shown`, err),
+      );
+    return box;
+  }
+}

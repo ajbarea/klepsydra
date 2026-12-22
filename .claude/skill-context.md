@@ -148,7 +148,7 @@ files belong to: the JS guards scan hooks and scripts too.
   ones) fits both sizes, a long launch folder fits 420 px, and its buttons
   send only launch_session and clear_session, each into its own note; each character theme
   (Kourai, Professions, DiceBear) worn from the saved choice and switched
-  live from the tray or the picker (names, faces and epithets change; cards,
+  live from Settings or by the app (names, faces and epithets change; cards,
   order, accents and focus do not; an unknown theme is Kourai), its keeper and
   every card's portrait loading, and its comfortable wall still fitting; one
   switch through all three with the Ledger docked and a portrait open
