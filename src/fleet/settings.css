@@ -151,7 +151,8 @@
 .art-layout svg { width: 100%; max-height: 76px; }
 .art-layout rect { fill: var(--wall-bg); stroke: var(--button-line); }
 .art-layout .floor { fill: var(--button-line); }
-.art-layout .door { fill: var(--tone-needs); }
+.art-layout .door { fill: var(--fill-needs); }
+:root[data-scheme="light"] .art-layout .door { stroke: var(--tone-needs); }
 .art-cast { height: 48px; }
 .art-cast img { width: 48px; height: 48px; border-radius: 50%; background: var(--wall-bg); border: 2px solid var(--card-bg); }
 .art-cast img + img { margin-left: -12px; }
@@ -247,6 +248,9 @@
 .set-stage[data-layout="D"] :is(.st-cards, .st-heroes) { margin-left: 36%; }
 .set-stage[data-layout="D"] :is(.st-tag, .st-hero:last-child) { display: none; }
 .set-stage[data-layout="E"] .st-needs { inset: 0 0 0 auto; width: 52%; padding: 44px 11px 11px 16px; border-left-width: 6px; box-shadow: -14px 0 30px rgb(0 0 0 / 0.3); transform: translateX(calc(100% - 6px)); }
+/* The door's edge is the wall's amber tab, so it is a fill: true amber, on a light page with the deep line around it. */
+.set-stage[data-layout="E"] .st-needs { border-left-color: var(--fill-needs); }
+:root[data-scheme="light"] .set-stage[data-layout="E"] .st-needs { box-shadow: -1px 0 0 var(--tone-needs), -10px 0 22px rgb(60 48 30 / 0.18); }
 .set-stage:not([data-layout="D"]) .st-needs.lit { transform: none; }
 
 /* Ping: a note on the wall, while it is on. */

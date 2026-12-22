@@ -58,11 +58,10 @@ test("#247/#248: the exceptions stay loud: amber and error frames at 3:1, ink on
   check("error", "error frame on the card", "#d55e00", token("--card-bg"), 3);
 });
 
-// The light scheme (neutral warm gray): the band kept as the dark stage.
+// The light scheme (neutral warm gray). Its bands' words: fleet-palette.test.js.
 const lightBlock = css.slice(css.indexOf(':root[data-scheme="light"] {'));
 const lightRoot = lightBlock.match(/--wall-bg: #eae7e4;/) && lightBlock.match(/:root\[data-scheme="light"\] \{\n([^}]*--wall-bg[^}]*)\}/)[1];
 const lt = (name) => lightRoot.match(new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`))[1].toLowerCase();
-const bandScope = lightBlock.match(/\.card header, :root\[data-scheme="light"\]:not\(\[data-band="light"\]\) #portrait \{([^}]*)\}/)[1];
 
 test("light: the model's surfaces are the stylesheet's", () => {
   assert.deepEqual(LIGHT_SURFACES, ["--card-bg", "--card-quiet", "--wall-bg", "--button-bg", "--button-hover"].map(lt));
@@ -125,18 +124,6 @@ test("the primary button's label holds 4.5:1 at rest and on hover, in both schem
 test("light: each character keeps its hue, deepened to 3:1 for its edge, chips and marker", () => {
   for (const c of characters) for (const bg of LIGHT_SURFACES) check(`${c.theme}/${c.name}`, "light edge", accentLight(c.accent), bg, 3);
   assert.equal(accentLight("#242220"), "#242220", "a tone that already reads is kept");
-});
-
-test("light: the band and the portrait keep the dark stage's tokens", () => {
-  for (const name of ["--text", "--text-dim", "--text-quiet", "--pill-age", "--tone-working", "--tone-quiet", "--button-bg", "--button-line", "--button-hover", "--card-focus"]) {
-    assert.equal(bandScope.match(new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`))[1].toLowerCase(), token(name), name);
-  }
-});
-
-test("light: the band's +N badge keeps the dark card under the band's text", () => {
-  const more = lightBlock.match(/\.card header \.portrait \.more \{ background: (#[0-9a-f]{6}); border-color: (#[0-9a-f]{6}); \}/);
-  assert.deepEqual([more[1], more[2]], [token("--card-bg"), token("--card-line")]);
-  check("light band", "+N on its badge", bandScope.match(/--text:\s*(#[0-9a-fA-F]{6})/)[1], more[1], 4.5);
 });
 
 test("#247: the closest call for each tone", (t) => {

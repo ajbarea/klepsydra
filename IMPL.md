@@ -26,9 +26,8 @@ Stacked on feat/settings-reset-969 (PR #976); once that merges: `git rebase --on
   (pale middle, pigment at the banks, the banks hold 3:1). Dark token values are unchanged.
 - Words use `--text-needs` / `--text-done`; the marks' `--tone-*` hold only 3:1 on a light page (a unit test keeps them apart).
 - Picker: a Dark | Light switch over seven cards; the switch and the dial keep hue and scheme apart. The phone wears light too.
-- Name bands: dark ones as before, or light with `data-band="light"` on `:root`. AJ picks one from the pictures; then the
-  loser and the attribute go.
-**Next**: pictures to the orchestrator, the pick, independent review until clean, `make pre-push`, PR.
+- Name bands are light on a light page (AJ's pick, 12-22: "easy agree!"), dark on a dark one.
+**Next**: independent review until clean, `make pre-push`, PR with CI green; the orchestrator merges, after #976.
 **Verify**: `node --test src/*.test.js`; `cargo test -p klepsydra-fleet --lib palette` in src-tauri; browser cases `palette_streams
 palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_phone_browser.py`.
 
