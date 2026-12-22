@@ -26,11 +26,12 @@
   first open), `fleet/stage.js` (the live preview), `meter.js` + `src-tauri/src/meter.rs` (hidden meter reads
   nothing), `tray.rs` (menu as data). Wall state is bound (`bindings` in wall.js), the rest goes through commands.
 - a1 merged 12-22 as PR #959 (9198ef36); #493 closed. Installed with the one build after #961 (Athena, 12-22).
-- a2 on feat/settings-384-tools: `src-tauri/src/early.rs` (what a start does before any window: finish a reset, set
-  the GPU arguments, wait for the old browser), `tray.rs` (`Action`, the reset only through `answered(yes)`).
-- a2 review: r1 (3 Should-fix: a restart into a held WebView2 folder, side panels not reset, items tested for presence
-  only), r2 (2: wiring untested, one of three prefs.json readers took a BOM): fixed. Next: r3, the live check
-  (`tray.ps1`: GPU off and on, the reset, on its own folders), PR, merge.
+- a2 on feat/settings-384-tools: `src-tauri/fleet/src/start.rs` (all a start decides before any window: finish a
+  reset, wait for the old browser, GPU arguments, browser folder; tested whole under WSL), `src-tauri/src/early.rs`
+  (hands it the facts, does what it settles, restarts), `tray.rs` (`Action`, the reset only through `answered(yes)`).
+- a2 review: r1 (3 Should-fix), r2 (2), /code-review medium (3), r3 (a test that started a process; wiring untested for
+  the third round, hence start.rs): fixed; 43 mutants killed. Next: r4, Windows check, the live check (`tray.ps1`: GPU
+  off and on, the reset, on its own folders; one build approved), PR, merge.
 - Deferred, Minor, as on main: a card's Undo hides under Settings during an End countdown.
 - Verify: `node --test src/*.test.js`, `cargo test -p klepsydra-fleet --lib`,
   `fleet heavy uv run --no-project --with playwright python -I scripts/test_wall_browser.py [case...]`.

@@ -352,7 +352,7 @@ test("every setting has one home: the old controls and menu items are gone", () 
 });
 
 test("a reset drops what the wall's page keeps in the browser, once a window", () => {
-  const script = read("src-tauri/src/early.rs").match(/RESET_PAGES: &str = r#"([\s\S]+?)"#;/)[1];
+  const script = read("src-tauri/fleet/src/start.rs").match(/RESET_PAGES: &str = r#"([\s\S]+?)"#;/)[1];
   // As a browser's storage: the values are its own properties.
   const storage = (held) =>
     Object.assign(Object.create({
@@ -380,20 +380,27 @@ test("the tray's repairs call what they name", () => {
   assert.equal(tray.match(/answered\(/g).length, 2, "defined, and asked by the question alone");
 });
 
-test("a start finishes a reset, and waits for the old browser, before any window or its place", () => {
-  const code = (f) => read(`src-tauri/src/${f}.rs`).split("#[cfg(test)]\nmod ")[0];
-  const [early, main] = [code("early"), code("main")];
-  assert.match(main.match(/\.plugin\([^\n]*/)[0], /^\.plugin\(early::plugin\(\)\)/, "the first plugin");
-  assert.ok(main.includes(".with_filename(early::places_file(own_dir().as_deref()))"), "a copy's own window places");
-  // Every restart leaves the browser's id, which the next start reads.
-  assert.equal(early.match(/request_restart\(\)/g).length, 1);
-  assert.equal(early.match(/^\s+restart\(app\);$/gm).length, 2, "the switch and the reset restart one way");
-  assert.match(early, /Ok\(\(\)\) => std::env::set_var\(BROWSER_ENV, pid\.to_string\(\)\)/);
-  assert.match(early, /old_browser_ended\(var\(BROWSER_ENV\)\.as_deref\(\), \|pid\| \{\s+ended\(pid, BROWSER_WAIT_MS\)\s+\}\)/);
-  assert.match(early, /start_args\(ended, saved, var\(ARGS_ENV\)\.as_deref\(\), ours\)/);
-  assert.match(early, /also\(\s+crate::own_dir\(\)\.as_deref\(\),[^;]*crate::second_copy\(\),\s+!cfg!\(windows\),/);
-  assert.match(main, /fn second_copy\(\) -> bool \{\s+own_dir\(\)\.is_some\(\) && autostart_held\(\)/);
-  assert.match(early, /match ask\(&dir\) \{/, "the reset leaves the mark the start looks for");
+// What a start decides is tested in the crate (start.rs). Here: the app hands it what
+// it asks for, and does what it answers.
+test("the app gives a start its facts before any window, and does what it settles", () => {
+  const code = (f) => read(`src-tauri/src/${f}.rs`).split(/#\[cfg\((?:all\()?test/)[0].replace(/\s*\/\/.*/g, "").replace(/\s+/g, " ");
+  const [early, main, fleet, tray] = ["early", "main", "fleet", "tray"].map(code);
+  const has = (text, ...parts) => { for (const p of parts) assert.ok(text.includes(p), p); };
+  assert.match(main.match(/\.plugin\(.{40}/)[0], /^\.plugin\(early::plugin\(\)\)/, "the first plugin");
+  has(main, "early::report(app.handle());", ".with_filename(start::places_file( own_dir().as_deref(), tauri_plugin_window_state::DEFAULT_FILENAME, ))", "fn second_copy() -> bool { own_dir().is_some() && autostart_held() }");
+  has(early,
+    "let at = start::At { dir: crate::klepsydra_dir(app), own: crate::own_dir(), config: app.path().app_config_dir().ok(), places: tauri_plugin_window_state::DEFAULT_FILENAME, old: crate::legacy_dir(app), second: crate::second_copy(), webview2: cfg!(windows), keys: &APP_KEYS, };",
+    "start::begin(&at, var, |pid| ended(pid, BROWSER_WAIT_MS)); for (name, value) in &start.env { set_or_remove(name, value.as_deref()); } app.manage(start);",
+    "Some(v) => std::env::set_var(name, v), None => std::env::remove_var(name),",
+    'for (level, text) in &start.says { log::log!(*level, "{text}"); } if start.tell_voices { crate::launch::apply_voices(); }',
+    "app.try_state::<Start>().and_then(|s| s.gpu)",
+    "if crate::write_pref(app, start::GPU_KEY, Value::Bool(on)) {",
+    "Ok(()) => std::env::set_var(BROWSER_ENV, pid.to_string()),");
+  assert.match(early, /match start::ask_reset\(&dir\) \{ Ok\(\(\)\) => \{ log::info!\([^)]*\); restart\(app\);/);
+  assert.equal(early.match(/request_restart\(\)/g).length, 1, "every restart leaves the browser's id");
+  assert.equal(early.match(/ restart\(app\);/g).length, 2, "the switch and the reset restart that way");
+  has(fleet, "start::make_wall(dir.as_deref(), |script| match script { Some(s) => made.initialization_script(s).build(), None => made.build(), })");
+  has(tray, "gpu: crate::early::gpu(app),", "match window.reload() {");
 });
 
 test("a reset clears every key the app saves, and only those", () => {
