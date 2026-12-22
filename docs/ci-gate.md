@@ -63,8 +63,10 @@ not the clock: a 60 ms limit by the clock failed a good tree at a load of 16 on 
   ["Do not allow bypassing"](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches):
   without it protection does "not apply to people with admin permissions".
 - **A stamp is no evidence for CI.** It lets a push leave, and nothing in CI reads it. A cached pass
-  answers only for the command it ran, so a fast pass never stands in for CI's command. A tree
-  that `FULL=1` found red on a check the fast tier skips stays refused until `FULL=1` passes it.
+  answers only for the command it ran, so a fast pass never stands in for CI's command. The fast
+  tier decides a push and CI a merge: a fast pass on a tree `FULL=1` found red replaces that record,
+  with a warning. Holding the tree instead was tried and dropped: a suite killed or timed out under
+  make looks like a red one, so good trees could not be pushed, while forgetting a red costs one CI run.
 
 - **Stamp on the tree, not the commit.** The key is the tree `git add -A` would commit, taken
   with a scratch index, so an amend with the same content keeps its stamp and any edit loses it;

@@ -10,7 +10,9 @@
   hand, a red full run stays red, rustup proxy marks, ci-gate-guard.sh reaches its own parts. The
   gate then failed two hook checks on a busy PC: cost limits now count processor time (scripts/cpu-ms.sh).
 - Review r2 (0a086514, CI green): 2 Should-fix, both the local gate. FULL=1 leaked through make into the
-  checks (now stripped); a red full run was lost when interrupted (now `red_mark`, saved as it fails).
+  checks (now stripped); a red full run was lost when interrupted.
+- Review r3 (986e5f9f): CI's full shell lint red on a new test (fixed); the hold on red full runs, buggy in
+  three rounds, is gone: the fast tier decides a push, CI a merge, and a fast pass after a red FULL=1 warns.
 - Verify: `python3 -I fleet/test_ci_gate.py` (and `--mutate`), `make pre-push`.
 - Next: one real `make pre-push FULL=1`, review r3 until clean, merge on green, `fleet brief --refresh`, numbers on techne#620, fleet done.
 

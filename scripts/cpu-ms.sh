@@ -7,7 +7,9 @@
 cpu_ms() {
   local f u s x
   f=$(mktemp) || return
-  times >"$f" # not $(times), which would time the subshell
+  # Not $(times), which would time the subshell. A full disk leaves an empty file.
+  times >"$f" 2>/dev/null
+  [[ -s $f ]] || { rm -f -- "${f:?}"; return 1; }
   REPLY=0
   while read -r u s; do
     for x in "$u" "$s"; do # 1m2.345s

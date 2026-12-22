@@ -23,8 +23,8 @@ paths the change reaches since the merge base with origin/main.
 
 Two tiers (#906): a check with `fast = false` is left to CI, whose required check it is part
 of, and one with `fast = "command"` runs that cheaper command here. A stamp says the tier it
-came from and what it left to CI; CI reads neither a stamp nor a cached pass. A tree the full
-tier found red on such a check stays red until a full run passes it.
+came from and what it left to CI; CI reads neither a stamp nor a cached pass. The fast tier
+decides a push and CI a merge, so a fast pass replaces a red full run's record, and says so.
 
 The hook accepts a branch push only when the pushed commit's tree carries a passing stamp,
 and, when GitHub says a run on the branch's remote head that the push would cancel (its
@@ -369,7 +369,7 @@ def check_key(top, tree, check, files, gone):
 
 def prune(sd):
     cutoff = time.time() - KEEP_DAYS * 86400
-    for sub in ("trees", "checks", "red", "logs", "pushes", "changed", "shards"):
+    for sub in ("trees", "checks", "logs", "pushes", "changed", "shards"):
         d = sd / sub
         if not d.is_dir():
             continue
@@ -393,17 +393,14 @@ def for_tier(check, full):
     return {**check, "run": fast, "heavy": False} if fast else None
 
 
-def missing_tools(check):
-    return [r for r in check.get("requires", []) if shutil.which(r) is None]
-
-
 # What make hands its children: `make pre-push FULL=1` would reach every make a check runs.
 MAKE_ENV = ("FULL", "MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKELEVEL")
 
 
 def run_check(top, check, base, tree, files, changed_file, logpath, use_cache=True, stream=True):
     """Run one check, its output to LOGPATH and (STREAM) to the terminal; its exit status."""
-    if missing := missing_tools(check):
+    missing = [r for r in check.get("requires", []) if shutil.which(r) is None]
+    if missing:
         msg = f"needs {', '.join(missing)} on PATH, as CI has; install it and run make pre-push again\n"
         if stream:
             sys.stdout.write(msg)
@@ -431,12 +428,6 @@ def run_check(top, check, base, tree, files, changed_file, logpath, use_cache=Tr
             sys.stdout.write(line)
             lf.write(line)
         return p.wait()
-
-
-def red_mark(sd, tree, cid):
-    """The file that says CI's own command for check CID failed on TREE. It is written the moment
-    it fails, so a stopped run keeps it, and only a pass of that command takes it away."""
-    return sd / "red" / f"{tree}-{cid}"
 
 
 SHOWN = 60  # lines of a failed check's log shown when checks run at once; the log has the rest
@@ -477,7 +468,6 @@ def cmd_run(args):
     stream = jobs == 1
     total = len(m["check"])
     said = threading.Lock()
-    stopped = threading.Event()
 
     def one(n, listed):
         reached, files, gone = changed_status(top, base, tree, listed["paths"]) if listed.get("paths") else (True, [], [])
@@ -492,34 +482,23 @@ def cmd_run(args):
         name = f"── [{n}/{total}] {c['id']} ({c['class']})"
         did = f"{name}: {c['run']}"
         key = check_key(top, tree, c, files, gone)
-        ci_s = c["run"] == listed["run"]
-        red = red_mark(sd, tree, c["id"])
         # A cache = false check never writes an entry, and its key names that, so none is found.
-        if use_cache and (sd / "checks" / key).exists() and not red.exists():
+        if use_cache and (sd / "checks" / key).exists():
             print(f"{name}: passed before on these files", flush=True)
             return {**row, "status": "cached"}
         if stream:
             print(did, flush=True)
-        logpath = sd / "logs" / f"{tree[:12]}-{c['id']}{'' if ci_s else '-fast'}.log"
+        logpath = sd / "logs" / f"{tree[:12]}-{c['id']}.log"
         logpath.parent.mkdir(parents=True, exist_ok=True)
         t0 = time.monotonic()
         rc = run_check(top, c, base, tree, files, changed_file, logpath, use_cache, stream)
         row |= {"rc": rc, "secs": round(time.monotonic() - t0, 1), "log": str(logpath)}
         # Cached at once while the tree is unmoved, so a run stopped midway (a timeout, ^C)
         # resumes past the checks it already passed.
-        # A failure is kept at once too, and voids what an earlier pass left. Not one of a check
-        # that never ran or was stopped (a signal, or ^C, which this thread may see first).
-        if worktree_tree(top) == tree:
-            if rc == 0:
-                if ci_s:
-                    red.unlink(missing_ok=True)
-                if c.get("cache", True):
-                    write_atomic(sd / "checks" / key, tree + "\n")
-            else:
-                if ci_s and 0 < rc < 128 and not missing_tools(c) and not stopped.wait(0.5):
-                    write_atomic(red, "")
-                (sd / "checks" / key).unlink(missing_ok=True)
-                (sd / "trees" / f"{tree}.json").unlink(missing_ok=True)
+        if rc == 0 and c.get("cache", True) and worktree_tree(top) == tree:
+            write_atomic(sd / "checks" / key, tree + "\n")
+        elif rc != 0:  # the newer answer: an older pass on these files no longer stands
+            (sd / "checks" / key).unlink(missing_ok=True)
         if not stream:
             text = f"{did}: {'passed' if rc == 0 else 'FAILED'} in {row['secs']:.0f} s"
             if rc != 0:
@@ -534,18 +513,11 @@ def cmd_run(args):
     try:
         started = [pool.submit(one, n, c) for n, c in enumerate(m["check"], 1)]
         results = [f.result() for f in started]
-    except KeyboardInterrupt:
-        stopped.set()
-        raise
     finally:  # ^C or an error: the checks not started yet never start
         pool.shutdown(cancel_futures=True)
     changed_file.unlink(missing_ok=True)
     ran = sum(r["status"] in ("passed", "failed") for r in results)
-    # A check CI's command found red on this tree is red here, whatever this run did instead.
-    held = [r["id"] for r in results if r["status"] not in ("failed", "not reached") and red_mark(sd, tree, r["id"]).exists()]
-    ci_run = {c["id"]: c["run"] for c in m["check"]}
-    results = [{**r, "status": "failed", "rerun": ci_run[r["id"]], "log": str(sd / "logs" / f"{tree[:12]}-{r['id']}.log")}
-               if r["id"] in held else r for r in results]
+    old = read_json(sd / "trees" / f"{tree}.json") or {}
     after = worktree_tree(top)
     failed = [r for r in results if r["status"] == "failed"]
     ci_only = [r["id"] for r in results if r["status"] == "left to CI"]
@@ -566,13 +538,16 @@ def cmd_run(args):
         print(f"ci-gate: FAILED {len(failed)} check(s), {ran} run; this tree cannot be pushed:", file=sys.stderr)
         for r in failed:
             print(f"  - {r['id']} ({r['class']}): rerun with: {r['rerun']}   log: {r['log']}", file=sys.stderr)
-        if held:
-            print(f"ci-gate: make pre-push FULL=1 found {', '.join(held)} red on this same tree: fix it, or pass it with FULL=1", file=sys.stderr)
         log("WARN", "pre-push gate failed", tree=tree, tier=tier, failed=",".join(r["id"] for r in failed))
         return 1
     print(f"ci-gate: passed ({ran} run, {cached} passed before, {unreached} not reached, {len(ci_only)} left to CI); tree {tree[:12]} stamped")
     if ci_only:
         print(f"ci-gate: not run here, CI's required checks run them: {', '.join(ci_only)} (make pre-push FULL=1 runs them too)")
+    # What this run did not run as CI does: left to CI, or by its cheaper command.
+    lesser = {r["id"] for r, c in zip(results, m["check"]) if r["status"] == "left to CI" or r["rerun"] != c["run"]}
+    red = [r["id"] for r in old.get("results", []) if old.get("tier") == "full" and r["status"] == "failed" and r["id"] in lesser]
+    if red:
+        print(f"ci-gate: WARNING: make pre-push FULL=1 found {', '.join(red)} red on this same tree; CI decides, and will block the merge if it agrees")
     if tree != git("rev-parse", "HEAD^{tree}", cwd=top):
         print("ci-gate: the stamp is for your working tree, which is not committed yet: commit all of it as it is, and the push is accepted")
     log("INFO", "pre-push gate passed", tree=tree, tier=tier, ran=ran, cached=cached, left_to_ci=len(ci_only))

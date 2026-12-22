@@ -9,7 +9,6 @@ import json
 import os
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -1081,116 +1080,33 @@ class Gate(unittest.TestCase):
         self.git("commit", "-qm", "tiers")
 
     def test_a_check_left_to_ci_runs_only_in_the_full_tier(self):
-        self.tiered(("heavy-one", """run = 'echo ran >> "$HOME/heavy.out"; exit 1'\nfast = false"""))
+        self.tiered(("heavy-one", """run = 'echo ran >> "$HOME/heavy.out"; exit 1'\nfast = false"""),
+                    ("two", "run = 'false'\nfast = 'true'"), ("three", """run = '[ ! -e "$HOME/red" ]'"""))
         out = self.gate("run").stdout
         self.assertFalse((self.tmp / "home/heavy.out").exists())
         self.assertIn("1 left to CI", out)
         self.assertIn("not run here, CI's required checks run them: heavy-one", out)
         self.assertIn("left to CI: heavy-one", self.gate("status").stdout)
         self.assertEqual(self.push().returncode, 0)
-        full = self.gate("run", "--full", check=False)
+        (self.tmp / "home/red").touch()
+        full = self.gate("run", "--full", "--no-cache", check=False)
         self.assertEqual(full.returncode, 1)
         self.assertTrue((self.tmp / "home/heavy.out").exists())
         self.assertIn("- heavy-one (tests): rerun with:", full.stderr)
         self.assertNotIn("left to CI", full.stdout)
-        # The tree the full tier found red is red for the hook, and no fast run clears it.
+        # Red for the hook until a fast run replaces the record: that run says what it leaves to CI.
         self.assertIn("make pre-push failed", self.push("HEAD:other").stderr)
-        for _ in range(2):
-            fast = self.gate("run", check=False)
-            self.assertEqual(fast.returncode, 1)
-            self.assertIn("FULL=1 found heavy-one red on this same tree", fast.stderr)
-            self.assertIn("make pre-push failed", self.push("HEAD:other").stderr)
-
-    def test_a_full_pass_clears_what_the_full_tier_found_red(self):
-        self.tiered(("two", "run = '[ -e \"$HOME/ok\" ]'\nfast = 'true'"), ("three", "run = '[ -e \"$HOME/ok\" ]'"))
-        self.assertEqual(self.gate("run", "--full", check=False).returncode, 1)
-        r = self.gate("run", check=False)  # the fast command passes; CI's own was red
-        self.assertIn("- two (tests)", r.stderr)
-        (self.tmp / "home/ok").touch()
-        r = self.gate("run", check=False)  # three has one command, so its pass counts in either tier
-        self.assertIn("- two (tests)", r.stderr)
-        self.assertNotIn("- three (tests)", r.stderr)
-        self.gate("run", "--full")
-        self.gate("run")
-        self.assertEqual(self.push().returncode, 0)
-        self.assertEqual(self.push("HEAD:other").returncode, 0)
-
-    def test_a_red_full_run_stays_red_however_it_ended(self):
-        """Every way a full run can find a check red, over every record an earlier pass can
-        leave: the fast tier never stamps that tree, and a full pass clears it."""
-        for left in ("nothing", "a fast stamp", "a full pass"):
-            for ended in ("finished", "no cache", "stopped"):
-                with self.subTest(left=left, ended=ended):
-                    self.tearDown()
-                    self.setUp()
-                    home = self.tmp / "home"
-                    self.tiered(("heavy-one", """run = '[ ! -e "$HOME/red" ]'\nfast = false"""),
-                                ("last", """run = '[ ! -e "$HOME/stop" ] || kill -KILL $PPID'\nfast = false"""))
-                    if left != "nothing":
-                        self.gate("run", *(["--full"] if left == "a full pass" else []))
-                    (home / "red").touch()
-                    if ended == "stopped":
-                        (home / "stop").touch()
-                    # A full pass is cached, so only --no-cache runs the check again.
-                    flags = ["--no-cache"] if ended == "no cache" or left == "a full pass" else []
-                    self.assertNotEqual(self.gate("run", "--full", *flags, check=False).returncode, 0)
-                    self.assertNotEqual(self.push().returncode, 0)
-                    fast = self.gate("run", check=False)
-                    self.assertEqual(fast.returncode, 1)
-                    self.assertIn("- heavy-one (tests): rerun with: [ ! -e", fast.stderr)
-                    self.assertNotEqual(self.push().returncode, 0)
-                    for f in ("red", "stop"):
-                        (home / f).unlink(missing_ok=True)
-                    self.assertNotIn("heavy-one (tests): passed before", self.gate("run", "--full").stdout)
-                    self.gate("run")
-                    self.assertEqual(self.push().returncode, 0)
-
-    def test_a_red_fast_command_is_cleared_by_its_own_pass(self):
-        self.tiered(("two", """run = 'true'\nfast = '[ -e "$HOME/ok" ]'"""))
-        self.assertEqual(self.gate("run", check=False).returncode, 1)
-        (self.tmp / "home/ok").touch()
-        self.assertIn("stamped", self.gate("run").stdout)
-
-    def test_a_red_tree_is_run_again_when_another_tree_passed_on_the_same_files(self):
-        """Tree b differs from a only outside the check's paths, so they share a cached pass."""
-        self.tiered(("heavy-one", """run = '[ ! -e "$HOME/red" ]'\nfast = false"""))
-        m = (self.repo / "ci-gate.toml").read_text()
-        a, b = m.rsplit('paths = ["**"]', 1)
-        self.write("ci-gate.toml", a + 'paths = ["src/**"]' + b)
-        self.commit("src/x.txt", "x\n", "a")
-        (self.tmp / "home/red").touch()
-        self.assertEqual(self.gate("run", "--full", check=False).returncode, 1)
         (self.tmp / "home/red").unlink()
-        self.commit("other.txt", "y\n", "b")
+        self.assertIn("WARNING: make pre-push FULL=1 found heavy-one, two red on this same tree", self.gate("run").stdout)
+        self.assertEqual(self.push("HEAD:other").returncode, 0)
+        self.assertNotIn("WARNING", self.gate("run").stdout)
+
+    def test_a_failure_voids_an_older_pass(self):
+        self.tiered(("heavy-one", """run = '[ ! -e "$HOME/red" ]'\nfast = false"""))
         self.gate("run", "--full")
-        self.git("checkout", "-q", "HEAD~1")
-        self.assertEqual(self.gate("run", check=False).returncode, 1)
-        self.assertNotIn("heavy-one (tests): passed before", self.gate("run", "--full").stdout)
-        self.assertEqual(self.push("HEAD:refs/heads/feat").returncode, 0)
-
-    def test_a_check_that_never_ran_or_was_stopped_is_not_held(self):
-        """A missing tool, a signal and ^C say nothing about the tree."""
-        self.tiered(("tooled", "run = 'true'\nrequires = ['tool-906']\nfast = false"),
-                    ("killed", """run = '[ -e "$HOME/ok" ] || kill -KILL $$'\nfast = false"""))
-        r = self.gate("run", "--full", check=False)
-        self.assertIn("needs tool-906 on PATH", r.stdout)
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("- killed (tests)", r.stderr)
-        self.assertIn("stamped", self.gate("run").stdout)
-
-    def test_ctrl_c_leaves_no_red_mark(self):
-        # The check turns the signal into a plain failure, as a suite with a trap does.
-        self.tiered(("slow", """run = 'trap "exit 1" INT; touch "$HOME/up"; for i in $(seq 200); do sleep 0.1; done'\nfast = false"""))
-        p = subprocess.Popen([sys.executable, "-I", str(GATE), "run", "--full"], cwd=self.repo, env=self.env,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        self.addCleanup(p.kill)
-        for _ in range(600):
-            if (self.tmp / "home/up").exists():
-                break
-            time.sleep(0.05)
-        os.killpg(p.pid, signal.SIGINT)
-        self.assertNotEqual(p.wait(timeout=30), 0)
-        self.assertIn("stamped", self.gate("run").stdout)
+        (self.tmp / "home/red").touch()
+        self.assertEqual(self.gate("run", "--full", "--no-cache", check=False).returncode, 1)
+        self.assertEqual(self.gate("run", "--full", check=False).returncode, 1)
 
     def test_a_check_sees_none_of_makes_variables(self):
         self.tiered(("env", """run = 'echo "[$FULL$MAKEFLAGS$MAKELEVEL]" > "$HOME/seen"'"""))
@@ -1794,9 +1710,9 @@ MUTANTS = [
     ("parity stale", "        if key not in steps:", "        if False:"),
     ("unreached", '        if not reached:\n', '        if False:\n'),
     ("cache", "        if use_cache and (sd", "        if False and (sd"),
-    ("no cache write", 'if c.get("cache", True):\n                    write_atomic(sd / "checks"', 'if True:\n                    write_atomic(sd / "checks"'),
-    ("cache on a moved tree", "        if worktree_tree(top) == tree:\n            if rc == 0:", "        if True:\n            if rc == 0:"),
-    ("cached red", "            if rc == 0:\n                if ci_s:", "            if True:\n                if ci_s and rc == 0:"),
+    ("no cache write", 'if rc == 0 and c.get("cache", True) and worktree_tree(top) == tree:', "if rc == 0 and worktree_tree(top) == tree:"),
+    ("cache on a moved tree", 'if rc == 0 and c.get("cache", True) and worktree_tree(top) == tree:', 'if rc == 0 and c.get("cache", True):'),
+    ("cached red", 'if rc == 0 and c.get("cache", True) and worktree_tree(top) == tree:', 'if c.get("cache", True) and worktree_tree(top) == tree:'),
     ("full tier", "    if full or fast is None:", "    if fast is None:"),
     ("fast tier", "    if full or fast is None:", "    if True:"),
     ("fast command heavy", '{**check, "run": fast, "heavy": False}', '{**check, "run": fast}'),
@@ -1805,21 +1721,15 @@ MUTANTS = [
     ("tool marks", "json.dumps([check, check_tools(top, check)], sort_keys=True)", "json.dumps([check], sort_keys=True)"),
     ("rustup proxy", 'os.path.basename(out[-1][1]) == "rustup"', "False"),
     ("tools told", '    env["CI_GATE_TOOLS"] = hashlib', '    env["CI_GATE_TOOL"] = hashlib'),
-    ("red not kept", '                    write_atomic(red, "")', "                    pass"),
-    ("red not read", "and red_mark(sd, tree, r[\"id\"]).exists()]", "and False]"),
-    ("red never cleared", "                    red.unlink(missing_ok=True)", "                    pass"),
-    ("red cleared by the fast command", "                if ci_s:\n", "                if True:\n"),
-    ("the fast command's red held", "if ci_s and 0 < rc < 128", "if 0 < rc < 128"),
-    ("red beside a cached pass", 'key).exists() and not red.exists():', "key).exists():"),
-    ("a red leaves the stamp", '                (sd / "trees" / f"{tree}.json").unlink(missing_ok=True)', "                pass"),
-    ("a signal held as red", "0 < rc < 128", "rc"),
-    ("a missing tool held as red", "and not missing_tools(c) and", "and"),
-    ("^C held as red", "and not stopped.wait(0.5)", ""),
+    ("an older pass stands", '            (sd / "checks" / key).unlink(missing_ok=True)', "            pass"),
+    ("no warning after a red full run", "    if red:\n", "    if False:\n"),
+    ("a warning for every red", ' and r["id"] in lesser]', "]"),
+    ("no warning for a cheaper command", ' or r["rerun"] != c["run"]}', "}"),
     ("make's variables passed on", '"ENV", *MAKE_ENV)', '"ENV")'),
     ("fast at once", "    jobs = 1 if full else JOBS", "    jobs = 1"),
     ("full in turn", "    jobs = 1 if full else JOBS", "    jobs = JOBS"),
     ("fast typo", '        if "fast" in c and c["fast"] is not False and', '        if False and'),
-    ("requires", "    if missing := missing_tools(check):", "    if (missing := missing_tools(check)) and False:"),
+    ("requires", "    if missing:\n        msg", "    if False:\n        msg"),
     ("keep repo hook", "and not is_ours(target):\n        # Never moved", "and False:\n        # Never moved"),
     ("untracked", "    if untracked:\n        listed", "    if False:\n        listed"),
     ("tracked hooks", "    if hooks.resolve().is_relative_to(top.resolve())", "    if False and hooks.resolve().is_relative_to(top.resolve())"),
