@@ -1098,6 +1098,7 @@ dr_escape() { # TEXT -> single-line TSV-safe string
 _dr_rewrite() { # stdin: AWK program
   local tmp prog
   [[ -e $DONE_REPORTS ]] || return 0
+  [[ -f $DONE_REPORTS && ! -L $DONE_REPORTS && -r $DONE_REPORTS ]] || return 1
   prog=$(cat)
   tmp=$(mktemp "$DONE_REPORTS.XXXXXX") || return 1
   if awk -F'\t' -v OFS='\t' "$prog" "$DONE_REPORTS" >"$tmp"; then
@@ -1186,6 +1187,31 @@ dr_drop() { # NAME: forget its reports
     BEGIN { n = ENVIRON["DR_NAME"] }
     $2 "" != n ""
 AWK
+}
+# Drop stale delivered rows matching AT<TAB>NAME<TAB>PANE lines in KEYS (under with_registry).
+dr_prune_rows() { # KEYS
+  local keys=${1:-} count_file count
+  [[ -n $keys && -f $DONE_REPORTS && ! -L $DONE_REPORTS ]] || { echo 0; return 0; }
+  count_file=$(mktemp "$DONE_REPORTS.cnt.XXXXXX") || return 1
+  if ! DR_KEYS=$keys DR_CF=$count_file _dr_rewrite <<'AWK'; then
+    BEGIN {
+      n = split(ENVIRON["DR_KEYS"], ks, "\n")
+      for (i = 1; i <= n; i++) if (ks[i] != "") drop[ks[i]] = 1
+      cf = ENVIRON["DR_CF"]; c = 0
+    }
+    (($1 "\t" $2 "\t" $3) in drop) && ($4 == "sent" || $4 == "queued" || $4 == "delivered" || $4 == "acked") {
+      c++
+      next
+    }
+    { print }
+    END { print c > cf; close(cf) }
+AWK
+    rm -f -- "${count_file:?}"
+    return 1
+  fi
+  count=$(cat "$count_file" 2>/dev/null)
+  rm -f -- "${count_file:?}"
+  echo "${count:-0}"
 }
 dr_ack() { # TARGET [--all or NAME] [NOW]
   local target=$1 now=${2:-$(date +%s)} count_file count
@@ -1537,6 +1563,90 @@ pane_runs() { # PANE SESSION-ID
 
 # Whether tmux socket path SOCK is the fleet's own server.
 fleet_socket() { [[ -n $1 && ${1##*/} == "$FLEET_SOCK" ]]; } # SOCK
+
+# When PANE's process started, in epoch seconds.
+pane_born() { # PANE
+  local pid et
+  pid=$(t display-message -p -t "$1" '#{pane_pid}' 2>/dev/null) && [[ $pid =~ ^[0-9]+$ ]] || return 1
+  et=$(ps -o etimes= -p "$pid" 2>/dev/null) && et=${et//[[:space:]]/} && [[ $et =~ ^[0-9]+$ ]] || return 1
+  printf '%s' "$(( $(date +%s) - et ))"
+}
+
+# Human-readable label for session SID from panes.tsv, finished.tsv, or its session file.
+session_label() { # SID
+  local sid=$1 fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} n="" f
+  n=$(awk -F'\t' -v s="$sid" '$4 == s && $2 != "" { n = $2 } END { print n }' "$REGISTRY" "$fin" 2>/dev/null)
+  if [[ -z $n ]]; then
+    f=$KLEPSYDRA_DIR/fleet/$sid.json
+    [[ -f $f && ! -L $f ]] && n=$(jq -r '.name // empty | strings' "$f" 2>/dev/null)
+  fi
+  if [[ -n $n ]]; then printf '%s (session %s)' "$n" "${sid:0:8}"
+  else printf 'session %s' "${sid:0:8}"; fi
+}
+
+# First live fleet session ID naming PANE other than IGNORE_SID (reads fleet_sessions_tsv cache).
+pane_other_session() { # PANE [IGNORE_SID]
+  local f p sock ended id ignore=${2:-}
+  while IFS=$'\t' read -r f p sock ended _; do
+    [[ $p == "$1" && $ended == 0 ]] || continue
+    [[ $sock == - || $sock == */"$FLEET_SOCK" ]] || continue
+    id=${f%.json}
+    [[ $id == "$ignore" ]] && continue
+    printf '%s' "$id"
+    return 0
+  done < <(fleet_sessions_tsv)
+  return 1
+}
+
+# Whether session SID's fleet file is dead or older than PANE's process (or AT is older than PANE's process).
+session_file_stale() { # PANE SID [AT]
+  local pane=$1 sid=$2 at=${3:-} f=$KLEPSYDRA_DIR/fleet/$2.json
+  [[ $sid =~ $UUID_RE && -f $f && ! -L $f ]] || return 0
+  local pid start boot w now_boot="" born
+  IFS=$'\t' read -r pid start boot w < <(jq -r '[((.claude.pid // 0) | floor), ((.claude.start // 0) | floor), ((.host.boot | strings | select(length > 0)) // "-"), (([.written_at, .started_at] | map(numbers) | max) // 0 | floor)] | @tsv' "$f" 2>/dev/null) || return 0
+  [[ $boot == - ]] && boot=""
+  if [[ -n $boot || $pid -gt 0 ]]; then
+    { read -r now_boot <"${FLEET_BOOT_ID:-/proc/sys/kernel/random/boot_id}"; } 2>/dev/null
+    [[ -n $boot && -n $now_boot && $boot == "$now_boot" ]] || return 0
+    if (( pid > 0 )); then
+      proc_is "$pid" "$start" || return 0
+    fi
+  fi
+  if born=$(pane_born "$pane"); then
+    (( w <= 0 )) && w=$(stat -c %Y -- "$f" 2>/dev/null || echo 0)
+    [[ $w =~ ^[0-9]+$ ]] && (( w + 2 < born )) && return 0
+    [[ $at =~ ^[0-9]+$ ]] && (( at + 2 < born )) && return 0
+  fi
+  return 1
+}
+
+# Whether finished agent RNAME still holds open pane RPANE for a done-reports.tsv
+# row dated AT, against tmux server SRV_START, orchestrator pane ORCH, and live panes PANES_NOW.
+done_report_holds_pane() { # AT RNAME RPANE SRV_START ORCH PANES_NOW
+  local at=$1 rname=$2 rpane=$3 srv_start=$4 orch=$5 panes_now=$6
+  local fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
+  [[ -n $rname && $rpane =~ ^%[0-9]+$ ]] || return 1
+  grep -qx -- "$rpane" <<<"$panes_now" || return 1
+  [[ $rpane != "$orch" ]] || return 1
+  [[ $srv_start =~ ^[0-9]+$ ]] && (( at < srv_start )) && return 1
+  if [[ -f $REGISTRY ]] && awk -F'\t' -v p="$rpane" -v n="$rname" '$1 == p || $2 "" == n "" { f = 1; exit } END { exit !f }' "$REGISTRY" 2>/dev/null; then
+    return 1
+  fi
+  local fpane="" fsid="" lp_name="" lp_sid=""
+  IFS=$'\t' read -r fpane fsid < <(awk -F'\t' -v n="$rname" '$2 "" == n "" { p = $1; s = $4 } END { if (p != "") printf "%s\t%s\n", p, s }' "$fin" 2>/dev/null)
+  [[ $fpane == "$rpane" && $fsid =~ $UUID_RE ]] || return 1
+  IFS=$'\t' read -r lp_name lp_sid < <(awk -F'\t' -v p="$rpane" '$1 == p { n = $2; s = $4 } END { if (n != "") printf "%s\t%s\n", n, s }' "$fin" 2>/dev/null)
+  [[ $lp_name == "$rname" && $lp_sid == "$fsid" ]] || return 1
+  pane_runs "$rpane" "$fsid" || return 1
+  pane_other_session "$rpane" "$fsid" >/dev/null && return 1
+  session_file_stale "$rpane" "$fsid" "$at" && return 1
+  local pdead run_sid
+  pdead=$(t display-message -p -t "$rpane" '#{pane_dead}' 2>/dev/null)
+  [[ $pdead != 1 ]] || return 1
+  run_sid=$(pane_claude "$rpane" 2>/dev/null) || true
+  [[ -z $run_sid || $run_sid == "$fsid" ]] || return 1
+  return 0
+}
 
 # The pane session SID runs in, from its fleet file, only when that is on the
 # fleet's own server: a pane id from another tmux server names nothing here.

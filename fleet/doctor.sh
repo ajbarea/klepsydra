@@ -611,25 +611,58 @@ paused=$(awk -F'\t' '$1 != "" && $1 !~ /^#/ { printf "%s, ", $1 }' "${FLEET_PAUS
 [[ -n $paused ]] && report ok "paused agents" "${paused%, }: fleet unpause NAME brings one back" paused="${paused%, }"
 # Reports `fleet done` could not deliver, and finished panes left open and
 # unread (done-reports.tsv; `fleet close NAME` clears a row).
-undelivered="" unread="" panes_now=$(fleet_panes)
-# shellcheck disable=SC2034 # _ absorbs the optional 5th column (the report text)
-while IFS=$'\t' read -r at rname rpane rresult _; do
-  [[ $at =~ ^[0-9]+$ ]] || continue
-  if [[ $rresult == pending ]] && (( now - at <= 300 )); then
-    : # its send is still running
-  elif [[ $rresult != sent && $rresult != queued && $rresult != delivered && $rresult != acked ]]; then
-    undelivered+="$rname ($rresult), "
-  elif (( now - at > ${FLEET_UNREAD_S:-1800} )) && grep -qx -- "$rpane" <<<"$panes_now"; then
-    unread+="$rname ($rpane, $(( (now - at) / 60 )) min), "
+# Reports `fleet done` sent: time, name, pane, send result (pending while the
+# send runs, then sent, queued, delivered, acked or why not), and optional
+# escaped report text in column 5; `fleet close NAME` clears a row, and stale
+# delivered rows past FLEET_DONE_REPORT_RETAIN_S (24 h) whose agent no longer
+# holds the pane are pruned here.
+done_reports_check() {
+  local dnow=${FLEET_NOW:-$now} unread_s=${FLEET_UNREAD_S:-1800} retain_s=${FLEET_DONE_REPORT_RETAIN_S:-86400}
+  [[ $dnow =~ ^[0-9]{1,15}$ ]] || dnow=$now
+  dnow=$((10#$dnow))
+  [[ $unread_s =~ ^[0-9]{1,12}$ ]] || unread_s=1800
+  unread_s=$((10#$unread_s))
+  [[ $retain_s =~ ^[0-9]{1,12}$ ]] || retain_s=86400
+  retain_s=$((10#$retain_s))
+  if [[ -e $DONE_REPORTS || -L $DONE_REPORTS ]] && { [[ -L $DONE_REPORTS || ! -f $DONE_REPORTS || ! -r $DONE_REPORTS ]] || ! cat -- "$DONE_REPORTS" >/dev/null 2>&1; }; then
+    report warn "done reports" "cannot read $(tilde "$DONE_REPORTS")" file="$DONE_REPORTS"
+    return 0
   fi
-done < <(cat "$DONE_REPORTS" 2>/dev/null)
-if [[ -n $undelivered ]]; then
-  report warn "done reports" "not delivered to the orchestrator: ${undelivered%, }: fleet inbox (or queue file's Running now); fleet close NAME once read" undelivered="${undelivered%, }"
-elif [[ -n $unread ]]; then
-  report warn "done reports" "finished and left open, report unread for over $(( ${FLEET_UNREAD_S:-1800} / 60 )) min: ${unread%, }: fleet close NAME" unread="${unread%, }"
-else
-  report ok "done reports" "no finished agent's report waits, undelivered or unread"
-fi
+  local undelivered="" unread="" stale_keys="" panes_now srv_start=""
+  panes_now=$(fleet_panes)
+  [[ -n $panes_now ]] && srv_start=$(t display-message -p '#{start_time}' 2>/dev/null || true)
+  local at rname rpane rresult _
+  # shellcheck disable=SC2034 # _ absorbs the optional 5th column (the report text)
+  while IFS=$'\t' read -r at rname rpane rresult _; do
+    [[ $at =~ ^[0-9]{1,12}$ ]] || continue
+    at=$((10#$at))
+    if [[ $rresult == pending ]] && (( dnow - at <= 300 )); then
+      : # its send is still running
+    elif [[ $rresult != sent && $rresult != queued && $rresult != delivered && $rresult != acked ]]; then
+      undelivered+="$rname ($rresult), "
+    elif done_report_holds_pane "$at" "$rname" "$rpane" "$srv_start" "$orch" "$panes_now"; then
+      if (( dnow - at > unread_s )); then
+        unread+="$rname ($rpane, $(( (dnow - at) / 60 )) min), "
+      fi
+    elif (( dnow - at > retain_s )); then
+      stale_keys+="$at"$'\t'"$rname"$'\t'"$rpane"$'\n'
+    fi
+  done < <(cat "$DONE_REPORTS" 2>/dev/null)
+  if [[ -n $stale_keys ]]; then
+    local pruned
+    if pruned=$(with_registry dr_prune_rows "$stale_keys") && [[ $pruned =~ ^[1-9][0-9]*$ ]]; then
+      flog INFO "doctor: pruned stale done-reports rows" count="$pruned" retain_s="$retain_s"
+    fi
+  fi
+  if [[ -n $undelivered ]]; then
+    report warn "done reports" "not delivered to the orchestrator: ${undelivered%, }: fleet inbox (or queue file's Running now); fleet close NAME once read" undelivered="${undelivered%, }"
+  elif [[ -n $unread ]]; then
+    report warn "done reports" "finished and left open, report unread for over $(( unread_s / 60 )) min: ${unread%, }: fleet close NAME" unread="${unread%, }"
+  else
+    report ok "done reports" "no finished agent's report waits, undelivered or unread"
+  fi
+}
+done_reports_check
 # Open sessions stuck in "done" (no ended record) past FLEET_DONE_STALE_S (7200 s):
 # the orchestrator reads their report and closes them (#883).
 done_sessions_check() {
