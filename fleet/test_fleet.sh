@@ -1815,8 +1815,12 @@ check "#291 review 4: the Makefile's heavy targets" "$heavy_targets" "test-fleet
 declare -A heavy_runs=([test-fleet]="bash fleet/test_fleet.sh" [test-launch]="bash hooks/test_launch.sh" [test-delegate]="bash fleet/test_delegate.sh" [test-cap]="bash fleet/test_cap.sh"
   [test-guard]="bash fleet/guard/test_all.sh" [test-heavy-lock]="bash fleet/test_heavy_lock.sh" [test-slice]="bash fleet/test_slice.sh")
 for ht in $heavy_targets; do
+  in_ci="make $ht .*FLEET_HEAVY_HELD=1"
+  # The guard's suite runs in CI as parallel parts of the same test_all.sh (#906).
+  # shellcheck disable=SC2016 # the workflow's own text
+  [[ $ht == test-guard ]] && in_ci='run: bash scripts/ci-gate-guard.sh "$PART"'
   check "#291 review 4: make $ht takes the lock unless held, runs its own suite, and the tail, skill context and CI name it" \
-    "$(make -s -n -C "$here/.." "$ht" FLEET_HEAVY_HELD= SHELLCHECK=sc | grep -cxF "FLEET_HEAVY_HELD=1 bash fleet/heavy.sh ${heavy_runs[$ht]:-?}") $(make -s -n -C "$here/.." "$ht" FLEET_HEAVY_HELD=0 | grep -c 'fleet/heavy.sh') | $(make -s -n -C "$here/.." "$ht" FLEET_HEAVY_HELD=1 SHELLCHECK=sc) | $(grep -c "make $ht" "$here/brief-tail.md") $(grep -c "make $ht" "$here/../.claude/skill-context.md" | sed 's/^[1-9][0-9]*$/1/') $(grep -c "make $ht .*FLEET_HEAVY_HELD=1" "$here/../.github/workflows/ci.yml")" \
+    "$(make -s -n -C "$here/.." "$ht" FLEET_HEAVY_HELD= SHELLCHECK=sc | grep -cxF "FLEET_HEAVY_HELD=1 bash fleet/heavy.sh ${heavy_runs[$ht]:-?}") $(make -s -n -C "$here/.." "$ht" FLEET_HEAVY_HELD=0 | grep -c 'fleet/heavy.sh') | $(make -s -n -C "$here/.." "$ht" FLEET_HEAVY_HELD=1 SHELLCHECK=sc) | $(grep -c "make $ht" "$here/brief-tail.md") $(grep -c "make $ht" "$here/../.claude/skill-context.md" | sed 's/^[1-9][0-9]*$/1/') $(grep -c -- "$in_ci" "$here/../.github/workflows/ci.yml")" \
     "1 1 | ${heavy_runs[$ht]:-?} | 1 1 1"
 done
 # make shellcheck runs its runner bare: the runner takes a slot per run itself, sized

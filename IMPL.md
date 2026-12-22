@@ -1,5 +1,22 @@
 # IMPL: klepsydra main
 
+## Branch feat/two-tier-gate-906 (#906): fast checks locally, heavy suites on CI only
+- `ci-gate.toml` `fast` key: false = left to CI, "command" = cheaper local command. `ci_gate.py run`
+  is the fast tier, four checks at once, no heavy slot; `--full` (`make pre-push FULL=1`) as before.
+- CI's guard job is a matrix of parts picked by `ci-gate-guard.sh --plan`. The 68 bash-entry mutants
+  were about 60% of its time: `entry_skips` finds the killing case first (verdicts unchanged).
+- PR #948. Done: enforce_admins on (12-22); a probe mutant showed a red heavy check blocks the merge
+  (run 50985779500, removed since); review r1 (/code-review 2, reader 4 Should-fix) fixed: rerun by
+  hand, a red full run stays red, rustup proxy marks, ci-gate-guard.sh reaches its own parts. The
+  gate then failed two hook checks on a busy PC: cost limits now count processor time (scripts/cpu-ms.sh).
+- Review r2 (0a086514, CI green): 2 Should-fix, both the local gate. FULL=1 leaked through make into the
+  checks (now stripped); a red full run was lost when interrupted.
+- Review r3 (986e5f9f): CI's full shell lint red on a new test (fixed); the hold on red full runs, buggy in
+  three rounds, is gone: the fast tier decides a push, CI a merge, and a fast pass after a red FULL=1 warns.
+- Verify: `python3 -I fleet/test_ci_gate.py` (and `--mutate`), `make pre-push`.
+- Review r4 (dbcb7b05, CI green): clean, 4 Minor (fixed after it). A real FULL=1 run: passed, 38 checks, 2 h 10 min.
+- Next: merge on green, `fleet brief --refresh`, numbers on techne#620, fleet done.
+
 ## Branch refactor/faces-allocator-884 (#884, #882; refs #779, #675): one face allocator, one `face` field
 - Design: docs/faces.md. The fleet hook's `allocate_face` gives each session one face at its start, in
   its record; crate, pages, Ledger, strip, phone, doctor, handoff and keryx only read it. Gone: own-voice

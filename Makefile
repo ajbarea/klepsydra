@@ -1,10 +1,12 @@
-.PHONY: pre-push install-hooks install-fleet test-fleet test-launch test-delegate test-engine test-headless test-accounts test-review-cap test-push-guard test-keepalive test-cap test-guard test-heavy-lock test-slice test-forks shellcheck test-shellcheck
+.PHONY: pre-push install-hooks install-fleet test-fleet test-launch test-delegate test-engine test-headless test-accounts test-review-cap test-push-guard test-keepalive test-cap test-guard test-heavy-lock test-slice test-forks shellcheck shell-files test-shellcheck
 
-# The push gate (#739): the CI checks this change reaches (ci-gate.toml), then a stamp on the
-# tree; git's pre-push hook (fleet ci-gate install) refuses a branch push without one.
-# Its heavy checks take a slot themselves unless FLEET_HEAVY_HELD=1 says the caller holds one.
+# The push gate (#739): the fast tier of the CI checks this change reaches (ci-gate.toml), then
+# a stamp on the tree; git's pre-push hook (fleet ci-gate install) refuses a branch push without
+# one. It takes no heavy slot; CI's required checks run the rest (#906). FULL=1 runs every check
+# as CI does (about two hours): its heavy ones take a slot themselves unless FLEET_HEAVY_HELD=1
+# says the caller holds one.
 pre-push:
-	python3 -I fleet/ci_gate.py run
+	python3 -I fleet/ci_gate.py run $(if $(filter-out 0,$(FULL)),--full)
 
 # Copy the hooks, status line, launcher and cast into ~/.claude (fleet/install.sh --hooks).
 install-hooks:
@@ -97,6 +99,10 @@ test-slice:
 
 shellcheck:
 	$(SHELLCHECK) -x $(SHELL_FILES)
+
+# The files above, one a line (scripts/ci-gate-shellcheck.sh picks the changed ones).
+shell-files:
+	@printf '%s\n' $(SHELL_FILES)
 
 # The runner's own tests: stubs only, no tmux, so no lock.
 test-shellcheck:
