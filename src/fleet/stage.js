@@ -8,6 +8,7 @@
 import { ORCHESTRATOR_FACES } from "./cast.js";
 import { identity } from "./model.js";
 import { showFace } from "./face.js";
+import { hueOf } from "./palette.js";
 
 /** The preview's workers: a keryx voice each, so a theme dresses them as it does a card. */
 export const WORKERS = [
@@ -172,7 +173,8 @@ export function createStage({ root, cast, loop = () => false }) {
     show(id, view) {
       if (id === "palette" && view.shows !== shades) {
         shades = view.shows;
-        flow();
+        // Not on the dial: a turn is many hues, and each would start the rivers from nothing.
+        if (hueOf(shades) === null) flow();
       }
       const next = stageState(state, id, view);
       if (next === state) return;

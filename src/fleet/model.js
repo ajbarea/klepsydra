@@ -378,7 +378,7 @@ function jumpable(s, native) {
 
 /** The Open terminal button's resting and hover backgrounds (wall.css --button-bg, --button-hover); a style test keeps them equal. */
 export const BUTTON_BGS = ["#272523", "#312f2d"];
-/** The light scheme's card, wall and button surfaces (wall.css, prefers-color-scheme: light); a style test keeps them equal. */
+/** The light scheme's card, wall and button surfaces (wall.css, data-scheme="light"); a style test keeps them equal. */
 export const LIGHT_SURFACES = ["#f9f6f3", "#f1eeeb", "#eae7e4", "#ebe8e5", "#dedbd8"];
 /**
  * The comfortable card's header band (wall.css): its plate, its light (a glow

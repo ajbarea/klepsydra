@@ -654,7 +654,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     return (id) => {
       const { hue } = paletteOf(id);
       const own = hueOf(id) !== null;
-      if (hue !== undefined && document.activeElement !== input) input.value = String(hue);
+      if (hue !== undefined) input.value = String(hue);
       input.classList.toggle("own", own);
       input.setAttribute("aria-valuetext", hue === undefined ? "No hue of your own" : `${hue} degrees, ${likeName(hue)}`);
       const tokens = tokensOf(id);

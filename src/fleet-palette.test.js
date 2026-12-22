@@ -33,7 +33,21 @@ test("the contrast check catches a faint word, a faint status colour and a faint
   assert.deepEqual([...new Set(faint({ ...t, "--text-faint": "#555555" }).map((f) => f.what))], ["--text-faint"]);
   assert.ok(faint({ ...t, "--card-bg": "#8a5a30" }).some((f) => f.what === "--tone-error"));
   assert.ok(faint({ ...t, "--band-gold": "#333333" }).some((f) => f.what === "--band-gold"));
+  assert.deepEqual([...new Set(faint({ ...t, "--tone-quiet": "#555555" }).map((f) => f.what))], ["--tone-quiet"], "the edge a control is seen by");
+  assert.deepEqual([...new Set(faint({ ...t, "--grip-dot": "#444444" }).map((f) => f.what))], ["--grip-dot"]);
   assert.equal(leastContrast({ ...t, "--text": t["--button-hover"] }), 1);
+});
+
+test("Streams draws no palette colour of its own: each comes from the page's tokens", () => {
+  // Fixed on purpose: a state's own colour, and the accent of a session whose character has none.
+  const clock = read("src/fleet/clock.js").replace(/const STATE_COLOR = \{[^}]+\};|const (COPILOT_ACC|GOLD) = "#[0-9a-f]{6}";/g, "");
+  for (const name of Object.keys(tokensOf("ocean"))) {
+    const house = css.match(new RegExp(`${name}: (#[0-9a-f]{6});`))?.[1];
+    if (!house) continue;
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(house.slice(i, i + 2), 16));
+    assert.ok(!clock.includes(house), `${name} ${house} is typed into clock.js`);
+    assert.ok(!clock.includes(`rgba(${r},${g},${b},`), `${name} ${house} is typed into clock.js, see-through`);
+  }
 });
 
 test("a token keeps the stylesheet's lightness in every palette, so only the tint changes", () => {

@@ -34,7 +34,9 @@ const GROUNDS = ["--wall-bg", "--card-bg", "--card-quiet", "--button-bg", "--but
 const WORDS = ["--text", "--text-dim", "--text-quiet", "--text-faint", "--pill-age"];
 /** Where a status colour is worn (none sits on a hovered button), and the least contrast each needs there. */
 const STATUS_GROUNDS = ["--wall-bg", "--card-bg", "--card-quiet", "--plate-bg"];
-const STATUS = [["--tone-needs", "#e69f00", 3], ["--tone-error", "#d55e00", 3], ["--text-error", "#e8743b", 4.5], ["--tone-working", "#d9c6a5", 4.5]];
+const STATUS = [["--tone-needs", "#e69f00", 3], ["--tone-error", "#d55e00", 3], ["--text-error", "#e8743b", 4.5], ["--tone-working", "#d9c6a5", 4.5], ["--tone-done", "#009e73", 4.5]];
+/** What a control is seen by, and the grounds it stands on (WCAG 1.4.11). */
+const EDGES = [["--tone-quiet", GROUNDS], ["--grip-dot", ["--wall-bg"]]];
 
 const TINT = 0.017; // the dial's: the warm brown's own strength
 const ACCENT = [0.74, 0.115]; // the house gold's lightness and strength, at the seed's hue
@@ -134,6 +136,7 @@ export function faint(tokens) {
   };
   for (const on of GROUNDS) for (const w of WORDS) check(w, tokens[w], on, 4.5);
   for (const on of STATUS_GROUNDS) for (const [name, colour, needs] of STATUS) check(name, colour, on, needs);
+  for (const [name, grounds] of EDGES) for (const on of grounds) check(name, tokens[name], on, 3);
   if (tokens["--band-gold"]) check("--band-gold", tokens["--band-gold"], "--card-bg", 4.5);
   return out;
 }

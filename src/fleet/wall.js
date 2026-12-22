@@ -461,6 +461,7 @@ let paletteWorn = DEFAULT_PALETTE;
 function wearPalette() {
   paletteWorn = wear(document.documentElement, paletteFor(paletteChosen, cast), { served });
   updateBackdrop(cast);
+  clock.repaint();
   settingsController?.sync("palette");
 }
 let request = null; // the snapshot's wrap-up, while one is shown

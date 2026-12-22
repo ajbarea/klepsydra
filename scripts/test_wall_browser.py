@@ -7732,6 +7732,7 @@ PALETTE_NOW = """() => {
   return {
     worn: document.documentElement.dataset.palette, scheme: css(document.documentElement, 'colorScheme'),
     page: css(document.body, 'backgroundColor'), wall: v('--wall-bg'), gold: v('--band-gold'),
+    glow: getComputedStyle(document.getElementById('wall-backdrop')).getPropertyValue('--bg-glow').trim(), lit: v('--bg-glow'),
     status: ['--badge-needs', '--badge-error', '--badge-done'].map(v),
     now: css(document.querySelector('.st-now'), 'stroke'),
     checked: document.querySelector('#row-palette [aria-checked=true]')?.dataset.value ?? null,
@@ -7742,6 +7743,9 @@ PALETTE_NOW = """() => {
     sent: window.__calls.filter(([c]) => c === 'set_palette').map(([, a]) => a.palette),
   };
 }"""
+
+
+RIVERS_RUN = "document.querySelector('.set-stage').getAnimations({ subtree: true }).some((a) => a.animationName === 'st-flow' && a.playState === 'running')"
 
 
 def palette_studio(wall):
@@ -7765,11 +7769,16 @@ def palette_studio(wall):
     wall.check([sea["worn"], sea["checked"], sea["reset"], sea["sent"]] == ["ocean", "ocean", True, ["ocean"]], "Ocean is worn, checked, marked and saved once", sea)
     wall.check(sea["wall"] != first["wall"] and sea["page"] != first["page"] and sea["now"] != first["now"], "the page and the preview's Streams change colour", [first["now"], sea["now"]])
     wall.check(sea["status"] == first["status"], "the colours that call you do not", sea["status"])
+    wall.check(sea["glow"] == sea["lit"] != first["glow"], "the backdrop's light follows the seed", [first["glow"], sea["glow"], sea["lit"]])
+    page.wait_for_function(f"!{RIVERS_RUN}")
     page.focus("#row-palette .hue-dial")
     start = int(sea["dial"])
+    ran = []
     for _ in range(5):
         page.keyboard.press("ArrowRight")
+        ran.append(page.evaluate(RIVERS_RUN))
     held = page.evaluate(PALETTE_NOW)
+    wall.check(not any(ran), "the preview's rivers stay in sight while the dial turns", ran)
     turned = saved(2)
     want = f"hue:{start + 5}"
     wall.check(held["worn"] == want and held["sent"] == ["ocean"], "the dial recolours the page at each step, before it saves", held)
@@ -7781,15 +7790,73 @@ def palette_studio(wall):
     page.click("#row-palette [data-value=rose]")
     no = saved(4)
     wall.check(no["note"] == "Not saved: prefs.json is read-only", "a refused save says why", no["note"])
+    page.fill("#row-palette .hue-dial", "200")
+    saved(5)
+    page.focus("#row-palette .hue-dial")
+    page.evaluate("window.__palette.onmessage('rose')")
+    page.wait_for_timeout(100)
+    kept = page.evaluate(PALETTE_NOW)
+    wall.check([kept["worn"], kept["dial"]] == ["rose", "8"], "and the dial goes back to the hue the app kept, focused or not", kept)
     page.evaluate("window.__refuse = null")
     page.click("#row-palette .row-reset")
-    back = saved(5)
+    back = saved(6)
     wall.check([back["worn"], back["checked"], back["reset"], back["note"], back["sent"][-1]] == ["gray", "gray", False, "", None] and back["wall"] == first["wall"], "Reset saves none chosen and wears the default", back)
     page.evaluate("window.__palette.onmessage('plum')")
     page.wait_for_timeout(100)
     told = page.evaluate(PALETTE_NOW)
     wall.check([told["worn"], told["checked"], len(told["sent"])] == ["plum", "plum", len(back["sent"])], "the app's word is worn and shown, not saved again", told)
+    # In one task, so the pick is still unsaved when each comes.
+    page.evaluate("""() => {
+      document.querySelector('#row-palette [data-value=forest]').click();
+      window.__palette.onmessage('plum');
+      window.__early = window.__calls.filter(([c]) => c === 'set_palette').length;
+      window.dispatchEvent(new Event('blur'));
+      window.__late = window.__calls.filter(([c]) => c === 'set_palette').length;
+    }""")
+    page.wait_for_timeout(700)
+    last = page.evaluate(PALETTE_NOW)
+    counts = page.evaluate("[window.__early, window.__late]")
+    n = len(told["sent"])
+    wall.check(last["worn"] == "forest" and last["sent"][-1] == "forest", "an older word from the app does not undo a pick not saved yet", last)
+    wall.check([*counts, len(last["sent"])] == [n, n + 1, n + 1], "and leaving the window saves that pick at once, once", [counts, last["sent"]])
     page.close()
+
+
+INK = """(hex) => {
+  const c = document.getElementById('wc-ov'), px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  let n = 0;
+  for (let i = 0; i < px.length; i += 4) if (px[i + 3] === 255 && px[i] === r && px[i + 1] === g && px[i + 2] === b) n += 1;
+  return n;
+}"""
+
+
+def palette_streams(wall):
+    """Streams itself wears the palette (#616): its now line and label take
+    the accent, its words and rules the tinted neutrals, while it shows, under
+    reduced motion too, and when picked before it opens; Paper keeps the
+    house's own."""
+    gold = "getComputedStyle(document.getElementById('water-clock')).getPropertyValue('--band-gold').trim()"
+    for motion in ("no-preference", "reduce"):
+        page = open_app(wall, 1920, 1000, scheme="dark", motion=motion)
+        page.keyboard.press("t")
+        painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+        page.wait_for_timeout(SETTLE_MS)
+        house = page.evaluate(gold)
+        was = page.evaluate(INK, house)
+        page.evaluate("window.__palette.onmessage('ocean')")
+        page.wait_for_timeout(SETTLE_MS)
+        sea = page.evaluate(gold)
+        now = [page.evaluate(INK, house), page.evaluate(INK, sea)]
+        wall.check(sea != house and was > 500 and now[0] == 0 and now[1] > 500, f"{motion}: the now line and its label turn with the accent", [house, was, sea, now])
+        page.keyboard.press("t")
+        page.wait_for_timeout(SETTLE_MS)
+        page.evaluate("window.__palette.onmessage('paper')")
+        page.keyboard.press("t")
+        page.wait_for_timeout(SETTLE_MS)
+        back = [page.evaluate(gold), page.evaluate(INK, house)]
+        wall.check(back[0] == house and back[1] > 500, f"{motion}: picked while it was closed, it opens in it; Paper keeps the dark stage", back)
+        page.close()
 
 
 def palette_everywhere(wall):
@@ -8071,6 +8138,7 @@ def main() -> int:
             gauge_tray_after_hiding,
             palette_studio,
             palette_everywhere,
+            palette_streams,
         )
         for case in cases:
             if not only or case.__name__ in only:
