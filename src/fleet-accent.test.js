@@ -73,7 +73,7 @@ test("light: text holds 4.5:1 and the status frames 3:1 on every surface", () =>
     for (const t of ["--text", "--text-dim", "--text-quiet", "--text-faint", "--pill-age", "--text-error", "--text-needs", "--text-done"]) check("light", `${t} on ${bg}`, lt(t), bg, 4.5);
     for (const t of ["--tone-needs", "--tone-done", "--tone-working"]) check("light", `${t} on ${bg}`, lt(t), bg, 3);
   }
-  check("light", "ink on the amber pill", token("--needs-ink"), lt("--tone-needs"), 4.5);
+  check("light", "ink on the amber pill", token("--needs-ink"), BAND.needs, 4.5);
 });
 
 test("dark: every text token holds 4.5:1 across wall, card, button and band surfaces", () => {

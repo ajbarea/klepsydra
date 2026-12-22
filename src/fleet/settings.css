@@ -193,7 +193,7 @@
 .st-wall { position: relative; margin: 14px 14px 0; padding: 10px 12px 12px; border-radius: 10px; overflow: hidden; background: var(--wall-bg); box-shadow: 0 10px 30px rgb(0 0 0 / 0.35); }
 .st-bar { display: flex; justify-content: space-between; gap: 8px; }
 .st-pill, .st-new { padding: 4px 9px; border-radius: 999px; background: var(--button-bg); white-space: nowrap; }
-.st-pill { background: var(--tone-needs); color: var(--needs-ink); }
+.st-pill { background: var(--fill-needs); color: var(--needs-ink); }
 .st-new { overflow: hidden; text-overflow: ellipsis; background: var(--text); color: var(--wall-bg); border-radius: 7px; }
 
 .st-heroes { display: flex; justify-content: center; gap: 12px; height: 178px; margin-top: 6px; transition: height 420ms var(--ease); }
@@ -250,7 +250,7 @@
 .set-stage:not([data-layout="D"]) .st-needs.lit { transform: none; }
 
 /* Ping: a note on the wall, while it is on. */
-.st-ping { position: absolute; top: 40px; right: 12px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--tone-needs); color: var(--needs-ink); opacity: 0; transform: scale(0.4); transition: opacity 200ms, transform 320ms var(--ease); }
+.st-ping { position: absolute; top: 40px; right: 12px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--fill-needs); color: var(--needs-ink); opacity: 0; transform: scale(0.4); transition: opacity 200ms, transform 320ms var(--ease); }
 .st-ping svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.4; }
 .set-stage[data-ping="on"] .st-ping { opacity: 1; transform: none; }
 
@@ -286,7 +286,7 @@
 .st-pct { font-variant-numeric: tabular-nums; }
 .st-phone { order: -1; display: grid; align-content: start; gap: 3px; width: 34px; height: 64px; margin-right: auto; padding: 8px 4px; border-radius: 8px; background: var(--wall-bg); border: 2px solid var(--button-line); transition: opacity 260ms, transform 420ms var(--ease); }
 .st-phone i { height: 11px; border-radius: 3px; background: var(--button-line); }
-.st-phone i:nth-child(2) { background: var(--tone-needs); }
+.st-phone i:nth-child(2) { background: var(--fill-needs); }
 .set-stage[data-phone="off"] .st-phone { opacity: 0; transform: translateY(130%); }
 
 /* The part the row in use changes. */

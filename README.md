@@ -537,15 +537,15 @@ Press `/` to search by name, description, choice or an everyday word (`audio` fi
 returns to the wall where you left it. The page is not on the phone wall, which
 only reads.
 
-**Palette** tints the whole app: seven dark palettes (**Warm gray** to start, and
-the **Warm brown** the wall wore before), **Paper**, the one light one, and **Your
-own**, a dial of every hue. One hue makes every surface, word and accent, each at a
+**Palette** tints the whole app: seven palettes (**Warm gray** to start, and
+the **Warm brown** the wall wore before) and **Your own**, a dial of every hue,
+each **Dark** or **Light** at one switch that keeps the hue; Warm gray's light twin is
+**Paper**. One hue makes every surface, word and accent, each at a
 fixed lightness, so contrast stays the same all the way round; in a tinted palette
 the row says how much the faintest words keep. The colours that mean something (needs you, failed,
 done) never change, and a hue close to the amber or the red leaves the accents gold.
 Light no longer follows the system. The choice is kept in `prefs.json` (`"palette"`),
-the gauge and the phone wall wear it too (the phone stays dark: it shows Paper as
-Warm gray), and a character set may name a palette of its own, which your choice
+the gauge and the phone wall wear it too, and a character set may name a palette of its own, which your choice
 overrides.
 
 **Animated characters** off stands everyone still, on the cards and in the large

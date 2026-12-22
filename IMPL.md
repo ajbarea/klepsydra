@@ -18,6 +18,20 @@
   and one (held Voices key) passed on a rerun; rooms 245/0 before the merge. Merge read by a fresh Opus: no lost hunk. Shots and clip: shots/2026-12-22/klepsydra-951-*.
 - Next: CI green, merge, `fleet install`, app build, live check of the card and the footer.
 
+## Branch feat/light-streams-975 (#975): light Streams, and a light twin of every palette
+Stacked on feat/settings-reset-969 (PR #976); once that merges: `git rebase --onto origin/main 99df5e10`.
+- `fleet/palette.js`: ids `ocean:light`, `hue:210:light`; `paper` is gray's twin; `twin(id, light)`; `LIGHT_LADDER` holds the
+  fixed lightnesses; `deepened()` lowers OKLCH lightness only, so a river keeps its hue. `palette.rs` accepts the same ids.
+- `fleet/clock.js` + `clock.css`: every fixed colour is a token with a light value; the shader's `uLight` draws light water
+  (pale middle, pigment at the banks, the banks hold 3:1). Dark token values are unchanged.
+- Words use `--text-needs` / `--text-done`; the marks' `--tone-*` hold only 3:1 on a light page (a unit test keeps them apart).
+- Picker: a Dark | Light switch over seven cards; the switch and the dial keep hue and scheme apart. The phone wears light too.
+- Name bands: dark ones as before, or light with `data-band="light"` on `:root`. AJ picks one from the pictures; then the
+  loser and the attribute go.
+**Next**: pictures to the orchestrator, the pick, independent review until clean, `make pre-push`, PR.
+**Verify**: `node --test src/*.test.js`; `cargo test -p klepsydra-fleet --lib palette` in src-tauri; browser cases `palette_streams
+palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_phone_browser.py`.
+
 ## Branch feat/settings-reset-969 (#824, #969, #970, #971): the Settings page's next slices, part of #384
 **Slices of #384** (AJ's decisions: the 12-22 comments there):
 - ✅ the page and the short tray (PR #959), the tray's Troubleshooting (PR #964, 54e23448), the palette studio (PR #966,

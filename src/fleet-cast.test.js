@@ -114,13 +114,13 @@ test("the needs fill carries 4.5:1 ink, at rest and on hover", () => {
   const badge = readFileSync(new URL("./fleet/badge.css", import.meta.url), "utf8");
   const needs = badge.match(/--badge-needs:\s*(#[0-9a-f]{6})/i)[1];
   const ink = css.match(/--needs-ink:\s*(#[0-9a-f]{6})/i)[1];
-  assert.match(css, /--tone-needs: var\(--badge-needs\)/, "the fill is the needs pill's token");
+  assert.match(css, /--fill-needs: var\(--badge-needs\)/, "the fill is the needs pill's token");
   assert.equal(ink.toLowerCase(), inkOn(needs));
   assert.ok(contrast(ink, needs) >= 4.5, contrast(ink, needs).toFixed(2));
   const rest = css.match(/\.jump\[data-kind="needs"\] \{([^}]*)\}/)[1];
   const hover = css.match(/\.jump\[data-kind="needs"\]:hover[^{]*\{([^}]*)\}/)[1];
-  assert.match(rest, /background: var\(--tone-needs\); color: var\(--needs-ink\)/);
-  assert.match(hover, /background: var\(--tone-needs\)/, "hover keeps the fill");
+  assert.match(rest, /background: var\(--fill-needs\); color: var\(--needs-ink\)/);
+  assert.match(hover, /background: var\(--fill-needs\)/, "hover keeps the fill");
   assert.doesNotMatch(hover, /\bcolor\s*:/);
 });
 

@@ -8103,7 +8103,7 @@ PALETTE_NOW = """() => {
     glow: getComputedStyle(document.getElementById('wall-backdrop')).getPropertyValue('--bg-glow').trim(), lit: v('--bg-glow'),
     status: ['--badge-needs', '--badge-error', '--badge-done'].map(v),
     now: css(document.querySelector('.st-now'), 'stroke'),
-    checked: document.querySelector('#row-palette [aria-checked=true]')?.dataset.value ?? null,
+    checked: document.querySelector('#row-palette .choice-cards [aria-checked=true]')?.dataset.value ?? null,
     dial: document.querySelector('#row-palette .hue-dial').value,
     says: document.querySelector('#row-palette .hue-says').textContent,
     note: document.getElementById('note-palette').textContent,
@@ -8211,8 +8211,8 @@ INK = """(hex) => {
 def palette_streams(wall):
     """Streams itself wears the palette (#616): its now line and label take
     the accent, its words and rules the tinted neutrals, while it shows, under
-    reduced motion too, and when picked before it opens; Paper keeps the
-    house's own."""
+    reduced motion too, and when picked before it opens; Paper has a gold
+    of its own, deep enough to read."""
     gold = "getComputedStyle(document.getElementById('water-clock')).getPropertyValue('--band-gold').trim()"
     for motion in ("no-preference", "reduce"):
         page = open_app(wall, 1920, 1000, scheme="dark", motion=motion)
@@ -8231,16 +8231,90 @@ def palette_streams(wall):
         page.evaluate("window.__palette.onmessage('paper')")
         page.keyboard.press("t")
         page.wait_for_timeout(SETTLE_MS)
-        back = [page.evaluate(gold), page.evaluate(INK, house)]
-        wall.check(back[0] == house and back[1] > 500, f"{motion}: picked while it was closed, it opens in it; Paper keeps the dark stage", back)
+        ink = page.evaluate(gold)
+        back = [ink, page.evaluate(INK, house), page.evaluate(INK, ink)]
+        wall.check(ink != house and back[1] == 0 and back[2] > 500, f"{motion}: picked while it was closed, it opens in it; Paper's gold is its own", back)
         page.close()
 
 
+# A screenshot's rivers against the page beside them: for each row, the strongest contrast down each of
+# 60 columns, the median of those; and the page's own colour.
+RIVER_EDGES = """async (shot) => {
+  const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${shot}`)).blob());
+  const c = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }).getContext('2d', { willReadFrequently: true });
+  c.drawImage(img, 0, 0);
+  const lin = (v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  const over = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  const plot = document.getElementById('wc-plot').getBoundingClientRect(), band = document.getElementById('wc-scroll').getBoundingClientRect();
+  const page = lum(c.getImageData(plot.right + 60, band.top + 2, 1, 1).data);
+  const rows = {};
+  for (const src of document.querySelectorAll('#wc-band .src')) {
+    const r = src.getBoundingClientRect();
+    if (r.bottom > band.bottom || r.height < 8) continue;
+    const best = [];
+    for (let i = 1; i <= 60; i++) {
+      const px = c.getImageData(Math.round(plot.left + plot.width * i / 62), Math.round(r.top), 1, Math.round(r.height)).data;
+      let m = 0;
+      for (let y = 0; y < px.length; y += 4) m = Math.max(m, over(lum(px.slice(y, y + 3)), page));
+      best.push(m);
+    }
+    rows[src.querySelector('.nm')?.textContent ?? src.className] = +best.sort((a, b) => a - b)[30].toFixed(2);
+  }
+  const bg = (sel) => getComputedStyle(document.querySelector(sel)).backgroundColor;
+  return { page: +page.toFixed(3), rows, same: bg('#water-clock') === getComputedStyle(document.documentElement).getPropertyValue('--wall-bg').replace(/#(..)(..)(..)/, (_, ...h) => `rgb(${h.slice(0, 3).map((x) => parseInt(x, 16)).join(', ')})`) };
+}"""
+
+
+def palette_light(wall):
+    """Every palette's light twin (#975): Streams is light on it, on the wall's
+    own ground, each river's edge 3:1 against it in the pixels drawn; a switch
+    while it shows repaints the water; and the picker's Dark and Light switch
+    keeps the hue, by mouse and by keyboard."""
+    import base64
+
+    page = open_app(wall, 1920, 1000, scheme="dark", motion="reduce")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    for worn in ("paper", "brown:light", "rose:light", "plum:light", "iris:light", "ocean:light", "forest:light", "hue:100:light"):
+        page.evaluate("(p) => window.__palette.onmessage(p)", worn)
+        page.wait_for_timeout(SETTLE_MS)
+        got = page.evaluate(RIVER_EDGES, base64.b64encode(page.screenshot()).decode())
+        low = {k: v for k, v in got["rows"].items() if v < 3}
+        wall.check(got["page"] > 0.7 and got["same"] and len(got["rows"]) > 8 and not low, f"{worn}: Streams is light on the wall's own ground, every river's edge at 3:1", low or got)
+    page.evaluate("window.__palette.onmessage('gray')")
+    page.wait_for_timeout(SETTLE_MS)
+    got = page.evaluate(RIVER_EDGES, base64.b64encode(page.screenshot()).decode())
+    wall.check(got["page"] < 0.02 and got["same"], "back in a dark palette it is dark again", got)
+    page.close()
+
+    page = open_settings(wall, scheme="dark", motion="reduce")
+    look = """() => [document.documentElement.dataset.palette, document.documentElement.dataset.scheme ?? 'dark',
+      ...document.querySelectorAll('#row-palette [role=radio][aria-checked=true] .choice-name, .palette-schemes [aria-checked=true]')].map((x) => x.textContent ?? x)"""
+    page.click("#row-palette [data-value=ocean]")
+    page.click(".palette-schemes [data-value=light]")
+    page.wait_for_timeout(SETTLE_MS)
+    got = page.evaluate(look)
+    wall.check(got == ["ocean:light", "light", "Light", "Ocean"], "Light keeps the hue: ocean's own twin", got)
+    page.focus(".palette-schemes [data-value=light]")
+    page.keyboard.press("ArrowLeft")
+    page.wait_for_timeout(SETTLE_MS)
+    got = [page.evaluate(look), page.evaluate("document.activeElement.dataset.value")]
+    wall.check(got == [["ocean", "dark", "Dark", "Ocean"], "dark"], "and Dark brings it back, by keyboard, the focus kept", got)
+    page.fill("#row-palette .hue-dial", "300")
+    page.click(".palette-schemes [data-value=light]")
+    page.fill("#row-palette .hue-dial", "120")
+    page.wait_for_timeout(700)
+    got = [page.evaluate(look)[:3], calls(page, "set_palette")[-1]]
+    wall.check(got == [["hue:120:light", "light", "Light"], ["set_palette", {"palette": "hue:120:light"}]], "the dial turns in the scheme shown, and that is what is saved", got)
+    page.close()
+
+
 def palette_everywhere(wall):
-    """A saved palette dresses the wall from its first paint; Paper is the
-    one light scheme, whatever the system asks; the picker fits every width;
+    """A saved palette dresses the wall from its first paint, light or dark
+    whatever the system asks; the picker fits every width;
     under reduced motion a pick changes at once, with no fade."""
-    for saved, scheme in (("forest", "dark"), ("paper", "light")):
+    for saved, scheme in (("forest", "dark"), ("paper", "light"), ("forest:light", "light")):
         page = open_app(wall, 1920, 1000, scheme="dark", init=f"window.__savedPalette = '{saved}';")
         got = page.evaluate("[document.documentElement.dataset.palette, getComputedStyle(document.documentElement).colorScheme]")
         wall.check(got == [saved, scheme], f"a saved {saved} dresses the wall, in a {scheme} scheme", got)
@@ -8249,11 +8323,11 @@ def palette_everywhere(wall):
         page = open_settings(wall, width=width, scheme="dark")
         got = page.evaluate("""() => {
           const row = document.getElementById('row-palette').getBoundingClientRect();
-          const cards = [...document.querySelectorAll('#row-palette [role=radio]')].map((b) => b.getBoundingClientRect());
+          const cards = [...document.querySelectorAll('#row-palette .choice-cards [role=radio]')].map((b) => b.getBoundingClientRect());
           const dial = document.querySelector('#row-palette .hue-dial').getBoundingClientRect();
           return { sideways: document.documentElement.scrollWidth > innerWidth, inside: [...cards, dial].every((r) => r.left >= row.left - 1 && r.right <= row.right + 1), cards: cards.length, under: dial.top >= Math.max(...cards.map((r) => r.bottom)) };
         }""")
-        wall.check(got == {"sideways": False, "inside": True, "cards": 8, "under": True}, f"{width} px: eight palettes fit with the dial under them", got)
+        wall.check(got == {"sideways": False, "inside": True, "cards": 7, "under": True}, f"{width} px: a scheme's seven palettes fit with the dial under them", got)
         page.close()
     for motion, fades in (("no-preference", 1), ("reduce", 0)):
         page = open_settings(wall, scheme="dark", motion=motion)
@@ -8520,6 +8594,7 @@ def main() -> int:
             palette_studio,
             palette_everywhere,
             palette_streams,
+            palette_light,
             gauge_palette,
         )
         for case in cases:

@@ -64,7 +64,8 @@
   --button-line: #413f3d;
   --button-hover: #312f2d;
   --primary-hover: #ffffff; /* the primary button lifts toward the wall's far end; light deepens it instead */
-  --needs-ink: #000000; /* on --tone-needs */
+  --fill-needs: var(--badge-needs); /* the true amber in both schemes; on a light page its edge is --tone-needs */
+  --needs-ink: #000000; /* on --fill-needs */
   --danger-bg: #b3261e; /* End <Character>: filled, so it reads as the weighty choice; never the default */
   --danger-hover: #9c1f18;
   --danger-ink: #ffffff;
@@ -338,9 +339,9 @@ button[aria-disabled="true"] { color: var(--text-dim); background: transparent; 
 /* Open terminal. A character's colour is a left marker on the neutral button (it matches the tmux window); the label names the action. */
 .jump[data-kind="accent"] { box-shadow: inset var(--mark-w) 0 0 var(--on-card, var(--accent)); }
 /* The one filled button: the card needs you. Amber means needs you only, so no marker there. */
-.jump[data-kind="needs"] { background: var(--tone-needs); color: var(--needs-ink); border-color: var(--tone-needs); }
+.jump[data-kind="needs"] { background: var(--fill-needs); color: var(--needs-ink); border-color: var(--tone-needs); }
 /* Hover keeps the fill (the base hover rule would otherwise grey it), so the 4.5:1 ink holds. */
-.jump[data-kind="needs"]:hover:not([aria-disabled="true"]) { background: var(--tone-needs); box-shadow: inset 0 0 0 2px var(--needs-ink); }
+.jump[data-kind="needs"]:hover:not([aria-disabled="true"]) { background: var(--fill-needs); box-shadow: inset 0 0 0 2px var(--needs-ink); }
 /* The ring sits 2px off the button, on the card's own colour, so it never touches an accent. */
 button:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px; }
 
@@ -422,9 +423,10 @@ button:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px
   box-shadow: 0 0 0 4px color-mix(in oklab, var(--tone-needs) 22%, transparent),
     0 14px 36px -12px color-mix(in oklab, var(--tone-needs) 60%, transparent);
 }
-.card.tone-needs .pill { background: var(--tone-needs); color: var(--needs-ink); }
+.card.tone-needs .pill { background: var(--fill-needs); color: var(--needs-ink); }
 .card.tone-needs .pill :is(.age, .when) { color: var(--needs-ink); }
-.card.tone-needs .pill .badge { --badge-ring: var(--tone-needs); }
+:root[data-scheme="light"] .card.tone-needs .pill { box-shadow: inset 0 0 0 1px var(--tone-needs); }
+.card.tone-needs .pill .badge { --badge-ring: var(--fill-needs); }
 /* An error is the other exception: its frame turns the error tone. */
 .card.tone-error { --tone: var(--tone-error); --edge: var(--tone-error); border: 2px solid var(--tone-error); }
 .card.tone-working { --tone: var(--tone-working); }
@@ -1623,8 +1625,8 @@ body:is(.ledger-docked, .needs-docked) { padding-right: var(--dock-w); }
   border-radius: 8px 0 0 8px;
 }
 body[data-layout="E"] .ledger-tab { translate: 0 calc(-150% - var(--space-2)); }
-.needs-tab.is-amber { background: var(--tone-needs); border-color: var(--tone-needs); color: var(--needs-ink); font-weight: 650; }
-.needs-tab.is-amber:hover { background: color-mix(in oklab, var(--tone-needs) 88%, var(--text)); }
+.needs-tab.is-amber { background: var(--fill-needs); border-color: var(--tone-needs); color: var(--needs-ink); font-weight: 650; }
+.needs-tab.is-amber:hover { background: color-mix(in oklab, var(--fill-needs) 88%, var(--text)); }
 :is(.ledger-tab, .needs-tab)[hidden] { display: none; }
 :is(.ledger-tab, .needs-tab):focus-visible { outline-offset: -4px; }
 body:is(.ledger-tabbed, .needs-tabbed) .wall { padding-right: max(var(--wall-pad), calc(var(--edge-tab) + var(--space-1))); }
