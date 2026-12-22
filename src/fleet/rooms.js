@@ -667,7 +667,6 @@ export function createRooms({
 
   function jumpTo(id) {
     toastCtl.clear();
-    showWall();
     focusCard(id);
   }
 

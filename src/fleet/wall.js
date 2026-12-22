@@ -1280,11 +1280,24 @@ portrait.addEventListener("click", (e) => {
   if (e.target === portrait) portrait.close();
 });
 
-/** Focus a card asked for by name, with nothing left over it: Settings first, which gives back the panels it shut. */
-function bringCard(id) {
+/** Focus a card asked for by name, with nothing left over it: Settings goes before the panels, since it gives back those it shut. */
+function bringCard(id, retry = false) {
+  rooms.showWall();
   leaveSettings();
+  dismissOverlays(() => focusCard(id)); // a dialog hands the focus back once closed
   edge.uncover();
-  focusCard(id);
+  focusCard(id, retry);
+}
+
+/** Dismiss each dialog, popover and menu open over the page as Escape would, never confirmed; the edge's panels are its own. `then` runs as each dialog has closed. */
+function dismissOverlays(then = null) {
+  for (const d of document.querySelectorAll("dialog[open]")) {
+    if (edge.holds(d)) continue;
+    if (then) d.addEventListener("close", then, { once: true });
+    d.close("cancel");
+  }
+  for (const p of document.querySelectorAll(":popover-open")) p.hidePopover();
+  closeMenu(false);
 }
 
 // A request for a card not drawn yet waits one snapshot, and no longer.
@@ -1499,15 +1512,13 @@ function take(message) {
     refillPortrait();
     drawer.refresh();
     if (!frameId) drawSpeaking();
-    if (pending) focusCard(pending, true);
+    if (pending) bringCard(pending, true);
   }
   if (typeof message?.focus === "string") {
     // A card asked for (a click on the gauge) shows on the wall, not behind the page;
     // the empty focus that comes with the tray's Settings... and Open wall leaves it be.
-    if (message.focus) {
-      rooms.showWall();
-      bringCard(message.focus);
-    } else focusCard(message.focus);
+    if (message.focus) bringCard(message.focus);
+    else focusCard(message.focus);
   }
 }
 
@@ -2541,11 +2552,8 @@ function showView() {
     wallScroll = scrollY;
     // A docked or modal panel would stand over the page or hold the focus: shut while it shows.
     edge.hold();
-    // The tray's Settings... can come while a portrait, an End confirmation or a menu is
-    // open over the cards: each is dismissed as Escape would, never confirmed.
-    for (const d of document.querySelectorAll("dialog[open]")) d.close("cancel");
-    for (const p of document.querySelectorAll(":popover-open")) p.hidePopover();
-    closeMenu(false);
+    // The tray's Settings... can come while a portrait, an End confirmation or a menu is open over the cards.
+    dismissOverlays();
   }
   settingsEl.hidden = !settings;
   bar.hidden = settings;

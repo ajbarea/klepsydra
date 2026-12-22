@@ -1,12 +1,15 @@
 # IMPL: klepsydra main
 
 ## Branch fix/show-card-977 (#977): a card asked for always ends in view
-- One path for the three ways to ask (a message's Show card, a Needs you row's, a click on the gauge): `rooms.showWall()` leaves
-  Streams or a room, then `bringCard` in `src/fleet/wall.js` leaves Settings first (it gives back the panels it shut) and
-  `edge.uncover()` (sidepanel.js) shuts any panel, the Ledger too, that is not docked beside the wall.
+- One path, `bringCard` in `src/fleet/wall.js`, for the four ways to ask (a message's Show card, a Needs you row's, a click on
+  the gauge, a card asked for before it is drawn): leave Streams or a room (`rooms.showWall()`), then Settings (it gives back
+  the panels it shut), dismiss dialogs, popovers and menus (`dismissOverlays`, shared with Settings), then `edge.uncover()`
+  (sidepanel.js) shuts any panel, the Ledger too, that is not docked beside the wall.
 - Enter: a message's Show card has it before a focused Needs you row in layout E, as in B and D.
 - Check: `show_card` in `scripts/test_rooms_browser.py`, every start page by click, Enter and gauge.
 - Review r1 (fresh Opus, on 0511ea67): 2 Should-fix (Settings gave a panel back over the card; a focused row took Enter), 1 Minor, fixed.
+- Review r2 (fresh Opus, on aad6faca): 1 Should-fix (an open portrait or confirmation stayed over the card), 2 Minor; fixed but one
+  (a modal Ledger shut this way is stored shut, as Escape stores it).
 - Not here: the issue's "Also worth improving" (a highlight, naming two finishers).
 **Next**: a fresh Opus review until clean, `make pre-push`, PR.
 **Verify**: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py`.

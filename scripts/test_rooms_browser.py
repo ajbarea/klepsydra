@@ -647,20 +647,25 @@ SHOWN = """(id) => {
 OPENS = {"day": "t", "settings": "Control+,", "needs": "n"}
 
 
-def show_card(run, browser, port, needs):
+def show_card(run, browser, port, needs, part=0, parts=1):
     """A card asked for ends in view, on top and focused, whatever stood over the wall (#977): by a message's
-    Show card, clicked or with Enter, and by a click on the gauge, whose request the app sends as `focus`."""
+    Show card, clicked or with Enter, and by a click on the gauge, whose request the app sends as `focus`.
+    `part` of `parts` runs every so many of the cells, to share them between processes."""
+    cell = 0
     over = ("agents", "day", "settings", "day settings", "needs", "needs settings", "ledger settings")
     for layout, width, height, starts in (
-        ("E", 1920, 1000, (*over, "needs full", "needs full settings", "ledger full", "ledger full settings")),
+        ("E", 1920, 1000, (*over, "needs full", "needs full settings", "ledger full", "ledger full settings", "portrait", "wrapup")),
         ("E", 900, 600, (*over, "ledger")),
         ("B", 1920, 1000, ("needs", "needs settings")),
         ("D", 1920, 1000, ("needs", "needs settings")),
     ):
         for start in starts:
             for way in ("click", "Enter", "gauge"):
-                # A Ledger that is modal or full screen holds the pointer and the keys: only the gauge asks then.
-                if start in ("ledger", "ledger full") and way != "gauge":
+                # A dialog, or a Ledger that is modal or full screen, holds the pointer and the keys: only the gauge asks then.
+                if start in ("ledger", "ledger full", "portrait", "wrapup") and way != "gauge":
+                    continue
+                cell += 1
+                if cell % parts != part:
                     continue
                 tag = f"{layout} at {width}, {start}, by {way}"
                 page = open_wall(browser, port, layout, width, height, needs)
@@ -669,11 +674,21 @@ def show_card(run, browser, port, needs):
                         page.keyboard.press(OPENS[step])
                     elif step == "ledger":
                         page.click("#ledger-open")
+                    elif step == "portrait":
+                        page.click("#wall > .card .look")
+                    elif step == "wrapup":
+                        page.click("#wrapup-open")
                     elif step == "full":
                         page.click("#ledger .ledger-full" if start.startswith("ledger") else "#needs-room .needs-full")
                         if start == "needs full":  # off its button, whose Enter is its own
                             page.focus("#needs-room .ny-row")
                     page.wait_for_timeout(200)
+                last = start.split()[-1]
+                opened = {"agents": "true", "day": "document.body.dataset.view === 'day'", "needs": "document.querySelector('#needs-room').checkVisibility()",
+                          "settings": "document.documentElement.classList.contains('settings-open')", "ledger": "document.querySelector('#ledger').open",
+                          "full": "Boolean(document.querySelector('#ledger[data-mode=full], #needs-room[data-mode=full]'))",
+                          "portrait": "document.querySelector('#portrait').open", "wrapup": "document.querySelector('#end-dialog').open"}
+                run.check(page.evaluate(opened[last]), f"{tag}: the start is as said")
                 snap = json.loads(json.dumps(page.snapshot))
                 # The card furthest right on the screen: the one an overlay panel lies on.
                 right = page.evaluate("[...document.querySelectorAll('#wall > .card')].map((c) => c.dataset.key).reverse()")
@@ -700,6 +715,17 @@ def show_card(run, browser, port, needs):
                     run.check(got["panel"], f"{tag}: the panel beside the wall stays", got)
                 run.check(page.errors == [], f"{tag}: no page error", page.errors)
                 page.close()
+    # Asked for before it is drawn, it comes with the next snapshot, blocked: Needs you opens by itself, over a narrow wall.
+    page = open_wall(browser, port, "E", 900, 600, needs)
+    late = json.loads(json.dumps(page.snapshot))
+    new = {**late["sessions"][-1], "session_id": "late-one", "status": "needs_you", "status_at": int(time.time())}
+    late["sessions"].append(new)
+    page.evaluate("(focus) => window.__channel.onmessage({ focus })", "late-one")
+    page.evaluate("(s) => window.__channel.onmessage(s)", late)
+    page.wait_for_timeout(300)
+    got = page.evaluate(SHOWN, "late-one")
+    run.check(got["focused"] and got["inView"] and got["seen"], "E at 900: a card asked for before it is drawn ends in view too", got)
+    page.close()
 
 
 def flow_e(run, browser, port, needs):
