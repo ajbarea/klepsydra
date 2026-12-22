@@ -577,7 +577,12 @@ fn for_wall(mut v: Value) -> Value {
 /// deadlocks on Windows, and after that only hidden and shown, never closed.
 #[tauri::command]
 pub async fn open_wall(app: AppHandle, focus: String) -> Result<(), String> {
-    show_wall(&app, &focus, false)
+    show_wall(&app, &focus, Some(false))
+}
+
+/// Bring the wall to the front on the page it is on: the app was started again.
+pub async fn come_forward(app: AppHandle) -> Result<(), String> {
+    show_wall(&app, "", None)
 }
 
 /// Show the wall on its settings page (the tray's "Settings..."). A wall made
@@ -585,12 +590,19 @@ pub async fn open_wall(app: AppHandle, focus: String) -> Result<(), String> {
 /// already loaded gets the same hash, which its hashchange handler follows.
 /// An event would be lost on a wall whose script is not listening yet.
 pub async fn open_settings(app: AppHandle) -> Result<(), String> {
-    show_wall(&app, "", true)
+    show_wall(&app, "", Some(true))
 }
 
-fn show_wall(app: &AppHandle, focus: &str, settings: bool) -> Result<(), String> {
+/// `settings`: its settings page, its cards, or the page it is on.
+///
+/// One at a time: Tauri knows a window by its label only once it is made, so
+/// two calls together would make two walls. Never called on the main thread,
+/// which makes the window while this waits.
+fn show_wall(app: &AppHandle, focus: &str, settings: Option<bool>) -> Result<(), String> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let open = app.get_webview_window(WALL);
-    if let Some(wall) = &open {
+    if let (Some(wall), Some(settings)) = (&open, settings) {
         // The hash is the wall's one switch between its page and the cards; a
         // card asked for leaves the page too (wall.js), whatever runs first.
         let to = if settings {
@@ -610,7 +622,7 @@ fn show_wall(app: &AppHandle, focus: &str, settings: bool) -> Result<(), String>
         crate::occlusion::assume_seen();
         return Ok(());
     }
-    let page = if settings {
+    let page = if settings == Some(true) {
         "wall.html#settings"
     } else {
         "wall.html"

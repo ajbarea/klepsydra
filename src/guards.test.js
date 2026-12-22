@@ -1158,3 +1158,12 @@ test("the water clock's demo day is what demo.py writes, and its open-PR count f
   assert.equal(d.reviews.at(-1)[1] - d.reviews[0][1], n("pr_open") - n("pr_merge"));
   assert.equal(d.reviews.length - 1, n("pr_open") + n("pr_merge"), "one step per PR event");
 });
+
+test("one copy at a time: the plugin that says so is the first registered, and a test copy goes without it (#978)", () => {
+  const main = readFileSync(new URL("../src-tauri/src/main.rs", import.meta.url), "utf8");
+  assert.match(main, /fn main\(\) \{\s*let builder = one_copy\(tauri::Builder::default\(\), second_copy\(\)\)/, "before every other plugin");
+  assert.match(main, /fn one_copy\([^)]*\)[^{]*\{\s*if test_copy \{\s*return builder;\s*\}\s*builder\.plugin\(tauri_plugin_single_instance::init/);
+  const version = readFileSync(new URL("../src-tauri/Cargo.lock", import.meta.url), "utf8").match(/name = "tauri-plugin-single-instance"\nversion = "(\d+)\.(\d+)\.(\d+)"/);
+  const [major, minor, patch] = version.slice(1).map(Number);
+  assert.ok(major * 1e6 + minor * 1e3 + patch >= 2_005_005, "2.5.5 is the first to give the lock up before a restart starts the new process");
+});

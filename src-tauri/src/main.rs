@@ -940,9 +940,29 @@ fn second_copy() -> bool {
     own_dir().is_some() && autostart_held()
 }
 
+/// One copy of the app at a time (#978). The plugin locks on the app
+/// identifier, which a test copy shares, so a test copy goes without it.
+/// Registered before every other plugin: a second start hands over and exits
+/// as its plugins are set up, before anything of it touches the data folder.
+fn one_copy(builder: tauri::Builder<tauri::Wry>, test_copy: bool) -> tauri::Builder<tauri::Wry> {
+    if test_copy {
+        return builder;
+    }
+    builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        log::info!("started again while running: this copy's wall comes forward");
+        let app = app.clone();
+        // Not here: the wall may be made now, which deadlocks on the main thread on Windows.
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = fleet::come_forward(app).await {
+                log::warn!("the wall did not come forward: {e}");
+            }
+        });
+    }))
+}
+
 fn main() {
-    let builder = tauri::Builder::default()
-        // First: a reset removes the window places before their plugin reads
+    let builder = one_copy(tauri::Builder::default(), second_copy())
+        // Then: a reset removes the window places before their plugin reads
         // them, and WebView2 reads its arguments with the first window.
         .plugin(early::plugin())
         .plugin(tauri_plugin_dialog::init())

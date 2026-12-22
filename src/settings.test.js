@@ -406,7 +406,8 @@ test("the app gives a start its facts before any window, and does what it settle
   const code = (f) => read(`src-tauri/src/${f}.rs`).split(/#\[cfg\((?:all\()?test/)[0].replace(/\s*\/\/.*/g, "").replace(/\s+/g, " ");
   const [early, main, fleet, tray] = ["early", "main", "fleet", "tray"].map(code);
   const has = (text, ...parts) => { for (const p of parts) assert.ok(text.includes(p), p); };
-  assert.match(main.match(/\.plugin\(.{40}/)[0], /^\.plugin\(early::plugin\(\)\)/, "the first plugin");
+  const inMain = main.slice(main.indexOf("fn main() {"));
+  assert.match(inMain.match(/\.plugin\(.{40}/)[0], /^\.plugin\(early::plugin\(\)\)/, "the first plugin but one_copy's (guards.test.js)");
   has(main, "early::report(app.handle());", ".with_filename(start::places_file( own_dir().as_deref(), tauri_plugin_window_state::DEFAULT_FILENAME, ))", "fn second_copy() -> bool { own_dir().is_some() && autostart_held() }");
   has(early,
     "let at = start::At { dir: crate::klepsydra_dir(app), own: crate::own_dir(), config: app.path().app_config_dir().ok(), places: tauri_plugin_window_state::DEFAULT_FILENAME, old: crate::legacy_dir(app), second: crate::second_copy(), webview2: cfg!(windows), keys: &APP_KEYS, };",
@@ -529,7 +530,7 @@ test("the Voices row offers keryx's modes as the app names them", () => {
 
 test("the tray opens the settings page by its hash, which the wall reads at start and on change", () => {
   const fleet = read("src-tauri/src/fleet.rs");
-  assert.match(fleet, /let page = if settings \{\s*"wall\.html#settings"\s*\} else \{\s*"wall\.html"\s*\};/, "a wall made now loads the page");
+  assert.match(fleet, /let page = if settings == Some\(true\) \{\s*"wall\.html#settings"\s*\} else \{\s*"wall\.html"\s*\};/, "a wall made now loads the page");
   assert.match(fleet, /"location\.hash = '#settings'"/, "a wall already open is sent the hash");
   assert.match(fleet, /"if \(location\.hash === '#settings'\) location\.hash = ''"/, "and Open wall or a card click takes it back to the cards");
   assert.doesNotMatch(fleet, /emit\("open-settings"/, "no event a wall still loading would miss");
