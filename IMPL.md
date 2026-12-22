@@ -6,7 +6,10 @@
 - Used by `send()` and `feed()`, so by nearly every snapshot; the raw sends that waited for a drawing go through `send()`; the
   palette's fade cases and the rooms suite's asked-for card wait for it too.
 - Left alone, other kinds: save timers, layout settling, the Ledger's 5 s rule. The rooms suite's other pages run without motion.
-**Next**: one review, pre-push, PR.
+- Review (fresh Opus, on 30b13877): clean, 1 Minor in a comment, fixed.
+- Whole suites: rooms 458 of 458; wall 949 of 966, the rest fail on main too (#935, `idle_loop` light, `settings_over_today`) but for two
+  timeouts that passed when run again.
+**Next**: CI green, merge by the orchestrator.
 **Verify**: `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py orchestrator_handover`.
 
 ## Branch feat/orch-pin-951 (#951): the orchestrator's card first, a full row in split view

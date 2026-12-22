@@ -8348,7 +8348,7 @@ def palette_light(wall):
     wall.check(got == [["ocean", "dark", "Dark", "Ocean"], ["dark", "true"]], "two quick presses end where they started", got)
     page.evaluate("() => { document.querySelector('.palette-schemes [data-value=light]').click(); document.querySelector('#row-palette [data-value=rose]').click(); }")
     drawn(page)
-    page.wait_for_timeout(700)  # past wall.js PALETTE_SAVE_MS: until then the app's word waits
+    page.wait_for_timeout(700)  # past wall.js PALETTE_SAVE_MS: until the save the app's word is dropped
     got = page.evaluate(look)
     wall.check(got == ["rose:light", "light", "Light", "Rose"], "a card picked right after Light keeps Light", got)
     page.evaluate("window.__palette.onmessage('ocean')")
