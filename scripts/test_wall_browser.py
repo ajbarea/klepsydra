@@ -8266,6 +8266,9 @@ RIVER_EDGES = """async (shot) => {
 }"""
 
 
+WATER_IS_DARK = 9  # a river's median contrast with a light page: 3 to 5 in light water, about 13 in dark
+
+
 def palette_light(wall):
     """Every palette's light twin (#975): Streams is light on it, on the wall's
     own ground, each river's edge 3:1 against it in the pixels drawn; the large
@@ -8285,8 +8288,8 @@ def palette_light(wall):
         page.keyboard.press("t")
         painted(page, streams)
         got = edges(page)
-        low = {k: v for k, v in got["rows"].items() if v < 3}
-        wall.check(got["page"] > 0.7 and got["same"] and len(got["rows"]) > 8 and not low, f"{worn}: Streams is light on the wall's own ground, every river's edge at 3:1", low or got)
+        off = {k: v for k, v in got["rows"].items() if not 3 <= v < WATER_IS_DARK}
+        wall.check(got["page"] > 0.7 and got["same"] and len(got["rows"]) > 8 and not off, f"{worn}: Streams is light on the wall's own ground, its water too, every river's edge at 3:1", off or got)
         page.close()
 
     for worn in ("rose:light", "gray"):
@@ -8304,13 +8307,19 @@ def palette_light(wall):
         wall.check(len(got) == 3 and min(got.values()) >= 4.5, f"{worn}: the large portrait's name, epithet and voice read", got)
         page.close()
 
-    page = open_app(wall, 1920, 1000, scheme="dark", motion="reduce")
+    page = wall.open(1920, 1000, 16)
+    page.emulate_media(reduced_motion="reduce")
     page.keyboard.press("t")
     painted(page, streams)
-    for worn, light in (("rose:light", True), ("gray", False)):
-        page.evaluate("(p) => window.__palette.onmessage(p)", worn)
+    page.wait_for_timeout(SETTLE_MS)
+    for scheme in ("light", "dark"):
+        page.keyboard.press("Control+,")
+        page.click(f".palette-schemes [data-value={scheme}]")
+        page.keyboard.press("Escape")
         got = edges(page)
-        wall.check((got["page"] > 0.7 if light else got["page"] < 0.02) and got["same"], f"worn while Streams shows, {worn} turns it {'light' if light else 'dark'}", got["page"])
+        rows = sorted(got["rows"].values())
+        right = got["page"] > 0.7 and 3 <= rows[0] and rows[-1] < WATER_IS_DARK if scheme == "light" else got["page"] < 0.02
+        wall.check(right and got["same"] and len(rows) > 8, f"picked with Streams open, {scheme} repaints page and water", got)
     page.close()
 
     page = open_settings(wall, scheme="dark", motion="reduce")
@@ -8326,6 +8335,19 @@ def palette_light(wall):
     page.wait_for_timeout(SETTLE_MS)
     got = [page.evaluate(look), page.evaluate("document.activeElement.dataset.value")]
     wall.check(got == [["ocean", "dark", "Dark", "Ocean"], "dark"], "and Dark brings it back, by keyboard, the focus kept", got)
+    page.focus(".palette-schemes [data-value=dark]")
+    page.emulate_media(reduced_motion="no-preference")  # with the fade, whose wait once lost the second press
+    page.evaluate("""() => { for (let i = 0; i < 2; i++) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })); }""")
+    page.wait_for_timeout(1200)
+    got = [page.evaluate(look), page.evaluate("[document.activeElement.dataset.value, document.activeElement.getAttribute('aria-checked')]")]
+    wall.check(got == [["ocean", "dark", "Dark", "Ocean"], ["dark", "true"]], "two quick presses end where they started", got)
+    page.emulate_media(reduced_motion="reduce")
+    page.focus("#row-palette [data-value=ocean]")
+    page.evaluate("window.__palette.onmessage('forest:light')")
+    page.wait_for_timeout(SETTLE_MS)
+    got = page.evaluate("[document.activeElement.dataset.value, document.activeElement.getAttribute('aria-checked'), document.activeElement.tabIndex]")
+    wall.check(got == ["forest:light", "true", 0], "a palette from the app moves a held focus to the card now checked", got)
+    page.click(".palette-schemes [data-value=dark]")
     page.fill("#row-palette .hue-dial", "300")
     page.click(".palette-schemes [data-value=light]")
     page.fill("#row-palette .hue-dial", "120")

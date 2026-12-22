@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { contrast, oklab, mixOklab } from "./fleet/contrast.js";
-import { accentLight, bandGrounds, card } from "./fleet/model.js";
+import { accentLight, bandGrounds, bothTones, card } from "./fleet/model.js";
 import { CALLS, DARK, DEFAULT_PALETTE, LIGHTS, PALETTES, deepened, faint, hueOf, leastContrast, nearCall, paletteFor, paletteId, paletteOf, subscribePalette, swatch, tokensOf, twin, wear } from "./fleet/palette.js";
 
 const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
@@ -88,9 +88,14 @@ test("on every light look a character's edge holds 3:1, its hue kept", () => {
   assert.equal(deepened("#000000", ["#ffffff"], 3), "#000000", "what holds already is left alone");
 });
 
+test("an accent for both schemes gives the light page the deep one", () => {
+  for (const { accent, name } of cast()) assert.equal(bothTones(accent), `light-dark(${accentLight(accent)}, ${accent})`, name);
+  assert.ok(contrast(accentLight("#f0e442"), "#eae7e4") >= 3 && contrast("#f0e442", "#eae7e4") < 3, "they are not the same");
+});
+
 test("no small word wears a status mark's colour: a light page's marks hold only 3:1", () => {
-  const big = [/\.tally \.t-(needs|done) b/, /#water-clock/]; // the header's large numbers; Streams sets its own word colours
-  for (const f of ["wall", "rooms", "settings", "clock"]) for (const [, rule] of read(`src/fleet/${f}.css`).matchAll(/([^{}]+\{[^{}]*[\s;{]color: var\(--tone-(?:needs|done)\)[^{}]*\})/g)) assert.ok(big.some((ok) => ok.test(rule)), `${f}.css: ${rule.trim()}`);
+  const big = [/\.tally \.t-(needs|done|error) b/, /#water-clock/]; // the header's large numbers; Streams sets its own word colours
+  for (const f of ["wall", "rooms", "settings", "clock"]) for (const [, rule] of read(`src/fleet/${f}.css`).matchAll(/([^{}]+\{[^{}]*[\s;{]color: var\(--tone-(?:needs|done|error)\)[^{}]*\})/g)) assert.ok(big.some((ok) => ok.test(rule)), `${f}.css: ${rule.trim()}`);
 });
 
 test("on every light look a light band's name, epithet and task hold 4.5:1 over its wash, in each light", () => {

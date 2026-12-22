@@ -717,16 +717,21 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
         if (type === "seg") b.textContent = o.label;
         else b.append(art(row.control.art, o.value), make("span", { className: "choice-name", textContent: o.label }), ...(o.hint ? [make("span", { className: "choice-hint", textContent: o.hint })] : []));
       });
+      const { options: dark, lights } = row.control;
+      let worn = null; // the palette shown, or picked and on its way
       const pick = (value) => {
         // Checked as chosen while the app answers; its answer then shows.
         check(value);
+        worn = value;
         return run(value, group);
       };
       // The palette's two schemes: a switch between them keeps the hue.
-      const { options: dark, lights } = row.control;
-      let worn = null;
       const schemes = lights ? make("div", { className: "seg palette-schemes" }) : null;
-      const scheme = schemes && radioGroup(schemes, (value) => run(twin(worn, value === "light"), schemes), (b, o) => (b.textContent = o.label));
+      const scheme = schemes && radioGroup(schemes, (value) => {
+        scheme.check(value);
+        worn = twin(worn, value === "light");
+        return run(worn, schemes);
+      }, (b, o) => (b.textContent = o.label));
       if (schemes) {
         schemes.setAttribute("aria-label", `${row.label}: dark or light`);
         scheme.list([{ value: "dark", label: "Dark" }, { value: "light", label: "Light" }]);
@@ -736,7 +741,10 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
       group.addEventListener("focusout", (ev) => group.contains(ev.relatedTarget) || (row.bind && bindings[row.bind]?.flush?.()));
       if (dark) list(dark);
       e.ctrl.append(group);
-      const dial = row.control.dial ? hueDial(e, (value) => run(twin(value, Boolean(paletteOf(worn).light)), group)) : null;
+      const dial = row.control.dial ? hueDial(e, (value) => {
+        worn = twin(value, Boolean(paletteOf(worn).light));
+        return run(worn, group);
+      }) : null;
       return {
         pick,
         show(view) {
@@ -872,10 +880,13 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     group.setAttribute("role", "radiogroup");
     let radios = [];
     let listed = "";
+    let moved = false; // the list was rebuilt under the focus, which goes to the one checked next
     const check = (value) => {
       for (const b of radios) b.setAttribute("aria-checked", String(b.dataset.value === value));
       const on = radios.find((b) => b.getAttribute("aria-checked") === "true") ?? radios[0];
       for (const b of radios) b.tabIndex = b === on ? 0 : -1;
+      if (moved) on?.focus();
+      moved = false;
     };
     group.addEventListener("keydown", (ev) => {
       const at = radios.indexOf(document.activeElement);
@@ -904,6 +915,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
         group.replaceChildren(...radios);
         check(null);
         if (held) radios[0]?.focus();
+        moved = held;
       },
     };
   }

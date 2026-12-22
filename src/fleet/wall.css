@@ -1315,7 +1315,6 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
   border-radius: 14px;
   background: var(--card-bg);
   color: var(--text);
-  color-scheme: dark;
 }
 .end-dialog::backdrop { background: rgb(0 0 0 / 60%); }
 .end-body { display: flex; flex-direction: column; gap: var(--space-5); padding: 22px 24px 20px; }
@@ -1577,7 +1576,6 @@ body:is(.ledger-docked, .needs-docked) { padding-right: var(--dock-w); }
   border-left: 1px solid var(--card-line);
   background: var(--card-bg);
   color: var(--text);
-  color-scheme: dark;
 }
 .ledger[data-mode="modal"] { width: min(600px, 100vw); }
 .ledger::backdrop { background: rgb(0 0 0 / 60%); }
@@ -1938,6 +1936,9 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
   --button-line: #bebbb8;
   --button-hover: #dedbd8;
   --primary-hover: #0c0a08;
+  --ramp-low: #6a5640; /* the gauges' ramp, as style.css has it on a light page */
+  --ramp-mid: #9a6b00;
+  --ramp-high: #b3261e;
   --pill-mix: black;
   --working-ink: #ffffff;
   --bg-orb1-alpha: 2%;

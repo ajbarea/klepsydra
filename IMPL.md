@@ -19,7 +19,7 @@
 - Next: CI green, merge, `fleet install`, app build, live check of the card and the footer.
 
 ## Branch feat/light-streams-975 (#975): light Streams, and a light twin of every palette
-Stacked on feat/settings-reset-969 (PR #976); once that merges: `git rebase --onto origin/main 99df5e10`.
+On main since #976 merged (d9ddafec). The app build and install for both are the orchestrator's, after this merges.
 - `fleet/palette.js`: ids `ocean:light`, `hue:210:light`; `paper` is gray's twin; `twin(id, light)`; `LIGHT_LADDER` holds the
   fixed lightnesses; `deepened()` lowers OKLCH lightness only, so a river keeps its hue. `palette.rs` accepts the same ids.
 - `fleet/clock.js` + `clock.css`: every fixed colour is a token with a light value; the shader's `uLight` draws light water
@@ -27,6 +27,7 @@ Stacked on feat/settings-reset-969 (PR #976); once that merges: `git rebase --on
 - Words use `--text-needs` / `--text-done`; the marks' `--tone-*` hold only 3:1 on a light page (a unit test keeps them apart).
 - Picker: a Dark | Light switch over seven cards; the switch and the dial keep hue and scheme apart. The phone wears light too.
 - Name bands are light on a light page (AJ's pick, 12-22: "easy agree!"), dark on a dark one.
+- Review r1 (fresh Opus, on 76416820): 1 Blocking (the phone's gauges kept the dark ramp), 4 Should-fix, 5 Minor, all fixed.
 **Next**: independent review until clean, `make pre-push`, PR with CI green; the orchestrator merges, after #976.
 **Verify**: `node --test src/*.test.js`; `cargo test -p klepsydra-fleet --lib palette` in src-tauri; browser cases `palette_streams
 palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_phone_browser.py`.

@@ -943,7 +943,7 @@ vec4 shadeL(int st, vec2 p, float yc, float hw, float spd, float evd, float hpx,
   }
   else if (st == 8) {                      // dry bed
     float pb = step(.78, h21(floor(p/vec2(3.,2.))));
-    c = vec3(.565,.54,.505) - pb*.12 + (vn(p*.4) - .5)*.05;
+    c = vec3(.51,.487,.455) - pb*.12 + (vn(p*.4) - .5)*.05;
   }
   else { return vec4(0.); }
   if (coarse) c = mix(c, PAPER, hatch(p)*.45);

@@ -274,7 +274,7 @@ export function filterRows(rows, query, labels = new Map()) {
   for (const r of rows) {
     const section = SECTIONS.find((s) => s.id === r.section);
     const has = wordsOf(`${labels.get(r.id) ?? r.label} ${section?.title ?? ""}`);
-    const more = [`${r.words ?? ""} ${section?.words ?? ""}`, `${r.description} ${(r.control.options ?? []).map((o) => o.label).join(" ")}`];
+    const more = [`${r.words ?? ""} ${section?.words ?? ""}`, `${r.description} ${[...(r.control.options ?? []), ...(r.control.lights ?? [])].map((o) => o.label).join(" ")}`];
     const found = () => asked.every((q) => has.some((w) => w.startsWith(q)));
     let rank = 0;
     while (!found() && rank < more.length) has.push(...wordsOf(more[rank++]));

@@ -203,7 +203,7 @@ body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
 .wall:not([data-density="compact"]) > .lane-head:first-child { margin-top: var(--lane-above, calc(var(--fig-over) - var(--card-gap))); }
 .wall > .lane-head .lane-count { color: var(--text-faint); font-variant-numeric: tabular-nums; }
 .wall > .lane-head[data-lane="blocked"] { color: var(--text-needs); }
-.wall > .lane-head[data-lane="error"] { color: var(--tone-error); }
+.wall > .lane-head[data-lane="error"] { color: light-dark(var(--text-error), var(--tone-error)); }
 .wall[data-lanes][data-density="compact"] { grid-auto-rows: auto; }
 
 /* The queue file, folded under the Agents wall. */

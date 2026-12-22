@@ -237,6 +237,7 @@ test("every module the wall imports is a file the phone server serves", () => {
 
 // ── the usage-limit gauges ──────────────────────────────────────────────────
 const { contrast } = await import("./fleet/contrast.js");
+const { LIGHTS, tokensOf } = await import("./fleet/palette.js");
 const token = (css, name) => css.match(new RegExp(`${name}:\\s*([^;]+);`))?.[1].trim();
 const RAMP = ["--ramp-low", "--ramp-mid", "--ramp-high", "--ramp-mid-at", "--ramp-high-at", "--ramp-mode"];
 
@@ -266,6 +267,20 @@ test("the wall's ramp is the gauge's", () => {
   for (const t of RAMP) {
     assert.ok(token(style, t), `${t} in style.css`);
     assert.equal(token(wall, t), token(style, t), t);
+  }
+});
+
+test("on a light page the wall's ramp is the gauge's too, 3:1 on every light look's page and track", () => {
+  const block = (css) => css.slice(css.indexOf(':root[data-scheme="light"] {\n  --'));
+  const gauge = read("src/style.css").match(/--panel-rgb: 249 246 243;[^}]*/)[0];
+  const wall = block(read("src/fleet/wall.css"));
+  for (const t of ["--ramp-low", "--ramp-mid", "--ramp-high"]) {
+    const c = token(wall, t);
+    assert.equal(c, token(gauge, t), t);
+    for (const id of ["paper", ...LIGHTS.slice(1).map((p) => p.id), ...Array.from({ length: 360 }, (_, h) => `hue:${h}:light`)]) {
+      const worn = tokensOf(id);
+      for (const on of ["--wall-bg", "--ring-track"]) assert.ok(contrast(c, worn[on] ?? token(wall, on)) >= 3, `${t} on ${id}'s ${on}`);
+    }
   }
 });
 
