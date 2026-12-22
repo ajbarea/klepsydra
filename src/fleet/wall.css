@@ -1302,7 +1302,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
   box-shadow: 0 10px 30px rgb(0 0 0 / 50%);
 }
 .session-menu button { display: block; width: 100%; text-align: left; background: transparent; border-color: transparent; padding: 8px var(--space-5); }
-.session-menu button:hover { background: var(--button-bg); }
+.session-menu button:hover:not([aria-disabled="true"]) { background: var(--button-bg); }
 .session-menu button:focus-visible { outline-offset: -2px; background: var(--button-bg); }
 .session-menu hr { border: 0; border-top: 1px solid var(--card-line); margin: var(--space-1) 0; }
 

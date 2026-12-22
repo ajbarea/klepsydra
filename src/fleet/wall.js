@@ -2,7 +2,7 @@
 // a way back to its terminal.
 import { PINNED_TRANSITION, RINGS, accountsDiffer, arrivalLine, arrivals, bothTones, branchPage, announcements, card, identity, needsFirst, roleHolder, shouldSlide, startedNeeding, transitionName, statuses, tally } from "./model.js";
 import { ORCHESTRATOR_FACES } from "./cast.js";
-import { NOTE_MS, OVERLAYS, announcer, createToast, overlayHasFocus, press, say, setOff, setWaiting, syncChildren } from "./dom.js";
+import { NOTE_MS, OVERLAYS, announcer, createToast, focusLost, press, say, setOff, setWaiting, syncChildren, usable } from "./dom.js";
 import { ARM_MS, confirmCopy, createEnder, endAllCopy, endingAnnouncement, endingText, withdrawnText } from "./end.js";
 import { askedNote, asking, isReady, readiness, wrapupAnnouncements, wrapupCopy, wrapupLines } from "./wrapup.js";
 import { demoDayUrl, inTauri, served, subscribe, subscribeTheme, todayLedger } from "./feed.js";
@@ -1167,8 +1167,7 @@ function render(snapshot) {
     if (focused !== document.body && focused?.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
     else if (focused && focused !== document.body && !focused.isConnected) wall.focus({ preventScroll: true }); // its card left
     // The wall gave way to the empty state, or the clear link left: its title takes focus.
-    const lost = document.activeElement === document.body || !usable(document.activeElement);
-    if (inside && lost) [emptyTitle, wall].find(usable)?.focus({ preventScroll: true });
+    if (inside && focusLost()) [emptyTitle, wall].find(usable)?.focus({ preventScroll: true });
     reconcileActions();
     syncNames();
     loops.prune(); // the loops of cards that left
@@ -1282,7 +1281,7 @@ portrait.addEventListener("close", () => {
   if (portrait.open) return; // told of late: opened again since
   const card = [...wall.children].find((el) => el.dataset.key === openedFrom);
   openedFrom = null;
-  if (!overlayHasFocus()) [card?.querySelector(".look"), wall, emptyTitle].find(usable)?.focus();
+  if (focusLost()) [card?.querySelector(".look"), wall, emptyTitle].find(usable)?.focus();
 });
 // A click on the backdrop lands on the dialog itself; its content fills the rest.
 portrait.addEventListener("click", (e) => {
@@ -1293,16 +1292,15 @@ portrait.addEventListener("click", (e) => {
 function bringCard(id, retry = false) {
   rooms.showWall();
   leaveSettings();
-  dismissOverlays(() => cardEl(id) && focusCard(id)); // a dialog hands the focus back once closed
+  dismissOverlays();
   edge.uncover();
   focusCard(id, retry);
 }
 
-/** Dismiss each dialog, popover and menu open over the page as Escape would, never confirmed; the edge's panels are its own. `then` runs as each dialog has closed. */
-function dismissOverlays(then = null) {
+/** Dismiss each dialog, popover and menu open over the page as Escape would, never confirmed; the edge's panels are its own. */
+function dismissOverlays() {
   for (const d of document.querySelectorAll("dialog[open]")) {
     if (edge.holds(d)) continue;
-    if (then) d.addEventListener("close", then, { once: true });
     d.close("cancel");
   }
   for (const p of document.querySelectorAll(":popover-open")) p.hidePopover();
@@ -1630,14 +1628,11 @@ let openedAt = 0;
 const armed = (e) => endConfirm.getAttribute("aria-disabled") !== "true" && e.timeStamp - openedAt >= ARM_MS;
 const cardEl = (id) => [...wall.children].find((c) => c.dataset.key === id) ?? null;
 const menuItems = () => [...menu.querySelectorAll('[role="menuitem"]')].filter((i) => !i.hidden);
-const usable = (node) =>
-  Boolean(node?.isConnected) && (node.checkVisibility ? node.checkVisibility() : !node.closest("[hidden]"));
 
-function syncMenu() {
-  const c = cardOf.get(menuFor.id);
-  menu.querySelector('[data-act="interrupt"]').hidden = !c.actions.interrupt;
-  menu.querySelector("hr").hidden = !c.actions.interrupt;
-}
+// An open menu keeps the items it opened with, each in its place, so a key or click aimed at one never lands on
+// another: an Interrupt that no longer applies is off, and one that newly applies waits for the next opening.
+const interruptItem = menu.querySelector('[data-act="interrupt"]');
+const syncMenu = () => setOff(interruptItem, !cardOf.get(menuFor.id).actions.interrupt);
 
 function closeMenu(refocus) {
   if (!menuFor) return;
@@ -1654,6 +1649,7 @@ function openMenu(button, last = false) {
   if (!cardOf.get(id)?.actions.menu || button.getAttribute("aria-disabled") === "true") return;
   closeMenu(false);
   menuFor = { id, button };
+  interruptItem.hidden = menu.querySelector("hr").hidden = !cardOf.get(id).actions.interrupt;
   syncMenu();
   menu.setAttribute("aria-label", cardOf.get(id).menuLabel);
   menu.hidden = false;
@@ -1715,7 +1711,7 @@ menu.addEventListener("keydown", (e) => {
 
 menu.addEventListener("click", (e) => {
   const item = e.target.closest("[data-act]");
-  if (!item || !menuFor) return;
+  if (!item || !menuFor || item.getAttribute("aria-disabled") === "true") return;
   const { id, button } = menuFor;
   closeMenu(false);
   if (item.dataset.act === "interrupt") {
@@ -1824,12 +1820,13 @@ dialog.addEventListener("close", () => {
   const what = confirmFor;
   confirmFor = null;
   if (!what) return;
+  const free = focusLost() || document.activeElement === what.opener; // else the reader has moved on since
   if (dialog.returnValue !== "confirm") {
-    if (!overlayHasFocus()) settleFocus(what.ids[0], what.opener);
+    if (free) settleFocus(what.ids[0], what.opener);
     return;
   }
-  if (what.kind === "end") for (const id of what.ids) beginEnd(id, what.bulk);
-  else startWrapup(what.ids);
+  if (what.kind === "end") for (const id of what.ids) beginEnd(id, what.bulk, free);
+  else startWrapup(what.ids, free);
 });
 
 // Focus back to `first`, else the card (Enter or Space on it does nothing), else the wall or the empty state.
@@ -1846,7 +1843,7 @@ function hideEnding(el, menuOff = false) {
 // Whether session `id` still counts as ready for the request shown.
 const readyNow = (id) => Boolean(request) && isReady(sessions.find((s) => s.session_id === id), request);
 
-function beginEnd(id, bulk = false) {
+function beginEnd(id, bulk, free) {
   const c = cardOf.get(id);
   const el = cardEl(id);
   if (!c?.actions.menu || !el) return;
@@ -1883,7 +1880,7 @@ function beginEnd(id, bulk = false) {
   ending.hidden = false;
   setOff(el.querySelector(".menu"), true);
   el.querySelector(".ending-live").textContent = endingAnnouncement(c.name);
-  el.querySelector(".undo").focus({ preventScroll: true }); // a stray Enter undoes
+  if (free) el.querySelector(".undo").focus({ preventScroll: true }); // a stray Enter undoes
   paintEndReady();
 }
 
@@ -1939,8 +1936,8 @@ stopButton.addEventListener("click", () =>
   press(stopButton, wrapNote, () => tauri("cancel_wrapup").then(() => "Stopped asking; answers so far stay"), "Stopping…"),
 );
 
-function startWrapup(ids) {
-  if (usable(wrapButton)) wrapButton.focus({ preventScroll: true });
+function startWrapup(ids, free) {
+  if (free && usable(wrapButton)) wrapButton.focus({ preventScroll: true });
   press(
     wrapButton,
     wrapNote,

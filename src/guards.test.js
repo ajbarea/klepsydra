@@ -589,13 +589,13 @@ test("no code path ends a session except the undo window's expiry", () => {
   assert.doesNotMatch(wall, /end_session/);
   assert.match(wall, /ender\.start\(/);
   assert.equal((wall.match(/ender\.start\(/g) ?? []).length, 1, "one place begins an end, and only the dialog's confirm reaches it");
-  assert.match(wall, /function beginEnd\(id, bulk = false\) \{[^}]*ender\.start\(id,/, "inside beginEnd");
+  assert.match(wall, /function beginEnd\(id, bulk, free\) \{[^}]*ender\.start\(id,/, "inside beginEnd");
   assert.match(wall, /holds: bulk \? \(\) => readyNow\(id\) : undefined,/, "End all ready's ends each wait on their session staying ready");
   assert.match(wall, /const readyNow = \(id\) => Boolean\(request\) && isReady\(sessions\.find\(\(s\) => s\.session_id === id\), request\);/);
   assert.equal((wall.match(/beginEnd\(/g) ?? []).length, 2, "its definition and the confirm");
   // The one call sits in the dialog's close handler, past the return that anything but confirm takes.
   const close = wall.slice(wall.indexOf('dialog.addEventListener("close"'), wall.indexOf("\n});", wall.indexOf('dialog.addEventListener("close"')));
-  assert.match(close, /if \(dialog\.returnValue !== "confirm"\) \{\n\s*if \(!overlayHasFocus\(\)\) settleFocus\(what\.ids\[0\], what\.opener\);\n\s*return;\n\s*\}\n\s*if \(what\.kind === "end"\) for \(const id of what\.ids\) beginEnd\(id, what\.bulk\);/);
+  assert.match(close, /if \(dialog\.returnValue !== "confirm"\) \{\n\s*if \(free\) settleFocus\(what\.ids\[0\], what\.opener\);\n\s*return;\n\s*\}\n\s*if \(what\.kind === "end"\) for \(const id of what\.ids\) beginEnd\(id, what\.bulk, free\);/);
   assert.equal((wall.match(/dialog\.close\("confirm"\)/g) ?? []).length, 1, "only the armed button's click closes with confirm");
   assert.doesNotMatch(wall, /returnValue = "confirm"|close\("end"\)/);
   // Two dialogs end sessions, End session… and End all ready sessions…, each from its own opener only.

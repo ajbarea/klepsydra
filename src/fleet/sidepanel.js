@@ -3,7 +3,7 @@
 // when it is narrow), or full over the whole window, with its own text size.
 // Each panel keeps its view, width and text size under klepsydra.<name>.*;
 // the panels on one edge open one at a time.
-import { overlayHasFocus } from "./dom.js";
+import { focusLost } from "./dom.js";
 import { served } from "./feed.js";
 import { wheelPixels, wheelStep } from "../zoom.js";
 
@@ -326,7 +326,7 @@ export function createSidePanel({
   // the dialog open again and is ignored.
   if (isDialog) {
     dialog.addEventListener("close", () => {
-      if (view !== "shut" && !dialog.open) setView("shut", !overlayHasFocus() && returnTo());
+      if (view !== "shut" && !dialog.open) setView("shut", focusLost() && returnTo());
     });
   }
   dialog.addEventListener("keydown", (e) => {
