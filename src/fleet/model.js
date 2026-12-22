@@ -391,13 +391,15 @@ export const BAND = { plate: "#171513", glow: 0.62, rays: 0.16, underText: 0.15,
 const LIGHT_AT_TEXT = (1 - (1 - BAND.glow) * (1 - BAND.rays)) * BAND.underText;
 
 /** The brightest the band gets under its text, in each light a character's card can wear: its own, needs-you, quiet. */
-export const bandGrounds = (accent) =>
-  [accent, BAND.needs, mixOklab(BAND.dimWith, accent, BAND.dimShare)].map((light) => mix(BAND.plate, light, LIGHT_AT_TEXT));
+export const bandGrounds = (accent, { plate, dimWith } = BAND) =>
+  [accent, BAND.needs, mixOklab(dimWith, accent, BAND.dimShare)].map((light) => mix(plate, light, LIGHT_AT_TEXT));
 
-// An accent's epithet ink depends on the accent alone, so each is worked out once.
+// An accent's epithet ink depends on the accent alone, so each is worked out once. It is
+// measured on the default palette's band, a little over 4.5:1, so it holds that on every other's.
+const INK_AT = 4.6;
 const inks = new Map();
 const accentInk = (accent) => {
-  if (!inks.has(accent)) inks.set(accent, readableOn(accent, bandGrounds(accent)));
+  if (!inks.has(accent)) inks.set(accent, readableOn(accent, bandGrounds(accent), INK_AT));
   return inks.get(accent);
 };
 // On the light scheme the same character keeps its hue, deepened just until its edge, chips and marker hold 3:1.

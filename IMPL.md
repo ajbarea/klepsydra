@@ -41,8 +41,10 @@
   the picker in settings.js. Light is Paper only. `clock.js` `INKS`/`repaint()` give the Streams
   canvas the palette's tokens.
 - b review: r1 (3 Should-fix: Streams kept its own gold, the preview's rivers vanished under a turning dial, three
-  untested behaviours): fixed, a browser case each (`palette_studio palette_streams palette_everywhere`). Next: r2, live
-  check, PR (refs #616). For the PR: all 360 hues pass 4.5:1 by construction, so nothing can be refused at run time;
+  untested behaviours): fixed, a browser case each (`palette_studio palette_streams palette_everywhere`). r2 (1 Should-fix: no
+  test held the gauge's palette or the app's wiring; an epithet at 4.49:1 on 22 hues): fixed (`gauge_palette`, two unit
+  tests). Next: r3, live check, PR (refs #616). Deferred, Minor: with Paper a window may show dark until the app names
+  the palette; look for it in the live check. For the PR: all 360 hues pass 4.5:1 by construction, so nothing can be refused at run time;
   Forest's accent (hue 155) is near done's green (165), left as it is.
 - Verify: `node --test src/*.test.js`, `cargo test -p klepsydra-fleet --lib`,
   `fleet heavy uv run --no-project --with playwright python -I scripts/test_wall_browser.py [case...]`.

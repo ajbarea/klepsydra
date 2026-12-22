@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { contrast, oklab } from "./fleet/contrast.js";
+import { bandGrounds, card } from "./fleet/model.js";
 import { CALLS, DEFAULT_PALETTE, PALETTES, faint, hueOf, leastContrast, nearCall, paletteFor, paletteId, swatch, tokensOf, wear } from "./fleet/palette.js";
 
 const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
@@ -87,6 +88,38 @@ test("every character's edge holds 3:1 on the card and the wall in every named p
     const t = tokensOf(id);
     for (const c of cast) for (const on of ["--card-bg", "--wall-bg", "--plate-bg"]) assert.ok(contrast(c.accent, t[on]) >= 3, `${c.name} on ${id} ${on}: ${contrast(c.accent, t[on]).toFixed(2)}`);
   }
+});
+
+test("every character's epithet reads at 4.5:1 on its card's band, in each light, on every palette and hue", () => {
+  for (const id of ["kourai", "professions", "dicebear"]) {
+    const cast = JSON.parse(read(`src/fleet/themes/${id}.json`));
+    for (const face of Object.keys(cast.characters)) {
+      const { accent, accentInk, name } = card({ session_id: "s", status: "working", face }, cast, 0);
+      for (const worn of EVERY) {
+        const t = tokensOf(worn);
+        const least = Math.min(...bandGrounds(accent, { plate: t["--plate-bg"], dimWith: t["--dim-light-with"] }).map((on) => contrast(accentInk, on)));
+        assert.ok(least >= 4.5, `${name} on ${worn}: ${least.toFixed(3)}`);
+      }
+    }
+  }
+});
+
+test("the app hands the saved palette to every surface: both windows at start, a phone wall as it starts, all on a change", () => {
+  const at = (src, needle) => {
+    assert.equal(src.split(needle).length, 2, `once: ${needle}`);
+    return src.indexOf(needle);
+  };
+  const main = read("src-tauri/src/main.rs");
+  assert.ok(at(main, "palette::publish(app.handle());") < at(main, "meter::start(app.handle());"), "at start, before the windows");
+  const phone = read("src-tauri/src/phone.rs");
+  assert.ok(at(phone, "Ok(server) => {") < at(phone, "server.set_palette(crate::palette::saved(app));"));
+  assert.match(phone, /pub fn set_palette\(app: &AppHandle, id: serde_json::Value\) \{[^}]*server\.set_palette\(id\);/);
+  const palette = read("src-tauri/src/palette.rs");
+  assert.match(palette, /pub fn publish\(app: &AppHandle\) \{\s*let now = saved\(app\);\s*app\.state::<Palettes>\(\)\.0\.publish\(now\.clone\(\)\);\s*crate::phone::set_palette\(app, now\);\s*\}/);
+  assert.match(palette, /let kept = crate::write_pref\(&app, palette::KEY, value\);\s*publish\(&app\);/);
+  const gauge = read("src/main.js");
+  assert.match(gauge, /subscribePalette\(\(id\) => \{\s*palette = id;\s*wearPalette\(\);\s*\}, \{ inTauri, follow, search: location\.search \}\);/, "the gauge (gauge_palette in the browser suite watches it change)");
+  assert.match(gauge, /trayLook = null;\s*wearOpacity\(\);/);
 });
 
 test("the app may save exactly the palettes the page offers", () => {

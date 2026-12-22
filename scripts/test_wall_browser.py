@@ -7653,6 +7653,42 @@ def gauge_tray_after_hiding(wall):
     page.close()
 
 
+def gauge_palette(wall):
+    """The gauge wears the palette the app names (#616): its panel, tracks and
+    words; Paper is its one light scheme, which holds dark ink longer than a
+    dark panel holds light; the tray's level is drawn again in Paper's own
+    ramp; none chosen goes back to the default."""
+    page = wall.browser.new_page(viewport={"width": 700, "height": 400})
+    page.add_init_script(f"const usage = {json.dumps(readings())};" + """
+      window.__levels = [];
+      window.__TAURI__ = { core: {
+        Channel: class { },
+        invoke: (cmd, args) => {
+          if (cmd === 'opacity_subscribe') setTimeout(() => args.onMessage.onmessage(55), 0);
+          if (cmd === 'palette_subscribe') { window.__palette = args.onMessage; setTimeout(() => args.onMessage.onmessage(null), 0); }
+          if (cmd === 'set_tray_level') window.__levels.push([args.r, args.g, args.b].join());
+          return Promise.resolve(cmd === 'read_usage' ? usage : null);
+        } } };
+    """)
+    watch(page)
+    page.goto(f"http://127.0.0.1:{wall.port}/src/index.html")
+    page.wait_for_function("window.__levels.length > 0")
+    look = """() => { const r = document.documentElement, v = (n) => getComputedStyle(r).getPropertyValue(n).trim();
+      return { panel: v('--panel-bg'), track: v('--track'), text: v('--text-dim'), scheme: r.dataset.scheme ?? 'dark', ink: r.dataset.ink ?? null, tray: window.__levels.at(-1) }; }"""
+    got = {}
+    for name in ("gray", "ocean", "paper", "none"):
+        if name != "gray":
+            page.evaluate("(id) => window.__palette.onmessage(id)", None if name == "none" else name)
+            page.wait_for_timeout(300)
+        got[name] = page.evaluate(look)
+    gray, sea, paper = got["gray"], got["ocean"], got["paper"]
+    wall.check(all(sea[k] != gray[k] for k in ("panel", "track", "text")) and sea["tray"] == gray["tray"], "the gauge's panel, tracks and words wear Ocean; the tray's level keeps the ramp", [gray, sea])
+    wall.check([sea["scheme"], sea["ink"], paper["scheme"], paper["ink"]] == ["dark", "halo", "light", "full"], "at 55% Paper holds its dark ink where a dark panel takes the halo", [sea, paper])
+    wall.check(paper["tray"] != sea["tray"], "the tray's level is drawn again in Paper's ramp", [sea["tray"], paper["tray"]])
+    wall.check(got["none"] == gray, "none chosen goes back to the default", [gray, got["none"]])
+    page.close()
+
+
 def settings_text_and_reset(wall):
     """The folder new sessions start in saves on Enter or on leaving the
     field, never on Escape; a refusal keeps what was typed and says why; the
@@ -8148,6 +8184,7 @@ def main() -> int:
             palette_studio,
             palette_everywhere,
             palette_streams,
+            gauge_palette,
         )
         for case in cases:
             if not only or case.__name__ in only:
