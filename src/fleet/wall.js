@@ -965,9 +965,9 @@ function paintLoop(el, look, c) {
 
 // The one way a card loop gets its copy: then the controller plays it or rests it (after the
 // card's class: a card that just turned dim rests). A new copy loads, which pauses the video.
-function pointLoop(video, loop, px) {
-  setLoop(video, loop, drawsAlpha, px);
-  if (drawsAlpha) loops.watch(video);
+function pointLoop(video, loop, px, moves = drawsAlpha) {
+  setLoop(video, loop, moves, px);
+  if (moves) loops.watch(video);
 }
 
 // One arc per piece of background work, drawn for the density on screen.
@@ -2370,7 +2370,11 @@ const settingsPage = () => (settingsController ??= mountSettings({
   onBack: leaveSettings,
 }));
 
-/** Stand `who`'s idle loop in the preview's `slot`, played by the rules of a card's; false when they have none. */
+/**
+ * Stand `who`'s idle loop in the preview's `slot`, played by the rules of a card's; false when
+ * they have none. Under reduced motion it gets no source, only its poster: Chromium loaded the
+ * preview's videos whole although none may play (measured 12-22), whatever `preload` says.
+ */
 function stageLoop(slot, who) {
   let video = slot.querySelector("video.loop");
   if (!who.loop) {
@@ -2381,9 +2385,11 @@ function stageLoop(slot, who) {
     video = loopVideo();
     slot.replaceChildren(video);
   }
-  pointLoop(video, who.loop, 0);
+  pointLoop(video, who.loop, 0, drawsAlpha && !reducedMotion());
   return true;
 }
+
+matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", () => settingsController?.dress());
 
 /** Open the settings page, on row `row` when one is named. */
 function openSettings(row = null) {

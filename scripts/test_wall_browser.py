@@ -7331,6 +7331,22 @@ def settings_slow_theme(wall):
     page.close()
 
 
+def settings_preview_motion(wall):
+    """Under reduced motion the preview's figures stand still and fetch no
+    video; allowed again, they load and play."""
+    page = open_settings(wall, motion="reduce")
+    vids = "[...document.querySelectorAll('.set-stage video.loop')].map((v) => [Boolean(v.poster), Boolean(v.querySelector('source')), v.paused])"
+    asked = lambda: [u for u in page.seen["asked"] if u.endswith(".webm")]
+    page.wait_for_timeout(1000)
+    got = page.evaluate(vids)
+    wall.check(got == [[True, False, True]] * 2 and asked() == [], "reduced motion: the preview shows two posters and fetches no video", [got, asked()])
+    page.emulate_media(reduced_motion="no-preference")
+    page.wait_for_timeout(1500)
+    got = page.evaluate(vids)
+    wall.check(got == [[True, True, False]] * 2, "motion allowed again: both figures move", got)
+    page.close()
+
+
 def settings_unread_row(wall):
     """A setting the app cannot read keeps its row and says so until a read
     succeeds; one this system lacks has no row."""
@@ -7707,6 +7723,7 @@ def main() -> int:
             settings_slow_theme,
             settings_over_today,
             settings_unread_row,
+            settings_preview_motion,
             settings_keeps_needs_you,
             gauge_tray_after_hiding,
         )
