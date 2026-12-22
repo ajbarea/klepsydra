@@ -205,7 +205,11 @@ files belong to: the JS guards scan hooks and scripts too.
   (one that is not needed passes at once, so none sits pending); on main,
   nightly and by hand every shard runs, and `Fleet engine tests` runs the
   whole suite in one job as well. The `ci:full` label runs every shard
-  (re-run the jobs after adding it). `Gauge logic + statusLine hook` needs
+  (re-run the jobs after adding it). The same pick names the parts of the fleet
+  guard's suite (`scripts/ci-gate-guard.sh --plan`), each a `Fleet guard tests
+  (<part>)` job: the checks and three shares of the mutants when the guard or
+  what it gates changed, on main, nightly and by hand, else its case table.
+  `Gauge logic + statusLine hook` needs
   all of them and passes only when each did; it is the name branch
   protection requires.
 - `Rust (fmt + clippy, <os>)` is a matrix over `windows-latest` and
@@ -213,7 +217,8 @@ files belong to: the JS guards scan hooks and scripts too.
   WebKitGTK and tray headers first. Clippy is `-D warnings`, so a warning is a
   failure.
 - required checks on `main`: `Gauge logic + statusLine hook` and both matrix
-  legs of the Rust job.
+  legs of the Rust job, for admins too (`docs/ci-gate.md`). `make pre-push`
+  runs only the fast tier, so these alone decide on the heavy suites.
 - The install-directory guard greps the shell, JS and Rust sources for a path
   under `AppData\Local\Klepsydra` and fails if one appears; prose may name it. Readings belong in the app
   data dir and harness output in temp; the install directory is writable only by
