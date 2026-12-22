@@ -34,6 +34,7 @@ test("the contrast check catches a faint word, a faint status colour and a faint
   assert.deepEqual([...new Set(faint({ ...t, "--text-faint": "#555555" }).map((f) => f.what))], ["--text-faint"]);
   assert.ok(faint({ ...t, "--card-bg": "#8a5a30" }).some((f) => f.what === "--tone-error"));
   assert.ok(faint({ ...t, "--band-gold": "#333333" }).some((f) => f.what === "--band-gold"));
+  assert.ok(faint({ ...t, "--heading": "#555555" }).some((f) => f.what === "--heading"));
   assert.deepEqual([...new Set(faint({ ...t, "--tone-quiet": "#555555" }).map((f) => f.what))], ["--tone-quiet"], "the edge a control is seen by");
   assert.deepEqual([...new Set(faint({ ...t, "--grip-dot": "#444444" }).map((f) => f.what))], ["--grip-dot"]);
   assert.equal(leastContrast({ ...t, "--text": t["--button-hover"] }), 1);
@@ -79,6 +80,10 @@ test("status colours never come from a seed, and an accent near one stays the ho
   }
   assert.deepEqual([47, 77, 107, 108, 28, 27].map(nearCall), [true, true, true, false, true, false]);
   assert.equal(tokensOf("hue:77")["--band-gold"], undefined);
+  assert.equal(tokensOf("hue:77")["--heading"], undefined);
+  const light = css.slice(css.indexOf(':root[data-scheme="light"] {'));
+  const of = (block, name) => block.match(new RegExp(`${name}: (#[0-9a-f]{6});`))[1];
+  for (const [what, block] of [["dark", css], ["light", light]]) assert.ok(contrast(of(block, "--heading"), of(block, "--wall-bg")) >= 4.5, `the ${what} stylesheet's heading`);
   assert.ok(contrast(tokensOf("hue:210")["--band-gold"], token("--card-bg")) >= 4.5);
 });
 

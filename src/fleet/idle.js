@@ -10,6 +10,31 @@ import { resting } from "./rest.js";
 export const mayPlay = ({ onScreen, hidden, reduced, resting }) => Boolean(onScreen && !hidden && !reduced && !resting);
 
 /**
+ * Whether the characters stand still: when the system asks for reduced motion
+ * (`reduce`, a media query), or their setting is off. Shaped like that query,
+ * `matches` and a "change" event, so what listens to one listens to both.
+ * `on` is the setting: null until it is known, and still until then, so a wall
+ * whose setting is off never starts a loop only to stop it.
+ */
+export function stillness(on = null, reduce = matchMedia("(prefers-reduced-motion: reduce)")) {
+  const still = new EventTarget();
+  const now = () => reduce.matches || on !== true;
+  let was = now();
+  const look = () => {
+    if (now() === was) return;
+    was = !was;
+    still.dispatchEvent(new Event("change"));
+  };
+  reduce.addEventListener("change", look);
+  Object.defineProperties(still, { matches: { get: now }, on: { get: () => on } });
+  still.set = (value) => {
+    on = value;
+    look();
+  };
+  return still;
+}
+
+/**
  * A muted, looping video with no controls or picture-in-picture, which never
  * loads before it is played: a copy the wall measures (wall.js
  * comfortableFits) fetches and decodes nothing.
@@ -100,7 +125,7 @@ export function setFullLoop(v, full, play) {
 
 /**
  * Plays and pauses every watched loop as its card, the page and the reader's
- * motion setting change. `watch` a loop after each repaint of its card (a
+ * motion setting (`reduce`: a media query, or stillness()) change. `watch` a loop after each repaint of its card (a
  * card that turns dim rests); `prune` drops loops whose cards have left the
  * page. `failed(error, video)` hears of a loop that could not start.
  * A wall covered by other windows (rest.js) rests every loop as a hidden

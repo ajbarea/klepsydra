@@ -41,6 +41,25 @@ test("every row has a known section, a unique id, words, and either its own comm
   for (const s of SECTIONS) assert.match(s.why, /\b(you|your|agents?)\b.*\.$/i, `${s.id} says what it does for you or the agents`);
 });
 
+test("search finds a section by everyday words, whole words from their start (#970)", () => {
+  const of = (id) => ROWS.filter((r) => r.section === id).map((r) => r.id);
+  const table = {
+    audio: of("voices"), sound: of("voices"), mute: of("voices"), notification: of("voices"), alert: of("voices"),
+    display: of("appearance"), avatar: of("characters"), art: of("characters"), limits: of("meter"),
+    startup: ["autostart"], boot: ["autostart"], theme: ["palette"], color: ["palette"], animation: ["character_motion"],
+    sounds: of("voices"), notifications: of("voices"), colours: ["palette"], themes: ["palette"],
+    volume: [], "%": [],
+  };
+  for (const [query, ids] of Object.entries(table)) assert.deepEqual(filterRows(ROWS, query).map((r) => r.id), ids, query);
+  assert.ok(SECTIONS.every((s) => s.words.trim()), "every section has a word of its own");
+});
+
+test("a match in a name ranks before one in a description", () => {
+  const voice = filterRows(ROWS, "voice").map((r) => r.id);
+  assert.deepEqual([voice[0], voice.at(-1)], ["voices_mode", "character_theme"]);
+  assert.equal(filterRows(ROWS, "compact")[0].id, "compact");
+});
+
 test("search matches the label shown now and the description, ignoring case", () => {
   assert.equal(filterRows(ROWS, "").length, ROWS.length);
   assert.equal(filterRows(ROWS, "   ").length, ROWS.length);
@@ -330,11 +349,11 @@ test("each bound row's binding is the wall's own function, and the wall tells th
   for (const { bind } of ROWS.filter((r) => r.bind)) assert.match(bindings, new RegExp(`\\n {4}${bind}: \\{`), `the wall binds ${bind}`);
   assert.match(bindings, /density: \{ view: \(\) => \(\{ value: choice \}\), write: pickDensity \}/);
   assert.match(bindings, /layout: \{ view: \(\) => \(\{ value: rooms\.layout \}\), write: rooms\.pickLayout \}/);
-  assert.match(bindings, /write: chooseTheme,\s*latest: true,\s*flush: \(\) => flushTheme\(\),/);
+  assert.match(bindings, /write: chooseTheme,\s*latest: true,\s*flush: \(\) => \{\s*flushTheme\(\);\s*return themeKept;\s*\},/);
   assert.match(wall, /function chooseTheme\(id\) \{[\s\S]*?saving = setTimeout\(saveTheme, THEME_SAVE_MS\);/);
   assert.match(bindings, /newSession: \{ view: inApp\(nsView\), write: \(id\) => setDefault\(id \|\| null\) \}/);
   assert.match(wall, /async function setDefault\(id\) \{[\s\S]*?ns\.prefs = \{ \.\.\.ns\.prefs, default: id \};/);
-  for (const id of ["card_density", "needs_layout", "character_theme", "new_session_default", "meter_shown"]) {
+  for (const id of ["card_density", "needs_layout", "character_theme", "new_session_default", "meter_shown", "character_motion"]) {
     assert.match(wall, new RegExp(`settingsController\\?\\.sync\\("${id}"\\)`), `the wall syncs ${id}`);
   }
 });
@@ -447,6 +466,8 @@ test("the defaults are the app's own", () => {
   assert.deepEqual(NEEDS_LAYOUTS.map((l) => l.value), JSON.parse(read("src/fleet/rooms.js").match(/export const LAYOUTS = (\[[^\]]*\]);/)[1]));
   assert.match(rust("src/meter.rs"), /and_then\(\|p\| p\.get\(KEY\)\?\.as_bool\(\)\)\.unwrap_or\(true\)/);
   assert.equal(row("meter_shown").fallback, true);
+  assert.match(rust("src/fleet.rs"), /p\.get\(MOTION_KEY\)\?\.as_bool\(\)\)\s*\.unwrap_or\(true\)/);
+  assert.equal(row("character_motion").fallback, true);
   assert.equal(row("character_theme").fallback, read("src/fleet/theme.js").match(/DEFAULT_THEME = "(\w+)"/)[1]);
   assert.equal(row("needs_layout").fallback, read("src/fleet/rooms.js").match(/DEFAULT_LAYOUT = "(\w+)"/)[1]);
 });

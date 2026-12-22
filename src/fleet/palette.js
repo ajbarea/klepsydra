@@ -41,6 +41,7 @@ const EDGES = [["--tone-quiet", GROUNDS], ["--grip-dot", ["--wall-bg"]]];
 const TINT = 0.017; // the dial's: the warm brown's own strength
 const ACCENT = [0.74, 0.115]; // the house gold's lightness and strength, at the seed's hue
 const RULE = [0.48, 0.068];
+const HEADING = [0.835, 0.1]; // the settings page's section names: the gold, lit
 
 /** The OKLCH hues that mean something: amber needs you, vermilion failed. An accent near one would read as it. */
 export const CALLS = { needs: 77, error: 48 };
@@ -120,6 +121,7 @@ export function tokensOf(id) {
   if (!nearCall(hue)) {
     out["--band-gold"] = hex(...ACCENT, hue);
     out["--band-line"] = hex(...RULE, hue);
+    out["--heading"] = hex(...HEADING, hue);
   }
   // The backdrop's light takes the seed's colour, as faint as ever (--bg-orb*-alpha).
   out["--bg-glow"] = hex(0.7, 0.1, hue);
@@ -138,6 +140,7 @@ export function faint(tokens) {
   for (const on of STATUS_GROUNDS) for (const [name, colour, needs] of STATUS) check(name, colour, on, needs);
   for (const [name, grounds] of EDGES) for (const on of grounds) check(name, tokens[name], on, 3);
   if (tokens["--band-gold"]) check("--band-gold", tokens["--band-gold"], "--card-bg", 4.5);
+  if (tokens["--heading"]) check("--heading", tokens["--heading"], "--wall-bg", 4.5);
   return out;
 }
 
@@ -157,7 +160,7 @@ export const leastContrast = (tokens) => Math.min(...GROUNDS.flatMap((on) => WOR
 const channels = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)).join(" ");
 
 /** Every custom property a palette may set on the page, so the next one starts clean. */
-const NAMES = [...Object.keys(LADDER), "--band-gold", "--band-line", "--bg-glow", "--bg-secondary", "--track", "--panel-rgb", "--badge-ring"];
+const NAMES = [...Object.keys(LADDER), "--band-gold", "--band-line", "--heading", "--bg-glow", "--bg-secondary", "--track", "--panel-rgb", "--badge-ring"];
 
 /**
  * Wear palette `id` on `root` (the page's html element). `served`: the phone

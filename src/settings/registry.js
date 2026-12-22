@@ -14,19 +14,21 @@
 //
 // `fallback` is the app's own default: a row whose value differs is marked as
 // changed and offers a way back. `stage` names the part of the live preview
-// (fleet/stage.js) the row changes, lit while the row is in use.
+// (fleet/stage.js) the row changes, lit while the row is in use. `works`
+// marks a setting that changes how the app works, not how it looks: Reset all
+// names those apart.
 
 import { PALETTES } from "../fleet/palette.js";
 
-/** `why`: one line under the heading, what the section does for you or the agents. */
+/** `why`: one line under the heading, what the section does for you or the agents. `words`: what else you might call it; each finds the whole section. */
 export const SECTIONS = [
-  { id: "appearance", title: "Appearance", why: "How the wall lays out your agents. Nothing here changes how they work." },
-  { id: "characters", title: "Characters", why: "The cast your agents wear, so you know each one at a glance." },
-  { id: "meter", title: "Meter", why: "Your usage limits, floating over whatever you are doing." },
-  { id: "voices", title: "Voices", why: "Which agents you hear, and what calls you back when one needs you." },
-  { id: "sessions", title: "Sessions", why: "What the New button starts, and the folder an agent wakes up in." },
-  { id: "files", title: "Files", why: "The two lists your agents keep for you, as markdown you own." },
-  { id: "system", title: "System", why: "When klepsydra runs, and where else you can see the wall." },
+  { id: "appearance", title: "Appearance", words: "display look view screen", why: "How the wall lays out your agents. Nothing here changes how they work." },
+  { id: "characters", title: "Characters", words: "avatars portraits art cast", why: "The cast your agents wear, so you know each one at a glance." },
+  { id: "meter", title: "Meter", words: "limits quota gauge", why: "Your usage limits, floating over whatever you are doing." },
+  { id: "voices", title: "Voices", words: "audio sounds speech speak mute notifications alerts", why: "Which agents you hear, and what calls you back when one needs you." },
+  { id: "sessions", title: "Sessions", words: "launch engine", why: "What the New button starts, and the folder an agent wakes up in." },
+  { id: "files", title: "Files", words: "documents tasks", why: "The two lists your agents keep for you, as markdown you own." },
+  { id: "system", title: "System", words: "computer general", why: "When klepsydra runs, and where else you can see the wall." },
 ];
 
 /** The mode ids and labels of src-tauri/fleet/src/voices.rs VOICES, in its order. */
@@ -49,7 +51,7 @@ export const ROWS = [
     section: "appearance",
     label: "Palette",
     description: "One colour tints every surface. What calls you keeps its own.",
-    words: "dark light mode color theme hue",
+    words: "dark light mode colors colours themes hue tint",
     control: { type: "cards", art: "palette", dial: true, options: PALETTES.map((p) => ({ value: p.id, label: p.name })) },
     bind: "palette",
     // None chosen: the character set's own palette, else warm gray.
@@ -61,6 +63,7 @@ export const ROWS = [
     section: "appearance",
     label: "Card density",
     description: "Auto turns compact once the full cards would scroll.",
+    words: "size spacing",
     control: {
       type: "seg",
       options: [
@@ -91,6 +94,17 @@ export const ROWS = [
     control: { type: "cards", art: "cast" },
     bind: "theme",
     fallback: "kourai",
+    stage: "cast",
+  },
+  {
+    id: "character_motion",
+    section: "characters",
+    label: "Animated characters",
+    description: "The orchestrators breathe and look around. Off, everyone is a still portrait.",
+    words: "animations motion moving video idle loop static",
+    control: { type: "toggle" },
+    bind: "motion",
+    fallback: true,
     stage: "cast",
   },
   {
@@ -135,6 +149,7 @@ export const ROWS = [
     // keryx's live state: no mode selected when none matches it, and why.
     view: (shown) => ({ value: shown?.tick ?? null, note: shown?.says ?? "" }),
     fallback: "heph",
+    elsewhere: true, // null is an answer too: keryx set in some other way, which a reset leaves
     stage: "voices",
   },
   {
@@ -161,6 +176,7 @@ export const ROWS = [
   },
   {
     id: "launch_folder",
+    works: true,
     section: "sessions",
     label: "Starts in",
     description: "A folder on the Linux side. Press Enter to save.",
@@ -196,9 +212,11 @@ export const ROWS = [
   },
   {
     id: "autostart",
+    works: true,
     section: "system",
     label: "Start at login",
     description: "The meter and the wall are there when you sign in.",
+    words: "startup boot autostart",
     control: { type: "toggle" },
     read: (invoke) => invoke("get_autostart"),
     write: (invoke, enabled) => invoke("set_autostart", { enabled: Boolean(enabled) }),
@@ -213,9 +231,11 @@ export const ROWS = [
   },
   {
     id: "phone_wall",
+    works: true,
     section: "system",
     label: "Phone wall",
     description: "Read the wall on your phone through Tailscale. Nothing can be changed from there.",
+    words: "mobile",
     control: { type: "toggle" },
     read: (invoke) => invoke("get_phone_wall"),
     write: (invoke, on) => invoke("set_phone_wall", { on: Boolean(on) }),
@@ -226,22 +246,36 @@ export const ROWS = [
   },
 ];
 
-/** Whether `value`, shown on `row`, is not the app's default; false where the row has none, or no value is known. */
+/**
+ * Whether `value`, shown on `row`, is not the app's default; false where the row
+ * has none, or no value is known. Voices set to a list of sessions outside this
+ * app show none too: a reset leaves that list, which no Undo could bring back.
+ */
 export const changed = (row, value) => "fallback" in row && value !== null && value !== undefined && value !== row.fallback;
+
+const wordsOf = (text) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
 /**
  * The rows that match `query`, ignoring case; all of them for an empty one.
- * Every word must appear in the row's label (as shown now, from `labels` by
- * row id), its description, its choices, its section's title or its `words`,
- * what else you might call it.
+ * Every word asked for must begin a word of the row's label (as shown now,
+ * from `labels` by row id), its description, its choices or its `words`, or of
+ * its section's title or `words`. So "art" finds the characters, not "Start".
+ * Rows found by their label or their section's title come first, then those
+ * found by `words`, then the rest.
  */
 export function filterRows(rows, query, labels = new Map()) {
-  const words = typeof query === "string" ? query.trim().toLowerCase().split(/\s+/).filter(Boolean) : [];
-  if (!words.length) return rows;
-  return rows.filter((r) => {
-    const choices = (r.control.options ?? []).map((o) => o.label).join(" ");
-    const title = SECTIONS.find((s) => s.id === r.section)?.title ?? "";
-    const text = `${labels.get(r.id) ?? r.label} ${r.description} ${choices} ${title} ${r.words ?? ""}`.toLowerCase();
-    return words.every((w) => text.includes(w));
-  });
+  if (typeof query !== "string" || !query.trim()) return rows;
+  const asked = wordsOf(query);
+  if (!asked.length) return [];
+  const ranked = [];
+  for (const r of rows) {
+    const section = SECTIONS.find((s) => s.id === r.section);
+    const has = wordsOf(`${labels.get(r.id) ?? r.label} ${section?.title ?? ""}`);
+    const more = [`${r.words ?? ""} ${section?.words ?? ""}`, `${r.description} ${(r.control.options ?? []).map((o) => o.label).join(" ")}`];
+    const found = () => asked.every((q) => has.some((w) => w.startsWith(q)));
+    let rank = 0;
+    while (!found() && rank < more.length) has.push(...wordsOf(more[rank++]));
+    if (found()) ranked.push({ r, rank });
+  }
+  return ranked.sort((a, b) => a.rank - b.rank).map(({ r }) => r);
 }

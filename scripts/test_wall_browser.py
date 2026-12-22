@@ -5110,6 +5110,8 @@ def new_session_menu(wall):
     page.wait_for_timeout(200)
     got = page.evaluate("[!document.getElementById('settings').hidden, document.activeElement.closest('.settings-row')?.dataset.rowId, document.querySelector('#new-menu:popover-open') === null]")
     wall.check(got == [True, "new_session_default", True], "Change the default opens Settings on its row, the menu shut", got)
+    got = page.evaluate("[...document.querySelectorAll('.settings-nav [aria-current]')].map((a) => a.dataset.section)")
+    wall.check(got == ["sessions"], "the tab marked is that row's section", got)
     page.select_option("#row-new_session_default select", "copilot")
     page.wait_for_timeout(200)
     page.click("#settings-back")
@@ -7108,6 +7110,7 @@ window.__answers = {
   get_launch_folder: '~/projects',
   set_launch_folder: (a) => (a.folder.startsWith('nope') ? Promise.reject('no folder nope') : a.folder.replace(/\\/+$/, '')),
   set_meter_shown: (a) => a.on,
+  get_character_motion: true, set_character_motion: null,
 };
 """
 
@@ -7162,13 +7165,13 @@ def settings_view(wall):
             st = page.evaluate(SETTINGS_STATE)
             tag = f"{width} {scheme}"
             seen[(width, scheme)] = st
-            wall.check(st["open"] and len(st["rows"]) == 15 and st["nav"] == 7, f"{tag}: the page stands in the wall's place with 15 rows in 7 sections", st)
+            wall.check(st["open"] and len(st["rows"]) == 16 and st["nav"] == 7, f"{tag}: the page stands in the wall's place with 16 rows in 7 sections", st)
             wall.check(TRANSPARENT not in (st["knobOff"], st["fillOff"]), f"{tag}: an off toggle's knob and track are drawn", [st["knobOff"], st["fillOff"]])
             # Measured with the pointer still over it: wall.css's button:hover must not hide the new state.
             page.click("#row-compact .tog")
             # Its transitions finish first: a loaded machine runs them slower than the clock.
             page.wait_for_function("document.querySelector('#row-compact .tog').getAttribute('aria-checked') === 'true'")
-            page.evaluate("() => { getComputedStyle(document.querySelector('#row-compact .tog i')).transform; return Promise.all(document.getAnimations().map((a) => a.finished)); }")
+            page.evaluate("() => { getComputedStyle(document.querySelector('#row-compact .tog i')).transform; return Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))); }")
             on = page.evaluate("""() => { const t = document.querySelector('#row-compact .tog');
               return { checked: t.getAttribute('aria-checked'), knob: getComputedStyle(t.querySelector('i')).backgroundColor, fill: getComputedStyle(t).backgroundColor }; }""")
             wall.check(
@@ -7193,7 +7196,7 @@ def settings_view(wall):
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(50)
                 after = page.evaluate(SETTINGS_STATE)
-                wall.check(len(after["rows"]) == 15 and after["open"], "Escape in the search clears it and stays on the page", [len(after["rows"]), after["open"]])
+                wall.check(len(after["rows"]) == 16 and after["open"], "Escape in the search clears it and stays on the page", [len(after["rows"]), after["open"]])
                 page.focus("#row-new_session_default select")
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(50)
@@ -7290,7 +7293,7 @@ def settings_rows_show_answers(wall):
     page.wait_for_timeout(SETTLE_MS)
     st = page.evaluate(SETTINGS_STATE)
     wall.check(
-        "ping" not in st["rows"] and len(st["rows"]) == 14 and st["autostart"] == "Start at login",
+        "ping" not in st["rows"] and len(st["rows"]) == 15 and st["autostart"] == "Start at login",
         "off Windows: no Ping row, and autostart is 'Start at login'",
         st["rows"],
     )
@@ -7543,6 +7546,331 @@ def settings_preview_motion(wall):
     page.wait_for_timeout(1500)
     got = page.evaluate(vids)
     wall.check(got == [[True, True, False]] * 2, "motion allowed again: both figures move", got)
+    page.close()
+
+
+MOTION_STATE = """() => { const v = (el) => el && [Boolean(el.poster), Boolean(el.querySelector('source')), !el.paused];
+  return { card: v(document.querySelector('.card.has-loop video.loop')), stage: [...document.querySelectorAll('.set-stage video.loop')].map(v), full: v(document.querySelector('#portrait video.full-loop')) }; }"""
+
+
+def character_motion(wall):
+    """#824: Settings' Animated characters stands every character still, on
+    the cards, in the preview and in the large portrait, at once and without
+    a restart; on again, they move. Saved off, the wall never fetches a loop.
+    The system's reduced motion wins, and the row says so."""
+    still, moving = [True, False, False], [True, True, True]
+    tog = "#row-character_motion .tog"
+    moves = "document.querySelector('{}')?.currentTime > 0.2"
+    # Full cards: compact ones, which Auto picks here, show a round face and draw no loop.
+    full = "window.__answers.get_wall_density = 'comfortable';"
+    page = open_app(wall, 1920, 1000, scheme="dark", init=SETTINGS_ANSWERS + full)
+    page.wait_for_function(moves.format(".card.has-loop video.loop"))
+    page.click("#settings-open")
+    page.wait_for_function("[...document.querySelectorAll('.set-stage video.loop')].filter((v) => v.currentTime > 0.2).length === 2")
+    page.evaluate("window.__calls = []")
+    page.click(tog)
+    page.wait_for_timeout(SETTLE_MS)
+    s = page.evaluate(MOTION_STATE)
+    sent = [c for c in page.evaluate("window.__calls") if "character_motion" in json.dumps(c)]
+    wall.check(s["stage"] == [still] * 2 and s["card"] == still, "switched off: the preview and the card behind it stand still at once", s)
+    wall.check(len(sent) == 1 and '"on": false' in json.dumps(sent), "and the choice is saved, once", sent)
+    shots = os.environ.get("KLEPSYDRA_SETTINGS_SHOTS")
+    page.click("#settings-back")
+    page.wait_for_timeout(SETTLE_MS)
+    page.click(".card.has-loop .look")
+    page.wait_for_timeout(SETTLE_MS)
+    s = page.evaluate(MOTION_STATE)
+    wall.check(s["card"] == still and s["full"] == still, "off: the card and the large portrait show the still", s)
+    if shots:
+        page.screenshot(path=str(pathlib.Path(shots) / "motion-off-portrait.png"))
+    page.keyboard.press("Escape")
+    page.click("#settings-open")
+    page.click(tog)
+    page.click("#settings-back")
+    page.wait_for_function(moves.format(".card.has-loop video.loop"))
+    page.click(".card.has-loop .look")
+    page.wait_for_function(moves.format("#portrait video.full-loop"))
+    s = page.evaluate(MOTION_STATE)
+    wall.check(s["card"] == moving and s["full"] == moving, "on again: both move, with no restart", s)
+    page.close()
+
+    page = open_settings(wall, scheme="dark", init=full + "window.__answers.get_character_motion = false;")
+    page.wait_for_timeout(1000)
+    asked = [u for u in page.seen["asked"] if u.endswith((".webm", ".mp4"))]
+    s = page.evaluate(MOTION_STATE)
+    on = page.get_attribute(tog, "aria-checked")
+    wall.check(s["stage"] == [still] * 2 and s["card"] == still and asked == [] and on == "false", "saved off: still from the first paint, and no video is fetched", [s, asked, on])
+    page.close()
+
+    page = open_settings(wall, scheme="dark", motion="reduce")
+    s, note = page.evaluate(MOTION_STATE), page.inner_text("#note-character_motion")
+    wall.check(s["stage"] == [still] * 2 and "reduced motion" in note, "the system's reduced motion wins over the switch, and the row says so", [s, note])
+    page.emulate_media(reduced_motion="no-preference")
+    page.wait_for_timeout(1500)
+    s, note = page.evaluate(MOTION_STATE), page.inner_text("#note-character_motion")
+    wall.check(s["stage"] == [moving] * 2 and note == "", "lifted, they move and the note goes", [s, note])
+    page.close()
+
+
+def settings_bulk_reset(wall):
+    """#969: a changed switch has its own Reset; a section's button resets its
+    rows and offers Undo; Reset all asks first, naming each change; a no
+    changes nothing; a refused save shows on its row and holds up no other;
+    a search hides them; the keyboard does all of it, and the focus stays."""
+    shots = os.environ.get("KLEPSYDRA_SETTINGS_SHOTS")
+    shown = """() => [...document.querySelectorAll('.bulk-reset')].filter((b) => b.checkVisibility()).map((b) => b.textContent)"""
+    focused = "document.activeElement.textContent"
+    says = "(id) => document.querySelector(`#sec-${id} .bulk-says`).innerText"
+    page = open_settings(wall, scheme="dark", init="window.__answers.get_wall_density = 'compact'; window.__answers.get_launch_folder = '~'; window.__answers.get_voices_mode = { tick: 'heph', says: '' }; window.__answers.get_autostart = { on: true, held: false, label: 'Start with Windows' }; window.__answers.set_autostart = (a) => ({ on: a.enabled, held: false }); window.__answers.set_ping = (a) => a.on; window.__savedOpacity = 85;")
+    first = page.evaluate(shown)
+    wall.check(first[0] == "Reset Appearance" and "Reset Meter" not in first and "Reset Voices" not in first and "Reset Files" not in first and first[-1] == "Reset all settings…", "only a section with a change has a reset; Files has no defaults", first)
+    page.click("#row-ping .tog")
+    page.click("#row-compact .tog")
+    page.wait_for_selector("#row-ping .row-reset:not([hidden])")
+    page.click("#row-ping .row-reset")
+    page.wait_for_selector("#row-ping .row-reset", state="hidden")
+    wall.check(page.get_attribute("#row-ping .tog", "aria-checked") == "false", "a switch has a Reset of its own", page.evaluate(shown))
+    page.click("#row-ping .tog")
+    page.click("#row-voices_mode [data-value=everyone]")
+    page.wait_for_timeout(200)
+    page.focus("#sec-voices .bulk-reset")
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#sec-voices .bulk-undo:not([hidden])")
+    got = page.evaluate("[document.querySelector('#row-voices_mode [aria-checked=true]').dataset.value, document.querySelector('#row-ping .tog').getAttribute('aria-checked'), document.querySelector('#row-compact .tog').getAttribute('aria-checked')]")
+    wall.check(got == ["heph", "false", "true"], "a section's reset puts back its own rows and no others", got)
+    wall.check(page.evaluate(focused) == "Undo" and page.evaluate(says, "voices").endswith("Back to the defaults."), "the focus moves to Undo, and it is said", [page.evaluate(focused), page.evaluate(says, "voices")])
+    if shots:
+        page.screenshot(path=str(pathlib.Path(shots) / "reset-section-undo.png"))
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#sec-voices .bulk-undo", state="hidden")
+    got = page.evaluate("[document.querySelector('#row-voices_mode [aria-checked=true]').dataset.value, document.querySelector('#row-ping .tog').getAttribute('aria-checked')]")
+    wall.check(got == ["everyone", "true"] and page.evaluate(focused) == "Reset Voices", "Undo brings both back, and the focus returns", [got, page.evaluate(focused)])
+
+    page.fill("#settings-search-input", "ping")
+    page.wait_for_timeout(50)
+    wall.check(page.evaluate(shown) == [], "a search shows no reset that would reach past it", page.evaluate(shown))
+    page.fill("#settings-search-input", "")
+    page.click("#row-autostart .tog")
+    page.wait_for_timeout(200)
+    before = page.evaluate("window.__calls.length")
+    page.click(".settings-foot .bulk-reset")
+    asked = page.evaluate("""() => { const d = document.querySelector('.reset-dialog'); const items = (u) => [...u.children].map((li) => li.textContent);
+      return { open: d.open, looks: items(d.querySelectorAll('ul')[0]), works: items(d.querySelectorAll('ul')[1]), yes: d.querySelector('.end-confirm').textContent, focus: document.activeElement.textContent }; }""")
+    wall.check(asked["open"] and asked["focus"] == "Cancel" and any(x.startswith("Card density Compact") and x.endswith("Auto") for x in asked["looks"])
+               and [x.split(" off")[0] for x in asked["works"]] == ["Start with Windows"] and asked["yes"] == f"Reset {len(asked['looks']) + 1} settings",
+               "Reset all asks first: each change from what to what, the system's apart, Cancel focused", asked)
+    if shots:
+        page.screenshot(path=str(pathlib.Path(shots) / "reset-all-asks.png"))
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(200)
+    got = page.evaluate("[document.querySelector('.reset-dialog').open, document.getElementById('settings').hidden, window.__calls.length, document.activeElement.textContent]")
+    wall.check(got == [False, False, before, "Reset all settings…"], "Escape is a no: nothing sent, still on the page, the focus back", got)
+    # Closed and asked again in one go: the first question's close event comes after the second is open.
+    got = page.evaluate("""async () => { const d = document.querySelector('.reset-dialog'), b = document.querySelector('.settings-foot .bulk-reset'), t = () => new Promise((r) => setTimeout(r, 20));
+      b.click(); await t(); d.close(); b.click(); await t(); await t(); const open = d.open, sent = window.__calls.length; d.querySelector('.end-confirm').click(); await t(); return [open, window.__calls.length > sent]; }""")
+    wall.check(got == [True, True], "asked again right after an Escape, its yes is heard", got)
+    page.wait_for_selector(".settings-foot .bulk-undo:not([hidden])")
+    page.click(".settings-foot .bulk-undo")
+    page.wait_for_selector(".settings-foot .bulk-undo", state="hidden")
+    page.focus(".settings-foot .bulk-reset")
+    page.evaluate("() => { window.__answers.set_voices_mode = () => Promise.reject('keryx is not running'); }")
+    page.keyboard.press("Enter")
+    page.click(".reset-dialog .end-confirm")
+    page.wait_for_selector(".settings-foot .bulk-undo:not([hidden])")
+    got = page.evaluate("""() => [[...document.querySelectorAll('.row-reset:not(.bulk-reset, .bulk-undo)')].filter((b) => !b.hidden).map((b) => b.closest('.settings-row').dataset.rowId),
+      document.getElementById('note-voices_mode').textContent, document.querySelector('.settings-foot .bulk-says').innerText]""")
+    wall.check(got[0] == ["voices_mode"] and "keryx is not running" in got[1] and "1 setting was not reset" in got[2], "one refused save says so on its row; every other setting went back", got)
+    page.click(".settings-foot .bulk-undo")
+    page.wait_for_timeout(700)
+    got = page.evaluate("[document.querySelector('#row-card_density [aria-checked=true]').dataset.value, document.querySelector('#row-autostart .tog').getAttribute('aria-checked'), document.querySelector('#row-compact .tog').getAttribute('aria-checked')]")
+    wall.check(got == ["compact", "false", "true"], "Undo brings everything back", got)
+    page.close()
+    page = open_settings(wall, width=390, height=844, scheme="dark")
+    page.click("#row-ping .tog")
+    page.click("#row-compact .tog")
+    page.wait_for_timeout(200)
+    page.evaluate("document.getElementById('sec-meter').scrollIntoView()")
+    if shots:
+        page.screenshot(path=str(pathlib.Path(shots) / "reset-390.png"))
+    page.click(".settings-foot .bulk-reset")
+    got = page.evaluate("() => { const r = document.querySelector('.reset-dialog').getBoundingClientRect(); return [document.documentElement.scrollWidth > innerWidth, r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight]; }")
+    wall.check(got == [False, True], "390 px: no sideways scroll, and the question fits", got)
+    if shots:
+        page.screenshot(path=str(pathlib.Path(shots) / "reset-all-390.png"))
+    page.close()
+
+
+def three_frames(page):
+    """Past the frame a scroll or a search marks its tab on, however slowly this browser draws."""
+    page.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))")
+
+
+def settings_reset_refused(wall):
+    """#969: a choice the page wears before it is saved (the characters'
+    switch, the palette, the theme, the slider) counts as not reset when its
+    save is refused, however late; a refused Undo can be asked again; two
+    resets run in turn; the question names a palette as its card does; a
+    late read of the switch loses to a click; a row this system lacks is not
+    asked about. #971: a tab is marked when the page is opened again."""
+    page = open_settings(wall, scheme="dark", init="window.__answers.get_wall_density = 'auto'; window.__answers.get_launch_folder = '~'; window.__answers.get_voices_mode = { tick: 'heph', says: '' }; window.__answers.get_autostart = { on: false, held: false, label: 'Start with Windows' }; window.__savedOpacity = 85; window.__answers.get_character_motion = () => new Promise((r) => { window.__late = r; });")
+    checked = "document.querySelector('#row-character_motion .tog').getAttribute('aria-checked')"
+    first = page.evaluate(checked)
+    page.click("#row-character_motion .tog")
+    page.wait_for_timeout(100)
+    mine = page.evaluate(checked)
+    page.evaluate(f"() => window.__late({'true' if mine == 'false' else 'false'})")
+    page.wait_for_timeout(100)
+    wall.check(page.evaluate(checked) == mine, "a saved choice read late does not undo a click", [first, mine, page.evaluate(checked)])
+    if mine == "true":
+        page.click("#row-character_motion .tog")
+    page.click("#row-palette [data-value=ocean]")
+    page.wait_for_timeout(700)
+    page.click(".settings-foot .bulk-reset")
+    asked = page.evaluate("[...document.querySelectorAll('.reset-dialog li')].map((li) => li.textContent)")
+    wall.check(any(x.startswith("Palette Ocean ") for x in asked), "the question names the palette as its card does", asked)
+    refuse = "(on) => { for (const c of ['set_character_motion', 'set_palette', 'set_theme', 'set_gauge_opacity', 'set_voices_mode']) { window.__held ??= {}; if (on) { window.__held[c] = window.__answers[c]; window.__answers[c] = () => new Promise((_, no) => setTimeout(() => no('disk full'), 60)); } else window.__answers[c] = window.__held[c]; } }"
+    says = "(q) => document.querySelector(`${q} .bulk-says`).innerText"
+    page.click(".reset-dialog .reset-cancel")
+    page.click("#row-character_theme [data-value=dicebear]")
+    page.focus("#row-gauge_opacity input")
+    page.keyboard.press("ArrowLeft")
+    page.wait_for_timeout(900)
+    page.evaluate(refuse, True)
+    page.click(".settings-foot .bulk-reset")
+    page.click(".reset-dialog .end-confirm")
+    page.wait_for_function("document.querySelector('.settings-foot .bulk-says').innerText.trim() !== ''")
+    rows = ["character_motion", "palette", "character_theme", "gauge_opacity"]
+    got = page.evaluate("(ids) => ids.map((r) => document.getElementById(`note-${r}`).textContent)", rows)
+    wall.check(all("disk full" in g for g in got) and "4 settings were not reset" in page.evaluate(says, ".settings-foot"), "late refusals of choices already worn are counted, never called done", [got, page.evaluate(says, ".settings-foot")])
+
+    page.evaluate(refuse, False)
+    page.click("#row-voices_mode [data-value=everyone]")
+    page.wait_for_timeout(200)
+    page.click("#sec-voices .bulk-reset")
+    page.wait_for_selector("#sec-voices .bulk-undo:not([hidden])")
+    page.evaluate(refuse, True)
+    page.focus("#sec-voices .bulk-undo")
+    page.keyboard.press("Enter")
+    page.wait_for_function("document.querySelector('#sec-voices .bulk-says').innerText.includes('not brought back')")
+    got = page.evaluate("[document.activeElement.textContent, document.querySelector('#row-voices_mode [aria-checked=true]').dataset.value]")
+    wall.check(got == ["Undo", "heph"], "a refused Undo says so, stays to be asked again, and keeps the focus", [got, page.evaluate(says, "#sec-voices")])
+    page.evaluate(refuse, False)
+    page.evaluate("dispatchEvent(new Event('focus'))")
+    page.wait_for_timeout(200)
+    wall.check(page.is_visible("#sec-voices .bulk-undo") and page.evaluate(says, "#sec-voices").endswith("1 setting was not brought back."), "a window left and come back to reads the rows afresh, and the Undo is still there", page.evaluate(says, "#sec-voices"))
+    page.focus("#sec-voices .bulk-undo")
+    page.keyboard.press("Enter")
+    page.wait_for_function("document.querySelector('#row-voices_mode [aria-checked=true]').dataset.value === 'everyone'")
+
+    page.evaluate("() => { window.__answers.set_voices_mode = (a) => new Promise((ok) => setTimeout(() => ok({ tick: a.mode, says: '' }), 300)); }")
+    page.click("#row-ping .tog")
+    page.click("#row-compact .tog")
+    page.wait_for_timeout(100)
+    page.click("#sec-voices .bulk-reset")
+    page.click("#sec-meter .bulk-reset")
+    page.wait_for_selector("#sec-meter .bulk-undo:not([hidden])")
+    page.wait_for_timeout(500)  # past the slower save, which would offer its own Undo if the two ran side by side
+    undos = page.evaluate("[...document.querySelectorAll('.bulk-undo')].filter((b) => b.checkVisibility()).map((b) => b.closest('section')?.id ?? 'foot')")
+    wall.check(undos == ["sec-meter"], "two resets at once run in turn, and only the last offers Undo", undos)
+
+    # A save on its way holds Reset all's question back; the page left meanwhile, it never opens.
+    page.evaluate("() => { window.__answers.set_voices_mode = (a) => new Promise((ok) => setTimeout(() => ok({ tick: a.mode, says: '' }), 600)); }")
+    page.click("#row-voices_mode [data-value=everyone]")
+    # One script, so a slow machine's clicks cannot fall behind the save.
+    busy = page.evaluate("() => { document.querySelector('.settings-foot .bulk-reset').click(); const b = document.querySelector('.settings-foot').getAttribute('aria-busy'); document.getElementById('settings-back').click(); return b; }")
+    page.wait_for_timeout(900)
+    wall.check(busy == "true" and not page.evaluate("document.querySelector('.reset-dialog').open"), "the question waits for a save, and never opens on a page that was left", busy)
+    page.close()
+
+    page = open_settings(wall, scheme="dark", init="window.__answers.get_voices_mode = { tick: null, says: 'on for 2 other sessions only' }; window.__answers.set_ping = (a) => a.on;")
+    page.click("#row-ping .tog")
+    page.click("#sec-voices .bulk-reset")
+    page.wait_for_selector("#sec-voices .bulk-undo:not([hidden])")
+    wall.check(page.evaluate(says, "#sec-voices").endswith("Back to the defaults, except Who speaks: its row says why."), "speakers set in keryx itself are left alone, and that is said", page.evaluate(says, "#sec-voices"))
+    page.close()
+
+    page = open_settings(wall, scheme="dark", init="window.__answers.get_launch_folder = '~';")
+    marked = "[...document.querySelectorAll('.nav-item[aria-current]')].map((a) => a.dataset.section)"
+    page.click(".nav-item[data-section=voices]")
+    page.wait_for_timeout(200)
+    page.click("#settings-back")
+    page.wait_for_selector("#settings", state="hidden")
+    page.set_viewport_size({"width": 1900, "height": 980})
+    page.click("#settings-open")
+    page.wait_for_selector("#settings:not([hidden])")
+    page.wait_for_timeout(200)
+    wall.check(page.evaluate(marked) == ["appearance"], "opened again, one tab is marked: the first section's", page.evaluate(marked))
+    page.focus("#settings-search-input")
+    page.keyboard.type("audio")
+    three_frames(page)
+    order = page.evaluate("""() => { const seen = (q) => [...document.querySelectorAll(q)].filter((e) => e.checkVisibility()); return [seen('.nav-item').map((a) => a.dataset.section), seen('.settings-section').map((s) => s.id.slice(4)), seen('.nav-item[aria-current]').map((a) => a.dataset.section)]; }""")
+    wall.check(order[0] == order[1] and len(order[2]) == 1, "a search puts the tabs in the page's order, one of those shown marked", order)
+    page.click(".nav-item[data-section=voices]")
+    page.click("#settings-search-clear")
+    three_frames(page)
+    wall.check(page.evaluate(marked) == ["appearance"], "the search cleared, the tab clicked in it no longer stands for the page", page.evaluate(marked))
+    page.close()
+
+
+def settings_headings_and_search(wall):
+    """#971: a section's name wears the title font in the palette's heading
+    colour, at 4.5:1 or more on the page, in no setting's font or size; the
+    tabs keep marking the section in view. #970: an everyday word finds its
+    section, the best match first; nothing found offers every section."""
+    read = """() => { const h = document.querySelector('#sec-voices h2'), l = document.querySelector('.settings-row-label'), s = (e) => getComputedStyle(e);
+      return { color: s(h).color, ground: s(document.body).backgroundColor, font: s(h).fontFamily.split(',')[0], size: parseFloat(s(h).fontSize), label: [s(l).fontFamily.split(',')[0], parseFloat(s(l).fontSize)], wide: document.documentElement.scrollWidth > innerWidth }; }"""
+
+    def ratio(a, b):
+        def lum(c):
+            v = [int(x) / 255 for x in re.findall(r"\d+", c)[:3]]
+            v = [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in v]
+            return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+
+        hi, lo = sorted((lum(a), lum(b)), reverse=True)
+        return (hi + 0.05) / (lo + 0.05)
+
+    shots = os.environ.get("KLEPSYDRA_SETTINGS_SHOTS")
+    for width in (1920, 780, 390):
+        colours = {}
+        for palette in ("gray", "ocean", "paper"):
+            page = open_settings(wall, width=width, scheme="dark", init=f"window.__savedPalette = '{palette}';")
+            s = page.evaluate(read)
+            colours[palette] = s["color"]
+            wall.check(s["font"].strip('"') == "Cinzel" and s["size"] == 27 and s["label"][0] != s["font"] and s["label"][1] < 20 and not s["wide"] and ratio(s["color"], s["ground"]) >= 4.5,
+                       f"{width} {palette}: the headings stand apart, readable", [s, round(ratio(s["color"], s["ground"]), 1)])
+            if shots:
+                page.screenshot(path=str(pathlib.Path(shots) / f"headings-{width}-{palette}.png"))
+            page.close()
+        wall.check(len(set(colours.values())) == 3, f"{width}: their colour follows the palette", colours)
+    page = open_settings(wall, scheme="dark")
+    order = "[...document.querySelectorAll('.settings-section')].filter((s) => !s.hidden).map((s) => s.id.slice(4))"
+    for width, height in ((2560, 1400), (1920, 1000), (390, 844)):
+        page.set_viewport_size({"width": width, "height": height})
+        marked = {}
+        for sec in ("meter", "sessions", "files", "system", "appearance"):
+            page.click(f".nav-item[data-section={sec}]")
+            marked[sec] = page.evaluate("[...document.querySelectorAll('.nav-item[aria-current]')].map((a) => a.dataset.section)")
+        wall.check(all(got == [sec] for sec, got in marked.items()), f"{width}: a tab's click marks that tab, short sections too", marked)
+    page.set_viewport_size({"width": 2560, "height": 1400})
+    ends = []
+    for y in ("0", "document.documentElement.scrollHeight"):
+        page.evaluate(f"scrollTo(0, {y})")
+        three_frames(page)
+        ends.append(page.evaluate("[...document.querySelectorAll('.nav-item[aria-current]')].map((a) => a.dataset.section)"))
+    wall.check(ends == [["appearance"], ["system"]], "one tab is marked at the very top and the very end too", ends)
+    seen = {}
+    for q in ("audio", "voice", ""):
+        page.fill("#settings-search-input", q)
+        page.wait_for_timeout(50)
+        seen[q] = page.evaluate(order)
+    wall.check(seen["audio"] == ["voices"] and seen["voice"] == ["voices", "characters"] and seen[""] == ["appearance", "characters", "meter", "voices", "sessions", "files", "system"], "audio finds Voices; the best match comes first; cleared, the page's own order", seen)
+    page.fill("#settings-search-input", "zzz")
+    page.wait_for_timeout(50)
+    offered = page.evaluate("[...document.querySelectorAll('.settings-browse button')].filter((b) => b.checkVisibility()).map((b) => b.textContent)")
+    page.click(".settings-browse [data-section=voices]")
+    page.wait_for_timeout(300)
+    got = page.evaluate("[document.getElementById('settings-search-input').value, document.activeElement.closest('.settings-row')?.dataset.rowId, document.querySelector('.settings-browse').hidden]")
+    wall.check(len(offered) == 7 and got == ["", "voices_mode", True], "nothing found: every section is offered, and one click goes there", [offered, got])
     page.close()
 
 
@@ -8183,6 +8511,10 @@ def main() -> int:
             settings_phone_wall_busy,
             settings_unread_row,
             settings_preview_motion,
+            character_motion,
+            settings_bulk_reset,
+            settings_reset_refused,
+            settings_headings_and_search,
             settings_keeps_needs_you,
             gauge_tray_after_hiding,
             palette_studio,

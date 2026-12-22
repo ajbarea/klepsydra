@@ -520,13 +520,20 @@ button, and each row shows what the app answered, so a choice it could not make
 reason under the row. Beside the rows a small copy of your desktop, with
 Hephaestus, Athena and three workers, answers each choice as you make it. A dot
 marks a setting you changed from its default, and **Reset** puts the default back.
+A section with changes has a reset of its own (**Reset Voices**), and the page ends
+with **Reset all settings…**, which first lists each change, from what to what. Both
+then offer **Undo**. Neither moves a window or restarts anything: the tray's **Reset
+app settings and restart** also clears the window places. None of them touches the
+queue or Needs you files. The page's resets leave a list of speakers set in keryx
+itself alone; the tray's puts keryx back to **Orchestrator only**.
 [Watch it for 16 seconds](assets/settings.mp4).
 
 <p align="center">
   <img src="assets/settings.png" alt="The Settings page at 1920 px: rows for card density, the Needs you layout, the character set and the meter, and beside them a small desktop showing the DiceBear characters" width="800">
 </p>
 
-Press `/` to search by name, description or choice; Escape clears the search, then
+Press `/` to search by name, description, choice or an everyday word (`audio` finds
+**Voices**, `startup` finds **Start at login**), the best match first; Escape clears the search, then
 returns to the wall where you left it. The page is not on the phone wall, which
 only reads.
 
@@ -540,6 +547,11 @@ Light no longer follows the system. The choice is kept in `prefs.json` (`"palett
 the gauge and the phone wall wear it too (the phone stays dark: it shows Paper as
 Warm gray), and a character set may name a palette of its own, which your choice
 overrides.
+
+**Animated characters** off stands everyone still, on the cards and in the large
+portrait, at once and with no restart. It is on to begin with; when the system asks
+for reduced motion they stand still either way, and the row says so. Phones follow
+their own reduced motion setting. Kept in `prefs.json` (`"character_motion"`).
 
 **Show the meter** hides this gauge entirely; so do the tray and **M** on the wall,
 which also bring it back. While it is hidden it reads no usage, and the tray icon
@@ -1044,7 +1056,7 @@ its left border (his forge's smoke and embers drift up over the band and the wal
 her threads shimmer between her floating plans) and returns to its first frame. It plays only
 while the card is on screen, the wall is shown and not minimized, and the card
 is not dimmed (the orchestrator's never is); otherwise it holds its first frame, as it does under reduced
-motion, where it never loads. A slim (done or dim) card and a wall under 500 px
+motion or with **Animated characters** off, where it never loads. A slim (done or dim) card and a wall under 500 px
 (one column) keep the still figure, and Compact the round portrait; the phone wall and engines that do not draw
 VP9's alpha (WebKit) show the first frame. A loop
 is three files beside the character's faces (`-idle.webm` at twice the
