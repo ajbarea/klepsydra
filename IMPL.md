@@ -1,5 +1,13 @@
 # IMPL: klepsydra main
 
+## Branch fix/show-card-977 (#977): Show card always ends on the card
+- `jumpTo` in `src/fleet/rooms.js` leaves the view alone only when layout E's panel is docked beside the wall. From Streams,
+  a full-width panel or a panel over a narrow wall it goes to Agents first. Those last two were found by the check, not the issue.
+- Check: `show_card` in `scripts/test_rooms_browser.py` (E at 1920 and 900, B, D; every start page; click and Enter); 8 of its cells fail on the old code.
+- Not here: the issue's "Also worth improving" (a highlight, naming two finishers).
+**Next**: a fresh Opus review until clean, `make pre-push`, PR.
+**Verify**: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py`.
+
 ## Branch fix/single-instance-978 (#978): one copy of the app at a time
 - `one_copy` in `src-tauri/src/main.rs`: Tauri's own single-instance plugin, registered before every other plugin, so a
   second start hands over and exits before it touches the data folder. A test copy (`second_copy()`: its own

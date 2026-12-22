@@ -249,6 +249,7 @@ def checks(run, browser, port, needs, shots):
             run.check(page.errors == [], f"{tag}: no page error", page.errors)
             page.close()
     view_switch(run, browser, port, needs)
+    show_card(run, browser, port, needs)
     return blocks
 
 
@@ -626,6 +627,62 @@ def flow_b(run, page, needs):
     page.keyboard.press("n")
     page.keyboard.press("Escape")
     run.check(state(page)["view"] == "agents", f"{tag}: Esc returns to Agents", state(page)["view"])
+
+
+SHOWN = """(id) => {
+  const card = document.querySelector(`#wall > .card[data-key="${id}"]`);
+  const r = card.getBoundingClientRect();
+  // Each corner and the middle: a panel over one side of the card covers it too.
+  const spots = [[0.5, 0.5], [0.05, 0.1], [0.95, 0.1], [0.05, 0.9], [0.95, 0.9]];
+  const at = spots.map(([x, y]) => document.elementFromPoint(r.x + r.width * x, r.y + r.height * y)).find((e) => !card.contains(e));
+  return {
+    view: document.body.dataset.view, panel: document.querySelector('#needs-room').checkVisibility(),
+    focused: document.activeElement === card, inView: r.top >= 0 && r.bottom <= innerHeight + 1,
+    seen: at === undefined, over: at?.id || at?.className || null,
+  };
+}"""
+
+
+def show_card(run, browser, port, needs):
+    """A message's Show card ends with the card in view, on top and focused, from every page, by click and by Enter (#977)."""
+    for layout, width, starts in (
+        ("E", 1920, ("agents", "day", "settings", "needs", "full")),
+        ("E", 900, ("agents", "day", "needs")),
+        ("B", 1920, ("needs",)),
+        ("D", 1920, ("needs",)),
+    ):
+        for start in starts:
+            for way in ("click", "Enter"):
+                page = open_wall(browser, port, layout, width, 1000, needs)
+                if start != "agents":
+                    page.keyboard.press({"day": "t", "settings": "Control+,"}.get(start, "n"))
+                    page.wait_for_timeout(200)
+                if start == "full":
+                    page.click("#needs-room .needs-full")
+                snap = json.loads(json.dumps(page.snapshot))
+                # The card furthest right on the screen: the one an overlay panel lies on.
+                right = page.evaluate("[...document.querySelectorAll('#wall > .card')].sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right).map((c) => c.dataset.key)")
+                done = min((x for x in snap["sessions"] if x["status"] == "working"), key=lambda x: right.index(x["session_id"]))
+                done["status"], done["status_at"] = "done", int(time.time())
+                page.evaluate("(s) => window.__channel.onmessage(s)", snap)
+                page.wait_for_timeout(300)
+                tag = f"{layout} at {width}, {start}, by {way}"
+                offer = page.locator("#room-toast .rt-action", has_text="Show card")
+                if not offer.count():
+                    run.check(False, f"{tag}: the message offers Show card", state(page)["toast"])
+                elif way == "click":
+                    offer.click(timeout=3000)
+                else:
+                    # Over Settings the page's own keys are off, so there Enter is the button's.
+                    offer.focus() if start == "settings" else page.evaluate("document.activeElement?.blur()")
+                    page.keyboard.press("Enter")
+                page.wait_for_timeout(300)
+                got = page.evaluate(SHOWN, done["session_id"])
+                run.check(got["focused"] and got["inView"] and got["seen"], f"{tag}: Show card ends on the card", got)
+                if (layout, width, start) == ("E", 1920, "needs"):
+                    run.check(got["panel"], f"{tag}: the panel beside the wall stays", got)
+                run.check(page.errors == [], f"{tag}: no page error", page.errors)
+                page.close()
 
 
 def flow_e(run, browser, port, needs):

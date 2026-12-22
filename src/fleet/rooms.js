@@ -667,7 +667,8 @@ export function createRooms({
 
   function jumpTo(id) {
     toastCtl.clear();
-    if (layout !== "E") setView("agents", { focus: false });
+    // Only a panel docked beside the wall leaves the card in view.
+    if (!(layout === "E" && view === "needs" && panel?.dialog.dataset.mode === "docked")) setView("agents", { focus: false });
     focusCard(id);
   }
 
