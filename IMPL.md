@@ -46,7 +46,7 @@
 - A card's Undo hides under Settings during an End countdown, as before.
 
 **Verify**
-- `node --test src/*.test.js` (782), `cargo test --bin klepsydra` in src-tauri through `fleet heavy` (builds under WSL since
+- `node --test src/*.test.js` (781), `cargo test --bin klepsydra` in src-tauri through `fleet heavy` (builds under WSL since
   webkit2gtk 2.52 is installed; AGENTS.md still says it cannot).
 - Browser, not in CI: `fleet heavy uv run --no-project --with playwright python -I scripts/test_wall_browser.py settings_view
   settings_bulk_reset settings_reset_refused settings_headings_and_search character_motion`.
