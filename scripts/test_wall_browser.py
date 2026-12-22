@@ -125,6 +125,12 @@ def painted(page, expression):
         raise
 
 
+def drawn(page):
+    """Wait for the slide or fade that is running, if any, to end. With motion on, a snapshot that reorders the
+    cards, or a palette pick, changes the page inside a view transition: a moment later, on a busy machine more."""
+    page.wait_for_function("!document.activeViewTransition")
+
+
 class Wall:
     def __init__(self, browser, port):
         self.browser, self.port, self.failed, self.passed = browser, port, 0, 0
@@ -1887,7 +1893,6 @@ def orchestrator_handover(wall):
         both["sessions"].append(athena)  # last in the app's order
         page.evaluate("window.__slides.length = 0")
         send(page, both)
-        page.wait_for_timeout(SETTLE_MS)
         after = page.evaluate(HANDOVER)
         still = motion == "reduce"
         fades = {pseudo.split("(")[0]: ms for pseudo, ms in (after["slides"][0] if after["slides"] else [])}
@@ -2558,6 +2563,7 @@ def inside(box, width, height):
 
 def send(page, snapshot):
     page.evaluate("(s) => window.__channel.onmessage(s)", snapshot)
+    drawn(page)
     page.wait_for_timeout(SETTLE_MS)
 
 
@@ -2756,7 +2762,8 @@ def reveal_race(wall):
             page.evaluate("([s, id]) => window.__channel.onmessage({sessions: s, speaking: null, focus: id})", [now_ended, target])
         else:
             page.evaluate("([s, id]) => { window.__channel.onmessage({sessions: s, speaking: null}); window.__channel.onmessage({focus: id}); }", [now_ended, target])
-        page.wait_for_timeout(700)
+        drawn(page)
+        page.wait_for_timeout(SETTLE_MS)
         got = page.evaluate(
             "[document.getElementById('empty').checkVisibility(), document.querySelectorAll('#wall > .card').length, document.activeElement.dataset.key ?? document.activeElement.id]"
         )
@@ -3354,8 +3361,7 @@ def end_sits_away(wall):
     for density in ("compact", "comfortable"):
         pick(page, density)
         for label, snap in (("demo", page.snapshot), ("two silent", silent)):
-            page.evaluate("(s) => window.__channel.onmessage(s)", snap)
-            page.wait_for_timeout(SETTLE_MS)
+            send(page, snap)
             rows = []
             cards = page.locator(".card:has(.menu:not([hidden]))")
             for i in range(cards.count()):
@@ -3464,8 +3470,7 @@ def end_cancelled_when_the_session_ends(wall):
     for row in snapshot["sessions"]:
         if row["session_id"] == key:
             row["status"] = "ended"
-    page.evaluate("(s) => window.__channel.onmessage(s)", snapshot)
-    page.wait_for_timeout(300)
+    send(page, snapshot)
     hidden = card.locator(".ending").is_hidden()
     focus = page.evaluate("document.activeElement.dataset.key ?? document.activeElement.className")
     page.wait_for_timeout(5500)
@@ -3482,8 +3487,7 @@ def end_cancelled_when_the_session_ends(wall):
     confirm_end(page, name)
     page.wait_for_timeout(300)
     snapshot["sessions"] = [r for r in snapshot["sessions"] if r["session_id"] != key]
-    page.evaluate("(s) => window.__channel.onmessage(s)", snapshot)
-    page.wait_for_timeout(300)
+    send(page, snapshot)
     focus = page.evaluate("document.activeElement.id")
     page.wait_for_timeout(5500)
     sent = page.evaluate(ENDS)
@@ -3498,8 +3502,7 @@ def end_cancelled_when_the_session_ends(wall):
     for row in snapshot["sessions"]:
         if row["session_id"] == key:
             row["status"] = "ended"
-    page.evaluate("(s) => window.__channel.onmessage(s)", snapshot)
-    page.wait_for_timeout(300)
+    send(page, snapshot)
     after = page.evaluate("[document.getElementById('end-dialog').open, document.activeElement.dataset.key ?? document.activeElement.className]")
     wall.check(after == [False, key], "a session that ends while its confirm is open closes it and focus goes to the card", after)
     page.close()
@@ -3566,6 +3569,7 @@ def arrived(snapshot, key="demo-99-new"):
 
 def feed(page, snapshot):
     page.evaluate("(s) => window.__channel.onmessage(s)", snapshot)
+    drawn(page)
     page.wait_for_timeout(200)
 
 
@@ -8338,11 +8342,13 @@ def palette_light(wall):
     page.focus(".palette-schemes [data-value=dark]")
     page.emulate_media(reduced_motion="no-preference")  # with the fade, whose wait once lost the second press
     page.evaluate("""() => { for (let i = 0; i < 2; i++) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })); }""")
-    page.wait_for_timeout(1200)
+    drawn(page)
+    page.wait_for_timeout(SETTLE_MS)
     got = [page.evaluate(look), page.evaluate("[document.activeElement.dataset.value, document.activeElement.getAttribute('aria-checked')]")]
     wall.check(got == [["ocean", "dark", "Dark", "Ocean"], ["dark", "true"]], "two quick presses end where they started", got)
     page.evaluate("() => { document.querySelector('.palette-schemes [data-value=light]').click(); document.querySelector('#row-palette [data-value=rose]').click(); }")
-    page.wait_for_timeout(1200)
+    drawn(page)
+    page.wait_for_timeout(700)  # past wall.js PALETTE_SAVE_MS: until then the app's word waits
     got = page.evaluate(look)
     wall.check(got == ["rose:light", "light", "Light", "Rose"], "a card picked right after Light keeps Light", got)
     page.evaluate("window.__palette.onmessage('ocean')")
@@ -8386,7 +8392,7 @@ def palette_everywhere(wall):
         page = open_settings(wall, scheme="dark", motion=motion)
         page.evaluate("() => { window.__fades = 0; const real = document.startViewTransition.bind(document); document.startViewTransition = (f) => { window.__fades += 1; return real(f); }; }")
         page.click("#row-palette [data-value=iris]")
-        page.wait_for_timeout(600)
+        drawn(page)
         got = page.evaluate("[window.__fades, document.documentElement.dataset.palette]")
         wall.check(got == [fades, "iris"], f"{motion}: a pick {'fades' if fades else 'changes at once'}", got)
         page.close()

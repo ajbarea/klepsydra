@@ -733,7 +733,8 @@ def show_card(run, browser, port, needs, part=0, parts=1):
             else:
                 page.evaluate("(focus) => window.__channel.onmessage({ focus })", "late-one")
                 page.evaluate("(s) => window.__channel.onmessage(s)", late)
-            page.wait_for_timeout(1500 if motion == "no-preference" else 300)  # past the slide
+            page.wait_for_function("!document.activeViewTransition")  # past the slide
+            page.wait_for_timeout(300)
             got = page.evaluate(SHOWN, "late-one")
             run.check(got["focused"] and got["inView"] and got["seen"], f"E at 900, motion {motion}: a card asked for {how} ends in view", got)
             page.close()

@@ -1,36 +1,13 @@
 # IMPL: klepsydra main
 
-## Branch fix/show-card-977 (#977): a card asked for always ends in view
-- One path, `bringCard` in `src/fleet/wall.js`, for the four ways to ask (a message's Show card, a Needs you row's, a click on
-  the gauge, a card asked for before it is drawn): leave Streams or a room (`rooms.showWall()`), then Settings (it gives back
-  the panels it shut), dismiss dialogs, popovers and menus (`dismissOverlays`, shared with Settings), then `edge.uncover()`
-  (sidepanel.js) shuts any panel, the Ledger too, that is not docked beside the wall.
-- Enter: a message's Show card has it before a focused Needs you row in layout E, as in B and D.
-- Check: `show_card` in `scripts/test_rooms_browser.py`, every start page by click, Enter and gauge.
-- Review r1 (fresh Opus, on 0511ea67): 2 Should-fix (Settings gave a panel back over the card; a focused row took Enter), 1 Minor, fixed.
-- Review r2 (fresh Opus, on aad6faca): 1 Should-fix (an open portrait or confirmation stayed over the card), 2 Minor; fixed but one
-  (a modal Ledger shut this way is stored shut, as Escape stores it).
-- Review r3 (fresh Opus, on 0cb46996): 2 Should-fix (a card that never came kept clearing the page; the wrap-up cell was vacuous), fixed;
-  each new cell fails with its fix taken out.
-- Review r4 (fresh Opus, on 48916e77): with motion on, a new card is drawn inside its slide, after the wall looked for it;
-  `whenDrawn` waits for it. Main lost the card there too. The check has cells with motion now.
-- Not here: the issue's "Also worth improving" (a highlight, naming two finishers).
-**Next**: CI green, merge by the orchestrator.
-**Verify**: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py`.
-
-## Branch fix/single-instance-978 (#978): one copy of the app at a time
-- `one_copy` in `src-tauri/src/main.rs`: Tauri's own single-instance plugin, registered before every other plugin, so a
-  second start hands over and exits before it touches the data folder. A test copy (`second_copy()`: its own
-  `KLEPSYDRA_DIR` and `KLEPSYDRA_NO_AUTOSTART`) goes without it, since the Windows lock is on the app identifier alone.
-- The running copy brings its wall forward on the page it is on: `fleet::come_forward`, `show_wall(.., None)`.
-- 2.5.5 or later: the lock is given up in `cleanup_before_exit`, so a restart (GPU switch, reset) is not taken for a second start.
-- Linux with no session bus starts normally (the plugin's own rule; its warning goes to `tracing`, which our log does not read).
-- Two starts at once made two walls: `show_wall` holds a lock across the check and the making.
-- Review r1 (fresh Opus, on f4d345b2): that Should-fix and 7 Minor. Left as they are: an elevated first copy is not seen by a normal
-  start; a start in the moment the app quits can hand over to the closing copy; a hung first copy keeps the second waiting 10 s.
-- Review r2 (fresh Opus, on 0d6b233e): clean, 1 Minor left (Settings... clicked while another start makes the wall may open its cards).
-**Next**: CI green, merge by the orchestrator, then the live steps on Windows listed in the PR.
-**Verify**: `cd src-tauri && fleet heavy cargo test --bin klepsydra`.
+## Branch test/slide-waits: the browser suites wait for a slide to end
+- With motion on, a snapshot that reorders the cards (or a palette pick) changes the page inside a view transition, so a fixed
+  350 ms can look too early. `drawn(page)` in `scripts/test_wall_browser.py` waits until `document.activeViewTransition` is null.
+- Used by `send()` and `feed()`, so by nearly every snapshot; the raw sends that waited for a drawing go through `send()`; the
+  palette's fade cases and the rooms suite's asked-for card wait for it too.
+- Left alone, other kinds: save timers, layout settling, the Ledger's 5 s rule. The rooms suite's other pages run without motion.
+**Next**: one review, pre-push, PR.
+**Verify**: `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py orchestrator_handover`.
 
 ## Branch feat/orch-pin-951 (#951): the orchestrator's card first, a full row in split view
 - Holder = `roleHolder` (model.js): the newest started of the live sessions flagged `orchestrator`, as Today's
