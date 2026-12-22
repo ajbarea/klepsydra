@@ -54,6 +54,20 @@ A repeat shows the same name twice once all 14 are taken; numbering those ("Chro
 - Yjs publishes each user's name and colour as one field that every editor renders ([Awareness](https://docs.yjs.dev/getting-started/adding-awareness)). Its example colours are random, which allows repeats; that is why the hook allocates under a lock.
 - The hook allocates, not the app, because it sees every session start, already holds a lock over the records, and runs when the app does not.
 
+## Designs considered (12-17)
+
+Before this change, identity was chosen in six places by four allocators that did not know about each other (keryx's voice book, the hook, `picks.rs`, `model.js`), about 870 lines, and a face followed whatever voice a terminal held. Eighteen issues had patched it since October. A design page weighed three ways to bind identity once:
+
+| Design | Rule | Outcome |
+|---|---|---|
+| A. Neutral agents | "Agent 1..N" from a never-reset counter, colour and voice from the number | Out: loses the portraits; 8 colours repeat within a day |
+| B. Character registry | A character (name, face, voice) is never edited, binds to one agent for life, and a new agent takes one not seen in the last 24 hours | The direction this page follows |
+| C. Hybrid | B plus a never-reused number on every card | Out: two names per agent |
+
+AJ's ruling of 12-17 settled it: no numbered agents (his "Agent 1, 2, 3" was an analogy for an identity that is never reused or duplicated), no numbered-medallion fallback, and the cast must never run out, with new original characters made ahead of need.
+
+The research behind B: distinct names and voices change whether people see separate agents ([Bejarano et al., HRI 2022](https://mirrorlab.mines.edu/publications/bejarano2022hri/bejarano2022hri-3)), so a reused character falsely signals continuity. A hashed pick from 12 characters collides 62% of the time at 5 agents (the birthday bound), which is why allocation is a lookup under a lock and not a hash. Kubernetes keeps a never-reused UID apart from a display name ([names](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/)), and the WMO rotates storm names with a gap before reuse ([WMO](https://wmo.int/media/news/wmo-hurricane-committee-retires-names-of-beryl-helene-milton-and-john)); the 24-hour rule is that gap.
+
 ## Checks
 
 `scripts/test_faces.py` drives the real hook through random days (starts, ends, `/clear`, `/resume` in place, crashes, resumes, handovers, promotions, late events, theme switches, gaps longer than a day, themes with few and many faces) and holds rules 1 to 3 against a model of its own after every event. `scripts/test_faces.py --mutate` breaks each rule's code in turn and must see the run fail.
