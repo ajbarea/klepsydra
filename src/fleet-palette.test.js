@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { contrast, oklab } from "./fleet/contrast.js";
+import { contrast, oklab, mixOklab } from "./fleet/contrast.js";
 import { accentLight, bandGrounds, card } from "./fleet/model.js";
 import { CALLS, DARK, DEFAULT_PALETTE, LIGHTS, PALETTES, deepened, faint, hueOf, leastContrast, nearCall, paletteFor, paletteId, paletteOf, subscribePalette, swatch, tokensOf, twin, wear } from "./fleet/palette.js";
 
@@ -76,14 +76,10 @@ test("on every light look Streams' words hold 4.5:1 and its marks 3:1, on the pa
   for (const name of Object.keys(light)) assert.ok(name in dark || name.startsWith("--lg-") || css.includes(`  ${name}: `), `${name} has a dark value`);
 });
 
-test("on every light look a character's edge holds 3:1 and its epithet 4.5:1, its hue kept", () => {
+test("on every light look a character's edge holds 3:1, its hue kept", () => {
   for (const id of ["paper", ...LIGHT_EVERY]) {
     const page = { ...LIGHT_CSS, ...tokensOf(id) };
-    for (const { accent, name } of cast()) {
-      const { accentInkLight } = card({ session_id: "s", status: "working", face: name }, { characters: { [name]: { name, accent } } }, 0);
-      for (const on of ["--wall-bg", "--card-bg", "--card-quiet"]) assert.ok(contrast(accentLight(accent), page[on]) >= 3, `${name} on ${id} ${on}`);
-      if (accentInkLight) assert.ok(contrast(accentInkLight, page["--card-bg"]) >= 4.5, `${name}'s epithet on ${id}`);
-    }
+    for (const { accent, name } of cast()) for (const on of ["--wall-bg", "--card-bg", "--card-quiet"]) assert.ok(contrast(accentLight(accent), page[on]) >= 3, `${name} on ${id} ${on}`);
   }
   for (const { accent, name } of cast()) {
     const [was, now] = [lch(accent), lch(accentLight(accent))];
@@ -95,6 +91,26 @@ test("on every light look a character's edge holds 3:1 and its epithet 4.5:1, it
 test("no small word wears a status mark's colour: a light page's marks hold only 3:1", () => {
   const big = [/\.tally \.t-(needs|done) b/, /#water-clock/]; // the header's large numbers; Streams sets its own word colours
   for (const f of ["wall", "rooms", "settings", "clock"]) for (const [, rule] of read(`src/fleet/${f}.css`).matchAll(/([^{}]+\{[^{}]*[\s;{]color: var\(--tone-(?:needs|done)\)[^{}]*\})/g)) assert.ok(big.some((ok) => ok.test(rule)), `${f}.css: ${rule.trim()}`);
+});
+
+test("on every light look a light band's name, epithet and task hold 4.5:1 over its wash, in each light", () => {
+  const WASH = 0.06; // fleet-accent.test.js holds it to wall.css
+  const dimWith = css.match(/--dim-light-with: (#[0-9a-f]{6});/)[1];
+  let epithets = 0;
+  for (const theme of ["kourai", "professions", "dicebear"]) {
+    const people = JSON.parse(read(`src/fleet/themes/${theme}.json`));
+    for (const face of Object.keys(people.characters)) {
+      const { accent, accentInkLight, name } = card({ session_id: "s", status: "working", face }, people, 0);
+      epithets += Boolean(accentInkLight);
+      for (const id of ["paper", ...LIGHT_EVERY]) {
+        const page = { ...LIGHT_CSS, ...tokensOf(id) };
+        for (const on of bandGrounds(accent, { plate: mixOklab(page["--card-bg"], accent, WASH), dimWith: page["--dim-light-with"] ?? dimWith })) {
+          for (const [what, ink] of [["name", page["--text"]], ["epithet", accentInkLight], ["task", page["--text-dim"]]]) assert.ok(contrast(ink, on) >= 4.5, `${name}'s ${what} on ${id}: ${contrast(ink, on).toFixed(2)}`);
+        }
+      }
+    }
+  }
+  assert.equal(epithets, cast().length, "every character has its light ink");
 });
 
 test("every palette has a twin of the same hue in the other scheme", () => {
