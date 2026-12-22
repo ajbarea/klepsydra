@@ -247,7 +247,7 @@ export function wireTips(segs, doc = document) {
 
 /**
  * Wire the rooms. `nodes`: Needs you's toggle (`needsPill`), the view
- * switch's segments (`agentsPill`, `dayPill`), the phone tabs, the Needs you room, the toast and the layout picker.
+ * switch's segments (`agentsPill`, `dayPill`), the phone tabs, the Needs you room and the toast.
  * `cards()` is the wall's last painted cards; `makeFace(card)` a portrait
  * element for a blocked row; `focusCard(id)` shows a card on the wall;
  * `invoke` the app's command call (null outside the app); `openLink(url)`
@@ -273,7 +273,7 @@ export function createRooms({
   onView = () => {},
   now = () => new Date(),
 }) {
-  const { needsPill, agentsPill, dayPill = null, tabs, room, tab, toast, picker, note } = nodes;
+  const { needsPill, agentsPill, dayPill = null, tabs, room, tab, toast } = nodes;
   const groupsBox = room.querySelector(".ny-groups");
   const sub = room.querySelector(".ny-sub");
   const problemLine = room.querySelector(".ny-problem");
@@ -334,7 +334,6 @@ export function createRooms({
     else room.removeAttribute("role");
     if (closeButton) closeButton.hidden = !isE;
     if (!panel || !isE) room.hidden = view !== "needs";
-    if (picker) picker.value = layout;
   }
 
   /** A row's due chip, or nothing. */
@@ -736,24 +735,21 @@ export function createRooms({
   dayPill?.addEventListener("click", () => setView("day", { focusTo: dayPill }));
   if (agentsPill.closest?.(".view-switch")) wireTips([agentsPill, dayPill].filter(Boolean), doc);
   for (const t of tabs.querySelectorAll("button")) t.addEventListener("click", () => setView(t.dataset.view));
-  picker?.addEventListener("change", () => setLayout(picker.value, true));
 
-  function setLayout(next, save = false) {
-    const was = layout;
+  function setLayout(next) {
     layout = parseLayout(next);
     if (panel) {
       if (layout === "E" && view === "needs") panel.open(false);
       else panel.sync();
     }
     paint();
-    if (save && layout !== was)
-      Promise.resolve()
-        .then(() => saveLayout(layout))
-        .then(
-          () => note && say(note, ""),
-          (err) => note && say(note, `Not saved: ${err}`, NOTE_MS, { error: true }),
-        );
     onLayout(layout);
+  }
+
+  /** Show `next` and save it, for the settings page; rejects when it could not be saved. */
+  async function pickLayout(next) {
+    setLayout(next);
+    await saveLayout(layout);
   }
 
   const modalOpen = () => Boolean(doc.querySelector(OVERLAYS));
@@ -852,6 +848,7 @@ export function createRooms({
         });
     },
     setLayout,
+    pickLayout,
     setView,
     setPanelWidth: (w) => panel?.setWidth(w),
     /** Open Needs you on session `id`'s blocked row. */

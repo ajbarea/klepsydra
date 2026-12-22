@@ -367,7 +367,7 @@ phone() { # CHECK BASE
   report ok "$1" "answers at $2"
 }
 # Every setting the app keeps: a file that is not one JSON object is
-# never overwritten, so nothing set in the wall or the tray is kept until it is fixed.
+# never overwritten, so nothing set in Settings is kept until it is fixed.
 prefs_get theme >/dev/null
 [[ $? == 2 ]] && report warn prefs "prefs.json does not read as one JSON object: theme, density, voices, zoom, layout and the tray switches are not kept after a restart until it is fixed or removed" prefs="$KLEPSYDRA_DIR/prefs.json"
 # The phone wall is AJ's to switch off: prefs.json's phone_wall, read
@@ -855,7 +855,7 @@ browser_hook_check() {
 }
 browser_hook_check
 
-# Voices: the tray's mode has been applied to keryx (the resume service
+# Voices: the saved mode has been applied to keryx (the resume service
 # applies a change within a pass; a mode left unapplied says why).
 if v=$(bash "$here/voices.sh" --check 2>/dev/null); then
   report ok "voices" "$v"

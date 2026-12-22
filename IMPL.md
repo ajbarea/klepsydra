@@ -1,5 +1,19 @@
 # IMPL: klepsydra main
 
+## Branch feat/settings-384 (#384, #616; replaces #493): one Settings page
+- Plan and AJ's decisions: the 12-22 comment on #384. Slices, a PR each: a1 the page, every setting in it, the
+  short tray; a2 tray Troubleshooting: Reload, GPU rendering, Reset app settings; b palette studio (#616), a mini
+  Streams in the preview; c What's new switch, once #950 exists.
+- a1: `settings/registry.js` (rows as data, `fallback` = the app's default), `fleet/settings.js` (the page, built on
+  first open), `fleet/stage.js` (the live preview), `meter.js` + `src-tauri/src/meter.rs` (hidden meter reads
+  nothing), `tray.rs` (menu as data). Wall state is bound (`bindings` in wall.js), the rest goes through commands.
+- a1 done: code, unit tests, README. Wall toolbar on one line at 954 px (two-row right side under 1080 px).
+- a1 next: browser suites green, `KLEPSYDRA_STAGE=klepsydra-build-settings384 fleet heavy bash
+  scripts/build-windows.sh --check`, live check at 1920 and phone width, clip + shots, PR, review to clean, merge,
+  `fleet install`, close #493 with a pointer.
+- Verify: `node --test src/*.test.js`, `cargo test -p klepsydra-fleet --lib`,
+  `fleet heavy uv run --no-project --with playwright python -I scripts/test_wall_browser.py [case...]`.
+
 ## Branch feat/two-tier-gate-906 (#906): fast checks locally, heavy suites on CI only
 - `ci-gate.toml` `fast` key: false = left to CI, "command" = cheaper local command. `ci_gate.py run`
   is the fast tier, four checks at once, no heavy slot; `--full` (`make pre-push FULL=1`) as before.

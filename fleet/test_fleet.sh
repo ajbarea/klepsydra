@@ -7180,7 +7180,7 @@ KLEPSYDRA_WORKER=1 FLEET_SETTINGS='' FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LA
 for _ in $(seq 50); do [[ -s $work/claude-env ]] && break; sleep 0.1; done
 check "#310 review 1: the orchestrator's claude drops a mark inherited from its caller" "$(tr '\n' ' ' <"$work/claude-env")" "ran "
 
-echo "fleet voices: keryx follows the tray's mode, live (#273)"
+echo "fleet voices: keryx follows the saved mode, live (#273)"
 # Stub keryx installs laid out as the plugin's (bin/ beside src/keryx), keeping
 # their settings where keryx does and recording each call; keryx-old predates
 # speak_only (0.11.0), keryx-flaky refuses speak-only once.

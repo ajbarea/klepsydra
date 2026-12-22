@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # voices.sh [MODE | --if-changed | --check] (`fleet voices`): make keryx follow
-# the tray's Voices mode, for running sessions too. MODE (heph, everyone or off)
+# Settings' Voices mode, for running sessions too. MODE (heph, everyone or off)
 # is saved to klepsydra's prefs.json first; with none, the saved mode applies.
 #   off       keryx off (keryx's own switch: its daemon stops, the GPU is freed)
 #   heph      keryx on; only the orchestrator's session speaks (keryx
 #             speak_only reads orchestrator.session, which the fleet keeps current)
 #   everyone  keryx on; every session speaks
-# A plain run (the tray's, AJ's) always applies the mode. --if-changed (the
+# A plain run (Settings', AJ's) always applies the mode. --if-changed (the
 # resume service, every pass) applies it only when it differs from the mode
 # last applied, so a deliberate `keryx off` between changes is left alone.
 # --check says whether the saved mode has been applied (exit 1 when not); it
-# writes nothing. The others first name keryx's config for the tray.
+# writes nothing. The others first name keryx's config for Settings.
 # keryx is changed only where it differs; each change logs the values decided on.
 set -u
 FLEET_TARGET=fleet::voices
@@ -43,7 +43,7 @@ has_speak_only() { # BIN
 }
 
 # The saved mode: prefs.json's "voices" when it is one of the three, else heph
-# (the tray's default).
+# (the app's default).
 saved_mode() {
   case $(prefs_get voices) in '"everyone"') echo everyone ;; '"off"') echo off ;; *) echo heph ;; esac
 }
@@ -74,7 +74,7 @@ wait_after_failure() {
     { [[ $f_kind == old || $f_kind == missing ]] || (( $(date +%s) - ${f_at:-0} < 900 )); }
 }
 # Name keryx's config and the orchestrator's session file in klepsydra's data
-# folder (keryx-paths.json), so the tray reads keryx's own state on each
+# folder (keryx-paths.json), so Settings reads keryx's own state on each
 # menu open with no process of its own: the config as a path Windows opens
 # (wslpath -w), else as it is. Rewritten only when it changes.
 publish_paths() {
@@ -90,7 +90,7 @@ publish_paths() {
 # Record MODE as applied in one step (a lock-free --check never reads it half-written).
 record_applied() { printf '%s\n' "$1" >"$APPLIED.tmp" && mv -f -- "$APPLIED.tmp" "$APPLIED"; }
 # Read-only first, without the lock (voices.applied changes only under it, and
-# prefs.json, the tray's too, by an atomic rename): --check, and the service's
+# prefs.json, the app's too, by an atomic rename): --check, and the service's
 # pass when nothing is to be done, never wait behind an apply.
 [[ $run == check ]] || publish_paths
 if [[ -z $mode ]]; then
@@ -197,11 +197,11 @@ if [[ -n $failed ]]; then
   kind=other
   [[ $failed == "speak_only(keryx<0.12.0) " ]] && kind=old
   printf '%s %s %s %s\n' "$mode" "$(date +%s)" "$kind" "$bin" >"$FAILED"
-  flog ERROR "voices: keryx could not be set to the tray's mode" mode="$mode" failed="${failed% }" changed="${changed% }" keryx="$bin" timeout_s="$KERYX_WAIT_S"
+  flog ERROR "voices: keryx could not be set to the saved mode" mode="$mode" failed="${failed% }" changed="${changed% }" keryx="$bin" timeout_s="$KERYX_WAIT_S"
   echo "voices: $mode not fully applied (failed: ${failed% })"
   exit 1
 fi
 record_applied "$mode"
 rm -f -- "${FAILED:?}"
-flog INFO "voices: keryx set to the tray's mode" mode="$mode" changed="${changed% }" enabled="$want_on" speak_only="$want_only" was_enabled="$have_on" was_speak_only="$have_only"
+flog INFO "voices: keryx set to the saved mode" mode="$mode" changed="${changed% }" enabled="$want_on" speak_only="$want_only" was_enabled="$have_on" was_speak_only="$have_only"
 echo "voices: $mode (changed: ${changed% })"

@@ -899,7 +899,7 @@ interrupt() { # socket pane pid start
   printf 'Sent Esc to the session.\n'
 }
 
-# The tray's Voices change: keryx follows the mode the tray just saved,
+# A Voices change in Settings: keryx follows the mode just saved,
 # at once, through the installed `fleet voices` (no mode: it reads prefs.json,
 # so two quick clicks never race on saving it).
 voices() {

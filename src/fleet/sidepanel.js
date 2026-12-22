@@ -102,9 +102,31 @@ export function textKey(e) {
  */
 export function createEdge() {
   const panels = new Set();
+  let held = null; // the panels a page standing in the wall's place shut, to reopen
   return {
     join(panel) {
       panels.add(panel);
+    },
+    /**
+     * A page stands in the wall's place (Settings): shut every open panel,
+     * so no hidden modal holds the focus, and keep their keys from opening
+     * one until `release`, which reopens what was open.
+     */
+    hold() {
+      held ??= [...panels].filter((p) => p.isOpen).map((p) => [p, p.view]);
+      for (const [p] of held) p.shut(false);
+    },
+    release() {
+      const open = held ?? [];
+      held = null;
+      for (const [p, view] of open) if (p.canOpen) p.restore(view);
+    },
+    get held() {
+      return held !== null;
+    },
+    /** `panel` was asked to open while held: it opens on release. */
+    later(panel) {
+      held = [...held.filter(([p]) => p !== panel), [panel, "docked"]];
     },
     /** Shut every panel but `panel`, leaving focus to the one that opens. */
     opening(panel) {
@@ -152,7 +174,8 @@ const store = (key, value) => {
  * `persistView` keeps the view across loads; `wireButton` wires clicks on
  * `button`; `saveWidth(w)` persists width to `prefs.json`; `dismissOutside()`
  * says whether a pointerdown outside a region overlay shuts it; `returnTo()` is
- * where focus goes when closed (Close, Esc, the button); `onOpen()`, `onShut()`,
+ * where focus goes when closed (Close, Esc, the button); `onOpen()`, `onShut(forGood)`
+ * (false when shut for a while, as Settings does),
  * `onLayout()`, and `onResized()` run at those lifecycle points.
  */
 export function createSidePanel({
@@ -262,26 +285,27 @@ export function createSidePanel({
   }
 
   /**
-   * Shut, dock or fill the panel, and remember it. `focus`: true for the
+   * Shut, dock or fill the panel, and remember it unless `remember` is false
+   * (Settings shuts it for a while). `focus`: true for the
    * title, an element to focus, or false to leave focus be; shutting moves
    * focus that was inside to the tab, or where the tab is hidden to
    * returnTo(). Opening shuts the edge's other panels. `quiet` (a shut by
    * another panel) moves no focus: the panel opening takes it.
    */
-  function setView(next, focus = next !== "shut", quiet = false) {
+  function setView(next, focus = next !== "shut", quiet = false, remember = true) {
     const had = dialog.contains(document.activeElement);
     const was = view;
     const to = !allowFull && next === "full" ? "docked" : next;
     if (to !== "shut") edge.opening(api);
     view = to;
-    if (persistView) store(STORE.view, view);
+    if (persistView && remember) store(STORE.view, view);
     if (was === "shut" && view !== "shut") onOpen();
     place(view === "shut" ? false : focus);
     edge.changed(api);
     if (view !== "shut") return;
     if (focus instanceof HTMLElement) focus.focus();
     else if (had && !quiet) (tab.hidden ? returnTo() : tab).focus();
-    if (was !== "shut") onShut();
+    if (was !== "shut") onShut(remember);
   }
 
   /** The button's toggle: shut opens docked; open shuts, focus staying on the button. */
@@ -497,12 +521,19 @@ export function createSidePanel({
     behind,
     toggle,
     layout,
-    /** Shut by another panel opening: no focus moves. */
-    shut: () => setView("shut", false, true),
-    /** Open docked (or overlay when narrow) if shut; an open panel keeps its view and focuses `focus` if given. */
+    /** Shut by another panel opening, or for a while (`remember` false: kept as it was for the next start): no focus moves. */
+    shut: (remember = true) => setView("shut", false, true, remember),
+    /** Back to `view` after a shut that was not remembered, moving no focus. */
+    restore: (to) => setView(to, false, true, false),
+    /** shut, docked or full. */
+    get view() {
+      return view;
+    },
+    /** Open docked (or overlay when narrow) if shut; an open panel keeps its view and focuses `focus` if given. While Settings holds the edge, it opens once that lets go. */
     open(focus = true) {
       if (!active()) return;
-      if (view === "shut") setView("docked", focus);
+      if (edge.held) edge.later(api);
+      else if (view === "shut") setView("docked", focus);
       else if (focus === true) title?.focus();
       else if (focus instanceof HTMLElement) focus.focus();
     },
@@ -531,6 +562,10 @@ export function createSidePanel({
     /** True while the separator is being dragged. */
     get resizing() {
       return resizing;
+    },
+    /** Whether this panel acts as an edge panel now (its layout may have changed while held). */
+    get canOpen() {
+      return active();
     },
     get isOpen() {
       return active() && view !== "shut";

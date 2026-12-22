@@ -55,7 +55,7 @@ fleet_start_unit() {
 if [[ -z $FLEET_PARENT_SPAN || ! ${FLEET_RUN_ID:-} =~ ^[0-9a-f]{12}$ ]]; then FLEET_RUN_ID=${FLEET_SPAN_ID:0:12}; fi
 export FLEET_RUN_ID
 
-# prefs.json's KEY as compact JSON (null when absent), read as the tray reads
+# prefs.json's KEY as compact JSON (null when absent), read as the app reads
 # the file: one JSON object and nothing after it. Fails 1 when the file is
 # missing, 2 when it does not read as one object.
 prefs_get() { # KEY

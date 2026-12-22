@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DEFAULT_OPACITY, FULL_INK_BELOW, HALO_BELOW, REDUCED_TRANSPARENCY, STEP, applyOpacity, inkFor, snap, subscribeOpacity, wantsSolid } from "./opacity.js";
+import { ROWS } from "./settings/registry.js";
 
 const root = () => {
   const props = {};
@@ -20,9 +21,8 @@ test("the default matches the app's (klepsydra_fleet::opacity::DEFAULT)", () => 
   assert.equal(Number(rust.match(/pub const STEP: u8 = (\d+);/)[1]), STEP, "the app snaps to the slider's step");
   const css = readFileSync(new URL("./style.css", import.meta.url), "utf8");
   assert.equal(Number(css.match(/--panel-alpha: ([\d.]+);/)[1]), DEFAULT_OPACITY / 100, "the panel before the first message wears the default");
-  const wall = readFileSync(new URL("./wall.html", import.meta.url), "utf8");
-  assert.equal(Number(wall.match(/id="gauge-opacity"[^>]*value="(\d+)"/)[1]), DEFAULT_OPACITY, "the slider before the first message");
-  assert.equal(Number(wall.match(/id="gauge-opacity"[^>]*step="(\d+)"/)[1]), STEP, "the slider steps as the app snaps");
+  assert.equal(ROWS.find((r) => r.id === "gauge_opacity").fallback, DEFAULT_OPACITY, "Settings marks a change from it, and goes back to it");
+  assert.match(readFileSync(new URL("./fleet/settings.js", import.meta.url), "utf8"), new RegExp(`step: "${STEP}"`), "the slider steps as the app snaps");
 });
 
 test("ink: the theme's own at 85% and up, full ink below, a dark halo below 65% (dark) or 50% (light)", () => {
