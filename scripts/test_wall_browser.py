@@ -31,6 +31,7 @@ Needs Playwright's Chromium (`uvx playwright install chromium`), or a Chrome
 at $KLEPSYDRA_CHROME.
 """
 
+import contextlib
 import functools
 import http.server
 import json
@@ -7749,12 +7750,18 @@ def palette_studio(wall):
     when a hue is too near the amber; the status colours never move; the app's
     word is worn; a refused save says why; Reset goes back to the default."""
     page = open_settings(wall, scheme="dark", init="window.__answers.set_palette = () => window.__refuse ? Promise.reject(window.__refuse) : null;")
-    save = 700  # wall.js PALETTE_SAVE_MS and the fade
+
+    def saved(times):
+        """What shows once `times` saves were sent, and long enough after for one too many."""
+        with contextlib.suppress(PlaywrightTimeout):
+            page.wait_for_function("(n) => window.__calls.filter(([c]) => c === 'set_palette').length >= n", arg=times, timeout=10_000)
+        page.wait_for_timeout(700)  # past wall.js PALETTE_SAVE_MS
+        return page.evaluate(PALETTE_NOW)
+
     first = page.evaluate(PALETTE_NOW)
     wall.check([first["worn"], first["checked"], first["reset"], first["sent"]] == ["gray", "gray", False, []], "the default palette shows as chosen, unmarked", first)
     page.click("#row-palette [data-value=ocean]")
-    page.wait_for_timeout(save)
-    sea = page.evaluate(PALETTE_NOW)
+    sea = saved(1)
     wall.check([sea["worn"], sea["checked"], sea["reset"], sea["sent"]] == ["ocean", "ocean", True, ["ocean"]], "Ocean is worn, checked, marked and saved once", sea)
     wall.check(sea["wall"] != first["wall"] and sea["page"] != first["page"] and sea["now"] != first["now"], "the page and the preview's Streams change colour", [first["now"], sea["now"]])
     wall.check(sea["status"] == first["status"], "the colours that call you do not", sea["status"])
@@ -7763,24 +7770,20 @@ def palette_studio(wall):
     for _ in range(5):
         page.keyboard.press("ArrowRight")
     held = page.evaluate(PALETTE_NOW)
-    page.wait_for_timeout(save)
-    turned = page.evaluate(PALETTE_NOW)
+    turned = saved(2)
     want = f"hue:{start + 5}"
     wall.check(held["worn"] == want and held["sent"] == ["ocean"], "the dial recolours the page at each step, before it saves", held)
     wall.check(turned["sent"] == ["ocean", want] and turned["checked"] is None, "and saves once, where it rests, no named palette checked", turned)
     page.fill("#row-palette .hue-dial", "77")
-    page.wait_for_timeout(save)
-    near = page.evaluate(PALETTE_NOW)
+    near = saved(3)
     wall.check("accents stay gold" in near["says"] and near["gold"] == first["gold"], "a hue by the amber keeps the gold accents and says so", near)
     page.evaluate("window.__refuse = 'prefs.json is read-only'")
     page.click("#row-palette [data-value=rose]")
-    page.wait_for_timeout(save)
-    no = page.evaluate(PALETTE_NOW)
+    no = saved(4)
     wall.check(no["note"] == "Not saved: prefs.json is read-only", "a refused save says why", no["note"])
     page.evaluate("window.__refuse = null")
     page.click("#row-palette .row-reset")
-    page.wait_for_timeout(save)
-    back = page.evaluate(PALETTE_NOW)
+    back = saved(5)
     wall.check([back["worn"], back["checked"], back["reset"], back["note"], back["sent"][-1]] == ["gray", "gray", False, "", None] and back["wall"] == first["wall"], "Reset saves none chosen and wears the default", back)
     page.evaluate("window.__palette.onmessage('plum')")
     page.wait_for_timeout(100)
