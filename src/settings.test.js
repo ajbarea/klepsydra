@@ -48,6 +48,7 @@ test("search finds a section by everyday words, whole words from their start (#9
     display: of("appearance"), avatar: of("characters"), art: of("characters"), limits: of("meter"),
     startup: ["autostart"], boot: ["autostart"], theme: ["palette"], color: ["palette"], animation: ["character_motion"],
     sounds: of("voices"), notifications: of("voices"), colours: ["palette"], themes: ["palette"],
+    paper: ["palette"], forest: ["palette"],
     volume: [], "%": [],
   };
   for (const [query, ids] of Object.entries(table)) assert.deepEqual(filterRows(ROWS, query).map((r) => r.id), ids, query);

@@ -18,6 +18,20 @@
   and one (held Voices key) passed on a rerun; rooms 245/0 before the merge. Merge read by a fresh Opus: no lost hunk. Shots and clip: shots/2026-12-22/klepsydra-951-*.
 - Next: CI green, merge, `fleet install`, app build, live check of the card and the footer.
 
+## Branch feat/light-streams-975 (#975): light Streams, and a light twin of every palette
+On main since #976 merged (d9ddafec). The app build and install for both are the orchestrator's, after this merges.
+- `fleet/palette.js`: ids `ocean:light`, `hue:210:light`; `paper` is gray's twin; `twin(id, light)`; `LIGHT_LADDER` holds the
+  fixed lightnesses; `deepened()` lowers OKLCH lightness only, so a river keeps its hue. `palette.rs` accepts the same ids.
+- `fleet/clock.js` + `clock.css`: every fixed colour is a token with a light value; the shader's `uLight` draws light water
+  (pale middle, pigment at the banks, the banks hold 3:1). Dark token values are unchanged.
+- Words use `--text-needs` / `--text-done`; the marks' `--tone-*` hold only 3:1 on a light page (a unit test keeps them apart).
+- Picker: a Dark | Light switch over seven cards; the switch and the dial keep hue and scheme apart. The phone wears light too.
+- Name bands are light on a light page (AJ's pick, 12-22: "easy agree!"), dark on a dark one.
+- Review r1 (fresh Opus, on 76416820): 1 Blocking (the phone's gauges kept the dark ramp), 4 Should-fix, 5 Minor, all fixed. r2 (fresh Opus, on 4c90faf9): 1 Should-fix (the Route badge), 2 Minor, all fixed.
+**Next**: independent review until clean, `make pre-push`, PR with CI green; the orchestrator merges, after #976.
+**Verify**: `node --test src/*.test.js`; `cargo test -p klepsydra-fleet --lib palette` in src-tauri; browser cases `palette_streams
+palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_phone_browser.py`.
+
 ## Branch feat/settings-reset-969 (#824, #969, #970, #971): the Settings page's next slices, part of #384
 **Slices of #384** (AJ's decisions: the 12-22 comments there):
 - ✅ the page and the short tray (PR #959), the tray's Troubleshooting (PR #964, 54e23448), the palette studio (PR #966,

@@ -18,7 +18,7 @@
 // marks a setting that changes how the app works, not how it looks: Reset all
 // names those apart.
 
-import { PALETTES } from "../fleet/palette.js";
+import { DARK, LIGHTS } from "../fleet/palette.js";
 
 /** `why`: one line under the heading, what the section does for you or the agents. `words`: what else you might call it; each finds the whole section. */
 export const SECTIONS = [
@@ -45,14 +45,17 @@ export const NEEDS_LAYOUTS = [
   { value: "E", label: "Amber Door", hint: "Slides over from the right" },
 ];
 
+/** Palettes as the picker's cards; `words` tells a light twin from its dark one where no card does. */
+const offer = (palettes) => palettes.map((p) => ({ value: p.id, label: p.name, ...(p.light && p.hue !== undefined && { words: `Light ${p.name.toLowerCase()}` }) }));
+
 export const ROWS = [
   {
     id: "palette",
     section: "appearance",
     label: "Palette",
-    description: "One colour tints every surface. What calls you keeps its own.",
+    description: "One colour tints every surface, dark or light. What calls you keeps its own.",
     words: "dark light mode colors colours themes hue tint",
-    control: { type: "cards", art: "palette", dial: true, options: PALETTES.map((p) => ({ value: p.id, label: p.name })) },
+    control: { type: "cards", art: "palette", dial: true, options: offer(DARK), lights: offer(LIGHTS) },
     bind: "palette",
     // None chosen: the character set's own palette, else warm gray.
     fallback: null,
@@ -271,7 +274,7 @@ export function filterRows(rows, query, labels = new Map()) {
   for (const r of rows) {
     const section = SECTIONS.find((s) => s.id === r.section);
     const has = wordsOf(`${labels.get(r.id) ?? r.label} ${section?.title ?? ""}`);
-    const more = [`${r.words ?? ""} ${section?.words ?? ""}`, `${r.description} ${(r.control.options ?? []).map((o) => o.label).join(" ")}`];
+    const more = [`${r.words ?? ""} ${section?.words ?? ""}`, `${r.description} ${[...(r.control.options ?? []), ...(r.control.lights ?? [])].map((o) => o.label).join(" ")}`];
     const found = () => asked.every((q) => has.some((w) => w.startsWith(q)));
     let rank = 0;
     while (!found() && rank < more.length) has.push(...wordsOf(more[rank++]));

@@ -10,12 +10,13 @@ import { fold, goneStill, jobSpend, needsYou, runsEdge, shipped, spanLabel, spen
 import { wheelIntent, zoomFactor } from "./gesture.js";
 import { holderAt, orchestratorDay } from "./orch.js";
 import { wheelPixels } from "../zoom.js";
+import { accentLight, bothTones } from "./model.js";
 
 const MARK = {
-  commit: '<svg viewBox="0 0 16 18" aria-hidden="true"><circle cx="8" cy="9" r="3.2" fill="#f3ead7" stroke="var(--plinth-bg)"/></svg>',
-  pr_open: '<svg viewBox="0 0 16 18" aria-hidden="true"><path d="M4 16V2" stroke="#f3ead7" stroke-width="1.4"/><path d="M4 2l9 3-9 3z" fill="var(--band-gold)"/></svg>',
+  commit: '<svg viewBox="0 0 16 18" aria-hidden="true"><circle cx="8" cy="9" r="3.2" fill="var(--mark)" stroke="var(--plinth-bg)"/></svg>',
+  pr_open: '<svg viewBox="0 0 16 18" aria-hidden="true"><path d="M4 16V2" stroke="var(--mark)" stroke-width="1.4"/><path d="M4 2l9 3-9 3z" fill="var(--band-gold)"/></svg>',
   pr_merge: '<svg viewBox="0 0 16 18" aria-hidden="true"><path d="M8 3l5 6-5 6-5-6z" fill="var(--band-gold)" stroke="var(--plinth-bg)"/></svg>',
-  ci_red: '<svg viewBox="0 0 16 18" aria-hidden="true"><path d="M3 4l10 10M13 4 3 14" stroke="#e8743b" stroke-width="2.4" stroke-linecap="round"/></svg>',
+  ci_red: '<svg viewBox="0 0 16 18" aria-hidden="true"><path d="M3 4l10 10M13 4 3 14" stroke="var(--red)" stroke-width="2.4" stroke-linecap="round"/></svg>',
 };
 
 /**
@@ -37,12 +38,16 @@ const WORD = {
   lock_wait: "Queued for the heavy lock", error: "API error", done: "Reported done", ended: "Ended",
 };
 const STATE_COLOR = {
-  working: "#c9b48a", tool_wait: "#8a7a5c", idle: "#4a453d", waiting_you: "#e69f00",
-  lock_wait: "#6f5a2c", error: "#d55e00", done: "#009e73",
+  working: "light-dark(#a08347, #c9b48a)", tool_wait: "light-dark(#c4b08a, #8a7a5c)", idle: "light-dark(#a8a29a, #4a453d)", waiting_you: "#e69f00",
+  lock_wait: "light-dark(#77612f, #6f5a2c)", error: "light-dark(#c04a12, #d55e00)", done: "light-dark(#00805c, #009e73)",
 };
 const HEADLESS_ACC = "#d9c6a5";
 const COPILOT_ACC = "#a7a4a1";
 const GOLD = "#c9a24a";
+// Whether the page is light, and an accent as each scheme draws it: on a light page deepened until its edge holds 3:1.
+const isLight = () => document.documentElement.dataset.scheme === "light";
+let light = isLight();
+const tone = (accent) => (light ? accentLight(accent) : accent);
 const reduceMQ = matchMedia("(prefers-reduced-motion: reduce)");
 // The phone wall draws Today's controls TOUCH px tall under this query (wall.css has the
 // same one): the rows make room for them exactly where they are drawn that tall.
@@ -480,16 +485,16 @@ scroller.addEventListener("scroll", () => {
 
 // ---------------------------------------------------------------- side columns (DOM)
 const ICON = {
-  gate: '<svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="4" width="5" height="25" fill="#8f8576" stroke="var(--plinth-bg)"/><rect x="24" y="4" width="5" height="25" fill="#8f8576" stroke="var(--plinth-bg)"/><rect x="8" y="10" width="16" height="14" fill="var(--band-line)" stroke="var(--band-gold)"/><path d="M8 14h16M8 18h16M8 22h16" stroke="var(--band-gold)" stroke-width=".8"/><path d="M16 2v8" stroke="var(--band-gold)" stroke-width="1.6"/><circle cx="16" cy="3" r="2.4" fill="none" stroke="var(--band-gold)" stroke-width="1.4"/><path d="M0 28h32" stroke="#4d4637" stroke-width="3"/></svg>',
+  gate: '<svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="4" width="5" height="25" fill="var(--stone)" stroke="var(--plinth-bg)"/><rect x="24" y="4" width="5" height="25" fill="var(--stone)" stroke="var(--plinth-bg)"/><rect x="8" y="10" width="16" height="14" fill="var(--band-line)" stroke="var(--band-gold)"/><path d="M8 14h16M8 18h16M8 22h16" stroke="var(--band-gold)" stroke-width=".8"/><path d="M16 2v8" stroke="var(--band-gold)" stroke-width="1.6"/><circle cx="16" cy="3" r="2.4" fill="none" stroke="var(--band-gold)" stroke-width="1.4"/><path d="M0 28h32" stroke="#4d4637" stroke-width="3"/></svg>',
   spring: '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 9c6 0 9 7 13 7M3 16h13M3 23c6 0 9-7 13-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M16 16h13" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg>',
   copilot: '<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="11.5" cy="15" r="2.4" fill="currentColor"/><circle cx="20.5" cy="15" r="2.4" fill="currentColor"/><path d="M10 21c4 3 8 3 12 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
   needs: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#e69f00"/><path d="M6 6.2a2 2 0 1 1 2.6 1.9c-.5.2-.6.5-.6 1v.6" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="12" r=".9" fill="#000"/></svg>',
-  flow: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 6c3-2 5 2 7 0s4-2 7 0M1 11c3-2 5 2 7 0s4-2 7 0" fill="none" stroke="#d9c6a5" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  flow: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 6c3-2 5 2 7 0s4-2 7 0M1 11c3-2 5 2 7 0s4-2 7 0" fill="none" stroke="var(--tone-working)" stroke-width="1.6" stroke-linecap="round"/></svg>',
   still: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12" stroke="var(--tone-quiet)" stroke-width="2" stroke-linecap="round"/></svg>',
-  done: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="#3fc79c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  done: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="var(--done-text)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   ended: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.2" fill="var(--tone-quiet)"/><circle cx="8" cy="8" r="1.2" fill="var(--tone-quiet)"/><circle cx="13" cy="8" r="1.2" fill="var(--tone-quiet)"/></svg>',
-  dam: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="1" width="4" height="14" fill="#8f8576"/></svg>',
-  error: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 11 4 5l3 6 3-6 3 6 2-4" fill="none" stroke="#e8743b" stroke-width="1.7"/></svg>',
+  dam: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="1" width="4" height="14" fill="var(--stone)"/></svg>',
+  error: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 11 4 5l3 6 3-6 3 6 2-4" fill="none" stroke="var(--red)" stroke-width="1.7"/></svg>',
 };
 // Rebuilt parts keep the keyboard where it was: each control they make carries
 // a stable data-focus key, and the same key takes focus back after the rebuild
@@ -536,7 +541,7 @@ function fillSide() {
     } else if (row.kind === "river" || row.kind === "headless") {
       const r = row.ref;
       const s = viewButton("src");
-      s.style.setProperty("--acc", r.accent);
+      s.style.setProperty("--acc", bothTones(r.accent));
       s.setAttribute("aria-pressed", String(S.pinned === r.key));
       s.dataset.key = r.key;
       if (r.orch) { s.classList.add("is-orch"); s.setAttribute("aria-label", `Orchestrator, ${r.title}`); }
@@ -737,7 +742,7 @@ function buildTextures() {
       for (let c = 0; c < cols; c++) put(T, c, s.st[c] | (r.coarse && (s.st[c] === ST.working || s.st[c] === ST.idle) ? 16 : 0), Math.round(clamp(s.hw[c], 0, 1) * 255), Math.round(ed[c]), Math.round(s.sp[c] * 255));
       // The orchestrator's row wears each holder's accent where it held the role.
       for (const h of r.holders ?? []) {
-        const acc = hex(h.accent);
+        const acc = hex(tone(h.accent));
         const a = Math.max(0, Math.floor(xOf(h.from))), b = Math.min(cols - 1, Math.ceil(xOf(h.to)));
         for (let c = a; c <= b; c++) put(T, c, acc[0] * 255, acc[1] * 255, acc[2] * 255, 255, mixBuf);
       }
@@ -747,7 +752,7 @@ function buildTextures() {
       for (const run of row.ref.runs) {
         segs.push(...run.segs); ships.push(...run.ship);
         const a = Math.max(0, Math.floor(xOf(run.span[0]))), b = Math.min(cols - 1, Math.ceil(xOf(run.span[1])));
-        const acc = hex(run.accent);
+        const acc = hex(tone(run.accent));
         for (let c = a; c <= b; c++) { owner[c * 3] = acc[0]; owner[c * 3 + 1] = acc[1]; owner[c * 3 + 2] = acc[2]; }
       }
       segs.sort((a, b) => a.start - b.start);
@@ -808,7 +813,7 @@ function buildTextures() {
       for (const h of g.holds) {
         if (h.end < t0 || h.start > t1) continue;
         const c0 = (h.start - t0) / dt, c1 = (h.end - t0) / dt;
-        const acc = hex(h.owner ? h.owner.accent : HEADLESS_ACC);
+        const acc = hex(tone(h.owner ? h.owner.accent : HEADLESS_ACC));
         for (let c = Math.max(0, Math.floor(c0)); c <= Math.min(cols - 1, Math.floor(c1)); c++) {
           const f = Math.min(c + 1, c1) - Math.max(c, c0);
           if (f >= held[c]) { own[c * 3] = acc[0]; own[c * 3 + 1] = acc[1]; own[c * 3 + 2] = acc[2]; }
@@ -834,7 +839,7 @@ const FS = `#version 300 es
 precision highp float;
 uniform sampler2D uData, uMix;
 uniform vec4 uRect; uniform vec2 uRes;
-uniform float uDpr, uTime, uDim, uNowX, uRow, uTex, uMaxD;
+uniform float uDpr, uTime, uDim, uNowX, uRow, uTex, uMaxD, uLight;
 uniform int uMode;
 uniform vec3 uAccent;
 out vec4 o;
@@ -885,7 +890,76 @@ float contours(float yc, float hw, float hpx, float gap){
 }
 float hatch(vec2 p){ return step(.55, fract((p.x - p.y)/7.)); }
 
+// On a light page the water is a wash on paper: pale in the middle, its pigment gathered at the
+// banks as it dries, which is also the edge it is seen by. Highlights are the paper showing through.
+const vec3 PAPER = vec3(1.,.995,.985);
+const float RIM = 1.6; // px of bank in full pigment: one whole pixel wherever the bank falls, so the edge holds the accent's 3:1
+float fromBank(float yc, float hw, float hpx){ return max(0., (hw - abs(yc)) * hpx * .5); }
+vec3 wash(float yc, float hw, float hpx, vec3 pig, float body){
+  float across = hw * hpx * .5;
+  vec3 pale = mix(PAPER, pig, body);
+  return mix(pale, pig, exp(-max(0., fromBank(yc, hw, hpx) - RIM) / clamp(across*.2, 1., 4.)));
+}
+vec3 flowingL(vec2 p, float yc, float hw, float hpx, float spd, vec3 pig){
+  float depth = 1. - (yc*yc)/(hw*hw + 1e-4), calm = smoothstep(.0, .35, spd);
+  vec3 c = wash(yc, hw, hpx, pig, mix(.46, .58, calm));
+  float T = 2.4, v = spd * 95.;
+  float ph0 = fract(uTime/T), ph1 = fract(uTime/T + .5);
+  vec2 q = p * vec2(.026, .21);
+  float n0 = fbm(q - vec2(v*ph0*T*.026, 0.));
+  float n1 = fbm(q - vec2(v*ph1*T*.026, 0.) + vec2(3.7, 1.3));
+  float n = mix(n0, n1, abs(ph0*2. - 1.));
+  c = mix(c, pig, smoothstep(.52, .2, n) * .5 * depth);
+  c = mix(c, PAPER, smoothstep(.5, .8, n) * (.25 + .75*depth) * (.18 + .6*spd));
+  vec2 g = p * vec2(.035, .45) - vec2(uTime * v * .035, 0.);
+  c = mix(c, PAPER, pow(vn(g), 9.) * (.3 + .7*spd) * depth);
+  return mix(pig, c, smoothstep(RIM, RIM + 1.5, fromBank(yc, hw, hpx))); // no highlight crosses the bank
+}
+vec4 shadeL(int st, vec2 p, float yc, float hw, float spd, float evd, float hpx, vec3 pig, bool coarse){
+  vec3 c;
+  float depth = 1. - (yc*yc)/(hw*hw + 1e-4), dome = sqrt(max(depth, 0.));
+  if (st >= 1 && st <= 3) {
+    c = flowingL(p, yc, hw, hpx, spd, pig);
+    if (st == 2) c = mix(c, pig*.6, step(.5, fract(p.x/14.)) * (1. - smoothstep(.0, .12, abs(yc))) * .6);
+  }
+  else if (st == 4) {                      // asking you: the amber pool, the brightest thing on the page
+    c = mix(vec3(.62,.37,0.), vec3(1.,.76,.2), smoothstep(0., .55, dome));
+    c = mix(c, vec3(.76,.47,.02), contours(yc, hw, hpx, 4.5)*.45);
+    c = mix(c, PAPER, exp(-pow((yc/hw + .45)*3.2, 2.)) * dome * .5);
+    c += AMBER * .07 * sin(uTime*1.7 - dome*5.);
+  }
+  else if (st == 5) {                      // queued on the lock: levelled, its lines parallel to the banks
+    c = wash(yc, hw, hpx, vec3(.49,.38,.18), .3);
+    c = mix(c, vec3(.49,.38,.18), contours(yc, hw, hpx, 3.6)*.55);
+  }
+  else if (st == 6) {                      // API error: roiling
+    float n = fbm(p*vec2(.11,.26) + vec2(uTime*1.1, -uTime*.8));
+    c = mix(vec3(1.,.84,.74), vec3(.8,.31,.05), smoothstep(.2, .72, n));
+    c = mix(vec3(.66,.22,.02), c, smoothstep(0., 3., (hw - abs(yc)) * hpx * .5));
+  }
+  else if (st == 7) {                      // reported done: still and clear, never closed
+    c = wash(yc, hw, hpx, vec3(0.,.46,.33), .34);
+    c = mix(c, vec3(0.,.46,.33), (1. - smoothstep(0., .18, abs(yc)))*.45);
+  }
+  else if (st == 8) {                      // dry bed
+    float pb = step(.78, h21(floor(p/vec2(3.,2.))));
+    c = vec3(.51,.487,.455) - pb*.12 + (vn(p*.4) - .5)*.05;
+  }
+  else { return vec4(0.); }
+  if (coarse) c = mix(c, PAPER, hatch(p)*.45);
+  if (st >= 1 && st <= 7 && evd < 254.) {     // ripples ring out from what shipped
+    float r = length(vec2(evd, yc*hpx*.5));
+    c = mix(c, PAPER, .45 * smoothstep(.6, 1., sin(r*.85 - uTime*3.2)) * exp(-r/9.));
+  }
+  if (st >= 1 && st <= 6) {                  // the leading edge where water arrives at now
+    float d = uNowX - p.x;
+    if (d >= 0. && d < 40.) c = mix(c, PAPER, .4 * exp(-d/7.));
+  }
+  return vec4(clamp(c, 0., 1.), 1.);
+}
+
 vec4 shade(int st, vec2 p, float yc, float hw, float spd, float evd, float hpx, vec3 acc, bool coarse){
+  if (uLight > .5) return shadeL(st, p, yc, hw, spd, evd, hpx, acc, coarse);
   vec3 c; float a = 1.;
   if (st >= 1 && st <= 3) {               // working, a long tool call, idle: one water, its speed from the data
     c = flowing(p, yc, hw, spd, acc);
@@ -958,7 +1032,11 @@ void main(){
     float level = d.g * uMaxD * per;
     if (lp.y >= canalTop && lp.y <= canalBot) {
       float yc = (lp.y - (canalTop+canalBot)*.5) / ((canalBot-canalTop)*.5);
-      if (st == 1) res = vec4(flowing(p, yc, .95, .55, mx.rgb*.7), 1.);
+      if (uLight > .5) {
+        res = st == 1 ? vec4(flowingL(p, yc, .95, canalBot - canalTop, .55, mx.rgb), 1.)
+          : vec4(mix(vec3(.84,.82,.785), vec3(.66,.635,.595), smoothstep(.36, .28, abs(yc)) * (.75 + .5*(vn(p*vec2(.04,.25)) - .5))), 1.);
+      }
+      else if (st == 1) res = vec4(flowing(p, yc, .95, .55, mx.rgb*.7), 1.);
       else {
         float hw = .32;
         float m = clamp((hw - abs(yc))*11.*.5 + .5, 0., 1.);
@@ -967,7 +1045,12 @@ void main(){
       }
     } else if (lp.y < canalTop) {
       float fd = canalTop - lp.y;
-      if (fd < level) {
+      if (fd < level && uLight > .5) {           // the queue, as a wash stacked one level an agent
+        vec3 pig = vec3(.56,.39,.09);
+        vec3 c = mix(mix(PAPER, pig, .62), mix(PAPER, pig, .3), clamp(fd/max(level,1.), 0., 1.));
+        c = mix(c, pig, smoothstep(.40, .5, abs(fract(fd/per) - .5)) * .45);
+        res = vec4(mix(c, pig*.86, 1. - smoothstep(0., 1.8, level - fd)), 1.);
+      } else if (fd < level) {
         vec3 c = mix(vec3(.16,.13,.075), vec3(.055,.05,.04), clamp(fd/max(level,1.), 0., 1.));
         c += (vn(p*vec2(.03,.3) + vec2(uTime*.04,0.)) - .5)*.03;
         float lf = abs(fract(fd/per) - .5);
@@ -1002,10 +1085,12 @@ void main(){
     }
     if (st == 4) {                               // the glow that makes an ask visible from across the room
       float out_ = max(0., (abs(yc) - hw) * hpx * .5);
-      float g = exp(-out_/9.) * (1. - m) * (.62 + .1*sin(uTime*1.7));
+      // On paper it is a soft halo that fades before the row ends, never a block of tan.
+      float g = uLight > .5 ? exp(-out_/2.6) * (1. - m) * (.42 + .08*sin(uTime*1.7)) : exp(-out_/9.) * (1. - m) * (.62 + .1*sin(uTime*1.7));
       res += vec4(AMBER * g, g);
     }
   }
+  if (uLight > .5) { o = res * mix(.38, 1., uDim); return; }
   res.rgb *= mix(.4, 1., uDim);
   res.a *= mix(.55, 1., uDim);
   o = res;
@@ -1022,7 +1107,7 @@ function initGL() {
   prog = gl.createProgram(); gl.attachShader(prog, v); gl.attachShader(prog, f); gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { log.warn("clock: shader did not link", { why: gl.getProgramInfoLog(prog) }); gl = null; return false; }
   gl.useProgram(prog);
-  for (const n of ["uRect", "uRes", "uDpr", "uTime", "uDim", "uNowX", "uRow", "uTex", "uMaxD", "uMode", "uAccent", "uData", "uMix"]) U[n] = gl.getUniformLocation(prog, n);
+  for (const n of ["uRect", "uRes", "uDpr", "uTime", "uDim", "uNowX", "uRow", "uTex", "uMaxD", "uMode", "uLight", "uAccent", "uData", "uMix"]) U[n] = gl.getUniformLocation(prog, n);
   const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
   const loc = gl.getAttribLocation(prog, "p"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
@@ -1047,7 +1132,7 @@ function renderGL(time) {
   gl.viewport(0, 0, glc.width, glc.height);
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
   gl.uniform2f(U.uRes, glc.width, glc.height);
-  gl.uniform1f(U.uDpr, L.dpr); gl.uniform1f(U.uTime, time);
+  gl.uniform1f(U.uDpr, L.dpr); gl.uniform1f(U.uTime, time); gl.uniform1f(U.uLight, light ? 1 : 0);
   gl.uniform1f(U.uNowX, xOf(S.win.end)); gl.uniform1f(U.uMaxD, S.gate.maxD);
   // Band rows are cut at the pinned lock row's foot (GL's scissor counts from the bottom).
   gl.scissor(0, 0, glc.width, Math.round((L.VH - L.pinH) * L.dpr));
@@ -1058,7 +1143,7 @@ function renderGL(time) {
     if (row.pin) gl.disable(gl.SCISSOR_TEST); else gl.enable(gl.SCISSOR_TEST);
     gl.uniform4f(U.uRect, 0, y * L.dpr, glc.width, row.h * L.dpr);
     gl.uniform1i(U.uMode, row.mode); gl.uniform1f(U.uTex, row.tex); gl.uniform1f(U.uRow, row.idx);
-    const acc = row.ref && row.ref.accent ? hex(row.ref.accent) : [.8, .75, .65];
+    const acc = row.ref && row.ref.accent ? hex(tone(row.ref.accent)) : light ? [.42, .36, .27] : [.8, .75, .65];
     gl.uniform3f(U.uAccent, acc[0], acc[1], acc[2]);
     const dim = !S.pinned || row.kind === "gate" || row.key === S.pinned || (S.pinned === "h" && row.kind === "lane") ? 1 : 0;
     gl.uniform1f(U.uDim, dim);
@@ -1073,7 +1158,7 @@ function render2D() {
   if (!ctx) return;
   ctx.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
   ctx.clearRect(0, 0, L.plotW, L.VH);
-  const pal = ["", "#8a7a5c", "#5d5444", "#2a2620", "#e69f00", "#3b3326", "#d55e00", "#0d4a38", "#33302c", "#7a6c52"];
+  const pal = light ? ["", "#a08347", "#c4b08a", "#a8a29a", "#e69f00", "#b5a37d", "#c04a12", "#5aa98c", "#96908a", "#b39b69"] : ["", "#8a7a5c", "#5d5444", "#2a2620", "#e69f00", "#3b3326", "#d55e00", "#0d4a38", "#33302c", "#7a6c52"];
   for (const row of L.rows) {
     const s = rowHW.get(row.key);
     if (!s) continue;
@@ -1095,8 +1180,12 @@ function render2D() {
 const ov = ovc.getContext("2d");
 const FONT = getComputedStyle(root).getPropertyValue("--font");
 // What the overlay writes and rules with: the page's palette, read when it changes.
-// The rivers' water, the stone, the ivory and the colours that call you are fixed.
-const INKS = { wall: "--wall-bg", sunk: "--plinth-bg", line: "--card-line", text: "--text", dim: "--text-dim", quiet: "--text-quiet", faint: "--text-faint", gold: "--band-gold" };
+// The stone, the marks and the colours that call you have one set for every dark
+// palette and one for every light one (clock.css), as the water has (the shader's uLight).
+const INKS = {
+  wall: "--wall-bg", sunk: "--plinth-bg", line: "--card-line", text: "--text", dim: "--text-dim", quiet: "--text-quiet", faint: "--text-faint", gold: "--band-gold",
+  onGold: "--on-gold", mark: "--mark", stone: "--stone", joint: "--stone-joint", bank: "--bank", red: "--red", ask: "--ask", done: "--done-text",
+};
 const readInks = () => {
   const css = getComputedStyle(root);
   return Object.fromEntries(Object.entries(INKS).map(([k, name]) => [k, css.getPropertyValue(name).trim()]));
@@ -1107,8 +1196,11 @@ const see = (ink, alpha) => ink + Math.round(alpha * 255).toString(16).padStart(
 /** Draw in the palette now worn; nothing when it has not changed (the phone says it with every snapshot). */
 function repaint() {
   const next = readInks();
-  if (Object.keys(INKS).every((k) => next[k] === inks[k])) return;
+  const lit = isLight();
+  if (lit === light && Object.keys(INKS).every((k) => next[k] === inks[k])) return;
   inks = next;
+  if (lit !== light) S.dirtyTex = true; // the accents in the water's own data have a tone for each scheme
+  light = lit;
   S.dirtyOv = true;
   kick();
 }
@@ -1189,13 +1281,14 @@ function drawOverlay() {
     const tw = ctx.measureText(label).width + 14;
     const lx = clamp(x - tw / 2, 2, W - tw - 2);
     ctx.fillStyle = inks.gold; roundRect(ctx, lx, 5, tw, 21, 4); ctx.fill();
-    ctx.fillStyle = "#000"; ctx.textAlign = "left"; ctx.fillText(label, lx + 7, 20);
+    ctx.fillStyle = inks.onGold; ctx.textAlign = "left"; ctx.fillText(label, lx + 7, 20);
   }
   drawFlood();
   S.dirtyOv = false;
 }
 // beneath the rivers: while agents queue, backed-up water fills the space between them and the gate
 const un = unc.getContext("2d");
+const FLOOD = { dark: ["rgba(140,108,52,.55)", "rgba(110,84,40,.30)", "rgba(90,70,36,.12)"], light: ["rgba(190,138,46,.34)", "rgba(196,150,66,.15)", "rgba(200,160,84,.04)"] };
 function drawFlood() {
   un.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
   un.clearRect(0, 0, L.plotW, L.VH);
@@ -1204,9 +1297,7 @@ function drawFlood() {
   if (!depth || !gr || !hr) return;
   const top = gr.y + gr.h - 8, bot = clamp(vy(hr) + hr.h / 2, top, L.VH);
   const grad = un.createLinearGradient(0, top, 0, bot);
-  grad.addColorStop(0, "rgba(140,108,52,.55)");
-  grad.addColorStop(.55, "rgba(110,84,40,.30)");
-  grad.addColorStop(1, "rgba(90,70,36,.12)");
+  FLOOD[light ? "light" : "dark"].forEach((colour, i) => grad.addColorStop([0, .55, 1][i], colour));
   un.fillStyle = grad;
   for (let c = 0; c < depth.length; c++) {
     const v = depth[c] / S.gate.maxD;
@@ -1222,7 +1313,7 @@ function gateRow() { return L.rows.find((r) => r.kind === "gate"); }
 
 function drawGate(ctx, row) {
   const W = L.plotW, top = row.y + row.h - 30, bot = row.y + row.h - 8;
-  ctx.fillStyle = "#4d4637"; ctx.fillRect(0, top - 2, W, 2); ctx.fillRect(0, bot, W, 3);
+  ctx.fillStyle = inks.bank; ctx.fillRect(0, top - 2, W, 2); ctx.fillRect(0, bot, W, 3);
   // label the flood's peak
   const g = S.gate, px = xOf(g.peakAt);
   const per = (row.h - 30 - 8) / g.maxD;
@@ -1263,23 +1354,23 @@ function drawHolders(ctx, row, drawn) {
     const tw = ctx.measureText(h.name).width, tx = xa + 16;
     if (tx + tw + 6 > xb || tx < lastEnd + 10 || !clear(tx - 5, tx + tw + 5)) continue;
     ctx.fillStyle = see(inks.sunk, .8); roundRect(ctx, tx - 5, top + 3, tw + 10, 17, 4); ctx.fill();
-    ctx.fillStyle = h.accent; ctx.fillRect(tx - 5, top + 18, tw + 10, 2);
-    ctx.fillStyle = "#f3ead7"; ctx.fillText(h.name, tx, top + 15);
+    ctx.fillStyle = tone(h.accent); ctx.fillRect(tx - 5, top + 18, tw + 10, 2);
+    ctx.fillStyle = inks.mark; ctx.fillText(h.name, tx, top + 15);
     lastEnd = tx + tw;
   }
   for (const ho of r.handovers) {
     const x = xOf(ho.at);
     if (x < -12 || x > W + 12) continue;
-    ctx.strokeStyle = ho.accent; ctx.lineWidth = 2;
+    ctx.strokeStyle = tone(ho.accent); ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(x, top + 22); ctx.lineTo(x, top + row.h - 4); ctx.stroke();
     const R = 9, cy = top + 12, face = loaded(ho.portrait);
     if (!clear(x - R, x + R)) continue; // the tick stays; the face would cover a tag
     ctx.save();
     ctx.beginPath(); ctx.arc(x, cy, R, 0, 7); ctx.closePath();
     if (face) { ctx.clip(); ctx.drawImage(face, x - R, cy - R, R * 2, R * 2); }
-    else { ctx.fillStyle = ho.accent; ctx.fill(); }
+    else { ctx.fillStyle = tone(ho.accent); ctx.fill(); }
     ctx.restore();
-    ctx.lineWidth = 2; ctx.strokeStyle = ho.accent;
+    ctx.lineWidth = 2; ctx.strokeStyle = tone(ho.accent);
     ctx.beginPath(); ctx.arc(x, cy, R, 0, 7); ctx.stroke();
   }
   ctx.restore();
@@ -1287,9 +1378,9 @@ function drawHolders(ctx, row, drawn) {
 
 function drawDam(ctx, x, cy, half) {
   const h = Math.max(10, half * 2 + 8);
-  ctx.fillStyle = "#8f8576"; ctx.strokeStyle = inks.sunk; ctx.lineWidth = 1;
+  ctx.fillStyle = inks.stone; ctx.strokeStyle = inks.sunk; ctx.lineWidth = 1;
   ctx.fillRect(x - 2.5, cy - h / 2, 5, h); ctx.strokeRect(x - 2.5, cy - h / 2, 5, h);
-  ctx.fillStyle = "#5c554b";
+  ctx.fillStyle = inks.joint;
   for (let y = cy - h / 2 + 4; y < cy + h / 2 - 2; y += 5) ctx.fillRect(x - 2, y, 4, 1);
 }
 function drawShip(ctx, ship, cy, half, minGap) {
@@ -1302,11 +1393,11 @@ function drawShip(ctx, ship, cy, half, minGap) {
     if (last[k] != null && x - last[k] < minGap) continue;
     last[k] = x;
     if (k === "commit") {
-      ctx.fillStyle = "#f3ead7"; ctx.strokeStyle = inks.sunk; ctx.lineWidth = 1;
+      ctx.fillStyle = inks.mark; ctx.strokeStyle = inks.sunk; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.arc(x, cy, 2.3, 0, 7); ctx.fill(); ctx.stroke();
     } else if (k === "pr_open") {
       const y0 = cy - half - 2;
-      ctx.strokeStyle = "#f3ead7"; ctx.lineWidth = 1.3;
+      ctx.strokeStyle = inks.mark; ctx.lineWidth = 1.3;
       ctx.beginPath(); ctx.moveTo(x, cy); ctx.lineTo(x, y0 - 12); ctx.stroke();
       ctx.fillStyle = inks.gold; ctx.beginPath(); ctx.moveTo(x, y0 - 12); ctx.lineTo(x + 9, y0 - 9); ctx.lineTo(x, y0 - 6); ctx.fill();
     } else if (k === "pr_merge") {
@@ -1315,7 +1406,7 @@ function drawShip(ctx, ship, cy, half, minGap) {
       ctx.beginPath(); ctx.moveTo(x, y0 - 6); ctx.lineTo(x + 5, y0); ctx.lineTo(x, y0 + 6); ctx.lineTo(x - 5, y0); ctx.closePath(); ctx.fill(); ctx.stroke();
     } else if (k === "ci_red") {
       const y0 = cy + half + 8;
-      ctx.strokeStyle = "#e8743b"; ctx.lineWidth = 2.2; ctx.lineCap = "round";
+      ctx.strokeStyle = inks.red; ctx.lineWidth = 2.2; ctx.lineCap = "round";
       ctx.beginPath(); ctx.moveTo(x - 4, y0 - 4); ctx.lineTo(x + 4, y0 + 4); ctx.moveTo(x + 4, y0 - 4); ctx.lineTo(x - 4, y0 + 4); ctx.stroke();
       ctx.lineCap = "butt";
     }
@@ -1336,7 +1427,7 @@ function drawRiver(ctx, row, r) {
   const first = r.segs[0];
   const sx = xOf(first.start);
   if (sx > 2 && sx < W) {
-    ctx.strokeStyle = r.accent; ctx.lineWidth = 1.5;
+    ctx.strokeStyle = tone(r.accent); ctx.lineWidth = 1.5;
     for (const rr of [4, 8]) { ctx.globalAlpha = (dim ? .45 : 1) * (rr === 4 ? .9 : .4); ctx.beginPath(); ctx.arc(sx, cy, rr, 0, 7); ctx.stroke(); }
     ctx.globalAlpha = dim ? .45 : 1; ctx.lineWidth = 1;
     ctx.setLineDash([2, 5]); ctx.strokeStyle = see(inks.faint, .25);
@@ -1373,7 +1464,7 @@ function drawRiver(ctx, row, r) {
     ctx.font = `600 11px ${FONT}`; ctx.textAlign = "right";
     ctx.lineWidth = 4; ctx.strokeStyle = inks.wall; ctx.lineJoin = "round";
     ctx.strokeText(txt, W - 6, row.y + 12);
-    ctx.fillStyle = state === "waiting_you" ? "#e69f00" : state === "done" ? "#3fc79c" : inks.text;
+    ctx.fillStyle = state === "waiting_you" ? inks.ask : state === "done" ? inks.done : inks.text;
     ctx.fillText(txt, W - 6, row.y + 12); ctx.lineWidth = 1;
     tagLimit = W - 6 - ctx.measureText(txt).width - 8;
   }
@@ -1394,7 +1485,7 @@ function drawRiver(ctx, row, r) {
     tags.push([x, x + tw]);
     ctx.lineWidth = 4; ctx.strokeStyle = inks.wall; ctx.lineJoin = "round";
     ctx.strokeText(txt, x, row.y + 12);
-    ctx.fillStyle = "#e69f00";
+    ctx.fillStyle = inks.ask;
     ctx.fillText(txt, x, row.y + 12);
     ctx.lineWidth = 1;
   }
@@ -1413,7 +1504,7 @@ function drawLane(ctx, row) {
     const xa = xOf(run.span[0]), xb = xOf(run.span[1]);
     if (xb < 0 || xa > W) continue;
     // feed: where the run joins the headless river
-    ctx.strokeStyle = "rgba(217,198,165,.16)";
+    ctx.strokeStyle = light ? see(inks.faint, .35) : "rgba(217,198,165,.16)";
     ctx.beginPath(); ctx.moveTo(xb, cy); ctx.bezierCurveTo(xb + 10, cy, xb + 10, hr.y + hr.h / 2, xb + 22, hr.y + hr.h / 2); ctx.stroke();
     for (const s of run.segs) if (s.state === "lock_wait") {
       const x = xOf(s.end);
@@ -1591,7 +1682,7 @@ function fillHeader() {
     const ul = el("ul");
     for (const { r, st } of still) {
       const li = el("li");
-      li.style.setProperty("--acc", r.accent);
+      li.style.setProperty("--acc", bothTones(r.accent));
       const word = { idle: "idle", done: "done", ended: "ended" }[st.state];
       li.append(el("b", null, r.name), document.createTextNode(` ${word} at ${hm(st.since)}, still for ${dur(now - st.since)}`));
       ul.append(li);
@@ -1637,7 +1728,7 @@ function fillDetail() {
   const r = S.pinned === "h" ? S.headless : S.rivers.find((x) => x.key === S.pinned);
   if (!r) { box.hidden = true; return; }
   box.hidden = false;
-  box.style.setProperty("--acc", r.accent);
+  box.style.setProperty("--acc", bothTones(r.accent));
   if (r.portrait) { const i = el("img"); i.src = r.portrait; i.alt = ""; box.append(i); } else box.append(el("span"));
   const mid = el("div");
   const segs = r.kind === "headless" ? r.runs.flatMap((x) => x.segs) : r.segs;

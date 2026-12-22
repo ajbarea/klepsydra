@@ -6,7 +6,7 @@
 // characters' loops play by the wall's own rules (idle.js).
 
 import { ORCHESTRATOR_FACES } from "./cast.js";
-import { identity } from "./model.js";
+import { bothTones, identity } from "./model.js";
 import { showFace } from "./face.js";
 import { hueOf } from "./palette.js";
 
@@ -138,12 +138,12 @@ export function createStage({ root, cast, loop = () => false }) {
     const theme = cast();
     for (const el of root.querySelectorAll("[data-river]")) {
       const { accent } = identity({ session_id: `stage-${el.dataset.river}`, face: el.dataset.river, name: "Agent" }, theme);
-      el.style.setProperty("--who", accent ?? "var(--text-dim)");
+      el.style.setProperty("--who", accent ? bothTones(accent) : "var(--text-dim)");
     }
     for (const el of root.querySelectorAll("[data-voice]")) {
       const who = identity({ session_id: `stage-${el.dataset.voice}`, face: el.dataset.voice, name: "Agent" }, theme);
       $(".st-name", el).textContent = who.name;
-      el.style.setProperty("--who", who.accent ?? "var(--text-dim)");
+      el.style.setProperty("--who", who.accent ? bothTones(who.accent) : "var(--text-dim)");
       const face = $("img", el);
       if (el.classList.contains("st-card")) {
         showFace(face, who.face, who.face2x, 40);

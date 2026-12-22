@@ -1,6 +1,6 @@
 // The card wall: a card per Claude Code session, in the reader's order, with
 // a way back to its terminal.
-import { PINNED_TRANSITION, RINGS, accountsDiffer, arrivalLine, arrivals, branchPage, announcements, card, identity, needsFirst, roleHolder, shouldSlide, startedNeeding, transitionName, statuses, tally } from "./model.js";
+import { PINNED_TRANSITION, RINGS, accountsDiffer, arrivalLine, arrivals, bothTones, branchPage, announcements, card, identity, needsFirst, roleHolder, shouldSlide, startedNeeding, transitionName, statuses, tally } from "./model.js";
 import { ORCHESTRATOR_FACES } from "./cast.js";
 import { NOTE_MS, OVERLAYS, announcer, createToast, press, say, setOff, setWaiting, syncChildren } from "./dom.js";
 import { ARM_MS, confirmCopy, createEnder, endAllCopy, endingAnnouncement, endingText, withdrawnText } from "./end.js";
@@ -459,7 +459,7 @@ function updateBackdrop(theme) {
 let paletteChosen = null;
 let paletteWorn = DEFAULT_PALETTE;
 function wearPalette() {
-  paletteWorn = wear(document.documentElement, paletteFor(paletteChosen, cast), { served });
+  paletteWorn = wear(document.documentElement, paletteFor(paletteChosen, cast));
   updateBackdrop(cast);
   clock.repaint();
   settingsController?.sync("palette");
@@ -909,11 +909,14 @@ function paintLedger(el, c) {
   setText(chip.querySelector(".c-full"), c.ledger?.chip?.full);
 }
 
+// A character's ink for its epithet, in either scheme.
+const inkOf = (c) => c.accentInk && `light-dark(${c.accentInkLight}, ${c.accentInk})`;
+
 // The header band: the character's light and figure, epithet, and the crew
 // marks (beside a full card's epithet, on a slim card's plinth). Colours ride on
 // the card as custom properties.
 function paintBand(el, c) {
-  for (const [prop, value] of [["--accent", c.accent], ["--accent-ink", c.accentInk], ["--accent-light", c.accentLight]]) {
+  for (const [prop, value] of [["--accent", c.accent], ["--accent-ink", inkOf(c)], ["--accent-light", c.accentLight]]) {
     if (value) el.style.setProperty(prop, value);
     else el.style.removeProperty(prop);
   }
@@ -964,7 +967,7 @@ function paintBand(el, c) {
       ...(c.marks.more > 0 ? [Object.assign(document.createElement("b"), { textContent: `+${c.marks.more}` })] : []),
     );
   }
-  if (c.ringColor) marks.style.setProperty("--crew", c.ringColor);
+  if (c.ringColor) marks.style.setProperty("--crew", bothTones(c.ringColor));
   else marks.style.removeProperty("--crew");
 }
 
@@ -1007,7 +1010,7 @@ function paintRing(el, c) {
   track.setAttribute("r", g.r);
   track.setAttribute("stroke-width", g.shell);
   el.querySelector(".ring").classList.toggle("busy", ring.segments.length > 0);
-  if (c.ringColor) crew.style.setProperty("--crew", c.ringColor);
+  if (c.ringColor) crew.style.setProperty("--crew", bothTones(c.ringColor));
   else crew.style.removeProperty("--crew");
   const drawn = [...crew.children].filter((p) => !p.classList.contains("leave"));
   ring.segments.forEach((seg, i) => {
@@ -1261,7 +1264,7 @@ function fillPortrait(c) {
   setText(portrait.querySelector("#portrait-name"), c.name);
   const epithet = portrait.querySelector(".epithet");
   setText(epithet, c.epithet);
-  if (c.accentInk) portrait.style.setProperty("--accent-ink", c.accentInk);
+  if (c.accentInk) portrait.style.setProperty("--accent-ink", inkOf(c));
   else portrait.style.removeProperty("--accent-ink");
   setText(portrait.querySelector(".voice"), c.voiceTitle);
 }
@@ -2438,7 +2441,7 @@ const settingsPage = () => (settingsController ??= mountSettings({
         // Choosing that one is no change from the default to mark.
         return { value: paletteChosen === own ? null : paletteChosen, shows: paletteWorn, options: [{ value: null, label: paletteOf(own).name }], note: paletteNote };
       },
-      write: (id) => turnTo(() => choosePalette(id), id === null || hueOf(id) === null),
+      write: (id) => turnTo(() => choosePalette(id), id === null || hueOf(id) === null || Boolean(paletteOf(id).light) !== Boolean(paletteOf(paletteWorn).light)),
       flush: () => {
         if (paletteSaving) savePalette();
         return paletteKept;

@@ -1,37 +1,65 @@
 /* The water clock: the fleet's day, one river per agent. Ported from
-   docs/mockups/2026-12-01-water-clock/streams; a dark stage in every palette. */
+   docs/mockups/2026-12-01-water-clock/streams. */
 #water-clock {
   /* Its surfaces, text and status colours are wall.css's, so it wears the palette. */
   --done-text: #3fc79c;
   --stone: #8f8576;
+  --stone-joint: #5c554b;
+  --bank: #4d4637;
+  --mark: #f3ead7;
+  --on-ivory: #000000;
+  --on-gold: #000000;
+  --ask: #e69f00;
+  --red: #e8743b;
+  --lift: 0 12px 32px rgb(0 0 0 / 45%);
+  --face-ring: #000;
+  --pool-still: radial-gradient(circle at 38% 32%, #2b4a44 0, #163430 38%, #0c1e1c 70%, #091514 100%);
+  --pool-shade: inset 0 0 26px rgb(0 0 0 / 65%), inset 0 -6px 18px rgb(120 190 175 / 10%), 0 0 0 2px var(--card-line);
+  --pool-ask: radial-gradient(circle at 38% 30%, #ffe2a0 0, #f2b53a 30%, #e69f00 55%, #8a5a00 100%);
   --font: "Segoe UI Variable Text", "Segoe UI", "Inter", system-ui, sans-serif;
   --title: "Cinzel", "Trajan Pro", Georgia, serif;
   --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .05 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
-/* On Paper it stays a dark stage, as a card's band does. */
+/* On a light page it is light too: ink and washes on the palette's paper. Words
+   hold 4.5:1 there and marks 3:1 (fleet-palette.test.js). */
 :root[data-scheme="light"] #water-clock {
-  --plinth-bg: #0e0c0a;
-  --wall-bg: #12100e;
-  --card-quiet: #161412;
-  --plate-bg: #171513;
-  --card-bg: #1c1a18;
-  --button-bg: #272523;
-  --button-hover: #312f2d;
-  --card-line: #343230;
-  --button-line: #413f3d;
-  --text: #edeae7;
-  --text-dim: #b3b0ad;
-  --text-quiet: #a7a4a1;
-  --text-faint: #9b9895;
-  --tone-quiet: #918e8b;
-  --tone-working: #d9c6a5;
-  --tone-needs: #e69f00;
-  --tone-error: #d55e00;
-  --text-error: #e8743b;
-  --tone-done: #009e73;
-  --band-line: #6f5a2c;
-  --band-gold: #c9a24a;
-  --ivory: #f3ead7;
+  color-scheme: light;
+  --plinth-bg: var(--card-bg); /* a mark's rim, a label's plate, the strip's own light */
+  --ivory: var(--text);
+  --on-ivory: var(--card-bg);
+  --mark: var(--text);
+  --band-gold: var(--gold-ink);
+  --on-gold: #ffffff;
+  --band-line: var(--button-line);
+  --tone-needs: var(--text-needs);
+  --ask: var(--text-needs);
+  --done-text: var(--text-done);
+  --stone: #857b6d;
+  --stone-joint: #5f574c;
+  --bank: #a89d8b;
+  --red: #c04a12;
+  --lift: 0 10px 28px rgb(60 48 30 / 16%), 0 1px 3px rgb(60 48 30 / 12%);
+  --face-ring: var(--card-bg);
+  --pool-still: radial-gradient(circle at 38% 32%, #fbfffe 0, #d3ebe5 34%, #a4cfc5 72%, #7fb3a8 100%);
+  --pool-shade: inset 0 0 18px rgb(40 96 86 / 22%), 0 0 0 2px var(--card-line);
+  --pool-ask: radial-gradient(circle at 38% 30%, #fff6dc 0, #ffd272 34%, #f0ac1c 68%, #c98500 100%);
+  --lg-rim: var(--card-bg);
+  --lg-gold: var(--gold-ink);
+  --lg-run: #b39b69;
+  --lg-slow: #c4b08a;
+  --lg-idle: #a8a29a;
+  --lg-pool: #f0ac1c;
+  --lg-pool-line: #9a6400;
+  --lg-queue: #ddcfae;
+  --lg-queue-line: #77612f;
+  --lg-roil: #e58a5c;
+  --lg-roil-line: #a83a08;
+  --lg-done: #9fd2bf;
+  --lg-done-line: #00755a;
+  --lg-bed: #958d82;
+  --lg-pebble: #5f574c;
+  --lg-coarse: #cfc3a8;
+  --lg-hatch: #857b6d;
 }
 #water-clock * { margin: 0; padding: 0; box-sizing: border-box; }
 #water-clock [hidden] { display: none !important; }
@@ -108,21 +136,21 @@
 #water-clock .cross span {
   position: absolute; top: 5px; left: 0; transform: translateX(-50%); white-space: nowrap;
   font: 600 12px/1 var(--font); padding: 5px 8px; border-radius: 4px;
-  background: var(--ivory); color: #000;
+  background: var(--ivory); color: var(--on-ivory);
 }
 #water-clock .tip {
   position: absolute; z-index: 5; pointer-events: none;
   max-width: 320px; padding: 10px 12px;
   background: color-mix(in oklab, var(--card-bg) 94%, transparent);
   border: 1px solid var(--button-line); border-radius: 8px;
-  box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
+  box-shadow: var(--lift);
   font-size: 12.5px; line-height: 1.4; color: var(--text-dim);
 }
 #water-clock .zoomhint {
   position: absolute; z-index: 6; pointer-events: none;
   transform: translate(-50%, -50%); padding: 8px 14px; border-radius: 8px;
   background: color-mix(in oklab, var(--card-bg) 92%, transparent);
-  border: 1px solid var(--button-line); box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
+  border: 1px solid var(--button-line); box-shadow: var(--lift);
   font: 600 13px/1.2 var(--font); color: var(--ivory); white-space: nowrap;
   opacity: 0; transition: opacity .2s ease-out;
 }
@@ -268,12 +296,12 @@ body[data-view="day"] :is(#wall, #empty, .limits, #queue-file) { display: none !
 }
 #water-clock .pool .water {
   grid-area: 1 / 1; width: 112px; height: 112px; border-radius: 50%;
-  background: radial-gradient(circle at 38% 32%, #2b4a44 0, #163430 38%, #0c1e1c 70%, #091514 100%);
-  box-shadow: inset 0 0 26px rgb(0 0 0 / 65%), inset 0 -6px 18px rgb(120 190 175 / 10%), 0 0 0 2px var(--card-line);
+  background: var(--pool-still);
+  box-shadow: var(--pool-shade);
 }
 #water-clock .pool .face {
   grid-area: 1 / 1; justify-self: center; width: 96px; height: 96px; border-radius: 50%;
-  object-fit: cover; object-position: 50% 22%; box-shadow: 0 0 0 3px #000;
+  object-fit: cover; object-position: 50% 22%; box-shadow: 0 0 0 3px var(--face-ring);
 }
 #water-clock .pool .say { display: grid; gap: 3px; min-width: 0; line-height: 1.25; }
 #water-clock .pool .who { font: 600 24px/1.1 var(--title); color: var(--ivory); letter-spacing: .03em; }
@@ -286,14 +314,15 @@ body[data-view="day"] :is(#wall, #empty, .limits, #queue-file) { display: none !
   background: color-mix(in oklab, var(--tone-needs) 14%, var(--card-quiet));
   box-shadow: 0 0 0 1px var(--tone-needs), 0 0 44px color-mix(in oklab, var(--tone-needs) 40%, transparent);
 }
+#water-clock .pool.is-asking :is(.what, .more-ask) { color: light-dark(var(--text-dim), var(--text-faint)); } /* on the amber wash */
 #water-clock .pool.is-asking .water {
-  background: radial-gradient(circle at 38% 30%, #ffe2a0 0, #f2b53a 30%, #e69f00 55%, #8a5a00 100%);
+  background: var(--pool-ask);
   box-shadow: inset 0 0 22px rgb(70 40 0 / 55%), 0 0 0 2px var(--tone-needs), 0 0 34px color-mix(in oklab, var(--tone-needs) 55%, transparent);
 }
 #water-clock .pool.is-asking .wait { color: var(--tone-needs); font-size: 16px; font-weight: 600; }
 #water-clock .pool .answer {
   min-height: 40px; min-width: 96px; padding: 0 18px; border-radius: 8px; cursor: pointer;
-  border: 0; background: var(--tone-needs); color: #000; font-weight: 700; font-size: 15px;
+  border: 0; background: var(--badge-needs, #e69f00); color: #000; font-weight: 700; font-size: 15px;
 }
 #water-clock .pool .answer.is-quiet { background: var(--button-bg); color: var(--text); border: 1px solid var(--button-line); font-weight: 600; }
 #water-clock .pool .answer:hover { filter: brightness(1.08); }
@@ -335,7 +364,7 @@ body[data-view="day"] :is(#wall, #empty, .limits, #queue-file) { display: none !
   min-height: 0; height: 44px; padding: 2px 10px 2px 2px; border-radius: 22px 10px 10px 22px;
 }
 #water-clock.is-fit .pool .water { width: 40px; height: 40px; }
-#water-clock.is-fit .pool .face { width: 34px; height: 34px; box-shadow: 0 0 0 2px #000; }
+#water-clock.is-fit .pool .face { width: 34px; height: 34px; box-shadow: 0 0 0 2px var(--face-ring); }
 #water-clock.is-fit .pool .say { grid-template-columns: auto auto; align-items: baseline; gap: 0 8px; line-height: 1.2; }
 #water-clock.is-fit .pool .who { font-size: 15px; }
 #water-clock.is-fit .pool .wait, #water-clock.is-fit .pool.is-asking .wait { font-size: 12.5px; }

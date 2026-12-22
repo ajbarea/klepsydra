@@ -369,12 +369,12 @@ def contrast(a, b):
     return (hi + 0.05) / (lo + 0.05)
 
 
-def check_gauges(run, page, scheme):
-    """The demo gauges in `scheme`: words at 4.5:1, the ring's fill at 3:1 on the page and its track."""
+def check_gauges(run, page, scheme, worn="dark"):
+    """The demo gauges with the phone set to `scheme`, on a `worn` palette: words at 4.5:1, the ring's fill at 3:1 on the page and its track."""
     page.emulate_media(color_scheme=scheme)
     page.wait_for_timeout(100)
     g = page.evaluate(GAUGES)
-    run.check(g["scheme"] == "dark", f"{scheme}: the wall stays dark, and says so to the browser", g["scheme"])
+    run.check(g["scheme"] == worn, f"{scheme}: the wall stays {worn}, and says so to the browser", g["scheme"])
     low = []
     for row in g["rows"]:
         for k in ("pct", "sub", "label"):
@@ -691,14 +691,16 @@ def main() -> int:
                 (klepsydra / "prefs.json.tmp").replace(klepsydra / "prefs.json")
                 wait_until(page, "[...document.querySelectorAll('#wall .card .face')].some((f) => (f.getAttribute('src') || '').startsWith('fleet/faces/kourai/'))", 10)
 
-                # The phone wears the palette saved in prefs.json and follows a change live;
-                # it stays dark, so Paper shows as the default.
-                for palette, want in (("ocean", "ocean"), ("hue:300", "hue:300"), ("paper", "gray"), ("rose", "rose"), (None, "gray")):
+                # The phone wears the palette saved in prefs.json, a light one too, and follows a change live.
+                for palette, want, scheme in (("ocean", "ocean", "dark"), ("hue:300", "hue:300", "dark"), ("paper", "paper", "light"), ("rose:light", "rose:light", "light"), (None, "gray", "dark")):
                     (klepsydra / "prefs.json.tmp").write_text(json.dumps({"theme": "kourai", **({"palette": palette} if palette else {})}))
                     (klepsydra / "prefs.json.tmp").replace(klepsydra / "prefs.json")
                     wait_until(page, f"document.documentElement.dataset.palette === {json.dumps(want)}", 10)
                     got = page.evaluate("[document.documentElement.dataset.palette, getComputedStyle(document.documentElement).colorScheme]")
-                    run.check(got == [want, "dark"], f"the phone wears the {palette or 'default'} palette as {want}, dark", got)
+                    run.check(got == [want, scheme], f"the phone wears the {palette or 'default'} palette as {want}, {scheme}", got)
+                    page.wait_for_timeout(300)
+                    check_gauges(run, page, "dark", scheme)
+                    page.emulate_media(color_scheme=None)
 
                 # A snapshot the page cannot show is passed over: the next one still paints.
                 def malformed(f):
