@@ -4,7 +4,8 @@
 # prints, deletions included, as CI's shard pick reads it), each as make test-fleet runs it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-shards=$(bash scripts/split-fleet-suite.sh --select < "${CI_GATE_CHANGED_FILE:?names the changed-file list}")
+. scripts/ci-gate-changed.sh
+shards=$(bash scripts/split-fleet-suite.sh --select <"$CI_GATE_CHANGED_FILE")
 mapfile -t list < <(jq -r '.[]' <<<"$shards")
 if (( ${#list[@]} == 0 )); then
   echo "no fleet shard reaches this change"

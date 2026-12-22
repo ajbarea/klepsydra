@@ -6,8 +6,9 @@
                                            the tree; --full (FULL=1) runs what CI runs
   ci_gate.py hook REMOTE URL               git's pre-push hook, the refs on stdin
   ci_gate.py parity [DIR]                  every CI step has its counterpart in ci-gate.toml
-  ci_gate.py changed BASE [HEAD]           the files BASE..HEAD changes, one a line, as the gate
-                                           and CI's change-scoped steps both read them
+  ci_gate.py changed [BASE [HEAD]]         the files BASE..HEAD changes, one a line, as the gate
+                                           and CI's change-scoped steps both read them; with no
+                                           BASE, the ones a gate run would read now
   ci_gate.py status [DIR]                  whether the worktree's tree carries a passing stamp
   ci_gate.py install DIR...                put the pre-push hook in each repo (all its worktrees)
   ci_gate.py ensure ROOT                   install in ROOT and every repo directly under it
@@ -1100,13 +1101,15 @@ def cmd_stats(args):
 
 
 def cmd_changed(args):
-    """`changed BASE [HEAD]`: one list producer for the gate and CI (renames as both names, no
+    """`changed [BASE [HEAD]]`: one list producer for the gate and CI (renames as both names, no
     quoting), so a change-scoped CI step and its gate check choose from the same files."""
-    if not args or len(args) > 2:
-        print("usage: ci_gate.py changed BASE [HEAD]", file=sys.stderr)
+    if len(args) > 2:
+        print("usage: ci_gate.py changed [BASE [HEAD]]", file=sys.stderr)
         return 2
     top = toplevel(".")
-    sys.stdout.write("".join(f + "\n" for f in changed_files(top, args[0], args[1] if len(args) > 1 else "HEAD")))
+    base = args[0] if args else resolve_base(top, load_manifest(top)["base"])
+    tree = args[1] if len(args) > 1 else "HEAD" if args else worktree_tree(top)
+    sys.stdout.write("".join(f + "\n" for f in changed_files(top, base, tree)))
     return 0
 
 

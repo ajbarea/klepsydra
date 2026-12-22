@@ -1188,6 +1188,7 @@ class Shards(unittest.TestCase):
             r = Path(tmp)
             (r / "scripts").mkdir()
             shutil.copy(HERE.parent / "scripts/ci-gate-shards.sh", r / "scripts")
+            shutil.copy(HERE.parent / "scripts/ci-gate-changed.sh", r / "scripts")
             (r / "scripts/split-fleet-suite.sh").write_text('cat >/dev/null; echo \'["a", "b"]\'\n')
             # Shard b fails once (its marker sits outside the tree), then passes.
             (r / "Makefile").write_text(
@@ -1227,6 +1228,7 @@ class Shards(unittest.TestCase):
             r = Path(tmp)
             (r / "scripts").mkdir()
             shutil.copy(HERE.parent / "scripts/ci-gate-shards.sh", r / "scripts")
+            shutil.copy(HERE.parent / "scripts/ci-gate-changed.sh", r / "scripts")
             (r / "scripts/split-fleet-suite.sh").write_text('cat >/dev/null; echo \'["a"]\'\n')
             (r / "Makefile").write_text("test-fleet:\n\tdate +%N >> left-behind\n")
             env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
@@ -1339,8 +1341,48 @@ class Harness(unittest.TestCase):
             self.assertEqual(sorted(linted), ["fleet/guard/test_all.sh", "fleet/lib.sh"])
             for none in ((), ("README.md", "fleet/guard/test_guard.py")):
                 self.assertNotIn("checked", lint(*none))
-            for lost in ({**env, "CI_GATE_CHANGED_FILE": str(t / "gone")}, {k: v for k, v in env.items() if k != "CI_GATE_CHANGED_FILE"}):
-                self.assertNotEqual(sh("bash", "scripts/ci-gate-shellcheck.sh", cwd=root, env=lost, check=False).returncode, 0)
+
+    def test_a_rerun_by_hand_lists_the_changed_files_itself(self):
+        """The rerun command a failed check prints runs with no list from the gate: each script
+        that reads one takes the worktree's own changes, uncommitted ones too. A list that
+        cannot be made or read fails, never passes as "nothing changed"."""
+        root = HERE.parent
+        scripts = {"ci-gate-shellcheck.sh": (), "ci-gate-guard.sh": ("--fast",), "ci-gate-shards.sh": ()}
+        for f in (root / "scripts").glob("ci-gate-*.sh"):
+            if "$CI_GATE_CHANGED_FILE" in f.read_text() and f.name != "ci-gate-changed.sh":
+                self.assertIn(f.name, scripts)
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "TMPDIR": tmp}
+            env = {k: v for k, v in env.items() if not k.startswith("CI_GATE_")}
+            r = t / "repo"
+            for d in ("scripts", "fleet/guard"):
+                (r / d).mkdir(parents=True)
+            for f in (*scripts, "ci-gate-changed.sh"):
+                shutil.copy(root / "scripts" / f, r / "scripts")
+            shutil.copy(GATE, r / "fleet/ci_gate.py")
+            shutil.copy(root / "fleet/guard/full-suite-paths.re", r / "fleet/guard")
+            (r / "fleet/guard/test_guard.py").write_text("print('REACHED')\n")
+            (r / "fleet/lib.sh").write_text("a\n")
+            (r / "scripts/shellcheck.sh").write_text('echo "REACHED $*"\n')
+            (r / "scripts/split-fleet-suite.sh").write_text("grep -qx fleet/lib.sh && echo '[\"x\"]' || echo '[]'\n")
+            (r / "Makefile").write_text("shell-files:\n\t@echo fleet/lib.sh\ntest-fleet:\n\t@echo REACHED\n")
+            (r / "ci-gate.toml").write_text('base = "main"\n')
+            for a in (["init", "-qb", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]):
+                sh("git", *a, cwd=r, env=env)
+            for name, args in scripts.items():
+                run = ["bash", f"scripts/{name}", *args]
+                (r / "fleet/lib.sh").write_text("a\n")
+                p = sh(*run, cwd=r, env=env)
+                self.assertNotIn("REACHED", p.stdout, name)
+                (r / "fleet/lib.sh").write_text("changed, not committed\n")
+                p = sh(*run, cwd=r, env=env)
+                self.assertIn("REACHED", p.stdout, name)
+                p = sh(*run, cwd=r, env={**env, "CI_GATE_CHANGED_FILE": str(t / "gone")}, check=False)
+                self.assertEqual((p.returncode, "REACHED" in p.stdout), (2, False), name)
+                p = sh(*run, cwd=r, env={**env, "GIT_DIR": str(t / "no-repo")}, check=False)
+                self.assertNotEqual(p.returncode, 0, name)
+            self.assertEqual(list(t.glob("tmp.*")), [])
 
     def guard_script(self, t, changed, *args):
         """scripts/ci-gate-guard.sh in a copy whose make and python3 say what they were asked."""
@@ -1350,6 +1392,7 @@ class Harness(unittest.TestCase):
             (t / "fleet/guard").mkdir(parents=True)
             (t / "bin").mkdir()
             shutil.copy(root / "scripts/ci-gate-guard.sh", t / "scripts")
+            shutil.copy(root / "scripts/ci-gate-changed.sh", t / "scripts")
             shutil.copy(root / "fleet/guard/full-suite-paths.re", t / "fleet/guard")
             (t / "fleet/guard/test_all.sh").write_text('echo "all: $*"\n')
             for name in ("make", "python3"):

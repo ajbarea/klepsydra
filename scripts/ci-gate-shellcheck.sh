@@ -6,10 +6,10 @@
 # changed one, and the dataflow checks and SC2086 (scripts/shellcheck.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-changed=${CI_GATE_CHANGED_FILE:?names the changed-file list}
+. scripts/ci-gate-changed.sh
 listed=$(make --no-print-directory -s shell-files)
 rc=0
-hit=$(grep -Fxf "$changed" <<<"$listed") || rc=$?
+hit=$(grep -Fxf "$CI_GATE_CHANGED_FILE" <<<"$listed") || rc=$?
 (( rc < 2 )) || exit "$rc" # grep could not read the list
 mapfile -t files < <([[ -z $hit ]] || printf '%s\n' "$hit")
 if (( ${#files[@]} == 0 )); then

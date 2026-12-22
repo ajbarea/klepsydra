@@ -4105,7 +4105,6 @@ MUTANTS = [
     ('the entry skips until', 'fleet-guard.sh', "(while|until|for|select|watch)([^A-Za-z0-9_-]|$)'\n  dots", "(while|for|select|watch)([^A-Za-z0-9_-]|$)'\n  dots"),
     ('the entry skips for', 'fleet-guard.sh', "(while|until|for|select|watch)([^A-Za-z0-9_-]|$)'\n  dots", "(while|until|select|watch)([^A-Za-z0-9_-]|$)'\n  dots"),
     ('the entry skips select', 'fleet-guard.sh', "(while|until|for|select|watch)([^A-Za-z0-9_-]|$)'\n  dots", "(while|until|for|watch)([^A-Za-z0-9_-]|$)'\n  dots"),
-    ('#906 probe: changes nothing, so it must survive', 'fleet_guard.py', '    # A word with an expansion in it: any piece of it may be the program.\n', ''),
     ('the entry skips watch', 'fleet-guard.sh', "(while|until|for|select|watch)([^A-Za-z0-9_-]|$)'\n  dots", "(while|until|for|select)([^A-Za-z0-9_-]|$)'\n  dots"),
 ]
 

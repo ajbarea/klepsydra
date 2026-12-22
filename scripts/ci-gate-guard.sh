@@ -14,7 +14,8 @@ whole=(checks "mutants 1/3" "mutants 2/3" "mutants 3/3")
 
 reached() {
   local rc=0
-  grep -qE -f fleet/guard/full-suite-paths.re -- "${CI_GATE_CHANGED_FILE:?names the changed-file list}" || rc=$?
+  . scripts/ci-gate-changed.sh
+  grep -qE -f fleet/guard/full-suite-paths.re -- "$CI_GATE_CHANGED_FILE" || rc=$?
   if (( rc > 1 )); then
     echo "ci-gate-guard: grep could not read fleet/guard/full-suite-paths.re (exit $rc)" >&2
     exit 2
