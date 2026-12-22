@@ -38,8 +38,12 @@
 - Deferred, Minor, as on main: a card's Undo hides under Settings during an End countdown.
 - b (#616) on feat/palette-616, stacked on a2: `fleet/palette.js` (one hue + tint over the stylesheet's own lightness
   ladder), `src-tauri/fleet/src/palette.rs` (the ids), `src-tauri/src/palette.rs` (`palette_subscribe`, `set_palette`),
-  the picker in settings.js. Light is Paper only. Next: browser cases `palette_studio palette_everywhere`, phone and
-  rooms suites, Windows check, live check, review, PR (refs #616).
+  the picker in settings.js. Light is Paper only. `clock.js` `INKS`/`repaint()` give the Streams
+  canvas the palette's tokens.
+- b review: r1 (3 Should-fix: Streams kept its own gold, the preview's rivers vanished under a turning dial, three
+  untested behaviours): fixed, a browser case each (`palette_studio palette_streams palette_everywhere`). Next: r2, live
+  check, PR (refs #616). For the PR: all 360 hues pass 4.5:1 by construction, so nothing can be refused at run time;
+  Forest's accent (hue 155) is near done's green (165), left as it is.
 - Verify: `node --test src/*.test.js`, `cargo test -p klepsydra-fleet --lib`,
   `fleet heavy uv run --no-project --with playwright python -I scripts/test_wall_browser.py [case...]`.
 
