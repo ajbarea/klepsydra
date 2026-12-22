@@ -490,16 +490,13 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn a_process_is_waited_for_until_it_ends_or_the_time_is_up() {
-        let mut child = std::process::Command::new("ping")
-            .args(["-n", "30", "127.0.0.1"])
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        assert!(!ended(child.id(), 50), "still running");
-        child.kill().unwrap();
-        assert!(ended(child.id(), 10_000), "ended");
-        child.wait().unwrap();
+    fn a_running_process_is_waited_for_and_one_that_is_gone_is_not() {
+        let from = std::time::Instant::now();
+        // SAFETY: only reads this process's id.
+        let this = unsafe { windows::Win32::System::Threading::GetCurrentProcessId() };
+        assert!(!ended(this, 60), "this one still runs");
+        assert!(from.elapsed().as_millis() >= 50, "it waited");
+        assert!(ended(u32::MAX, 10_000), "no process has this id");
     }
 
     #[test]
