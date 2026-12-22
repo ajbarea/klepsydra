@@ -7776,6 +7776,8 @@ rc_up=$(bsync932 1700009999)
 check "#932 nit: unpushed-commits scan failure counts in state file" \
   "$rc_up $(grep '^count=' "$FLEET_STATE/sync-briefing.state") $(grep '^reason=' "$FLEET_STATE/sync-briefing.state")" \
   "1 count=1 reason=gitleaks: unpushed-rule in queue.md"
+check "#932 r3: the unpushed-commits scan is redacted too" \
+  "$(grep -c -- '--log-opts.*--redact' "$work/gl932.args")" "1"
 rm -f -- "$work/gl932.out"; bsync932 1700010000 >/dev/null
 
 rm -f -- "$work/brief/.git/fleet-sync.lock"
@@ -7786,6 +7788,60 @@ check "#932 nit: unwritable lock file fails and counts instead of reading as hel
   "$rc_lkbad $(grep '^count=' "$FLEET_STATE/sync-briefing.state") $(grep '^reason=' "$FLEET_STATE/sync-briefing.state")" \
   "1 count=1 reason=cannot open sync lock"
 bsync932 1700010002 >/dev/null
+
+# A git add or git status that fails is a failing run: it keeps the streak and never reads as recovered.
+printf 'since=1700009000\ncount=2\nalerted=1\nreason=earlier\nend=1\n' >"$FLEET_STATE/sync-briefing.state"
+printf 'q932-add\n' >"$work/brief/queue.md"
+: >"$work/brief/.git/index.lock"
+l0=$(wc -l <"$FLEET_LOG")
+rc_add=$(bsync932 1700010003)
+rm -f -- "$work/brief/.git/index.lock"
+check "#932 r3: a failed git add counts, keeps the streak and names the lock" \
+  "$rc_add $(grep '^count=' "$FLEET_STATE/sync-briefing.state") $(grep '^reason=' "$FLEET_STATE/sync-briefing.state") $(log_since "$l0" | grep -c recovered)" \
+  "1 count=3 reason=git add failed (exit 128); .git/index.lock exists 0"
+bsync932 1700010004 >/dev/null
+check "#932 r3: once the lock is gone the edit is pushed and the streak clears" \
+  "$(git -C "$work/brief-remote.git" show HEAD:queue.md) $([[ -e $FLEET_STATE/sync-briefing.state ]] && echo state || echo clear)" \
+  "q932-add clear"
+cp "$work/brief/.git/index" "$work/index932"
+printf 'junk' >"$work/brief/.git/index"
+rc_st=$(bsync932 1700010005)
+mv -f -- "$work/index932" "$work/brief/.git/index"
+check "#932 r3: a failed git status counts as a failure" \
+  "$rc_st $(grep '^count=' "$FLEET_STATE/sync-briefing.state") $(grep '^reason=' "$FLEET_STATE/sync-briefing.state")" \
+  "1 count=1 reason=git status failed (exit 128)"
+bsync932 1700010006 >/dev/null
+
+# The line about a file too big to push names its folder, never the file.
+mkdir -p "$work/brief/review"
+truncate -s 51M "$work/brief/review/FAKE_SECRET_932_NAME.bin"
+l0=$(wc -l <"$FLEET_LOG")
+rc_big=$(bsync932 1700010007)
+rm -f -- "$work/brief/review/FAKE_SECRET_932_NAME.bin"
+check "#932 r3: a file over 50 MB is left out and logged by folder only" \
+  "$rc_big $(log_since "$l0" | jq -r 'select(.message | contains("over 50 MB")) | .under') $(log_since "$l0" | grep -c FAKE_SECRET_932_NAME)" \
+  "0 review/ 0"
+
+# The push after the rebase is bounded too: the remote moved, so the first push is refused before the hook runs.
+git -C "$work/brief-phone" pull -q 2>/dev/null
+printf 'phone-r3\n' >"$work/brief-phone/README.md"
+git -C "$work/brief-phone" -c user.name=t -c user.email=t@t commit -qam phoner3 && git -C "$work/brief-phone" push -q origin HEAD 2>/dev/null
+printf 'q932-r3\n' >"$work/brief/queue.md"
+printf '#!/usr/bin/env bash\nsleep 5\n' >"$work/brief-remote.git/hooks/pre-receive"
+chmod +x "$work/brief-remote.git/hooks/pre-receive"
+l0=$(wc -l <"$FLEET_LOG")
+rc_p2=$(FLEET_PUSH_TIMEOUT=1 bsync932 1700010008)
+rm -f -- "$work/brief-remote.git/hooks/pre-receive"
+check "#932 r3: a push that hangs after the rebase times out and counts" \
+  "$rc_p2 $(grep '^reason=' "$FLEET_STATE/sync-briefing.state") $(log_since "$l0" | grep -c 'timed out after rebase')" \
+  "1 reason=push timed out after 1s 1"
+bsync932 1700010009 >/dev/null
+
+# A state file cut off before its last line is no streak.
+printf 'since=1700010000\ncount=3\nalerted=1\nreason=cut off\n' >"$FLEET_STATE/sync-briefing.state"
+check "#932 r3: a state file with no end line is not read as a streak" \
+  "$(bdoc932 1700010010)" "ok   briefing sync: no failing streak"
+rm -f -- "$FLEET_STATE/sync-briefing.state"
 
 # Clock step-back must not give a negative age in doctor or log.
 printf 'since=1700010000\ncount=2\nalerted=0\nreason=gitleaks: r in queue.md\nend=1\n' >"$FLEET_STATE/sync-briefing.state"

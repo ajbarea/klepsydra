@@ -214,15 +214,29 @@ paths=()
 for f in "${BRIEFING_FILES[@]}" "${BRIEFING_DIRS[@]}"; do
   if [[ -e $f ]] || git ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then paths+=("$f"); fi
 done
-if [[ -n $(git status --porcelain -- "${paths[@]}") ]]; then
+# A git that fails here stages nothing, which would otherwise read as nothing to do: a good run.
+changed=$(git status --porcelain -- "${paths[@]}")
+git_rc=$?
+if (( git_rc != 0 )); then
+  sync_fail "git status failed (exit $git_rc)" "briefing sync: git status failed" dir="$R" rc="$git_rc"
+  exit 1
+fi
+if [[ -n $changed ]]; then
   # A file over 50 MB would fail every push (GitHub's limit is 100 MB): left out, and logged.
   skip=()
   while IFS= read -r big; do
     [[ -n $big ]] || continue
     skip+=(":(exclude,literal)$big")
-    flog WARN "briefing sync: a file over 50 MB left out" file="$big"
+    flog WARN "briefing sync: a file over 50 MB left out" under="$(briefing_top_path "$big")"
   done < <(find "${paths[@]}" -type f -size +50M 2>/dev/null)
   git add -A -- "${paths[@]}" "${skip[@]}"
+  git_rc=$?
+  if (( git_rc != 0 )); then
+    lock_note=""
+    [[ -e $gd/index.lock ]] && lock_note="; .git/index.lock exists"
+    sync_fail "git add failed (exit $git_rc)$lock_note" "briefing sync: git add failed" dir="$R" rc="$git_rc"
+    exit 1
+  fi
   if ! git diff --cached --quiet; then
     out=$("$GITLEAKS" git --staged --no-banner --redact --no-color --exit-code 1 -v --log-level error . 2>&1)
     gl_rc=$?
