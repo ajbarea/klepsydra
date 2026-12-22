@@ -504,8 +504,8 @@ both windows' pages again and keeps every setting. On Windows, **Turn GPU
 rendering off and restart** helps when a window turns black or garbled; the item
 then reads **on**. **Open logs folder** shows the [logs](#logs). **Reset app
 settings and restart** asks first, then puts the app's own choices and window
-places back to their defaults and keeps the old ones in
-`prefs.json.before-reset`. It never touches sessions, records, the queue or the
+places back to their defaults, side panels too, and keeps the old settings in
+`prefs.json.before-reset` (`-2` and on for the next ones). It never touches sessions, records, the queue or the
 two files chosen under [Which files](#settings).
 
 ### Settings

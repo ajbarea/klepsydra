@@ -351,6 +351,33 @@ test("every setting has one home: the old controls and menu items are gone", () 
   assert.doesNotMatch(read("src-tauri/src/main.rs"), /CheckMenuItem|fn build_tray_menu/);
 });
 
+test("a reset drops what the wall's page keeps in the browser, once a window", () => {
+  const script = read("src-tauri/src/early.rs").match(/RESET_PAGES: &str = r#"([\s\S]+?)"#;/)[1];
+  // As a browser's storage: the values are its own properties.
+  const storage = (held) =>
+    Object.assign(Object.create({
+      getItem(k) { return Object.hasOwn(this, k) ? this[k] : null; },
+      setItem(k, v) { this[k] = v; },
+      removeItem(k) { delete this[k]; },
+    }), held);
+  const run = new Function("localStorage", "sessionStorage", script);
+  const session = storage({});
+  const local = storage({ "klepsydra.ledger.width": "800", "klepsydra.queue.text": "1.2", "klepsydra.debug": "1", other: "x" });
+  run(local, session);
+  assert.deepEqual({ ...local }, { "klepsydra.debug": "1", other: "x" }, "the debug switch, set by hand, stays");
+  local.setItem("klepsydra.ledger.width", "600");
+  run(local, session);
+  assert.equal(local.getItem("klepsydra.ledger.width"), "600", "a reload keeps what was chosen since");
+});
+
+test("the tray's repairs call what they name", () => {
+  const tray = read("src-tauri/src/tray.rs").split("#[cfg(test)]\nmod ")[0];
+  for (const arm of ["Reload => reload(app)", "Gpu(on) => crate::early::set_gpu(app, on)", "AskReset => ask_reset(app)", "ResetApp => crate::early::reset_and_restart(app)"]) {
+    assert.ok(tray.includes(`Action::${arm},`), arm);
+  }
+  assert.equal(tray.match(/reset_and_restart/g).length, 1, "the reset is reached one way");
+});
+
 test("a reset clears every key the app saves, and only those", () => {
   const dir = (d) => readdirSync(new URL(`../${d}/`, import.meta.url)).filter((f) => f.endsWith(".rs")).map((f) => `${d}/${f}`);
   const files = [...dir("src-tauri/src"), ...dir("src-tauri/fleet/src")];

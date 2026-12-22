@@ -149,14 +149,59 @@ pub fn refresh(app: &AppHandle) {
     });
 }
 
+/// What a click does. `Ask` only opens the question; the reset is its answer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Action {
+    Wall(bool),
+    Meter(bool),
+    Settings,
+    ResetPosition,
+    SetHome,
+    Reload,
+    Gpu(bool),
+    Logs,
+    AskReset,
+    ResetApp,
+    Quit,
+}
+
+fn action(id: &str) -> Option<Action> {
+    Some(match id {
+        "show_wall" => Action::Wall(true),
+        "hide_wall" => Action::Wall(false),
+        "show_meter" => Action::Meter(true),
+        "hide_meter" => Action::Meter(false),
+        "settings" => Action::Settings,
+        "reset" => Action::ResetPosition,
+        "home" => Action::SetHome,
+        "reload" => Action::Reload,
+        "gpu_on" => Action::Gpu(true),
+        "gpu_off" => Action::Gpu(false),
+        "logs" => Action::Logs,
+        "reset_app" => Action::AskReset,
+        "quit" => Action::Quit,
+        _ => return None,
+    })
+}
+
+/// What the question's answer does.
+fn answered(yes: bool) -> Option<Action> {
+    yes.then_some(Action::ResetApp)
+}
+
 fn on_menu(app: &AppHandle, id: &str) {
-    match id {
-        "show_wall" => open(app, false),
-        "hide_wall" => crate::fleet::hide_wall(app),
-        "show_meter" => drop(crate::meter::set(app, true)),
-        "hide_meter" => drop(crate::meter::set(app, false)),
-        "settings" => open(app, true),
-        "reset" => {
+    if let Some(what) = action(id) {
+        act(app, what);
+    }
+}
+
+fn act(app: &AppHandle, what: Action) {
+    match what {
+        Action::Wall(true) => open(app, false),
+        Action::Wall(false) => crate::fleet::hide_wall(app),
+        Action::Meter(on) => drop(crate::meter::set(app, on)),
+        Action::Settings => open(app, true),
+        Action::ResetPosition => {
             if let Some(w) = app.get_webview_window("main") {
                 if let Err(e) = crate::reset_position(w.clone()) {
                     log::error!("tray: the meter was not moved: {e}");
@@ -164,13 +209,13 @@ fn on_menu(app: &AppHandle, id: &str) {
                 crate::raise_above_taskbar(&w);
             }
         }
-        "home" => {
+        Action::SetHome => {
             if let Some(w) = app.get_webview_window("main") {
                 crate::set_home(&w);
             }
         }
         // Off the main thread: the system's opener is waited for, on Linux for up to 15 s.
-        "logs" => {
+        Action::Logs => {
             let app = app.clone();
             drop(tauri::async_runtime::spawn_blocking(move || {
                 if let Err(e) = crate::logging::open_folder(&app) {
@@ -178,12 +223,11 @@ fn on_menu(app: &AppHandle, id: &str) {
                 }
             }));
         }
-        "reload" => reload(app),
-        "gpu_off" => crate::early::set_gpu(app, false),
-        "gpu_on" => crate::early::set_gpu(app, true),
-        "reset_app" => confirm_reset(app),
-        "quit" => app.exit(0),
-        _ => {}
+        Action::Reload => reload(app),
+        Action::Gpu(on) => crate::early::set_gpu(app, on),
+        Action::AskReset => ask_reset(app),
+        Action::ResetApp => crate::early::reset_and_restart(app),
+        Action::Quit => app.exit(0),
     }
 }
 
@@ -217,7 +261,7 @@ const RESET_TITLE: &str = "Reset app settings?";
 const RESET_SAYS: &str = "Klepsydra goes back to its defaults: every choice on the Settings page except the two files, the meter's home, and where the windows sit. Then it restarts.\n\nYour sessions, records and queue are not touched.";
 
 /// Ask, and only then reset.
-fn confirm_reset(app: &AppHandle) {
+fn ask_reset(app: &AppHandle) {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
     let handle = app.clone();
     app.dialog()
@@ -229,8 +273,8 @@ fn confirm_reset(app: &AppHandle) {
             "Cancel".into(),
         ))
         .show(move |yes| {
-            if yes {
-                crate::early::reset_and_restart(&handle);
+            if let Some(what) = answered(yes) {
+                act(&handle, what);
             }
         });
 }
@@ -248,6 +292,62 @@ mod tests {
                 Entry::Line => None,
             })
             .collect()
+    }
+
+    /// Every item's id in `entries`, submenus' too.
+    fn ids(entries: &[Entry]) -> Vec<&'static str> {
+        entries
+            .iter()
+            .flat_map(|e| match e {
+                Entry::Item(id, ..) => vec![*id],
+                Entry::Sub(_, inside) => ids(inside),
+                Entry::Line => vec![],
+            })
+            .collect()
+    }
+
+    #[test]
+    fn each_item_does_what_it_says() {
+        let menu = |on| {
+            ids(&entries(Showing {
+                wall: on,
+                meter: on,
+                gpu: Some(on),
+            }))
+        };
+        let does = |on| -> Vec<_> { menu(on).into_iter().map(|id| action(id).unwrap()).collect() };
+        use Action::*;
+        for on in [true, false] {
+            let want = [
+                Wall(!on),
+                Meter(!on),
+                Settings,
+                ResetPosition,
+                SetHome,
+                Reload,
+                Gpu(!on),
+                Logs,
+                AskReset,
+                Quit,
+            ];
+            assert_eq!(does(on), want, "shown: {on}");
+        }
+        assert_eq!(action("nothing"), None);
+    }
+
+    #[test]
+    fn nothing_is_reset_before_the_question_is_answered_yes() {
+        assert_eq!(answered(true), Some(Action::ResetApp));
+        assert_eq!(answered(false), None);
+        for wall in [true, false] {
+            for id in ids(&entries(Showing {
+                wall,
+                meter: true,
+                gpu: None,
+            })) {
+                assert_ne!(action(id), Some(Action::ResetApp), "{id} asks first");
+            }
+        }
     }
 
     #[test]

@@ -615,12 +615,14 @@ fn show_wall(app: &AppHandle, focus: &str, settings: bool) -> Result<(), String>
     } else {
         "wall.html"
     };
-    let wall = WebviewWindowBuilder::new(app, "wall", WebviewUrl::App(page.into()))
+    let mut made = WebviewWindowBuilder::new(app, "wall", WebviewUrl::App(page.into()))
         .title("klepsydra fleet")
         .inner_size(1280.0, 800.0)
-        .min_inner_size(420.0, 320.0)
-        .build()
-        .map_err(|e| e.to_string())?;
+        .min_inner_size(420.0, 320.0);
+    if crate::early::pages_to_reset(app) {
+        made = made.initialization_script(crate::early::RESET_PAGES);
+    }
+    let wall = made.build().map_err(|e| e.to_string())?;
     page_shown(&wall, true, true); // it opens in view: the tray offers to hide it
     let handle = wall.clone();
     wall.on_window_event(move |event| match event {

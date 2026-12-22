@@ -61,11 +61,13 @@ fn klepsydra_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
     // An override that is empty or relative would put `accounts` under whatever
     // the working directory happens to be -- for a Run-key launch, the install
     // directory again.
-    match std::env::var("KLEPSYDRA_DIR").map(PathBuf::from) {
-        Ok(explicit) if explicit.is_absolute() => return Some(explicit),
-        _ => {}
-    }
-    app.path().app_local_data_dir().ok()
+    own_dir().or_else(|| app.path().app_local_data_dir().ok())
+}
+
+/// The data folder `KLEPSYDRA_DIR` names, when it names a usable one.
+fn own_dir() -> Option<PathBuf> {
+    let explicit = PathBuf::from(std::env::var_os("KLEPSYDRA_DIR")?);
+    explicit.is_absolute().then_some(explicit)
 }
 
 /// Where readings and the autostart marker lived before they moved out of the
@@ -120,7 +122,8 @@ fn read_prefs_at(path: &std::path::Path) -> Option<serde_json::Map<String, serde
     match std::fs::read_to_string(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Default::default()),
         Err(_) => None,
-        Ok(text) => serde_json::from_str::<serde_json::Value>(&text)
+        // Windows editors may save a byte-order mark, which JSON has no place for.
+        Ok(text) => serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}'))
             .ok()?
             .as_object()
             .cloned(),

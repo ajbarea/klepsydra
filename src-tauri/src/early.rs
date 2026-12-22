@@ -3,7 +3,7 @@
 //! WebView2 reads its arguments as it starts, and a running app would save its
 //! window places again on the way out, over a reset.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 use tauri::plugin::{Builder, TauriPlugin};
@@ -20,8 +20,25 @@ const OURS_ENV: &str = "KLEPSYDRA_GPU_OFF";
 
 /// Present in the data folder from the reset's confirmation to the next start.
 const RESET_MARK: &str = "reset-app-settings";
-/// prefs.json as it was before the last reset.
+/// Present from a finished reset to the wall's next window, whose page then
+/// drops what it keeps in the browser: panel widths, text sizes, folds.
+const PAGES_MARK: &str = "reset-pages";
+/// prefs.json as it was before a reset; the next free name when there is one.
 const BACKUP: &str = "prefs.json.before-reset";
+/// Runs in the wall's page before its own scripts: once a window, so a later
+/// reload keeps what was chosen since. The debug switch is set by hand.
+pub const RESET_PAGES: &str = r#"(() => {
+  if (sessionStorage.getItem("klepsydra.reset")) return;
+  sessionStorage.setItem("klepsydra.reset", "1");
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith("klepsydra.") && key !== "klepsydra.debug") localStorage.removeItem(key);
+  }
+})()"#;
+/// The process id of the browser a restarting app leaves behind, for the start after it.
+const BROWSER_ENV: &str = "KLEPSYDRA_OLD_BROWSER";
+/// How long a restart waits for that browser to end.
+#[cfg(windows)]
+const BROWSER_WAIT_MS: u32 = 10_000;
 /// Present once the app has turned start at login on by itself (main.rs).
 pub const AUTOSTART_MARK: &str = "autostart-initialised";
 
@@ -66,7 +83,7 @@ pub fn gpu(app: &AppHandle) -> Option<bool> {
 pub fn set_gpu(app: &AppHandle, on: bool) {
     if crate::write_pref(app, GPU_KEY, Value::Bool(on)) {
         log::info!(gpu = on; "GPU rendering switched; restarting");
-        app.request_restart();
+        restart(app);
     }
 }
 
@@ -78,31 +95,106 @@ pub fn reset_and_restart(app: &AppHandle) {
     match std::fs::write(dir.join(RESET_MARK), "") {
         Ok(()) => {
             log::info!("app settings: reset asked for; restarting");
-            app.request_restart();
+            restart(app);
         }
         Err(e) => log::error!("app settings: not reset, the data folder took no mark: {e}"),
     }
 }
 
+/// Restart, telling the next start which browser process this one leaves. A
+/// window made while that one still holds the data folder fails when its
+/// arguments differ, and trying again does not help (Microsoft's WebView2
+/// reference, ERROR_INVALID_STATE).
+fn restart(app: &AppHandle) {
+    #[cfg(windows)]
+    if let Some(window) = app.get_webview_window("main") {
+        // Runs before the restart asked for below: both go through the main thread, in order.
+        let told = window.with_webview(|view| {
+            let mut pid = 0;
+            // SAFETY: the controller is alive for this call, and `pid` outlives it.
+            let read = unsafe {
+                view.controller()
+                    .CoreWebView2()
+                    .and_then(|core| core.BrowserProcessId(&mut pid))
+            };
+            match read {
+                Ok(()) => std::env::set_var(BROWSER_ENV, pid.to_string()),
+                Err(e) => log::warn!("restart: the browser process has no id: {e}"),
+            }
+        });
+        if let Err(e) = told {
+            log::warn!("restart: the browser process was not asked for: {e}");
+        }
+    }
+    app.request_restart();
+}
+
+/// Whether the browser of the app this one replaces has ended, waiting for it a
+/// while; true for a start that replaces none.
+fn old_browser_ended() -> bool {
+    let pid = std::env::var(BROWSER_ENV).ok().and_then(|p| p.parse().ok());
+    std::env::remove_var(BROWSER_ENV);
+    pid.is_none_or(ended)
+}
+
+#[cfg(windows)]
+fn ended(pid: u32) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{
+        OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+    };
+    // SAFETY: the handle is this call's own, and closed once.
+    unsafe {
+        let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else {
+            return true; // no such process any more
+        };
+        let ended = WaitForSingleObject(process, BROWSER_WAIT_MS) == WAIT_OBJECT_0;
+        let _ = CloseHandle(process);
+        ended
+    }
+}
+
+#[cfg(not(windows))]
+fn ended(_: u32) -> bool {
+    true
+}
+
 /// WebView2's arguments for GPU rendering `on`, from those in the environment
-/// now; `ours`: the flag among them is the app's own. `None` leaves none.
-fn browser_args(now: Option<&str>, ours: bool, on: bool) -> Option<String> {
+/// now, and whether the flag among them is the app's own. `ours`: whether it
+/// was in `now`. No arguments is `None`.
+fn browser_args(now: Option<&str>, ours: bool, on: bool) -> (Option<String>, bool) {
     let mut args: Vec<&str> = now
         .unwrap_or_default()
         .split_whitespace()
         .filter(|a| !(ours && *a == NO_GPU))
         .collect();
-    if !on && !args.contains(&NO_GPU) {
+    let add = !on && !args.contains(&NO_GPU);
+    if add {
         args.push(NO_GPU);
     }
-    (!args.is_empty()).then(|| args.join(" "))
+    ((!args.is_empty()).then(|| args.join(" ")), add)
+}
+
+/// The first of `file`, `file-2`, `file-3`... in `dir` that is free: a second
+/// reset never replaces the first one's backup.
+fn free(dir: &Path, file: &str) -> PathBuf {
+    std::iter::once(dir.join(file))
+        .chain((2..).map(|n| dir.join(format!("{file}-{n}"))))
+        .find(|p| std::fs::symlink_metadata(p).is_err())
+        .expect("the names do not run out")
+}
+
+/// Whether the wall's page has still to drop what it keeps, asked once.
+pub fn pages_to_reset(app: &AppHandle) -> bool {
+    crate::klepsydra_dir(app).is_some_and(|d| std::fs::remove_file(d.join(PAGES_MARK)).is_ok())
 }
 
 /// Finish a reset asked for in `dir`: the app's keys leave prefs.json, which
 /// is kept beside it first, and start at login is decided afresh, as on a
 /// first run. `places` is the file of window places, when it is this copy's
-/// own. Nothing else in the folder is touched. False when none was asked for.
-fn reset(dir: &Path, places: Option<&Path>) -> Result<bool, String> {
+/// own; the pages' own storage is then reset too. `old` is the older folder that
+/// may hold the start at login mark. Nothing else in the folder is touched. False when none was asked for.
+fn reset(dir: &Path, places: Option<&Path>, old: Option<&Path>) -> Result<bool, String> {
     let mark = dir.join(RESET_MARK);
     if !mark.exists() {
         return Ok(false);
@@ -112,7 +204,7 @@ fn reset(dir: &Path, places: Option<&Path>) -> Result<bool, String> {
     std::fs::remove_file(&mark).map_err(|e| say(RESET_MARK, e))?;
     let prefs = dir.join(crate::PREFS_FILE);
     if prefs.exists() {
-        std::fs::copy(&prefs, dir.join(BACKUP)).map_err(|e| say(BACKUP, e))?;
+        std::fs::copy(&prefs, free(dir, BACKUP)).map_err(|e| say(BACKUP, e))?;
         // A file that does not read has nothing to keep: the backup holds it.
         let mut kept = crate::read_prefs_at(&prefs).unwrap_or_default();
         kept.retain(|k, _| !APP_KEYS.contains(&k.as_str()));
@@ -120,6 +212,7 @@ fn reset(dir: &Path, places: Option<&Path>) -> Result<bool, String> {
     }
     for file in [
         Some(dir.join(AUTOSTART_MARK)),
+        old.map(|d| d.join(AUTOSTART_MARK)),
         places.map(Path::to_path_buf),
     ]
     .into_iter()
@@ -132,21 +225,32 @@ fn reset(dir: &Path, places: Option<&Path>) -> Result<bool, String> {
             _ => {}
         }
     }
+    if places.is_some() {
+        std::fs::write(dir.join(PAGES_MARK), "").map_err(|e| say(PAGES_MARK, e))?;
+    }
     Ok(true)
 }
 
-/// What the start did, for the log, which starts after it.
-pub struct Done(Result<bool, String>);
+/// What the start did, for the log, which starts after it: the reset, and
+/// whether the browser before it ended in time.
+pub struct Done(Result<bool, String>, bool);
 
 /// Say in the log what the start did.
 pub fn report(app: &AppHandle) {
-    match app.try_state::<Done>().as_deref() {
-        Some(Done(Ok(true))) => {
+    let done = app.try_state::<Done>();
+    if let Some(Done(_, false)) = done.as_deref() {
+        log::warn!("restart: the old browser process was still there, so this start keeps its GPU rendering; the choice applies at the next one");
+    }
+    match done.as_deref() {
+        Some(Done(Ok(true), _)) => {
             log::info!("app settings: reset to their defaults; the old ones are in {BACKUP}");
             // keryx follows a mode only when told: it still has the old one.
             crate::launch::apply_voices();
         }
-        Some(Done(Err(e))) => log::error!("app settings: the reset did not finish: {e}"),
+        Some(Done(Err(e), _)) => {
+            log::error!("app settings: the reset did not finish: {e}");
+            crate::launch::apply_voices(); // it may have got as far as the saved mode
+        }
         _ => {}
     }
     if gpu(app) == Some(false) {
@@ -159,27 +263,32 @@ pub fn report(app: &AppHandle) {
 pub fn plugin() -> TauriPlugin<Wry> {
     Builder::new("early")
         .setup(|app, _| {
+            let ended = old_browser_ended();
             // Before the switch is read, so a reset turns GPU rendering on again.
             if let Some(dir) = crate::klepsydra_dir(app) {
                 // A copy with a data folder of its own shares the installed app's
                 // window places, so it leaves them.
-                let own = std::env::var_os("KLEPSYDRA_DIR").is_none();
+                let own = crate::own_dir().is_none();
                 let places = own
                     .then(|| app.path().app_config_dir().ok())
                     .flatten()
                     .map(|d| d.join(tauri_plugin_window_state::DEFAULT_FILENAME));
-                app.manage(Done(reset(&dir, places.as_deref())));
+                let old = own.then(|| crate::legacy_dir(app)).flatten();
+                app.manage(Done(reset(&dir, places.as_deref(), old.as_deref()), ended));
             }
-            if let Some(on) = gpu(app) {
+            // The old browser still there: the arguments it was started with, which
+            // a restart inherits, are the only ones a window opens with.
+            if let Some(on) = gpu(app).filter(|_| ended) {
                 let ours = std::env::var_os(OURS_ENV).is_some();
-                match browser_args(std::env::var(ARGS_ENV).ok().as_deref(), ours, on) {
+                let (args, ours) = browser_args(std::env::var(ARGS_ENV).ok().as_deref(), ours, on);
+                match args {
                     Some(args) => std::env::set_var(ARGS_ENV, args),
                     None => std::env::remove_var(ARGS_ENV),
                 }
-                if on {
-                    std::env::remove_var(OURS_ENV);
-                } else {
+                if ours {
                     std::env::set_var(OURS_ENV, "1");
+                } else {
+                    std::env::remove_var(OURS_ENV);
                 }
             }
             Ok(())
@@ -226,27 +335,32 @@ mod tests {
     #[test]
     fn the_gpu_flag_is_added_once_and_only_the_apps_own_is_taken_out() {
         let user = Some("--remote-debugging-port=9333 --disable-gpu");
-        for (now, ours, on, want) in [
-            (None, false, true, None),
-            (None, false, false, Some("--disable-gpu")),
-            (Some("--disable-gpu"), true, false, Some("--disable-gpu")),
-            (Some("--disable-gpu"), true, true, None),
-            (Some("--a --disable-gpu"), true, true, Some("--a")),
-            (Some("--a"), false, false, Some("--a --disable-gpu")),
-            (user, false, true, user),
-            (
-                Some("--disable-gpu-vsync"),
-                true,
-                true,
-                Some("--disable-gpu-vsync"),
-            ),
+        let vsync = Some("--disable-gpu-vsync");
+        let flag = Some("--disable-gpu");
+        for (now, ours, on, want, own) in [
+            (None, false, true, None, false),
+            (None, false, false, flag, true),
+            (flag, true, false, flag, true),
+            (flag, true, true, None, false),
+            (Some("--a --disable-gpu"), true, true, Some("--a"), false),
+            (Some("--a"), false, false, Some("--a --disable-gpu"), true),
+            (user, false, true, user, false),
+            // Off with the user's own flag there: one flag, still theirs, so on leaves it.
+            (user, false, false, user, false),
+            (vsync, true, true, vsync, false),
         ] {
+            let got = browser_args(now, ours, on);
             assert_eq!(
-                browser_args(now, ours, on).as_deref(),
-                want,
+                (got.0.as_deref(), got.1),
+                (want, own),
                 "{now:?} ours {ours} on {on}"
             );
         }
+    }
+
+    #[test]
+    fn a_start_that_replaces_no_app_waits_for_none() {
+        assert!(old_browser_ended());
     }
 
     #[test]
@@ -264,7 +378,7 @@ mod tests {
         d.put("prefs.json", r#"{"theme":"plain"}"#);
         d.put(AUTOSTART_MARK, "");
         let places = d.put("places.json", "{}");
-        assert_eq!(reset(&d.0, Some(&places)), Ok(false));
+        assert_eq!(reset(&d.0, Some(&places), None), Ok(false));
         assert_eq!(
             d.text("prefs.json").as_deref(),
             Some(r#"{"theme":"plain"}"#)
@@ -297,7 +411,7 @@ mod tests {
             d.put(f, f);
         }
         d.put(RESET_MARK, "");
-        assert_eq!(reset(&d.0, Some(&places)), Ok(true));
+        assert_eq!(reset(&d.0, Some(&places), None), Ok(true));
         assert_eq!(
             d.text("prefs.json").as_deref(),
             Some(r#"{"distro":"Ubuntu"}"#)
@@ -312,7 +426,7 @@ mod tests {
             );
         }
         assert_eq!(
-            reset(&d.0, Some(&places)),
+            reset(&d.0, Some(&places), None),
             Ok(false),
             "once, not at every start"
         );
@@ -322,12 +436,65 @@ mod tests {
     fn a_reset_copes_with_no_prefs_and_with_prefs_that_do_not_read() {
         let d = Dir::new("odd");
         d.put(RESET_MARK, "");
-        assert_eq!(reset(&d.0, None), Ok(true));
+        assert_eq!(reset(&d.0, None, None), Ok(true));
         assert_eq!(d.text("prefs.json"), None);
         d.put("prefs.json", r#"{"theme":"#);
         d.put(RESET_MARK, "");
-        assert_eq!(reset(&d.0, None), Ok(true));
+        assert_eq!(reset(&d.0, None, None), Ok(true));
         assert_eq!(d.text("prefs.json").as_deref(), Some("{}"));
         assert_eq!(d.text(BACKUP).as_deref(), Some(r#"{"theme":"#));
+    }
+
+    #[test]
+    fn a_second_reset_keeps_the_first_ones_backup() {
+        let d = Dir::new("twice");
+        for text in ["first, unreadable", r#"{"theme":"plain"}"#] {
+            d.put("prefs.json", text);
+            d.put(RESET_MARK, "");
+            assert_eq!(reset(&d.0, None, None), Ok(true));
+        }
+        assert_eq!(d.text(BACKUP).as_deref(), Some("first, unreadable"));
+        assert_eq!(
+            d.text(&format!("{BACKUP}-2")).as_deref(),
+            Some(r#"{"theme":"plain"}"#)
+        );
+    }
+
+    #[test]
+    fn a_reset_that_fails_is_not_tried_again_and_loses_nothing() {
+        let d = Dir::new("fails");
+        d.put("prefs.json/held", "a folder stands in the file's place");
+        d.put(RESET_MARK, "");
+        assert!(reset(&d.0, None, None).is_err());
+        assert!(d.text("prefs.json/held").is_some());
+        assert_eq!(reset(&d.0, None, None), Ok(false));
+    }
+
+    #[test]
+    fn a_byte_order_mark_costs_no_hand_set_key() {
+        let d = Dir::new("bom");
+        d.put(
+            "prefs.json",
+            "\u{feff}{\"distro\":\"Ubuntu\",\"ping\":true}",
+        );
+        d.put(RESET_MARK, "");
+        assert_eq!(reset(&d.0, None, None), Ok(true));
+        assert_eq!(
+            d.text("prefs.json").as_deref(),
+            Some(r#"{"distro":"Ubuntu"}"#)
+        );
+    }
+
+    #[test]
+    fn only_the_installed_app_resets_the_pages_and_the_older_login_mark() {
+        let (d, old) = (Dir::new("pages"), Dir::new("older"));
+        old.put(AUTOSTART_MARK, "");
+        let places = d.put("places.json", "{}");
+        d.put(RESET_MARK, "");
+        assert_eq!(reset(&d.0, None, None), Ok(true));
+        assert!(!d.0.join(PAGES_MARK).exists() && old.0.join(AUTOSTART_MARK).exists());
+        d.put(RESET_MARK, "");
+        assert_eq!(reset(&d.0, Some(&places), Some(&old.0)), Ok(true));
+        assert!(d.0.join(PAGES_MARK).exists() && !old.0.join(AUTOSTART_MARK).exists());
     }
 }
