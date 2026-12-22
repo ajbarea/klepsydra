@@ -14,7 +14,8 @@
 - Verify: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I
   scripts/test_wall_browser.py orchestrator_pinned orchestrator_handover`, then the whole suite (main's own failures: #935).
 - Review r1 (fresh Opus, on b6453be7): 4 Should-fix, 6 nits, all fixed (figure size fixed, lanes, compact widths, docs). r2 (fresh Opus, on df5a88ec): clean, 3 nits fixed.
-- Suites on the branch: rooms 245/0; wall and phone fail only where main does (#935). Shots and clip: shots/2026-12-22/klepsydra-951-*.
+- Suites after main's #959 came in (78b69c40): 745 unit tests; wall 853 pass, 15 fail, of which 14 fail on main too (#935)
+  and one (held Voices key) passed on a rerun; rooms 245/0 before the merge. Merge read by a fresh Opus: no lost hunk. Shots and clip: shots/2026-12-22/klepsydra-951-*.
 - Next: CI green, merge, `fleet install`, app build, live check of the card and the footer.
 
 ## Branch feat/settings-384 (#384, #616; replaces #493): one Settings page

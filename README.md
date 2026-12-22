@@ -840,7 +840,7 @@ boundary leaves the wall as it is. The choice is saved as `wall_density` in
 ### Split mode
 
 <p align="center">
-  <img src="assets/wall-split.png" alt="The wall at split width, 958 px: the orchestrator's Comfortable card across the full row, workers in two columns under it, with the bar's counts, Ledger, Queue and Wrap up buttons above" width="480">
+  <img src="assets/wall-split.png" alt="The wall at split width, 958 px: the orchestrator's Comfortable card across the full row, workers in two columns under it, with the bar's counts, Ledger and Wrap up buttons above" width="480">
 </p>
 
 On Windows, **Split** (beside **Ledger**; its full name is "Split with

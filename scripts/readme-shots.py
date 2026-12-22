@@ -103,6 +103,7 @@ def wall(browser, port, width, height, query, density=None):
     )
     if density:
         suite.pick(page, density)
+        page.evaluate("document.activeElement.blur()")  # Settings hands the focus back to its button
     page.wait_for_timeout(SETTLE_MS)
     return page
 
