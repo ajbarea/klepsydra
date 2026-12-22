@@ -7664,7 +7664,7 @@ def gauge_palette(wall):
       window.__TAURI__ = { core: {
         Channel: class { },
         invoke: (cmd, args) => {
-          if (cmd === 'opacity_subscribe') setTimeout(() => args.onMessage.onmessage(55), 0);
+          if (cmd === 'opacity_subscribe') { window.__opacity = args.onMessage; setTimeout(() => args.onMessage.onmessage(55), 0); }
           if (cmd === 'palette_subscribe') { window.__palette = args.onMessage; setTimeout(() => args.onMessage.onmessage(null), 0); }
           if (cmd === 'set_tray_level') window.__levels.push([args.r, args.g, args.b].join());
           return Promise.resolve(cmd === 'read_usage' ? usage : null);
@@ -7686,6 +7686,10 @@ def gauge_palette(wall):
     wall.check([sea["scheme"], sea["ink"], paper["scheme"], paper["ink"]] == ["dark", "halo", "light", "full"], "at 55% Paper holds its dark ink where a dark panel takes the halo", [sea, paper])
     wall.check(paper["tray"] != sea["tray"], "the tray's level is drawn again in Paper's ramp", [sea["tray"], paper["tray"]])
     wall.check(got["none"] == gray, "none chosen goes back to the default", [gray, got["none"]])
+    # At 90% both schemes keep their own ink, so nothing but the palette asks for a new drawing.
+    now = page.evaluate("""() => { window.__opacity.onmessage(90); const was = window.__levels.at(-1); window.__palette.onmessage('paper');
+      return [was, window.__levels.at(-1), document.documentElement.dataset.ink ?? null]; }""")
+    wall.check(now == [gray["tray"], paper["tray"], None], "a palette is drawn at once, not at the next tick", now)
     page.close()
 
 
