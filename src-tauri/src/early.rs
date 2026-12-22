@@ -235,6 +235,15 @@ fn reset(dir: &Path, places: Option<&Path>, old: Option<&Path>) -> Result<bool, 
 /// whether the browser before it ended in time.
 pub struct Done(Result<bool, String>, bool);
 
+/// keryx follows a mode only when told, so after a reset it still has the old
+/// one. It serves the whole machine: a copy with a data folder of its own
+/// leaves it alone.
+fn follow_voices() {
+    if crate::own_dir().is_none() {
+        crate::launch::apply_voices();
+    }
+}
+
 /// Say in the log what the start did.
 pub fn report(app: &AppHandle) {
     let done = app.try_state::<Done>();
@@ -244,12 +253,11 @@ pub fn report(app: &AppHandle) {
     match done.as_deref() {
         Some(Done(Ok(true), _)) => {
             log::info!("app settings: reset to their defaults; the old ones are in {BACKUP}");
-            // keryx follows a mode only when told: it still has the old one.
-            crate::launch::apply_voices();
+            follow_voices();
         }
         Some(Done(Err(e), _)) => {
             log::error!("app settings: the reset did not finish: {e}");
-            crate::launch::apply_voices(); // it may have got as far as the saved mode
+            follow_voices(); // it may have got as far as the saved mode
         }
         _ => {}
     }
