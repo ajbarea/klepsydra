@@ -3343,9 +3343,9 @@ def menu_keeps_its_focus(wall):
     portrait()
     page.evaluate("window.__tellClosed()")
     shuts()
-    page.evaluate("window.__tellClosed()")
+    page.evaluate("() => { document.activeElement.blur(); window.__tellClosed(); }")
     got = page.evaluate(focus)
-    wall.check(got == ["look", key], "the portrait shut, opened again and shut: the focus goes back to its card", got)
+    wall.check(got == ["look", key], "the portrait shut, opened again, shut and the focus lost: it goes back to its card", got)
     # Asked again before the first close is told of: the question open now still works.
     question()
     shuts()

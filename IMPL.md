@@ -1,14 +1,18 @@
 # IMPL: klepsydra main
 
-## Branch fix/menu-focus-983 (#983): a dialog's late close event leaves an open menu its focus
-- Cause: the browser tells of a dialog's close a task later. The End question's handler then put the focus back on the card's menu
+## Branch fix/menu-focus-983 (#983): keys and clicks in a card's menu do what the menu shows
+- Cause 1: the browser tells of a dialog's close a task later. The End question's handler then put the focus back on the card's menu
   button, though the menu had been opened again by then; Down landed on Interrupt, one short of End session, and Enter sent it.
-- `overlayHasFocus()` (dom.js, over `OVERLAYS`): the End question, the portrait and a modal side panel hand the focus back only when
-  no menu, popover or dialog opened since has it. The question and the portrait also ignore a close told of after they opened again.
-- Check: `menu_keeps_its_focus` in `scripts/test_wall_browser.py` holds the close events back, so it needs no lucky timing; the menu is
-  opened by key, mouse and touch. Each part of the fix taken out fails its own cell.
-**Next**: review, pre-push, PR, merge by the orchestrator.
-**Verify**: `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py menu_keeps_its_focus`.
+  `focusLost()` (dom.js): the End and Wrap up questions, the portrait and a modal side panel move the focus only when nothing in
+  sight has it (or, for a question, its opener has). The question and the portrait ignore a close told of after they opened again.
+- Cause 2: a card that started working under its open menu put Interrupt where End session was. `syncMenu` now only turns Interrupt
+  off in place; what the menu holds is settled as it opens.
+- Checks: `menu_keeps_its_focus` holds the close events back, so it needs no lucky timing; `menu_keeps_its_items` changes the card
+  under the open menu; keys, mouse and touch. Each part of the fix taken out fails a cell.
+- Left: End confirmed on A and B's question opened before A's close is told of loses A's end (nothing is ended; ask again).
+- Review r1 (fresh Opus, on 38c8fb74): 1 Blocking (cause 2), 2 Should-fix, 3 Minor; fixed but the one left above.
+**Next**: review r2, pre-push, PR, merge by the orchestrator.
+**Verify**: `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py menu_keeps_its_focus menu_keeps_its_items`.
 
 ## Branch feat/orch-pin-951 (#951): the orchestrator's card first, a full row in split view
 - Holder = `roleHolder` (model.js): the newest started of the live sessions flagged `orchestrator`, as Today's
