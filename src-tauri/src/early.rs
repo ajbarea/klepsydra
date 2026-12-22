@@ -4,7 +4,7 @@
 //! it starts, and a running app would save its window places again on the way
 //! out, over a reset.
 
-use klepsydra_fleet::start::{self, Start, BROWSER_ENV};
+use klepsydra_fleet::start::{self, Start};
 use serde_json::Value;
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{AppHandle, Manager, Wry};
@@ -83,7 +83,7 @@ fn restart(app: &AppHandle) {
                     .and_then(|core| core.BrowserProcessId(&mut pid))
             };
             match read {
-                Ok(()) => std::env::set_var(BROWSER_ENV, pid.to_string()),
+                Ok(()) => std::env::set_var(start::BROWSER_ENV, pid.to_string()),
                 Err(e) => log::warn!("restart: the browser process has no id: {e}"),
             }
         });

@@ -86,22 +86,19 @@ pub fn begin(at: &At, env: impl Fn(&str) -> Option<String>, ended: impl Fn(u32) 
     let ended = left.is_none_or(ended);
     start.env.push((BROWSER_ENV, None));
     // Before the switch is read, so a reset turns GPU rendering on again.
-    match at.dir.as_deref().map(|dir| reset(dir, at)) {
-        None | Some(Ok(None)) => {}
-        Some(Ok(Some(kept))) => {
-            start.says.push((
-                Level::Info,
-                format!("app settings: reset to their defaults; {kept}"),
-            ));
-            start.tell_voices = !at.second;
-        }
-        Some(Err(e)) => {
-            start.says.push((
-                Level::Error,
-                format!("app settings: the reset did not finish: {e}"),
-            ));
-            start.tell_voices = !at.second; // it may have got as far as the saved mode
-        }
+    let reset = at.dir.as_deref().map_or(Ok(None), |dir| reset(dir, at));
+    // After a failure too: it may have got as far as the saved mode.
+    start.tell_voices = reset != Ok(None) && !at.second;
+    match reset {
+        Ok(None) => {}
+        Ok(Some(kept)) => start.says.push((
+            Level::Info,
+            format!("app settings: reset to their defaults; {kept}"),
+        )),
+        Err(e) => start.says.push((
+            Level::Error,
+            format!("app settings: the reset did not finish: {e}"),
+        )),
     }
     if !at.webview2 {
         return start;
@@ -188,8 +185,8 @@ pub fn ask_reset(dir: &Path) -> std::io::Result<()> {
 /// Finish a reset asked for in `dir`: the app's keys leave prefs.json, which is
 /// kept beside it first; start at login is decided afresh, as on a first run; the
 /// window places go, and the pages' own storage with the wall's next window.
-/// Nothing else is touched, and a file that will not go does not keep the
-/// others. A second copy leaves the installed app's older mark, and the storage
+/// Nothing else is touched. With no backup, or with prefs.json not saved, the
+/// reset ends there; a later file that will not go does not keep the others. A second copy leaves the installed app's older mark, and the storage
 /// too where the two share it. `None` when no reset was asked for, else where
 /// the old settings are.
 fn reset(dir: &Path, at: &At) -> Result<Option<String>, String> {
@@ -367,6 +364,11 @@ mod tests {
             });
             assert_eq!(waited.into_inner(), [42]);
             assert_eq!((got.gpu, args(&env)), (Some(on), Some(want)));
+            assert_eq!(
+                env.contains_key(OURS_ENV),
+                !on,
+                "the flag is known as the app's own"
+            );
             assert_eq!(said(&got).contains("GPU rendering is off"), !on);
             assert!(!env.contains_key(BROWSER_ENV), "only the next start waits");
         }
@@ -514,31 +516,78 @@ mod tests {
         assert_eq!(d.text(BACKUP).as_deref(), Some("first, unreadable"));
     }
 
-    #[test]
-    fn a_reset_that_fails_says_so_loses_nothing_and_is_not_tried_again() {
-        let d = Dir::new("fails");
-        d.put("prefs.json/held", "a folder stands in the file's place");
+    /// A reset on `d` where one step cannot be done: it is an error that names
+    /// `step`, and is not tried again.
+    fn fails_at(d: &Dir, step: &str) {
         ask_reset(&d.0).unwrap();
         let got = start(&d.app(), &mut Env::new(), no_wait);
-        assert!(said(&got).starts_with("ERROR app settings: the reset did not finish"));
-        assert!(d.has("prefs.json/held") && got.tell_voices);
-        assert_eq!(start(&d.app(), &mut Env::new(), no_wait).says.len(), 0);
+        let says = said(&got);
+        assert!(
+            says.starts_with("ERROR app settings: the reset did not finish"),
+            "{step}: {says}"
+        );
+        assert!(says.contains(step), "{step}: {says}");
+        assert!(got.tell_voices, "{step}");
+        let copy = At {
+            second: true,
+            ..d.app()
+        };
+        ask_reset(&d.0).unwrap();
+        assert!(
+            !start(&copy, &mut Env::new(), no_wait).tell_voices,
+            "{step}, in a copy"
+        );
+        let next = start(&d.app(), &mut Env::new(), no_wait);
+        assert!(!said(&next).contains("reset"), "{step}: tried again");
+    }
+
+    const CHOSEN: &str = r#"{"theme":"plain"}"#;
+
+    #[cfg(unix)]
+    #[test]
+    fn with_no_backup_nothing_is_reset() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = Dir::new("no-backup");
+        let prefs = d.put(prefs::FILE, CHOSEN);
+        d.put("config/places.json", "{}");
+        let mode =
+            |m| std::fs::set_permissions(&prefs, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o000); // it cannot be read, so not copied, but could still be replaced
+        fails_at(&d, BACKUP);
+        mode(0o600);
+        assert_eq!(d.text(prefs::FILE).as_deref(), Some(CHOSEN));
+        assert!(d.has("config/places.json") && !d.has(PAGES_MARK));
     }
 
     #[test]
-    fn a_file_that_will_not_go_keeps_nothing_else_from_the_reset() {
-        let d = Dir::new("stuck");
-        d.put(prefs::FILE, r#"{"theme":"plain"}"#);
-        d.put(
-            "autostart-initialised/held",
-            "a folder is not removed as a file",
-        );
+    fn a_prefs_file_that_is_not_saved_is_no_reset() {
+        let d = Dir::new("no-save");
+        d.put(prefs::FILE, CHOSEN);
         d.put("config/places.json", "{}");
-        ask_reset(&d.0).unwrap();
-        let got = start(&d.app(), &mut Env::new(), no_wait);
-        assert!(said(&got).contains(AUTOSTART_MARK), "{}", said(&got));
-        assert_eq!(d.text(prefs::FILE).as_deref(), Some("{}"));
-        assert!(!d.has("config/places.json") && d.has(PAGES_MARK));
+        d.put(
+            "prefs.json.tmp/held",
+            "a folder stands where the new file is written",
+        );
+        fails_at(&d, prefs::FILE);
+        assert_eq!(d.text(prefs::FILE).as_deref(), Some(CHOSEN));
+        assert_eq!(d.text(BACKUP).as_deref(), Some(CHOSEN));
+        assert!(d.has("config/places.json") && !d.has(PAGES_MARK));
+    }
+
+    #[test]
+    fn a_later_file_that_will_not_go_keeps_nothing_else_from_the_reset() {
+        for (held, step) in [
+            ("autostart-initialised/held", AUTOSTART_MARK),
+            ("reset-pages/held", PAGES_MARK),
+        ] {
+            let d = Dir::new("stuck");
+            d.put(prefs::FILE, CHOSEN);
+            d.put(held, "a folder is neither removed nor written as a file");
+            d.put("config/places.json", "{}");
+            fails_at(&d, step);
+            assert_eq!(d.text(prefs::FILE).as_deref(), Some("{}"));
+            assert!(!d.has("config/places.json") && d.has(PAGES_MARK));
+        }
     }
 
     #[test]

@@ -395,7 +395,7 @@ test("the app gives a start its facts before any window, and does what it settle
     'for (level, text) in &start.says { log::log!(*level, "{text}"); } if start.tell_voices { crate::launch::apply_voices(); }',
     "app.try_state::<Start>().and_then(|s| s.gpu)",
     "if crate::write_pref(app, start::GPU_KEY, Value::Bool(on)) {",
-    "Ok(()) => std::env::set_var(BROWSER_ENV, pid.to_string()),");
+    "Ok(()) => std::env::set_var(start::BROWSER_ENV, pid.to_string()),");
   assert.match(early, /match start::ask_reset\(&dir\) \{ Ok\(\(\)\) => \{ log::info!\([^)]*\); restart\(app\);/);
   assert.equal(early.match(/request_restart\(\)/g).length, 1, "every restart leaves the browser's id");
   assert.equal(early.match(/ restart\(app\);/g).length, 2, "the switch and the reset restart that way");

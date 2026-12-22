@@ -258,7 +258,7 @@ fn reload(app: &AppHandle) {
 }
 
 const RESET_TITLE: &str = "Reset app settings?";
-const RESET_SAYS: &str = "Klepsydra goes back to its defaults: every choice on the Settings page except the two files, the meter's home, and where the windows sit. Then it restarts.\n\nYour sessions, records and queue are not touched.";
+const RESET_SAYS: &str = "This puts every choice on the Settings page, the meter's home and the places of the windows back to their defaults, then restarts. The two files you chose stay.\n\nYour sessions, records and queue are not touched.";
 
 /// Ask, and only then reset.
 fn ask_reset(app: &AppHandle) {
