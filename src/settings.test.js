@@ -61,7 +61,7 @@ test("search matches the label shown now and the description, ignoring case", ()
 const CASES = [
   { id: "compact", ask: true, cmd: "set_layout_mode", args: { compact: true }, answer: false, shown: { value: false } },
   { id: "ping", ask: true, cmd: "set_ping", args: { on: true }, answer: false, shown: { value: false } },
-  { id: "phone_wall", ask: false, cmd: "set_phone_wall", args: { on: false }, answer: { on: true, why: "Not running: busy." }, shown: { value: true, note: "Not running: busy." } },
+  { id: "phone_wall", ask: false, cmd: "set_phone_wall", args: { on: false }, answer: { on: true, running: false, why: "Not running: busy." }, shown: { value: true, running: false, note: "Not running: busy." } },
   {
     id: "autostart",
     ask: true,
@@ -109,7 +109,7 @@ test("each row reads its state from the app's answer", async () => {
   const answers = {
     get_layout: true,
     get_ping: true,
-    get_phone_wall: { on: true, why: null },
+    get_phone_wall: { on: true, running: true, why: null },
     get_autostart: { on: true, held: false, label: "Start at login" },
     get_voices_mode: { tick: null, says: "keryx now: on for 1 other session only" },
     get_fleet_files: { queue: "/q.md", needs: "/n.md" },
@@ -121,7 +121,7 @@ test("each row reads its state from the app's answer", async () => {
   assert.deepEqual(got, {
     compact: { value: true },
     ping: { value: true },
-    phone_wall: { value: true, note: "" },
+    phone_wall: { value: true, running: true, note: "" },
     autostart: { value: true, label: "Start at login", disabled: false, note: "" },
     voices_mode: { value: null, note: "keryx now: on for 1 other session only" },
     queue_file: { value: "/q.md", note: "" },
@@ -389,8 +389,8 @@ test("a read that began before a choice never undoes it, nor does one that lands
 
 test("the preview follows each row, and only by a value the row has", () => {
   const s = (id, view, from = START) => stageState(from, id, view);
-  assert.equal(s("phone_wall", { value: true, note: "" }).phone, true);
-  assert.equal(s("phone_wall", { value: true, note: "Not running: busy." }).phone, false, "on but not running lights no phone");
+  assert.equal(s("phone_wall", { value: true, running: true, note: "Not saved: it is off again after a restart." }).phone, true);
+  assert.equal(s("phone_wall", { value: true, running: false, note: "Not running: busy." }).phone, false, "on but not running lights no phone");
   assert.equal(s("card_density", { value: "compact" }).density, "compact");
   assert.equal(s("card_density", { value: "auto" }).density, "comfortable");
   assert.equal(s("needs_layout", { value: "E" }).layout, "E");

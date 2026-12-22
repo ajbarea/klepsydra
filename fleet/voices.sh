@@ -121,7 +121,7 @@ if [[ -z $mode ]]; then
   mode=""
 fi
 
-# One run at a time (two tray clicks, a click during a service pass): each
+# One run at a time (two changes in Settings, one during a service pass): each
 # saves or reads the mode, sets keryx and records it as one step.
 exec 8>>"$FLEET_STATE/voices.lock"
 flock -w $((KERYX_WAIT_S * 2 + 30)) 8 || { err "another fleet voices run holds the lock"; exit 1; }

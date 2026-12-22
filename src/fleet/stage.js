@@ -39,7 +39,7 @@ const READS = {
   gauge_opacity: (v) => ({ opacity: Number(v) }),
   voices_mode: (v) => ({ voices: v }),
   ping: (v) => ({ ping: Boolean(v) }),
-  phone_wall: (v, view) => ({ phone: Boolean(v) && !view.note }), // on but not running lights no phone
+  phone_wall: (_, view) => ({ phone: Boolean(view.running) }), // on but not running lights no phone
 };
 
 /** `state` after row `id` showed `view`; the same object when the row is not in the preview. */

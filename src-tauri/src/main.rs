@@ -330,7 +330,7 @@ fn set_phone_wall(app: tauri::AppHandle, on: bool) -> phone::Status {
     if saved {
         now
     } else {
-        now.unsaved()
+        now.unsaved(phone::saved(&app))
     }
 }
 

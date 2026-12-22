@@ -576,9 +576,12 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
       const input = labelled(make("input", { type: "text", className: "text-control", placeholder: row.control.placeholder ?? "", autocomplete: "off", spellcheck: false }));
       const saved = () => String(e.shown.value ?? "");
       let typed = false;
+      let edits = 0;
       const holds = () => typed && document.activeElement === input; // words being typed are never replaced
       const pick = async (value) => {
+        const at = edits;
         const view = await run(value, input);
+        if (edits !== at) return; // typed on while it was saved: those words are the next change
         // Refused: what was typed stays, to be put right; the note says why.
         typed = view === null;
         input.value = typed ? value : saved();
@@ -593,6 +596,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
         if (typed) input.value === saved() ? settle() : pick(input.value);
       };
       input.addEventListener("input", () => {
+        edits++;
         typed = true;
       });
       input.addEventListener("blur", commit);

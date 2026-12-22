@@ -9,13 +9,13 @@
   nothing), `tray.rs` (menu as data). Wall state is bound (`bindings` in wall.js), the rest goes through commands.
 - a1 done: code, unit tests, README. Wall toolbar on one line at 954 px (two-row right side under 1080 px).
 - PR #959 (a1); a2 on feat/settings-384-tools, b on feat/palette-616, both stacked on it, worktrees beside this one.
-- Review r1 (/code-review 6, reader 9): fixed. r2 (reader, at 2a128bba): 2 Should-fix, both half-fixed in r1, now one
-  cause: `refuse()` in settings.js is the only writer of a row's note, and the phone wall answers `{on, why}`, on
-  while it failed to start. Deferred, Minor, as on main: a card's Undo hides under Settings during an End countdown.
-  Next: a fresh reader (r3).
-- a1 next: browser suites green, `KLEPSYDRA_STAGE=klepsydra-build-settings384 fleet heavy bash
-  scripts/build-windows.sh --check`, live check at 1920 and phone width, clip + shots, PR, review to clean, merge,
-  `fleet install`, close #493 with a pointer.
+- Review r1 (/code-review 6, reader 9), r2 (2 Should-fix, one cause: `refuse()` in settings.js is now the only writer
+  of a row's note; the phone wall answers `{on, running, why}`): fixed. r3 at a6d4d6ed: clean, 6 Minor, 5 fixed.
+  Deferred, Minor: a card's Undo hides under Settings during an End countdown (as on main); a refused file pick's
+  reason could go if the window's focus event came after the answer (unproven).
+- Ledger: Settings shuts and reopens it, so `resume()` in drawer.js paints the last read and reads once, 5 s after it.
+- Live check 12-22 (build of 2a128bba, own data and WebView2 folders): first run and restart all passed, 1920/954/390.
+- a1 next: verify pass on the fixes after r3, CI green, clip + shots, merge, `fleet install`, close #493 with a pointer.
 - Verify: `node --test src/*.test.js`, `cargo test -p klepsydra-fleet --lib`,
   `fleet heavy uv run --no-project --with playwright python -I scripts/test_wall_browser.py [case...]`.
 

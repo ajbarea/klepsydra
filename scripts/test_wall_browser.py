@@ -5381,6 +5381,10 @@ def refused_saves_say_so(wall):
     page.wait_for_timeout(SETTLE_MS)
     got = page.evaluate(note)
     wall.check(got == [f"Not saved: {density}", "compact"], "a refused density save says why on its row, which shows what the wall wears", got)
+    page.evaluate("dispatchEvent(new Event('focus'))")
+    page.wait_for_timeout(SETTLE_MS)
+    got = page.evaluate(note)
+    wall.check(got[0] == f"Not saved: {density}", "back at the window it still says so: nothing newer was saved", got)
     page.evaluate("window.__fails = null")
     page.click("#row-card_density [data-value=comfortable]")
     page.wait_for_timeout(SETTLE_MS)
@@ -6928,8 +6932,8 @@ SETTINGS_ANSWERS = """
 window.__answers = {
   get_layout: false, set_layout_mode: (a) => a.compact,
   get_ping: false, set_ping: () => false,
-  get_phone_wall: () => window.__phone ?? { on: false, why: null },
-  set_phone_wall: ({ on }) => (window.__phone = { on, why: on ? 'Not running: busy.' : null }),
+  get_phone_wall: () => window.__phone ?? { on: false, running: false, why: null },
+  set_phone_wall: ({ on }) => (window.__phone = { on, running: false, why: on ? 'Not running: busy.' : null }),
   get_autostart: { on: false, held: false, label: 'Start with Windows' },
   set_autostart: () => ({ on: false, held: true, label: 'Start with Windows' }),
   get_voices_mode: { tick: null, says: 'keryx now: on for 1 other session only; saved: Orchestrator only' },
@@ -7046,7 +7050,7 @@ def settings_view(wall):
 
 def settings_rows_show_answers(wall):
     """Each row the app answers sends its command once and shows the answer:
-    a refused Ping and a busy-port Phone wall stay off and say so, autostart
+    a refused Ping stays off, a busy-port Phone wall is on with why, autostart
     comes back held and greys out, Voices shows keryx's live state (no mode
     when none matches) with its line, the queue file shows the path the
     picker returned at once, and a refusal leaves the path and says why.
@@ -7377,7 +7381,7 @@ def settings_preview_motion(wall):
 def settings_phone_wall_busy(wall):
     """A phone wall saved on whose port was taken at the start shows On with
     the reason, lights no phone in the preview, and can be switched off."""
-    page = open_app(wall, init=SETTINGS_ANSWERS + "window.__phone = { on: true, why: 'Not running: busy.' };", path="src/wall.html#settings")
+    page = open_app(wall, init=SETTINGS_ANSWERS + "window.__phone = { on: true, running: false, why: 'Not running: busy.' };", path="src/wall.html#settings")
     page.wait_for_timeout(SETTLE_MS)
     now = "[document.querySelector('#row-phone_wall .tog').getAttribute('aria-checked'), document.getElementById('note-phone_wall').textContent, document.querySelector('.set-stage').dataset.phone]"
     got = page.evaluate(now)
@@ -7537,6 +7541,16 @@ def settings_text_and_reset(wall):
     sent()
     bad = page.get_attribute(sel, "aria-invalid")
     wall.check(state()[:2] == ["~/work", ""] and bad is None, "back at the window, the saved folder shows and the old refusal is gone", [state(), bad])
+    page.evaluate("() => { const set = window.__answers.set_launch_folder; window.__set = set; window.__answers.set_launch_folder = (a) => new Promise((ok) => setTimeout(() => ok(set(a)), 300)); }")
+    page.fill(sel, "~/slow/")
+    page.keyboard.press("Enter")
+    page.fill(sel, "~/slower")
+    page.wait_for_timeout(500)
+    wall.check(state()[0] == "~/slower", "words typed while a save runs stay in the field", state())
+    page.keyboard.press("Escape")
+    wall.check(state()[0] == "~/slow", "Escape then shows what that save kept", state())
+    page.evaluate("window.__answers.set_launch_folder = window.__set")
+    sent()
     page.click("#row-launch_folder .row-reset")
     page.wait_for_timeout(100)
     got = sent()

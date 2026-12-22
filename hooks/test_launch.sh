@@ -724,7 +724,7 @@ check "unknown command: exit 1" "$rc" "1"
 check "unknown command: says so" "$out" "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]] | models | engines | voices | recover | jump|end|interrupt|wrapup SOCKET PANE PID START"
 check "unknown command: no tab" "$(tabs)" "1"
 
-# The tray's Voices change runs the installed fleet voices at once, with
+# A change of Who speaks in Settings runs the installed fleet voices at once, with
 # no mode: the tray has saved it, and fleet voices reads it.
 mkdir -p "$work/fbin"
 printf '#!/usr/bin/env bash\nprintf "[%%s]\\n" "$*" >>"%s/fleet.calls"\n' "$work" >"$work/fbin/fleet"; chmod +x "$work/fbin/fleet"

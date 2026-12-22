@@ -206,7 +206,7 @@ export const ROWS = [
     read: (invoke) => invoke("get_phone_wall"),
     write: (invoke, on) => invoke("set_phone_wall", { on: Boolean(on) }),
     // On but not running (its port was taken) says why, and can still be switched off.
-    view: (w) => ({ value: Boolean(w?.on), note: w?.why ?? "" }),
+    view: (w) => ({ value: Boolean(w?.on), running: Boolean(w?.running), note: w?.why ?? "" }),
     fallback: false,
     stage: "phone",
   },

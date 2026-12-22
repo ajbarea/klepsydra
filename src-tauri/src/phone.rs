@@ -20,6 +20,7 @@ pub struct Phone(Mutex<Option<Server>>, Mutex<Option<String>>);
 #[derive(serde::Serialize, Clone, Debug, Default, PartialEq)]
 pub struct Status {
     on: bool,
+    running: bool,
     why: Option<String>,
 }
 
@@ -27,17 +28,22 @@ impl Status {
     fn of(serving: bool, failed: Option<String>) -> Self {
         Self {
             on: serving || failed.is_some(),
+            running: serving,
             why: if serving { None } else { failed },
         }
     }
 
-    /// The same, after a choice prefs.json did not take.
-    pub fn unsaved(mut self) -> Self {
-        let next = if self.on { "off" } else { "on" };
-        self.why = Some(match self.why {
-            Some(why) => format!("{why} The choice was not saved either."),
-            None => format!("Not saved: it is {next} again after a restart."),
-        });
+    /// The same, after a choice prefs.json did not take: `saved` is what it
+    /// reads now, and so what the next start does.
+    pub fn unsaved(mut self, saved: bool) -> Self {
+        if saved != self.on {
+            let next = if saved { "on" } else { "off" };
+            let note = format!("Not saved: it is {next} again after a restart.");
+            self.why = Some(match self.why {
+                Some(why) => format!("{why} {note}"),
+                None => note,
+            });
+        }
         self
     }
 }
@@ -212,33 +218,40 @@ mod tests {
     fn a_wall_that_failed_stays_on_with_its_reason_so_it_can_be_switched_off() {
         let why = Some("Not running: busy.".to_string());
         let failed = Status::of(false, why.clone());
-        assert_eq!(failed, Status { on: true, why });
+        assert_eq!(
+            failed,
+            Status {
+                on: true,
+                running: false,
+                why
+            }
+        );
         assert_eq!(Status::of(false, None), Status::default());
         // Serving again, an old reason is not shown.
         let serving = Status::of(true, Some("old".into()));
-        assert_eq!(
-            serving,
-            Status {
-                on: true,
-                why: None
-            }
-        );
+        assert_eq!(serving, Status::of(true, None));
+        assert!(serving.on && serving.running && serving.why.is_none());
     }
 
     #[test]
-    fn a_choice_that_was_not_saved_says_so() {
-        let said = |s: Status| s.unsaved().why.unwrap();
+    fn a_choice_that_was_not_saved_says_what_the_next_start_does() {
+        let on = Status::of(true, None).unsaved(false);
         assert_eq!(
-            said(Status::of(true, None)),
-            "Not saved: it is off again after a restart."
+            on.why.as_deref(),
+            Some("Not saved: it is off again after a restart.")
         );
+        assert!(on.running);
+        let off = Status::of(false, None).unsaved(true);
         assert_eq!(
-            said(Status::of(false, None)),
-            "Not saved: it is on again after a restart."
+            off.why.as_deref(),
+            Some("Not saved: it is on again after a restart.")
         );
+        // prefs.json cannot be read, which the next start takes as off: nothing to say.
+        assert_eq!(Status::of(false, None).unsaved(false), Status::default());
+        let busy = Status::of(false, Some("Not running: busy.".into())).unsaved(false);
         assert_eq!(
-            said(Status::of(false, Some("Not running: busy.".into()))),
-            "Not running: busy. The choice was not saved either."
+            busy.why.as_deref(),
+            Some("Not running: busy. Not saved: it is off again after a restart.")
         );
     }
 }
