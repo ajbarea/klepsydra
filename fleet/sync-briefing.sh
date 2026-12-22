@@ -62,7 +62,7 @@ gitleaks_reason() { # RAW_OUT RC
 # INFO on runs between; alert orchestrator.pane once from the 3rd failure (only
 # if the state write succeeded), retrying on subsequent failing runs if send fails.
 sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
-  local reason log_msg since count alerted got orch alert_msg wrote=0
+  local reason log_msg since count alerted got orch="" alert_msg wrote=0 tl
   reason=$(briefing_clean "$1")
   [[ -n $reason ]] || reason="sync failed"
   log_msg=$2
@@ -93,13 +93,23 @@ sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
   fi
 
   if (( wrote && count >= 3 && alerted == 0 )); then
-    orch=$(orchestrator)
-    alert_msg=$(briefing_clean "briefing sync failing: $count runs in a row since $(briefing_fmt_since "$since" "$now"): $reason (see fleet doctor)" 240)
-    if [[ $orch =~ ^%[0-9]+$ ]]; then
-      got=$(bash "$SEND" "$orch" - <<<"$alert_msg" 2>/dev/null) || true
-      got=${got##*$'\n'}
+    # "fleet-watch: " marks it as the fleet's own words (FLEET_PROMPT_RE), never AJ's in a handoff.
+    alert_msg=$(briefing_clean "fleet-watch: briefing sync failing: $count runs in a row since $(briefing_fmt_since "$since" "$now"): $reason (see fleet doctor)" 240)
+    # As fleet schedule sends: under its tick lock, which a move of the orchestrator holds
+    # throughout, and only to a pane he still runs in. Else the next failing run tries again.
+    if ! { exec {tl}>>"$FLEET_STATE/.schedule-tick.lock"; } 2>/dev/null; then
+      got=no-tick-lock
     else
-      got=no-orchestrator-pane
+      if ! flock -w 10 "$tl"; then
+        got=moving
+      elif ! orch_runs; then
+        got=no-orchestrator-pane
+      else
+        orch=$(orchestrator)
+        got=$(bash "$SEND" "$orch" - <<<"$alert_msg" 2>/dev/null {tl}>&- 9>&-) || true
+        got=${got##*$'\n'}
+      fi
+      exec {tl}>&-
     fi
     if [[ $got == sent || $got == queued ]]; then
       alerted=1
@@ -226,15 +236,18 @@ if [[ -n $changed ]]; then
   skip=()
   while IFS= read -r big; do
     [[ -n $big ]] || continue
+    # git leaves an ignored file out by itself, and git add exits 1 when a pathspec names one.
+    git check-ignore -q -- "$big" && continue
     skip+=(":(exclude,literal)$big")
     flog WARN "briefing sync: a file over 50 MB left out" under="$(briefing_top_path "$big")"
   done < <(find "${paths[@]}" -type f -size +50M 2>/dev/null)
   git add -A -- "${paths[@]}" "${skip[@]}"
   git_rc=$?
   if (( git_rc != 0 )); then
-    lock_note=""
-    [[ -e $gd/index.lock ]] && lock_note="; .git/index.lock exists"
-    sync_fail "git add failed (exit $git_rc)$lock_note" "briefing sync: git add failed" dir="$R" rc="$git_rc"
+    # git's own message names files, so it stays in the journal and the reason says where to look.
+    why="cause: journalctl --user -u fleet-sync-briefing"
+    [[ -e $gd/index.lock ]] && why=".git/index.lock exists"
+    sync_fail "git add failed (exit $git_rc); $why" "briefing sync: git add failed" dir="$R" rc="$git_rc"
     exit 1
   fi
   if ! git diff --cached --quiet; then

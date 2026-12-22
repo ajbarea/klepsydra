@@ -7419,7 +7419,9 @@ check "a retired today.md that is still tracked: its deletion commits" \
 
 # #932: briefing sync streak state, orchestrator alert on 3rd failure, doctor check, secret/control-char filtering.
 rm -f -- "$FLEET_STATE/sync-briefing.state" "$FLEET_STATE/orchestrator.pane"
-bp932=$(pane bsync932 '{"above":["idle"],"on_submit":"none"}'); settle
+# The alert goes only to a pane that runs Claude Code, so this fake runs under that name.
+printf '%s' '{"above":["idle"],"on_submit":"none"}' >"$work/bsync932.json"; : >"$work/bsync932.log"
+bp932=$(t new-window -d -P -F '#{pane_id}' -t fleet: "exec -a claude $(command -v python3) -I $fake $work/bsync932.json $work/bsync932.log"); settle
 printf '%s\n' "$bp932" >"$FLEET_STATE/orchestrator.pane"
 cat >"$work/bin/gitleaks-932" <<'STUB'
 #!/usr/bin/env bash
@@ -7547,6 +7549,30 @@ bsync932 1700005900 >/dev/null
 check "#932: restored orchestrator.pane delivers retry on 4th failure" \
   "$(grep -c '^alerted=1$' "$FLEET_STATE/sync-briefing.state") $(submit_count932)" "1 4"
 rm -f -- "$work/gl932.out"; bsync932 1700006200 >/dev/null
+
+# The alert waits for a move of the orchestrator, goes only to a pane he runs in, and reads as the fleet's.
+printf 'q932-lock\n' >"$work/brief/queue.md"
+printf 'RuleID: rule-lock\nFile: queue.md\n' >"$work/gl932.out"
+printf 'since=1700006000\ncount=2\nalerted=0\nreason=earlier\nend=1\n' >"$FLEET_STATE/sync-briefing.state"
+exec 8>>"$FLEET_STATE/.schedule-tick.lock"; flock 8
+bsync932 1700006300 >/dev/null
+exec 8>&-
+check "#932 r5: no alert while a move holds the tick lock" \
+  "$(grep '^alerted=' "$FLEET_STATE/sync-briefing.state") $(submit_count932)" "alerted=0 4"
+notorch932=$(pane notorch932 '{"above":["idle"],"on_submit":"none"}'); settle
+printf '%s\n' "$notorch932" >"$FLEET_STATE/orchestrator.pane"
+bsync932 1700006400 >/dev/null
+check "#932 r5: no alert to a recorded pane that runs no Claude Code" \
+  "$(grep '^alerted=' "$FLEET_STATE/sync-briefing.state") $(grep -c '^SUBMIT ' "$work/notorch932.log")" "alerted=0 0"
+t kill-window -t "$notorch932"
+printf '%s\n' "$bp932" >"$FLEET_STATE/orchestrator.pane"
+bsync932 1700006500 >/dev/null
+check "#932 r5: the alert goes out once the move is over" \
+  "$(grep '^alerted=' "$FLEET_STATE/sync-briefing.state") $(submit_count932)" "alerted=1 5"
+msg_own=$(grep '^SUBMIT ' "$work/bsync932.log" | tail -1)
+check "#932 r5: a handoff reads the alert as the fleet's words, not AJ's" \
+  "$(bash -c '. "$1/lib.sh"; [[ $2 =~ $FLEET_PROMPT_RE ]] && echo fleet || echo aj' _ "$here" "${msg_own#SUBMIT }")" "fleet"
+rm -f -- "$work/gl932.out"; bsync932 1700006600 >/dev/null
 
 # Secret without RuleID/File and control characters in RuleID/File.
 printf 'q932-e\n' >"$work/brief/queue.md"
@@ -7822,19 +7848,46 @@ check "#932 r3: a file over 50 MB is left out and logged by folder only" \
   "$rc_big $(log_since "$l0" | jq -r 'select(.message | contains("over 50 MB")) | .under') $(log_since "$l0" | grep -c FAKE_SECRET_932_NAME)" \
   "0 review/ 0"
 
+# A big file git ignores is no reason to stop: the other edits still go out.
+printf 'review/run932/\n' >>"$work/brief/.git/info/exclude"
+mkdir -p "$work/brief/review/run932"
+truncate -s 51M "$work/brief/review/run932/big.bin"
+printf 'q932-ignored\n' >"$work/brief/queue.md"
+rc_ign=$(bsync932 1700010007)
+check "#932 r4: an ignored file over 50 MB does not stop the sync" \
+  "$rc_ign $(git -C "$work/brief-remote.git" show HEAD:queue.md) $([[ -e $FLEET_STATE/sync-briefing.state ]] && echo state || echo clear)" \
+  "0 q932-ignored clear"
+rm -rf -- "${work:?}/brief/review/run932"
+
+# With no lock to blame, the reason says where git's own message is.
+mkdir -p "$work/addfail"
+cat >"$work/addfail/git" <<EOF
+#!/usr/bin/env bash
+if [[ \$1 == add ]]; then exit 128; fi
+exec "$real_git932" "\$@"
+EOF
+chmod +x "$work/addfail/git"
+printf 'q932-why\n' >"$work/brief/queue.md"
+PATH="$work/addfail:$PATH" bsync932 1700010007 >/dev/null
+rm -rf -- "${work:?}/addfail"
+check "#932 r4: a git add that fails with no lock points at the journal" \
+  "$(grep '^reason=' "$FLEET_STATE/sync-briefing.state")" \
+  "reason=git add failed (exit 128); cause: journalctl --user -u fleet-sync-briefing"
+bsync932 1700010007 >/dev/null
+
 # The push after the rebase is bounded too: the remote moved, so the first push is refused before the hook runs.
 git -C "$work/brief-phone" pull -q 2>/dev/null
 printf 'phone-r3\n' >"$work/brief-phone/README.md"
 git -C "$work/brief-phone" -c user.name=t -c user.email=t@t commit -qam phoner3 && git -C "$work/brief-phone" push -q origin HEAD 2>/dev/null
 printf 'q932-r3\n' >"$work/brief/queue.md"
-printf '#!/usr/bin/env bash\nsleep 5\n' >"$work/brief-remote.git/hooks/pre-receive"
+printf '#!/usr/bin/env bash\nsleep 12\n' >"$work/brief-remote.git/hooks/pre-receive"
 chmod +x "$work/brief-remote.git/hooks/pre-receive"
 l0=$(wc -l <"$FLEET_LOG")
-rc_p2=$(FLEET_PUSH_TIMEOUT=1 bsync932 1700010008)
+rc_p2=$(FLEET_PUSH_TIMEOUT=5 bsync932 1700010008)
 rm -f -- "$work/brief-remote.git/hooks/pre-receive"
 check "#932 r3: a push that hangs after the rebase times out and counts" \
   "$rc_p2 $(grep '^reason=' "$FLEET_STATE/sync-briefing.state") $(log_since "$l0" | grep -c 'timed out after rebase')" \
-  "1 reason=push timed out after 1s 1"
+  "1 reason=push timed out after 5s 1"
 bsync932 1700010009 >/dev/null
 
 # A state file cut off before its last line is no streak.
