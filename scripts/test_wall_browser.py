@@ -7369,7 +7369,10 @@ def settings_preview_motion(wall):
     video; allowed again, they load and play."""
     page = open_settings(wall, motion="reduce")
     vids = "[...document.querySelectorAll('.set-stage video.loop')].map((v) => [Boolean(v.poster), Boolean(v.querySelector('source')), v.paused])"
-    asked = lambda: [u for u in page.seen["asked"] if u.endswith(".webm")]
+
+    def asked():
+        return [u for u in page.seen["asked"] if u.endswith(".webm")]
+
     page.wait_for_timeout(1000)
     got = page.evaluate(vids)
     wall.check(got == [[True, False, True]] * 2 and asked() == [], "reduced motion: the preview shows two posters and fetches no video", [got, asked()])
