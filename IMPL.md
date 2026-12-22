@@ -19,8 +19,12 @@
   78 vs 94 ms per tool call, 333 vs 239 ms per async session start (r3). keryx half: ajbarea/keryx#140 (safe first: with no `face` it chooses as before).
 - r4 verify: 1 Should-fix (theme test on every event, now only with no face) + fleet t() drops agent names.
   keryx#140 merged 12-21 (d7726d5c, 4 rounds). make pre-push passed (fixed #937: watcher test matched live fleet).
-- Next: PR (refactor, engine:opus), merge on green, `fleet install`, fill `face` in today's records BEFORE
-  starting the new app (scratchpad fill_faces.py), build-windows + install, delete picks.json, live check 960/1920.
+- Next: `env -u TMUX_PANE -u TMUX make pre-push` (tree 0d947466 passed; only IMPL.md changed since), push,
+  `gh pr create` (labels refactor + engine:opus, assignee ajbarea, body ~/.local/state/faces-884/pr.md), merge on
+  green, `fleet install`, `python3 -I ~/.local/state/faces-884/fill_faces.py DATADIR LOCKFILE --write` BEFORE
+  starting the new app (dry run first), build-windows + install, look at then delete picks.json, live check 960/1920.
+  Filed 12-21: #936 (receiver test race), #937 (fixed here), keryx#141. Clean up: faces-base worktree,
+  /mnt/c/Users/ajbar/AppData/Local/Temp/faces-lat.
 
 ## Landed 12-21: #919 the fleet guard refuses loops that poll a PR
 - fleet_guard.py `check_pr_polls` (kind `poll`), called at the end of the top `analyze`. `Code` reads
