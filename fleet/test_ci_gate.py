@@ -311,7 +311,7 @@ class Gate(unittest.TestCase):
             class = "tests"
             ci = ["ci.yml/test/Stop"]
             paths = ["**"]
-            run = 'until ls .git/ci-gate/checks/* >/dev/null 2>&1; do sleep 0.05; done; if [ ! -e "$HOME/stopped" ]; then touch "$HOME/stopped"; kill -KILL $PPID; fi'
+            run = 'for i in $(seq 400); do ls .git/ci-gate/checks/* >/dev/null 2>&1 && break; sleep 0.05; done; if [ ! -e "$HOME/stopped" ]; then touch "$HOME/stopped"; kill -KILL $PPID; fi'
             """)
         self.write("ci-gate.toml", m)
         self.write(".github/workflows/ci.yml", WORKFLOW + "      - name: Stop\n        run: true\n")

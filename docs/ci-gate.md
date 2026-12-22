@@ -23,7 +23,8 @@ command to rerun it. A check passed on the same files is not run again (most rea
 tree, so most edits rerun them; a new version of a tool the check names in `requires`, or of
 bash, git or python3, reruns it), and a run stopped by
 a time limit resumes where it stopped (fleet shards included). To test what you changed before CI
-does, run its own suite (`make test-fleet FLEET_SHARD=close`), not the full tier. `python3 -I fleet/ci_gate.py run --no-cache` reruns everything. There is no bypass for agents: the engine hook refuses
+does, run its own suite (`make test-fleet FLEET_SHARD=close`), not the full tier. `python3 -I fleet/ci_gate.py run --no-cache` reruns the whole fast tier, and
+`run --full --no-cache` every check. There is no bypass for agents: the engine hook refuses
 `--no-verify` and `core.hooksPath` overrides for agy and Copilot today, and phylax's
 `block_hook_bypass` (#739 PR2, techne) does the same for Claude sessions.
 
@@ -64,8 +65,8 @@ not the clock: a 60 ms limit by the clock failed a good tree at a load of 16 on 
   without it protection does "not apply to people with admin permissions".
 - **A stamp is no evidence for CI.** It lets a push leave, and nothing in CI reads it. A cached pass
   answers only for the command it ran, so a fast pass never stands in for CI's command. The fast
-  tier decides a push and CI a merge: a fast pass on a tree `FULL=1` found red replaces that record,
-  with a warning. Holding the tree instead was tried and dropped: a suite killed or timed out under
+  tier decides a push and CI a merge: the next run on a tree `FULL=1` found red replaces that record,
+  with a warning if it passes. Holding the tree instead was tried and dropped: a suite killed or timed out under
   make looks like a red one, so good trees could not be pushed, while forgetting a red costs one CI run.
 
 - **Stamp on the tree, not the commit.** The key is the tree `git add -A` would commit, taken

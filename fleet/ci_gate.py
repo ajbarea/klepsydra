@@ -24,7 +24,7 @@ paths the change reaches since the merge base with origin/main.
 Two tiers (#906): a check with `fast = false` is left to CI, whose required check it is part
 of, and one with `fast = "command"` runs that cheaper command here. A stamp says the tier it
 came from and what it left to CI; CI reads neither a stamp nor a cached pass. The fast tier
-decides a push and CI a merge, so a fast pass replaces a red full run's record, and says so.
+decides a push and CI a merge, so a fast pass right after a red full run replaces its record, with a warning.
 
 The hook accepts a branch push only when the pushed commit's tree carries a passing stamp,
 and, when GitHub says a run on the branch's remote head that the push would cancel (its

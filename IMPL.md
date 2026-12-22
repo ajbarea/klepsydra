@@ -14,7 +14,8 @@
 - Review r3 (986e5f9f): CI's full shell lint red on a new test (fixed); the hold on red full runs, buggy in
   three rounds, is gone: the fast tier decides a push, CI a merge, and a fast pass after a red FULL=1 warns.
 - Verify: `python3 -I fleet/test_ci_gate.py` (and `--mutate`), `make pre-push`.
-- Next: one real `make pre-push FULL=1`, review r3 until clean, merge on green, `fleet brief --refresh`, numbers on techne#620, fleet done.
+- Review r4 (dbcb7b05, CI green): clean, 4 Minor (fixed after it). A real FULL=1 run: passed, 38 checks, 2 h 10 min.
+- Next: merge on green, `fleet brief --refresh`, numbers on techne#620, fleet done.
 
 ## Branch refactor/faces-allocator-884 (#884, #882; refs #779, #675): one face allocator, one `face` field
 - Design: docs/faces.md. The fleet hook's `allocate_face` gives each session one face at its start, in
