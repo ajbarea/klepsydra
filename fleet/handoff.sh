@@ -313,8 +313,8 @@ resume_records() { # ME SID CARD
     fi
     printf '%s\n' "$me" >"$FLEET_STATE/orchestrator.pane"
     printf '%s\n' "$sid" >"$FLEET_STATE/orchestrator.session"
-    case $(jq -r '.orchestrator_face // .voice // empty' "$card" 2>/dev/null) in
-      bf_emma | bf_alice) face=athena ;; am_michael) face=heph ;; *) face="" ;;
+    case $(jq -r '.face // empty' "$card" 2>/dev/null) in
+      bf_emma) face=athena ;; am_michael) face=heph ;; *) face="" ;;
     esac
     [[ -n $face ]] && printf '%s\n' "$face" >"$FLEET_STATE/orchestrator.face"
     # The account his process runs on (CLAUDE_CONFIG_DIR), as a move and recover write it.

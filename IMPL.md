@@ -1,6 +1,32 @@
 # IMPL: klepsydra main
 
-## Branch guard-919 (#919): the fleet guard refuses loops that poll a PR
+## Branch refactor/faces-allocator-884 (#884, #882; refs #779, #675): one face allocator, one `face` field
+- Design: docs/faces.md. The fleet hook's `allocate_face` gives each session one face at its start, in
+  its record; crate, pages, Ledger, strip, phone, doctor, handoff and keryx only read it. Gone: own-voice
+  precedence, `ceded`, `picks.json`, `castPicks`, `characterOf`, the Ledger's voices / home_voices / picks / labels.
+- Clear writes `<id>.cleared` and keeps the record (clear.rs, scan.rs); the hook takes the mark away.
+- The orchestrator is the session launch.sh started in his own process: its command line has `--session-id
+  $KLEPSYDRA_SESSION` (`started_with`, via `argv_session`, shared with lib.sh's pane_claude). A helper with
+  his name has not, and is not in his pane. By hand: `follows` + on record. delegate's windows and a tmux server
+  the launcher starts drop the agent names.
+- Verify: `python3 -I scripts/test_faces.py` (and `--mutate`: all killed), `bash hooks/test_fleet.sh`,
+  `make test-fleet FLEET_PICK=launch|doctor|brief|resume`, `make test-launch test-delegate test-cap`, `cargo test -p klepsydra-fleet --lib`, `node --test src/*.test.js`,
+  the three browser suites (wall and phone also fail on main: #935).
+- Review: r1 (/code-review + reader: 5 Should-fix, fixed in 2794f8a8), r2 (3 Should-fix:
+  role read from records and event order, now from the process; mutants run on failing seeds, now checked first), r3 (/code-review 5: helper with no process found,
+  Clear mark lost at SessionEnd, no-theme rescans, legacy faceless orchestrators; reader 1 Should-fix: an id
+  anywhere in argv passed, now the exact pair; launcher leak). Latency against main measured:
+  78 vs 94 ms per tool call, 333 vs 239 ms per async session start (r3). keryx half: ajbarea/keryx#140 (safe first: with no `face` it chooses as before).
+- r4 verify: 1 Should-fix (theme test on every event, now only with no face) + fleet t() drops agent names.
+  keryx#140 merged 12-21 (d7726d5c, 4 rounds). make pre-push passed (fixed #937: watcher test matched live fleet).
+- Next: `env -u TMUX_PANE -u TMUX make pre-push` (tree 0d947466 passed; only IMPL.md changed since), push,
+  `gh pr create` (labels refactor + engine:opus, assignee ajbarea, body ~/.local/state/faces-884/pr.md), merge on
+  green, `fleet install`, `python3 -I ~/.local/state/faces-884/fill_faces.py DATADIR LOCKFILE --write` BEFORE
+  starting the new app (dry run first), build-windows + install, look at then delete picks.json, live check 960/1920.
+  Filed 12-21: #936 (receiver test race), #937 (fixed here), keryx#141. Clean up: faces-base worktree,
+  /mnt/c/Users/ajbar/AppData/Local/Temp/faces-lat.
+
+## Landed 12-21: #919 the fleet guard refuses loops that poll a PR
 - fleet_guard.py `check_pr_polls` (kind `poll`), called at the end of the top `analyze`. `Code` reads
   every command, those of functions, shells, substitutions, ssh, tmux and watch too, with one table of
   functions; `Code.place` puts each in its loops; `Loop.settle` finds the variables that differ per
@@ -17,10 +43,10 @@
 - Review: r1 (/code-review 11 findings, reader 5 Should-fix) and r2 (1 Blocking: a lexer change let older rules
   miss commands, taken out; 1 doc claim) and r3 (1 doc claim, no code bug) all fixed. main's own case hole: #929. Deferred, Minor: `while [[ .. ]] do`
   with no `;` (the shared reader takes the body as [['s words, for every rule).
-- Verify pass on r3's fixes: mergeable (its doc wording applied). First pre-push hit the suite's 3600 s
-  cap in the mutant run: a mutant's run now ends at its first failing case (`FirstFailure`): all 1,062
-  killed in 18 min. Next: a look at that change, make pre-push (alone), PR, merge, AJ's root install
-  (docs/fleet-guard.md), live check, fleet done guard-919.
+- Landed 12-21: PR #930 squash-merged as d733500a, every CI job green, `fleet install` run. The merged
+  entry refuses the loop (Bash and Monitor) and passes one read and `gh event listen`.
+- Next: the root install (docs/fleet-guard.md), then one live check of a refused loop and
+  an allowed read. Follow-up: #929.
 
 ## Landed 12-20: #784 every API job on the Headless runs row (PR #924, 04eb85f4)
 - API config folders run no hooks, so headless jobs never reached the day log. headless.sh now

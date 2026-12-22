@@ -133,7 +133,7 @@ def arrival(browser, port, width, height, n):
     snapshot = suite.shifted(app_order(fixture), int(time.time()) - at)
     every = snapshot["sessions"][:n]
     snapshot["speaking"] = None
-    before = {**snapshot, "sessions": [s for s in every if s["voice"] != "am_michael"]}
+    before = {**snapshot, "sessions": [s for s in every if s["face"] != "am_michael"]}
     page = browser.new_page(viewport={"width": width, "height": height}, color_scheme=SCHEME)
     page.add_init_script(suite.TAURI_STUB % json.dumps(before))
     page.goto(f"http://127.0.0.1:{port}/src/wall.html")

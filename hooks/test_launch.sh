@@ -337,6 +337,12 @@ WT_LOG="$work/wt5.log" KLEPSYDRA_TMUX_SOCKET="$sock4" KERYX_VOICE=bf_emma bash "
 check "#395 review: a launch with a voice that starts the server keeps it out of the server's environment" \
   "$(tmux -L "$sock4" show-environment -g 2>/dev/null | grep -c '^KERYX_VOICE=') $(tmux -L "$sock4" list-panes -a -F '#{pane_start_command}' 2>/dev/null | grep -c 'KERYX_VOICE=bf_emma')" "0 1"
 tmux -L "$sock4" kill-server 2>/dev/null
+# Nor the names of the agent whose shell it ran from (#884): every later pane would be its helper.
+WT_LOG="$work/wt5.log" KLEPSYDRA_TMUX_SOCKET="$sock4" KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION=11111111-2222-4333-8444-555555555555 KLEPSYDRA_SUCCEEDS=x \
+  bash "$launch" new "$work/repos" >/dev/null 2>&1
+check "#884: a launch from an agent's shell that starts the server keeps its names out of the server's environment" \
+  "$(tmux -L "$sock4" show-environment -g 2>/dev/null | grep -cE '^KLEPSYDRA_(AGENT|SESSION|SUCCEEDS)=')" "0"
+tmux -L "$sock4" kill-server 2>/dev/null
 t kill-window -t "=fleet:$(t list-windows -t =fleet -F '#{window_index}' | tail -1)"
 detach_all
 check "closed tab: sessions survive" "$(windows)" "2"

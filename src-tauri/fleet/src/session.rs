@@ -218,12 +218,11 @@ pub struct SessionFile {
     pub launch_dir: Option<String>,
     #[serde(default)]
     pub started_at: Option<i64>,
-    #[serde(default)]
-    pub voice: Option<String>,
-    /// "hold" when keryx held the voice for the session's terminal, "home"
-    /// when it is the voice keryx remembers for the repo (keryx was muted).
-    #[serde(default)]
-    pub voice_from: Option<String>,
+    /// Its face for life, a key of the theme's characters: the hook gives it at
+    /// the session's start (docs/faces.md); none in a record from before faces
+    /// were kept there.
+    #[serde(default, deserialize_with = "lenient_face")]
+    pub face: Option<String>,
     pub state: State,
     #[serde(default)]
     pub reason: Option<String>,
@@ -280,20 +279,9 @@ pub struct SessionFile {
     /// The account it runs on; none from a hook that never read it.
     #[serde(default, deserialize_with = "lenient_account")]
     pub account: Option<Account>,
-    /// The fleet agent launch.sh started it as (its registry name), the same
-    /// across the agent's relaunches; none outside the fleet.
-    #[serde(default)]
-    pub fleet_name: Option<String>,
-    /// It runs in the orchestrator's pane on the fleet's tmux server: Heph,
-    /// the only session that wears Heph's face.
+    /// It is the fleet's orchestrator, as the hook last saw it.
     #[serde(default)]
     pub orchestrator: bool,
-    /// The orchestrator's face for this session, as a cast voice key: the hook
-    /// sets it at the session's first event to the face no other orchestrator
-    /// wears.
-    /// crate::picks keeps it only when it is one of `picks::ORCHESTRATORS`.
-    #[serde(default, deserialize_with = "lenient_face")]
-    pub orchestrator_face: Option<String>,
     /// The engine running this session (e.g. "agy", "copilot", "claude"); none from older hooks.
     #[serde(default)]
     pub engine: Option<String>,
@@ -314,7 +302,7 @@ fn browser_open<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error
     )
 }
 
-/// `orchestrator_face` when it is a short plain voice key; anything else is
+/// `face` when it is a short plain key; anything else is
 /// none rather than costing the file.
 fn lenient_face<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Ok(match serde_json::Value::deserialize(d)? {
@@ -549,7 +537,7 @@ mod tests {
     fn a_file_the_hook_writes_parses() {
         let text = r#"{"v":1,"session_id":"cb9fa591-1514-44d1-a31c-eba4a7cb41ed","name":null,
           "started_at":1800000090,"launch_dir":"/home/aj/ajsoftworks","claude":{"pid":2231,"start":8717628},
-          "voice":"am_michael","voice_from":"home","state":"needs_you","reason":"approve Bash",
+          "face":"am_michael","state":"needs_you","reason":"approve Bash",
           "needs":{"by":"","tool":"Bash"},"state_at":1800000106,
           "where":{"repo":"klepsydra","worktree":"fleet","branch":"feat/fleet-visualizer","by":"edit","at":1800000105},
           "touched":[{"repo":"ideas","at":1800000095}],"prompt":{"text":"viz them","at":1800000100},
@@ -557,7 +545,7 @@ mod tests {
         let f = parse(text, ID).unwrap();
         assert_eq!(f.state, State::NeedsYou);
         assert_eq!(f.started_at, Some(1_800_000_090));
-        assert_eq!(f.voice_from.as_deref(), Some("home"));
+        assert_eq!(f.face.as_deref(), Some("am_michael"));
         assert_eq!(f.reason.as_deref(), Some("approve Bash"));
         assert_eq!(f.place.unwrap().worktree.as_deref(), Some("fleet"));
         assert_eq!(
@@ -822,15 +810,14 @@ mod tests {
         assert!(!is_session_id("../../../../../../../../../../../etc"));
     }
     #[test]
-    fn an_orchestrator_face_is_read_only_when_it_is_a_plain_voice_key() {
+    fn a_face_is_read_only_when_it_is_a_plain_key() {
         let base = |face: &str| {
             format!(
-                r#"{{"v":1,"session_id":"{id}","state":"working","state_at":1,"written_at":1,"orchestrator":true,"orchestrator_face":{face}}}"#,
+                r#"{{"v":1,"session_id":"{id}","state":"working","state_at":1,"written_at":1,"face":{face}}}"#,
                 id = crate::scan::tests::A
             )
         };
-        let face =
-            |f: &str| serde_json::from_str::<SessionFile>(&base(f)).map(|s| s.orchestrator_face);
+        let face = |f: &str| serde_json::from_str::<SessionFile>(&base(f)).map(|s| s.face);
         assert_eq!(face(r#""bf_alice""#).unwrap().as_deref(), Some("bf_alice"));
         for bad in [
             r#""../x""#,
