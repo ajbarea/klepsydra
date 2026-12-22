@@ -14,6 +14,8 @@ const GPU_KEY: &str = "gpu_rendering";
 /// Read by WebView2, which adds it to the arguments the app gives it.
 const ARGS_ENV: &str = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
 const NO_GPU: &str = "--disable-gpu";
+/// WebView2's own setting for the folder it keeps its data in.
+const FOLDER_ENV: &str = "WEBVIEW2_USER_DATA_FOLDER";
 /// Set beside [`ARGS_ENV`] when the flag there is the app's, so a restart,
 /// which inherits both, takes out its own flag and never one of the user's.
 const OURS_ENV: &str = "KLEPSYDRA_GPU_OFF";
@@ -215,15 +217,28 @@ struct Also {
     pages: bool,
 }
 
-/// What is this app's to reset: a copy with a data folder of its own (`own`)
-/// leaves the installed app's older mark, and the browser storage too unless it
-/// has a browser folder of its own.
-fn also(own: Option<&Path>, config: Option<&Path>, old: Option<PathBuf>, browser: bool) -> Also {
+/// What is this app's to reset. A `second` copy leaves the installed app's older
+/// mark, and the pages' storage too where the two share it (`shared`).
+fn also(
+    own: Option<&Path>,
+    config: Option<&Path>,
+    old: Option<PathBuf>,
+    second: bool,
+    shared: bool,
+) -> Also {
     Also {
         places: config.map(|d| d.join(places_file(own))),
-        old: old.filter(|_| own.is_none()),
-        pages: own.is_none() || browser,
+        old: old.filter(|_| !second),
+        pages: !(second && shared),
     }
+}
+
+/// The browser folder for an app whose data folder is its `own`, unless one is
+/// `named` already. Two apps on one browser folder must give it the same
+/// arguments, or the later one opens no window: GPU rendering would tie them.
+fn browser_folder(own: Option<&Path>, named: Option<&str>) -> Option<PathBuf> {
+    own.filter(|_| named.unwrap_or_default().is_empty())
+        .map(|d| d.join("EBWebView"))
 }
 
 /// The first of `file`, `file-2`, `file-3`... in `dir` that is free: a second
@@ -251,8 +266,8 @@ pub fn pages_reset(app: &AppHandle) {
 
 /// Finish a reset asked for in `dir`: the app's keys leave prefs.json, which
 /// is kept beside it first, and start at login is decided afresh, as on a
-/// first run, and `also` goes. Nothing else in the folder is touched. False
-/// when none was asked for.
+/// first run, and `also` goes. Nothing else in the folder is touched. A file
+/// that will not go does not keep the others. False when none was asked for.
 fn reset(dir: &Path, also: &Also) -> Result<bool, String> {
     let mark = dir.join(RESET_MARK);
     if !mark.exists() {
@@ -269,6 +284,7 @@ fn reset(dir: &Path, also: &Also) -> Result<bool, String> {
         kept.retain(|k, _| !APP_KEYS.contains(&k.as_str()));
         crate::save_prefs_at(&prefs, kept).map_err(|e| say(crate::PREFS_FILE, e))?;
     }
+    let mut left = Vec::new();
     for file in [
         Some(dir.join(AUTOSTART_MARK)),
         also.old.as_ref().map(|d| d.join(AUTOSTART_MARK)),
@@ -279,15 +295,21 @@ fn reset(dir: &Path, also: &Also) -> Result<bool, String> {
     {
         match std::fs::remove_file(&file) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(say(&file.display().to_string(), e))
+                left.push(say(&file.display().to_string(), e));
             }
             _ => {}
         }
     }
     if also.pages {
-        std::fs::write(dir.join(PAGES_MARK), "").map_err(|e| say(PAGES_MARK, e))?;
+        if let Err(e) = std::fs::write(dir.join(PAGES_MARK), "") {
+            left.push(say(PAGES_MARK, e));
+        }
     }
-    Ok(true)
+    if left.is_empty() {
+        Ok(true)
+    } else {
+        Err(left.join("; "))
+    }
 }
 
 /// What this start did, before the log could say so.
@@ -301,10 +323,9 @@ pub struct Start {
 }
 
 /// keryx follows a mode only when told, so after a reset it still has the old
-/// one. It serves the whole machine: a copy with a data folder of its own
-/// leaves it alone.
+/// one. It serves the whole machine: a second copy leaves it alone.
 fn follow_voices() {
-    if crate::own_dir().is_none() {
+    if !crate::second_copy() {
         crate::launch::apply_voices();
     }
 }
@@ -344,13 +365,20 @@ pub fn plugin() -> TauriPlugin<Wry> {
                 ended(pid, BROWSER_WAIT_MS)
             });
             std::env::remove_var(BROWSER_ENV);
+            if cfg!(windows) {
+                let own = crate::own_dir();
+                if let Some(d) = browser_folder(own.as_deref(), var(FOLDER_ENV).as_deref()) {
+                    std::env::set_var(FOLDER_ENV, d);
+                }
+            }
             // Before the switch is read, so a reset turns GPU rendering on again.
             let reset = crate::klepsydra_dir(app).map_or(Ok(false), |dir| {
                 let also = also(
                     crate::own_dir().as_deref(),
                     app.path().app_config_dir().ok().as_deref(),
                     crate::legacy_dir(app),
-                    std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_some(),
+                    crate::second_copy(),
+                    !cfg!(windows), // there the browser folder is each one's own, as above
                 );
                 reset(&dir, &also)
             });
@@ -491,17 +519,60 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_with_its_own_data_folder_resets_nothing_of_the_installed_app() {
-        let (config, old) = (Path::new("/config"), Path::new("/older"));
-        let app = also(None, Some(config), Some(old.into()), false);
-        assert_eq!(app.places.unwrap().parent(), Some(config));
-        assert!(app.old.as_deref() == Some(old) && app.pages);
+    fn a_second_copy_resets_nothing_of_the_installed_app() {
+        let (config, older) = (Path::new("/config"), Path::new("/older"));
         let own = std::env::temp_dir();
-        for browser in [true, false] {
-            let copy = also(Some(&own), Some(config), Some(old.into()), browser);
-            assert_eq!(copy.places.unwrap().parent(), Some(own.as_path()));
-            assert_eq!((copy.old, copy.pages), (None, browser));
+        for (own, second, shared, places, old, pages) in [
+            (None, false, true, config, Some(older), true),
+            // The installed app may have a data folder of its own too.
+            (
+                Some(own.as_path()),
+                false,
+                true,
+                own.as_path(),
+                Some(older),
+                true,
+            ),
+            (Some(own.as_path()), true, false, own.as_path(), None, true),
+            (Some(own.as_path()), true, true, own.as_path(), None, false),
+        ] {
+            let got = also(own, Some(config), Some(older.into()), second, shared);
+            assert_eq!(got.places.unwrap().parent(), Some(places));
+            assert_eq!((got.old.as_deref(), got.pages), (old, pages));
         }
+    }
+
+    #[test]
+    fn an_app_with_its_own_data_folder_has_its_own_browser_folder() {
+        let own = Path::new("/own");
+        assert_eq!(browser_folder(None, None), None);
+        for unnamed in [None, Some("")] {
+            assert_eq!(
+                browser_folder(Some(own), unnamed),
+                Some(own.join("EBWebView"))
+            );
+        }
+        assert_eq!(browser_folder(Some(own), Some("/named")), None);
+    }
+
+    #[test]
+    fn a_file_that_will_not_go_keeps_nothing_else_from_the_reset() {
+        let d = Dir::new("stuck");
+        d.put("prefs.json", r#"{"theme":"plain"}"#);
+        d.put(
+            &format!("{AUTOSTART_MARK}/held"),
+            "a folder is not removed as a file",
+        );
+        let places = d.put("places.json", "{}");
+        ask(&d.0).unwrap();
+        let all = Also {
+            pages: true,
+            ..with(&places)
+        };
+        let err = reset(&d.0, &all).unwrap_err();
+        assert!(err.contains(AUTOSTART_MARK), "{err}");
+        assert_eq!(d.text("prefs.json").as_deref(), Some("{}"));
+        assert!(!places.exists() && d.0.join(PAGES_MARK).exists());
     }
 
     #[test]

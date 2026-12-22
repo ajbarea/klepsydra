@@ -957,6 +957,12 @@ fn autostart_held() -> bool {
     std::env::var_os("KLEPSYDRA_NO_AUTOSTART").is_some_and(|v| !v.is_empty())
 }
 
+/// Whether this runs beside the installed app, as a test copy: both of the
+/// settings the README gives one. `KLEPSYDRA_DIR` alone may be the installed app's.
+fn second_copy() -> bool {
+    own_dir().is_some() && autostart_held()
+}
+
 fn main() {
     let builder = tauri::Builder::default()
         // First: a reset removes the window places before their plugin reads

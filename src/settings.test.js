@@ -391,7 +391,8 @@ test("a start finishes a reset, and waits for the old browser, before any window
   assert.match(early, /Ok\(\(\)\) => std::env::set_var\(BROWSER_ENV, pid\.to_string\(\)\)/);
   assert.match(early, /old_browser_ended\(var\(BROWSER_ENV\)\.as_deref\(\), \|pid\| \{\s+ended\(pid, BROWSER_WAIT_MS\)\s+\}\)/);
   assert.match(early, /start_args\(ended, saved, var\(ARGS_ENV\)\.as_deref\(\), ours\)/);
-  assert.match(early, /also\(\s+crate::own_dir\(\)\.as_deref\(\),/);
+  assert.match(early, /also\(\s+crate::own_dir\(\)\.as_deref\(\),[^;]*crate::second_copy\(\),\s+!cfg!\(windows\),/);
+  assert.match(main, /fn second_copy\(\) -> bool \{\s+own_dir\(\)\.is_some\(\) && autostart_held\(\)/);
   assert.match(early, /match ask\(&dir\) \{/, "the reset leaves the mark the start looks for");
 });
 
