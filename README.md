@@ -379,6 +379,9 @@ value but empty (`1`, say; `0` holds it too). The login entry
 is one per app name, so without the second setting the copy re-registers it
 with its own path, and the next login starts the copy. With it set, the copy
 leaves the entry alone and its start-at-login row in Settings is greyed out.
+Its window places and, on Windows, its browser folder are in its
+`KLEPSYDRA_DIR` too, so it can switch GPU rendering or reset its settings
+without touching the installed one.
 
 **2. Build the overlay.** Windows and Linux differ here; see the Linux
 section below. On Windows it requires Rust (MSVC toolchain), Node, and the
@@ -499,8 +502,14 @@ now, and **Reset the meter's position** returns it there, keeping the corner
 nearest the screen edges: a gauge homed on the taskbar returns to the taskbar at
 any size. Its monitor is found by position, then by name, then by nearness, and a
 changed resolution moves home to the same relative spot. With no home saved, it
-goes over the primary monitor's taskbar, 220px in from the right. **Open logs
-folder** shows the [logs](#logs).
+goes over the primary monitor's taskbar, 220px in from the right. **Reload** loads
+both windows' pages again and keeps every setting. On Windows, **Turn GPU
+rendering off and restart** helps when a window turns black or garbled; the item
+then reads **on**. **Open logs folder** shows the [logs](#logs). **Reset app
+settings and restart** asks first, then puts the app's own choices and window
+places back to their defaults, side panels too, and keeps the old settings in
+`prefs.json.before-reset` (`-2` and on for the next ones). It never touches sessions,
+records, the queue or the two files chosen under [Which files](#settings).
 
 ### Settings
 

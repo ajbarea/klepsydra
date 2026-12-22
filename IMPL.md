@@ -25,16 +25,17 @@
 - a1: `settings/registry.js` (rows as data, `fallback` = the app's default), `fleet/settings.js` (the page, built on
   first open), `fleet/stage.js` (the live preview), `meter.js` + `src-tauri/src/meter.rs` (hidden meter reads
   nothing), `tray.rs` (menu as data). Wall state is bound (`bindings` in wall.js), the rest goes through commands.
-- a1 done: code, unit tests, README. Wall toolbar on one line at 954 px (two-row right side under 1080 px).
-- PR #959 (a1); a2 on feat/settings-384-tools, b on feat/palette-616, both stacked on it, worktrees beside this one.
-- Review r1 (/code-review 6, reader 9), r2 (2 Should-fix, one cause: `refuse()` in settings.js is now the only writer
-  of a row's note; the phone wall answers `{on, running, why}`): fixed. r3 at a6d4d6ed: clean, 6 Minor, 5 fixed.
-  Deferred, Minor: a card's Undo hides under Settings during an End countdown (as on main); a refused file pick's
-  reason could go if the window's focus event came after the answer (unproven).
-- Ledger: Settings shuts and reopens it, so `resume()` in drawer.js paints the last read and reads once, 5 s after it.
-- Live check 12-22 (build of 2a128bba, own data and WebView2 folders): first run and restart all passed, 1920/954/390.
-- r4 (verify pass at 14ea23c1): mergeable, 5 Minor, all fixed; `src/fleet-drawer.test.js` runs the Ledger's return in CI.
-- a1 landed 12-22 (PR #959, 9198ef36), #493 closed. Next: one app build and live check with #951.
+- a1 merged 12-22 as PR #959 (9198ef36); #493 closed. Installed with the one build after #961 (Athena, 12-22).
+- a2 on feat/settings-384-tools: `src-tauri/fleet/src/start.rs` (all a start decides before any window: finish a
+  reset, wait for the old browser, GPU arguments, browser folder; tested whole under WSL), `src-tauri/src/early.rs`
+  (hands it the facts, does what it settles, restarts), `tray.rs` (`Action`, the reset only through `answered(yes)`).
+- a2 review: r1 (3 Should-fix), r2 (2), /code-review medium (3), r3 (a test that started a process; wiring untested for
+  the third round, hence start.rs), r4 (a Windows-only import, red on CI's Ubuntu leg; backup and save guards untested):
+  fixed; 48 mutants killed; r5 clean (2 Minor, fixed). Next: the live check after 11:30 on 12-22 (`tray.ps1`: GPU off and on, the reset, on
+  its own folders; one build approved; ask Heph first if the installed app is still down), PR, merge.
+- The app crate builds under WSL since webkit2gtk 2.52 is installed: run CI's
+  `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --bin klepsydra` in src-tauri, through `fleet heavy`.
+- Deferred, Minor, as on main: a card's Undo hides under Settings during an End countdown.
 - Verify: `node --test src/*.test.js`, `cargo test -p klepsydra-fleet --lib`,
   `fleet heavy uv run --no-project --with playwright python -I scripts/test_wall_browser.py [case...]`.
 

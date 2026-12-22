@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { apply, createTurns, readRow, valueWords, viewOf } from "./fleet/settings.js";
 import { START, WORKERS, speaks, stageState } from "./fleet/stage.js";
 import { NEEDS_LAYOUTS, ROWS, SECTIONS, VOICE_MODES, changed, filterRows } from "./settings/registry.js";
@@ -349,6 +349,85 @@ test("every setting has one home: the old controls and menu items are gone", () 
   const tray = read("src-tauri/src/tray.rs").split("#[cfg(test)]")[0];
   assert.doesNotMatch(tray, /CheckMenuItem|Compact|Voices|Characters|Ping|Phone wall|Start with|Choose/, "no setting is left in the tray");
   assert.doesNotMatch(read("src-tauri/src/main.rs"), /CheckMenuItem|fn build_tray_menu/);
+});
+
+test("a reset drops what the wall's page keeps in the browser, once a window", () => {
+  const script = read("src-tauri/fleet/src/start.rs").match(/RESET_PAGES: &str = r#"([\s\S]+?)"#;/)[1];
+  // As a browser's storage: the values are its own properties.
+  const storage = (held) =>
+    Object.assign(Object.create({
+      getItem(k) { return Object.hasOwn(this, k) ? this[k] : null; },
+      setItem(k, v) { this[k] = v; },
+      removeItem(k) { delete this[k]; },
+    }), held);
+  const run = new Function("localStorage", "sessionStorage", script);
+  const session = storage({});
+  const local = storage({ "klepsydra.ledger.width": "800", "klepsydra.queue.text": "1.2", "klepsydra.debug": "1", other: "x" });
+  run(local, session);
+  assert.deepEqual({ ...local }, { "klepsydra.debug": "1", other: "x" }, "the debug switch, set by hand, stays");
+  local.setItem("klepsydra.ledger.width", "600");
+  run(local, session);
+  assert.equal(local.getItem("klepsydra.ledger.width"), "600", "a reload keeps what was chosen since");
+});
+
+test("the tray's repairs call what they name", () => {
+  const tray = read("src-tauri/src/tray.rs").split("#[cfg(test)]\nmod ")[0];
+  for (const arm of ["Reload => reload(app)", "Gpu(on) => crate::early::set_gpu(app, on)", "AskReset => ask_reset(app)", "ResetApp => crate::early::reset_and_restart(app)"]) {
+    assert.ok(tray.includes(`Action::${arm},`), arm);
+  }
+  assert.equal(tray.match(/reset_and_restart/g).length, 1, "the reset is reached one way");
+  assert.match(tray, /\.show\(move \|yes\| \{\s+if let Some\(what\) = answered\(yes\) \{\s+act\(&handle, what\);/);
+  assert.equal(tray.match(/answered\(/g).length, 2, "defined, and asked by the question alone");
+});
+
+// What a start decides is tested in the crate (start.rs). Here: the app hands it what
+// it asks for, and does what it answers.
+test("the app gives a start its facts before any window, and does what it settles", () => {
+  const code = (f) => read(`src-tauri/src/${f}.rs`).split(/#\[cfg\((?:all\()?test/)[0].replace(/\s*\/\/.*/g, "").replace(/\s+/g, " ");
+  const [early, main, fleet, tray] = ["early", "main", "fleet", "tray"].map(code);
+  const has = (text, ...parts) => { for (const p of parts) assert.ok(text.includes(p), p); };
+  assert.match(main.match(/\.plugin\(.{40}/)[0], /^\.plugin\(early::plugin\(\)\)/, "the first plugin");
+  has(main, "early::report(app.handle());", ".with_filename(start::places_file( own_dir().as_deref(), tauri_plugin_window_state::DEFAULT_FILENAME, ))", "fn second_copy() -> bool { own_dir().is_some() && autostart_held() }");
+  has(early,
+    "let at = start::At { dir: crate::klepsydra_dir(app), own: crate::own_dir(), config: app.path().app_config_dir().ok(), places: tauri_plugin_window_state::DEFAULT_FILENAME, old: crate::legacy_dir(app), second: crate::second_copy(), webview2: cfg!(windows), keys: &APP_KEYS, };",
+    "start::begin(&at, var, |pid| ended(pid, BROWSER_WAIT_MS)); for (name, value) in &start.env { set_or_remove(name, value.as_deref()); } app.manage(start);",
+    "Some(v) => std::env::set_var(name, v), None => std::env::remove_var(name),",
+    'for (level, text) in &start.says { log::log!(*level, "{text}"); } if start.tell_voices { crate::launch::apply_voices(); }',
+    "app.try_state::<Start>().and_then(|s| s.gpu)",
+    "if crate::write_pref(app, start::GPU_KEY, Value::Bool(on)) {",
+    "Ok(()) => std::env::set_var(start::BROWSER_ENV, pid.to_string()),");
+  assert.match(early, /match start::ask_reset\(&dir\) \{ Ok\(\(\)\) => \{ log::info!\([^)]*\); restart\(app\);/);
+  assert.equal(early.match(/request_restart\(\)/g).length, 1, "every restart leaves the browser's id");
+  assert.equal(early.match(/ restart\(app\);/g).length, 2, "the switch and the reset restart that way");
+  has(fleet, "start::make_wall(dir.as_deref(), |script| match script { Some(s) => made.initialization_script(s).build(), None => made.build(), })");
+  has(tray, "gpu: crate::early::gpu(app),", "match window.reload() {");
+});
+
+test("a reset clears every key the app saves, and only those", () => {
+  const dir = (d) => readdirSync(new URL(`../${d}/`, import.meta.url)).filter((f) => f.endsWith(".rs")).map((f) => `${d}/${f}`);
+  const files = [...dir("src-tauri/src"), ...dir("src-tauri/fleet/src")];
+  const code = Object.fromEntries(files.map((f) => [f, read(f).split("#[cfg(test)]\nmod ")[0]]));
+  const all = Object.values(code).join("\n");
+  // A key's text: a literal, or the constant it names, in the module it names or the file itself.
+  const text = (key, file) => {
+    if (key.startsWith('"')) return [JSON.parse(key)];
+    const parts = key.split("::");
+    const name = parts.at(-1);
+    const from = parts.length > 1 ? [`src-tauri/src/${parts.at(-2)}.rs`, `src-tauri/fleet/src/${parts.at(-2)}.rs`] : [file];
+    const crate = key.startsWith("klepsydra_fleet::") ? from.slice(1) : from;
+    const found = crate.map((f) => code[f]?.match(new RegExp(`const ${name}: &str = "([^"]+)"`))?.[1]).find(Boolean);
+    assert.ok(found, `${key} in ${file} names a key`);
+    return [found];
+  };
+  const list = code["src-tauri/src/early.rs"].match(/const APP_KEYS: \[&str; \d+\] = \[([^\]]+)\]/)[1];
+  const cleared = list.split(",").map((k) => k.trim()).filter(Boolean).flatMap((k) => text(k, "src-tauri/src/early.rs"));
+  // The two whose key is worked out from an argument.
+  const worked = { "zoom_key(layout.as_deref())": ["zoom", "zoom_compact"], key: ["ledger_width", "needs_width"] };
+  const saved = files.flatMap((f) =>
+    [...code[f].matchAll(/(?<!fn )\bwrite_pref\(\s*&?(?:app|window\.app_handle\(\)),\s*((?:[^,()]|\([^()]*(?:\([^()]*\))*[^()]*\))+),/g)].flatMap(([, k]) => worked[k] ?? text(k, f)),
+  );
+  assert.equal(saved.length, [...all.matchAll(/(?<!fn )\bwrite_pref\(/g)].length + 2, "every write_pref call was read");
+  assert.deepEqual([...new Set(cleared)].sort(), [...new Set(saved)].sort());
 });
 
 test("a row's default marks it changed only while its value differs", () => {

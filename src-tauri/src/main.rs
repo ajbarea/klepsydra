@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod early;
 mod fleet;
 mod folder;
 mod geometry;
@@ -25,6 +26,10 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use geometry::{Display, Home, Rect};
+use klepsydra_fleet::prefs::{
+    read_at as read_prefs_at, save_at as save_prefs_at, FILE as PREFS_FILE,
+};
+use klepsydra_fleet::start;
 use tauri::{ipc::Channel, Manager, PhysicalPosition};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_window_state::AppHandleExt;
@@ -60,11 +65,13 @@ fn klepsydra_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
     // An override that is empty or relative would put `accounts` under whatever
     // the working directory happens to be -- for a Run-key launch, the install
     // directory again.
-    match std::env::var("KLEPSYDRA_DIR").map(PathBuf::from) {
-        Ok(explicit) if explicit.is_absolute() => return Some(explicit),
-        _ => {}
-    }
-    app.path().app_local_data_dir().ok()
+    own_dir().or_else(|| app.path().app_local_data_dir().ok())
+}
+
+/// The data folder `KLEPSYDRA_DIR` names, when it names a usable one.
+fn own_dir() -> Option<PathBuf> {
+    let explicit = PathBuf::from(std::env::var_os("KLEPSYDRA_DIR")?);
+    explicit.is_absolute().then_some(explicit)
 }
 
 /// Where readings and the autostart marker lived before they moved out of the
@@ -100,8 +107,6 @@ fn read_usage(app: tauri::AppHandle) -> serde_json::Value {
     serde_json::Value::Array(klepsydra_fleet::usage::read(usage_dirs(&app)))
 }
 
-const PREFS_FILE: &str = "prefs.json";
-
 /// Small settings the gauge keeps for itself: the zoom level, the saved home,
 /// where the window last sat, the wall's card density, split mode, the
 /// character theme and the Voices mode.
@@ -113,17 +118,6 @@ fn prefs_path(app: &tauri::AppHandle) -> Option<PathBuf> {
 /// cannot be read or parsed, so a write never replaces it with less.
 fn read_prefs(app: &tauri::AppHandle) -> Option<serde_json::Map<String, serde_json::Value>> {
     read_prefs_at(&prefs_path(app)?)
-}
-
-fn read_prefs_at(path: &std::path::Path) -> Option<serde_json::Map<String, serde_json::Value>> {
-    match std::fs::read_to_string(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Default::default()),
-        Err(_) => None,
-        Ok(text) => serde_json::from_str::<serde_json::Value>(&text)
-            .ok()?
-            .as_object()
-            .cloned(),
-    }
 }
 
 fn write_pref(app: &tauri::AppHandle, key: &str, value: serde_json::Value) -> bool {
@@ -147,13 +141,7 @@ fn write_pref_at(path: &std::path::Path, key: &str, value: serde_json::Value) ->
         return false;
     };
     prefs.insert(key.into(), value);
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    // tmp-then-rename, so a crash mid-write leaves the old file whole.
-    let tmp = path.with_extension("json.tmp");
-    let text = serde_json::Value::Object(prefs).to_string();
-    if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, path)) {
+    if let Err(e) = save_prefs_at(path, prefs) {
         log::error!("{key} not saved to {PREFS_FILE}: {e}");
         return false;
     }
@@ -944,8 +932,17 @@ fn autostart_held() -> bool {
     std::env::var_os("KLEPSYDRA_NO_AUTOSTART").is_some_and(|v| !v.is_empty())
 }
 
+/// Whether this runs beside the installed app, as a test copy: both of the
+/// settings the README gives one. `KLEPSYDRA_DIR` alone may be the installed app's.
+fn second_copy() -> bool {
+    own_dir().is_some() && autostart_held()
+}
+
 fn main() {
     let builder = tauri::Builder::default()
+        // First: a reset removes the window places before their plugin reads
+        // them, and WebView2 reads its arguments with the first window.
+        .plugin(early::plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -953,6 +950,10 @@ fn main() {
         ))
         .plugin(
             tauri_plugin_window_state::Builder::default()
+                .with_filename(start::places_file(
+                    own_dir().as_deref(),
+                    tauri_plugin_window_state::DEFAULT_FILENAME,
+                ))
                 // Position only: the window sizes itself to its rows and zoom,
                 // so a restored size would fight set_size on every launch.
                 .with_state_flags(tauri_plugin_window_state::StateFlags::POSITION)
@@ -1027,6 +1028,7 @@ fn main() {
         ])
         .setup(|app| {
             logging::start(app.handle());
+            early::report(app.handle());
             let window = app.get_webview_window("main").expect("main window");
             window.set_ignore_cursor_events(true)?;
             // GTK never sizes a non-resizable window below its content's
@@ -1042,8 +1044,8 @@ fn main() {
             // executable if it moves.
             let autostart = app.autolaunch();
             let dir = klepsydra_dir(app.handle());
-            let marker = dir.as_ref().map(|d| d.join("autostart-initialised"));
-            let legacy = legacy_dir(app.handle()).map(|d| d.join("autostart-initialised"));
+            let marker = dir.as_ref().map(|d| d.join(start::AUTOSTART_MARK));
+            let legacy = legacy_dir(app.handle()).map(|d| d.join(start::AUTOSTART_MARK));
             let exists = |m: &Option<PathBuf>| m.as_ref().map(|m| m.exists()).unwrap_or(false);
             let first_run = marker.is_some() && !exists(&marker) && !exists(&legacy);
             if !autostart_held() && (first_run || autostart.is_enabled().unwrap_or(false)) {

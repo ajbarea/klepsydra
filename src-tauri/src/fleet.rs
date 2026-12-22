@@ -615,12 +615,16 @@ fn show_wall(app: &AppHandle, focus: &str, settings: bool) -> Result<(), String>
     } else {
         "wall.html"
     };
-    let wall = WebviewWindowBuilder::new(app, "wall", WebviewUrl::App(page.into()))
+    let made = WebviewWindowBuilder::new(app, "wall", WebviewUrl::App(page.into()))
         .title("klepsydra fleet")
         .inner_size(1280.0, 800.0)
-        .min_inner_size(420.0, 320.0)
-        .build()
-        .map_err(|e| e.to_string())?;
+        .min_inner_size(420.0, 320.0);
+    let dir = crate::klepsydra_dir(app);
+    let wall = klepsydra_fleet::start::make_wall(dir.as_deref(), |script| match script {
+        Some(s) => made.initialization_script(s).build(),
+        None => made.build(),
+    })
+    .map_err(|e| e.to_string())?;
     page_shown(&wall, true, true); // it opens in view: the tray offers to hide it
     let handle = wall.clone();
     wall.on_window_event(move |event| match event {
@@ -721,11 +725,11 @@ pub fn show_page(window: &tauri::WebviewWindow, shown: bool) {
 /// The wall's card density choices, as prefs.json keeps them under
 /// `wall_density`; the first is the default (wall `density.js` DENSITIES).
 const DENSITIES: [&str; 3] = ["auto", "comfortable", "compact"];
-const DENSITY_KEY: &str = "wall_density";
+pub const DENSITY_KEY: &str = "wall_density";
 /// The Needs you layouts (wall `rooms.js` LAYOUTS) under `needs_layout`:
 /// two rooms, inbox and floor, amber door; the first is the default.
 const LAYOUTS: [&str; 3] = ["B", "D", "E"];
-const LAYOUT_KEY: &str = "needs_layout";
+pub const LAYOUT_KEY: &str = "needs_layout";
 
 /// The saved choice under `key`, or the first of `choices` for a missing or unknown value.
 fn choice_of(

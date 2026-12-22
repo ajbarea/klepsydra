@@ -218,7 +218,7 @@ pub fn pref(prefs: Option<&Path>) -> Result<Option<Value>, String> {
             ));
         }
     };
-    match serde_json::from_str::<Value>(&text) {
+    match serde_json::from_str::<Value>(crate::bounded::without_bom(&text)) {
         Ok(Value::Object(map)) => Ok(map.get(PREF).cloned()),
         _ => Err("prefs.json could not be parsed, so the queue path is unknown.".into()),
     }
@@ -617,6 +617,11 @@ mod tests {
         let prefs = dir.0.join("prefs.json");
         assert_eq!(pref(None), Ok(None), "no data folder");
         assert_eq!(pref(Some(&prefs)), Ok(None), "no prefs.json yet");
+        dir.write("prefs.json", "\u{feff}{\"queue_path\":\"/q/marked.md\"}");
+        assert_eq!(
+            pref(Some(&prefs)),
+            Ok(Some(serde_json::json!("/q/marked.md")))
+        );
         dir.write("prefs.json", r#"{"zoom":2}"#);
         assert_eq!(pref(Some(&prefs)), Ok(None), "no queue_path");
         dir.write("prefs.json", r#"{"zoom":2,"queue_path":"/q/todo.md"}"#);
