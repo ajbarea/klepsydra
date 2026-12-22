@@ -67,9 +67,10 @@ export const standing = (parts) => parts.filter(({ e, left }) => e.shown.value =
  * The parts that failed and are still to be told of. A row that shows the value
  * wanted was not saved while its words stay the same; one that does not is told
  * of until it holds another value than the two it had, since the app may send
- * back what it kept after its refusal, and a fresh read clears the words.
+ * back what it kept after its refusal, and a fresh read clears the words. One
+ * whose save has not answered yet is told of until it does.
  */
-export const told = (parts) => parts.filter(({ e, want, before, left, says, done }) => !done && (e.shown.value === want ? words(e) === says : [before, left].includes(e.shown.value)));
+export const told = (parts) => parts.filter(({ e, want, before, left, says, late, done }) => !done && (e.shown.value === want ? (late && done === undefined) || words(e) === says : [before, left].includes(e.shown.value)));
 
 /** Whether every one of `parts` still says on its row what went wrong. */
 export const explained = (parts) => parts.every(({ e, says }) => says !== "" && words(e) === says);

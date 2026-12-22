@@ -125,6 +125,7 @@ test("a row that never answers is counted, and holds up nothing", { timeout: 200
   assert.equal(told([late]).length, 0, "it was saved after all");
   const [refused2] = await undoReset([], [lost[1]], 20);
   c.note = { textContent: "Not saved: disk full" };
+  assert.equal(told([refused2]).length, 1, "its row says so before the save is known to have failed");
   answer(false);
   await refused2.late;
   assert.deepEqual([told([refused2]).length, explained([refused2])], [1, true], "refused late, it is told of with its words");

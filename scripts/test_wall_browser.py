@@ -7663,6 +7663,14 @@ def settings_bulk_reset(wall):
     page.wait_for_timeout(200)
     got = page.evaluate("[document.querySelector('.reset-dialog').open, document.getElementById('settings').hidden, window.__calls.length, document.activeElement.textContent]")
     wall.check(got == [False, False, before, "Reset all settings…"], "Escape is a no: nothing sent, still on the page, the focus back", got)
+    # Closed and asked again in one go: the first question's close event comes after the second is open.
+    got = page.evaluate("""async () => { const d = document.querySelector('.reset-dialog'), b = document.querySelector('.settings-foot .bulk-reset'), t = () => new Promise((r) => setTimeout(r, 20));
+      b.click(); await t(); d.close(); b.click(); await t(); await t(); const open = d.open, sent = window.__calls.length; d.querySelector('.end-confirm').click(); await t(); return [open, window.__calls.length > sent]; }""")
+    wall.check(got == [True, True], "asked again right after an Escape, its yes is heard", got)
+    page.wait_for_selector(".settings-foot .bulk-undo:not([hidden])")
+    page.click(".settings-foot .bulk-undo")
+    page.wait_for_selector(".settings-foot .bulk-undo", state="hidden")
+    page.focus(".settings-foot .bulk-reset")
     page.evaluate("() => { window.__answers.set_voices_mode = () => Promise.reject('keryx is not running'); }")
     page.keyboard.press("Enter")
     page.click(".reset-dialog .end-confirm")

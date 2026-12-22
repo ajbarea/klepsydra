@@ -431,15 +431,23 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     works.parentElement.hidden = !works.children.length;
     const yes = dialog.querySelector(".end-confirm");
     yes.textContent = asked.length === 1 ? "Reset 1 setting" : `Reset ${asked.length} settings`;
-    dialog.returnValue = "";
     return new Promise((done) => {
-      dialog.addEventListener("close", () => done(dialog.returnValue === "reset" ? asked : []), { once: true });
+      answer?.(false);
+      answer = (yes) => done(yes ? asked : []);
       dialog.showModal();
       dialog.querySelector(".reset-cancel").focus(); // the safe answer first
     });
   }
-  $(".reset-cancel").addEventListener("click", () => $(".reset-dialog").close("cancel"));
-  $(".reset-dialog .end-confirm").addEventListener("click", () => $(".reset-dialog").close("reset"));
+  let answer = null; // answers the question last asked
+  const close = (yes) => {
+    $(".reset-dialog").close();
+    answer?.(yes);
+    answer = null;
+  };
+  $(".reset-cancel").addEventListener("click", () => close(false));
+  $(".reset-dialog .end-confirm").addEventListener("click", () => close(true));
+  // Escape, or the page left. The browser tells of it late: a question asked again since is not the one that closed.
+  $(".reset-dialog").addEventListener("close", (e) => e.target.open || close(false));
 
   /** Row `id`'s bound state changed on the wall: show it as the wall does, unless a choice on its way is newer. */
   function sync(id) {
@@ -581,6 +589,8 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
       clearSearch();
       e.el.scrollIntoView({ block: "center" });
       focusControl(e);
+      clicked = { id: e.row.section, y: scrollY };
+      markReading();
       e.el.classList.add("found");
       setTimeout(() => e.el.classList.remove("found"), FOUND_MS);
     },
