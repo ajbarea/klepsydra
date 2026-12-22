@@ -235,6 +235,13 @@ export function mountSettings({ container, invoke, bindings = {}, preview = null
     stage?.show(e.row.id, e.shown);
   }
 
+  /** Row `id`'s bound state changed on the wall: show it as the wall does, unless a choice on its way is newer. */
+  function sync(id) {
+    const e = rows.get(id);
+    if (!e?.row.bind || !bindings[e.row.bind] || !e.turns.read()()) return;
+    show(id, bindings[e.row.bind].view());
+  }
+
   /** Read every row afresh, all at once; reads that share a command share one call. */
   async function refresh() {
     const asked = new Map();
@@ -245,6 +252,8 @@ export function mountSettings({ container, invoke, bindings = {}, preview = null
     };
     await Promise.all(
       ROWS.map((r) => {
+        // The wall holds a bound row's value: shown in the frame the page opens, never an empty group first.
+        if (bindings[r.bind]) return sync(r.id);
         const counts = rows.get(r.id).turns.read();
         return readRow(r, once, bindings).then(
           (view) => counts() && show(r.id, view),
@@ -318,12 +327,7 @@ export function mountSettings({ container, invoke, bindings = {}, preview = null
 
   return {
     refresh,
-    /** Row `id`'s bound state changed on the wall: show it as the wall does, unless a choice on its way is newer. */
-    sync(id) {
-      const e = rows.get(id);
-      if (!e?.row.bind || !bindings[e.row.bind] || !e.turns.read()()) return;
-      show(id, bindings[e.row.bind].view());
-    },
+    sync,
     /** The cast changed: put it on the preview. */
     dress: () => stage?.dress(),
     /** Bring row `id` into view, its control focused. */

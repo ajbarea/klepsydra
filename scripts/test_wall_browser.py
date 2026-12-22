@@ -2710,11 +2710,11 @@ def browser_hides_app_actions(wall):
 
 
 def landmarks(wall):
-    """One main landmark, one level-one heading, the empty state inside main."""
+    """One main landmark shown (the settings page's own waits hidden), one level-one heading, the empty state inside main."""
     for keep in (lambda s: False, None):
         page = open_app(wall, keep=keep)
         got = page.evaluate(
-            """({main: document.querySelectorAll('main, [role=main]').length, h1: document.querySelectorAll('h1').length,
+            """({main: document.querySelectorAll(':is(main, [role=main]):not([hidden])').length, h1: document.querySelectorAll('h1').length,
               wall: !!document.getElementById('wall').closest('main'), empty: !!document.getElementById('empty').closest('main')})"""
         )
         wall.check(got == {"main": 1, "h1": 1, "wall": True, "empty": True}, "one main, one h1, the wall and the empty state inside it", got)
@@ -5297,8 +5297,8 @@ EVERYWHERE = """(worn) => {
 
 
 def theme_everywhere(wall):
-    """One switch, every surface: with the Ledger docked and a portrait open,
-    each theme in turn shows only its own names, faces, epithets and accents
+    """One switch, every surface: with the Ledger docked, and a portrait
+    opened after each switch, each theme in turn shows only its own names, faces, epithets and accents
     on the cards (Comfortable and Compact), in the portrait, in the Ledger's
     Tokens by character and in the empty wall's keeper, and the Ledger is
     not read again for it."""
@@ -5311,8 +5311,6 @@ def theme_everywhere(wall):
     worn = {s["session_id"]: s.get("face") for s in json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())["sessions"]}
     ledger_faces = set(json.loads((ROOT / "scripts/fixtures/ledger-demo.json").read_text())["day"]["faces"].values())
     michael = next(k for k, v in worn.items() if v == "am_michael")
-    page.locator(f'.card[data-key="{michael}"] .look:visible').click()
-    page.wait_for_function("document.getElementById('portrait').open")
     for density in ("comfortable", "compact"):
         if density == "compact":
             page.keyboard.press("Escape")
@@ -5320,9 +5318,12 @@ def theme_everywhere(wall):
             pick(page, "compact")
             page.wait_for_timeout(SETTLE_MS)
         for theme in ("professions", "dicebear", "kourai"):
-            # The portrait is modal, so the picker behind it is set as a script would.
-            page.evaluate("(t) => { const p = document.getElementById('theme'); p.value = t; p.dispatchEvent(new Event('change')); }", theme)
+            wear(page, theme)  # the settings page shuts a portrait left open
             page.wait_for_timeout(SETTLE_MS)
+            if density == "comfortable":
+                page.locator(f'.card[data-key="{michael}"] .look:visible').click()
+                page.wait_for_function("document.getElementById('portrait').open")
+                page.wait_for_timeout(SETTLE_MS)
             got = page.evaluate(EVERYWHERE)
             cast = THEMES[theme]["characters"]
             others = {c["name"] for t, th in THEMES.items() if t != theme for v, c in th["characters"].items() if c["name"] != cast[v]["name"]}
@@ -5570,7 +5571,7 @@ def theme_file_that_never_answers(wall):
     watch(page)
     page.route("**/fleet/themes/dicebear.json", lambda r: held.append(r))
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html")
-    page.wait_for_function("document.getElementById('theme').options.length === 3")
+    page.wait_for_function("window.__theme !== undefined")  # the wall's script has run
     wear(page, "dicebear")
     page.wait_for_timeout(900)
     for r in held:
@@ -5592,7 +5593,7 @@ def theme_file_that_never_answers(wall):
     watch(page)
     page.route("**/fleet/themes/dicebear.json", lambda r: held.append(r))
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html")
-    page.wait_for_function("document.getElementById('theme').options.length === 3")
+    page.wait_for_function("window.__theme !== undefined")  # the wall's script has run
     wear(page, "dicebear")
     try:
         page.wait_for_function("document.querySelectorAll('#wall > .card').length > 0", timeout=int((THEME_WAIT_MS / 1000 + slack) * 1000))
@@ -6647,7 +6648,7 @@ LIST_COLOURS = """() => {
   const rgb = (c) => c.match(/[\\d.]+/g).slice(0, 3).map(Number);
   const lum = (c) => { const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
   const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
-  const opts = [...document.querySelectorAll('#theme option')];
+  const opts = [...document.querySelectorAll('#settings select option')];
   return {
     options: opts.map((o) => { const s = getComputedStyle(o); return { chosen: o.selected, bg: s.backgroundColor, fg: s.color, ratio: Math.round(ratio(s.color, s.backgroundColor) * 10) / 10, light: lum(s.backgroundColor) > 0.2 }; }),
   };
@@ -6655,12 +6656,11 @@ LIST_COLOURS = """() => {
 
 
 def theme_list_is_dark(wall):
-    """The Characters list opens in the page's scheme (#151, #247). Windows
-    draws the native list from the select's and the options' own colours, so
-    the select is the bar's colour, never transparent, every other option the
-    wall's card colour and the chosen one the hover colour, each with its text
-    at 4.5:1 or more: a dark list in the dark scheme, a light one in the light."""
-    page = wall.open(1920, 1000, 8)
+    """The settings page's native list, New session's engines, opens in the
+    page's scheme (#151, #247). Windows draws it from the options' own
+    colours, so each wears the card's, its text at 4.5:1 or more: a dark list
+    in the dark scheme, a light one in the light."""
+    page = open_settings(wall)
     for scheme in ("dark", "light"):
         page.emulate_media(color_scheme=scheme)
         page.wait_for_timeout(100)
@@ -6669,17 +6669,17 @@ def theme_list_is_dark(wall):
           const probe = document.createElement('div');
           document.body.append(probe);
           const of = (v) => { probe.style.background = `var(${v})`; return getComputedStyle(probe).backgroundColor; };
-          const out = { card: of('--card-bg'), hover: of('--button-hover'), wall: of('--wall-bg'), select: getComputedStyle(document.getElementById('theme')).backgroundColor };
+          const out = { card: of('--card-bg') };
           probe.remove();
           return out;
         }""")
         fits = all(
-            o["bg"] == tokens["hover" if o["chosen"] else "card"] and o["light"] == (scheme == "light") and o["ratio"] >= 4.5
+            o["bg"] == tokens["card"] and o["light"] == (scheme == "light") and o["ratio"] >= 4.5
             for o in got["options"]
         )
         chosen = sum(o["chosen"] for o in got["options"])
-        wall.check(len(got["options"]) == 3 and chosen == 1 and fits and tokens["select"] == tokens["card"],
-                   f"{scheme}: the select wears its menu's colour, the chosen option the hover colour and the rest the card's, text at 4.5:1 or more",
+        wall.check(len(got["options"]) >= 2 and chosen == 1 and fits,
+                   f"{scheme}: every engine in the native list wears the card's colour, its text at 4.5:1 or more",
                    [got["options"], tokens])
     page.close()
 
