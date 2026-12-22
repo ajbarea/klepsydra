@@ -8273,19 +8273,29 @@ def palette_light(wall):
     keeps the hue, by mouse and by keyboard."""
     import base64
 
-    page = open_app(wall, 1920, 1000, scheme="dark", motion="reduce")
-    page.keyboard.press("t")
-    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-    for worn in ("paper", "brown:light", "rose:light", "plum:light", "iris:light", "ocean:light", "forest:light", "hue:100:light"):
-        page.evaluate("(p) => window.__palette.onmessage(p)", worn)
+    streams = "document.querySelectorAll('#water-clock .src').length > 3"
+
+    def edges(page):
         page.wait_for_timeout(SETTLE_MS)
-        got = page.evaluate(RIVER_EDGES, base64.b64encode(page.screenshot()).decode())
+        return page.evaluate(RIVER_EDGES, base64.b64encode(page.screenshot()).decode())
+
+    for worn in ("paper", "brown:light", "rose:light", "plum:light", "iris:light", "ocean:light", "forest:light", "hue:100:light"):
+        page = wall.open(1920, 1000, 16, query=f"&palette={worn}")  # the demo's full day: a river nearly everywhere
+        page.emulate_media(reduced_motion="reduce")
+        page.keyboard.press("t")
+        painted(page, streams)
+        got = edges(page)
         low = {k: v for k, v in got["rows"].items() if v < 3}
         wall.check(got["page"] > 0.7 and got["same"] and len(got["rows"]) > 8 and not low, f"{worn}: Streams is light on the wall's own ground, every river's edge at 3:1", low or got)
-    page.evaluate("window.__palette.onmessage('gray')")
-    page.wait_for_timeout(SETTLE_MS)
-    got = page.evaluate(RIVER_EDGES, base64.b64encode(page.screenshot()).decode())
-    wall.check(got["page"] < 0.02 and got["same"], "back in a dark palette it is dark again", got)
+        page.close()
+
+    page = open_app(wall, 1920, 1000, scheme="dark", motion="reduce")
+    page.keyboard.press("t")
+    painted(page, streams)
+    for worn, light in (("rose:light", True), ("gray", False)):
+        page.evaluate("(p) => window.__palette.onmessage(p)", worn)
+        got = edges(page)
+        wall.check((got["page"] > 0.7 if light else got["page"] < 0.02) and got["same"], f"worn while Streams shows, {worn} turns it {'light' if light else 'dark'}", got["page"])
     page.close()
 
     page = open_settings(wall, scheme="dark", motion="reduce")

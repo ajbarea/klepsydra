@@ -893,10 +893,12 @@ float hatch(vec2 p){ return step(.55, fract((p.x - p.y)/7.)); }
 // On a light page the water is a wash on paper: pale in the middle, its pigment gathered at the
 // banks as it dries, which is also the edge it is seen by. Highlights are the paper showing through.
 const vec3 PAPER = vec3(1.,.995,.985);
+const float RIM = 1.6; // px of bank in full pigment: one whole pixel wherever the bank falls, so the edge holds the accent's 3:1
+float fromBank(float yc, float hw, float hpx){ return max(0., (hw - abs(yc)) * hpx * .5); }
 vec3 wash(float yc, float hw, float hpx, vec3 pig, float body){
-  float bank = max(0., (hw - abs(yc)) * hpx * .5), across = hw * hpx * .5;
+  float across = hw * hpx * .5;
   vec3 pale = mix(PAPER, pig, body);
-  return mix(pale, pig, exp(-bank / clamp(across*.24, 1.2, 4.5)));
+  return mix(pale, pig, exp(-max(0., fromBank(yc, hw, hpx) - RIM) / clamp(across*.2, 1., 4.)));
 }
 vec3 flowingL(vec2 p, float yc, float hw, float hpx, float spd, vec3 pig){
   float depth = 1. - (yc*yc)/(hw*hw + 1e-4), calm = smoothstep(.0, .35, spd);
@@ -911,7 +913,7 @@ vec3 flowingL(vec2 p, float yc, float hw, float hpx, float spd, vec3 pig){
   c = mix(c, PAPER, smoothstep(.5, .8, n) * (.25 + .75*depth) * (.18 + .6*spd));
   vec2 g = p * vec2(.035, .45) - vec2(uTime * v * .035, 0.);
   c = mix(c, PAPER, pow(vn(g), 9.) * (.3 + .7*spd) * depth);
-  return c;
+  return mix(pig, c, smoothstep(RIM, RIM + 1.5, fromBank(yc, hw, hpx))); // no highlight crosses the bank
 }
 vec4 shadeL(int st, vec2 p, float yc, float hw, float spd, float evd, float hpx, vec3 pig, bool coarse){
   vec3 c;
