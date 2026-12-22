@@ -4,6 +4,7 @@ import { dockKey, primaryChip, toChips } from "./fleet/chips.js";
 import { dockSlots, syncChips } from "./fleet/chipview.js";
 import { follow } from "./ipc.js";
 import { createSampler } from "./meter.js";
+import { paletteFor, subscribePalette, wear } from "./fleet/palette.js";
 import { wheelPixels, wheelStep, clampLevel, scaleAt } from "./zoom.js";
 import { createLog } from "./log.js";
 import { REDUCED_TRANSPARENCY, applyOpacity, schemeOf, subscribeOpacity, wantsSolid } from "./opacity.js";
@@ -162,15 +163,11 @@ const trayProbe = document.createElement("i");
 trayProbe.style.display = "none";
 document.body.append(trayProbe);
 
-// :root's ramp changes only with the colour scheme, so it is read once per
-// scheme, and the probe only when the colour asked for changes.
+// :root's ramp changes only with the palette, so it is read once per palette,
+// and the probe only when the colour asked for changes.
 let trayLook = null;
 let trayColour = "";
 let trayRgb = [110, 110, 110];
-window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => {
-  trayLook = null;
-  if (started) render(); // the pips and the tray take the new scheme's ramp now, not at the next tick
-});
 
 function syncTray(primary) {
   if (!inTauri) return;
@@ -353,6 +350,8 @@ async function startFleet() {
         .then((next) => {
           if (wanted !== id || next === theme) return;
           theme = next;
+          castWorn = next;
+          wearPalette();
           render();
         }, (err) => log.warn(`the strip's theme ${id} could not be loaded from ${themeFile(id)}`, err))
         .finally(ready);
@@ -380,9 +379,9 @@ window.__klepsydra = {
   fleet: receiveFleet,
 };
 
-// The background opacity: live from the app, and again when the
-// colour scheme flips, since the halo starts lower on a light panel, or when
-// the system asks for less transparency, which draws the panel solid.
+// The background opacity: live from the app, and again when the palette
+// changes, or when the system asks for less transparency, which draws the
+// panel solid.
 let opacity = null;
 let ink; // the ink last worn, so a step that keeps it costs no redraw
 function wearOpacity() {
@@ -395,7 +394,19 @@ subscribeOpacity((v) => {
   opacity = v;
   wearOpacity();
 }, { inTauri, follow, search: location.search });
-window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", wearOpacity);
+// The palette chosen on the wall's settings page, else the theme's own.
+let palette = null;
+let castWorn = null; // the character theme the strip wears
+function wearPalette() {
+  wear(document.documentElement, paletteFor(palette, castWorn));
+  trayLook = null;
+  wearOpacity(); // the halo starts lower on a light panel
+  if (started) render(); // the pips and the tray take the palette's ramp now, not at the next tick
+}
+subscribePalette((id) => {
+  palette = id;
+  wearPalette();
+}, { inTauri, follow, log, search: location.search });
 window.matchMedia(REDUCED_TRANSPARENCY).addEventListener("change", wearOpacity);
 
 if (inTauri)

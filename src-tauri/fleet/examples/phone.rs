@@ -6,7 +6,7 @@
 //! Port 0, the default, picks a free one. Prints the bound address, and logs
 //! to stderr at `KLEPSYDRA_LOG`'s level (info by default). With
 //! `KLEPSYDRA_DIR` set, reply clips come from its `replies/`, the usage
-//! gauges from its `accounts/`, the character theme from its `prefs.json`,
+//! gauges from its `accounts/`, the character theme and palette from its `prefs.json`,
 //! the CI watch from its `ci.json` and Today from its `day.json` (the app's
 //! day view, served as is), read again each time they change, as the app
 //! reads them.
@@ -17,8 +17,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use klepsydra_fleet::phone::{asset_type, Assets, Clips, Server, Usage};
-use klepsydra_fleet::theme;
 use klepsydra_fleet::watch::unix_now;
+use klepsydra_fleet::{palette, theme};
 use serde_json::Value;
 
 /// The snapshot's times, as the wall's ?demo shifts them (feed.js TIMES).
@@ -113,7 +113,9 @@ fn main() {
                 let saved = std::fs::read_to_string(prefs)
                     .ok()
                     .and_then(|t| serde_json::from_str::<Value>(&t).ok());
-                server.set_theme(theme::of(saved.as_ref().and_then(Value::as_object)));
+                let saved = saved.as_ref().and_then(Value::as_object);
+                server.set_theme(theme::of(saved));
+                server.set_palette(Value::from(palette::of(saved)));
             }
         }
         if let Some(day) = &day {

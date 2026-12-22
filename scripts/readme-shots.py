@@ -35,7 +35,7 @@ import test_wall_browser as suite  # noqa: E402  the wall suite's app stub, to f
 OUT = ROOT / "assets"
 DEMO = ROOT / "scripts/fixtures/fleet-demo.json"
 SETTLE_MS = 600  # past the wall's resize settle, arrivals and a frame
-# The README shows the dark scheme, klepsydra's own; the light one follows the system.
+# The README shows the dark scheme, klepsydra's own; the light one is the Paper palette.
 SCHEME = "dark"
 # How long after Hephaestus's snapshot the hero is taken: the figure has sprung
 # over the frame and the banner "HEPHAESTUS HAS ARRIVED!" holds.

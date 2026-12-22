@@ -59,10 +59,10 @@ test("#247/#248: the exceptions stay loud: amber and error frames at 3:1, ink on
 });
 
 // The light scheme (neutral warm gray): the band kept as the dark stage.
-const lightBlock = css.slice(css.indexOf("@media (prefers-color-scheme: light)"));
-const lightRoot = lightBlock.match(/:root:not\(\.served\) \{([^}]*)\}/)[1];
+const lightBlock = css.slice(css.indexOf(':root[data-scheme="light"] {'));
+const lightRoot = lightBlock.match(/--wall-bg: #eae7e4;/) && lightBlock.match(/:root\[data-scheme="light"\] \{\n([^}]*--wall-bg[^}]*)\}/)[1];
 const lt = (name) => lightRoot.match(new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`))[1].toLowerCase();
-const bandScope = lightBlock.match(/\.card header, :root:not\(\.served\) #portrait \{([^}]*)\}/)[1];
+const bandScope = lightBlock.match(/\.card header, :root\[data-scheme="light"\] #portrait \{([^}]*)\}/)[1];
 
 test("light: the model's surfaces are the stylesheet's", () => {
   assert.deepEqual(LIGHT_SURFACES, ["--card-bg", "--card-quiet", "--wall-bg", "--button-bg", "--button-hover"].map(lt));

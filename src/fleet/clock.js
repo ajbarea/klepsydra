@@ -12,9 +12,9 @@ import { holderAt, orchestratorDay } from "./orch.js";
 import { wheelPixels } from "../zoom.js";
 
 const MARK = {
-  commit: '<svg viewBox="0 0 16 18" aria-hidden="true"><circle cx="8" cy="9" r="3.2" fill="#f3ead7" stroke="#0e0c0a"/></svg>',
-  pr_open: '<svg viewBox="0 0 16 18" aria-hidden="true"><path d="M4 16V2" stroke="#f3ead7" stroke-width="1.4"/><path d="M4 2l9 3-9 3z" fill="#c9a24a"/></svg>',
-  pr_merge: '<svg viewBox="0 0 16 18" aria-hidden="true"><path d="M8 3l5 6-5 6-5-6z" fill="#c9a24a" stroke="#0e0c0a"/></svg>',
+  commit: '<svg viewBox="0 0 16 18" aria-hidden="true"><circle cx="8" cy="9" r="3.2" fill="#f3ead7" stroke="var(--plinth-bg)"/></svg>',
+  pr_open: '<svg viewBox="0 0 16 18" aria-hidden="true"><path d="M4 16V2" stroke="#f3ead7" stroke-width="1.4"/><path d="M4 2l9 3-9 3z" fill="var(--band-gold)"/></svg>',
+  pr_merge: '<svg viewBox="0 0 16 18" aria-hidden="true"><path d="M8 3l5 6-5 6-5-6z" fill="var(--band-gold)" stroke="var(--plinth-bg)"/></svg>',
   ci_red: '<svg viewBox="0 0 16 18" aria-hidden="true"><path d="M3 4l10 10M13 4 3 14" stroke="#e8743b" stroke-width="2.4" stroke-linecap="round"/></svg>',
 };
 
@@ -480,14 +480,14 @@ scroller.addEventListener("scroll", () => {
 
 // ---------------------------------------------------------------- side columns (DOM)
 const ICON = {
-  gate: '<svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="4" width="5" height="25" fill="#8f8576" stroke="#0e0c0a"/><rect x="24" y="4" width="5" height="25" fill="#8f8576" stroke="#0e0c0a"/><rect x="8" y="10" width="16" height="14" fill="#6f5a2c" stroke="#c9a24a"/><path d="M8 14h16M8 18h16M8 22h16" stroke="#c9a24a" stroke-width=".8"/><path d="M16 2v8" stroke="#c9a24a" stroke-width="1.6"/><circle cx="16" cy="3" r="2.4" fill="none" stroke="#c9a24a" stroke-width="1.4"/><path d="M0 28h32" stroke="#4d4637" stroke-width="3"/></svg>',
+  gate: '<svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="4" width="5" height="25" fill="#8f8576" stroke="var(--plinth-bg)"/><rect x="24" y="4" width="5" height="25" fill="#8f8576" stroke="var(--plinth-bg)"/><rect x="8" y="10" width="16" height="14" fill="var(--band-line)" stroke="var(--band-gold)"/><path d="M8 14h16M8 18h16M8 22h16" stroke="var(--band-gold)" stroke-width=".8"/><path d="M16 2v8" stroke="var(--band-gold)" stroke-width="1.6"/><circle cx="16" cy="3" r="2.4" fill="none" stroke="var(--band-gold)" stroke-width="1.4"/><path d="M0 28h32" stroke="#4d4637" stroke-width="3"/></svg>',
   spring: '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 9c6 0 9 7 13 7M3 16h13M3 23c6 0 9-7 13-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M16 16h13" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg>',
   copilot: '<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="11.5" cy="15" r="2.4" fill="currentColor"/><circle cx="20.5" cy="15" r="2.4" fill="currentColor"/><path d="M10 21c4 3 8 3 12 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
   needs: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#e69f00"/><path d="M6 6.2a2 2 0 1 1 2.6 1.9c-.5.2-.6.5-.6 1v.6" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="12" r=".9" fill="#000"/></svg>',
   flow: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 6c3-2 5 2 7 0s4-2 7 0M1 11c3-2 5 2 7 0s4-2 7 0" fill="none" stroke="#d9c6a5" stroke-width="1.6" stroke-linecap="round"/></svg>',
-  still: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12" stroke="#918e8b" stroke-width="2" stroke-linecap="round"/></svg>',
+  still: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12" stroke="var(--tone-quiet)" stroke-width="2" stroke-linecap="round"/></svg>',
   done: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="#3fc79c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  ended: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.2" fill="#918e8b"/><circle cx="8" cy="8" r="1.2" fill="#918e8b"/><circle cx="13" cy="8" r="1.2" fill="#918e8b"/></svg>',
+  ended: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.2" fill="var(--tone-quiet)"/><circle cx="8" cy="8" r="1.2" fill="var(--tone-quiet)"/><circle cx="13" cy="8" r="1.2" fill="var(--tone-quiet)"/></svg>',
   dam: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="1" width="4" height="14" fill="#8f8576"/></svg>',
   error: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 11 4 5l3 6 3-6 3 6 2-4" fill="none" stroke="#e8743b" stroke-width="1.7"/></svg>',
 };
@@ -518,7 +518,7 @@ function fillSide() {
   for (const row of L.rows) {
     if (row.kind === "gate") {
       const s = el("div", "src is-gate");
-      s.innerHTML = `<span class="glyph" style="--acc:${GOLD}">${ICON.gate}</span>`;
+      s.innerHTML = `<span class="glyph" style="--acc:var(--band-gold)">${ICON.gate}</span>`;
       const t = el("span", "txt");
       t.append(el("span", "nm", S.phone ? "Lock" : "Heavy test lock"));
       t.append(el("span", "sub", "Heavy runs share a few slots. Each line in the flood is one run queued."));
@@ -1094,6 +1094,24 @@ function render2D() {
 // ---------------------------------------------------------------- overlay (2D, redrawn only on change)
 const ov = ovc.getContext("2d");
 const FONT = getComputedStyle(root).getPropertyValue("--font");
+// What the overlay writes and rules with: the page's palette, read when it changes.
+// The rivers' water, the stone, the ivory and the colours that call you are fixed.
+const INKS = { wall: "--wall-bg", sunk: "--plinth-bg", line: "--card-line", text: "--text", dim: "--text-dim", quiet: "--text-quiet", faint: "--text-faint", gold: "--band-gold" };
+const readInks = () => {
+  const css = getComputedStyle(root);
+  return Object.fromEntries(Object.entries(INKS).map(([k, name]) => [k, css.getPropertyValue(name).trim()]));
+};
+let inks = readInks();
+/** `ink` (#rrggbb), seen through at `alpha`. */
+const see = (ink, alpha) => ink + Math.round(alpha * 255).toString(16).padStart(2, "0");
+/** Draw in the palette now worn; nothing when it has not changed (the phone says it with every snapshot). */
+function repaint() {
+  const next = readInks();
+  if (Object.keys(INKS).every((k) => next[k] === inks[k])) return;
+  inks = next;
+  S.dirtyOv = true;
+  kick();
+}
 function niceStep(span, px) {
   const steps = [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600];
   const min = S.phone ? 62 : 84;
@@ -1116,14 +1134,14 @@ function drawOverlay() {
   const xs = xOf(S.win.start);
   if (xs > 0) {
     ctx.save();
-    ctx.fillStyle = "rgba(14,12,10,.7)"; ctx.fillRect(0, axis.h, xs, L.VH - axis.h);
+    ctx.fillStyle = see(inks.sunk, .7); ctx.fillRect(0, axis.h, xs, L.VH - axis.h);
     // The hatch's diagonals run a plot height to the right: kept inside the strip they shade.
     ctx.beginPath(); ctx.rect(0, axis.h, xs, L.VH - axis.h); ctx.clip();
-    ctx.strokeStyle = "rgba(155,152,149,.22)"; ctx.lineWidth = 1;
+    ctx.strokeStyle = see(inks.faint, .22); ctx.lineWidth = 1;
     for (let x = -L.VH; x < xs; x += 9) { ctx.beginPath(); ctx.moveTo(x, L.VH); ctx.lineTo(x + L.VH, axis.h); ctx.stroke(); }
     ctx.restore();
-    ctx.fillStyle = "rgba(14,12,10,1)"; ctx.fillRect(0, axis.h, Math.min(xs, 0), 0);
-    if (xs > 90) { ctx.fillStyle = "#9b9895"; ctx.font = `500 12px ${FONT}`; ctx.textAlign = "right"; ctx.fillText("before the record", xs - 8, axis.h + 18); }
+    ctx.fillStyle = inks.sunk; ctx.fillRect(0, axis.h, Math.min(xs, 0), 0);
+    if (xs > 90) { ctx.fillStyle = inks.faint; ctx.font = `500 12px ${FONT}`; ctx.textAlign = "right"; ctx.fillText("before the record", xs - 8, axis.h + 18); }
   }
   // ticks
   const step = niceStep(span, W);
@@ -1135,14 +1153,14 @@ function drawOverlay() {
     const x = Math.round(xOf(tk)) + .5;
     const local = (tk + off) % 86400;
     const midnight = local === 0;
-    ctx.strokeStyle = midnight ? "rgba(201,162,74,.35)" : "rgba(237,234,231,.07)";
+    ctx.strokeStyle = midnight ? see(inks.gold, .35) : see(inks.text, .07);
     ctx.beginPath(); ctx.moveTo(x, axis.h - 6); ctx.lineTo(x, L.VH); ctx.stroke();
-    ctx.fillStyle = midnight ? GOLD : "#a7a4a1";
+    ctx.fillStyle = midnight ? inks.gold : inks.quiet;
     const lbl = midnight ? fmtDay.format(new Date(tk * 1000)) : hm(tk);
     if (x > 24 && x < W - 60) ctx.fillText(lbl, x, 21);
     lastDay = midnight ? tk : lastDay;
   }
-  ctx.strokeStyle = "#343230"; ctx.beginPath(); ctx.moveTo(0, axis.h - .5); ctx.lineTo(W, axis.h - .5); ctx.stroke();
+  ctx.strokeStyle = inks.line; ctx.beginPath(); ctx.moveTo(0, axis.h - .5); ctx.lineTo(W, axis.h - .5); ctx.stroke();
 
   for (const row of L.rows) {
     if (row.kind === "gate") drawGate(ctx, row);
@@ -1163,14 +1181,14 @@ function drawOverlay() {
   const nx = xOf(S.win.end);
   if (nx >= -2 && nx <= W + 2) {
     const x = Math.min(W - 1, Math.round(nx)) + .5;
-    ctx.strokeStyle = GOLD; ctx.lineWidth = 2;
+    ctx.strokeStyle = inks.gold; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(x, axis.h - 2); ctx.lineTo(x, L.VH); ctx.stroke();
     ctx.lineWidth = 1;
     const label = "now " + hm(S.win.end);
     ctx.font = `600 12px ${FONT}`;
     const tw = ctx.measureText(label).width + 14;
     const lx = clamp(x - tw / 2, 2, W - tw - 2);
-    ctx.fillStyle = GOLD; roundRect(ctx, lx, 5, tw, 21, 4); ctx.fill();
+    ctx.fillStyle = inks.gold; roundRect(ctx, lx, 5, tw, 21, 4); ctx.fill();
     ctx.fillStyle = "#000"; ctx.textAlign = "left"; ctx.fillText(label, lx + 7, 20);
   }
   drawFlood();
@@ -1210,13 +1228,13 @@ function drawGate(ctx, row) {
   const per = (row.h - 30 - 8) / g.maxD;
   if (px > 40 && px < W - 40) {
     const y = top - g.maxD * per;
-    ctx.fillStyle = "#edeae7"; ctx.font = `600 12.5px ${FONT}`;
+    ctx.fillStyle = inks.text; ctx.font = `600 12.5px ${FONT}`;
     const txt = `${g.maxD} queued at ${hm(g.peakAt)}`;
     const tw = ctx.measureText(txt).width;
     const left = px + 10 + tw < W - 4;
     ctx.textAlign = left ? "left" : "right";
     ctx.fillText(txt, px + (left ? 10 : -10), Math.max(row.y + 13, y + 4));
-    ctx.strokeStyle = "#edeae7"; ctx.beginPath(); ctx.moveTo(px + .5, Math.max(row.y + 4, y - 2)); ctx.lineTo(px + .5, Math.max(row.y + 4, y + 8)); ctx.stroke();
+    ctx.strokeStyle = inks.text; ctx.beginPath(); ctx.moveTo(px + .5, Math.max(row.y + 4, y - 2)); ctx.lineTo(px + .5, Math.max(row.y + 4, y + 8)); ctx.stroke();
   }
 }
 
@@ -1244,7 +1262,7 @@ function drawHolders(ctx, row, drawn) {
     if (xb <= xa) continue;
     const tw = ctx.measureText(h.name).width, tx = xa + 16;
     if (tx + tw + 6 > xb || tx < lastEnd + 10 || !clear(tx - 5, tx + tw + 5)) continue;
-    ctx.fillStyle = "rgba(14,12,10,.8)"; roundRect(ctx, tx - 5, top + 3, tw + 10, 17, 4); ctx.fill();
+    ctx.fillStyle = see(inks.sunk, .8); roundRect(ctx, tx - 5, top + 3, tw + 10, 17, 4); ctx.fill();
     ctx.fillStyle = h.accent; ctx.fillRect(tx - 5, top + 18, tw + 10, 2);
     ctx.fillStyle = "#f3ead7"; ctx.fillText(h.name, tx, top + 15);
     lastEnd = tx + tw;
@@ -1269,7 +1287,7 @@ function drawHolders(ctx, row, drawn) {
 
 function drawDam(ctx, x, cy, half) {
   const h = Math.max(10, half * 2 + 8);
-  ctx.fillStyle = "#8f8576"; ctx.strokeStyle = "#0e0c0a"; ctx.lineWidth = 1;
+  ctx.fillStyle = "#8f8576"; ctx.strokeStyle = inks.sunk; ctx.lineWidth = 1;
   ctx.fillRect(x - 2.5, cy - h / 2, 5, h); ctx.strokeRect(x - 2.5, cy - h / 2, 5, h);
   ctx.fillStyle = "#5c554b";
   for (let y = cy - h / 2 + 4; y < cy + h / 2 - 2; y += 5) ctx.fillRect(x - 2, y, 4, 1);
@@ -1284,16 +1302,16 @@ function drawShip(ctx, ship, cy, half, minGap) {
     if (last[k] != null && x - last[k] < minGap) continue;
     last[k] = x;
     if (k === "commit") {
-      ctx.fillStyle = "#f3ead7"; ctx.strokeStyle = "#0e0c0a"; ctx.lineWidth = 1;
+      ctx.fillStyle = "#f3ead7"; ctx.strokeStyle = inks.sunk; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.arc(x, cy, 2.3, 0, 7); ctx.fill(); ctx.stroke();
     } else if (k === "pr_open") {
       const y0 = cy - half - 2;
       ctx.strokeStyle = "#f3ead7"; ctx.lineWidth = 1.3;
       ctx.beginPath(); ctx.moveTo(x, cy); ctx.lineTo(x, y0 - 12); ctx.stroke();
-      ctx.fillStyle = GOLD; ctx.beginPath(); ctx.moveTo(x, y0 - 12); ctx.lineTo(x + 9, y0 - 9); ctx.lineTo(x, y0 - 6); ctx.fill();
+      ctx.fillStyle = inks.gold; ctx.beginPath(); ctx.moveTo(x, y0 - 12); ctx.lineTo(x + 9, y0 - 9); ctx.lineTo(x, y0 - 6); ctx.fill();
     } else if (k === "pr_merge") {
       const y0 = cy - half - 8;
-      ctx.fillStyle = GOLD; ctx.strokeStyle = "#0e0c0a"; ctx.lineWidth = 1;
+      ctx.fillStyle = inks.gold; ctx.strokeStyle = inks.sunk; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(x, y0 - 6); ctx.lineTo(x + 5, y0); ctx.lineTo(x, y0 + 6); ctx.lineTo(x - 5, y0); ctx.closePath(); ctx.fill(); ctx.stroke();
     } else if (k === "ci_red") {
       const y0 = cy + half + 8;
@@ -1321,7 +1339,7 @@ function drawRiver(ctx, row, r) {
     ctx.strokeStyle = r.accent; ctx.lineWidth = 1.5;
     for (const rr of [4, 8]) { ctx.globalAlpha = (dim ? .45 : 1) * (rr === 4 ? .9 : .4); ctx.beginPath(); ctx.arc(sx, cy, rr, 0, 7); ctx.stroke(); }
     ctx.globalAlpha = dim ? .45 : 1; ctx.lineWidth = 1;
-    ctx.setLineDash([2, 5]); ctx.strokeStyle = "rgba(155,152,149,.25)";
+    ctx.setLineDash([2, 5]); ctx.strokeStyle = see(inks.faint, .25);
     ctx.beginPath(); ctx.moveTo(0, cy + .5); ctx.lineTo(sx - 10, cy + .5); ctx.stroke(); ctx.setLineDash([]);
   }
   // dams at the end of each lock wait, with a thread up to the gate it backed up against
@@ -1332,7 +1350,7 @@ function drawRiver(ctx, row, r) {
     if (x < -4 || xs > W + 4) continue;
     if (x - xs < 1.5 && (S.view.t1 - S.view.t0) > 7200) continue;
     const half = hwAt(row.key, x - 2) * H2;
-    ctx.strokeStyle = "rgba(201,162,74,.28)"; ctx.setLineDash([1, 3]);
+    ctx.strokeStyle = see(inks.gold, .28); ctx.setLineDash([1, 3]);
     ctx.beginPath(); ctx.moveTo(x + .5, cy - half - 4); ctx.lineTo(x + .5, canalY(gr) + 22); ctx.stroke(); ctx.setLineDash([]);
     drawDam(ctx, x, cy, half);
   }
@@ -1342,7 +1360,7 @@ function drawRiver(ctx, row, r) {
     if (s.state !== "tool_wait" || !s.note) continue;
     const xa = xOf(s.start), xb = xOf(s.end);
     if (xb - xa < 44 || xb < 0 || xa > W) continue;
-    ctx.fillStyle = "#b3b0ad"; ctx.fillText(s.note, Math.max(2, xa + 3), row.y + row.h - 5);
+    ctx.fillStyle = inks.dim; ctx.fillText(s.note, Math.max(2, xa + 3), row.y + row.h - 5);
   }
   const minGap = (S.view.t1 - S.view.t0) > 6 * 3600 ? 8 : 4;
   drawShip(ctx, r.ship, cy, Math.max(4, hwAt(row.key, xOf(r.ship[0]?.at ?? 0)) * H2), minGap);
@@ -1353,9 +1371,9 @@ function drawRiver(ctx, row, r) {
     const age = S.win.end - since;
     const txt = state === "waiting_you" ? `asking you, ${dur(age)}` : state === "ended" ? `ended ${dur(age)} ago` : state === "done" ? `done ${dur(age)} ago` : `${WORD[state].toLowerCase()}, ${dur(age)}`;
     ctx.font = `600 11px ${FONT}`; ctx.textAlign = "right";
-    ctx.lineWidth = 4; ctx.strokeStyle = "#12100e"; ctx.lineJoin = "round";
+    ctx.lineWidth = 4; ctx.strokeStyle = inks.wall; ctx.lineJoin = "round";
     ctx.strokeText(txt, W - 6, row.y + 12);
-    ctx.fillStyle = state === "waiting_you" ? "#e69f00" : state === "done" ? "#3fc79c" : "#d6d2ce";
+    ctx.fillStyle = state === "waiting_you" ? "#e69f00" : state === "done" ? "#3fc79c" : inks.text;
     ctx.fillText(txt, W - 6, row.y + 12); ctx.lineWidth = 1;
     tagLimit = W - 6 - ctx.measureText(txt).width - 8;
   }
@@ -1374,7 +1392,7 @@ function drawRiver(ctx, row, r) {
     if (x < lastTag + 8 || x + tw > tagLimit) continue;
     lastTag = x + tw;
     tags.push([x, x + tw]);
-    ctx.lineWidth = 4; ctx.strokeStyle = "#12100e"; ctx.lineJoin = "round";
+    ctx.lineWidth = 4; ctx.strokeStyle = inks.wall; ctx.lineJoin = "round";
     ctx.strokeText(txt, x, row.y + 12);
     ctx.fillStyle = "#e69f00";
     ctx.fillText(txt, x, row.y + 12);
@@ -1411,8 +1429,8 @@ function drawLane(ctx, row) {
     const txt = runLabel(run), tw = ctx.measureText(txt).width;
     const tx = xa + 3;
     if (tx + tw + 4 > xb || tx < lastEnd + 8) continue;
-    ctx.fillStyle = "rgba(14,12,10,.78)"; roundRect(ctx, tx - 2, row.y + 1, tw + 4, row.h - 2, 3); ctx.fill();
-    ctx.fillStyle = "#cfcac4"; ctx.fillText(txt, tx, row.y + row.h - 4);
+    ctx.fillStyle = see(inks.sunk, .78); roundRect(ctx, tx - 2, row.y + 1, tw + 4, row.h - 2, 3); ctx.fill();
+    ctx.fillStyle = inks.text; ctx.fillText(txt, tx, row.y + row.h - 4);
     lastEnd = tx + tw;
   }
   ctx.globalAlpha = 1;
@@ -1443,7 +1461,7 @@ function drawHeadless(ctx, row) {
   // threads from the queued share of the river up to the gate, one per release
   if (!S.expanded) {
     const gr = gateRow();
-    ctx.strokeStyle = "rgba(201,162,74,.10)";
+    ctx.strokeStyle = see(inks.gold, .10);
     ctx.setLineDash([1, 3]);
     let lastX = -9;
     for (const w of S.gate.waits) {
@@ -1970,5 +1988,5 @@ function hide() {
   probe = null;
 }
 
-return { update, show, hide, get shown() { return !root.hidden; } };
+return { update, show, hide, repaint, get shown() { return !root.hidden; } };
 }

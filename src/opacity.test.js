@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { DEFAULT_OPACITY, FULL_INK_BELOW, HALO_BELOW, REDUCED_TRANSPARENCY, STEP, applyOpacity, inkFor, snap, subscribeOpacity, wantsSolid } from "./opacity.js";
+import { DEFAULT_OPACITY, FULL_INK_BELOW, HALO_BELOW, REDUCED_TRANSPARENCY, STEP, applyOpacity, inkFor, snap, subscribeOpacity, wantsSolid, schemeOf } from "./opacity.js";
 import { ROWS } from "./settings/registry.js";
 
 const root = () => {
@@ -104,7 +104,12 @@ test("no word fades: every opacity under 1 in the stylesheet dims a part that is
     ".chip[data-placeholder] .mark", // Copilot's icon until #323
     ".chip[data-stale] :is(.pips, .mark svg)", // a stale chip's pips and icon; its words and monogram keep their ink
   ].sort());
-  const lightFull = css.match(/@media \(prefers-color-scheme: light\) \{\s*\/\*[^*]*\*\/\s*:root\[data-ink="full"\] #panel \{([^}]*)\}/);
+  const lightFull = css.match(/:root\[data-scheme="light"\]\[data-ink="full"\] #panel \{([^}]*)\}/);
   assert.ok(lightFull, "the light full-ink rule");
   for (const token of ["--text", "--text-dim", "--route"]) assert.match(lightFull[1], new RegExp(`${token}: #100e0c`), token);
+});
+
+test("the gauge's scheme is the palette's: light only where the page says so", () => {
+  const win = (dataset) => ({ document: { documentElement: { dataset } } });
+  assert.deepEqual([{ scheme: "light" }, {}, { scheme: "dark" }].map((d) => schemeOf(win(d))), ["light", "dark", "dark"]);
 });

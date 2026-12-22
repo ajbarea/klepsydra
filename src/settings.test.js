@@ -436,7 +436,7 @@ test("a row's default marks it changed only while its value differs", () => {
   assert.equal(changed(row("voices_mode"), null), false, "no mode matches: not a choice of AJ's to undo");
   assert.equal(changed(row("ping"), undefined), false, "not read yet");
   assert.equal(changed(row("queue_file"), "/q.md"), false, "a file has no default to go back to");
-  for (const r of ROWS.filter((x) => "fallback" in x && x.control.options)) assert.ok(r.control.options.some((o) => o.value === r.fallback), `${r.id} offers its default`);
+  for (const r of ROWS.filter((x) => "fallback" in x && x.control.options && x.fallback !== null)) assert.ok(r.control.options.some((o) => o.value === r.fallback), `${r.id} offers its default`);
   assert.equal(valueWords(row("card_density"), "auto"), "Auto");
   assert.equal(valueWords(row("gauge_opacity"), 85), "85%");
   assert.equal(valueWords(row("meter_shown"), true), "on");

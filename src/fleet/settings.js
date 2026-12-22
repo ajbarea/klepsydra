@@ -5,6 +5,7 @@
 
 import { createLog } from "../log.js";
 import { changed, filterRows, ROWS, SECTIONS } from "../settings/registry.js";
+import { dialTrack, hueOf, leastContrast, likeName, nearCall, paletteOf, swatch, tokensOf } from "./palette.js";
 import { createStage } from "./stage.js";
 
 const log = createLog("fleet/settings");
@@ -518,13 +519,16 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
       if (row.control.options) list(row.control.options);
       stop();
       e.ctrl.append(group);
+      const dial = row.control.dial ? hueDial(e, (value) => run(value, group)) : null;
       return {
         pick,
         show(view) {
-          if (view.options) list(view.options);
+          if (view.options && !row.control.options) list(view.options);
           if (!("value" in view)) return;
-          for (const b of radios) b.setAttribute("aria-checked", String(b.dataset.value === String(view.value)));
+          const now = String(view.shows ?? view.value);
+          for (const b of radios) b.setAttribute("aria-checked", String(b.dataset.value === now));
           stop();
+          dial?.(now);
         },
       };
     }
@@ -638,12 +642,36 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     };
   }
 
-  /** The picture on a choice's card: a layout's plan, or three of a cast's faces. */
+  /** The palette's hue dial, for one of your own; returns the function that shows palette `id` on it. */
+  function hueDial(e, pick) {
+    const input = make("input", { type: "range", min: "0", max: "359", step: "1", className: "hue-dial" });
+    input.setAttribute("aria-label", "Your own hue");
+    input.setAttribute("aria-describedby", `hue-says-${e.row.id}`);
+    input.style.setProperty("--track-hues", dialTrack());
+    const says = make("span", { className: "hue-says", id: `hue-says-${e.row.id}` });
+    e.ctrl.append(make("div", { className: "hue-row" }, make("span", { className: "hue-label", textContent: "Your own" }), input), says);
+    input.addEventListener("input", () => pick(`hue:${input.value}`));
+    return (id) => {
+      const { hue } = paletteOf(id);
+      const own = hueOf(id) !== null;
+      if (hue !== undefined) input.value = String(hue);
+      input.classList.toggle("own", own);
+      input.setAttribute("aria-valuetext", hue === undefined ? "No hue of your own" : `${hue} degrees, ${likeName(hue)}`);
+      const tokens = tokensOf(id);
+      const least = tokens["--text"] ? `The faintest words keep ${leastContrast(tokens).toFixed(1)}:1 contrast; 4.5:1 is the bar.` : "";
+      says.textContent = own && nearCall(hue) ? `This hue is close to the amber and red that call you, so accents stay gold. ${least}` : least;
+    };
+  }
+
+  /** The picture on a choice's card: a layout's plan, a palette's colours, or three of a cast's faces. */
   function art(kind, value) {
     const box = make("span", { className: `choice-art art-${kind}` });
     box.setAttribute("aria-hidden", "true");
     if (kind === "layout") box.innerHTML = `<svg viewBox="0 0 64 40">${LAYOUT_ART[value] ?? ""}</svg>`;
-    else
+    else if (kind === "palette") {
+      const { ground, card, word, accent } = swatch(value);
+      box.innerHTML = `<svg viewBox="0 0 64 34" preserveAspectRatio="none"><rect width="64" height="34" fill="${ground}"/><path fill="none" stroke="${accent}" stroke-width="4" stroke-linecap="round" d="M-3 27q9-6 18 0t18 0 18 0 18 0"/><rect x="7" y="6" width="36" height="12" rx="3" fill="${card}"/><rect x="11" y="10.5" width="20" height="3" rx="1.5" fill="${word}"/></svg>`;
+    } else
       preview?.faces?.(value).then(
         (faces) => box.replaceChildren(...faces.map((src) => make("img", { src, alt: "", decoding: "async" }))),
         (err) => log.warn(`settings: the ${value} faces could not be shown`, err),

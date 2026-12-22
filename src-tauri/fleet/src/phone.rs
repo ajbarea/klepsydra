@@ -450,14 +450,15 @@ struct Shared {
 }
 
 /// The parts of the phone's snapshot: the fleet's phone view, the usage
-/// readings' once a usage source has been read, the character theme once
-/// the app has named one, the CI watch's view once `ci.json` was read,
+/// readings' once a usage source has been read, the character theme and the
+/// palette once the app has named one, the CI watch's view once `ci.json` was read,
 /// and the fleet's health once `fleet-health.json` was read.
 #[derive(Default)]
 struct Parts {
     fleet: Option<Value>,
     usage: Option<Value>,
     theme: Option<&'static str>,
+    palette: Option<Value>,
     ci: Option<Value>,
     health: Option<Value>,
 }
@@ -483,6 +484,10 @@ impl Feed {
             }
             if let Some(theme) = parts.theme {
                 map.insert("theme".into(), Value::from(theme));
+            }
+            // Null too, once named: a phone in a chosen palette must hear it was reset.
+            if let Some(palette) = &parts.palette {
+                map.insert("palette".into(), palette.clone());
             }
             // Null too, once read: a phone that saw a view must hear it is gone.
             if let Some(ci) = &parts.ci {
@@ -816,6 +821,11 @@ impl Server {
     pub fn set_theme(&self, id: &str) {
         let theme = crate::theme::known(Some(id));
         self.feed.update(|p| p.theme = Some(theme));
+    }
+
+    /// Have every phone wear the palette `id` names; null when none is chosen.
+    pub fn set_palette(&self, id: Value) {
+        self.feed.update(|p| p.palette = Some(id));
     }
 
     /// Show every phone the CI watch's view (`ci::view`); null clears it.
@@ -2072,6 +2082,26 @@ mod tests {
             next_item(&mut r),
             ": keepalive",
             "the same theme again is nothing new"
+        );
+    }
+
+    #[test]
+    fn the_palette_rides_on_the_snapshot_and_a_reset_reaches_open_streams() {
+        let p = serve(QUICK);
+        let addr = p.server.addr();
+        p.server.publish(&snapshot(1));
+        let (_, _, body) = get(addr, "GET", "/fleet.json", "");
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert!(v.get("palette").is_none(), "none named yet");
+        p.server.set_palette(Value::from("ocean"));
+        let (code, mut r) = open_events(addr);
+        assert_eq!(code, 200);
+        assert_eq!(data(&next_item(&mut r))["palette"], "ocean");
+        p.server.set_palette(Value::Null);
+        let back = data(&next_item(&mut r));
+        assert!(
+            back.get("palette").is_some_and(Value::is_null),
+            "a phone in Ocean hears that none is chosen now"
         );
     }
 

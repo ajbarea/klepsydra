@@ -55,7 +55,7 @@ test("every badge meets 3:1 against the strip's backdrop, and its symbol against
   // The ring is the panel's own colour: what every badge sits on.
   // At the default opacity: the alpha is the setting's token.
   const style = read("./style.css");
-  const panel = token(style, "--panel-bg").replace("var(--panel-alpha)", token(style, "--panel-alpha"));
+  const panel = token(style, "--panel-bg").replace("var(--panel-rgb)", token(style, "--panel-rgb")).replace("var(--panel-alpha)", token(style, "--panel-alpha"));
   assert.equal(over(panel, ring), ring.toLowerCase(), "ring matches the panel over a dark desktop");
   const onWhite = over(panel, "#ffffff");
   for (const [tone, t] of Object.entries(all)) {

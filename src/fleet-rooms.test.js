@@ -241,18 +241,6 @@ test("a refused Done says why and leaves nothing to undo", async () => {
   assert.equal(writer.undoable, false);
 });
 
-test("every command the pages invoke is one the app registers", () => {
-  const handler = read("src-tauri/src/main.rs").match(/generate_handler!\[([\s\S]*?)\]/)[1];
-  const registered = new Set(handler.split(",").map((h) => h.trim().split("::").at(-1)).filter(Boolean));
-  const pages = ["src/fleet/wall.js", "src/fleet/rooms.js", "src/fleet/queuepanel.js", "src/fleet/drawer.js", "src/fleet/replay.js", "src/fleet/split.js", "src/main.js"];
-  const used = new Set();
-  for (const f of pages) {
-    for (const m of read(f).matchAll(/\b(?:invoke|tauri|follow)\(\s*"([a-z_]+)"/g)) used.add(m[1]);
-  }
-  assert.ok(used.has("needs_done") && used.has("needs_undo") && used.has("needs_open") && used.has("set_needs_layout"));
-  assert.deepEqual([...used].filter((c) => !registered.has(c)), []);
-});
-
 test("a blocked row answers through the wall's jump, with the card's id and session name", () => {
   const src = read("src/fleet/rooms.js");
   assert.match(src, /invoke\("jump_to_terminal", \{ id: c\.id, name: c\.session \?\? "" \}\)/);

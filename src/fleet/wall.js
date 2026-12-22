@@ -38,6 +38,7 @@ import { createLog } from "../log.js";
 import { FIX_STEPS, buildEntries, buttonTitle, firstModel, launchArgs, menuEntries, pickDefault, roomWords } from "./newsession.js";
 import { mountSettings } from "./settings.js";
 import { WORKERS } from "./stage.js";
+import { DEFAULT_PALETTE, hueOf, paletteFor, paletteId, paletteOf, subscribePalette, tokensOf, wear } from "./palette.js";
 
 const FIRST_THEME_MS = 1500; // the longest the first paint waits for the app to name the theme
 const TICK_MS = 15_000; // ages re-render between snapshots, as on the gauge
@@ -446,10 +447,23 @@ function updateBackdrop(theme) {
   const bd = theme?.backdrop;
   const motif = bd?.motif || "forge";
   wallBackdrop.dataset.motif = motif;
-  if (bd?.glow) wallBackdrop.style.setProperty("--bg-glow", bd.glow);
-  if (bd?.secondary) wallBackdrop.style.setProperty("--bg-secondary", bd.secondary);
+  // A tinted palette lights the backdrop itself (palette.js); the theme's light is for the two that do not.
+  const lit = tokensOf(paletteWorn)["--bg-glow"];
+  for (const [name, colour] of [["--bg-glow", bd?.glow], ["--bg-secondary", bd?.secondary]]) {
+    if (colour && !lit) wallBackdrop.style.setProperty(name, colour);
+    else wallBackdrop.style.removeProperty(name);
+  }
 }
-updateBackdrop(cast);
+// The palette every surface wears: the one chosen (the app's word, or a pick
+// not saved yet), else the character theme's own.
+let paletteChosen = null;
+let paletteWorn = DEFAULT_PALETTE;
+function wearPalette() {
+  paletteWorn = wear(document.documentElement, paletteFor(paletteChosen, cast), { served });
+  updateBackdrop(cast);
+  clock.repaint();
+  settingsController?.sync("palette");
+}
 let request = null; // the snapshot's wrap-up, while one is shown
 let native = false; // the snapshot's flag for a native Linux app, which reaches tmux itself (launch.rs NATIVE)
 // The Ledger and the Queue share the right edge, one open at a time. Docked,
@@ -1340,7 +1354,13 @@ function receive(message) {
     }
     return;
   }
-  const theme = Array.isArray(message?.sessions) ? () => wearSoon(message.theme, false) : () => null;
+  const theme = Array.isArray(message?.sessions)
+    ? () => {
+        paletteChosen = message.palette ?? null;
+        wearPalette();
+        return wearSoon(message.theme, false);
+      }
+    : () => null;
   inbox = inbox
     .then(theme)
     .then(() => take(message))
@@ -2185,7 +2205,7 @@ function put(next, theme, paint) {
   themeShown = next;
   settingsController?.sync("character_theme");
   settingsController?.dress();
-  updateBackdrop(theme);
+  wearPalette();
   const src = keeperOf(cast);
   if (src && keeper.getAttribute("src") !== src) keeper.src = src;
   if (!paint || next === was) return;
@@ -2254,9 +2274,49 @@ function chooseTheme(id) {
     if (now) saveTheme();
   });
 }
+// The palette: worn at once as it is picked, saved once the pick rests, so a
+// drag round the dial or a held arrow key writes prefs.json once. The app
+// sends back what it kept, which a newer pick outranks.
+const PALETTE_SAVE_MS = 400;
+let paletteSaving = 0;
+let paletteNote = "";
+function savePalette() {
+  clearTimeout(paletteSaving);
+  paletteSaving = 0;
+  if (!inTauri) return;
+  const asked = paletteChosen;
+  tauri("set_palette", { palette: asked }).then(
+    () => sayPalette(""),
+    (err) => {
+      log.error(`set_palette refused palette ${asked}`, err);
+      sayPalette(`Not saved: ${err}`);
+    },
+  );
+}
+function sayPalette(text) {
+  paletteNote = text;
+  settingsController?.sync("palette");
+}
+/** Wear palette `id`, null for the character theme's own, and save it once it rests. */
+function choosePalette(id) {
+  paletteChosen = id === null ? null : paletteId(id);
+  paletteNote = "";
+  wearPalette();
+  clearTimeout(paletteSaving);
+  paletteSaving = setTimeout(savePalette, PALETTE_SAVE_MS);
+}
+/** Run `change` as one fade over the whole page when `fade` and the reader allows it; at once otherwise (a drag round the dial). */
+const turnTo = (change, fade) => (fade && canSlide() ? document.startViewTransition(change).updateCallbackDone : change());
+if (!served)
+  subscribePalette((id) => {
+    if (paletteSaving) return;
+    paletteChosen = id;
+    wearPalette();
+  }, { inTauri, follow, log, search: location.search });
 // A choice still waiting is saved before the picker, the window or the page
 // lets go of it: a click on the tray's Quit first takes the focus away.
 const flushTheme = () => {
+  if (paletteSaving) savePalette();
   if (saving) saveTheme();
   else if (picking) flushNow = true;
 };
@@ -2345,6 +2405,15 @@ const settingsPage = () => (settingsController ??= mountSettings({
       write: chooseTheme,
       latest: true,
       flush: () => flushTheme(),
+    },
+    palette: {
+      view: () => {
+        const own = paletteFor(null, cast); // what is worn with none chosen
+        // Choosing that one is no change from the default to mark.
+        return { value: paletteChosen === own ? null : paletteChosen, shows: paletteWorn, options: [{ value: null, label: paletteOf(own).name }], note: paletteNote };
+      },
+      write: (id) => turnTo(() => choosePalette(id), id === null || hueOf(id) === null),
+      flush: () => paletteSaving && savePalette(),
     },
     meter: { view: inApp(() => ({ value: meterShown })), write: setMeter },
     opacity: {
