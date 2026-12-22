@@ -1,5 +1,23 @@
 # IMPL: klepsydra main
 
+## Branch fix/show-card-977 (#977): a card asked for always ends in view
+- One path, `bringCard` in `src/fleet/wall.js`, for the four ways to ask (a message's Show card, a Needs you row's, a click on
+  the gauge, a card asked for before it is drawn): leave Streams or a room (`rooms.showWall()`), then Settings (it gives back
+  the panels it shut), dismiss dialogs, popovers and menus (`dismissOverlays`, shared with Settings), then `edge.uncover()`
+  (sidepanel.js) shuts any panel, the Ledger too, that is not docked beside the wall.
+- Enter: a message's Show card has it before a focused Needs you row in layout E, as in B and D.
+- Check: `show_card` in `scripts/test_rooms_browser.py`, every start page by click, Enter and gauge.
+- Review r1 (fresh Opus, on 0511ea67): 2 Should-fix (Settings gave a panel back over the card; a focused row took Enter), 1 Minor, fixed.
+- Review r2 (fresh Opus, on aad6faca): 1 Should-fix (an open portrait or confirmation stayed over the card), 2 Minor; fixed but one
+  (a modal Ledger shut this way is stored shut, as Escape stores it).
+- Review r3 (fresh Opus, on 0cb46996): 2 Should-fix (a card that never came kept clearing the page; the wrap-up cell was vacuous), fixed;
+  each new cell fails with its fix taken out.
+- Review r4 (fresh Opus, on 48916e77): with motion on, a new card is drawn inside its slide, after the wall looked for it;
+  `whenDrawn` waits for it. Main lost the card there too. The check has cells with motion now.
+- Not here: the issue's "Also worth improving" (a highlight, naming two finishers).
+**Next**: CI green, merge by the orchestrator.
+**Verify**: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py`.
+
 ## Branch fix/single-instance-978 (#978): one copy of the app at a time
 - `one_copy` in `src-tauri/src/main.rs`: Tauri's own single-instance plugin, registered before every other plugin, so a
   second start hands over and exits before it touches the data folder. A test copy (`second_copy()`: its own

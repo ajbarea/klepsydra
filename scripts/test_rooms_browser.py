@@ -64,6 +64,7 @@ window.__TAURI__ = { core: {
     if (cmd === 'get_needs_layout') return Promise.resolve(window.__layout);
     if (cmd === 'get_panel_width') return Promise.resolve(window.__panelWidths[args.panel] ?? null);
     if (cmd === 'read_usage') return Promise.resolve([]);
+    if (cmd === 'ledger_today') return fetch('/scripts/fixtures/ledger-demo.json').then((r) => r.json()).then(({ at, ...v }) => v);
     if (cmd === 'engines_status') return Promise.resolve({ claude: [], agy: false, copilot: false });
     if (cmd === 'new_session_prefs') return Promise.resolve({ default: null, last: null });
     window.__calls.push([cmd, JSON.parse(JSON.stringify(args ?? null))]);
@@ -158,13 +159,13 @@ def calmed(v):
     return v
 
 
-def open_wall(browser, port, layout, width, height, needs, scheme="dark", panel_widths=None, calm=False):
+def open_wall(browser, port, layout, width, height, needs, scheme="dark", panel_widths=None, calm=False, motion="reduce"):
     fixture = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
     at = fixture.pop("at")
     snapshot = shifted(fixture, int(time.time()) - at)
     if calm:
         snapshot = calmed(snapshot)
-    page = browser.new_page(viewport={"width": width, "height": height}, color_scheme=scheme, reduced_motion="reduce")
+    page = browser.new_page(viewport={"width": width, "height": height}, color_scheme=scheme, reduced_motion=motion)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     if scheme == "light":
@@ -249,6 +250,7 @@ def checks(run, browser, port, needs, shots):
             run.check(page.errors == [], f"{tag}: no page error", page.errors)
             page.close()
     view_switch(run, browser, port, needs)
+    show_card(run, browser, port, needs)
     return blocks
 
 
@@ -626,6 +628,134 @@ def flow_b(run, page, needs):
     page.keyboard.press("n")
     page.keyboard.press("Escape")
     run.check(state(page)["view"] == "agents", f"{tag}: Esc returns to Agents", state(page)["view"])
+
+
+SHOWN = """(id) => {
+  const card = document.querySelector(`#wall > .card[data-key="${id}"]`);
+  const r = card.getBoundingClientRect();
+  // Each corner and the middle: a panel over one side of the card covers it too.
+  const spots = [[0.5, 0.5], [0.05, 0.1], [0.95, 0.1], [0.05, 0.9], [0.95, 0.9]];
+  const at = spots.map(([x, y]) => document.elementFromPoint(r.x + r.width * x, r.y + r.height * y)).find((e) => !card.contains(e));
+  return {
+    view: document.body.dataset.view, panel: document.querySelector('#needs-room').checkVisibility(),
+    focused: document.activeElement === card, inView: r.top >= 0 && r.bottom <= innerHeight + 1,
+    seen: at === undefined, over: at?.id || at?.className || null,
+  };
+}"""
+
+
+OPENS = {"day": "t", "settings": "Control+,", "needs": "n"}
+
+
+def show_card(run, browser, port, needs, part=0, parts=1):
+    """A card asked for ends in view, on top and focused, whatever stood over the wall (#977): by a message's
+    Show card, clicked or with Enter, and by a click on the gauge, whose request the app sends as `focus`.
+    `part` of `parts` runs every so many of the cells, to share them between processes."""
+    cell = 0
+    over = ("agents", "day", "settings", "day settings", "needs", "needs settings", "ledger settings")
+    for layout, width, height, starts in (
+        ("E", 1920, 1000, (*over, "needs full", "needs full settings", "ledger full", "ledger full settings", "portrait", "wrapup")),
+        ("E", 900, 600, (*over, "ledger")),
+        ("B", 1920, 1000, ("needs", "needs settings")),
+        ("D", 1920, 1000, ("needs", "needs settings")),
+    ):
+        for start in starts:
+            for way in ("click", "Enter", "gauge"):
+                # A dialog, or a Ledger that is modal or full screen, holds the pointer and the keys: only the gauge asks then.
+                if start in ("ledger", "ledger full", "portrait", "wrapup") and way != "gauge":
+                    continue
+                cell += 1
+                if cell % parts != part:
+                    continue
+                tag = f"{layout} at {width}, {start}, by {way}"
+                page = open_wall(browser, port, layout, width, height, needs)
+                snap = json.loads(json.dumps(page.snapshot))
+                # The card furthest right on the screen: the one an overlay panel lies on.
+                right = page.evaluate("[...document.querySelectorAll('#wall > .card')].map((c) => c.dataset.key).reverse()")
+                done = min((x for x in snap["sessions"] if x["status"] == "working"), key=lambda x: right.index(x["session_id"]))
+                done["status"], done["status_at"] = "done", int(time.time())
+                # A dialog about sessions closes itself when one changes, so there the change comes first.
+                dialog = start in ("portrait", "wrapup")
+                if dialog:
+                    page.evaluate("(s) => window.__channel.onmessage(s)", snap)
+                    page.wait_for_timeout(300)
+                for step in start.split():
+                    if step in OPENS:
+                        page.keyboard.press(OPENS[step])
+                    elif step == "ledger":
+                        page.click("#ledger-open")
+                    elif step == "portrait":
+                        page.click("#wall > .card .look")
+                    elif step == "wrapup":
+                        page.click("#wrapup-open")
+                    elif step == "full":
+                        page.click("#ledger .ledger-full" if start.startswith("ledger") else "#needs-room .needs-full")
+                        if start == "needs full":  # off its button, whose Enter is its own
+                            page.focus("#needs-room .ny-row")
+                    page.wait_for_timeout(200)
+                last = start.split()[-1]
+                opened = {"agents": "true", "day": "document.body.dataset.view === 'day'", "needs": "document.querySelector('#needs-room').checkVisibility()",
+                          "settings": "document.documentElement.classList.contains('settings-open')", "ledger": "document.querySelector('#ledger').open",
+                          "full": "Boolean(document.querySelector('#ledger[data-mode=full], #needs-room[data-mode=full]'))",
+                          "portrait": "document.querySelector('#portrait').open", "wrapup": "document.querySelector('#end-dialog').open"}
+                run.check(page.evaluate(opened[last]), f"{tag}: the start is as said")
+                if not dialog:
+                    page.evaluate("(s) => window.__channel.onmessage(s)", snap)
+                    page.wait_for_timeout(300)
+                offer = page.locator("#room-toast .rt-action", has_text="Show card")
+                if way == "gauge":
+                    page.evaluate("(focus) => window.__channel.onmessage({ focus })", done["session_id"])
+                elif not offer.count():
+                    run.check(False, f"{tag}: the message offers Show card", state(page)["toast"])
+                elif way == "click":
+                    offer.click(timeout=3000)
+                else:
+                    # Over Settings the page's own keys are off, so there Enter is the button's.
+                    if start.endswith("settings"):
+                        offer.focus()
+                    page.keyboard.press("Enter")
+                page.wait_for_timeout(300)
+                got = page.evaluate(SHOWN, done["session_id"])
+                run.check(got["focused"] and got["inView"] and got["seen"], f"{tag}: ends on the card", got)
+                if (layout, width) == ("E", 1920) and start in ("needs", "needs settings"):
+                    run.check(got["panel"], f"{tag}: the panel beside the wall stays", got)
+                run.check(page.errors == [], f"{tag}: no page error", page.errors)
+                page.close()
+    # Asked for before it is drawn, it comes with the next snapshot, blocked: Needs you opens by itself, over a narrow
+    # wall. With motion the new card is drawn a moment later, inside its slide; asked for with its snapshot, it is no later.
+    for motion in ("reduce", "no-preference"):
+        for how in ("before its snapshot", "with it"):
+            page = open_wall(browser, port, "E", 900, 600, needs, motion=motion)
+            late = json.loads(json.dumps(page.snapshot))
+            late["sessions"].append({**late["sessions"][-1], "session_id": "late-one", "status": "needs_you", "status_at": int(time.time())})
+            if how == "with it":
+                page.evaluate("(s) => window.__channel.onmessage({ ...s, focus: 'late-one' })", late)
+            else:
+                page.evaluate("(focus) => window.__channel.onmessage({ focus })", "late-one")
+                page.evaluate("(s) => window.__channel.onmessage(s)", late)
+            page.wait_for_timeout(1500 if motion == "no-preference" else 300)  # past the slide
+            got = page.evaluate(SHOWN, "late-one")
+            run.check(got["focused"] and got["inView"] and got["seen"], f"E at 900, motion {motion}: a card asked for {how} ends in view", got)
+            page.close()
+    # One that never comes closes nothing, on the next snapshot or after.
+    page = open_wall(browser, port, "E", 1920, 1000, needs)
+    page.evaluate("window.__channel.onmessage({ focus: 'gone' })")
+    page.click("#wrapup-open")
+    for _ in range(3):
+        page.evaluate("(s) => window.__channel.onmessage(s)", page.snapshot)
+        page.wait_for_timeout(100)
+    run.check(page.evaluate("document.querySelector('#end-dialog').open"), "a card that never comes leaves an open question open")
+    page.close()
+    # Asked for from a question, before it is drawn: the question goes, and the card still comes.
+    page = open_wall(browser, port, "E", 1920, 1000, needs)
+    page.click("#wrapup-open")
+    page.evaluate("window.__channel.onmessage({ focus: 'late-one' })")
+    page.wait_for_timeout(100)
+    page.evaluate("(s) => window.__channel.onmessage(s)", late)
+    page.wait_for_timeout(300)
+    got = page.evaluate(SHOWN, "late-one")
+    run.check(got["focused"] and got["seen"], "asked for over an open question, a card not drawn yet still comes", got)
+    page.close()
 
 
 def flow_e(run, browser, port, needs):

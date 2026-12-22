@@ -667,8 +667,12 @@ export function createRooms({
 
   function jumpTo(id) {
     toastCtl.clear();
-    if (layout !== "E") setView("agents", { focus: false });
     focusCard(id);
+  }
+
+  /** Back to the wall from a view in its place; E's Needs you is a panel, which `edge` shuts if it covers the wall. */
+  function showWall() {
+    if (layout !== "E" || view === "day") setView("agents", { focus: false });
   }
 
   room.addEventListener("click", (e) => {
@@ -767,7 +771,8 @@ export function createRooms({
 
   doc.addEventListener("keydown", (e) => {
     const a = doc.activeElement;
-    if (layout === "E" && view === "needs" && !modalOpen()) {
+    // A message's Show card has Enter first, as in the other layouts.
+    if (layout === "E" && view === "needs" && !modalOpen() && !(e.key === "Enter" && toastCtl.jumpId())) {
       if (a?.classList?.contains("ny-row") && !e.ctrlKey && !e.metaKey && !e.altKey && ["Enter", " "].includes(e.key)) {
         e.preventDefault();
         if (!e.repeat && a.classList.contains("ny-item")) toggleDetails(a.dataset.key);
@@ -861,6 +866,7 @@ export function createRooms({
     setLayout,
     pickLayout,
     setView,
+    showWall,
     setPanelWidth: (w) => panel?.setWidth(w),
     /** Open Needs you on session `id`'s blocked row. */
     showBlocked(id) {

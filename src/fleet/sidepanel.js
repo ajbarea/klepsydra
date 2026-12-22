@@ -132,6 +132,10 @@ export function createEdge() {
     opening(panel) {
       for (const p of panels) if (p !== panel && p.isOpen) p.shut();
     },
+    /** Shut a panel that lies over the wall; one docked beside it stays. */
+    uncover() {
+      for (const p of panels) if (p.isOpen && p.dialog.dataset.mode !== "docked") p.shut();
+    },
     /** Whether a panel other than `panel` is open. */
     othersOpen: (panel) => [...panels].some((p) => p !== panel && p.isOpen),
     /** Lay out the panels but `panel`, whose tabs follow its view. */

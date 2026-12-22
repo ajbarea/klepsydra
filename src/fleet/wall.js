@@ -599,10 +599,7 @@ const rooms = createRooms({
     showFace(img, c.face, c.face2x, 40);
     return img;
   },
-  focusCard: (id) => {
-    leaveSettings(); // a toast's Show card, over the settings page
-    focusCard(id);
-  },
+  focusCard: bringCard,
   invoke: inTauri ? (command, args) => tauri(command, args) : null,
   // The desktop webview opens no new window: the app opens a link the Needs you file holds.
   openLink: (url) => {
@@ -1074,6 +1071,10 @@ const heldArrivals = new Set();
 const canSlide = () =>
   typeof document.startViewTransition === "function" && !reducedMotion();
 
+let drawing = null; // resolves once a snapshot's slide has drawn its cards; null when they are drawn
+/** Run `then` with the last snapshot's cards on the wall: at once, or when its slide has drawn them. */
+const whenDrawn = (then) => (drawing ? drawing.then(then, then) : then());
+
 /** The layout whose lanes the wall wears: the chosen one, none on the phone. */
 const wallLayout = () => (served ? null : rooms.layout);
 
@@ -1185,8 +1186,12 @@ function render(snapshot) {
   };
   const was = [...wall.children].map((el) => el.dataset.key).filter((k) => !k.startsWith("lane:"));
   const next = lanes(visibleCards(), wallLayout()).filter((x) => !x.lane).map((c) => c.id);
-  if (shouldSlide(was, next, snapshot) && canSlide()) document.startViewTransition(() => sync());
-  else sync();
+  if (shouldSlide(was, next, snapshot) && canSlide()) {
+    const done = document.startViewTransition(() => sync()).updateCallbackDone.finally(() => {
+      if (drawing === done) drawing = null;
+    });
+    drawing = done;
+  } else sync();
   paintWrapup(cards, now);
   return said;
 }
@@ -1282,6 +1287,26 @@ portrait.addEventListener("close", () => {
 portrait.addEventListener("click", (e) => {
   if (e.target === portrait) portrait.close();
 });
+
+/** Focus a card asked for by name, with nothing left over it: Settings goes before the panels, since it gives back those it shut. */
+function bringCard(id, retry = false) {
+  rooms.showWall();
+  leaveSettings();
+  dismissOverlays(() => cardEl(id) && focusCard(id)); // a dialog hands the focus back once closed
+  edge.uncover();
+  focusCard(id, retry);
+}
+
+/** Dismiss each dialog, popover and menu open over the page as Escape would, never confirmed; the edge's panels are its own. `then` runs as each dialog has closed. */
+function dismissOverlays(then = null) {
+  for (const d of document.querySelectorAll("dialog[open]")) {
+    if (edge.holds(d)) continue;
+    if (then) d.addEventListener("close", then, { once: true });
+    d.close("cancel");
+  }
+  for (const p of document.querySelectorAll(":popover-open")) p.hidePopover();
+  closeMenu(false);
+}
 
 // A request for a card not drawn yet waits one snapshot, and no longer.
 function focusCard(id, retry = false) {
@@ -1495,13 +1520,18 @@ function take(message) {
     refillPortrait();
     drawer.refresh();
     if (!frameId) drawSpeaking();
-    if (pending) focusCard(pending, true);
+    if (pending) {
+      // One snapshot, and no longer: a card that did not come clears nothing off the page.
+      const id = pending;
+      pending = null;
+      if (sessions.some((s) => s.session_id === id)) whenDrawn(() => bringCard(id, true));
+    }
   }
   if (typeof message?.focus === "string") {
     // A card asked for (a click on the gauge) shows on the wall, not behind the page;
     // the empty focus that comes with the tray's Settings... and Open wall leaves it be.
-    if (message.focus) leaveSettings();
-    focusCard(message.focus);
+    if (message.focus) whenDrawn(() => bringCard(message.focus));
+    else focusCard(message.focus);
   }
 }
 
@@ -2535,11 +2565,8 @@ function showView() {
     wallScroll = scrollY;
     // A docked or modal panel would stand over the page or hold the focus: shut while it shows.
     edge.hold();
-    // The tray's Settings... can come while a portrait, an End confirmation or a menu is
-    // open over the cards: each is dismissed as Escape would, never confirmed.
-    for (const d of document.querySelectorAll("dialog[open]")) d.close("cancel");
-    for (const p of document.querySelectorAll(":popover-open")) p.hidePopover();
-    closeMenu(false);
+    // The tray's Settings... can come while a portrait, an End confirmation or a menu is open over the cards.
+    dismissOverlays();
   }
   settingsEl.hidden = !settings;
   bar.hidden = settings;
