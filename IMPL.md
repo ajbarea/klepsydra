@@ -1,5 +1,16 @@
 # IMPL: klepsydra main
 
+## Branch fix/single-instance-978 (#978): one copy of the app at a time
+- `one_copy` in `src-tauri/src/main.rs`: Tauri's own single-instance plugin, registered before every other plugin, so a
+  second start hands over and exits before it touches the data folder. A test copy (`second_copy()`: its own
+  `KLEPSYDRA_DIR` and `KLEPSYDRA_NO_AUTOSTART`) goes without it, since the Windows lock is on the app identifier alone.
+- The running copy brings its wall forward on the page it is on: `fleet::come_forward`, `show_wall(.., None)`.
+- 2.5.5 or later: the lock is given up in `cleanup_before_exit`, so a restart (GPU switch, reset) is not taken for a second start.
+- Linux with no session bus starts normally, with a warning (the plugin's own rule).
+**Next**: the start check on a virtual screen (Linux), `cargo test --bin klepsydra`, a fresh Opus review until clean, `make pre-push`, PR.
+The Windows check needs the orchestrator's word: click the icon twice, start at login plus a click, a restart from Settings, an update.
+**Verify**: `cd src-tauri && fleet heavy cargo test --bin klepsydra`.
+
 ## Branch feat/orch-pin-951 (#951): the orchestrator's card first, a full row in split view
 - Holder = `roleHolder` (model.js): the newest started of the live sessions flagged `orchestrator`, as Today's
   row picks it. wall.js marks its card `.orchestrator` (never `.slim` or dim); `lanes`/`pinFirst` (rooms.js)

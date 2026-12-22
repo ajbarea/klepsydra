@@ -118,8 +118,9 @@ fn ended(_: u32, _: u32) -> bool {
     true
 }
 
-/// Registered before every other plugin: Tauri sets plugins up in order, and
-/// makes the windows after them.
+/// Registered before every other plugin but the one that keeps one copy running
+/// (main.rs `one_copy`): Tauri sets plugins up in order, and makes the windows
+/// after them.
 pub fn plugin() -> TauriPlugin<Wry> {
     Builder::new("early")
         .setup(|app, _| {

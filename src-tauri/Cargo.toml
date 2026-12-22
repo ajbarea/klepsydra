@@ -25,6 +25,7 @@ tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-log = "2.10"
+tauri-plugin-single-instance = "2.5.5" # from 2.5.5 a restart gives the lock up before the new process asks for it
 log = { version = "0.4.34", features = ["kv"] }
 tauri-plugin-window-state = "2"
 serde = { version = "1", features = ["derive"] }
