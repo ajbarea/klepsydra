@@ -2,8 +2,8 @@
 // adding a row here.
 //
 // A row either talks to the app itself (`read`, `write`, both through
-// `invoke`) or is bound to state the wall holds (`bind`: the toolbar's Split,
-// the density, the layout, the cast, + New session's default, the meter). A
+// `invoke`) or is bound to state the wall holds (`bind`: the density, the
+// layout, the cast, the meter, its background, + New session's default). A
 // bound row has no commands of its own: the wall hands the page the one
 // function that applies the change, so the two can never drift.
 //

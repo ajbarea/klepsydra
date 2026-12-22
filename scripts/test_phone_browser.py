@@ -779,6 +779,12 @@ def main() -> int:
                 at = [page.url, page.evaluate("document.documentElement.classList.contains('served')")]
                 run.check(at == [f"http://{addr}/", True], "/wall.html is the served wall at the root", at)
 
+                # The desktop's way into Settings, an address ending in #settings, leaves a phone on its cards.
+                page.goto(f"http://{addr}/#settings")
+                wait_until(page, "document.querySelectorAll('#wall > .card').length > 0", 15)
+                at = page.evaluate("[document.getElementById('settings').hidden, document.getElementById('main').hidden, document.querySelectorAll('.settings-row').length]")
+                run.check(at == [True, False, 0], "#settings on a phone shows the cards, no settings page", at)
+
                 # Today: its tab reaches it on the phone, its rivers read
                 # by name, its view controls show at 44 px and Answer, which opens
                 # a terminal, does not.
