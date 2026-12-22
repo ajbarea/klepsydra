@@ -1949,11 +1949,11 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
   --plate-bg: var(--card-bg);
   --plinth-bg: var(--card-quiet);
   --ivory: var(--text);
-  --accent-ink: var(--accent-ink-light, var(--text-dim));
   --band-gold: var(--gold-ink);
   --band-line: var(--button-line);
   border-bottom-color: var(--accent-light, var(--button-line));
 }
+:root[data-scheme="light"] .herald-name { text-shadow: none; }
 :root[data-scheme="light"] .card .epithet .laurel { color: var(--accent-light, var(--gold-ink)); }
 :root[data-scheme="light"] :is(.empty h2, [data-density="compact"] :is(.name, button.menu)) { color: var(--text); }
 :root[data-scheme="light"] .ledger .fill { background: var(--accent-light, var(--accent, var(--text-quiet))); }

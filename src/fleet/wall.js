@@ -909,11 +909,14 @@ function paintLedger(el, c) {
   setText(chip.querySelector(".c-full"), c.ledger?.chip?.full);
 }
 
+// A character's ink for its epithet, in either scheme.
+const inkOf = (c) => c.accentInk && `light-dark(${c.accentInkLight}, ${c.accentInk})`;
+
 // The header band: the character's light and figure, epithet, and the crew
 // marks (beside a full card's epithet, on a slim card's plinth). Colours ride on
 // the card as custom properties.
 function paintBand(el, c) {
-  for (const [prop, value] of [["--accent", c.accent], ["--accent-ink", c.accentInk], ["--accent-light", c.accentLight], ["--accent-ink-light", c.accentInkLight]]) {
+  for (const [prop, value] of [["--accent", c.accent], ["--accent-ink", inkOf(c)], ["--accent-light", c.accentLight]]) {
     if (value) el.style.setProperty(prop, value);
     else el.style.removeProperty(prop);
   }
@@ -1261,7 +1264,7 @@ function fillPortrait(c) {
   setText(portrait.querySelector("#portrait-name"), c.name);
   const epithet = portrait.querySelector(".epithet");
   setText(epithet, c.epithet);
-  if (c.accentInk) portrait.style.setProperty("--accent-ink", c.accentInk);
+  if (c.accentInk) portrait.style.setProperty("--accent-ink", inkOf(c));
   else portrait.style.removeProperty("--accent-ink");
   setText(portrait.querySelector(".voice"), c.voiceTitle);
 }

@@ -8268,9 +8268,9 @@ RIVER_EDGES = """async (shot) => {
 
 def palette_light(wall):
     """Every palette's light twin (#975): Streams is light on it, on the wall's
-    own ground, each river's edge 3:1 against it in the pixels drawn; a switch
-    while it shows repaints the water; and the picker's Dark and Light switch
-    keeps the hue, by mouse and by keyboard."""
+    own ground, each river's edge 3:1 against it in the pixels drawn; the large
+    portrait's words read; a switch while it shows repaints the water; and the
+    picker's Dark and Light switch keeps the hue, by mouse and by keyboard."""
     import base64
 
     streams = "document.querySelectorAll('#water-clock .src').length > 3"
@@ -8287,6 +8287,21 @@ def palette_light(wall):
         got = edges(page)
         low = {k: v for k, v in got["rows"].items() if v < 3}
         wall.check(got["page"] > 0.7 and got["same"] and len(got["rows"]) > 8 and not low, f"{worn}: Streams is light on the wall's own ground, every river's edge at 3:1", low or got)
+        page.close()
+
+    for worn in ("rose:light", "gray"):
+        page = wall.open(1920, 1000, 6, query=f"&palette={worn}")
+        page.locator(OPENER).first.click()
+        page.wait_for_selector("#portrait[open]")
+        got = page.evaluate("""() => {
+          const c = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+          const lum = (v) => { c.fillStyle = v; c.fillRect(0, 0, 1, 1); const [r, g, b] = [...c.getImageData(0, 0, 1, 1).data].map((x) => (x /= 255) <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+          const over = (el, on) => { const [a, b] = [lum(getComputedStyle(el).color), lum(getComputedStyle(on).backgroundColor)].sort((x, y) => y - x); return +((a + 0.05) / (b + 0.05)).toFixed(2); };
+          const dialog = document.getElementById('portrait'), out = {};
+          for (const el of dialog.querySelectorAll('h2, .epithet, .voice')) out[el.className || el.tagName] = over(el, dialog);
+          return out;
+        }""")
+        wall.check(len(got) == 3 and min(got.values()) >= 4.5, f"{worn}: the large portrait's name, epithet and voice read", got)
         page.close()
 
     page = open_app(wall, 1920, 1000, scheme="dark", motion="reduce")
