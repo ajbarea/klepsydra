@@ -419,10 +419,12 @@ fi
 if (( ! dry )) && command -v "${FLEET_SYSTEMCTL:-systemctl}" >/dev/null; then
   "${FLEET_SYSTEMCTL:-systemctl}" --user daemon-reload
 fi
-# A server started before trace propagation holds one trace and run id it hands every new pane.
+# A server started before t() dropped them holds what it hands every new pane: one
+# trace and run id, and the names of the agent whose shell started it (docs/faces.md).
 if (( ! dry )) && t has-session 2>/dev/null; then
-  t set-environment -gu TRACEPARENT 2>/dev/null
-  t set-environment -gu FLEET_RUN_ID 2>/dev/null
+  for name in TRACEPARENT FLEET_RUN_ID KLEPSYDRA_AGENT KLEPSYDRA_SESSION KLEPSYDRA_SUCCEEDS KERYX_VOICE; do
+    t set-environment -gu "$name" 2>/dev/null
+  done
 fi
 # The push gate in every repo under FLEET_DIR, pointing at this install.
 if (( ! dry )) && ! python3 -I "$here/ci_gate.py" ensure "${FLEET_DIR:-$HOME/ajsoftworks}"; then

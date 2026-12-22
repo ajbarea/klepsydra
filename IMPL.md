@@ -8,30 +8,14 @@
   first open), `fleet/stage.js` (the live preview), `meter.js` + `src-tauri/src/meter.rs` (hidden meter reads
   nothing), `tray.rs` (menu as data). Wall state is bound (`bindings` in wall.js), the rest goes through commands.
 - a1 done: code, unit tests, README. Wall toolbar on one line at 954 px (two-row right side under 1080 px).
+- PR #959 (a1); a2 on feat/settings-384-tools, b on feat/palette-616, both stacked on it, worktrees beside this one.
 - a1 next: browser suites green, `KLEPSYDRA_STAGE=klepsydra-build-settings384 fleet heavy bash
   scripts/build-windows.sh --check`, live check at 1920 and phone width, clip + shots, PR, review to clean, merge,
   `fleet install`, close #493 with a pointer.
 - Verify: `node --test src/*.test.js`, `cargo test -p klepsydra-fleet --lib`,
   `fleet heavy uv run --no-project --with playwright python -I scripts/test_wall_browser.py [case...]`.
 
-## Branch feat/two-tier-gate-906 (#906): fast checks locally, heavy suites on CI only
-- `ci-gate.toml` `fast` key: false = left to CI, "command" = cheaper local command. `ci_gate.py run`
-  is the fast tier, four checks at once, no heavy slot; `--full` (`make pre-push FULL=1`) as before.
-- CI's guard job is a matrix of parts picked by `ci-gate-guard.sh --plan`. The 68 bash-entry mutants
-  were about 60% of its time: `entry_skips` finds the killing case first (verdicts unchanged).
-- PR #948. Done: enforce_admins on (12-22); a probe mutant showed a red heavy check blocks the merge
-  (run 50985779500, removed since); review r1 (/code-review 2, reader 4 Should-fix) fixed: rerun by
-  hand, a red full run stays red, rustup proxy marks, ci-gate-guard.sh reaches its own parts. The
-  gate then failed two hook checks on a busy PC: cost limits now count processor time (scripts/cpu-ms.sh).
-- Review r2 (0a086514, CI green): 2 Should-fix, both the local gate. FULL=1 leaked through make into the
-  checks (now stripped); a red full run was lost when interrupted.
-- Review r3 (986e5f9f): CI's full shell lint red on a new test (fixed); the hold on red full runs, buggy in
-  three rounds, is gone: the fast tier decides a push, CI a merge, and a fast pass after a red FULL=1 warns.
-- Verify: `python3 -I fleet/test_ci_gate.py` (and `--mutate`), `make pre-push`.
-- Review r4 (dbcb7b05, CI green): clean, 4 Minor (fixed after it). A real FULL=1 run: passed, 38 checks, 2 h 10 min.
-- Next: merge on green, `fleet brief --refresh`, numbers on techne#620, fleet done.
-
-## Branch refactor/faces-allocator-884 (#884, #882; refs #779, #675): one face allocator, one `face` field
+## Landed 12-22: #884, #882 one face allocator, one `face` field (PR #942, a56435f2)
 - Design: docs/faces.md. The fleet hook's `allocate_face` gives each session one face at its start, in
   its record; crate, pages, Ledger, strip, phone, doctor, handoff and keryx only read it. Gone: own-voice
   precedence, `ceded`, `picks.json`, `castPicks`, `characterOf`, the Ledger's voices / home_voices / picks / labels.
@@ -48,14 +32,16 @@
   Clear mark lost at SessionEnd, no-theme rescans, legacy faceless orchestrators; reader 1 Should-fix: an id
   anywhere in argv passed, now the exact pair; launcher leak). Latency against main measured:
   78 vs 94 ms per tool call, 333 vs 239 ms per async session start (r3). keryx half: ajbarea/keryx#140 (safe first: with no `face` it chooses as before).
-- r4 verify: 1 Should-fix (theme test on every event, now only with no face) + fleet t() drops agent names.
-  keryx#140 merged 12-21 (d7726d5c, 4 rounds). make pre-push passed (fixed #937: watcher test matched live fleet).
-- Next: `env -u TMUX_PANE -u TMUX make pre-push` (tree 0d947466 passed; only IMPL.md changed since), push,
-  `gh pr create` (labels refactor + engine:opus, assignee ajbarea, body ~/.local/state/faces-884/pr.md), merge on
-  green, `fleet install`, `python3 -I ~/.local/state/faces-884/fill_faces.py DATADIR LOCKFILE --write` BEFORE
-  starting the new app (dry run first), build-windows + install, look at then delete picks.json, live check 960/1920.
-  Filed 12-21: #936 (receiver test race), #937 (fixed here), keryx#141. Clean up: faces-base worktree,
-  /mnt/c/Users/ajbar/AppData/Local/Temp/faces-lat.
+- r4 verify: 1 Should-fix (theme test on every event), fixed; keryx#140 merged (d7726d5c). Also fixed #937.
+- Verify of that fix after merge (fresh Opus reader, 12-22): no bug; hook before/after identical over 756 cells,
+  hook 775, delegate 210, launcher 344. Minor: only the `-r` test stopped; the `-f`/`-nt` stats stay, for
+  recolouring. Should-fix, fixed in this PR: `fleet install` now also takes the four agent names out of a
+  running server's environment, as it did the trace (doctor shard check, mutant killed). The live server held none.
+- Deployed 12-22 00:25: `fleet install --hooks`, then fill_faces.py (~/.local/state/faces-884) wrote today's
+  records' faces from the wall log; picks.json deleted; app built and installed. Live wall at 960/1920:
+  four running sessions, four distinct faces, Today one row per face (shots/2026-12-22/klepsydra-884-*).
+- Follow-ups: #779 (numbering a repeat), #935 (stale wall/phone browser checks), #936 (receiver test race),
+  keryx#141.
 
 ## Landed 12-21: #919 the fleet guard refuses loops that poll a PR
 - fleet_guard.py `check_pr_polls` (kind `poll`), called at the end of the top `analyze`. `Code` reads

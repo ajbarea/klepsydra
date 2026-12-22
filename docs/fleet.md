@@ -73,7 +73,10 @@ and keeps four old files. `jq 'select(.level == "ERROR")'` lists failures.
 More timers run beside the resume service. `fleet-sync-briefing` commits and
 pushes the private fleet-briefing repo every 5 minutes after a gitleaks scan, and
 mirrors it to Drive when `FLEET_BRIEFING_DRIVE` names an rclone remote, only while
-the clone holds origin's commit. The briefing folder is `FLEET_BRIEFING` when set,
+the clone holds origin's commit. On a failing run it tracks the streak in
+`sync-briefing.state`, alerts the orchestrator's pane once on the third failure
+in a row, and clears on the next good run; `fleet doctor` warns on one or two
+failures and fails from the third with the reason and start time. The briefing folder is `FLEET_BRIEFING` when set,
 else `/mnt/c/Users/ajbar/fleet-briefing` when it exists (WSL), else
 `~/fleet-briefing` when it exists (Debian), else the WSL path; `fleet/lib.sh` resolves it, briefs and fresh-start
 prompts name it, and `fleet install` writes it into the CI watch unit, so rerun
