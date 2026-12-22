@@ -7810,14 +7810,14 @@ def settings_headings_and_search(wall):
         marked = {}
         for sec in ("meter", "sessions", "files", "system", "appearance"):
             page.click(f".nav-item[data-section={sec}]")
-            page.wait_for_timeout(200)
             marked[sec] = page.evaluate("[...document.querySelectorAll('.nav-item[aria-current]')].map((a) => a.dataset.section)")
         wall.check(all(got == [sec] for sec, got in marked.items()), f"{width}: a tab's click marks that tab, short sections too", marked)
     page.set_viewport_size({"width": 1920, "height": 1000})
     ends = []
     for y in ("0", "document.documentElement.scrollHeight"):
         page.evaluate(f"scrollTo(0, {y})")
-        page.wait_for_timeout(200)
+        # The mark follows on the frame after the scroll's, and this browser draws in software: three frames, however long.
+        page.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))")
         ends.append(page.evaluate("[...document.querySelectorAll('.nav-item[aria-current]')].map((a) => a.dataset.section)"))
     wall.check(ends == [["appearance"], ["system"]], "one tab is marked at the very top and the very end too", ends)
     seen = {}

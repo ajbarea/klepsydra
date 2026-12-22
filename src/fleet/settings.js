@@ -180,8 +180,8 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     if (!a) return;
     e.preventDefault();
     sections.get(a.dataset.section)?.scrollIntoView({ block: "start" });
+    markReading();
   });
-  // The link of the section being read is the current one.
   // The tab marked is the section at one line across the page, just under where a
   // tab's scroll puts a section's top: the last whose top has passed it, or the
   // first of all. Worked out whole each time, so there is always one and only one.
