@@ -1,20 +1,53 @@
 #!/usr/bin/env bash
-# scripts/ci-gate-guard.sh: the fleet guard's tests for a change, as CI's guard job
-# and make pre-push both run them: the whole suite when a changed file (CI_GATE_CHANGED_FILE
-# names the list `ci_gate.py changed` prints) matches fleet/guard/full-suite-paths.re, the case
-# table otherwise.
+# scripts/ci-gate-guard.sh [--plan | --fast | PART]: the fleet guard's tests for a change. The
+# whole suite when a changed file (CI_GATE_CHANGED_FILE names the list `ci_gate.py changed`
+# prints) matches fleet/guard/full-suite-paths.re, the case table otherwise.
+#   (none)  the tests the change calls for, in one go (make pre-push FULL=1)
+#   --plan  their parts as a JSON list, for CI's job matrix; with no list, the whole suite's
+#   PART    one part of that list
+#   --fast  make pre-push: the case table and whether each mutant's text is current, when the
+#           change reaches the whole suite; CI runs the rest
 set -euo pipefail
 cd "$(dirname "$0")/.."
-rc=0
-grep -qE -f fleet/guard/full-suite-paths.re -- "${CI_GATE_CHANGED_FILE:?names the changed-file list}" || rc=$?
-case $rc in
-  0)
-    echo "the change reaches the guard's whole suite"
-    make --no-print-directory test-guard
-    ;;
-  1) python3 -I fleet/guard/test_guard.py ;;
-  *)
+# Three mutant jobs of about five minutes each, so the guard ends before CI's other long jobs.
+whole=(checks "mutants 1/3" "mutants 2/3" "mutants 3/3")
+
+reached() {
+  local rc=0
+  . scripts/ci-gate-changed.sh
+  grep -qE -f fleet/guard/full-suite-paths.re -- "$CI_GATE_CHANGED_FILE" || rc=$?
+  if (( rc > 1 )); then
     echo "ci-gate-guard: grep could not read fleet/guard/full-suite-paths.re (exit $rc)" >&2
     exit 2
+  fi
+  return "$rc"
+}
+
+case ${1:-} in
+  "")
+    if reached; then
+      echo "the change reaches the guard's whole suite"
+      make --no-print-directory test-guard
+    else
+      python3 -I fleet/guard/test_guard.py
+    fi
     ;;
+  --plan)
+    if [[ -z ${CI_GATE_CHANGED_FILE:-} ]] || reached; then
+      jq -cn '$ARGS.positional' --args "${whole[@]}"
+    else
+      echo '["cases"]'
+    fi
+    ;;
+  --fast)
+    if reached; then
+      GUARD_MUTANT_TEXTS_ONLY=1 python3 -I fleet/guard/test_guard.py --mutate
+    else
+      echo "the change reaches none of the guard's files; CI runs its case table"
+    fi
+    ;;
+  cases) python3 -I fleet/guard/test_guard.py ;;
+  checks) bash fleet/guard/test_all.sh checks ;;
+  "mutants "*) bash fleet/guard/test_all.sh mutants "${1#mutants }" ;;
+  *) echo "ci-gate-guard: no part ${1@Q}" >&2; exit 2 ;;
 esac

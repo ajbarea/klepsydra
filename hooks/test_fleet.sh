@@ -66,6 +66,20 @@ printf 'testhost\n' >"$host_file"
 export KLEPSYDRA_STATE="$work/state" KLEPSYDRA_BOOT_ID="$boot_file" KLEPSYDRA_HOSTNAME="$host_file" KLEPSYDRA_DIR="$work/no-live-dir"
 # shellcheck source=hooks/klepsydra-fleet.sh
 source "$hook"
+# shellcheck source=scripts/cpu-ms.sh
+. "$here/../scripts/cpu-ms.sh"
+
+echo "processor time"
+check "a cost that cannot be measured is over every limit" \
+  "$(TMPDIR="$work/no-such-dir" cpu_least 1 true 2>/dev/null; echo "$?$((REPLY > 100000))")" "11"
+burns=0
+burn() { python3 -c "import time
+while time.process_time() < $((burns++ == 1 ? 1 : 3)) / 10: pass"; }
+cpu_least 3 burn
+check "a child's work counts, and the least of the runs is kept" \
+  "$burns $((REPLY >= 100 && REPLY < 300))" "3 1"
+check "a full disk is not a cost of nothing" \
+  "$(mktemp() { ln -s /dev/full "$work/full" && echo "$work/full"; }; cpu_least 1 true; echo "$?$((REPLY > 100000))")" "11"
 
 echo "where"
 
@@ -2979,11 +2993,10 @@ git -C "$work/scene/clone" fetch -q origin 2>/dev/null
 check "the scene has 1500 fresh remote-tracking logs" "$(find "$gitdir/logs/refs/remotes/origin" -name 'many-*' | wc -l)" "1500"
 (cd "$work/scene/clone" && git commit -q -m x && git push -q origin HEAD:main 2>/dev/null)
 ships="" repo="" session=s
-t0=$EPOCHREALTIME
-for _ in 1 2 3 4 5; do ships=""; reflog_ships "$gitdir" "$EPOCHSECONDS" 30; done
-t1=$EPOCHREALTIME
-check "with 1500 fresh remote logs, five reads cost under 60 ms in all and still find the commit and the push" \
-  "$(( (${t1/./} - ${t0/./}) / 1000 < 60 )) $(printf '%s' "$ships" | jq -r .e | sort -u | tr '\n' ' ')" "1 commit push "
+five_reads() { for _ in 1 2 3 4 5; do ships=""; reflog_ships "$gitdir" "$EPOCHSECONDS" 30; done; }
+cpu_least 3 five_reads
+check "with 1500 fresh remote logs, five reads cost under 60 ms of processor time ($REPLY) and still find the commit and the push" \
+  "$(( REPLY < 60 )) $(printf '%s' "$ships" | jq -r .e | sort -u | tr '\n' ' ')" "1 commit push "
 # Only the session folder's repo is read: a commit made through git -C in
 # another worktree is not this session's folder's (a known limit), and
 # the call that names it still logs the folder's own commit.
@@ -3008,11 +3021,10 @@ unset GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT
 head -c 1048576 /dev/zero | tr '\0' x >"$work/big.txt"
 input=$(jq -cn --rawfile o "$work/big.txt" '{session_id:"s",hook_event_name:"PostToolUse",tool_name:"Read",tool_input:{file_path:"/x"},tool_response:{content:$o},duration_ms:40}')
 check "the timed event really is over 1 MiB" "$(( ${#input} > 1048576 ))" "1"
-t0=$EPOCHREALTIME
-for _ in 1 2 3 4 5; do pick_fields; done
-t1=$EPOCHREALTIME
-check "the gate reads slices: five 1 MiB events cost under 50 ms in all, and get the light reader" \
-  "$(( (${t1/./} - ${t0/./}) / 1000 < 50 )) $([[ $program == "$FIELDS_LITE" && $git_call == 0 ]] && echo lite)" "1 lite"
+five_slices() { for _ in 1 2 3 4 5; do pick_fields; done; }
+cpu_least 3 five_slices
+check "the gate reads slices: five 1 MiB events cost under 50 ms of processor time ($REPLY), and get the light reader" \
+  "$(( REPLY < 50 )) $([[ $program == "$FIELDS_LITE" && $git_call == 0 ]] && echo lite)" "1 lite"
 unset input
 
 echo "day log: every writer, into the dir it is given (#656)"

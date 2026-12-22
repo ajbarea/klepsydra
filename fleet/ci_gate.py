@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""ci_gate.py: no push leaves the machine unless it passed what CI runs on it (#739).
+"""ci_gate.py: no push leaves the machine unless it passed the fast tier of what CI runs on it (#739, #906).
 
-  ci_gate.py run [--no-cache]              `make pre-push`: the CI checks the change
-                                           reaches (ci-gate.toml), then a stamp on the tree
+  ci_gate.py run [--full] [--no-cache]     `make pre-push`: the fast tier of the CI checks
+                                           the change reaches (ci-gate.toml), then a stamp on
+                                           the tree; --full (FULL=1) runs what CI runs
   ci_gate.py hook REMOTE URL               git's pre-push hook, the refs on stdin
   ci_gate.py parity [DIR]                  every CI step has its counterpart in ci-gate.toml
-  ci_gate.py changed BASE [HEAD]           the files BASE..HEAD changes, one a line, as the gate
-                                           and CI's change-scoped steps both read them
+  ci_gate.py changed [BASE [HEAD]]         the files BASE..HEAD changes, one a line, as the gate
+                                           and CI's change-scoped steps both read them; with no
+                                           BASE, the ones a gate run would read now
   ci_gate.py status [DIR]                  whether the worktree's tree carries a passing stamp
   ci_gate.py install DIR...                put the pre-push hook in each repo (all its worktrees)
   ci_gate.py ensure ROOT                   install in ROOT and every repo directly under it
@@ -18,6 +20,11 @@ taken before and after the checks (a check that changed the worktree leaves no s
 untracked files about, which checks reading git's own file list cannot see, it does not run.
 It measures the branch's tree, not the merge commit CI builds, and only the checks whose
 paths the change reaches since the merge base with origin/main.
+
+Two tiers (#906): a check with `fast = false` is left to CI, whose required check it is part
+of, and one with `fast = "command"` runs that cheaper command here. A stamp says the tier it
+came from and what it left to CI; CI reads neither a stamp nor a cached pass. The fast tier
+decides a push and CI a merge, so a fast pass right after a red full run replaces its record, with a warning.
 
 The hook accepts a branch push only when the pushed commit's tree carries a passing stamp,
 and, when GitHub says a run on the branch's remote head that the push would cancel (its
@@ -38,7 +45,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 GATE = Path(__file__).resolve()
@@ -52,11 +61,14 @@ WINDOW_MIN = float(os.environ.get("FLEET_CI_GATE_WINDOW_MIN", "30"))
 PR_ONLY = "${{ github.event_name == 'pull_request' }}"
 STALE_MIN = float(os.environ.get("FLEET_CI_GATE_STALE_MIN", "90"))
 KEEP_DAYS = 14  # stamps, cached check results, logs and push records older than this are pruned
+# Checks of the fast tier run at once: they take no heavy slot, so only the processors bound them.
+_jobs = os.environ.get("FLEET_CI_GATE_JOBS", "")
+JOBS = max(1, int(_jobs)) if _jobs.isdecimal() else min(4, os.cpu_count() or 1)
 RED = {"failure", "timed_out", "startup_failure"}
 CLASSES = {"tests", "lint", "format", "types", "shellcheck", "mutation", "bench", "build", "docs", "security"}
 MARK = "# fleet ci-gate (klepsydra#739)"
 TOP_KEYS = {"base", "setup_uses", "skip_workflows", "check", "skip"}
-CHECK_KEYS = {"id", "class", "ci", "paths", "run", "heavy", "requires", "cache"}
+CHECK_KEYS = {"id", "class", "ci", "paths", "run", "heavy", "requires", "cache", "fast"}
 SKIP_KEYS = {"ci", "why"}
 
 
@@ -150,7 +162,9 @@ def load_manifest(top, text=None):
             raise GateError(f"{MANIFEST}: check {c['id']!r} has class {c['class']!r}; known: {sorted(CLASSES)}")
         if not isinstance(c.get("cache", True), bool) or not isinstance(c.get("heavy", False), bool):
             raise GateError(f"{MANIFEST}: check {c['id']!r}: cache and heavy are true or false")
-        if "{files}" in c["run"] and not c.get("paths"):
+        if "fast" in c and c["fast"] is not False and not (isinstance(c["fast"], str) and c["fast"].strip()):
+            raise GateError(f"{MANIFEST}: check {c['id']!r}: fast is false (left to CI) or the command to run instead")
+        if "{files}" in c["run"] + str(c.get("fast", "")) and not c.get("paths"):
             raise GateError(f"{MANIFEST}: check {c['id']!r} runs on {{files}} but names no paths")
         if not all(isinstance(x, str) and x for x in c["ci"] + c.get("paths", []) + c.get("requires", [])):
             raise GateError(f"{MANIFEST}: check {c['id']!r}: ci, paths and requires are lists of strings")
@@ -317,15 +331,37 @@ def resolve_base(top, ref):
     return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else None
 
 
+def tool_marks(names, top=None):
+    """Each command's resolved file, size and time: a new version of a tool is a new mark. A
+    rustup proxy (cargo) is one file whatever toolchain it runs, so its version is asked in TOP."""
+    out = []
+    for name in names:
+        path = shutil.which(name)
+        try:
+            st = os.stat(path) if path else None
+        except OSError:
+            st = None
+        out.append([name, os.path.realpath(path), st.st_size, st.st_mtime_ns] if st else [name, None])
+        if st and os.path.basename(out[-1][1]) == "rustup":
+            p = subprocess.run([path, "-vV"], cwd=top, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            out[-1].append([p.returncode, p.stdout])
+    return out
+
+
+def check_tools(top, check):
+    return tool_marks(["bash", "git", "python3", *check.get("requires", [])], top)
+
+
 def check_key(top, tree, check, files, gone):
-    """What a cached pass of CHECK is valid for: its definition, the content of every file
+    """What a cached pass of CHECK is valid for: its definition with the command this tier ran
+    (a fast pass never answers for CI's command), the tools it names, the content of every file
     under its paths in TREE, the changed files it was given, and the ones deleted under its
     paths (a check may read CI_GATE_CHANGED_FILE, deletions included, to choose what it runs)."""
     listing = tree
     if check.get("paths"):  # every file under the paths with its blob: the diff from the empty tree
         listing = git("diff", "--raw", "--no-renames", "--no-abbrev", empty_tree(top), tree, "--", *pathspecs(check["paths"]), cwd=top)
     h = hashlib.sha256()
-    for part in (json.dumps(check, sort_keys=True), listing, "\n".join(files), "\n".join(gone)):
+    for part in (json.dumps([check, check_tools(top, check)], sort_keys=True), listing, "\n".join(files), "\n".join(gone)):
         h.update(part.encode())
         h.update(b"\0")
     return h.hexdigest()
@@ -348,12 +384,26 @@ def prune(sd):
 # --- run: make pre-push ---
 
 
-def run_check(top, check, base, tree, files, changed_file, logpath, use_cache=True):
-    """Run one check, its output to the terminal and to LOGPATH; its exit status."""
+def for_tier(check, full):
+    """CHECK as this tier runs it: `run` is the command, CI's own or the fast one; None when
+    the fast tier leaves it to CI."""
+    fast = check.get("fast")
+    if full or fast is None:
+        return check
+    return {**check, "run": fast, "heavy": False} if fast else None
+
+
+# What make hands its children: `make pre-push FULL=1` would reach every make a check runs.
+MAKE_ENV = ("FULL", "MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKELEVEL")
+
+
+def run_check(top, check, base, tree, files, changed_file, logpath, use_cache=True, stream=True):
+    """Run one check, its output to LOGPATH and (STREAM) to the terminal; its exit status."""
     missing = [r for r in check.get("requires", []) if shutil.which(r) is None]
     if missing:
         msg = f"needs {', '.join(missing)} on PATH, as CI has; install it and run make pre-push again\n"
-        sys.stdout.write(msg)
+        if stream:
+            sys.stdout.write(msg)
         logpath.write_text(msg, encoding="utf-8")
         return 127
     cmd = check["run"].replace("{files}", " ".join(shlex.quote(f) for f in files))
@@ -363,12 +413,16 @@ def run_check(top, check, base, tree, files, changed_file, logpath, use_cache=Tr
         argv = [fleet, "heavy", *argv]
     # CI's shell has no BASH_ENV or ENV; a fleet worker's (oom-tool.sh) would run in every
     # shell a check starts. The rank they set is inherited anyway.
-    env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV")}
+    env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV", *MAKE_ENV)}
     # The changed list goes in a file: one environment string holds at most 128 KiB.
     env |= {"CI_GATE_BASE": base or "", "CI_GATE_TREE": tree, "CI_GATE_CHANGED_FILE": str(changed_file)}
+    # What a check's own record of passes (ci-gate-shards.sh) is keyed by, beside the tree.
+    env["CI_GATE_TOOLS"] = hashlib.sha256(json.dumps(check_tools(top, check)).encode()).hexdigest()[:12]
     if not use_cache:  # a check's own record of passes (ci-gate-shards.sh) is not read either
         env["CI_GATE_NO_CACHE"] = "1"
     with logpath.open("w", encoding="utf-8") as lf:
+        if not stream:
+            return subprocess.run(argv, cwd=top, env=env, stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT).returncode
         p = subprocess.Popen(argv, cwd=top, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         for line in p.stdout:
             sys.stdout.write(line)
@@ -376,11 +430,14 @@ def run_check(top, check, base, tree, files, changed_file, logpath, use_cache=Tr
         return p.wait()
 
 
+SHOWN = 60  # lines of a failed check's log shown when checks run at once; the log has the rest
+
+
 def cmd_run(args):
-    bad = [a for a in args if a != "--no-cache"]
+    bad = [a for a in args if a not in ("--no-cache", "--full")]
     if bad:
-        raise GateError(f"usage: ci_gate.py run [--no-cache] (not {' '.join(bad)})")
-    use_cache = not args
+        raise GateError(f"usage: ci_gate.py run [--full] [--no-cache] (not {' '.join(bad)})")
+    use_cache, full = "--no-cache" not in args, "--full" in args
     top = toplevel()
     m = load_manifest(top)
     sd = state_dir(top)
@@ -401,41 +458,70 @@ def cmd_run(args):
     head = git("rev-parse", "HEAD", cwd=top)
     base = resolve_base(top, m["base"])
     changed = changed_files(top, base, tree)
-    print(f"ci-gate: tree {tree[:12]}, {len(changed)} file(s) changed since {base[:12] if base else 'the start'}")
+    tier = "full" if full else "fast"
+    print(f"ci-gate: tree {tree[:12]}, {len(changed)} file(s) changed since {base[:12] if base else 'the start'}; {tier} tier", flush=True)
     changed_file = sd / "changed" / f"{tree[:12]}-{os.getpid()}.txt"
     changed_file.parent.mkdir(parents=True, exist_ok=True)
     changed_file.write_text("".join(f + "\n" for f in changed), encoding="utf-8")
-    results = []
-    for n, c in enumerate(m["check"], 1):
-        reached, files, gone = changed_status(top, base, tree, c["paths"]) if c.get("paths") else (True, [], [])
-        row = {"id": c["id"], "class": c["class"], "rerun": c["run"]}
-        if not reached or ("{files}" in c["run"] and not files):
-            results.append({**row, "status": "not reached"})
-            continue
+    # The full tier's checks take heavy slots, so they run one at a time, output as it comes.
+    jobs = 1 if full else JOBS
+    stream = jobs == 1
+    total = len(m["check"])
+    said = threading.Lock()
+
+    def one(n, listed):
+        reached, files, gone = changed_status(top, base, tree, listed["paths"]) if listed.get("paths") else (True, [], [])
+        c = for_tier(listed, full)
+        row = {"id": listed["id"], "class": listed["class"], "rerun": (c or listed)["run"]}
+        if not reached:
+            return {**row, "status": "not reached"}
+        if c is None:
+            return {**row, "status": "left to CI"}
+        if "{files}" in c["run"] and not files:
+            return {**row, "status": "not reached"}
+        name = f"── [{n}/{total}] {c['id']} ({c['class']})"
+        did = f"{name}: {c['run']}"
         key = check_key(top, tree, c, files, gone)
         # A cache = false check never writes an entry, and its key names that, so none is found.
         if use_cache and (sd / "checks" / key).exists():
-            print(f"── [{n}/{len(m['check'])}] {c['id']} ({c['class']}): passed before on these files")
-            results.append({**row, "status": "cached"})
-            continue
-        print(f"── [{n}/{len(m['check'])}] {c['id']} ({c['class']}): {c['run']}", flush=True)
+            print(f"{name}: passed before on these files", flush=True)
+            return {**row, "status": "cached"}
+        if stream:
+            print(did, flush=True)
         logpath = sd / "logs" / f"{tree[:12]}-{c['id']}.log"
         logpath.parent.mkdir(parents=True, exist_ok=True)
         t0 = time.monotonic()
-        rc = run_check(top, c, base, tree, files, changed_file, logpath, use_cache)
+        rc = run_check(top, c, base, tree, files, changed_file, logpath, use_cache, stream)
         row |= {"rc": rc, "secs": round(time.monotonic() - t0, 1), "log": str(logpath)}
-        if rc == 0:
-            # Cached at once while the tree is unmoved, so a run stopped midway (a timeout, ^C)
-            # resumes past the checks it already passed.
-            if c.get("cache", True) and worktree_tree(top) == tree:
-                write_atomic(sd / "checks" / key, tree + "\n")
-            results.append({**row, "status": "passed"})
-        else:
-            results.append({**row, "status": "failed"})
+        # Cached at once while the tree is unmoved, so a run stopped midway (a timeout, ^C)
+        # resumes past the checks it already passed.
+        if rc == 0 and c.get("cache", True) and worktree_tree(top) == tree:
+            write_atomic(sd / "checks" / key, tree + "\n")
+        elif rc != 0:  # the newer answer: an older pass on these files no longer stands
+            (sd / "checks" / key).unlink(missing_ok=True)
+        if not stream:
+            text = f"{did}: {'passed' if rc == 0 else 'FAILED'} in {row['secs']:.0f} s"
+            if rc != 0:
+                tail = logpath.read_text(encoding="utf-8", errors="replace").splitlines()
+                cut = f"   (last {SHOWN} of {len(tail)} lines)" if len(tail) > SHOWN else ""
+                text += "\n".join([cut, *tail[-SHOWN:]])
+            with said:
+                print(text, flush=True)
+        return {**row, "status": "passed" if rc == 0 else "failed"}
+
+    pool = ThreadPoolExecutor(max_workers=jobs)
+    try:
+        started = [pool.submit(one, n, c) for n, c in enumerate(m["check"], 1)]
+        results = [f.result() for f in started]
+    finally:  # ^C or an error: the checks not started yet never start
+        pool.shutdown(cancel_futures=True)
     changed_file.unlink(missing_ok=True)
+    ran = sum(r["status"] in ("passed", "failed") for r in results)
+    old = read_json(sd / "trees" / f"{tree}.json") or {}
     after = worktree_tree(top)
     failed = [r for r in results if r["status"] == "failed"]
-    rec = {"tree": tree, "head": head, "base": base, "at": time.time(), "results": results}
+    ci_only = [r["id"] for r in results if r["status"] == "left to CI"]
+    rec = {"tree": tree, "head": head, "base": base, "at": time.time(), "tier": tier, "left_to_ci": ci_only, "results": results}
     if after != tree:
         moved = changed_files(top, tree, after)
         print(f"ci-gate: the worktree changed while the checks ran ({', '.join(moved[:5])}), so nothing is stamped; run make pre-push again", file=sys.stderr)
@@ -446,18 +532,25 @@ def cmd_run(args):
     rec["passed"] = not failed
     write_atomic(sd / "trees" / f"{tree}.json", json.dumps(rec, indent=1))
     prune(sd)
-    ran = sum(r["status"] in ("passed", "failed") for r in results)
     cached = sum(r["status"] == "cached" for r in results)
+    unreached = sum(r["status"] == "not reached" for r in results)
     if failed:
-        print(f"ci-gate: FAILED {len(failed)} of {ran} check(s) run; this tree cannot be pushed:", file=sys.stderr)
+        print(f"ci-gate: FAILED {len(failed)} check(s), {ran} run; this tree cannot be pushed:", file=sys.stderr)
         for r in failed:
             print(f"  - {r['id']} ({r['class']}): rerun with: {r['rerun']}   log: {r['log']}", file=sys.stderr)
-        log("WARN", "pre-push gate failed", tree=tree, failed=",".join(r["id"] for r in failed))
+        log("WARN", "pre-push gate failed", tree=tree, tier=tier, failed=",".join(r["id"] for r in failed))
         return 1
-    print(f"ci-gate: passed ({ran} run, {cached} passed before, {len(results) - ran - cached} not reached); tree {tree[:12]} stamped")
+    print(f"ci-gate: passed ({ran} run, {cached} passed before, {unreached} not reached, {len(ci_only)} left to CI); tree {tree[:12]} stamped")
+    if ci_only:
+        print(f"ci-gate: not run here, CI's required checks run them: {', '.join(ci_only)} (make pre-push FULL=1 runs them too)")
+    # What this run did not run as CI does: left to CI, or by its cheaper command.
+    lesser = {r["id"] for r, c in zip(results, m["check"]) if r["status"] == "left to CI" or r["rerun"] != c["run"]}
+    red = [r["id"] for r in old.get("results", []) if old.get("tier") == "full" and r["status"] == "failed" and r["id"] in lesser]
+    if red:
+        print(f"ci-gate: WARNING: make pre-push FULL=1 found {', '.join(red)} red on this same tree; CI decides, and will block the merge if it agrees")
     if tree != git("rev-parse", "HEAD^{tree}", cwd=top):
         print("ci-gate: the stamp is for your working tree, which is not committed yet: commit all of it as it is, and the push is accepted")
-    log("INFO", "pre-push gate passed", tree=tree, ran=ran, cached=cached)
+    log("INFO", "pre-push gate passed", tree=tree, tier=tier, ran=ran, cached=cached, left_to_ci=len(ci_only))
     return 0
 
 
@@ -466,7 +559,8 @@ def cmd_status(args):
     tree = worktree_tree(top)
     rec = read_json(state_dir(top) / "trees" / f"{tree}.json")
     if rec and rec.get("passed"):
-        print(f"stamped: tree {tree[:12]} passed make pre-push")
+        left = rec.get("left_to_ci") or []
+        print(f"stamped: tree {tree[:12]} passed make pre-push" + (f"; left to CI: {', '.join(left)}" if left else ""))
         return 0
     why = "failed" if rec else "has not run"
     print(f"not stamped: make pre-push {why} on tree {tree[:12]}")
@@ -1030,13 +1124,15 @@ def cmd_stats(args):
 
 
 def cmd_changed(args):
-    """`changed BASE [HEAD]`: one list producer for the gate and CI (renames as both names, no
+    """`changed [BASE [HEAD]]`: one list producer for the gate and CI (renames as both names, no
     quoting), so a change-scoped CI step and its gate check choose from the same files."""
-    if not args or len(args) > 2:
-        print("usage: ci_gate.py changed BASE [HEAD]", file=sys.stderr)
+    if len(args) > 2:
+        print("usage: ci_gate.py changed [BASE [HEAD]]", file=sys.stderr)
         return 2
     top = toplevel(".")
-    sys.stdout.write("".join(f + "\n" for f in changed_files(top, args[0], args[1] if len(args) > 1 else "HEAD")))
+    base = args[0] if args else resolve_base(top, load_manifest(top)["base"])
+    tree = args[1] if len(args) > 1 else "HEAD" if args else worktree_tree(top)
+    sys.stdout.write("".join(f + "\n" for f in changed_files(top, base, tree)))
     return 0
 
 
