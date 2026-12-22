@@ -7690,6 +7690,53 @@ def settings_bulk_reset(wall):
     page.close()
 
 
+def settings_reset_refused(wall):
+    """#969: a choice the page wears before it is saved (the characters'
+    switch, the palette, the theme) counts as not reset when its save is
+    refused, however late; the question names a palette as its card does; a
+    late read of the switch loses to a click; a row this system lacks is not
+    asked about. #971: a tab is marked when the page is opened again."""
+    page = open_settings(wall, scheme="dark", init="window.__answers.get_wall_density = 'auto'; window.__answers.get_launch_folder = '~'; window.__answers.get_voices_mode = { tick: 'heph', says: '' }; window.__answers.get_autostart = { on: false, held: false, label: 'Start with Windows' }; window.__savedOpacity = 85; window.__answers.get_character_motion = () => new Promise((r) => { window.__late = r; });")
+    checked = "document.querySelector('#row-character_motion .tog').getAttribute('aria-checked')"
+    first = page.evaluate(checked)
+    page.click("#row-character_motion .tog")
+    page.wait_for_timeout(100)
+    mine = page.evaluate(checked)
+    page.evaluate(f"() => window.__late({'true' if mine == 'false' else 'false'})")
+    page.wait_for_timeout(100)
+    wall.check(page.evaluate(checked) == mine, "a saved choice read late does not undo a click", [first, mine, page.evaluate(checked)])
+    if mine == "true":
+        page.click("#row-character_motion .tog")
+    page.click("#row-palette [data-value=ocean]")
+    page.wait_for_timeout(700)
+    page.click(".settings-foot .bulk-reset")
+    asked = page.evaluate("[...document.querySelectorAll('.reset-dialog li')].map((li) => li.textContent)")
+    wall.check(any(x.startswith("Palette Ocean ") for x in asked), "the question names the palette as its card does", asked)
+    page.evaluate("""() => { for (const c of ['set_character_motion', 'set_palette']) window.__answers[c] = () => new Promise((_, no) => setTimeout(() => no('disk full'), 60)); }""")
+    page.click(".reset-dialog .end-confirm")
+    page.wait_for_function("document.querySelector('.settings-foot .bulk-says').innerText.trim() !== ''")
+    got = page.evaluate("['character_motion', 'palette'].map((r) => document.getElementById(`note-${r}`).textContent).concat(document.querySelector('.settings-foot .bulk-says').innerText)")
+    wall.check("disk full" in got[0] and "disk full" in got[1] and "2 settings were not reset" in got[2], "late refusals of choices already worn are counted, never called done", got)
+    page.close()
+
+    page = open_settings(wall, scheme="dark", init="window.__answers.get_launch_folder = '~';")
+    marked = "[...document.querySelectorAll('.nav-item[aria-current]')].map((a) => a.dataset.section)"
+    page.click(".nav-item[data-section=voices]")
+    page.wait_for_timeout(200)
+    page.click("#settings-back")
+    page.wait_for_selector("#settings", state="hidden")
+    page.set_viewport_size({"width": 1900, "height": 980})
+    page.click("#settings-open")
+    page.wait_for_selector("#settings:not([hidden])")
+    page.wait_for_timeout(200)
+    wall.check(page.evaluate(marked) == ["appearance"], "opened again, one tab is marked: the first section's", page.evaluate(marked))
+    page.fill("#settings-search-input", "voice")
+    page.wait_for_timeout(200)
+    order = page.evaluate("""() => { const seen = (q) => [...document.querySelectorAll(q)].filter((e) => e.checkVisibility()); return [seen('.nav-item').map((a) => a.dataset.section), seen('.settings-section').map((s) => s.id.slice(4)), seen('.nav-item[aria-current]').map((a) => a.dataset.section)]; }""")
+    wall.check(order[0] == order[1] and len(order[2]) == 1, "a search puts the tabs in the page's order, one of those shown marked", order)
+    page.close()
+
+
 def settings_headings_and_search(wall):
     """#971: a section's name wears the title font in the palette's heading
     colour, at 4.5:1 or more on the page, in no setting's font or size; the
@@ -8392,6 +8439,7 @@ def main() -> int:
             settings_preview_motion,
             character_motion,
             settings_bulk_reset,
+            settings_reset_refused,
             settings_headings_and_search,
             settings_keeps_needs_you,
             gauge_tray_after_hiding,

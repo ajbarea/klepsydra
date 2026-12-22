@@ -303,7 +303,7 @@ test("the wall, the strip and the drawer read the theme now worn, not a fixed ca
   assert.match(wall, /\? \(\) => \{\s*paletteChosen = message\.palette \?\? null;\s*wearPalette\(\);\s*return wearSoon\(message\.theme, false\);\s*\}\s*: \(\) => null;\s*inbox = inbox\s*\.then\(theme\)\s*\.then\(\(\) => take\(message\)\)\s*\.catch\(/, "the phone wears each snapshot's palette and theme before painting it, in order, and one it cannot show stops none after it");
   assert.match(wall, /saving = setTimeout\(saveTheme, THEME_SAVE_MS\);/, "saved where the picker rests");
   for (const event of ["blur", "pagehide"]) assert.match(wall, new RegExp(`\\naddEventListener\\("${event}", flushTheme\\);`), `a waiting choice is saved on window ${event}`);
-  assert.match(wall, /flush: \(\) => flushTheme\(\),/, "and as the row lets go of the focus");
+  assert.match(wall, /flush: \(\) => \{\s*flushTheme\(\);\s*return themeKept;\s*\},/, "and as the row lets go of the focus");
   assert.match(wall, /if \(document\.hidden\) flushTheme\(\);/);
   assert.match(wall, /sayTheme\(`Not saved: \$\{err\}`\);/, "a refused save says so, in the bar and on the settings page");
   assert.doesNotMatch(read("src/fleet/strip.js"), /cast\.json|import cast/);

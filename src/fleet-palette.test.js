@@ -81,6 +81,9 @@ test("status colours never come from a seed, and an accent near one stays the ho
   assert.deepEqual([47, 77, 107, 108, 28, 27].map(nearCall), [true, true, true, false, true, false]);
   assert.equal(tokensOf("hue:77")["--band-gold"], undefined);
   assert.equal(tokensOf("hue:77")["--heading"], undefined);
+  const light = css.slice(css.indexOf(':root[data-scheme="light"] {'));
+  const of = (block, name) => block.match(new RegExp(`${name}: (#[0-9a-f]{6});`))[1];
+  for (const [what, block] of [["dark", css], ["light", light]]) assert.ok(contrast(of(block, "--heading"), of(block, "--wall-bg")) >= 4.5, `the ${what} stylesheet's heading`);
   assert.ok(contrast(tokensOf("hue:210")["--band-gold"], token("--card-bg")) >= 4.5);
 });
 

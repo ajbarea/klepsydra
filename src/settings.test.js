@@ -47,6 +47,7 @@ test("search finds a section by everyday words, whole words from their start (#9
     audio: of("voices"), sound: of("voices"), mute: of("voices"), notification: of("voices"), alert: of("voices"),
     display: of("appearance"), avatar: of("characters"), art: of("characters"), limits: of("meter"),
     startup: ["autostart"], boot: ["autostart"], theme: ["palette"], color: ["palette"], animation: ["character_motion"],
+    sounds: of("voices"), notifications: of("voices"), colours: ["palette"], themes: ["palette"],
     volume: [], "%": [],
   };
   for (const [query, ids] of Object.entries(table)) assert.deepEqual(filterRows(ROWS, query).map((r) => r.id), ids, query);
@@ -348,7 +349,7 @@ test("each bound row's binding is the wall's own function, and the wall tells th
   for (const { bind } of ROWS.filter((r) => r.bind)) assert.match(bindings, new RegExp(`\\n {4}${bind}: \\{`), `the wall binds ${bind}`);
   assert.match(bindings, /density: \{ view: \(\) => \(\{ value: choice \}\), write: pickDensity \}/);
   assert.match(bindings, /layout: \{ view: \(\) => \(\{ value: rooms\.layout \}\), write: rooms\.pickLayout \}/);
-  assert.match(bindings, /write: chooseTheme,\s*latest: true,\s*flush: \(\) => flushTheme\(\),/);
+  assert.match(bindings, /write: chooseTheme,\s*latest: true,\s*flush: \(\) => \{\s*flushTheme\(\);\s*return themeKept;\s*\},/);
   assert.match(wall, /function chooseTheme\(id\) \{[\s\S]*?saving = setTimeout\(saveTheme, THEME_SAVE_MS\);/);
   assert.match(bindings, /newSession: \{ view: inApp\(nsView\), write: \(id\) => setDefault\(id \|\| null\) \}/);
   assert.match(wall, /async function setDefault\(id\) \{[\s\S]*?ns\.prefs = \{ \.\.\.ns\.prefs, default: id \};/);

@@ -21,6 +21,7 @@ export function wireOpacityPick({ input, value, invoke, subscribe, note, shown =
   let asked = null; // shown on the slider, not saved yet
   let pending = 0; // saves not yet answered
   let timer = 0;
+  let kept = Promise.resolve(true); // whether the last save was taken
 
   const show = (v) => {
     input.value = String(v);
@@ -38,23 +39,26 @@ export function wireOpacityPick({ input, value, invoke, subscribe, note, shown =
   function save() {
     clearTimeout(timer);
     timer = 0;
-    if (asked === null) return;
+    if (asked === null) return kept;
     const v = asked;
     asked = null;
     pending += 1;
-    invoke("set_gauge_opacity", { opacity: v }).then(
+    kept = invoke("set_gauge_opacity", { opacity: v }).then(
       () => {
         pending -= 1;
         note("");
         if (settled()) show(v);
+        return true;
       },
       (err) => {
         pending -= 1;
         log.error(`set_gauge_opacity refused ${v}%, so the gauge keeps the saved value`, err);
         note(`Not saved: ${err}`);
         if (settled() && heard !== null) show(heard);
+        return false;
       },
     );
+    return kept;
   }
 
   const ask = (v) => {
@@ -70,6 +74,6 @@ export function wireOpacityPick({ input, value, invoke, subscribe, note, shown =
   win.addEventListener?.("pagehide", save);
   return (v) => {
     ask(snap(v));
-    save();
+    return save();
   };
 }

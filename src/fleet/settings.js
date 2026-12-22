@@ -5,7 +5,7 @@
 
 import { createLog } from "../log.js";
 import { filterRows, ROWS, SECTIONS } from "../settings/registry.js";
-import { resetEntries, resettable, undoable, undoReset } from "../settings/reset.js";
+import { resetEntries, resettable, standing, stillRefused, undoReset } from "../settings/reset.js";
 import { dialTrack, hueOf, leastContrast, likeName, nearCall, paletteOf, swatch, tokensOf } from "./palette.js";
 import { createStage } from "./stage.js";
 
@@ -102,7 +102,8 @@ const LAYOUT_ART = {
 
 /**
  * Mount the page into `container`. `bindings` holds the wall's state by
- * registry `bind` name, each { view(), write(value), flush?(), latest? }
+ * registry `bind` name, each { view(), write(value), flush?(), latest? } (flush
+ * saves a choice still waiting, and resolves false when the last save was refused)
  * (`latest`: write() lets its last call win, so each choice goes to it at once
  * instead of waiting for the one before), or for a slider { view(),
  * wire({ input, value, note, shown }) }, which returns the function that
@@ -206,7 +207,6 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     );
     for (const el of sections.values()) reading.observe(el);
   }
-  watchReading();
   window.addEventListener("resize", watchReading);
 
   for (const row of ROWS) {
@@ -288,9 +288,14 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     const off = resettable(e);
     e.mark.hidden = !off;
     e.reset.hidden = !off;
-    if (off) e.reset.setAttribute("aria-label", `Reset ${e.label.textContent} to ${valueWords(e.row, e.row.fallback, e.shown.options)}`);
+    if (off) e.reset.setAttribute("aria-label", `Reset ${e.label.textContent} to ${wordsFor(e, e.row.fallback)}`);
     stage?.show(e.row.id, e.shown);
     for (const b of bulk) b.paint();
+  }
+
+  /** The words for `value` on row `e`, among the choices its view gave and its own. */
+  function wordsFor(e, value) {
+    return valueWords(e.row, value, [...(e.shown.options ?? []), ...(e.row.control.options ?? [])]);
   }
 
   /** The rows a reset of section `id` reaches, null for every section: those with a default that this system has. */
@@ -298,6 +303,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     return [...rows.values()].filter((e) => "fallback" in e.row && (id === null || e.row.section === id) && !unavailable.has(e.row.id));
   }
 
+  let turn = Promise.resolve(); // one reset or Undo at a time on the page: the next waits for it
   /**
    * A button in `box` that resets `entries()`, shown while one of them is
    * changed, then what came of it and an Undo, until those rows change again.
@@ -312,18 +318,17 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     if (ask) button.setAttribute("aria-haspopup", "dialog");
     box.append(says, back, button);
     let undo = [];
-    let refused = 0;
+    let refused = [];
     let running = false;
     const paint = () => {
       if (running) return; // half done: painted once, whole
       // A search shows some rows of a section: a reset never reaches past what is on screen.
       const searching = Boolean(container.querySelector("#settings-search-input").value.trim());
-      const left = undoable(undo);
-      if (undo.length && !left.length) undo = [];
-      if (refused && !entries().some(resettable)) refused = 0;
-      back.hidden = searching || !left.length;
+      undo = standing(undo);
+      refused = stillRefused(refused);
+      back.hidden = searching || !undo.length;
       button.hidden = searching || !entries().some(resettable);
-      const text = refused ? (refused === 1 ? "1 setting was not reset: its row says why." : `${refused} settings were not reset: their rows say why.`) : left.length ? "Back to the defaults." : "";
+      const text = refused.length ? (refused.length === 1 ? "1 setting was not reset: its row says why." : `${refused.length} settings were not reset: their rows say why.`) : undo.length ? "Back to the defaults." : "";
       const shown = text && !searching ? [make("span", { className: "visually-hidden", textContent: `${name}: ` }), text] : [];
       if (says.textContent !== shown.map((n) => n.textContent ?? n).join("")) says.replaceChildren(...shown);
     };
@@ -332,9 +337,14 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
       if (running) return;
       running = true;
       box.setAttribute("aria-busy", "true");
+      const before = turn;
+      let over;
+      turn = new Promise((done) => (over = done));
       try {
+        await before;
         await work();
       } finally {
+        over();
         running = false;
         box.removeAttribute("aria-busy");
         const here = box.contains(document.activeElement);
@@ -345,27 +355,25 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     button.addEventListener("click", async () => {
       const chosen = ask ? await ask(entries().filter(resettable)) : entries();
       if (!chosen.length) return;
-      // Undo takes back one reset, the last: the others' would bring back only part of it.
-      for (const b of bulk) b.forget();
-      await run(async () => {
+      run(async () => {
+        // Undo takes back one reset, the last: the others' would bring back only part of it.
+        for (const b of bulk) b.forget();
         ({ undo, refused } = await resetEntries(chosen));
       }, () => back);
-      for (const e of chosen) bindings[e.row.bind]?.flush?.();
     });
     back.addEventListener("click", () =>
       run(async () => {
         const taken = undo;
         undo = [];
-        refused = 0;
+        refused = [];
         await undoReset(taken);
-        for (const { e } of taken) bindings[e.row.bind]?.flush?.();
       }, () => button),
     );
     return {
       paint,
       forget() {
         undo = [];
-        refused = 0;
+        refused = [];
         paint();
       },
     };
@@ -378,7 +386,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
       const to = make("span", { className: "visually-hidden", textContent: " to " });
       const arrow = make("span", { textContent: " → " });
       arrow.setAttribute("aria-hidden", "true");
-      const words = (v) => valueWords(e.row, v, e.shown.options ?? e.row.control.options);
+      const words = (v) => wordsFor(e, v);
       return make("li", {}, make("b", { textContent: e.label.textContent }), " ", make("span", { className: "reset-from-to" }, words(e.shown.value), arrow, to, words(e.row.fallback)));
     };
     const [looks, works] = dialog.querySelectorAll("ul");
@@ -441,6 +449,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
   const kbd = $(".search-kbd");
   const clear = $("#settings-search-clear");
   const empty = $("#settings-no-results");
+  let searched = false;
   const browse = $(".settings-browse");
   browse.addEventListener("click", (e) => {
     const id = e.target.closest("button")?.dataset.section;
@@ -474,7 +483,12 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     const order = [...new Set([...found.map((r) => r.section), ...sections.keys()])].map((id) => sections.get(id));
     const now = [...$(".settings-sections").querySelectorAll(".settings-section")];
     // Moved only when the order changes: a section moved loses the focus inside it.
-    if (order.some((sec, i) => sec !== now[i])) $(".settings-foot").before(...order);
+    if (order.some((sec, i) => sec !== now[i])) {
+      $(".settings-foot").before(...order);
+      $(".settings-nav").append(...order.map((sec) => nav.get(sec.id.slice("sec-".length))));
+    }
+    if (active !== searched) watchReading(); // the tab marked may be one the search hid, or the reverse
+    searched = active;
     empty.hidden = total > 0 || !active;
     browse.hidden = empty.hidden;
     const term = empty.querySelector(".search-term");
@@ -515,6 +529,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     /** The page opens: read every row. An Undo from the last visit is over. */
     refresh() {
       for (const b of bulk) b.forget();
+      watchReading(); // shown again: a mark can only be set while the page is
       return refresh();
     },
     sync,
@@ -534,7 +549,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("resize", watchReading);
-      reading.disconnect();
+      reading?.disconnect();
       container.replaceChildren();
     },
   };
@@ -615,6 +630,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
       }
     };
     e.idle = () => running;
+    e.kept = async () => (await bindings[row.bind]?.flush?.()) !== false && !e.refusal;
     const { type } = row.control;
 
     if (type === "toggle") {

@@ -2233,6 +2233,7 @@ put(DEFAULT_THEME, loadedTheme(DEFAULT_THEME), false);
 // the closed picker writes prefs.json and reaches every window and the phone
 // once, not once a step, and never for a theme the wall could not wear.
 let saving = 0;
+let themeKept = Promise.resolve(true); // whether the last save was taken
 let picking = false; // a choice not saved yet, over which the app's word is older
 let flushNow = false; // the picker let go while its theme was still loading: save once worn
 /** Save the theme worn now. A save prefs.json refused says so; the app sends back the theme it kept. */
@@ -2241,11 +2242,15 @@ function saveTheme() {
   saving = 0;
   picking = false;
   const asked = worn;
-  window.__TAURI__.core.invoke("set_theme", { theme: asked }).then(
-    () => sayTheme(""),
+  themeKept = window.__TAURI__.core.invoke("set_theme", { theme: asked }).then(
+    () => {
+      sayTheme("");
+      return true;
+    },
     (err) => {
       log.error(`set_theme refused theme ${asked}`, err);
       sayTheme(`Not saved: ${err}`);
+      return false;
     },
   );
 }
@@ -2285,17 +2290,22 @@ function chooseTheme(id) {
 // sends back what it kept, which a newer pick outranks.
 const PALETTE_SAVE_MS = 400;
 let paletteSaving = 0;
+let paletteKept = Promise.resolve(true); // whether the last save was taken
 let paletteNote = "";
 function savePalette() {
   clearTimeout(paletteSaving);
   paletteSaving = 0;
   if (!inTauri) return;
   const asked = paletteChosen;
-  tauri("set_palette", { palette: asked }).then(
-    () => sayPalette(""),
+  paletteKept = tauri("set_palette", { palette: asked }).then(
+    () => {
+      sayPalette("");
+      return true;
+    },
     (err) => {
       log.error(`set_palette refused palette ${asked}`, err);
       sayPalette(`Not saved: ${err}`);
+      return false;
     },
   );
 }
@@ -2410,7 +2420,10 @@ const settingsPage = () => (settingsController ??= mountSettings({
       }),
       write: chooseTheme,
       latest: true,
-      flush: () => flushTheme(),
+      flush: () => {
+        flushTheme();
+        return themeKept;
+      },
     },
     motion: {
       view: () => ({
@@ -2426,7 +2439,10 @@ const settingsPage = () => (settingsController ??= mountSettings({
         return { value: paletteChosen === own ? null : paletteChosen, shows: paletteWorn, options: [{ value: null, label: paletteOf(own).name }], note: paletteNote };
       },
       write: (id) => turnTo(() => choosePalette(id), id === null || hueOf(id) === null),
-      flush: () => paletteSaving && savePalette(),
+      flush: () => {
+        if (paletteSaving) savePalette();
+        return paletteKept;
+      },
     },
     meter: { view: inApp(() => ({ value: meterShown })), write: setMeter },
     opacity: {

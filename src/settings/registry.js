@@ -23,9 +23,9 @@ import { PALETTES } from "../fleet/palette.js";
 /** `why`: one line under the heading, what the section does for you or the agents. `words`: what else you might call it; each finds the whole section. */
 export const SECTIONS = [
   { id: "appearance", title: "Appearance", words: "display look view screen", why: "How the wall lays out your agents. Nothing here changes how they work." },
-  { id: "characters", title: "Characters", words: "avatar portrait art cast", why: "The cast your agents wear, so you know each one at a glance." },
+  { id: "characters", title: "Characters", words: "avatars portraits art cast", why: "The cast your agents wear, so you know each one at a glance." },
   { id: "meter", title: "Meter", words: "limits quota gauge", why: "Your usage limits, floating over whatever you are doing." },
-  { id: "voices", title: "Voices", words: "audio sound speech speak mute notification alert", why: "Which agents you hear, and what calls you back when one needs you." },
+  { id: "voices", title: "Voices", words: "audio sounds speech speak mute notifications alerts", why: "Which agents you hear, and what calls you back when one needs you." },
   { id: "sessions", title: "Sessions", words: "launch engine", why: "What the New button starts, and the folder an agent wakes up in." },
   { id: "files", title: "Files", words: "documents tasks", why: "The two lists your agents keep for you, as markdown you own." },
   { id: "system", title: "System", words: "computer general", why: "When klepsydra runs, and where else you can see the wall." },
@@ -51,7 +51,7 @@ export const ROWS = [
     section: "appearance",
     label: "Palette",
     description: "One colour tints every surface. What calls you keeps its own.",
-    words: "dark light mode color theme hue tint",
+    words: "dark light mode colors colours themes hue tint",
     control: { type: "cards", art: "palette", dial: true, options: PALETTES.map((p) => ({ value: p.id, label: p.name })) },
     bind: "palette",
     // None chosen: the character set's own palette, else warm gray.
@@ -101,7 +101,7 @@ export const ROWS = [
     section: "characters",
     label: "Animated characters",
     description: "The orchestrators breathe and look around. Off, everyone is a still portrait.",
-    words: "animation motion moving video idle loop static",
+    words: "animations motion moving video idle loop static",
     control: { type: "toggle" },
     bind: "motion",
     fallback: true,
@@ -245,7 +245,11 @@ export const ROWS = [
   },
 ];
 
-/** Whether `value`, shown on `row`, is not the app's default; false where the row has none, or no value is known. */
+/**
+ * Whether `value`, shown on `row`, is not the app's default; false where the row
+ * has none, or no value is known. Voices set to a list of sessions outside this
+ * app show none too: a reset leaves that list, which no Undo could bring back.
+ */
 export const changed = (row, value) => "fallback" in row && value !== null && value !== undefined && value !== row.fallback;
 
 const wordsOf = (text) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);

@@ -522,8 +522,9 @@ Hephaestus, Athena and three workers, answers each choice as you make it. A dot
 marks a setting you changed from its default, and **Reset** puts the default back.
 A section with changes has a reset of its own (**Reset Voices**), and the page ends
 with **Reset all settings…**, which first lists each change, from what to what. Both
-then offer **Undo**. They leave your two files, the windows and the running app as
-they are; the tray's **Reset app settings and restart** is the one that clears those.
+then offer **Undo**. Neither moves a window or restarts anything: the tray's **Reset
+app settings and restart** also clears the window places. None of them touches the
+queue or Needs you files, or a list of speakers set in keryx itself.
 [Watch it for 16 seconds](assets/settings.mp4).
 
 <p align="center">
