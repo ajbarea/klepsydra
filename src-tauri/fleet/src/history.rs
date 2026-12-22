@@ -475,7 +475,7 @@ pub fn who_field_ok(k: &str, v: &Value) -> bool {
                 && n.chars().count() <= crate::who::NAME_CHARS
                 && !n.chars().any(char::is_control)
         }),
-        "face" => known(&crate::picks::CAST, v).is_some(),
+        "face" => known(&crate::faces::CAST, v).is_some(),
         "engine" => v.as_str().is_some_and(|x| word(x, 20, "._-")),
         "repo" => v.as_str().is_some_and(|x| word(x, 100, "._-")),
         "branch" => v.as_str().is_some_and(|x| word(x, 200, "._-/+")),

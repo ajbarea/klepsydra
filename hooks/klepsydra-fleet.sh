@@ -31,14 +31,10 @@ fi
 # --- end klepsydra dir ---
 
 UUID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
-PROC_ROOT=${KLEPSYDRA_PROC:-/proc} # tests point these at a fake /proc and voices.json
-VOICES=${KERYX_VOICES:-}
-if [[ -z $VOICES ]]; then
-  if [[ -n ${XDG_CACHE_HOME:-} ]]; then VOICES=$XDG_CACHE_HOME/keryx/voices.json
-  elif [[ -n ${HOME:-} ]]; then VOICES=$HOME/.cache/keryx/voices.json; fi
-fi
-# The theme worn, whose accents colour the tmux windows: the overlay writes
-# it to its data dir on every switch; ~/.claude's copy serves until it has.
+PROC_ROOT=${KLEPSYDRA_PROC:-/proc} # tests point this at a fake /proc
+# The theme worn, whose characters are the faces and whose accents colour the
+# tmux windows: the overlay writes it to its data dir on every switch;
+# ~/.claude's copy serves until it has.
 CAST=${KLEPSYDRA_CAST:-}
 if [[ -z $CAST && -n ${KLEPSYDRA_DIR:-} && -f $KLEPSYDRA_DIR/cast.json ]]; then CAST=$KLEPSYDRA_DIR/cast.json
 elif [[ -z $CAST && -n ${HOME:-} ]]; then CAST=$HOME/.claude/klepsydra-cast.json; fi
@@ -374,6 +370,34 @@ nested_claude() { # pid
   (claude_ancestor "${stat[1]}")
 }
 
+# --- claude argv: identical in hooks/klepsydra-fleet.sh and fleet/lib.sh ---
+# Sets ARGV_SESSION to the id Claude Code's command line (the caller's array
+# claude_argv) names in an exact `FLAG ID` or `FLAG=ID` pair, for any FLAG
+# given, or to nothing. A prompt or a grep naming an id is no such pair.
+argv_session() { # FLAG...
+  local a f prev=""
+  ARGV_SESSION=""
+  for a in "${claude_argv[@]:1}"; do
+    for f; do
+      if [[ $prev == "$f" && $a =~ $UUID_RE ]]; then ARGV_SESSION=$a; return 0; fi
+      if [[ $a == "$f="* && ${a#*=} =~ $UUID_RE ]]; then ARGV_SESSION=${a#*=}; return 0; fi
+    done
+    prev=$a
+  done
+  return 0
+}
+# --- end claude argv ---
+
+# Whether Claude Code at `pid` was started as session `id`: `--session-id id`,
+# which launch.sh puts first. Never `--resume`: a helper may resume his session
+# with --fork-session. Only the first items are read, never the brief.
+started_with() { # pid id
+  local -a claude_argv=()
+  { mapfile -d '' -t -n 8 claude_argv <"$PROC_ROOT/$1/cmdline"; } 2>/dev/null
+  argv_session --session-id
+  [[ -n $ARGV_SESSION && $ARGV_SESSION == "$2" ]]
+}
+
 # --- live shells: identical in hooks/klepsydra-fleet.sh and fleet/lib.sh ---
 # How many tool calls the engine process `pid` runs now: its child shells, one
 # per call however many subshells or pipes the call starts, less the one
@@ -417,29 +441,6 @@ live_shells() { # pid me
   (( listed )) && printf '%s' "$n"
 }
 # --- end live shells ---
-
-# The voice keryx holds for a terminal, or nothing without keryx or a hold.
-holder_voice() { # pid start
-  [[ -n $VOICES && -r $VOICES ]] || return 0
-  jq -r --arg h "$1:$2" '.holders[$h].voice // empty | strings' "$VOICES" 2>/dev/null
-}
-
-# The voice keryx remembers for each repo, the one keryx hands a new terminal
-# there, as {repo: voice}, leaving out a repo unheard for FORGET_SECONDS
-# (keryx's own constant); {} without keryx. A muted keryx holds no new
-# terminal, so a session takes a repo's voice from here.
-FORGET_SECONDS=$((90 * 24 * 3600))
-home_voices() { # now
-  local homes=""
-  # One object or none: the first value only, since a second would make the
-  # file's --argjson refuse it and stop every session's updates.
-  [[ -n $VOICES && -r $VOICES ]] && homes=$(jq -nc --argjson now "$1" --argjson within "$FORGET_SECONDS" '
-    first(inputs) | .homes | if type == "object" then . else {} end
-    | with_entries(select(.value | type == "object" and (.seen | type) == "number" and $now - .seen <= $within
-        and (.voice | type) == "string" and .voice != "") | .value = .value.voice)' "$VOICES" 2>/dev/null)
-  [[ $homes == \{* ]] || homes='{}'
-  printf '%s' "$homes"
-}
 
 # Whether the Claude Code process recorded as `pid start` still runs. A zombie
 # has exited, and a pid with another start time or another program is someone
@@ -497,9 +498,6 @@ session_rows() { # fields file...
     def last_active: [.started_at, .state_at, .where.at, .prompt.at, .reply.at, .ended.at, .written_at]
       | map(numbers) | max // 0 | floor;
     def or_q: if type == "string" and length > 0 then . else "?" end;
-    # The face of an orchestrator file, as the crate reads it: Athena (bf_alice
-    # was her key before 11-02), else Hephaestus.
-    def orch_face: if (.orchestrator_face | IN("bf_emma", "bf_alice")) then "bf_emma" else "am_michael" end;
     (index("\t")) as $i | .[:$i] as $f
     | (try (.[$i + 1:] | fromjson) catch empty) | select(type == "object" and .v == 1)
     | try ([$f] + ('"$fields"')) catch empty
@@ -612,7 +610,7 @@ prune_here() { # now
     [[ $line =~ ^([^|]+)\|([0-9]+)\|(.+)$ ]] || continue
     type[${BASH_REMATCH[3]}]=${BASH_REMATCH[1]}
     mt[${BASH_REMATCH[3]}]=${BASH_REMATCH[2]}
-  done < <(LC_ALL=C stat --printf '%F|%Y|%n\0' -- *.json *.beat *.tmp 2>/dev/null)
+  done < <(LC_ALL=C stat --printf '%F|%Y|%n\0' -- *.json *.beat *.cleared *.tmp 2>/dev/null)
   plain() { [[ ${type[$1]:-} == "regular file" || ${type[$1]:-} == "regular empty file" ]]; } # name
   old() { plain "$1" && (( now - mt[$1] > PRUNE_AFTER )); } # name
 
@@ -642,6 +640,11 @@ prune_here() { # now
     id=${name%.beat}
     [[ $id =~ $UUID_RE && -z ${type[$id.json]:-} ]] || continue
     old "$name" && rm -f -- "$name"
+  done
+  # The wall's Clear mark on a card (clear.rs) goes with its record.
+  for name in *.cleared; do
+    id=${name%.cleared}
+    [[ $id =~ $UUID_RE && ! -e $id.json ]] && plain "$name" && rm -f -- "$name"
   done
   for name in *.tmp; do
     [[ $name =~ ^(.{36})\.(json|beat)\.[0-9]+\.tmp$ ]] || continue
@@ -730,23 +733,24 @@ remote_lines() { # transcript
 # another id in the same Claude process, whose Remote Control stays up, and the
 # new transcript never names the link. It is the link, or none, of the latest
 # active other session of Claude process `pid` started at `start` on this boot
-# and distro; empty for none. Then, after a \x1f, that session's orchestrator
-# face ("?" when it was no orchestrator, empty when none was found), which a
-# /clear keeps, then after another \x1f its session id, which the fleet
-# registry follows. Reads as mark_gone does, from inside the folder.
+# and distro; empty for none. Then, after a \x1f, that session's face
+# ("?" for none, empty when no session was found), which the orchestrator keeps
+# across a /clear, then after another \x1f its session id, which the fleet
+# registry follows, then after a last \x1f whether it was the orchestrator
+# (true or false). Reads as mark_gone does, from inside the folder.
 cleared_link() { # fleet pid start self
-  local f pid start boot distro last began url face best=-1 best_began=-1 link="" kept="" id=""
+  local f pid start boot distro last began url face orch best=-1 best_began=-1 link="" kept="" id="" was=""
   [[ $2 =~ ^[1-9][0-9]*$ && $3 =~ ^[0-9]+$ && -n $host_boot ]] || return 0
-  while IFS=$'\t' read -r f pid start boot distro last began url face; do
+  while IFS=$'\t' read -r f pid start boot distro last began url face orch; do
     [[ $f != "$4.json" && $pid == "$2" && $start == "$3" && $boot == "$host_boot" \
       && $distro == "${host_distro:-?}" && $last =~ ^[0-9]+$ && $began =~ ^[0-9]+$ ]] || continue
     # The later started breaks a tie within one second.
-    (( last > best || (last == best && began > best_began) )) && best=$last best_began=$began link=$url kept=$face id=${f%.json}
+    (( last > best || (last == best && began > best_began) )) && best=$last best_began=$began link=$url kept=$face id=${f%.json} was=$orch
   done < <(fleet_rows "$1" '[((.claude.pid | numbers) // 0 | floor), ((.claude.start | numbers) // 0 | floor),
       (.host.boot | or_q), (.host.distro | or_q), last_active, ((.started_at | numbers) // 0 | floor),
-      (.remote_url | or_q), (if .orchestrator == true then orch_face else "?" end)]')
+      (.remote_url | or_q), (.face | or_q), (.orchestrator == true)]')
   [[ $link == "?" ]] && link=""
-  printf '%s\x1f%s\x1f%s' "$link" "$kept" "$id"
+  printf '%s\x1f%s\x1f%s\x1f%s' "$link" "$kept" "$id" "$was"
   return 0
 }
 
@@ -759,63 +763,86 @@ def answered: if turn_over | not then {state: "working", reason: null}
   elif (.background // []) != [] then {state: "working", reason: "background"} else {state: "done", reason: null} end;
 JQ
 
-# The face a new orchestrator session wears: Hephaestus and Athena are
-# equal, so it is the one no other orchestrator on the wall wears, live ones
-# (open, with their Claude process running on this boot) first, then any
-# shown. With both shown it is the one seen least recently (HINT on a tie);
-# with neither, HINT (orchestrator.face's). A /clear keeps CLEARED, the
-# cleared session's face, or when that session was not found, the face of the
-# newest orchestrator card of this boot in CLEAR_PANE, the pane it was cleared in.
-# With both faces live and one of them SUCCEEDS (the session a move is
-# replacing, named by the move itself), the new session takes its face, the
-# one freed when it retires; never the backup's.
-free_face() { # fleet self cleared hint [clear_pane] [succeeds]
-  local f face open boot pid start pane last set h=0 a=0 h_last=-1 a_last=-1 live="" shown="" in_pane="" pane_last=-1 succeeds=""
-  case $3 in "$HEPH_VOICE" | "$ATHENA_VOICE") printf '%s' "$3"; return 0 ;; esac
+# Hephaestus's and Athena's faces, which only the orchestrator is given.
+HEPH_FACE=am_michael ATHENA_FACE=bf_emma
+reserved_face() { [[ $1 == "$HEPH_FACE" || $1 == "$ATHENA_FACE" ]]; } # face
+
+# The one place a face is decided (docs/faces.md): prints the face of session
+# SELF, starting at NOW, from the records in FLEET. The caller holds the fleet
+# lock and writes it once; nothing changes it later.
+#
+# A worker takes the theme's face the fewest counted records show, among those
+# one no running session wears, then a place in the list from its id. A record
+# counts while it was active within a day or its process runs. Prints nothing
+# when no theme file reads.
+#
+# The orchestrator (ORCH true) takes the reserved face no running session wears,
+# then the one seen longest ago, then HINT. Before that: KEPT (the face of the
+# session a /clear ended), the face of the newest record of this boot wearing a
+# reserved one in CLEAR_PANE (a /clear whose session was not found), and, while
+# both faces run, that of SUCCEEDS, the session a move replaces.
+allocate_face() { # fleet self now orch [hint] [kept] [clear_pane] [succeeds]
+  local hint=${5:-$HEPH_FACE} f face open boot pid start pane last runs in_pane="" pane_last=-1 replaced="" c other least="" key
+  local -A shows=() worn=() seen_at=()
+  local -a pool=() ties=()
+  if [[ $4 == true ]] && reserved_face "${6:-}"; then printf '%s' "$6"; return 0; fi
   while IFS=$'\t' read -r f face open boot pid start pane last; do
-    [[ $f != "$2.json" && ( $face == "$HEPH_VOICE" || $face == "$ATHENA_VOICE" ) ]] || continue
+    [[ $f != "$2.json" && $face != "?" ]] || continue
     [[ $last =~ ^[0-9]+$ ]] || last=0
+    runs=0
     if [[ $open == open && $boot == "$host_boot" && $pid =~ ^[1-9][0-9]*$ ]] && claude_alive "$pid" "$start"; then
-      live+=" $face"
-      [[ -n ${6:-} && $f == "$6.json" ]] && succeeds=$face
+      runs=1 worn[$face]=1
+      [[ -n ${8:-} && $f == "$8.json" ]] && replaced=$face
     fi
-    shown+=" $face"
-    if [[ $face == "$HEPH_VOICE" ]]; then (( last > h_last )) && h_last=$last; else (( last > a_last )) && a_last=$last; fi
-    [[ -n ${5:-} && $pane == "$5" && $boot == "$host_boot" ]] && (( last > pane_last )) && pane_last=$last in_pane=$face
-  done < <(fleet_rows "$1" '[(if .orchestrator == true then orch_face else "?" end),
-      (if .ended == null then "open" else "ended" end), (.host.boot | or_q),
+    (( runs || $3 - last <= PRUNE_AFTER )) && shows[$face]=$(( ${shows[$face]:-0} + 1 ))
+    (( last > ${seen_at[$face]:--1} )) && seen_at[$face]=$last
+    if [[ -n ${7:-} && $pane == "$7" && $boot == "$host_boot" ]] && reserved_face "$face" && (( last > pane_last )); then
+      pane_last=$last in_pane=$face
+    fi
+  done < <(fleet_rows "$1" '[(.face | or_q), (if .ended == null then "open" else "ended" end), (.host.boot | or_q),
       ((.claude.pid | numbers) // 0 | floor), ((.claude.start | numbers) // 0 | floor), (.tmux.pane | or_q), last_active]')
-  [[ -n $in_pane ]] && { printf '%s' "$in_pane"; return 0; }
-  if [[ -n $succeeds && $live == *"$HEPH_VOICE"* && $live == *"$ATHENA_VOICE"* ]]; then
-    printf '%s' "$succeeds"; return 0
-  fi
-  for set in "$live" "$shown"; do
-    h=0 a=0
-    [[ $set == *"$HEPH_VOICE"* ]] && h=1
-    [[ $set == *"$ATHENA_VOICE"* ]] && a=1
-    (( h && !a )) && { printf '%s' "$ATHENA_VOICE"; return 0; }
-    (( a && !h )) && { printf '%s' "$HEPH_VOICE"; return 0; }
-    (( h && a )) && break
-  done
-  if (( h_last >= 0 && a_last >= 0 )); then
-    if (( h_last < a_last )); then printf '%s' "$HEPH_VOICE"; elif (( a_last < h_last )); then printf '%s' "$ATHENA_VOICE"; else printf '%s' "$4"; fi
+  if [[ $4 == true ]]; then
+    other=$ATHENA_FACE
+    [[ $hint == "$ATHENA_FACE" ]] && other=$HEPH_FACE
+    c=$hint
+    if [[ -n $in_pane ]]; then c=$in_pane
+    elif [[ -n ${worn[$hint]:-} && -n ${worn[$other]:-} ]] && reserved_face "$replaced"; then c=$replaced
+    elif (( ${worn[$other]:-0} < ${worn[$hint]:-0} )); then c=$other
+    elif (( ${worn[$other]:-0} == ${worn[$hint]:-0} && ${seen_at[$other]:--1} < ${seen_at[$hint]:--1} )); then c=$other
+    fi
+    printf '%s' "$c"
     return 0
   fi
-  printf '%s' "$4"
+  [[ -n $CAST && -r $CAST ]] && mapfile -t pool < <(jq -r '.characters | objects | keys[] | select(test("^[a-z0-9_]{1,64}\\z"))' "$CAST" 2>/dev/null)
+  for c in "${pool[@]}"; do
+    reserved_face "$c" && continue
+    key=$(( ${shows[$c]:-0} * 2 + ${worn[$c]:-0} ))
+    if [[ -z $least ]] || (( key < least )); then least=$key ties=(); fi
+    (( key == least )) && ties+=("$c")
+  done
+  (( ${#ties[@]} )) && printf '%s' "${ties[16#${2: -8} % ${#ties[@]}]}"
+  return 0
 }
 
-# The face free_face gives a new orchestrator session SID now, with SUCCEEDS
-# the session a move replaces: launch.sh starts it with this voice, so the
-# voice it speaks in is the face its card wears.
-face_now() { # sid [succeeds]
-  local name="" hint=$HEPH_VOICE succeeds=""
-  [[ $1 =~ $UUID_RE ]] || return 0
-  [[ ${2:-} =~ $UUID_RE ]] && succeeds=$2
+# The face orchestrator.face names (athena or hephaestus, any case), else
+# Hephaestus's.
+face_hint() {
+  local name=""
   { read -r name <"${FLEET_STATE:-${HOME:-}/.local/state/fleet-orchestrator}/orchestrator.face"; } 2>/dev/null
   name=${name//[$'\r\t ']/}
-  [[ ${name,,} == athena ]] && hint=$ATHENA_VOICE
+  if [[ ${name,,} == athena ]]; then printf '%s' "$ATHENA_FACE"; else printf '%s' "$HEPH_FACE"; fi
+}
+
+# `klepsydra-fleet.sh face SID [SUCCEEDS]`: the face a new orchestrator session
+# SID would be given now, so launch.sh can tell him who he is before he starts.
+# It passes the face back as KERYX_VOICE, and his first event holds to it.
+face_now() { # sid [succeeds]
+  local succeeds="" now=${KLEPSYDRA_NOW:-}
+  [[ $1 =~ $UUID_RE ]] || return 0
+  [[ ${2:-} =~ $UUID_RE ]] && succeeds=$2
+  [[ $now =~ ^[0-9]+$ ]] || printf -v now '%(%s)T' -1
   host_facts
-  free_face "$KLEPSYDRA_DIR/fleet" "$1" "" "$hint" "" "$succeeds"
+  allocate_face "$KLEPSYDRA_DIR/fleet" "$1" "$now" true "$(face_hint)" "" "" "$succeeds"
 }
 
 # The session file after one event, as compact JSON, or nothing when no field
@@ -903,7 +930,8 @@ def assistant_text($line):
   elif $was.state == "ended" and $event != "SessionStart" then empty
   else
   ($was // {v: 1, session_id: $ev.session_id, name: null, started_at: $now,
-            launch_dir: ($ev.cwd | text), claude: null, tmux: null, host: null, voice: null, voice_from: null,
+            launch_dir: ($ev.cwd | text), claude: null, tmux: null, host: null,
+            face: [$old | scan("\"face\":\"([a-z0-9_]{1,64})\"")[0]][0],
             state: (if $event | IN("PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop") then "working" else "new" end),
             reason: null, needs: null, state_at: $now,
             where: null, touched: [], prompt: null, reply: null, said: null, error: null,
@@ -925,10 +953,10 @@ def assistant_text($line):
        elif .browser == "open" then . else .browser = "used" end)
     elif $event == "SessionEnd" or ($event == "SessionStart" and $ev.source != "compact") then del(.browser)
     else . end
-  # An orchestrator file written before faces (#222) is Hephaestus's: it keeps him.
-  # One written while Athena wore bf_alice (before 11-02) keeps her on her voice now.
-  | if $orchestrator then .orchestrator_face = ((.orchestrator_face | strings | if . == "bf_alice" then $athena_face else . end)
-      // (if $was.orchestrator == true then $heph_face else $orch_face end)) else del(.orchestrator_face) end
+  # Its face for life: written once, never changed (docs/faces.md). A record from
+  # before `face` keeps an orchestrator's; the fields that used to decide one go.
+  | .face = ((.face | text) // (.orchestrator_face | strings | select(IN("am_michael", "bf_emma"))) // ($face | text))
+  | del(.orchestrator_face, .voice, .voice_from, .voice_repo)
   | (if $pid != "" then {pid: ($pid | tonumber), start: ($start | tonumber)} else null end) as $me
   # A new process (any start but a compaction) replaces what the file knew of
   # the old one: its pid, pane and host, unknowns included.
@@ -992,21 +1020,6 @@ def assistant_text($line):
   | if .where.git == null then del(.where.git) else . end
   | if .where != null and .where.dir == null then del(.where.dir) else . end
   | if .where != null and .where.github == null then del(.where.github) else . end
-
-  # A hold always applies. Without one a session takes a repo's home voice:
-  # the repo it works in, else the one it started in, and the home of each
-  # repo it then edits in, so agents launched from one folder read apart. A
-  # face never follows the cwd alone. Files from before voice_from held.
-  | .voice_from = (.voice_from // (if .voice != null then "hold" else null end))
-  | ($homes[.where.repo // ""] | text) as $here
-  | ($homes[$cwd_repo] | text) as $launch
-  | if ($voice | text) != null then .voice = $voice | .voice_from = "hold" | del(.voice_repo)
-    elif .voice == null and ($here // $launch) != null
-    then .voice = ($here // $launch) | .voice_from = "home"
-      | .voice_repo = (if $here != null then .where.repo else $cwd_repo end)
-    elif .voice_from == "home" and .where.by == "edit" and $here != null and .voice_repo != .where.repo
-    then .voice = $here | .voice_repo = .where.repo
-    else . end
 
   # Background work: one entry per subagent or background shell still running,
   # so a turn that ends with work out stays working. An absent field is none.
@@ -1276,17 +1289,14 @@ queue_cmd() { # queue|needs args...
       if [[ $osrelease == *[Mm]icrosoft* ]] && command -v wslpath >/dev/null; then
         path=$(wslpath -w -- "$path" 2>/dev/null) || { echo "klepsydra: $2 has no Windows path" >&2; return 1; }
       fi
-      local tmp=$keeper.$$.tmp voice="" face=""
+      local tmp=$keeper.$$.tmp voice=""
       # A keeper typed with --by is kept as typed. Without one, the session
-      # running this names itself: the voice keryx holds for it (the
-      # orchestrator's face for the orchestrator), and that character's name
-      # in the theme worn, which the panel then follows.
+      # running this names itself: its face, and that character's name in the
+      # theme worn, which the panel then follows.
       if [[ -z $by ]] && claude_ancestor "${KLEPSYDRA_PID:-$$}"; then
-        voice=$(holder_voice "$found_pid" "$found_start") || voice=""
-        face=$(fleet_rows "$KLEPSYDRA_DIR/fleet" '[((.claude.pid | numbers) // 0 | floor), ((.claude.start | numbers) // 0 | floor),
-          (if .orchestrator == true and .ended == null then orch_face else "?" end)]' |
+        voice=$(fleet_rows "$KLEPSYDRA_DIR/fleet" '[((.claude.pid | numbers) // 0 | floor), ((.claude.start | numbers) // 0 | floor),
+          (if .ended == null then (.face | or_q) else "?" end)]' |
           awk -F'\t' -v p="$found_pid" -v s="$found_start" '$2 == p && $3 == s && $4 != "?" { print $4; exit }')
-        [[ -n $face ]] && voice=$face
         if [[ -n $voice ]]; then
           by=$(jq -r --arg v "$voice" '.characters[$v].name // empty | strings' "$CAST" 2>/dev/null) || by=""
           [[ -n $by ]] || by=$voice
@@ -1314,40 +1324,23 @@ queue_cmd() { # queue|needs args...
   esac
 }
 
-# The voice a session file records, or nothing: a text scan, no process.
-file_voice() { # text
-  [[ $1 =~ \"voice\":\"([^\"]*)\" ]] && printf '%s' "${BASH_REMATCH[1]}"
-  return 0
-}
-
-# The voice whose colour a session file's window wears: the
-# orchestrator's face (Hephaestus's or Athena's) for the orchestrator, none for
-# a worker holding either, else its own.
-HEPH_VOICE=am_michael ATHENA_VOICE=bf_emma
-window_face() { # text
-  local v
-  if [[ $1 == *'"orchestrator":true'* ]]; then
-    v=$HEPH_VOICE
-    [[ $1 == *"\"orchestrator_face\":\"$ATHENA_VOICE\""* ]] && v=$ATHENA_VOICE
-    printf '%s' "$v"
-    return 0
-  fi
-  v=$(file_voice "$1")
-  [[ $v == "$HEPH_VOICE" || $v == "$ATHENA_VOICE" ]] || printf '%s' "$v"
+# The face a session file records, or nothing: a text scan, no process.
+file_face() { # text
+  [[ $1 =~ \"face\":\"([^\"]*)\" ]] && printf '%s' "${BASH_REMATCH[1]}"
   return 0
 }
 
 # Marks the session's tmux window with its character's colour, on the
-# launcher's own socket only, and clears it for a voice with no character.
+# launcher's own socket only, and clears it for a face with no character.
 # The accent and its ink come from the cast: the theme worn, which the
 # overlay writes to $KLEPSYDRA_DIR/cast.json, else ~/.claude/klepsydra-cast.json
 # (see CAST above); the ink is black or white, whichever has more WCAG
 # contrast, as contrast.js picks.
 WINDOW_STYLES=(window-status-style window-status-current-style)
-colour_window() { # voice
+colour_window() { # face
   local accent="" ink="" row="" opt
   [[ ${tmux_socket##*/} == klepsydra && -n $tmux_pane && -n $1 && -r $CAST ]] || return 0
-  # "unset" for a voice with no character; "accent ink" for one with a valid
+  # "unset" for a face with no character; "accent ink" for one with a valid
   # accent; nothing (no tmux call) for a character whose accent is malformed.
   row=$(jq -r --arg v "$1" '
     def lin: ./255 | if . <= 0.04045 then . / 12.92 else pow((. + 0.055) / 1.055; 2.4) end;
@@ -1552,7 +1545,7 @@ pick_fields() { # reads main's `input`, never copied: it may be MiBs
 }
 
 main() {
-  local input fields session event cwd edited transcript source tool_s tool_note call_s git_call=0 now file old new lock voice="" cwd_repo by=cwd remote="" cleared="" cleared_sid="" homes='{}' old_git where_gone=false account=null engine="" call_tokens="" prompt=""
+  local input fields session event cwd edited transcript source tool_s tool_note call_s git_call=0 now file old new lock face="" cleared_face="" cleared_orch="" by=cwd remote="" cleared="" cleared_sid="" old_git where_gone=false account=null engine="" call_tokens="" prompt=""
   input=$(cat)
   local program
   pick_fields
@@ -1563,7 +1556,6 @@ main() {
   now=${KLEPSYDRA_NOW:-}
   [[ $now =~ ^[0-9]+$ ]] || printf -v now '%(%s)T' -1
   git_where "$cwd"
-  cwd_repo=$where_repo # keryx names a session's repo by its cwd
   if [[ -n $edited ]]; then
     by=edit
     git_where "${edited%/*}"
@@ -1572,44 +1564,37 @@ main() {
   fi
   local live=""
   if claude_ancestor "${KLEPSYDRA_PID:-$$}"; then
-    # What keryx speaks (a `keryx voice` pick outranks the launch's voice), else
-    # the voice the session was launched to ask for.
-    voice=$(holder_voice "$found_pid" "$found_start") || voice=""
-    [[ -z $voice && ${KERYX_VOICE:-} =~ ^[a-z0-9_+().-]+$ ]] && voice=$KERYX_VOICE
     live=$(live_shells "$found_pid" "${KLEPSYDRA_PID:-$$}")
   fi
-  [[ -n $voice ]] || homes=$(home_voices "$now")
 
   host_facts
   tmux_facts
-  # A session under another names no pane, so it never stands for its
-  # parent's (live_session, the registry, the window's colour) and is never
-  # the orchestrator, whose flag and face it would otherwise inherit.
-  local is_nested=0
-  [[ -n $found_pid ]] && nested_claude "$found_pid" && is_nested=1
-  (( is_nested )) && tmux_socket="" tmux_pane=""
+  # A helper is a session some agent's shell started: under the agent's process,
+  # or detached from it. It inherits the agent's name, voice and pane, and is
+  # neither in that pane (live_session, the registry, the window's colour) nor
+  # the orchestrator. Only the process launch.sh started has its session id
+  # (KLEPSYDRA_SESSION) on its command line, through every /clear, /resume and
+  # /branch. With no process found the name decides, as it did before.
+  local launched_as=${KLEPSYDRA_SESSION:-} helper=0
+  [[ $launched_as =~ $UUID_RE ]] || launched_as=$session
+  if [[ -n $found_pid ]] && nested_claude "$found_pid"; then helper=1
+  elif [[ -n $found_pid && $launched_as != "$session" ]]; then
+    started_with "$found_pid" "$launched_as" || helper=1
+  fi
+  (( helper )) && tmux_socket="" tmux_pane=""
   # Who the session is in the fleet: the agent name launch.sh starts it
-  # with, and whether it is Heph, whom only Heph's face is ever given. Started
-  # as "heph" (a move, a recovery; launch.sh starts a face's name as heph,
-  # wearing that face) it is, as is the session on record in
-  # orchestrator.session whatever its name; started as any other agent (a
-  # headless job named athena too) it is not. Otherwise a /clear in the orchestrator's pane; a tmux restart reuses pane ids, so the
-  # pane alone says so only while no session is on record.
-  local agent=${KLEPSYDRA_AGENT:-} orchestrator=false orch_pane="" orch_sid="" orch_name=""
+  # with, and whether it is the orchestrator. Started as "heph" (a move, a
+  # recovery; launch.sh starts a face's name as heph) it is. So is the session on
+  # record in orchestrator.session whatever its name; started as any other agent
+  # (a headless job named athena too) it is not. Otherwise a /clear in the
+  # orchestrator's pane; a tmux restart reuses pane ids, so the pane alone says
+  # so only while no session is on record.
+  local agent=${KLEPSYDRA_AGENT:-} orchestrator=false orch_pane="" orch_sid=""
   local orch_state=${FLEET_STATE:-${HOME:-}/.local/state/fleet-orchestrator}
-  # orchestrator.face (athena or hephaestus, any case) names the face only
-  # while no orchestrator is on the wall (free_face). A session chooses at its
-  # first event and keeps that face.
-  { read -r orch_name <"$orch_state/orchestrator.face"; } 2>/dev/null
-  orch_name=${orch_name//[$'\r\t ']/}
-  local orch_face=$HEPH_VOICE cleared_face=""
-  [[ ${orch_name,,} == athena ]] && orch_face=$ATHENA_VOICE
-  # A launch names the face it asked free_face for (face_now): on a tie it wins.
-  case ${KERYX_VOICE:-} in "$HEPH_VOICE" | "$ATHENA_VOICE") orch_face=$KERYX_VOICE ;; esac
   [[ $agent =~ ^[A-Za-z0-9._-]{1,64}$ ]] || agent=""
   { read -r orch_sid <"$orch_state/orchestrator.session"; } 2>/dev/null
   { read -r orch_pane <"$orch_state/orchestrator.pane"; } 2>/dev/null
-  if (( is_nested )); then
+  if (( helper )); then
     orchestrator=false
   elif [[ $agent == heph ]]; then
     orchestrator=true
@@ -1660,23 +1645,46 @@ main() {
   { exec {lock}>>"$LOCK"; } 2>/dev/null || { lock_trace "cannot open $LOCK"; return 0; }
   flock -w 5 "$lock" || return 0
 
-  [[ $event == SessionStart && $source == clear ]] && IFS=$'\x1f' read -r cleared cleared_face cleared_sid < <(cleared_link "$fleet" "$found_pid" "$found_start" "$session")
   file=$fleet/$session.json
   old=""
-  [[ -f $file ]] && { old=$(<"$file"); } 2>/dev/null
-  # Heph by a /clear stays Heph on later events in the orchestrator's pane,
-  # before orchestrator.session names the new session.
-  [[ $orchestrator == false && -z $agent && -n $orch_sid && ($orch_pane == "$tmux_pane" || $orch_sid == "$session") && $old == *'"orchestrator":true'* ]] && orchestrator=true
-  # Under the lock, so two orchestrators starting together never take one face.
-  if [[ $orchestrator == true && $old != *'"orchestrator_face"'* ]]; then
-    local clear_pane=""
-    [[ $event == SessionStart && $source == clear && -z $cleared_face ]] && clear_pane=$tmux_pane
-    local succeeds=""
+  if [[ -f $file ]]; then
+    # A record that cannot be opened is left alone: starting it over would lose
+    # its face. A damaged one is started over with the face its text still names.
+    { old=$(<"$file"); } 2>/dev/null || return 0
+  fi
+  # The session this one follows in its process: a /clear takes its Remote
+  # Control link, the orchestrator its face, and one started by hand, who has no
+  # name to go by, the role, while that session is on record. Looked up at any
+  # start but a process's first, and at events that land before the start.
+  local follows=0 cast=0
+  # Only a session with no face yet asks (a test over 9P costs ms, every event).
+  [[ $old != *'"face":"'* && -n $CAST && -r $CAST ]] && cast=1
+  if [[ $event == SessionStart && $source == clear ]]; then follows=1
+  elif [[ $event != SessionEnd && $source != startup && $old != *'"face":"'* && $helper == 0 && ( $cast == 1 || $agent == heph ) ]]; then
+    [[ -z $agent || ( $agent == heph && $launched_as != "$session" ) ]] && follows=1
+  fi
+  if (( follows )); then
+    IFS=$'\x1f' read -r cleared cleared_face cleared_sid cleared_orch < <(cleared_link "$fleet" "$found_pid" "$found_start" "$session")
+    [[ $cleared_face == "?" ]] && cleared_face=""
+    [[ -z $agent && $helper == 0 && $cleared_orch == true && -n $orch_sid && $cleared_sid == "$orch_sid" ]] && orchestrator=true
+    [[ $event == SessionStart && $source == clear ]] || cleared="" cleared_sid=""
+  fi
+  # One started by hand stays it on later events, in his pane before
+  # orchestrator.session names the new session.
+  if [[ -z $agent && $orchestrator == false && $helper == 0 && -n $orch_sid && -n $tmux_pane && $orch_pane == "$tmux_pane" && $old == *'"orchestrator":true'* ]]; then
+    orchestrator=true
+  fi
+  # The session's face, under the lock, so two starting together never take one.
+  # Hooks land out of order: an event that creates the record without being its
+  # start leaves the face to the next event, so a /clear is known by then.
+  if [[ $old != *'"face":"'* && $event != SessionEnd && ( $event == SessionStart || -n $old ) && ( $cast == 1 || $orchestrator == true ) ]]; then
+    local clear_pane="" succeeds=""
+    (( follows )) && [[ -z $cleared_face ]] && clear_pane=$tmux_pane
     [[ $agent == heph && ${KLEPSYDRA_SUCCEEDS:-} =~ ^[0-9a-f-]{36}$ ]] && succeeds=$KLEPSYDRA_SUCCEEDS
-    if [[ $agent == heph && -z $cleared_face && ( ${KERYX_VOICE:-} == "$HEPH_VOICE" || ${KERYX_VOICE:-} == "$ATHENA_VOICE" ) ]]; then
-      orch_face=$KERYX_VOICE
+    if [[ $orchestrator == true && $agent == heph && $launched_as == "$session" && -z $cleared_face ]] && reserved_face "${KERYX_VOICE:-}"; then
+      face=$KERYX_VOICE # the face the launch told him (face_now)
     else
-      orch_face=$(free_face "$fleet" "$session" "$cleared_face" "$orch_face" "$clear_pane" "$succeeds")
+      face=$(allocate_face "$fleet" "$session" "$now" "$orchestrator" "$(face_hint)" "$cleared_face" "$clear_pane" "$succeeds")
     fi
   fi
   # The git dir the file last named (an escaped path is not read): gone means the checkout was removed.
@@ -1709,22 +1717,26 @@ main() {
     --arg repo "$where_repo" --arg worktree "$where_worktree" --arg branch "$where_branch" --arg brief_title "$brief_title" \
     --arg git "$where_git" --argjson where_gone "$where_gone" --arg by "$by" --arg dir "$where_dir" --arg gh "$where_remote" \
     --arg tmux_socket "$tmux_socket" --arg tmux_pane "$tmux_pane" --arg boot "$host_boot" --arg distro "$host_distro" \
-    --arg voice "$voice" --argjson homes "$homes" --arg cwd_repo "$cwd_repo" --arg pid "$found_pid" --arg start "$found_start" --arg remote "$remote" --arg cleared "$cleared" --argjson account "$account" --arg live "$live" \
-    --arg fleet_agent "$agent" --argjson orchestrator "$orchestrator" --arg orch_face "$orch_face" --arg heph_face "$HEPH_VOICE" --arg athena_face "$ATHENA_VOICE" \
+    --arg face "$face" --arg pid "$found_pid" --arg start "$found_start" --arg remote "$remote" --arg cleared "$cleared" --argjson account "$account" --arg live "$live" \
+    --arg fleet_agent "$agent" --argjson orchestrator "$orchestrator" \
     --arg call_tokens "$call_tokens" \
     "$APPLY" 2>/dev/null) || new=""
   # A cast newer than this session's file: the theme changed under it. The
   # file's time is moved past the cast's, so one switch recolours it once.
   local recolour=0
   if [[ ${tmux_socket##*/} == klepsydra && -n $tmux_pane && -f $file && -n $CAST && $CAST -nt $file ]]; then recolour=1; fi
-  [[ -n $new ]] && write_atomic "$file" "$new"
+  if [[ -n $new ]]; then
+    write_atomic "$file" "$new"
+    # The wall's Clear hid this card until its session was heard from (clear.rs);
+    # its end is no sign of life.
+    [[ $event != SessionEnd && -e $fleet/$session.cleared ]] && rm -f -- "$fleet/${session:?}.cleared"
+  fi
   (( recolour )) && touch -c -- "$file" 2>/dev/null
   history_lines
-  # Only a start, a changed face or a new theme touches the window. The face
-  # follows the wall's rule: Heph's for the orchestrator, never for a worker.
-  local was_voice now_voice
-  was_voice=$(window_face "$old") now_voice=$(window_face "${new:-$old}")
-  if [[ $event == SessionStart || $was_voice != "$now_voice" ]]; then recolour=1; fi
+  # Only a start, a face just given or a new theme touches the window.
+  local worn_face
+  worn_face=$(file_face "${new:-$old}")
+  if [[ $event == SessionStart || -n $face ]]; then recolour=1; fi
   [[ $event == SessionStart ]] && mark_gone "$KLEPSYDRA_DIR" "$now" "$session"
   [[ $event == SessionStart ]] && prune_hourly "$PRUNE_STAMP" prune_fleet "$KLEPSYDRA_DIR" "$now"
   # tmux can hang for its timeout; no other hook waits on it, so drop the lock first.
@@ -1735,7 +1747,7 @@ main() {
   if [[ $event == PermissionRequest && -n $tmux_pane && ${KLEPSYDRA_ASK_WATCH:-1} == 1 && ${new:-$old} == *'"state":"needs_you"'* ]]; then
     setsid -f bash "${BASH_SOURCE[0]}" watch-ask "$session" </dev/null >/dev/null 2>&1
   fi
-  (( recolour )) && colour_window "$now_voice"
+  (( recolour )) && colour_window "$worn_face"
   return 0
 }
 

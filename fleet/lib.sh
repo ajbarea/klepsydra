@@ -111,10 +111,11 @@ fresh_preamble() { # WHY
   printf 'Fresh start: a previous agent with the brief below %s; you replace it. Before acting, rebuild state from disk and GitHub: IMPL.md in the repo and in each worktree, git log and git status per worktree, open PRs with their comments and reviews, and your repo'"'"'s lines under "Running now" in %s/queue.md. Where those are newer than the brief, they win; never redo merged work. No /code-review high (nor xhigh or max); low or medium is fine.' "$1" "$FLEET_BRIEFING"
 }
 
-# tmux on the fleet's socket. The client drops this process's trace and run id: a
-# command that starts the server would copy them into every later pane. The
-# subshell's fork is the one the command made anyway (exec).
-t() { (unset TRACEPARENT FLEET_RUN_ID; exec tmux -L "$FLEET_SOCK" "$@"); }
+# tmux on the fleet's socket. The client drops this process's trace and run id, and
+# the names of the agent whose shell runs it (docs/faces.md): a command that starts
+# the server would copy them into every later pane. The subshell's fork is the one
+# the command made anyway (exec).
+t() { (unset TRACEPARENT FLEET_RUN_ID KLEPSYDRA_AGENT KLEPSYDRA_SESSION KLEPSYDRA_SUCCEEDS KERYX_VOICE; exec tmux -L "$FLEET_SOCK" "$@"); }
 
 err() { printf 'error: %s\n' "$*" >&2; }
 
@@ -1276,9 +1277,6 @@ session_rows() { # fields file...
     def last_active: [.started_at, .state_at, .where.at, .prompt.at, .reply.at, .ended.at, .written_at]
       | map(numbers) | max // 0 | floor;
     def or_q: if type == "string" and length > 0 then . else "?" end;
-    # The face of an orchestrator file, as the crate reads it: Athena (bf_alice
-    # was her key before 11-02), else Hephaestus.
-    def orch_face: if (.orchestrator_face | IN("bf_emma", "bf_alice")) then "bf_emma" else "am_michael" end;
     (index("\t")) as $i | .[:$i] as $f
     | (try (.[$i + 1:] | fromjson) catch empty) | select(type == "object" and .v == 1)
     | try ([$f] + ('"$fields"')) catch empty
@@ -3303,29 +3301,44 @@ state_line() { # now sid old new
 # process (launch.sh's exec chain leaves claude there), or the only child of a
 # shell that is (phylax respawns an idle pane as `<shell> -lic "claude --resume
 # ID; ..."`). Prints the session its command line names with an exact
-# `--session-id ID` or `--resume ID` pair, or nothing (a hand start). Only those
+# `--session-id ID` or `--resume ID` pair (or `=ID`), or nothing (a hand start). Only those
 # processes count: a tmux server keeps the command line of the first session it
 # started, and a grep can name an id too. Fails when no Claude Code runs there.
 pane_claude() { # PANE
-  local info pid a prev="" pc_argv=() pc_kids=()
+  local info pid a claude_argv=() pc_kids=()
   info=$(t display-message -p -t "$1" '#{pane_id} #{pane_dead} #{pane_pid}' 2>/dev/null) || return 1
   [[ $info == "$1 0 "* ]] || return 1
   pid=${info##* }
   [[ $pid =~ ^[0-9]+$ ]] || return 1
-  { mapfile -d '' -t pc_argv <"${FLEET_PROC:-/proc}/$pid/cmdline"; } 2>/dev/null || return 1
-  a=${pc_argv[0]-} a=${a##*/} a=${a#-}
+  { mapfile -d '' -t claude_argv <"${FLEET_PROC:-/proc}/$pid/cmdline"; } 2>/dev/null || return 1
+  a=${claude_argv[0]-} a=${a##*/} a=${a#-}
   if [[ $SHELLS == *" $a "* ]]; then
     { read -r -a pc_kids <"${FLEET_PROC:-/proc}/$pid/task/$pid/children"; } 2>/dev/null
     (( ${#pc_kids[@]} == 1 )) && [[ ${pc_kids[0]} =~ ^[0-9]+$ ]] || return 1
-    { mapfile -d '' -t pc_argv <"${FLEET_PROC:-/proc}/${pc_kids[0]}/cmdline"; } 2>/dev/null || return 1
+    { mapfile -d '' -t claude_argv <"${FLEET_PROC:-/proc}/${pc_kids[0]}/cmdline"; } 2>/dev/null || return 1
   fi
-  [[ ${pc_argv[0]-} == claude || ${pc_argv[0]-} == */claude ]] || return 1
-  for a in "${pc_argv[@]:1}"; do
-    [[ ($prev == --session-id || $prev == --resume) && $a =~ $UUID_RE ]] && { printf '%s' "$a"; return 0; }
+  [[ ${claude_argv[0]-} == claude || ${claude_argv[0]-} == */claude ]] || return 1
+  argv_session --session-id --resume
+  printf '%s' "$ARGV_SESSION"
+}
+
+# --- claude argv: identical in hooks/klepsydra-fleet.sh and fleet/lib.sh ---
+# Sets ARGV_SESSION to the id Claude Code's command line (the caller's array
+# claude_argv) names in an exact `FLAG ID` or `FLAG=ID` pair, for any FLAG
+# given, or to nothing. A prompt or a grep naming an id is no such pair.
+argv_session() { # FLAG...
+  local a f prev=""
+  ARGV_SESSION=""
+  for a in "${claude_argv[@]:1}"; do
+    for f; do
+      if [[ $prev == "$f" && $a =~ $UUID_RE ]]; then ARGV_SESSION=$a; return 0; fi
+      if [[ $a == "$f="* && ${a#*=} =~ $UUID_RE ]]; then ARGV_SESSION=${a#*=}; return 0; fi
+    done
     prev=$a
   done
   return 0
 }
+# --- end claude argv ---
 # The orchestrator's session crons: the move and fleet recover add them to fleet schedule.
 # The session crons the orchestrator hook recorded at SID's last stop, one JSON
 # object a line (id, schedule, recurring, prompt), plus fid, the fleet schedule id

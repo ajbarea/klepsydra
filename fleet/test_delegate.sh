@@ -56,6 +56,7 @@ n=$(ls "$STUB_DIR" | grep -c "^run-")
 rec="$STUB_DIR/run-$n"
 mkdir -p "$rec"
 printf '%s\n' "$@" >"$rec/argv"
+env | grep -E '^(KLEPSYDRA_(AGENT|SESSION|SUCCEEDS)|KERYX_VOICE)=' >"$rec/names"
 readlink -f . >"$rec/cwd"
 { test -w . && echo writable || echo readonly; } >"$rec/cwdmode"
 find . -type f | sort >"$rec/files"
@@ -491,9 +492,12 @@ mode agy ok; mode copilot ok
 echo "interactive lane (agy)"
 wait_sent() { local _; for _ in $(seq 80); do grep -q -- "$1" "$work/sent.log" 2>/dev/null && return 0; sleep 0.5; done; return 1; } # PATTERN
 : >"$work/sent.log"
-out=$(dl --interactive --engine agy --kind research --notify %5 --dir "$repo" "$work/task.md"); rc=$?
+out=$(KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION=11111111-2222-4333-8444-555555555555 KERYX_VOICE=bf_emma \
+  dl --interactive --engine agy --kind research --notify %5 --dir "$repo" "$work/task.md"); rc=$?
 id=$(field "$out" id)
 check "launch: working, with the pane and window named" "$rc $(field "$out" status) $(has "$out" 'window=eng-agy-')" "0 working yes"
+check "#884: the engine's window wears none of the caller's agent names" "$(cat "$STUB_DIR/$(last)/names")" ""
+check "#884: nor the tmux server it started" "$(tmux -L "$FLEET_SOCK" show-environment -g 2>/dev/null | grep -cE '^(KLEPSYDRA_(AGENT|SESSION)|KERYX_VOICE)=')" "0"
 a=$(tr '\n' ' ' <"$STUB_DIR/$(last)/argv")
 check "lock agy interactive: --sandbox and a settings file of its own, no -p" "$(has "$a" '--sandbox')$(has "$a" '--settings')$(has "$a" '^-p ')" "yesyesno"
 check "lock agy interactive: the lane's folder is the read-only snapshot" "$(cat "$STUB_DIR/$(last)/cwdmode") $(cat "$STUB_DIR/$(last)/files" | grep -c '\.env$')" "readonly 0"
