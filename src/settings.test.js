@@ -41,6 +41,24 @@ test("every row has a known section, a unique id, words, and either its own comm
   for (const s of SECTIONS) assert.match(s.why, /\b(you|your|agents?)\b.*\.$/i, `${s.id} says what it does for you or the agents`);
 });
 
+test("search finds a section by everyday words, whole words from their start (#970)", () => {
+  const of = (id) => ROWS.filter((r) => r.section === id).map((r) => r.id);
+  const table = {
+    audio: of("voices"), sound: of("voices"), mute: of("voices"), notification: of("voices"), alert: of("voices"),
+    display: of("appearance"), avatar: of("characters"), art: of("characters"), limits: of("meter"),
+    startup: ["autostart"], boot: ["autostart"], theme: ["palette"], color: ["palette"], animation: ["character_motion"],
+    volume: [], "%": [],
+  };
+  for (const [query, ids] of Object.entries(table)) assert.deepEqual(filterRows(ROWS, query).map((r) => r.id), ids, query);
+  assert.ok(SECTIONS.every((s) => s.words.trim()), "every section has a word of its own");
+});
+
+test("a match in a name ranks before one in a description", () => {
+  const voice = filterRows(ROWS, "voice").map((r) => r.id);
+  assert.deepEqual([voice[0], voice.at(-1)], ["voices_mode", "character_theme"]);
+  assert.equal(filterRows(ROWS, "compact")[0].id, "compact");
+});
+
 test("search matches the label shown now and the description, ignoring case", () => {
   assert.equal(filterRows(ROWS, "").length, ROWS.length);
   assert.equal(filterRows(ROWS, "   ").length, ROWS.length);

@@ -2537,6 +2537,8 @@ function showView() {
     if (document.readyState === "complete") search();
     else addEventListener("load", () => setTimeout(search), { once: true });
   } else {
+    // A card asked for from outside while Reset all still asks: the answer is no.
+    for (const d of settingsEl.querySelectorAll("dialog[open]")) d.close("cancel");
     if (rooms.view === "day") showDay(true);
     showDensity(); // measured again: the cards had no size while hidden
     scrollTo(0, wallScroll);

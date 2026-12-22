@@ -4,7 +4,8 @@
 // refused change reads as it is.
 
 import { createLog } from "../log.js";
-import { changed, filterRows, ROWS, SECTIONS } from "../settings/registry.js";
+import { filterRows, ROWS, SECTIONS } from "../settings/registry.js";
+import { resetEntries, resettable, undoable, undoReset } from "../settings/reset.js";
 import { dialTrack, hueOf, leastContrast, likeName, nearCall, paletteOf, swatch, tokensOf } from "./palette.js";
 import { createStage } from "./stage.js";
 
@@ -82,6 +83,7 @@ const why = (err) => (typeof err === "string" ? err : (err?.message ?? String(er
 export function valueWords(row, value, options = row.control.options ?? []) {
   const o = options.find((x) => x.value === value);
   if (o) return o.label;
+  if (row.control.dial && hueOf(value) !== null) return `Your own (${likeName(hueOf(value))})`;
   if (typeof value === "boolean") return value ? "on" : "off";
   return row.control.type === "range" ? `${value}%` : String(value);
 }
@@ -116,6 +118,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
   const labels = new Map(); // row id -> the label shown now
   const unavailable = new Set(); // rows whose read failed: hidden
   const sections = new Map();
+  const bulk = []; // the resets of many settings (bulkReset): each section's, then the page's
 
   container.innerHTML = `
     <div class="set-page">
@@ -138,16 +141,32 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
         <div class="settings-sections">
           ${SECTIONS.map(
             (s) => `<section id="sec-${s.id}" class="settings-section" aria-labelledby="heading-${s.id}">
-              <h2 id="heading-${s.id}">${s.title}</h2>
+              <div class="settings-head"><h2 id="heading-${s.id}">${s.title}</h2></div>
               <p class="settings-why">${s.why}</p>
               <div class="settings-rows" data-section="${s.id}"></div>
             </section>`,
           ).join("")}
-          <p class="settings-empty" id="settings-no-results" role="status" hidden>No setting matches &ldquo;<span class="search-term"></span>&rdquo;. Try a word such as voice, meter or folder.</p>
+          <div class="settings-foot"></div>
+          <p class="settings-empty" id="settings-no-results" role="status" hidden>No setting matches &ldquo;<span class="search-term"></span>&rdquo;. Browse a section instead:</p>
+          <div class="settings-browse" hidden>${SECTIONS.map((s) => `<button type="button" data-section="${s.id}">${s.title}</button>`).join("")}</div>
         </div>
         <div class="set-stage"></div>
       </div>
     </div>
+    <dialog class="end-dialog reset-dialog" role="alertdialog" aria-labelledby="reset-title" aria-describedby="reset-text">
+      <div class="end-body">
+        <h2 id="reset-title">Reset all settings?</h2>
+        <div id="reset-text">
+          <ul class="reset-list"></ul>
+          <div class="reset-works"><h3>These change how the app works</h3><ul class="reset-list"></ul></div>
+          <p>Your Fleet queue and Needs you files stay as chosen. Windows stay where they are, and nothing restarts.</p>
+        </div>
+        <div class="end-buttons">
+          <button type="button" class="reset-cancel">Cancel</button>
+          <button type="button" class="end-confirm"></button>
+        </div>
+      </div>
+    </dialog>
   `;
   const $ = (s) => container.querySelector(s);
   const stage = preview ? createStage({ root: $(".set-stage"), ...preview }) : null;
@@ -198,6 +217,10 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     rows.set(row.id, e);
   }
 
+  // The resets of many settings: one in each section's heading, and one for the page at its end.
+  for (const s of SECTIONS) bulk.push(bulkReset($(`#sec-${s.id} .settings-head`), `Reset ${s.title}`, s.title, () => entriesOf(s.id)));
+  bulk.push(bulkReset($(".settings-foot"), "Reset all settings…", "All settings", () => entriesOf(null), askAll));
+
   // The preview lights what the row in use changes: the one under the pointer, else the one with the focus.
   let relight = 0;
   function light() {
@@ -246,13 +269,118 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
 
   /** Mark row `e` as changed or not from the value it shows, and let the preview answer. */
   function shown(e) {
-    const off = changed(e.row, e.shown.value) && !e.shown.disabled;
+    const off = resettable(e);
     e.mark.hidden = !off;
-    // A switch is its own way back.
-    e.reset.hidden = !off || e.row.control.type === "toggle";
+    e.reset.hidden = !off;
     if (off) e.reset.setAttribute("aria-label", `Reset ${e.label.textContent} to ${valueWords(e.row, e.row.fallback, e.shown.options)}`);
     stage?.show(e.row.id, e.shown);
+    for (const b of bulk) b.paint();
   }
+
+  /** The rows a reset of section `id` reaches, null for every section: those with a default that this system has. */
+  function entriesOf(id) {
+    return [...rows.values()].filter((e) => "fallback" in e.row && (id === null || e.row.section === id) && !unavailable.has(e.row.id));
+  }
+
+  /**
+   * A button in `box` that resets `entries()`, shown while one of them is
+   * changed, then what came of it and an Undo, until those rows change again.
+   * `ask(entries)` resolves with the entries to go on with, none for a no.
+   */
+  function bulkReset(box, words, name, entries, ask = null) {
+    const says = make("span", { className: "bulk-says" });
+    says.setAttribute("role", "status");
+    const back = make("button", { type: "button", className: "row-reset bulk-undo", textContent: "Undo", hidden: true });
+    back.setAttribute("aria-label", `Undo: ${words.replace("…", "")}`);
+    const button = make("button", { type: "button", className: ask ? "bulk-reset" : "row-reset bulk-reset", textContent: words, hidden: true });
+    if (ask) button.setAttribute("aria-haspopup", "dialog");
+    box.append(says, back, button);
+    let undo = [];
+    let refused = 0;
+    let running = false;
+    const paint = () => {
+      if (running) return; // half done: painted once, whole
+      // A search shows some rows of a section: a reset never reaches past what is on screen.
+      const searching = Boolean(container.querySelector("#settings-search-input").value.trim());
+      const left = undoable(undo);
+      if (undo.length && !left.length) undo = [];
+      if (refused && !entries().some(resettable)) refused = 0;
+      back.hidden = searching || !left.length;
+      button.hidden = searching || !entries().some(resettable);
+      const text = refused ? (refused === 1 ? "1 setting was not reset: its row says why." : `${refused} settings were not reset: their rows say why.`) : left.length ? "Back to the defaults." : "";
+      const shown = text && !searching ? [make("span", { className: "visually-hidden", textContent: `${name}: ` }), text] : [];
+      if (says.textContent !== shown.map((n) => n.textContent ?? n).join("")) says.replaceChildren(...shown);
+    };
+    /** Run `work`, then leave the focus on `next()` if it was here and its button went. */
+    const run = async (work, next) => {
+      if (running) return;
+      running = true;
+      box.setAttribute("aria-busy", "true");
+      try {
+        await work();
+      } finally {
+        running = false;
+        box.removeAttribute("aria-busy");
+        const here = box.contains(document.activeElement);
+        for (const b of bulk) b.paint();
+        if (here || document.activeElement === document.body) [next(), button, back].find((b) => !b.hidden)?.focus();
+      }
+    };
+    button.addEventListener("click", async () => {
+      const chosen = ask ? await ask(entries().filter(resettable)) : entries();
+      if (!chosen.length) return;
+      // Undo takes back one reset, the last: the others' would bring back only part of it.
+      for (const b of bulk) b.forget();
+      await run(async () => {
+        ({ undo, refused } = await resetEntries(chosen));
+      }, () => back);
+      for (const e of chosen) bindings[e.row.bind]?.flush?.();
+    });
+    back.addEventListener("click", () =>
+      run(async () => {
+        const taken = undo;
+        undo = [];
+        refused = 0;
+        await undoReset(taken);
+        for (const { e } of taken) bindings[e.row.bind]?.flush?.();
+      }, () => button),
+    );
+    return {
+      paint,
+      forget() {
+        undo = [];
+        refused = 0;
+        paint();
+      },
+    };
+  }
+
+  /** Ask before every setting goes back: each one, from what to what. Resolves with `due`, or none for a no. */
+  function askAll(due) {
+    const dialog = $(".reset-dialog");
+    const item = (e) => {
+      const to = make("span", { className: "visually-hidden", textContent: " to " });
+      const arrow = make("span", { textContent: " → " });
+      arrow.setAttribute("aria-hidden", "true");
+      const words = (v) => valueWords(e.row, v, e.shown.options ?? e.row.control.options);
+      return make("li", {}, make("b", { textContent: e.label.textContent }), " ", make("span", { className: "reset-from-to" }, words(e.shown.value), arrow, to, words(e.row.fallback)));
+    };
+    const [looks, works] = dialog.querySelectorAll("ul");
+    looks.replaceChildren(...due.filter((e) => !e.row.works).map(item));
+    works.replaceChildren(...due.filter((e) => e.row.works).map(item));
+    looks.hidden = !looks.children.length;
+    works.parentElement.hidden = !works.children.length;
+    const yes = dialog.querySelector(".end-confirm");
+    yes.textContent = due.length === 1 ? "Reset 1 setting" : `Reset ${due.length} settings`;
+    dialog.returnValue = "";
+    return new Promise((done) => {
+      dialog.addEventListener("close", () => done(dialog.returnValue === "reset" ? due : []), { once: true });
+      dialog.showModal();
+      dialog.querySelector(".reset-cancel").focus(); // the safe answer first
+    });
+  }
+  $(".reset-cancel").addEventListener("click", () => $(".reset-dialog").close("cancel"));
+  $(".reset-dialog .end-confirm").addEventListener("click", () => $(".reset-dialog").close("reset"));
 
   /** Row `id`'s bound state changed on the wall: show it as the wall does, unless a choice on its way is newer. */
   function sync(id) {
@@ -297,11 +425,21 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
   const kbd = $(".search-kbd");
   const clear = $("#settings-search-clear");
   const empty = $("#settings-no-results");
+  const browse = $(".settings-browse");
+  browse.addEventListener("click", (e) => {
+    const id = e.target.closest("button")?.dataset.section;
+    if (!id) return;
+    clearSearch();
+    sections.get(id).scrollIntoView({ block: "start" });
+    ROWS.map((r) => rows.get(r.id)).filter((r) => r.row.section === id && !r.el.hidden).slice(0, 1).forEach(focusControl);
+  });
 
   function applySearch() {
     const query = search.value;
-    const matches = new Set(filterRows(ROWS, query, labels).map((r) => r.id));
+    const found = filterRows(ROWS, query, labels);
+    const matches = new Set(found.map((r) => r.id));
     const active = Boolean(query.trim());
+    for (const b of bulk) b.paint();
     clear.hidden = !active;
     kbd.hidden = active;
     let total = 0;
@@ -316,7 +454,13 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
       nav.get(id).hidden = count === 0;
       total += count;
     }
+    // The best match's section first; with no search, back in the page's own order.
+    const order = [...new Set([...found.map((r) => r.section), ...sections.keys()])].map((id) => sections.get(id));
+    const now = [...$(".settings-sections").querySelectorAll(".settings-section")];
+    // Moved only when the order changes: a section moved loses the focus inside it.
+    if (order.some((sec, i) => sec !== now[i])) $(".settings-foot").before(...order);
     empty.hidden = total > 0 || !active;
+    browse.hidden = empty.hidden;
     const term = empty.querySelector(".search-term");
     if (!empty.hidden && term.textContent !== query.trim()) term.textContent = query.trim();
   }
@@ -333,7 +477,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
   $("#settings-back").addEventListener("click", () => onBack?.());
 
   function onKeyDown(e) {
-    if (container.hidden || e.defaultPrevented) return;
+    if (container.hidden || e.defaultPrevented || $(".reset-dialog").open) return; // the question's keys are its own
     const at = e.target instanceof HTMLElement ? e.target : null;
     if (e.key === "/" && !at?.matches("input, select, textarea") && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
@@ -352,7 +496,11 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
   window.addEventListener("focus", onFocus);
 
   return {
-    refresh,
+    /** The page opens: read every row. An Undo from the last visit is over. */
+    refresh() {
+      for (const b of bulk) b.forget();
+      return refresh();
+    },
     sync,
     /** The cast changed: put it on the preview. */
     dress: () => stage?.dress(),
@@ -449,6 +597,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
         for (const { landed } of others) landed();
       }
     };
+    e.idle = () => running;
     const { type } = row.control;
 
     if (type === "toggle") {

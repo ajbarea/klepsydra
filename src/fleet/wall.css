@@ -83,6 +83,7 @@
   --plinth-bg: #0e0c0a;
   --band-line: #6f5a2c; /* the band's gilded rule */
   --band-gold: #c9a24a; /* a medallion's light */
+  --heading: #e8c27a; /* a section's name on the settings page */
   --ivory: #f3ead7;
   --working-ink: #000000; /* on --tone-working */
   --pill-mix: white; /* a pill's word: its tone lifted toward the ground's opposite */
@@ -1922,6 +1923,7 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
   --card-focus: #242220;
   --text: #242220;
   --text-dim: #545250;
+  --heading: #6b5110;
   --text-quiet: #5b5957;
   --text-faint: #62605e;
   --text-error: #a83a08;
