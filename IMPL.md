@@ -5,8 +5,11 @@
   is the fast tier, four checks at once, no heavy slot; `--full` (`make pre-push FULL=1`) as before.
 - CI's guard job is a matrix of parts picked by `ci-gate-guard.sh --plan`. The 68 bash-entry mutants
   were about 60% of its time: `entry_skips` finds the killing case first (verdicts unchanged).
-- Next: PR, a red heavy check on purpose (merge blocked), enforce_admins on, Opus review until clean,
-  merge, `fleet brief --refresh`, numbers on techne#620, fleet done.
+- PR #948. Done: enforce_admins on (12-22); a probe mutant showed a red heavy check blocks the merge
+  (run 50985779500, removed since); review r1 (/code-review 2, reader 4 Should-fix) fixed: rerun by
+  hand, a red full run stays red, rustup proxy marks, ci-gate-guard.sh reaches its own parts.
+- Verify: `python3 -I fleet/test_ci_gate.py` (and `--mutate`), `make pre-push`.
+- Next: review r2 until clean, merge on green, `fleet brief --refresh`, numbers on techne#620, fleet done.
 
 ## Branch refactor/faces-allocator-884 (#884, #882; refs #779, #675): one face allocator, one `face` field
 - Design: docs/faces.md. The fleet hook's `allocate_face` gives each session one face at its start, in

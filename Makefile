@@ -6,7 +6,7 @@
 # as CI does (about two hours): its heavy ones take a slot themselves unless FLEET_HEAVY_HELD=1
 # says the caller holds one.
 pre-push:
-	python3 -I fleet/ci_gate.py run $(if $(filter 1,$(FULL)),--full)
+	python3 -I fleet/ci_gate.py run $(if $(filter-out 0,$(FULL)),--full)
 
 # Copy the hooks, status line, launcher and cast into ~/.claude (fleet/install.sh --hooks).
 install-hooks:

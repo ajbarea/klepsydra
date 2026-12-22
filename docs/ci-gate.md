@@ -20,7 +20,8 @@ and nobody merges past them, admins included (#906).
 
 Run `make pre-push`, commit what it measured, push. A refusal names the failing check and the
 command to rerun it. A check passed on the same files is not run again (most read the whole
-tree, so most edits rerun them; a new version of a tool reruns its checks), and a run stopped by
+tree, so most edits rerun them; a new version of a tool the check names in `requires`, or of
+bash, git or python3, reruns it), and a run stopped by
 a time limit resumes where it stopped (fleet shards included). To test what you changed before CI
 does, run its own suite (`make test-fleet FLEET_SHARD=close`), not the full tier. `python3 -I fleet/ci_gate.py run --no-cache` reruns everything. There is no bypass for agents: the engine hook refuses
 `--no-verify` and `core.hooksPath` overrides for agy and Copilot today, and phylax's
@@ -37,7 +38,8 @@ does, run its own suite (`make test-fleet FLEET_SHARD=close`), not the full tier
 A check that takes a heavy slot, or whose suite runs over two minutes, is never in the fast tier
 as it is: on 12-20 and 12-21 the gate took a median of about two hours, most of it the fleet
 shards (46 min) and the guard's mutants (46 min), which CI runs in parallel at the same time.
-`fleet/test_ci_gate.py` holds that, and that each check's CI job is a required check or one the
+`fleet/test_ci_gate.py` holds the first rule, keeps the suites the second one left out
+(`forks`, `headless`, `keepalive`) out, and holds that each check's CI job is a required check or one the
 required gate job waits on. The other half is GitHub's setting, which no test here can see:
 
 ```bash
@@ -57,7 +59,8 @@ guard's suite is split into parallel parts (`scripts/ci-gate-guard.sh --plan`).
   ["Do not allow bypassing"](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches):
   without it protection does "not apply to people with admin permissions".
 - **A stamp is no evidence for CI.** It lets a push leave, and nothing in CI reads it. A cached pass
-  answers only for the command it ran, so a fast pass never stands in for CI's command.
+  answers only for the command it ran, so a fast pass never stands in for CI's command. A tree
+  that `FULL=1` found red on a check the fast tier skips stays refused until `FULL=1` passes it.
 
 - **Stamp on the tree, not the commit.** The key is the tree `git add -A` would commit, taken
   with a scratch index, so an amend with the same content keeps its stamp and any edit loses it;

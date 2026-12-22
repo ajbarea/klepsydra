@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ci_gate.py: no push leaves the machine unless it passed what CI runs on it (#739).
+"""ci_gate.py: no push leaves the machine unless it passed the fast tier of what CI runs on it (#739, #906).
 
   ci_gate.py run [--full] [--no-cache]     `make pre-push`: the fast tier of the CI checks
                                            the change reaches (ci-gate.toml), then a stamp on
@@ -23,7 +23,8 @@ paths the change reaches since the merge base with origin/main.
 
 Two tiers (#906): a check with `fast = false` is left to CI, whose required check it is part
 of, and one with `fast = "command"` runs that cheaper command here. A stamp says the tier it
-came from and what it left to CI; CI reads neither a stamp nor a cached pass.
+came from and what it left to CI; CI reads neither a stamp nor a cached pass. A tree the full
+tier found red on such a check stays red until a full run passes it.
 
 The hook accepts a branch push only when the pushed commit's tree carries a passing stamp,
 and, when GitHub says a run on the branch's remote head that the push would cancel (its
@@ -61,7 +62,8 @@ PR_ONLY = "${{ github.event_name == 'pull_request' }}"
 STALE_MIN = float(os.environ.get("FLEET_CI_GATE_STALE_MIN", "90"))
 KEEP_DAYS = 14  # stamps, cached check results, logs and push records older than this are pruned
 # Checks of the fast tier run at once: they take no heavy slot, so only the processors bound them.
-JOBS = int(os.environ.get("FLEET_CI_GATE_JOBS") or min(4, os.cpu_count() or 1))
+_jobs = os.environ.get("FLEET_CI_GATE_JOBS", "")
+JOBS = max(1, int(_jobs)) if _jobs.isdecimal() else min(4, os.cpu_count() or 1)
 RED = {"failure", "timed_out", "startup_failure"}
 CLASSES = {"tests", "lint", "format", "types", "shellcheck", "mutation", "bench", "build", "docs", "security"}
 MARK = "# fleet ci-gate (klepsydra#739)"
@@ -329,8 +331,9 @@ def resolve_base(top, ref):
     return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else None
 
 
-def tool_marks(names):
-    """Each command's resolved file, size and time: a new version of a tool is a new mark."""
+def tool_marks(names, top=None):
+    """Each command's resolved file, size and time: a new version of a tool is a new mark. A
+    rustup proxy (cargo) is one file whatever toolchain it runs, so its version is asked in TOP."""
     out = []
     for name in names:
         path = shutil.which(name)
@@ -339,7 +342,14 @@ def tool_marks(names):
         except OSError:
             st = None
         out.append([name, os.path.realpath(path), st.st_size, st.st_mtime_ns] if st else [name, None])
+        if st and os.path.basename(out[-1][1]) == "rustup":
+            p = subprocess.run([path, "-vV"], cwd=top, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            out[-1].append([p.returncode, p.stdout])
     return out
+
+
+def check_tools(top, check):
+    return tool_marks(["bash", "git", "python3", *check.get("requires", [])], top)
 
 
 def check_key(top, tree, check, files, gone):
@@ -351,8 +361,7 @@ def check_key(top, tree, check, files, gone):
     if check.get("paths"):  # every file under the paths with its blob: the diff from the empty tree
         listing = git("diff", "--raw", "--no-renames", "--no-abbrev", empty_tree(top), tree, "--", *pathspecs(check["paths"]), cwd=top)
     h = hashlib.sha256()
-    tools = tool_marks(["bash", "git", "python3", *check.get("requires", [])])
-    for part in (json.dumps([check, tools], sort_keys=True), listing, "\n".join(files), "\n".join(gone)):
+    for part in (json.dumps([check, check_tools(top, check)], sort_keys=True), listing, "\n".join(files), "\n".join(gone)):
         h.update(part.encode())
         h.update(b"\0")
     return h.hexdigest()
@@ -403,6 +412,8 @@ def run_check(top, check, base, tree, files, changed_file, logpath, use_cache=Tr
     env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV")}
     # The changed list goes in a file: one environment string holds at most 128 KiB.
     env |= {"CI_GATE_BASE": base or "", "CI_GATE_TREE": tree, "CI_GATE_CHANGED_FILE": str(changed_file)}
+    # What a check's own record of passes (ci-gate-shards.sh) is keyed by, beside the tree.
+    env["CI_GATE_TOOLS"] = hashlib.sha256(json.dumps(check_tools(top, check)).encode()).hexdigest()[:12]
     if not use_cache:  # a check's own record of passes (ci-gate-shards.sh) is not read either
         env["CI_GATE_NO_CACHE"] = "1"
     with logpath.open("w", encoding="utf-8") as lf:
@@ -413,6 +424,18 @@ def run_check(top, check, base, tree, files, changed_file, logpath, use_cache=Tr
             sys.stdout.write(line)
             lf.write(line)
         return p.wait()
+
+
+def held_red(old, checks, results):
+    """RESULTS with each check the full tier found red on this same tree (OLD, its last record)
+    still red, when this run did not run CI's command for it: a fast pass answers for less."""
+    ci_run = {c["id"]: c["run"] for c in checks if "fast" in c}
+    red = {r["id"]: r for r in (old or {}).get("results", [])
+           if r.get("status") == "failed" and r.get("rerun") == ci_run.get(r["id"])}
+    def ran_ci_s(r):
+        return r["rerun"] == ci_run[r["id"]] and r["status"] != "left to CI"
+
+    return [red[r["id"]] if r["id"] in red and not ran_ci_s(r) else r for r in results]
 
 
 SHOWN = 60  # lines of a failed check's log shown when checks run at once; the log has the rest
@@ -499,6 +522,9 @@ def cmd_run(args):
     finally:  # ^C or an error: the checks not started yet never start
         pool.shutdown(cancel_futures=True)
     changed_file.unlink(missing_ok=True)
+    seen = results
+    results = held_red(read_json(sd / "trees" / f"{tree}.json"), m["check"], results)
+    held = [r["id"] for r, s in zip(results, seen) if r is not s]
     after = worktree_tree(top)
     failed = [r for r in results if r["status"] == "failed"]
     ci_only = [r["id"] for r in results if r["status"] == "left to CI"]
@@ -513,13 +539,15 @@ def cmd_run(args):
     rec["passed"] = not failed
     write_atomic(sd / "trees" / f"{tree}.json", json.dumps(rec, indent=1))
     prune(sd)
-    ran = sum(r["status"] in ("passed", "failed") for r in results)
+    ran = sum(r["status"] in ("passed", "failed") for r in seen)
     cached = sum(r["status"] == "cached" for r in results)
     unreached = len(results) - ran - cached - len(ci_only)
     if failed:
-        print(f"ci-gate: FAILED {len(failed)} of {ran} check(s) run; this tree cannot be pushed:", file=sys.stderr)
+        print(f"ci-gate: FAILED {len(failed)} check(s), {ran} run; this tree cannot be pushed:", file=sys.stderr)
         for r in failed:
             print(f"  - {r['id']} ({r['class']}): rerun with: {r['rerun']}   log: {r['log']}", file=sys.stderr)
+        if held:
+            print(f"ci-gate: make pre-push FULL=1 found {', '.join(held)} red on this same tree: fix it, or pass it with FULL=1", file=sys.stderr)
         log("WARN", "pre-push gate failed", tree=tree, tier=tier, failed=",".join(r["id"] for r in failed))
         return 1
     print(f"ci-gate: passed ({ran} run, {cached} passed before, {unreached} not reached, {len(ci_only)} left to CI); tree {tree[:12]} stamped")

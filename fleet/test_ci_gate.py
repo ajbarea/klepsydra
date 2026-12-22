@@ -1092,8 +1092,27 @@ class Gate(unittest.TestCase):
         self.assertTrue((self.tmp / "home/heavy.out").exists())
         self.assertIn("- heavy-one (tests): rerun with:", full.stderr)
         self.assertNotIn("left to CI", full.stdout)
-        # The tree the full tier found red is red for the hook.
+        # The tree the full tier found red is red for the hook, and no fast run clears it.
         self.assertIn("make pre-push failed", self.push("HEAD:other").stderr)
+        for _ in range(2):
+            fast = self.gate("run", check=False)
+            self.assertEqual(fast.returncode, 1)
+            self.assertIn("FULL=1 found heavy-one red on this same tree", fast.stderr)
+            self.assertIn("make pre-push failed", self.push("HEAD:other").stderr)
+
+    def test_a_full_pass_clears_what_the_full_tier_found_red(self):
+        self.tiered(("two", "run = '[ -e \"$HOME/ok\" ]'\nfast = 'true'"), ("three", "run = '[ -e \"$HOME/ok\" ]'"))
+        self.assertEqual(self.gate("run", "--full", check=False).returncode, 1)
+        r = self.gate("run", check=False)  # the fast command passes; CI's own was red
+        self.assertIn("- two (tests)", r.stderr)
+        (self.tmp / "home/ok").touch()
+        r = self.gate("run", check=False)  # three has one command, so its pass counts in either tier
+        self.assertIn("- two (tests)", r.stderr)
+        self.assertNotIn("- three (tests)", r.stderr)
+        self.gate("run", "--full")
+        self.gate("run")
+        self.assertEqual(self.push().returncode, 0)
+        self.assertEqual(self.push("HEAD:other").returncode, 0)
 
     def test_an_unreached_check_is_not_listed_as_left_to_ci(self):
         self.write("ci-gate.toml", MANIFEST.replace('run = "bash docs.sh"', 'run = "bash docs.sh"\nfast = false'))
@@ -1154,6 +1173,37 @@ class Gate(unittest.TestCase):
         tool.write_text("#!/bin/sh\n# 2.0\n")
         self.assertIn("tooled (tests): true: passed in", self.gate("run").stdout)
 
+    def test_a_new_toolchain_behind_a_rustup_proxy_voids_a_cached_pass(self):
+        proxy = self.tmp / "bin/rustup"
+        proxy.write_text('#!/bin/sh\ncat "$HOME/toolchain"\n')
+        proxy.chmod(0o755)
+        (self.tmp / "bin/cargo-906").symlink_to(proxy)
+        (self.tmp / "home/toolchain").write_text("1.90\n")
+        self.tiered(("tooled", "run = 'true'\nrequires = ['cargo-906']"))
+        self.gate("run")
+        self.assertIn("tooled (tests): passed before", self.gate("run").stdout)
+        (self.tmp / "home/toolchain").write_text("1.91\n")
+        self.assertIn("tooled (tests): true: passed in", self.gate("run").stdout)
+
+    def test_a_check_is_told_its_tools_mark(self):
+        tool = self.tmp / "bin/tool-906"
+        tool.write_text("#!/bin/sh\n")
+        tool.chmod(0o755)
+        self.tiered(("tooled", """run = 'echo "$CI_GATE_TOOLS" >> "$HOME/marks"'\nrequires = ['tool-906']"""))
+        for text in ("", "", "# 2.0\n"):
+            tool.write_text("#!/bin/sh\n" + text)
+            os.utime(tool, ns=(len(text), len(text)))
+            self.gate("run", "--no-cache")
+        a, b, c = (self.tmp / "home/marks").read_text().split()
+        self.assertEqual(a, b)
+        self.assertNotEqual(a, c)
+
+    def test_a_jobs_setting_that_is_no_number_is_ignored(self):
+        self.commit()
+        for bad in ("many", "-1", "0", ""):
+            self.env["FLEET_CI_GATE_JOBS"] = bad
+            self.assertIn("stamped", self.gate("run").stdout, bad)
+
     def test_fast_is_false_or_a_command(self):
         for bad in ("true", '""', '" "', "1", "[]"):
             self.write("ci-gate.toml", MANIFEST + f"fast = {bad}\n")
@@ -1162,7 +1212,7 @@ class Gate(unittest.TestCase):
             self.assertIn("fast is false (left to CI) or the command", r.stderr, bad)
 
     def test_make_pre_push_picks_the_tier(self):
-        for args, want in (([], "run"), (["FULL=1"], "run --full"), (["FULL=0"], "run")):
+        for args, want in (([], "run"), (["FULL=1"], "run --full"), (["FULL=yes"], "run --full"), (["FULL=0"], "run"), (["FULL="], "run")):
             out = sh("make", "-n", "--no-print-directory", "pre-push", *args, cwd=HERE.parent).stdout
             self.assertEqual(out.split("ci_gate.py ")[1].strip(), want)
 
@@ -1215,6 +1265,9 @@ class Shards(unittest.TestCase):
                 # --no-cache reruns a shard that passed.
                 fresh = sh("bash", "scripts/ci-gate-shards.sh", cwd=r, env={**run_env, "CI_GATE_NO_CACHE": "1"}, check=False)
                 self.assertNotIn("passed before", fresh.stdout)
+                # So does another version of a tool.
+                other = sh("bash", "scripts/ci-gate-shards.sh", cwd=r, env={**run_env, "CI_GATE_TOOLS": "x"}, check=False)
+                self.assertNotIn("passed before", other.stdout)
                 # Another tree runs every shard again.
                 third = sh("bash", "scripts/ci-gate-shards.sh", cwd=r, env={**run_env, "CI_GATE_TREE": "0" * 40}, check=False)
                 self.assertNotIn("passed before", third.stdout)
@@ -1295,7 +1348,8 @@ class Harness(unittest.TestCase):
             if cmd is not False:
                 self.assertFalse(self.takes_slot(cmd) or (cmd == c["run"] and c.get("heavy")), f"{c['id']}: {cmd}")
         ids = {c["id"] for c in checks if c.get("fast") is False}
-        self.assertTrue({"fleet-shards", "idle-loops", "cargo-test"} <= ids, ids)
+        # The slots' own checks, and the suites over two minutes that take none.
+        self.assertTrue({"fleet-shards", "idle-loops", "cargo-test", "forks", "headless", "keepalive"} <= ids, ids)
 
     def test_the_required_checks_wait_on_every_job_a_check_mirrors(self):
         """CI alone decides on what the fast tier leaves out, so each check's job is a required
@@ -1421,6 +1475,7 @@ class Harness(unittest.TestCase):
             t = Path(tmp)
             whole = ["fleet/guard/x.py", "Makefile", "README.md\nMakefile", "fleet/lib.sh", "fleet/fleet",
                      "fleet/doctor.sh", "fleet/ci_watch.py", "fleet/keepalive.sh", ".github/workflows/ci.yml",
+                     "scripts/ci-gate-guard.sh", "scripts/ci-gate-changed.sh",
                      "\n".join(f"src/f{i}.js" for i in range(20000)) + "\nMakefile",
                      "Makefile\n" + "\n".join(f"src/f{i}.js" for i in range(20000))]
             cases = ["", "README.md", "fleet/libXsh", "fleet/doctor.sh.bak", "src/fleet/fleet", "xfleet/guard/a"]
@@ -1446,6 +1501,10 @@ class Harness(unittest.TestCase):
             mutants = [x.removeprefix("mutants ") for x in parts[1:]]
             self.assertEqual(mutants, [f"{k}/{len(mutants)}" for k in range(1, len(mutants) + 1)])
             self.assertEqual(self.guard_script(t, None, "no-such-part").returncode, 2)
+            (t / "fleet/guard/test_all.sh").write_text("exit 1\n")
+            (t / "bin/python3").write_text("#!/bin/sh\nexit 1\n")
+            for part in [*parts, "cases"]:
+                self.assertNotEqual(self.guard_script(t, None, part).returncode, 0, f"a red {part} part passes")
             (t / "fleet/guard/full-suite-paths.re").write_text("^(fleet/guard/|Makefile$\n")
             for args in ((), ("--plan",), ("--fast",)):
                 p = self.guard_script(t, "README.md", *args)
@@ -1658,7 +1717,13 @@ MUTANTS = [
     ("fast command heavy", '{**check, "run": fast, "heavy": False}', '{**check, "run": fast}'),
     ("fast pass for CI's", "        key = check_key(top, tree, c, files, gone)", "        key = check_key(top, tree, listed, files, gone)"),
     ("unreached left to CI", '"status": "not reached"}\n        if c is None:', '"status": "not reached" if c else "left to CI"}\n        if c is None:'),
-    ("tool marks", "json.dumps([check, tools], sort_keys=True)", "json.dumps([check], sort_keys=True)"),
+    ("tool marks", "json.dumps([check, check_tools(top, check)], sort_keys=True)", "json.dumps([check], sort_keys=True)"),
+    ("rustup proxy", 'os.path.basename(out[-1][1]) == "rustup"', "False"),
+    ("tools told", '    env["CI_GATE_TOOLS"] = hashlib', '    env["CI_GATE_TOOL"] = hashlib'),
+    ("full red cleared", "    results = held_red(", "    held_red("),
+    ("full red held after CI's command", 'if r["id"] in red and not ran_ci_s(r) else r', 'if r["id"] in red else r'),
+    ("full red only when left", 'r["rerun"] == ci_run[r["id"]] and r["status"] != "left to CI"', 'r["status"] != "left to CI"'),
+    ("one command's red held", 'for c in checks if "fast" in c}', "for c in checks}"),
     ("fast at once", "    jobs = 1 if full else JOBS", "    jobs = 1"),
     ("full in turn", "    jobs = 1 if full else JOBS", "    jobs = JOBS"),
     ("fast typo", '        if "fast" in c and c["fast"] is not False and', '        if False and'),
