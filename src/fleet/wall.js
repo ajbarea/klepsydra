@@ -1071,6 +1071,10 @@ const heldArrivals = new Set();
 const canSlide = () =>
   typeof document.startViewTransition === "function" && !reducedMotion();
 
+let drawing = null; // resolves once a snapshot's slide has drawn its cards; null when they are drawn
+/** Run `then` with the last snapshot's cards on the wall: at once, or when its slide has drawn them. */
+const whenDrawn = (then) => (drawing ? drawing.then(then, then) : then());
+
 /** The layout whose lanes the wall wears: the chosen one, none on the phone. */
 const wallLayout = () => (served ? null : rooms.layout);
 
@@ -1182,8 +1186,12 @@ function render(snapshot) {
   };
   const was = [...wall.children].map((el) => el.dataset.key).filter((k) => !k.startsWith("lane:"));
   const next = lanes(visibleCards(), wallLayout()).filter((x) => !x.lane).map((c) => c.id);
-  if (shouldSlide(was, next, snapshot) && canSlide()) document.startViewTransition(() => sync());
-  else sync();
+  if (shouldSlide(was, next, snapshot) && canSlide()) {
+    const done = document.startViewTransition(() => sync()).updateCallbackDone.finally(() => {
+      if (drawing === done) drawing = null;
+    });
+    drawing = done;
+  } else sync();
   paintWrapup(cards, now);
   return said;
 }
@@ -1514,14 +1522,15 @@ function take(message) {
     if (!frameId) drawSpeaking();
     if (pending) {
       // One snapshot, and no longer: a card that did not come clears nothing off the page.
-      if (sessions.some((s) => s.session_id === pending)) bringCard(pending, true);
-      else pending = null;
+      const id = pending;
+      pending = null;
+      if (sessions.some((s) => s.session_id === id)) whenDrawn(() => bringCard(id, true));
     }
   }
   if (typeof message?.focus === "string") {
     // A card asked for (a click on the gauge) shows on the wall, not behind the page;
     // the empty focus that comes with the tray's Settings... and Open wall leaves it be.
-    if (message.focus) bringCard(message.focus);
+    if (message.focus) whenDrawn(() => bringCard(message.focus));
     else focusCard(message.focus);
   }
 }

@@ -12,6 +12,8 @@
   (a modal Ledger shut this way is stored shut, as Escape stores it).
 - Review r3 (fresh Opus, on 0cb46996): 2 Should-fix (a card that never came kept clearing the page; the wrap-up cell was vacuous), fixed;
   each new cell fails with its fix taken out.
+- Review r4 (fresh Opus, on 48916e77): with motion on, a new card is drawn inside its slide, after the wall looked for it;
+  `whenDrawn` waits for it. Main lost the card there too. The check has cells with motion now.
 - Not here: the issue's "Also worth improving" (a highlight, naming two finishers).
 **Next**: CI green, merge by the orchestrator.
 **Verify**: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py`.

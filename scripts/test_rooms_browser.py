@@ -159,13 +159,13 @@ def calmed(v):
     return v
 
 
-def open_wall(browser, port, layout, width, height, needs, scheme="dark", panel_widths=None, calm=False):
+def open_wall(browser, port, layout, width, height, needs, scheme="dark", panel_widths=None, calm=False, motion="reduce"):
     fixture = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
     at = fixture.pop("at")
     snapshot = shifted(fixture, int(time.time()) - at)
     if calm:
         snapshot = calmed(snapshot)
-    page = browser.new_page(viewport={"width": width, "height": height}, color_scheme=scheme, reduced_motion="reduce")
+    page = browser.new_page(viewport={"width": width, "height": height}, color_scheme=scheme, reduced_motion=motion)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     if scheme == "light":
@@ -721,17 +721,22 @@ def show_card(run, browser, port, needs, part=0, parts=1):
                     run.check(got["panel"], f"{tag}: the panel beside the wall stays", got)
                 run.check(page.errors == [], f"{tag}: no page error", page.errors)
                 page.close()
-    # Asked for before it is drawn, it comes with the next snapshot, blocked: Needs you opens by itself, over a narrow wall.
-    page = open_wall(browser, port, "E", 900, 600, needs)
-    late = json.loads(json.dumps(page.snapshot))
-    new = {**late["sessions"][-1], "session_id": "late-one", "status": "needs_you", "status_at": int(time.time())}
-    late["sessions"].append(new)
-    page.evaluate("(focus) => window.__channel.onmessage({ focus })", "late-one")
-    page.evaluate("(s) => window.__channel.onmessage(s)", late)
-    page.wait_for_timeout(300)
-    got = page.evaluate(SHOWN, "late-one")
-    run.check(got["focused"] and got["inView"] and got["seen"], "E at 900: a card asked for before it is drawn ends in view too", got)
-    page.close()
+    # Asked for before it is drawn, it comes with the next snapshot, blocked: Needs you opens by itself, over a narrow
+    # wall. With motion the new card is drawn a moment later, inside its slide; asked for with its snapshot, it is no later.
+    for motion in ("reduce", "no-preference"):
+        for how in ("before its snapshot", "with it"):
+            page = open_wall(browser, port, "E", 900, 600, needs, motion=motion)
+            late = json.loads(json.dumps(page.snapshot))
+            late["sessions"].append({**late["sessions"][-1], "session_id": "late-one", "status": "needs_you", "status_at": int(time.time())})
+            if how == "with it":
+                page.evaluate("(s) => window.__channel.onmessage({ ...s, focus: 'late-one' })", late)
+            else:
+                page.evaluate("(focus) => window.__channel.onmessage({ focus })", "late-one")
+                page.evaluate("(s) => window.__channel.onmessage(s)", late)
+            page.wait_for_timeout(1500 if motion == "no-preference" else 300)  # past the slide
+            got = page.evaluate(SHOWN, "late-one")
+            run.check(got["focused"] and got["inView"] and got["seen"], f"E at 900, motion {motion}: a card asked for {how} ends in view", got)
+            page.close()
     # One that never comes closes nothing, on the next snapshot or after.
     page = open_wall(browser, port, "E", 1920, 1000, needs)
     page.evaluate("window.__channel.onmessage({ focus: 'gone' })")
