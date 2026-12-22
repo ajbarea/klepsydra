@@ -9,7 +9,7 @@ globalThis.window ??= {};
 const { needsModel, dueOf, dueLabel, itemParts, dueNow } = await import("./fleet/needs.js");
 const { asksCount, parse, sections, toTree } = await import("./fleet/queue.js");
 const rooms = await import("./fleet/rooms.js");
-const { LAYOUTS, DEFAULT_LAYOUT, parseLayout, keyAction, transitions, lanes, createDone, autoOpens, swipeDone } = rooms;
+const { LAYOUTS, DEFAULT_LAYOUT, parseLayout, keyAction, transitions, lanes, pinFirst, createDone, autoOpens, swipeDone } = rooms;
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 const TODAY = new Date(2026, 10, 25, 9, 30); // Wed 11-25
@@ -345,6 +345,21 @@ test("lanes: B is blocked, errors, working, finished, idle; D puts Working first
   assert.deepEqual(lanes([], "B"), []);
 });
 
+test("#951: the orchestrator's card is first in every layout, whatever its state or its place in the sort", () => {
+  const worker = (id, status) => ({ id, status });
+  const shape = (list) => list.map((x) => (x.lane ? `[${x.label} ${x.count}]` : x.id)).join(" ");
+  const workers = [worker("n1", "needs_you"), worker("w1", "working"), worker("w2", "working"), worker("d1", "done")];
+  for (const [status, at] of [["done", 4], ["done", 3], ["working", 1], ["working", 3], ["needs_you", 0], ["new", 4], ["silent", 4]]) {
+    const cards = [...workers.slice(0, at), { id: "O", status, orchestrator: true }, ...workers.slice(at)];
+    const where = `${status}, sorted ${at + 1} of 5`;
+    assert.equal(shape(lanes(cards, "E")), "O n1 w1 w2 d1", where);
+    assert.equal(shape(lanes(cards, "B")), "O [Blocked 1] n1 [Working 2] w1 w2 [Finished 1] d1", `B, ${where}: above the lanes, in none`);
+    assert.equal(shape(lanes(cards, "D")), "O [Working 2] w1 w2 [Needs you 1] n1 [Finished 1] d1", `D, ${where}`);
+  }
+  assert.equal(pinFirst(workers), workers, "no orchestrator: the sort's own order");
+  assert.deepEqual(lanes([{ id: "O", status: "working", orchestrator: true }], "B").map((c) => c.id), ["O"], "alone: no empty lane");
+});
+
 test("the layout pref: B by default, D and E kept, anything else B; the app keeps it in prefs.json", () => {
   assert.equal(DEFAULT_LAYOUT, "B");
   assert.deepEqual(LAYOUTS, ["B", "D", "E"]);
@@ -353,7 +368,7 @@ test("the layout pref: B by default, D and E kept, anything else B; the app keep
   const fleet = read("src-tauri/src/fleet.rs");
   assert.match(fleet, /const LAYOUTS: \[&str; 3\] = \["B", "D", "E"\];/, "the app's list matches rooms.js");
   const wall = read("src/fleet/wall.js");
-  assert.match(wall, /tauri\("get_needs_layout"\)\.then\(\(l\) => rooms\.setLayout\(l\)/);
+  assert.match(wall, /tauri\("get_needs_layout"\)\.then\(\(l\) => \{\s*rooms\.setLayout\(l\);/);
   assert.match(wall, /tauri\("set_needs_layout", \{ layout \}\)/);
 });
 

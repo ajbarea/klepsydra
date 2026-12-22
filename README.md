@@ -378,7 +378,7 @@ takes its own `KLEPSYDRA_DIR` and `KLEPSYDRA_NO_AUTOSTART` set to any
 value but empty (`1`, say; `0` holds it too). The login entry
 is one per app name, so without the second setting the copy re-registers it
 with its own path, and the next login starts the copy. With it set, the copy
-leaves the entry alone and its tray's start-at-login item is greyed out.
+leaves the entry alone and its start-at-login row in Settings is greyed out.
 
 **2. Build the overlay.** Windows and Linux differ here; see the Linux
 section below. On Windows it requires Rust (MSVC toolchain), Node, and the
@@ -398,7 +398,7 @@ bash scripts/build-windows.sh
 so a branch can build beside the main one.
 
 **3. Start it with Windows.** Run `klepsydra.exe` once. It registers itself to
-start at login; the tray's "Start with Windows" turns that off.
+start at login; **Start with Windows** in Settings turns that off.
 
 Published readings live in `%LOCALAPPDATA%\dev.ajsoftworks.klepsydra`, so
 uninstalling with *Delete application data* ticked takes them with it. Leaving
@@ -432,7 +432,9 @@ through `xdg-open`.
 The tray icon needs a StatusNotifierItem host. On XFCE that is the Status Tray
 panel plugin (`xfce4-panel --add=systray`). Stock GNOME has none and needs an
 AppIndicator extension. Without a host the gauge still runs, but the tray menu,
-and with it Quit, is unreachable: `pkill klepsydra` stops it.
+and with it Quit, is unreachable: `pkill klepsydra` stops it. Settings stays
+reachable from the wall's gear, and with the meter hidden klepsydra opens the wall as it
+starts, so there is always a way back.
 
 Tauri's X11 click-through leaves one input pixel at the window's top-left
 corner, which sits in the panel's transparent rounded corner.
@@ -487,24 +489,47 @@ desync the two.
 
 The tray icon is itself a miniature of the bar, redrawn as the reading changes,
 so the level stays readable when the overlay is covered or a fullscreen app is
-in front. "Set home here" saves where the gauge sits now, and "Reset position"
-returns it there, keeping the corner nearest the screen edges: a gauge homed
-on the taskbar returns to the taskbar at any size. Its monitor is found by
-position, then by name, then by nearness, and a changed resolution moves
-home to the same relative spot. With no home saved, it goes over the primary
-monitor's taskbar, 220px in from the right. The menu also toggles "Compact"
-(below), "Ping" (Windows only; see Ping), "Start with Windows" ("Start at login"
-on Linux) and "Phone wall" (see Fleet on your phone). It holds the Characters
-and Voices submenus, "Choose queue file..." and "Choose Needs you file..." (see
-Needs you and Agents), and Quit.
-Autostart is on by default; the icon may start in the notification-area
-overflow.
+in front. Its menu holds actions, no settings: **Show** or **Hide the wall** and
+**the meter** (each names what it will do now), **Settings...**, a
+**Troubleshooting** submenu and **Quit**. The icon may start in the
+notification-area overflow.
+
+Under Troubleshooting, **Set the meter's home here** saves where the gauge sits
+now, and **Reset the meter's position** returns it there, keeping the corner
+nearest the screen edges: a gauge homed on the taskbar returns to the taskbar at
+any size. Its monitor is found by position, then by name, then by nearness, and a
+changed resolution moves home to the same relative spot. With no home saved, it
+goes over the primary monitor's taskbar, 220px in from the right. **Open logs
+folder** shows the [logs](#logs).
+
+### Settings
+
+Every setting lives on one page of the wall window: the wall's gear, **Ctrl+,**
+or **Settings...** in the tray opens it. A choice applies at once, with no Save
+button, and each row shows what the app answered, so a choice it could not make
+(a held login entry, a phone wall whose port is in use) shows as it is, with the
+reason under the row. Beside the rows a small copy of your desktop, with
+Hephaestus, Athena and three workers, answers each choice as you make it. A dot
+marks a setting you changed from its default, and **Reset** puts the default back.
+[Watch it for 16 seconds](assets/settings.mp4).
+
+<p align="center">
+  <img src="assets/settings.png" alt="The Settings page at 1920 px: rows for card density, the Needs you layout, the character set and the meter, and beside them a small desktop showing the DiceBear characters" width="800">
+</p>
+
+Press `/` to search by name, description or choice; Escape clears the search, then
+returns to the wall where you left it. The page is not on the phone wall, which
+only reads.
+
+**Show the meter** hides this gauge entirely; so do the tray and **M** on the wall,
+which also bring it back. While it is hidden it reads no usage, and the tray icon
+goes back to the plain one.
 
 ### Compact
 
-"Compact" in the tray menu puts the chips in one row, each a logo, a bold
+**Compact** in Settings puts the chips in one row, each a logo, a bold
 percent, a countdown ("4h 58m", "3d 11h") and its pips, with a thin bar between
-accounts. Unchecked, the gauge stacks them: a line per account with every
+accounts. Off, the gauge stacks them: a line per account with every
 window's percent and countdown.
 
 <p align="center">
@@ -518,8 +543,8 @@ screen edges it sits nearest, so a gauge on the taskbar stays there.
 
 ### Background opacity
 
-The wall's gear menu has a **Gauge background** slider, 0 to 100% in steps of
-5 (85% to start). The gauge wears it once the slider rests (a quarter second,
+**Background** in Settings is a slider, 0 to 100% in steps of 5 (85% to
+start). The gauge wears it once the slider rests (a quarter second,
 or at once on release) and it is saved in `prefs.json` (`gauge_opacity`). As the
 panel thins, its text takes stronger ink, so small text keeps 4.5:1 contrast
 (WCAG 1.4.3) over the lightest or darkest desktop:
@@ -602,9 +627,9 @@ Click a portrait to open the card wall at that session. It is an ordinary
 window, made on the first click and only hidden after that. The bar keeps
 status on the left: the counts of sessions that need you, work, are done, and
 are idle or ended (an error count only when one exists), then **CI** and
-**Fleet** only while something there needs a look. The panels (Split, Ledger,
-Queue, Wrap up), **+ New session** with its ▾ menu of the other engines and a
-gear for the view settings sit on the right. Each card shows:
+**Fleet** only while something there needs a look. Split, Ledger and Wrap up,
+**+ New session** with its ▾ menu of the other engines and the gear that opens
+[Settings](#settings) sit on the right. Each card shows:
 
 - the session's face in a ring showing its background crew: one solid arc per
   piece of work, agents first, clockwise from 12 o'clock, in the character's
@@ -649,6 +674,15 @@ or ended card shrinks to a slim row (its name, where it worked, its latest
 reply on one line and its buttons), and ended, silent and not-started ones are
 dimmer. The grid uses
 columns at least 420 px wide: four at 1920 px, two at 1280, one at 800.
+
+The orchestrator's card stays put (#951): it is always the first card, whatever
+the sort, above every status lane, and it keeps its full size when its turn is
+done. At two columns (the split view) it takes a row of its own, never smaller
+than a worker's card, with a larger figure and its epithet, chips and summary
+whole. With three columns or more it stands across two while the wall has room,
+and workers fill the rest of its row; above status lanes the row is its own. During a handover two sessions carry the
+role: the one started last holds the place, and it crossfades in (reduced motion:
+no fade).
 
 While keryx plays a line, the speaking session's portrait shows it. keryx
 writes `speaking.json` into the fleet folder for each sentence (its
@@ -770,10 +804,9 @@ klepsydra's tmux, which you end yourself.
 
 ### Card density
 
-The gear at the bar's right end picks the card density and the Characters
-theme. The densities are **Auto** (the default), **Comfortable** and **Compact**. Comfortable is the wall at the top of this page:
-four fit the wall in split mode (2x2, about 945 to 958x1000 of content) and
-eight fit it maximised (4x2, about 1920x1000) with no scrollbar, as the
+**Card density** in Settings is **Auto** (the default), **Comfortable** and **Compact**. Comfortable is the wall at the top of this page:
+the orchestrator's row and two workers fit the wall in split mode (about 945 to 958x1000 of
+content), four cards while no orchestrator runs, and eight fit it maximised (4x2, about 1920x1000) with no scrollbar, as the
 browser test measures them: every card waiting on you to approve a long
 MCP tool, or every card ending on a long API error, each with a long session
 name, place and branch, twelve other repos, a crew, a long prompt and reply,
@@ -790,8 +823,8 @@ its place when it is off. A line at the foot of each compact card is kept for
 a button's note, or the reason Open terminal is off, so neither covers the
 card's text; a note cut short shows in full on hover. An off button's name
 carries its reason for screen readers too.
-Eight compact cards fit the wall snapped to half a 1920x1080 screen (about
-945x1000 of content) and sixteen fit it maximised (about 1920x1000).
+Seven compact cards, the orchestrator's row among them, fit the wall snapped to half a
+1920x1080 screen (about 945x1000 of content) and sixteen fit it maximised (about 1920x1000).
 
 Auto turns compact as soon as the comfortable cards would scroll, measured on
 an unseen comfortable copy of the wall and its bar whenever the wall changes
@@ -807,7 +840,7 @@ boundary leaves the wall as it is. The choice is saved as `wall_density` in
 ### Split mode
 
 <p align="center">
-  <img src="assets/wall-split.png" alt="The wall at split width, 958 px: four Comfortable cards in a 2x2 grid with the bar's counts, Ledger, Queue and Wrap up buttons above" width="480">
+  <img src="assets/wall-split.png" alt="The wall at split width, 958 px: the orchestrator's Comfortable card across the full row, workers in two columns under it, with the bar's counts, Ledger and Wrap up buttons above" width="480">
 </p>
 
 On Windows, **Split** (beside **Ledger**; its full name is "Split with
@@ -869,7 +902,7 @@ is called) with Opus, Sonnet or Fable; Antigravity (agy) with its models under
 their quota groups, as agy's `/quota` names them, a spent group's models off;
 and Copilot. Each row shows the room left from the gauge's readings: the
 window with the least room, or when a spent one comes back. Start opens the row's
-engine on its account (off while it is spent); Set as default keeps it. An
+engine on its account (off while it is spent); **New button starts** in Settings picks the default. An
 engine not installed or not signed in stays listed, off, with the one command
 that fixes it. agy and Copilot start locked: read-only, no shell, in
 `launch_dir`. A spent Claude account (the app, from its readings) or agy quota
@@ -990,7 +1023,7 @@ face) breathes in their figure's place: a muted cut-out video of 2.6 s (his) or
 its left border (his forge's smoke and embers drift up over the band and the wall;
 her threads shimmer between her floating plans) and returns to its first frame. It plays only
 while the card is on screen, the wall is shown and not minimized, and the card
-is not dimmed; otherwise it holds its first frame, as it does under reduced
+is not dimmed (the orchestrator's never is); otherwise it holds its first frame, as it does under reduced
 motion, where it never loads. A slim (done or dim) card and a wall under 500 px
 (one column) keep the still figure, and Compact the round portrait; the phone wall and engines that do not draw
 VP9's alpha (WebKit) show the first frame. A loop
@@ -1019,10 +1052,10 @@ fetches nothing.
 
 ### Voices
 
-The tray's **Voices** menu says who speaks through keryx: **Heph only** (the
+**Who speaks** in Settings says who speaks through keryx: **Orchestrator only** (the
 default), **Everyone** or **Off**. It is kept in `prefs.json` (`"voices"`), and
 a change runs `fleet voices` at once, which sets keryx itself, so it reaches
-running sessions too, including ones started from the tray's Start: Heph only
+running sessions too, including ones started before it: Orchestrator only
 sets keryx's `speak_only` to `orchestrator.session` (keryx 0.12.0 or later), so
 only the orchestrator's session speaks and every other session's hook stops
 before keryx's daemon; Everyone lets every session speak; Off runs `keryx off`,
@@ -1030,31 +1063,29 @@ which stops its daemon and frees the GPU. The resume service applies a changed
 mode within a pass (`fleet voices --if-changed`), so a `keryx off` of your own
 between changes stays, and `fleet doctor` warns while the saved mode is not
 applied, naming why (a keryx without `speak_only` on either account).
-The tick shows what keryx does, not only what was saved: when the pointer
-enters the tray icon and when it presses it, the tray reads keryx's own
-`config.json` (`enabled`, `speak_only`), found through `keryx-paths.json`, which
-`fleet voices` keeps in the data folder, and ticks the mode that config
-matches. A line above the modes says what keryx does and, when it differs, the
-saved mode (`keryx now: Off; saved: Heph only` after a `/keryx off`). A state no
+The row shows what keryx does, not only what was saved: each time Settings
+opens or its window comes back to the front, it reads keryx's own `config.json`
+(`enabled`, `speak_only`), found through `keryx-paths.json`, which `fleet voices`
+keeps in the data folder, and selects the mode that config matches. A line under
+the row always says what keryx does, and names the saved mode when it differs
+(`keryx now: Off; saved: Orchestrator only` after a `/keryx off`). A state no
 mode matches (a bare `keryx speak-only` for other sessions, a malformed
-`speak_only`, an unreadable config) ticks nothing and is named there; no config
-file is keryx's defaults, Everyone. The read waits at most 250 ms (a warm read
-across WSL's file share takes about 4 ms); a slower one ticks nothing, says
-keryx's config did not answer in time, and shows its answer when it lands
-unless a newer read or click came first. A click still saves through `fleet
+`speak_only`, an unreadable config) selects nothing; no config file is keryx's
+defaults, Everyone. A choice made while a slow read is on its way wins over it.
+A choice saves through `fleet
 voices`. Sessions are started with no `KERYX_ENABLED`, which would outrank
 keryx's own setting; a worker launched before 11-02 still carries `KERYX_ENABLED=false`
 until its next launch.
 
 ### Character themes
 
-The cast wears one of three themes, all full and equal, chosen in the tray's
-**Characters** menu or the wall's Characters picker, under the gear beside its density choice.
+The cast wears one of three themes, all full and equal, chosen as **Character
+set** in Settings, which shows three faces of each.
 The choice is kept in `prefs.json` (`"theme"`) and applies at once, without a
 restart: every card's name, epithet, face and colour (Comfortable and
 Compact), the strip beside the gauge, an open portrait, the Ledger's
-names, the Queue's keeper, the empty wall's keeper, the phone wall and the
-tray's tick. The wall names the theme on `<html data-theme="...">`, as a CSS
+names, the Queue's keeper, the empty wall's keeper and the phone
+wall. The wall names the theme on `<html data-theme="...">`, as a CSS
 colour theme does; each card's colour is its own `--accent`.
 
 - **Kourai** (the default): the kourai portraits above.
@@ -1134,10 +1165,10 @@ once to the [log](#logs), and the rest of the fleet still shows.
 
 ### Ping
 
-With "Ping" ticked in the tray menu, klepsydra plays a short chime when a
+With **Ping** on in Settings, klepsydra plays a short chime when a
 session needs you or finishes its turn: two notes at one pitch when it needs
 you (a prompt, a question or an error), two rising notes when a turn ends.
-Ping is off until you tick it, and ticking it plays the needs-you chime once.
+Ping is off until you turn it on, and turning it on plays the needs-you chime once.
 Several sessions changing together make one chime, needs-you first. Within 2
 seconds of a chime only a needs-you after a done plays, so a burst makes one
 sound and a prompt still gets its own. A chime answers a hook event, as the
@@ -1149,8 +1180,8 @@ chimes at each of its Stops.
 The chime stays silent while Do Not Disturb or a Focus session is on, or
 while a full-screen app, a game or presentation mode is in front. Windows
 reports Do Not Disturb only through an undocumented setting, so if klepsydra
-cannot read it, the chime plays. Ping is Windows only; the Linux tray menu
-has no "Ping".
+cannot read it, the chime plays. Ping is Windows only; on Linux
+Settings has no Ping row.
 
 The chimes are built by `scripts/make-sounds.mjs`, which writes
 `src-tauri/sounds/`; the tests fail if the files and the script disagree.
@@ -1158,12 +1189,13 @@ The chimes are built by `scripts/make-sounds.mjs`, which writes
 ### Fleet on your phone
 
 <!-- budget: 560 words -->
-With "Phone wall" ticked in the tray menu, klepsydra serves a read-only copy
+With **Phone wall** on in Settings, klepsydra serves a read-only copy
 of the wall on `127.0.0.1:8318`, and Tailscale Serve carries it to your phone
-over your tailnet. Unticked (the default), nothing listens.
+over your tailnet. Off (the default), nothing listens.
 
-1. Tick **Phone wall** in klepsydra's tray menu. The box stays ticked across
-   restarts; if the port is taken it stays clear and the [log](#logs) says why.
+1. Turn on **Phone wall** in klepsydra's Settings. It stays on across
+   restarts; if another program holds the port, the row says so and
+   the wall starts once you turn it off and on.
 2. Install Tailscale on the PC and on the iPhone, signed in to the same
    tailnet.
 3. In the Tailscale admin console, under DNS, enable **HTTPS certificates**
@@ -1177,8 +1209,8 @@ Never use `tailscale funnel` for this: Funnel puts the wall on the open
 internet. The server refuses any request Funnel forwards, and any request
 whose Host is not loopback or a `*.ts.net` name.
 
-On the phone the wall is one column of compact cards, needs-you first, under
-a tally that stays at the top. It updates as the desktop's does, over one
+On the phone the wall is one column of compact cards, the orchestrator's first
+and then needs-you, under a tally that stays at the top. It updates as the desktop's does, over one
 event stream. Nothing on it acts on a session: every session action and the
 ledger stay on the desktop, though a wrap-up's answers and readiness count
 show. Touch has no hover, so a card that cuts text short shows **Full text**,
@@ -1426,15 +1458,16 @@ it, and **Enter** shows its card. The view never switches itself, except in
 Amber Door, which opens its panel on a newly blocked session once, and never
 while you are typing or a dialog is open.
 
-**Which files.** Pick other files with the tray's **Choose queue file...** and
-**Choose Needs you file...**, or let a session own one: an orchestrator that
+**Which files.** Pick other files under **Files** in Settings, or let a session own one: an orchestrator that
 keeps the queue runs
 
 ```bash
 bash ~/.claude/klepsydra-fleet.sh queue set ~/fleet/queue.md --by "Hermes (orchestrator)"
 ```
 
-and the queue file names who keeps it ("Kept by Hermes (orchestrator)").
+and the queue file names who keeps it ("Kept by Hermes (orchestrator)"). A name
+that ends in "(orchestrator)" follows the role: once a session holds it, the line
+names that session, so a handover needs no second `queue set`.
 `queue show` prints the current choice and `queue clear` goes back to the
 default. Both write `queue.json` in klepsydra's data folder, the newest choice
 wins, and it applies within five seconds. `--by` takes a name of 1 to 80
@@ -1652,7 +1685,7 @@ JSON line in `log/fleet.log`, in the app log's shape.
 | `fleet close NAME` | Closes a finished agent's pane at rest; never kills it. |
 | `fleet delegate TASK-FILE` | Hands read-only work to a locked agy or Copilot lane. See [docs/engines.md](docs/engines.md). |
 | `fleet headless NAME BRIEF` | Runs a job as `claude -p` on the API credit, capped. See [docs/headless.md](docs/headless.md). |
-| `fleet voices [MODE]` | Sets keryx to the tray's Voices mode now. |
+| `fleet voices [MODE]` | Sets keryx to Settings' Voices mode now. |
 | `fleet shots [--apply]` | Prunes the briefing's decided and old screenshots; a dry run without `--apply`. |
 | `fleet install` / `fleet cutover` | Install the scripts and units; move the ten units (eleven with `wsl-mem-watch.service` when installed) onto the installed files. |
 

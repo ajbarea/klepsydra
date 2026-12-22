@@ -3,6 +3,7 @@ import { readMode, readStops } from "./gaugeview.js";
 import { dockKey, primaryChip, toChips } from "./fleet/chips.js";
 import { dockSlots, syncChips } from "./fleet/chipview.js";
 import { follow } from "./ipc.js";
+import { createSampler } from "./meter.js";
 import { wheelPixels, wheelStep, clampLevel, scaleAt } from "./zoom.js";
 import { createLog } from "./log.js";
 import { REDUCED_TRANSPARENCY, applyOpacity, schemeOf, subscribeOpacity, wantsSolid } from "./opacity.js";
@@ -62,10 +63,11 @@ let chips = []; // the chips last drawn, which the portraits dock beside
 let layout = null; // "compact" or "full" once known
 let layoutSeq = 0; // the latest layout change; an older one still loading gives way
 let started = false; // the first draw waits for the layout
+let meterOn = true; // Settings' "Show the meter": hidden, nothing is read or drawn
 
 const compact = () => layout === "compact";
 
-/** The chips' layout for the tray's choice: Compact is linear, Full is stacked. */
+/** The chips' layout for Settings' choice: Compact is linear, Full is stacked. */
 const chipLayout = () => (compact() ? "linear" : "stacked");
 
 /**
@@ -87,7 +89,7 @@ async function applyLayout(next) {
 }
 
 /**
- * The harness pins a layout with ?layout=; the app follows the tray. Resolves
+ * The harness pins a layout with ?layout=; the app follows the saved layout. Resolves
  * once the first layout is in, or after LAYOUT_WAIT_MS, so a compact gauge
  * does not open tall for a moment.
  */
@@ -218,6 +220,7 @@ function syncGrip() {
 }
 
 function render(pin = false) {
+  if (started && !meterOn) return;
   const now = Date.now();
   const rows = toRows(lastPayload, now);
   // With no reading at all the panel waits; the Copilot placeholder alone is not a reading.
@@ -305,9 +308,12 @@ grip.addEventListener("wheel", (e) => {
 }, { passive: false });
 
 async function poll() {
-  lastPayload = await readUsage();
+  const payload = await readUsage();
+  if (!sampler.shown) return; // hidden while it was read
+  lastPayload = payload;
   render();
 }
+const sampler = createSampler({ read: poll, readMs: POLL_MS, draw: () => render(), drawMs: TICK_MS });
 
 /** A snapshot from the fleet reader; it alone sets the strip's pulse baseline. */
 function receiveFleet(message) {
@@ -392,11 +398,16 @@ subscribeOpacity((v) => {
 window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", wearOpacity);
 window.matchMedia(REDUCED_TRANSPARENCY).addEventListener("change", wearOpacity);
 
+if (inTauri)
+  follow("meter_subscribe", (on) => {
+    meterOn = Boolean(on);
+    lastTray = ""; // hiding put the plain icon in the tray: the next reading draws its level again
+    if (started) sampler.set(meterOn);
+  }).catch((err) => log.warn("meter_subscribe failed, so the gauge runs whether or not it shows", err));
+
 await followLayout();
 // No word from the app in time: draw the full layout; a late word still applies.
 if (layoutSeq === 0) await applyLayout("full");
 started = true;
 startFleet();
-poll();
-setInterval(poll, POLL_MS);
-setInterval(render, TICK_MS);
+sampler.set(meterOn);

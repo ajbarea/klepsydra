@@ -3,15 +3,14 @@
 //! keryx to match, for running sessions too: "heph" (the default) lets only the
 //! orchestrator's session speak, "everyone" every session, "off" none.
 //!
-//! The tray shows what keryx does, not what was saved: each time its
-//! menu opens it reads keryx's own config (found through [`PATHS_FILE`], which
-//! `fleet voices` keeps in the data folder) and ticks the mode that config
+//! Settings shows what keryx does, not what was saved: each time the
+//! page opens it reads keryx's own config (found through [`PATHS_FILE`], which
+//! `fleet voices` keeps in the data folder) and selects the mode that config
 //! matches, or none, naming what keryx does instead. Nothing is cached, so a
 //! `keryx off` or a `fleet voices heph` done elsewhere shows on the next open.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Map, Value};
@@ -20,9 +19,9 @@ use crate::bounded::{self, Refused};
 
 /// The prefs.json key.
 pub const KEY: &str = "voices";
-/// Each mode's id and its tray label; the first is the default.
+/// Each mode's id and its label in Settings; the first is the default.
 pub const VOICES: [(&str, &str); 3] = [
-    ("heph", "Heph only"),
+    ("heph", "Orchestrator only"),
     ("everyone", "Everyone"),
     ("off", "Off"),
 ];
@@ -44,10 +43,11 @@ pub fn value(id: &str) -> Result<Value, String> {
 pub const PATHS_FILE: &str = "keryx-paths.json";
 /// Largest keryx config or paths file read; both are a few hundred bytes.
 const MAX: u64 = 64 * 1024;
-/// How long a menu open waits for keryx's config. A distro that is not
-/// running can take seconds to start on the share's first read; until that
-/// read ends each open shows "unknown" without waiting.
-pub const WAIT: Duration = Duration::from_millis(250);
+/// How long Settings waits for keryx's config, which may sit across the
+/// distro's file share, before it shows "unknown". A distro that is not
+/// running can take longer to start on the share's first read; until that
+/// read ends the next waits its turn, up to `WAIT` more, then shows "unknown".
+pub const WAIT: Duration = Duration::from_secs(2);
 
 /// What keryx's config.json says it does, read by keryx's own rules
 /// (keryx `Config.load`): a missing or non-bool `enabled` is on; `speak_only`
@@ -107,8 +107,8 @@ pub fn paths(dir: &Path) -> Option<(PathBuf, String)> {
     Some((PathBuf::from(config), heph.into()))
 }
 
-/// What the tray's Voices submenu shows: the mode keryx's state matches, if
-/// any, and the status line naming what keryx does.
+/// What Settings' Voices row shows: the mode keryx's state matches, if any,
+/// and the line naming what keryx does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
     pub tick: Option<&'static str>,
@@ -149,7 +149,7 @@ pub fn shown(k: &Keryx, heph: &str, saved: &str) -> Shown {
     Shown { tick, says }
 }
 
-/// What the tray shows when keryx's state cannot be told: no tick.
+/// What Settings shows when keryx's state cannot be told: no mode.
 pub fn unknown(why: &str) -> Shown {
     Shown {
         tick: None,
@@ -166,112 +166,71 @@ pub fn now(dir: &Path, saved: &str) -> Shown {
     shown(&keryx(bounded::read_text(&config, MAX)), &heph, saved)
 }
 
-/// Reads keryx's state when the tray menu is about to open, on a thread the
-/// open waits on for at most a bound, so a slow file share never holds the
-/// tray. A read that outlasts the bound shows "unknown" at once and hands its
-/// own answer, stamped, to `late` when it lands: never a tick from before.
-/// While one is still out, another open starts none: one stuck read, not one
-/// per click.
+/// Reads keryx's state for the settings page, on a thread the page waits on
+/// for at most a bound, so a slow file share never holds it: a read that
+/// outlasts the bound shows "unknown", and the next open reads afresh. Reads
+/// take turns: one asked for while another is out waits for it, at most the
+/// bound, so a stuck read holds one reading thread, not one per open.
 #[derive(Default)]
 pub struct Reader {
-    busy: Arc<AtomicBool>,
-    /// Bumped by each read and each change of mode: a late answer applies
-    /// only while nothing newer has been shown.
-    stamp: Arc<AtomicU64>,
+    busy: Arc<(Mutex<bool>, Condvar)>,
 }
 
-/// Marks the reader free when dropped.
-struct Free(Arc<AtomicBool>);
+/// Marks the reader free when dropped, and wakes who waits for a turn.
+struct Free(Arc<(Mutex<bool>, Condvar)>);
 
 impl Drop for Free {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        *self.0 .0.lock().unwrap_or_else(PoisonError::into_inner) = false;
+        self.0 .1.notify_all();
     }
-}
-
-/// A read's answer that came after its open stopped waiting.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Late {
-    pub shown: Shown,
-    stamp: u64,
 }
 
 impl Reader {
     /// keryx's state through data folder `dir`: see [`Reader::read_with`].
-    pub fn read(
-        &self,
-        dir: &Path,
-        saved: &'static str,
-        wait: Duration,
-        late: impl FnOnce(Late) + Send + 'static,
-    ) -> Option<Shown> {
+    pub fn read(&self, dir: &Path, saved: &'static str, wait: Duration) -> Shown {
         let dir = dir.to_path_buf();
-        self.read_with(move || now(&dir, saved), wait, late)
+        self.read_with(move || now(&dir, saved), wait)
     }
 
-    /// Something newer than any read still out has been shown (a click
-    /// saved a mode): that read's late answer no longer applies.
-    pub fn supersede(&self) {
-        self.stamp.fetch_add(1, Ordering::AcqRel);
-    }
-
-    /// Whether late answer `l` may still be shown: no read or change came
-    /// after its own. Check it where it is shown (the tray's main thread,
-    /// where reads and changes happen too), so none can come between.
-    pub fn current(&self, l: &Late) -> bool {
-        self.stamp.load(Ordering::Acquire) == l.stamp
-    }
-
-    /// What `read` returns, within `wait`, to show now; "unknown" past it,
-    /// with `read`'s answer handed to `late` (on the read's thread: post it
-    /// to where the menu is changed) when it lands. `None` while an earlier
-    /// read is still out: what shows stays, and that read's `late` follows.
+    /// What `read` returns within `wait` of its turn; "unknown" past it, and
+    /// when an earlier read is still out after `wait`.
     pub fn read_with(
         &self,
         read: impl FnOnce() -> Shown + Send + 'static,
         wait: Duration,
-        late: impl FnOnce(Late) + Send + 'static,
-    ) -> Option<Shown> {
-        if self.busy.swap(true, Ordering::AcqRel) {
-            return None;
+    ) -> Shown {
+        const LATE: &str = "keryx's config did not answer in time";
+        {
+            let (lock, freed) = &*self.busy;
+            let (mut busy, _) = freed
+                .wait_timeout_while(
+                    lock.lock().unwrap_or_else(PoisonError::into_inner),
+                    wait,
+                    |busy| *busy,
+                )
+                .unwrap_or_else(PoisonError::into_inner);
+            if *busy {
+                return unknown(LATE);
+            }
+            *busy = true;
         }
-        let stamp = self.stamp.fetch_add(1, Ordering::AcqRel) + 1;
         let (tx, rx) = mpsc::channel();
-        // Set by the open once it stops waiting: the read then hands itself to `late`.
-        let gave_up = Arc::new(Mutex::new(false));
-        let (busy, gave_up_t) = (Arc::clone(&self.busy), Arc::clone(&gave_up));
+        // Frees the reader however the read ends: a panic, or a thread that never started.
+        let free = Free(Arc::clone(&self.busy));
         let spawned = std::thread::Builder::new()
             .name("voices-read".into())
             .spawn(move || {
-                // Frees the reader even if `read` panics, so opens read again.
-                let _free = Free(Arc::clone(&busy));
                 let shown = read();
-                // Held until the answer is sent, so the open, under the same
-                // lock, either finds it sent or has given up before the check.
-                let g = gave_up_t.lock().unwrap_or_else(|e| e.into_inner());
-                // Free before answering, so the next open never finds it busy.
-                busy.store(false, Ordering::Release);
-                if *g {
-                    drop(g);
-                    late(Late { shown, stamp });
-                } else {
-                    let _ = tx.send(shown);
-                }
+                // Free before answering, so an open right after never finds it busy.
+                drop(free);
+                // A page that stopped waiting has dropped the receiver.
+                let _ = tx.send(shown);
             });
         if spawned.is_err() {
-            self.busy.store(false, Ordering::Release);
-            return Some(unknown("could not start a read"));
+            return unknown("could not start a read");
         }
-        if let Ok(s) = rx.recv_timeout(wait) {
-            return Some(s);
-        }
-        // Under the lock, an answer either was sent already or goes to `late`.
-        let mut g = gave_up.lock().unwrap_or_else(|e| e.into_inner());
-        if let Ok(s) = rx.try_recv() {
-            return Some(s);
-        }
-        *g = true;
-        Some(unknown("keryx's config did not answer in time"))
+        rx.recv_timeout(wait).unwrap_or_else(|_| unknown(LATE))
     }
 }
 
@@ -356,8 +315,8 @@ mod tests {
         ] {
             let s = shown(&odd, ORCH, "heph");
             assert_eq!(s.tick, None, "{odd:?}");
-            assert!(!doing(&s).contains("Heph only"), "{s:?}");
-            assert!(s.says.ends_with("; saved: Heph only"), "{s:?}");
+            assert!(!doing(&s).contains("Orchestrator only"), "{s:?}");
+            assert!(s.says.ends_with("; saved: Orchestrator only"), "{s:?}");
         }
         // No orchestrator file named: an empty entry is not Heph.
         assert_eq!(shown(&only(&[""]), "", "heph").tick, None);
@@ -366,7 +325,10 @@ mod tests {
     #[test]
     fn the_status_line_names_what_keryx_does_and_a_differing_saved_mode() {
         let say = |k: &Keryx, saved| shown(k, ORCH, saved).says;
-        assert_eq!(say(&Keryx::Off, "heph"), "keryx now: Off; saved: Heph only");
+        assert_eq!(
+            say(&Keryx::Off, "heph"),
+            "keryx now: Off; saved: Orchestrator only"
+        );
         assert_eq!(say(&Keryx::Off, "off"), "keryx now: Off");
         let two = Keryx::Only(vec!["/a".into(), "/b".into()]);
         assert_eq!(
@@ -376,7 +338,7 @@ mod tests {
         let one = Keryx::Only(vec!["/a".into()]);
         assert_eq!(
             say(&one, "heph"),
-            "keryx now: on for 1 other session only; saved: Heph only"
+            "keryx now: on for 1 other session only; saved: Orchestrator only"
         );
         assert_eq!(
             say(&Keryx::NoConfig, "everyone"),
@@ -397,15 +359,14 @@ mod tests {
 
     /// One menu open's read, which must answer in time.
     fn open(r: &Reader, d: &Scratch, saved: &'static str) -> Shown {
-        r.read(&d.0, saved, TEST_WAIT, |_| panic!("answered late"))
-            .expect("no read was out")
+        r.read(&d.0, saved, TEST_WAIT)
     }
 
     #[test]
     fn a_mode_saved_by_the_cli_shows_on_the_next_open() {
         let d = setup("cli-mode");
         let r = Reader::default();
-        // The tray saved Everyone; `fleet voices heph` then ran in a terminal.
+        // Settings saved Everyone; `fleet voices heph` then ran in a terminal.
         d.write("config.json", r#"{"enabled": true, "speak_only": []}"#);
         assert_eq!(open(&r, &d, "everyone").tick, Some("everyone"));
         d.write(
@@ -415,12 +376,12 @@ mod tests {
         let s = open(&r, &d, "heph");
         assert_eq!(
             (s.tick, s.says.as_str()),
-            (Some("heph"), "keryx now: Heph only")
+            (Some("heph"), "keryx now: Orchestrator only")
         );
     }
 
     #[test]
-    fn keryx_off_done_outside_the_tray_shows_off_and_no_stale_tick_survives() {
+    fn keryx_off_done_outside_settings_shows_off_and_no_stale_tick_survives() {
         let d = setup("keryx-off");
         let r = Reader::default();
         d.write(
@@ -436,7 +397,7 @@ mod tests {
         let s = open(&r, &d, "heph");
         assert_eq!(
             (s.tick, s.says.as_str()),
-            (Some("off"), "keryx now: Off; saved: Heph only")
+            (Some("off"), "keryx now: Off; saved: Orchestrator only")
         );
         // A bare `keryx speak-only` for another session: no mode, named.
         d.write("config.json", r#"{"speak_only": ["/x"]}"#);
@@ -456,66 +417,56 @@ mod tests {
     }
 
     #[test]
-    fn a_slow_read_shows_unknown_then_its_own_answer_and_frees_the_reader() {
+    fn a_slow_read_shows_unknown_holds_one_thread_and_frees_the_reader() {
         let r = Reader::default();
         let heph = || shown(&Keryx::Only(vec![ORCH.into()]), ORCH, "heph");
-        let (tx, late) = mpsc::channel();
         let slow = move || {
             std::thread::sleep(Duration::from_millis(300));
             heph()
         };
-        let s = r.read_with(slow, Duration::from_millis(20), move |l| {
-            let _ = tx.send(l);
+        let s = r.read_with(slow, Duration::from_millis(20));
+        assert_eq!(s.tick, None, "{s:?}");
+        assert!(s.says.contains("did not answer in time"));
+        // A second open that gives up while it is out starts no read.
+        let s = r.read_with(|| panic!("a second read"), Duration::from_millis(20));
+        assert!(s.says.contains("did not answer in time"), "{s:?}");
+        // Once it lands the reader is free, and the next open reads afresh.
+        assert_eq!(r.read_with(heph, TEST_WAIT), heph());
+    }
+
+    #[test]
+    fn two_opens_at_once_both_show_keryx_and_never_read_together() {
+        // The tray's Settings... opens the page and focuses it: two reads at once.
+        let r = Reader::default();
+        let live = Arc::new(Mutex::new((0, 0))); // reads out now, and the most ever
+        let read = |live: &Arc<Mutex<(i32, i32)>>| {
+            let live = Arc::clone(live);
+            move || {
+                {
+                    let mut n = live.lock().unwrap();
+                    n.0 += 1;
+                    n.1 = n.1.max(n.0);
+                }
+                std::thread::sleep(Duration::from_millis(80));
+                live.lock().unwrap().0 -= 1;
+                shown(&Keryx::Off, ORCH, "off")
+            }
+        };
+        std::thread::scope(|s| {
+            let opens = [0; 3].map(|_| s.spawn(|| r.read_with(read(&live), TEST_WAIT)));
+            for open in opens {
+                assert_eq!(open.join().unwrap().tick, Some("off"));
+            }
         });
-        assert_eq!(s.as_ref().map(|s| s.tick), Some(None), "{s:?}");
-        assert!(s.unwrap().says.contains("did not answer in time"));
-        // A second open while it is out starts no read and leaves what shows.
-        let again = r.read_with(|| panic!("a second read"), TEST_WAIT, |_| {});
-        assert_eq!(again, None);
-        // The late answer is the real state, and nothing newer came first.
-        let l = late.recv_timeout(TEST_WAIT).unwrap();
-        assert_eq!(l.shown, heph());
-        assert!(r.current(&l));
-        // And the reader is free again; a newer read makes the late one stale.
-        let next = r.read_with(heph, TEST_WAIT, |_| panic!("answered late"));
-        assert_eq!(next, Some(heph()));
-        assert!(
-            !r.current(&l),
-            "an older late answer would overwrite a newer read"
-        );
+        assert_eq!(*live.lock().unwrap(), (0, 1));
     }
 
     #[test]
     fn a_read_that_panics_does_not_leave_the_reader_busy() {
         let r = Reader::default();
-        let s = r.read_with(|| panic!("a read fails"), Duration::from_millis(50), |_| {});
-        assert_eq!(s.map(|s| s.tick), Some(None));
+        let s = r.read_with(|| panic!("a read fails"), Duration::from_millis(50));
+        assert_eq!(s.tick, None);
         let ok = || shown(&Keryx::Off, ORCH, "off");
-        let start = std::time::Instant::now();
-        loop {
-            if let Some(s) = r.read_with(ok, TEST_WAIT, |_| {}) {
-                assert_eq!(s, ok());
-                break;
-            }
-            assert!(start.elapsed() < TEST_WAIT, "the reader stayed busy");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-
-    #[test]
-    fn a_mode_clicked_while_a_read_is_out_outranks_its_late_answer() {
-        let r = Reader::default();
-        let (tx, late) = mpsc::channel();
-        let slow = || {
-            std::thread::sleep(Duration::from_millis(200));
-            shown(&Keryx::Off, ORCH, "heph")
-        };
-        r.read_with(slow, Duration::from_millis(10), move |l| {
-            let _ = tx.send(l);
-        });
-        // The click on a mode comes while the read is out.
-        r.supersede();
-        let l = late.recv_timeout(TEST_WAIT).unwrap();
-        assert!(!r.current(&l), "{l:?}");
+        assert_eq!(r.read_with(ok, TEST_WAIT), ok());
     }
 }

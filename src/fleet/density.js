@@ -1,5 +1,5 @@
 // The wall's card density: Comfortable (the full card), Compact (three short
-// rows, so eight cards fit half a 1920x1080 screen), or Auto, the default,
+// rows, so the most cards fit half a 1920x1080 screen), or Auto, the default,
 // which picks between them. Kept free of the DOM so it can be unit tested.
 
 /** The choices, as saved in prefs.json under `wall_density`. */

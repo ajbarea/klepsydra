@@ -5,11 +5,12 @@ import {
   STATUS, shortAge, longAge, statusParts, voiceName, identity, accessibleName,
   statuses, startedNeeding, orderChanged, shouldSlide, transitionName, announcements, updatedText, badgeSvg, stripItems, card,
   askText, askParts, plainText, tally, crewOf, crewText, crewRing, crewRings, crewMarks, RINGS, RING_MAX, alsoChip, ALSO_NAMED, pillWhen,
-  BAND, ORCHESTRATOR_FACES, accountsDiffer, arrivals, arrivalLine, ARRIVALS_KEPT,
+  BAND, accountsDiffer, arrivals, arrivalLine, ARRIVALS_KEPT,
   branchPage,
   githubPage,
-  plainDir,
+  plainDir, roleHolder,
 } from "./fleet/model.js";
+import { ORCHESTRATOR_FACES } from "./fleet/cast.js";
 import { contrast } from "./fleet/contrast.js";
 import { TONES, hash, initialOf, medallion, medallionSvg, toneOf } from "./fleet/medallion.js";
 
@@ -968,6 +969,22 @@ test("#149: a card's folder opens when the hook named it, and only a plain GitHu
   assert.equal(branchPage("https://github.com/a/b", "feat/x y"), "https://github.com/a/b/tree/feat/x%20y");
   assert.equal(branchPage(null, "main"), null);
   assert.equal(branchPage("https://github.com/a/b", null), null);
+});
+
+test("#951: the newest started live orchestrator holds the role, whatever the order or the state", () => {
+  const s = (id, started_at, over = {}) => ({ session_id: id, started_at, status: "working", orchestrator: true, ...over });
+  const id = (...list) => roleHolder(list)?.session_id ?? null;
+  const heph = s("heph", 100), athena = s("athena", 200);
+  assert.equal(id(heph, athena), "athena", "a handover: the new one");
+  assert.equal(id(athena, heph), "athena", "in either order");
+  for (const status of ["done", "new", "silent", "error", "needs_you"]) assert.equal(id(heph, { ...athena, status }), "athena", status);
+  assert.equal(id(heph, { ...athena, status: "ended" }), "heph", "an ended one holds nothing");
+  assert.equal(id(heph, s("worker", 900, { orchestrator: undefined })), "heph", "a newer worker is no holder");
+  assert.equal(id(s("a", 100), s("b", 100)), "b", "a tie: the larger id, as view.rs");
+  assert.equal(id(s("b", 100), s("a", 100)), "b");
+  assert.equal(id(s("none", undefined), heph), "heph", "one never stamped counts as oldest");
+  assert.equal(id(), null);
+  assert.equal(id({ ...heph, status: "ended" }), null);
 });
 
 test("the orchestrator's faces are Hephaestus and Athena, as the crate names them", () => {

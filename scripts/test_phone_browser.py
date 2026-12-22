@@ -52,8 +52,8 @@ REMOTE = "https://claude.ai/code/session_01PLACEHOLDERphone"
 # The one card keryx kept a clip for that the server can serve: a real session id.
 CLIP_ID = "3f1c0a52-7b1e-4c0e-9a55-2f6f0d1d7a10"
 DESKTOP = ", ".join([
-    ".jump", ".clear", ".menu", "#new-session", "#ledger-open", ".chip", ".density", ".undo", ".end-confirm", "[data-act]",
-    "#wrapup-open", "#wrapup-stop", "#end-ready", "#start-session", "#clear-ended", "#theme",
+    ".jump", ".clear", ".menu", "#new-session", "#ledger-open", ".chip", ".undo", ".end-confirm", "[data-act]",
+    "#wrapup-open", "#wrapup-stop", "#end-ready", "#start-session", "#clear-ended", "#settings-open", "#settings",
 ])
 THEMES = {t: json.loads((ROOT / f"src/fleet/themes/{t}.json").read_text()) for t in ("kourai", "professions", "dicebear")}
 # Each card's key, name, face and accent, and the empty wall's keeper.
@@ -778,6 +778,12 @@ def main() -> int:
                 page.goto(f"http://{addr}/wall.html")
                 at = [page.url, page.evaluate("document.documentElement.classList.contains('served')")]
                 run.check(at == [f"http://{addr}/", True], "/wall.html is the served wall at the root", at)
+
+                # The desktop's way into Settings, an address ending in #settings, leaves a phone on its cards.
+                page.goto(f"http://{addr}/#settings")
+                wait_until(page, "document.querySelectorAll('#wall > .card').length > 0", 15)
+                at = page.evaluate("[document.getElementById('settings').hidden, document.getElementById('main').hidden, document.querySelectorAll('.settings-row').length]")
+                run.check(at == [True, False, 0], "#settings on a phone shows the cards, no settings page", at)
 
                 # Today: its tab reaches it on the phone, its rivers read
                 # by name, its view controls show at 44 px and Answer, which opens

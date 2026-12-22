@@ -2,9 +2,9 @@
 
 Maximised on a 1920x1080 screen the wall's content is about 1920x1000, and
 snapped to half the screen about 945x1000 (the taskbar, title bar and frame
-take the rest). In Auto, sixteen demo cards fit the first and eight the
+take the rest). In Auto, sixteen demo cards fit the first and seven the
 second, compact, in four and two columns, with no vertical scrollbar. An MCP ask cut short loses its middle, never the tool's
-own name. Comfortable holds four full cards at half the screen
+own name. Comfortable holds the orchestrator's row and two full cards at half the screen
 and eight maximised, and Auto keeps it there. Auto never leaves a comfortable wall scrolling: not when a
 card grows, not at an exact fit, not where the comfortable bar is taller than
 the compact one. A note on a compact card never covers its exchange. The ledger line and
@@ -48,7 +48,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SETTLE_MS = 350  # past the wall's resize settle and a frame
 FIT = [  # (width, height, cards, columns)
     (1920, 1000, 16, 4),
-    (945, 1000, 8, 2),
+    (945, 1000, 7, 2),  # the orchestrator's row, then three of two (#951)
 ]
 
 STATE = """() => {
@@ -68,16 +68,28 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-def open_gear(page):
-    """The density and theme pickers sit in the bar's gear menu (#248): open it, as a user would."""
-    page.evaluate("document.querySelector('.gear').open = true")
+def choose(page, row, value):
+    """Choose `value` on the settings page's `row`, then go back to the wall, as a user would."""
+    page.evaluate(
+        """([row, value]) => {
+          const calls = window.__calls?.length;
+          document.getElementById('settings-open').click();
+          window.__calls?.splice(calls); // the reads the page makes as it opens are not what a test counts
+          document.querySelector(`#row-${row} [data-value="${value}"]`).click();
+          document.getElementById('settings-back').click();
+        }""",
+        [row, value],
+    )
 
 
-def pick(page, selector):
-    """Pick a density from the gear menu, then close the menu again."""
-    open_gear(page)
-    page.click(selector)
-    page.evaluate("document.querySelector('.gear').open = false")
+def pick(page, density):
+    """Set the card density."""
+    choose(page, "card_density", density)
+
+
+def wear(page, theme):
+    """Set the character theme."""
+    choose(page, "character_theme", theme)
 
 
 def watch(page):
@@ -158,7 +170,7 @@ def comfortable_height(wall, width, cards):
     """The height the comfortable wall needs at `width`, bar included, and the
     queue file's folded line under it when it shows, as Auto counts it."""
     page = wall.open(width, 2000, cards)
-    pick(page, ".density label:has([value=comfortable])")
+    pick(page, "comfortable")
     page.wait_for_timeout(SETTLE_MS)
     need = page.evaluate(
         "Math.ceil(Math.max(...['wall', 'queue-file'].map((id) => document.getElementById(id))"
@@ -267,12 +279,12 @@ def bar_of_comfortable(wall):
         wall.check(False, "a width where the comfortable bar is taller", None)
         return
     page = wall.open(width, 2000, cards, body)
-    pick(page, ".density label:has([value=comfortable])")
+    pick(page, "comfortable")
     page.wait_for_timeout(SETTLE_MS)
     need = page.evaluate(
         "Math.ceil(document.getElementById('wall').getBoundingClientRect().bottom)"
     )
-    pick(page, ".density label:has([value=auto])")
+    pick(page, "auto")
     bad = []
     for h in range(need - 40, need + 10, 2):  # up from compact
         got = wall.resize(page, width, h)
@@ -288,7 +300,7 @@ def bar_of_comfortable(wall):
 
 def note_clear_of_exchange(wall):
     """A button's note on a compact card covers none of its text."""
-    page = wall.open(945, 1000, 8)
+    page = wall.open(945, 1000, 7)
     overlaps = page.evaluate(
         """() => {
       const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
@@ -383,7 +395,7 @@ def receipt_text(wall):
     """Comfortable cards say the whole receipt; compact ones the top three;
     an all-zero session has no line."""
     page = wall.open(1920, 2000, 16)
-    pick(page, ".density label:has([value=comfortable])")
+    pick(page, "comfortable")
     page.wait_for_timeout(SETTLE_MS)
     got = page.evaluate(
         """() => {
@@ -435,7 +447,7 @@ def partial_mark(wall):
     inside its ledger line in both densities; the rest wear none."""
     page = wall.open(1920, 2000, 16)
     for density in ("compact", "comfortable"):
-        pick(page, f".density label:has([value={density}])")
+        pick(page, density)
         page.wait_for_timeout(SETTLE_MS)
         got = page.evaluate(PARTIAL_STATE)
         one = len(got) == 1
@@ -817,7 +829,7 @@ OPENER = ".card .look:visible"
 def comfortable(wall, width, cards):
     page = wall.open(width, 2400, cards)
     page.set_default_timeout(5000)
-    pick(page, ".density label:has([value=comfortable])")
+    pick(page, "comfortable")
     page.wait_for_timeout(SETTLE_MS)
     return page
 
@@ -1053,7 +1065,7 @@ def hero_takes_the_room(wall):
     scroll. The nameplate starts past his art."""
     for height, cards, body, hero, tall in ((1080, 4, None, "tall", 362), (1000, 8, busy(8), "short", 228)):
         page = wall.open(1920, height, cards, body)
-        pick(page, ".density label:has([value=auto])")
+        pick(page, "auto")
         page.wait_for_timeout(SETTLE_MS)
         got = page.evaluate("""() => { const w = document.getElementById('wall'); const c = document.querySelector('.card.has-loop');
           const v = c.querySelector('video.loop').getBoundingClientRect(); const n = c.querySelector('header .name').getBoundingClientRect();
@@ -1100,7 +1112,7 @@ UNDER_FIGURES = """() => [...document.querySelectorAll('#wall > .card')].map((c)
   const steps = rowEls.slice(1).map((e, i) => Math.round(e.getBoundingClientRect().top - text[i].bottom) + (e.matches('.also, .crew-line') ? 4 : 0));
   const art = [...c.querySelectorAll('video.loop, .figure')].find((e) => getComputedStyle(e).display !== 'none')?.getBoundingClientRect()
     ?? { left: r.left, right: r.left, top: r.top, bottom: r.top, width: 0 };
-  const stand = c.matches('.has-stand:not(.tone-done, .dim)');
+  const stand = c.matches('.has-stand:not(.slim)');
   const got = { name: c.querySelector('header .name').textContent.trim(), stand,
     gap: Math.round(foot.top - Math.max(...text.map((t) => t.bottom))), rows: parseFloat(cs.rowGap),
     byFigure: r.height <= parseFloat(cs.minHeight) + 1, under: Math.round(r.bottom - art.bottom),
@@ -1138,9 +1150,9 @@ def figure_stands_on_its_card(wall):
                 s["reply"] = {"text": "A reply long enough to run well past the figure. " * 12, "at": demo["at"] - 60}
             body = json.dumps(demo)
         page = wall.open(width, height, cards, body)
-        pick(page, ".density label:has([value=comfortable])")
+        pick(page, "comfortable")
         if full:
-            page.evaluate("() => { for (const c of document.querySelectorAll('#wall > .card.has-stand:not(.tone-done, .dim)')) c.querySelector('.unfold').click(); }")
+            page.evaluate("() => { for (const c of document.querySelectorAll('#wall > .card.has-stand:not(.slim)')) c.querySelector('.unfold').click(); }")
         page.wait_for_timeout(SETTLE_MS)
         for got in page.evaluate(UNDER_FIGURES):
             rows = got["band"] == 0 and all(abs(x - got["rows"]) <= 1 for x in got["steps"]) and got["playOver"] <= 0
@@ -1196,7 +1208,7 @@ def chip_costs_no_row(wall):
     for width, base in ((944, "demo-2-af_bella"), (960, "demo-2-af_bella"), (1920, "demo-2-af_bella"), (944, "demo-6-af_nova")):
         for partial in (False, True):
             page = wall.open(width, 1000, 2, twins(width, partial=partial, base=base))
-            pick(page, ".density label:has([value=comfortable])")
+            pick(page, "comfortable")
             page.wait_for_timeout(SETTLE_MS)
             got = page.evaluate(CHIP_ROW)
             a, b = (next(g for g in got if g["key"] == k) for k in ("demo-2-af_bella", "demo-3-af_bella"))
@@ -1208,7 +1220,7 @@ def chip_costs_no_row(wall):
             page.close()
     # A count past three digits may cut the chip's word, never cover Open terminal or leave the footer.
     page = wall.open(944, 1000, 2, twins(944, chip=12345, partial=True))
-    pick(page, ".density label:has([value=comfortable])")
+    pick(page, "comfortable")
     page.wait_for_timeout(SETTLE_MS)
     a = next(g for g in page.evaluate(CHIP_ROW) if g["key"] == "demo-2-af_bella")
     wall.check(a["chip"] and not a["overlap"] and a["inFoot"] and a["jumpTall"] <= 30, "a five-digit chip at 944 stays clear of Open terminal", a)
@@ -1216,7 +1228,7 @@ def chip_costs_no_row(wall):
     # An action's answer (a note, for a few seconds) takes the footer's left from the marks while it
     # speaks, with the room it has on main beside Open terminal; the marks come back after.
     page = wall.open(944, 1000, 2, twins(944, partial=True))
-    pick(page, ".density label:has([value=comfortable])")
+    pick(page, "comfortable")
     page.wait_for_timeout(SETTLE_MS)
     note = "document.querySelector('#wall > .card[data-key=\"demo-2-af_bella\"] .note').textContent = "
     page.evaluate(note + "'Interrupt sent: the session stops after its current tool call.'")
@@ -1233,7 +1245,7 @@ def chip_costs_no_row(wall):
     # of the button.
     for width in (944, 1920):
         page = wall.open(width, 1000, 2, twins(width, partial=True, why=True))
-        pick(page, ".density label:has([value=comfortable])")
+        pick(page, "comfortable")
         page.wait_for_timeout(SETTLE_MS)
         a, b = (next(g for g in page.evaluate(CHIP_ROW) if g["key"] == k) for k in ("demo-2-af_bella", "demo-3-af_bella"))
         ok = a["chip"] and a["partial"] and not a["cut"] and not a["overlap"] and a["inFoot"] and a["jumpTall"] <= 30 and a["why"] is None
@@ -1260,7 +1272,7 @@ ROW_GAPS = """() => {
     // A card's row is its grid track (its top less its margin): a row whose cards were lifted
     // unlike each other still reads as one row, and fails "level".
     const track = c.offsetTop - parseFloat(getComputedStyle(c).marginTop);
-    return { name: c.querySelector('.name').textContent, slim: c.matches(':is(.tone-done, .dim)'), track, top: r.top, bottom: r.bottom, left: r.left, right: r.right, artTop: art ? art.top : r.top };
+    return { name: c.querySelector('.name').textContent, slim: c.matches('.slim'), track, top: r.top, bottom: r.bottom, left: r.left, right: r.right, artTop: art ? art.top : r.top };
   });
   const rows = [];
   for (const c of cards) (rows.find((row) => Math.abs(row[0].track - c.track) <= 1) ?? rows[rows.push([]) - 1]).push(c);
@@ -1271,7 +1283,7 @@ ROW_GAPS = """() => {
     const r = h.getBoundingClientRect(), text = h.querySelector('.lane-name').getBoundingClientRect(), first = h.nextElementSibling;
     const art = [...first.querySelectorAll('video.loop, .figure')].find((e) => e.checkVisibility())?.getBoundingClientRect();
     const ft = first.getBoundingClientRect().top;
-    return { top: text.top, bottom: text.bottom, box: r.height, lane: h.dataset.lane, firstTop: ft, firstRise: art ? Math.max(0, ft - art.top) : 0, stand: first.matches('.has-stand:not(.tone-done, .dim)') };
+    return { top: text.top, bottom: text.bottom, box: r.height, lane: h.dataset.lane, firstTop: ft, firstRise: art ? Math.max(0, ft - art.top) : 0, stand: first.matches('.has-stand:not(.slim)') };
   });
   const rise = (row) => Math.round(Math.max(...row.map((c) => c.top - c.artTop)));
   // The least clear any of a row's figures keeps from a card above it.
@@ -1317,7 +1329,7 @@ def row_gap_by_its_figures(wall):
     cards sits as close to the lane above as any lane."""
     for width in (960, 1920):
         page = wall.open(width, 1000, 9, slim_row(width))
-        pick(page, ".density label:has([value=comfortable])")
+        pick(page, "comfortable")
         page.wait_for_timeout(SETTLE_MS)
         got = page.evaluate(ROW_GAPS)
         slim = [r for r in got["rows"] if r["slim"]]
@@ -1332,7 +1344,7 @@ def row_gap_by_its_figures(wall):
         # its box no taller than its text. Working, done; then working, done, needs you, error.
         for fixture in (slim_row(width), lanes_fixture()):
             page = wall.open(width, 1400, len(json.loads(fixture)["sessions"]), fixture, query="&layout=D")
-            pick(page, ".density label:has([value=comfortable])")
+            pick(page, "comfortable")
             page.wait_for_timeout(SETTLE_MS)
             got = page.evaluate(ROW_GAPS)
             s6, lanes = got["space6"], got["lanes"]
@@ -1360,7 +1372,7 @@ def rows_follow_a_change_of_kind(wall):
     # No 15 s tick to re-space the rows behind the test, and no slide: a snapshot renders at once.
     no_tick = "{ const every = setInterval; window.setInterval = (f, ms, ...a) => (ms === 15000 ? 0 : every(f, ms, ...a)); }"
     page = open_app(wall, 960, 1000, keep=lambda s: s["session_id"] in ids, motion="reduce", init=no_tick)
-    pick(page, ".density label:has([value=comfortable])")
+    pick(page, "comfortable")
 
     def fed(working):
         snap = json.loads(json.dumps(page.snapshot))
@@ -1395,7 +1407,7 @@ def hero_comes_back_from_compact(wall):
     step: the hero never paints short and then reflows tall. Choosing
     Comfortable from Compact is one step too."""
     page = wall.open(1920, 400, 8)
-    pick(page, ".density label:has([value=auto])")
+    pick(page, "auto")
     page.wait_for_timeout(SETTLE_MS)
     before = page.evaluate("document.getElementById('wall').dataset.density")
     page.evaluate(HERO_CHANGES)
@@ -1406,10 +1418,10 @@ def hero_comes_back_from_compact(wall):
                "compact at 1920x400, comfortable and tall again at 1920x1200 in one step", [before, after])
     page.close()
     page = wall.open(1920, 1080, 4)
-    pick(page, ".density label:has([value=compact])")
+    pick(page, "compact")
     page.wait_for_timeout(SETTLE_MS)
     page.evaluate(HERO_CHANGES)
-    pick(page, ".density label:has([value=comfortable])")
+    pick(page, "comfortable")
     page.wait_for_timeout(SETTLE_MS + 300)
     after = page.evaluate("window.__heroes")
     wall.check(after == ["comfortable/tall"], "Compact to Comfortable with 4 cards at 1920x1080: tall in one step", after)
@@ -1425,7 +1437,7 @@ def hero_survives_rooms(wall):
     for view in ("needs", "day"):
         for height in (1000, 1020, 1040, 1060, 1100):
             page = wall.open(1920, height, 4, query="&layout=B")
-            pick(page, ".density label:has([value=auto])")
+            pick(page, "auto")
             page.wait_for_timeout(SETTLE_MS)
             start = page.evaluate("(() => { const w = document.getElementById('wall'); return `${w.dataset.density}/${w.dataset.hero}`; })()")
             page.evaluate(HERO_CHANGES)
@@ -1450,14 +1462,14 @@ def short_height(wall):
     hero short (wider, he stands tall). The band is a few px tall: found in 10 px steps up to where
     compact ends, then 1 px steps up from a fresh page 10 px below it."""
     page = wall.open(1920, 700, 4, query="&layout=B")
-    pick(page, ".density label:has([value=auto])")
+    pick(page, "auto")
     try:
         ends = next((h for h in range(700, 1100, 10) if wall.resize(page, 1920, h) and page.evaluate(WALL_STATE) != "compact/short"), None)
     finally:
         page.close()
     if ends is not None:
         page = wall.open(1920, ends - 10, 4, query="&layout=B")
-        pick(page, ".density label:has([value=auto])")
+        pick(page, "auto")
         try:
             for height in range(ends - 10, ends + 40):
                 if wall.resize(page, 1920, height) and page.evaluate(WALL_STATE) == "comfortable/short":
@@ -1476,12 +1488,12 @@ def resized_away(wall):
     short = short_height(wall)
     for view, frm, to in (("needs", short, 1100), ("needs", 1100, short), ("needs", 1100, 600), ("needs", 600, 1100), ("day", short, 1100)):
         fresh = wall.open(1920, to, 4, query="&layout=B")
-        pick(fresh, ".density label:has([value=auto])")
+        pick(fresh, "auto")
         fresh.wait_for_timeout(SETTLE_MS)
         want = fresh.evaluate(WALL_STATE)
         fresh.close()
         page = wall.open(1920, frm, 4, query="&layout=B")
-        pick(page, ".density label:has([value=auto])")
+        pick(page, "auto")
         page.wait_for_timeout(SETTLE_MS)
         start = page.evaluate(WALL_STATE)
         page.evaluate(f"document.querySelector('#phone-tabs [data-view={view}]').click()")
@@ -1500,11 +1512,11 @@ def density_picked_in_room(wall):
     """#388: Compact picked from the gear while Needs you hides the wall turns
     the bar compact there and then, and the wall is compact back on Agents."""
     page = wall.open(1920, 1080, 4, query="&layout=B")
-    pick(page, ".density label:has([value=auto])")
+    pick(page, "auto")
     page.wait_for_timeout(SETTLE_MS)
     page.evaluate("document.querySelector('#phone-tabs [data-view=needs]').click()")
     page.wait_for_timeout(100)
-    pick(page, ".density label:has([value=compact])")
+    pick(page, "compact")
     page.wait_for_timeout(SETTLE_MS)
     there = page.evaluate("document.querySelector('.bar').dataset.density")
     page.evaluate("document.querySelector('#phone-tabs [data-view=agents]').click()")
@@ -1524,7 +1536,7 @@ def hero_loop_by_size(wall):
                                              (1.25, 1080, 4, None, "-idle.webm"), (1.25, 1000, 8, busy(8), "-idle-1x.webm"),
                                              (1.5, 1080, 4, None, "-idle.webm"), (1.5, 1000, 8, busy(8), "-idle-1x.webm")):
         page = wall.open(1920, height, cards, body, scale=scale)
-        pick(page, ".density label:has([value=auto])")
+        pick(page, "auto")
         page.wait_for_timeout(SETTLE_MS)
         try:  # the observer starts it in its own time; the check says if it never does
             page.wait_for_function("!document.querySelector('.card.has-loop video.loop').paused", timeout=3000)
@@ -1541,7 +1553,7 @@ def hero_arrives_scaled(wall):
     """#388: Heph arriving at 1.5x is measured by his layout box, not mid
     arrival (its scale runs 0.55 to 1.16): the tall hero plays the 2x copy."""
     page = open_app(wall, 1920, 1080, keep=lambda s: s["status"] == "working" and s["face"] != "am_michael", scale=1.5)
-    pick(page, ".density label:has([value=auto])")
+    pick(page, "auto")
     page.wait_for_timeout(SETTLE_MS)
     heph = next(s for s in page.snapshot_all if s["face"] == "am_michael")
     others = page.snapshot["sessions"][:3]
@@ -1580,7 +1592,7 @@ def second_hero_wakes(wall):
     first4 = {s["session_id"] for s in json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())["sessions"][:4]}
     page = open_app(wall, 1920, 1080, keep=lambda s: s["session_id"] in first4)
     painted(page, "document.querySelectorAll('#wall > .card').length === 4")
-    pick(page, ".density label:has([value=auto])")
+    pick(page, "auto")
     page.wait_for_timeout(SETTLE_MS)
     snap = json.loads(json.dumps(page.snapshot))
     face = next(s["face"] for s in snap["sessions"] if s["session_id"] == page.evaluate("document.querySelector('.card.has-loop').dataset.key"))
@@ -1655,7 +1667,7 @@ def idle_loop_beside(wall):
     demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
     sessions = demo["sessions"]
     heph = next(s for s in sessions if s["face"] == "am_michael")
-    heph.update(status="working", reason=None)
+    heph.update(status="working", reason=None, orchestrator=False)  # a worker's card, sorted among them
     for key in ("ask", "tool"):
         heph.pop(key, None)
     sessions.remove(heph)
@@ -1666,7 +1678,7 @@ def idle_loop_beside(wall):
         page.add_init_script(f"try {{ localStorage.setItem('klepsydra.needs.layout', '{layout}'); }} catch {{}}")
         page.route("**/fleet-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(demo)))
         page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=8")
-        pick(page, ".density label:has([value=comfortable])")
+        pick(page, "comfortable")
         page.wait_for_function("document.querySelector('video.loop')?.readyState >= 2 && !document.querySelector('.card.arriving')")
         got = page.evaluate("""async () => {
           const v = document.querySelector('video.loop'); const card = v.closest('.card'); v.pause();
@@ -1700,19 +1712,28 @@ HOLES = """() => { const w = document.getElementById('wall'); const cols = getCo
   const lanes = [[]]; for (const el of w.children) { if (el.classList.contains('card')) lanes.at(-1).push(el); else if (lanes.at(-1).length) lanes.push([]); }
   let holes = 0;
   for (const lane of lanes) { const rows = new Map();
-    for (const e of lane) { const t = Math.round(e.getBoundingClientRect().top); rows.set(t, (rows.get(t) ?? 0) + (getComputedStyle(e).gridColumnStart === 'span 2' ? 2 : 1)); }
+    for (const e of lane) { const t = Math.round(e.getBoundingClientRect().top); rows.set(t, (rows.get(t) ?? 0) + (getComputedStyle(e).gridColumnEnd === '-1' ? cols : getComputedStyle(e).gridColumnStart === 'span 2' ? 2 : 1)); }
     holes += [...rows.entries()].sort((x, y) => x[0] - y[0]).slice(0, -1).reduce((n, [, k]) => n + cols - k, 0); }
   const heroes = [...w.querySelectorAll(':scope > .card.has-loop')];
   return { hero: w.dataset.hero, cols, holes, heroes: heroes.length, index: heroes.map((c) => { let i = 0; for (let e = c.previousElementSibling; e && e.classList.contains('card'); e = e.previousElementSibling) i++; return i; }), spans: heroes.map((c) => getComputedStyle(c).gridColumnStart) }; }"""
 
 
+def no_orchestrator(page):
+    """Serves the demo with nobody holding the orchestrator's role, so Hephaestus's card, loop and
+    all, is a worker's, sorted into its lane (the orchestrator's sits above them, #951)."""
+    demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    for s in demo["sessions"]:
+        s["orchestrator"] = False
+    page.route("**/fleet-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(demo)))
+
+
 def hero_fixture(at, heroes=1):
-    """The demo with Heph working at `at` in the working lane, and with heroes=2 a second
-    working Heph (an orchestrator on another account) right after him."""
+    """The demo with Heph working at `at` among the working, and with heroes=2 a second
+    working Heph (an orchestrator on another account, started earlier) right after him."""
     demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
     sessions = [dict(s) for s in demo["sessions"]]
     heph = next(s for s in sessions if s["face"] == "am_michael")
-    heph.update(status="working", reason=None)
+    heph.update(status="working", reason=None, started_at=demo["at"] - 7200)
     for key in ("ask", "tool"):
         heph.pop(key, None)
     sessions.remove(heph)
@@ -1720,41 +1741,156 @@ def hero_fixture(at, heroes=1):
     where = working[at] if at < len(working) else len(sessions)
     sessions.insert(where, heph)
     if heroes == 2:
-        sessions.insert(where + 1, {**heph, "session_id": heph["session_id"] + "-2"})
+        sessions.insert(where + 1, {**heph, "session_id": heph["session_id"] + "-2", "started_at": 1})
     return json.dumps({**demo, "sessions": sessions})
 
 
 def hero_leaves_no_hole(wall):
-    """#388: the tall hero spans two columns, so he stands tall only where that
-    leaves no cell empty. Fourth in a lane of four columns he would wrap to the
-    next row and leave the fourth cell bare: he stays short, beside the third
-    card. Second in it, he stands tall across the second and third columns. And
-    over two, three and four columns, Heph first to fourth in his lane, alone or
-    with a second Heph after him, no lane is ever left with an empty cell."""
-    for at, want in ((3, "short"), (1, "tall")):
-        page = wall.open(1920, 2400, 8, hero_fixture(at), query="&layout=D")
-        pick(page, ".density label:has([value=auto])")
-        page.wait_for_timeout(SETTLE_MS)
-        got = page.evaluate(HOLES)
-        wall.check(got["hero"] == want and got["cols"] == 4 and got["holes"] == 0 and got["index"] == [at],
-                   f"Heph {'fourth' if at == 3 else 'second'} in a lane of four columns stands {want}, no cell left empty", got)
-        page.close()
-    # Layout D puts Working first, layout B (the default) after Blocked and Errors: a check that
-    # looked at the first lane only would pass D and fail B.
+    """#388, #951: the tall hero, the orchestrator's card, comes first and spans two columns (the
+    row, in the split view or above status lanes), so workers fill the rest and no lane is ever
+    left with an empty cell: in every layout, over two, three and four columns, wherever the app's
+    order puts him, alone or with a second Heph (not the role's holder) after him."""
     bad, tall = [], 0
-    for layout in ("D", "B"):
+    for layout in ("E", "D", "B"):
         for width, cols in ((1000, 2), (1400, 3), (1920, 4)):
-            for heroes in (1, 2):
-                for at in range(4):
-                    page = wall.open(width, 2400, 9, hero_fixture(at, heroes), query=f"&layout={layout}")
-                    pick(page, ".density label:has([value=auto])")
-                    page.wait_for_timeout(SETTLE_MS)
-                    got = page.evaluate(HOLES)
-                    tall += got["hero"] == "tall"
-                    if got["holes"] or got["cols"] != cols or got["heroes"] != heroes:
-                        bad.append((layout, width, heroes, at, got))
-                    page.close()
-    wall.check(not bad and tall > 0, f"no empty cell in layouts D and B over 2 to 4 columns, Heph at each place, one or two of him ({tall} of 48 tall)", bad)
+            for at, heroes in ((0, 1), (3, 1), (1, 2)):
+                page = wall.open(width, 2400, 9, hero_fixture(at, heroes), query=f"&layout={layout}")
+                pick(page, "auto")
+                page.wait_for_timeout(SETTLE_MS)
+                got = page.evaluate(HOLES)
+                tall += got["hero"] == "tall"
+                span = "span 2" if layout == "E" and cols > 2 else "1"
+                if got["holes"] or got["cols"] != cols or got["heroes"] != heroes or got["index"][0] != 0 or got["spans"] != [span, "auto"][:heroes]:
+                    bad.append((layout, width, heroes, at, got))
+                page.close()
+    wall.check(not bad and tall == 27, f"the hero first and no empty cell in layouts E, D and B over 2 to 4 columns, wherever the sort puts him ({tall} of 27 tall)", bad)
+
+
+RANK = {"needs_you": 0, "error": 1, "working": 2, "done": 3, "new": 4, "silent": 5}  # view.rs snapshot(): the reader's order
+
+
+def role_fixture(face="am_michael", status="working", age=60, workers=5, body=None):
+    """The orchestrator (`face`, in `status` for `age` seconds) among `workers`, in the order the app
+    sorts them, on two accounts. `body` takes busy()'s sessions as the workers."""
+    demo = json.loads(body) if body else json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    at = demo["at"]
+    lead = next(dict(s) for s in json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())["sessions"] if s["face"] == "am_michael")
+    lead.update(face=face, status=status, reason="approve Bash" if status == "needs_you" else None, status_at=at - age, started_at=at - 7200,
+                orchestrator=True, name="Orchestrator: hand the night queue over", background={"agents": 3, "shells": 3},
+                where={**lead["where"], "repo": "klepsydra", "worktree": None, "branch": "fix/sync-alert-932"}, account={"id": "a", "label": "Personal"},
+                reply={"text": "klepsydra's main branch CI went red, but it looks like a test that flakes under load. I reran it and it passed, so the queue moves on to the next review.", "at": at - 90})
+    rest = [dict(s) for s in demo["sessions"] if s["face"] not in ("am_michael", None) and s["status"] != "ended"][:workers]
+    for i, s in enumerate(rest):
+        s.update(account={"id": "b", "label": "RIT"}, status_at=at - 300 * (i + 1))
+    sessions = sorted([*rest, lead], key=lambda s: (RANK[s["status"]], -s["status_at"]))
+    return json.dumps({**demo, "sessions": sessions, "speaking": None})
+
+
+ROLE = """() => { const w = document.getElementById('wall'), cards = [...w.querySelectorAll(':scope > .card')], c = w.querySelector(':scope > .card.orchestrator');
+  const style = getComputedStyle(w), r = c.getBoundingClientRect(), workers = cards.filter((o) => o !== c).map((o) => o.getBoundingClientRect());
+  // Cut: text wider than its own box (the summary: taller), or past the card's edge.
+  const cut = [['epithet', '.epithet > span'], ['name', '.name'], ['task', '.task'], ['repo', '.repo'], ['branch', '.branch span'], ['account', '.acct span:last-child'], ['summary', '.said .reply']].filter(([, sel]) => {
+    const e = c.querySelector(sel), b = e.getBoundingClientRect();
+    return !e.checkVisibility() || !b.width || e.scrollWidth > e.clientWidth || (sel === '.said .reply' && e.scrollHeight > e.clientHeight + 1) || b.right > r.right;
+  }).map(([what]) => what);
+  const art = [c.querySelector('video.loop'), c.querySelector('.figure'), c.querySelector('.face')].find((e) => e?.checkVisibility()).getBoundingClientRect();
+  return { density: w.dataset.density, hero: w.dataset.hero, cols: style.gridTemplateColumns.split(' ').length, first: cards.indexOf(c), roles: w.querySelectorAll('.orchestrator').length,
+    corner: workers.every((o) => r.top < o.top + 1 && (r.left < o.left || r.bottom <= o.top)), row: Math.round(r.width) === Math.round(w.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)),
+    size: [Math.round(r.width), Math.round(r.height)], workers: [Math.round(Math.max(...workers.map((o) => o.width))), Math.round(Math.max(...workers.map((o) => o.height)))],
+    beside: workers.filter((o) => o.top < r.bottom - 1).length, under: Math.round(r.bottom - art.bottom), art: Math.round(art.width), cut }; }"""
+
+
+def orchestrator_pinned(wall):
+    """#951 (AJ, 12-22): the orchestrator's card is first, whichever of the two wears it, idle, the
+    oldest or the newest at work. In the split view (960) it takes the full row, at least as wide
+    and as tall as any worker, its epithet, repo, branch, account and summary whole, comfortable
+    or compact. At 1920 it is first with workers beside it, and no cell is left empty."""
+    states = [("done", 5000), ("working", 9000), ("working", 5), ("new", 5)]
+    runs = [(w, face, s, d, None) for w in (960, 1920) for face in ("am_michael", "bf_emma") for s in states[: 4 if face == "am_michael" else 2] for d in ("comfortable", "compact")]
+    # Workers at their tallest: all asking a long MCP tool, all in a long error.
+    runs += [(960, "bf_emma", ("done", 5000), d, busy(8, shape)) for shape in ("asking", "error") for d in ("comfortable", "compact")]
+    for width, face, (status, age), density, body in runs:
+        page = wall.open(width, 1000, 6, role_fixture(face, status, age, body=body))
+        pick(page, density)
+        page.wait_for_timeout(SETTLE_MS)
+        got = page.evaluate(ROLE)
+        ok = got["first"] == 0 and got["roles"] == 1 and got["corner"] and got["density"] == density
+        if width == 960:
+            ok = ok and got["cols"] == 2 and got["row"] and got["beside"] == 0 and not got["cut"]
+            ok = ok and got["size"][0] >= got["workers"][0] and got["size"][1] >= got["workers"][1]
+            ok = ok and (density == "compact" or (got["art"] == 350 and got["under"] <= (4 if body is None else 16)))  # one size of art, whatever the workers do
+        else:
+            ok = ok and got["beside"] == (3 if got["hero"] == "short" or density == "compact" else 2) and page.evaluate(HOLES)["holes"] == 0
+        wall.check(ok, f"{face} {status} {age} s at {width} {density}{', workers at their tallest' if body else ''}: first{', the full row, nothing cut' if width == 960 else ''}", got)
+        page.close()
+    # Each density's own column counts: a full row at its first and last two-column width.
+    for density, two, three in (("comfortable", 856, 1292), ("compact", 852, 1284)):
+        page = wall.open(960, 1000, 6, role_fixture())
+        pick(page, density)
+        for inner, cols, row in ((two, 2, True), (three - 1, 2, True), (three, 3, False)):
+            pad = page.evaluate("(() => { const w = document.getElementById('wall'), s = getComputedStyle(w); return innerWidth - w.clientWidth + parseFloat(s.paddingLeft) + parseFloat(s.paddingRight); })()")
+            page.set_viewport_size({"width": round(inner + pad), "height": 1000})
+            page.wait_for_timeout(SETTLE_MS)
+            got = page.evaluate(ROLE)
+            wall.check(got["cols"] == cols and got["row"] == row and got["first"] == 0, f"{density}, a wall {inner} px wide: {cols} columns, {'the full row' if row else 'workers beside'}", got)
+        page.close()
+    for layout in ("B", "D"):  # status lanes: above every lane, counted in none
+        page = wall.open(1920, 1400, 6, role_fixture("bf_emma", "done", 5000), query=f"&layout={layout}")
+        got = page.evaluate("() => { const w = document.getElementById('wall'); return { first: w.firstElementChild.className, counted: [...w.querySelectorAll('.lane-count')].reduce((n, e) => n + Number(e.textContent), 0) }; }")
+        wall.check("orchestrator" in got["first"] and got["counted"] == 5 and page.evaluate(ROLE)["row"] and page.evaluate(ROLE)["size"][1] >= page.evaluate(ROLE)["workers"][1], f"lanes {layout}: the orchestrator's row above every lane, no shorter than a worker's card", got)
+        page.close()
+    for theme in ("professions", "dicebear"):  # portraits with no standing figure
+        for density in ("comfortable", "compact"):
+            page = wall.open(960, 1000, 6, role_fixture("bf_emma", "done", 5000), query=f"&theme={theme}")
+            pick(page, density)
+            page.wait_for_timeout(SETTLE_MS)
+            got = page.evaluate(ROLE)
+            wall.check(got["first"] == 0 and got["row"] and not got["cut"] and got["size"][1] >= got["workers"][1], f"{theme} {density} at 960: first, the full row, nothing cut", got)
+            page.close()
+
+
+HANDOVER = """() => ({ order: [...document.querySelectorAll('#wall > .card')].map((c) => c.querySelector('.name').textContent),
+  role: [...document.querySelectorAll('#wall > .card.orchestrator')].map((c) => [c.querySelector('.name').textContent, c.style.viewTransitionName]),
+  arriving: document.querySelectorAll('#wall > .card.arriving').length, slides: window.__slides,
+  kept: document.querySelector('#queue-file .list-kept').textContent })"""
+
+
+def orchestrator_handover(wall):
+    """#951: the role passes while both run (Hephaestus, then Athena, started later): she takes the
+    pinned place in one crossfade, with no arrival banner, and none of it under reduced motion; he
+    becomes a worker's card; and the queue file's footer, recorded as kept by "Heph
+    (orchestrator)", names her, also once neither runs."""
+    spy = """window.__slides = []; { const start = Document.prototype.startViewTransition;
+      if (start) Document.prototype.startViewTransition = function (f) { const t = start.call(this, f);
+        t.ready.then(() => window.__slides.push(document.getAnimations().filter((a) => /view-transition-(old|new)\\(card-orchestrator\\)/.test(a.effect.pseudoElement ?? '')).map((a) => [a.effect.pseudoElement, a.effect.getTiming().duration]))).catch(() => {});
+        return t; }; }"""
+    for motion in ("no-preference", "reduce"):
+        page = open_app(wall, 960, 1000, keep=lambda s: s["face"] in ("am_michael", "af_bella", "af_sarah"), motion=motion, init=spy)
+        page.wait_for_function("window.__queue !== undefined")
+        page.evaluate("window.__queue.onmessage({path: 'C:/q.md', text: '# Q', problem: null, kept_by: 'Heph (orchestrator)', kept_voice: null})")
+        both = json.loads(json.dumps(page.snapshot))
+        heph = next(s for s in both["sessions"] if s["face"] == "am_michael")
+        heph.update(orchestrator=True, status="working", reason=None, started_at=heph["status_at"] - 7200)
+        send(page, both)
+        before = page.evaluate(HANDOVER)
+        athena = {**heph, "session_id": "demo-99-bf_emma", "face": "bf_emma", "name": "Athena orchestrator handoff", "started_at": heph["started_at"] + 7000, "status": "new"}
+        both["sessions"].append(athena)  # last in the app's order
+        page.evaluate("window.__slides.length = 0")
+        send(page, both)
+        page.wait_for_timeout(SETTLE_MS)
+        after = page.evaluate(HANDOVER)
+        still = motion == "reduce"
+        fades = {pseudo.split("(")[0]: ms for pseudo, ms in (after["slides"][0] if after["slides"] else [])}
+        ok = before["role"] == [["Hephaestus", "card-orchestrator"]] and before["kept"] == "Kept by Hephaestus (orchestrator)"
+        ok = ok and after["order"][0] == "Athena" and "Hephaestus" in after["order"][1:] and after["role"] == [["Athena", "card-orchestrator"]] and after["arriving"] == 0
+        ok = ok and after["kept"] == "Kept by Athena (orchestrator)"
+        ok = ok and (after["slides"] == [] if still else set(fades) == {"::view-transition-old", "::view-transition-new"} and max(fades.values()) <= 400)
+        wall.check(ok, f"the role passes ({motion}): Athena in the pinned place, {'no motion' if still else 'one short crossfade'}, the footer names her", [before, after])
+        both["sessions"] = [s for s in both["sessions"] if not s.get("orchestrator")]
+        send(page, both)
+        gone = page.evaluate(HANDOVER)
+        wall.check(gone["role"] == [] and gone["kept"] == "Kept by Athena (orchestrator)", f"between two orchestrators ({motion}) the footer keeps the last one's name", gone)
+        page.close()
 
 
 def idle_loop(wall):
@@ -1810,15 +1946,14 @@ def idle_loop(wall):
     page.evaluate("document.querySelector('.card.has-loop').scrollIntoView({ block: 'end' })")
     page.wait_for_function("!document.querySelector('video.loop').paused")
     # Another theme takes the loop away.
-    open_gear(page)
-    page.select_option("#theme", "professions")
+    wear(page, "professions")
     page.wait_for_timeout(SETTLE_MS)
     gone = page.evaluate("[document.querySelectorAll('.card video').length, document.querySelectorAll('.card.has-loop').length]")
     wall.check(gone == [0, 0], "another theme has no loop", gone)
     page.close()
-    # A slim card (done or dim) keeps its still figure, the loop at rest.
+    # A slim card (a done or dim worker's) keeps its still figure, the loop at rest.
     page = comfortable(wall, 1920, 8)
-    page.evaluate("document.querySelector('.card.has-loop').classList.add('tone-done')")
+    page.evaluate("(() => { const c = document.querySelector('.card.has-loop').classList; c.remove('orchestrator'); c.add('slim', 'tone-done'); })()")
     page.wait_for_timeout(SETTLE_MS)
     slim = page.evaluate(LOOPS)[0]
     wall.check(not slim["shown"] and slim["paused"] and slim["figure"] and slim["nameWhole"], "a slim card keeps its still figure; the loop rests", slim)
@@ -1847,8 +1982,9 @@ def idle_loop(wall):
     # With status lanes (the app's default layout), the lane's head above his card too.
     page = wall.browser.new_page(viewport={"width": 1920, "height": 2400})
     page.add_init_script("try { localStorage.setItem('klepsydra.needs.layout', 'D'); } catch {}")
+    no_orchestrator(page)
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=8")
-    pick(page, ".density label:has([value=comfortable])")
+    pick(page, "comfortable")
     page.wait_for_function("document.querySelector('video.loop')?.readyState >= 2")
     text_reads(wall, page, lane=True)
     page.close()
@@ -1882,8 +2018,9 @@ def idle_loop(wall):
     for width in (440, 600):
         page = wall.browser.new_page(viewport={"width": width, "height": 2400})  # his card wholly on screen
         page.add_init_script("try { localStorage.setItem('klepsydra.needs.layout', 'D'); } catch {}")
+        no_orchestrator(page)
         page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=4")
-        pick(page, ".density label:has([value=comfortable])")
+        pick(page, "comfortable")
         page.wait_for_function("document.querySelector('video.loop') && !document.querySelector('.card.arriving')")
         page.wait_for_timeout(SETTLE_MS)
         n = page.evaluate(LOOPS)[0]
@@ -1901,7 +2038,7 @@ def idle_loop(wall):
         page.close()
     # Compact: the round portrait, the loop at rest.
     page = wall.open(1920, 1000, 16)
-    pick(page, ".density label:has([value=compact])")
+    pick(page, "compact")
     page.wait_for_timeout(SETTLE_MS)
     c = page.evaluate(LOOPS)[0]
     wall.check(not c["shown"] and c["paused"], "compact keeps the round portrait; the loop rests", c)
@@ -1910,7 +2047,7 @@ def idle_loop(wall):
     page = wall.browser.new_page(viewport={"width": 1920, "height": 2400}, reduced_motion="reduce")
     watch(page)
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=8")
-    pick(page, ".density label:has([value=comfortable])")
+    pick(page, "comfortable")
     page.wait_for_timeout(SETTLE_MS + 1000)
     r = page.evaluate(LOOPS)[0]
     fetched = [u for u in page.seen["asked"] if u.endswith(".webm")]
@@ -1923,14 +2060,14 @@ def arrival_once(wall):
     """A card arrives once: one that arrived while Compact showed does not
     replay its arrival when the wall turns Comfortable."""
     page = open_app(wall, keep=lambda s: s["status"] == "working" and s["face"] != "am_michael")
-    pick(page, ".density label:has([value=compact])")
+    pick(page, "compact")
     page.wait_for_timeout(SETTLE_MS)
     heph = next(s for s in page.snapshot_all if s["face"] == "am_michael")
     send(page, {"sessions": [heph] + page.snapshot["sessions"], "speaking": None})
     page.wait_for_timeout(400)
     came = page.evaluate("document.querySelectorAll('.card.arriving').length")
     page.wait_for_timeout(4200)
-    pick(page, ".density label:has([value=comfortable])")
+    pick(page, "comfortable")
     page.wait_for_timeout(SETTLE_MS)
     left = page.evaluate("document.querySelectorAll('.card.arriving').length")
     wall.check(came == 1 and left == 0, "an arrival seen in Compact does not replay on a switch to Comfortable", [came, left])
@@ -1948,7 +2085,7 @@ def slim_portrait_fits(wall):
     })"""
     for theme in ("professions", "dicebear"):
         page = open_app(wall, 1920, 1000, theme=theme)
-        pick(page, ".density label:has([value=comfortable])")
+        pick(page, "comfortable")
         page.wait_for_timeout(SETTLE_MS)
         got = page.evaluate(probe)
         wall.check(got and all(g["below"] <= 0 and not g["overRepo"] and g["intoTask"] <= 0 for g in got),
@@ -1967,7 +2104,7 @@ def dialog_backdrop_only(wall):
     """In a short window only the backdrop closes the portrait, never a click
     inside the dialog beside the image."""
     page = wall.open(1280, 360, 4)
-    pick(page, ".density label:has([value=comfortable])")
+    pick(page, "comfortable")
     page.wait_for_timeout(SETTLE_MS)
     page.locator(OPENER).first.click()
     box = page.evaluate(
@@ -2025,12 +2162,13 @@ def ask_keeps_the_tool_name(wall):
     for width, cards in ((1920, 8), (945, 4)):
         for density in ("comfortable", "compact"):
             page = wall.open(width, 1000, cards, busy(cards))
-            pick(page, f".density label:has([value={density}])")
+            pick(page, density)
             page.wait_for_timeout(SETTLE_MS)
             asks = page.evaluate(ASKS)
+            roomy = (0,) if width == 945 else ()  # the orchestrator's full row (#951) may hold the whole ask
             ok = len(asks) == cards and all(
-                a["keep"] == "browser_run_code_unsafe" and a["keepWhole"] and a["leadCut"] and a["ellipsis"] and a["inside"] and a["whole"] and not a["unfold"]
-                for a in asks
+                a["keep"] == "browser_run_code_unsafe" and a["keepWhole"] and (a["leadCut"] or i in roomy) and a["ellipsis"] and a["inside"] and a["whole"] and not a["unfold"]
+                for i, a in enumerate(asks)
             )
             wall.check(ok, f"an MCP ask keeps its tool's name, {density} at {width}", asks)
             page.close()
@@ -2045,10 +2183,10 @@ def ask_keeps_the_tool_name(wall):
     for width, cards in ((420, 4), (470, 4), (912, 4), (945, 4), (1348, 6), (1784, 8), (1920, 8)):
         for keep, tool in names.items():
             page = wall.open(width, 1000, cards, busy(cards, reason=f"approve {tool}"))
-            pick(page, ".density label:has([value=comfortable])")
+            pick(page, "comfortable")
             page.wait_for_timeout(SETTLE_MS)
             asks = page.evaluate(ASKS)
-            if len(asks) != cards or not all(a["keep"] == keep and a["keepWhole"] and a["piecesWhole"] and a["inside"] and a["whole"] and a["leadCut"] for a in asks):
+            if len(asks) != cards or not all(a["keep"] == keep and a["keepWhole"] and a["piecesWhole"] and a["inside"] and a["whole"] and (a["leadCut"] or (i == 0 and width in (912, 945))) for i, a in enumerate(asks)):
                 bad.append((width, keep, [a for a in asks if not (a["keepWhole"] and a["piecesWhole"] and a["inside"])][:1]))
             page.close()
     wall.check(not bad, "beside a figure, each real tool's name stays whole at the narrowest card of every column count", bad)
@@ -2062,11 +2200,12 @@ def long_tool_stays_in_card(wall):
     reason = "approve mcp__claude_ai_Gmail__apply_sensitive_message_label_and_then_some_more_words_without_breaks"
     for density in ("comfortable", "compact"):
         page = wall.open(945, 1000, 4, busy(4, reason=reason))
-        pick(page, f".density label:has([value={density}])")
+        pick(page, density)
         page.wait_for_timeout(SETTLE_MS)
         asks = page.evaluate(ASKS)
         name = (lambda a: a["keepWhole"]) if density == "comfortable" else (lambda a: not a["keepWhole"] and a["leadWidth"] >= 20)
-        ok = len(asks) == 4 and all(a["inside"] and name(a) and a["leadCut"] and a["ellipsis"] for a in asks)
+        lead, *workers = asks  # the orchestrator's full row (#951) holds the whole name
+        ok = len(asks) == 4 and lead["inside"] and lead["keepWhole"] and all(a["inside"] and name(a) and a["leadCut"] and a["ellipsis"] for a in workers)
         wall.check(ok, f"a long tool name stays in its {density} card", asks)
         page.close()
 
@@ -2074,7 +2213,7 @@ def long_tool_stays_in_card(wall):
 def dialog_caption_fits(wall):
     """In a short window the dialog's caption is never cut off: it fits or scrolls."""
     page = wall.open(1280, 300, 4)
-    pick(page, ".density label:has([value=comfortable])")
+    pick(page, "comfortable")
     page.wait_for_timeout(SETTLE_MS)
     cut = []
     for i in range(page.locator(OPENER).count()):
@@ -2136,18 +2275,18 @@ def band_clear(wall):
         page.close()
     page = wall.open(945, 1000, 16)
     shown = page.evaluate(
-        "[...document.querySelectorAll('.marks, .stage, .epithet')].filter((e) => e.getBoundingClientRect().height > 0).length"
+        "[...document.querySelectorAll('.marks, .stage, .card:not(.orchestrator) .epithet')].filter((e) => e.getBoundingClientRect().height > 0).length"
     )
-    wall.check(shown == 0, "a compact card shows no band, epithet or plinth", shown)
+    wall.check(shown == 0, "a compact card shows no band or plinth, and no epithet but the orchestrator's", shown)
     page.close()
 
 
 # Split mode on a 1920x1080 screen leaves the wall about 945 to 958 px wide;
 # maximised, 1920. Either way about 1000 px tall under the taskbar.
-COMFORTABLE_FIT = [  # (width, height, cards, columns)
-    (945, 1000, 4, 2),
-    (958, 1000, 4, 2),
-    (1920, 1000, 8, 4),
+COMFORTABLE_FIT = [  # (width, height, cards, columns, rows); split, the orchestrator's row comes first (#951)
+    (945, 1000, 3, 2, 2),
+    (958, 1000, 3, 2, 2),
+    (1920, 1000, 8, 4, 2),
 ]
 
 
@@ -2216,7 +2355,7 @@ FITS = """() => {
 
 
 def comfortable_fits(wall):
-    """Comfortable holds four cards in split mode (2x2) and eight maximised
+    """Comfortable holds the orchestrator's row and two workers in split mode and eight cards maximised
     (4x2) with no vertical scrollbar, the demo as it is and with every card
     full, all asking or all in error; Auto stays comfortable there. Each figure breaks
     the card's top edge cleanly: above it, yet clear of the bar and the row
@@ -2227,29 +2366,35 @@ def comfortable_fits(wall):
     long = "approve mcp__claude_ai_Gmail__apply_sensitive_message_label"
     for width, height, cards in ((945, 1000, 4), (958, 1000, 4)):
         page = wall.open(width, height, cards, busy(cards, reason=long))
-        pick(page, ".density label:has([value=auto])")
+        pick(page, "auto")
         page.wait_for_timeout(SETTLE_MS)
         got = page.evaluate(STATE)
         wall.check(got["density"] == "compact" or not got["scrolls"],
                    f"{cards} cards asking for a long tool at {width}x{height}: Auto never leaves comfortable scrolling", got)
         page.close()
-    for width, height, cards, columns in COMFORTABLE_FIT:
-        for fleet, body in (("demo", None), ("asking", busy(cards)), ("error", busy(cards, "error"))):
+    def nobody_leads(body):  # no orchestrator running: every card is a worker's
+        demo = json.loads(body or (ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+        return json.dumps({**demo, "sessions": [{**s, "orchestrator": False} for s in demo["sessions"]]})
+
+    runs = [(*row, "", lambda body: body) for row in COMFORTABLE_FIT]
+    runs += [(width, 1000, 4, 2, 2, ", no orchestrator", nobody_leads) for width in (945, 958)]
+    for width, height, cards, columns, rows, who, led in runs:
+        for fleet, body in (("demo", led(None)), ("asking", led(busy(cards))), ("error", led(busy(cards, "error")))):
             for density in ("comfortable", "auto"):
                 page = wall.open(width, height, cards, body)
-                pick(page, f".density label:has([value={density}])")
+                pick(page, density)
                 page.wait_for_timeout(SETTLE_MS)
                 got = page.evaluate(FITS)
                 over, clear = got["breakout"] or (0, 0)
                 ok = (
                     got["density"] == "comfortable"
                     and got["scrollHeight"] <= got["clientHeight"]
-                    and (got["columns"], got["rows"]) == (columns, cards // columns)
+                    and (got["columns"], got["rows"]) == (columns, rows)
                     and over >= 4
                     and clear >= 4
                     and all(24 <= h <= 28 for h in got["jump"])  # the 24 px minimum (WCAG 2.2, 2.5.8), no taller than compact's
                 )
-                wall.check(ok, f"{cards} {fleet} cards fit {density} at {width}x{height}", got)
+                wall.check(ok, f"{cards} {fleet} cards fit {density} at {width}x{height}{who}", got)
                 page.close()
 
 
@@ -2289,6 +2434,7 @@ window.__TAURI__ = { core: {
     if (cmd === 'ci_subscribe') { window.__ci = args.onMessage; return Promise.resolve(); }
     if (cmd === 'health_subscribe') { window.__health = args.onMessage; return Promise.resolve(); }
     if (cmd === 'split_subscribe') { window.__split = args.onMessage; return Promise.resolve(); }
+    if (cmd === 'meter_subscribe') { window.__meter = args.onMessage; setTimeout(() => args.onMessage.onmessage(window.__meterShown ?? true), 0); return Promise.resolve(); }
     if (cmd === 'theme_subscribe') {
       window.__theme = args.onMessage;
       setTimeout(() => args.onMessage.onmessage(window.__savedTheme ?? 'kourai'), window.__themeDelay ?? 0);
@@ -2298,6 +2444,12 @@ window.__TAURI__ = { core: {
       window.__opacity = args.onMessage;
       setTimeout(() => args.onMessage.onmessage(window.__savedOpacity ?? 80), 0);
       return Promise.resolve();
+    }
+    // A test's own answers by command (settings rows): a function gets the args, may reject.
+    if (window.__answers && cmd in window.__answers) {
+      window.__calls.push([cmd, args]);
+      const a = window.__answers[cmd];
+      return typeof a === 'function' ? Promise.resolve().then(() => a(args)) : Promise.resolve(a);
     }
     if (cmd === 'get_wall_density') return Promise.resolve('auto');
     if (cmd === 'get_needs_layout') return Promise.resolve(window.__layout ?? 'E');
@@ -2325,7 +2477,7 @@ READS = ["get_launch_dir", "get_split_mode", "agy_models", "read_usage", "engine
 WORKING_CARD = ".card:has(.pill .label:text-is('working')):has(.menu:not([hidden]))"
 
 
-def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", launch_dir="/home/aj/ajsoftworks", theme=None, init=None, before=None, scale=1):
+def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", launch_dir="/home/aj/ajsoftworks", theme=None, init=None, before=None, scale=1, scheme="light", path="src/wall.html"):
     """The demo wall as the app would feed it, with invokes recorded; `keep`
     picks which demo sessions the snapshot carries, `theme` the saved theme."""
     import time
@@ -2337,7 +2489,7 @@ def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", l
         snapshot["sessions"] = [s for s in snapshot["sessions"] if keep(s)]
         snapshot["speaking"] = None
     page = wall.browser.new_page(
-        viewport={"width": width, "height": height}, reduced_motion=motion, device_scale_factor=scale
+        viewport={"width": width, "height": height}, reduced_motion=motion, device_scale_factor=scale, color_scheme=scheme
     )
     page.snapshot = snapshot
     page.snapshot_all = shifted(json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text()), int(time.time()) - at)["sessions"]
@@ -2350,7 +2502,7 @@ def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", l
         page.add_init_script(init)
     if before is not None:
         before(page)
-    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html")
+    page.goto(f"http://127.0.0.1:{wall.port}/{path}")
     if snapshot["sessions"] and keep is None:
         painted(page, "document.querySelectorAll('#wall > .card').length > 0")
     else:
@@ -2602,7 +2754,7 @@ def arrival_is_an_event(wall):
     crossfade, and Compact arrives too."""
     for motion, density in (("no-preference", "comfortable"), ("reduce", "comfortable"), ("no-preference", "compact")):
         page = open_app(wall, keep=lambda s: s["status"] == "working" and s["face"] != "am_michael", motion=motion)
-        pick(page, f".density label:has([value={density}])")
+        pick(page, density)
         page.wait_for_timeout(SETTLE_MS)
         quiet = page.evaluate("document.querySelectorAll('#wall .arriving').length")
         heph = next(s for s in page.snapshot_all if s["face"] == "am_michael")
@@ -2692,11 +2844,11 @@ def browser_hides_app_actions(wall):
 
 
 def landmarks(wall):
-    """One main landmark, one level-one heading, the empty state inside main."""
+    """One main landmark shown (the settings page's own waits hidden), one level-one heading, the empty state inside main."""
     for keep in (lambda s: False, None):
         page = open_app(wall, keep=keep)
         got = page.evaluate(
-            """({main: document.querySelectorAll('main, [role=main]').length, h1: document.querySelectorAll('h1').length,
+            """({main: document.querySelectorAll(':is(main, [role=main]):not([hidden])').length, h1: document.querySelectorAll('h1').length,
               wall: !!document.getElementById('wall').closest('main'), empty: !!document.getElementById('empty').closest('main')})"""
         )
         wall.check(got == {"main": 1, "h1": 1, "wall": True, "empty": True}, "one main, one h1, the wall and the empty state inside it", got)
@@ -2803,7 +2955,7 @@ def narrow_window_keeps_cards_inside(wall):
         for density in ("compact", "comfortable"):
             for width, tabbed in widths:
                 page = open_app(wall, width=width, height=900 if width < 1000 else 1000, before=before)
-                pick(page, f".density label:has([value={density}])")
+                pick(page, density)
                 if tabbed:
                     page.evaluate("document.body.classList.add('ledger-tabbed')")
                 page.wait_for_timeout(1500)  # past an arrival's spring over the frame
@@ -2827,7 +2979,7 @@ def narrow_window_keeps_cards_inside(wall):
     # The phone wall (.served) keeps its own one-line compact header: none of the stacking reaches it.
     for engine, before in (("", None), (" without calc-size()", without_calc_size)):
         page = open_app(wall, width=390, height=900, before=before)
-        pick(page, ".density label:has([value=compact])")
+        pick(page, "compact")
         page.evaluate("document.documentElement.classList.add('served')")
         page.wait_for_timeout(1500)
         phone = page.evaluate("""() => {
@@ -3183,7 +3335,7 @@ def end_sits_away(wall):
     for r in fleet_rows[:2]:
         r["status"] = "silent"  # Clear shows beside the menu
     for density in ("compact", "comfortable"):
-        pick(page, f".density label:has([value={density}])")
+        pick(page, density)
         for label, snap in (("demo", page.snapshot), ("two silent", silent)):
             page.evaluate("(s) => window.__channel.onmessage(s)", snap)
             page.wait_for_timeout(SETTLE_MS)
@@ -3544,6 +3696,7 @@ def wrapup_dialogs_close_on_change(wall):
     page.wait_for_function("document.getElementById('end-dialog').open")
     late = arrived(snap)
     feed(page, late)
+    page.wait_for_selector('.card[data-key="demo-99-new"]', state="attached")  # it slides in: the page changes once the old frame is captured
     gone = [page.evaluate(closed), page.evaluate(BAR)["endAll"]]
     lines = page.evaluate(SHOWN)
     wall.check(gone == [True, False] and lines["demo-99-new"] == "Not asked", "End all ready closes when an unasked, unready session arrives, and is no longer offered", [gone, lines["demo-99-new"]])
@@ -3585,7 +3738,7 @@ def wrapup_cards_and_bar(wall):
     bar = page.evaluate(BAR)
     wall.check(bar == {"bar": True, "count": "1 of 15 ready", "safe": False, "stop": True, "endAll": False}, "the bar counts only settled, idle sessions and offers Stop wrap-up only", bar)
     for density in ("compact", "comfortable"):
-        pick(page, f".density label:has([value={density}])")
+        pick(page, density)
         page.wait_for_timeout(SETTLE_MS)
         got = page.evaluate(
             """() => {
@@ -3973,19 +4126,28 @@ def ledger_gives_auto_its_room(wall):
     page.evaluate("""() => {
       window.__measures = 0;
       new MutationObserver((m) => { window.__measures += m.length; })
-        .observe(document.querySelector('.density label:has([value=auto])'), { attributes: true, attributeFilter: ['title'] });
+        .observe(document.querySelector('.bar'), { attributes: true, attributeFilter: ['data-density'] });
     }""")
-    drag(page, ledger_grip(page), 1920 - 680, steps=20)
+    # To a wall still three columns wide: into two, the orchestrator's card changes shape and Auto looks once more.
+    drag(page, ledger_grip(page), 1920 - 560, steps=20)
     page.wait_for_timeout(SETTLE_MS)
     during = page.evaluate("({ measures: window.__measures, stored: localStorage.getItem('klepsydra.ledger.width') })")
     page.mouse.up()
     page.wait_for_timeout(SETTLE_MS)
     after = page.evaluate("({ measures: window.__measures, stored: localStorage.getItem('klepsydra.ledger.width') })")
     wall.check(
-        during["measures"] == 0 and during["stored"] is None and abs(int(after["stored"] or 0) - 680) <= 2 and after["measures"] == 1,
+        during["measures"] == 0 and during["stored"] is None and abs(int(after["stored"] or 0) - 560) <= 2 and after["measures"] == 1,
         "a drag of the Ledger's separator stores its width and measures Auto once, on release",
         [during, after],
     )
+    # Into two columns the orchestrator's card takes its row, the wall's height changes, and Auto looks
+    # once more, then rests.
+    page.evaluate("window.__measures = 0")
+    drag(page, ledger_grip(page), 1920 - 680, steps=5)
+    page.mouse.up()
+    page.wait_for_timeout(SETTLE_MS * 3)
+    into = page.evaluate(STATE) | {"measures": page.evaluate("window.__measures")}
+    wall.check(into["columns"] == 2 and 1 <= into["measures"] <= 2, "a drag into two columns settles in two measures", into)
     page.close()
 
 
@@ -4565,7 +4727,7 @@ def ledger_rolls_over_at_midnight(wall):
 def split_toggle(wall):
     """Split with terminal: hidden in a browser; in the app a labelled toggle,
     off until the saved choice loads, that calls set_split_mode; and the wall
-    at half a screen still fits eight compact cards with it in the bar."""
+    at half a screen still fits seven compact cards with it in the bar."""
     width, height, cards, columns = FIT[1]
     page = wall.open(width, height, cards)
     hidden = page.evaluate("document.getElementById('split').hidden")
@@ -4923,16 +5085,19 @@ def new_session_menu(wall):
     page.wait_for_timeout(200)
     wall.check(calls(page, "launch_session") == [["launch_session", {"engine": "agy", "model": "gemini-3.8-flash-low"}]] and page.locator("#new-menu").is_hidden(),
                "Start sends one launch of agy on the model picked and closes the menu", calls(page, "launch_session"))
-    # Set as default: saved through the app, the button follows, focus lands on the caret, not the page.
+    # The default is a setting: the menu names it and leads to its row, which changes the button.
     page.click("#new-kind")
     page.wait_for_timeout(250)
-    page.click("#new-menu .eng:has-text('Copilot') .eng-h")
-    page.click("#new-menu .eng.open .eng-default")
+    wall.check(page.inner_text("#new-menu .mfoot-why").startswith("Default: "), "the menu says what the button starts, and why", page.inner_text("#new-menu .mfoot-why"))
+    page.click("#new-menu .eng-settings")
     page.wait_for_timeout(200)
+    got = page.evaluate("[!document.getElementById('settings').hidden, document.activeElement.closest('.settings-row')?.dataset.rowId, document.querySelector('#new-menu:popover-open') === null]")
+    wall.check(got == [True, "new_session_default", True], "Change the default opens Settings on its row, the menu shut", got)
+    page.select_option("#row-new_session_default select", "copilot")
+    page.wait_for_timeout(200)
+    page.click("#settings-back")
     wall.check(calls(page, "set_new_session_default") == [["set_new_session_default", {"id": "copilot"}]] and "New Copilot session" in page.inner_text("#new-session"),
-               "Set as default saves it in the app's prefs and the button names it", [calls(page, "set_new_session_default"), page.inner_text("#new-session")])
-    wall.check(page.evaluate(FOCUS_KEY) != "body", "focus never drops to the page when the default leaves the menu", page.evaluate(FOCUS_KEY))
-    wall.check(page.locator("#new-menu .eng-reset").is_visible(), "a chosen default can be cleared from the menu", None)
+               "a default chosen there is saved in the app's prefs and the button names it", [calls(page, "set_new_session_default"), page.inner_text("#new-session")])
     page.close()
 
     # The saved default is judged before the button acts: a click while the engine list is
@@ -4994,7 +5159,7 @@ def new_session_menu(wall):
             page = ns_open(wall, width=width, height=height, prefs={"default": None, "last": f"claude:{RIT}"}, scheme=scheme)
             box = page.evaluate("""() => {
               const r = (s) => document.querySelector(s).getBoundingClientRect();
-              const b = r('#new-session'), k = r('#new-kind'), g = r('.gear summary');
+              const b = r('#new-session'), k = r('#new-kind'), g = r('.gear');
               const hit = (a, c) => a.left < c.right && c.left < a.right && a.top < c.bottom && c.top < a.bottom;
               const out = [...document.querySelectorAll('.bar *')].some((e) => e.checkVisibility() && e.getBoundingClientRect().right > innerWidth + 0.5);
               return { h: Math.round(b.height), gearHitsCaret: hit(k, g), wide: out };
@@ -5017,21 +5182,23 @@ def new_session_menu(wall):
             page.close()
 
 
-def gear_closes(wall):
-    """The gear's view menu (#248) closes on Escape, giving focus back to the
-    gear, and on a press outside it; a press inside it keeps it open."""
-    page = open_app(wall, 1920, 1000)
-    is_open = "document.querySelector('.gear').open"
-    page.click(".gear summary")
-    page.click(".gear label:has(input[value=compact])")
-    wall.check(page.evaluate(is_open), "a choice inside the menu leaves it open", None)
-    page.keyboard.press("Escape")
-    got = page.evaluate("[document.querySelector('.gear').open, document.activeElement === document.querySelector('.gear summary')]")
-    wall.check(got == [False, True], "Escape closes the menu and focus goes back to the gear", got)
-    page.click(".gear summary")
-    page.mouse.click(400, 600)
-    wall.check(not page.evaluate(is_open), "a press outside closes the menu", None)
-    page.close()
+def one_line_toolbar(wall):
+    """Beside the terminal (Split: 954 to 960 px of a 1920 screen) Split,
+    Ledger and Wrap up stay on one line, with an account's badge on + New session."""
+    for width in (945, 954, 960):
+        page = wall.open(width, 1000, 8)
+        page.evaluate("document.getElementById('split').hidden = false")
+        got = page.evaluate("""() => {
+          const line = (sel) => {
+            const els = [...document.querySelectorAll(sel)].filter((e) => e.checkVisibility());
+            const mid = els.map((e) => { const b = e.getBoundingClientRect(); return (b.top + b.bottom) / 2; });
+            return { ids: els.map((e) => e.id), spread: Math.round(Math.max(...mid) - Math.min(...mid)) };
+          };
+          return { tools: line('.tools button'), start: line('#new-session, #new-kind, .gear'), wide: document.documentElement.scrollWidth > innerWidth };
+        }""")
+        wall.check(got["tools"] == {"ids": ["split", "ledger-open", "wrapup-open"], "spread": 0} and got["start"]["spread"] <= 1 and not got["wide"],
+                   f"{width} px: Split, Ledger and Wrap up on one line, + New session and the gear on another", got)
+        page.close()
 
 
 def fleet_health(wall):
@@ -5087,8 +5254,8 @@ LOOKS = """() => ({
     accent: c.style.getPropertyValue('--accent'),
     figure: c.classList.contains('has-figure'),
   })),
-  picker: document.getElementById('theme').value,
-  options: [...document.getElementById('theme').options].map((o) => [o.value, o.textContent]),
+  picker: document.querySelector('#row-character_theme [aria-checked=true]')?.dataset.value,
+  options: [...document.querySelectorAll('#row-character_theme [role=radio]')].map((o) => [o.dataset.value, o.textContent]),
   keeper: document.querySelector('.keeper').getAttribute('src'),
   focus: document.activeElement.className,
   theme: document.documentElement.dataset.theme,
@@ -5112,31 +5279,38 @@ def worn(wall, page, theme, got, what):
         )
     wrong = [c for c in cards if not ok(c)]
     keeper = f"fleet/faces/{theme}/{cast[THEMES[theme]['keeper']]['face']}-full.webp"
-    wall.check(cards and not wrong and got["picker"] == theme and got["keeper"] == keeper, f"{what}: every cast card wears {theme}", [wrong[:2], got["picker"], got["keeper"]])
+    wall.check(cards and not wrong and got["picker"] in (None, theme) and got["keeper"] == keeper, f"{what}: every cast card wears {theme}", [wrong[:2], got["picker"], got["keeper"]])
 
 
 def gauge_opacity_slider(wall):
-    """Gauge background (#438): the gear's slider shows the saved opacity; arrow
+    """The meter's Background (#438): Settings' slider shows the saved opacity; arrow
     steps show at once and are saved once, where the slider rests; with no push
     back from the app (Tauri does not order one before the reply) the thumb
-    stays where it was asked."""
-    page = open_app(wall, 1920, 1000, init="window.__savedOpacity = 35;")
-    open_gear(page)
-    got = page.evaluate("[document.querySelector('.opacity-pick').hidden, document.getElementById('gauge-opacity').value, document.querySelector('.opacity-value').textContent, document.getElementById('gauge-opacity').getAttribute('aria-valuetext')]")
-    wall.check(got == [False, "35", "35%", "35%"], "the slider shows the saved opacity, in words too", got)
-    box = page.locator("#gauge-opacity").bounding_box()
+    stays where it was asked. Reset goes back to the app's default at once."""
+    page = open_settings(wall, init="window.__savedOpacity = 35;")
+    slider = "#row-gauge_opacity input"
+    read = f"(() => {{ const i = document.querySelector('{slider}'); return [i.value, document.querySelector('#row-gauge_opacity .range-value').textContent, i.getAttribute('aria-valuetext')]; }})()"
+    got = page.evaluate(read)
+    wall.check(got == ["35", "35%", "35%"], "the slider shows the saved opacity, in words too", got)
+    box = page.locator(slider).bounding_box()
     wall.check(box is not None and box["height"] >= 24, "the slider is a real target", box)
     before = len(page.evaluate("window.__calls"))
-    page.focus("#gauge-opacity")
+    page.focus(slider)
     for _ in range(3):
         page.keyboard.press("ArrowRight")
     early = page.evaluate("window.__calls")[before:]
-    shown = page.evaluate("document.querySelector('.opacity-value').textContent")
+    shown = page.evaluate(read)
     page.wait_for_timeout(600)
     calls = page.evaluate("window.__calls")[before:]
-    value = page.evaluate("document.getElementById('gauge-opacity').value")
-    wall.check(early == [] and shown == "50%" and calls == [["set_gauge_opacity", {"opacity": 50}]] and value == "50",
+    value = page.evaluate(read)
+    wall.check(early == [] and shown[1] == "50%" and calls == [["set_gauge_opacity", {"opacity": 50}]] and value[0] == "50",
                "arrow steps show at once and save once, where the slider rests; the thumb stays", [early, shown, calls, value])
+    before = len(page.evaluate("window.__calls"))
+    page.click("#row-gauge_opacity .row-reset")
+    page.wait_for_timeout(600)
+    got = [page.evaluate(read)[0], page.evaluate("window.__calls")[before:], page.evaluate("[document.querySelector('#row-gauge_opacity .row-reset').hidden, document.activeElement.type]")]
+    wall.check(got == ["85", [["set_gauge_opacity", {"opacity": 85}]], [True, "range"]], "Reset saves the default once, hides itself and leaves the focus on the slider", got)
+    page.close()
 
 
 def themes_switch_live(wall):
@@ -5146,6 +5320,9 @@ def themes_switch_live(wall):
     order or focus; the picker asks the app to save it; an unknown theme is
     Kourai."""
     page = open_app(wall, 1920, 1000, theme="professions")
+    page.click("#settings-open")  # the page, its picker with it, is built on first open
+    page.click("#settings-back")
+    page.wait_for_timeout(SETTLE_MS)
     got = page.evaluate(LOOKS)
     worn(wall, page, "professions", got, "the saved theme on load")
     wall.check(got["options"] == [["kourai", "Kourai"], ["professions", "Professions"], ["dicebear", "DiceBear"]],
@@ -5161,16 +5338,16 @@ def themes_switch_live(wall):
         wall.check(keys == [c["key"] for c in base["cards"]] and got["focus"] == "jump" and got["theme"] == theme,
                    f"{theme}: the same cards in the same order, focus kept, html[data-theme] set", [keys, got["focus"], got["theme"]])
     before = len(page.evaluate("window.__calls"))
-    open_gear(page)
-    page.select_option("#theme", "dicebear")
+    wear(page, "dicebear")
     page.wait_for_timeout(SETTLE_MS)
     worn(wall, page, "dicebear", page.evaluate(LOOKS), "the picker, at once")
     page.wait_for_timeout(SAVE_MS)
     calls = page.evaluate("window.__calls")[before:]
     wall.check(calls == [["set_theme", {"theme": "dicebear"}]], "the picker asks the app to save the theme, once", calls)
-    # An arrow key over the closed picker wears each step at once and saves once, where it rests.
+    # An arrow key over the row wears each step at once and saves once, where it rests.
+    page.click("#settings-open")
     before = len(page.evaluate("window.__calls"))
-    page.focus("#theme")
+    page.focus("#row-character_theme [aria-checked='true']")
     seen = []
     for _ in range(2):
         page.keyboard.press("ArrowUp")
@@ -5180,7 +5357,8 @@ def themes_switch_live(wall):
     page.wait_for_timeout(SAVE_MS + 200)
     calls = page.evaluate("window.__calls")[before:]
     wall.check([t for t, _ in seen] == ["professions", "kourai"] and early == [] and calls == [["set_theme", {"theme": "kourai"}]],
-               "arrow keys wear each theme at once and save once, where the picker rests", [seen, early, calls])
+               "arrow keys wear each theme at once and save once, where the row rests", [seen, early, calls])
+    page.click("#settings-back")
     page.evaluate("window.__theme.onmessage('dicebear')")
     page.wait_for_timeout(SETTLE_MS)
     page.evaluate("window.__theme.onmessage('dicebear')")
@@ -5191,7 +5369,7 @@ def themes_switch_live(wall):
         page.wait_for_timeout(100)
         got = page.evaluate(LOOKS)
         worn(wall, page, "kourai", got, f"an unknown theme {bad!r} is Kourai")
-    pick(page, ".density label:has([value=compact])")
+    pick(page, "compact")
     page.wait_for_timeout(SETTLE_MS)
     page.evaluate("window.__theme.onmessage('professions')")
     page.wait_for_timeout(SETTLE_MS)
@@ -5214,7 +5392,7 @@ def themes_keeper_and_portrait(wall):
         page = open_app(wall, 1920, 1000, theme=theme)
         worn = {s["session_id"]: s.get("face") for s in page.snapshot_all}
         for density in ("comfortable", "compact"):
-            pick(page, f".density label:has([value={density}])")
+            pick(page, density)
             page.wait_for_timeout(SETTLE_MS)
             bad = []
             keys = [k for k in page.evaluate("[...document.querySelectorAll('#wall .card')].map((c) => c.dataset.key)") if worn.get(k) in cast]
@@ -5232,12 +5410,12 @@ def themes_keeper_and_portrait(wall):
 
 
 def themes_fit(wall):
-    """Each theme's comfortable wall still fits: four cards at 945x1000 and
+    """Each theme's comfortable wall still fits: three cards at 945x1000 and
     eight at 1920x1000, unscrolled, with the picker in the bar."""
     for theme in THEMES:
-        for width, height, cards, columns in COMFORTABLE_FIT:
+        for width, height, cards, columns, rows in COMFORTABLE_FIT:
             page = wall.open(width, height, cards, query=f"&theme={theme}")
-            pick(page, ".density label:has([value=comfortable])")
+            pick(page, "comfortable")
             page.wait_for_timeout(SETTLE_MS)
             got = page.evaluate(STATE)
             faces = page.evaluate("[...document.querySelectorAll('#wall .face')].map((f) => f.getAttribute('src'))")
@@ -5266,32 +5444,31 @@ EVERYWHERE = """(worn) => {
 
 
 def theme_everywhere(wall):
-    """One switch, every surface: with the Ledger docked and a portrait open,
-    each theme in turn shows only its own names, faces, epithets and accents
+    """One switch, every surface: with the Ledger docked, and a portrait
+    opened after each switch, each theme in turn shows only its own names, faces, epithets and accents
     on the cards (Comfortable and Compact), in the portrait, in the Ledger's
-    Tokens by character and in the empty wall's keeper, and the Ledger is
-    not read again for it."""
+    Tokens by character and in the empty wall's keeper."""
     page = wall.open(1920, 1000, 16)
-    pick(page, ".density label:has([value=comfortable])")
+    pick(page, "comfortable")
     page.click("#ledger-open")
     page.wait_for_selector("#ledger section[aria-labelledby=ledger-characters]")
     page.wait_for_timeout(SETTLE_MS)
-    reads = wall.ledger_requests
     worn = {s["session_id"]: s.get("face") for s in json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())["sessions"]}
     ledger_faces = set(json.loads((ROOT / "scripts/fixtures/ledger-demo.json").read_text())["day"]["faces"].values())
     michael = next(k for k, v in worn.items() if v == "am_michael")
-    page.locator(f'.card[data-key="{michael}"] .look:visible').click()
-    page.wait_for_function("document.getElementById('portrait').open")
     for density in ("comfortable", "compact"):
         if density == "compact":
             page.keyboard.press("Escape")
             page.wait_for_function("!document.getElementById('portrait').open")
-            pick(page, ".density label:has([value=compact])")
+            pick(page, "compact")
             page.wait_for_timeout(SETTLE_MS)
         for theme in ("professions", "dicebear", "kourai"):
-            # The portrait is modal, so the picker behind it is set as a script would.
-            page.evaluate("(t) => { const p = document.getElementById('theme'); p.value = t; p.dispatchEvent(new Event('change')); }", theme)
+            wear(page, theme)  # the settings page shuts a portrait left open
             page.wait_for_timeout(SETTLE_MS)
+            if density == "comfortable":
+                page.locator(f'.card[data-key="{michael}"] .look:visible').click()
+                page.wait_for_function("document.getElementById('portrait').open")
+                page.wait_for_timeout(SETTLE_MS)
             got = page.evaluate(EVERYWHERE)
             cast = THEMES[theme]["characters"]
             others = {c["name"] for t, th in THEMES.items() if t != theme for v, c in th["characters"].items() if c["name"] != cast[v]["name"]}
@@ -5307,27 +5484,57 @@ def theme_everywhere(wall):
                   and got["ledger"] and all(n in got["ledger"] for n in ledger_names) and not stale and got["docked"] == "docked"
                   and got["keeper"] == f"fleet/faces/{theme}/{cast['af_nicole']['face']}-full.webp")
             wall.check(ok, f"{density}, {theme}: cards, portrait, docked Ledger and keeper show only {theme}", {"bad": bad[:2], "portrait": got["portrait"], "stale": stale, "ledger": (got["ledger"] or "")[:160], "theme": got["theme"]})
-    wall.check(wall.ledger_requests == reads, "no theme switch reads the Ledger again", [reads, wall.ledger_requests])
+    page.close()
+
+
+def ledger_back_from_settings(wall):
+    """A docked Ledger is there again the moment Settings closes, in the theme
+    chosen there, with no read for the theme; it reads once, 5 s after its last
+    read, for what it missed, and never goes blank meanwhile."""
+    page = wall.open(1920, 1000, 16)
+    page.click("#ledger-open")
+    page.wait_for_selector("#ledger section[aria-labelledby=ledger-characters]")
+    page.evaluate("""() => {
+      window.__blank = 0;
+      new MutationObserver(() => { if (!document.querySelector('#ledger section[aria-labelledby=ledger-characters]')) window.__blank++; })
+        .observe(document.getElementById('ledger'), { childList: true, subtree: true });
+    }""")
+    reads = wall.ledger_requests
+    page.click("#settings-open")
+    page.click("#row-character_theme [data-value=professions]")
+    page.wait_for_function("document.documentElement.dataset.theme === 'professions'")
+    page.click("#settings-back")
+    text = page.evaluate("document.querySelector('#ledger section[aria-labelledby=ledger-characters]')?.textContent ?? ''")
+    names = [any(c["name"] in text for c in THEMES[t]["characters"].values()) for t in ("professions", "kourai")]
+    early = wall.ledger_requests - reads
+    wall.check(names == [True, False] and early == 0, "back from Settings the Ledger shows at once in the new theme, with no read", [names, early, text[:120]])
+    page.wait_for_timeout(6000)
+    got = [wall.ledger_requests - reads, page.evaluate("window.__blank")]
+    wall.check(got == [1, 0], "it reads once for what it missed and is never blank", got)
     page.close()
 
 
 def refused_saves_say_so(wall):
-    """A density prefs.json refused says so in the bar, as a refused theme
+    """A density prefs.json refused says so on its row, as a refused theme
     does, and the next save that takes clears it (#484: a corrupt prefs.json
     reads as the defaults, so silence looked saved)."""
-    page = open_app(wall)
     density = "prefs.json could not be saved, so the density is not kept."
+    page = open_settings(wall)
     page.evaluate("(m) => { window.__fails = { set_wall_density: m }; }", density)
-    open_gear(page)
-    pick(page, ".density label:has([value=compact])")
+    note = "[document.getElementById('note-card_density').textContent, document.querySelector('#row-card_density [aria-checked=true]').dataset.value]"
+    page.click("#row-card_density [data-value=compact]")
     page.wait_for_timeout(SETTLE_MS)
-    got = page.evaluate("[document.getElementById('density-note').textContent, document.getElementById('density-note').checkVisibility()]")
-    wall.check(got == [f"Not saved: {density}", True], "a refused density save says why in the bar", got)
+    got = page.evaluate(note)
+    wall.check(got == [f"Not saved: {density}", "compact"], "a refused density save says why on its row, which shows what the wall wears", got)
+    page.evaluate("dispatchEvent(new Event('focus'))")
+    page.wait_for_timeout(SETTLE_MS)
+    got = page.evaluate(note)
+    wall.check(got[0] == f"Not saved: {density}", "back at the window it still says so: nothing newer was saved", got)
     page.evaluate("window.__fails = null")
-    pick(page, ".density label:has([value=comfortable])")
+    page.click("#row-card_density [data-value=comfortable]")
     page.wait_for_timeout(SETTLE_MS)
-    got = page.evaluate("[document.getElementById('density-note').textContent, document.getElementById('density-note').checkVisibility()]")
-    wall.check(got == ["", False], "the next density save that takes clears the note", got)
+    got = page.evaluate(note)
+    wall.check(got == ["", "comfortable"], "the next density save that takes clears the note", got)
     page.close()
 
 
@@ -5337,23 +5544,22 @@ def theme_save_flushes_and_says_when_refused(wall):
     save prefs.json refuses says so beside the picker, and the theme the app
     sends back is worn again."""
     page = open_app(wall, 1920, 1000)
+    page.click("#settings-open")
     before = len(page.evaluate("window.__calls"))
-    open_gear(page)
-    page.focus("#theme")
-    page.select_option("#theme", "professions")
-    page.evaluate("document.getElementById('theme').blur()")
+    page.click("#row-character_theme [data-value=professions]")
+    page.focus("#row-ping .tog")
     page.wait_for_timeout(100)
     early = page.evaluate("window.__calls")[before:]
     page.wait_for_timeout(SAVE_MS + 200)
     late = page.evaluate("window.__calls")[before:]
     wall.check(early == [["set_theme", {"theme": "professions"}]] and late == early, "a blur saves the waiting choice at once, and once", [early, late])
+    page.click("#settings-back")
     page.evaluate("window.__setThemeFails = 'prefs.json could not be written: the theme is still kourai, not dicebear.'")
-    open_gear(page)
-    page.select_option("#theme", "dicebear")
+    wear(page, "dicebear")
     page.wait_for_timeout(SAVE_MS + 200)
     page.evaluate("window.__theme.onmessage('kourai')")
     page.wait_for_timeout(SETTLE_MS)
-    got = page.evaluate("[document.getElementById('theme-note').textContent, document.getElementById('theme-note').checkVisibility(), document.documentElement.dataset.theme, document.getElementById('theme').value]")
+    got = page.evaluate("[document.getElementById('theme-note').textContent, document.getElementById('theme-note').checkVisibility(), document.documentElement.dataset.theme, document.querySelector('#row-character_theme [aria-checked=true]').dataset.value]")
     wall.check(got == ["Not saved: prefs.json could not be written: the theme is still kourai, not dicebear.", True, "kourai", "kourai"],
                "a refused save says why, and the wall wears the theme the app kept", got)
     logs = page.evaluate("window.__logs ?? []")
@@ -5365,8 +5571,7 @@ def theme_save_flushes_and_says_when_refused(wall):
     wall.check([{k: entry.get(k) for k in want} for entry in logs] == [want],
                "the refusal reaches the app's log once, at error, naming the theme and why", logs)
     page.evaluate("window.__setThemeFails = null")
-    open_gear(page)
-    page.select_option("#theme", "professions")
+    wear(page, "professions")
     page.wait_for_timeout(SAVE_MS + 200)
     note = page.evaluate("document.getElementById('theme-note').textContent")
     wall.check(note == "", "the next save clears the note", note)
@@ -5473,9 +5678,8 @@ def theme_stale_load_leaves_the_choice(wall):
         for theme in ("professions", "dicebear"):
             page.route(f"**/fleet/themes/{theme}.json", keep(theme))
         before = len(page.evaluate("window.__calls"))
-        open_gear(page)
-        page.select_option("#theme", "professions")
-        page.select_option("#theme", "dicebear")
+        wear(page, "professions")
+        wear(page, "dicebear")
         page.wait_for_timeout(200)
         if older:
             page.evaluate("window.__theme.onmessage('kourai')")
@@ -5542,9 +5746,8 @@ def theme_file_that_never_answers(wall):
     watch(page)
     page.route("**/fleet/themes/dicebear.json", lambda r: held.append(r))
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html")
-    page.wait_for_function("document.getElementById('theme').options.length === 3")
-    open_gear(page)
-    page.select_option("#theme", "dicebear")
+    page.wait_for_function("window.__theme !== undefined")  # the wall's script has run
+    wear(page, "dicebear")
     page.wait_for_timeout(900)
     for r in held:
         r.abort()
@@ -5565,9 +5768,8 @@ def theme_file_that_never_answers(wall):
     watch(page)
     page.route("**/fleet/themes/dicebear.json", lambda r: held.append(r))
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html")
-    page.wait_for_function("document.getElementById('theme').options.length === 3")
-    open_gear(page)
-    page.select_option("#theme", "dicebear")
+    page.wait_for_function("window.__theme !== undefined")  # the wall's script has run
+    wear(page, "dicebear")
     try:
         page.wait_for_function("document.querySelectorAll('#wall > .card').length > 0", timeout=int((THEME_WAIT_MS / 1000 + slack) * 1000))
         cards = page.evaluate("document.querySelectorAll('#wall > .card').length")
@@ -5665,10 +5867,9 @@ def theme_switch_commits_only_what_it_wore(wall):
     page = open_app(wall, 1920, 1000)
     page.route("**/fleet/themes/dicebear.json", lambda r: r.abort())
     before = len(page.evaluate("window.__calls"))
-    open_gear(page)
-    page.select_option("#theme", "dicebear")
+    wear(page, "dicebear")
     page.wait_for_timeout(SAVE_MS + 300)
-    got = page.evaluate("[document.documentElement.dataset.theme, document.getElementById('theme').value, document.getElementById('theme-note').textContent, document.querySelector('#wall .card .face').getAttribute('src')]")
+    got = page.evaluate("[document.documentElement.dataset.theme, document.querySelector('#row-character_theme [aria-checked=true]').dataset.value, document.getElementById('theme-note').textContent, document.querySelector('#wall .card .face').getAttribute('src')]")
     calls = page.evaluate("window.__calls")[before:]
     wall.check(got[:3] == ["kourai", "kourai", "Not switched: the DiceBear theme could not be loaded."] and got[3].startswith("fleet/faces/kourai/") and calls == [],
                "a theme that fails to load is not worn, saved or sent, and says why", [got, calls])
@@ -5678,15 +5879,14 @@ def theme_switch_commits_only_what_it_wore(wall):
         held = []
         page.route("**/fleet/themes/professions.json", lambda r: held.append(r))
         before = len(page.evaluate("window.__calls"))
-        open_gear(page)
         for theme in path:
-            page.select_option("#theme", theme)
+            wear(page, theme)
             page.wait_for_timeout(150)
         page.wait_for_function("document.documentElement.dataset.theme === '%s'" % want)
         for r in held:
             r.continue_()
         page.wait_for_timeout(SAVE_MS + 400)
-        got = page.evaluate("[document.documentElement.dataset.theme, document.getElementById('theme').value, document.querySelector('#wall .card .face').getAttribute('src')]")
+        got = page.evaluate("[document.documentElement.dataset.theme, document.querySelector('#row-character_theme [aria-checked=true]').dataset.value, document.querySelector('#wall .card .face').getAttribute('src')]")
         calls = page.evaluate("window.__calls")[before:]
         wall.check(held and got[:2] == [want, want] and got[2].startswith(f"fleet/faces/{want}/") and calls == [["set_theme", {"theme": want}]],
                    f"kourai to {' to '.join(path)}, Professions held: ends on {want} and saves only it", [len(held), got, calls])
@@ -5712,13 +5912,11 @@ def theme_retry_waits_before_loading(wall):
             return route
 
         page.route("**/fleet/themes/dicebear.json*", fail_first(tries))  # a retry asks with ?retry=N
-        open_gear(page)
-        page.select_option("#theme", "dicebear")
+        wear(page, "dicebear")
         page.wait_for_function("document.getElementById('theme-note').textContent.startsWith('Not switched')")
         page.wait_for_timeout(gap)
         t0 = time.monotonic()
-        open_gear(page)
-        page.select_option("#theme", "dicebear")
+        wear(page, "dicebear")
         early = []
         while time.monotonic() - t0 < THEME_WAIT_MS / 1000 - 0.5:  # the note, sampled until just before the retry's own wait ends
             early.append(page.evaluate("document.getElementById('theme-note').textContent"))
@@ -6532,7 +6730,7 @@ def living_backdrop_and_arrival_motifs(wall):
     """#385: living backdrop reflects the theme worn (motif and ambient glow);
     arriving cards carry their character signature arrival motif."""
     page = open_app(wall, 1920, 1000, keep=lambda s: s["face"] in ("af_heart", "am_michael", "bf_alice"))
-    pick(page, ".density label:has([value=comfortable])")
+    pick(page, "comfortable")
     bd = page.evaluate("""() => {
         const el = document.getElementById('wall-backdrop');
         return {
@@ -6545,8 +6743,7 @@ def living_backdrop_and_arrival_motifs(wall):
     wall.check(bd["exists"] and bd["motif"] == "forge" and bd["glow"] == "#DA8C20" and bd["secondary"] == "#7A8B3C",
                "Kourai wears the forge living backdrop with forge amber glow", bd)
 
-    open_gear(page)
-    page.select_option("#theme", "professions")
+    wear(page, "professions")
     page.wait_for_function("document.documentElement.dataset.theme === 'professions'")
     bd_prof = page.evaluate("""() => {
         const el = document.getElementById('wall-backdrop');
@@ -6559,7 +6756,7 @@ def living_backdrop_and_arrival_motifs(wall):
     wall.check(bd_prof["motif"] == "studio" and bd_prof["glow"] == "#FF8D70" and bd_prof["secondary"] == "#00A3DC",
                "switching to Professions swaps backdrop to studio motif with coral glow", bd_prof)
 
-    page.select_option("#theme", "dicebear")
+    wear(page, "dicebear")
     page.wait_for_function("document.documentElement.dataset.theme === 'dicebear'")
     bd_dice = page.evaluate("""() => {
         const el = document.getElementById('wall-backdrop');
@@ -6594,43 +6791,31 @@ def living_backdrop_and_arrival_motifs(wall):
     page.close()
 
 
-PICKER = """() => {
+GEAR = """() => {
   const bar = document.querySelector('.bar');
   const gear = document.querySelector('.gear');
-  const box = (e) => e.getBoundingClientRect();
-  const was = Math.round(box(bar).height * 100);
+  const height = () => Math.round(bar.getBoundingClientRect().height * 100) / 100;
+  const was = height();
   gear.style.display = 'none';
-  const without = Math.round(box(bar).height * 100);
+  const without = height();
   gear.style.display = '';
-  gear.open = true;
-  const opened = Math.round(box(bar).height * 100);
-  const menu = box(document.querySelector('.view'));
-  const pick = box(document.getElementById('theme'));
-  const labels = [...document.querySelectorAll('.density label')].map((l) => box(l).height);
-  const out = {
-    with: was / 100, without: without / 100, opened: opened / 100,
-    inside: menu.left >= 0 && menu.right <= innerWidth && menu.top >= box(bar).bottom - 8,
-    select: pick.height, labels,
-  };
-  gear.open = false;
-  return out;
+  const b = gear.getBoundingClientRect();
+  return { with: was, without, target: Math.min(b.width, b.height), inside: b.left >= 0 && b.right <= innerWidth };
 }"""
 
 
-def picker_costs_no_height(wall):
-    """The view settings sit behind the bar's gear (#248): at each width, with
-    the app's buttons shown or not, the gear makes the bar no taller, opening
-    it makes the bar no taller either, the menu stays on screen under the bar,
-    and its controls meet the 24 px target (WCAG 2.2, 2.5.8)."""
+def gear_costs_no_height(wall):
+    """The gear opens Settings (#384): at each width, with the app's buttons
+    shown or not, it makes the bar no taller, stays on screen and meets the
+    24 px target (WCAG 2.2, 2.5.8)."""
     for width in (420, 945, 958, 1100, 1279, 1280, 1366, 1500, 1920):
         for app in (True, False):
             page = wall.open(width, 1000, 8, query="&theme=professions")
             if not app:
                 page.evaluate("document.getElementById('new-session').hidden = true; document.getElementById('new-kind').hidden = true; document.getElementById('wrapup-open').hidden = true; dispatchEvent(new Event('resize'))")
                 page.wait_for_timeout(SETTLE_MS)
-            got = page.evaluate(PICKER)
-            ok = got["with"] == got["without"] == got["opened"] and got["inside"] and got["select"] >= 24 and min(got["labels"]) >= 24
-            wall.check(ok, f"{width} px{' with the app buttons' if app else ''}: the gear costs the bar no height and its menu fits", got)
+            got = page.evaluate(GEAR)
+            wall.check(got["with"] == got["without"] and got["inside"] and got["target"] >= 24, f"{width} px{' with the app buttons' if app else ''}: the gear costs the bar no height", got)
             page.close()
 
 
@@ -6638,7 +6823,7 @@ LIST_COLOURS = """() => {
   const rgb = (c) => c.match(/[\\d.]+/g).slice(0, 3).map(Number);
   const lum = (c) => { const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
   const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
-  const opts = [...document.querySelectorAll('#theme option')];
+  const opts = [...document.querySelectorAll('#settings select option')];
   return {
     options: opts.map((o) => { const s = getComputedStyle(o); return { chosen: o.selected, bg: s.backgroundColor, fg: s.color, ratio: Math.round(ratio(s.color, s.backgroundColor) * 10) / 10, light: lum(s.backgroundColor) > 0.2 }; }),
   };
@@ -6646,12 +6831,11 @@ LIST_COLOURS = """() => {
 
 
 def theme_list_is_dark(wall):
-    """The Characters list opens in the page's scheme (#151, #247). Windows
-    draws the native list from the select's and the options' own colours, so
-    the select is the bar's colour, never transparent, every other option the
-    wall's card colour and the chosen one the hover colour, each with its text
-    at 4.5:1 or more: a dark list in the dark scheme, a light one in the light."""
-    page = wall.open(1920, 1000, 8)
+    """The settings page's native list, New session's engines, opens in the
+    page's scheme (#151, #247). Windows draws it from the options' own
+    colours, so each wears the card's, its text at 4.5:1 or more: a dark list
+    in the dark scheme, a light one in the light."""
+    page = open_settings(wall)
     for scheme in ("dark", "light"):
         page.emulate_media(color_scheme=scheme)
         page.wait_for_timeout(100)
@@ -6660,17 +6844,17 @@ def theme_list_is_dark(wall):
           const probe = document.createElement('div');
           document.body.append(probe);
           const of = (v) => { probe.style.background = `var(${v})`; return getComputedStyle(probe).backgroundColor; };
-          const out = { card: of('--card-bg'), hover: of('--button-hover'), wall: of('--wall-bg'), select: getComputedStyle(document.getElementById('theme')).backgroundColor };
+          const out = { card: of('--card-bg') };
           probe.remove();
           return out;
         }""")
         fits = all(
-            o["bg"] == tokens["hover" if o["chosen"] else "card"] and o["light"] == (scheme == "light") and o["ratio"] >= 4.5
+            o["bg"] == tokens["card"] and o["light"] == (scheme == "light") and o["ratio"] >= 4.5
             for o in got["options"]
         )
         chosen = sum(o["chosen"] for o in got["options"])
-        wall.check(len(got["options"]) == 3 and chosen == 1 and fits and tokens["select"] == tokens["card"],
-                   f"{scheme}: the select wears its menu's colour, the chosen option the hover colour and the rest the card's, text at 4.5:1 or more",
+        wall.check(len(got["options"]) >= 2 and chosen == 1 and fits,
+                   f"{scheme}: every engine in the native list wears the card's colour, its text at 4.5:1 or more",
                    [got["options"], tokens])
     page.close()
 
@@ -6806,7 +6990,7 @@ def queue_file_follows_the_app(wall):
     })""")
     page.evaluate(
         "(v) => window.__queue.onmessage(v)",
-        {"path": first["path"], "text": None, "problem": "No queue file at this path.", "missing": True, "kept_by": "Hermes (orchestrator)"},
+        {"path": first["path"], "text": None, "problem": "No queue file at this path.", "missing": True, "kept_by": "Hermes"},
     )
     page.wait_for_function("document.querySelector('#queue-file .list-kept').textContent !== ''")
     empty = page.evaluate("""() => ({
@@ -6820,7 +7004,7 @@ def queue_file_follows_the_app(wall):
         and opened.get("Running") is True
         and after["path"].endswith("claude-queue.md")
         and gone == {"problem": "No queue file at this path.", "blocks": 0, "kept": True}
-        and empty == {"kept": "Kept by Hermes (orchestrator)", "problem": "No queue yet. It shows here once this file is written.", "empty": True}
+        and empty == {"kept": "Kept by Hermes", "problem": "No queue yet. It shows here once this file is written.", "empty": True}
     )
     wall.check(ok, "queue file: an edit repaints it and keeps open sections; a fault is one line; no file yet is the empty state, with its keeper named", [after, gone, empty])
     page.close()
@@ -6828,14 +7012,16 @@ def queue_file_follows_the_app(wall):
 
 def theme_renames_the_queue_file_keeper(wall):
     """A keeper the hook named (its voice recorded) is named as the theme worn
-    names that character; one typed with --by stays as typed."""
+    names that character; one typed with --by stays as typed. The orchestrator, by voice or by a
+    typed "(orchestrator)", is whoever holds the role now (#951; the demo's Hephaestus)."""
     page = open_app(wall, 1920, 1000)
     page.wait_for_function("window.__queue !== undefined")
     for kept, voice, theme, want in (
-        ("Hephaestus", "am_michael", "professions", "Kept by Foreman"),
-        ("Hephaestus", "am_michael", "dicebear", f"Kept by {THEMES['dicebear']['characters']['am_michael']['name']}"),
-        ("Hephaestus", "am_michael", "kourai", "Kept by Hephaestus"),
-        ("Heph (orchestrator)", None, "professions", "Kept by Heph (orchestrator)"),
+        ("Hephaestus", "am_michael", "professions", "Kept by Foreman (orchestrator)"),
+        ("Hephaestus", "am_michael", "dicebear", f"Kept by {THEMES['dicebear']['characters']['am_michael']['name']} (orchestrator)"),
+        ("Athena", "bf_emma", "kourai", "Kept by Hephaestus (orchestrator)"),
+        ("Heph (orchestrator)", None, "professions", "Kept by Foreman (orchestrator)"),
+        ("Kallos", "af_bella", "professions", f"Kept by {THEMES['professions']['characters']['af_bella']['name']}"),
         ("Editor", None, "kourai", "Kept by Editor"),
     ):
         page.evaluate("([k, v]) => window.__queue.onmessage({path: 'C:/q.md', text: '# Q', problem: null, kept_by: k, kept_voice: v})", [kept, voice])
@@ -6886,6 +7072,724 @@ def amber_door_sidepanel(wall):
     narrow.close()
 
 
+# The settings page's commands, each answering what the app would; set_ping
+# and set_phone_wall cannot start (its port is taken: on, with the reason), set_autostart comes
+# back held, so a row that shows its ask instead of the answer fails.
+SETTINGS_ANSWERS = """
+window.__answers = {
+  get_layout: false, set_layout_mode: (a) => a.compact,
+  get_ping: false, set_ping: () => false,
+  get_phone_wall: () => window.__phone ?? { on: false, running: false, why: null },
+  set_phone_wall: ({ on }) => (window.__phone = { on, running: false, why: on ? 'Not running: busy.' : null }),
+  get_autostart: { on: false, held: false, label: 'Start with Windows' },
+  set_autostart: () => ({ on: false, held: true, label: 'Start with Windows' }),
+  get_voices_mode: { tick: null, says: 'keryx now: on for 1 other session only; saved: Orchestrator only' },
+  set_voices_mode: (a) => ({ tick: a.mode, says: '' }),
+  get_fleet_files: { queue: '/fleet/queue.md', needs: '/fleet/needs-you.md' },
+  choose_queue_file: () => ({ queue: '/picked/queue.md', needs: '/picked/needs-you.md' }),
+  choose_needs_file: () => Promise.reject('needs-you.md was not saved: denied'),
+  get_launch_folder: '~/projects',
+  set_launch_folder: (a) => (a.folder.startsWith('nope') ? Promise.reject('no folder nope') : a.folder.replace(/\\/+$/, '')),
+  set_meter_shown: (a) => a.on,
+};
+"""
+
+SETTINGS_STATE = """() => {
+  const s = document.getElementById('settings');
+  const box = (el) => el.getBoundingClientRect();
+  const tog = (id) => s.querySelector(`#row-${id} .tog`);
+  const knob = (id) => getComputedStyle(tog(id).querySelector('i')).backgroundColor;
+  return {
+    open: !s.hidden && document.getElementById('main').hidden && document.querySelector('.bar').hidden,
+    rows: [...s.querySelectorAll('.settings-row')].filter((r) => !r.hidden).map((r) => r.dataset.rowId),
+    nav: [...s.querySelectorAll('.nav-item')].filter((a) => !a.hidden).length,
+    bg: getComputedStyle(document.body).backgroundColor,
+    text: getComputedStyle(s.querySelector('h1')).color,
+    knobOff: knob('ping'),
+    fillOff: getComputedStyle(tog('ping')).backgroundColor,
+    wide: document.documentElement.scrollWidth > innerWidth,
+    tabs: ['ledger-tab', 'needs-tab', 'needs-room'].filter((id) => document.getElementById(id).checkVisibility()),
+    voices: s.querySelector('#row-voices_mode [aria-checked="true"]')?.dataset.value ?? null,
+    voicesNote: s.querySelector('#note-voices_mode').textContent,
+    autostart: s.querySelector('#label-autostart').textContent,
+    queue: s.querySelector('#row-queue_file .path-val').textContent,
+    focused: document.activeElement?.id,
+  };
+}"""
+
+TRANSPARENT = "rgba(0, 0, 0, 0)"
+
+
+def open_settings(wall, width=1920, height=1000, scheme="light", init="", path="src/wall.html", **kw):
+    """The wall with the settings commands answering, on its settings page."""
+    page = open_app(wall, width, height, scheme=scheme, init=SETTINGS_ANSWERS + init, path=path, **kw)
+    if not path.endswith("#settings"):
+        page.click("#settings-open")
+    page.wait_for_selector("#settings:not([hidden]) #row-ping:not([hidden])")
+    page.wait_for_timeout(SETTLE_MS)
+    return page
+
+
+def settings_view(wall):
+    """The settings page (#384) at 1920 and 390 in each colour
+    scheme, emulated for real: it stands in the wall's place with every row
+    and section, the toggles' knob and fill drawn from defined tokens (none
+    transparent), the Ledger and Needs you tabs behind it, no sideways scroll.
+    Search filters by label and description; '/' focuses it, Escape clears
+    it, then goes back. $KLEPSYDRA_SETTINGS_SHOTS names a folder for a
+    screenshot of each."""
+    seen = {}
+    for width, height in ((1920, 1000), (390, 844)):
+        for scheme in ("dark", "light"):
+            page = open_settings(wall, width, height, scheme=scheme)
+            st = page.evaluate(SETTINGS_STATE)
+            tag = f"{width} {scheme}"
+            seen[(width, scheme)] = st
+            wall.check(st["open"] and len(st["rows"]) == 14 and st["nav"] == 7, f"{tag}: the page stands in the wall's place with 14 rows in 7 sections", st)
+            wall.check(TRANSPARENT not in (st["knobOff"], st["fillOff"]), f"{tag}: an off toggle's knob and track are drawn", [st["knobOff"], st["fillOff"]])
+            # Measured with the pointer still over it: wall.css's button:hover must not hide the new state.
+            page.click("#row-compact .tog")
+            # Its transitions finish first: a loaded machine runs them slower than the clock.
+            page.wait_for_function("document.querySelector('#row-compact .tog').getAttribute('aria-checked') === 'true'")
+            page.evaluate("() => { getComputedStyle(document.querySelector('#row-compact .tog i')).transform; return Promise.all(document.getAnimations().map((a) => a.finished)); }")
+            on = page.evaluate("""() => { const t = document.querySelector('#row-compact .tog');
+              return { checked: t.getAttribute('aria-checked'), knob: getComputedStyle(t.querySelector('i')).backgroundColor, fill: getComputedStyle(t).backgroundColor }; }""")
+            wall.check(
+                on["checked"] == "true" and TRANSPARENT not in (on["knob"], on["fill"]) and on["fill"] == st["text"],
+                f"{tag}: an on toggle reads as on under the pointer (track in the text colour, knob drawn)",
+                on,
+            )
+            wall.check(not st["wide"] and st["tabs"] == [], f"{tag}: no sideways scroll; the Ledger and Needs you tabs wait behind the page", [st["wide"], st["tabs"]])
+            shots = os.environ.get("KLEPSYDRA_SETTINGS_SHOTS")
+            if shots:
+                page.evaluate("scrollTo(0, 0)")
+                page.screenshot(path=str(pathlib.Path(shots) / f"klepsydra-384-settings-{width}-{scheme}.png"))
+            if width == 1920 and scheme == "dark":
+                page.fill("#settings-search-input", "PING")
+                page.wait_for_timeout(50)
+                found = page.evaluate(SETTINGS_STATE)["rows"]
+                wall.check(found == ["ping"], "search finds Ping by its label, ignoring case", found)
+                page.fill("#settings-search-input", "tailscale")
+                page.wait_for_timeout(50)
+                found = page.evaluate(SETTINGS_STATE)["rows"]
+                wall.check(found == ["phone_wall"], "and the Phone wall by its description", found)
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(50)
+                after = page.evaluate(SETTINGS_STATE)
+                wall.check(len(after["rows"]) == 14 and after["open"], "Escape in the search clears it and stays on the page", [len(after["rows"]), after["open"]])
+                page.focus("#row-new_session_default select")
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(50)
+                wall.check(page.evaluate(SETTINGS_STATE)["open"], "Escape on a select stays on the page", True)
+                page.focus("#settings-back")
+                page.keyboard.press("/")
+                wall.check(page.evaluate("document.activeElement.id") == "settings-search-input", "'/' focuses the search", page.evaluate("document.activeElement.id"))
+                page.focus("#settings-back")
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(50)
+                back = page.evaluate("() => ({ settings: !document.getElementById('settings').hidden, main: !document.getElementById('main').hidden, hash: location.hash })")
+                wall.check(back == {"settings": False, "main": True, "hash": ""}, "Escape elsewhere goes back to the wall and clears #settings", back)
+            page.close()
+    for width in (1920, 390):
+        dark, light = seen[(width, "dark")], seen[(width, "light")]
+        wall.check(dark["bg"] != light["bg"] and dark["text"] != light["text"], f"{width}: the dark and light schemes really differ", [dark["bg"], light["bg"]])
+
+
+def settings_rows_show_answers(wall):
+    """Each row the app answers sends its command once and shows the answer:
+    a refused Ping stays off, a busy-port Phone wall is on with why, autostart
+    comes back held and greys out, Voices shows keryx's live state (no mode
+    when none matches) with its line, the queue file shows the path the
+    picker returned at once, and a refusal leaves the path and says why.
+    Off Windows the app refuses Ping, and its row goes."""
+    page = open_settings(wall)
+    st = page.evaluate(SETTINGS_STATE)
+    wall.check(
+        st["voices"] is None and st["voicesNote"].startswith("keryx now: on for 1 other session") and st["autostart"] == "Start with Windows" and st["queue"] == "/fleet/queue.md",
+        "the rows read the app's answers: keryx's live state, the system's name for autostart, the queue path",
+        st,
+    )
+    reads = page.evaluate("window.__calls.filter(([c]) => c === 'get_fleet_files').length")
+    wall.check(reads == 1, "the two file rows share one read", reads)
+
+    def click(selector):
+        page.evaluate("window.__calls = []")
+        # Forced: a held switch is aria-disabled on purpose, and must send nothing when clicked.
+        page.click(selector, force=True)
+        page.wait_for_timeout(100)
+        return page.evaluate("window.__calls.filter(([c]) => !['plugin:log|log'].includes(c))")
+
+    for row, cmd, args, shown, note in (
+        ("compact", "set_layout_mode", {"compact": True}, "true", ""),
+        ("ping", "set_ping", {"on": True}, "false", "Not changed: the app kept it off."),
+        ("phone_wall", "set_phone_wall", {"on": True}, "true", "Not running: busy."),
+        ("autostart", "set_autostart", {"enabled": True}, "false", "Held as it is: KLEPSYDRA_NO_AUTOSTART is set."),
+    ):
+        sent = click(f"#row-{row} .tog")
+        got = page.evaluate(f"() => [document.querySelector('#row-{row} .tog').getAttribute('aria-checked'), document.getElementById('note-{row}').textContent]")
+        wall.check(sent == [[cmd, args]] and got == [shown, note], f"{row}: sends {cmd} once and shows its answer", [sent, got])
+    held = page.evaluate("document.querySelector('#row-autostart .tog').getAttribute('aria-disabled')")
+    sent = click("#row-autostart .tog")
+    wall.check(held == "true" and sent == [], "a held autostart greys out and sends nothing", [held, sent])
+
+    sent = click("#row-voices_mode [data-value='everyone']")
+    got = page.evaluate("() => [document.querySelector('#row-voices_mode [aria-checked=\"true\"]')?.dataset.value, document.getElementById('note-voices_mode').textContent]")
+    wall.check(sent == [["set_voices_mode", {"mode": "everyone"}]] and got == ["everyone", ""], "Voices sends the mode and shows the one saved", [sent, got])
+    page.keyboard.press("ArrowRight")
+    page.wait_for_timeout(100)
+    got = page.evaluate("() => [document.activeElement.dataset.value, document.activeElement.getAttribute('aria-checked'), [...document.querySelectorAll('#row-voices_mode [role=radio]')].map((b) => b.tabIndex)]")
+    wall.check(got == ["off", "true", [-1, -1, 0]], "arrow keys move and choose within the group, one tab stop", got)
+
+    sent = click("#row-queue_file .btn-action")
+    got = page.evaluate("() => [...document.querySelectorAll('#settings .path-val')].map((p) => p.textContent)")
+    wall.check(
+        sent == [["choose_queue_file", None]] and got == ["/picked/queue.md", "/picked/needs-you.md"],
+        "the file rows show both paths the picker's answer holds, at once (Needs you moves beside a new queue file)",
+        [sent, got],
+    )
+    sent = click("#row-needs_file .btn-action")
+    got = page.evaluate("() => [document.querySelector('#row-needs_file .path-val').textContent, document.getElementById('note-needs_file').textContent]")
+    wall.check(got == ["/picked/needs-you.md", "Not changed: needs-you.md was not saved: denied"], "a refused pick keeps the path and says why", got)
+
+    # A slow app: arrow keys held over Voices send the first mode and the last, not one a step.
+    page.evaluate("""() => { window.__answers.set_voices_mode = (a) => new Promise((r) => setTimeout(() => r({ tick: a.mode, says: '' }), 300)); window.__calls = []; }""")
+    page.focus("#row-voices_mode [aria-checked='true']")
+    for key in ("ArrowLeft", "ArrowLeft", "ArrowRight", "ArrowLeft", "End"):
+        page.keyboard.press(key)
+    page.wait_for_timeout(900)
+    sent = page.evaluate("window.__calls.filter(([c]) => c === 'set_voices_mode').map(([, a]) => a.mode)")
+    got = page.evaluate("document.querySelector('#row-voices_mode [aria-checked=\"true\"]').dataset.value")
+    wall.check(len(sent) == 2 and sent[-1] == "off" and got == "off", "a held key over Voices runs fleet voices twice at most, ending on the last mode", [sent, got])
+    page.close()
+
+    page = open_app(
+        wall,
+        init=SETTINGS_ANSWERS
+        + """window.__answers.get_ping = () => Promise.reject('Ping plays on Windows only.');
+        window.__answers.get_autostart = { on: true, held: false, label: 'Start at login' };""",
+        path="src/wall.html#settings",
+    )
+    page.wait_for_selector("#settings:not([hidden]) #row-phone_wall:not([hidden])")
+    page.wait_for_timeout(SETTLE_MS)
+    st = page.evaluate(SETTINGS_STATE)
+    wall.check(
+        "ping" not in st["rows"] and len(st["rows"]) == 13 and st["autostart"] == "Start at login",
+        "off Windows: no Ping row, and autostart is 'Start at login'",
+        st["rows"],
+    )
+    page.close()
+
+
+def settings_bound_controls(wall):
+    """A row for a control the wall already has runs that control's own
+    function: the density, the layout and the meter follow a change made
+    elsewhere; Characters goes through its guards (worn before saved, saved once after a held arrow key,
+    never a theme that failed to load); New session lists the engines the
+    button does, by their real ids, and a choice moves the button."""
+    init = "window.__engines = { claude: ['personal', 'rit'], agy: false, copilot: true }; window.__nsprefs = { default: 'claude:rit', last: null };"
+    page = open_settings(wall, init=init)
+
+    def calls(c):
+        return page.evaluate(f"window.__calls.filter(([x]) => x === '{c}')")
+
+    page.click("#row-card_density [data-value='compact']")
+    page.wait_for_timeout(100)
+    got = page.evaluate("() => [document.querySelector('#row-card_density [aria-checked=true]').dataset.value, document.querySelector('.set-stage').dataset.density]")
+    wall.check(calls("set_wall_density")[-1:] == [["set_wall_density", {"density": "compact"}]] and got == ["compact", "compact"], "the density from the page is saved, checked and shown in the preview", got)
+
+    page.evaluate("window.__calls = []")
+    page.click("#row-character_theme [data-value=professions]")
+    page.wait_for_timeout(1000)
+    got = page.evaluate("() => [document.documentElement.dataset.theme, document.querySelector('#row-character_theme [aria-checked=true]').dataset.value]")
+    wall.check(calls("set_theme") == [["set_theme", {"theme": "professions"}]] and got == ["professions", "professions"], "a theme from the page is worn, checked on its row, then saved once", got)
+    page.evaluate("window.__calls = []")
+    page.focus("#row-character_theme [aria-checked='true']")
+    for key in ("ArrowUp", "ArrowDown", "ArrowUp", "ArrowDown", "ArrowDown"):
+        page.keyboard.press(key)
+    page.wait_for_timeout(1200)
+    saved = calls("set_theme")
+    wall.check(len(saved) == 1 and saved[0][1]["theme"] == page.evaluate("document.documentElement.dataset.theme"), "a held arrow key saves once, where the row rests", saved)
+    # A theme whose file will not load (a fresh page, so no step above loaded it).
+    failing = open_settings(wall, init=init, before=lambda p: p.route("**/fleet/themes/dicebear.json*", lambda r: r.abort()))
+    worn = failing.evaluate("document.documentElement.dataset.theme")
+    failing.evaluate("window.__calls = []")
+    failing.click("#row-character_theme [data-value=dicebear]")
+    failing.wait_for_timeout(1200)
+    got = failing.evaluate("() => [document.querySelector('#row-character_theme [aria-checked=true]').dataset.value, document.getElementById('note-character_theme').textContent, window.__calls.filter(([c]) => c === 'set_theme')]")
+    wall.check(got[2] == [] and got[0] == worn and got[1].startswith("Not switched"), "a theme that failed to load is never saved; the row goes back and says why", got)
+    failing.close()
+
+    opts = page.evaluate("[...document.querySelectorAll('#row-new_session_default option')].map((o) => o.value)")
+    shown = page.evaluate("document.querySelector('#row-new_session_default select').value")
+    wall.check(opts == ["", "claude:personal", "claude:rit", "copilot"] and shown == "claude:rit", "New session lists + New session's engines by real id, the saved one shown", [opts, shown])
+    page.select_option("#row-new_session_default select", "copilot")
+    page.wait_for_timeout(150)
+    got = page.evaluate("document.querySelector('#new-session .new-label').textContent")
+    wall.check(calls("set_new_session_default")[-1:] == [["set_new_session_default", {"id": "copilot"}]] and got.startswith("New Copilot"), "a choice saves the real id and moves the + New session button", got)
+    page.select_option("#row-new_session_default select", "")
+    page.wait_for_timeout(150)
+    wall.check(calls("set_new_session_default")[-1:] == [["set_new_session_default", {"id": None}]], "Last used saves no default", calls("set_new_session_default")[-1:])
+
+    page.click("#settings-back")
+    page.wait_for_timeout(100)
+    page.evaluate("location.hash = '#settings'")
+    page.wait_for_timeout(SETTLE_MS)
+    # The tray hides the meter while the page is open: the row and the preview follow.
+    page.evaluate("window.__meter.onmessage(false)")
+    page.wait_for_timeout(50)
+    got = page.evaluate("[document.querySelector('#row-meter_shown .tog').getAttribute('aria-checked'), document.querySelector('.set-stage').dataset.meter]")
+    page.click("#row-meter_shown .tog")
+    page.wait_for_timeout(100)
+    back = page.evaluate("[document.querySelector('#row-meter_shown .tog').getAttribute('aria-checked'), document.querySelector('.set-stage').dataset.meter]")
+    wall.check(got == ["false", "off"] and back == ["true", "on"] and calls("set_meter_shown") == [["set_meter_shown", {"on": True}]], "the meter hidden from the tray shows as hidden, and the switch brings it back", [got, back])
+    page.click("#row-needs_layout [data-value=D]")
+    page.wait_for_timeout(100)
+    got = page.evaluate("[document.querySelector('#row-needs_layout [aria-checked=true]').dataset.value, document.querySelector('.set-stage').dataset.layout]")
+    wall.check(calls("set_needs_layout") == [["set_needs_layout", {"layout": "D"}]] and got == ["D", "D"], "a layout from the page is saved once, checked and shown in the preview", [calls("set_needs_layout"), got])
+    page.close()
+
+    # A saved default that cannot start now (agy not installed) stays listed, with what starts instead.
+    page = open_settings(wall, init="window.__engines = { claude: ['personal'], agy: false, copilot: false }; window.__nsprefs = { default: 'agy', last: null };")
+    got = page.evaluate("""() => [[...document.querySelectorAll('#row-new_session_default option')].map((o) => o.value),
+      document.querySelector('#row-new_session_default select').value, document.getElementById('note-new_session_default').textContent]""")
+    wall.check(
+        got[0] == ["", "claude:personal", "agy"] and got[1] == "agy" and got[2] == "Antigravity cannot start now, so + New session starts Claude.",
+        "only engines that can start are offered; a saved one that cannot is shown with what starts instead",
+        got,
+    )
+    page.close()
+
+
+def settings_by_hash(wall):
+    """The tray's Settings... opens the page on a wall made then (it loads
+    wall.html#settings) and on one already open (the app sets the hash);
+    Back clears the hash, so the next Settings... opens it again."""
+    page = open_app(wall, init=SETTINGS_ANSWERS, path="src/wall.html#settings")
+    page.wait_for_timeout(SETTLE_MS)
+    first = page.evaluate("() => [!document.getElementById('settings').hidden, document.activeElement.id]")
+    wall.check(first == [True, "settings-search-input"], "a wall opened on #settings shows the page, the search focused", first)
+    page.click("#settings-back")
+    page.wait_for_timeout(100)
+    back = page.evaluate("() => [document.getElementById('settings').hidden, location.hash, document.activeElement.closest('.gear') !== null]")
+    wall.check(back == [True, "", True], "Back shows the wall, clears the hash and gives focus to the gear", back)
+    page.evaluate("location.hash = '#settings'")
+    page.wait_for_timeout(100)
+    again = page.evaluate("!document.getElementById('settings').hidden")
+    wall.check(again, "the hash set on a wall already open shows the page again", again)
+    page.evaluate("location.hash = ''")
+    page.wait_for_timeout(100)
+    wall.check(page.evaluate("document.getElementById('settings').hidden"), "Open wall (the app clears the hash) shows the cards", True)
+    page.close()
+
+    # The tray's Settings... sends an empty focus with the hash (show_wall), in either order:
+    # the page stays. A card asked for from the gauge leaves the page and takes the focus,
+    # whether the app's hash clear runs before the focus or the focus comes alone.
+    page = open_app(wall, init=SETTINGS_ANSWERS, path="src/wall.html#settings")
+    page.wait_for_timeout(SETTLE_MS)
+    send(page, {"focus": ""})
+    after_new = page.evaluate("!document.getElementById('settings').hidden")
+    page.click("#settings-back")
+    page.wait_for_timeout(100)
+    page.evaluate("() => { location.hash = '#settings'; window.__channel.onmessage({ focus: '' }); }")
+    page.wait_for_timeout(SETTLE_MS)
+    after_open = page.evaluate("!document.getElementById('settings').hidden")
+    wall.check([after_new, after_open] == [True, True], "the empty focus sent with Settings... keeps the page, on a new wall and an open one", [after_new, after_open])
+    card = "demo-2-af_bella"
+    shown = "() => [document.getElementById('settings').hidden, location.hash, document.activeElement?.dataset?.key ?? null]"
+    page.evaluate("(k) => { location.hash = ''; window.__channel.onmessage({ focus: k }); }", card)
+    page.wait_for_timeout(SETTLE_MS)
+    hash_first = page.evaluate(shown)
+    page.evaluate("location.hash = '#settings'")
+    page.wait_for_timeout(SETTLE_MS)
+    send(page, {"focus": card})
+    focus_alone = page.evaluate(shown)
+    wall.check(
+        hash_first == [True, "", card] and focus_alone == [True, "", card],
+        "a card asked for from the gauge leaves the page with the focus on the card, the hash cleared first or not",
+        [hash_first, focus_alone],
+    )
+    page.close()
+
+    # The tray's Settings... over an open portrait, End confirmation, session menu or engine
+    # menu dismisses each (never confirms), so none is left over the page.
+    page = open_app(wall, init=SETTINGS_ANSWERS)
+    card = page.locator(".card[data-key='demo-2-af_bella']")
+    left = {}
+    for what in ("portrait", "end", "menu", "engines"):
+        if what == "portrait":
+            card.locator(".look").click()
+            page.wait_for_selector("#portrait[open]")
+        elif what == "end":
+            open_menu(page, card)
+            page.get_by_role("menuitem", name="End session…").click()
+            page.wait_for_selector("#end-dialog[open]")
+        elif what == "menu":
+            open_menu(page, card)
+        else:
+            page.evaluate("document.getElementById('new-menu').showPopover()")
+        page.evaluate("window.__calls = []; location.hash = '#settings'")
+        page.wait_for_selector("#settings:not([hidden]) #row-ping:not([hidden])")
+        page.wait_for_timeout(SETTLE_MS)
+        left[what] = page.evaluate(
+            """() => [[...document.querySelectorAll('dialog[open], :popover-open, #session-menu:not([hidden])')].map((e) => e.id),
+              window.__calls.filter(([c]) => c === 'end_session').length, document.activeElement.id]"""
+        )
+        page.click("#settings-back")
+        page.wait_for_timeout(SETTLE_MS)
+    wall.check(
+        all(v == [[], 0, "settings-search-input"] for v in left.values()),
+        "Settings... over a portrait, End confirmation, session menu or engine menu dismisses it, ends nothing, and focuses the search",
+        left,
+    )
+    page.close()
+
+    # A Ledger open on one session comes back on that session after the page.
+    page = open_app(wall, init=SETTINGS_ANSWERS)
+    page.evaluate("window.__answers.ledger_today = () => fetch('/scripts/fixtures/ledger-demo.json').then((r) => r.json()).then(({ at, ...v }) => v)")
+    page.locator(".card[data-key='demo-2-af_bella'] .chip").click()
+    page.wait_for_selector("#ledger .scope")
+    page.evaluate("location.hash = '#settings'")
+    page.wait_for_selector("#settings:not([hidden]) #row-ping:not([hidden])")
+    page.click("#settings-back")
+    page.wait_for_selector("#ledger[open] .ledger-content table")
+    scope = page.evaluate("() => [document.querySelector('#ledger .scope')?.textContent ?? '', document.activeElement.closest('.gear') !== null]")
+    wall.check("Showing Kallos only" in scope[0] and scope[1], "Back reopens the Ledger on the same session and leaves focus on the gear", scope)
+    page.close()
+
+    # Under 1200 px a panel is a modal dialog: the page shuts it (no hidden modal holds the
+    # focus), keeps Ctrl+Alt+L from opening one, and reopens it on Back.
+    page = open_app(wall, 945, 1000, init=SETTINGS_ANSWERS)
+    page.click("#ledger-open")
+    page.wait_for_timeout(SETTLE_MS)
+    modal = page.evaluate("document.querySelector('dialog:modal')?.id ?? null")
+    page.evaluate("location.hash = '#settings'")
+    page.wait_for_selector("#settings:not([hidden]) #row-ping:not([hidden])")
+    page.wait_for_timeout(SETTLE_MS)
+    page.keyboard.press("Control+Alt+l")
+    page.wait_for_timeout(100)
+    page.evaluate("window.__calls = []")
+    page.click("#row-ping .tog")
+    page.wait_for_timeout(100)
+    got = page.evaluate("() => [document.querySelector('dialog[open]')?.id ?? null, window.__calls.filter(([c]) => c === 'set_ping').length]")
+    wall.check(modal == "ledger" and got == [None, 1], "a modal Ledger shuts under the page, Ctrl+Alt+L opens none, and the page takes clicks", [modal, got])
+    page.click("#settings-back")
+    page.wait_for_timeout(SETTLE_MS)
+    back = page.evaluate("document.getElementById('ledger').open")
+    wall.check(back, "Back reopens the Ledger that was open", back)
+    page.close()
+
+
+def settings_late_read(wall):
+    """A read still on its way when a choice is made never undoes it: keryx
+    can take over a second to answer (#493 round 3)."""
+    page = open_app(wall, init=SETTINGS_ANSWERS + "window.__answers.get_voices_mode = () => new Promise((r) => setTimeout(() => r({ tick: 'heph', says: 'old' }), 1200));", path="src/wall.html#settings")
+    page.click("#row-voices_mode [data-value=everyone]")
+    page.wait_for_timeout(1500)
+    got = page.evaluate("[document.querySelector('#row-voices_mode [aria-checked=true]')?.dataset.value, document.getElementById('note-voices_mode').textContent, [...document.querySelectorAll('.set-stage .speaks')].length]")
+    wall.check(got == ["everyone", "", 5], "a slow read that began before the click changes nothing, on the row or the preview", got)
+    page.close()
+
+
+def settings_slow_theme(wall):
+    """A character set whose file never answers holds no other pick back: it
+    says it is loading, and a later pick is worn and saved at once."""
+    held = []
+    # Held before the page opens: its picker's faces ask for every set at once.
+    page = open_app(wall, init=SETTINGS_ANSWERS, before=lambda p: p.route("**/fleet/themes/dicebear.json*", lambda r: held.append(r)), path="src/wall.html#settings")
+    page.wait_for_selector("#row-character_theme [data-value=dicebear]")
+    now = "[document.documentElement.dataset.theme, document.querySelector('#row-character_theme [aria-checked=true]')?.dataset.value, document.getElementById('note-character_theme').textContent, document.querySelector('#row-character_theme [role=radiogroup]').hasAttribute('aria-busy')]"
+    page.click("#row-character_theme [data-value=dicebear]")
+    page.wait_for_timeout(THEME_WAIT_MS + 300)
+    got = page.evaluate(now)
+    wall.check(got == ["kourai", "dicebear", "Loading the DiceBear theme…", True], "a file that never answers: the row says the theme is loading", [got, len(held)])
+    page.click("#row-character_theme [data-value=professions]")
+    page.wait_for_timeout(SAVE_MS + 300)
+    got = page.evaluate(now)
+    saved = page.evaluate("window.__calls.filter(([c]) => c === 'set_theme').map(([, a]) => a.theme)")
+    wall.check(got == ["professions", "professions", "", False] and saved == ["professions"], "a later pick is worn and saved at once, the first never", [got, saved])
+    page.close()
+
+
+def settings_preview_motion(wall):
+    """Under reduced motion the preview's figures stand still and fetch no
+    video; allowed again, they load and play."""
+    page = open_settings(wall, motion="reduce")
+    vids = "[...document.querySelectorAll('.set-stage video.loop')].map((v) => [Boolean(v.poster), Boolean(v.querySelector('source')), v.paused])"
+
+    def asked():
+        return [u for u in page.seen["asked"] if u.endswith(".webm")]
+
+    page.wait_for_timeout(1000)
+    got = page.evaluate(vids)
+    wall.check(got == [[True, False, True]] * 2 and asked() == [], "reduced motion: the preview shows two posters and fetches no video", [got, asked()])
+    page.emulate_media(reduced_motion="no-preference")
+    page.wait_for_timeout(1500)
+    got = page.evaluate(vids)
+    wall.check(got == [[True, True, False]] * 2, "motion allowed again: both figures move", got)
+    page.close()
+
+
+def settings_phone_wall_busy(wall):
+    """A phone wall saved on whose port was taken at the start shows On with
+    the reason, lights no phone in the preview, and can be switched off."""
+    page = open_app(wall, init=SETTINGS_ANSWERS + "window.__phone = { on: true, running: false, why: 'Not running: busy.' };", path="src/wall.html#settings")
+    page.wait_for_timeout(SETTLE_MS)
+    now = "[document.querySelector('#row-phone_wall .tog').getAttribute('aria-checked'), document.getElementById('note-phone_wall').textContent, document.querySelector('.set-stage').dataset.phone]"
+    got = page.evaluate(now)
+    wall.check(got == ["true", "Not running: busy.", "off"], "saved on with its port taken: On, with the reason, and no phone lit", got)
+    page.evaluate("window.__calls = []")
+    page.click("#row-phone_wall .tog")
+    page.wait_for_timeout(100)
+    got = [page.evaluate(now), page.evaluate("window.__calls.filter(([c]) => c === 'set_phone_wall')")]
+    wall.check(got == [["false", "", "off"], [["set_phone_wall", {"on": False}]]], "one click switches it off and the reason goes", got)
+    page.close()
+
+
+def settings_unread_row(wall):
+    """A setting the app cannot read keeps its row and says so until a read
+    succeeds; one this system lacks has no row."""
+    page = open_app(wall, init=SETTINGS_ANSWERS + "window.__answers.get_launch_folder = () => window.__fixed ? '~/projects' : Promise.reject('prefs.json could not be read.'); window.__answers.get_ping = () => Promise.reject('Ping plays on Windows only.');", path="src/wall.html#settings")
+    page.wait_for_timeout(SETTLE_MS)
+    now = "[document.getElementById('row-launch_folder').checkVisibility(), document.getElementById('note-launch_folder').textContent, document.querySelector('#row-launch_folder input').value, document.getElementById('row-ping').checkVisibility()]"
+    got = page.evaluate(now)
+    wall.check(got[:2] == [True, "Not read: prefs.json could not be read."] and not got[3], "an unread setting says why; Ping, which this system lacks, has no row", got)
+    page.evaluate("window.__fixed = true; dispatchEvent(new Event('focus'))")
+    page.wait_for_timeout(200)
+    got = page.evaluate(now)
+    wall.check(got == [True, "", "~/projects", False], "read again, it shows its value and the note goes", got)
+    page.close()
+
+
+def settings_keeps_needs_you(wall):
+    """Needs you open in the Amber Door is there again after Settings, in the
+    layout chosen there."""
+    for layout, how in ((None, "in the same layout"), ("B", "as the page of Two rooms")):
+        page = open_app(wall, init=SETTINGS_ANSWERS + "window.__layout = 'E';")
+        page.keyboard.press("n")
+        page.wait_for_timeout(SETTLE_MS)
+        shown = "document.getElementById('needs-room').checkVisibility()"
+        before = page.evaluate(shown)
+        page.keyboard.press("Control+,")
+        page.wait_for_selector("#settings:not([hidden])")
+        if layout:
+            page.click(f"#row-needs_layout [data-value={layout}]")
+        page.click("#settings-back")
+        page.wait_for_timeout(SETTLE_MS)
+        got = [before, page.evaluate(shown), page.evaluate("document.getElementById('needs-pill').getAttribute('aria-pressed')")]
+        wall.check(got[:2] == [True, True], f"Needs you is open again after Settings, {how}", got)
+        page.close()
+
+
+def settings_over_today(wall):
+    """Today rests under the settings page, where it has no size, and is laid
+    out for the window it comes back to."""
+    size = "(() => { const L = window.__clockLayout; return [L.VH, L.H, ...L.rows.map((r) => Math.round(r.h)), Math.round(document.getElementById('wc-stage').getBoundingClientRect().bottom)]; })()"
+    drawn = "!document.getElementById('water-clock').hidden"
+
+    def today(width, height):
+        page = wall.open(width, height, 16, query="&perf")
+        page.keyboard.press("t")
+        painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+        page.wait_for_timeout(SETTLE_MS)
+        return page
+
+    page = today(1600, 900)
+    page.keyboard.press("Control+,")
+    page.wait_for_selector("#settings:not([hidden])")
+    at_rest = page.evaluate(drawn)
+    page.set_viewport_size({"width": 1200, "height": 700})
+    page.wait_for_timeout(SETTLE_MS)
+    page.click("#settings-back")
+    page.wait_for_timeout(SETTLE_MS)
+    back = [page.evaluate(drawn), page.evaluate(size)]
+    page.close()
+    page = today(1200, 700)
+    fresh = page.evaluate(size)
+    page.close()
+    wall.check(not at_rest and back == [True, fresh], "Today rests under Settings, and comes back laid out for the window as it is now", [at_rest, back, fresh])
+
+
+def gauge_tray_after_hiding(wall):
+    """Hiding the meter puts the plain icon in the tray, so showing it again
+    sends the level even when the reading has not moved."""
+    page = wall.browser.new_page(viewport={"width": 700, "height": 400})
+    page.add_init_script(f"const usage = {json.dumps(readings())};" + """
+      window.__levels = 0;
+      window.__TAURI__ = { core: {
+        Channel: class { },
+        invoke: (cmd, args) => {
+          if (cmd === 'meter_subscribe') { window.__meter = args.onMessage; setTimeout(() => args.onMessage.onmessage(true), 0); }
+          if (cmd === 'set_tray_level') window.__levels += 1;
+          return Promise.resolve(cmd === 'read_usage' ? usage : null);
+        } } };
+    """)
+    watch(page)
+    page.goto(f"http://127.0.0.1:{wall.port}/src/index.html")
+    page.wait_for_timeout(1500)
+    first = page.evaluate("window.__levels")
+    page.evaluate("window.__meter.onmessage(false)")
+    page.wait_for_timeout(200)
+    page.evaluate("window.__meter.onmessage(true)")
+    page.wait_for_timeout(1500)
+    again = page.evaluate("window.__levels")
+    wall.check(first == 1 and again == 2, "the tray's level is drawn once, and again after the meter was hidden", [first, again])
+    page.close()
+
+
+def settings_text_and_reset(wall):
+    """The folder new sessions start in saves on Enter or on leaving the
+    field, never on Escape; a refusal keeps what was typed and says why; the
+    row shows the folder as the app saved it. A changed row is marked and its
+    Reset sends the default."""
+    page = open_settings(wall)
+    sel = "#row-launch_folder input"
+
+    def state():
+        return page.evaluate("[document.querySelector('#row-launch_folder input').value, document.getElementById('note-launch_folder').textContent, !document.querySelector('#row-launch_folder .row-reset').hidden, !document.getElementById('settings').hidden]")
+
+    def sent():
+        got = page.evaluate("window.__calls.filter(([c]) => c === 'set_launch_folder').map(([, a]) => a.folder)")
+        page.evaluate("window.__calls = []")
+        return got
+
+    wall.check(state() == ["~/projects", "", True, True], "the saved folder shows, marked as changed", state())
+    page.fill(sel, "~/elsewhere")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(50)
+    wall.check(state() == ["~/projects", "", True, True] and sent() == [], "Escape puts the saved folder back, sends nothing and stays on the page", state())
+    page.fill(sel, "~/work///")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(100)
+    page.focus("#row-ping .tog")
+    page.wait_for_timeout(100)
+    got = sent()
+    wall.check(got == ["~/work///"] and state()[0] == "~/work", "Enter saves once and shows the folder the app kept", [got, state()])
+    page.fill(sel, "nope")
+    page.focus("#row-ping .tog")
+    page.wait_for_timeout(100)
+    got = sent()
+    wall.check(got == ["nope"] and state()[:2] == ["nope", "Not changed: no folder nope"], "leaving the field saves; a refusal keeps what was typed and says why", [got, state()])
+    page.fill(sel, "~/work")
+    page.focus("#row-ping .tog")
+    page.wait_for_timeout(100)
+    back = [state()[:2], page.get_attribute(sel, "aria-invalid"), sent()]
+    wall.check(back == [["~/work", ""], None, []], "the saved folder typed back sends nothing and ends the refusal", back)
+    page.fill(sel, "nope")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(100)
+    refused = [state()[:2], page.get_attribute(sel, "aria-invalid")]
+    page.fill(sel, "~/work/")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(100)
+    fixed = [state()[:2], page.get_attribute(sel, "aria-invalid"), sent()]
+    wall.check(refused == [["nope", "Not changed: no folder nope"], "true"] and fixed == [["~/work", ""], None, ["nope", "~/work/"]],
+               "a folder put right with Enter ends the refusal, the focus still in the field", [refused, fixed])
+    page.fill(sel, "nope")
+    page.focus("#row-ping .tog")
+    page.wait_for_timeout(100)
+    page.evaluate("window.__answers.get_launch_folder = '~/work'; dispatchEvent(new Event('focus'))")
+    page.wait_for_timeout(100)
+    sent()
+    bad = page.get_attribute(sel, "aria-invalid")
+    wall.check(state()[:2] == ["~/work", ""] and bad is None, "back at the window, the saved folder shows and the old refusal is gone", [state(), bad])
+    page.evaluate("() => { const set = window.__answers.set_launch_folder; window.__set = set; window.__answers.set_launch_folder = (a) => new Promise((ok) => setTimeout(() => ok(set(a)), 300)); }")
+    page.fill(sel, "~/slow/")
+    page.keyboard.press("Enter")
+    page.fill(sel, "~/slower")
+    page.wait_for_timeout(500)
+    wall.check(state()[0] == "~/slower", "words typed while a save runs stay in the field", state())
+    page.keyboard.press("Escape")
+    wall.check(state()[0] == "~/slow", "Escape then shows what that save kept", state())
+    page.evaluate("() => { window.__answers.set_launch_folder = window.__set; }")
+    sent()
+    page.click("#row-launch_folder .row-reset")
+    page.wait_for_timeout(100)
+    got = sent()
+    wall.check(got == ["~"] and state()[:3] == ["~", "", False], "Reset sends the default and the mark goes", [got, state()])
+    page.close()
+
+
+def settings_keys_and_place(wall):
+    """Ctrl+, opens the page and Back returns to the same place on the wall;
+    M hides the meter and brings it back, from the wall alone; no key of the
+    wall's acts behind the page."""
+    page = open_app(wall, 1000, 700, init=SETTINGS_ANSWERS + "window.__layout = 'B';")
+    page.evaluate("scrollTo(0, 400)")
+    was = page.evaluate("scrollY")
+    page.keyboard.press("m")
+    page.wait_for_timeout(100)
+    page.keyboard.press("m")
+    page.wait_for_timeout(100)
+    sent = "window.__calls.filter(([c]) => c === 'set_meter_shown').map(([, a]) => a.on)"
+    wall.check(page.evaluate(sent) == [False, True], "M hides the meter, then brings it back", page.evaluate(sent))
+    page.keyboard.press("Control+,")
+    page.wait_for_selector("#settings:not([hidden]) #row-ping:not([hidden])")
+    page.focus("#row-ping .tog")
+    view = "[document.body.dataset.view ?? null, document.querySelector('#needs-room')?.checkVisibility() ?? null, document.querySelector('dialog[open]')?.id ?? null]"
+    before = page.evaluate(view)
+    for key in ("m", "n", "a", "t", "Control+Alt+l"):
+        page.keyboard.press(key)
+    page.wait_for_timeout(100)
+    got = [page.evaluate(sent), page.evaluate(view) == before, page.evaluate("!document.getElementById('settings').hidden")]
+    wall.check(got == [[False, True], True, True], "with the page open, M, N, A, T and Ctrl+Alt+L do nothing", got)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(SETTLE_MS)
+    now = page.evaluate("scrollY")
+    wall.check(was > 0 and now == was, "Escape returns to the wall where it was scrolled to", [was, now])
+    page.close()
+
+
+READS = """() => {
+  const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const rgba = (v) => { c.clearRect(0, 0, 1, 1); c.fillStyle = v; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data]; };
+  const over = (a, b) => a.slice(0, 3).map((v, i) => v * a[3] / 255 + b[i] * (1 - a[3] / 255));
+  const ground = (el) => { const up = []; for (let e = el; e; e = e.parentElement) up.unshift(rgba(getComputedStyle(e).backgroundColor)); return up.reduce((b, a) => over(a, b), [255, 255, 255]); };
+  const lum = (v) => { const [r, g, b] = v.map((x) => { x /= 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+  const bad = [];
+  for (const el of document.querySelectorAll('#settings *')) {
+    if (el.closest('.set-stage, svg, option, .visually-hidden') || !el.checkVisibility()) continue;
+    const text = [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) || el.matches('input:not([type=range]), select');
+    if (!text) continue;
+    const g = ground(el);
+    const got = ratio(over(rgba(getComputedStyle(el).color), g), g);
+    if (got < 4.5) bad.push([el.className || el.tagName, Math.round(got * 100) / 100]);
+  }
+  for (const el of document.querySelectorAll('#settings :is(.tog, .seg, .sel-control, .text-control, .search-input)')) {
+    const got = ratio(rgba(getComputedStyle(el).borderTopColor).slice(0, 3), ground(el.parentElement));
+    if (got < 3) bad.push([`edge of ${el.className}`, Math.round(got * 100) / 100]);
+  }
+  return bad;
+}"""
+
+
+def settings_accessible(wall):
+    """Every word on the page reads at 4.5:1 and every control's edge at 3:1
+    in both schemes (WCAG 1.4.3, 1.4.11); at 420 px each control is 24 px or
+    more (2.5.8); under reduced motion nothing on the page moves, and the
+    preview's characters stand still."""
+    for scheme in ("dark", "light"):
+        page = open_settings(wall, scheme=scheme, motion="reduce")
+        bad = page.evaluate(READS)
+        wall.check(bad == [], f"{scheme}: the page's words read at 4.5:1, its controls' edges at 3:1", bad)
+        page.click("#row-voices_mode [data-value=everyone]")
+        page.wait_for_timeout(150)
+        moving = page.evaluate("""[document.getElementById('settings').getAnimations({ subtree: true }).length,
+          [...document.querySelectorAll('.set-stage video')].filter((v) => !v.paused).length, document.querySelectorAll('.set-stage video').length]""")
+        wall.check(moving == [0, 0, 2], f"{scheme}: under reduced motion nothing moves, the two orchestrators stand still", moving)
+        page.close()
+    page = open_settings(wall)
+    page.click("#row-voices_mode [data-value=everyone]")
+    page.wait_for_function("[...document.querySelectorAll('.set-stage video')].every((v) => !v.paused)")
+    rings = page.evaluate("document.querySelector('.set-stage').getAnimations({ subtree: true }).filter((a) => a.animationName === 'st-wave').map((a) => a.effect.getComputedTiming().endTime)")
+    wall.check(len(rings) == 15 and max(rings) <= 5000, "with motion the orchestrators' loops play, and the speaking rings stop within 5 s (WCAG 2.2.2)", rings[:3])
+    page.close()
+    page = open_settings(wall, 420, 900)
+    small = page.evaluate("[...document.querySelectorAll('#settings :is(button, input, select, a)')].filter((e) => e.checkVisibility()).map((e) => [e.className, e.getBoundingClientRect()]).filter(([, b]) => Math.min(b.width, b.height) < 24).map(([c, b]) => [c, b.width, b.height])")
+    wall.check(small == [], "at 420 px every control is 24 px or more", small)
+    page.close()
+
+
 def main() -> int:
     handler = functools.partial(Quiet, directory=str(ROOT))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)  # a free port
@@ -6931,6 +7835,8 @@ def main() -> int:
             portrait_dialog,
             idle_loop,
             idle_loop_beside,
+            orchestrator_pinned,
+            orchestrator_handover,
             hero_leaves_no_hole,
             waves_move_again_once_shown,
             portrait_moves,
@@ -6978,7 +7884,7 @@ def main() -> int:
             one_click_or_key_never_ends_all,
             empty_state,
             fleet_health,
-            gear_closes,
+            one_line_toolbar,
             new_session_menu,
             ended_only,
             narrow_window_keeps_cards_inside,
@@ -7016,9 +7922,10 @@ def main() -> int:
             gauge_opacity_slider,
             themes_keeper_and_portrait,
             themes_fit,
-            picker_costs_no_height,
+            gear_costs_no_height,
             theme_list_is_dark,
             theme_everywhere,
+            ledger_back_from_settings,
             theme_save_flushes_and_says_when_refused,
             refused_saves_say_so,
             theme_first_paint,
@@ -7035,6 +7942,21 @@ def main() -> int:
             water_clock_fits,
             water_clock_orchestrator,
             water_clock_orchestrator_handovers,
+            settings_view,
+            settings_rows_show_answers,
+            settings_bound_controls,
+            settings_by_hash,
+            settings_late_read,
+            settings_text_and_reset,
+            settings_keys_and_place,
+            settings_accessible,
+            settings_slow_theme,
+            settings_over_today,
+            settings_phone_wall_busy,
+            settings_unread_row,
+            settings_preview_motion,
+            settings_keeps_needs_you,
+            gauge_tray_after_hiding,
         )
         for case in cases:
             if not only or case.__name__ in only:

@@ -1,14 +1,15 @@
 // The card wall: a card per Claude Code session, in the reader's order, with
 // a way back to its terminal.
-import { RINGS, accountsDiffer, arrivalLine, arrivals, branchPage, announcements, card, identity, needsFirst, shouldSlide, startedNeeding, transitionName, statuses, tally } from "./model.js";
-import { NOTE_MS, announcer, createToast, press, say, setOff, setWaiting, syncChildren } from "./dom.js";
+import { PINNED_TRANSITION, RINGS, accountsDiffer, arrivalLine, arrivals, branchPage, announcements, card, identity, needsFirst, roleHolder, shouldSlide, startedNeeding, transitionName, statuses, tally } from "./model.js";
+import { ORCHESTRATOR_FACES } from "./cast.js";
+import { NOTE_MS, OVERLAYS, announcer, createToast, press, say, setOff, setWaiting, syncChildren } from "./dom.js";
 import { ARM_MS, confirmCopy, createEnder, endAllCopy, endingAnnouncement, endingText, withdrawnText } from "./end.js";
 import { askedNote, asking, isReady, readiness, wrapupAnnouncements, wrapupCopy, wrapupLines } from "./wrapup.js";
 import { demoDayUrl, inTauri, served, subscribe, subscribeTheme, todayLedger } from "./feed.js";
 import { DEFAULT_THEME, THEME_LABELS, THEME_SAVE_MS, THEME_WAIT_MS, keeperOf, loadTheme, loadedTheme, themeFile, themeId } from "./theme.js";
 import { createDrawer } from "./drawer.js";
 import { createQueueFile, followNeeds } from "./queuepanel.js";
-import { DEFAULT_LAYOUT, createRooms, lanes } from "./rooms.js";
+import { DEFAULT_LAYOUT, createRooms, lanes, pageKey, typingIn } from "./rooms.js";
 import { createClock } from "./clock.js";
 import { at as dayAt, fleetDay, replayAt, shiftDay } from "./day.js";
 import { safeHref } from "./queue.js";
@@ -35,6 +36,8 @@ import { subscribeOpacity } from "../opacity.js";
 import { readMode, readStops, syncEntries } from "../gaugeview.js";
 import { createLog } from "../log.js";
 import { FIX_STEPS, buildEntries, buttonTitle, firstModel, launchArgs, menuEntries, pickDefault, roomWords } from "./newsession.js";
+import { mountSettings } from "./settings.js";
+import { WORKERS } from "./stage.js";
 
 const FIRST_THEME_MS = 1500; // the longest the first paint waits for the app to name the theme
 const TICK_MS = 15_000; // ages re-render between snapshots, as on the gauge
@@ -78,7 +81,6 @@ const toast = createToast(document.getElementById("room-toast"));
 const newButton = document.getElementById("new-session");
 const newNote = toast.sink("new");
 const bar = document.querySelector(".bar");
-const densityPicker = document.querySelector(".density");
 const startButton = document.getElementById("start-session");
 const clearNote = document.getElementById("clear-note");
 const clearEnded = document.getElementById("clear-ended");
@@ -86,19 +88,6 @@ const emptyTitle = document.getElementById("empty-title");
 const limits = document.querySelector(".limits");
 const limitRows = limits.querySelector(".limit-rows");
 
-// The gear's view menu is a disclosure over the wall's corner: Escape closes it
-// and gives focus back to the gear, and so does a press anywhere outside it.
-const gear = document.querySelector(".gear");
-gear.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || !gear.open) return;
-  e.preventDefault();
-  e.stopPropagation();
-  gear.open = false;
-  gear.querySelector("summary").focus();
-});
-document.addEventListener("pointerdown", (e) => {
-  if (gear.open && !gear.contains(e.target)) gear.open = false;
-});
 const limitWait = limits.querySelector(".limit-wait");
 // + New session: the split button names the engine it
 // starts; its caret opens one row per other engine with its account, room and
@@ -106,12 +95,14 @@ const limitWait = limits.querySelector(".limit-wait");
 // desktop snapshot carries no readings), engines and accounts from the
 // launcher, the default and the last used from prefs.json.
 let sessions = [];
+// The settings page, once it has been opened; what it mirrors tells it of a change.
+let settingsController = null;
 let latestSnapshot = null; // its usage readings draw the limit gauges
 const newKind = document.getElementById("new-kind");
 const newMenu = document.getElementById("new-menu");
 const engList = newMenu.querySelector(".eng-list");
 const footWhy = newMenu.querySelector(".mfoot-why");
-const footReset = newMenu.querySelector(".eng-reset");
+const footSettings = newMenu.querySelector(".eng-settings");
 const engTpl = document.getElementById("eng-tpl");
 const modelTpl = document.getElementById("model-tpl");
 const USAGE_MS = 60_000; // readings change only as sessions reply; the menu reads again on opening
@@ -180,7 +171,6 @@ function paintButton() {
   newButton.setAttribute("aria-label", `New ${entry.name} session`);
   newKind.hidden = !inTauri;
   footWhy.textContent = `Default: ${entry.name}, ${reason}.`;
-  footReset.hidden = !ns.prefs.default;
 }
 
 /** One menu row. Keys in data-fk let a redraw put focus back where it was. */
@@ -256,7 +246,6 @@ function engRow(e, openId) {
   start.textContent = `Start ${e.shortName} session`;
   start.dataset.fk = `s:${e.id}`;
   if ((e.engine === "agy" && !picked) || e.spent) start.setAttribute("aria-disabled", "true");
-  row.querySelector(".eng-default").dataset.fk = `d:${e.id}`;
   return row;
 }
 
@@ -274,7 +263,7 @@ function paintMenu() {
     // The same control, else its row's header, else the footer's button, else the caret: never the page.
     const same = had && engList.querySelector(`[data-fk="${CSS.escape(had)}"]`);
     const head = hadRow && engList.querySelector(`.eng[data-id="${CSS.escape(hadRow)}"] .eng-h:not([aria-disabled="true"])`);
-    const keep = active === footReset && !footReset.hidden ? footReset : null;
+    const keep = active === footSettings ? footSettings : null;
     (same && same.getAttribute("aria-disabled") !== "true" && !same.disabled ? same : head || keep || newKind).focus();
   }
 }
@@ -282,6 +271,7 @@ function paintMenu() {
 function paintNewSession() {
   paintButton();
   paintMenu();
+  settingsController?.sync("new_session_default");
 }
 
 async function readRows() {
@@ -373,12 +363,10 @@ newMenu.addEventListener("click", async (e) => {
     if (entry) startSession(newKind, newNote, launchArgs(entry, modelOf(entry)));
     return;
   }
-  const def = e.target.closest(".eng-default");
-  if (def) {
-    await saveDefault(def.closest(".eng").dataset.id);
-    return;
+  if (e.target.closest(".eng-settings")) {
+    newMenu.hidePopover();
+    openSettings("new_session_default");
   }
-  if (e.target.closest(".eng-reset")) await saveDefault(null);
 });
 newMenu.addEventListener("change", (e) => {
   const input = e.target.closest(".model input");
@@ -387,16 +375,14 @@ newMenu.addEventListener("change", (e) => {
   paintMenu();
 });
 
-async function saveDefault(id) {
+/** Save `id` (null: the last used) as + New session's default, for the settings page. */
+async function setDefault(id) {
   try {
     await window.__TAURI__.core.invoke("set_new_session_default", { id });
     ns.prefs = { ...ns.prefs, default: id };
-  } catch (err) {
-    say(newNote, String(err), NOTE_MS, { error: true });
+  } finally {
+    paintNewSession();
   }
-  // The new default leaves the menu: focus goes to the caret, not the page.
-  paintNewSession();
-  if (!newMenu.contains(document.activeElement)) newKind.focus();
 }
 
 if (inTauri) {
@@ -488,7 +474,12 @@ let latest = { state: "empty", cards: [] }; // the last render's, which a deferr
 // The queue file folds under the Agents wall; the phone has no queue file to show.
 const queueSection = document.getElementById("queue-file");
 // Its height counts in Auto's fit, so opening or showing it re-measures.
-const queueFile = served ? null : createQueueFile({ section: queueSection, cast: () => cast, onToggle: () => showDensity() });
+// The session that last held the orchestrator's role: the queue file's keeper keeps its name over the
+// seconds of a handover when none runs.
+let lastHolder = null;
+const repaintKeeper = served
+  ? null
+  : createQueueFile({ section: queueSection, cast: () => cast, holder: () => lastHolder && identity(lastHolder, cast).name, onToggle: () => showDensity() });
 // Needs you and Agents: one room each, laid out as the settings pick.
 // The water clock: the fleet's day from the app's day logs (history.rs)
 // and the cards. The app pushes each change; the phone wall reads /day.json
@@ -552,6 +543,17 @@ function readDay() {
 // The app's day feed is followed from the first time Today opens: a wall that
 // never shows it takes no day view at all.
 let dayFollowed = false;
+/** Today drawn, or at rest: left, or under the settings page, where it has no size to lay itself out in. */
+function showDay(on) {
+  if (!on) {
+    clock.hide();
+    return;
+  }
+  clock.show();
+  drawClock(true);
+  if (inTauri) followDay();
+  else readDay();
+}
 function followDay() {
   if (dayFollowed || !inTauri) return;
   dayFollowed = true;
@@ -573,8 +575,6 @@ const rooms = createRooms({
     room: document.getElementById("needs-room"),
     tab: document.getElementById("needs-tab"),
     toast,
-    picker: document.getElementById("needs-layout"),
-    note: toast.sink("layout"),
     dayPill: document.getElementById("day-pill"),
   },
   edge,
@@ -585,7 +585,10 @@ const rooms = createRooms({
     showFace(img, c.face, c.face2x, 40);
     return img;
   },
-  focusCard: (id) => focusCard(id),
+  focusCard: (id) => {
+    leaveSettings(); // a toast's Show card, over the settings page
+    focusCard(id);
+  },
   invoke: inTauri ? (command, args) => tauri(command, args) : null,
   // The desktop webview opens no new window: the app opens a link the Needs you file holds.
   openLink: (url) => {
@@ -619,12 +622,7 @@ const rooms = createRooms({
     showDensity();
   },
   onView: (view) => {
-    if (view === "day") {
-      clock.show();
-      drawClock(true);
-      if (inTauri) followDay();
-      else readDay();
-    } else clock.hide();
+    showDay(view === "day");
     showDensity(); // back on the wall: decided before it paints
   },
 });
@@ -680,9 +678,9 @@ const show = (el, text) => {
 function paint(el, c) {
   // A repaint must not cut the pulse or the arrival short.
   const playing = ["pulse", "arriving"].filter((cls) => el.classList.contains(cls)).map((cls) => ` ${cls}`).join("");
-  el.className = `card ${c.dim ? "dim" : ""} tone-${c.tone}${c.ask ? " asking" : ""}${c.figure ? " has-figure" : ""}${c.figure?.stand ? " has-stand" : ""}${c.loop ? " has-loop" : ""}${c.actions.menu ? " has-menu" : ""}${openText.has(c.id) ? " open-text" : ""}${playing}`;
+  el.className = `card${c.orchestrator ? " orchestrator" : c.dim ? " dim" : ""}${c.slim ? " slim" : ""} tone-${c.tone}${c.ask ? " asking" : ""}${c.figure ? " has-figure" : ""}${c.figure?.stand ? " has-stand" : ""}${c.loop ? " has-loop" : ""}${c.actions.menu ? " has-menu" : ""}${openText.has(c.id) ? " open-text" : ""}${playing}`;
   el.dataset.motif = c.motif || "burst";
-  el.style.viewTransitionName = transitionName(c.id);
+  el.style.viewTransitionName = c.orchestrator ? PINNED_TRANSITION : transitionName(c.id);
   el.setAttribute("aria-label", c.label);
   el.querySelector(".portrait").title = c.voiceTitle ?? "";
   paintRing(el, c);
@@ -914,7 +912,7 @@ function paintBand(el, c) {
   const figure = look.querySelector(".figure");
   // A full card shows the whole figure (its stand, by the display's scale); a slim one the half figure.
   const stand = c.figure?.stand ?? null;
-  const whole = stand && !c.dim && c.tone !== "done";
+  const whole = stand && !c.slim;
   const srcset = whole ? `${stand.src1x} 1x, ${stand.src} 2x` : null;
   if (figure.getAttribute("srcset") !== srcset) {
     if (srcset) figure.srcset = srcset;
@@ -973,9 +971,9 @@ function paintLoop(el, look, c) {
 
 // The one way a card loop gets its copy: then the controller plays it or rests it (after the
 // card's class: a card that just turned dim rests). A new copy loads, which pauses the video.
-function pointLoop(video, loop, px) {
-  setLoop(video, loop, drawsAlpha, px);
-  if (drawsAlpha) loops.watch(video);
+function pointLoop(video, loop, px, moves = drawsAlpha) {
+  setLoop(video, loop, moves, px);
+  if (moves) loops.watch(video);
 }
 
 // One arc per piece of background work, drawn for the density on screen.
@@ -1080,7 +1078,18 @@ function render(snapshot) {
   paintLimits(now);
   const cards = sessions.map((s) => card(s, cast, now, request, native));
   const twoAccounts = accountsDiffer(cards);
-  for (const c of cards) c.showAccount = twoAccounts && Boolean(c.account);
+  const holder = roleHolder(sessions);
+  if (holder) {
+    const passed = ["session_id", "face", "name"].some((k) => holder[k] !== lastHolder?.[k]);
+    lastHolder = holder;
+    if (passed) repaintKeeper?.();
+  }
+  for (const c of cards) {
+    c.showAccount = twoAccounts && Boolean(c.account);
+    c.orchestrator = c.id === holder?.session_id;
+    // A done or resting card folds to a slim band; the orchestrator's keeps its size, whatever its state.
+    c.slim = !c.orchestrator && (c.dim || c.tone === "done");
+  }
   cardOf = new Map(cards.map((c) => [c.id, c]));
   replayer.keep(new Set(cardOf.keys()));
   latest = { state, cards };
@@ -1101,12 +1110,13 @@ function render(snapshot) {
     // A session's first appearance is an event (wall.css .arriving): its
     // figure steps in over the frame and its banner settles into the header.
     // Several at once arrive in turn; a hidden window keeps theirs until shown.
+    // A handover is no arrival: the new holder crossfades into the pinned place.
+    const pinned = wall.querySelector(":scope > .card.orchestrator")?.dataset.key;
     let turn = 0;
     const make = (c) => {
       const el = tpl.content.firstElementChild.cloneNode(true);
       el.dataset.motif = c.motif || "burst";
-      if (arriving.has(c.id)) {
-        arriving.delete(c.id);
+      if (arriving.delete(c.id) && !(c.orchestrator && pinned)) {
         el.style.setProperty("--arrive-at", `${ARRIVE_STAGGER_MS * turn++}ms`);
         if (document.hidden) heldArrivals.add(c.id);
         else el.classList.add("arriving");
@@ -1115,7 +1125,7 @@ function render(snapshot) {
     };
     paintEmpty(!showsCards());
     // Status lanes: a head before each lane's cards, as the layout groups them;
-    // the phone keeps its one column, needs-you first, with no heads to cost it height.
+    // the phone keeps its one column, the orchestrator then needs-you, with no heads to cost it height.
     const laid = lanes(visible, wallLayout());
     wall.toggleAttribute("data-lanes", laid.length !== visible.length);
     syncChildren(
@@ -1139,12 +1149,12 @@ function render(snapshot) {
     syncNames();
     loops.prune(); // the loops of cards that left
     syncFullText();
-    // Auto looks again when a card arrives or leaves, or any hero wakes or rests, not when
+    // Auto looks again when a card arrives or leaves, the orchestrator's role passes, or a card with a loop wakes or rests, not when
     // one's text changes; that pass spaces the rows. Else the rows are spaced here, so a card that
     // changed kind (its row's figures with it) is spaced in this frame, not one late from the
     // wall's ResizeObserver.
-    const heroes = [...wall.querySelectorAll(":scope > .card.has-loop:not(.tone-done, .dim)")].map((el) => el.dataset.key);
-    const ids = `${visible.map((c) => c.id).join(" ")}|${heroes.join(" ")}`;
+    const heroes = [...wall.querySelectorAll(":scope > :is(.card.orchestrator, .card.has-loop:not(.slim))")].map((el) => el.dataset.key);
+    const ids = `${visible.map((c) => c.id).join(" ")}|${heroes.join(" ")}|${holder?.session_id ?? ""}`;
     if (ids !== lastIds) {
       lastIds = ids;
       showDensity();
@@ -1458,7 +1468,12 @@ function take(message) {
     if (!frameId) drawSpeaking();
     if (pending) focusCard(pending, true);
   }
-  if (typeof message?.focus === "string") focusCard(message.focus);
+  if (typeof message?.focus === "string") {
+    // A card asked for (a click on the gauge) shows on the wall, not behind the page;
+    // the empty focus that comes with the tray's Settings... and Open wall leaves it be.
+    if (message.focus) leaveSettings();
+    focusCard(message.focus);
+  }
 }
 
 wall.addEventListener("click", (e) => {
@@ -1915,31 +1930,6 @@ let cardOf = new Map(); // the last painted card by id, to redraw rings for a ne
 /** The width the wall has when shown: the window's, less the docked panel (Queue or Ledger). */
 const probeWidth = () => innerWidth - edge.dockedWidth();
 
-// A tall hero spans two columns: landing in his row's last column, he wraps to the next row and
-// leaves that cell empty, mid-lane. Counted, not foreseen: in each lane (the cards between two
-// other children), every row but the last must take every column, whichever cards span.
-function leavesHole(grid) {
-  const cols = getComputedStyle(grid).gridTemplateColumns.split(" ").length;
-  let lane = [];
-  const holed = () => {
-    const rows = new Map();
-    for (const card of lane) {
-      const top = Math.round(card.getBoundingClientRect().top);
-      rows.set(top, (rows.get(top) ?? 0) + (getComputedStyle(card).gridColumnStart === "span 2" ? Math.min(2, cols) : 1));
-    }
-    const taken = [...rows.entries()].sort((x, y) => x[0] - y[0]).map(([, n]) => n);
-    return taken.slice(0, -1).some((n) => n < cols);
-  };
-  for (const el of grid.children) {
-    if (el.classList.contains("card")) lane.push(el);
-    else if (lane.length) {
-      if (holed()) return true;
-      lane = [];
-    }
-  }
-  return lane.length > 0 && holed();
-}
-
 function comfortableFits(extra, hero) {
   const probe = document.createElement("div");
   probe.inert = true;
@@ -1969,11 +1959,12 @@ function comfortableFits(extra, hero) {
   if (!queueSection.hidden && getComputedStyle(queueSection).display !== "none") probe.append(queueSection.cloneNode(true));
   document.body.append(probe);
   const cards = [...grid.children];
-  const tallest = cards.reduce((a, b) => (b.offsetHeight > (a?.offsetHeight ?? -1) ? b : a), null);
+  const workers = cards.filter((el) => !el.classList.contains("orchestrator")); // one role, one card: the next to come is a worker
+  const tallest = (workers.length ? workers : cards).reduce((a, b) => (b.offsetHeight > (a?.offsetHeight ?? -1) ? b : a), null);
   for (let i = 0; i < extra && tallest; i++) grid.append(tallest.cloneNode(true));
   liftRows(grid); // its rows as the wall would space them, the clones' included
   // Fractional heights round up: a wall 0.4 px over still scrolls.
-  const fits = Math.ceil(probe.getBoundingClientRect().height) <= innerHeight && !(hero === "tall" && leavesHole(grid));
+  const fits = Math.ceil(probe.getBoundingClientRect().height) <= innerHeight;
   probe.remove();
   return fits;
 }
@@ -1990,22 +1981,20 @@ function showDensity() {
   if (away && want === "auto") return;
   if (away) shown = want;
   else {
-    // Density as ever, on the short hero. Then the hero stands tall (wall.css: 350 px
-    // wide, across two columns where there are two) when the comfortable wall still fits so and
-    // his two columns leave no cell empty; neither reads the hero on screen, so one call decides
-    // what the next would. Under a 500 px wall (its content box) he stays short: no probe.
+    // Density as ever, on the short hero. Then the hero, the orchestrator's card, stands tall
+    // (wall.css: 350 px wide, across two columns where there are three or more) when the
+    // comfortable wall still fits so; first on the wall, he leaves no cell empty. Neither reads the
+    // hero on screen, so one call decides what the next would. Under a 500 px wall (its content box) he stays short: no probe.
     shown = resolveDensity(want, shown, (extra) => comfortableFits(extra, "short"));
     const style = getComputedStyle(wall);
     const inner = probeWidth() - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-    const tallMayShow = shown !== "compact" && inner >= 500 && wall.querySelector(":scope > .card.has-loop:not(.tone-done, .dim)");
+    const tallMayShow = shown !== "compact" && inner >= 500 && wall.querySelector(":scope > .card.orchestrator.has-stand");
     wall.dataset.hero = tallMayShow && comfortableFits(0, "tall") ? "tall" : "short";
   }
   if (shown !== was) for (const el of wall.children) if (cardOf.has(el.dataset.key)) paintRing(el, cardOf.get(el.dataset.key));
   wall.dataset.density = shown;
   bar.dataset.density = shown;
   liftRows(wall);
-  densityPicker.querySelector('label:has([value="auto"])').title =
-    `Compact while the comfortable cards would scroll; ${shown} now`;
   syncNames();
   syncFullText();
   sizeLoops();
@@ -2056,21 +2045,17 @@ function syncFullText() {
 }
 if (served) document.fonts?.ready.then(syncFullText);
 
-const densityNote = document.getElementById("density-note");
 function choose(value) {
   choice = parseDensity(value);
-  for (const input of densityPicker.querySelectorAll("input")) input.checked = input.value === choice;
   showDensity();
+  settingsController?.sync("card_density");
 }
 
-densityPicker.addEventListener("change", (e) => {
-  choose(e.target.value);
-  if (inTauri)
-    window.__TAURI__.core.invoke("set_wall_density", { density: choice }).then(
-      () => setText(densityNote, ""),
-      (err) => setText(densityNote, `Not saved: ${err}`),
-    );
-});
+/** Wear and save density `value`, for the settings page. */
+function pickDensity(value) {
+  choose(value);
+  return inTauri ? tauri("set_wall_density", { density: choice }) : Promise.resolve();
+}
 let resizeTimer = 0;
 addEventListener("resize", () => {
   clearTimeout(resizeTimer);
@@ -2086,7 +2071,10 @@ new ResizeObserver(() => {
   densityFrame = requestAnimationFrame(showDensity);
 }).observe(wall);
 if (inTauri) window.__TAURI__.core.invoke("get_wall_density").then(choose, () => {});
-if (inTauri) tauri("get_needs_layout").then((l) => rooms.setLayout(l), () => {});
+if (inTauri) tauri("get_needs_layout").then((l) => {
+  rooms.setLayout(l);
+  settingsController?.sync("needs_layout");
+}, () => {});
 if (inTauri) {
   tauri("get_panel_width", { panel: "ledger" }).then((w) => drawer.setWidth(w), () => {});
   tauri("get_panel_width", { panel: "needs" }).then((w) => rooms.setPanelWidth(w), () => {});
@@ -2102,35 +2090,22 @@ const placeDoor = () => {
 new ResizeObserver(placeDoor).observe(bar);
 addEventListener("scroll", placeDoor, { passive: true });
 
-// The floating gauge's background opacity, in the app only.
-if (inTauri) {
-  const input = document.getElementById("gauge-opacity");
-  const opacityNote = document.getElementById("opacity-note");
-  input.closest("label").hidden = false;
-  wireOpacityPick({
-    input,
-    value: input.nextElementSibling,
-    invoke: tauri,
-    subscribe: (fn) => subscribeOpacity(fn, { inTauri, follow }),
-    note: (text) => setText(opacityNote, text),
-    log,
-  });
-}
-
-// Characters: the theme picker, the tray's Characters menu and the
-// phone all wear one theme. html[data-theme] names it, as a CSS colour theme
+// Characters: the settings page's row, the wall and the phone all wear one
+// theme. html[data-theme] names it, as a CSS colour theme
 // does, and a switch repaints every name, face, epithet and accent from the
 // data already held: the wall and its compact cards, the empty wall's keeper,
 // an open portrait, the Ledger and the Queue's keeper, with nothing read again.
-const themePicker = document.getElementById("theme");
-themePicker.replaceChildren(
-  ...Object.entries(THEME_LABELS).map(([id, label]) => Object.assign(document.createElement("option"), { value: id, textContent: label })),
-);
+let themeShown = DEFAULT_THEME; // the theme the settings page's row shows: the one worn, or a pick still loading
 const keeper = empty.querySelector(".keeper");
 
 let wanted = DEFAULT_THEME; // the theme last asked for: a slower load must not undo a later one
 const asked = new Map(); // theme id -> when a paint first waited for its file; cleared when it fails
 const themeNote = document.getElementById("theme-note");
+/** Say `text` about the theme, in the bar and on the settings page. */
+function sayTheme(text) {
+  setText(themeNote, text);
+  settingsController?.sync("character_theme");
+}
 /**
  * Wear theme `id` (an unknown one is the default), repainting unless `paint`
  * is false. A theme not loaded yet is worn once its file arrives. Resolves
@@ -2150,7 +2125,7 @@ function wearTheme(id, paint = true) {
     (loaded) => {
       if (wanted !== next) return null;
       put(next, loaded, paint);
-      if (themeNote.textContent.startsWith("Loading")) setText(themeNote, "");
+      if (themeNote.textContent.startsWith("Loading")) sayTheme("");
       return true;
     },
     (err) => {
@@ -2159,8 +2134,9 @@ function wearTheme(id, paint = true) {
       asked.delete(next); // a retry waits its own THEME_WAIT_MS before saying "Loading…"
       if (wanted === next) {
         wanted = worn;
-        themePicker.value = worn;
-        setText(themeNote, `Not switched: the ${THEME_LABELS[next]} theme could not be loaded.`);
+        themeShown = worn;
+        settingsController?.sync("character_theme");
+        sayTheme(`Not switched: the ${THEME_LABELS[next]} theme could not be loaded.`);
       }
       return false;
     },
@@ -2196,7 +2172,7 @@ function deadline(next) {
   return new Promise((late) =>
     setTimeout(() => {
       // A wait whose load failed since is over: a retry has its own.
-      if (asked.get(next) === since && wanted === next && worn !== next) setText(themeNote, `Loading the ${THEME_LABELS[next]} theme…`);
+      if (asked.get(next) === since && wanted === next && worn !== next) sayTheme(`Loading the ${THEME_LABELS[next]} theme…`);
       late(null);
     }, left),
   );
@@ -2206,7 +2182,9 @@ function put(next, theme, paint) {
   worn = next;
   cast = theme;
   document.documentElement.dataset.theme = next;
-  themePicker.value = next;
+  themeShown = next;
+  settingsController?.sync("character_theme");
+  settingsController?.dress();
   updateBackdrop(theme);
   const src = keeperOf(cast);
   if (src && keeper.getAttribute("src") !== src) keeper.src = src;
@@ -2221,7 +2199,7 @@ function repaintTheme() {
   }
   refillPortrait();
   drawer.repaint();
-  queueFile?.();
+  repaintKeeper?.();
 }
 put(DEFAULT_THEME, loadedTheme(DEFAULT_THEME), false);
 // The picker wears each step once its file is in, and only then is the step
@@ -2238,20 +2216,26 @@ function saveTheme() {
   picking = false;
   const asked = worn;
   window.__TAURI__.core.invoke("set_theme", { theme: asked }).then(
-    () => setText(themeNote, ""),
+    () => sayTheme(""),
     (err) => {
       log.error(`set_theme refused theme ${asked}`, err);
-      setText(themeNote, `Not saved: ${err}`);
+      sayTheme(`Not saved: ${err}`);
     },
   );
 }
-themePicker.addEventListener("change", () => {
+/**
+ * Pick theme `id`: wear it, then save it once worn, THEME_SAVE_MS after the
+ * last pick, so a held arrow key saves once and a theme that failed to load
+ * is never saved.
+ */
+function chooseTheme(id) {
   picking = true;
   clearTimeout(saving);
   saving = 0;
+  themeShown = themeId(id);
   // Picked before the app names a theme, a file that never answers holds the first paint no longer than any other.
-  if (!loadedTheme(themePicker.value)) deadline(themeId(themePicker.value)).then(firstReady);
-  wearTheme(themePicker.value).then((worn) => {
+  if (!loadedTheme(themeShown)) deadline(themeShown).then(firstReady);
+  return wearTheme(themeShown).then((worn) => {
     firstReady();
     if (worn === null) return; // a later choice took over: this one changes nothing
     const now = flushNow;
@@ -2260,7 +2244,7 @@ themePicker.addEventListener("change", () => {
       picking = false;
       return;
     }
-    setText(themeNote, "");
+    sayTheme("");
     if (!inTauri) {
       picking = false;
       return;
@@ -2269,14 +2253,13 @@ themePicker.addEventListener("change", () => {
     saving = setTimeout(saveTheme, THEME_SAVE_MS);
     if (now) saveTheme();
   });
-});
+}
 // A choice still waiting is saved before the picker, the window or the page
 // lets go of it: a click on the tray's Quit first takes the focus away.
 const flushTheme = () => {
   if (saving) saveTheme();
   else if (picking) flushNow = true;
 };
-themePicker.addEventListener("blur", flushTheme);
 addEventListener("blur", flushTheme);
 addEventListener("pagehide", flushTheme);
 document.addEventListener("visibilitychange", () => {
@@ -2310,3 +2293,168 @@ setInterval(() => {
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) drawer.checkDay();
 });
+
+// The settings page: a view of the wall window, opened from the gear, Ctrl+,
+// the tray's "Settings..." (wall.html#settings, or that hash set on a wall
+// already open) or the URL. The hash is the one switch: open sets it, Back
+// clears it. A row bound to the wall's state changes it through the wall's
+// own function.
+const mainEl = document.getElementById("main");
+const settingsEl = document.getElementById("settings");
+const settingsButton = document.getElementById("settings-open");
+// The engines the menu can start now; a saved one that cannot start now stays
+// listed, with what + New session starts instead.
+const nsView = () => {
+  const { entries, pick } = nsState();
+  const saved = ns.prefs.default ?? "";
+  const off = saved && !entries.some((e) => e.id === saved && e.usable);
+  const name = entries.find((e) => e.id === saved)?.name ?? saved;
+  return {
+    value: saved,
+    options: [{ value: "", label: "Last used" }, ...entries.filter((e) => e.usable || e.id === saved).map((e) => ({ value: e.id, label: e.name }))],
+    disabled: !ns.ready,
+    note: off && ns.ready ? `${name} cannot start now, so + New session starts ${pick.entry.name}.` : "",
+    starts: pick.entry.name,
+  };
+};
+// The meter: shown or hidden from here, the tray or M; the app says which.
+let meterShown = true;
+const setMeter = async (on) => {
+  meterShown = await tauri("set_meter_shown", { on });
+};
+if (inTauri)
+  follow("meter_subscribe", (on) => {
+    meterShown = Boolean(on);
+    settingsController?.sync("meter_shown");
+  }).catch((err) => log.warn("meter_subscribe failed, so Settings may show the meter's old state", err));
+const inApp = (view) => () => (inTauri ? view() : { available: false });
+/** The page, built the first time it opens: a wall that never shows it loads no cast for it. */
+const settingsPage = () => (settingsController ??= mountSettings({
+  container: settingsEl,
+  invoke: tauri,
+  inApp: inTauri,
+  bindings: {
+    density: { view: () => ({ value: choice }), write: pickDensity },
+    layout: { view: () => ({ value: rooms.layout }), write: rooms.pickLayout },
+    theme: {
+      view: () => ({
+        value: themeShown,
+        options: Object.entries(THEME_LABELS).map(([value, label]) => ({ value, label })),
+        note: themeNote.textContent,
+      }),
+      write: chooseTheme,
+      latest: true,
+      flush: () => flushTheme(),
+    },
+    meter: { view: inApp(() => ({ value: meterShown })), write: setMeter },
+    opacity: {
+      view: inApp(() => ({})),
+      wire: (row) => wireOpacityPick({ ...row, invoke: tauri, subscribe: (fn) => subscribeOpacity(fn, { inTauri, follow }), log }),
+    },
+    newSession: { view: inApp(nsView), write: (id) => setDefault(id || null) },
+  },
+  preview: {
+    cast: () => cast,
+    loop: stageLoop,
+    faces: async (id) => {
+      const theme = await loadTheme(id);
+      return [...ORCHESTRATOR_FACES, WORKERS[0].voice].map((face) => identity({ session_id: face, face }, theme).face2x);
+    },
+  },
+  onBack: leaveSettings,
+}));
+
+/**
+ * Stand `who`'s idle loop in the preview's `slot`, played by the rules of a card's; false when
+ * they have none. Under reduced motion it gets no source, only its poster: Chromium loaded the
+ * preview's videos whole although none may play (measured 12-22), whatever `preload` says.
+ */
+function stageLoop(slot, who) {
+  let video = slot.querySelector("video.loop");
+  if (!who.loop) {
+    if (video) loops.drop(video);
+    return false;
+  }
+  if (!video) {
+    video = loopVideo();
+    slot.replaceChildren(video);
+  }
+  pointLoop(video, who.loop, 0, drawsAlpha && !reducedMotion());
+  return true;
+}
+
+matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", () => settingsController?.dress());
+
+/** Open the settings page, on row `row` when one is named. */
+function openSettings(row = null) {
+  if (served) return;
+  if (location.hash !== "#settings") history.pushState(null, "", "#settings");
+  showView();
+  if (row) settingsPage().reveal(row);
+}
+
+/**
+ * Back to the cards now, without waiting for a hashchange: keyed on the page shown, not
+ * the hash, since the app may clear the hash before a card is asked for (its hashchange
+ * then finds the cards already shown and does nothing).
+ */
+function leaveSettings() {
+  if (settingsEl.hidden) return;
+  if (location.hash === "#settings") history.replaceState(null, "", location.pathname + location.search);
+  showView();
+}
+
+let wallScroll = 0; // where the cards were scrolled to, to come back to
+/** Show the page the hash names: the settings page for #settings, else the wall. */
+function showView() {
+  const settings = location.hash === "#settings" && !served;
+  if (settings === !settingsEl.hidden) return;
+  if (settings) {
+    wallScroll = scrollY;
+    // A docked or modal panel would stand over the page or hold the focus: shut while it shows.
+    edge.hold();
+    // The tray's Settings... can come while a portrait, an End confirmation or a menu is
+    // open over the cards: each is dismissed as Escape would, never confirmed.
+    for (const d of document.querySelectorAll("dialog[open]")) d.close("cancel");
+    for (const p of document.querySelectorAll(":popover-open")) p.hidePopover();
+    closeMenu(false);
+  }
+  settingsEl.hidden = !settings;
+  bar.hidden = settings;
+  mainEl.hidden = settings;
+  document.documentElement.classList.toggle("settings-open", settings);
+  if (settings) {
+    showDay(false);
+    scrollTo(0, 0);
+    settingsPage().dress();
+    settingsPage().refresh();
+    // A wall loaded at #settings: the browser's own move to the fragment, after this
+    // script, takes the focus to the page's start, so the search takes it after load.
+    const search = () => settingsEl.querySelector("#settings-search-input").focus({ preventScroll: true });
+    if (document.readyState === "complete") search();
+    else addEventListener("load", () => setTimeout(search), { once: true });
+  } else {
+    if (rooms.view === "day") showDay(true);
+    showDensity(); // measured again: the cards had no size while hidden
+    scrollTo(0, wallScroll);
+    settingsButton.focus({ preventScroll: true });
+    edge.release();
+  }
+}
+settingsButton.addEventListener("click", () => openSettings());
+addEventListener("hashchange", showView);
+addEventListener("keydown", (e) => {
+  if (e.key === "," && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !served) {
+    e.preventDefault();
+    openSettings();
+    return;
+  }
+  // M: the meter away or back, from the wall.
+  if (!inTauri || e.repeat || e.key.toLowerCase() !== "m" || !pageKey(e, { typing: typingIn(document.activeElement), modal: Boolean(document.querySelector(OVERLAYS)) })) return;
+  e.preventDefault();
+  setMeter(!meterShown).then(
+    () => toast.show(meterShown ? "The meter is back." : "The meter is hidden. Press M to bring it back."),
+    (err) => toast.show(`The meter did not change: ${err}`),
+  );
+});
+showView();

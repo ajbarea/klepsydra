@@ -59,5 +59,5 @@ test("the wall and the app keep the same choices under the same key", () => {
   assert.match(main, /fleet::get_wall_density,\s*fleet::set_wall_density,/);
   const wall = readFileSync(new URL("./fleet/wall.js", import.meta.url), "utf8");
   assert.match(wall, /invoke\("get_wall_density"\)\.then\(choose,/);
-  assert.match(wall, /invoke\("set_wall_density", \{ density: choice \}\)/);
+  assert.match(wall, /tauri\("set_wall_density", \{ density: choice \}\)/);
 });

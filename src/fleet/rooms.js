@@ -19,7 +19,7 @@ export const parseLayout = (v) => (LAYOUTS.includes(v) ? v : DEFAULT_LAYOUT);
 export const UNDO_MS = 6000;
 export const JUMP_MS = 8000;
 
-/** Blocked on you: a question waits. The pill, the tally, the room and the lanes all mean this. */
+/** Blocked on you: a question waits. The pill, the tally, the room and the lanes all mean this; the lanes count the workers alone. */
 export const isBlocked = (status) => status === "needs_you";
 const LANES = {
   B: [
@@ -38,17 +38,27 @@ const LANES = {
   ],
 };
 
+/** The orchestrator's card first, the rest in their own order (#951): it never moves with the sort. */
+export function pinFirst(cards) {
+  const at = cards.findIndex((c) => c.orchestrator);
+  return at < 1 ? cards : [cards[at], ...cards.slice(0, at), ...cards.slice(at + 1)];
+}
+
 /**
- * The cards in status lanes for `layout`: a `{lane, label, count}` head
- * before each lane that has cards, each lane in the cards' own order. E keeps
- * the wall as it is (no heads).
+ * The wall's children for `layout`: the orchestrator's card first, above every
+ * lane, then the other cards in status lanes, a `{lane, label, count}` head
+ * before each lane that has cards, each lane in the cards' own order. E has
+ * no heads.
  */
-export function lanes(cards, layout) {
+export function lanes(all, layout) {
   const defs = LANES[layout];
-  if (!defs) return cards;
+  const pinned = pinFirst(all);
+  if (!defs) return pinned;
+  const lead = pinned[0]?.orchestrator ? [pinned[0]] : [];
+  const cards = pinned.slice(lead.length);
   const groups = defs.map(() => []);
   for (const c of cards) groups[defs.findIndex(([, , takes]) => takes(c.status))].push(c);
-  const out = [];
+  const out = lead;
   defs.forEach(([lane, label], i) => {
     if (!groups[i].length) return;
     out.push({ lane, label, count: groups[i].length });
@@ -247,7 +257,7 @@ export function wireTips(segs, doc = document) {
 
 /**
  * Wire the rooms. `nodes`: Needs you's toggle (`needsPill`), the view
- * switch's segments (`agentsPill`, `dayPill`), the phone tabs, the Needs you room, the toast and the layout picker.
+ * switch's segments (`agentsPill`, `dayPill`), the phone tabs, the Needs you room and the toast.
  * `cards()` is the wall's last painted cards; `makeFace(card)` a portrait
  * element for a blocked row; `focusCard(id)` shows a card on the wall;
  * `invoke` the app's command call (null outside the app); `openLink(url)`
@@ -273,7 +283,7 @@ export function createRooms({
   onView = () => {},
   now = () => new Date(),
 }) {
-  const { needsPill, agentsPill, dayPill = null, tabs, room, tab, toast, picker, note } = nodes;
+  const { needsPill, agentsPill, dayPill = null, tabs, room, tab, toast } = nodes;
   const groupsBox = room.querySelector(".ny-groups");
   const sub = room.querySelector(".ny-sub");
   const problemLine = room.querySelector(".ny-problem");
@@ -334,7 +344,6 @@ export function createRooms({
     else room.removeAttribute("role");
     if (closeButton) closeButton.hidden = !isE;
     if (!panel || !isE) room.hidden = view !== "needs";
-    if (picker) picker.value = layout;
   }
 
   /** A row's due chip, or nothing. */
@@ -736,24 +745,21 @@ export function createRooms({
   dayPill?.addEventListener("click", () => setView("day", { focusTo: dayPill }));
   if (agentsPill.closest?.(".view-switch")) wireTips([agentsPill, dayPill].filter(Boolean), doc);
   for (const t of tabs.querySelectorAll("button")) t.addEventListener("click", () => setView(t.dataset.view));
-  picker?.addEventListener("change", () => setLayout(picker.value, true));
 
-  function setLayout(next, save = false) {
-    const was = layout;
+  function setLayout(next) {
     layout = parseLayout(next);
     if (panel) {
       if (layout === "E" && view === "needs") panel.open(false);
       else panel.sync();
     }
     paint();
-    if (save && layout !== was)
-      Promise.resolve()
-        .then(() => saveLayout(layout))
-        .then(
-          () => note && say(note, ""),
-          (err) => note && say(note, `Not saved: ${err}`, NOTE_MS, { error: true }),
-        );
     onLayout(layout);
+  }
+
+  /** Show `next` and save it, for the settings page; rejects when it could not be saved. */
+  async function pickLayout(next) {
+    setLayout(next);
+    await saveLayout(layout);
   }
 
   const modalOpen = () => Boolean(doc.querySelector(OVERLAYS));
@@ -808,8 +814,9 @@ export function createRooms({
       onOpen: () => {
         if (view !== "needs") moveTo("needs");
       },
-      onShut: () => {
-        if (view === "needs") moveTo("agents");
+      onShut: (forGood) => {
+        // Shut for Settings, the view is kept: another layout may show it in the wall's place on the way back.
+        if (forGood && view === "needs") moveTo("agents");
       },
       onResized: onPanelResized,
     });
@@ -852,6 +859,7 @@ export function createRooms({
         });
     },
     setLayout,
+    pickLayout,
     setView,
     setPanelWidth: (w) => panel?.setWidth(w),
     /** Open Needs you on session `id`'s blocked row. */

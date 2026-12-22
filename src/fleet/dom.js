@@ -84,7 +84,7 @@ export function announcer(live) {
 }
 
 /** Open overlays that page-wide keys yield to (the rooms' and Today's). */
-export const OVERLAYS = "dialog[open]:modal, :popover-open, [role='menu']:not([hidden]), details.gear[open]";
+export const OVERLAYS = "dialog[open]:modal, :popover-open, [role='menu']:not([hidden]), .settings-view:not([hidden])";
 
 /** A newer toast past this many drops the oldest. */
 export const MAX_TOASTS = 3;

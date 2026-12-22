@@ -1,23 +1,44 @@
 # IMPL: klepsydra main
 
-## Branch feat/two-tier-gate-906 (#906): fast checks locally, heavy suites on CI only
-- `ci-gate.toml` `fast` key: false = left to CI, "command" = cheaper local command. `ci_gate.py run`
-  is the fast tier, four checks at once, no heavy slot; `--full` (`make pre-push FULL=1`) as before.
-- CI's guard job is a matrix of parts picked by `ci-gate-guard.sh --plan`. The 68 bash-entry mutants
-  were about 60% of its time: `entry_skips` finds the killing case first (verdicts unchanged).
-- PR #948. Done: enforce_admins on (12-22); a probe mutant showed a red heavy check blocks the merge
-  (run 50985779500, removed since); review r1 (/code-review 2, reader 4 Should-fix) fixed: rerun by
-  hand, a red full run stays red, rustup proxy marks, ci-gate-guard.sh reaches its own parts. The
-  gate then failed two hook checks on a busy PC: cost limits now count processor time (scripts/cpu-ms.sh).
-- Review r2 (0a086514, CI green): 2 Should-fix, both the local gate. FULL=1 leaked through make into the
-  checks (now stripped); a red full run was lost when interrupted.
-- Review r3 (986e5f9f): CI's full shell lint red on a new test (fixed); the hold on red full runs, buggy in
-  three rounds, is gone: the fast tier decides a push, CI a merge, and a fast pass after a red FULL=1 warns.
-- Verify: `python3 -I fleet/test_ci_gate.py` (and `--mutate`), `make pre-push`.
-- Review r4 (dbcb7b05, CI green): clean, 4 Minor (fixed after it). A real FULL=1 run: passed, 38 checks, 2 h 10 min.
-- Next: merge on green, `fleet brief --refresh`, numbers on techne#620, fleet done.
+## Branch feat/orch-pin-951 (#951): the orchestrator's card first, a full row in split view
+- Holder = `roleHolder` (model.js): the newest started of the live sessions flagged `orchestrator`, as Today's
+  row picks it. wall.js marks its card `.orchestrator` (never `.slim` or dim); `lanes`/`pinFirst` (rooms.js)
+  put it first, above every status lane. `.slim` replaces every `:is(.tone-done, .dim)` in the CSS.
+- wall.css: at two columns (856 to 1291.98 px, Compact 852 to 1283.98) the card takes the full row, its figure
+  always 350 px; rowlift.js sets `--worker-h`, so it is never shorter than a worker's, and `data-lead-row` keeps
+  compact worker rows their own height. From 1292 px the tall hero spans two columns; above lanes, the row.
+- Handover: one constant view-transition name (`card-orchestrator`), no arrival herald, none under reduced motion.
+- Footer: `keeperName` names the holder for an orchestrator voice or a name ending "(orchestrator)";
+  `lastHolder` covers the gap with none running.
+- Cost: split view holds 3 comfortable or 7 compact cards unscrolled (was 4 and 8).
+- Verify: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I
+  scripts/test_wall_browser.py orchestrator_pinned orchestrator_handover`, then the whole suite (main's own failures: #935).
+- Review r1 (fresh Opus, on b6453be7): 4 Should-fix, 6 nits, all fixed (figure size fixed, lanes, compact widths, docs). r2 (fresh Opus, on df5a88ec): clean, 3 nits fixed.
+- Suites after main's #959 came in (78b69c40): 745 unit tests; wall 853 pass, 15 fail, of which 14 fail on main too (#935)
+  and one (held Voices key) passed on a rerun; rooms 245/0 before the merge. Merge read by a fresh Opus: no lost hunk. Shots and clip: shots/2026-12-22/klepsydra-951-*.
+- Next: CI green, merge, `fleet install`, app build, live check of the card and the footer.
 
-## Branch refactor/faces-allocator-884 (#884, #882; refs #779, #675): one face allocator, one `face` field
+## Branch feat/settings-384 (#384, #616; replaces #493): one Settings page
+- Plan and AJ's decisions: the 12-22 comment on #384. Slices, a PR each: a1 the page, every setting in it, the
+  short tray; a2 tray Troubleshooting: Reload, GPU rendering, Reset app settings; b palette studio (#616), a mini
+  Streams in the preview; c What's new switch, once #950 exists.
+- a1: `settings/registry.js` (rows as data, `fallback` = the app's default), `fleet/settings.js` (the page, built on
+  first open), `fleet/stage.js` (the live preview), `meter.js` + `src-tauri/src/meter.rs` (hidden meter reads
+  nothing), `tray.rs` (menu as data). Wall state is bound (`bindings` in wall.js), the rest goes through commands.
+- a1 done: code, unit tests, README. Wall toolbar on one line at 954 px (two-row right side under 1080 px).
+- PR #959 (a1); a2 on feat/settings-384-tools, b on feat/palette-616, both stacked on it, worktrees beside this one.
+- Review r1 (/code-review 6, reader 9), r2 (2 Should-fix, one cause: `refuse()` in settings.js is now the only writer
+  of a row's note; the phone wall answers `{on, running, why}`): fixed. r3 at a6d4d6ed: clean, 6 Minor, 5 fixed.
+  Deferred, Minor: a card's Undo hides under Settings during an End countdown (as on main); a refused file pick's
+  reason could go if the window's focus event came after the answer (unproven).
+- Ledger: Settings shuts and reopens it, so `resume()` in drawer.js paints the last read and reads once, 5 s after it.
+- Live check 12-22 (build of 2a128bba, own data and WebView2 folders): first run and restart all passed, 1920/954/390.
+- r4 (verify pass at 14ea23c1): mergeable, 5 Minor, all fixed; `src/fleet-drawer.test.js` runs the Ledger's return in CI.
+- a1 landed 12-22 (PR #959, 9198ef36), #493 closed. Next: one app build and live check with #951.
+- Verify: `node --test src/*.test.js`, `cargo test -p klepsydra-fleet --lib`,
+  `fleet heavy uv run --no-project --with playwright python -I scripts/test_wall_browser.py [case...]`.
+
+## Landed 12-22: #884, #882 one face allocator, one `face` field (PR #942, a56435f2)
 - Design: docs/faces.md. The fleet hook's `allocate_face` gives each session one face at its start, in
   its record; crate, pages, Ledger, strip, phone, doctor, handoff and keryx only read it. Gone: own-voice
   precedence, `ceded`, `picks.json`, `castPicks`, `characterOf`, the Ledger's voices / home_voices / picks / labels.
@@ -34,14 +55,16 @@
   Clear mark lost at SessionEnd, no-theme rescans, legacy faceless orchestrators; reader 1 Should-fix: an id
   anywhere in argv passed, now the exact pair; launcher leak). Latency against main measured:
   78 vs 94 ms per tool call, 333 vs 239 ms per async session start (r3). keryx half: ajbarea/keryx#140 (safe first: with no `face` it chooses as before).
-- r4 verify: 1 Should-fix (theme test on every event, now only with no face) + fleet t() drops agent names.
-  keryx#140 merged 12-21 (d7726d5c, 4 rounds). make pre-push passed (fixed #937: watcher test matched live fleet).
-- Next: `env -u TMUX_PANE -u TMUX make pre-push` (tree 0d947466 passed; only IMPL.md changed since), push,
-  `gh pr create` (labels refactor + engine:opus, assignee ajbarea, body ~/.local/state/faces-884/pr.md), merge on
-  green, `fleet install`, `python3 -I ~/.local/state/faces-884/fill_faces.py DATADIR LOCKFILE --write` BEFORE
-  starting the new app (dry run first), build-windows + install, look at then delete picks.json, live check 960/1920.
-  Filed 12-21: #936 (receiver test race), #937 (fixed here), keryx#141. Clean up: faces-base worktree,
-  /mnt/c/Users/ajbar/AppData/Local/Temp/faces-lat.
+- r4 verify: 1 Should-fix (theme test on every event), fixed; keryx#140 merged (d7726d5c). Also fixed #937.
+- Verify of that fix after merge (fresh Opus reader, 12-22): no bug; hook before/after identical over 756 cells,
+  hook 775, delegate 210, launcher 344. Minor: only the `-r` test stopped; the `-f`/`-nt` stats stay, for
+  recolouring. Should-fix, fixed in this PR: `fleet install` now also takes the four agent names out of a
+  running server's environment, as it did the trace (doctor shard check, mutant killed). The live server held none.
+- Deployed 12-22 00:25: `fleet install --hooks`, then fill_faces.py (~/.local/state/faces-884) wrote today's
+  records' faces from the wall log; picks.json deleted; app built and installed. Live wall at 960/1920:
+  four running sessions, four distinct faces, Today one row per face (shots/2026-12-22/klepsydra-884-*).
+- Follow-ups: #779 (numbering a repeat), #935 (stale wall/phone browser checks), #936 (receiver test race),
+  keryx#141.
 
 ## Landed 12-21: #919 the fleet guard refuses loops that poll a PR
 - fleet_guard.py `check_pr_polls` (kind `poll`), called at the end of the top `analyze`. `Code` reads

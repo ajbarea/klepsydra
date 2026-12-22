@@ -135,8 +135,8 @@ files belong to: the JS guards scan hooks and scripts too.
   tab, its rivers named, its controls 44 px, no Answer.
   Needs cargo and Playwright's Chromium; local only.
 - `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py`:
-  the wall in a real browser: 16 demo cards at 1920x1000 and 8 at 945x1000
-  fit in Auto (compact, no scrollbar, ring key in view); 4 comfortable cards
+  the wall in a real browser: 16 demo cards at 1920x1000 and 7 at 945x1000
+  fit in Auto (compact, no scrollbar, ring key in view); 3 comfortable cards
   fit 945x1000 and 958x1000 and 8 fit 1920x1000, the demo and every card
   full (all asking a long MCP tool, or all in a long error, twelve other
   repos each), forced and in Auto, an MCP ask cut in the middle so the
@@ -148,7 +148,7 @@ files belong to: the JS guards scan hooks and scripts too.
   ones) fits both sizes, a long launch folder fits 420 px, and its buttons
   send only launch_session and clear_session, each into its own note; each character theme
   (Kourai, Professions, DiceBear) worn from the saved choice and switched
-  live from the tray or the picker (names, faces and epithets change; cards,
+  live from Settings or by the app (names, faces and epithets change; cards,
   order, accents and focus do not; an unknown theme is Kourai), its keeper and
   every card's portrait loading, and its comfortable wall still fitting; one
   switch through all three with the Ledger docked and a portrait open
