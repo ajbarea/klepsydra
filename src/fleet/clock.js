@@ -200,7 +200,7 @@ function build(d) {
   }
   const end = d.window.end;
   // A character's sessions share a river only one after another: two at once
-  // (keryx reuses a voice once every voice is taken) get a river each, so
+  // (the hook gives a face twice once every face is taken) get a river each, so
   // neither hides the other's ask.
   const lanesOf = new Map();
   for (const [key, all] of groups) {

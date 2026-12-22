@@ -4,7 +4,7 @@
 //! hook or a config rule turned down. Kept in memory for the fleet view and
 //! on disk as one ledger file per local calendar day.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -26,8 +26,6 @@ pub const DEDUPE_WINDOW: i64 = 3600;
 pub const MAX_AHEAD: i64 = 300;
 /// Most sessions one map keeps; past it the least recently updated goes.
 pub const MAX_SESSIONS: usize = 512;
-/// Characters kept of a session's label; a card shows far fewer.
-pub const MAX_LABEL: usize = 120;
 /// Most guardrail entries one day file keeps.
 pub const GUARDRAIL_CAP: usize = 10_000;
 /// The file format's version.
@@ -177,24 +175,10 @@ pub struct Day {
     pub attribution: BTreeMap<String, Attribution>,
     /// Tokens and cost by model, per session.
     pub models: BTreeMap<String, BTreeMap<String, ModelTotals>>,
-    /// The voice (the fleet file's key, such as `af_heart`) each session had
-    /// when it was first seen with one, so its tokens stay with its character
-    /// after its card is gone.
-    pub voices: BTreeMap<String, String>,
-    /// The sessions in `voices` whose voice is the repo's home voice, which a
-    /// later held voice, or the home voice of a repo it moves to, replaces, as
-    /// on the card.
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    pub home_voices: BTreeSet<String>,
-    /// What told each session's card apart when last seen (its name, else its
-    /// repo), so its row keeps it after the card is gone.
+    /// The face each session wears (its record's `face`), so its tokens stay with
+    /// that character after its card is gone.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub labels: BTreeMap<String, String>,
-    /// The character the wall cast each session with no cast voice of its own
-    /// (crate::picks), so its tokens stay with that character after its card
-    /// is gone.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub picks: BTreeMap<String, String>,
+    pub faces: BTreeMap<String, String>,
     /// Counted metric points that carried no `session.id`, and so no total.
     pub no_session: u64,
 }
@@ -813,10 +797,7 @@ impl Ledger {
             guardrails: _,
             attribution,
             models,
-            voices,
-            home_voices,
-            labels,
-            picks,
+            faces,
             no_session,
         } = &self.day;
         let day = if current {
@@ -827,11 +808,7 @@ impl Ledger {
                 guardrails: Vec::new(),
                 attribution: attribution.clone(),
                 models: models.clone(),
-                voices: voices.clone(),
-                // The drawer never merges home-voiced sessions into one row.
-                home_voices: home_voices.clone(),
-                labels: labels.clone(),
-                picks: picks.clone(),
+                faces: faces.clone(),
                 no_session: *no_session,
             }
         } else {
@@ -860,77 +837,23 @@ impl Ledger {
         }
     }
 
-    /// Remember `voice` for `session` if `now`'s file has the session and no
-    /// voice for it yet, or only a `home` one that this voice replaces (a held
-    /// one, or another repo's home), moving to `now`'s day first. Returns
-    /// whether it recorded one; the caller saves.
-    pub fn note_voice(&mut self, session: &str, voice: &str, home: bool, now: i64) -> bool {
+    /// Remember `face` as the one `session` wears, if `now`'s file has the
+    /// session, moving to `now`'s day first. Returns whether it changed; the
+    /// caller saves.
+    pub fn note_face(&mut self, session: &str, face: &str, now: i64) -> bool {
         // A clock read before the receiver rolled must not roll the day back.
         if day_name(now, &self.tz) < self.day.day {
             return false;
         }
         self.roll(now);
-        if voice.is_empty() || !self.day.sessions.contains_key(session) {
+        if face.is_empty() || !self.day.sessions.contains_key(session) {
             return false;
         }
-        match self.day.voices.get(session) {
-            None => {}
-            Some(v) if v == voice && home == self.day.home_voices.contains(session) => {
-                return false
-            }
-            Some(_) if self.day.home_voices.contains(session) => {}
-            Some(_) => return false,
+        if self.day.faces.get(session).map(String::as_str) == Some(face) {
+            return false;
         }
-        self.day.voices.insert(session.into(), voice.into());
-        if home {
-            self.day.home_voices.insert(session.into());
-        } else {
-            self.day.home_voices.remove(session);
-        }
+        self.day.faces.insert(session.into(), face.into());
         true
-    }
-
-    /// Remember `label` as what tells `session`'s card apart, the latest one
-    /// winning, if `now`'s file has the session, moving to `now`'s day first.
-    /// Returns whether it changed; the caller saves.
-    pub fn note_label(&mut self, session: &str, label: &str, now: i64) -> bool {
-        if day_name(now, &self.tz) < self.day.day {
-            return false;
-        }
-        self.roll(now);
-        if label.is_empty() || !self.day.sessions.contains_key(session) {
-            return false;
-        }
-        let label: String = label.chars().take(MAX_LABEL).collect();
-        if self.day.labels.get(session) == Some(&label) {
-            return false;
-        }
-        self.day.labels.insert(session.into(), label);
-        true
-    }
-
-    /// Remember `pick` as the character the wall cast `session`, the latest
-    /// one winning, if `now`'s file has the session, moving to `now`'s day first.
-    pub fn note_pick(&mut self, session: &str, pick: &str, now: i64) -> bool {
-        if day_name(now, &self.tz) < self.day.day {
-            return false;
-        }
-        self.roll(now);
-        if pick.is_empty() || !self.day.sessions.contains_key(session) {
-            return false;
-        }
-        if self.day.picks.get(session).map(String::as_str) == Some(pick) {
-            return false;
-        }
-        self.day.picks.insert(session.into(), pick.into());
-        true
-    }
-
-    /// Forget the pick recorded for `session` once it wears its own voice
-    /// again, so its tokens follow the character it wears. Returns whether
-    /// one was recorded.
-    pub fn forget_pick(&mut self, session: &str) -> bool {
-        self.day.picks.remove(session).is_some()
     }
 
     /// A session's totals since its first export.
@@ -962,10 +885,7 @@ impl Ledger {
         for id in dropped {
             self.day.attribution.remove(&id);
             self.day.models.remove(&id);
-            self.day.voices.remove(&id);
-            self.day.home_voices.remove(&id);
-            self.day.labels.remove(&id);
-            self.day.picks.remove(&id);
+            self.day.faces.remove(&id);
         }
         cap_sessions(&mut self.state.sessions, session);
     }
@@ -2431,78 +2351,20 @@ mod tests {
     }
 
     #[test]
-    fn a_voice_is_kept_for_a_session_in_todays_file_and_the_first_one_wins() {
+    fn a_face_is_kept_for_a_session_in_todays_file() {
         let mut l = Ledger::in_memory(NOW);
         // Not in the file yet: nothing to attach it to.
-        assert!(!l.note_voice("s1", "af_heart", false, NOW));
-        assert!(l.day().voices.is_empty());
+        assert!(!l.note_face("s1", "af_heart", NOW));
+        assert!(l.day().faces.is_empty());
         l.record_metrics(
             &metrics(&tokens_at("s1", "output", 1, NOW as u64, &[])),
             NOW,
         );
-        assert!(l.note_voice("s1", "af_heart", false, NOW));
-        assert!(!l.note_voice("s1", "af_heart", false, NOW), "unchanged");
-        assert!(
-            !l.note_voice("s1", "bf_emma", false, NOW),
-            "the first value wins"
-        );
-        assert!(
-            !l.note_voice("s1", "", false, NOW),
-            "an empty voice is none"
-        );
-        assert_eq!(l.day().voices["s1"], "af_heart");
-        assert_eq!(l.today_view(NOW, None).day.voices["s1"], "af_heart");
-    }
-
-    #[test]
-    fn a_hold_or_a_later_home_replaces_a_home_voice_and_a_home_never_replaces_a_hold() {
-        let mut l = Ledger::in_memory(NOW);
-        for id in ["s1", "s2"] {
-            l.record_metrics(&metrics(&tokens_at(id, "output", 1, NOW as u64, &[])), NOW);
-        }
-        assert!(l.note_voice("s1", "bf_emma", true, NOW));
-        assert!(
-            !l.note_voice("s1", "bf_emma", true, NOW),
-            "the same home again changes nothing"
-        );
-        assert!(
-            l.note_voice("s1", "af_heart", true, NOW),
-            "the home of the repo it moved to replaces the launch folder's, as on the card"
-        );
-        assert_eq!(l.day().voices["s1"], "af_heart");
-        assert!(l.day().home_voices.contains("s1"));
-        assert!(
-            l.note_voice("s1", "am_adam", false, NOW),
-            "a later hold wins, as on the card"
-        );
-        assert!(!l.note_voice("s1", "bf_emma", true, NOW));
-        assert!(
-            !l.note_voice("s1", "af_heart", false, NOW),
-            "the first hold stays"
-        );
-        assert_eq!(l.day().voices["s1"], "am_adam");
-        assert!(l.day().home_voices.is_empty());
-        assert!(l.note_voice("s2", "bf_emma", true, NOW));
-        assert!(l.day().home_voices.contains("s2"));
-        // Holding the home voice itself makes it a hold, which then stays.
-        assert!(l.note_voice("s2", "bf_emma", false, NOW));
-        assert!(!l.day().home_voices.contains("s2"));
-        assert!(!l.note_voice("s2", "am_adam", false, NOW));
-        assert_eq!(l.day().voices["s2"], "bf_emma");
-    }
-
-    #[test]
-    fn the_wall_gets_which_voices_are_home_voices() {
-        let mut l = Ledger::in_memory(NOW);
-        for id in ["home", "held"] {
-            l.record_metrics(&metrics(&tokens_at(id, "output", 1, NOW as u64, &[])), NOW);
-        }
-        assert!(l.note_voice("home", "am_michael", true, NOW));
-        assert!(l.note_voice("held", "am_michael", false, NOW));
-        // The drawer never merges home-voiced sessions, so it must know which they are.
-        let v = serde_json::to_value(l.today_view(NOW, None)).unwrap();
-        assert_eq!(v["day"]["home_voices"], json!(["home"]));
-        assert_eq!(v["day"]["voices"]["held"], "am_michael");
+        assert!(l.note_face("s1", "af_heart", NOW));
+        assert!(!l.note_face("s1", "af_heart", NOW), "unchanged");
+        assert!(!l.note_face("s1", "", NOW), "an empty face is none");
+        assert_eq!(l.day().faces["s1"], "af_heart");
+        assert_eq!(l.today_view(NOW, None).day.faces["s1"], "af_heart");
     }
 
     #[test]
@@ -2514,13 +2376,13 @@ mod tests {
             next,
         );
         let today = l.day().day.clone();
-        assert!(!l.note_voice("s1", "af_heart", false, NOW));
+        assert!(!l.note_face("s1", "af_heart", NOW));
         assert_eq!(l.day().day, today);
         assert!(l.day().sessions.contains_key("s1"));
     }
 
     #[test]
-    fn a_dropped_session_takes_its_voice_with_it() {
+    fn a_dropped_session_takes_its_face_with_it() {
         let mut l = Ledger::in_memory(NOW);
         for n in 0..(MAX_SESSIONS as u64 + 3) {
             let id = format!("s{n}");
@@ -2528,115 +2390,33 @@ mod tests {
                 &metrics(&tokens_at(&id, "output", 1, NOW as u64, &[])),
                 NOW + n as i64,
             );
-            l.note_voice(&id, "af_heart", false, NOW + n as i64);
+            l.note_face(&id, "af_heart", NOW + n as i64);
         }
         let day = l.day();
-        assert!(day.voices.len() <= MAX_SESSIONS);
-        assert!(day.voices.keys().all(|id| day.sessions.contains_key(id)));
-        assert!(day.voices.contains_key(&format!("s{}", MAX_SESSIONS + 2)));
+        assert!(day.faces.len() <= MAX_SESSIONS);
+        assert!(day.faces.keys().all(|id| day.sessions.contains_key(id)));
+        assert!(day.faces.contains_key(&format!("s{}", MAX_SESSIONS + 2)));
     }
 
     #[test]
-    fn a_label_is_kept_for_a_session_of_the_day_and_the_latest_wins() {
-        let mut l = Ledger::in_memory(NOW);
-        assert!(
-            !l.note_label("s1", "Techne PR queue", NOW),
-            "no session, no label"
-        );
-        l.record_metrics(
-            &metrics(&tokens_at("s1", "output", 1, NOW as u64, &[])),
-            NOW,
-        );
-        assert!(!l.note_label("s1", "", NOW));
-        assert!(l.note_label("s1", "techne", NOW));
-        assert!(l.note_label("s1", "Techne PR queue", NOW));
-        assert!(!l.note_label("s1", "Techne PR queue", NOW), "unchanged");
-        let long = "é".repeat(MAX_LABEL + 5);
-        assert!(l.note_label("s1", &long, NOW));
-        assert_eq!(
-            l.day().labels["s1"].chars().count(),
-            MAX_LABEL,
-            "capped on a char boundary"
-        );
-        assert!(
-            !l.note_label("s1", &long, NOW),
-            "the same long name again changes nothing"
-        );
-        assert!(l.note_label("s1", "Techne PR queue", NOW));
-        let v = serde_json::to_value(l.today_view(NOW, None)).unwrap();
-        assert_eq!(v["day"]["labels"]["s1"], "Techne PR queue");
-    }
-
-    #[test]
-    fn a_dropped_session_takes_its_label_with_it() {
-        let mut l = Ledger::in_memory(NOW);
-        for n in 0..(MAX_SESSIONS as u64 + 3) {
-            let id = format!("s{n}");
-            l.record_metrics(
-                &metrics(&tokens_at(&id, "output", 1, NOW as u64, &[])),
-                NOW + n as i64,
-            );
-            l.note_label(&id, "a card", NOW + n as i64);
-        }
-        let day = l.day();
-        assert!(day.labels.len() <= MAX_SESSIONS);
-        assert!(day.labels.keys().all(|id| day.sessions.contains_key(id)));
-    }
-
-    #[test]
-    fn a_day_file_without_voices_loads_and_one_with_them_round_trips() {
-        let dir = Scratch::new("ledger-voices");
+    fn a_day_file_without_faces_loads_and_one_with_them_round_trips() {
+        let dir = Scratch::new("ledger-faces");
         dir.write(
             "2026-10-20.json",
-            r#"{"day":"2026-10-20","sessions":{"s1":{"tokens":{"output":5}}}}"#,
+            r#"{"day":"2026-10-20","sessions":{"s1":{"tokens":{"output":5}}},"voices":{"s1":"af_nova"},"home_voices":["s1"],"picks":{"s1":"am_puck"}}"#,
         );
         let (mut l, problems) = Ledger::open(dir.0.clone(), NOW, TimeZone::UTC);
         assert!(problems.is_empty(), "{problems:?}");
-        assert!(l.day().voices.is_empty());
-        assert!(l.day().labels.is_empty());
-        assert!(l.note_voice("s1", "am_michael", false, NOW));
-        assert!(l.note_label("s1", "Techne PR queue", NOW));
+        assert!(l.day().faces.is_empty());
+        assert!(l.note_face("s1", "am_michael", NOW));
         l.save().unwrap();
         let (again, _) = Ledger::open(dir.0.clone(), NOW, TimeZone::UTC);
-        assert_eq!(again.day().voices["s1"], "am_michael");
-        assert_eq!(again.day().labels["s1"], "Techne PR queue");
+        assert_eq!(again.day().faces["s1"], "am_michael");
     }
 
     #[test]
-    fn a_cast_pick_is_kept_for_the_day_and_the_latest_wins() {
-        let mut l = Ledger::in_memory(NOW);
-        assert!(!l.note_pick("s1", "af_heart", NOW), "no session, no pick");
-        l.record_metrics(
-            &metrics(&tokens_at("s1", "output", 1, NOW as u64, &[])),
-            NOW,
-        );
-        assert!(!l.note_pick("s1", "", NOW));
-        assert!(l.note_pick("s1", "af_heart", NOW));
-        assert!(!l.note_pick("s1", "af_heart", NOW), "unchanged");
-        assert!(l.note_pick("s1", "am_puck", NOW), "the latest wins");
-        assert_eq!(l.today_view(NOW, None).day.picks["s1"], "am_puck");
-        let dir = Scratch::new("ledger-picks");
-        dir.write(
-            "2026-10-20.json",
-            r#"{"day":"2026-10-20","sessions":{"s1":{"tokens":{"output":5}}}}"#,
-        );
-        let (mut l, _) = Ledger::open(dir.0.clone(), NOW, TimeZone::UTC);
-        assert!(
-            l.day().picks.is_empty(),
-            "an older file without picks loads"
-        );
-        assert!(l.note_pick("s1", "af_heart", NOW));
-        l.save().unwrap();
-        let (mut again, _) = Ledger::open(dir.0.clone(), NOW, TimeZone::UTC);
-        assert_eq!(again.day().picks["s1"], "af_heart");
-        assert!(again.forget_pick("s1"), "its own voice is back");
-        assert!(again.day().picks.is_empty());
-        assert!(!again.forget_pick("s1"));
-    }
-
-    #[test]
-    fn a_voice_noted_after_midnight_goes_into_the_new_day_not_yesterdays() {
-        let dir = Scratch::new("ledger-voice-midnight");
+    fn a_face_noted_after_midnight_goes_into_the_new_day_not_yesterdays() {
+        let dir = Scratch::new("ledger-face-midnight");
         let (mut l, _) = Ledger::open(dir.0.clone(), NOW, TimeZone::UTC);
         l.record_metrics(
             &metrics(&tokens_at("s1", "output", 1, NOW as u64, &[])),
@@ -2646,23 +2426,23 @@ mod tests {
         let yesterday = l.day().day.clone();
         let next = (NOW / DAY + 1) * DAY + 10;
         // No export yet today: the session is not in the new day's file.
-        assert!(!l.note_voice("s1", "af_heart", false, next));
+        assert!(!l.note_face("s1", "af_heart", next));
         assert_ne!(l.day().day, yesterday, "the day rolled");
-        assert!(l.day().voices.is_empty());
+        assert!(l.day().faces.is_empty());
         l.record_metrics(
             &metrics(&tokens_at("s1", "output", 1, next as u64, &[])),
             next,
         );
-        assert!(l.note_voice("s1", "af_heart", false, next));
+        assert!(l.note_face("s1", "af_heart", next));
         l.save().unwrap();
         let read = |name: &str| -> Value {
             serde_json::from_slice(&std::fs::read(dir.0.join(format!("{name}.json"))).unwrap())
                 .unwrap()
         };
-        assert_eq!(read(&l.day().day)["voices"]["s1"], "af_heart");
+        assert_eq!(read(&l.day().day)["faces"]["s1"], "af_heart");
         assert!(
-            read(&yesterday)["voices"].get("s1").is_none(),
-            "yesterday's file never took today's voice"
+            read(&yesterday)["faces"].get("s1").is_none(),
+            "yesterday's file never took today's face"
         );
     }
 }

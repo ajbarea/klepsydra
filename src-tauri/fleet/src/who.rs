@@ -8,8 +8,8 @@
 //! not name it yet or its identity changed, so both days the view reads name
 //! every such session.
 
+use crate::faces::cast;
 use crate::history::{utc_day, who_field_ok, DIR};
-use crate::picks::{cast, face_chosen, ORCHESTRATORS};
 use crate::view::{shown_name, Entry, Status, View};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -61,14 +61,12 @@ fn fields(
     m
 }
 
-/// A live card's identity: the face the wall draws for it (its own cast
-/// voice, else its pick, as `identity()` in model.js reads them). `orch` is
-/// its file's flag: it ran in the orchestrator's pane.
+/// A live card's identity. `orch` is its file's flag: it was the orchestrator,
+/// even while a newer one on the same face has the role on the wall.
 pub fn of_view(v: &View, orch: bool) -> Map<String, Value> {
-    let face = cast(v.voice.as_deref()).or_else(|| cast(v.pick.as_deref()));
     fields(
         name(v.name.as_deref()),
-        face,
+        cast(v.face.as_deref()),
         v.engine.as_deref(),
         v.place.as_ref().map(|p| p.repo.as_str()),
         v.place.as_ref().and_then(|p| p.branch.as_deref()),
@@ -77,19 +75,12 @@ pub fn of_view(v: &View, orch: bool) -> Map<String, Value> {
     )
 }
 
-/// The identity a session's file and heartbeat alone give, for one the wall no longer shows:
-/// an orchestrator wears the face it chose; a worker its own cast voice unless
-/// that is an orchestrator's face (which it gave up), else none known.
+/// The identity a session's file and heartbeat alone give, for one the wall no longer shows.
 pub fn of_entry(e: &Entry) -> Map<String, Value> {
     let f = &e.file;
-    let face = if f.orchestrator {
-        Some(face_chosen(f.orchestrator_face.as_deref()))
-    } else {
-        cast(f.voice.as_deref()).filter(|v| !ORCHESTRATORS.contains(v))
-    };
     fields(
         name(shown_name(e).as_deref()),
-        face,
+        cast(f.face.as_deref()),
         f.engine.as_deref(),
         f.place.as_ref().map(|p| p.repo.as_str()),
         f.place.as_ref().and_then(|p| p.branch.as_deref()),
@@ -171,7 +162,7 @@ impl Who {
 
     /// One rule for every session with a card or a file: live, its card's
     /// identity now; ended (on the wall or off it), the identity it last had
-    /// in the log, unchanged, since the wall may have handed its face away;
+    /// in the log, unchanged;
     /// never logged, the best its card or file says. The caller writes it to
     /// today's file whenever today's file lacks it, so the log names every
     /// such session for both days the view reads.
@@ -187,20 +178,10 @@ impl Who {
             }
         }
         let orch = entry.is_some_and(|e| e.file.orchestrator);
-        let mut m = match card {
+        match card {
             Some(v) => of_view(v, orch),
             None => entry.map(of_entry).unwrap_or_default(),
-        };
-        // A session in the orchestrator's pane wears its chosen face, even
-        // while a newer one on the same face holds the role (the wall then
-        // shows the older one as a worker for the overlap) or after it ends.
-        if let Some(e) = entry.filter(|e| e.file.orchestrator) {
-            m.insert(
-                "face".into(),
-                face_chosen(e.file.orchestrator_face.as_deref()).into(),
-            );
         }
-        m
     }
 
     /// What yesterday's and today's files already say, oldest first, so the newest line per session wins.
@@ -299,8 +280,8 @@ mod tests {
     fn athena(at: i64, state: &str) -> Entry {
         entry(
             SID,
-            json!({ "state": state, "name": "Athena orchestrator handoff from Heph", "voice": "bf_emma",
-                    "orchestrator": true, "orchestrator_face": "bf_emma", "engine": "claude",
+            json!({ "state": state, "name": "Athena orchestrator handoff from Heph", "face": "bf_emma",
+                    "orchestrator": true, "engine": "claude",
                     "tmux": { "socket": "/tmp/tmux-1001/klepsydra", "pane": "%5" },
                     "where": { "repo": "fleet-briefing", "branch": "main", "at": at } }),
             at,
@@ -346,23 +327,15 @@ mod tests {
     fn a_file_alone_gives_the_face_its_session_wore() {
         let f = |extra: Value| of_entry(&entry(W, extra, NOW));
         assert_eq!(
-            f(json!({ "orchestrator": true, "orchestrator_face": "bf_emma" }))["face"],
+            f(json!({ "orchestrator": true, "face": "bf_emma" }))["face"],
             "bf_emma"
         );
-        assert_eq!(
-            f(json!({ "orchestrator": true, "orchestrator_face": "bf_alice" }))["face"],
-            "bf_emma",
-            "Athena's old key"
+        assert_eq!(f(json!({ "face": "af_heart" }))["face"], "af_heart");
+        assert!(f(json!({ "face": "not_a_face" })).get("face").is_none());
+        assert!(
+            f(json!({ "voice": "af_heart" })).get("face").is_none(),
+            "a voice is no face"
         );
-        assert_eq!(
-            f(json!({ "orchestrator": true }))["face"],
-            "am_michael",
-            "Hephaestus by default"
-        );
-        // A worker keryx gave an orchestrator's voice wore a pick, unknown here.
-        assert!(f(json!({ "voice": "bf_emma" })).get("face").is_none());
-        assert_eq!(f(json!({ "voice": "af_heart" }))["face"], "af_heart");
-        assert!(f(json!({ "voice": "not_a_voice" })).get("face").is_none());
         let m = f(
             json!({ "name": format!("  {}  ", "n".repeat(300)), "tmux": { "socket": "s", "pane": "%1" } }),
         );
@@ -388,7 +361,7 @@ mod tests {
         let mut who = Who::default();
         let entries = vec![
             athena(NOW, "working"),
-            entry(W, json!({ "voice": "af_heart" }), NOW),
+            entry(W, json!({ "face": "af_heart" }), NOW),
         ];
         let snap = snapshot(&entries, NOW);
         assert_eq!(who.note(&d.0, &snap.sessions, &entries, NOW), 2);
@@ -409,7 +382,7 @@ mod tests {
         let renamed = vec![
             entry(
                 W,
-                json!({ "voice": "af_heart", "name": "now named" }),
+                json!({ "face": "af_heart", "name": "now named" }),
                 NOW + 10,
             ),
             athena(NOW, "working"),
@@ -439,7 +412,7 @@ mod tests {
         let mut who = Who::default();
         let live = vec![athena(NOW, "working")];
         who.note(&d.0, &snapshot(&live, NOW).sessions, &live, NOW);
-        // Ended, the wall gives her face back to the pool: the log keeps Athena.
+        // Ended: the log already names her.
         let ended = vec![athena(NOW + 60, "ended")];
         let shown = snapshot(&ended, NOW + 60).sessions;
         assert_eq!(shown.len(), 1);
@@ -466,7 +439,7 @@ mod tests {
     fn heph(sid: &str, started: i64, at: i64, state: &str) -> Entry {
         let mut e = entry(
             sid,
-            json!({ "state": state, "voice": "am_michael", "orchestrator": true, "orchestrator_face": "am_michael",
+            json!({ "state": state, "face": "am_michael", "orchestrator": true,
                     "tmux": { "socket": "/tmp/tmux-1001/klepsydra", "pane": "%9" } }),
             at,
         );
@@ -486,10 +459,9 @@ mod tests {
             heph(old, NOW - 7200, NOW, "working"),
             heph(new, NOW - 60, NOW, "working"),
         ];
-        let mut shown = snapshot(&both, NOW).sessions;
-        let demoted = shown.iter_mut().find(|v| v.session_id == old).unwrap();
+        let shown = snapshot(&both, NOW).sessions;
+        let demoted = shown.iter().find(|v| v.session_id == old).unwrap();
         assert!(!demoted.orchestrator, "the wall demotes the older one");
-        demoted.pick = Some("af_heart".into());
         who.note(&d.0, &shown, &both, NOW);
         let ended = vec![
             heph(old, NOW - 7200, NOW + 60, "ended"),
@@ -513,19 +485,16 @@ mod tests {
         let d = Dir::new("restart");
         let entries = vec![entry(
             W,
-            json!({ "voice": "af_sarah", "name": "worker" }),
+            json!({ "face": "af_sarah", "name": "worker" }),
             NOW,
         )];
-        let mut shown = snapshot(&entries, NOW).sessions;
-        // Its own voice went to another card; it wore a pick while live.
-        shown[0].voice = None;
-        shown[0].pick = Some("af_bella".into());
+        let shown = snapshot(&entries, NOW).sessions;
         assert_eq!(Who::default().note(&d.0, &shown, &entries, NOW), 1);
         // The app restarts with the session gone from the wall but on disk.
         let mut again = Who::default();
         assert_eq!(again.note(&d.0, &[], &entries, NOW + 600), 0);
         let last = d.lines(&utc_day(NOW).unwrap()).pop().unwrap();
-        assert_eq!(last["face"], "af_bella");
+        assert_eq!(last["face"], "af_sarah");
     }
 
     #[test]
@@ -533,7 +502,7 @@ mod tests {
         let d = Dir::new("retry");
         let entries = vec![entry(
             W,
-            json!({ "voice": "af_heart", "name": "a\u{7}bell", "where": { "repo": "klepsydra", "branch": "feat/@weird", "at": NOW } }),
+            json!({ "face": "af_heart", "name": "a\u{7}bell", "where": { "repo": "klepsydra", "branch": "feat/@weird", "at": NOW } }),
             NOW,
         )];
         let shown = snapshot(&entries, NOW).sessions;
@@ -597,7 +566,7 @@ mod tests {
                     let state = if path == "live" { "working" } else { "ended" };
                     let e = entry(
                         W,
-                        json!({ "state": state, "voice": "af_heart", "name": "on file" }),
+                        json!({ "state": state, "face": "af_heart", "name": "on file" }),
                         today - 30,
                     );
                     let entries = vec![e];
@@ -635,7 +604,7 @@ mod tests {
     #[test]
     fn an_unreadable_log_is_never_written_over_and_a_torn_line_stays_apart() {
         let d = Dir::new("unreadable");
-        let entries = vec![entry(W, json!({ "voice": "af_heart" }), NOW)];
+        let entries = vec![entry(W, json!({ "face": "af_heart" }), NOW)];
         let shown = snapshot(&entries, NOW).sessions;
         // Today's file is there but cannot be read (write-only): nothing is
         // written over the identities it holds.

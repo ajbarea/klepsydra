@@ -46,7 +46,7 @@ globalThis.getComputedStyle = () => ({ getPropertyValue: (n) => (n === "--face-s
 const { mountStrip } = await import("./fleet/strip.js");
 
 const session = (id, status, extra = {}) => ({
-  session_id: id, status, status_at: 1000, reason: null, voice: null, name: id, launch_dir: "/x", ...extra,
+  session_id: id, status, status_at: 1000, reason: null, face: null, name: id, launch_dir: "/x", ...extra,
 });
 const NOW = 1_000_000;
 const setup = () => {
@@ -146,7 +146,7 @@ test("a theme switch redraws each portrait in the theme now worn, on the same bu
   const el = new El("div");
   let theme = THEMES.kourai;
   const render = mountStrip(el, { open: () => {}, cast: () => theme });
-  const s = [session("a", "working", { voice: "bm_fable" })];
+  const s = [session("a", "working", { face: "bm_fable" })];
   render(s, NOW);
   const button = el.children[0];
   assert.equal(button.firstChild.src, "fleet/faces/kourai/hermes-192.webp");

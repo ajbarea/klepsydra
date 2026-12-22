@@ -472,7 +472,7 @@ else
   report ok "preferred accounts" "every pane on its role's preferred account, or that one is short of room"
 fi
 
-# Each live card's character and its terminal's voice: the card decides the session's voice.
+# Each live card's face and its terminal's voice: keryx speaks in the face (docs/faces.md).
 voice_voices=${KERYX_VOICES:-${XDG_CACHE_HOME:-$HOME/.cache}/keryx/voices.json}
 # What keryx speaks is its hold in voices.json (a `keryx voice` pick outranks the
 # session's KERYX_VOICE); the session's KERYX_VOICE stands in when it holds none.
@@ -485,7 +485,7 @@ while IFS=$'\t' read -r _ expected pid start ended; do
   [[ -n $actual && $actual != "$expected" ]] || continue
   report warn "voice $pid" "card has $expected but terminal has $actual" \
     pid="$pid" expected="$expected" actual="$actual"
-done < <(fleet_rows "$KLEPSYDRA_DIR/fleet" '[(if .orchestrator == true then orch_face else (.voice | or_q) end),
+done < <(fleet_rows "$KLEPSYDRA_DIR/fleet" '[(.face | or_q),
   ((.claude.pid // "-") | tostring | or_q), ((.claude.start // "-") | tostring | or_q), (if .ended then 1 else 0 end)]')
 
 # CI reds routed to an agent wait in its inbox for an idle prompt; an hour is too long.

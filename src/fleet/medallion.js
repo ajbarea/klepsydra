@@ -1,7 +1,7 @@
-// The face of a session whose voice has no kourai character: a forge
+// The face of a session with no character in the theme: a forge
 // medallion, a dark disc in a metal laurel ring around one serif initial.
 // Each identity is struck in one of six kourai metals, from gold to a
-// verdigris bronze, so two voices with one initial still differ. One template drawn in a 96-unit
+// verdigris bronze, so two sessions with one initial still differ. One template drawn in a 96-unit
 // viewBox, so the strip's 28 px and the wall's 66 px are the same drawing.
 
 const C = 48; // centre of the viewBox
@@ -58,7 +58,7 @@ export function hash(text) {
   return h;
 }
 
-/** The tone index for an identity key: the voice label, else the session id. */
+/** The tone index for an identity key, the session id. */
 export const toneOf = (key) => hash(String(key ?? "")) % TONES.length;
 
 const stops = (offsets, colours) => colours.map((c, i) => `<stop offset="${offsets[i]}" stop-color="${c}"/>`).join("");
@@ -97,7 +97,7 @@ export function medallionSvg(name, tone = 0) {
 }
 
 const urls = new Map();
-/** The medallion for `name`, toned by `key` (the voice label, else the session id), as a data URL built once per initial and tone. */
+/** The medallion for `name`, toned by `key` (the session id), as a data URL built once per initial and tone. */
 export function medallion(name, key) {
   const letter = initialOf(name);
   const tone = toneOf(key);

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The fleet as its session files have it, for the live check to compare with
-# the strip and the wall: one line per session with its state, reason, voice,
+# the strip and the wall: one line per session with its state, reason, face,
 # where it works, the state's age, and the heartbeat's name and age.
 # Usage: bash scripts/fleet-status.sh
 set -euo pipefail
@@ -22,7 +22,7 @@ if (( ${#files[@]} == 0 )); then
   exit 0
 fi
 {
-  printf 'session\tstate\treason\tvoice\twhere\tfor\tbeat\tbeat age\n'
+  printf 'session\tstate\treason\tface\twhere\tfor\tbeat\tbeat age\n'
   for f in "${files[@]}"; do
     beat=${f%.json}.beat
     name="-" age="-"
@@ -34,7 +34,7 @@ fi
       age="$(( now - $(stat -c %Y "$beat") ))s"
     fi
     jq -r --argjson now "$now" --arg name "${name:--}" --arg age "$age" '
-      [ .session_id[0:8], .state, (.reason // "-"), (.voice // "-"),
+      [ .session_id[0:8], .state, (.reason // "-"), (.face // "-"),
         ([.where.repo, .where.worktree] | map(select(. != null)) | join("/") | if . == "" then "-" else . end),
         "\((($now - .state_at) / 60) | floor)m", $name, $age ] | @tsv' "$f" 2>/dev/null ||
       printf '%s\tunreadable\n' "${f##*/}"

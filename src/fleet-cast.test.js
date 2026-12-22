@@ -20,7 +20,7 @@ const NEW = ["argos", "athena", "chronos", "elpis", "hermes", "hesychia"];
 const SPECIALTY = "af_nicole";
 // Athena wears bf_emma, a pool voice reserved for the orchestrator like Hephaestus's am_michael
 // Techne, its face before, keeps her portrait on bf_alice, a voice outside
-// keryx's pool that only a pick ever lands on.
+// keryx's pool that only a worker's face ever brings.
 const ATHENA = "bf_emma";
 const PICK_ONLY = "bf_alice";
 const PORTRAITS = [...KOURAI, ...NEW].sort();
@@ -193,7 +193,7 @@ test("#388: every character stands whole on a full card: its stand's two files, 
     return [24, 27].map((at) => 1 + webp.readUIntLE(at, 3));
   };
   for (const [voice, c] of Object.entries(cast.characters)) {
-    const { figure, loop } = identity({ session_id: `stand-${voice}`, voice }, cast);
+    const { figure, loop } = identity({ session_id: `stand-${voice}`, face: voice }, cast);
     assert.ok(figure?.stand, `${c.name}: a stand [aspect, head x, head y]`);
     if (loop) {
       assert.equal(figure.stand.src, loop.poster, `${c.name}: a loop character stands as its loop's first frame`);

@@ -274,7 +274,7 @@
     "user_rejects": 0,
     "updated_at": 1792499880
    },
-   "demo-15-am_onyx": {
+   "demo-15-af_heart": {
     "tokens": {
      "input": 46200,
      "output": 22800,
@@ -398,7 +398,7 @@
      "custom": 120000
     }
    },
-   "demo-15-am_onyx": {
+   "demo-15-af_heart": {
     "skills": {
      "heuresis:idea": 1100000
     },
@@ -701,7 +701,7 @@
     "cost_usd_estimate_micros": 0
    }
   },
-  "demo-15-am_onyx": {
+  "demo-15-af_heart": {
    "claude-opus-5-5": {
     "tokens": {
      "input": 36960,
@@ -789,7 +789,7 @@
    }
   }
  },
-  "voices": {
+  "faces": {
   "demo-1-am_michael": "am_michael",
   "demo-2-af_bella": "af_bella",
   "demo-3-af_sarah": "af_sarah",
@@ -800,7 +800,7 @@
   "demo-8-am_puck": "am_puck",
   "demo-10-bm_george": "bm_george",
   "demo-12-af_alloy": "af_alloy",
-  "demo-15-am_onyx": "am_onyx",
+  "demo-15-af_heart": "af_heart",
   "demo-16-af_kore": "af_kore"
  },
   "no_session": 0
@@ -813,7 +813,7 @@
  "guardrails": [
   {
    "at": 1792499640,
-   "session_id": "demo-15-am_onyx",
+   "session_id": "demo-15-af_heart",
    "tool_name": "Bash",
    "source": "hook"
   },
