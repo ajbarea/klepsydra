@@ -18,49 +18,38 @@
   and one (held Voices key) passed on a rerun; rooms 245/0 before the merge. Merge read by a fresh Opus: no lost hunk. Shots and clip: shots/2026-12-22/klepsydra-951-*.
 - Next: CI green, merge, `fleet install`, app build, live check of the card and the footer.
 
-## Branch feat/settings-384 (#384, #616; replaces #493): one Settings page
-**Slices** (AJ's decisions: the 12-22 comments on #384), a PR each:
-- ✅ a1, the page with every setting in it and the short tray: PR #959, merged (9198ef36).
-- 🔄 a2, tray Troubleshooting (Reload, GPU rendering, Reset app settings): draft PR #964, head 2b0043b7, on
-  feat/settings-384-tools. Review clean at r5, CI green. Leave its head as it is: its live check is tied to it.
-- 🔄 b, the palette studio (#616): draft PR #966, on feat/palette-616, stacked on a2. Review clean at r5.
-- 🔄 the characters' switch (#824): feat/motion-switch-824, stacked on b. `stillness()` in `fleet/idle.js` is the one signal
-  (setting off, not known yet, or reduced motion); `get/set_character_motion` in `src-tauri/src/fleet.rs`. Not the phone wall.
-- 🔄 resets, search words, headings (#969, #970, #971): feat/settings-reset-969, stacked on that. `settings/reset.js`
-  (every row with a `fallback`), `bulkReset` in `fleet/settings.js`, `words` and ranks in `settings/registry.js`, `--heading`
-  in `fleet/palette.js`. One PR from this branch for both, after #964 and #966 merge: independent review, live check, shots.
-- 📋 c, the What's new switch: once #950 exists.
-
-**Next**, in order. The private steps, terms and scripts are in `~/.local/state/fleet-orchestrator/settings-384-kit/RESUME.md`:
-1. Wait for the orchestrator's word that the installed app is running. Nothing is built or opened on Windows before it.
-2. One Windows build of 8bb6949d (approved, covers a2 and b) from the worktree `settings-616-run`, pinned there; commits
-   after it on this branch are notes only.
-3. Live, on demo data in own folders: the tray (GPU off and on, the reset, which also takes a chosen palette off), then
-   the palette. A tray failure stops both; a palette failure does not hold #964.
-4. Merge #964; rebase this branch with `git rebase --onto origin/main 2b0043b7`, prove the code unchanged, merge #966.
-   Shots and a clip go in #966. The phone wall is checked on the installed app afterwards, by the steps in #966 (#965).
-5. Remove the slices' worktrees, the build stage and the live-check folder; `fleet done`.
+## Branch feat/settings-reset-969 (#824, #969, #970, #971): the Settings page's next slices, part of #384
+**Slices of #384** (AJ's decisions: the 12-22 comments there):
+- ✅ the page and the short tray (PR #959), the tray's Troubleshooting (PR #964, 54e23448), the palette studio (PR #966,
+  6311e029), each checked live in the Windows app.
+- 🔄 this branch, one PR: the characters' switch (#824, that half only; the size half goes with #968), resets (#969),
+  search by everyday words (#970), headings (#971).
+- 📋 the What's new switch: once #950 exists.
 
 **Code**
-- a1: `settings/registry.js` (rows as data, `fallback` = the app's default), `fleet/settings.js` (the page),
-  `fleet/stage.js` (the live preview), `meter.js` + `src-tauri/src/meter.rs`, `tray.rs` (menu as data).
-- a2: `src-tauri/fleet/src/start.rs` (all a start decides before any window: finish a reset, wait for the old browser,
-  GPU arguments, browser folder; tested whole under WSL), `src-tauri/src/early.rs` (hands it the facts, restarts).
-- b: `fleet/palette.js` (one hue + tint over the stylesheet's lightness ladder; Paper is the only light one),
-  `src-tauri/fleet/src/palette.rs` (the ids), `src-tauri/src/palette.rs` (`palette_subscribe`, `set_palette`), `clock.js`
-  `INKS`/`repaint()` (Streams' canvas), `src/commands.test.js` (every app command against the pages' calls).
+- #824: `stillness()` in `fleet/idle.js` is the one signal (setting off, not known yet, or reduced motion);
+  `get/set_character_motion` in `src-tauri/src/fleet.rs`. Not the phone wall: a phone follows its own system setting.
+- #969: `settings/reset.js` (parts, `told`, `undoReset`, a time limit per row), `bulkReset` in `fleet/settings.js`. A binding's
+  `flush()` resolves false when its last save was refused, so a choice worn before it is saved is still counted.
+  A speaker list set in keryx itself is left alone: no Undo could bring it back.
+- #970: `words` and ranks in `settings/registry.js`. #971: `--heading` in `fleet/palette.js`; `markReading()` marks one tab.
+
+**Done**: two review rounds' findings fixed (r1: 4 Should-fix, r2: 5; none Blocking).
+**Next**, in order:
+1. A clean review round, then `make pre-push`, push, the PR (short top, shots of both motion states, headings, resets, a clip).
+2. Live check in a Windows copy on demo data, when the orchestrator allows a build; scripts and terms in
+   `~/.local/state/fleet-orchestrator/settings-384-kit/RESUME.md`. Then merge, install, `fleet done`.
 
 **Decided or deferred**
 - No hue can fall under 4.5:1, so nothing is refused at run time. Forest's accent (hue 155) near done's green (165) stays.
-- With Paper a window may show dark until the app names the palette: look for it in the live check.
+- Loading in Paper, the wall shows dark for about 30 ms (measured live 12-22); the gauge shows none.
 - A card's Undo hides under Settings during an End countdown, as before.
 
 **Verify**
-- `node --test src/*.test.js` (766), `cargo test -p klepsydra-fleet --lib`; browser: `fleet heavy uv run --no-project --with
-  playwright python -I scripts/test_wall_browser.py palette_studio palette_streams palette_everywhere gauge_palette` (31).
-- The app crate builds under WSL since webkit2gtk 2.52 is installed: `cargo clippy --workspace --all-targets -- -D
-  warnings` and `cargo test --bin klepsydra` in src-tauri, through `fleet heavy`. AGENTS.md still says it cannot.
-- Two branches in one Windows stage reuse stale crates: touch the sources before a build (the kit's script does).
+- `node --test src/*.test.js` (781), `cargo test --bin klepsydra` in src-tauri through `fleet heavy` (builds under WSL since
+  webkit2gtk 2.52 is installed; AGENTS.md still says it cannot).
+- Browser, not in CI: `fleet heavy uv run --no-project --with playwright python -I scripts/test_wall_browser.py settings_view
+  settings_bulk_reset settings_reset_refused settings_headings_and_search character_motion`.
 
 ## Landed 12-22: #884, #882 one face allocator, one `face` field (PR #942, a56435f2)
 - Design: docs/faces.md. The fleet hook's `allocate_face` gives each session one face at its start, in
