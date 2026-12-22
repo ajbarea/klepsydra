@@ -92,6 +92,15 @@ def wear(page, theme):
     choose(page, "character_theme", theme)
 
 
+def wear_scheme(page, scheme):
+    """Wear the light palette, Paper, or the default dark one, as the app's word would."""
+    page.evaluate(
+        """(id) => window.__palette ? window.__palette.onmessage(id)
+          : import('/src/fleet/palette.js').then((m) => void m.wear(document.documentElement, id))""",
+        "paper" if scheme == "light" else "gray",
+    )
+
+
 def watch(page):
     """Keep what a page asked for and said, so an open that never paints can name why."""
     seen = {"asked": [], "done": set(), "said": []}
@@ -2440,6 +2449,11 @@ window.__TAURI__ = { core: {
       setTimeout(() => args.onMessage.onmessage(window.__savedTheme ?? 'kourai'), window.__themeDelay ?? 0);
       return Promise.resolve();
     }
+    if (cmd === 'palette_subscribe') {
+      window.__palette = args.onMessage;
+      setTimeout(() => args.onMessage.onmessage(window.__savedPalette ?? null), 0);
+      return Promise.resolve();
+    }
     if (cmd === 'opacity_subscribe') {
       window.__opacity = args.onMessage;
       setTimeout(() => args.onMessage.onmessage(window.__savedOpacity ?? 80), 0);
@@ -2491,6 +2505,8 @@ def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", l
     page = wall.browser.new_page(
         viewport={"width": width, "height": height}, reduced_motion=motion, device_scale_factor=scale, color_scheme=scheme
     )
+    if scheme == "light":
+        page.add_init_script("window.__savedPalette ??= 'paper';")
     page.snapshot = snapshot
     page.snapshot_all = shifted(json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text()), int(time.time()) - at)["sessions"]
     stub = TAURI_STUB.replace("'/home/aj/ajsoftworks'", json.dumps(launch_dir))
@@ -4793,7 +4809,7 @@ def one_toast_no_header_shift(wall):
     for scheme in ("dark", "light"):
         for width, height in ((1920, 1000), (390, 844)):
             page = open_app(wall, width, height)
-            page.emulate_media(color_scheme=scheme)
+            wear_scheme(page, scheme)
             pre = page.evaluate("""() => {
               const t = document.getElementById('room-toast');
               return Boolean(t && !t.hidden && t.getAttribute('role') === 'status' && t.getAttribute('aria-live') === 'polite');
@@ -5011,7 +5027,7 @@ def ns_open(wall, width=1920, height=1000, agy=AGY, engines=ENGINES, prefs=None,
         f"window.__nsprefs = {json.dumps(prefs or {'default': None, 'last': None})};"
     )
     page = open_app(wall, width=width, height=height, init=init)
-    page.emulate_media(color_scheme=scheme)
+    wear_scheme(page, scheme)
     page.wait_for_timeout(300)
     return page
 
@@ -6837,7 +6853,7 @@ def theme_list_is_dark(wall):
     in the dark scheme, a light one in the light."""
     page = open_settings(wall)
     for scheme in ("dark", "light"):
-        page.emulate_media(color_scheme=scheme)
+        wear_scheme(page, scheme)
         page.wait_for_timeout(100)
         got = page.evaluate(LIST_COLOURS)
         tokens = page.evaluate("""() => {

@@ -55,8 +55,8 @@ export const REDUCED_TRANSPARENCY = "(prefers-reduced-transparency: reduce), (fo
 /** Whether the system asks for a solid panel (REDUCED_TRANSPARENCY). */
 export const wantsSolid = (win = globalThis) => Boolean(win.matchMedia?.(REDUCED_TRANSPARENCY).matches);
 
-/** The page's colour scheme, as the gauge's CSS reads it. */
-export const schemeOf = (win = globalThis) => (win.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark");
+/** The page's colour scheme, as the gauge's CSS reads it: the palette's (palette.js wear). */
+export const schemeOf = (win = globalThis) => (win.document?.documentElement.dataset.scheme === "light" ? "light" : "dark");
 
 /**
  * Follow the saved opacity: the app's channel in Tauri; in a browser,

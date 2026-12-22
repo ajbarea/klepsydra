@@ -122,6 +122,7 @@ fn start_or_stop(app: &AppHandle, on: bool) -> Result<(), String> {
     match Server::spawn(ADDR, assets, clips, Some(usage)) {
         Ok(server) => {
             server.set_theme(crate::theme::saved(app));
+            server.set_palette(crate::palette::saved(app));
             app.state::<crate::fleet::Fleet>()
                 .with_latest(|v| server.publish(v));
             app.state::<crate::fleet::CiFeed>()
@@ -185,6 +186,15 @@ pub fn set_health(app: &AppHandle, view: &serde_json::Value) {
     if let Ok(slot) = app.state::<Phone>().0.lock() {
         if let Some(server) = slot.as_ref() {
             server.set_health(view);
+        }
+    }
+}
+
+/// Have a running server's phones wear palette `id`, null for none chosen.
+pub fn set_palette(app: &AppHandle, id: serde_json::Value) {
+    if let Ok(slot) = app.state::<Phone>().0.lock() {
+        if let Some(server) = slot.as_ref() {
+            server.set_palette(id);
         }
     }
 }

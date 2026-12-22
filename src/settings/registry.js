@@ -16,6 +16,8 @@
 // changed and offers a way back. `stage` names the part of the live preview
 // (fleet/stage.js) the row changes, lit while the row is in use.
 
+import { PALETTES } from "../fleet/palette.js";
+
 /** `why`: one line under the heading, what the section does for you or the agents. */
 export const SECTIONS = [
   { id: "appearance", title: "Appearance", why: "How the wall lays out your agents. Nothing here changes how they work." },
@@ -42,6 +44,18 @@ export const NEEDS_LAYOUTS = [
 ];
 
 export const ROWS = [
+  {
+    id: "palette",
+    section: "appearance",
+    label: "Palette",
+    description: "One colour tints every surface. What calls you keeps its own.",
+    words: "dark light mode color theme hue",
+    control: { type: "cards", art: "palette", dial: true, options: PALETTES.map((p) => ({ value: p.id, label: p.name })) },
+    bind: "palette",
+    // None chosen: the character set's own palette, else warm gray.
+    fallback: null,
+    stage: "palette",
+  },
   {
     id: "card_density",
     section: "appearance",
@@ -218,7 +232,8 @@ export const changed = (row, value) => "fallback" in row && value !== null && va
 /**
  * The rows that match `query`, ignoring case; all of them for an empty one.
  * Every word must appear in the row's label (as shown now, from `labels` by
- * row id), its description, its choices or its section's title.
+ * row id), its description, its choices, its section's title or its `words`,
+ * what else you might call it.
  */
 export function filterRows(rows, query, labels = new Map()) {
   const words = typeof query === "string" ? query.trim().toLowerCase().split(/\s+/).filter(Boolean) : [];
@@ -226,7 +241,7 @@ export function filterRows(rows, query, labels = new Map()) {
   return rows.filter((r) => {
     const choices = (r.control.options ?? []).map((o) => o.label).join(" ");
     const title = SECTIONS.find((s) => s.id === r.section)?.title ?? "";
-    const text = `${labels.get(r.id) ?? r.label} ${r.description} ${choices} ${title}`.toLowerCase();
+    const text = `${labels.get(r.id) ?? r.label} ${r.description} ${choices} ${title} ${r.words ?? ""}`.toLowerCase();
     return words.every((w) => text.includes(w));
   });
 }

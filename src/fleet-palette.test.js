@@ -1,0 +1,118 @@
+// The palettes: every one readable, the pages' and the app's lists the same,
+// and what a palette sets gone again when the next one is worn.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { contrast, oklab } from "./fleet/contrast.js";
+import { CALLS, DEFAULT_PALETTE, PALETTES, faint, hueOf, leastContrast, nearCall, paletteFor, paletteId, swatch, tokensOf, wear } from "./fleet/palette.js";
+
+const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+const css = read("src/fleet/wall.css");
+const token = (name) => css.match(new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`))[1].toLowerCase();
+const EVERY = [...PALETTES.map((p) => p.id), ...Array.from({ length: 360 }, (_, h) => `hue:${h}`)].filter((id) => Object.keys(tokensOf(id)).length);
+const lch = (hex) => {
+  const [L, a, b] = oklab(hex);
+  return { L, C: Math.hypot(a, b), h: ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360 };
+};
+const page = () => {
+  const props = new Map();
+  return {
+    props,
+    dataset: {},
+    style: { setProperty: (k, v) => props.set(k, v), removeProperty: (k) => props.delete(k) },
+  };
+};
+
+test("every named palette and every hue on the dial keeps its words and status colours readable", () => {
+  assert.equal(EVERY.length, 366);
+  for (const id of EVERY) assert.deepEqual(faint(tokensOf(id)), [], id);
+});
+
+test("the contrast check catches a faint word, a faint status colour and a faint accent", () => {
+  const t = tokensOf("ocean");
+  assert.deepEqual([...new Set(faint({ ...t, "--text-faint": "#555555" }).map((f) => f.what))], ["--text-faint"]);
+  assert.ok(faint({ ...t, "--card-bg": "#8a5a30" }).some((f) => f.what === "--tone-error"));
+  assert.ok(faint({ ...t, "--band-gold": "#333333" }).some((f) => f.what === "--band-gold"));
+  assert.equal(leastContrast({ ...t, "--text": t["--button-hover"] }), 1);
+});
+
+test("a token keeps the stylesheet's lightness in every palette, so only the tint changes", () => {
+  for (const id of ["brown", "ocean", "hue:300"]) {
+    const t = tokensOf(id);
+    for (const name of ["--wall-bg", "--card-bg", "--card-line", "--button-bg", "--text-dim", "--text", "--plate-bg"]) {
+      const [now, was] = [lch(t[name]).L, lch(token(name)).L];
+      assert.ok(Math.abs(now - was) < 0.006, `${id} ${name}: ${now.toFixed(3)} for ${was.toFixed(3)}`);
+    }
+  }
+});
+
+test("the warm brown the wall wore before #615 is back, to the eye", () => {
+  const t = tokensOf("brown");
+  // a8155ff's card, quiet card, line, page and main text.
+  for (const [name, was] of [["--card-bg", "#1f1912"], ["--card-quiet", "#19140e"], ["--card-line", "#3b3125"], ["--wall-bg", "#14100b"], ["--text", "#f2eadf"]]) {
+    const [p, q] = [oklab(t[name]), oklab(was)];
+    const far = Math.hypot(...p.map((v, i) => v - q[i]));
+    assert.ok(far < 0.02, `${name} ${t[name]} is ${far.toFixed(3)} from ${was}`);
+  }
+});
+
+test("status colours never come from a seed, and an accent near one stays the house gold", () => {
+  for (const id of EVERY) for (const name of Object.keys(tokensOf(id))) assert.doesNotMatch(name, /^--(tone-(needs|error|done|working)|ramp|text-error|badge-(needs|error|done))/, id);
+  for (const [name, hue] of [["--badge-needs", CALLS.needs], ["--badge-error", CALLS.error]]) {
+    const real = lch(read("src/fleet/badge.css").match(new RegExp(`${name}:\\s*(#[0-9a-f]{6})`))[1]).h;
+    assert.ok(Math.abs(real - hue) < 1, `${name} is at ${real.toFixed(1)}, not ${hue}`);
+  }
+  assert.deepEqual([47, 77, 107, 108, 28, 27].map(nearCall), [true, true, true, false, true, false]);
+  assert.equal(tokensOf("hue:77")["--band-gold"], undefined);
+  assert.ok(contrast(tokensOf("hue:210")["--band-gold"], token("--card-bg")) >= 4.5);
+});
+
+test("every character's edge holds 3:1 on the card and the wall in every named palette", () => {
+  const cast = ["kourai", "professions", "dicebear"].flatMap((id) => Object.values(JSON.parse(read(`src/fleet/themes/${id}.json`)).characters));
+  for (const { id } of PALETTES.filter((p) => p.hue !== undefined)) {
+    const t = tokensOf(id);
+    for (const c of cast) for (const on of ["--card-bg", "--wall-bg", "--plate-bg"]) assert.ok(contrast(c.accent, t[on]) >= 3, `${c.name} on ${id} ${on}: ${contrast(c.accent, t[on]).toFixed(2)}`);
+  }
+});
+
+test("the app may save exactly the palettes the page offers", () => {
+  const rust = read("src-tauri/fleet/src/palette.rs").match(/NAMED: \[&str; \d+\] = \[([^\]]+)\]/)[1];
+  assert.deepEqual([...rust.matchAll(/"(\w+)"/g)].map((m) => m[1]), PALETTES.map((p) => p.id));
+  assert.equal(PALETTES[0].id, DEFAULT_PALETTE);
+  assert.deepEqual(["hue:0", "hue:359", "hue:360", "hue:07", "hue:", "210", "Ocean", null, undefined].map(hueOf), [0, 359, null, null, null, null, null, null, null]);
+  assert.equal(paletteId("hue:999"), "gray");
+});
+
+test("a choice outranks the character set's palette, which outranks the default", () => {
+  assert.equal(paletteFor("rose", { palette: "ocean" }), "rose");
+  assert.equal(paletteFor(null, { palette: "ocean" }), "ocean");
+  assert.equal(paletteFor(null, {}), "gray");
+  assert.equal(paletteFor("nonsense", null), "gray");
+});
+
+test("wearing a palette takes the last one off, and Paper is light everywhere but on a phone", () => {
+  const root = page();
+  assert.equal(wear(root, "ocean"), "ocean");
+  assert.equal(root.props.get("--wall-bg"), tokensOf("ocean")["--wall-bg"]);
+  assert.match(root.props.get("--panel-rgb"), /^\d+ \d+ \d+$/);
+  assert.equal(root.props.get("--badge-ring"), root.props.get("--wall-bg"));
+  wear(root, "hue:77");
+  assert.ok(!root.props.has("--band-gold"), "ocean's accent is gone, the house gold back");
+  wear(root, "paper");
+  assert.deepEqual([root.props.size, root.dataset.scheme, root.dataset.palette], [0, "light", "paper"]);
+  wear(root, "gray");
+  assert.deepEqual([root.props.size, "scheme" in root.dataset], [0, false], "the stylesheets' own set");
+  assert.equal(wear(root, "paper", { served: true }), "gray");
+  assert.ok(!("scheme" in root.dataset), "the phone stays dark");
+});
+
+test("no stylesheet or script follows the system's light mode: light is a palette", () => {
+  for (const f of ["src/style.css", "src/fleet/wall.css", "src/fleet/clock.css", "src/fleet/rooms.css", "src/fleet/settings.css", "src/main.js", "src/opacity.js", "src/fleet/scheme.js", "src/fleet/wall.js", "src/wall.html"]) assert.doesNotMatch(read(f), /prefers-color-scheme/, f);
+});
+
+test("a swatch shows the colours its palette wears", () => {
+  assert.equal(swatch("gray").ground, token("--wall-bg"));
+  assert.equal(swatch("ocean").accent, tokensOf("ocean")["--band-gold"]);
+  const light = css.slice(css.indexOf('data-scheme="light"] {\n'));
+  assert.equal(swatch("paper").ground, light.match(/--wall-bg: (#[0-9a-f]{6})/)[1]);
+});

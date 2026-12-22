@@ -17,6 +17,7 @@ pub mod lookup;
 pub mod needs;
 pub mod opacity;
 pub mod otel;
+pub mod palette;
 pub mod phone;
 pub mod prefs;
 pub mod queue;

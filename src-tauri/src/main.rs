@@ -11,6 +11,7 @@ mod logging;
 mod meter;
 mod occlusion;
 mod opacity;
+mod palette;
 mod phone;
 #[cfg(windows)]
 mod ping;
@@ -919,6 +920,7 @@ fn with_state<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         .manage(helper::Helpers::default())
         .manage(phone::Phone::default())
         .manage(theme::Themes::default())
+        .manage(palette::Palettes::default())
         .manage(voices::VoicesReader::default())
         .manage(opacity::Opacities::default())
         .manage(meter::Meters::default())
@@ -999,6 +1001,8 @@ fn main() {
             fleet::needs_open,
             theme::theme_subscribe,
             theme::set_theme,
+            palette::palette_subscribe,
+            palette::set_palette,
             voices::get_voices_mode,
             voices::set_voices_mode,
             get_autostart,
@@ -1070,6 +1074,8 @@ fn main() {
             phone::set(app.handle(), phone::saved(app.handle()));
             // The saved theme to each window as it subscribes, and to the hook's cast.
             theme::publish(app.handle());
+            // Before any window subscribes, so each is sent the saved palette.
+            palette::publish(app.handle());
             // Before any window subscribes, so each is sent the saved opacity.
             opacity::publish(app.handle());
 

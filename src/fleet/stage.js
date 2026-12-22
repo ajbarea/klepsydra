@@ -15,6 +15,14 @@ export const WORKERS = [
   { voice: "am_puck", status: "needs" },
   { voice: "af_heart", status: "done" },
 ];
+/** Today in small: a river for each of the preview's characters, as Streams draws a day. */
+const RIVERS = [
+  [ORCHESTRATOR_FACES[0], "M4 14C40 4 60 24 100 14S170 6 210 15 260 10 282 14"],
+  [ORCHESTRATOR_FACES[1], "M52 28C80 20 104 36 140 28S200 22 282 28"],
+  ["bf_alice", "M92 41C120 33 150 50 190 41S250 36 282 41"],
+  ["am_puck", "M24 53C50 46 74 60 112 53"],
+  ["af_heart", "M150 58C176 50 200 66 236 58S262 54 282 58"],
+];
 const STATUS_WORD = { working: "Working", needs: "Needs you", done: "Done" };
 
 /** What the preview shows before any row has been read: the app's defaults. */
@@ -66,6 +74,7 @@ export const speaks = (mode, voice) => mode === "everyone" || (mode === "heph" &
 export function createStage({ root, cast, loop = () => false }) {
   let state = { ...START };
   let lit = null;
+  let shades = null; // the palette last shown
   const doc = root.ownerDocument;
   root.setAttribute("aria-hidden", "true");
   root.innerHTML = `
@@ -79,6 +88,13 @@ export function createStage({ root, cast, loop = () => false }) {
       </div>
       <div class="st-needs" data-part="needs"><span class="st-needs-head">Needs you</span><span class="st-ask"></span><span class="st-ask short"></span><span class="st-ask"></span></div>
       <span class="st-ping" data-part="ping"><svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span>
+    </div>
+    <div class="st-streams" data-part="palette">
+      <svg viewBox="0 0 300 70" preserveAspectRatio="none">
+        <path class="st-hours" d="M60 0V70M120 0V70M180 0V70M240 0V70"/>
+        ${RIVERS.map(([voice, d]) => `<path class="st-river" data-river="${voice}" pathLength="1" d="${d}"/>`).join("")}
+        <path class="st-now" d="M282 0V70"/>
+      </svg>
     </div>
     <div class="st-desk">
       <div class="st-meter" data-part="meter">
@@ -102,6 +118,13 @@ export function createStage({ root, cast, loop = () => false }) {
     for (const el of root.querySelectorAll("[data-voice]")) el.classList.toggle("speaks", speaks(state.voices, el.dataset.voice));
   }
 
+  /** Today's rivers run in again from the left, in the palette now worn. */
+  function flow() {
+    root.classList.remove("flowing");
+    void root.offsetWidth;
+    root.classList.add("flowing");
+  }
+
   /** The speaking rings leave each speaker again, from the start. */
   function call() {
     root.classList.remove("calling");
@@ -112,6 +135,10 @@ export function createStage({ root, cast, loop = () => false }) {
   /** Put the theme worn on every character. */
   function dress() {
     const theme = cast();
+    for (const el of root.querySelectorAll("[data-river]")) {
+      const { accent } = identity({ session_id: `stage-${el.dataset.river}`, face: el.dataset.river, name: "Agent" }, theme);
+      el.style.setProperty("--who", accent ?? "var(--text-dim)");
+    }
     for (const el of root.querySelectorAll("[data-voice]")) {
       const who = identity({ session_id: `stage-${el.dataset.voice}`, face: el.dataset.voice, name: "Agent" }, theme);
       $(".st-name", el).textContent = who.name;
@@ -143,6 +170,10 @@ export function createStage({ root, cast, loop = () => false }) {
   paint();
   return {
     show(id, view) {
+      if (id === "palette" && view.shows !== shades) {
+        shades = view.shows;
+        flow();
+      }
       const next = stageState(state, id, view);
       if (next === state) return;
       const said = next.voices !== state.voices;

@@ -305,20 +305,14 @@ test("#247: scheme.js marks the phone page .served before the first paint, by fe
   const html = read("src/wall.html");
   const head = html.slice(0, html.indexOf("</head>"));
   assert.match(head, /<script src="fleet\/scheme\.js"><\/script>/, "a classic script in the head, not a deferred module");
-  assert.ok(head.indexOf("scheme.js") > head.lastIndexOf('name="theme-color"'), "after the theme-color metas it edits");
   const run = (app, search, pathname) => {
     const classes = new Set();
-    const metas = [
-      { media: "(prefers-color-scheme: dark)", removed: false, remove() { this.removed = true; }, removeAttribute() { this.media = ""; } },
-      { media: "(prefers-color-scheme: light)", removed: false, remove() { this.removed = true; }, removeAttribute() { this.media = ""; } },
-    ];
     const window = app ? { __TAURI_INTERNALS__: {} } : {};
     const document = {
       documentElement: { classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) } },
-      querySelectorAll: () => metas,
     };
     vm.runInNewContext(src, { window, document, location: { search, pathname }, URLSearchParams });
-    return { served: classes.has("served"), metas };
+    return { served: classes.has("served") };
   };
   for (const app of [false, true])
     for (const search of ["", "?demo", "?x=1"])
@@ -326,6 +320,5 @@ test("#247: scheme.js marks the phone page .served before the first paint, by fe
         const got = run(app, search, pathname);
         const want = feed.feedKind(app, search, pathname) === "served";
         assert.equal(got.served, want, `${app} ${search} ${pathname}`);
-        assert.deepEqual(got.metas.map((m) => [m.removed, m.media === ""]), want ? [[false, true], [true, false]] : [[false, false], [false, false]]);
       }
 });

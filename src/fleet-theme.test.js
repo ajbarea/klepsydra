@@ -300,14 +300,14 @@ test("the wall, the strip and the drawer read the theme now worn, not a fixed ca
   assert.match(wall, /if \(worn === null\) return; \/\/ a later choice took over/, "a load the picker moved past touches nothing");
   assert.match(wall, /firstTheme\.then\(\(\) => subscribe\(receive, showLink\)\);/, "the first paint waits for the theme worn");
   assert.match(wall, /document\.documentElement\.dataset\.theme = next;/, "html[data-theme] names the theme, as a CSS colour theme");
-  assert.match(wall, /\? \(\) => wearSoon\(message\.theme, false\)[^\n]*\n\s*inbox = inbox\s*\.then\(theme\)\s*\.then\(\(\) => take\(message\)\)\s*\.catch\(/, "the phone wears each snapshot's theme before painting it, in order, and one it cannot show stops none after it");
+  assert.match(wall, /\? \(\) => \{\s*paletteChosen = message\.palette \?\? null;\s*wearPalette\(\);\s*return wearSoon\(message\.theme, false\);\s*\}\s*: \(\) => null;\s*inbox = inbox\s*\.then\(theme\)\s*\.then\(\(\) => take\(message\)\)\s*\.catch\(/, "the phone wears each snapshot's palette and theme before painting it, in order, and one it cannot show stops none after it");
   assert.match(wall, /saving = setTimeout\(saveTheme, THEME_SAVE_MS\);/, "saved where the picker rests");
   for (const event of ["blur", "pagehide"]) assert.match(wall, new RegExp(`\\naddEventListener\\("${event}", flushTheme\\);`), `a waiting choice is saved on window ${event}`);
   assert.match(wall, /flush: \(\) => flushTheme\(\),/, "and as the row lets go of the focus");
   assert.match(wall, /if \(document\.hidden\) flushTheme\(\);/);
   assert.match(wall, /sayTheme\(`Not saved: \$\{err\}`\);/, "a refused save says so, in the bar and on the settings page");
   assert.doesNotMatch(read("src/fleet/strip.js"), /cast\.json|import cast/);
-  assert.match(read("src/main.js"), /subscribeTheme\(\(id\) => \{\s*clearTimeout\(noWord\);\s*setTimeout\(ready, THEME_WAIT_MS\);[^\n]*\n\s*wanted = id;\s*loadTheme\(id\)\s*\.then\(\(next\) => \{\s*if \(wanted !== id \|\| next === theme\) return;\s*theme = next;\s*render\(\);/, "the gauge's strip redraws on a switch, once the theme is loaded");
+  assert.match(read("src/main.js"), /subscribeTheme\(\(id\) => \{\s*clearTimeout\(noWord\);\s*setTimeout\(ready, THEME_WAIT_MS\);[^\n]*\n\s*wanted = id;\s*loadTheme\(id\)\s*\.then\(\(next\) => \{\s*if \(wanted !== id \|\| next === theme\) return;\s*theme = next;\s*castWorn = next;\s*wearPalette\(\);\s*render\(\);/, "the gauge's strip redraws on a switch, once the theme is loaded");
   assert.match(read("src/main.js"), /await first;\s*drawStrip = mountStrip\(/, "and first draws in the theme worn");
   assert.match(read("src/main.js"), /cast: \(\) => theme,/, "and draws the theme now worn");
   assert.match(wall, /refillPortrait\(\);\n  drawer\.repaint\(\);\n  repaintKeeper\?\.\(\);/, "a switch refills an open portrait, the Ledger and the queue file's keeper, reading nothing");

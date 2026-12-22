@@ -57,6 +57,7 @@ window.__TAURI__ = { core: {
     if (cmd === 'fleet_subscribe') { window.__channel = args.onMessage; send(args.onMessage, %(snapshot)s); return Promise.resolve(); }
     if (cmd === 'needs_subscribe') { window.__needs = args.onMessage; window.__republish(); return Promise.resolve(); }
     if (cmd === 'queue_subscribe') { send(args.onMessage, { path: 'C:/demo/queue.md', text: %(queue)s, problem: null }); return Promise.resolve(); }
+    if (cmd === 'palette_subscribe') { send(args.onMessage, window.__savedPalette ?? null); return Promise.resolve(); }
     if (cmd.endsWith('_subscribe')) return Promise.resolve();
     if (cmd === 'plugin:log|log') return Promise.resolve();
     if (cmd === 'get_wall_density') return Promise.resolve('auto');
@@ -166,6 +167,8 @@ def open_wall(browser, port, layout, width, height, needs, scheme="dark", panel_
     page = browser.new_page(viewport={"width": width, "height": height}, color_scheme=scheme, reduced_motion="reduce")
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
+    if scheme == "light":
+        page.add_init_script("window.__savedPalette = 'paper';")
     page.add_init_script(
         STUB
         % {
