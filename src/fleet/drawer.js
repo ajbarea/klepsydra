@@ -105,6 +105,7 @@ export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchT
   let later = 0; // a snapshot's read held back by REFRESH_MS
   let midnight = 0; // the read just past local midnight, when "today" turns over
   let readDay = ""; // the local date the latest read started on
+  let resuming = false; // shut for Settings, to come back as it was
   let painted = ""; // what the body shows, so an unchanged snapshot leaves it (and focus) alone
 
   function paint() {
@@ -356,17 +357,34 @@ export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchT
     reading = refresh();
   }
 
+  /** Read again for a snapshot: at once if the last read is REFRESH_MS old, else once when it is, so a burst reads once. */
+  function readSoon() {
+    if (later) return;
+    const wait = readAt + REFRESH_MS - performance.now();
+    if (wait <= 0) refresh();
+    else later = setTimeout(refresh, wait);
+  }
+
+  /** Back from Settings: what it last read, at once, then read again for what it missed. */
+  function resume() {
+    if (!view) return start();
+    atMidnight();
+    paint();
+    readSoon();
+  }
+
   const panel = createSidePanel({
     name: "ledger", dialog, button, tab, edge, onResized, saveWidth,
     // Focus goes back to what opened it, or to the Ledger button once that is gone.
     returnTo: () => (usable(opener) ? opener : button),
-    onOpen: start,
+    onOpen: () => (resuming ? resume() : start()),
     onShut: (forGood) => {
       clearTimeout(later);
       clearTimeout(midnight);
       later = 0;
       turn++; // an answer still on its way has nowhere to go
-      if (!forGood) return; // back from Settings: the same session, the same opener
+      resuming = !forGood;
+      if (resuming) return; // back from Settings: the same session, the same opener
       filter = null;
       opener = null;
     },
@@ -380,6 +398,7 @@ export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchT
     open(session, from) {
       filter = session ?? null;
       opener = from ?? null;
+      resuming = false;
       // Shut, opening reads it (onOpen); open, it turns to the new session.
       if (panel.isOpen) start();
       panel.open();
@@ -395,15 +414,9 @@ export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchT
       atMidnight();
       refresh();
     },
-    /**
-     * Read again for a snapshot while the drawer is open: at once if the last
-     * read is REFRESH_MS old, else once when it is, so a burst reads once.
-     */
+    /** Read again for a snapshot while the drawer is open. */
     refresh() {
-      if (!panel.isOpen || later) return;
-      const wait = readAt + REFRESH_MS - performance.now();
-      if (wait <= 0) refresh();
-      else later = setTimeout(refresh, wait);
+      if (panel.isOpen) readSoon();
     },
   };
 }

@@ -5303,14 +5303,12 @@ def theme_everywhere(wall):
     """One switch, every surface: with the Ledger docked, and a portrait
     opened after each switch, each theme in turn shows only its own names, faces, epithets and accents
     on the cards (Comfortable and Compact), in the portrait, in the Ledger's
-    Tokens by character and in the empty wall's keeper, and the Ledger is
-    not read again for it."""
+    Tokens by character and in the empty wall's keeper."""
     page = wall.open(1920, 1000, 16)
     pick(page, "comfortable")
     page.click("#ledger-open")
     page.wait_for_selector("#ledger section[aria-labelledby=ledger-characters]")
     page.wait_for_timeout(SETTLE_MS)
-    reads = wall.ledger_requests
     worn = {s["session_id"]: s.get("face") for s in json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())["sessions"]}
     ledger_faces = set(json.loads((ROOT / "scripts/fixtures/ledger-demo.json").read_text())["day"]["faces"].values())
     michael = next(k for k, v in worn.items() if v == "am_michael")
@@ -5342,7 +5340,32 @@ def theme_everywhere(wall):
                   and got["ledger"] and all(n in got["ledger"] for n in ledger_names) and not stale and got["docked"] == "docked"
                   and got["keeper"] == f"fleet/faces/{theme}/{cast['af_nicole']['face']}-full.webp")
             wall.check(ok, f"{density}, {theme}: cards, portrait, docked Ledger and keeper show only {theme}", {"bad": bad[:2], "portrait": got["portrait"], "stale": stale, "ledger": (got["ledger"] or "")[:160], "theme": got["theme"]})
-    wall.check(wall.ledger_requests == reads, "no theme switch reads the Ledger again", [reads, wall.ledger_requests])
+    page.close()
+
+
+def ledger_back_from_settings(wall):
+    """A docked Ledger is there again the moment Settings closes, in the theme
+    chosen there, with no read for the theme; it reads once, 5 s after its last
+    read, for what it missed, and never goes blank meanwhile."""
+    page = wall.open(1920, 1000, 16)
+    page.click("#ledger-open")
+    page.wait_for_selector("#ledger section[aria-labelledby=ledger-characters]")
+    page.evaluate("""() => {
+      window.__blank = 0;
+      new MutationObserver(() => { if (!document.querySelector('#ledger section[aria-labelledby=ledger-characters]')) window.__blank++; })
+        .observe(document.getElementById('ledger'), { childList: true, subtree: true });
+    }""")
+    reads = wall.ledger_requests
+    page.click("#settings-open")
+    page.click("#row-character_theme [data-value=professions]")
+    page.click("#settings-back")
+    text = page.evaluate("document.querySelector('#ledger section[aria-labelledby=ledger-characters]')?.textContent ?? ''")
+    names = [any(c["name"] in text for c in THEMES[t]["characters"].values()) for t in ("professions", "kourai")]
+    early = wall.ledger_requests - reads
+    wall.check(names == [True, False] and early == 0, "back from Settings the Ledger shows at once in the new theme, with no read", [names, early, text[:120]])
+    page.wait_for_timeout(6000)
+    got = [wall.ledger_requests - reads, page.evaluate("window.__blank")]
+    wall.check(got == [1, 0], "it reads once for what it missed and is never blank", got)
     page.close()
 
 
@@ -7735,6 +7758,7 @@ def main() -> int:
             gear_costs_no_height,
             theme_list_is_dark,
             theme_everywhere,
+            ledger_back_from_settings,
             theme_save_flushes_and_says_when_refused,
             refused_saves_say_so,
             theme_first_paint,
