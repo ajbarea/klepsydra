@@ -197,8 +197,11 @@ mod tests {
 
     impl Dir {
         fn new(name: &str) -> Self {
-            let d =
-                std::env::temp_dir().join(format!("klepsydra-early-{name}-{}", std::process::id()));
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let d = std::env::temp_dir().join(format!("klepsydra-early-{name}-{nanos}"));
             let _ = std::fs::remove_dir_all(&d);
             std::fs::create_dir_all(&d).unwrap();
             Self(d)
