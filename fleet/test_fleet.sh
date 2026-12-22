@@ -7432,11 +7432,6 @@ bp932=$(pane bsync932 '{"above":["idle"],"on_submit":"none"}'); settle
 printf '%s\n' "$bp932" >"$FLEET_STATE/orchestrator.pane"
 cat >"$work/bin/gitleaks-932" <<'STUB'
 #!/usr/bin/env bash
-if [[ $1 == stdin ]]; then
-  in=$(cat)
-  [[ -n ${GL_STDIN_RE:-} && $in =~ $GL_STDIN_RE ]] && exit 1
-  exit 0
-fi
 printf '%s\n' "$*" >"$GL_ARGS"
 if [[ -e $GL_FAIL ]]; then
   cat "$GL_FAIL"
@@ -7574,13 +7569,13 @@ check "#932: raw leak output without RuleID/File never leaks secret" \
 rm -f -- "$work/gl932.out"; bsync932 1700007900 >/dev/null
 
 printf 'q932-f\n' >"$work/brief/queue.md"
-printf 'RuleID: \e[31mbad-rule\e[0m\x07\r\nFile: q\tueue\x03.md\nSecret: CTRL_SECRET_932\n' >"$work/gl932.out"
+printf 'RuleID: \e[31mbad-rule\e[0m\x07\r\nFile: reports/q\tueue\x03.md\nSecret: CTRL_SECRET_932\n' >"$work/gl932.out"
 bsync932 1700008000 >/dev/null; bsync932 1700008300 >/dev/null; bsync932 1700008600 >/dev/null
 st_ctrl=$(cat "$FLEET_STATE/sync-briefing.state")
 msg_ctrl=$(grep '^SUBMIT ' "$work/bsync932.log" | tail -1)
 has_ctrl=$(LC_ALL=C grep -c '[[:cntrl:]]' <<<"${msg_ctrl#SUBMIT }")
 check "#932: control chars and ANSI escapes are stripped from reason and message, secret excluded" \
-  "$has_ctrl $(has "$st_ctrl" "bad-rule in q ueue.md") $(has "$msg_ctrl" "bad-rule in q ueue.md") $(has "$msg_ctrl" "CTRL_SECRET_932")" \
+  "$has_ctrl $(has "$st_ctrl" "bad-rule in reports/") $(has "$msg_ctrl" "bad-rule in reports/") $(has "$msg_ctrl" "CTRL_SECRET_932")" \
   "0 yes yes no"
 rm -f -- "$work/gl932.out"; bsync932 1700008900 >/dev/null
 
@@ -7600,55 +7595,74 @@ check "#932: symlink state file -> doctor warns non-regular, replaced atomically
   "warn briefing sync: state file is not a regular file: $FLEET_STATE/sync-briefing.state|1 file keep"
 rm -f -- "$work/symtarget932" "$work/gl932.out"; bsync932 1700009300 >/dev/null
 
-# Finding 1: key-shaped filenames caught by gitleaks stdin and 16+ char backstop; ordinary dated names stay readable.
+# Finding 1: only top-level entry from fixed paths list is reported; secrets in any filename shape never reach any sink.
 mkdir -p "$work/brief/reports"
 printf 'dated\n' >"$work/brief/reports/2026-12-21-review.md"
 printf 'RuleID: generic-api-key\nFile: reports/2026-12-21-review.md\n' >"$work/gl932.out"
 bsync932 1700009400 >/dev/null
-check "#932 F1: ordinary dated filename stays readable" \
-  "$(grep '^reason=' "$FLEET_STATE/sync-briefing.state")" "reason=gitleaks: generic-api-key in reports/2026-12-21-review.md"
+check "#932 F1: dated file under reports/ reports top-level reports/" \
+  "$(grep '^reason=' "$FLEET_STATE/sync-briefing.state")" "reason=gitleaks: generic-api-key in reports/"
 rm -f -- "$work/gl932.out"; bsync932 1700009450 >/dev/null
 
-k_p1="FAKE"; k_p2="TOKEN1234567890ABCD"
-fake_key_932="${k_p1}_${k_p2}"
-printf 'k\n' >"$work/brief/queue.md"
-printf 'RuleID: generic-api-key\nFile: reports/curl key=%s.txt\n' "$fake_key_932" >"$work/gl932.out"
-GL_STDIN_RE="$k_p2" bsync932 1700009500 >/dev/null
-check "#932 F1: filename flagged by gitleaks stdin becomes (file name hidden)" \
-  "$(grep '^reason=' "$FLEET_STATE/sync-briefing.state")|$(has "$(cat "$FLEET_STATE/sync-briefing.state")" "$k_p2")" \
-  "reason=gitleaks: generic-api-key in (file name hidden)|no"
-bsync932 1700009520 >/dev/null
-d_hidden=$(bdoc932 1700009550)
-check "#932 F1: backstop masks 16+ char runs even if stdin passes" \
-  "$(grep '^reason=' "$FLEET_STATE/sync-briefing.state")|$(has "$(cat "$FLEET_STATE/sync-briefing.state")" "$k_p2")|$(has "$d_hidden" "$k_p2")" \
-  "reason=gitleaks: generic-api-key in reports/curl key=FAKE_***.txt|no|no"
-rm -f -- "$work/gl932.out"; bsync932 1700009580 >/dev/null
+# All 4 filename shapes from r2 (Heroku UUID, AWS with /, split PAT across dirs, base64url with - and _) + outside path.
+s_her_a="12345678-1234"; s_her_b="-1234-1234-1234567890ab"
+s_aws_a="wJalrXUtnFEMI"; s_aws_b="/K7MDENG/bPxRfiCYzEXAMPLE9"
+s_pat_a="ghp_aB3cD4eF5gH6"; s_pat_b="iJ7kL8mN9oP0qR1sT2uV3wX4"
+s_b64_a="Zx9_Qw3eRt-7yU"; s_b64_b="iOp2AsDf_GhJk-8oP1"
+for shape_case in \
+  "heroku|heroku-api-key|reports/heroku ${s_her_a}${s_her_b}.txt|${s_her_b}|reports/" \
+  "aws|aws-access-token|reports/aws_secret_access_key=${s_aws_a}${s_aws_b}.txt|${s_aws_a}|reports/" \
+  "splitpat|github-pat|reports/${s_pat_a}/${s_pat_b}.txt|${s_pat_b}|reports/" \
+  "base64url|generic-api-key|reports/session ${s_b64_a}${s_b64_b}.txt|${s_b64_b}|reports/" \
+  "outside|generic-api-key|other/secret_${s_b64_b}.txt|${s_b64_b}|"; do
+  IFS='|' read -r sc_name sc_rule sc_path sc_needle sc_want_dir <<<"$shape_case"
+  printf 'k-%s\n' "$sc_name" >"$work/brief/queue.md"
+  printf 'RuleID: %s\nFile: %s\n' "$sc_rule" "$sc_path" >"$work/gl932.out"
+  l0=$(wc -l <"$FLEET_LOG")
+  bsync932 1700009500 >/dev/null; bsync932 1700009520 >/dev/null; bsync932 1700009540 >/dev/null
+  sc_msg=$(grep '^SUBMIT ' "$work/bsync932.log" | tail -1)
+  sc_st=$(cat "$FLEET_STATE/sync-briefing.state")
+  sc_doc=$(bdoc932 1700009540)
+  sc_log=$(log_since "$l0")
+  want_reason="reason=gitleaks: $sc_rule${sc_want_dir:+ in $sc_want_dir}"
+  check "#932 F1 ($sc_name): top-level only and secret absent from all 4 sinks" \
+    "$(grep '^reason=' <<<"$sc_st") $(has "$sc_st" "$sc_needle") $(has "$sc_log" "$sc_needle") $(has "$sc_doc" "$sc_needle") $(has "$sc_msg" "$sc_needle")" \
+    "$want_reason no no no no"
+  rm -f -- "$work/gl932.out"; bsync932 1700009560 >/dev/null
+done
 
 if command -v gitleaks >/dev/null 2>&1; then
   rk_a="ghp_"; rk_b="aB3cD4eF5gH6iJ7kL8mN9oP0qR1sT2uV3wX4"
   rk="${rk_a}${rk_b}"
-  rk_file="reports/curl key=${rk}.txt"
-  printf 'token=%s\n' "$rk" >"$work/brief/$rk_file"
-  l0=$(wc -l <"$FLEET_LOG")
-  BS_GL=$(command -v gitleaks) bsync932 1700009600 >/dev/null
-  BS_GL=$(command -v gitleaks) bsync932 1700009620 >/dev/null
-  BS_GL=$(command -v gitleaks) bsync932 1700009640 >/dev/null
-  rk_msg=$(grep '^SUBMIT ' "$work/bsync932.log" | tail -1)
-  rk_st=$(cat "$FLEET_STATE/sync-briefing.state")
-  rk_doc=$(bdoc932 1700009640)
-  rk_log=$(log_since "$l0")
-  check "#932 F1 real gitleaks: key-shaped filename hidden and key absent everywhere" \
-    "$(has "$rk_st" "(file name hidden)") $(has "$rk_st" "$rk_b") $(has "$rk_msg" "$rk_b") $(has "$rk_doc" "$rk_b") $(has "$rk_log" "$rk_b")" \
-    "yes no no no no"
-  rm -f -- "$work/brief/$rk_file"
-  BS_GL=$(command -v gitleaks) bsync932 1700009660 >/dev/null
-  printf 'token=%s\n' "$rk" >"$work/brief/reports/2026-12-21-review.md"
-  BS_GL=$(command -v gitleaks) bsync932 1700009680 >/dev/null
-  check "#932 F1 real gitleaks: ordinary dated filename stays readable and secret stays absent" \
-    "$(grep '^reason=' "$FLEET_STATE/sync-briefing.state")|$(has "$(cat "$FLEET_STATE/sync-briefing.state")" "$rk_b")" \
-    "reason=gitleaks: github-pat in reports/2026-12-21-review.md|no"
-  git -C "$work/brief" checkout -q -- reports/2026-12-21-review.md 2>/dev/null || rm -f -- "$work/brief/reports/2026-12-21-review.md"
-  BS_GL=$(command -v gitleaks) bsync932 1700009700 >/dev/null
+  hu_a="9f8e7d6c-5b4a"; hu_b="-4321-8765-1234567890ef"
+  hu="${hu_a}${hu_b}"
+  aw_a="wJalrXUtnFEMI"; aw_b="/K7MDENG/bPxRfiCYz9876543"
+  aw="${aw_a}${aw_b}"
+  for real_case in \
+    "heroku|reports/heroku ${hu}.txt|HEROKU_API_KEY=${hu}|${hu_b}" \
+    "aws|reports/aws_secret_access_key=${aw}.txt|token=${rk}|${aw_a}" \
+    "splitpat|reports/${rk:0:12}/${rk:12}.txt|token=${rk}|${rk_b}" \
+    "base64url|reports/session ${s_b64_a}${s_b64_b}.txt|token=${rk}|${s_b64_b}" \
+    "dated|reports/2026-12-21-review.md|token=${rk}|${rk_b}"; do
+    IFS='|' read -r rc_name rc_path rc_body rc_needle <<<"$real_case"
+    mkdir -p "$work/brief/$(dirname "$rc_path")"
+    printf '%s\n' "$rc_body" >"$work/brief/$rc_path"
+    l0=$(wc -l <"$FLEET_LOG")
+    BS_GL=$(command -v gitleaks) bsync932 1700009600 >/dev/null
+    BS_GL=$(command -v gitleaks) bsync932 1700009620 >/dev/null
+    BS_GL=$(command -v gitleaks) bsync932 1700009640 >/dev/null
+    rc_msg=$(grep '^SUBMIT ' "$work/bsync932.log" | tail -1)
+    rc_st=$(cat "$FLEET_STATE/sync-briefing.state")
+    rc_doc=$(bdoc932 1700009640)
+    rc_log=$(log_since "$l0")
+    check "#932 F1 real gitleaks ($rc_name): reports/ only and secret absent from all 4 sinks" \
+      "$(has "$rc_st" " in reports/") $(has "$rc_st" "$rc_needle") $(has "$rc_log" "$rc_needle") $(has "$rc_doc" "$rc_needle") $(has "$rc_msg" "$rc_needle")" \
+      "yes no no no no"
+    rm -f -- "$work/brief/$rc_path"
+    [[ $(dirname "$rc_path") != reports ]] && rmdir -p --ignore-fail-on-non-empty "$work/brief/$(dirname "$rc_path")" 2>/dev/null || true
+    git -C "$work/brief" checkout -q -- reports/2026-12-21-review.md 2>/dev/null || true
+    BS_GL=$(command -v gitleaks) bsync932 1700009660 >/dev/null
+  done
 fi
 
 # Finding 4: gitleaks that cannot run reports exit code instead of "gitleaks blocked commit".
@@ -7716,15 +7730,18 @@ if ! touch "$FLEET_STATE/.wcheck932" 2>/dev/null; then
   chmod 755 "$FLEET_STATE"
   printf 'since=1700009000\ncount=2\nalerted=0\nreason=r5\nend=1\n' >"$FLEET_STATE/sync-briefing.state"
   chmod 555 "$FLEET_STATE"
+  s0=$(submit_count932)
+  bsync932 1700009991 >/dev/null; bsync932 1700009992 >/dev/null; bsync932 1700009993 >/dev/null
+  s_after=$(( $(submit_count932) - s0 ))
   d_ro2=$(bdoc932 1700009990)
   chmod 755 "$FLEET_STATE"
   printf 'since=1700009000\ncount=3\nalerted=1\nreason=r5\nend=1\n' >"$FLEET_STATE/sync-briefing.state"
   chmod 555 "$FLEET_STATE"
   d_ro3=$(bdoc932 1700009990)
   chmod 755 "$FLEET_STATE"
-  check "#932 F5: unwritable state folder logs ERROR naming file; doctor warns and preserves FAIL" \
-    "$err_w|$(grep -c '^warn briefing sync: state folder is not writable:' <<<"$d_ro")|$(grep -c '^warn briefing sync:.*; state folder is not writable:' <<<"$d_ro2")|$(grep -c '^FAIL briefing sync:.*; state folder is not writable:' <<<"$d_ro3")" \
-    "$FLEET_STATE/sync-briefing.state|1|1|1"
+  check "#932 F5: unwritable state folder logs ERROR, sends no repeat alert, doctor warns and preserves FAIL" \
+    "$err_w|$s_after|$(grep -c '^warn briefing sync: state folder is not writable:' <<<"$d_ro")|$(grep -c '^warn briefing sync:.*; state folder is not writable:' <<<"$d_ro2")|$(grep -c '^FAIL briefing sync:.*; state folder is not writable:' <<<"$d_ro3")" \
+    "$FLEET_STATE/sync-briefing.state|0|1|1|1"
 else
   chmod 755 "$FLEET_STATE"; rm -f -- "$FLEET_STATE/.wcheck932"
 fi
@@ -7737,6 +7754,19 @@ bsync932 1700009996 >/dev/null
 err_rm=$(log_since "$l0" | jq -r 'select(.level == "ERROR" and (.message | contains("could not remove state file"))) | .file' | tail -1)
 check "#932 F5: unremovable state path logs ERROR on success" "$err_rm" "$FLEET_STATE/sync-briefing.state"
 rmdir "$FLEET_STATE/sync-briefing.state"
+
+# Stderr preserved across lock open, and timeout env caps keep total under 480s.
+printf 'q932-stderr\n' >"$work/brief/queue.md"
+printf 'RuleID: r-err\nFile: queue.md\n' >"$work/gl932.out"
+FLEET_NOW=1700009996 FLEET_SYNC_LOCK_WAIT=1 GL_ARGS="$work/gl932.args" GL_FAIL="$work/gl932.out" \
+  BRIEFING_DIR="$work/brief" FLEET_GITLEAKS="$work/bin/gitleaks-932" \
+  bash "$here/sync-briefing.sh" 2>"$work/err932" >/dev/null || true
+check "#932 r2: failing run after lock open still writes log line to stderr" \
+  "$(grep -c 'ERROR briefing sync:' "$work/err932")" "1"
+rm -f -- "$work/err932" "$work/gl932.out"; bsync932 1700009996 >/dev/null
+check "#932 r2 nit: oversized timeout env vars are refused (exit 2)" \
+  "$(FLEET_PUSH_TIMEOUT=91 bash "$here/sync-briefing.sh" 2>/dev/null; echo -n "$? "; FLEET_PULL_TIMEOUT=91 bash "$here/sync-briefing.sh" 2>/dev/null; echo -n "$? "; FLEET_SYNC_LOCK_WAIT=61 bash "$here/sync-briefing.sh" 2>/dev/null; echo -n "$? "; FLEET_FETCH_TIMEOUT=121 bash "$here/sync-briefing.sh" 2>/dev/null; echo $?)" \
+  "2 2 2 2"
 
 # Nits: git commit failed, unpushed-commits scan (--log-opts), and unwritable lock file.
 printf 'q932-n1\n' >"$work/brief/queue.md"

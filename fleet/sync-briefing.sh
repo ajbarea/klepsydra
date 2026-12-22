@@ -14,37 +14,39 @@ R=${BRIEFING_DIR:-$FLEET_BRIEFING}
 GITLEAKS=${FLEET_GITLEAKS:-gitleaks}
 SEND=${FLEET_SEND_CMD:-$here/send.sh}
 STATE_F=${FLEET_STATE%/}/sync-briefing.state
-LOCK_WAIT=$(num_env FLEET_SYNC_LOCK_WAIT 60 0 600) || exit 2
-PUSH_TIMEOUT=$(num_env FLEET_PUSH_TIMEOUT 60 1 300) || exit 2
-PULL_TIMEOUT=$(num_env FLEET_PULL_TIMEOUT 60 1 300) || exit 2
+LOCK_WAIT=$(num_env FLEET_SYNC_LOCK_WAIT 60 0 60) || exit 2
+PUSH_TIMEOUT=$(num_env FLEET_PUSH_TIMEOUT 60 1 90) || exit 2
+PULL_TIMEOUT=$(num_env FLEET_PULL_TIMEOUT 60 1 90) || exit 2
+FETCH_TIMEOUT=$(num_env FLEET_FETCH_TIMEOUT 60 1 120) || exit 2
 now=${FLEET_NOW:-$(date +%s)}
 [[ $now =~ ^[0-9]{1,15}$ ]] || now=$(date +%s)
 now=$((10#$now))
 
-mask_token_runs() { # TEXT: mask unbroken runs of 16+ letters, digits, or '+'
-  printf '%s' "$1" | sed -E 's/[A-Za-z0-9+]{16,}/***/g'
+BRIEFING_FILES=(morning.md queue.md claude-morning.md claude-queue.md needs-you.md today.md README.md)
+BRIEFING_DIRS=(shots review reports rehearsal)
+
+briefing_top_path() { # RAW_FILE: returns only the top-level entry from the fixed paths list
+  local f=${1#./} top p
+  top=${f%%/*}
+  for p in "${BRIEFING_DIRS[@]}"; do
+    [[ $top == "$p" ]] && { printf '%s/' "$p"; return 0; }
+  done
+  for p in "${BRIEFING_FILES[@]}"; do
+    [[ $top == "$p" ]] && { printf '%s' "$p"; return 0; }
+  done
+  return 1
 }
 
-# Extract only RuleID/Rule and File from gitleaks output (never Secret, Finding,
-# Match, or raw unmatched lines), run the path through gitleaks stdin and a
-# long-run mask, and strip ANSI/control characters.
+# Extract only RuleID/Rule and the top-level entry from the sync's fixed paths list
+# (never Secret, Finding, Match, full path, or raw lines), stripping ANSI/control chars.
 gitleaks_reason() { # RAW_OUT RC
-  local clean rule file rc=$2 stdin_out stdin_rc
+  local clean rule raw_file file="" rc=$2
   clean=$(printf '%s' "$1" | LC_ALL=C plain)
   rule=$(printf '%s\n' "$clean" | awk '/^[[:space:]]*Rule(ID)?:[[:space:]]*/ { sub(/^[[:space:]]*Rule(ID)?:[[:space:]]*/, ""); print; exit }')
-  file=$(printf '%s\n' "$clean" | awk '/^[[:space:]]*File:[[:space:]]*/ { sub(/^[[:space:]]*File:[[:space:]]*/, ""); print; exit }')
+  raw_file=$(printf '%s\n' "$clean" | awk '/^[[:space:]]*File:[[:space:]]*/ { sub(/^[[:space:]]*File:[[:space:]]*/, ""); print; exit }')
   rule=$(briefing_clean "$rule" 60)
-  file=$(briefing_clean "$file" 512)
-  if [[ -n $file ]]; then
-    stdin_out=$(printf '%s' "$file" | "$GITLEAKS" stdin --no-banner --redact --no-color --exit-code 1 --log-level error 2>&1)
-    stdin_rc=$?
-    if (( stdin_rc != 0 )) || [[ -n $stdin_out ]]; then
-      file="(file name hidden)"
-    else
-      file=$(mask_token_runs "$file")
-      file=${file:0:80}
-    fi
-  fi
+  raw_file=$(briefing_clean "$raw_file" 512)
+  [[ -n $raw_file ]] && file=$(briefing_top_path "$raw_file") || true
   if [[ -n $rule && -n $file ]]; then
     printf 'gitleaks: %s in %s' "$rule" "$file"
   elif [[ -n $rule ]]; then
@@ -57,10 +59,10 @@ gitleaks_reason() { # RAW_OUT RC
 }
 
 # Record a failing run: ERROR on start (count 1) and alert (count 3, unalerted),
-# INFO on runs between; alert orchestrator.pane once from the 3rd failure,
-# retrying on subsequent failing runs if send fails. Never changes exit code.
+# INFO on runs between; alert orchestrator.pane once from the 3rd failure (only
+# if the state write succeeded), retrying on subsequent failing runs if send fails.
 sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
-  local reason log_msg since count alerted got orch alert_msg
+  local reason log_msg since count alerted got orch alert_msg wrote=0
   reason=$(briefing_clean "$1")
   [[ -n $reason ]] || reason="sync failed"
   log_msg=$2
@@ -76,7 +78,9 @@ sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
     alerted=0
   fi
 
-  if ! briefing_state_write "$since" "$count" "$alerted" "$reason" "$STATE_F"; then
+  if briefing_state_write "$since" "$count" "$alerted" "$reason" "$STATE_F"; then
+    wrote=1
+  else
     flog ERROR "briefing sync: could not write state file" file="$STATE_F"
   fi
 
@@ -88,7 +92,7 @@ sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
     flog INFO "$log_msg" "$@" streak="$count" since="$since" reason="$reason"
   fi
 
-  if (( count >= 3 && alerted == 0 )); then
+  if (( wrote && count >= 3 && alerted == 0 )); then
     orch=$(orchestrator)
     alert_msg=$(briefing_clean "briefing sync failing: $count runs in a row since $(briefing_fmt_since "$since" "$now"): $reason (see fleet doctor)" 240)
     if [[ $orch =~ ^%[0-9]+$ ]]; then
@@ -151,7 +155,7 @@ mirror() {
   local up
   up=$(git rev-parse -q --verify '@{u}' 2>/dev/null) || { flog WARN "briefing mirror: the branch tracks no upstream; not mirrored" commit="${head:0:7}"; return 0; }
   # The branch's own remote, bounded (124 is the bound): the only network call on a pass with nothing to push.
-  out=$(timeout "${FLEET_FETCH_TIMEOUT:-60}" git fetch -q 2>&1); rc=$?
+  out=$(timeout -k 10 "$FETCH_TIMEOUT" git fetch -q 2>&1); rc=$?
   if (( rc != 0 )); then
     flog WARN "briefing mirror: the fetch failed; retried next pass" remote="$DRIVE" rc="$rc" said="$(tail -2 <<<"$out")"
     return 0
@@ -172,7 +176,7 @@ mirror() {
     rm -rf -- "$snap"; snap=""; return 0
   fi
   # --checksum: the copy's files are new on disk each time, so compare content, not times.
-  out=$(timeout 300 "$RCLONE" sync "$snap" "$DRIVE" --checksum --transfers 4 --max-duration 240s -q 2>&1); rc=$?
+  out=$(timeout -k 10 300 "$RCLONE" sync "$snap" "$DRIVE" --checksum --transfers 4 --max-duration 240s -q 2>&1); rc=$?
   rm -rf -- "$snap"; snap=""
   out=$(grep -v 'shared Google Drive client_id' <<<"$out")
   if (( rc == 0 )); then
@@ -185,7 +189,7 @@ mirror() {
 export GIT_TERMINAL_PROMPT=0
 cd "$R" 2>/dev/null || { sync_fail "no repo" "briefing sync: no repo" dir="$R"; exit 1; }
 gd=$(git rev-parse --git-dir 2>/dev/null) || { sync_fail "not a git repo" "briefing sync: not a git repo" dir="$R"; exit 1; }
-if ! exec 9>"$gd/fleet-sync.lock" 2>/dev/null; then
+if ! { exec 9>"$gd/fleet-sync.lock"; } 2>/dev/null; then
   sync_fail "cannot open sync lock" "briefing sync: cannot open lock file" lock="$gd/fleet-sync.lock"
   exit 1
 fi
@@ -207,7 +211,7 @@ fi
 paths=()
 # The old names stay until #276 so a rename commits both sides; today.md
 # stays so its removal commits.
-for f in morning.md queue.md claude-morning.md claude-queue.md needs-you.md today.md README.md shots review reports rehearsal; do
+for f in "${BRIEFING_FILES[@]}" "${BRIEFING_DIRS[@]}"; do
   if [[ -e $f ]] || git ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then paths+=("$f"); fi
 done
 if [[ -n $(git status --porcelain -- "${paths[@]}") ]]; then
@@ -242,7 +246,7 @@ if (( gl_rc != 0 )) || [[ -n $out ]]; then
   sync_fail "$(gitleaks_reason "$out" "$gl_rc")" "briefing sync: gitleaks found something in a commit to push, or gave no verdict; not pushed" dir="$R"
   exit 1
 fi
-out=$(timeout "$PUSH_TIMEOUT" git push -q origin HEAD 2>&1)
+out=$(timeout -k 10 "$PUSH_TIMEOUT" git push -q origin HEAD 2>&1)
 push_rc=$?
 if (( push_rc == 0 )); then
   flog INFO "briefing synced" commit="$(git rev-parse --short HEAD)" pushed="$ahead"
@@ -250,7 +254,7 @@ if (( push_rc == 0 )); then
   mirror
   exit 0
 fi
-if (( push_rc == 124 )); then
+if (( push_rc == 124 || push_rc == 137 )); then
   sync_fail "push timed out after ${PUSH_TIMEOUT}s" "briefing sync: push timed out" timeout_s="$PUSH_TIMEOUT" ahead="$ahead"
   exit 1
 fi
@@ -260,11 +264,11 @@ if ! git diff --quiet || ! git diff --cached --quiet; then
   sync_fail "push rejected; tree has edits" "briefing sync: push rejected and the tree has edits; rebasing next pass" said="$(tail -3 <<<"$out")"
   exit 1
 fi
-timeout "$PULL_TIMEOUT" git pull -q --rebase origin "$(git rev-parse --abbrev-ref HEAD)" >/dev/null 2>&1
+timeout -k 10 "$PULL_TIMEOUT" git pull -q --rebase origin "$(git rev-parse --abbrev-ref HEAD)" >/dev/null 2>&1
 pull_rc=$?
 push2_rc=0
 if (( pull_rc == 0 )) && [[ -z $(git ls-files -u) ]]; then
-  out=$(timeout "$PUSH_TIMEOUT" git push -q origin HEAD 2>&1)
+  out=$(timeout -k 10 "$PUSH_TIMEOUT" git push -q origin HEAD 2>&1)
   push2_rc=$?
   if (( push2_rc == 0 )); then
     flog INFO "briefing synced after a rebase" commit="$(git rev-parse --short HEAD)"
@@ -274,9 +278,9 @@ if (( pull_rc == 0 )) && [[ -z $(git ls-files -u) ]]; then
   fi
 fi
 git rebase --abort >/dev/null 2>&1
-if (( pull_rc == 124 )); then
+if (( pull_rc == 124 || pull_rc == 137 )); then
   sync_fail "pull timed out after ${PULL_TIMEOUT}s" "briefing sync: pull timed out" timeout_s="$PULL_TIMEOUT" ahead="$ahead"
-elif (( push2_rc == 124 )); then
+elif (( push2_rc == 124 || push2_rc == 137 )); then
   sync_fail "push timed out after ${PUSH_TIMEOUT}s" "briefing sync: push timed out after rebase" timeout_s="$PUSH_TIMEOUT" ahead="$ahead"
 else
   sync_fail "push failed; behind or diverged" "briefing sync: push failed; still behind or diverged" said="$(tail -3 <<<"$out")" ahead="$ahead"
