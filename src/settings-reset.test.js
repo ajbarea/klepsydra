@@ -123,6 +123,11 @@ test("a row that never answers is counted, and holds up nothing", { timeout: 200
   answer(true);
   await late.late;
   assert.equal(told([late]).length, 0, "it was saved after all");
+  const [refused2] = await undoReset([], [lost[1]], 20);
+  c.note = { textContent: "Not saved: disk full" };
+  answer(false);
+  await refused2.late;
+  assert.deepEqual([told([refused2]).length, explained([refused2])], [1, true], "refused late, it is told of with its words");
 });
 
 test("a pick still on its way to another value is reset too, though the default still shows", async () => {

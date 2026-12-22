@@ -39,7 +39,12 @@ async function put(e, want, ms) {
   const saving = Promise.resolve(e.pick(want)).then(async () => (await e.kept?.()) !== false);
   const saved = await within(saving, null, ms);
   const part = { e, want, before, left: e.shown.value, says: words(e), saved: saved === true };
-  if (saved === null) part.late = saving.then((ok) => (part.done = ok));
+  if (saved === null) {
+    part.late = saving.then((ok) => {
+      part.done = ok;
+      part.says = words(e); // a refusal's, when it was one
+    });
+  }
   return part;
 }
 

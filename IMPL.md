@@ -34,9 +34,9 @@
   A speaker list set in keryx itself is left alone: no Undo could bring it back.
 - #970: `words` and ranks in `settings/registry.js`. #971: `--heading` in `fleet/palette.js`; `markReading()` marks one tab.
 
-**Done**: two review rounds' findings fixed (r1: 4 Should-fix, r2: 5; none Blocking).
+**Done**: four review rounds' findings fixed (Should-fix 4, 5, 5, 1; none Blocking).
 **Next**, in order:
-1. A clean review round, then `make pre-push`, push, the PR (short top, shots of both motion states, headings, resets, a clip).
+1. A verify pass over round 4's fixes, then `make pre-push`, push, the PR (short top, shots of both motion states, headings, resets, a clip).
 2. Live check in a Windows copy on demo data, when the orchestrator allows a build; scripts and terms in
    `~/.local/state/fleet-orchestrator/settings-384-kit/RESUME.md`. Then merge, install, `fleet done`.
 
@@ -46,7 +46,7 @@
 - A card's Undo hides under Settings during an End countdown, as before.
 
 **Verify**
-- `node --test src/*.test.js` (781), `cargo test --bin klepsydra` in src-tauri through `fleet heavy` (builds under WSL since
+- `node --test src/*.test.js` (782), `cargo test --bin klepsydra` in src-tauri through `fleet heavy` (builds under WSL since
   webkit2gtk 2.52 is installed; AGENTS.md still says it cannot).
 - Browser, not in CI: `fleet heavy uv run --no-project --with playwright python -I scripts/test_wall_browser.py settings_view
   settings_bulk_reset settings_reset_refused settings_headings_and_search character_motion`.

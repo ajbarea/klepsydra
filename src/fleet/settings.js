@@ -179,23 +179,28 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     const a = e.target.closest(".nav-item");
     if (!a) return;
     e.preventDefault();
-    sections.get(a.dataset.section)?.scrollIntoView({ block: "start" });
-    clicked = { id: a.dataset.section, y: scrollY };
-    markReading();
+    goTo(a.dataset.section);
   });
+  /** Bring section `id` to the top, its tab marked. */
+  function goTo(id) {
+    sections.get(id).scrollIntoView({ block: "start" });
+    clicked = { id, y: scrollY };
+    markReading();
+  }
   // The tab marked is the section at one line across the page, just under where a
   // tab's scroll puts a section's top: the last whose top has passed it, or the
   // first of all. At the page's end it is the last one, which a tall window never
   // brings to the line; so a tab just clicked stays marked until the page moves.
   // Worked out whole each time, so there is always one and only one.
   const READ_AT = 90;
-  let clicked = null; // { id, y }: the tab clicked last, and where that put the page
+  let clicked = null; // { id, y }: the section gone to last, and where that put the page
   function markReading() {
     if (container.hidden) return;
     const on = [...container.querySelectorAll(".settings-section")].filter((s) => !s.hidden);
     const at = (on[0] ? Number.parseFloat(getComputedStyle(on[0]).scrollMarginTop) || 0 : 0) + READ_AT;
     const end = scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
-    const pick = clicked && Math.abs(scrollY - clicked.y) < 2 ? on.find((s) => s.id === `sec-${clicked.id}`) : null;
+    if (clicked && Math.abs(scrollY - clicked.y) >= 2) clicked = null;
+    const pick = clicked && on.find((s) => s.id === `sec-${clicked.id}`);
     const here = pick ?? (end ? on.at(-1) : (on.findLast((s) => s.getBoundingClientRect().top <= at) ?? on[0]));
     for (const [id, a] of nav) {
       if (here?.id === `sec-${id}`) a.setAttribute("aria-current", "true");
@@ -484,7 +489,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     const id = e.target.closest("button")?.dataset.section;
     if (!id) return;
     clearSearch();
-    sections.get(id).scrollIntoView({ block: "start" });
+    goTo(id);
     ROWS.map((r) => rows.get(r.id)).filter((r) => r.row.section === id && !r.el.hidden).slice(0, 1).forEach(focusControl);
   });
 
@@ -523,11 +528,16 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     if (!empty.hidden && term.textContent !== query.trim()) term.textContent = query.trim();
   }
 
-  const clearSearch = () => {
-    search.value = "";
+  // A search puts other sections under the same scroll position.
+  const onSearch = () => {
+    clicked = null;
     applySearch();
   };
-  search.addEventListener("input", applySearch);
+  const clearSearch = () => {
+    search.value = "";
+    onSearch();
+  };
+  search.addEventListener("input", onSearch);
   clear.addEventListener("click", () => {
     clearSearch();
     search.focus();

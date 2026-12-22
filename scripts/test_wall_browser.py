@@ -7690,6 +7690,11 @@ def settings_bulk_reset(wall):
     page.close()
 
 
+def three_frames(page):
+    """Past the frame a scroll or a search marks its tab on, however slowly this browser draws."""
+    page.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))")
+
+
 def settings_reset_refused(wall):
     """#969: a choice the page wears before it is saved (the characters'
     switch, the palette, the theme, the slider) counts as not reset when its
@@ -7761,9 +7766,8 @@ def settings_reset_refused(wall):
     # A save on its way holds Reset all's question back; the page left meanwhile, it never opens.
     page.evaluate("() => { window.__answers.set_voices_mode = (a) => new Promise((ok) => setTimeout(() => ok({ tick: a.mode, says: '' }), 600)); }")
     page.click("#row-voices_mode [data-value=everyone]")
-    page.click(".settings-foot .bulk-reset")
-    busy = page.get_attribute(".settings-foot", "aria-busy")
-    page.click("#settings-back")
+    # One script, so a slow machine's clicks cannot fall behind the save.
+    busy = page.evaluate("() => { document.querySelector('.settings-foot .bulk-reset').click(); const b = document.querySelector('.settings-foot').getAttribute('aria-busy'); document.getElementById('settings-back').click(); return b; }")
     page.wait_for_timeout(900)
     wall.check(busy == "true" and not page.evaluate("document.querySelector('.reset-dialog').open"), "the question waits for a save, and never opens on a page that was left", busy)
     page.close()
@@ -7788,9 +7792,13 @@ def settings_reset_refused(wall):
     wall.check(page.evaluate(marked) == ["appearance"], "opened again, one tab is marked: the first section's", page.evaluate(marked))
     page.focus("#settings-search-input")
     page.keyboard.type("audio")
-    page.wait_for_timeout(200)
+    three_frames(page)
     order = page.evaluate("""() => { const seen = (q) => [...document.querySelectorAll(q)].filter((e) => e.checkVisibility()); return [seen('.nav-item').map((a) => a.dataset.section), seen('.settings-section').map((s) => s.id.slice(4)), seen('.nav-item[aria-current]').map((a) => a.dataset.section)]; }""")
     wall.check(order[0] == order[1] and len(order[2]) == 1, "a search puts the tabs in the page's order, one of those shown marked", order)
+    page.click(".nav-item[data-section=voices]")
+    page.click("#settings-search-clear")
+    three_frames(page)
+    wall.check(page.evaluate(marked) == ["appearance"], "the search cleared, the tab clicked in it no longer stands for the page", page.evaluate(marked))
     page.close()
 
 
@@ -7837,8 +7845,7 @@ def settings_headings_and_search(wall):
     ends = []
     for y in ("0", "document.documentElement.scrollHeight"):
         page.evaluate(f"scrollTo(0, {y})")
-        # The mark follows on the frame after the scroll's, and this browser draws in software: three frames, however long.
-        page.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))")
+        three_frames(page)
         ends.append(page.evaluate("[...document.querySelectorAll('.nav-item[aria-current]')].map((a) => a.dataset.section)"))
     wall.check(ends == [["appearance"], ["system"]], "one tab is marked at the very top and the very end too", ends)
     seen = {}
