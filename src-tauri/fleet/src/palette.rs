@@ -13,10 +13,15 @@ pub const NAMED: [&str; 8] = [
 ];
 
 /// Whether `id` names a palette: one of [`NAMED`], or one of your own as
-/// `hue:0` to `hue:359`, written the one way the pages write it.
+/// `hue:0` to `hue:359`, written the one way the pages write it. Each tinted
+/// one has a light twin, `ocean:light`; gray's is `paper`.
 fn known(id: &str) -> bool {
-    NAMED.contains(&id)
-        || id.strip_prefix("hue:").is_some_and(|h| {
+    let (base, light) = match id.strip_suffix(":light") {
+        Some(base) => (base, true),
+        None => (id, false),
+    };
+    (NAMED.contains(&base) && !(light && matches!(base, "gray" | "paper")))
+        || base.strip_prefix("hue:").is_some_and(|h| {
             h.parse::<u16>()
                 .is_ok_and(|n| n < 360 && n.to_string() == h)
         })
@@ -34,7 +39,7 @@ pub fn value(id: Option<&str>) -> Result<Value, String> {
         None => Ok(Value::Null),
         Some(id) if known(id) => Ok(Value::from(id)),
         Some(id) => Err(format!(
-            "unknown palette {id:?}; one of {}, or hue:0 to hue:359",
+            "unknown palette {id:?}; one of {}, or hue:0 to hue:359, a tinted one with :light for its light twin",
             NAMED.join(", ")
         )),
     }
@@ -48,7 +53,13 @@ mod tests {
     #[test]
     fn a_saved_palette_reads_back_and_an_odd_one_reads_as_none() {
         assert_eq!(of(None), None, "prefs.json unreadable");
-        for id in NAMED.into_iter().chain(["hue:0", "hue:210", "hue:359"]) {
+        for id in NAMED.into_iter().chain([
+            "hue:0",
+            "hue:210",
+            "hue:359",
+            "ocean:light",
+            "hue:210:light",
+        ]) {
             let p = json!({ "palette": value(Some(id)).unwrap() });
             assert_eq!(of(p.as_object()), Some(id));
         }
@@ -62,6 +73,11 @@ mod tests {
             json!("hue:07"),
             json!("hue:+7"),
             json!("hue:1.5"),
+            json!("gray:light"),
+            json!("paper:light"),
+            json!("ocean:light:light"),
+            json!("hue:360:light"),
+            json!(":light"),
             json!(210),
             json!({}),
             json!(""),

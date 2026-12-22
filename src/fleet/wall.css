@@ -1924,6 +1924,9 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
   --text: #242220;
   --text-dim: #545250;
   --heading: #6b5110;
+  --gold-ink: #7d5a00; /* the gold as ink: a line, a flag, a word */
+  --text-needs: #8a5200;
+  --text-done: #006b4d;
   --text-quiet: #5b5957;
   --text-faint: #62605e;
   --text-error: #a83a08;

@@ -459,7 +459,7 @@ function updateBackdrop(theme) {
 let paletteChosen = null;
 let paletteWorn = DEFAULT_PALETTE;
 function wearPalette() {
-  paletteWorn = wear(document.documentElement, paletteFor(paletteChosen, cast), { served });
+  paletteWorn = wear(document.documentElement, paletteFor(paletteChosen, cast));
   updateBackdrop(cast);
   clock.repaint();
   settingsController?.sync("palette");

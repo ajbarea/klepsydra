@@ -4,10 +4,12 @@
 // changes. Status colours (badge.css, --tone-*, the usage ramp) are fixed
 // tokens and never come from a seed.
 //
-// "gray" is the stylesheets' own set and sets nothing. "paper" is the one
-// light palette: wall.css and style.css hold it, under data-scheme="light".
+// Every palette has a light twin of the same hue, with lightnesses of its own
+// (LIGHT_LADDER): "ocean" and "ocean:light", "hue:210" and "hue:210:light".
+// "gray" and its light twin "paper" are the stylesheets' own sets and set
+// nothing: wall.css and style.css hold them, Paper under data-scheme="light".
 
-import { contrast } from "./contrast.js";
+import { contrast, oklab } from "./contrast.js";
 
 /** Each neutral token's lightness, and how far the seed's tint reaches it: most in the middle, where a tint is seen least. */
 const LADDER = {
@@ -30,10 +32,33 @@ const LADDER = {
   "--pill-age": [0.79, 1.4],
   "--text": [0.939, 0.7],
 };
+/** The light twins' ladder, in Paper's own lightnesses. Near white sRGB holds little tint, so the grounds take it whole and the lines carry more. */
+const LIGHT_LADDER = {
+  "--card-bg": [0.975, 0.4],
+  "--card-quiet": [0.951, 0.7],
+  "--button-bg": [0.932, 0.9],
+  "--wall-bg": [0.929, 0.95],
+  "--ring-track": [0.899, 1.1],
+  "--button-hover": [0.893, 1.2],
+  "--card-line": [0.847, 1.7],
+  "--button-line": [0.794, 1.9],
+  "--grip-dot": [0.6, 1.8],
+  "--tone-quiet": [0.55, 1.9],
+  "--text-faint": [0.485, 1.8],
+  "--text-quiet": [0.462, 1.8],
+  "--text-dim": [0.44, 1.8],
+  "--pill-age": [0.421, 1.8],
+  "--text": [0.253, 1.4],
+};
+/** What a light twin keeps from its dark one: the stage a figure is lit on. */
+const STAGE = ["--plinth-bg", "--plate-bg", "--dim-light-with", "--band-gold", "--band-line"];
 const GROUNDS = ["--wall-bg", "--card-bg", "--card-quiet", "--button-bg", "--button-hover", "--plate-bg"];
 const WORDS = ["--text", "--text-dim", "--text-quiet", "--text-faint", "--pill-age"];
 /** Where a status colour is worn (none sits on a hovered button), and the least contrast each needs there. */
 const STATUS_GROUNDS = ["--wall-bg", "--card-bg", "--card-quiet", "--plate-bg"];
+/** The same on a light page (wall.css data-scheme="light"), its words apart from its marks. */
+const LIGHT_GROUNDS = ["--wall-bg", "--card-bg", "--card-quiet", "--button-bg", "--button-hover"];
+const LIGHT_STATUS = [["--tone-needs", "#ac6700", 3], ["--text-needs", "#8a5200", 4.5], ["--tone-error", "#d55e00", 3], ["--text-error", "#a83a08", 4.5], ["--tone-working", "#6a5640", 4.5], ["--tone-done", "#00805c", 3], ["--text-done", "#006b4d", 4.5]];
 const STATUS = [["--tone-needs", "#e69f00", 3], ["--tone-error", "#d55e00", 3], ["--text-error", "#e8743b", 4.5], ["--tone-working", "#d9c6a5", 4.5], ["--tone-done", "#009e73", 4.5]];
 /** What a control is seen by, and the grounds it stands on (WCAG 1.4.11). */
 const EDGES = [["--tone-quiet", GROUNDS], ["--grip-dot", ["--wall-bg"]]];
@@ -42,6 +67,8 @@ const TINT = 0.017; // the dial's: the warm brown's own strength
 const ACCENT = [0.74, 0.115]; // the house gold's lightness and strength, at the seed's hue
 const RULE = [0.48, 0.068];
 const HEADING = [0.835, 0.1]; // the settings page's section names: the gold, lit
+const LIGHT_HEADING = [0.44, 0.095];
+const LIGHT_GOLD = [0.5, 0.115]; // the accent as ink on a light page
 
 /** The OKLCH hues that mean something: amber needs you, vermilion failed. An accent near one would read as it. */
 export const CALLS = { needs: 77, error: 48 };
@@ -63,22 +90,36 @@ export const PALETTES = [
   { id: "paper", name: "Paper", light: true },
 ];
 export const DEFAULT_PALETTE = "gray";
-const HUE = /^hue:(0|[1-9]\d{0,2})$/;
+const HUE = /^hue:(0|[1-9]\d{0,2})(?::light)?$/;
+const LIGHT = ":light";
 
-/** The hue of a palette of your own ("hue:210"), or null. */
+/** The hue of a palette of your own ("hue:210", "hue:210:light"), or null. */
 export function hueOf(id) {
   const n = Number(HUE.exec(id)?.[1] ?? Number.NaN);
   return n < 360 ? n : null;
 }
 
+/** The palettes to pick from in one scheme, in order; each scheme starts with the stylesheets' own. */
+export const DARK = PALETTES.filter((p) => !p.light);
+export const LIGHTS = [PALETTES.find((p) => p.light), ...DARK.filter((p) => p.hue !== undefined).map((p) => ({ ...p, id: p.id + LIGHT, light: true }))];
+const NAMED = new Map([...DARK, ...LIGHTS].map((p) => [p.id, p]));
+
 /** `id` when it names a palette, named or your own; else the default. */
-export const paletteId = (id) => (PALETTES.some((p) => p.id === id) || hueOf(id) !== null ? id : DEFAULT_PALETTE);
+export const paletteId = (id) => (NAMED.has(id) || hueOf(id) !== null ? id : DEFAULT_PALETTE);
 
 /** The palette `id` names, as { id, name, hue?, tint?, light? }. */
 export function paletteOf(id) {
   const hue = hueOf(id);
-  if (hue !== null) return { id, name: `Your own, ${likeName(hue)}`, hue, tint: TINT };
-  return PALETTES.find((p) => p.id === id) ?? PALETTES[0];
+  if (hue !== null) return { id, name: `Your own, ${likeName(hue)}`, hue, tint: TINT, ...(id.endsWith(LIGHT) && { light: true }) };
+  return NAMED.get(id) ?? PALETTES[0];
+}
+
+/** Palette `id` in the scheme asked for: itself, or its twin of the same hue. */
+export function twin(id, light) {
+  const p = paletteOf(id);
+  if (Boolean(p.light) === light) return p.id;
+  if (p.hue === undefined) return light ? "paper" : DEFAULT_PALETTE;
+  return light ? p.id + LIGHT : p.id.slice(0, -LIGHT.length);
 }
 
 /** What `hue` looks like, in the words of the nearest named palette. */
@@ -112,10 +153,21 @@ export function hex(L, C, h) {
   return `#${v.map((x) => Math.round(Math.min(1, Math.max(0, x)) * 255).toString(16).padStart(2, "0")).join("")}`;
 }
 
+/** `colour` with its hue and strength kept, its lightness lowered until it holds `min` on every one of `grounds`. */
+export function deepened(colour, grounds, min) {
+  const [L, a, b] = oklab(colour);
+  const [C, h] = [Math.hypot(a, b), (Math.atan2(b, a) * 180) / Math.PI];
+  let l = L;
+  let out = colour;
+  while (l > 0 && !grounds.every((on) => contrast(out, on) >= min)) out = hex((l -= 0.01), C, h);
+  return out;
+}
+
 /** The custom properties palette `id` sets, by name; empty for the stylesheets' own two. */
 export function tokensOf(id) {
-  const { hue, tint } = paletteOf(id);
+  const { hue, tint, light } = paletteOf(id);
   if (hue === undefined) return {};
+  if (light) return lightTokens(id, hue, tint);
   const out = {};
   for (const [name, [L, k]] of Object.entries(LADDER)) out[name] = hex(L, tint * k, hue);
   if (!nearCall(hue)) {
@@ -129,15 +181,35 @@ export function tokensOf(id) {
   return out;
 }
 
-/** The pairs of `tokens` too faint to read, each { what, on, is, needs }; empty when every one holds. */
-export function faint(tokens) {
+function lightTokens(id, hue, tint) {
+  const dark = tokensOf(twin(id, false));
+  const out = Object.fromEntries(STAGE.filter((n) => dark[n]).map((n) => [n, dark[n]]));
+  for (const [name, [L, k]] of Object.entries(LIGHT_LADDER)) out[name] = hex(L, tint * k, hue);
+  if (!nearCall(hue)) {
+    out["--heading"] = hex(...LIGHT_HEADING, hue);
+    out["--gold-ink"] = hex(...LIGHT_GOLD, hue);
+  }
+  out["--bg-glow"] = dark["--bg-glow"];
+  out["--bg-secondary"] = dark["--bg-secondary"];
+  return out;
+}
+
+/** The pairs of `tokens` too faint to read, each { what, on, is, needs }; empty when every one holds. `light`: a light twin's. */
+export function faint(tokens, { light = false } = {}) {
   const out = [];
   const check = (what, fg, on, needs) => {
     const is = contrast(fg, tokens[on]);
     if (is < needs) out.push({ what, on, is, needs });
   };
-  for (const on of GROUNDS) for (const w of WORDS) check(w, tokens[w], on, 4.5);
-  for (const on of STATUS_GROUNDS) for (const [name, colour, needs] of STATUS) check(name, colour, on, needs);
+  const grounds = light ? LIGHT_GROUNDS : GROUNDS;
+  for (const on of grounds) for (const w of WORDS) check(w, tokens[w], on, 4.5);
+  for (const on of light ? LIGHT_GROUNDS.slice(0, 3) : STATUS_GROUNDS) for (const [name, colour, needs] of light ? LIGHT_STATUS : STATUS) check(name, colour, on, needs);
+  if (light) {
+    for (const on of grounds) check("--tone-quiet", tokens["--tone-quiet"], on, 3);
+    check("--grip-dot", tokens["--grip-dot"], "--wall-bg", 3);
+    for (const name of ["--heading", "--gold-ink"]) if (tokens[name]) check(name, tokens[name], "--wall-bg", 4.5);
+    return out;
+  }
   for (const [name, grounds] of EDGES) for (const on of grounds) check(name, tokens[name], on, 3);
   if (tokens["--band-gold"]) check("--band-gold", tokens["--band-gold"], "--card-bg", 4.5);
   if (tokens["--heading"]) check("--heading", tokens["--heading"], "--wall-bg", 4.5);
@@ -147,7 +219,7 @@ export function faint(tokens) {
 /** What palette `id` looks like in small: its ground, a card, a word and an accent. */
 export function swatch(id) {
   const t = tokensOf(id);
-  if (paletteOf(id).light) return { ground: "#eae7e4", card: "#f9f6f3", word: "#242220", accent: "#6f5a2c" };
+  if (paletteOf(id).light) return { ground: t["--wall-bg"] ?? "#eae7e4", card: t["--card-bg"] ?? "#f9f6f3", word: t["--text"] ?? "#242220", accent: t["--gold-ink"] ?? "#7d5a00" };
   return { ground: t["--wall-bg"] ?? "#12100e", card: t["--button-hover"] ?? "#312f2d", word: t["--text"] ?? "#edeae7", accent: t["--band-gold"] ?? "#c9a24a" };
 }
 
@@ -155,37 +227,35 @@ export function swatch(id) {
 export const dialTrack = () => `linear-gradient(to right, ${Array.from({ length: 13 }, (_, i) => hex(...ACCENT, (i * 30) % 360)).join(", ")})`;
 
 /** The least contrast any word has on any ground of `tokens`: what the picker shows. */
-export const leastContrast = (tokens) => Math.min(...GROUNDS.flatMap((on) => WORDS.map((w) => contrast(tokens[w], tokens[on]))));
+export const leastContrast = (tokens, light = false) => Math.min(...(light ? LIGHT_GROUNDS : GROUNDS).flatMap((on) => WORDS.map((w) => contrast(tokens[w], tokens[on]))));
 
 const channels = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)).join(" ");
 
 /** Every custom property a palette may set on the page, so the next one starts clean. */
-const NAMES = [...Object.keys(LADDER), "--band-gold", "--band-line", "--heading", "--bg-glow", "--bg-secondary", "--track", "--panel-rgb", "--badge-ring"];
+const NAMES = [...Object.keys(LADDER), "--band-gold", "--band-line", "--heading", "--gold-ink", "--bg-glow", "--bg-secondary", "--track", "--panel-rgb", "--badge-ring"];
 
 /**
- * Wear palette `id` on `root` (the page's html element). `served`: the phone
- * wall, which stays dark, so Paper reads there as the default. Returns the
- * id worn.
+ * Wear palette `id` on `root` (the page's html element); returns the id worn.
  */
-export function wear(root, id, { served = false } = {}) {
-  let next = paletteId(id);
-  if (served && paletteOf(next).light) next = DEFAULT_PALETTE;
+export function wear(root, id) {
+  const next = paletteId(id);
+  const { light } = paletteOf(next);
   const tokens = tokensOf(next);
   if (tokens["--wall-bg"]) {
     // The gauge's own names (style.css) for two of them.
     tokens["--track"] = tokens["--ring-track"];
-    tokens["--panel-rgb"] = channels(tokens["--wall-bg"]);
-    tokens["--badge-ring"] = tokens["--wall-bg"]; // badge.css: the panel a badge sits on
+    tokens["--panel-rgb"] = channels(tokens[light ? "--card-bg" : "--wall-bg"]);
+    if (!light) tokens["--badge-ring"] = tokens["--wall-bg"]; // badge.css: the panel a badge sits on
   }
   for (const name of NAMES) {
     if (tokens[name]) root.style.setProperty(name, tokens[name]);
     else root.style.removeProperty(name);
   }
   root.dataset.palette = next;
-  if (paletteOf(next).light) root.dataset.scheme = "light";
+  if (light) root.dataset.scheme = "light";
   else delete root.dataset.scheme;
   // The browser's own bar, on a phone or an installed page, takes the wall's colour.
-  root.ownerDocument?.querySelector('meta[name="theme-color"]')?.setAttribute("content", tokens["--wall-bg"] ?? (paletteOf(next).light ? "#eae7e4" : "#12100e"));
+  root.ownerDocument?.querySelector('meta[name="theme-color"]')?.setAttribute("content", tokens["--wall-bg"] ?? (light ? "#eae7e4" : "#12100e"));
   return next;
 }
 

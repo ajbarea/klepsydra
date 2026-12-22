@@ -2,6 +2,7 @@
 // so it can be unit tested. Sessions arrive from the reader already ordered.
 
 import { markerWidth, mix, mixOklab, readableOn } from "./contrast.js";
+import { deepened } from "./palette.js";
 import { medallion } from "./medallion.js";
 import { ORCHESTRATOR_FACES, castAccent, castCharacter, castFiles, voiceName } from "./cast.js";
 import { ledgerLine } from "./ledger.js";
@@ -402,10 +403,12 @@ const accentInk = (accent) => {
   if (!inks.has(accent)) inks.set(accent, readableOn(accent, bandGrounds(accent), INK_AT));
   return inks.get(accent);
 };
-// On the light scheme the same character keeps its hue, deepened just until its edge, chips and marker hold 3:1.
+// On the light scheme the same character keeps its hue and its strength: only its lightness falls, just until
+// its edge, chips and marker hold 3:1 on Paper, with the margin the tinted light grounds need.
+const EDGE_AT = 3.1;
 const lightEdges = new Map();
 export const accentLight = (accent) => {
-  if (!lightEdges.has(accent)) lightEdges.set(accent, readableOn(accent, LIGHT_SURFACES, 3));
+  if (!lightEdges.has(accent)) lightEdges.set(accent, deepened(accent, LIGHT_SURFACES, EDGE_AT));
   return lightEdges.get(accent);
 };
 
