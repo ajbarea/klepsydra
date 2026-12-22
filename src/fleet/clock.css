@@ -314,6 +314,7 @@ body[data-view="day"] :is(#wall, #empty, .limits, #queue-file) { display: none !
   background: color-mix(in oklab, var(--tone-needs) 14%, var(--card-quiet));
   box-shadow: 0 0 0 1px var(--tone-needs), 0 0 44px color-mix(in oklab, var(--tone-needs) 40%, transparent);
 }
+#water-clock .pool.is-asking :is(.what, .more-ask) { color: light-dark(var(--text-dim), var(--text-faint)); } /* on the amber wash */
 #water-clock .pool.is-asking .water {
   background: var(--pool-ask);
   box-shadow: inset 0 0 22px rgb(70 40 0 / 55%), 0 0 0 2px var(--tone-needs), 0 0 34px color-mix(in oklab, var(--tone-needs) 55%, transparent);

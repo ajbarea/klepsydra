@@ -69,6 +69,8 @@ test("on every light look Streams' words hold 4.5:1 and its marks 3:1, on the pa
         assert.ok(is >= 3, `${id}: ${mark} on ${on} is ${is.toFixed(2)}`);
       }
     }
+    const asking = mixOklab(of("--card-quiet"), of("--tone-needs"), 0.14); // clock.css's wash on an asking pool
+    assert.ok(contrast(of("--text-dim"), asking) >= 4.5, `${id}: the small words of an asking pool`);
     assert.ok(contrast(of("--on-gold"), of("--band-gold")) >= 4.5, `${id}: the now label`);
     assert.ok(contrast(of("--on-ivory"), of("--ivory")) >= 4.5, `${id}: the hour under the pointer`);
   }

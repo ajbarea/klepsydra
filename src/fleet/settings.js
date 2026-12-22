@@ -713,7 +713,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
 
     if (type === "seg" || type === "cards") {
       const group = labelled(make("div", { className: type === "seg" ? "seg" : "choice-cards" }));
-      const { list, check } = radioGroup(group, (value) => pick(value), (b, o) => {
+      const { list, check } = radioGroup(group, (value) => pick(lights ? twin(value, Boolean(paletteOf(worn).light)) : value), (b, o) => {
         if (type === "seg") b.textContent = o.label;
         else b.append(art(row.control.art, o.value), make("span", { className: "choice-name", textContent: o.label }), ...(o.hint ? [make("span", { className: "choice-hint", textContent: o.hint })] : []));
       });

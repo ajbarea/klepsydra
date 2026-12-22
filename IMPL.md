@@ -27,7 +27,7 @@ On main since #976 merged (d9ddafec). The app build and install for both are the
 - Words use `--text-needs` / `--text-done`; the marks' `--tone-*` hold only 3:1 on a light page (a unit test keeps them apart).
 - Picker: a Dark | Light switch over seven cards; the switch and the dial keep hue and scheme apart. The phone wears light too.
 - Name bands are light on a light page (AJ's pick, 12-22: "easy agree!"), dark on a dark one.
-- Review r1 (fresh Opus, on 76416820): 1 Blocking (the phone's gauges kept the dark ramp), 4 Should-fix, 5 Minor, all fixed.
+- Review r1 (fresh Opus, on 76416820): 1 Blocking (the phone's gauges kept the dark ramp), 4 Should-fix, 5 Minor, all fixed. r2 (fresh Opus, on 4c90faf9): 1 Should-fix (the Route badge), 2 Minor, all fixed.
 **Next**: independent review until clean, `make pre-push`, PR with CI green; the orchestrator merges, after #976.
 **Verify**: `node --test src/*.test.js`; `cargo test -p klepsydra-fleet --lib palette` in src-tauri; browser cases `palette_streams
 palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_phone_browser.py`.

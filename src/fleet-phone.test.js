@@ -284,6 +284,13 @@ test("on a light page the wall's ramp is the gauge's too, 3:1 on every light loo
   }
 });
 
+test("the Route badge's words hold 4.5:1 on a ground no palette changes", () => {
+  const badge = read("src/fleet/wall.css").match(/\.limits \.route-badge \{([^}]*)\}/)[1];
+  const [, on] = badge.match(/background: (#[0-9a-f]{6});/);
+  const [, ink] = badge.match(/color: #(\w)\w\w;/);
+  assert.ok(contrast(`#${ink.repeat(6)}`, on) >= 4.5);
+});
+
 test("the gauges read at AA on the phone's page: words 4.5:1, the ring's fill 3:1 on the page and its track", () => {
   const wall = read("src/fleet/wall.css");
   const bar = token(wall, "--wall-bg"); // the page the gauges sit on

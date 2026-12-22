@@ -1782,7 +1782,7 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
   letter-spacing: 0.05em;
   padding: 1px 4px;
   border-radius: 3px;
-  background: var(--ramp-mid, #eab308);
+  background: #eab308; /* not the ramp, whose light tone is too deep under these words */
   color: #111;
   line-height: 1;
   vertical-align: middle;

@@ -8341,6 +8341,12 @@ def palette_light(wall):
     page.wait_for_timeout(1200)
     got = [page.evaluate(look), page.evaluate("[document.activeElement.dataset.value, document.activeElement.getAttribute('aria-checked')]")]
     wall.check(got == [["ocean", "dark", "Dark", "Ocean"], ["dark", "true"]], "two quick presses end where they started", got)
+    page.evaluate("() => { document.querySelector('.palette-schemes [data-value=light]').click(); document.querySelector('#row-palette [data-value=rose]').click(); }")
+    page.wait_for_timeout(1200)
+    got = page.evaluate(look)
+    wall.check(got == ["rose:light", "light", "Light", "Rose"], "a card picked right after Light keeps Light", got)
+    page.evaluate("window.__palette.onmessage('ocean')")
+    page.wait_for_timeout(1200)
     page.emulate_media(reduced_motion="reduce")
     page.focus("#row-palette [data-value=ocean]")
     page.evaluate("window.__palette.onmessage('forest:light')")
