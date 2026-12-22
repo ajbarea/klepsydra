@@ -334,7 +334,7 @@ test("each bound row's binding is the wall's own function, and the wall tells th
   assert.match(wall, /function chooseTheme\(id\) \{[\s\S]*?saving = setTimeout\(saveTheme, THEME_SAVE_MS\);/);
   assert.match(bindings, /newSession: \{ view: inApp\(nsView\), write: \(id\) => setDefault\(id \|\| null\) \}/);
   assert.match(wall, /async function setDefault\(id\) \{[\s\S]*?ns\.prefs = \{ \.\.\.ns\.prefs, default: id \};/);
-  for (const id of ["card_density", "needs_layout", "character_theme", "new_session_default", "meter_shown"]) {
+  for (const id of ["card_density", "needs_layout", "character_theme", "new_session_default", "meter_shown", "character_motion"]) {
     assert.match(wall, new RegExp(`settingsController\\?\\.sync\\("${id}"\\)`), `the wall syncs ${id}`);
   }
 });
@@ -447,6 +447,8 @@ test("the defaults are the app's own", () => {
   assert.deepEqual(NEEDS_LAYOUTS.map((l) => l.value), JSON.parse(read("src/fleet/rooms.js").match(/export const LAYOUTS = (\[[^\]]*\]);/)[1]));
   assert.match(rust("src/meter.rs"), /and_then\(\|p\| p\.get\(KEY\)\?\.as_bool\(\)\)\.unwrap_or\(true\)/);
   assert.equal(row("meter_shown").fallback, true);
+  assert.match(rust("src/fleet.rs"), /p\.get\(MOTION_KEY\)\?\.as_bool\(\)\)\s*\.unwrap_or\(true\)/);
+  assert.equal(row("character_motion").fallback, true);
   assert.equal(row("character_theme").fallback, read("src/fleet/theme.js").match(/DEFAULT_THEME = "(\w+)"/)[1]);
   assert.equal(row("needs_layout").fallback, read("src/fleet/rooms.js").match(/DEFAULT_LAYOUT = "(\w+)"/)[1]);
 });

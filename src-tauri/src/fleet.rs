@@ -782,6 +782,31 @@ pub fn set_wall_density(app: AppHandle, density: String) -> Result<(), String> {
     Ok(())
 }
 
+/// prefs.json's key for the characters' idle loops: false stands every one
+/// still. Missing or no boolean: they move.
+pub const MOTION_KEY: &str = "character_motion";
+
+fn motion_of(prefs: Option<&serde_json::Map<String, Value>>) -> bool {
+    prefs
+        .and_then(|p| p.get(MOTION_KEY)?.as_bool())
+        .unwrap_or(true)
+}
+
+/// Whether the wall's characters move, as saved.
+#[tauri::command]
+pub fn get_character_motion(app: AppHandle) -> bool {
+    motion_of(crate::read_prefs(&app).as_ref())
+}
+
+/// Save whether the wall's characters move.
+#[tauri::command]
+pub fn set_character_motion(app: AppHandle, on: bool) -> Result<(), String> {
+    if !crate::write_pref(&app, MOTION_KEY, Value::from(on)) {
+        return Err("prefs.json could not be saved, so the choice is not kept.".to_string());
+    }
+    Ok(())
+}
+
 /// The side panels (`sidepanel.js`) whose docked width is kept in `prefs.json`.
 const PANEL_WIDTH_MIN: u32 = 320;
 const PANEL_WIDTH_MAX: u32 = 900;
@@ -1125,6 +1150,20 @@ mod tests {
         assert!(choice_value("layout", "C", &LAYOUTS)
             .unwrap_err()
             .contains("B, D, E"));
+    }
+
+    #[test]
+    fn the_characters_move_unless_the_saved_choice_is_off() {
+        assert!(motion_of(None));
+        for (saved, moves) in [
+            (serde_json::json!(false), false),
+            (serde_json::json!(true), true),
+            (serde_json::json!("off"), true),
+            (serde_json::json!(null), true),
+        ] {
+            let p = prefs(serde_json::json!({ "zoom": 2, "character_motion": saved }));
+            assert_eq!(motion_of(Some(&p)), moves, "{p:?}");
+        }
     }
 
     #[test]

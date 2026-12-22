@@ -541,6 +541,11 @@ the gauge and the phone wall wear it too (the phone stays dark: it shows Paper a
 Warm gray), and a character set may name a palette of its own, which your choice
 overrides.
 
+**Animated characters** off stands everyone still, on the cards and in the large
+portrait, at once and with no restart. It is on to begin with; when the system asks
+for reduced motion they stand still either way, and the row says so. Phones follow
+their own reduced motion setting. Kept in `prefs.json` (`"character_motion"`).
+
 **Show the meter** hides this gauge entirely; so do the tray and **M** on the wall,
 which also bring it back. While it is hidden it reads no usage, and the tray icon
 goes back to the plain one.
@@ -1044,7 +1049,7 @@ its left border (his forge's smoke and embers drift up over the band and the wal
 her threads shimmer between her floating plans) and returns to its first frame. It plays only
 while the card is on screen, the wall is shown and not minimized, and the card
 is not dimmed (the orchestrator's never is); otherwise it holds its first frame, as it does under reduced
-motion, where it never loads. A slim (done or dim) card and a wall under 500 px
+motion or with **Animated characters** off, where it never loads. A slim (done or dim) card and a wall under 500 px
 (one column) keep the still figure, and Compact the round portrait; the phone wall and engines that do not draw
 VP9's alpha (WebKit) show the first frame. A loop
 is three files beside the character's faces (`-idle.webm` at twice the

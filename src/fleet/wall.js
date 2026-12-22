@@ -17,7 +17,7 @@ import { createEdge } from "./sidepanel.js";
 import { showFace } from "./face.js";
 import { MAKER_ICONS } from "./icons.js";
 import { GOLD, SPEAK_FADE_MS, STILL, Speaker, WAVE, waves } from "./speaking.js";
-import { idleLoops, loopVideo, setFullLoop, setLoop } from "./idle.js";
+import { idleLoops, loopVideo, setFullLoop, setLoop, stillness } from "./idle.js";
 import { parseDensity, resolveDensity } from "./density.js";
 import { liftRows } from "./rowlift.js";
 import { clearAll, clearLabel, endedIds, igniteNote, wallState } from "./empty.js";
@@ -649,7 +649,10 @@ let wrapupBefore; // each card's wrap-up line at the last render
 let wasSafe = false;
 let pending = null; // a card to show once it exists
 const speaker = new Speaker();
-const loops = idleLoops(document, undefined, (err, v) => log.warnRepeat("idle_loop", `an idle loop did not play: ${v.currentSrc || "no source"}`, err));
+// Whether the characters stand still: their setting (Settings, Animated characters) or the
+// system's reduced motion. The app says the setting once; a page with no app behind it moves.
+const still = stillness(inTauri ? null : true);
+const loops = idleLoops(document, still, (err, v) => log.warnRepeat("idle_loop", `an idle loop did not play: ${v.currentSrc || "no source"}`, err));
 // The app says when other windows cover the wall: its motion rests, its page keeps painting.
 if (inTauri) follow("covered_subscribe", (m) => setCovered(m?.covered === true)).catch(() => {});
 let speakingEl = null; // the card whose portrait shows the waves
@@ -983,9 +986,12 @@ function paintLoop(el, look, c) {
   pointLoop(video, c.loop, Number(video.dataset.px) || 0); // the size showDensity last measured
 }
 
-// The one way a card loop gets its copy: then the controller plays it or rests it (after the
-// card's class: a card that just turned dim rests). A new copy loads, which pauses the video.
-function pointLoop(video, loop, px, moves = drawsAlpha) {
+// The one way a character's loop gets its copy: then the controller plays it or rests it (after
+// the card's class: a card that just turned dim rests). A new copy loads, which pauses the video.
+// Standing still it has no source, only its poster: Chromium loaded the preview's videos whole
+// although none might play (measured 12-22), whatever `preload` says.
+function pointLoop(video, loop, px) {
+  const moves = drawsAlpha && !still.matches;
   setLoop(video, loop, moves, px);
   if (moves) loops.watch(video);
 }
@@ -1222,11 +1228,11 @@ portrait.querySelector("img.full").after(portraitLoop);
 // The card loops' controller plays it while it shows (the portrait open), at rest otherwise,
 // and says once of a loop that cannot play. Its sources attach only for a portrait that may
 // move, also once motion is allowed or the wall uncovered while it is open.
-const mayMove = () => !reducedMotion() && !resting();
+const mayMove = () => !still.matches && !resting();
 const portraitMoves = () => {
   if (!portraitLoop.hidden) refillPortrait();
 };
-matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", portraitMoves);
+still.addEventListener("change", portraitMoves);
 document.addEventListener("restchange", portraitMoves);
 function showPortrait(id) {
   const c = cardOf.get(id);
@@ -2406,6 +2412,13 @@ const settingsPage = () => (settingsController ??= mountSettings({
       latest: true,
       flush: () => flushTheme(),
     },
+    motion: {
+      view: () => ({
+        value: still.on !== false,
+        note: reducedMotion() ? "Your system asks for reduced motion, so they stand still either way." : "",
+      }),
+      write: pickMotion,
+    },
     palette: {
       view: () => {
         const own = paletteFor(null, cast); // what is worn with none chosen
@@ -2435,8 +2448,7 @@ const settingsPage = () => (settingsController ??= mountSettings({
 
 /**
  * Stand `who`'s idle loop in the preview's `slot`, played by the rules of a card's; false when
- * they have none. Under reduced motion it gets no source, only its poster: Chromium loaded the
- * preview's videos whole although none may play (measured 12-22), whatever `preload` says.
+ * they have none.
  */
 function stageLoop(slot, who) {
   let video = slot.querySelector("video.loop");
@@ -2448,11 +2460,33 @@ function stageLoop(slot, who) {
     video = loopVideo();
     slot.replaceChildren(video);
   }
-  pointLoop(video, who.loop, 0, drawsAlpha && !reducedMotion());
+  pointLoop(video, who.loop, 0);
   return true;
 }
 
-matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", () => settingsController?.dress());
+// Every character starts or stops at once, on the cards and in the preview; the row says why
+// they stand when the system asked for it.
+still.addEventListener("change", () => {
+  for (const video of wall.querySelectorAll(":scope > .card video.loop")) {
+    const loop = cardOf.get(video.closest(".card").dataset.key)?.loop;
+    if (loop) pointLoop(video, loop, Number(video.dataset.px) || 0);
+  }
+  settingsController?.dress();
+});
+matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", () => settingsController?.sync("character_motion"));
+/** Let the characters move, or stand them still, and save it, for the settings page. */
+function pickMotion(on) {
+  still.set(on);
+  return inTauri ? tauri("set_character_motion", { on }) : Promise.resolve();
+}
+if (inTauri) {
+  const known = (on) => {
+    if (still.on !== null) return; // a click that came first is newer
+    still.set(on !== false);
+    settingsController?.sync("character_motion");
+  };
+  tauri("get_character_motion").then(known, () => known(true));
+}
 
 /** Open the settings page, on row `row` when one is named. */
 function openSettings(row = null) {

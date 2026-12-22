@@ -94,6 +94,17 @@ export const ROWS = [
     stage: "cast",
   },
   {
+    id: "character_motion",
+    section: "characters",
+    label: "Animated characters",
+    description: "The orchestrators breathe and look around. Off, everyone is a still portrait.",
+    words: "animation motion moving video idle loop static",
+    control: { type: "toggle" },
+    bind: "motion",
+    fallback: true,
+    stage: "cast",
+  },
+  {
     id: "meter_shown",
     section: "meter",
     label: "Show the meter",

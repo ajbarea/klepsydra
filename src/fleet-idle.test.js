@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { LOOP_1X_HEIGHT, LOOP_1X_STRETCH, idleLoops, mayPlay, setLoop } from "./fleet/idle.js";
+import { LOOP_1X_HEIGHT, LOOP_1X_STRETCH, idleLoops, mayPlay, setLoop, stillness } from "./fleet/idle.js";
 import { identity } from "./fleet/model.js";
 
 test("#388: a loop plays only on screen, in a shown page, with motion allowed, on an awake card", () => {
@@ -361,4 +361,28 @@ test("#388: the app tells the wall when it is covered, and the wall's loops list
   const wall = read("./fleet/wall.js");
   assert.match(wall, /const rest = \(\) => \{\n  wallBackdrop\?\.classList\.toggle\("paused", resting\(\)\);\n  if \(!resting\(\) && !frameId\) drawSpeaking\(\);/);
   assert.match(wall, /addEventListener\("restchange", rest\);\ndocument\.addEventListener\("visibilitychange", \(\) => \{\n  rest\(\);/);
+});
+
+test("#824: characters stand still when their setting is off or the system asks, and until the setting is known", () => {
+  const reduce = Object.assign(new EventTarget(), { matches: false });
+  const system = (on) => {
+    reduce.matches = on;
+    reduce.dispatchEvent(new Event("change"));
+  };
+  const still = stillness(null, reduce);
+  let told = 0;
+  still.addEventListener("change", () => (told += 1));
+  assert.deepEqual([still.matches, still.on], [true, null], "not known yet: no loop starts only to stop");
+  still.set(true);
+  assert.deepEqual([still.matches, told], [false, 1]);
+  still.set(true);
+  assert.equal(told, 1, "the same again tells nobody");
+  still.set(false);
+  assert.deepEqual([still.matches, told], [true, 2]);
+  system(true);
+  assert.deepEqual([still.matches, told], [true, 2], "still already");
+  still.set(true);
+  assert.deepEqual([still.matches, still.on, told], [true, true, 2], "the system wins over the switch");
+  system(false);
+  assert.deepEqual([still.matches, told], [false, 3], "and the choice made meanwhile holds");
 });

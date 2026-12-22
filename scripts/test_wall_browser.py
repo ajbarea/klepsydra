@@ -7108,6 +7108,7 @@ window.__answers = {
   get_launch_folder: '~/projects',
   set_launch_folder: (a) => (a.folder.startsWith('nope') ? Promise.reject('no folder nope') : a.folder.replace(/\\/+$/, '')),
   set_meter_shown: (a) => a.on,
+  get_character_motion: true, set_character_motion: null,
 };
 """
 
@@ -7162,7 +7163,7 @@ def settings_view(wall):
             st = page.evaluate(SETTINGS_STATE)
             tag = f"{width} {scheme}"
             seen[(width, scheme)] = st
-            wall.check(st["open"] and len(st["rows"]) == 15 and st["nav"] == 7, f"{tag}: the page stands in the wall's place with 15 rows in 7 sections", st)
+            wall.check(st["open"] and len(st["rows"]) == 16 and st["nav"] == 7, f"{tag}: the page stands in the wall's place with 16 rows in 7 sections", st)
             wall.check(TRANSPARENT not in (st["knobOff"], st["fillOff"]), f"{tag}: an off toggle's knob and track are drawn", [st["knobOff"], st["fillOff"]])
             # Measured with the pointer still over it: wall.css's button:hover must not hide the new state.
             page.click("#row-compact .tog")
@@ -7193,7 +7194,7 @@ def settings_view(wall):
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(50)
                 after = page.evaluate(SETTINGS_STATE)
-                wall.check(len(after["rows"]) == 15 and after["open"], "Escape in the search clears it and stays on the page", [len(after["rows"]), after["open"]])
+                wall.check(len(after["rows"]) == 16 and after["open"], "Escape in the search clears it and stays on the page", [len(after["rows"]), after["open"]])
                 page.focus("#row-new_session_default select")
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(50)
@@ -7290,7 +7291,7 @@ def settings_rows_show_answers(wall):
     page.wait_for_timeout(SETTLE_MS)
     st = page.evaluate(SETTINGS_STATE)
     wall.check(
-        "ping" not in st["rows"] and len(st["rows"]) == 14 and st["autostart"] == "Start at login",
+        "ping" not in st["rows"] and len(st["rows"]) == 15 and st["autostart"] == "Start at login",
         "off Windows: no Ping row, and autostart is 'Start at login'",
         st["rows"],
     )
@@ -7543,6 +7544,69 @@ def settings_preview_motion(wall):
     page.wait_for_timeout(1500)
     got = page.evaluate(vids)
     wall.check(got == [[True, True, False]] * 2, "motion allowed again: both figures move", got)
+    page.close()
+
+
+MOTION_STATE = """() => { const v = (el) => el && [Boolean(el.poster), Boolean(el.querySelector('source')), !el.paused];
+  return { card: v(document.querySelector('.card.has-loop video.loop')), stage: [...document.querySelectorAll('.set-stage video.loop')].map(v), full: v(document.querySelector('#portrait video.full-loop')) }; }"""
+
+
+def character_motion(wall):
+    """#824: Settings' Animated characters stands every character still, on
+    the cards, in the preview and in the large portrait, at once and without
+    a restart; on again, they move. Saved off, the wall never fetches a loop.
+    The system's reduced motion wins, and the row says so."""
+    still, moving = [True, False, False], [True, True, True]
+    tog = "#row-character_motion .tog"
+    moves = "document.querySelector('{}')?.currentTime > 0.2"
+    # Full cards: compact ones, which Auto picks here, show a round face and draw no loop.
+    full = "window.__answers.get_wall_density = 'comfortable';"
+    page = open_app(wall, 1920, 1000, scheme="dark", init=SETTINGS_ANSWERS + full)
+    page.wait_for_function(moves.format(".card.has-loop video.loop"))
+    page.click("#settings-open")
+    page.wait_for_function("[...document.querySelectorAll('.set-stage video.loop')].filter((v) => v.currentTime > 0.2).length === 2")
+    page.evaluate("window.__calls = []")
+    page.click(tog)
+    page.wait_for_timeout(SETTLE_MS)
+    s = page.evaluate(MOTION_STATE)
+    sent = [c for c in page.evaluate("window.__calls") if "character_motion" in json.dumps(c)]
+    wall.check(s["stage"] == [still] * 2 and s["card"] == still, "switched off: the preview and the card behind it stand still at once", s)
+    wall.check(len(sent) == 1 and '"on": false' in json.dumps(sent), "and the choice is saved, once", sent)
+    shots = os.environ.get("KLEPSYDRA_SETTINGS_SHOTS")
+    page.click("#settings-back")
+    page.wait_for_timeout(SETTLE_MS)
+    page.click(".card.has-loop .look")
+    page.wait_for_timeout(SETTLE_MS)
+    s = page.evaluate(MOTION_STATE)
+    wall.check(s["card"] == still and s["full"] == still, "off: the card and the large portrait show the still", s)
+    if shots:
+        page.screenshot(path=str(pathlib.Path(shots) / "motion-off-portrait.png"))
+    page.keyboard.press("Escape")
+    page.click("#settings-open")
+    page.click(tog)
+    page.click("#settings-back")
+    page.wait_for_function(moves.format(".card.has-loop video.loop"))
+    page.click(".card.has-loop .look")
+    page.wait_for_function(moves.format("#portrait video.full-loop"))
+    s = page.evaluate(MOTION_STATE)
+    wall.check(s["card"] == moving and s["full"] == moving, "on again: both move, with no restart", s)
+    page.close()
+
+    page = open_settings(wall, scheme="dark", init=full + "window.__answers.get_character_motion = false;")
+    page.wait_for_timeout(1000)
+    asked = [u for u in page.seen["asked"] if u.endswith((".webm", ".mp4"))]
+    s = page.evaluate(MOTION_STATE)
+    on = page.get_attribute(tog, "aria-checked")
+    wall.check(s["stage"] == [still] * 2 and s["card"] == still and asked == [] and on == "false", "saved off: still from the first paint, and no video is fetched", [s, asked, on])
+    page.close()
+
+    page = open_settings(wall, scheme="dark", motion="reduce")
+    s, note = page.evaluate(MOTION_STATE), page.inner_text("#note-character_motion")
+    wall.check(s["stage"] == [still] * 2 and "reduced motion" in note, "the system's reduced motion wins over the switch, and the row says so", [s, note])
+    page.emulate_media(reduced_motion="no-preference")
+    page.wait_for_timeout(1500)
+    s, note = page.evaluate(MOTION_STATE), page.inner_text("#note-character_motion")
+    wall.check(s["stage"] == [moving] * 2 and note == "", "lifted, they move and the note goes", [s, note])
     page.close()
 
 
@@ -8183,6 +8247,7 @@ def main() -> int:
             settings_phone_wall_busy,
             settings_unread_row,
             settings_preview_motion,
+            character_motion,
             settings_keeps_needs_you,
             gauge_tray_after_hiding,
             palette_studio,
