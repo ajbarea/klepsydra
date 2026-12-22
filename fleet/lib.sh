@@ -198,6 +198,83 @@ screen() { t capture-pane -e -p -t "$1" 2>/dev/null; }
 # Text with its escapes removed: SGR and other CSI, and OSC 8 links.
 plain() { sed -E $'s/\e\\][^\a\e]*(\a|\e\\\\)//g; s/\e\\[[0-9;?]*[A-Za-z]//g'; }
 
+# Strip ANSI escapes, newlines/tabs, and all control characters from text,
+# collapsing spaces and capping length so reasons stay safe for state files,
+# doctor lines, and terminal-pane pastes.
+briefing_clean() { # TEXT [MAX_LEN]
+  local s max=${2:-120}
+  s=$(printf '%s' "${1:-}" | LC_ALL=C plain | tr '\r\n\t' '   ' | LC_ALL=C tr -d '[:cntrl:]')
+  s=${s:0:512}
+  s=${s#"${s%%[![:space:]]*}"}
+  s=${s%"${s##*[![:space:]]}"}
+  while [[ $s == *"  "* ]]; do s=${s//  / }; done
+  printf '%s' "${s:0:$max}"
+}
+
+briefing_fmt_dur() { # SECONDS
+  local d=${1:-0}
+  (( d < 0 )) && d=0
+  if (( d < 60 )); then
+    printf '%d s' "$d"
+  elif (( d < 3600 )); then
+    printf '%d min' "$((d / 60))"
+  elif (( (d % 3600) < 60 )); then
+    printf '%d h' "$((d / 3600))"
+  else
+    printf '%d h %d min' "$((d / 3600))" "$(((d % 3600) / 60))"
+  fi
+}
+
+briefing_fmt_since() { # SINCE NOW
+  local since=$1 dnow=${2:-$(date +%s)}
+  if [[ $(date -d "@$since" +%F 2>/dev/null) == $(date -d "@$dnow" +%F 2>/dev/null) ]]; then
+    date -d "@$since" '+%H:%M' 2>/dev/null || printf '%s' "$since"
+  else
+    date -d "@$since" '+%m-%d %H:%M' 2>/dev/null || printf '%s' "$since"
+  fi
+}
+
+# Read $FLEET_STATE/sync-briefing.state into BSYNC_SINCE, BSYNC_COUNT,
+# BSYNC_ALERTED, BSYNC_REASON. Missing, empty, symlinked, half-written, or
+# non-numeric files return 1 ("no streak known").
+briefing_state_read() { # [FILE]
+  BSYNC_SINCE="" BSYNC_COUNT="" BSYNC_ALERTED="" BSYNC_REASON=""
+  local f=${1:-${FLEET_STATE%/}/sync-briefing.state} k v
+  [[ -f $f && ! -L $f && -r $f ]] || return 1
+  local since="" count="" alerted="" reason="" end=""
+  while IFS='=' read -r k v || [[ -n $k ]]; do
+    case $k in
+      since) since=$v ;;
+      count) count=$v ;;
+      alerted) alerted=$v ;;
+      reason) reason=$v ;;
+      end) end=$v ;;
+    esac
+  done <"$f"
+  [[ $end == 1 && $since =~ ^[0-9]{1,15}$ && $count =~ ^[0-9]{1,15}$ && $alerted =~ ^[01]$ ]] || return 1
+  (( 10#$since > 0 && 10#$count >= 1 )) || return 1
+  reason=$(briefing_clean "$reason")
+  [[ -n $reason ]] || return 1
+  # shellcheck disable=SC2034 # read by sync-briefing.sh and doctor.sh
+  BSYNC_SINCE=$((10#$since)) BSYNC_COUNT=$((10#$count)) BSYNC_ALERTED=$alerted BSYNC_REASON=$reason
+  return 0
+}
+
+briefing_state_write() { # SINCE COUNT ALERTED REASON [FILE]
+  local since=$1 count=$2 alerted=$3 reason=$4 f=${5:-${FLEET_STATE%/}/sync-briefing.state} tmp
+  reason=$(briefing_clean "$reason")
+  [[ -n $reason ]] || reason="sync failed"
+  mkdir -p -- "${f%/*}" || return 1
+  [[ ! -d $f ]] || return 1
+  tmp=$(mktemp "${f}.XXXXXX") || return 1
+  if printf 'since=%s\ncount=%s\nalerted=%s\nreason=%s\nend=1\n' \
+    "$since" "$count" "$alerted" "$reason" >"$tmp" && mv -f -- "$tmp" "$f"; then
+    return 0
+  fi
+  rm -f -- "${tmp:?}"
+  return 1
+}
+
 # wait_runtime_dir: what fleet recover does before it launches anyone. A WSL
 # boot sets XDG_RUNTIME_DIR before logind makes the folder and starts the user
 # manager the fleet's scopes run under, so wait up to FLEET_RUNTIME_WAIT
