@@ -669,6 +669,16 @@ def show_card(run, browser, port, needs, part=0, parts=1):
                     continue
                 tag = f"{layout} at {width}, {start}, by {way}"
                 page = open_wall(browser, port, layout, width, height, needs)
+                snap = json.loads(json.dumps(page.snapshot))
+                # The card furthest right on the screen: the one an overlay panel lies on.
+                right = page.evaluate("[...document.querySelectorAll('#wall > .card')].map((c) => c.dataset.key).reverse()")
+                done = min((x for x in snap["sessions"] if x["status"] == "working"), key=lambda x: right.index(x["session_id"]))
+                done["status"], done["status_at"] = "done", int(time.time())
+                # A dialog about sessions closes itself when one changes, so there the change comes first.
+                dialog = start in ("portrait", "wrapup")
+                if dialog:
+                    page.evaluate("(s) => window.__channel.onmessage(s)", snap)
+                    page.wait_for_timeout(300)
                 for step in start.split():
                     if step in OPENS:
                         page.keyboard.press(OPENS[step])
@@ -689,13 +699,9 @@ def show_card(run, browser, port, needs, part=0, parts=1):
                           "full": "Boolean(document.querySelector('#ledger[data-mode=full], #needs-room[data-mode=full]'))",
                           "portrait": "document.querySelector('#portrait').open", "wrapup": "document.querySelector('#end-dialog').open"}
                 run.check(page.evaluate(opened[last]), f"{tag}: the start is as said")
-                snap = json.loads(json.dumps(page.snapshot))
-                # The card furthest right on the screen: the one an overlay panel lies on.
-                right = page.evaluate("[...document.querySelectorAll('#wall > .card')].map((c) => c.dataset.key).reverse()")
-                done = min((x for x in snap["sessions"] if x["status"] == "working"), key=lambda x: right.index(x["session_id"]))
-                done["status"], done["status_at"] = "done", int(time.time())
-                page.evaluate("(s) => window.__channel.onmessage(s)", snap)
-                page.wait_for_timeout(300)
+                if not dialog:
+                    page.evaluate("(s) => window.__channel.onmessage(s)", snap)
+                    page.wait_for_timeout(300)
                 offer = page.locator("#room-toast .rt-action", has_text="Show card")
                 if way == "gauge":
                     page.evaluate("(focus) => window.__channel.onmessage({ focus })", done["session_id"])
@@ -725,6 +731,25 @@ def show_card(run, browser, port, needs, part=0, parts=1):
     page.wait_for_timeout(300)
     got = page.evaluate(SHOWN, "late-one")
     run.check(got["focused"] and got["inView"] and got["seen"], "E at 900: a card asked for before it is drawn ends in view too", got)
+    page.close()
+    # One that never comes closes nothing, on the next snapshot or after.
+    page = open_wall(browser, port, "E", 1920, 1000, needs)
+    page.evaluate("window.__channel.onmessage({ focus: 'gone' })")
+    page.click("#wrapup-open")
+    for _ in range(3):
+        page.evaluate("(s) => window.__channel.onmessage(s)", page.snapshot)
+        page.wait_for_timeout(100)
+    run.check(page.evaluate("document.querySelector('#end-dialog').open"), "a card that never comes leaves an open question open")
+    page.close()
+    # Asked for from a question, before it is drawn: the question goes, and the card still comes.
+    page = open_wall(browser, port, "E", 1920, 1000, needs)
+    page.click("#wrapup-open")
+    page.evaluate("window.__channel.onmessage({ focus: 'late-one' })")
+    page.wait_for_timeout(100)
+    page.evaluate("(s) => window.__channel.onmessage(s)", late)
+    page.wait_for_timeout(300)
+    got = page.evaluate(SHOWN, "late-one")
+    run.check(got["focused"] and got["seen"], "asked for over an open question, a card not drawn yet still comes", got)
     page.close()
 
 

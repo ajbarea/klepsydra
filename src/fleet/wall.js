@@ -1284,7 +1284,7 @@ portrait.addEventListener("click", (e) => {
 function bringCard(id, retry = false) {
   rooms.showWall();
   leaveSettings();
-  dismissOverlays(() => focusCard(id)); // a dialog hands the focus back once closed
+  dismissOverlays(() => cardEl(id) && focusCard(id)); // a dialog hands the focus back once closed
   edge.uncover();
   focusCard(id, retry);
 }
@@ -1512,7 +1512,11 @@ function take(message) {
     refillPortrait();
     drawer.refresh();
     if (!frameId) drawSpeaking();
-    if (pending) bringCard(pending, true);
+    if (pending) {
+      // One snapshot, and no longer: a card that did not come clears nothing off the page.
+      if (sessions.some((s) => s.session_id === pending)) bringCard(pending, true);
+      else pending = null;
+    }
   }
   if (typeof message?.focus === "string") {
     // A card asked for (a click on the gauge) shows on the wall, not behind the page;

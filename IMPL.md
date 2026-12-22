@@ -10,8 +10,10 @@
 - Review r1 (fresh Opus, on 0511ea67): 2 Should-fix (Settings gave a panel back over the card; a focused row took Enter), 1 Minor, fixed.
 - Review r2 (fresh Opus, on aad6faca): 1 Should-fix (an open portrait or confirmation stayed over the card), 2 Minor; fixed but one
   (a modal Ledger shut this way is stored shut, as Escape stores it).
+- Review r3 (fresh Opus, on 0cb46996): 2 Should-fix (a card that never came kept clearing the page; the wrap-up cell was vacuous), fixed;
+  each new cell fails with its fix taken out.
 - Not here: the issue's "Also worth improving" (a highlight, naming two finishers).
-**Next**: a fresh Opus review until clean, `make pre-push`, PR.
+**Next**: CI green, merge by the orchestrator.
 **Verify**: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py`.
 
 ## Branch fix/single-instance-978 (#978): one copy of the app at a time
