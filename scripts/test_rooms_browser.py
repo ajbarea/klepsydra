@@ -64,6 +64,7 @@ window.__TAURI__ = { core: {
     if (cmd === 'get_needs_layout') return Promise.resolve(window.__layout);
     if (cmd === 'get_panel_width') return Promise.resolve(window.__panelWidths[args.panel] ?? null);
     if (cmd === 'read_usage') return Promise.resolve([]);
+    if (cmd === 'ledger_today') return fetch('/scripts/fixtures/ledger-demo.json').then((r) => r.json()).then(({ at, ...v }) => v);
     if (cmd === 'engines_status') return Promise.resolve({ claude: [], agy: false, copilot: false });
     if (cmd === 'new_session_prefs') return Promise.resolve({ default: null, last: null });
     window.__calls.push([cmd, JSON.parse(JSON.stringify(args ?? null))]);
@@ -643,43 +644,59 @@ SHOWN = """(id) => {
 }"""
 
 
+OPENS = {"day": "t", "settings": "Control+,", "needs": "n"}
+
+
 def show_card(run, browser, port, needs):
-    """A message's Show card ends with the card in view, on top and focused, from every page, by click and by Enter (#977)."""
-    for layout, width, starts in (
-        ("E", 1920, ("agents", "day", "settings", "needs", "full")),
-        ("E", 900, ("agents", "day", "needs")),
-        ("B", 1920, ("needs",)),
-        ("D", 1920, ("needs",)),
+    """A card asked for ends in view, on top and focused, whatever stood over the wall (#977): by a message's
+    Show card, clicked or with Enter, and by a click on the gauge, whose request the app sends as `focus`."""
+    over = ("agents", "day", "settings", "day settings", "needs", "needs settings", "ledger settings")
+    for layout, width, height, starts in (
+        ("E", 1920, 1000, (*over, "needs full", "needs full settings", "ledger full", "ledger full settings")),
+        ("E", 900, 600, (*over, "ledger")),
+        ("B", 1920, 1000, ("needs", "needs settings")),
+        ("D", 1920, 1000, ("needs", "needs settings")),
     ):
         for start in starts:
-            for way in ("click", "Enter"):
-                page = open_wall(browser, port, layout, width, 1000, needs)
-                if start != "agents":
-                    page.keyboard.press({"day": "t", "settings": "Control+,"}.get(start, "n"))
+            for way in ("click", "Enter", "gauge"):
+                # A Ledger that is modal or full screen holds the pointer and the keys: only the gauge asks then.
+                if start in ("ledger", "ledger full") and way != "gauge":
+                    continue
+                tag = f"{layout} at {width}, {start}, by {way}"
+                page = open_wall(browser, port, layout, width, height, needs)
+                for step in start.split():
+                    if step in OPENS:
+                        page.keyboard.press(OPENS[step])
+                    elif step == "ledger":
+                        page.click("#ledger-open")
+                    elif step == "full":
+                        page.click("#ledger .ledger-full" if start.startswith("ledger") else "#needs-room .needs-full")
+                        if start == "needs full":  # off its button, whose Enter is its own
+                            page.focus("#needs-room .ny-row")
                     page.wait_for_timeout(200)
-                if start == "full":
-                    page.click("#needs-room .needs-full")
                 snap = json.loads(json.dumps(page.snapshot))
                 # The card furthest right on the screen: the one an overlay panel lies on.
-                right = page.evaluate("[...document.querySelectorAll('#wall > .card')].sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right).map((c) => c.dataset.key)")
+                right = page.evaluate("[...document.querySelectorAll('#wall > .card')].map((c) => c.dataset.key).reverse()")
                 done = min((x for x in snap["sessions"] if x["status"] == "working"), key=lambda x: right.index(x["session_id"]))
                 done["status"], done["status_at"] = "done", int(time.time())
                 page.evaluate("(s) => window.__channel.onmessage(s)", snap)
                 page.wait_for_timeout(300)
-                tag = f"{layout} at {width}, {start}, by {way}"
                 offer = page.locator("#room-toast .rt-action", has_text="Show card")
-                if not offer.count():
+                if way == "gauge":
+                    page.evaluate("(focus) => window.__channel.onmessage({ focus })", done["session_id"])
+                elif not offer.count():
                     run.check(False, f"{tag}: the message offers Show card", state(page)["toast"])
                 elif way == "click":
                     offer.click(timeout=3000)
                 else:
                     # Over Settings the page's own keys are off, so there Enter is the button's.
-                    offer.focus() if start == "settings" else page.evaluate("document.activeElement?.blur()")
+                    if start.endswith("settings"):
+                        offer.focus()
                     page.keyboard.press("Enter")
                 page.wait_for_timeout(300)
                 got = page.evaluate(SHOWN, done["session_id"])
-                run.check(got["focused"] and got["inView"] and got["seen"], f"{tag}: Show card ends on the card", got)
-                if (layout, width, start) == ("E", 1920, "needs"):
+                run.check(got["focused"] and got["inView"] and got["seen"], f"{tag}: ends on the card", got)
+                if (layout, width) == ("E", 1920) and start in ("needs", "needs settings"):
                     run.check(got["panel"], f"{tag}: the panel beside the wall stays", got)
                 run.check(page.errors == [], f"{tag}: no page error", page.errors)
                 page.close()

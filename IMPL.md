@@ -1,9 +1,12 @@
 # IMPL: klepsydra main
 
-## Branch fix/show-card-977 (#977): Show card always ends on the card
-- `jumpTo` in `src/fleet/rooms.js` leaves the view alone only when layout E's panel is docked beside the wall. From Streams,
-  a full-width panel or a panel over a narrow wall it goes to Agents first. Those last two were found by the check, not the issue.
-- Check: `show_card` in `scripts/test_rooms_browser.py` (E at 1920 and 900, B, D; every start page; click and Enter); 8 of its cells fail on the old code.
+## Branch fix/show-card-977 (#977): a card asked for always ends in view
+- One path for the three ways to ask (a message's Show card, a Needs you row's, a click on the gauge): `rooms.showWall()` leaves
+  Streams or a room, then `bringCard` in `src/fleet/wall.js` leaves Settings first (it gives back the panels it shut) and
+  `edge.uncover()` (sidepanel.js) shuts any panel, the Ledger too, that is not docked beside the wall.
+- Enter: a message's Show card has it before a focused Needs you row in layout E, as in B and D.
+- Check: `show_card` in `scripts/test_rooms_browser.py`, every start page by click, Enter and gauge.
+- Review r1 (fresh Opus, on 0511ea67): 2 Should-fix (Settings gave a panel back over the card; a focused row took Enter), 1 Minor, fixed.
 - Not here: the issue's "Also worth improving" (a highlight, naming two finishers).
 **Next**: a fresh Opus review until clean, `make pre-push`, PR.
 **Verify**: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py`.

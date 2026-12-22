@@ -599,10 +599,7 @@ const rooms = createRooms({
     showFace(img, c.face, c.face2x, 40);
     return img;
   },
-  focusCard: (id) => {
-    leaveSettings(); // a toast's Show card, over the settings page
-    focusCard(id);
-  },
+  focusCard: bringCard,
   invoke: inTauri ? (command, args) => tauri(command, args) : null,
   // The desktop webview opens no new window: the app opens a link the Needs you file holds.
   openLink: (url) => {
@@ -1283,6 +1280,13 @@ portrait.addEventListener("click", (e) => {
   if (e.target === portrait) portrait.close();
 });
 
+/** Focus a card asked for by name, with nothing left over it: Settings first, which gives back the panels it shut. */
+function bringCard(id) {
+  leaveSettings();
+  edge.uncover();
+  focusCard(id);
+}
+
 // A request for a card not drawn yet waits one snapshot, and no longer.
 function focusCard(id, retry = false) {
   if (!revealed && wallState(sessions) === "ended" && sessions.some((s) => s.session_id === id)) {
@@ -1500,8 +1504,10 @@ function take(message) {
   if (typeof message?.focus === "string") {
     // A card asked for (a click on the gauge) shows on the wall, not behind the page;
     // the empty focus that comes with the tray's Settings... and Open wall leaves it be.
-    if (message.focus) leaveSettings();
-    focusCard(message.focus);
+    if (message.focus) {
+      rooms.showWall();
+      bringCard(message.focus);
+    } else focusCard(message.focus);
   }
 }
 
