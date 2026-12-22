@@ -142,6 +142,7 @@ export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchT
       const all = el("button", "link", "Show all sessions", { type: "button", id: "ledger-show-all" });
       all.addEventListener("click", () => {
         filter = null;
+        view = null; // one session's figures are not everyone's
         refresh();
       });
       scope.append(all);
@@ -322,6 +323,7 @@ export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchT
       next = await fetchToday(filter);
     } catch (err) {
       if (mine !== turn) return;
+      view = null; // the figures before it are not current: back from Settings, it reads again
       painted = "";
       const focused = focusedId();
       content.replaceChildren(el("p", "notice", `The ledger could not be read: ${String(err)}`, { role: "status" }));

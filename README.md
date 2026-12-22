@@ -511,6 +511,11 @@ button, and each row shows what the app answered, so a choice it could not make
 reason under the row. Beside the rows a small copy of your desktop, with
 Hephaestus, Athena and three workers, answers each choice as you make it. A dot
 marks a setting you changed from its default, and **Reset** puts the default back.
+[Watch it for 16 seconds](assets/settings.mp4).
+
+<p align="center">
+  <img src="assets/settings.png" alt="The Settings page at 1920 px: rows for card density, the Needs you layout, the character set and the meter, and beside them a small desktop showing the DiceBear characters" width="800">
+</p>
 
 Press `/` to search by name, description or choice; Escape clears the search, then
 returns to the wall where you left it. The page is not on the phone wall, which

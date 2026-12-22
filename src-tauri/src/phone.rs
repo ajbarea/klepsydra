@@ -33,9 +33,9 @@ impl Status {
         }
     }
 
-    /// The same, after a choice prefs.json did not take: `saved` is what it
-    /// reads now, and so what the next start does.
-    pub fn unsaved(mut self, saved: bool) -> Self {
+    /// The same, with a word when prefs.json did not take the choice: `saved`
+    /// is what it reads now, and so what the next start does.
+    fn beside(mut self, saved: bool) -> Self {
         if saved != self.on {
             let next = if saved { "on" } else { "off" };
             let note = format!("Not saved: it is {next} again after a restart.");
@@ -56,7 +56,7 @@ pub fn status(app: &AppHandle) -> Status {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    Status::of(serving(app), failed)
+    Status::of(serving(app), failed).beside(saved(app))
 }
 
 /// Whether prefs.json has the row on; off when missing or unreadable.
@@ -235,20 +235,20 @@ mod tests {
 
     #[test]
     fn a_choice_that_was_not_saved_says_what_the_next_start_does() {
-        let on = Status::of(true, None).unsaved(false);
+        let on = Status::of(true, None).beside(false);
         assert_eq!(
             on.why.as_deref(),
             Some("Not saved: it is off again after a restart.")
         );
         assert!(on.running);
-        let off = Status::of(false, None).unsaved(true);
+        let off = Status::of(false, None).beside(true);
         assert_eq!(
             off.why.as_deref(),
             Some("Not saved: it is on again after a restart.")
         );
         // prefs.json cannot be read, which the next start takes as off: nothing to say.
-        assert_eq!(Status::of(false, None).unsaved(false), Status::default());
-        let busy = Status::of(false, Some("Not running: busy.".into())).unsaved(false);
+        assert_eq!(Status::of(false, None).beside(false), Status::default());
+        let busy = Status::of(false, Some("Not running: busy.".into())).beside(false);
         assert_eq!(
             busy.why.as_deref(),
             Some("Not running: busy. Not saved: it is off again after a restart.")

@@ -15,7 +15,8 @@
   reason could go if the window's focus event came after the answer (unproven).
 - Ledger: Settings shuts and reopens it, so `resume()` in drawer.js paints the last read and reads once, 5 s after it.
 - Live check 12-22 (build of 2a128bba, own data and WebView2 folders): first run and restart all passed, 1920/954/390.
-- a1 next: verify pass on the fixes after r3, CI green, clip + shots, merge, `fleet install`, close #493 with a pointer.
+- r4 (verify pass at 14ea23c1): mergeable, 5 Minor, all fixed; `src/fleet-drawer.test.js` runs the Ledger's return in CI.
+- a1 next: CI green, merge, `fleet install`, close #493 with a pointer.
 - Verify: `node --test src/*.test.js`, `cargo test -p klepsydra-fleet --lib`,
   `fleet heavy uv run --no-project --with playwright python -I scripts/test_wall_browser.py [case...]`.
 

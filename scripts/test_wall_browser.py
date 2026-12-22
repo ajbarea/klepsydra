@@ -5358,6 +5358,7 @@ def ledger_back_from_settings(wall):
     reads = wall.ledger_requests
     page.click("#settings-open")
     page.click("#row-character_theme [data-value=professions]")
+    page.wait_for_function("document.documentElement.dataset.theme === 'professions'")
     page.click("#settings-back")
     text = page.evaluate("document.querySelector('#ledger section[aria-labelledby=ledger-characters]')?.textContent ?? ''")
     names = [any(c["name"] in text for c in THEMES[t]["characters"].values()) for t in ("professions", "kourai")]

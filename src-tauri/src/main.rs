@@ -325,13 +325,8 @@ fn get_phone_wall(app: tauri::AppHandle) -> phone::Status {
 /// return the row as it is then.
 #[tauri::command]
 fn set_phone_wall(app: tauri::AppHandle, on: bool) -> phone::Status {
-    let saved = write_pref(&app, phone::PREF, serde_json::json!(on));
-    let now = phone::set(&app, on);
-    if saved {
-        now
-    } else {
-        now.unsaved(phone::saved(&app))
-    }
+    write_pref(&app, phone::PREF, serde_json::json!(on)); // not taken, the answer says so
+    phone::set(&app, on)
 }
 
 /// Where the window is: the rect last requested while it may still be landing,

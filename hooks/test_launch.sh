@@ -725,7 +725,7 @@ check "unknown command: says so" "$out" "usage: klepsydra-launch.sh new DIR [agy
 check "unknown command: no tab" "$(tabs)" "1"
 
 # A change of Who speaks in Settings runs the installed fleet voices at once, with
-# no mode: the tray has saved it, and fleet voices reads it.
+# no mode: the app has saved it, and fleet voices reads it.
 mkdir -p "$work/fbin"
 printf '#!/usr/bin/env bash\nprintf "[%%s]\\n" "$*" >>"%s/fleet.calls"\n' "$work" >"$work/fbin/fleet"; chmod +x "$work/fbin/fleet"
 out=$(FLEET_BIN="$work/fbin" bash "$launch" voices 2>&1); rc=$?
