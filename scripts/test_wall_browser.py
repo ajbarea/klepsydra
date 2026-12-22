@@ -7347,8 +7347,9 @@ def settings_slow_theme(wall):
     """A character set whose file never answers holds no other pick back: it
     says it is loading, and a later pick is worn and saved at once."""
     held = []
-    page = open_settings(wall)
-    page.route("**/fleet/themes/dicebear.json*", lambda r: held.append(r))
+    # Held before the page opens: its picker's faces ask for every set at once.
+    page = open_app(wall, init=SETTINGS_ANSWERS, before=lambda p: p.route("**/fleet/themes/dicebear.json*", lambda r: held.append(r)), path="src/wall.html#settings")
+    page.wait_for_selector("#row-character_theme [data-value=dicebear]")
     now = "[document.documentElement.dataset.theme, document.querySelector('#row-character_theme [aria-checked=true]')?.dataset.value, document.getElementById('note-character_theme').textContent, document.querySelector('#row-character_theme [role=radiogroup]').hasAttribute('aria-busy')]"
     page.click("#row-character_theme [data-value=dicebear]")
     page.wait_for_timeout(THEME_WAIT_MS + 300)
