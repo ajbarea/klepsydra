@@ -46,7 +46,7 @@ const MAX: u64 = 64 * 1024;
 /// How long Settings waits for keryx's config, which may sit across the
 /// distro's file share, before it shows "unknown". A distro that is not
 /// running can take longer to start on the share's first read; until that
-/// read ends each open shows "unknown" without waiting.
+/// read ends the next waits its turn, up to `WAIT` more, then shows "unknown".
 pub const WAIT: Duration = Duration::from_secs(2);
 
 /// What keryx's config.json says it does, read by keryx's own rules

@@ -39,7 +39,7 @@ const READS = {
   gauge_opacity: (v) => ({ opacity: Number(v) }),
   voices_mode: (v) => ({ voices: v }),
   ping: (v) => ({ ping: Boolean(v) }),
-  phone_wall: (v) => ({ phone: Boolean(v) }),
+  phone_wall: (v, view) => ({ phone: Boolean(v) && !view.note }), // on but not running lights no phone
 };
 
 /** `state` after row `id` showed `view`; the same object when the row is not in the preview. */
@@ -51,7 +51,7 @@ export function stageState(state, id, view) {
   const read = READS[id];
   // A mode no choice matches is a real answer (null: nobody can be told); other rows wait for a value.
   if (!read || view.value === undefined || (view.value === null && id !== "voices_mode")) return state;
-  return { ...state, ...read(view.value) };
+  return { ...state, ...read(view.value, view) };
 }
 
 /** Whether the character of keryx voice `voice` speaks in `mode`. */

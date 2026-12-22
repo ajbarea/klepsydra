@@ -1053,8 +1053,8 @@ The row shows what keryx does, not only what was saved: each time Settings
 opens or its window comes back to the front, it reads keryx's own `config.json`
 (`enabled`, `speak_only`), found through `keryx-paths.json`, which `fleet voices`
 keeps in the data folder, and selects the mode that config matches. A line under
-the row says what keryx does when no mode matches or it differs from the saved
-mode (`keryx now: Off; saved: Orchestrator only` after a `/keryx off`). A state no
+the row always says what keryx does, and names the saved mode when it differs
+(`keryx now: Off; saved: Orchestrator only` after a `/keryx off`). A state no
 mode matches (a bare `keryx speak-only` for other sessions, a malformed
 `speak_only`, an unreadable config) selects nothing; no config file is keryx's
 defaults, Everyone. A choice made while a slow read is on its way wins over it.
@@ -1180,7 +1180,8 @@ of the wall on `127.0.0.1:8318`, and Tailscale Serve carries it to your phone
 over your tailnet. Off (the default), nothing listens.
 
 1. Turn on **Phone wall** in klepsydra's Settings. It stays on across
-   restarts; if the port is taken the switch stays off and the [log](#logs) says why.
+   restarts; if another program holds the port, the row says so and
+   the wall starts once you turn it off and on.
 2. Install Tailscale on the PC and on the iPhone, signed in to the same
    tailnet.
 3. In the Tailscale admin console, under DNS, enable **HTTPS certificates**

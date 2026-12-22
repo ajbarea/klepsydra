@@ -186,7 +186,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     note.setAttribute("role", "status");
     const ctrl = make("div", { className: "settings-row-control" });
     el.append(make("div", { className: "settings-row-info" }, head, desc, note), ctrl);
-    const e = { row, el, label, note, mark, reset, ctrl, turns: createTurns(), shown: {} };
+    const e = { row, el, label, note, mark, reset, ctrl, turns: createTurns(), shown: {}, refusal: "" };
     Object.assign(e, control(e));
     reset.addEventListener("click", () => {
       // The button goes with the change it undoes: the focus moves to the setting itself.
@@ -210,8 +210,23 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
 
   const focusControl = (e) => e.ctrl.querySelector("[tabindex='0'], input, select, button:not([tabindex='-1'])")?.focus();
 
-  /** Show `view` on row `id`: its value, and its label, note and disabled state when given. */
-  function show(id, view) {
+  /**
+   * Row `e`'s last change was refused, in `text`; "" once it no longer is. The
+   * one place a note is painted: the refusal, else the note its value came with.
+   */
+  function refuse(e, text) {
+    e.refusal = text;
+    e.refused?.(Boolean(text));
+    const words = text || (e.shown.note ?? "");
+    // Rewritten only when it changes: a status note is read out each time it is.
+    if (e.note.textContent !== words) e.note.textContent = words;
+  }
+
+  /**
+   * Show `view` on row `id`: its value, and its label, note and disabled state
+   * when given. `keep` leaves a refusal standing: nothing newer was heard.
+   */
+  function show(id, view, keep = false) {
     const e = rows.get(id);
     if (!e || !view) return;
     e.shown = { ...e.shown, ...view }; // what the row shows now, to go back to after a refusal
@@ -221,8 +236,8 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     }
     if (view.available === false) unavailable.add(id);
     else unavailable.delete(id);
-    // Rewritten only when it changes: a status note is read out each time it is.
-    if ("note" in view && e.note.textContent !== (view.note ?? "")) e.note.textContent = view.note ?? "";
+    // A value shown afresh ends the last refusal, unless the row still holds what was refused.
+    refuse(e, "value" in view && !keep && !e.holds?.() ? "" : e.refusal);
     e.show(view);
     shown(e);
     applySearch();
@@ -243,7 +258,8 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     const e = rows.get(id);
     const held = bindings[e?.row.bind];
     if (!held || !(held.latest || e.turns.read()())) return;
-    show(id, held.view());
+    const view = held.view();
+    show(id, view, view.value === e.shown.value); // a save that failed still has
   }
 
   /** Read every row afresh, all at once; reads that share a command share one call. */
@@ -260,18 +276,11 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
         if (bindings[r.bind]) return sync(r.id);
         const counts = rows.get(r.id).turns.read();
         return readRow(r, once, bindings).then(
-          (view) => {
-            if (!counts()) return;
-            const e = rows.get(r.id);
-            show(r.id, e.unread ? { note: "", ...view } : view); // read now: "Not read" goes
-            e.unread = false;
-          },
+          (view) => counts() && show(r.id, { note: "", ...view }), // read now: "Not read" goes
           (err) => {
             if (inApp && !r.optional) {
               log.warn(`settings: ${r.id} was not read`, err);
-              if (!counts()) return;
-              rows.get(r.id).unread = true;
-              show(r.id, { note: `Not read: ${why(err)}` });
+              if (counts()) show(r.id, { note: `Not read: ${why(err)}` });
               return;
             }
             // What this system lacks (Ping off Windows), or a page outside the app: no row for it.
@@ -422,7 +431,10 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
       try {
         const { view, raw } = await applied(row, invoke, value, bindings);
         // A newer choice waits: show its answer, not this older one in between.
-        if (!next) show(row.id, { note: "", ...view }); // an old refusal goes
+        if (!next) {
+          show(row.id, { note: "", ...view });
+          refuse(e, ""); // saved, though its words may still be in the field
+        }
         for (const { r } of others) show(r.id, viewOf(r, raw));
         return view;
       } catch (err) {
@@ -430,7 +442,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
         // Back to what the app last said (a radio checked as chosen goes back too); bound state
         // may have changed the wall before its save failed, so show it as it is.
         show(row.id, row.bind ? bindings[row.bind].view() : e.shown);
-        e.note.textContent = `${row.bind ? "Not saved" : "Not changed"}: ${why(err)}`;
+        refuse(e, `${row.bind ? "Not saved" : "Not changed"}: ${why(err)}`);
         return null;
       } finally {
         for (const { landed } of others) landed();
@@ -444,7 +456,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
       tog.setAttribute("aria-checked", "false");
       const pick = async (want) => {
         const view = await run(want, tog);
-        if (view && Boolean(view.value) !== want && !view.note) e.note.textContent = `Not changed: the app kept it ${view.value ? "on" : "off"}.`;
+        if (view && Boolean(view.value) !== want && !view.note) refuse(e, `Not changed: the app kept it ${view.value ? "on" : "off"}.`);
       };
       tog.addEventListener("click", () => {
         if (tog.getAttribute("aria-disabled") === "true" || tog.getAttribute("aria-busy") === "true") return;
@@ -550,9 +562,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
       const pick = bindings[row.bind]?.wire?.({
         input,
         value,
-        note: (text) => {
-          e.note.textContent = text;
-        },
+        note: (text) => refuse(e, text),
         shown(v) {
           input.style.setProperty("--at", `${v}%`);
           e.shown = { ...e.shown, value: v };
@@ -566,14 +576,22 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
       const input = labelled(make("input", { type: "text", className: "text-control", placeholder: row.control.placeholder ?? "", autocomplete: "off", spellcheck: false }));
       const saved = () => String(e.shown.value ?? "");
       let typed = false;
+      const holds = () => typed && document.activeElement === input; // words being typed are never replaced
       const pick = async (value) => {
         const view = await run(value, input);
         // Refused: what was typed stays, to be put right; the note says why.
         typed = view === null;
         input.value = typed ? value : saved();
-        input.setAttribute("aria-invalid", String(typed));
       };
-      const commit = () => typed && input.value !== saved() && pick(input.value);
+      // Back to what is saved: nothing is refused any more.
+      const settle = () => {
+        typed = false;
+        input.value = saved();
+        refuse(e, "");
+      };
+      const commit = () => {
+        if (typed) input.value === saved() ? settle() : pick(input.value);
+      };
       input.addEventListener("input", () => {
         typed = true;
       });
@@ -582,23 +600,18 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
         if (ev.key === "Enter") commit();
         else if (ev.key === "Escape" && typed) {
           ev.preventDefault(); // back to what is saved, not off the page
-          typed = false;
-          input.value = saved();
-          input.removeAttribute("aria-invalid");
-          e.note.textContent = "";
+          settle();
         }
       });
       e.ctrl.append(input);
       return {
         pick,
+        holds,
+        refused: (on) => (on ? input.setAttribute("aria-invalid", "true") : input.removeAttribute("aria-invalid")),
         show(view) {
-          if ("value" in view && !(typed && document.activeElement === input)) {
-            typed = false;
-            input.value = String(view.value ?? "");
-            // The words refused are gone from the field, so their refusal goes too.
-            if (input.getAttribute("aria-invalid") === "true" && !("note" in view)) e.note.textContent = "";
-            input.removeAttribute("aria-invalid");
-          }
+          if (!("value" in view) || holds()) return;
+          typed = false;
+          input.value = String(view.value ?? "");
         },
       };
     }

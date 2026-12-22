@@ -5176,6 +5176,9 @@ def themes_switch_live(wall):
     order or focus; the picker asks the app to save it; an unknown theme is
     Kourai."""
     page = open_app(wall, 1920, 1000, theme="professions")
+    page.click("#settings-open")  # the page, its picker with it, is built on first open
+    page.click("#settings-back")
+    page.wait_for_timeout(SETTLE_MS)
     got = page.evaluate(LOOKS)
     worn(wall, page, "professions", got, "the saved theme on load")
     wall.check(got["options"] == [["kourai", "Kourai"], ["professions", "Professions"], ["dicebear", "DiceBear"]],
@@ -6896,13 +6899,14 @@ def amber_door_sidepanel(wall):
 
 
 # The settings page's commands, each answering what the app would; set_ping
-# and set_phone_wall refuse (a port in use answers off), set_autostart comes
+# and set_phone_wall cannot start (its port is taken: on, with the reason), set_autostart comes
 # back held, so a row that shows its ask instead of the answer fails.
 SETTINGS_ANSWERS = """
 window.__answers = {
   get_layout: false, set_layout_mode: (a) => a.compact,
   get_ping: false, set_ping: () => false,
-  get_phone_wall: false, set_phone_wall: () => Promise.reject('another program is using 127.0.0.1:8318.'),
+  get_phone_wall: () => window.__phone ?? { on: false, why: null },
+  set_phone_wall: ({ on }) => (window.__phone = { on, why: on ? 'Not running: busy.' : null }),
   get_autostart: { on: false, held: false, label: 'Start with Windows' },
   set_autostart: () => ({ on: false, held: true, label: 'Start with Windows' }),
   get_voices_mode: { tick: null, says: 'keryx now: on for 1 other session only; saved: Orchestrator only' },
@@ -7044,7 +7048,7 @@ def settings_rows_show_answers(wall):
     for row, cmd, args, shown, note in (
         ("compact", "set_layout_mode", {"compact": True}, "true", ""),
         ("ping", "set_ping", {"on": True}, "false", "Not changed: the app kept it off."),
-        ("phone_wall", "set_phone_wall", {"on": True}, "false", "Not changed: another program is using 127.0.0.1:8318."),
+        ("phone_wall", "set_phone_wall", {"on": True}, "true", "Not running: busy."),
         ("autostart", "set_autostart", {"enabled": True}, "false", "Held as it is: KLEPSYDRA_NO_AUTOSTART is set."),
     ):
         sent = click(f"#row-{row} .tog")
@@ -7347,6 +7351,22 @@ def settings_preview_motion(wall):
     page.close()
 
 
+def settings_phone_wall_busy(wall):
+    """A phone wall saved on whose port was taken at the start shows On with
+    the reason, lights no phone in the preview, and can be switched off."""
+    page = open_app(wall, init=SETTINGS_ANSWERS + "window.__phone = { on: true, why: 'Not running: busy.' };", path="src/wall.html#settings")
+    page.wait_for_timeout(SETTLE_MS)
+    now = "[document.querySelector('#row-phone_wall .tog').getAttribute('aria-checked'), document.getElementById('note-phone_wall').textContent, document.querySelector('.set-stage').dataset.phone]"
+    got = page.evaluate(now)
+    wall.check(got == ["true", "Not running: busy.", "off"], "saved on with its port taken: On, with the reason, and no phone lit", got)
+    page.evaluate("window.__calls = []")
+    page.click("#row-phone_wall .tog")
+    page.wait_for_timeout(100)
+    got = [page.evaluate(now), page.evaluate("window.__calls.filter(([c]) => c === 'set_phone_wall')")]
+    wall.check(got == [["false", "", "off"], [["set_phone_wall", {"on": False}]]], "one click switches it off and the reason goes", got)
+    page.close()
+
+
 def settings_unread_row(wall):
     """A setting the app cannot read keeps its row and says so until a read
     succeeds; one this system lacks has no row."""
@@ -7471,8 +7491,27 @@ def settings_text_and_reset(wall):
     page.wait_for_timeout(100)
     got = sent()
     wall.check(got == ["nope"] and state()[:2] == ["nope", "Not changed: no folder nope"], "leaving the field saves; a refusal keeps what was typed and says why", [got, state()])
-    page.evaluate("dispatchEvent(new Event('focus'))")
+    page.fill(sel, "~/work")
+    page.focus("#row-ping .tog")
     page.wait_for_timeout(100)
+    back = [state()[:2], page.get_attribute(sel, "aria-invalid"), sent()]
+    wall.check(back == [["~/work", ""], None, []], "the saved folder typed back sends nothing and ends the refusal", back)
+    page.fill(sel, "nope")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(100)
+    refused = [state()[:2], page.get_attribute(sel, "aria-invalid")]
+    page.fill(sel, "~/work/")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(100)
+    fixed = [state()[:2], page.get_attribute(sel, "aria-invalid"), sent()]
+    wall.check(refused == [["nope", "Not changed: no folder nope"], "true"] and fixed == [["~/work", ""], None, ["nope", "~/work/"]],
+               "a folder put right with Enter ends the refusal, the focus still in the field", [refused, fixed])
+    page.fill(sel, "nope")
+    page.focus("#row-ping .tog")
+    page.wait_for_timeout(100)
+    page.evaluate("window.__answers.get_launch_folder = '~/work'; dispatchEvent(new Event('focus'))")
+    page.wait_for_timeout(100)
+    sent()
     bad = page.get_attribute(sel, "aria-invalid")
     wall.check(state()[:2] == ["~/work", ""] and bad is None, "back at the window, the saved folder shows and the old refusal is gone", [state(), bad])
     page.click("#row-launch_folder .row-reset")
@@ -7722,6 +7761,7 @@ def main() -> int:
             settings_accessible,
             settings_slow_theme,
             settings_over_today,
+            settings_phone_wall_busy,
             settings_unread_row,
             settings_preview_motion,
             settings_keeps_needs_you,

@@ -315,19 +315,23 @@ fn set_ping(app: tauri::AppHandle, on: bool) -> Result<bool, String> {
     Ok(saved)
 }
 
-/// Whether the phone wall is serving now (a busy port leaves it off even
-/// when saved on).
+/// Settings' "Phone wall" as it is now, with why when it could not start.
 #[tauri::command]
-fn get_phone_wall(app: tauri::AppHandle) -> bool {
-    phone::serving(&app)
+fn get_phone_wall(app: tauri::AppHandle) -> phone::Status {
+    phone::status(&app)
 }
 
-/// Settings' "Phone wall": save the choice and return whether it serves now,
-/// or why it could not start.
+/// Settings' "Phone wall": save the choice, start or stop the wall, and
+/// return the row as it is then.
 #[tauri::command]
-fn set_phone_wall(app: tauri::AppHandle, on: bool) -> Result<bool, String> {
-    write_pref(&app, phone::PREF, serde_json::json!(on));
-    phone::set(&app, on)
+fn set_phone_wall(app: tauri::AppHandle, on: bool) -> phone::Status {
+    let saved = write_pref(&app, phone::PREF, serde_json::json!(on));
+    let now = phone::set(&app, on);
+    if saved {
+        now
+    } else {
+        now.unsaved()
+    }
 }
 
 /// Where the window is: the rect last requested while it may still be landing,
@@ -1066,8 +1070,8 @@ fn main() {
             #[cfg(windows)]
             ping::set(ping_saved(app.handle()));
             // Off unless saved on: the wall on loopback for Tailscale Serve (README).
-            let _ = phone::set(app.handle(), phone::saved(app.handle())); // it logs its own failure
-                                                                          // The saved theme to each window as it subscribes, and to the hook's cast.
+            phone::set(app.handle(), phone::saved(app.handle()));
+            // The saved theme to each window as it subscribes, and to the hook's cast.
             theme::publish(app.handle());
             // Before any window subscribes, so each is sent the saved opacity.
             opacity::publish(app.handle());

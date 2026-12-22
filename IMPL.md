@@ -9,8 +9,10 @@
   nothing), `tray.rs` (menu as data). Wall state is bound (`bindings` in wall.js), the rest goes through commands.
 - a1 done: code, unit tests, README. Wall toolbar on one line at 954 px (two-row right side under 1080 px).
 - PR #959 (a1); a2 on feat/settings-384-tools, b on feat/palette-616, both stacked on it, worktrees beside this one.
-- Review r1 (/code-review 6, reader 9, three shared): all fixed but one Minor, left as main has it: a card's Undo hides
-  under Settings during an End countdown, as it does under Today. Next: a fresh reader (r2) on the pushed head.
+- Review r1 (/code-review 6, reader 9): fixed. r2 (reader, at 2a128bba): 2 Should-fix, both half-fixed in r1, now one
+  cause: `refuse()` in settings.js is the only writer of a row's note, and the phone wall answers `{on, why}`, on
+  while it failed to start. Deferred, Minor, as on main: a card's Undo hides under Settings during an End countdown.
+  Next: a fresh reader (r3).
 - a1 next: browser suites green, `KLEPSYDRA_STAGE=klepsydra-build-settings384 fleet heavy bash
   scripts/build-windows.sh --check`, live check at 1920 and phone width, clip + shots, PR, review to clean, merge,
   `fleet install`, close #493 with a pointer.

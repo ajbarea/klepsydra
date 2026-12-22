@@ -11,11 +11,49 @@ use tauri::{AppHandle, Manager};
 /// prefs.json's key for the box.
 pub const PREF: &str = "phone_wall";
 
-/// The running server, while the box is ticked.
+/// The running server, while the row is on, and why the last start failed.
 #[derive(Default)]
-pub struct Phone(Mutex<Option<Server>>);
+pub struct Phone(Mutex<Option<Server>>, Mutex<Option<String>>);
 
-/// Whether prefs.json has the box ticked; off when missing or unreadable.
+/// The row in Settings: on while the wall serves or could not start, so a
+/// wall that failed can always be switched off, with the reason beside it.
+#[derive(serde::Serialize, Clone, Debug, Default, PartialEq)]
+pub struct Status {
+    on: bool,
+    why: Option<String>,
+}
+
+impl Status {
+    fn of(serving: bool, failed: Option<String>) -> Self {
+        Self {
+            on: serving || failed.is_some(),
+            why: if serving { None } else { failed },
+        }
+    }
+
+    /// The same, after a choice prefs.json did not take.
+    pub fn unsaved(mut self) -> Self {
+        let next = if self.on { "off" } else { "on" };
+        self.why = Some(match self.why {
+            Some(why) => format!("{why} The choice was not saved either."),
+            None => format!("Not saved: it is {next} again after a restart."),
+        });
+        self
+    }
+}
+
+/// What the row shows now.
+pub fn status(app: &AppHandle) -> Status {
+    let failed = app
+        .state::<Phone>()
+        .1
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    Status::of(serving(app), failed)
+}
+
+/// Whether prefs.json has the row on; off when missing or unreadable.
 pub fn saved(app: &AppHandle) -> bool {
     crate::read_prefs(app)
         .and_then(|p| p.get(PREF)?.as_bool())
@@ -23,30 +61,39 @@ pub fn saved(app: &AppHandle) -> bool {
 }
 
 /// Whether the server is running now.
-pub fn serving(app: &AppHandle) -> bool {
+fn serving(app: &AppHandle) -> bool {
     app.state::<Phone>()
         .0
         .lock()
         .is_ok_and(|slot| slot.is_some())
 }
 
-/// Turn the server on or off and return whether it is on now. A server that
-/// could not start is an error, in words for Settings, and in the log. Off
-/// closes the port and every phone's stream before it returns.
-pub fn set(app: &AppHandle, on: bool) -> Result<bool, String> {
+/// Turn the server on or off and return what the row shows then. A start
+/// that failed is kept for the row, in words, and logged. Off closes the port
+/// and every phone's stream before it returns.
+pub fn set(app: &AppHandle, on: bool) -> Status {
+    let failed = start_or_stop(app, on).err();
+    *app.state::<Phone>()
+        .1
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = failed;
+    status(app)
+}
+
+fn start_or_stop(app: &AppHandle, on: bool) -> Result<(), String> {
     let state = app.state::<Phone>();
     let Ok(mut slot) = state.0.lock() else {
-        return Err("the phone wall stopped working; restart klepsydra.".into());
+        return Err("Not running: it stopped working. Restart klepsydra.".into());
     };
     if !on {
         if let Some(server) = slot.take() {
             server.stop();
             log::info!("phone: wall closed on {ADDR}");
         }
-        return Ok(false);
+        return Ok(());
     }
     if slot.is_some() {
-        return Ok(true);
+        return Ok(());
     }
     // Tauri's resolver answers a missing file with index.html; held to the
     // bundle's own paths, a missing file is a 404.
@@ -82,10 +129,10 @@ pub fn set(app: &AppHandle, on: bool) -> Result<bool, String> {
                 .with_latest(|v| server.set_day(v));
             log::info!("phone: wall serving on {ADDR}");
             *slot = Some(server);
-            Ok(true)
+            Ok(())
         }
         Err(e) => {
-            log::warn!("phone: no wall on {ADDR}, so Phone wall stays off: {e}");
+            log::warn!("phone: no wall on {ADDR}, so Phone wall is on but not running: {e}");
             Err(refusal(&e))
         }
     }
@@ -94,9 +141,9 @@ pub fn set(app: &AppHandle, on: bool) -> Result<bool, String> {
 /// Why the server did not start, for the row in Settings.
 fn refusal(e: &std::io::Error) -> String {
     if e.kind() == std::io::ErrorKind::AddrInUse {
-        format!("another program is using {ADDR}.")
+        format!("Not running: another program had {ADDR} when this started. Turn it off and on to try again.")
     } else {
-        format!("the phone wall could not start on {ADDR}: {e}")
+        format!("Not running: it could not start on {ADDR}: {e}")
     }
 }
 
@@ -153,11 +200,45 @@ mod tests {
     #[test]
     fn a_wall_that_cannot_start_says_why() {
         let busy = refusal(&Error::from(ErrorKind::AddrInUse));
-        assert_eq!(busy, "another program is using 127.0.0.1:8318.");
+        assert_eq!(busy, "Not running: another program had 127.0.0.1:8318 when this started. Turn it off and on to try again.");
         let other = refusal(&Error::from(ErrorKind::PermissionDenied));
         assert!(
-            other.starts_with("the phone wall could not start on 127.0.0.1:8318: "),
+            other.starts_with("Not running: it could not start on 127.0.0.1:8318: "),
             "{other}"
+        );
+    }
+
+    #[test]
+    fn a_wall_that_failed_stays_on_with_its_reason_so_it_can_be_switched_off() {
+        let why = Some("Not running: busy.".to_string());
+        let failed = Status::of(false, why.clone());
+        assert_eq!(failed, Status { on: true, why });
+        assert_eq!(Status::of(false, None), Status::default());
+        // Serving again, an old reason is not shown.
+        let serving = Status::of(true, Some("old".into()));
+        assert_eq!(
+            serving,
+            Status {
+                on: true,
+                why: None
+            }
+        );
+    }
+
+    #[test]
+    fn a_choice_that_was_not_saved_says_so() {
+        let said = |s: Status| s.unsaved().why.unwrap();
+        assert_eq!(
+            said(Status::of(true, None)),
+            "Not saved: it is off again after a restart."
+        );
+        assert_eq!(
+            said(Status::of(false, None)),
+            "Not saved: it is on again after a restart."
+        );
+        assert_eq!(
+            said(Status::of(false, Some("Not running: busy.".into()))),
+            "Not running: busy. The choice was not saved either."
         );
     }
 }
