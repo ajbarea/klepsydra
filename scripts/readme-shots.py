@@ -217,7 +217,7 @@ def main():
         page.close()
 
         # Split mode: the wall in the left half beside the terminal.
-        page = wall(browser, port, 958, 1000, "demo=4", "comfortable")
+        page = wall(browser, port, 958, 1000, "demo=3", "comfortable")
         save(page.screenshot(clip=page.evaluate(CARDS)), "wall-split")
         page.close()
 

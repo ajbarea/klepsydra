@@ -781,8 +781,8 @@ klepsydra's tmux, which you end yourself.
 
 The gear at the bar's right end picks the card density and the Characters
 theme. The densities are **Auto** (the default), **Comfortable** and **Compact**. Comfortable is the wall at the top of this page:
-four fit the wall in split mode (2x2, about 945 to 958x1000 of content) and
-eight fit it maximised (4x2, about 1920x1000) with no scrollbar, as the
+the orchestrator's row and two workers fit the wall in split mode (about 945 to 958x1000 of
+content), four cards while no orchestrator runs, and eight fit it maximised (4x2, about 1920x1000) with no scrollbar, as the
 browser test measures them: every card waiting on you to approve a long
 MCP tool, or every card ending on a long API error, each with a long session
 name, place and branch, twelve other repos, a crew, a long prompt and reply,
@@ -799,8 +799,8 @@ its place when it is off. A line at the foot of each compact card is kept for
 a button's note, or the reason Open terminal is off, so neither covers the
 card's text; a note cut short shows in full on hover. An off button's name
 carries its reason for screen readers too.
-Eight compact cards fit the wall snapped to half a 1920x1080 screen (about
-945x1000 of content) and sixteen fit it maximised (about 1920x1000).
+Seven compact cards, the orchestrator's row among them, fit the wall snapped to half a
+1920x1080 screen (about 945x1000 of content) and sixteen fit it maximised (about 1920x1000).
 
 Auto turns compact as soon as the comfortable cards would scroll, measured on
 an unseen comfortable copy of the wall and its bar whenever the wall changes
@@ -816,7 +816,7 @@ boundary leaves the wall as it is. The choice is saved as `wall_density` in
 ### Split mode
 
 <p align="center">
-  <img src="assets/wall-split.png" alt="The wall at split width, 958 px: four Comfortable cards in a 2x2 grid with the bar's counts, Ledger, Queue and Wrap up buttons above" width="480">
+  <img src="assets/wall-split.png" alt="The wall at split width, 958 px: the orchestrator's Comfortable card across the full row, workers in two columns under it, with the bar's counts, Ledger, Queue and Wrap up buttons above" width="480">
 </p>
 
 On Windows, **Split** (beside **Ledger**; its full name is "Split with

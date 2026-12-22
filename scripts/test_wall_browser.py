@@ -2,9 +2,9 @@
 
 Maximised on a 1920x1080 screen the wall's content is about 1920x1000, and
 snapped to half the screen about 945x1000 (the taskbar, title bar and frame
-take the rest). In Auto, sixteen demo cards fit the first and eight the
+take the rest). In Auto, sixteen demo cards fit the first and seven the
 second, compact, in four and two columns, with no vertical scrollbar. An MCP ask cut short loses its middle, never the tool's
-own name. Comfortable holds four full cards at half the screen
+own name. Comfortable holds the orchestrator's row and two full cards at half the screen
 and eight maximised, and Auto keeps it there. Auto never leaves a comfortable wall scrolling: not when a
 card grows, not at an exact fit, not where the comfortable bar is taller than
 the compact one. A note on a compact card never covers its exchange. The ledger line and
@@ -48,7 +48,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SETTLE_MS = 350  # past the wall's resize settle and a frame
 FIT = [  # (width, height, cards, columns)
     (1920, 1000, 16, 4),
-    (945, 1000, 8, 2),
+    (945, 1000, 7, 2),  # the orchestrator's row, then three of two (#951)
 ]
 
 STATE = """() => {
@@ -2260,10 +2260,10 @@ def band_clear(wall):
 
 # Split mode on a 1920x1080 screen leaves the wall about 945 to 958 px wide;
 # maximised, 1920. Either way about 1000 px tall under the taskbar.
-COMFORTABLE_FIT = [  # (width, height, cards, columns)
-    (945, 1000, 4, 2),
-    (958, 1000, 4, 2),
-    (1920, 1000, 8, 4),
+COMFORTABLE_FIT = [  # (width, height, cards, columns, rows); split, the orchestrator's row comes first (#951)
+    (945, 1000, 3, 2, 2),
+    (958, 1000, 3, 2, 2),
+    (1920, 1000, 8, 4, 2),
 ]
 
 
@@ -2332,7 +2332,7 @@ FITS = """() => {
 
 
 def comfortable_fits(wall):
-    """Comfortable holds four cards in split mode (2x2) and eight maximised
+    """Comfortable holds the orchestrator's row and two workers in split mode and eight cards maximised
     (4x2) with no vertical scrollbar, the demo as it is and with every card
     full, all asking or all in error; Auto stays comfortable there. Each figure breaks
     the card's top edge cleanly: above it, yet clear of the bar and the row
@@ -2349,7 +2349,7 @@ def comfortable_fits(wall):
         wall.check(got["density"] == "compact" or not got["scrolls"],
                    f"{cards} cards asking for a long tool at {width}x{height}: Auto never leaves comfortable scrolling", got)
         page.close()
-    for width, height, cards, columns in COMFORTABLE_FIT:
+    for width, height, cards, columns, rows in COMFORTABLE_FIT:
         for fleet, body in (("demo", None), ("asking", busy(cards)), ("error", busy(cards, "error"))):
             for density in ("comfortable", "auto"):
                 page = wall.open(width, height, cards, body)
@@ -2360,7 +2360,7 @@ def comfortable_fits(wall):
                 ok = (
                     got["density"] == "comfortable"
                     and got["scrollHeight"] <= got["clientHeight"]
-                    and (got["columns"], got["rows"]) == (columns, cards // columns)
+                    and (got["columns"], got["rows"]) == (columns, rows)
                     and over >= 4
                     and clear >= 4
                     and all(24 <= h <= 28 for h in got["jump"])  # the 24 px minimum (WCAG 2.2, 2.5.8), no taller than compact's
@@ -4681,7 +4681,7 @@ def ledger_rolls_over_at_midnight(wall):
 def split_toggle(wall):
     """Split with terminal: hidden in a browser; in the app a labelled toggle,
     off until the saved choice loads, that calls set_split_mode; and the wall
-    at half a screen still fits eight compact cards with it in the bar."""
+    at half a screen still fits seven compact cards with it in the bar."""
     width, height, cards, columns = FIT[1]
     page = wall.open(width, height, cards)
     hidden = page.evaluate("document.getElementById('split').hidden")
@@ -5348,10 +5348,10 @@ def themes_keeper_and_portrait(wall):
 
 
 def themes_fit(wall):
-    """Each theme's comfortable wall still fits: four cards at 945x1000 and
+    """Each theme's comfortable wall still fits: three cards at 945x1000 and
     eight at 1920x1000, unscrolled, with the picker in the bar."""
     for theme in THEMES:
-        for width, height, cards, columns in COMFORTABLE_FIT:
+        for width, height, cards, columns, rows in COMFORTABLE_FIT:
             page = wall.open(width, height, cards, query=f"&theme={theme}")
             pick(page, ".density label:has([value=comfortable])")
             page.wait_for_timeout(SETTLE_MS)

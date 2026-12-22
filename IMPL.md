@@ -1,5 +1,20 @@
 # IMPL: klepsydra main
 
+## Branch feat/orch-pin-951 (#951): the orchestrator's card first, a full row in split view
+- Holder = `roleHolder` (model.js): the newest started of the live sessions flagged `orchestrator`, as Today's
+  row picks it. wall.js marks its card `.orchestrator` (never `.slim` or dim); `lanes`/`pinFirst` (rooms.js)
+  put it first, above every status lane. `.slim` replaces every `:is(.tone-done, .dim)` in the CSS.
+- wall.css: at 856 to 1291.98 px the card takes the full row; rowlift.js sets `--worker-h`, so it is never
+  shorter than a worker's, and `data-lead-row` keeps compact worker rows their own height. From 1292 px the
+  tall hero spans two columns, without lanes. Themes without figures get a 98 px portrait.
+- Handover: one constant view-transition name (`card-orchestrator`), no arrival herald, none under reduced motion.
+- Footer: `keeperName` names the holder for an orchestrator voice or a name ending "(orchestrator)";
+  `lastHolder` covers the gap with none running.
+- Cost: split view holds 3 comfortable or 7 compact cards unscrolled (was 4 and 8).
+- Verify: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I
+  scripts/test_wall_browser.py orchestrator_pinned orchestrator_handover`, then the whole suite (main's own failures: #935).
+- Next: browser suites against main's baseline, shots and clip, PR, independent review, merge, `fleet install`, live check.
+
 ## Landed 12-22: #884, #882 one face allocator, one `face` field (PR #942, a56435f2)
 - Design: docs/faces.md. The fleet hook's `allocate_face` gives each session one face at its start, in
   its record; crate, pages, Ledger, strip, phone, doctor, handoff and keryx only read it. Gone: own-voice

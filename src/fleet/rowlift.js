@@ -86,10 +86,10 @@ function leadRow(grid, kids) {
 }
 
 /**
- * Sets --row-lift on every card of a comfortable `grid`, and --lane-above on each lane's name
- * (rooms.css), and --worker-h on the
- * orchestrator's card; a compact one keeps only the last. A grid not laid out (hidden) keeps what it has. Reads
- * every box before writing any, and writes only a value that changed, so the wall lays out once.
+ * Sets --row-lift on every card of a comfortable `grid`, --lane-above on each lane's name
+ * (rooms.css) and --worker-h on the orchestrator's card; a compact one keeps only the last. A
+ * grid not laid out (hidden) keeps what it has. Reads every box before writing any, and writes
+ * only a value that changed, so the wall lays out once.
  */
 export function liftRows(grid) {
   const kids = [...grid.children];
