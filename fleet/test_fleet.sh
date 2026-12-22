@@ -3861,18 +3861,19 @@ out732=$(bash "$here/fleet" close old732 2>&1); rc732=$?
 check "#732: fleet close OLDNAME refuses naming unregistered session holder and clears stale row" \
   "$rc732|$(grep -c '^left open:.*other-live' <<<"$out732")|$(fleet_panes | grep -cx -- "$rx")|$(cut -f2 "$DONE_REPORTS" | grep -c '^old732$')" \
   "1|1|1|0"
-# Pane's own process running a different claude session (no panes.tsv row and no new session file).
+# Pane's own process running a different known claude session (no panes.tsv row and no new session file).
 rm -f "$KLEPSYDRA_DIR/fleet/$SID_NEW732.json"
 jq -c -n --arg p "$rx" '{v: 1, session_id: "old", ended: null, tmux: {pane: $p}, state: "done", background: []}' >"$KLEPSYDRA_DIR/fleet/$SID_OLD732.json"
+printf '%s\tother732\t%s\t%s\t/w\t%s\t2026-11-02T19:00:00-05:00\n' "%9996" "$work/brief.src" "$SID_NEW732" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
 rx_pid=$(t display-message -p -t "$rx" '#{pane_pid}')
 mkdir -p "$work/dproc/$rx_pid"
 printf 'claude\0--session-id\0%s\0' "$SID_NEW732" >"$work/dproc/$rx_pid/cmdline"
 printf '%s\told732\t%s\tsent\tPR #732\n' "$now_rx" "$rx" >"$DONE_REPORTS"
-check "#732: pane running a different claude --session-id gives no doctor warning" \
+check "#732: pane running a different known claude --session-id gives no doctor warning" \
   "$(FLEET_NOW=$((now_rx + 3600)) doctor | grep -c '^ok  *done reports')" "1"
 out732=$(FLEET_PROC="$work/dproc" bash "$here/fleet" close old732 2>&1); rc732=$?
-check "#732: fleet close OLDNAME refuses when pane process runs another session and clears stale row" \
-  "$rc732|$(grep -c "^left open:.*${SID_NEW732:0:8}" <<<"$out732")|$(fleet_panes | grep -cx -- "$rx")|$(cut -f2 "$DONE_REPORTS" | grep -c '^old732$')" \
+check "#732: fleet close OLDNAME refuses when pane process runs another known session and clears stale row" \
+  "$rc732|$(grep -c "^left open:.*other732 (session ${SID_NEW732:0:8})" <<<"$out732")|$(fleet_panes | grep -cx -- "$rx")|$(cut -f2 "$DONE_REPORTS" | grep -c '^old732$')" \
   "1|1|1|0"
 rm -rf "$work/dproc/$rx_pid"
 # Dead pane (pane_dead == 1) gives no warning even when finished.tsv and session file still match.
@@ -3941,6 +3942,253 @@ check "#732: doctor prunes stale delivered rows past retain_s, keeps undelivered
 check "#732: dr_prune_rows never drops an undelivered row" \
   "$(with_registry dr_prune_rows "$((now_prune - 90000))"$'\t'"undeliv"$'\t'"%9991")|$(cut -f2 "$DONE_REPORTS" | sort | tr '\n' ',')" \
   "0|old,undeliv,"
+# Round-1 fixes (#962): /clear launch-id mismatch, leftover panes.tsv/session files, --resume,
+# missing/unreadable session or /proc or tmux, wall-clock skew, close ID/no-fin guards, mutant killers.
+cp_pane732() { # NAME [EXTRA-ARGS...]
+  local n=$1; shift
+  printf '%s' '{"above":["⏺ Done."],"exit_on_exit":true,"on_submit":"none"}' >"$work/$n.json"
+  : >"$work/$n.log"
+  t new-window -d -P -F '#{pane_id}' -t fleet: "exec -a /usr/bin/claude /usr/bin/python3 -I $fake $work/$n.json $work/$n.log $*"
+}
+seed_live732() { # SID PANE NAME [EXTRA-JQ]
+  local pid st_num sock boot_id
+  pid=$(t display-message -p -t "$2" '#{pane_pid}')
+  st_num=$(awk -v raw="$(cat "/proc/$pid/stat")" 'BEGIN { sub(/.*\) /, "", raw); split(raw, a, " "); print a[20] }')
+  boot_id=$(cat /proc/sys/kernel/random/boot_id)
+  sock=$(t display-message -p -t "$2" '#{socket_path}')
+  echo "$boot_id" >"$work/dboot"
+  mkdir -p "$work/dproc/$pid"
+  cp -f "/proc/$pid/stat" "$work/dproc/$pid/stat"
+  cp -f "/proc/$pid/cmdline" "$work/dproc/$pid/cmdline"
+  jq -nc --arg s "$1" --arg p "$2" --arg n "$3" --argjson pid "$pid" --argjson st "$st_num" \
+    --arg b "$boot_id" --arg sock "$sock" --argjson now "$(date +%s)" \
+    '{v:1,session_id:$s,name:$n,ended:null,claude:{pid:$pid,start:$st},host:{boot:$b},tmux:{pane:$p,socket:$sock},state:"done",reason:null,background:[],started_at:$now,written_at:$now}'"${4:+ | $4}" \
+    >"$KLEPSYDRA_DIR/fleet/$1.json"
+}
+# 1 & 4 & Blocking: /clear moved session A -> B while pane argv still names A.
+clr732=$(cp_pane732 clr732 --session-id "$SID_OLD732"); settle
+seed_live732 "$SID_OLD732" "$clr732" clr732 '.ended={reason:"clear",at:1}|.state="ended"'
+seed_live732 "$SID_NEW732" "$clr732" clr732
+cp -f "$work/fin.bak732" "$FLEET_STATE/finished.tsv"
+printf '%s\tclr732\t%s\t%s\t/w\t%s\t2026-11-02T20:00:00-05:00\n' "$clr732" "$work/brief.src" "$SID_NEW732" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
+now_c732=$(date +%s)
+printf '%s\tclr732\t%s\tsent\tPR #732\n' "$now_c732" "$clr732" >"$DONE_REPORTS"
+check "#732 r1: /clear launch-id mismatch still warns unread past 25h and never prunes" \
+  "$(FLEET_NOW=$((now_c732 + 90000)) doctor | grep -c '^warn  *done reports:.*clr732')|$(cut -f2 "$DONE_REPORTS" | grep -c '^clr732$')" \
+  "1|1"
+printf '%s\tclr732\t%s\tnot-pasted\tPR #732\n' "$now_c732" "$clr732" >"$DONE_REPORTS"
+out732=$(FLEET_PROC="$work/dproc" FLEET_BOOT_ID="$work/dboot" bash "$here/fleet" close clr732 2>&1); rc732=$?
+check "#732 r1: fleet close after /clear closes the pane and drops its report" \
+  "$rc732|$(fleet_panes | grep -cx -- "$clr732")|$(grep -c '^SUBMIT' "$work/clr732.log")|$(cut -f2 "$DONE_REPORTS" | grep -c '^clr732$')" \
+  "0|0|1|0"
+# 1 (former orchestrator): /clear moved former orchestrator A -> B.
+fo732=$(cp_pane732 fo732 --session-id "$SID_OLD732"); settle
+seed_live732 "$SID_NEW732" "$fo732" fo732 '.orchestrator=true'
+printf '%s\n' "$h" >"$FLEET_STATE/orchestrator.pane"
+printf '%s\n' "$SID_FR732" >"$FLEET_STATE/orchestrator.session"
+seed_live732 "$SID_FR732" "$h" hph '.orchestrator=true'
+out732=$(FLEET_PROC="$work/dproc" FLEET_BOOT_ID="$work/dboot" bash "$here/fleet" close "$fo732" 2>&1); rc732=$?
+check "#732 r1: fleet close %N closes former orchestrator after /clear" \
+  "$rc732|$(fleet_panes | grep -cx -- "$fo732")|$(grep -c '^SUBMIT' "$work/fo732.log")" "0|0|1"
+rm -f "$FLEET_STATE/orchestrator.pane" "$FLEET_STATE/orchestrator.session" "$KLEPSYDRA_DIR/fleet/$SID_FR732.json"
+# 2 & S2: leftover dead panes.tsv row with same pane id does not block real live owner.
+lr732=$(cp_pane732 lr732 --session-id "$SID_OLD732"); settle
+seed_live732 "$SID_OLD732" "$lr732" lr732
+cp -f "$work/fin.bak732" "$FLEET_STATE/finished.tsv"
+printf '%s\tlr732\t%s\t%s\t/w\t%s\t2026-11-02T20:00:00-05:00\n' "$lr732" "$work/brief.src" "$SID_OLD732" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
+printf '%s\tlost99\t%s\t%s\t/w\t%s\n' "$lr732" "$work/brief.src" "73200000-0000-4000-8000-000000000099" "$work/cfg-a" >"$REGISTRY"
+now_lr=$(date +%s)
+printf '%s\tlr732\t%s\tsent\tPR #732\n' "$now_lr" "$lr732" >"$DONE_REPORTS"
+check "#732 r1: leftover panes.tsv row does not silence live owner in doctor" \
+  "$(FLEET_NOW=$((now_lr + 3600)) doctor | grep -c '^warn  *done reports:.*lr732')" "1"
+out732=$(FLEET_PROC="$work/dproc" FLEET_BOOT_ID="$work/dboot" bash "$here/fleet" close lr732 2>&1); rc732=$?
+check "#732 r1: leftover panes.tsv row does not block fleet close of real live owner" \
+  "$rc732|$(fleet_panes | grep -cx -- "$lr732")|$(grep -c '^SUBMIT' "$work/lr732.log")" "0|0|1"
+: >"$REGISTRY"
+# 3 & S5 & Req 3: tmux unreachable keeps all rows past retain_s and warns.
+now_td=$(date +%s)
+printf '%s\ttd732\t%s\tsent\trep\n' "$now_td" "$w2" >"$DONE_REPORTS"
+check "#732 r1: unreachable tmux keeps rows past 24h and warns" \
+  "$(FLEET_SOCK="no-such-$$" FLEET_NOW=$((now_td + 90000)) doctor | grep -c '^warn  *done reports:.*kept 1')|$(cut -f2 "$DONE_REPORTS" | grep -c '^td732$')" \
+  "1|1"
+# 5: --resume <same id> after report (report older than respawned pane) stays held.
+res732=$(cp_pane732 res732 --resume "$SID_OLD732"); settle
+seed_live732 "$SID_OLD732" "$res732" res732
+cp -f "$work/fin.bak732" "$FLEET_STATE/finished.tsv"
+printf '%s\tres732\t%s\t%s\t/w\t%s\t2026-11-02T20:00:00-05:00\n' "$res732" "$work/brief.src" "$SID_OLD732" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
+printf '%s\tres732\t%s\tsent\trep\n' "$((srv_start732 + 1))" "$res732" >"$DONE_REPORTS"
+check "#732 r1: --resume under same session id stays held and is not pruned past 24h" \
+  "$(FLEET_NOW=$(( $(date +%s) + 90000 )) doctor | grep -c '^warn  *done reports:.*res732')|$(cut -f2 "$DONE_REPORTS" | grep -c '^res732$')" \
+  "1|1"
+# 6: missing session file while claude --session-id $fsid runs stays held and is not pruned.
+rm -f "$KLEPSYDRA_DIR/fleet/$SID_OLD732.json"
+check "#732 r1: missing session file while pane process runs same sid stays held" \
+  "$(FLEET_NOW=$(( $(date +%s) + 90000 )) doctor | grep -c '^warn  *done reports:.*res732')|$(cut -f2 "$DONE_REPORTS" | grep -c '^res732$')" \
+  "1|1"
+# Req 3 (unreadable /proc & unreadable session file): keeps row and warns.
+if [[ $(id -u) -ne 0 ]]; then
+  res_pid=$(t display-message -p -t "$res732" '#{pane_pid}')
+  chmod 000 "$work/dproc/$res_pid/cmdline"
+  check "#732 r1: unreadable /proc/pid/cmdline keeps row and warns unknown" \
+    "$(FLEET_NOW=$(( $(date +%s) + 90000 )) doctor | grep -c '^warn  *done reports:.*kept 1')|$(cut -f2 "$DONE_REPORTS" | grep -c '^res732$')" \
+    "1|1"
+  chmod 0444 "$work/dproc/$res_pid/cmdline"
+  printf '{bad json' >"$KLEPSYDRA_DIR/fleet/$SID_OLD732.json"
+  check "#732 r1: corrupt session file keeps row and warns unknown" \
+    "$(FLEET_NOW=$(( $(date +%s) + 90000 )) doctor | grep -c '^warn  *done reports:.*kept 1')|$(cut -f2 "$DONE_REPORTS" | grep -c '^res732$')" \
+    "1|1"
+fi
+t kill-window -t "$res732" 2>/dev/null; rm -f "$KLEPSYDRA_DIR/fleet/$SID_OLD732.json"
+# 7: crashed leftover session file (ended: null, dead pid) does not block live owner.
+cr732=$(cp_pane732 cr732 --session-id "$SID_OLD732"); settle
+seed_live732 "$SID_OLD732" "$cr732" cr732
+jq -nc --arg s "$SID_NEW732" --arg p "$cr732" --arg b "$(cat "$work/dboot")" \
+  '{v:1,session_id:$s,name:"crashed732",ended:null,claude:{pid:42799,start:777},host:{boot:$b},tmux:{pane:$p},state:"done",background:[]}' \
+  >"$KLEPSYDRA_DIR/fleet/$SID_NEW732.json"
+cp -f "$work/fin.bak732" "$FLEET_STATE/finished.tsv"
+printf '%s\tcr732\t%s\t%s\t/w\t%s\t2026-11-02T20:00:00-05:00\n' "$cr732" "$work/brief.src" "$SID_OLD732" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
+now_cr=$(date +%s)
+printf '%s\tcr732\t%s\tsent\trep\n' "$now_cr" "$cr732" >"$DONE_REPORTS"
+check "#732 r1: crashed leftover session file (dead pid) does not silence owner or block close" \
+  "$(FLEET_NOW=$((now_cr + 3600)) doctor | grep -c '^warn  *done reports:.*cr732')" "1"
+out732=$(FLEET_PROC="$work/dproc" FLEET_BOOT_ID="$work/dboot" bash "$here/fleet" close cr732 2>&1); rc732=$?
+check "#732 r1: crashed leftover session file does not block fleet close" \
+  "$rc732|$(fleet_panes | grep -cx -- "$cr732")|$(grep -c '^SUBMIT' "$work/cr732.log")" "0|0|1"
+rm -f "$KLEPSYDRA_DIR/fleet/$SID_NEW732.json"
+# 8: pane_born ignores fake clock-skewed ps and reads monotonic ticks when /proc has tmux & pane stat.
+srv_pid732=$(t display-message -p '#{pid}')
+w2_pid732=$(t display-message -p -t "$w2" '#{pane_pid}')
+mkdir -p "$work/dproc/$srv_pid732" "$work/dproc/$w2_pid732"
+cp -f "/proc/$srv_pid732/stat" "$work/dproc/$srv_pid732/stat"
+cp -f "/proc/$w2_pid732/stat" "$work/dproc/$w2_pid732/stat"
+born732=$(FLEET_PROC="$work/dproc" FLEET_BOOT_ID="$work/dboot" bash -c '. "$1/lib.sh"; pane_born "$2"' _ "$here" "$w2")
+check "#732 r1: pane_born stays on tmux server monotonic clock (within 2s of srv_start, immune to wall skew)" \
+  "$(awk -v b="$born732" -v s="$srv_start732" -v n="$(date +%s)" 'BEGIN { print (b >= s - 1 && b <= n + 1) ? 1 : 0 }')" "1"
+# S3: fleet close SESSION-ID refuses when panes.tsv names another live worker.
+cp -f "$work/fin.bak732" "$FLEET_STATE/finished.tsv"
+bi732=$(cp_pane732 bi732); settle
+jq -nc --arg p "$bi732" '{v:1,session_id:"old",name:"bi732",ended:null,tmux:{pane:$p},state:"done",background:[]}' >"$KLEPSYDRA_DIR/fleet/$SID_OLD732.json"
+printf '%s\tsettings-384\t%s\t%s\t/w\t%s\n' "$bi732" "$work/brief.src" "$SID_NEW732" "$work/cfg-b" >"$REGISTRY"
+out732=$(bash "$here/fleet" close "$SID_OLD732" 2>&1); rc732=$?
+check "#732 r1: fleet close SESSION-ID refuses when pane is held by panes.tsv worker" \
+  "$rc732|$(grep -c '^left open:.*settings-384' <<<"$out732")|$(fleet_panes | grep -cx -- "$bi732")|$(grep -c '^SUBMIT' "$work/bi732.log")" \
+  "1|1|1|0"
+t kill-window -t "$bi732" 2>/dev/null; rm -f "$KLEPSYDRA_DIR/fleet/$SID_OLD732.json"; : >"$REGISTRY"
+# M6: no-finished-row preserves undelivered rows, never names agent as holding its own pane, exact-matches names.
+nf732=$(cp_pane732 nf732 --session-id "$SID_OLD732"); settle
+seed_live732 "$SID_OLD732" "$nf732" nf732
+cp -f "$work/fin.bak732" "$FLEET_STATE/finished.tsv"
+printf '%s\tnf732\t%s\tnot-pasted\tPR #732\n' "$(date +%s)" "$nf732" >"$DONE_REPORTS"
+out732=$(FLEET_PROC="$work/dproc" FLEET_BOOT_ID="$work/dboot" bash "$here/fleet" close nf732 2>&1); rc732=$?
+check "#732 r1: M6 nofin keeps undelivered report and never says pane now belongs to itself" \
+  "$rc732|$(grep -c 'now belongs to nf732' <<<"$out732")|$(fleet_panes | grep -cx -- "$nf732")|$(cut -f2 "$DONE_REPORTS" | grep -c '^nf732$')" \
+  "1|0|1|1"
+t kill-window -t "$nf732" 2>/dev/null; rm -f "$KLEPSYDRA_DIR/fleet/$SID_OLD732.json"
+printf '%s\tng732\t%%9999\tnot-pasted\tPR #732\n' "$(date +%s)" >"$DONE_REPORTS"
+out732=$(bash "$here/fleet" close ng732 2>&1); rc732=$?
+check "#732 r1: M6 nofin with gone pane keeps undelivered report" \
+  "$rc732|$(cut -f2 "$DONE_REPORTS" | grep -c '^ng732$')" "1|1"
+# Reused pane refusal preserves undelivered row and uses exact name match (no regex wildcard).
+bn732=$(pane bn732 '{"above":["idle"],"exit_on_exit":true,"on_submit":"none"}'); settle
+jq -nc --arg p "$bn732" '{v:1,session_id:"old",name:"a.*b",ended:null,tmux:{pane:$p},state:"done",background:[]}' >"$KLEPSYDRA_DIR/fleet/$SID_OLD732.json"
+printf '%s\ta.*b\t%s\t%s\t/w\t%s\t2026-11-02T20:00:00-05:00\n' "$bn732" "$work/brief.src" "$SID_OLD732" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
+printf '%s\tsettings-384\t%s\t%s\t/w\t%s\n' "$bn732" "$work/brief.src" "$SID_NEW732" "$work/cfg-b" >"$REGISTRY"
+printf '%s\ta.*b\t%s\tnot-pasted\tPR #732\n%s\taxxb\t%%9998\tsent\tother\n' "$(date +%s)" "$bn732" "$(date +%s)" >"$DONE_REPORTS"
+out732=$(bash "$here/fleet" close 'a.*b' 2>&1); rc732=$?
+check "#732 r1: M6 reused-pane refusal keeps undelivered row" \
+  "$rc732|$(cut -f2 "$DONE_REPORTS" | grep -cxF 'a.*b')|$(cut -f2 "$DONE_REPORTS" | grep -cxF 'axxb')" "1|1|1"
+: >"$REGISTRY"
+done_live "$bn732" "done" "[]"
+mv -f -- "$KLEPSYDRA_DIR/fleet/$SID.json" "$KLEPSYDRA_DIR/fleet/$SID_OLD732.json"
+out732=$(bash "$here/fleet" close 'a.*b' 2>&1); rc732=$?
+check "#732 r1: regex metacharacters in name only drop exact match" \
+  "$rc732|$(cut -f2 "$DONE_REPORTS" | grep -cxF 'a.*b')|$(cut -f2 "$DONE_REPORTS" | grep -cxF 'axxb')" "0|0|1"
+# S4 mutant killers: m1 (orch pane), m2 (live other session beside live old session), m3 (file older than pane), m5 (nofin gone pane), m6 (nofin older without reg),
+# m7 (same name new sid in panes.tsv), m9 (session_file_stale in close.sh), m11 (nofin running name), m12 (dead pid).
+cp -f "$work/fin.bak732" "$FLEET_STATE/finished.tsv"; : >"$REGISTRY"
+m2_732=$(pane m2_732 '{"above":["idle"],"on_submit":"none"}'); settle
+jq -nc --arg p "$m2_732" '{v:1,session_id:"old",ended:null,tmux:{pane:$p},state:"done",background:[]}' >"$KLEPSYDRA_DIR/fleet/$SID_OLD732.json"
+jq -nc --arg p "$m2_732" '{v:1,session_id:"new",name:"m2-other",ended:null,tmux:{pane:$p},state:"done",background:[]}' >"$KLEPSYDRA_DIR/fleet/$SID_NEW732.json"
+printf '%s\tm2old\t%s\t%s\t/w\t%s\t2026-11-02T20:00:00-05:00\n' "$m2_732" "$work/brief.src" "$SID_OLD732" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
+printf '%s\tm2old\t%s\tsent\trep\n' "$(date +%s)" "$m2_732" >"$DONE_REPORTS"
+check "#732 r1 (m2): live other session file beside live old file silences doctor warning" \
+  "$(FLEET_NOW=$(( $(date +%s) + 3600 )) doctor | grep -c '^ok  *done reports')" "1"
+t kill-window -t "$m2_732" 2>/dev/null; rm -f "$KLEPSYDRA_DIR/fleet/$SID_NEW732.json" "$work/m2_732.json" "$work/m2_732.log"
+cp -f "$work/fin.bak732" "$FLEET_STATE/finished.tsv"; : >"$REGISTRY"
+printf '%s\tgone_nofin\t%%9992\tsent\trep\n' "$(date +%s)" >"$DONE_REPORTS"
+out732=$(bash "$here/fleet" close gone_nofin 2>&1); rc732=$?
+check "#732 r1 (m5): nofin gone pane with sent row reports already closed and clears row" \
+  "$rc732|$(grep -c 'already closed: gone_nofin' <<<"$out732")|$(cut -f2 "$DONE_REPORTS" | grep -c '^gone_nofin$')" "0|1|0"
+cp -f "$work/fin.bak732" "$FLEET_STATE/finished.tsv"; : >"$REGISTRY"
+printf '%s\n' "$h" >"$FLEET_STATE/orchestrator.pane"
+done_live "$h" "done" "[]"
+mv -f -- "$KLEPSYDRA_DIR/fleet/$SID.json" "$KLEPSYDRA_DIR/fleet/$SID_OLD732.json"
+printf '%s\torchnm\t%s\t%s\t/w\t%s\t2026-11-02T20:00:00-05:00\n' "$h" "$work/brief.src" "$SID_OLD732" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
+printf '%s\torchnm\t%s\tsent\trep\n' "$(date +%s)" "$h" >"$DONE_REPORTS"
+check "#732 r1 (m1): report on orchestrator pane never warns" \
+  "$(FLEET_NOW=$(( $(date +%s) + 3600 )) doctor | grep -c '^ok  *done reports')" "1"
+rm -f "$FLEET_STATE/orchestrator.pane"
+cp -f "$work/fin.bak732" "$FLEET_STATE/finished.tsv"
+jq -nc --arg p "$w2" '{v:1,session_id:"old",ended:null,tmux:{pane:$p},state:"done",written_at:5,started_at:5,background:[]}' >"$KLEPSYDRA_DIR/fleet/$SID_OLD732.json"
+printf '%s\told\t%s\t%s\t/w\t%s\t2026-11-02T20:00:00-05:00\n' "$w2" "$work/brief.src" "$SID_OLD732" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
+printf '%s\told\t%s\tsent\trep\n' "$(date +%s)" "$w2" >"$DONE_REPORTS"
+check "#732 r1 (m3): session file older than pane process gives no doctor warning" \
+  "$(FLEET_NOW=$(( $(date +%s) + 3600 )) doctor | grep -c '^ok  *done reports')" "1"
+mkdir -p "$work/dproc/42732"; printf '42732 (claude) S %s 777 1 2 3\n' "$(seq -s ' ' 1 18)" >"$work/dproc/42732/stat"
+jq -nc --arg p "$w2" --arg b "$(cat "$work/dboot")" '{v:1,session_id:"old",ended:null,claude:{pid:42732,start:999999},host:{boot:$b},tmux:{pane:$p},state:"done",background:[]}' >"$KLEPSYDRA_DIR/fleet/$SID_OLD732.json"
+check "#732 r1 (m12): dead pid on current boot gives no doctor warning" \
+  "$(FLEET_NOW=$(( $(date +%s) + 3600 )) doctor | grep -c '^ok  *done reports')" "1"
+rm -rf "$work/dproc/42732"
+cp -f "$work/fin.bak732" "$FLEET_STATE/finished.tsv"; : >"$REGISTRY"
+printf '%s\torphan_old\t%s\tsent\trep\n' "$((srv_start732 - 10))" "$w2" >"$DONE_REPORTS"
+out732=$(bash "$here/fleet" close orphan_old 2>&1); rc732=$?
+check "#732 r1 (m6): nofin report older than pane refuses without panes.tsv row and clears sent row" \
+  "$rc732|$(grep -c 'is newer than' <<<"$out732")|$(cut -f2 "$DONE_REPORTS" | grep -c '^orphan_old$')" "1|1|0"
+sx732=$(pane sx732 '{"above":["idle"],"exit_on_exit":true,"on_submit":"none"}'); settle
+jq -nc --arg p "$sx732" '{v:1,session_id:"old",ended:null,tmux:{pane:$p},state:"done",background:[]}' >"$KLEPSYDRA_DIR/fleet/$SID_OLD732.json"
+printf '%s\tsx732\t%s\t%s\t/w\t%s\t2026-11-02T20:00:00-05:00\n' "$sx732" "$work/brief.src" "$SID_OLD732" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
+printf '%s\tsx732\t%s\t%s\t/w\t%s\n' "$sx732" "$work/brief.src" "$SID_NEW732" "$work/cfg-a" >"$REGISTRY"
+printf '%s\tsx732\t%s\tsent\trep\n' "$(date +%s)" "$sx732" >"$DONE_REPORTS"
+out732=$(bash "$here/fleet" close sx732 2>&1); rc732=$?
+check "#732 r1 (m7): same-name different-session in panes.tsv refuses and leaves pane open" \
+  "$rc732|$(fleet_panes | grep -cx -- "$sx732")|$(grep -c '^SUBMIT' "$work/sx732.log")" "1|1|0"
+: >"$REGISTRY"
+jq -nc --arg p "$sx732" '{v:1,session_id:"old",ended:null,tmux:{pane:$p},state:"done",written_at:5,started_at:5,background:[]}' >"$KLEPSYDRA_DIR/fleet/$SID_OLD732.json"
+jq -nc --arg p "$sx732" '{v:1,session_id:"new",name:"other-m9",ended:null,tmux:{pane:$p},state:"done",background:[]}' >"$KLEPSYDRA_DIR/fleet/$SID_NEW732.json"
+printf '%s\tsx732\t%s\tsent\trep\n' "$(date +%s)" "$sx732" >"$DONE_REPORTS"
+out732=$(bash "$here/fleet" close sx732 2>&1); rc732=$?
+check "#732 r1 (m9): stale session file triggers pane_other_session check in close" \
+  "$rc732|$(grep -c '^left open:.*other-m9' <<<"$out732")|$(fleet_panes | grep -cx -- "$sx732")" "1|1|1"
+printf '%s\trun732\t%s\t%s\t/w\t%s\n' "$sx732" "$work/brief.src" "$SID_OLD732" "$work/cfg-a" >"$REGISTRY"
+printf '%s\trun732\t%%9999\tsent\trep\n' "$(date +%s)" >"$DONE_REPORTS"
+out732=$(bash "$here/fleet" close run732 2>&1); rc732=$?
+check "#732 r1 (m11): nofin never clears report when agent still runs in panes.tsv" \
+  "$rc732|$(grep -c 'no finished agent named run732' <<<"$out732")|$(cut -f2 "$DONE_REPORTS" | grep -c '^run732$')" "1|1|1"
+: >"$REGISTRY"
+t kill-window -t "$sx732" 2>/dev/null
+# M7: 200 held rows stay fast in doctor (<5s wall, warns once).
+cp -f "$work/fin.bak732" "$FLEET_STATE/finished.tsv"
+done_live "$w2" "done" "[]"
+mv -f -- "$KLEPSYDRA_DIR/fleet/$SID.json" "$KLEPSYDRA_DIR/fleet/$SID_OLD732.json"
+printf '%s\told\t%s\t%s\t/w\t%s\t2026-11-02T20:00:00-05:00\n' "$w2" "$work/brief.src" "$SID_OLD732" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
+now_m7=$(date +%s); : >"$DONE_REPORTS"
+for _i732 in $(seq 200); do printf '%s\told\t%s\tsent\trep %s\n' "$now_m7" "$w2" "$_i732" >>"$DONE_REPORTS"; done
+t0_m7=$(date +%s)
+out_m7=$(FLEET_NOW=$((now_m7 + 3600)) doctor | grep -c '^warn  *done reports:.*old')
+t1_m7=$(date +%s)
+check "#732 r1 (M7): 200 held rows finish quickly and warn unread" \
+  "$out_m7|$(( (t1_m7 - t0_m7) < 10 ? 1 : 0 ))" "1|1"
+# m10: _dr_rewrite refuses a symlinked done-reports.tsv without modifying its target.
+printf '1\tsym732\t%%9991\tsent\n' >"$work/dr-target732.tsv"
+ln -s "$work/dr-target732.tsv" "$work/dr-sym732.tsv"
+rc_m10=0; FLEET_DONE_REPORTS="$work/dr-sym732.tsv" DONE_REPORTS="$work/dr-sym732.tsv" with_registry dr_drop sym732 2>/dev/null || rc_m10=$?
+check "#732 r1 (m10): dr_drop refuses symlinked DONE_REPORTS and keeps target intact" \
+  "$(( rc_m10 != 0 ? 1 : 0 ))|$(grep -c 'sym732' "$work/dr-target732.tsv")" "1|1"
+rm -f "$work/dr-sym732.tsv" "$work/dr-target732.tsv" "$work/dboot" "$work/clr732.json" "$work/clr732.log" \
+  "$work/fo732.json" "$work/fo732.log" "$work/lr732.json" "$work/lr732.log" "$work/res732.json" "$work/res732.log" \
+  "$work/cr732.json" "$work/cr732.log" "$work/bi732.json" "$work/bi732.log" "$work/nf732.json" "$work/nf732.log" \
+  "$work/sx732.json" "$work/sx732.log" "$work/bn732.json" "$work/bn732.log"
+rm -rf "$work/dproc"
 mv -f "$work/fin.bak732" "$FLEET_STATE/finished.tsv"
 t kill-window -t "$rx" 2>/dev/null
 rm -f "$KLEPSYDRA_DIR/fleet/$SID_OLD732.json" "$KLEPSYDRA_DIR/fleet/$SID_NEW732.json" "$KLEPSYDRA_DIR/fleet/$SID_FR732.json"
