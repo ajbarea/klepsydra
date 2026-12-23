@@ -939,6 +939,11 @@ REFUSED = [
     ("setsid -f sed e x.txt", "", "malformed"),
     ("X=-e; nsenter -t 1 -G follow sed -e p \"$X\" '1e id' f", "", "malformed"),  # a built option word past -G's value
     ("nsenter -W sed -n 1ep x", "", "malformed"),  # -W takes no separate value
+    # An option the guard's table does not hold (-Q), or one whose value is missing: the sed past it is still seen.
+    ("taskset 0x3 nsenter -Q follow -t 1 sed -n 1ep x", "", "malformed"),
+    ("nsenter -t 1 -Q follow nice -n 5 sed -n 1ep x", "", "malformed"),
+    ("nice -n sed -n 1ep x", "", "malformed"),
+    ("X=-e; nsenter -t 1 -Q follow sed -e p \"$X\" '1e id' f", "", "malformed"),
     ("taskset 0x3 nsenter -G follow -t 1 sed -n 1ep x", "", "malformed"),
     ("nsenter -t 1 -S follow -G follow sed -n 1ep x", "", "malformed"),
     ("nsenter -G follow -t 1 sed -n 1ep x", "", "malformed"),  # (#902)
@@ -1096,6 +1101,7 @@ REFUSED = [
     ("coproc { f@() { cd; cd ajsoftworks/klepsydra; }; }; f@; rm -rf src", "ajsoftworks/other", "protected"),
     ("if :; then function f@() { cd; cd ajsoftworks/klepsydra; }; fi; f@; rm -rf src", "ajsoftworks/other", "protected"),
     ("@(claude)", "ajsoftworks/other", "launch"),
+    ("shopt -s extglob; @(c)laude", "ajsoftworks/other", "launch"),  # no word of it is claude
     ("cl?ude -p hi", "ajsoftworks/other", "launch"),
     ("[c]laude", "ajsoftworks/other", "launch"),
     ("{claude,x}", "ajsoftworks/other", "launch"),
@@ -2752,6 +2758,8 @@ ALLOWED += [(c, "ajsoftworks/other") for c in [
     '[ -d /tmp/none ] && P=/tmp/none/; sed -i s/a/b/ "${P}a.md"', 'cd /tmp && f=a.md && sed -i s/a/b/ "$f"', 'n=$(grep -c zz "$F"); sed -n "${n}p" f', 'f=$(git ls-files | head -1); n=$(grep -n zz $f | cut -d: -f1); sed -n "${n},+9p" $f',
     'F=a.md; sed -i s/a/b/ "$F"; F=b.md; sed -i s/a/b/ "$F"', 'D=/tmp/t; f="$D/a.md"; sed -i s/a/b/ "$f"', 'for f in a.md b.md; do sed -i s/a/b/ "$f"; done; for f in c.md; do sed -i s/a/b/ $f; done',
     "sed 's/-e//' $HOME/notes.txt", "sed -n '/-final/p' $HOME/notes.txt", "trap 'X=1' EXIT; sed -n 1p $HOME/notes.txt", "bash -c 'F=a.md; sed -n 1p \"$F\"'", "ssh host 'F=a.md; sed -n 1p \"$F\"'",
+    # (words read from a file: only the word's own start, or that it is a here-string, says it is no option)
+    'read X; sed -n p <<< "$X"', 'read X; sed -n p a=~/"$X"', 'echo "$HOMEHOME"; read X; sed -n p ~/"$X"', "sed p $f0$((5)) f", 'read f; sed s/a/b/ $\\[1]"$f" x.md',
     "bash -lc 'sed s/a/b/ \"$1\"' _ a.md", "find . -name '*.md' -exec bash -c 'sed -n 1p \"$1\"' _ {} \\;", 'export F=/tmp/a.md; sed -i s/a/b/ "$F"',
 ]]
 REFUSED += [(c, KM, "malformed") for c in ['sed "s/^/$r: /" README.md', 'sed "s#^#$r#" fleet/cap.sh', "sed -n p $(cat list)"]]  # (it prints: no write to the main checkout)
@@ -3026,6 +3034,7 @@ WAY_FILLS = [
     ("time nice -n 5 pytest tests/test_*.py", ["`fleet heavy nice -n 5 pytest tests/test_*.py`"]),
     ('git log | sed "s/^/$r: /" | head', ['`sed --sandbox "s/^/$r: /"`']),
     ("sed 's/a/'$b'/' x.md", ["put --sandbox right after sed, which"]),
+    ('sed "s/^/$r-$((1 + 2)): /" x.md', ["a script that runs or writes anything."]),  # (the sum is not known here, so no command is named)
     ('X=1 pytest -o "a=$X" -n 8 ~/t', ['`X=1 fleet heavy pytest -o "a=$X" -n 8 ~/t`']),
     ('pytest -n 4 "$D"/tests/test_*.py', ["put `fleet heavy` before the command"]),
     ('pytest -q --junitxml="/tmp/${BR//\\//-}.xml"', ["put `fleet heavy` before the command"]),
@@ -4230,7 +4239,6 @@ MUTANTS = [
     ('$[...] read as text', 'shellpath.py', '            elif c == "$" and s.startswith("$[", i):\n                i = self.arith_bracket(i, st, here)', '            elif False:\n                i = self.arith_bracket(i, st, here)'),
     ('$[...] in quotes read as text', 'shellpath.py', '            elif s.startswith("$[", i):\n                i = self.arith_bracket(i, st, here)', '            elif False:\n                i = self.arith_bracket(i, st, here)'),
     ('an arithmetic word read as an fd', 'shellpath.py', '        fd = w.isdigit() and not st["quoted"] and not st.get("arith")', '        fd = w.isdigit() and not st["quoted"]'),
-    ('sed: SED_VAR misses $[', 'fleet_guard.py', '|\\$[0-9@*#?$!-]|\\$\\[")', '|\\$[0-9@*#?$!-]")'),
     ('xargs -I unread', 'fleet_guard.py', '                replace = val if c == "I" else None if c == "L" or (c == "n" and xargs_drops_replace(val)) else replace', '                replace = None if c == "L" or (c == "n" and xargs_drops_replace(val)) else replace'),
     ('xargs: a later -L keeps -I', 'fleet_guard.py', '                replace = val if c == "I" else None if c == "L" or (c == "n" and xargs_drops_replace(val)) else replace', '                replace = val if c == "I" else None if (c == "n" and xargs_drops_replace(val)) else replace'),
     ('xargs: a later -n keeps -I', 'fleet_guard.py', '                replace = val if c == "I" else None if c == "L" or (c == "n" and xargs_drops_replace(val)) else replace', '                replace = val if c == "I" else None if c == "L" else replace'),
@@ -5464,7 +5472,6 @@ MUTANTS = [
     ('a file named -i made and listed unseen', 'fleet_guard.py', '            refs.add("*")  # (no name bash sets', '            pass  # (no name bash sets'),
     ('a file named -i made and printed unseen', 'fleet_guard.py', '        refs.add("*")  # (unknown where', '        pass  # (unknown where'),
     ("a folder's file named -i unseen", 'fleet_guard.py', 'not any(x.startswith("-") for x in os.listdir(b))', 'True'),
-    ('a sum joined to a name read as part of it', 'fleet_guard.py', '    if i in s.arith_words and re.search(r"\\$\\{?\\w*0", w):', '    if False:'),
     ('a home set to an option unseen', 'fleet_guard.py', '        refs |= {"HOME", "OLDPWD", "PWD"}', '        pass'),
     ('a word whose option is set elsewhere read as a name', 'fleet_guard.py', 'return all(names_file(ctx, o, seen) for n in new for o in ctx.sets.get(n, ()))', 'return True'),
     ('a name set unseen read as never set', 'fleet_guard.py', 'if not origin.ok or ((ctx.any_set or ctx.option_file) and origin.refs):', 'if not origin.ok:'),

@@ -2435,7 +2435,7 @@ SETTER_BUILT = re.compile(
     r"(?<![\w./-])(?:(?:declare|typeset|local|export|readonly)\b[^;&|<>\n]*\s[\"']?[$`][^\s=]*="
     r"|(?:read|mapfile|readarray|unset)\b[^;&|<>\n]*\s[\"']?[$`]|printf\b[^;&|<>\n]*\s-\w*v\s*[\"']?[$`]|eval\b)"
 )
-SED_VAR = re.compile(re.escape(SUBST) + r"|\$\{([A-Za-z_]\w*)\}|\$\{[^}]*\}?|\$([A-Za-z_]\w*)|\$[0-9@*#?$!-]|\$\[")
+SED_VAR = re.compile(re.escape(SUBST) + r"|\$\{([A-Za-z_]\w*)\}|\$\{[^}]*\}?|\$([A-Za-z_]\w*)|\$[0-9@*#?$!-]")
 
 
 class SedProgram:
@@ -2900,8 +2900,6 @@ def word_origin(ctx, s, i, w=None, here=()):
             refs.add("@" if n.isdecimal() else n)
         elif x not in ("$#", "$?", "$$", "$!"):
             ok = False
-    if i in s.arith_words and re.search(r"\$\{?\w*0", w):  # ($f$((5)) stands as $f0)
-        ok = False
     if i in s.tilde_words and w.startswith("~"):
         refs |= {"HOME", "OLDPWD", "PWD"}
     if i in s.glob_words and re.search(r"[*?\[{(]", w):
